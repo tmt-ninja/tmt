@@ -6,6 +6,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
+	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 )
 
 // Emit a display row only for a verified block page. Pages requiring an
@@ -66,7 +67,7 @@ func blockActivity(v *page.View, ids []string, numbers map[string]string, needsY
 	var todos []object
 	for _, id := range ids {
 		block, _ := blocks[id].(object)
-		if _, deleted := block["deleted"]; deleted {
+		if colabschema.BlockHidden(blocks, id) {
 			continue
 		}
 		props, _ := block["props"].(object)
@@ -124,8 +125,8 @@ func hasQuestions(v *page.View) bool {
 		return true
 	}
 	blocks, _ := v.Content["blocks"].(object)
-	for _, raw := range blocks {
-		if block, _ := raw.(object); block["type"] == "question" && block["deleted"] == nil {
+	for id, raw := range blocks {
+		if block, _ := raw.(object); block["type"] == "question" && !colabschema.BlockHidden(blocks, id) {
 			return true
 		}
 	}

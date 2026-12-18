@@ -3,6 +3,7 @@ package colabschema
 import (
 	"cmp"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"slices"
 	"strconv"
@@ -164,8 +165,13 @@ func editText(value, op fieldsMap, id string, receipt *BlockReceipt) (fieldsMap,
 	if has(op, "replace") {
 		replace := obj(op["replace"])
 		find, with := stringOf(replace["find"]), stringOf(replace["with"])
-		if hasAny(op, "base", "set", "overlap") || !shape(replace, "find with", "") || find == "" || replace["with"] != with || strings.Count(current, find) != 1 {
+		if hasAny(op, "base", "set", "overlap") || !shape(replace, "find with", "") || find == "" || replace["with"] != with {
 			return nil, nil, ErrInvalid
+		}
+		if n := strings.Count(current, find); n == 0 {
+			return nil, nil, &BlockRefused{Code: "COLAB_BLOCK_TEXT_NOT_FOUND", Reason: "the text to replace is not in the block"}
+		} else if n > 1 {
+			return nil, nil, &BlockRefused{Code: "COLAB_BLOCK_TEXT_AMBIGUOUS", Reason: fmt.Sprintf("the text to replace occurs %d times in the block; add context so it occurs once", n)}
 		}
 		from := utf8.RuneCountInString(current[:strings.Index(current, find)])
 		hunks = []Hunk{{from, from + utf8.RuneCountInString(find), with}}
@@ -211,232 +217,269 @@ func applyBlocks(base, body, meta, attr fieldsMap, receipt *BlockReceipt) (field
 	}
 	blocks := maps.Clone(base)
 	persistTopicCodes(blocks)
-	for _, raw := range ops {
+	for i, raw := range ops {
 		op := obj(raw)
-		id, ok := generatedProjectionID(op["id"])
-		if !ok {
-			return nil, ErrInvalid
-		}
-		block := maps.Clone(obj(blocks[id]))
-		kind := stringOf(block["type"])
-		if block == nil && op["op"] != "insert" {
-			return nil, ErrInvalid
-		}
-		props := maps.Clone(obj(block["props"]))
-		if block != nil {
-			block["props"] = props
-		}
-		switch op["op"] {
-		case "insert", "move":
-			parent := cmp.Or(stringOf(op["parent"]), stringOf(block["parent"]), blockRoot)
-			if has(op, "parent") && op["parent"] != parent || parent == id {
-				return nil, ErrInvalid
-			}
-			pos := place(blocks, id, parent, op)
-			if !validPos(pos) {
-				return nil, ErrInvalid
-			}
-			if op["op"] == "insert" {
-				if block != nil || !keysOf(op, "op id type parent after props text markdown autolink") {
-					return nil, ErrInvalid
-				}
-				kind = stringOf(op["type"])
-				props = fieldsMap{}
-				if has(op, "props") {
-					props = maps.Clone(obj(op["props"]))
-					if props == nil || hasAny(props, "code", "round", "rounds") {
-						return nil, ErrInvalid
-					}
-				}
-				block = fieldsMap{"type": kind, "props": props}
-				if blockTypes[kind].hasText {
-					s := stringOf(op["text"])
-					if has(op, "text") && op["text"] != s {
-						return nil, ErrInvalid
-					}
-					if kind == "question" && strings.TrimSpace(s) != "" && strings.TrimSpace(stringOf(props["description"])) == "" {
-						return nil, ErrInvalid
-					}
-					markdown, autolink, err := inlineFlags(op)
-					if err != nil {
-						return nil, err
-					}
-					// A written quote or divider marker changes the paragraph's kind.
-					if markdown && kind == "paragraph" {
-						switch blockMarker([]rune(s), func(int) bool { return false }, [][2]int{{0, utf8.RuneCountInString(s)}}) {
-						case markerQuote:
-							s, kind, props = s[2:], "quote", fieldsMap{}
-						case markerDivider:
-							kind, props = "divider", fieldsMap{}
-						}
-						block = fieldsMap{"type": kind, "props": props}
-					}
-					if blockTypes[kind].hasText {
-						block["text"] = plain(s)
-						if (markdown || autolink) && RichBlock(kind) {
-							if block["text"], err = inlineWritten(op, plain(s), [][2]int{{0, utf8.RuneCountInString(s)}}); err != nil {
-								return nil, err
-							}
-						}
-					}
-				} else if has(op, "text") || has(op, "markdown") || has(op, "autolink") {
-					return nil, ErrInvalid
-				}
-			} else if kind == blockRow || !keysOf(op, "op id parent after") {
-				return nil, ErrInvalid
-			}
-			block["parent"] = parent
-			block["pos"] = pos
-		case "delete", "restore":
-			if len(op) != 2 {
-				return nil, ErrInvalid
-			}
-			if op["op"] == "restore" {
-				delete(block, "deleted")
-			} else if !has(block, "deleted") {
-				block["deleted"] = attr["timeMs"]
-			}
-		case "props":
-			if !keysOf(op, "op id set unset") || kind == blockRow {
-				return nil, ErrInvalid
-			}
-			set := obj(op["set"])
-			unset, ok := op["unset"].([]any)
-			if has(op, "set") && set == nil || has(op, "unset") && !ok || len(set)+len(unset) == 0 || hasAny(set, "round", "rounds", "code") {
-				return nil, ErrInvalid
-			}
-			for _, v := range unset {
-				key := stringOf(v)
-				if key == "" || has(set, key) || key == "round" || key == "rounds" || key == "code" {
-					return nil, ErrInvalid
-				}
-				delete(props, key)
-			}
-			maps.Copy(props, set)
-		case "text":
-			if !keysOf(op, "op id cell replace set base overlap format markdown autolink") {
-				return nil, ErrInvalid
-			}
-			target, field := block, "text"
-			if has(op, "cell") {
-				field = stringOf(op["cell"])
-				target = maps.Clone(obj(block["cells"]))
-				if kind != blockRow || !validColumnID(field) {
-					return nil, ErrInvalid
-				}
-				block["cells"] = target
-			} else if !blockTypes[kind].hasText {
-				return nil, ErrInvalid
-			}
-			updated, written, err := editText(obj(target[field]), op, id, receipt)
-			if err != nil {
-				return nil, err
-			}
-			markdown, _, err := inlineFlags(op)
-			if err != nil {
-				return nil, err
-			}
-			if markdown && !has(op, "cell") && kind == "paragraph" && !has(block, "deleted") {
-				r := richOf(updated)
-				switch blockMarker(r.chars, func(at int) bool { return r.has("code", at) }, written) {
-				case markerQuote:
-					r.splice(0, 2)
-					for i := range written {
-						written[i] = [2]int{max(written[i][0]-2, 0), max(written[i][1]-2, 0)}
-					}
-					updated, kind = r.value(), "quote"
-					block["type"], block["props"] = kind, fieldsMap{}
-				case markerDivider:
-					// The whole record is replaced, so no text stays on a divider.
-					block = fieldsMap{"type": "divider", "parent": block["parent"], "pos": block["pos"], "props": fieldsMap{}}
-				}
-				if block["type"] == "divider" {
-					break
-				}
-			}
-			if has(op, "cell") || RichBlock(kind) {
-				if updated, err = inlineWritten(op, updated, written); err != nil {
-					return nil, err
-				}
-			}
-			target[field] = updated
-		case "retype":
-			to := stringOf(op["type"])
-			if !keysOf(op, "op id type props level") || !canRetype(kind, to) || has(block, "deleted") {
-				return nil, ErrInvalid
-			}
-			for k, v := range props {
-				test := blockTypes[to].props[k]
-				if test == nil || !test(v) {
-					delete(props, k)
-				}
-			}
-			maps.Copy(props, obj(op["props"]))
-			if has(op, "level") {
-				props["level"] = op["level"]
-			}
-			if !RichBlock(to) {
-				block["text"] = plain(stringOf(obj(block["text"])["s"]))
-			}
-			block["type"] = to
-		case "reask":
-			if kind != "question" || has(block, "deleted") || !keysOf(op, "op id text props") || !keysOf(obj(op["props"]), "kind choices other otherMax description") {
-				return nil, ErrInvalid
-			}
-			round, _ := jsonUint(props["round"])
-			round = max(1, round)
-			title := stringOf(obj(block["text"])["s"])
-			if round >= questionRounds || strings.TrimSpace(title) == "" {
-				return nil, ErrInvalid
-			}
-			asked := fieldsMap{"round": json.Number(strconv.FormatUint(round, 10)), "title": title, "kind": cmp.Or(stringOf(props["kind"]), "single")}
-			put(asked, "description", props["description"])
-			if asked["kind"] != "short" {
-				put(asked, "choices", props["choices"])
-				if props["other"] == true {
-					asked["other"] = true
-				}
-			}
-			rounds, _ := props["rounds"].([]any)
-			props["rounds"] = append(slices.Clone(rounds), asked)
-			props["round"] = json.Number(strconv.FormatUint(round+1, 10))
-			if obj(op["props"])["kind"] == "short" {
-				delete(props, "choices")
-				delete(props, "other")
-			}
-			maps.Copy(props, obj(op["props"]))
-			if strings.TrimSpace(stringOf(props["description"])) == "" {
-				return nil, ErrInvalid
-			}
-			if has(op, "text") {
-				title = stringOf(op["text"])
-				if strings.TrimSpace(title) == "" {
-					return nil, ErrInvalid
-				}
-				block["text"] = plain(title)
-			}
-		case "table":
-			if kind != "table" || !tableEdit(blocks, id, props, op, attr["timeMs"], receipt) {
-				return nil, ErrInvalid
-			}
-		default:
-			return nil, ErrInvalid
-		}
-		receipt.note(id, op)
-		blocks[id] = block
-		if !validBlock(id, block, blocks) || block["type"] == "question" && utf8.RuneCountInString(stringOf(obj(block["text"])["s"])) > questionTitlePoints {
-			return nil, ErrInvalid
+		if err := applyBlockOp(blocks, op, attr, receipt); err != nil {
+			return nil, refuseOp(i+1, op, err)
 		}
 	}
 	persistTopicCodes(blocks)
+	if len(blocks) > maxBlocks {
+		return nil, &BlockRefused{Code: "COLAB_CAPACITY", Reason: fmt.Sprintf("the page would hold %d blocks, deleted ones included; the limit is %d", len(blocks), maxBlocks)}
+	}
 	if ValidateBlocks(blocks) != nil {
-		return nil, ErrInvalid
+		return nil, &BlockRefused{Code: "COLAB_INPUT_INVALID", Reason: "the page's blocks would be over a limit: 4 MiB in all or 512 rows in a table"}
 	}
 	if err := checkDiagramChanges(base, blocks, ops); err != nil {
 		return nil, err
 	}
 	return blocks, registerQuestions(base, blocks, meta, attr)
 }
+
+// applyBlockOp applies one operation of a batch to blocks in place.
+func applyBlockOp(blocks, op, attr fieldsMap, receipt *BlockReceipt) error {
+	id, ok := generatedProjectionID(op["id"])
+	if !ok {
+		return refuse("its id is missing or not a block ID")
+	}
+	block := maps.Clone(obj(blocks[id]))
+	kind := stringOf(block["type"])
+	if block == nil && op["op"] != "insert" {
+		return notFound(id)
+	}
+	title := titlePoints(block)
+	props := maps.Clone(obj(block["props"]))
+	if block != nil {
+		block["props"] = props
+	}
+	switch op["op"] {
+	case "insert", "move":
+		parent := cmp.Or(stringOf(op["parent"]), stringOf(block["parent"]), blockRoot)
+		if has(op, "parent") && op["parent"] != parent || parent == id {
+			return ErrInvalid
+		}
+		if parent != blockRoot && blocks[parent] == nil {
+			return notFound(parent)
+		}
+		pos := place(blocks, id, parent, op)
+		if pos == "" && has(op, "after") {
+			return &BlockRefused{Code: "COLAB_BLOCK_BAD_AFTER", Reason: fmt.Sprintf("after names %q, which is not a child of the block's parent", stringOf(op["after"]))}
+		}
+		if !validPos(pos) {
+			return ErrInvalid
+		}
+		if op["op"] == "insert" {
+			if block != nil {
+				return refuse("the page already has a block with this id")
+			}
+			if err := onlyKeys(op, "op id type parent after props text markdown autolink"); err != nil {
+				return err
+			}
+			kind = stringOf(op["type"])
+			props = fieldsMap{}
+			if has(op, "props") {
+				props = maps.Clone(obj(op["props"]))
+				if props == nil || hasAny(props, "code", "round", "rounds") {
+					return ErrInvalid
+				}
+			}
+			block = fieldsMap{"type": kind, "props": props}
+			if blockTypes[kind].hasText {
+				s := stringOf(op["text"])
+				if has(op, "text") && op["text"] != s {
+					return ErrInvalid
+				}
+				if kind == "question" && strings.TrimSpace(s) != "" && strings.TrimSpace(stringOf(props["description"])) == "" {
+					return refuse("a titled question needs props.description")
+				}
+				markdown, autolink, err := inlineFlags(op)
+				if err != nil {
+					return err
+				}
+				// A written quote or divider marker changes the paragraph's kind.
+				if markdown && kind == "paragraph" {
+					switch blockMarker([]rune(s), func(int) bool { return false }, [][2]int{{0, utf8.RuneCountInString(s)}}) {
+					case markerQuote:
+						s, kind, props = s[2:], "quote", fieldsMap{}
+					case markerDivider:
+						kind, props = "divider", fieldsMap{}
+					}
+					block = fieldsMap{"type": kind, "props": props}
+				}
+				if blockTypes[kind].hasText {
+					block["text"] = plain(s)
+					if (markdown || autolink) && RichBlock(kind) {
+						if block["text"], err = inlineWritten(op, plain(s), [][2]int{{0, utf8.RuneCountInString(s)}}); err != nil {
+							return err
+						}
+					}
+				}
+			} else if has(op, "text") || has(op, "markdown") || has(op, "autolink") {
+				return ErrInvalid
+			}
+		} else if kind == blockRow {
+			return refuse("a table row cannot move; use a table operation")
+		} else if err := onlyKeys(op, "op id parent after"); err != nil {
+			return err
+		}
+		block["parent"] = parent
+		block["pos"] = pos
+	case "delete", "restore":
+		if err := onlyKeys(op, "op id"); err != nil {
+			return err
+		}
+		if op["op"] == "restore" {
+			delete(block, "deleted")
+		} else if !has(block, "deleted") {
+			block["deleted"] = attr["timeMs"]
+		}
+	case "props":
+		if err := onlyKeys(op, "op id set unset"); err != nil {
+			return err
+		}
+		if kind == blockRow {
+			return refuse("a table row has no props")
+		}
+		set := obj(op["set"])
+		unset, ok := op["unset"].([]any)
+		if has(op, "set") && set == nil || has(op, "unset") && !ok || len(set)+len(unset) == 0 || hasAny(set, "round", "rounds", "code") {
+			return ErrInvalid
+		}
+		for _, v := range unset {
+			key := stringOf(v)
+			if key == "" || has(set, key) || key == "round" || key == "rounds" || key == "code" {
+				return ErrInvalid
+			}
+			delete(props, key)
+		}
+		maps.Copy(props, set)
+	case "text":
+		if err := onlyKeys(op, "op id cell replace set base overlap format markdown autolink"); err != nil {
+			return err
+		}
+		target, field := block, "text"
+		if has(op, "cell") {
+			field = stringOf(op["cell"])
+			target = maps.Clone(obj(block["cells"]))
+			if kind != blockRow || !validColumnID(field) {
+				return ErrInvalid
+			}
+			block["cells"] = target
+		} else if !blockTypes[kind].hasText {
+			return refuse("a " + kind + " block has no text")
+		}
+		updated, written, err := editText(obj(target[field]), op, id, receipt)
+		if err != nil {
+			return err
+		}
+		markdown, _, err := inlineFlags(op)
+		if err != nil {
+			return err
+		}
+		if markdown && !has(op, "cell") && kind == "paragraph" && !has(block, "deleted") {
+			r := richOf(updated)
+			switch blockMarker(r.chars, func(at int) bool { return r.has("code", at) }, written) {
+			case markerQuote:
+				r.splice(0, 2)
+				for i := range written {
+					written[i] = [2]int{max(written[i][0]-2, 0), max(written[i][1]-2, 0)}
+				}
+				updated, kind = r.value(), "quote"
+				block["type"], block["props"] = kind, fieldsMap{}
+			case markerDivider:
+				// The whole record is replaced, so no text stays on a divider.
+				block = fieldsMap{"type": "divider", "parent": block["parent"], "pos": block["pos"], "props": fieldsMap{}}
+			}
+			if block["type"] == "divider" {
+				break
+			}
+		}
+		if has(op, "cell") || RichBlock(kind) {
+			if updated, err = inlineWritten(op, updated, written); err != nil {
+				return err
+			}
+		}
+		target[field] = updated
+	case "retype":
+		to := stringOf(op["type"])
+		if err := onlyKeys(op, "op id type props level"); err != nil {
+			return err
+		}
+		if has(block, "deleted") {
+			return refuse("the block is deleted")
+		}
+		if !canRetype(kind, to) {
+			return refuse(fmt.Sprintf("a %s block cannot turn into %q", kind, to))
+		}
+		for k, v := range props {
+			test := blockTypes[to].props[k]
+			if test == nil || !test(v) {
+				delete(props, k)
+			}
+		}
+		maps.Copy(props, obj(op["props"]))
+		if has(op, "level") {
+			props["level"] = op["level"]
+		}
+		if !RichBlock(to) {
+			block["text"] = plain(stringOf(obj(block["text"])["s"]))
+		}
+		block["type"] = to
+	case "reask":
+		if kind != "question" || has(block, "deleted") || !keysOf(op, "op id text props") || !keysOf(obj(op["props"]), "kind choices other otherMax description") {
+			return ErrInvalid
+		}
+		round, _ := jsonUint(props["round"])
+		round = max(1, round)
+		title := stringOf(obj(block["text"])["s"])
+		if round >= questionRounds || strings.TrimSpace(title) == "" {
+			return ErrInvalid
+		}
+		asked := fieldsMap{"round": json.Number(strconv.FormatUint(round, 10)), "title": title, "kind": cmp.Or(stringOf(props["kind"]), "single")}
+		put(asked, "description", props["description"])
+		if asked["kind"] != "short" {
+			put(asked, "choices", props["choices"])
+			if props["other"] == true {
+				asked["other"] = true
+			}
+		}
+		rounds, _ := props["rounds"].([]any)
+		props["rounds"] = append(slices.Clone(rounds), asked)
+		props["round"] = json.Number(strconv.FormatUint(round+1, 10))
+		if obj(op["props"])["kind"] == "short" {
+			delete(props, "choices")
+			delete(props, "other")
+		}
+		maps.Copy(props, obj(op["props"]))
+		if strings.TrimSpace(stringOf(props["description"])) == "" {
+			return ErrInvalid
+		}
+		if has(op, "text") {
+			title = stringOf(op["text"])
+			if strings.TrimSpace(title) == "" {
+				return ErrInvalid
+			}
+			block["text"] = plain(title)
+		}
+	case "table":
+		if kind != "table" || !tableEdit(blocks, id, props, op, attr["timeMs"], receipt) {
+			return ErrInvalid
+		}
+	default:
+		return refuse(fmt.Sprintf("%q is not a block operation", stringOf(op["op"])))
+	}
+	receipt.note(id, op)
+	blocks[id] = block
+	if !validBlock(id, block, blocks) {
+		return refuse(fmt.Sprintf("the %s block would not be valid: check its parent, props and text against tmt colab block types", stringOf(block["type"])))
+	}
+	// A title from before the limit stays and can be shortened, moved or deleted.
+	if n := titlePoints(block); n > questionTitlePoints && n > title {
+		return refuse(fmt.Sprintf("a question's title is at most %d characters; put the background in props.description", questionTitlePoints))
+	}
+	return nil
+}
+
 func keysOf(m fieldsMap, allowed string) bool {
 	names := strings.Fields(allowed)
 	for k := range m {

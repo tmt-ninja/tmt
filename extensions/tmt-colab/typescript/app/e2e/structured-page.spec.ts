@@ -346,46 +346,61 @@ test('#7104 keyboard selection skips a closed Toggle and Delete leaves its child
   await expect(detail).toHaveText('Keep me');
 });
 
-for (const [query, kind, count] of [
-  ['toggle', 'card', 2],
-  ['quote', 'quote', 1],
-] as const) {
-  test(`#7104 undo and redo a slash ${query} insert restores the original IDs`, async ({
-    page,
-  }) => {
-    const host = await mountFixture(page);
-    const original = host.locator('[data-block-id="e"]');
-    await original.click();
-    await original.locator('[contenteditable="true"]').pressSequentially(`/${query}`);
-    await page.keyboard.press('Enter');
+test('#7104 undo and redo a slash toggle insert restores the original IDs', async ({ page }) => {
+  const host = await mountFixture(page);
+  const original = host.locator('[data-block-id="e"]');
+  await original.click();
+  await original.locator('[contenteditable="true"]').pressSequentially('/toggle');
+  await page.keyboard.press('Enter');
 
-    const replacements = () => page.evaluate(() => window.sent.filter((op) => op.op === 'insert'));
-    await expect.poll(async () => (await replacements()).length).toBe(count);
-    const inserted = await replacements();
-    const ids = inserted.map((op) => op.id);
-    const block = (id: string) => host.locator(`[data-block-id="${id}"]`);
-    await expect(original).toHaveCount(0);
-    await expect(block(ids[0]!)).toHaveAttribute('data-kind', kind);
-    if (query === 'toggle') {
-      expect(inserted[1]).toMatchObject({ parent: ids[0], type: 'paragraph' });
-      await expect(block(ids[0]!).locator(`[data-block-id="${ids[1]}"]`)).toBeVisible();
-    }
-    await page.keyboard.press('ControlOrMeta+z');
-    for (const id of ids) await expect(block(id)).toHaveCount(0);
-    await expect(original).toBeVisible();
-    const beforeRedo = await page.evaluate(() => window.sent.length);
-    await page.keyboard.press('ControlOrMeta+Shift+z');
-    await expect(original).toHaveCount(0);
-    for (const id of ids) await expect(block(id)).toBeVisible();
-    await expect
-      .poll(() => page.evaluate((at) => window.sent.slice(at), beforeRedo))
-      .toEqual([
-        { op: 'restore', id: ids[0] },
-        { op: 'delete', id: 'e' },
-        ...ids.slice(1).map((id) => ({ op: 'restore', id })),
-      ]);
-  });
-}
+  const replacements = () => page.evaluate(() => window.sent.filter((op) => op.op === 'insert'));
+  await expect.poll(async () => (await replacements()).length).toBe(2);
+  const inserted = await replacements();
+  const ids = inserted.map((op) => op.id);
+  const block = (id: string) => host.locator(`[data-block-id="${id}"]`);
+  await expect(original).toHaveCount(0);
+  await expect(block(ids[0]!)).toHaveAttribute('data-kind', 'card');
+  expect(inserted[1]).toMatchObject({ parent: ids[0], type: 'paragraph' });
+  await expect(block(ids[0]!).locator(`[data-block-id="${ids[1]}"]`)).toBeVisible();
+  await page.keyboard.press('ControlOrMeta+z');
+  for (const id of ids) await expect(block(id)).toHaveCount(0);
+  await expect(original).toBeVisible();
+  const beforeRedo = await page.evaluate(() => window.sent.length);
+  await page.keyboard.press('ControlOrMeta+Shift+z');
+  await expect(original).toHaveCount(0);
+  for (const id of ids) await expect(block(id)).toBeVisible();
+  await expect
+    .poll(() => page.evaluate((at) => window.sent.slice(at), beforeRedo))
+    .toEqual([
+      { op: 'restore', id: ids[0] },
+      { op: 'delete', id: 'e' },
+      ...ids.slice(1).map((id) => ({ op: 'restore', id })),
+    ]);
+});
+
+test('a slash quote turns the empty paragraph in place, and undo and redo keep its ID (#8101)', async ({
+  page,
+}) => {
+  const host = await mountFixture(page);
+  const block = host.locator('[data-block-id="e"]');
+  await block.click();
+  const editor = block.locator('[contenteditable="true"]');
+  await editor.pressSequentially('/quote', { delay: 20 });
+  await editor.press('Enter');
+  await expect(block).toHaveAttribute('data-kind', 'quote');
+  // The editor stays in the block: the filter is gone and typing goes on.
+  await expect(editor).toBeFocused();
+  await expect(editor).toHaveText('');
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(block).toHaveAttribute('data-kind', 'paragraph');
+  await expect.poll(() => page.evaluate(() => window.serveText('e'))).toBe('');
+  await page.keyboard.press('ControlOrMeta+Shift+z');
+  await expect(block).toHaveAttribute('data-kind', 'quote');
+  await editor.pressSequentially('Said', { delay: 20 });
+  await expect.poll(() => page.evaluate(() => window.serveText('e'))).toBe('Said');
+  const sent = await page.evaluate(() => window.sent.map((op) => op.op));
+  expect(sent.filter((op) => op === 'insert' || op === 'delete')).toEqual([]);
+});
 
 test('#7104 Enter on a selected divider keeps selection and arrow navigation', async ({ page }) => {
   const host = await mountFixture(page);
@@ -827,15 +842,16 @@ test('/ in an empty paragraph opens the insert menu, which filters and inserts',
   );
   await editor.press('Enter');
   await expect(menu).toHaveCount(0);
-  // The heading replaced the slash paragraph and holds the editor.
-  await expect(host.locator('[data-block-id="e"]')).toHaveCount(0);
+  // The slash paragraph turned into the heading in place and keeps the editor.
+  await expect(host.locator('[data-block-id="e"]')).toHaveAttribute('data-kind', 'heading');
   const typedIn = host.locator('[contenteditable="true"]');
   await typedIn.pressSequentially('Next', { delay: 20 });
   // While typing, the heading part is a div with the heading role (valid markup for the editor).
   await expect(host.getByRole('heading', { name: 'Next' })).toBeVisible();
   const sent = await page.evaluate(() => window.sent.map((op) => op.op));
-  expect(sent).toContain('insert');
-  expect(sent).toContain('delete');
+  expect(sent).toContain('retype');
+  expect(sent).not.toContain('insert');
+  expect(sent).not.toContain('delete');
 });
 
 test('Esc selects the block, Delete removes it with an Undo line, and ⌘Z brings it back', async ({
@@ -1686,7 +1702,7 @@ for (const width of [1440, 390])
     await expect(menu.getByRole('option', { selected: true })).toHaveText(/To-do/);
     await editor.press('Enter');
     await expect(menu).toHaveCount(0);
-    await expect(host.locator('[data-block-id="e"]')).toHaveCount(0);
+    await expect(host.locator('[data-block-id="e"]')).toHaveAttribute('data-kind', 'todo');
     // The plan's own to-do and the new one.
     await expect(host.locator('[data-slot="todo"]')).toHaveCount(2);
   });
@@ -1740,8 +1756,8 @@ test('the reload draft follows undo, redo, paste and a slash pick, and clears on
   const empty = host.locator('[data-block-id="e"] [contenteditable="true"]');
   await empty.pressSequentially('/To-do', { delay: 20 });
   await empty.press('Enter');
-  // The pick puts a to-do in the paragraph's place.
-  await expect(host.locator('[data-block-id="e"]')).toHaveCount(0);
+  // The paragraph turns into a to-do in place.
+  await expect(host.locator('[data-block-id="e"]')).toHaveAttribute('data-kind', 'todo');
   await expect(host.locator('[data-slot="todo"]')).toHaveCount(2);
   await expect.poll(drafts).toEqual([]);
 });
@@ -1798,12 +1814,12 @@ test('a paste of paragraphs or of a web page makes blocks, and one ⌘Z takes th
         new ClipboardEvent('paste', { clipboardData: transfer, bubbles: true, cancelable: true }),
       );
     }, data);
-  // Plain text: a paragraph per blank-line break, in place of the empty paragraph.
+  // Plain text: a paragraph per blank-line break, the first one in the empty paragraph.
   await host.locator('[data-block-id="e"]').click();
   await paste('e', { 'text/plain': 'One\n\nTwo\nstill two\n\nThree' });
   await expect.poll(async () => (await ids()).length).toBe(6);
-  await expect(host.locator('[data-block-id="e"]')).toHaveCount(0);
   await expect(host.locator('[data-block-id]').nth(2)).toHaveText('One');
+  expect((await ids())[2]).toBe('e');
   // The single line feed stays in its block and draws as a line break.
   await expect(host.locator('[data-block-id]').nth(3)).toHaveText('Two\nstill two', {
     useInnerText: true,
@@ -1812,6 +1828,16 @@ test('a paste of paragraphs or of a web page makes blocks, and one ⌘Z takes th
   // The caret is at the end of the last pasted block; one ⌘Z there takes the whole paste back.
   await page.keyboard.press('ControlOrMeta+z');
   await expect.poll(ids).toEqual(['h', 'p', 'e', 't']);
+  await expect.poll(() => page.evaluate(() => window.serveText('e'))).toBe('');
+
+  // One heading alone also turns the empty paragraph in place, its caret after the text.
+  const single = await mountFixture(page);
+  await single.locator('[data-block-id="e"]').click();
+  await paste('e', { 'text/html': '<h2>Solo</h2>', 'text/plain': 'Solo' });
+  const solo = single.locator('[data-block-id="e"]');
+  await expect(solo).toHaveAttribute('data-kind', 'heading');
+  await solo.locator('[contenteditable="true"]').pressSequentially('!', { delay: 20 });
+  await expect.poll(() => page.evaluate(() => window.serveText('e'))).toBe('Solo!');
 
   // A web page: headings, list items, marks and links; its image and script never load or run.
   const web = await mountFixture(page);
@@ -1835,7 +1861,9 @@ test('a paste of paragraphs or of a web page makes blocks, and one ⌘Z takes th
   const inserted = await page.evaluate(() =>
     window.sent.flatMap((op) => (op.op === 'insert' ? [op.type] : [])),
   );
-  expect(inserted).toEqual(['heading', 'list', 'list', 'paragraph']);
+  expect(inserted).toEqual(['list', 'list', 'paragraph']);
+  await expect(web.locator('[data-block-id="e"]')).toHaveAttribute('data-kind', 'heading');
+  expect(await page.evaluate(() => window.sent.some((op) => op.op === 'delete'))).toBe(false);
   expect(await page.evaluate(() => (window as { ran?: number }).ran)).toBeUndefined();
   expect(requests.filter((url) => url.includes('img.example'))).toEqual([]);
 
@@ -1851,7 +1879,8 @@ test('a paste of paragraphs or of a web page makes blocks, and one ⌘Z takes th
     .poll(() =>
       page.evaluate(() => window.sent.flatMap((op) => (op.op === 'insert' ? [op.text] : []))),
     )
-    .toEqual(['Block | Use', 'Heading | ## and ###']);
+    .toEqual(['Heading | ## and ###']);
+  await expect(rows.locator('[data-block-id="e"]')).toHaveText('Block | Use');
 
   // Past the bound, the paste goes in as plain text, and the page says why.
   const large = await mountFixture(page);
@@ -2905,8 +2934,8 @@ for (const [label, shortcut, style] of [
     await expect(menu).toHaveCount(0);
     await expect(host.locator(`.tmt-block-list[data-marker="${style}"]`)).toHaveCount(1);
     await expect
-      .poll(() => page.evaluate(() => window.sent.filter((op) => op.op === 'insert')))
-      .toMatchObject([{ type: 'list', props: { style } }]);
+      .poll(() => page.evaluate(() => window.sent.filter((op) => op.op === 'retype')))
+      .toMatchObject([{ id: 'e', type: 'list', props: { style } }]);
   });
 }
 

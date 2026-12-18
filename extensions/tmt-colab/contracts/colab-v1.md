@@ -3205,7 +3205,8 @@ below; any other key, type or shape is refused.
 | `deleted` | Tombstone: the integer UTC milliseconds of the delete; absent while the block is live                                                                            |
 
 A deleted block, with everything under it, is hidden; its descendants keep their own state and come
-back with it on `restore`.
+back with it on `restore`. Hidden to-dos and questions count nowhere, and `block ls --all` and
+`block get` mark a descendant with `hidden: true`.
 
 | Type          | Text  | Props (all optional unless noted)                                                                                                                                                                                                      |
 | ------------- | ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -3457,6 +3458,7 @@ each a list of attachment IDs). Refusals are typed: `COLAB_BLOCK_NOT_FOUND` (an 
 `COLAB_BLOCK_TEXT_AMBIGUOUS` (`replace`), `COLAB_BLOCK_MARKUP` (a mockup's markup has page-check
 findings), `COLAB_BLOCK_ATTACHMENT` ([attachments](#attachments-on-a-page-of-blocks)),
 `COLAB_CAPACITY`, and `COLAB_INPUT_INVALID` for anything else.
+The CLI's message names the operation by its number from 1, its block ID and the reason.
 
 #### Question description (#7436)
 

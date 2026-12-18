@@ -378,6 +378,9 @@ func blockTree(blocks object, all bool) []object {
 		}
 		row := maps.Clone(b)
 		row["id"] = id
+		if b["deleted"] == nil && colabschema.BlockHidden(blocks, id) {
+			row["hidden"] = true
+		}
 		parent := row["parent"].(string)
 		children[parent] = append(children[parent], row)
 	}
@@ -493,6 +496,9 @@ func (c *command) block(ctx context.Context, args []string) error {
 				}
 			}
 			shown["id"], shown["base"], shown["depth"] = key, base, 0
+			if b["deleted"] == nil && colabschema.BlockHidden(blocks, key) {
+				shown["hidden"] = true
+			}
 			return c.print(object{"pageId": id, "revision": v.Revision, "block": shown})
 		})
 	}

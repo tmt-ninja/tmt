@@ -44,7 +44,7 @@ the operation refuses if the page has changed since that revision.
 ```sh
 tmt colab block types --json                                           # every admitted type, props and example
 tmt colab page create --title 'Release notes' --json                   # prints pageId
-tmt colab block ls PAGE --json                                         # the tree; --all adds deleted blocks
+tmt colab block ls PAGE --json                                         # the tree; --all adds deleted and hidden blocks
 tmt colab block get PAGE BLOCK --json                                  # one block, with its text as base
 tmt colab block link PAGE BLOCK                                        # stable token for a same-page reply
 tmt colab block insert PAGE --type heading --props '{"level":2}' --text 'Plan' --json   # prints blockIds
@@ -168,6 +168,14 @@ admitted without an attachment, but the page never fetches or draws it and shows
 in its place. Use full IDs if prefixes collide. `block detach PAGE ID` also drops it from the
 page's list; detaching one a live block still shows is refused.
 
+## Edit in place
+
+Change a block; do not delete it and insert a new one. The same block keeps its ID, comments, answers
+and to-do number, while a deleted block stays in the page's stored state for at least seven days and
+makes the page larger. Use `text` for its words, `props` for its settings, `retype` for its type and
+`move` for its place. To rewrite a section, reuse its blocks and insert or delete only the difference.
+Delete only what is really gone, and do a cleanup as one `block batch` of `delete` ops.
+
 ## Change text
 
 - A small change: `block text PAGE BLOCK --find 'old' --replace 'new'`. `old` must occur exactly once
@@ -245,6 +253,8 @@ does not hold one it names.
 ## Limits and deleting
 
 A page holds 2048 blocks, deleted ones included; text is at most 64 KiB per block. `delete` hides a
-block and what is under it; `restore` brings it back for seven days. After that, or when the page
+block and what is under it, so delete a card alone, without its children; `block ls --all` marks
+those children `hidden`. `restore` brings it back for seven days. After that, or when the page
 fills, compaction removes it for good and any op naming it answers `COLAB_BLOCK_NOT_FOUND`.
 `COLAB_CAPACITY` names a limit you passed; `COLAB_INPUT_INVALID` a value the type's schema refuses.
+A refused batch names the operation's number, its block and the reason, and writes nothing.

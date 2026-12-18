@@ -10,6 +10,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 )
 
 // Keep tombstones in the match set so an old short link cannot silently
@@ -78,8 +79,7 @@ func checkBlock(ctx context.Context, o *page.Owner, id, block string) error {
 
 func linkableBlock(blocks object, block string) error {
 	entry, ok := blocks[block].(object)
-	_, deleted := entry["deleted"]
-	if !ok || deleted || entry["type"] == "row" {
+	if !ok || colabschema.BlockHidden(blocks, block) || entry["type"] == "row" {
 		return errors.New("COLAB_BLOCK_NOT_FOUND")
 	}
 	return nil

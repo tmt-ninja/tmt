@@ -793,22 +793,37 @@ describe('paste (#6742)', () => {
     ]);
     roundTrip(tree.flat() as BlockRecord[], paste.ops);
   });
-  it('replaces an empty paragraph, so a pasted heading stays a heading', () => {
+  it('turns an empty paragraph into the first pasted block and leaves nothing deleted', () => {
     const tree = new BlockTree([block('e', 'F', PAGE_PARENT, { text: '' }), block('two', 'V')]);
     const blocks = [
-      { type: 'heading' as const, text: 'Title', marks: [], props: { level: 2 } },
+      {
+        type: 'heading' as const,
+        text: 'Title',
+        marks: [{ from: 0, to: 5, mark: 'italic' as const }],
+        props: { level: 2 },
+      },
       { type: 'paragraph' as const, text: 'Body', marks: [] },
     ];
-    const paste = pasteBlocks(tree, 'e', { from: 0, to: 0 }, undefined, blocks, ['a', 'b']);
-    // The empty paragraph goes after the pasted blocks are placed beside it.
-    expect(paste.ops.at(-1)).toEqual({ op: 'delete', id: 'e' });
-    expect(paste).toMatchObject({ focus: 'b', text: 'Body', caret: 4 });
-    const after = new BlockTree(apply(tree.flat() as BlockRecord[], paste.ops));
-    expect(after.children().map((entry) => [entry.id, entry.type])).toEqual([
-      ['a', 'heading'],
-      ['b', 'paragraph'],
-      ['two', 'paragraph'],
-    ]);
+    // A filter typed and not sent yet is gone with the paste.
+    for (const typed of [undefined, { text: '', base: '' }]) {
+      const paste = pasteBlocks(tree, 'e', { from: 0, to: 0 }, typed, blocks, ['b']);
+      expect(paste.ops).toEqual([
+        { op: 'text', id: 'e', set: 'Title', base: '', overlap: 'both' },
+        { op: 'retype', id: 'e', type: 'heading', props: { level: 2 } },
+        { op: 'text', id: 'e', format: { from: 0, to: 5, mark: 'italic', value: true } },
+        { op: 'insert', id: 'b', type: 'paragraph', parent: PAGE_PARENT, after: 'e', text: 'Body' },
+      ]);
+      expect(paste).toMatchObject({ focus: 'b', text: 'Body', caret: 4 });
+      const after = new BlockTree(apply(tree.flat() as BlockRecord[], paste.ops));
+      expect(after.children().map((entry) => [entry.id, entry.type, entry.text])).toEqual([
+        ['e', 'heading', 'Title'],
+        ['b', 'paragraph', 'Body'],
+        ['two', 'paragraph', 'two'],
+      ]);
+      roundTrip(tree.flat() as BlockRecord[], paste.ops);
+    }
+    const one = pasteBlocks(tree, 'e', { from: 0, to: 0 }, undefined, blocks.slice(0, 1), []);
+    expect(one).toMatchObject({ focus: 'e', text: 'Title', caret: 5 });
   });
 });
 

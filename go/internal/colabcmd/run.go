@@ -117,6 +117,10 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, app fs.FS) in
 		if errors.As(err, &diagrams) {
 			code = "COLAB_INPUT_INVALID"
 		}
+		var refused *colabschema.BlockRefused
+		if errors.As(err, &refused) {
+			code = refused.Code
+		}
 		// A page check refusal carries its whole report, on stdout as Rust
 		// prints it, so a script reads the findings with the error.
 		var cleanup *releaseFailure

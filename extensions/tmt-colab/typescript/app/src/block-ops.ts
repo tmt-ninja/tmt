@@ -218,8 +218,8 @@ export function splitBlock(
 /** The ops of a paste that makes blocks (#6742), as one gesture, and the block and caret the editor
  * goes to after it. The first pasted block's text joins the text before `range` in `id`; the rest
  * follow as new blocks (`ids`, one each) in the same parent, the last one taking the text after
- * `range`. An empty paragraph is replaced: every pasted block is new, and the paragraph goes. Marks
- * are set explicitly over each block's final text, so pasted text never takes a neighbour's marks. */
+ * `range`. An empty paragraph turns into the first pasted block in place, so the paste leaves no
+ * deleted block behind. Marks are set explicitly over each block's final text, so pasted text never takes a neighbour's marks. */
 export function pasteBlocks(
   tree: BlockTree,
   id: string,
@@ -238,8 +238,7 @@ export function pasteBlocks(
   const head = scalars.slice(0, range.from).join('');
   const tail = scalars.slice(range.to).join('');
   const length = (value: string) => [...value].length;
-  const replace = block.type === 'paragraph' && !head && !tail;
-  const made = replace ? blocks : blocks.slice(1);
+  const made = blocks.slice(1);
   if (ids.length !== made.length) throw new Error('One new ID per pasted block.');
   const formats = (target: string, pasted: PastedBlock, by: number): BlockOp[] =>
     pasted.marks.map((mark) => ({
@@ -254,12 +253,12 @@ export function pasteBlocks(
     }));
   const ops: BlockOp[] = [];
   let after = id;
-  if (!replace) {
-    const first = blocks[0]!;
-    const set = head + first.text;
-    if (set !== base) ops.push({ op: 'text', id, set, base, overlap: 'both' });
-    ops.push(...markOps(id, marks, 0, range.from, 0), ...formats(id, first, length(head)));
-  }
+  const first = blocks[0]!;
+  const set = head + first.text;
+  if (set !== base) ops.push({ op: 'text', id, set, base, overlap: 'both' });
+  if (block.type === 'paragraph' && !head && !tail && first.type !== 'paragraph')
+    ops.push({ op: 'retype', id, type: first.type, ...(first.props && { props: first.props }) });
+  ops.push(...markOps(id, marks, 0, range.from, 0), ...formats(id, first, length(head)));
   made.forEach((pasted, at) => {
     const last = at === made.length - 1;
     const own = ids[at]!;
@@ -277,8 +276,6 @@ export function pasteBlocks(
       ops.push(...markOps(own, marks, range.to, scalars.length, length(pasted.text) - range.to));
     after = own;
   });
-  // The empty paragraph goes last: the pasted blocks are placed after it first.
-  if (replace) ops.push({ op: 'delete', id });
   const focus = after;
   const lastText = made.length ? made[made.length - 1]!.text : blocks[0]!.text;
   return {

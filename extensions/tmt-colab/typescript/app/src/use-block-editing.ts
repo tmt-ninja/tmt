@@ -1453,6 +1453,33 @@ export function useBlockEditing(
     },
     [flush, out, typedOps],
   );
+  /** Turns the focused paragraph into another text type in place, showing `text` with the caret at
+   * `at`. Refused, it shows `lead` and what it held by then, as a paragraph again. */
+  const turnFocused = useCallback(
+    async (
+      current: BlockTextSync,
+      retype: BlockOp,
+      text: string,
+      { at = 0, lead = '', marks = [] }: { at?: number; lead?: string; marks?: BlockOp[] } = {},
+    ) => {
+      const literal = current.text;
+      current.typed(text);
+      const ops = [...typedOps(current, false), retype, ...marks];
+      showRef.current(current, { text, caret: at, from: literal, dropped: false });
+      if (!(await out(current, ops)) && sync.current === current) {
+        const shown = current.text;
+        const restored = lead + shown;
+        current.typed(restored);
+        showRef.current(current, {
+          text: restored,
+          caret: [...lead].length + caret.current,
+          from: shown,
+          dropped: false,
+        });
+      }
+    },
+    [out, typedOps],
+  );
   /** A block-start marker converts the paragraph. Undo restores the literal marker as one step,
    * even if the typing had not reached the page. */
   const convertStart = useCallback(
@@ -1508,22 +1535,9 @@ export function useBlockEditing(
         ...(props && { props }),
       };
       history.current.record(new BlockTree([before]), [current.operation(text, literal), retype]);
-      current.typed(text);
-      const ops = [...typedOps(current, false), retype];
-      showRef.current(current, { text, caret: 0, from: literal, dropped: false });
-      if (!(await out(current, ops)) && sync.current === current) {
-        const shown = current.text;
-        const restored = marker + shown;
-        current.typed(restored);
-        showRef.current(current, {
-          text: restored,
-          caret: marker.length + caret.current,
-          from: shown,
-          dropped: false,
-        });
-      }
+      await turnFocused(current, retype, text, { lead: marker });
     },
-    [flush, open, out, typedOps],
+    [flush, open, out, turnFocused, typedOps],
   );
   /** A URL pasted over a selected range links the range. */
   const pasteUrl = useCallback(
@@ -1595,13 +1609,12 @@ export function useBlockEditing(
         await out(current, [...typing, ...marks]);
         return;
       }
-      const made = blocks.length + (block.type === 'paragraph' && !rest ? 0 : -1);
-      const ids = Array.from({ length: made }, () => crypto.randomUUID());
+      const ids = blocks.slice(1).map(() => crypto.randomUUID());
       const {
         ops,
         focus,
         text,
-        caret: at,
+        caret: caretAt,
       } = pasteBlocks(
         before,
         current.id,
@@ -1611,9 +1624,15 @@ export function useBlockEditing(
         ids,
       );
       history.current.record(before, ops);
+      if (focus === current.id) {
+        // One block into an empty paragraph, which turned into it in place.
+        const at = ops.findIndex((op) => op.op === 'retype');
+        await turnFocused(current, ops[at]!, text, { at: caretAt, marks: ops.slice(at + 1) });
+        return;
+      }
       arriving.current = focus;
       const into = new BlockTextSync(focus, text);
-      open(into, at);
+      open(into, caretAt);
       handoff.current = { from: current.id, text: current.text, at: range.from, to: into };
       if (!(await out(undefined, ops))) {
         // Refused: nothing changed on the page. The person's text goes back where it was.
@@ -1626,7 +1645,7 @@ export function useBlockEditing(
         }
       }
     },
-    [open, out, flush, typedOps],
+    [open, out, flush, turnFocused, typedOps],
   );
   /** Text or HTML pasted into the focused block: blocks when it holds structure, else the editor's
    * own paste. A paste too large to make blocks of goes in as plain text, with a notice. */
@@ -1663,8 +1682,8 @@ export function useBlockEditing(
     [pasteInto],
   );
 
-  /** The insert menu's choice: a new block of its type replaces the slash paragraph (a block's
-   * type is fixed once made), focused when it holds text; a paragraph just clears the slash. */
+  /** The insert menu's choice: the slash paragraph turns into another text type in place, and a
+   * new block of any other type replaces it. A paragraph just clears the slash. */
   const pick = useCallback(
     async (entry: string) => {
       const insert = insertAtRef.current;
@@ -1712,6 +1731,15 @@ export function useBlockEditing(
       clearTimeout(timer.current);
       await inflight.current;
       if (sync.current !== current) return;
+      const block = treeRef.current.get(current.id);
+      if (block?.type === 'paragraph' && (RETYPE_TYPES as readonly string[]).includes(type)) {
+        const props = insertProps(entry, type);
+        const retype: BlockOp = { op: 'retype', id: block.id, type, ...(props && { props }) };
+        // Undo gives back the empty paragraph the menu opened in, without the typed filter.
+        history.current.record(new BlockTree([{ ...block, text: '', marks: [] }]), [retype]);
+        await turnFocused(current, retype, '');
+        return;
+      }
       const newId = crypto.randomUUID();
       const text = TEXT_TYPES.has(type);
       const question = type === 'question';
@@ -1737,7 +1765,7 @@ export function useBlockEditing(
       }
       if (!(await out(undefined, ops)) && arriving.current === focus) arriving.current = undefined;
     },
-    [open, out, flush],
+    [open, out, flush, turnFocused],
   );
 
   /** A notice in the status line, in place of a delete's. */
