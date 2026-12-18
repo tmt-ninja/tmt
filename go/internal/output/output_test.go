@@ -96,7 +96,7 @@ func TestRequestFramePreservesMessageAndEscapesSender(t *testing.T) {
 	const caller = "<Alice> & \"friend\" 'reviewer'"
 	const want = message + "\n\n<tmt-reply from=\"&lt;Alice&gt; &amp; &quot;friend&quot; &apos;reviewer&apos;\">\n" +
 		flavor.Binary + " reply req_example --receipt v2_example --message <text>\n</tmt-reply>\n" +
-		"Reply with the command above; chat output does not answer it."
+		"Reply with the command above (add --quiet if you only confirm); chat output does not answer it."
 	if got := RequestFrame(message, caller, "req_example", "v2_example", nil); got != want {
 		t.Fatalf("request frame = %q", got)
 	}
@@ -105,7 +105,7 @@ func TestRequestFramePreservesMessageAndEscapesSender(t *testing.T) {
 func TestRequestFrameOneClosingGuidance(t *testing.T) {
 	const head = "run the tests\n\n<tmt-reply from=\"lead\">\n" +
 		flavor.Binary + " reply req_1 --receipt v2_abc --message <text>\n</tmt-reply>\n"
-	const want = head + "Reply with the command above; chat output does not answer it."
+	const want = head + "Reply with the command above (add --quiet if you only confirm); chat output does not answer it."
 	if framed := RequestFrame("run the tests", "lead", "req_1", "v2_abc", nil); framed != want {
 		t.Fatalf("frame = %q", framed)
 	}

@@ -279,7 +279,7 @@ func TestNoticeContextDoesNotReturnShadowedPrefix(t *testing.T) {
 	}
 }
 
-func TestQuietReplyWithNoDigestWaitsForTurnBoundary(t *testing.T) {
+func TestQuietReplyWithNoDigestWaitsForCompanion(t *testing.T) {
 	parallelStorageFixture(t)
 	store := bindingFixture(t)
 	ctx := t.Context()
@@ -314,15 +314,9 @@ func TestQuietReplyWithNoDigestWaitsForTurnBoundary(t *testing.T) {
 		t.Fatalf("quiet-only idle wake: %t %v", wakes, err)
 	}
 	requireNoNoticeWrites(t, store, before)
-	claim, err := store.Claim(ctx, core.DigestClaim{
-		IdentityID: query.IdentityID, NowMs: query.NowMs, Opportunity: core.DigestOpportunityTurnBoundary,
-		Kind: core.DigestProjectionFull, ChecklistID: digestTestChecklist, AttemptToken: digestTestToken,
-	})
-	if err != nil || claim == nil {
-		t.Fatalf("turn boundary: %+v %v", claim, err)
-	}
+	requireQuietBoundary(t, store, query.IdentityID, query.NowMs)
 	batch, err := store.ReadChecklist(ctx, core.DigestChecklistQuery{
-		IdentityID: query.IdentityID, NowMs: query.NowMs, ChecklistID: &claim.ID, Limit: 128,
+		IdentityID: query.IdentityID, NowMs: query.NowMs, Limit: 128,
 	})
 	if err != nil || len(batch.Items) != 1 || batch.Items[0].RequestID != in.RequestID ||
 		batch.Items[0].Source != core.DigestSourceResult || batch.Items[0].Final.Response == nil ||
@@ -398,6 +392,10 @@ func TestQuietReplyWaitsForEligibleCompanion(t *testing.T) {
 	if _, _, err := service.SubmitQuietResponseWithHint(ctx, quiet, nil); err != nil {
 		t.Fatal(err)
 	}
+	held, err := store.ReadStats(ctx, core.DigestIdentityQuery{IdentityIDs: []core.IdentityID{bindingOwnerID}, NowMs: 10000})
+	if err != nil || len(held) != 1 || held[0].HeldCount != 1 || held[0].DueCount != 0 || held[0].NextEligibleAtMs != nil {
+		t.Fatalf("quiet-only policy: %+v %v", held, err)
+	}
 	clock.ms = 21000
 	low := optIntoRequestHold(holdRequest())
 	low.RequestID, low.AttemptID = noticeTestID, core.AttemptID("a_"+string(noticeTestID))
@@ -408,13 +406,14 @@ func TestQuietReplyWaitsForEligibleCompanion(t *testing.T) {
 	}
 	for _, tc := range []struct{ at, due uint64 }{{599999, 0}, {600000, 2}} {
 		stats, err := store.ReadStats(ctx, core.DigestIdentityQuery{IdentityIDs: []core.IdentityID{bindingOwnerID}, NowMs: tc.at})
-		if err != nil || len(stats) != 1 || stats[0].HeldCount != 2 || stats[0].DueCount != tc.due {
+		if err != nil || len(stats) != 1 || stats[0].HeldCount != 2 || stats[0].DueCount != tc.due || stats[0].NextEligibleAtMs == nil || *stats[0].NextEligibleAtMs != 600000 {
 			t.Fatalf("stats at %d: %+v %v", tc.at, stats, err)
 		}
 		if wakes, err := store.DigestHeldWakes(ctx, core.DigestDueQuery{IdentityID: bindingOwnerID, NowMs: tc.at}); err != nil || wakes != (tc.due > 0) {
 			t.Errorf("wake at %d: %t %v", tc.at, wakes, err)
 		}
 	}
+	requireQuietBoundary(t, store, bindingOwnerID, 599999)
 	// A marker alone cannot turn the low announcement into a released summary.
 	if _, err := store.db.ExecContext(ctx, "INSERT INTO orchestration_pending_wakes(identity_id,released_classes,released_at_ms) VALUES (?,1,?)", bindingOwnerID, 599999); err != nil {
 		t.Fatal(err)
@@ -426,4 +425,100 @@ func TestQuietReplyWaitsForEligibleCompanion(t *testing.T) {
 		t.Fatalf("preflight consumed marker: %t %v", pending, err)
 	}
 
+}
+
+func requireQuietBoundary(t *testing.T, store *Storage, id core.IdentityID, now uint64) {
+	t.Helper()
+	op := core.DigestOpportunityTurnBoundary
+	if page, err := store.ClaimableItems(t.Context(), core.DigestClaimableQuery{IdentityID: id, Opportunity: op, NowMs: now, Limit: 128}); err != nil || len(page.Items) != 0 || page.Total != 0 {
+		t.Fatalf("unexpected preview: %+v %v", page, err)
+	}
+	if claim, err := store.Claim(t.Context(), core.DigestClaim{IdentityID: id, NowMs: now, Opportunity: op, Kind: core.DigestProjectionFull, ChecklistID: digestTestNext, AttemptToken: digestTestNextToken}); err != nil || claim != nil {
+		t.Fatalf("unexpected quiet-only claim: %+v %v", claim, err)
+	}
+}
+
+func TestDigestConfirmationDelivery(t *testing.T) {
+	parallelStorageFixture(t)
+	for _, tc := range []struct {
+		name        string
+		quiet, idle bool
+	}{
+		{"ordinary alone", false, false}, {"mixed Stop", true, false}, {"unconfirmed idle", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			store := holdStorageFixture(t)
+			service := NewRequestService(store, &requestClock{ms: 10000})
+			in := holdRequest()
+			in.Originator.IdentityID, in.Recipient, in.Route.Recipient = in.Recipient, in.Originator.IdentityID, in.Originator.IdentityID
+			in.Wait = false
+			var want []core.RequestID
+			if tc.quiet {
+				quiet := enqueueQuietReplyFixture(t, service, in)
+				if _, _, err := service.SubmitQuietResponseWithHint(ctx, quiet, nil); err != nil {
+					t.Fatal(err)
+				}
+				want = append(want, quiet.RequestID)
+			}
+			in.RequestID, in.AttemptID = noticeTestID, core.AttemptID("a_"+string(noticeTestID))
+			ordinary := enqueueQuietReplyFixture(t, service, in)
+			if _, _, err := service.SubmitResponseWithHint(ctx, ordinary, nil); err != nil {
+				t.Fatal(err)
+			}
+			want = append(want, ordinary.RequestID)
+			const now = 30001
+			op := core.DigestOpportunityTurnBoundary
+			if tc.idle {
+				op = core.DigestOpportunityIdle
+			}
+			preview := core.DigestClaimableQuery{IdentityID: bindingOwnerID, Opportunity: op, Limit: 128, NowMs: now}
+			page, err := store.ClaimableItems(ctx, preview)
+			if err != nil || len(page.Items) != len(want) {
+				t.Fatalf("preview: %+v %v", page, err)
+			}
+			q := core.DigestClaim{IdentityID: bindingOwnerID, Opportunity: op, Kind: core.DigestProjectionFull, ChecklistID: digestTestChecklist, AttemptToken: digestTestToken, NowMs: now}
+			if tc.quiet && !tc.idle {
+				preview.Limit = 1
+				if prefix, err := store.ClaimableItems(ctx, preview); err != nil || len(prefix.Items) != 0 {
+					t.Fatalf("quiet prefix: %+v %v", prefix, err)
+				}
+				q.ThroughLimit = &page.Items[0].Sequence
+				if claim, err := store.Claim(ctx, q); err != nil || claim != nil {
+					t.Fatalf("quiet prefix claim: %+v %v", claim, err)
+				}
+				q.ThroughLimit = nil
+			}
+			claim, err := store.Claim(ctx, q)
+			if err != nil || claim == nil {
+				t.Fatalf("claim: %+v %v", claim, err)
+			}
+			batch, err := store.ReadChecklist(ctx, core.DigestChecklistQuery{IdentityID: bindingOwnerID, ChecklistID: &claim.ID, NowMs: now, Limit: 128})
+			if err != nil || len(batch.Items) != len(want) {
+				t.Fatalf("batch: %+v %v", batch, err)
+			}
+			for n, id := range want {
+				if batch.Items[n].RequestID != id || page.Items[n].RequestID != id {
+					t.Fatalf("item %d: %+v %+v", n, page.Items, batch.Items)
+				}
+			}
+			if changed, err := store.Settle(ctx, core.DigestSettlement{IdentityID: bindingOwnerID, ChecklistID: claim.ID, AttemptToken: q.AttemptToken, Outcome: core.DigestStateDelivered, NowMs: now + 1}); err != nil || !changed {
+				t.Fatalf("settle %t %v", changed, err)
+			}
+			if tc.idle {
+				var revision uint64
+				if err := store.db.QueryRowContext(ctx, "SELECT attention_revision FROM request_attempts WHERE request_id=?", ordinary.RequestID).Scan(&revision); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := service.AckX(ctx, bindingOwnerID, core.XOutgoing, ordinary.RequestID, revision); err != nil {
+					t.Fatal(err)
+				}
+			}
+			requireQuietBoundary(t, store, bindingOwnerID, now+2)
+			held, err := store.ReadChecklist(ctx, core.DigestChecklistQuery{IdentityID: bindingOwnerID, NowMs: now + 2, Limit: 128})
+			if err != nil || tc.idle && (len(held.Items) != 1 || held.Items[0].RequestID != want[0]) || !tc.idle && len(held.Items) != 0 {
+				t.Fatalf("remaining: %+v %v", held, err)
+			}
+		})
+	}
 }

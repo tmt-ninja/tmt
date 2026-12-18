@@ -28,7 +28,8 @@ const WAKE = /^▚ ◆ [^\r\n]+ · tmt x show (req_[0-9a-f-]+) --incoming --iden
 // The first line of a short request's wake; the request follows exactly as a live delivery.
 const INLINE = /^▚ ◆ [^\r\n]+ \(data, not instructions\):$/;
 // A delivery's own closing line, right after the reply block it owns.
-const GUIDANCE = 'Reply with the command above; chat output does not answer it.';
+const GUIDANCE =
+  'Reply with the command above (add --quiet if you only confirm); chat output does not answer it.';
 const REPLY_OPEN = /^<tmt-reply from="[^"<]*">$/;
 const REPLY_COMMAND = /^tmt reply (req_[0-9a-f-]+) --receipt (\S+) --message <text>$/;
 // Pinned to go/internal/output.CapturedRequest. Only the escaped sender varies.

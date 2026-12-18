@@ -31,7 +31,7 @@ func Run(dir, binary string) error {
 			return nil
 		case "crash":
 			os.Exit(17)
-		case "start", "switch", "prompt", "late-stop", "stop", "rebind":
+		case "start", "switch", "prompt", "late-stop", "stop", "digest-stop", "rebind":
 		default:
 			return fmt.Errorf("unexpected stage %q", step)
 		}
@@ -40,6 +40,9 @@ func Run(dir, binary string) error {
 			return err
 		}
 		actions := [][]string{{"__hook", provider}}
+		if step == "digest-stop" {
+			actions = [][]string{{"__digest-hook", provider, "--discover-launch"}}
+		}
 		if step == "rebind" {
 			actions = [][]string{{"unbind", "--json"}, {"name", "Worker", "--json"}}
 		}
@@ -50,6 +53,9 @@ func Run(dir, binary string) error {
 			cmd.Stdin = bytes.NewReader(data)
 			cmd.Env = append(os.Environ(), fmt.Sprintf("CLAUDE_PID=%d", os.Getpid()), marker+"=55555555-5555-4555-8555-555555555555")
 			out, err := cmd.CombinedOutput()
+			if step == "digest-stop" {
+				result = out
+			}
 			cancel()
 			if err != nil {
 				result = fmt.Appendf(nil, "%v: %s", err, out)

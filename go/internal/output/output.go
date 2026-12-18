@@ -226,11 +226,11 @@ func ReplyCommand(requestID, receipt string) string {
 
 // ClosingGuidance is what a single delivery says once after its reply
 // command (native request_frame.rs CLOSING_GUIDANCE).
-const ClosingGuidance = "Reply with the command above; chat output does not answer it."
+const ClosingGuidance = "Reply with the command above (add --quiet if you only confirm); chat output does not answer it."
 
 // SharedClosingGuidance is what a Digest paste says once, after its last
 // item, for every request in it (native SHARED_CLOSING_GUIDANCE).
-const SharedClosingGuidance = "Answer each request with its own reply command above; chat output does not answer it."
+const SharedClosingGuidance = "Answer each request with its own reply command above (add --quiet if you only confirm); chat output does not answer it."
 
 // EscapeFrameText quotes reserved delivery markers in display fields only.
 // Apply it before measuring the rendered frame, never to retained content or

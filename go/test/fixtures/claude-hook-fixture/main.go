@@ -277,8 +277,8 @@ func receiveDelivery(input io.Reader) ([]string, error) {
 			line = strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r")
 			lines = append(lines, line)
 			if strings.HasPrefix(line, "<tmt-request ") && strings.HasSuffix(line, "</tmt-request>") ||
-				strings.HasPrefix(line, "Reply with the command above; chat output does not answer it.") ||
-				strings.HasPrefix(line, "Answer each request with its own reply command above; chat output does not answer it.") {
+				strings.HasPrefix(line, "Reply with the command above (add --quiet if you only confirm); chat output does not answer it.") ||
+				strings.HasPrefix(line, "Answer each request with its own reply command above (add --quiet if you only confirm); chat output does not answer it.") {
 				return lines, nil
 			}
 		}

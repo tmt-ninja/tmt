@@ -25,6 +25,10 @@ const digestNone = "0"
 const digestPending = "i.identity_id=?1 AND i.checklist_id IS NULL AND i.sequence<=?2 AND a.retention_expires_at_ms>?3"
 const digestUnconfirmed = "c.identity_id=?1 AND c.projection='full' AND c.state='delivered' AND c.opportunity='idle' AND c.confirmed_at_ms IS NULL"
 
+func digestPendingRange() digestEligibility {
+	return digestEligibility{through: core.MaxJSSafeInteger, selection: digestAll, pending: digestPending + " AND " + digestStillWaiting}
+}
+
 func digestEligibilityFor(r records, identity *core.Identity, policy *core.DigestPolicy, cal digestCalendar, op core.DigestOpportunity, now uint64) (digestEligibility, error) {
 	var read digestEligibilityReader
 	return read.eligibility(r, identity, policy, cal, op, now, nil)
@@ -38,7 +42,7 @@ type digestEligibilityReader struct {
 }
 
 func (read *digestEligibilityReader) eligibility(r records, identity *core.Identity, policy *core.DigestPolicy, cal digestCalendar, op core.DigestOpportunity, now uint64, dueThrough *uint64) (digestEligibility, error) {
-	e := digestEligibility{through: core.MaxJSSafeInteger, selection: digestAll, pending: digestPending + " AND " + digestStillWaiting}
+	e := digestPendingRange()
 	if read.priorities == nil {
 		present, err := digestTables(r, false)
 		if err != nil {
@@ -99,20 +103,46 @@ func (e digestEligibility) selectedFrom() string {
 	return " FROM focus_items i JOIN request_attempts a USING(request_id) WHERE " + e.pending + " AND (" + e.selection + ")"
 }
 
-func digestSelectedCount(r records, id core.IdentityID, e digestEligibility, now uint64) (core.DigestDue, error) {
+// Quiet results may join a delivery but cannot open one. Apply this to
+// the selected prefix, after the opportunity, watermark and priority gates.
+const digestOpens = `NOT (i.source='result' AND EXISTS(SELECT 1 FROM quiet_responses q WHERE q.request_id=i.request_id))`
+
+func digestSelectedCount(r records, id core.IdentityID, e digestEligibility, now uint64, requireOpener bool) (core.DigestDue, error) {
 	var count core.DigestDue
-	err := r.one("SELECT COUNT(*),COALESCE(MAX(i.sequence),0)"+e.selectedFrom(),
+	total := "COUNT(*)"
+	if requireOpener {
+		total = "CASE WHEN MAX(" + digestOpens + ") THEN COUNT(*) ELSE 0 END"
+	}
+	err := r.one("SELECT "+total+",COALESCE(MAX(i.sequence),0)"+e.selectedFrom(),
 		id, e.through, now).Scan(&count.HeldCount, &count.ThroughSequence)
 	return count, err
 }
 
-// A quiet result may join a batch but cannot open one. Test the
-// selected range, including its opportunity, watermark and priority gates.
 func digestWakeableCount(r records, id core.IdentityID, e digestEligibility, now uint64) (uint64, error) {
-	const opens = `NOT (i.source='result' AND EXISTS(SELECT 1 FROM quiet_responses q WHERE q.request_id=i.request_id))`
-	var count uint64
-	err := r.one("SELECT CASE WHEN MAX("+opens+") THEN COUNT(*) ELSE 0 END"+e.selectedFrom(), id, e.through, now).Scan(&count)
-	return count, err
+	count, err := digestSelectedCount(r, id, e, now, true)
+	return count.HeldCount, err
+}
+
+// Preview includes unconfirmed and stale items still attached to earlier
+// checklists. Check the exact fitted page without releasing them on a read.
+func digestPreviewOpens(r records, items []digestItemRow) (bool, error) {
+	if len(items) == 0 {
+		return false, nil
+	}
+	sequences := make([]uint64, 0, len(items))
+	for _, item := range items {
+		if item.Source != core.DigestSourceResult {
+			return true, nil
+		}
+		sequences = append(sequences, item.Sequence)
+	}
+	encoded, err := json.Marshal(sequences)
+	if err != nil {
+		return false, err
+	}
+	var opens bool
+	err = r.one("SELECT EXISTS(SELECT 1 FROM focus_items i WHERE i.sequence IN (SELECT value FROM json_each(?)) AND "+digestOpens+")", string(encoded)).Scan(&opens)
+	return opens, err
 }
 
 func (s *Storage) ReadStats(ctx context.Context, q core.DigestIdentityQuery) ([]core.DigestStats, error) {
@@ -170,7 +200,7 @@ func (read *digestEligibilityReader) stats(r records, identity *core.Identity, c
 			var boundary *uint64
 			if err := r.one(`SELECT MIN(CASE WHEN i.source='incoming' THEN dp.eligible_ms ELSE i.created_at_ms-i.created_at_ms%600000+600000 END)
  FROM focus_items i JOIN digest_priorities dp USING(request_id) JOIN request_attempts a USING(request_id)
- WHERE i.identity_id=?1 AND i.checklist_id IS NULL AND a.retention_expires_at_ms>?2 AND (dp.effective='low' OR i.source!='incoming')`, id, now).Scan(&boundary); err != nil {
+ WHERE i.identity_id=?1 AND i.checklist_id IS NULL AND a.retention_expires_at_ms>?2 AND (dp.effective='low' OR i.source!='incoming') AND `+digestOpens, id, now).Scan(&boundary); err != nil {
 				return stats, err
 			}
 			if boundary != nil {
@@ -180,7 +210,18 @@ func (read *digestEligibilityReader) stats(r records, identity *core.Identity, c
 		if view.Policy != nil {
 			eligible.receiving.consider(now, view.Policy.UntilMs)
 		}
-		stats.NextEligibleAtMs = eligible.receiving.nextChange
+		if eligible.receiving.nextChange != nil {
+			// A policy transition cannot release quiet results alone. Look
+			// beyond the current watermark for a still-pending companion.
+			future := digestPendingRange()
+			count, err := digestWakeableCount(r, id, future, now)
+			if err != nil {
+				return stats, err
+			}
+			if count > 0 {
+				stats.NextEligibleAtMs = eligible.receiving.nextChange
+			}
+		}
 	}
 	return stats, nil
 }
@@ -255,6 +296,16 @@ func (s *Storage) ClaimableItems(ctx context.Context, q core.DigestClaimableQuer
 		}
 		page.Total = uint64(len(selected))
 		selected = selected[:min(uint64(len(selected)), q.Limit)]
+		if q.Opportunity == core.DigestOpportunityTurnBoundary {
+			opens, err := digestPreviewOpens(r, selected)
+			if err != nil {
+				return err
+			}
+			if !opens {
+				page.Total = 0
+				selected = nil
+			}
+		}
 		page.Items, err = hydrateDigestItems(r, selected, q.NowMs)
 		return err
 	})

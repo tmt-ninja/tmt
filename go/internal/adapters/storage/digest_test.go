@@ -95,12 +95,16 @@ func TestDigestSkipsAcknowledgedResultAndAnsweredRequest(t *testing.T) {
 	for _, tc := range digestClaimOpportunities {
 		t.Run(string(tc.op), func(t *testing.T) {
 			ctx := t.Context()
-			store := bindingFixture(t)
+			store := holdStorageFixture(t)
+			// Use a normal result after policy expiry so it opens a delivery
+			// alone until acknowledged.
+			tc.now += 30000
 			service := NewRequestService(store, &requestClock{ms: 11000})
 			in := holdRequest()
+			in.Originator.IdentityID, in.Recipient, in.Route.Recipient = in.Recipient, in.Originator.IdentityID, in.Originator.IdentityID
 			in.Wait = false
 			reply := enqueueQuietReplyFixture(t, service, in)
-			if _, _, err := service.SubmitQuietResponseWithHint(ctx, reply, nil); err != nil {
+			if _, _, err := service.SubmitResponseWithHint(ctx, reply, nil); err != nil {
 				t.Fatal(err)
 			}
 			query := core.DigestClaimableQuery{IdentityID: *in.Originator.IdentityID, Opportunity: tc.op, Limit: 1, NowMs: tc.now}
@@ -114,7 +118,7 @@ func TestDigestSkipsAcknowledgedResultAndAnsweredRequest(t *testing.T) {
 			if _, err := service.SubmitResponse(ctx, core.SubmitResponse{RequestID: id, Receipt: receipt, Body: "done"}); err != nil {
 				t.Fatal(err)
 			}
-			for _, identity := range []core.IdentityID{query.IdentityID, bindingOwnerID} {
+			for _, identity := range []core.IdentityID{bindingOwnerID, bindingOtherID} {
 				query.IdentityID = identity
 				if page, err := store.ClaimableItems(ctx, query); err != nil || len(page.Items) != 0 {
 					t.Fatalf("obsolete preview for %s: %+v %v", identity, page, err)

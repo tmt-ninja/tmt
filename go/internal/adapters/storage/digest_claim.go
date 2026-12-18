@@ -163,7 +163,7 @@ func claimFullDigest(r records, identity *core.Identity, q core.DigestClaim, cal
 			return nil, err
 		}
 	}
-	count, err := digestSelectedCount(r, identity.ID, e, q.NowMs)
+	count, err := digestSelectedCount(r, identity.ID, e, q.NowMs, q.Opportunity == core.DigestOpportunityTurnBoundary)
 	if err != nil || count.HeldCount == 0 {
 		return nil, err
 	}

@@ -522,23 +522,35 @@ func TestDigestClosingAndQueuedWakeBoundaryMatchesNative(t *testing.T) {
 		}
 		// dispatch.create does not create a reply-notification row on either
 		// runtime. Use a detached talk for the result-only checklist.
-		const request = "Request with a quiet result"
-		talk := w.run(w.outside, nil, "talk", "Peer", request, "--detach", "--identity", "Sender", "--json")
-		var queued struct{ RequestID string }
-		if err := json.Unmarshal(talk.Stdout, &queued); err != nil || talk.ExitCode != 0 || !strings.HasPrefix(queued.RequestID, "req_") {
-			t.Fatalf("notified talk: %d %s %s (%v)", talk.ExitCode, talk.Stdout, talk.Stderr, err)
+		invoke("digest.policy.set", map[string]any{"identityId": sender, "ownerIdentityId": lead, "setterIdentityId": lead,
+			"expectedRevision": 0, "untilMs": time.Now().UnixMilli() + 3_600_000}, "", &ignored)
+		reply := func(request, answer, fence string, flags ...string) string {
+			t.Helper()
+			talk := w.run(w.outside, nil, "talk", "Peer", request, "--detach", "--identity", "Sender", "--json")
+			var queued struct{ RequestID string }
+			if err := json.Unmarshal(talk.Stdout, &queued); err != nil || talk.ExitCode != 0 || !strings.HasPrefix(queued.RequestID, "req_") {
+				t.Fatalf("notified talk: %d %s %s (%v)", talk.ExitCode, talk.Stdout, talk.Stderr, err)
+			}
+			transcript := readThrough(fence)
+			deliveredTalk, ok := strings.CutPrefix(transcript, all)
+			all = transcript
+			talkReceipt := receipt.FindStringSubmatch(deliveredTalk)
+			if !ok || len(talkReceipt) != 2 || !strings.Contains(deliveredTalk, request) ||
+				!strings.Contains(deliveredTalk, " reply "+queued.RequestID+" ") {
+				t.Fatalf("notified talk did not deliver its reply command: %q", deliveredTalk)
+			}
+			args := append([]string{"reply", queued.RequestID, "--receipt", talkReceipt[1], "--message", answer}, flags...)
+			if res := w.run(w.inPane, nil, args...); res.ExitCode != 0 {
+				t.Fatalf("reply: %d %s %s", res.ExitCode, res.Stdout, res.Stderr)
+			}
+			return queued.RequestID
 		}
-		deliveredTalk, ok := strings.CutPrefix(readThrough("talk-fence"), all)
-		talkReceipt := receipt.FindStringSubmatch(deliveredTalk)
-		if !ok || len(talkReceipt) != 2 || !strings.Contains(deliveredTalk, request) ||
-			!strings.Contains(deliveredTalk, " reply "+queued.RequestID+" ") {
-			t.Fatalf("notified talk did not deliver its reply command: %q", deliveredTalk)
-		}
-		if res := w.run(w.inPane, nil, "reply", queued.RequestID, "--receipt", talkReceipt[1], "--quiet", "--message", "Quiet result only"); res.ExitCode != 0 {
-			t.Fatalf("quiet reply: %d %s %s", res.ExitCode, res.Stdout, res.Stderr)
-		}
-		resultOnly := claim(sender, 1)
-		if !strings.Contains(resultOnly, queued.RequestID) || !strings.Contains(resultOnly, "Quiet result only") || strings.Contains(resultOnly, "--receipt ") ||
+		quiet := reply("Confirm receipt", "Confirmed", "quiet-fence", "--quiet")
+		ordinary := reply("Request with a result", "Ordinary result", "talk-fence")
+		invoke("digest.policy.clear", map[string]any{"identityId": sender, "ownerIdentityId": lead, "setterIdentityId": lead, "expectedRevision": 1}, "", &ignored)
+		resultOnly := claim(sender, 2)
+		if strings.Count(resultOnly, quiet) != 1 || strings.Count(resultOnly, ordinary) != 1 || !strings.Contains(resultOnly, "Confirmed") ||
+			!strings.Contains(resultOnly, "Ordinary result") || strings.Contains(resultOnly, "--receipt ") ||
 			strings.Contains(resultOnly, output.SharedClosingGuidance) || strings.Contains(resultOnly, output.ClosingGuidance) {
 			t.Fatalf("result-only checklist has reply guidance or lost its result: %q", resultOnly)
 		}

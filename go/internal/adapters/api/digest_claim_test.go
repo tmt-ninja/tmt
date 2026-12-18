@@ -247,7 +247,7 @@ func TestDigestAPIClaimsExactHeldRequestAndFlushRefusesOffline(t *testing.T) {
 		}
 		stats(now+120004, 0, 0)
 	})
-	t.Run("quiet result waits for a turn boundary", func(t *testing.T) {
+	t.Run("quiet result waits for a companion", func(t *testing.T) {
 		in.RequestID = "req_7824dc24-aa1b-4b92-a959-4f456f058bc7"
 		in.AttemptID = core.AttemptID("a_" + string(in.RequestID))
 		in.Recipient, in.Route.Recipient = &lead, &lead
@@ -310,8 +310,8 @@ func TestDigestAPIClaimsExactHeldRequestAndFlushRefusesOffline(t *testing.T) {
 		}
 		checkFlush(true)
 		got := call(t, "digest.checklist.claim", fmt.Sprintf(`{"identityId":%q,"opportunity":"turn_boundary"}`, sender))
-		if got.Status != 0 || !strings.Contains(string(got.Body), `"claimed":true`) ||
-			!strings.Contains(string(got.Body), string(in.RequestID)) || !strings.Contains(string(got.Body), answer) {
+		if got.Status != 0 || !strings.Contains(string(got.Body), `"claimed":false`) ||
+			strings.Contains(string(got.Body), string(in.RequestID)) || strings.Contains(string(got.Body), answer) {
 			t.Fatalf("quiet turn-boundary claim = %s", got.Body)
 		}
 	})

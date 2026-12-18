@@ -215,7 +215,8 @@ else console.log('{}');
   }
 }
 
-const CLOSING = 'Reply with the command above; chat output does not answer it.';
+const CLOSING =
+  'Reply with the command above (add --quiet if you only confirm); chat output does not answer it.';
 const REQUEST = 'req_00000000-0000-4000-8000-000000000001';
 
 function inlineWake(body: string[]) {
