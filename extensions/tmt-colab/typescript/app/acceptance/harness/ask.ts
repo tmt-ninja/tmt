@@ -134,6 +134,8 @@ export interface CreatedPage {
   pageId: string;
   /** Root-relative public page path: `/p/<short-id>`. */
   path: string;
+  /** The work number `page create` reports (#7677), when the owner issued one. */
+  workNumber?: string;
 }
 
 /** Create/register/write through the real CLI; fixture registration is explicit, never parsed here. */
@@ -168,7 +170,7 @@ export function createPage(
       registrations.length ? '' : html,
       callerPane,
     ),
-  ) as { pageId: string; path: string };
+  ) as { pageId: string; path: string; workNumber?: string };
   if (registrations.length) {
     for (const question of registrations)
       run(
@@ -194,7 +196,11 @@ export function createPage(
       callerPane,
     );
   }
-  return { pageId: created.pageId, path: created.path };
+  return {
+    pageId: created.pageId,
+    path: created.path,
+    ...(created.workNumber ? { workNumber: created.workNumber } : {}),
+  };
 }
 
 /** Open a created page under the Remote door as this paired device. */
