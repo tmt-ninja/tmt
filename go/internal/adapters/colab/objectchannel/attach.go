@@ -183,16 +183,21 @@ func (x *slot) publish(ctx context.Context, page Page, c *Client, u Upload) erro
 			}
 			return now.current(d, base)
 		}}
-		if err = c.Resume(ctx, target, u, raw); err != nil {
-			if errors.Is(err, ErrDenied) && errors.Is(target.check(u)(ctx), ErrStale) {
+		// Whichever step the page moves in, the channel can only say that its
+		// request was refused or lost. The page itself says why.
+		failed := func(err error) error {
+			if errors.Is(target.check(u)(ctx), ErrStale) {
 				return ErrStale
 			}
 			return err
 		}
+		if err = c.Resume(ctx, target, u, raw); err != nil {
+			return failed(err)
+		}
 		key := Asset{cut.Writer.Context, cut.Writer.Secret, model.SigningPublicKey(cut.Writer.SigningSeed)}
 		plain, err := c.open(ctx, target.Binding, d, u.retained(), key, target.check(u))
 		if err != nil {
-			return err
+			return failed(err)
 		}
 		clear(plain)
 		p, err := proof(u)

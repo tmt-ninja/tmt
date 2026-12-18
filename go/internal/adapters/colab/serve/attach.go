@@ -129,6 +129,9 @@ func (s *Server) attachRun(ctx context.Context, body []byte) (any, error) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), attachBudget)
 	defer cancel()
 	attached, err := slots.Attach(ctx, req.Slot, expected, nativePage{s}, client)
+	if errors.Is(err, objectchannel.ErrStale) {
+		return nil, errMovedPage
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -296,7 +299,7 @@ func (s *Server) attachRead(ctx context.Context, body []byte) (any, error) {
 	// the caller, as a status and a stable code.
 	switch {
 	case errors.Is(err, page.ErrStaleAttachment), errors.Is(err, objectchannel.ErrStale):
-		err = codedError{409, "COLAB_STALE_BASE", colabstore.ErrConflict}
+		err = errMovedPage
 	case errors.Is(err, page.ErrAttachmentMissing), errors.Is(err, ErrAttachmentNotFound):
 		err = codedError{404, "COLAB_STATE_MISSING", err}
 	case errors.Is(err, page.ErrInvalid):
@@ -313,6 +316,9 @@ type codedError struct {
 	code   string
 	err    error
 }
+
+// errMovedPage reports a page that moved under an attachment request.
+var errMovedPage = codedError{409, "COLAB_STALE_BASE", colabstore.ErrConflict}
 
 func (e codedError) Error() string { return e.code }
 func (e codedError) Unwrap() error { return e.err }

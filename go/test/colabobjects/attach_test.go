@@ -283,3 +283,55 @@ func TestAttach(t *testing.T) {
 		})
 	}
 }
+
+// moving is a page that somebody else writes to just before its nth capture.
+type moving struct {
+	*page
+	captures, at int
+}
+
+func (m *moving) Capture(ctx context.Context, id string) (client.Cut, error) {
+	m.captures++
+	if m.captures == m.at {
+		m.Writer.Revision = fmt.Sprintf("v1:%064x", 900)
+	}
+	return m.page.Capture(ctx, id)
+}
+
+// The first capture fixes the base. Whatever step of the upload a later write
+// lands in, the caller learns that the page moved, and nothing is left to
+// resume. Once the file is listed, a write no longer matters.
+func TestAttachReportsAMovedPageAtEveryStep(t *testing.T) {
+	c, _ := paired(t)
+	stale := 0
+	for at := 2; ; at++ {
+		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+		layout, err := extstate.OpenLayout(t.TempDir(), "colab", nil)
+		check(t, err)
+		slots, err := client.OpenSlots(layout)
+		check(t, err)
+		p := &moving{page: &page{Cut: client.Cut{Writer: testWriter()}}, at: at}
+		src := []byte("example")
+		digest := sha256.Sum256(src)
+		id, err := slots.Stage(p.Writer.Context.Page, "example.txt", "", src, 123)
+		check(t, err)
+		_, err = slots.Attach(ctx, id, &digest, p, c)
+		cancel()
+		pending, pendingErr := slots.Pending()
+		check(t, pendingErr)
+		listed := slices.Equal(p.events, []string{"proof", "list"})
+		switch {
+		case errors.Is(err, client.ErrStale) && len(p.Listed) == 0 && len(pending) == 0:
+			stale++
+		case err == nil && listed && len(p.Listed) == 1:
+		default:
+			t.Errorf("moved at capture %d: %v, events %v, %d slots left", at, err, p.events, len(pending))
+		}
+		if p.captures < at {
+			break // the page never moved: every step was covered
+		}
+	}
+	if stale < 20 {
+		t.Fatalf("only %d steps were refused", stale)
+	}
+}
