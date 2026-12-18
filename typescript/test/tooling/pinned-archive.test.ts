@@ -37,6 +37,8 @@ describe('fetch-pinned-archive', () => {
       /key: pinned-archive-\$\{\{ inputs\.name \}\}-\$\{\{ inputs\.sha256 \}\}/
     );
     expect(restore).not.toContain('restore-keys');
+    // Without the cache the step is skipped, so cache-hit is empty and the download runs.
+    expect(restore).toContain("if: inputs.cache == 'true'");
 
     expect(download).toContain("if: steps.cache.outputs.cache-hit != 'true'");
     for (const flag of [
@@ -53,7 +55,7 @@ describe('fetch-pinned-archive', () => {
     }
 
     expect(save).toContain(
-      "if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'"
+      "if: inputs.cache == 'true' && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'"
     );
     expect(save).toContain('uses: actions/cache/save@v4');
     expect(save).toContain('key: ${{ steps.cache.outputs.cache-primary-key }}');
@@ -64,7 +66,8 @@ describe('fetch-pinned-archive', () => {
     expect(check).not.toMatch(/^\s+if:/m);
     expect(check).toContain('SHA256: ${{ inputs.sha256 }}');
     expect(check).toContain('set -euo pipefail');
-    expect(check).toContain(`printf '%s  %s\\n' "$SHA256" "$ARCHIVE" | sha256sum --check`);
+    expect(check).toContain('actual="$(sha256sum < "$ARCHIVE" | cut -d \' \' -f 1)"');
+    expect(check).toContain('test "$actual" = "$SHA256" || {');
     expect(action).not.toContain('continue-on-error');
     expect(action).not.toContain('sha256sum --ignore-missing');
     expect(action).not.toContain('--insecure');

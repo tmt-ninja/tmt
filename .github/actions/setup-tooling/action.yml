@@ -17,7 +17,7 @@ runs:
   using: composite
   steps:
     - name: Set up Node.js
-      uses: actions/setup-node@v4
+      uses: ./.github/actions/setup-node-toolchain
       with:
         node-version: ${{ inputs.node-version }}
         architecture: ${{ inputs.architecture }}

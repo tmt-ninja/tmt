@@ -26,6 +26,14 @@ Every workflow and composite action sets up Go through
 the exact `toolchain` line of the named go.mod, which owns the version, on every runner image
 (#8028). `go-toolchain-pin.test.ts` rejects a direct `actions/setup-go`.
 
+The Go setup, `setup-tooling` and the direct Node.js setups in `ci.yml` first run
+[`fill-tool-cache`](../../../../.github/actions/fill-tool-cache/action.yml), which fetches the
+pinned release by digest within about 190 s, so the stock setup actions download nothing; their
+downloader can hang a step until the job limit (#8185). A version bump in a go.mod `toolchain`
+line or of the Node.js pin needs four new rows there (Linux and macOS, x64 and arm64), copied
+from `hashes.sha256` of the matching `actions/go-versions` or `actions/node-versions` release.
+`fill-tool-cache.test.ts` fails while a row is missing.
+
 ## Tooling workspace and component map
 
 The `typescript` pnpm workspace owns private Node tooling/tests and one lockfile,

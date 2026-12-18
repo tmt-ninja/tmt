@@ -1,0 +1,98 @@
+name: Fill the runner tool cache
+description: >-
+  Puts one pinned Go or Node.js release into the runner's tool cache, so the setup action that
+  follows finds it and downloads nothing. The toolkit downloader in `actions/setup-go` and
+  `actions/setup-node` stalls for 6 minutes on a dead connection and then keeps the step alive
+  after the install has worked (#8185). Here each attempt is bounded, the digest is exact, and a
+  failure ends the step. A version that the image already holds is left alone.
+inputs:
+  tool:
+    description: go or node.
+    required: true
+  version:
+    description: Exact X.Y.Z version; it needs a row in the table below.
+    required: true
+  architecture:
+    description: x64 or arm64; empty uses the runner architecture.
+    default: ''
+runs:
+  using: composite
+  steps:
+    - name: Find the pinned release
+      id: release
+      shell: bash
+      env:
+        TOOL: ${{ inputs.tool }}
+        VERSION: ${{ inputs.version }}
+        ARCHITECTURE: ${{ inputs.architecture }}
+      run: |
+        set -euo pipefail
+        case "$RUNNER_OS" in
+          Linux) system=linux ;;
+          macOS) system=darwin ;;
+          *) echo "::error::No pinned $TOOL release for $RUNNER_OS." >&2; exit 1 ;;
+        esac
+        arch="${ARCHITECTURE:-$(printf '%s' "$RUNNER_ARCH" | tr '[:upper:]' '[:lower:]')}"
+        directory="$RUNNER_TOOL_CACHE/$TOOL/$VERSION/$arch"
+        if [ -d "$directory" ] && [ -e "$directory.complete" ]; then
+          echo "$TOOL $VERSION $arch is already in the tool cache."
+          echo 'missing=false' >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        # tool version platform release sha256, one row per archive. The digests are the publisher's:
+        # hashes.sha256 of the release that the comment above each group links to.
+        row="$(awk -v tool="$TOOL" -v version="$VERSION" -v platform="$system-$arch" \
+          '$1 == tool && $2 == version && $3 == platform { print $4, $5 }' <<'ARCHIVES'
+        # https://github.com/actions/go-versions/releases/tag/1.27.4-42945153609
+        go 1.27.4 linux-x64 1.27.4-42945153609 dae9897ae6fceda276fdf32b0502125925a621af33044ef75074ded751c5a0b6
+        go 1.27.4 linux-arm64 1.27.4-42945153609 941455f4a250c7f675952caf1b7d21c2958efac26389d8c4923d710c84edc000
+        go 1.27.4 darwin-x64 1.27.4-42945153609 37c0a46b412f4951f73f0ff78deaa558dfcae04cfd5220bcae1467e63d79131b
+        go 1.27.4 darwin-arm64 1.27.4-42945153609 66ade16c31ed00eec9a59d8d8f5fe22dd76c701936e765aff104e3e3b7a1f63b
+        # https://github.com/actions/node-versions/releases/tag/26.15.1-50210310702
+        node 26.15.1 linux-x64 26.15.1-50210310702 79366ecefb2fcb19866c9ce13e0af0a8d8ed5f8865898f804f624eeeadc50eb1
+        node 26.15.1 linux-arm64 26.15.1-50210310702 a5e58d68c1c383d1bb929a02ebf3457381b7df789f73169ee7fd9c7934fa344a
+        node 26.15.1 darwin-x64 26.15.1-50210310702 dec5bf8c21013a9cea5d07c7b86a27b3d2c7d36121881c7f5c4527502422a2a7
+        node 26.15.1 darwin-arm64 26.15.1-50210310702 5785145c07a4d69fcfef814b34eb54549ea7d2316697ee0965f7555a6a248c23
+        ARCHIVES
+        )"
+        if [ -z "$row" ]; then
+          echo "::error::fill-tool-cache has no digest for $TOOL $VERSION $system-$arch; add its row." >&2
+          exit 1
+        fi
+        {
+          echo 'missing=true'
+          echo "directory=$directory"
+          echo "release=${row% *}"
+          echo "sha256=${row#* }"
+          echo "file=$TOOL-$VERSION-$system-$arch.tar.gz"
+        } >> "$GITHUB_OUTPUT"
+    - name: Fetch the pinned release
+      if: steps.release.outputs.missing == 'true'
+      uses: ./.github/actions/fetch-pinned-archive
+      with:
+        name: ${{ steps.release.outputs.file }}
+        url: https://github.com/actions/${{ inputs.tool }}-versions/releases/download/${{ steps.release.outputs.release }}/${{ steps.release.outputs.file }}
+        sha256: ${{ steps.release.outputs.sha256 }}
+        path: ${{ runner.temp }}/fill-tool-cache/${{ steps.release.outputs.file }}
+        cache: 'false'
+    - name: Unpack it into the tool cache
+      if: steps.release.outputs.missing == 'true'
+      shell: bash
+      env:
+        TOOL: ${{ inputs.tool }}
+        VERSION: ${{ inputs.version }}
+        DIRECTORY: ${{ steps.release.outputs.directory }}
+        ARCHIVE: ${{ runner.temp }}/fill-tool-cache/${{ steps.release.outputs.file }}
+      run: |
+        set -euo pipefail
+        rm -rf "$DIRECTORY" "$DIRECTORY.complete"
+        mkdir -p "$DIRECTORY"
+        tar -xzf "$ARCHIVE" -C "$DIRECTORY"
+        rm -f "$ARCHIVE"
+        case "$TOOL" in
+          go) want="go$VERSION"; actual="$(GOTOOLCHAIN=local "$DIRECTORY/bin/go" env GOVERSION)" ;;
+          *) want="v$VERSION"; actual="$("$DIRECTORY/bin/node" --version)" ;;
+        esac
+        test "$actual" = "$want" || { echo "::error::the archive holds $actual, expected $want" >&2; exit 1; }
+        # The setup actions trust this marker, so it is written last.
+        touch "$DIRECTORY.complete"
