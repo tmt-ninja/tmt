@@ -1324,6 +1324,8 @@ when its ID returns, only the recorded form counts. The newest earlier answer re
 `summary-details/answer-bindings` variant to receive `answerBindings`,
 at most two selected comment references per registration, as
 `[writer,id,digest-or-null,prompt-or-null]` for the browser's history line.
+An answer the browser knew when that read began and the reply leaves out is superseded. A later
+answer is not judged by that reply: it counts until a read that began after it says otherwise.
 
 When a page patch or block edit reopens answered questions, the CLI receipt names their IDs
 in `reopenedQuestions` and explains in `questionHint` that a fresh answer is needed.

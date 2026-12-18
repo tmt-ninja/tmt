@@ -25,7 +25,12 @@ import { Fold } from './fold.js';
 import type { AdmittedUpdate, JsonValue, OwnRecord, Projection } from './fold-protocol.js';
 import type { PageView } from './transport.js';
 import { Frames } from './frames.js';
-import { RECEIPT_TIMED_OUT, ResumeRejected, SYNC_DISCONNECTED } from './connection-state.js';
+import {
+  RECEIPT_TIMED_OUT,
+  REPLY_TIMED_OUT,
+  ResumeRejected,
+  SYNC_DISCONNECTED,
+} from './connection-state.js';
 import { recoveryDiagnostics, type ClientDrop } from './recovery-diagnostics.js';
 import { hex } from './export.js';
 import {
@@ -961,7 +966,7 @@ export class Connection {
     return new Promise<SaveResult>((resolve, reject) => {
       const timer = setTimeout(() => {
         if (this.#waitingReplies.delete(request)) reject(new SaveNotApplied(operationId));
-        else if (this.#reply === request) this.close(new Error('Save reply timed out'));
+        else if (this.#reply === request) this.close(new Error(REPLY_TIMED_OUT));
       }, timeoutMs);
       const request = { operationId, batch, send, timer, resolve, reject };
       this.#waitingReplies.add(request);

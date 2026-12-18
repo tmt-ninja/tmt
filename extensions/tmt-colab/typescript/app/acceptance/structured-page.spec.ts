@@ -4531,8 +4531,19 @@ test('a question written in the browser is registered and its answer reaches the
   });
 });
 
-for (const landed of [true, false])
-  test(`an answer whose receipt is lost is recorded and asked once on the replacement connection (${landed ? 'landed' : 'never arrived'})`, async () => {
+/** One answer is four own appends, in order: the answer, then the Ask's intent and its two states.
+ * The accepted Ask's to-do is the page's first block batch. */
+const lostReceipts = [
+  { step: 'the answer', at: 1, landed: true },
+  { step: 'the answer, never arrived', at: 1, landed: false },
+  { step: 'the Ask intent', at: 2, landed: true },
+  { step: 'the Ask dispatch', at: 3, landed: true },
+  { step: 'the Ask outcome', at: 4, landed: true },
+  { step: 'the to-do', at: 1, landed: true, batch: true },
+  { step: 'the to-do, never arrived', at: 1, landed: false, batch: true },
+];
+for (const { step, at, landed, batch = false } of lostReceipts)
+  test(`an answer whose receipt is lost is recorded and asked once on the replacement connection (${step})`, async () => {
     test.setTimeout(240_000);
     await withWorld(async (world) => {
       const door = await startDoor(world, await freePort());
@@ -4558,24 +4569,25 @@ for (const landed of [true, false])
           })),
         ),
       );
-      // The first append of the page loses its receipt, with or without reaching the serve.
-      let lost = 0;
+      // One write of the page loses its receipt, with or without reaching the serve.
+      let writes = 0;
       const page = await browser.context.newPage();
       await page.routeWebSocket(/\/sync/, (ws) => {
         const server = ws.connectToServer();
         let withheld: string | undefined;
         ws.onMessage((message) => {
           const frame = typeof message === 'string' ? JSON.parse(message) : undefined;
-          if (frame?.type === 'append' && lost === 0) {
-            lost++;
-            withheld = frame.seq;
+          if (frame?.type === (batch ? 'blocks' : 'append') && ++writes === at) {
+            withheld = batch ? frame.operationId : frame.seq;
             if (!landed) return;
           }
           server.send(message);
         });
         server.onMessage((message) => {
           const frame = typeof message === 'string' ? JSON.parse(message) : undefined;
+          // The status answer on the next connection has its own type, so it passes.
           if (frame?.type === 'receipt' && frame.seq === withheld) return;
+          if (frame?.type === 'blocksresult' && frame.operationId === withheld) return;
           ws.send(message);
         });
       });
@@ -4600,7 +4612,17 @@ for (const landed of [true, false])
         'the first answer reached the agent',
         45_000,
       );
-      expect(lost).toBe(1);
+      expect(comments()).toEqual([questions[0]!.id]);
+      // Its to-do follows the Ask's outcome, so it also shows that the last append was settled.
+      const todos = () =>
+        (
+          colab(['block', 'ls', created.pageId]).blocks as {
+            type: string;
+            text?: { s: string };
+          }[]
+        ).filter((block) => block.type === 'todo');
+      await expect.poll(() => todos().length, { timeout: 75_000 }).toBe(1);
+      expect(agent.received()).toHaveLength(1);
       expect(comments()).toEqual([questions[0]!.id]);
       // The page was never reloaded and still answers.
       await answer(questions[1]!);
@@ -4608,8 +4630,88 @@ for (const landed of [true, false])
       expect(comments().sort()).toEqual(questions.map(({ id }) => id).sort());
       expect(agent.received()[0]!.message).toContain('Answer to “First question”: Yes');
       expect(agent.received()[1]!.message).toContain('Answer to “Second question”: Yes');
+      await expect.poll(() => todos().length, { timeout: 45_000 }).toBe(2);
+      expect(writes).toBeGreaterThan(at);
     });
   });
+
+test('an answer stays answered, asked once, when its form read fails and the CLI edits its to-do (#7418)', async () => {
+  test.setTimeout(240_000);
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const agent = await world.startAgent('answer-agent');
+    const browser = await pairBrowser(world, 'stale-bindings', { talk: true });
+    world.linkExtensions();
+    const colab = (args: string[], input = '') =>
+      JSON.parse(run(world, world.binaries.colab, [...args, '--json'], input, agent.pane));
+    const created = colab(['page', 'create', '--title', 'Answers', '--structured', '--no-open']);
+    const ids = [crypto.randomUUID(), crypto.randomUUID()];
+    colab(
+      ['block', 'batch', created.pageId, '--file', '-'],
+      JSON.stringify(
+        ids.map((id, index) => ({
+          op: 'insert',
+          id,
+          type: 'question',
+          text: `Question ${index + 1}`,
+          props: { kind: 'single', choices: ['Yes', 'No'], description: 'Why it matters.' },
+        })),
+      ),
+    );
+    const page = await browser.context.newPage();
+    let failing = false;
+    let refused = 0;
+    let bound = 0;
+    await page.route(/summary-details\/answer-bindings/, async (route) => {
+      if (failing) {
+        refused++;
+        return route.fulfill({ status: 503 });
+      }
+      const response = await route.fetch();
+      if ((await response.text()).includes('"answerBindings"')) bound++;
+      return route.fulfill({ response });
+    });
+    await page.goto(new URL(created.path, `${door.address}/`).href);
+    const card = (id: string) => page.locator(`[data-block-id="${id}"]`);
+    const answer = async (id: string) => {
+      await card(id).getByLabel('Yes', { exact: true }).check();
+      await card(id).getByRole('button', { name: 'Send' }).click();
+    };
+    await answer(ids[0]!);
+    await until(() => agent.received().length === 1, 'the first answer reached the agent');
+    await expect.poll(() => bound).toBeGreaterThan(0);
+    failing = true;
+    await answer(ids[1]!);
+    await until(() => agent.received().length === 2, 'the second answer reached the agent');
+    // The read that would name the second answer ran after the page verified it, and failed.
+    await expect.poll(() => refused).toBeGreaterThan(0);
+    const answered = async () => {
+      for (const id of ids) {
+        await expect(card(id).getByRole('button', { name: 'Change answer' })).toBeVisible();
+        await expect(card(id).getByRole('button', { name: 'Send' })).toHaveCount(0);
+      }
+    };
+    await answered();
+
+    // The agent edits both to-dos from the CLI, as in #7418; the page shows each edit.
+    const todos = () =>
+      (colab(['block', 'ls', created.pageId]).blocks as { id: string; type: string }[])
+        .filter((block) => block.type === 'todo')
+        .map((block) => block.id);
+    await expect.poll(() => todos().length, { timeout: 45_000 }).toBe(2);
+    for (const id of todos()) {
+      colab(['block', 'props', created.pageId, id, '--set', 'checked=false']);
+      colab(['block', 'props', created.pageId, id, '--set', 'assignee=other-agent']);
+      await expect(page.locator(`[data-block-id="${id}"]`)).toContainText('other-agent');
+    }
+    await answered();
+    const comments = (
+      colab(['threads', created.pageId]).threads as { comments: { questionId?: string }[] }[]
+    ).flatMap((thread) => thread.comments.map((comment) => comment.questionId));
+    expect(comments.filter(Boolean).sort()).toEqual([...ids].sort());
+    expect(agent.received()).toHaveLength(2);
+  });
+});
 
 test('short question answer keys cannot change the blocks on the page', async () => {
   await withWorld(async (world) => {
