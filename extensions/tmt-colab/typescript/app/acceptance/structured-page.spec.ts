@@ -4571,14 +4571,19 @@ for (const { step, at, landed, batch = false } of lostReceipts)
       );
       // One write of the page loses its receipt, with or without reaching the serve.
       let writes = 0;
+      // Whether the page opened its replacement connection after that write was lost.
+      let lost = false;
+      let replaced = false;
       const page = await browser.context.newPage();
       await page.routeWebSocket(/\/sync/, (ws) => {
         const server = ws.connectToServer();
         let withheld: string | undefined;
         ws.onMessage((message) => {
           const frame = typeof message === 'string' ? JSON.parse(message) : undefined;
+          if (frame?.type === 'hello' && lost) replaced = true;
           if (frame?.type === (batch ? 'blocks' : 'append') && ++writes === at) {
             withheld = batch ? frame.operationId : frame.seq;
+            lost = true;
             if (!landed) return;
           }
           server.send(message);
@@ -4606,12 +4611,10 @@ for (const { step, at, landed, batch = false } of lostReceipts)
           colab(['threads', created.pageId]).threads as { comments: { questionId?: string }[] }[]
         ).flatMap((thread) => thread.comments.map((comment) => comment.questionId));
       await answer(questions[0]!);
-      // The receipt is waited for 10 seconds; then the page reconnects, settles and asks.
-      await until(
-        () => agent.received().length === 1,
-        'the first answer reached the agent',
-        45_000,
-      );
+      // Each later step waits for the replacement connection, the sign that the page gave up on the
+      // lost receipt: 10 seconds for an append, 30 for a block batch.
+      await expect.poll(() => replaced, { timeout: 45_000 }).toBe(true);
+      await until(() => agent.received().length === 1, 'the first answer reached the agent');
       expect(comments()).toEqual([questions[0]!.id]);
       // Its to-do follows the Ask's outcome, so it also shows that the last append was settled.
       const todos = () =>
@@ -4621,17 +4624,12 @@ for (const { step, at, landed, batch = false } of lostReceipts)
             text?: { s: string };
           }[]
         ).filter((block) => block.type === 'todo');
-      await expect.poll(() => todos().length, { timeout: 75_000 }).toBe(1);
+      await expect.poll(() => todos().length, { timeout: 15_000 }).toBe(1);
       expect(agent.received()).toHaveLength(1);
       expect(comments()).toEqual([questions[0]!.id]);
       // The page was never reloaded and still answers.
-      // It may queue behind the write whose receipt is still being waited for.
       await answer(questions[1]!);
-      await until(
-        () => agent.received().length === 2,
-        'the second answer reached the agent',
-        45_000,
-      );
+      await until(() => agent.received().length === 2, 'the second answer reached the agent');
       expect(comments().sort()).toEqual(questions.map(({ id }) => id).sort());
       expect(agent.received()[0]!.message).toContain('Answer to “First question”: Yes');
       expect(agent.received()[1]!.message).toContain('Answer to “Second question”: Yes');
