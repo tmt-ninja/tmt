@@ -89,7 +89,7 @@ func TestColabUpgradeSnapshotsOnceOwnerOnlyAndKeepsNewestOtherCopy(t *testing.T)
 		t.Fatalf("backup file info = %v, %v", info, err)
 	}
 	readStoreShape(t, copy, 29, 0, 0)
-	readStoreShape(t, path, 30, 1, 1)
+	readStoreShape(t, path, SchemaVersion, 1, 1)
 	backups := schemaBackups(path)
 	if len(backups) != 2 || backups[0].version != 41 || backups[1].version != 29 {
 		t.Fatalf("kept backups = %+v; want 41 and 29", backups)
@@ -134,7 +134,7 @@ func TestColabSchema30CommitFailureRollsBackLedgerAuditAndVersion(t *testing.T) 
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	readStoreShape(t, path, 30, 1, 1)
+	readStoreShape(t, path, SchemaVersion, 1, 1)
 }
 
 func TestColabNewerStoreNamesNewestOpenableCopy(t *testing.T) {
@@ -143,13 +143,13 @@ func TestColabNewerStoreNamesNewestOpenableCopy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(t.Context(), "PRAGMA user_version=31"); err != nil {
+	if _, err := db.ExecContext(t.Context(), "PRAGMA user_version=32"); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	for _, prior := range []uint32{3, 30, 31} {
+	for _, prior := range []uint32{3, 31, 32} {
 		makePriorBackup(t, path, prior)
 	}
 	for _, opener := range []func(context.Context, string) (*Store, error){Read, WriteExisting, func(ctx context.Context, root string) (*Store, error) {
@@ -161,15 +161,15 @@ func TestColabNewerStoreNamesNewestOpenableCopy(t *testing.T) {
 			t.Fatal("opened a newer schema")
 		}
 		var failure *SchemaError
-		want := filepath.Join(filepath.Dir(path), backupName(path, 30))
+		want := filepath.Join(filepath.Dir(path), backupName(path, 31))
 		// The store names the backup under the resolved directory; compare
 		// both sides resolved (macOS's temp dir is /var -> /private/var).
-		if !errors.As(err, &failure) || failure.Version != 31 || realPath(t, failure.Backup) != realPath(t, want) ||
+		if !errors.As(err, &failure) || failure.Version != 32 || realPath(t, failure.Backup) != realPath(t, want) ||
 			failure.Code() != "COLAB_STORE_NEWER" {
 			t.Fatalf("newer schema = %v; want backup %s", err, want)
 		}
 	}
-	readStoreShape(t, path, 31, 0, 0)
+	readStoreShape(t, path, 32, 0, 0)
 }
 
 func makePriorBackup(t *testing.T, path string, version uint32) {
@@ -352,7 +352,8 @@ func TestSameSchemaReplacesCopyAndLeavesUnrelatedNames(t *testing.T) {
 		}
 	}
 	check()
-	editDatabase(t, path, `DROP TABLE recovery_operations; ALTER TABLE pages DROP COLUMN history_reclaimed_at_ms;
+	editDatabase(t, path, `DROP TRIGGER page_views_receipt; DROP TRIGGER page_views_checkpoint; DROP TRIGGER page_views_epoch;
+	DROP TRIGGER page_views_deletion; DROP TABLE page_views; DROP TABLE recovery_operations; ALTER TABLE pages DROP COLUMN history_reclaimed_at_ms;
 	PRAGMA user_version=29; CREATE TABLE marker(x); INSERT INTO marker VALUES(42);`)
 	openAndClose(t, root)
 	check()

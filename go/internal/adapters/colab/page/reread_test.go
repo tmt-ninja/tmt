@@ -22,14 +22,23 @@ func (f *fixture) childless(t *testing.T, run func()) {
 	run()
 }
 
-// decoded reads the page with a decoder that remembers nothing.
-func (f *fixture) decoded(t *testing.T) *View {
+// restarted is this owner with a decoder that remembers nothing.
+func (f *fixture) restarted(t *testing.T) *fixture {
 	t.Helper()
 	exe, err := os.Executable()
 	check(t, err)
 	fresh, err := colabdecoder.NewOwner(exe)
 	check(t, err)
-	v, err := (&Owner{Store: f.Store, Key: f.Key, Decoder: fresh}).Read(t.Context(), id(1))
+	return &fixture{&Owner{Store: f.Store, Key: f.Key, Decoder: fresh}, f.root, f.local, f.other}
+}
+
+// decoded reads the page from its history alone, with neither the remembered
+// projections nor the stored copy.
+func (f *fixture) decoded(t *testing.T) *View {
+	t.Helper()
+	p, err := f.Store.Snapshot(t.Context(), f.Key, id(1))
+	check(t, err)
+	v, err := f.restarted(t).foldSnapshot(t.Context(), p)
 	check(t, err)
 	return v
 }

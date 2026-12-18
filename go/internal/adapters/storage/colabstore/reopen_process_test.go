@@ -68,7 +68,7 @@ func TestColabStoreReopensAcrossProcesses(t *testing.T) {
 	if got := run("replay"); string(got) != "replay" {
 		t.Fatalf("pruned receipt replay = %q", got)
 	}
-	readStoreShape(t, path, 30, 1, 1)
+	readStoreShape(t, path, SchemaVersion, 1, 1)
 	if backups := schemaBackups(path); len(backups) != 0 {
 		t.Fatalf("current-schema reopen created backups: %+v", backups)
 	}

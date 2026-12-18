@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-const SchemaVersion = 30
+const SchemaVersion = 31
 
 //go:embed schema.sql
 var schemaSQL string

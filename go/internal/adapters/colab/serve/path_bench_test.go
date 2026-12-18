@@ -3,6 +3,7 @@ package serve
 import (
 	"bytes"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 	"modernc.org/sqlite"
@@ -51,7 +53,7 @@ func BenchmarkPagePath(b *testing.B) {
 				name string
 				run  func(*testing.B, *benchServe)
 			}{
-				{"size", benchSize}, {"fold", benchFold}, {"read", benchRead}, {"open", benchOpen}, {"edit", benchEdit},
+				{"size", benchSize}, {"fold", benchFold}, {"restart", benchRestart}, {"read", benchRead}, {"open", benchOpen}, {"edit", benchEdit},
 				{"answer", benchAnswer}, {"images", benchImageChecks},
 			} {
 				b.Run(op.name, func(b *testing.B) { op.run(b, openBench(b, fixture)) })
@@ -97,6 +99,11 @@ func openBench(b *testing.B, fixture string) *benchServe {
 	must(b, err)
 	b.Cleanup(func() { must(b, os.RemoveAll(root)) })
 	copyRoot(b, fixture, root)
+	// Kept pages may have an older schema. Its migration is not measured, and
+	// opens connections of its own.
+	store, err := colabstore.Open(b.Context(), root, nil)
+	must(b, err)
+	must(b, store.Close())
 	return serveBench(b, root)
 }
 
@@ -256,9 +263,19 @@ func benchSize(b *testing.B, s *benchServe) {
 	b.ReportMetric(float64(file), "db-file-B")
 }
 
-// benchFold reads through a decoder that remembers nothing, as the first read
-// of a page after a start does.
+// benchFold reads a page that has no stored copy, and makes one it cannot keep.
 func benchFold(b *testing.B, s *benchServe) {
+	db, err := sql.Open("sqlite", filepath.Join(s.root, "colab", "space.db"))
+	must(b, err)
+	_, err = db.ExecContext(b.Context(), "DELETE FROM page_views; CREATE TRIGGER no_copy AFTER INSERT ON page_views BEGIN DELETE FROM page_views; END")
+	must(b, err)
+	must(b, db.Close())
+	benchRestart(b, s)
+}
+
+// benchRestart reads through a decoder that remembers nothing, as the first
+// read of a page after a start does.
+func benchRestart(b *testing.B, s *benchServe) {
 	s.measure(b, func() {
 		s.writer.Lock()
 		defer s.writer.Unlock()
