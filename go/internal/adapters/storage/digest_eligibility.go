@@ -38,7 +38,7 @@ type digestEligibilityReader struct {
 }
 
 func (read *digestEligibilityReader) eligibility(r records, identity *core.Identity, policy *core.DigestPolicy, cal digestCalendar, op core.DigestOpportunity, now uint64, dueThrough *uint64) (digestEligibility, error) {
-	e := digestEligibility{through: core.MaxJSSafeInteger, selection: digestAll, pending: digestPending}
+	e := digestEligibility{through: core.MaxJSSafeInteger, selection: digestAll, pending: digestPending + " AND " + digestStillWaiting}
 	if read.priorities == nil {
 		present, err := digestTables(r, false)
 		if err != nil {
@@ -47,9 +47,6 @@ func (read *digestEligibilityReader) eligibility(r records, identity *core.Ident
 		read.priorities = &present
 	}
 	e.priorities = *read.priorities
-	if op == core.DigestOpportunityTurnBoundary {
-		e.pending += " AND " + digestStopPending
-	}
 	if e.priorities && op == core.DigestOpportunityTurnBoundary {
 		e.pending += " AND NOT EXISTS(SELECT 1 FROM digest_priorities dp WHERE dp.request_id=i.request_id AND (dp.effective='low' OR i.source!='incoming'))"
 	} else if e.priorities && op == core.DigestOpportunityIdle {
@@ -276,10 +273,12 @@ func digestItemSelected(r records, item digestItemRow, e digestEligibility) (boo
 	}
 }
 
-// Filter before the preview limit and again when sealing the full Stop batch.
-// First delivery of an announcement does not require a reply receipt. Incoming
-// attention acknowledgments alone do not discharge a request's reply obligation.
-var digestStopPending = fmt.Sprintf(`((i.source='incoming' AND a.response_submitted_at_ms IS NULL AND a.withdrawn_at_ms IS NULL
+// Every claim opportunity filters held items before the preview limit and
+// again when sealing, so work answered through the inbox or acknowledged
+// outside Digest is never offered again. First delivery of an announcement
+// does not require a reply receipt. Incoming attention acknowledgments alone
+// do not discharge a request's reply obligation.
+var digestStillWaiting = fmt.Sprintf(`((i.source='incoming' AND a.response_submitted_at_ms IS NULL AND a.withdrawn_at_ms IS NULL
 	AND a.status IN ('sending','sent','queued','uncertain')
 	AND (a.expires_at_ms>?3 OR a.prepared_at_ms>?3-%d))
 	OR (i.source!='incoming' AND NOT (%s)))`, core.ResponseAcceptanceWindowMs, digestNoticeAcknowledged)

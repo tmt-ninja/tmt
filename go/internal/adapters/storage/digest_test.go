@@ -39,74 +39,93 @@ func seedDigestRequest(t *testing.T, s *Storage, n uint64, urgent bool) (core.Re
 	return req.RequestID, prepared.Receipt
 }
 
-func TestStopDigestSkipsAnsweredBeforeLimitAndRechecksAtClaim(t *testing.T) {
+// Idle delivery starts after the ten-minute notice window so both claim
+// opportunities see the same held items.
+var digestClaimOpportunities = []struct {
+	op  core.DigestOpportunity
+	now uint64
+}{{core.DigestOpportunityTurnBoundary, 12000}, {core.DigestOpportunityIdle, 612000}}
+
+func TestDigestSkipsAnsweredBeforeLimitAndRechecksAtClaim(t *testing.T) {
 	parallelStorageFixture(t)
-	ctx := t.Context()
-	store := bindingFixture(t)
-	service := NewRequestService(store, &requestClock{ms: 11000})
-	answer := func(id core.RequestID, receipt core.Receipt) {
-		t.Helper()
-		if _, err := service.SubmitResponse(ctx, core.SubmitResponse{RequestID: id, Receipt: receipt, Body: "Done."}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	first, receipt := seedDigestRequest(t, store, 1, false)
-	second, next := seedDigestRequest(t, store, 2, false)
-	third, _ := seedDigestRequest(t, store, 3, true)
-	answer(first, receipt)
-	if _, err := service.AckAllX(ctx, bindingOwnerID, core.XIncoming); err != nil {
-		t.Fatal(err)
-	}
-	query := core.DigestClaimableQuery{IdentityID: bindingOwnerID, Opportunity: core.DigestOpportunityTurnBoundary, Limit: 2, NowMs: 12000}
-	page, err := store.ClaimableItems(ctx, query)
-	if err != nil || len(page.Items) != 2 || page.Items[0].RequestID != second || page.Items[1].RequestID != third {
-		t.Fatalf("preview should contain only the two open requests: %+v %v", page, err)
-	}
-	answer(second, next)
-	claim, err := store.Claim(ctx, core.DigestClaim{IdentityID: bindingOwnerID, Opportunity: query.Opportunity,
-		Kind: core.DigestProjectionFull, ChecklistID: digestTestChecklist, AttemptToken: digestTestToken,
-		ThroughLimit: &page.Items[1].Sequence, NowMs: 12001})
-	if err != nil || claim == nil {
-		t.Fatalf("claim: %+v %v", claim, err)
-	}
-	got, err := store.ReadChecklist(ctx, core.DigestChecklistQuery{IdentityID: bindingOwnerID, ChecklistID: &claim.ID, Limit: 2, NowMs: 12002})
-	if err != nil || len(got.Items) != 1 || got.Items[0].RequestID != third || got.Items[0].Reply == nil {
-		t.Fatalf("sealed checklist lost the open request or included answered work: %+v %v", got, err)
+	for _, tc := range digestClaimOpportunities {
+		t.Run(string(tc.op), func(t *testing.T) {
+			ctx := t.Context()
+			store := bindingFixture(t)
+			service := NewRequestService(store, &requestClock{ms: 11000})
+			answer := func(id core.RequestID, receipt core.Receipt) {
+				t.Helper()
+				if _, err := service.SubmitResponse(ctx, core.SubmitResponse{RequestID: id, Receipt: receipt, Body: "Done."}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			first, receipt := seedDigestRequest(t, store, 1, false)
+			second, next := seedDigestRequest(t, store, 2, false)
+			third, _ := seedDigestRequest(t, store, 3, true)
+			answer(first, receipt)
+			if _, err := service.AckAllX(ctx, bindingOwnerID, core.XIncoming); err != nil {
+				t.Fatal(err)
+			}
+			query := core.DigestClaimableQuery{IdentityID: bindingOwnerID, Opportunity: tc.op, Limit: 2, NowMs: tc.now}
+			page, err := store.ClaimableItems(ctx, query)
+			if err != nil || page.Total != 2 || len(page.Items) != 2 || page.Items[0].RequestID != second || page.Items[1].RequestID != third {
+				t.Fatalf("preview should contain only the two open requests: %+v %v", page, err)
+			}
+			answer(second, next)
+			stats, err := store.ReadStats(ctx, core.DigestIdentityQuery{IdentityIDs: []core.IdentityID{bindingOwnerID}, NowMs: tc.now})
+			if err != nil || len(stats) != 1 || stats[0].DueCount != 1 {
+				t.Fatalf("due count should exclude answered requests: %+v %v", stats, err)
+			}
+			claim, err := store.Claim(ctx, core.DigestClaim{IdentityID: bindingOwnerID, Opportunity: query.Opportunity,
+				Kind: core.DigestProjectionFull, ChecklistID: digestTestChecklist, AttemptToken: digestTestToken,
+				ThroughLimit: &page.Items[1].Sequence, NowMs: tc.now + 1})
+			if err != nil || claim == nil {
+				t.Fatalf("claim: %+v %v", claim, err)
+			}
+			got, err := store.ReadChecklist(ctx, core.DigestChecklistQuery{IdentityID: bindingOwnerID, ChecklistID: &claim.ID, Limit: 2, NowMs: tc.now + 2})
+			if err != nil || len(got.Items) != 1 || got.Items[0].RequestID != third || got.Items[0].Reply == nil {
+				t.Fatalf("sealed checklist lost the open request or included answered work: %+v %v", got, err)
+			}
+		})
 	}
 }
 
-func TestStopDigestSkipsAcknowledgedResultAndAnsweredRequest(t *testing.T) {
+func TestDigestSkipsAcknowledgedResultAndAnsweredRequest(t *testing.T) {
 	parallelStorageFixture(t)
-	ctx := t.Context()
-	store := bindingFixture(t)
-	service := NewRequestService(store, &requestClock{ms: 11000})
-	in := holdRequest()
-	in.Wait = false
-	reply := enqueueQuietReplyFixture(t, service, in)
-	if _, _, err := service.SubmitQuietResponseWithHint(ctx, reply, nil); err != nil {
-		t.Fatal(err)
-	}
-	query := core.DigestClaimableQuery{IdentityID: *in.Originator.IdentityID, Opportunity: core.DigestOpportunityTurnBoundary, Limit: 1, NowMs: 12000}
-	if page, err := store.ClaimableItems(ctx, query); err != nil || len(page.Items) != 1 || page.Items[0].Source != core.DigestSourceResult {
-		t.Fatalf("missing first result: %+v %v", page, err)
-	}
-	if _, err := service.AckAllX(ctx, query.IdentityID, core.XOutgoing); err != nil {
-		t.Fatal(err)
-	}
-	id, receipt := seedDigestRequest(t, store, 9, false)
-	if _, err := service.SubmitResponse(ctx, core.SubmitResponse{RequestID: id, Receipt: receipt, Body: "done"}); err != nil {
-		t.Fatal(err)
-	}
-	for _, identity := range []core.IdentityID{query.IdentityID, bindingOwnerID} {
-		query.IdentityID = identity
-		if page, err := store.ClaimableItems(ctx, query); err != nil || len(page.Items) != 0 {
-			t.Fatalf("obsolete Stop preview for %s: %+v %v", identity, page, err)
-		}
-		if claim, err := store.Claim(ctx, core.DigestClaim{IdentityID: identity, Opportunity: query.Opportunity,
-			Kind: core.DigestProjectionFull, ChecklistID: digestTestChecklist, AttemptToken: digestTestToken,
-			NowMs: query.NowMs}); err != nil || claim != nil {
-			t.Fatalf("obsolete Stop claim for %s: %+v %v", identity, claim, err)
-		}
+	for _, tc := range digestClaimOpportunities {
+		t.Run(string(tc.op), func(t *testing.T) {
+			ctx := t.Context()
+			store := bindingFixture(t)
+			service := NewRequestService(store, &requestClock{ms: 11000})
+			in := holdRequest()
+			in.Wait = false
+			reply := enqueueQuietReplyFixture(t, service, in)
+			if _, _, err := service.SubmitQuietResponseWithHint(ctx, reply, nil); err != nil {
+				t.Fatal(err)
+			}
+			query := core.DigestClaimableQuery{IdentityID: *in.Originator.IdentityID, Opportunity: tc.op, Limit: 1, NowMs: tc.now}
+			if page, err := store.ClaimableItems(ctx, query); err != nil || len(page.Items) != 1 || page.Items[0].Source != core.DigestSourceResult {
+				t.Fatalf("missing first result: %+v %v", page, err)
+			}
+			if _, err := service.AckAllX(ctx, query.IdentityID, core.XOutgoing); err != nil {
+				t.Fatal(err)
+			}
+			id, receipt := seedDigestRequest(t, store, 9, false)
+			if _, err := service.SubmitResponse(ctx, core.SubmitResponse{RequestID: id, Receipt: receipt, Body: "done"}); err != nil {
+				t.Fatal(err)
+			}
+			for _, identity := range []core.IdentityID{query.IdentityID, bindingOwnerID} {
+				query.IdentityID = identity
+				if page, err := store.ClaimableItems(ctx, query); err != nil || len(page.Items) != 0 {
+					t.Fatalf("obsolete preview for %s: %+v %v", identity, page, err)
+				}
+				if claim, err := store.Claim(ctx, core.DigestClaim{IdentityID: identity, Opportunity: query.Opportunity,
+					Kind: core.DigestProjectionFull, ChecklistID: digestTestChecklist, AttemptToken: digestTestToken,
+					NowMs: query.NowMs}); err != nil || claim != nil {
+					t.Fatalf("obsolete claim for %s: %+v %v", identity, claim, err)
+				}
+			}
+		})
 	}
 }
 
