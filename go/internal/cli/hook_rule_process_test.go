@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -74,6 +75,8 @@ func TestDigestRuleHookProcess(t *testing.T) {
 				}
 				add("bad", "gh run watch 123", session)["input"] = "invalid"
 				add("oversize", "gh run watch "+strings.Repeat("x", 65536), session)
+				reject := filepath.Join(w.sandbox, "reject")
+				add("rejected", "gh run watch 123", session)["checkpoint"] = reject
 				busy := filepath.Join(w.sandbox, "busy")
 				add("busy", "gh run watch 123", session)["checkpoint"] = busy
 				off := filepath.Join(w.sandbox, "disable")
@@ -91,8 +94,29 @@ func TestDigestRuleHookProcess(t *testing.T) {
 						_ = lock.Rollback()
 					}
 				}()
+				const launchRows = "SELECT * FROM launch_observations ORDER BY binding_id, owner_pid, owner_start"
+				var before []map[string]any
+				unchanged := func(reason string) {
+					t.Helper()
+					if got := w.rows(launchRows); !reflect.DeepEqual(got, before) {
+						t.Errorf("%s changed launch_observations", reason)
+					}
+				}
 				checkpoints := map[string]func(){
+					reject: func() {
+						before = w.rows(launchRows)
+						if len(before) != 1 || before[0]["status"] != "admitted" || before[0]["reason"] != nil {
+							t.Fatalf("expected a healthy launch: %v", before)
+						}
+						// Reject the event while allowing a separate diagnostic transaction.
+						// A locked store alone would hide a spurious session-learning write.
+						w.mutate(fmt.Sprintf(`CREATE TRIGGER reject_rule_event BEFORE UPDATE ON change_cursor
+ WHEN (SELECT COUNT(*) FROM digest_rule_events)>%d BEGIN SELECT RAISE(ABORT,'reject event'); END`, n))
+					},
 					busy: func() {
+						w.mutate("DROP TRIGGER reject_rule_event")
+						unchanged("failed rule write")
+						before = w.rows(launchRows)
 						lock, err = writer.BeginTx(w.ctx, nil)
 						if err != nil {
 							t.Fatal(err)
@@ -106,6 +130,7 @@ func TestDigestRuleHookProcess(t *testing.T) {
 						if err := lock.Rollback(); err != nil {
 							t.Fatal(err)
 						}
+						unchanged("busy store")
 						set(1, false)
 					},
 					on: func() { set(2, true) },

@@ -790,17 +790,25 @@ app-server callbacks lack seat-specific proof and are unsupported.
 
 The callback normalizes Bash to `shell`. Claude background calls and Monitor
 are excluded. Codex `write_stdin` polls do not trigger a new callback.
-Only matches from a verified main session enter history. A session-scoped
-tool-use ID deduplicates retries. Without an ID, observations are independent.
-Misses, invalid input and unproved callers produce no event. A failed write
-allows the call and attempts a launch diagnostic if storage is available.
+Matches require a verified managed process and its recorded session ID.
+Calls with `agent_id` or `agent_type` are excluded, including Claude main
+sessions that supply `agent_type` through `--agent`. Codex subagents can
+share the parent session ID. Without a distinguishing field, their calls
+can count toward the parent seat.
+
+A session-scoped tool-use ID deduplicates retries. Without an ID, observations
+are independent. Misses, invalid input and unproved callers produce no event.
+A failed write loses the observation. The call proceeds and session-learning
+diagnostics stay unchanged.
 Edits apply on the next call once the hook is installed.
 
 For these rules, `show` adds `observedActions` across retained revisions,
 filtered by the optional seat. Null means no recorded actions.
 `relaunchSeats` identifies applicable running managed seats launched before
-the team's first eligible rule. This is a timing hint, not proof of provider
-trust. `unsupportedSeats` maps shared Codex seat IDs to
+the team's first eligible rule. An empty list cannot confirm installation or
+provider trust. Membership records have no join time, so the list can miss
+seats that joined after launch. Relaunch those seats to pick up the hook.
+`unsupportedSeats` maps shared Codex seat IDs to
 `shared_codex_app_server`. Relaunching in shared mode cannot enable the hook.
 
 Active discipline uses `mode = "active"` with cron and zone instead of n.

@@ -4,6 +4,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -350,7 +351,19 @@ func TestDigestHookRulesObserveOnlyMatches(t *testing.T) {
 		t.Fatal(err)
 	}
 	before = roomFixtureCursor(t, s)
-	if err := s.ObserveDigestHook(ctx, *binding, pending, 2891); err == nil || roomFixtureCursor(t, s) != before {
+	launch := snapshotRequestTestTable(t, s.db, "launch_observations")
+	if len(launch) != 1 {
+		t.Fatalf("expected one launch, got %d", len(launch))
+	}
+	err = s.ObserveDigestHook(ctx, *binding, pending, 2891)
+	var conflict *core.RequestFailure
+	if !errors.As(err, &conflict) || conflict.Code != "DIGEST_RULE_CONFLICT" {
+		t.Fatalf("expected rule conflict, got %v", err)
+	}
+	if !reflect.DeepEqual(launch, snapshotRequestTestTable(t, s.db, "launch_observations")) {
+		t.Fatal("rule conflict changed launch state")
+	}
+	if roomFixtureCursor(t, s) != before {
 		t.Fatal("revision conflict did not roll back both matches")
 	}
 	editResumeFixture(t, s, "UPDATE identity_session_preferences SET runtime_mode='shared' WHERE identity_id=?", bindingOwnerID)

@@ -84,11 +84,7 @@ func (app application) observeRuleHook(ctx context.Context, root home.Root, inv 
 	default:
 		return
 	}
-	if err := store.ObserveDigestHook(ctx, b, match, hookNowMs()); err != nil {
-		// Only a proved launch can receive a best-effort diagnostic. A busy
-		// store may also refuse this zero-wait attempt.
-		diagnostic, stop := context.WithTimeout(context.WithoutCancel(ctx), hookCommitReserve)
-		defer stop()
-		_ = recordHookLearningFailure(diagnostic, root, provider, launch, body, ctx.Err() != nil)
-	}
+	// A lost observation must leave session learning and the provider's
+	// permission decision untouched, even on a conflict or timeout.
+	_ = store.ObserveDigestHook(ctx, b, match, hookNowMs())
 }
