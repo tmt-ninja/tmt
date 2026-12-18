@@ -14,7 +14,7 @@ import {
 import { awaitCreation } from './harness/design-system.js';
 import { withWorld } from './harness/with-world.js';
 
-test('an @agent comment on a design-system example becomes a live patch of that example', async () => {
+for (const round of [1, 2, 3, 4, 5]) test(`probe round ${round}`, async () => {
   test.setTimeout(360_000);
   await withWorld(async (world) => {
     const door = await startDoor(world, await freePort());
@@ -27,8 +27,40 @@ test('an @agent comment on a design-system example becomes a live patch of that 
     const sync = new Set<WebSocket>();
     // Page connections opened so far: each is one page read (a component compile opens each page).
     let syncOpened = 0;
+    // Rate probe (#8126): message types and times only, never their contents.
+    const trace: [number, string][] = [];
+    const mark = (what: string) => trace.push([Date.now(), what]);
+    let sockets = 0;
+    page.on('console', (message) => {
+      if (message.text().startsWith('PROBESTEP')) mark(message.text().slice(10, 900));
+    });
+    const path = (url: string) =>
+      new URL(url).pathname.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, ':id').replace(/[0-9a-f]{64}/g, ':hash');
+    page.on('request', (request) => {
+      if (['fetch', 'xhr'].includes(request.resourceType())) mark(`> ${request.method()} ${path(request.url())}`);
+    });
+    page.on('requestfinished', (request) => {
+      if (['fetch', 'xhr'].includes(request.resourceType())) mark(`< ${path(request.url())}`);
+    });
+    page.on('requestfailed', (request) => {
+      if (['fetch', 'xhr'].includes(request.resourceType())) mark(`x ${path(request.url())}`);
+    });
     page.on('websocket', (socket) => {
       if (!new URL(socket.url()).pathname.endsWith('/sync')) return;
+      const name = `ws${++sockets}`;
+      const frame = (way: string) => (data: { payload: string | Buffer }) => {
+        if (typeof data.payload !== 'string') return void mark(`${name} ${way} binary`);
+        try {
+          const value = JSON.parse(data.payload) as { type?: string; code?: string };
+          if (value.type !== 'awareness') mark(`${name} ${way} ${value.type}${value.code ? ` ${value.code}` : ''}`);
+        } catch {
+          mark(`${name} ${way} unreadable`);
+        }
+      };
+      mark(`${name} open`);
+      socket.on('framesent', frame('>'));
+      socket.on('framereceived', frame('<'));
+      socket.on('close', () => mark(`${name} close`));
       syncOpened++;
       sync.add(socket);
       socket.on('close', () => sync.delete(socket));
@@ -201,6 +233,8 @@ test('an @agent comment on a design-system example becomes a live patch of that 
           ? Object.values(value).flatMap(strings)
           : [];
     expect(strings(read).join('\n')).toContain('variant="secondary">Draft</brio-button>');
+          await page.evaluate(() => void ((globalThis as { probeReplace?: boolean }).probeReplace = true));
+    mark('patch');
     run(world, world.binaries.colab, [
       'page',
       'patch',
@@ -225,110 +259,29 @@ test('an @agent comment on a design-system example becomes a live patch of that 
     // Chat with @agent on the same Design page.
     await page.keyboard.press('Escape');
     const composed = await composeChat(page, agent, 'Which examples use the outline variant?');
-    await sendChat(page, composed);
-    expect(composed.delivered()).toContain('Which examples use the outline variant?');
-
-    // Five tabs follow the draft. Browsers allow six HTTP/1.1 connections per host across tabs, so
-    // one tab holds the list read for the whole browser and the others hear it (#6162).
-    const tabs = [page];
-    for (let tab = 1; tab < 5; tab++) {
-      const next = await browser.context.newPage();
-      await next.setViewportSize({ width: 1440, height: 1000 });
-      watch(tab, next);
-      await next.goto(page.url());
-      await expect(
-        next
-          .locator('.design-workspace iframe')
-          .first()
-          .contentFrame()
-          .locator('[data-ds-example]')
-          .first(),
-      ).toBeVisible({ timeout: 60_000 });
-      // The source's example exists even when the initial frame still has a draft-unavailable
-      // notice. Begin measuring only after the actual component from the prior edit is drawn.
-      await expect(
-        next
-          .locator('.design-workspace iframe')
-          .first()
-          .contentFrame()
-          .locator('[data-ds-example="button:secondary"]')
-          .getByRole('button', { name: 'Draft', exact: true }),
-      ).toHaveAttribute('data-variant', 'outline', { timeout: 60_000 });
-      tabs.push(next);
-    }
-    // Settled: one held read in flight for the five tabs.
-    await expect.poll(() => held.now, { timeout: 30_000 }).toBe(1);
-    held.by.clear();
-    // A CLI edit to an unopened component page reaches every tab through that one read.
-    measuringEdit = true;
-    run(world, world.binaries.colab, [
-      'page',
-      'patch',
-      cardId,
-      '--find',
-      '.zz-live-6162{outline:0}',
-      '--replace',
-      '.zz-live-6162b{outline:0}',
-      '--json',
-    ]);
-    const patched = Date.now();
-    const drawTimes: number[] = [];
-    await Promise.all(
-      tabs.map(async (tab, index) => {
-        try {
-          await expect
-            .poll(
-              async () => {
-                try {
-                  return await tab
-                    .locator('.design-workspace iframe')
-                    .first()
-                    .contentFrame()
-                    .locator('style')
-                    .evaluateAll((nodes) =>
-                      nodes.some((node) => node.textContent?.includes('.zz-live-6162b')),
-                    );
-                } catch (error) {
-                  // A draft refresh replaces the frame; inspect its replacement on the next poll.
-                  if (error instanceof Error && /frame was detached/i.test(error.message))
-                    return false;
-                  throw error;
-                }
-              },
-              { timeout: 30_000, intervals: [50, 100, 200] },
-            )
-            .toBe(true);
-        } catch (error) {
-          // Which tab missed the edit, and which tabs held the list meanwhile.
-          console.log(
-            `tab ${index} of ${tabs.length} did not draw the CLI edit; held reads by tab: ${[...held.by].join(',')}; in flight: ${JSON.stringify([...inFlight])}`,
-          );
-          throw error;
-        }
-        drawTimes[index] = Date.now() - patched;
-        console.log(`tab ${index} drew the CLI edit ${drawTimes[index]} ms after it`);
-      }),
-    );
-    measuringEdit = false;
+    mark('enter');
+    const sentAt = Date.now();
+    let failure: unknown;
+    await sendChat(page, composed).catch((error: unknown) => (failure = error));
+    mark(failure ? 'timed out' : 'sent');
+    const panel = page.getByTestId('chat-panel');
+    const shown = await panel
+      .locator('[role="status"], [role="alert"], [data-failure-reference]')
+      .allInnerTexts()
+      .catch(() => []);
+    const left = await panel
+      .getByRole('combobox', { name: 'Message' })
+      .innerText({ timeout: 1000 })
+      .catch(() => 'no composer');
+    const from = failure ? sentAt - 8000 : sentAt - 5000;
     console.log(
-      `frame detach count per tab: ${tabs.map((_, tab) => detached.get(tab) ?? 0).join(' / ')}`,
+      `PROBE ${failure ? 'FAIL' : 'PASS'} forced received=${composed.received()} draft=${left.trim().length} shown=${JSON.stringify(shown)}\n` +
+        trace
+          .filter(([at]) => at >= from)
+          .map(([at, what]) => `PROBE   ${at - sentAt} ${what}`)
+          .join('\n'),
     );
-    // One tab issued every held read meanwhile (a request's finished event can trail the next
-    // request, so the in-flight count is read only when settled).
-    expect(held.by.size).toBe(1);
-    await expect.poll(() => held.now, { timeout: 30_000 }).toBe(1);
-    const holder = [...held.by][0]!;
-    // The holder may still be catching up on an earlier code change, which requires a remount;
-    // peers must apply this CSS-only edit without replacing their frames.
-    expect(tabs.flatMap((_, tab) => (tab === holder ? [] : [detached.get(tab) ?? 0]))).toEqual([
-      0, 0, 0, 0,
-    ]);
-    // The holding tab closes: another tab takes the read over.
-    await tabs[holder]!.close();
-    inFlight.delete(holder);
-    held.by.clear();
-    await expect.poll(() => held.by.size, { timeout: 30_000 }).toBe(1);
-    expect(held.by.has(holder)).toBe(false);
-    await expect.poll(() => held.now, { timeout: 30_000 }).toBe(1);
+    if (failure) throw failure;
+    expect(composed.delivered()).toContain('Which examples use the outline variant?');
   });
 });

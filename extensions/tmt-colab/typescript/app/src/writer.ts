@@ -267,6 +267,7 @@ export class Writer {
       const head = c.admission.head;
       requireValue(head !== null);
       const mine = c.objects.head(c.admission.registration.deviceId);
+      console.info(`PROBESTEP pending seq=${state.pending.entry.seq} mine=${mine.seq} sealed=${sealedRevision(state.pending.entry)} head=${head.revision}`);
       if (
         mine.seq === decimal(state.pending.entry.seq) &&
         equal(mine.hash, binary(state.pending.entry.envelopeHash, 32, 32))
@@ -337,10 +338,22 @@ export class Writer {
     }
   }
   async #write(id: string, update: Uint8Array) {
+    try {
+      const seq = await this.#probed(id, update);
+      console.info(`PROBESTEP write done`);
+      return seq;
+    } catch (e) {
+      console.info(`PROBESTEP write failed ${e instanceof Error ? `${e.name}: ${e.message} ${(e.stack ?? '').split('\n').slice(1, 5).join(' | ')}` : typeof e}`);
+      throw e;
+    }
+  }
+  async #probed(id: string, update: Uint8Array) {
     requireValue(!this.#closed && this.#leader);
     const c = await this.connection();
     await c.ready;
+    console.info(`PROBESTEP write: ready active=${c.active}`);
     const state = await this.#settled(c, id);
+    console.info(`PROBESTEP write: settled`);
     if (state.completed.includes(id)) return null;
     const entry = await c.run(async () => {
       // Own records are immutable and this leader orders every append of the stream, so a write
@@ -354,12 +367,14 @@ export class Writer {
         writer: c.admission.registration.deviceId,
         update,
       });
+      console.info(`PROBESTEP write: conflict=${held.update.length}`);
       if (held.update.length > 0) throw new OwnRecordConflict();
       await c.fold.run({
         type: 'check',
         updates: [],
         own: [{ writer: c.admission.registration.deviceId, update }],
       });
+      console.info(`PROBESTEP write: checked`);
       const a = c.admission,
         head = c.objects.head(a.registration.deviceId);
       const entry = await sealOwnUpdate(a, head, update, (_device, revision) =>
@@ -368,6 +383,7 @@ export class Writer {
       requireValue(c.active && !this.#closed);
       return entry;
     });
+    console.info(`PROBESTEP write: sealed seq=${entry.seq}`);
     state.pending = { id, entry };
     await this.record(this.key, state);
     requireValue(!this.#closed);
@@ -564,6 +580,7 @@ export class Writer {
     );
     const c = await this.connection();
     await c.ready;
+    console.info(`PROBESTEP records: ${records.map((r) => r.root).join()} active=${c.active}`);
     const prepared = await c.run(() =>
       c.fold.run({
         type: 'prepare-own',
@@ -573,6 +590,7 @@ export class Writer {
     );
     try {
       // A refusal here is before anything is sealed, stored or sent.
+      console.info(`PROBESTEP records: prepared`);
       fits?.(prepared.update.length);
       const receipt = await this.submit(prepared.update);
       // A lost receipt is settled on a replacement, which is then the one that shows the records.

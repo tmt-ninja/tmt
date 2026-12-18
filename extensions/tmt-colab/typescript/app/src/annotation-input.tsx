@@ -648,6 +648,8 @@ export function AnnotationInput({
         sameComposerContent(current, latestEdit.current) ? undefined : latestEdit.current,
       );
     } catch (failure) {
+      const e = failure;
+      console.info(`PROBESTEP send failed stage=${stage} ${e instanceof Error ? `${e.name}: ${e.message} ${(e.stack ?? '').split('\n').slice(1, 5).join(' | ')}` : typeof e}`);
       if (!origin && failure instanceof AttachmentStaleError) {
         files.stale(failure.attachmentIds);
         fail('S14');
