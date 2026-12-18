@@ -59,7 +59,7 @@ func TestServedBytesTypesPolicyAndSharedPresentation(t *testing.T) {
 			t.Error(path, h)
 		}
 	}
-	for _, path := range []string{"/", "/settings", "/settings/", "/remote", "/remote/", "/remote/overview", "/remote/members", "/remote/my-devices", "/remote/settings", "/digest", "/digest/", "/colab/p/abcd?open=1", "/colab/pages/abcd?read=%26tmt-session%3Dopaque", "/colab/pages/abcd?project=%5B%22Q4+plan*%28a%29%21%7E%22%5D", "/remote/pair", "/read/abcd", "/p/abc", "/pair/join"} {
+	for _, path := range []string{"/", "/settings", "/settings/", "/remote", "/remote/", "/remote/overview", "/remote/members", "/remote/my-devices", "/remote/settings", "/digest", "/digest/", "/colab/p/abcd?open=1", "/colab/pages/abcd?read=%26tmt-session%3Dopaque", "/colab/pages/abcd?project=%5B%22Q4+plan*%28a%29%21%7E%22%5D", "/colab/p/W-116", "/remote/pair", "/read/abcd", "/p/abc", "/p/a-0", "/p/1-1", "/pair/join"} {
 		status, want, policy := 200, shellPage, ShellPolicy
 		switch path {
 		case "/remote/pair":
@@ -71,7 +71,7 @@ func TestServedBytesTypesPolicyAndSharedPresentation(t *testing.T) {
 			}
 			hash := sha256.Sum256([]byte(inline))
 			policy = strings.Replace(PagePolicy, "script-src 'self';", "script-src 'self' 'sha256-"+base64.StdEncoding.EncodeToString(hash[:])+"';", 1)
-		case "/read/abcd", "/p/abc", "/pair/join":
+		case "/read/abcd", "/p/abc", "/p/a-0", "/p/1-1", "/pair/join":
 			status, want, policy = 404, errorPage, PagePolicy
 		}
 		h, b := split(t, exchange(t, d, request(d, "GET", path, "Cookie: private=yes\r\n", ""), status))
@@ -86,7 +86,9 @@ func TestServedBytesTypesPolicyAndSharedPresentation(t *testing.T) {
 func TestRedirectsAndRetiredRoutes(t *testing.T) {
 	d, s := fixture(t)
 	start(t, d, s)
-	for path, location := range map[string]string{"/pair?code=secret": "/remote/pair", "/p/abcd?open=%2F": "/colab/p/abcd?open=%2F"} {
+	// Work numbers are syntax only: an issued and a never-issued number get
+	// the same 308, since the door has no page catalog to look them up in.
+	for path, location := range map[string]string{"/pair?code=secret": "/remote/pair", "/p/abcd?open=%2F": "/colab/p/abcd?open=%2F", "/p/W-7": "/colab/p/W-7", "/p/w-7": "/colab/p/w-7", "/p/ZZZZZZ-999999": "/colab/p/ZZZZZZ-999999"} {
 		for _, method := range []string{"HEAD", "GET"} {
 			h, b := split(t, exchange(t, d, request(d, method, path, "", ""), 308))
 			if b != "" || !strings.Contains(h, "location: "+location+"\r\n") || strings.Contains(h, "secret") {

@@ -13,11 +13,12 @@ import (
 )
 
 // Keep tombstones in the match set so an old short link cannot silently
-// select another page when their prefixes collide.
-func resolvePage(catalog *colabstore.Catalog, prefix string) (string, error) {
+// select another page when their prefixes collide. A work number names its
+// page exactly; two pages holding one number are refused, never chosen.
+func resolvePage(catalog *colabstore.Catalog, selector string) (string, error) {
 	var found colabstore.PageID
 	for _, p := range catalog.All {
-		if len(prefix) >= 8 && strings.HasPrefix(p.ID, prefix) {
+		if named(p, selector) {
 			if found.ID != "" {
 				return "", errors.New("COLAB_PAGE_AMBIGUOUS")
 			}
@@ -34,13 +35,22 @@ func resolvePage(catalog *colabstore.Catalog, prefix string) (string, error) {
 }
 
 // deletedPage is the one deleted page a selector names.
-func deletedPage(catalog *colabstore.Catalog, prefix string) string {
+func deletedPage(catalog *colabstore.Catalog, selector string) string {
 	for _, p := range catalog.All {
-		if p.Deleted && len(prefix) >= 8 && strings.HasPrefix(p.ID, prefix) {
+		if p.Deleted && named(p, selector) {
 			return p.ID
 		}
 	}
 	return ""
+}
+
+// named reports whether a selector names a page: by its work number, or by
+// a page ID prefix of at least eight characters.
+func named(p colabstore.PageID, selector string) bool {
+	if number := colabstore.WorkNumber(selector); number != "" {
+		return p.WorkNumber == number
+	}
+	return len(selector) >= 8 && strings.HasPrefix(p.ID, selector)
 }
 
 func serving(root string) (bool, error) {
@@ -115,6 +125,9 @@ func (c *command) open(ctx context.Context, args []string) error {
 			return err
 		}
 		facts["pageId"], facts["shortLink"] = id, nil
+		if number := catalog.Number(id); number != "" {
+			facts["workNumber"] = number
+		}
 		path += "p/" + catalog.ShortID(id)
 		if block != "" {
 			if err := checkBlock(ctx, o, id, block); err != nil {

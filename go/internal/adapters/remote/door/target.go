@@ -140,10 +140,13 @@ func ExtraAppPath(path string) bool {
 	return RootAppFamily(family) && mount.AppFamily(path, family)
 }
 
-// ShortPage is the page ID of an owner short page link, /p/<id>.
+// ShortPage is the page selector of an owner short page link, /p/<id>: an ID
+// prefix or a work number such as W-7. It is only syntax: the door never looks
+// a selector up, so an unauthenticated request learns nothing about pages; the
+// signed-in app resolves it against the owner's own catalog.
 func ShortPage(path string) (string, bool) {
 	id, ok := strings.CutPrefix(path, "/p/")
-	if !ok || len(id) < 4 || len(id) > 64 {
+	if !ok || len(id) < 4 && !shortWorkNumber(id) || len(id) > 64 {
 		return "", false
 	}
 	for _, c := range []byte(id) {
@@ -152,6 +155,12 @@ func ShortPage(path string) (string, bool) {
 		}
 	}
 	return id, true
+}
+
+// shortWorkNumber is a work number too short for the ID prefix bound: one
+// project letter and one digit, W-1 to Z-9, in either case.
+func shortWorkNumber(id string) bool {
+	return len(id) == 3 && (id[0]|0x20 >= 'a' && id[0]|0x20 <= 'z') && id[1] == '-' && id[2] >= '1' && id[2] <= '9'
 }
 
 // ShortRoute is any path in the public reader entry space, valid or not.

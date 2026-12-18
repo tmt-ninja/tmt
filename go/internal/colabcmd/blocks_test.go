@@ -321,6 +321,61 @@ func TestOpenPrefixKeepsDeletedPagesInScope(t *testing.T) {
 	}
 }
 
+func TestResolvePageByWorkNumber(t *testing.T) {
+	const live = "aaaaaaaa-1111-4111-8111-111111111111"
+	const gone = "bbbbbbbb-2222-4222-8222-222222222222"
+	const twinA = "cccccccc-3333-4333-8333-333333333333"
+	const twinB = "dddddddd-4444-4444-8444-444444444444"
+	catalog := &colabstore.Catalog{All: []colabstore.PageID{
+		{ID: live, WorkNumber: "W-1"}, {ID: gone, Deleted: true, WorkNumber: "W-2"},
+		{ID: twinA, WorkNumber: "PLAN-3"}, {ID: twinB, WorkNumber: "PLAN-3"},
+	}}
+	for selector, want := range map[string]string{"W-1": live, "w-1": live, "aaaaaaaa": live} {
+		if id, err := resolvePage(catalog, selector); err != nil || id != want {
+			t.Fatalf("%s: %q %v", selector, id, err)
+		}
+	}
+	for selector, want := range map[string]string{"W-2": "COLAB_PAGE_DELETED", "PLAN-3": "COLAB_PAGE_AMBIGUOUS", "W-9": "COLAB_PAGE_NOT_FOUND", "W-01": "COLAB_PAGE_NOT_FOUND", "W-": "COLAB_PAGE_NOT_FOUND", "W1": "COLAB_PAGE_NOT_FOUND"} {
+		if id, err := resolvePage(catalog, selector); err == nil || err.Error() != want {
+			t.Fatalf("%s: %q %v, want %s", selector, id, err, want)
+		}
+	}
+	if got := deletedPage(catalog, "w-2"); got != gone {
+		t.Fatal(got)
+	}
+	if catalog.Number(live) != "W-1" || catalog.Number("eeeeeeee-5555-4555-8555-555555555555") != "" {
+		t.Fatal("catalog number")
+	}
+}
+
+func TestWorkNumberOperandsAndOutput(t *testing.T) {
+	c, run := testLocalCommand(t)
+	created := run("page", "create", "--title", "Plan", "--no-open")
+	id := created["pageId"].(string)
+	if created["workNumber"] != "W-1" {
+		t.Fatal(created)
+	}
+	if shown := run("page", "show", "w-1")["page"].(object); shown["pageId"] != id || shown["workNumber"] != "W-1" {
+		t.Fatal(shown)
+	}
+	if opened := run("open", "W-1", "--no-open"); opened["pageId"] != id || opened["workNumber"] != "W-1" {
+		t.Fatal(opened)
+	}
+	// expandPageID takes the number wherever a page ID is accepted.
+	run("block", "insert", "W-1", "--type", "paragraph", "--text", "Numbered")
+	if read := run("page", "read", "W-1"); read["pageId"] != id || !strings.Contains(fmt.Sprint(read["blocks"]), "Numbered") {
+		t.Fatal(read)
+	}
+	if err := c.local(t.Context(), []string{"page", "show", "W-2"}); err == nil || err.Error() != "COLAB_PAGE_NOT_FOUND" {
+		t.Fatal(err)
+	}
+	var human bytes.Buffer
+	c.out, c.json = &human, false
+	if err := c.local(t.Context(), []string{"page", "show", "W-1"}); err != nil || !strings.HasPrefix(human.String(), "W-1 "+id+" Plan") {
+		t.Fatalf("%q %v", human.String(), err)
+	}
+}
+
 func testLocalCommand(t *testing.T) (*command, func(...string) object) {
 	t.Helper()
 	root, err := os.MkdirTemp("/tmp", "cd-")

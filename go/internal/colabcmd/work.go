@@ -58,6 +58,9 @@ func (c *command) inspectPage(ctx context.Context, o *page.Owner, catalog *colab
 		child := key.(string)
 		row, known := rows[child]
 		item := object{"pageId": child, "archived": row.Archived, "state": nil, "title": nil}
+		if number := catalog.Number(child); number != "" {
+			item["workNumber"] = number
+		}
 		if known {
 			cv, err := o.Read(ctx, child)
 			if err == nil {
@@ -113,7 +116,8 @@ func (c *command) inspectPage(ctx context.Context, o *page.Owner, catalog *colab
 				return err
 			}
 			for _, item := range subpages {
-				if _, err := fmt.Fprintln(c.out, item["pageId"], item["title"], item["state"]); err != nil {
+				number, _ := item["workNumber"].(string)
+				if _, err := fmt.Fprintln(c.out, numbered(item["pageId"].(string), number), item["title"], item["state"]); err != nil {
 					return err
 				}
 			}
@@ -150,7 +154,7 @@ func (c *command) inspectPage(ctx context.Context, o *page.Owner, catalog *colab
 		out = v.ManagementDetail()
 		out["page"] = detail
 		if !c.json {
-			_, err = fmt.Fprintln(c.out, id, detail["title"], state)
+			_, err = fmt.Fprintln(c.out, numbered(id, row.WorkNumber), detail["title"], state)
 			return err
 		}
 	}
@@ -167,6 +171,15 @@ func (c *command) inspectPage(ctx context.Context, o *page.Owner, catalog *colab
 		}
 	}
 	return c.print(out)
+}
+
+// numbered is a page's human handle: its work number beside its ID, so
+// people and agents can cite either.
+func numbered(id, number string) string {
+	if number == "" {
+		return id
+	}
+	return number + " " + id
 }
 
 // work changes a page's sub-pages or summary. Create makes the page first, so a
