@@ -363,27 +363,20 @@ _tmt_go_static
 	}
 }
 
-func TestGeneratedCompletionMatchesNativeShellCandidates(t *testing.T) {
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
-	if native == "" || !flavor.NativeCompatible {
-		t.Skip("requires nativecompat and TMT_GO_PARITY_NATIVE")
+func TestGeneratedCompletionShellCandidates(t *testing.T) {
+	if !flavor.NativeCompatible {
+		t.Skip("requires the merged nativecompat build")
 	}
 	world := t.TempDir()
 	env := installProviderFixture(t, world)
 	tmuxDir := t.TempDir()
 	homeDir := env["HOME"]
 	goBin := filepath.Join(world, "go-bin")
-	for _, path := range []string{goBin, filepath.Join(world, "native-bin")} {
-		if err := os.Mkdir(path, 0700); err != nil {
-			t.Fatal(err)
-		}
+	if err := os.Mkdir(goBin, 0700); err != nil {
+		t.Fatal(err)
 	}
 	goExecutable := filepath.Join(goBin, "tmt")
 	buildPrivateFixture(t, t.Context(), goExecutable, "../../cmd/tmt")
-	nativeBin := filepath.Join(world, "native-bin")
-	if err := os.Symlink(native, filepath.Join(nativeBin, "tmt")); err != nil {
-		t.Fatal(err)
-	}
 	for name, body := range map[string]string{
 		"tmt-sample":   "#!/bin/sh\n[ \"$1\" = __complete ] && [ \"$2\" = -- ] && [ \"$3\" = 'literal tail' ] || exit 1\nprintf 'answer one\\nanswer two\\n'\n",
 		"tmt-fallback": "#!/bin/sh\nexit 1\n",
@@ -435,37 +428,27 @@ func TestGeneratedCompletionMatchesNativeShellCandidates(t *testing.T) {
 			} else if err != nil {
 				t.Fatal(err)
 			}
-			coreEnvs := make([][]string, 0, 2)
-			for _, binary := range []struct{ executable, dir string }{{native, nativeBin}, {goExecutable, goBin}} {
-				child := []string{
-					"HOME=" + homeDir, "ZDOTDIR=" + homeDir, "XDG_CONFIG_HOME=" + env["XDG_CONFIG_HOME"],
-					"TMT_HOME=" + root.Dir, "PATH=" + binary.dir + ":" + env["PATH"], "TMUX_TMPDIR=" + tmuxDir,
-					"TERM=xterm", "LC_ALL=C",
-				}
-				spec := ports.ProcessSpec{Path: binary.executable, Args: []string{"__completion-script", shell},
-					Dir: world, Env: child, Timeout: 5 * time.Second, MaxOut: 512 << 10}
-				out, err := clitest.RunSpec(t.Context(), spec)
-				if err != nil || out.ExitCode != 0 || out.Truncated || len(out.Stderr) != 0 {
-					t.Fatalf("generate %s completion: %d %q, %v", shell, out.ExitCode, out.Stderr, err)
-				}
-				script := filepath.Join(binary.dir, "completion")
-				if err := os.WriteFile(script, out.Stdout, 0600); err != nil {
-					t.Fatal(err)
-				}
-				coreEnvs = append(coreEnvs, append(child, "FIXTURE_COMPLETION="+script))
+			child := []string{
+				"HOME=" + homeDir, "ZDOTDIR=" + homeDir, "XDG_CONFIG_HOME=" + env["XDG_CONFIG_HOME"],
+				"TMT_HOME=" + root.Dir, "PATH=" + goBin + ":" + env["PATH"], "TMUX_TMPDIR=" + tmuxDir,
+				"TERM=xterm", "LC_ALL=C",
 			}
+			spec := ports.ProcessSpec{Path: goExecutable, Args: []string{"__completion-script", shell},
+				Dir: world, Env: child, Timeout: 5 * time.Second, MaxOut: 512 << 10}
+			out, err := clitest.RunSpec(t.Context(), spec)
+			if err != nil || out.ExitCode != 0 || out.Truncated || len(out.Stderr) != 0 {
+				t.Fatalf("generate %s completion: %d %q, %v", shell, out.ExitCode, out.Stderr, err)
+			}
+			script := filepath.Join(goBin, "completion")
+			if err := os.WriteFile(script, out.Stdout, 0600); err != nil {
+				t.Fatal(err)
+			}
+			child = append(child, "FIXTURE_COMPLETION="+script)
 			for _, test := range cases {
 				t.Run(test.name, func(t *testing.T) {
-					paired := make([][]string, 0, 2)
-					for _, child := range coreEnvs {
-						candidates := shellCompletionCandidates(t, shellPath, world, child, test.words, test.input)
-						if !slices.ContainsFunc(candidates, func(s string) bool { return strings.Contains(s, test.expect) }) {
-							t.Fatalf("%s %q returned %q, want %q", shell, test.input, candidates, test.expect)
-						}
-						paired = append(paired, candidates)
-					}
-					if !slices.Equal(paired[0], paired[1]) {
-						t.Errorf("native %q\nGo %q", paired[0], paired[1])
+					candidates := shellCompletionCandidates(t, shellPath, world, child, test.words, test.input)
+					if !slices.ContainsFunc(candidates, func(s string) bool { return strings.Contains(s, test.expect) }) {
+						t.Fatalf("%s %q returned %q, want %q", shell, test.input, candidates, test.expect)
 					}
 				})
 			}

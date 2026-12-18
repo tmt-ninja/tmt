@@ -614,10 +614,9 @@ IFS= read -r keep
 	}
 }
 
-func TestClaudeAwaitingDigestContinuationMatchesNative(t *testing.T) {
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
-	if !flavor.NativeCompatible || native == "" {
-		t.Skip("nativecompat and configured native oracle required")
+func TestClaudeAwaitingDigestContinuation(t *testing.T) {
+	if !flavor.NativeCompatible {
+		t.Skip("requires the merged nativecompat build")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
 	defer cancel()
@@ -634,18 +633,12 @@ func TestClaudeAwaitingDigestContinuationMatchesNative(t *testing.T) {
 	}
 	for _, scenario := range []string{"same session", "new session", "reused runtime"} {
 		t.Run(scenario, func(t *testing.T) {
-			var goRows string
-			t.Run("Go", func(t *testing.T) { goRows = privateClaudeAwaitingRows(t, ctx, bin, fake, goCore, scenario) })
-			t.Run("Rust", func(t *testing.T) {
-				if got := privateClaudeAwaitingRows(t, ctx, bin, fake, native, scenario); goRows != "" && got != goRows {
-					t.Fatalf("Claude continuation rows differ\nGo:   %s\nRust: %s", goRows, got)
-				}
-			})
+			privateClaudeAwaitingRows(t, ctx, bin, fake, goCore, scenario)
 		})
 	}
 }
 
-func privateClaudeAwaitingRows(t *testing.T, ctx context.Context, bin, fake, executable, scenario string) string {
+func privateClaudeAwaitingRows(t *testing.T, ctx context.Context, bin, fake, executable, scenario string) {
 	t.Helper()
 	const session = "55555555-5555-4555-8555-555555555555"
 	world := t.TempDir()
@@ -793,7 +786,6 @@ IFS= read -r keep
 		}
 		return err == nil, err
 	})
-	return rows
 }
 
 func seedPrivateDigestItem(t *testing.T, ctx context.Context, store *storage.Storage, db *sql.DB, worker core.IdentityID) {

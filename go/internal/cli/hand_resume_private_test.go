@@ -96,8 +96,6 @@ func TestHandResumeMatchesNative(t *testing.T) {
 					want = "first=observed:old,resume:old,unbound:false switched=resume:new,unbound:false adopted=resume:new,unbound:false" +
 						" row=state:running,transition:" + transition + ",observed:new,same-process:true,remembered:new,model-kept:true"
 				}
-				// The facts of a passing case are the pair's evidence
-				// (go/test/parity/pair-evidence.txt).
 				t.Logf("Go %s/%s: %s", provider, scenario, facts)
 				if facts != want {
 					t.Errorf("Go %s/%s\n got: %s\nwant: %s\n%s", provider, scenario, facts, want, transcript)

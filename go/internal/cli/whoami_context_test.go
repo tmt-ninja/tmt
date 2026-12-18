@@ -362,13 +362,9 @@ esac
 	}
 }
 
-func TestExternalCallerContextMatchesNative(t *testing.T) {
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
-	if !flavor.NativeCompatible || flavor.Trial || native == "" {
-		t.Skip("merged nativecompat and configured native oracle required")
-	}
-	if !filepath.IsAbs(native) {
-		t.Fatal("native context oracle must be an absolute path")
+func TestExternalCallerContextProcess(t *testing.T) {
+	if !flavor.NativeCompatible || flavor.Trial {
+		t.Skip("requires the merged nativecompat build")
 	}
 	build := cachedFixtureBuild(t.Context(), "../../cmd/tmt")
 	if build.err != nil {
@@ -407,7 +403,7 @@ func TestExternalCallerContextMatchesNative(t *testing.T) {
 	env := append(tmuxtest.GuardEnv(), "HOME="+filepath.Join(world, "home"),
 		"XDG_CONFIG_HOME="+filepath.Join(world, "config"), "PATH="+world+":"+clitest.ToolPath,
 		"TMT_HOME="+root.Dir, "TMT_GO_HOME="+filepath.Join(world, "isolated-unused"),
-		"NO_COLOR=1", "CONTEXT_WORLD="+world, "CONTEXT_GO="+build.path, "CONTEXT_NATIVE="+native)
+		"NO_COLOR=1", "CONTEXT_WORLD="+world, "CONTEXT_GO="+build.path)
 	env = clitest.RequireEnvironment(t, env)
 	runSetup := func(environment []string, args ...string) {
 		t.Helper()
@@ -479,9 +475,8 @@ unset TMUX TMUX_PANE
 printf '%s\n' "$$" > "$CONTEXT_WORLD/ready.tmp"
 /bin/mv "$CONTEXT_WORLD/ready.tmp" "$CONTEXT_WORLD/ready" || exit 2
 run_context() (
-    executable=$1
-    export CONTEXT_RESULT="$CONTEXT_WORLD/$scenario-$2-$3"
-    shift 3
+    export CONTEXT_RESULT="$CONTEXT_WORLD/$scenario-$1"
+    shift
     if [ "$scenario" != external-only ]; then
         export TMUX="$CONTEXT_TMUX" TMUX_PANE="$CONTEXT_TMUX_PANE"
     fi
@@ -490,7 +485,7 @@ run_context() (
     empty) export CONTEXT_EXTERNAL_LOCATOR= ;;
     *) export CONTEXT_EXTERNAL_LOCATOR=external-1 ;;
     esac
-    "$executable" whoami --context "$@" > "$CONTEXT_RESULT.out" 2> "$CONTEXT_RESULT.err"
+    "$CONTEXT_GO" whoami --context "$@" > "$CONTEXT_RESULT.out" 2> "$CONTEXT_RESULT.err"
     printf '%s\n' "$?" > "$CONTEXT_RESULT.status"
 )
 while IFS= read -r scenario; do
@@ -499,10 +494,8 @@ while IFS= read -r scenario; do
     tmux-only|external-only|nearer|off-chain|null|empty) ;;
     *) exit 2 ;;
     esac
-    run_context "$CONTEXT_GO" go json --json
-    run_context "$CONTEXT_NATIVE" native json --json
-    run_context "$CONTEXT_GO" go human
-    run_context "$CONTEXT_NATIVE" native human
+    run_context json --json
+    run_context human
     : > "$CONTEXT_WORLD/$scenario.done"
 done
 `, 0700)
@@ -567,48 +560,46 @@ done
 			send(scenario)
 			waitFile(scenario + ".done")
 			for _, mode := range []string{"json", "human"} {
-				for _, engine := range []string{"go", "native"} {
-					tag := scenario + "-" + engine + "-" + mode
-					got := result{read(tag + ".status"), read(tag + ".out"), read(tag + ".err")}
-					unavailable := scenario == "external-only" || scenario == "nearer"
-					want := baseline[mode]
-					if unavailable {
-						want = result{status: "0\n"}
-						if mode == "json" {
-							want.stdout = "{\"bound\":false,\"status\":\"unavailable\"}\n"
-						}
+				tag := scenario + "-" + mode
+				got := result{read(tag + ".status"), read(tag + ".out"), read(tag + ".err")}
+				unavailable := scenario == "external-only" || scenario == "nearer"
+				want := baseline[mode]
+				if unavailable {
+					want = result{status: "0\n"}
+					if mode == "json" {
+						want.stdout = "{\"bound\":false,\"status\":\"unavailable\"}\n"
 					}
-					if scenario == "tmux-only" && engine == "go" {
-						baseline[mode] = got
-						verifyExternalContextTmuxControl(t, mode, got.stdout, tmuxBefore.Marker.IdentityID)
-						want = result{status: "0\n", stdout: got.stdout}
+				}
+				if scenario == "tmux-only" {
+					baseline[mode] = got
+					verifyExternalContextTmuxControl(t, mode, got.stdout, tmuxBefore.Marker.IdentityID)
+					want = result{status: "0\n", stdout: got.stdout}
+				}
+				if got != want {
+					t.Errorf("%s = %+q, want %+q", tag, got, want)
+				}
+				trace, err := os.ReadFile(filepath.Join(world, tag+".calls"))
+				// External-only has no tmux context to suppress.
+				if scenario != "tmux-only" && scenario != "empty" && scenario != "external-only" {
+					if err != nil || string(trace) != "caller\n" {
+						t.Errorf("%s driver trace = %q (%v), want one caller and no server or snapshot", tag, trace, err)
 					}
-					if got != want {
-						t.Errorf("%s = %+q, want %+q", tag, got, want)
+				} else if !os.IsNotExist(err) {
+					t.Errorf("%s driver ran or could not be checked: %q (%v)", tag, trace, err)
+				}
+				input, err := os.ReadFile(filepath.Join(world, tag+".contributed"))
+				if unavailable {
+					if !os.IsNotExist(err) {
+						t.Errorf("%s extension ran or could not be checked: %q (%v)", tag, input, err)
 					}
-					trace, err := os.ReadFile(filepath.Join(world, tag+".calls"))
-					// External-only has no tmux context to suppress in Go.
-					if scenario != "tmux-only" && scenario != "empty" && (scenario != "external-only" || engine == "native") {
-						if err != nil || string(trace) != "caller\n" {
-							t.Errorf("%s driver trace = %q (%v), want one caller and no server or snapshot", tag, trace, err)
-						}
-					} else if !os.IsNotExist(err) {
-						t.Errorf("%s driver ran or could not be checked: %q (%v)", tag, trace, err)
+				} else {
+					var request struct {
+						Version    int             `json:"version"`
+						IdentityID core.IdentityID `json:"identityId"`
 					}
-					input, err := os.ReadFile(filepath.Join(world, tag+".contributed"))
-					if unavailable {
-						if !os.IsNotExist(err) {
-							t.Errorf("%s extension ran or could not be checked: %q (%v)", tag, input, err)
-						}
-					} else {
-						var request struct {
-							Version    int             `json:"version"`
-							IdentityID core.IdentityID `json:"identityId"`
-						}
-						if err != nil || json.Unmarshal(input, &request) != nil || request.Version != 1 ||
-							request.IdentityID != tmuxBefore.Marker.IdentityID {
-							t.Errorf("%s contribution input = %q (%v), want exact tmux identity", tag, input, err)
-						}
+					if err != nil || json.Unmarshal(input, &request) != nil || request.Version != 1 ||
+						request.IdentityID != tmuxBefore.Marker.IdentityID {
+						t.Errorf("%s contribution input = %q (%v), want exact tmux identity", tag, input, err)
 					}
 				}
 			}
@@ -621,7 +612,7 @@ done
 			if after := read("state/drivers.json"); after != registryBefore {
 				t.Error("path approval registry changed")
 			}
-			// A native read-only open may create empty WAL and SHM files
+			// A read-only open may create empty WAL and SHM files
 			// (run 47465132326). The database and journal stay exact, and
 			// an empty WAL cannot contain any new committed pages.
 			after := ptyContextDatabaseFiles(t, root.Database)

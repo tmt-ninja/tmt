@@ -41,7 +41,7 @@ func assertResult(t *testing.T, receipt fixtureReceipt, status int, out string) 
 	}
 }
 
-func TestHerdrCompanionMatchesNative(t *testing.T) {
+func TestHerdrCompanionWire(t *testing.T) {
 	root, err := os.MkdirTemp("/tmp", "tmt-herdr-pair-")
 	if err != nil {
 		t.Fatal(err)
@@ -55,10 +55,6 @@ func TestHerdrCompanionMatchesNative(t *testing.T) {
 	build := clitest.FixtureBuild(t.Context(), "-p=1", "-o", binary, ".")
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build Go driver: %v\n%s", err, out)
-	}
-	oracle := os.Getenv("TMT_GO_HERDR_ORACLE")
-	if oracle == "" && os.Getenv("TMT_GO_PARITY_NATIVE") != "" {
-		t.Fatal("the paired suite must supply TMT_GO_HERDR_ORACLE")
 	}
 	world := filepath.Join(root, "world")
 	tools := filepath.Join(world, "tools")
@@ -182,12 +178,6 @@ func TestHerdrCompanionMatchesNative(t *testing.T) {
 				input = fmt.Sprintf(`{"deadlineMs":3000,"socket":%q}`, socket)
 			}
 			actual := runCompanion(t, binary, world, tools, tc.op, input, tc.focus, state)
-			if oracle != "" {
-				native := runCompanion(t, oracle, world, tools, tc.op, input, tc.focus, state)
-				if !reflect.DeepEqual(actual, native) {
-					t.Fatalf("Go receipt: %+v\nRust receipt: %+v", actual, native)
-				}
-			}
 			assertResult(t, actual, 0, tc.want)
 			if tc.check != nil {
 				tc.check(t, actual)
@@ -195,17 +185,13 @@ func TestHerdrCompanionMatchesNative(t *testing.T) {
 		})
 	}
 	t.Run("existing_marker_round_trip", func(t *testing.T) {
-		publisher := binary
-		if oracle != "" {
-			publisher = oracle
-		}
 		// The 81st rune must live in the continuation key. The reader
 		// uses the actual state the publisher left on disk.
 		firstPart := strings.Repeat("界", 80)
 		name := firstPart + "A"
 		marker := fmt.Sprintf(`{"name":%q,"canonicalName":"worker","identityId":"identity","bindingId":"binding","serverId":"server","panePid":20}`, name)
 		state := fixtureState{Version: "0.9.1", Name: new("old"), Tokens: map[string]string{"other": "untouched"}}
-		published := runCompanion(t, publisher, world, tools, "publish", request(t, body+`,"panePid":20,"marker":`+marker), "", state)
+		published := runCompanion(t, binary, world, tools, "publish", request(t, body+`,"panePid":20,"marker":`+marker), "", state)
 		assertResult(t, published, 0, `{"ok":{}}`)
 		if published.State.Tokens["tmt_name"] != firstPart || published.State.Tokens["tmt_name_2"] != "A" ||
 			published.State.Tokens["other"] != "untouched" {
@@ -222,13 +208,6 @@ func TestHerdrCompanionMatchesNative(t *testing.T) {
 		got := runDriverCommand(t, binary, world, tools, input, args)
 		want := `{"ok":{"panes":[{"id":"term_worker","target":"w1:p2E","cwd":"/fixture","command":"sh","panePid":20,"suggestedName":null,"agentName":"old","marker":` + marker + `}]}}`
 		assertResult(t, fixtureReceipt{Status: got.Status, Out: got.Out, Err: got.Err}, 0, want)
-		if oracle != "" {
-			native := runDriverCommand(t, oracle, world, tools, input, args)
-			if got != native {
-				t.Fatalf("Go result %+v, native %+v", got, native)
-			}
-			t.Log("Rust-published multi-part marker read unchanged by both companions")
-		}
 		after, err := os.ReadFile(statePath)
 		if err != nil || !bytes.Equal(after, before) {
 			t.Fatalf("snapshot changed marker state: %v", err)
@@ -250,12 +229,6 @@ func TestHerdrCompanionMatchesNative(t *testing.T) {
 			got := runDriverCommand(t, binary, world, tools, "", row.args)
 			if got.Status != row.status || got.Err != "" || !json.Valid([]byte(got.Out)) {
 				t.Fatalf("unexpected command result: %+v", got)
-			}
-			if oracle != "" {
-				want := runDriverCommand(t, oracle, world, tools, "", row.args)
-				if got != want {
-					t.Fatalf("Go result %+v, native %+v", got, want)
-				}
 			}
 		})
 	}

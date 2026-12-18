@@ -314,15 +314,12 @@ IFS= read -r keep
 	return "during: " + during + " | status=" + strings.TrimSpace(string(status)) + " | after: " + read()
 }
 
-// GO2-23: the trial runs provider hooks through native tmt while tmt-go
-// launches, and the reverse. Each runtime must confirm the other's launch
-// rows, fresh and resume: the hook recomputes its own preferences
-// fingerprint and compares it with the stored one, so this pins byte
-// identity of the two encoders in both directions.
-func TestLaunchRowsConfirmAcrossRuntimes(t *testing.T) {
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
-	if !flavor.NativeCompatible || native == "" {
-		t.Skip("needs the nativecompat flavor and TMT_GO_PARITY_NATIVE")
+// The startup hook recomputes the launch preferences fingerprint and compares
+// it with the stored one, so each launch row, fresh and resumed, must be
+// confirmed by the hook of the same binary.
+func TestClaudeLaunchRowsConfirm(t *testing.T) {
+	if !flavor.NativeCompatible {
+		t.Skip("requires the merged nativecompat build")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 180*time.Second)
 	defer cancel()
@@ -338,22 +335,14 @@ func TestLaunchRowsConfirmAcrossRuntimes(t *testing.T) {
 	if err := os.Symlink(tmuxPath, filepath.Join(bin, "tmux")); err != nil {
 		t.Fatal(err)
 	}
-	results := map[string]string{}
-	for _, pair := range []struct{ name, launcher, hooks string }{
-		{"go/go", goBinary, goBinary}, {"native/native", native, native},
-		{"native launch, go hooks", native, goBinary}, {"go launch, native hooks", goBinary, native},
-	} {
-		results[pair.name] = crossRuntimeOutcome(t, ctx, pair.launcher, pair.hooks, native, bin, claudeFake)
-		t.Logf("%s: %s", pair.name, results[pair.name])
-	}
-	for name, got := range results {
-		if got != results["native/native"] {
-			t.Fatalf("%s\ngot:    %s\nnative: %s", name, got, results["native/native"])
-		}
+	const confirmed = "remembered=55555555-5555-4555-8555-555555555555 bound=55555555-5555-4555-8555-555555555555 state=running pending=clear"
+	want := "fresh: " + confirmed + " | resumed: " + confirmed + " | status=0"
+	if got := claudeLaunchRowsOutcome(t, ctx, goBinary, bin, claudeFake); got != want {
+		t.Fatalf("launch rows\ngot:  %s\nwant: %s", got, want)
 	}
 }
 
-func crossRuntimeOutcome(t *testing.T, ctx context.Context, launcher, hooks, native, bin, claudeFake string) string {
+func claudeLaunchRowsOutcome(t *testing.T, ctx context.Context, launcher, bin, claudeFake string) string {
 	t.Helper()
 	server := tmuxtest.Start(t)
 	world := t.TempDir()
@@ -363,8 +352,7 @@ func crossRuntimeOutcome(t *testing.T, ctx context.Context, launcher, hooks, nat
 		t.Fatal(err)
 	}
 	env := append(tmuxtest.GuardEnv(), "HOME="+world, "TMT_HOME="+root.Dir, flavor.EnvHome+"="+root.Dir,
-		"PATH="+bin+":"+clitest.ToolPath, "TMT_EXECUTABLE="+launcher, "TMT_GO_PARITY_NATIVE="+native,
-		"TMT_FAKE_CLAUDE_HOOK_EXECUTABLE="+hooks,
+		"PATH="+bin+":"+clitest.ToolPath, "TMT_EXECUTABLE="+launcher,
 		"CLAUDE_CONFIG_DIR="+filepath.Join(world, "claude-config"), "TMT_FAKE_CLAUDE="+claudeDir)
 	panePath, err := providerblock.Guard(bin + ":" + clitest.ToolPath)
 	if err != nil {
@@ -402,7 +390,7 @@ IFS= read -r keep
 			select {
 			case <-ctx.Done():
 				stderr, _ := os.ReadFile(steps + ".err")
-				t.Fatalf("%s/%s: %s: %v; stderr %q", launcher, hooks, what, ctx.Err(), stderr)
+				t.Fatalf("%s: %v; stderr %q", what, ctx.Err(), stderr)
 			case <-time.After(25 * time.Millisecond):
 			}
 		}
@@ -442,7 +430,7 @@ IFS= read -r keep
 			AND p.resume_pending_at_ms IS NULL)`).Scan(&learned)
 		return learned
 	}
-	// Fresh: the launcher's row is confirmed by the other runtime's startup hook.
+	// Fresh: the launcher's row is confirmed by the startup hook.
 	poll("claude ready", exists(filepath.Join(claudeDir, "ready")))
 	poll("claude admitted", func() bool { return claudeWorkerRunning(t, ctx, root) })
 	send("startup")

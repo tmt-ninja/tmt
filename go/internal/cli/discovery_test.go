@@ -72,10 +72,13 @@ func TestListDetectedUsesExactPrivateSocket(t *testing.T) {
 	}
 }
 
-func TestListDetectedMatchesNativeOnApprovedExternalHost(t *testing.T) {
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
-	if native == "" {
-		t.Skip("set TMT_GO_PARITY_NATIVE to a rebuilt native tmt")
+func TestListDetectedOnApprovedExternalHost(t *testing.T) {
+	if !flavor.NativeCompatible {
+		t.Skip("requires the merged nativecompat build")
+	}
+	build := cachedFixtureBuild(t.Context(), "../../cmd/tmt")
+	if build.err != nil {
+		t.Fatal(build.err)
 	}
 	world := t.TempDir()
 	socket := filepath.Join(world, "external.sock")
@@ -97,30 +100,15 @@ esac
 	if err := os.WriteFile(executable, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
-	nativeState := filepath.Join(world, "native-state")
-	nativeEnv := append(tmuxtest.GuardEnv(), "HOME="+world, "TMT_HOME="+nativeState,
-		"XDG_CONFIG_HOME="+filepath.Join(world, "config"), "PATH="+clitest.ToolPath, "FAKE_PANE_ID=f1")
-	runNative := func(args ...string) map[string]any {
-		t.Helper()
-		result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
-			Path: native, Args: append(args, "--json"), Dir: world, Env: nativeEnv,
-			Timeout: 8 * time.Second, MaxOut: 16 << 10,
-		})
-		var doc map[string]any
-		if err != nil || result.ExitCode != 0 || result.Truncated || len(result.Stderr) != 0 ||
-			json.Unmarshal(result.Stdout, &doc) != nil {
-			t.Fatalf("native %v = %+v (%v)", args, result, err)
-		}
-		return doc
-	}
-	runNative("driver", "install", executable, "--yes")
-	approval, err := os.ReadFile(filepath.Join(nativeState, "drivers.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	root := storagetest.Seed(t, filepath.Join(world, "go-state"))
-	if err := os.WriteFile(filepath.Join(root.Dir, "drivers.json"), approval, 0600); err != nil {
-		t.Fatal(err)
+	root := storagetest.Seed(t, filepath.Join(world, "state"))
+	result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
+		Path: build.path, Args: []string{"driver", "install", executable, "--yes", "--json"}, Dir: world,
+		Env: append(tmuxtest.GuardEnv(), "HOME="+world, "TMT_HOME="+root.Dir, "TMT_GO_HOME="+root.Dir,
+			"XDG_CONFIG_HOME="+filepath.Join(world, "config"), "PATH="+clitest.ToolPath),
+		Timeout: 8 * time.Second, MaxOut: 16 << 10,
+	})
+	if err != nil || result.ExitCode != 0 || result.Truncated || len(result.Stderr) != 0 {
+		t.Fatalf("approve the private driver = %+v (%v)", result, err)
 	}
 	app := application{caller: callerSelector{lookup: func(key string) (string, bool) {
 		if key == "FAKE_PANE_ID" {
@@ -135,20 +123,13 @@ esac
 			t.Fatal(failure)
 		}
 		have := bindingTestJSON(t, app.runBinding(t.Context(), root, inv))
-		want := runNative(args...)
-		for _, doc := range []map[string]any{have, want} {
-			scan, ok := doc["detected"].(map[string]any)
-			if !ok {
-				t.Fatalf("external %v has no detected document: %+v", scope, doc)
-			}
-			candidates, ok := scan["candidates"].([]any)
-			if !ok || len(candidates) != 1 || candidates[0].(map[string]any)["pane"] != "fake-1" {
-				t.Fatalf("external %v did not detect its agent: %+v", scope, scan)
-			}
-			delete(scan, "observedAtMs")
+		scan, ok := have["detected"].(map[string]any)
+		if !ok {
+			t.Fatalf("external %v has no detected document: %+v", scope, have)
 		}
-		if !reflect.DeepEqual(have, want) {
-			t.Fatalf("external %v Go = %+v, native = %+v", scope, have, want)
+		candidates, ok := scan["candidates"].([]any)
+		if !ok || len(candidates) != 1 || candidates[0].(map[string]any)["pane"] != "fake-1" {
+			t.Fatalf("external %v did not detect its agent: %+v", scope, scan)
 		}
 	}
 }

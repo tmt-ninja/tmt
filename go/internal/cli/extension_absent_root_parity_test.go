@@ -21,8 +21,7 @@ import (
 // its mode. Such a command changes no installation, so what it leaves behind,
 // above all a data root it created, is the whole subject.
 //
-// Every arm's list is logged as an EXTENSION_ABSENT_ROOT line (the pairs job
-// prints it: go/test/parity/pair-evidence.txt). Each arm is pinned to what it
+// Every arm's list is logged as an EXTENSION_ABSENT_ROOT line. Each arm is pinned to what it
 // was observed to do (run 47846592515): native's removal creates the data
 // root with the skill lock and an empty owner ledger, and so does the merged
 // Go build, with one recorded divergence: native makes the root 0755, Go

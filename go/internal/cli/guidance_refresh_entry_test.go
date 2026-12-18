@@ -21,77 +21,77 @@ import (
 	"github.com/tmt-ninja/tmt/go/test/nativeguidance"
 )
 
-func TestGuidanceRefreshWorkerMatchesNativeOnPrivateHomes(t *testing.T) {
+func TestGuidanceRefreshWorkerOnPrivateHome(t *testing.T) {
 	if !flavor.NativeCompatible {
 		t.Skip("native compatibility flavor only")
 	}
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
-	if native == "" {
-		t.Skip("set TMT_GO_PARITY_NATIVE to the main-derived Rust binary")
-	}
-	world, err := filepath.EvalSymlinks(t.TempDir())
+	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	runFixture := func(side, executable string) []string {
-		t.Helper()
-		dir := filepath.Join(world, side)
-		if err := os.Mkdir(dir, 0700); err != nil {
-			t.Fatal(err)
-		}
-		env := installProviderFixture(t, dir)
-		if executable == "" {
-			for key, value := range env {
-				t.Setenv(key, value)
-			}
-		}
-		run := func(args ...string) []byte {
-			t.Helper()
-			return runSetupFixtureCommand(t, dir, env, executable, 0, args...)
-		}
-		worker := func() string {
-			return strings.ReplaceAll(string(run("__native-refresh-skills", "--json")), dir, "<fixture>")
-		}
-		empty := worker()
-		if _, err := os.Lstat(env[home.EnvHome]); !os.IsNotExist(err) {
-			t.Fatalf("empty refresh provisioned state: %v", err)
-		}
-		parent := filepath.Join(env["CLAUDE_CONFIG_DIR"], "skills")
-		run("install", "--dir", parent, "--json")
-		target := filepath.Join(parent, "tmt")
-		current, err := os.Readlink(target)
-		if err != nil {
-			t.Fatal(err)
-		}
-		priorBody := []byte("older bundled guide")
-		prior := filepath.Join(env[home.EnvHome], "skill-assets", fmt.Sprintf("%x", sha256.Sum256(priorBody)), "tmt")
-		if err := os.MkdirAll(prior, 0700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(prior, "SKILL.md"), priorBody, 0600); err != nil {
-			t.Fatal(err)
-		}
-		for _, path := range []string{target, filepath.Join(parent, "tmt-inbox")} {
-			if err := os.Remove(path); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if err := os.Symlink(prior, target); err != nil {
-			t.Fatal(err)
-		}
-		refreshed := worker()
-		if got, err := os.Readlink(target); err != nil || got != current {
-			t.Fatalf("active bundled source = %q, %v", got, err)
-		}
-		if _, err := os.Lstat(filepath.Join(parent, "tmt-inbox")); !os.IsNotExist(err) {
-			t.Fatalf("refresh installed a missing target: %v", err)
-		}
-		return []string{empty, refreshed, worker()}
+	env := installProviderFixture(t, dir)
+	for key, value := range env {
+		t.Setenv(key, value)
 	}
-	want := runFixture("rust", native)
-	got := runFixture("go", "")
-	if !slices.Equal(got, want) {
-		t.Fatalf("refresh documents differ\nGo: %q\nRust: %q", got, want)
+	run := func(args ...string) []byte {
+		t.Helper()
+		return runSetupFixtureCommand(t, dir, env, "", 0, args...)
+	}
+	// changed runs the worker and returns the targets it rewrote.
+	changed := func() []string {
+		t.Helper()
+		var report install.GuidanceRefresh
+		if body := run("__native-refresh-skills", "--json"); json.Unmarshal(body, &report) != nil || len(report.Conflicts) != 0 {
+			t.Fatalf("refresh document = %s", body)
+		}
+		var targets []string
+		for _, row := range report.Refreshed {
+			if row.Changed {
+				targets = append(targets, row.Target)
+			}
+		}
+		return targets
+	}
+	if targets := changed(); len(targets) != 0 {
+		t.Fatalf("empty refresh changed %q", targets)
+	}
+	if _, err := os.Lstat(env[home.EnvHome]); !os.IsNotExist(err) {
+		t.Fatalf("empty refresh provisioned state: %v", err)
+	}
+	parent := filepath.Join(env["CLAUDE_CONFIG_DIR"], "skills")
+	run("install", "--dir", parent, "--json")
+	target := filepath.Join(parent, "tmt")
+	current, err := os.Readlink(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	priorBody := []byte("older bundled guide")
+	prior := filepath.Join(env[home.EnvHome], "skill-assets", fmt.Sprintf("%x", sha256.Sum256(priorBody)), "tmt")
+	if err := os.MkdirAll(prior, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(prior, "SKILL.md"), priorBody, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{target, filepath.Join(parent, "tmt-inbox")} {
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(prior, target); err != nil {
+		t.Fatal(err)
+	}
+	if targets := changed(); !slices.Equal(targets, []string{target}) {
+		t.Fatalf("refresh changed %q, want only %q", targets, target)
+	}
+	if got, err := os.Readlink(target); err != nil || got != current {
+		t.Fatalf("active bundled source = %q, %v", got, err)
+	}
+	if _, err := os.Lstat(filepath.Join(parent, "tmt-inbox")); !os.IsNotExist(err) {
+		t.Fatalf("refresh installed a missing target: %v", err)
+	}
+	if targets := changed(); len(targets) != 0 {
+		t.Fatalf("repeated refresh changed %q", targets)
 	}
 }
 

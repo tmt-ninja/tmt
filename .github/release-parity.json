@@ -445,13 +445,11 @@
           "name:Request deferred release cut",
           "uses:./.github/actions/setup-tooling",
           "name:Install reviewed release parsing and rendering dependencies",
-          "name:Install the pinned metadata toolchain",
           "name:Set up Go for the CLI release closure",
-          "name:Restore dependency cache for locked source acquisition",
           "name:Draft immutable source cuts and dispatch their native gates",
           "uses:actions/upload-artifact@v4"
         ],
-        "sha256": "321ecdb0e3a212bdc96fade044c5fef1d507c7bcbb2804cd1ab4006db6ed89dc",
+        "sha256": "5fd660f01d0c76c24bcff4bdea238223fe30c765ed52506a2862ff62821e42a2",
         "releaseOnly": "Cadence, draft visibility and concurrent allocation/recovery admission depend on live main and release state, and the planner needs a token that sees drafts, which no pull request holds. The pure cut planner is tested pre-merge; the commit-title input that once broke it is checked on every pull request (#1643)."
       }
     },

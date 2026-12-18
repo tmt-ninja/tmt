@@ -94,8 +94,8 @@ declared skips. The reporter uses the ordinary test run, without a second collec
 reported separately from passed coverage. Run-scoped artifacts are overwritten by
 reruns, so successful unchanged-head consumers can be reused.
 
-On full native scope `Go checks` runs formatting, vet, builds, script tests and
-the pre-merge standalone smoke. It also compiles the CLI upgrade adapter tests
+On full native scope `Go checks` runs formatting, vet, builds, the
+`nativecompat,trial` tests, script tests and the pre-merge standalone smoke. It also compiles the CLI upgrade adapter tests
 with `nativecompat,releaseproof` without running them. Release proofs still run
 them against real archives. PRs and merge groups test the shipped
 nativecompat flavour. Main also tests standalone. For each flavour,
@@ -109,7 +109,7 @@ Ops and TUI changes that keep the narrow native inventory. Narrow non-Go changes
 skip both modes.
 
 Linux `go.yml` dispatches use the same split with nativecompat coverage for
-standalone skips and tag-only tests. The Rust-oracle pairs stay on dispatch.
+standalone skips and tag-only tests.
 At 02:37 UTC on main, nine shards run the full race inventory, including the
 workspace budget pass. The nightly collector verifies their exact union and
 nativecompat complement. A failed nightly run opens or updates one issue.

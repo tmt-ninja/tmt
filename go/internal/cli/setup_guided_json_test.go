@@ -9,15 +9,11 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/skills"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
-	"github.com/tmt-ninja/tmt/go/internal/ports"
-	"github.com/tmt-ninja/tmt/go/test/clitest"
-	"github.com/tmt-ninja/tmt/go/test/nativeguidance"
 )
 
 func TestGuidedSetupCurrentJSONProjection(t *testing.T) {
@@ -126,7 +122,7 @@ func TestGuidedSetupCurrentJSONIntegrationsAndWarnings(t *testing.T) {
 		". Review recovery copies and manually remove only those you no longer need; TMT never deletes or migrates backups automatically."))
 }
 
-func TestGuidedSetupCurrentJSONMatchesNative(t *testing.T) {
+func TestGuidedSetupCurrentJSON(t *testing.T) {
 	// The rows below run in this process, so clitest's hosted-only guard,
 	// which reads a command's argv, never sees them. This is the same
 	// refusal, stated here.
@@ -135,10 +131,6 @@ func TestGuidedSetupCurrentJSONMatchesNative(t *testing.T) {
 	}
 	if !flavor.NativeCompatible {
 		t.Skip("shared installation targets require merged nativecompat")
-	}
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
-	if native == "" {
-		t.Skip("native setup oracle unavailable")
 	}
 	world, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -207,32 +199,6 @@ func TestGuidedSetupCurrentJSONMatchesNative(t *testing.T) {
 	if after := snapshotInstallFixture(t, world); !reflect.DeepEqual(before, after) {
 		t.Fatal("Go current setup changed the private fixture")
 	}
-	// Native links its own bundle: the pinned release's guidance, which may
-	// differ from this tree's. Give native its own exact generation links.
-	if generation := nativeguidance.NativeGeneration(t, native); filepath.Join(root.Dir, "skill-assets", generation) != source {
-		for _, name := range skills.Names() {
-			target := filepath.Join(skillRoot, name)
-			must(os.Remove(target))
-			must(os.Symlink(filepath.Join(root.Dir, "skill-assets", generation, name), target))
-		}
-	}
-	setPairedInstallFixtureRoot(env, root.Dir, true)
-	environment := make([]string, 0, len(env))
-	for key, value := range env {
-		environment = append(environment, key+"="+value)
-	}
-	before = snapshotInstallFixture(t, world)
-	out, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
-		Path: native, Args: []string{"setup", "--json"}, Env: environment, Dir: world, Timeout: 10 * time.Second, MaxOut: 64 << 10,
-	})
-	if err != nil || out.ExitCode != 0 || out.Truncated || len(out.Stderr) != 0 {
-		t.Fatalf("native current report: exit=%d stdout=%q stderr=%q error=%v", out.ExitCode, out.Stdout, out.Stderr, err)
-	}
-	if after := snapshotInstallFixture(t, world); !reflect.DeepEqual(before, after) {
-		t.Fatal("native current report changed the private fixture")
-	}
-	want := strings.ReplaceAll(string(out.Stdout), `"argv":["tmt",`, `"argv":["`+flavor.Binary+`",`)
-	assertGuidedJSON(t, document, want)
 }
 
 func assertGuidedJSON(t *testing.T, value any, want string) {

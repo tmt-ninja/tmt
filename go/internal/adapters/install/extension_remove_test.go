@@ -14,12 +14,9 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
-	"github.com/tmt-ninja/tmt/go/internal/ports"
-	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
 func TestDeactivateExtensionPreservesVerifiedRelease(t *testing.T) {
@@ -186,39 +183,6 @@ func TestUnlinkExtensionLinkRefusesReplacedEntries(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestDeactivateExtensionMatchesNative(t *testing.T) {
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
-	if native == "" {
-		t.Skip("no explicit native tmt parity executable")
-	}
-	const product, binary = "ops", "tmt-ops"
-	world := t.TempDir()
-	archive, manifest := writeExtensionInstallInputs(t, world, binary)
-	prefix := filepath.Join(world, "native-prefix")
-	spec := ports.ProcessSpec{
-		Path: native, Dir: world, Timeout: 8 * time.Second, MaxOut: 32 << 10,
-		Env: []string{"HOME=" + filepath.Join(world, "home"), "TMT_HOME=" + filepath.Join(world, "core"),
-			"TMT_GO_HOME=" + filepath.Join(world, "go"), "TMUX_TMPDIR=" + filepath.Join(world, "tmux")},
-	}
-	spec.Args = []string{"extension", "install", product, "--prefix", prefix, "--archive", archive, "--manifest", manifest, "--yes", "--json"}
-	out, err := clitest.RunSpec(t.Context(), spec)
-	if err != nil || out.ExitCode != 0 {
-		t.Fatalf("install native removal fixture: %d %s %s (%v)", out.ExitCode, out.Stdout, out.Stderr, err)
-	}
-	before := snapshotExtensionPrefix(t, prefix)
-	spec.Args = []string{"extension", "rm", product, "--prefix", prefix, "--yes", "--json"}
-	for _, wantChanged := range []bool{true, false} {
-		var report struct {
-			Changed *bool
-		}
-		out, err := clitest.RunSpec(t.Context(), spec)
-		if err != nil || out.ExitCode != 0 || json.Unmarshal(out.Stdout, &report) != nil || report.Changed == nil || *report.Changed != wantChanged {
-			t.Fatalf("native remove, want changed=%v: %d %s %s (%v)", wantChanged, out.ExitCode, out.Stdout, out.Stderr, err)
-		}
-	}
-	assertOnlyExtensionActivationRemoved(t, prefix, binary, before)
 }
 
 func assertOnlyExtensionActivationRemoved(t *testing.T, prefix, binary string, before map[string]extensionPrefixEntry) {

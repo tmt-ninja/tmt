@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -75,13 +74,9 @@ func TestObserveCommandDirectoryUsesExactMarkerAndWholePath(t *testing.T) {
 	}
 }
 
-func TestCommandDirectoryWireMatchesNative(t *testing.T) {
+func TestCommandDirectoryWire(t *testing.T) {
 	if !flavor.NativeCompatible {
-		t.Skip("the paired probe shares a native root")
-	}
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
-	if native == "" {
-		t.Skip("TMT_GO_PARITY_NATIVE is unset")
+		t.Skip("requires the shipped nativecompat root")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
@@ -106,15 +101,15 @@ func TestCommandDirectoryWireMatchesNative(t *testing.T) {
 	readyFile := filepath.Join(dir, "ready")
 	pane := strings.TrimSpace(server.Run("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "=t:", "-c", filepath.Join(dir, "work"),
 		"/bin/sh", "-c", `while IFS= read -r token; do cd "$(/bin/cat "$1")" || exit; printf '%s' "$token" > "$2"; done`, "fixture", pathFile, readyFile))
-	run := func(t *testing.T, binary string, args []string, input []byte) ports.Bounded {
+	run := func(t *testing.T, args []string, input []byte) ports.Bounded {
 		t.Helper()
-		result, err := clitest.RunSpec(ctx, ports.ProcessSpec{Path: binary, Args: args, Env: env, Dir: dir, Stdin: input, Timeout: 10 * time.Second, MaxOut: 65_536})
+		result, err := clitest.RunSpec(ctx, ports.ProcessSpec{Path: goBinary, Args: args, Env: env, Dir: dir, Stdin: input, Timeout: 10 * time.Second, MaxOut: 65_536})
 		if err != nil || result.Truncated || len(result.Stderr) != 0 {
-			t.Fatalf("%s %v: %v\nstdout: %s\nstderr: %s", binary, args, err, result.Stdout, result.Stderr)
+			t.Fatalf("%v: %v\nstdout: %s\nstderr: %s", args, err, result.Stdout, result.Stderr)
 		}
 		return result
 	}
-	discovery := run(t, native, []string{"discover", "--socket", server.Socket, "--json"}, nil)
+	discovery := run(t, []string{"discover", "--socket", server.Socket, "--json"}, nil)
 	var inventory struct {
 		Candidates []struct {
 			Pane, Expect string
@@ -133,7 +128,7 @@ func TestCommandDirectoryWireMatchesNative(t *testing.T) {
 	if expect == "" {
 		t.Fatalf("pane %q not adoptable: %s", pane, discovery.Stdout)
 	}
-	add := run(t, native, []string{"add", "--save", "--socket", server.Socket, "--expect", expect, pane, "Worker", "--json"}, nil)
+	add := run(t, []string{"add", "--save", "--socket", server.Socket, "--expect", expect, pane, "Worker", "--json"}, nil)
 	var bound struct{ ID string }
 	if err := json.Unmarshal(add.Stdout, &bound); err != nil || add.ExitCode != 0 || bound.ID == "" {
 		t.Fatalf("bind fixture: exit %d, %s (%v)", add.ExitCode, add.Stdout, err)
@@ -182,42 +177,33 @@ func TestCommandDirectoryWireMatchesNative(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				var nativeJSON map[string]any
-				for _, binary := range []struct{ name, path string }{{"native", native}, {"go", goBinary}} {
-					t.Run(operation+"/"+binary.name, func(t *testing.T) {
-						result := run(t, binary.path, []string{"api"}, envelope)
-						var body map[string]any
-						if err := json.Unmarshal(result.Stdout, &body); err != nil {
-							t.Fatalf("%s: exit %d, %s (%v)", binary.name, result.ExitCode, result.Stdout, err)
+				t.Run(operation, func(t *testing.T) {
+					result := run(t, []string{"api"}, envelope)
+					var body map[string]any
+					if err := json.Unmarshal(result.Stdout, &body); err != nil {
+						t.Fatalf("exit %d, %s (%v)", result.ExitCode, result.Stdout, err)
+					}
+					if row.allowed {
+						if result.ExitCode != 0 || body["cwd"] != cwd {
+							t.Fatalf("exit %d, cwd response %s, want %q", result.ExitCode, result.Stdout, cwd)
 						}
-						if binary.name == "native" {
-							nativeJSON = body
-						}
-						if row.allowed {
-							if result.ExitCode != 0 || body["cwd"] != cwd {
-								t.Fatalf("exit %d, cwd response %s, want %q", result.ExitCode, result.Stdout, cwd)
+						if operation == "shell.run" {
+							if body["stdout"] != cwd+"\n" || body["exitCode"] != float64(0) {
+								t.Fatalf("shell did not run in the verified directory: %s", result.Stdout)
 							}
-							if operation == "shell.run" {
-								if body["stdout"] != cwd+"\n" || body["exitCode"] != float64(0) {
-									t.Fatalf("shell did not run in the verified directory: %s", result.Stdout)
-								}
-								if err := os.Remove(marker); err != nil {
-									t.Fatal(err)
-								}
-							}
-						} else {
-							_, err := os.Lstat(marker)
-							fault, _ := body["error"].(map[string]any)
-							if result.ExitCode != 1 || fault["code"] != "SHELL_RUN_UNAVAILABLE" ||
-								fault["message"] != "The member's current local directory could not be verified. Nothing was started." || !errors.Is(err, os.ErrNotExist) {
-								t.Fatalf("exit %d, marker stat %v, response %s", result.ExitCode, err, result.Stdout)
+							if err := os.Remove(marker); err != nil {
+								t.Fatal(err)
 							}
 						}
-						if binary.name == "go" && !reflect.DeepEqual(nativeJSON, body) {
-							t.Fatalf("Go response %s differs from native %#v", result.Stdout, nativeJSON)
+					} else {
+						_, err := os.Lstat(marker)
+						fault, _ := body["error"].(map[string]any)
+						if result.ExitCode != 1 || fault["code"] != "SHELL_RUN_UNAVAILABLE" ||
+							fault["message"] != "The member's current local directory could not be verified. Nothing was started." || !errors.Is(err, os.ErrNotExist) {
+							t.Fatalf("exit %d, marker stat %v, response %s", result.ExitCode, err, result.Stdout)
 						}
-					})
-				}
+					}
+				})
 			}
 		})
 	}

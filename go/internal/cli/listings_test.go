@@ -114,9 +114,12 @@ func TestDriverRemoveDispatchesInBothFlavors(t *testing.T) {
 }
 
 func TestDriverInventoryUsesOnlyRecordedApproval(t *testing.T) {
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
-	if native == "" || !flavor.NativeCompatible {
-		t.Skip("requires the native oracle and nativecompat")
+	if !flavor.NativeCompatible {
+		t.Skip("requires the merged nativecompat build")
+	}
+	build := cachedFixtureBuild(t.Context(), "../../cmd/tmt")
+	if build.err != nil {
+		t.Fatal(build.err)
 	}
 	world := t.TempDir()
 	root := filepath.Join(world, "state")
@@ -127,35 +130,14 @@ func TestDriverInventoryUsesOnlyRecordedApproval(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(world, "config"))
 	t.Setenv(flavor.EnvHome, root)
 	t.Setenv("PATH", filepath.Join(world, "bin"))
-	runNativeStatus := func(t *testing.T, status int, args ...string) []byte {
+	runGo := func(t *testing.T, status int, args ...string) []byte {
 		t.Helper()
-		cmd := exec.CommandContext(t.Context(), native, args...)
-		var stderr bytes.Buffer
-		cmd.Stderr = &stderr
-		cmd.Env = append(tmuxtest.GuardEnv(), "HOME="+world, "TMT_HOME="+root,
-			"XDG_CONFIG_HOME="+filepath.Join(world, "config"), "PATH="+clitest.ToolPath)
-		for _, key := range []string{"TMUX", "TMUX_PANE", "TMT_PTY_PANE", "TMT_PTY_SOCKET",
-			"FIXTURE_PANE_OK", "FIXTURE_PANE_CHANGED", "FIXTURE_PANE_MISSING"} {
-			if value := os.Getenv(key); value != "" {
-				cmd.Env = append(cmd.Env, key+"="+value)
-			}
+		var out, stderr bytes.Buffer
+		if actual := (application{}).run(t.Context(), args, &out, &stderr); actual != status || stderr.Len() != 0 {
+			t.Fatalf("%q exited %d, want %d: %s, %s", args, actual, status, &out, &stderr)
 		}
-		cmd.Dir = world
-		data, err := clitest.Output(cmd)
-		gotStatus := 0
-		if err != nil {
-			var exit *exec.ExitError
-			if !errors.As(err, &exit) {
-				t.Fatalf("native %q: %v", args, err)
-			}
-			gotStatus = exit.ExitCode()
-		}
-		if gotStatus != status || stderr.Len() != 0 {
-			t.Fatalf("native %q exited %d, want %d: %s, %s", args, gotStatus, status, data, &stderr)
-		}
-		return data
+		return out.Bytes()
 	}
-	runNative := func(t *testing.T, args ...string) []byte { return runNativeStatus(t, 0, args...) }
 	marker := filepath.Join(world, "executed")
 	for _, state := range []string{"ok", "changed", "missing", "runtime"} {
 		name := "inventory-" + state
@@ -176,6 +158,7 @@ func TestDriverInventoryUsesOnlyRecordedApproval(t *testing.T) {
 		}
 		locations, err := json.Marshal(map[string]any{"ok": map[string]any{
 			"configDirs": []string{world}, "skills": filepath.Join(world, "skills"),
+			"hookSettings": nil, "transcriptRoot": nil,
 		}})
 		if err != nil {
 			t.Fatal(err)
@@ -187,7 +170,13 @@ func TestDriverInventoryUsesOnlyRecordedApproval(t *testing.T) {
 		if err := os.WriteFile(path, []byte(script), 0700); err != nil {
 			t.Fatal(err)
 		}
-		runNative(t, "driver", "install", path, "--yes", "--json")
+		install := exec.CommandContext(t.Context(), build.path, "driver", "install", path, "--yes", "--json")
+		install.Dir = world
+		install.Env = append(tmuxtest.GuardEnv(), "HOME="+world, "TMT_HOME="+root,
+			"XDG_CONFIG_HOME="+filepath.Join(world, "config"), "PATH="+clitest.ToolPath)
+		if out, err := clitest.CombinedOutput(install); err != nil {
+			t.Fatalf("approve %s: %v, %s", name, err, out)
+		}
 		switch state {
 		case "changed":
 			if err := os.Chmod(path, 0600); err != nil {
@@ -208,22 +197,9 @@ func TestDriverInventoryUsesOnlyRecordedApproval(t *testing.T) {
 		t.Fatal(err)
 	}
 	approved := saved
-	var stdout, stderr bytes.Buffer
-	args := []string{"driver", "ls", "--json"}
-	if status := (application{}).run(t.Context(), args, &stdout, &stderr); status != 0 || stderr.Len() != 0 {
-		t.Fatalf("listing exit %d: %s, %s", status, &stdout, &stderr)
-	}
 	var got struct{ Drivers []map[string]any }
-	if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
+	if err := json.Unmarshal(runGo(t, 0, "driver", "ls", "--json"), &got); err != nil {
 		t.Fatal(err)
-	}
-	data := runNative(t, args...)
-	var want struct{ Drivers []map[string]any }
-	if err := json.Unmarshal(data, &want); err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("Go inventory %s differs from native %s", &stdout, data)
 	}
 	if len(got.Drivers) != 4 {
 		t.Fatalf("inventory: %+v", got)
@@ -262,18 +238,10 @@ func TestDriverInventoryUsesOnlyRecordedApproval(t *testing.T) {
 					}
 					t.Setenv(key, value)
 				}
-				args := []string{"host", "templates", "--json"}
-				var out, stderr bytes.Buffer
-				if status := (application{}).run(t.Context(), args, &out, &stderr); status != 0 || stderr.Len() != 0 {
-					t.Fatalf("templates exit %d: %s, %s", status, &out, &stderr)
-				}
-				var got, want map[string]any
-				if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+				out := runGo(t, 0, "host", "templates", "--json")
+				var got map[string]any
+				if err := json.Unmarshal(out, &got); err != nil {
 					t.Fatal(err)
-				}
-				expected := runNative(t, args...)
-				if err := json.Unmarshal(expected, &want); err != nil || !reflect.DeepEqual(got, want) {
-					t.Fatalf("Go templates %s differ from native %s (%v)", &out, expected, err)
 				}
 				callerHost, present := got["callerHost"]
 				if present == tc.ambiguous || tc.caller != "" && callerHost != tc.caller ||
@@ -281,8 +249,8 @@ func TestDriverInventoryUsesOnlyRecordedApproval(t *testing.T) {
 					t.Fatalf("callerHost = %#v, present=%t", callerHost, present)
 				}
 				var hosts hostListReport
-				if err := json.Unmarshal(out.Bytes(), &hosts); err != nil || len(hosts.Hosts) != 5 {
-					t.Fatalf("invalid template rows: %s (%v)", &out, err)
+				if err := json.Unmarshal(out, &hosts); err != nil || len(hosts.Hosts) != 5 {
+					t.Fatalf("invalid template rows: %s (%v)", out, err)
 				}
 				for i, row := range hosts.Hosts[2:] {
 					if state := []string{"changed", "missing", "ok"}[i]; row.State != state ||
@@ -302,21 +270,13 @@ func TestDriverInventoryUsesOnlyRecordedApproval(t *testing.T) {
 			t.Fatal(err)
 		}
 		saved = invalid
-		args := []string{"host", "templates", "--json"}
-		var out, stderr bytes.Buffer
-		if status := (application{}).run(t.Context(), args, &out, &stderr); status != 0 || stderr.Len() != 0 {
-			t.Fatalf("templates exit %d: %s, %s", status, &out, &stderr)
-		}
-		var got, want hostListReport
-		expected := runNative(t, args...)
-		if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		out := runGo(t, 0, "host", "templates", "--json")
+		var got hostListReport
+		if err := json.Unmarshal(out, &got); err != nil {
 			t.Fatal(err)
 		}
-		if err := json.Unmarshal(expected, &want); err != nil || !reflect.DeepEqual(got, want) {
-			t.Fatalf("Go templates %s differ from native %s (%v)", &out, expected, err)
-		}
 		if len(got.Hosts) != 5 || got.Hosts[4].State != "ok" || got.Hosts[4].Launch != nil {
-			t.Fatalf("invalid stored launch exposed: %s", &out)
+			t.Fatalf("invalid stored launch exposed: %s", out)
 		}
 	})
 	if current, err := os.ReadFile(registry); err != nil || !bytes.Equal(current, saved) {
@@ -333,48 +293,34 @@ func TestDriverInventoryUsesOnlyRecordedApproval(t *testing.T) {
 			t.Fatal(err)
 		}
 		var made struct{ Identity identityDocument }
-		if err := json.Unmarshal(runNative(t, "identity", "create", "ok1", "--json"), &made); err != nil || made.Identity.ID == "" {
+		if err := json.Unmarshal(runGo(t, 0, "identity", "create", "ok1", "--json"), &made); err != nil || made.Identity.ID == "" {
 			t.Fatalf("create legacy identity: %+v (%v)", made, err)
 		}
 		if err := os.WriteFile(registry, approved, 0600); err != nil {
 			t.Fatal(err)
 		}
-		runGo := func(status int, args ...string) []byte {
+		refused := func(args ...string) {
 			t.Helper()
-			var out, stderr bytes.Buffer
-			if actual := (application{}).run(t.Context(), args, &out, &stderr); actual != status || stderr.Len() != 0 {
-				t.Fatalf("Go %q exited %d, want %d: %s, %s", args, actual, status, &out, &stderr)
+			var document struct {
+				Error struct{ Code, Message string }
 			}
-			return out.Bytes()
+			if body := runGo(t, 1, args...); json.Unmarshal(body, &document) != nil || document.Error.Code != "INVALID_NAME" {
+				t.Fatalf("%q refusal = %s", args, body)
+			}
 		}
 		for _, name := range []string{"ok1", "changed1", "missing1"} {
-			args := []string{"identity", "create", name, "--json"}
-			var got, want map[string]any
-			goErr := json.Unmarshal(runGo(1, args...), &got)
-			nativeErr := json.Unmarshal(runNativeStatus(t, 1, args...), &want)
-			if goErr != nil || nativeErr != nil || !reflect.DeepEqual(got, want) {
-				t.Fatalf("name %q refusal: Go=%v (%v), native=%v (%v)", name, got, goErr, want, nativeErr)
-			}
+			refused("identity", "create", name, "--json")
 		}
-		args := []string{"identity", "show", "ok1", "--json"}
-		for _, data := range [][]byte{runGo(0, args...), runNative(t, args...)} {
-			var shown struct{ Identity identityDocument }
-			if err := json.Unmarshal(data, &shown); err != nil || shown.Identity.ID != made.Identity.ID {
-				t.Fatalf("legacy identity: %s (%v), want %s", data, err, made.Identity.ID)
-			}
+		var shown struct{ Identity identityDocument }
+		if body := runGo(t, 0, "identity", "show", "ok1", "--json"); json.Unmarshal(body, &shown) != nil || shown.Identity.ID != made.Identity.ID {
+			t.Fatalf("legacy identity: %s, want %s", body, made.Identity.ID)
 		}
 		for _, name := range []string{"changed1", "missing1"} {
-			args := []string{"mv", "ok1", name, "--json"}
-			var got, want map[string]any
-			goErr := json.Unmarshal(runGo(1, args...), &got)
-			nativeErr := json.Unmarshal(runNativeStatus(t, 1, args...), &want)
-			if goErr != nil || nativeErr != nil || !reflect.DeepEqual(got, want) {
-				t.Fatalf("rename %q refusal: Go=%v (%v), native=%v (%v)", name, got, goErr, want, nativeErr)
-			}
+			refused("mv", "ok1", name, "--json")
 		}
-		runGo(0, "mv", "ok1", "Legacy worker", "--json")
+		runGo(t, 0, "mv", "ok1", "Legacy worker", "--json")
 		var renamed struct{ Identity identityDocument }
-		if err := json.Unmarshal(runGo(0, "identity", "show", "Legacy worker", "--json"), &renamed); err != nil ||
+		if err := json.Unmarshal(runGo(t, 0, "identity", "show", "Legacy worker", "--json"), &renamed); err != nil ||
 			renamed.Identity.ID != made.Identity.ID {
 			t.Fatalf("legacy rename selected a different identity: %+v (%v)", renamed, err)
 		}
@@ -383,7 +329,7 @@ func TestDriverInventoryUsesOnlyRecordedApproval(t *testing.T) {
 		}
 	})
 	t.Run("approval withdrawal", func(t *testing.T) {
-		// Native remembers removal of a shipped name even for a path approval.
+		// The registry remembers removal of a shipped name even for a path approval.
 		input := bytes.ReplaceAll(approved, []byte(`"inventory-ok"`), []byte(`"herdr"`))
 		for _, name := range []string{"herdr", "inventory-runtime", "Inventory-missing"} {
 			args := []string{"driver", "rm", name, "--json"}
@@ -394,31 +340,28 @@ func TestDriverInventoryUsesOnlyRecordedApproval(t *testing.T) {
 			if err := os.WriteFile(registry, input, 0600); err != nil {
 				t.Fatal(err)
 			}
-			expectedOutput := runNativeStatus(t, status, args...)
-			expected, err := os.ReadFile(registry)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(registry, input, 0600); err != nil {
-				t.Fatal(err)
-			}
-			var out, stderr bytes.Buffer
-			if actual := (application{}).run(t.Context(), args, &out, &stderr); actual != status || stderr.Len() != 0 ||
-				!bytes.Equal(out.Bytes(), expectedOutput) {
-				t.Fatalf("withdraw %q exit %d: %s, %s; native: %s", name, actual, &out, &stderr, expectedOutput)
-			}
+			runGo(t, status, args...)
 			actual, err := os.ReadFile(registry)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if status != 0 && !bytes.Equal(actual, input) {
-				t.Fatalf("missing exact approval %q rewrote the registry", name)
+			if status != 0 {
+				if !bytes.Equal(actual, input) {
+					t.Fatalf("missing exact approval %q rewrote the registry", name)
+				}
+				continue
 			}
-			var got, want map[string]any
-			goErr := json.Unmarshal(actual, &got)
-			nativeErr := json.Unmarshal(expected, &want)
-			if goErr != nil || nativeErr != nil || !reflect.DeepEqual(got, want) {
-				t.Fatalf("withdraw %q registry: Go=%s (%v), native=%s (%v)", name, actual, goErr, expected, nativeErr)
+			type registryDocument struct {
+				Drivers  []struct{ Name string }
+				Declined []string
+			}
+			var before, after registryDocument
+			if err := errors.Join(json.Unmarshal(input, &before), json.Unmarshal(actual, &after)); err != nil {
+				t.Fatal(err)
+			}
+			want := slices.DeleteFunc(before.Drivers, func(row struct{ Name string }) bool { return row.Name == name })
+			if !slices.Equal(after.Drivers, want) || slices.Contains(after.Declined, name) != (name == "herdr") {
+				t.Fatalf("withdraw %q registry: %s", name, actual)
 			}
 		}
 		if _, err := os.Lstat(marker); !os.IsNotExist(err) {
