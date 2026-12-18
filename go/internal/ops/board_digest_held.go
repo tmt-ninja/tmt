@@ -46,6 +46,28 @@ func (a *boardApp) heldStatus(target OpsTarget) (digestMember, bool) {
 	return m, ok && m.heldCount != nil
 }
 
+func (a *boardApp) heldOffline(target OpsTarget) bool {
+	if snap := a.snapshot(); snap != nil {
+		m := snap.Roster.Members[target.Identity]
+		return m != nil && m.Presence != nil && !*m.Presence
+	}
+	return false
+}
+
+func (a *boardApp) heldMark(offline bool, d digestDelivery) (string, clistyle.Role) {
+	clock := cardGlyph{ascii: a.asciiGlyphs}.pick("◷", "@")
+	switch {
+	case offline:
+		return clock, clistyle.RoleMuted
+	case d.state == "late":
+		return "!", clistyle.RoleBlocked
+	case d.state == "unknown":
+		return "?", clistyle.RoleMuted
+	default:
+		return clock, clistyle.RoleWaiting
+	}
+}
+
 func (a *boardApp) paintHeldCell(buffer *tui.Buffer, stripe tui.Rect, slots []fieldSlot, row *OpsTreeRow) {
 	slot, ok := slotOf(slots, FieldHeld)
 	if !ok || a.labels.digestSource == 0 || row.Target.Kind != TargetMember {
@@ -57,6 +79,7 @@ func (a *boardApp) paintHeldCell(buffer *tui.Buffer, stripe tui.Rect, slots []fi
 	}
 	m, fresh := a.heldStatus(row.Target)
 	label, role := "?", clistyle.RoleMuted
+	clock := cardGlyph{ascii: a.asciiGlyphs}.pick("◷", "@")
 	if a.labels.digestSource == 1 {
 		label = "…"
 	} else {
@@ -68,20 +91,9 @@ func (a *boardApp) paintHeldCell(buffer *tui.Buffer, stripe tui.Rect, slots []fi
 			if *m.heldCount < 100 {
 				label = fmt.Sprint(*m.heldCount)
 			}
-			role = clistyle.RoleWaiting
-			if m.oldestHeldAgeMS != nil && m.statsObservedAtMS != nil {
-				elapsed := a.nowMS - min(a.nowMS, *m.statsObservedAtMS)
-				const overdue = 30 * 60_000
-				if elapsed > overdue || *m.oldestHeldAgeMS > overdue-elapsed {
-					role = clistyle.RoleBlocked
-				}
-			}
+			clock, role = a.heldMark(a.heldOffline(row.Target), m.delivery)
 		}
 		a.digest.painting = append(a.digest.painting, heldCell{area, stripe, row.Target, singleLine(row.Title)})
-	}
-	clock := "◷"
-	if a.glyphs() == clistyle.GlyphsASCII {
-		clock = "@"
 	}
 	base := buffer.At(area.X, area.Y)
 	style := a.role(role).WithBg(base.Bg).WithModifier(base.Modifier & tui.ModifierReversed)

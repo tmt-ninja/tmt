@@ -93,3 +93,43 @@ func TestHistoryWriterPrunesDecisionsBeyondRetention(t *testing.T) {
 		t.Fatalf("retention results: %+v, %v", rows, err)
 	}
 }
+
+func TestDeliveryFailureWindow(t *testing.T) {
+	ctx := t.Context()
+	h, err := Open(ctx, t.TempDir(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	for i, tc := range []struct {
+		rule, outcome string
+		since         uint64
+		latest        string
+	}{
+		{"not_due", "", 0, ""},
+		{"auto_hold", "not_idle", 0, ""},
+		{"auto_cap", "not_idle", 3, "not_idle"},
+		{"flush_count", StaleIdleOutcome, 3, "uncertain"},
+		{"auto_hold", "error", 3, "uncertain"},
+		{"interval_deadline", "nothing_due", 0, ""},
+		{"interval_deadline", "error", 7, "error"},
+		{"flush_count", "unavailable", 7, "unavailable"},
+		{"auto_cap", "delivered", 0, ""},
+		{"auto_cap", "uncertain", 10, "uncertain"},
+	} {
+		d := Decision{Identity: testMember, AtMs: uint64(i + 1), Rule: tc.rule, HeldCount: 1, OldestHeldAgeMs: new(uint64(i))}
+		if d.Mode() == "interval" {
+			d.IntervalMs = new(uint64(60000))
+		}
+		if tc.outcome != "" {
+			d.Outcome = &tc.outcome
+		}
+		if err := h.RecordDecision(ctx, d); err != nil {
+			t.Fatal(err)
+		}
+		got, err := h.DeliveryFailure(ctx, testMember, nil)
+		if err != nil || (got == nil) != (tc.since == 0) || got != nil && (got.SinceMs != tc.since || got.Outcome != tc.latest) {
+			t.Fatalf("step %d: %+v %v", i+1, got, err)
+		}
+	}
+}

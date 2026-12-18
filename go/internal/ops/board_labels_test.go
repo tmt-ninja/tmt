@@ -70,3 +70,27 @@ func TestSavingsSumOneWindowAndRefuseMixedPrices(t *testing.T) {
 		t.Fatalf("another window has no savings: %+v", week)
 	}
 }
+
+func TestDeliveryIsOptional(t *testing.T) {
+	vectors, _ := Arr(Path(digestVectors(t), "status"))
+	doc := Path(vectors[0], "response")
+	members, _ := Arr(Path(doc, "members"))
+	row := members[3].(*Object)
+	id, _ := Str(Path(row, "identityId"))
+	for _, v := range []any{Path(row, "delivery"), nil, "late", Obj("state", "late", "reason", "error", "failingSinceMs", nil, "limitMs", Num(1000)), Obj("state", "late", "reason", "other", "failingSinceMs", Num(1), "limitMs", Num(1000))} {
+		row.Set("delivery", v)
+		supplied := labelsFromDocument("digest", doc, false)
+		status, _, ok := supplied.digest()
+		if !ok || len(status.members) != len(members) || len(supplied.of(id)) == 0 {
+			t.Fatal("lost document")
+		}
+		d := status.members[id].delivery
+		if Path(v, "reason") == "not_idle" {
+			if d.state != "late" || d.reason != "not_idle" || d.limit != 300000 || d.since != 1791629399999 {
+				t.Fatalf("lost evidence %+v", d)
+			}
+		} else if d.state != "" {
+			t.Fatalf("accepted invalid state %+v", d)
+		}
+	}
+}

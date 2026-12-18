@@ -175,7 +175,9 @@ claim `uncertain`. Core-resolved urgent-only offers use rule/mode `urgent` witho
 an interval; hold-all offers no opportunity. `not_due` has no outcome because no opportunity was offered.
 
 A record is written only when a member's `(rule, outcome)` or oldest held message
-differs from its newest stored record, read once per member and invocation. The
+differs from its newest stored record or that record predates the latest collected
+delivery. A turn-end delivery can separate two identical failures without writing
+a decision. The tick reads the prior record once per member and invocation. The
 loop re-reads about once a second and ticks run every minute, so a state that lasts
 (waiting on a deadline, a busy agent) is one record that holds until the member's
 next one, and a new holding episode or a different answer is another. Records are

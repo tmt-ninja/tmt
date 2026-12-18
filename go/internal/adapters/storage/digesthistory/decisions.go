@@ -136,3 +136,49 @@ func (s *Store) Decisions(ctx context.Context, from, through uint64) ([]Decision
 	}
 	return decisions, tx.Commit()
 }
+
+// DeliveryFailure spans recorded failed tries since the last reset.
+// The latest outcome can change without restarting the failure period.
+type DeliveryFailure struct {
+	SinceMs uint64
+	Outcome string
+}
+
+func (s *Store) DeliveryFailure(ctx context.Context, id string, last *LastDelivery) (*DeliveryFailure, error) {
+	after := int64(-1)
+	if last != nil {
+		after = int64(last.SettledAtMs)
+	}
+	rows, err := s.db.QueryContext(ctx, `
+        SELECT at_ms,outcome FROM decisions
+        WHERE identity_id=? AND at_ms>COALESCE((
+            SELECT MAX(at_ms) FROM decisions WHERE identity_id=? AND at_ms>?
+              AND outcome IN ('delivered','nothing_due')
+        ),?)
+          AND rule IN ('interval_deadline','flush_count','auto_cap')
+          AND outcome IN ('not_idle','unavailable','uncertain',?,'error')
+        ORDER BY at_ms DESC,id DESC`, id, id, after, after, StaleIdleOutcome)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var failure *DeliveryFailure
+	for rows.Next() {
+		var at uint64
+		var outcome string
+		if err := rows.Scan(&at, &outcome); err != nil {
+			return nil, err
+		}
+		if !core.ValidJSSafeInteger(at) {
+			return nil, invalid("Invalid failure time")
+		}
+		if failure == nil {
+			if outcome == StaleIdleOutcome {
+				outcome = "uncertain"
+			}
+			failure = &DeliveryFailure{Outcome: outcome}
+		}
+		failure.SinceMs = at
+	}
+	return failure, rows.Err()
+}

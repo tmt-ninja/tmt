@@ -336,6 +336,7 @@ type digestMember struct {
 	oldestHeldAgeMS, nextSendAtMS *uint64
 	nextEligibleAtMS              *uint64
 	lastDelivery                  *digestLastDelivery
+	delivery                      digestDelivery
 	autoCaps                      *[2]uint64
 	timeToSendMS                  *uint64
 	savings                       *digestSavings
@@ -544,6 +545,7 @@ func parseDigestMember(row any) (digestMember, bool) {
 		return nil
 	}
 	m.oldestHeldAgeMS, m.nextEligibleAtMS = optional("oldestHeldAgeMs"), optional("nextEligibleAtMs")
+	m.delivery = parseDelivery(Path(row, "delivery"))
 	if delivery := Path(row, "lastDelivery"); delivery != nil {
 		at, ok1 := digestNumber(Path(delivery, "settledAtMs"))
 		messages, ok2 := digestNumber(Path(delivery, "messages"))
@@ -563,6 +565,62 @@ func parseDigestMember(row any) (digestMember, bool) {
 		m.savings = parseDigestSavings(savings)
 	}
 	return m, true
+}
+
+type digestDelivery struct {
+	state, reason string
+	since, limit  uint64
+}
+
+// Ignore unrecognized optional delivery evidence without losing the row.
+func parseDelivery(value any) digestDelivery {
+	state, _ := Str(Path(value, "state"))
+	reason, hasReason := Str(Path(value, "reason"))
+	since, ok := digestNullable(value, "failingSinceMs")
+	limit, valid := digestNullable(value, "limitMs")
+	if !hasReason || !ok || !valid {
+		return digestDelivery{}
+	}
+	d := digestDelivery{state: state, reason: reason}
+	if state == "none" && reason == "off" && since == nil {
+		return d
+	}
+	if limit == nil || *limit == 0 {
+		return digestDelivery{}
+	}
+	d.limit = *limit
+	if since != nil {
+		d.since = *since
+	}
+	switch state {
+	case "late":
+		if since != nil && d.explanation() != "" {
+			return d
+		}
+	case "unknown":
+		if reason == "no_tick" || reason == "no_data" {
+			return d
+		}
+	case "ok":
+		if reason == "" || reason == "not_deliverable" {
+			return d
+		}
+	}
+	return digestDelivery{}
+}
+
+func (d digestDelivery) explanation() string {
+	switch d.reason {
+	case "not_idle":
+		return "Agent not idle"
+	case "unavailable":
+		return "Core could not reach the agent"
+	case "uncertain":
+		return "Last hand-over unconfirmed"
+	case "error":
+		return "Delivery error"
+	}
+	return ""
 }
 
 func parseDigestSavings(value any) *digestSavings {
