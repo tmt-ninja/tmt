@@ -49,10 +49,20 @@ function connection(head: { seq: bigint; hash: Uint8Array }, append: () => Promi
     append: vi.fn(append),
   };
 }
-const late = () =>
-  new Promise<void>((_, reject) => {
-    setTimeout(() => reject(new Error(RECEIPT_TIMED_OUT)), 10_000);
-  });
+/** A connection whose receipt never comes: it closes itself after 10 seconds. */
+function late(head: { seq: bigint; hash: Uint8Array }) {
+  const c = connection(
+    head,
+    () =>
+      new Promise<void>((_, reject) => {
+        setTimeout(() => {
+          c.active = false;
+          reject(new Error(RECEIPT_TIMED_OUT));
+        }, 10_000);
+      }),
+  );
+  return c;
+}
 
 async function write(first: ReturnType<typeof connection>, next: ReturnType<typeof connection>) {
   vi.useFakeTimers();
@@ -81,7 +91,7 @@ it('replaces the connection of a late receipt instead of ending the page', () =>
 
 it('sends nothing again when the catch-up shows the append landed', async () => {
   const before = { seq: 4n, hash: new Uint8Array(32) };
-  const first = connection(before, late);
+  const first = late(before);
   const next = connection({ seq: 5n, hash }, async () => {});
   expect(await write(first, next)).toBe('recorded');
   expect(first.append).toHaveBeenCalledOnce();
@@ -91,7 +101,7 @@ it('sends nothing again when the catch-up shows the append landed', async () => 
 
 it('sends the same bytes once when the append did not land', async () => {
   const before = { seq: 4n, hash: new Uint8Array(32) };
-  const first = connection(before, late);
+  const first = late(before);
   const next = connection(before, async () => {});
   expect(await write(first, next)).toBe('recorded');
   expect(next.append).toHaveBeenCalledOnce();
@@ -100,18 +110,25 @@ it('sends the same bytes once when the append did not land', async () => {
 
 it('fails the write when the replacement loses the receipt too', async () => {
   const before = { seq: 4n, hash: new Uint8Array(32) };
-  const next = connection(before, late);
-  expect(await write(connection(before, late), next)).not.toBe('recorded');
+  const next = late(before);
+  expect(await write(late(before), next)).not.toBe('recorded');
   expect(next.append).toHaveBeenCalledOnce();
 });
 
 // Another page was created and then this one was edited: the page reopens on the new membership log
 // while this device's write is out (#8126).
-it.each([
-  ['before anything was sealed', 0],
-  ['while its receipt was out', 1],
-  ['before the page showed the record', 2],
-])('finishes a write whose connection was replaced %s', async (_name, step) => {
+// Closing the connection wipes its keys, so a step caught halfway fails on whatever it reads next.
+it.each(
+  [
+    new Error('Fresh membership catchup required'),
+    new TypeError("Cannot read properties of null (reading 'type')"),
+  ].flatMap((error) =>
+    ['before anything was sealed', 'while its receipt was out', 'before the page showed it'].map(
+      (name, step) => ({ name, step, error }),
+    ),
+  ),
+)('finishes a write whose connection was replaced $name ($error.message)', async (given) => {
+  const { step, error } = given;
   vi.stubGlobal('BroadcastChannel', Channel);
   vi.stubGlobal('navigator', {
     locks: { request: (_key: string, _options: unknown, fn: () => unknown) => fn() },
@@ -120,8 +137,9 @@ it.each([
   let current: ReturnType<typeof connection>;
   const next = connection(before, async () => {});
   const replaced = async () => {
+    first.active = false;
     current = next;
-    throw new Error('Fresh membership catchup required');
+    throw error;
   };
   const first = connection(before, step === 1 ? replaced : async () => {});
   if (step === 0) first.run = replaced;
@@ -139,4 +157,26 @@ it.each([
   expect(next.append).toHaveBeenCalledTimes(step === 2 ? 0 : 1);
   if (step === 1) expect(next.append.mock.calls[0]).toEqual(first.append.mock.calls[0]);
   expect(next.waitForOwnRecords).toHaveBeenCalledOnce();
+});
+
+it('does not repeat a write that failed on a connection still in force', async () => {
+  vi.stubGlobal('BroadcastChannel', Channel);
+  vi.stubGlobal('navigator', {
+    locks: { request: (_key: string, _options: unknown, fn: () => unknown) => fn() },
+  });
+  const before = { seq: 4n, hash: new Uint8Array(32) };
+  const only = connection(before, async () => {
+    throw new Error('Refused');
+  });
+  const next = connection(before, async () => {});
+  const connections = [only, only, next];
+  const writer = new Writer(
+    'own-stream',
+    async () => (connections.shift() ?? next) as unknown as Connection,
+    memoryRecords(),
+  );
+  await expect(writer.submitOwnRecords(structuredClone(records))).rejects.toThrow();
+  writer.close();
+  expect(only.append).toHaveBeenCalledOnce();
+  expect(next.append).not.toHaveBeenCalled();
 });
