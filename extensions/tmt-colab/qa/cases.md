@@ -60,3 +60,16 @@ IDs are never reused. A removed case leaves a gap.
 - **Expected:** Every comment has its mark within 2 seconds after the text appears, and scrolling
   stays smooth meanwhile. On a page too large to search in full, the marks that were found are
   there, and each other comment says the page is too large to look up its text.
+
+### QA-005 Answer, review and mark read on a long page
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. On a slow or busy machine, open an HTML page of about 400 paragraphs that has a question, a
+     review section and a reading section.
+  2. Choose an answer and select Send, then confirm the review and mark the reading as read.
+- **Expected:** All three can be used within 2 seconds after the text appears. On a page too large
+  to search, the question says why the answer cannot be sent, and the review and the reading say
+  that the page is too large to look them up. None of them is an empty space or a disabled button
+  without a reason.

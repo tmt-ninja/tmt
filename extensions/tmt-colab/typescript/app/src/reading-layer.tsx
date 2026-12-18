@@ -11,6 +11,7 @@ import { ReadingActions, type ReadingOutcome } from './reading-actions.js';
 import { canonicalReadingThread, readingState, readingNotification } from './reading.js';
 import { AdmittedView } from './review-actions.js';
 import type {
+  AnchorCheck,
   AnchorPosition,
   QuestionAnchor,
   ReadingRenderBlock,
@@ -56,10 +57,11 @@ export function useReadingLayer({
   const [anchors, setAnchors] = useState<QuestionAnchor[] | null>(null);
   const targets = useRef(new Map<string, HTMLElement>());
   const [outcomes, setOutcomes] = useState(new Map<string, ReadingOutcome>());
-  const onAnchors = useCallback(
-    (next: QuestionAnchor[], checked = true) => setAnchors(checked ? next : null),
-    [],
-  );
+  const [limited, setLimited] = useState(false);
+  const onAnchors = useCallback((next: QuestionAnchor[], checked: AnchorCheck = true) => {
+    setAnchors(checked ? next : null);
+    setLimited(checked === 'limited');
+  }, []);
   const threads = (view.threads ?? []).filter((thread) => !thread.deleted && thread.anchor);
   const rows = readings.map((reading) => {
     const anchor = anchors?.find((anchor) => anchor.id === reading.id);
@@ -140,6 +142,7 @@ export function useReadingLayer({
   useEffect(() => admitted.current.update(), [view.threads]);
   useEffect(() => {
     setAnchors(null);
+    setLimited(false);
     setOutcomes(new Map());
     setExpanded(new Set());
     followed.current = '';
@@ -178,7 +181,10 @@ export function useReadingLayer({
   const writable = !blocked && !view.archived && !!snapshot.binding?.discussion && !!status;
   const inline = rows.map(({ reading, anchor, thread, state }) => {
     const slot = slotPositions.find((value) => value.id === reading.id);
-    const attached = !!slot && !slot.hidden && !!anchor && readingIds.has(reading.id);
+    const placed = !!slot && !slot.hidden && readingIds.has(reading.id);
+    const attached = placed && !!anchor;
+    // Its thread is not known either, so the bar cannot say whether it was read (#8172).
+    const unsearched = placed && !anchor && limited;
     const outcome = outcomes.get(reading.id);
     const notification = readingNotification(thread, view.asks ?? []);
     const read = state.kind === 'read';
@@ -251,60 +257,69 @@ export function useReadingLayer({
         data-inline-reading={reading.id}
         data-inline-slot={reading.id}
         className="inline-block-layer reading-inline"
-        data-detached={!attached || undefined}
-        data-reading-state={state.kind}
+        data-detached={(!attached && !unsearched) || undefined}
+        data-reading-state={unsearched ? undefined : state.kind}
         data-reason-expanded={(!!warning && (readOnly || expanded.has(reading.id))) || undefined}
         aria-label={text.readingSection(reading.title)}
         style={{ top: slot?.top ?? 0, display: slot?.hidden ? 'none' : undefined }}
       >
-        <NeedsYouBar
-          tone={read ? 'done' : 'needs'}
-          word={read ? text.readingWord : text.readingPleaseRead}
-          who={read ? time : <AgentChip name={reading.agent} />}
-          why={
-            read
-              ? notified
-                ? agentSentence(text.readingNotified, notifiedAgent)
-                : warning
-              : reading.why
-          }
-          role={read ? 'status' : undefined}
-          actions={
-            readOnly ? undefined : (
-              <>
-                {!read &&
-                  activate(
-                    text.readingMark,
-                    () => void actions.mark(reading),
-                    unavailable || !markReady,
-                    true,
+        {unsearched ? (
+          <NeedsYouBar
+            tone="needs"
+            word={text.blockUnsearched}
+            why={text.blockUnsearchedWhy}
+            role="status"
+          />
+        ) : (
+          <NeedsYouBar
+            tone={read ? 'done' : 'needs'}
+            word={read ? text.readingWord : text.readingPleaseRead}
+            who={read ? time : <AgentChip name={reading.agent} />}
+            why={
+              read
+                ? notified
+                  ? agentSentence(text.readingNotified, notifiedAgent)
+                  : warning
+                : reading.why
+            }
+            role={read ? 'status' : undefined}
+            actions={
+              readOnly ? undefined : (
+                <>
+                  {!read &&
+                    activate(
+                      text.readingMark,
+                      () => void actions.mark(reading),
+                      unavailable || !markReady,
+                      true,
+                    )}
+                  {!read && <ReadingConnecting waiting={writable && attached && !markReady} />}
+                  {activate(text.readingNext, () => next(reading.id), !attached || !hasNext)}
+                  {warning && (
+                    <button
+                      type="button"
+                      className="tmt-ui-action reading-why"
+                      data-variant="text"
+                      aria-expanded={expanded.has(reading.id)}
+                      aria-controls={detailId}
+                      onClick={() =>
+                        setExpanded((previous) => {
+                          const next = new Set(previous);
+                          if (next.has(reading.id)) next.delete(reading.id);
+                          else next.add(reading.id);
+                          return next;
+                        })
+                      }
+                    >
+                      {text.readingWhy}
+                    </button>
                   )}
-                {!read && <ReadingConnecting waiting={writable && attached && !markReady} />}
-                {activate(text.readingNext, () => next(reading.id), !attached || !hasNext)}
-                {warning && (
-                  <button
-                    type="button"
-                    className="tmt-ui-action reading-why"
-                    data-variant="text"
-                    aria-expanded={expanded.has(reading.id)}
-                    aria-controls={detailId}
-                    onClick={() =>
-                      setExpanded((previous) => {
-                        const next = new Set(previous);
-                        if (next.has(reading.id)) next.delete(reading.id);
-                        else next.add(reading.id);
-                        return next;
-                      })
-                    }
-                  >
-                    {text.readingWhy}
-                  </button>
-                )}
-              </>
-            )
-          }
-        />
-        {warning && (
+                </>
+              )
+            }
+          />
+        )}
+        {!unsearched && warning && (
           <p
             id={detailId}
             className="reading-reason"

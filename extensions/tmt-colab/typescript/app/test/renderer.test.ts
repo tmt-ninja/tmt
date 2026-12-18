@@ -346,7 +346,7 @@ test('late headings skip preceding text and quotes retain normalized DOM offsets
   );
   const match = script.slice(
     script.indexOf('function headingSelector('),
-    script.indexOf('function resolveQuestions('),
+    script.indexOf('/** The frame', script.indexOf('function headingSelector(')),
   );
   const before = { data: 'a'.repeat(8000) + '🌍  ' };
   const title = { data: '  Last\t 🌍' };
@@ -372,7 +372,7 @@ test('late headings skip preceding text and quotes retain normalized DOM offsets
     `${collect}\n${match}
     const map = collect();
     const selector = headingSelector(map, heading, 'Last 🌍');
-    quoteRange(map, selector, 20);
+    for (const step of quoting(map, selector));
     selector`,
     context,
   );
@@ -384,7 +384,8 @@ test('late headings skip preceding text and quotes retain normalized DOM offsets
   ).toBeLessThan(32);
 });
 
-/** The frame's matching pass with its drawing, over stand-in quotes; `passes` end when told to. */
+/** The frame's matching pass with its drawing, over stand-in quotes. `passes` end when told to:
+ * after the whole work, or after some of its steps, one for each quote. */
 function markPass(batch: { id: string; selector: { exact: string } }[]) {
   const source = script.slice(
     script.indexOf('let stopPass, resolveAgain;'),
@@ -397,7 +398,7 @@ function markPass(batch: { id: string; selector: { exact: string } }[]) {
     getBoundingClientRect: () => (order.push('measure'), { width: 0, height: 0 }),
     getClientRects: () => [],
   };
-  const passes: { end(complete: boolean): void; stop: ReturnType<typeof vi.fn> }[] = [];
+  const passes: { end(steps?: number): void; stop: ReturnType<typeof vi.fn> }[] = [];
   const postMessage = vi.fn();
   const schedule = vi.fn();
   const resolve = runInNewContext(`${source}\nresolve`, {
@@ -412,19 +413,33 @@ function markPass(batch: { id: string; selector: { exact: string } }[]) {
     resolveThreadReferences: noop,
     resolveSlots: noop,
     resolveParentPageViews: noop,
-    resolveQuestions: noop,
-    resolveLocks: noop,
+    markBlocks: noop,
+    reportBlocks: noop,
+    reportLocks: noop,
+    questionRequestId: '',
+    lockRequestId: '',
+    questionBlocks: [],
+    reviewBlocks: [],
+    readingBlocks: [],
+    lockBatch: [],
+    *collecting() {},
+    *matchingLocks() {},
     clear: () => order.push('clear'),
     paintSelected: noop,
     schedule,
-    locating(items: unknown[], ranges: unknown[]) {
+    *locating(_map: unknown, items: unknown[], ranges: unknown[]) {
       for (const index of items.keys()) {
         order.push('match');
         ranges[index] = range;
+        yield;
       }
     },
-    inSlices(_work: unknown, end: (complete: boolean) => void) {
+    inSlices(work: Iterator<void>, done: () => void) {
       const stop = vi.fn();
+      const end = (steps = Infinity) => {
+        for (let step = 0; step < steps && !work.next().done; step++);
+        done();
+      };
       passes.push({ end, stop });
       return stop;
     },
@@ -450,7 +465,7 @@ const marked = Array.from({ length: 120 }, (_, i) => ({
 test('a page is laid out only after every annotation quote is matched (#7744)', () => {
   const { resolve, order, passes, results } = markPass(marked);
   resolve();
-  passes[0]!.end(true);
+  passes[0]!.end();
   expect(order.lastIndexOf('match')).toBe(121);
   expect(order.indexOf('measure')).toBeGreaterThan(121);
   const result = {
@@ -463,8 +478,12 @@ test('a page is laid out only after every annotation quote is matched (#7744)', 
   expect(results()).toEqual([result]);
   // A pass that met a limit reports what it found, and that it did not look everywhere.
   resolve();
-  passes[1]!.end(false);
-  expect(results()[1]).toEqual({ ...result, limited: true });
+  passes[1]!.end(40);
+  expect(results()[1]).toEqual({
+    ...result,
+    resolved: result.resolved.slice(0, 40),
+    limited: true,
+  });
 });
 
 test('marks stay until the next pass ends, which a moving page waits for (#8157)', () => {
@@ -475,7 +494,7 @@ test('marks stay until the next pass ends, which a moving page waits for (#8157)
   resolve(true);
   expect(passes).toHaveLength(1);
   expect(passes[0]!.stop).not.toHaveBeenCalled();
-  passes[0]!.end(true);
+  passes[0]!.end();
   expect(order.filter((step) => step === 'clear')).toHaveLength(1);
   expect(schedule).toHaveBeenCalledOnce();
   // A new request or source does not wait: the running pass is for what the page no longer shows.

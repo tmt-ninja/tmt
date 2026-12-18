@@ -6,7 +6,13 @@ import { useReviewLayer } from './review-layer.js';
 import { useReadingLayer } from './reading-layer.js';
 import type { PageBinding, PageSnapshot, PageView } from './transport.js';
 import type { ThreadView } from './thread-records.js';
-import type { mountRenderer, QuestionAnchor, ReviewAnchor, RenderState } from './renderer.js';
+import type {
+  AnchorCheck,
+  mountRenderer,
+  QuestionAnchor,
+  RenderState,
+  ReviewAnchor,
+} from './renderer.js';
 import type { ComposerConnectionPresentation } from './router.js';
 
 /** One composition owns the admitted state and actions of the page's inline layers. */
@@ -94,7 +100,7 @@ export function usePageLayers({
   const { onAnchors: onReviewAnchors } = reviewLayer;
   const { onAnchors: onReadingAnchors } = readingLayer;
   const onQuestionAnchors = useCallback(
-    (anchored: QuestionAnchor[], reviewed: ReviewAnchor[], checked = true) => {
+    (anchored: QuestionAnchor[], reviewed: ReviewAnchor[], checked?: AnchorCheck) => {
       onQuestions(anchored, checked);
       onReviewAnchors(reviewed, checked);
     },

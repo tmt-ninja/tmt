@@ -34,6 +34,7 @@ export function QuestionGroupCard({
   associated,
   selectors,
   attached,
+  limited,
   placement,
   discussion,
   ask,
@@ -59,6 +60,8 @@ export function QuestionGroupCard({
   associated(id: string): readonly ThreadView[];
   selectors: ReadonlyMap<string, QuoteSelector>;
   attached: boolean;
+  /** The page stopped at a limit: a question without a selector may still be there (#8172). */
+  limited: boolean;
   placement?: AnchorPosition;
   discussion?: ThreadBinding;
   ask?: AskBinding;
@@ -115,6 +118,7 @@ export function QuestionGroupCard({
     readOnly,
     onRecorded,
   });
+  const unlocated = pending.some((row) => !selectors.has(row.question.id));
   const [query, setQuery] = useState('');
   const lines = useRef(new Map<string, HTMLElement>());
   const focusAfterSend = useRef<string | undefined>(undefined);
@@ -372,7 +376,7 @@ export function QuestionGroupCard({
                   !attached ||
                   !pending.length ||
                   !decision.allowed ||
-                  pending.some((row) => !selectors.has(row.question.id))
+                  unlocated
                 }
                 onActivate={(event) => {
                   if (event.isTrusted) void send();
@@ -386,13 +390,15 @@ export function QuestionGroupCard({
             </p>
           ) : (
             <p className="annotation-hint" role="status">
-              {resolvingDefaults
-                ? text.messageAgentsChecking
-                : decision.unavailable.length
-                  ? agentSentence(text.messageRecipientUnavailable, decision.unavailable[0])
-                  : !recipients.length
-                    ? 'Stays on the page, no one is asked'
-                    : undefined}
+              {limited && unlocated
+                ? text.questionUnsearched
+                : resolvingDefaults
+                  ? text.messageAgentsChecking
+                  : decision.unavailable.length
+                    ? agentSentence(text.messageRecipientUnavailable, decision.unavailable[0])
+                    : !recipients.length
+                      ? 'Stays on the page, no one is asked'
+                      : undefined}
             </p>
           )}
           {!connectionPresentation && directory.state === 'failed' && (

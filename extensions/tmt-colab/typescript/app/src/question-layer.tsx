@@ -15,6 +15,7 @@ import { focusNeedsYouTarget, unansweredQuestions, type NeedsYouCandidate } from
 import type { Question, QuestionGroup } from './questions.js';
 import type { PageSnapshot, PageView } from './transport.js';
 import type {
+  AnchorCheck,
   AnchorPosition,
   QuestionAnchor,
   RenderState,
@@ -62,8 +63,10 @@ export function useQuestionLayer({
 }) {
   const dismissal = useQuestionDismissal(view, snapshot.binding);
   const [anchors, setAnchors] = useState<QuestionAnchor[] | null>(null);
-  const onQuestions = useCallback((next: QuestionAnchor[], checked = true) => {
+  const [limited, setLimited] = useState(false);
+  const onQuestions = useCallback((next: QuestionAnchor[], checked: AnchorCheck = true) => {
     setAnchors(checked ? next : null);
+    setLimited(checked === 'limited');
   }, []);
   const [active, setActive] = useState<Record<string, string>>({});
   // One active disclosure per logical group; all group drafts remain parent-owned.
@@ -340,6 +343,7 @@ export function useQuestionLayer({
                 associated={associated}
                 selectors={new Map((anchors ?? []).map((anchor) => [anchor.id, anchor.selector]))}
                 attached={attached}
+                limited={limited}
                 placement={slot}
                 discussion={snapshot.binding?.discussion}
                 ask={snapshot.binding?.ask}

@@ -648,7 +648,7 @@
           // END GENERATED THREAD REFERENCE COMPONENT
           const frameNodes = new WeakSet();
           const frameHidden = new WeakSet();
-          // The marks `resolveQuestions` puts on the author's question, review and reading blocks. It
+          // The marks `markBlocks` puts on the author's question, review and reading blocks. It
           // sets them on the blocks the parent admits and clears them from every other element, so a
           // block that stops being admitted in an in-place update (#5213) does not keep what the
           // morph preserves.
@@ -1445,7 +1445,7 @@
           // The thread ids each lane marker stands for, so the open thread's marker can wear its ring.
           const markerThreads = new WeakMap();
           let focusRestoredId = null;
-          const readingRanges = new Map();
+          let readingRanges = new Map();
           const sheet = document.createElement('style');
           // BEGIN GENERATED ANNOTATION TOKENS
           const annotationTokens =
@@ -1631,34 +1631,29 @@
             range.setEnd(map.nodes[end], map.offsets[end] + map.points[end].length);
             return range;
           }
-          function within(deadline, work) {
+          /** The text at once, for a selection, which has to answer at once. */
+          function collect() {
+            const deadline = performance.now() + 20,
+              work = collecting(document.body);
             for (;;) {
               const step = work.next();
-              if (performance.now() > deadline) throw new Error('match budget');
+              if (performance.now() > deadline) throw new Error('text budget');
               if (step.done) return step.value;
             }
           }
-          function collect(root = document.body, boundaries) {
-            return within(performance.now() + 20, collecting(root, boundaries));
-          }
-          function quoteRange(map, selector, deadline) {
-            return within(deadline, quoting(map, selector));
-          }
           /** Puts the range of each item found at that item's own index. */
-          function* locating(items, ranges) {
-            if (!items.length) return;
-            const map = yield* collecting(document.body);
+          function* locating(map, items, ranges) {
             for (const [index, item] of items.entries()) {
               yield;
               ranges[index] = yield* quoting(map, item.selector);
             }
           }
-          // Comment marks are not given up because a page is long or the machine busy (#8157).
-          // The work runs in slices, with a pause as long as a slice after each, so the page keeps
-          // at least half of the time. One pass works for at most a second in all.
+          // Nothing is given up because a page is long or the machine busy (#8157, #8172). The work
+          // runs in slices, with a pause as long as a slice after each, so the page keeps at least
+          // half of the time. One pass works for at most a second in all.
           const SLICE_MS = 40,
             PASS_MS = 1000;
-          /** Calls `done` with whether the work came to its end. Returns a function that stops it. */
+          /** Calls `done` once, at the end of the work or of its time. Returns a function that stops it. */
           function inSlices(work, done) {
             let spent = 0,
               timer;
@@ -1672,10 +1667,10 @@
                   used = performance.now() - started;
                 } while (!ended && used < SLICE_MS);
               } catch {
-                return done(false);
+                return done();
               }
               spent += used;
-              if (ended || spent >= PASS_MS) done(ended);
+              if (ended || spent >= PASS_MS) done();
               else timer = setTimeout(slice, SLICE_MS);
             };
             slice();
@@ -2345,119 +2340,113 @@
               slots: positions,
             });
           }
+          // `lockQuotes`: the visible text of each lock's source passage; undefined until a pass reads it.
           let lockRequestId = '',
             lockBatch = [],
-            lockQuotes = new Map(),
+            lockQuotes,
             lockText;
           // Source markers exist only in an inert parsed copy. A marker inside an attribute,
           // raw-text element or excluded subtree cannot authorize a highlight in the live page.
-          function prepareLockQuotes() {
-            lockQuotes.clear();
-            lockText = undefined;
-            if (!lockBatch.some((lock) => !lock.target.whole)) return;
-            try {
-              const deadline = performance.now() + 20,
-                inserts = [],
-                boundaries = new Map();
-              for (const lock of lockBatch) {
-                if (lock.target.whole) continue;
-                let offset = 0,
-                  selected = -1,
-                  matches = 0,
-                  candidates = 0;
-                const target = lock.target;
-                while ((offset = boundSource.indexOf(target.exact, offset)) >= 0) {
-                  if (++candidates > 64 || performance.now() > deadline)
-                    throw new Error('lock budget');
-                  if (
-                    boundSource.slice(0, offset).endsWith(target.prefix) &&
-                    boundSource.slice(offset + target.exact.length).startsWith(target.suffix)
-                  ) {
-                    selected = offset;
-                    matches++;
-                  }
-                  offset++;
+          function* quotingLocks() {
+            const inserts = [],
+              boundaries = new Map(),
+              quotes = new Map();
+            for (const lock of lockBatch) {
+              if (lock.target.whole) continue;
+              let offset = 0,
+                selected = -1,
+                matches = 0,
+                candidates = 0;
+              const target = lock.target;
+              while ((offset = boundSource.indexOf(target.exact, offset)) >= 0) {
+                if (++candidates > 64) {
+                  matches = 0;
+                  break;
                 }
-                if (matches !== 1) continue;
-                const start = `colab-lock-${lock.id}-start`,
-                  end = `colab-lock-${lock.id}-end`;
-                boundaries.set(start, null);
-                boundaries.set(end, null);
-                inserts.push(
-                  { at: selected, marker: start },
-                  { at: selected + target.exact.length, marker: end },
-                );
+                yield;
+                if (
+                  boundSource.endsWith(target.prefix, offset) &&
+                  boundSource.startsWith(target.suffix, offset + target.exact.length)
+                ) {
+                  selected = offset;
+                  matches++;
+                }
+                offset++;
               }
-              if (!inserts.length) return;
-              // A signed lock ID still cannot collide with an authored comment marker.
-              if (inserts.some(({ marker }) => boundSource.includes(marker))) return;
-              const chunks = [];
-              let cursor = 0;
-              for (const { at, marker } of inserts.sort((a, b) => a.at - b.at)) {
-                chunks.push(boundSource.slice(cursor, at), `<!--${marker}-->`);
-                cursor = at;
+              if (matches !== 1) continue;
+              const start = `colab-lock-${lock.id}-start`,
+                end = `colab-lock-${lock.id}-end`;
+              boundaries.set(start, null);
+              boundaries.set(end, null);
+              inserts.push(
+                { at: selected, marker: start },
+                { at: selected + target.exact.length, marker: end },
+              );
+            }
+            // A signed lock ID still cannot collide with an authored comment marker.
+            if (!inserts.length || inserts.some(({ marker }) => boundSource.includes(marker)))
+              return { quotes };
+            const chunks = [];
+            let cursor = 0;
+            for (const { at, marker } of inserts.sort((a, b) => a.at - b.at)) {
+              chunks.push(boundSource.slice(cursor, at), `<!--${marker}-->`);
+              cursor = at;
+            }
+            chunks.push(boundSource.slice(cursor));
+            const { text } = yield* collecting(parsePage(chunks.join('')).body, boundaries);
+            for (const lock of lockBatch) {
+              const start = boundaries.get(`colab-lock-${lock.id}-start`),
+                end = boundaries.get(`colab-lock-${lock.id}-end`);
+              if (!Number.isInteger(start) || !Number.isInteger(end) || end <= start) continue;
+              const quote = {
+                exact: text.slice(start, end),
+                prefix: [...text.slice(0, start)].slice(-32).join(''),
+                suffix: [...text.slice(end)].slice(0, 32).join(''),
+              };
+              if (validQuote(quote)) quotes.set(lock.id, quote);
+            }
+            return { quotes, text };
+          }
+          function* matchingLocks(map, found) {
+            if (!lockQuotes) {
+              let read;
+              try {
+                read = yield* quotingLocks();
+              } catch {
+                // Over the size limit: not one lock has a quote until the source or the locks change.
               }
-              chunks.push(boundSource.slice(cursor));
-              const inert = parsePage(chunks.join(''));
-              const map = collect(inert.body, boundaries);
-              lockText = map.text;
-              for (const lock of lockBatch) {
-                const start = boundaries.get(`colab-lock-${lock.id}-start`),
-                  end = boundaries.get(`colab-lock-${lock.id}-end`);
-                if (!Number.isInteger(start) || !Number.isInteger(end) || end <= start) continue;
-                const quote = {
-                  exact: map.text.slice(start, end),
-                  prefix: [...map.text.slice(0, start)].slice(-32).join(''),
-                  suffix: [...map.text.slice(end)].slice(0, 32).join(''),
-                };
-                if (validQuote(quote)) lockQuotes.set(lock.id, quote);
-              }
-            } catch {
-              lockQuotes.clear();
-              lockText = undefined;
+              lockQuotes = read?.quotes ?? new Map();
+              lockText = read?.text;
+            }
+            if (map.text !== lockText) return;
+            for (const { id } of lockBatch) {
+              const quote = lockQuotes.get(id);
+              const range = quote && (yield* quoting(map, quote));
+              if (range) found.push({ id, range });
             }
           }
-          function resolveLocks() {
-            if (!lockRequestId || stopped) return;
-            CSS.highlights?.delete('colab-edit-locks');
-            const report = (positions) =>
-              port.postMessage({
-                type: 'colab.render.edit-locks',
-                renderId,
-                requestId: lockRequestId,
-                positions,
-              });
-            if (!lockQuotes.size || typeof Highlight !== 'function' || !CSS.highlights) {
-              report([]);
-              if (!lockBatch.length) lockRequestId = '';
-              return;
-            }
+          function reportLocks(found) {
+            if (!lockRequestId) return;
             const positions = [],
               ranges = [];
-            try {
-              const map = collect(),
-                deadline = performance.now() + 20;
-              if (map.text === lockText && typeof Highlight === 'function' && CSS.highlights)
-                for (const lock of lockBatch) {
-                  const quote = lockQuotes.get(lock.id);
-                  if (!quote) continue;
-                  const range = quoteRange(map, quote, deadline);
-                  if (!range) continue;
-                  const box = range.getBoundingClientRect();
-                  if (!box.width || !box.height) continue;
-                  ranges.push(range);
-                  positions.push({
-                    id: lock.id,
-                    rect: { x: box.left, y: box.top, width: box.width, height: box.height },
-                  });
-                }
-              if (ranges.length && typeof Highlight === 'function' && CSS.highlights)
-                CSS.highlights.set('colab-edit-locks', new Highlight(...ranges));
-            } catch {
-              positions.length = 0;
-              CSS.highlights?.delete('colab-edit-locks');
+            for (const { id, range } of found) {
+              const box = range.getBoundingClientRect();
+              if (!box.width || !box.height) continue;
+              ranges.push(range);
+              positions.push({
+                id,
+                rect: { x: box.left, y: box.top, width: box.width, height: box.height },
+              });
             }
-            report(positions);
+            if (ranges.length) CSS.highlights.set('colab-edit-locks', new Highlight(...ranges));
+            else CSS.highlights?.delete('colab-edit-locks');
+            port.postMessage({
+              type: 'colab.render.edit-locks',
+              renderId,
+              requestId: lockRequestId,
+              positions,
+            });
+            if (!lockBatch.length) lockRequestId = '';
           }
           // The quote of an authored heading: its normalized text between the whitespace that
           // surrounds it, accepted only when it equals the title the parent admitted.
@@ -2490,11 +2479,9 @@
             if (!validQuote(selector) || selector.exact !== title) return;
             return selector;
           }
-          function resolveQuestions() {
+          /** The frame's own marks on the blocks the parent admitted. It reads no text. */
+          function markBlocks() {
             if (stopped || !questionRequestId) return;
-            const questions = [];
-            const reviews = [];
-            const readings = [];
             const marked = new Map(),
               hiding = new Set();
             const mark = (element, name, value) => {
@@ -2502,181 +2489,133 @@
               if (!marked.has(element)) marked.set(element, new Set());
               marked.get(element).add(name);
             };
-            readingRanges.clear();
-            try {
-              for (const group of questionGroups) {
-                if (group.title !== null) {
-                  const groups = document.querySelectorAll(`tmt-questions[data-id="${group.id}"]`);
-                  if (groups.length === 1) mark(groups[0], 'data-colab-question-group', '');
-                }
-                if (group.form === 'chip') {
-                  const holder = document.querySelectorAll(
-                    group.title !== null
-                      ? `tmt-questions[data-id="${group.id}"]`
-                      : `tmt-question[data-id="${group.id}"]`,
-                  );
-                  if (holder.length === 1) mark(holder[0], 'data-colab-chip', '');
-                }
-                for (const id of group.questions) {
-                  const members = document.querySelectorAll(`tmt-question[data-id="${id}"]`);
-                  if (members.length !== 1) continue;
-                  mark(members[0], 'data-colab-question', '');
-                  mark(members[0], 'data-colab-question-active', String(id === group.active));
-                  const heading = [...members[0].children].find((child) =>
-                    child.hasAttribute('data-question'),
-                  );
-                  if (heading && group.title !== null)
-                    mark(
-                      heading,
-                      'data-colab-question-number',
-                      `Q${group.questions.indexOf(id) + 1}`,
-                    );
-                }
+            for (const group of questionGroups) {
+              if (group.title !== null) {
+                const groups = document.querySelectorAll(`tmt-questions[data-id="${group.id}"]`);
+                if (groups.length === 1) mark(groups[0], 'data-colab-question-group', '');
               }
-              // Parent-admitted choices render as trusted controls, not concatenated author labels.
-              // Keep the question itself visible and selectable for the normal quote owner.
-              for (const block of questionBlocks) {
-                const matches = document.querySelectorAll(`tmt-question[data-id="${block.id}"]`);
-                if (matches.length !== 1) continue;
-                for (const child of matches[0].children) {
-                  if (!child.hasAttribute('data-choice')) continue;
-                  if (!child.hasAttribute('hidden')) {
-                    child.setAttribute('hidden', '');
-                    frameHidden.add(child);
-                  }
-                  if (frameHidden.has(child)) hiding.add(child);
-                }
-              }
-              // A section keeps its own content; the parent's closed set only fades it.
-              for (const block of reviewBlocks) {
-                const matches = document.querySelectorAll(`tmt-review[data-id="${block.id}"]`);
-                if (matches.length !== 1) continue;
-                mark(matches[0], 'data-colab-review', '');
-                mark(matches[0], 'data-colab-review-closed', String(block.closed));
-              }
-              for (const block of readingBlocks) {
-                const matches = document.querySelectorAll(`tmt-read[data-id="${block.id}"]`);
-                if (matches.length === 1) mark(matches[0], 'data-colab-reading', '');
-              }
-              // Whatever an earlier pass marked and this one did not is no longer admitted: it shows
-              // its own content again, before the canonical text is read.
-              for (const element of document.querySelectorAll(
-                blockMarks.map((name) => `[${name}]`).join(','),
-              ))
-                for (const name of blockMarks)
-                  if (element.hasAttribute(name) && !marked.get(element)?.has(name))
-                    element.removeAttribute(name);
-              for (const choice of document.querySelectorAll('[data-choice][hidden]'))
-                if (frameHidden.has(choice) && !hiding.has(choice)) {
-                  choice.removeAttribute('hidden');
-                  frameHidden.delete(choice);
-                }
-              // Only the three block lists consume thread associations. Ordinary comments
-              // already match in resolve(), so a page without these blocks needs no second walk.
-              const map =
-                  questionBlocks.length || reviewBlocks.length || readingBlocks.length
-                    ? collect()
-                    : null,
-                deadline = performance.now() + 20;
-              const threads = (map ? questionThreads : []).map((thread) => ({
-                id: thread.id,
-                exact: thread.selector.exact,
-                range: quoteRange(map, thread.selector, deadline),
-              }));
-              for (const block of questionBlocks) {
-                if (performance.now() > deadline) throw new Error('question budget');
-                const matches = document.querySelectorAll(`tmt-question[data-id="${block.id}"]`);
-                if (matches.length !== 1) continue;
-                const element = matches[0],
-                  headings = [...element.children].filter((node) =>
-                    node.hasAttribute('data-question'),
-                  );
-                if (headings.length !== 1) continue;
-                const selector = headingSelector(map, headings[0], block.title);
-                if (!selector) continue;
-                questions.push({
-                  id: block.id,
-                  selector,
-                  threads: threads
-                    .filter(
-                      (thread) =>
-                        thread.range &&
-                        element.contains(thread.range.startContainer) &&
-                        element.contains(thread.range.endContainer),
-                    )
-                    .map((thread) => thread.id),
-                });
-              }
-              for (const block of reviewBlocks) {
-                if (performance.now() > deadline) throw new Error('review budget');
-                const matches = document.querySelectorAll(`tmt-review[data-id="${block.id}"]`);
-                if (matches.length !== 1) continue;
-                const headings = [...matches[0].children].filter((node) =>
-                  node.hasAttribute('data-title'),
+              if (group.form === 'chip') {
+                const holder = document.querySelectorAll(
+                  group.title !== null
+                    ? `tmt-questions[data-id="${group.id}"]`
+                    : `tmt-question[data-id="${group.id}"]`,
                 );
-                if (headings.length !== 1) continue;
-                const selector = headingSelector(map, headings[0], block.title);
-                if (!selector) continue;
-                // Only a thread anchored on the whole heading is the section's thread; a note on
-                // part of it, or anywhere else in the section, stays an ordinary annotation.
-                reviews.push({
-                  id: block.id,
-                  selector,
-                  threads: threads
-                    .filter(
-                      (thread) =>
-                        thread.range &&
-                        thread.exact === block.title &&
-                        headings[0].contains(thread.range.startContainer) &&
-                        headings[0].contains(thread.range.endContainer),
-                    )
-                    .map((thread) => thread.id),
-                });
+                if (holder.length === 1) mark(holder[0], 'data-colab-chip', '');
               }
-              for (const block of readingBlocks) {
-                if (performance.now() > deadline) throw new Error('reading budget');
-                const matches = document.querySelectorAll(`tmt-read[data-id="${block.id}"]`);
-                if (matches.length !== 1) continue;
-                const headings = [...matches[0].children].filter((node) =>
-                  node.hasAttribute('data-title'),
+              for (const id of group.questions) {
+                const members = document.querySelectorAll(`tmt-question[data-id="${id}"]`);
+                if (members.length !== 1) continue;
+                mark(members[0], 'data-colab-question', '');
+                mark(members[0], 'data-colab-question-active', String(id === group.active));
+                const heading = [...members[0].children].find((child) =>
+                  child.hasAttribute('data-question'),
                 );
-                if (headings.length !== 1) continue;
-                const selector = headingSelector(map, headings[0], block.title);
-                if (!selector) continue;
-                const range = quoteRange(map, selector, deadline);
-                if (range) readingRanges.set(block.id, range);
-                const onHeading = (found) =>
-                  !!found &&
-                  headings[0].contains(found.startContainer) &&
-                  headings[0].contains(found.endContainer);
-                readings.push({
-                  id: block.id,
-                  selector,
-                  // A reading follows its heading after nearby text changed the stored context
-                  // (#5841): with no context match, the quote alone must occur exactly once. Its
-                  // fixed comment, not the context, names the reading.
-                  threads: threads
-                    .filter(
-                      (thread) =>
-                        thread.exact === block.title &&
-                        onHeading(
-                          thread.range ??
-                            quoteRange(
-                              map,
-                              { exact: thread.exact, prefix: '', suffix: '' },
-                              deadline,
-                            ),
-                        ),
-                    )
-                    .map((thread) => thread.id),
-                });
+                if (heading && group.title !== null)
+                  mark(
+                    heading,
+                    'data-colab-question-number',
+                    `Q${group.questions.indexOf(id) + 1}`,
+                  );
               }
-            } catch {
-              questions.length = 0;
-              reviews.length = 0;
-              readings.length = 0;
-              readingRanges.clear();
             }
+            // Parent-admitted choices render as trusted controls, not concatenated author labels.
+            // Keep the question itself visible and selectable for the normal quote owner.
+            for (const block of questionBlocks) {
+              const matches = document.querySelectorAll(`tmt-question[data-id="${block.id}"]`);
+              if (matches.length !== 1) continue;
+              for (const child of matches[0].children) {
+                if (!child.hasAttribute('data-choice')) continue;
+                if (!child.hasAttribute('hidden')) {
+                  child.setAttribute('hidden', '');
+                  frameHidden.add(child);
+                }
+                if (frameHidden.has(child)) hiding.add(child);
+              }
+            }
+            // A section keeps its own content; the parent's closed set only fades it.
+            for (const block of reviewBlocks) {
+              const matches = document.querySelectorAll(`tmt-review[data-id="${block.id}"]`);
+              if (matches.length !== 1) continue;
+              mark(matches[0], 'data-colab-review', '');
+              mark(matches[0], 'data-colab-review-closed', String(block.closed));
+            }
+            for (const block of readingBlocks) {
+              const matches = document.querySelectorAll(`tmt-read[data-id="${block.id}"]`);
+              if (matches.length === 1) mark(matches[0], 'data-colab-reading', '');
+            }
+            // Whatever an earlier pass marked and this one did not is no longer admitted: it shows
+            // its own content again, before the canonical text is read.
+            for (const element of document.querySelectorAll(
+              blockMarks.map((name) => `[${name}]`).join(','),
+            ))
+              for (const name of blockMarks)
+                if (element.hasAttribute(name) && !marked.get(element)?.has(name))
+                  element.removeAttribute(name);
+            for (const choice of document.querySelectorAll('[data-choice][hidden]'))
+              if (frameHidden.has(choice) && !hiding.has(choice)) {
+                choice.removeAttribute('hidden');
+                frameHidden.delete(choice);
+              }
+          }
+          /** Finds each block's heading and the threads on it. */
+          function* matchingBlocks(map, found) {
+            const threads = [];
+            for (const { id, selector } of questionThreads) {
+              yield;
+              threads.push({ id, exact: selector.exact, range: yield* quoting(map, selector) });
+            }
+            const inside = (element, range) =>
+              !!range &&
+              element.contains(range.startContainer) &&
+              element.contains(range.endContainer);
+            const headingOf = (tag, name, { id, title }) => {
+              const blocks = document.querySelectorAll(`${tag}[data-id="${id}"]`);
+              if (blocks.length !== 1) return;
+              const headings = [...blocks[0].children].filter((node) => node.hasAttribute(name));
+              const selector = headings.length === 1 && headingSelector(map, headings[0], title);
+              if (selector) return { heading: headings[0], selector };
+            };
+            const ids = (list) => list.map((thread) => thread.id);
+            for (const block of questionBlocks) {
+              yield;
+              const at = headingOf('tmt-question', 'data-question', block);
+              if (!at) continue;
+              const on = threads.filter(({ range }) => inside(at.heading.parentElement, range));
+              found.questions.push({ id: block.id, selector: at.selector, threads: ids(on) });
+            }
+            for (const block of reviewBlocks) {
+              yield;
+              const at = headingOf('tmt-review', 'data-title', block);
+              if (!at) continue;
+              // Only a thread anchored on the whole heading is the section's thread; a note on
+              // part of it, or anywhere else in the section, stays an ordinary annotation.
+              const on = threads.filter(
+                ({ exact, range }) => exact === block.title && inside(at.heading, range),
+              );
+              found.reviews.push({ id: block.id, selector: at.selector, threads: ids(on) });
+            }
+            for (const block of readingBlocks) {
+              yield;
+              const at = headingOf('tmt-read', 'data-title', block);
+              if (!at) continue;
+              const range = yield* quoting(map, at.selector);
+              // A reading follows its heading after nearby text changed the stored context
+              // (#5841): with no context match, the quote alone must occur exactly once. Its
+              // fixed comment, not the context, names the reading.
+              const on = [];
+              for (const thread of threads) {
+                if (thread.exact !== block.title) continue;
+                const quote = { exact: thread.exact, prefix: '', suffix: '' };
+                if (inside(at.heading, thread.range ?? (yield* quoting(map, quote))))
+                  on.push(thread);
+              }
+              if (range) found.ranges.set(block.id, range);
+              found.readings.push({ id: block.id, selector: at.selector, threads: ids(on) });
+            }
+          }
+          function reportBlocks({ questions, reviews, readings, ranges }, limited) {
+            if (!questionRequestId) return;
+            readingRanges = ranges;
             port.postMessage({
               type: 'colab.render.questions',
               renderId,
@@ -2684,6 +2623,7 @@
               questions,
               reviews,
               readings,
+              ...(limited ? { limited } : {}),
             });
           }
           function resolveThreadReferences() {
@@ -2805,23 +2745,45 @@
             resolveThreadReferences();
             resolveSlots();
             resolveParentPageViews();
-            resolveQuestions();
-            resolveLocks();
-            if (stopped || !requestId) return;
+            markBlocks();
+            match(later);
+          }
+          /** Everything the page looks up, from one reading of its text. `found` fills as it goes. */
+          function* matching(items, found) {
+            const blocks = questionBlocks.length || reviewBlocks.length || readingBlocks.length,
+              locks =
+                typeof Highlight === 'function' &&
+                CSS.highlights &&
+                lockBatch.some((lock) => !lock.target.whole),
+              map = blocks || items.length || locks ? yield* collecting(document.body) : undefined;
+            if (blocks) yield* matchingBlocks(map, found.blocks);
+            found.allBlocks = true;
+            yield* locating(map, items, found.ranges);
+            found.allRanges = true;
+            if (locks) yield* matchingLocks(map, found.locks);
+          }
+          function match(later = false) {
+            if (stopped || !(requestId || questionRequestId || lockRequestId)) return;
             if (later && stopPass) {
               resolveAgain = true;
               return;
             }
             stopPass?.();
             resolveAgain = false;
-            const ranges = [];
             const items = [...batch, ...unsent];
             if (quiet && !batch.some((item) => item.id === quiet.id)) items.push(quiet);
+            const found = {
+              blocks: { questions: [], reviews: [], readings: [], ranges: new Map() },
+              ranges: [],
+              locks: [],
+            };
             let ended = false;
-            const stop = inSlices(locating(items, ranges), (complete) => {
+            const stop = inSlices(matching(items, found), () => {
               ended = true;
               stopPass = undefined;
-              drawMarks(ranges, !complete);
+              reportBlocks(found.blocks, !found.allBlocks);
+              if (requestId) drawMarks(found.ranges, !found.allRanges);
+              reportLocks(found.locks);
               if (resolveAgain) schedule();
             });
             if (!ended) stopPass = stop;
@@ -3177,7 +3139,7 @@
             }
             if (imageRequestId) configureImages(imageRequestId);
             boundSource = source;
-            prepareLockQuotes();
+            lockQuotes = undefined;
             resolve();
             // Measure height and the retained selection together at the next paint, outside the
             // source message task, before the frame can display outdated geometry.
@@ -3306,8 +3268,8 @@
             ) {
               lockRequestId = v.requestId;
               lockBatch = v.locks;
-              prepareLockQuotes();
-              resolveLocks();
+              lockQuotes = undefined;
+              match();
               return;
             }
             if (
@@ -3399,7 +3361,8 @@
               questionGroups = v.groups;
               questionThreads = v.threads;
               questionRequestId = v.requestId;
-              resolveQuestions();
+              markBlocks();
+              match();
               resolveSlots();
               schedule();
               scheduleHeight();
@@ -3865,7 +3828,7 @@
           };
           document.addEventListener('keydown', annotate);
           const scheduleLocks = () => {
-            if (lockQuotes.size) schedule();
+            if (lockQuotes?.size) schedule();
           };
           if (!inlinePreview) {
             addEventListener('resize', clearTarget);
