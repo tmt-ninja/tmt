@@ -394,8 +394,12 @@ test('a slash quote turns the empty paragraph in place, and undo and redo keep i
   await page.keyboard.press('ControlOrMeta+z');
   await expect(block).toHaveAttribute('data-kind', 'text');
   await expect.poll(() => page.evaluate(() => window.serveText('e'))).toBe('');
+  const beforeRedo = await page.evaluate(() => window.sent.length);
   await page.keyboard.press('ControlOrMeta+Shift+z');
   await expect(block).toHaveAttribute('data-kind', 'quote');
+  await expect
+    .poll(() => page.evaluate((at) => window.sent.slice(at), beforeRedo))
+    .toEqual([{ op: 'retype', id: 'e', type: 'quote' }]);
   await editor.pressSequentially('Said', { delay: 20 });
   await expect.poll(() => page.evaluate(() => window.serveText('e'))).toBe('Said');
   const sent = await page.evaluate(() => window.sent.map((op) => op.op));
@@ -1880,7 +1884,7 @@ test('a paste of paragraphs or of a web page makes blocks, and one ⌘Z takes th
       page.evaluate(() => window.sent.flatMap((op) => (op.op === 'insert' ? [op.text] : []))),
     )
     .toEqual(['Heading | ## and ###']);
-  await expect(rows.locator('[data-block-id="e"]')).toHaveText('Block | Use');
+  expect(await page.evaluate(() => window.serveText('e'))).toBe('Block | Use');
 
   // Past the bound, the paste goes in as plain text, and the page says why.
   const large = await mountFixture(page);
@@ -2934,8 +2938,8 @@ for (const [label, shortcut, style] of [
     await expect(menu).toHaveCount(0);
     await expect(host.locator(`.tmt-block-list[data-marker="${style}"]`)).toHaveCount(1);
     await expect
-      .poll(() => page.evaluate(() => window.sent.filter((op) => op.op === 'retype')))
-      .toMatchObject([{ id: 'e', type: 'list', props: { style } }]);
+      .poll(() => page.evaluate(() => window.sent.filter((op) => op.op !== 'text')))
+      .toMatchObject([{ op: 'retype', id: 'e', type: 'list', props: { style } }]);
   });
 }
 
@@ -2970,14 +2974,16 @@ test('nested HTML paste assigns a checkbox only to its own item', async ({ page 
     .poll(() =>
       page.evaluate(() =>
         window.sent
-          .filter((op) => op.op === 'retype' || op.op === 'insert')
-          .map(({ type, props }) => [type, props]),
+          .filter((op) => op.op !== 'text')
+          .map((op) =>
+            op.op === 'retype' || op.op === 'insert' ? [op.op, op.type, op.props] : [op.op],
+          ),
       ),
     )
     .toEqual([
-      ['list', { style: 'bullet' }],
-      ['list', { style: 'number', indent: 1 }],
-      ['todo', { checked: true, indent: 2 }],
+      ['retype', 'list', { style: 'bullet' }],
+      ['insert', 'list', { style: 'number', indent: 1 }],
+      ['insert', 'todo', { checked: true, indent: 2 }],
     ]);
 });
 
