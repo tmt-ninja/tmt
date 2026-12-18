@@ -49,7 +49,7 @@ func setup(t *testing.T) *fixture {
 	check(t, err)
 	d, err := colabdecoder.NewOwner(exe)
 	check(t, err)
-	f := &fixture{&Owner{store, key, d}, root, Writer{id(4), [32]byte{4}}, Writer{id(2), [32]byte{2}}}
+	f := &fixture{&Owner{Store: store, Key: key, Decoder: d}, root, Writer{id(4), [32]byte{4}}, Writer{id(2), [32]byte{2}}}
 	t.Cleanup(func() { f.Store.Close(); key.Close() })
 	for _, w := range []Writer{f.local, f.other} {
 		enc, err := colabmodel.EncryptionPublicKey([32]byte{9})
@@ -199,7 +199,7 @@ func (f *fixture) replica(t *testing.T) *fixture {
 	store, err := colabstore.Open(ctx, root, nil)
 	check(t, err)
 	t.Cleanup(func() { key.Close(); store.Close() })
-	return &fixture{&Owner{store, key, f.Decoder}, root, f.other, f.local}
+	return &fixture{&Owner{Store: store, Key: key, Decoder: f.Decoder}, root, f.other, f.local}
 }
 func TestStreamStartedFromCheckpointPairReadsExportsAndCompactsLikeOriginal(t *testing.T) {
 	a := setup(t)

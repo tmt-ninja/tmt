@@ -31,19 +31,19 @@ import (
 
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == "__decoder" {
-		os.Exit(colabdecoder.RunChild(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+		os.Exit(runDecoder())
 	}
 	os.Exit(clitest.RunGuarded(m, false))
 }
 
 func id(n int) string { return fmt.Sprintf("00000000-0000-4000-8000-%012x", n) }
-func must(t *testing.T, err error) {
+func must(t testing.TB, err error) {
 	t.Helper()
 	if err != nil {
 		t.Fatal(err)
 	}
 }
-func wire(t *testing.T, v any) []byte { t.Helper(); b, err := json.Marshal(v); must(t, err); return b }
+func wire(t testing.TB, v any) []byte { t.Helper(); b, err := json.Marshal(v); must(t, err); return b }
 
 type fixture struct {
 	*Server
@@ -54,13 +54,18 @@ type fixture struct {
 
 func start(t *testing.T) *fixture { return startWithCore(t, "") }
 
-func startWithCore(t *testing.T, core string) *fixture {
+func startWithCore(t testing.TB, core string) *fixture {
 	t.Helper()
 	root, err := os.MkdirTemp("/tmp", "cs-")
 	must(t, err)
 	t.Cleanup(func() { must(t, os.RemoveAll(root)) })
 	exe, err := os.Executable()
 	must(t, err)
+	return serveAt(t, root, exe, core)
+}
+
+func serveAt(t testing.TB, root, exe, core string) *fixture {
+	t.Helper()
 	app, err := ReadApp(fstest.MapFS{
 		"index.html":    {Data: []byte(`<head></head><script src="./assets/owner.js"></script>`)},
 		"renderer.html": {Data: []byte("opaque")}, "mockup-renderer.html": {Data: []byte("opaque-mockup")}, "reader.html": {Data: []byte("<head></head>")},
@@ -119,7 +124,7 @@ const (
 	publicationWait = colabdecoder.RaceScale * 5 * time.Second
 )
 
-func (f *fixture) request(t *testing.T, method, path string, body []byte, h http.Header, want int) []byte {
+func (f *fixture) request(t testing.TB, method, path string, body []byte, h http.Header, want int) []byte {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), requestWait)
 	defer cancel()
@@ -139,7 +144,7 @@ func (f *fixture) request(t *testing.T, method, path string, body []byte, h http
 	return data
 }
 
-func device(t *testing.T, n int) http.Header {
+func device(t testing.TB, n int) http.Header {
 	remote := colabmodel.SigningPublicKey([32]byte{9})
 	c := colabstore.DeviceContext{ID: id(n), Revision: 1, Owner: true, Name: "Laptop", Origin: "http://localhost", PublicKey: encode(remote[:]), Kind: "browser"}
 	return http.Header{"Tmt-Device-Context": {string(wire(t, c))}}
@@ -155,7 +160,7 @@ func proof(purpose string, key [32]byte, issued uint64) colabmodel.DeviceProof {
 	return colabmodel.DeviceProof{PublicKey: encode(key[:]), IssuedAt: issued, Signature: encode(sig)}
 }
 
-func (f *fixture) register(t *testing.T, n int) {
+func (f *fixture) register(t testing.TB, n int) {
 	now := uint64(time.Now().UnixMilli())
 	req := colabstore.Registration{ID: id(n), Sign: proof("sign", colabmodel.SigningPublicKey([32]byte{byte(n)}), now), Enc: proof("enc", [32]byte{7}, now)}
 	h := device(t, n)
@@ -227,7 +232,7 @@ func TestStorageRoutesRefuseForwardedLocalAndUnpairedBrowserRequests(t *testing.
 	}
 }
 
-func (f *fixture) dial(t *testing.T, n int, offers ...string) *websocket.Conn {
+func (f *fixture) dial(t testing.TB, n int, offers ...string) *websocket.Conn {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
@@ -236,14 +241,14 @@ func (f *fixture) dial(t *testing.T, n int, offers ...string) *websocket.Conn {
 	t.Cleanup(func() { conn.CloseNow() })
 	return conn
 }
-func (f *fixture) send(t *testing.T, c *websocket.Conn, kind string, fields object) {
+func (f *fixture) send(t testing.TB, c *websocket.Conn, kind string, fields object) {
 	t.Helper()
 	fields["version"], fields["space"], fields["page"], fields["epoch"], fields["type"] = 1, f.Space(), id(1), "1", kind
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
 	defer cancel()
 	must(t, c.Write(ctx, websocket.MessageText, wire(t, fields)))
 }
-func receive(t *testing.T, c *websocket.Conn, kind string) object {
+func receive(t testing.TB, c *websocket.Conn, kind string) object {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), receiveWait)
 	defer cancel()
@@ -1514,9 +1519,8 @@ func TestBlockImageAndDescriptorCommitTogether(t *testing.T) {
 	}
 }
 
-// One page socket answers its requests in order, so the images of a heavy page
-// must not fold it again for each recheck: the answer sent behind them would
-// wait past the browser's receipt limit.
+// The images of a heavy page must not fold it again for each recheck: a fold
+// holds the writer, and an answer needs it.
 func TestImageRechecksReuseOneFoldUntilThePageOrDeviceChanges(t *testing.T) {
 	f := start(t)
 	f.register(t, 4)

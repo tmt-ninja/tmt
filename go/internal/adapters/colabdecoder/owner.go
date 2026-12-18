@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
@@ -23,10 +24,14 @@ var (
 	ErrCleanupBlocked = errors.New("Colab decoder cleanup is unconfirmed")
 )
 
-// Owner runs one decoder child at a time for one page owner. A child that
-// may have survived its invocation blocks every later one.
+// Owner runs one decoder child at a time for one page owner; concurrent
+// callers wait their turn. A child that may have survived its invocation
+// blocks every later one.
 type Owner struct {
-	program  string
+	program string
+	memo    memo
+
+	child    sync.Mutex // held for one child, and for the fields below
 	deadline time.Duration
 	blocked  bool
 }
@@ -44,6 +49,8 @@ func (o *Owner) SetDeadline(deadline time.Duration) error {
 	if deadline <= 0 {
 		return ErrInvalidInput
 	}
+	o.child.Lock()
+	defer o.child.Unlock()
 	o.deadline = deadline
 	return nil
 }
@@ -56,8 +63,8 @@ type Batch struct {
 	Records   json.RawMessage
 }
 
-// Decoded is an admitted reply: only the supplied updates merged, and the
-// projection the owner checked again.
+// Decoded is an admitted reply: the projection the owner checked again, and
+// for a merge or an own edit the resulting update.
 type Decoded struct {
 	Merged      []byte
 	Projection  any
@@ -65,7 +72,9 @@ type Decoded struct {
 	ChildPID    int
 }
 
-// Decode projects a batch and merges its updates.
+// Decode projects a batch. A batch with Records also returns the update that
+// writes them; a read returns no merged state, which costs as much again as
+// applying the updates (#8101). A read of bytes decoded before needs no child.
 func (o *Owner) Decode(batch Batch, stop func() bool) (Decoded, error) {
 	return o.request(batch, false, false, stop)
 }
@@ -82,28 +91,40 @@ func (o *Owner) RebuildContent(updates [][]byte, stop func() bool) (Decoded, err
 }
 
 func (o *Owner) request(batch Batch, mergeOnly, rebuild bool, stop func() bool) (Decoded, error) {
-	if o.blocked {
-		return Decoded{}, ErrCleanupBlocked
-	}
-	total := len(batch.Baseline)
-	for _, update := range batch.Updates {
-		total += len(update)
-	}
 	if batch.Records != nil && (mergeOnly || batch.Namespace != "own" || len(batch.Records) > MaxStateBytes || validateOwnRecords(batch.Records) != nil) {
 		return Decoded{}, ErrInvalidInput
 	}
-	if total > MaxStateBytes || len(batch.Updates) > MaxUpdates ||
+	if batch.size() > MaxStateBytes || len(batch.Updates) > MaxUpdates ||
 		batch.Namespace != "content" && batch.Namespace != "own" {
 		return Decoded{}, ErrInvalidInput
+	}
+	read := batch.projectOnly(mergeOnly)
+	if read {
+		if decoded, ok := o.memo.get(batch); ok {
+			return decoded, nil
+		}
+	}
+	o.child.Lock()
+	defer o.child.Unlock()
+	if read {
+		// Another caller may have decoded it while this one waited.
+		if decoded, ok := o.memo.get(batch); ok {
+			return decoded, nil
+		}
 	}
 	input := wireBatch(batch, mergeOnly, rebuild)
 	stdout, err := o.run(input, stop)
 	if err != nil {
 		return Decoded{}, err
 	}
-	return admitReply(stdout, batch.Namespace, sha256.Sum256(input), mergeOnly, rebuild)
+	decoded, err := admitReply(stdout, batch, sha256.Sum256(input), mergeOnly, rebuild)
+	if err == nil && read {
+		o.memo.put(batch, decoded)
+	}
+	return decoded, err
 }
 
+// run requires the child lock.
 func (o *Owner) run(input []byte, stop func() bool, command ...string) ([]byte, error) {
 	if o.blocked {
 		return nil, ErrCleanupBlocked
@@ -127,24 +148,30 @@ func (o *Owner) run(input []byte, stop func() bool, command ...string) ([]byte, 
 }
 
 // wireBatch is the native frame: members in the native order, the false
-// flags left out.
+// flags left out. Only Go's child knows project_only.
 func wireBatch(batch Batch, mergeOnly, rebuild bool) []byte {
-	encoded := base64.RawURLEncoding
-	out := []byte(`{"version":1,"namespace":`)
+	size := 128 + len(batch.Records) + base64.RawURLEncoding.EncodedLen(len(batch.Baseline))
+	for _, update := range batch.Updates {
+		size += base64.RawURLEncoding.EncodedLen(len(update)) + 3
+	}
+	out := append(make([]byte, 0, size), `{"version":1,"namespace":`...)
 	out = appendJSONString(out, batch.Namespace)
 	out = append(out, `,"baseline":`...)
-	out = appendJSONString(out, encoded.EncodeToString(batch.Baseline))
+	out = appendBinary(out, batch.Baseline)
 	out = append(out, `,"updates":[`...)
 	for i, update := range batch.Updates {
 		if i > 0 {
 			out = append(out, ',')
 		}
-		out = appendJSONString(out, encoded.EncodeToString(update))
+		out = appendBinary(out, update)
 	}
 	out = append(out, ']')
 	if batch.Records != nil {
 		out = append(out, `,"records":`...)
 		out = append(out, batch.Records...)
+	}
+	if batch.projectOnly(mergeOnly) {
+		out = append(out, `,"project_only":true`...)
 	}
 	if mergeOnly {
 		out = append(out, `,"merge_only":true`...)
@@ -155,7 +182,26 @@ func wireBatch(batch Batch, mergeOnly, rebuild bool) []byte {
 	return append(out, '}')
 }
 
-func admitReply(stdout []byte, namespace string, hash [32]byte, mergeOnly, rebuild bool) (Decoded, error) {
+func (b Batch) size() int {
+	n := len(b.Baseline)
+	for _, update := range b.Updates {
+		n += len(update)
+	}
+	return n
+}
+
+// projectOnly reports a plain read, whose reply leaves the merged state out.
+func (b Batch) projectOnly(mergeOnly bool) bool { return !mergeOnly && b.Records == nil }
+
+// appendBinary writes base64url as a JSON string. Its alphabet needs no
+// escaping, and a page's state is megabytes of it.
+func appendBinary(out, raw []byte) []byte {
+	out = append(out, '"')
+	out = base64.RawURLEncoding.AppendEncode(out, raw)
+	return append(out, '"')
+}
+
+func admitReply(stdout []byte, batch Batch, hash [32]byte, mergeOnly, rebuild bool) (Decoded, error) {
 	decoded, err := decodeProjectionJSON(stdout)
 	reply, ok := decoded.(map[string]any)
 	if err != nil || !ok || len(reply) != 7 {
@@ -171,7 +217,7 @@ func admitReply(stdout []byte, namespace string, hash [32]byte, mergeOnly, rebui
 	if memoryEnforcedHere() {
 		expected = memoryEnforced
 	}
-	if version != "1" || reply["namespace"] != namespace || !has(reply, "projection") ||
+	if version != "1" || reply["namespace"] != batch.Namespace || !has(reply, "projection") ||
 		inputHash != base64.RawURLEncoding.EncodeToString(hash[:]) || pidErr != nil || pid <= 0 ||
 		memory != expected {
 		return Decoded{}, ErrInvalidOutput
@@ -187,12 +233,15 @@ func admitReply(stdout []byte, namespace string, hash [32]byte, mergeOnly, rebui
 			return Decoded{}, ErrInvalidOutput
 		}
 		validate := colabschema.ValidateContent
-		if namespace == "own" {
+		if batch.Namespace == "own" {
 			validate = colabschema.ValidateOwn
 		}
 		if validate(roots) != nil {
 			return Decoded{}, ErrInvalidOutput
 		}
+	}
+	if (merged == "") != batch.projectOnly(mergeOnly) {
+		return Decoded{}, ErrInvalidOutput
 	}
 	bytes, err := base64.RawURLEncoding.Strict().DecodeString(merged)
 	if err != nil || len(bytes) > MaxStateBytes {

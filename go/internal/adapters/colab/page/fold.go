@@ -148,6 +148,9 @@ func openEntry(p *colabstore.PageSnapshot, e colabstore.Envelope, checkpoint boo
 	return obj.OpenFold(expected, e.Stream.ID, p.Secret, signer.SigningKey)
 }
 
+// Read folds the page as the store holds it now. The decoder remembers what it
+// decoded last, so a page read again, or read after this owner's own edit,
+// needs no decoder child.
 func (o *Owner) Read(ctx context.Context, page string) (*View, error) {
 	p, err := o.Store.Snapshot(ctx, o.Key, page)
 	if err != nil {

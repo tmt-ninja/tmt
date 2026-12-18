@@ -304,9 +304,7 @@ func (p *peer) objectAuthority(sc scope) func(context.Context, objects.Method, c
 			mu.Lock()
 			defer mu.Unlock()
 			if revision != base || revision == "" {
-				s.writer.Lock()
-				v, err := s.owner.Read(ctx, sc.Page)
-				s.writer.Unlock()
+				v, err := s.attachmentView(ctx, sc.Page)
 				if err != nil {
 					return zero, err
 				}
@@ -343,14 +341,7 @@ func (p *peer) objectReference(sc scope) func(context.Context, colabmodel.Attach
 		if p.admit(ctx, sc) != nil {
 			return "", objectchannel.ErrDenied
 		}
-		snap, err := s.owner.Store.Snapshot(ctx, s.owner.Key, sc.Page)
-		if err != nil {
-			return "", err
-		}
-		if snap.Authority.Policy.Deleted {
-			return "", page.ErrInvalid
-		}
-		return snap.Revision, nil
+		return s.owner.Store.PageRevision(ctx, s.owner.Key, sc.Page)
 	}
 	resolve := func(ctx context.Context, v *page.View, ref colabmodel.AttachmentSelector) (colabmodel.AttachmentDescriptor, error) {
 		d, err := v.ResolveAttachment(ref)

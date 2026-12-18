@@ -152,10 +152,9 @@ func (s *Server) attachRun(ctx context.Context, body []byte) (any, error) {
 // takes the serve's single writer and commits under the broadcast hub.
 type nativePage struct{ s *Server }
 
-// Serialize the shared decoder, releasing the writer before object I/O.
+// A read takes no lock: it folds one snapshot, and the decoder serializes its
+// own children.
 func (s *Server) attachmentView(ctx context.Context, id string) (*page.View, error) {
-	s.writer.Lock()
-	defer s.writer.Unlock()
 	return s.owner.Read(ctx, id)
 }
 

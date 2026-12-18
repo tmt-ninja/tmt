@@ -79,9 +79,16 @@ supplies trusted peer authorization, verified page cuts and writes. Colab never
 opens Remote storage directly. Read-only links take precedence over paired
 cookies and never upload. The browser `Connection` runs object reads outside its
 fold Worker and uses a detached Worker for history.
-Every check of a browser's read reopens the device's admission and the page snapshot, and decodes
-the page again only when the snapshot's revision changed: requests on one page socket run in order,
-and an append's receipt waits behind them.
+Every check of a browser's read reopens the device's admission and the page's current revision, and
+needs the page's fold again only when that revision changed. A page socket runs object requests
+beside its document frames (`serve/lanes.go`), so an answer's receipt does not wait behind images.
+
+Decoding depends only on its input bytes, so `colabdecoder.Owner` remembers its last projections by
+their exact input (`memo.go`, at most 64 inputs and 32 MiB, in memory only). Every read still loads,
+verifies and decrypts the page's current snapshot; a remembered input saves only the child. A content
+edit's child already replayed the page with the edit, so the read after its commit starts none, and an
+appended answer decodes only its own stream. Each caller gets its own projection. The owner runs one
+child at a time, and an attachment read does not take the serve's writer.
 
 The local CLI reads attachments through the serve's owner-only attachment route
 in `go/internal/adapters/colab/serve`. Reads require an established object channel.

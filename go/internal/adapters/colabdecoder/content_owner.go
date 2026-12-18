@@ -62,7 +62,9 @@ func (o *Owner) contentCall(cmd string, req object, stop func() bool) (object, e
 	if err != nil {
 		return nil, err
 	}
+	o.child.Lock()
 	result, err := o.run(raw, stop, cmd)
+	o.child.Unlock()
 	if err != nil {
 		return nil, err
 	}
@@ -226,6 +228,12 @@ func (o *Owner) PrepareContent(batch Batch, base object, edit ContentEdit, stop 
 		if len(u) == 0 || len(u) > updateBytes {
 			return nil, nil, ErrInvalidOutput
 		}
+	}
+	// The child replayed the page with these updates and showed this view, so
+	// the read after their commit needs no decode.
+	after := Batch{Namespace: batch.Namespace, Baseline: batch.Baseline, Updates: append(slices.Clip(batch.Updates), updates...)}
+	if len(after.Updates) <= MaxUpdates && after.size() <= MaxStateBytes {
+		o.memo.put(after, Decoded{Projection: expected, MemoryLimit: MemoryLimit()})
 	}
 	return updates, expected, nil
 }
