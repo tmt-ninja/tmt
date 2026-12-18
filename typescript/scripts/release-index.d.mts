@@ -96,6 +96,12 @@ export function releaseRecordBytes(record: ReleaseRecord): Buffer;
 export function verifyReleaseRecord(
   input: RecordInput & { recordBytes: Buffer | string }
 ): ReleaseRecord;
+/** Requires a published immutable release's record to equal the one its release metadata gives. */
+export function requirePublishedRecord(input: {
+  product: string;
+  release: import('./release-draft-assets.mjs').DraftRelease;
+  recordBytes: Buffer;
+}): ReleaseRecord;
 
 export interface IndexTip {
   sha: string;
@@ -106,6 +112,14 @@ export interface IndexApi {
   readFile(tip: string, path: string, limit: number): Buffer | null;
   createCommit(tip: IndexTip, entries: { path: string; bytes: Buffer }[]): string;
   advance(commit: string): 'updated' | 'race';
+}
+export interface SignatureIndexApi extends Pick<IndexApi, 'readTip' | 'advance'> {
+  listRecordSignatures(tip: IndexTip): Map<string, string>;
+  createSignatureCommit(
+    tip: IndexTip,
+    entries: { path: string; bytes: Buffer }[],
+    message: string
+  ): string;
 }
 export interface IndexResult {
   changed: boolean;
@@ -133,4 +147,4 @@ export function ghIndexApi(input: {
     args: readonly string[],
     options: object
   ) => { error?: Error; status: number | null; stdout: string; stderr: string };
-}): IndexApi;
+}): IndexApi & SignatureIndexApi;

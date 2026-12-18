@@ -425,6 +425,9 @@ describe('independent release-tag concurrency guard', () => {
       } else if (file === 'release-signing-preflight.yml') {
         // One preflight at a time; it signs only a fixed test message and publishes nothing.
         expect(groups).toEqual(['release-signing-preflight']);
+      } else if (file === 'release-signature-backfill.yml') {
+        // One backfill at a time; it writes historical sidecars and publishes no release.
+        expect(groups).toEqual(['release-signature-backfill']);
       } else if (file === 'release-retention.yml') {
         // One retention plan at a time; it publishes nothing and deletes no tag.
         expect(groups).toEqual(['release-retention']);
@@ -2471,11 +2474,12 @@ describe('release signing key scope (#8009, #8057)', () => {
   const github = readGithubYaml(repository);
   const preflight = github['workflows/release-signing-preflight.yml'];
 
-  it('reaches exactly three steps, each in a top-level release job of a non-reusable workflow', () => {
+  it('reaches exactly four steps, each in a top-level release job of a non-reusable workflow', () => {
     expect(SIGNING_KEY_STEPS).toEqual([
       ['native-release.yml', 'publish', 'Sign the release record'],
       ['native-release.yml', 'release-index', 'Advance the verified release index'],
       ['release-signing-preflight.yml', 'preflight', 'Sign and verify the preflight message'],
+      ['release-signature-backfill.yml', 'backfill', 'Sign the records and write their sidecars'],
     ]);
     expect(
       checkSigningKeyPlacement(github)
@@ -2574,6 +2578,47 @@ describe('release signing key scope (#8009, #8057)', () => {
     );
     expect(steps).toContain('node typescript/scripts/release-index.mjs preflight\n');
     expect(steps).not.toMatch(/upload-artifact|GITHUB_STEP_SUMMARY|GITHUB_OUTPUT|GH_TOKEN/);
+  });
+
+  it('backfills record signatures on main only, with the key and App token in the write path alone', () => {
+    const backfill = github['workflows/release-signature-backfill.yml'];
+    expect(backfill).toMatch(/^on:\n {2}workflow_dispatch:\n {4}inputs:\n/m);
+    expect(backfill).not.toMatch(/workflow_call|pull_request|^ {2}(push|schedule):/m);
+    expect(backfill).toMatch(/^permissions:\n {2}contents: read$/m);
+    expect(backfill).not.toMatch(/: write$(?<!permission-contents: write)/m);
+    expect(backfill).toContain('cancel-in-progress: false');
+    expect(backfill).toMatch(/^ {6}dry_run:\n(?: {8}.*\n)*? {8}default: true$/m);
+    expect([...jobs(backfill).keys()]).toEqual(['backfill']);
+    const body = job(backfill, 'backfill');
+    expect(body).toMatch(/^ {4}environment: release$/m);
+    expect(body).toMatch(/^ {6}actions: read$/m);
+    expect(body).not.toMatch(/continue-on-error|upload-artifact|--force|git push/);
+    const steps = body.split('\n      - ').slice(1);
+    const step = (text: string) => steps.filter((entry) => entry.includes(text));
+    expect(steps[0]).toContain('if [ "$GITHUB_REF" != refs/heads/main ]; then');
+    for (const [ref, status] of [
+      ['refs/heads/main', 0],
+      ['refs/heads/topic', 1],
+    ] as const)
+      expect(
+        spawnSync('bash', ['-e', '-c', steps[0].split('run: |\n')[1]], {
+          env: { PATH: process.env.PATH, GITHUB_REF: ref },
+        }).status
+      ).toBe(status);
+    // The dry run and every step that can write exclude each other.
+    const [dry] = step('--dry-run');
+    expect(dry).toContain('if: ${{ inputs.dry_run }}\n');
+    expect(dry).not.toMatch(/secrets\.|index-app|RELEASE_INDEX_TOKEN/);
+    const credentialed = step('secrets.');
+    expect(credentialed).toHaveLength(3);
+    for (const entry of credentialed) expect(entry).toContain('if: ${{ !inputs.dry_run }}\n');
+    const write = step(`secrets.${SECRET}`);
+    expect(write).toHaveLength(1);
+    expect(write[0]).toContain('GH_TOKEN: ${{ github.token }}\n');
+    expect(write[0]).toContain('RELEASE_INDEX_TOKEN: ${{ steps.index-app.outputs.token }}\n');
+    expect(write[0]).toMatch(
+      /node typescript\/scripts\/release-signature-backfill\.mjs --product "\$PRODUCT"\n?$/
+    );
   });
 
   it('refuses release signing until the latest completed preflight on main succeeded', () => {

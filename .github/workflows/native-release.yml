@@ -142,7 +142,8 @@ jobs:
   # here, each the only key step of its `release` job: 'Sign the release record' below, because the
   # record's .sig must be attached before publication (an immutable release takes no later assets),
   # and 'Advance the verified release index', because the pointer's sequence is read from the
-  # index tip at write time. `release-signing-preflight.yml` holds the third and last reference.
+  # index tip at write time. `release-signing-preflight.yml` and the one-time
+  # `release-signature-backfill.yml` hold the only other references.
   # Signing refuses until that preflight's latest completed run on main succeeded.
   publish:
     name: Sign and publish ${{ matrix.tag }}

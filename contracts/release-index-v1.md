@@ -81,10 +81,17 @@ the first 16 hex digits of SHA-256 of the 32 raw public-key bytes. The pinned ke
 set has one owner, `go/internal/adapters/release/index_keys.go`; the workflow reads
 it through `go run ./cmd/release-index-keys` from `go/`. The signing key is the
 `TMT_RELEASE_SIGNING_KEY` secret of the `release` Environment; only the two signing
-steps below receive it, both in top-level jobs of `native-release.yml` (a reusable
-workflow never receives an Environment secret), and they sign only with the active
+steps below, the preflight and the one-time backfill receive it, all in top-level jobs (a
+reusable workflow never receives an Environment secret), and they sign only with the active
 pinned key after verifying their own signature against the pinned set and after the
 owner's main-only signing preflight passed. There is no unsigned write.
+
+Releases published before signing are immutable and keep an unsigned record asset. The
+one-time, main-only `release-signature-backfill.yml` signs those exact asset bytes as kind
+`record`, under the same key, preflight and self-verification rules, and writes only
+`records/<tag>.json.sig` to `release-index`, without a record copy. It first re-derives each
+record from its release's identity and stored asset digests; one mismatch, or one existing
+sidecar that does not verify, refuses the whole run. Releases without a record get none.
 
 ## Publication ordering
 
