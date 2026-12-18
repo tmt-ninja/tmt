@@ -694,7 +694,7 @@ export async function mountedTransport(
             return boot;
           });
         // The list a recent open verified still describes this page while the live list names
-        // the same revision for it: the token covers its epoch, cuts and the membership head.
+        // the same revision for it: the token covers its epoch, cuts and page head.
         const reused = lastList?.bound === bound ? lastList.boot : undefined;
         const listed = reused?.pages.find((page) => page.pageId === id)?.revision;
         let boot;

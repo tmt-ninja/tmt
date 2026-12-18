@@ -163,36 +163,81 @@ func (g workGraph) canAttach(parent, child string, create bool) bool {
 	return len(parents[child]) == 0 && healthy(parent) && !seen[child] && healthy(child)
 }
 
-func subpageTitles(body object, batch bool) ([]string, bool) {
+// A batch that brings its pages' HTML stays well inside one frame and one
+// work reply.
+const (
+	batchSources     = 32
+	batchSourceBytes = 48 << 10
+)
+
+// newSubpage is one page a request asks for. Source is nil when the page
+// starts with only its title.
+type newSubpage struct {
+	title  string
+	html   bool
+	source *string
+}
+
+// newSubpages reads a request's pages. A refusal names the entry at fault,
+// counted from 1, or 0 for the request as a whole.
+func newSubpages(body object, batch bool) (pages []newSubpage, refused int, ok bool) {
 	size := 1
-	if format, ok := body["format"]; ok {
+	format, html := body["format"]
+	if html {
 		if format != "html" {
-			return nil, false
+			return nil, 0, false
 		}
 		size++
 	}
-	if len(body) != size {
-		return nil, false
-	}
 	values := []any{body["title"]}
+	var sources []any
 	if batch {
 		values, _ = body["titles"].([]any)
+		if value, found := body["sources"]; found {
+			sources, _ = value.([]any)
+			if !html || len(sources) != len(values) || len(sources) > batchSources {
+				return nil, 0, false
+			}
+			size++
+		}
 	}
-	if len(values) == 0 || len(values) > 128 {
-		return nil, false
+	if len(body) != size || len(values) == 0 || len(values) > 128 {
+		return nil, 0, false
 	}
-	titles := make([]string, len(values))
+	pages = make([]newSubpage, len(values))
+	total := 0
 	for i, value := range values {
 		title, _ := value.(string)
 		if len(title) > 512 || strings.ContainsFunc(title, unicode.IsControl) || strings.TrimSpace(title) == "" {
-			return nil, false
+			return nil, i + 1, false
 		}
-		titles[i] = strings.TrimSpace(title)
+		pages[i] = newSubpage{title: strings.TrimSpace(title), html: html}
+		if sources != nil {
+			source, text := sources[i].(string)
+			if total += len(source); !text || total > batchSourceBytes || !validSource([]byte(source)) {
+				return nil, i + 1, false
+			}
+			pages[i].source = &source
+		}
 	}
-	return titles, body["format"] == "html"
+	return pages, 0, true
 }
 
-func (p *peer) createSubpages(ctx context.Context, f frame, body object, reply func(object) error) (err error) {
+func (n newSubpage) content() object {
+	meta := object{"title": n.title}
+	if !n.html {
+		meta["pageType"] = "blocks"
+		return object{"meta": meta, "html": "", "blocks": object{}}
+	}
+	meta["layout"] = "column"
+	if n.source != nil {
+		return object{"meta": meta, "html": *n.source}
+	}
+	escaped := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;").Replace(n.title)
+	return object{"meta": meta, "html": "<h1>" + escaped + "</h1>\n"}
+}
+
+func (p *peer) createSubpages(ctx context.Context, f frame, body object, reply func(object) error) error {
 	batch := f.Action == "subpage.createBatch"
 	entries := []object{}
 	finish := func(result object) error {
@@ -203,46 +248,53 @@ func (p *peer) createSubpages(ctx context.Context, f frame, body object, reply f
 		}
 		return reply(result)
 	}
-	titles, html := subpageTitles(body, batch)
-	if titles == nil || batch && len(f.Body) > 48<<10 {
-		return finish(object{"operationId": f.Operation, "state": "rejected", "code": "COLAB_INVALID"})
+	refuse := func(code string, entry int) error {
+		result := object{"operationId": f.Operation, "state": "rejected", "code": code}
+		if entry > 0 {
+			result["message"] = fmt.Sprintf("Page %d was refused, so no page was made.", entry)
+		}
+		return finish(result)
 	}
-	graph, err := p.server.workGraph(ctx)
+	pages, refused, ok := newSubpages(body, batch)
+	if !ok || batch && len(f.Body) > 48<<10 {
+		return refuse("COLAB_INVALID", refused)
+	}
+	s := p.server
+	// Every page's content is checked before the first page is made.
+	contents := make([]*page.NewContent, len(pages))
+	for i, n := range pages {
+		var err error
+		if contents[i], err = s.owner.NewContent(ctx, n.content()); err != nil {
+			return refuse(contentCode(err), i+1)
+		}
+	}
+	graph, err := s.workGraph(ctx)
 	if err != nil {
 		return err
 	}
 	if !batch {
-		// A new share advances membership. Send the receipt before the
-		// broadcast, which may require the caller to refresh its admission.
-		return p.createSubpage(ctx, f, graph, titles[0], html, reply)
+		_, err = p.createSubpage(ctx, f, graph, contents[0], reply)
+		return err
 	}
-	// The requester cannot consume intervening broadcasts until it has
-	// the new membership head. Other subscribers continue independently.
-	s := p.server
-	s.hub.Lock()
-	p.batchReply = p.subscribed && p.scope == f.scope
-	s.hub.Unlock()
-	defer func() {
-		s.hub.Lock()
-		defer s.hub.Unlock()
-		missed := p.batchReply && !p.subscribed
-		p.batchReply = false
-		if missed && err == nil {
-			err = colabstore.ErrResync
-		}
-	}()
 	var result object
-	for i, title := range titles {
+	for i, n := range pages {
 		entry := f
 		entry.Operation = workID("subpage-batch-entry", f.Space, fmt.Sprintf("%s:%d", f.Operation, i))
-		err := p.createSubpage(ctx, entry, graph, title, html, func(out object) error { result = out; return nil })
+		created, err := p.createSubpage(ctx, entry, graph, contents[i], func(out object) error { result = out; return nil })
 		if err != nil {
 			return err
 		}
 		if result["state"] != "committed" && result["state"] != "unchanged" {
 			return finish(result)
 		}
-		entries = append(entries, object{"operationId": entry.Operation, "state": result["state"], "childPage": result["childPage"]})
+		made := object{"operationId": entry.Operation, "state": result["state"], "childPage": result["childPage"]}
+		// Only a page made now is known to hold the source this request sent.
+		if n.source != nil && created {
+			if made["contentRevision"], err = s.owner.Store.ListedContentRevision(ctx, result["childPage"].(string)); err != nil {
+				return err
+			}
+		}
+		entries = append(entries, made)
 		s.gate.Lock()
 		s.pending[f.Operation] = pendingSave{scope: f.scope, entries: entries}
 		s.gate.Unlock()
@@ -250,16 +302,18 @@ func (p *peer) createSubpages(ctx context.Context, f frame, body object, reply f
 	return finish(object{"state": "committed", "revision": result["revision"]})
 }
 
-func (p *peer) createSubpage(ctx context.Context, f frame, graph workGraph, title string, html bool, reply func(object) error) error {
+// createSubpage makes one page and attaches it, and says whether this call
+// made the page.
+func (p *peer) createSubpage(ctx context.Context, f frame, graph workGraph, content *page.NewContent, reply func(object) error) (bool, error) {
 	s := p.server
 	epoch, _ := colabmodel.Decimal(f.Epoch, false)
 	if err := s.owner.Store.AdmitDevice(ctx, s.owner.Key, p.device, f.Page, epoch); err != nil {
-		return err
+		return false, err
 	}
 	child := childID(f.Space, f.Operation)
 	old, err := s.owner.Store.Recorded(ctx, f.Space, f.Page, f.Epoch, s.local.ID, f.Operation)
 	if err != nil {
-		return err
+		return false, err
 	}
 	_, exists := graph[child]
 	if old != nil {
@@ -267,32 +321,22 @@ func (p *peer) createSubpage(ctx context.Context, f frame, graph workGraph, titl
 		if exists {
 			result["childPage"] = child
 		}
-		return reply(result)
+		return false, reply(result)
 	}
 	refused := object{"operationId": f.Operation, "state": "rejected", "code": "COLAB_INVALID"}
 	if exists {
 		refused["childPage"] = child
 	}
 	if !graph.canAttach(f.Page, child, true) {
-		return reply(refused)
+		return false, reply(refused)
 	}
 	if !exists {
-		meta := object{"title": title}
-		content := object{"meta": meta, "html": ""}
-		if html {
-			meta["layout"] = "column"
-			escaped := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;").Replace(title)
-			content["html"] = "<h1>" + escaped + "</h1>\n"
-		} else {
-			meta["pageType"] = "blocks"
-			content["blocks"] = object{}
-		}
-		if err := s.owner.Create(ctx, child, s.local, content); err != nil {
-			return err
+		if err := s.owner.CreateChecked(ctx, child, s.local, content); err != nil {
+			return false, err
 		}
 	}
 	edit := colabdecoder.ContentEdit{Structured: object{"kind": "work", "action": "subpage.attach", "body": object{"pageId": child}}}
-	return p.publishLocked(ctx, f, edit, func(out object) error {
+	return !exists, p.publishLocked(ctx, f, edit, func(out object) error {
 		// The next entry sees exactly the edges committed so far. Drop
 		// their cache keys until a fresh catalog confirms content progress.
 		if out["state"] == "committed" {

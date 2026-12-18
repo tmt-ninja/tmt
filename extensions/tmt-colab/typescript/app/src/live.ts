@@ -67,6 +67,7 @@ import {
   type WorkAction,
   type MetadataAction,
   type WorkResult,
+  type SubpageBatchBody,
   type SubpageBatchResult,
 } from './save.js';
 import type { BlockOp } from './block-model.js';
@@ -1379,10 +1380,7 @@ export class Live implements PageBinding {
     return result.childPage === undefined ? {} : { childPage: result.childPage };
   }
   /** Send one batch; after a lost reply, status and one same-ID replay recover retained entries. */
-  async subpageBatch(
-    operationId: string,
-    body: { titles: readonly string[]; format?: 'html' },
-  ): Promise<SubpageBatchResult> {
+  async subpageBatch(operationId: string, body: SubpageBatchBody): Promise<SubpageBatchResult> {
     if (this.#closed || this.#error) throw new Error('Page editing unavailable');
     const deadline = Date.now() + SAVE_REPLY_MS;
     const c = await connectionBefore(this.#current, deadline).catch((error: unknown) => {

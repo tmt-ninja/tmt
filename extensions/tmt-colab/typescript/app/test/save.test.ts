@@ -7,6 +7,10 @@ import {
   resendStale,
   saveMessage,
   saveResult,
+  admitsSubpageBatch,
+  SUBPAGE_BATCH_BYTES,
+  SUBPAGE_BATCH_SOURCES,
+  type SubpageBatchBody,
   subpageBatchResult,
   SaveConflict,
   SaveNotApplied,
@@ -16,6 +20,7 @@ import {
   workResult,
 } from '../src/save.js';
 import { text } from '../src/strings.js';
+import batches from '../../../contracts/vectors/subpage-batch-v1.json';
 
 const frame = (fields: Record<string, unknown>) => ({
   version: 1,
@@ -28,6 +33,23 @@ const frame = (fields: Record<string, unknown>) => ({
 });
 const DIGEST = 'A'.repeat(43);
 
+it.each(batches.cases)('a batch body with $name: admitted $admitted', ({ body, admitted }) => {
+  expect(admitsSubpageBatch(body as unknown as SubpageBatchBody)).toBe(admitted);
+});
+
+it('bounds a batch with sources by pages and by bytes', () => {
+  const batch = (count: number, source: string): SubpageBatchBody => ({
+    titles: Array<string>(count).fill('One'),
+    format: 'html',
+    sources: Array<string>(count).fill(source),
+  });
+  expect(admitsSubpageBatch(batch(SUBPAGE_BATCH_SOURCES, ''))).toBe(true);
+  expect(admitsSubpageBatch(batch(SUBPAGE_BATCH_SOURCES + 1, ''))).toBe(false);
+  const frame = JSON.stringify(batch(1, '')).length;
+  expect(admitsSubpageBatch(batch(1, 'a'.repeat(SUBPAGE_BATCH_BYTES - frame)))).toBe(true);
+  expect(admitsSubpageBatch(batch(1, 'a'.repeat(SUBPAGE_BATCH_BYTES - frame + 1)))).toBe(false);
+});
+
 it('admits only bounded ordered sub-page batch receipts', () => {
   const entry = {
     operationId: '60000000-0000-4000-8000-000000000001',
@@ -37,6 +59,10 @@ it('admits only bounded ordered sub-page batch receipts', () => {
   expect(
     subpageBatchResult(frame({ state: 'running', entries: [entry], nextIndex: 1 }), 'o'),
   ).toMatchObject({ state: 'running', entries: [entry], nextIndex: 1 });
+  const made = { ...entry, contentRevision: 'a'.repeat(64) };
+  expect(
+    subpageBatchResult(frame({ state: 'running', entries: [made], nextIndex: 1 }), 'o').entries,
+  ).toEqual([made]);
   expect(subpageBatchResult(frame({ state: 'absent' }), 'o')).toMatchObject({
     state: 'absent',
     entries: [],
@@ -70,6 +96,7 @@ it('admits only bounded ordered sub-page batch receipts', () => {
     },
     { state: 'running', entries: [{ ...entry, childPage: 'bad' }], nextIndex: 1 },
     { state: 'running', entries: [{ ...entry, state: 'rejected' }], nextIndex: 1 },
+    { state: 'running', entries: [{ ...entry, contentRevision: 'v1:abc' }], nextIndex: 1 },
     { state: 'absent', entries: [], nextIndex: 0 },
     { state: 'absent', childPage: entry.childPage },
     { state: 'committed', revision: 'v1:abc', entries: [], nextIndex: 0 },

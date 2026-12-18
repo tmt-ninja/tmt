@@ -113,7 +113,7 @@ export async function capture() {
   readDescriptor = descriptor;
   original = await FrozenAttachmentUpload.capture(
     descriptor,
-    // A message attachment is fenced by the membership head, not by the page revision.
+    // A message attachment is fenced by the page head, not by the page revision.
     await currentBase(descriptor, await peer.attachmentSnapshot()),
     crypto.randomUUID(),
     raw,

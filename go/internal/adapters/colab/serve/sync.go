@@ -155,7 +155,6 @@ type peer struct {
 	catching       bool // under hub, acks belong to the running catchup
 	acks           chan frame
 	gone           <-chan struct{} // the read loop ended
-	batchReply     bool            // under hub, keep the batch receipt ahead of a required resync
 	partial        *transfer
 	commitPosition bool
 	reader         string // a reader session's principal; such a peer only reads
@@ -629,12 +628,6 @@ func (s *Server) broadcast(ctx context.Context, sc scope, e colabstore.Envelope,
 		}
 		if q.admit(ctx, sc) != nil {
 			q.conn.CloseNow()
-			continue
-		}
-		if q.batchReply {
-			// A child creation signs a new share. This subscriber needs
-			// the new membership log before it can admit the parent update.
-			q.subscribed = false
 			continue
 		}
 		data := object{"streamId": e.Stream.ID, "seq": number(e.Sequence), "envelopeHash": encode(e.Hash[:])}

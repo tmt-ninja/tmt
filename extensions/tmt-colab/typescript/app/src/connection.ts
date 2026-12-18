@@ -57,11 +57,12 @@ import {
   SaveNotApplied,
   SaveTooLarge,
   saveResult,
+  admitsSubpageBatch,
   subpageBatchResult,
-  SUBPAGE_BATCH_ENTRIES,
   workResult,
   type BlocksResult,
   type SaveResult,
+  type SubpageBatchBody,
   type SubpageBatchResult,
   type WorkAction,
   type MetadataAction,
@@ -885,11 +886,10 @@ export class Connection {
   /** One owner batch; retries retain the same batch ID and body. */
   async subpageBatch(
     operationId: string,
-    body: { titles: readonly string[]; format?: 'html' },
+    body: SubpageBatchBody,
     timeoutMs = SAVE_REPLY_MS,
   ): Promise<SubpageBatchResult> {
-    requireValue(body.titles.length > 0 && body.titles.length <= SUBPAGE_BATCH_ENTRIES);
-    requireValue(text(JSON.stringify(body)).length <= 48 * 1024);
+    requireValue(admitsSubpageBatch(body));
     let sending = false;
     try {
       return (await this.#request(

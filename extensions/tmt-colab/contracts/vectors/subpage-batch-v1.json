@@ -1,0 +1,43 @@
+{
+  "version": 1,
+  "cases": [
+    { "name": "titles only", "admitted": true, "body": { "titles": ["One", "Two"] } },
+    { "name": "HTML titles", "admitted": true, "body": { "titles": ["One"], "format": "html" } },
+    {
+      "name": "HTML sources",
+      "admitted": true,
+      "body": { "titles": ["One", "Two"], "format": "html", "sources": ["<h1>One</h1>", ""] }
+    },
+    { "name": "no title", "admitted": false, "body": { "titles": [], "format": "html", "sources": [] } },
+    {
+      "name": "sources without the HTML format",
+      "admitted": false,
+      "body": { "titles": ["One"], "sources": ["<h1>One</h1>"] }
+    },
+    {
+      "name": "fewer sources than titles",
+      "admitted": false,
+      "body": { "titles": ["One", "Two"], "format": "html", "sources": ["<h1>One</h1>"] }
+    },
+    {
+      "name": "more sources than titles",
+      "admitted": false,
+      "body": { "titles": ["One"], "format": "html", "sources": ["<h1>One</h1>", "<h1>Two</h1>"] }
+    },
+    {
+      "name": "a source that is not text",
+      "admitted": false,
+      "body": { "titles": ["One"], "format": "html", "sources": [null] }
+    },
+    {
+      "name": "sources that are not a list",
+      "admitted": false,
+      "body": { "titles": ["One"], "format": "html", "sources": null }
+    },
+    {
+      "name": "an unknown field",
+      "admitted": false,
+      "body": { "titles": ["One"], "format": "html", "source": ["<h1>One</h1>"] }
+    }
+  ]
+}

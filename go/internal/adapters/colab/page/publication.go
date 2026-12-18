@@ -46,15 +46,38 @@ func (o *Owner) Create(ctx context.Context, page string, w Writer, content Objec
 
 // CreateIn commits a new page, in project when one is named.
 func (o *Owner) CreateIn(ctx context.Context, page string, w Writer, content Object, project string) error {
-	chunks, err := o.Decoder.InitialUpdates(content, stopped(ctx))
+	c, err := o.NewContent(ctx, content)
 	if err != nil {
 		return err
 	}
-	shell := object(content["meta"])["pageType"] == "shell"
-	return o.Store.NewPage(ctx, o.Key, page, shell, project, func(a *colabmodel.Authority, secret [32]byte) ([]colabstore.Envelope, error) {
+	return o.createChecked(ctx, page, w, c, project)
+}
+
+// NewContent is a new page's content after every check, with nothing committed.
+type NewContent struct {
+	shell  bool
+	chunks [][]byte
+}
+
+// NewContent checks a new page's content in the decoder that checks every edit.
+func (o *Owner) NewContent(ctx context.Context, content Object) (*NewContent, error) {
+	chunks, err := o.Decoder.InitialUpdates(content, stopped(ctx))
+	if err != nil {
+		return nil, err
+	}
+	return &NewContent{object(content["meta"])["pageType"] == "shell", chunks}, nil
+}
+
+// CreateChecked commits a new page with content NewContent checked.
+func (o *Owner) CreateChecked(ctx context.Context, page string, w Writer, c *NewContent) error {
+	return o.createChecked(ctx, page, w, c, "")
+}
+
+func (o *Owner) createChecked(ctx context.Context, page string, w Writer, content *NewContent, project string) error {
+	return o.Store.NewPage(ctx, o.Key, page, content.shell, project, func(a *colabmodel.Authority, secret [32]byte) ([]colabstore.Envelope, error) {
 		c := writerContext(a, w, "content")
 		var entries []colabstore.Envelope
-		for i, chunk := range chunks {
+		for i, chunk := range content.chunks {
 			c.StreamSeq = number(uint64(i + 1))
 			obj, err := colabmodel.SealObject(c, secret, w.Seed, chunk)
 			if err != nil {

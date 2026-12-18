@@ -81,7 +81,7 @@ FROM pages p ORDER BY p.page LIMIT 1001`)
 			return nil, "", ErrCapacity
 		}
 		fingerprint := fmt.Sprintf("%s:%s:%d:%d", epoch, head, receipts, cuts)
-		values[page] = progress{fingerprint, fmt.Sprintf("%s:0:%d:%d", epoch, receipts, cuts)}
+		values[page] = progress{fingerprint, contentProgress(epoch, receipts, cuts)}
 		parts = append(parts, [2]string{page, fingerprint})
 	}
 	if err = rows.Err(); err != nil {
@@ -89,6 +89,24 @@ FROM pages p ORDER BY p.page LIMIT 1001`)
 	}
 	token, err := colabmodel.PageListToken(parts)
 	return values, token, err
+}
+
+func contentProgress(epoch string, receipts, cuts int64) string {
+	return fmt.Sprintf("%s:0:%d:%d", epoch, receipts, cuts)
+}
+
+// ListedContentRevision returns the content revision the owner list names for
+// one page now.
+func (s *Store) ListedContentRevision(ctx context.Context, page string) (string, error) {
+	var epoch string
+	var receipts, cuts int64
+	if err := s.db.QueryRowContext(ctx, `SELECT p.epoch,
+(SELECT count(*) FROM receipts r WHERE r.page=p.page AND r.epoch=p.epoch),
+(SELECT count(*) FROM checkpoints c WHERE c.page=p.page AND c.epoch=p.epoch)
+FROM pages p WHERE p.page=?`, page).Scan(&epoch, &receipts, &cuts); err != nil {
+		return "", err
+	}
+	return colabmodel.ContentRevision(page, contentProgress(epoch, receipts, cuts))
 }
 
 func (s *Store) ListToken(ctx context.Context) (string, error) {

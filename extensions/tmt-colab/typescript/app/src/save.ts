@@ -51,7 +51,19 @@ export interface SubpageBatchEntry {
   operationId: string;
   state: 'committed' | 'unchanged';
   childPage: string;
+  /** For a page this request made from a source: the content revision the page list names for it. */
+  contentRevision?: string;
 }
+/** A batch's closed body. `sources` holds one HTML source per title. */
+export interface SubpageBatchBody {
+  titles: readonly string[];
+  format?: 'html';
+  sources?: readonly string[];
+}
+/** The largest batch body, as compact JSON. */
+export const SUBPAGE_BATCH_BYTES = 48 * 1024;
+/** The most pages one batch makes from sources. */
+export const SUBPAGE_BATCH_SOURCES = 32;
 export interface SubpageBatchResult extends SaveResult {
   state: 'running' | 'committed' | 'rejected' | 'absent';
   entries: SubpageBatchEntry[];
@@ -329,6 +341,24 @@ export function workResult(frame: Record<string, unknown>, operationId: string):
   return saveResult(frame, operationId);
 }
 
+/** Whether the serve admits this batch body's shape, count and size. */
+export function admitsSubpageBatch(body: SubpageBatchBody): boolean {
+  const { titles, format, sources, ...rest } = body;
+  return (
+    Object.keys(rest).length === 0 &&
+    (format === undefined || format === 'html') &&
+    titles.length > 0 &&
+    titles.length <= SUBPAGE_BATCH_ENTRIES &&
+    (sources === undefined ||
+      (format === 'html' &&
+        Array.isArray(sources) &&
+        sources.length === titles.length &&
+        sources.length <= SUBPAGE_BATCH_SOURCES &&
+        sources.every((source) => typeof source === 'string'))) &&
+    new TextEncoder().encode(JSON.stringify(body)).length <= SUBPAGE_BATCH_BYTES
+  );
+}
+
 /** The ordered, bounded receipt of an owner sub-page create batch or its status. */
 export function subpageBatchResult(
   frame: Record<string, unknown>,
@@ -352,7 +382,16 @@ export function subpageBatchResult(
   const pages = new Set<string>();
   const generatedId = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
   for (const entry of entries) {
-    exactKeys(entry, ['operationId', 'state', 'childPage']);
+    exactKeys(entry, [
+      'operationId',
+      'state',
+      'childPage',
+      ...(entry?.contentRevision === undefined ? [] : ['contentRevision']),
+    ]);
+    requireValue(
+      entry.contentRevision === undefined ||
+        (typeof entry.contentRevision === 'string' && /^[0-9a-f]{64}$/.test(entry.contentRevision)),
+    );
     requireValue(typeof entry.operationId === 'string' && generatedId.test(entry.operationId));
     requireValue(typeof entry.childPage === 'string' && generatedId.test(entry.childPage));
     requireValue(entry.state === 'committed' || entry.state === 'unchanged');

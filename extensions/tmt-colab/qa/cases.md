@@ -97,3 +97,15 @@ IDs are never reused. A removed case leaves a gap.
   4. In the open page, add a comment, and send a Chat message with an image.
 - **Expected:** The new block appears within a second, and the page never says that it is reconnecting.
   The comment and the message are sent the first time.
+
+### QA-008 Create a design system
+
+- **Kind:** performance
+- **Severity:** medium
+- **Steps:**
+  1. Open the Design tab and select New design system.
+  2. Enter a name and select Create. Note the time until the dialog closes.
+  3. Open the Button page of the new system. Note the time until its examples are drawn.
+- **Expected:** The dialog counts the pages while it works and closes within 15 seconds. The Button
+  page shows its examples within 3 seconds after it opens, and every page of the system has its
+  content.
