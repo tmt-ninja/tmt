@@ -336,14 +336,15 @@ export class Writer {
     }
   }
   /** Runs one step of a write, once more on the replacement when its connection is replaced. What
-   * the step fails with says nothing: closing a connection wipes its keys, so a step caught halfway
-   * can fail on any of its checks. */
+   * the step fails with does not matter: closing a connection wipes its keys, so a step caught
+   * halfway can fail on any of its checks. Only a refusal is an answer, which closes a link
+   * session's connection too: its sender is told, and nothing is sent for them. */
   async #surviving<T>(step: (c: Connection) => Promise<T>): Promise<T> {
     const c = await this.connection();
     try {
       return await step(c);
     } catch (error) {
-      if (c.active) throw error;
+      if (c.active || error instanceof OwnAppendRefused) throw error;
       const replacement = await this.connection();
       if (replacement === c) throw error;
       return await step(replacement);

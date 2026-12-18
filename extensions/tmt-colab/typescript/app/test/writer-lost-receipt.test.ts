@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from 'vite-plus/test';
 import { encodeBinary } from '@tmt/colab-client';
 import type { Connection } from '../src/connection.js';
 import { classify, RECEIPT_TIMED_OUT } from '../src/connection-state.js';
+import { OwnAppendRefused } from '../src/own-publication.js';
 import { Writer, memoryRecords } from '../src/writer.js';
 
 // The serve can hold an append whose receipt came too late (a page whose images kept its socket
@@ -159,24 +160,33 @@ it.each(
   expect(next.waitForOwnRecords).toHaveBeenCalledOnce();
 });
 
-it('does not repeat a write that failed on a connection still in force', async () => {
+it.each([
+  ['failed on a connection still in force', new Error('Refused'), true],
+  // Someone else holding the same link wrote first: the serve's answer closes a link session.
+  ['was refused, though that closed the connection', new OwnAppendRefused('CONFLICT'), false],
+])('does not repeat a write that %s', async (_name, error, active) => {
   vi.stubGlobal('BroadcastChannel', Channel);
   vi.stubGlobal('navigator', {
     locks: { request: (_key: string, _options: unknown, fn: () => unknown) => fn() },
   });
   const before = { seq: 4n, hash: new Uint8Array(32) };
-  const only = connection(before, async () => {
-    throw new Error('Refused');
-  });
+  let current: ReturnType<typeof connection>;
   const next = connection(before, async () => {});
-  const connections = [only, only, next];
+  const first = connection(before, async () => {
+    first.active = active;
+    current = next;
+    throw error;
+  });
+  current = first;
   const writer = new Writer(
     'own-stream',
-    async () => (connections.shift() ?? next) as unknown as Connection,
+    async () => current as unknown as Connection,
     memoryRecords(),
   );
-  await expect(writer.submitOwnRecords(structuredClone(records))).rejects.toThrow();
+  const outcome = await writer.submitOwnRecords(structuredClone(records)).catch((e: unknown) => e);
   writer.close();
-  expect(only.append).toHaveBeenCalledOnce();
+  expect(outcome).toBeInstanceOf(Error);
+  expect(outcome instanceof OwnAppendRefused).toBe(error instanceof OwnAppendRefused);
+  expect(first.append).toHaveBeenCalledOnce();
   expect(next.append).not.toHaveBeenCalled();
 });

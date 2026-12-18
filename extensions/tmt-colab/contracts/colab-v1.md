@@ -5386,7 +5386,8 @@ signed header cannot change; it then seals the next write under the head it caug
 A receipt that does not arrive within 10 seconds replaces the connection instead of ending the page;
 the interrupted write is settled there by the same rule, once, before its sender is told.
 A write whose connection is replaced, at any step and whatever that step failed with, finishes on
-the replacement the same way, once. A send that outlives its Ask binding asks through the one that replaced it, and again only when
+the replacement the same way, once. A refused append is not such a write, though a refusal also
+closes a link session's connection: its sender is told, and nothing is sent again. A send that outlives its Ask binding asks through the one that replaced it, and again only when
 the first one adopted nothing; an uncertain Ask is never sent again.
 
 `append.seq` is positive canonical decimal text. `streamId` equals the principal
