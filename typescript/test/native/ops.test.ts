@@ -6298,18 +6298,18 @@ describe('large board responsiveness', () => {
           interval: 25,
         });
         tmux(['send-keys', '-t', pane, 'Enter']);
-        await vi.waitFor(() => expect(screen()).toContain('┌ Actions '), {
+        await vi.waitFor(() => expect(screen()).toContain('╭ Actions '), {
           timeout: 5_000,
           interval: 25,
         });
         const selectedAction = (frame: string) => {
           const rows = frame.split('\n');
-          const top = rows.findIndex((row) => row.includes('┌ Actions '));
+          const top = rows.findIndex((row) => row.includes('╭ Actions '));
           if (top < 0) return undefined;
-          const left = rows[top]!.indexOf('┌ Actions ');
+          const left = rows[top]!.indexOf('╭ Actions ');
           for (let index = top + 1; index < rows.length; index++) {
             const row = rows[index]!;
-            if (row.startsWith('└', left)) break;
+            if (row.startsWith('╰', left)) break;
             const selected = row.slice(left).match(/^│[^│›]*›\s*([^│]+)│/);
             if (selected) {
               return { offset: index - top, text: selected[0], label: selected[1]!.trim() };
