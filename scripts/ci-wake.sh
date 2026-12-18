@@ -4,7 +4,11 @@
 # detached, finite process per wait and returns at once. That process polls
 # GitHub's REST API (never GraphQL) every <interval> seconds plus jitter, stops
 # at the first final state, and sends exactly one anonymous, urgent
-# `tmt talk <self>` with the outcome. A failed send is logged and never retried.
+# `tmt talk <self> --no-reply` with the outcome: one line that asks for no reply.
+# A failed send is logged and never retried.
+# Foreground mode also prints the outcome on stdout. In a Claude Code call that
+# is the whole wake: the finished background task starts a turn and carries the
+# output, so nothing is sent. A finished task starts no Codex or agy turn.
 #
 # usage: ci-wake.sh <pr> --identity <self> [--until checks|merged]
 #                   [--interval <seconds>] [--cap <seconds>] [--foreground]
@@ -21,7 +25,7 @@
 # - `--until merged`: the PR merged.
 # - Either mode: the PR merged or closed, its head changed, or the cap.
 # The log (under ${TMPDIR:-/tmp}/ci-wake, owner-only) is removed after a
-# delivered wake and kept when the send fails.
+# delivered wake and kept when the wait or the send fails.
 # Exit codes: 0 started (detached) or completed (foreground); 2 usage;
 # 3 unsafe detached context, unresolved identity, or failed wake delivery.
 # Codex and agy tool calls must use --foreground in a provider-native background task;
@@ -137,8 +141,9 @@ if [ -z "$run" ]; then
   printf '%s launcher pid=%s requested %s mode\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$$" "$launch_mode" >"$log"
   if [ -n "$foreground" ]; then
     printf 'ci-wake: foreground pid %s waiting on #%s (%s); log %s\n' "$$" "$pr" "$until" "$log"
-    CI_WAKE_LOG=$log exec /bin/sh "$0" __run "$pr" --identity "$self" \
-      --until "$until" --interval "$interval" --cap "$cap" >>"$log" 2>&1
+    # The log takes the waiter's output. Descriptor 3 stays the caller's stdout.
+    CI_WAKE_LOG=$log exec /bin/sh "$0" __run "$pr" --identity "$self" --foreground \
+      --until "$until" --interval "$interval" --cap "$cap" 3>&1 >>"$log" 2>&1
   fi
   # A new session, so the seat's process group ending does not end the wait.
   # macOS has no setsid(1); perl's POSIX module is on both hosts.
@@ -158,6 +163,17 @@ note() {
   printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"
 }
 
+# Tells the caller of a foreground wait.
+report() {
+  [ -z "$foreground" ] || printf '%s\n' "$1" >&3
+}
+
+# Only Claude Code starts a turn when its own background task ends.
+output_wakes() {
+  [ -n "$foreground" ] && [ -n "${CLAUDECODE:-}" ] &&
+    [ -z "${CODEX_TOOL_CALL_ID:-}" ] && [ -z "${ANTIGRAVITY_AGENT:-}" ]
+}
+
 phase=starting
 exit_reason=exit
 trap 'exit_code=$?; trap - 0; note "waiter exit status=$exit_code phase=$phase reason=$exit_reason"' 0
@@ -170,6 +186,12 @@ wake() {
   phase=notification
   text="ci-wake #$pr ${head%"${head#????????????}"}: $1"
   note "$text"
+  report "$text"
+  if output_wakes; then
+    exit_reason=reported
+    [ -z "$log" ] || rm -f "$log"
+    exit 0
+  fi
   target=$self
   if uuid_identity; then
     # Local talk accepts only names. Re-resolve before sending so a rename
@@ -181,7 +203,7 @@ wake() {
       exit 3
     fi
   fi
-  if delivery_error=$(anonymous "$TMT" talk "$target" "$text" --detach --urgent --kind fyi 2>&1 >/dev/null); then
+  if delivery_error=$(anonymous "$TMT" talk "$target" "$text" --no-reply --urgent --kind fyi 2>&1 >/dev/null); then
     # Delivered: the log has nothing left to explain.
     exit_reason=delivered
     [ -z "$log" ] || rm -f "$log"
@@ -207,6 +229,7 @@ $(pull)
 EOF
 [ -n "${head:-}" ] || {
   note "cannot read #$pr"
+  report "ci-wake #$pr: cannot read the pull request; nothing was waited for"
   exit 3
 }
 start_head=$head
@@ -278,5 +301,5 @@ EOF
   fi
   phase=interval
   jitter=$(awk 'BEGIN { srand(); print int(rand() * 31) }')
-  "$SLEEP" $((interval + jitter))
+  "$SLEEP" $((interval + jitter)) 3>&-
 done

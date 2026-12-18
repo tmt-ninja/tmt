@@ -271,7 +271,9 @@ Tracker rules:
 scripts/ci-wake.sh <pr> --identity <self> [--until checks|merged] [--interval <s>] [--cap <s>]
 ```
 
-Follow the [wait rule](../../../../AGENTS.md#delivery-lifecycle). In Codex and
+Follow the [wait rule](../../../../AGENTS.md#delivery-lifecycle). In Claude Code, run it with
+`--foreground` in a background Bash call: the finished task wakes the session and its output
+carries the outcome, so no message follows. Other seats get one message that takes no reply. In Codex and
 `agy`, start `sh <repo-worktree>/scripts/ci-wake.sh <pr> --identity <self> --foreground`
 as its own provider-native retained background task (in `agy`, use `run_command`
 with `WaitMsBeforeAsync`, for example `500`). Keep the session identifier and
