@@ -175,10 +175,21 @@ async function attachOwnPublications(context: BrowserContext): Promise<void> {
 
 // Temporary #7830 diagnostic. Only the viewer has this single automatic message
 // thumbnail. Keep correlation local to one navigation and never attach a frame.
+// #8077: a refused mint also names its closed refusal code.
+const REFUSAL_CODES = [
+  'unavailable',
+  'no-object-channel',
+  'denied',
+  'conflict',
+  'invalid',
+  'capacity',
+  'unknown',
+];
 function observePreview(world: AcceptanceWorld, page: Page) {
   const start = (load: 'first' | 'reload') => ({
     load,
     mint: 'none',
+    code: 'none',
     http: 'none' as number | string,
     object: '',
   });
@@ -236,12 +247,15 @@ function observePreview(world: AcceptanceWorld, page: Page) {
           attempt.object = ok.id;
           attempt.mint = 'minted';
         } else {
+          const refused = frame.result?.error?.code;
           attempt.mint =
             ok?.result === 'http-unavailable'
               ? 'unavailable'
               : frame.result?.error
                 ? 'refused'
                 : 'other';
+          if (frame.result?.error)
+            attempt.code = REFUSAL_CODES.includes(refused) ? refused : 'other';
         }
       } catch {
         /* Never include unparsed input. */
@@ -249,7 +263,7 @@ function observePreview(world: AcceptanceWorld, page: Page) {
     });
   });
   world.onFailure(async () => {
-    const { load, mint, http } = current;
+    const { load, mint, code, http } = current;
     const visible = await page
       .getByTestId('chat-panel')
       .locator('.message-image .attachment-thumbnail')
@@ -268,7 +282,7 @@ function observePreview(world: AcceptanceWorld, page: Page) {
       .catch(() => 'unknown');
     const visibility = ['visible', 'hidden', 'absent'].includes(visible) ? visible : 'unknown';
     await test.info().attach('colab-viewer-preview', {
-      body: JSON.stringify({ load, visibility, mint, http }),
+      body: JSON.stringify({ load, visibility, mint, code, http }),
       contentType: 'application/json',
     });
   });
