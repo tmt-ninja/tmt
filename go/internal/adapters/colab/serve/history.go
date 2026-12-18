@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 )
@@ -40,6 +41,8 @@ func Reclaim(ctx context.Context, root, exe, id string) (HistoryRecovery, error)
 		switch {
 		case code == 403:
 			return reply, colabstore.ErrDenied
+		case code == 409 && noHistory(data):
+			return reply, page.ErrNoHistory
 		case code != 200 || strict(data, &reply) != nil || reply.Page != id || reply.At == 0:
 			return reply, ErrUnavailable
 		}
@@ -50,6 +53,13 @@ func Reclaim(ctx context.Context, root, exe, id string) (HistoryRecovery, error)
 	}
 	defer s.release()
 	return s.reclaim(ctx, id)
+}
+
+func noHistory(data []byte) bool {
+	var refusal struct {
+		Code string `json:"code"`
+	}
+	return json.Unmarshal(data, &refusal) == nil && refusal.Code == page.ErrNoHistory.Error()
 }
 
 func (s *Server) reclaim(ctx context.Context, id string) (HistoryRecovery, error) {

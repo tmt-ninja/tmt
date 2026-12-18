@@ -73,12 +73,25 @@ func TestCapacityRecoveryAndReclaimKeepThePageEditable(t *testing.T) {
 	if next := replace(source + "<p>The next save works.</p>"); next["count"].(float64) < 1 || next["seq"] == nil || next["envelopeHash"] == nil || next["streamId"] == nil {
 		t.Fatal("publication receipt", next)
 	}
+	// Hold one replaced revision behind the page, so a discard has it to free.
+	// It does not compress, so it frees at least the bytes it was made from.
+	if _, err := db.Exec("INSERT INTO cloud_page_rows VALUES (?,'1',0)", id); err != nil {
+		t.Fatal(err)
+	}
+	replace(revision(200))
+	if _, err := db.Exec("DELETE FROM cloud_page_rows"); err != nil {
+		t.Fatal(err)
+	}
 	if err := c.local(t.Context(), []string{"page", "reclaim", id, "--discard-content-history"}); err == nil || err.Error() != "COLAB_CONFIRMATION_REQUIRED" {
 		t.Fatal(err)
 	}
 	report := run("page", "reclaim", id, "--discard-content-history", "--yes")
-	if report["page"] != id || report["freedGzipBytes"].(float64) <= 0 {
+	if report["page"] != id || report["freedGzipBytes"].(float64) < 337_500 {
 		t.Fatal(report)
+	}
+	// Nothing is left to discard, so the next one is refused.
+	if err := c.local(t.Context(), []string{"page", "reclaim", id, "--discard-content-history", "--yes"}); !errors.Is(err, page.ErrNoHistory) {
+		t.Fatal(err)
 	}
 	if got := run("page", "read", id)["source"]; got != source {
 		t.Fatal("reclaim changed the source")

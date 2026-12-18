@@ -18,6 +18,10 @@ import (
 // content another writer depends on.
 var ErrHistoryBlocked = colabstore.ErrDenied
 
+// ErrNoHistory reports a page that already stores nothing behind its current
+// content, so a discard would free nothing.
+var ErrNoHistory = errors.New("COLAB_NO_HISTORY")
+
 // DiscardHistory collects deleted content while retaining client clocks
 // and installs it as this writer's checkpoint, discarding the edits and
 // deleted text behind it. The current source, metadata, comments and
@@ -40,6 +44,13 @@ func (o *Owner) DiscardHistory(ctx context.Context, v *View, w Writer, at uint64
 	rebuilt, own, err := o.rebuildHistory(ctx, v, w.ID)
 	if err != nil {
 		return err
+	}
+	stored := 0
+	for _, part := range v.streams[w.ID][colabstore.Content] {
+		stored += len(part)
+	}
+	if len(rebuilt) >= stored {
+		return ErrNoHistory
 	}
 	c := writerContext(a, w, string(colabstore.Content))
 	c.StreamSeq, c.PrevHash = number(st.Last+1), st.Hash

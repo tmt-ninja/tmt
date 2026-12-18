@@ -8090,7 +8090,8 @@ existing history policy.
 The owner can run `page reclaim PAGE --discard-content-history --yes [--json]` on
 one eligible local HTML page while serve is stopped. The command refuses the
 preview's blockers, including cloud publication state, and an ineffective or
-oversized rebuild. It prints the preview's compressed before and candidate
+oversized rebuild. A rebuild that is no smaller than the content already stored, as on a page the
+automatic cleanup has just compacted, is refused as `COLAB_NO_HISTORY` and changes nothing. It prints the preview's compressed before and candidate
 figures, the exact sealed content checkpoint and update counts and bytes being
 discarded, the irreversible loss, and any change from shared to current history
 before committing. No sharing recipient or device wrap is changed. Later
