@@ -10,6 +10,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 	"io"
 	"os"
+	"reflect"
 	"unicode/utf8"
 )
 
@@ -66,17 +67,15 @@ func contentCommand(cmd string, in io.Reader, out io.Writer, limited bool) error
 	if err != nil {
 		return err
 	}
-	if len(input) > MaxFrameBytes {
-		return ErrInvalidInput
+	req, err := parseFrame(input)
+	if err != nil {
+		return err
 	}
 	var reply object
 	if cmd == "baseline" {
-		var req object
-		if req, err = parseFrame(input); err == nil {
-			reply, err = baselineCommand(req)
-		}
+		reply, err = baselineCommand(req)
 	} else {
-		reply, err = prepareCommand(input)
+		reply, err = prepareCommand(req)
 	}
 	if err != nil {
 		return err
@@ -173,76 +172,10 @@ func baselineCommand(req object) (object, error) {
 	return reply, nil
 }
 
-// A page's state is megabytes beside a small edit, so a prepare frame carries
-// it as raw bytes: a four-byte header length, the JSON header, then the
-// baseline and every update in order, whose sizes the header names.
-func prepareFrame(batch Batch, req object) ([]byte, object, error) {
-	sizes := make([]int, 0, len(batch.Updates)+1)
-	sizes = append(sizes, len(batch.Baseline))
-	for _, update := range batch.Updates {
-		sizes = append(sizes, len(update))
-	}
-	req["sizes"] = sizes
-	header, err := json.Marshal(req)
-	if err != nil {
-		return nil, nil, ErrInvalidInput
-	}
-	parsed, err := parseFrame(header)
-	if err != nil {
-		return nil, nil, err
-	}
-	frame := make([]byte, 0, 4+len(header)+batch.size())
-	frame = binary.BigEndian.AppendUint32(frame, uint32(len(header)))
-	frame = append(frame, header...)
-	frame = append(frame, batch.Baseline...)
-	for _, update := range batch.Updates {
-		frame = append(frame, update...)
-	}
-	return frame, parsed, nil
-}
-
-// readPrepareFrame returns the header and the page's inputs, the baseline
-// first when there is one. Every byte of the frame belongs to one of them.
-func readPrepareFrame(frame []byte) (object, [][]byte, error) {
-	if len(frame) < 4 || uint64(binary.BigEndian.Uint32(frame)) > uint64(len(frame)-4) {
-		return nil, nil, ErrInvalidInput
-	}
-	end := 4 + int(binary.BigEndian.Uint32(frame))
-	req, err := parseFrame(frame[4:end])
-	if err != nil {
-		return nil, nil, err
-	}
-	state := frame[end:]
-	sizes, ok := req["sizes"].([]any)
-	if !ok || len(sizes) == 0 || len(sizes) > MaxUpdates+1 || len(state) > MaxStateBytes {
-		return nil, nil, ErrInvalidInput
-	}
-	var inputs [][]byte
-	for i, raw := range sizes {
-		number, _ := raw.(json.Number)
-		n, err := number.Int64()
-		if err != nil || n < 0 || n > int64(len(state)) {
-			return nil, nil, ErrInvalidInput
-		}
-		if i > 0 || n > 0 {
-			inputs = append(inputs, state[:n:n])
-		}
-		state = state[n:]
-	}
-	if len(state) != 0 {
-		return nil, nil, ErrInvalidInput
-	}
-	return req, inputs, nil
-}
-
-func prepareCommand(frame []byte) (object, error) {
-	req, inputs, err := readPrepareFrame(frame)
-	if err != nil {
-		return nil, err
-	}
+func prepareCommand(req object) (object, error) {
 	for k, v := range req {
 		switch k {
-		case "version", "sizes", "source", "base_digest", "publisher_agent":
+		case "version", "baseline", "updates", "source", "expected_base", "publisher_agent":
 		case "layout", "structured", "attachments":
 			if v != nil && asObject(v) == nil {
 				return nil, ErrInvalidInput
@@ -251,12 +184,19 @@ func prepareCommand(frame []byte) (object, error) {
 			return nil, ErrInvalidInput
 		}
 	}
-	d, before, err := contentDoc(inputs)
+	baseline, err := decodedList([]any{req["baseline"]}, 1, MaxStateBytes)
 	if err != nil {
-		return nil, ErrRejected
+		return nil, err
 	}
-	digest, err := viewDigest(before)
-	if err != nil || digest != req["base_digest"] {
+	inputs, err := decodedList(req["updates"], MaxUpdates, MaxStateBytes-len(baseline[0]))
+	if err != nil {
+		return nil, err
+	}
+	if len(baseline[0]) != 0 {
+		inputs = append(baseline, inputs...)
+	}
+	d, before, err := contentDoc(inputs)
+	if err != nil || !reflect.DeepEqual(before, req["expected_base"]) {
 		return nil, ErrRejected
 	}
 	next, err := editedView(before, req, nil)
@@ -267,24 +207,11 @@ func prepareCommand(frame []byte) (object, error) {
 	if err != nil {
 		return nil, err
 	}
-	if digest, err = viewDigest(next); err != nil {
-		return nil, err
-	}
 	batch := object{"kind": "noop"}
 	if len(updates) > 0 {
 		batch = object{"kind": "updates", "updates": encodedList(updates)}
 	}
-	return object{"batch": batch, "projection_digest": digest}, nil
-}
-
-// viewDigest names a projection by its canonical JSON.
-func viewDigest(view object) (digest string, err error) {
-	defer func() {
-		if recover() != nil {
-			digest, err = "", ErrInvalidInput
-		}
-	}()
-	return sum64(appendJSON(nil, view)), nil
+	return object{"batch": batch, "projection": next}, nil
 }
 
 func editedView(before, req object, receipt *colabschema.BlockReceipt) (object, error) {

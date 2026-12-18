@@ -84,7 +84,7 @@ needs the page's fold again only when that revision changed. A page socket runs 
 beside its document frames (`serve/lanes.go`), so an answer's receipt does not wait behind images.
 
 Decoding depends only on its input bytes, so `colabdecoder.Owner` remembers its last projections by
-the digest of their exact input (`memo.go`, at most 64 inputs and 32 MiB of input, in memory only). Every read still loads,
+their exact input (`memo.go`, at most 64 inputs and 32 MiB, in memory only). Every read still loads,
 verifies and decrypts the page's current snapshot; a remembered input saves only the child. A content
 edit's child already replayed the page with the edit, so the read after its commit starts none, and an
 appended answer decodes only its own stream. Each caller gets its own projection. The owner runs one

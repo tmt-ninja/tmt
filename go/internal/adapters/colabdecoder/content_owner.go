@@ -57,7 +57,11 @@ func baselineView(req object, text string) (object, error) {
 	return view, colabschema.ValidateContent(view)
 }
 
-func (o *Owner) contentCall(cmd string, raw []byte, stop func() bool) (object, error) {
+func (o *Owner) contentCall(cmd string, req object, stop func() bool) (object, error) {
+	raw, err := json.Marshal(req)
+	if err != nil {
+		return nil, err
+	}
 	o.child.Lock()
 	result, err := o.run(raw, stop, cmd)
 	o.child.Unlock()
@@ -124,11 +128,7 @@ func (o *Owner) baseline(view object, initial bool, stop func() bool) ([]byte, [
 	if err != nil || !reflect.DeepEqual(projected, view) {
 		return nil, nil, ErrInvalidInput
 	}
-	frame, err := json.Marshal(req)
-	if err != nil {
-		return nil, nil, err
-	}
-	reply, err := o.contentCall("baseline", frame, stop)
+	reply, err := o.contentCall("baseline", req, stop)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -167,15 +167,20 @@ type ContentEdit struct {
 }
 
 func (o *Owner) PrepareContent(batch Batch, base object, edit ContentEdit, stop func() bool) ([][]byte, object, error) {
-	if batch.Namespace != "content" || len(batch.Updates) > MaxUpdates || batch.size() > MaxStateBytes ||
-		len(edit.Source) > sourceLimit {
+	if batch.Namespace != "content" || len(batch.Updates) > MaxUpdates || colabschema.ValidateContent(base) != nil {
 		return nil, nil, ErrInvalidInput
 	}
-	baseDigest, err := viewDigest(base)
-	if err != nil {
-		return nil, nil, err
+	remaining := MaxStateBytes - len(batch.Baseline)
+	if remaining < 0 || len(edit.Source) > sourceLimit {
+		return nil, nil, ErrInvalidInput
 	}
-	req := object{"version": 1, "source": edit.Source, "base_digest": baseDigest, "publisher_agent": nil}
+	for _, update := range batch.Updates {
+		remaining -= len(update)
+		if remaining < 0 {
+			return nil, nil, ErrInvalidInput
+		}
+	}
+	req := object{"version": 1, "baseline": url64.EncodeToString(batch.Baseline), "updates": encodedList(batch.Updates), "source": edit.Source, "expected_base": base, "publisher_agent": nil}
 	if edit.PublisherAgent != nil {
 		req["publisher_agent"] = *edit.PublisherAgent
 	}
@@ -188,25 +193,24 @@ func (o *Owner) PrepareContent(batch Batch, base object, edit ContentEdit, stop 
 	if edit.Structured != nil {
 		req["structured"] = edit.Structured
 	}
-	frame, req, err := prepareFrame(batch, req)
+	raw, err := json.Marshal(req)
+	if err != nil {
+		return nil, nil, ErrInvalidInput
+	}
+	req, err = parseFrame(raw)
 	if err != nil {
 		return nil, nil, err
 	}
+	base = asObject(req["expected_base"])
 	expected, err := editedView(base, req, edit.Receipt)
 	if err != nil {
 		return nil, nil, err
 	}
-	digest, err := viewDigest(expected)
+	reply, err := o.contentCall("prepare-content", req, stop)
 	if err != nil {
 		return nil, nil, err
 	}
-	reply, err := o.contentCall("prepare-content", frame, stop)
-	if err != nil {
-		return nil, nil, err
-	}
-	// Both sides made this edit on their own copy of the base, and the child
-	// replayed it, so equal digests are equal pages.
-	if len(reply) != 6 || reply["projection_digest"] != digest {
+	if len(reply) != 6 || !reflect.DeepEqual(expected, reply["projection"]) {
 		return nil, nil, ErrInvalidOutput
 	}
 	result := asObject(reply["batch"])
@@ -229,7 +233,7 @@ func (o *Owner) PrepareContent(batch Batch, base object, edit ContentEdit, stop 
 	// the read after their commit needs no decode.
 	after := Batch{Namespace: batch.Namespace, Baseline: batch.Baseline, Updates: append(slices.Clip(batch.Updates), updates...)}
 	if len(after.Updates) <= MaxUpdates && after.size() <= MaxStateBytes {
-		o.memo.put(after.digest(), after.size(), Decoded{Projection: expected, MemoryLimit: MemoryLimit()})
+		o.memo.put(after, Decoded{Projection: expected, MemoryLimit: MemoryLimit()})
 	}
 	return updates, expected, nil
 }

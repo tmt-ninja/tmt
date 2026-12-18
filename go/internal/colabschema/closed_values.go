@@ -119,65 +119,44 @@ func validProjectionAttribution(value any) bool {
 	return true
 }
 
-// projectionWithinBytes reports whether value is canonical and its JSON, as
-// jsonv2 writes it, fits. A page is megabytes and every edit asks several
-// times, so it counts the encoding instead of making one. A number counts as
-// the integer a browser reads, and any other number is refused.
-func projectionWithinBytes(value any, maximum int) bool {
-	return countJSON(value, &maximum)
-}
-
-// countJSON takes value's size from left and stops once that is overdrawn.
-func countJSON(value any, left *int) bool {
+// canonicalProjectionValue normalizes numeric values like the native closed
+// JSON grammar. It leaves the caller's projection untouched.
+func canonicalProjectionValue(value any) (any, bool) {
 	switch value := value.(type) {
 	case map[string]any:
-		*left -= 2 + max(len(value)-1, 0) // braces, commas
+		result := make(map[string]any, len(value))
 		for key, field := range value {
-			*left-- // colon
-			if !countJSONString(key, left) || !countJSON(field, left) {
-				return false
+			normalized, ok := canonicalProjectionValue(field)
+			if !ok {
+				return nil, false
 			}
+			result[key] = normalized
 		}
+		return result, true
 	case []any:
-		*left -= 2 + max(len(value)-1, 0)
-		for _, item := range value {
-			if !countJSON(item, left) {
-				return false
+		result := make([]any, len(value))
+		for index, item := range value {
+			normalized, ok := canonicalProjectionValue(item)
+			if !ok {
+				return nil, false
 			}
+			result[index] = normalized
 		}
-	case string:
-		if !countJSONString(value, left) {
-			return false
-		}
-	case nil:
-		*left -= len("null")
-	case bool:
-		*left -= len("true")
-		if !value {
-			*left--
-		}
+		return result, true
+	case nil, string, bool:
+		return value, true
 	default:
-		number, ok := browserInteger(value)
-		if !ok {
-			return false
-		}
-		var digits [20]byte
-		*left -= len(strconv.AppendUint(digits[:0], number, 10))
+		return browserInteger(value)
 	}
-	return *left >= 0
 }
 
-func countJSONString(text string, left *int) bool {
-	*left -= len(text) + 2
-	for i := 0; i < len(text); i++ {
-		switch c := text[i]; {
-		case c == '"', c == '\\', c == '\b', c == '\f', c == '\n', c == '\r', c == '\t':
-			*left--
-		case c < 0x20:
-			*left -= len(`\u0000`) - 1
-		}
+func projectionWithinBytes(value any, maximum int) bool {
+	normalized, ok := canonicalProjectionValue(value)
+	if !ok {
+		return false
 	}
-	return utf8.ValidString(text)
+	encoded, err := jsonv2.Marshal(normalized)
+	return err == nil && len(encoded) <= maximum
 }
 
 // marshalProjection encodes a projection value for a typed model parser.
