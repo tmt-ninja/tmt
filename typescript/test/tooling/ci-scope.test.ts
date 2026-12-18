@@ -55,6 +55,7 @@ import {
   colabSpecsForPath,
   e2eImageCommands,
   listE2eImagePackages,
+  readColabAcceptanceSources,
   readE2eImageSources,
   selectDockerE2e,
   selectColabApp,
@@ -6294,14 +6295,21 @@ describe('Docker E2E selection', () => {
     const module = 'github.com/tmt-ninja/tmt/go';
     const offline = { Err: 'module lookup disabled by GOPROXY=off' };
     const notice = 'go: downloading golang.org/x/term v0.48.0\n';
-    type Row = { ImportPath: string; Error?: object; DepsErrors?: object[] };
+    type Row = { ImportPath: string; Dir?: string; Error?: object; DepsErrors?: object[] };
+    const root = fileURLToPath(new URL('../../../', import.meta.url));
+    const own = (dir: string) => ({
+      ImportPath: `${module}/${dir}`,
+      Dir: path.join(root, 'go', dir),
+      Module: { Path: module },
+      DepsErrors: [offline],
+    });
+    const images = e2eImageCommands().map((command) => own(path.posix.normalize(command)));
     const healthy: Row[] = [
       { ImportPath: 'golang.org/x/term', Error: offline },
-      { ImportPath: `${module}/internal/cli`, DepsErrors: [offline] },
-      { ImportPath: `${module}/cmd/tmt`, DepsErrors: [offline] },
+      own('internal/cli'),
     ];
     const list = (rows: Row[], cause?: { status: number; stderr: string }) => {
-      const stdout = rows.map((row) => JSON.stringify(row, null, '\t')).join('\n');
+      const stdout = [...rows, ...images].map((row) => JSON.stringify(row, null, '\t')).join('\n');
       return listE2eImagePackages(undefined, (_command, args, { env }) => {
         expect(args.slice(0, 2)).toEqual(['list', '-e']);
         expect(env).toMatchObject({ GOPROXY: 'off', GOTOOLCHAIN: 'local' });
@@ -6311,7 +6319,10 @@ describe('Docker E2E selection', () => {
     };
 
     it('accepts third-party packages that were not downloaded, and only download notices', () => {
-      const packages = ['go/internal/cli', 'go/cmd/tmt'];
+      const packages = [
+        'go/internal/cli',
+        ...e2eImageCommands().map((c) => path.posix.join('go', c)),
+      ];
       expect(list(healthy)).toEqual(packages);
       expect(list(healthy, { status: 0, stderr: notice })).toEqual(packages);
       for (const cause of [
@@ -6407,5 +6418,140 @@ describe('Docker E2E selection', () => {
             name
           ).not.toMatch(/go\/(?:cmd|internal)\/[^'"`\s]*\.go\b/);
     }
+  });
+});
+
+describe('Colab acceptance Go sources', () => {
+  const repository = fileURLToPath(new URL('../../../', import.meta.url));
+  const module = 'github.com/tmt-ninja/tmt/go';
+  const offline = { Err: 'module lookup disabled by GOPROXY=off' };
+  const notice = 'go: downloading golang.org/x/term v0.48.0\n';
+  // The real import graph of the built executables, reported as a runner without Go modules does.
+  const reached = () => {
+    const found = new Set([
+      'cmd/tmt',
+      'cmd/tmt-remote',
+      'cmd/tmt-colab',
+      'test/fixtures/provider-script-fixture',
+    ]);
+    for (const dir of found)
+      for (const name of readdirSync(path.join(repository, 'go', dir)))
+        if (name.endsWith('.go') && !name.endsWith('_test.go'))
+          for (const [, target] of readFileSync(
+            path.join(repository, 'go', dir, name),
+            'utf8'
+          ).matchAll(/"github\.com\/tmt-ninja\/tmt\/go\/([^"\s]+)"/g))
+            found.add(target!);
+    return [...found];
+  };
+  const read = (dirs: string[], broken: object[] = []) =>
+    readColabAcceptanceSources(repository, (_command, args) => {
+      expect(args).toEqual(
+        expect.arrayContaining(['-e', './cmd/tmt', './cmd/tmt-remote', './cmd/tmt-colab'])
+      );
+      const rows = dirs.map((dir) => ({
+        ImportPath: `${module}/${dir}`,
+        Dir: path.join(repository, 'go', dir),
+        Module: { Path: module },
+        DepsErrors: [offline],
+      }));
+      const stdout = [{ ImportPath: 'golang.org/x/term', Error: offline }, ...rows, ...broken]
+        .map((row) => JSON.stringify(row, null, '\t'))
+        .join('\n');
+      throw new Error('go list', { cause: { status: 0, stderr: notice, stdout } });
+    });
+  const select = (file: string, sources: () => ReturnType<typeof read>) => {
+    let out = '';
+    let evidence = '';
+    const root = mkdtempSync(path.join(tmpdir(), 'colab-go-sources-'));
+    try {
+      const git = (...args: string[]) =>
+        runPackedCommand('git', args, { cwd: root, env: process.env }).trim();
+      git('init', '-q', '-b', 'main');
+      git('config', 'user.email', 'ci@example.invalid');
+      git('config', 'user.name', 'CI');
+      git('config', 'commit.gpgsign', 'false');
+      git('commit', '-q', '--allow-empty', '-m', 'base');
+      const base = git('rev-parse', 'HEAD');
+      mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+      writeFileSync(path.join(root, file), 'changed\n');
+      git('add', '-A');
+      git('commit', '-q', '-m', 'change');
+      runCiScope([base, git('rev-parse', 'HEAD')], {
+        cwd: root,
+        stdout: { write: (text: string) => (out += text) },
+        stderr: { write: (text: string) => (evidence += text) },
+        readTmtSources: sources,
+      } as never);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+    return { selected: /^colab_acceptance=(.+)$/m.exec(out)?.[1], evidence };
+  };
+
+  it('lists every Go program the executables job builds', () => {
+    const workflow = readFileSync(
+      path.join(repository, '.github/workflows/colab-browser.yml'),
+      'utf8'
+    );
+    const built = [
+      ...workflow.matchAll(/go build [^\n]*?(\.\/(?:cmd|test)\/[\w/-]+)/g),
+      ...['build-cli.sh', 'build-colab.sh'].flatMap((script) => {
+        expect(workflow).toContain(`sh go/scripts/${script}`);
+        return [
+          ...readFileSync(path.join(repository, 'go/scripts', script), 'utf8').matchAll(
+            /(cmd\/tmt(?:-colab)?)(?=\/main\.go|\n)/g
+          ),
+        ];
+      }),
+    ].map(([, command]) => `./${path.posix.normalize(command!)}`);
+    let listed: string[] = [];
+    expect(() =>
+      readColabAcceptanceSources(repository, (_command, args) => {
+        listed = args.filter((arg) => arg.startsWith('./'));
+        throw new Error('listed');
+      })
+    ).toThrow('listed');
+    expect([...new Set(built)].sort()).toEqual(listed.sort());
+  });
+
+  it('skips acceptance for Go files outside the executables when no module is downloaded', () => {
+    const healthy = () => read(reached());
+    for (const file of [
+      'go/scripts/race-duration-weights.json',
+      'go/internal/cli/root_test.go',
+      'go/internal/ops/board.go',
+    ])
+      expect(select(file, healthy).selected, file).toBe('false');
+    for (const file of [
+      'go/internal/cli/root.go',
+      'go/internal/colabcmd/settings.go',
+      'go/internal/adapters/interrupt/termination.go',
+      'go/test/fixtures/provider-script-fixture/main.go',
+      'go/VERSION',
+      'go/internal/colabcmd/VERSION',
+      'go/go.mod',
+    ])
+      expect(select(file, healthy).selected, file).toBe('true');
+  });
+
+  it.each<[string, () => ReturnType<typeof read>]>([
+    [
+      'a package of this module does not resolve',
+      () => read(reached(), [{ ImportPath: `${module}/internal/nothere`, Error: offline }]),
+    ],
+    [
+      'a dependency fails for another reason',
+      () => read(reached(), [{ ImportPath: `${module}/x`, DepsErrors: [{ Err: 'import cycle' }] }]),
+    ],
+    [
+      'the list lacks a package the imports reach',
+      () => read(reached().filter((dir) => dir !== 'internal/colabcmd')),
+    ],
+  ])('keeps acceptance selected when %s', (_reason, sources) => {
+    expect(sources).toThrow('go list');
+    const { selected, evidence } = select('go/scripts/race-duration-weights.json', sources);
+    expect(selected).toBe('true');
+    expect(evidence).toContain('Go tmt build closure unreadable (keeping acceptance selected)');
   });
 });

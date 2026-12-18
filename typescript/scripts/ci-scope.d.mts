@@ -197,6 +197,14 @@ export function checkE2eImageSources(
   root?: string,
   list?: (root: string) => readonly string[]
 ): number;
+export function readColabAcceptanceSources(
+  root?: string,
+  run?: (
+    command: string,
+    args: string[],
+    options: { env: Record<string, string | undefined> }
+  ) => string
+): GoTmtSources;
 export function listE2eImagePackages(
   root?: string,
   run?: (
