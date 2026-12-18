@@ -464,6 +464,7 @@
           };
         }
         // END PAGE MORPH
+        // BEGIN FRAME HELPERS
         // What an update compares with: the same shape bind writes, parsed inertly (no script runs
         // and nothing loads). The design-system test is bind's own.
         const parsePage = (source) =>
@@ -472,6 +473,7 @@
             'text/html',
           );
         const usesDesign = (source) => /tmt-ui-|<tmt-icon|tmt-starter/i.test(source);
+        // END FRAME HELPERS
         // One predicate decides whether a frame needs Colab's built-in 139 KB page UI stylesheet (#8064):
         // every full page gets it; an inline preview (mockup) fails toward loading pageUi whenever
         // it may use Colab page-UI classes/scope (`tmt-ui-*`/`tmt-brand-*` class, `data-tmt-ds-scope`,
@@ -507,6 +509,7 @@
             [...doc.documentElement.attributes].map((a) => [a.name, a.value]),
           ]);
         }
+        // BEGIN FRAME SETUP
         function install(
           renderId,
           port,
@@ -550,6 +553,7 @@
           const framed = layout === 'column' || layout === 'full';
           if (framed) document.documentElement.dataset.colabLayout = layout;
           const utf8 = new TextEncoder();
+          // END FRAME SETUP
           const excluded =
             'head,script,style,template,noscript,tmt-thread-ref,[hidden],[data-colab-highlight],[data-colab-image],[data-colab-rule]';
           const validQuote = (v) =>
@@ -689,6 +693,7 @@
           const beforeSpacers = new Map();
           const chipSpacers = new Map();
           const vanished = new Set();
+          // BEGIN FRAME CORE
           let imageRequestId = '';
           const images = new Map();
           const imageReasons = {
@@ -1021,6 +1026,7 @@
             if (!stopped && heightTimer === undefined) heightTimer = setTimeout(measureHeight, 100);
             scheduleScheme();
           };
+          // END FRAME CORE
           // A cosmetic snapshot only: the parent admits the bounded claims, never their authority.
           let outlineFrame;
           let outlineVersion = 0;
@@ -1094,6 +1100,7 @@
             capture();
             scheduleOutline();
           });
+          // BEGIN FRAME LINKS
           function anchor(event) {
             if (
               !event.isTrusted ||
@@ -1176,6 +1183,171 @@
             if (innerScroll) target.scrollIntoView();
             parent.postMessage({ type: 'colab.render.anchor', renderId, top }, '*');
           }
+          // END FRAME LINKS
+          // The parent messages both renderer shells answer alike (#8064): one owner for both.
+          // Each returns true once it took the message.
+          // BEGIN FRAME MESSAGES
+          function frameMessage(v) {
+            if (
+              v?.type === 'colab.render.design-style' &&
+              Object.keys(v).length === 3 &&
+              typeof v.requestId === 'string' &&
+              /^[0-9a-f-]{36}$/.test(v.requestId) &&
+              typeof v.style === 'string' &&
+              utf8.encode(v.style).byteLength <= 512 * 1024
+            ) {
+              const style = document.head.querySelector('style[data-colab-design-style]');
+              if (stopped) return true;
+              if (style) {
+                style.textContent = v.style;
+                resolve();
+                measureScheme();
+                scheduleUpdateGeometry();
+              }
+              port.postMessage(
+                style
+                  ? { type: 'colab.render.source-applied', requestId: v.requestId, ok: true }
+                  : {
+                      type: 'colab.render.source-applied',
+                      requestId: v.requestId,
+                      ok: false,
+                      reason: 'remount',
+                    },
+              );
+              return true;
+            }
+            if (
+              v?.type === 'colab.render.work-bundle' &&
+              Object.keys(v).length === 4 &&
+              v.renderId === renderId &&
+              typeof v.page === 'string' &&
+              /^[A-Za-z0-9_-]{1,128}$/.test(v.page) &&
+              (v.data === null ||
+                (v.data && typeof v.data === 'object' && !Array.isArray(v.data))) &&
+              utf8.encode(JSON.stringify(v)).length <= 16 * 1024
+            ) {
+              sendBlockData({ type: 'work-bundle', page: v.page, data: v.data });
+              return true;
+            }
+            if (
+              v?.type === 'colab.render.source' &&
+              Object.keys(v).length === 4 &&
+              typeof v.requestId === 'string' &&
+              /^[0-9a-f-]{36}$/.test(v.requestId) &&
+              typeof v.sourceDigest === 'string' &&
+              /^[0-9a-f]{64}$/.test(v.sourceDigest) &&
+              typeof v.source === 'string' &&
+              utf8.encode(v.source).byteLength <= 2 * 1024 * 1024
+            ) {
+              if (stopped) return true;
+              let applied = false;
+              try {
+                applied = applySource(v.source);
+                if (applied) sourceDigest = v.sourceDigest;
+              } catch {}
+              port.postMessage(
+                applied
+                  ? { type: 'colab.render.source-applied', requestId: v.requestId, ok: true }
+                  : {
+                      type: 'colab.render.source-applied',
+                      requestId: v.requestId,
+                      ok: false,
+                      reason: 'remount',
+                    },
+              );
+              return true;
+            }
+            if (
+              v?.type === 'colab.render.images' &&
+              Object.keys(v).length === 3 &&
+              v.renderId === renderId &&
+              typeof v.requestId === 'string' &&
+              /^[0-9a-f-]{36}$/.test(v.requestId)
+            ) {
+              configureImages(v.requestId);
+              return true;
+            }
+            if (
+              v?.type === 'colab.render.image' &&
+              Object.keys(v).length === 5 &&
+              v.renderId === renderId &&
+              v.requestId === imageRequestId &&
+              typeof v.reference === 'string' &&
+              images.has(v.reference)
+            ) {
+              const url =
+                typeof v.url === 'string' &&
+                /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(v.url) &&
+                v.url.length <= 12 * 1024 * 1024
+                  ? v.url
+                  : undefined;
+              if (!url && !Object.hasOwn(imageReasons, v.reason)) return true;
+              imageResults.set(v.reference, url ? { url } : { reason: v.reason });
+              showImage(v.reference);
+              scheduleHeight();
+              return true;
+            }
+            if (
+              v &&
+              typeof v === 'object' &&
+              !Array.isArray(v) &&
+              Object.keys(v).length === 3 &&
+              v.type === 'colab.render.theme' &&
+              v.renderId === renderId &&
+              (v.theme === 'light' || v.theme === 'dark')
+            ) {
+              document.documentElement.dataset.theme = v.theme;
+              scheduleScheme();
+              return true;
+            }
+            // A block preview's Auto stage turned on or off in place (#7354 follow-up): layout only,
+            // from the parent's private port; it grants nothing. The next height report says the
+            // width the page fits in, or stops saying it.
+            if (
+              inlinePreview &&
+              v &&
+              typeof v === 'object' &&
+              !Array.isArray(v) &&
+              Object.keys(v).length === 3 &&
+              v.type === 'colab.render.fit' &&
+              v.renderId === renderId &&
+              typeof v.fit === 'boolean'
+            ) {
+              if (v.fit === mockupFit) return true;
+              mockupFit = v.fit;
+              if (mockupFit) document.documentElement.dataset.colabMockupFit = '';
+              else delete document.documentElement.dataset.colabMockupFit;
+              fitWidth = -1;
+              fitGrowths = 0;
+              scheduleHeight();
+              return true;
+            }
+            // The visible band of a window-scrolled frame (#6090): cosmetic, it grants nothing.
+            if (
+              v &&
+              typeof v === 'object' &&
+              !Array.isArray(v) &&
+              Object.keys(v).length === 5 &&
+              v.type === 'colab.render.viewport' &&
+              v.renderId === renderId
+            ) {
+              // A band lies inside this frame: whole pixels, within the frame's own size.
+              if (
+                !innerScroll &&
+                [v.top, v.height, v.width].every(
+                  (value) => Number.isInteger(value) && value >= 0 && value <= MAX_VIEWPORT,
+                ) &&
+                v.height > 0 &&
+                v.width > 0 &&
+                v.width <= innerWidth + 1 &&
+                v.top + v.height <= innerHeight + 1
+              )
+                setVisibleBand({ top: v.top, height: v.height });
+              return true;
+            }
+            return false;
+          }
+          // END FRAME MESSAGES
           // Registered before author HTML runs. These messages remain untrusted parent inputs.
           // Existing annotation/highlight selection gets first refusal of a plain click.
           document.addEventListener('click', chooseTarget, true);
@@ -2948,6 +3120,7 @@
           }
           port.onmessage = (event) => {
             const v = event.data;
+            if (frameMessage(v)) return;
             if (
               v?.type === 'colab.render.task-checkboxes' &&
               Object.keys(v).length === 3 &&
@@ -2988,34 +3161,6 @@
               return;
             }
             if (
-              v?.type === 'colab.render.design-style' &&
-              Object.keys(v).length === 3 &&
-              typeof v.requestId === 'string' &&
-              /^[0-9a-f-]{36}$/.test(v.requestId) &&
-              typeof v.style === 'string' &&
-              utf8.encode(v.style).byteLength <= 512 * 1024
-            ) {
-              const style = document.head.querySelector('style[data-colab-design-style]');
-              if (stopped) return;
-              if (style) {
-                style.textContent = v.style;
-                resolve();
-                measureScheme();
-                scheduleUpdateGeometry();
-              }
-              port.postMessage(
-                style
-                  ? { type: 'colab.render.source-applied', requestId: v.requestId, ok: true }
-                  : {
-                      type: 'colab.render.source-applied',
-                      requestId: v.requestId,
-                      ok: false,
-                      reason: 'remount',
-                    },
-              );
-              return;
-            }
-            if (
               v?.type === 'colab.render.parent-page-views' &&
               Object.keys(v).length === 3 &&
               v.renderId === renderId &&
@@ -3038,47 +3183,6 @@
               parentPageViews = v.slots;
               resolveParentPageViews();
               scheduleHeight();
-              return;
-            }
-            if (
-              v?.type === 'colab.render.work-bundle' &&
-              Object.keys(v).length === 4 &&
-              v.renderId === renderId &&
-              typeof v.page === 'string' &&
-              /^[A-Za-z0-9_-]{1,128}$/.test(v.page) &&
-              (v.data === null ||
-                (v.data && typeof v.data === 'object' && !Array.isArray(v.data))) &&
-              utf8.encode(JSON.stringify(v)).length <= 16 * 1024
-            ) {
-              sendBlockData({ type: 'work-bundle', page: v.page, data: v.data });
-              return;
-            }
-            if (
-              v?.type === 'colab.render.source' &&
-              Object.keys(v).length === 4 &&
-              typeof v.requestId === 'string' &&
-              /^[0-9a-f-]{36}$/.test(v.requestId) &&
-              typeof v.sourceDigest === 'string' &&
-              /^[0-9a-f]{64}$/.test(v.sourceDigest) &&
-              typeof v.source === 'string' &&
-              utf8.encode(v.source).byteLength <= 2 * 1024 * 1024
-            ) {
-              if (stopped) return;
-              let applied = false;
-              try {
-                applied = applySource(v.source);
-                if (applied) sourceDigest = v.sourceDigest;
-              } catch {}
-              port.postMessage(
-                applied
-                  ? { type: 'colab.render.source-applied', requestId: v.requestId, ok: true }
-                  : {
-                      type: 'colab.render.source-applied',
-                      requestId: v.requestId,
-                      ok: false,
-                      reason: 'remount',
-                    },
-              );
               return;
             }
             if (
@@ -3136,36 +3240,6 @@
               lockBatch = v.locks;
               prepareLockQuotes();
               resolveLocks();
-              return;
-            }
-            if (
-              v?.type === 'colab.render.images' &&
-              Object.keys(v).length === 3 &&
-              v.renderId === renderId &&
-              typeof v.requestId === 'string' &&
-              /^[0-9a-f-]{36}$/.test(v.requestId)
-            ) {
-              configureImages(v.requestId);
-              return;
-            }
-            if (
-              v?.type === 'colab.render.image' &&
-              Object.keys(v).length === 5 &&
-              v.renderId === renderId &&
-              v.requestId === imageRequestId &&
-              typeof v.reference === 'string' &&
-              images.has(v.reference)
-            ) {
-              const url =
-                typeof v.url === 'string' &&
-                /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(v.url) &&
-                v.url.length <= 12 * 1024 * 1024
-                  ? v.url
-                  : undefined;
-              if (!url && !Object.hasOwn(imageReasons, v.reason)) return;
-              imageResults.set(v.reference, url ? { url } : { reason: v.reason });
-              showImage(v.reference);
-              scheduleHeight();
               return;
             }
             if (
@@ -3365,64 +3439,6 @@
               resolveSlots();
               schedule();
               scheduleHeight();
-              return;
-            }
-            if (
-              v &&
-              typeof v === 'object' &&
-              !Array.isArray(v) &&
-              Object.keys(v).length === 3 &&
-              v.type === 'colab.render.theme' &&
-              v.renderId === renderId &&
-              (v.theme === 'light' || v.theme === 'dark')
-            ) {
-              document.documentElement.dataset.theme = v.theme;
-              scheduleScheme();
-              return;
-            }
-            // A block preview's Auto stage turned on or off in place (#7354 follow-up): layout only,
-            // from the parent's private port; it grants nothing. The next height report says the
-            // width the page fits in, or stops saying it.
-            if (
-              inlinePreview &&
-              v &&
-              typeof v === 'object' &&
-              !Array.isArray(v) &&
-              Object.keys(v).length === 3 &&
-              v.type === 'colab.render.fit' &&
-              v.renderId === renderId &&
-              typeof v.fit === 'boolean'
-            ) {
-              if (v.fit === mockupFit) return;
-              mockupFit = v.fit;
-              if (mockupFit) document.documentElement.dataset.colabMockupFit = '';
-              else delete document.documentElement.dataset.colabMockupFit;
-              fitWidth = -1;
-              fitGrowths = 0;
-              scheduleHeight();
-              return;
-            }
-            // The visible band of a window-scrolled frame (#6090): cosmetic, it grants nothing.
-            if (
-              v &&
-              typeof v === 'object' &&
-              !Array.isArray(v) &&
-              Object.keys(v).length === 5 &&
-              v.type === 'colab.render.viewport' &&
-              v.renderId === renderId
-            ) {
-              // A band lies inside this frame: whole pixels, within the frame's own size.
-              if (
-                !innerScroll &&
-                [v.top, v.height, v.width].every(
-                  (value) => Number.isInteger(value) && value >= 0 && value <= MAX_VIEWPORT,
-                ) &&
-                v.height > 0 &&
-                v.width > 0 &&
-                v.width <= innerWidth + 1 &&
-                v.top + v.height <= innerHeight + 1
-              )
-                setVisibleBand({ top: v.top, height: v.height });
               return;
             }
             if (

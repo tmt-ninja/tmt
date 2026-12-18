@@ -95,7 +95,23 @@ const complete = `${withComponent.slice(0, bindStart)}${startBind}\n${buildRende
 const starterAt = pageUiStyle.indexOf('@layer tmt-starter{');
 if (starterAt <= 0) throw new Error('Missing @layer tmt-starter{ in pageUiStyle');
 const colabFramePrefix = pageUiStyle.slice(0, starterAt);
+// The slim shell takes everything it shares with a page frame from renderer.html's FRAME regions,
+// marker lines included, so a change there reaches both shells or fails --check (#8064).
+const frameRegion = (name) => {
+  const begin = complete.indexOf(`// BEGIN FRAME ${name}\n`);
+  const end = complete.indexOf(`// END FRAME ${name}\n`, begin);
+  if (begin < 0 || end < 0) throw new Error(`Missing FRAME ${name} markers`);
+  const lineStart = complete.lastIndexOf('\n', begin) + 1;
+  return complete.slice(lineStart, complete.indexOf('\n', end));
+};
 const completeMockup = buildMockupRendererHtml({
+  regions: {
+    helpers: frameRegion('HELPERS'),
+    setup: frameRegion('SETUP'),
+    core: frameRegion('CORE'),
+    links: frameRegion('LINKS'),
+    messages: frameRegion('MESSAGES'),
+  },
   colabFramePrefix,
   frameStyle,
   dsProseStyle,

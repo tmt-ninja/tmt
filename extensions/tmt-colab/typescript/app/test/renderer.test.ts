@@ -876,3 +876,53 @@ test('mockup-renderer.html shares the exact bind protocol and minify guard with 
   expect(usesColabPageUi('<tmt-icon name="check"></tmt-icon>', true)).toBe(true);
   expect(usesColabPageUi('<p>Hi</p><script>1</script>', true)).toBe(true);
 });
+
+test('the slim shell carries renderer.html FRAME regions verbatim (#8064)', () => {
+  const mockupHtml = readFileSync(
+    new URL('../public/mockup-renderer.html', import.meta.url),
+    'utf8',
+  );
+  // One owner: link and anchor forwarding, downloads, images, height, fit, scheme and the parent
+  // messages are the page frame's own code, never a second copy that could drift.
+  for (const name of ['HELPERS', 'SETUP', 'CORE', 'LINKS', 'MESSAGES']) {
+    const region = html.match(
+      new RegExp(`[^\\n]*// BEGIN FRAME ${name}\\n[\\s\\S]*?// END FRAME ${name}`),
+    )?.[0];
+    expect(region, name).toBeDefined();
+    expect(mockupHtml.includes(region!), name).toBe(true);
+  }
+  for (const type of [
+    'colab.render.link',
+    'colab.render.anchor',
+    'colab.render.attachment-download',
+  ])
+    expect(mockupHtml).toContain(`'${type}'`);
+});
+
+test('the shell choice never picks the slim shell for a page the frame would draw with page UI', () => {
+  // renderer.html decides page UI after bind; renderer.ts picks the shell before it. The parent's
+  // choice must cover every source the frame would need page UI for.
+  const region = html.match(
+    /\/\/ BEGIN NEEDS COLAB PAGE UI\n([\s\S]*?)\/\/ END NEEDS COLAB PAGE UI/,
+  )![1]!;
+  const usesDesign = html.match(/const usesDesign = [^\n]+/)![0];
+  const needs = runInNewContext(`${usesDesign}\n${region}\nneedsColabPageUi`) as (
+    inlinePreview: boolean,
+    pinned: boolean,
+    source: string,
+  ) => boolean;
+  const sources = [
+    '<div class="card">Hello</div>',
+    '<tmt-ui-button>Save</tmt-ui-button>',
+    '<dialog class="tmt-ui-dialog" open></dialog>',
+    "<p class='x tmt-brand-mark'>a</p>",
+    '<div data-tmt-ds-scope></div>',
+    '<tmt-icon name="check"></tmt-icon>',
+    '<section class="tmt-starter">s</section>',
+    '<button onclick="x()">b</button>',
+    '<p>Hi</p><script>1</script>',
+  ];
+  for (const source of sources)
+    for (const pinned of [true, false])
+      if (needs(true, pinned, source)) expect(usesColabPageUi(source, pinned), source).toBe(true);
+});
