@@ -565,7 +565,7 @@ test('a one-button page loads only the base, React and the UI chunk, each once',
     `<meta name="tmt-ds" content="${pin}"><tmt-ui-button>Save</tmt-ui-button>`,
   );
   await expect(frame.getByRole('button', { name: 'Save' })).toBeVisible();
-  expect([...fetched].sort()).toEqual(['base', 'colab-runtime.css', 'react', 'ui']);
+  expect([...fetched].sort()).toEqual(['base', 'colab-runtime.css', 'react', 'tailwind', 'ui']);
   // The frame ran each chunk in one script of its own, then sealed the runtime.
   const scripts = await frame
     .locator('script')

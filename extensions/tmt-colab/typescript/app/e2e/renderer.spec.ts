@@ -1029,7 +1029,7 @@ test('every page compiles Tailwind utilities with no reset, and only a React pag
   });
   await expect(plain.locator('#plain')).toHaveCSS('color', secondary);
   await expect(plain.locator('#list')).toHaveCSS('list-style-type', 'disc');
-  expect([...fetched].sort()).toEqual(['base', 'colab-runtime.css']);
+  expect([...fetched].sort()).toEqual(['base', 'colab-runtime.css', 'tailwind']);
   // The theme's tokens follow a dark viewer, but a plain page keeps its own canvas: the theme does
   // not paint it, so its default ink stays readable.
   await plain.evaluate(() => (document.documentElement.dataset.theme = 'dark'));
@@ -1060,8 +1060,8 @@ test('every page compiles Tailwind utilities with no reset, and only a React pag
   const opted = page.frames().find((frame) => frame.url().endsWith('/renderer.html'))!;
   await expect(opted.locator('#opted')).toHaveAttribute('data-tmt', 'true');
   await expect(opted.locator('#list')).toHaveCSS('list-style-type', 'none');
-  // A page without design-system components needs the base and React alone (#6085, #6077).
-  expect([...fetched].sort()).toEqual(['base', 'colab-runtime.css', 'react']);
+  // A page without design-system components needs the base, Tailwind compiler and React alone (#6085, #6077, #8064).
+  expect([...fetched].sort()).toEqual(['base', 'colab-runtime.css', 'react', 'tailwind']);
 });
 
 test('a page without React whose runtime cannot load still renders, with its classes unstyled', async ({

@@ -9,6 +9,15 @@
       "after": [],
       "ui": [],
       "parts": [],
+      "gzipCap": 16384
+    },
+    {
+      "name": "tailwind",
+      "after": [
+        "base"
+      ],
+      "ui": [],
+      "parts": [],
       "gzipCap": 131072
     },
     {

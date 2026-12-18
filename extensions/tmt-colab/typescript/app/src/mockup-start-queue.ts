@@ -134,6 +134,29 @@ function scrollSettled(): (resume: () => void) => boolean {
 /** What the queue needs of a nearness observer; `IntersectionObserver` is one. */
 type NearObserver = Pick<IntersectionObserver, 'observe' | 'unobserve' | 'disconnect'>;
 
+const NEAR_MARGIN_PX = 600;
+
+function isNearNow(node: Element, root: Element | null): boolean {
+  if (typeof node.getBoundingClientRect !== 'function') return false;
+  const rect = node.getBoundingClientRect();
+  if (rect.width === 0 && rect.height === 0) return false;
+  const bounds =
+    root && typeof root.getBoundingClientRect === 'function'
+      ? root.getBoundingClientRect()
+      : {
+          top: 0,
+          left: 0,
+          bottom: globalThis.innerHeight || 0,
+          right: globalThis.innerWidth || 0,
+        };
+  return (
+    rect.right > bounds.left &&
+    rect.left < bounds.right &&
+    rect.bottom > bounds.top - NEAR_MARGIN_PX &&
+    rect.top < bounds.bottom + NEAR_MARGIN_PX
+  );
+}
+
 /**
  * One nearness observer per scroller, made when its first node is watched and dropped with its
  * last. An observer holds its root, so one kept after its nodes are gone would hold a removed
@@ -174,14 +197,17 @@ export function watchPerScroller(
       entry.nodes += 1;
       roots.set(node, root);
       entry.observer.observe(node);
+      // Start already-visible stages immediately instead of waiting for the first async
+      // IntersectionObserver delivery (#8064).
+      if (isNearNow(node, root)) changed(node, true);
     },
     unwatch,
   };
 }
 
 /**
- * The page's queue: within 600px of what its scroller shows, two at a time, one at phone width,
- * once scrolling has stopped.
+ * The page's queue: within 600px of what its scroller shows, six at a time on desktop, two at phone
+ * width, once scrolling has stopped (#8043, #8064).
  * Each scroller gets its own observer: a margin on the document's viewport does not reach past a
  * scrolling ancestor's clip, so a page that scrolls in a box would start only what is in view.
  */
@@ -192,9 +218,10 @@ export const mockupStarts: StartQueue = createStartQueue(
       return { watch: (node) => changed(node, true), unwatch: () => {} };
     return watchPerScroller(
       changed,
-      (root, report) => new IntersectionObserver(report, { root, rootMargin: '600px 0px' }),
+      (root, report) =>
+        new IntersectionObserver(report, { root, rootMargin: `${NEAR_MARGIN_PX}px 0px` }),
     );
   },
-  () => (globalThis.matchMedia?.('(max-width: 600px)').matches ? 2 : 4),
+  () => (globalThis.matchMedia?.('(max-width: 600px)').matches ? 2 : 6),
   scrollSettled(),
 );

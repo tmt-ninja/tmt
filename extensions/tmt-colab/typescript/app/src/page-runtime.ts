@@ -140,13 +140,16 @@ export async function loadRuntime(
   { utilities = true }: { utilities?: boolean } = {},
 ): Promise<PageRuntime> {
   const wanted = runtimePin.chunks.filter(
-    (chunk) => chunk.name === 'base' || names.includes(chunk.name),
+    (chunk) =>
+      chunk.name === 'base' ||
+      (utilities && chunk.name === 'tailwind') ||
+      names.includes(chunk.name),
   );
   const react = wanted.some((chunk) => chunk.name === 'react');
   const [style, ...scripts] = await Promise.all([
     mockup || !utilities ? '' : pinnedText(baseUri, runtimePin.theme),
     ...wanted.map((chunk) =>
-      chunk.name === 'base' || chunk.name === 'react'
+      chunk.name === 'base' || chunk.name === 'tailwind' || chunk.name === 'react'
         ? pinnedText(baseUri, chunk)
         : pinnedText(baseUri, chunk).catch(() => undefined),
     ),

@@ -138,3 +138,45 @@ it('ignores horizontal mockup-well scroll events when gating page scroll settle 
   expect(isPageScroll(page as unknown as EventTarget)).toBe(true);
   expect(isPageScroll(null)).toBe(true);
 });
+
+it('reports an already-visible stage near synchronously while off-screen stages wait (#8064)', () => {
+  const near: [Element, boolean][] = [];
+  const scroller = {
+    getBoundingClientRect: () => ({
+      top: 0,
+      left: 0,
+      bottom: 900,
+      right: 1440,
+      width: 1440,
+      height: 900,
+    }),
+  } as unknown as Element;
+  const visible = {
+    getBoundingClientRect: () => ({
+      top: 100,
+      left: 200,
+      bottom: 300,
+      right: 600,
+      width: 400,
+      height: 200,
+    }),
+  } as unknown as Element;
+  const far = {
+    getBoundingClientRect: () => ({
+      top: 3000,
+      left: 200,
+      bottom: 3200,
+      right: 600,
+      width: 400,
+      height: 200,
+    }),
+  } as unknown as Element;
+  const watch = watchPerScroller(
+    (stage, value) => near.push([stage, value]),
+    () => ({ observe() {}, unobserve() {}, disconnect() {} }),
+    () => scroller,
+  );
+  watch.watch(visible);
+  watch.watch(far);
+  expect(near).toEqual([[visible, true]]);
+});

@@ -6,6 +6,7 @@ import {
   admitOutline,
   isRenderRectangle,
   MAX_RENDER_SOURCE_BYTES,
+  mountRenderer,
   rendererUrl,
   sourceFrameKey,
 } from '../src/renderer.js';
@@ -249,7 +250,7 @@ test('a bind rejects any binary runtime field, including the old renderer envelo
   expect('__colabTakeTerminalBytes' in frame.window).toBe(false);
 });
 
-test('the runtime is the theme and 1 to 8 bounded chunk scripts that cannot end their own element', () => {
+test('the runtime is the theme and 1 to 9 bounded chunk scripts that cannot end their own element', () => {
   const big = (bytes: number) => 'x'.repeat(bytes);
   const MiB = 1024 * 1024;
   const refused: unknown[] = [
@@ -263,7 +264,7 @@ test('the runtime is the theme and 1 to 8 bounded chunk scripts that cannot end 
     { script: 'window.tmt = 1;', style: '' },
     { scripts: 'window.tmt = 1;', style: '' },
     { scripts: [], style: '' },
-    { scripts: Array(9).fill('x'), style: '' },
+    { scripts: Array(10).fill('x'), style: '' },
     { scripts: [1], style: '' },
     { scripts: runtime.scripts, style: null },
     { scripts: [big(MiB + 1)], style: '' },
@@ -539,4 +540,152 @@ test('parent page views share one subscription and release it after the last slo
   expect(third).not.toHaveBeenCalled();
   expect(source).toHaveBeenCalledTimes(2);
   unsubscribeThird();
+});
+
+test('mountRenderer ignores frame messages arriving before captureRender resolves and still binds', async () => {
+  const realDigest = crypto.subtle.digest.bind(crypto.subtle);
+  let releaseDigest!: () => void;
+  const digestGate = new Promise<void>((resolve) => {
+    releaseDigest = resolve;
+  });
+  const digestSpy = vi.spyOn(crypto.subtle, 'digest').mockImplementation(async (alg, data) => {
+    await digestGate;
+    return realDigest(alg, data);
+  });
+
+  const listeners = new Map<string, Set<(event: unknown) => void>>();
+  const posted: { message: Record<string, unknown>; transfer?: unknown[] }[] = [];
+  const contentWindow = {
+    postMessage: vi.fn(
+      (message: Record<string, unknown>, _origin: string, transfer?: unknown[]) => {
+        posted.push({ message, transfer });
+      },
+    ),
+  };
+  const frame: Record<string, unknown> = {
+    title: '',
+    referrerPolicy: '',
+    scrolling: '',
+    src: '',
+    dataset: {} as Record<string, string>,
+    style: { height: '' },
+    clientWidth: 800,
+    clientHeight: 600,
+    contentWindow,
+    onload: null as (() => void) | null,
+    setAttribute: vi.fn(),
+    getBoundingClientRect: () => ({ top: 0, left: 0, width: 800, height: 600 }),
+    remove: vi.fn(),
+  };
+  const host = {
+    replaceChildren: vi.fn(),
+    querySelector: () => null,
+    ownerDocument: { baseURI: 'http://localhost/' },
+  } as unknown as HTMLElement;
+
+  vi.stubGlobal('location', { pathname: '/', href: 'http://localhost/' });
+  vi.stubGlobal(
+    'MutationObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  vi.stubGlobal(
+    'DOMParser',
+    class {
+      parseFromString() {
+        return { querySelectorAll: () => [] };
+      }
+    },
+  );
+  vi.stubGlobal('matchMedia', () => ({
+    matches: false,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }));
+  vi.stubGlobal('window', {
+    innerWidth: 1440,
+    innerHeight: 900,
+    scrollX: 0,
+    scrollY: 0,
+    scrollTo: vi.fn(),
+    matchMedia: () => ({
+      matches: false,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }),
+    addEventListener: (type: string, fn: (event: unknown) => void) => {
+      let set = listeners.get(type);
+      if (!set) {
+        set = new Set();
+        listeners.set(type, set);
+      }
+      set.add(fn);
+    },
+    removeEventListener: (type: string, fn: (event: unknown) => void) => {
+      listeners.get(type)?.delete(fn);
+    },
+  });
+  vi.stubGlobal('document', {
+    baseURI: 'http://localhost/',
+    documentElement: { dataset: {}, scrollHeight: 900 },
+    createElement: (tag: string) => {
+      if (tag === 'iframe') return frame;
+      return { style: {}, dataset: {}, remove: vi.fn() };
+    },
+  });
+  vi.stubGlobal('requestAnimationFrame', () => 0);
+  vi.stubGlobal('cancelAnimationFrame', () => {});
+
+  const controller = new AbortController();
+  const states: string[] = [];
+  try {
+    const mountPromise = mountRenderer(host, '<p>early message</p>', {
+      signal: controller.signal,
+      onState: (state) => states.push(state),
+    });
+
+    const messageListeners = [...(listeners.get('message') ?? [])];
+    expect(messageListeners.length).toBeGreaterThan(0);
+
+    // Frame posts messages before captureRender resolves: must not throw or change state.
+    for (const data of [
+      { type: 'colab.render.bound', renderId: 'early-id' },
+      { type: 'colab.render.height', renderId: 'early-id', height: 240 },
+      { type: 'colab.render.page-link', renderId: 'early-id', target: 'page-1' },
+    ]) {
+      for (const fn of messageListeners) {
+        expect(() => fn({ source: contentWindow, data })).not.toThrow();
+      }
+    }
+    expect(states).toEqual([]);
+    expect(posted).toHaveLength(0);
+
+    // Iframe finishes loading before digest resolves, then captureRender resolves.
+    const onloadPromise = (frame.onload as (() => Promise<void>) | null)?.();
+    releaseDigest();
+    const handle = await mountPromise;
+    await onloadPromise;
+
+    const renderId = (frame.dataset as Record<string, string>).renderId;
+    expect(renderId).toMatch(/^[0-9a-f-]+:[0-9a-f]{64}$/);
+    expect(posted).toHaveLength(1);
+    expect(posted[0]!.message.type).toBe('colab.render.bind');
+    expect(posted[0]!.message.renderId).toBe(renderId);
+
+    // After bind, colab.render.bound with the assigned renderId completes normally.
+    for (const fn of listeners.get('message') ?? []) {
+      fn({
+        source: contentWindow,
+        data: { type: 'colab.render.bound', renderId },
+      });
+    }
+    expect(states).toEqual(['ready']);
+    void handle;
+  } finally {
+    controller.abort();
+    digestSpy.mockRestore();
+    vi.unstubAllGlobals();
+  }
 });

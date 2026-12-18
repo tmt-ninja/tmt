@@ -66,8 +66,8 @@ export async function standaloneRequest(
   const wantsDesign = usesDesign(page.source);
   const base = rendererBase();
   // An exported page has no parent to send it chunks: a React page carries all of them, any other
-  // page the base alone, in load order, sealed before its own scripts run (#6085).
-  const names = react ? allRuntimeChunks() : ['base'];
+  // page the base and Tailwind compiler, in load order, sealed before its own scripts run (#6085, #8064).
+  const names = react ? allRuntimeChunks() : ['base', 'tailwind'];
   const [runtime, design, designSystem] = await Promise.allSettled([
     namedDesign
       ? undefined

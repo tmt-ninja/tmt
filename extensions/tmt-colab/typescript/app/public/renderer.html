@@ -3833,7 +3833,7 @@
           const { scripts, style } = value;
           const size = (text) =>
             typeof text === 'string' ? new TextEncoder().encode(text).byteLength : -1;
-          if (!Array.isArray(scripts) || scripts.length < 1 || scripts.length > 8) return false;
+          if (!Array.isArray(scripts) || scripts.length < 1 || scripts.length > 9) return false;
           let total = 0;
           for (const script of scripts) {
             const bytes = size(script);

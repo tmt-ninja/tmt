@@ -38,9 +38,9 @@ async function runtimeChunkFiles() {
 /** Bind one page that opted in to the bundled runtime into a renderer frame, as the app does:
  * the served base chunk and theme travel in the bind message's `runtime` field. */
 async function bindRuntimePage(page: Page, base: string, id: string, source: string) {
-  // A React page's parent sends the base, then React (#6077), as the renderer does.
+  // A React + Tailwind page's parent sends base, tailwind, then React (#6077, #8064), as the renderer does.
   const files = await runtimeChunkFiles();
-  const chunks = ['base', 'react'].map((name) =>
+  const chunks = ['base', 'tailwind', 'react'].map((name) =>
     files.find((file) => file.startsWith(`colab-runtime-${name}-`))!,
   );
   await page.evaluate(

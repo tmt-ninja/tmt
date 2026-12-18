@@ -17,8 +17,9 @@ test('the chunks provide exactly the runtime 4 UI parts and runtime 3 shared par
 
 test("each chunk's entry registers exactly the names the vector gives it", () => {
   for (const chunk of built.filter(
-    // The base and React publish the registry and `window.tmt`; they register no parts (#6077).
-    (entry) => entry.name !== 'base' && entry.name !== 'react',
+    // The base, Tailwind compiler and React publish the registry, compiler and `window.tmt`; they
+    // register no parts (#6077, #8064).
+    (entry) => entry.name !== 'base' && entry.name !== 'tailwind' && entry.name !== 'react',
   )) {
     const source = readFileSync(new URL(`../${chunk.entry}`, import.meta.url), 'utf8');
     const call = /registerChunk\('([^']+)', \{([\s\S]*?)\}\);/.exec(source);

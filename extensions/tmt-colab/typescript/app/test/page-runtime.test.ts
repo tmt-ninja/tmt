@@ -5,6 +5,7 @@ import { afterEach, expect, test, vi } from 'vite-plus/test';
 const texts = {
   'assets/colab-runtime.css': '@theme { --color-paper: #fff; }',
   'assets/colab-runtime-base-0000000000000000.js': 'window.base = 1;',
+  'assets/colab-runtime-tailwind-3333333333333333.js': 'window.tailwind = 1;',
   'assets/colab-runtime-react-4444444444444444.js': 'window.react = 1;',
   'assets/colab-runtime-ui-1111111111111111.js': 'window.ui = 1;',
   'assets/colab-runtime-docs-2222222222222222.js': 'window.docs = 1;',
@@ -18,6 +19,7 @@ vi.mock('../runtime-pin.json', () => ({
   default: {
     chunks: [
       { name: 'base', ...pinned('assets/colab-runtime-base-0000000000000000.js') },
+      { name: 'tailwind', ...pinned('assets/colab-runtime-tailwind-3333333333333333.js') },
       { name: 'react', ...pinned('assets/colab-runtime-react-4444444444444444.js') },
       { name: 'ui', ...pinned('assets/colab-runtime-ui-1111111111111111.js') },
       { name: 'docs', ...pinned('assets/colab-runtime-docs-2222222222222222.js') },
@@ -55,10 +57,11 @@ test('a page loads the base and only its named chunks, each verified once per ta
   // Without React the theme compiles Tailwind's utilities alone, with no preflight (#6077).
   expect(await loadRuntime(base)).toEqual({
     style: `${UTILITIES_ONLY}${texts['assets/colab-runtime.css']}`,
-    scripts: ['window.base = 1;'],
+    scripts: ['window.base = 1;', 'window.tailwind = 1;'],
   });
   expect(fetched.sort()).toEqual([
     'assets/colab-runtime-base-0000000000000000.js',
+    'assets/colab-runtime-tailwind-3333333333333333.js',
     'assets/colab-runtime.css',
   ]);
   fetched.length = 0;
@@ -67,6 +70,7 @@ test('a page loads the base and only its named chunks, each verified once per ta
   const withReact = await loadRuntime(base, ['docs', 'nope', 'ui', 'react']);
   expect(withReact.scripts).toEqual([
     'window.base = 1;',
+    'window.tailwind = 1;',
     'window.react = 1;',
     'window.ui = 1;',
     'window.docs = 1;',
@@ -85,7 +89,7 @@ test('a lazy chunk whose bytes differ from the pin is left out; the rest of the 
     'ui',
     'docs',
   ]);
-  expect(runtime.scripts).toEqual(['window.base = 1;', 'window.docs = 1;']);
+  expect(runtime.scripts).toEqual(['window.base = 1;', 'window.tailwind = 1;', 'window.docs = 1;']);
 });
 
 test('a base, theme or asked-for React that fails to load or verify fails the runtime, and the failure is not kept', async () => {
@@ -100,10 +104,25 @@ test('a base, theme or asked-for React that fails to load or verify fails the ru
   await expect(loadRuntime('http://127.0.0.1:4179/r/dddddddddddddddd/x/colab/')).rejects.toThrow(
     'Page runtime unavailable',
   );
-  // The verified theme is kept; the failed base is fetched again.
+  // The verified theme and tailwind chunk are kept; the failed base is fetched again.
   const fetched = serve();
-  expect((await loadRuntime(base)).scripts).toEqual(['window.base = 1;']);
+  expect((await loadRuntime(base)).scripts).toEqual(['window.base = 1;', 'window.tailwind = 1;']);
   expect(fetched).toEqual(['assets/colab-runtime-base-0000000000000000.js']);
+});
+
+test('utilities: false skips fetching and loading the tailwind compiler chunk (#8064)', async () => {
+  const fetched = serve();
+  const base = 'http://127.0.0.1:4179/r/hhhhhhhhhhhhhhhh/x/colab/';
+  const runtime = await loadRuntime(base, ['react', 'ui'], {}, { utilities: false });
+  expect(runtime).toEqual({
+    style: '',
+    scripts: ['window.base = 1;', 'window.react = 1;', 'window.ui = 1;'],
+  });
+  expect(fetched.sort()).toEqual([
+    'assets/colab-runtime-base-0000000000000000.js',
+    'assets/colab-runtime-react-4444444444444444.js',
+    'assets/colab-runtime-ui-1111111111111111.js',
+  ]);
 });
 
 test('the UI script is reused and needs no renderer download', async () => {
@@ -121,7 +140,10 @@ test('changed or oversized UI scripts are omitted and never cached', async () =>
   const base = 'http://127.0.0.1:4179/r/ffffffffffffffff/x/colab/';
   for (const altered of ['window.ui = 2;', 'window.ui = 1; too long']) {
     serve({ [path]: altered });
-    expect((await loadRuntime(base, ['ui'])).scripts).toEqual(['window.base = 1;']);
+    expect((await loadRuntime(base, ['ui'])).scripts).toEqual([
+      'window.base = 1;',
+      'window.tailwind = 1;',
+    ]);
   }
   serve();
   expect((await loadRuntime(base, ['ui'])).scripts).toContain(texts[path]);
