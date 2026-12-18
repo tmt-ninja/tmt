@@ -63,6 +63,7 @@ func BenchmarkPagePath(b *testing.B) {
 // benchServe is one private serve over a copy of the fixture.
 type benchServe struct {
 	*fixture
+	program string
 	decodes string
 	store   *storeProbe
 }
@@ -111,7 +112,7 @@ func serveBench(b *testing.B, root string) *benchServe {
 	f := serveAt(b, root, program, "")
 	must(b, f.owner.Decoder.SetDeadline(time.Minute))
 	// Bind opened the store last.
-	return &benchServe{fixture: f, decodes: program + ".io", store: lastStore.Load()}
+	return &benchServe{fixture: f, program: program, decodes: program + ".io", store: lastStore.Load()}
 }
 
 // runDecoder is the child entry. Beside a benchmark's program it also
@@ -255,14 +256,17 @@ func benchSize(b *testing.B, s *benchServe) {
 	b.ReportMetric(float64(file), "db-file-B")
 }
 
-// benchFold reads through a new owner each time, as the first read of a page
-// after a start or a change does.
+// benchFold reads through a decoder that remembers nothing, as the first read
+// of a page after a start does.
 func benchFold(b *testing.B, s *benchServe) {
 	s.measure(b, func() {
 		s.writer.Lock()
 		defer s.writer.Unlock()
-		first := page.Owner{Store: s.owner.Store, Key: s.owner.Key, Decoder: s.owner.Decoder}
-		_, err := first.Read(b.Context(), id(1))
+		decoder, err := colabdecoder.NewOwner(s.program)
+		must(b, err)
+		must(b, decoder.SetDeadline(time.Minute))
+		first := page.Owner{Store: s.owner.Store, Key: s.owner.Key, Decoder: decoder}
+		_, err = first.Read(b.Context(), id(1))
 		must(b, err)
 	})
 }

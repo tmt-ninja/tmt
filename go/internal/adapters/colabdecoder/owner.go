@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
@@ -23,10 +24,14 @@ var (
 	ErrCleanupBlocked = errors.New("Colab decoder cleanup is unconfirmed")
 )
 
-// Owner runs one decoder child at a time for one page owner. A child that
-// may have survived its invocation blocks every later one.
+// Owner runs one decoder child at a time for one page owner; concurrent
+// callers wait their turn. A child that may have survived its invocation
+// blocks every later one.
 type Owner struct {
-	program  string
+	program string
+	memo    memo
+
+	child    sync.Mutex // held for one child, and for the fields below
 	deadline time.Duration
 	blocked  bool
 }
@@ -44,6 +49,8 @@ func (o *Owner) SetDeadline(deadline time.Duration) error {
 	if deadline <= 0 {
 		return ErrInvalidInput
 	}
+	o.child.Lock()
+	defer o.child.Unlock()
 	o.deadline = deadline
 	return nil
 }
@@ -67,7 +74,7 @@ type Decoded struct {
 
 // Decode projects a batch. A batch with Records also returns the update that
 // writes them; a read returns no merged state, which costs as much again as
-// applying the updates (#8101).
+// applying the updates (#8101). A read of bytes decoded before needs no child.
 func (o *Owner) Decode(batch Batch, stop func() bool) (Decoded, error) {
 	return o.request(batch, false, false, stop)
 }
@@ -84,28 +91,40 @@ func (o *Owner) RebuildContent(updates [][]byte, stop func() bool) (Decoded, err
 }
 
 func (o *Owner) request(batch Batch, mergeOnly, rebuild bool, stop func() bool) (Decoded, error) {
-	if o.blocked {
-		return Decoded{}, ErrCleanupBlocked
-	}
-	total := len(batch.Baseline)
-	for _, update := range batch.Updates {
-		total += len(update)
-	}
 	if batch.Records != nil && (mergeOnly || batch.Namespace != "own" || len(batch.Records) > MaxStateBytes || validateOwnRecords(batch.Records) != nil) {
 		return Decoded{}, ErrInvalidInput
 	}
-	if total > MaxStateBytes || len(batch.Updates) > MaxUpdates ||
+	if batch.size() > MaxStateBytes || len(batch.Updates) > MaxUpdates ||
 		batch.Namespace != "content" && batch.Namespace != "own" {
 		return Decoded{}, ErrInvalidInput
+	}
+	read := batch.projectOnly(mergeOnly)
+	if read {
+		if decoded, ok := o.memo.get(batch); ok {
+			return decoded, nil
+		}
+	}
+	o.child.Lock()
+	defer o.child.Unlock()
+	if read {
+		// Another caller may have decoded it while this one waited.
+		if decoded, ok := o.memo.get(batch); ok {
+			return decoded, nil
+		}
 	}
 	input := wireBatch(batch, mergeOnly, rebuild)
 	stdout, err := o.run(input, stop)
 	if err != nil {
 		return Decoded{}, err
 	}
-	return admitReply(stdout, batch, sha256.Sum256(input), mergeOnly, rebuild)
+	decoded, err := admitReply(stdout, batch, sha256.Sum256(input), mergeOnly, rebuild)
+	if err == nil && read {
+		o.memo.put(batch, decoded)
+	}
+	return decoded, err
 }
 
+// run requires the child lock.
 func (o *Owner) run(input []byte, stop func() bool, command ...string) ([]byte, error) {
 	if o.blocked {
 		return nil, ErrCleanupBlocked
@@ -161,6 +180,14 @@ func wireBatch(batch Batch, mergeOnly, rebuild bool) []byte {
 		out = append(out, `,"rebuild":true`...)
 	}
 	return append(out, '}')
+}
+
+func (b Batch) size() int {
+	n := len(b.Baseline)
+	for _, update := range b.Updates {
+		n += len(update)
+	}
+	return n
 }
 
 // projectOnly reports a plain read, whose reply leaves the merged state out.

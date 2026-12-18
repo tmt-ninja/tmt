@@ -83,11 +83,12 @@ Every check of a browser's read reopens the device's admission and the page's cu
 needs the page's fold again only when that revision changed. A page socket runs object requests
 beside its document frames (`serve/lanes.go`), so an answer's receipt does not wait behind images.
 
-`page.Owner` keeps the folds of the last few pages in memory (`page/views.go`, at most 8 pages and
-32 MiB of decrypted updates). Every read still loads and verifies the page's current snapshot; a
-retained fold saves only the decoder children, and only when revision, epoch secret, baseline,
-device certificates and revocations are all unchanged. Each caller gets its own projection. Only a
-read that needs the decoder takes the serve's writer.
+Decoding depends only on its input bytes, so `colabdecoder.Owner` remembers its last projections by
+their exact input (`memo.go`, at most 64 inputs and 32 MiB, in memory only). Every read still loads,
+verifies and decrypts the page's current snapshot; a remembered input saves only the child. A content
+edit's child already replayed the page with the edit, so the read after its commit starts none, and an
+appended answer decodes only its own stream. Each caller gets its own projection. The owner runs one
+child at a time, and an attachment read does not take the serve's writer.
 
 The local CLI reads attachments through the serve's owner-only attachment route
 in `go/internal/adapters/colab/serve`. Reads require an established object channel.

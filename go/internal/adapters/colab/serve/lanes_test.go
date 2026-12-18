@@ -115,10 +115,9 @@ func TestOnlyDocumentRequestsWaitForASave(t *testing.T) {
 	}
 }
 
-// The writer is held for as long as another page is folded or saved. A page
-// whose fold is retained answers an attachment read without it, and only to
-// a device the page still admits.
-func TestAnUnchangedPageResolvesAttachmentsBesideASave(t *testing.T) {
+// The writer is held for as long as a page is saved. An attachment read
+// answers without it, and only to a device the page still admits.
+func TestAttachmentsResolveBesideASave(t *testing.T) {
 	f, _ := lanePage(t)
 	f.writer.Lock()
 	_, err := f.owner.Read(t.Context(), id(1))
@@ -146,7 +145,7 @@ func TestAnUnchangedPageResolvesAttachmentsBesideASave(t *testing.T) {
 	folded := p.objects.fold != nil && stranger.objects.fold == nil
 	f.writer.Unlock()
 	if admitted == nil || !errors.Is(refused, objectchannel.ErrDenied) || !folded {
-		t.Fatal("wrong admission on a retained fold", admitted, refused, folded)
+		t.Fatal("wrong admission beside a save", admitted, refused, folded)
 	}
 }
 

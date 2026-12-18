@@ -29,7 +29,6 @@ type Owner struct {
 	Store   *colabstore.Store
 	Key     *colabstore.Keyring
 	Decoder *colabdecoder.Owner
-	views   views
 }
 type Writer struct {
 	ID   string
@@ -149,26 +148,15 @@ func openEntry(p *colabstore.PageSnapshot, e colabstore.Envelope, checkpoint boo
 	return obj.OpenFold(expected, e.Stream.ID, p.Secret, signer.SigningKey)
 }
 
-// Read returns the page's current view. It folds the page only when the store
-// no longer holds exactly what the last fold decoded.
+// Read folds the page as the store holds it now. The decoder remembers what it
+// decoded last, so a page read again, or read after this owner's own edit,
+// needs no decoder child.
 func (o *Owner) Read(ctx context.Context, page string) (*View, error) {
 	p, err := o.Store.Snapshot(ctx, o.Key, page)
 	if err != nil {
 		return nil, err
 	}
-	if p.Authority.Policy.Deleted {
-		o.views.drop(page)
-		return nil, ErrInvalid
-	}
-	if v := o.views.at(p); v != nil {
-		return v, nil
-	}
-	v, err := o.foldSnapshot(ctx, p)
-	if err != nil {
-		return nil, err
-	}
-	o.views.retain(v)
-	return v, nil
+	return o.foldSnapshot(ctx, p)
 }
 func (o *Owner) foldSnapshot(ctx context.Context, p *colabstore.PageSnapshot) (*View, error) {
 	if p.Authority.Policy.Deleted {

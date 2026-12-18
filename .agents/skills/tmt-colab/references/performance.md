@@ -11,7 +11,7 @@ export TMT_COLAB_BENCH_FIXTURES="$(mktemp -d)"
 env -u TMUX -u TMUX_PANE go test ./internal/adapters/colab/serve -run '^$' \
   -bench 'PagePath/normal' -benchtime 20x
 env -u TMUX -u TMUX_PANE go test ./internal/adapters/colab/serve -run '^$' \
-  -bench 'PagePath/heavy/(size|fold|read|open|edit|answer)' -benchtime 7x
+  -bench 'PagePath/heavy/(build|size|fold|read|open|edit|answer)' -benchtime 7x
 env -u TMUX -u TMUX_PANE go test ./internal/adapters/colab/serve -run '^$' \
   -bench 'PagePath/heavy/images' -benchtime 2x
 ```
@@ -30,7 +30,7 @@ Remote or real space is involved.
 | Operation | What one run is                                                                    |
 | --------- | ---------------------------------------------------------------------------------- |
 | size      | No timing: stored state beside the blocks still shown                              |
-| fold      | The first read of the page, by an owner that retains nothing                       |
+| fold      | The first read of the page, by a decoder that remembers nothing                    |
 | read      | Another read of the same, unchanged page                                           |
 | open      | Dial, hello and catch-up, with every frame acknowledged at once                    |
 | edit      | One block insert, from send to result                                              |
