@@ -246,7 +246,9 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 		a.paintControlsRule(buffer, tui.Rect{X: area.X, Y: area.Y, Width: area.Width, Height: ruleHeight})
 	}
 	rows := a.rows()
-	if a.tab == TabAgents && area.Height >= 7 && area.Width >= 24 {
+	// Leave space for two complete squad/member pairs and the range
+	// line. On a short stack the summary would hide the first parent.
+	if a.tab == TabAgents && area.Height >= ruleHeight+headerHeight+6 && area.Width >= 24 {
 		height := uint16(1)
 		if area.Height >= 15 {
 			height = 2

@@ -115,13 +115,8 @@ func (p *convPaint) header(sender exchangeSender, recipient, stamp string, muted
 	same := !muted && sender.name != "" && sender == p.previousSender && recipient == p.previousRecipient
 	p.previousSender, p.previousRecipient = sender, recipient
 	line := exchangeHeader(sender, recipient, stamp, p.readOnly, width, p.look)
-	if same && !p.readOnly && len(line.Spans) == 6 {
-		// Keep the author and timestamp on every message, including when
-		// scrolling into a run of consecutive messages from the same author.
-		n := line.Spans[2].Width() + line.Spans[3].Width()
-		line.Spans[2] = tui.StyledSpan(strings.Repeat(" ", n), p.look.role(clistyle.RoleDim))
-		line.Spans = slices.Delete(line.Spans, 3, 4)
-	}
+	// A jump or scroll can make any header the first visible one. Keep
+	// both endpoints even when consecutive messages share the same route.
 	if show {
 		at := 0
 		if len(line.Spans) > 0 && line.Spans[0].Content == " " {

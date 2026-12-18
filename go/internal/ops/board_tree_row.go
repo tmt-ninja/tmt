@@ -248,11 +248,11 @@ func paintTreeRow(buffer *tui.Buffer, area tui.Rect, slots []fieldSlot, row *tre
 				rect := tui.NewRect(cell.X+uint16(offset), cell.Y, 3, 1)
 				painted.label = &rect
 			}
-			// Give labels and leads fixed tracks on wider columns. A label
+			// Give labels a fixed track on wider columns. A label
 			// change must not shift the member name under the pointer.
 			align := member && int(cell.Width) >= offset+17
 			lead, labelRoom := 0, 0
-			if row.source.Lead || align {
+			if row.source.Lead {
 				lead = 1
 			}
 			if showLabel || (align && row.alignLabels) {
@@ -270,7 +270,10 @@ func paintTreeRow(buffer *tui.Buffer, area tui.Rect, slots []fieldSlot, row *tre
 					first = clistyle.DisplayWidth(string(r))
 				}
 				minimum := first
-				if clistyle.DisplayWidth(name) > available {
+				if member && row.squads > 1 {
+					// Keep the membership count ahead of the optional open hint.
+					minimum = clistyle.DisplayWidth(name)
+				} else if clistyle.DisplayWidth(name) > available {
 					minimum++
 				}
 				if first > 0 && available >= minimum && nameWidth > hint.Width() {

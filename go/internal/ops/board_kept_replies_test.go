@@ -11,6 +11,29 @@ func keptItem(key string, at uint64) keptSummary {
 	return keptSummary{key: key, member: "m1", atMS: at, excerpt: "excerpt " + key}
 }
 
+func TestKeptHeadersRetainBothEndpoints(t *testing.T) {
+	for _, scene := range []string{"kept-reply-list", "kept-reply-jumped"} {
+		for _, width := range []uint16{100, 160} {
+			a := sceneCaseAt(t, scene, boardLooks()[0].look, [2]uint16{width, 36})
+			b := tui.EmptyBuffer(tui.NewRect(0, 0, width, 36))
+			a.renderFrame(b)
+			lines, _ := encodeFrame(b)
+			headers := 0
+			for _, line := range lines {
+				if strings.Contains(line, "Owner") && strings.Contains(line, "ago") {
+					headers++
+					if !strings.Contains(line, "Owner → worker") {
+						t.Fatalf("%s %d lost route on jump: %q", scene, width, line)
+					}
+				}
+			}
+			if headers == 0 {
+				t.Fatalf("%s %d: no owner header", scene, width)
+			}
+		}
+	}
+}
+
 func TestKeepHoverLeavesMessageTextUntouched(t *testing.T) {
 	for _, look := range boardLooks() {
 		t.Run(look.name, func(t *testing.T) {

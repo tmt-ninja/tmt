@@ -10,6 +10,29 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
 
+func TestAgentsMultiSquadKeepsBothLinksWithParents(t *testing.T) {
+	for _, width := range []uint16{100, 160} {
+		a := sceneCaseAt(t, "agents-multi-squad", boardLooks()[0].look, [2]uint16{width, 36})
+		b := tui.EmptyBuffer(tui.NewRect(0, 0, width, 36))
+		a.renderFrame(b)
+		lines, _ := encodeFrame(b)
+		parents := []string{"infra", "product"}
+		seen := 0
+		for i, line := range lines {
+			if !strings.Contains(line, "worker ×2") {
+				continue
+			}
+			if i == 0 || seen >= len(parents) || !strings.Contains(lines[i-1], "▾ "+parents[seen]) || !strings.Contains(line, "└─ worker ×2") {
+				t.Fatalf("%d: link without its parent or inconsistent indent at row %d: %q", width, i, line)
+			}
+			seen++
+		}
+		if seen != len(parents) {
+			t.Fatalf("%d: got %d links, want both", width, seen)
+		}
+	}
+}
+
 func TestAgentsToolbarSearchAndMenus(t *testing.T) {
 	a := liveScene(t, "live-providers", boardLooks()[0].look)
 	draw := func(w uint16) *tui.Buffer {
