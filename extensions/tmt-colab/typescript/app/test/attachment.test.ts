@@ -63,6 +63,7 @@ it('matches native page tokens and object namespaces from independent signed pos
         entry.namespace,
       );
     expect(await objects.revision(), vector.name).toBe(vector.token);
+    expect(await objects.contentRevision(), vector.name).toBe(vector.contentToken);
     const namespace = await attachmentNamespace(vector.space, vector.page);
     expect([...namespace].map((b) => b.toString(16).padStart(2, '0')).join('')).toBe(
       corpus.namespace,

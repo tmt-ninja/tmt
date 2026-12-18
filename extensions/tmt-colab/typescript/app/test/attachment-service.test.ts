@@ -24,6 +24,7 @@ async function fixture(
   options: {
     script?: Script;
     revision?: () => string;
+    contentRevision?: () => string;
     payloadBytes?: number;
     /** What a connection reopened for the object channel answers; none offers no reopen. */
     replacement?: Script;
@@ -56,7 +57,7 @@ async function fixture(
 }
 function connect(
   signer: CryptoKeyPair,
-  options: { revision?: () => string; payloadBytes?: number },
+  options: { revision?: () => string; contentRevision?: () => string; payloadBytes?: number },
   script: Script | undefined,
 ) {
   const calls: AttachmentObjectRequest[] = [];
@@ -129,6 +130,7 @@ function connect(
     attachmentSnapshot: async () => ({
       admission,
       revision: options.revision?.() ?? `v1:${hex(64)}`,
+      contentRevision: options.contentRevision?.() ?? `v1:${hex(64)}`,
     }),
   } as unknown as Connection;
   return { connection, calls, admission, deadlines };
@@ -280,6 +282,24 @@ it('refuses before sealing when the backend cannot recover by original id or the
     .catch((e) => e);
   expect(b.failure).toEqual({ kind: 'refused', reason: 'too-large' });
   expect(small.calls.map((c) => c.method)).toEqual(['config']);
+});
+
+it('a document attachment is fenced by the content revision, not the page revision', async () => {
+  let revision = `v1:${hex(64)}`,
+    contentRevision = revision;
+  const { service } = await fixture({
+    revision: () => revision,
+    contentRevision: () => contentRevision,
+  });
+  const source = 'Page source';
+  const stored = await service.upload(input(10), { kind: 'document', source }, () => {});
+  // A comment or an agent's answer moves the page revision alone (#8151).
+  revision = `v1:${'cd'.repeat(32)}`;
+  const commented = await service.publication([stored], source).catch((e) => e);
+  expect(commented).not.toBeInstanceOf(AttachmentStaleError);
+  contentRevision = `v1:${'ef'.repeat(32)}`;
+  const edited = await service.publication([stored], source).catch((e) => e);
+  expect(edited).toBeInstanceOf(AttachmentStaleError);
 });
 
 it('a message attachment is fenced by the membership head, not the page revision', async () => {

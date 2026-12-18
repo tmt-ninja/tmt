@@ -168,7 +168,10 @@ def generate():
                 cuts.append(dict(pageId=page,epoch='1',namespace=ns,cut=b64(cut)))
         head_hash=bytes([7])*32
         token='v1:'+sha(lp(b'tmt-colab-page-revision-v1',space.encode(),page.encode(),b'7',head_hash,b'1',wire(cuts).encode())).hex()
-        revisions.append(dict(name=name,space=space,page=page,epoch='1',writer=author,revision='7',headHash=b64(head_hash),entries=entries,cuts=cuts,token=token))
+        # An upload's base: the page without its own streams, or a content stream nobody wrote.
+        content=[c for c in cuts if c['namespace']=='content' and any(e['namespace']=='content' for e in entries)]
+        content_token='v1:'+sha(lp(b'tmt-colab-page-revision-v1',space.encode(),page.encode(),b'7',head_hash,b'1',wire(content).encode())).hex()
+        revisions.append(dict(name=name,space=space,page=page,epoch='1',writer=author,revision='7',headHash=b64(head_hash),entries=entries,cuts=cuts,token=token,contentToken=content_token))
     # Runtime policy answers remain Colab-owned, opaque to Remote/the wire leaf.
     # No labels, creator or full descriptor enter the persisted Remote binding.
     channel_policies=[]

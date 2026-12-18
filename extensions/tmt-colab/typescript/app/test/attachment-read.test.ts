@@ -163,6 +163,7 @@ async function fixture(expiredCreator = false) {
         objects,
         projection: structuredClone(projection),
         revision: await objects.revision(),
+        contentRevision: await objects.contentRevision(),
       };
     },
   };
@@ -279,13 +280,13 @@ async function fixture(expiredCreator = false) {
             attachmentId: d.attachmentId,
             descriptorHash: hex(await c.attachment.attachmentHash(d)),
             source: d.source,
-            baseRevision: await objects.revision(),
+            baseRevision: await objects.contentRevision(),
           }),
         }
       : await prepareAttachmentPublication(
           owner,
           d,
-          await objects.revision(),
+          await objects.contentRevision(),
           backend,
           deadline(),
           'private',
@@ -412,7 +413,7 @@ it('fences publication and reads exact authenticated document/Chat/annotation re
 
 it('the object adapter verifies complete committed ciphertext before preparing publication', async () => {
   const f = await fixture(),
-    base = await f.objects.revision(),
+    base = await f.objects.contentRevision(),
     deadline = f.deadline();
   const original = await FrozenAttachmentUpload.capture(
     f.d,
@@ -473,7 +474,7 @@ it('the object adapter verifies complete committed ciphertext before preparing p
     'private',
   );
   expect(record).toMatchObject({ root: 'intents', key: f.d.attachmentId });
-  expect(await f.objects.revision()).toBe(base);
+  expect(await f.objects.contentRevision()).toBe(base);
   expect(methods).toEqual(['begin', 'part', 'commit', 'verify']);
   damaged = true;
   await expect(
@@ -487,7 +488,7 @@ it('the object adapter verifies complete committed ciphertext before preparing p
     ),
   ).rejects.toThrow();
   expect(methods).toEqual(['begin', 'part', 'commit', 'verify', 'verify']);
-  expect(await f.objects.revision()).toBe(base);
+  expect(await f.objects.contentRevision()).toBe(base);
 });
 it('keeps archive reads, rejects archive publication, deletion and head-change races', async () => {
   const f = await fixture();
@@ -515,7 +516,7 @@ it('keeps archive reads, rejects archive publication, deletion and head-change r
     prepareAttachmentPublication(
       f.owner,
       f.d,
-      await f.objects.revision(),
+      await f.objects.contentRevision(),
       f.backend,
       f.deadline(),
       'private',
@@ -560,7 +561,7 @@ it('requires the original cut-admitted creation proof and one unexpired read bud
     prepareAttachmentPublication(
       positive.owner,
       positive.d,
-      await positive.objects.revision(),
+      await positive.objects.contentRevision(),
       positive.backend,
       performance.now() - 1,
       'private',
@@ -592,6 +593,7 @@ it('admits expired original attachment/comment creators while refusing an expire
       objects,
       projection: structuredClone(view),
       revision: await objects.revision(),
+      contentRevision: await objects.contentRevision(),
     }),
   };
   const ordinary = view.own[f.creator].messages['00000000-0000-4000-8000-000000000095:1'];
@@ -648,6 +650,7 @@ it('historical ciphertext uses a detached actual Worker and never substitutes or
     objects: liveObjects,
     projection: { source: 'Live source', title: 'Live title' },
     revision: await liveObjects.revision(),
+    contentRevision: await liveObjects.contentRevision(),
   };
   const originalKey = a.readRoot('1'),
     head = a.head;

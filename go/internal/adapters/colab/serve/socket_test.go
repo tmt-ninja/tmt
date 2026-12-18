@@ -1225,12 +1225,21 @@ func TestUploadRechecksDocument(t *testing.T) {
 	check := p.objectAuthority(scope{f.Space(), id(1), "1"})
 	snap, err := f.owner.Store.Snapshot(t.Context(), f.owner.Key, id(1))
 	must(t, err)
-	d := colabmodel.AttachmentDescriptor{Space: f.Space(), Page: id(1), AuthorDevice: id(4), Epoch: "1", MembershipRevision: number(snap.Authority.Head.Revision), Source: colabmodel.AttachmentSource{Kind: "document", SourceDigest: fmt.Sprintf("%x", sha256.Sum256([]byte("first")))}}
-	_, err = check(t.Context(), objects.MethodBegin, d, snap.Revision)
+	base, err := snap.ContentRevision()
 	must(t, err)
+	d := colabmodel.AttachmentDescriptor{Space: f.Space(), Page: id(1), AuthorDevice: id(4), Epoch: "1", MembershipRevision: number(snap.Authority.Head.Revision), Source: colabmodel.AttachmentSource{Kind: "document", SourceDigest: fmt.Sprintf("%x", sha256.Sum256([]byte("first")))}}
+	// A page opened before the base changed names the whole revision: refused, never attached.
+	if _, err = check(t.Context(), objects.MethodBegin, d, snap.Revision); !errors.Is(err, objectchannel.ErrStale) {
+		t.Fatal(err)
+	}
+	for _, method := range []objects.Method{objects.MethodBegin, objects.MethodPart, objects.MethodCommit, objects.MethodStatus} {
+		f.comment(t, f.local, 60+int(method))
+		_, err = check(t.Context(), method, d, base)
+		must(t, err)
+	}
 	changed := d
 	changed.Source.SourceDigest = strings.Repeat("0", 64)
-	if _, err = check(t.Context(), objects.MethodStatus, changed, snap.Revision); !errors.Is(err, objectchannel.ErrStale) {
+	if _, err = check(t.Context(), objects.MethodStatus, changed, base); !errors.Is(err, objectchannel.ErrStale) {
 		t.Fatal(err)
 	}
 	c := f.dial(t, 4)
@@ -1238,7 +1247,7 @@ func TestUploadRechecksDocument(t *testing.T) {
 	if got := receive(t, c, "saveresult"); got["state"] != "committed" {
 		t.Fatal(got)
 	}
-	if _, err = check(t.Context(), objects.MethodCommit, d, snap.Revision); !errors.Is(err, objectchannel.ErrStale) {
+	if _, err = check(t.Context(), objects.MethodCommit, d, base); !errors.Is(err, objectchannel.ErrStale) {
 		t.Fatal(err)
 	}
 }

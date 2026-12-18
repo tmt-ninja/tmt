@@ -8796,7 +8796,8 @@ and then the `meta.attachments` change bound to the sealed source digest, each t
 writer. Progress is read from the page and the backend, never remembered, so a retry never uploads
 or publishes twice. The captured base is the page's content: its content streams, epoch and
 membership head. A comment or an agent's answer moves the page revision and not the base, so it
-refuses nothing. A page edited after sealing, at any step before the list is
+refuses nothing. A browser's upload to the document names the same base, computed from its own
+admitted streams (`contentToken` in `vectors/attachment-v1.json`). A page edited after sealing, at any step before the list is
 published, is a terminal `COLAB_STALE_BASE`: the serve discards the uploaded original, disposes the
 slot and lists nothing. `--resume` of that slot is refused; the next attach opens a new slot and
 never re-authors silently.

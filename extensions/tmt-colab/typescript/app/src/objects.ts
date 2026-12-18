@@ -227,41 +227,48 @@ export class Objects {
   }
   /** The ordered page cuts without the space-wide membership head. */
   cuts(): string {
-    const a = this.admission;
-    const cuts = (['content', 'own'] as const).flatMap((namespace) =>
-      [...this.#heads.keys()].sort().map((streamId) => {
-        const prefix = this.#prefixes.get(streamId),
-          checkpointHash = prefix?.checkpoints.get(namespace) ?? null,
-          checkpointSeq = checkpointHash ? prefix!.head.seq.toString() : '0',
-          position = this.#positions.get(`${streamId}:${namespace}`),
-          atCheckpoint =
-            position !== undefined && checkpointHash !== null && position.seq === checkpointSeq;
-        return {
-          pageId: a.page,
-          epoch: this.epoch,
-          namespace,
-          cut: encodeBinary(
-            streamCut.input({
-              streamId,
-              namespace,
-              checkpointHash,
-              checkpointSeq,
-              tailHeadSeq: position?.seq ?? '0',
-              tailHeadHash: atCheckpoint
-                ? prefix!.head.hash
-                : position
-                  ? binary(position.envelopeHash, 32, 32)
-                  : new Uint8Array(32),
-            }),
-          ),
-        };
-      }),
-    );
-    return JSON.stringify(cuts);
+    return JSON.stringify([...this.#cuts('content'), ...this.#cuts('own')].map(({ cut }) => cut));
+  }
+  #cuts(namespace: 'content' | 'own') {
+    return [...this.#heads.keys()].sort().map((streamId) => {
+      const prefix = this.#prefixes.get(streamId),
+        checkpointHash = prefix?.checkpoints.get(namespace) ?? null,
+        checkpointSeq = checkpointHash ? prefix!.head.seq.toString() : '0',
+        position = this.#positions.get(`${streamId}:${namespace}`),
+        atCheckpoint =
+          position !== undefined && checkpointHash !== null && position.seq === checkpointSeq,
+        tailHeadSeq = position?.seq ?? '0';
+      const cut = streamCut.input({
+        streamId,
+        namespace,
+        checkpointHash,
+        checkpointSeq,
+        tailHeadSeq,
+        tailHeadHash: atCheckpoint
+          ? prefix!.head.hash
+          : position
+            ? binary(position.envelopeHash, 32, 32)
+            : new Uint8Array(32),
+      });
+      return {
+        written: tailHeadSeq !== '0',
+        cut: { pageId: this.admission.page, epoch: this.epoch, namespace, cut: encodeBinary(cut) },
+      };
+    });
   }
   /** Native page::token parity: namespace order, stream order and exact cuts,
    * including the empty namespace of a shared per-device author chain. */
-  async revision(): Promise<string> {
+  revision(): Promise<string> {
+    return this.#token(this.cuts());
+  }
+  /** Native `ContentRevision` parity: the page without what is said about it. It moves with any
+   * writer's content, the epoch and the membership head, and not with a comment or an answer. A
+   * stream that never wrote content is left out. */
+  contentRevision(): Promise<string> {
+    const written = this.#cuts('content').filter((value) => value.written);
+    return this.#token(JSON.stringify(written.map(({ cut }) => cut)));
+  }
+  async #token(cuts: string): Promise<string> {
     const a = this.admission,
       head = a.head;
     requireValue(head !== null);
@@ -273,7 +280,7 @@ export class Objects {
         text(head.revision.toString()),
         head.hash.slice(),
         text(this.epoch),
-        text(this.cuts()),
+        text(cuts),
       ),
     );
     return `v1:${[...bytes].map((b) => b.toString(16).padStart(2, '0')).join('')}`;
