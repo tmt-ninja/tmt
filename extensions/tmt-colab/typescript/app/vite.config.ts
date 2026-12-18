@@ -1,9 +1,9 @@
 import { lintConfig } from '../../../../typescript/scripts/lint-config.mjs';
 import { bundledLicenseOutput } from '../../../../typescript/scripts/bundled-license-output.mjs';
-import { build, defineConfig } from 'vite-plus';
+import { build, defineConfig, minifySync } from 'vite-plus';
 import { RENDERER_POLICY } from './test/document-policy.js';
 import { componentPreview } from './component-preview.ts';
-import { readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -136,6 +136,24 @@ ${dispose}`,
   };
 }
 
+/**
+ * Minify the single inline `<script>` in `renderer.html` during the app build (#8064).
+ * Constant folding can turn `'<' + '!--'` into `'<!--'`, which puts HTML5's `<script>` tokenizer
+ * into Script Data Escaped State (and any later `'<script'` into Double Escaped State so the
+ * closing `</script>` stops closing the tag). Escape every `'<!--'` as `'\x3c!--'` and fail closed.
+ */
+export function minifyRendererHtml(source: string): string {
+  const match = source.match(/<script>([\s\S]*?)<\/script>/);
+  if (!match) throw new Error('Expected one inline <script> in dist/renderer.html');
+  const minified = minifySync('renderer.js', match[1]!);
+  if (minified.errors.length > 0)
+    throw new Error(`Failed to minify dist/renderer.html: ${minified.errors[0]!.message}`);
+  const safeCode = minified.code.replaceAll('<!--', '\\x3c!--');
+  if (/<!--|<\/script/i.test(safeCode))
+    throw new Error('Minified dist/renderer.html script contains <!-- or </script');
+  return source.replace(match[0], () => `<script>${safeCode}</script>`);
+}
+
 export default defineConfig(({ mode }) => ({
   lint: lintConfig,
   fmt: {
@@ -244,6 +262,17 @@ export default defineConfig(({ mode }) => ({
       },
     },
     {
+      name: 'colab-minify-renderer',
+      apply: 'build',
+      closeBundle() {
+        if (mode === 'runtime' || mode === 'reader' || mode === 'module' || mode === 'recovery')
+          return;
+        const rendererPath = fileURLToPath(new URL('./dist/renderer.html', import.meta.url));
+        if (!existsSync(rendererPath)) return;
+        writeFileSync(rendererPath, minifyRendererHtml(readFileSync(rendererPath, 'utf8')));
+      },
+    },
+    {
       name: 'colab-renderer-policy',
       configureServer: (server) => rendererPolicy(server, false),
       configurePreviewServer: mode === 'e2e' ? (server) => rendererPolicy(server, true) : undefined,
@@ -273,6 +302,7 @@ export default defineConfig(({ mode }) => ({
     mode === 'recovery'
       ? {
           emptyOutDir: false,
+          copyPublicDir: false,
           lib: {
             entry: new URL('./src/guidance.ts', import.meta.url).pathname,
             formats: ['es'],

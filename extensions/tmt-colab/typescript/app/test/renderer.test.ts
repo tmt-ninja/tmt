@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { expect, test, vi } from 'vite-plus/test';
+import { minifyRendererHtml } from '../vite.config.js';
 import { shareParentPageViews } from '../src/parent-page-view.js';
 import {
   admitOutline,
@@ -688,4 +689,69 @@ test('mountRenderer ignores frame messages arriving before captureRender resolve
     digestSpy.mockRestore();
     vi.unstubAllGlobals();
   }
+});
+
+test('needsColabPageUi skips the 139 KB pageUi stylesheet for pinned-DS and plain mockups only (#8064)', () => {
+  const usesDesignMatch = script.match(/const usesDesign = [^;]+;/);
+  const predicateMatch = script.match(
+    /\/\/ BEGIN NEEDS COLAB PAGE UI([\s\S]*?)\/\/ END NEEDS COLAB PAGE UI/,
+  );
+  expect(usesDesignMatch).toBeTruthy();
+  expect(predicateMatch).toBeTruthy();
+  const needsColabPageUi = runInNewContext(
+    `${usesDesignMatch![0]}\n${predicateMatch![1]}\nneedsColabPageUi`,
+    {},
+  ) as (inlinePreview: boolean, hasPinnedDesign: boolean, source: string) => boolean;
+
+  // Full pages always receive Colab's full pageUi stylesheet.
+  expect(needsColabPageUi(false, false, '<p>Plain page</p>')).toBe(true);
+  expect(needsColabPageUi(false, true, '<tmt-ui-button>Save</tmt-ui-button>')).toBe(true);
+
+  // Mockups with a pinned design system bring their own ds.style and skip pageUi.
+  expect(needsColabPageUi(true, true, '<tmt-ui-button>Save</tmt-ui-button>')).toBe(false);
+  expect(
+    needsColabPageUi(true, true, '<div class="p-4"><tmt-ui-badge>Live</tmt-ui-badge></div>'),
+  ).toBe(false);
+
+  // Plain HTML/CSS mockups without Colab UI classes skip pageUi.
+  expect(needsColabPageUi(true, false, '<div class="card">Hello</div>')).toBe(false);
+
+  // Mockups without a pinned DS that use Colab's built-in page UI keep pageUi.
+  expect(needsColabPageUi(true, false, '<button class="tmt-ui-button">Save</button>')).toBe(true);
+  expect(needsColabPageUi(true, false, '<tmt-icon name="check"></tmt-icon>')).toBe(true);
+
+  // The pageUi prefix before @layer tmt-starter{ preserves @layer order and colab-frame canvas rules.
+  const pageUiMatch = script.match(/const pageUi =\s*'([\s\S]*?)';/);
+  expect(pageUiMatch).toBeTruthy();
+  const starterAt = pageUiMatch![1]!.indexOf('@layer tmt-starter{');
+  expect(starterAt).toBeGreaterThan(0);
+  const prefix = pageUiMatch![1]!.slice(0, starterAt);
+  expect(prefix).toContain('@layer colab-frame,tmt-starter,theme,base,tmt-ui,tmt-ds-scope;');
+  expect(prefix).toContain(':root[data-colab-design]');
+});
+
+test('minifyRendererHtml escapes constant-folded <!-- and rejects unsafe or broken scripts (#8064)', () => {
+  // Real renderer.html shrinks, has zero <!-- or </script inside its <script>, and stays valid JS.
+  const built = minifyRendererHtml(html);
+  expect(built.length).toBeLessThan(html.length);
+  const builtScript = built.match(/<script>([\s\S]*?)<\/script>/)![1]!;
+  expect(builtScript).not.toMatch(/<!--|<\/script/i);
+  expect(() => runInNewContext(`(() => { return; ${builtScript} })()`, {})).not.toThrow();
+
+  // Constant-folded '<' + '!--' and '<' + '/script>' never emit raw <!-- or </script in the
+  // <script> body, while still evaluating to the exact strings at runtime.
+  const folded = minifyRendererHtml(
+    '<!doctype html><body><script>globalThis.__out = "<" + "!--" + "<script>" + "<" + "/script>";</script></body>',
+  );
+  const foldedScript = folded.match(/<script>([\s\S]*?)<\/script>/)![1]!;
+  expect(foldedScript).not.toMatch(/<!--|<\/script/i);
+  const sandbox: { __out?: string } = {};
+  runInNewContext(foldedScript, sandbox);
+  expect(sandbox.__out).toBe('<!--<script></script>');
+
+  // Missing <script> or syntax error fails closed.
+  expect(() => minifyRendererHtml('<!doctype html><body>no script</body>')).toThrow();
+  expect(() =>
+    minifyRendererHtml('<!doctype html><body><script>function (</script></body>'),
+  ).toThrow();
 });

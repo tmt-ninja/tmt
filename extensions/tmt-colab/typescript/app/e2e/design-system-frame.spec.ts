@@ -1340,3 +1340,80 @@ for (const theme of ['light', 'dark'] as const)
     await expect.poll(() => color(true)).toBe(brand);
     await expect.poll(() => color(false)).toBe('rgba(0, 0, 0, 0)');
   });
+
+test('inline preview skips full pageUi and highlight styles while preserving tmt-ui components and theme; full page keeps both (#8064)', async ({
+  page,
+}) => {
+  await servePageRuntime(page);
+  await page.goto('/');
+  await page.evaluate(
+    async ({ initial }) => {
+      const { mountRenderer } = await import('/src/renderer.ts' as string);
+      const renderOne = async (id: string, inlinePreview: boolean, theme: 'light' | 'dark') => {
+        const host = document.createElement('div');
+        document.body.append(host);
+        await new Promise<void>((resolve) => {
+          void mountRenderer(
+            host,
+            '<meta name="tmt-ds" content="tmt-gui"><tmt-ui-button variant="primary">Save</tmt-ui-button>',
+            {
+              signal: new AbortController().signal,
+              theme,
+              fitContent: inlinePreview,
+              inlinePreview,
+              mockupTheme: inlinePreview,
+              onState: (state: string) => {
+                if (state === 'ready') resolve();
+              },
+              designSystem: {
+                release: async () => undefined,
+                draft: async () => initial,
+                watch: () => () => {},
+              },
+            },
+          );
+        });
+        host.querySelector('iframe')!.dataset.case = id;
+      };
+      await renderOne('mockup-light', true, 'light');
+      await renderOne('mockup-dark', true, 'dark');
+      await renderOne('full-light', false, 'light');
+    },
+    { initial: bundle },
+  );
+
+  const inspect = async (id: string) => {
+    const frame = page.frameLocator(`iframe[data-case="${id}"]`);
+    await expect(frame.getByRole('button', { name: 'Save' })).toBeVisible();
+    return frame.locator('body').evaluate(() => {
+      const styles = [...document.head.querySelectorAll('style')].map((s) => s.textContent ?? '');
+      return {
+        theme: document.documentElement.dataset.theme,
+        bg: getComputedStyle(document.body).backgroundColor,
+        hasFullPageUi: styles.some((s) => s.includes('.tmt-ui-rail{')),
+        hasHighlightStyle: styles.some((s) => s.includes('::highlight(colab-comments)')),
+        hasLayerOrder: styles.some((s) =>
+          s.includes('@layer colab-frame,tmt-starter,theme,base,tmt-ui,tmt-ds-scope;'),
+        ),
+      };
+    });
+  };
+
+  const mockupLight = await inspect('mockup-light');
+  const mockupDark = await inspect('mockup-dark');
+  const fullLight = await inspect('full-light');
+
+  expect(mockupLight.theme).toBe('light');
+  expect(mockupDark.theme).toBe('dark');
+  expect(mockupLight.bg).not.toBe(mockupDark.bg);
+  expect(mockupLight.hasLayerOrder).toBe(true);
+  expect(mockupLight.hasFullPageUi).toBe(false);
+  expect(mockupLight.hasHighlightStyle).toBe(false);
+  expect(mockupDark.hasFullPageUi).toBe(false);
+  expect(mockupDark.hasHighlightStyle).toBe(false);
+
+  expect(fullLight.theme).toBe('light');
+  expect(fullLight.hasLayerOrder).toBe(true);
+  expect(fullLight.hasFullPageUi).toBe(true);
+  expect(fullLight.hasHighlightStyle).toBe(true);
+});
