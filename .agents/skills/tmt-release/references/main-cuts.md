@@ -198,6 +198,13 @@ not authorize Docker, release dispatch, publication or hosted deployment.
 
 ## Cut and source tooling
 
+Before allocating a Colab alpha, the planner requires a successful completed main
+nightly within 48 hours. One page of 100 completed main browser runs supplies the
+latest schedule or a newer successful full manual run (dispatch without inputs).
+Release dispatches and report rehearsals never count. Missing or unreadable evidence
+blocks only Colab. The plan links the run or, if missing, the workflow. This check
+does not replace the exact-commit publication gate or change hold recovery.
+
 `release-cut.mjs` is the pure planner; `release-cut-live.mjs` owns bounded REST
 catalog acquisition, draft creation and native dispatch. Capture main and one
 consistent complete catalogue once, export the tracked tree, fetch its locked Go
@@ -222,8 +229,8 @@ The live coordinator shares 180 requests / 360 seconds, reserving the last three
 reads / 30 seconds for dispatch reconciliation (normal work stops at 177 calls /
 330 seconds). MEASURED in #4098: 67 seconds to the first draft, then 29/28/28/27
 seconds between drafts; total step wall 181 seconds. MODELED six-row provision:
-67 + 2×5.6 for browser dispatch and readback + 6×28 = 246.2 seconds, plus
-83.8 seconds margin and 30 seconds read-back reserve.
+67 + 3×5.6 for nightly evidence, browser dispatch and readback + 6×28 = 251.8 seconds, plus
+78.2 seconds margin and 30 seconds read-back reserve.
 These are sizing inputs, not measured planner time or a demonstrated speedup.
 Structured stderr lines report command/phase durations and every row outcome; no
 wall-time saving is claimed until a real cut emits those timings. Create and

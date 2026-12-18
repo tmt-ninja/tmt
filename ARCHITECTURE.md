@@ -178,7 +178,7 @@ pushes by cadence, with a deferred cut after a cadence skip, hourly backup and m
 independent pipeline; allocation, failed-draft replacement and predecessor history are in
 the [main-cut reference](.agents/skills/tmt-release/references/main-cuts.md#cut-allocation).
 
-Build-time version injection belongs to the [main-cut reference](.agents/skills/tmt-release/references/main-cuts.md#cut-and-source-tooling).
+Colab alpha allocation requires fresh green nightly evidence. [Cut tooling](.agents/skills/tmt-release/references/main-cuts.md#cut-and-source-tooling) owns the read and version injection.
 
 Notes, migration comparison and breaking authorization share the newest published
 ancestor. Drafts never advance published evidence. Tags become immutable after all gates

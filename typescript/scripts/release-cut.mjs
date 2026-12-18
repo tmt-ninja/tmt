@@ -23,6 +23,7 @@ import {
 import { compareVersions, publishedReleases, versionOfTag } from './release-versions.mjs';
 import { readReleaseSourceAtRef } from './release-source-at-ref.mjs';
 import { runPackedCommand } from './packed-command.mjs';
+import { COLAB_WORKFLOW } from './publication-gates.mjs';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const SHA = /^[a-f0-9]{40}$/;
@@ -375,6 +376,37 @@ export function releaseCutHistory({ releases, product, cut, git, excludeTag = ''
   return { highestVersion, previous: inherited.previous, previousAllocated };
 }
 
+// Only a full manual nightly can recover a scheduled failure. Release dispatches
+// test a different suite and must never count, even on the same commit.
+export function colabNightlyEvidence(runs, capturedAt, repository) {
+  const workflow = `https://github.com/${repository}/actions/workflows/colab-browser.yml`;
+  const run =
+    Array.isArray(runs) &&
+    runs.find(
+      (item) =>
+        item?.path === COLAB_WORKFLOW &&
+        item.head_branch === 'main' &&
+        item.status === 'completed' &&
+        (item.event === 'schedule' ||
+          (item.event === 'workflow_dispatch' &&
+            item.display_title === 'Colab nightly recovery' &&
+            item.conclusion === 'success'))
+    );
+  if (!run || !Number.isSafeInteger(run.id) || run.id <= 0)
+    return {
+      ok: false,
+      reason: `Colab nightly: ${Array.isArray(runs) ? 'no completed run in 48h' : 'evidence unavailable'} — ${workflow}`,
+    };
+  const url = `https://github.com/${repository}/actions/runs/${run.id}`;
+  const age = Date.parse(capturedAt) - Date.parse(run.updated_at);
+  if (!Number.isFinite(age) || age < 0 || age > 48 * 60 * 60_000)
+    return {
+      ok: false,
+      reason: `Colab nightly: stale or invalid completion time (48h limit) — ${url}`,
+    };
+  return { ok: run.conclusion === 'success', reason: `Colab nightly: ${run.conclusion} — ${url}` };
+}
+
 export async function planReleaseCuts({
   metadata,
   map,
@@ -511,6 +543,11 @@ export async function planReleaseCuts({
         versions[product] ??
         (previousVersion ? nextAlphaVersion(previousVersion) : component.initialVersion);
       if (!previousVersion) nextAlphaVersion(version);
+      if (product === 'colab' && version.includes('-alpha.')) {
+        const evidence = colabNightlyEvidence(metadata.colabRuns, metadata.capturedAt, repository);
+        row.nightly = evidence.reason;
+        if (!evidence.ok) throw new Error(evidence.reason);
+      }
       const tag = `${tagPrefix}${version}`;
       const notesInput = {
         repository,
@@ -561,6 +598,7 @@ export function renderCutSummary(plan) {
         `Next tag: \`${row.tag}\`; release boundary: \`${row.previous}\`; authorization: ${row.authorization}.`,
       ''
     );
+    if (row.nightly && !row.reason) lines.push(row.nightly, '');
     if (row.notes)
       lines.push(row.notes, '', `Releasable SHAs: ${(row.commits ?? []).join(', ') || 'none'}`, '');
   }

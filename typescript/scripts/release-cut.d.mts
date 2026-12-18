@@ -5,7 +5,13 @@ export interface CutCommit {
   message: string;
   files: string[];
 }
+export function colabNightlyEvidence(
+  runs: unknown,
+  capturedAt: string,
+  repository: string
+): { ok: boolean; reason: string };
 export interface CutMetadata {
+  colabRuns?: unknown;
   schema: number;
   repository: string;
   cut: string;
@@ -21,6 +27,7 @@ export interface CutMetadata {
   }[];
 }
 export interface CutRow {
+  nightly?: string;
   product: string;
   cut: string;
   status: string;

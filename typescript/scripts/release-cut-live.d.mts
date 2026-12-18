@@ -28,7 +28,7 @@ interface SupersedingPush {
 }
 export interface CutClient {
   main(): string;
-  metadata(cut: string): CutMetadata & { releases: DraftRelease[] };
+  metadata(cut: string, includeNightly?: boolean): CutMetadata & { releases: DraftRelease[] };
   release(id: number): DraftRelease;
   tagged(tag: string): boolean;
   draft(input: { tag: string; cut: string; body: string; product: string }): DraftRelease;

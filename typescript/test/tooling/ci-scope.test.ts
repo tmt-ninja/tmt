@@ -4184,6 +4184,61 @@ describe('required CI gate', () => {
     expect(report).toContain('issues: write');
   });
 
+  it('creates or updates one Colab incident and only comments on an open recovery', () => {
+    const reporter = readFileSync(
+      new URL('../../../.github/workflows/report-scheduled-failure.yml', import.meta.url),
+      'utf8'
+    );
+    const script = reporter.split('        run: |\n')[1]!.replace(/^          /gm, '');
+    const marker = '<!-- nightly-colab-stress -->';
+    const record = (failed: boolean, existing: boolean, rehearsal = false) => {
+      const result = spawnSync(
+        'bash',
+        [
+          '-c',
+          `
+        gh() {
+          if [[ "$2" == --paginate ]]; then
+            if [[ "$FAILED" == false && "$3" != *state=open* ]]; then return 1; fi
+            echo "$ISSUES"
+          else
+            printf '%s\\n' "$@"
+          fi
+        }
+        ${script}`,
+        ],
+        {
+          timeout: 5000,
+          encoding: 'utf8',
+          env: {
+            PATH: process.env.PATH,
+            AUDIT: 'Colab browser verification',
+            FAILED: String(failed),
+            REHEARSAL: String(rehearsal),
+            DETAILS: '- stress — case.spec.ts:12:3',
+            GITHUB_SERVER_URL: 'https://github.com',
+            GITHUB_REPOSITORY: 'fixture/repo',
+            GITHUB_REF_NAME: 'main',
+            GITHUB_SHA: 'abc',
+            GITHUB_RUN_ID: '21',
+            GITHUB_RUN_ATTEMPT: '2',
+            ISSUES: JSON.stringify(existing ? [{ number: 17, body: marker }] : []),
+          },
+        }
+      );
+      expect(result.status, result.stderr).toBe(0);
+      return result.stdout;
+    };
+    expect(record(true, false)).toContain('POST\nrepos/fixture/repo/issues\n');
+    const update = record(true, true);
+    expect(update).toContain('PATCH\nrepos/fixture/repo/issues/17\n');
+    expect(update).toContain('actions/runs/21/attempts/2');
+    expect(update).toContain('- stress — case.spec.ts:12:3');
+    expect(record(true, true, true)).toContain('body=<!-- nightly-colab-rehearsal -->');
+    expect(record(false, true)).toContain('POST\nrepos/fixture/repo/issues/17/comments\n');
+    expect(record(false, false)).toBe('');
+  });
+
   it('shares the Go CI cache but permits only the main push race job to save', () => {
     const ci = readFileSync(new URL('../../../.github/workflows/ci.yml', import.meta.url), 'utf8');
     const go = readFileSync(new URL('../../../.github/workflows/go.yml', import.meta.url), 'utf8');

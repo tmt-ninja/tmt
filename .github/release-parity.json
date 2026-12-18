@@ -450,7 +450,7 @@
           "uses:actions/upload-artifact@v4"
         ],
         "sha256": "5fd660f01d0c76c24bcff4bdea238223fe30c765ed52506a2862ff62821e42a2",
-        "releaseOnly": "Cadence, draft visibility and concurrent allocation/recovery admission depend on live main and release state, and the planner needs a token that sees drafts, which no pull request holds. The pure cut planner is tested pre-merge; the commit-title input that once broke it is checked on every pull request (#1643)."
+        "releaseOnly": "Cadence, draft visibility and concurrent allocation/recovery admission depend on live main and release state, and the planner needs a token that sees drafts, which no pull request holds. Colab alpha allocation also reads the latest completed main nightly at cut time. release-cut.test.ts and release-cut-live.test.ts cover the 48-hour limit, failures, recovery and independent product allocation before merge (#8117). The commit-title input is checked on every pull request (#1643)."
       }
     },
     "release-index-bootstrap.yml": {

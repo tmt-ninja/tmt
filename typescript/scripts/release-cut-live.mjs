@@ -40,9 +40,9 @@ export function createCutClient(
   let requests = 0;
   let reconciliationReads = 0;
   // MEASURED incident: 67 s to first draft, then ~28 s/row. MODELED six-row
-  // provision with dispatch and readback: 67 + 2*5.6 + 6*28 = 246.2 s,
-  // 83.8 s margin, 30 s read-only reserve = 360 s.
-  // Normal six-row REST work <= 2 + 60 + 1 + 3 + 6*5 = 96; reserve three of 180 calls.
+  // provision with nightly, dispatch and readback: 67 + 3*5.6 + 6*28 = 251.8 s,
+  // 78.2 s margin, 30 s read-only reserve = 360 s.
+  // Normal six-row REST work <= 2 + 60 + 1 nightly + 1 + 3 + 6*5 = 97; reserve three of 180 calls.
   const deadline = Date.now() + 360_000;
   const command = (executable, args, options, reconciliation = false) => {
     const stage = reconciliation ? 'reconciliation' : 'normal';
@@ -107,8 +107,30 @@ export function createCutClient(
   };
   return {
     main,
-    metadata: (cut) =>
-      readCutMetadata({ repository, cut, token, draftVisibility: 'trusted' }, command),
+    metadata: (cut, includeNightly) => {
+      const metadata = readCutMetadata(
+        { repository, cut, token, draftVisibility: 'trusted' },
+        command
+      );
+      if (includeNightly) {
+        // One newest-first page covers schedules and manual recovery. A busy
+        // page without either is missing evidence, never permission to cut.
+        try {
+          metadata.colabRuns = api(
+            'actions/workflows/colab-browser.yml/runs?branch=main&status=completed&per_page=100',
+            'GET',
+            [
+              '--jq',
+              '[.workflow_runs[] | {id,path,head_branch,status,event,display_title,conclusion,updated_at}]',
+            ]
+          );
+        } catch {
+          observe?.({ kind: 'colab-nightly', error: 'Workflow runs unavailable' });
+        }
+        metadata.capturedAt = new Date().toISOString();
+      }
+      return metadata;
+    },
     release: (id) => {
       if (!Number.isSafeInteger(id) || id <= 0) throw new Error('Invalid draft identity.');
       return api(`releases/${id}`);
@@ -340,12 +362,19 @@ export async function runReleaseCuts({
     throw new Error(`Cut selection names an unreleased component ${product}.`);
   if (version && !product) throw new Error('An explicit cut version needs exactly one product.');
   const versions = version ? { [product]: version } : {};
-  const metadata = await timed('catalogue', () => client.metadata(cut));
+  const includeNightly =
+    (!product || product === 'colab') &&
+    map.components.some(
+      (component) => component.name === 'tmt-colab' && component.release !== false
+    );
+  const metadata = await timed('catalogue', () => client.metadata(cut, includeNightly));
   const cutDate = date ?? metadata.capturedAt?.slice(0, 10);
   const plan = await timed('initial-plan', () =>
     planReleaseCuts({ metadata, map, workspace, git, date: cutDate, versions })
   );
   if (plan.unavailable) throw new Error(plan.unavailable);
+  const colab = plan.components.find((row) => row.product === 'colab');
+  if (colab?.nightly) observe?.({ kind: 'colab-nightly', evidence: colab.nightly });
   // One browser proof per captured SHA, shared by every proposed product.
   // A dry or unchanged cut must not start any workflow.
   let colabRunId;
@@ -521,9 +550,11 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
         : result.colabRunId
           ? `Colab dispatch: ${result.colabRunId}`
           : '';
+      const nightly = result.components.find((row) => row.nightly);
+      const evidence = newer || !nightly?.reason ? nightly?.nightly : '';
       appendFileSync(
         process.env.GITHUB_STEP_SUMMARY,
-        `## Release cuts (${result.mode})\n\nCut: ${result.cut}\n\n${summary}\n\n${result.actions.map((a) => `- ${a.product}: ${a.status}${a.reason ? ` — ${a.reason}` : ''}`).join('\n')}\n`
+        `## Release cuts (${result.mode})\n\nCut: ${result.cut}\n\n${summary}\n\n${evidence ?? ''}\n\n${result.actions.map((a) => `- ${a.product}: ${a.status}${a.reason ? ` — ${a.reason}` : ''}`).join('\n')}\n`
       );
     }
     process.exitCode = cutExitCode(result);

@@ -496,6 +496,7 @@ function fixture(activateExtensions = false, allProducts = false, releasableDriv
     cut,
     draftVisibility: 'trusted',
     capturedAt: '2026-10-03T12:00:00Z',
+    colabRuns: [greenNightly('2026-10-03T01:00:00Z')],
     releases,
   };
   const client: CutClient = {
@@ -551,7 +552,24 @@ it('reads the exact release-source ref through real Cargo metadata', async () =>
   // A real metadata read can encounter cold/contended I/O; lifecycle cases keep their 10 s budget.
 }, 30_000);
 
+function greenNightly(updated_at: string) {
+  return {
+    id: 901,
+    event: 'schedule',
+    head_branch: 'main',
+    path: '.github/workflows/colab-browser.yml',
+    status: 'completed',
+    conclusion: 'success',
+    updated_at,
+  };
+}
+const nightlyPath =
+  'actions/workflows/colab-browser.yml/runs?branch=main&status=completed&per_page=100';
 function colabResponse(path: string, args: string[], cut: string) {
+  if (path === nightlyPath) {
+    expect(args).toContain('--jq');
+    return JSON.stringify([greenNightly(new Date().toISOString())]);
+  }
   if (path === 'actions/workflows/colab-browser.yml/dispatches') {
     expect(args).toContain('ref=main');
     expect(args).toContain(`inputs[release_cut]=${cut}`);
@@ -834,7 +852,7 @@ describe('#4098 bounded cut and dispatch uncertainty', () => {
     expect(JSON.stringify(events)).not.toContain('GH_TOKEN');
   });
 
-  it('finishes six proposed rows at 67 + 2x5.6 + 6x28 seconds inside one deadline/request cap', async () => {
+  it('finishes six proposed rows at 67 + 3x5.6 + 6x28 seconds inside one deadline/request cap', async () => {
     const f = fixture(true, true, true);
     const actual = await vi.importActual<typeof import('../../scripts/cargo-workspace.mjs')>(
       '../../scripts/cargo-workspace.mjs'
@@ -863,8 +881,8 @@ describe('#4098 bounded cut and dispatch uncertainty', () => {
         result.actions.filter((row) => row.status === 'failed').map((row) => row.reason)
       ).toEqual([]);
       expect(result.actions.map((row) => row.status)).toEqual(Array(6).fill('created'));
-      expect(clock - started).toBe(246200);
-      expect(execute).toHaveBeenCalledTimes(1 + 3 + 2 + 6 * 5);
+      expect(clock - started).toBe(251800);
+      expect(execute).toHaveBeenCalledTimes(1 + 3 + 3 + 6 * 5);
       expect(execute.mock.calls.length).toBeLessThanOrEqual(180);
       expect(f.client.draft).toHaveBeenCalledTimes(6);
       expect(f.client.dispatch).toHaveBeenCalledTimes(6);
@@ -1157,12 +1175,54 @@ describe('live release cut lifecycle', () => {
     expect(execute.mock.calls.filter(([, args]) => args[1].includes('/releases?'))).toHaveLength(
       11
     );
-    expect(execute).toHaveBeenCalledTimes(39);
+    expect(execute.mock.calls.filter(([, args]) => args[1].endsWith(nightlyPath))).toHaveLength(1);
+    expect(execute).toHaveBeenCalledTimes(40);
     expect(execute.mock.calls.length).toBeLessThan(180);
     expect(f.git.mock.calls.filter(([args]) => args[0] === 'for-each-ref')).toHaveLength(5);
     expect(
       f.git.mock.calls.filter(([args]) => args[0] === 'tag' && args[1] === '--contains')
     ).toHaveLength(10);
+  });
+
+  it('blocks only the Colab alpha before drafting and logs the run in the plan and action', async () => {
+    const f = fixture(true);
+    f.state.colabRuns = [{ ...greenNightly('2026-10-03T01:00:00Z'), conclusion: 'failure' }];
+    const observe = vi.fn();
+    const result = await runReleaseCuts({ ...f, live: true, observe });
+    const reason = 'Colab nightly: failure — https://github.com/pj-tmt/tmt/actions/runs/901';
+    const refusal = { product: 'colab', status: 'blocked', reason };
+    expect(result.components).toContainEqual(expect.objectContaining(refusal));
+    expect(result.actions).toContainEqual(refusal);
+    expect(observe).toHaveBeenCalledWith({ kind: 'colab-nightly', evidence: reason });
+    expect(f.client.draft).not.toHaveBeenCalledWith(expect.objectContaining({ product: 'colab' }));
+    expect(f.client.dispatch).toHaveBeenCalledWith('remote', 'tmt-remote-v0.1.0-alpha.1');
+  });
+
+  it('makes no dispatch for a Colab-only cut when the nightly read fails', async () => {
+    const f = fixture(true);
+    const execute = cutTransport(f, (path) => {
+      if (path === nightlyPath) throw new Error('HTTP 503');
+    });
+    const client = createCutClient(
+      { repository: 'pj-tmt/tmt', token: 'fixture-token', ref: 'refs/heads/main' },
+      execute
+    );
+    const result = await runReleaseCuts({
+      ...f,
+      client,
+      live: true,
+      product: 'colab',
+      version: '0.1.0-alpha.2',
+    });
+    expect(result.actions).toEqual([
+      {
+        product: 'colab',
+        status: 'blocked',
+        reason: expect.stringContaining('evidence unavailable'),
+      },
+    ]);
+    expect(execute.mock.calls.filter(([, args]) => args[1].endsWith(nightlyPath))).toHaveLength(1);
+    expect(execute.mock.calls.some(([, args]) => args.includes('POST'))).toBe(false);
   });
 
   it('automatically allocates both approved first alphas using prefixed component identities', async () => {

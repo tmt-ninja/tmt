@@ -7,6 +7,7 @@ import { createReleaseReader, readCutMetadata } from '../../scripts/release-cut-
 import { createCutClient } from '../../scripts/release-cut-live.mjs';
 import {
   attributeCutCommits,
+  colabNightlyEvidence,
   nextAlphaVersion,
   parseReleaseCommits,
   planReleaseCuts,
@@ -287,6 +288,63 @@ function planningFixture() {
   });
   return { metadata, git, map, date: '2026-10-03' };
 }
+describe('Colab alpha nightly evidence', () => {
+  const now = '2026-10-03T12:00:00Z';
+  const nightly = {
+    id: 42,
+    event: 'schedule',
+    head_branch: 'main',
+    path: '.github/workflows/colab-browser.yml',
+    status: 'completed',
+    conclusion: 'success',
+    updated_at: '2026-10-01T12:00:00Z',
+  };
+  const check = (runs: unknown) => colabNightlyEvidence(runs, now, 'pj-tmt/tmt');
+  it.each(['failure', 'timed_out', 'cancelled'])(
+    'refuses %s even with an older green',
+    (conclusion) => {
+      expect(
+        check([
+          { ...nightly, conclusion },
+          { ...nightly, id: 41 },
+        ])
+      ).toEqual({
+        ok: false,
+        reason: `Colab nightly: ${conclusion} — https://github.com/pj-tmt/tmt/actions/runs/42`,
+      });
+    }
+  );
+  it('requires completed evidence within 48 hours, inclusive', () => {
+    expect(check([nightly]).ok).toBe(true);
+    expect(check([])).toMatchObject({ ok: false, reason: expect.stringContaining('no completed') });
+    expect(check(undefined).ok).toBe(false);
+    expect(check([{ ...nightly, updated_at: '2026-10-01T11:59:59Z' }])).toMatchObject({
+      ok: false,
+      reason: expect.stringMatching(/stale.*runs\/42/),
+    });
+    expect(check([{ ...nightly, updated_at: 'invalid' }]).ok).toBe(false);
+  });
+  it('only recovers with a newer completed green nightly on main', () => {
+    const red = { ...nightly, conclusion: 'failure' };
+    const recovery = {
+      ...nightly,
+      id: 43,
+      event: 'workflow_dispatch',
+      display_title: 'Colab nightly recovery',
+    };
+    for (const change of [
+      { head_branch: 'topic' },
+      { status: 'in_progress' },
+      { event: 'pull_request' },
+      { path: 'other' },
+      { display_title: 'Colab release cut ' + sha(1) },
+    ])
+      expect(check([{ ...recovery, ...change }, red]).ok).toBe(false);
+    expect(check([recovery, red]).ok).toBe(true);
+    expect(check([red, recovery]).ok).toBe(false);
+  });
+});
+
 describe('immutable plans and independent cuts', () => {
   it.each(['normal', 'held-tagless', 'failed', 'non-main', 'explicit-version', 'predecessor'])(
     '#4098 current-product plan equals full re-plan for %s',
