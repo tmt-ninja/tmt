@@ -6242,6 +6242,24 @@ describe('large board responsiveness', () => {
         for (const final of ['M', 'm'])
           tmux(['send-keys', '-t', pane, '-l', `\u001b[<0;${column + 1};${row + 1}${final}`]);
       };
+      // The chip is hit-testable once the same frame has painted it at the same
+      // cell on consecutive captures: a click sent while the board is still
+      // relaying out lands on the previous frame's hit map and is lost (#8100).
+      const settled = async (label: string) => {
+        let last = '';
+        let streak = 0;
+        await vi.waitFor(
+          () => {
+            const lines = screen().split('\n');
+            const row = lines.findIndex((line) => line.includes(label));
+            const at = row < 0 ? '' : `${row}:${lines[row]!.indexOf(label)}`;
+            streak = at !== '' && at === last ? streak + 1 : 0;
+            last = at;
+            expect(streak, `${label} not settled\n${screen()}`).toBeGreaterThanOrEqual(4);
+          },
+          { timeout: 10_000, interval: 50 }
+        );
+      };
       try {
         tmux([
           'send-keys',
@@ -6260,6 +6278,7 @@ describe('large board responsiveness', () => {
           timeout: 10_000,
           interval: 25,
         });
+        await settled('1h ▾');
         click('1h ▾');
         await vi.waitFor(() => expect(screen()).toContain('┌ Range '), {
           timeout: 5_000,
@@ -6276,6 +6295,7 @@ describe('large board responsiveness', () => {
           timeout: 5_000,
           interval: 25,
         });
+        await settled('1h ▾');
         click('1h ▾');
         await vi.waitFor(() => expect(screen()).toContain('┌ Range '));
         click('30m');
