@@ -2229,6 +2229,52 @@ it('keeps Go Colab chrome inputs in full verification', () => {
     );
 });
 
+describe('Colab QA outlines', () => {
+  const noGo = () => ({ packages: [], embedded: [] });
+
+  it.each(['extensions/tmt-colab/qa/outline.md', 'extensions/tmt-colab/qa/editor/links.md'])(
+    'treats %s as a document that selects no job',
+    (file) => {
+      expect(explainCiSelection([file])[0].rule).toBe('colab-qa-docs');
+      expect(selectNativeScope([file])).toBe('none');
+      expect(selectColabAcceptance([file], undefined, noGo)).toBe(false);
+      expect(selectColabApp([file])).toBe(false);
+      expect(selectsColabFull(file)).toBe(false);
+    }
+  );
+
+  it.each([
+    'extensions/tmt-colab/qa/run.mjs',
+    'extensions/tmt-colab/qa/editor/page.html',
+    'extensions/tmt-colab/qa/outline.md.json',
+    'extensions/tmt-colab/qa-other/outline.md',
+    'extensions/tmt-colab/outline.md',
+  ])('keeps native and Colab browser verification for %s, alone or beside an outline', (file) => {
+    for (const paths of [[file], ['extensions/tmt-colab/qa/outline.md', file]]) {
+      expect(selectNativeScope(paths)).toBe('full');
+      expect(selectColabAcceptance(paths, undefined, noGo)).toBe(true);
+    }
+    expect(selectsColabFull(file)).toBe(true);
+  });
+
+  it('stays inert only while no code names the folder', () => {
+    const repository = fileURLToPath(new URL('../../../', import.meta.url));
+    const readers = runPackedCommand('git', ['ls-files', '-z'], {
+      cwd: repository,
+      env: process.env,
+    })
+      .split('\0')
+      .filter((file: string) => /\.(?:ts|tsx|mjs|js|go|py|sh|ya?ml|json)$|Dockerfile$/.test(file))
+      .filter((file: string) =>
+        readFileSync(path.join(repository, file), 'utf8').includes('tmt-colab/qa')
+      );
+    expect(readers).toEqual([
+      '.github/components.json',
+      'typescript/test/tooling/ci-scope.test.ts',
+    ]);
+  });
+});
+
 describe('Colab contract prose native scope', () => {
   const contract = 'extensions/tmt-colab/contracts/colab-v1.md';
 

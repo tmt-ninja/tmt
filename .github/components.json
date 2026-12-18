@@ -414,6 +414,12 @@
       "consumers": [],
       "why": "The Colab app unit tests in unconditional Code quality check shipped-skill error codes against this contract; no native job reads it. Contract vectors retain native verification.",
       "paths": ["extensions/tmt-colab/contracts/colab-v1.md"]
+    },
+    {
+      "id": "colab-qa-docs",
+      "consumers": [],
+      "why": "Markdown outlines for manual Colab QA; no build, native or browser job reads them (guarded by ci-scope.test.ts). Other files under qa/ stay unmapped.",
+      "paths": ["extensions/tmt-colab/qa/**.md"]
     }
   ]
 }

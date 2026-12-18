@@ -916,6 +916,8 @@ const COLAB_ACCEPTANCE_ROOTS = [
   PNPM_LOCKFILE,
   'typescript/pnpm-workspace.yaml',
 ];
+// The component map rule for Colab documents that no served page or executable reads.
+const COLAB_DOCS_RULE = 'colab-qa-docs';
 const COLAB_ACCEPTANCE_EXCLUDES = ['extensions/tmt-remote/typescript/browser-addon'];
 
 // Shared CI and tooling trees (#8028). Here a path selects the whole suite only when a Colab job
@@ -1249,7 +1251,8 @@ export function selectColabAcceptance(paths, map = componentMap(), tmtSources = 
     (path) =>
       selectsColabFull(path, map) ||
       (COLAB_ACCEPTANCE_ROOTS.some((root) => within(root, path)) &&
-        !COLAB_ACCEPTANCE_EXCLUDES.some((root) => within(root, path))) ||
+        !COLAB_ACCEPTANCE_EXCLUDES.some((root) => within(root, path)) &&
+        explainCiSelection([path], map)[0].rule !== COLAB_DOCS_RULE) ||
       (within('go', path) && inGoTmt(path))
   );
 }
