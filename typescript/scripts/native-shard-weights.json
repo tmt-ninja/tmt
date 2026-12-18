@@ -2,7 +2,7 @@
   "$comment": [
     "Approximate seconds each native process test file takes in CI, used only to balance the two Native process shards (typescript/scripts/native-shards.mjs).",
     "A stale or missing weight costs balance, never coverage: every native test file always lands in exactly one shard (guarded by native-shards.test.ts).",
-    "Ceil mean seconds per file over the passing results of 1 merge-group runs on 2026-12-18, 501/s/079350762280/scratchpad/ok/shard to 501/s/079350762280/scratchpad/ok/shard (#3283); ops.test.ts alone took 98 s to 140 s."
+    "Ceil mean seconds per file over the passing results of 12 green merge-group runs on 2026-12-18 (#3283): 50270173171, 50270176569, 50271378819, 50280122549, 50280190458, 50280277988, 50285183657, 50286824037, 50290373642, 50292432088, 50306234880, 50309081359; ops.test.ts alone took 98 s to 140 s."
   ],
   "defaultSeconds": 5,
   "files": {
