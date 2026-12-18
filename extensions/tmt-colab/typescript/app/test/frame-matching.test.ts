@@ -15,7 +15,7 @@ interface Item {
   selector: { exact: string; prefix: string; suffix: string };
 }
 interface Matching {
-  locating(items: Item[], ranges: Map<Item, Range>): Iterator<void>;
+  locating(items: Item[], ranges: (Range | undefined)[]): Iterator<void>;
   inSlices(work: Iterator<unknown>, done: (complete: boolean) => void): () => void;
   SLICE_MS: number;
   PASS_MS: number;
@@ -40,14 +40,14 @@ function page(paragraphs: number) {
 }
 /** Starts one pass. `slices` counts the pauses the page had in between. */
 function pass(items: Item[]) {
-  const ranges = new Map<Item, Range>();
+  const ranges: (Range | undefined)[] = [];
   const done = vi.fn();
   const stop = matching.inSlices(matching.locating(items, ranges), done);
   return {
     ranges,
     done,
     stop,
-    texts: () => [...ranges.values()].map(String),
+    texts: () => ranges.map((range) => range && String(range)),
     finish() {
       let slices = 1;
       for (; !done.mock.calls.length && slices < 1000; slices++)
@@ -85,8 +85,8 @@ test('a pass ends after its whole budget, with the quotes it found', () => {
   const { done, ranges, finish } = pass(threads);
   expect(finish()).toBeLessThanOrEqual(matching.PASS_MS / matching.SLICE_MS + 1);
   expect(done).toHaveBeenCalledExactlyOnceWith(false);
-  expect(ranges.size).toBeGreaterThan(0);
-  expect(ranges.size).toBeLessThan(threads.length);
+  expect(ranges.length).toBeGreaterThan(0);
+  expect(ranges.length).toBeLessThan(threads.length);
   const worked = clock;
   vi.advanceTimersByTime(10_000);
   expect(clock).toBe(worked);
@@ -108,9 +108,15 @@ test('a page over the size limit ends the pass, and says so', () => {
 });
 
 test('a quote with too many candidates is ambiguous alone', () => {
-  const common = quote(0, 'ordinary');
-  const { done, ranges } = pass([common, quote(7)]);
+  const { done, texts } = pass([quote(0, 'ordinary'), quote(7)]);
   expect(done).toHaveBeenCalledExactlyOnceWith(true);
-  expect(ranges.has(common)).toBe(false);
-  expect([...ranges.values()].map(String)).toEqual(['Paragraph 7 ']);
+  expect(texts()).toEqual([undefined, 'Paragraph 7 ']);
+});
+
+test('equal quotes are found one by one', () => {
+  // Messages from the app keep object identity, so one quote sent twice arrives as one object.
+  const same = quote(7);
+  const { ranges } = pass([same, same]);
+  expect(ranges).toHaveLength(2);
+  expect(ranges[0]).not.toBe(ranges[1]);
 });

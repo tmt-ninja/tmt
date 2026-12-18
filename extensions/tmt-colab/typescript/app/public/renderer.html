@@ -1644,13 +1644,13 @@
           function quoteRange(map, selector, deadline) {
             return within(deadline, quoting(map, selector));
           }
+          /** Puts the range of each item found at that item's own index. */
           function* locating(items, ranges) {
             if (!items.length) return;
             const map = yield* collecting(document.body);
-            for (const item of items) {
+            for (const [index, item] of items.entries()) {
               yield;
-              const range = yield* quoting(map, item.selector);
-              if (range) ranges.set(item, range);
+              ranges[index] = yield* quoting(map, item.selector);
             }
           }
           // Comment marks are not given up because a page is long or the machine busy (#8157).
@@ -2814,7 +2814,7 @@
             }
             stopPass?.();
             resolveAgain = false;
-            const ranges = new Map();
+            const ranges = [];
             const items = [...batch, ...unsent];
             if (quiet && !batch.some((item) => item.id === quiet.id)) items.push(quiet);
             let ended = false;
@@ -2838,10 +2838,10 @@
               positions = [],
               commented = [];
             try {
-              const quietRange = quiet && ranges.get(quiet);
+              const quietRange = ranges[batch.length + unsent.length];
               const lines = [];
-              for (const item of batch) {
-                const range = ranges.get(item);
+              for (const [index, item] of batch.entries()) {
+                const range = ranges[index];
                 if (!range) continue;
                 resolved.push(item.id);
                 // Empty ID is the unsaved composer's quote: resolve without drawing a marker.
@@ -3010,8 +3010,8 @@
               // hit tests, selected passages, resolved IDs or position feedback.
               const pending = { sending: [], failed: [] };
               let rectangles = 0;
-              for (const item of unsent) {
-                const range = ranges.get(item);
+              for (const [index, item] of unsent.entries()) {
+                const range = ranges[batch.length + index];
                 if (!range) continue;
                 if (typeof Highlight === 'function' && CSS.highlights) {
                   pending[item.state].push(range);

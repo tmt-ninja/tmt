@@ -417,10 +417,10 @@ function markPass(batch: { id: string; selector: { exact: string } }[]) {
     clear: () => order.push('clear'),
     paintSelected: noop,
     schedule,
-    locating(items: unknown[], ranges: Map<unknown, unknown>) {
-      for (const item of items) {
+    locating(items: unknown[], ranges: unknown[]) {
+      for (const index of items.keys()) {
         order.push('match');
-        ranges.set(item, range);
+        ranges[index] = range;
       }
     },
     inSlices(_work: unknown, end: (complete: boolean) => void) {
