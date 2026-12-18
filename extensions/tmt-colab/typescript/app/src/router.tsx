@@ -4438,7 +4438,6 @@ function OpenPage({
                         asks: view.asks,
                         discussion: snapshot.binding?.discussion,
                         ask: snapshot.binding?.ask,
-                        currentAsk: () => snapshot.binding?.ask,
                         blocked: !!(liveError || archived),
                         metadata:
                           snapshot.binding && !liveError && !archived

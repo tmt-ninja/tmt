@@ -431,7 +431,13 @@ export async function sendChat(page: Page, composed: ComposedChat) {
   await until(
     async () => (await added()) > 0 || composed.received(),
     'the Ask entry or its delivery',
-  );
+  ).catch(async (error: Error) => {
+    // Name the step that stopped (#8126): the panel shows its hints, failed rows and their codes.
+    const shown = await panel
+      .locator('[role="status"], [role="alert"], [data-failure-reference]')
+      .allInnerTexts();
+    throw new Error(`${error.message}. Chat shows: ${JSON.stringify(shown)}`);
+  });
   await expect.poll(added).toBe(1);
   const operationId = (
     await entries.evaluateAll((nodes) =>

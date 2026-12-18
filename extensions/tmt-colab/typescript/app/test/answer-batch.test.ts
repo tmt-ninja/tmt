@@ -286,6 +286,7 @@ const base = { group, title: 'Doc', url: 'https://example.test/x/colab/' };
 it('asks once through the binding a reconnect left, after that one read its directory', async () => {
   const { binding: discussionBinding } = discussion();
   const closed = asker(() => 'noprepare');
+  closed.binding.current = () => ask;
   const replacement = asker(() => 'adopted');
   const order: string[] = [];
   vi.spyOn(replacement.binding, 'destinations').mockImplementation(async () => {
@@ -304,12 +305,7 @@ it('asks once through the binding a reconnect left, after that one read its dire
     return create(...args);
   });
   const result = await sendAnswers(
-    {
-      discussion: discussionBinding,
-      get ask() {
-        return ask;
-      },
-    },
+    { discussion: discussionBinding, ask: closed.binding },
     { ...base, answers: answers(threads()).slice(0, 1), recipients: recipients('ada') },
     [],
   );

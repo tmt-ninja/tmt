@@ -104,3 +104,39 @@ it('fails the write when the replacement loses the receipt too', async () => {
   expect(await write(connection(before, late), next)).not.toBe('recorded');
   expect(next.append).toHaveBeenCalledOnce();
 });
+
+// Another page was created and then this one was edited: the page reopens on the new membership log
+// while this device's write is out (#8126).
+it.each([
+  ['before anything was sealed', 0],
+  ['while its receipt was out', 1],
+  ['before the page showed the record', 2],
+])('finishes a write whose connection was replaced %s', async (_name, step) => {
+  vi.stubGlobal('BroadcastChannel', Channel);
+  vi.stubGlobal('navigator', {
+    locks: { request: (_key: string, _options: unknown, fn: () => unknown) => fn() },
+  });
+  const before = { seq: 4n, hash: new Uint8Array(32) };
+  let current: ReturnType<typeof connection>;
+  const next = connection(before, async () => {});
+  const replaced = async () => {
+    current = next;
+    throw new Error('Fresh membership catchup required');
+  };
+  const first = connection(before, step === 1 ? replaced : async () => {});
+  if (step === 0) first.run = replaced;
+  if (step === 2) first.waitForOwnRecords.mockImplementation(replaced);
+  current = first;
+  const writer = new Writer(
+    'own-stream',
+    async () => current as unknown as Connection,
+    memoryRecords(),
+  );
+  await writer.submitOwnRecords(structuredClone(records));
+  writer.close();
+  // One entry in the stream: sent once, or the same bytes again when the receipt was lost.
+  expect(first.append).toHaveBeenCalledTimes(step === 0 ? 0 : 1);
+  expect(next.append).toHaveBeenCalledTimes(step === 2 ? 0 : 1);
+  if (step === 1) expect(next.append.mock.calls[0]).toEqual(first.append.mock.calls[0]);
+  expect(next.waitForOwnRecords).toHaveBeenCalledOnce();
+});

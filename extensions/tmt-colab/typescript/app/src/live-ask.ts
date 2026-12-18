@@ -78,6 +78,8 @@ export interface LiveAskOptions {
     | Promise<ReturnType<typeof statusNotificationForAsk>>;
   publish(root: AskRoot, key: string, value: JsonValue): Promise<void>;
   connection(): Promise<Connection>;
+  /** The page's Ask binding now, which is another one after a reconnect. */
+  current?(): AskBinding | undefined;
   remote: RemoteClient;
   observe?(): void;
   observationUnavailable?(unavailable: boolean): void;
@@ -131,6 +133,9 @@ export class LiveAsk implements AskBinding {
         return this.#selection;
       },
     });
+  }
+  current(): AskBinding | undefined {
+    return this.options.current ? this.options.current() : this;
   }
   async destinations(): Promise<AgentDestination[]> {
     requireValue(!this.#closed);

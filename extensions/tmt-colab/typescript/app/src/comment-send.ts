@@ -21,9 +21,36 @@ export const ThreadSendFailureContext = createContext<{
   settle(failure: MessageSendFailure, outcome: { adopted?: boolean }): void;
 } | null>(null);
 
+/** Prepares and sends one Ask through the binding in force. A reconnect can replace it at any step:
+ * an Ask that the replaced one did not adopt left nothing behind, so it is asked once more through
+ * the new one, which admits a recipient only against its own directory read. */
+async function ask(
+  binding: AskBinding,
+  input: Parameters<AskBinding['prepare']>[0],
+  prepared: (attempt: PreviewAttempt) => void,
+): Promise<Awaited<ReturnType<PreviewAttempt['send']>>> {
+  const inForce = () => (binding.current ? binding.current() : binding);
+  for (let again = false; ; again = true) {
+    const now = inForce();
+    if (!now) throw new Error('The page has no agent connection');
+    const replaced = () => !again && inForce() !== undefined && inForce() !== now;
+    let attempt: PreviewAttempt;
+    try {
+      if (now !== binding) await now.destinations();
+      attempt = await now.prepare(input);
+    } catch (error) {
+      if (replaced()) continue;
+      throw error;
+    }
+    prepared(attempt);
+    const result = await attempt.send();
+    if (result.adopted !== false || !replaced()) return result;
+  }
+}
+
 /** An explicit trusted Send has already recorded this comment (or, with `batch`, these answer
  * comments, `origin` being the first) and frozen visible recipients. Each recipient gets one Ask.
- * Preparation failure is unadopted; send failure is uncertain and never replayed here. */
+ * Preparation failure is unadopted; an uncertain send is never replayed here. */
 export async function sendCommentAsks(
   binding: AskBinding | undefined,
   origin: CommentContext,
@@ -53,16 +80,12 @@ export async function sendCommentAsks(
       recipient: { machine: destination.machine, agent: destination.agent },
       input: askInput,
     };
-    let attempt: Awaited<ReturnType<AskBinding['prepare']>>;
+    let attempt: PreviewAttempt | undefined;
     try {
-      attempt = await binding.prepare({ ...askInput, destination });
-    } catch {
-      failures.push({ ...failure, uncertain: false, stage: 'prepare' });
-      continue;
-    }
-    try {
-      const result = await attempt.send();
-      settled?.(attempt.preview.view.operationId, result, destination);
+      const result = await ask(binding, { ...askInput, destination }, (value) => {
+        attempt = value;
+      });
+      settled?.(attempt!.preview.view.operationId, result, destination);
       if (
         result.adopted === false ||
         (result.adopted === undefined && result.state === 'uncertain')
@@ -73,7 +96,11 @@ export async function sendCommentAsks(
           stage: result.adopted === false ? 'admission' : undefined,
         });
     } catch {
-      failures.push({ ...failure, uncertain: true });
+      failures.push(
+        attempt
+          ? { ...failure, uncertain: true }
+          : { ...failure, uncertain: false, stage: 'prepare' },
+      );
     }
   }
   return failures;
