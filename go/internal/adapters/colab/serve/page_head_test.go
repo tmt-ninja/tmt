@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
@@ -178,28 +179,45 @@ func TestALinkVisitorCommentsAfterAnotherPageIsCreated(t *testing.T) {
 }
 
 // An upload is sealed for the page, so creating another page neither refuses
-// it nor changes the authority its parts are checked against.
+// it nor changes the authority its parts are checked against. A change that
+// can concern the page or its writer refuses the rest of it.
 func TestAnUploadGoesOnAfterAnotherPageIsCreated(t *testing.T) {
-	f := start(t)
-	f.create(t)
-	f.register(t, 4)
-	p := peer{server: f.Server}
-	must(t, json.Unmarshal([]byte(device(t, 4).Get("Tmt-Device-Context")), &p.device))
-	check := p.objectAuthority(scope{f.Space(), id(1), "1"})
-	head := f.snapshot(t).Authority.PageHead
-	base, err := colabmodel.MessageAttachmentFence(f.Space(), id(1), "1", number(head.Revision), head.Hash, id(4))
-	must(t, err)
-	d := colabmodel.AttachmentDescriptor{Space: f.Space(), Page: id(1), AuthorDevice: id(4), Epoch: "1", MembershipRevision: number(head.Revision), Source: colabmodel.AttachmentSource{Kind: "message", WriterID: id(4)}}
-	before, err := check(t.Context(), extobjects.MethodBegin, d, base)
-	must(t, err)
-	f.otherPage(t, 70)
-	after, err := check(t.Context(), extobjects.MethodCommit, d, base)
-	must(t, err)
-	if before != after {
-		t.Fatal("another page changed the upload's authority")
-	}
-	f.manage(t, "page.history", object{"pageId": id(1), "mode": "current"})
-	if _, err = check(t.Context(), extobjects.MethodCommit, d, base); err == nil {
-		t.Fatal("an upload outlived a change to its page")
+	for _, row := range []struct {
+		name   string
+		change func(*testing.T, *fixture)
+	}{
+		{"its own device's revocation", func(t *testing.T, f *fixture) { f.revoke(t, 4) }},
+		{"another device's revocation", func(t *testing.T, f *fixture) { f.revoke(t, 5) }},
+		{"a change to the page's history", func(t *testing.T, f *fixture) {
+			f.manage(t, "page.history", object{"pageId": id(1), "mode": "current"})
+		}},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			f := start(t)
+			f.create(t)
+			f.register(t, 4)
+			f.register(t, 5)
+			p := peer{server: f.Server}
+			must(t, json.Unmarshal([]byte(device(t, 4).Get("Tmt-Device-Context")), &p.device))
+			check := p.objectAuthority(scope{f.Space(), id(1), "1"})
+			head := f.snapshot(t).Authority.PageHead
+			base, err := colabmodel.MessageAttachmentFence(f.Space(), id(1), "1", number(head.Revision), head.Hash, id(4))
+			must(t, err)
+			d := colabmodel.AttachmentDescriptor{Space: f.Space(), Page: id(1), AuthorDevice: id(4), Epoch: "1", MembershipRevision: number(head.Revision), Source: colabmodel.AttachmentSource{Kind: "message", WriterID: id(4)}}
+			before, err := check(t.Context(), extobjects.MethodBegin, d, base)
+			must(t, err)
+			f.otherPage(t, 70)
+			after, err := check(t.Context(), extobjects.MethodPart, d, base)
+			must(t, err)
+			if before != after {
+				t.Fatal("another page changed the upload's authority")
+			}
+			row.change(t, f)
+			for _, method := range []extobjects.Method{extobjects.MethodPart, extobjects.MethodCommit} {
+				if _, err = check(t.Context(), method, d, base); !errors.Is(err, objectchannel.ErrDenied) {
+					t.Fatal("the upload went on", method, err)
+				}
+			}
+		})
 	}
 }
