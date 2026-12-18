@@ -2151,6 +2151,58 @@ function colabAppLockfileAffectsSelection(base, head, cwd, reportFallback, parse
   return compareColabAppLockfiles(lockfiles, reportFallback, parse);
 }
 
+/**
+ * Completes a depth-1 checkout for selection: every commit and tree of main and the selected
+ * commits, plus the older file contents the selector compares. No other branch, tag or blob is
+ * fetched. The graph is never cut at a depth, because a cut graph can name an older merge base
+ * without an error. Anything that could not be fetched throws, and a repeated run completes the
+ * same checkout. A file that an old commit does not have is no failure: selection counts it as
+ * changed.
+ */
+export function fetchSelectionHistory(args, { cwd }) {
+  const queue = args[0] === 'merge-group';
+  const commits = queue ? args.slice(1) : args;
+  if (
+    commits.length !== (queue ? 1 : 2) ||
+    commits.some((sha) => !/^[a-f0-9]{40}$/.test(sha ?? ''))
+  ) {
+    throw new Error('Expected exact commit SHAs for the selection history.');
+  }
+  const git = (...command) => runPackedCommand('git', command, { cwd });
+  const shallow = () => git('rev-parse', '--is-shallow-repository').trim() !== 'false';
+  const main = 'refs/remotes/origin/main';
+  // SIGTERM lets git remove its lock files, so that a repeated run can continue.
+  const fetched = spawnSync(
+    'git',
+    [
+      'fetch',
+      '--quiet',
+      '--no-tags',
+      '--no-recurse-submodules',
+      ...(shallow() ? ['--unshallow'] : []),
+      '--filter=blob:none',
+      'origin',
+      `+refs/heads/main:${main}`,
+      ...commits,
+    ],
+    { cwd, encoding: 'utf8', timeout: 45_000, killSignal: 'SIGTERM' }
+  );
+  if (fetched.status !== 0) {
+    throw new Error(
+      `Selection history fetch failed: ${fetched.error?.message ?? fetched.stderr.trim()}`
+    );
+  }
+  if (shallow()) throw new Error('Selection history is still shallow.');
+  const [base, head] = queue ? [main, commits[0]] : commits;
+  const mergeBases = git('merge-base', '--all', base, head).trim().split('\n');
+  for (const rev of new Set([...mergeBases, base, head])) {
+    for (const file of [CI_WORKFLOW, PNPM_LOCKFILE]) {
+      // The trees are local, so an empty listing means the commit has no such file.
+      if (git('ls-tree', rev, '--', file) !== '') git('show', `${rev}:${file}`);
+    }
+  }
+}
+
 /** Reads ci.yml on both sides of the selected diff; an unreadable side counts as affected. */
 function ciWorkflowAffectsBrowserUi(base, head, range, cwd) {
   const git = (...args) => runPackedCommand('git', args, { cwd });
@@ -2288,6 +2340,10 @@ export function runCiScope(
   if (args[0] === 'check-e2e-sources') {
     if (args.length !== 1) throw new Error('Unexpected E2E source check arguments.');
     stdout.write(`Docker E2E selection covers all ${checkE2eImageSources(cwd)} Go packages.\n`);
+    return;
+  }
+  if (args[0] === 'fetch-history') {
+    fetchSelectionHistory(args.slice(1), { cwd });
     return;
   }
   const mainFull = args.length === 1 && args[0] === 'main-full';

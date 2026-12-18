@@ -66,7 +66,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 26.15.1
@@ -86,16 +85,34 @@ jobs:
         env:
           SEED_SCOPE: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'full' || 'seed' }}
         run: node typescript/scripts/ci-scope.mjs "$SEED_SCOPE" >> "$GITHUB_OUTPUT"
+      # The checkout is one commit deep. These steps add the commits and trees selection compares;
+      # selection then reads only local objects. The three attempts cover transport alone, as
+      # actions/checkout's own three do: the result is the exact history or a failed job.
+      - name: Fetch the merge group's selection history
+        if: github.event_name == 'merge_group'
+        timeout-minutes: 3
+        env:
+          HEAD_SHA: ${{ github.event.merge_group.head_sha }}
+        run: sh scripts/retry-command.sh 3 5 node typescript/scripts/ci-scope.mjs fetch-history merge-group "$HEAD_SHA"
       - name: Select consumers from the cumulative merge-group diff
         if: github.event_name == 'merge_group'
         id: queue
         env:
+          GIT_NO_LAZY_FETCH: 1
           HEAD_SHA: ${{ github.event.merge_group.head_sha }}
         run: node typescript/scripts/ci-scope.mjs merge-group "$HEAD_SHA" >> "$GITHUB_OUTPUT"
+      - name: Fetch the pull request's selection history
+        if: github.event_name == 'pull_request'
+        timeout-minutes: 3
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: sh scripts/retry-command.sh 3 5 node typescript/scripts/ci-scope.mjs fetch-history "$BASE_SHA" "$HEAD_SHA"
       - name: Select consumers from both sides of the diff
         if: github.event_name == 'pull_request'
         id: scope
         env:
+          GIT_NO_LAZY_FETCH: 1
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: node typescript/scripts/ci-scope.mjs "$BASE_SHA" "$HEAD_SHA" >> "$GITHUB_OUTPUT"
