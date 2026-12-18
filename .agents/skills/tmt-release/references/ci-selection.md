@@ -357,8 +357,9 @@ and captures as `colab-served-results-<implementation>` for seven days.
 Record the first three real timings on #3126; stop and report if the
 served step exceeds 90 seconds or the job 15 minutes.
 Real-binary acceptance runs on release cuts, weekly/manual runs and selected PRs.
-A PR selects it through the Go `tmt`, `tmt-remote` and `tmt-colab` build closure and the
-acceptance roots in `ci-scope.mjs`. Go module files, the workspace manifest and unknown paths
+A PR selects it through the build closure of the Go programs the executables job builds and the
+acceptance roots in `ci-scope.mjs`. The closure comes from an offline `go list`; one that does not
+resolve every package of this repository keeps acceptance selected. Go module files, the workspace manifest and unknown paths
 select every Colab browser job. Inside `.github/`, `contracts/`, `scripts/`, `typescript/scripts/` and
 `typescript/test/`, only `colabSharedInputs` paths do that (#8028): the workflow, the local
 actions and workflows it uses, the scripts they run with their relative imports, and files Colab

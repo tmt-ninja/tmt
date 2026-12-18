@@ -909,11 +909,15 @@ const COLAB_ACCEPTANCE_ROOTS = [
   'go/scripts/archive/NATIVE-INSTALL.md',
   'go/test/fixtures/provider-script-fixture',
   'go/test/fixtures/internal/launchopts',
+  'go/VERSION',
+  'go/internal/colabcmd/VERSION',
   'go/scripts/build-cli.sh',
   'go/scripts/build-colab.sh',
   PNPM_LOCKFILE,
   'typescript/pnpm-workspace.yaml',
 ];
+// The component map rule for Colab documents that no served page or executable reads.
+const COLAB_DOCS_RULE = 'colab-qa-docs';
 const COLAB_ACCEPTANCE_EXCLUDES = ['extensions/tmt-remote/typescript/browser-addon'];
 
 // Shared CI and tooling trees (#8028). Here a path selects the whole suite only when a Colab job
@@ -1247,7 +1251,8 @@ export function selectColabAcceptance(paths, map = componentMap(), tmtSources = 
     (path) =>
       selectsColabFull(path, map) ||
       (COLAB_ACCEPTANCE_ROOTS.some((root) => within(root, path)) &&
-        !COLAB_ACCEPTANCE_EXCLUDES.some((root) => within(root, path))) ||
+        !COLAB_ACCEPTANCE_EXCLUDES.some((root) => within(root, path)) &&
+        explainCiSelection([path], map)[0].rule !== COLAB_DOCS_RULE) ||
       (within('go', path) && inGoTmt(path))
   );
 }
@@ -1275,6 +1280,70 @@ function goReadEnvironment(platform) {
     GOTOOLCHAIN: 'local',
     GOWORK: 'off',
   };
+}
+
+/**
+ * A `go list` runner for jobs that restore no Go modules. It never downloads, so `-e` leaves
+ * third-party packages unresolved. Only that exact error is allowed, and never on a package of this
+ * repository; any other one throws.
+ */
+function offlineGoList(run) {
+  return (command, [list, ...args], options) => {
+    const fields = args.map((arg) =>
+      arg.startsWith('-json=') ? `${arg},ImportPath,Error,DepsErrors` : arg
+    );
+    let output;
+    try {
+      output = run(command, [list, '-e', ...fields], {
+        ...options,
+        env: {
+          ...options.env,
+          CGO_ENABLED: '0',
+          GOFLAGS: '-mod=readonly',
+          GOPROXY: 'off',
+          GOTOOLCHAIN: 'local',
+          GOWORK: 'off',
+        },
+        maxBuffer: 16 * 1024 * 1024,
+      });
+    } catch (error) {
+      // Go still announces each download it then refuses to make.
+      const { status, stdout, stderr = '' } = error.cause ?? {};
+      if (status !== 0 || !/^(?:go: downloading \S+ \S+\n)+$/.test(stderr)) throw error;
+      output = stdout;
+    }
+    for (const text of output.split(/\n(?=\{)/)) {
+      const { ImportPath: name, Error: own, DepsErrors: inherited = [] } = JSON.parse(text);
+      const ours = `${name}/`.startsWith(GO_MODULE);
+      const broken = [...(own ? [own] : []), ...inherited].find(
+        (error) =>
+          (ours && error === own) || !error.Err?.endsWith('module lookup disabled by GOPROXY=off')
+      );
+      if (broken) throw new Error(`go list could not resolve ${name}: ${broken.Err}`);
+    }
+    return output;
+  };
+}
+
+// Everything the `Colab real executables` job builds.
+const COLAB_ACCEPTANCE_COMMANDS = [
+  './cmd/tmt',
+  './cmd/tmt-remote',
+  './cmd/tmt-colab',
+  './test/fixtures/provider-script-fixture',
+];
+
+/**
+ * The Go sources of the executables Colab acceptance drives. Throws, which keeps acceptance
+ * selected, when a package does not resolve or the list lacks one that the imports reach.
+ */
+export function readColabAcceptanceSources(root = REPOSITORY, run = runPackedCommand) {
+  const sources = readGoTmtSources(root, offlineGoList(run), undefined, COLAB_ACCEPTANCE_COMMANDS);
+  const missing = scanGoSources(root, COLAB_ACCEPTANCE_COMMANDS).packages.filter(
+    (dir) => !sources.packages.includes(dir)
+  );
+  if (missing.length > 0) throw new Error(`go list did not report: ${missing.join(', ')}`);
+  return sources;
 }
 
 /**
@@ -1453,7 +1522,11 @@ export function e2eImageCommands(root = REPOSITORY) {
  * `go list` (checkE2eImageSources).
  */
 export function readE2eImageSources(root = REPOSITORY) {
-  const packages = new Set(e2eImageCommands(root).map((command) => posix.join('go', command)));
+  return scanGoSources(root, e2eImageCommands(root));
+}
+
+function scanGoSources(root, commands) {
+  const packages = new Set(commands.map((command) => posix.join('go', command)));
   const embedded = [];
   for (const dir of packages) {
     const files = readdirSync(resolve(root, dir)).filter(
@@ -1476,57 +1549,9 @@ export function readE2eImageSources(root = REPOSITORY) {
   return { packages: [...packages].sort(), embedded: [...new Set(embedded)].sort() };
 }
 
-/**
- * The packages of this repository that `go list` finds in the image's build. It never downloads:
- * Code quality restores no Go modules, so `-e` leaves third-party packages unresolved. Only that
- * exact error is allowed, and never on a package of this repository.
- */
+/** The packages of this repository that `go list` finds in the image's build. */
 export function listE2eImagePackages(root = REPOSITORY, run = runPackedCommand) {
-  let output;
-  try {
-    output = run(
-      'go',
-      [
-        'list',
-        '-e',
-        '-deps',
-        '-tags',
-        'nativecompat',
-        '-json=ImportPath,Error,DepsErrors',
-        ...e2eImageCommands(root),
-      ],
-      {
-        cwd: resolve(root, 'go'),
-        env: {
-          ...process.env,
-          CGO_ENABLED: '0',
-          GOFLAGS: '-mod=readonly',
-          GOPROXY: 'off',
-          GOTOOLCHAIN: 'local',
-          GOWORK: 'off',
-        },
-        timeoutMs: 120_000,
-        maxBuffer: 16 * 1024 * 1024,
-      }
-    );
-  } catch (error) {
-    // Go still announces each download it then refuses to make.
-    const { status, stdout, stderr = '' } = error.cause ?? {};
-    if (status !== 0 || !/^(?:go: downloading \S+ \S+\n)+$/.test(stderr)) throw error;
-    output = stdout;
-  }
-  const packages = [];
-  for (const text of output.split(/\n(?=\{)/)) {
-    const { ImportPath: name, Error: own, DepsErrors: inherited = [] } = JSON.parse(text);
-    const ours = `${name}/`.startsWith(GO_MODULE);
-    const broken = [...(own ? [own] : []), ...inherited].find(
-      (error) =>
-        (ours && error === own) || !error.Err?.endsWith('module lookup disabled by GOPROXY=off')
-    );
-    if (broken) throw new Error(`go list could not resolve ${name}: ${broken.Err}`);
-    if (ours) packages.push(posix.join('go', name.slice(GO_MODULE.length)));
-  }
-  return packages;
+  return readGoTmtSources(root, offlineGoList(run), undefined, e2eImageCommands(root)).packages;
 }
 
 /** Fails unless `go list` and the image sources name exactly the same packages. */
@@ -2154,7 +2179,7 @@ export function runCiScope(
     env = process.env,
     request,
     parseLockfiles,
-    readTmtSources = readGoTmtSources,
+    readTmtSources = readColabAcceptanceSources,
   }
 ) {
   if (['main-admit', 'gate-main', 'notify-main-failure'].includes(args[0])) {
@@ -2314,11 +2339,7 @@ export function runCiScope(
     (pullRequest &&
       selectColabAcceptance(selection.paths, undefined, () => {
         try {
-          return readTmtSources(cwd, undefined, undefined, [
-            './cmd/tmt',
-            './cmd/tmt-remote',
-            './cmd/tmt-colab',
-          ]);
+          return readTmtSources(cwd);
         } catch (error) {
           goTmtFallback = lockfileDiagnosticExcerpt(error?.message ?? error);
           return null;
