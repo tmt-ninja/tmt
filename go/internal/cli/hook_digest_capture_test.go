@@ -631,14 +631,14 @@ type claudeDigestWorkerFixture struct {
 	driftOnCommit bool
 }
 
-func (f *claudeDigestWorkerFixture) ReadDigestPromptHandoff(context.Context, core.DigestChecklistQuery) (core.DigestChecklistPage, error) {
+func (f *claudeDigestWorkerFixture) ReadDigestPromptHandoff(context.Context, core.DigestChecklistQuery) (core.DigestPromptHandoffPage, error) {
 	f.t.Fatal("Stop worker attempted to read a prompt handoff")
-	return core.DigestChecklistPage{}, nil
+	return core.DigestPromptHandoffPage{}, nil
 }
 
-func (f *claudeDigestWorkerFixture) ConfirmDigestPromptHandoff(context.Context, core.IdentityID, core.DigestChecklistID, uint64) error {
+func (f *claudeDigestWorkerFixture) ConfirmDigestPromptHandoff(context.Context, core.DigestPromptHandoff) (bool, error) {
 	f.t.Fatal("Stop worker attempted to confirm a prompt handoff")
-	return nil
+	return false, nil
 }
 
 func (f *claudeDigestWorkerFixture) PrepareHookCapture(ctx context.Context, p ports.HookCapturePreparation) (*core.HookCaptureEvent, error) {

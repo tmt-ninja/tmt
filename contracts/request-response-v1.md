@@ -748,7 +748,8 @@ states. Only what is typed and how its reply is recorded differ:
 - The typed text is the message followed by `<tmt-request from="<sender>">Answer in this turn:
 your final message is recorded as the reply. Do not run tmt reply.</tmt-request>`. It carries
   no reply command or receipt.
-- Before the text is typed, Core starts the request's capture with that exact text. It binds
+- Before the text is typed, Core starts the request's capture with that exact text (a checklist
+  handed over through a [wake line](#digest-delivery-windows) binds at the hand-over instead). It binds
   only a turn whose reported prompt is that text, compared with the same `!` conversion and
   newline normalisation as a passthrough. The first matching turn binds. A turn the person
   types into the same CLI never matches, so it never binds and its final is never a reply.
@@ -1228,7 +1229,8 @@ final, and any notice, to the held pool to be offered again by request id. An id
 claim is never taken over. Ordinary wake and queued-notice paths cannot replay checklist-owned items.
 A checklist typed at an idle opportunity settles `delivered` but stays _unconfirmed_ until the
 recipient's next admitted prompt submission names one of its requests: the hook compares the prompt
-text with the checklist's request ids in the transaction that admits the turn start. A checklist
+text with the checklist's request ids in the transaction that admits the turn start. A prompt that binds
+the reply capture of one of its requests is the same evidence. A checklist
 typed while the recipient's driver folds typed text into a running turn (`folds_queued_text`) and its
 activity reads working, or while a Stop-hook continuation is open, reaches the model in that turn with
 no prompt of its own: it is confirmed when it settles `delivered`. Otherwise the typed text
@@ -1242,8 +1244,11 @@ typed checklist with no such item left is confirmed by the claim that skips it, 
 An idle opportunity never offers them again and nothing is typed twice.
 
 A recipient whose driver hands a checklist over through its prompt hook (Claude Code and Codex)
-and whose binding has no enrolled channel is woken at a verified idle opportunity by one typed
-_wake line_ instead of the checklist: `▚ TMT Digest · <n> item(s) waiting · <checklist id>` (#6985).
+and whose binding has no enrolled channel is woken at a verified idle opportunity, or by a busy or
+capped flush (`whenBusy`), by one typed _wake line_ instead of the checklist:
+`▚ TMT · <n> item(s) waiting · details in context, or run tmt inbox · <checklist id>` (#6985, #8088).
+The hook also accepts the earlier `▚ TMT Digest · <n> item(s) waiting · <checklist id>` form, which can
+still be waiting in a pane across an upgrade.
 The idle claim behind it is bounded by what that provider's hook keeps whole, in that
 provider's unit: 9,000 characters for Claude Code (which keeps `additionalContext` whole to
 10,000 characters, read from Claude Code 2.1.332), and 2,000 estimated tokens for Codex (under
@@ -1256,8 +1261,19 @@ claimed or delivered (a provider may submit the line before its paste settles), 
 and still holding its items; a typed copy in another seat, a repeat or a
 line that arrives after a turn boundary offered its items again hands nothing over. A hook that
 never runs, fails, or finds the checklist larger than its bound leaves it unconfirmed, and the
-next turn-boundary claim offers its items again as above, so nothing is lost. A channel recipient,
-a busy or capped flush (`whenBusy`) and an oversized first item keep the typed checklist.
+next turn-boundary claim offers its items again as above, so nothing is lost. A Codex turn boundary,
+which cannot carry a replyable request, returns such an item to the held pool for the next idle
+opportunity. After a missed hand-over the recipient's next idle checklist is typed whole; once a prompt
+hook confirms an idle checklist again, wake lines resume. A channel recipient keeps the whole checklist.
+
+A first item over the provider's bound is sealed alone. Its context shows the item's header, the exact
+command that prints the whole message (`tmt x show <id> --incoming --identity <uuid> --json`, or
+`tmt result <id>` for a result) and its reply command. The body is never shortened silently.
+
+When a managed Codex recipient is handed a checklist, its one replyable request carries the
+[capture footer](#capture-only-replies) instead of a reply command. That capture is recorded and bound to the
+turn in the same transaction that confirms the hand-over. Without a confirmed hand-over there is no
+capture, so a turn that saw only the wake line never answers the request.
 
 A checklist handed to a Stop hook starts a
 continuation the activity record cannot see: the provider carries on with no new prompt while its

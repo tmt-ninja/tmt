@@ -49,6 +49,23 @@ type DigestChecklistPage struct {
 	Total             uint64
 	Items             []DigestItem
 }
+
+// DigestPromptHandoffPage is an idle checklist its wake line may still expand.
+// CaptureRequest is its one request that the turn's final message answers.
+type DigestPromptHandoffPage struct {
+	DigestChecklistPage
+	CaptureRequest RequestID
+}
+
+// DigestPromptHandoff confirms that a prompt hook's context carries a checklist.
+// With a CaptureRequest, the same write binds that request to the open turn.
+type DigestPromptHandoff struct {
+	IdentityID     IdentityID
+	ChecklistID    DigestChecklistID
+	CaptureRequest RequestID
+	Prompt         string
+	NowMs          uint64
+}
 type DigestItem struct {
 	RemoteDevice string `json:"-"`
 	DigestItemEvidence

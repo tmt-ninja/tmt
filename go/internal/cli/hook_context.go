@@ -47,7 +47,11 @@ func encodeHookContext(text string) string {
 }
 
 func encodeHookEventContext(event, text string) string {
-	if text == "" || len(text) > hookContextLimit {
+	return encodeBoundedHookContext(event, text, hookContextLimit)
+}
+
+func encodeBoundedHookContext(event, text string, limit int) string {
+	if text == "" || len(text) > limit {
 		return ""
 	}
 	out, err := json.Marshal(struct {
@@ -209,7 +213,8 @@ func commitManagedPrompt(ctx context.Context, store ports.Store, target managedP
 	if err != nil {
 		return "", false, err
 	}
-	var handoff core.DigestChecklistID
+	plain := text
+	var handoff *core.DigestPromptHandoff
 	if prompt != nil {
 		text, handoff = digest.PromptContext(ctx, store, target.binding.IdentityID, target.driver, *prompt, text, hookNowMs())
 	}
@@ -242,12 +247,22 @@ func commitManagedPrompt(ctx context.Context, store ports.Store, target managedP
 	if err != nil || !committed {
 		return "", false, err
 	}
-	encoded := encodeHookEventContext("UserPromptSubmit", text)
-	if handoff != "" && encoded != "" {
-		// Native provider_hook_command.rs:2743–2754 ignores digest::confirm_prompt_handoff
-		// errors after encoding the hook output. The unconfirmed batch can be offered again.
-		_ = store.ConfirmDigestPromptHandoff(ctx, target.binding.IdentityID, handoff, hookNowMs())
+	if handoff == nil {
+		return encodeHookEventContext("UserPromptSubmit", text), true, nil
 	}
+	encoded := encodeBoundedHookContext("UserPromptSubmit", text, digest.PromptContextBytes)
+	if encoded == "" {
+		return encodeHookEventContext("UserPromptSubmit", plain), true, nil
+	}
+	handoff.NowMs = hookNowMs()
+	confirmed, err := store.ConfirmDigestPromptHandoff(ctx, *handoff)
+	if handoff.CaptureRequest != "" && (err != nil || !confirmed) {
+		// The text promises that this turn's final is the reply. Without the
+		// bound capture the checklist stays unconfirmed and is offered again.
+		return encodeHookEventContext("UserPromptSubmit", plain), true, nil
+	}
+	// A receipt reply needs no capture, so a failed confirmation only means
+	// that the batch can be offered again.
 	return encoded, true, nil
 }
 

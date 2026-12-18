@@ -8,8 +8,9 @@ import (
 
 // DigestPromptHandoffStore reads and confirms the exact checklist referenced by a prompt hook.
 type DigestPromptHandoffStore interface {
-	ReadDigestPromptHandoff(context.Context, core.DigestChecklistQuery) (core.DigestChecklistPage, error)
-	ConfirmDigestPromptHandoff(context.Context, core.IdentityID, core.DigestChecklistID, uint64) error
+	ReadDigestPromptHandoff(context.Context, core.DigestChecklistQuery) (core.DigestPromptHandoffPage, error)
+	// ConfirmDigestPromptHandoff reports whether this call confirmed the checklist.
+	ConfirmDigestPromptHandoff(context.Context, core.DigestPromptHandoff) (bool, error)
 }
 
 // DigestStore owns canonical checklist reads and transaction-scoped admission.
@@ -28,6 +29,10 @@ type DigestStore interface {
 	Claim(context.Context, core.DigestClaim) (*core.DigestChecklist, error)
 	Settle(context.Context, core.DigestSettlement) (bool, error)
 	SettleDigestWakeLine(context.Context, core.DigestSettlement) (bool, error)
+	// DigestHandoffMissed reports that the latest idle delivery never reached a prompt hook.
+	DigestHandoffMissed(context.Context, core.IdentityID) (bool, error)
+	// ReleaseMissedDigest returns unconfirmed idle items to the held pool without claiming them.
+	ReleaseMissedDigest(context.Context, core.IdentityID, uint64) error
 	StartDigestReplyCapture(context.Context, core.RequestID, string, uint64) (bool, error)
 	SyncReceiving(context.Context, core.DigestReceivingWrite) (uint64, error)
 }

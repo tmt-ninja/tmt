@@ -255,7 +255,37 @@ func (c *codexChannelWorld) deliverHeldRequests(s codexSession, owner, variant s
 				t.Fatalf("flush %v, handlers %v", r, s.handlers(t, "boundary"))
 			}
 		}
+		turn := fmt.Sprintf("held-%d", i)
 		rows := captured()
+		if !s.channel && len(rows) == 0 {
+			// The line alone starts no capture. Its prompt hook hands over the
+			// checklist and binds the capture to that turn.
+			lines := slices.DeleteFunc(s.events(t, "paste"), func(e map[string]any) bool {
+				line, _ := e["line"].(string)
+				return !strings.HasPrefix(line, "▚ TMT · 1 item waiting · ")
+			})
+			if len(lines) != i+1 {
+				t.Fatalf("wake lines %v", lines)
+			}
+			line := lines[i]["line"].(string)
+			s.digestStep(t, turn, map[string]any{"hookEvent": "UserPromptSubmit", "turn": turn, "prompt": line})
+			var text string
+			for _, e := range s.handlers(t, turn) {
+				if out, _ := e["stdout"].(string); out != "" {
+					text = field(jsonObject(t, out), "hookSpecificOutput.additionalContext").(string)
+				}
+			}
+			if strings.Count(text, "TMT Digest checklist") != 1 || !strings.Contains(text, texts[i]) || strings.Contains(text, texts[1-i]) ||
+				!strings.Contains(text, "your final message is recorded as the reply") || strings.Contains(text, "--receipt") {
+				t.Fatalf("context %q", text)
+			}
+			if rows := w.rows("SELECT bound_turn,state,prompt_text FROM request_passthrough WHERE request_id=" + request); len(rows) != 1 ||
+				rows[0]["bound_turn"] != turn || rows[0]["state"] != "bound" || rows[0]["prompt_text"] != line {
+				t.Fatalf("capture %v", rows)
+			}
+			s.digestStep(t, turn+"-stop", map[string]any{"turn": turn})
+			continue
+		}
 		if len(rows) != 1 {
 			t.Fatalf("expected one captured prompt for %s, got %v", request, rows)
 		}
@@ -267,7 +297,6 @@ func (c *codexChannelWorld) deliverHeldRequests(s codexSession, owner, variant s
 			!strings.Contains(text, "your final message is recorded as the reply") || strings.Contains(text, "--receipt") {
 			t.Fatalf("prompt %q", text)
 		}
-		turn := fmt.Sprintf("held-%d", i)
 		s.digestStep(t, turn, map[string]any{"hookEvent": "UserPromptSubmit", "turn": turn, "prompt": text})
 		s.digestStep(t, turn+"-stop", map[string]any{"turn": turn})
 	}

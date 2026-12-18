@@ -390,8 +390,8 @@ func verifyNamedNonTmuxIdleCheck(t *testing.T, ctx context.Context, root home.Ro
 	const tail = "end of full idle check prompt"
 	message := marker
 	if mode == "fallback" {
-		// Over Claude's 9,000-character hook budget, below 32 KiB,
-		// and short enough per line for a terminal's canonical input.
+		// Over Claude's 9,000-character hook budget: the line still wakes
+		// the seat, and its context names the command that reads the body.
 		message += "\n" + strings.Repeat(strings.Repeat("x", 120)+"\n", 76) + tail
 	}
 	t.Logf("checking named idle Digest: runtime=%s mode=%s", engine, mode)
@@ -421,7 +421,7 @@ func verifyNamedNonTmuxIdleCheck(t *testing.T, ctx context.Context, root home.Ro
 		if rows := history(); len(rows) != 0 {
 			t.Fatalf("%s made a claim: %+v", stage, rows)
 		}
-		for _, text := range []string{marker, "▚ TMT Digest · "} {
+		for _, text := range []string{marker, "▚ TMT · "} {
 			if count, err := countInput(text); err != nil || count != 0 {
 				t.Fatalf("%s/%s %s sent input for %q: count=%d, %v", engine, mode, stage, text, count, err)
 			}
@@ -473,7 +473,7 @@ func verifyNamedNonTmuxIdleCheck(t *testing.T, ctx context.Context, root home.Ro
 	wake := digest.WakeLine(rows[0].ChecklistID, 1)
 	want, forbid := []string{wake}, marker
 	if mode == "fallback" {
-		want, forbid = []string{marker, tail}, "▚ TMT Digest · "
+		forbid = tail
 	}
 	waitForPrivateFake(t, ctx, func() (bool, error) {
 		count, err := countInput(forbid)
