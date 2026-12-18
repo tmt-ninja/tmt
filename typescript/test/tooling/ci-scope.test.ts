@@ -4418,7 +4418,7 @@ describe('required CI gate', () => {
       const restore = workflow.split(' - &go-cache-restore\n')[1]!.split('\n      - ')[0]!;
       expect(restore).toContain('uses: actions/cache/restore@v4');
       expect(restore).toContain(
-        "key: go-ci-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go/go.mod', 'go/go.sum') }}"
+        "key: go-ci-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go/go.mod', 'go/go.sum') }}"
       );
       expect(restore).not.toContain('restore-keys');
       expect(workflow).toContain('      - *go-cache-restore');
@@ -4427,6 +4427,13 @@ describe('required CI gate', () => {
     expect(writer).toContain(
       "if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-primary-key != '' && steps.go-cache.outputs.cache-hit != 'true'\n        uses: actions/cache/save@v4"
     );
+    // The shards compile without cgo, so the saved cache must hold their packages too.
+    const saves = writer.split("steps.go-cache.outputs.cache-hit != 'true'\n");
+    expect(saves).toHaveLength(3);
+    expect(saves[1]).toContain(
+      "env:\n          CGO_ENABLED: '0'\n        run: go list -export -deps -test -tags nativecompat ./... > /dev/null\n"
+    );
+    expect(saves[1]).toContain('name: Save Go modules and build cache');
     const key = 'key: ${{ steps.go-cache.outputs.cache-primary-key }}';
     expect(writer).toContain(key);
     expect(ci.split(key)).toHaveLength(2);
