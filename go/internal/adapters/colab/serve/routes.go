@@ -194,6 +194,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		deny(w, 403)
 		return
 	}
+	// Remote ends a revoked device's sessions. Refuse one here as well, also on
+	// the reads below that answer before a device has registered.
+	if !private {
+		if err := s.owner.Store.RefuseRevoked(r.Context(), device.ID); err != nil {
+			result(w, nil, err)
+			return
+		}
+	}
 	max := int64(64 << 10)
 	switch name {
 	case "/api/work-numbers":
@@ -312,7 +320,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if after, ok := strings.CutPrefix(name, "/api/pages/after/"); ok && r.Method == "GET" {
-		s.hold(ctx, w, after)
+		s.hold(ctx, w, device.ID, after)
 		return
 	}
 	if id, bindings, ok := summaryDetailsPage(name); ok && r.Method == "GET" {
@@ -463,7 +471,7 @@ func navigation(features string) object {
 	}
 	return out
 }
-func (s *Server) hold(ctx context.Context, w http.ResponseWriter, after string) {
+func (s *Server) hold(ctx context.Context, w http.ResponseWriter, device, after string) {
 	if !colabmodel.ValidObjectID(after) {
 		deny(w, 400)
 		return
@@ -486,6 +494,11 @@ func (s *Server) hold(ctx context.Context, w http.ResponseWriter, after string) 
 			return
 		}
 		if token != after {
+			// The change it waited for may be its own revocation.
+			if err := s.owner.Store.RefuseRevoked(ctx, device); err != nil {
+				result(w, nil, err)
+				return
+			}
 			data, err := s.listed(ctx)
 			result(w, data, err)
 			return

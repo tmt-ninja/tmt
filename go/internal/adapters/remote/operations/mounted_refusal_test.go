@@ -38,6 +38,8 @@ type mountedDoor struct {
 	events                 atomic.Int64
 	limit                  atomic.Int64
 	origin                 string
+	root                   string       // the state root the door mounts Colab from
+	extension              net.Listener // the fixture at Colab's socket; close it to bind another
 }
 
 // Door.Run can enter session maintenance before the first request. The
@@ -122,6 +124,7 @@ func loopbackWithCore(t *testing.T, kind string, limit int, core *coreFixture) *
 	if err := os.Chmod(socket, 0600); err != nil {
 		t.Fatal(err)
 	}
+	h.root, h.extension = dir, l
 	done := make(chan struct{})
 	go func() {
 		defer close(done)

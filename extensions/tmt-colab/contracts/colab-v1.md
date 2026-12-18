@@ -5510,7 +5510,8 @@ by the same tail as the CLI write above.
 ### Implemented catchup and chunk protocol
 
 Owner discovery on the mounted socket uses read-only `GET /api/session` and
-`GET /api/pages`. Missing or non-owner context returns 403 JSON `{code:"DENIED"}`.
+`GET /api/pages`. Missing or non-owner context returns 403 JSON `{code:"DENIED"}`, and so does
+every data route for a device whose revocation the serve has recorded, registered or not.
 Session returns exactly `{deviceId, publicKey, grantRevision, name}`; revision
 is decimal text. It works before Colab extension-key registration and forwards
 no credential. Pages returns exactly `{spaceId, ownerKey, revision, projects, pages, pageIds}`;
