@@ -1269,9 +1269,27 @@ test('a served question group records three answers and asks each recipient once
     await expect(current().getByTestId('ask-reply')).toHaveCount(0);
     // Admitted Ask projection does not promise recipient ordering. Pin both identities
     // and the shared count without treating their arrival order as a UI contract.
-    await expect(current().locator('.question-shared-ask')).toHaveText(
-      /^Asked (?:batch-alpha, batch-beta|batch-beta, batch-alpha) with 3 answers\.$/,
-    );
+    await expect(current().locator('.question-shared-ask'))
+      .toHaveText(/^Asked (?:batch-alpha, batch-beta|batch-beta, batch-alpha) with 3 answers\.$/)
+      .catch(async (error: Error) => {
+        // Says whether the line is missing or Q3 lost focus, and whether its layer was hidden (#6881).
+        const state = await page.evaluate(() => {
+          const focused = document.activeElement;
+          return {
+            focus: `${focused?.tagName} ${focused?.className}`,
+            layers: [...document.querySelectorAll<HTMLElement>('.question-inline')].map(
+              (layer) => ({
+                detached: layer.hasAttribute('data-detached'),
+                expanded: [...layer.querySelectorAll('.question-line')].map((line) =>
+                  line.getAttribute('aria-expanded'),
+                ),
+                sharedAsk: layer.querySelectorAll('.question-shared-ask').length,
+              }),
+            ),
+          };
+        });
+        throw new Error(`${error.message}\nThe page was: ${JSON.stringify(state)}`);
+      });
     await current().getByRole('button', { name: 'Open reply · Q1', exact: true }).click();
     await expect(current().getByTestId('ask-entry').first()).toBeFocused();
     await expect(current().getByTestId('ask-reply')).toHaveCount(2);
