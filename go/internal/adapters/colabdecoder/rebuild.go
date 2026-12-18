@@ -7,6 +7,10 @@ import (
 	"github.com/reearth/ygo/crdt"
 )
 
+// collectPasses bounds how often a rebuild repeats: removing a nested value
+// frees structs that only the next replay can join.
+const collectPasses = 6
+
 // rebuildContent re-encodes one writer's complete content document with its
 // deleted content collected, keeping every client clock, and admits the
 // result only when a fresh document built from it projects the same page at
@@ -23,13 +27,23 @@ func rebuildContent(doc *crdt.Doc, inputs [][]byte) ([]byte, error) {
 	if err != nil {
 		return nil, ErrRejected
 	}
-	collected, err := collectedState("content", [][]byte{merged})
-	if err != nil {
-		return nil, err
-	}
-	encoded, err := canonicalUpdate(collected)
-	if err != nil {
-		return nil, err
+	encoded := merged
+	for pass := 0; ; pass++ {
+		if pass == collectPasses {
+			return nil, ErrRejected
+		}
+		collected, err := collectedState("content", [][]byte{encoded})
+		if err != nil {
+			return nil, err
+		}
+		next, err := canonicalUpdate(collected)
+		if err != nil {
+			return nil, err
+		}
+		if bytes.Equal(next, encoded) {
+			break
+		}
+		encoded = next
 	}
 	candidate := crdt.New(crdt.WithGC(true))
 	declare(candidate, "content")

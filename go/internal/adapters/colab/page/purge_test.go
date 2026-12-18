@@ -1,0 +1,409 @@
+package page
+
+import (
+	"bytes"
+	"crypto/ecdh"
+	"crypto/rand"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	mathrand "math/rand"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+)
+
+// board is a private page of blocks that only the local writer wrote.
+type board struct {
+	*fixture
+	page string
+	op   int
+}
+
+func newBoard(t *testing.T) *board {
+	t.Helper()
+	b := &board{setup(t), id(5), 1000}
+	check(t, b.Create(t.Context(), b.page, b.local, Object{"html": "", "meta": Object{"title": "Board", "pageType": "blocks"}, "blocks": Object{}}))
+	return b
+}
+func (b *board) read(t *testing.T) *View {
+	t.Helper()
+	v, err := b.Read(t.Context(), b.page)
+	check(t, err)
+	return v
+}
+func (b *board) next() string { b.op++; return id(b.op) }
+func (b *board) prepare(t *testing.T, v *View, at uint64, ops ...any) (*Publication, error) {
+	return b.PrepareContent(t.Context(), v, b.local, b.next(), colabdecoder.ContentEdit{Structured: Object{"kind": "blocks", "action": "block.batch", "body": Object{"ops": ops}, "attribution": Object{"writerId": b.local.ID, "timeMs": json.Number(number(at))}}})
+}
+func (b *board) edit(t *testing.T, at uint64, ops ...any) {
+	t.Helper()
+	p, err := b.prepare(t, b.read(t), at, ops...)
+	check(t, err)
+	if p != nil {
+		b.commit(t, p, colabstore.New)
+	}
+}
+
+// clean is what the serve does when a tail is due.
+func (b *board) clean(t *testing.T, now uint64) bool {
+	t.Helper()
+	p, err := b.PurgeDeleted(t.Context(), b.read(t), b.local, b.next(), now)
+	check(t, err)
+	_, err = b.Compact(t.Context(), b.read(t), b.local, b.local.ID)
+	check(t, err)
+	return p != nil
+}
+func insert(n int, text string) Object {
+	return Object{"op": "insert", "id": id(n), "type": "paragraph", "text": text}
+}
+func remove(n int) Object { return Object{"op": "delete", "id": id(n)} }
+
+const week = colabschema.PurgeAfterMillis
+
+func stored(v *View) (n int) {
+	for _, parts := range v.streams {
+		for _, part := range parts[colabstore.Content] {
+			n += len(part)
+		}
+	}
+	return
+}
+
+// A device that stopped at any earlier revision and then applies what it
+// missed, in full or from the new checkpoint, shows the page the owner shows.
+func TestPurgeGivesEveryDeviceTheSamePage(t *testing.T) {
+	for seed := range int64(6) {
+		t.Run(fmt.Sprint(seed), func(t *testing.T) {
+			t.Parallel()
+			r := mathrand.New(mathrand.NewSource(seed))
+			b := newBoard(t)
+			now, next := uint64(1), 10000
+			live, gone := map[int]bool{}, map[int]uint64{}
+			type device struct{ seen [][]byte }
+			var devices []device
+			var history [][]byte // every content update in order
+			update := func() {
+				parts := b.read(t).streams[b.local.ID][colabstore.Content]
+				history = append(history, parts[len(parts)-1])
+			}
+			update()
+			for step := range 24 {
+				now += uint64(r.Int63n(int64(week) / 2))
+				var ops []any
+				for range 1 + r.Intn(3) {
+					pick := func(m map[int]bool) int {
+						for n := next; n > 10000; n-- {
+							if m[n] && r.Intn(3) == 0 {
+								return n
+							}
+						}
+						return 0
+					}
+					n := pick(live)
+					switch c := r.Intn(4); {
+					case n == 0 || c == 0:
+						next++
+						ops = append(ops, insert(next, strings.Repeat(fmt.Sprint(r.Int()), 40)))
+						live[next] = true
+					case c == 1:
+						ops = append(ops, remove(n))
+						delete(live, n)
+						gone[n] = now
+					default:
+						ops = append(ops, Object{"op": "text", "id": id(n), "set": strings.Repeat(fmt.Sprint(r.Int()), 40), "base": str(object(object(object(b.read(t).Content["blocks"])[id(n)])["text"])["s"])})
+						if c == 3 {
+							ops = ops[:len(ops)-1]
+							next++
+							ops = append(ops, insert(next, "more"))
+							live[next] = true
+						}
+					}
+				}
+				// One batch never edits a block twice here.
+				seen := map[any]bool{}
+				once := ops[:0]
+				for _, op := range ops {
+					if k := object(op)["id"]; !seen[k] {
+						seen[k] = true
+						once = append(once, op)
+					} else if n := object(op)["op"]; n == "delete" {
+						for key := range gone {
+							if id(key) == k {
+								delete(gone, key)
+								live[key] = true
+							}
+						}
+					}
+				}
+				b.edit(t, now, once...)
+				update()
+				if r.Intn(3) == 0 {
+					devices = append(devices, device{append([][]byte{}, history...)})
+				}
+				if step%6 != 5 {
+					continue
+				}
+				before := b.read(t)
+				p, err := b.PurgeDeleted(t.Context(), before, b.local, b.next(), now)
+				check(t, err)
+				if p != nil {
+					update()
+				}
+				_, err = b.Compact(t.Context(), b.read(t), b.local, b.local.ID)
+				check(t, err)
+				after := b.read(t)
+				blocks := object(after.Content["blocks"])
+				for n, at := range gone {
+					if due := now > at+week; due == (blocks[id(n)] != nil) {
+						t.Fatal("block", n, "deleted at", at, "now", now, "kept", !due)
+					}
+				}
+				for n := range live {
+					if !reflect.DeepEqual(blocks[id(n)], object(before.Content["blocks"])[id(n)]) {
+						t.Fatal("a live block changed", n)
+					}
+				}
+				checkpoint := after.streams[b.local.ID][colabstore.Content]
+				if len(checkpoint) != 1 {
+					t.Fatal("not combined", len(checkpoint))
+				}
+				for i, d := range append(devices, device{}) {
+					for name, updates := range map[string][][]byte{
+						"checkpoint": append(append([][]byte{}, d.seen...), checkpoint[0]),
+						"in full":    append(append(append([][]byte{}, d.seen...), history...), checkpoint[0]),
+						"reversed":   append(append([][]byte{}, checkpoint[0]), d.seen...),
+					} {
+						got, err := b.Decoder.Decode(colabdecoder.Batch{Namespace: "content", Updates: updates}, nil)
+						if err != nil || !reflect.DeepEqual(got.Projection, any(after.Content)) {
+							t.Fatal("device", i, name, "shows another page", err)
+						}
+					}
+				}
+			}
+		})
+	}
+}
+
+// Stored content follows what the page shows, not how long it has been used.
+func TestStoredSizeTracksLiveBlocks(t *testing.T) {
+	b := newBoard(t)
+	text := func(n int) string { return strings.Repeat(fmt.Sprintf("%09d ", n*7919), 250) }
+	base := []any{}
+	for n := range 20 {
+		base = append(base, insert(2000+n, text(n)))
+	}
+	b.edit(t, 1, base...)
+	b.clean(t, 1)
+	small := stored(b.read(t))
+	now := uint64(1)
+	for round := range 6 {
+		now += week / 2
+		ops := []any{}
+		for n := range 20 {
+			set := text(1000*(round+1) + n)
+			was := str(object(object(object(b.read(t).Content["blocks"])[id(2000+n)])["text"])["s"])
+			ops = append(ops, Object{"op": "text", "id": id(2000 + n), "set": set, "base": was}, insert(3000+round*20+n, text(n)))
+		}
+		b.edit(t, now, ops...)
+		ops = nil
+		for n := range 20 {
+			ops = append(ops, remove(3000+round*20+n))
+		}
+		b.edit(t, now, ops...)
+		b.clean(t, now)
+		// Three rounds of deletes can still be restored.
+		if n := stored(b.read(t)); n > 6*small {
+			t.Fatalf("round %d stores %d bytes for a page of %d", round, n, small)
+		}
+	}
+	now += 2 * week
+	b.edit(t, now, insert(9000, "last"))
+	b.clean(t, now)
+	if n := stored(b.read(t)); n > small+small/2 {
+		t.Fatalf("%d bytes for a page of %d", n, small)
+	}
+	if n := len(object(b.read(t).Content["blocks"])); n != 21 {
+		t.Fatal("blocks", n)
+	}
+}
+
+func TestPurgeOfALargePageAndWhatPointsAtIt(t *testing.T) {
+	b := newBoard(t)
+	text := strings.Repeat("0123456789", 600)
+	b.edit(t, 1, Object{"op": "insert", "id": id(2000), "type": "card"}, Object{"op": "insert", "id": id(2001), "type": "card"},
+		Object{"op": "insert", "id": id(2002), "type": "todo", "parent": id(2000), "text": "asked", "props": Object{"thread": id(77)}},
+		Object{"op": "insert", "id": id(2003), "type": "paragraph", "parent": id(2000), "text": "beside it"},
+		Object{"op": "insert", "id": id(2004), "type": "paragraph", "parent": id(2001), "text": "under"})
+	for batch := range 3 {
+		ops := []any{}
+		for n := range 30 {
+			ops = append(ops, insert(2100+batch*100+n, text))
+		}
+		b.edit(t, 1, ops...)
+	}
+	b.edit(t, 5, remove(2000), remove(2001))
+	if stored(b.read(t)) < 512<<10 {
+		t.Fatal("the fixture must be over one update")
+	}
+	// Exactly at the retention a block can still be restored.
+	if b.clean(t, 5+week) {
+		t.Fatal("purged within the retention")
+	}
+	stale := b.read(t)
+	if !b.clean(t, 6+week) {
+		t.Fatal("nothing purged")
+	}
+	blocks := object(b.read(t).Content["blocks"])
+	if blocks[id(2001)] != nil || blocks[id(2004)] != nil || blocks[id(2003)] != nil || len(blocks) != 92 {
+		t.Fatal("the deleted card's subtree stayed", len(blocks))
+	}
+	// The browser adds an Ask's to-do again to a page that lacks it.
+	if object(blocks[id(2002)])["parent"] != id(2000) || object(blocks[id(2000)])["deleted"] == nil {
+		t.Fatal("an Ask's to-do was purged")
+	}
+	var refused *colabschema.BlockRefused
+	for _, late := range []Object{
+		{"op": "restore", "id": id(2001)},
+		{"op": "insert", "id": id(2500), "type": "paragraph", "parent": id(2001), "text": "late"},
+		{"op": "text", "id": id(2004), "set": "late", "base": "under"},
+	} {
+		if _, err := b.prepare(t, b.read(t), 9, late); !errors.As(err, &refused) || refused.Code != "COLAB_BLOCK_NOT_FOUND" {
+			t.Fatal("a late edit was not refused", late, err)
+		}
+	}
+	// One prepared before the purge loses to it.
+	p, err := b.prepare(t, stale, 9, Object{"op": "restore", "id": id(2001)})
+	check(t, err)
+	if raw, _, err := b.Commit(t.Context(), p); err != nil || !bytes.Contains(raw, []byte("COLAB_STALE_BASE")) {
+		t.Fatal(string(raw), err)
+	}
+	if b.clean(t, 7+week) {
+		t.Fatal("purged twice")
+	}
+}
+
+// A crash after the purge's update leaves a whole page; the next compaction
+// frees the bytes.
+func TestPurgeSurvivesACrashBeforeItsCheckpoint(t *testing.T) {
+	b := newBoard(t)
+	b.edit(t, 1, insert(2000, "kept"), insert(2001, strings.Repeat("gone", 5000)))
+	b.edit(t, 1, remove(2001))
+	p, err := b.PurgeDeleted(t.Context(), b.read(t), b.local, b.next(), 2+week)
+	check(t, err)
+	between := b.read(t)
+	if p == nil || len(object(between.Content["blocks"])) != 1 || stored(between) < 20_000 {
+		t.Fatal("the update alone removes the block and frees nothing")
+	}
+	if p, err := b.PurgeDeleted(t.Context(), between, b.local, b.next(), 2+week); err != nil || p != nil {
+		t.Fatal("purged again", err)
+	}
+	b.clean(t, 2+week)
+	if after := b.read(t); !reflect.DeepEqual(after.Content, between.Content) || stored(after) > 2000 {
+		t.Fatal("bytes stayed", stored(after))
+	}
+}
+
+func TestOnlyAPageNobodyElseCanReadIsCleaned(t *testing.T) {
+	enc := func(t *testing.T) [32]byte {
+		key, err := ecdh.X25519().GenerateKey(rand.Reader)
+		check(t, err)
+		return [32]byte(key.PublicKey().Bytes())
+	}
+	revision := func(t *testing.T, b *board) uint64 {
+		c, err := b.Store.Catalog(t.Context(), b.Key)
+		check(t, err)
+		n, _ := colabmodel.Decimal(c.Revision, false)
+		return n
+	}
+	exec := func(t *testing.T, b *board, query string, args ...any) {
+		db, err := sql.Open("sqlite", filepath.Join(b.root, "colab", "space.db"))
+		check(t, err)
+		defer db.Close()
+		_, err = db.Exec(query, args...)
+		check(t, err)
+	}
+	share := func(mode string) func(*testing.T, *board) {
+		return func(t *testing.T, b *board) {
+			_, err := b.Transition(t.Context(), b.read(t), b.next(), "page.share", Object{"mode": mode}, nil)
+			check(t, err)
+		}
+	}
+	member := func(t *testing.T, b *board) {
+		_, err := b.ChangeMember(t.Context(), b.next(), revision(t, b), colabstore.MemberChange{Operation: "member.add", ID: id(70), Role: "viewer", Sign: colabmodel.SigningPublicKey([32]byte{70}), Enc: enc(t), Pages: []string{b.page}}, 1)
+		check(t, err)
+	}
+	cases := map[string]func(*testing.T, *board){
+		"link":   share("link"),
+		"public": share("public"),
+		"member": member,
+		"new epoch": func(t *testing.T, b *board) {
+			_, err := b.AdvanceEpoch(t.Context(), b.read(t), b.next(), 2)
+			check(t, err)
+		},
+		"cloud copy": func(t *testing.T, b *board) {
+			exec(t, b, "INSERT INTO cloud_page_rows VALUES (?,'1',0)", b.page)
+		},
+		"another writer": func(t *testing.T, b *board) {
+			p, err := b.PrepareContent(t.Context(), b.read(t), b.other, b.next(), colabdecoder.ContentEdit{Structured: Object{"kind": "title", "action": "page.title", "body": Object{"title": "Theirs"}, "attribution": Object{"writerId": b.other.ID, "timeMs": json.Number("1")}}})
+			check(t, err)
+			b.commit(t, p, colabstore.New)
+		},
+	}
+	filled := func(t *testing.T) *board {
+		b := newBoard(t)
+		b.edit(t, 1, insert(2000, "kept"), insert(2001, strings.Repeat("gone", 5000)))
+		b.edit(t, 1, remove(2001))
+		return b
+	}
+	for name, block := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			b := filled(t)
+			block(t, b)
+			before := b.read(t)
+			if b.clean(t, 2+week) {
+				t.Fatal("purged")
+			}
+			if b.read(t).snapshot.Authority.Policy.Epoch == 1 && stored(b.read(t)) < 20_000 {
+				t.Fatal("dropped deleted text someone may still read")
+			}
+			if !reflect.DeepEqual(before.Content, b.read(t).Content) {
+				t.Fatal("changed the page")
+			}
+		})
+	}
+	// Access granted between the check and the commit aborts both steps.
+	for name, race := range cases {
+		if name == "another writer" {
+			continue // the revision fence covers a write; TestPurgeOfALargePage checks it
+		}
+		t.Run("race with "+name, func(t *testing.T) {
+			t.Parallel()
+			b := filled(t)
+			v := b.read(t)
+			p, err := b.PrepareContent(t.Context(), v, b.local, b.next(), colabdecoder.ContentEdit{Structured: Object{"kind": "purge", "action": "block.purge", "body": Object{}, "attribution": Object{"writerId": b.local.ID, "timeMs": json.Number(number(2 + week))}}})
+			check(t, err)
+			race(t, b)
+			before := b.read(t)
+			if _, _, err := b.Store.PublishPurge(t.Context(), b.Key, p.base, p.job, p.packet); !errors.Is(err, colabstore.ErrConflict) && !errors.Is(err, colabstore.ErrStaleEpoch) {
+				t.Fatal("purged a page that was just shared", err)
+			}
+			if name != "cloud copy" { // its check reads the row again and only merges
+				if _, err := b.Compact(t.Context(), v, b.local, b.local.ID); !errors.Is(err, colabstore.ErrConflict) {
+					t.Fatal("collected a page that was just shared", err)
+				}
+			}
+			if after := b.read(t); after.Revision != before.Revision || !reflect.DeepEqual(after.Content, before.Content) {
+				t.Fatal("an aborted purge changed the page")
+			}
+		})
+	}
+}

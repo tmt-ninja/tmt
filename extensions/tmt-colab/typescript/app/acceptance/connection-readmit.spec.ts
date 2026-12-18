@@ -74,3 +74,60 @@ test('an open owner page survives an epoch advance: it stays live, reads and sen
     expect(navigations).toEqual([]);
   });
 });
+
+// #8105: a new epoch rebuilds the whole page as one baseline, which for a page of blocks can be
+// far over what one change may hold. The open tab takes it, and so does a tab opened afterwards.
+test('a page of blocks over one update renders after its epoch advances', async () => {
+  test.setTimeout(240_000);
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const browser = await pairBrowser(world, 'large-epoch-owner');
+    const colab = (args: string[], input?: string) =>
+      JSON.parse(run(world, world.binaries.colab, [...args, '--json'], input)) as Record<
+        string,
+        unknown
+      >;
+    const created = colab(['page', 'create', '--structured', '--title', 'Large', '--no-open']);
+    const pageId = created.pageId as string;
+    const label = (index: number) => `Block ${String(index).padStart(3, '0')}`;
+    // 400 KiB of text, in batches that each fit one update.
+    for (let batch = 0; batch < 4; batch++)
+      colab(
+        ['block', 'batch', pageId, '--file', '-'],
+        JSON.stringify(
+          Array.from({ length: 25 }, (_, index) => ({
+            op: 'insert',
+            type: 'paragraph',
+            text: `${label(batch * 25 + index)} ${'lorem ipsum '.repeat(342)}`,
+          })),
+        ),
+      );
+    const href = new URL(created.path as string, `${door.address}/`).href;
+    const open = async () => {
+      const page = await browser.context.newPage();
+      await page.goto(href);
+      return page;
+    };
+    const renders = async (page: Awaited<ReturnType<typeof open>>, last: string) => {
+      const blocks = page.locator('.structured-page-stage [data-block-id]');
+      await expect(blocks.filter({ hasText: last })).toHaveCount(1, { timeout: 60_000 });
+      await expect(blocks).toHaveCount(last === 'After' ? 101 : 100);
+      await expect(blocks.first()).toContainText(label(0));
+      await blocks.last().scrollIntoViewIfNeeded();
+      await expect(blocks.last()).toContainText(last);
+    };
+    const live = await open();
+    await renders(live, label(99));
+    const epoch = () => (colab(['show', pageId]) as { page: { epoch: string } }).page.epoch;
+    const before = BigInt(epoch());
+
+    colab(['share', 'mode', pageId, 'link', '--yes']);
+    const link = colab(['share', 'link', 'add', pageId, '--yes']);
+    colab(['share', 'link', 'remove', pageId, link.linkId as string, '--yes']);
+    expect(BigInt(epoch())).toBeGreaterThan(before);
+
+    colab(['block', 'insert', pageId, '--type', 'paragraph', '--text', 'After']);
+    await renders(live, 'After');
+    await renders(await open(), 'After');
+  });
+});

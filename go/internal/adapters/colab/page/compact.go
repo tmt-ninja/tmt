@@ -3,6 +3,7 @@ package page
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"maps"
 	"reflect"
 	"slices"
@@ -10,10 +11,60 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 )
 
-// Compact merges only one writer's updates. Foreign content can depend on
-// absent structs, so it uses merge-only and never content history rebuild.
+// onlyMine reports whether deleted content may leave the stored page: no one
+// but the owner can read it, and this writer wrote all of it, so every content
+// change passes this machine's checks and none can arrive late.
+func (o *Owner) onlyMine(ctx context.Context, v *View, w Writer) (bool, error) {
+	for id, parts := range v.streams {
+		for _, part := range parts[colabstore.Content] {
+			// A namespace with no change holds an empty checkpoint.
+			if id != w.ID && !bytes.Equal(part, []byte{0, 0}) {
+				return false, nil
+			}
+		}
+	}
+	return o.Store.SoleAccess(ctx, v.snapshot)
+}
+
+// PurgeDeleted publishes the removal of blocks deleted longer ago than the
+// retention, as one ordinary signed update of this writer. It returns nil
+// when nothing is due or the page is not onlyMine; the next compaction then
+// frees what the removed blocks held.
+func (o *Owner) PurgeDeleted(ctx context.Context, v *View, w Writer, op string, now uint64) (*Publication, error) {
+	blocks := object(v.Content["blocks"])
+	if len(colabschema.PurgeBlocks(blocks, now, false)) == len(blocks) {
+		return nil, nil
+	}
+	if mine, err := o.onlyMine(ctx, v, w); err != nil || !mine {
+		return nil, err
+	}
+	p, err := o.PrepareContent(ctx, v, w, op, colabdecoder.ContentEdit{Structured: Object{
+		"kind": "purge", "action": "block.purge", "body": Object{},
+		"attribution": Object{"writerId": w.ID, "timeMs": json.Number(number(now))},
+	}})
+	if err != nil || p == nil {
+		return nil, err
+	}
+	data, _, err := o.Store.PublishPurge(ctx, o.Key, p.base, p.job, p.packet)
+	if err != nil {
+		return nil, err
+	}
+	var out colabstore.Outcome
+	if err := json.Unmarshal(data, &out); err != nil {
+		return nil, err
+	}
+	if out.Status != "committed" {
+		return nil, colabstore.ErrConflict
+	}
+	return p, nil
+}
+
+// Compact combines one writer's updates. On a page that is onlyMine its
+// content also drops what was deleted or replaced. Anywhere else foreign
+// content can depend on absent structs, so it only merges.
 func (o *Owner) Compact(ctx context.Context, v *View, w Writer, stream string) (int, error) {
 	p := v.snapshot
 	a := p.Authority
@@ -24,6 +75,13 @@ func (o *Owner) Compact(ctx context.Context, v *View, w Writer, stream string) (
 	var signer *string
 	if stream != w.ID {
 		signer = &w.ID
+	}
+	collect := false
+	if stream == w.ID && len(v.streams[stream][colabstore.Content]) > 0 {
+		var err error
+		if collect, err = o.onlyMine(ctx, v, w); err != nil {
+			return 0, err
+		}
 	}
 	var pair [2]colabstore.Envelope
 	count := 0
@@ -44,9 +102,21 @@ func (o *Owner) Compact(ctx context.Context, v *View, w Writer, stream string) (
 			count += len(parts)
 		}
 		if len(parts) > 0 {
-			merged, err = o.Decoder.Merge(string(ns), parts, stopped(ctx))
-			if err != nil {
-				return 0, err
+			merged = nil
+			if collect && ns == colabstore.Content {
+				// A rebuild that does not settle on the same page is no
+				// failure: the merge below still combines the tail.
+				rebuilt, err := o.Decoder.RebuildContent(parts, stopped(ctx))
+				if err == nil && rebuilt.Projection == nil && len(rebuilt.Merged) <= colabmodel.MaxPlaintext {
+					merged = rebuilt.Merged
+				}
+			}
+			if merged == nil {
+				collect = collect && ns != colabstore.Content
+				merged, err = o.Decoder.Merge(string(ns), parts, stopped(ctx))
+				if err != nil {
+					return 0, err
+				}
 			}
 			// A stream's content may depend on another writer. Check its
 			// replacement against the entire page before installing either cut.
@@ -92,6 +162,9 @@ func (o *Owner) Compact(ctx context.Context, v *View, w Writer, stream string) (
 			return 0, err
 		}
 	}
+	if collect {
+		return count, o.Store.CollectedPair(ctx, o.Key, p, pair)
+	}
 	return count, o.Store.CheckpointPair(ctx, o.Key, p, pair, signer)
 }
 
@@ -101,9 +174,9 @@ const (
 	combineBytes   = 1 << 20
 )
 
-// CombineOwnTail merges this writer's own updates into a checkpoint once
-// its tail passes the trigger. It reports whether it combined.
-func (o *Owner) CombineOwnTail(ctx context.Context, v *View, w Writer) (bool, error) {
+// TailDue reports whether this writer's updates since its last checkpoint
+// pass the trigger.
+func (v *View) TailDue(w Writer) bool {
 	updates, bytes := 0, 0
 	for ns, parts := range v.streams[w.ID] {
 		if _, ok := v.snapshot.Streams[w.ID].Checkpoints[ns]; ok && len(parts) > 0 {
@@ -114,7 +187,13 @@ func (o *Owner) CombineOwnTail(ctx context.Context, v *View, w Writer) (bool, er
 			bytes += len(part)
 		}
 	}
-	if updates < combineUpdates && bytes < combineBytes {
+	return updates >= combineUpdates || bytes >= combineBytes
+}
+
+// CombineOwnTail combines this writer's own updates into a checkpoint once
+// its tail is due. It reports whether it combined.
+func (o *Owner) CombineOwnTail(ctx context.Context, v *View, w Writer) (bool, error) {
+	if !v.TailDue(w) {
 		return false, nil
 	}
 	n, err := o.Compact(ctx, v, w, w.ID)

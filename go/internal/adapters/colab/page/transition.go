@@ -11,6 +11,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 	"maps"
 	"slices"
 	"time"
@@ -108,7 +109,7 @@ func (o *Owner) rotate(ctx context.Context, v *View, now uint64, commit colabsto
 	}
 	content := maps.Clone(v.Content)
 	if blocks := object(content["blocks"]); blocks != nil {
-		content["blocks"] = purge(blocks, now)
+		content["blocks"] = colabschema.PurgeBlocks(blocks, now, true)
 	}
 	update, err := o.Decoder.Baseline(content, stopped(ctx))
 	if err != nil {
@@ -175,39 +176,4 @@ func (o *Owner) rotate(ctx context.Context, v *View, now uint64, commit colabsto
 		return nil, err
 	}
 	return commit(statement, &change)
-}
-
-func purge(blocks Object, now uint64) Object {
-	kept := maps.Clone(blocks)
-	children := map[string][]string{}
-	var deleted []string
-	for id, value := range blocks {
-		b := object(value)
-		parent := str(b["parent"])
-		children[parent] = append(children[parent], id)
-		if b["deleted"] != nil {
-			deleted = append(deleted, id)
-		}
-	}
-	timestamp := func(id string) int64 {
-		n, _ := object(blocks[id])["deleted"].(json.Number)
-		at, _ := n.Int64()
-		return at
-	}
-	slices.SortFunc(deleted, func(a, b string) int { return cmp.Or(cmp.Compare(timestamp(a), timestamp(b)), cmp.Compare(a, b)) })
-	for _, id := range deleted {
-		if len(kept) <= 2048*3/4 && now <= uint64(timestamp(id))+7*24*60*60*1000 {
-			break
-		}
-		todo := []string{id}
-		for len(todo) > 0 {
-			k := todo[0]
-			todo = todo[1:]
-			if kept[k] != nil {
-				delete(kept, k)
-				todo = append(todo, children[k]...)
-			}
-		}
-	}
-	return kept
 }

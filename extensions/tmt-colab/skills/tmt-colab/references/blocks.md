@@ -254,7 +254,7 @@ does not hold one it names.
 
 A page holds 2048 blocks, deleted ones included; text is at most 64 KiB per block. `delete` hides a
 block and what is under it, so delete a card alone, without its children; `block ls --all` marks
-those children `hidden`. `restore` brings it back for seven days. After that, or when the page
-fills, compaction removes it for good and any op naming it answers `COLAB_BLOCK_NOT_FOUND`.
+those children `hidden`. `restore` brings it back for seven days. After that
+compaction may remove it for good, and any op naming it answers `COLAB_BLOCK_NOT_FOUND`.
 `COLAB_CAPACITY` names a limit you passed; `COLAB_INPUT_INVALID` a value the type's schema refuses.
 A refused batch names the operation's number, its block and the reason, and writes nothing.

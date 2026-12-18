@@ -562,21 +562,74 @@ func (s *Server) changeMember(ctx context.Context, m Management, payload []byte)
 // combineOwnTail is best effort: the write is already durable, and the next
 // write tries again. Open pages are told which checkpoints it stored.
 func (s *Server) combineOwnTail(ctx context.Context, page string) {
-	if s.combineLocal(ctx, page) {
-		s.announceCheckpoints(ctx, page, s.local.ID)
+	s.combineLocal(ctx, page)()
+}
+
+// combineLocal stores what is due and returns its announcement, for a caller
+// that announces its own write first.
+func (s *Server) combineLocal(ctx context.Context, page string) func() {
+	nothing := func() {}
+	v, err := s.owner.Read(ctx, page)
+	if err != nil {
+		return nothing
+	}
+	if !v.TailDue(s.local) {
+		s.rememberHTML(page, v)
+		return nothing
+	}
+	v, _, purged, err := s.purgeDeleted(ctx, v)
+	if err != nil {
+		return purged
+	}
+	combined, err := s.owner.CombineOwnTail(ctx, v, s.local)
+	return func() {
+		purged()
+		if err == nil && combined {
+			s.announceCheckpoints(ctx, page, s.local.ID)
+		}
 	}
 }
 
-func (s *Server) combineLocal(ctx context.Context, page string) bool {
-	v, err := s.owner.Read(ctx, page)
+// purgeDeleted removes blocks deleted past their retention where the page
+// allows it. It returns the view to compact, how many blocks went, and the
+// announcement of the update, which comes before any checkpoint's.
+func (s *Server) purgeDeleted(ctx context.Context, v *page.View) (*page.View, int, func(), error) {
+	p, err := s.owner.PurgeDeleted(ctx, v, s.local, newOperation(), uint64(time.Now().UnixMilli()))
+	if err != nil || p == nil {
+		return v, 0, func() {}, err
+	}
+	m := p.Manifest()
+	// The checkpoint drops the covered update, so keep it for open tabs now.
+	snap, snapErr := s.owner.Store.Snapshot(ctx, s.owner.Key, m.PageID)
+	announce := func() {
+		if snapErr != nil {
+			s.disconnect(m.PageID)
+			return
+		}
+		s.announceSnapshot(ctx, m, snap)
+	}
+	next, err := s.owner.Read(ctx, m.PageID)
 	if err != nil {
-		return false
+		return v, 0, announce, err
 	}
-	combined, err := s.owner.CombineOwnTail(ctx, v, s.local)
-	if err == nil && !combined {
-		s.rememberHTML(page, v)
+	before, _ := v.Content["blocks"].(object)
+	after, _ := next.Content["blocks"].(object)
+	return next, len(before) - len(after), announce, nil
+}
+
+// compactPage is the owner's explicit compaction: it purges, then combines
+// every stream it may. The caller holds the hub.
+func (s *Server) compactPage(ctx context.Context, v *page.View) (object, error) {
+	v, purged, announce, err := s.purgeDeleted(ctx, v)
+	announce()
+	if err != nil {
+		return nil, err
 	}
-	return err == nil && combined
+	report, err := s.owner.CompactPage(ctx, v, s.local, s.notifyCheckpoint)
+	if err == nil && purged > 0 {
+		report["purgedBlocks"] = purged
+	}
+	return report, err
 }
 
 // announceCheckpoint names a browser's newly stored checkpoint once it is

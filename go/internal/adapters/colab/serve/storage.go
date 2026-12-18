@@ -98,7 +98,7 @@ func (s *Server) combineStorage(ctx context.Context, usage *colabstore.Usage, v 
 		// explicit compact routes hold it.
 		combine, cancel := context.WithDeadline(ctx, until)
 		s.hub.Lock()
-		combined, combineErr := s.owner.CompactPage(combine, v, s.local, s.notifyCheckpoint)
+		combined, combineErr := s.compactPage(combine, v)
 		s.hub.Unlock()
 		cancel()
 		if combineErr != nil {

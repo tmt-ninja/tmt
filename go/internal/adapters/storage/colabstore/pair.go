@@ -9,6 +9,16 @@ import (
 // CheckpointPair installs both namespaces atomically. A new replica can
 // start from the original writer's signed pair without inventing receipts.
 func (s *Store) CheckpointPair(ctx context.Context, key *Keyring, base *PageSnapshot, pair [2]Envelope, signer *string) error {
+	return s.checkpointPair(ctx, key, base, pair, signer, false)
+}
+
+// CollectedPair installs a pair whose content dropped what was deleted. It
+// refuses with ErrConflict unless the page still has SoleAccess as it commits.
+func (s *Store) CollectedPair(ctx context.Context, key *Keyring, base *PageSnapshot, pair [2]Envelope) error {
+	return s.checkpointPair(ctx, key, base, pair, nil, true)
+}
+
+func (s *Store) checkpointPair(ctx context.Context, key *Keyring, base *PageSnapshot, pair [2]Envelope, signer *string, sole bool) error {
 	first, second := pair[0], pair[1]
 	stream := first.Stream
 	if !first.valid() || !second.valid() || first.Namespace != Content || second.Namespace != Own || second.Stream != stream || first.Sequence != second.Sequence || first.Previous != second.Previous || stream.Page != base.Authority.Page || stream.Epoch != base.Authority.Policy.Epoch {
@@ -25,6 +35,11 @@ func (s *Store) CheckpointPair(ctx context.Context, key *Keyring, base *PageSnap
 	}
 	if !current.same(base) {
 		return ErrConflict
+	}
+	if sole {
+		if err = fenceSole(ctx, tx, current, base); err != nil {
+			return err
+		}
 	}
 	epoch, seq := stream.epochKey(), sequence(first.Sequence)
 	st := current.Streams[stream.ID]

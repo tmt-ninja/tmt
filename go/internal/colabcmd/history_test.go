@@ -3,6 +3,7 @@ package colabcmd
 import (
 	"crypto/sha256"
 	"crypto/sha3"
+	"database/sql"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -29,13 +30,35 @@ func TestCapacityRecoveryAndReclaimKeepThePageEditable(t *testing.T) {
 		source = next
 		return out
 	}
+	// Compaction frees old text by itself unless something else depends on it.
+	// Record a cloud copy, so the page fills.
+	db, err := sql.Open("sqlite", filepath.Join(c.root, "colab", "space.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec("INSERT INTO cloud_page_rows VALUES (?,'1',0)", id); err != nil {
+		t.Fatal(err)
+	}
+	revision := func(n int) string {
+		payload := sha3.SumSHAKE256([]byte(fmt.Sprint(n)), 337_500)
+		return fmt.Sprintf("<p>Capacity fixture revision %d</p><pre>%s</pre>", n, base64.StdEncoding.EncodeToString(payload))
+	}
 	var reclaimed any
-	for revision := 0; revision < 20 && reclaimed == nil; revision++ {
-		payload := sha3.SumSHAKE256([]byte(fmt.Sprint(revision)), 337_500)
-		reclaimed = replace(fmt.Sprintf("<p>Capacity fixture revision %d</p><pre>%s</pre>", revision, base64.StdEncoding.EncodeToString(payload)))["historyReclaimedAtMs"]
+	for n := 0; n < 20 && reclaimed == nil; n++ {
+		reclaimed = replace(revision(n))["historyReclaimedAtMs"]
 	}
 	if reclaimed == nil {
 		t.Fatal("writes past the page limits never reclaimed history")
+	}
+	if _, err := db.Exec("DELETE FROM cloud_page_rows"); err != nil {
+		t.Fatal(err)
+	}
+	// From here the page frees its own old text and stays under the limit.
+	for n := range 20 {
+		if replace(revision(100 + n))["historyReclaimedAtMs"] != nil {
+			t.Fatal("rewrites reached the limit again")
+		}
 	}
 	if got := run("page", "read", id)["source"]; got != source {
 		t.Fatal("source changed")

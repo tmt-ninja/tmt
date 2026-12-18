@@ -95,6 +95,16 @@ func (s *Store) PublicationStatus(ctx context.Context, ring *Keyring, m colabmod
 // Publish accepts the batch checked by the page owner outside SQLite. It
 // reauthenticates the exact bytes and rechecks all preparation fences.
 func (s *Store) Publish(ctx context.Context, ring *Keyring, base *PageSnapshot, job colabmodel.SignedJob, packet []byte) ([]byte, Accepted, error) {
+	return s.publish(ctx, ring, base, job, packet, false)
+}
+
+// PublishPurge is Publish for a removal of deleted content: it refuses with
+// ErrConflict unless the page still has SoleAccess as it commits.
+func (s *Store) PublishPurge(ctx context.Context, ring *Keyring, base *PageSnapshot, job colabmodel.SignedJob, packet []byte) ([]byte, Accepted, error) {
+	return s.publish(ctx, ring, base, job, packet, true)
+}
+
+func (s *Store) publish(ctx context.Context, ring *Keyring, base *PageSnapshot, job colabmodel.SignedJob, packet []byte, sole bool) ([]byte, Accepted, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, 0, err
@@ -111,6 +121,11 @@ func (s *Store) Publish(ctx context.Context, ring *Keyring, base *PageSnapshot, 
 	}
 	if saved != nil {
 		return saved, Replay, nil
+	}
+	if sole {
+		if err = fenceSole(ctx, tx, current, base); err != nil {
+			return nil, 0, err
+		}
 	}
 	out := Outcome{Key: key, Status: "rejected"}
 	charge := len(key.OperationID) + 32 + len("content") + len(key.SpaceID) + len(key.PageID) + len(key.OriginalEpoch) + len(key.StreamID)
