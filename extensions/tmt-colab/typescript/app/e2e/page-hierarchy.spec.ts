@@ -253,7 +253,7 @@ test('#7677 a work number short link opens its page; an unknown number reads as 
     await test.step(unknown, async () => {
       await page.evaluate((selector) => (location.hash = `#/short/${selector}`), unknown);
       await expect(
-        page.locator('#root').getByRole('heading', { name: 'Page unavailable', level: 1 }),
+        page.getByRole('banner').getByRole('heading', { name: 'Page unavailable', level: 1 }),
       ).toBeVisible();
       await expect(heading).toHaveCount(0);
     });
