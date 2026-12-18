@@ -26,7 +26,9 @@ type Request struct {
 	Records   jsontext.Value
 	MergeOnly bool
 	Rebuild   bool
-	InputHash [32]byte
+	// ProjectOnly leaves the merged state out of the reply.
+	ProjectOnly bool
+	InputHash   [32]byte
 }
 
 func readRequest(input io.Reader) (Request, error) {
@@ -68,6 +70,8 @@ func readRequest(input io.Reader) (Request, error) {
 			}
 		case "merge_only":
 			request.MergeOnly, err = readBool(d)
+		case "project_only":
+			request.ProjectOnly, err = readBool(d)
 		case "rebuild":
 			request.Rebuild, err = readBool(d)
 		default:
@@ -87,6 +91,7 @@ func readRequest(input io.Reader) (Request, error) {
 	if !version || request.Baseline == nil || request.Updates == nil ||
 		(request.Namespace != "content" && request.Namespace != "own") ||
 		(request.Records != nil && request.Namespace != "own") ||
+		(request.ProjectOnly && (request.MergeOnly || request.Records != nil)) ||
 		(request.Rebuild && (!request.MergeOnly || request.Namespace != "content" || len(request.Baseline) != 0)) {
 		return Request{}, ErrInvalidInput
 	}
