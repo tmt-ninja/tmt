@@ -8791,7 +8791,9 @@ writable page, not the base). It asks `status` first, begins only an unobserved 
 `nextIndex`, reads the committed ciphertext back and authenticates it, publishes the creation proof
 and then the `meta.attachments` change bound to the sealed source digest, each through the single
 writer. Progress is read from the page and the backend, never remembered, so a retry never uploads
-or publishes twice. A page edited after sealing, at any step before the list is
+or publishes twice. The captured base is the page's content: its content streams, epoch and
+membership head. A comment or an agent's answer moves the page revision and not the base, so it
+refuses nothing. A page edited after sealing, at any step before the list is
 published, is a terminal `COLAB_STALE_BASE`: the serve discards the uploaded original, disposes the
 slot and lists nothing. `--resume` of that slot is refused; the next attach opens a new slot and
 never re-authors silently.

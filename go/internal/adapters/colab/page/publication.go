@@ -311,6 +311,7 @@ func (p *Publication) LocalWrite() ([]byte, error) {
 // authenticated publication proofs.
 type NativeAttachment struct {
 	Epoch, Head string
+	Base        string // the content a file is attached to, see ContentRevision
 	Secret      [32]byte
 	Source      [32]byte
 	Blocks      bool
@@ -327,6 +328,10 @@ func (v *View) NativeAttachment(writer string) (NativeAttachment, error) {
 	}
 	meta := object(v.Content["meta"])
 	n := NativeAttachment{Epoch: number(a.Policy.Epoch), Head: number(a.Head.Revision), Secret: p.Secret, Source: sha256.Sum256([]byte(str(v.Content["html"]))), Blocks: meta["pageType"] == "blocks"}
+	var err error
+	if n.Base, err = p.ContentRevision(); err != nil {
+		return NativeAttachment{}, err
+	}
 	if listed, ok := meta["attachments"]; ok {
 		raw, err := json.Marshal(listed)
 		if err != nil {
