@@ -87,6 +87,30 @@ func startWithCore(t *testing.T, core string) *fixture {
 	})
 	return f
 }
+
+// settle re-reads until a projection the server bounds by its own budget is
+// present: the list's display fold and Remote attachment usage never wait, so
+// one read may omit them. It returns the last read for the caller to assert.
+func settle[T any](read func() T, ready func(T) bool) T {
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		v := read()
+		if ready(v) || time.Now().After(deadline) {
+			return v
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// folded reports whether the list fold has published page at revision, the
+// state work activity and list rows read their owner and display from.
+func (f *fixture) folded(page, revision string) bool {
+	f.activity.mu.Lock()
+	defer f.activity.mu.Unlock()
+	row, ok := f.activity.pages[page]
+	return ok && row.revision == revision
+}
+
 func (f *fixture) request(t *testing.T, method, path string, body []byte, h http.Header, want int) []byte {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
@@ -447,12 +471,24 @@ func TestListedTitleRequiresCurrentVerifiedProgress(t *testing.T) {
 	f := start(t)
 	f.create(t)
 	f.request(t, "GET", "/api/pages", nil, nil, 403)
+	var tokens []string
 	read := func() colabstore.Catalog {
-		raw := f.request(t, "GET", "/api/pages", nil, device(t, 2), 200)
-		var c colabstore.Catalog
-		must(t, json.Unmarshal(raw, &c))
+		t.Helper()
+		tokens = tokens[:0]
+		c := settle(func() colabstore.Catalog {
+			raw := f.request(t, "GET", "/api/pages", nil, device(t, 2), 200)
+			var c colabstore.Catalog
+			must(t, json.Unmarshal(raw, &c))
+			tokens = append(tokens, c.Token)
+			return c
+		}, func(c colabstore.Catalog) bool { return len(c.Pages) == 1 && c.Pages[0].Title != "" })
 		if len(c.Pages) != 1 || c.Pages[0].Title != "Welcome" {
 			t.Fatal("missing display title")
+		}
+		for _, token := range tokens {
+			if token != c.Token {
+				t.Fatal("display fold changed list progress")
+			}
 		}
 		return c
 	}
@@ -539,8 +575,10 @@ func TestWorkNumbersOnlyReturnIssuedLabelsForRequestedBlocks(t *testing.T) {
 		return colabdecoder.ContentEdit{Structured: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": ops}}}, nil
 	})
 	must(t, err)
-	var catalog colabstore.Catalog
-	must(t, json.Unmarshal(f.request(t, "GET", "/api/pages", nil, owner, 200), &catalog))
+	catalog := settle(func() (c colabstore.Catalog) {
+		must(t, json.Unmarshal(f.request(t, "GET", "/api/pages", nil, owner, 200), &c))
+		return c
+	}, func(c colabstore.Catalog) bool { return len(c.Pages) == 1 && len(c.Pages[0].Summary) > 0 })
 	if len(catalog.Pages) != 1 || catalog.Pages[0].WorkNumber != "W-1" {
 		t.Fatalf("catalog: %+v", catalog.Pages)
 	}

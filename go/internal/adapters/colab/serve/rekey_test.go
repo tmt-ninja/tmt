@@ -105,8 +105,12 @@ esac
 	}
 	checkStorage := func() uint64 {
 		t.Helper()
-		report, err := ReadStorage(ctx, f.root, f.exe)
-		must(t, err)
+		// Attachment usage is an optional Remote read with its own budget.
+		report := settle(func() StorageReport {
+			report, err := ReadStorage(ctx, f.root, f.exe)
+			must(t, err)
+			return report
+		}, func(r StorageReport) bool { return len(r.Pages) == 1 && r.Pages[0].Attachments != nil })
 		if len(report.Pages) != 1 {
 			t.Fatal(report)
 		}

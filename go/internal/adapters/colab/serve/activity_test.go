@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"testing"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 )
 
 func TestWorkActivityUsesOnlyCurrentFoldAndRetainsCursorHits(t *testing.T) {
@@ -54,9 +56,15 @@ esac
 	if got := read(); len(got) != 0 {
 		t.Fatal(got)
 	}
-	list := f.request(t, "GET", "/api/pages", nil, header, 200)
-	var pages struct{ Pages []struct{ Revision string } }
-	must(t, json.Unmarshal(list, &pages))
+	pages := settle(func() (c colabstore.Catalog) {
+		must(t, json.Unmarshal(f.request(t, "GET", "/api/pages", nil, header, 200), &c))
+		return c
+	}, func(c colabstore.Catalog) bool {
+		return len(c.Pages) == 1 && f.folded(c.Pages[0].ID, c.Pages[0].Revision)
+	})
+	if !f.folded(pages.Pages[0].ID, pages.Pages[0].Revision) {
+		t.Fatal("list never folded the page's owner")
+	}
 	rows := read()
 	row := rows[id(81)]
 	if len(rows) != 1 || row.State != "working" || row.Last == nil || *row.Last != 345 || row.Observed <= 0 {
