@@ -34,10 +34,7 @@ export interface CommittedObjectVerifier {
 /** A snapshot from the connection's owned Admission/Objects/Worker executor,
  * never a public renderer/selector projection. History uses the same owners. */
 export interface AttachmentReadOwner {
-  snapshot(
-    epoch?: string,
-    deadline?: number,
-  ): Promise<{ admission: Admission; objects: Objects; projection: PageView; revision: string }>;
+  snapshot(epoch?: string, deadline?: number): Promise<AttachmentSnapshot>;
 }
 /** Why an authorized-looking read did not open, in words the person can act on. `denied` is access
  * that ended or never existed, `not-found` a reference this page (as you may see it) no longer
@@ -210,14 +207,14 @@ export class AdmittedAttachmentRead {
   }
 }
 /** The base this descriptor's creation is fenced by in `snapshot`. A document attachment binds
- * the source it was written against, so it needs the whole page revision; a message attachment
+ * the source it was written against, so it needs the page's content revision; a message attachment
  * binds only its writer and message, so it needs the membership head and epoch it was sealed
- * under and nothing a foreign write can move. Mirrors native `current_base`. */
+ * under and nothing a foreign write can move. Mirrors the serve's `objectAuthority`. */
 export async function currentBase(
   d: attachment.AttachmentDescriptor,
   snapshot: AttachmentSnapshot,
 ): Promise<string> {
-  if (d.source.kind === 'document') return snapshot.revision;
+  if (d.source.kind === 'document') return snapshot.contentRevision;
   const a = snapshot.admission;
   requireValue(a.head !== null);
   return attachment.messageFence({

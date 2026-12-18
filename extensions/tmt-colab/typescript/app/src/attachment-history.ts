@@ -11,6 +11,8 @@ export interface AttachmentSnapshot {
   objects: Objects;
   projection: PageView;
   revision: string;
+  /** What a file attached to the document is sealed for: see `Objects.contentRevision`. */
+  contentRevision: string;
 }
 /** The current connection supplies a bounded, exact-epoch ciphertext stream.
  * Values are still untrusted: Frames/Admission/Objects and the Worker admit them.
@@ -88,6 +90,7 @@ export async function attachmentHistory(
       objects,
       projection: structuredClone(projection),
       revision: await objects.revision(),
+      contentRevision: await objects.contentRevision(),
     };
   } finally {
     frames.close();

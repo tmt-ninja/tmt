@@ -269,9 +269,9 @@ func (p *peer) objectAuthority(sc scope) func(context.Context, objects.Method, c
 	s := p.server
 	epoch, _ := colabmodel.Decimal(sc.Epoch, false)
 	// Reopen the authority on every callback. Decode the source only once
-	// for an unchanged revision, including transfers resumed through status.
+	// for unchanged content, including transfers resumed through status.
 	var mu sync.Mutex
-	var revision, sourceDigest string
+	var decoded, sourceDigest string
 	return func(ctx context.Context, method objects.Method, d colabmodel.AttachmentDescriptor, base string) ([32]byte, error) {
 		var zero [32]byte
 		if p.admit(ctx, sc) != nil {
@@ -298,22 +298,22 @@ func (p *peer) objectAuthority(sc scope) func(context.Context, objects.Method, c
 		}
 		switch d.Source.Kind {
 		case "document":
-			if snap.Revision != base {
-				return zero, objectchannel.ErrStale
+			if now, err := snap.ContentRevision(); err != nil || now != base {
+				return zero, errors.Join(objectchannel.ErrStale, err)
 			}
 			mu.Lock()
 			defer mu.Unlock()
-			if revision != base || revision == "" {
+			if decoded != base {
 				v, err := s.attachmentView(ctx, sc.Page)
 				if err != nil {
 					return zero, err
 				}
 				source, ok := v.Content["html"].(string)
 				hash := sha256.Sum256([]byte(source))
-				if !ok || v.Revision != base {
-					return zero, objectchannel.ErrStale
+				if now, err := v.ContentRevision(); err != nil || !ok || now != base {
+					return zero, errors.Join(objectchannel.ErrStale, err)
 				}
-				revision, sourceDigest = base, hex.EncodeToString(hash[:])
+				decoded, sourceDigest = base, hex.EncodeToString(hash[:])
 			}
 			if sourceDigest != d.Source.SourceDigest {
 				return zero, objectchannel.ErrStale

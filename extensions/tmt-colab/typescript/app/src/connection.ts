@@ -444,6 +444,7 @@ export class Connection {
         objects: this.objects,
         projection: structuredClone(this.#projection),
         revision: await this.objects.revision(),
+        contentRevision: await this.objects.contentRevision(),
       };
     });
   }

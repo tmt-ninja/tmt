@@ -320,6 +320,9 @@ type NativeAttachment struct {
 	Sequence    uint64
 }
 
+// ContentRevision is what a file attached to this page is sealed for.
+func (v *View) ContentRevision() (string, error) { return v.snapshot.ContentRevision() }
+
 func (v *View) NativeAttachment(writer string) (NativeAttachment, error) {
 	p := v.snapshot
 	a := p.Authority
