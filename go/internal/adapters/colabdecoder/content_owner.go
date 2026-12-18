@@ -229,7 +229,7 @@ func (o *Owner) PrepareContent(batch Batch, base object, edit ContentEdit, stop 
 	// the read after their commit needs no decode.
 	after := Batch{Namespace: batch.Namespace, Baseline: batch.Baseline, Updates: append(slices.Clip(batch.Updates), updates...)}
 	if len(after.Updates) <= MaxUpdates && after.size() <= MaxStateBytes {
-		o.memo.put(after, Decoded{Projection: expected, MemoryLimit: MemoryLimit()})
+		o.memo.put(after.digest(), after.size(), Decoded{Projection: expected, MemoryLimit: MemoryLimit()})
 	}
 	return updates, expected, nil
 }
