@@ -369,8 +369,8 @@ export async function mountRenderer(
     onScheme?(scheme: PageScheme): void;
     onSlots?(slots: AnchorPosition[]): void;
     onEditLocks?(positions: EditLockPosition[], checked?: boolean): void;
-    onQuestions?(questions: QuestionAnchor[], reviews: ReviewAnchor[], checked?: boolean): void;
-    onReadings?(readings: QuestionAnchor[], checked?: boolean): void;
+    onQuestions?(questions: QuestionAnchor[], reviews: ReviewAnchor[], checked?: AnchorCheck): void;
+    onReadings?(readings: QuestionAnchor[], checked?: AnchorCheck): void;
     onOutline?(outline: OutlineSnapshot): void;
     images?: DocumentImageInput;
     /** How Colab frames the page; absent is `freeform`, which leaves the author's layout alone. */
@@ -1328,7 +1328,7 @@ export async function mountRenderer(
     }
     if (value?.type === 'colab.render.questions') {
       if (
-        Object.keys(value).length !== 6 ||
+        Object.keys(value).length !== (value.limited === true ? 7 : 6) ||
         value.renderId !== snapshot.renderId ||
         value.requestId !== questionRequestId ||
         !Array.isArray(value.questions) ||
@@ -1386,8 +1386,9 @@ export async function mountRenderer(
       } catch {
         return;
       }
-      options.onQuestions?.(result, reviewResult, true);
-      options.onReadings?.(readingResult, true);
+      const checked = value.limited ? 'limited' : true;
+      options.onQuestions?.(result, reviewResult, checked);
+      options.onReadings?.(readingResult, checked);
       return;
     }
     if (

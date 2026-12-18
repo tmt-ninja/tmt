@@ -2411,6 +2411,21 @@ export function largePage(options: { paragraphs: number; threads: number }) {
   };
   emit();
 }
+/** A question, a review and a reading at the top of a long page. */
+export function longBlocks(options: { paragraphs: number }) {
+  const lines = Array.from(
+    { length: options.paragraphs },
+    (_, index) =>
+      `<p>Line ${index} has enough ordinary words to make a realistic line of prose for a page that has grown over many sessions.</p>`,
+  ).join('');
+  current = {
+    ...current,
+    source: `<h1>Long notes</h1><tmt-question data-id="${id(90)}" data-kind="single" data-agent="Agent 1"><p data-question>Which heading should we use?</p><span data-choice>Keep it</span><span data-choice>Change it</span></tmt-question><tmt-review data-id="${id(200)}" data-agent="Agent 1"><h2 data-title>Section 1</h2><p>Content of section 1.</p></tmt-review><tmt-read data-id="${id(240)}" data-agent="Agent 1" data-why="Read before approving the release"><h2 data-title>Decision 1</h2><p>Content of decision 1.</p></tmt-read>${lines}`,
+    threads: [],
+    asks: [],
+  };
+  emit();
+}
 /** An admitted reply on thread `index`, published as Live does: a fresh clone of the projection. */
 export function largePageReply(index: number) {
   current = structuredClone({

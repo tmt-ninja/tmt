@@ -728,6 +728,11 @@ export const text = {
     'Could not save this change. Your draft is kept. Reconnect and review the latest discussion.',
   commentDetached: 'Detached',
   commentQuoteChanged: 'This text changed on the page; your note keeps the original quote.',
+  questionUnsearched:
+    'This page is too large to look up this question, so your answer cannot be sent. Reloading the page may help.',
+  blockUnsearched: 'Not available',
+  blockUnsearchedWhy:
+    'This page is too large to look up this section. Reloading the page may help.',
   commentQuoteUnsearched:
     'This page is too large to look up this text; your note keeps the original quote.',
   commentBlockDeleted:

@@ -2,10 +2,11 @@ import { askMountUrl } from './short-links.js';
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { useAgentDirectory } from './agent-directory.js';
 import { AskAgainAction } from './ask-again.js';
+import { NeedsYouBar } from './components/needs-you-bar.js';
 import { ReviewCard } from './components/review-card.js';
 import { focusNeedsYouTarget, type NeedsYouCandidate } from './needs-you.js';
 import type { Question, Review } from './questions.js';
-import type { AnchorPosition, ReviewAnchor, ReviewRenderBlock } from './renderer.js';
+import type { AnchorCheck, AnchorPosition, ReviewAnchor, ReviewRenderBlock } from './renderer.js';
 import { AdmittedView, ReviewActions, type ReviewOutcome } from './review-actions.js';
 import { canonicalReviewThread, repliedComments, reviewState, sectionAnswered } from './reviews.js';
 import { text } from './strings.js';
@@ -39,8 +40,10 @@ export function useReviewLayer({
 }) {
   const [anchors, setAnchors] = useState<ReviewAnchor[] | null>(null);
   const targets = useRef(new Map<string, HTMLDivElement>());
-  const onAnchors = useCallback((next: ReviewAnchor[], checked = true) => {
+  const [limited, setLimited] = useState(false);
+  const onAnchors = useCallback((next: ReviewAnchor[], checked: AnchorCheck = true) => {
     setAnchors(checked ? next : null);
+    setLimited(checked === 'limited');
   }, []);
   const [outcomes, setOutcomes] = useState(new Map<string, ReviewOutcome>());
   // A page with no section reads no directory. Without an Ask facade nobody can be asked, so
@@ -135,6 +138,7 @@ export function useReviewLayer({
   useEffect(() => {
     setOutcomes(new Map());
     setAnchors(null);
+    setLimited(false);
   }, [snapshot.id]);
 
   const writable = !view.archived && !!snapshot.binding?.discussion;
@@ -186,43 +190,52 @@ export function useReviewLayer({
               data-inline-review={review.id}
               data-inline-slot={review.id}
               className="inline-block-layer review-inline"
-              data-detached={!slot || slot.hidden || !anchor || undefined}
+              data-detached={!slot || slot.hidden || (!anchor && !limited) || undefined}
               style={{ top: slot?.top ?? 0, display: slot?.hidden ? 'none' : undefined }}
             >
-              <ReviewCard
-                review={review}
-                state={state}
-                outcome={outcome}
-                recipient={recipients[0]?.agentName}
-                disabled={discussionBlocked || !writable || resolving || !statusCoordinator}
-                readOnly={!!view.archived}
-                confirm={(note) => void actions.confirm(review, note)}
-                requestChange={(note) => void actions.requestChange(review, note)}
-                reopen={() => void actions.reopen(review)}
-              >
-                {(outcome?.failures ?? []).map((failure) => (
-                  <div
-                    key={`${failure.message}:${failure.recipient.agent}`}
-                    className="annotation-delivery-failure"
-                  >
-                    <p role="status">
-                      @{failure.agent} ·{' '}
-                      {failure.uncertain ? text.askUnconfirmed : text.askNotDelivered}
-                    </p>
-                    {failure.uncertain ? (
-                      <p className="ask-supporting">{text.askUncertain}</p>
-                    ) : (
-                      <AskAgainAction
-                        binding={snapshot.binding?.ask}
-                        blocked={discussionBlocked}
-                        input={failure.input}
-                        recipient={failure.recipient}
-                        retryOf={null}
-                      />
-                    )}
-                  </div>
-                ))}
-              </ReviewCard>
+              {!anchor && limited ? (
+                <NeedsYouBar
+                  tone="needs"
+                  word={text.blockUnsearched}
+                  why={text.blockUnsearchedWhy}
+                  role="status"
+                />
+              ) : (
+                <ReviewCard
+                  review={review}
+                  state={state}
+                  outcome={outcome}
+                  recipient={recipients[0]?.agentName}
+                  disabled={discussionBlocked || !writable || resolving || !statusCoordinator}
+                  readOnly={!!view.archived}
+                  confirm={(note) => void actions.confirm(review, note)}
+                  requestChange={(note) => void actions.requestChange(review, note)}
+                  reopen={() => void actions.reopen(review)}
+                >
+                  {(outcome?.failures ?? []).map((failure) => (
+                    <div
+                      key={`${failure.message}:${failure.recipient.agent}`}
+                      className="annotation-delivery-failure"
+                    >
+                      <p role="status">
+                        @{failure.agent} ·{' '}
+                        {failure.uncertain ? text.askUnconfirmed : text.askNotDelivered}
+                      </p>
+                      {failure.uncertain ? (
+                        <p className="ask-supporting">{text.askUncertain}</p>
+                      ) : (
+                        <AskAgainAction
+                          binding={snapshot.binding?.ask}
+                          blocked={discussionBlocked}
+                          input={failure.input}
+                          recipient={failure.recipient}
+                          retryOf={null}
+                        />
+                      )}
+                    </div>
+                  ))}
+                </ReviewCard>
+              )}
             </div>
           );
         })}

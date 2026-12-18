@@ -90,6 +90,41 @@ test('a comment whose text the page could not get to says so, and not that it ch
   await expect(drawer.getByText(text.commentQuoteChanged)).toHaveCount(0);
 });
 
+const sendAnswer = { name: 'Send answer · to @Agent 1', exact: true };
+
+// They shared one 20 ms limit, and then Send stayed disabled without a reason (#8172).
+test('a question, review and reading on a long page work when the lookup takes many slices', async ({
+  page,
+}) => {
+  await slowFrame(page, 0.3);
+  await page.goto('/');
+  await run(page, 'mount', { statusAgents: true });
+  await run(page, 'longBlocks', { paragraphs: 400 });
+  const card = page.locator('.question-group-card');
+  await card.getByLabel('Keep it', { exact: true }).check();
+  await expect(card.getByRole('button', sendAnswer)).toBeEnabled();
+  await expect(card.getByText(text.questionUnsearched)).toHaveCount(0);
+  const review = page.locator('[data-inline-review]');
+  await expect(review.getByRole('button', { name: text.reviewConfirm, exact: true })).toBeEnabled();
+  const reading = page.locator('[data-inline-reading]');
+  await expect(reading.getByRole('button', { name: text.readingMark, exact: true })).toBeEnabled();
+});
+
+test('a question, review and reading the page could not get to say so', async ({ page }) => {
+  await slowFrame(page, 5);
+  await page.goto('/');
+  await run(page, 'mount', { statusAgents: true });
+  await run(page, 'longBlocks', { paragraphs: 400 });
+  const card = page.locator('.question-group-card');
+  await card.getByLabel('Keep it', { exact: true }).check();
+  await expect(card.getByText(text.questionUnsearched)).toBeVisible();
+  await expect(card.getByRole('button', sendAnswer)).toBeDisabled();
+  for (const band of ['[data-inline-review]', '[data-inline-reading]']) {
+    await expect(page.locator(band).getByText(text.blockUnsearchedWhy)).toBeVisible();
+    await expect(page.locator(band).getByRole('button')).toHaveCount(0);
+  }
+});
+
 test('a reply on a large page updates its thread and leaves the document alone', async ({
   page,
 }) => {

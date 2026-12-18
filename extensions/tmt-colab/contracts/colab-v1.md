@@ -3125,8 +3125,12 @@ each, for at most 1 s of work, and draws after its last slice (#8157): until the
 before it stay. A new request or source stops a running pass; a mutation or resize waits for its end. A
 pass that meets a limit draws what it found and adds `limited:true` to its result, and the thread then
 says that the page was too large to look the text up, never that the text changed. Missing, changed or
-ambiguous matches detach. Question, review, reading and edit-lock quotes are collected and matched
-within 20 ms each, in one step. A unique exact quote must match every supplied prefix/suffix.
+ambiguous matches detach. The same pass, over the same text, first finds question, review and reading
+headings and their threads, then the anchors above, then edit-lock passages (#8172). Its
+`colab.render.questions` result also has `limited:true` when the pass met a limit before all headings were
+done: a question without its heading then says why its answer cannot be sent, and a review or reading shows
+that it was not looked up in place of its state and actions. An edit lock without its passage keeps its chip
+at page level. A unique exact quote must match every supplied prefix/suffix.
 There is no fuzzy automatic attachment. DOM mutations trigger bounded debounced
 resolution; replacement/navigation/disposal closes ports, observers and highlights.
 
@@ -4559,7 +4563,8 @@ canonical UUID, a bounded title or `null`, and 1–12 unique admitted question I
 Each block belongs to exactly one group; `active` is one of its members. An internal
 lone group has its member's ID and a `null` title. The frame neither parses nor
 supplies authoritative groups. Its closed response is
-`{type,renderId,requestId,questions}`, with unique `{id,selector,threads}` objects
+`{type,renderId,requestId,questions,reviews,readings}`, plus `limited:true` when the pass met a limit
+(see the highlight request), with unique `{id,selector,threads}` objects
 drawn only from the current request, exact quote text equal to the admitted title,
 and only requested thread IDs. Unknown fields, stale IDs and over-budget responses
 are ignored. No answer, recipient, count or activation authority enters this channel.
