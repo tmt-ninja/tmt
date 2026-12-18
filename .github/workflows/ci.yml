@@ -104,7 +104,7 @@ jobs:
     env:
       RUSTUP_TOOLCHAIN: 1.97.0
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.verify != 'false' && (github.event_name != 'push' || needs.changes.result == 'success') }}
+    if: ${{ !cancelled() && needs.changes.outputs.verify != 'false' && (github.event_name != 'push' || needs.changes.result == 'success') && !contains(needs.changes.outputs.reused, '|code-quality|') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -268,7 +268,7 @@ jobs:
   colab-chrome:
     name: Colab chrome spec (Chromium)
     needs: changes
-    if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.colab_chrome == 'true'
+    if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.colab_chrome == 'true' && !contains(needs.changes.outputs.reused, '|colab-chrome|')
     # Pinned to the image used by the shared Chromium dependency action.
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -393,7 +393,7 @@ jobs:
   browser-ui:
     name: Design gallery audits (Chromium, ${{ matrix.suite == 'tui-docs' && 'TUI docs' || format('shard {0}/3', matrix.shard) }})
     needs: changes
-    if: needs.changes.outputs.browser_ui == 'true'
+    if: needs.changes.outputs.browser_ui == 'true' && !contains(needs.changes.outputs.reused, '|browser-ui|')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     # The gallery outgrew one 15-minute job: three gallery shards plus the TUI docs audits.
@@ -925,8 +925,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Main verification keeps the full dual-flavour inventory.
-        flavour: ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '["nativecompat"]' || '["standalone","nativecompat"]') }}
+        # Main verification keeps the full dual-flavour inventory, unless its merge
+        # group passed every nativecompat shard on the same SHA.
+        flavour: ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '["nativecompat"]' || contains(needs.changes.outputs.reused, '|go-tests-nativecompat|') && '["standalone"]' || '["standalone","nativecompat"]') }}
         # race-shards.py ORDINARY_SHARDS: four internal/cli shards and two for the
         # other packages keep this job inside the Unit tests budget (#7096).
         shard:
@@ -1023,6 +1024,7 @@ jobs:
         if: github.event_name != 'pull_request' && github.event_name != 'merge_group'
         run: env -u TMT_GO_PARITY_NATIVE -u TMUX -u TMUX_PANE python3 scripts/race-shards.py concurrent "$RUNNER_TEMP/race-standalone.json"
       - name: Check shipped concurrency
+        if: ${{ !contains(needs.changes.outputs.reused, '|go-race-nativecompat|') }}
         run: |
           export GOFLAGS="-ldflags=-X=github.com/tmt-ninja/tmt/go/internal/cli.Version=$(cat VERSION)"
           env -u TMT_GO_PARITY_NATIVE -u TMUX -u TMUX_PANE ORDINARY_TAGS=nativecompat python3 scripts/race-shards.py concurrent "$RUNNER_TEMP/race-nativecompat.json"
@@ -1218,7 +1220,7 @@ jobs:
   native-runtime-build:
     name: Build native runtime (${{ matrix.target }})
     needs: changes
-    if: needs.changes.outputs.native_scope == 'full' || needs.changes.outputs.scoped_unit_tests == 'true'
+    if: (needs.changes.outputs.native_scope == 'full' || needs.changes.outputs.scoped_unit_tests == 'true') && !contains(needs.changes.outputs.reused, '|native-runtime-build|')
     strategy:
       fail-fast: false
       # Linux targets; macOS has separate jobs so its skipped result is observable.
@@ -1424,6 +1426,7 @@ jobs:
         packed-native-install-macos,
       ]
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
         with:
@@ -1449,7 +1452,7 @@ jobs:
           SHARD_1_RESULT: ${{ needs.docker-e2e-shard-1.result == 'skipped' && contains(needs.changes.outputs.reused, '|docker-e2e-shard-1|') && 'success' || needs.docker-e2e-shard-1.result }}
           SHARD_2_RESULT: ${{ needs.docker-e2e-shard-2.result == 'skipped' && contains(needs.changes.outputs.reused, '|docker-e2e-shard-2|') && 'success' || needs.docker-e2e-shard-2.result }}
           SHARD_3_RESULT: ${{ needs.docker-e2e-shard-3.result == 'skipped' && contains(needs.changes.outputs.reused, '|docker-e2e-shard-3|') && 'success' || needs.docker-e2e-shard-3.result }}
-          BUILD_RESULT: ${{ needs.native-runtime-build.result }}
+          BUILD_RESULT: ${{ needs.native-runtime-build.result == 'skipped' && contains(needs.changes.outputs.reused, '|native-runtime-build|') && 'success' || needs.native-runtime-build.result }}
           MATRIX_RESULT: ${{ needs.packed-native-install.result == 'skipped' && contains(needs.changes.outputs.reused, '|packed-native-install|') && 'success' || needs.packed-native-install.result }}
           MACOS_BUILD_RESULT: ${{ needs.native-runtime-build-macos.result }}
           MACOS_MATRIX_RESULT: ${{ needs.packed-native-install-macos.result }}
@@ -1464,12 +1467,12 @@ jobs:
       - name: Require the selected Colab chrome spec
         env:
           CHROME_SELECTED: ${{ needs.changes.outputs.colab_chrome }}
-          CHROME_RESULT: ${{ needs.colab-chrome.result }}
+          CHROME_RESULT: ${{ needs.colab-chrome.result == 'skipped' && contains(needs.changes.outputs.reused, '|colab-chrome|') && 'success' || needs.colab-chrome.result }}
         run: node typescript/scripts/ci-scope.mjs gate "$CHROME_SELECTED" "$CHROME_RESULT"
       - name: Require the selected design gallery audits
         env:
           BROWSER_UI_SELECTED: ${{ needs.changes.outputs.browser_ui }}
-          BROWSER_UI_RESULT: ${{ needs.browser-ui.result }}
+          BROWSER_UI_RESULT: ${{ needs.browser-ui.result == 'skipped' && contains(needs.changes.outputs.reused, '|browser-ui|') && 'success' || needs.browser-ui.result }}
         run: node typescript/scripts/ci-scope.mjs gate "$BROWSER_UI_SELECTED" "$BROWSER_UI_RESULT"
 
   complete-main:

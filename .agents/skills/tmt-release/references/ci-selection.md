@@ -190,7 +190,7 @@ The job checks out an independent pinned reference for the `tmt-colab`
 and applies the complete-listed-case guard (`colab-native-spec-report.mjs`) with one worker
 and no retries. `Native package matrix` requires it: selected means success, unselected
 means skipped; no required name changes. It restores caches without saving, except
-Chromium on main. Chromium-only CI jobs use `install-chromium-deps` for one pinned
+Chromium on main when main runs it. Chromium-only CI jobs use `install-chromium-deps` for one pinned
 package list. It installs offline on Ubuntu 24.04 and 26.04 from an exact main-written
 archive cache keyed by Ubuntu version, runner image version, architecture and package
 list, or uses bounded apt on a miss. Both save and restore limit archives to 32 MiB each
@@ -226,11 +226,18 @@ individual job cancellation in an active run still fails verification.
 The selector checks for one successful
 `ci.yml` merge group on the identical SHA and reads its completed attempt. Missing,
 ambiguous or incomplete evidence runs the work again. Only successful matching
-jobs qualify. Except for independent notices, reuse requires full scope proven by
-`Go checks`. Unit reports travel together with their identity verdict, Linux install
-proofs require both architectures, and Docker requires all three shards and its gate.
-Process shards qualify individually. Main still runs both Go flavours, race,
-macOS, wire checks, cache writers, the unit and native collectors and failure reporting.
+jobs qualify; `mergeGroupReuse` in `ci-scope.mjs` owns the groups. Jobs that do the
+same work in any scope qualify after a scoped merge group too: notices, Code quality,
+the Colab chrome spec, all four design gallery entries, all six nativecompat `Go tests`
+shards, nativecompat `Go race` and the unit consumers. Code quality also needs the
+merge group's wire step skipped: its selector names every wire input, so they match
+a main that verified them, and main runs the step when they changed. Work that depends
+on native scope needs full scope proven by `Go checks`. Linux install proofs require both
+architectures, the Linux runtime builds require all their install and unit consumers,
+Docker requires all three shards and its gate, and process shards qualify individually.
+Main still runs standalone Go tests and race, the native process build with its
+runtime proofs, macOS, the unit and native collectors and failure reporting. A cache
+save skipped by reuse runs on the next push whose merge group did not prove that job.
 
 `Complete trusted-main verification` requires the exact worker inventory and flags.
 Only jobs explicitly covered by that evidence must be skipped. All other jobs must

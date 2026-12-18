@@ -529,6 +529,23 @@ describe('release gate parity inventory', () => {
     expect(() => checkReleaseParity(manifest(), { read: selected })).toThrow(
       'an always-run job must not depend on a path selection'
     );
+
+    // Main-push reuse is not a path selection; a path output beside it still is.
+    const condition = /  code-quality:\n[\s\S]*?    if: ([^\n]*)/.exec(
+      read('.github/workflows/ci.yml')
+    )![1]!;
+    expect(condition).toContain("!contains(needs.changes.outputs.reused, '|code-quality|')");
+    expect(() => checkReleaseParity(manifest(), { read })).not.toThrow();
+    const reusedAndSelected = changed('.github/workflows/ci.yml', (text) =>
+      text.replace(
+        /(  code-quality:\n[\s\S]*?    if:)[^\n]*/,
+        (_condition, prefix) =>
+          `${prefix} \${{ !contains(needs.changes.outputs.reused, '|code-quality|') && needs.changes.outputs.native == 'true' }}`
+      )
+    );
+    expect(() => checkReleaseParity(manifest(), { read: reusedAndSelected })).toThrow(
+      'an always-run job must not depend on a path selection'
+    );
   });
 
   it('keeps live-state races release-only with a concrete reason and no rehearsal claim', () => {

@@ -103,8 +103,9 @@ jobs:
         if: steps.mode.outputs.live == 'true' || steps.mode.outputs.dry == 'true'
         working-directory: typescript
         run: pnpm install --frozen-lockfile --ignore-scripts
+      # Cargo reads the cut only while it has a Rust workspace (readReleaseSourceAtRef).
       - name: Install the pinned metadata toolchain
-        if: steps.mode.outputs.live == 'true' || steps.mode.outputs.dry == 'true'
+        if: hashFiles('rust/Cargo.toml') != '' && (steps.mode.outputs.live == 'true' || steps.mode.outputs.dry == 'true')
         run: sh "$GITHUB_WORKSPACE/scripts/retry-command.sh" 3 30 rustup toolchain install 1.97.0 --profile minimal
       - name: Set up Go for the CLI release closure
         # readReleaseSourceAtRef reads the CLI's Go tmt closure (go list) at the cut (#6938).
