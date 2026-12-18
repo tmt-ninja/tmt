@@ -33,7 +33,7 @@ func (s *Store) checkpointPair(ctx context.Context, key *Keyring, base *PageSnap
 	if err != nil {
 		return err
 	}
-	if !current.same(base) {
+	if !current.Same(base) {
 		return ErrConflict
 	}
 	if sole {

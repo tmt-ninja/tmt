@@ -31,7 +31,7 @@ func (s *Store) DiscardHistory(ctx context.Context, key *Keyring, base *PageSnap
 	if err != nil {
 		return err
 	}
-	if !current.same(base) {
+	if !current.Same(base) {
 		return ErrConflict
 	}
 	var pinned bool
