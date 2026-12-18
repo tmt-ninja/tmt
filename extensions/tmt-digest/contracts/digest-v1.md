@@ -117,6 +117,19 @@ Each row contains:
 
 `autoCaps` (`{maxWaitMs, maxCount}`, the caps in force) is an additive field on `auto` rows only.
 
+`dueCount` is the nullable number of held messages Core can currently offer. Answered messages, policy holds and ineligible priorities can leave this at zero even with a nonempty queue. Quiet replies alone give zero. They count when they can join a batch opened by another eligible item.
+
+`delivery` adds `{state, reason, failingSinceMs, limitMs}`. The limit is `intervalMs` for interval mode, `autoCaps.maxWaitMs` for auto and null for off. Read the first matching condition below. An empty reason is `""`.
+
+1. Global or member off gives `none` with `off`.
+2. Missing stats, a missing due count, a missing history file or an error reading delivery or decision history gives `unknown` with `no_data`. This includes a nonempty queue without a valid arrival time for the oldest held message.
+3. An empty queue gives `ok`.
+4. A missing tick or one older than three minutes gives `unknown` with `no_tick`.
+5. Zero due gives `ok` with `not_deliverable`.
+6. Otherwise `failingSinceMs` is the earliest recorded failed try strictly after the newest of the last delivery, the latest `delivered` or `nothing_due` decision and the arrival of the oldest held message (`statsObservedAtMs - oldestHeldAgeMs`). It is null without such evidence and in the preceding cases. More than twice the limit since that try gives `late` with the latest failed outcome. Otherwise the state is `ok`.
+
+Only `interval_deadline`, `flush_count` and `auto_cap` tries with outcomes `not_idle`, `unavailable`, `uncertain` or `error` count. Stale idle claims count as `uncertain`. Turn-end deliveries clear failures when collected on the next tick. A failure predating a hold can briefly appear late after the hold ends because history does not record hold periods. Consumers of older documents may lack both fields and must not infer lateness from held age.
+
 `oldestHeldAgeMs` and `deliveredDigests` are additive nullable row fields from the same Core stats observation. The counter is cumulative Core evidence, not a selected-window total.
 
 `nextEligibleAtMs` is an additive nullable row field copied from the same Core stats observation: Core's next mechanical eligibility, never the extension deadline `nextSendAtMs` and never proof that the agent is ready.

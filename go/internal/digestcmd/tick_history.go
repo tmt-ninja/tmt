@@ -34,6 +34,16 @@ func (p *tickObserver) record(ctx context.Context, row tickObservation, rule, ou
 					prior.outcome = *stored.Outcome
 				}
 			}
+			// A turn-boundary delivery starts a new episode without
+			// recording a decision. Only a duplicate needs this read.
+			if found && prior == key {
+				last, err := p.history.LastDelivery(ctx, row.id)
+				if err != nil {
+					p.historyFailure(row.id, err)
+					return
+				}
+				found = last == nil || stored.AtMs >= last.SettledAtMs
+			}
 		}
 	}
 	p.decided[row.id] = key

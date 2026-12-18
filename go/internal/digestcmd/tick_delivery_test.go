@@ -187,3 +187,51 @@ func TestDigestAutoCapMarksDueBeforeFlushAndNeverRetriesUncertain(t *testing.T) 
 		t.Fatalf("uncertain delivery was hidden: %+v", failure)
 	}
 }
+
+func TestDecisionAfterTurnEndDelivery(t *testing.T) {
+	const id = "10000000-0000-4000-8000-000000000001"
+	ctx := t.Context()
+	h, err := digesthistory.Open(ctx, t.TempDir(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	if err := h.Baseline(ctx, id, 60000, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	row := tickObservation{id: id, heldCount: 2, oldestHeldAt: new(uint64(59000)), mode: receivingMode{kind: "batch", intervalMs: 60000}}
+	fail := func(ms uint64) {
+		p := tickObserver{history: h, decided: map[string]decisionKey{}, clock: minuteClock{now: func() tickMoment { return tickMoment{wall: ms} }}}
+		p.record(ctx, row, "interval_deadline", "not_idle")
+		if len(p.errors) > 0 {
+			t.Fatal(p.errors)
+		}
+	}
+	fail(120000)
+	fail(121000)
+	event := digesthistory.Settlement{
+		ChecklistID: "20000000-0000-4000-8000-000000000001", SettlementSequence: 1,
+		ClaimedAtMs: 125000, SettledAtMs: new(uint64(126000)), Outcome: "delivered",
+		Opportunity: new("turn_boundary"), SealedCount: new(uint64(1)), RetainedCount: 1,
+		MembershipComplete: true, Items: []digesthistory.SettlementInput{{Sequence: 1, CreatedAtMs: 60000}},
+	}
+	if err := h.Record(ctx, id, event, 126000); err != nil {
+		t.Fatal(err)
+	}
+	last, err := h.LastDelivery(ctx, id)
+	if err != nil || last == nil || last.SettledAtMs != 126000 {
+		t.Fatalf("turn end: %+v %v", last, err)
+	}
+	cutoffs := map[string]*uint64{id: &last.SettledAtMs}
+	if got, err := h.DeliveryFailures(ctx, cutoffs); err != nil || got[id] != nil {
+		t.Fatalf("failure survived delivery: %+v %v", got, err)
+	}
+	fail(180000)
+	if got, err := h.DeliveryFailures(ctx, cutoffs); err != nil || got[id] == nil || got[id].SinceMs != 180000 {
+		t.Fatalf("new failure: %+v %v", got, err)
+	}
+	rows, err := h.Decisions(ctx, 0, 180000)
+	if err != nil || len(rows) != 2 || rows[0].AtMs != 120000 || rows[1].AtMs != 180000 {
+		t.Fatalf("want failures at 120000 and 180000 around turn-end delivery, got %+v, %v", rows, err)
+	}
+}

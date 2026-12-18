@@ -46,6 +46,8 @@ type statusMember struct {
 	Interval      *uint64                     `json:"intervalMs"`
 	SettingSource string                      `json:"settingSource"`
 	SettingValue  string                      `json:"settingValue"`
+	Due           *uint64                     `json:"dueCount"`
+	Delivery      statusDelivery              `json:"delivery"`
 	Held          *uint64                     `json:"heldCount"`
 	StatsAt       *uint64                     `json:"statsObservedAtMs"`
 	Age           *uint64                     `json:"oldestHeldAgeMs"`
@@ -102,6 +104,41 @@ func (c coreClient) inventory(ctx context.Context) ([]statusIdentity, *operation
 	return doc.Identities, nil
 }
 
+const tickLimit = 3 * minuteMillis
+const statusBatchSize = 256
+
+type statusDelivery struct {
+	State        string  `json:"state"`
+	Reason       string  `json:"reason"`
+	FailingSince *uint64 `json:"failingSinceMs"`
+	Limit        *uint64 `json:"limitMs"`
+}
+
+func deliveryStatus(now uint64, enabled bool, row statusMember, tick *uint64, failure *digesthistory.DeliveryFailure, evidenceOK bool) statusDelivery {
+	d := statusDelivery{State: "ok", Limit: row.Interval}
+	if row.Caps != nil {
+		d.Limit = &row.Caps.Wait
+	}
+	switch {
+	case !enabled || row.Mode == "off":
+		d.State, d.Reason = "none", "off"
+	case row.Held == nil || row.Due == nil || !evidenceOK || d.Limit == nil:
+		d.State, d.Reason = "unknown", "no_data"
+	case *row.Held == 0:
+		return d
+	case tick == nil || subtract(now, *tick) > tickLimit:
+		d.State, d.Reason = "unknown", "no_tick"
+	case *row.Due == 0:
+		d.Reason = "not_deliverable"
+	case failure != nil:
+		d.FailingSince = &failure.SinceMs
+		if subtract(now, failure.SinceMs) > 2*(*d.Limit) {
+			d.State, d.Reason = "late", failure.Outcome
+		}
+	}
+	return d
+}
+
 // Match the three-minute liveness threshold on the activity board. A
 // missing record alone cannot distinguish first use from a stopped tick.
 func (s statusDocument) warnStalledTick(stderr io.Writer) {
@@ -110,7 +147,7 @@ func (s statusDocument) warnStalledTick(stderr io.Writer) {
 	}
 	if s.Tick.Last == nil {
 		for _, row := range s.Members {
-			if row.Held != nil && *row.Held > 0 && row.Age != nil && *row.Age > 3*minuteMillis {
+			if row.Held != nil && *row.Held > 0 && row.Age != nil && *row.Age > tickLimit {
 				_, _ = fmt.Fprintln(stderr, "Digest has held messages over three minutes old and no tick record. Check the managed clock with tmt tick status --json.")
 				break
 			}
@@ -118,7 +155,7 @@ func (s statusDocument) warnStalledTick(stderr io.Writer) {
 		return
 	}
 	age := subtract(s.Observed, *s.Tick.Last)
-	if age > 3*minuteMillis {
+	if age > tickLimit {
 		_, _ = fmt.Fprintf(stderr, "Digest has no recorded tick for %d min. Check the managed clock with tmt tick status --json.\n", age/minuteMillis)
 	}
 }
@@ -141,8 +178,8 @@ func (c coreClient) status(ctx context.Context, window string, maxBuckets uint64
 	root, _ := c.dataRoot(ctx)
 	fetchAt := time.Now().UnixMilli()
 	observations := make([]tickDocument, len(ids))
-	for start := 0; start < len(ids); start += 256 {
-		batch := ids[start:min(start+256, len(ids))]
+	for start := 0; start < len(ids); start += statusBatchSize {
+		batch := ids[start:min(start+statusBatchSize, len(ids))]
 		keys := make([]string, 0, len(batch))
 		for _, row := range batch {
 			keys = append(keys, row.ID)
@@ -178,6 +215,7 @@ func (c coreClient) status(ctx context.Context, window string, maxBuckets uint64
 	var history *digesthistory.Store
 	if root != "" {
 		result.Tick.Last = digest.ReadComponentTick(root)
+		// Both an absent file and an open failure leave history unavailable.
 		history, _ = digesthistory.Open(ctx, root, false)
 		if history != nil {
 			defer history.Close()
@@ -186,13 +224,42 @@ func (c coreClient) status(ctx context.Context, window string, maxBuckets uint64
 	if window == "" {
 		window = "24h"
 	}
-	for i, id := range ids {
-		row := computeStatusRow(config, id, observations[i], now)
-		if history != nil {
-			row.Savings, _ = history.Savings(ctx, id.ID, window, maxBuckets, now, row.Delivered, prices.Table)
-			row.LastDelivery, _ = history.LastDelivery(ctx, id.ID)
+	for start := 0; start < len(ids); start += statusBatchSize {
+		end := min(start+statusBatchSize, len(ids))
+		cutoffs := make(map[string]*uint64)
+		for i := start; i < end; i++ {
+			id := ids[i]
+			row := computeStatusRow(config, id, observations[i], now)
+			var err error
+			if history != nil {
+				row.Savings, _ = history.Savings(ctx, id.ID, window, maxBuckets, now, row.Delivered, prices.Table)
+				row.LastDelivery, err = history.LastDelivery(ctx, id.ID)
+			}
+			held := row.Held != nil && *row.Held > 0
+			evidenceOK := history != nil && err == nil && (!held || row.StatsAt != nil && row.Age != nil && *row.Age <= *row.StatsAt)
+			if evidenceOK && held && config.Enabled && row.Mode != "off" {
+				// A message may leave without a delivery. Do not charge its
+				// failures to a queue that arrived later.
+				cutoff := *row.StatsAt - *row.Age
+				if row.LastDelivery != nil {
+					cutoff = max(cutoff, row.LastDelivery.SettledAtMs)
+				}
+				cutoffs[id.ID] = &cutoff
+			} else {
+				row.Delivery = deliveryStatus(now, config.Enabled, row, result.Tick.Last, nil, evidenceOK)
+			}
+			result.Members = append(result.Members, row)
 		}
-		result.Members = append(result.Members, row)
+		if len(cutoffs) == 0 {
+			continue
+		}
+		failures, err := history.DeliveryFailures(ctx, cutoffs)
+		for i := start; i < end; i++ {
+			row := &result.Members[i]
+			if _, ok := cutoffs[row.ID]; ok {
+				row.Delivery = deliveryStatus(now, config.Enabled, *row, result.Tick.Last, failures[row.ID], err == nil)
+			}
+		}
 	}
 	result.warnStalledTick(stderr)
 	body, err := output.Marshal(result)
@@ -233,6 +300,7 @@ func computeStatusRow(config settings.TickSettings, id statusIdentity, stats tic
 	observed, observedOK := stats.number("observedAtMs")
 	age, ageOK := stats.number("oldestHeldAgeMs")
 	if heldOK && observedOK && (ageOK || string(stats["oldestHeldAgeMs"]) == "null") {
+		row.Due = optionalStatusNumber(stats, "dueCount")
 		row.Held, row.StatsAt = &held, &observed
 		row.Delivered, row.NextEligible = optionalStatusNumber(stats, "deliveredDigests"), optionalStatusNumber(stats, "nextEligibleAtMs")
 		if ageOK {

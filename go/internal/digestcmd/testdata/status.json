@@ -7,6 +7,13 @@
   "members": [
     {
       "deliveredDigests": 2,
+      "delivery": {
+        "failingSinceMs": null,
+        "limitMs": 1800000,
+        "reason": "no_data",
+        "state": "unknown"
+      },
+      "dueCount": null,
       "heldCount": 0,
       "identityId": "10000000-0000-4000-8000-000000000001",
       "intervalMs": 1800000,

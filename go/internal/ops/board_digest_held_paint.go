@@ -68,14 +68,25 @@ func heldInterval(ms uint64) string {
 	}
 }
 
-func (a *boardApp) heldPolicy(p *heldPanel) (string, string) {
+// Preserve custom intervals such as 90s rather than rounding the threshold down.
+func heldLimit(ms uint64) string {
+	if ms%60000 != 0 {
+		return fmt.Sprintf("%ds", ms/1000)
+	}
+	if ms%3600000 != 0 {
+		return fmt.Sprintf("%dm", ms/60000)
+	}
+	return requestAge(ms, 0)
+}
+
+func (a *boardApp) heldPolicy(p *heldPanel) (string, string, clistyle.Role) {
 	status, stale, ok := a.labels.digest()
 	if !ok {
-		return " Digest status unavailable", ""
+		return " Digest status unavailable", "", clistyle.RoleWaiting
 	}
 	m, found := status.members[p.target.Identity]
 	if !found {
-		return " Digest status unavailable", ""
+		return " Digest status unavailable", "", clistyle.RoleWaiting
 	}
 	mode, source := "auto", "default"
 	if m.memberSetting {
@@ -103,18 +114,44 @@ func (a *boardApp) heldPolicy(p *heldPanel) (string, string) {
 	}
 	switch {
 	case p.reloading:
-		return policy, " Refreshing held messages…"
+		return policy, " Refreshing held messages…", clistyle.RoleWaiting
 	case p.busy && len(p.page.items) > 0:
-		return policy, " Offering delivery…"
+		return policy, " Offering delivery…", clistyle.RoleWaiting
 	case stale || m.heldCount == nil:
 		if m.heldCount != nil && m.statsObservedAtMS != nil {
-			return policy, fmt.Sprintf(" Digest unreadable · %d held at %s", *m.heldCount, a.heldTime(*m.statsObservedAtMS))
+			return policy, fmt.Sprintf(" Digest unreadable · %d held at %s", *m.heldCount, a.heldTime(*m.statsObservedAtMS)), clistyle.RoleWaiting
 		}
-		return policy, " Digest status unavailable"
+		return policy, " Digest status unavailable", clistyle.RoleWaiting
 	case status.global != nil && !status.global.enabled:
-		return policy, " Digest off · existing holds remain"
+		return policy, " Digest off · existing holds remain", clistyle.RoleWaiting
 	}
-	return policy, ""
+	offline := a.heldOffline(p.target)
+	mark, role := a.heldMark(offline, m.delivery)
+	d := m.delivery
+	switch {
+	case offline:
+		return policy, " " + mark + " Waiting: agent is offline.", role
+	case d.state == "late":
+		elapsed := satSub64(a.nowMS, d.since)
+		a.clock.since(a.nowMS, d.since, min(ageUnit(elapsed), 60000))
+		duration := requestAge(elapsed, 0)
+		if elapsed >= 3600000 {
+			duration = limitDuration(elapsed, true)
+		}
+		return policy, fmt.Sprintf(" ! Late: failing for %s, limit %s. %s.", duration, heldLimit(d.limit), d.explanation()), role
+	case d.state == "unknown":
+		why := "missing data"
+		if d.reason == "no_tick" {
+			why = "no Digest tick recorded"
+			if status.tick != nil && status.tick.lastAtMS != nil {
+				at := *status.tick.lastAtMS
+				a.clock.since(a.nowMS, at, 60000)
+				why = fmt.Sprintf("no Digest tick for %d min", satSub64(a.nowMS, at)/60000)
+			}
+		}
+		return policy, " ? Delivery unknown: " + why + ".", role
+	}
+	return policy, "", role
 }
 
 // Each bin counts actual pending requests by arrival. Equal times share
@@ -231,7 +268,7 @@ func (a *boardApp) paintHeld(buffer *tui.Buffer, body tui.Rect) {
 	title := tui.LineFromSpans(tui.StyledSpan(" "+icon.pick("◷", "~")+" "+label+" ", warm.WithModifier(tui.ModifierBold)), tui.StyledSpan(" / "+singleLine(p.name)+" ", text.WithModifier(tui.ModifierBold)))
 	tui.PaintLeft(buffer, row(area.Y), title)
 	first := inner.Y
-	policy, state := a.heldPolicy(p)
+	policy, state, stateRole := a.heldPolicy(p)
 	if inner.Height >= 13 {
 		source := "Receiving policy"
 		paintSectionRule(buffer, row(first), source, tui.RawLine("Digest"), false, a.look)
@@ -241,7 +278,7 @@ func (a *boardApp) paintHeld(buffer *tui.Buffer, body tui.Rect) {
 	first++
 	footer := row(inner.Bottom() - 1)
 	if state != "" && first+1 < footer.Y {
-		tui.PaintLeft(buffer, row(first), tui.StyledLine(state, warm))
+		tui.PaintLeft(buffer, row(first), tui.StyledLine(strings.TrimRight(fit(state, int(inner.Width)), " "), a.role(stateRole)))
 		first++
 	}
 	if n > 0 && footer.Y-first >= 9 && inner.Width >= 39 {

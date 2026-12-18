@@ -3,6 +3,7 @@ package digesthistory
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"slices"
 
@@ -135,4 +136,57 @@ func (s *Store) Decisions(ctx context.Context, from, through uint64) ([]Decision
 		return nil, err
 	}
 	return decisions, tx.Commit()
+}
+
+// DeliveryFailure spans recorded failed tries since the last reset.
+// The latest outcome can change without restarting the failure period.
+type DeliveryFailure struct {
+	SinceMs uint64
+	Outcome string
+}
+
+// DeliveryFailures reads indexed failure windows in one statement per status
+// batch. A nil cutoff means no recorded delivery for that seat.
+func (s *Store) DeliveryFailures(ctx context.Context, cutoffs map[string]*uint64) (map[string]*DeliveryFailure, error) {
+	if len(cutoffs) == 0 {
+		return nil, nil
+	}
+	input, err := json.Marshal(cutoffs)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx, `
+        SELECT d.identity_id,d.at_ms,d.outcome
+        FROM json_each(?) AS seat CROSS JOIN decisions AS d
+        WHERE d.identity_id=seat.key AND d.at_ms>COALESCE((
+            SELECT MAX(at_ms) FROM decisions
+            WHERE identity_id=seat.key AND at_ms>COALESCE(seat.value,-1)
+              AND outcome IN ('delivered','nothing_due')
+        ),seat.value,-1)
+          AND d.rule IN ('interval_deadline','flush_count','auto_cap')
+          AND d.outcome IN ('not_idle','unavailable','uncertain',?,'error')
+        ORDER BY d.at_ms DESC,d.id DESC`, string(input), StaleIdleOutcome)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	failures := make(map[string]*DeliveryFailure)
+	for rows.Next() {
+		var id, outcome string
+		var at uint64
+		if err := rows.Scan(&id, &at, &outcome); err != nil {
+			return nil, err
+		}
+		if !core.ValidJSSafeInteger(at) {
+			return nil, invalid("Invalid failure time")
+		}
+		if failures[id] == nil {
+			if outcome == StaleIdleOutcome {
+				outcome = "uncertain"
+			}
+			failures[id] = &DeliveryFailure{Outcome: outcome}
+		}
+		failures[id].SinceMs = at
+	}
+	return failures, rows.Err()
 }

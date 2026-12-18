@@ -131,6 +131,10 @@ reason and ends this member's offers for the invocation. A later tick may
 deliver independent arrivals under the ordinary due and readiness rules.
 No timer, status read or elapsed duration authorizes replay.
 
+Quiet replies alone do not open an idle delivery. They stay held for a turn
+boundary or another eligible item. A quiet-only flush returns `nothing_due`
+and the recorded decision clears the previous failure period.
+
 Held counts include active sealed items. A live claim can therefore leave
 the due count at zero even with later arrivals. When Core answers `nothing_due`
 and the minute still has time, the tick checks the current due count. A
@@ -175,7 +179,9 @@ claim `uncertain`. Core-resolved urgent-only offers use rule/mode `urgent` witho
 an interval; hold-all offers no opportunity. `not_due` has no outcome because no opportunity was offered.
 
 A record is written only when a member's `(rule, outcome)` or oldest held message
-differs from its newest stored record, read once per member and invocation. The
+differs from its newest stored record or that record predates the latest collected
+delivery. A turn-end delivery can separate two identical failures without writing
+a decision. The tick reads the prior record once per member and invocation. The
 loop re-reads about once a second and ticks run every minute, so a state that lasts
 (waiting on a deadline, a busy agent) is one record that holds until the member's
 next one, and a new holding episode or a different answer is another. Records are

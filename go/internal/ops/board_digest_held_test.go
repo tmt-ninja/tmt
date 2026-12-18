@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
 
@@ -154,7 +155,7 @@ func TestBoardDigestHeldEffectivePolicy(t *testing.T) {
 	}
 	a.openHeld(heldCell{target: *a.workspace.Selected, name: "worker"})
 	a.Apply(a.jobs[0].Run(f.core))
-	policy, _ := a.heldPolicy(a.digest.held)
+	policy, _, _ := a.heldPolicy(a.digest.held)
 	if policy != " ◷ hold all ← Quiet hours · changes 01:00" {
 		t.Fatal(policy)
 	}
@@ -281,5 +282,54 @@ func TestAgentsHeldDrawerAndDeliveryHandoff(t *testing.T) {
 		if a.tab != TabActivity || a.orch.section != sectionAgents || a.workspace.Selected == nil || a.workspace.Selected.Identity != sceneMember || a.modalOpen() || len(a.jobs) > 0 {
 			t.Fatalf("failed to open recipient without delivery: %d", width)
 		}
+	}
+}
+
+func TestHeldDeliveryEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		state, reason string
+		offline       bool
+		mark, detail  string
+		role          clistyle.Role
+	}{
+		{"", "", false, "@", "", clistyle.RoleWaiting},
+		{"ok", "not_deliverable", false, "@", "", clistyle.RoleWaiting},
+		{"late", "not_idle", false, "!", "! Late: failing for 3h 12m, limit 5m. Agent not idle.", clistyle.RoleBlocked},
+		{"unknown", "no_data", false, "?", "? Delivery unknown: missing data.", clistyle.RoleMuted},
+		{"late", "error", true, "@", "@ Waiting: agent is offline.", clistyle.RoleMuted},
+	} {
+		t.Run(tc.state+tc.reason, func(t *testing.T) {
+			a, f := heldFixture(t)
+			a.asciiGlyphs = true
+			a.nowMS = 200 * 60000
+			a.snapshot().Roster.Members[sceneMember].Presence = ptr(!tc.offline)
+			status, _, _ := a.labels.digest()
+			m := status.members[sceneMember]
+			m.oldestHeldAgeMS, m.statsObservedAtMS = ptr(a.nowMS), ptr(a.nowMS)
+			m.delivery = digestDelivery{state: tc.state, reason: tc.reason, since: 8 * 60000, limit: 300000}
+			status.members[sceneMember] = m
+			if s := screenOf(a, 60, 36); !strings.Contains(s, tc.mark+"   2") {
+				t.Fatal(s)
+			}
+			a.key(plainKey(tui.CharKey('h')))
+			runJobs(t, a, f.core)
+			_, detail, role := a.heldPolicy(a.digest.held)
+			if strings.TrimSpace(detail) != tc.detail || role != tc.role {
+				t.Fatalf("%q role %v", detail, role)
+			}
+			if s := screenOf(a, 60, 36); !strings.Contains(s, tc.detail) {
+				t.Fatal(s)
+			}
+			if tc.detail != "" {
+				s := screenOf(a, 36, 30)
+				if !strings.Contains(s, tc.detail[:12]) {
+					t.Fatal(s)
+				}
+			}
+			a.digest.held.reloading = true
+			if _, notice, role := a.heldPolicy(a.digest.held); !strings.Contains(notice, "Refreshing") || role != clistyle.RoleWaiting {
+				t.Fatalf("notice %q %v", notice, role)
+			}
+		})
 	}
 }

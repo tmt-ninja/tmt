@@ -11,6 +11,7 @@
       "response": {
         "version": 1,
         "observedAtMs": 1791630000000,
+        "tick": { "lastAtMs": 1791629999000 },
         "members": [
           {
             "identityId": "10000000-0000-4000-8000-000000000001",
@@ -21,6 +22,13 @@
             "settingSource": "default",
             "settingValue": "default",
             "heldCount": 0,
+            "dueCount": 0,
+            "delivery": {
+              "state": "ok",
+              "reason": "",
+              "failingSinceMs": null,
+              "limitMs": 300000
+            },
             "statsObservedAtMs": 1791629999000,
             "nextSendAtMs": null,
             "timeToSendMs": null,
@@ -80,6 +88,13 @@
             "settingSource": "member",
             "settingValue": "auto",
             "heldCount": 3,
+            "dueCount": 0,
+            "delivery": {
+              "state": "ok",
+              "reason": "not_deliverable",
+              "failingSinceMs": null,
+              "limitMs": 300000
+            },
             "statsObservedAtMs": 1791629999000,
             "nextSendAtMs": 1791630298000,
             "timeToSendMs": 298000,
@@ -150,6 +165,13 @@
             "settingSource": "member",
             "settingValue": "20s",
             "heldCount": 3,
+            "dueCount": 0,
+            "delivery": {
+              "state": "ok",
+              "reason": "not_deliverable",
+              "failingSinceMs": null,
+              "limitMs": 20000
+            },
             "statsObservedAtMs": 1791629999000,
             "nextSendAtMs": 1791630019000,
             "timeToSendMs": 19000,
@@ -224,8 +246,16 @@
             "settingSource": "member",
             "settingValue": "5m",
             "heldCount": 4,
+            "dueCount": 2,
+            "delivery": {
+              "state": "late",
+              "reason": "not_idle",
+              "failingSinceMs": 1791629399999,
+              "limitMs": 300000
+            },
             "statsObservedAtMs": 1791629999000,
-            "nextSendAtMs": 1791629999000,
+            "oldestHeldAgeMs": 1200000,
+            "nextSendAtMs": 1791629099000,
             "timeToSendMs": 0,
             "savings": null,
             "labels": [
@@ -294,6 +324,13 @@
             "settingSource": "member",
             "settingValue": "off",
             "heldCount": 2,
+            "dueCount": 0,
+            "delivery": {
+              "state": "none",
+              "reason": "off",
+              "failingSinceMs": null,
+              "limitMs": null
+            },
             "statsObservedAtMs": 1791629999000,
             "nextSendAtMs": null,
             "timeToSendMs": null,
@@ -359,6 +396,13 @@
             "settingSource": "member",
             "settingValue": "5m",
             "heldCount": null,
+            "dueCount": null,
+            "delivery": {
+              "state": "unknown",
+              "reason": "no_data",
+              "failingSinceMs": null,
+              "limitMs": 300000
+            },
             "statsObservedAtMs": null,
             "nextSendAtMs": null,
             "timeToSendMs": null,
@@ -424,6 +468,13 @@
             "settingSource": "member",
             "settingValue": "5m",
             "heldCount": 4,
+            "dueCount": 0,
+            "delivery": {
+              "state": "ok",
+              "reason": "not_deliverable",
+              "failingSinceMs": null,
+              "limitMs": 300000
+            },
             "statsObservedAtMs": 1791629999000,
             "nextSendAtMs": 1791630020000,
             "timeToSendMs": 20000,
@@ -493,6 +544,13 @@
             "settingSource": "member",
             "settingValue": "5m",
             "heldCount": 10,
+            "dueCount": 10,
+            "delivery": {
+              "state": "ok",
+              "reason": "",
+              "failingSinceMs": null,
+              "limitMs": 300000
+            },
             "statsObservedAtMs": 1791629999000,
             "nextSendAtMs": 1791630020000,
             "timeToSendMs": 0,
@@ -576,6 +634,13 @@
             "settingSource": "default",
             "settingValue": "default",
             "heldCount": 2,
+            "dueCount": 0,
+            "delivery": {
+              "state": "unknown",
+              "reason": "no_tick",
+              "failingSinceMs": null,
+              "limitMs": 300000
+            },
             "statsObservedAtMs": 1791629999000,
             "nextSendAtMs": 1791630020000,
             "timeToSendMs": 20000,
@@ -646,6 +711,13 @@
             "settingValue": "auto",
             "setAtMs": 1791629940000,
             "heldCount": 3,
+            "dueCount": 0,
+            "delivery": {
+              "state": "unknown",
+              "reason": "no_tick",
+              "failingSinceMs": null,
+              "limitMs": 300000
+            },
             "statsObservedAtMs": 1791629999000,
             "nextSendAtMs": 1791630298000,
             "timeToSendMs": 298000,

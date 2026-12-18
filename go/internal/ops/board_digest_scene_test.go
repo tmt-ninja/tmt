@@ -2,15 +2,16 @@ package ops
 
 import (
 	"fmt"
-	"github.com/tmt-ninja/tmt/go/internal/tui"
 	"testing"
+
+	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
 
-// The eight scenes in board/digest/held.rs share a frozen member and clock.
+// The held scenes share a frozen member and clock.
 func TestBoardDigestHeldFrames(t *testing.T) {
 	frozenNowMS = 1_791_600_000_000
 	defer func() { frozenNowMS = 0 }()
-	for _, scene := range []string{"held-loading", "held-count", "held-hover", "held-open", "held-unavailable", "held-empty", "held-sent", "held-off"} {
+	for _, scene := range []string{"held-loading", "held-count", "held-hover", "held-open", "held-unavailable", "held-empty", "held-sent", "held-off", "held-late", "held-unknown", "held-offline"} {
 		for _, look := range boardLooks() {
 			for _, size := range oracleSizes(t, scene, look.name) {
 				t.Run(fmt.Sprintf("%s/%s/%d", scene, look.name, size[0]), func(t *testing.T) {
@@ -26,11 +27,28 @@ func TestBoardDigestHeldFrames(t *testing.T) {
 					}
 					global := Obj("enabled", true, "text", "On")
 					m := Obj("identityId", sceneMember, "name", "worker", "mode", "interval", "intervalMs", Num(300000), "settingSource", "member", "settingValue", "5m", "heldCount", Num(count), "statsObservedAtMs", Num(now), "oldestHeldAgeMs", Num(2460000), "nextSendAtMs", Num(now+300000), "timeToSendMs", Num(300000), "labels", []any{})
+					lastTick := now
+					switch scene {
+					case "held-late", "held-offline":
+						m.Set("dueCount", Num(count)).Set("nextSendAtMs", Num(now-36*60000)).Set("timeToSendMs", Num(0))
+						m.Set("delivery", Obj("state", "late", "reason", "not_idle", "failingSinceMs", Num(now-17*60000), "limitMs", Num(300000)))
+						if scene == "held-offline" {
+							member := a.snapshot().Roster.Members[sceneMember]
+							member.Presence, member.State, member.Activity = ptr(false), ptr("ended"), ObservedActivity{Phase: PhaseEnded}
+							a.snapshot().Roster.Squads[0].MemberStates[sceneMember] = OpsMembershipState{State: member.State}
+							a.snapshot().Rows[*a.workspace.Selected].Set("state", "ended").Set("presence", "offline").Set("pane", nil)
+						}
+					case "held-unknown":
+						lastTick = now - 12*60000
+						m.Set("delivery", Obj("state", "unknown", "reason", "no_tick", "failingSinceMs", nil, "limitMs", Num(300000)))
+					case "held-open":
+						m.Set("delivery", Obj("state", "ok", "reason", "", "failingSinceMs", nil, "limitMs", Num(300000)))
+					}
 					if scene == "held-off" {
 						global.Set("enabled", false).Set("text", "Off")
 						m.Set("nextSendAtMs", nil).Set("timeToSendMs", nil)
 					}
-					a.labels = labelsFromDocument("digest", Obj("version", Num(1), "observedAtMs", Num(now), "global", global, "members", []any{m}), scene == "held-unavailable")
+					a.labels = labelsFromDocument("digest", Obj("version", Num(1), "observedAtMs", Num(now), "global", global, "tick", Obj("lastAtMs", Num(lastTick)), "members", []any{m}), scene == "held-unavailable")
 					draw := func() *tui.Buffer {
 						b := tui.EmptyBuffer(tui.NewRect(0, 0, size[0], size[1]))
 						a.renderFrame(b)

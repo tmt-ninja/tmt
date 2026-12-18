@@ -93,3 +93,68 @@ func TestHistoryWriterPrunesDecisionsBeyondRetention(t *testing.T) {
 		t.Fatalf("retention results: %+v, %v", rows, err)
 	}
 }
+
+func TestDeliveryFailureWindow(t *testing.T) {
+	ctx := t.Context()
+	h, err := Open(ctx, t.TempDir(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	for i, tc := range []struct {
+		rule, outcome string
+		since         uint64
+		latest        string
+	}{
+		{"not_due", "", 0, ""},
+		{"auto_hold", "not_idle", 0, ""},
+		{"auto_cap", "not_idle", 3, "not_idle"},
+		{"flush_count", StaleIdleOutcome, 3, "uncertain"},
+		{"auto_hold", "error", 3, "uncertain"},
+		{"interval_deadline", "nothing_due", 0, ""},
+		{"interval_deadline", "error", 7, "error"},
+		{"flush_count", "unavailable", 7, "unavailable"},
+		{"auto_cap", "delivered", 0, ""},
+		{"auto_cap", "uncertain", 10, "uncertain"},
+	} {
+		d := Decision{Identity: testMember, AtMs: uint64(i + 1), Rule: tc.rule, HeldCount: 1, OldestHeldAgeMs: new(uint64(i))}
+		if d.Mode() == "interval" {
+			d.IntervalMs = new(uint64(60000))
+		}
+		if tc.outcome != "" {
+			d.Outcome = &tc.outcome
+		}
+		if err := h.RecordDecision(ctx, d); err != nil {
+			t.Fatal(err)
+		}
+		failures, err := h.DeliveryFailures(ctx, map[string]*uint64{testMember: nil})
+		got := failures[testMember]
+		if err != nil || (got == nil) != (tc.since == 0) || got != nil && (got.SinceMs != tc.since || got.Outcome != tc.latest) {
+			t.Fatalf("step %d: %+v %v", i+1, got, err)
+		}
+	}
+}
+
+func TestDeliveryFailuresKeepSeatCutoffsSeparate(t *testing.T) {
+	ctx := t.Context()
+	h, err := Open(ctx, t.TempDir(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	const other = "20000000-0000-4000-8000-000000000002"
+	const excluded = "30000000-0000-4000-8000-000000000003"
+	for _, id := range []string{testMember, other, excluded} {
+		for _, at := range []uint64{10, 20} {
+			d := Decision{Identity: id, AtMs: at, Rule: "auto_cap", HeldCount: 1, OldestHeldAgeMs: &at, Outcome: new("not_idle")}
+			if err := h.RecordDecision(ctx, d); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	cutoffs := map[string]*uint64{testMember: nil, other: new(uint64(10))}
+	got, err := h.DeliveryFailures(ctx, cutoffs)
+	if err != nil || len(got) != 2 || got[testMember] == nil || got[testMember].SinceMs != 10 || got[other] == nil || got[other].SinceMs != 20 {
+		t.Fatalf("incorrect failure windows: %+v, %v", got, err)
+	}
+}

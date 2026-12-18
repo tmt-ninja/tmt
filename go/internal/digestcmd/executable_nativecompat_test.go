@@ -26,6 +26,7 @@ type executableResult struct {
 
 // Expected settings, CSV and testdata JSON come from tmt-digest-v0.1.0-alpha.78
 // (darwin/arm64 SHA256 a0d979498a77c0b87c2e5e7671d529cf8313242eca7aca6c657dd9a4d9fbaf0c).
+// status.json also includes the additive dueCount and delivery fields from digest-v1.
 // The tests verify live clock fields separately before comparing the reports.
 func digestExecutable(t *testing.T) string {
 	t.Helper()
