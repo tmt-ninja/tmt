@@ -67,6 +67,11 @@ func (p *peer) saveStatus(ctx context.Context, f frame) error {
 		return err
 	}
 	result := p.saveResult(f, out)
+	if out != nil && out.Batch != nil {
+		entries := batchEntries(f, out)
+		result["entries"], result["nextIndex"] = entries, len(entries)
+		return p.send(f.scope, "saveresult", result)
+	}
 	child := childID(f.Space, f.Operation)
 	catalog, err := s.Catalog(ctx)
 	if err != nil {
@@ -270,7 +275,13 @@ func (p *peer) publishLocked(ctx context.Context, f frame, edit colabdecoder.Con
 	if err = s.owner.Store.AdmitDevice(ctx, s.owner.Key, p.device, f.Page, epoch); err != nil {
 		return err
 	}
-	data, accepted, err := s.owner.Commit(ctx, pub)
+	var data []byte
+	var accepted colabstore.Accepted
+	if f.batch != nil {
+		data, accepted, err = s.owner.CommitBatch(ctx, pub, *f.batch)
+	} else {
+		data, accepted, err = s.owner.Commit(ctx, pub)
+	}
 	if err != nil {
 		return err
 	}

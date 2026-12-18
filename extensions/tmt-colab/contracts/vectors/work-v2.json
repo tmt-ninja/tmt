@@ -998,6 +998,101 @@
       "valid": false
     },
     {
+      "name": "attach several sub-pages at the end in order",
+      "document": {
+        "version": 2,
+        "order": [
+          "20000000-0000-4000-8000-00000000000a"
+        ]
+      },
+      "action": "subpage.attachAll",
+      "body": {
+        "pageIds": [
+          "20000000-0000-4000-8000-00000000000c",
+          "20000000-0000-4000-8000-00000000000b"
+        ]
+      },
+      "attribution": {
+        "writerId": "10000000-0000-4000-8000-000000000001",
+        "timeMs": 1760000000000
+      },
+      "valid": true,
+      "expected": {
+        "version": 2,
+        "order": [
+          "20000000-0000-4000-8000-00000000000a",
+          "20000000-0000-4000-8000-00000000000c",
+          "20000000-0000-4000-8000-00000000000b"
+        ]
+      },
+      "canonical": "{\"order\":[\"20000000-0000-4000-8000-00000000000a\",\"20000000-0000-4000-8000-00000000000c\",\"20000000-0000-4000-8000-00000000000b\"],\"version\":2}",
+      "children": [
+        "20000000-0000-4000-8000-00000000000a",
+        "20000000-0000-4000-8000-00000000000c",
+        "20000000-0000-4000-8000-00000000000b"
+      ]
+    },
+    {
+      "name": "attach several with one already listed",
+      "document": {
+        "version": 2,
+        "order": [
+          "20000000-0000-4000-8000-00000000000a"
+        ]
+      },
+      "action": "subpage.attachAll",
+      "body": {
+        "pageIds": [
+          "20000000-0000-4000-8000-00000000000b",
+          "20000000-0000-4000-8000-00000000000a"
+        ]
+      },
+      "attribution": {
+        "writerId": "10000000-0000-4000-8000-000000000001",
+        "timeMs": 1760000000000
+      },
+      "valid": false
+    },
+    {
+      "name": "attach several with one twice",
+      "document": {
+        "version": 2,
+        "order": [
+          "20000000-0000-4000-8000-00000000000a"
+        ]
+      },
+      "action": "subpage.attachAll",
+      "body": {
+        "pageIds": [
+          "20000000-0000-4000-8000-00000000000b",
+          "20000000-0000-4000-8000-00000000000b"
+        ]
+      },
+      "attribution": {
+        "writerId": "10000000-0000-4000-8000-000000000001",
+        "timeMs": 1760000000000
+      },
+      "valid": false
+    },
+    {
+      "name": "attach none",
+      "document": {
+        "version": 2,
+        "order": [
+          "20000000-0000-4000-8000-00000000000a"
+        ]
+      },
+      "action": "subpage.attachAll",
+      "body": {
+        "pageIds": []
+      },
+      "attribution": {
+        "writerId": "10000000-0000-4000-8000-000000000001",
+        "timeMs": 1760000000000
+      },
+      "valid": false
+    },
+    {
       "name": "a summary write to a task-era value is refused until the serve migrates it",
       "document": {
         "version": 1,

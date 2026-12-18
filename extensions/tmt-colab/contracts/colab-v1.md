@@ -4195,14 +4195,15 @@ space upgrades together. The browser never sends `work.migrate`.
 Each action is trial-applied to a detached admitted document. Only a schema-valid whole result
 becomes an ordinary signed content publication. The closed bodies are:
 
-| Action           | Body               | Effect                                                                                                       |
-| ---------------- | ------------------ | ------------------------------------------------------------------------------------------------------------ |
-| `subpage.attach` | `{pageId,before?}` | List a page that is not listed, in front of the listed `before` or last; admitted by the link rules.         |
-| `subpage.move`   | `{pageId,before?}` | Move a listed page in front of the listed `before`, or to the end.                                           |
-| `subpage.detach` | `{pageId}`         | Remove a listed page from the list; the page itself is unchanged. Always admitted, so links can be repaired. |
-| `summary.set`    | `{line1,line2}`    | Set both lines and system attribution.                                                                       |
-| `summary.clear`  | `{}`               | Remove the summary; absent already is a valid no-op.                                                         |
-| `work.migrate`   | `{}`               | Store a version 1 value as version 2; the serve's own migration only.                                        |
+| Action              | Body               | Effect                                                                                                       |
+| ------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------ |
+| `subpage.attach`    | `{pageId,before?}` | List a page that is not listed, in front of the listed `before` or last; admitted by the link rules.         |
+| `subpage.move`      | `{pageId,before?}` | Move a listed page in front of the listed `before`, or to the end.                                           |
+| `subpage.detach`    | `{pageId}`         | Remove a listed page from the list; the page itself is unchanged. Always admitted, so links can be repaired. |
+| `summary.set`       | `{line1,line2}`    | Set both lines and system attribution.                                                                       |
+| `summary.clear`     | `{}`               | Remove the summary; absent already is a valid no-op.                                                         |
+| `work.migrate`      | `{}`               | Store a version 1 value as version 2; the serve's own migration only.                                        |
+| `subpage.attachAll` | `{pageIds}`        | List one or more pages that are not listed, last and in order; the serve's own batches only.                 |
 
 Extra or missing fields, invalid types, `null` optionals, overlimits, an attach of a listed page, a
 move or detach of an unlisted one, a `before` that names the page being placed or is not listed, a dashboard
@@ -4354,17 +4355,25 @@ is acknowledged by the browser's `ack`.
 `subpage.createBatch` makes ordered children of one parent. Its closed body is `titles` (one to
 128 titles, each admitted by the existing title rule) and optional `format: "html"`; its compact
 JSON encoding is at most 48 KiB. The entire body is checked before any page is made. Each zero-based entry
-uses a derived operation ID: SHA-256 of the UTF-8 bytes `tmt-colab/subpage-batch-entry/v1`, a zero
+has a derived operation ID: SHA-256 of the UTF-8 bytes `tmt-colab/subpage-batch-entry/v1`, a zero
 byte, the space ID, a zero byte, then the batch ID, `:`, and the decimal index. Take the first 16
-bytes, set UUID version bits to 4 and variant bits to 10, and format as a lowercase UUID. The entry
-uses the existing `subpage.create` retained outcome and child-page derivation.
+bytes, set UUID version bits to 4 and variant bits to 10, and format as a lowercase UUID. The entry's
+page ID is derived from it as for `subpage.create`.
 
-The owner processes entries in order and stops at the first refusal, reporting retained entries
-and the next index. Resending a batch ID walks those same entry IDs, returns their recorded outcomes
-and continues the remaining entries. While the batch runs, `savestatus` reports running progress;
-after a serve restart, resending the request reconstructs progress from retained entry outcomes.
-The ledger does not bind the batch ID to all titles: a changed resend reports any prior outcomes
-and uses the newly supplied titles for entries not yet made.
+The owner first checks that the parent may list the whole batch, then makes the pages in order, and
+last lists them on the parent in one `subpage.attachAll` update under the batch ID (#8191). The
+outcome recorded with that update also keeps how many pages the request asked for and a digest of its
+titles and sources; it is the batch's only record. While the batch runs, `savestatus` reports running
+progress. Afterwards it reports the outcome with every entry and the next index, also after a serve
+restart.
+
+Resending a batch that has its record writes nothing: the same request gets the recorded outcome with
+its entries, and any other one is refused as `COLAB_INVALID`. Without a record the resend makes the pages
+that are missing and lists those that no page lists yet. If the serve stops halfway, the pages made so
+far are ordinary top-level pages of the owner until then, at most one batch of them. A page that
+somebody placed under another page meanwhile stays there. The same rule finishes a batch of a version
+before #8191, which listed every page by an update of its own under its entry ID: a page with such a
+record that is no longer listed was taken off the list, and stays off.
 
 With `format: "html"` a batch may also carry `sources` (#8182): one HTML source per title, in the
 same order, at most 32 entries and 48 KiB of source text in total. Each page is then made with its
@@ -4375,16 +4384,15 @@ from a title only keeps the escaped heading. The other actions, and a batch with
 
 Every title and source is checked before the first page is made, by the checks an HTML save passes
 and with its codes. One that is refused refuses the whole batch: `rejected`, no entry, no page, and
-when one title or source was at fault, a message with its number counted from 1. The commits are one per page. If the serve
-stops halfway, the pages made so far stay, and resending the batch ID continues after them; a page
-made or listed earlier keeps the source it was first made with, whatever the resend carries.
+when one title or source was at fault, a message with its number counted from 1. A page made earlier keeps
+the source it was first made with, whatever a resend carries.
 
 An entry of a page that this request made from a source also names its `contentRevision`, the token
 the [live page list](#live-page-list) gives it. It says that the page holds exactly the source that
 was sent until the list names another token. An entry found on a resend has none.
 
-The connection that sent the batch stays subscribed and receives each attached page as a
-`broadcast` before the `workresult`, as after `subpage.create`: making a page moves no
+The connection that sent the batch stays subscribed and receives the update that lists the pages as a
+`broadcast` before the `workresult`; `subpage.create` answers first. Making a page moves no
 [page head](#trust-root-statements-and-device-chains) but its own.
 
 The browser's 30 s work-request budget includes waiting for its connection to become ready. If it
@@ -5334,7 +5342,7 @@ operations are:
 | `append`         | `streamId, seq, envelopeHash, envelope`; create-only, exact frozen retry returns original receipt                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `save`           | `operationId, baseSha256, sourceSha256, source[, attachments \| hunks]`; owner device only; the browser's Save, prepared and committed natively                                                                                                                                                                                                                                                                                                                                                                                        |
 | `savestatus`     | `operationId`; owner device only; what the page recorded for an earlier `save`                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| `saveresult`     | `operationId, state` and `revision[, merged, sourceSha256]` or `code, message[, conflicts]`, plus `childPage` where a `subpage.create` made a page; the one reply to a `save` or `savestatus`                                                                                                                                                                                                                                                                                                                                          |
+| `saveresult`     | `operationId, state` and `revision[, merged, sourceSha256]` or `code, message[, conflicts]`, plus `childPage` where a `subpage.create` made a page, or `entries, nextIndex` of a `subpage.createBatch`; the one reply to a `save` or `savestatus`                                                                                                                                                                                                                                                                                      |
 | `work`           | `operationId, action, body`; owner device only; one closed work action of the page ([Work](#work-4050)), prepared and committed natively                                                                                                                                                                                                                                                                                                                                                                                               |
 | `workresult`     | as `saveresult`, plus optional `reason` on `COLAB_LINK_REFUSED` (the stable hierarchy reason above), and `childPage` for a `subpage.create`; the one reply to a `work`                                                                                                                                                                                                                                                                                                                                                                 |
 | `metadata`       | `operationId, expectedRevision, action, body`; owner device only; closed `creator.set` (`{agent:{id,name}}`), `question.handle` or `question.reopen` (`{id}`), `question.agent` (`{id, selector?}`, the serve resolves the selector), `template.set` (`{name, description?}`) or `template.clear` (`{}`), admitted as `template save` and `template remove` admit them ([Templates in the browser](#templates-in-the-browser-5076-5077)), or `html.checkbox` (`{input, checked}`), committed through the conditional content publisher |

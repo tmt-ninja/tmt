@@ -3,6 +3,8 @@ package serve
 import (
 	"encoding/json"
 	"os"
+	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -31,6 +33,19 @@ func (f *fixture) read(t *testing.T, key string) *page.View {
 	v, err := f.owner.Read(t.Context(), key)
 	must(t, err)
 	return v
+}
+
+// edit commits one work action on the parent as the owner, outside any request.
+func (f *fixture) edit(t *testing.T, operation, action string, body object) {
+	t.Helper()
+	f.writer.Lock()
+	defer f.writer.Unlock()
+	view, err := f.owner.Read(t.Context(), id(1))
+	must(t, err)
+	pub, err := f.owner.PrepareContent(t.Context(), view, f.local, operation, colabdecoder.ContentEdit{Structured: object{"kind": "work", "action": action, "body": body}})
+	must(t, err)
+	_, _, err = f.owner.Commit(t.Context(), pub)
+	must(t, err)
 }
 
 func (f *fixture) catalogRows(t *testing.T) map[string]colabstore.CatalogPage {
@@ -164,33 +179,157 @@ func TestARefusedSourceMakesNoPage(t *testing.T) {
 	}
 }
 
-// A serve that stops halfway keeps the pages it made. The browser sends the
-// same request again: what exists stays as it was first made.
-func TestAResentBatchKeepsWhatItMade(t *testing.T) {
-	f, send := startBatches(t)
-	first := send(91, object{"titles": []string{"One"}, "format": "html", "sources": []string{"<p>first</p>"}})
-	// The second page was made, and the serve stopped before it was listed.
-	orphan := childID(f.Space(), workID("subpage-batch-entry", f.Space(), id(91)+":1"))
-	f.writer.Lock()
-	err := f.owner.Create(t.Context(), orphan, f.local, object{"meta": object{"title": "Two", "layout": "column"}, "html": "<p>second</p>"})
-	f.writer.Unlock()
+func (f *fixture) children(t *testing.T) []any {
+	t.Helper()
+	work, _ := f.read(t, id(1)).Content["meta"].(object)["work"].(object)
+	order, _ := work["order"].([]any)
+	return order
+}
+
+// written is how many updates the owner's writer has committed to the parent.
+func (f *fixture) written(t *testing.T) string {
+	t.Helper()
+	snap, err := f.owner.Store.Snapshot(t.Context(), f.owner.Key, id(1))
 	must(t, err)
-	out := send(91, object{"titles": []string{"One", "Two", "Three"}, "format": "html", "sources": []string{"<p>changed</p>", "<p>changed</p>", "<p>third</p>"}})
+	for _, cut := range snap.Cuts {
+		if cut.StreamID == f.local.ID && cut.Namespace == "content" {
+			return cut.TailHeadSeq
+		}
+	}
+	return "0"
+}
+
+// Every page is listed by one update of the parent, and the request is kept
+// with it: the same request is answered again, any other one is refused.
+func TestABatchIsOneParentUpdateBoundToItsRequest(t *testing.T) {
+	f, send := startBatches(t)
+	before := f.written(t)
+	body := func(titles, sources []string) object {
+		return object{"titles": titles, "format": "html", "sources": sources}
+	}
+	titles, sources := []string{"One", "Two", "Three"}, []string{"<p>1</p>", "<p>2</p>", "<p>3</p>"}
+	first := send(91, body(titles, sources))
+	if first["state"] != "committed" || len(f.children(t)) != 3 {
+		t.Fatal(first)
+	}
+	start, _ := strconv.Atoi(before)
+	if after := f.written(t); after != strconv.Itoa(start+1) {
+		t.Fatalf("the parent went from update %s to %s", before, after)
+	}
+	again := send(91, body(titles, sources))
+	if again["state"] != "committed" || again["revision"] != first["revision"] || again["nextIndex"] != float64(3) {
+		t.Fatal(again)
+	}
+	for i, entry := range again["entries"].([]any) {
+		entry := entry.(object)
+		if entry["childPage"] != f.children(t)[i] || entry["contentRevision"] != nil {
+			t.Fatal(entry)
+		}
+	}
+	for _, changed := range []object{
+		body([]string{"One", "Other", "Three"}, sources),
+		body(titles, []string{"<p>1</p>", "<p>2</p>", "<p>other</p>"}),
+		body(append(titles, "Four"), append(sources, "<p>4</p>")),
+		{"titles": titles, "format": "html"},
+	} {
+		if out := send(91, changed); out["state"] != "rejected" || out["code"] != "COLAB_INVALID" || out["nextIndex"] != float64(0) {
+			t.Fatal(out)
+		}
+	}
+	if len(f.children(t)) != 3 || len(f.catalogRows(t)) != 4 {
+		t.Fatal("a refused resend changed something")
+	}
+	// A lost reply is answered with the pages too.
+	c := f.dial(t, 4)
+	f.send(t, c, "savestatus", object{"operationId": id(91)})
+	if status := receive(t, c, "saveresult"); status["state"] != "committed" || status["revision"] != first["revision"] || !reflect.DeepEqual(status["entries"], again["entries"]) || status["nextIndex"] != float64(3) {
+		t.Fatal(status)
+	}
+}
+
+// An earlier version listed each page by its own update. When it stopped
+// halfway, the same request lists exactly the pages that no page lists yet.
+func TestAResentBatchFinishesAnOlderServesHalf(t *testing.T) {
+	f, send := startBatches(t)
+	titles := []string{"One", "Two", "Three", "Four"}
+	pages := make([]string, len(titles))
+	// Two pages made and listed, a third one only made, the fourth not begun.
+	for i := range titles {
+		entry := workID("subpage-batch-entry", f.Space(), id(91)+":"+strconv.Itoa(i))
+		pages[i] = childID(f.Space(), entry)
+		if i == 3 {
+			break
+		}
+		f.writer.Lock()
+		err := f.owner.Create(t.Context(), pages[i], f.local, object{"meta": object{"title": titles[i], "layout": "column"}, "html": "<p>old</p>"})
+		f.writer.Unlock()
+		must(t, err)
+		if i < 2 {
+			f.edit(t, entry, "subpage.attach", object{"pageId": pages[i]})
+		}
+	}
+	// Somebody took the second one off the list since.
+	f.edit(t, id(60), "subpage.detach", object{"pageId": pages[1]})
+	out := send(91, object{"titles": titles, "format": "html", "sources": []string{"<p>new</p>", "<p>new</p>", "<p>new</p>", "<p>new</p>"}})
 	entries := out["entries"].([]any)
-	if out["state"] != "committed" || len(entries) != 3 || entries[0].(object)["childPage"] != first["entries"].([]any)[0].(object)["childPage"] || entries[1].(object)["childPage"] != orphan {
+	if out["state"] != "committed" || len(entries) != 4 {
 		t.Fatal(out)
 	}
-	for i, want := range []string{"<p>first</p>", "<p>second</p>", "<p>third</p>"} {
+	for i, want := range []string{"<p>old</p>", "<p>old</p>", "<p>old</p>", "<p>new</p>"} {
 		entry := entries[i].(object)
-		if got := f.read(t, entry["childPage"].(string)).Content["html"]; got != want {
+		if entry["childPage"] != pages[i] {
+			t.Errorf("entry %d names %v", i, entry["childPage"])
+		}
+		if got := f.read(t, pages[i]).Content["html"]; got != want {
 			t.Errorf("page %d holds %v", i, got)
 		}
 		// Only the page made by this request is known to hold its source.
-		if (entry["contentRevision"] != nil) != (i == 2) {
+		if (entry["contentRevision"] != nil) != (i == 3) {
 			t.Errorf("page %d: %v", i, entry)
 		}
 	}
-	if order := f.read(t, id(1)).Content["meta"].(object)["work"].(object)["order"].([]any); len(order) != 3 {
+	if order := f.children(t); !reflect.DeepEqual(order, []any{pages[0], pages[2], pages[3]}) {
+		t.Fatal(order)
+	}
+	// The finished batch is recorded: the resend answers it and lists nothing twice.
+	if again := send(91, object{"titles": titles, "format": "html", "sources": []string{"<p>new</p>", "<p>new</p>", "<p>new</p>", "<p>new</p>"}}); again["state"] != "committed" || again["revision"] != out["revision"] || len(f.children(t)) != 3 {
+		t.Fatal(again)
+	}
+}
+
+// A batch the parent cannot list whole makes no page.
+func TestABatchThatDoesNotFitMakesNoPage(t *testing.T) {
+	f, send := startBatches(t)
+	listed := make([]any, 255)
+	for i := range listed {
+		listed[i] = id(1000 + i)
+	}
+	f.edit(t, id(60), "subpage.attachAll", object{"pageIds": listed})
+	if out := send(93, object{"titles": []string{"One", "Two"}}); out["state"] != "rejected" || out["nextIndex"] != float64(0) {
+		t.Fatal(out)
+	}
+	if len(f.children(t)) != 255 || len(f.catalogRows(t)) != 1 {
+		t.Fatal("a refused batch made a page")
+	}
+	if out := send(94, object{"titles": []string{"Last"}}); out["state"] != "committed" || len(f.children(t)) != 256 {
+		t.Fatal(out)
+	}
+}
+
+// Only the serve lists pages in one update; a browser that asks is refused.
+func TestABrowserCannotAttachAll(t *testing.T) {
+	f, send := startBatches(t)
+	child := send(91, object{"titles": []string{"One"}})["entries"].([]any)[0].(object)["childPage"]
+	c := f.dial(t, 4)
+	f.send(t, c, "work", object{"operationId": id(92), "action": "subpage.detach", "body": object{"pageId": child}})
+	if out := receive(t, c, "workresult"); out["state"] != "committed" {
+		t.Fatal(out)
+	}
+	f.send(t, c, "work", object{"operationId": id(93), "action": "subpage.attachAll", "body": object{"pageIds": []any{child}}})
+	if got := receive(t, c, "error"); got["code"] != "INVALID" {
+		t.Fatal(got)
+	}
+	if order := f.children(t); len(order) != 0 {
 		t.Fatal(order)
 	}
 }

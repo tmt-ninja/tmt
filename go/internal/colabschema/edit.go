@@ -295,6 +295,19 @@ func applyWork(base fieldsMap, action string, body, attr fieldsMap) (fieldsMap, 
 		if action == "summary.clear" {
 			delete(next, "summary")
 		}
+	case "subpage.attachAll":
+		ids, ok := body["pageIds"].([]any)
+		if !ok || !shape(body, "pageIds", "") || len(ids) == 0 {
+			return nil, ErrInvalid
+		}
+		// validWorkMetadata refuses a page listed twice and a list that is too long.
+		for _, value := range ids {
+			id, ok := generatedProjectionID(value)
+			if !ok {
+				return nil, ErrInvalid
+			}
+			order = append(order, id)
+		}
 	case "subpage.attach", "subpage.detach", "subpage.move":
 		if !shape(body, "pageId", "before") {
 			return nil, ErrInvalid

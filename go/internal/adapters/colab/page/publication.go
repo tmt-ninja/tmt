@@ -108,6 +108,11 @@ func (p *Publication) Manifest() colabmodel.Manifest {
 func (o *Owner) Commit(ctx context.Context, p *Publication) ([]byte, colabstore.Accepted, error) {
 	return o.Store.Publish(ctx, o.Key, p.base, p.job, p.packet)
 }
+
+// CommitBatch commits the update that lists a batch's pages, with its request.
+func (o *Owner) CommitBatch(ctx context.Context, p *Publication, batch colabstore.Batch) ([]byte, colabstore.Accepted, error) {
+	return o.Store.PublishBatch(ctx, o.Key, p.base, p.job, p.packet, batch)
+}
 func (o *Owner) Status(ctx context.Context, p *Publication) ([]byte, error) {
 	return o.Store.PublicationStatus(ctx, o.Key, p.job.Manifest)
 }
