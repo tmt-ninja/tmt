@@ -202,7 +202,8 @@ async function hostActionBoard(fixture: E2EFixture, action: string, task: string
     board.pane
   );
   await fixture.waitForCapture(
-    (screen) => screen.includes('lead left-agent') && screen.includes('2 members'),
+    (screen) =>
+      screen.includes('✦ left-agent  ·  lead') && screen.includes('room product  ·  2 members'),
     board.pane
   );
   fixture.tmux(['send-keys', '-t', board.pane, 'Home', 'Right']);
@@ -254,7 +255,7 @@ describe('squad on a private tmux server', { concurrent: false }, () => {
       await fixture.waitForCapture((screen) => /\/[ \t]+Search/.test(screen), panes.board);
       fixture.tmux(['send-keys', '-t', panes.board, 'Home']);
       await fixture.waitForCapture(
-        (screen) => screen.includes('── product') && screen.includes('2 members'),
+        (screen) => screen.includes('room product  ·  2 members'),
         panes.board
       );
       fixture.tmux(['send-keys', '-t', panes.board, 'j']);
@@ -395,13 +396,14 @@ renameSync(output+'.tmp',output);
         ]);
         fixture.tmux(['send-keys', '-t', shell.pane, 'Enter']);
         await fixture.waitForCapture((screen) => /\/[ \t]+Search/.test(screen), shell.pane);
-        await fixture.waitForCapture((screen) => /^[ \t]*[▸▾] product\b/m.test(screen), shell.pane);
+        await fixture.waitForCapture(
+          (screen) => /^[ ▌][▸▾] product  · 0\b/m.test(screen),
+          shell.pane
+        );
         fixture.tmux(['send-keys', '-t', shell.pane, 'Home']);
-        // The detail header names the selected tree row; ▸ only indicates expansion.
-        const selectedSquad = (screen: string) => {
-          const heading = screen.split('\n').find((line) => line.includes('Usage ·'));
-          return /[├┣][─━]{2,}[ \t]+(.+?)[ \t]+[─━]{2,}/.exec(heading ?? '')?.[1];
-        };
+        // The rail marks selection. The triangle only reports expansion.
+        const selectedSquad = (screen: string) =>
+          /^▌[▸▾] (Common pool|product)\b/m.exec(screen)?.[1];
         await fixture.waitForCapture(
           (screen) => selectedSquad(screen) === 'Common pool',
           shell.pane
@@ -409,7 +411,7 @@ renameSync(output+'.tmp',output);
         await selectRow(fixture, shell.pane, 'product', selectedSquad);
         fixture.tmux(['send-keys', '-t', shell.pane, 'n']);
         await fixture.waitForCapture(
-          (screen) => screen.includes('New member') && screen.includes('agent name'),
+          (screen) => screen.includes('New agent') && screen.includes('agent name'),
           shell.pane
         );
         fixture.tmux(['send-keys', '-l', '-t', shell.pane, 'new-worker']);
@@ -475,7 +477,7 @@ renameSync(output+'.tmp',output);
         // Observe the modal closing before q; an adjacent Escape+q can be Alt-q.
         fixture.tmux(['send-keys', '-t', shell.pane, 'Escape']);
         await fixture.waitForCapture(
-          (screen) => !screen.includes('New member') && screen.includes('new-worker'),
+          (screen) => !screen.includes('New agent') && screen.includes('new-worker'),
           shell.pane
         );
         fixture.tmux(['send-keys', '-t', shell.pane, 'q']);
@@ -627,10 +629,10 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
       await fixture.waitForCapture((screen) => screen.includes('e rename'), board);
       fixture.tmux(['send-keys', '-t', board, 'e']);
       await fixture.waitForCapture(
-        (screen) => screen.includes('Edit member · worker') && /More\s+current effort/.test(screen),
+        (screen) => screen.includes('Edit agent · worker') && /More\s+current effort/.test(screen),
         board
       );
-      // Name is first; choose Tool and Model through the same lists as New member.
+      // Name is first; choose Tool and Model through the same lists as New agent.
       fixture.tmux(['send-keys', '-t', board, 'Down', 'Enter']);
       await fixture.waitForCapture((screen) => screen.includes('AI tool · choose'), board);
       fixture.tmux(['send-keys', '-l', '-t', board, 'claude']);
@@ -764,7 +766,7 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
         source
       );
       fixture.tmux(['send-keys', '-t', board, 'Escape']);
-      await fixture.waitForCapture((screen) => !screen.includes('Edit member'), board);
+      await fixture.waitForCapture((screen) => !screen.includes('Edit agent'), board);
       fixture.tmux(['send-keys', '-t', board, 'q']);
       await fixture.waitForCapture((screen) => screen.includes('SWITCH_BOARD_EXIT=0'), board);
       // Reverse the switch from a different pane. Claude still needs the explicit receipt.
@@ -835,10 +837,16 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
       fixture.tmux(['select-window', '-t', shell.pane]);
       fixture.tmux(['send-keys', '-t', shell.pane, 'tmt ops ui; echo IDLE_BOARD_EXIT=$?', 'Enter']);
       // The Search chrome draws before the first live view; the squad row proves the tree loaded.
-      await fixture.waitForCapture((screen) => /^[ \t]*[▸▾] product\b/m.test(screen), shell.pane);
+      await fixture.waitForCapture(
+        (screen) => /^[ ▌][▸▾] product  · 1\b/m.test(screen),
+        shell.pane
+      );
       // Agents tab opens on the Squads tree: first row (Common pool), then the squad row below it.
       fixture.tmux(['send-keys', '-t', shell.pane, 'Home', 'Down']);
-      await fixture.waitForCapture((screen) => screen.includes('── product'), shell.pane);
+      await fixture.waitForCapture(
+        (screen) => screen.includes('room product  ·  1 member'),
+        shell.pane
+      );
       // `,` opens the ? panel on its settings rows, below the keys.
       fixture.tmux(['send-keys', '-t', shell.pane, ',']);
       await fixture.waitForCapture(
@@ -922,7 +930,7 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
       await fixture.waitForCapture((screen) => screen.includes('OPS / UI'), shell.pane);
       // The Agents list is the squad tree; expand Common pool only after it renders.
       await fixture.waitForCapture(
-        (screen) => screen.includes('OPS / UI') && /^[ \t]*[▸▾] Common pool\b/m.test(screen),
+        (screen) => screen.includes('OPS / UI') && /^▌[▸▾] Common pool\b/m.test(screen),
         shell.pane
       );
       fixture.tmux(['send-keys', '-t', shell.pane, 'Home', 'Right']);
@@ -935,15 +943,18 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
         return (
           header !== undefined &&
           toolbar >= 0 &&
-          rows[toolbar + 1]?.slice(0, 75).trim() === '' &&
-          rows[toolbar + 2] === header &&
-          /^ +SQUAD \/ AGENT( [↑↓])?[ \t]+STATE[ \t]+HELD[ \t]+ACTIVITY 1h[ \t]+TOK 1h[ \t]*$/.test(
+          /^ ✕ Blocked +0 ◆ Waiting +0 ● Working +0 ○ Idle +0 +$/.test(
+            rows[toolbar + 1]?.slice(0, 75) ?? ''
+          ) &&
+          /^ (?:─+ +){4}$/.test(rows[toolbar + 2]?.slice(0, 75) ?? '') &&
+          rows[toolbar + 3] === header &&
+          /^ +SQUAD \/ AGENT( [↑↓])?[ \t]+STATE[ \t]+HELD[ \t]+HOST[ \t]+ACTIVITY 1h[ \t]+TOK 1h[ \t]*$/.test(
             header.slice(0, 75)
           ) &&
           /[─━]{2} Common pool /.test(rows[toolbar]!.slice(75)) &&
           !screen.includes('M  Measure') &&
-          /^[ \t]+├ Ben[ \t]+! unknown[ \t]/m.test(screen) &&
-          /^[ \t]+└ worker[ \t]+! unknown[ \t]/m.test(screen)
+          /^  ├─ Ben[ \t]+! unknown[ \t]/m.test(screen) &&
+          /^  └─ worker[ \t]+! unknown[ \t]/m.test(screen)
         );
       }, shell.pane);
       fixture.tmux(['send-keys', '-t', shell.pane, 'N']);
@@ -1465,8 +1476,8 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
       const shell = fixture.createShellPane('checklist-board');
       const keyTrace = path.join(fixture.root, 'checklist-navigation.jsonl');
       const emptyProductRoom = (screen: string) =>
-        /^[ \t]*[▸▾] product[ \t]+—[ \t]*│/m.test(screen) &&
-        /[─━]{2} product [─━]+ 0 members [─━]+/m.test(screen);
+        /^▌[▸▾] product  · 0[ \t]+—[ \t]*│/m.test(screen) &&
+        screen.includes('room product  ·  0 members');
       fixture.tmux(['select-window', '-t', shell.pane]);
       // ops.toml may not exist: the user lives in Core, not in this file.
       const configPath = path.join(fixture.globalDir, 'ops.toml');
@@ -1661,7 +1672,7 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
       const memberRow = (screen: string) =>
         screen
           .split('\n')
-          .find((line) => /^[ \t]*[├└][^│\n]*auth-fix\b/.test(line))
+          .find((line) => /^▌ [├└]─ auth-fix\b/.test(line))
           ?.split('│')[0];
       const checklistChip = (screen: string) =>
         screen.match(/\bTalk[^\n]*\^L[ \t]+(Checklist(?: [0-9]+)?)[ \t]+[─━]+/m)?.[1];
@@ -2315,9 +2326,9 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
       );
       fixture.tmux(['send-keys', '-t', shell.pane, '1']);
       // The squad starts collapsed; a filter matching both members shows their rows,
-      // tree lines `├ auth-fix` and `└ docs-fix`, and End selects the last.
+      // tree lines `├─ auth-fix` and `└─ docs-fix`, and End selects the last.
       await searchMember(fixture, shell.pane, 'fix');
-      const agentRow = (name: string) => new RegExp(`^[ \\t]*[├└] ${name}\\b`, 'm');
+      const agentRow = (name: string) => new RegExp(`^[ ▌] [├└]─ ${name}\\b`, 'm');
       await fixture.waitForCapture(
         (screen) =>
           agentRow('auth-fix').test(screen) &&
@@ -2728,7 +2739,7 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
       const agentRows = (text: string): string =>
         text
           .split('\n')
-          .filter((line) => /^[ \t]*[├└] /.test(line))
+          .filter((line) => /^[ ▌] [├└]─ /.test(line))
           .join('\n');
 
       const shell = fixture.createShellPane('board');
@@ -2745,7 +2756,7 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
         (screen) =>
           screen.includes('OPS / UI') &&
           screen.includes('1 squad · 2 agents') &&
-          /^[ \t]*[▸▾] product[ \t]+! ![ \t]/m.test(screen) &&
+          /^▌[▸▾] product  · 2[ \t]+! ![ \t]/m.test(screen) &&
           screen.includes('2 members'),
         shell.pane
       );

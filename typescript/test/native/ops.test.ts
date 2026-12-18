@@ -5567,7 +5567,7 @@ describe('large board responsiveness', () => {
             { timeout: 30_000, interval: 50 }
           );
           tmux(['send-keys', '-t', pane, 'Right']);
-          await vi.waitFor(() => expect(screen()).toMatch(/^[ \t]+▾ product[ \t]+/m), {
+          await vi.waitFor(() => expect(screen()).toMatch(/^▌▾ product[ \t]+/m), {
             timeout: 10_000,
             interval: 50,
           });
@@ -5861,7 +5861,7 @@ describe('large board responsiveness', () => {
             { timeout: 30_000, interval: 50 }
           );
           tmux(['send-keys', '-t', pane, 'Right']);
-          await vi.waitFor(() => expect(screen()).toMatch(/^[ \t]+▾ product[ \t]+/m), {
+          await vi.waitFor(() => expect(screen()).toMatch(/^▌▾ product[ \t]+/m), {
             timeout: 10_000,
             interval: 25,
           });
@@ -6034,7 +6034,7 @@ describe('large board responsiveness', () => {
             interval: 50,
           });
           tmux(['send-keys', '-t', pane, 'Right']);
-          await vi.waitFor(() => expect(screen()).toMatch(/^[ \t]+▾ product[ \t]+/m), {
+          await vi.waitFor(() => expect(screen()).toMatch(/^▌▾ product[ \t]+/m), {
             timeout: 10_000,
             interval: 25,
           });
@@ -6150,7 +6150,7 @@ describe('large board responsiveness', () => {
           interval: 50,
         });
         tmux(['send-keys', '-t', pane, 'Right']);
-        await vi.waitFor(() => expect(screen()).toMatch(/^[ \t]+▾ product[ \t]+/m), {
+        await vi.waitFor(() => expect(screen()).toMatch(/^▌▾ product[ \t]+/m), {
           timeout: 10_000,
           interval: 25,
         });
@@ -6428,7 +6428,7 @@ describe('large board responsiveness', () => {
           interval: 50,
         });
         tmux(['send-keys', '-t', pane, 'Right']);
-        await vi.waitFor(() => expect(screen()).toMatch(/^[ \t]+▾ product[ \t]+/m), {
+        await vi.waitFor(() => expect(screen()).toMatch(/^▌▾ product[ \t]+/m), {
           timeout: 10_000,
           interval: 25,
         });
@@ -6950,11 +6950,14 @@ describe('send now chip', () => {
         ]);
         tmux(['send-keys', '-t', pane, 'Enter']);
         await vi.waitFor(
-          () => expect(screen()).toMatch(/SQUAD \/ AGENT[^\n]*STATE\s+HELD\s+ACTIVITY 1h\s+TOK 1h/),
+          () =>
+            expect(screen()).toMatch(
+              /SQUAD \/ AGENT[^\n]*STATE\s+HELD\s+HOST\s+ACTIVITY 1h\s+TOK 1h/
+            ),
           { timeout: 30_000, interval: 50 }
         );
         tmux(['send-keys', '-t', pane, 'Right']);
-        await vi.waitFor(() => expect(screen()).toMatch(/^[ \t]+▾ product[ \t]+/m), {
+        await vi.waitFor(() => expect(screen()).toMatch(/^▌▾ product[ \t]+/m), {
           timeout: 10_000,
           interval: 50,
         });
@@ -7778,7 +7781,7 @@ child.on('close',(code,signal)=>{record({event:'exit',pid:child.pid,code,signal}
           const pane = boards.find((board) => board.view === 'product')!.pane;
           const screen = () => tmux(['capture-pane', '-p', '-t', pane]);
           tmux(['send-keys', '-t', pane, 'Right']);
-          await vi.waitFor(() => expect(screen()).toMatch(/^[ \t]+▾ product[ \t]+/m), {
+          await vi.waitFor(() => expect(screen()).toMatch(/^▌▾ product[ \t]+/m), {
             timeout: 10000,
             interval: 25,
           });
