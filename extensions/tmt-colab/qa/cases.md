@@ -1,0 +1,50 @@
+# Colab QA cases
+
+An outline of what a person checks in a running Colab: one case per feature, not per button. It
+becomes the list of the tmt-qa squad. Automated tests stay the gate. A case belongs here when the
+flow crosses devices, agents or connections, or when only a person can judge the result.
+
+## Case format
+
+Each case is a heading with its ID and feature, followed by these fields:
+
+- **Kind:** functional, visual or performance.
+- **Severity:** high (work is lost, or a main flow stops), medium (there is a way around it) or low.
+- **Steps:** what to do, in order.
+- **Expected:** what must be true afterwards. A performance case names its target.
+
+IDs are never reused. A removed case leaves a gap.
+
+## Chat and comments
+
+### QA-001 Send in Chat while the page reconnects
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. Open a page and its Chat, and choose an agent.
+  2. From a terminal, create another page, then edit the open page with `tmt colab page patch`.
+  3. Send a message in Chat right after the edit.
+- **Expected:** The message is recorded once and reaches the agent once. Chat does not say "Not
+  sent", and the text is not lost.
+
+### QA-002 Annotate while a thread's status is being saved
+
+- **Kind:** functional
+- **Severity:** medium
+- **Steps:**
+  1. On a slow connection, resolve a thread.
+  2. Before it settles, select a passage, choose Annotate and type.
+- **Expected:** The window opens at once and takes the text. When the status settles, the window
+  stays open and keeps what was typed.
+
+### QA-003 See an image from Chat on a second device
+
+- **Kind:** functional
+- **Severity:** medium
+- **Steps:**
+  1. Open the same page and its Chat on two paired devices.
+  2. Send an image in Chat from the first device.
+  3. Create another page, then scroll to the image on the second device.
+- **Expected:** The image appears on the second device without a reload. If it cannot be read, its
+  tile says so and offers Retry; it never stays on "Opening".

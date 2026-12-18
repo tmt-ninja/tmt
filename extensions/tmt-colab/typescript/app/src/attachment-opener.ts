@@ -103,6 +103,17 @@ export function useAttachmentOpener(
       failed: new Map(previous.owner === active ? previous.failed : []).set(id, reason),
     }));
   };
+  /** An automatic read whose lifetime ended without a render draws the message again: its tiles
+   * mount under the lifetime in force and are read for it. */
+  const renew = () => {
+    if (!downloads.current) return;
+    const latest = resolveOwner();
+    setState((previous) =>
+      previous.owner === latest
+        ? previous
+        : { owner: latest, busy: undefined, failed: new Map(), shown: {} },
+    );
+  };
   const run = (
     d: attachment.AttachmentDescriptor,
     use: (
@@ -149,6 +160,7 @@ export function useAttachmentOpener(
       };
       if (!active.binding || !selected || !current(active)) {
         if (explicit) fail('changed');
+        else renew();
         return;
       }
       setState((previous) => ({
@@ -172,6 +184,7 @@ export function useAttachmentOpener(
       } finally {
         bytes?.fill(0);
         if (current(active)) setState((previous) => ({ ...previous, busy: undefined }));
+        else if (!explicit) renew();
       }
     });
     tail.current = work;
