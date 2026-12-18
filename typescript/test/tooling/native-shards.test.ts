@@ -35,10 +35,12 @@ describe('Native process shards', () => {
       }
     }
     // The split CI actually runs: no file in no shard, none in two.
-    const [first, second] = nativeShardFiles('full', [], files);
-    expect(first.filter((file) => second.includes(file))).toEqual([]);
-    expect(sorted([...first, ...second])).toEqual(files);
-    expect(FULL_NATIVE_SHARDS).toBe(2);
+    const shards = nativeShardFiles('full', [], files);
+    expect(shards).toHaveLength(3);
+    for (const shard of shards) expect(shard.length).toBeGreaterThan(0);
+    expect(sorted(shards.flat())).toEqual(files);
+    expect(new Set(shards.flat()).size).toBe(files.length);
+    expect(FULL_NATIVE_SHARDS).toBe(3);
   });
 
   it('finds every file the native suite would run, with none hidden in a subdirectory', () => {
@@ -55,22 +57,20 @@ describe('Native process shards', () => {
 
   it('shares the E2E split and keeps each shard sorted by name', () => {
     const seconds = (file: string) => weights.files[file] ?? weights.defaultSeconds;
-    const once = splitNativeFiles(files, 2, weights);
-    expect(once).toEqual(splitWeightedFiles(files, 2, seconds));
-    expect(splitNativeFiles([...files].reverse(), 2, weights)).toEqual(once);
+    const once = splitNativeFiles(files, FULL_NATIVE_SHARDS, weights);
+    expect(once).toEqual(splitWeightedFiles(files, FULL_NATIVE_SHARDS, seconds));
+    expect(splitNativeFiles([...files].reverse(), FULL_NATIVE_SHARDS, weights)).toEqual(once);
     for (const shard of once) expect(shard.files).toEqual(sorted(shard.files));
   });
 
   it('balances the current inventory within ten percent', () => {
-    const [first, second] = splitNativeFiles(files, 2, weights);
-    expect(
-      Math.max(first.seconds, second.seconds) / Math.min(first.seconds, second.seconds)
-    ).toBeLessThan(1.1);
+    const seconds = splitNativeFiles(files, FULL_NATIVE_SHARDS, weights).map((s) => s.seconds);
+    expect(Math.max(...seconds) / Math.min(...seconds)).toBeLessThan(1.1);
   });
 
   it('gives a file with no weight the default weight and still places it', () => {
     const withNew = [...files, 'brand-new.test.ts'];
-    const shards = splitNativeFiles(withNew, 2, weights);
+    const shards = splitNativeFiles(withNew, FULL_NATIVE_SHARDS, weights);
     expect(sorted(shards.flatMap((shard) => shard.files))).toEqual(sorted(withNew));
   });
 
@@ -89,24 +89,24 @@ describe('Native process shards', () => {
   });
 
   it('runs one shard for a scoped component, none when nothing native is selected', () => {
-    expect(nativeShardFiles('ops', ['ops.test.ts'], files)).toEqual([['ops.test.ts'], []]);
-    expect(nativeShardFiles('none', [], files)).toEqual([[], []]);
-    expect(nativeShardFiles('', [], files)).toEqual([[], []]);
+    expect(nativeShardFiles('ops', ['ops.test.ts'], files)).toEqual([['ops.test.ts'], [], []]);
+    expect(nativeShardFiles('none', [], files)).toEqual([[], [], []]);
+    expect(nativeShardFiles('', [], files)).toEqual([[], [], []]);
   });
 
   it('prints a shard for the workflow and refuses an empty or unknown shard', () => {
     const script = path.join(repository, 'typescript/scripts/native-shards.mjs');
     const run = (...args: string[]) =>
       runPackedCommand(process.execPath, [script, ...args], { cwd: repository, env: process.env });
-    const [first, second] = nativeShardFiles('full', [], files);
-    expect(run('1', 'full')).toBe(`${first.join(' ')}\n`);
-    expect(run('2', 'full')).toBe(`${second.join(' ')}\n`);
+    for (const [index, shard] of nativeShardFiles('full', [], files).entries())
+      expect(run(String(index + 1), 'full')).toBe(`${shard.join(' ')}\n`);
     expect(run('1', 'ops', 'ops.test.ts', 'extension-install.test.ts')).toBe(
       'ops.test.ts extension-install.test.ts\n'
     );
     for (const args of [
       ['2', 'ops', 'ops.test.ts'],
-      ['3', 'full'],
+      ['3', 'ops', 'ops.test.ts'],
+      ['4', 'full'],
       ['1', 'none'],
     ]) {
       expect(() => run(...args), args.join(' ')).toThrow();

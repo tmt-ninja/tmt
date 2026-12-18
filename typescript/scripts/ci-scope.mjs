@@ -1691,7 +1691,7 @@ const NATIVE_JOBS = [
 ];
 const E2E_JOBS = ['e2eShard1', 'e2eShard2', 'e2eShard3'];
 /** Positional result order accepted by the gate-process CLI. */
-export const PROCESS_JOBS = ['build', 'shard1', 'shard2'];
+export const PROCESS_JOBS = ['build', 'shard1', 'shard2', 'shard3'];
 
 /** Direct obligations of the main-only complete aggregate; release rehearsal has its own workflow. */
 export const MAIN_FULL_JOBS = [
@@ -1703,6 +1703,7 @@ export const MAIN_FULL_JOBS = [
   'native-process-build',
   'native-process-shard-1',
   'native-process-shard-2',
+  'native-process-shard-3',
   'unit-tooling',
   'unit-release',
   'go-checks',
@@ -1811,9 +1812,9 @@ const reuseGroups = [
     ],
     full: true,
   },
-  ...[1, 2].map((n) => ({
+  ...[1, 2, 3].map((n) => ({
     ids: [`native-process-shard-${n}`],
-    names: [`Native process shard ${n}/2`],
+    names: [`Native process shard ${n}/3`],
     full: true,
   })),
   {
@@ -2084,18 +2085,18 @@ export function e2eGatePasses(scope, results, map = componentMap(), dockerE2e = 
 }
 
 /**
- * `Native process contracts`: one fixture build and two test shards. `full` needs
- * all three; a scoped component that names native tests needs the build and shard 1
- * with shard 2 skipped, and one that names none skips all three. Anything else,
+ * `Native process contracts`: one fixture build and three test shards. `full` needs
+ * all four; a scoped component that names native tests needs the build and shard 1
+ * with shards 2 and 3 skipped, and one that names none skips all four. Anything else,
  * including an unknown scope or a cancelled or missing job, fails.
  */
 export function processGatePasses(scope, results, map = componentMap()) {
   let expected;
-  if (scope === 'full') expected = ['success', 'success', 'success'];
-  else if (scope === 'none') expected = ['skipped', 'skipped', 'skipped'];
+  if (scope === 'full') expected = ['success', 'success', 'success', 'success'];
+  else if (scope === 'none') expected = ['skipped', 'skipped', 'skipped', 'skipped'];
   else if (map.components.some((component) => component.name === scope && component.scopedChecks)) {
     const selected = scopedChecks(scope, map).nativeTests.length > 0 ? 'success' : 'skipped';
-    expected = [selected, selected, 'skipped'];
+    expected = [selected, selected, 'skipped', 'skipped'];
   } else return false;
   return (
     results?.length === PROCESS_JOBS.length &&

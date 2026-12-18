@@ -7,7 +7,7 @@ const NATIVE_DIRECTORY = new URL('../test/native/', import.meta.url);
 const WEIGHTS = new URL('./native-shard-weights.json', import.meta.url);
 
 /** Shards of the full native process run. The workflow declares one job per shard, so this is fixed. */
-export const FULL_NATIVE_SHARDS = 2;
+export const FULL_NATIVE_SHARDS = 3;
 
 export function loadNativeShardWeights(text = readFileSync(WEIGHTS, 'utf8')) {
   const weights = JSON.parse(text);
@@ -37,21 +37,20 @@ export function splitNativeFiles(files, count, weights = loadNativeShardWeights(
 /**
  * The native test files each Native process shard runs for a native scope. `full`
  * splits every file; a scoped component runs only its own file list in the first
- * shard (the second is skipped); `none` runs nothing.
+ * shard (the others are skipped); `none` runs nothing.
  */
 export function nativeShardFiles(scope, scopedFiles, files = listNativeFiles()) {
   if (scope === 'full') {
-    const [first, second] = splitNativeFiles(files, FULL_NATIVE_SHARDS);
-    return [first.files, second.files];
+    return splitNativeFiles(files, FULL_NATIVE_SHARDS).map((shard) => shard.files);
   }
-  if (scope === 'none' || scope === '') return [[], []];
-  return [[...scopedFiles], []];
+  if (scope === 'none' || scope === '') return [[], [], []];
+  return [[...scopedFiles], [], []];
 }
 
 /** `native-shards.mjs <shard> <scope> [scoped file...]` prints that shard's plain file names. */
 function main([shard, scope, ...scopedFiles]) {
-  const index = ['1', '2'].indexOf(shard);
-  if (index < 0) throw new Error('Expected shard 1 or 2.');
+  const index = ['1', '2', '3'].indexOf(shard);
+  if (index < 0) throw new Error('Expected shard 1, 2 or 3.');
   const files = nativeShardFiles(scope ?? '', scopedFiles)[index];
   if (files.length === 0) throw new Error(`Native process shard ${shard} has no files.`);
   process.stdout.write(`${files.join(' ')}\n`);

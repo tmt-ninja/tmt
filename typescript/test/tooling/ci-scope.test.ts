@@ -361,7 +361,7 @@ describe('complete trusted-main verification', () => {
       'Unit tests',
       'Retained tooling tests',
       'Shell and release subprocess tests',
-      'Native process shard 1/2',
+      'Native process shard 1/3',
       'Docker E2E',
       'Docker E2E shard 1/3',
       'Build native runtime (x86_64-unknown-linux-musl)',
@@ -370,7 +370,8 @@ describe('complete trusted-main verification', () => {
     // Jobs that only a full-scope merge group runs.
     const fullOnly = [
       'Go checks',
-      'Native process shard 2/2',
+      'Native process shard 2/3',
+      'Native process shard 3/3',
       'Packed install (Linux glibc + musl arm64)',
       'Packed install (Linux glibc + musl x64)',
       'Docker E2E shard 2/3',
@@ -449,6 +450,7 @@ describe('complete trusted-main verification', () => {
       'native-runtime-build',
       'native-process-shard-1',
       'native-process-shard-2',
+      'native-process-shard-3',
       'docker-e2e',
       'docker-e2e-shard-1',
       'docker-e2e-shard-2',
@@ -506,7 +508,7 @@ describe('complete trusted-main verification', () => {
             'Unit tests',
             'Retained tooling tests',
             'Shell and release subprocess tests',
-            'Native process shard 1/2',
+            'Native process shard 1/3',
             'Docker E2E shard 1/3',
             'Docker E2E',
           ].map(row)
@@ -532,7 +534,7 @@ describe('complete trusted-main verification', () => {
       expect(read({ ...run, ...change })).toBe('');
     expect(read(run, rows, 101)).toBe('');
     expect(
-      read(run, [...rows, rows[fullOnly.length + anyScope.indexOf('Native process shard 1/2')]!])
+      read(run, [...rows, rows[fullOnly.length + anyScope.indexOf('Native process shard 1/3')]!])
     ).not.toContain('|native-process-shard-1|');
     // The Linux runtime feeds the packed installs and unit consumers: it stays on main
     // whenever any one of them does.
@@ -4166,43 +4168,49 @@ describe('required CI gate', () => {
     });
 
     it('gates Native process contracts on its build and selected shards, failing closed', () => {
-      expect(processGatePasses('full', ['success', 'success', 'success'])).toBe(true);
-      expect(processGatePasses('ops', ['success', 'success', 'skipped'])).toBe(true);
-      expect(processGatePasses('none', ['skipped', 'skipped', 'skipped'])).toBe(true);
-      for (const [scope, results] of [
-        ['full', ['success', 'success', 'skipped']],
-        ['full', ['skipped', 'skipped', 'skipped']],
-        ['full', ['failure', 'skipped', 'skipped']],
-        ['full', ['success', 'cancelled', 'success']],
-        ['full', ['success', 'success']],
-        ['full', ['success', 'success', 'success', 'success']],
-        ['ops', ['success', 'success', 'success']],
-        ['ops', ['success', 'skipped', 'skipped']],
-        ['ops', ['success', 'failure', 'skipped']],
-        ['none', ['success', 'skipped', 'skipped']],
-        ['', ['skipped', 'skipped', 'skipped']],
-        ['unknown', ['success', 'success', 'skipped']],
+      const all = (result: string) => PROCESS_JOBS.map(() => result);
+      const scoped = ['success', 'success', 'skipped', 'skipped'];
+      expect(PROCESS_JOBS).toHaveLength(4);
+      for (const [scope, expected] of [
+        ['full', all('success')],
+        ['ops', scoped],
+        ['none', all('skipped')],
       ] as const) {
-        expect(processGatePasses(scope, results), `${scope} ${results.join(' ')}`).toBe(false);
+        expect(processGatePasses(scope, expected)).toBe(true);
+        for (const at of expected.keys())
+          for (const result of ['success', 'skipped', 'failure', 'cancelled', ''])
+            if (result !== expected[at]) {
+              const results = expected.map((value, index) => (index === at ? result : value));
+              expect(processGatePasses(scope, results), `${scope} ${results.join(' ')}`).toBe(
+                false
+              );
+            }
+        expect(processGatePasses(scope, expected.slice(1))).toBe(false);
+        expect(processGatePasses(scope, [...expected, expected[0]!])).toBe(false);
       }
-      // A scoped component that names no native tests skips all three jobs.
+      expect(processGatePasses('', all('skipped'))).toBe(false);
+      expect(processGatePasses('unknown', scoped)).toBe(false);
+      // A scoped component that names no native tests skips all four jobs.
       const map = {
         components: [
           { name: 'quiet', scopedChecks: { nativeTests: [], e2eFiles: [], unitTests: false } },
         ],
       } as never;
-      expect(processGatePasses('quiet', ['skipped', 'skipped', 'skipped'], map)).toBe(true);
-      expect(processGatePasses('quiet', ['success', 'success', 'skipped'], map)).toBe(false);
+      expect(processGatePasses('quiet', all('skipped'), map)).toBe(true);
+      expect(processGatePasses('quiet', scoped, map)).toBe(false);
       const io = () => ({
         cwd: fileURLToPath(new URL('../../../', import.meta.url)),
         stdout: { write: () => {} },
         stderr: { write: () => {} },
       });
-      runCiScope(['gate-process', 'full', 'success', 'success', 'success'], io());
+      runCiScope(['gate-process', 'full', ...all('success')], io());
+      for (const last of ['skipped', 'failure', 'cancelled'])
+        expect(() =>
+          runCiScope(['gate-process', 'full', 'success', 'success', 'success', last], io())
+        ).toThrow('native process jobs');
       expect(() =>
-        runCiScope(['gate-process', 'full', 'success', 'success', 'skipped'], io())
+        runCiScope(['gate-process', 'full', 'success', 'success', 'success'], io())
       ).toThrow('native process jobs');
-      expect(PROCESS_JOBS).toHaveLength(3);
     });
 
     it('fails the command with the same rules, and needs exactly three shard results', () => {
@@ -5136,7 +5144,7 @@ describe('required CI gate', () => {
     expect(job('unit-tooling')).toContain(
       'name: runtime-x86_64-unknown-linux-musl\n          path: rust/target/debug'
     );
-    // The package gate consumes the build and its two test shards directly.
+    // The package gate consumes the build and its three test shards directly.
     expect(workflow).not.toMatch(/^  (native-process-tests|native-rust|native-msrv|unit-shell):/m);
     const processSelected =
       "needs.changes.outputs.native == 'true' && (needs.changes.outputs.native_scope == 'full' || needs.changes.outputs.scoped_native_tests != '')";
@@ -5147,10 +5155,21 @@ describe('required CI gate', () => {
     expect(job('native-process-shard-1')).toContain(
       `if: \${{ ${processSelected} && !contains(needs.changes.outputs.reused, '|native-process-shard-1|') }}`
     );
-    expect(job('native-process-shard-2')).toContain(
-      "if: needs.changes.outputs.native == 'true' && needs.changes.outputs.native_scope == 'full'"
-    );
-    for (const shard of ['native-process-shard-1', 'native-process-shard-2']) {
+    for (const index of [2, 3]) {
+      const shard = job(`native-process-shard-${index}`);
+      expect(shard).toContain(
+        `if: needs.changes.outputs.native == 'true' && needs.changes.outputs.native_scope == 'full' && !contains(needs.changes.outputs.reused, '|native-process-shard-${index}|')`
+      );
+      expect(shard).toContain('steps: *native-process-shard-steps');
+    }
+    for (const index of [1, 2, 3]) {
+      const shard = `native-process-shard-${index}`;
+      expect(job(shard)).toContain(`name: Native process shard ${index}/3`);
+      expect(job(shard)).toContain(`NATIVE_SHARD: '${index}'`);
+      expect(job('native-install-gate')).toContain(
+        `SHARD_${index}_RESULT: \${{ needs.${shard}.result == 'skipped'`
+      );
+      expect(job('native-install-gate')).toContain(`        ${shard},\n`);
       expect(job(shard)).toContain('needs: [changes, native-process-build]');
       expect(job(shard)).toContain('timeout-minutes: 20');
     }
@@ -5161,7 +5180,6 @@ describe('required CI gate', () => {
     expect(shardSteps).toContain('uses: ./.github/actions/download-artifact-retry');
     expect(shardSteps).toContain('node scripts/native-shards.mjs "$NATIVE_SHARD"');
     expect(shardSteps).not.toMatch(/cargo |install-ci-rust|rust-cache/);
-    expect(job('native-process-shard-2')).toContain('steps: *native-process-shard-steps');
     const processGate = job('native-install-gate');
     expect(processGate).toContain(
       "id: process\n        if: needs.changes.outputs.native_scope != 'none'"
@@ -5173,9 +5191,9 @@ describe('required CI gate', () => {
       "CONTRACT_RESULT: ${{ needs.changes.outputs.native_scope == 'none' && 'skipped' || steps.process.outcome }}"
     );
     expect(processGate).toContain(
-      'ci-scope.mjs gate-process "$NATIVE_SCOPE" "$BUILD_RESULT" "$SHARD_1_RESULT" "$SHARD_2_RESULT"'
+      'ci-scope.mjs gate-process "$NATIVE_SCOPE" "$BUILD_RESULT" "$SHARD_1_RESULT" "$SHARD_2_RESULT" "$SHARD_3_RESULT"'
     );
-    expect(PROCESS_JOBS).toEqual(['build', 'shard1', 'shard2']);
+    expect(PROCESS_JOBS).toEqual(['build', 'shard1', 'shard2', 'shard3']);
     const scoped = (worker: string, scope: string) =>
       steps(job(worker))
         .filter((step) => step.scope === `needs.changes.outputs.native_scope == '${scope}'`)
@@ -5204,7 +5222,25 @@ describe('required CI gate', () => {
       (step) => step.name === 'Build Go Colab for process tests'
     );
     expect(debugFixtures?.scope).toBeUndefined();
-    expect(debugFixtures?.body).toContain('pnpm --filter @tmt/colab-app --fail-if-no-match build');
+    // The bundles only: required Code quality runs the app's checks on the same commit.
+    expect(debugFixtures?.body).toContain(
+      'pnpm --filter @tmt/colab-app --fail-if-no-match build:bundles'
+    );
+    const { scripts } = JSON.parse(
+      readFileSync(
+        new URL('../../../extensions/tmt-colab/typescript/app/package.json', import.meta.url),
+        'utf8'
+      )
+    ) as { scripts: Record<string, string> };
+    expect(scripts.build).toContain(` && ${scripts['build:bundles']}`);
+    const checks = scripts.build!.slice(0, -` && ${scripts['build:bundles']}`.length).split(' && ');
+    expect(checks).toHaveLength(3);
+    for (const check of checks) expect(scripts.check!.split(' && '), check).toContain(check);
+    const colabCheck = steps(job('code-quality')).find(
+      (step) => step.name === 'Verify colab app on every pull request'
+    );
+    expect(colabCheck?.scope ?? '').toBe('');
+    expect(colabCheck?.body).toContain('pnpm --filter @tmt/colab-app --fail-if-no-match check\n');
     expect(debugFixtures?.body).toContain(
       'sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist rust/target/debug/tmt-colab "$(cat go/internal/colabcmd/VERSION)"'
     );

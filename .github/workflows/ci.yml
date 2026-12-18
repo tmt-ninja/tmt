@@ -519,7 +519,8 @@ jobs:
       - name: Build Go Colab for process tests
         run: |
           set -euo pipefail
-          (cd typescript && pnpm --filter @tmt/colab-app --fail-if-no-match build)
+          # The bundles only: Code quality runs the app's generator and type checks on every commit.
+          (cd typescript && pnpm --filter @tmt/colab-app --fail-if-no-match build:bundles)
           sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist rust/target/debug/tmt-colab "$(cat go/internal/colabcmd/VERSION)"
           rust/target/debug/tmt-colab skill | cmp - extensions/tmt-colab/skills/tmt-colab/SKILL.md
       - name: Build the shipped Go CLI and its process fixtures
@@ -616,7 +617,7 @@ jobs:
           retention-days: 1
 
   native-process-shard-1:
-    name: Native process shard 1/2
+    name: Native process shard 1/3
     needs: [changes, native-process-build]
     if: ${{ needs.changes.outputs.native == 'true' && (needs.changes.outputs.native_scope == 'full' || needs.changes.outputs.scoped_native_tests != '') && !contains(needs.changes.outputs.reused, '|native-process-shard-1|') }}
     runs-on: ubuntu-latest
@@ -674,13 +675,23 @@ jobs:
           pnpm test:native --reporter=verbose "${files[@]}"
 
   native-process-shard-2:
-    name: Native process shard 2/2
+    name: Native process shard 2/3
     needs: [changes, native-process-build]
     if: needs.changes.outputs.native == 'true' && needs.changes.outputs.native_scope == 'full' && !contains(needs.changes.outputs.reused, '|native-process-shard-2|')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
       NATIVE_SHARD: '2'
+    steps: *native-process-shard-steps
+
+  native-process-shard-3:
+    name: Native process shard 3/3
+    needs: [changes, native-process-build]
+    if: needs.changes.outputs.native == 'true' && needs.changes.outputs.native_scope == 'full' && !contains(needs.changes.outputs.reused, '|native-process-shard-3|')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      NATIVE_SHARD: '3'
     steps: *native-process-shard-steps
 
   unit-tooling:
@@ -1347,6 +1358,7 @@ jobs:
         native-process-build,
         native-process-shard-1,
         native-process-shard-2,
+        native-process-shard-3,
         unit-tests,
         docker-e2e-shard-1,
         docker-e2e-shard-2,
@@ -1373,8 +1385,9 @@ jobs:
           BUILD_RESULT: ${{ needs.native-process-build.result }}
           SHARD_1_RESULT: ${{ needs.native-process-shard-1.result == 'skipped' && contains(needs.changes.outputs.reused, '|native-process-shard-1|') && 'success' || needs.native-process-shard-1.result }}
           SHARD_2_RESULT: ${{ needs.native-process-shard-2.result == 'skipped' && contains(needs.changes.outputs.reused, '|native-process-shard-2|') && 'success' || needs.native-process-shard-2.result }}
+          SHARD_3_RESULT: ${{ needs.native-process-shard-3.result == 'skipped' && contains(needs.changes.outputs.reused, '|native-process-shard-3|') && 'success' || needs.native-process-shard-3.result }}
         run: |
-          node typescript/scripts/ci-scope.mjs gate-process "$NATIVE_SCOPE" "$BUILD_RESULT" "$SHARD_1_RESULT" "$SHARD_2_RESULT"
+          node typescript/scripts/ci-scope.mjs gate-process "$NATIVE_SCOPE" "$BUILD_RESULT" "$SHARD_1_RESULT" "$SHARD_2_RESULT" "$SHARD_3_RESULT"
       - name: Require every selected native gate
         env:
           NATIVE_SCOPE: ${{ needs.changes.outputs.native_scope }}
@@ -1418,6 +1431,7 @@ jobs:
       - native-process-build
       - native-process-shard-1
       - native-process-shard-2
+      - native-process-shard-3
       - unit-tooling
       - unit-release
       - go-checks

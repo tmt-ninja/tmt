@@ -136,12 +136,12 @@ timeout of either network phase, only Azure is removed from the verified runner-
 mirror list for remaining attempts; unexpected layouts are logged and unchanged.
 Native-process contracts retain a 20-minute job limit and unchanged test deadlines.
 
-`Native package matrix` checks process results directly. Its process step gates one `Native process build` and two `Native process
+`Native package matrix` checks process results directly. Its process step gates one `Native process build` and three `Native process
 shard` jobs (#3836). The extension process build compiles its selected process fixtures once, and uploads the executables as one zstd tar; the shards download it
 and never compile. `typescript/scripts/native-shards.mjs` splits the serial suite
 with the `e2e-shards.mjs` algorithm and `typescript/scripts/native-shard-weights.json`;
-a guard rejects a native test file in no shard or two. Full scope requires all three,
-a scoped component that names native tests requires the build and shard 1 with shard 2
+a guard rejects a native test file in no shard or two. Full scope requires all four,
+a scoped component that names native tests requires the build and shard 1 with the others
 skipped, and anything else fails (`ci-scope.mjs gate-process`).
 
 The process build also runs seconds-scale source runtime contracts for changed Remote

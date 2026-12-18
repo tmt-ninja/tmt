@@ -1,8 +1,8 @@
 {
   "$comment": [
-    "Approximate seconds each native process test file takes in CI, used only to balance the two Native process shards (typescript/scripts/native-shards.mjs).",
+    "Approximate seconds each native process test file takes in CI, used only to balance the three Native process shards (typescript/scripts/native-shards.mjs).",
     "A stale or missing weight costs balance, never coverage: every native test file always lands in exactly one shard (guarded by native-shards.test.ts).",
-    "Ceil mean seconds per file over the passing results of 12 green merge-group runs on 2026-12-18 (#3283): 50270173171, 50270176569, 50271378819, 50280122549, 50280190458, 50280277988, 50285183657, 50286824037, 50290373642, 50292432088, 50306234880, 50309081359; ops.test.ts alone took 98 s to 140 s."
+    "Ceil median seconds from one file's last result to the next file's, so hooks and imports count, over 16 green merge-group runs on 2026-12-18 (#3283): 50324591378, 50324684730, 50326837680, 50330279989, 50333013526, 50336623982, 50342884876, 50346060895, 50346121343, 50350791016, 50351330801, 50352079511, 50352945684, 50357589978, 50357958628, 50358376572; ops.test.ts alone sets the floor for one shard."
   ],
   "defaultSeconds": 5,
   "files": {
@@ -14,28 +14,28 @@
     "cli.test.ts": 1,
     "config.test.ts": 1,
     "database-rename.test.ts": 1,
-    "digest-delivery.test.ts": 7,
+    "digest-delivery.test.ts": 8,
     "discovery.test.ts": 1,
     "extension-command.test.ts": 4,
     "extension-hooks.test.ts": 3,
-    "extension-install.test.ts": 46,
-    "extension-upgrade-proof.test.ts": 30,
+    "extension-install.test.ts": 59,
+    "extension-upgrade-proof.test.ts": 25,
     "herdr.test.ts": 1,
-    "host-templates.test.ts": 4,
+    "host-templates.test.ts": 3,
     "identity.test.ts": 1,
-    "installation.test.ts": 10,
+    "installation.test.ts": 8,
     "legacy-extension-skills.test.ts": 1,
-    "native-installation.test.ts": 43,
+    "native-installation.test.ts": 37,
     "notes.test.ts": 1,
-    "ops.test.ts": 124,
-    "reply-batching.test.ts": 23,
+    "ops.test.ts": 121,
+    "reply-batching.test.ts": 22,
     "response.test.ts": 11,
-    "setup-guided.test.ts": 18,
-    "setup.test.ts": 18,
+    "setup-guided.test.ts": 24,
+    "setup.test.ts": 16,
     "skill-refresh.test.ts": 1,
     "storage-fixture.test.ts": 1,
-    "storage.test.ts": 17,
+    "storage.test.ts": 14,
     "talk-interruption.test.ts": 4,
-    "uninstall.test.ts": 21
+    "uninstall.test.ts": 20
   }
 }
