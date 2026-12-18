@@ -162,7 +162,7 @@ export function useAnnotations({
   annotationsRef.current = annotations;
   const annotate = useCallback(
     (diagramReport?: string) => {
-      if (statusBusy.current || !currentSelector.current || !currentRectangle.current) return;
+      if (!currentSelector.current || !currentRectangle.current) return;
       const quote = JSON.stringify(currentSelector.current);
       closeRef.current(false);
       // Selection mode stays on (#6725): Escape closes this window first and leaves the mode only on
@@ -205,7 +205,7 @@ export function useAnnotations({
    * A window whose send is in flight (or whose send failed before a record) is hidden instead, so
    * its composer keeps the send, the failed row and the files. */
   function closeAnnotation(focusPage: boolean) {
-    if (!annotation || statusBusy.current) return;
+    if (!annotation) return;
     // Only a deliberate empty edit discards a failure. Send's automatically cleared field is not
     // that action: its retained composer still owns the failed row, draft and files.
     if (
@@ -276,7 +276,7 @@ export function useAnnotations({
   }
   /** Shows a hidden annotation whose send failed before a record: its failed row, draft and Retry. */
   function openUnsent(key: string) {
-    if (statusBusy.current || !unsent.current.has(key)) return;
+    if (!unsent.current.has(key)) return;
     if (annotationRef.current) closeRef.current(false);
     setSelectionMode(false);
     setVisibleKey(key);

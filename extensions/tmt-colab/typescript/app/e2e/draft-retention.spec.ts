@@ -332,11 +332,9 @@ test('switching to Chat and back keeps an unsent new-thread window and its text'
   });
 });
 
-// A window whose Resolve is in flight cannot close at once; closing the panel puts it away as soon as
-// the status settles, so no invisible window keeps its highlight and hides Annotate (#7064).
-test('closing the panel during a Resolve puts the window away once the status settles', async ({
-  page,
-}) => {
+// A status change runs on its own: closing the panel puts its thread away at once (#7064), and the
+// next passage can be annotated while the write is still out (#8148).
+test('a passage can be annotated while a Resolve is still being written', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/');
   await mount(page, 'session');
@@ -356,11 +354,15 @@ test('closing the panel during a Resolve puts the window away once the status se
     .getByRole('button', { name: text.discussionClose, exact: true })
     .click();
   await expect(page.locator('.tmt-side-panel:not([hidden])')).toHaveCount(0);
-  await call(page, 'releaseStatus');
   await expect(thread).toHaveCount(0);
-  // Annotate is back for the next selection.
   await select(page);
-  await expect(composer).toBeVisible();
+  await input.pressSequentially('Typed during the write.');
+  await call(page, 'releaseStatus');
+  // The settled status belongs to the other thread: this window keeps its words and can send them.
+  await expect(input).toHaveText('Typed during the write.', { useInnerText: true });
+  await input.press('Enter');
+  await expect(thread.getByTestId('comment-entry')).toHaveText(/Typed during the write\./);
+  expect((await call(page, 'proof')).actions).toContain('status:resolve');
 });
 
 test('Chat and thread reply drafts survive reload; an emptied draft stays gone', async ({
