@@ -48,3 +48,15 @@ IDs are never reused. A removed case leaves a gap.
   3. Create another page, then scroll to the image on the second device.
 - **Expected:** The image appears on the second device without a reload. If it cannot be read, its
   tile says so and offers Retry; it never stays on "Opening".
+
+### QA-004 Open a long page with many comments
+
+- **Kind:** performance
+- **Severity:** medium
+- **Steps:**
+  1. On a slow or busy machine, open an HTML page of about 400 paragraphs with 100 or more comments
+     on its text.
+  2. Scroll through the page while it opens.
+- **Expected:** Every comment has its mark within 2 seconds after the text appears, and scrolling
+  stays smooth meanwhile. On a page too large to search in full, the marks that were found are
+  there, and each other comment says the page is too large to look up its text.

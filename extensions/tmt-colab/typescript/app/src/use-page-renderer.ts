@@ -6,7 +6,13 @@ import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } fro
 import type { ImageDownload } from './image-download.js';
 import { followedSystem, type DesignSystemSource } from './design-system.js';
 import { mountRenderer, sourceFrameKey } from './renderer.js';
-import type { OutlineSnapshot, PageScheme, RenderState, SelectionRect } from './renderer.js';
+import type {
+  AnchorCheck,
+  OutlineSnapshot,
+  PageScheme,
+  RenderState,
+  SelectionRect,
+} from './renderer.js';
 import type { QuoteSelector } from './thread-records.js';
 import type { DocumentImageInput } from './document-images.js';
 import { toolbarInset } from './toolbar-inset.js';
@@ -106,7 +112,7 @@ export function usePageRenderer({
     renderer.current?.setTaskCheckboxes(taskCheckboxes);
   }, [renderer, taskCheckboxes]);
   const [resolved, setResolved] = useState<string[]>([]);
-  const [anchorsChecked, setAnchorsChecked] = useState(false);
+  const [anchorsChecked, setAnchorsChecked] = useState<AnchorCheck>(false);
   // Until the frame reports what its page paints, the cards keep the app theme.
   const [pageScheme, setPageScheme] = useState<PageScheme>();
   const [outline, setOutline] = useState<OutlineSnapshot>();

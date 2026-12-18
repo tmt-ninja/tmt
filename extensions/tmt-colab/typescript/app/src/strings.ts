@@ -728,6 +728,8 @@ export const text = {
     'Could not save this change. Your draft is kept. Reconnect and review the latest discussion.',
   commentDetached: 'Detached',
   commentQuoteChanged: 'This text changed on the page; your note keeps the original quote.',
+  commentQuoteUnsearched:
+    'This page is too large to look up this text; your note keeps the original quote.',
   commentBlockDeleted:
     'The block this note was on was deleted; your note keeps the original quote.',
   commentReattach: 'Reattach to selection',

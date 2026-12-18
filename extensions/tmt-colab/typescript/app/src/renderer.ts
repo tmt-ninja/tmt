@@ -112,6 +112,9 @@ function validChipRect(rect: unknown): rect is ChipRect {
     (value.height as number) > 0
   );
 }
+/** Whether the page has looked for its comments' quotes: `false` while it has not, `'limited'`
+ * when it stopped at one of its limits, so a quote it did not find may still be there. */
+export type AnchorCheck = boolean | 'limited';
 export interface AnchorPosition {
   id: string;
   top: number;
@@ -329,8 +332,8 @@ export async function mountRenderer(
     onOpenThread?(id: string): void;
     /** A `+n` marker for threads too close for one marker each: trusted chrome opens the thread list. */
     onOpenList?(id: string): void;
-    /** Checked is true only for an admitted resolution response, false while pending. */
-    onAnchors?(resolved: string[], checked?: boolean): void;
+    /** Checked is false while a resolution response is pending. */
+    onAnchors?(resolved: string[], checked?: AnchorCheck): void;
     /** The frame is part of a page (a mockup block, #6005): it takes its content's height, with
      * no viewport-high floor. Absent, a page's frame is at least the viewport. */
     fitContent?: boolean;
@@ -1561,10 +1564,12 @@ export async function mountRenderer(
       !value ||
       typeof value !== 'object' ||
       Array.isArray(value) ||
-      ![4, 5].includes(Object.keys(value).length) ||
+      ![4, 5, 6].includes(Object.keys(value).length) ||
       Object.keys(value).some(
-        (key) => !['type', 'renderId', 'requestId', 'resolved', 'positions'].includes(key),
+        (key) =>
+          !['type', 'renderId', 'requestId', 'resolved', 'positions', 'limited'].includes(key),
       ) ||
+      (value.limited !== undefined && value.limited !== true) ||
       value.type !== 'colab.render.anchors' ||
       value.renderId !== snapshot.renderId ||
       value.requestId !== requestId ||
@@ -1603,7 +1608,7 @@ export async function mountRenderer(
       }
       anchorReveal?.align();
     }
-    options.onAnchors?.([...value.resolved] as string[], true);
+    options.onAnchors?.([...value.resolved] as string[], value.limited ? 'limited' : true);
   };
   // The selection belongs to the current highlight request: the frame accepts it only with that
   // request's id, so every new request sends it again.

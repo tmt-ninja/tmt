@@ -3104,7 +3104,7 @@ parent can scroll to it; it is no marker, hover target or selection, and an ID o
 not valid refuses the whole request as any other invalid field does. Comment bodies, reply text and discussion display labels
 MUST NOT enter the author-code frame; the parent reconstructs these narrow objects
 instead of forwarding caller records. Results contain `type:"colab.render.anchors"`, `renderId`,
-`requestId`, `resolved` IDs and optional `positions:[{id,top}]`; top is finite,
+`requestId`, `resolved` IDs, optional `positions:[{id,top}]` and optional `limited:true`; top is finite,
 nonnegative and at most 1,000,000. Position IDs must be unique resolved IDs. The parent admits only unique IDs from its
 current request; stale frame/request results cannot change current feedback.
 `unsent` contains at most 64 entries, each exactly `{selector,state}` with the same quote
@@ -3119,9 +3119,14 @@ selection, navigation or report-back: they never enter resolved IDs or position 
 Highlights and the pointer-inert fallback leave authored text and layout unchanged. The page's
 failure notice remains the primary signal; the underline only locates the passage.
 Batches are at most 1,000 anchors and 256 KiB UTF-8, including all unsent entries. Collection is bounded to 20,000
-text nodes, 256 Ki code points and 20 ms; matching considers at most 64 candidates
-per anchor with a 20 ms batch deadline. Over-budget, missing, changed or ambiguous
-matches detach. A unique exact quote must match every supplied prefix/suffix.
+text nodes and 256 Ki code points; matching considers at most 64 candidates per anchor, and an anchor
+with more is ambiguous. One pass collects and matches in slices of 40 ms with a pause of 40 ms after
+each, for at most 1 s of work, and draws after its last slice (#8157): until then the marks of the pass
+before it stay. A new request or source stops a running pass; a mutation or resize waits for its end. A
+pass that meets a limit draws what it found and adds `limited:true` to its result, and the thread then
+says that the page was too large to look the text up, never that the text changed. Missing, changed or
+ambiguous matches detach. Question, review, reading and edit-lock quotes are collected and matched
+within 20 ms each, in one step. A unique exact quote must match every supplied prefix/suffix.
 There is no fuzzy automatic attachment. DOM mutations trigger bounded debounced
 resolution; replacement/navigation/disposal closes ports, observers and highlights.
 
