@@ -6,7 +6,8 @@ description: >-
   (go1.27.5 on arm, go1.27.4 on x64 and macOS), and once a setup exports
   `GOTOOLCHAIN=local` a later setup in the same job reads only that floating line.
   The go.mod stays the one owner of the version; a missing or inexact `toolchain`
-  line fails the step. The module cache is never used: jobs restore their own.
+  line fails the step. `fill-tool-cache` fetches that release first, within bounds and by digest, so
+  `actions/setup-go` downloads nothing (#8185). The module cache is never used: jobs restore their own.
 inputs:
   go-mod:
     description: Path of the go.mod whose `toolchain` line names the Go version.
@@ -26,6 +27,11 @@ runs:
           exit 1
         fi
         echo "version=$versions" >> "$GITHUB_OUTPUT"
+    - name: Put Go ${{ steps.toolchain.outputs.version }} into the tool cache
+      uses: ./.github/actions/fill-tool-cache
+      with:
+        tool: go
+        version: ${{ steps.toolchain.outputs.version }}
     - name: Install Go ${{ steps.toolchain.outputs.version }}
       uses: actions/setup-go@v6
       with:

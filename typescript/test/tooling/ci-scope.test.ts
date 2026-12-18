@@ -1378,6 +1378,9 @@ describe('CI area selection', () => {
       'extensions/tmt-remote/typescript/browser-addon/src/popup.ts',
       '.github/workflows/browser-addon.yml',
       '.github/actions/setup-tooling/action.yml',
+      '.github/actions/fetch-pinned-archive/action.yml',
+      '.github/actions/fill-tool-cache/action.yml',
+      '.github/actions/setup-node-toolchain/action.yml',
       'scripts/retry-command.sh',
       'typescript/package.json',
       'typescript/pnpm-workspace.yaml',
@@ -1437,6 +1440,9 @@ describe('CI area selection', () => {
       'go/go.sum',
       '.github/workflows/remote-pairing.yml',
       '.github/actions/setup-tooling/**',
+      '.github/actions/fetch-pinned-archive/**',
+      '.github/actions/fill-tool-cache/**',
+      '.github/actions/setup-node-toolchain/**',
       '.github/actions/install-chromium-deps/**',
       '.github/actions/apt-install/**',
       'scripts/retry-command.sh',
@@ -2397,6 +2403,7 @@ describe('Colab real-binary acceptance selection', () => {
     ['.github/actions/install-chromium-deps/action.yml', 'composite action a Colab job uses'],
     ['.github/actions/apt-install/action.yml', 'action used by a used action'],
     ['.github/actions/setup-go-toolchain/action.yml', 'Go setup action'],
+    ['.github/actions/fill-tool-cache/action.yml', 'action the Go and Node setups use'],
     ['.github/workflows/report-scheduled-failure.yml', 'reusable workflow it calls'],
     ['typescript/scripts/colab-acceptance-shards.mjs', 'shard script'],
     ['typescript/scripts/colab-acceptance-report.mjs', 'report script'],
@@ -5268,7 +5275,7 @@ describe('required CI gate', () => {
       expect(worker).toContain('steps: *docker-e2e-steps');
     }
     const dockerSteps = job('docker-e2e-shard-1').split('steps: &docker-e2e-steps')[1];
-    expect(dockerSteps).toContain('uses: actions/setup-node@v4');
+    expect(dockerSteps).toContain('uses: ./.github/actions/setup-node-toolchain');
     expect(dockerSteps).toContain('node-version: 26.15.1');
     expect(dockerSteps).toContain('run: node scripts/run-e2e.mjs');
     expect(dockerSteps).not.toMatch(/setup-tooling|pnpm|corepack|Install dependencies/);
@@ -6036,6 +6043,9 @@ describe('browser UI gallery gate', () => {
       'typescript/package.json',
       'typescript/scripts/lint-config.mjs',
       '.github/actions/setup-tooling/action.yml',
+      '.github/actions/fetch-pinned-archive/action.yml',
+      '.github/actions/fill-tool-cache/action.yml',
+      '.github/actions/setup-node-toolchain/action.yml',
       '.github/actions/apt-install/action.yml',
       '.github/actions/install-chromium-deps/action.yml',
       'go/internal/ops/testdata/board/home/tests/oracle.json',

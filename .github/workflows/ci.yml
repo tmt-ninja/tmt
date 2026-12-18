@@ -66,7 +66,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: ./.github/actions/setup-node-toolchain
         with:
           node-version: 26.15.1
       - name: Admit only the pending current main commit
@@ -267,7 +267,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: ./.github/actions/setup-node-toolchain
         with:
           node-version: 26.15.1
       - uses: ./.github/actions/setup-go-toolchain
@@ -1122,7 +1122,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: ./.github/actions/setup-node-toolchain
         with:
           node-version: 26.15.1
       - name: Configure the hosted Docker mirror
@@ -1163,7 +1163,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: ./.github/actions/setup-node-toolchain
         with:
           node-version: 26.15.1
       - name: Require every selected Docker E2E shard
@@ -1301,7 +1301,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: ./.github/actions/setup-node-toolchain
         with:
           node-version: 26.15.1
       - name: Download the matching native executable
@@ -1391,7 +1391,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: ./.github/actions/setup-node-toolchain
         with:
           node-version: 26.15.1
       - name: Require the process build and every selected shard
@@ -1471,7 +1471,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: ./.github/actions/setup-node-toolchain
         with:
           node-version: 26.15.1
       - name: Require the complete trusted-main inventory
@@ -1493,7 +1493,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: ./.github/actions/setup-node-toolchain
         with:
           node-version: 26.15.1
       - name: Notify Infra of failed complete main verification

@@ -1454,6 +1454,9 @@ export function browserUiWorkflowChanged(before, after) {
 const BROWSER_UI_INPUTS = new Set([
   '.github/workflows/ci.yml',
   '.github/actions/setup-tooling/action.yml',
+  '.github/actions/fetch-pinned-archive/action.yml',
+  '.github/actions/fill-tool-cache/action.yml',
+  '.github/actions/setup-node-toolchain/action.yml',
   '.github/actions/apt-install/action.yml',
   '.github/actions/install-chromium-deps/action.yml',
   'typescript/scripts/lint-config.mjs',

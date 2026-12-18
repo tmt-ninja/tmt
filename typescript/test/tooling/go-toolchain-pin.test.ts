@@ -53,6 +53,10 @@ describe('Go toolchain pin (#8028)', () => {
       '      with:\n        go-version: ${{ steps.toolchain.outputs.version }}\n        cache: false'
     );
     expect(action).toContain('test "$actual" = "$WANT"');
+    // The release is in the tool cache before setup-go looks for it (#8185).
+    const fill = action.indexOf('uses: ./.github/actions/fill-tool-cache\n');
+    expect(fill).toBeGreaterThan(0);
+    expect(fill).toBeLessThan(action.indexOf('uses: actions/setup-go@'));
   });
 
   it('points every Go setup at a go.mod whose toolchain line is exact', () => {

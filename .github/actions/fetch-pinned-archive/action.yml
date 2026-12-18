@@ -16,6 +16,9 @@ inputs:
   path:
     description: File the archive is written to; its directory is created.
     required: true
+  cache:
+    description: "'false' always downloads and saves nothing, for large archives that would crowd the Actions cache."
+    default: 'true'
 runs:
   using: composite
   steps:
@@ -23,6 +26,7 @@ runs:
     # Set here because a reusable workflow does not inherit the caller's env.
     - name: Restore the pinned archive
       id: cache
+      if: inputs.cache == 'true'
       uses: actions/cache/restore@v4
       env:
         SEGMENT_DOWNLOAD_TIMEOUT_MINS: '2'
@@ -49,9 +53,11 @@ runs:
         SHA256: ${{ inputs.sha256 }}
       run: |
         set -euo pipefail
-        printf '%s  %s\n' "$SHA256" "$ARCHIVE" | sha256sum --check
+        # macOS has sha256sum, but without GNU's --check.
+        actual="$(sha256sum < "$ARCHIVE" | cut -d ' ' -f 1)"
+        test "$actual" = "$SHA256" || { echo "::error::$ARCHIVE has sha256 $actual, expected $SHA256" >&2; exit 1; }
     - name: Save the pinned archive on main only
-      if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+      if: inputs.cache == 'true' && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
       uses: actions/cache/save@v4
       with:
         path: ${{ inputs.path }}

@@ -1,0 +1,25 @@
+name: Set up the exact Node.js release
+description: >-
+  Installs one pinned Node.js version without the toolkit download that can hang (#8185):
+  `fill-tool-cache` puts the release into the runner's tool cache first.
+inputs:
+  node-version:
+    description: Exact Node.js version.
+    required: true
+  architecture:
+    description: Node.js architecture; empty uses the runner architecture.
+    default: ''
+runs:
+  using: composite
+  steps:
+    - name: Put Node.js ${{ inputs.node-version }} into the tool cache
+      uses: ./.github/actions/fill-tool-cache
+      with:
+        tool: node
+        version: ${{ inputs.node-version }}
+        architecture: ${{ inputs.architecture }}
+    - name: Set up Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: ${{ inputs.node-version }}
+        architecture: ${{ inputs.architecture }}
