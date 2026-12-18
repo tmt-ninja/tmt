@@ -2740,6 +2740,22 @@ describe('Colab real-binary acceptance selection', () => {
         expect(scoped).toHaveLength(graph.specs.size - 1);
         expect(scoped).not.toContain('design-scenes.spec.ts');
         expect(select(`${app}/src/chat-panel.tsx`, `${app}/e2e/design-scenes.spec.ts`)[4]).toBe('');
+        // The renderer generator has no suite rule of its own, so it names the spec that guards it.
+        const generator = 'extensions/tmt-colab/scripts/generate-renderer-style.mjs';
+        expect(select(generator)[4]).toBe('design-scenes.spec.ts');
+        for (const guarded of [
+          generator,
+          `${app}/public/renderer.html`,
+          `${app}/public/mockup-renderer.html`,
+          `${app}/runtime-pin.json`,
+          `${app}/vite.config.ts`,
+          'design/systems/compile.mjs',
+          'design/systems/tmt-gui/generated/bundle.json',
+        ])
+          expect(
+            select(`${app}/src/chat-panel.tsx`, guarded).filter((_, at) => at === 1 || at === 4),
+            guarded
+          ).toEqual(['true', '']);
       } finally {
         rmSync(root, { recursive: true, force: true });
       }

@@ -309,7 +309,8 @@ the suite selected. Standalone TUI docs tests stay in their gallery lane.
 A change to a spec, test helper, acceptance or stress file, or Colab skill text runs only the
 component specs whose import graph loads it (`colabSpecGraph`, #8089), and no other browser job
 unless its own rule matches. App source changes run every spec, except that `design-scenes` is
-left out when only TypeScript outside its graph changed. A file that no graph explains, an
+left out when only TypeScript outside its graph changed and none of its guarded inputs
+(`COLAB_GUARDED_INPUTS`) did. A file that no graph explains, an
 unreadable graph and every other input run the whole suite. `colab_component_specs` names a
 subset (empty means all), and the shard script's `plan` sizes the matrix so its longest shard is
 never longer than the full suite's. Cuts and schedules always run every spec.

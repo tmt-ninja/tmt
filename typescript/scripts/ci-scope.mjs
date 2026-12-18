@@ -1070,6 +1070,20 @@ const COLAB_SPEC_SHARED_ENTRIES = [
 // Opening `/` boots the whole app, so an app source change runs every spec. The exception draws
 // only the document renderer and the design-system docs. Its second list is what it builds itself.
 const COLAB_SOURCE_SCOPED_SPECS = new Map([['design-scenes.spec.ts', ['src/runtime']]]);
+// Inputs those specs also guard that no import shows: the renderer pages, their generators, the
+// runtime pin, the build configuration and the design systems. A change always runs the spec.
+const COLAB_GUARDED_INPUTS = new Map([
+  [
+    'design-scenes.spec.ts',
+    [
+      `${COLAB_APP_DIR}/public`,
+      `${COLAB_APP_DIR}/runtime-pin.json`,
+      `${COLAB_APP_DIR}/vite.config.ts`,
+      'extensions/tmt-colab/scripts',
+      'design/systems',
+    ],
+  ],
+]);
 /** The specs the native served job runs; colab-browser.yml names the same two. */
 const COLAB_SERVED_SPECS = ['served.spec.ts', 'spa-links.spec.ts'];
 // Any quoted path. A template keeps its fixed directory, so `refs/${name}.md` depends on `refs`.
@@ -1183,12 +1197,14 @@ export function colabSpecsForPath(path, graph = defaultColabSpecGraph()) {
 
 /**
  * Splits a diff for the Colab browser jobs. `specs` are the component specs its spec-tree changes
- * reach; `rest` is every path that selects jobs by the ordinary rules.
+ * reach or that guard a changed input; `rest` is every path that selects jobs by the ordinary rules.
  */
 export function splitColabSpecChanges(paths, graph = defaultColabSpecGraph()) {
   const specs = new Set();
   const rest = [];
   for (const path of paths) {
+    for (const [name, inputs] of COLAB_GUARDED_INPUTS)
+      if (inputs.some((input) => within(input, path))) specs.add(name);
     const reached = colabSpecsForPath(path, graph);
     if (reached) for (const name of reached) specs.add(name);
     else rest.push(path);
