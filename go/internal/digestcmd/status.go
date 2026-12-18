@@ -105,6 +105,7 @@ func (c coreClient) inventory(ctx context.Context) ([]statusIdentity, *operation
 }
 
 const tickLimit = 3 * minuteMillis
+const statusBatchSize = 256
 
 type statusDelivery struct {
 	State        string  `json:"state"`
@@ -177,8 +178,8 @@ func (c coreClient) status(ctx context.Context, window string, maxBuckets uint64
 	root, rootFailure := c.dataRoot(ctx)
 	fetchAt := time.Now().UnixMilli()
 	observations := make([]tickDocument, len(ids))
-	for start := 0; start < len(ids); start += 256 {
-		batch := ids[start:min(start+256, len(ids))]
+	for start := 0; start < len(ids); start += statusBatchSize {
+		batch := ids[start:min(start+statusBatchSize, len(ids))]
 		keys := make([]string, 0, len(batch))
 		for _, row := range batch {
 			keys = append(keys, row.ID)
@@ -223,19 +224,39 @@ func (c coreClient) status(ctx context.Context, window string, maxBuckets uint64
 	if window == "" {
 		window = "24h"
 	}
-	for i, id := range ids {
-		row := computeStatusRow(config, id, observations[i], now)
-		var failed *digesthistory.DeliveryFailure
-		err := openErr
-		if history != nil {
-			row.Savings, _ = history.Savings(ctx, id.ID, window, maxBuckets, now, row.Delivered, prices.Table)
-			row.LastDelivery, err = history.LastDelivery(ctx, id.ID)
-			if err == nil && row.Held != nil && *row.Held > 0 && config.Enabled && row.Mode != "off" {
-				failed, err = history.DeliveryFailure(ctx, id.ID, row.LastDelivery)
+	for start := 0; start < len(ids); start += statusBatchSize {
+		end := min(start+statusBatchSize, len(ids))
+		cutoffs := make(map[string]*uint64)
+		for i := start; i < end; i++ {
+			id := ids[i]
+			row := computeStatusRow(config, id, observations[i], now)
+			err := openErr
+			if history != nil {
+				row.Savings, _ = history.Savings(ctx, id.ID, window, maxBuckets, now, row.Delivered, prices.Table)
+				row.LastDelivery, err = history.LastDelivery(ctx, id.ID)
+			}
+			// Batch the decision reads for held seats. A nil cutoff means no prior delivery.
+			if history != nil && err == nil && row.Held != nil && *row.Held > 0 && config.Enabled && row.Mode != "off" {
+				var cutoff *uint64
+				if row.LastDelivery != nil {
+					cutoff = &row.LastDelivery.SettledAtMs
+				}
+				cutoffs[id.ID] = cutoff
+			} else {
+				row.Delivery = deliveryStatus(now, config.Enabled, row, result.Tick.Last, nil, rootFailure == nil && err == nil)
+			}
+			result.Members = append(result.Members, row)
+		}
+		if len(cutoffs) == 0 {
+			continue
+		}
+		failures, err := history.DeliveryFailures(ctx, cutoffs)
+		for i := start; i < end; i++ {
+			row := &result.Members[i]
+			if _, ok := cutoffs[row.ID]; ok {
+				row.Delivery = deliveryStatus(now, config.Enabled, *row, result.Tick.Last, failures[row.ID], err == nil)
 			}
 		}
-		row.Delivery = deliveryStatus(now, config.Enabled, row, result.Tick.Last, failed, rootFailure == nil && err == nil)
-		result.Members = append(result.Members, row)
 	}
 	result.warnStalledTick(stderr)
 	body, err := output.Marshal(result)

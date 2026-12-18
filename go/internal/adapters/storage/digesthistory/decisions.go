@@ -3,6 +3,7 @@ package digesthistory
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"slices"
 
@@ -144,41 +145,48 @@ type DeliveryFailure struct {
 	Outcome string
 }
 
-func (s *Store) DeliveryFailure(ctx context.Context, id string, last *LastDelivery) (*DeliveryFailure, error) {
-	after := int64(-1)
-	if last != nil {
-		after = int64(last.SettledAtMs)
+// DeliveryFailures reads indexed failure windows in one statement per status
+// batch. A nil cutoff means no recorded delivery for that seat.
+func (s *Store) DeliveryFailures(ctx context.Context, cutoffs map[string]*uint64) (map[string]*DeliveryFailure, error) {
+	if len(cutoffs) == 0 {
+		return nil, nil
+	}
+	input, err := json.Marshal(cutoffs)
+	if err != nil {
+		return nil, err
 	}
 	rows, err := s.db.QueryContext(ctx, `
-        SELECT at_ms,outcome FROM decisions
-        WHERE identity_id=? AND at_ms>COALESCE((
-            SELECT MAX(at_ms) FROM decisions WHERE identity_id=? AND at_ms>?
+        SELECT d.identity_id,d.at_ms,d.outcome
+        FROM json_each(?) AS seat CROSS JOIN decisions AS d
+        WHERE d.identity_id=seat.key AND d.at_ms>COALESCE((
+            SELECT MAX(at_ms) FROM decisions
+            WHERE identity_id=seat.key AND at_ms>COALESCE(seat.value,-1)
               AND outcome IN ('delivered','nothing_due')
-        ),?)
-          AND rule IN ('interval_deadline','flush_count','auto_cap')
-          AND outcome IN ('not_idle','unavailable','uncertain',?,'error')
-        ORDER BY at_ms DESC,id DESC`, id, id, after, after, StaleIdleOutcome)
+        ),seat.value,-1)
+          AND d.rule IN ('interval_deadline','flush_count','auto_cap')
+          AND d.outcome IN ('not_idle','unavailable','uncertain',?,'error')
+        ORDER BY d.at_ms DESC,d.id DESC`, string(input), StaleIdleOutcome)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var failure *DeliveryFailure
+	failures := make(map[string]*DeliveryFailure)
 	for rows.Next() {
+		var id, outcome string
 		var at uint64
-		var outcome string
-		if err := rows.Scan(&at, &outcome); err != nil {
+		if err := rows.Scan(&id, &at, &outcome); err != nil {
 			return nil, err
 		}
 		if !core.ValidJSSafeInteger(at) {
 			return nil, invalid("Invalid failure time")
 		}
-		if failure == nil {
+		if failures[id] == nil {
 			if outcome == StaleIdleOutcome {
 				outcome = "uncertain"
 			}
-			failure = &DeliveryFailure{Outcome: outcome}
+			failures[id] = &DeliveryFailure{Outcome: outcome}
 		}
-		failure.SinceMs = at
+		failures[id].SinceMs = at
 	}
-	return failure, rows.Err()
+	return failures, rows.Err()
 }

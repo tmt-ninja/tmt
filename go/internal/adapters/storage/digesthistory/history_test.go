@@ -127,9 +127,34 @@ func TestDeliveryFailureWindow(t *testing.T) {
 		if err := h.RecordDecision(ctx, d); err != nil {
 			t.Fatal(err)
 		}
-		got, err := h.DeliveryFailure(ctx, testMember, nil)
+		failures, err := h.DeliveryFailures(ctx, map[string]*uint64{testMember: nil})
+		got := failures[testMember]
 		if err != nil || (got == nil) != (tc.since == 0) || got != nil && (got.SinceMs != tc.since || got.Outcome != tc.latest) {
 			t.Fatalf("step %d: %+v %v", i+1, got, err)
 		}
+	}
+}
+
+func TestDeliveryFailuresKeepSeatCutoffsSeparate(t *testing.T) {
+	ctx := t.Context()
+	h, err := Open(ctx, t.TempDir(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	const other = "20000000-0000-4000-8000-000000000002"
+	const excluded = "30000000-0000-4000-8000-000000000003"
+	for _, id := range []string{testMember, other, excluded} {
+		for _, at := range []uint64{10, 20} {
+			d := Decision{Identity: id, AtMs: at, Rule: "auto_cap", HeldCount: 1, OldestHeldAgeMs: &at, Outcome: new("not_idle")}
+			if err := h.RecordDecision(ctx, d); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	cutoffs := map[string]*uint64{testMember: nil, other: new(uint64(10))}
+	got, err := h.DeliveryFailures(ctx, cutoffs)
+	if err != nil || len(got) != 2 || got[testMember] == nil || got[testMember].SinceMs != 10 || got[other] == nil || got[other].SinceMs != 20 {
+		t.Fatalf("incorrect failure windows: %+v, %v", got, err)
 	}
 }

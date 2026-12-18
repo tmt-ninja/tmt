@@ -222,11 +222,12 @@ func TestDecisionAfterTurnEndDelivery(t *testing.T) {
 	if err != nil || last == nil || last.SettledAtMs != 126000 {
 		t.Fatalf("turn end: %+v %v", last, err)
 	}
-	if got, err := h.DeliveryFailure(ctx, id, last); err != nil || got != nil {
+	cutoffs := map[string]*uint64{id: &last.SettledAtMs}
+	if got, err := h.DeliveryFailures(ctx, cutoffs); err != nil || got[id] != nil {
 		t.Fatalf("failure survived delivery: %+v %v", got, err)
 	}
 	fail(180000)
-	if got, err := h.DeliveryFailure(ctx, id, last); err != nil || got == nil || got.SinceMs != 180000 {
+	if got, err := h.DeliveryFailures(ctx, cutoffs); err != nil || got[id] == nil || got[id].SinceMs != 180000 {
 		t.Fatalf("new failure: %+v %v", got, err)
 	}
 	rows, err := h.Decisions(ctx, 0, 180000)
