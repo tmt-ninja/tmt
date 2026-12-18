@@ -470,7 +470,7 @@ describe('scripts/ci-wake.sh', () => {
     expect(existsSync(log)).toBe(false);
   });
 
-  it.each([
+  it.each<{ seat: string; env: Record<string, string>; talks: number }>([
     { seat: 'Claude', env: { CLAUDECODE: '1' }, talks: 0 },
     { seat: 'Codex', env: { CODEX_TOOL_CALL_ID: 'fixture-call' }, talks: 1 },
     { seat: 'Codex inside Claude', env: { CLAUDECODE: '1', CODEX_TOOL_CALL_ID: 'x' }, talks: 1 },
