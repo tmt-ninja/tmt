@@ -148,9 +148,22 @@ test('an open page shows edits on the same connection while other pages are crea
     const created = create('Open page');
     const pageId = created.pageId as string;
     const page = await browser.context.newPage();
-    let connections = 0;
+    // The page's own connection is the one that subscribes. Opening a page also reads the space
+    // list, each time over a short connection of its own that may start after the first edit shows
+    // (#8186).
+    const connections = { subscribed: 0, closed: 0 };
     page.on('websocket', (socket) => {
-      if (new URL(socket.url()).pathname.endsWith('/sync')) connections++;
+      if (!new URL(socket.url()).pathname.endsWith('/sync')) return;
+      let subscribed = false;
+      socket.on('framesent', ({ payload }) => {
+        if (subscribed || typeof payload !== 'string') return;
+        if ((JSON.parse(payload) as { type: string }).type !== 'subscribe') return;
+        subscribed = true;
+        connections.subscribed++;
+      });
+      socket.on('close', () => {
+        if (subscribed) connections.closed++;
+      });
     });
     await page.goto(new URL(created.path as string, `${door.address}/`).href);
     const blocks = page.locator('.structured-page-stage [data-block-id]');
@@ -162,19 +175,21 @@ test('an open page shows edits on the same connection while other pages are crea
       return Math.round(performance.now() - start);
     };
     await edit('First');
-    const opened = connections;
+    await expect.poll(() => connections).toEqual({ subscribed: 1, closed: 0 });
     const same: number[] = [];
     for (let index = 0; index < 5; index++) {
       create(`Other page ${index}`);
       same.push(await edit(`After other page ${index}`));
     }
-    expect(connections).toBe(opened);
+    expect(connections).toEqual({ subscribed: 1, closed: 0 });
     const replaced: number[] = [];
     for (let index = 0; index < 5; index++) {
       colab(['share', 'history', pageId, index % 2 ? 'shared' : 'current', '--yes']);
       replaced.push(await edit(`After own change ${index}`));
     }
-    expect(connections).toBeGreaterThan(opened);
+    // The same count sees a reconnect when there is one.
+    expect(connections.subscribed).toBeGreaterThan(1);
+    expect(connections.closed).toBeGreaterThan(0);
     const median = (values: number[]) => values.toSorted((a, b) => a - b)[2];
     console.log(
       `colab-edit-display ${JSON.stringify({ same, replaced, sameMedian: median(same), replacedMedian: median(replaced) })}`,
