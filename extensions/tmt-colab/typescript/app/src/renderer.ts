@@ -780,7 +780,7 @@ export async function mountRenderer(
     options.onState(state);
   };
   const bound = (event: MessageEvent<unknown>) => {
-    if (stopped || event.source !== frame.contentWindow) return;
+    if (stopped || !snapshot || event.source !== frame.contentWindow) return;
     const data = event.data;
     if (!data || typeof data !== 'object' || Array.isArray(data)) return;
     const value = data as Record<string, unknown>;
@@ -1174,7 +1174,7 @@ export async function mountRenderer(
     pendingDesign?.settle('remount');
   };
   channel.port1.onmessage = (event: MessageEvent<unknown>) => {
-    if (stopped) return;
+    if (stopped || !snapshot) return;
     const value = event.data as Record<string, unknown> | null;
     if (value?.type === 'colab.render.outline') {
       const admitted = admitOutline(value, snapshot.renderId, outline.snapshot);
