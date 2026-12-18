@@ -300,54 +300,40 @@ func (p *peer) publishLocked(ctx context.Context, f frame, edit colabdecoder.Con
 		return reply(result)
 	}
 	committed = true
-	// Capture the signed interval before combining drops the covered updates.
 	// The next CLI edit can start as soon as the browser sees the receipt.
-	snap, readErr := s.owner.Store.Snapshot(ctx, s.owner.Key, f.Page)
 	combined := func() {}
 	if f.Type == "save" {
 		combined = s.combineLocal(ctx, f.Page)
 	}
 	err = reply(result)
-	if readErr != nil {
-		s.disconnect(f.Page)
-		return err
-	}
-	s.announceSnapshot(ctx, pub.Manifest(), snap)
+	s.announce(ctx, pub)
 	combined()
 	return err
 }
 
-// Announce only the committed interval, including the writer certificate
-// needed by tabs that have never seen this root's CLI device.
-func (s *Server) announce(ctx context.Context, m colabmodel.Manifest) {
-	snap, err := s.owner.Store.Snapshot(ctx, s.owner.Key, m.PageID)
+// announce sends a committed publication to the page's open tabs. Its updates
+// come from the publication itself, so combining may drop the stored ones first.
+func (s *Server) announce(ctx context.Context, p *page.Publication) {
+	m := p.Manifest()
+	updates, writer, err := p.Updates()
 	if err != nil {
 		s.disconnect(m.PageID)
 		return
 	}
-	s.announceSnapshot(ctx, m, snap)
+	s.announceUpdates(ctx, m, updates, writer)
 }
-func (s *Server) announceSnapshot(ctx context.Context, m colabmodel.Manifest, snap *colabstore.PageSnapshot) {
-	sc := scope{m.SpaceID, m.PageID, m.Epoch}
-	if snap.Devices[m.StreamID] == nil || snap.Streams[m.StreamID] == nil {
-		s.disconnect(sc.Page)
-		return
-	}
-	raw, err := snap.Devices[m.StreamID].JSON()
+
+// announceUpdates includes the writer certificate needed by tabs that have
+// never seen this root's CLI device.
+func (s *Server) announceUpdates(ctx context.Context, m colabmodel.Manifest, updates []colabstore.Envelope, writer *colabmodel.CertificateChain) {
+	raw, err := writer.JSON()
 	if err != nil {
-		s.disconnect(sc.Page)
+		s.disconnect(m.PageID)
 		return
 	}
 	chains := []object{{"deviceId": m.StreamID, "chain": encode(raw)}}
-	entries := m.Entries
-	for _, e := range snap.Streams[m.StreamID].Updates {
-		if len(entries) > 0 && entries[0].Seq == number(e.Sequence) && entries[0].EnvelopeHash == encode(e.Hash[:]) {
-			s.broadcast(ctx, sc, e, chains)
-			entries = entries[1:]
-		}
-	}
-	if len(entries) != 0 {
-		s.disconnect(sc.Page)
+	for _, e := range updates {
+		s.broadcast(ctx, scope{m.SpaceID, m.PageID, m.Epoch}, e, chains)
 	}
 }
 func (s *Server) disconnect(page string) {

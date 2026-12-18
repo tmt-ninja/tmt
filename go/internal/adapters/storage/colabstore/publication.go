@@ -101,6 +101,39 @@ func (s *Store) PublicationStatus(ctx context.Context, ring *Keyring, m colabmod
 	return json.Marshal(Outcome{Status: "unknown", Key: key})
 }
 
+// JobUpdates opens a signed job's packet as the stream updates it appends, so
+// a caller that committed it can announce them without reading the page again.
+func JobUpdates(job colabmodel.SignedJob, packet []byte, writer *colabmodel.CertificateChain) ([]Envelope, error) {
+	cert, err := writer.Certificate()
+	if err != nil {
+		return nil, err
+	}
+	objects, err := job.Verify(packet, cert.SigningKey[:])
+	if err != nil {
+		return nil, err
+	}
+	return jobEnvelopes(job.Manifest, objects)
+}
+
+func jobEnvelopes(m colabmodel.Manifest, objects []*colabmodel.ObjectEnvelope) ([]Envelope, error) {
+	epoch, _ := colabmodel.Decimal(m.Epoch, false)
+	stream := Stream{m.PageID, m.StreamID, epoch}
+	out := make([]Envelope, len(objects))
+	for i, obj := range objects {
+		h, err := obj.Header()
+		if err != nil {
+			return nil, err
+		}
+		hash, err := obj.Hash()
+		if err != nil {
+			return nil, err
+		}
+		seq, _ := colabmodel.Decimal(h.Context.StreamSeq, false)
+		out[i] = Envelope{stream, Namespace(m.Kind), seq, hash, h.Context.PrevHash, obj.Bytes()}
+	}
+	return out, nil
+}
+
 // Publish accepts the batch checked by the page owner outside SQLite. It
 // reauthenticates the exact bytes and rechecks all preparation fences.
 func (s *Store) Publish(ctx context.Context, ring *Keyring, base *PageSnapshot, job colabmodel.SignedJob, packet []byte) ([]byte, Accepted, error) {
@@ -134,6 +167,10 @@ func (s *Store) publish(ctx context.Context, ring *Keyring, base *PageSnapshot, 
 	if err != nil {
 		return nil, 0, err
 	}
+	updates, err := jobEnvelopes(m, objects)
+	if err != nil {
+		return nil, 0, err
+	}
 	if saved != nil {
 		return saved, Replay, nil
 	}
@@ -154,20 +191,10 @@ func (s *Store) publish(ctx context.Context, ring *Keyring, base *PageSnapshot, 
 		out.Code = "COLAB_STALE_BASE"
 	default:
 		err = capacity(ctx, tx, m.PageID, charge+65536+len(packet), len(objects)+1)
-		for _, obj := range objects {
+		for _, e := range updates {
 			if err != nil {
 				break
 			}
-			h, headerErr := obj.Header()
-			if headerErr != nil {
-				return nil, 0, headerErr
-			}
-			hash, hashErr := obj.Hash()
-			if hashErr != nil {
-				return nil, 0, hashErr
-			}
-			seq, _ := colabmodel.Decimal(h.Context.StreamSeq, false)
-			e := Envelope{Stream{m.PageID, m.StreamID, current.Authority.Policy.Epoch}, Namespace(m.Kind), seq, hash, h.Context.PrevHash, obj.Bytes()}
 			var result Accepted
 			result, err = s.appendIn(ctx, tx, e, true)
 			if err == nil && result != New {
@@ -182,12 +209,12 @@ func (s *Store) publish(ctx context.Context, ring *Keyring, base *PageSnapshot, 
 		case err != nil:
 			return nil, 0, err
 		default:
-			next, err := snapshot(ctx, tx, ring, m.PageID)
+			revision, err := currentRevision(ctx, tx, current.Authority)
 			if err != nil {
 				return nil, 0, err
 			}
 			last := m.Entries[len(m.Entries)-1]
-			out = Outcome{Status: "committed", Key: key, Count: len(objects), Position: &Position{last.Seq, last.EnvelopeHash}, Revision: next.Revision, Evidence: m.Evidence}
+			out = Outcome{Status: "committed", Key: key, Count: len(objects), Position: &Position{last.Seq, last.EnvelopeHash}, Revision: revision, Evidence: m.Evidence}
 		}
 	}
 	if out.Status == "rejected" {

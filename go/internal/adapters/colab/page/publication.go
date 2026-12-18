@@ -105,6 +105,17 @@ func (p *Publication) Manifest() colabmodel.Manifest {
 	m.Entries = slices.Clone(m.Entries)
 	return m
 }
+
+// Updates returns the signed updates this publication appends, with their
+// writer's certificate.
+func (p *Publication) Updates() ([]colabstore.Envelope, *colabmodel.CertificateChain, error) {
+	writer := p.base.Devices[p.job.Manifest.StreamID]
+	if writer == nil {
+		return nil, nil, ErrInvalid
+	}
+	updates, err := colabstore.JobUpdates(p.job, p.packet, writer)
+	return updates, writer, err
+}
 func (o *Owner) Commit(ctx context.Context, p *Publication) ([]byte, colabstore.Accepted, error) {
 	return o.Store.Publish(ctx, o.Key, p.base, p.job, p.packet)
 }

@@ -268,7 +268,7 @@ func (n nativePage) commit(ctx context.Context, id string, prepare func(*page.Vi
 		return objectchannel.ErrStale
 	}
 	if accepted == colabstore.New {
-		s.announce(ctx, pub.Manifest())
+		s.announce(ctx, pub)
 	}
 	return nil
 }

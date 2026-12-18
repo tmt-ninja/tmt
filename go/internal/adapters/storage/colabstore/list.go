@@ -145,6 +145,11 @@ func (s *Store) PageRevision(ctx context.Context, key *Keyring, page string) (st
 	if err = current(ctx, tx, Stream{Page: page, Epoch: a.Policy.Epoch}); err != nil {
 		return "", err
 	}
+	return currentRevision(ctx, tx, a)
+}
+
+// currentRevision requires a to be the page's current authority in tx.
+func currentRevision(ctx context.Context, tx *sql.Tx, a *colabmodel.Authority) (string, error) {
 	revision, err := listedRevision(ctx, tx, a)
 	if err != nil || revision != "" {
 		return revision, err
