@@ -1028,7 +1028,7 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
       await fixture.waitForCapture(
         (screen) =>
           screen.includes('Publish squad leads to Core') &&
-          /Publish leads[ \t]+Cancel/.test(screen),
+          /Publish leads[ \t]+›Cancel\b/.test(screen),
         shell.pane
       );
       // The squad is already created; Cancel is the default for the separate Core offer.
