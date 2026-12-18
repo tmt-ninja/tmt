@@ -20,6 +20,10 @@ const build =
     : '';
 export default defineConfig({
   testDir: './e2e',
+  // Both workers share a file's tests, so a long file never leaves one idle (#8192). A test must
+  // not need another test of its file; a file with shared setup opts out with
+  // `test.describe.configure({ mode: 'default' })` and runs in order on one worker.
+  fullyParallel: true,
   workers: 2,
   retries: 0,
   timeout: 30000,

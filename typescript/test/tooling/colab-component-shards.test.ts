@@ -104,6 +104,7 @@ it('runs the measured whole-file split without changing coverage or execution li
     'utf8'
   );
   expect(config).toContain('workers: 2');
+  expect(config).toContain('fullyParallel: true');
   expect(config).toContain('retries: 0');
   expect(config).toContain('timeout: 30000');
 });
@@ -148,17 +149,20 @@ it('discovers the same component spec files as tracked Playwright inputs, withou
   );
 });
 
-it('uses the smallest shard count predicted within fifteen minutes including job overhead and model error', () => {
+it('uses the smallest shard count predicted within eight minutes including job overhead and model error', () => {
   const weights = loadComponentWeights();
+  // Both workers share every file's tests, so a shard's wait is half its test seconds (#8192).
+  const workers = 2;
   const wallSeconds = (count: number) =>
     Math.max(
       ...splitSpecFiles(listComponentFiles(), count, weights).map((shard) => shard.seconds)
-    ) +
+    ) /
+      workers +
     weights.jobOverheadSeconds +
     weights.modelErrorSeconds;
-  expect(wallSeconds(COMPONENT_SHARDS)).toBeLessThanOrEqual(15 * 60);
+  expect(wallSeconds(COMPONENT_SHARDS)).toBeLessThanOrEqual(8 * 60);
   for (let count = 1; count < COMPONENT_SHARDS; count++)
-    expect(wallSeconds(count)).toBeGreaterThan(15 * 60);
+    expect(wallSeconds(count)).toBeGreaterThan(8 * 60);
   expect(() => loadComponentWeights('{"defaultSeconds":1,"files":{}}')).toThrow(/overhead/);
   expect(() =>
     loadComponentWeights('{"defaultSeconds":1,"jobOverheadSeconds":58,"files":{}}')

@@ -11,6 +11,8 @@ import { servePageRuntime } from './page-runtime.js';
  * goes. Budget: at most 1,500 nodes per open surface, open in 100 ms or less, p95 frame ≤ 16.7 ms.
  */
 const output = process.env.COLAB_PERF_DIR;
+// The table is written once, after the last test, so they run in order on one worker (#8192).
+test.describe.configure({ mode: 'default' });
 test.skip(!output, 'Set COLAB_PERF_DIR to measure');
 // A 30-mockup page and 500-row lists take longer than an ordinary case to open and scroll.
 test.setTimeout(120_000);
