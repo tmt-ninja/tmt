@@ -472,6 +472,21 @@
             'text/html',
           );
         const usesDesign = (source) => /tmt-ui-|<tmt-icon|tmt-starter/i.test(source);
+        // One predicate decides whether a frame needs Colab's built-in 139 KB page UI stylesheet (#8064):
+        // every full page gets it; an inline preview (mockup) fails toward loading pageUi whenever
+        // it may use Colab page-UI classes/scope (`tmt-ui-*`/`tmt-brand-*` class, `data-tmt-ds-scope`,
+        // `tmt-starter`), scripts/inline handlers that could add them, or Colab UI without a pinned DS.
+        // BEGIN NEEDS COLAB PAGE UI
+        const usesColabPageUiHooks = (source) =>
+          typeof source !== 'string' ||
+          /<script|\bon[a-z]+\s*=|class(?:Name)?\s*=\s*(?:"[^"]*\btmt-(?:ui|brand)-|'[^']*\btmt-(?:ui|brand)-|tmt-(?:ui|brand)-)|\bdata-tmt-ds-scope\b|\btmt-starter\b/i.test(
+            source,
+          );
+        const needsColabPageUi = (inlinePreview, hasPinnedDesign, source) =>
+          !inlinePreview ||
+          usesColabPageUiHooks(source) ||
+          (!hasPinnedDesign && usesDesign(source));
+        // END NEEDS COLAB PAGE UI
         // What must stay the same for a source to update the page in place, or null when it never
         // may. A page with a script, an inline handler or the runtime marker owns DOM its source
         // does not describe, so any change to it gets a fresh frame, as before #5022. The root's
@@ -502,6 +517,7 @@
           taskCheckboxes,
           inlinePreview,
           mockupFit,
+          hasPinnedDesign,
         ) {
           let sourceDigest = renderId.split(':')[1];
           // Once this frame offers saved tasks, a temporary loss of admission pauses them.
@@ -1356,9 +1372,13 @@
           );
           // END PAGE ICON ELEMENT
           const ui = document.createElement('style');
-          ui.textContent = pageUi;
+          const starterAt = pageUi.indexOf('@layer tmt-starter{');
+          ui.textContent =
+            needsColabPageUi(inlinePreview, hasPinnedDesign, boundSource) || starterAt < 0
+              ? pageUi
+              : pageUi.slice(0, starterAt);
           document.head.append(ui);
-          sheet.textContent = highlightStyle;
+          sheet.textContent = inlinePreview ? pageFrame : highlightStyle;
           document.head.append(sheet);
           function collect(root = document.body, boundaries) {
             const deadline = performance.now() + 20;
@@ -3574,6 +3594,7 @@
             )
               configureImages(imageRequestId);
             if (
+              !inlinePreview &&
               mutations.some(
                 (m) =>
                   !layer?.contains(m.target) &&
@@ -3598,7 +3619,7 @@
             )
               schedule();
             scheduleHeight();
-            scheduleOutline();
+            if (!inlinePreview) scheduleOutline();
           });
           addEventListener(
             'load',
@@ -3612,7 +3633,7 @@
               });
               rememberSource(document.body, sourceState);
               parent.postMessage({ type: 'colab.render.bound', renderId }, '*');
-              scheduleOutline();
+              if (!inlinePreview) scheduleOutline();
               // Design-system parts paint over several frames; say once they all have, so the
               // parent does not read their arrival as viewport-coupled growth (#5981). A page that
               // never settles stops asking after about 3 s; the parent bounds its wait the same.
@@ -3628,19 +3649,21 @@
                 };
                 requestAnimationFrame(painted);
               }
-              document.addEventListener('selectionchange', selectionChanged);
-              document.addEventListener('pointerdown', startSelection, true);
-              document.addEventListener('pointerup', finishSelection, true);
-              document.addEventListener('pointercancel', endGesture, true);
-              document.addEventListener('lostpointercapture', endGesture, true);
-              document.addEventListener('mouseup', endGesture, true);
-              document.documentElement.addEventListener('pointerleave', endGesture);
-              document.addEventListener('visibilitychange', endGesture);
-              addEventListener('blur', endGesture);
-              document.addEventListener('keyup', finishKeyboardSelection, true);
-              for (const type of READER_INPUT)
-                addEventListener(type, readerInput, { capture: true, passive: true });
-              document.addEventListener('pointermove', hoverTarget, true);
+              if (!inlinePreview) {
+                document.addEventListener('selectionchange', selectionChanged);
+                document.addEventListener('pointerdown', startSelection, true);
+                document.addEventListener('pointerup', finishSelection, true);
+                document.addEventListener('pointercancel', endGesture, true);
+                document.addEventListener('lostpointercapture', endGesture, true);
+                document.addEventListener('mouseup', endGesture, true);
+                document.documentElement.addEventListener('pointerleave', endGesture);
+                document.addEventListener('visibilitychange', endGesture);
+                addEventListener('blur', endGesture);
+                document.addEventListener('keyup', finishKeyboardSelection, true);
+                for (const type of READER_INPUT)
+                  addEventListener(type, readerInput, { capture: true, passive: true });
+                document.addEventListener('pointermove', hoverTarget, true);
+              }
               sizeObserver.observe(document.documentElement);
               sizeObserver.observe(document.body);
               paintObserver.observe(document.documentElement, {
@@ -3757,18 +3780,20 @@
             }
           };
           document.addEventListener('keydown', annotate);
-          addEventListener('resize', clearTarget);
-          addEventListener('scroll', clearTarget, { passive: true });
-          addEventListener('resize', capture);
-          addEventListener('scroll', capture, { passive: true });
           const scheduleLocks = () => {
             if (lockQuotes.size) schedule();
           };
-          addEventListener('scroll', scheduleLocks, { passive: true });
-          addEventListener('resize', schedule);
+          if (!inlinePreview) {
+            addEventListener('resize', clearTarget);
+            addEventListener('scroll', clearTarget, { passive: true });
+            addEventListener('resize', capture);
+            addEventListener('scroll', capture, { passive: true });
+            addEventListener('scroll', scheduleLocks, { passive: true });
+            addEventListener('resize', schedule);
+            addEventListener('resize', scheduleOutline);
+            addEventListener('scroll', scheduleOutline, { passive: true });
+          }
           addEventListener('resize', scheduleHeight);
-          addEventListener('resize', scheduleOutline);
-          addEventListener('scroll', scheduleOutline, { passive: true });
           addEventListener(
             'pagehide',
             () => {
@@ -3916,6 +3941,7 @@
               value.taskCheckboxes === true,
               value.inlinePreview === true,
               value.mockupFit === true,
+              !!value.ds,
             );
           const acknowledgement =
             '<script>window.__colabRenderStart();delete window.__colabRenderStart;<\/script>';
