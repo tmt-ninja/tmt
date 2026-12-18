@@ -5,6 +5,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { READMIT_DELAYS_MS } from '../src/readmit.js';
 import { pairBrowser, restartColab, startDoor, startRemoteOnly } from './harness/browser.js';
 import {
@@ -117,6 +118,23 @@ async function verifyRecoveryAudit(page: Page, recoveredAt: number) {
   await page.getByRole('button', { name: `Close ${text.aboutPage}`, exact: true }).click();
 }
 
+/** Runs `fill` while the page has a cloud copy on record. The serve frees the old text of a page only
+ * its owner reads (#8101), so without one these writes would never reach the page's limit. */
+function keepingHistory<T>(world: AcceptanceWorld, pageId: string, fill: () => T): T {
+  const change = (sql: string) => {
+    const db = new DatabaseSync(path.join(world.dataRoot, 'colab', 'space.db'), { timeout: 5_000 });
+    try {
+      expect(db.prepare(sql).run(pageId).changes).toBe(1);
+    } finally {
+      db.close();
+    }
+  };
+  change("INSERT INTO cloud_page_rows VALUES (?,'1',0)");
+  const result = fill();
+  change('DELETE FROM cloud_page_rows WHERE page=?');
+  return result;
+}
+
 test('capacity recovery shows the owner its dated audit and the page remains editable', async () => {
   test.setTimeout(300_000);
   await withWorld(async (world) => {
@@ -124,18 +142,21 @@ test('capacity recovery shows the owner its dated audit and the page remains edi
     const colab = world.binaries.colab;
     const created = createPage(world, 'Capacity recovery audit', '<p>First source.</p>');
     let source = '';
-    let recoveredAt: number | undefined;
     // Pair only after recovery: a page already admitted to another device is ineligible.
-    for (let revision = 0; revision < 20 && recoveredAt === undefined; revision++) {
-      const payload = createHash('shake256', { outputLength: 337_500 })
-        .update(String(revision))
-        .digest('base64');
-      source = `<p>Capacity fixture revision ${revision}</p><pre>${payload}</pre>`;
-      const receipt = JSON.parse(
-        run(world, colab, patchArgs(world, created.pageId, ['--file', '-', '--json']), source),
-      );
-      recoveredAt = receipt.historyReclaimedAtMs;
-    }
+    const recoveredAt = keepingHistory(world, created.pageId, () => {
+      for (let revision = 0; revision < 20; revision++) {
+        const payload = createHash('shake256', { outputLength: 337_500 })
+          .update(String(revision))
+          .digest('base64');
+        source = `<p>Capacity fixture revision ${revision}</p><pre>${payload}</pre>`;
+        const receipt = JSON.parse(
+          run(world, colab, patchArgs(world, created.pageId, ['--file', '-', '--json']), source),
+        );
+        if (receipt.historyReclaimedAtMs !== undefined)
+          return receipt.historyReclaimedAtMs as number;
+      }
+      return undefined;
+    });
     expect(recoveredAt).toBeGreaterThan(0);
     const device = await pairBrowser(world, 'capacity-audit-owner');
     const page = await openPage(door, device, created);
@@ -187,24 +208,25 @@ test('block capacity recovery preserves the document and the next browser edit',
       { op: 'table', id: table, action: 'add-row', row, cells: { state: 'Keep this cell' } },
       ...ids.map((id, index) => ({ op: 'insert', id, type: 'paragraph', text: current[index] })),
     ]);
-    let recoveredAt: number | undefined;
-    for (let revision = 1; revision <= 38 && recoveredAt === undefined; revision++) {
-      const next = churn(revision);
-      const before = blocks();
-      const receipt = batch(
-        ids.map((id, index) => ({ op: 'text', id, base: current[index], set: next[index] })),
-      );
-      expect(receipt.droppedHunks).toEqual([]);
-      current = next;
-      if (receipt.historyReclaimedAtMs !== undefined) {
-        recoveredAt = receipt.historyReclaimedAtMs;
+    const recoveredAt = keepingHistory(world, pageId, () => {
+      for (let revision = 1; revision <= 38; revision++) {
+        const next = churn(revision);
+        const before = blocks();
+        const receipt = batch(
+          ids.map((id, index) => ({ op: 'text', id, base: current[index], set: next[index] })),
+        );
+        expect(receipt.droppedHunks).toEqual([]);
+        current = next;
+        if (receipt.historyReclaimedAtMs === undefined) continue;
         const expected = before.map((block: { id: string; text?: { s: string } }) => {
           const index = ids.indexOf(block.id);
           return index < 0 ? block : { ...block, text: { ...block.text, s: next[index] } };
         });
         expect(blocks()).toEqual(expected);
+        return receipt.historyReclaimedAtMs as number;
       }
-    }
+      return undefined;
+    });
     expect(recoveredAt).toBeGreaterThan(0);
     const device = await pairBrowser(world, 'block-capacity-audit-owner');
     const page = await openPage(door, device, created);
