@@ -662,14 +662,21 @@ jobs:
         with:
           go-mod: go/go.mod
       - *go-cache-restore
+      # The suite installs this executable and reads its embedded skill, so it
+      # needs the shipped build, as in ci.yml.
       - name: Build Go Colab for TypeScript fixtures
-        working-directory: go
-        env:
-          CGO_ENABLED: '0'
+        working-directory: .
         run: |
+          set -euo pipefail
           fixtures="$RUNNER_TEMP/tmt-go-parity/fixtures"
           mkdir -p "$fixtures/native-release-fixture"
-          go build -trimpath -tags nativecompat -o "$fixtures/tmt-colab" ./cmd/tmt-colab
+          (
+            cd typescript
+            pnpm --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts
+            pnpm --filter @tmt/colab-app --fail-if-no-match build
+          )
+          sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist "$fixtures/tmt-colab" "$(cat go/internal/colabcmd/VERSION)"
+          "$fixtures/tmt-colab" skill | cmp - extensions/tmt-colab/skills/tmt-colab/SKILL.md
       - name: Build Go Digest for TypeScript fixtures
         working-directory: go
         env:
