@@ -4,7 +4,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ACCEPTANCE_SHARDS } from './colab-acceptance-shards.mjs';
 
-/** Absolute cutoff includes setup; the remaining job budget belongs to grace, proof and evidence (shard 1 runs the proof). */
+/** Absolute cutoff includes setup; the remaining job budget belongs to grace and evidence. */
 export function acceptanceDeadline(startedAtSeconds, shard) {
   if (
     !Number.isSafeInteger(startedAtSeconds) ||
@@ -14,7 +14,7 @@ export function acceptanceDeadline(startedAtSeconds, shard) {
     shard > ACCEPTANCE_SHARDS
   )
     throw new Error('Acceptance requires a positive start timestamp and an existing shard.');
-  return startedAtSeconds * 1000 + (shard === 1 ? 1380 : 1740) * 1000;
+  return startedAtSeconds * 1000 + 1740 * 1000;
 }
 
 /** Own only this child's new process group. Harness-detached groups remain the hosted job's concern. */
