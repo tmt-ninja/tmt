@@ -14,11 +14,106 @@ import (
 // orchKey is matrix_key: Esc on a selected rule or the matrix hands the
 // card back to the agent; / picks the matrix's squad.
 func (a *boardApp) orchKey(key tui.KeyEvent) bool {
-	if a.tab != TabActivity || key.Modifiers != 0 {
+	if a.tab != TabActivity {
 		return false
 	}
+	if key.Modifiers == tui.KeyModAlt && (key.Code.Kind == tui.KeyLeft || key.Code.Kind == tui.KeyRight) && a.orch.section != sectionChart {
+		if name, ok := eventName(key); ok && a.bindings()[name] == nil {
+			if snap := a.orch.snapshot(); snap != nil {
+				at := snap.document.atMS
+				if !a.orch.followNow {
+					at = a.orch.query.atMS
+				}
+				hour := uint64(time.Hour / time.Millisecond)
+				if key.Code.Kind == tui.KeyRight {
+					at += hour
+				} else {
+					at -= min(at, hour)
+				}
+				a.orch.previewTime(at)
+			}
+			return true
+		}
+	}
+	if key.Modifiers&^tui.KeyModShift != 0 {
+		return false
+	}
+	if key.Code.Kind == tui.KeyChar {
+		if name, ok := eventName(key); ok && a.bindings()[name] == nil {
+			switch name {
+			case "V":
+				if a.orch.onPage(deckRules) && a.orch.selectedPlan() != nil {
+					a.showRulePeriods()
+					return true
+				}
+				if a.showImpact() && a.orch.trialMinutes == 0 {
+					a.chooseImpactOrder()
+					return true
+				}
+			case "I":
+				if a.orch.onPage(deckRules) {
+					a.inspectReach()
+					return true
+				}
+			case "N":
+				if a.orch.onPage(deckJobs) {
+					a.newJobPicker()
+					return true
+				}
+			case "X":
+				if a.digestPanels().SideShown() {
+					a.routeRestrictions()
+					return true
+				}
+			case "t":
+				if a.routeTrialAvailable() {
+					a.startRouteTrial()
+					return true
+				}
+				if a.showImpact() {
+					a.dispatchCommand("what-if")
+					return true
+				}
+			case "v":
+				if a.digestPanels().SideShown() {
+					a.togglePairs()
+					return true
+				}
+			case "0":
+				a.dispatchCommand("OrchestrationNow")
+				return true
+			case "j":
+				return a.orchBound("Next", false)
+			case "k":
+				return a.orchBound("Previous", false)
+			default:
+				for _, p := range a.activityFocusable() {
+					if name == p.key {
+						a.dispatchCommand(p.title)
+						return true
+					}
+				}
+				if (a.orch.section == sectionAgents || a.orch.onPage(deckRules)) && a.liveRules() && a.digestPanels().SideShown() {
+					for _, pattern := range shiftPatterns {
+						if name == pattern.key {
+							a.startPattern(pattern.id)
+							return true
+						}
+					}
+				}
+			}
+		}
+	}
 	state := &a.orch
-	if key.Code.Kind == tui.KeyEsc && state.onPage(deckRules) && state.selectedPlan() != nil {
+	if key.Code.Kind == tui.KeyEsc && a.showImpact() && state.trialMinutes != 0 {
+		a.leaveTrial()
+		return true
+	}
+	if key.Code.Kind == tui.KeyEsc && state.section == sectionChart && state.showUsage && a.impactAvailable() {
+		a.dispatchCommand("Savings")
+		return true
+	}
+	if key.Code.Kind == tui.KeyEsc && state.section != sectionAgents && state.section != sectionMatrix && a.digestPanels().Shown(DigestList) {
 		a.orchControl(orchControl{kind: controlSelectSection, section: sectionAgents})
 		return true
 	}
@@ -28,6 +123,8 @@ func (a *boardApp) orchKey(key tui.KeyEvent) bool {
 	switch {
 	case key.Code == tui.CharKey('/'):
 		a.matrixScopeMenu()
+	case key.Code.Kind == tui.KeyEsc && state.matrix.heat:
+		state.matrix.heat = false
 	case key.Code.Kind == tui.KeyEsc:
 		a.orchControl(orchControl{kind: controlSelectSection, section: sectionAgents})
 	default:
@@ -58,6 +155,35 @@ func (a *boardApp) orchBound(name string, previous bool) bool {
 		return last
 	}
 	switch {
+	case focus == sectionMatrix && state.matrix.heat && (moves || name == "Expand" || name == "Fold"):
+		a.movePair(name)
+	case focus == sectionMatrix && state.matrix.heat && name == "PlanOnly":
+		state.matrix.heat = false
+	case focus == sectionChart && name == "PlanToggle" && a.impactAvailable():
+		if a.showImpact() {
+			a.dispatchCommand("Usage")
+		} else {
+			a.dispatchCommand("Savings")
+		}
+	case a.showImpact() && state.trialMinutes != 0 && (name == "Expand" || name == "Fold"):
+		minutes := trialIntervals()
+		i := slices.Index(minutes, state.trialMinutes)
+		if name == "Expand" {
+			i++
+		} else {
+			i--
+		}
+		state.trialMinutes = minutes[(i+len(minutes))%len(minutes)]
+	case a.showImpact() && state.trialMinutes != 0 && name == "PlanOnly":
+		a.trialDraft()
+	case a.showImpact() && (name == "Expand" || name == "Fold"):
+		w := a.reportWindow()
+		if name == "Expand" {
+			w = (w + 1) % 3
+		} else {
+			w = (w + 2) % 3
+		}
+		state.impactPeriod = &w
 	case focus == sectionChart && (name == "Expand" || name == "Fold"):
 		d := &a.activityData
 		if d.selected < 0 {
@@ -68,19 +194,30 @@ func (a *boardApp) orchBound(name string, previous bool) bool {
 		} else {
 			d.selected = max(0, d.selected-1)
 		}
+	case a.showImpact() && (name == "SavingsUnit" || name == "UsageControls"):
+		a.dispatchCommand("Usage")
+		if name == "SavingsUnit" {
+			a.activityData.cost = !a.activityData.cost
+		} else {
+			a.openDigestWindow()
+		}
 	case name == "SavingsUnit":
 		a.activityData.cost = !a.activityData.cost
 	case name == "UsageControls":
 		a.openDigestWindow()
 	case name == "DeckPrevious" || name == "DeckNext":
-		state.turnDeck(name == "DeckNext")
+		a.orchSection(name == "DeckPrevious")
 	case name == "OwnerView":
 		a.ownerToggle()
 	case state.onPage(deckOwner) && a.ownerBound(name):
 	case name == "DismissSuggestion":
 	case focus == sectionMatrix && (moves || name == "Fold" || name == "Expand"):
 		a.matrixMove(name)
-	case moves && focus == sectionAgents:
+	case a.showImpact() && name == "PlanOnly" && a.selectedMember() != nil:
+		a.dispatchCommand("recipient")
+	case focus == sectionChart && name == "PlanOnly" && a.digestPanels().Shown(DigestList):
+		a.dispatchCommand("People")
+	case moves && (focus == sectionAgents || focus == sectionChart && a.digestPanels().Shown(DigestList)):
 		rows := a.activityVisibleRows()
 		at := max(slices.Index(rows, a.selectedIndex()), 0)
 		if len(rows) > 0 {
@@ -93,13 +230,23 @@ func (a *boardApp) orchBound(name string, previous bool) bool {
 	case name == "OrchestrationMonth":
 		state.rangeDays(30)
 	case name == "OrchestrationPlans":
-		state.section, state.deck = sectionDeck, deckRules
+		a.dispatchCommand("Rules")
 	case name == "OrchestrationNow":
 		state.now(uint64(time.Now().UnixMilli()))
 	case name == "OrchestrationEarlier" || name == "OrchestrationLater":
 		state.step(name == "OrchestrationLater")
 	case name == "OrchestrationSection":
 		a.orchSection(previous)
+	case name == "JobNew" && focus == sectionAgents && a.selectedMember() == nil && a.digestPanels().SideShown():
+		a.activityPlanOpen(true)
+	case name == "PlanOnly" && focus == sectionAgents && a.selectedMember() == nil:
+		a.dispatchCommand("Rules")
+	case name == "JobNew" && focus == sectionAgents && a.selectedMember() != nil:
+		a.recipientRule("new")
+	case name == "PlanOnly" && focus == sectionAgents && a.selectedMember() != nil:
+		a.dispatchCommand("recipient")
+	case name == "Why" && (focus == sectionAgents || a.showImpact()) && a.selectedMember() != nil:
+		a.openOrchWhy()
 	case name == "Why" && focus != sectionChart && focus != sectionAgents && !jobs:
 		a.openOrchWhy()
 	case name == "Why":
@@ -124,7 +271,11 @@ func (a *boardApp) orchBound(name string, previous bool) bool {
 		a.activityJobAction('E')
 	case name == "PlanOnly" && rules && state.onEnded:
 		state.endedOpen = !state.endedOpen
-	case (name == "PlanOnly" || name == "OrchestrationEdit") && focus == sectionMatrix:
+	case name == "PlanToggle" && focus == sectionMatrix:
+		a.routeFinder("", nil)
+	case name == "PlanOnly" && focus == sectionMatrix:
+		a.routeOptions()
+	case name == "OrchestrationEdit" && focus == sectionMatrix:
 		a.matrixEdit()
 	case (name == "PlanOnly" || name == "OrchestrationEdit") && rules:
 		a.activityPlanOpen(false)
@@ -134,7 +285,7 @@ func (a *boardApp) orchBound(name string, previous bool) bool {
 		state.step(name == "Expand")
 	case moves && jobs:
 		snapshot := state.snapshot()
-		if snapshot == nil || snapshot.jobs.listed == nil {
+		if snapshot == nil || snapshot.jobs.listed == nil || len(snapshot.jobs.listed.rows) == 0 {
 			return true
 		}
 		rows := snapshot.jobs.listed.rows
@@ -164,6 +315,10 @@ func (a *boardApp) orchBound(name string, previous bool) bool {
 
 // Keep the selection even when its last day was idle.
 func (a *boardApp) activityVisibleRows() []int {
+	return a.sortImpact(a.unorderedActivityRows())
+}
+
+func (a *boardApp) unorderedActivityRows() []int {
 	all := a.rows()
 	if len(all) == 0 {
 		return nil
@@ -174,7 +329,7 @@ func (a *boardApp) activityVisibleRows() []int {
 	}
 	var rows []int
 	for i, row := range all {
-		if row.Target.Kind == TargetMember && (a.workspace.Selected == nil || row.Target != *a.workspace.Selected) && a.activityData.window == a.digestWindow && !a.activityData.failed {
+		if a.orch.section == sectionChart && !a.showImpact() && row.Target.Kind == TargetMember && (a.workspace.Selected == nil || row.Target != *a.workspace.Selected) && a.activityData.window == a.digestWindow && !a.activityData.failed {
 			id := row.Target.Identity
 			if a.activityData.unavailable[id] {
 				continue
@@ -203,38 +358,55 @@ func (a *boardApp) orchSection(previous bool) {
 	if len(sections) == 0 {
 		return
 	}
-	at := max(slices.Index(sections, a.orch.section), 0)
+	at := max(slices.IndexFunc(sections, func(p activityPage) bool { return p.current(&a.orch) }), 0)
 	step := 1
 	if previous {
 		step = len(sections) - 1
 	}
-	a.orch.section = sections[(at+step)%len(sections)]
-}
-
-// turnDeck is [ or ]: the previous or next page, stopping at the ends.
-func (s *orchState) turnDeck(later bool) bool {
-	pages := s.deckPages()
-	at := max(slices.Index(pages, s.deck), 0)
-	next := max(at-1, 0)
-	if later {
-		next = min(at+1, len(pages)-1)
-	}
-	if next < 0 || next >= len(pages) {
-		return false
-	}
-	moved := pages[next] != s.deck
-	s.deck = pages[next]
-	return moved
+	a.dispatchCommand(sections[(at+step)%len(sections)].title)
 }
 
 func (a *boardApp) orchMouse(event tui.MouseEvent) bool {
-	if a.tab != TabActivity || !left(event, tui.MouseDown) {
+	wheel := event.Kind == tui.MouseScrollDown || event.Kind == tui.MouseScrollUp
+	if a.tab != TabActivity || (!wheel && !left(event, tui.MouseDown)) || a.modalOpen() || a.searching {
 		return false
 	}
 	at := tui.Position{X: event.Column, Y: event.Row}
 	for _, hit := range a.orch.hits {
 		if hit.area.Contains(at) {
-			a.orchControl(hit.control)
+			if wheel {
+				// Scroll only the active surface. An adjacent roster still
+				// owns its own wheel and a preview never executes an action.
+				switch hit.control.kind {
+				case controlPlan, controlEndedRow:
+					if !a.orch.onPage(deckRules) {
+						return false
+					}
+				case controlJob:
+					if !a.orch.onPage(deckJobs) {
+						return false
+					}
+				case controlMatrixCell, controlInspectRoute:
+					if a.orch.section != sectionMatrix {
+						return false
+					}
+				case controlOwnerCard:
+					if !a.orch.onPage(deckOwner) {
+						return false
+					}
+				default:
+					return false
+				}
+				if event.Kind == tui.MouseScrollUp {
+					return a.orchBound("Previous", false)
+				}
+				return a.orchBound("Next", false)
+			}
+			if a.dispatchSelection() != a.orch.painted {
+				a.say("Activity changed. Check the current selection.")
+			} else {
+				a.orchControl(hit.control)
+			}
 			return true
 		}
 	}
@@ -250,14 +422,48 @@ func (a *boardApp) orchControl(control orchControl) {
 	case controlDigestWindow:
 		a.openDigestWindow()
 	case controlMatrixCell:
+		state.matrix.heat = false
 		a.matrixSelect(control.row, control.col, control.header)
 	case controlSelectSection:
-		state.section = control.section
+		a.focusActivity(control.section)
+	case controlInspectRoute:
+		if snap := state.snapshot(); snap != nil {
+			scope := a.senderScope()
+			visible := a.scopedMembers(snap, scope)
+			if control.row >= len(visible) || control.col >= len(visible) || control.command != visible[control.row].identityID+"/"+visible[control.col].identityID {
+				return
+			}
+			state.matrix.scope = nil
+			if scope != nil {
+				state.matrix.scope = &scope.scope
+			}
+			state.matrix.heat = false
+			a.matrixSelect(control.row, control.col, matrixHeaderNone)
+		}
+	case controlRecipient:
+		if a.digestPanels().Shown(DigestList) {
+			for _, row := range a.rows() {
+				if row.Target.Kind == TargetMember && row.Target.Identity == control.command {
+					a.focusActivity(sectionAgents)
+					a.selectRecipient(row.Target)
+					return
+				}
+			}
+		}
+		a.say("That recipient is no longer visible.")
+	case controlPreviewTime:
+		state.previewTime(control.instant)
+	case controlDispatch:
+		a.dispatchCommand(control.command)
 	case controlEndedRow:
 		state.section, state.deck, state.onEnded = sectionDeck, deckRules, true
 	case controlJob:
-		if snapshot := state.snapshot(); snapshot != nil && snapshot.jobs.listed != nil && control.index < len(snapshot.jobs.listed.rows) {
+		if snapshot := state.snapshot(); snapshot != nil && snapshot.jobs.listed != nil && control.index >= 0 && control.index < len(snapshot.jobs.listed.rows) {
 			job := snapshot.jobs.listed.rows[control.index].jobID
+			if control.command != "" && control.command != job {
+				a.say("Jobs changed. Select again.")
+				return
+			}
 			state.section, state.deck, state.job = sectionDeck, deckJobs, &job
 		}
 	case controlOwnerChoose, controlOwnerCard, controlOwnerApply, controlOwnerDismiss:
@@ -338,6 +544,10 @@ func (a *boardApp) matrixSelect(row, column int, header orchHeader) {
 	if row >= len(visible) || column >= len(visible) {
 		return
 	}
+	if a.orch.section != sectionMatrix {
+		a.orch.routeBack = nil
+		a.orch.trialMinutes = 0
+	}
 	from, to := visible[row].identityID, visible[column].identityID
 	a.orch.section = sectionMatrix
 	a.orch.selected, a.orch.target = &from, &to
@@ -358,7 +568,7 @@ func (a *boardApp) matrixScopeMenu() {
 		if i < 9 {
 			key = string(rune('1' + i))
 		}
-		entries = append(entries, boardMenuEntry{key: key, label: option.title, kind: choiceAction, id: "matrix-scope:" + option.scope.room})
+		entries = append(entries, boardMenuEntry{key: key, label: option.title, kind: choiceAction, discover: func(app *boardApp) { app.matrixPick(option.scope) }})
 	}
 	a.menu = &boardMenu{title: "Show routes for", entries: entries, selected: selected}
 }
@@ -370,4 +580,7 @@ func (a *boardApp) matrixPick(scope orchMatrixScope) {
 	}
 	a.orch.matrix.scope = &scope
 	a.orch.matrix.header = matrixHeaderNone
+	if a.orch.matrix.heat {
+		a.movePair("First")
+	}
 }

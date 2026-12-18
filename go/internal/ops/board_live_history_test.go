@@ -87,9 +87,14 @@ esac`).BoardReader()
 		board.Apply(job.Run(core))
 	}
 	key('2')
+	a.dispatchCommand("Routes")
+	if !bufferContains(board.Draw(210, 53), "◷ 20") {
+		t.Fatal("missing measured route after returning to Activity")
+	}
+	a.dispatchCommand("Usage")
 	lines, _ := encodeFrame(board.Draw(210, 53))
 	frame := strings.Join(lines, "\n")
-	for _, want := range []string{"2 reporting", "6 held", "◷ 20", "idle · QA", "working"} {
+	for _, want := range []string{"2 reporting", "6 held", "idle · QA", "working"} {
 		if !strings.Contains(frame, want) {
 			t.Errorf("missing %q after returning to Activity", want)
 		}
@@ -130,6 +135,7 @@ esac`).BoardReader()
 	if title := chartSummary(a.chart.observed, 1440); !strings.Contains(title, "576 tok") {
 		t.Fatal(title)
 	}
+	a.dispatchCommand("Routes")
 	if !bufferContains(board.Draw(120, 28), "◷ 20") {
 		t.Fatal("short split view hides all measured routes")
 	}
@@ -173,6 +179,7 @@ func TestActivityPartialObservations(t *testing.T) {
 		sceneMember: {{inputTokens: 15, complete: true}, {inputTokens: 9}},
 		"other":     {{coveredMS: 1}},
 	}
+	a.dispatchCommand("Usage")
 	board := &BoardSession{app: a}
 	lines, _ := encodeFrame(board.Draw(210, 53))
 	frame := strings.Join(lines, "\n")

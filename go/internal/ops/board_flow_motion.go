@@ -21,6 +21,16 @@ type pulseRoute struct {
 	ink                    [3]tui.Style
 }
 
+// Keep a route's color and phase stable as names move up the rankings.
+// The text behind the globe and the route use the same direction key.
+func (key flowRoute) phaseSeed() uint64 {
+	hash := fnv.New32a()
+	_, _ = hash.Write([]byte(key.from))
+	_, _ = hash.Write([]byte{0})
+	_, _ = hash.Write([]byte(key.to))
+	return uint64(hash.Sum32())
+}
+
 func (a *boardApp) addFlowRoute(path []int, edge flowEdge, live, subdued bool) {
 	r := pulseRoute{key: edge.flowRoute, path: path}
 	if !a.flow.failed && !subdued && satSub64(a.nowMS, a.flow.sampled) < 5000 {
@@ -28,12 +38,7 @@ func (a *boardApp) addFlowRoute(path []int, edge flowEdge, live, subdued bool) {
 		a.clock.changesAt(a.flow.sampled + 5000)
 		r.sample, r.flight = a.flow.sampled, a.flow.flights[edge.flowRoute]
 		r.level = min(8, bits.Len64(edge.count)-1)
-		// Keep a route's color and phase stable as names move up the rankings.
-		hash := fnv.New32a()
-		_, _ = hash.Write([]byte(edge.from))
-		_, _ = hash.Write([]byte{0})
-		_, _ = hash.Write([]byte(edge.to))
-		r.offset = uint64(hash.Sum32())
+		r.offset = edge.phaseSeed()
 		palette := [...]clistyle.Role{clistyle.RoleLink, clistyle.RoleReview, clistyle.RoleWorking, clistyle.RoleAccent, clistyle.RoleWaiting}
 		r.ink = [3]tui.Style{a.harnessStyle(edge.from), a.role(palette[r.offset%uint64(len(palette))]), a.harnessStyle(edge.to)}
 		if live {
@@ -74,6 +79,10 @@ func flowRibbon(symbol string) string {
 
 func (a *boardApp) paintFlowMotion(out *tui.Buffer, bright tui.Style) {
 	light := a.look.Theme.Base == clistyle.ThemeLight
+	a.pulse.meter.paint(out, a.nowMS)
+	for _, r := range a.pulse.echoes {
+		r.sweep(out, a.nowMS, a.flow.lamp)
+	}
 	for i := range a.pulse.routes {
 		r := &a.pulse.routes[i]
 		if r.sample == 0 || satSub64(a.nowMS, r.sample) >= 5000 {

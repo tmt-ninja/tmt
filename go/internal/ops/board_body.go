@@ -108,10 +108,23 @@ func (a *boardApp) agentsBody(area tui.Rect) (agentsBody, bool) {
 		columns.list = &list
 		return agentsBody{columns, usage, column}, true
 	}
-	usage := a.usageBand(area, listMinRows+conversationMinRows)
+	// In a short stack, yield the tall history chart before squeezing
+	// the roster down to a single row. Keep the compact usage controls.
+	minimum := uint16(listMinRows + conversationMinRows)
+	if both && columns.list != nil && columns.conversation != nil && a.tab == TabAgents {
+		minimum = min(area.Height, 18)
+	}
+	usage := a.usageBand(area, minimum)
 	below := tui.NewRect(area.X, area.Y+usage.Height, area.Width, satSub16(area.Height, usage.Height))
 	stacked := agentsTree(below, snapshot.Preferences.Layout, focused)
 	if both && stacked.list != nil && stacked.conversation != nil {
+		if a.tab == TabAgents && below.Height < 26 {
+			stacked.list.Height = min(9, below.Height-conversationMinRows)
+			if focused && a.kept.focused && a.rightTab == RightTalk {
+				// Leave a few rows of chat below a compact saved-text preview.
+				stacked.list.Height = min(stacked.list.Height, max(agentsListMinHeight, satSub16(below.Height, 14)))
+			}
+		}
 		stacked.list.Height = a.resize.size("agents-rows", below.Height, stacked.list.Height, listMinRows, conversationMinRows)
 		stacked.conversation.Y = stacked.list.Bottom()
 		stacked.conversation.Height = below.Bottom() - stacked.conversation.Y

@@ -142,6 +142,10 @@ func plural(count int, one, many string) string {
 
 // memberOpenHint is `z open` beside the selected live member.
 func (a *boardApp) memberOpenHint(target OpsTarget) *tui.Line {
+	if a.moving != nil && target == memberTarget(a.moving.source, a.moving.member) {
+		hint := tui.StyledLine("Tab ▾", a.role(clistyle.RoleAccent))
+		return &hint
+	}
 	if !a.stripEnabled() || a.talkRunReader() || a.workspace.Selected == nil || *a.workspace.Selected != target || target.Kind != TargetMember {
 		return nil
 	}
@@ -181,18 +185,18 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 	}
 	look := a.look
 	ruleHeight, headerHeight := uint16(0), uint16(0)
-	if area.Height >= 4 {
+	if area.Height >= 4 && a.searchHit.IsEmpty() {
 		ruleHeight = 1
 	}
 	if area.Height >= 3 {
 		headerHeight = 1
 	}
 	slotArea := area
-	slotArea.Y += ruleHeight
+
 	if split {
 		slotArea.Width = satSub16(slotArea.Width, 1)
 	}
-	slots := a.columns.layout(slotArea, snapshot.LabelsPresent)
+
 	squadCount := func(target OpsTarget) int {
 		if target.Kind != TargetMember {
 			return 0
@@ -241,9 +245,38 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 	if a.searchHit.IsEmpty() {
 		a.paintControlsRule(buffer, tui.Rect{X: area.X, Y: area.Y, Width: area.Width, Height: ruleHeight})
 	}
+	rows := a.rows()
+	// Leave space for two complete squad/member pairs and the range
+	// line. On a short stack the summary would hide the first parent.
+	if a.tab == TabAgents && area.Height >= ruleHeight+headerHeight+6 && area.Width >= 24 {
+		height := uint16(1)
+		if area.Height >= 15 {
+			height = 2
+		}
+		a.paintAgentPulse(buffer, tui.NewRect(area.X, area.Y+ruleHeight, slotArea.Width, height), rows)
+		ruleHeight += height
+	}
+	slotArea.Y = area.Y + ruleHeight
+	slotArea.Height = satSub16(area.Height, ruleHeight)
+	slots := a.columns.layout(slotArea, snapshot.LabelsPresent)
 	a.paintAgentsHeader(buffer, tui.Rect{X: area.X, Y: area.Y + ruleHeight, Width: area.Width, Height: headerHeight}, slots)
 	body := tui.NewRect(area.X, area.Y+ruleHeight+headerHeight, area.Width, satSub16(area.Height, ruleHeight+headerHeight))
-	rows := a.rows()
+	if a.tab == TabAgents && body.Height >= 11 && slotArea.Width >= 30 && !a.searching {
+		body.Height--
+		dock := tui.NewRect(body.X, body.Bottom(), slotArea.Width, 1)
+		if a.moving != nil || a.saved.moving != nil {
+			text := "  Reorder   ↑↓ position   ←→ depth"
+			if a.moving != nil {
+				text = "  Tab   Choose squad   ·   or click a squad row"
+			}
+			if m := a.moving; m != nil && !sameRoom(m.source, m.target) {
+				text = "  Review link  →  " + m.targetName(rows)
+			}
+			tui.PaintLeft(buffer, dock, tui.StyledLine(fit(text, int(dock.Width)), a.look.focusStyle()))
+		} else {
+			a.paintAgentDock(buffer, dock)
+		}
+	}
 	// Only a lifted agent adds a line; otherwise every row is its own line.
 	placement := a.savedMovingPlacement(rows)
 	if placement == nil {
@@ -295,12 +328,15 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 				a.paintLifted(buffer, stripe, rows, row.Depth)
 				continue
 			}
-			if placement != nil && placement.source == at {
-				if placement.after != nil || landed {
-					a.paintPlaceholder(buffer, stripe, row.Depth)
-				} else {
-					a.paintLifted(buffer, stripe, rows, row.Depth)
-				}
+			// Lift the row in place. Only a move to a different group
+			// needs a placeholder and a separate landing line.
+			lifting := placement != nil && placement.source == at
+			if lifting && (placement.after != nil || landed) {
+				a.paintPlaceholder(buffer, stripe, row.Depth)
+				continue
+			}
+			if lifting && a.saved.moving != nil {
+				a.paintLifted(buffer, stripe, rows, row.Depth)
 				continue
 			}
 			selected := a.workspace.Selected != nil && row.Target == *a.workspace.Selected
@@ -333,6 +369,7 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 			if row.Activity != nil {
 				label := row.Activity.label(stale, a.nowMS)
 				if a.tab == TabAgents {
+					label = agentSummary(row.State, row.Activity.Waiting, label)
 					label.task = nil
 				}
 				if label.state == "working" && label.at != nil {
@@ -422,13 +459,7 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 			var label *BoardLabel
 			if row.Target.Kind == TargetMember {
 				session = safe(a.memberSessionEvidence(row.Target.Identity).compact())
-				if id, ok := snapshot.Preferences.Labels.Members[row.Target.Identity]; ok {
-					for index := range snapshot.Preferences.Labels.Definitions {
-						if snapshot.Preferences.Labels.Definitions[index].ID == id {
-							label = &snapshot.Preferences.Labels.Definitions[index]
-						}
-					}
-				}
+				label = snapshot.Preferences.Labels.assigned(row.Target.Identity)
 			}
 			a.tinted = a.tinted || inConversation
 			tokens := "—"
@@ -436,6 +467,7 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 			if slot, ok := slotOf(slots, FieldTokens); ok {
 				tokenWidth = slot.Width
 			}
+			var size string
 			reduced := snapshot.Preferences.MotionOff
 			switch row.Target.Kind {
 			case TargetMember:
@@ -443,6 +475,7 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 			case TargetSquad:
 				for i := range snapshot.Roster.Squads {
 					if snapshot.Roster.Squads[i].RoomID == row.Target.Room {
+						size = strconv.Itoa(len(snapshot.Roster.Squads[i].Members))
 						if text, ok := a.squadTokens(&snapshot.Roster.Squads[i], tokenWidth, reduced); ok {
 							tokens = text
 						}
@@ -465,7 +498,7 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 				}
 			}
 			painted := paintTreeRow(buffer, stripe, slots, &treeRowPaint{
-				source: row, label: label, expanded: expanded, last: !continues(rows, at+1, row.Depth),
+				lifting: lifting, alignLabels: snapshot.LabelsPresent, size: size, source: row, label: label, expanded: expanded, last: !continues(rows, at+1, row.Depth),
 				// A member's terminals and standalone saved children join with S6.
 				folds: row.Target.Kind == TargetMember && (expanded || a.workspace.FoldedMembers[row.Target] && (a.workspace.memberHasChildren(row.Target, &snapshot.Roster) || a.hasSavedChildren(row.Target, rows))), state: state, statePrimaryWidth: primaryWidth,
 				stateAttention: attention, tokens: tokens, tokensBold: burning, session: sanitize(session), selected: selected, unread: a.unreadTarget(row.Target).total > 0,
@@ -522,6 +555,9 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 				a.pushUnreadRowHit(*painted.state, row.Target)
 			}
 			a.paintHeldCell(buffer, stripe, slots, row)
+			if lifting {
+				continue
+			}
 			a.hits = append(a.hits, boardHit{area: stripe, kind: hitRow, row: at, target: row.Target})
 		}
 		if len(rows) == 0 && offset == 0 {
@@ -533,7 +569,10 @@ func (a *boardApp) paintTree(buffer *tui.Buffer, area tui.Rect, split bool) {
 		}
 	})
 	if body.Height >= 2 {
-		paintTotals(buffer, tui.NewRect(body.X, body.Bottom()-1, body.Width, 1), totals)
+		line := tui.NewRect(body.X, body.Bottom()-1, slotArea.Width, 1)
+		if !a.paintAgentPeek(buffer, line, rows) {
+			paintTotals(buffer, line, totals)
+		}
 	}
 }
 
@@ -638,4 +677,204 @@ func (a *boardApp) renderWorkspace(buffer *tui.Buffer, area tui.Rect, layout age
 		}
 	}
 	a.markFocusedRule(buffer, place.list, place.conversation)
+}
+
+// The rail follows the displayed tree, including its search and fold state.
+// Keep the painted destination, never an index into a future roster.
+type agentJump struct {
+	area   tui.Rect
+	target OpsTarget
+}
+
+func (a *boardApp) paintAgentPulse(buffer *tui.Buffer, area tui.Rect, rows []OpsTreeRow) {
+	var counts [4]int
+	var first, next [4]int
+	total := 0
+	selected := a.selectedIndex()
+	stale := a.activityStale()
+	// One identity may be linked into several squads. Count it once, at
+	// the most urgent visible status, and jump to that exact membership.
+	type statusRow struct{ index, group int }
+	byID := make(map[string]statusRow)
+	for i := range rows {
+		r := &rows[i]
+		if r.Target.Kind != TargetMember {
+			continue
+		}
+		group := -1
+		explicit := agentSummary(r.State, r.Activity != nil && r.Activity.Waiting, activityLabel{}).state
+		switch {
+		case explicit == "blocked":
+			group = 0
+		case explicit == "waiting":
+			group = 1
+		case !stale && r.Activity != nil && r.Activity.Activity.Phase == PhaseWorking:
+			group = 2
+		case !stale && r.Activity != nil && r.Activity.Activity.Phase == PhaseIdle:
+			group = 3
+		}
+		if group < 0 {
+			continue
+		}
+		if old, ok := byID[r.Target.Identity]; !ok || group < old.group {
+			byID[r.Target.Identity] = statusRow{i, group}
+		}
+	}
+	for i := range rows {
+		item, ok := byID[rows[i].Target.Identity]
+		if !ok || item.index != i {
+			continue
+		}
+		group := item.group
+		if counts[group] == 0 {
+			first[group] = i
+		}
+		counts[group]++
+		total++
+		if i > selected && next[group] == 0 {
+			next[group] = i + 1
+		}
+	}
+	labels := [4]string{"✕ Blocked", "◆ Waiting", "● Working", "○ Idle"}
+	if area.Width < 56 {
+		labels = [4]string{"✕ Block", "◆ Wait", "● Work", "○ Idle"}
+	}
+	if area.Width < 43 {
+		labels = [4]string{"✕", "◆", "●", "○"}
+	}
+	roles := [4]clistyle.Role{clistyle.RoleBlocked, clistyle.RoleWaiting, clistyle.RoleWorking, clistyle.RoleMuted}
+	area = area.Inner(1, 0)
+	for i, n := range counts {
+		x := area.X + uint16(int(area.Width)*i/4)
+		end := area.X + uint16(int(area.Width)*(i+1)/4)
+		w := satSub16(end-x, 1)
+		if w < 3 {
+			continue
+		}
+		style := a.role(clistyle.RoleDim)
+		if n != 0 {
+			target := first[i]
+			if next[i] > 0 {
+				target = next[i] - 1
+			}
+			if a.moving == nil && a.saved.moving == nil {
+				a.agentPulse[i] = agentJump{area: tui.NewRect(x, area.Y, w, area.Height), target: rows[target].Target}
+			}
+			style = a.role(roles[i]).WithModifier(tui.ModifierBold)
+		}
+		label := labels[i]
+		count := strconv.Itoa(n)
+		if clistyle.DisplayWidth(label)+len(count)+1 > int(w) {
+			label = string([]rune(label)[0])
+		}
+		cell := tui.NewRect(x, area.Y, w, 1)
+		tui.PaintLeft(buffer, cell, tui.StyledLine(label, style))
+		tui.PaintRight(buffer, cell, tui.StyledLine(count, style))
+		if area.Height > 1 {
+			rail := tui.NewRect(x, area.Y+1, w, 1)
+			tui.PaintLeft(buffer, rail, tui.StyledLine(strings.Repeat("─", int(w)), a.role(clistyle.RoleDim)))
+			if n > 0 {
+				tui.PaintLeft(buffer, rail, tui.StyledLine(strings.Repeat("━", max(1, (int(w)*n+total/2)/total)), style))
+			}
+		}
+	}
+}
+
+// Preview an agent without replacing Talk or moving the keyboard selection.
+// Reuse the pager line so previews never displace the pointer target.
+func (a *boardApp) paintAgentPeek(b *tui.Buffer, line tui.Rect, rows []OpsTreeRow) bool {
+	if a.pointerCue.IsEmpty() || a.modalOpen() || a.tab != TabAgents || a.input != nil || a.moving != nil || a.searching || line.Width < 24 {
+		return false
+	}
+	var target OpsTarget
+	verb := "Peek"
+	for _, jump := range a.agentPulse {
+		if a.pointerCue == jump.area {
+			target = jump.target
+			verb = "Next"
+			break
+		}
+	}
+	if target.Kind != TargetMember {
+		for _, h := range a.hits {
+			if h.kind == hitRow && h.area == a.pointerCue && h.target.Kind == TargetMember {
+				target = h.target
+				break
+			}
+		}
+	}
+	if target.Kind != TargetMember {
+		return false
+	}
+	for i := range rows {
+		r := &rows[i]
+		if r.Target != target {
+			continue
+		}
+		task, _ := Str(Path(a.snapshot().Rows[target], "task"))
+		if task == "" && r.Activity != nil {
+			task = agentSummary(r.State, r.Activity.Waiting, r.Activity.label(a.activityStale(), a.nowMS)).state
+		}
+		if label := a.snapshot().Preferences.Labels.assigned(target.Identity); label != nil {
+			task = label.Glyph + " " + label.Name + "  ·  " + task
+		}
+		if verb == "Next" {
+			task = "Click to jump  ·  " + task
+		}
+		b.Clear(line)
+		tui.PaintLeft(b, line, tui.LineFromSpans(
+			tui.StyledSpan(" "+verb+" ", a.look.keycap(false)),
+			tui.StyledSpan(" "+singleLine(r.Title)+"  ", a.role(clistyle.RoleAccent).WithModifier(tui.ModifierBold)),
+			tui.StyledSpan(singleLine(task), a.role(clistyle.RoleMuted))))
+		return true
+	}
+	return false
+}
+
+type agentControl struct {
+	area   tui.Rect
+	target OpsTarget
+	action string
+}
+
+// Keep an accessible set of shortcuts by the list, without putting a
+// destructive control on a moving row.
+func (a *boardApp) paintAgentDock(buffer *tui.Buffer, area tui.Rect) {
+	if a.workspace.Selected == nil || a.input != nil || a.loading {
+		return
+	}
+	target := *a.workspace.Selected
+	x := area.X + 1
+	for _, item := range []struct {
+		label, action string
+		member        bool
+	}{
+		{"+ Agent", "NewMember", false}, {"••• Actions", "Actions", false}, {"N Focus", "Attention", false}, {"◇ Label", "MemberLabel", true}, {"✎ Edit", "Rename", true}, {"↗ Move", "MoveMembership", true},
+	} {
+		if item.action == "Attention" && a.bindings()["N"] != nil {
+			continue
+		}
+		if item.member && target.Kind != TargetMember {
+			continue
+		}
+		text := " " + item.label + " "
+		w := uint16(clistyle.DisplayWidth(text))
+		if x+w >= area.Right() {
+			break
+		}
+		cell := tui.NewRect(x, area.Y, w, 1)
+		style := a.look.role(clistyle.RoleText)
+		if a.look.Depth == clistyle.TrueColor {
+			style = style.Patch(tui.ScreenFill(a.look.Theme, clistyle.RoleTrack, a.look.Depth, tui.FillSolid))
+		}
+		if item.action == "NewMember" {
+			style = roleChip("", clistyle.RoleAccent, a.look).Style.WithModifier(tui.ModifierBold)
+		}
+		if cell == a.pointerCue {
+			style = a.look.selection().WithModifier(tui.ModifierBold)
+		}
+		tui.PaintLeft(buffer, cell, tui.StyledLine(text, style))
+		a.agentDock = append(a.agentDock, agentControl{cell, target, item.action})
+		x += w + 1
+	}
 }

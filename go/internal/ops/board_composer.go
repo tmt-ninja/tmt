@@ -173,6 +173,15 @@ func paintComposerBox(buffer *tui.Buffer, area tui.Rect, recipient string, colab
 		tui.PaintLeft(buffer, tui.NewRect(box.X, y, box.Width, 1), tui.StyledLine(strings.Repeat(" ", int(box.Width)), base))
 	}
 	inset := satSub16(area.Width, composerEditorWidth(area.Width)) / 2
+	if inset > 0 && rows > 0 && look.Depth == clistyle.TrueColor {
+		rail := look.wash(clistyle.RoleAccent, 25)
+		if focused {
+			if ink := look.role(clistyle.RoleAccent); ink.HasFg {
+				rail = tui.NewStyle().WithBg(ink.Fg)
+			}
+		}
+		buffer.SetStyle(tui.NewRect(box.X, box.Y, 1, box.Height), rail)
+	}
 	pad := uint16(0)
 	if padded {
 		pad = min(satSub16(rows, wanted-composerPadding(padded))/2, composerPadRows)

@@ -367,6 +367,9 @@ func (a *boardApp) openOrchWhy() {
 	}
 	who, target := find(state.selected), find(state.target)
 	cell := state.section == sectionMatrix
+	if !cell && a.selectedMember() != nil {
+		who, target = a.orchSelectedMember(snapshot), nil
+	}
 	if cell {
 		from, to := a.matrixSelected()
 		if from == nil {

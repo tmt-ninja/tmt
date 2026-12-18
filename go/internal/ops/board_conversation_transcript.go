@@ -89,6 +89,9 @@ func (a *boardApp) applyAnswerRead(read answerRead, observation paneObservation)
 				session.seen[entry.id] = true
 			}
 		}
+		if changed && read.before == nil && !read.rebuild && observation.kind == observationObserved && session.paneOutput.kind == observationObserved {
+			session.splitAppendedUpdates(session.paneOutput.page.timeline, observation.page.timeline)
+		}
 		session.paneOutput = observation
 	}
 	session.paneFailure = failure

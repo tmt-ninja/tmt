@@ -159,3 +159,127 @@ func TestBoardDigestHeldEffectivePolicy(t *testing.T) {
 		t.Fatal(policy)
 	}
 }
+
+func TestAgentsHeldPressTracksThePaintedRequest(t *testing.T) {
+	a, f := heldFixture(t)
+	draw := func() { a.renderFrame(tui.EmptyBuffer(tui.NewRect(0, 0, 160, 42))) }
+	draw()
+	a.key(plainKey(tui.CharKey('h')))
+	runJobs(t, a, f.core)
+	draw()
+	p := a.digest.held
+	find := func(c rune) tui.Rect {
+		t.Helper()
+		for _, v := range p.controls {
+			if v.key == tui.CharKey(c) && !v.area.IsEmpty() {
+				return v.area
+			}
+		}
+		t.Fatalf("missing button %c", c)
+		return tui.Rect{}
+	}
+	button := find('s')
+	click := func(k tui.MouseEventKind) {
+		a.mouse(tui.MouseEvent{Kind: k, Button: tui.MouseLeft, Row: button.Y, Column: button.X})
+	}
+	click(tui.MouseDown)
+	if p.pressed == nil || len(a.jobs) != 0 {
+		t.Fatal("send must wait for release")
+	}
+	p.selected = 1
+	draw()
+	click(tui.MouseUp)
+	click(tui.MouseDown)
+	click(tui.MouseDrag)
+	click(tui.MouseUp)
+	if len(a.jobs) != 0 {
+		t.Fatal("selection changed or dragged, but queued a send")
+	}
+	click(tui.MouseDown)
+	draw()
+	click(tui.MouseUp)
+	click(tui.MouseUp)
+	if len(a.jobs) != 1 {
+		t.Fatalf("got %d sends", len(a.jobs))
+	}
+	runJobs(t, a, f.core)
+	if calls := Encode(f.model().Get("calls")); strings.Count(calls, "send-now") != 1 || !strings.Contains(calls, "req_second") {
+		t.Fatal(calls)
+	}
+}
+
+func TestAgentsHeldRefreshRetainsMessageAndPreview(t *testing.T) {
+	a, f := heldFixture(t)
+	draw := func() string { return screenOf(a, 80, 24) }
+	draw()
+	a.key(plainKey(tui.CharKey('h')))
+	runJobs(t, a, f.core)
+	draw()
+	p := a.digest.held
+	p.page.items[1], p.page.items[0] = p.page.items[0], p.page.items[1]
+	draw()
+	a.key(plainKey(tui.CharKey('r')))
+	a.key(plainKey(tui.CharKey('r')))
+	if !p.reloading || len(a.jobs) != 1 {
+		t.Fatal("refresh is not single-flight")
+	}
+	runJobs(t, a, f.core)
+	draw()
+	if p.selected != 1 || p.page.items[p.selected].request != "req_second" {
+		t.Fatal("refresh retargeted the selection")
+	}
+	footer := p.areas.Footer
+	p.page.items = p.page.items[:1]
+	p.selected = 0
+	s := draw()
+	if p.areas.Footer != footer || !strings.Contains(s, "1 / 1") || strings.Count(s, "first") < 2 {
+		t.Fatal(s)
+	}
+}
+
+func TestAgentsHeldDrawerAndDeliveryHandoff(t *testing.T) {
+	for _, width := range []uint16{60, 80, 100, 160, 188, 210} {
+		a, f := heldFixture(t)
+		draw := func() string { return screenOf(a, width, 36) }
+		draw()
+		a.key(plainKey(tui.CharKey('h')))
+		runJobs(t, a, f.core)
+		s := draw()
+		p := a.digest.held
+		if !strings.Contains(s, "Oldest") || !strings.Contains(s, "1 / 2") {
+			t.Fatal(s)
+		}
+		if pane := a.conversation.pane; pane != nil && pane.X > 0 && pane.Width >= 56 && p.areas.Outer.X != pane.X {
+			t.Fatalf("held covered roster: %v, %v", p.areas.Outer, *pane)
+		}
+		a.mouse(tui.MouseEvent{Kind: tui.MouseMoved, Column: p.areas.Content.X, Row: p.areas.Content.Y + 1})
+		if p.selected != 0 || a.pointerCue.Y != p.areas.Content.Y+1 {
+			t.Fatal("hover changed selection or lost feedback")
+		}
+		if len(p.arrivals) != 2 {
+			t.Fatal("missing queue bins")
+		}
+		clickAt(a, p.arrivals[1])
+		if p.selected != 1 || len(a.jobs) != 0 {
+			t.Fatal("bin click failed or changed delivery")
+		}
+		var next tui.Rect
+		for _, c := range p.controls {
+			if c.key == tui.CharKey('d') {
+				next = c.area
+			}
+		}
+		if next.IsEmpty() {
+			t.Fatal("no rule target", s)
+		}
+		if width == 160 {
+			clickAt(a, next)
+		} else {
+			a.key(plainKey(tui.CharKey('d')))
+		}
+		draw()
+		if a.tab != TabActivity || a.orch.section != sectionAgents || a.workspace.Selected == nil || a.workspace.Selected.Identity != sceneMember || a.modalOpen() || len(a.jobs) > 0 {
+			t.Fatalf("failed to open recipient without delivery: %d", width)
+		}
+	}
+}

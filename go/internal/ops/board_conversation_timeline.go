@@ -38,24 +38,30 @@ type bodySpan struct {
 
 // convPaint accumulates the transcript's rows.
 type convPaint struct {
-	clock     *frameClock
-	width     int
-	look      Look
-	glyphs    clistyle.Glyphs
-	readOnly  bool
-	inventory *boardInventory
-	work      workReferences
-	lines     []tui.Line
-	mentions  [][]paintedLink
-	anchors   []string
-	bodies    []bodySpan
-	inputs    []string
-	entries   []string
-	originals map[string][2]int
-	feedback  []feedbackSpan
-	keepable  []keepableReply
-	paneStart *int
-	nextLink  int
+	noteBreaks        map[workingBoundary]bool
+	liveNotes         []string
+	paintedNotes      map[string]bool
+	clock             *frameClock
+	width             int
+	look              Look
+	glyphs            clistyle.Glyphs
+	readOnly          bool
+	previousSender    exchangeSender
+	previousRecipient string
+	inventory         *boardInventory
+	work              workReferences
+	lines             []tui.Line
+	mentions          [][]paintedLink
+	anchors           []string
+	updateRows        []int
+	bodies            []bodySpan
+	inputs            []string
+	entries           []string
+	originals         map[string][2]int
+	feedback          []feedbackSpan
+	keepable          []keepableReply
+	paneStart         *int
+	nextLink          int
 	// Keep at most the last transcript while assembling its replacement.
 	previous, bodiesByText map[string]*mdMapped
 	// copy is where each row came from, for copying a selection as source;
@@ -106,13 +112,17 @@ func (p *convPaint) header(sender exchangeSender, recipient, stamp string, muted
 	if show {
 		width = max(width-2, 0)
 	}
+	same := !muted && sender.name != "" && sender == p.previousSender && recipient == p.previousRecipient
+	p.previousSender, p.previousRecipient = sender, recipient
 	line := exchangeHeader(sender, recipient, stamp, p.readOnly, width, p.look)
+	// A jump or scroll can make any header the first visible one. Keep
+	// both endpoints even when consecutive messages share the same route.
 	if show {
 		at := 0
 		if len(line.Spans) > 0 && line.Spans[0].Content == " " {
 			at = 1
 		}
-		role := clistyle.RoleAccent
+		role := clistyle.RoleWaiting
 		if mark == keepNotKept {
 			role = clistyle.RoleDim
 		}
@@ -120,6 +130,23 @@ func (p *convPaint) header(sender exchangeSender, recipient, stamp string, muted
 	}
 	if muted {
 		line = muteLine(line, p.look)
+	}
+	role := clistyle.RoleReview
+	if sender.you {
+		role = clistyle.RoleAccent
+	}
+	if muted {
+		role = clistyle.RoleMuted
+	}
+	if len(line.Spans) > 1 && line.Spans[0].Content == " " {
+		// A one-cell edge identifies the author without introducing
+		// decorations in copied text or shifting link/selection offsets.
+		if ink := p.look.role(role); ink.HasFg && p.look.Depth == clistyle.TrueColor {
+			line.Spans[0].Style = tui.NewStyle().WithBg(ink.Fg)
+		}
+	}
+	if !muted && !same {
+		line.Style = line.Style.Patch(p.look.wash(role, 7))
 	}
 	p.line(line, nil, anchor)
 }
@@ -206,7 +233,22 @@ func (p *convPaint) body(text string, muted bool, author string, source noteSour
 			codes = codes[1:]
 		}
 	}
+	rail := clistyle.RoleReview
+	if source.kind == "message" {
+		rail = clistyle.RoleAccent
+	}
+	if muted {
+		rail = clistyle.RoleDim
+	}
+	shade := p.look.wash(rail, 14)
 	for row := start; row < len(p.lines); row++ {
+		// Keep the two-space copy gutter intact.
+		spans := p.lines[row].Spans
+		if shade.HasBg && len(spans) > 0 && spans[0].Content == "  " {
+			spans[0].Style = shade
+			spans[0].Content = " "
+			p.lines[row].Spans = slices.Insert(spans, 1, tui.RawSpan(" "))
+		}
 		p.authors[row], p.sources[row] = author, source
 	}
 	return start, len(p.lines)
@@ -234,7 +276,7 @@ func (p *convPaint) finish() *renderedTranscript {
 		deadline = p.clock.deadline
 	}
 	return &renderedTranscript{deadline: deadline, bodiesByText: p.bodiesByText, paneStart: p.paneStart, mapped: mdMapped{lines: p.lines, sources: sources, mentions: p.mentions},
-		anchors: p.anchors, timelineSpans: p.bodies, timelineInputs: p.inputs, timelineEntries: p.entries,
+		anchors: p.anchors, liveNotes: p.liveNotes, updateRows: p.updateRows, timelineSpans: p.bodies, timelineInputs: p.inputs, timelineEntries: p.entries,
 		originals: p.originals, feedback: p.feedback, keepable: p.keepable, copy: p.copy, authors: p.authors, sources: p.sources}
 }
 
@@ -391,7 +433,7 @@ func (s *convSession) committedTime(block committedBlock, page *timelinePage) *u
 }
 
 func (s *convSession) keptMark(key string) keepReplyMark {
-	if key != "" && slices.Contains(s.keptKeys, key) {
+	if _, ok := slices.BinarySearch(s.keptKeys, key); key != "" && ok {
 		return keepKept
 	}
 	return 0
@@ -423,6 +465,11 @@ func (s *convSession) timelineLocal(paint *convPaint, entry *outgoingEntry) {
 	if s.talkRunRepresents(entry) {
 		return
 	}
+	boundary := workingBoundary{sequence: entry.ticket.sequence}
+	if id := entry.request(); id != nil {
+		boundary = workingBoundary{request: *id}
+	}
+	s.paintBeforeInput(paint, boundary)
 	context := s.context
 	mark := keepReplyMark(0)
 	if request := entry.request(); request != nil {
@@ -531,7 +578,7 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 		}
 	}
 	var inputs []timelineEntry
-	paintedInputs, paintedWorking := map[string]bool{}, map[string]bool{}
+	paintedInputs := map[string]bool{}
 	blocks := committedBlocks(page.entries)
 	times := make([]*uint64, len(blocks))
 	for index, block := range blocks {
@@ -577,6 +624,9 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 						localPendingPainted = true
 					}
 					continue
+				}
+				if s.paintBeforeInput(paint, workingBoundary{request: input.request}) {
+					previousSender, previousBody = nil, nil
 				}
 				paintedInputs[input.request] = true
 				paint.inputs = append(paint.inputs, input.request)
@@ -651,7 +701,7 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 			}
 		case committedFinal, committedReply:
 			if entry := page.entries[block.start]; entry.batch != nil {
-				s.paintWorking(paint, entry.batch, paintedWorking)
+				s.paintWorking(paint, entry.batch, workingBoundary{})
 			}
 			s.paintCommittedAnswer(paint, page, page.entries[block.start], inputs, inventory)
 		case committedFailure:
@@ -660,7 +710,6 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 		}
 	}
 	history.finish(s, paint)
-	s.paintWorking(paint, nil, paintedWorking)
 	for _, card := range runs {
 		s.timelineRun(paint, card)
 	}
@@ -681,6 +730,8 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 		paint.separate()
 		s.timelineLocal(paint, entry)
 	}
+	s.paintWorking(paint, nil, workingBoundary{})
+	empty := len(paint.lines) == 0 && context.exchanges != exchangesUnavailable && context.exchanges != exchangesPendingLoading
 	if len(paint.lines) == 0 {
 		switch context.exchanges {
 		case exchangesKnown:
@@ -693,7 +744,9 @@ func (s *convSession) timelineTranscript(width int, look Look, glyphs clistyle.G
 			paint.notice("")
 		}
 	}
-	return paint.finish()
+	result := paint.finish()
+	result.emptyHistory = empty
+	return result
 }
 
 func (s *convSession) paintCommittedAnswer(paint *convPaint, page *timelinePage, entry timelineEntry, inputs []timelineEntry, inventory *boardInventory) {
@@ -830,7 +883,16 @@ func buildFenceStrip(fence mdFence, bodyWidth, columnOffset int, look Look, talk
 	if fence.language != "" && clistyle.DisplayWidth(fence.language)+1 < left {
 		language = " " + fence.language
 	}
-	spans := []tui.Span{tui.StyledSpan(language, code.Patch(look.role(clistyle.RoleDim))), tui.StyledSpan(strings.Repeat(" ", left-clistyle.DisplayWidth(language)), code)}
+	if n := strings.Count(strings.TrimSuffix(*fence.body, "\n"), "\n") + 1; n > 1 {
+		caption := language + "  ·  " + itoa(n) + " lines"
+		if language == "" {
+			caption = " " + itoa(n) + " lines"
+		}
+		if clistyle.DisplayWidth(caption)+1 < left {
+			language = caption
+		}
+	}
+	spans := []tui.Span{tui.StyledSpan(language, code.Patch(look.role(clistyle.RoleMuted)).WithModifier(tui.ModifierBold)), tui.StyledSpan(strings.Repeat(" ", left-clistyle.DisplayWidth(language)), code)}
 	var links []paintedLink
 	if runWidth > 0 {
 		spans = append(spans, tui.StyledSpan(run, keycap), tui.StyledSpan(" ", code))
@@ -1097,6 +1159,7 @@ func (h *legacyHistory) paintNext(s *convSession, paint *convPaint) {
 		}
 	case legacyInput:
 		send := event.send
+		s.paintBeforeInput(paint, workingBoundary{request: send.request})
 		start := len(paint.lines)
 		paint.header(exchangeSender{name: context.reader, you: true}, context.name, ageStamp(requestAge(nowMS(), send.atMS)), false, s.requestKeepReplyMark(send.request), "request "+send.request)
 		paint.inputs = append(paint.inputs, send.request)

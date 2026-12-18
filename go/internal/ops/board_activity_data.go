@@ -11,6 +11,7 @@ type activityRowsProjection struct {
 	query      string
 	scope      []string
 	selected   OpsTarget
+	impact     bool
 	window     DigestWindow
 	rows       []OpsTreeRow
 	ids        []string
@@ -163,7 +164,8 @@ func (a *boardApp) activityRows(s *OpsWorkspaceSnapshot) []OpsTreeRow {
 	if a.workspace.Selected != nil {
 		selected = *a.workspace.Selected
 	}
-	if a.rosterGen != 0 && p.generation == a.rosterGen && p.query == a.workspace.Query && p.window == a.digestWindow && p.failed == a.activityData.failed && p.selected == selected && slices.Equal(p.scope, vis.Scope) {
+	impact := a.orch.section == sectionChart && !a.showImpact()
+	if a.rosterGen != 0 && p.impact == impact && p.generation == a.rosterGen && p.query == a.workspace.Query && p.window == a.digestWindow && p.failed == a.activityData.failed && p.selected == selected && slices.Equal(p.scope, vis.Scope) {
 		return p.rows
 	}
 	allowed := vis.memberIDs(&s.Roster, s.Preferences)
@@ -202,6 +204,9 @@ func (a *boardApp) activityRows(s *OpsWorkspaceSnapshot) []OpsTreeRow {
 		rows = append(rows, row)
 	}
 	slices.SortStableFunc(rows, func(a, b OpsTreeRow) int {
+		if !impact {
+			return cmp.Compare(a.Title, b.Title)
+		}
 		if a.Usage != nil && b.Usage == nil {
 			return -1
 		}
@@ -211,7 +216,7 @@ func (a *boardApp) activityRows(s *OpsWorkspaceSnapshot) []OpsTreeRow {
 		return cmp.Or(cmp.Compare(valueOrZero(b.Usage), valueOrZero(a.Usage)), cmp.Compare(a.Title, b.Title))
 	})
 	all := OpsTreeRow{Title: "all", Target: OpsTarget{Kind: TargetDigestAll}, Count: ptr(len(rows)), Observation: s.Roster.Observation}
-	*p = activityRowsProjection{generation: a.rosterGen, query: a.workspace.Query, window: a.digestWindow, selected: selected, scope: slices.Clone(vis.Scope), rows: append([]OpsTreeRow{all}, rows...)}
+	*p = activityRowsProjection{impact: impact, generation: a.rosterGen, query: a.workspace.Query, window: a.digestWindow, selected: selected, scope: slices.Clone(vis.Scope), rows: append([]OpsTreeRow{all}, rows...)}
 	p.partial, p.failed = partial, a.activityData.failed
 	for _, row := range rows {
 		p.ids = append(p.ids, row.Target.Identity)

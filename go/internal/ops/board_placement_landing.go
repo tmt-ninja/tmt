@@ -129,6 +129,22 @@ func (a *boardApp) pruneMemberPlacement() {
 	}
 }
 
+func (a *boardApp) selectLanding(m *boardMoving) {
+	if a.tab != TabAgents {
+		return
+	}
+	if m.target != nil {
+		if a.workspace.Expanded == nil {
+			a.workspace.Expanded = map[string]bool{}
+		}
+		a.workspace.Expanded[*m.target] = true
+	} else {
+		a.workspace.PoolExpanded = true
+	}
+	a.workspace.Selected = ptr(memberTarget(m.target, m.member))
+	a.follow = true
+}
+
 // saveLanding saves a confirmed move's landing once the roster shows it.
 func (a *boardApp) saveLanding() {
 	m := a.moving
@@ -148,11 +164,13 @@ func (a *boardApp) saveLanding() {
 		return
 	}
 	sourceAfter := append(MemberOrder(nil), order.source...)
-	sourceAfter.remove(m.member)
+	if !m.alsoJoin {
+		sourceAfter.remove(m.member)
+	}
 	landed := complete && sourceAfter.sameMembers(sourceMembers) && order.draft.sameMembers(targetMembers)
 	a.moving = nil
 	if !landed || a.savingPlacement {
-		a.say("Membership moved. Placement not saved: The member list changed. Lift the agent again.")
+		a.say("Membership updated. Placement not saved: The member list changed. Lift the agent again.")
 		return
 	}
 	next := Placements{}
@@ -165,5 +183,10 @@ func (a *boardApp) saveLanding() {
 		reveal = &target
 	}
 	next[placementKey(m.target)] = order.draft
-	a.savePlacement(next, reveal, saveLanded, m.name)
+	notice := saveLanded
+	if m.alsoJoin {
+		notice = saveLinked
+	}
+	a.selectLanding(m)
+	a.savePlacement(next, reveal, notice, m.name)
 }

@@ -13,6 +13,10 @@ limits) above two columns. The left column is the squad/member tree; the right
 column shows the selected target as Talk or Measure. `T` opens Talk, `M` opens
 Measure, and `C` opens the selected member's Checklist; controls sit on the
 pane's top rule. The shell attention bar stays global.
+Use Ctrl+P to find an agent or page. For an agent linked to several squads,
+check the selected room before moving a link or removing the identity.
+The squad pane shows the lead, crew activity, Checklist and Timers. Select a
+Held count to inspect pending messages beside the roster.
 On a member, `l` opens board labels: `1`–`9` choose the first nine, `0` clears,
 and arrows or the mouse reach the rest and the editor. Labels are private board
 preferences, not member metadata or extension-supplied labels. Their chip appears

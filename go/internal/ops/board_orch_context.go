@@ -172,24 +172,41 @@ func (a *boardApp) agentCard(snapshot *orchSnapshot, member *orchMember, width i
 	effective := member.effective
 	source := func(source orchSource) string { return "← " + snapshot.document.sourceLabel(source) }
 	var rows []cardRow
-	mark, role := orchStateMark(effective.state.value)
-	rows = append(rows, labelledRow("State", cardSpan{glyph.mark(mark) + " " + orchFieldValue("state", effective.state.value), role, true}).because(source(effective.state.source)))
-	var receives []cardSpan
-	switch receiving := effective.receiving.value; {
-	case receiving != nil && receiving.mode == receivingBatch:
-		beat := glyph.pick("▮", "|") + glyph.pick("───", "---")
-		receives = []cardSpan{{strings.Repeat(beat, 8), clistyle.RoleWaiting, false},
-			{"  every " + strings.TrimPrefix(receiving.label(), "batch "), clistyle.RoleText, false}}
-	case receiving != nil && receiving.mode == receivingHold:
-		receives = []cardSpan{{glyph.mark(clistyle.MarkFailed) + " nothing until released", clistyle.RoleBlocked, false}}
-	default:
-		ink := clistyle.RoleMuted
-		if receiving != nil {
-			ink = clistyle.RoleText
-		}
-		receives = []cardSpan{{strings.TrimPrefix(receivingWords(receiving), "Receives "), ink, false}}
+	mode, mark, role := orchReceivingOf(member, a.digestOff())
+	if glyph.ascii {
+		mark = ""
 	}
-	rows = append(rows, labelledRow("Receives", receives...).because(source(effective.receiving.source)))
+	because := source(effective.receiving.source)
+	if a.digestOff() {
+		because = "Digest off"
+	}
+	rows = append(rows, labelledRow("Receives", cardSpan{strings.TrimSpace(mark + " " + mode), role, true}).because(because))
+	if member.nextChangeAtMS != nil {
+		rows = append(rows, labelledRow("Next", cardSpan{snapshot.shortTime(*member.nextChangeAtMS), clistyle.RoleAccent, true}))
+	}
+	if snapshot.sending.routes != nil {
+		can, ask, blocked := 0, 0, 0
+		for _, other := range snapshot.document.members {
+			if other.identityID == member.identityID {
+				continue
+			}
+			route := snapshot.sending.route(other.identityID, member.identityID)
+			if route == nil {
+				continue
+			}
+			switch route.verdict {
+			case verdictAllowed:
+				can++
+			case verdictBlocked:
+				blocked++
+			default:
+				ask++
+			}
+		}
+		rows = append(rows, labelledRow("Senders", cardSpan{fmt.Sprintf("%d allowed", can), clistyle.RoleWorking, true}, cardSpan{fmt.Sprintf("   %d ask", ask), clistyle.RoleWaiting, false}, cardSpan{fmt.Sprintf("   %d blocked", blocked), clistyle.RoleBlocked, false}))
+	}
+	stateMark, stateRole := orchStateMark(effective.state.value)
+	rows = append(rows, labelledRow("State", cardSpan{glyph.mark(stateMark) + " " + orchFieldValue("state", effective.state.value), stateRole, true}).because(source(effective.state.source)).optionalRow())
 	sends := []cardSpan{{member.name + " " + glyph.pick("──▶", "->") + " ", clistyle.RoleText, false}}
 	switch value := effective.sending.value; value {
 	case "leads":
@@ -221,11 +238,10 @@ func (a *boardApp) agentCard(snapshot *orchSnapshot, member *orchMember, width i
 		}
 		rows = append(rows, labelledRow("Active", dayStrip(snapshot, plans, width, glyph)...).because("← "+strings.Join(names, " · ")).optionalRow())
 	}
-	if effect := effectOnOthers(member); effect != "" {
-		rows = append(rows, cardRow{optional: true}, cardRow{spans: []cardSpan{{glyph.pick("→", "->") + " ", clistyle.RoleAccent, false}, {effect, clistyle.RoleText, false}}})
+	if effect := effectOnOthers(member); effect != "" && !a.digestOff() {
+		rows = append(rows, cardRow{optional: true, spans: []cardSpan{{glyph.pick("→", "->") + " ", clistyle.RoleAccent, false}, {effect, clistyle.RoleText, false}}})
 	}
-	rows = append(rows, plainRow("No rule selected: this is "+member.name+" right now. Select a rule to see what it does.", clistyle.RoleDim).optionalRow())
-	return member.name + " · how it behaves now", rows
+	return member.name + "  /  Delivery", rows
 }
 
 func (a *boardApp) ruleCard(snapshot *orchSnapshot, plan *orchPlanRow, width int, glyph cardGlyph) (string, []cardRow) {
@@ -252,8 +268,6 @@ func (a *boardApp) ruleCard(snapshot *orchSnapshot, plan *orchPlanRow, width int
 	}
 	if len(affects) == 0 {
 		affects = []cardSpan{{"not active now", clistyle.RoleMuted, false}}
-	} else {
-		affects = append(affects, cardSpan{"    marked " + bar + " in the list and the matrix", clistyle.RoleDim, false})
 	}
 	rows = append(rows, labelledRow("Affects", affects...), cardRow{optional: true})
 	back := "the agent"
@@ -274,32 +288,81 @@ func (a *boardApp) cellCard(snapshot *orchSnapshot, from, to *orchMember) (strin
 	var rows []cardRow
 	route := snapshot.sending.route(from.identityID, to.identityID)
 	pair := snapshot.sending.pair(from.identityID, to.identityID)
-	count, limit := uint64(0), ""
-	if pair != nil {
-		count = pair.count
-		if pair.limit != nil {
-			limit = fmt.Sprintf(" (limit %d/h, shared both ways)", *pair.limit)
+	title := from.name + " → " + to.name
+	if from == to {
+		return from.name, []cardRow{plainRow("Select a different recipient to inspect a route.", clistyle.RoleMuted)}
+	}
+	if a.orch.failure != nil || a.orch.unavailable {
+		return title, []cardRow{plainRow("Route status unavailable · r retry", clistyle.RoleWaiting)}
+	}
+	policy := func(r *orchRoute) (string, clistyle.Role) {
+		if r == nil {
+			return "Unavailable", clistyle.RoleMuted
+		}
+		source := snapshot.document.sourceLabel(r.policy)
+		if r.grantUntilMS != nil {
+			source = "Exception until " + snapshot.clockTime(*r.grantUntilMS)
+		}
+		if source != "" {
+			source = "  ←  " + source
+		}
+		switch r.verdict {
+		case verdictAllowed:
+			return "Allowed" + source, clistyle.RoleWorking
+		case verdictBlocked:
+			return "Blocked" + source, clistyle.RoleBlocked
+		default:
+			return "Ask a person" + source, clistyle.RoleWaiting
 		}
 	}
-	switch {
-	case route == nil:
-		rows = append(rows, plainRow("Route unavailable", clistyle.RoleMuted))
-	case route.verdict == verdictAllowed:
-		rows = append(rows, plainRow(fmt.Sprintf("Allowed to send · %d this hour%s", count, limit), clistyle.RoleText))
-	case route.verdict == verdictBlocked:
-		rows = append(rows, plainRow("Blocked: messages are not sent", clistyle.RoleBlocked))
-	default:
-		rows = append(rows, plainRow("Needs a person to allow each message", clistyle.RoleWaiting))
+	if a.orch.followNow {
+		line, ink := "Talks unavailable", clistyle.RoleMuted
+		if snapshot.sending.talksRead {
+			switch {
+			case pair != nil:
+				line = fmt.Sprintf("%d talks", pair.count)
+				if pair.limit != nil {
+					line += fmt.Sprintf(" / %d limit", *pair.limit)
+				}
+				line += " · 1h, both ways"
+				ink = clistyle.RoleText
+				if pair.held {
+					line, ink = "HELD · "+line, clistyle.RoleWaiting
+				}
+			case snapshot.sending.talksTruncated:
+				line = "Talks unknown · partial report"
+			default:
+				line = "No talks reported  ·  1h, both ways"
+			}
+		}
+		rows = append(rows, plainRow(line, ink))
 	}
-	if !to.effective.receiving.source.defaulted {
-		rows = append(rows, plainRow(to.name+" "+strings.ToLower(receivingWords(to.effective.receiving.value))+" ← "+snapshot.document.sourceLabel(to.effective.receiving.source), clistyle.RoleText))
+	line, ink := policy(route)
+	rows = append(rows, plainRow("Send      "+line, ink))
+	delivery, _, ink := orchReceivingOf(to, a.digestOff())
+	source := snapshot.document.sourceLabel(to.effective.receiving.source)
+	if a.digestOff() {
+		source = "Digest off"
 	}
-	back := "the agent"
-	if member := a.orchSelectedMember(snapshot); member != nil {
-		back = member.name
+	if source != "" {
+		delivery += "  ←  " + source
 	}
-	rows = append(rows, plainRow("w full reasoning   a allow now for 1h   Esc back to "+back, clistyle.RoleMuted))
-	return from.name + " → " + to.name + " · this cell", rows
+	rows = append(rows, plainRow("Receive   "+delivery, ink))
+	line, ink = policy(snapshot.sending.route(to.identityID, from.identityID))
+	rows = append(rows, plainRow("Reverse   "+line, ink))
+	back := "People"
+	if a.orch.matrix.heat {
+		back = "Permissions"
+	}
+	action := ""
+	if restricted, held := a.matrixActions(); restricted {
+		action = "a allow once   "
+	} else if held {
+		action = "r release   "
+	}
+	hint := plainRow("w details   "+action+"Esc "+back, clistyle.RoleMuted)
+	hint.optional = true
+	return title, append(rows, hint)
 }
 
 func (a *boardApp) paintOrchContext(buffer *tui.Buffer, area tui.Rect) {
@@ -312,16 +375,34 @@ func (a *boardApp) paintOrchContext(buffer *tui.Buffer, area tui.Rect) {
 	var title string
 	var rows []cardRow
 	switch from, to := a.matrixSelected(); {
+	case a.orch.section == sectionMatrix && a.orch.matrix.heat && from == nil:
+		title = "No active pair"
+		rows = []cardRow{plainRow("/ switch squad    Esc view permissions", clistyle.RoleMuted)}
 	case a.orch.section == sectionMatrix && from != nil:
 		title, rows = a.cellCard(snapshot, from, to)
+		if a.routeTrialAvailable() && area.Width >= 84 && area.Height >= 4 {
+			side := tui.NewRect(area.X+area.Width/2+1, area.Y, area.Width-area.Width/2-1, area.Height)
+			area.Width = area.Width/2 - 1
+			a.paintRouteInbox(buffer, side, to)
+		}
+	case a.orch.onPage(deckOwner):
+		title, rows = a.ownerReview(snapshot, width)
+	case a.orch.onPage(deckJobs):
+		title, rows = a.jobCard(snapshot)
 	case a.orch.section == sectionDeck && a.orch.deck == deckRules && a.orch.selectedPlan() != nil:
 		title, rows = a.ruleCard(snapshot, a.orch.selectedPlan(), width, glyph)
+	case a.orch.onPage(deckRules):
+		title, rows = a.deliveryOverview(snapshot, width)
 	default:
 		member := a.orchSelectedMember(snapshot)
-		if member == nil {
-			return
+		if a.selectedMember() == nil {
+			title, rows = a.deliveryOverview(snapshot, width)
+		} else if member != nil {
+			title, rows = a.agentCard(snapshot, member, width, glyph)
+		} else {
+			title = "Delivery"
+			rows = []cardRow{plainRow("No rule data for this recipient.", clistyle.RoleMuted)}
 		}
-		title, rows = a.agentCard(snapshot, member, width, glyph)
 	}
 	// A short card gives up optional rows first; rows that still do not
 	// fit fold into one +N more line.
@@ -341,7 +422,14 @@ func (a *boardApp) paintOrchContext(buffer *tui.Buffer, area tui.Rect) {
 	}
 	if len(rows) > room && room >= 2 {
 		hidden := len(rows) - (room - 1)
-		rows = append(rows[:room-1], plainRow(fmt.Sprintf("+%d more  w details", hidden), clistyle.RoleMuted))
+		hint := "w details"
+		if a.orch.onPage(deckOwner) {
+			hint = "O Owner"
+		}
+		if a.orch.onPage(deckJobs) {
+			hint = "Enter message"
+		}
+		rows = append(rows[:room-1], plainRow(fmt.Sprintf("+%d more  %s", hidden, hint), clistyle.RoleMuted))
 	}
 	rows = rows[:min(len(rows), room)]
 	paintSectionRule(buffer, tui.NewRect(area.X, area.Y, area.Width, 1), title, tui.Line{}, false, a.look)

@@ -34,6 +34,10 @@ func (a *boardApp) digestKey(key tui.KeyEvent) bool {
 		return false
 	}
 	if action.Verb == "digest" {
+		if a.tab == TabActivity {
+			a.dispatchCommand("base")
+			return true
+		}
 		a.openDigest(a.workspace.Selected)
 		return true
 	}

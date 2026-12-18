@@ -60,6 +60,7 @@ func (f *liveFlow) globePage(edges []flowEdge, height uint16) ([]flowEdge, []str
 		f.pages++
 		edges = edges[n:]
 	}
+	f.pages = max(1, f.pages)
 	f.page = min(f.page, f.pages-1)
 	return page, ids
 }
@@ -128,21 +129,41 @@ func (f *liveFlow) globeLayout(plot tui.Rect, live bool) *globeLayout {
 	return routes.globe
 }
 
-func (a *boardApp) paintFlowGlobe(b *tui.Buffer, r tui.Rect, sent, received map[string]uint64, live bool) {
+func (a *boardApp) paintFlowGlobe(b *tui.Buffer, r tui.Rect, sent, received map[string]uint64, live bool, usage liveUsage) {
 	takeTop(&r, 1)
 	title := takeTop(&r, 1)
+	if r.Height >= 20 && r.Width >= 100 {
+		a.paintTrafficMeter(b, takeTop(&r, 1), live)
+	}
 	f := &a.flow
 	side := min(uint16(25), r.Width/4)
 	plot := tui.NewRect(r.X+side, r.Y, r.Width-2*side, r.Height)
-	if diameter := int(plot.Height) * 11 / 5; int(plot.Width) > diameter {
+	if diameter := min(int(plot.Height)*11/5, max(20, int(plot.Width)-8)); int(plot.Width) > diameter {
 		plot.X += (plot.Width - uint16(diameter)) / 2
 		plot.Width = uint16(diameter)
+	}
+	// Keep the sphere round in tall panes. The legends and the traffic
+	// field still use the full height.
+	if h := uint16(int(plot.Width) * 5 / 11); plot.Height > h {
+		plot.Y += (plot.Height - h) / 2
+		plot.Height = h
 	}
 	layout := f.globeLayout(plot, live)
 	edges := layout.edges
 	pick := f.heat.selected()
 	tracing := false
-	hint := fmt.Sprintf("%d agents   ·   %d routes   ‹ %d/%d ›", len(layout.node), len(edges), f.page+1, f.pages)
+	hint := fmt.Sprintf("%d %s   ·   %d %s   ‹ %d/%d ›", len(layout.node), plural(len(layout.node), "agent", "agents"), len(edges), plural(len(edges), "route", "routes"), f.page+1, f.pages)
+	if a.flowCanEcho() {
+		for _, e := range edges {
+			if text := a.echoText(e); text != "" {
+				hint = fmt.Sprintf("‹ %d/%d ›   %s → %s   %s", f.page+1, f.pages, a.flowName(e.from), a.flowName(e.to), text)
+				break
+			}
+		}
+	}
+	if len(edges) == 0 {
+		hint = "No identified routes in this window."
+	}
 	for _, e := range edges {
 		if e.flowRoute == pick {
 			tracing = true
@@ -182,6 +203,20 @@ func (a *boardApp) paintFlowGlobe(b *tui.Buffer, r tui.Rect, sent, received map[
 		dot(globePosition{radius * math.Cos(t), radius * math.Sin(t), 0}, rim)
 	}
 	points, node, occupied := layout.points, layout.node, layout.occupied
+	// Reserve only the actual legend columns. On narrow screens the
+	// projection's full margin would leave no text near the pointer.
+	if len(f.traffic.signals) > 0 {
+		legend := 10
+		for _, names := range layout.names {
+			for _, id := range names {
+				legend = max(legend, 3+clistyle.DisplayWidth(a.flowName(id)))
+				if int(r.Height) >= len(names)*2 {
+					legend = max(legend, 1+clistyle.DisplayWidth(fmt.Sprintf("  ↑%d ↓%d", sent[id], received[id])))
+				}
+			}
+		}
+		side = uint16(min(int(side), legend))
+	}
 	for sideIndex, names := range layout.names {
 		x := r.X
 		if sideIndex == 1 {
@@ -203,11 +238,14 @@ func (a *boardApp) paintFlowGlobe(b *tui.Buffer, r tui.Rect, sent, received map[
 			}
 			b.SetString(at.X, at.Y, mark+letter, nodeStyle.WithModifier(tui.ModifierBold))
 			b.SetString(x, y, fit(letter+" "+a.flowName(id), int(side)-1), style.WithModifier(tui.ModifierBold))
+			a.flowMember(b, tui.NewRect(at.X, at.Y, 2, 1), id)
+			a.flowMember(b, tui.NewRect(x, y, side-1, 1), id)
 			if int(r.Height) >= len(names)*2 && y+1 < r.Bottom() {
 				b.SetString(x, y+1, fit(fmt.Sprintf("  ↑%d ↓%d", sent[id], received[id]), int(side)-1), style)
 			}
 		}
 	}
+	a.paintFlowEchoes(b, r, plot, layout, side, usage, tracing)
 	moving := a.motionEnabled()
 	for _, edge := range slices.Backward(edges) {
 		from, to := points[edge.from], points[edge.to]
@@ -326,5 +364,73 @@ func (r *pulseRoute) paintComets(b *tui.Buffer, now uint64, bright tui.Style) {
 			style = style.WithModifier(tui.ModifierDim)
 		}
 		c.SetStyle(r.depthInk(i, style))
+	}
+}
+
+// Keep bucket history in a thin time strip above the globe. Each group
+// represents whole buckets, oldest on the left, newest on the right.
+type flowMeter struct {
+	sample, flash uint64
+	light         bool
+	points        []meterPoint
+}
+
+type meterPoint struct {
+	at  int
+	age uint8
+}
+
+func (a *boardApp) paintTrafficMeter(b *tui.Buffer, area tui.Rect, live bool) {
+	f := &a.flow
+	if len(f.buckets) == 0 || f.failed || f.span != uint64(a.liveWindow()) || area.Width < 16 {
+		return
+	}
+	n := min(len(f.buckets), int(area.Width)/8)
+	bins := make([]uint64, n)
+	var peak uint64
+	for i, v := range f.buckets {
+		j := i * n / len(f.buckets)
+		bins[j] += v
+		peak = max(peak, bins[j])
+	}
+	if peak == 0 {
+		return
+	}
+	m := &a.pulse.meter
+	if a.motionEnabled() && satSub64(a.nowMS, f.sampled) < 5000 && len(f.routes.history) > 0 {
+		m.sample = f.sampled
+		m.light = a.look.Theme.Base == clistyle.ThemeLight
+		if live && len(f.flights) > 0 {
+			m.flash = f.sampled
+		}
+	}
+	for i, v := range bins {
+		if v == 0 {
+			continue
+		}
+		ink := a.role(clistyle.RoleDim)
+		level := math.Log1p(float64(v)) / math.Log1p(float64(peak))
+		symbol := [...]string{"▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"}[min(4, int(level*4))]
+		for x := i * int(area.Width) / n; x < (i+1)*int(area.Width)/n; x++ {
+			at, _ := b.IndexOf(area.X+uint16(x), area.Y)
+			b.Content[at].SetSymbol(symbol)
+			b.Content[at].SetStyle(ink.WithModifier(tui.ModifierDim))
+			if m.sample != 0 {
+				m.points = append(m.points, meterPoint{at, uint8((n - 1 - i) * 255 / max(1, n-1))})
+			}
+		}
+	}
+}
+func (m *flowMeter) paint(b *tui.Buffer, now uint64) {
+	if m.flash == 0 || satSub64(now, m.sample) >= 5000 {
+		return
+	}
+	front := int(min(uint64(700), satSub64(now, m.flash))) * 300 / 700
+	for _, p := range m.points {
+		if delta := front - int(p.age); delta >= 0 && delta < 40 {
+			c := &b.Content[p.at]
+			c.Modifier &^= tui.ModifierDim
+			c.Fg = highlightInk(c.Fg, 1-float64(delta)/40, m.light)
+		}
 	}
 }

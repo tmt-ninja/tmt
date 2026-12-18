@@ -19,15 +19,20 @@ type flowHeat struct {
 }
 
 func (h *flowHeat) selected() flowRoute {
-	if h.pinned != (flowRoute{}) {
-		return h.pinned
-	}
-	return h.hovered
+	// Hover is a paint cue only. It never takes ownership of the scene.
+	return h.pinned
 }
 
 func (a *boardApp) flowMouse(e tui.MouseEvent) {
 	h := &a.flow.heat
 	at := tui.Position{X: e.Column, Y: e.Row}
+	if m, ok := a.flow.memberAt(at); ok {
+		h.hovered = flowRoute{}
+		if left(e, tui.MouseDown) {
+			a.flowTalk(m)
+		}
+		return
+	}
 	var hit flowRoute
 	for r, key := range h.hits {
 		if r.Contains(at) {
@@ -47,9 +52,7 @@ func (a *boardApp) flowMouse(e tui.MouseEvent) {
 		}
 	}
 	if e.Kind == tui.MouseMoved {
-		if h.pinned == (flowRoute{}) {
-			h.hovered = hit
-		}
+		h.hovered = hit
 		return
 	}
 	if !h.area.Contains(at) && (hit == (flowRoute{}) || e.Kind != tui.MouseDown) {
@@ -57,7 +60,10 @@ func (a *boardApp) flowMouse(e tui.MouseEvent) {
 	}
 	switch {
 	case left(e, tui.MouseDown):
-		h.hovered = hit
+		if !h.area.Contains(at) && a.flowRouteMenu(hit, at) {
+			return
+		}
+		h.hovered = flowRoute{}
 		if h.pinned == hit {
 			hit = flowRoute{}
 		}
@@ -213,7 +219,9 @@ func (a *boardApp) paintHeat(b *tui.Buffer, r tui.Rect, routes *flowRoutes, tota
 	edges := routes.history
 	h := &a.flow.heat
 	h.area = r
-	h.hits = map[tui.Rect]flowRoute{}
+	if h.hits == nil {
+		h.hits = map[tui.Rect]flowRoute{}
+	}
 	detail := min(52, max(30, int(r.Width)/3))
 	available := int(r.Width) - 18 - detail
 	cap, height := max(1, available/11), int(r.Height)-1
@@ -249,6 +257,7 @@ func (a *boardApp) paintHeat(b *tui.Buffer, r tui.Rect, routes *flowRoutes, tota
 	b.SetString(r.X, r.Y, "HOT ROUTES "+a.flowLabel(), title)
 	for j, id := range rows {
 		b.SetString(r.X, r.Y+1+uint16(j), fit(a.flowName(id), 15), a.harnessStyle(id))
+		a.flowMember(b, tui.NewRect(r.X, r.Y+1+uint16(j), 15, 1), id)
 	}
 	peak := edges[0].count
 	for i, to := range cols {
@@ -259,6 +268,7 @@ func (a *boardApp) paintHeat(b *tui.Buffer, r tui.Rect, routes *flowRoutes, tota
 			style = title
 		}
 		b.SetString(x, r.Y, fit(a.flowName(to), w), style)
+		a.flowMember(b, tui.NewRect(x, r.Y, uint16(w), 1), to)
 		for j, from := range rows {
 			y := r.Y + 1 + uint16(j)
 			n, _ := data.count(from, to)
@@ -275,6 +285,9 @@ func (a *boardApp) paintHeat(b *tui.Buffer, r tui.Rect, routes *flowRoutes, tota
 			heat := int(math.Ceil(math.Sqrt(ratio) * float64(space)))
 			key := flowRoute{from, to}
 			color := a.harnessStyle(from)
+			if key == h.hovered {
+				color = color.WithModifier(tui.ModifierUnderlined | tui.ModifierBold)
+			}
 			if key == active {
 				color = a.look.selection().WithModifier(tui.ModifierBold)
 			}
@@ -288,7 +301,7 @@ func (a *boardApp) paintHeat(b *tui.Buffer, r tui.Rect, routes *flowRoutes, tota
 		b.SetString(x-2, y, "│", dim)
 	}
 	line := func(row uint16, text string, style tui.Style) { b.SetString(x, r.Y+row, fit(text, detail), style) }
-	pin, hint := "", "Hover / click pin"
+	pin, hint := "", "Click cell to pin"
 	if h.pinned != (flowRoute{}) {
 		pin, hint = "◆ ", "Click to unpin"
 	}

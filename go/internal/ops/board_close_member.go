@@ -76,7 +76,7 @@ func closeActions(draft *workspaceDraft, jump, publish bool) []closeAct {
 
 func closeHint(act closeAct, choices int) string {
 	if choices > 1 {
-		return "⏎ " + act.hintLabel() + " · ←→ choose"
+		return "⏎ " + act.hintLabel() + " · Tab / ←→ choose"
 	}
 	return "⏎ " + act.hintLabel()
 }
@@ -155,8 +155,8 @@ func closeText(draft *workspaceDraft, jump bool) []closeLine {
 			push("Pane left open · "+*result.paneReason, clistyle.RoleMuted)
 		}
 	default:
-		push(name+" stops and leaves the board.", clistyle.RoleText)
-		push("Its conversation and notes are kept.", clistyle.RoleText)
+		push("✕  "+name+" stops and leaves the board.", clistyle.RoleBlocked)
+		push("✓  Its conversation and notes are kept.", clistyle.RoleWorking)
 	}
 	return rows
 }
@@ -285,7 +285,15 @@ func (a *boardApp) renderCloseMember(buffer *tui.Buffer, draft *workspaceDraft, 
 		}
 	}
 	draft.scroll.Update(areas.Content, len(lines), nil)
-	hits := dialog.Paint(areas, &review, buffer, tui.DialogLook{Theme: look.Theme, Depth: look.Depth, Active: true})
+	hits := dialog.Paint(areas, &review, buffer, tui.DialogLook{Theme: look.Theme, Depth: look.Depth, Active: true, Hovered: &a.pointerCue})
+	a.frameDialogCard(buffer, areas, draft.stage == stageReview)
+	if index, ok := review.Button(dialog.Buttons); ok && index < len(acts) && dialog.Buttons[index].IsEnabled() {
+		role := clistyle.RoleAccent
+		if acts[index] == actDelete || acts[index] == actDeleteAndPublish || acts[index] == actDeleteIdentity {
+			role = clistyle.RoleBlocked
+		}
+		a.focusButton(buffer, hits, index, role)
+	}
 	a.inputBand = &areas.Outer
 	draft.close.painted, draft.close.hits = acts, hits
 	for i := 0; i < int(areas.Content.Height) && draft.scroll.Offset()+i < len(lines); i++ {

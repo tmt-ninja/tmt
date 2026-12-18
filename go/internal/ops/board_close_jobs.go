@@ -44,7 +44,7 @@ func (a *boardApp) closeMemberEvent(key *tui.KeyEvent, mouse *tui.MouseEvent) {
 	case key != nil && key.Code == tui.CharKey('z') && key.Modifiers == tui.KeyModNone && jumpSlot >= 0 && buttons[jumpSlot].IsEnabled():
 		input = tui.DialogInput{Kind: tui.DialogInputChoose, Index: jumpSlot}
 	case key != nil:
-		input = draft.review.Key(tui.DialogConfirm, *key, nil, buttons)
+		input = agentDialogKey(&draft.review, tui.DialogConfirm, *key, nil, buttons, -1)
 	default:
 		input = draft.review.Mouse(*mouse, hits, buttons)
 	}

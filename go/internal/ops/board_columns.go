@@ -26,7 +26,7 @@ func (f agentsField) caption() string {
 	return [...]string{"SQUAD / AGENT", "STATE", "HELD", "HOST", "ACTIVITY 1h", "TOK 1h"}[f]
 }
 
-func (f agentsField) minimum() uint16 { return [...]uint16{18, 15, 5, 20, 12, 7}[f] }
+func (f agentsField) minimum() uint16 { return [...]uint16{18, 15, 5, 8, 12, 7}[f] }
 
 type fieldSlot struct {
 	field agentsField
@@ -123,7 +123,7 @@ func agentsSlots(inside tui.Rect, labels bool) []fieldSlot {
 	}
 	const optionalAgentRoom = 8
 	for _, optional := range []agentsField{FieldSession, FieldActivity} {
-		if demand(fields)+optionalAgentRoom <= width {
+		if demand(fields)+min(optionalAgentRoom, 4) <= width {
 			break
 		}
 		kept := fields[:0:0]
@@ -141,15 +141,20 @@ func agentsSlots(inside tui.Rect, labels bool) []fieldSlot {
 	nameWidth := min(FieldAgent.minimum(), width)
 	stateWidth := min(FieldState.minimum(), satSub16(width, nameWidth+FieldHeld.minimum()+2))
 	spare := satSub16(width, demand(fields))
+	// On a tight split reserve a couple of cells for state until a
+	// label actually needs those cells beside the name.
 	nameExtra := min(spare, optionalAgentRoom)
+	if !labels && spare <= optionalAgentRoom {
+		nameExtra = satSub16(nameExtra, 2)
+	}
 	spare -= nameExtra
-	nameFirst := min(spare, satSub16(21+labelRoom, nameWidth))
+	nameFirst := min(spare, satSub16(21+labelRoom, nameWidth+nameExtra))
 	nameWidth += nameFirst
 	spare -= nameFirst
 	stateExtra := min(spare, satSub16(20, stateWidth))
 	stateWidth += stateExtra
 	spare -= stateExtra
-	nameLast := min(spare, satSub16(24+labelRoom, nameWidth))
+	nameLast := min(spare, satSub16(24+labelRoom+optionalAgentRoom, nameWidth+nameExtra))
 	nameWidth += nameLast + nameExtra
 	tracks := make([]track, len(fields))
 	for index, field := range fields {

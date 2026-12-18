@@ -130,6 +130,9 @@ func labelChip(label BoardLabel, look Look) tui.Span {
 }
 
 type treeRowPaint struct {
+	lifting           bool
+	size              string
+	alignLabels       bool
 	source            *OpsTreeRow
 	label             *BoardLabel
 	expanded, last    bool
@@ -154,7 +157,7 @@ type paintedRow struct {
 }
 
 func (row *treeRowPaint) style(look Look, value tui.Style, attention bool) tui.Style {
-	idle := row.source.Activity != nil && row.source.Activity.Activity.Phase == PhaseIdle
+	idle := row.source.Activity != nil && row.source.Activity.Activity.Phase == PhaseIdle && !row.source.Activity.Waiting && (row.source.State == nil || *row.source.State != "blocked")
 	if idle && !row.selected && !row.unread && !attention && (value == look.role(clistyle.RoleText) || value == look.role(clistyle.RoleMuted)) {
 		value = look.role(clistyle.RoleDim)
 	}
@@ -219,7 +222,10 @@ func paintTreeRow(buffer *tui.Buffer, area tui.Rect, slots []fieldSlot, row *tre
 				if row.last {
 					corner = "└"
 				}
-				branch = "  " + corner + " "
+				branch = " " + corner + "─ "
+				if row.lifting {
+					branch = " ⇅  "
+				}
 				if row.folds {
 					if row.expanded {
 						branch += "▾ "
@@ -242,11 +248,14 @@ func paintTreeRow(buffer *tui.Buffer, area tui.Rect, slots []fieldSlot, row *tre
 				rect := tui.NewRect(cell.X+uint16(offset), cell.Y, 3, 1)
 				painted.label = &rect
 			}
+			// Give labels a fixed track on wider columns. A label
+			// change must not shift the member name under the pointer.
+			align := member && int(cell.Width) >= offset+17
 			lead, labelRoom := 0, 0
 			if row.source.Lead {
 				lead = 1
 			}
-			if showLabel {
+			if showLabel || (align && row.alignLabels) {
 				labelRoom = 4
 			}
 			nameWidth := max(int(cell.Width)-(1+clistyle.DisplayWidth(branch)+lead+labelRoom), 0)
@@ -261,7 +270,10 @@ func paintTreeRow(buffer *tui.Buffer, area tui.Rect, slots []fieldSlot, row *tre
 					first = clistyle.DisplayWidth(string(r))
 				}
 				minimum := first
-				if clistyle.DisplayWidth(name) > available {
+				if member && row.squads > 1 {
+					// Keep the membership count ahead of the optional open hint.
+					minimum = clistyle.DisplayWidth(name)
+				} else if clistyle.DisplayWidth(name) > available {
 					minimum++
 				}
 				if first > 0 && available >= minimum && nameWidth > hint.Width() {
@@ -272,7 +284,7 @@ func paintTreeRow(buffer *tui.Buffer, area tui.Rect, slots []fieldSlot, row *tre
 			if openHint != nil {
 				fitted = max(nameWidth-(openHint.Width()+1), 0)
 			}
-			labelText, gap, leadMark := "", "", ""
+			labelText, gap, leadMark := strings.Repeat(" ", labelRoom), "", strings.Repeat(" ", lead)
 			if showLabel {
 				labelText, gap = row.label.Glyph+" ", " "
 				if clistyle.DisplayWidth(row.label.Glyph) == 1 {
@@ -280,9 +292,15 @@ func paintTreeRow(buffer *tui.Buffer, area tui.Rect, slots []fieldSlot, row *tre
 				}
 			}
 			if row.source.Lead {
-				leadMark = "*"
+				leadMark = "✦"
 			}
-			line = tui.LineFromSpans(tui.StyledSpan(" ", look.role(clistyle.RoleMuted)), tui.StyledSpan(branch, look.role(clistyle.RoleText)),
+			rail := " "
+			if row.selected {
+				rail = "▌"
+			} else if row.unread {
+				rail = "•"
+			}
+			line = tui.LineFromSpans(tui.StyledSpan(rail, look.role(clistyle.RoleAccent)), tui.StyledSpan(branch, look.role(clistyle.RoleMuted)),
 				tui.RawSpan(labelText), tui.RawSpan(gap), tui.StyledSpan(leadMark, look.role(clistyle.RoleMuted)), tui.StyledSpan(fit(name, fitted), look.role(clistyle.RoleText)))
 		case FieldState:
 			primary := uint16(row.state.Width())
@@ -336,7 +354,19 @@ func paintTreeRow(buffer *tui.Buffer, area tui.Rect, slots []fieldSlot, row *tre
 				line.Spans[index].Style = line.Spans[index].Style.WithModifier(tui.ModifierBold)
 			}
 		}
-		if row.inConversation && slot.field == FieldAgent && len(line.Spans) > nameSpan {
+		if slot.field == FieldAgent && len(line.Spans) > nameSpan {
+			if row.source.Target.Kind == TargetSquad {
+				line.Spans[1].Style = look.role(clistyle.RoleAccent)
+				line.Spans[nameSpan].Style = look.role(clistyle.RoleAccent).WithModifier(tui.ModifierBold)
+			}
+			if row.source.Lead {
+				line.Spans[4].Style = look.role(clistyle.RoleWaiting)
+			}
+			if row.selected {
+				line.Spans[0].Style = look.role(clistyle.RoleAccent).WithModifier(tui.ModifierBold)
+			}
+		}
+		if (row.selected || row.inConversation) && slot.field == FieldAgent && len(line.Spans) > nameSpan {
 			line.Spans[nameSpan].Style = line.Spans[nameSpan].Style.WithModifier(tui.ModifierBold)
 		}
 		if slot.field == FieldAgent {
@@ -346,6 +376,10 @@ func paintTreeRow(buffer *tui.Buffer, area tui.Rect, slots []fieldSlot, row *tre
 			var work *tui.Line
 			if row.workHint != nil && padding > row.workHint.Width()+1 {
 				work = row.workHint
+			}
+			if row.size != "" && padding >= len(row.size)+4 && work == nil && openHint == nil {
+				name.Content = trimmed
+				line.Spans = append(line.Spans, tui.StyledSpan("  · "+row.size, look.role(clistyle.RoleMuted)))
 			}
 			if openHint != nil || work != nil {
 				name.Content = trimmed
@@ -364,6 +398,12 @@ func paintTreeRow(buffer *tui.Buffer, area tui.Rect, slots []fieldSlot, row *tre
 			}
 		}
 		tui.PaintLeft(buffer, cell, highlightLine(line, row.query))
+	}
+	switch {
+	case row.selected && !row.inConversation:
+		look.tintRow(buffer, area, look.wash(clistyle.RoleAccent, 28))
+	case row.source.Target.Kind == TargetSquad && !row.selected:
+		look.tintRow(buffer, area, look.wash(clistyle.RoleAccent, 7))
 	}
 	return painted
 }

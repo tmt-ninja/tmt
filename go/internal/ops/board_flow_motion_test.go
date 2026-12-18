@@ -30,15 +30,24 @@ func TestPulseTraceFlowPath(t *testing.T) {
 			mouse(at, tui.MouseMoved)
 			frame := draw()
 			label := fmt.Sprintf("%s ━━▸ %s", a.flowName(top.key.from), a.flowName(top.key.to))
-			if !bufferContains(frame, label) || bufferContains(before, label) {
-				t.Fatalf("no trace caption %q", label)
+			if bufferContains(frame, label) || bufferContains(before, label) || a.flow.heat.hovered != top.key || a.flow.heat.selected() != (flowRoute{}) {
+				t.Fatalf("hover took ownership of %q", label)
+			}
+			for _, route := range a.pulse.routes {
+				if route.sample == 0 {
+					t.Fatal("hover froze traffic")
+				}
+			}
+			mouse(at, tui.MouseDown)
+			frame = draw()
+			if !bufferContains(frame, label) {
+				t.Fatalf("no pinned trace caption %q", label)
 			}
 			for _, route := range a.pulse.routes {
 				if (route.sample != 0) != (route.key == top.key) {
 					t.Fatal("unrelated routes still animated while tracing")
 				}
 			}
-			mouse(at, tui.MouseDown)
 			mouse(0, tui.MouseMoved)
 			if !bufferContains(draw(), "◆ "+label) {
 				t.Fatal("pin did not survive pointer exit")
@@ -50,10 +59,11 @@ func TestPulseTraceFlowPath(t *testing.T) {
 			}
 			a.snapshot().Preferences.MotionOff = true
 			draw()
-			mouse(at, tui.MouseMoved)
+			mouse(at, tui.MouseDown)
 			if !bufferContains(draw(), label) || board.AnimationDelay() != 0 {
 				t.Fatal("reduced motion should allow static tracing")
 			}
+			mouse(at, tui.MouseDown)
 			mouse(0, tui.MouseMoved)
 			// A previously visible path must not survive a shrink to table mode.
 			small := tui.EmptyBuffer(tui.NewRect(0, 0, width, 8))
@@ -138,7 +148,7 @@ func TestPulseFlowViewPicker(t *testing.T) {
 				b.Input(tui.MouseInputEvent(tui.MouseEvent{Kind: tui.MouseDown, Button: tui.MouseLeft, Column: hit.X, Row: hit.Y}))
 			}
 			sample := a.flow.traffic
-			if !bufferContains(draw(36), "View  Lines ▾") {
+			if !bufferContains(draw(36), "● Lines") {
 				t.Fatal("no picker")
 			}
 			for _, mode := range []flowView{flowGlobe, flowLines} {
@@ -154,7 +164,7 @@ func TestPulseFlowViewPicker(t *testing.T) {
 				}
 				click(a.menu.surface.state.frame.List.Geometry[mode].Visible)
 				before := draw(36)
-				if a.menu != nil || !bufferContains(before, "View  "+flowViewNames[mode]+" ▾") || len(a.pulse.routes) == 0 || b.AnimationDelay() == 0 {
+				if a.menu != nil || !bufferContains(before, "● "+flowViewNames[mode]) || len(a.pulse.routes) == 0 || b.AnimationDelay() == 0 {
 					t.Fatalf("did not switch to %s", flowViewNames[mode])
 				}
 				switch mode {
@@ -254,7 +264,7 @@ func TestPulseGlobeDensity(t *testing.T) {
 		t.Fatal("rotation did not move the node between hemispheres")
 	}
 	b.Input(tui.KeyInputEvent(tui.KeyCode{Kind: tui.KeyRight}, 0))
-	if !bufferContains(draw(53), "2 agents   ·   1 routes   ‹ 2/2 ›") || len(a.pulse.routes) != 1 || a.pulse.routes[0].key != (flowRoute{"agent64", "agent00"}) {
+	if !bufferContains(draw(53), "2 agents   ·   1 route   ‹ 2/2 ›") || len(a.pulse.routes) != 1 || a.pulse.routes[0].key != (flowRoute{"agent64", "agent00"}) {
 		t.Fatal("lost overflow route")
 	}
 	b.Input(tui.KeyInputEvent(tui.KeyCode{Kind: tui.KeyLeft}, 0))
@@ -311,5 +321,150 @@ func TestPulseGlobeDelivery(t *testing.T) {
 	draw()
 	if b.AnimationDelay() != 0 || len(a.pulse.routes) != 1 {
 		t.Fatal("motion off lost static data or kept moving")
+	}
+}
+
+func TestFlowViewDirectSwitch(t *testing.T) {
+	for _, width := range []uint16{60, 80, 160, 210} {
+		for _, tab := range []OpsTab{TabAgents, TabActivity} {
+			a := liveScene(t, "live-flow", boardLooks()[0].look)
+			a.tab = tab
+			sample := a.flow.traffic
+			draw := func() *tui.Buffer {
+				b := tui.EmptyBuffer(tui.NewRect(0, 0, width, 36))
+				a.renderFrame(b)
+				return b
+			}
+			first := draw()
+			if !bufferContains(first, "Space") || !bufferContains(first, "● Lines") || !bufferContains(first, "○ 3D Globe") {
+				t.Fatalf("incomplete control %d tab %d", width, tab)
+			}
+			hits := a.flow.choices
+			for i, k := range " [] " {
+				a.key(plainKey(tui.CharKey(k)))
+				frame := draw()
+				if a.flow.view != flowView((i+1)%2) || a.menu != nil || a.flow.choices != hits || !bufferContains(frame, "● "+flowViewNames[a.flow.view]) || a.flow.traffic != sample || len(a.jobs) > 0 {
+					t.Fatalf("switch %q on %d, tab %d", k, width, tab)
+				}
+			}
+			for _, v := range []flowView{flowGlobe, flowLines} {
+				hit := hits[v]
+				a.mouse(tui.MouseEvent{Kind: tui.MouseMoved, Column: hit.X, Row: hit.Y})
+				if h := draw().At(hit.X, hit.Y); !h.Modifier.Contains(tui.ModifierUnderlined) {
+					t.Fatal("missing hover")
+				}
+				clickAt(a, hit)
+				draw()
+				if a.flow.view != v || a.menu != nil {
+					t.Fatal("not a direct switch")
+				}
+			}
+			a.key(plainKey(tui.CharKey('v')))
+			draw()
+			a.key(plainKey(tui.CharKey(']')))
+			if a.flow.view != flowLines {
+				t.Fatal("shortcut through overlay")
+			}
+		}
+	}
+	if flowShortcut(Bindings{"space": &Action{Verb: "test-custom"}}, "space") {
+		t.Fatal("advertised an unavailable key")
+	}
+}
+
+func TestFlowMeterFromMeasuredBuckets(t *testing.T) {
+	for _, look := range boardLooks() {
+		a := liveScene(t, "live-flow", look.look)
+		a.flow.view = flowGlobe
+		a.flow.history = false
+		a.flow.span = 60000
+		a.flow.buckets = make([]uint64, 61)
+		draw := func() *tui.Buffer {
+			b := tui.EmptyBuffer(tui.NewRect(0, 0, 188, 53))
+			a.renderFrame(b)
+			return b
+		}
+		empty := draw()
+		if len(a.pulse.meter.points) != 0 {
+			t.Fatal("empty buckets lit an meter")
+		}
+		a.flow.buckets[60] = 101
+		recent := draw()
+		if len(a.pulse.meter.points) == 0 || len(tui.Diff(empty, recent)) < 8 || a.pulse.meter.flash != 0 {
+			t.Fatal("missing measured history or false live burst")
+		}
+		age := func() float64 {
+			var n int
+			for _, pt := range a.pulse.meter.points {
+				n += int(pt.age)
+				if empty.Content[pt.at].Symbol != " " {
+					t.Fatal("data erased a foreground label")
+				}
+			}
+			return float64(n) / float64(len(a.pulse.meter.points))
+		}
+		if x := age(); x >= 50 {
+			t.Fatalf("newest bin at %v", x)
+		}
+		a.flow.buckets[60], a.flow.buckets[0] = 0, 101
+		if len(tui.Diff(recent, draw())) == 0 || len(a.pulse.meter.points) == 0 || age() <= 205 {
+			t.Fatal("older messages must move left")
+		}
+		a.flow.flights = map[flowRoute]uint64{{"core", "infra"}: meteredNow}
+		session := &BoardSession{app: a}
+		first := session.capturePulse(draw())
+		if a.pulse.meter.flash != meteredNow {
+			t.Fatal("missing gain pulse")
+		}
+		prev := slices.Clone(first.Content)
+		next := session.Animate(meteredNow + 540)
+		if !slices.Equal(first.Content, prev) || len(tui.Diff(first, next)) == 0 {
+			t.Fatal("previous buffer reused or no pulse")
+		}
+		n := uint64(550)
+		if alloc := testing.AllocsPerRun(30, func() { n += 60; session.Animate(meteredNow + n) }); alloc > 0 {
+			t.Fatalf("replay allocs: %f", alloc)
+		}
+		if len(tui.Diff(session.Animate(meteredNow+5000), a.pulse.base)) != 0 {
+			t.Fatal("stale pulse")
+		}
+		a.nowMS = meteredNow
+		a.flow.history = true
+		draw()
+		if a.pulse.meter.flash != 0 {
+			t.Fatal("history repeated a live gain")
+		}
+		a.snapshot().Preferences.MotionOff = true
+		still := draw()
+		if len(a.pulse.meter.points) > 0 || session.AnimationDelay() != 0 || len(tui.Diff(still, empty)) == 0 {
+			t.Fatal("static history missing or moving")
+		}
+		a.snapshot().Preferences.MotionOff = false
+		a.flow.failed = true
+		draw()
+		if len(a.pulse.meter.points) > 0 {
+			t.Fatal("failed sample animated")
+		}
+		a.flow.failed = false
+		a.flow.span = 3600000
+		draw()
+		if len(a.pulse.meter.points) > 0 {
+			t.Fatal("mislabelled history")
+		}
+	}
+}
+
+func TestFlowViewQuietGlobe(t *testing.T) {
+	a := liveScene(t, "live-flow", boardLooks()[0].look)
+	a.flow.view = flowGlobe
+	traffic, err := newExchangeTraffic(0, meteredNow, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.flow.apply(traffic, meteredNow)
+	frame := tui.EmptyBuffer(tui.NewRect(0, 0, 100, 34))
+	a.renderFrame(frame)
+	if !bufferContains(frame, "No identified routes") || a.flow.page != 0 || len(a.pulse.routes) > 0 || len(a.pulse.meter.points) > 0 || a.flow.routes.globe == nil {
+		t.Fatal("empty globe displayed a route, emitted light or lost its geometry")
 	}
 }

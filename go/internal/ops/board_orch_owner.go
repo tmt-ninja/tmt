@@ -105,6 +105,7 @@ func (a *boardApp) paintOwnerPage(buffer *tui.Buffer, body tui.Rect) {
 	}
 	document, failure, ok := a.ownerDocument()
 	if !ok {
+		text(body.Y, tui.StyledLine("Reading Digest owner…", look.role(clistyle.RoleMuted)))
 		return
 	}
 	if failure != nil {
@@ -113,8 +114,19 @@ func (a *boardApp) paintOwnerPage(buffer *tui.Buffer, body tui.Rect) {
 	}
 	if document == nil || document.Owner == nil {
 		text(body.Y, tui.StyledLine("No agent is tuning Digest yet.", look.role(clistyle.RoleText)))
-		text(body.Y+1, tui.StyledLine("Pick one: it reads usage, suggests rule changes here, and you apply them.", look.role(clistyle.RoleMuted)))
-		if y := body.Y + 3; y < body.Bottom() {
+		text(body.Y+1, tui.StyledLine("Pick an agent to review delivery patterns.", look.role(clistyle.RoleMuted)))
+		if y := body.Y + 3; y < body.Bottom() && a.orch.followNow {
+			if body.Height >= 10 {
+				guide := body
+				takeTop(&guide, 6)
+				paintSectionRule(buffer, takeTop(&guide, 1), "Handoff draft", tui.RawLine("Review before sending"), false, look)
+				for _, line := range noteWrap(ownerGuide, int(guide.Width)-4) {
+					if guide.Height == 0 {
+						break
+					}
+					a.deckText(buffer, takeTop(&guide, 1), "  "+line, clistyle.RoleMuted)
+				}
+			}
 			button := " Choose agent… "
 			text(y, tui.LineFromSpans(tui.StyledSpan(button, look.role(clistyle.RoleSelection)), tui.RawSpan("   "),
 				tui.StyledSpan("o", look.role(clistyle.RoleAccent)), tui.StyledSpan(" choose", look.role(clistyle.RoleMuted))))
@@ -164,6 +176,10 @@ func (a *boardApp) paintOwnerPage(buffer *tui.Buffer, body tui.Rect) {
 	height := func(lines []string) uint16 { return uint16(len(lines)) + 3 }
 	selected := min(state.ownerCard, max(len(cards)-1, 0))
 	// The selected card keeps its rows; the conversation shows its latest lines above it.
+	if len(cards) == 0 && len(said) == 0 {
+		text(body.Y, tui.StyledLine("No open suggestions.", look.role(clistyle.RoleMuted)))
+		text(body.Y+2, tui.StyledLine("Enter   Message "+singleLine(owner.Name), look.role(clistyle.RoleAccent)))
+	}
 	var cardRows uint16
 	if len(cards) > 0 {
 		cardRows = height(cards[selected])
@@ -215,18 +231,23 @@ func (a *boardApp) paintOwnerPage(buffer *tui.Buffer, body tui.Rect) {
 			tui.PaintLeft(buffer, tui.NewRect(area.X+2, y+1+uint16(offset), satSub16(area.Width, 4), 1), tui.StyledLine(line, look.role(clistyle.RoleText)))
 		}
 		buttons := y + h - 2
-		apply := tui.NewRect(area.X+2, buttons, 7, 1)
+		apply := tui.NewRect(area.X+2, buttons, 10, 1)
 		dismiss := tui.NewRect(apply.Right()+2, buttons, 9, 1)
-		button := func(selected bool) tui.Style {
-			if selected {
+		button := func(rect tui.Rect) tui.Style {
+			if rect == a.pointerCue {
+				return look.focusStyle()
+			}
+			if rect == apply && chosen {
 				return look.role(clistyle.RoleSelection)
 			}
 			return look.role(clistyle.RoleKeycap)
 		}
-		tui.PaintLeft(buffer, apply, tui.StyledLine(" Apply ", button(chosen)))
-		tui.PaintLeft(buffer, dismiss, tui.StyledLine(" Dismiss ", button(false)))
-		state.hits = append(state.hits, orchHit{area, orchControl{kind: controlOwnerCard, index: index}},
-			orchHit{apply, orchControl{kind: controlOwnerApply, index: index}}, orchHit{dismiss, orchControl{kind: controlOwnerDismiss, index: index}})
+		tui.PaintLeft(buffer, apply, tui.StyledLine(" Preview… ", button(apply)))
+		tui.PaintLeft(buffer, dismiss, tui.StyledLine(" Dismiss ", button(dismiss)))
+		// Pointer lookup is first-match. Buttons must precede the card.
+		state.hits = append(state.hits, orchHit{apply, orchControl{kind: controlOwnerApply, index: index}},
+			orchHit{dismiss, orchControl{kind: controlOwnerDismiss, index: index}},
+			orchHit{area, orchControl{kind: controlOwnerCard, index: index}})
 		y += h
 	}
 }
@@ -271,6 +292,10 @@ func (a *boardApp) ownerBound(name string) bool {
 
 func (a *boardApp) ownerControl(control orchControl) {
 	a.orch.section, a.orch.deck = sectionDeck, deckOwner
+	if !a.orch.followNow && control.kind != controlOwnerCard {
+		a.say("Return to Now before changing the Digest owner or suggestions.")
+		return
+	}
 	document, failure, ok := a.ownerDocument()
 	if !ok || failure != nil || document == nil {
 		a.say("The Digest owner is not read yet; refresh first.")
@@ -306,13 +331,14 @@ func (a *boardApp) ownerControl(control orchControl) {
 				id: fmt.Sprintf("digest-owner:%d:%s\x00%s", revision, member.ID, member.Name)})
 		}
 		if owner != nil {
-			entries = append(entries, boardMenuEntry{separator: true, label: "No owner", kind: choiceAction, id: fmt.Sprintf("digest-owner:%d:", revision)})
+			entries = append(entries, boardMenuEntry{label: "Remove current owner…", kind: choiceAction, id: fmt.Sprintf("digest-owner:%d:", revision)})
 		}
 		if len(entries) == 0 {
 			a.say("No agent is observed to choose.")
 			return
 		}
 		a.menu = &boardMenu{title: "Digest owner · choose agent", entries: entries}
+		a.menu.allowFilter(nil)
 	case controlOwnerCard:
 		a.orch.ownerCard = control.index
 	case controlOwnerApply:
@@ -332,7 +358,15 @@ func (a *boardApp) ownerControl(control orchControl) {
 			a.say("No suggestion is selected.")
 			return
 		}
-		a.ownerSettle(chosen.ID, nil)
+		id, rev := chosen.ID, document.Revision
+		a.confirmWith("Dismiss suggestion?", []string{singleLine(chosen.PlanName) + "  ·  " + singleLine(chosen.ByName), "The rule will not change."}, "Dismiss", false, func(a *boardApp) {
+			doc, err, ok := a.ownerDocument()
+			if !ok || err != nil || doc == nil || doc.Revision != rev || !a.orch.followNow || !slices.ContainsFunc(a.ownerOpenCards(), func(c *DigestSuggestion) bool { return c.ID == id }) {
+				a.say("Suggestions changed. Check the current list.")
+				return
+			}
+			a.ownerSettle(id, nil)
+		})
 	}
 }
 
@@ -350,6 +384,30 @@ func (a *boardApp) ownerChosen(choice string) {
 	if id, name, ok := strings.Cut(rest, "\x00"); ok {
 		owner = &DigestOwner{ID: id, Name: name}
 	}
+	title, action := "Remove Digest owner?", "Remove"
+	lines := []string{"No agent will be assigned. Delivery rules stay in effect."}
+	if owner != nil {
+		title, action = "Assign "+singleLine(owner.Name)+"?", "Assign"
+		lines = []string{"This agent will suggest Digest changes for your review.", "You still approve the rules. No message is sent now."}
+	}
+	a.confirmWith(title, lines, action, false, func(a *boardApp) {
+		doc, err, ok := a.ownerDocument()
+		if !ok || err != nil || doc == nil || doc.Revision != revision || !a.orch.followNow {
+			a.say("Owner changed. Refresh and choose again.")
+			return
+		}
+		if owner != nil {
+			snap := a.snapshot()
+			if snap == nil || snap.Roster.Members[owner.ID] == nil || snap.Roster.Members[owner.ID].Name != owner.Name {
+				a.say("This agent changed. Refresh and choose again.")
+				return
+			}
+		}
+		a.assignOwner(revision, owner)
+	})
+}
+
+func (a *boardApp) assignOwner(revision uint64, owner *DigestOwner) {
 	a.submit("", func(core *Core) func(*boardApp) {
 		person, err := digestPerson(core)
 		if err == nil {
@@ -421,9 +479,15 @@ func (a *boardApp) ownerTalkTo(owner *DigestOwner, guide string) {
 	var target *OpsTarget
 	if snapshot != nil {
 		for row := range snapshot.Rows {
-			if row.Kind == TargetMember && row.Identity == owner.ID {
+			if row.Kind != TargetMember || row.Identity != owner.ID {
+				continue
+			}
+			if a.workspace.Selected != nil && row == *a.workspace.Selected {
 				target = &row
 				break
+			}
+			if target == nil || row.Room < target.Room {
+				target = &row
 			}
 		}
 	}
@@ -431,9 +495,19 @@ func (a *boardApp) ownerTalkTo(owner *DigestOwner, guide string) {
 		a.say(owner.Name + " is not observed in Agents.")
 		return
 	}
-	a.workspace.Selected = target
+	if a.modalOpen() || a.input != nil {
+		a.say("Finish the open editor before messaging the owner.")
+		return
+	}
+	fromActivity := a.tab == TabActivity
+	a.showConversation(*target)
+	a.returnToActivity = fromActivity
 	a.composeMessage()
-	if guide != "" && a.input != nil {
+	if guide != "" && a.input != nil && a.input.target != nil && *a.input.target == *target {
+		if a.input.text.String() != "" || len(a.input.inlineQuotes) > 0 {
+			a.say("Your saved draft is open. The owner guide was not inserted.")
+			return
+		}
 		a.input.text = tui.NewEditor(guide)
 	}
 }

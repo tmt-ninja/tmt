@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/tui"
@@ -141,5 +142,277 @@ func TestClickingEditsCancelClosesIt(t *testing.T) {
 	clickAt(app, *last)
 	if app.newMember != nil && app.newMember.shown {
 		t.Fatal("Cancel closes Edit")
+	}
+}
+
+func TestAgentsQuickControls(t *testing.T) {
+	for _, look := range boardLooks() {
+		for _, size := range [][2]uint16{{188, 53}, {160, 36}, {100, 32}, {80, 24}, {60, 24}} {
+			a := sceneCaseAt(t, "usage-auto", look.look, size)
+			draw := func() { a.renderFrame(tui.EmptyBuffer(tui.NewRect(0, 0, size[0], size[1]))) }
+			draw()
+			if size[0] >= 160 {
+				jump := a.agentPulse[2]
+				if jump.area.IsEmpty() || jump.area.Bottom() > a.columns.area.Y {
+					t.Fatalf("%v: missing working rail or hit overlap", size)
+				}
+				before := *a.workspace.Selected
+				clickAt(a, jump.area)
+				if *a.workspace.Selected != jump.target || before == *a.workspace.Selected {
+					t.Fatalf("%v: jump %v -> %v want %v", size, before, a.workspace.Selected, jump.target)
+				}
+				draw()
+				var label tui.Rect
+				for _, c := range a.agentDock {
+					if c.action == "MemberLabel" {
+						label = c.area
+					}
+				}
+				if label.IsEmpty() {
+					t.Fatal("missing label button")
+				}
+				a.workspace.Selected = &before
+				clickAt(a, label)
+				if a.menu != nil {
+					t.Fatal("stale action changed the new selection")
+				}
+				draw()
+				clickAt(a, label)
+				if a.menu == nil || a.menu.entries[0].label != "In progress" {
+					t.Fatalf("status menu: %+v", a.menu)
+				}
+			}
+			for _, scene := range []string{"new-member-form", "edit-member-form", "close-member-confirm", "crud-rename-fields", "tmux-setup-return"} {
+				a = sceneCaseAt(t, scene, look.look, size)
+				draw()
+				pressKey(a, tui.KeyTab, 0)
+				draw()
+				pressKey(a, tui.KeyBackTab, 0)
+				draw()
+				if a.pointerCue != (tui.Rect{}) {
+					t.Fatal("keyboard left a pointer cue")
+				}
+			}
+		}
+	}
+}
+
+func TestAgentsDriverPopover(t *testing.T) {
+	a := sceneBoard(t, boardLooks()[0].look)
+	a.driverKeys = &KeyObservation{Driver: KeyTmux}
+	drawScene(a)
+	a.key(plainKey(tui.CharKey('i')))
+	drawScene(a)
+	f := a.terminalKeys
+	if f == nil || a.driverChipArea == nil || f.hits.Outer.Y != a.driverChipArea.Bottom() || f.hits.Outer.Right() != a.driverChipArea.Right() {
+		t.Fatal("setup must open under the driver chip")
+	}
+	clickAt(a, f.hits.Fields[2])
+	drawScene(a)
+	pressKey(a, tui.KeyTab, 0)
+	drawScene(a)
+	if a.inputCaret == nil || !f.hits.Fields[4].Contains(*a.inputCaret) {
+		t.Fatal("missing custom key caret")
+	}
+	row := f.hits.Fields[6]
+	clickAt(a, tui.NewRect(row.X+36, row.Y, 1, 1))
+	if f.action != 1 {
+		t.Fatal("right-side click must advance one action")
+	}
+	clickAt(a, f.hits.Fields[1])
+	drawScene(a)
+	pressKey(a, tui.KeyTab, 0)
+	if f.returnChoice != 1 || f.state.Focus != (tui.Focus{Kind: tui.FocusButtons}) {
+		t.Fatal("Tab changed the chosen return key")
+	}
+	pressKey(a, tui.KeyEnter, 0)
+	drawScene(a)
+	if f.page != keysJump {
+		t.Fatal("expected jump preview")
+	}
+	pressKey(a, tui.KeyEsc, 0)
+	drawScene(a)
+	if f.page != keysReturn || f.returnChoice != 1 {
+		t.Fatal("Esc lost key")
+	}
+	clickAt(a, *f.hits.Buttons[2])
+	if a.terminalKeys != nil || a.menu == nil || a.menu.title != "Terminal keys" {
+		t.Fatal("advanced keys inaccessible")
+	}
+}
+
+func TestAgentsDialogHoverIsNotApproval(t *testing.T) {
+	a := sceneCase(t, "close-member-confirm", boardLooks()[0].look)
+	drawScene(a)
+	d := a.form
+	h := d.close.hits
+	r := *h.Buttons[0]
+	before := d.review.Focus
+	a.mouse(tui.MouseEvent{Kind: tui.MouseMoved, Column: r.X, Row: r.Y})
+	drawScene(a)
+	if a.pointerCue != r || before != d.review.Focus || d.close.painted[before.Index] != actCancel {
+		t.Fatalf("hovered delete stole focus: %v %v %v", a.pointerCue, before, d.review.Focus)
+	}
+	pressKey(a, tui.KeyTab, 0)
+	if d.close.painted[d.review.Focus.Index] != actDelete {
+		t.Fatal("Tab did not reach delete")
+	}
+	pressKey(a, tui.KeyTab, tui.KeyModShift)
+	pressKey(a, tui.KeyEnter, 0)
+	if len(a.TakeJobs()) != 0 || a.form != nil && a.form.shown {
+		t.Fatal("expected cancel without any submitted job")
+	}
+}
+
+func TestAgentsHostPresetsStayAnchored(t *testing.T) {
+	a := sceneBoard(t, boardLooks()[0].look)
+	a.driver = "tmux"
+	a.driverKeys = &KeyObservation{Driver: KeyTmux, ReturnKey: ptr("C-b G")}
+	a.workspace.Selected = ptr(memberTarget(ptr(sceneRoom), sceneMember))
+	drawScene(a)
+	cfg, err := configAt(t, sceneConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o, err := openHostActionOverlay(cfg, a.hostActionSelection(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o.hostList(true)
+	a.settings = o
+	drawScene(a)
+	if o.ui.frame == nil || o.ui.frame.List == nil || a.driverChipArea == nil || o.ui.frame.Areas.Outer.Y != a.driverChipArea.Bottom() {
+		t.Fatal("z presets must stay under the toolbar")
+	}
+	for _, row := range o.ui.frame.List.Geometry {
+		if row.ID == "pick:host-right" {
+			clickAt(a, row.Visible)
+			drawScene(a)
+			if o.editing == nil || o.prompt.frame.Areas.Outer.Y != a.driverChipArea.Bottom() || o.editing.text != "swap right" {
+				t.Fatal("preset did not preview in place")
+			}
+			if len(o.host.buttons) != 4 || o.host.buttons[1] == nil {
+				t.Fatal("missing preview controls")
+			}
+			pressKey(a, tui.KeyTab, 0)
+			if o.host.footerFocus != 1 {
+				t.Fatal("Tab did not reach Save")
+			}
+			pressKey(a, tui.KeyTab, 0)
+			if o.host.footerFocus != 2 {
+				t.Fatal("Tab did not reach Back")
+			}
+			pressKey(a, tui.KeyEnter, 0)
+			if o.editing != nil {
+				t.Fatal("Enter on Back should not save")
+			}
+			drawScene(a)
+			pressKey(a, tui.KeyEnter, 0)
+			drawScene(a)
+			clickAt(a, *o.host.buttons[1])
+			if o.editing != nil || a.settings == nil || len(a.TakeJobs()) > 0 {
+				t.Fatal("Esc must return without a write")
+			}
+			return
+		}
+	}
+	t.Fatal("missing swap preset")
+}
+
+func TestAgentsProfileAndPeek(t *testing.T) {
+	a := populatedBoard(t, boardLooks()[0].look, 2, 8)
+	a.workspaceSelect(3)
+	before := *a.workspace.Selected
+	screen := screenOf(a, 160, 36)
+	if !strings.Contains(screen, "Bounded observed task") || !strings.Contains(screen, "blocked") {
+		t.Fatal("missing empty Talk assignment or explicit blocked state")
+	}
+	r := a.agentPulse[0]
+	a.mouse(tui.MouseEvent{Kind: tui.MouseMoved, Row: r.area.Y, Column: r.area.X})
+	if s := screenOf(a, 160, 36); !strings.Contains(s, "Click to jump") || *a.workspace.Selected != before {
+		t.Fatal("hover moved the current selection or lost the preview")
+	}
+	a.openMemberLabel()
+	drawScene(a)
+	a.workspaceSelect(4)
+	a.jobs = nil
+	pressKey(a, tui.KeyEnter, 0)
+	if len(a.jobs) > 0 || a.menu != nil {
+		t.Fatal("a stale label menu may not modify a different member")
+	}
+	a = sceneCase(t, "sent-replied", boardLooks()[0].look)
+	if s := screenOf(a, 160, 36); !strings.Contains(s, sentReply) || strings.Contains(s, "No messages here yet") {
+		t.Fatal("profile covered a conversation")
+	}
+}
+
+func TestAgentsFormCaretFollowsFocus(t *testing.T) {
+	for _, scene := range []string{"edit-member-form", "new-member-form"} {
+		a := sceneCase(t, scene, boardLooks()[0].look)
+		drawScene(a)
+		if a.inputCaret == nil || a.inputBand == nil || !a.inputBand.Contains(*a.inputCaret) {
+			t.Fatalf("%s: missing name caret", scene)
+		}
+		pressKey(a, tui.KeyLeft, 0)
+		drawScene(a)
+		pressKey(a, tui.KeyTab, 0)
+		drawScene(a)
+		pressKey(a, tui.KeyBackTab, 0)
+		drawScene(a)
+		if a.inputCaret == nil {
+			t.Fatalf("%s: lost caret", scene)
+		}
+	}
+}
+
+func TestAgentsCompactPoolAndSquadNavigation(t *testing.T) {
+	for _, size := range [][2]uint16{{80, 24}, {100, 26}, {160, 36}, {188, 53}} {
+		a := populatedBoard(t, studioLook(boardLooks()[0].look), 3, 15)
+		a.workspace.Selected = ptr(poolTarget())
+		screen := screenOf(a, size[0], size[1])
+		n := 0
+		for _, hit := range a.hits {
+			if hit.kind == hitRow {
+				n++
+			}
+		}
+		if n < 4 || !strings.Contains(screen, "p Palette") || !strings.Contains(screen, "Select a row to open") || strings.Contains(screen, "No current recipient") {
+			t.Fatalf("%v: %d roster rows\n%s", size, n, screen)
+		}
+		find := func(kind workspaceHitKind) workspaceActionHit {
+			t.Helper()
+			for _, h := range a.workspaceActions {
+				if h.kind == kind {
+					return h
+				}
+			}
+			t.Fatalf("%v: missing %d\n%s", size, kind, screen)
+			return workspaceActionHit{}
+		}
+		hit := find(hitPoolEntry)
+		a.workspaceSelect(3)
+		other := *a.workspace.Selected
+		clickAt(a, hit.area)
+		if *a.workspace.Selected != other {
+			t.Fatal("stale pool click changed the selection")
+		}
+		a.workspace.Selected = ptr(poolTarget())
+		screenOf(a, size[0], size[1])
+		clickAt(a, hit.area)
+		if *a.workspace.Selected != hit.destination {
+			t.Fatalf("%v: did not open the painted squad", size)
+		}
+		screen = screenOf(a, size[0], size[1])
+		timer := find(hitSquadTimers)
+		check := find(hitRoomChecklist)
+		if check.owner != hit.destination || timer.owner != hit.destination {
+			t.Fatal("chips refer to another squad")
+		}
+		a.workspaceSelect(3)
+		a.jobs = nil
+		clickAt(a, timer.area)
+		if a.modalOpen() || len(a.jobs) != 0 {
+			t.Fatal("stale timers opened")
+		}
 	}
 }

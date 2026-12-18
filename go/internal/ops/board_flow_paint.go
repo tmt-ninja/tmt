@@ -86,7 +86,10 @@ func (f *liveFlow) projectRoutes() *flowRoutes {
 
 func (a *boardApp) paintFlow(b *tui.Buffer, r, footer tui.Rect, u liveUsage) {
 	f := &a.flow
-	f.heat.hits = nil
+	f.heat.hits = map[tui.Rect]flowRoute{}
+	f.captionHit = tui.Rect{}
+	f.members = f.members[:0]
+	f.onScreen = f.onScreen[:0]
 	f.heat.area = tui.Rect{}
 	muted := a.role(clistyle.RoleMuted)
 	title := a.role(clistyle.RoleAccent).WithModifier(tui.ModifierBold)
@@ -95,7 +98,36 @@ func (a *boardApp) paintFlow(b *tui.Buffer, r, footer tui.Rect, u liveUsage) {
 			tui.PaintLeft(b, tui.NewRect(r.X, y, r.Width, 1), tui.StyledLine(s, style))
 		}
 	}
-	line(footer, footer.Y, " H Live / History   ← → Page   1 Agents   2 Activity   Esc Back   q Quit    ● New   › Volume   ▰ TOK / "+a.liveWindowLabel()+"   ━ Messages / "+a.flowLabel()+"   ~ Partial", muted)
+	controls := " H Live / History   ← → Page   Esc Back   q Quit"
+	if a.bindings()["W"] == nil {
+		controls = " W Range  " + controls
+	}
+	if f.view == flowGlobe {
+		caption := "c Hide text"
+		if a.hideFlowText {
+			caption = "c Show text"
+		}
+		if footer.Width >= 13 && footer.Height > 0 {
+			f.captionHit = tui.NewRect(footer.X+1, footer.Y, uint16(len(caption)), 1)
+		}
+		if footer.Width < 100 {
+			controls = " " + caption + "   W Range   H History   ↑↓ Turn   ←→ Page   Esc Back"
+			if a.bindings()["W"] != nil {
+				controls = strings.Replace(controls, "   W Range", "", 1)
+			}
+		} else {
+			controls = " " + caption + "  " + controls + "    ↑↓ Rotate   Traffic · newest →"
+		}
+	}
+	for _, part := range []string{"    ● New   › Volume", "   1 Agents   2 Activity", "   ▰ TOK / " + a.liveWindowLabel() + "   ━ Messages / " + a.flowLabel() + "   ~ Partial"} {
+		if clistyle.DisplayWidth(controls+part) <= int(footer.Width) {
+			controls += part
+		}
+	}
+	line(footer, footer.Y, controls, muted)
+	if !f.captionHit.IsEmpty() {
+		b.At(f.captionHit.X, f.captionHit.Y).SetStyle(a.role(clistyle.RoleAccent).WithModifier(tui.ModifierBold))
+	}
 	if r.IsEmpty() {
 		return
 	}
@@ -115,23 +147,33 @@ func (a *boardApp) paintFlow(b *tui.Buffer, r, footer tui.Rect, u liveUsage) {
 	if live {
 		mode = "LIVE " + a.flowLabel()
 	}
-	extra, status := "", a.flowLabel()
+	extra, status := "", ""
 	if a.liveWindow() > liveHourMS {
-		status += " rounded to 30m"
+		status = "rounded to 30m · "
 	}
 	if f.failed {
-		status = "STALE · retrying"
+		status = "STALE · retrying · "
 		title = a.role(clistyle.RoleWaiting).WithModifier(tui.ModifierBold)
 	}
 	if unknown > 0 {
 		extra = fmt.Sprintf(" (%d unnamed)", unknown)
 	}
 	stamp := time.UnixMilli(int64(f.traffic.observedAtMS)).UTC().Format("15:04:05")
-	line(r, r.Y, fmt.Sprintf(" %s   ╱   %s · %d messages%s · %d routes   ╱   %d senders → %d receivers   ╱   %s UTC", mode, status, total, extra, len(edges), len(sent), len(received), stamp), title)
+	summary := fmt.Sprintf(" %s   ╱   %s%d messages%s · %d routes", mode, status, total, extra, len(edges))
+	for _, part := range []string{fmt.Sprintf("   ╱   %d senders → %d receivers", len(sent), len(received)), "   ╱   " + stamp + " UTC"} {
+		if clistyle.DisplayWidth(summary+part) <= int(r.Width) {
+			summary += part
+		}
+	}
+	line(r, r.Y, summary, title)
 	if r.Height < 4 {
 		return
 	}
 	if len(edges) == 0 {
+		if f.view == flowGlobe && r.Height >= 10 && r.Width >= 40 {
+			a.paintFlowGlobe(b, r, sent, received, live, u)
+			return
+		}
 		line(r, r.Y+2, " No identified routes in this window.", muted)
 		if r.Height >= 8 && r.Width >= 45 {
 			a.paintAgentPanel(b, tui.NewRect(r.X, r.Y+4, r.Width, 4), u, 0, false)
@@ -155,7 +197,7 @@ func (a *boardApp) paintFlow(b *tui.Buffer, r, footer tui.Rect, u liveUsage) {
 	compact := r.Height <= 3 || r.Width < 40
 	if !compact {
 		if f.view == flowGlobe && r.Height >= 10 {
-			a.paintFlowGlobe(b, r, sent, received, live)
+			a.paintFlowGlobe(b, r, sent, received, live, u)
 		} else {
 			a.paintFlowGraph(b, r, eligible, sent, received, live, u)
 		}
@@ -187,7 +229,17 @@ func (a *boardApp) paintFlow(b *tui.Buffer, r, footer tui.Rect, u liveUsage) {
 			row.X += bar
 			row.Width -= bar
 		}
-		line(row, y, fmt.Sprintf(" %s → %s  %d", a.flowName(e.from), a.flowName(e.to), e.count), a.role(clistyle.RoleText))
+		from, to := a.flowName(e.from), a.flowName(e.to)
+		line(row, y, fmt.Sprintf(" %s → %s  %d", from, to, e.count), a.role(clistyle.RoleText))
+		x := row.X + 1
+		for _, id := range []string{e.from, e.to} {
+			w := clistyle.DisplayWidth(a.flowName(id))
+			if int(x)+w > int(row.Right()) {
+				break
+			}
+			a.flowMember(b, tui.NewRect(x, y, uint16(w), 1), id)
+			x += uint16(w) + 3
+		}
 	}
 }
 
@@ -258,6 +310,8 @@ func (a *boardApp) paintFlowGraph(b *tui.Buffer, r tui.Rect, edges []flowEdge, s
 			b.SetString(col, y, fit(a.flowName(id), int(width)), strong)
 			b.SetString(col+side-9, y, fmt.Sprintf("%7s", liveCompact(counts[id])), strong)
 			b.SetString(at, y, arrow, strong)
+			a.flowMember(b, tui.NewRect(col, y, width, 1), id)
+			a.flowMember(b, tui.NewRect(at, y, 1, 1), id)
 			reading, known := u.rows[id]
 			if wide {
 				tok := "·"

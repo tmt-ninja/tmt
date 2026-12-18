@@ -281,9 +281,13 @@ func debugActions(hits []workspaceActionHit) string {
 				panic("unexpected oracle host binding")
 			}
 			choice = fmt.Sprintf("Action(Action { verb: Jump, args: [], text: %q })", h.action.Text)
+		case hitSquadTimers:
+			choice = "SquadTimers"
+		case hitSquadIdle:
+			choice = "SquadIdle"
 		case hitRoomChecklist:
 			choice = fmt.Sprintf("RoomChecklist(%q)", h.owner.Room)
-		case hitUsageMember:
+		case hitPoolEntry, hitUsageMember:
 			choice = "WorkspaceTarget(" + target(h.destination) + ")"
 		}
 		rows = append(rows, fmt.Sprintf("(%s, %s, %s)", debugRect(h.area), target(h.owner), choice))

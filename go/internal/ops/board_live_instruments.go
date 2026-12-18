@@ -129,6 +129,10 @@ func paintLiveNumber(b *tui.Buffer, r tui.Rect, label string, style tui.Style) {
 }
 
 func (a *boardApp) instruments(screen tui.Rect) bool {
+	return (a.flow.open || a.tab != TabActivity || a.orch.section == sectionChart && !a.showImpact()) && a.instrumentSpace(screen)
+}
+
+func (a *boardApp) instrumentSpace(screen tui.Rect) bool {
 	return screen.Width >= 88 && screen.Height >= 26 && a.liveBoard() && !a.isFramed()
 }
 

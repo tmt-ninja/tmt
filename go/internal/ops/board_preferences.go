@@ -283,13 +283,25 @@ type WorkspaceLabels struct {
 	Members     map[string]string
 }
 
+func (l WorkspaceLabels) assigned(id string) *BoardLabel {
+	if label, ok := l.Members[id]; ok {
+		for i := range l.Definitions {
+			if l.Definitions[i].ID == label {
+				return &l.Definitions[i]
+			}
+		}
+	}
+	return nil
+}
+
 func defaultLabels() WorkspaceLabels {
 	return WorkspaceLabels{Definitions: []BoardLabel{
-		{"pr", "P", "waiting", "PR"},
-		{"review", "R", "unread", "review"},
-		{"waiting", "W", "muted", "waiting"},
-		{"blocked", "!", "blocked", "blocked"},
-		{"watch", "★", "working", "watch"},
+		{"working", "●", "working", "In progress"},
+		{"review", "◇", "magenta", "In review"},
+		{"waiting", "◷", "waiting", "Waiting"},
+		{"blocked", "✕", "blocked", "Blocked"},
+		{"done", "✓", "cyan", "Done"},
+		{"paused", "Ⅱ", "muted", "Paused"},
 	}, Members: map[string]string{}}
 }
 
@@ -405,7 +417,18 @@ func (c *Config) WorkspaceLabels() (WorkspaceLabels, *SquadError) {
 			if !ok {
 				return labels, invalidConfig("Member label IDs must be text.")
 			}
+			// An implicit old label remains available for as long as it is assigned.
 			known := slices.ContainsFunc(labels.Definitions, func(definition BoardLabel) bool { return definition.ID == label })
+			if !known && table.Get("definitions") == nil {
+				switch label {
+				case "pr":
+					labels.Definitions = append(labels.Definitions, BoardLabel{"pr", "P", "waiting", "PR"})
+					known = true
+				case "watch":
+					labels.Definitions = append(labels.Definitions, BoardLabel{"watch", "★", "working", "watch"})
+					known = true
+				}
+			}
 			if !canonicalIdentity(id) || !known {
 				return labels, invalidConfig("A member label requires a canonical identity UUID and an existing label ID.")
 			}

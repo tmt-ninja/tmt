@@ -324,7 +324,7 @@ func (o *settingsOverlay) entry(key string) *BoardSetting {
 	return nil
 }
 
-func settingsTemplate(keyWidth, sourceWidth int, role string, hostTitle, squadTitle *string) *tui.SurfaceTemplate[struct{}] {
+func settingsTemplate(keyWidth, sourceWidth int, role string, hostTitle, squadTitle *string, quick bool) *tui.SurfaceTemplate[struct{}] {
 	title := "settings · Enter edit · * read-only"
 	if squadTitle != nil {
 		title = strings.NewReplacer("&", "&amp;", "<", "&lt;", `"`, "&quot;").Replace(*squadTitle)
@@ -335,6 +335,9 @@ func settingsTemplate(keyWidth, sourceWidth int, role string, hostTitle, squadTi
 	if hostTitle != nil {
 		title, query, saved = *hostTitle, "", `<tmt-text bind="$.saved_path" token="dim" class="truncate-middle"/>`
 		reference = `<tmt-text token="dim" wrap="true">Parameters: {row:/pane/id} · {ops:/runningDriver} · {board_pane}; {{ }} for braces</tmt-text>`
+	}
+	if quick {
+		reference, saved = "", ""
 	}
 	grid := fmt.Sprintf("grid grid-cols-[1_1_%d_1fr_%d] gap-x-1 shrink-0", keyWidth, sourceWidth)
 	list := `<tmt-row class="flex-col"><tmt-repeat each="row.lines" as="line"><tmt-row id-bind="line.id" class="` + grid + `"><tmt-text bind="line.cursor"/><tmt-text id="mark" bind="line.mark"/><tmt-text id="name" bind="line.name" token="accent" class="truncate-middle"/><tmt-text id="value" bind="line.value" token="text" wrap="true"/><tmt-text bind="line.source" token="dim" class="truncate-middle"/></tmt-row></tmt-repeat><tmt-repeat each="row.provider_lines" as="line"><tmt-row id-bind="line.id" class="grid grid-cols-[11_1fr_8] gap-x-1 shrink-0"><tmt-text id="name" bind="line.name" token="accent"/><tmt-text id="value" bind="line.value" token="text" wrap="true"/><tmt-text bind="line.source" token="dim"/></tmt-row></tmt-repeat><tmt-repeat each="row.description" as="description"><tmt-row class="` + grid + `"><tmt-text/><tmt-text/><tmt-text/><tmt-text bind="description.text" token="muted" wrap="true" class="col-span-2"/></tmt-row></tmt-repeat><tmt-repeat each="row.heading" as="heading"><tmt-text bind="heading.text" token="dim" class="shrink-0"/></tmt-repeat></tmt-row>`
@@ -367,6 +370,31 @@ func (a *boardApp) renderSettings(buffer *tui.Buffer, body tui.Rect) {
 	if o == nil {
 		return
 	}
+	quick := o.host != nil && o.host.quick
+	entries := o.settings.Entries
+	if o.host != nil {
+		body = a.driverPanel(buffer.Area, 76)
+		body.Height = min(body.Height, 20)
+		if quick {
+			entries = nil
+			body = a.driverPanel(buffer.Area, 60)
+			body.Height = min(body.Height, 15)
+		}
+		defer func() {
+			state := o.ui
+			if o.editing != nil {
+				state = o.prompt
+			}
+			if state != nil && state.frame != nil {
+				r := state.frame.Areas.Outer
+				if !r.IsEmpty() {
+					border := state.frame.Areas
+					border.Position = tui.Rect{} // keep the list's scroll position visible
+					a.frameDialogCard(buffer, border, false)
+				}
+			}
+		}()
+	}
 	if o.editing != nil && o.host != nil {
 		a.renderHostPreview(buffer, body)
 		return
@@ -379,7 +407,7 @@ func (a *boardApp) renderSettings(buffer *tui.Buffer, body tui.Rect) {
 	rowWidth := max(width-2, 0)
 	const minValue, minSource = 12, 12
 	keyWidth := 0
-	for _, entry := range o.settings.Entries {
+	for _, entry := range entries {
 		_, name := settingName(entry.Key)
 		extra := 0
 		if !entry.Editable {
@@ -422,7 +450,7 @@ func (a *boardApp) renderSettings(buffer *tui.Buffer, body tui.Rect) {
 	}
 	rows = append(rows, o.providerRows(rowWidth)...)
 	previous := ""
-	for index, entry := range o.settings.Entries {
+	for index, entry := range entries {
 		group, short := settingName(entry.Key)
 		heading := group
 		if o.host != nil {
@@ -496,6 +524,9 @@ func (a *boardApp) renderSettings(buffer *tui.Buffer, body tui.Rect) {
 	var hostTitle *string
 	if o.host != nil {
 		hostTitle = ptr(o.host.title("Bindings"))
+		if quick {
+			hostTitle = ptr(o.host.title("Open agent"))
+		}
 	}
 	role := "dim"
 	if o.notice != nil {
@@ -509,7 +540,7 @@ func (a *boardApp) renderSettings(buffer *tui.Buffer, body tui.Rect) {
 		key += "|" + *hostTitle
 	}
 	if o.template == nil || o.templateKey != key {
-		o.template, o.templateKey = settingsTemplate(keyWidth, sourceWidth, role, hostTitle, squadTitle), key
+		o.template, o.templateKey = settingsTemplate(keyWidth, sourceWidth, role, hostTitle, squadTitle, quick), key
 	}
 	context := "board defaults"
 	if o.settings.Context != nil {
@@ -531,6 +562,8 @@ func (a *boardApp) renderSettings(buffer *tui.Buffer, body tui.Rect) {
 	}
 	footer := "↑↓ select · " + space + "Enter edit · " + reset + "PgUp/PgDn page · Esc close"
 	switch {
+	case quick:
+		footer = "↑↓ choose · Enter preview · Esc close"
 	case o.host != nil && reset != "":
 		footer = "↑↓ choose · Enter edit · r reset · Esc close"
 	case o.host != nil:
@@ -539,7 +572,7 @@ func (a *boardApp) renderSettings(buffer *tui.Buffer, body tui.Rect) {
 		footer = "↑↓ select · PgUp/PgDn page · Esc close"
 	}
 	overrides := empty
-	if count := len(o.overrides); count > 0 {
+	if count := len(o.overrides); count > 0 && !quick {
 		differ := "settings differ"
 		if count == 1 {
 			differ = "setting differs"

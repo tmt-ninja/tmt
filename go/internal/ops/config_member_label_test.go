@@ -57,8 +57,8 @@ func TestANewLabelWritesTheDefaultsItWasEditedOver(t *testing.T) {
 	}
 	labels, _ := config.WorkspaceLabels()
 	raw, _ := os.ReadFile(config.path)
-	if len(labels.Definitions) != 6 || labels.Definitions[5].Name != "x" ||
-		!strings.Contains(string(raw), `definitions = [{ id = "pr", glyph = "P", color = "waiting", name = "PR" }, { id = "review", `) ||
+	if len(labels.Definitions) != 7 || labels.Definitions[6].Name != "x" ||
+		!strings.Contains(string(raw), `definitions = [{ id = "working", glyph = "●", color = "working", name = "In progress" }, { id = "review", `) ||
 		!strings.HasSuffix(string(raw), `{ id = "label-1", glyph = "?", color = "muted", name = "x" }]`+"\n") {
 		t.Fatalf("labels %+v ops.toml =\n%s", labels, raw)
 	}
@@ -67,5 +67,26 @@ func TestANewLabelWritesTheDefaultsItWasEditedOver(t *testing.T) {
 	}
 	if labels, _ := config.WorkspaceLabels(); labels.Members[labelMember] != "label-1" {
 		t.Fatalf("assignment %+v", labels.Members)
+	}
+}
+
+func TestStatusLabelsRetainExistingAssignments(t *testing.T) {
+	for _, id := range []string{"pr", "watch"} {
+		c, err := configAt(t, "[workspace.labels.members]\n"+labelMember+" = '"+id+"'\n")
+		if err != nil {
+			t.Fatal(err)
+		}
+		labels, err := c.WorkspaceLabels()
+		if err != nil || labels.Members[labelMember] != id {
+			t.Fatal("lost old label", id, err)
+		}
+		if err := c.SaveMemberLabel(labels, sceneMember, ptr("done")); err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := os.ReadFile(c.path)
+		saved, err := c.WorkspaceLabels()
+		if err != nil || saved.Members[labelMember] != id || saved.Members[sceneMember] != "done" || !strings.Contains(string(raw), "definitions = [") {
+			t.Fatalf("status round trip %v: %s", err, raw)
+		}
 	}
 }

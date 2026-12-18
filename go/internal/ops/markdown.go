@@ -115,6 +115,7 @@ type mdRenderer struct {
 	current        *mdBlock
 	bold, italic   int
 	heading, link  bool
+	level          int
 	linkURL        *string
 	linkOccurrence int
 	quoteDepth     int
@@ -135,6 +136,16 @@ func (r *mdRenderer) style() tui.Style {
 	}
 	if r.heading {
 		style = style.Patch(r.look.role(clistyle.RoleAccent)).WithModifier(tui.ModifierBold)
+		if r.preserveBreaks {
+			switch r.level {
+			case 1:
+				style = style.Patch(r.look.wash(clistyle.RoleAccent, 16)).WithModifier(tui.ModifierUnderlined)
+			case 2:
+				style = style.Patch(r.look.role(clistyle.RoleReview))
+			case 3, 4, 5, 6:
+				style = style.Patch(r.look.role(clistyle.RoleText))
+			}
+		}
 	} else if r.bold > 0 {
 		style = style.WithModifier(tui.ModifierBold)
 	}
@@ -359,6 +370,7 @@ func (r *mdRenderer) event(e mdEvent) {
 		case mdHeading:
 			r.separate()
 			r.heading = true
+			r.level = e.level
 			r.start("", 0)
 		case mdParagraph:
 			if r.current == nil {
@@ -404,6 +416,7 @@ func (r *mdRenderer) event(e mdEvent) {
 			r.quoteDepth = max(r.quoteDepth-1, 0)
 		case mdHeading:
 			r.heading = false
+			r.level = 0
 			r.finish()
 		case mdParagraph:
 			if len(r.lists) == 0 {

@@ -29,7 +29,8 @@ func (a *boardApp) newMemberMouse(event tui.MouseEvent) {
 			if field.slot.listed() {
 				c.openList(field.slot)
 			} else {
-				c.draft.fields[field.slot].Place(field.area.Width, 0, int(event.Column-field.area.X), false)
+				editor := &c.draft.fields[field.slot]
+				editor.Place(field.area.Width, editor.Layout(field.area.Width).Cursor[0], int(event.Column-field.area.X), false)
 			}
 		case "keep":
 			c.at, c.draft.saved = focusSlot(slotKeep), field.saved
@@ -104,7 +105,8 @@ func (a *boardApp) memberEditMouse(event tui.MouseEvent) {
 			case field.kind == "member" && field.slot.listed():
 				c.openList(field.slot)
 			case field.kind == "member":
-				c.draft.fields[field.slot].Place(area.Width, 0, int(event.Column-area.X), false)
+				editor := &c.draft.fields[field.slot]
+				editor.Place(area.Width, editor.Layout(area.Width).Cursor[0], int(event.Column-area.X), false)
 			case field.kind == "after":
 				if event.Column == area.Right()-1 {
 					c.openAfterList()

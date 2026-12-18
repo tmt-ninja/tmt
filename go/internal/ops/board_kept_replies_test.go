@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/tui"
@@ -8,6 +9,29 @@ import (
 
 func keptItem(key string, at uint64) keptSummary {
 	return keptSummary{key: key, member: "m1", atMS: at, excerpt: "excerpt " + key}
+}
+
+func TestKeptHeadersRetainBothEndpoints(t *testing.T) {
+	for _, scene := range []string{"kept-reply-list", "kept-reply-jumped"} {
+		for _, width := range []uint16{100, 160} {
+			a := sceneCaseAt(t, scene, boardLooks()[0].look, [2]uint16{width, 36})
+			b := tui.EmptyBuffer(tui.NewRect(0, 0, width, 36))
+			a.renderFrame(b)
+			lines, _ := encodeFrame(b)
+			headers := 0
+			for _, line := range lines {
+				if strings.Contains(line, "Owner") && strings.Contains(line, "ago") {
+					headers++
+					if !strings.Contains(line, "Owner → worker") {
+						t.Fatalf("%s %d lost route on jump: %q", scene, width, line)
+					}
+				}
+			}
+			if headers == 0 {
+				t.Fatalf("%s %d: no owner header", scene, width)
+			}
+		}
+	}
 }
 
 func TestKeepHoverLeavesMessageTextUntouched(t *testing.T) {
@@ -169,5 +193,36 @@ func TestKeepPickerShowsLegacyCaptureAndPreservesScrollHint(t *testing.T) {
 				t.Fatal("closing picker lost scroll position")
 			}
 		})
+	}
+}
+
+func TestAgentsKeepPickerPreviewsAndBindsClick(t *testing.T) {
+	a := keepCase(t, "kept-reply-keep-picker", studioLook(boardLooks()[0].look))
+	p := a.kept.picker
+	a.jobs = nil
+	for _, width := range []uint16{160, 100, 80, 60} {
+		frame := screenOf(a, width, 24)
+		if !strings.Contains(frame, "Preview") || !strings.Contains(frame, timelineA) || p.confirm.IsEmpty() {
+			t.Fatalf("%d: missing preview or button\n%s", width, frame)
+		}
+	}
+	mouse := func(k tui.MouseEventKind) {
+		a.mouse(tui.MouseEvent{Kind: k, Button: tui.MouseLeft, Column: p.confirm.X, Row: p.confirm.Y})
+	}
+	mouse(tui.MouseDown)
+	pressKey(a, tui.KeyEnd, 0)
+	mouse(tui.MouseUp)
+	if p.selected == 0 || p.rows[p.selected].kept || len(a.jobs) > 0 {
+		t.Fatal("a changed reply was kept on release")
+	}
+	pressKey(a, tui.KeyHome, 0)
+	if p.selected != 0 {
+		t.Fatal("home did not return to newest reply")
+	}
+	screenOf(a, 80, 24)
+	mouse(tui.MouseDown)
+	mouse(tui.MouseUp)
+	if len(a.jobs) != 1 || !p.busy {
+		t.Fatal("confirmed keep did not submit exactly once")
 	}
 }

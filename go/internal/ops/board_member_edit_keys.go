@@ -89,7 +89,7 @@ func (a *boardApp) memberEditKey(key tui.KeyEvent) {
 			}
 		}
 	} else {
-		input = e.dialog.Key(tui.DialogForm, key, kinds, buttons)
+		input = agentDialogKey(&e.dialog, tui.DialogForm, key, kinds, buttons, -1)
 	}
 	if input.Kind == tui.DialogInputChoose && (prior.Kind != tui.FocusField || renameEnter) && !e.painted(input.Index) {
 		return
@@ -193,17 +193,22 @@ func (a *boardApp) memberEditListKey(key tui.KeyEvent) {
 	c := a.newMember
 	list := c.list
 	count := max(len(c.rows()), 1)
+	if dialogTab(key) {
+		list.row = nextStop(list.row, count, backTab(key))
+		return
+	}
 	switch key.Code.Kind {
 	case tui.KeyEsc:
 		c.list = nil
-	case tui.KeyUp:
-		list.row = max(list.row-1, 0)
-	case tui.KeyDown:
-		list.row = min(list.row+1, count-1)
+	case tui.KeyUp, tui.KeyDown:
+		list.row = nextStop(list.row, count, key.Code.Kind == tui.KeyUp)
 	case tui.KeyEnter:
 		c.choose(list.row)
 	default:
+		before := list.filter.String()
 		list.filter.Key(key, c.editorWidth, 1024)
-		list.row = 0
+		if before != list.filter.String() {
+			list.row = 0
+		}
 	}
 }

@@ -193,8 +193,8 @@ export const patternDocs: PatternDoc[] = [
       'A narrow terminal cannot show every metric, and a reduced palette cannot depend on subtle fills to explain focus or state.',
     anatomy: {
       label: 'Recorded 60-column collection',
-      sample: { state: 'agents', width: 60, height: 36, crop: [9, 15] },
-      parts: [{ name: 'Selected identity', row: 14, text: 'worker' }],
+      sample: { state: 'agents', width: 60, height: 36, crop: [9, 17] },
+      parts: [{ name: 'Selected identity', row: 16, text: 'worker' }],
     },
     rules: [
       'Use terminal column steps, not browser pixels, to decide which secondary columns and hints fit. Keep identity and the focused target legible.',

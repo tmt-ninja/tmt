@@ -465,7 +465,7 @@ const recordedParts: RecordedComponent[] = [
     anatomy: sample('dense', [15, 16]),
     parts: [
       { name: 'Visible range', row: 16, text: '150–153 / 153 rows' },
-      { name: 'Remaining rows', row: 16, text: '0 more ↓' },
+      { name: 'Roster totals', row: 16, text: '1 squad · 151 agents' },
     ],
     states: [
       { kind: 'normal', label: 'End of a long list', sample: sample('dense', [9, 16]) },

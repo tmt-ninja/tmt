@@ -10,6 +10,29 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
 
+func TestAgentsMultiSquadKeepsBothLinksWithParents(t *testing.T) {
+	for _, width := range []uint16{100, 160} {
+		a := sceneCaseAt(t, "agents-multi-squad", boardLooks()[0].look, [2]uint16{width, 36})
+		b := tui.EmptyBuffer(tui.NewRect(0, 0, width, 36))
+		a.renderFrame(b)
+		lines, _ := encodeFrame(b)
+		parents := []string{"infra", "product"}
+		seen := 0
+		for i, line := range lines {
+			if !strings.Contains(line, "worker ×2") {
+				continue
+			}
+			if i == 0 || seen >= len(parents) || !strings.Contains(lines[i-1], "▾ "+parents[seen]) || !strings.Contains(line, "└─ worker ×2") {
+				t.Fatalf("%d: link without its parent or inconsistent indent at row %d: %q", width, i, line)
+			}
+			seen++
+		}
+		if seen != len(parents) {
+			t.Fatalf("%d: got %d links, want both", width, seen)
+		}
+	}
+}
+
 func TestAgentsToolbarSearchAndMenus(t *testing.T) {
 	a := liveScene(t, "live-providers", boardLooks()[0].look)
 	draw := func(w uint16) *tui.Buffer {
@@ -32,12 +55,17 @@ func TestAgentsToolbarSearchAndMenus(t *testing.T) {
 		if search.Y != top.Y || second.Y != top.Y || first.Y != top.Y || first.Right() >= second.X || second.Right()+2 > search.X {
 			t.Fatalf("controls overlap at %d: %v %v %v", w, first, second, search)
 		}
-		top.Height = 3
+		// The rail now owns the gap between Usage and the column headers.
+		rail := a.agentPulse[2].area
+		if rail.IsEmpty() || rail.Y != top.Bottom() || rail.Bottom() != a.columns.area.Y {
+			t.Fatalf("status rail misplaced at %d: %v", w, rail)
+		}
+		top.Height = 2 + rail.Height
 		lines := snapshotSurface(b, "toolbar", top).text
 		t.Logf("%d columns\n%s", w, lines)
 		rows := strings.Split(lines, "\n")
-		if len(rows) < 3 || !strings.Contains(rows[0], "Search") || strings.Contains(rows[0], "Squads") ||
-			strings.TrimSpace(rows[1]) != "" || !strings.Contains(rows[2], "SQUAD") {
+		if len(rows) != int(top.Height) || !strings.Contains(rows[0], "Search") || strings.Contains(rows[0], "Squads") ||
+			!strings.Contains(rows[1], "●") || !strings.Contains(rows[len(rows)-1], "SQUAD") {
 			t.Fatal(lines)
 		}
 		for _, r := range []tui.Rect{first, second, search} {
@@ -277,6 +305,8 @@ printf '%s\n' '{"paths":{"global":"`+strings.TrimSuffix(path, "ops.toml")+`confi
 					t.Fatal("2 did not select Activity")
 				}
 				if width >= 100 {
+					a.key(plainKey(tui.CharKey('S')))
+					a.key(plainKey(tui.CharKey(' ')))
 					check("PEAK TOK / " + label)
 				}
 				a.key(plainKey(tui.CharKey('3')))
@@ -419,6 +449,7 @@ func TestGlobalRangeThroughBoardFlow(t *testing.T) {
 			}
 		}
 		b.Input(tui.KeyInputEvent(tui.CharKey('2'), 0))
+		a.dispatchCommand("Usage")
 		if s := draw(); !strings.Contains(s, "Range "+tc.label+" ▾") || tc.span < 86400000 && !strings.Contains(s, "Savings unavailable for "+tc.label) {
 			t.Fatalf("Activity %s %.900s", tc.label, s)
 		}
@@ -439,6 +470,12 @@ func TestFreshBoardUsesHourUntilSavedRange(t *testing.T) {
 		b := &BoardSession{app: a}
 		for _, tab := range "123" {
 			b.Input(tui.KeyInputEvent(tui.CharKey(tab), 0))
+			if tab == '2' {
+				if !bufferContains(b.Draw(160, 36), "FEWER WAKES") {
+					t.Fatal("Activity must open on delivery impact")
+				}
+				a.dispatchCommand("Usage")
+			}
 			lines, _ := encodeFrame(b.Draw(160, 36))
 			s := strings.Join(strings.Fields(strings.Join(lines, "\n")), " ")
 			if !strings.Contains(s, "TOK / "+tc.label+" ▾") {

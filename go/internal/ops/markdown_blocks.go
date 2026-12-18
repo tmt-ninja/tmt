@@ -418,7 +418,7 @@ func (r *mdRenderer) layOut(table *mdTableBuild) {
 	}
 	first, last := table.rows[0].source, table.rows[len(table.rows)-1].source
 	r.tableLine(append(lead(first), newPart(border("┌", "┬", "┐"), rule, first, nil, 0)), first)
-	for _, row := range table.rows {
+	for rowIndex, row := range table.rows {
 		wrapped := make([][][]mdPart, columns)
 		for column := range columns {
 			if column < len(row.cells) {
@@ -442,6 +442,16 @@ func (r *mdRenderer) layOut(table *mdTableBuild) {
 				parts = append(parts, content...)
 				parts = append(parts, newPart(strings.Repeat(" ", max(width-partsWidth(content), 0)+1), text, row.source, nil, 0),
 					newPart("│", rule, row.source, nil, 0))
+			}
+			if r.preserveBreaks && (row.head || rowIndex%2 == 0) {
+				amount := 4
+				if row.head {
+					amount = 13
+				}
+				fill := r.look.wash(clistyle.RoleAccent, amount)
+				for i := range parts {
+					parts[i].style = parts[i].style.Patch(fill)
+				}
 			}
 			r.tableLine(parts, row.source)
 		}

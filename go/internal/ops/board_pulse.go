@@ -14,12 +14,15 @@ import (
 // Each content frame supplies its own geometry. Replay always starts from
 // untouched cells, so overlays, resize and expired trails leave no residue.
 type boardPulse struct {
+	spinner workingPulse
 	numbers [3]pulseNumber
 	rail    pulseRail
 	base    *tui.Buffer
 	outputs [2]*tui.Buffer
 	bars    []pulseBar
 	routes  []pulseRoute
+	meter   flowMeter
+	echoes  []flowCaption
 }
 
 // Keep the exact target in the base frame. Sample from the number currently
@@ -299,6 +302,18 @@ func (a *boardApp) motionEnabled() bool {
 // AnimationDelay returns zero when nothing visible needs another frame.
 func (b *BoardSession) AnimationDelay() time.Duration {
 	a := b.app
+	delay := a.motionDelay()
+	if a.pulse.spinner.glyph != "" {
+		period := uint64(spinnerTick.Milliseconds())
+		next := time.Duration(period-a.nowMS%period) * time.Millisecond
+		if delay == 0 || next < delay {
+			return next
+		}
+	}
+	return delay
+}
+
+func (a *boardApp) motionDelay() time.Duration {
 	if !a.motionEnabled() {
 		return 0
 	}
@@ -335,6 +350,27 @@ func (b *BoardSession) AnimationDelay() time.Duration {
 		}
 	}
 	return time.Duration(wait) * time.Millisecond
+}
+
+// SpinnerUpdate advances a visible one-cell animation on the terminal's
+// current frame. Check the *previous* phase before advancing the clock so
+// an expiring sweep gets its final full replay to erase the trail.
+func (b *BoardSession) SpinnerUpdate(previous *tui.Buffer, now uint64) (tui.CellUpdate, bool) {
+	a := b.app
+	p := &a.pulse
+	s := p.spinner
+	if s.glyph == "" || previous == nil || previous != p.outputs[1] || p.base == nil ||
+		!p.base.Area.Contains(s.at) || p.base.At(s.at.X, s.at.Y).Symbol != s.glyph ||
+		a.motionDelay() != 0 || b.PerformanceEnabled() {
+		return tui.CellUpdate{}, false
+	}
+	cell := *previous.At(s.at.X, s.at.Y)
+	if cell.Skip {
+		return tui.CellUpdate{}, false
+	}
+	a.nowMS = now
+	cell.Symbol = feedbackGlyph(now, true)
+	return tui.CellUpdate{X: s.at.X, Y: s.at.Y, Cell: cell}, true
 }
 
 // outputs[1] belongs to the terminal until the next diff. A new full
@@ -396,6 +432,10 @@ func (a *boardApp) replayPulse() *tui.Buffer {
 		out = &tui.Buffer{Area: p.base.Area, Content: make([]tui.BufferCell, len(p.base.Content))}
 	}
 	copy(out.Content, p.base.Content)
+	p.spinner.paint(out, a.nowMS)
+	if !a.motionEnabled() {
+		return p.publish(out)
+	}
 	for _, n := range p.numbers {
 		if n.running(a.nowMS) {
 			n.paint(out, ptr(n.value(a.nowMS)))

@@ -74,6 +74,9 @@ func (a *boardApp) paintShell(buffer *tui.Buffer, area tui.Rect) {
 	caption.driver = a.driverChip()
 	painted := paintTopBar(buffer, area, caption, attention, observations, a.look, widths)
 	a.driverChipArea = painted.driver
+	if painted.driver != nil && a.terminalKeysOpen() {
+		buffer.SetStyle(*painted.driver, roleChip("", clistyle.RoleAccent, a.look).Style.WithModifier(tui.ModifierBold))
+	}
 	if painted.control == nil {
 		return
 	}
@@ -156,6 +159,7 @@ func (a *boardApp) paintTabs(buffer *tui.Buffer, area tui.Rect) {
 	used := uint16(line.Width())
 	tui.PaintLeft(buffer, area, line)
 	if a.flow.open {
+		a.paintGoTo(buffer, area, used)
 		return
 	}
 	for _, scope := range a.scopeLabels() {
@@ -166,6 +170,31 @@ func (a *boardApp) paintTabs(buffer *tui.Buffer, area tui.Rect) {
 		}
 		tui.PaintLeft(buffer, tui.NewRect(area.Right()-width, area.Y, width, 1), tui.LineFromSpans(
 			tui.StyledSpan(label, a.role(clistyle.RoleMuted)), tui.StyledSpan("× ", a.role(clistyle.RoleText))))
+		area.Width -= width
+		break
+	}
+	a.paintGoTo(buffer, area, used)
+	// Keep color customization visible even when the roster is too
+	// short for its action bar. The scope chip has priority.
+	if area.Height == 0 || a.tab != TabAgents || a.workspace.Selected == nil || a.input != nil || a.searching || a.loading || int(area.Width) < int(used)+14 {
 		return
 	}
+	if b := a.bindings()["p"]; b != nil && !b.Retired {
+		return
+	}
+	line = tui.LineFromSpans(tui.StyledSpan(" p Palette ", a.role(clistyle.RoleReview).WithModifier(tui.ModifierBold)))
+	if int(area.Width) >= int(used)+19 && a.look.Depth == clistyle.TrueColor {
+		for _, r := range []clistyle.Role{clistyle.RoleAccent, clistyle.RoleWorking, clistyle.RoleWaiting, clistyle.RoleReview} {
+			line.Spans = append(line.Spans, tui.StyledSpan("▰", a.role(r)))
+		}
+	}
+	w := uint16(line.Width())
+	chip := tui.NewRect(area.Right()-w-1, area.Y, w, 1)
+	tui.PaintLeft(buffer, chip, line)
+	buffer.SetStyle(chip, a.look.wash(clistyle.RoleReview, 14))
+	if a.moving != nil || a.saved.moving != nil {
+		buffer.SetStyle(chip, tui.NewStyle().WithModifier(tui.ModifierDim))
+		return
+	}
+	a.agentDock = append(a.agentDock, agentControl{chip, *a.workspace.Selected, "Palette"})
 }

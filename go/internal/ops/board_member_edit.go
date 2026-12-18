@@ -307,7 +307,7 @@ func (e *memberEdit) title() string {
 	if e.target.squad != nil {
 		return "Edit squad · " + e.target.targetName()
 	}
-	return "Edit member · " + e.target.targetName()
+	return "Edit agent · " + e.target.targetName()
 }
 
 // choices: Edit keeps an agent an agent, and offers only the squads a
@@ -383,9 +383,9 @@ func (e *memberEdit) renameOnEnter(c *newMemberForm, current bool) bool {
 
 func (e *memberEdit) hints(c *newMemberForm, current bool) string {
 	if e.renameOnEnter(c, current) {
-		return "⏎ rename · ↑↓ move · ←→ change · Esc cancel"
+		return "⏎ rename · Tab move · ←→ change · Esc cancel"
 	}
-	return "↑↓ move · ←→ change · Esc cancel"
+	return "Tab / ↑↓ move · ←→ change · Esc cancel"
 }
 
 func (e *memberEdit) buttons(c *newMemberForm, current bool) []tui.Button {
@@ -641,7 +641,11 @@ func (a *boardApp) renderMemberEdit(buffer *tui.Buffer, body tui.Rect) {
 	if body.Width < 34 || minimum.Content.Height < 3 {
 		dialog := tui.Dialog{Title: e.title(), Kind: tui.DialogReadOnly, Placement: tui.PlacementCenter}
 		areas := dialog.Areas(body, [2]uint16{100, 4}, false)
-		e.hits = dialog.Paint(areas, &e.dialog, buffer, tui.DialogLook{Theme: look.Theme, Depth: look.Depth, Active: true})
+		e.hits = dialog.Paint(areas, &e.dialog, buffer, tui.DialogLook{Theme: look.Theme, Depth: look.Depth, Active: true, Hovered: &a.pointerCue})
+		a.frameDialogCard(buffer, areas, false)
+		if f := e.dialog.Focus; f.Kind == tui.FocusButtons && f.Index < len(dialog.Buttons) && dialog.Buttons[f.Index].IsEnabled() {
+			a.focusButton(buffer, e.hits, f.Index, clistyle.RoleAccent)
+		}
 		a.inputBand = &areas.Outer
 		note := areas.Content
 		if note.IsEmpty() {
@@ -761,7 +765,8 @@ func (a *boardApp) renderMemberEdit(buffer *tui.Buffer, body tui.Rect) {
 		lines = append(lines, noteWrap("Kept draft · Discard starts a fresh review", width)...)
 	}
 	areas := dialog.Areas(body, [2]uint16{wide, uint16(min(len(lines)+4, 0xffff))}, false)
-	e.hits = dialog.Paint(areas, &e.dialog, buffer, tui.DialogLook{Theme: look.Theme, Depth: look.Depth, Active: true})
+	e.hits = dialog.Paint(areas, &e.dialog, buffer, tui.DialogLook{Theme: look.Theme, Depth: look.Depth, Active: true, Hovered: &a.pointerCue})
+	a.frameDialogCard(buffer, areas, false)
 	a.inputBand = &areas.Outer
 	var selected *tui.LineRange
 	if c.stage == memberStageForm {
@@ -785,7 +790,7 @@ func (a *boardApp) renderMemberEdit(buffer *tui.Buffer, body tui.Rect) {
 	}
 	selection := func(focused bool, role clistyle.Role) tui.Style {
 		if focused {
-			return look.selection()
+			return look.focusStyle()
 		}
 		return look.role(role)
 	}
@@ -799,6 +804,9 @@ func (a *boardApp) renderMemberEdit(buffer *tui.Buffer, body tui.Rect) {
 		e.hits.Fields = append(e.hits.Fields, value)
 		tui.PaintLeft(buffer, tui.NewRect(area.X, area.Y, min(labelWidth, area.Width), 1), tui.StyledLine(field.label(), look.role(clistyle.RoleMuted)))
 		focused := e.dialog.Focus == tui.Focus{Kind: tui.FocusField, Index: i}
+		if focused {
+			a.formFocus(buffer, area, value)
+		}
 		text := ""
 		switch field.kind {
 		case "member":
@@ -846,7 +854,18 @@ func (a *boardApp) renderMemberEdit(buffer *tui.Buffer, body tui.Rect) {
 				role = clistyle.RoleAccent
 			}
 			layout := editor.Layout(textArea.Width)
-			layout.Paint(buffer, textArea, 0, editor.Selection(), look.role(role), look.selection())
+			offset := 0
+			if focused {
+				offset = layout.Cursor[0]
+			}
+			fieldStyle := look.role(role)
+			if focused {
+				fieldStyle = look.focusStyle()
+			}
+			pos := layout.Paint(buffer, textArea, offset, editor.Selection(), fieldStyle, fieldStyle.WithModifier(tui.ModifierReversed))
+			if focused {
+				a.inputCaret = pos
+			}
 			if field.kind == "after" && value.Width >= 2 {
 				x := min(value.X+uint16(clistyle.DisplayWidth(text))+1, value.Right()-1)
 				tui.PaintLeft(buffer, tui.NewRect(x, value.Y, 1, 1), tui.StyledLine("▾", look.role(clistyle.RoleMuted)))
@@ -855,7 +874,10 @@ func (a *boardApp) renderMemberEdit(buffer *tui.Buffer, body tui.Rect) {
 			continue
 		}
 		fitted := strings.TrimRight(clistyle.Fit(text, int(satSub16(value.Width, 2)), clistyle.AlignLeft, clistyle.TruncateEnd), " ")
-		tui.PaintLeft(buffer, value, tui.StyledLine(fitted+" ▾", selection(focused, clistyle.RoleText)))
+		tui.PaintLeft(buffer, value, tui.StyledLine(fitted, selection(focused, clistyle.RoleText)))
+		if value.Width >= 2 {
+			tui.PaintRight(buffer, value, tui.StyledLine("▾", selection(focused, clistyle.RoleMuted)))
+		}
 	}
 	c.readable = content.Width >= 34 && offset+int(content.Height) >= len(lines)
 	if position, ok := c.scroll.OverflowPosition(); ok {
@@ -876,7 +898,8 @@ func (a *boardApp) renderEditList(buffer *tui.Buffer, body tui.Rect) {
 	dialog := tui.Dialog{Title: label + " · choose", Kind: tui.DialogList, Placement: tui.PlacementCenter, Buttons: buttons}
 	state := tui.NewDialogState(nil, buttons)
 	areas := dialog.Areas(body, [2]uint16{100, uint16(min(len(rows)+6, 0xffff))}, false)
-	hits := dialog.Paint(areas, &state, buffer, tui.DialogLook{Theme: look.Theme, Depth: look.Depth, Active: true})
+	hits := dialog.Paint(areas, &state, buffer, tui.DialogLook{Theme: look.Theme, Depth: look.Depth, Active: true, Hovered: &a.pointerCue})
+	a.frameDialogCard(buffer, areas, false)
 	defer func() { c.edit.hits = hits }()
 	a.inputBand = &areas.Outer
 	c.hits = memberHits{}
@@ -886,7 +909,7 @@ func (a *boardApp) renderEditList(buffer *tui.Buffer, body tui.Rect) {
 	if offset == 0 && content.Height > 0 {
 		area := tui.NewRect(content.X, content.Y, content.Width, 1)
 		layout := list.filter.Layout(area.Width)
-		layout.Paint(buffer, area, 0, list.filter.Selection(), look.role(clistyle.RoleAccent), look.selection())
+		a.inputCaret = layout.Paint(buffer, area, layout.Cursor[0], list.filter.Selection(), look.role(clistyle.RoleAccent), look.selection())
 		c.editorWidth = area.Width
 		hits.Fields = append(hits.Fields, area)
 		if list.filter.IsEmpty() {

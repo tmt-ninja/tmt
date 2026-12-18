@@ -47,6 +47,10 @@ func (c *Config) labelSources() ([]string, *SquadError) {
 }
 
 type boardDigest struct {
+	trials                         map[trialKey]trialRead
+	reportReading                  bool
+	reportPath                     string
+	reportNext                     [3]time.Time
 	reading, writing, opening, due bool
 	window                         DigestWindow
 	held                           *heldPanel
@@ -63,6 +67,8 @@ func (a *boardApp) digestViewed(view *boardView) {
 	}
 	if view.home == nil || !slices.Contains(view.home.workspace.labelSources, "digest") {
 		a.labels = suppliedLabels{}
+		a.digest.reportNext = [3]time.Time{}
+		a.digest.trials = nil
 	} else if a.labels.digestSource == 0 {
 		a.labels.digestSource = 1
 	}
@@ -70,11 +76,11 @@ func (a *boardApp) digestViewed(view *boardView) {
 
 func (a *boardApp) digestReadJobs() []LaneJob {
 	d := &a.digest
-	if d.reading || d.writing || a.snapshot() == nil || (!d.due && d.window == a.digestWindow && d.last != nil) {
+	if d.reading || d.writing || a.snapshot() == nil || (!d.due && d.window == a.reportWindow() && d.last != nil) {
 		return nil
 	}
 	d.reading, d.due = true, false
-	window := a.digestWindow
+	window := a.reportWindow()
 	path := a.snapshot().ConfigPath
 	sources := slices.Clone(a.snapshot().labelSources)
 	return []LaneJob{{work: func(core *Core) func(*boardApp) {
@@ -100,7 +106,7 @@ func (a *boardApp) digestReadJobs() []LaneJob {
 		return func(a *boardApp) {
 			d := &a.digest
 			d.reading = false
-			if d.writing || a.digestWindow != window || a.snapshot() == nil || a.snapshot().ConfigPath != path || !slices.Equal(a.snapshot().labelSources, sources) {
+			if d.writing || a.reportWindow() != window || a.snapshot() == nil || a.snapshot().ConfigPath != path || !slices.Equal(a.snapshot().labelSources, sources) {
 				d.due = true
 				return
 			}
@@ -135,6 +141,46 @@ func (a *boardApp) applyDigestLabels(names []string, fresh []labelSource, window
 		}
 	}
 	if a.labels.digestSource == 0 {
+		d.trials = nil
 		a.labels.settled = [3]*settledReport{}
 	}
+}
+
+// Fetch one read-only settlement report per period, behind the foreground
+// reads. Navigation, hover and repaint only consult the held observation.
+func (a *boardApp) settlementJob(now time.Time) (LaneJob, bool) {
+	d, ws, w := &a.digest, a.snapshot(), a.reportWindow()
+	if ws == nil || d.reportReading || !a.digestPanels().Shown(DigestChart) || !slices.Contains(ws.labelSources, "digest") {
+		return LaneJob{}, false
+	}
+	path := ws.ConfigPath
+	if d.reportPath != path {
+		d.reportPath = path
+		d.trials = nil
+		d.reportNext = [3]time.Time{}
+		a.labels.settled = [3]*settledReport{}
+	}
+	if a.showImpact() && a.orch.trialMinutes != 0 {
+		return a.trialJob(now, path)
+	}
+	if now.Before(d.reportNext[w]) {
+		return LaneJob{}, false
+	}
+	d.reportReading = true
+	return LaneJob{work: func(core *Core) func(*boardApp) {
+		value, err := core.JSONWithin([]string{"digest", "decisions", "--report", "--since", w.argument()}, 3*time.Second)
+		var report *settledReport
+		if err == nil {
+			report = settledReportFromDocument(w, value)
+		}
+		return func(app *boardApp) {
+			app.digest.reportReading = false
+			current := app.snapshot()
+			if current == nil || current.ConfigPath != path || !slices.Contains(current.labelSources, "digest") {
+				return
+			}
+			app.digest.reportNext[w] = time.Now().Add(time.Minute)
+			app.labels.replaceSettled(w, report)
+		}
+	}}, true
 }

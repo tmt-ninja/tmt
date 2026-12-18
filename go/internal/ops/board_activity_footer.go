@@ -22,9 +22,46 @@ func (a *boardApp) digestHints(width int) []keyHint {
 			moves = append(moves, keyHint{keyLabel(k), label})
 		}
 	}
-	add("OrchestrationSection", "tab", "section")
+	if keys["["] != nil && keys["]"] != nil && uiIs(keys["["], "DeckPrevious") && uiIs(keys["]"], "DeckNext") {
+		actions = append(actions, keyHint{"[ ]", "page"})
+	} else {
+		add("DeckPrevious", "[", "prev")
+		add("DeckNext", "]", "next")
+	}
 	switch s.section {
 	case sectionChart:
+		if a.showImpact() && s.trialMinutes != 0 {
+			moves = []keyHint{{"←→", "interval"}, {"↑↓", "agent"}}
+			if a.liveRules() {
+				add("PlanOnly", "enter", "draft rule")
+			}
+			back := "actual"
+			if s.routeBack != nil {
+				back = "route"
+			}
+			actions = append(actions, keyHint{"Esc", back})
+			break
+		}
+		if a.showImpact() {
+			moves = []keyHint{{"←→", "period"}, {"↑↓", "agent"}}
+			action := "people"
+			if a.selectedMember() != nil {
+				action = "adjust"
+			}
+			add("PlanOnly", "enter", action)
+			if keys["t"] == nil {
+				actions = append(actions, keyHint{"t", "what if"})
+			}
+			if keys["V"] == nil {
+				actions = append(actions, keyHint{"V", "sort"})
+			}
+			add("PlanToggle", "space", "usage")
+			add("DigestDetails", "i", "basis")
+			break
+		}
+		if a.impactAvailable() {
+			add("PlanToggle", "space", "savings")
+		}
 		bar := "day"
 		if a.digestWindow == DigestDay {
 			bar = "hour"
@@ -33,19 +70,45 @@ func (a *boardApp) digestHints(width int) []keyHint {
 			bar = "bar"
 		}
 		moves = []keyHint{{"←→", bar}}
+		if a.digestPanels().Shown(DigestList) {
+			moves = append(moves, keyHint{"↑↓", "agent"})
+			add("PlanOnly", "enter", "people")
+		}
 		add("UsageControls", "b", "range")
 		add("SavingsUnit", "$", "TOK/$")
+		add("DigestDetails", "i", "estimate basis")
 	case sectionAgents:
 		moves = []keyHint{{"↑↓", "agent"}}
 		moves = append(moves, a.heldHint()...)
 		if a.selectedMember() != nil {
-			delivery("delivery mode")
+			add("PlanOnly", "enter", "adjust")
+			add("Why", "w", "why")
+			if s.followNow && a.selectedMember().HasRoom {
+				delivery("base mode")
+			}
+		} else {
+			if a.digestPanels().SideShown() {
+				add("PlanOnly", "enter", "rules")
+			}
+			add("Why", "w", "snapshots")
 		}
 		add("Search", "/", "filter")
-		add("Why", "w", "why")
-		add("DigestDetails", "i", "estimate basis")
 	case sectionMatrix:
-		moves = []keyHint{{"↑↓←→", "cell"}, {"/", "squad"}, {"Esc", "agent"}}
+		moves = []keyHint{{"↑↓", "from"}, {"←→", "to"}, {"/", "squad"}}
+		if s.matrix.narrow {
+			moves[0].label = "to"
+			moves[1].label = "from"
+		}
+		add("PlanToggle", "space", "find")
+		if !s.matrix.heat && s.matrix.header == matrixHeaderNone {
+			add("PlanOnly", "enter", "actions")
+		}
+		if s.matrix.heat {
+			moves = []keyHint{{"↑↓", "pair"}, {"←→", "direction"}, {"Enter", "routes"}, {"/", "squad"}}
+		}
+		if a.routeTrialAvailable() && a.bindings()["t"] == nil {
+			actions = append(actions, keyHint{"t", "what if"})
+		}
 		add("Why", "w", "why")
 		restricted, held := a.matrixActions()
 		if restricted {
@@ -62,7 +125,7 @@ func (a *boardApp) digestHints(width int) []keyHint {
 		switch s.deck {
 		case deckRules:
 			moves = []keyHint{{"↑↓", "rule"}}
-			if snap != nil && snap.writes {
+			if a.liveRules() {
 				add("JobNew", "n", "new rule")
 				add("FocusHour", "f", "focus agent")
 				if s.selectedPlan() != nil {
@@ -73,27 +136,36 @@ func (a *boardApp) digestHints(width int) []keyHint {
 			add("Why", "w", "why")
 		case deckOwner:
 			if doc, _, _ := a.ownerDocument(); doc != nil && doc.Owner != nil {
-				add("PlanOnly", "enter", "send")
+				add("PlanOnly", "enter", "message")
 			}
-			if len(a.ownerOpenCards()) > 0 {
+			if s.followNow && len(a.ownerOpenCards()) > 0 {
 				moves = []keyHint{{"↑↓", "suggestion"}}
-				add("AllowOnce", "a", "apply")
+				add("AllowOnce", "a", "preview")
 				add("DismissSuggestion", "delete", "dismiss")
 			}
-			delivery("owner")
+			if s.followNow {
+				delivery("owner")
+			}
 		case deckJobs:
 			moves = []keyHint{{"↑↓", "job"}}
 			if job := s.selectedJob(); job != nil {
 				add("PlanOnly", "enter", "show text")
-				if job.key != nil {
-					add("PlanToggle", "space", "pause/resume")
-					add("ReleaseHeld", "r", "run")
+				if job.key != nil && s.followNow {
+					if job.state != cronJobNoOwner {
+						label := "pause"
+						if job.state == cronJobPaused {
+							label = "resume"
+						}
+						add("PlanToggle", "space", label)
+						add("ReleaseHeld", "r", "run")
+					}
 					add("OrchestrationEdit", "e", "edit")
 				}
 			}
-			add("JobNew", "n", "new job")
+			if s.followNow {
+				add("JobNew", "n", "new job")
+			}
 		}
-		add("DeckNext", "]", "page")
 	}
 	return fitHints(append(moves, actions...), []keyHint{{"?", "help"}}, width)
 }

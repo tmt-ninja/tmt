@@ -550,8 +550,8 @@ func TestActivityMatrixArrowsStopAtEveryEdge(t *testing.T) {
 	}
 }
 
-// Tab walks the drawn sections and wraps; [ and ] stop at the deck's ends.
-func TestActivityTabAndDeckStopAtTheirEnds(t *testing.T) {
+// Tab and the bracket keys share the full visible page ring.
+func TestActivityTabAndDeckWrapVisiblePages(t *testing.T) {
 	app := orchFixtureCase(t, "orchestration-roster", boardLooks()[0].look)
 	buffer := tui.EmptyBuffer(tui.NewRect(0, 0, 160, 40))
 	app.screen = buffer.Area
@@ -565,20 +565,21 @@ func TestActivityTabAndDeckStopAtTheirEnds(t *testing.T) {
 	if app.orch.section != seen[0] {
 		t.Fatalf("Tab wraps: %v", seen)
 	}
-	app.orch.section = sectionDeck
-	for _, later := range []bool{true, false} {
-		key := '['
-		end := deckRules
-		if later {
-			key, end = ']', deckOwner
+	for _, dir := range []int{-1, 1} {
+		key := ']'
+		if dir < 0 {
+			key = '['
 		}
-		for range 4 {
+		for i := 1; i <= len(drawn); i++ {
 			app.key(plainKey(tui.CharKey(key)))
-		}
-		if app.orch.deck != end {
-			t.Fatalf("the deck stops at %v, got %v", end, app.orch.deck)
+			app.renderFrame(buffer)
+			want := drawn[(len(drawn)+dir*i)%len(drawn)]
+			if !want.current(&app.orch) {
+				t.Fatalf("%c step %d: want %s, got %v/%v", key, i, want.title, app.orch.section, app.orch.deck)
+			}
 		}
 	}
+
 }
 
 // orchestration/write.rs tests: a confirm shows Core's own effect.

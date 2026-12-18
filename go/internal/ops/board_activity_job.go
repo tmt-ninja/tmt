@@ -1,8 +1,9 @@
 package ops
 
 import (
-	"slices"
 	"strings"
+
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 
 	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
@@ -12,20 +13,33 @@ import (
 func (a *boardApp) activityJobAction(key rune) {
 	s := &a.orch
 	snap := s.snapshot()
+	if !s.followNow {
+		a.say("Return to Now before changing jobs.")
+		return
+	}
 	if !s.onPage(deckJobs) || s.failure != nil || s.unavailable || snap == nil || snap.jobs.listed == nil {
 		a.say("Reload Jobs before making a change.")
 		return
 	}
 	if key == 'n' {
-		if hasMember(snap, s.selected) && a.snapshot() != nil {
-			for _, squad := range a.snapshot().Roster.Squads {
-				if slices.Contains(squad.Members, *s.selected) {
-					a.cronScopedAction(key, nil, squad.RoomID, *s.selected)
-					return
-				}
-			}
+		owner := s.selected
+		if target := a.selectedMember(); target != nil {
+			owner = &target.Identity
+		} else if !hasMember(snap, owner) && a.digestPanels().Shown(DigestList) {
+			a.newJobPicker()
+			return
 		}
-		a.say("Select an agent in a squad to add a job.")
+		if !hasMember(snap, owner) {
+			a.say("Select an agent in a squad to add a job.")
+			return
+		}
+		a.activityRoom(*owner, "New timer", func(app *boardApp, chosen OpsTarget) {
+			if current := app.orch.snapshot(); current != nil && hasMember(current, &chosen.Identity) && app.orch.failure == nil && !app.orch.unavailable {
+				app.cronScopedAction('n', nil, chosen.Room, chosen.Identity)
+			} else {
+				app.say("Refresh Jobs before adding a timer.")
+			}
+		})
 		return
 	}
 	row := s.selectedJob()
@@ -37,7 +51,7 @@ func (a *boardApp) activityJobAction(key rune) {
 		a.say(row.displayID + " was made with tmt orch job. Change it there.")
 		return
 	}
-	if key == 'p' && row.state == cronJobNoOwner {
+	if (key == 'p' || key == 'x') && row.state == cronJobNoOwner {
 		a.say(row.displayID + " has no owner. Reassign it in Timers.")
 		return
 	}
@@ -63,12 +77,24 @@ func (a *boardApp) activityJobAction(key rune) {
 				action, question, detail = "Resume", "Resume "+title+"?", row.displayID+" runs on its schedule again."
 			}
 			actor := c.actor.ID
+			jobKey, rev := *row.key, row.revision
 			a.confirmWith(question, []string{detail}, action, false, func(a *boardApp) {
 				if current := a.cron.cron; current == nil || current.actor.ID != actor {
 					a.say("The caller changed. Reopen Timers.")
 					return
 				}
-				a.cronScopedAction(key, v, v.Job.RoomID, "")
+				if latest := a.orch.selectedJob(); !a.orch.onPage(deckJobs) || !a.orch.followNow || a.orch.failure != nil || a.orch.unavailable || latest == nil || latest.key == nil || *latest.key != jobKey || latest.revision != rev || a.cron.failure != nil {
+					a.say("The selected job changed. Review it again.")
+					return
+				}
+				for i := range a.cron.cron.jobs {
+					candidate := &a.cron.cron.jobs[i]
+					if jobKeyOf(&candidate.Job) == jobKey && candidate.Job.Revision == rev {
+						a.cronScopedAction(key, candidate, candidate.Job.RoomID, "")
+						return
+					}
+				}
+				a.say("Timer changed. Reload Jobs before trying again.")
 			})
 			return
 		}
@@ -76,6 +102,78 @@ func (a *boardApp) activityJobAction(key rune) {
 	a.cron.due = true
 	a.orch.requested = nil
 	a.say("The job is out of date. Reloading Jobs and Timers.")
+}
+
+// The detail pane follows the painted job, not the roster cursor. It uses
+// the same bounded report as Jobs. Opening the message is a separate read.
+func (a *boardApp) jobCard(s *orchSnapshot) (string, []cardRow) {
+	j := a.orch.selectedJob()
+	switch {
+	case a.orch.failure != nil || a.orch.unavailable || s.jobs.failed != "":
+		return "Jobs", []cardRow{plainRow("Job details unavailable.", clistyle.RoleWaiting)}
+	case s.jobs.listed == nil:
+		return "Jobs", []cardRow{plainRow("Reading jobs…", clistyle.RoleMuted)}
+	case j == nil:
+		if len(s.jobs.listed.rows) > 0 {
+			return "Jobs", []cardRow{plainRow("Select a job to see its schedule.", clistyle.RoleMuted)}
+		}
+		rows := []cardRow{plainRow("No scheduled messages.", clistyle.RoleText)}
+		if a.orch.followNow {
+			rows = append(rows, plainRow("Choose a recipient in People, then add a job here.", clistyle.RoleMuted))
+		}
+		return "Jobs", rows
+	}
+	title := j.displayID + "  /  " + singleLine(j.name())
+	state, ink := jobStateWords(s, *j)
+	owner := "Unassigned"
+	if j.ownerName != nil {
+		owner = singleLine(*j.ownerName)
+	}
+	if j.roomID != nil {
+		if sq := a.rosterSquad(*j.roomID); sq != nil {
+			owner += "  ·  " + singleLine(sq.Name)
+		}
+	}
+	lines := []cardRow{
+		labelledRow("Owner", cardSpan{owner, clistyle.RoleText, true}),
+		labelledRow("State", cardSpan{state, ink, true}),
+	}
+	if at := j.nextMS(); at != nil {
+		label := "Next"
+		if j.state == cronJobHeld && j.hold != nil && j.hold.untilMS != nil {
+			label = "Held to"
+		}
+		lines = append(lines, labelledRow(label, cardSpan{s.shortTime(*at), clistyle.RoleAccent, true}))
+	}
+	lines = append(lines, labelledRow("Schedule", cardSpan{j.schedule, clistyle.RoleText, false}).because(s.document.timeZone))
+	if !a.orch.followNow {
+		lines = append(lines, plainRow("Job status is live. Return to Now to make changes.", clistyle.RoleWaiting))
+	} else if j.key == nil {
+		lines = append(lines, plainRow("Read only here  ·  edit with tmt orch job", clistyle.RoleMuted))
+	}
+	for i, run := range j.recentRuns {
+		label, role := jobAcceptance(run)
+		key := ""
+		if i == 0 {
+			key = "Recent"
+		}
+		lines = append(lines, labelledRow(key, cardSpan{deckCell(s.shortTime(run.atMS), 12), clistyle.RoleMuted, false}, cardSpan{label, role, false}).optionalRow())
+	}
+	return title, lines
+}
+
+func jobAcceptance(run cronLastRun) (string, clistyle.Role) {
+	role := clistyle.RoleMuted
+	switch run.acceptance {
+	case "queued":
+		role = clistyle.RoleWorking
+	case "recipient_unavailable", "route_restricted":
+		role = clistyle.RoleBlocked
+	case "held_for_person":
+		role = clistyle.RoleWaiting
+	}
+
+	return singleLine(strings.ReplaceAll(run.acceptance, "_", " ")), role
 }
 
 type activityJobText struct {

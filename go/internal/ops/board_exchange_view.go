@@ -34,7 +34,7 @@ type exchangeSender struct {
 }
 
 func (s exchangeSender) style(look Look) tui.Style {
-	role := clistyle.RoleText
+	role := clistyle.RoleReview
 	if s.you {
 		role = clistyle.RoleAccent
 	}
@@ -63,7 +63,7 @@ func exchangeHeader(sender exchangeSender, recipient, stamp string, readOnly boo
 	recipient = singleLine(recipient)
 	senderCells := min(clistyle.DisplayWidth(name), max((names+1)/2, max(names-clistyle.DisplayWidth(recipient), 0)))
 	spans := []tui.Span{tui.RawSpan(" "), tui.StyledSpan(fit(name, senderCells), sender.style(look)),
-		tui.StyledSpan(" → ", look.role(clistyle.RoleDim)), tui.StyledSpan(fit(recipient, names-senderCells), look.role(clistyle.RoleText))}
+		tui.StyledSpan(" → ", look.role(clistyle.RoleDim)), tui.StyledSpan(fit(recipient, names-senderCells), look.role(clistyle.RoleMuted))}
 	if left < 4 {
 		spans = []tui.Span{tui.RawSpan(strings.Repeat(" ", left))}
 	}
@@ -72,7 +72,7 @@ func exchangeHeader(sender exchangeSender, recipient, stamp string, readOnly boo
 		used += span.Width()
 	}
 	spans = append(spans, tui.RawSpan(strings.Repeat(" ", max(left-used, 0))),
-		tui.StyledSpan(" "+fit(stamp, max(right-2, 0))+" ", look.role(clistyle.RoleDim)))
+		tui.StyledSpan(" "+fit(stamp, max(right-2, 0))+" ", look.role(clistyle.RoleMuted)))
 	return tui.LineFromSpans(spans...)
 }
 
@@ -92,6 +92,10 @@ func feedbackMark(state feedbackState, glyphs clistyle.Glyphs) string {
 
 // feedbackLabel is retained history's neutral caption with the same glyphs.
 func feedbackLabel(feedback deliveryFeedback, glyphs clistyle.Glyphs) string {
+	if feedback.state == feedbackWorking && glyphs == clistyle.GlyphsUnicode {
+		// Retained delivery metadata is a caption, not another live timer.
+		return "› " + feedback.text
+	}
 	if mark := feedbackMark(feedback.state, glyphs); mark != "" {
 		return mark + " " + feedback.text
 	}

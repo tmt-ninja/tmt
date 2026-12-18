@@ -756,6 +756,7 @@ type orchJobs struct {
 }
 
 type orchSnapshot struct {
+	zone                *time.Location
 	document            *orchOverview
 	sending             orchSending
 	times, short, clock map[uint64]string
@@ -827,7 +828,7 @@ func newOrchSnapshot(document *orchOverview, sending orchSending, writes bool, j
 	}
 	zoned := func(ms uint64) time.Time { return time.UnixMilli(int64(ms)).In(zone) }
 	day := zoned(document.atMS)
-	snapshot := &orchSnapshot{document: document, sending: sending, writes: writes, jobs: jobs,
+	snapshot := &orchSnapshot{zone: zone, document: document, sending: sending, writes: writes, jobs: jobs,
 		times: map[uint64]string{}, short: map[uint64]string{}, clock: map[uint64]string{}}
 	for ms := range instants {
 		at := zoned(ms)

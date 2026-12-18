@@ -165,7 +165,10 @@ func (a *boardApp) agentsLegend() (keys, tail []keyHint, ok bool) {
 		return []keyHint{{"⏎", "Output"}, {"r", "Run again"}, {"t", "Open a shell here"}, {"m", "Move"}, {"x", "Remove"}}, nil, true
 	}
 	if m := a.moving; m != nil {
-		cancel := []keyHint{{"Esc", "cancel"}}
+		cancel := []keyHint{{"Tab", "squads"}, {"Esc", "cancel"}}
+		if !sameRoom(m.source, m.target) {
+			return []keyHint{{"↑↓", "move"}, {"⏎", "review link"}}, cancel, true
+		}
 		if m.order != nil {
 			return []keyHint{{"↑↓", "move"}, {"→", "nest"}, {"←", "out"}, {"⏎", "drop"}}, cancel, true
 		}

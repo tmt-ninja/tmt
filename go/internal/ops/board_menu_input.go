@@ -19,11 +19,15 @@ func (m *boardMenu) step(delta int) {
 	}
 	at := m.selected
 	for ; delta > 0; delta-- {
+		prior := at
 		for next := at + direction; next >= 0 && next < len(m.entries); next += direction {
 			if kind := m.entries[next].kind; kind != choiceRule && kind != choiceHeading && kind != choiceInfo {
 				at = next
 				break
 			}
+		}
+		if prior == at {
+			break
 		}
 	}
 	m.selected = at
@@ -32,8 +36,30 @@ func (m *boardMenu) step(delta int) {
 func (a *boardApp) menuKey(key tui.KeyEvent) {
 	menu := a.menu
 	menu.hovered = tui.Rect{}
+	if menu.attention != nil && key.Modifiers == tui.KeyModControl && key.Code == tui.CharKey('o') {
+		if it := menu.attention.selected(menu); it != nil {
+			a.attentionHeld(it)
+		}
+		return
+	}
+	if menu.attention != nil && key.Modifiers == tui.KeyModControl && key.Code == tui.CharKey('t') {
+		if item := menu.attention.selected(menu); item != nil {
+			a.openAttentionItem(item, true)
+		}
+		return
+	}
+	if a.menuFindKey(key) {
+		return
+	}
 	var chosen *boardMenuEntry
 	switch code := key.Code; {
+	case dialogTab(key):
+		if backTab(key) {
+			menu.step(-1)
+		} else {
+			menu.step(1)
+		}
+		return
 	case code == tui.CharKey('z') && menu.anchor != nil:
 		for index := range menu.entries {
 			if menu.entries[index].key == hostActionKey {
@@ -54,6 +80,18 @@ func (a *boardApp) menuKey(key tui.KeyEvent) {
 			}
 			return
 		}
+	case code.Kind == tui.KeyHome || code.Kind == tui.KeyEnd || code.Kind == tui.KeyPageUp || code.Kind == tui.KeyPageDown:
+		delta := len(menu.entries)
+		if (code.Kind == tui.KeyPageUp || code.Kind == tui.KeyPageDown) && menu.surface != nil && menu.surface.state != nil {
+			if frame := menu.surface.state.frame; frame != nil && frame.List != nil {
+				delta = max(1, int(frame.List.Viewport.Height)-1)
+			}
+		}
+		if code.Kind == tui.KeyHome || code.Kind == tui.KeyPageUp {
+			delta = -delta
+		}
+		menu.step(delta)
+		return
 	case code.Kind == tui.KeyUp || code == tui.CharKey('k'):
 		menu.step(-1)
 		return
@@ -88,6 +126,10 @@ func (a *boardApp) menuKey(key tui.KeyEvent) {
 	}
 	a.menu = nil
 	if chosen != nil {
+		if menu.labelTarget != nil && strings.HasPrefix(chosen.id, "label:") && (a.workspace.Selected == nil || *menu.labelTarget != *a.workspace.Selected || !a.selectionVisible()) {
+			a.say("Selection changed. Reopen labels on the intended agent.")
+			return
+		}
 		a.menuChoose(*chosen)
 	}
 }
@@ -95,6 +137,25 @@ func (a *boardApp) menuKey(key tui.KeyEvent) {
 func (a *boardApp) menuMouse(event tui.MouseEvent) {
 	menu := a.menu
 	menu.hovered = tui.Rect{}
+	if panel := menu.attention; panel != nil {
+		at := tui.Position{X: event.Column, Y: event.Row}
+		for i, area := range panel.buttons {
+			if !area.Contains(at) {
+				continue
+			}
+			if event.Kind == tui.MouseMoved {
+				menu.hovered = area
+			}
+			if left(event, tui.MouseDown) && panel.painted != nil && panel.painted == panel.selected(menu) {
+				if i == 2 {
+					a.attentionHeld(panel.painted)
+				} else {
+					a.openAttentionItem(panel.painted, i == 1)
+				}
+			}
+			return
+		}
+	}
 	if menu.surface == nil || menu.surface.state == nil || menu.surface.state.frame == nil || menu.surface.state.frame.List == nil {
 		return
 	}
@@ -146,7 +207,7 @@ func (a *boardApp) menuChoose(entry boardMenuEntry) {
 		return
 	}
 	if entry.flowView != nil {
-		a.flow.view, a.flow.page, a.flow.heat.hovered = *entry.flowView, 0, flowRoute{}
+		a.flow.chooseView(*entry.flowView)
 		return
 	}
 	if entry.each != nil {
@@ -172,7 +233,7 @@ func (a *boardApp) menuChoose(entry boardMenuEntry) {
 		a.editTerminalKey("back", true)
 	case id == "host-action":
 		// Change what z does: the binding editor for the selected occurrence.
-		a.openSettingsJob(nil, true)
+		a.loadSettingsJob(nil, true, true)
 	case strings.HasPrefix(id, "label:"):
 		a.saveMemberLabel(strings.TrimPrefix(id, "label:"))
 	case id == "edit-labels":
@@ -205,9 +266,6 @@ func (a *boardApp) menuChoose(entry boardMenuEntry) {
 		a.ownerChosen(strings.TrimPrefix(id, "digest-owner:"))
 	case strings.HasPrefix(id, "matrix-allow:"):
 		a.matrixAllowChosen(strings.TrimPrefix(id, "matrix-allow:"))
-	case strings.HasPrefix(id, "matrix-scope:"):
-		room := strings.TrimPrefix(id, "matrix-scope:")
-		a.matrixPick(orchMatrixScope{room: room, leads: room == ""})
 	default:
 		a.say("This choice is not available in this build yet.")
 	}

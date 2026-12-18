@@ -155,23 +155,13 @@ func (a *boardApp) newMemberKey(key tui.KeyEvent) {
 	if c.stage == memberStageLaunching || c.stage == memberStageSaving {
 		return
 	}
+	if c.stage == memberStageForm && c.list == nil && dialogTab(key) {
+		c.stepFocus(backTab(key))
+		return
+	}
 	width := c.editorWidth
-	if list := c.list; list != nil {
-		count := max(len(c.rows()), 1)
-		switch key.Code.Kind {
-		case tui.KeyUp:
-			list.row = (list.row + count - 1) % count
-		case tui.KeyDown:
-			list.row = (list.row + 1) % count
-		case tui.KeyEnter:
-			c.choose(list.row)
-		default:
-			before := list.filter.String()
-			list.filter.Key(key, width, 1024)
-			if list.filter.String() != before {
-				list.row = 0
-			}
-		}
+	if c.list != nil {
+		a.memberEditListKey(key)
 		return
 	}
 	plain := !key.Modifiers.Intersects(tui.KeyModControl | tui.KeyModAlt)
