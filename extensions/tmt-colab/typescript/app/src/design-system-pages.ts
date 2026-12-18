@@ -33,7 +33,15 @@ import type {
   SpaceHome,
   WorkOutcome,
 } from './transport.js';
-import { SaveNotApplied, SaveOutcomeUnknown, SaveRefused, type WorkAction } from './save.js';
+import {
+  SaveNotApplied,
+  SaveOutcomeUnknown,
+  SaveRefused,
+  SUBPAGE_BATCH_BYTES,
+  SUBPAGE_BATCH_SOURCES,
+  type SubpageBatchEntry,
+  type WorkAction,
+} from './save.js';
 import { DESIGN_SYSTEM_PROJECT } from './projects.js';
 import { subpages } from './work.js';
 import { PROJECT_REQUEST_PAGES } from './projects.js';
@@ -396,11 +404,11 @@ async function readUserLibraries(
 /** Component pages a draft compile reads at once: with a follow's root and the shown page, a tab
  * stays well inside the door's 16 page tunnels (colab-v1 Live page list). */
 export const DRAFT_READS = 6;
-/** Page sources a new system writes at once (`designSystemCreation`): with a follow's root and the
+/** Section pages a new system writes at once (`designSystemCreation`): with a follow's root and the
  * open page, a tab holds at most 6 of the door's 16 page tunnels. */
 export const CREATE_WRITES = 4;
 /** Bound each owner batch so a large template does not require one long work reply. */
-export const CREATE_BATCH = 32;
+export const CREATE_BATCH = SUBPAGE_BATCH_SOURCES;
 /** How long a burst of edits to a system's pages settles before its followers redraw. */
 export const DRAFT_SETTLE_MS = 500;
 /** How long a follow's first draft waits for the live list's first revisions, so the docs it reads
@@ -439,6 +447,11 @@ const readDocs = new WeakMap<
   PageTransport,
   Map<string, { revision: string; doc: Promise<ComponentDoc | undefined> }>
 >();
+const docsRead = (transport: PageTransport) => {
+  let docs = readDocs.get(transport);
+  if (!docs) readDocs.set(transport, (docs = new Map()));
+  return docs;
+};
 /**
  * Where the renderer reads a page's bundle (design-system.ts verifies a locked one): a locked
  * release is the root page's release attachment of that version; a live pin is the draft, compiled
@@ -454,9 +467,7 @@ export function pageDesignSystems(
 ): DesignSystemSource {
   const follows = new Map<string, Follow>();
   const pendingDrafts = new Map<string, Promise<DesignSystemBundle>>();
-  let cache = readDocs.get(transport);
-  if (!cache) readDocs.set(transport, (cache = new Map()));
-  const docCache = cache;
+  const docCache = docsRead(transport);
   const release = (system: string, lock: DesignSystemLock) =>
     system === BUILT_IN_SYSTEM
       ? builtIn()
@@ -692,11 +703,7 @@ async function draftOf(
     while (next < config.components.length) {
       const index = next++;
       const entry = config.components[index]!;
-      const load = () =>
-        withPage(transport, entry.page!, async (page) => {
-          const block = readBlock<ComponentDoc>(page.source, 'component');
-          return block && { ...block, examples: pageExamples(page.source) };
-        });
+      const load = () => withPage(transport, entry.page!, async (page) => pageDoc(page.source));
       const doc = await (docs ? docs.read(entry.page!, load) : load());
       if (!doc) {
         // The first broken page ends the compile: the other readers stop at their next page.
@@ -742,6 +749,12 @@ export function pageExamples(source: string): { title: string; markup: string }[
     title: text(match[1]!),
     markup: text(match[2]!),
   }));
+}
+
+/** A component page's doc as a draft compiles it, or undefined without a component block. */
+function pageDoc(source: string): ComponentDoc | undefined {
+  const block = readBlock<ComponentDoc>(source, 'component');
+  return block && { ...block, examples: pageExamples(source) };
 }
 
 /** What a draft compiles from, as one digest: the root's config without releases and version,
@@ -1007,6 +1020,34 @@ function templatePageSource(
   return { body, component };
 }
 
+/** A page a new system makes; without `source` it starts with its title. */
+interface NewPage {
+  key: string;
+  title: string;
+  source?: string;
+}
+
+/** The pages in order, split so that each part fits one batch. */
+function pageBatches(pages: readonly NewPage[]): NewPage[][] {
+  const size = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length;
+  const frame = size({ titles: [], format: 'html', sources: [] });
+  const batches: NewPage[][] = [];
+  let bytes = 0;
+  for (const page of pages) {
+    // Each value and the comma before it.
+    const added = size(page.title) + 1 + size(page.source ?? '') + 1;
+    const last = batches.at(-1);
+    if (last && last.length < CREATE_BATCH && bytes + added <= SUBPAGE_BATCH_BYTES) {
+      last.push(page);
+      bytes += added;
+    } else {
+      batches.push([page]);
+      bytes = frame + added;
+    }
+  }
+  return batches;
+}
+
 /** How far a new system is: `done` of `total` pages written, then publishing. */
 export type CreationProgress =
   | { phase: 'creating'; done: number; total: number }
@@ -1031,8 +1072,9 @@ async function designRootParent(transport: PageTransport): Promise<string> {
  * Make a system from the TMT template (#5866): a new top-level root; the tmt GUI docs as section
  * pages (Foundations, Components, Patterns) with a page each, every component the template carries
  * as a live component page in Components; the root's config with its own name and prefix; then the
- * first version, published so every page draws. Pages are made in ordered batches per parent,
- * and their sources are written `CREATE_WRITES` at a time. If a write
+ * first version, published so every page draws. Pages are made in ordered batches per parent, each
+ * with its content (#8182). Only a section page is written afterwards, `CREATE_WRITES` at a time,
+ * because it links to the pages made under it. If a write
  * fails no new one starts, the ones in flight finish, and the error names the page. The steps done
  * are kept, so a retry only does the rest. The template is loaded only here.
  */
@@ -1049,6 +1091,8 @@ export function designSystemCreation(
     { id: string; uncertain: boolean; childPage?: string; result?: WorkOutcome }
   >();
   const batches = new Map<string, { id: string; uncertain: boolean }>();
+  /** The content revision of each page made with its source. */
+  const revisions = new Map<string, string>();
   let configured = false;
   let published = false;
   let running: Promise<string> | undefined;
@@ -1102,7 +1146,7 @@ export function designSystemCreation(
   const createChunk = async (
     parent: Snapshot,
     batchKey: string,
-    pages: readonly { key: string; title: string }[],
+    pages: readonly NewPage[],
   ): Promise<string[]> => {
     if (pages.every(({ key }) => made.has(key))) return pages.map(({ key }) => made.get(key)!);
     const binding = parent.binding;
@@ -1113,7 +1157,7 @@ export function designSystemCreation(
       batch = { id: crypto.randomUUID(), uncertain: false };
       batches.set(batchKey, batch);
     }
-    const collect = (entries: readonly { childPage: string }[]) => {
+    const collect = (entries: readonly SubpageBatchEntry[]) => {
       for (const [index, entry] of entries.entries()) {
         const page = pages[index];
         if (!page) throw new Error('The page batch returned too many entries.');
@@ -1124,6 +1168,8 @@ export function designSystemCreation(
           made.set(page.key, entry.childPage);
           reportCreated();
         }
+        if (page.source !== undefined && entry.contentRevision !== undefined)
+          revisions.set(entry.childPage, entry.contentRevision);
       }
     };
     try {
@@ -1134,46 +1180,12 @@ export function designSystemCreation(
         batch.uncertain = false;
       }
       if (!result || result.state === 'absent') {
-        // Work has one request slot per connection. A separate, short-lived page binding can
-        // observe the running batch without replaying it or extending the request deadline.
-        const observer = new AbortController();
-        let watching: PageBinding | undefined;
-        let interval: ReturnType<typeof setInterval> | undefined;
-        let checking = false;
-        void transport
-          .page(parent.id, observer.signal)
-          .then((snapshot) => {
-            if (observer.signal.aborted) {
-              snapshot.binding?.close();
-              return;
-            }
-            watching = snapshot.binding;
-            interval = setInterval(() => {
-              if (checking || !watching?.subpageBatchStatus) return;
-              checking = true;
-              void watching
-                .subpageBatchStatus(batch.id)
-                .then((status) => {
-                  if (!observer.signal.aborted && status.state === 'running')
-                    collect(status.entries);
-                })
-                .catch(() => {})
-                .finally(() => {
-                  checking = false;
-                });
-            }, 1_000);
-          })
-          .catch(() => {});
-        try {
-          result = await binding.subpageBatch(batch.id, {
-            titles: pages.map(({ title }) => title),
-            format: 'html',
-          });
-        } finally {
-          observer.abort();
-          clearInterval(interval);
-          watching?.close();
-        }
+        const sources = pages.map(({ source }) => source);
+        result = await binding.subpageBatch(batch.id, {
+          titles: pages.map(({ title }) => title),
+          format: 'html',
+          ...(sources.every((source) => source !== undefined) && { sources }),
+        });
         collect(result.entries);
       }
       if (result.state === 'running') throw new SaveOutcomeUnknown(batch.id);
@@ -1197,13 +1209,11 @@ export function designSystemCreation(
   const createMany = async (
     parent: Snapshot,
     batchKey: string,
-    pages: readonly { key: string; title: string }[],
+    pages: readonly NewPage[],
   ): Promise<string[]> => {
     const created: string[] = [];
-    for (let offset = 0; offset < pages.length; offset += CREATE_BATCH) {
-      const chunk = pages.slice(offset, offset + CREATE_BATCH);
-      created.push(...(await createChunk(parent, `${batchKey}:${offset / CREATE_BATCH}`, chunk)));
-    }
+    for (const [index, chunk] of pageBatches(pages).entries())
+      created.push(...(await createChunk(parent, `${batchKey}:${index}`, chunk)));
     return created;
   };
   const write = (id: string, source: string) =>
@@ -1240,6 +1250,7 @@ export function designSystemCreation(
     }
     const root = rootId;
     const entries: DesignSystemConfig['components'] = [];
+    const contents = new Map<string, string>();
     const sources: { id: string; title: string; source: string }[] = [];
     let foundationPage: string | undefined;
     let patternPage: string | undefined;
@@ -1255,19 +1266,25 @@ export function designSystemCreation(
         const sectionId = sectionIds[sectionIndex]!;
         const listed: { id: string; title: string }[] = [];
         await withPage(transport, sectionId, async (sectionPage) => {
-          const pageIds = await createMany(
-            sectionPage,
-            `section:${section.title}`,
-            section.pages.map((doc) => ({ key: `${section.title}/${doc.slug}`, title: doc.title })),
-          );
-          for (const [docIndex, doc] of section.pages.entries()) {
+          const docs = section.pages.map((doc) => {
             const { body, component } = templatePageSource(section.title, doc, prefix, live);
+            return {
+              key: `${section.title}/${doc.slug}`,
+              title: doc.title,
+              slug: doc.slug,
+              source: writePin(body, root),
+              component,
+            };
+          });
+          const pageIds = await createMany(sectionPage, `section:${section.title}`, docs);
+          for (const [docIndex, doc] of docs.entries()) {
+            const { component, source } = doc;
             const id = pageIds[docIndex]!;
             if (section.title === 'Foundations' && doc.slug === 'colour') foundationPage = id;
             if (section.title === 'Patterns' && doc.slug === 'tabs-row') patternPage = id;
             if (component) entries.push({ page: id, tag: component.tag, status: 'stable' });
             listed.push({ id, title: doc.title });
-            sources.push({ id, title: doc.title, source: writePin(body, root) });
+            contents.set(id, source);
           }
         });
         sources.push({
@@ -1305,14 +1322,20 @@ export function designSystemCreation(
     };
     await Promise.all(Array.from({ length: CREATE_WRITES }, writer));
     if (failed) throw failed;
-    // The component pages hold what was just written: the first version compiles from it.
-    const wrote = new Map(sources.map((page) => [page.id, page.source]));
+    // The component pages hold what they were made with: the first version compiles from it. So does
+    // the first draft, which reads a doc again only when the page list names another revision.
+    const madeDocs = new Map<string, ComponentDoc>();
+    const read = docsRead(transport);
+    for (const { page } of entries) {
+      const doc = page && pageDoc(contents.get(page)!);
+      if (!page || !doc) continue;
+      madeDocs.set(page, doc);
+      const revision = revisions.get(page);
+      if (revision !== undefined && !read.has(page))
+        read.set(page, { revision, doc: Promise.resolve(doc) });
+    }
     const writtenDocs: ComponentDocs = {
-      read: async (page, load) => {
-        const source = wrote.get(page);
-        const block = source && readBlock<ComponentDoc>(source, 'component');
-        return block ? { ...block, examples: pageExamples(source) } : load();
-      },
+      read: async (page, load) => madeDocs.get(page) ?? load(),
     };
     progress({ phase: 'publishing' });
     await withPage(transport, root, async (rootPage) => {

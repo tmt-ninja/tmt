@@ -242,6 +242,10 @@ is the oracle.
 grammar is Unicode `White_Space` (not JavaScript `\s`, which also takes U+FEFF) and Unicode
 control characters. Edit the cases by hand and run both tests.
 
+`subpage-batch-v1.json` lists request bodies of `subpage.createBatch` and whether each is admitted
+(#8182, colab-v1 "Work"). The serve and the browser both run it. The page and byte limits are tested
+at their edges on each side.
+
 `page-head-v1.json` holds the page head rule (#8178, colab-v1 "Page head"): one payload of every
 statement operation with the one page it is confined to, or null when it can concern every page, and
 the revision a writer cites for a log head and a page head. `colabmodel` and the app's `admission.ts`

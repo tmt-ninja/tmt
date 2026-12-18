@@ -4366,6 +4366,27 @@ after a serve restart, resending the request reconstructs progress from retained
 The ledger does not bind the batch ID to all titles: a changed resend reports any prior outcomes
 and uses the newly supplied titles for entries not yet made.
 
+With `format: "html"` a batch may also carry `sources` (#8182): one HTML source per title, in the
+same order, at most 32 entries and 48 KiB of source text in total. Each page is then made with its
+source in its one content commit, by the same owner writer, stream and decoder as any page made or
+saved, so no reader sees a page without its text and a later save continues that stream. A page made
+from a title only keeps the escaped heading. The other actions, and a batch without
+`format: "html"`, take no `sources`; a reader or a link visitor sends no batch at all.
+
+Every title and source is checked before the first page is made, by the checks an HTML save passes
+and with its codes. One that is refused refuses the whole batch: `rejected`, no entry, no page, and
+when one title or source was at fault, a message with its number counted from 1. The commits are one per page. If the serve
+stops halfway, the pages made so far stay, and resending the batch ID continues after them; a page
+made or listed earlier keeps the source it was first made with, whatever the resend carries.
+
+An entry of a page that this request made from a source also names its `contentRevision`, the token
+the [live page list](#live-page-list) gives it. It says that the page holds exactly the source that
+was sent until the list names another token. An entry found on a resend has none.
+
+The connection that sent the batch stays subscribed and receives each attached page as a
+`broadcast` before the `workresult`, as after `subpage.create`: making a page moves no
+[page head](#trust-root-statements-and-device-chains) but its own.
+
 The browser's 30 s work-request budget includes waiting for its connection to become ready. If it
 expires before the action is sent, the action was not applied and may be tried again. A lost reply
 after sending is checked by operation ID; an outcome that cannot be confirmed is never resent as a
@@ -5556,9 +5577,10 @@ The owner list also carries `listToken`, 64 lowercase hex digits: a digest of ev
 store fingerprint, opaque to the browser. Each row may carry `revision`, the page's revision token
 exactly as `page read` returns it (`v1:` and 64 hex digits), with `contentRevision`, 64 lowercase
 hex digits; a page whose epoch an equivocating stream froze has neither, and the list still names
-it. A row carries both or neither. `revision` and `listToken` move when a page's head does. Because
-the revision token includes the membership head, a membership change (another page created, shared
-or archived) moves every page's revision. `contentRevision` is a digest of the page's progress
+it. A row carries both or neither. `listToken` moves with any membership statement and with any
+page's content. `revision` includes the [page head](#trust-root-statements-and-device-chains), so creating or archiving another page leaves it,
+and a statement that can concern every page (a member, a link, a revoked device) moves every page's
+revision. `contentRevision` is a digest of the page's progress
 (its epoch and content counts, the fingerprint without the membership head), so it moves only when
 the page's own content does ([#6179](https://github.com/tmt-ninja/tmt/issues/6179)). It is opaque,
 never a write fence, and only says which pages a follower must read again. A page whose fingerprint
@@ -6351,7 +6373,9 @@ revisions, and a component page is opened only for the compile itself. A tempora
 with the same bounded page-open policy used by the compiler. A compile reuses each component's block read
 at the content revision the live list still names, kept for the session across every page that follows the
 system, so the next open page reads only the pages that moved, and a membership change elsewhere in
-the space recompiles nothing; a follow's first compile waits up to
+the space recompiles nothing. The tab that made a system keeps each component's block from making it
+(#8182), so its first draft reads none of those pages again unless one was edited. A follow's first
+compile waits up to
 1 s for the list's first revisions so its reads can be kept. If the first list arrives only after an
 untracked compile starts, that draft is invalidated and recompiled against the list. A component
 change while the watched root opens is compared with the draft's list baseline once the root names

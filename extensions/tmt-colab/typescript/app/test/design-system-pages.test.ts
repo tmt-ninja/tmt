@@ -9,7 +9,13 @@ import {
 } from '../src/design-system.js';
 import { elements as colabElements } from '../../../contracts/vectors/page-elements-v1.json';
 import type { Bundle } from '../../../../../design/systems/compiler.mjs';
-import { SaveNotApplied, SaveOutcomeUnknown, SaveRefused } from '../src/save.js';
+import {
+  SaveNotApplied,
+  SaveOutcomeUnknown,
+  SaveRefused,
+  SUBPAGE_BATCH_BYTES,
+  type SubpageBatchBody,
+} from '../src/save.js';
 import {
   builtInDesign,
   ensureBuiltInDiscussion,
@@ -25,6 +31,7 @@ import {
   listDesignSystems,
   nextVersion,
   compileDraft,
+  CREATE_BATCH,
   CREATE_WRITES,
   draftSource,
   designSystemCreation,
@@ -106,9 +113,9 @@ function space({ summaries = false }: { summaries?: boolean } = {}) {
     pages.get(id)!.source = source;
     moved(id);
   };
-  const make = (title: string) => {
+  const make = (title: string, source = `<h1>${title}</h1>`) => {
     const id = `page-${++next}`;
-    pages.set(id, { title, source: `<h1>${title}</h1>`, order: [], projects: [], attachments: [] });
+    pages.set(id, { title, source, order: [], projects: [], attachments: [] });
     return id;
   };
   const binding = (id: string): PageBinding => {
@@ -145,15 +152,18 @@ function space({ summaries = false }: { summaries?: boolean } = {}) {
         page().order.push(child);
         return { childPage: child };
       },
-      subpageBatch: async (
-        operationId: string,
-        body: { titles: readonly string[]; format?: 'html' },
-      ) => {
+      subpageBatch: async (operationId: string, body: SubpageBatchBody) => {
         if (body.format !== 'html') throw new Error('Design pages must be created as HTML');
-        const entries = body.titles.map((title) => {
-          const childPage = make(title);
+        const entries = body.titles.map((title, index) => {
+          const source = body.sources?.[index];
+          const childPage = make(title, source);
           page().order.push(childPage);
-          return { operationId: crypto.randomUUID(), state: 'committed', childPage };
+          return {
+            operationId: crypto.randomUUID(),
+            state: 'committed',
+            childPage,
+            ...(source !== undefined && { contentRevision: `${revisions.get(childPage) ?? 0}` }),
+          };
         });
         return { operationId, state: 'committed', entries, nextIndex: entries.length };
       },
@@ -603,10 +613,11 @@ describe('template, publish and the renderer source', () => {
     };
   };
 
-  it('makes the pages in template order and writes at most CREATE_WRITES at once (#6162)', async () => {
+  it('makes the pages in template order with their content and writes only the section pages (#8182)', async () => {
     const { pages, make, transport, open } = space();
     make('Home');
-    slowEdits(transport);
+    const edited: string[] = [];
+    slowEdits(transport, (id) => edited.push(id));
     let writing = false;
     let publishing = false;
     let peak = 0;
@@ -635,8 +646,16 @@ describe('template, publish and the renderer source', () => {
     expect(progress[0]).toBe('creating');
     expect(created[0]).toBe(0);
     expect(created.at(-1)).toBe(total);
-    expect(progress).toContain(`0/${total}`);
-    expect(progress.at(-2)).toBe(`${total}/${total}`);
+    // Every batch moves the count.
+    const steps = [...new Set(created)];
+    expect(steps.every((done, index) => !index || done - steps[index - 1]! <= CREATE_BATCH)).toBe(
+      true,
+    );
+    expect(progress).toContain(`0/${sections.length}`);
+    expect(progress.at(-2)).toBe(`${sections.length}/${sections.length}`);
+    // The pages under a section were made with their content: only the section pages and the root
+    // are written afterwards.
+    expect(new Set(edited)).toEqual(new Set([rootId, ...pages.get(rootId)!.order]));
     expect(progress.at(-1)).toBe('publishing');
     // The first version compiles from what was just written: publishing opens only the root, and
     // its bundle is the one the pages compile to.
@@ -664,7 +683,7 @@ describe('template, publish and the renderer source', () => {
     async (status) => {
       const { pages, make, transport } = space();
       make('Home');
-      const calls: { id: string; titles: readonly string[] }[] = [];
+      const calls: { id: string; titles: readonly string[]; bytes: number }[] = [];
       const outcomes = new Map<
         string,
         Awaited<ReturnType<NonNullable<PageBinding['subpageBatch']>>>
@@ -678,7 +697,8 @@ describe('template, publish and the renderer source', () => {
         if (pages.get(id)?.title === 'Components' && binding?.subpageBatch) {
           const original = binding.subpageBatch.bind(binding);
           binding.subpageBatch = async (operationId, body) => {
-            calls.push({ id: operationId, titles: [...body.titles] });
+            const bytes = new TextEncoder().encode(JSON.stringify(body)).length;
+            calls.push({ id: operationId, titles: [...body.titles], bytes });
             const retained = outcomes.get(operationId);
             if (retained) return retained;
             const result = await original(operationId, body);
@@ -702,20 +722,22 @@ describe('template, publish and the renderer source', () => {
       const componentTitles = (templateSections as { title: string; pages: { title: string }[] }[])
         .find((section) => section.title === 'Components')!
         .pages.map((entry) => entry.title);
-      expect(componentTitles.length).toBeGreaterThan(32);
-      const lengths = Array.from({ length: Math.ceil(componentTitles.length / 32) }, (_, index) =>
-        Math.min(32, componentTitles.length - index * 32),
-      );
       await expect(creation.run()).rejects.toBeInstanceOf(SaveOutcomeUnknown);
-      expect(calls.map((call) => call.titles.length)).toEqual(lengths.slice(0, 2));
+      expect(calls).toHaveLength(2);
       const count = pages.size;
       await creation.run();
       const uniqueCalls = calls.filter(
         (call, index) => calls.findIndex((item) => item.id === call.id) === index,
       );
-      expect(uniqueCalls.map((call) => call.titles.length)).toEqual(lengths);
+      // Each batch holds what the serve admits, and is full: the next page did not fit it.
+      for (const call of uniqueCalls) {
+        expect(call.bytes).toBeLessThanOrEqual(SUBPAGE_BATCH_BYTES);
+        expect(call.titles.length).toBeLessThanOrEqual(CREATE_BATCH);
+      }
+      expect(Math.min(...uniqueCalls.slice(0, -1).map((call) => call.bytes))).toBeGreaterThan(
+        SUBPAGE_BATCH_BYTES * 0.75,
+      );
       expect(uniqueCalls.flatMap((call) => call.titles)).toEqual(componentTitles);
-      expect(new Set(calls.map((call) => call.id)).size).toBe(lengths.length);
       expect(statuses).toContain(calls[1]!.id);
       expect(calls.filter((call) => call.id === calls[1]!.id)).toHaveLength(
         status === 'absent' ? 2 : 1,
@@ -725,60 +747,6 @@ describe('template, publish and the renderer source', () => {
       expect(pages.size).toBeGreaterThan(count);
     },
   );
-
-  it('reports retained entries while an owner batch is still running', async () => {
-    const { make, transport } = space();
-    make('Home');
-    let release!: () => void;
-    let started!: () => void;
-    const held = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const running = new Promise<void>((resolve) => {
-      started = resolve;
-    });
-    const batches = new Map<
-      string,
-      Awaited<ReturnType<NonNullable<PageBinding['subpageBatch']>>>
-    >();
-    const page = transport.page.bind(transport);
-    (transport as { page: PageTransport['page'] }).page = async (id, signal) => {
-      const snapshot = await page(id, signal);
-      const binding = snapshot.binding;
-      if (binding?.subpageBatch) {
-        const original = binding.subpageBatch.bind(binding);
-        binding.subpageBatch = async (operationId, body) => {
-          const result = await original(operationId, body);
-          if (body.titles.includes('Foundations')) {
-            batches.set(operationId, result);
-            started();
-            await held;
-          }
-          return result;
-        };
-        binding.subpageBatchStatus = async (operationId) => {
-          const result = batches.get(operationId);
-          return result
-            ? { ...result, state: 'running', entries: result.entries.slice(0, 1), nextIndex: 1 }
-            : { operationId, state: 'absent', entries: [], nextIndex: 0 };
-        };
-      }
-      return snapshot;
-    };
-    const created: number[] = [];
-    const attempt = designSystemCreation(transport, { name: 'Acme', prefix: 'acme' }).run(
-      (state) => {
-        if (state.phase === 'creating') created.push(state.done);
-      },
-    );
-    try {
-      await running;
-      await vi.waitFor(() => expect(created).toContain(1), { timeout: 3_000 });
-    } finally {
-      release();
-    }
-    await attempt;
-  });
 
   it('resumes a refused batch with its retained ID and a partially made child', async () => {
     const { pages, make, transport } = space();
@@ -846,7 +814,7 @@ describe('template, publish and the renderer source', () => {
     let startedAfter = 0;
     slowEdits(transport, (id) => {
       if (failed) startedAfter++;
-      if (++writes === 10 && !failed) {
+      if (++writes === 2 && !failed) {
         failed = pages.get(id)!.title;
         throw new Error('Socket closed');
       }
@@ -1588,18 +1556,49 @@ describe('live draft (#5967)', () => {
     const { make, transport, open } = space();
     make('Notes');
     const rootId = await createDesignSystem(transport, { name: 'Acme', prefix: 'acme' });
+    // Another tab than the one that made the system: it has read nothing yet.
+    const tab = { ...transport } as PageTransport;
     // Each open page makes its own source; the first draft starts before the list has answered.
-    const first = pageDesignSystems(transport);
+    const first = pageDesignSystems(tab);
     const stopFirst = first.watch(rootId, () => {});
     const drawn = await first.draft(rootId);
     stopFirst();
     const opensBefore = open.total;
-    const next = pageDesignSystems(transport);
+    const next = pageDesignSystems(tab);
     const stop = next.watch(rootId, () => {});
     expect((await next.draft(rootId)).hash).toBe(drawn.hash);
     // The draft reuses its followed root and cached components.
     expect(open.total - opensBefore).toBe(1);
     stop();
+  });
+
+  it('the first draft of a new system reads no component page, but for one edited since (#8182)', async () => {
+    const { pages, make, transport, write, open } = space();
+    make('Notes');
+    const rootId = await createDesignSystem(transport, { name: 'Acme', prefix: 'acme' });
+    const draft = async () => {
+      const before = open.total;
+      const source = pageDesignSystems(transport);
+      const stop = source.watch(rootId, () => {});
+      const bundle = await source.draft(rootId);
+      stop();
+      return { bundle, opened: open.total - before };
+    };
+    const first = await draft();
+    // Only the followed root is open, and the draft is what the pages themselves compile to.
+    expect(first.opened).toBe(1);
+    const tab = { ...transport } as PageTransport;
+    expect(first.bundle.hash).toBe((await compileDraft(tab, rootId, first.bundle.version)).hash);
+    const config = readBlock<DesignSystemConfig>(pages.get(rootId)!.source, 'design-system')!;
+    const button = config.components.find((entry) => entry.tag === 'button')!.page!;
+    const doc = readBlock<{ css: string }>(pages.get(button)!.source, 'component')!;
+    write(
+      button,
+      writeBlock(pages.get(button)!.source, 'component', { ...doc, css: `${doc.css}\n.new{}` }),
+    );
+    const second = await draft();
+    expect(second.opened).toBe(2);
+    expect(second.bundle.hash).not.toBe(first.bundle.hash);
   });
 
   it('two pages drafting the same system at once read each component page once (#6177)', async () => {

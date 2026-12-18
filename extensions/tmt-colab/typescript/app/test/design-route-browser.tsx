@@ -14,7 +14,7 @@ import {
   writeBlock,
   writePin,
 } from '../src/design-system-pages.js';
-import { SaveOutcomeUnknown } from '../src/save.js';
+import { SaveOutcomeUnknown, type SubpageBatchBody } from '../src/save.js';
 import type { PageBinding, PageTransport, PageView } from '../src/transport.js';
 import '@tmt/browser-ui/static.css';
 import '../src/style.css';
@@ -71,12 +71,12 @@ export async function mountDesign(
     );
     for (const watcher of listWatchers) watcher(revisions);
   };
-  const make = (title: string) => {
+  const make = (title: string, source = `<h1>${title}</h1>`) => {
     const id = crypto.randomUUID();
     pages.set(id, {
       id,
       title,
-      source: `<h1>${title}</h1>`,
+      source,
       order: [],
       projects: [],
       attachments: [],
@@ -180,16 +180,13 @@ export async function mountDesign(
         notify(page);
         return { childPage: child };
       },
-      subpageBatch: async (
-        operationId: string,
-        body: { titles: readonly string[]; format?: 'html' },
-      ) => {
+      subpageBatch: async (operationId: string, body: SubpageBatchBody) => {
         const key = `${id}:${operationId}`;
         let entries = batches.get(key);
         if (!entries) {
           if (body.format !== 'html') throw new Error('Fixture design pages require HTML');
-          entries = body.titles.map((title) => {
-            const childPage = make(title);
+          entries = body.titles.map((title, index) => {
+            const childPage = make(title, body.sources?.[index]);
             page.order.push(childPage);
             notify(page);
             return { operationId: crypto.randomUUID(), state: 'committed' as const, childPage };

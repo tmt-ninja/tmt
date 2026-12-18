@@ -81,11 +81,15 @@ func (p *peer) saveStatus(ctx context.Context, f frame) error {
 	return p.send(f.scope, "saveresult", result)
 }
 
+// validSource is what the serve asks of any HTML a browser sends as a page's
+// source, before the decoder checks it.
+func validSource(raw []byte) bool { return utf8.Valid(raw) && len(raw) <= 2<<20 }
+
 func (p *peer) save(ctx context.Context, f frame, raw []byte) error {
 	if base, ok := colabmodel.Binary(f.BaseHash, sha256.Size); !ok || len(base) != sha256.Size {
 		return colabstore.ErrInvalid
 	}
-	if !utf8.Valid(raw) || len(raw) > 2<<20 || digest(raw) != f.SourceHash {
+	if !validSource(raw) || digest(raw) != f.SourceHash {
 		return colabstore.ErrInvalid
 	}
 	edit := colabdecoder.ContentEdit{Source: string(raw)}
@@ -138,6 +142,19 @@ func (p *peer) publish(ctx context.Context, f frame, edit colabdecoder.ContentEd
 		return p.createSubpages(ctx, f, edit.Structured["body"].(object), reply)
 	}
 	return p.publishLocked(ctx, f, edit, reply)
+}
+
+// contentCode names why the owner refused a page's content.
+func contentCode(err error) string {
+	switch {
+	case errors.Is(err, colabstore.ErrCapacity):
+		return "COLAB_CAPACITY"
+	case errors.Is(err, page.ErrTeamTaken):
+		return "COLAB_TEAM_TAKEN"
+	case errors.Is(err, colabdecoder.ErrInvalidInput), errors.Is(err, page.ErrInvalid), errors.Is(err, colabschema.ErrInvalid):
+		return "COLAB_INVALID"
+	}
+	return "COLAB_UNAVAILABLE"
 }
 
 func (p *peer) publishLocked(ctx context.Context, f frame, edit colabdecoder.ContentEdit, reply func(object) error) error {
@@ -229,16 +246,7 @@ func (p *peer) publishLocked(ctx context.Context, f frame, edit colabdecoder.Con
 	}
 	pub, err := s.owner.PrepareContent(ctx, view, s.local, f.Operation, edit)
 	if err != nil {
-		if errors.Is(err, colabstore.ErrCapacity) {
-			return reject("COLAB_CAPACITY")
-		}
-		if errors.Is(err, page.ErrTeamTaken) {
-			return reject("COLAB_TEAM_TAKEN")
-		}
-		if errors.Is(err, colabdecoder.ErrInvalidInput) || errors.Is(err, page.ErrInvalid) || errors.Is(err, colabschema.ErrInvalid) {
-			return reject("COLAB_INVALID")
-		}
-		return reject("COLAB_UNAVAILABLE")
+		return reject(contentCode(err))
 	}
 	if pub == nil {
 		result := object{"operationId": f.Operation, "state": "unchanged", "revision": view.Revision}
