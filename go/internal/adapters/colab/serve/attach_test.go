@@ -193,6 +193,7 @@ func TestAnAttachRefusesEveryOtherChange(t *testing.T) {
 		{"a membership change", false, func(t *testing.T, f *fixture) {
 			f.manage(t, "page.history", object{"pageId": id(1), "mode": "current"})
 		}},
+		{"a device's revocation", false, func(t *testing.T, f *fixture) { f.revoke(t, 4) }},
 		{"an epoch advance", false, func(t *testing.T, f *fixture) {
 			v, err := f.owner.Read(t.Context(), id(1))
 			must(t, err)
