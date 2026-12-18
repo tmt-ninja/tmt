@@ -84,3 +84,5 @@ answer each other. Run `tmt --help` or `tmt learn` for more.
 ## License
 
 [MIT](LICENSE)
+
+Rate probe for #8126. Never merged.
