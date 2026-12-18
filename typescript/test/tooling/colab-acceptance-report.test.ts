@@ -265,19 +265,21 @@ describe('public Colab acceptance evidence', () => {
     });
   });
 
-  describe('temporary #7830 viewer preview diagnostic', () => {
-    const row = { load: 'reload', visibility: 'visible', mint: 'minted', http: 200 };
+  describe('temporary #7830 and #8077 viewer preview diagnostic', () => {
+    const row = { load: 'reload', visibility: 'visible', mint: 'minted', code: 'none', http: 200 };
     const preview = (value: unknown) => ({ ...attachment(value), name: 'colab-viewer-preview' });
 
-    it.each([row, { load: 'first', visibility: 'absent', mint: 'none', http: 'none' }])(
-      'retains only the four closed fields on failure: %j',
-      (value) => {
-        const { report } = runReport((result) => {
-          result.attachments.push(preview(value));
-        });
-        expect(report.tests[0].results[0].viewerPreview).toEqual(value);
-      }
-    );
+    it.each([
+      row,
+      { load: 'first', visibility: 'absent', mint: 'none', code: 'none', http: 'none' },
+      { load: 'reload', visibility: 'visible', mint: 'refused', code: 'unavailable', http: 'none' },
+      { load: 'reload', visibility: 'visible', mint: 'refused', code: 'other', http: 'none' },
+    ])('retains only the five closed fields on failure: %j', (value) => {
+      const { report } = runReport((result) => {
+        result.attachments.push(preview(value));
+      });
+      expect(report.tests[0].results[0].viewerPreview).toEqual(value);
+    });
 
     it('drops unrecognized fields, private values and invalid statuses', () => {
       const { report } = runReport((result) => {
@@ -285,6 +287,9 @@ describe('public Colab acceptance evidence', () => {
           { load: secret },
           { visibility: secret },
           { mint: secret },
+          { code: secret },
+          { code: 'denied' },
+          { mint: 'refused' },
           { http: secret },
           { http: 99 },
           { http: 600 },

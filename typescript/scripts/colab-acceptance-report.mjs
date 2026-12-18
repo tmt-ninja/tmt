@@ -161,23 +161,36 @@ function blockFileFailure(attachment) {
   return { phase: row.phase, code: row.code, elapsedMs: row.elapsedMs };
 }
 
-// Temporary #7830. Only these four scalar fields may leave the private run.
+// Temporary #7830 and #8077. Only these five scalar fields may leave the private run.
+const refusalCodes = [
+  'none',
+  'unavailable',
+  'no-object-channel',
+  'denied',
+  'conflict',
+  'invalid',
+  'capacity',
+  'unknown',
+  'other',
+];
 function viewerPreview(attachment) {
   const row = attachedRow(attachment, 'colab-viewer-preview');
-  if (!row || typeof row !== 'object' || Array.isArray(row) || Object.keys(row).length !== 4)
+  if (!row || typeof row !== 'object' || Array.isArray(row) || Object.keys(row).length !== 5)
     return;
-  const { load, visibility, mint, http } = row;
+  const { load, visibility, mint, code, http } = row;
   if (
     !['first', 'reload'].includes(load) ||
     !['absent', 'hidden', 'visible', 'unknown'].includes(visibility) ||
     !['none', 'pending', 'minted', 'unavailable', 'refused', 'other'].includes(mint) ||
+    !refusalCodes.includes(code) ||
+    (code !== 'none') !== (mint === 'refused') ||
     !(
       ['none', 'pending', 'failed'].includes(http) ||
       (Number.isInteger(http) && http >= 100 && http <= 599)
     )
   )
     return;
-  return { load, visibility, mint, http };
+  return { load, visibility, mint, code, http };
 }
 
 // Public diagnostics identify the checked-out assertion, never its private values.
