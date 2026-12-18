@@ -169,25 +169,27 @@ func TestIdentityContextRequestsProcessPromptAttention(t *testing.T) {
 					},
 				})
 				requireCleanResults(t, results, len(steps))
-				for _, index := range []int{0, 2, 4, 13, 14, 15} {
+				for _, index := range []int{0, 2, 4, 14} {
 					if results[index].Stdout != "" {
 						t.Fatalf("step %d printed %q", index, results[index].Stdout)
 					}
 				}
 				id := jsonObject(t, results[1].Stdout)["id"].(string)
-				line := "Incoming X items: 1 unacknowledged; pull with " + filepath.Base(w.executable) + " inbox --identity '" + id + "' --json\n"
+				line := "Waiting for your reply: 1 request, oldest " + request + " from Sender; pull with " + filepath.Base(w.executable) + " inbox --identity '" + id + "' --json\n"
 				if got := hookContext(t, results[10].Stdout); got != line || field(jsonObject(t, results[10].Stdout), "hookSpecificOutput.hookEventName") != "UserPromptSubmit" {
 					t.Fatalf("prompt context %q, want %q", results[10].Stdout, line)
 				}
-				if results[9].Stdout != results[10].Stdout || results[11].Stdout != results[10].Stdout {
-					t.Fatalf("contexts differ: %q %q %q", results[9].Stdout, results[10].Stdout, results[11].Stdout)
+				// The line survives step 12, which acknowledges the request without answering it.
+				if results[9].Stdout != results[10].Stdout || results[11].Stdout != results[10].Stdout ||
+					results[13].Stdout != results[10].Stdout || results[15].Stdout != results[10].Stdout {
+					t.Fatalf("contexts differ: %q %q %q %q", results[9].Stdout, results[10].Stdout, results[11].Stdout, results[13].Stdout)
 				}
-				for _, secret := range []string{"private queued body", request, "receipt", "TMT identity:"} {
+				for _, secret := range []string{"private queued body", "receipt", "TMT identity:"} {
 					if strings.Contains(results[10].Stdout, secret) {
 						t.Fatalf("context exposes %q", secret)
 					}
 				}
-				// Attention is distinct from unanswered: ack removes the hint, not the request.
+				// Attention is distinct from unanswered: ack removes neither the line nor the request.
 				open := false
 				for _, item := range w.jsonCommand("inbox", "--identity", id)["items"].([]any) {
 					if item.(map[string]any)["requestId"] == request {

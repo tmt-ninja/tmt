@@ -112,7 +112,7 @@ func claimReleasedWake(r records, q releasedWakeIntent, cal digestCalendar, now 
 		return claim, nil
 	}
 	policy, err := deliveryPolicy(r, q.RequestID)
-	if err != nil || attempt.Kind != core.RequestKindRequest || !policy.automatic || policy.mode != string(q.mode) {
+	if err != nil || attempt.Kind != q.Kind() || !policy.automatic || policy.mode != string(q.mode) {
 		return claim, err
 	}
 	if q.ReceiptDeadlineMs != nil && now >= *q.ReceiptDeadlineMs {
@@ -122,7 +122,7 @@ func claimReleasedWake(r records, q releasedWakeIntent, cal digestCalendar, now 
 	if err != nil || claim.DigestUntilMs != nil {
 		return claim, err
 	}
-	if err := claimWakeState(r, q.RequestID, q.RecipientID, q.ReceiptDeadlineMs); err != nil {
+	if err := claimWakeState(r, q.ReleasedWakeQuery); err != nil {
 		return claim, err
 	}
 	eligible, err := activeWakeRecipient(r, q.RequestID, q.RecipientID)
@@ -145,11 +145,11 @@ func claimReleasedWake(r records, q releasedWakeIntent, cal digestCalendar, now 
 	return claim, nil
 }
 
-func claimWakeState(r records, request core.RequestID, recipient core.IdentityID, deadline *uint64) error {
+func claimWakeState(r records, q core.ReleasedWakeQuery) error {
 	ok, err := affectedOne(r.exec(`UPDATE request_attempts SET receipt_deadline_ms=?2,
 		wake_state=CASE WHEN ?2 IS NULL THEN 'claimed' ELSE 'uncertain' END
-		WHERE request_id=?1 AND status='queued' AND route_kind='inbox' AND request_kind='request'
-		  AND recipient_identity_id=?3 AND wake_state='not_attempted'`, request, deadline, recipient))
+		WHERE request_id=?1 AND status='queued' AND route_kind='inbox' AND request_kind=?4
+		  AND recipient_identity_id=?3 AND wake_state='not_attempted'`, q.RequestID, q.ReceiptDeadlineMs, q.RecipientID, q.Kind()))
 	if err != nil || !ok {
 		return requiredMutation(ok, err, "wake changed during claim")
 	}
@@ -230,7 +230,7 @@ func readClaimedWakePayload(r records, q releasedWakeIntent, now uint64) (*core.
 	if err != nil || attempt == nil {
 		return nil, err
 	}
-	if attempt.Kind != core.RequestKindRequest || attempt.Status != core.AttemptQueued ||
+	if attempt.Kind != q.Kind() || attempt.Status != core.AttemptQueued ||
 		attempt.Route.Kind != core.RequestRouteInbox || !matchesIdentity(attempt.Route.Recipient, q.RecipientID) ||
 		!liveWakeRequest(*attempt, now) {
 		return nil, nil

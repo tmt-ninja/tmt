@@ -216,7 +216,7 @@ else console.log('{}');
 }
 
 const CLOSING =
-  'Submit your response with the command above. Chat output alone does not complete the request. Your reply is the answer: do not repeat it in your pane or say you replied elsewhere. Report submission errors.';
+  'Reply with the command above; chat output does not answer it.';
 const REQUEST = 'req_00000000-0000-4000-8000-000000000001';
 
 function inlineWake(body: string[]) {

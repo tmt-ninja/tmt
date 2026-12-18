@@ -286,6 +286,15 @@ func (app application) flushReplyNoticeBatch(ctx context.Context, root home.Root
 		text = append(text, app.noticeText(ctx, notices, frame.RequestID, nil, true))
 	}
 	fallback := func(messages []output.ReplyNotice, unsupported core.RequestID) error {
+		if unsupported == "" {
+			held, err := app.holdAndWake(ctx, root, target, func() (bool, error) { return batches.HoldReplyNoticeBatch(ctx, batch.ID, worker) })
+			if held {
+				return errors.Join(batches.FinishReplyNoticeBatch(ctx, batch.ID, worker), err)
+			}
+			if err != nil {
+				return err
+			}
+		}
 		admission, err := batches.AdmitReplyNoticeFallback(ctx, batch.ID, worker)
 		if err != nil {
 			return err

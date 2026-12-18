@@ -2080,7 +2080,7 @@ func verifyPTYSendNow(t *testing.T, ctx context.Context, store *storage.Storage,
 	waitForPrivateFake(t, ctx, func() (bool, error) {
 		evidence, screen, err := pty.ReadMemberScreen(ctx, root, identity, binding)
 		return evidence == core.BindingActive && strings.Contains(screen, "private built-in wake！") &&
-			strings.Contains(screen, "Report submission errors."), err
+			strings.Contains(screen, "chat output does not answer it."), err
 	})
 	if report := send(); report != (sendNowReport{Status: "already", RequestID: request, State: "delivered"}) {
 		t.Fatalf("repeated send-now = %+v", report)

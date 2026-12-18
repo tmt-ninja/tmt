@@ -118,6 +118,7 @@ var options = []optionSpec{
 	{name: "channel", help: "Require an experimental message channel"},
 	{name: "no-channel", help: "Use plain paste delivery for this launch (put before the name)"},
 	{name: "priority", value: true, help: "Delivery level: urgent, normal or low (announcement without a reply)"},
+	{name: "no-reply", help: "Send a one-way message: no receipt, no wait and no result notice"},
 	{name: "urgent", help: "Bypass Digest only; all delivery guards still apply"},
 	{name: "passthrough", help: "Type a person's own message into the agent's pane as is; not a request, returns at once"},
 	{name: "kind", value: true, help: "Checklist purpose (default: fyi)"},
@@ -242,7 +243,7 @@ var grammar = commandSpec{
 			operands: []operandSpec{required("old"), required("new")}},
 		{name: "talk", visibleAlias: "send", summary: "Send a request and wait for its durable reply",
 			operands: []operandSpec{required("target"), required("message")},
-			options:  []string{"force", "delay", "detach", "timeout", "no-preamble", "identity", "room", "urgent", "passthrough", "kind", "priority"}},
+			options:  []string{"force", "delay", "detach", "timeout", "no-preamble", "identity", "room", "urgent", "passthrough", "kind", "priority", "no-reply"}},
 		{name: "check", visibleAlias: "read", summary: "Capture diagnostic pane output",
 			operands: []operandSpec{required("target"), optional("capture-lines")}, options: []string{"lines", "capture-only", "expect-name"}},
 		{name: "channel", summary: "Inspect or recover a message-channel enrollment", children: []commandSpec{

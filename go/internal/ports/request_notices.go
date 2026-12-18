@@ -39,6 +39,11 @@ type ReplyNoticeBatchStore interface {
 	// Joined fallback is only for the same send after a registered transport
 	// proves unsupported or definitely unsent.
 	AdmitReplyNoticeFallback(context.Context, core.ReplyNoticeBatchID, core.ProcessIncarnation) (core.ReplyNoticeAdmission, error)
+	// HoldDirectNotice makes a checklist item, due now, for a seat whose prompt
+	// hook works. False changes nothing, and the caller types the text.
+	HoldDirectNotice(context.Context, core.DirectNotice) (bool, error)
+	// HoldReplyNoticeBatch is the same decision for a whole claimed batch.
+	HoldReplyNoticeBatch(context.Context, core.ReplyNoticeBatchID, core.ProcessIncarnation) (bool, error)
 	// DivertClaimedHint rechecks Digest for an existing immediate claim.
 	DivertClaimedHint(context.Context, core.OriginatorHint) (core.ReplyNoticeAdmission, error)
 	SettleReplyNoticeFrame(context.Context, core.ReplyNoticeBatchID, core.ProcessIncarnation, core.RequestID, core.WakeState) error

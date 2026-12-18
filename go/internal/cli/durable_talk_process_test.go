@@ -316,7 +316,7 @@ func TestDurableTalkProcess(t *testing.T) {
 				t.Fatalf("talk exit %d %v", code, doc)
 			}
 			agent.waitEvent("submitted", id)
-			const guidance = "Submit your response with the command above. Chat output alone does not complete the request. Your reply is the answer: do not repeat it in your pane or say you replied elsewhere. Report submission errors."
+			const guidance = "Reply with the command above; chat output does not answer it."
 			waitForPrivateFake(t, w.ctx, func() (bool, error) { return agent.file(id+".guidance") != "", nil })
 			if got := agent.file(id + ".guidance"); got != guidance || agent.count("submitted", id) != 1 {
 				t.Fatalf("guidance %q events %q", got, agent.events())

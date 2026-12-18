@@ -48,6 +48,9 @@ type callerContextDocument struct {
 	Truncated  bool                           `json:"truncated"`
 	// CompactionReminder is set only for SessionStart context after compaction.
 	CompactionReminder string `json:"compactionReminder,omitempty"`
+	// OpenRequests is set only for SessionStart context: a heading, the oldest
+	// unanswered requests and the command that reads them all.
+	OpenRequests []string `json:"-"`
 }
 
 func (app application) whoamiContext(ctx context.Context, root home.Root, inv invocation) output.Report {
@@ -298,6 +301,10 @@ func shortenCallerContext(doc callerContextDocument) (callerContextDocument, boo
 		runes := []rune(*doc.Role)
 		shorter := string(runes[:len(runes)/2])
 		doc.Role = &shorter
+	case len(doc.OpenRequests) > 2:
+		// Drop the newest shown request. Its count stays in the last line.
+		kept := slices.Clone(doc.OpenRequests)
+		doc.OpenRequests = slices.Delete(kept, len(kept)-2, len(kept)-1)
 	case doc.NotesPath != nil:
 		doc.NotesPath = nil
 	default:
@@ -326,6 +333,7 @@ func (doc callerContextDocument) human() string {
 	fmt.Fprintf(&text, "Originated X items: %d unacknowledged; %s\n", doc.Originated.Count, doc.Originated.Inspect)
 	fmt.Fprintf(&text, "Incoming X items: %d unacknowledged; %s\n", doc.Incoming.Count, doc.Incoming.Inspect)
 	text.WriteString(doc.CompactionReminder)
+	text.WriteString(strings.Join(doc.OpenRequests, ""))
 	for _, extension := range doc.Extensions {
 		fmt.Fprintf(&text, "Extension %s (informational): %s\n", extension.Extension, quote(extension.Summary))
 	}

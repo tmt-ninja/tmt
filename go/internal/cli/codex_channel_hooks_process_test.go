@@ -489,7 +489,10 @@ func (c *codexChannelWorld) checkTurn(s codexSession, snapshot func() map[string
 		t.Helper()
 		result := s.onlyEvent(t, event, bound)
 		row := snapshot()
-		if result["ok"] != true || result["stderr"] != "" || result["stdout"] != "" || row["runtime_state"] != "running" || field(row, "driver.activity.state") != state {
+		// The prompt may name requests that still wait. How many depends on
+		// whether a capture of one is still live.
+		waiting := event == "prompt-hook" && strings.Contains(result["stdout"].(string), `"additionalContext":"Waiting for your reply: `)
+		if result["ok"] != true || result["stderr"] != "" || result["stdout"] != "" && !waiting || row["runtime_state"] != "running" || field(row, "driver.activity.state") != state {
 			t.Fatalf("%s %v, snapshot %v", event, result, row)
 		}
 	}

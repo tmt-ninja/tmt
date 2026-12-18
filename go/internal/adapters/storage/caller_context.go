@@ -52,6 +52,9 @@ func readCallerContext(ctx context.Context, root home.Root, endpoint core.Endpoi
 		if err := callerContextCounts(r, identity.ID, nowMs, next); err != nil {
 			return err
 		}
+		if err := contextOpen(r, identity.ID, nowMs, next); err != nil {
+			return err
+		}
 		if includeSelection {
 			preferences, err := (bindingRows{r}).readResumeSelection(*identity)
 			if err != nil {

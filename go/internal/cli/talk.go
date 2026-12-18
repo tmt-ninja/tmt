@@ -66,6 +66,8 @@ type talkPlan struct {
 	// its turn's final as the reply, decided once before the request is
 	// stored (preparation.rs:213-217).
 	captured bool
+	// noReply sends an announcement: no receipt, capture, waiter or notice.
+	noReply bool
 }
 
 func prepareTalk(root home.Root, inv invocation) (talkPlan, *output.Failure) {
@@ -80,7 +82,8 @@ func prepareTalk(root home.Root, inv invocation) (talkPlan, *output.Failure) {
 	if plan.urgent && !plan.passthrough {
 		plan.priority = "urgent"
 	}
-	if plan.priority == "low" {
+	plan.noReply = inv.has("no-reply") || plan.priority == "low"
+	if plan.noReply {
 		plan.detach = true
 		plan.preambleEvery = 0
 	}
@@ -118,7 +121,7 @@ func prepareTalk(root home.Root, inv invocation) (talkPlan, *output.Failure) {
 	if !inv.has("timeout") {
 		plan.timeout = timerSeconds(settings["timeout"].value.(float64))
 	}
-	if !inv.has("no-preamble") && settings["preambleMode"].value != "disabled" {
+	if !plan.noReply && !inv.has("no-preamble") && settings["preambleMode"].value != "disabled" {
 		plan.preambleEvery = settings["preambleEvery"].value.(uint64)
 	}
 	plan.retention = settings["exchange.retentionDays"].value.(uint64)
@@ -181,6 +184,7 @@ type talkReport struct {
 	// sendOffline: the send's own status read found the recipient
 	// offline (a pane target), so the claimed wake was not typed.
 	sendOffline   bool
+	noReply       bool
 	unbound       bool    // native Correlation.unbound: no recorded endpoint
 	Offline       bool    `json:"offline,omitempty"`
 	DeliveryState string  `json:"deliveryState,omitempty"`
@@ -271,6 +275,14 @@ func (r talkReport) Human(w io.Writer) error {
 	term := outputTerminal(w)
 	if r.Priority == "low" {
 		_, err := fmt.Fprintf(w, "Queued announcement %s for %s. No reply requested.\n", r.RequestID, clistyle.Escape(target))
+		return err
+	}
+	if r.noReply && r.DigestUntilMs == nil && !r.boundOffline && r.DeliveryState != "uncertain" && r.Status != "held" {
+		verb, preposition := "Queued", "for"
+		if r.Pane != "" {
+			verb, preposition = "Sent", "to"
+		}
+		_, err := fmt.Fprintf(w, "%s message %s %s %s. No reply requested.\n", verb, r.RequestID, preposition, clistyle.Escape(target))
 		return err
 	}
 	if r.RequestedPriority == "urgent" && r.Priority == "normal" {
@@ -636,12 +648,15 @@ func (app application) talkWithInterrupt(ctx, interrupt context.Context, plan ta
 				return talkConfigFailure()
 			}
 			req.DeliveryPolicy.LowIntervalMs = cfg.LowInterval(string(recipient.ID))
-			req.Kind = core.RequestKindAnnouncement
-			req.Wait = false
-			plan.preambleEvery = 0
 		}
 	} else if stream, ok := app.requestDiagnostics.(*os.File); ok && !plan.passthrough && plan.warnOverlap && clistyle.DetectInteraction(false, nil, nil, stream).Stderr {
 		_ = clistyle.WriteWarning(app.requestDiagnostics, outputTerminal(app.requestDiagnostics), "No --priority specified. Using normal.", "Use --priority urgent, normal or low.")
+	}
+	if plan.noReply {
+		if recipient == nil {
+			return talkUsage("A message without a reply needs an identity inbox.")
+		}
+		req.Kind = core.RequestKindAnnouncement
 	}
 	if plan.passthrough {
 		return app.talkPassthrough(ctx, plan, recipient, binding, pane, req)
@@ -661,7 +676,7 @@ func (app application) talkWithInterrupt(ctx, interrupt context.Context, plan ta
 	if offline {
 		req.Wait = false
 	}
-	if binding != nil && !offline && plan.priority != "low" {
+	if binding != nil && !offline && !plan.noReply {
 		// Native preparation.rs:213-216 reads reply_capture before the
 		// preamble and before the request is stored.
 		captured, failure := app.talkReplyCapture(ctx, plan, *recipient, *binding, req.RequestID)
@@ -687,7 +702,7 @@ func (app application) talkWithInterrupt(ctx, interrupt context.Context, plan ta
 	}
 	app.flushTalkRecipient(ctx, plan, *recipient, talkFlushBinding(binding, offline))
 	var prepared core.PreparedRequest
-	if notices, ok := app.requests.(ports.RequestNoticeService); ok && originator.IdentityID != nil && plan.priority != "low" {
+	if notices, ok := app.requests.(ports.RequestNoticeService); ok && originator.IdentityID != nil && !plan.noReply {
 		prepared, err = notices.EnqueueWithNotifications(ctx, req, talkNoticePolicy(ctx, plan.timeout, req.Wait))
 	} else {
 		prepared, err = app.requests.Enqueue(ctx, req)
@@ -706,7 +721,7 @@ func (app application) talkWithInterrupt(ctx, interrupt context.Context, plan ta
 	}
 	app.warnTalkOverlap(plan, prepared)
 	report := talkReport{
-		RequestID: prepared.RequestID, Target: plan.target, RecipientIdentityID: recipient.ID, RequestedPriority: plan.priority, Priority: prepared.Priority,
+		RequestID: prepared.RequestID, Target: plan.target, RecipientIdentityID: recipient.ID, RequestedPriority: plan.priority, Priority: prepared.Priority, noReply: plan.noReply,
 		Identity: &output.TargetIdentity{Name: string(recipient.Name), CanonicalName: recipient.CanonicalName},
 	}
 	if prepared.HeldForPerson {
@@ -724,12 +739,17 @@ func (app application) talkWithInterrupt(ctx, interrupt context.Context, plan ta
 		return report
 	}
 	if binding != nil && !offline {
-		report.RecipientIdentityID = ""
-		report.Pane = binding.PaneID
 		target := delivery.PasteTarget{
 			Pane:    ports.PaneRef{Server: binding.Server.Socket, PaneID: binding.PaneID},
 			Binding: binding, Identity: *recipient,
 		}
+		if plan.noReply && app.holdDirectNotice(ctx, plan.root, target,
+			core.DirectNotice{RecipientID: recipient.ID, RequestID: prepared.RequestID}, app.requestDiagnostics) {
+			report.Status, report.Notification, report.WaitingFor = "queued", "held", "digest_checklist"
+			return report
+		}
+		report.RecipientIdentityID = ""
+		report.Pane = binding.PaneID
 		return app.deliverQueuedTalk(ctx, plan, target, prepared, report, req.Wait, senderName)
 	}
 	if plan.detach || offline {
