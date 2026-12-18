@@ -161,8 +161,11 @@ jobs:
     outputs:
       published: ${{ steps.publish.outcome }}
     steps:
+      # Full history: an extension's declaration is read from the draft's cut commit, which is
+      # behind main whenever main moved after the cut or a stranded draft is published later.
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
