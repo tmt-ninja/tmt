@@ -865,8 +865,7 @@ jobs:
           retention-days: 3
           if-no-files-found: warn
 
-  # The shipped Go CLI's own suites (#6938). go.yml keeps the Rust-oracle pair
-  # legs, which run on dispatch only until phase 2 deletes them.
+  # The shipped Go CLI's own suites (#6938).
   go-checks:
     name: Go checks
     needs: changes
@@ -908,6 +907,14 @@ jobs:
           for name in ${tests//|/ }; do
             grep -q "^--- PASS: $name " "$RUNNER_TEMP/standalone.log"
           done
+      - name: Trial build tests
+        # The trial build's tag-only and flavor.Trial branches, which the vet
+        # step above only compiles. cli is limited to its trial rows and the
+        # shipped Herdr approval; a package whose trial rows only skip is not listed.
+        run: |
+          env -u TMT_GO_PARITY_NATIVE -u TMUX -u TMUX_PANE go test -tags nativecompat,trial -count=1 -timeout 5m ./internal/home ./internal/adapters/install
+          env -u TMT_GO_PARITY_NATIVE -u TMUX -u TMUX_PANE go test -tags nativecompat,trial -count=1 -timeout 5m \
+            -run 'Trial|^TestShippedHerdrApprovalPinsActivePrivateReceipt$' ./internal/cli ./internal/adapters/storage
       - name: Go script tests
         # The release plan writer against recorded manifests and dist-workspace.toml, and the
         # Colab parity identities; go.yml also checks them on dispatch.
@@ -957,7 +964,8 @@ jobs:
       - name: Install tmux
         uses: ./.github/actions/apt-install
         with:
-          packages: tmux
+          # zsh: the zsh completion tests skip without it.
+          packages: tmux zsh
       - name: Read the workspace budget list from go.yml
         working-directory: .
         run: |
@@ -976,7 +984,7 @@ jobs:
         working-directory: .
         run: |
           # Tags stay explicit (ORDINARY_TAGS): tests' own go builds inherit
-          # GOFLAGS. The version flag matches go.yml's pair legs.
+          # GOFLAGS.
           version=$(cat go/VERSION)
           printf 'ORDINARY_TAGS=nativecompat\nGOFLAGS=-ldflags=-X=github.com/tmt-ninja/tmt/go/internal/cli.Version=%s\n' "$version" >> "$GITHUB_ENV"
       - name: Test the shard

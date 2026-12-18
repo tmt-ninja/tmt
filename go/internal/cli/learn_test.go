@@ -10,7 +10,6 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/skills"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
-	"github.com/tmt-ninja/tmt/go/test/nativeguidance"
 )
 
 func TestLearnReadsBundledGuidanceWithoutState(t *testing.T) {
@@ -59,47 +58,43 @@ func TestLearnReadsBundledGuidanceWithoutState(t *testing.T) {
 	}
 }
 
-func TestLearnMatchesNativeBundledGuidance(t *testing.T) {
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
-	if !flavor.NativeCompatible || native == "" {
-		t.Skip("requires nativecompat and TMT_GO_PARITY_NATIVE")
-	}
-	world := t.TempDir()
-	env := installProviderFixture(t, world)
-	for key, value := range env {
-		t.Setenv(key, value)
-	}
-	// The skills tree is the guidance's source of truth; the rest is native's.
-	guidance := nativeguidance.Replacer(t, native)
-	compare := func(t *testing.T, args ...string) {
+func TestLearnPrintsEveryBundledSkillAndTopic(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "unused")
+	t.Setenv(flavor.EnvHome, root)
+	learn := func(t *testing.T, args ...string) []byte {
 		t.Helper()
-		args = append([]string{"learn"}, args...)
-		got := runSetupFixtureCommand(t, world, env, "", 0, args...)
-		want := []byte(guidance.Replace(string(runSetupFixtureCommand(t, world, env, native, 0, args...))))
-		if !bytes.Equal(got, want) {
-			t.Fatalf("%q differs from native (%d Go bytes, %d native bytes)", args, len(got), len(want))
+		var stdout, stderr bytes.Buffer
+		if status := (application{}).run(t.Context(), append([]string{"learn"}, args...), &stdout, &stderr); status != 0 || stderr.Len() != 0 {
+			t.Fatalf("%q = %d, stderr %q", args, status, &stderr)
 		}
+		return stdout.Bytes()
 	}
-	t.Run("quick start", func(t *testing.T) { compare(t) })
-	t.Run("default skill", func(t *testing.T) { compare(t, "--skill") })
 	for _, skill := range skills.Names() {
 		t.Run(skill, func(t *testing.T) {
-			compare(t, "--skill", skill)
+			guide, err := skills.ReadGuide(skill)
+			if err != nil || !bytes.Equal(learn(t, "--skill", skill), guide) {
+				t.Fatalf("guide differs from the bundle (%v)", err)
+			}
 			topics, err := skills.Topics(skill)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(topics) > 0 {
-				compare(t, "--skill", skill, "--topics")
+			if len(topics) == 0 {
+				return
 			}
+			listing := learn(t, "--skill", skill, "--topics")
 			for _, topic := range topics {
-				t.Run(topic, func(t *testing.T) { compare(t, "--skill", skill, topic) })
+				reference, err := skills.ReadTopic(skill, topic)
+				if err != nil || !bytes.Equal(learn(t, "--skill", skill, topic), reference) {
+					t.Errorf("topic %s differs from the bundle (%v)", topic, err)
+				}
+				if !bytes.Contains(listing, []byte(topic)) {
+					t.Errorf("topic %s is not listed: %s", topic, listing)
+				}
 			}
 		})
 	}
-	for _, key := range []string{"TMT_HOME", "XDG_CONFIG_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME"} {
-		if _, err := os.Stat(env[key]); !os.IsNotExist(err) {
-			t.Fatalf("learn provisioned %s: %v", key, err)
-		}
+	if _, err := os.Stat(root); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("learn touched the data root: %v", err)
 	}
 }

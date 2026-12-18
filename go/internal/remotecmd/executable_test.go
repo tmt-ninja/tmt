@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"io"
@@ -33,17 +32,63 @@ case "$input" in
 esac
 `
 
-func TestExecutableServeLifecycle(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
-	defer cancel()
+func buildRemote(t *testing.T, ctx context.Context) string {
+	t.Helper()
 	exe := filepath.Join(t.TempDir(), "tmt-remote")
 	if b, err := clitest.FixtureBuild(ctx, "-o", exe, "../../cmd/tmt-remote").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v %s", err, b)
 	}
-	verifyLifecycle(t, ctx, exe, exe)
+	return exe
 }
 
-func verifyLifecycle(t *testing.T, ctx context.Context, exe, client string) {
+func TestExecutableServeLifecycle(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	verifyLifecycle(t, ctx, buildRemote(t, ctx))
+}
+
+func TestExecutableHelpAndVersionUseNoState(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	exe, root := buildRemote(t, ctx), t.TempDir()
+	run := func(args ...string) string {
+		t.Helper()
+		cmd := exec.CommandContext(ctx, exe, args...)
+		cmd.Dir = root
+		cmd.Env = []string{"HOME=" + root, "TMT_HOME=" + filepath.Join(root, "home"),
+			"TMT_GO_HOME=" + filepath.Join(root, "go"), "TMT_EXECUTABLE=relative", "NO_COLOR=1", "LC_ALL=C"}
+		var out, stderr bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &out, &stderr
+		if err := clitest.Run(cmd); err != nil || stderr.Len() != 0 {
+			t.Fatalf("%q = %v, stderr %q", args, err, &stderr)
+		}
+		return out.String()
+	}
+	for _, flag := range []string{"--version", "-V"} {
+		if got := run(flag); got != "remote "+Version+"\n" {
+			t.Fatalf("%s = %q", flag, got)
+		}
+	}
+	help := run("--help")
+	for _, alias := range []string{"-h", "help"} {
+		if got := run(alias); got != help {
+			t.Fatalf("%q differs from --help", alias)
+		}
+	}
+	for _, text := range []string{"Usage: tmt remote", "Optional local remote door (pilot)", "Core never listens.", "Examples:"} {
+		if !strings.Contains(help, text) {
+			t.Fatalf("help missing %q: %s", text, help)
+		}
+	}
+	if got := run("help", "status"); got != run("status", "--help") {
+		t.Fatalf("status's help route changed: %q", got)
+	}
+	if entries, err := os.ReadDir(root); err != nil || len(entries) != 0 {
+		t.Fatalf("offline commands changed the private root: %v, %v", entries, err)
+	}
+}
+
+func verifyLifecycle(t *testing.T, ctx context.Context, exe string) {
 	t.Helper()
 	root, err := os.MkdirTemp("/tmp", "door-")
 	if err != nil {
@@ -61,27 +106,13 @@ func verifyLifecycle(t *testing.T, ctx context.Context, exe, client string) {
 	}
 	run := func(success bool, args ...string) string {
 		t.Helper()
-		binary := client
-		if args[0] == "serve" {
-			binary = exe
-		}
-		c := exec.CommandContext(ctx, binary, args...)
+		c := exec.CommandContext(ctx, exe, args...)
 		configure(c)
 		var stderr bytes.Buffer
 		c.Stderr = &stderr
 		b, err := clitest.Output(c)
 		if (err == nil) != success || stderr.Len() != 0 {
 			t.Fatalf("%v: %v %s %s", args, err, b, stderr.String())
-		}
-		// The paired CLI can preserve the peer's object order. Compare the
-		// entire strict status object in canonical order. Keep the standalone
-		// Go byte assertions, stop replies and on-disk evidence untouched.
-		if exe != client && args[0] == "status" {
-			status, err := orderedStatus(b)
-			if err != nil {
-				t.Fatalf("invalid status %q: %v", b, err)
-			}
-			return status
 		}
 		return strings.TrimSpace(string(b))
 	}
@@ -189,8 +220,8 @@ func verifyLifecycle(t *testing.T, ctx context.Context, exe, client string) {
 	}
 	expect(run(true, "status", "--machine", "--json"), fmt.Sprintf(`{"machineId":%q,"origin":%q,"path":"/r/%s","running":true}`, first.Machine, origin, prefix))
 	verifyOwnerCommands(t, root, origin, run)
-	person, id := enrollDevice(t, ctx, client, configure, first, false, run)
-	otherPerson, otherID := enrollDevice(t, ctx, client, configure, first, true, run)
+	person, id := enrollDevice(t, ctx, exe, configure, first, false, run)
+	otherPerson, otherID := enrollDevice(t, ctx, exe, configure, first, true, run)
 	verifyLiveMutations(t, run, person, id)
 	if err := c.Process.Signal(os.Interrupt); err != nil {
 		t.Fatal(err)
@@ -231,35 +262,33 @@ func verifyLifecycle(t *testing.T, ctx context.Context, exe, client string) {
 			}
 		}
 	}()
-	if exe == client {
-		initial := checkDocument(t, run(true, "serve", "--background", "--json"))
-		if initial.text("address") != first.Address {
-			t.Fatal("wrong background address")
-		}
-		owner := control.Client{Directory: dir}
-		window := initial.text("windowId")
-		invalid := filepath.Join(root, "invalid-capabilities")
-		if err := os.WriteFile(invalid, nil, 0600); err != nil {
-			t.Fatal(err)
-		}
-		expect(run(true, "restart", "--json"), `{"outcome":"unconfirmed","reason":"candidate"}`)
-		if err := os.Remove(invalid); err != nil {
-			t.Fatal(err)
-		}
-		before, err := owner.RestartSnapshot(ctx)
-		if err != nil || before == nil || before.WindowID != window {
-			t.Fatal("candidate failure disturbed owner", err)
-		}
-		verifyBusyRestart(t, ctx, owner, run, window)
-		expect(run(true, "restart", "--json"), `{"outcome":"restarted","reason":null}`)
-		after, err := owner.RestartSnapshot(ctx)
-		if err != nil || after == nil || after.WindowID == window {
-			t.Fatal("restart did not replace window", err)
-		}
-		expect(run(true, "status", "--machine", "--json"), fmt.Sprintf(`{"machineId":%q,"origin":%q,"path":"/r/%s","running":true}`, first.Machine, origin, prefix))
-		expect(read("machine.key"), key)
-		expect(run(true, "stop", "--json"), `{"stopped":true}`)
+	initial := checkDocument(t, run(true, "serve", "--background", "--json"))
+	if initial.text("address") != first.Address {
+		t.Fatal("wrong background address")
 	}
+	owner := control.Client{Directory: dir}
+	window := initial.text("windowId")
+	invalid := filepath.Join(root, "invalid-capabilities")
+	if err := os.WriteFile(invalid, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	expect(run(true, "restart", "--json"), `{"outcome":"unconfirmed","reason":"candidate"}`)
+	if err := os.Remove(invalid); err != nil {
+		t.Fatal(err)
+	}
+	before, err := owner.RestartSnapshot(ctx)
+	if err != nil || before == nil || before.WindowID != window {
+		t.Fatal("candidate failure disturbed owner", err)
+	}
+	verifyBusyRestart(t, ctx, owner, run, window)
+	expect(run(true, "restart", "--json"), `{"outcome":"restarted","reason":null}`)
+	after, err := owner.RestartSnapshot(ctx)
+	if err != nil || after == nil || after.WindowID == window {
+		t.Fatal("restart did not replace window", err)
+	}
+	expect(run(true, "status", "--machine", "--json"), fmt.Sprintf(`{"machineId":%q,"origin":%q,"path":"/r/%s","running":true}`, first.Machine, origin, prefix))
+	expect(read("machine.key"), key)
+	expect(run(true, "stop", "--json"), `{"stopped":true}`)
 	const damaged = "not an object ledger"
 	if err := os.WriteFile(filepath.Join(dir, "objects.db"), []byte(damaged), 0600); err != nil {
 		t.Fatal(err)
@@ -279,11 +308,9 @@ func verifyLifecycle(t *testing.T, ctx context.Context, exe, client string) {
 		t.Fatal("storage failure closed door")
 	}
 	expect(read("objects.db"), damaged)
-	if exe == client {
-		expect(run(true, "restart", "--json"), `{"outcome":"unconfirmed","reason":"unknown"}`)
-		expect(run(true, "status", "--machine", "--json"), fmt.Sprintf(`{"machineId":%q,"origin":%q,"path":"/r/%s","running":true}`, first.Machine, origin, prefix))
-		expect(read("machine.key"), key)
-	}
+	expect(run(true, "restart", "--json"), `{"outcome":"unconfirmed","reason":"unknown"}`)
+	expect(run(true, "status", "--machine", "--json"), fmt.Sprintf(`{"machineId":%q,"origin":%q,"path":"/r/%s","running":true}`, first.Machine, origin, prefix))
+	expect(read("machine.key"), key)
 	expect(run(true, "stop", "--json"), `{"stopped":true}`)
 	stopped = true
 	expect(run(true, "stop", "--json"), `{"running":false}`)
@@ -381,26 +408,6 @@ func verifyLateMount(t *testing.T, root string, get func() string) {
 	}()
 	if reply := get(); !strings.HasSuffix(reply, "\r\n\r\ncolab") {
 		t.Fatalf("mount: %s", reply)
-	}
-}
-
-func orderedStatus(b []byte) (string, error) {
-	status := jsontext.Value(b)
-	err := status.Format(jsontext.ReorderRawObjects(true), jsontext.AllowDuplicateNames(false))
-	return string(status), err
-}
-
-func TestPairedStatusComparesAllFieldsAcrossObjectOrders(t *testing.T) {
-	// Rust stopped status from Actions 49066877858.
-	const want = `{"lastPort":null,"running":false}`
-	got, err := orderedStatus([]byte(`{"running":false,"lastPort":null}`))
-	if err != nil || got != want {
-		t.Fatalf("stopped status: %s %v", got, err)
-	}
-	for _, raw := range []string{`{"running":false}`, `{"running":false,"lastPort":0}`, `{"running":false,"lastPort":null,"extra":true}`, `{"running":false,"running":false,"lastPort":null}`} {
-		if got, err := orderedStatus([]byte(raw)); err == nil && got == want {
-			t.Fatalf("matched %s", raw)
-		}
 	}
 }
 

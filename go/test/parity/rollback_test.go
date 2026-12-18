@@ -343,7 +343,7 @@ func TestGoReopenAfterManagedCodexCapture(t *testing.T) {
 	checkCapture()
 	binary := filepath.Join(t.TempDir(), "tmt")
 	buildGoBinary(t, binary)
-	runNative(t, binary, root, "identity", "show", "Member", "--json")
+	runPrivate(t, binary, root, "identity", "show", "Member", "--json")
 	checkCapture()
 }
 
@@ -457,7 +457,7 @@ func checkGoAgyReopen(t *testing.T, pending bool, wantState, wantOutcome string)
 	}
 	binary := filepath.Join(t.TempDir(), "tmt")
 	buildGoBinary(t, binary)
-	runNative(t, binary, dir, "__flush", string(event.ID))
+	runPrivate(t, binary, dir, "__flush", string(event.ID))
 	var outcome string
 	var answers int
 	if err := db.QueryRowContext(ctx, `SELECT p.state,h.outcome,(SELECT COUNT(*) FROM request_responses WHERE request_id=p.request_id)
@@ -475,3 +475,27 @@ func checkGoAgyReopen(t *testing.T, pending bool, wantState, wantOutcome string)
 		t.Fatalf("remaining=%d quarantined=%d %v", remaining, invalid, err)
 	}
 }
+
+// runPrivate runs a built tmt on root in a private world: its own HOME and XDG
+// root, and an empty TMUX_TMPDIR so no tmux server is reachable.
+func runPrivate(t *testing.T, binary, root string, args ...string) {
+	t.Helper()
+	world := t.TempDir()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, binary, args...)
+	cmd.Dir = world
+	cmd.Env = append(tmuxtest.GuardEnv(),
+		"PATH=/usr/bin:/bin",
+		"HOME="+world,
+		"TMT_HOME="+root,
+		"XDG_CONFIG_HOME="+filepath.Join(world, ".config"),
+	)
+	if out, err := clitest.CombinedOutput(cmd); err != nil {
+		t.Fatalf("tmt %v: %v\n%s", args, err, out)
+	}
+}
+
+type fixtureClock int64
+
+func (c fixtureClock) NowMs() int64 { return int64(c) }

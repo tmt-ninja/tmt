@@ -203,8 +203,7 @@ func TestDefaultRootCutoverMatchesNative(t *testing.T) {
 // executable, refuses to move the former root, exit 1, creating nothing; the
 // upgrade answers that the product is not installed and creates nothing.
 // Go's removal used to skip that discovery, exit 0 and create the current
-// root. Both arms are pinned to native's rows; the test logs them, and is
-// listed in test/parity/pair-evidence.txt.
+// root. Both arms are pinned to native's rows; the test logs them.
 func TestAbsentExtensionCommandsBeforeTheDefaultRootCutover(t *testing.T) {
 	if !flavor.NativeCompatible || flavor.Trial {
 		t.Skip("the managed root move exists only in the merged build")

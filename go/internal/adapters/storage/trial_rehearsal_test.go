@@ -16,26 +16,26 @@ import (
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
-// TestTrialRehearsalOnNativeRootMatchesNative is the trial gate rehearsal
-// (PORTING trial-switch storage), on private roots only: native seeds a root,
-// the -tags nativecompat,trial binary reads it and writes after its daily
-// online backup, the backup opens read-only at the native schema with only
-// the native row, native still reads Go's write, and a root restored from the
-// backup through SQLite's backup API in WAL mode lists exactly the pre-write
-// rows to the trial binary.
-func TestTrialRehearsalOnNativeRootMatchesNative(t *testing.T) {
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
-	if native == "" {
-		t.Skip("set TMT_GO_PARITY_NATIVE to a rebuilt native tmt")
-	}
+// TestTrialRehearsalOnShippedRoot rehearses the trial build on private roots
+// only: the shipped build seeds a root, the -tags nativecompat,trial binary
+// reads it and writes after its daily online backup, the backup opens
+// read-only at the current schema with only the first row, the shipped build
+// still reads the trial's write, and a root restored from the backup through
+// SQLite's backup API in WAL mode lists exactly the pre-write rows.
+func TestTrialRehearsalOnShippedRoot(t *testing.T) {
 	world, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	trial := filepath.Join(t.TempDir(), "tmt")
-	if output, err := clitest.FixtureBuild(t.Context(), "-tags", "nativecompat,trial", "-o", trial, "../../../cmd/tmt").CombinedOutput(); err != nil {
-		t.Fatalf("build the trial binary: %v\n%s", err, output)
+	build := func(tags string) string {
+		t.Helper()
+		binary := filepath.Join(t.TempDir(), "tmt")
+		if output, err := clitest.FixtureBuild(t.Context(), "-tags", tags, "-o", binary, "../../../cmd/tmt").CombinedOutput(); err != nil {
+			t.Fatalf("build -tags %s: %v\n%s", tags, err, output)
+		}
+		return binary
 	}
+	shipped, trial := build("nativecompat"), build("nativecompat,trial")
 	homeDir := filepath.Join(world, "home")
 	if err := os.Mkdir(homeDir, 0o700); err != nil {
 		t.Fatal(err)
@@ -71,11 +71,11 @@ func TestTrialRehearsalOnNativeRootMatchesNative(t *testing.T) {
 		}
 	}
 
-	root := filepath.Join(world, "native-root")
-	run(native, root, "identity", "create", "Alpha", "--json")
-	expect("trial reads the native root", names(trial, root), "Alpha")
+	root := filepath.Join(world, "shipped-root")
+	run(shipped, root, "identity", "create", "Alpha", "--json")
+	expect("trial reads the shipped root", names(trial, root), "Alpha")
 	run(trial, root, "identity", "create", "Beta", "--json")
-	expect("native reads the trial write", names(native, root), "Alpha", "Beta")
+	expect("the shipped build reads the trial write", names(shipped, root), "Alpha", "Beta")
 
 	backups, err := filepath.Glob(filepath.Join(root, "tmt.db.pre-go-*.sqlite"))
 	if err != nil || len(backups) != 1 || !regexp.MustCompile(`\.pre-go-\d{4}-\d{2}-\d{2}\.sqlite$`).MatchString(backups[0]) {
@@ -96,7 +96,7 @@ func TestTrialRehearsalOnNativeRootMatchesNative(t *testing.T) {
 		t.Fatalf("backup schema = %d (%v), want %d", version, err, SchemaVersion)
 	}
 	if err := image.QueryRowContext(t.Context(), "SELECT COALESCE(group_concat(name, ','), '') FROM (SELECT name FROM identities ORDER BY name)").Scan(&rows); err != nil || rows != "Alpha" {
-		t.Fatalf("backup identities = %q (%v), want only the native row", rows, err)
+		t.Fatalf("backup identities = %q (%v), want only the row before the write", rows, err)
 	}
 
 	restored := filepath.Join(world, "restored-root")

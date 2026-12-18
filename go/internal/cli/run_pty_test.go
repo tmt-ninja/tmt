@@ -973,13 +973,9 @@ func checkNestedPTYOccupiedRefusal(t *testing.T, ctx context.Context, root home.
 	}
 }
 
-func TestPTYCallerContextMatchesNative(t *testing.T) {
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
-	if !flavor.NativeCompatible || flavor.Trial || native == "" {
-		t.Skip("merged nativecompat and configured native oracle required")
-	}
-	if !filepath.IsAbs(native) {
-		t.Fatal("native context oracle must be an absolute path")
+func TestPTYCallerContextProcess(t *testing.T) {
+	if !flavor.NativeCompatible || flavor.Trial {
+		t.Skip("requires the merged nativecompat build")
 	}
 	// Keep the AF_UNIX name short on both platforms.
 	t.Setenv("TMPDIR", "/tmp")
@@ -1032,11 +1028,10 @@ run_context() (
         export TMUX="$CONTEXT_TMUX" TMUX_PANE="$CONTEXT_TMUX_PANE"
         ;;
     esac
-    executable=$1
-    output=$2
+    output=$1
     export CONTEXT_OUTPUT="$output"
-    shift 2
-    "$executable" whoami --context "$@" > "$output.out" 2> "$output.err"
+    shift
+    "$GO_CONTEXT_BIN" whoami --context "$@" > "$output.out" 2> "$output.err"
     printf '%s\n' "$?" > "$output.status"
 )
 # Diagnostics only (#7400): the private database files as they stand after
@@ -1053,14 +1048,10 @@ while IFS= read -r scenario; do
     marked|stale|unmarked|tmux-only|competing|competing-stale) ;;
     *) exit 2 ;;
     esac
-    run_context "$GO_CONTEXT_BIN" "$CONTEXT_WORLD/$scenario-go-json" --json
-    keep_database "$scenario-1-go-json"
-    run_context "$RUST_CONTEXT_BIN" "$CONTEXT_WORLD/$scenario-rust-json" --json
-    keep_database "$scenario-2-rust-json"
-    run_context "$GO_CONTEXT_BIN" "$CONTEXT_WORLD/$scenario-go-human"
-    keep_database "$scenario-3-go-human"
-    run_context "$RUST_CONTEXT_BIN" "$CONTEXT_WORLD/$scenario-rust-human"
-    keep_database "$scenario-4-rust-human"
+    run_context "$CONTEXT_WORLD/$scenario-json" --json
+    keep_database "$scenario-1-json"
+    run_context "$CONTEXT_WORLD/$scenario-human"
+    keep_database "$scenario-2-human"
     : > "$CONTEXT_WORLD/$scenario.done"
 done
 `)
@@ -1069,7 +1060,7 @@ done
 		"TMT_HOME="+root.Dir, "TMT_GO_HOME="+filepath.Join(world, "isolated-unused"),
 		"PATH="+world+":"+clitest.ToolPath, "NO_COLOR=1",
 		"TMUX=", "TMUX_PANE=", "TMT_PTY_PANE=", "TMT_PTY_SOCKET=",
-		"TMT_EXECUTABLE="+bin, "CONTEXT_WORLD="+world, "CONTEXT_DATABASE="+root.Database, "GO_CONTEXT_BIN="+bin, "RUST_CONTEXT_BIN="+native)
+		"TMT_EXECUTABLE="+bin, "CONTEXT_WORLD="+world, "CONTEXT_DATABASE="+root.Database, "GO_CONTEXT_BIN="+bin)
 	enable := exec.CommandContext(ctx, bin, "extension", "hooks", "enable", "contextfixture", "--json")
 	enable.Dir, enable.Env = world, env
 	if out, err := clitest.CombinedOutput(enable); err != nil {
@@ -1275,10 +1266,10 @@ done
 			}
 			if dbAfter := ptyContextDatabaseFiles(t, root.Database); !reflect.DeepEqual(dbAfter, dbBefore) {
 				t.Error("context command changed private SQLite bytes or file presence")
-				// The four commands share one database (#7400): say what
+				// The two commands share one database (#7400): say what
 				// differs and after which command it first did.
 				previous, step := dbBefore, "before the commands"
-				for _, name := range []string{"1-go-json", "2-rust-json", "3-go-human", "4-rust-human"} {
+				for _, name := range []string{"1-json", "2-human"} {
 					kept := ptyContextKeptDatabase(filepath.Join(world, scenario+"-"+name+".db"))
 					t.Logf("%s -> after %s: %s", step, name, ptyContextDatabaseDifference(t, previous, kept))
 					previous, step = kept, "after "+name
@@ -1437,61 +1428,51 @@ func ptyContextTableDigests(t *testing.T, data []byte) map[string]string {
 func checkPTYContextOutput(t *testing.T, world, scenario, mode string, tmuxID core.IdentityID) {
 	t.Helper()
 	type result struct{ status, stdout, stderr string }
-	read := func(engine string) result {
+	prefix := filepath.Join(world, scenario+"-"+mode)
+	readFile := func(suffix string) string {
 		t.Helper()
-		readFile := func(suffix string) string {
-			t.Helper()
-			path := filepath.Join(world, scenario+"-"+engine+"-"+mode+suffix)
-			data, err := os.ReadFile(path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			return string(data)
+		data, err := os.ReadFile(prefix + suffix)
+		if err != nil {
+			t.Fatal(err)
 		}
-		return result{readFile(".status"), readFile(".out"), readFile(".err")}
+		return string(data)
 	}
-	goResult, native := read("go"), read("rust")
-	t.Logf("%s Go=%+q Rust=%+q", mode, goResult, native)
+	got := result{readFile(".status"), readFile(".out"), readFile(".err")}
 	wantUnavailable := result{status: "0\n"}
 	if mode == "json" {
 		wantUnavailable.stdout = "{\"bound\":false,\"status\":\"unavailable\"}\n"
 	}
 	switch scenario {
 	case "tmux-only", "competing-stale":
-		for _, control := range []result{goResult, native} {
-			if control.status != "0\n" || control.stderr != "" {
-				t.Errorf("tmux control failed: %+q", control)
+		if got.status != "0\n" || got.stderr != "" {
+			t.Errorf("tmux control failed: %+q", got)
+		}
+		if mode == "json" {
+			var doc callerContextDocument
+			if err := json.Unmarshal([]byte(got.stdout), &doc); err != nil || !doc.Bound ||
+				doc.ID != tmuxID || doc.Name != "Competing Tmux" {
+				t.Errorf("tmux control = %q, %v, want bound competing identity %s", got.stdout, err, tmuxID)
 			}
-			if mode == "json" {
-				var doc callerContextDocument
-				if err := json.Unmarshal([]byte(control.stdout), &doc); err != nil || !doc.Bound ||
-					doc.ID != tmuxID || doc.Name != "Competing Tmux" {
-					t.Errorf("tmux control = %q, %v, want bound competing identity %s", control.stdout, err, tmuxID)
-				}
-			} else if !strings.HasPrefix(control.stdout, "TMT identity: \"Competing Tmux\" (saved)\n") {
-				t.Errorf("tmux control = %q, want saved competing identity", control.stdout)
-			}
+		} else if !strings.HasPrefix(got.stdout, "TMT identity: \"Competing Tmux\" (saved)\n") {
+			t.Errorf("tmux control = %q, want saved competing identity", got.stdout)
 		}
 	default:
-		if goResult != wantUnavailable || native != wantUnavailable {
-			t.Errorf("PTY context result: Go=%+q Rust=%+q, want %+q", goResult, native, wantUnavailable)
+		if got != wantUnavailable {
+			t.Errorf("PTY context result = %+q, want %+q", got, wantUnavailable)
 		}
 	}
 
-	for _, engine := range []string{"go", "rust"} {
-		path := filepath.Join(world, scenario+"-"+engine+"-"+mode+".contributed")
-		input, err := os.ReadFile(path)
-		if scenario == "tmux-only" || scenario == "competing-stale" {
-			var request struct {
-				IdentityID core.IdentityID `json:"identityId"`
-				Version    int             `json:"version"`
-			}
-			if err != nil || json.Unmarshal(input, &request) != nil || request.IdentityID != tmuxID || request.Version != 1 {
-				t.Errorf("%s contribution input = %q, %v, want identity %s version 1", engine, input, err, tmuxID)
-			}
-		} else if !os.IsNotExist(err) {
-			t.Errorf("%s context contribution ran or could not be checked: %q, %v", engine, input, err)
+	input, err := os.ReadFile(prefix + ".contributed")
+	if scenario == "tmux-only" || scenario == "competing-stale" {
+		var request struct {
+			IdentityID core.IdentityID `json:"identityId"`
+			Version    int             `json:"version"`
 		}
+		if err != nil || json.Unmarshal(input, &request) != nil || request.IdentityID != tmuxID || request.Version != 1 {
+			t.Errorf("contribution input = %q, %v, want identity %s version 1", input, err, tmuxID)
+		}
+	} else if !os.IsNotExist(err) {
+		t.Errorf("context contribution ran or could not be checked: %q, %v", input, err)
 	}
 }
 

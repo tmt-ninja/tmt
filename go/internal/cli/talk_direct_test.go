@@ -299,71 +299,66 @@ func TestTalkSenderHintsForClaudeBackgroundWithoutPane(t *testing.T) {
 	}
 }
 
-// Both arms must store and deliver an explicit pane request from outside
+// An explicit pane request from outside tmux must be stored and delivered.
 // tmux. The real default lookup is confined to an owned private namespace.
-func TestDirectTalkToPrivateDefaultPaneMatchesNative(t *testing.T) {
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
-	if !flavor.NativeCompatible || native == "" {
-		t.Skip("nativecompat oracle not configured")
+func TestDirectTalkToPrivateDefaultPane(t *testing.T) {
+	if !flavor.NativeCompatible {
+		t.Skip("requires the merged nativecompat build")
 	}
 	goCLI := cachedFixtureBuild(t.Context(), "../../cmd/tmt")
 	if goCLI.err != nil {
 		t.Fatal(goCLI.err)
 	}
-	for _, arm := range []struct{ name, path string }{{"Go", goCLI.path}, {"Rust", native}} {
-		t.Run(arm.name, func(t *testing.T) {
-			world := t.TempDir()
-			root := storagetest.Seed(t, filepath.Join(world, "state"))
-			db, err := sql.Open("sqlite", "file:"+root.Database+"?mode=ro&_pragma=busy_timeout(5000)")
-			if err != nil {
-				t.Fatal(err)
+	world := t.TempDir()
+	root := storagetest.Seed(t, filepath.Join(world, "state"))
+	db, err := sql.Open("sqlite", "file:"+root.Database+"?mode=ro&_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	server := tmuxtest.StartDefault(t)
+	for _, claim := range []string{"unset", "empty"} {
+		t.Run(claim, func(t *testing.T) {
+			received := filepath.Join(world, "received-"+claim)
+			pane := strings.TrimSpace(server.Run("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "t:",
+				"/bin/sh", "-c", `set -eu; /bin/stty -echo; : > "$1"; while IFS= read -r line; do printf '%s\n' "$line" >> "$1"; done`,
+				"fixture", received))
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			defer cancel()
+			waitForPrivateFake(t, ctx, func() (bool, error) {
+				_, err := os.Stat(received)
+				if errors.Is(err, os.ErrNotExist) {
+					return false, nil
+				}
+				return err == nil, err
+			})
+			env := []string{"HOME=" + world, "XDG_CONFIG_HOME=" + filepath.Join(world, "config"),
+				"TMT_HOME=" + root.Dir, "TMT_GO_HOME=" + filepath.Join(world, "unused-go"),
+				"PATH=" + clitest.ToolPath, "TMUX_TMPDIR=" + filepath.Dir(filepath.Dir(server.Socket))}
+			if claim == "empty" {
+				env = append(env, "TMUX=")
 			}
-			defer db.Close()
-			server := tmuxtest.StartDefault(t)
-			for _, claim := range []string{"unset", "empty"} {
-				t.Run(claim, func(t *testing.T) {
-					received := filepath.Join(world, "received-"+claim)
-					pane := strings.TrimSpace(server.Run("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "t:",
-						"/bin/sh", "-c", `set -eu; /bin/stty -echo; : > "$1"; while IFS= read -r line; do printf '%s\n' "$line" >> "$1"; done`,
-						"fixture", received))
-					ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
-					defer cancel()
-					waitForPrivateFake(t, ctx, func() (bool, error) {
-						_, err := os.Stat(received)
-						if errors.Is(err, os.ErrNotExist) {
-							return false, nil
-						}
-						return err == nil, err
-					})
-					env := []string{"HOME=" + world, "XDG_CONFIG_HOME=" + filepath.Join(world, "config"),
-						"TMT_HOME=" + root.Dir, "TMT_GO_HOME=" + filepath.Join(world, "unused-go"),
-						"PATH=" + clitest.ToolPath, "TMUX_TMPDIR=" + filepath.Dir(filepath.Dir(server.Socket))}
-					if claim == "empty" {
-						env = append(env, "TMUX=")
-					}
-					prompt := "private default pane delivery " + claim
-					receipt, err := clitest.RunSpec(ctx, ports.ProcessSpec{
-						Path: arm.path, Args: []string{"talk", pane, prompt, "--detach", "--no-preamble", "--json"},
-						Dir: world, Env: env, Timeout: 12 * time.Second, MaxOut: 16 << 10, MaxStderr: 4096,
-					})
-					var sent talkReport
-					if err != nil || receipt.Truncated || receipt.ExitCode != 0 ||
-						json.Unmarshal(receipt.Stdout, &sent) != nil || sent.Status != "sent" ||
-						sent.RequestID == "" || sent.Pane != pane {
-						t.Fatalf("talk exit=%d stdout=%q stderr=%q (%v)", receipt.ExitCode, receipt.Stdout, receipt.Stderr, err)
-					}
-					var route, storedPane, message string
-					err = db.QueryRowContext(ctx, "SELECT route_kind, pane_id, message_text FROM request_attempts WHERE request_id = ?", sent.RequestID).
-						Scan(&route, &storedPane, &message)
-					if err != nil || route != "pane" || storedPane != pane || message != prompt {
-						t.Fatalf("durable request %s: route=%q pane=%q prompt=%q (%v)", sent.RequestID, route, storedPane, message, err)
-					}
-					waitForPrivateFake(t, ctx, func() (bool, error) {
-						input, err := os.ReadFile(received)
-						return bytes.Contains(input, []byte(prompt)), err
-					})
-				})
+			prompt := "private default pane delivery " + claim
+			receipt, err := clitest.RunSpec(ctx, ports.ProcessSpec{
+				Path: goCLI.path, Args: []string{"talk", pane, prompt, "--detach", "--no-preamble", "--json"},
+				Dir: world, Env: env, Timeout: 12 * time.Second, MaxOut: 16 << 10, MaxStderr: 4096,
+			})
+			var sent talkReport
+			if err != nil || receipt.Truncated || receipt.ExitCode != 0 ||
+				json.Unmarshal(receipt.Stdout, &sent) != nil || sent.Status != "sent" ||
+				sent.RequestID == "" || sent.Pane != pane {
+				t.Fatalf("talk exit=%d stdout=%q stderr=%q (%v)", receipt.ExitCode, receipt.Stdout, receipt.Stderr, err)
 			}
+			var route, storedPane, message string
+			err = db.QueryRowContext(ctx, "SELECT route_kind, pane_id, message_text FROM request_attempts WHERE request_id = ?", sent.RequestID).
+				Scan(&route, &storedPane, &message)
+			if err != nil || route != "pane" || storedPane != pane || message != prompt {
+				t.Fatalf("durable request %s: route=%q pane=%q prompt=%q (%v)", sent.RequestID, route, storedPane, message, err)
+			}
+			waitForPrivateFake(t, ctx, func() (bool, error) {
+				input, err := os.ReadFile(received)
+				return bytes.Contains(input, []byte(prompt)), err
+			})
 		})
 	}
 }

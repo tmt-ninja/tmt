@@ -214,10 +214,9 @@ IFS= read -r keep
 	}
 }
 
-func TestCodexAwaitingDigestContinuationMatchesNative(t *testing.T) {
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
-	if !flavor.NativeCompatible || flavor.Trial || native == "" {
-		t.Skip("merged nativecompat and configured native oracle required")
+func TestCodexAwaitingDigestContinuation(t *testing.T) {
+	if !flavor.NativeCompatible || flavor.Trial {
+		t.Skip("requires the merged nativecompat build")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
 	defer cancel()
@@ -232,16 +231,10 @@ func TestCodexAwaitingDigestContinuationMatchesNative(t *testing.T) {
 	if err := os.Symlink(tmuxPath, filepath.Join(bin, "tmux")); err != nil {
 		t.Fatal(err)
 	}
-	var goRows string
-	t.Run("Go", func(t *testing.T) { goRows = privateCodexAwaitingDigestRows(t, ctx, bin, fake, goCore) })
-	t.Run("Rust", func(t *testing.T) {
-		if rows := privateCodexAwaitingDigestRows(t, ctx, bin, fake, native); goRows != "" && rows != goRows {
-			t.Fatalf("Codex continuation rows differ\nGo:   %s\nRust: %s", goRows, rows)
-		}
-	})
+	privateCodexAwaitingDigestRows(t, ctx, bin, fake, goCore)
 }
 
-func privateCodexAwaitingDigestRows(t *testing.T, ctx context.Context, bin, fake, executable string) string {
+func privateCodexAwaitingDigestRows(t *testing.T, ctx context.Context, bin, fake, executable string) {
 	t.Helper()
 	const first = "60000000-0000-4000-8000-000000000001"
 	const second = "60000000-0000-4000-8000-000000000002"
@@ -362,7 +355,6 @@ IFS= read -r keep
 	if want := `["running","cleared","` + second + `","codex","embedded","` + second + `",1,1,1,1,["delivered"]]`; rows != want {
 		t.Fatalf("Codex continuation rows = %s, want %s", rows, want)
 	}
-	return rows
 }
 
 func assertPrivateCodexActivity(t *testing.T, ctx context.Context, store ports.Store, db *sql.DB, identity core.IdentityID,

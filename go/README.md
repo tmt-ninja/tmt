@@ -36,16 +36,13 @@ beside the native `tmt`, never replacing or aliasing it.
 
 `internal/adapters/storage` owns the migration names and SQL. Its
 `TestTrialSchemaPinsMatchNativeSources` checks them and the hook queue version
-against the recorded migration history. Historical readers provide comparison
-fixtures only. Returning to a Rust CLI after a Go write is unsupported.
+against the recorded migration history. Returning to a Rust CLI after a Go write is unsupported.
 
-## Parity target
+## Historical release pins
 
-Parity tests use the published Rust binaries and archive digests in
-`test/parity/native-release.pins`. Follow the Go workflow to verify and extract
-the archive for the host, then run
-`env -u TMUX -u TMUX_PANE TMT_GO_PARITY_NATIVE=/absolute/path/to/tmt go test ./test/parity`.
-`PORTING.md` records the source revisions and test mappings.
+`test/parity/native-release.pins` names the published Rust archives that the
+dispatched Colab parity legs run. No CI job runs the Core suites against a Rust
+binary. `PORTING.md` records the source revisions and test mappings.
 
 ### Herdr companion
 
@@ -56,14 +53,10 @@ the same Herdr CLI operations and local focus request. Markers remain under
 Herdr's existing `tmt` token source. The companion owns no database and does not
 migrate approval receipts, host bindings or Herdr state.
 
-Run the private executable pair from `go/` with
-`TMT_GO_HERDR_ORACLE` set to the absolute Rust companion from the pinned
-native release. The Go workflow's native pairs supply that oracle. Its checks
-compare stdout, stderr, exit status, Herdr argv, focus request and final
-private-fixture state. Its `existing_marker_round_trip` row publishes a
-multibyte marker with the Rust companion, reads it with Go and checks that
-the stored bytes remain unchanged. Go-only runs use a Go publisher and
-still assert the expected wire and effects.
+Its process tests assert stdout, stderr, exit status, Herdr argv, focus request
+and final private-fixture state. The `existing_marker_round_trip` row publishes
+a multibyte marker, reads it back and checks that the stored bytes remain
+unchanged.
 
 The Go CLI archive keeps the executable and notices in their existing slots.
 If the cutover needs to roll back, reinstall the preceding verified CLI

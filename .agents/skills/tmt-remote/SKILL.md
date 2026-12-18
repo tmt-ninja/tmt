@@ -62,9 +62,8 @@ with their sources.
 (cd typescript && TMT_REMOTE_BINARY="$PWD/../go/bin/tmt-remote" corepack pnpm --filter @tmt/remote-client --fail-if-no-match test:browser)
 ```
 
-CI checks out the last Rust Remote source separately at the revision pinned in
-`remote-pairing.yml` and `ci.yml`. The browser and serve tests use that binary as
-a reference. The store pair builds its example with the same locked dependencies.
+The browser and serve tests run the Go command only. `ci.yml` checks out the last
+Rust Remote source at a pinned revision for the store reopen pair alone.
 
 ```bash
 (cd typescript && corepack pnpm exec vp test run --config vitest.config.ts test/tooling/ci-scope.test.ts)

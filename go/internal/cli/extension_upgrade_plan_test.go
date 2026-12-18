@@ -212,32 +212,19 @@ func TestExtensionUpgradePlanUsesVerifiedPrefixAndBoundedDiscovery(t *testing.T)
 	}
 }
 
-func TestExtensionUpgradePlanMatchesNativeWithoutDiscovery(t *testing.T) {
+func TestExtensionUpgradePlanProcessWithoutDiscovery(t *testing.T) {
 	if !flavor.NativeCompatible || flavor.Trial {
 		t.Skip("native replacement only")
 	}
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
-	if native == "" {
-		t.Skip("main Rust executable not configured")
-	}
-	nativeBytes, err := os.ReadFile(native)
+	world, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	prepare := func(t *testing.T, executable []byte) (string, string, map[string]string) {
-		t.Helper()
-		world, err := filepath.EvalSymlinks(t.TempDir())
-		if err != nil {
-			t.Fatal(err)
-		}
-		prefix := filepath.Join(world, "managed")
-		env := installProviderFixture(t, world)
-		env["HTTPS_PROXY"], env["HTTP_PROXY"], env["ALL_PROXY"] = "http://127.0.0.1:1", "http://127.0.0.1:1", "http://127.0.0.1:1"
-		return world, writeExtensionPlanRelease(t, prefix, "cli", flavor.Binary, "", executable), env
-	}
-	makeInventory := func(t *testing.T, launcher string) {
-		t.Helper()
-		prefix := filepath.Dir(filepath.Dir(launcher))
+	env := installProviderFixture(t, world)
+	env["HTTPS_PROXY"], env["HTTP_PROXY"], env["ALL_PROXY"] = "http://127.0.0.1:1", "http://127.0.0.1:1", "http://127.0.0.1:1"
+	core := writeExtensionPlanRelease(t, filepath.Join(world, "managed"), "cli", flavor.Binary, "", buildExtensionPlanCore(t))
+	makeInventory := func() {
+		prefix := filepath.Dir(filepath.Dir(core))
 		for _, product := range []string{"ops", "remote", "colab"} {
 			path := writeExtensionPlanRelease(t, prefix, product, "tmt-"+product, "1.2.3-alpha.4", []byte("private fixture"))
 			switch product {
@@ -256,28 +243,35 @@ func TestExtensionUpgradePlanMatchesNativeWithoutDiscovery(t *testing.T) {
 			}
 		}
 	}
-	nativeWorld, nativeCore, nativeEnv := prepare(t, nativeBytes)
-	goWorld, goCore, goEnv := prepare(t, buildExtensionPlanCore(t))
 	for _, inventory := range []bool{false, true} {
 		if inventory {
-			makeInventory(t, nativeCore)
-			makeInventory(t, goCore)
+			makeInventory()
 		}
-		beforeNative := snapshotInstallFixture(t, nativeWorld)
-		beforeGo := snapshotInstallFixture(t, goWorld)
-		args := []string{"__native-upgrade-extensions", "--plan", "--json"}
-		want := runSetupFixtureCommand(t, nativeWorld, nativeEnv, nativeCore, 0, args...)
-		got := runSetupFixtureCommand(t, goWorld, goEnv, goCore, 0, args...)
-		if !bytes.Equal(want, got) {
-			t.Fatalf("Go %s\nRust %s", got, want)
+		before := snapshotInstallFixture(t, world)
+		body := runSetupFixtureCommand(t, world, env, core, 0, "__native-upgrade-extensions", "--plan", "--json")
+		var plan struct {
+			Products []struct{ Product, Status string }
+			Pending  []json.RawMessage
 		}
-		if !reflect.DeepEqual(beforeGo, snapshotInstallFixture(t, goWorld)) ||
-			!reflect.DeepEqual(beforeNative, snapshotInstallFixture(t, nativeWorld)) {
+		if err := json.Unmarshal(body, &plan); err != nil || plan.Products == nil || len(plan.Pending) != 0 || !inventory && len(plan.Products) != 0 {
+			t.Fatalf("plan (inventory %t) = %s (%v)", inventory, body, err)
+		}
+		if inventory {
+			if len(plan.Products) != 3 {
+				t.Fatalf("inventory plan = %s", body)
+			}
+			for i, product := range []string{"ops", "remote", "colab"} {
+				if plan.Products[i].Product != product || plan.Products[i].Status != "failed" {
+					t.Fatalf("inventory row %d = %s", i, body)
+				}
+			}
+		}
+		if !reflect.DeepEqual(before, snapshotInstallFixture(t, world)) {
 			t.Fatal("plan changed private state")
 		}
 	}
 
-	run := func(world, core string, env map[string]string, input, mode string, status int, extra ...string) ports.Bounded {
+	run := func(input, mode string, status int, extra ...string) ports.Bounded {
 		t.Helper()
 		environment := tmuxtest.GuardEnv()
 		for key, value := range env {
@@ -297,10 +291,7 @@ func TestExtensionUpgradePlanMatchesNativeWithoutDiscovery(t *testing.T) {
 		return result
 	}
 	t.Run("frozen-drift", func(t *testing.T) {
-		goPrefix := filepath.Dir(filepath.Dir(goCore))
-		nativePrefix := filepath.Dir(filepath.Dir(nativeCore))
-		writeExtensionPlanRelease(t, goPrefix, "digest", "tmt-digest", "", []byte("private fixture"))
-		writeExtensionPlanRelease(t, nativePrefix, "digest", "tmt-digest", "", []byte("private fixture"))
+		writeExtensionPlanRelease(t, filepath.Dir(filepath.Dir(core)), "digest", "tmt-digest", "", []byte("private fixture"))
 
 		for _, input := range []string{
 			emptyExtensionPlan,
@@ -308,10 +299,8 @@ func TestExtensionUpgradePlanMatchesNativeWithoutDiscovery(t *testing.T) {
 			`{"products":[],"pending":[{"product":"digest","version":"1.0.0","selected":"v1.2.3-alpha.4"}]}`,
 			`{"products":[{"product":"digest","status":"unchanged","version":"1.2.3-alpha.4"}],"pending":[]}`,
 		} {
-			want := run(nativeWorld, nativeCore, nativeEnv, input, "--plan", 0).Stdout
-			got := run(goWorld, goCore, goEnv, input, "--plan", 0).Stdout
-			if !bytes.Equal(want, got) {
-				t.Fatalf("prior input %s: Go %s\nRust %s", input, got, want)
+			if got := run(input, "--plan", 0).Stdout; !json.Valid(got) {
+				t.Fatalf("prior input %s: %s", input, got)
 			}
 		}
 	})
@@ -325,10 +314,8 @@ func TestExtensionUpgradePlanMatchesNativeWithoutDiscovery(t *testing.T) {
 			{`{"products":[{"product":"ops","status":"unchanged","version":"1.2.3-alpha.4"}],"pending":[]}`, 1},
 			{`{"products":[],"pending":[{"product":"digest","version":"1.2.3-alpha.3","selected":"1.2.3-alpha.9"},{"product":"ops","version":"1.2.3-alpha.4","selected":"1.2.3-alpha.9"}]}`, 1},
 		} {
-			want := run(nativeWorld, nativeCore, nativeEnv, tc.input, "--yes", tc.status).Stdout
-			got := run(goWorld, goCore, goEnv, tc.input, "--yes", tc.status).Stdout
-			if !bytes.Equal(want, got) {
-				t.Fatalf("apply input %q: Go %s\nRust %s", tc.input, got, want)
+			if got := run(tc.input, "--yes", tc.status).Stdout; !json.Valid(got) {
+				t.Fatalf("apply input %q: %s", tc.input, got)
 			}
 		}
 	})
@@ -343,13 +330,10 @@ func TestExtensionUpgradePlanMatchesNativeWithoutDiscovery(t *testing.T) {
 			{`{"products":[],"pending":[{"product":"digest","version":"1.2.3-alpha.3","selected":"1.2.3-alpha.9"},{"product":"ops","version":"1.2.3-alpha.4","selected":"1.2.3-alpha.9"}]}`,
 				"--yes", "{\"version\":1,\"product\":\"digest\",\"event\":{\"kind\":\"failed\"}}\n{\"version\":1,\"product\":\"ops\",\"event\":{\"kind\":\"failed\"}}\n", 1},
 		} {
-			native := run(nativeWorld, nativeCore, nativeEnv, tc.input, tc.mode, tc.status, "--progress")
-			goResult := run(goWorld, goCore, goEnv, tc.input, tc.mode, tc.status, "--progress")
-			plain := run(goWorld, goCore, goEnv, tc.input, tc.mode, tc.status)
-			if string(native.Stderr) != tc.stderr || !bytes.Equal(native.Stderr, goResult.Stderr) ||
-				!bytes.Equal(native.Stdout, goResult.Stdout) || !bytes.Equal(plain.Stdout, goResult.Stdout) {
-				t.Fatalf("%s progress: native %s %q, Go %s %q, Go plain %s", tc.mode, native.Stdout, native.Stderr,
-					goResult.Stdout, goResult.Stderr, plain.Stdout)
+			got := run(tc.input, tc.mode, tc.status, "--progress")
+			plain := run(tc.input, tc.mode, tc.status)
+			if string(got.Stderr) != tc.stderr || !bytes.Equal(plain.Stdout, got.Stdout) {
+				t.Fatalf("%s progress: %s %q, plain %s", tc.mode, got.Stdout, got.Stderr, plain.Stdout)
 			}
 		}
 	})
@@ -369,18 +353,13 @@ func TestExtensionUpgradePlanMatchesNativeWithoutDiscovery(t *testing.T) {
 			{"--yes", empty + strings.Repeat(" ", extensionUpgradePlanLimit+1-len(empty)), "", 1},
 			{"--yes", emptyExtensionPlan, "", 1},
 		} {
-			native := run(nativeWorld, nativeCore, nativeEnv, tc.input, tc.mode, tc.status, "--complete")
-			goResult := run(goWorld, goCore, goEnv, tc.input, tc.mode, tc.status, "--complete")
-			normalize := func(body []byte, launcher string) string {
-				return strings.ReplaceAll(string(body), filepath.Dir(filepath.Dir(launcher)), "/fixture")
-			}
-			if string(native.Stderr) != tc.stderr || !bytes.Equal(native.Stderr, goResult.Stderr) ||
-				normalize(native.Stdout, nativeCore) != normalize(goResult.Stdout, goCore) {
-				t.Fatalf("complete %s: native %s %q, Go %s %q", tc.mode, native.Stdout, native.Stderr, goResult.Stdout, goResult.Stderr)
+			got := run(tc.input, tc.mode, tc.status, "--complete")
+			if string(got.Stderr) != tc.stderr || !json.Valid(got.Stdout) {
+				t.Fatalf("complete %s: %s %q", tc.mode, got.Stdout, got.Stderr)
 			}
 			if tc.mode == "--plan" {
-				progress := run(goWorld, goCore, goEnv, tc.input, tc.mode, tc.status, "--complete", "--progress")
-				if !bytes.Equal(goResult.Stderr, progress.Stderr) || !bytes.Equal(goResult.Stdout, progress.Stdout) {
+				progress := run(tc.input, tc.mode, tc.status, "--complete", "--progress")
+				if !bytes.Equal(got.Stderr, progress.Stderr) || !bytes.Equal(got.Stdout, progress.Stdout) {
 					t.Fatal("progress changed the v2 planning handshake")
 				}
 			}

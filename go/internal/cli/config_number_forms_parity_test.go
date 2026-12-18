@@ -17,8 +17,8 @@ import (
 // JavaScript number rule for the global config file: native reads it through
 // json_document::parse (config/document.rs:151), so a whole value written as
 // a float or with an exponent is that integer and a value outside binary64
-// is null. Each arm's answer to `config --json` is logged per form
-// (go/test/parity/pair-evidence.txt). Go's answers are pinned as observed;
+// is null. Each arm's answer to `config --json` is logged per form.
+// Go's answers are pinned as observed;
 // the native arm must give the same resolved value or the same refusal.
 func TestConfigReadNumberFormsOnBothArms(t *testing.T) {
 	if flavor.Trial {

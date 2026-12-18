@@ -21,9 +21,6 @@ env -u TMUX -u TMUX_PANE ./.bin/tmt-go --version
   asserted not to be the host default before any server command (AGENTS.md, Host tmux safety).
   In Go tests, use `test/tmuxtest`; every tmt-go or native subprocess goes through
   `test/clitest` with private `HOME`, `XDG_*`, `TMT_HOME` and `TMT_GO_HOME`.
-- To compare with native, build native from this branch's `rust/` into a private target dir
-  (`CARGO_TARGET_DIR=<dir> cargo build -p tmt-cli --bin tmt`) and set `TMT_GO_PARITY_NATIVE`.
-  Pairs compare bytes and committed rows, not exit codes alone.
 - `go/scripts/install-local.sh` installs `~/.local/bin/tmt-go` beside the native `tmt`. Use it only
   when the owner asks; it never replaces or aliases `tmt`.
 - The trial flavor (`-tags nativecompat,trial`) opens a native root. It is lead-owned and is not used

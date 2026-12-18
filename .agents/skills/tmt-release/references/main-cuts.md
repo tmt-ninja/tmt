@@ -200,9 +200,8 @@ not authorize Docker, release dispatch, publication or hosted deployment.
 
 `release-cut.mjs` is the pure planner; `release-cut-live.mjs` owns bounded REST
 catalog acquisition, draft creation and native dispatch. Capture main and one
-consistent complete catalogue once, export the tracked tree, fetch locked dependencies
-with the pinned acquisition toolchain, then read the map and offline Cargo graph at
-that cut. The workflow's single-flight `release-cut` concurrency group serializes
+consistent complete catalogue once, export the tracked tree, fetch its locked Go
+modules, then read the map and Go import closure at that cut. The workflow's single-flight `release-cut` concurrency group serializes
 allocators. One full initial plan is followed by current-product revalidation against
 the captured view plus returned draft creations; the original proposal must match
 exactly. No per-row catalogue read occurs. An exact-ID read still verifies each created draft's

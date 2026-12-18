@@ -1381,20 +1381,21 @@ describe('CI area selection', () => {
     expect(workflow).toContain('test:browser');
   });
 
-  it('keeps executable Remote parity against one locked pre-retirement revision', () => {
+  it('pairs the Go Remote door and keeps store reopens against one locked revision', () => {
     const workflow = (name: string) =>
       readFileSync(new URL(`../../../.github/workflows/${name}.yml`, import.meta.url), 'utf8');
     const pairing = workflow('remote-pairing');
+    expect(pairing).not.toMatch(/cargo|rustup|rust-cache|remote-reference/);
     const ci = workflow('ci');
     const process = ci
       .split('\n  native-process-build:\n')[1]!
       .split('\n  native-process-shard-1:')[0]!;
+    expect(process).toContain(
+      'ref: 1e9574057bc952de5a39f7993209a4660060f6b6\n          path: remote-reference\n          persist-credentials: false'
+    );
+    expect(process).toContain('cargo build --locked -p tmt-remote');
+    expect(process).toContain('remote-reference/rust/target/debug/');
     for (const source of [pairing, process]) {
-      expect(source).toContain(
-        'ref: 1e9574057bc952de5a39f7993209a4660060f6b6\n          path: remote-reference\n          persist-credentials: false'
-      );
-      expect(source).toContain('cargo build --locked -p tmt-remote');
-      expect(source).toContain('remote-reference/rust/target/debug/');
       expect(source).toContain('.Action == "pass" and .Test == $row');
     }
     const restore = process.indexOf('Restore the reviewed development source before process tests');
@@ -1415,7 +1416,7 @@ describe('CI area selection', () => {
     expect(reopen).toContain('Rust-to-Go Go-to-Rust');
     expect(reopen).toContain('.Action == "pass" and .Test == $row');
     expect(process).toContain('Go_then_Rust Rust_then_Go');
-    expect(pairing).toContain('TestRemoteServeInterop/go TestRemoteServeInterop/native');
+    expect(pairing).toContain('--fail-if-no-match test:browser');
     expect(pairing).toContain('TestFullRefusalQueueClosesOverflowAndStopsBeforeResponseDeadline');
   });
 
@@ -4105,7 +4106,13 @@ describe('required CI gate', () => {
     );
     expect(tests).toContain("matrix.shard == 'ordinary-rest-1'");
     expect(tests).toContain('ORDINARY_TAGS=nativecompat');
+    expect(tests).toContain('packages: tmux zsh');
     const checks = job('go-checks');
+    const trial = checks.split('name: Trial build tests')[1]!.split('\n      - ')[0]!;
+    expect(trial).not.toContain('if:');
+    expect(trial).toContain('-tags nativecompat,trial');
+    expect(trial).toContain('./internal/home ./internal/adapters/install');
+    expect(trial).toContain('./internal/cli ./internal/adapters/storage');
     expect(tests).toContain("GO_SPLIT_CONCURRENT: 'true'");
     const race = job('go-race');
     expect(race).not.toContain('matrix:');

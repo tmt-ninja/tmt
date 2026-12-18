@@ -62,136 +62,76 @@ func TestUpgradeReportIncludesRetainedFormerPrefixHint(t *testing.T) {
 	}
 }
 
-func TestPinnedUpgradeRetiredSquadHintMatchesNative(t *testing.T) {
+func TestPinnedUpgradeRetiredSquadHint(t *testing.T) {
 	if !flavor.NativeCompatible || flavor.Trial {
 		t.Skip("requires the merged-compatible installation layout")
 	}
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
-	if native == "" {
-		t.Skip("main Rust executable not configured")
-	}
-	oracle, err := os.ReadFile(native)
+	world, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The whole pinned account is compared too: a pinned upgrade asks no
-	// server, so it is the one completed upgrade both arms can run (CLI-38).
-	var nativeHint, nativeHuman, nativeAccount, nativeRaw string
-	var nativeDocument any
-	shared, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
+	prefix := filepath.Join(world, "prefix")
+	launcher := writeExtensionPlanRelease(t, prefix, "cli", "tmt", "1.2.3-alpha.4", buildExtensionPlanCore(t))
+	privateBin, probeLog := filepath.Dir(launcher), filepath.Join(world, "picker-calls")
+	writePrivatePickerClaude(t, privateBin)
+	env := []string{
+		"HOME=" + filepath.Join(world, "home"), "XDG_CONFIG_HOME=" + filepath.Join(world, "xdg"),
+		"TMT_HOME=" + filepath.Join(world, "native"), "TMT_GO_HOME=" + filepath.Join(world, "go"),
+		"PATH=" + privateBin, "NO_COLOR=1", "LC_ALL=C",
+		"TMT_FIXTURE_PICKER_LOG=" + probeLog, "TMT_FIXTURE_PICKER_BODY=[]",
+		"HTTP_PROXY=http://127.0.0.1:1", "HTTPS_PROXY=http://127.0.0.1:1",
 	}
-	for _, binary := range []struct {
-		name  string
-		bytes []byte
-	}{{"Rust", oracle}, {"Go", buildExtensionPlanCore(t)}} {
-		t.Run(binary.name, func(t *testing.T) {
-			// Both arms run, one after the other, in the same path: the
-			// document carries absolute paths and a digest of settings that
-			// name the launcher, so only equal paths make it comparable whole.
-			// The path is new for each arm: Mkdir refuses an existing one, so
-			// an arm can never read what the arm before it left, and the
-			// cleanup below removes it before the next arm starts.
-			world := filepath.Join(shared, "world")
-			if err := os.Mkdir(world, 0700); err != nil {
-				t.Fatalf("the arm's world is not fresh: %v", err)
-			}
-			if entries, err := os.ReadDir(world); err != nil || len(entries) != 0 {
-				t.Fatalf("the arm's world is not empty: %v (%v)", entries, err)
-			}
-			t.Cleanup(func() {
-				if err := os.RemoveAll(world); err != nil {
-					t.Errorf("remove the arm's world: %v", err)
-				}
-			})
-			prefix := filepath.Join(world, "prefix")
-			launcher := writeExtensionPlanRelease(t, prefix, "cli", "tmt", "1.2.3-alpha.4", binary.bytes)
-			privateBin, probeLog := filepath.Dir(launcher), filepath.Join(world, "picker-calls")
-			writePrivatePickerClaude(t, privateBin)
-			env := []string{
-				"HOME=" + filepath.Join(world, "home"), "XDG_CONFIG_HOME=" + filepath.Join(world, "xdg"),
-				"TMT_HOME=" + filepath.Join(world, "native"), "TMT_GO_HOME=" + filepath.Join(world, "go"),
-				"PATH=" + privateBin, "NO_COLOR=1", "LC_ALL=C",
-				"TMT_FIXTURE_PICKER_LOG=" + probeLog, "TMT_FIXTURE_PICKER_BODY=[]",
-				"HTTP_PROXY=http://127.0.0.1:1", "HTTPS_PROXY=http://127.0.0.1:1",
-			}
-			run := func(args ...string) string {
-				t.Helper()
-				requirePrivatePickerClaude(t, privateBin, filepath.Join(prefix, "bin"))
-				result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
-					Path: launcher, Args: args, Dir: world, Env: env, Timeout: 15 * time.Second, MaxOut: 128 << 10,
-				})
-				if err != nil || result.ExitCode != 0 || result.Truncated || len(result.Stderr) != 0 {
-					t.Fatalf("pinned upgrade = %d (%v), stdout %q, stderr %q", result.ExitCode, err, result.Stdout, result.Stderr)
-				}
-				if _, err := os.Lstat(probeLog); !os.IsNotExist(err) || bytes.Contains(result.Stdout, []byte("tmt-picker")) {
-					t.Fatalf("pinned upgrade attempted the picker probe or reported it: %q (%v)", result.Stdout, err)
-				}
-				return string(result.Stdout)
-			}
-			var raw string
-			readHint := func() string {
-				t.Helper()
-				raw = run("upgrade", "--json")
-				var doc struct {
-					SkippedPinned    bool
-					RetiredSquadHint string
-				}
-				if err := json.Unmarshal([]byte(raw), &doc); err != nil || !doc.SkippedPinned {
-					t.Fatalf("expected a pinned upgrade, got %s: %v", raw, err)
-				}
-				return doc.RetiredSquadHint
-			}
-			if hint := readHint(); hint != "" {
-				t.Fatalf("unexpected absent-Squad hint: %q", hint)
-			}
-			leftover := filepath.Join(prefix, "lib", "tmt-squad")
-			link := filepath.Join(prefix, "bin", "tmt-sq")
-			if err := os.Symlink("missing-retired-tree", leftover); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Symlink("../lib/tmt-squad/current/tmt-squad", link); err != nil {
-				t.Fatal(err)
-			}
-			before := snapshotInstallFixture(t, prefix)
-			hint := readHint()
-			if !strings.Contains(hint, "Squad at "+leftover+" is left as it is:") ||
-				!strings.Contains(hint, "Remove "+link+", "+leftover+" by hand when you no longer need them.") {
-				t.Fatalf("retired Squad hint = %q", hint)
-			}
-			human := run("upgrade")
-			_, next, found := strings.Cut(human, "\nNext:\n")
-			line := "  " + hint + "\n"
-			if !found || !strings.Contains(next, line) {
-				t.Fatalf("retired Squad hint missing in Next: %q", human)
-			}
-			if !reflect.DeepEqual(before, snapshotInstallFixture(t, prefix)) {
-				t.Fatal("pinned upgrade changed its private prefix")
-			}
-			hint = strings.ReplaceAll(hint, prefix, "<prefix>")
-			line = strings.ReplaceAll(line, prefix, "<prefix>")
-			account := strings.ReplaceAll(human, prefix, "<prefix>")
-			var document any
-			if err := json.Unmarshal([]byte(strings.ReplaceAll(raw, prefix, "<prefix>")), &document); err != nil {
-				t.Fatal(err)
-			}
-			if binary.name == "Rust" {
-				nativeHint, nativeHuman, nativeAccount, nativeDocument, nativeRaw = hint, line, account, document, strings.ReplaceAll(raw, prefix, "<prefix>")
-			} else if hint != nativeHint || line != nativeHuman {
-				t.Fatalf("Go hint %q / %q differs from native %q / %q", hint, line, nativeHint, nativeHuman)
-			} else if account != nativeAccount {
-				t.Fatalf("pinned account differs\nGo:\n%s\nnative:\n%s", account, nativeAccount)
-			} else if !reflect.DeepEqual(document, nativeDocument) {
-				t.Fatalf("pinned document differs\nGo:\n%s\nnative:\n%s", raw, nativeRaw)
-			} else if masked := strings.ReplaceAll(raw, prefix, "<prefix>"); masked != nativeRaw {
-				// Equal when parsed; as text the member order is compared too,
-				// the products rows of the completed upgrade included.
-				t.Fatalf("pinned document differs as text\nGo:\n%s\nnative:\n%s", masked, nativeRaw)
-			} else {
-				t.Logf("PINNED_UPGRADE_DOCUMENT_TEXT both arms %q", masked)
-			}
+	run := func(args ...string) string {
+		t.Helper()
+		requirePrivatePickerClaude(t, privateBin, filepath.Join(prefix, "bin"))
+		result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
+			Path: launcher, Args: args, Dir: world, Env: env, Timeout: 15 * time.Second, MaxOut: 128 << 10,
 		})
+		if err != nil || result.ExitCode != 0 || result.Truncated || len(result.Stderr) != 0 {
+			t.Fatalf("pinned upgrade = %d (%v), stdout %q, stderr %q", result.ExitCode, err, result.Stdout, result.Stderr)
+		}
+		if _, err := os.Lstat(probeLog); !os.IsNotExist(err) || bytes.Contains(result.Stdout, []byte("tmt-picker")) {
+			t.Fatalf("pinned upgrade attempted the picker probe or reported it: %q (%v)", result.Stdout, err)
+		}
+		return string(result.Stdout)
+	}
+	readHint := func() string {
+		t.Helper()
+		raw := run("upgrade", "--json")
+		var doc struct {
+			SkippedPinned    bool
+			RetiredSquadHint string
+		}
+		if err := json.Unmarshal([]byte(raw), &doc); err != nil || !doc.SkippedPinned {
+			t.Fatalf("expected a pinned upgrade, got %s: %v", raw, err)
+		}
+		return doc.RetiredSquadHint
+	}
+	if hint := readHint(); hint != "" {
+		t.Fatalf("unexpected absent-Squad hint: %q", hint)
+	}
+	leftover := filepath.Join(prefix, "lib", "tmt-squad")
+	link := filepath.Join(prefix, "bin", "tmt-sq")
+	if err := os.Symlink("missing-retired-tree", leftover); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../lib/tmt-squad/current/tmt-squad", link); err != nil {
+		t.Fatal(err)
+	}
+	before := snapshotInstallFixture(t, prefix)
+	hint := readHint()
+	if !strings.Contains(hint, "Squad at "+leftover+" is left as it is:") ||
+		!strings.Contains(hint, "Remove "+link+", "+leftover+" by hand when you no longer need them.") {
+		t.Fatalf("retired Squad hint = %q", hint)
+	}
+	human := run("upgrade")
+	_, next, found := strings.Cut(human, "\nNext:\n")
+	line := "  " + hint + "\n"
+	if !found || !strings.Contains(next, line) {
+		t.Fatalf("retired Squad hint missing in Next: %q", human)
+	}
+	if !reflect.DeepEqual(before, snapshotInstallFixture(t, prefix)) {
+		t.Fatal("pinned upgrade changed its private prefix")
 	}
 }
 
@@ -452,7 +392,7 @@ func TestUpgradeAliasAndSelectionMatchNativeParser(t *testing.T) {
 	}
 }
 
-func TestUpgradeUnmanagedAndInvalidArgumentsMatchMainWithoutReleaseRequests(t *testing.T) {
+func TestUpgradeUnmanagedAndInvalidArgumentsMakeNoReleaseRequest(t *testing.T) {
 	// The rows below run in this process, so clitest's hosted-only guard,
 	// which reads a command's argv, never sees them. This is the same
 	// refusal, stated here.
@@ -462,67 +402,54 @@ func TestUpgradeUnmanagedAndInvalidArgumentsMatchMainWithoutReleaseRequests(t *t
 	if flavor.Trial {
 		t.Skip("the trial refuses upgrade before installation discovery")
 	}
-	oracle := os.Getenv("TMT_GO_PARITY_NATIVE")
-	if oracle == "" {
-		t.Skip("main Rust executable not configured")
-	}
-	for _, argv := range [][]string{
-		{"upgrade", "--json"},
-		{"update", "--channel", "beta", "--json"},
-		{"upgrade", "--to", "5.0.0", "--unpin", "--json"},
-		{"upgrade", "--channel", "pr01", "--json"},
-		{"upgrade", "--channel", "pr2147483648", "--json"},
-		{"upgrade", "--channel", "PR2", "--json"},
+	const (
+		unmanaged = "This executable is not a managed native installation."
+		ahead     = "Warning: allowing a PR application schema ahead of latest alpha."
+		channel   = "Select stable, alpha or pr<N> with a positive bounded PR number."
+	)
+	for _, tc := range []struct {
+		argv                    []string
+		code, message, warnings string
+	}{
+		{argv: []string{"upgrade", "--json"}},
+		{argv: []string{"update", "--channel", "beta", "--json"}, code: "USAGE_ERROR", message: channel},
+		{argv: []string{"upgrade", "--to", "5.0.0", "--unpin", "--json"}, code: "USAGE_ERROR", message: "Usage: " + flavor.Binary + " upgrade --to <to> --json"},
+		{argv: []string{"upgrade", "--channel", "pr01", "--json"}, code: "USAGE_ERROR", message: channel},
+		{argv: []string{"upgrade", "--channel", "pr2147483648", "--json"}, code: "USAGE_ERROR", message: channel},
+		{argv: []string{"upgrade", "--channel", "PR2", "--json"}, code: "USAGE_ERROR", message: channel},
 		// An unmanaged executable is refused as such whatever was selected,
 		// after the schema-ahead warning on stderr.
-		{"upgrade", "--channel", "pr5", "--json"},
-		{"upgrade", "--allow-schema-ahead", "--json"},
-		{"upgrade", "--channel", "pr5", "--allow-schema-ahead", "--json"},
-		{"upgrade", "--channel", "stable", "--json"},
-		{"upgrade", "--channel", "alpha", "--json"},
-		{"upgrade", "--to", "5.0.0", "--json"},
-		{"upgrade", "--to", "not-a-version", "--json"},
-		{"upgrade", "--unpin", "--json"},
-		{"upgrade", "--yes", "--json"},
-		{"update", "--unpin", "--json"},
+		{argv: []string{"upgrade", "--channel", "pr5", "--json"}},
+		{argv: []string{"upgrade", "--allow-schema-ahead", "--json"}, warnings: ahead},
+		{argv: []string{"upgrade", "--channel", "pr5", "--allow-schema-ahead", "--json"}, warnings: ahead},
+		{argv: []string{"upgrade", "--channel", "stable", "--json"}},
+		{argv: []string{"upgrade", "--channel", "alpha", "--json"}},
+		{argv: []string{"upgrade", "--to", "5.0.0", "--json"}},
+		{argv: []string{"upgrade", "--to", "not-a-version", "--json"}},
+		{argv: []string{"upgrade", "--unpin", "--json"}},
+		{argv: []string{"upgrade", "--yes", "--json"}},
+		{argv: []string{"update", "--unpin", "--json"}},
 	} {
-		t.Run(strings.Join(argv, " "), func(t *testing.T) {
+		t.Run(strings.Join(tc.argv, " "), func(t *testing.T) {
+			if tc.code == "" {
+				tc.code, tc.message = "NATIVE_UPGRADE_FAILED", unmanaged
+			}
 			root := t.TempDir()
-			// Unmanaged and syntactically invalid invocations stop before release
-			// discovery. A loopback-only proxy also fences any regression.
-			env := []string{
-				"HOME=" + root, "PATH=" + root + ":/usr/bin:/bin", "TMUX_TMPDIR=" + root,
-				"TMT_HOME=" + filepath.Join(root, "native"), "XDG_CONFIG_HOME=" + filepath.Join(root, "config"),
-				"XDG_DATA_HOME=" + filepath.Join(root, "data"), "XDG_CACHE_HOME=" + filepath.Join(root, "cache"),
-				"XDG_STATE_HOME=" + filepath.Join(root, "state"),
-				"HTTPS_PROXY=http://127.0.0.1:1", "HTTP_PROXY=http://127.0.0.1:1",
-			}
-			expected, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
-				Path: oracle, Args: argv, Dir: root, Env: env, Timeout: 8 * time.Second, MaxOut: 128 << 10,
-			})
-			if err != nil || expected.ExitCode != 1 {
-				t.Fatalf("native upgrade response = %+v (%v)", expected, err)
-			}
+			// A loopback-only proxy fences any release request.
+			t.Setenv("HTTPS_PROXY", "http://127.0.0.1:1")
+			t.Setenv("HTTP_PROXY", "http://127.0.0.1:1")
 			var out, diagnostics bytes.Buffer
 			app := application{hookFlusherExecutable: filepath.Join(root, "unmanaged")}
-			status := app.run(t.Context(), argv, &out, &diagnostics)
-			if status != 1 || diagnostics.String() != string(expected.Stderr) {
-				t.Fatalf("Go exit %d, stderr %q (native %q), stdout %q", status, diagnostics.String(), expected.Stderr, out.String())
+			status := app.run(t.Context(), tc.argv, &out, &diagnostics)
+			if status != 1 || !strings.HasPrefix(diagnostics.String(), tc.warnings) || tc.warnings == "" && diagnostics.Len() != 0 {
+				t.Fatalf("exit %d, stderr %q, stdout %q", status, &diagnostics, &out)
 			}
-			var got, want map[string]any
-			if err := json.Unmarshal(out.Bytes(), &got); err != nil {
-				t.Fatal(err)
+			var document struct {
+				Error struct{ Code, Message string }
 			}
-			if err := json.Unmarshal(expected.Stdout, &want); err != nil {
-				t.Fatal(err)
-			}
-			if native, ok := want["error"].(map[string]any); ok {
-				if message, ok := native["message"].(string); ok {
-					native["message"] = strings.Replace(message, "\nUsage: tmt upgrade ", "\nUsage: "+flavor.Binary+" upgrade ", 1)
-				}
-			}
-			if !reflect.DeepEqual(got, want) {
-				t.Fatalf("Go JSON: %s\nmain JSON: %s", out.String(), expected.Stdout)
+			if err := json.Unmarshal(out.Bytes(), &document); err != nil || document.Error.Code != tc.code ||
+				!strings.Contains(document.Error.Message, tc.message) {
+				t.Fatalf("document %s (%v), want %s containing %q", &out, err, tc.code, tc.message)
 			}
 		})
 	}
