@@ -110,10 +110,9 @@ type nativeIdentity struct {
 
 type nativePointer struct {
 	nativeIdentity
-	Channel NativeChannel `json:"channel"`
-	// Sequence is absent only on pointers written before signing (#8009).
-	Sequence *uint64     `json:"sequence"`
-	Record   nativeAsset `json:"record"`
+	Channel  NativeChannel `json:"channel"`
+	Sequence uint64        `json:"sequence"`
+	Record   nativeAsset   `json:"record"`
 }
 
 type nativeRecord struct {
@@ -166,23 +165,29 @@ func NewNativeSource(stateDir string) *NativeSource {
 	return &NativeSource{get: nativeHTTPSGet(newNativeHTTPSClient()), sequences: indexSequences{stateDir}}
 }
 
-// authenticate verifies document against the sidecar served at its URL plus
-// .sig. In this transition release (#8009) a sidecar that is not published
-// is tolerated and reported as unsigned, so releases from before signing
-// still install; a published sidecar must verify, with no fallback.
-func (s *NativeSource) authenticate(ctx context.Context, kind indexDocumentKind, subject, url, accept string, document []byte) (bool, error) {
-	sidecar, err := s.get(ctx, url+indexSignatureSuffix, accept, indexSignatureLimit, nil)
-	if errors.Is(err, errNativeReleaseNotFound) {
-		return false, nil
-	}
-	if err != nil {
-		return false, fmt.Errorf("Could not read the release-index signature for %s: %w", subject, err)
-	}
+// authenticate verifies document against the first published sidecar of
+// documentURLs, each at its URL plus .sig. Only a sidecar that is not
+// published (404) moves on to the next location: one that is unreadable or
+// does not verify refuses, and so does a document with none (#8009).
+func (s *NativeSource) authenticate(ctx context.Context, kind indexDocumentKind, subject string, document []byte, documentURLs ...string) error {
 	keys := pinnedIndexKeys
 	if s.keys != nil {
 		keys = *s.keys
 	}
-	return true, keys.verify(kind, subject, document, sidecar)
+	for _, url := range documentURLs {
+		sidecar, err := s.get(ctx, url+indexSignatureSuffix, "application/json", indexSignatureLimit, nil)
+		if errors.Is(err, errNativeReleaseNotFound) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("Could not read the release-index signature for %s: %w", subject, err)
+		}
+		if sidecar == nil {
+			sidecar = []byte{} // An empty response is a malformed sidecar, not a missing one.
+		}
+		return keys.verify(kind, subject, document, sidecar)
+	}
+	return keys.verify(kind, subject, document, nil)
 }
 
 func nativeProductName(product string) string {
@@ -287,8 +292,9 @@ func (s *NativeSource) productRecord(ctx context.Context, product string, channe
 			return nativeRecord{}, fmt.Errorf("Could not read %s on github.com: %w. Nothing was changed.", tag, err)
 		}
 		// No pointer binds an exact-version record, so it is authenticated
-		// in its own right before it is parsed.
-		if _, err := s.authenticate(ctx, indexRecord, tag, url, "application/json", record); err != nil {
+		// in its own right before it is parsed. Releases from before signing
+		// are immutable, so their sidecar is on the release index instead.
+		if err := s.authenticate(ctx, indexRecord, tag, record, url, nativeIndexURL(repository, "records/"+tag+".json")); err != nil {
 			return nativeRecord{}, err
 		}
 		return parseNativeRecord(record, product, channel, exact)
@@ -296,6 +302,9 @@ func (s *NativeSource) productRecord(ctx context.Context, product string, channe
 	record, err := s.latestRecord(ctx, product, channel)
 	if errors.Is(err, errNativePointerMissing) {
 		return nativeRecord{}, fmt.Errorf("No published %s release in the %s channel yet. Nothing was changed.", product, channel)
+	}
+	if _, refused := IndexRefusalCode(err); refused {
+		return nativeRecord{}, err
 	}
 	if err != nil {
 		return nativeRecord{}, fmt.Errorf("Could not check for %s updates on raw.githubusercontent.com: %w. Nothing was changed.", product, err)
@@ -373,8 +382,7 @@ func (s *NativeSource) latestRecord(ctx context.Context, product string, channel
 	// The pointer binds the record's digest, which binds the manifest and
 	// archives, so the pointer's signature covers the whole chain.
 	subject := nativeProductName(product) + " " + string(channel)
-	signed, err := s.authenticate(ctx, indexPointer, subject, pointerURL, "application/json", raw)
-	if err != nil {
+	if err := s.authenticate(ctx, indexPointer, subject, raw, pointerURL); err != nil {
 		return nativeRecord{}, err
 	}
 	var pointer nativePointer
@@ -384,18 +392,16 @@ func (s *NativeSource) latestRecord(ctx context.Context, product string, channel
 	if err := pointer.validate(product, channel); err != nil {
 		return nativeRecord{}, err
 	}
-	if sequence := pointer.Sequence; sequence != nil && (*sequence == 0 || *sequence > nativeSafeInteger) || signed && sequence == nil {
+	if pointer.Sequence == 0 || pointer.Sequence > nativeSafeInteger {
 		return nativeRecord{}, errors.New("Invalid release index pointer sequence.")
 	}
-	if signed {
-		last, err := s.sequences.last(product, channel)
-		if err != nil {
-			return nativeRecord{}, err
-		}
-		if *pointer.Sequence < last {
-			return nativeRecord{}, &IndexAuthenticationError{Code: CodeReleaseIndexRollback, Subject: subject,
-				detail: fmt.Sprintf("its sequence %d is older than %d, which this installation already accepted", *pointer.Sequence, last)}
-		}
+	last, err := s.sequences.last(product, channel)
+	if err != nil {
+		return nativeRecord{}, err
+	}
+	if pointer.Sequence < last {
+		return nativeRecord{}, &IndexAuthenticationError{Code: CodeReleaseIndexRollback, Subject: subject,
+			detail: fmt.Sprintf("its sequence %d is older than %d, which this installation already accepted", pointer.Sequence, last)}
 	}
 	if pointer.Channel != channel {
 		return nativeRecord{}, errors.New("Release index channel mismatch.")
@@ -419,10 +425,10 @@ func (s *NativeSource) latestRecord(ctx context.Context, product string, channel
 		return nativeRecord{}, err
 	}
 	record, err := parseNativeRecord(body, product, channel, pointer.Version)
-	if err != nil || !signed {
+	if err != nil {
 		return record, err
 	}
-	return record, s.sequences.accept(product, channel, *pointer.Sequence)
+	return record, s.sequences.accept(product, channel, pointer.Sequence)
 }
 
 func parseNativeRecord(body []byte, product string, channel NativeChannel, exact string) (nativeRecord, error) {

@@ -42,7 +42,8 @@ func TestNativePRUpgradePreviewsThenActivatesOneCandidate(t *testing.T) {
 			source := NativePRSource{
 				Client: world.client(t, func(raw string) { requests = append(requests, raw) }),
 				Lookup: fixtureNativePRLookup(t), Root: root,
-				Now: func() (uint64, error) { return world.catalog.PublishedAtMS + 1000, nil },
+				Now:   func() (uint64, error) { return world.catalog.PublishedAtMS + 1000, nil },
+				alpha: world.readAlpha,
 			}
 			if !test.credential {
 				source.Lookup = func(string) (string, bool) { return "", false }

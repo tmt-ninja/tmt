@@ -28,20 +28,20 @@ func ArchiveSource(t *testing.T, version, target string, manifest, archive []byt
 		t.Fatal(err)
 	}
 	recordURL := nativeReleaseURL(repository, tag+"/"+nativeRecordName)
-	routes := map[string][]byte{recordURL: body, record.Manifest.URL: manifest, record.Archives[target].URL: archive}
+	// Archives under proof are unsigned until publication, so this record is
+	// signed by a throwaway key that only this source trusts.
+	public, private := testIndexKey(t)
+	signatureURL := recordURL + indexSignatureSuffix
+	routes := map[string][]byte{recordURL: body, signatureURL: infraSidecar(t, private, indexRecord, body), record.Manifest.URL: manifest, record.Archives[target].URL: archive}
 	t.Cleanup(func() {
 		if len(routes) != 0 {
 			t.Errorf("%d unconsumed release requests", len(routes))
 		}
 	})
-	return &NativeSource{get: func(ctx context.Context, url, accept string, limit int, _ nativeDownloadObserver) ([]byte, error) {
+	return &NativeSource{keys: &indexKeySet{keys: []indexKey{{indexKeyActive, public}}}, get: func(ctx context.Context, url, accept string, limit int, _ nativeDownloadObserver) ([]byte, error) {
 		want := "application/octet-stream"
-		if url == recordURL {
+		if url == recordURL || url == signatureURL {
 			want = "application/json"
-		}
-		// Rehearsed releases publish no .sig yet; this release tolerates that (#8009).
-		if url == recordURL+indexSignatureSuffix {
-			return nil, errNativeReleaseNotFound
 		}
 		data, ok := routes[url]
 		if !ok || accept != want || len(data) > limit || ctx.Err() != nil {

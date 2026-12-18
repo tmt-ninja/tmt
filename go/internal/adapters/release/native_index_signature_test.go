@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -17,7 +16,7 @@ import (
 
 // signedChain is one CLI alpha release as the signing workflow (#8049)
 // publishes it: pointer, record and their sidecars. Routes absent from the
-// map answer 404, as a release from before signing does for its .sig.
+// map answer 404; with no private key, no sidecar is published.
 type signedChain struct {
 	pointerURL, recordURL, exactURL string
 	routes                          map[string][]byte
@@ -27,7 +26,7 @@ type signedChain struct {
 
 const signedChainVersion = "2.1.3-alpha.4"
 
-func newSignedChain(t *testing.T, private ed25519.PrivateKey, sequence *uint64) *signedChain {
+func newSignedChain(t *testing.T, private ed25519.PrivateKey, sequence uint64) *signedChain {
 	t.Helper()
 	tag := "v" + signedChainVersion
 	asset := func(name string) nativeAsset {
@@ -85,8 +84,6 @@ func (c *signedChain) source(keys indexKeySet, stateDir string) *NativeSource {
 	}}
 }
 
-func sequencePointer(n uint64) *uint64 { return &n }
-
 func storedSequence(t *testing.T, dir string) string {
 	t.Helper()
 	raw, err := os.ReadFile(indexSequences{dir}.path("cli", NativeAlpha))
@@ -103,7 +100,7 @@ func TestSignedPointerAuthenticatesTheChainAndKeepsItsSequence(t *testing.T) {
 	public, private := testIndexKey(t)
 	keys := indexKeySet{keys: []indexKey{{indexKeyActive, public}}}
 	dir := t.TempDir()
-	chain := newSignedChain(t, private, sequencePointer(7))
+	chain := newSignedChain(t, private, 7)
 	record, err := chain.source(keys, dir).productRecord(t.Context(), "cli", NativeAlpha, "")
 	if err != nil || record.Version != signedChainVersion {
 		t.Fatalf("signed chain = %+v, %v", record, err)
@@ -122,27 +119,98 @@ func TestSignedPointerAuthenticatesTheChainAndKeepsItsSequence(t *testing.T) {
 	}
 }
 
-// This release tolerates documents published before signing; the next one
-// refuses them (#8009 phase 3). A published sidecar is never optional.
-func TestUnsignedIndexIsToleratedDuringTheTransition(t *testing.T) {
-	public, _ := testIndexKey(t)
+func TestUnsignedIndexRefuses(t *testing.T) {
+	keys, _ := signedIndexFixture(t)
+	for _, tc := range []struct{ name, exact, subject string }{
+		{"channel pointer", "", "tmt alpha"},
+		{"exact record", signedChainVersion, "v" + signedChainVersion},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			chain := newSignedChain(t, nil, 2)
+			record, err := chain.source(*keys, dir).productRecord(t.Context(), "cli", NativeAlpha, tc.exact)
+			want := "The release index for " + tc.subject + " could not be authenticated: its signature is missing. Nothing was installed."
+			if code, _ := IndexRefusalCode(err); code != CodeReleaseSignatureMissing || err.Error() != want || record.Version != "" {
+				t.Fatalf("unsigned document = %+v, %v", record, err)
+			}
+			requests := []string{chain.pointerURL, chain.pointerURL + ".sig"}
+			if tc.exact != "" {
+				requests = []string{chain.exactURL, chain.exactURL + ".sig", chain.recordURL + ".sig"}
+			}
+			if !slices.Equal(chain.requests, requests) {
+				t.Fatalf("requests = %q, want %q", chain.requests, requests)
+			}
+			if got := storedSequence(t, dir); got != "none" {
+				t.Fatalf("an unsigned chain stored sequence %q", got)
+			}
+		})
+	}
+}
+
+// Releases published before signing are immutable, so the backfill put their
+// record sidecars on the release index, without a record copy (#8009).
+func TestExactRecordFallsBackToTheIndexSidecarOnlyWhenTheAssetHasNone(t *testing.T) {
+	public, private := testIndexKey(t)
+	_, stranger := testIndexKey(t)
 	keys := indexKeySet{keys: []indexKey{{indexKeyActive, public}}}
-	dir := t.TempDir()
-	if err := (indexSequences{dir}).accept("cli", NativeAlpha, 9); err != nil {
-		t.Fatal(err)
-	}
-	for _, sequence := range []*uint64{nil, sequencePointer(2)} {
-		chain := newSignedChain(t, nil, sequence)
-		if _, err := chain.source(keys, dir).productRecord(t.Context(), "cli", NativeAlpha, ""); err != nil {
-			t.Fatalf("unsigned pointer (sequence %v): %v", sequence, err)
-		}
-		if _, err := chain.source(keys, dir).productRecord(t.Context(), "cli", NativeAlpha, signedChainVersion); err != nil {
-			t.Fatalf("unsigned exact record: %v", err)
-		}
-	}
-	// An unauthenticated sequence never moves the stored one.
-	if got := storedSequence(t, dir); got != "9\n" {
-		t.Fatalf("stored sequence = %q", got)
+	for _, tc := range []struct {
+		name     string
+		tamper   func(*signedChain)
+		code     string
+		error    string
+		fallback bool
+	}{
+		{name: "asset sidecar absent", fallback: true},
+		{name: "index sidecar signed by an unknown key", fallback: true, code: CodeReleaseKeyUntrusted, tamper: func(c *signedChain) {
+			c.routes[c.recordURL+".sig"] = infraSidecar(t, stranger, indexRecord, c.routes[c.exactURL])
+		}},
+		{name: "index sidecar for another record", fallback: true, code: CodeReleaseSignatureInvalid, tamper: func(c *signedChain) {
+			c.routes[c.recordURL+".sig"] = infraSidecar(t, private, indexRecord, []byte("{}"))
+		}},
+		{name: "index sidecar unreadable", fallback: true, error: "Could not read the release-index signature for v", tamper: func(c *signedChain) {
+			c.failing = c.recordURL + ".sig"
+		}},
+		{name: "asset sidecar invalid", code: CodeReleaseSignatureInvalid, tamper: func(c *signedChain) {
+			c.routes[c.exactURL+".sig"] = infraSidecar(t, private, indexPointer, c.routes[c.exactURL])
+		}},
+		{name: "asset sidecar empty", code: CodeReleaseSignatureInvalid, tamper: func(c *signedChain) {
+			c.routes[c.exactURL+".sig"] = nil
+		}},
+		{name: "asset sidecar signed by an unknown key", code: CodeReleaseKeyUntrusted, tamper: func(c *signedChain) {
+			c.routes[c.exactURL+".sig"] = infraSidecar(t, stranger, indexRecord, c.routes[c.exactURL])
+		}},
+		{name: "asset sidecar unreadable", error: "Could not read the release-index signature for v", tamper: func(c *signedChain) {
+			c.failing = c.exactURL + ".sig"
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			chain := newSignedChain(t, private, 1)
+			delete(chain.routes, chain.recordURL)
+			delete(chain.routes, chain.exactURL+".sig")
+			if tc.tamper != nil {
+				tc.tamper(chain)
+			}
+			record, err := chain.source(keys, t.TempDir()).productRecord(t.Context(), "cli", NativeAlpha, signedChainVersion)
+			switch code, _ := IndexRefusalCode(err); {
+			case tc.code != "":
+				if code != tc.code {
+					t.Fatalf("got %v, want %s", err, tc.code)
+				}
+			case tc.error != "":
+				if err == nil || code != "" || !strings.Contains(err.Error(), tc.error) {
+					t.Fatalf("got %v, want %q", err, tc.error)
+				}
+			case err != nil || record.Version != signedChainVersion:
+				t.Fatalf("legacy exact record = %+v, %v", record, err)
+			}
+			want := []string{chain.exactURL, chain.exactURL + ".sig"}
+			if tc.fallback {
+				want = append(want, chain.recordURL+".sig")
+			}
+			if !slices.Equal(chain.requests, want) {
+				t.Fatalf("requests = %q, want %q", chain.requests, want)
+			}
+		})
 	}
 }
 
@@ -179,7 +247,7 @@ func TestPublishedIndexSignatureMustVerify(t *testing.T) {
 			c.failing = c.pointerURL + ".sig"
 		}, error: "Could not read the release-index signature for tmt alpha"},
 		{name: "signed pointer without a sequence", tamper: func(t *testing.T, c *signedChain) {
-			unsequenced := newSignedChain(t, private, nil)
+			unsequenced := newSignedChain(t, private, 0)
 			c.routes[c.pointerURL], c.routes[c.pointerURL+".sig"] = unsequenced.routes[c.pointerURL], unsequenced.routes[c.pointerURL+".sig"]
 		}, error: "Invalid release index pointer sequence."},
 		{name: "pointer signature presented for an exact record", exact: true, tamper: func(t *testing.T, c *signedChain) {
@@ -190,7 +258,7 @@ func TestPublishedIndexSignatureMustVerify(t *testing.T) {
 		}, code: CodeReleaseSignatureInvalid},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			chain := newSignedChain(t, private, sequencePointer(3))
+			chain := newSignedChain(t, private, 3)
 			if tc.tamper != nil {
 				tc.tamper(t, chain)
 			}
@@ -236,7 +304,7 @@ func TestSignedPointerRollbackRefuses(t *testing.T) {
 	if err := (indexSequences{dir}).accept("cli", NativeAlpha, 5); err != nil {
 		t.Fatal(err)
 	}
-	older := newSignedChain(t, private, sequencePointer(4))
+	older := newSignedChain(t, private, 4)
 	_, err := older.source(keys, dir).productRecord(t.Context(), "cli", NativeAlpha, "")
 	if code, _ := IndexRefusalCode(err); code != CodeReleaseIndexRollback || !strings.Contains(err.Error(), "sequence 4 is older than 5") {
 		t.Fatalf("older pointer: %v", err)
@@ -245,12 +313,12 @@ func TestSignedPointerRollbackRefuses(t *testing.T) {
 		t.Fatalf("a rolled-back pointer read on: %q", older.requests)
 	}
 	for _, sequence := range []uint64{5, 6} {
-		if _, err := newSignedChain(t, private, &sequence).source(keys, dir).productRecord(t.Context(), "cli", NativeAlpha, ""); err != nil {
+		if _, err := newSignedChain(t, private, sequence).source(keys, dir).productRecord(t.Context(), "cli", NativeAlpha, ""); err != nil {
 			t.Fatalf("sequence %d: %v", sequence, err)
 		}
 	}
 	// A newer pointer whose record fails is not accepted.
-	broken := newSignedChain(t, private, sequencePointer(8))
+	broken := newSignedChain(t, private, 8)
 	broken.routes[broken.recordURL] = bytes.Replace(broken.routes[broken.recordURL], []byte(`"releaseId":41`), []byte(`"releaseId":42`), 1)
 	if _, err := broken.source(keys, dir).productRecord(t.Context(), "cli", NativeAlpha, ""); err == nil {
 		t.Fatal("a changed record was accepted")
@@ -262,8 +330,26 @@ func TestSignedPointerRollbackRefuses(t *testing.T) {
 	if err := os.WriteFile(path, []byte("six\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := newSignedChain(t, private, sequencePointer(9)).source(keys, dir).productRecord(t.Context(), "cli", NativeAlpha, ""); err == nil ||
-		!strings.Contains(err.Error(), filepath.Base(path)) {
+	if _, err := newSignedChain(t, private, 9).source(keys, dir).productRecord(t.Context(), "cli", NativeAlpha, ""); err == nil ||
+		!strings.Contains(err.Error(), "sequence in "+path+" is damaged. Delete that file, then retry") {
+		t.Fatalf("damaged stored sequence: %v", err)
+	}
+	// Following the message recovers.
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := newSignedChain(t, private, 9).source(keys, dir).productRecord(t.Context(), "cli", NativeAlpha, ""); err != nil || storedSequence(t, dir) != "9\n" {
+		t.Fatalf("recovery: %v, stored %q", err, storedSequence(t, dir))
+	}
+	// A file that cannot be read refuses too, and is named.
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := newSignedChain(t, private, 9).source(keys, dir).productRecord(t.Context(), "cli", NativeAlpha, ""); err == nil ||
+		!strings.Contains(err.Error(), "Make "+path+" readable, then retry") {
 		t.Fatalf("unreadable stored sequence: %v", err)
 	}
 }

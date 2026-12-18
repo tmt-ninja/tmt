@@ -23,6 +23,16 @@ func testIndexKey(t *testing.T) ([32]byte, ed25519.PrivateKey) {
 	return [32]byte(public), private
 }
 
+// signedIndexFixture is a throwaway trusted key set and the signer that makes
+// the sidecars it accepts, in the form the signing workflow publishes.
+func signedIndexFixture(t *testing.T) (*indexKeySet, func(indexDocumentKind, []byte) []byte) {
+	t.Helper()
+	public, private := testIndexKey(t)
+	return &indexKeySet{keys: []indexKey{{indexKeyActive, public}}}, func(kind indexDocumentKind, document []byte) []byte {
+		return infraSidecar(t, private, kind, document)
+	}
+}
+
 func signIndex(t *testing.T, private ed25519.PrivateKey, kind indexDocumentKind, document []byte) []byte {
 	t.Helper()
 	sidecar, err := json.Marshal(indexSignature{SchemaVersion: 1, KeyID: indexKeyID([32]byte(private.Public().(ed25519.PublicKey))),

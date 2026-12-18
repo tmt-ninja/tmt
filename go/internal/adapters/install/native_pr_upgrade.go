@@ -19,6 +19,9 @@ type NativePRSource struct {
 	Lookup home.Env
 	Root   home.Root
 	Now    func() (uint64, error)
+	// alpha is set only by this package's tests: every other source reads the
+	// signed latest alpha through release.
+	alpha func(context.Context, string) (release.NativeAlphaManifest, error)
 }
 
 func (s NativePRSource) clock() func() (uint64, error) {
@@ -63,7 +66,7 @@ func PrepareNativePRUpgrade(ctx context.Context, source NativePRSource, current 
 	}
 	request := nativePRResolveRequest{root: source.Root, pr: pr, target: current.Target(), exact: selection.Exact,
 		optIn: optIn, deadline: time.Now().Add(nativePRDeadline)}
-	resolved, err := resolveNativePR(ctx, request, source.Client, source.Lookup, source.clock())
+	resolved, err := resolveNativePR(ctx, request, source)
 	if err != nil {
 		return NativePRUpgrade{}, err
 	}
@@ -108,7 +111,7 @@ func activateNativePRUpgrade(ctx context.Context, runner ports.Process, env []st
 	if observe != nil {
 		observe(release.NativeProgress{Kind: "selected", Version: prepared.Version, ArchiveBytes: prepared.ArchiveBytes})
 	}
-	resolved, err := resolveNativePR(ctx, request, source.Client, source.Lookup, source.clock())
+	resolved, err := resolveNativePR(ctx, request, source)
 	if err != nil {
 		return NativeActivation{}, err
 	}
