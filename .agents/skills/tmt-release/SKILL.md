@@ -41,10 +41,12 @@ gate must pass; `release:false` disables cuts and publication. Forward-only SQLi
 migrations are reported without holding an alpha; breaking markers always hold it
 for Ben's explicit authorization.
 
-This authorization belongs to the pipeline. Agents need Ben's explicit approval
-for the exact release before tagging, creating/editing/publishing a release or
-dispatching a publishing run. `native-release.yml` with `prepare` off can publish;
-`hold`, `retry` and `rerun` recovery also require Ben's exact-tag authorization.
+Agents share it for alpha publication: an agent may dispatch an alpha
+cut, or `native-release.yml` with `prepare` off and `tag`, `retry` or `rerun` for an
+existing alpha draft that failed only in the release pipeline, then report the run
+and its outcome. `hold` skips a gate, so it still needs Ben's exact-tag words, as do
+stable releases, explicit versions, deleting releases or tags, and hand-made tags
+or releases.
 Releasing a hold skips only its named gate and never `channel`; rerun re-proves
 every gate. Read the marker and recovery procedure before either operation.
 

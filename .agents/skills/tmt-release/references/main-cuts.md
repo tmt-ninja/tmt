@@ -326,9 +326,9 @@ The draft's `release-publication.json` marks a complete bundle: archives, the fi
 manifest and CLI installers are uploaded first, their digests compared with local
 bytes, then `tmt-release-record.json` uploaded and read back before the marker is
 uploaded last after every final verifier passes. A draft
-with `verification-failed.json` stays unpublished. After diagnosis, an owner may
+with `verification-failed.json` stays unpublished. After diagnosis, an agent may
 dispatch that exact tag with `retry=<tag>` and `prepare` off. A cancelled run
-records no failure marker; an owner-authorized dispatch of the same tag retries it.
+records no failure marker; a dispatch of the same tag retries it.
 A failed draft never holds later allocations or another tag's pipeline.
 
 ## Publication gates and recovery
@@ -373,7 +373,7 @@ product, `prepare` off and `hold` set to the tag: the run evaluates the gates ag
 the one gate the marker names (never another, and never `channel`), removes the marker when
 they pass and then publishes the draft as below.
 
-An owner-authorized `rerun=<tag>` dispatch on main with `prepare` off instead re-proves
+A `rerun=<tag>` dispatch on main with `prepare` off instead re-proves
 all gates, including the gate named in `publication-held.json`; it skips none. `retry`,
 `hold` and `rerun` are mutually exclusive. The selected tag must be a bundled, held
 product draft with a commit target. The gates validate the marker's tag, SHA and known
@@ -384,9 +384,8 @@ attestation and public-install smoke checks. The
 
 For a complete draft held at `commit` because a docs-only or scoped-component PR
 intentionally skipped `Unit tests`, merge the reviewed gate repair first. Leave the
-draft, captured commit, bundle and hold marker unchanged. Ben must authorize each
-exact tag's recovery; then use `rerun=<tag>` on main with `prepare` off and its
-product to re-prove every gate using repaired main tooling. Do not use `hold` to
+draft, captured commit, bundle and hold marker unchanged. Then use `rerun=<tag>` on
+main with `prepare` off and its product to re-prove every gate using repaired main tooling. Do not use `hold` to
 bypass the commit gate, recut the version, rebuild or replace assets. A failed
 rerun preserves the original marker; successful recovery performs the normal
 upgrade, publication readback and public-install smoke proofs.
