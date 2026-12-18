@@ -1420,9 +1420,10 @@ test('Turn into changes a block in place, keeping its ID and text, and one ⌘Z 
   await page.keyboard.press('ControlOrMeta+z');
   await expect(block.locator('strong')).toHaveText('Ship');
   await expect.poll(() => page.evaluate(() => window.serveProps('p'))).toEqual({ tone: 'muted' });
-  expect(await page.evaluate(() => window.serveMarks('p'))).toEqual([
-    { from: 0, to: 4, mark: 'bold' },
-  ]);
+  // Undo sends the retype, with its props, before the operations that restore the marks.
+  await expect
+    .poll(() => page.evaluate(() => window.serveMarks('p')))
+    .toEqual([{ from: 0, to: 4, mark: 'bold' }]);
   // A table turns into nothing: its menu has no Turn into.
   const spec = await mountFixture(page, 'spec');
   const table = spec
