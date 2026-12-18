@@ -62,8 +62,7 @@ with their sources.
 (cd typescript && TMT_REMOTE_BINARY="$PWD/../go/bin/tmt-remote" corepack pnpm --filter @tmt/remote-client --fail-if-no-match test:browser)
 ```
 
-The browser and serve tests run the Go command only. `ci.yml` checks out the last
-Rust Remote source at a pinned revision for the store reopen pair alone.
+Every Remote test runs the Go command only.
 
 ```bash
 (cd typescript && corepack pnpm exec vp test run --config vitest.config.ts test/tooling/ci-scope.test.ts)
@@ -74,7 +73,7 @@ Rust Remote source at a pinned revision for the store reopen pair alone.
   SIGKILL probe checks serve-lease inheritance and release.
 - `remote-operations` and `remote-recovery` Docker scenarios cover dispatch, hold,
   recovery and one permitted/refused read through `E2EFixture`. Run them with
-  `CARGO_BUILD_JOBS=2 corepack pnpm test:e2e` in the booked isolated Docker heavy
+  `corepack pnpm test:e2e` in the booked isolated Docker heavy
   slot, twice. Their wrapper executes the selected real core; test-only grant
   seeding happens only in Remote storage while serve and owned children are stopped.
 - Door tests use disposable HOME/XDG, count startup core calls separately, assert

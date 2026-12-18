@@ -16,7 +16,7 @@ import (
 	sqlite3 "modernc.org/sqlite/lib"
 )
 
-func TestMain(m *testing.M) { os.Exit(clitest.RunGuarded(m, false)) }
+func TestMain(m *testing.M) { os.Exit(clitest.RunGuarded(m, os.Getenv(peerPhase) != "")) }
 
 func openFixture(t *testing.T, dsn string) *sql.DB {
 	t.Helper()

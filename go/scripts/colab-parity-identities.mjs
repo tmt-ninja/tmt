@@ -28,7 +28,7 @@ export function acceptancePartitions(count) {
 }
 // Each declared skip is keyed to its exact case and to the annotation that
 // skips it. mockup-load.spec.ts (#7456) measures only when COLAB_PERF_DIR
-// names its output, which no CI job sets, so both arms skip it alike.
+// names its output, which no CI job sets.
 const mockupLoad = 'Set COLAB_PERF_DIR to measure';
 const declaredSkips = new Map([
   [['acceptance/ask.spec.ts', 'acceptance', 'Ask agent real-binary acceptance (#1110)',
@@ -40,7 +40,7 @@ const declaredSkips = new Map([
     { type: 'skip', description: mockupLoad }],
 ].map(([identity, reason]) => [JSON.stringify(identity), reason]));
 
-// How many acceptance cases every complete run skips on each arm.
+// How many acceptance cases every complete run skips.
 export const declaredSkipCount = declaredSkips.size;
 
 function declaredSkip(identity, annotations) {

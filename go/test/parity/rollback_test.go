@@ -4,11 +4,9 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -24,48 +22,6 @@ import (
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
-
-func nativeReleasePins(t *testing.T) (release string, archives map[string][2]string) {
-	t.Helper()
-	pins := readNativeReleasePins(t)
-	archives = map[string][2]string{}
-	for _, pin := range pins {
-		if pin.product != "tmt" {
-			continue
-		}
-		if release != "" && pin.release != release {
-			t.Fatalf("native-release.pins names tmt releases %s and %s", release, pin.release)
-		}
-		release = pin.release
-		archives[pin.target] = [2]string{pin.archive, pin.sha256}
-	}
-	if release == "" || len(archives) == 0 {
-		t.Fatal("native-release.pins names no tmt release or archive")
-	}
-	return release, archives
-}
-
-type nativeReleasePin struct{ product, release, target, archive, sha256 string }
-
-func readNativeReleasePins(t *testing.T) []nativeReleasePin {
-	t.Helper()
-	body, err := os.ReadFile("native-release.pins")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var pins []nativeReleasePin
-	for _, line := range strings.Split(string(body), "\n") {
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		fields := strings.Fields(line)
-		if len(fields) != 5 || strings.Join(fields, " ") != line {
-			t.Fatalf("malformed pin line %q", line)
-		}
-		pins = append(pins, nativeReleasePin{fields[0], fields[1], fields[2], fields[3], fields[4]})
-	}
-	return pins
-}
 
 func TestGoReopenKeepsStoreAndReceipts(t *testing.T) {
 	if !flavor.NativeCompatible {
@@ -222,38 +178,6 @@ func storeRows(t *testing.T, database string) map[string][]string {
 		t.Fatalf("the Go store holds no identities: %v", rows)
 	}
 	return rows
-}
-
-// Native oracles still require one verified archive for each target.
-func TestNativeReleasePinsNameEveryNativeTarget(t *testing.T) {
-	release, archives := nativeReleasePins(t)
-	if !strings.HasPrefix(release, "v") {
-		t.Fatalf("release %q", release)
-	}
-	for _, key := range []string{"darwin/arm64", "linux/arm64", "linux/amd64"} {
-		if _, ok := archives[key]; !ok {
-			t.Errorf("no tmt pin for %s", key)
-		}
-	}
-	if len(archives) != 3 {
-		t.Errorf("pins name %d tmt targets", len(archives))
-	}
-	// The Colab parity legs run the extensions on Linux runners only.
-	seen := map[string]bool{}
-	for _, pin := range readNativeReleasePins(t) {
-		prefix := map[string]string{"tmt": "tmt-cli-", "tmt-colab": "tmt-colab-", "tmt-remote": "tmt-remote-"}[pin.product]
-		if _, err := hex.DecodeString(pin.sha256); prefix == "" || err != nil || len(pin.sha256) != 64 ||
-			!strings.HasPrefix(pin.archive, prefix) || !strings.HasSuffix(pin.archive, ".tar.gz") ||
-			pin.product != "tmt" && !strings.HasPrefix(pin.release, pin.product+"-v") || seen[pin.product+" "+pin.target] {
-			t.Errorf("pin %+v", pin)
-		}
-		seen[pin.product+" "+pin.target] = true
-	}
-	for _, key := range []string{"tmt-colab linux/arm64", "tmt-colab linux/amd64", "tmt-remote linux/arm64", "tmt-remote linux/amd64"} {
-		if !seen[key] {
-			t.Errorf("no pin for %s", key)
-		}
-	}
 }
 
 func TestGoReopenAfterManagedCodexCapture(t *testing.T) {

@@ -16,7 +16,7 @@ env:
   CARGO_PROFILE_DEV_DEBUG: 0
   CARGO_INCREMENTAL: 0
   # A throttled Actions cache restore (#5708) falls back to a miss after 2 minutes,
-  # not the cache toolkit's 10-minute segment timeout; read by actions/cache and rust-cache.
+  # not the cache toolkit's 10-minute segment timeout; read by actions/cache.
   SEGMENT_DOWNLOAD_TIMEOUT_MINS: '2'
 
 permissions:
@@ -487,9 +487,6 @@ jobs:
         uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Install Rust for the pinned store peers
-        if: needs.changes.outputs.native_scope == 'full'
-        run: sh scripts/install-ci-rust.sh 1.97.0 --profile minimal
       - name: Set up Go for the shipped CLI
         uses: ./.github/actions/setup-go-toolchain
         with:
@@ -583,56 +580,6 @@ jobs:
           fixture=../rust/target/debug/tmt-digest
           go build -trimpath -tags nativecompat -ldflags "$flags" -o "$fixture" ./cmd/tmt-digest
           test "$("$fixture" --version)" = "digest $version"
-      - name: Check out the locked Rust Remote store peer
-        if: needs.changes.outputs.native_scope == 'full'
-        uses: actions/checkout@v4
-        with:
-          ref: 1e9574057bc952de5a39f7993209a4660060f6b6
-          path: remote-reference
-          persist-credentials: false
-      - name: Cache locked store peer dependencies
-        if: needs.changes.outputs.native_scope == 'full'
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        with:
-          workspaces: remote-reference/rust
-          shared-key: native-process-store-peers
-          save-if: ${{ github.ref == 'refs/heads/main' && (needs.changes.outputs.verify == 'false' || needs.changes.outputs.main_full_admitted == 'true') }}
-      # The same pinned workspace contains the independent Colab store peer.
-      - name: Reopen private Colab stores across Go and Rust
-        if: needs.changes.outputs.native_scope == 'full'
-        env:
-          CGO_ENABLED: '0'
-          TMT_GO_COLAB_STORE_RUST_PEER: ${{ github.workspace }}/remote-reference/rust/target/debug/examples/colab_store_peer
-        run: |
-          set -euo pipefail
-          (cd remote-reference/rust && cargo build --locked -p tmt-colab --example colab_store_peer)
-          test -x "$TMT_GO_COLAB_STORE_RUST_PEER"
-          report="$RUNNER_TEMP/colab-store-reopens.json"
-          cd go
-          env -u TMUX -u TMUX_PANE go test -tags nativecompat,colabstoreparity \
-            -p 1 -count=1 -timeout 2m -json -run '^TestColabStoreReopensAcrossNativeExecutables$' \
-            ./internal/adapters/storage/colabstore | tee "$report"
-          for row in Rust-to-Go Go-to-Rust; do
-            jq -es --arg row "TestColabStoreReopensAcrossNativeExecutables/$row" \
-              'any(.[]; .Action == "pass" and .Test == $row)' "$report" >/dev/null
-          done
-          echo "Colab store reopen pairs passed: Rust-to-Go and Go-to-Rust." >> "$GITHUB_STEP_SUMMARY"
-      - name: Verify Rust and Go can reopen each other's Remote stores
-        if: needs.changes.outputs.native_scope == 'full'
-        working-directory: go
-        env:
-          CGO_ENABLED: '0'
-          TMT_GO_PARITY_REMOTE_STORE_NATIVE: ${{ github.workspace }}/remote-reference/rust/target/debug/examples/remote-store-peer
-        run: |
-          set -euo pipefail
-          (cd ../remote-reference/rust && cargo build --locked -p tmt-remote --example remote-store-peer)
-          test -x "$TMT_GO_PARITY_REMOTE_STORE_NATIVE"
-          report="$RUNNER_TEMP/remote-store-parity.json"
-          env -u TMUX -u TMUX_PANE go test -tags nativecompat,remotestoreparity \
-            -p 1 -count=1 -timeout 3m -json -run '^TestRemoteStoreExecutableInterop$' ./internal/adapters/storage/remotestore | tee "$report"
-          for row in Go_then_Rust Rust_then_Go; do
-            jq -es --arg row "TestRemoteStoreExecutableInterop/$row" 'any(.[]; .Action == "pass" and .Test == $row)' "$report" >/dev/null
-          done
       - name: Pack the process-test executables
         run: |
           set -euo pipefail
@@ -1129,56 +1076,10 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 26.15.1
-      - name: Name exact native E2E dependencies
-        id: e2e-dependency-key
-        run: node typescript/scripts/e2e-dependency-cache.mjs key >> "$GITHUB_OUTPUT"
-      - name: Restore native E2E dependency archive
-        id: e2e-dependencies
-        continue-on-error: true
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ runner.temp }}/tmt-e2e-dependencies
-          key: ${{ steps.e2e-dependency-key.outputs.key }}
-      - name: Admit restored native E2E dependencies
-        id: e2e-admission
-        if: steps.e2e-dependencies.outputs.cache-hit == 'true'
-        env:
-          DEPENDENCY_KEY: ${{ steps.e2e-dependency-key.outputs.key }}
-          DEPENDENCY_ROOT: ${{ runner.temp }}/tmt-e2e-dependencies
-        run: node typescript/scripts/e2e-dependency-cache.mjs admit "$DEPENDENCY_ROOT" "$DEPENDENCY_KEY" >> "$GITHUB_OUTPUT"
       - name: Configure the hosted Docker mirror
         uses: ./.github/actions/setup-docker-mirror
-      - name: Set up Buildx only for an admitted archive
-        id: e2e-mirror-builder
-        continue-on-error: true
-        if: steps.e2e-admission.outputs.usable == 'true'
-        uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
-        with:
-          version: v0.29.1
-          cache-binary: false
-          cleanup: false
-          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1@sha256:cec9f139f45e93c5c69c60f8b07cfad9f43f4ef6b6a6cd917527fea5ff2e3dea
-          buildkitd-config-inline: |
-            [registry."docker.io"]
-              mirrors = ["mirror.gcr.io"]
-      # With no version input, the action reuses an available local plugin.
-      # Refuse first if it is missing, so fallback never downloads from Releases.
-      - name: Verify runner-provided Buildx for fallback
-        id: direct-buildkit
-        if: steps.e2e-admission.outputs.usable == 'true' && steps.e2e-mirror-builder.outcome == 'failure'
-        run: |
-          docker buildx version
-          bash .github/actions/setup-docker-mirror/pull-buildkit.sh
-      - name: Fall back to runner-provided Buildx
-        if: steps.e2e-admission.outputs.usable == 'true' && steps.e2e-mirror-builder.outcome == 'failure'
-        uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
-        with:
-          cache-binary: false
-          driver-opts: image=${{ steps.direct-buildkit.outputs.image }}
       - name: Run Docker end-to-end tests
         working-directory: typescript
-        env:
-          TMT_E2E_DEPENDENCY_CACHE: ${{ steps.e2e-admission.outputs.usable == 'true' && format('{0}/tmt-e2e-dependencies', runner.temp) || '' }}
         run: node scripts/run-e2e.mjs
 
   docker-e2e-shard-2:

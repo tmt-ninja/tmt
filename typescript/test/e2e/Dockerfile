@@ -1,33 +1,3 @@
-FROM rust:1.97.0-bookworm@sha256:8fa55b2f3ddf97471ab6a767bfa3f37e6bad0986ba823e75fea57e2a2a5c3073 AS native-tests
-WORKDIR /native/rust
-COPY rust/ ./
-COPY skills/ ../skills/
-# The Claude allowance mod setup embeds (include_bytes).
-COPY drivers/claude/plugins/tmt-allowance/ ../drivers/claude/plugins/tmt-allowance/
-COPY extensions/tmt-digest/contracts/ ../extensions/tmt-digest/contracts/
-COPY extensions/tmt-digest/pricing/ ../extensions/tmt-digest/pricing/
-COPY extensions/tmt-colab/rust/ ../extensions/tmt-colab/rust/
-COPY extensions/tmt-colab/contracts/ ../extensions/tmt-colab/contracts/
-COPY extensions/tmt-digest/skills/ ../extensions/tmt-digest/skills/
-COPY extensions/tmt-colab/skills/ ../extensions/tmt-colab/skills/
-COPY design/tokens/tokens.json ../design/tokens/tokens.json
-COPY design/systems/tmt-gui/generated/bundle.json ../design/systems/tmt-gui/generated/bundle.json
-COPY design/systems/shared-attributes.json ../design/systems/shared-attributes.json
-COPY design/systems/finding-texts.json ../design/systems/finding-texts.json
-COPY design/browser-ui/generated/static.css ../design/browser-ui/generated/static.css
-COPY design/browser-ui/src/shell-current-menu.css ../design/browser-ui/src/shell-current-menu.css
-COPY design/browser-ui/generated/brand-mark-static.svg ../design/browser-ui/generated/brand-mark-static.svg
-COPY extensions/tmt-colab/typescript/app/src/colab-header.css ../extensions/tmt-colab/typescript/app/src/colab-header.css
-COPY extensions/tmt-colab/typescript/app/src/reader-style.css ../extensions/tmt-colab/typescript/app/src/reader-style.css
-COPY extensions/tmt-colab/typescript/app/src/notice-card.css ../extensions/tmt-colab/typescript/app/src/notice-card.css
-COPY extensions/tmt-colab/typescript/app/runtime-pin.json ../extensions/tmt-colab/typescript/app/runtime-pin.json
-COPY contracts/ ../contracts/
-# Every cargo command below reads this; `pnpm test:e2e` forwards a host value.
-ARG CARGO_BUILD_JOBS=default
-# The separate native-tests target supplies the locked SQLite peer for Go parity.
-ENV CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
-RUN cargo build --locked -p tmt-extension-state
-
 # The shipped CLI is the Go tmt (#6938), built at go/VERSION into its Go-owned path.
 FROM golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS go-cli
 WORKDIR /src/go

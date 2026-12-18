@@ -2412,9 +2412,6 @@ describe('Node 26 userland Corepack acquisition', () => {
     expect(artifact).toContain(
       'RUN ln -s ../lib/node_modules/corepack/dist/corepack.js /usr/local/bin/corepack'
     );
-    expect(read('typescript/test/e2e/dependency-cache.Dockerfile')).not.toMatch(
-      /FROM node:|corepack/
-    );
     expect(read('typescript/test/native/runtime.Dockerfile')).toMatch(
       /FROM node:26\.15\.1-alpine@sha256:[a-f0-9]{64}/
     );

@@ -1,5 +1,3 @@
-//go:build nativecompat && remotestoreparity
-
 package remotestore
 
 import (
@@ -46,62 +44,46 @@ type peerSnapshot struct {
 	SignatureOK bool     `json:"signatureOk"`
 }
 
-func TestRemoteStoreExecutableInterop(t *testing.T) {
-	native := os.Getenv("TMT_GO_PARITY_REMOTE_STORE_NATIVE")
-	if !filepath.IsAbs(native) {
-		t.Fatal("Remote store parity requires a verified absolute native peer path")
+// A store one process creates reopens unchanged in two later ones.
+func TestRemoteStoreReopensAcrossProcesses(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(dir, peerMarker), []byte(peerMarker), 0600); err != nil {
+		t.Fatal(err)
+	}
+	first := runStorePeer(t, dir, "create")
+	second := runStorePeer(t, dir, "reopen")
+	again := runStorePeer(t, dir, "reopen")
+	if !reflect.DeepEqual(first, second) || !reflect.DeepEqual(first, again) {
+		t.Fatalf("store changed across process reopen:\nfirst: %+v\nsecond: %+v\nagain: %+v", first, second, again)
+	}
+	if !machineIDShape(first.Machine) || !routePrefixShape(first.Path) || first.Port != peerPort ||
+		first.Client != peerGrantID || first.Member != peerGrantID || first.Role != "user" || !first.SignatureOK {
+		t.Fatalf("invalid durable store snapshot: %+v", first)
+	}
+}
+
+func runStorePeer(t *testing.T, dir, action string) peerSnapshot {
+	t.Helper()
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, foreignFirst := range []bool{false, true} {
-		name := "Go_then_Rust"
-		if foreignFirst {
-			name = "Rust_then_Go"
-		}
-		t.Run(name, func(t *testing.T) {
-			dir, err := filepath.EvalSymlinks(t.TempDir())
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(filepath.Join(dir, peerMarker), []byte(peerMarker), 0600); err != nil {
-				t.Fatal(err)
-			}
-			first := runStorePeer(t, dir, self, native, foreignFirst, "create")
-			second := runStorePeer(t, dir, self, native, !foreignFirst, "reopen")
-			again := runStorePeer(t, dir, self, native, foreignFirst, "reopen")
-			if !reflect.DeepEqual(first, second) || !reflect.DeepEqual(first, again) {
-				t.Fatalf("store changed across executable reopen:\nfirst: %+v\nother: %+v\nagain: %+v", first, second, again)
-			}
-			if !machineIDShape(first.Machine) || !routePrefixShape(first.Path) || first.Port != peerPort ||
-				first.Client != peerGrantID || first.Member != peerGrantID || first.Role != "user" || !first.SignatureOK {
-				t.Fatalf("invalid durable store snapshot: %+v", first)
-			}
-		})
-	}
-}
-
-func runStorePeer(t *testing.T, dir, self, native string, rust bool, action string) peerSnapshot {
-	t.Helper()
 	result := filepath.Join(dir, "peer-result.json")
 	if err := os.Remove(result); err != nil && !os.IsNotExist(err) {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	program := self
-	args := []string{"-test.run=^TestRemoteStorePeer$"}
-	if rust {
-		program, args = native, nil
-	}
-	cmd := exec.CommandContext(ctx, program, args...)
+	cmd := exec.CommandContext(ctx, self, "-test.run=^TestRemoteStorePeer$")
 	cmd.Dir = dir
-	cmd.Env = []string{"HOME=" + dir, "TMPDIR=" + dir, "LC_ALL=C",
+	cmd.Env = []string{"HOME=" + dir, "TMPDIR=" + os.TempDir(), "LC_ALL=C",
 		"TMT_HOME=" + filepath.Join(dir, "native"), "TMT_GO_HOME=" + filepath.Join(dir, "go"),
 		"TMT_REMOTE_STORE_PEER_ACTION=" + action}
 	if output, err := clitest.CombinedOutput(cmd); err != nil {
-		t.Fatalf("%s (%s): %v\n%s", program, action, err, output)
+		t.Fatalf("%s: %v\n%s", action, err, output)
 	}
 	raw, err := os.ReadFile(result)
 	if err != nil {
@@ -116,18 +98,18 @@ func runStorePeer(t *testing.T, dir, self, native string, rust bool, action stri
 	return snapshot
 }
 
-// This test is invoked in a separate Go process by the parity parent.
+// This test is invoked in a separate process by TestRemoteStoreReopensAcrossProcesses.
 func TestRemoteStorePeer(t *testing.T) {
 	action := os.Getenv("TMT_REMOTE_STORE_PEER_ACTION")
 	if action == "" {
-		t.Skip("only used as a subprocess of TestRemoteStoreExecutableInterop")
+		t.Skip("only used as a subprocess of TestRemoteStoreReopensAcrossProcesses")
 	}
 	dir, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
 	}
 	marker, err := os.ReadFile(filepath.Join(dir, peerMarker))
-	if dir != os.Getenv("TMPDIR") || err != nil || string(marker) != peerMarker ||
+	if dir != os.Getenv("HOME") || err != nil || string(marker) != peerMarker ||
 		(action != "create" && action != "reopen") {
 		t.Fatal("Remote peer requires a private marked fixture directory")
 	}
