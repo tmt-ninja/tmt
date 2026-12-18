@@ -11,7 +11,7 @@ export TMT_COLAB_BENCH_FIXTURES="$(mktemp -d)"
 env -u TMUX -u TMUX_PANE go test ./internal/adapters/colab/serve -run '^$' \
   -bench 'PagePath/normal' -benchtime 20x
 env -u TMUX -u TMUX_PANE go test ./internal/adapters/colab/serve -run '^$' \
-  -bench 'PagePath/heavy/(size|fold|open|edit|answer)' -benchtime 7x
+  -bench 'PagePath/heavy/(size|fold|read|open|edit|answer)' -benchtime 7x
 env -u TMUX -u TMUX_PANE go test ./internal/adapters/colab/serve -run '^$' \
   -bench 'PagePath/heavy/images' -benchtime 2x
 ```
@@ -22,28 +22,29 @@ compare with a revision that lacks the benchmark, copy the benchmark and the tes
 scratch worktree of that revision. Every operation runs on a private copy under `/tmp`; no browser,
 Remote or real space is involved.
 
-| Page | Content |
-| --- | --- |
-| normal | 60 paragraphs of 400 B, 7 questions, 2 mockups, 8 images |
-| heavy | 1,300 paragraphs of 2.9 KB, each rewritten twice, 1,170 then deleted; the same questions, mockups and images |
+| Page   | Content                                                                                                      |
+| ------ | ------------------------------------------------------------------------------------------------------------ |
+| normal | 60 paragraphs of 400 B, 7 questions, 2 mockups, 8 images                                                     |
+| heavy  | 1,300 paragraphs of 2.9 KB, each rewritten twice, 1,170 then deleted; the same questions, mockups and images |
 
-| Operation | What one run is |
-| --- | --- |
-| size | No timing: stored state beside the blocks still shown |
-| fold | One full read of the page |
-| open | Dial, hello and catch-up, with every frame acknowledged at once |
-| edit | One block insert, from send to result |
-| answer | One own-stream append, then one small request behind it |
-| images | The permission checks of all 8 images as one mint batch, without Remote's own work |
+| Operation | What one run is                                                                    |
+| --------- | ---------------------------------------------------------------------------------- |
+| size      | No timing: stored state beside the blocks still shown                              |
+| fold      | The first read of the page, by an owner that retains nothing                       |
+| read      | Another read of the same, unchanged page                                           |
+| open      | Dial, hello and catch-up, with every frame acknowledged at once                    |
+| edit      | One block insert, from send to result                                              |
+| answer    | One own-stream append, then one small request behind it                            |
+| images    | The permission checks of all 8 images as one mint batch, without Remote's own work |
 
-| Metric | Meaning |
-| --- | --- |
-| page-loads | Times the page's stored state was loaded from SQLite |
-| db-read-B | Page loads times the stored state's size. SQLite's own counters miss large values |
-| db-write-B | Database pages written; the rollback journal is not counted |
-| decodes, decoder-B | Decoder children, and the bytes sent to and received from them |
-| writer-held-ms, hub-held-ms | Time each server lock was taken, sampled about every 20 µs |
-| receipt-ms | The part of `answer` until its receipt |
-| stored-B, live-B | State bytes stored, and the JSON of the blocks not deleted |
+| Metric                      | Meaning                                                                           |
+| --------------------------- | --------------------------------------------------------------------------------- |
+| page-loads                  | Times the page's stored state was loaded from SQLite                              |
+| db-read-B                   | Page loads times the stored state's size. SQLite's own counters miss large values |
+| db-write-B                  | Database pages written; the rollback journal is not counted                       |
+| decodes, decoder-B          | Decoder children, and the bytes sent to and received from them                    |
+| writer-held-ms, hub-held-ms | Time each server lock was taken, sampled about every 20 µs                        |
+| receipt-ms                  | The part of `answer` until its receipt                                            |
+| stored-B, live-B            | State bytes stored, and the JSON of the blocks not deleted                        |
 
 Counts and bytes barely depend on the host; compare those first. Times need a quiet host.

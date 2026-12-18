@@ -51,7 +51,7 @@ func BenchmarkPagePath(b *testing.B) {
 				name string
 				run  func(*testing.B, *benchServe)
 			}{
-				{"size", benchSize}, {"fold", benchFold}, {"open", benchOpen}, {"edit", benchEdit},
+				{"size", benchSize}, {"fold", benchFold}, {"read", benchRead}, {"open", benchOpen}, {"edit", benchEdit},
 				{"answer", benchAnswer}, {"images", benchImageChecks},
 			} {
 				b.Run(op.name, func(b *testing.B) { op.run(b, openBench(b, fixture)) })
@@ -255,7 +255,20 @@ func benchSize(b *testing.B, s *benchServe) {
 	b.ReportMetric(float64(file), "db-file-B")
 }
 
+// benchFold reads through a new owner each time, as the first read of a page
+// after a start or a change does.
 func benchFold(b *testing.B, s *benchServe) {
+	s.measure(b, func() {
+		s.writer.Lock()
+		defer s.writer.Unlock()
+		first := page.Owner{Store: s.owner.Store, Key: s.owner.Key, Decoder: s.owner.Decoder}
+		_, err := first.Read(b.Context(), id(1))
+		must(b, err)
+	})
+}
+
+// benchRead reads a page nobody changed since the last read.
+func benchRead(b *testing.B, s *benchServe) {
 	s.measure(b, func() { s.view(b) })
 }
 

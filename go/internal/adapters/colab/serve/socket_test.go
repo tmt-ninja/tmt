@@ -1519,9 +1519,8 @@ func TestBlockImageAndDescriptorCommitTogether(t *testing.T) {
 	}
 }
 
-// One page socket answers its requests in order, so the images of a heavy page
-// must not fold it again for each recheck: the answer sent behind them would
-// wait past the browser's receipt limit.
+// The images of a heavy page must not fold it again for each recheck: a fold
+// holds the writer, and an answer needs it.
 func TestImageRechecksReuseOneFoldUntilThePageOrDeviceChanges(t *testing.T) {
 	f := start(t)
 	f.register(t, 4)

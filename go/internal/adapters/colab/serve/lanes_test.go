@@ -3,13 +3,17 @@ package serve
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/coder/websocket"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
+	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 )
 
 // only returns the server's one peer.
@@ -107,6 +111,41 @@ func TestOnlyDocumentRequestsWaitForASave(t *testing.T) {
 		if got["sourceSha256"] == nil {
 			break
 		}
+	}
+}
+
+// The writer is held for as long as another page is folded or saved. A page
+// whose fold is retained answers an attachment read without it, and only to
+// a device the page still admits.
+func TestAnUnchangedPageResolvesAttachmentsBesideASave(t *testing.T) {
+	f, _ := lanePage(t)
+	f.writer.Lock()
+	_, err := f.owner.Read(t.Context(), id(1))
+	must(t, err)
+	p, stranger := &peer{server: f.Server}, &peer{server: f.Server}
+	must(t, json.Unmarshal([]byte(device(t, 4).Get("Tmt-Device-Context")), &p.device))
+	must(t, json.Unmarshal([]byte(device(t, 9).Get("Tmt-Device-Context")), &stranger.device))
+	missing := colabmodel.AttachmentSelector{Kind: "document-current", AttachmentID: id(80), DescriptorHash: strings.Repeat("0", 64)}
+	resolve := func(p *peer) error {
+		done := make(chan error, 1)
+		go func() {
+			_, _, err := p.objectReference(scope{f.Space(), id(1), "1"})(t.Context(), missing)
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			return err
+		case <-time.After(requestWait):
+			t.Error("an attachment read waited for the writer")
+			return nil
+		}
+	}
+	admitted := resolve(p)
+	refused := resolve(stranger)
+	folded := p.objects.fold != nil && stranger.objects.fold == nil
+	f.writer.Unlock()
+	if admitted == nil || !errors.Is(refused, objectchannel.ErrDenied) || !folded {
+		t.Fatal("wrong admission on a retained fold", admitted, refused, folded)
 	}
 }
 
