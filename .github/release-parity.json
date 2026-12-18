@@ -10,7 +10,7 @@
           "id:plan",
           "name:Park the draft missing from the catalogue"
         ],
-        "sha256": "0977d4c77b09335441be9782a90ed83208d9d16978de55a1c14c4f25e72dcfac",
+        "sha256": "0a00d538247f50fc27d7d8d114c56d8f8931c9439bacebbca98456c583ae9def",
         "releaseOnly": "Preparation and draft/recovery admission are main-only: this job resolves live draft and release state that cannot exist before publication. Tagless preparation itself runs after merge through the main-push and nightly release rehearsals, which skip this planning."
       },
       "bundle": {
@@ -26,12 +26,12 @@
           "id:sign",
           "id:publish"
         ],
-        "sha256": "a80ca917ff05df3a1b793fc8df3646181fabfca5d497755d3084e03c1a739e40",
+        "sha256": "83c30199206dea038900c896892cb9ec92268b0bcd62fb6069b43d13b7129a29",
         "releaseOnly": "Signing the stored draft record with the release Environment's TMT_RELEASE_SIGNING_KEY and publishing the signed, cleared draft are authorized mutations unavailable before merge, and the Environment secret is main-only (#8009, #8057). The key placement is pinned by release-workflow.test.ts and asserted by the release-rehearsal signing job, which signs each rehearsed bundle with a throwaway key; the sign-record checks, the preflight gate and every fail-closed path are release-draft-assets and release-index tooling tests, and release-signing-preflight.yml proves the real key on main before signing may run."
       },
       "published": {
         "steps": ["uses:actions/checkout@v4", "uses:actions/setup-node@v4", "id:verify"],
-        "sha256": "859e914075751cb8316b56196c855bae1e55ea32c9a241ff33563898e0e46296",
+        "sha256": "3ab222f2bcac42c7d60630d38b6e6c70a122c0fae5333caf54e15dc76fec1121",
         "releaseOnly": "Public immutable flags, exact tag ancestry and GitHub release/asset attestations can only be read back after publication. This top-level verifier returns verified-publication evidence without environment secrets; smoke, Project dispatch and indexing remain its dependents."
       },
       "smoke": {
@@ -55,7 +55,7 @@
           "name:Set up Go for the pinned index key list",
           "name:Advance the verified release index"
         ],
-        "sha256": "860cb1146d5b1d0af6d890e0cf41a1de82f591fb1248f59a91604a1d9a79b687"
+        "sha256": "65acde022f1d20fdf67426ed71833aa694d983dee4e8f91c8c4a10d8a4982e62"
       }
     },
     "native-release-bundle.yml": {
@@ -66,7 +66,7 @@
           "id:check",
           "id:declaration"
         ],
-        "sha256": "6d16f6484a6d6b9d37f5448342f85f107f3b85e549fb711c1508139a755fc640",
+        "sha256": "45934e05d0676a1f7ec429cda9bfc0ffb042f0acd994b865921f9e20be484b19",
         "releaseOnly": "Admission re-reads a live draft and its failure/bundle markers immediately before building; those mutation races exist only in the allocated release pipeline."
       },
       "prepare": {
@@ -93,7 +93,7 @@
           "uses:./.github/actions/download-artifact-retry",
           "name:Attach the bundle to the draft release"
         ],
-        "sha256": "4483c4a916aba3a9062385de510ec6c9eba0412ef895f44da5739768996dc0b1",
+        "sha256": "7ee6b86f806a1aac11e918e838005b07cfd28daa92af5eeaff685bb34ee5e811",
         "releaseOnly": "Uploading to a real draft, re-reading asset digests and attaching the completeness marker require an allocated draft and publication privileges."
       },
       "record-failure": {
@@ -102,7 +102,7 @@
           "uses:actions/setup-node@v4",
           "name:Record the failure on the draft release"
         ],
-        "sha256": "20f0a13c4c7303360757471571c59b377b6cc8b894602215096b0e32e6c4ed5a",
+        "sha256": "d23df4a0d6a5b6a8d5af6d35ff8c7d94cd879511f1e51f5b4e55581310a925f0",
         "releaseOnly": "The durable failure marker is a write to a real allocated draft; pre-merge tests cover the marker policy without performing this write."
       },
       "gates": {
@@ -244,7 +244,7 @@
           "name:Require a published predecessor for the Go Remote rehearsal",
           "name:Hand the assets to the proof"
         ],
-        "sha256": "07b085e34360a95029552022d13b5ef9cd86121c3f2159455319e2399eeabfbe",
+        "sha256": "fd6d31bf3dae99b3d826555adbc23db9d0d023cce39291f915ea0d766fc5f109",
         "mainPush": [
           {
             "workflow": "release-rehearsal.yml",
@@ -317,7 +317,7 @@
           }
         ],
         "steps": ["uses:actions/checkout@v4", "uses:actions/setup-node@v4", "id:capture"],
-        "sha256": "6a3d60edc159aebfdd2378d9dada5e3a8ccd36d4ee28d50f5e9f8e3a0dc29d3f"
+        "sha256": "59a41d80fc2ac92d9101e5e6501f0f03880f38619bc2ff8edd3058c0e50385ac"
       }
     },
     "native-release-upgrade.yml": {
@@ -330,7 +330,7 @@
           "id:assess",
           "name:Hand the assets to the proof"
         ],
-        "sha256": "83da3604aebb4bc4274075043dc1928a2add79f484fcf0694db7381f102e041b",
+        "sha256": "24395ad6ff03f295a094d6be798cd46efdc2d6854add48b3b124c3099e8e0906",
         "releaseOnly": "The write-token fetch reads live draft and published release state and the asset digests GitHub recorded, which cannot exist before publication. The rehearsal stages its candidate from the verified local bundle through the same release-upgrade.mjs staging path (the prepare workflow's upgrade-fetch job)."
       },
       "prove": {
@@ -394,7 +394,7 @@
           "id:failure",
           "name:Fail a release the proof cannot run for"
         ],
-        "sha256": "e50bec96c0a202700955961ccaea1205adf9f03b1793d7829cf66c2b714be0cb",
+        "sha256": "d53025274f35b36b797e8c719dd4a23ab5ebc081633401e4e084fc258b566032",
         "mainPush": [
           {
             "workflow": "release-rehearsal.yml",
@@ -427,7 +427,7 @@
           "uses:actions/download-artifact@v4",
           "name:Open or update the issue"
         ],
-        "sha256": "ac79e8bd33c8b4c09274a8dfb2f9c8af3f8647e76ab1f610d091202cabf28505",
+        "sha256": "18791b141a5e1183bbde0e72d228b5d5b02a907d30f2ef9e45fd213fc47dcbc3",
         "releaseOnly": "Opening/updating a failure issue is a post-publication reporting side effect; it does not establish candidate verification."
       }
     },
@@ -467,7 +467,7 @@
           "id:index-app",
           "name:Backfill the verified historical release"
         ],
-        "sha256": "02e7e2762722aa0a99f9f0f3a9146259e35de3eb4ccc4b893d55552cd7d037ab",
+        "sha256": "3a10523ae4f06b4b6961964ca762f8eac368a7aa5343f98d0c76570a883082e7",
         "preMerge": [
           {
             "workflow": "ci.yml",

@@ -46,7 +46,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 26.14.0
+          node-version: 26.15.1
       - name: Select the products this run rehearses
         id: select
         env:
@@ -109,7 +109,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 26.14.0
+          node-version: 26.15.1
       - uses: actions/download-artifact@v4
         with:
           name: native-release-${{ matrix.product }}-bundle-main

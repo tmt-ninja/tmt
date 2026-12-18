@@ -21,7 +21,7 @@ runs:
         path: release-source
     - uses: actions/setup-node@v4
       with:
-        node-version: 26.14.0
+        node-version: 26.15.1
     - name: Set up driver archive verification tooling
       if: inputs.product == 'driver-herdr'
       uses: ./.github/actions/setup-tooling

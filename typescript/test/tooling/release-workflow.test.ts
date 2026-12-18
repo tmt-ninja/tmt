@@ -257,7 +257,7 @@ describe('compiled CLI schema preparation order', () => {
     );
     expect(candidate).toContain('        run: pnpm install --frozen-lockfile --ignore-scripts');
     const activation = read('.github/actions/setup-tooling/action.yml');
-    expect(activation).toContain('default: 26.14.0');
+    expect(activation).toContain('default: 26.15.1');
     expect(activation).toContain('default: 10.33.0');
     const provision = activation.indexOf(
       '"$GITHUB_WORKSPACE/scripts/retry-command.sh" 3 5 npm pack corepack@0.36.0 --pack-destination "$corepack_dir" --silent'
@@ -643,7 +643,7 @@ describe('release version gate workflow boundaries', () => {
       'native-release-upgrade-prove.yml:prove',
       'release-version-injection.yml:injection',
     ]);
-    expect(read('.github/actions/setup-tooling/action.yml')).toContain('default: 26.14.0');
+    expect(read('.github/actions/setup-tooling/action.yml')).toContain('default: 26.15.1');
   });
   it('passes the injected version to both Go builds even when the product name contains v', () => {
     const root = mkdtempSync(path.join(os.tmpdir(), 'herdr-injection-'));
@@ -2170,7 +2170,7 @@ describe('owner-authorized release index bootstrap', () => {
     expect(backfill).toContain('environment: release');
     expect(backfill).toContain('timeout-minutes: 15');
     expect(backfill).toContain('persist-credentials: false');
-    expect(backfill).toContain('node-version: 26.14.0');
+    expect(backfill).toContain('node-version: 26.15.1');
     expect(backfill).not.toMatch(/^\s+(if|ref):|continue-on-error|--force|git push/m);
     for (const [ref, status] of [
       ['refs/heads/main', 0],
@@ -2416,7 +2416,7 @@ describe('Node 26 userland Corepack acquisition', () => {
       /FROM node:|corepack/
     );
     expect(read('typescript/test/native/runtime.Dockerfile')).toMatch(
-      /FROM node:26\.14\.0-alpine@sha256:[a-f0-9]{64}/
+      /FROM node:26\.15\.1-alpine@sha256:[a-f0-9]{64}/
     );
   });
 });

@@ -36,7 +36,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 26.14.0
+          node-version: 26.15.1
       - name: Set up Go for the pinned index key list
         uses: ./.github/actions/setup-go-toolchain
         with:

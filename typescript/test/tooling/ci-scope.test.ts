@@ -4649,7 +4649,7 @@ describe('required CI gate', () => {
     }
     const dockerSteps = job('docker-e2e-shard-1').split('steps: &docker-e2e-steps')[1];
     expect(dockerSteps).toContain('uses: actions/setup-node@v4');
-    expect(dockerSteps).toContain('node-version: 26.14.0');
+    expect(dockerSteps).toContain('node-version: 26.15.1');
     expect(dockerSteps).toContain('run: node scripts/run-e2e.mjs');
     expect(dockerSteps).not.toMatch(/setup-tooling|pnpm|corepack|Install dependencies/);
     for (const name of ['docker-e2e-shard-1', 'docker-e2e-shard-2', 'docker-e2e-shard-3']) {
