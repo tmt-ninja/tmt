@@ -40,7 +40,7 @@ test('provider usage renders native records independently of prices and allowanc
   ).toBeVisible();
   await expect(card).toContainText('A recorded model has no list price.');
   await expect(card).toContainText('Input cost estimate (list price)');
-  await expect(card).toContainText('2026-11-27');
+  await expect(card).toContainText(fixture.pricing.version);
   const shares = page.locator('#digest-shares');
   const modelRows = shares.locator('#digest-shares-models .digest-share');
   const seatRow = (name: string) =>

@@ -74,7 +74,7 @@
     }
   ],
   "pricing": {
-    "asOf": "2026-11-27",
+    "asOf": "2026-12-18",
     "basis": "standard-list",
     "models": [
       {
@@ -83,9 +83,9 @@
         "modelId": "claude-opus-5-5",
         "source": "https://platform.claude.com/docs/en/about-claude/pricing",
         "usdMicrosPerMillion": {
-          "cacheWrite": 5000000,
-          "cachedInput": 200000,
           "input": 4000000,
+          "cachedInput": 200000,
+          "cacheWrite": 5000000,
           "output": 20000000
         }
       },
@@ -95,9 +95,9 @@
         "modelId": "claude-sonnet-5-5",
         "source": "https://platform.claude.com/docs/en/about-claude/pricing",
         "usdMicrosPerMillion": {
-          "cacheWrite": 2500000,
-          "cachedInput": 100000,
           "input": 2000000,
+          "cachedInput": 100000,
+          "cacheWrite": 2500000,
           "output": 10000000
         }
       },
@@ -107,9 +107,9 @@
         "modelId": "gpt-6-astra",
         "source": "https://developers.openai.com/api/docs/models/gpt-6-astra",
         "usdMicrosPerMillion": {
-          "cacheWrite": 12500000,
-          "cachedInput": 1000000,
           "input": 10000000,
+          "cachedInput": 1000000,
+          "cacheWrite": 12500000,
           "output": 50000000
         }
       },
@@ -119,9 +119,9 @@
         "modelId": "gpt-6-sol",
         "source": "https://developers.openai.com/api/docs/models/gpt-6-sol",
         "usdMicrosPerMillion": {
-          "cacheWrite": 2500000,
-          "cachedInput": 200000,
           "input": 2000000,
+          "cachedInput": 200000,
+          "cacheWrite": 2500000,
           "output": 10000000
         }
       },
@@ -131,9 +131,9 @@
         "modelId": "gpt-6.1-sol",
         "source": "https://developers.openai.com/api/docs/models/gpt-6.1-sol",
         "usdMicrosPerMillion": {
-          "cacheWrite": 2500000,
-          "cachedInput": 100000,
           "input": 2000000,
+          "cachedInput": 100000,
+          "cacheWrite": 2500000,
           "output": 10000000
         }
       },
@@ -143,9 +143,9 @@
         "modelId": "gpt-6.1-terra",
         "source": "https://developers.openai.com/api/docs/models/gpt-6.1-terra",
         "usdMicrosPerMillion": {
-          "cacheWrite": 1250000,
-          "cachedInput": 50000,
           "input": 1000000,
+          "cachedInput": 50000,
+          "cacheWrite": 1250000,
           "output": 5000000
         }
       },
@@ -155,9 +155,9 @@
         "modelId": "gpt-6.2-sol",
         "source": "https://developers.openai.com/api/docs/models/gpt-6.2-sol",
         "usdMicrosPerMillion": {
-          "cacheWrite": 2500000,
-          "cachedInput": 100000,
           "input": 2000000,
+          "cachedInput": 100000,
+          "cacheWrite": 2500000,
           "output": 10000000
         }
       },
@@ -167,9 +167,21 @@
         "modelId": "gpt-6.2-astra",
         "source": "https://developers.openai.com/api/docs/models/gpt-6.2-astra",
         "usdMicrosPerMillion": {
-          "cacheWrite": 10000000,
-          "cachedInput": 400000,
           "input": 8000000,
+          "cachedInput": 400000,
+          "cacheWrite": 10000000,
+          "output": 40000000
+        }
+      },
+      {
+        "asOf": "2026-12-18",
+        "effectiveFrom": null,
+        "modelId": "gpt-6.3-astra",
+        "source": "https://developers.openai.com/api/docs/models/gpt-6.3-astra",
+        "usdMicrosPerMillion": {
+          "input": 8000000,
+          "cachedInput": 400000,
+          "cacheWrite": 10000000,
           "output": 40000000
         }
       },
@@ -179,9 +191,9 @@
         "modelId": "gemini-3-flash-preview",
         "source": "https://ai.google.dev/gemini-api/docs/pricing",
         "usdMicrosPerMillion": {
-          "cacheWrite": 500000,
-          "cachedInput": 50000,
           "input": 500000,
+          "cachedInput": 50000,
+          "cacheWrite": 500000,
           "output": 3000000
         }
       },
@@ -191,9 +203,9 @@
         "modelId": "gemini-3.1-flash-lite",
         "source": "https://ai.google.dev/gemini-api/docs/pricing",
         "usdMicrosPerMillion": {
-          "cacheWrite": 250000,
-          "cachedInput": 25000,
           "input": 250000,
+          "cachedInput": 25000,
+          "cacheWrite": 250000,
           "output": 1500000
         }
       },
@@ -203,9 +215,9 @@
         "modelId": "gemini-3.1-pro-preview",
         "source": "https://ai.google.dev/gemini-api/docs/pricing",
         "usdMicrosPerMillion": {
-          "cacheWrite": 2000000,
-          "cachedInput": 200000,
           "input": 2000000,
+          "cachedInput": 200000,
+          "cacheWrite": 2000000,
           "output": 12000000
         }
       },
@@ -215,9 +227,9 @@
         "modelId": "gemini-3.5-flash-lite",
         "source": "https://ai.google.dev/gemini-api/docs/pricing",
         "usdMicrosPerMillion": {
-          "cacheWrite": 300000,
-          "cachedInput": 30000,
           "input": 300000,
+          "cachedInput": 30000,
+          "cacheWrite": 300000,
           "output": 2500000
         }
       },
@@ -227,9 +239,9 @@
         "modelId": "gemini-3.6-flash",
         "source": "https://ai.google.dev/gemini-api/docs/pricing",
         "usdMicrosPerMillion": {
-          "cacheWrite": 750000,
-          "cachedInput": 75000,
           "input": 750000,
+          "cachedInput": 75000,
+          "cacheWrite": 750000,
           "output": 3750000
         }
       },
@@ -239,9 +251,9 @@
         "modelId": "gemini-3.6-flash",
         "source": "https://ai.google.dev/gemini-api/docs/pricing",
         "usdMicrosPerMillion": {
-          "cacheWrite": 1500000,
-          "cachedInput": 150000,
           "input": 1500000,
+          "cachedInput": 150000,
+          "cacheWrite": 1500000,
           "output": 7500000
         }
       },
@@ -251,9 +263,9 @@
         "modelId": "gemini-3.8-flash",
         "source": "https://ai.google.dev/gemini-api/docs/pricing",
         "usdMicrosPerMillion": {
-          "cacheWrite": 750000,
-          "cachedInput": 75000,
           "input": 750000,
+          "cachedInput": 75000,
+          "cacheWrite": 750000,
           "output": 3750000
         }
       },
@@ -263,9 +275,9 @@
         "modelId": "gemini-3.8-flash",
         "source": "https://ai.google.dev/gemini-api/docs/pricing",
         "usdMicrosPerMillion": {
-          "cacheWrite": 1500000,
-          "cachedInput": 150000,
           "input": 1500000,
+          "cachedInput": 150000,
+          "cacheWrite": 1500000,
           "output": 7500000
         }
       },
@@ -275,9 +287,9 @@
         "modelId": "gemini-4-argon",
         "source": "https://ai.google.dev/gemini-api/docs/pricing",
         "usdMicrosPerMillion": {
-          "cacheWrite": 2000000,
-          "cachedInput": 100000,
           "input": 2000000,
+          "cachedInput": 100000,
+          "cacheWrite": 2000000,
           "output": 10000000
         }
       },
@@ -287,9 +299,9 @@
         "modelId": "gemini-4-argon",
         "source": "https://ai.google.dev/gemini-api/docs/pricing",
         "usdMicrosPerMillion": {
-          "cacheWrite": 4000000,
-          "cachedInput": 200000,
           "input": 4000000,
+          "cachedInput": 200000,
+          "cacheWrite": 4000000,
           "output": 20000000
         }
       },
@@ -299,9 +311,9 @@
         "modelId": "gemini-3.8-flash-low",
         "source": "https://ai.google.dev/gemini-api/docs/pricing",
         "usdMicrosPerMillion": {
-          "cacheWrite": 750000,
-          "cachedInput": 75000,
           "input": 750000,
+          "cachedInput": 75000,
+          "cacheWrite": 750000,
           "output": 3750000
         }
       },
@@ -311,9 +323,9 @@
         "modelId": "gemini-3.8-flash-low",
         "source": "https://ai.google.dev/gemini-api/docs/pricing",
         "usdMicrosPerMillion": {
-          "cacheWrite": 1500000,
-          "cachedInput": 150000,
           "input": 1500000,
+          "cachedInput": 150000,
+          "cacheWrite": 1500000,
           "output": 7500000
         }
       },
@@ -323,9 +335,9 @@
         "modelId": "gemini-3.8-flash-medium",
         "source": "https://ai.google.dev/gemini-api/docs/pricing",
         "usdMicrosPerMillion": {
-          "cacheWrite": 750000,
-          "cachedInput": 75000,
           "input": 750000,
+          "cachedInput": 75000,
+          "cacheWrite": 750000,
           "output": 3750000
         }
       },
@@ -335,9 +347,9 @@
         "modelId": "gemini-3.8-flash-medium",
         "source": "https://ai.google.dev/gemini-api/docs/pricing",
         "usdMicrosPerMillion": {
-          "cacheWrite": 1500000,
-          "cachedInput": 150000,
           "input": 1500000,
+          "cachedInput": 150000,
+          "cacheWrite": 1500000,
           "output": 7500000
         }
       },
@@ -347,9 +359,9 @@
         "modelId": "gemini-3.8-flash-high",
         "source": "https://ai.google.dev/gemini-api/docs/pricing",
         "usdMicrosPerMillion": {
-          "cacheWrite": 750000,
-          "cachedInput": 75000,
           "input": 750000,
+          "cachedInput": 75000,
+          "cacheWrite": 750000,
           "output": 3750000
         }
       },
@@ -359,9 +371,9 @@
         "modelId": "gemini-3.8-flash-high",
         "source": "https://ai.google.dev/gemini-api/docs/pricing",
         "usdMicrosPerMillion": {
-          "cacheWrite": 1500000,
-          "cachedInput": 150000,
           "input": 1500000,
+          "cachedInput": 150000,
+          "cacheWrite": 1500000,
           "output": 7500000
         }
       },
@@ -371,9 +383,9 @@
         "modelId": "gemini-4-argon-low",
         "source": "https://ai.google.dev/gemini-api/docs/pricing",
         "usdMicrosPerMillion": {
-          "cacheWrite": 2000000,
-          "cachedInput": 100000,
           "input": 2000000,
+          "cachedInput": 100000,
+          "cacheWrite": 2000000,
           "output": 10000000
         }
       },
@@ -383,9 +395,9 @@
         "modelId": "gemini-4-argon-low",
         "source": "https://ai.google.dev/gemini-api/docs/pricing",
         "usdMicrosPerMillion": {
-          "cacheWrite": 4000000,
-          "cachedInput": 200000,
           "input": 4000000,
+          "cachedInput": 200000,
+          "cacheWrite": 4000000,
           "output": 20000000
         }
       },
@@ -395,9 +407,9 @@
         "modelId": "gemini-4-argon-medium",
         "source": "https://ai.google.dev/gemini-api/docs/pricing",
         "usdMicrosPerMillion": {
-          "cacheWrite": 2000000,
-          "cachedInput": 100000,
           "input": 2000000,
+          "cachedInput": 100000,
+          "cacheWrite": 2000000,
           "output": 10000000
         }
       },
@@ -407,9 +419,9 @@
         "modelId": "gemini-4-argon-medium",
         "source": "https://ai.google.dev/gemini-api/docs/pricing",
         "usdMicrosPerMillion": {
-          "cacheWrite": 4000000,
-          "cachedInput": 200000,
           "input": 4000000,
+          "cachedInput": 200000,
+          "cacheWrite": 4000000,
           "output": 20000000
         }
       },
@@ -419,9 +431,9 @@
         "modelId": "gemini-4-argon-high",
         "source": "https://ai.google.dev/gemini-api/docs/pricing",
         "usdMicrosPerMillion": {
-          "cacheWrite": 2000000,
-          "cachedInput": 100000,
           "input": 2000000,
+          "cachedInput": 100000,
+          "cacheWrite": 2000000,
           "output": 10000000
         }
       },
@@ -431,9 +443,9 @@
         "modelId": "gemini-4-argon-high",
         "source": "https://ai.google.dev/gemini-api/docs/pricing",
         "usdMicrosPerMillion": {
-          "cacheWrite": 4000000,
-          "cachedInput": 200000,
           "input": 4000000,
+          "cachedInput": 200000,
+          "cacheWrite": 4000000,
           "output": 20000000
         }
       },
@@ -443,9 +455,9 @@
         "modelId": "gemini-4-hydrogen",
         "source": "https://ai.google.dev/gemini-api/docs/pricing",
         "usdMicrosPerMillion": {
-          "cacheWrite": 1500000,
-          "cachedInput": 75000,
           "input": 1500000,
+          "cachedInput": 75000,
+          "cacheWrite": 1500000,
           "output": 7500000
         }
       },
@@ -455,9 +467,9 @@
         "modelId": "gemini-4-hydrogen-low",
         "source": "https://ai.google.dev/gemini-api/docs/pricing",
         "usdMicrosPerMillion": {
-          "cacheWrite": 1500000,
-          "cachedInput": 75000,
           "input": 1500000,
+          "cachedInput": 75000,
+          "cacheWrite": 1500000,
           "output": 7500000
         }
       },
@@ -467,9 +479,9 @@
         "modelId": "gemini-4-hydrogen-medium",
         "source": "https://ai.google.dev/gemini-api/docs/pricing",
         "usdMicrosPerMillion": {
-          "cacheWrite": 1500000,
-          "cachedInput": 75000,
           "input": 1500000,
+          "cachedInput": 75000,
+          "cacheWrite": 1500000,
           "output": 7500000
         }
       },
@@ -479,14 +491,62 @@
         "modelId": "gemini-4-hydrogen-high",
         "source": "https://ai.google.dev/gemini-api/docs/pricing",
         "usdMicrosPerMillion": {
-          "cacheWrite": 1500000,
-          "cachedInput": 75000,
           "input": 1500000,
+          "cachedInput": 75000,
+          "cacheWrite": 1500000,
           "output": 7500000
         }
       },
       {
-        "asOf": "2026-11-27",
+        "asOf": "2026-12-18",
+        "effectiveFrom": null,
+        "modelId": "gemini-4-neon",
+        "source": "https://ai.google.dev/gemini-api/docs/pricing",
+        "usdMicrosPerMillion": {
+          "input": 3000000,
+          "cachedInput": 150000,
+          "cacheWrite": 3000000,
+          "output": 15000000
+        }
+      },
+      {
+        "asOf": "2026-12-18",
+        "effectiveFrom": null,
+        "modelId": "gemini-4-neon-low",
+        "source": "https://ai.google.dev/gemini-api/docs/pricing",
+        "usdMicrosPerMillion": {
+          "input": 3000000,
+          "cachedInput": 150000,
+          "cacheWrite": 3000000,
+          "output": 15000000
+        }
+      },
+      {
+        "asOf": "2026-12-18",
+        "effectiveFrom": null,
+        "modelId": "gemini-4-neon-medium",
+        "source": "https://ai.google.dev/gemini-api/docs/pricing",
+        "usdMicrosPerMillion": {
+          "input": 3000000,
+          "cachedInput": 150000,
+          "cacheWrite": 3000000,
+          "output": 15000000
+        }
+      },
+      {
+        "asOf": "2026-12-18",
+        "effectiveFrom": null,
+        "modelId": "gemini-4-neon-high",
+        "source": "https://ai.google.dev/gemini-api/docs/pricing",
+        "usdMicrosPerMillion": {
+          "input": 3000000,
+          "cachedInput": 150000,
+          "cacheWrite": 3000000,
+          "output": 15000000
+        }
+      },
+      {
+        "asOf": "2026-12-18",
         "effectiveFrom": null,
         "modelId": "codex-auto-review",
         "source": "https://github.com/tmt-ninja/tmt/blob/main/extensions/tmt-digest/contracts/digest-v1.md#unbilled-models",
@@ -499,7 +559,7 @@
       }
     ],
     "origin": "built-in",
-    "version": "2026-11-27"
+    "version": "2026-12-18"
   },
   "tick": {},
   "version": 1
