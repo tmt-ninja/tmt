@@ -37,9 +37,17 @@ var ruleName = regexp.MustCompile("^[A-Za-z0-9_-]{1,64}$")
 const ruleColumns = "rule_id,revision,actor_id,changed_ms,reason,operation,seat_id,document"
 
 func scanRule(row scanner) (ruleRevision, error) {
+	return scanTeamRule(row, nil)
+}
+
+func scanTeamRule(row scanner, team *core.RoomID) (ruleRevision, error) {
 	var h ruleRevision
 	var raw string
-	err := row.Scan(&h.ID, &h.Revision, &h.Actor, &h.Changed, &h.Reason, &h.Operation, &h.Seat, &raw)
+	args := []any{&h.ID, &h.Revision, &h.Actor, &h.Changed, &h.Reason, &h.Operation, &h.Seat, &raw}
+	if team != nil {
+		args = append(args, team)
+	}
+	err := row.Scan(args...)
 	if err == nil {
 		err = json.Unmarshal([]byte(raw), &h.Document, json.RejectUnknownMembers(true))
 	}
@@ -150,7 +158,7 @@ func (s *Storage) DigestRules(ctx context.Context, op string, q core.DigestRuleI
 			return nil
 		}
 		if op == "list" {
-			rows, err := scanRows(r, "SELECT "+ruleColumns+" FROM digest_rule_revisions h WHERE team_id=?1 AND revision=(SELECT MAX(revision) FROM digest_rule_revisions WHERE team_id=h.team_id AND rule_id=h.rule_id) ORDER BY rule_id LIMIT 257", scanRule, team.ID)
+			rows, err := scanRows(r, "SELECT "+ruleColumns+" FROM digest_rule_revisions h WHERE team_id=?1 AND "+currentRuleHead+" ORDER BY rule_id LIMIT 257", scanRule, team.ID)
 			if err != nil {
 				return err
 			}
@@ -207,7 +215,13 @@ func (s *Storage) DigestRules(ctx context.Context, op string, q core.DigestRuleI
 		}
 		switch op {
 		case "show":
-			result = h.view(seat)
+			view := h.view(seat)
+			if h.Document.Rule.Trigger.Kind == "hook" && h.Document.Rule.Check.Kind == "none" {
+				if err := hookRuleStatus(r, team.ID, h, seat, view); err != nil {
+					return err
+				}
+			}
+			result = view
 			return nil
 		case "evaluate", "effect", "dry-run":
 			result, err = ruleEvidence(r, team, seat, actor, h, op, q, now)
@@ -351,3 +365,5 @@ func updateDefinition(h *ruleRevision, team *core.MeetingRoom, seat core.Identit
 	}
 	return nil
 }
+
+const currentRuleHead = "revision=(SELECT MAX(revision) FROM digest_rule_revisions WHERE team_id=h.team_id AND rule_id=h.rule_id)"

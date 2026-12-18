@@ -16,7 +16,7 @@ func TestCallerHookTablesKeepSourceOrder(t *testing.T) {
 	const caller = `hooks={Stop=[{hooks=[{type="command",timeout=7,command="/caller/stop"}]}],` +
 		`PreToolUse=[{matcher="Bash",hooks=[{type="command",command="/caller/pre"}]}]}`
 	got, err := launchHookOverride([]string{"--no-daemon", "-c", caller, "/script"}, "/l/tmt",
-		providerPaths{home: filepath.Join(dir, "codex"), cwd: dir, system: filepath.Join(dir, "etc")}, true)
+		providerPaths{home: filepath.Join(dir, "codex"), cwd: dir, system: filepath.Join(dir, "etc")}, true, false)
 	if err != nil {
 		t.Fatal(err)
 	}

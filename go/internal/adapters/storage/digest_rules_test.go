@@ -252,3 +252,119 @@ func TestDigestRejectsIncompatibleStorage(t *testing.T) {
 		})
 	}
 }
+
+func TestDigestHookRulesObserveOnlyMatches(t *testing.T) {
+	s, intent, start := codexHookFixture(t)
+	ctx := t.Context()
+	createCodexHookIntent(t, s, intent)
+	observeCodexFixture(t, s, start, true)
+	binding := admitCodexFixture(t, s, intent, start.Runtime)
+	if binding == nil {
+		t.Fatal("missing admitted binding")
+	}
+	putRoomFixture(t, s, testRoomID, core.RoomWrite{Name: "rules", MemberIDs: []core.IdentityID{bindingOwnerID, bindingOtherID}})
+	editResumeFixture(t, s, "INSERT INTO orchestration_leads(identity_id) VALUES (?)", bindingOwnerID)
+	has := func(want bool) {
+		t.Helper()
+		if got, err := s.HasDigestHookRules(ctx, bindingOwnerID); err != nil || got != want {
+			t.Fatalf("launch rules = %t, want %t: %v", got, want, err)
+		}
+	}
+	has(false)
+	base := core.DigestRule{Mode: "enforce", Trigger: core.DigestRuleTrigger{Kind: "hook", Tool: "shell", Pattern: "^gh run watch "}, Output: core.DigestRuleOutput{Action: "block", Message: "Use notifications."}}
+	set := func(id string, v core.DigestRule) {
+		t.Helper()
+		q := core.DigestRuleInput{Team: "rules", Id: id, IfRevision: new(uint64), Rule: &v, Reason: "test"}
+		if _, err := s.DigestRules(ctx, "set", q, bindingOwnerID, 2850); err != nil {
+			t.Fatal(err)
+		}
+	}
+	script := base
+	script.Check = core.DigestRuleCheck{Kind: "script", Body: "never"}
+	set("script", script)
+	model := base
+	model.Check = core.DigestRuleCheck{Kind: "nl", Body: "never", Model: "test"}
+	model.Enabled = new(true)
+	set("model", model)
+	has(false)
+	set("watch", base)
+	has(true)
+	skip := base
+	skip.Scope.SkipAgentIds = []string{string(bindingOwnerID)}
+	set("skip", skip)
+	warn := base
+	warn.Output.Action = "warn"
+	set("warn", warn)
+	e := core.DigestRuleEvent{Kind: "hook", Tool: "shell", Id: "one", Command: "gh run view 123"}
+	observe := func(b core.Binding) error {
+		m, err := s.MatchDigestHook(ctx, b.IdentityID, e)
+		if m == nil || err != nil {
+			return err
+		}
+		return s.ObserveDigestHook(ctx, b, m, 2870)
+	}
+	before := roomFixtureCursor(t, s)
+	if err := observe(*binding); err != nil {
+		t.Fatal(err)
+	}
+	if roomFixtureCursor(t, s) != before {
+		t.Fatal("miss changed cursor")
+	}
+	e.Command = "gh run watch 123"
+	if err := observe(intent.Expected); err == nil {
+		t.Fatal("stale binding recorded a match")
+	}
+	if roomFixtureCursor(t, s) != before {
+		t.Fatal("stale binding changed cursor")
+	}
+	for _, id := range []string{"one", "one", "", ""} {
+		e.Id = id
+		if err := observe(*binding); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var count int
+	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM digest_rule_events").Scan(&count); err != nil || count != 6 {
+		t.Fatalf("got %d events: %v", count, err)
+	}
+	for id, action := range map[string]string{"watch": "block", "warn": "warn"} {
+		q := core.DigestRuleInput{Team: "rules", Id: id}
+		result, err := s.DigestRules(ctx, "show", q, bindingOwnerID, 2900)
+		if err != nil {
+			t.Fatal(err)
+		}
+		view := result.(map[string]any)
+		ids := view["relaunchSeats"].([]core.IdentityID)
+		if len(ids) != 1 || ids[0] != bindingOwnerID || view["observedActions"].(map[string]int64)[action] != 3 {
+			t.Fatalf("wrong %s status: %+v", id, view)
+		}
+	}
+
+	e.Id = "racing"
+	pending, err := s.MatchDigestHook(ctx, bindingOwnerID, e)
+	if err != nil || pending == nil {
+		t.Fatalf("missing candidate: %v", err)
+	}
+	disable := core.DigestRuleInput{Team: "rules", Id: "watch", Enabled: new(false), Reason: "stop", IfRevision: new(uint64(1))}
+	if _, err := s.DigestRules(ctx, "set", disable, bindingOwnerID, 2890); err != nil {
+		t.Fatal(err)
+	}
+	before = roomFixtureCursor(t, s)
+	if err := s.ObserveDigestHook(ctx, *binding, pending, 2891); err == nil || roomFixtureCursor(t, s) != before {
+		t.Fatal("revision conflict did not roll back both matches")
+	}
+	editResumeFixture(t, s, "UPDATE identity_session_preferences SET runtime_mode='shared' WHERE identity_id=?", bindingOwnerID)
+	q := core.DigestRuleInput{Team: "rules", Id: "warn", Seat: string(bindingOwnerID)}
+	result, err := s.DigestRules(ctx, "show", q, bindingOwnerID, 2900)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view := result.(map[string]any)
+	if len(view["relaunchSeats"].([]core.IdentityID)) != 0 || view["unsupportedSeats"].(map[core.IdentityID]string)[bindingOwnerID] != "shared_codex_app_server" {
+		t.Fatalf("wrong shared status: %v", view)
+	}
+	rhythm, err := s.DigestRhythm(ctx, []core.IdentityID{bindingOwnerID}, 2880, 2900)
+	if err != nil || rhythm[bindingOwnerID].Coverage["hook"] != nil || rhythm[bindingOwnerID].Missing["hook"] != "shared_codex_app_server" {
+		t.Fatalf("shared coverage: %+v %v", rhythm, err)
+	}
+}

@@ -22,6 +22,7 @@ type step struct {
 	Args         []string
 	Input        json.RawMessage
 	Measure      bool
+	SharedCodex  bool
 	WaitForFlush *flushWait
 	Checkpoint   string
 	CodexReply   string
@@ -53,7 +54,8 @@ func run(args []string) (int, error) {
 	if len(args) > 0 && args[0] == "app-server" {
 		args = args[1:]
 	}
-	args, err := scriptedLaunchOptions(args)
+	var config map[string]any
+	args, err := scriptedLaunchOptions(args, &config)
 	if err != nil {
 		return 1, err
 	}
@@ -64,13 +66,13 @@ func run(args []string) (int, error) {
 	if len(args) != 3 {
 		return 1, errors.New("fixture requires CLI, scenario and report paths")
 	}
-	if err := runScenario(args[0], args[1], args[2], listen); err != nil {
+	if err := runScenario(args[0], args[1], args[2], listen, config); err != nil {
 		return 1, err
 	}
 	return 0, nil
 }
 
-func scriptedLaunchOptions(args []string) ([]string, error) {
+func scriptedLaunchOptions(args []string, config *map[string]any) ([]string, error) {
 	if len(args) > 0 && args[0] == "--no-daemon" {
 		args = args[1:]
 		if len(args) > 0 && args[0] == "--add-dir" {
@@ -84,17 +86,16 @@ func scriptedLaunchOptions(args []string) ([]string, error) {
 		return args, nil
 	}
 	option, value := args[len(args)-2], args[len(args)-1]
-	var config map[string]any
 	switch option {
 	case "--settings":
-		if err := json.Unmarshal([]byte(value), &config); err != nil || config == nil {
+		if err := json.Unmarshal([]byte(value), config); err != nil || *config == nil {
 			return nil, errors.New("session settings must be an object")
 		}
 	case "-c":
-		if err := toml.Unmarshal([]byte(value), &config); err != nil {
+		if err := toml.Unmarshal([]byte(value), config); err != nil {
 			return nil, err
 		}
-		if _, ok := config["hooks"].(map[string]any); !ok {
+		if _, ok := (*config)["hooks"].(map[string]any); !ok {
 			return nil, errors.New("session override must contain hooks")
 		}
 	default:
@@ -103,7 +104,7 @@ func scriptedLaunchOptions(args []string) ([]string, error) {
 	return args[:len(args)-2], nil
 }
 
-func runScenario(executable, scenario, report string, listen bool) error {
+func runScenario(executable, scenario, report string, listen bool, config map[string]any) error {
 	source, err := os.ReadFile(scenario)
 	if err != nil {
 		return err
@@ -116,6 +117,9 @@ func runScenario(executable, scenario, report string, listen bool) error {
 	started := time.Now()
 	results := make([]map[string]any, 0, len(steps))
 	for index, step := range steps {
+		if len(step.Args) == 2 && step.Args[0] == "__rule-hook" && !hasRuleHook(config, executable, step.Args[1]) {
+			return errors.New("missing or ambiguous managed shell rule hook")
+		}
 		if step.Checkpoint != "" {
 			if err := os.WriteFile(step.Checkpoint, []byte("ready"), 0o666); err != nil {
 				return err
@@ -187,6 +191,9 @@ func runScenario(executable, scenario, report string, listen bool) error {
 func runStep(executable string, step step) (map[string]any, error) {
 	var stdout, stderr bytes.Buffer
 	cmd := exec.Command(executable, step.Args...)
+	if step.SharedCodex {
+		cmd.Env = append(os.Environ(), "TMT_CODEX_CHANNEL_BINDING=11111111-1111-4111-8111-111111111111", "TMT_CODEX_CHANNEL_GENERATION=1")
+	}
 	var input bytes.Buffer
 	if len(step.Input) > 0 && string(step.Input) != "null" {
 		if err := json.Compact(&input, step.Input); err != nil {
@@ -300,4 +307,31 @@ func writeJSONWithRename(path, temporary string, value any) error {
 		return err
 	}
 	return os.Rename(temporary, path)
+}
+
+// Verify the invocation-only hook before running the fixture's explicit argv.
+// Never execute shell text from a settings document.
+func hasRuleHook(config map[string]any, executable, provider string) bool {
+	matcher := "Bash"
+	if provider == "claude" {
+		matcher = "Bash|Monitor"
+	}
+	command := "'" + strings.ReplaceAll(executable, "'", "'\\''") + "' __rule-hook " + provider
+	hooks, _ := config["hooks"].(map[string]any)
+	groups, _ := hooks["PreToolUse"].([]any)
+	count := 0
+	for _, raw := range groups {
+		group, _ := raw.(map[string]any)
+		if group["matcher"] != matcher {
+			continue
+		}
+		handlers, _ := group["hooks"].([]any)
+		for _, item := range handlers {
+			h, _ := item.(map[string]any)
+			if h["type"] == "command" && h["command"] == command {
+				count++
+			}
+		}
+	}
+	return count == 1
 }

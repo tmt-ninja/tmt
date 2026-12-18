@@ -131,7 +131,15 @@ func (c hookLaunchCoordinator) prepare(ctx context.Context, root home.Root, bind
 	// selector instead of receiving one; its hooks name the launcher
 	// explicitly. The data root keeps an isolated member's hooks on it.
 	overlay := []string{home.EnvHome + "=" + root.Dir}
-	var hooksInstalled bool
+	var hooksInstalled, includeRules bool
+	if unavailable == nil && (provider == core.DriverClaude || provider == core.DriverCodex) {
+		if rules, ok := c.store.(interface {
+			HasDigestHookRules(context.Context, core.IdentityID) (bool, error)
+		}); ok {
+			enabled, err := rules.HasDigestHookRules(ctx, binding.IdentityID)
+			includeRules = err == nil && enabled
+		}
+	}
 	switch provider {
 	case core.DriverClaude:
 		if unavailable != nil {
@@ -146,7 +154,7 @@ func (c hookLaunchCoordinator) prepare(ctx context.Context, root home.Root, bind
 		composed, err := claude.AddDigestLaunchHooks(command, executable, core.HookCaptureLaunch{
 			IdentityID: launch.IdentityID, BindingID: launch.BindingID, OwnerPID: owner.PID,
 			OwnerStart: owner.StartIdentity, StartupInput: launch.StartupInput,
-		})
+		}, includeRules)
 		if err != nil {
 			// Native run.rs prepare_launch_hooks: a composition failure keeps
 			// the original command; only the launch intent below is fatal.
@@ -170,7 +178,7 @@ func (c hookLaunchCoordinator) prepare(ctx context.Context, root home.Root, bind
 		before := command.Args
 		if expectation != nil {
 			// Preserve the positional session before the embedded mode flag.
-			composed, err := codex.ComposeEmbeddedObservers(command, executable)
+			composed, err := codex.ComposeEmbeddedObservers(command, executable, includeRules)
 			if err != nil {
 				// Native run.rs prepare_launch_hooks (codex.rs:690): the
 				// original command, still with CodexLifecycle::prepare_launch.
@@ -183,7 +191,7 @@ func (c hookLaunchCoordinator) prepare(ctx context.Context, root home.Root, bind
 		} else {
 			command = codex.PrepareManagedLaunch(command, false)
 			before = command.Args
-			composed, err := codex.ComposeEmbeddedObservers(command, executable)
+			composed, err := codex.ComposeEmbeddedObservers(command, executable, includeRules)
 			if err != nil {
 				unavailable = err
 				overlay = withoutHookCoordinates(overlay)

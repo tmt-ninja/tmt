@@ -312,7 +312,7 @@ func AddLaunchHooks(command ports.ProcessSpec, launcher string) (ports.ProcessSp
 // RegisterEmbeddedObservers adds invocation-only embedded observers.
 // Unsafe or unreadable hook sources leave the selected command intact.
 func RegisterEmbeddedObservers(command ports.ProcessSpec, launcher string) ports.ProcessSpec {
-	composed, _ := ComposeEmbeddedObservers(command, launcher)
+	composed, _ := ComposeEmbeddedObservers(command, launcher, false)
 	return composed
 }
 
@@ -321,11 +321,11 @@ func RegisterEmbeddedObservers(command ports.ProcessSpec, launcher string) ports
 // safely.", e.g. --disable hooks, allow_managed_hooks_only, a duplicated
 // hooks override or config.toml hooks): the command is returned unchanged
 // with the error, for run's hooks-unavailable diagnostic.
-func ComposeEmbeddedObservers(command ports.ProcessSpec, launcher string) (ports.ProcessSpec, error) {
+func ComposeEmbeddedObservers(command ports.ProcessSpec, launcher string, includeRules bool) (ports.ProcessSpec, error) {
 	if !embeddedLifecycleLaunch(command.Args) {
 		return command, nil
 	}
-	override, err := observerOverride(command, launcher)
+	override, err := observerOverride(command, launcher, includeRules)
 	if err != nil || override == "" {
 		return command, err
 	}
@@ -335,11 +335,11 @@ func ComposeEmbeddedObservers(command ports.ProcessSpec, launcher string) (ports
 // ObserverOverride is the native per-invocation settings override for an
 // embedded process or the app-server of an already selected channel plan.
 func ObserverOverride(command ports.ProcessSpec, launcher string) string {
-	override, _ := observerOverride(command, launcher)
+	override, _ := observerOverride(command, launcher, false)
 	return override
 }
 
-func observerOverride(command ports.ProcessSpec, launcher string) (string, error) {
+func observerOverride(command ports.ProcessSpec, launcher string, includeRules bool) (string, error) {
 	if filepath.Base(command.Path) != "codex" {
 		return "", nil
 	}
@@ -356,7 +356,7 @@ func observerOverride(command ports.ProcessSpec, launcher string) (string, error
 	if home == "" || !filepath.IsAbs(cwd) {
 		return "", nil
 	}
-	return launchHookOverride(command.Args, launcher, providerPaths{home: home, cwd: cwd, system: "/etc/codex"}, true)
+	return launchHookOverride(command.Args, launcher, providerPaths{home: home, cwd: cwd, system: "/etc/codex"}, true, includeRules)
 }
 
 func embeddedLifecycleLaunch(args []string) bool {
@@ -390,14 +390,14 @@ func embeddedLifecycleLaunch(args []string) bool {
 }
 
 func addLaunchHooks(command ports.ProcessSpec, launcher string, paths providerPaths, includeDigest bool) (ports.ProcessSpec, error) {
-	override, err := launchHookOverride(command.Args, launcher, paths, includeDigest)
+	override, err := launchHookOverride(command.Args, launcher, paths, includeDigest, false)
 	if err != nil {
 		return ports.ProcessSpec{}, err
 	}
 	return insertHookOverride(command, override), nil
 }
 
-func launchHookOverride(args []string, launcher string, paths providerPaths, includeDigest bool) (string, error) {
+func launchHookOverride(args []string, launcher string, paths providerPaths, includeDigest, includeRules bool) (string, error) {
 	if !filepath.IsAbs(launcher) || !utf8.ValidString(launcher) || strings.ContainsFunc(launcher, unicode.IsControl) {
 		return "", ErrHookSources
 	}
@@ -409,7 +409,7 @@ func launchHookOverride(args []string, launcher string, paths providerPaths, inc
 	if err != nil {
 		return "", err
 	}
-	value, err := composeHooks(hooks, sources, launcher, includeDigest)
+	value, err := composeHooks(hooks, sources, launcher, includeDigest, includeRules)
 	if err != nil {
 		return "", err
 	}

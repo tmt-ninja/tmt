@@ -330,6 +330,16 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 	}
 
 	userHome, err := processHome()
+	if invocation.path[0] == "__rule-hook" {
+		// This callback only reads an existing managed root. Discovery
+		// failures are silent and no post-command work belongs to it.
+		if err == nil {
+			if root, err := home.Resolve(invoke.LookupEnv, userHome); err == nil {
+				app.observeRuleHook(ctx, root, invocation)
+			}
+		}
+		return 0
+	}
 	if err != nil {
 		failure := &output.Failure{Code: "HOME_UNKNOWN", Message: err.Error(), Status: 1}
 		return publish(stdout, stderr, failure, invocation.json)

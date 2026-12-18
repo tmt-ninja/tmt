@@ -757,9 +757,9 @@ teamId = "30000000-0000-4000-8000-000000000001"
 [rules.ci]
 mode = "observe"
 enabled = true
-trigger = { kind = "hook", event = "PreToolUse", tool = "shell", pattern = "^gh pr checks" }
+trigger = { kind = "hook", event = "PreToolUse", tool = "shell", pattern = '^[ \t]*gh[ \t]+(run[ \t]+watch|pr[ \t]+checks([ \t]+[a-zA-Z0-9_./:=+-]+)*[ \t]+--watch)([ \t]|$)' }
 check = { kind = "none" }
-output = { action = "warn", message = "Use the existing CI notification." }
+output = { action = "block", message = "Use the existing CI notification." }
 scope = { seats = ["*"], skipAgentIds = [] }
 
 [rules.report]
@@ -775,6 +775,33 @@ output = { prompt = "Bundle related changes." }
 [seats.30000000-0000-4000-8000-000000000002.rules.remind]
 trigger.n = 10
 ```
+
+The ci example observes calls that would block. It matches a direct
+`gh run watch` or `gh pr checks --watch`, including a PR number before
+`--watch`. It does not parse shell syntax. Wrappers such as
+`cd x && gh run watch 123` and quoted arguments can be missed.
+
+Managed Claude and embedded Codex launches add a separate `__rule-hook`
+when an active team has a `check = "none"` hook rule. The callback observes
+only, even for a definition set to enforce. It never prints a permission
+decision, executes a check, changes provider trust or replaces the Codex
+wait guard. The provider may require approval of a new hook. Shared Codex
+app-server callbacks lack seat-specific proof and are unsupported.
+
+The callback normalizes Bash to `shell`. Claude background calls and Monitor
+are excluded. Codex `write_stdin` polls do not trigger a new callback.
+Only matches from a verified main session enter history. A session-scoped
+tool-use ID deduplicates retries. Without an ID, observations are independent.
+Misses, invalid input and unproved callers produce no event. A failed write
+allows the call and attempts a launch diagnostic if storage is available.
+Edits apply on the next call once the hook is installed.
+
+For these rules, `show` adds `observedActions` across retained revisions,
+filtered by the optional seat. Null means no recorded actions.
+`relaunchSeats` identifies applicable running managed seats launched before
+the team's first eligible rule. This is a timing hint, not proof of provider
+trust. `unsupportedSeats` maps shared Codex seat IDs to
+`shared_codex_app_server`. Relaunching in shared mode cannot enable the hook.
 
 Active discipline uses `mode = "active"` with cron and zone instead of n.
 Defaults are observe, enabled except NL, all team seats, no skips, UTC, passive

@@ -3,9 +3,11 @@ package digestcmd
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/digest/settings"
+	"github.com/tmt-ninja/tmt/go/internal/core"
 )
 
 func TestDurationMillisMatchesDigestSettingsGrammar(t *testing.T) {
@@ -73,5 +75,52 @@ func TestDigestRuleFile(t *testing.T) {
 	_, patch, err := settings.ReadRuleFile(path, "checks", team)
 	if err != nil || patch.Trigger.N != 7 {
 		t.Fatalf("%+v %v", patch, err)
+	}
+}
+
+func TestDigestCIWatchExample(t *testing.T) {
+	doc, err := os.ReadFile("../../../extensions/tmt-digest/contracts/digest-v1.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, section, ok := strings.Cut(string(doc), "## Team rules\n")
+	if !ok {
+		t.Fatal("missing team rules section")
+	}
+	_, example, found := strings.Cut(section, "```toml\n")
+	raw, _, closed := strings.Cut(example, "```")
+	if !found || !closed {
+		t.Fatal("missing TOML example")
+	}
+	path := filepath.Join(t.TempDir(), "rules.toml")
+	if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, rule, err := settings.ReadRuleFile(path, "ci", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !rule.Normalize() || !*rule.Enabled || rule.Mode != "observe" || rule.Check.Kind != "none" || rule.Output.Action != "block" {
+		t.Fatalf("expected an enabled observe-only would-block rule, got %+v", rule)
+	}
+	for _, tc := range []struct {
+		command string
+		want    bool
+	}{
+		{"gh run watch 123", true},
+		{"gh run watch", true},
+		{"gh pr checks --watch", true},
+		{"gh pr checks 123 --watch --interval 30", true},
+		{"gh run view 123", false},
+		{"gh run watcher", false},
+		{"gh pr checks 123", false},
+		{"gh pr checks --watching", false},
+		{"gh pr checks 123 && echo --watch", false},
+		{"echo gh run watch 123", false},
+		{"cd x && gh run watch 123", false},
+	} {
+		if got := rule.Matches(core.DigestRuleEvent{Kind: "hook", Tool: "shell", Command: tc.command}); got != tc.want {
+			t.Errorf("match %q = %t, want %t", tc.command, got, tc.want)
+		}
 	}
 }
