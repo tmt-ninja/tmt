@@ -144,16 +144,9 @@ describe('recorded gate cohort', () => {
       { event: 'merge_group', job: 'Renamed away job' },
     ];
     expect(unmeasuredBudgets(summary, limits)).toEqual(missing);
-    const partitionJobs = [
-      'Compile workspace test closure',
-      'Execute partition 1',
-      'Execute partition 2',
-      'Execute partition 3',
-      'Verify exact workspace test identities',
-    ].map((name) => `Native Rust workspace tests / ${name}`);
     expect(unmeasuredBudgets(summary, budgets)).toEqual(
       ['pull_request', 'merge_group'].flatMap((event) =>
-        [...partitionJobs, 'Native process shard 1/2', 'Native process shard 2/2'].map((job) => ({
+        ['Native process shard 1/2', 'Native process shard 2/2'].map((job) => ({
           event,
           job,
         }))
@@ -162,9 +155,7 @@ describe('recorded gate cohort', () => {
     expect(renderReport(summary, limits)).toMatch(
       /## Budgeted jobs without samples\n\n.*\n\n- PR Renamed away job\n- Merge group Renamed away job\n/
     );
-    expect(renderReport(summary, budgets)).toContain(
-      '- PR Native Rust workspace tests / Execute partition 1'
-    );
+    expect(renderReport(summary, budgets)).toContain('- PR Native process shard 1/2');
     // A job whose every run was skipped has no sample either.
     const skipped = {
       ...summary.pull_request.jobs[0]!,
@@ -300,10 +291,15 @@ describe('gate measurement edge cases', () => {
       ]),
     ]);
     expect(result.pull_request.controlling[0]?.name).toBe('Native process contracts');
-    const report = renderReport(result, budgets);
+    const limit = { pull_request: 214, merge_group: 311 };
+    const nested = {
+      ...budgets,
+      jobs: { [producer]: limit, [p1]: limit, [p2]: limit, [collector]: limit },
+    };
+    const report = renderReport(result, nested);
     for (const name of [producer, p1, p2, collector]) expect(report).toContain(`| ${name} | 1 |`);
     expect(report).not.toContain('| Release rehearsal (cli) / Conclude |');
-    expect(overBudget(result, budgets)).toContainEqual({
+    expect(overBudget(result, nested)).toContainEqual({
       event: 'pull_request',
       what: `${producer} p90`,
       value: 302,
@@ -311,14 +307,10 @@ describe('gate measurement edge cases', () => {
     });
     expect(budgets.gate.pull_request).toEqual({ median: 710, p90: 1095 });
     expect(budgets.gate.merge_group).toEqual({ median: 790, p90: 911 });
-    for (const [name, pr, mg] of [
-      [producer, 214, 311],
-      [p1, 299, 309],
-      [p2, 330, 326],
-      [collector, 18, 19],
-    ] as const)
-      expect(budgets.jobs[name]).toEqual({ pull_request: pr, merge_group: mg });
-    expect(budgets.jobs['Native Rust workspace tests']).toBeUndefined();
+    expect(Object.keys(budgets.jobs).filter((name) => /Rust|shard \d\/2$/.test(name))).toEqual([
+      'Native process shard 1/2',
+      'Native process shard 2/2',
+    ]);
   });
 
   it('breaks completion ties by job ID and ignores work finishing after the gate', () => {

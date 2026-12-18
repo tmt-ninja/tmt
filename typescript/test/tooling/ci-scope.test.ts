@@ -49,8 +49,14 @@ import {
   scopedChecks,
   selectCiAreas,
   selectNativeScope,
+  browserUiWorkflowChanged,
+  checkE2eImageSources,
   colabSpecGraph,
   colabSpecsForPath,
+  e2eImageCommands,
+  listE2eImagePackages,
+  readE2eImageSources,
+  selectDockerE2e,
   selectColabApp,
   splitColabSpecChanges,
   unaffectedColabSpecs,
@@ -294,6 +300,7 @@ describe('complete trusted-main verification', () => {
       'native_notices',
       'colab_chrome',
       'browser_ui',
+      'docker_e2e',
     ]) {
       const needs = completeNeeds();
       needs.changes.outputs![key] = 'false';
@@ -3120,6 +3127,7 @@ describe('CI diff and command integration', () => {
         scoped_native_tests:
           'ops.test.ts extension-install.test.ts extension-upgrade-proof.test.ts native-installation.test.ts uninstall.test.ts',
         scoped_unit_tests: 'true',
+        docker_e2e: 'true',
         e2e_shard_1:
           'ops.e2e.test.ts ops-chat.e2e.test.ts ops-reminder.e2e.test.ts claude-channel.e2e.test.ts',
         e2e_shard_2: '',
@@ -4156,20 +4164,36 @@ describe('required CI gate', () => {
         stdout: { write: () => {} },
         stderr: { write: () => {} },
       });
-      runCiScope(['gate-e2e', 'full', 'success', 'success', 'success'], io());
-      runCiScope(['gate-e2e', 'ops', 'success', 'skipped', 'skipped'], io());
-      runCiScope(['gate-e2e', 'none', 'skipped', 'skipped', 'skipped'], io());
+      runCiScope(['gate-e2e', 'full', 'true', 'success', 'success', 'success'], io());
+      runCiScope(['gate-e2e', 'ops', 'true', 'success', 'skipped', 'skipped'], io());
+      runCiScope(['gate-e2e', 'none', 'false', 'skipped', 'skipped', 'skipped'], io());
       for (const args of [
-        ['gate-e2e', 'full', 'success', 'skipped', 'success'],
-        ['gate-e2e', 'full', 'success', 'success'],
-        ['gate-e2e', 'full', 'success', 'success', 'success', 'success'],
-        ['gate-e2e', 'none', 'success', 'skipped', 'skipped'],
-        ['gate-e2e', 'full', 'success', 'success', 'cancelled'],
-        ['gate-e2e', 'full', 'success', 'success', 'skipped'],
-        ['gate-e2e', '', 'skipped', 'skipped', 'skipped'],
+        ['gate-e2e', 'full', 'true', 'success', 'skipped', 'success'],
+        ['gate-e2e', 'full', 'true', 'success', 'success'],
+        ['gate-e2e', 'full', 'true', 'success', 'success', 'success', 'success'],
+        ['gate-e2e', 'none', 'false', 'success', 'skipped', 'skipped'],
+        ['gate-e2e', 'full', 'true', 'success', 'success', 'cancelled'],
+        ['gate-e2e', 'full', 'true', 'success', 'success', 'skipped'],
+        ['gate-e2e', '', 'true', 'skipped', 'skipped', 'skipped'],
       ]) {
         expect(() => runCiScope(args, io()), args.join(' ')).toThrow('Docker E2E shards');
       }
+      // The aggregate excuses skipped shards only for the selector's explicit `false`.
+      runCiScope(['gate-e2e', 'full', 'false', 'skipped', 'skipped', 'skipped'], io());
+      runCiScope(['gate-e2e', 'ops', 'false', 'skipped', 'skipped', 'skipped'], io());
+      for (const selected of ['true', '', 'skipped', 'unknown'])
+        expect(
+          () => runCiScope(['gate-e2e', 'full', selected, 'skipped', 'skipped', 'skipped'], io()),
+          selected
+        ).toThrow('Docker E2E shards');
+      for (const result of ['failure', 'cancelled', 'success', ''])
+        for (const shard of [0, 1, 2]) {
+          const results = [0, 1, 2].map((at) => (at === shard ? result : 'skipped'));
+          expect(
+            () => runCiScope(['gate-e2e', 'full', 'false', ...results], io()),
+            results.join(' ')
+          ).toThrow('Docker E2E shards');
+        }
       const queueResults = [
         'success',
         'success',
@@ -4181,22 +4205,23 @@ describe('required CI gate', () => {
         'skipped',
         'skipped',
       ];
-      runCiScope(['gate-native', 'false', 'full', ...queueResults], io());
+      runCiScope(['gate-native', 'false', 'full', 'true', ...queueResults], io());
       for (const macos of ['true', '', 'unknown']) {
-        expect(() => runCiScope(['gate-native', macos, 'full', ...queueResults], io())).toThrow(
-          'native CI work'
-        );
+        expect(() =>
+          runCiScope(['gate-native', macos, 'full', 'true', ...queueResults], io())
+        ).toThrow('native CI work');
       }
       expect(() =>
-        runCiScope(['gate-native', 'false', 'full', ...queueResults.slice(1)], io())
+        runCiScope(['gate-native', 'false', 'full', 'true', ...queueResults.slice(1)], io())
       ).toThrow('native CI work');
-      runCiScope(['gate-native', 'true', 'ops', ...Object.values(opsRun)], io());
+      runCiScope(['gate-native', 'true', 'ops', 'true', ...Object.values(opsRun)], io());
       expect(() =>
         runCiScope(
           [
             'gate-native',
             'true',
             'full',
+            'true',
             'success',
             'success',
             'success',
@@ -4210,6 +4235,24 @@ describe('required CI gate', () => {
           io()
         )
       ).toThrow('native CI work');
+      const replaced = (results: readonly string[], at: number, value: string) =>
+        results.map((result, index) => (index === at ? value : result));
+      const withoutE2e = [2, 3, 4].reduce<string[]>(
+        (results, at) => replaced(results, at, 'skipped'),
+        queueResults
+      );
+      runCiScope(['gate-native', 'false', 'full', 'false', ...withoutE2e], io());
+      for (const [selected, results] of [
+        ['true', withoutE2e],
+        ['', withoutE2e],
+        ['false', queueResults],
+        ['false', replaced(withoutE2e, 3, 'failure')],
+        ['false', replaced(withoutE2e, 4, 'cancelled')],
+        ['false', replaced(withoutE2e, 0, 'skipped')],
+      ] as const)
+        expect(() =>
+          runCiScope(['gate-native', 'false', 'full', selected, ...results], io())
+        ).toThrow('native CI work');
     });
   });
 
@@ -5024,11 +5067,12 @@ describe('required CI gate', () => {
     expect(e2eGate).toContain(
       "if: ${{ !cancelled() && needs.changes.outputs.verify != 'false' && !contains(needs.changes.outputs.reused, '|docker-e2e|') }}"
     );
+    expect(e2eGate).toContain('DOCKER_E2E: ${{ needs.changes.outputs.docker_e2e }}');
     expect(e2eGate).toContain('SHARD_1_RESULT: ${{ needs.docker-e2e-shard-1.result }}');
     expect(e2eGate).toContain('SHARD_2_RESULT: ${{ needs.docker-e2e-shard-2.result }}');
     expect(e2eGate).toContain('SHARD_3_RESULT: ${{ needs.docker-e2e-shard-3.result }}');
     expect(e2eGate).toContain(
-      'ci-scope.mjs gate-e2e "$NATIVE_SCOPE" "$SHARD_1_RESULT" "$SHARD_2_RESULT" "$SHARD_3_RESULT"'
+      'ci-scope.mjs gate-e2e "$NATIVE_SCOPE" "$DOCKER_E2E" "$SHARD_1_RESULT" "$SHARD_2_RESULT" "$SHARD_3_RESULT"'
     );
     // Each required check name belongs to exactly one job, and no shard reuses one.
     for (const required of ['Code quality', 'Unit tests', 'Docker E2E', 'Native package matrix']) {
@@ -5125,8 +5169,9 @@ describe('required CI gate', () => {
     // The gate names the same eight jobs, in the order nativeGatePasses expects.
     const gate = job('native-install-gate');
     expect(gate).toContain('NATIVE_SCOPE: ${{ needs.changes.outputs.native_scope }}');
+    expect(gate).toContain('DOCKER_E2E: ${{ needs.changes.outputs.docker_e2e }}');
     expect(gate).toContain(
-      'ci-scope.mjs gate-native "$MACOS_SELECTED" "$NATIVE_SCOPE" "$CONTRACT_RESULT" "$UNIT_RESULT" "$SHARD_1_RESULT" "$SHARD_2_RESULT" "$SHARD_3_RESULT" "$BUILD_RESULT" "$MATRIX_RESULT" "$MACOS_BUILD_RESULT" "$MACOS_MATRIX_RESULT"'
+      'ci-scope.mjs gate-native "$MACOS_SELECTED" "$NATIVE_SCOPE" "$DOCKER_E2E" "$CONTRACT_RESULT" "$UNIT_RESULT" "$SHARD_1_RESULT" "$SHARD_2_RESULT" "$SHARD_3_RESULT" "$BUILD_RESULT" "$MATRIX_RESULT" "$MACOS_BUILD_RESULT" "$MACOS_MATRIX_RESULT"'
     );
     for (const [variable, jobName] of [
       ['UNIT_RESULT', 'unit-tests'],
@@ -5717,9 +5762,6 @@ describe('browser UI gallery gate', () => {
       'design/browser-ui/e2e/design-audit.spec.ts',
       'design/tokens/browser.css',
       '.github/workflows/ci.yml',
-      'typescript/scripts/ci-scope.mjs',
-      'typescript/scripts/ci-scope.d.mts',
-      'typescript/test/tooling/ci-scope.test.ts',
       'typescript/pnpm-lock.yaml',
       'typescript/pnpm-workspace.yaml',
       'typescript/package.json',
@@ -5736,6 +5778,10 @@ describe('browser UI gallery gate', () => {
       'extensions/tmt-colab/typescript/app/src/router.tsx',
       'extensions/tmt-remote/assets/pair.js',
       'README.md',
+      // No gallery step runs the selector; its own tests cover it.
+      'typescript/scripts/ci-scope.mjs',
+      'typescript/scripts/ci-scope.d.mts',
+      'typescript/test/tooling/ci-scope.test.ts',
     ])
       expect(selectBrowserUi([input]), input).toBe(false);
     expect(selectBrowserUi([])).toBe(false);
@@ -6138,4 +6184,228 @@ it('assembles the CLI from the Go release plan and checks all three archives', (
   );
   expect(assemble).toContain('sha256sum --strict -c "$RUNNER_TEMP/sha256.lines"');
   expect(assemble).not.toMatch(/cargo|rustup|dist (?:plan|build)/i);
+});
+
+describe('browser UI selection for a ci.yml change', () => {
+  const workflow = readFileSync(
+    new URL('../../../.github/workflows/ci.yml', import.meta.url),
+    'utf8'
+  );
+  const edited = (from: string | RegExp, to: string) => {
+    const next = workflow.replace(from, to);
+    expect(next).not.toBe(workflow);
+    return next;
+  };
+
+  it('ignores other jobs and runs for the header, the changes job and the gallery job', () => {
+    expect(browserUiWorkflowChanged(workflow, workflow)).toBe(false);
+    expect(
+      browserUiWorkflowChanged(workflow, edited('    name: Go checks\n', '    name: Go check\n'))
+    ).toBe(false);
+    for (const [from, to] of [
+      ['permissions:\n', '# header\npermissions:\n'],
+      ['    name: Select affected areas\n', '    name: Select areas\n'],
+      ['      - name: Run design gallery audits\n', '      - name: Run audits\n'],
+    ])
+      expect(browserUiWorkflowChanged(workflow, edited(from!, to!)), from).toBe(true);
+  });
+
+  it('follows a YAML anchor the gallery uses, and runs on anything it cannot read', () => {
+    const jobs = (shared: string, use = '*setup', extra = '') =>
+      `on: push\njobs:\n  changes:\n    steps: []\n  other:\n    steps:\n      - &setup\n        run: ${shared}\n  browser-ui:\n    steps:\n      - ${use}\n${extra}`;
+    expect(browserUiWorkflowChanged(jobs('a'), jobs('a'))).toBe(false);
+    expect(browserUiWorkflowChanged(jobs('a'), jobs('b'))).toBe(true);
+    expect(browserUiWorkflowChanged(jobs('a', 'run: x'), jobs('b', 'run: x'))).toBe(false);
+    expect(browserUiWorkflowChanged(jobs('a', '*gone'), jobs('a', '*gone'))).toBe(true);
+    const twice = jobs('a', '*setup', '  third:\n    steps:\n      - &setup\n        run: c\n');
+    expect(browserUiWorkflowChanged(twice, twice)).toBe(true);
+    expect(browserUiWorkflowChanged('on: push\n', 'on: push\n')).toBe(true);
+    expect(browserUiWorkflowChanged('on: push\njobs:\n  changes:\n', workflow)).toBe(true);
+  });
+
+  it('reads both sides of the selected diff', () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'gallery-scope-'));
+    try {
+      const git = (...args: string[]) =>
+        runPackedCommand('git', args, { cwd: root, env: process.env }).trim();
+      git('init', '-q', '-b', 'main');
+      git('config', 'user.email', 'ci@example.invalid');
+      git('config', 'user.name', 'CI');
+      git('config', 'commit.gpgsign', 'false');
+      const commit = (text: string) => {
+        mkdirSync(path.join(root, '.github/workflows'), { recursive: true });
+        writeFileSync(path.join(root, '.github/workflows/ci.yml'), text);
+        git('add', '-A');
+        git('commit', '-q', '-m', 'change');
+        return git('rev-parse', 'HEAD');
+      };
+      const base = commit(workflow);
+      const other = commit(edited('    name: Go checks\n', '    name: Go check\n'));
+      const gallery = commit(edited('Run design gallery audits', 'Run audits'));
+      git('update-ref', 'refs/remotes/origin/main', base);
+      const select = (args: string[]) => {
+        let out = '';
+        runCiScope(args, {
+          cwd: root,
+          stdout: { write: (text: string) => (out += text) },
+          stderr: { write: () => true },
+        } as never);
+        return out.match(/^browser_ui=(.+)$/m)?.[1];
+      };
+      expect(select([base, other])).toBe('false');
+      expect(select(['merge-group', other])).toBe('false');
+      expect(select([other, gallery])).toBe('true');
+      expect(select(['merge-group', gallery])).toBe('true');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('Docker E2E selection', () => {
+  const sources = readE2eImageSources();
+
+  it('builds its source list from what the image builds', () => {
+    expect(e2eImageCommands()).toEqual(
+      expect.arrayContaining([
+        './cmd/tmt',
+        './cmd/tmt-ops',
+        './cmd/tmt-remote',
+        './test/fixtures/claude-hook-fixture',
+      ])
+    );
+    expect(sources.packages).toEqual(
+      expect.arrayContaining(['go/cmd/tmt', 'go/internal/cli', 'go/internal/adapters/storage'])
+    );
+    expect(sources.packages).not.toContain('go/internal/colabcmd');
+    expect(checkE2eImageSources(undefined, () => sources.packages)).toBe(sources.packages.length);
+    expect(() => checkE2eImageSources(undefined, () => ['go/internal/unseen'])).toThrow(
+      'misses Go packages: go/internal/unseen'
+    );
+  });
+
+  it('fails when go list reports fewer packages than the selection holds', () => {
+    expect(() => checkE2eImageSources(undefined, () => sources.packages.slice(1))).toThrow(
+      `go list did not report: ${sources.packages[0]}`
+    );
+  });
+
+  describe('offline go list', () => {
+    const module = 'github.com/tmt-ninja/tmt/go';
+    const offline = { Err: 'module lookup disabled by GOPROXY=off' };
+    const notice = 'go: downloading golang.org/x/term v0.48.0\n';
+    type Row = { ImportPath: string; Error?: object; DepsErrors?: object[] };
+    const healthy: Row[] = [
+      { ImportPath: 'golang.org/x/term', Error: offline },
+      { ImportPath: `${module}/internal/cli`, DepsErrors: [offline] },
+      { ImportPath: `${module}/cmd/tmt`, DepsErrors: [offline] },
+    ];
+    const list = (rows: Row[], cause?: { status: number; stderr: string }) => {
+      const stdout = rows.map((row) => JSON.stringify(row, null, '\t')).join('\n');
+      return listE2eImagePackages(undefined, (_command, args, { env }) => {
+        expect(args.slice(0, 2)).toEqual(['list', '-e']);
+        expect(env).toMatchObject({ GOPROXY: 'off', GOTOOLCHAIN: 'local' });
+        if (cause) throw new Error('go list', { cause: { ...cause, stdout } });
+        return stdout;
+      });
+    };
+
+    it('accepts third-party packages that were not downloaded, and only download notices', () => {
+      const packages = ['go/internal/cli', 'go/cmd/tmt'];
+      expect(list(healthy)).toEqual(packages);
+      expect(list(healthy, { status: 0, stderr: notice })).toEqual(packages);
+      for (const cause of [
+        { status: 1, stderr: notice },
+        { status: 0, stderr: `${notice}go: warning\n` },
+        { status: 0, stderr: '' },
+      ])
+        expect(() => list(healthy, cause)).toThrow('go list');
+    });
+
+    it.each<[string, Row]>([
+      [
+        'a missing import of this module, which go blames on the proxy',
+        {
+          ImportPath: `${module}/internal/nothere`,
+          Error: { Err: 'connectrpc.com/connect@v1.21.1: module lookup disabled by GOPROXY=off' },
+        },
+      ],
+      [
+        'a file of this module that does not parse',
+        { ImportPath: `${module}/internal/home`, Error: { Err: 'string literal not terminated' } },
+      ],
+      [
+        'any other dependency error',
+        { ImportPath: `${module}/internal/home`, DepsErrors: [offline, { Err: 'import cycle' }] },
+      ],
+      [
+        'a third-party package broken for another reason',
+        { ImportPath: 'golang.org/x/sys', Error: { Err: 'missing go.sum entry' } },
+      ],
+    ])('fails for %s', (_reason, row) => {
+      for (const cause of [undefined, { status: 0, stderr: notice }])
+        expect(() => list([...healthy, row], cause)).toThrow(
+          `go list could not resolve ${row.ImportPath}`
+        );
+    });
+  });
+
+  it.each([
+    ['go/internal/cli/root_test.go', 'Go test file'],
+    ['go/internal/colabcmd/settings.go', 'package the image does not build'],
+    ['AGENTS.md', 'prose'],
+  ])('skips for %s (%s)', (file) => {
+    expect(selectDockerE2e([file])).toBe(false);
+  });
+
+  it.each([
+    ['go/internal/cli/root.go', 'built package'],
+    ['go/internal/adapters/storage/schema.go', 'embedded source'],
+    ['go/internal/adapters/remote/door/assets/new.js', 'embedded tree'],
+    ['go/internal/cli/testdata/golden.txt', 'test data a scenario may read'],
+    ['go/internal/colabcmd/deleted.go', 'deleted source'],
+    ['go/go.mod', 'module file'],
+    ['go/go.sum', 'module sums'],
+    ['go/go.work', 'workspace file'],
+    ['go/VERSION', 'CLI version'],
+    ['go/scripts/build-cli.sh', 'build script'],
+    ['go/test/fixtures/tmux-probe/main.go', 'fixture'],
+    ['go/test/clitest/new_test.go', 'copied helper tree'],
+    ['typescript/test/e2e/Dockerfile', 'image definition'],
+    ['typescript/test/e2e/talk.e2e.test.ts', 'scenario'],
+    ['typescript/test/support/executable-fixture.mjs', 'support file'],
+    ['typescript/scripts/run-e2e.mjs', 'runner'],
+    ['.github/workflows/ci.yml', 'workflow'],
+    ['unknown/new.txt', 'unknown path'],
+  ])('runs for %s (%s), alone or beside a skipped path', (file) => {
+    expect(selectDockerE2e([file])).toBe(true);
+    expect(selectDockerE2e(['go/internal/cli/root_test.go', file])).toBe(true);
+  });
+
+  it('runs for an empty diff and when the sources cannot be read', () => {
+    expect(selectDockerE2e([])).toBe(true);
+    const unreadable = () => {
+      throw new Error('unreadable');
+    };
+    expect(selectDockerE2e(['go/internal/colabcmd/settings.go'], undefined, unreadable)).toBe(true);
+    expect(selectDockerE2e(['go/internal/cli/root_test.go'], undefined, unreadable)).toBe(true);
+  });
+
+  it('keeps the assumptions behind the skip: no adapter compile and no scenario reads Go code', () => {
+    const workflow = readFileSync(
+      new URL('../../../.github/workflows/ci.yml', import.meta.url),
+      'utf8'
+    );
+    expect(workflow.match(/TMT_E2E_ADAPTER_TESTS: '0'/g)).toHaveLength(3);
+    expect(workflow).toContain('run: node typescript/scripts/ci-scope.mjs check-e2e-sources');
+    for (const dir of ['e2e', 'support']) {
+      const root = fileURLToPath(new URL(`../${dir}/`, import.meta.url));
+      for (const name of readdirSync(root, { recursive: true, encoding: 'utf8' }))
+        if (/\.(?:ts|mjs)$/.test(name))
+          expect(
+            readFileSync(path.join(root, name), 'utf8').replace(/^\s*(?:\/\/|\*).*$/gm, ''),
+            name
+          ).not.toMatch(/go\/(?:cmd|internal)\/[^'"`\s]*\.go\b/);
+    }
+  });
 });

@@ -208,6 +208,8 @@ those sweeps with the same title pattern and split the remaining gallery tests i
 `design/tokens/**`, the Ops oracle and CLI theme the TUI docs read at build time, and the
 closed CI/tooling/workspace inputs in `ci-scope.mjs`; a tooling
 guard follows the gallery's local import graph and refuses inputs outside that selector.
+A `ci.yml` change selects it only when the workflow header, the `browser-ui` or `changes` job, or a
+YAML anchor they use differs between base and head; anything unreadable counts as a difference.
 PR and merge-group diffs select it independently of native scope; main-full and weekly/manual
 full runs also select it. Unrelated product-only changes and cache seeds do not. It uses the
 same pinned Chromium cache and `install-chromium-deps` action as `colab-chrome`.
@@ -215,6 +217,18 @@ The existing `Native package matrix` requires selected success (unselected means
 and complete-main includes it; no required-check name changes. Only synthetic gallery
 failure traces are retained, one artifact per matrix entry, for seven days. The leaf remains developer tooling, with no
 product or tmux fixture.
+
+## Docker E2E selection
+
+Within the native scope, `docker_e2e` is `false` only when every native path is a Go `_test.go`
+file or an existing Go source in `go/cmd` or `go/internal` outside the packages the E2E image
+builds. Embedded, deleted, module, test-data and unknown paths run it, and so does an unreadable
+source list. The selector job has no Go toolchain, so `readE2eImageSources` follows the imports
+from the commands named in the E2E Dockerfile and `build-cli.sh`. Code quality runs
+`ci-scope.mjs check-e2e-sources`, which fails unless an offline `go list` names the same packages.
+The skip relies on CI's `TMT_E2E_ADAPTER_TESTS=0`. `Docker E2E` and `Native package matrix` accept
+skipped shards only for an explicit `false`, and then require all three to be skipped. A main push
+reruns E2E that its merge group skipped.
 
 ## Trusted main verification
 

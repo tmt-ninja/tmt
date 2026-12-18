@@ -25,6 +25,7 @@ import {
 } from './native-release-policy.mjs';
 
 const COMPONENT_MAP = new URL('../../.github/components.json', import.meta.url);
+const REPOSITORY = fileURLToPath(new URL('../../', import.meta.url));
 
 /**
  * `**` matches any path (newlines included: git paths may contain them), `*` and `?`
@@ -1344,6 +1345,41 @@ export function selectColabChrome(paths, map = componentMap()) {
   );
 }
 
+const CI_WORKFLOW = '.github/workflows/ci.yml';
+// What the gallery job is made of in ci.yml: its own definition, and the job whose outputs admit it.
+const BROWSER_UI_WORKFLOW_JOBS = ['browser-ui', 'changes'];
+
+/**
+ * Whether a ci.yml change can affect the gallery audits: the workflow header, the gallery job, the
+ * `changes` job, or a job defining a YAML anchor either of them uses. The texts are compared, so
+ * even a comment counts, and anything that cannot be read does too.
+ */
+export function browserUiWorkflowChanged(before, after) {
+  const read = (text) => {
+    const jobs = new Map(workflowJobs(text));
+    const parts = [text.split(/^jobs:\s*$/m)[0]];
+    const visit = (id) => {
+      const chunk = jobs.get(id);
+      if (chunk === undefined) throw new Error(`Workflow has no ${id} job.`);
+      parts.push(`${id}\n${chunk}`);
+      for (const [, alias] of chunk.matchAll(/(?:^|[\s:[,-])\*([\w-]+)\s*(?:#.*)?$/gm)) {
+        const owners = [...jobs].filter(([, body]) =>
+          new RegExp(`(?:^|\\s)&${alias}(?![\\w-])`, 'm').test(body)
+        );
+        if (owners.length !== 1) throw new Error(`Workflow anchor ${alias} is not defined once.`);
+        parts.push(owners[0][1]);
+      }
+    };
+    BROWSER_UI_WORKFLOW_JOBS.forEach(visit);
+    return parts;
+  };
+  try {
+    return !isDeepStrictEqual(read(before), read(after));
+  } catch {
+    return true;
+  }
+}
+
 // The gallery is a developer-only consumer. Its input-graph guard in ci-scope.test.ts keeps
 // non-test local imports inside this selector; package imports are pinned by the workspace lock.
 const BROWSER_UI_INPUTS = new Set([
@@ -1351,9 +1387,6 @@ const BROWSER_UI_INPUTS = new Set([
   '.github/actions/setup-tooling/action.yml',
   '.github/actions/apt-install/action.yml',
   '.github/actions/install-chromium-deps/action.yml',
-  'typescript/scripts/ci-scope.mjs',
-  'typescript/scripts/ci-scope.d.mts',
-  'typescript/test/tooling/ci-scope.test.ts',
   'typescript/scripts/lint-config.mjs',
   'typescript/package.json',
   'typescript/pnpm-workspace.yaml',
@@ -1365,10 +1398,10 @@ const BROWSER_UI_INPUTS = new Set([
 ]);
 
 /** Gallery-only Chromium audits: unrelated products and prose do not pay for a browser job. */
-export function selectBrowserUi(paths) {
+export function selectBrowserUi(paths, workflowAffects = () => true) {
   return paths.some(
     (path) =>
-      BROWSER_UI_INPUTS.has(path) ||
+      (BROWSER_UI_INPUTS.has(path) && (path !== CI_WORKFLOW || workflowAffects())) ||
       within('design/browser-ui', path) ||
       within('design/tokens', path)
   );
@@ -1392,6 +1425,156 @@ export function selectWireContracts(paths) {
         'go/tools/proto/',
         'typescript/packages/wire/',
       ].some((root) => path.startsWith(root))
+  );
+}
+
+const GO_MODULE = 'github.com/tmt-ninja/tmt/go/';
+const E2E_DOCKERFILE = 'typescript/test/e2e/Dockerfile';
+const E2E_CLI_BUILD = 'go/scripts/build-cli.sh';
+
+/** The Go commands and fixtures the Docker E2E image builds, read from its build files. */
+export function e2eImageCommands(root = REPOSITORY) {
+  const commands = new Set(
+    [E2E_DOCKERFILE, E2E_CLI_BUILD].flatMap((file) =>
+      [
+        ...readFileSync(resolve(root, file), 'utf8').matchAll(
+          /(?<=\s)\.\/(?:cmd|test\/fixtures)\/[\w-]+(?=\s|$)/g
+        ),
+      ].map(([command]) => command)
+    )
+  );
+  if (!commands.has('./cmd/tmt')) throw new Error('The E2E image does not build ./cmd/tmt.');
+  return [...commands].sort();
+}
+
+/**
+ * The Go sources of the Docker E2E image. The selector job installs no Go toolchain, so this follows
+ * every import in the files themselves and ignores build constraints. Code quality compares it with
+ * `go list` (checkE2eImageSources).
+ */
+export function readE2eImageSources(root = REPOSITORY) {
+  const packages = new Set(e2eImageCommands(root).map((command) => posix.join('go', command)));
+  const embedded = [];
+  for (const dir of packages) {
+    const files = readdirSync(resolve(root, dir)).filter(
+      (name) => name.endsWith('.go') && !name.endsWith('_test.go')
+    );
+    if (files.length === 0) throw new Error(`No Go sources in ${dir}.`);
+    for (const name of files) {
+      const text = readFileSync(resolve(root, dir, name), 'utf8');
+      for (const [, path] of text.matchAll(/"([^"\s]+)"/g))
+        if (path.startsWith(GO_MODULE)) {
+          const target = posix.join('go', path.slice(GO_MODULE.length));
+          if (!existsSync(resolve(root, target))) throw new Error(`Missing Go package ${target}.`);
+          packages.add(target);
+        }
+      for (const [, patterns] of text.matchAll(/^\/\/go:embed (.+)$/gm))
+        for (const pattern of patterns.trim().split(/\s+/))
+          embedded.push(posix.join(dir, pattern.replace(/^all:/, '')));
+    }
+  }
+  return { packages: [...packages].sort(), embedded: [...new Set(embedded)].sort() };
+}
+
+/**
+ * The packages of this repository that `go list` finds in the image's build. It never downloads:
+ * Code quality restores no Go modules, so `-e` leaves third-party packages unresolved. Only that
+ * exact error is allowed, and never on a package of this repository.
+ */
+export function listE2eImagePackages(root = REPOSITORY, run = runPackedCommand) {
+  let output;
+  try {
+    output = run(
+      'go',
+      [
+        'list',
+        '-e',
+        '-deps',
+        '-tags',
+        'nativecompat',
+        '-json=ImportPath,Error,DepsErrors',
+        ...e2eImageCommands(root),
+      ],
+      {
+        cwd: resolve(root, 'go'),
+        env: {
+          ...process.env,
+          CGO_ENABLED: '0',
+          GOFLAGS: '-mod=readonly',
+          GOPROXY: 'off',
+          GOTOOLCHAIN: 'local',
+          GOWORK: 'off',
+        },
+        timeoutMs: 120_000,
+        maxBuffer: 16 * 1024 * 1024,
+      }
+    );
+  } catch (error) {
+    // Go still announces each download it then refuses to make.
+    const { status, stdout, stderr = '' } = error.cause ?? {};
+    if (status !== 0 || !/^(?:go: downloading \S+ \S+\n)+$/.test(stderr)) throw error;
+    output = stdout;
+  }
+  const packages = [];
+  for (const text of output.split(/\n(?=\{)/)) {
+    const { ImportPath: name, Error: own, DepsErrors: inherited = [] } = JSON.parse(text);
+    const ours = `${name}/`.startsWith(GO_MODULE);
+    const broken = [...(own ? [own] : []), ...inherited].find(
+      (error) =>
+        (ours && error === own) || !error.Err?.endsWith('module lookup disabled by GOPROXY=off')
+    );
+    if (broken) throw new Error(`go list could not resolve ${name}: ${broken.Err}`);
+    if (ours) packages.push(posix.join('go', name.slice(GO_MODULE.length)));
+  }
+  return packages;
+}
+
+/** Fails unless `go list` and the image sources name exactly the same packages. */
+export function checkE2eImageSources(root = REPOSITORY, list = listE2eImagePackages) {
+  const { packages } = readE2eImageSources(root);
+  const listed = list(root);
+  const missing = listed.filter((dir) => !packages.includes(dir));
+  if (missing.length > 0)
+    throw new Error(`Docker E2E selection misses Go packages: ${missing.join(', ')}`);
+  const unlisted = packages.filter((dir) => !listed.includes(dir));
+  if (unlisted.length > 0) throw new Error(`go list did not report: ${unlisted.join(', ')}`);
+  return listed.length;
+}
+
+/**
+ * Whether a diff can affect Docker E2E. Only two kinds of native path cannot: a Go test file, since
+ * CI skips the image's adapter test compile, and an existing Go source outside every package the
+ * image builds. Everything else runs it, including deleted sources, module files and test data.
+ */
+export function selectDockerE2e(
+  paths,
+  map = componentMap(),
+  readSources = readE2eImageSources,
+  exists = (path) => existsSync(resolve(REPOSITORY, path))
+) {
+  let sources;
+  const inImage = (path) => {
+    if (sources === undefined)
+      try {
+        sources = readSources();
+      } catch {
+        sources = null;
+      }
+    if (!sources) return true;
+    return (
+      (!path.endsWith('_test.go') && sources.packages.includes(posix.dirname(path))) ||
+      sources.embedded.some((pattern) => within(pattern, path) || globToRegExp(pattern).test(path))
+    );
+  };
+  const native = explainCiSelection(paths, map).filter((row) => row.native);
+  return (
+    paths.length === 0 ||
+    native.some(
+      ({ path }) =>
+        !/^go\/(?:cmd|internal)\/.+\.go$/.test(path) ||
+        (!path.endsWith('_test.go') && !exists(path)) ||
+        inImage(path)
+    )
   );
 }
 
@@ -1700,6 +1883,7 @@ export function mainFullGatePasses(context, needs) {
       'native_notices',
       'colab_chrome',
       'browser_ui',
+      'docker_e2e',
     ].some((key) => outputs[key] !== 'true')
   )
     return false;
@@ -1854,21 +2038,24 @@ function expectedNativeResults(scope, map, macos = 'true') {
   };
 }
 
-function gatePasses(jobs, scope, results, map, macos) {
+function gatePasses(jobs, scope, results, map, macos, dockerE2e = 'true') {
+  if (!['true', 'false'].includes(dockerE2e)) return false;
   const expected = expectedNativeResults(scope, map, macos);
+  // Only the selector's explicit `false` excuses the shards, and then all of them must be skipped.
+  if (expected && dockerE2e === 'false') for (const job of E2E_JOBS) expected[job] = 'skipped';
   if (!expected || jobs.some((job) => typeof results?.[job] !== 'string')) return false;
   return jobs.every((job) => results[job] === expected[job]);
 }
 
 /** `Native package matrix`: every native job, including all three E2E shards. */
-export function nativeGatePasses(scope, results, macos, map = componentMap()) {
+export function nativeGatePasses(scope, results, macos, map = componentMap(), dockerE2e = 'true') {
   if (!['true', 'false'].includes(macos)) return false;
-  return gatePasses(NATIVE_JOBS, scope, results, map, macos);
+  return gatePasses(NATIVE_JOBS, scope, results, map, macos, dockerE2e);
 }
 
 /** `Docker E2E`: the three shards alone, with the same expectations. */
-export function e2eGatePasses(scope, results, map = componentMap()) {
-  return gatePasses(E2E_JOBS, scope, results, map);
+export function e2eGatePasses(scope, results, map = componentMap(), dockerE2e = 'true') {
+  return gatePasses(E2E_JOBS, scope, results, map, undefined, dockerE2e);
 }
 
 /**
@@ -1936,6 +2123,21 @@ function colabAppLockfileAffectsSelection(base, head, cwd, reportFallback, parse
     return true;
   }
   return compareColabAppLockfiles(lockfiles, reportFallback, parse);
+}
+
+/** Reads ci.yml on both sides of the selected diff; an unreadable side counts as affected. */
+function ciWorkflowAffectsBrowserUi(base, head, range, cwd) {
+  const git = (...args) => runPackedCommand('git', args, { cwd });
+  try {
+    const before = range === '...' ? git('merge-base', '--all', base, head).trim() : base;
+    if (!/^[a-f0-9]{40}$/.test(before)) return true;
+    return browserUiWorkflowChanged(
+      git('show', `${before}:${CI_WORKFLOW}`),
+      git('show', `${head}:${CI_WORKFLOW}`)
+    );
+  } catch {
+    return true;
+  }
 }
 
 /**
@@ -2032,9 +2234,12 @@ export function runCiScope(
     return;
   }
   if (args[0] === 'gate-e2e') {
-    const [, scope, ...values] = args;
+    const [, scope, dockerE2e, ...values] = args;
     const results = Object.fromEntries(E2E_JOBS.map((job, index) => [job, values[index]]));
-    if (values.length !== E2E_JOBS.length || !e2eGatePasses(scope, results)) {
+    if (
+      values.length !== E2E_JOBS.length ||
+      !e2eGatePasses(scope, results, undefined, dockerE2e ?? '')
+    ) {
       throw new Error(
         'Selected Docker E2E shards did not complete successfully, or skip evidence is invalid.'
       );
@@ -2042,13 +2247,21 @@ export function runCiScope(
     return;
   }
   if (args[0] === 'gate-native') {
-    const [, macos, scope, ...values] = args;
+    const [, macos, scope, dockerE2e, ...values] = args;
     const results = Object.fromEntries(NATIVE_JOBS.map((job, index) => [job, values[index]]));
-    if (values.length !== NATIVE_JOBS.length || !nativeGatePasses(scope, results, macos)) {
+    if (
+      values.length !== NATIVE_JOBS.length ||
+      !nativeGatePasses(scope, results, macos, undefined, dockerE2e ?? '')
+    ) {
       throw new Error(
         'Selected native CI work did not complete successfully, or skip evidence is invalid.'
       );
     }
+    return;
+  }
+  if (args[0] === 'check-e2e-sources') {
+    if (args.length !== 1) throw new Error('Unexpected E2E source check arguments.');
+    stdout.write(`Docker E2E selection covers all ${checkE2eImageSources(cwd)} Go packages.\n`);
     return;
   }
   const mainFull = args.length === 1 && args[0] === 'main-full';
@@ -2159,7 +2372,10 @@ export function runCiScope(
   const nativeNotices = !seed && (full || selectNativeNotices(selection.paths));
   const wireContracts =
     !seed && (full || Boolean(fallback) || selectWireContracts(selection.paths));
-  const browserUi = !seed && (full || selectBrowserUi(selection.paths));
+  const browserUi =
+    !seed &&
+    (full ||
+      selectBrowserUi(selection.paths, () => ciWorkflowAffectsBrowserUi(base, head, range, cwd)));
   const colabChrome = mainFull || (!seed && !full && selectColabChrome(selection.paths));
   const evidence =
     (full || seed || fallback
@@ -2190,7 +2406,11 @@ export function runCiScope(
   // Ops and TUI Go paths keep the narrow native inventory but still need both Go test modes.
   const goTests = nativeScope === 'full' || selection.paths.some((p) => p.startsWith('go/'));
   const checks = scopedChecks(nativeScope);
-  const [firstShard, secondShard, thirdShard] = e2eShardFiles(nativeScope, checks.e2eFiles);
+  const e2eShards = e2eShardFiles(nativeScope, checks.e2eFiles);
+  const dockerE2e =
+    e2eShards.some((files) => files.length > 0) &&
+    (full || Boolean(fallback) || selectDockerE2e(selection.paths));
+  const [firstShard, secondShard, thirdShard] = dockerE2e ? e2eShards : [[], [], []];
   stdout.write(
     `native=${areas.native}\n` +
       `colab_harness=${colabHarness}\n` +
@@ -2207,6 +2427,7 @@ export function runCiScope(
       `go_tests=${goTests}\n` +
       `scoped_native_tests=${checks.nativeTests.join(' ')}\n` +
       `scoped_unit_tests=${checks.unitTests}\n` +
+      `docker_e2e=${dockerE2e}\n` +
       `e2e_shard_1=${firstShard.join(' ')}\n` +
       `e2e_shard_2=${secondShard.join(' ')}\n` +
       `e2e_shard_3=${thirdShard.join(' ')}\n`
