@@ -226,11 +226,11 @@ func ReplyCommand(requestID, receipt string) string {
 
 // ClosingGuidance is what a single delivery says once after its reply
 // command (native request_frame.rs CLOSING_GUIDANCE).
-const ClosingGuidance = "Submit your response with the command above. Chat output alone does not complete the request. Your reply is the answer: do not repeat it in your pane or say you replied elsewhere. Report submission errors."
+const ClosingGuidance = "Reply with the command above; chat output does not answer it."
 
 // SharedClosingGuidance is what a Digest paste says once, after its last
 // item, for every request in it (native SHARED_CLOSING_GUIDANCE).
-const SharedClosingGuidance = "Submit each response with the reply command in its own item above. Chat output alone does not complete a request. Your reply is the answer: do not repeat it in your pane or say you replied elsewhere. Report submission errors."
+const SharedClosingGuidance = "Answer each request with its own reply command above; chat output does not answer it."
 
 // EscapeFrameText quotes reserved delivery markers in display fields only.
 // Apply it before measuring the rendered frame, never to retained content or
@@ -296,6 +296,13 @@ func RequestWithReply(message, sender, requestID, receipt string, thread *Reques
 func CapturedRequest(message, sender string, thread *RequestThreadRoot) string {
 	return fmt.Sprintf("%s\n\n<tmt-request from=\"%s\">Answer in this turn: your final message is recorded as the reply. Do not run tmt reply.</tmt-request>",
 		requestBody(message, thread), requestSender(sender))
+}
+
+// NoReplyMessage is the typed form of a message that takes no reply, for a
+// recipient whose prompt hook cannot carry it.
+func NoReplyMessage(message, sender string) string {
+	return fmt.Sprintf("%s\n\n<tmt-message from=\"%s\">No reply is expected.</tmt-message>",
+		requestBody(message, nil), requestSender(sender))
 }
 
 // RequestThreadRoot carries the retained root for the display-only thread line.

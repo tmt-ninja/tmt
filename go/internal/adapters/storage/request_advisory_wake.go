@@ -68,7 +68,7 @@ func claimAdvisoryWake(r records, proof core.AdvisoryWakeProof, cal digestCalend
 	if err != nil || until != nil {
 		return claim, err
 	}
-	if err := claimWakeState(r, proof.RequestID, proof.RecipientID, nil); err != nil {
+	if err := claimWakeState(r, core.ReleasedWakeQuery{RequestID: proof.RequestID, RecipientID: proof.RecipientID}); err != nil {
 		return claim, err
 	}
 	if err := recordWakeCapture(r, *attempt, "pending", now); err != nil {

@@ -575,6 +575,9 @@ func validateOperands(parsed invocation) string {
 				return "Conflicting priority and delivery options."
 			}
 		}
+		if parsed.has("no-reply") && (parsed.has("timeout") || parsed.has("passthrough")) {
+			return "--no-reply waits for nothing; it takes no --timeout or --passthrough."
+		}
 		if parsed.has("timeout") && parsed.has("detach") {
 			return "Use either --timeout or --detach, not both."
 		}

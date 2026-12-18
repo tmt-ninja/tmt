@@ -86,6 +86,14 @@ type ReplyNoticeSendClaim struct {
 	Blocking *ReplyNoticeBatch
 }
 
+// DirectNotice is a claimed originator hint, or without one a no-reply message
+// queued for its recipient.
+type DirectNotice struct {
+	RecipientID IdentityID
+	RequestID   RequestID
+	Hint        *OriginatorHint
+}
+
 type ReplyNoticeAdmission string
 
 const (

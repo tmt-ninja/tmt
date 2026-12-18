@@ -122,6 +122,9 @@ func (app application) notifyClaimedHint(ctx context.Context, root home.Root, hi
 			return "queued"
 		}
 	}
+	if !person && app.holdDirectNotice(work, root, target, core.DirectNotice{RecipientID: hint.OriginatorID, RequestID: hint.RequestID, Hint: hint}, stderr) {
+		return "queued"
+	}
 	text := app.noticeText(work, notices, hint.RequestID, hint.RecipientID, hint.Kind == core.HintReply)
 	registered, fallback := text.Channel(), text.Paste()
 	if hint.Kind == core.HintTimeout {
@@ -143,6 +146,36 @@ func (app application) notifyClaimedHint(ctx context.Context, root home.Root, hi
 		state = channelNoticeState(outcome)
 	}
 	return settleNoticeHint(work, notices, *hint, state)
+}
+
+// holdDirectNotice gives a seat whose prompt hook works the notice as a
+// checklist item and wakes it once when idle. A busy seat reads it at its turn
+// end. False means nothing was held, and the caller types the text.
+func (app application) holdDirectNotice(ctx context.Context, root home.Root, target delivery.PasteTarget, notice core.DirectNotice, stderr io.Writer) bool {
+	batches, _ := app.requests.(ports.ReplyNoticeBatchStore)
+	if batches == nil {
+		return false
+	}
+	held, err := app.holdAndWake(ctx, root, target, func() (bool, error) { return batches.HoldDirectNotice(ctx, notice) })
+	if held && err != nil && stderr != nil {
+		_ = warn(stderr, fmt.Sprintf("Could not wake %s: %s. The message waits for its next turn end.", target.Identity.ID, err))
+	}
+	return held
+}
+
+// holdAndWake reports whether the hold committed. An error with a hold is a
+// failed wake: the items stay held, so nothing may be typed instead.
+func (app application) holdAndWake(ctx context.Context, root home.Root, target delivery.PasteTarget, hold func() (bool, error)) (bool, error) {
+	if target.Binding == nil {
+		return false, nil
+	}
+	if enrolled, err := channel.EnrolledDriver(root, target.Binding.ID); err != nil || enrolled != "" {
+		return false, nil
+	}
+	if held, err := hold(); err != nil || !held {
+		return false, err
+	}
+	return true, app.flushIdleDigest(ctx, root, target.Identity, target.Binding, target.Pane, 500*time.Millisecond)
 }
 
 func settleNoticeHint(ctx context.Context, notices ports.RequestNoticeService, hint core.OriginatorHint, state core.WakeState) string {

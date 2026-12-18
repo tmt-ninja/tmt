@@ -47,17 +47,23 @@ func (read *digestEligibilityReader) eligibility(r records, identity *core.Ident
 		read.priorities = &present
 	}
 	e.priorities = *read.priorities
-	if e.priorities && op == core.DigestOpportunityTurnBoundary {
-		e.pending += " AND NOT EXISTS(SELECT 1 FROM digest_priorities dp WHERE dp.request_id=i.request_id AND (dp.effective='low' OR i.source!='incoming'))"
-	} else if e.priorities && op == core.DigestOpportunityIdle {
-		e.pending += " AND NOT EXISTS(SELECT 1 FROM digest_priorities dp WHERE dp.request_id=i.request_id AND ((dp.effective='low' AND dp.eligible_ms>?3) OR (i.source!='incoming' AND i.created_at_ms-i.created_at_ms%600000+600000>?3)))"
-	}
 	user, err := digestIsUser(r, identity.ID)
 	if err != nil || user {
 		e.through = 0
 		return e, err
 	}
 	active := policy != nil && policy.UntilMs > now
+	// Notices batch only while a policy holds them. Without one, or from the
+	// policy's owner, they were never held, only handed over through the hook.
+	batched := digestNone
+	if active {
+		batched = "i.source!='incoming' AND a.recipient_identity_id IS NOT (SELECT owner_identity_id FROM focus_policies WHERE identity_id=?1)"
+	}
+	if e.priorities && op == core.DigestOpportunityTurnBoundary {
+		e.pending += " AND NOT EXISTS(SELECT 1 FROM digest_priorities dp WHERE dp.request_id=i.request_id AND (dp.effective='low' OR " + batched + "))"
+	} else if e.priorities && op == core.DigestOpportunityIdle {
+		e.pending += " AND NOT EXISTS(SELECT 1 FROM digest_priorities dp WHERE dp.request_id=i.request_id AND ((dp.effective='low' AND dp.eligible_ms>?3) OR (" + batched + " AND i.created_at_ms-i.created_at_ms%600000+600000>?3)))"
+	}
 	if active {
 		e.receiving, err = resolveDigestReceiving(r, identity, cal, now)
 		if err != nil {

@@ -476,8 +476,8 @@ func (app application) deliverQueuedTalk(ctx context.Context, plan talkPlan, tar
 	if failure := talkObserverState(ctx, plan, report, deadline); failure != nil {
 		return failure
 	}
-	query := core.ReleasedWakeQuery{RequestID: prepared.RequestID, RecipientID: target.Identity.ID}
-	if !plan.passthrough {
+	query := core.ReleasedWakeQuery{RequestID: prepared.RequestID, RecipientID: target.Identity.ID, NoReply: plan.noReply}
+	if !plan.passthrough && !plan.noReply {
 		// Native talk_command.rs reads the recipient's current binding again
 		// (delivery.rs receipt_window), not the binding it resolved earlier.
 		_, current, err := app.sendNowRecipient(ctx, target.Identity.ID)
@@ -582,7 +582,9 @@ func (app application) sendClaimedTalk(ctx context.Context, plan talkPlan, targe
 		return ports.DeliveryNotStarted, failure, false
 	}
 	frame := payload.Message
-	if !plan.passthrough {
+	if plan.noReply {
+		frame = output.NoReplyMessage(frame, sender)
+	} else if !plan.passthrough {
 		request := releasedRequest{ID: prepared.RequestID, Recipient: proof.RecipientID, Message: frame, Sender: sender, Receipt: string(prepared.Receipt)}
 		if prepared.InjectPreamble {
 			request.Preamble = plan.preamble

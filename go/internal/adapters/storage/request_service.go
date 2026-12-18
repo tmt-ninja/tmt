@@ -305,7 +305,7 @@ func validatePrepared(in core.PrepareRequest, enqueue bool) error {
 		return requestFailure("REQUEST_INPUT_INVALID", "Invalid request delivery policy.", 1)
 	}
 	if p := in.DeliveryPolicy; p != nil && p.Priority != "" {
-		if p.Mode != core.RequestDeliveryRequest || !slices.Contains([]string{"urgent", "normal", "low"}, p.Priority) || (p.Priority == "low") != (in.Kind == core.RequestKindAnnouncement) || p.Priority == "low" && (p.LowIntervalMs < 30000 || p.LowIntervalMs > 3600000) {
+		if p.Mode != core.RequestDeliveryRequest || !slices.Contains([]string{"urgent", "normal", "low"}, p.Priority) || p.Priority == "low" && in.Kind != core.RequestKindAnnouncement || p.Priority == "low" && (p.LowIntervalMs < 30000 || p.LowIntervalMs > 3600000) {
 			return requestState()
 		}
 	}

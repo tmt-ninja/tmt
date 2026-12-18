@@ -2560,13 +2560,19 @@ path as data, or supplies `tmt notes path --identity '<UUID>'` for a missing,
 unsafe or excessively long path. Hooks never initialize or read/write notebook
 content. The complete reminder shares SessionStart's 4096-byte aggregate limit;
 optional extension summaries and role data are trimmed before it. This changes
-core context only; extension Compacted observations retain their existing contract.
+core context only. Every SessionStart context, including after a compaction, also lists up to three of the
+oldest unanswered requests that were already delivered, each with its sender, a one-line preview and its
+receipt-bound reply command (or, while the running turn records the reply, a line that says so), then the total and the `tmt inbox` command. A request Digest still holds
+is only counted, never previewed. The output limit drops the newest listed request first, after
+extension summaries and role text, and always keeps the total. Extension
+Compacted observations retain their existing contract.
 
 Provider prompt submission also requests this context for an already verified
-current session. `UserPromptSubmit.additionalContext` carries a nonzero count of
-incoming unacknowledged X items with the `tmt inbox` command that pulls them
-(omitted at zero; it is attention, not unanswered or unsent work, and the hook
-neither retrieves nor acknowledges anything), then optional extension summaries,
+current session. `UserPromptSubmit.additionalContext` carries one line while requests
+still wait for this identity's reply, by the [`tmt inbox` rule](request-response-v1.md#inbox-and-answer):
+their count, the oldest one already shown with its sender, and the `tmt inbox` command. It is
+omitted at zero, and a request whose reply the running turn already records is not counted. Reading, delivery and acknowledgment do not remove a request from it; only an
+answer, withdrawal or expiry does. The hook neither retrieves nor acknowledges anything. Then come optional extension summaries,
 which truncation removes first; startup identity context remains at SessionStart. Installing the prompt hook requires a consented `tmt setup` run.
 Both paths share the aggregate 300 ms callback deadline inside the provider
 hook's existing supervised deadline. Unknown, stale or unbound sessions receive

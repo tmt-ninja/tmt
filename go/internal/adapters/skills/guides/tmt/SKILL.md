@@ -211,6 +211,8 @@ Always specify `--priority normal` for ordinary requests, `--priority urgent`
 for a blocker or `--priority low` for a one-way update. Keep purpose separate.
 Use low for routine CI notices, results and acknowledgments. Low has no reply
 obligation and batches on a ten-minute grid by default.
+Add `--no-reply` to a message that needs no answer but should arrive soon. It returns
+at once, carries no receipt and sends no result notice back to you.
 Only three urgent grants per sender fit in a rolling hour. The next request
 uses normal pacing and reports `urgent_limit`. Omission defaults to normal.
 
@@ -366,6 +368,7 @@ are storage-only; first reply acceptance may also attempt an independent
 originator hint. Ordinary pane reply notices batch for 5 s and debounce recent
 attached-client keys for a 2 s quiet period, bounded to 30 s after the window. Unknown input
 activity delivers after the window; channels retain individual driver notices.
+An idle Claude or Codex seat with working hooks gets one line, and the prompt hook adds the text.
 JSON `notification: "queued"` means the notice is persisted, not sent. A failed
 hint does not invalidate the stored reply. This is
 not remote transport or authentication.

@@ -201,7 +201,7 @@ func TestPrivateAgyStartupMatchesNative(t *testing.T) {
 	promptRun := func(prefix string) []promptSnapshot {
 		t.Helper()
 		var results []promptSnapshot
-		expected := fmt.Sprintf(`{"injectSteps":[{"ephemeralMessage":"Incoming X items: 1 unacknowledged; pull with %s inbox --identity '%s' --json\n"}]}`,
+		expected := fmt.Sprintf(`{"injectSteps":[{"ephemeralMessage":"Waiting for your reply: 1 request, oldest req_22222222-2222-4222-8222-222222222222 from unknown; pull with %s inbox --identity '%s' --json\n"}]}`,
 			flavor.Binary, identity.ID)
 		for _, stage := range []string{"first", "foreign", "later-noop", "promptless", "later-waiting"} {
 			if stage == "later-waiting" {
@@ -861,11 +861,11 @@ func (f agyAdoptionFixture) run(t *testing.T, ctx context.Context, world, execut
 	if f.name == "remembered pane process" {
 		assertAgyStartRefusal(t, ctx, db, read(stage+"-stderr"), "pane_process", since)
 	}
-	expected := fmt.Sprintf(`{"injectSteps":[{"ephemeralMessage":"Incoming X items: 1 unacknowledged; pull with %s inbox --identity '%s' --json\n"}]}`, flavor.Binary, member)
+	expected := fmt.Sprintf(`{"injectSteps":[{"ephemeralMessage":"Waiting for your reply: 1 request, oldest req_22222222-2222-4222-8222-222222222222 from unknown; pull with %s inbox --identity '%s' --json\n"}]}`, flavor.Binary, member)
 	refused := f.name == "remembered later invocation" || f.name == "remembered pane process"
 	if f.remembered && hasTurn && !refused {
 		if !strings.HasPrefix(response, `{"injectSteps":[{"systemMessage":{"systemMessage":`) ||
-			!strings.Contains(response, "Incoming X items: 1 unacknowledged") {
+			!strings.Contains(response, "Still waiting for your reply") || !strings.Contains(response, "1 waiting in all") {
 			t.Fatalf("resumed lifecycle context = %q", response)
 		}
 		expected = response // Compare the complete encoded context with Rust.

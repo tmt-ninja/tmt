@@ -20,10 +20,9 @@ async function identity(sandbox: Sandbox, name: string) {
   return JSON.parse(result.stdout).identity.id as string;
 }
 
-const CLOSING =
-  'Submit your response with the command above. Chat output alone does not complete the request. Your reply is the answer: do not repeat it in your pane or say you replied elsewhere. Report submission errors.';
+const CLOSING = 'Reply with the command above; chat output does not answer it.';
 const SHARED_CLOSING =
-  'Submit each response with the reply command in its own item above. Chat output alone does not complete a request. Your reply is the answer: do not repeat it in your pane or say you replied elsewhere. Report submission errors.';
+  'Answer each request with its own reply command above; chat output does not answer it.';
 
 describe('native Digest held delivery and checklist seam', () => {
   it('advertises only digest operations and rejects the retired feature names without creating state', async () => {
@@ -740,7 +739,7 @@ describe('native Digest held delivery and checklist seam', () => {
       }
       // Each item keeps its own reply block; the closing guidance is stated once (#6967).
       expect(text.match(/<\/tmt-reply>\n/g)).toHaveLength(3);
-      expect(text).not.toContain('Submit your response with the command above.');
+      expect(text).not.toContain('Reply with the command above; chat output does not answer it.');
       expect(text.endsWith(`</tmt-reply>\n\n${SHARED_CLOSING}`)).toBe(true);
       expect(text.split(SHARED_CLOSING)).toHaveLength(2);
       // Bytes against the per-item guidance this paste carried before.

@@ -55,18 +55,60 @@ func (s *RequestService) Inbox(ctx context.Context, q core.InboxQuery) (core.Inb
 	return page, err
 }
 
+// openRequestRule selects the requests that still admit a reply from identity
+// ?1, optionally from originator ?2, at ?3 with ?4 the acceptance window floor.
+const openRequestRule = `recipient_identity_id = ?1 AND (?2 IS NULL OR originator_identity_id = ?2)
+			AND request_kind = 'request' AND response_submitted_at_ms IS NULL AND withdrawn_at_ms IS NULL
+			AND status IN ('sending', 'sent', 'queued', 'uncertain') AND retention_expires_at_ms > ?3
+			AND (expires_at_ms > ?3 OR prepared_at_ms > ?4)
+			AND NOT EXISTS (SELECT 1 FROM request_delivery_policies p
+				WHERE p.request_id = request_attempts.request_id AND p.mode = 'passthrough')`
+
+const contextOpenRequests = 3
+
+// contextOpen reads the reminder of unanswered requests. A terminal send is
+// answered only by a person's decision, so it is never a reminder.
+func contextOpen(r records, id core.IdentityID, now uint64, out *core.CallerContextSnapshot) error {
+	const rule = openRequestRule + ` AND NOT EXISTS (SELECT 1 FROM terminal_sends s WHERE s.request_id = request_attempts.request_id)`
+	floor := now - min(now, core.ResponseAcceptanceWindowMs)
+	const captured = `EXISTS (SELECT 1 FROM request_passthrough c WHERE c.request_id = request_attempts.request_id
+		AND c.records_reply = 1 AND c.state IN ('pending', 'bound'))`
+	if err := r.one("SELECT COUNT(*),COALESCE(SUM("+captured+"),0) FROM request_attempts WHERE "+rule, id, nil, now, floor).Scan(&out.Open, &out.OpenCaptured); err != nil || out.Open == 0 {
+		return err
+	}
+	// A request Digest still holds was never shown, so only the count names it.
+	const shown = rule + ` AND NOT EXISTS (SELECT 1 FROM focus_items i WHERE i.request_id = request_attempts.request_id
+		AND i.source = 'incoming' AND i.checklist_id IS NULL)`
+	open, err := scanRows(r, "SELECT request_id,"+captured+" FROM request_attempts WHERE "+shown+" ORDER BY prepared_at_ms, request_id LIMIT ?5",
+		func(row scanner) (core.OpenRequest, error) {
+			var request core.OpenRequest
+			err := row.Scan(&request.RequestID, &request.Captured)
+			return request, err
+		}, id, nil, now, floor, contextOpenRequests)
+	if err != nil {
+		return err
+	}
+	for _, request := range open {
+		item := core.DigestItem{RequestID: request.RequestID, Source: core.DigestSourceIncoming}
+		if err := hydrateDigestItem(r, &item, now); err != nil {
+			return err
+		}
+		request.Sender, request.Prompt = item.SenderName, item.Prompt
+		if item.Reply != nil {
+			request.Receipt = item.Reply.Receipt
+		}
+		out.OldestOpen = append(out.OldestOpen, request)
+	}
+	return nil
+}
+
 func openRequests(r records, recipient core.IdentityID, originator *core.IdentityID, limit, now uint64) ([]core.InboxItem, error) {
 	windowStart := now - min(now, core.ResponseAcceptanceWindowMs)
 	rows, err := r.query(`SELECT request_id,COALESCE((SELECT remote_device FROM request_delivery_policies WHERE request_id=request_attempts.request_id),''), originator_kind, originator_identity_id, prepared_at_ms, status,
 			CASE WHEN message_expires_at_ms > ?3 THEN substr(CAST(message_text AS BLOB), 1, ?6) ELSE NULL END,
 			EXISTS (SELECT 1 FROM terminal_sends s WHERE s.request_id = request_attempts.request_id)
 		FROM request_attempts
-		WHERE recipient_identity_id = ?1 AND (?2 IS NULL OR originator_identity_id = ?2)
-			AND request_kind = 'request' AND response_submitted_at_ms IS NULL AND withdrawn_at_ms IS NULL
-			AND status IN ('sending', 'sent', 'queued', 'uncertain') AND retention_expires_at_ms > ?3
-			AND (expires_at_ms > ?3 OR prepared_at_ms > ?4)
-			AND NOT EXISTS (SELECT 1 FROM request_delivery_policies p
-				WHERE p.request_id = request_attempts.request_id AND p.mode = 'passthrough')
+		WHERE `+openRequestRule+`
 		ORDER BY prepared_at_ms, request_id LIMIT ?5`, recipient, originator, now, windowStart, limit, previewScalars*utf8.UTFMax)
 	if err != nil {
 		return nil, err

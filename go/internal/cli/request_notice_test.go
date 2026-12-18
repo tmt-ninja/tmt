@@ -34,6 +34,14 @@ func (f immediateNoticeFixture) DivertClaimedHint(context.Context, core.Originat
 	return f.admit(), nil
 }
 
+func (immediateNoticeFixture) HoldDirectNotice(context.Context, core.DirectNotice) (bool, error) {
+	return false, nil
+}
+
+func (immediateNoticeFixture) HoldReplyNoticeBatch(context.Context, core.ReplyNoticeBatchID, core.ProcessIncarnation) (bool, error) {
+	return false, nil
+}
+
 func (immediateNoticeFixture) ReadNoticeContext(context.Context, core.RequestID, bool) (*core.NoticeContext, error) {
 	return nil, nil
 }

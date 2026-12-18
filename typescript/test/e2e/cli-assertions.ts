@@ -89,8 +89,7 @@ export const unknownActivity = {
   providers: {},
 };
 
-const CLOSING =
-  'Submit your response with the command above. Chat output alone does not complete the request. Your reply is the answer: do not repeat it in your pane or say you replied elsewhere. Report submission errors.';
+const CLOSING = 'Reply with the command above; chat output does not answer it.';
 const inputLines = (fixture: E2EFixture) =>
   fixture
     .events()

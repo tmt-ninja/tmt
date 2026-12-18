@@ -52,6 +52,16 @@ type ReleasedWakeQuery struct {
 	RequestID         RequestID
 	RecipientID       IdentityID
 	ReceiptDeadlineMs *uint64
+	// NoReply claims a queued announcement. Every other claim refuses one.
+	NoReply bool
+}
+
+// Kind is the only request kind this claim may wake.
+func (q ReleasedWakeQuery) Kind() RequestKind {
+	if q.NoReply {
+		return RequestKindAnnouncement
+	}
+	return RequestKindRequest
 }
 
 type ReleasedWakeClaim struct {

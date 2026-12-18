@@ -539,7 +539,7 @@ func checkAgyExternalActivity(t *testing.T, ctx context.Context, root home.Root,
 				out, _ := call("external-activity-" + route + "-" + event)
 				return out
 			}
-			wantContext := fmt.Sprintf(`{"injectSteps":[{"ephemeralMessage":"Incoming X items: 1 unacknowledged; pull with %s inbox --identity '%s' --json\n"}]}`,
+			wantContext := fmt.Sprintf(`{"injectSteps":[{"ephemeralMessage":"Waiting for your reply: 1 request, oldest req_66666666-6666-4666-8666-666666666666 from unknown; pull with %s inbox --identity '%s' --json\n"}]}`,
 				flavor.Binary, binding.IdentityID)
 			if stop {
 				all.WriteString(checkExternalAgyStop(t, ctx, root, binding, route != "tmux", native, active.Incarnation.Start,
@@ -2078,7 +2078,7 @@ func independentAgyPTYAdoptionEvidence(t *testing.T, ctx context.Context, db *sq
 		stage = "adopt-later"
 	}
 	out, _ := callback(stage)
-	wantContext := fmt.Sprintf(`{"injectSteps":[{"ephemeralMessage":"Incoming X items: 1 unacknowledged; pull with %s inbox --identity '%s' --json\n"}]}`, flavor.Binary, identity.ID)
+	wantContext := fmt.Sprintf(`{"injectSteps":[{"ephemeralMessage":"Waiting for your reply: 1 request, oldest req_22222222-2222-4222-8222-222222222222 from unknown; pull with %s inbox --identity '%s' --json\n"}]}`, flavor.Binary, identity.ID)
 	if scenario == "failed prompt" {
 		wantContext = "{}"
 	}
@@ -3523,7 +3523,7 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 			if native {
 				binary = "tmt"
 			}
-			wantAttention := fmt.Sprintf(`{"injectSteps":[{"ephemeralMessage":"Incoming X items: 1 unacknowledged; pull with %s inbox --identity 'member-uuid' --json\n"}]}`, binary)
+			wantAttention := fmt.Sprintf(`{"injectSteps":[{"ephemeralMessage":"Waiting for your reply: 1 request, oldest req_22222222-2222-4222-8222-222222222222 from unknown; pull with %s inbox --identity 'member-uuid' --json\n"}]}`, binary)
 			if got := normalize(callback("later-noop")); got != wantAttention || rawState() != working || snapshot() != running {
 				t.Fatalf("later Working callback = %q %s, want %q with unchanged state", got, snapshot(), wantAttention)
 			}
@@ -3533,10 +3533,12 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 			seedIncoming("44444444-4444-4444-8444-444444444444", laterRequest, "ignored", 2)
 			assertManagedAgyRememberedPromptRefusals(t, ctx, db, callback, snapshot)
 			noOp := normalize(callback("later-context"))
-			if noOp != next || rawState() != working || snapshot() != running {
+			// The acknowledged request still waits for an answer beside the later one.
+			two := strings.Replace(next, "1 request,", "2 requests,", 1)
+			if noOp != two || rawState() != working || snapshot() != running {
 				t.Fatalf("later Working callback changed state or context: %q %s", noOp, snapshot())
 			}
-			assertManagedAgyPromptWithoutAccountRead(t, ctx, db, next, working.String, normalize, callback, snapshot, write)
+			assertManagedAgyPromptWithoutAccountRead(t, ctx, db, two, working.String, normalize, callback, snapshot, write)
 			write(`UPDATE identity_session_preferences SET driver_state=json_set(driver_state,'$.activity.state','waiting')`)
 			write("UPDATE launch_observations SET step=NULL,reason=NULL,detail=NULL")
 			waiting, before := rawState(), snapshot()
@@ -3561,7 +3563,7 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 			}
 			later := normalize(managedAgyLaterPromptWithMode(t, ctx, db, callback, write))
 			running = snapshot()
-			if later != next || !strings.Contains(running, `"state":"working"`) ||
+			if later != two || !strings.Contains(running, `"state":"working"`) ||
 				!strings.Contains(running, `"model":"gemini-2.5-pro-high"`) ||
 				!strings.Contains(running, `"observed":{"model":"claude-opus-4-6"}`) ||
 				!strings.HasSuffix(running, batches) {
@@ -5460,8 +5462,9 @@ func agyStopEvidence(t *testing.T, ctx context.Context, db *sql.DB, root home.Ro
 	}
 	run := func(stage string) stopState {
 		t.Helper()
-		if got := callback(stage); got != "{}" {
-			t.Fatalf("%s returned nonempty callback context: %q", stage, got)
+		// A prompt may name the unanswered request. A Stop never adds context.
+		if got := callback(stage); got != "{}" && !((stage == "before-interrupt" || stage == "managed-stop-restart") && strings.Contains(got, "Waiting for your reply: 1 request")) {
+			t.Fatalf("%s returned unexpected callback context: %q", stage, got)
 		}
 		waitPrivateHookCaptures(t, ctx, root)
 		waitForPrivateFake(t, ctx, func() (bool, error) {
