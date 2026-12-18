@@ -532,14 +532,15 @@ shortest-retention write rate (Anthropic 5-minute, OpenAI 30-minute). It exclude
 long-context, fast, priority, regional and batch modifiers, explicit-cache storage fees,
 negotiated discounts, subscription allowances and historical price reconstruction.
 
-Version `2026-11-27` was verified on each row's `source` page that day. It prices the
-Claude Opus/Sonnet 5.5 rows, GPT-6/6.1/6.2 Sol, GPT-6.1 Terra and GPT-6/6.2 Astra from
-OpenAI's model pages (`gpt-6.2-sol` and `gpt-6.2-astra` are new), and these exact Gemini IDs
+Each row was verified on its `source` page on the row's `asOf`. Version `2026-12-18` adds
+`gpt-6.3-astra` and Gemini 4 Neon; its other rows keep their 2026-11-27 check. The table prices the
+Claude Opus/Sonnet 5.5 rows, GPT-6/6.1/6.2 Sol, GPT-6.1 Terra and GPT-6/6.2/6.3 Astra from
+OpenAI's model pages, and these exact Gemini IDs
 from Google's paid Standard text pricing: `gemini-3-flash-preview`,
 `gemini-3.1-flash-lite`, `gemini-3.1-pro-preview`, `gemini-3.5-flash-lite`,
-`gemini-3.6-flash`, `gemini-3.8-flash`, `gemini-4-argon` and `gemini-4-hydrogen`. Agy's
-normalized `gemini-3.8-flash-{low,medium,high}`, `gemini-4-argon-{low,medium,high}` and
-`gemini-4-hydrogen-{low,medium,high}` labels have explicit rows at their family's rates;
+`gemini-3.6-flash`, `gemini-3.8-flash`, `gemini-4-argon`, `gemini-4-hydrogen` and `gemini-4-neon`. Agy's
+normalized `gemini-3.8-flash-{low,medium,high}`, `gemini-4-argon-{low,medium,high}`,
+`gemini-4-hydrogen-{low,medium,high}` and `gemini-4-neon-{low,medium,high}` labels have explicit rows at their family's rates;
 effort is not a separate provider price tier. Other aliases and unverified slugs remain
 unpriced. Google's page states dated rates, which are dated rows: `gemini-4-argon` and its
 labels move from $2/M input ($0.10 cached, $10 output) to $4/M ($0.20, $20) on

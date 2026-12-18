@@ -1,6 +1,6 @@
 {
   "schema": "tmt-digest-pricing-v2",
-  "version": "2026-11-27",
+  "version": "2026-12-18",
   "basis": "standard-list",
   "models": [
     {
@@ -98,6 +98,18 @@
       },
       "source": "https://developers.openai.com/api/docs/models/gpt-6.2-astra",
       "asOf": "2026-11-27"
+    },
+    {
+      "modelId": "gpt-6.3-astra",
+      "effectiveFrom": null,
+      "usdMicrosPerMillion": {
+        "input": 8000000,
+        "cachedInput": 400000,
+        "cacheWrite": 10000000,
+        "output": 40000000
+      },
+      "source": "https://developers.openai.com/api/docs/models/gpt-6.3-astra",
+      "asOf": "2026-12-18"
     },
     {
       "modelId": "gemini-3-flash-preview",
@@ -410,6 +422,54 @@
       },
       "source": "https://ai.google.dev/gemini-api/docs/pricing",
       "asOf": "2026-11-27"
+    },
+    {
+      "modelId": "gemini-4-neon",
+      "effectiveFrom": null,
+      "usdMicrosPerMillion": {
+        "input": 3000000,
+        "cachedInput": 150000,
+        "cacheWrite": 3000000,
+        "output": 15000000
+      },
+      "source": "https://ai.google.dev/gemini-api/docs/pricing",
+      "asOf": "2026-12-18"
+    },
+    {
+      "modelId": "gemini-4-neon-low",
+      "effectiveFrom": null,
+      "usdMicrosPerMillion": {
+        "input": 3000000,
+        "cachedInput": 150000,
+        "cacheWrite": 3000000,
+        "output": 15000000
+      },
+      "source": "https://ai.google.dev/gemini-api/docs/pricing",
+      "asOf": "2026-12-18"
+    },
+    {
+      "modelId": "gemini-4-neon-medium",
+      "effectiveFrom": null,
+      "usdMicrosPerMillion": {
+        "input": 3000000,
+        "cachedInput": 150000,
+        "cacheWrite": 3000000,
+        "output": 15000000
+      },
+      "source": "https://ai.google.dev/gemini-api/docs/pricing",
+      "asOf": "2026-12-18"
+    },
+    {
+      "modelId": "gemini-4-neon-high",
+      "effectiveFrom": null,
+      "usdMicrosPerMillion": {
+        "input": 3000000,
+        "cachedInput": 150000,
+        "cacheWrite": 3000000,
+        "output": 15000000
+      },
+      "source": "https://ai.google.dev/gemini-api/docs/pricing",
+      "asOf": "2026-12-18"
     }
   ]
 }

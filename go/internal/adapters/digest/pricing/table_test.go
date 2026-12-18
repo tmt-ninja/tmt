@@ -34,3 +34,19 @@ func TestListPricesDistinguishRetainedCacheWritesAndUnpricedTokens(t *testing.T)
 		t.Fatalf("unknown zero-token model returned %q", reason)
 	}
 }
+
+func TestListPricesCoverCurrentAstraAndNeonModels(t *testing.T) {
+	writes := uint64(0)
+	tokens := Tokens{Input: 2_000_000, Cached: 1_000_000, Write: &writes, Output: 1_000_000}
+	for model, want := range map[string]uint64{
+		"gpt-6.3-astra": 48_400_000, "gemini-4-neon": 18_150_000, "gemini-4-neon-low": 18_150_000,
+		"gemini-4-neon-medium": 18_150_000, "gemini-4-neon-high": 18_150_000,
+	} {
+		if quote, reason := BuiltIn().Quote(model, 7, tokens); reason != "" || quote.USDMicros != want || quote.LowerBound {
+			t.Errorf("%s: got %+v, %q, want %d", model, quote, reason, want)
+		}
+	}
+	if _, reason := BuiltIn().Quote("gpt-6.4-astra", 7, tokens); reason != NoPrice {
+		t.Errorf("an unlisted version borrowed a price: %q", reason)
+	}
+}

@@ -194,11 +194,11 @@
       "measuredSaved": "held messages that arrived while their member was idle, less the deliveries of those checklists; counted only for checklists whose every message has a known arrival phase; messages that arrived while it was working or waiting would have joined that turn",
       "measuredTurn": "Core's sum of the member's own 5-second usage buckets over the first turn after a hand-over; measured only when both turn boundaries carried a usage read and continuous complete reads cover the span between them, otherwise counted as partial",
       "pricing": {
-        "asOf": "2026-11-27",
+        "asOf": "2026-12-18",
         "basis": "standard-list",
         "fetchedAtMs": null,
         "origin": "built-in",
-        "version": "2026-11-27"
+        "version": "2026-12-18"
       },
       "tokens": "input plus output tokens; reasoning tokens are not in the usage record and are not counted",
       "turnsSaved": "upper bound: every held message counted as its own wake-up"
