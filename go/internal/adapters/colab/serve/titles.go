@@ -134,13 +134,22 @@ func (s *Server) listed(ctx context.Context) (*colabstore.Catalog, error) {
 }
 
 // readDisplay reads one listed page and keeps its title and summary. It reads
-// without the write lock and takes it only to record them, so a write waits for
-// one page's records and never for a list. A page written since the catalog was
-// read is left out: its row must not mix two revisions.
+// without the write lock, so a write never waits for a list.
 func (s *Server) readDisplay(ctx context.Context, p *colabstore.CatalogPage) (pageDisplay, bool) {
-	none := pageDisplay{}
 	v, err := s.owner.Read(ctx, p.ID)
-	if err != nil || v.Revision != p.Revision {
+	if err != nil {
+		return pageDisplay{}, false
+	}
+	return s.recordDisplay(ctx, p, v)
+}
+
+// recordDisplay keeps a read page's title and summary. It takes the write lock
+// for this one page and then checks that the page still has the listed
+// revision: a page written since is left out, so its row never mixes two
+// revisions and the row its save kept is not replaced by an older one.
+func (s *Server) recordDisplay(ctx context.Context, p *colabstore.CatalogPage, v *page.View) (pageDisplay, bool) {
+	none := pageDisplay{}
+	if v.Revision != p.Revision {
 		return none, false
 	}
 	for !s.writer.TryLock() {
@@ -151,6 +160,9 @@ func (s *Server) readDisplay(ctx context.Context, p *colabstore.CatalogPage) (pa
 		}
 	}
 	defer s.writer.Unlock()
+	if now, err := s.owner.Store.PageRevision(ctx, s.owner.Key, p.ID); err != nil || now != p.Revision {
+		return none, false
+	}
 	meta, _ := v.Content["meta"].(object)
 	title, _ := meta["title"].(string)
 	todos := v.TodoIDs()

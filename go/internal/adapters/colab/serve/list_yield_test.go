@@ -88,3 +88,51 @@ func TestASaveDoesNotWaitForTheList(t *testing.T) {
 	}
 	t.Fatal("the titles never arrived")
 }
+
+// A save commits after the list has read the page and before the list records
+// it. The row the save kept stays, and the list leaves the page out.
+func TestTheListKeepsTheRowOfALaterSave(t *testing.T) {
+	f, _ := startBatches(t)
+	save := func(n int, source string) {
+		t.Helper()
+		f.writer.Lock()
+		defer f.writer.Unlock()
+		view, err := f.owner.Read(t.Context(), id(1))
+		must(t, err)
+		pub, err := f.owner.PrepareContent(t.Context(), view, f.local, id(n), colabdecoder.ContentEdit{Source: source})
+		must(t, err)
+		_, _, err = f.owner.Commit(t.Context(), pub)
+		must(t, err)
+		if view, err = f.owner.Read(t.Context(), id(1)); err != nil {
+			t.Fatal(err)
+		}
+		f.rememberHTML(id(1), view)
+	}
+	kept := func() pageDisplay {
+		f.activity.mu.Lock()
+		defer f.activity.mu.Unlock()
+		return f.activity.pages[id(1)]
+	}
+	save(60, "<h1>Before</h1><p>Before the list.</p>")
+	older := kept()
+	catalog, err := f.Catalog(t.Context())
+	must(t, err)
+	listed := catalog.Pages[0]
+	// The title is kept already, so only the summary is missing.
+	listed.Title = "Page"
+	view := f.read(t, id(1))
+	save(61, "<h1>After</h1><p>After the list read it.</p>")
+	newer := kept()
+	if older.revision != listed.Revision || newer.revision == older.revision || len(newer.summary) == 0 {
+		t.Fatal("the save kept no row of its own")
+	}
+	if _, ok := f.recordDisplay(t.Context(), &listed, view); ok {
+		t.Error("the list recorded a page that was saved since")
+	}
+	if len(listed.Summary) != 0 {
+		t.Errorf("the list shows the older summary: %s", listed.Summary)
+	}
+	if got := kept(); got.revision != newer.revision || string(got.summary) != string(newer.summary) {
+		t.Error("the older row replaced the one the save kept")
+	}
+}
