@@ -2012,10 +2012,14 @@ pair atomically prunes both covered prefixes and superseded unpinned checkpoints
 After a prune commits, the local Store best-effort returns up to 64 free SQLite pages
 to disk with incremental vacuum; reclaim failure never fails or rolls back the write.
 
-The serve's existing maintenance worker also visits one eligible page per minute,
-without requiring an object channel. It uses the existing automatic content-tail
-thresholds and the serving compaction path's lock, equality guard and publication
-fence. Archived/deleted pages and own-only tails do not trigger history rebuild.
+CLI writes and HTML saves combine the serve's own tail as they land; block edits from the browser do
+not. The serve therefore also cleans idle pages, one page a minute at most and without requiring an
+object channel. A page is idle after five minutes with no write, or after an hour while it holds an
+unreleased edit lock. The visit yields to a write in progress, holds the serving compaction path's
+lock, equality guard and publication fence, and compacts only when that frees something: the
+automatic tail threshold is passed, a deleted block is due for its [purge](#tombstones), or the page
+stores over 1 MiB and three times what it shows. Archived and deleted pages are not visited, and an
+unchanged page is not read again until its next deleted block is due or a day has passed.
 Existing paired checkpoints without a tail remain immutable: their histories can
 shrink at the next checkpoint after a new edit, not by replacing an existing head.
 Every pinned checkpoint, latest paired original, signed-cut committed tail and
@@ -3646,8 +3650,8 @@ does, and answers stay in their own records. A to-do made from an Ask (`props.th
 purged, nor are the blocks it is under: the browser adds it again to a page that lacks it.
 
 **In place (#8101).** On a page that is [the owner's alone](#the-owners-alone-8101), a tombstone older
-than seven days goes with its subtree when the serve combines its own tail and when the owner runs
-`page compact`. The serve's writer publishes the removal as one ordinary signed `update`, which open
+than seven days goes with its subtree when the serve combines its own tail, when the owner runs
+`page compact` and when [the page is idle](#decoder-isolation-compaction-and-limits). The serve's writer publishes the removal as one ordinary signed `update`, which open
 tabs receive like any edit, and the checkpoint after it drops the bytes. A crash between the two
 leaves a whole page that the next compaction finishes. Every content change passes that one writer,
 which refuses a late `restore` and a block placed under a purged parent, so no device has to have

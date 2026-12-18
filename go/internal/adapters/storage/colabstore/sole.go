@@ -50,3 +50,9 @@ func fenceSole(ctx context.Context, tx *sql.Tx, current, base *PageSnapshot) err
 	}
 	return nil
 }
+
+// MarkCleaned records when an automatic pass last compacted the page.
+func (s *Store) MarkCleaned(ctx context.Context, page string, at int64) error {
+	_, err := s.db.ExecContext(ctx, "INSERT INTO page_auto_cleaned VALUES (?,?) ON CONFLICT(page) DO UPDATE SET at_ms=excluded.at_ms", page, at)
+	return err
+}

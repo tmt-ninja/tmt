@@ -37,6 +37,12 @@ func (v *View) EditLocks() []Object {
 	}
 	return locks
 }
+
+// Locked reports an edit lock its holder has not released.
+func (v *View) Locked() bool {
+	return slices.ContainsFunc(v.EditLocks(), func(lock Object) bool { return lock["released"] != true })
+}
+
 func lockRevision(lock Object) uint64 {
 	n, _ := strconv.ParseUint(str(lock["revision"]), 10, 64)
 	return n

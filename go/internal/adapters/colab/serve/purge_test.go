@@ -3,6 +3,7 @@ package serve
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
@@ -60,4 +61,79 @@ func TestPurgeReachesOpenTabsAndResyncsAnOldDevice(t *testing.T) {
 	if tail := f.hello(t, fresh, 4); len(tail) != 0 {
 		t.Fatal("a fresh device still receives the purged updates", len(tail))
 	}
+}
+
+// Edits made only in the browser never compact as they land (#8101). The
+// serve cleans such a page once it has been idle, and leaves one in use alone.
+func TestAnIdlePageEditedInTheBrowserIsCleaned(t *testing.T) {
+	f := start(t)
+	must(t, f.owner.CreateIn(t.Context(), id(1), f.local, object{"html": "", "meta": object{"title": "Board", "pageType": "blocks"}, "blocks": object{}}, ""))
+	f.register(t, 2)
+	tab := f.dial(t, 2)
+	f.hello(t, tab, 2)
+	op := 100
+	edit := func(ops ...any) {
+		t.Helper()
+		op++
+		f.send(t, tab, "blocks", object{"operationId": id(op), "ops": ops})
+		if got := receive(t, tab, "blocksresult"); got["state"] != "committed" {
+			t.Fatal(got)
+		}
+		receive(t, tab, "broadcast")
+		f.send(t, tab, "ack", object{"cursors": []any{}})
+	}
+	edit(object{"op": "insert", "id": id(50), "type": "paragraph", "text": "kept"}, object{"op": "insert", "id": id(51), "type": "paragraph", "text": "gone"})
+	edit(object{"op": "delete", "id": id(51)})
+
+	pages := map[string]idlePage{}
+	now := time.Now()
+	pass := func(at time.Time) string { t.Helper(); return f.idlePass(t.Context(), pages, at) }
+	blocks := func() page.Object {
+		t.Helper()
+		v, err := f.owner.Read(t.Context(), id(1))
+		must(t, err)
+		return v.Content["blocks"].(page.Object)
+	}
+	if pass(now) != "" || pass(now.Add(idleAfter-time.Second)) != "" {
+		t.Fatal("read a page still in use")
+	}
+	edit(object{"op": "insert", "id": id(52), "type": "paragraph", "text": "more"})
+	if pass(now.Add(idleAfter)) != "" {
+		t.Fatal("a write did not restart the wait")
+	}
+	if pass(now.Add(2*idleAfter)) != id(1) || len(blocks()) != 3 {
+		t.Fatal("a block still in its retention must stay")
+	}
+	if pass(now.Add(3*idleAfter)) != "" {
+		t.Fatal("read an unchanged page again")
+	}
+	// With no further write, the page is due when its block is.
+	later := now.Add(8 * 24 * time.Hour)
+	f.writer.Lock()
+	busy := pass(later)
+	f.writer.Unlock()
+	if busy != "" || pass(later) != id(1) {
+		t.Fatal("the due page was not cleaned, or went ahead of a writer")
+	}
+	if left := blocks(); len(left) != 2 || left[id(51)] != nil {
+		t.Fatal("still stores the deleted block", left)
+	}
+	receive(t, tab, "broadcast")
+	receive(t, tab, "checkpoint")
+	receive(t, tab, "checkpoint")
+	usage, err := f.owner.Store.Usage(t.Context(), f.owner.Key, id(1))
+	must(t, err)
+	if usage.Cleaned == nil || *usage.Cleaned != later.UnixMilli() {
+		t.Fatal("no record of the automatic cleanup", usage.Cleaned)
+	}
+	// Its own write is not a reason to clean again.
+	for i := range 4 {
+		pass(later.Add(time.Duration(i+1) * idleAfter))
+	}
+	again, err := f.owner.Store.Usage(t.Context(), f.owner.Key, id(1))
+	must(t, err)
+	if *again.Cleaned != later.UnixMilli() {
+		t.Fatal("cleaned an already clean page")
+	}
+	edit(object{"op": "text", "id": id(50), "set": "still editable", "base": "kept"})
 }

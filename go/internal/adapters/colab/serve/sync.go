@@ -431,7 +431,7 @@ func (p *peer) handle(ctx context.Context, f frame) error {
 				fields["usage"], err = v.Usage(s.local.ID)
 			} else {
 				s.hub.Lock()
-				fields["report"], err = s.compactPage(ctx, v)
+				fields["report"], err = s.owner.CompactPage(ctx, v, s.local, s.notifyCheckpoint)
 				s.hub.Unlock()
 			}
 		}

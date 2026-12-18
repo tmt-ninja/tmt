@@ -62,6 +62,33 @@ func (o *Owner) PurgeDeleted(ctx context.Context, v *View, w Writer, op string, 
 	return p, nil
 }
 
+// CleanupDue reports whether compacting an idle page frees anything worth a
+// write: its tail is due, a deleted block is past its retention, or its
+// content stores far more than it shows. Otherwise again is when the next
+// deleted block passes its retention, or 0.
+func (o *Owner) CleanupDue(ctx context.Context, v *View, w Writer, now uint64) (due bool, again uint64) {
+	if v.TailDue(w) {
+		return true, 0
+	}
+	if mine, err := o.onlyMine(ctx, v, w); err != nil || !mine {
+		return false, 0
+	}
+	blocks := object(v.Content["blocks"])
+	if len(colabschema.PurgeBlocks(blocks, now, false)) != len(blocks) {
+		return true, 0
+	}
+	if st := v.snapshot.Streams[w.ID]; st != nil && len(st.Updates) > 0 {
+		size := 0
+		for _, part := range v.streams[w.ID][colabstore.Content] {
+			size += len(part)
+		}
+		if shown, err := json.Marshal(v.Content); err == nil && size > combineBytes && size > 3*len(shown) {
+			return true, 0
+		}
+	}
+	return false, colabschema.NextPurge(blocks, now)
+}
+
 // Compact combines one writer's updates. On a page that is onlyMine its
 // content also drops what was deleted or replaced. Anywhere else foreign
 // content can depend on absent structs, so it only merges.

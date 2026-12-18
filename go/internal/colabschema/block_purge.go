@@ -51,3 +51,16 @@ func PurgeBlocks(blocks map[string]any, now uint64, crowded bool) map[string]any
 	}
 	return kept
 }
+
+// NextPurge is when the next of these blocks passes its retention, or 0.
+func NextPurge(blocks map[string]any, now uint64) uint64 {
+	var next uint64
+	for _, value := range blocks {
+		if at, ok := jsonUint(obj(value)["deleted"]); ok {
+			if due := at + PurgeAfterMillis + 1; due > now && (next == 0 || due < next) {
+				next = due
+			}
+		}
+	}
+	return next
+}
