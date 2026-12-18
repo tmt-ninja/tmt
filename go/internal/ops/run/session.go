@@ -314,6 +314,16 @@ func session(board *ops.BoardSession, tty *boardTTY, signals <-chan os.Signal, a
 		hoverFrame: func(width, height uint16) error {
 			return write(board.DrawHover(width, height))
 		},
+		spin: func(now uint64) (bool, error) {
+			u, ok := board.SpinnerUpdate(output.previous, now)
+			if !ok {
+				return false, nil
+			}
+			if text := output.spinner(u); text != "" {
+				return true, loop.meter.write(out, beginFrame+text+endFrame, time.Now)
+			}
+			return true, nil
+		},
 		pulse: write,
 		apply: func(event tui.Event) {
 			if !isPointerMove(event) {

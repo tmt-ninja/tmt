@@ -18,6 +18,40 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
 
+func TestBoardRowDiffMatchesFullFrame(t *testing.T) {
+	before := tui.EmptyBuffer(tui.NewRect(3, 4, 18, 6))
+	after := tui.EmptyBuffer(before.Area)
+	for _, b := range []*tui.Buffer{before, after} {
+		b.SetString(3, 4, "unchanged", tui.NewStyle())
+		b.SetString(4, 6, "⠋ working", tui.NewStyle())
+		b.SetString(3, 7, "界", tui.NewStyle())
+		b.SetString(3, 9, "link", tui.NewStyle())
+	}
+	after.At(4, 6).Symbol = "⠙"
+	after.SetString(3, 7, "xy", tui.NewStyle())
+	after.At(5, 7).Modifier = tui.ModifierBold
+	before.At(3, 9).Symbol = "" // A link target changed under the same label.
+	for _, prior := range []*tui.Buffer{nil, before, after} {
+		got := appendBoardDiff(nil, prior, after)
+		if want := tui.Diff(prior, after); !reflect.DeepEqual(got, want) {
+			t.Fatalf("got %v, want %v", got, want)
+		}
+	}
+}
+
+func TestBoardSpinnerOutputKeepsCaretAndDiffBase(t *testing.T) {
+	o := boardOutput{previous: tui.EmptyBuffer(tui.NewRect(0, 0, 30, 10)), caret: &tui.Position{X: 7, Y: 4}}
+	u := tui.CellUpdate{X: 2, Y: 3, Cell: *o.previous.At(2, 3)}
+	u.Cell.Symbol = "⠹"
+	text := o.spinner(u)
+	if !strings.Contains(text, "⠹") || !strings.HasSuffix(text, "\x1b[5;8H\x1b[?25h") || o.spinner(u) != "" {
+		t.Fatalf("spinner cursor or duplicate output: %q", text)
+	}
+	if diff := tui.Diff(o.previous, tui.EmptyBuffer(o.previous.Area)); len(diff) != 1 || diff[0].Cell.Symbol != " " {
+		t.Fatal("next ordinary repaint would leave old spinner ink")
+	}
+}
+
 func TestBoardRawConsecutiveEscapes(t *testing.T) {
 	esc := tui.KeyInputEvent(tui.KeyCode{Kind: tui.KeyEsc}, tui.KeyModNone)
 	up := tui.KeyInputEvent(tui.KeyCode{Kind: tui.KeyUp}, tui.KeyModNone)

@@ -299,6 +299,46 @@ func TestWorkingUpdatesStayReadableAndLive(t *testing.T) {
 	}
 }
 
+func TestSpinnerUpdateMatchesReplayAndRespectsOwnership(t *testing.T) {
+	a, b := workingSceneTurns(t, &workingTool{name: "Bash", label: "go test", startedAtMS: nowMS() - 12000}, 1)
+	a.focusComposer()
+	prev := b.Draw(160, 40)
+	spin := a.pulse.spinner
+	if spin.glyph == "" {
+		t.Fatal("no spinner in the focused conversation")
+	}
+	now := a.nowMS + uint64(spinnerTick.Milliseconds())
+	if _, ok := b.SpinnerUpdate(a.pulse.base, now); ok {
+		t.Fatal("accepted an unpublished frame")
+	}
+	paint := a.pulse.base.At(spin.at.X, spin.at.Y)
+	paint.Symbol = "X"
+	if _, ok := b.SpinnerUpdate(prev, now); ok {
+		t.Fatal("painted through an overlay")
+	}
+	paint.Symbol = spin.glyph
+	u, ok := b.SpinnerUpdate(prev, now)
+	if !ok || u.X != spin.at.X || u.Y != spin.at.Y {
+		t.Fatalf("missing spinner update at %v", spin.at)
+	}
+	next := b.Animate(now)
+	if changes := tui.Diff(prev, next); len(changes) != 1 || changes[0] != u {
+		t.Fatalf("single-cell update disagrees with replay: %v", changes)
+	}
+	if _, ok := b.SpinnerUpdate(prev, now+80); ok {
+		t.Fatal("updated an obsolete frame")
+	}
+	a.input = nil
+	a.snapshot().Preferences.LiveBoardOff = false
+	if !a.motionEnabled() {
+		t.Fatal("setup must allow the rail to animate")
+	}
+	a.pulse.rail = pulseRail{start: now, duration: 60, area: tui.NewRect(0, 0, 5, 1)}
+	if _, ok := b.SpinnerUpdate(next, now+80); ok {
+		t.Fatal("skipped the final rail repaint")
+	}
+}
+
 func TestWorkingWindowUpdatesAfterCap(t *testing.T) {
 	v := workingView{available: true}
 	for i := 0; i < workingMaxItems; i++ {

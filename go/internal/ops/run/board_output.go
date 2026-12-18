@@ -2,6 +2,7 @@ package run
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/ops"
@@ -38,20 +39,55 @@ func (o *boardOutput) paint(b *ops.BoardSession, frame *tui.Buffer) string {
 			}
 		}
 	}
-	updates := tui.AppendDiff(o.updates, o.previous, frame)
+	updates := appendBoardDiff(o.updates, o.previous, frame)
 	writeLinkedUpdates(&text, updates, links)
 	// Keep the storage until resize, without retaining old cell strings.
 	clear(updates)
 	o.updates = updates[:0]
 	o.previous, o.links = frame, links
-	pos := b.Cursor()
+	return o.finish(&text, b.Cursor())
+}
+
+func (o *boardOutput) spinner(update tui.CellUpdate) string {
+	cell := o.previous.At(update.X, update.Y)
+	if *cell == update.Cell {
+		return ""
+	}
+	*cell = update.Cell
+	var text strings.Builder
+	writeLinkedUpdates(&text, []tui.CellUpdate{update}, o.links)
+	return o.finish(&text, o.caret)
+}
+
+func (o *boardOutput) finish(text *strings.Builder, pos *tui.Position) string {
 	if pos != nil && (text.Len() != 0 || o.caret == nil || *pos != *o.caret) {
-		fmt.Fprintf(&text, "\x1b[%d;%dH\x1b[?25h", pos.Y+1, pos.X+1)
+		fmt.Fprintf(text, "\x1b[%d;%dH\x1b[?25h", pos.Y+1, pos.X+1)
 	} else if pos == nil && o.caret != nil {
 		text.WriteString("\x1b[?25l")
 	}
 	o.caret = pos
 	return text.String()
+}
+
+// A working indicator usually changes just one row. Skip width decoding
+// on equal rows, but diff the entire changed row so wide glyphs, links
+// invalidated above and cells uncovered by a shorter label still repaint.
+func appendBoardDiff(updates []tui.CellUpdate, previous, frame *tui.Buffer) []tui.CellUpdate {
+	if previous == nil || previous.Area != frame.Area {
+		return tui.AppendDiff(updates, previous, frame)
+	}
+	row := frame.Area
+	row.Height = 1
+	for y := range frame.Area.Height {
+		row.Y = frame.Area.Y + y
+		start := int(y) * int(row.Width)
+		end := start + int(row.Width)
+		a, b := previous.Content[start:end], frame.Content[start:end]
+		if !slices.Equal(a, b) {
+			updates = tui.AppendDiff(updates, &tui.Buffer{Area: row, Content: a}, &tui.Buffer{Area: row, Content: b})
+		}
+	}
+	return updates
 }
 
 func writeLinkedUpdates(out *strings.Builder, updates []tui.CellUpdate, links map[tui.Position]string) {

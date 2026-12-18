@@ -63,6 +63,7 @@ type boardLoop struct {
 	apply      func(tui.Event)
 
 	// Terminal and lane hooks; a nil hook does nothing.
+	spin          func(uint64) (bool, error)
 	pulse         func(*tui.Buffer) error
 	submitReads   func(...ops.LaneJob)
 	submitActions func(...ops.LaneJob)
@@ -313,7 +314,19 @@ func (l *boardLoop) run() int {
 		switch wake.kind {
 		case wakeAnimate:
 			started := time.Now()
-			frame := board.Animate(uint64(started.UnixMilli()))
+			now := uint64(started.UnixMilli())
+			if l.spin != nil {
+				handled, err := l.spin(now)
+				if err != nil {
+					return 1
+				}
+				if handled {
+					l.pulses++
+					schedule()
+					goto waitEvent
+				}
+			}
+			frame := board.Animate(now)
 			if frame == nil {
 				animate = nil
 				goto waitEvent
