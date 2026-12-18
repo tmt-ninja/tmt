@@ -50,18 +50,12 @@ func TestRunSuspendedHoldsNoStorageMatchesNative(t *testing.T) {
 	}
 	type runtimeCase struct{ name, executable, rootKey string }
 	runtimes := []runtimeCase{{"go", launcher, flavor.EnvHome}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
-	}
 	results := map[string]string{}
 	for _, rt := range runtimes {
 		t.Run(rt.name+"/launcher_and_child_stop_after_close", func(t *testing.T) {
 			results[rt.name] = runSuspendedStorageOutcome(t, ctx, rt.executable, rt.rootKey, bin)
 			t.Logf("%s: %s", rt.name, results[rt.name])
 		})
-	}
-	if native, ok := results["native"]; ok && native != results["go"] {
-		t.Fatalf("run suspended\nGo:     %s\nnative: %s", results["go"], native)
 	}
 }
 

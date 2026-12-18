@@ -2,20 +2,14 @@ package cli
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"reflect"
-	"regexp"
 	"slices"
 	"testing"
-	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
-	"github.com/tmt-ninja/tmt/go/internal/ports"
-	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
 func TestExtensionHooksConsentMatchesNativeWithPrivateExecutable(t *testing.T) {
@@ -51,15 +45,7 @@ printf 'TMT-HOOKS/1\nlifecycle_observations_v1\ncontext_v1\n'
 	t.Setenv("TMT_HOME", filepath.Join(fixture, "foreign"))
 	t.Setenv(flavor.EnvHome, root)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(fixture, "config"))
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
 
-	// Consent time is the only nondeterministic field for this shared fixture.
-	timeField := regexp.MustCompile(`("consentedAtMs":\s*)[0-9]+`)
-	// Each runtime names its own state root in a message; nothing else differs.
-	normalizeTime := func(data []byte) []byte {
-		data = bytes.ReplaceAll(bytes.ReplaceAll(data, []byte(nativeRoot), []byte("<root>")), []byte(root), []byte("<root>"))
-		return timeField.ReplaceAll(data, []byte("${1}0"))
-	}
 	run := func(status int, args ...string) {
 		t.Helper()
 		args = append([]string{"extension", "hooks"}, args...)
@@ -67,27 +53,6 @@ printf 'TMT-HOOKS/1\nlifecycle_observations_v1\ncontext_v1\n'
 		got := (application{}).run(t.Context(), args, &out, &diag)
 		if got != status {
 			t.Fatalf("Go %v exit %d, want %d: %s%s", args, got, status, out.Bytes(), diag.Bytes())
-		}
-		if native == "" {
-			return
-		}
-		result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
-			Path: native, Args: args, Timeout: 8 * time.Second, MaxOut: 8 << 10,
-			Env: []string{"HOME=" + userHome, "PATH=" + searchPath, "TMUX_TMPDIR=" + privateTmux,
-				"TMT_HOME=" + nativeRoot, "EXPECTED_HOOK_HOME=" + nativeRoot},
-		})
-		if err != nil || result.ExitCode != status {
-			t.Fatalf("native %v exit %d, want %d: %v %s%s", args, result.ExitCode, status, err, result.Stdout, result.Stderr)
-		}
-		var expectedJSON, actualJSON any
-		actual, expected := normalizeTime(out.Bytes()), normalizeTime(result.Stdout)
-		if len(args) == 3 && args[2] == "--json" {
-			expected = bytes.ReplaceAll(expected, []byte("tmt extension hooks"), []byte(flavor.Binary+" extension hooks"))
-		}
-		decoded := json.Unmarshal(actual, &actualJSON) == nil && json.Unmarshal(expected, &expectedJSON) == nil
-		if (decoded && !reflect.DeepEqual(actualJSON, expectedJSON)) ||
-			(!decoded && !bytes.Equal(actual, expected)) || !bytes.Equal(normalizeTime(diag.Bytes()), normalizeTime(result.Stderr)) {
-			t.Fatalf("command %v\nGo: %s%s\nRust: %s%s", args, out.Bytes(), diag.Bytes(), result.Stdout, result.Stderr)
 		}
 	}
 	run(1, "--json")
@@ -132,7 +97,7 @@ printf 'TMT-HOOKS/1\nlifecycle_observations_v1\ncontext_v1\n'
 	rewrite("#!/bin/sh\nexec /bin/sleep 3\n")
 	run(1, "enable", "fixture", "--json")
 	for _, state := range []string{root, nativeRoot} {
-		if _, err := os.Stat(state); !errors.Is(err, os.ErrNotExist) && (state == root || native != "") {
+		if _, err := os.Stat(state); !errors.Is(err, os.ErrNotExist) && (state == root) {
 			t.Fatalf("a refused enable created %s: %v", state, err)
 		}
 	}
@@ -140,19 +105,6 @@ printf 'TMT-HOOKS/1\nlifecycle_observations_v1\ncontext_v1\n'
 
 	run(0, "enable", "fixture", "--json")
 	run(0, "ls")
-	if native != "" {
-		readConsent := func(dir string) []byte {
-			t.Helper()
-			body, err := os.ReadFile(filepath.Join(dir, "extension-hooks.json"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			return normalizeTime(body)
-		}
-		if want, got := readConsent(nativeRoot), readConsent(root); !bytes.Equal(got, want) {
-			t.Fatalf("published consent bytes\nGo: %s\nRust: %s", got, want)
-		}
-	}
 	// Settings the commands must not replace, native extension_hooks.rs:
 	// apply_consent publishes nothing when a disable changes nothing (:200,
 	// tests.rs same_name_mutations_use_current_bytes_and_noops_do_not_publish),
@@ -162,9 +114,6 @@ printf 'TMT-HOOKS/1\nlifecycle_observations_v1\ncontext_v1\n'
 	// without replacing them (:142, invalid_and_unsafe_settings_are_never_
 	// replaced).
 	states := []string{root}
-	if native != "" {
-		states = append(states, nativeRoot)
-	}
 	consent := func(state string) string { return filepath.Join(state, "extension-hooks.json") }
 	snapshot := func() []string {
 		t.Helper()

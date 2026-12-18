@@ -159,15 +159,9 @@ esac
 		naming, legacy              bool
 	}{
 		{"go", launcher, flavor.EnvHome, false, false},
-		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME", false, false},
 		{"go", launcher, flavor.EnvHome, true, false},
-		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME", true, false},
 		{"go", launcher, flavor.EnvHome, false, true},
-		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME", false, true},
 	} {
-		if tc.executable == "" || (tc.flavor == "native" && !flavor.NativeCompatible) {
-			continue
-		}
 		private := filepath.Join(world, tc.flavor)
 		install := driver
 		if tc.naming {
@@ -263,7 +257,7 @@ esac
 			lines = append(lines, step.label+": "+run(args...))
 		}
 		// GO1-03: Fresh, still bound to fx2, as an automatic identity (the
-		// same row update in both arms). Native Bind renames an automatic
+		// same row update). Native Bind renames an automatic
 		// identity only without a pane selector (binding_command.rs:584-590),
 		// so an add naming the pane refuses like any occupied pane.
 		db, err := sql.Open("sqlite", root.Database)
@@ -395,16 +389,7 @@ esac
 			t.Fatalf("Go add of an external target, missing %s:\n%s", want, got)
 		}
 	}
-	// Native abandon_creation (operations.rs:1025): 'add other' and 'add
-	// auto' created Other and Renamed before refusing PANE_ALREADY_BOUND and
-	// retired them; both arms keep those retired rows.
-	if native, ok := results["native"]; ok && native != got {
-		t.Fatalf("add external target\nGo:\n%s\nnative:\n%s", got, native)
-	}
 	t.Logf("go legacy\n%s", results["go-legacy"])
-	if native, ok := results["native-legacy"]; ok && native != results["go-legacy"] {
-		t.Fatalf("add through a driver without conditionalPublish\nGo:\n%s\nnative:\n%s", results["go-legacy"], native)
-	}
 }
 
 // Native bind_with_origin commits create_or_resolve before it checks

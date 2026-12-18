@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -40,14 +39,6 @@ const (
 	callerShellChain    = "71 1 /bin/zsh\n"
 	callerProviderChain = "71 60 /bin/zsh\n60 1 /opt/claude\n"
 )
-
-// withoutCallerKind drops whoami's callerKind member, which the native
-// oracle predates (#7421), before a Go document is compared with native's.
-func withoutCallerKind(document string) string {
-	return callerKindMember.ReplaceAllString(document, "")
-}
-
-var callerKindMember = regexp.MustCompile(`,"callerKind":"(human|agent|unknown)"`)
 
 func callerKindLookup(env map[string]string) func(string) (string, bool) {
 	return func(key string) (string, bool) {

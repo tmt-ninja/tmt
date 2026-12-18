@@ -26,9 +26,6 @@ func TestExchangeSenderInterruptKeepsQueuedReplyMatchesNative(t *testing.T) {
 		t.Fatal(goCLI.err)
 	}
 	t.Run("go", func(t *testing.T) { testExchangeSenderInterrupt(t, goCLI.path) })
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		t.Run("native", func(t *testing.T) { testExchangeSenderInterrupt(t, native) })
-	}
 }
 
 func testExchangeSenderInterrupt(t *testing.T, executable string) {

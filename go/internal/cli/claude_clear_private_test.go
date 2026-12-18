@@ -53,9 +53,6 @@ func pairClaudeSwitchInRun(t *testing.T, step string) {
 	}
 	type runtimeCase struct{ name, executable, rootKey string }
 	runtimes := []runtimeCase{{"go", launcher, flavor.EnvHome}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
-	}
 	const first = "55555555-5555-4555-8555-555555555555"
 	const next = "66666666-6666-4666-8666-666666666666"
 	state := func(runtime, last, bound, remembered string) string {
@@ -68,12 +65,6 @@ func pairClaudeSwitchInRun(t *testing.T, step string) {
 		if step == "clear" {
 			before = `SessionEnd status=0 output=""; `
 			after = state("running", "cleared", next, next)
-			if rt.name == "native" {
-				output = "<tmt>: lifecycle context unavailable; continuing without context.\n"
-				after = state("unknown", "cleared", first, first)
-			}
-		} else if rt.name == "native" {
-			after = state("unknown", "resumed", first, next)
 		}
 		want := fmt.Sprintf("started: %s | callbacks: %sSessionStart status=0 output=%q | cleared: %s", started, before, output, after)
 		got := claudeSwitchOutcome(t, ctx, rt.executable, rt.rootKey, bin, step)

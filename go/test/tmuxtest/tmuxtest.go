@@ -197,10 +197,6 @@ func mustGuard(path string) string {
 	return guarded
 }
 
-// keptTMTVariables are the TMT_ test controls a private server's children
-// still need; every other TMT_ variable belongs to the host agent seat.
-var keptTMTVariables = map[string]bool{"TMT_GO_PARITY_NATIVE": true}
-
 // hostSeat holds the seat variables exactly as the host handed them to this
 // test process, captured before any test can change them.
 var hostSeat = func() map[string]string {
@@ -220,10 +216,7 @@ func inheritedSeatVariable(kv string) bool {
 }
 
 func seatVariable(name string) bool {
-	if strings.HasPrefix(name, "TMT_") {
-		return !keptTMTVariables[name]
-	}
-	for _, prefix := range []string{"CLAUDE", "CODEX_", "PI_", "ANTHROPIC_", "OPENAI_", "GEMINI_"} {
+	for _, prefix := range []string{"TMT_", "CLAUDE", "CODEX_", "PI_", "ANTHROPIC_", "OPENAI_", "GEMINI_"} {
 		if strings.HasPrefix(name, prefix) {
 			return true
 		}

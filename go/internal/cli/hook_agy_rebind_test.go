@@ -27,18 +27,10 @@ import (
 )
 
 func TestPrivateAgyUnboundRememberedStartupMatchesNative(t *testing.T) {
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
-	for _, binary := range []struct{ name, native string }{{"Go", ""}, {"Rust", native}} {
-		t.Run(binary.name, func(t *testing.T) {
-			if binary.name == "Rust" && (!flavor.NativeCompatible || binary.native == "") {
-				t.Skip("nativecompat and configured native oracle required")
-			}
-			testPrivateAgyRebind(t, binary.native)
-		})
-	}
+	testPrivateAgyRebind(t)
 }
 
-func testPrivateAgyRebind(t *testing.T, native string) {
+func testPrivateAgyRebind(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
 	world := t.TempDir()
@@ -46,9 +38,6 @@ func testPrivateAgyRebind(t *testing.T, native string) {
 	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt")
 	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeprovider")
 	executable, prefix := launcher, ""
-	if native != "" {
-		executable, prefix = native, "native-"
-	}
 	root := storagetest.Seed(t, filepath.Join(world, "state"))
 	server := tmuxtest.Start(t)
 	host, err := newTmuxClient()
@@ -56,7 +45,7 @@ func testPrivateAgyRebind(t *testing.T, native string) {
 		t.Fatal(err)
 	}
 	env := append(tmuxtest.GuardEnv(), "HOME="+world, flavor.EnvHome+"="+root.Dir, "PATH="+clitest.ToolPath,
-		"TMT_EXECUTABLE="+launcher, "TMT_GO_AGY_DIGEST_FIXTURE="+world, "TMT_GO_AGY_NATIVE_ORACLE="+native)
+		"TMT_EXECUTABLE="+launcher, "TMT_GO_AGY_DIGEST_FIXTURE="+world)
 	pane, err := host.Launch(ctx, ports.LaunchSpec{
 		Server: server.Socket, Session: "t", Window: "agy-rebind", Dir: world,
 		Command: ports.ProcessSpec{Path: "/bin/sh",
@@ -200,39 +189,37 @@ func testPrivateAgyRebind(t *testing.T, native string) {
 		t.Fatalf("forged callback = %s, %v", forged.Stdout, err)
 	}
 
-	if native == "" {
-		// Force the selection to change after reserve, before activation.
-		// The real private publication is compensated through the same binder.
-		var candidate *core.ResumeSnapshot
-		if err := store.Read(ctx, func(tx ports.StoreTx) error {
-			var err error
-			candidate, err = tx.Bindings().ReadRememberedStart(core.DriverAgy, session)
-			return err
-		}); err != nil || candidate == nil {
-			t.Fatalf("candidate = %+v, %v", candidate, err)
-		}
-		binder := newBindingCLI(store, nil)
-		paneProcess := probe.Panes[0]
-		claim := callerClaim{pane: pane, serverPID: probe.Server.PID, server: probe.Server,
-			process: core.ProcessIncarnation{PID: paneProcess.PID, StartIdentity: *paneProcess.Incarnation}}
-		selection := bindingSelection{id: owner.ID, rememberedStart: candidate}
-		drift := func() {
-			execSQL("UPDATE identity_session_preferences SET provider_session_id='drift' WHERE identity_id=?", owner.ID)
-		}
-		drift()
-		if _, failure := binder.bind(ctx, pane, claim, selection); failure == nil || metadata() != "" {
-			t.Fatalf("drifted reservation = %+v, marker = %q", failure, metadata())
-		}
-		exactCount("SELECT count(*) FROM binding_reservations", 0)
-		execSQL("UPDATE identity_session_preferences SET provider_session_id=? WHERE identity_id=?", session, owner.ID)
-		binder.host = publishMarkedHost{Client: host, beforePublish: drift}
-		if _, failure := binder.bind(ctx, pane, claim, selection); failure == nil || metadata() != "" {
-			t.Fatalf("drifted activation = %+v, marker = %q", failure, metadata())
-		}
-		exactCount("SELECT count(*) FROM bindings", 0)
-		exactCount("SELECT count(*) FROM binding_reservations", 0)
-		execSQL("UPDATE identity_session_preferences SET provider_session_id=? WHERE identity_id=?", session, owner.ID)
+	// Force the selection to change after reserve, before activation.
+	// The real private publication is compensated through the same binder.
+	var candidate *core.ResumeSnapshot
+	if err := store.Read(ctx, func(tx ports.StoreTx) error {
+		var err error
+		candidate, err = tx.Bindings().ReadRememberedStart(core.DriverAgy, session)
+		return err
+	}); err != nil || candidate == nil {
+		t.Fatalf("candidate = %+v, %v", candidate, err)
 	}
+	binder := newBindingCLI(store, nil)
+	paneProcess := probe.Panes[0]
+	claim := callerClaim{pane: pane, serverPID: probe.Server.PID, server: probe.Server,
+		process: core.ProcessIncarnation{PID: paneProcess.PID, StartIdentity: *paneProcess.Incarnation}}
+	selection := bindingSelection{id: owner.ID, rememberedStart: candidate}
+	drift := func() {
+		execSQL("UPDATE identity_session_preferences SET provider_session_id='drift' WHERE identity_id=?", owner.ID)
+	}
+	drift()
+	if _, failure := binder.bind(ctx, pane, claim, selection); failure == nil || metadata() != "" {
+		t.Fatalf("drifted reservation = %+v, marker = %q", failure, metadata())
+	}
+	exactCount("SELECT count(*) FROM binding_reservations", 0)
+	execSQL("UPDATE identity_session_preferences SET provider_session_id=? WHERE identity_id=?", session, owner.ID)
+	binder.host = publishMarkedHost{Client: host, beforePublish: drift}
+	if _, failure := binder.bind(ctx, pane, claim, selection); failure == nil || metadata() != "" {
+		t.Fatalf("drifted activation = %+v, marker = %q", failure, metadata())
+	}
+	exactCount("SELECT count(*) FROM bindings", 0)
+	exactCount("SELECT count(*) FROM binding_reservations", 0)
+	execSQL("UPDATE identity_session_preferences SET provider_session_id=? WHERE identity_id=?", session, owner.ID)
 
 	oldPaneID := strings.TrimSpace(server.Run("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "t:", "/bin/cat"))
 	oldPane := ports.PaneRef{Server: server.Socket, PaneID: oldPaneID}
@@ -259,25 +246,23 @@ func testPrivateAgyRebind(t *testing.T, native string) {
 	} else if state, _ := core.EvaluateBinding(owner, &old, fresh); state != core.BindingActive {
 		t.Fatal("active prior attachment lost its marker")
 	}
-	if native == "" {
-		var candidate *core.ResumeSnapshot
-		if err := store.Read(ctx, func(tx ports.StoreTx) error {
-			var err error
-			candidate, err = tx.Bindings().ReadRememberedStart(core.DriverAgy, session)
-			return err
-		}); err != nil || candidate == nil || candidate.PriorBinding == nil {
-			t.Fatalf("prior candidate = %+v: %v", candidate, err)
-		}
-		// The original pane is proved lost, but its saved row changed
-		// after the remembered-session selection.
-		execSQL("UPDATE bindings SET pane_incarnation='replacement-start',last_verified_at='2101' WHERE id=?", old.ID)
-		binder := newBindingCLI(store, nil)
-		if _, err := binder.reconcilePriorBinding(ctx, bindingSelection{id: owner.ID, rememberedStart: candidate}, candidate, core.EndpointProbe{State: core.EndpointProbeDead}); err == nil {
-			t.Fatal("stale observation detached a changed binding")
-		}
-		exactCount("SELECT count(*) FROM bindings WHERE pane_incarnation='replacement-start' AND last_verified_at='2101'", 1)
-		execSQL("UPDATE bindings SET pane_incarnation=? WHERE id=?", *old.PaneIncarnation, old.ID)
+	candidate = nil
+	if err := store.Read(ctx, func(tx ports.StoreTx) error {
+		var err error
+		candidate, err = tx.Bindings().ReadRememberedStart(core.DriverAgy, session)
+		return err
+	}); err != nil || candidate == nil || candidate.PriorBinding == nil {
+		t.Fatalf("prior candidate = %+v: %v", candidate, err)
 	}
+	// The original pane is proved lost, but its saved row changed
+	// after the remembered-session selection.
+	execSQL("UPDATE bindings SET pane_incarnation='replacement-start',last_verified_at='2101' WHERE id=?", old.ID)
+	binder = newBindingCLI(store, nil)
+	if _, err := binder.reconcilePriorBinding(ctx, bindingSelection{id: owner.ID, rememberedStart: candidate}, candidate, core.EndpointProbe{State: core.EndpointProbeDead}); err == nil {
+		t.Fatal("stale observation detached a changed binding")
+	}
+	exactCount("SELECT count(*) FROM bindings WHERE pane_incarnation='replacement-start' AND last_verified_at='2101'", 1)
+	execSQL("UPDATE bindings SET pane_incarnation=? WHERE id=?", *old.PaneIncarnation, old.ID)
 	server.Run("kill-pane", "-t", oldPaneID)
 	waitForPrivateFake(t, ctx, func() (bool, error) {
 		observation, err := host.ProbeBindings(ctx, old.Server, []string{old.PaneID})

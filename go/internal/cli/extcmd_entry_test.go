@@ -92,19 +92,6 @@ func TestAdapterCommandEntry(t *testing.T) {
 	if code != 1 || string(out) == prefixWant {
 		t.Fatalf("option value incorrectly selected an extension: %d, %q", code, out)
 	}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		cmd := exec.CommandContext(t.Context(), native, "--json", "fixture", "--")
-		cmd.Dir = root
-		cmd.Env = append(tmuxtest.GuardEnv(), "HOME="+root, "TMT_HOME="+goHome,
-			"XDG_CONFIG_HOME="+filepath.Join(root, "config"), "PATH="+bin)
-		var diagnostic bytes.Buffer
-		cmd.Stderr = &diagnostic
-		data, err := clitest.Output(cmd)
-		status, ok := err.(*exec.ExitError)
-		if !ok || status.ExitCode() != 1 || diagnostic.Len() != 0 || string(data) != prefixWant {
-			t.Fatalf("native prefix refusal = %s %s (%v)", data, &diagnostic, err)
-		}
-	}
 	missing := func(name, tip, tail string) string {
 		message := "error: unrecognized subcommand '" + name + "'\n"
 		if tip != "" {
@@ -150,19 +137,6 @@ func TestAdapterCommandEntry(t *testing.T) {
 		if code != tc.status || string(out) != tc.stdout || stderr != tc.stderr {
 			t.Errorf("missing extension %q = %d %q %q; want %d %q %q", tc.args, code, out, stderr, tc.status, tc.stdout, tc.stderr)
 		}
-		if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-			cmd := exec.CommandContext(t.Context(), native, tc.args...)
-			cmd.Dir = root
-			cmd.Env = append(tmuxtest.GuardEnv(), "HOME="+root, "TMT_HOME="+goHome,
-				"XDG_CONFIG_HOME="+filepath.Join(root, "config"), "PATH="+bin)
-			var diagnostic bytes.Buffer
-			cmd.Stderr = &diagnostic
-			data, err := clitest.Output(cmd)
-			if status, ok := err.(*exec.ExitError); !ok || status.ExitCode() != tc.status ||
-				string(data) != tc.stdout || diagnostic.String() != tc.stderr {
-				t.Errorf("native missing extension %q = %q %q (%v)", tc.args, data, diagnostic.String(), err)
-			}
-		}
 	}
 
 	for _, tc := range []struct{ name, usage string }{{"identity", "identity"}, {"list", "ls"}} {
@@ -189,18 +163,6 @@ func TestAdapterCommandEntry(t *testing.T) {
 		"ignored: reserved core command", "not installed"} {
 		if !strings.Contains(rows, present) {
 			t.Fatalf("missing %q in extension help: %s", present, rows)
-		}
-	}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		cmd := exec.CommandContext(t.Context(), native, "help")
-		cmd.Dir = root
-		cmd.Env = append(tmuxtest.GuardEnv(), "HOME="+root, "TMT_HOME="+goHome,
-			"XDG_CONFIG_HOME="+filepath.Join(root, "config"), "PATH="+bin)
-		var diagnostic bytes.Buffer
-		cmd.Stderr = &diagnostic
-		data, err := clitest.Output(cmd)
-		if err != nil || diagnostic.Len() != 0 || section(data) != rows {
-			t.Fatalf("native extension help differs: %s %s (%v), Go rows %s", data, &diagnostic, err, rows)
 		}
 	}
 	const storageRoot = `{"version":1,"operation":"storage.root","input":{}}`

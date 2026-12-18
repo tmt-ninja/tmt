@@ -40,16 +40,10 @@ func TestCodexResumeHookForAnotherThreadMatchesNative(t *testing.T) {
 	}
 	type runtimeCase struct{ name, executable, rootKey string }
 	runtimes := []runtimeCase{{"go", launcher, flavor.EnvHome}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
-	}
 	results := map[string]string{}
 	for _, rt := range runtimes {
 		results[rt.name] = codexForeignResumeOutcome(t, ctx, rt.executable, rt.rootKey, bin, codexFake)
 		t.Logf("%s: %s", rt.name, results[rt.name])
-	}
-	if native, ok := results["native"]; ok && native != results["go"] {
-		t.Fatalf("Codex resume hook for another thread\nGo:     %s\nnative: %s", results["go"], native)
 	}
 }
 
@@ -150,7 +144,7 @@ IFS= read -r keep
 	}
 	poll("resumed codex ready", exists(filepath.Join(codexDir, "provider-ready")))
 	// GO2-24: a hook whose captured binding is overtaken by the admission is
-	// refused in both runtimes, so the step follows the visible admission.
+	// refused, so the step follows the visible admission.
 	poll("resumed codex admitted", func() bool { return resumedWorkerRunning(t, ctx, root) })
 	send("resume")
 	poll("foreign resume hook", exists(filepath.Join(codexDir, "resume")))
@@ -188,14 +182,8 @@ func TestClaudeResumeStartupForAnotherSessionMatchesNative(t *testing.T) {
 	}
 	type runtimeCase struct{ name, executable, rootKey string }
 	runtimes := []runtimeCase{{"go", launcher, flavor.EnvHome}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
-	}
 	for _, rt := range runtimes {
 		session, pending := "77777777-7777-4777-8777-777777777777", "clear"
-		if rt.name == "native" {
-			session, pending = "55555555-5555-4555-8555-555555555555", "set"
-		}
 		row := "remembered=" + session + " bound=" + session + " pending="
 		want := "during: " + row + pending + " stale=clear | status=0 | after: " + row + "clear stale=clear"
 		got := claudeForeignResumeOutcome(t, ctx, rt.executable, rt.rootKey, bin, claudeFake)

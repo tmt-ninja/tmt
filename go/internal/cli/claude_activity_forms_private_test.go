@@ -23,7 +23,7 @@ import (
 // activity-hooks.e2e's 'Claude form hooks record forms that close with
 // waiting' (#6424), for what that row cannot show: after each hook of an
 // independently started Claude, the stored activity and the provider_forms
-// rows on both arms. Native: provider_hook_command.rs observe_activity_event
+// rows. Native: provider_hook_command.rs observe_activity_event
 // :2473-2512 and the form record :2917-2980; hook_protocol.rs :152-175;
 // provider_form.rs decode_claude.
 //
@@ -48,9 +48,6 @@ func TestClaudeActivityEventsStoreFormsLikeNative(t *testing.T) {
 	buildPrivateFixture(t, ctx, claudeFake, "../../test/fixtures/fakeclaude")
 	type runtimeCase struct{ name, executable string }
 	runtimes := []runtimeCase{{"go", launcher}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		runtimes = append(runtimes, runtimeCase{"native", native})
-	}
 	results := map[string][]string{}
 	for _, rt := range runtimes {
 		results[rt.name], _ = claudeFormStepOutcomes(t, ctx, bin, rt.executable, claudeFake, trace, false)
@@ -82,20 +79,6 @@ func TestClaudeActivityEventsStoreFormsLikeNative(t *testing.T) {
 	for _, step := range []int{7, 9, 10} {
 		if line := results["go"][step-1]; !strings.Contains(line, " tmux=none ") {
 			t.Errorf("Go step %d issued tmux commands: %s", step, line)
-		}
-	}
-	if native, ok := results["native"]; ok {
-		for i := range max(len(native), len(results["go"])) {
-			var g, n string
-			if i < len(results["go"]) {
-				g = results["go"][i]
-			}
-			if i < len(native) {
-				n = native[i]
-			}
-			if g != n {
-				t.Errorf("step %d\nGo:     %s\nnative: %s", i+1, g, n)
-			}
 		}
 	}
 }
@@ -147,27 +130,9 @@ func TestClaudeActivityThroughALinkedTmuxSocketMatchesNative(t *testing.T) {
 	}
 	// Go checks the claim as native does, with one display-message, before
 	// it would list anything (cli/caller.go, the callback route's claim
-	// check): the same command on both arms.
+	// check): the same command.
 	goLines, goIssued := claudeFormStepOutcomes(t, ctx, bin, launcher, claudeFake, trace, true)
 	check("go", goLines, goIssued, "display-message")
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
-	if !flavor.NativeCompatible || native == "" {
-		return
-	}
-	nativeLines, nativeIssued := claudeFormStepOutcomes(t, ctx, bin, native, claudeFake, trace, true)
-	check("native", nativeLines, nativeIssued, "display-message")
-	for i := range max(len(nativeLines), len(goLines)) {
-		var g, n string
-		if i < len(goLines) {
-			g = goLines[i]
-		}
-		if i < len(nativeLines) {
-			n = nativeLines[i]
-		}
-		if g != n {
-			t.Errorf("step %d\nGo:     %s\nnative: %s", i+1, g, n)
-		}
-	}
 }
 
 // With linked set, the provider is started with a TMUX whose socket path is
@@ -368,9 +333,6 @@ func TestLaunchedClaudeActivityEventsStoreFormsLikeNative(t *testing.T) {
 	tmuxtest.TraceWrapper(t, bin)
 	type runtimeCase struct{ name, executable, rootKey string }
 	runtimes := []runtimeCase{{"go", launcher, flavor.EnvHome}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
-	}
 	results := map[string][]string{}
 	for _, rt := range runtimes {
 		results[rt.name] = launchedClaudeFormOutcomes(t, ctx, rt.executable, rt.rootKey, bin, claudeFake)
@@ -382,20 +344,6 @@ func TestLaunchedClaudeActivityEventsStoreFormsLikeNative(t *testing.T) {
 		"working kinds=[question permission]", "waiting kinds=[planApproval]"} {
 		if line := results["go"][i]; !strings.Contains(line, " activity="+state+" ") {
 			t.Errorf("Go %s\nwant activity=%s", line, state)
-		}
-	}
-	if native, ok := results["native"]; ok {
-		for i := range max(len(native), len(results["go"])) {
-			var g, n string
-			if i < len(results["go"]) {
-				g = results["go"][i]
-			}
-			if i < len(native) {
-				n = native[i]
-			}
-			if g != n {
-				t.Errorf("step %d\nGo:     %s\nnative: %s", i+1, g, n)
-			}
 		}
 	}
 }

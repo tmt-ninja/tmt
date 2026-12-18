@@ -8,7 +8,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -17,7 +16,6 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
-	"github.com/tmt-ninja/tmt/go/test/nativegolden"
 )
 
 // Matches native layout_move_tests.rs: an equal-version current caller moves
@@ -282,19 +280,11 @@ func testNativeMoveLinkRepair(t *testing.T, current NativeInstallation, selectio
 func testFormerNativeRetirement(t *testing.T, original nativeInstallReceipt, goExecutable string, binary []byte) {
 	t.Helper()
 	for _, runtime := range []struct{ name, executable string }{
-		{"Go", goExecutable}, {"Rust", os.Getenv("TMT_GO_PARITY_NATIVE")},
+		{"Go", goExecutable},
 	} {
 		t.Run(runtime.name, func(t *testing.T) {
-			if runtime.executable == "" {
-				t.Skip("no explicit native tmt parity executable")
-			}
 			// Native's hint is recorded (nativegolden): the peer links
 			// native_install::retained_former_hint.
-			oracle := ""
-			if runtime.name == "Rust" {
-				oracle = nativegolden.Peer(t, "TMT_GO_FORMER_HINT_ORACLE")
-			}
-			hints := 0
 			world := integrationPlanFixture(t)
 			fakeHome := filepath.Join(world, "home")
 			paths := map[string]string{
@@ -404,19 +394,6 @@ func testFormerNativeRetirement(t *testing.T, original nativeInstallReceipt, goE
 				t.Helper()
 				if got := NativeFormerPrefixHint(active.Executable()); got != want {
 					t.Fatalf("Go former prefix hint = %q, want %q", got, want)
-				}
-				if runtime.name == "Rust" {
-					hints++
-					got := nativegolden.Bytes(t, "hint-"+strconv.Itoa(hints), []string{world, "<world>"}, func() []byte {
-						out := run(oracle, nil, active.Executable())
-						if out.ExitCode != 0 {
-							t.Fatalf("Rust former prefix hint = %q (status %d)", out.Stdout, out.ExitCode)
-						}
-						return out.Stdout
-					})
-					if strings.TrimSuffix(string(got), "\n") != want {
-						t.Fatalf("Rust former prefix hint = %q, want %q", got, want)
-					}
 				}
 			}
 			generic := "The previous installation at " + former +

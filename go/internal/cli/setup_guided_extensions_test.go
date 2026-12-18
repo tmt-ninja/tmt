@@ -6,16 +6,12 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
-	"strings"
 	"testing"
-	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
-	"github.com/tmt-ninja/tmt/go/internal/ports"
-	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
 func TestGuidedExtensionSelectionMatchesNative(t *testing.T) {
@@ -106,38 +102,6 @@ func TestGuidedExtensionPreviewMatchesNative(t *testing.T) {
 		if !reflect.DeepEqual(rows, wantRows) || !reflect.DeepEqual(diagnostics, wantDiagnostics) || plan.current() {
 			t.Fatalf("preview rows = %v, want %v\ndiagnostics = %v, want %v", rows, wantRows, diagnostics, wantDiagnostics)
 		}
-		t.Run("native", func(t *testing.T) {
-			native := os.Getenv("TMT_GO_PARITY_NATIVE")
-			if native == "" {
-				t.Skip("native setup preview executable unavailable")
-			}
-			environment := make([]string, 0, len(env))
-			for key, value := range env {
-				environment = append(environment, key+"="+value)
-			}
-			out, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
-				Path: native, Args: []string{"setup"}, Env: environment, Dir: world, Timeout: 10 * time.Second, MaxOut: 64 << 10,
-			})
-			stdout, stderr := string(out.Stdout), string(out.Stderr)
-			if err != nil || out.ExitCode != 1 || out.Truncated || !strings.Contains(stderr, "pass --yes to apply the plan") {
-				t.Fatalf("native preview: exit=%d stdout=%q stderr=%q error=%v", out.ExitCode, stdout, stderr, err)
-			}
-			var nativeRows []string
-			for line := range strings.Lines(stdout) {
-				line = strings.TrimSpace(line)
-				if strings.HasPrefix(line, "[x]") {
-					nativeRows = append(nativeRows, line)
-				}
-			}
-			if !reflect.DeepEqual(nativeRows, rows) {
-				t.Fatalf("native preview rows = %v, want %v\nstdout=%q", nativeRows, rows, stdout)
-			}
-			for _, text := range diagnostics {
-				if !strings.Contains(stdout, text) {
-					t.Fatalf("missing native diagnostic %q in %q", text, stdout)
-				}
-			}
-		})
 		if after := snapshotInstallFixture(t, world); !reflect.DeepEqual(before, after) {
 			t.Fatal("official extension preview changed the private namespace")
 		}

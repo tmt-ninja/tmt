@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -79,12 +78,6 @@ func TestIdentityContextRequestsProcessPromptAttention(t *testing.T) {
 		t.Run(provider, func(t *testing.T) {
 			t.Parallel()
 			forEachCLIRuntime(t, func(t *testing.T, w *cliProcessWorld) {
-				if w.executable == os.Getenv("TMT_GO_PARITY_NATIVE") {
-					// The e2e case ran only against go/bin/tmt. The frozen native
-					// binary admits no prompt from another session, so it has no
-					// context to follow across the change this case is about.
-					t.Skip("Go behavior: prompt context across a verified session change")
-				}
 				scenario := w.providerScenario()
 				// Publish the private server's TMT metadata before probing an unbound runtime pane.
 				scenario.owner().jsonCommand("name", "Fixture Owner", "-s")

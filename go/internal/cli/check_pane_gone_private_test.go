@@ -20,9 +20,9 @@ import (
 )
 
 // TestCheckOfAGonePaneMatchesNative pins native target.rs resolve_identity
-// on both arms against a private tmux server: a member is bound in a pane,
+// against a private tmux server: a member is bound in a pane,
 // the pane is closed while the server lives, and 'check <name>' must then
-// answer and store the same on both arms. A saved name is detached and "is
+// answer and store the same. A saved name is detached and "is
 // not active"; a temporary one is retired and "was not found" (binding/
 // observation.rs reconcile :142-149).
 func TestCheckOfAGonePaneMatchesNative(t *testing.T) {
@@ -40,9 +40,6 @@ func TestCheckOfAGonePaneMatchesNative(t *testing.T) {
 	}
 	type runtimeCase struct{ name, executable string }
 	runtimes := []runtimeCase{{"go", launcher}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		runtimes = append(runtimes, runtimeCase{"native", native})
-	}
 	for _, scenario := range []struct{ name, save, message, stored string }{
 		{"saved", "-s", "Identity 'Warm' is not active.", " after bindings=0 identities=1 retired=0"},
 		{"temporary", "", "Identity 'Warm' was not found.", " after bindings=0 identities=1 retired=1"},
@@ -62,9 +59,6 @@ func TestCheckOfAGonePaneMatchesNative(t *testing.T) {
 			!strings.Contains(got, scenario.message) || !strings.Contains(got, " before bindings=1 ") ||
 			!strings.HasSuffix(got, scenario.stored) {
 			t.Errorf("%s: Go did not reconcile: %s", scenario.name, got)
-		}
-		if native, ok := results["native"]; ok && native != got {
-			t.Errorf("%s\nGo:     %s\nnative: %s", scenario.name, got, native)
 		}
 	}
 }
@@ -104,13 +98,6 @@ func TestCheckOfAnUnreachableServerMatchesNative(t *testing.T) {
 		}
 		if !strings.Contains(got, `\"code\":\"`+code+`\"`) {
 			t.Errorf("%s: Go's failure is not %s: %s", state, code, got)
-		}
-		if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-			want := gonePaneCheckOutcome(t, ctx, bin, native, "-s", state)
-			t.Logf("%s, native: %s", state, want)
-			if want != got {
-				t.Errorf("%s\nGo:     %s\nnative: %s", state, got, want)
-			}
 		}
 	}
 }

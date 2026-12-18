@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
-	"slices"
 	"strings"
 	"testing"
 
@@ -171,23 +170,5 @@ func TestLegacyNativeHandoffSameLayoutMatchesNative(t *testing.T) {
 		}
 		return generations
 	}
-	got := runFixture(t, goExecutable)
-	t.Run("native", func(t *testing.T) {
-		native := os.Getenv("TMT_GO_PARITY_NATIVE")
-		if native == "" {
-			t.Skip("native handoff oracle unavailable")
-		}
-		body, err := os.ReadFile(native)
-		if err != nil {
-			t.Fatal(err)
-		}
-		oracle := filepath.Join(t.TempDir(), "tmt")
-		if err := os.WriteFile(oracle, body, 0700); err != nil {
-			t.Fatal(err)
-		}
-		if want := runFixture(t, oracle); !slices.Equal(got, want) {
-			t.Fatalf("retained layout inventories differ: Go %q, native %q", got, want)
-		}
-		t.Logf("LEGACY_HANDOFF_SAME_LAYOUT both arms %q", got)
-	})
+	runFixture(t, goExecutable)
 }

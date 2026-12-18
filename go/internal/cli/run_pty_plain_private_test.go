@@ -41,9 +41,6 @@ func TestRunPTYPlainProgramMatchesNative(t *testing.T) {
 	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt")
 	type runtimeCase struct{ name, executable, rootKey string }
 	runtimes := []runtimeCase{{"go", launcher, flavor.EnvHome}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
-	}
 	modes := []string{"plain", "basic", "early"}
 	results := map[string]map[string]string{}
 	for _, rt := range runtimes {
@@ -63,13 +60,6 @@ func TestRunPTYPlainProgramMatchesNative(t *testing.T) {
 		for _, part := range parts {
 			if !strings.Contains(results["go"][mode], part) {
 				t.Fatalf("Go run --host pty %s = %s; missing %q", mode, results["go"][mode], part)
-			}
-		}
-	}
-	if native, ok := results["native"]; ok {
-		for _, mode := range modes {
-			if native[mode] != results["go"][mode] {
-				t.Fatalf("run --host pty %s\nGo:     %s\nnative: %s", mode, results["go"][mode], native[mode])
 			}
 		}
 	}

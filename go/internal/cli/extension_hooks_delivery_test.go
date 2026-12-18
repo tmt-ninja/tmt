@@ -37,9 +37,6 @@ func forEachHookDeliveryRuntime(t *testing.T, verify func(*testing.T, string, st
 		t.Fatal(build.err)
 	}
 	t.Run("go", func(t *testing.T) { verify(t, build.path, flavor.EnvHome) })
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); native != "" {
-		t.Run("native", func(t *testing.T) { verify(t, native, "TMT_HOME") })
-	}
 }
 
 func verifyCommittedHookDelivery(t *testing.T, executable, rootEnv string, framed bool) {

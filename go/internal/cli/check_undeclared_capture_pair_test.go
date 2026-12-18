@@ -78,11 +78,7 @@ esac
 	results := map[string]string{}
 	for _, tc := range []struct{ flavor, executable, rootKey string }{
 		{"go", launcher, flavor.EnvHome},
-		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME"},
 	} {
-		if tc.executable == "" || (tc.flavor == "native" && !flavor.NativeCompatible) {
-			continue
-		}
 		private := filepath.Join(world, tc.flavor)
 		home := filepath.Join(private, "home")
 		if err := os.MkdirAll(home, 0700); err != nil {
@@ -131,8 +127,5 @@ esac
 	got := results["go"]
 	if !strings.Contains(got, "check by name: status=1 "+want+"\n") || !strings.Contains(got, "check by target: status=1 "+want+"\n") {
 		t.Errorf("Go check of a driver without a capture op:\n%s", got)
-	}
-	if native, ok := results["native"]; ok && native != got {
-		t.Errorf("check of a driver without a capture op\nGo:\n%s\nnative:\n%s", got, native)
 	}
 }

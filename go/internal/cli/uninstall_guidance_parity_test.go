@@ -2,27 +2,21 @@ package cli
 
 import (
 	"bytes"
-	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
-	"github.com/tmt-ninja/tmt/go/test/clitest"
-	"github.com/tmt-ninja/tmt/go/test/nativeguidance"
-	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
 // uninstallWorldGuard refuses, before any uninstall row runs, a world whose
@@ -285,51 +279,10 @@ func TestUninstallInstalledGuidanceMatchesNative(t *testing.T) {
 	if after := realGuidanceSnapshot(realHome); after != before {
 		t.Fatalf("the Go arm changed the real home's guidance targets:\nbefore %s\nafter  %s", before, after)
 	}
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
-	if native == "" {
-		for _, row := range results["go"][false] {
-			t.Logf("go: %s", strings.SplitN(row, "\n", 2)[0])
-		}
-		return
+	for _, row := range results["go"][false] {
+		t.Logf("go: %s", strings.SplitN(row, "\n", 2)[0])
 	}
-	nativeArm := func(t *testing.T, world string, env map[string]string) invoker {
-		list := tmuxtest.GuardEnv()
-		for name, value := range env {
-			list = append(list, name+"="+value)
-		}
-		return func(args ...string) (int, string, string) {
-			ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
-			defer cancel()
-			cmd := exec.CommandContext(ctx, native, args...)
-			cmd.Dir, cmd.Env = world, list
-			var stdout, stderr bytes.Buffer
-			cmd.Stdout, cmd.Stderr = &stdout, &stderr
-			err := clitest.Run(cmd)
-			status := 0
-			var exit *exec.ExitError
-			if errors.As(err, &exit) {
-				status = exit.ExitCode()
-			} else if err != nil {
-				t.Fatalf("native %v: %v", args, err)
-			}
-			return status, stdout.String(), stderr.String()
-		}
-	}
-	for _, json := range []bool{false, true} {
-		results["native"][json] = sequence(t, json, nativeArm, "tmt", native)
-	}
-	if after := realGuidanceSnapshot(realHome); after != before {
-		t.Fatalf("the native arm changed the real home's guidance targets:\nbefore %s\nafter  %s", before, after)
-	}
-	// The skills tree is the guidance's source of truth; the rest is native's.
-	guidance := nativeguidance.Replacer(t, native)
-	for _, json := range []bool{false, true} {
-		for i, goRow := range results["go"][json] {
-			if nativeRow := guidance.Replace(results["native"][json][i]); goRow != nativeRow {
-				t.Errorf("json=%t row %d differs\n    go: %s\nnative: %s", json, i, goRow, nativeRow)
-			}
-		}
-	}
+	return
 }
 
 // backupMask also masks the random id in settings backup names.

@@ -5,7 +5,6 @@ package cli
 import (
 	"context"
 	"errors"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
@@ -30,9 +29,6 @@ func TestInboxLimitBoundsMatchNative(t *testing.T) {
 	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt")
 	type runtimeCase struct{ name, executable, rootKey string }
 	runtimes := []runtimeCase{{"go", launcher, flavor.EnvHome}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
-	}
 	results := map[string]map[string]string{}
 	for _, rt := range runtimes {
 		world := t.TempDir()
@@ -59,9 +55,6 @@ func TestInboxLimitBoundsMatchNative(t *testing.T) {
 	for limit, got := range results["go"] {
 		if strings.HasPrefix(got, "status=0") {
 			t.Fatalf("Go inbox --limit %s was accepted: %s", limit, got)
-		}
-		if native, ok := results["native"]; ok && native[limit] != got {
-			t.Fatalf("inbox --limit %s\nGo:     %s\nnative: %s", limit, got, native[limit])
 		}
 	}
 }

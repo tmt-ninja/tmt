@@ -21,7 +21,7 @@ import (
 // locator, an approved external host's caller pane is the implicit caller of
 // identity_context (native caller_context::host, Host::for_caller with the
 // approved drivers). An unmarked pane sends anonymously; once the pane is
-// bound, whoami and talk attribute the caller on both runtimes.
+// bound, whoami and talk attribute the caller.
 func TestImplicitExternalCallerAttributesSenderMatchesNative(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
@@ -30,9 +30,6 @@ func TestImplicitExternalCallerAttributesSenderMatchesNative(t *testing.T) {
 	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt")
 	type runtimeCase struct{ name, executable, rootKey string }
 	runtimes := []runtimeCase{{"go", launcher, flavor.EnvHome}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
-	}
 	results := map[string]string{}
 	type shape struct {
 		name, capabilities string
@@ -110,9 +107,6 @@ func TestImplicitExternalCallerAttributesSenderMatchesNative(t *testing.T) {
 		if !strings.Contains(results["go"], want) {
 			t.Fatalf("Go implicit external caller, missing %s:\n%s", want, results["go"])
 		}
-	}
-	if native, ok := results["native"]; ok && native != withoutCallerKind(results["go"]) {
-		t.Fatalf("implicit external caller\nGo:\n%s\nnative:\n%s", results["go"], native)
 	}
 }
 

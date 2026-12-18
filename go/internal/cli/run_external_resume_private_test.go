@@ -41,9 +41,6 @@ func TestResumeInHerdrPaneMatchesNative(t *testing.T) {
 	buildPrivateFixture(t, ctx, filepath.Join(bin, "claude"), "../../test/fixtures/fakeclaude")
 	type runtimeCase struct{ name, executable, rootKey string }
 	runtimes := []runtimeCase{{"go", launcher, flavor.EnvHome}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
-	}
 	plan := []herdrStep{
 		{tag: "tmux", argv: "run --save -- Member claude", steps: []string{"startup"}},
 		{tag: "herdr", argv: "resume --host herdr Member"},
@@ -67,9 +64,6 @@ func TestResumeInHerdrPaneMatchesNative(t *testing.T) {
 		if !strings.Contains(strings.Join(results["go"], "\n"), want) {
 			t.Fatalf("Go resume in herdr = %q; missing %q", results["go"], want)
 		}
-	}
-	if native, ok := results["native"]; ok && strings.Join(native, "\n") != strings.Join(results["go"], "\n") {
-		t.Fatalf("resume in herdr\nGo:     %q\nnative: %q", results["go"], native)
 	}
 }
 
@@ -159,9 +153,6 @@ func TestClaudeCallbacksInHerdrPaneMatchNative(t *testing.T) {
 	buildPrivateFixture(t, ctx, filepath.Join(bin, "claude"), "../../test/fixtures/fakeclaude")
 	type runtimeCase struct{ name, executable, rootKey string }
 	runtimes := []runtimeCase{{"go", launcher, flavor.EnvHome}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
-	}
 	plan := []herdrStep{
 		{tag: "herdr", argv: "run --host herdr --save -- Member claude", steps: []string{"startup"}},
 		{tag: "herdr", argv: "resume"},
@@ -178,9 +169,6 @@ func TestClaudeCallbacksInHerdrPaneMatchNative(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Fatalf("Go Claude callbacks in herdr = %q; missing %q", results["go"], want)
 		}
-	}
-	if native, ok := results["native"]; ok && strings.Join(native, "\n") != got {
-		t.Fatalf("Claude callbacks in herdr\nGo:     %q\nnative: %q", results["go"], native)
 	}
 }
 
@@ -203,9 +191,6 @@ func TestRememberedClaudeStartInHerdrPaneRebindsMatchesNative(t *testing.T) {
 	buildPrivateFixture(t, ctx, filepath.Join(bin, "claude"), "../../test/fixtures/fakeclaude")
 	type runtimeCase struct{ name, executable, rootKey string }
 	runtimes := []runtimeCase{{"go", launcher, flavor.EnvHome}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
-	}
 	plan := []herdrStep{
 		{tag: "herdr", argv: "run --host herdr --save -- Member claude", steps: []string{"startup"}},
 		{tag: "herdr", argv: "unbind"},
@@ -222,14 +207,11 @@ func TestRememberedClaudeStartInHerdrPaneRebindsMatchesNative(t *testing.T) {
 			}
 		}
 		got := strings.Join(results["go"], "\n")
-		// Run 47662122829: on both runtimes the hand-started fake Claude refuses
+		// Run 47662122829: the hand-started fake Claude refuses
 		// ('missing exact Digest launch argument') before any SessionStart, so
 		// native's rows are the oracle until the fixture can start unmanaged.
 		if strings.Count(got, "this pane has no identity") != 0 {
 			t.Fatalf("Go remembered Claude start in herdr (legacy=%t) = %q; want no unbound hint", legacy, results["go"])
-		}
-		if native, ok := results["native"]; ok && strings.Join(native, "\n") != got {
-			t.Fatalf("remembered Claude start in herdr (legacy=%t)\nGo:     %q\nnative: %q", legacy, results["go"], native)
 		}
 	}
 }
@@ -495,9 +477,6 @@ func TestResumeMoveIntoHerdrPaneMatchesNative(t *testing.T) {
 	buildPrivateFixture(t, ctx, filepath.Join(bin, "claude"), "../../test/fixtures/fakeclaude")
 	type runtimeCase struct{ name, executable, rootKey string }
 	runtimes := []runtimeCase{{"go", launcher, flavor.EnvHome}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
-	}
 	plan := []herdrStep{
 		{tag: "tmux", argv: "run --save -- Member claude", steps: []string{"startup"}, running: true},
 		{tag: "herdr", argv: "resume --move Member"},
@@ -512,9 +491,6 @@ func TestResumeMoveIntoHerdrPaneMatchesNative(t *testing.T) {
 	got := strings.Join(results["go"], "\n")
 	if !strings.Contains(got, "resume --move Member -> 0 resumed=true bound=herdr/Member/") {
 		t.Fatalf("Go move into herdr = %q", results["go"])
-	}
-	if native, ok := results["native"]; ok && strings.Join(native, "\n") != got {
-		t.Fatalf("move into herdr\nGo:     %q\nnative: %q", results["go"], native)
 	}
 }
 

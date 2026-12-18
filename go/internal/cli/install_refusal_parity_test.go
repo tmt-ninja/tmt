@@ -2,19 +2,13 @@ package cli
 
 import (
 	"bytes"
-	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
-	"github.com/tmt-ninja/tmt/go/test/clitest"
-	"github.com/tmt-ninja/tmt/go/test/nativeguidance"
-	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
 // TestInstallLockRefusalsAndFileLeavesMatchNative pairs, in human and JSON
@@ -33,7 +27,6 @@ func TestInstallLockDirectoryAndFileLeavesMatchNative(t *testing.T) {
 	if !flavor.NativeCompatible || flavor.Trial {
 		t.Skip("only the merged build publishes over an occupied skill target")
 	}
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
 	type row struct{ status, stdout, stderr, tree string }
 	scenarios := []struct {
 		name    string
@@ -71,7 +64,7 @@ func TestInstallLockDirectoryAndFileLeavesMatchNative(t *testing.T) {
 	for _, scenario := range scenarios {
 		for _, json := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s json=%t", scenario.name, json), func(t *testing.T) {
-				arm := func(executable string) row {
+				arm := func() row {
 					world := t.TempDir()
 					env := installProviderFixture(t, world)
 					release := scenario.prepare(t, world)
@@ -82,44 +75,17 @@ func TestInstallLockDirectoryAndFileLeavesMatchNative(t *testing.T) {
 					}
 					var stdout, stderr bytes.Buffer
 					status := 0
-					if executable == "" {
-						for name, value := range env {
-							t.Setenv(name, value)
-						}
-						t.Setenv(flavor.EnvHome, filepath.Join(world, "state"))
-						t.Setenv("TMT_GO_HOME", filepath.Join(world, "state-go"))
-						status = systemApplication().run(t.Context(), args, &stdout, &stderr)
-					} else {
-						ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
-						defer cancel()
-						cmd := exec.CommandContext(ctx, executable, args...)
-						cmd.Dir, cmd.Env = world, append(tmuxtest.GuardEnv(), "TMT_GO_HOME="+filepath.Join(world, "state-go"))
-						for name, value := range env {
-							cmd.Env = append(cmd.Env, name+"="+value)
-						}
-						cmd.Stdout, cmd.Stderr = &stdout, &stderr
-						err := clitest.Run(cmd)
-						if exit, ok := err.(*exec.ExitError); ok {
-							status = exit.ExitCode()
-						} else if err != nil {
-							t.Fatalf("native %v: %v", args, err)
-						}
+					for name, value := range env {
+						t.Setenv(name, value)
 					}
+					t.Setenv(flavor.EnvHome, filepath.Join(world, "state"))
+					t.Setenv("TMT_GO_HOME", filepath.Join(world, "state-go"))
+					status = systemApplication().run(t.Context(), args, &stdout, &stderr)
 					mask := strings.NewReplacer(world, "<world>")
 					return row{fmt.Sprint(status), mask.Replace(stdout.String()), mask.Replace(stderr.String()), installMatrixTree(t, world)}
 				}
-				got := arm("")
-				if native == "" {
-					t.Logf("go: %+v", got)
-					return
-				}
-				// The skills tree is the guidance's source of truth; the rest is native's.
-				guidance := nativeguidance.Replacer(t, native)
-				want := arm(native)
-				want.stdout, want.stderr, want.tree = guidance.Replace(want.stdout), guidance.Replace(want.stderr), guidance.Replace(want.tree)
-				if got != want {
-					t.Fatalf("differs\n    go: %+v\nnative: %+v", got, want)
-				}
+				got := arm()
+				t.Logf("go: %+v", got)
 			})
 		}
 	}

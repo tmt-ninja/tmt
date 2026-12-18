@@ -58,16 +58,15 @@ defaults:
     working-directory: go
 
 # #7400: the workspace tests that measure a real 200 ms capture budget (native
-# workspace.rs CAPTURE_BUDGET and its Go port) against live tmux or the native
-# oracle. They run in their own step at -p 1 after the parallel suite, so no
+# workspace.rs CAPTURE_BUDGET and its Go port) against live tmux. They run in their own step at -p 1 after the parallel suite, so no
 # other package's load shares their CPU; the budget and every assertion are
 # unchanged. One exact-name list drives both -skip and -run, and the guard
 # fails if any name no longer matches a test.
 env:
   GO_FULL_RACE: ${{ github.event_name == 'schedule' }}
-  WORKSPACE_BUDGET_TESTS: '^(TestWorkspaceCapturesAnUnchanged32PaneWorkspaceWithOneTopologyReadAndNoRecoveryRewrite|TestWorkspaceRestoreLayoutOnTheLiveEncodingWithEachPanesGeometryAndCwd|TestWorkspaceRestoreAddsTheSavedWindowsToTheFreshDefaultSessionAfterItsOwnWindowThenRecognisesTheRepeat|TestWorkspaceRestoreBesideASessionInUseLeavesItUntouchedAndRestoresTwoMissingSessionsSharingOneSinglePaneWindow|TestWorkspaceRestoreRetainsTheBootstrapAndLeavesExistingPanesUntouched|TestWorkspaceNamedSelectionPreservesNamedBytesAcrossCaptureRefusesChangedLatestBeforeEffectsAndRestoresFrozenInputAfterReplacement|TestWorkspaceRestoreStartsAFreshServerOutsideTmuxAndRestoresGeometryCwdLinksSelectionAndZoomWithoutRevival|TestWorkspaceRestoreKeepsAnUnprovenBootstrapWithItsNativeReason|TestWorkspaceRestoreNeverTakesALiveOrUnprovenSocketAsStale|TestWorkspaceRestoreStartsExactResumeAndLiteralBoardArgvLeavesMissingStaleChangedIdentitiesAsShellsAndSkipsExistingSessionsOnRerun|TestWorkspaceCaptureRetainsThePreCrashGenerationAfterRestartAndRestoresThatProtectedLayoutByDefault|TestWorkspaceCapturePreviewsCurrentDurableResumeStateWithoutChangingLayoutSnapshotOrIdentityData|TestWorkspaceCaptureUnicodeTopologyUnderCAndPreservesRecoveryStateOnMultilineRefusal|TestWorkspaceCaptureLinkedLayoutsAndExactIdentitiesThenReflectsCommittedUnbind|TestWorkspaceCaptureKeepsBytesWhileDisabledAndCapturesEventsEvenWithIntervalZero|TestWorkspaceCaptureRecordsArbitraryForegroundExtensionsWithLiteralArgsAndExcludesAnEndedOwner|TestWorkspaceCaptureClearsTheExactExternalMarkerAfterFailedExecAndPreservesTheBoundIdentity|TestWorkspaceRefreshCapturesAManualLayoutEditOnlyAfterTheConfiguredIntervalWithZeroRetainingEventOnlyMode|TestWorkspaceRefreshDoesNotTrustInheritedPaneCoordinatesFromAProcessOutsideItsNativeAncestry|TestWorkspaceRestoreRefusesStartupAfterItsCreatedShellIsReplacedAndPreservesThatLiveProcess|TestWorkspaceCaptureRefusesAValueThatBreaksTheRawTopologyRow|TestWorkspaceRestoreWaitsForARestoredPaneDirectoryAndRefusesOneThatNeverSettles|TestWorkspaceCaptureAdmittedLaunchResumeAndProviderHookObservations|TestWorkspaceBuiltinPublicationMatchesMainRust|TestWorkspaceBuiltinRevivesPrivateSavedMember|TestWorkspaceCodecRoundTripsMainRustPublication|TestRunRefreshesBoundWorkspaceBeforeForeground)$'
-  WORKSPACE_BUDGET_COUNT: '27'
-  WORKSPACE_BUDGET_PACKAGES: ./internal/adapters/workspace ./internal/cli ./test/e2e
+  WORKSPACE_BUDGET_TESTS: '^(TestWorkspaceCapturesAnUnchanged32PaneWorkspaceWithOneTopologyReadAndNoRecoveryRewrite|TestWorkspaceRestoreLayoutOnTheLiveEncodingWithEachPanesGeometryAndCwd|TestWorkspaceRestoreAddsTheSavedWindowsToTheFreshDefaultSessionAfterItsOwnWindowThenRecognisesTheRepeat|TestWorkspaceRestoreBesideASessionInUseLeavesItUntouchedAndRestoresTwoMissingSessionsSharingOneSinglePaneWindow|TestWorkspaceRestoreRetainsTheBootstrapAndLeavesExistingPanesUntouched|TestWorkspaceNamedSelectionPreservesNamedBytesAcrossCaptureRefusesChangedLatestBeforeEffectsAndRestoresFrozenInputAfterReplacement|TestWorkspaceRestoreStartsAFreshServerOutsideTmuxAndRestoresGeometryCwdLinksSelectionAndZoomWithoutRevival|TestWorkspaceRestoreKeepsAnUnprovenBootstrapWithItsNativeReason|TestWorkspaceRestoreNeverTakesALiveOrUnprovenSocketAsStale|TestWorkspaceRestoreStartsExactResumeAndLiteralBoardArgvLeavesMissingStaleChangedIdentitiesAsShellsAndSkipsExistingSessionsOnRerun|TestWorkspaceCaptureRetainsThePreCrashGenerationAfterRestartAndRestoresThatProtectedLayoutByDefault|TestWorkspaceCapturePreviewsCurrentDurableResumeStateWithoutChangingLayoutSnapshotOrIdentityData|TestWorkspaceCaptureUnicodeTopologyUnderCAndPreservesRecoveryStateOnMultilineRefusal|TestWorkspaceCaptureLinkedLayoutsAndExactIdentitiesThenReflectsCommittedUnbind|TestWorkspaceCaptureKeepsBytesWhileDisabledAndCapturesEventsEvenWithIntervalZero|TestWorkspaceCaptureRecordsArbitraryForegroundExtensionsWithLiteralArgsAndExcludesAnEndedOwner|TestWorkspaceCaptureClearsTheExactExternalMarkerAfterFailedExecAndPreservesTheBoundIdentity|TestWorkspaceRefreshCapturesAManualLayoutEditOnlyAfterTheConfiguredIntervalWithZeroRetainingEventOnlyMode|TestWorkspaceRefreshDoesNotTrustInheritedPaneCoordinatesFromAProcessOutsideItsNativeAncestry|TestWorkspaceRestoreRefusesStartupAfterItsCreatedShellIsReplacedAndPreservesThatLiveProcess|TestWorkspaceCaptureRefusesAValueThatBreaksTheRawTopologyRow|TestWorkspaceRestoreWaitsForARestoredPaneDirectoryAndRefusesOneThatNeverSettles|TestWorkspaceCaptureAdmittedLaunchResumeAndProviderHookObservations|TestWorkspaceBuiltinRevivesPrivateSavedMember|TestRunRefreshesBoundWorkspaceBeforeForeground)$'
+  WORKSPACE_BUDGET_COUNT: '25'
+  WORKSPACE_BUDGET_PACKAGES: ./internal/adapters/workspace ./internal/cli
   COLAB_PARITY_SHARD_COUNT: ${{ (github.ref == 'refs/heads/poc/go' || startsWith(github.ref, 'refs/heads/lead/integration-')) && '6' || '4' }}
 
 jobs:
@@ -135,7 +134,7 @@ jobs:
           if [ "$TEST_SHARD" != all ]; then
             env -u TMUX -u TMUX_PANE python3 scripts/race-shards.py "ordinary-$TEST_SHARD" "$RUNNER_TEMP/go-test-$TEST_SHARD.json"
           elif [ "$RUNNER_OS" = Linux ] && [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
-            env -u TMT_GO_PARITY_NATIVE -u TMUX -u TMUX_PANE python3 scripts/race-shards.py ordinary "$RUNNER_TEMP/go-race-ordinary/ordinary.json"
+            env -u TMUX -u TMUX_PANE python3 scripts/race-shards.py ordinary "$RUNNER_TEMP/go-race-ordinary/ordinary.json"
           else
             env -u TMUX -u TMUX_PANE go test -count=1 -timeout 14m -skip "$WORKSPACE_BUDGET_TESTS" ./...
           fi
@@ -152,7 +151,7 @@ jobs:
           listed=$(go test $TAGS -list "$WORKSPACE_BUDGET_TESTS" $WORKSPACE_BUDGET_PACKAGES | grep -c '^Test' || true)
           [ "$listed" = "$WORKSPACE_BUDGET_COUNT" ] || { echo "workspace budget list matches $listed of $WORKSPACE_BUDGET_COUNT tests"; exit 1; }
           if [ "$RUNNER_OS" = Linux ] && [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
-            env -u TMT_GO_PARITY_NATIVE -u TMUX -u TMUX_PANE python3 scripts/race-shards.py ordinary-workspace "$RUNNER_TEMP/go-race-ordinary/ordinary-workspace.json"
+            env -u TMUX -u TMUX_PANE python3 scripts/race-shards.py ordinary-workspace "$RUNNER_TEMP/go-race-ordinary/ordinary-workspace.json"
           else
             env -u TMUX -u TMUX_PANE go test -p 1 -count=1 -timeout 14m -run "$WORKSPACE_BUDGET_TESTS" $WORKSPACE_BUDGET_PACKAGES
           fi
@@ -235,7 +234,7 @@ jobs:
         run: |
           start=$(date +%s)
           trap 'echo "race shard: $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
-          env -u TMT_GO_PARITY_NATIVE -u TMUX -u TMUX_PANE python3 scripts/race-shards.py "$RACE_SHARD" "$RUNNER_TEMP/race-$RACE_SHARD.json"
+          env -u TMUX -u TMUX_PANE python3 scripts/race-shards.py "$RACE_SHARD" "$RUNNER_TEMP/race-$RACE_SHARD.json"
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
@@ -272,7 +271,7 @@ jobs:
         run: echo "GOFLAGS=-ldflags=-X=github.com/tmt-ninja/tmt/go/internal/cli.Version=$(cat VERSION)" >> "$GITHUB_ENV"
       - name: Run nativecompat skips and tag-only tests
         run: |
-          env -u TMT_GO_PARITY_NATIVE -u TMUX -u TMUX_PANE python3 scripts/race-shards.py nativecompat \
+          env -u TMUX -u TMUX_PANE python3 scripts/race-shards.py nativecompat \
             "$RUNNER_TEMP/go-race" "$RUNNER_TEMP/race-nativecompat.json"
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}

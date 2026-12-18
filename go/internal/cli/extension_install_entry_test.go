@@ -543,7 +543,6 @@ func checkPinnedPublishedExtension(t *testing.T, app application, prefix, contro
 		t.Fatal(err)
 	}
 	assertInvalid()
-
 }
 
 func TestPublishedExtensionUpgradeActivationAndLaggingPointer(t *testing.T) {
@@ -1042,28 +1041,6 @@ func TestExtensionAffectsNamesOnlyCurrentlyWorkingFeatures(t *testing.T) {
 	if live, err := os.Lstat(pointer); err != nil || !os.SameFile(before, live) {
 		t.Fatalf("impact preview changed the activation (%v)", err)
 	}
-
-	t.Run("native removal projection", func(t *testing.T) {
-		native := os.Getenv("TMT_GO_PARITY_NATIVE")
-		if native == "" {
-			t.Skip("no explicit native tmt parity executable")
-		}
-		out, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
-			Path: native, Dir: world, Timeout: 8 * time.Second, MaxOut: 32 << 10,
-			Args: []string{"extension", "rm", "remote", "--prefix", prefix, "--yes", "--json"},
-			Env: []string{"HOME=" + filepath.Join(world, "home"), "TMT_HOME=" + filepath.Join(world, "core"),
-				"TMT_GO_HOME=" + filepath.Join(world, "go"), "TMUX_TMPDIR=" + filepath.Join(world, "tmux")},
-		})
-		var report struct {
-			Affects []install.ExtensionAffectedUse
-		}
-		if err != nil || out.ExitCode != 0 || json.Unmarshal(out.Stdout, &report) != nil || !slices.Equal(report.Affects, ordered) {
-			t.Fatalf("native removal affects = %d %s %s (%v)", out.ExitCode, out.Stdout, out.Stderr, err)
-		}
-		if got := extensionAffects(prefix, "remote", ""); len(got) != 0 {
-			t.Fatalf("removed Remote affects = %+v", got)
-		}
-	})
 }
 
 func TestExtensionRemoveConsentAndOwnedSkills(t *testing.T) {
@@ -1081,18 +1058,12 @@ func TestExtensionRemoveConsentAndOwnedSkills(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name, failure string
-		native        bool
 	}{
 		{name: "go"},
-		{name: "native", native: true},
 		{name: "skill writer failed", failure: "EXTENSION_SKILLS_FAILED"},
 		{name: "foreign command", failure: "EXTENSION_UNINSTALL_FAILED"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			native := os.Getenv("TMT_GO_PARITY_NATIVE")
-			if tc.native && native == "" {
-				t.Skip("no explicit native tmt parity executable")
-			}
 			world, err := filepath.EvalSymlinks(t.TempDir())
 			if err != nil {
 				t.Fatal(err)
@@ -1102,11 +1073,7 @@ func TestExtensionRemoveConsentAndOwnedSkills(t *testing.T) {
 			env["PATH"] = world
 			env["TMT_HOME"] = filepath.Join(world, "native-state")
 			env["TMT_GO_HOME"] = filepath.Join(world, "go-state")
-			if tc.native {
-				env["TMT_HOME"] = global
-			} else {
-				env[flavor.EnvHome] = global
-			}
+			env[flavor.EnvHome] = global
 			for key, value := range env {
 				t.Setenv(key, value)
 			}
@@ -1131,19 +1098,6 @@ func TestExtensionRemoveConsentAndOwnedSkills(t *testing.T) {
 				if yes {
 					args = append(args, "--yes")
 				}
-				if tc.native {
-					var processEnv []string
-					for key, value := range env {
-						processEnv = append(processEnv, key+"="+value)
-					}
-					out, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
-						Path: native, Dir: world, Args: args, Env: processEnv, Timeout: 8 * time.Second, MaxOut: 32 << 10,
-					})
-					if err != nil {
-						t.Fatal(err)
-					}
-					return out.ExitCode, out.Stdout
-				}
 				var out, stderr bytes.Buffer
 				app := application{}
 				status := app.run(t.Context(), args, &out, &stderr)
@@ -1152,14 +1106,12 @@ func TestExtensionRemoveConsentAndOwnedSkills(t *testing.T) {
 				}
 				return status, out.Bytes()
 			}
-			if !tc.native {
-				code, body := run("rm", false)
-				if code != 1 || !bytes.Contains(body, []byte("EXTENSION_CONSENT_REQUIRED")) {
-					t.Fatalf("noninteractive removal = %d %s", code, body)
-				}
-				if _, err := os.Lstat(global); !os.IsNotExist(err) {
-					t.Fatalf("no-consent removal touched the global root (%v)", err)
-				}
+			code, body := run("rm", false)
+			if code != 1 || !bytes.Contains(body, []byte("EXTENSION_CONSENT_REQUIRED")) {
+				t.Fatalf("noninteractive removal = %d %s", code, body)
+			}
+			if _, err := os.Lstat(global); !os.IsNotExist(err) {
+				t.Fatalf("no-consent removal touched the global root (%v)", err)
 			}
 			owned := func(owner string, names ...string) map[string]string {
 				t.Helper()
@@ -1235,7 +1187,7 @@ func TestExtensionRemoveConsentAndOwnedSkills(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			code, body := run("rm", true)
+			code, body = run("rm", true)
 			if tc.failure != "" {
 				if code != 1 || !bytes.Contains(body, []byte(tc.failure)) {
 					t.Fatalf("removal failure = %d %s", code, body)
@@ -1486,51 +1438,6 @@ func TestExtensionExplicitSkillsUsesOwnedPublisher(t *testing.T) {
 			}
 			checkPublished(t, world, global, skill)
 
-			t.Run("native verified publication", func(t *testing.T) {
-				native := os.Getenv("TMT_GO_PARITY_NATIVE")
-				if native == "" {
-					t.Skip("no explicit native tmt parity executable")
-				}
-				nativeWorld, err := filepath.EvalSymlinks(t.TempDir())
-				if err != nil {
-					t.Fatal(err)
-				}
-				nativeEnv := installProviderFixture(t, nativeWorld)
-				nativeEnv["TMT_HOME"] = filepath.Join(nativeEnv["HOME"], "state")
-				nativeEnv["TMT_GO_HOME"] = filepath.Join(nativeWorld, "unused-go-state")
-				nativeEnv["TMUX_TMPDIR"] = filepath.Join(nativeWorld, "tmux")
-				var processEnv []string
-				for key, value := range nativeEnv {
-					processEnv = append(processEnv, key+"="+value)
-				}
-				nativeSkill := filepath.Join(nativeEnv["HOME"], ".agents", "skills", "ops-test")
-				seedPrevious(t, nativeWorld, nativeSkill)
-				spec := ports.ProcessSpec{
-					Path: native, Dir: nativeWorld, Timeout: 8 * time.Second, MaxOut: 32 << 10, Env: processEnv,
-					Args: []string{"extension", "install", "ops", "--prefix", nativeEnv["PREFIX"], "--archive", archivePath,
-						"--manifest", manifestPath, "--skills", "--yes", "--json"},
-				}
-				out, err := clitest.RunSpec(t.Context(), spec)
-				var nativeReport explicitSkillReport
-				if err != nil || out.ExitCode != 0 || json.Unmarshal(out.Stdout, &nativeReport) != nil ||
-					nativeReport.Changed != report.Changed || nativeReport.Skills.Status != report.Skills.Status ||
-					!slices.Equal(nativeReport.Skills.Available, report.Skills.Available) ||
-					len(nativeReport.Skills.Published) != 1 || !nativeReport.Skills.Published[0].Changed || nativeReport.Skills.Published[0].Backup != nil {
-					t.Fatalf("native verified publication = %d %s %s (%v)", out.ExitCode, out.Stdout, out.Stderr, err)
-				}
-				if nativeSkill != nativeReport.Skills.Published[0].Target {
-					t.Fatalf("unexpected native skill target %s", nativeReport.Skills.Published[0].Target)
-				}
-				checkPublished(t, nativeWorld, nativeEnv["TMT_HOME"], nativeSkill)
-				spec.Args = append(spec.Args, "--repair")
-				replay, err := clitest.RunSpec(t.Context(), spec)
-				if err != nil || replay.ExitCode != 0 || json.Unmarshal(replay.Stdout, &nativeReport) != nil ||
-					nativeReport.Changed || nativeReport.Skills.Status != "current" || len(nativeReport.Skills.Published) != 1 ||
-					nativeReport.Skills.Published[0].Changed || nativeReport.Skills.Published[0].Backup != nil {
-					t.Fatalf("native skill repair = %d %s %s (%v)", replay.ExitCode, replay.Stdout, replay.Stderr, err)
-				}
-			})
-
 			stdout.Reset()
 			stderr.Reset()
 			args = append(args, "--repair")
@@ -1555,13 +1462,8 @@ func TestExtensionUpgradeRefreshesOnlyOwnedSkills(t *testing.T) {
 	if flavor.Trial {
 		t.Skip("trial refuses extension activation")
 	}
-	for _, tc := range []string{"pinned", "unowned", "changed", "unchanged", "explicit", "native explicit", "warning", "native warning", "retire warning"} {
+	for _, tc := range []string{"pinned", "unowned", "changed", "unchanged", "explicit", "warning", "retire warning"} {
 		t.Run(tc, func(t *testing.T) {
-			native := os.Getenv("TMT_GO_PARITY_NATIVE")
-			nativeCase := strings.HasPrefix(tc, "native ")
-			if nativeCase && native == "" {
-				t.Skip("no explicit native tmt parity executable")
-			}
 			world, err := filepath.EvalSymlinks(t.TempDir())
 			if err != nil {
 				t.Fatal(err)
@@ -1571,10 +1473,6 @@ func TestExtensionUpgradeRefreshesOnlyOwnedSkills(t *testing.T) {
 			env["TMT_GO_HOME"] = filepath.Join(world, "go-state")
 			global := filepath.Join(env["HOME"], "state")
 			env[flavor.EnvHome] = global
-			if nativeCase {
-				env["TMT_HOME"] = global
-				env["TMUX_TMPDIR"] = filepath.Join(world, "tmux")
-			}
 			for key, value := range env {
 				t.Setenv(key, value)
 			}
@@ -1668,7 +1566,7 @@ func TestExtensionUpgradeRefreshesOnlyOwnedSkills(t *testing.T) {
 				own("ops", "transferred")
 			}
 			var claimBytes []byte
-			if tc == "warning" || tc == "native warning" {
+			if tc == "warning" {
 				own("colab", "new")
 				claimBytes, err = os.ReadFile(filepath.Join(global, skills.OwnersFile))
 				if err != nil {
@@ -1716,29 +1614,14 @@ func TestExtensionUpgradeRefreshesOnlyOwnedSkills(t *testing.T) {
 				return evidence, checks.Verify(evidence, manifestBytes, archiveBytes)
 			}}
 			args := []string{"extension", "upgrade", "ops", "--prefix", prefix, "--yes", "--json"}
-			explicit := tc == "explicit" || nativeCase
+			explicit := tc == "explicit"
 			if explicit {
 				args[1] = "install"
 				args = append(args, "--archive", archive, "--manifest", manifest, "--skills")
 			}
 			var stdout, stderr bytes.Buffer
 			var code int
-			if nativeCase {
-				var processEnv []string
-				for key, value := range env {
-					processEnv = append(processEnv, key+"="+value)
-				}
-				out, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{Path: native, Dir: world, Args: args, Env: processEnv,
-					Timeout: 8 * time.Second, MaxOut: 32 << 10})
-				if err != nil {
-					t.Fatal(err)
-				}
-				code = out.ExitCode
-				stdout.Write(out.Stdout)
-				stderr.Write(out.Stderr)
-			} else {
-				code = app.run(t.Context(), args, &stdout, &stderr)
-			}
+			code = app.run(t.Context(), args, &stdout, &stderr)
 			var report struct {
 				Changed, SkippedPinned bool
 				Skills                 *struct {
@@ -1773,7 +1656,7 @@ func TestExtensionUpgradeRefreshesOnlyOwnedSkills(t *testing.T) {
 				}
 				return
 			}
-			if tc == "warning" || tc == "native warning" {
+			if tc == "warning" {
 				if report.Skills.Status != "warning" || len(report.Skills.Removed) != 0 ||
 					len(report.Skills.Published) != 0 || !strings.Contains(stdout.String(), "colab") {
 					t.Fatalf("publication failure retired previous skills: %s", &stdout)
@@ -2121,7 +2004,6 @@ func TestStandaloneExtensionPreConsentAdmissionMatchesNative(t *testing.T) {
 	if flavor.Trial {
 		t.Skip("trial refuses before the standalone preflight")
 	}
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
 	for _, test := range []struct {
 		name, verb, layout, code, message string
 		defaultPrefix                     bool
@@ -2206,25 +2088,6 @@ func TestStandaloneExtensionPreConsentAdmissionMatchesNative(t *testing.T) {
 			if !maps.Equal(before, snapshotInstallFixture(t, world)) {
 				t.Fatal("Go pre-consent admission changed the private namespace")
 			}
-			t.Run("Rust", func(t *testing.T) {
-				if native == "" || !flavor.NativeCompatible {
-					t.Skip("merged native oracle not configured")
-				}
-				var entries []string
-				for key, value := range env {
-					entries = append(entries, key+"="+value)
-				}
-				out, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
-					Path: native, Args: args, Dir: world, Env: entries, Timeout: 8 * time.Second, MaxOut: 16 << 10,
-				})
-				must(err)
-				if out.Truncated || out.ExitCode != status || len(out.Stderr) != 0 || !bytes.Equal(out.Stdout, stdout.Bytes()) {
-					t.Fatalf("Rust admission = %d %q %q, Go %q", out.ExitCode, out.Stdout, out.Stderr, &stdout)
-				}
-				if !maps.Equal(before, snapshotInstallFixture(t, world)) {
-					t.Fatal("Rust pre-consent admission changed the private namespace")
-				}
-			})
 		})
 	}
 }
@@ -2326,7 +2189,6 @@ func TestStandaloneExtensionFirstInstallTmuxOfferMatchesNative(t *testing.T) {
 	if binary.err != nil {
 		t.Fatal(binary.err)
 	}
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
 	type offerCase struct {
 		name, product, tmux        string
 		seed, replace, json, offer bool
@@ -2342,11 +2204,8 @@ func TestStandaloneExtensionFirstInstallTmuxOfferMatchesNative(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			var goOutput string
-			for _, implementation := range []struct{ name, path string }{{"Go", binary.path}, {"Rust", native}} {
+			for _, implementation := range []struct{ name, path string }{{"Go", binary.path}} {
 				t.Run(implementation.name, func(t *testing.T) {
-					if implementation.name == "Rust" && (native == "" || !flavor.NativeCompatible) {
-						t.Skip("merged native oracle not configured")
-					}
 					world, err := filepath.EvalSymlinks(t.TempDir())
 					if err != nil {
 						t.Fatal(err)
@@ -2434,9 +2293,6 @@ func TestStandaloneExtensionFirstInstallTmuxOfferMatchesNative(t *testing.T) {
 						return strings.ReplaceAll(string(out.Stdout), prefix, "/fixture/prefix")
 					}
 					command := flavor.Binary
-					if implementation.name == "Rust" {
-						command = "tmt"
-					}
 					hint := "Publish its agent skills with: " + command + " extension install " + test.product + " --skills --yes\n"
 					if !flavor.NativeCompatible {
 						hint = ""

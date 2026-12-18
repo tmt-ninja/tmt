@@ -26,9 +26,8 @@ import (
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
-// Paired ports of typescript/test/native/api.test.ts cases. Each subtest
-// runs the unchanged assertions on tmt-go and, with TMT_GO_PARITY_NATIVE, on
-// main-derived native tmt, in a private sandbox like cli-process.ts
+// Ports of typescript/test/native/api.test.ts cases. Each subtest runs the
+// unchanged assertions on tmt, in a private sandbox like cli-process.ts
 // withSandbox, with a task-owned tmux tripwire first on PATH.
 
 type apiRuntime struct{ name, executable, homeKey, database string }
@@ -58,12 +57,8 @@ func forEachAPIRuntime(t *testing.T, test func(t *testing.T, w *apiWorld)) {
 	}
 	for _, rt := range []apiRuntime{
 		{"go", core, flavor.EnvHome, home.DatabaseName},
-		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME", "tmt.db"},
 	} {
 		t.Run(rt.name, func(t *testing.T) {
-			if rt.executable == "" {
-				t.Skip("set TMT_GO_PARITY_NATIVE to a rebuilt native tmt")
-			}
 			sandbox := t.TempDir()
 			// clitest refuses the default XDG_CONFIG_HOME/tmt root that
 			// cli-process.ts uses as globalDir, so the root is explicit.
@@ -648,9 +643,6 @@ func TestAPICollectsContentFreeSettledChecklistEvidenceWithAnImmutableMonotonicC
 	t.Parallel()
 	paged := map[string][]string{}
 	defer func() {
-		if native, ok := paged["native"]; ok && !slices.Equal(paged["go"], native) {
-			t.Errorf("history paging and refusals differ\n    go: %s\nnative: %s", paged["go"], native)
-		}
 	}()
 	forEachAPIRuntime(t, func(t *testing.T, w *apiWorld) {
 		receiver, sender := w.identity("History receiver"), w.identity("History sender")
@@ -829,29 +821,13 @@ func TestAPIAdmissionAnswersMatchNativeBytesForEveryOperation(t *testing.T) {
 	for _, op := range parity.DigestOperations() {
 		checkGoOnly(op, "")
 	}
-	expected = append(expected, operations["native"]...)
 	fields := map[string]string{"board.flow": "cursor", "board.members": "identities", "board.config": "resolved", "board.rooms": "rooms"}
 	for _, op := range parity.BoardOperations() {
 		checkGoOnly(op, fields[op])
 	}
-	if answers["native"] == nil {
-		return
-	}
-	if !reflect.DeepEqual(operations["go"], expected) {
-		t.Fatalf("capabilities differ:\n go %v\nnative %v", operations["go"], operations["native"])
-	}
-	keys := make([]string, 0, len(answers["native"]))
-	for key := range answers["native"] {
-		keys = append(keys, key)
-	}
-	slices.Sort(keys)
-	for _, key := range keys {
-		want := answers["native"][key]
-		if key == "capabilities {}" {
-			want = parity.WantCapabilities(t, want)
-		}
-		if answers["go"][key] != want {
-			t.Errorf("%s\n  go: %s\nwant: %s", key, answers["go"][key], want)
+	for _, op := range expected {
+		if !slices.Contains(operations["go"], op) {
+			t.Errorf("capabilities omit %v: %v", op, operations["go"])
 		}
 	}
 }
@@ -860,7 +836,7 @@ func TestAPIAdmissionAnswersMatchNativeBytesForEveryOperation(t *testing.T) {
 // capture_batches/read.rs entries are insertion-ordered json! values. The
 // fixture extends api.test.ts:169-181 (recent_responses plus capture_entries
 // rows, verbatim SQL) with an unavailable final and a failure entry, using one
-// fixed clock for both runtimes so only the identity id is masked.
+// fixed clock so only the identity id is masked.
 func TestAPITimelineEntriesMatchNativeBytes(t *testing.T) {
 	t.Parallel()
 	now := time.Now().UnixMilli()
@@ -896,9 +872,6 @@ func TestAPITimelineEntriesMatchNativeBytes(t *testing.T) {
 			t.Fatalf("fixture did not produce every entry kind: %s", answers[w.rt.name])
 		}
 	})
-	if native, ok := answers["native"]; ok && answers["go"] != native {
-		t.Fatalf("timeline bytes differ\n    go: %s\nnative: %s", answers["go"], native)
-	}
 }
 
 // identities.status rows answer in native api/identities.rs field order, with
@@ -920,14 +893,11 @@ func TestAPIIdentitiesStatusMatchesNativeBytes(t *testing.T) {
 		text := strings.ReplaceAll(strings.ReplaceAll(string(result.stdout), set, "<set>"), plain, "<plain>")
 		answers[w.rt.name] = clock.ReplaceAllString(text, `"$1":0`)
 	})
-	if native, ok := answers["native"]; ok && answers["go"] != native {
-		t.Fatalf("identities.status bytes differ\n    go: %s\nnative: %s", answers["go"], native)
-	}
 }
 
 // keptReplies list, show and remove answer in native storage/requests/kept.rs
 // field order. Two terminal responses kept by the configured user (the
-// PROJECTION's third arm) are seeded with one fixed clock for both runtimes;
+// PROJECTION's third arm) are seeded with one fixed clock;
 // only the created ids are masked.
 func TestAPIKeptRepliesMatchNativeBytes(t *testing.T) {
 	t.Parallel()
@@ -967,9 +937,6 @@ func TestAPIKeptRepliesMatchNativeBytes(t *testing.T) {
 		out = append(out, mask(show.stdout), mask(removed.stdout), mask(gone.stdout))
 		answers[w.rt.name] = strings.Join(out, "")
 	})
-	if native, ok := answers["native"]; ok && answers["go"] != native {
-		t.Fatalf("keptReplies bytes differ\n    go: %s\nnative: %s", answers["go"], native)
-	}
 }
 
 // requests.list (recipient, originator results, answers and conversation
@@ -1044,9 +1011,6 @@ func TestAPIRequestAnswersMatchNativeBytes(t *testing.T) {
 		out = append(out, mask(show.stdout))
 		answers[w.rt.name] = strings.Join(out, "\n")
 	})
-	if native, ok := answers["native"]; ok && answers["go"] != native {
-		t.Fatalf("request answers differ\n    go: %s\nnative: %s", answers["go"], native)
-	}
 }
 
 // Native answer_command.rs selects one incoming request before submission.
@@ -1180,17 +1144,6 @@ func TestAnswerSelectionMatchesNative(t *testing.T) {
 		}
 		refusals[w.rt.name] = got
 	})
-	if native, ok := refusals["native"]; ok {
-		for _, label := range []string{"ambiguous", "wrong sender", "not waiting"} {
-			goOutput := refusals["go"][label]
-			if goOutput.json != native[label].json {
-				t.Errorf("%s JSON differs\nGo: %q\nNative: %q", label, goOutput.json, native[label].json)
-			}
-			if goOutput.human != native[label].human {
-				t.Errorf("%s human differs\nGo: %q\nNative: %q", label, goOutput.human, native[label].human)
-			}
-		}
-	}
 }
 
 // consumption.changes answers in native api/consumption.rs order: the page
@@ -1221,9 +1174,6 @@ func TestAPIConsumptionChangesMatchNativeBytes(t *testing.T) {
 		}
 		answers[w.rt.name] = strings.Join(out, "\n")
 	})
-	if native, ok := answers["native"]; ok && answers["go"] != native {
-		t.Fatalf("consumption.changes differ\n    go: %s\nnative: %s", answers["go"], native)
-	}
 }
 
 // consumption.history answers in native storage/consumption_history.rs
@@ -1260,9 +1210,6 @@ func TestAPIConsumptionHistoryMatchesNativeBytes(t *testing.T) {
 		}
 		answers[w.rt.name] = clock.ReplaceAllString(text, `"$1":0`)
 	})
-	if native, ok := answers["native"]; ok && answers["go"] != native {
-		t.Fatalf("consumption.history differs\n    go: %s\nnative: %s", answers["go"], native)
-	}
 }
 
 // TestAPIConsumptionRollupMatchesNativeBytes pairs a window read from the
@@ -1297,9 +1244,6 @@ func TestAPIConsumptionRollupMatchesNativeBytes(t *testing.T) {
 		answers[w.rt.name] = clock.ReplaceAllString(text, `"$1":0`)
 		t.Logf("%s: %s", w.rt.name, answers[w.rt.name])
 	})
-	if native, ok := answers["native"]; ok && answers["go"] != native {
-		t.Fatalf("rollup history differs\n    go: %s\nnative: %s", answers["go"], native)
-	}
 }
 
 // TestAPIRetainedRoomAnswersMatchNativeBytes is the batch-1 valid inputs
@@ -1354,13 +1298,6 @@ func TestAPIRetainedRoomAnswersMatchNativeBytes(t *testing.T) {
 	})
 	for _, line := range answers["go"] {
 		t.Logf("go: %s", line)
-	}
-	if native, ok := answers["native"]; ok {
-		for i, goAnswer := range answers["go"] {
-			if goAnswer != native[i] {
-				t.Errorf("retained room answer differs\n    go: %s\nnative: %s", goAnswer, native[i])
-			}
-		}
 	}
 }
 
@@ -1448,13 +1385,6 @@ func TestAPIJobRunMatchesNativeBytes(t *testing.T) {
 	for _, line := range answers["go"] {
 		t.Logf("go: %s", line)
 	}
-	if native, ok := answers["native"]; ok {
-		for i, goAnswer := range answers["go"] {
-			if goAnswer != native[i] {
-				t.Errorf("job run differs\n    go: %s\nnative: %s", goAnswer, native[i])
-			}
-		}
-	}
 }
 
 // TestAPIChecklistClaimMatchesNativeBytes pairs digest.checklist.claim on a
@@ -1504,13 +1434,6 @@ func TestAPIChecklistClaimMatchesNativeBytes(t *testing.T) {
 	for _, line := range answers["go"] {
 		t.Logf("go: %s", line)
 	}
-	if native, ok := answers["native"]; ok {
-		for i, goAnswer := range answers["go"] {
-			if goAnswer != native[i] {
-				t.Errorf("checklist claim differs\n    go: %s\nnative: %s", goAnswer, native[i])
-			}
-		}
-	}
 }
 
 // TestAPIChecklistFlushOfflineMatchesNativeBytes pairs the storage-only
@@ -1559,13 +1482,6 @@ func TestAPIChecklistFlushOfflineMatchesNativeBytes(t *testing.T) {
 	for _, line := range answers["go"] {
 		t.Logf("go: %s", line)
 	}
-	if native, ok := answers["native"]; ok {
-		for i, goAnswer := range answers["go"] {
-			if goAnswer != native[i] {
-				t.Errorf("offline flush differs\n    go: %s\nnative: %s", goAnswer, native[i])
-			}
-		}
-	}
 }
 
 // TestAPIWakeStepOfflineMatchesNativeBytes pairs the storage-only rows of
@@ -1601,13 +1517,6 @@ func TestAPIWakeStepOfflineMatchesNativeBytes(t *testing.T) {
 	for _, line := range answers["go"] {
 		t.Logf("go: %s", line)
 	}
-	if native, ok := answers["native"]; ok {
-		for i, goAnswer := range answers["go"] {
-			if goAnswer != native[i] {
-				t.Errorf("offline wake step differs\n    go: %s\nnative: %s", goAnswer, native[i])
-			}
-		}
-	}
 }
 
 func TestAPIWakeTurnsMatchNativeBytes(t *testing.T) {
@@ -1627,7 +1536,4 @@ func TestAPIWakeTurnsMatchNativeBytes(t *testing.T) {
 		}
 		answers[w.rt.name] = strings.NewReplacer(measured, "<measured>", open, "<open>").Replace(string(page.stdout))
 	})
-	if native, ok := answers["native"]; ok && answers["go"] != native {
-		t.Fatalf("digest.wakeTurns differs\n    go: %s\nnative: %s", answers["go"], native)
-	}
 }

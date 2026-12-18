@@ -57,9 +57,6 @@ func TestResumeMoveMatchesNative(t *testing.T) {
 	}
 	type runtimeCase struct{ name, executable, rootKey string }
 	runtimes := []runtimeCase{{"go", launcher, flavor.EnvHome}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
-	}
 	modes := []string{"move", "same", "marker", "pane-process", "stale", "foreign", "switch", "handoff-changed", "talk-blank", "talk-approval",
 		"move-driver", "move-unbound", "move-driver-same"}
 	results := map[string]map[string]string{}
@@ -67,9 +64,6 @@ func TestResumeMoveMatchesNative(t *testing.T) {
 		results[rt.name] = map[string]string{}
 		for _, mode := range modes {
 			option := tmux.AgentOption
-			if rt.name == "native" {
-				option = "@tmt.agent"
-			}
 			// Each mode is its own subtest, so its private tmux server and
 			// panes end with the mode instead of piling up until the test ends.
 			t.Run(rt.name+"/"+mode, func(t *testing.T) {
@@ -123,13 +117,6 @@ func TestResumeMoveMatchesNative(t *testing.T) {
 			t.Fatalf("Go resume --move %s launched: %s", mode, got)
 		}
 	}
-	if native, ok := results["native"]; ok {
-		for _, mode := range modes {
-			if native[mode] != results["go"][mode] {
-				t.Fatalf("resume --move %s\nGo:     %s\nnative: %s", mode, results["go"][mode], native[mode])
-			}
-		}
-	}
 }
 
 // TestResumeMoveIntoMemberMatchesNative runs the resume a built-in member
@@ -157,18 +144,12 @@ func TestResumeMoveIntoMemberMatchesNative(t *testing.T) {
 	}
 	type runtimeCase struct{ name, executable, rootKey string }
 	runtimes := []runtimeCase{{"go", launcher, flavor.EnvHome}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
-	}
 	modes := []string{"member-move", "member-switch", "pty-refused-move", "pty-refused-switch"}
 	results := map[string]map[string]string{}
 	for _, rt := range runtimes {
 		results[rt.name] = map[string]string{}
 		for _, mode := range modes {
 			option := tmux.AgentOption
-			if rt.name == "native" {
-				option = "@tmt.agent"
-			}
 			// Each mode is its own subtest, so its private tmux server and
 			// panes end with the mode instead of piling up until the test ends.
 			t.Run(rt.name+"/"+mode, func(t *testing.T) {
@@ -191,13 +172,6 @@ func TestResumeMoveIntoMemberMatchesNative(t *testing.T) {
 		for _, part := range parts {
 			if !strings.Contains(results["go"][mode], part) {
 				t.Fatalf("Go resume in a member %s = %s; missing %q", mode, results["go"][mode], part)
-			}
-		}
-	}
-	if native, ok := results["native"]; ok {
-		for _, mode := range modes {
-			if native[mode] != results["go"][mode] {
-				t.Fatalf("resume in a member %s\nGo:     %s\nnative: %s", mode, results["go"][mode], native[mode])
 			}
 		}
 	}

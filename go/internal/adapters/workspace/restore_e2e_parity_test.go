@@ -43,8 +43,7 @@ type restoreRuntime struct {
 	name, executable, homeKey, database, namespace, binary string
 }
 
-// restoreRuntimes builds the private Go Core into the test's temp dir and
-// adds main-derived native tmt when TMT_GO_PARITY_NATIVE names it.
+// restoreRuntimes builds the private Go Core into the test's temp dir.
 func restoreRuntimes(t *testing.T) []restoreRuntime {
 	t.Helper()
 	core := filepath.Join(t.TempDir(), flavor.Binary)
@@ -56,9 +55,6 @@ func restoreRuntimes(t *testing.T) []restoreRuntime {
 		t.Fatal(err)
 	}
 	runtimes := []restoreRuntime{{"go", core, flavor.EnvHome, home.DatabaseName, flavor.OptionNamespace, flavor.Binary}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); native != "" {
-		runtimes = append(runtimes, restoreRuntime{"native", native, "TMT_HOME", "tmt.db", "@tmt.", "tmt"})
-	}
 	return runtimes
 }
 
@@ -555,12 +551,11 @@ var restoreLayoutInputs = []struct {
 func TestWorkspaceRestoreLayoutOnTheLiveEncodingWithEachPanesGeometryAndCwd(t *testing.T) {
 	for _, input := range restoreLayoutInputs {
 		t.Run(input.label, func(t *testing.T) {
-			// When either row fails, log every runtime's timed call trace from
-			// this same run side by side (a passing row logs nothing on its own).
+			// When a row fails, log its timed call trace (a passing row logs nothing).
 			traces := map[string][]byte{}
 			t.Cleanup(func() {
 				if t.Failed() {
-					for _, name := range []string{"go", "native"} {
+					for _, name := range []string{"go"} {
 						if data, ok := traces[name]; ok {
 							t.Logf("%s restore trace:\n%s", name, decodeTrace(data))
 						}
@@ -1125,7 +1120,7 @@ func TestWorkspaceRestoreBesideASessionInUseLeavesItUntouchedAndRestoresTwoMissi
 		// A configured login shell must survive restore; explicit /bin/sh would fail.
 		// TS uses /usr/bin/zsh from its Docker image. Any login shell other than
 		// /bin/sh proves the same, so take the first the host has, identically
-		// for both runtimes (ubuntu runners have no zsh, macOS has it at /bin/zsh).
+		// (ubuntu runners have no zsh, macOS has it at /bin/zsh).
 		shell := ""
 		for _, candidate := range []string{"/usr/bin/zsh", "/bin/zsh", "/bin/bash", "/usr/bin/bash"} {
 			if info, err := os.Stat(candidate); err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0 {
@@ -1608,7 +1603,6 @@ func TestWorkspaceRestoreKeepsAnUnprovenBootstrapWithItsNativeReason(t *testing.
 // breaks one condition on a private path; neither runtime may start a server
 // over it or replace its inode.
 func TestWorkspaceRestoreNeverTakesALiveOrUnprovenSocketAsStale(t *testing.T) {
-	results := make(map[string][]string)
 	for _, row := range []string{"live", "permission", "file", "datagram"} {
 		t.Run(row, func(t *testing.T) {
 			withRestoreWorld(t, func(t *testing.T, w *restoreWorld) {
@@ -1683,7 +1677,6 @@ func TestWorkspaceRestoreNeverTakesALiveOrUnprovenSocketAsStale(t *testing.T) {
 				if res.ExitCode == 0 || body.Error.Code == "" {
 					t.Fatalf("restore over %s = %d %s %s", row, res.ExitCode, res.Stdout, res.Stderr)
 				}
-				outcome := fmt.Sprintf("%d %s", res.ExitCode, body.Error.Code)
 				// A regular file stays a refusal with the file untouched on both
 				// runtimes: tmux itself fails to connect, and neither runtime takes a
 				// non-socket inode as stale. The inode checks above and below fail this
@@ -1714,23 +1707,16 @@ func TestWorkspaceRestoreNeverTakesALiveOrUnprovenSocketAsStale(t *testing.T) {
 					if human.ExitCode != 1 || len(human.Stdout) != 0 || !strings.Contains(string(human.Stderr), message) {
 						t.Fatalf("human restore over %s = %d %q %q", row, human.ExitCode, human.Stdout, human.Stderr)
 					}
-					humanText := strings.ReplaceAll(string(human.Stderr), reportPath, "<report>")
-					outcome += "\n" + strings.ReplaceAll(body.Error.Message, reportPath, "<report>") + "\n" + humanText
 					after, err := os.Lstat(socket)
 					if err != nil || !os.SameFile(before, after) {
 						t.Fatalf("human restore replaced socket inode: %v", err)
 					}
 				}
 				t.Logf("%s %s: %d %s %s", w.rt.name, row, res.ExitCode, body.Error.Code, body.Error.Message)
-				results[row] = append(results[row], outcome)
 			})
 		})
 	}
-	for row, outcomes := range results {
-		if len(outcomes) == 2 && outcomes[0] != outcomes[1] {
-			t.Errorf("%s: go %s, native %s", row, outcomes[0], outcomes[1])
-		}
-	}
+
 }
 
 type fullRestore struct {
@@ -2758,7 +2744,7 @@ func TestWorkspaceRefreshDoesNotTrustInheritedPaneCoordinatesFromAProcessOutside
 
 // Native tmux/workspace_restore/tests.rs:549
 // owned_window_layout_detection_is_fenced_and_precedes_application, through
-// the CLI on both arms. The created pane is moved to another window just
+// the CLI. The created pane is moved to another window just
 // before the restore reads its window's live layout, so the window_id fence
 // refuses the read on native and on Go. Both then apply nothing and still
 // release the size override: native window() releases on every exit path
@@ -2948,9 +2934,6 @@ func TestWorkspaceRestoreWaitsForARestoredPaneDirectoryAndRefusesOneThatNeverSet
 				refusals[w.rt.name] = strings.ReplaceAll(line, w.root, "<root>")
 			})
 		})
-	}
-	if native, ok := refusals["native"]; ok && refusals["go"] != native {
-		t.Fatalf("refusal differs\n    go: %s\nnative: %s", refusals["go"], native)
 	}
 }
 

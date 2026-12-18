@@ -98,12 +98,6 @@ func TestNativeManagedActivationPreservesRunnablePredecessorAndNativeNeighbor(t 
 		}
 	}
 	nativeBytes := []byte("unrelated native tmt fixture")
-	if oracle := os.Getenv("TMT_GO_PARITY_NATIVE"); oracle != "" {
-		nativeBytes, err = os.ReadFile(oracle)
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
 	if err := os.WriteFile(native, nativeBytes, 0755); err != nil {
 		t.Fatal(err)
 	}

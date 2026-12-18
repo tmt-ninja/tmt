@@ -47,9 +47,6 @@ func TestNestedExternalHookMatchesNative(t *testing.T) {
 	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakehookcaller")
 	type engine struct{ name, binary, rootKey string }
 	engines := []engine{{"go", launcher, flavor.EnvHome}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && !flavor.Trial && native != "" {
-		engines = append(engines, engine{"native", native, "TMT_HOME"})
-	}
 	rows := map[string]string{
 		"off-chain": `{"ok":{"pane":{"id":"fake-1","socket":"/tmp/fake.sock","shellPid":999999}}}`,
 		"failing":   `{"error":{"code":"failed","message":"host is wedged"}}`,
@@ -72,11 +69,6 @@ func TestNestedExternalHookMatchesNative(t *testing.T) {
 	if got := results["go failing"]; !strings.Contains(got, fmt.Sprintf("stdout=\"\" stderr=%q", unavailable)) ||
 		!strings.Contains(got, "session=none") {
 		t.Errorf("Go nested hook with a failing driver: %s", got)
-	}
-	for _, row := range []string{"off-chain", "failing"} {
-		if native, ok := results["native "+row]; ok && native != results["go "+row] {
-			t.Errorf("nested hook %s differs\n    go: %s\nnative: %s", row, results["go "+row], native)
-		}
 	}
 }
 

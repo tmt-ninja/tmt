@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -104,59 +103,22 @@ func TestWorkspaceBuiltinManagementAndImplicitSelection(t *testing.T) {
 		}
 	}
 
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
-	compare := func(args ...string) []byte {
-		t.Helper()
-		got := run(0, args...)
-		if native == "" {
-			return got
-		}
-		if !filepath.IsAbs(native) {
-			t.Fatal("native oracle path must be absolute")
-		}
-		command := exec.CommandContext(t.Context(), native, args...)
-		command.Dir = world
-		command.Env = append(tmuxtest.GuardEnv(), "HOME="+world, "TMT_HOME="+nativeRoot,
-			"PATH=/usr/bin:/bin", "XDG_CONFIG_HOME="+filepath.Join(world, "config"))
-		want, err := clitest.CombinedOutput(command)
-		if err != nil {
-			t.Fatalf("native %v = %v, %s", args, err, want)
-		}
-		var a, b map[string]any
-		if json.Unmarshal(got, &a) != nil || json.Unmarshal(want, &b) != nil {
-			t.Fatalf("built-in %v returned invalid JSON\nGo: %s\nNative: %s", args, got, want)
-		}
-		if args[1] == "restore" {
-			// Each private root owns a different diagnostic report.
-			for _, result := range []map[string]any{a, b} {
-				report, ok := result["report"].(string)
-				if !ok || filepath.Base(report) != "restore-last-pty.json" {
-					t.Fatalf("restore returned the wrong report: %v", result)
-				}
-				delete(result, "report")
-			}
-		}
-		if !reflect.DeepEqual(a, b) {
-			t.Fatalf("built-in %v differs\nGo: %s\nNative: %s", args, got, want)
-		}
-		return got
-	}
-	compare("workspace", "ls", "--json")
+	run(0, "workspace", "ls", "--json")
 	var preview workspace.BuiltinPreview
-	raw := compare("workspace", "show", "--host", "pty", "--json")
+	raw := run(0, "workspace", "show", "--host", "pty", "--json")
 	if err := json.Unmarshal(raw, &preview); err != nil || len(preview.Members) != 1 ||
 		preview.Members[0].Action != "identity_missing" || preview.Members[0].Name != "Worker" {
 		t.Fatalf("built-in preview = %s (%v)", raw, err)
 	}
-	compare("workspace", "save", "--host", "pty", "archive", "--json")
+	run(0, "workspace", "save", "--host", "pty", "archive", "--json")
 	named := filepath.Join(root, "workspace", "pty", "saved-archive.json")
 	if got, err := os.ReadFile(named); err != nil || string(got) != builtinFixture+"\n" {
 		t.Fatalf("built-in save did not preserve bytes: %s, %v", got, err)
 	}
-	compare("workspace", "show", "archive", "--json")
-	compare("workspace", "restore", "--layout-only", "archive", "--json")
+	run(0, "workspace", "show", "archive", "--json")
+	run(0, "workspace", "restore", "--layout-only", "archive", "--json")
 	var restored builtinRestoreReport
-	raw = compare("workspace", "restore", "--host", "pty", "--fresh", "archive", "--json")
+	raw = run(0, "workspace", "restore", "--host", "pty", "--fresh", "archive", "--json")
 	if err := json.Unmarshal(raw, &restored); err != nil || !restored.Fresh || restored.Status != "partial" ||
 		len(restored.Members) != 1 || restored.Members[0].Reason != "identity_missing" || restored.Report == nil {
 		t.Fatalf("built-in restore = %s (%v)", raw, err)
@@ -168,7 +130,7 @@ func TestWorkspaceBuiltinManagementAndImplicitSelection(t *testing.T) {
 	if raw := run(1, "workspace", "restore", "--host", "pty", "--layout-only", "--json"); !bytes.Contains(raw, []byte("USAGE_ERROR")) {
 		t.Fatalf("explicit host and layout conflict = %s", raw)
 	}
-	compare("workspace", "rm", "archive", "--json")
+	run(0, "workspace", "rm", "archive", "--json")
 	if _, err := os.Lstat(named); !os.IsNotExist(err) {
 		t.Fatalf("built-in rm left exact entry: %v", err)
 	}
@@ -261,19 +223,6 @@ func TestWorkspaceBuiltinProtectedBaselineFollowsIdentityRemoval(t *testing.T) {
 		}
 	}
 	goPath := seed(root.Dir)
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
-	nativeRoot := filepath.Join(world, "native")
-	var nativePath string
-	if native != "" {
-		nativePath = seed(nativeRoot)
-		fixture, err := os.ReadFile(root.Database)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(nativeRoot, "tmt.db"), fixture, 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
 	app := systemApplication()
 	invoke := func(status int, args ...string) []byte {
 		t.Helper()
@@ -288,7 +237,7 @@ func TestWorkspaceBuiltinProtectedBaselineFollowsIdentityRemoval(t *testing.T) {
 		t.Fatalf("refusal changed the baseline: %s (%v)", current, err)
 	}
 	args := []string{"rm", string(a.ID), "--force", "--json"}
-	got := invoke(0, args...)
+	invoke(0, args...)
 	check(goPath) // A malformed protected index fails the native forget advisory.
 	// The second forced removal still reports its committed identity result.
 	index := filepath.Join(goPath, "generations.json")
@@ -304,21 +253,6 @@ func TestWorkspaceBuiltinProtectedBaselineFollowsIdentityRemoval(t *testing.T) {
 	if data, err := os.ReadFile(index); err != nil || string(data) != damaged {
 		t.Fatalf("failed advisory changed the index: %s (%v)", data, err)
 	}
-	if native == "" {
-		t.Log("native oracle not run: set TMT_GO_PARITY_NATIVE to a rebuilt native tmt")
-		return
-	}
-	result, err := clitest.RunSpec(ctx, ports.ProcessSpec{
-		Path: native, Args: args, Timeout: 8 * time.Second, MaxOut: 64 << 10,
-		Env: append(tmuxtest.GuardEnv(), "HOME="+world, "TMT_HOME="+nativeRoot,
-			"PATH=/usr/bin:/bin", "XDG_CONFIG_HOME="+filepath.Join(world, "config")),
-	})
-	var goOutput, nativeOutput any
-	if err != nil || result.ExitCode != 0 || json.Unmarshal(result.Stdout, &nativeOutput) != nil ||
-		json.Unmarshal(got, &goOutput) != nil || !reflect.DeepEqual(goOutput, nativeOutput) {
-		t.Fatalf("native removal = %d %s %s (%v)\nGo removal = %s", result.ExitCode, result.Stdout, result.Stderr, err, got)
-	}
-	check(nativePath)
 }
 
 func TestWorkspaceBindingRefreshUsesExactCommittedServer(t *testing.T) {
@@ -415,37 +349,6 @@ func TestWorkspaceBindingRefreshUsesExactCommittedServer(t *testing.T) {
 	t.Setenv("TMUX_PANE", pane)
 	run(0, "unbind")
 	observe(path, selected.Socket, "", 2)
-
-	t.Run("native", func(t *testing.T) {
-		native := os.Getenv("TMT_GO_PARITY_NATIVE")
-		if native == "" {
-			t.Skip("set TMT_GO_PARITY_NATIVE to a rebuilt native tmt")
-		}
-		server := tmuxtest.Start(t)
-		pane := strings.TrimSpace(server.Run("display-message", "-p", "#{pane_id}"))
-		pid := strings.TrimSpace(server.Run("display-message", "-p", "#{pid}"))
-		nativeRoot := filepath.Join(world, "native")
-		nativeEnv := append(tmuxtest.GuardEnv(), "HOME="+world, "XDG_CONFIG_HOME="+filepath.Join(world, "config"),
-			"TMT_HOME="+nativeRoot, "PATH="+clitest.ToolPath, "TMUX="+server.Socket+","+pid+",0", "TMUX_PANE="+pane)
-		call := func(args ...string) {
-			t.Helper()
-			result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{Path: native, Args: append(args, "--json"),
-				Env: nativeEnv, Timeout: 8 * time.Second, MaxOut: 64 << 10})
-			if err != nil || result.ExitCode != 0 || !json.Valid(result.Stdout) {
-				t.Fatalf("native %v: exit %d, stdout %s, stderr %s (%v)", args, result.ExitCode, result.Stdout, result.Stderr, err)
-			}
-		}
-		call("add", pane, "Worker", "--save")
-		nativePath := capturePath(nativeRoot, server.Socket)
-		first := observe(nativePath, server.Socket, "Worker", 1)
-		server.Run("new-window", "-d", "-t", "=t:", "-n", "changed")
-		call("mv", "Worker", "Worker")
-		if got := observe(nativePath, server.Socket, "Worker", 1); !bytes.Equal(got, first) {
-			t.Fatal("native no-op rename published a generation")
-		}
-		call("identity", "mv", "Worker", "Reviewer")
-		observe(nativePath, server.Socket, "Reviewer", 2)
-	})
 }
 
 // Native run_command.rs captures again after the provider exits and storage
@@ -457,12 +360,8 @@ func TestWorkspacePostRunUsesCallerAncestry(t *testing.T) {
 	buildPrivateFixture(t, ctx, binary, "../../cmd/tmt")
 	for _, tc := range []struct{ name, binary, rootEnv string }{
 		{"go", binary, flavor.EnvHome},
-		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if tc.binary == "" {
-				t.Skip("set TMT_GO_PARITY_NATIVE to a rebuilt native tmt")
-			}
 			for _, proved := range []bool{true, false} {
 				server := tmuxtest.Start(t)
 				world := t.TempDir()

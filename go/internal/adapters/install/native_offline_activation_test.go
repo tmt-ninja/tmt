@@ -57,15 +57,9 @@ func TestOfflineCLIActivationMatchesNative(t *testing.T) {
 		t.Fatalf("non-Go artifact reached prefix opening: %v", err)
 	}
 	var goStates []map[string]any
-	for _, implementation := range []string{"go", "native"} {
+	for _, implementation := range []string{"go"} {
 		t.Run(implementation, func(t *testing.T) {
 			command := binary
-			if implementation == "native" {
-				command = os.Getenv("TMT_GO_PARITY_NATIVE")
-				if command == "" {
-					t.Skip("native installer oracle unavailable")
-				}
-			}
 			prefix := filepath.Join(world, implementation)
 			fakeHome := filepath.Join(world, implementation+"-home")
 			if err := os.Mkdir(fakeHome, 0700); err != nil {

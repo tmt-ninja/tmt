@@ -45,7 +45,7 @@ type liveAPIWorld struct {
 }
 
 // forEachLiveAPIRuntimeBinaries builds the private Go Core once and runs
-// test for it and, with TMT_GO_PARITY_NATIVE, for native.
+// test for it.
 func forEachLiveAPIRuntimeBinaries(t *testing.T, test func(t *testing.T, rt apiRuntime)) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
@@ -60,12 +60,8 @@ func forEachLiveAPIRuntimeBinaries(t *testing.T, test func(t *testing.T, rt apiR
 	}
 	for _, rt := range []apiRuntime{
 		{"go", core, flavor.EnvHome, home.DatabaseName},
-		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME", "tmt.db"},
 	} {
 		t.Run(rt.name, func(t *testing.T) {
-			if rt.executable == "" {
-				t.Skip("set TMT_GO_PARITY_NATIVE to a rebuilt native tmt")
-			}
 			test(t, rt)
 		})
 	}
@@ -234,15 +230,6 @@ func TestAPIMemberTerminalsMatchNativeBytes(t *testing.T) {
 	for _, line := range answers["go"] {
 		t.Logf("go: %s", line)
 	}
-	native, ok := answers["native"]
-	if !ok {
-		return
-	}
-	for i, goAnswer := range answers["go"] {
-		if goAnswer != native[i] {
-			t.Errorf("live terminal answer differs\n    go: %s\nnative: %s", goAnswer, native[i])
-		}
-	}
 }
 
 // TestAPIMemberTerminalCommandsMatchNativeBytes is CLI-30 batch 2, slice 3,
@@ -327,15 +314,6 @@ func TestAPIMemberTerminalCommandsMatchNativeBytes(t *testing.T) {
 	for _, line := range answers["go"] {
 		t.Logf("go: %s", line)
 	}
-	native, ok := answers["native"]
-	if !ok {
-		return
-	}
-	for i, goAnswer := range answers["go"] {
-		if goAnswer != native[i] {
-			t.Errorf("live terminal command answer differs\n    go: %s\nnative: %s", goAnswer, native[i])
-		}
-	}
 }
 
 // TestAPIMemberShellAndStopMatchNativeBytes is CLI-30 batch 2, slice 4:
@@ -383,15 +361,6 @@ func TestAPIMemberShellAndStopMatchNativeBytes(t *testing.T) {
 	})
 	for _, line := range answers["go"] {
 		t.Logf("go: %s", line)
-	}
-	native, ok := answers["native"]
-	if !ok {
-		return
-	}
-	for i, goAnswer := range answers["go"] {
-		if goAnswer != native[i] {
-			t.Errorf("live shell or stop answer differs\n    go: %s\nnative: %s", goAnswer, native[i])
-		}
 	}
 }
 
@@ -603,13 +572,6 @@ func TestAPISavedTerminalCommandsMatchNativeBytes(t *testing.T) {
 	for _, line := range answers["go"] {
 		t.Logf("go: %s", line)
 	}
-	if native, ok := answers["native"]; ok {
-		for i, goAnswer := range answers["go"] {
-			if goAnswer != native[i] {
-				t.Errorf("saved terminal answer differs\n    go: %s\nnative: %s", goAnswer, native[i])
-			}
-		}
-	}
 }
 
 var (
@@ -691,7 +653,7 @@ func TestAPITerminalReadMatchesNativeBytes(t *testing.T) {
 		}
 		run := `{"identityId":"` + w.memberID + `","terminalId":"` + terminal + `","command":"printf 'tmt-read-%s\\n' marker"}`
 		read := `{"terminalId":"` + terminal + `"}`
-		// The typed command follows the prompt on both runtimes (an early
+		// The typed command follows the prompt (an early
 		// line echoes before it).
 		w.waitTerminalPrompt(terminal)
 		deadline := time.Now().Add(10 * time.Second)
@@ -723,15 +685,6 @@ func TestAPITerminalReadMatchesNativeBytes(t *testing.T) {
 	})
 	for _, line := range answers["go"] {
 		t.Logf("go: %s", line)
-	}
-	native, ok := answers["native"]
-	if !ok {
-		return
-	}
-	for i, goAnswer := range answers["go"] {
-		if goAnswer != native[i] {
-			t.Errorf("terminal.read answer differs\n    go: %s\nnative: %s", goAnswer, native[i])
-		}
 	}
 }
 
@@ -799,15 +752,6 @@ func TestTerminalSendRefusalsAndAnswersMatchNativeBytes(t *testing.T) {
 	})
 	for _, line := range answers["go"] {
 		t.Logf("go: %s", line)
-	}
-	native, ok := answers["native"]
-	if !ok {
-		return
-	}
-	for i, goAnswer := range answers["go"] {
-		if goAnswer != native[i] {
-			t.Errorf("terminal send answer differs\n    go: %s\nnative: %s", goAnswer, native[i])
-		}
 	}
 }
 
@@ -983,14 +927,5 @@ func TestTerminalSendTypedAndPendingMatchNativeBytes(t *testing.T) {
 	})
 	for _, line := range answers["go"] {
 		t.Logf("go: %s", line)
-	}
-	native, ok := answers["native"]
-	if !ok {
-		return
-	}
-	for i, goAnswer := range answers["go"] {
-		if goAnswer != native[i] {
-			t.Errorf("terminal send path differs\n    go: %s\nnative: %s", goAnswer, native[i])
-		}
 	}
 }

@@ -190,9 +190,6 @@ func verifyPTYPiChannelSendNow(t *testing.T, ctx context.Context, store *storage
 	}
 	service := storage.NewRequestService(store, wallClock{})
 	executables := []string{bin}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		executables = append(executables, native)
-	}
 	for i, executable := range executables {
 		recipient := identity.ID
 		now := hookNowMs()

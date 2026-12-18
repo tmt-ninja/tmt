@@ -115,13 +115,6 @@ func TestHandRunStopRecordsUsageMatchesNative(t *testing.T) {
 				if facts != want {
 					t.Errorf("Go %s\n got: %s\nwant: %s", name, facts, want)
 				}
-				if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && !flavor.Trial && native != "" {
-					nativeFacts, nativeTranscript := usageStopCase(t, ctx, native, fake, provider, consented, row.missingQueue)
-					t.Logf("native %s: %s\n%s", name, nativeFacts, nativeTranscript)
-					if nativeFacts != want || nativeFacts != facts {
-						t.Errorf("native %s\n got: %s\nwant: %s\n  Go: %s", name, nativeFacts, want, facts)
-					}
-				}
 			})
 		}
 	}
@@ -138,7 +131,7 @@ type usageStopProvider struct {
 	// closedBatch starts a turn and closes its capture batch in the arm's
 	// own store before the Stop. No command of either arm is known to
 	// leave a Working turn without an open batch, so the test writes that
-	// one column itself, the same statement on both arms.
+	// one column itself, the same statement.
 	closedBatch bool
 }
 

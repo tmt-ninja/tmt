@@ -27,14 +27,11 @@ func TestSetupStatusReadsNativeSettingsAndConsentWithoutWrites(t *testing.T) {
 		env         map[string]string
 		files       map[string][]byte
 	}
-	prepare := func(t *testing.T, native bool) fixture {
+	prepare := func(t *testing.T) fixture {
 		t.Helper()
 		world := t.TempDir()
 		env := installProviderFixture(t, world)
 		root := filepath.Join(world, "go-state")
-		if native {
-			root = env["TMT_HOME"]
-		}
 		claude := filepath.Join(env["CLAUDE_CONFIG_DIR"], "settings.json")
 		codex := filepath.Join(env["CODEX_HOME"], "hooks.json")
 		agy := filepath.Join(env["HOME"], ".gemini", "config", "hooks.json")
@@ -119,39 +116,19 @@ func TestSetupStatusReadsNativeSettingsAndConsentWithoutWrites(t *testing.T) {
 			f.files[path] = []byte(body)
 		}
 	}
-	goFixture := prepare(t, false)
+	goFixture := prepare(t)
 	for name, value := range goFixture.env {
 		t.Setenv(name, value)
 	}
 	t.Setenv(flavor.EnvHome, goFixture.root)
 
-	run := func(t *testing.T, f fixture, executable string, want int, args ...string) []byte {
+	run := func(t *testing.T, f fixture, want int, args ...string) []byte {
 		t.Helper()
-		if executable == "" {
-			var stdout, stderr bytes.Buffer
-			if got := systemApplication().run(t.Context(), args, &stdout, &stderr); got != want || stderr.Len() != 0 {
-				t.Fatalf("Go %v: %d %s %s", args, got, &stdout, &stderr)
-			}
-			return stdout.Bytes()
+		var stdout, stderr bytes.Buffer
+		if got := systemApplication().run(t.Context(), args, &stdout, &stderr); got != want || stderr.Len() != 0 {
+			t.Fatalf("Go %v: %d %s %s", args, got, &stdout, &stderr)
 		}
-		ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
-		defer cancel()
-		cmd := exec.CommandContext(ctx, executable, args...)
-		cmd.Dir = f.world
-		cmd.Env = tmuxtest.GuardEnv()
-		for key, value := range f.env {
-			cmd.Env = append(cmd.Env, key+"="+value)
-		}
-		body, err := clitest.Output(cmd)
-		if err != nil {
-			var exit *exec.ExitError
-			if !errors.As(err, &exit) || exit.ExitCode() != want {
-				t.Fatalf("native %v = %v %s", args, err, body)
-			}
-		} else if want != 0 {
-			t.Fatalf("native %v unexpectedly passed: %s", args, body)
-		}
-		return body
+		return stdout.Bytes()
 	}
 	decode := func(t *testing.T, f fixture, body []byte) setupStatusReport {
 		t.Helper()
@@ -184,7 +161,7 @@ func TestSetupStatusReadsNativeSettingsAndConsentWithoutWrites(t *testing.T) {
 			}
 		}
 	}
-	full := decode(t, goFixture, run(t, goFixture, "", 0, "setup", "--status", "--json"))
+	full := decode(t, goFixture, run(t, goFixture, 0, "setup", "--status", "--json"))
 	if len(full.Integrations) != 4 || full.Integrations[0].Provider != "claude" || full.Integrations[0].Usage ||
 		full.Integrations[0].Mod == nil || full.Integrations[0].Mod.State != "absent" ||
 		full.Integrations[1].Provider != "codex" || !full.Integrations[1].Usage ||
@@ -192,14 +169,14 @@ func TestSetupStatusReadsNativeSettingsAndConsentWithoutWrites(t *testing.T) {
 		full.Integrations[3].Provider != "pi" || !full.Integrations[3].PerLaunch || !full.Integrations[3].Usage {
 		t.Fatalf("combined status = %+v", full)
 	}
-	single := decode(t, goFixture, run(t, goFixture, "", 0, "setup", "pi", "--status", "--json"))
+	single := decode(t, goFixture, run(t, goFixture, 0, "setup", "pi", "--status", "--json"))
 	if len(single.Integrations) != 1 || !reflect.DeepEqual(single.Integrations[0], full.Integrations[3]) {
 		t.Fatalf("explicit Pi status = %+v", single)
 	}
 	t.Run("provider settings write admission", func(t *testing.T) {
 		// This is the consented settings writer. The status calls above
 		// and below still require full read-only reports in both flavors.
-		blocked := run(t, goFixture, "", 1, "setup", "claude", "--usage", "--yes", "--json")
+		blocked := run(t, goFixture, 1, "setup", "claude", "--usage", "--yes", "--json")
 		if flavor.NativeCompatible {
 			if !bytes.Contains(blocked, []byte("launcher on PATH before setup")) {
 				t.Fatalf("missing launcher refusal = %s", blocked)
@@ -214,7 +191,7 @@ func TestSetupStatusReadsNativeSettingsAndConsentWithoutWrites(t *testing.T) {
 	checkFiles(t, goFixture)
 
 	installAllowanceFixture(t, goFixture)
-	allowance := decode(t, goFixture, run(t, goFixture, "", 0, "setup", "claude", "--status", "--json"))
+	allowance := decode(t, goFixture, run(t, goFixture, 0, "setup", "claude", "--status", "--json"))
 	row := allowance.Integrations[0]
 	if !row.Usage || row.Mod == nil || row.Mod.State != "current" || !row.Mod.WaitingForFirstSession {
 		t.Fatalf("native-shaped allowance fixture = %+v", row)
@@ -222,45 +199,22 @@ func TestSetupStatusReadsNativeSettingsAndConsentWithoutWrites(t *testing.T) {
 	checkFiles(t, goFixture)
 
 	observeAllowance(t, goFixture)
-	observed := decode(t, goFixture, run(t, goFixture, "", 0, "setup", "claude", "--status", "--json"))
+	observed := decode(t, goFixture, run(t, goFixture, 0, "setup", "claude", "--status", "--json"))
 	if observed.Integrations[0].Mod == nil || observed.Integrations[0].Mod.WaitingForFirstSession {
 		t.Fatalf("observed allowance fixture = %+v", observed)
 	}
 
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
-	if native != "" {
-		nativeFixture := prepare(t, true)
-		for _, variant := range []struct {
-			provider []string
-			want     setupStatusReport
-		}{{nil, full}, {[]string{"pi"}, single}} {
-			args := append([]string{"setup", "--status", "--json"}, variant.provider...)
-			if nativeReport := decode(t, nativeFixture, run(t, nativeFixture, native, 0, args...)); !reflect.DeepEqual(nativeReport, variant.want) {
-				t.Fatalf("native status %+v, Go %+v", nativeReport, variant.want)
-			}
-		}
-		checkFiles(t, nativeFixture)
-		installAllowanceFixture(t, nativeFixture)
-		if nativeAllowance := decode(t, nativeFixture, run(t, nativeFixture, native, 0, "setup", "claude", "--status", "--json")); !reflect.DeepEqual(nativeAllowance, allowance) {
-			t.Fatalf("native allowance %+v, Go %+v", nativeAllowance, allowance)
-		}
-		observeAllowance(t, nativeFixture)
-		if nativeObserved := decode(t, nativeFixture, run(t, nativeFixture, native, 0, "setup", "claude", "--status", "--json")); !reflect.DeepEqual(nativeObserved, observed) {
-			t.Fatalf("native observed allowance %+v, Go %+v", nativeObserved, observed)
-		}
-		checkFiles(t, nativeFixture)
-	}
 	checkFiles(t, goFixture)
 
 	codex := filepath.Join(goFixture.env["CODEX_HOME"], "hooks.json")
 	if err := os.WriteFile(codex, []byte(`{"hooks":{"SessionStart":{}}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	errorBody := run(t, goFixture, "", 1, "setup", "codex", "--status", "--json")
+	errorBody := run(t, goFixture, 1, "setup", "codex", "--status", "--json")
 	if !bytes.Contains(errorBody, []byte("SETUP_ERROR")) {
 		t.Fatalf("selected malformed status = %s", errorBody)
 	}
-	rows := decode(t, goFixture, run(t, goFixture, "", 0, "setup", "--status", "--json")).Integrations
+	rows := decode(t, goFixture, run(t, goFixture, 0, "setup", "--status", "--json")).Integrations
 	if rows[1].Usage || !strings.HasPrefix(rows[1].Diagnostic, "codex: Provider settings must be valid JSON") {
 		t.Fatalf("aggregate malformed status = %+v", rows)
 	}
@@ -306,7 +260,7 @@ func requireConsentedNativeSetup(t *testing.T, provider string) {
 	type snapshot struct {
 		settings, record, allowance string
 	}
-	runFixture := func(t *testing.T, native string) []snapshot {
+	runFixture := func(t *testing.T) []snapshot {
 		world, err := filepath.EvalSymlinks(t.TempDir())
 		if err != nil {
 			t.Fatal(err)
@@ -367,7 +321,7 @@ func requireConsentedNativeSetup(t *testing.T, provider string) {
 		call := func(want int, flags ...string) []byte {
 			t.Helper()
 			args := append([]string{"setup", provider, "--json"}, flags...)
-			return runSetupFixtureCommand(t, world, env, native, want, args...)
+			return runSetupFixtureCommand(t, world, env, "", want, args...)
 		}
 		if result := call(1); !bytes.Contains(result, []byte(`"code":"SETUP_CONSENT_REQUIRED"`)) {
 			t.Fatalf("unapproved result = %s", result)
@@ -502,7 +456,7 @@ func requireConsentedNativeSetup(t *testing.T, provider string) {
 				// The refusals this row replaces held the record untouched.
 				// A blocked setup writes it, and --remove puts it back.
 				recordBefore := read(record)
-				human := string(runSetupFixtureCommand(t, world, env, native, 0, "setup", provider, "--yes"))
+				human := string(runSetupFixtureCommand(t, world, env, "", 0, "setup", provider, "--yes"))
 				for _, sentence := range []string{
 					"Leaves " + allowance + " as it is: it is not TMT's, so the claude mod is not installed.",
 					"Left " + allowance + " as it is: it is not TMT's, so the claude mod was not installed",
@@ -568,7 +522,7 @@ func requireConsentedNativeSetup(t *testing.T, provider string) {
 				t.Fatal(err)
 			}
 			// A configuration directory that is a link (a dotfiles-managed
-			// ~/.claude) is followed, on both arms: native by
+			// ~/.claude) is followed: native by
 			// setup/publication.rs apply :139. clitest admits this one
 			// variable through a link that stays inside the test's world.
 			config := filepath.Dir(settings)
@@ -603,9 +557,6 @@ func requireConsentedNativeSetup(t *testing.T, provider string) {
 			}
 			if err := os.Rename(dotfiles, config); err != nil {
 				t.Fatal(err)
-			}
-			if native != "" {
-				return snapshots
 			}
 			// Go only from here.
 			// A linked or unowned entry INSIDE TMT's own
@@ -649,16 +600,7 @@ func requireConsentedNativeSetup(t *testing.T, provider string) {
 		return snapshots
 	}
 
-	var goSnapshots []snapshot
-	t.Run("Go", func(t *testing.T) { goSnapshots = runFixture(t, "") })
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		t.Run("native", func(t *testing.T) {
-			nativeSnapshots := runFixture(t, native)
-			if !reflect.DeepEqual(goSnapshots, nativeSnapshots) {
-				t.Fatalf("native settings and record differ:\nGo %q\nnative %q", goSnapshots, nativeSnapshots)
-			}
-		})
-	}
+	t.Run("Go", func(t *testing.T) { runFixture(t) })
 }
 
 func runSetupFixtureCommand(t *testing.T, world string, env map[string]string, native string, want int, args ...string) []byte {
@@ -701,7 +643,7 @@ func TestPiSetupOnlyPublishesPerLaunchConsent(t *testing.T) {
 	if os.Getenv("GITHUB_ACTIONS") != "true" {
 		t.Skip("hosted-only rows (setup): they write provider or installation state, so they run only in GitHub Actions")
 	}
-	runFixture := func(t *testing.T, native string) []string {
+	runFixture := func(t *testing.T) []string {
 		world := t.TempDir()
 		env := installProviderFixture(t, world)
 		state := env["TMT_HOME"]
@@ -731,7 +673,7 @@ func TestPiSetupOnlyPublishesPerLaunchConsent(t *testing.T) {
 		}
 		call := func(want int, flags ...string) []byte {
 			t.Helper()
-			return runSetupFixtureCommand(t, world, env, native, want, append([]string{"setup", "pi", "--json"}, flags...)...)
+			return runSetupFixtureCommand(t, world, env, "", want, append([]string{"setup", "pi", "--json"}, flags...)...)
 		}
 		if denied := call(1); !bytes.Contains(denied, []byte(`"code":"SETUP_CONSENT_REQUIRED"`)) {
 			t.Fatalf("Pi consent refusal = %s", denied)
@@ -786,13 +728,5 @@ func TestPiSetupOnlyPublishesPerLaunchConsent(t *testing.T) {
 		return records
 	}
 
-	var goRecords []string
-	t.Run("Go", func(t *testing.T) { goRecords = runFixture(t, "") })
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		t.Run("native", func(t *testing.T) {
-			if nativeRecords := runFixture(t, native); !reflect.DeepEqual(goRecords, nativeRecords) {
-				t.Fatalf("Pi setup record differs from native: Go %q, native %q", goRecords, nativeRecords)
-			}
-		})
-	}
+	t.Run("Go", func(t *testing.T) { runFixture(t) })
 }

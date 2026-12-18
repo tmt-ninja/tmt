@@ -7,15 +7,12 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/skills"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
-	"github.com/tmt-ninja/tmt/go/internal/ports"
-	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
 func TestGuidedSetupFullPreviewMatchesNative(t *testing.T) {
@@ -95,30 +92,6 @@ func TestGuidedSetupFullPreviewMatchesNative(t *testing.T) {
 			if !strings.HasPrefix(stdout.String(), "AGENTS ") || !strings.Contains(stdout.String(), "Official extensions (bundled agent skills included)") {
 				t.Fatalf("incomplete guided preview: %q", stdout.String())
 			}
-			t.Run("native", func(t *testing.T) {
-				native := os.Getenv("TMT_GO_PARITY_NATIVE")
-				if native == "" {
-					t.Skip("native setup preview executable unavailable")
-				}
-				environment := make([]string, 0, len(env))
-				for key, value := range env {
-					environment = append(environment, key+"="+value)
-				}
-				args := []string{"setup"}
-				if tc.requested != nil && !*tc.requested {
-					args = append(args, "--no-usage")
-				}
-				out, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
-					Path: native, Args: args, Env: environment, Dir: world, Timeout: 10 * time.Second, MaxOut: 64 << 10,
-				})
-				if err != nil || out.ExitCode != 1 || out.Truncated || !strings.Contains(string(out.Stderr), "pass --yes to apply the plan") {
-					t.Fatalf("native preview: exit=%d stdout=%q stderr=%q error=%v", out.ExitCode, out.Stdout, out.Stderr, err)
-				}
-				want := strings.ReplaceAll(string(out.Stdout), "enable it with: tmt setup ", "enable it with: "+flavor.Binary+" setup ")
-				if stdout.String() != want {
-					t.Fatalf("guided preview differs\nGo:\n%s\nNative:\n%s", stdout.String(), want)
-				}
-			})
 			if after := snapshotInstallFixture(t, world); !reflect.DeepEqual(before, after) {
 				t.Fatal("guided presentation changed the private namespace")
 			}

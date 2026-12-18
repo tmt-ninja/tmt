@@ -35,7 +35,6 @@ func TestBoardFocusFromAPaneMatchesNative(t *testing.T) {
 	defer cancel()
 	launcher := filepath.Join(t.TempDir(), flavor.Binary)
 	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt")
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
 	clientName := regexp.MustCompile(`"client":"[^"]*"`)
 
 	for _, scenario := range []string{"left_swap", "popup_jump"} {
@@ -43,11 +42,7 @@ func TestBoardFocusFromAPaneMatchesNative(t *testing.T) {
 			results := make(map[string]string)
 			for _, arm := range []struct{ name, executable, rootKey string }{
 				{"go", launcher, flavor.EnvHome},
-				{"native", native, "TMT_HOME"},
 			} {
-				if arm.executable == "" || arm.name == "native" && !flavor.NativeCompatible {
-					continue
-				}
 				t.Run(arm.name, func(t *testing.T) {
 					world := t.TempDir()
 					privateHome := filepath.Join(world, "home")
@@ -137,9 +132,6 @@ func TestBoardFocusFromAPaneMatchesNative(t *testing.T) {
 					}
 					results[arm.name] = clientName.ReplaceAllString(strings.TrimSpace(string(raw)), `"client":"<client>"`)
 				})
-			}
-			if nativeResult, ok := results["native"]; ok && results["go"] != nativeResult {
-				t.Fatalf("focus answers differ\nGo: %s\nnative: %s", results["go"], nativeResult)
 			}
 		})
 	}

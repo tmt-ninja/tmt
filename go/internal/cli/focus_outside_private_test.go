@@ -16,7 +16,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
-// TestFocusFromOutsideThePaneMatchesNative runs focus on both arms from a
+// TestFocusFromOutsideThePaneMatchesNative runs focus from a
 // process that is NOT inside the pane it names: only TMUX and TMUX_PANE say
 // which pane invoked it, as for a tmux key-binding job or a hook. Native
 // believes that claim once the pane is on the named server (tmux/caller.rs
@@ -37,9 +37,6 @@ func TestFocusFromOutsideThePaneMatchesNative(t *testing.T) {
 	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt")
 	type runtimeCase struct{ name, executable string }
 	runtimes := []runtimeCase{{"go", launcher}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		runtimes = append(runtimes, runtimeCase{"native", native})
-	}
 	// The outcome quotes stdout (%q): the document's own quotes are escaped
 	// in it.
 	for _, scenario := range []struct{ name, want string }{
@@ -53,9 +50,6 @@ func TestFocusFromOutsideThePaneMatchesNative(t *testing.T) {
 		}
 		if got := results["go"]; !strings.Contains(got, scenario.want) {
 			t.Errorf("%s: Go = %s, want %s", scenario.name, got, scenario.want)
-		}
-		if native, ok := results["native"]; ok && native != results["go"] {
-			t.Errorf("%s\nGo:     %s\nnative: %s", scenario.name, results["go"], native)
 		}
 	}
 }

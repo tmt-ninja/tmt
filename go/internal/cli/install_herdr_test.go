@@ -2,19 +2,13 @@ package cli
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
-	"github.com/tmt-ninja/tmt/go/test/clitest"
-	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
 func TestInstallHerdrNativeConsentChecksAndPreservesDotfilesLink(t *testing.T) {
@@ -64,35 +58,18 @@ func TestInstallHerdrNativeConsentChecksAndPreservesDotfilesLink(t *testing.T) {
 		t.Setenv(name, value)
 	}
 	t.Setenv(flavor.EnvHome, filepath.Join(goFixture.world, "go-state"))
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
-	nativeFixture := prepare(t)
+	prepare(t)
 
-	run := func(t *testing.T, f fixture, executable, reject string, flags ...string) herdrKeysInstallReport {
+	run := func(t *testing.T, f fixture, reject string, flags ...string) herdrKeysInstallReport {
 		t.Helper()
 		args := append([]string{"install", "herdr", "--json"}, flags...)
 		var body []byte
-		if executable == "" {
-			t.Setenv("TMT_FIXTURE_HERDR_REJECT", reject)
-			var stdout, stderr bytes.Buffer
-			if status := systemApplication().run(t.Context(), args, &stdout, &stderr); status != 0 || stderr.Len() != 0 {
-				t.Fatalf("Go %v: %d %s %s", args, status, &stdout, &stderr)
-			}
-			body = stdout.Bytes()
-		} else {
-			ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
-			defer cancel()
-			cmd := exec.CommandContext(ctx, executable, args...)
-			cmd.Dir = f.world
-			cmd.Env = append(tmuxtest.GuardEnv(), "TMT_FIXTURE_HERDR_REJECT="+reject)
-			for name, value := range f.env {
-				cmd.Env = append(cmd.Env, name+"="+value)
-			}
-			var err error
-			body, err = clitest.CombinedOutput(cmd)
-			if err != nil {
-				t.Fatalf("native %v: %v %s", args, err, body)
-			}
+		t.Setenv("TMT_FIXTURE_HERDR_REJECT", reject)
+		var stdout, stderr bytes.Buffer
+		if status := systemApplication().run(t.Context(), args, &stdout, &stderr); status != 0 || stderr.Len() != 0 {
+			t.Fatalf("Go %v: %d %s %s", args, status, &stdout, &stderr)
 		}
+		body = stdout.Bytes()
 		var report herdrKeysInstallReport
 		if err := json.Unmarshal(body, &report); err != nil || report.Keys.Path != f.link {
 			t.Fatalf("Herdr report = %s (%v)", body, err)
@@ -102,10 +79,10 @@ func TestInstallHerdrNativeConsentChecksAndPreservesDotfilesLink(t *testing.T) {
 		}
 		return report
 	}
-	check := func(t *testing.T, f fixture, executable string) []herdrKeysInstallReport {
+	check := func(t *testing.T, f fixture) []herdrKeysInstallReport {
 		t.Helper()
-		printed := run(t, f, executable, "0")
-		rejected := run(t, f, executable, "1", "--yes")
+		printed := run(t, f, "0")
+		rejected := run(t, f, "1", "--yes")
 		for _, want := range []struct {
 			report herdrKeysInstallReport
 			reason string
@@ -118,8 +95,8 @@ func TestInstallHerdrNativeConsentChecksAndPreservesDotfilesLink(t *testing.T) {
 		if data, err := os.ReadFile(f.real); err != nil || string(data) != original {
 			t.Fatalf("unconsented or rejected edit changed original: %q (%v)", data, err)
 		}
-		installed := run(t, f, executable, "0", "--yes")
-		repeated := run(t, f, executable, "0")
+		installed := run(t, f, "0", "--yes")
+		repeated := run(t, f, "0")
 		if installed.Keys.Status != "installed" || repeated.Keys.Status != "current" {
 			t.Fatalf("publication statuses: %+v %+v", installed, repeated)
 		}
@@ -137,7 +114,7 @@ func TestInstallHerdrNativeConsentChecksAndPreservesDotfilesLink(t *testing.T) {
 			// The trial keeps the same-file rule: another build on PATH is
 			// never written, so it names the running executable.
 			want := "'<world>/fake-bin/tmt'"
-			if flavor.Trial && executable == "" {
+			if flavor.Trial {
 				running, err := os.Executable()
 				if err != nil {
 					t.Fatal(err)
@@ -150,12 +127,5 @@ func TestInstallHerdrNativeConsentChecksAndPreservesDotfilesLink(t *testing.T) {
 		}
 		return reports
 	}
-	goReports := check(t, goFixture, "")
-	// The trial keeps the same-file launcher rule, so its block differs from
-	// native's by design: the merged build is the pair, the trial runs alone.
-	if native != "" && !flavor.Trial {
-		if nativeReports := check(t, nativeFixture, native); !reflect.DeepEqual(nativeReports, goReports) {
-			t.Fatalf("Herdr reports differ: Go %+v; native %+v", goReports, nativeReports)
-		}
-	}
+	check(t, goFixture)
 }

@@ -123,17 +123,11 @@ func TestExtensionCompletionUsesPrivatePathAndNativeBounds(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
 	check := func(want string, words ...string) {
 		t.Helper()
 		args := append([]string{"__complete", "--"}, words...)
 		if got := string(runSetupFixtureCommand(t, world, env, "", 0, args...)); got != want {
 			t.Fatalf("Go %q = %q, want %q", args, got, want)
-		}
-		if native != "" {
-			if got := string(runSetupFixtureCommand(t, world, env, native, 0, args...)); got != want {
-				t.Fatalf("native %q = %q, want %q", args, got, want)
-			}
 		}
 	}
 
@@ -174,17 +168,11 @@ func TestIdentityCompletionRanksPrivateCandidatesWithoutWriting(t *testing.T) {
 	for key, value := range env {
 		t.Setenv(key, value)
 	}
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
 	check := func(want string, words ...string) {
 		t.Helper()
 		args := append([]string{"__complete", "--"}, words...)
 		if got := string(runSetupFixtureCommand(t, world, env, "", 0, args...)); got != want {
 			t.Fatalf("Go %q = %q, want %q", args, got, want)
-		}
-		if flavor.NativeCompatible && native != "" {
-			if got := string(runSetupFixtureCommand(t, world, env, native, 0, args...)); got != want {
-				t.Fatalf("native %q = %q, want %q", args, got, want)
-			}
 		}
 	}
 	const launchers = "claude\ncodex\nagy\npi\n"

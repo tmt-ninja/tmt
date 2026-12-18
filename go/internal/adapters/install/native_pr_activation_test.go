@@ -59,15 +59,8 @@ func TestNativePRLockedTransferMatchesNative(t *testing.T) {
 		{"first move", 4, true},
 	} {
 		t.Run(mode.name, func(t *testing.T) {
-			for _, implementation := range []string{"Go", "Rust"} {
+			for _, implementation := range []string{"Go"} {
 				t.Run(implementation, func(t *testing.T) {
-					oracle := binary
-					if implementation == "Rust" {
-						oracle = os.Getenv("TMT_GO_PARITY_NATIVE")
-						if oracle == "" {
-							t.Skip("native installer oracle unavailable")
-						}
-					}
 					must := func(err error) {
 						t.Helper()
 						if err != nil {
@@ -89,11 +82,11 @@ func TestNativePRLockedTransferMatchesNative(t *testing.T) {
 						for k, v := range env {
 							entries = append(entries, k+"="+v)
 						}
-						out, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{Path: oracle, Args: args, Dir: fake,
+						out, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{Path: binary, Args: args, Dir: fake,
 							Stdin: input, Env: entries, Timeout: 15 * time.Second, MaxOut: 96 << 10})
 						must(err)
 						if out.Truncated || len(out.Stderr) != 0 {
-							t.Fatalf("unexpected private oracle output: %q", out.Stderr)
+							t.Fatalf("unexpected private installer output: %q", out.Stderr)
 						}
 						return out
 					}
@@ -102,13 +95,6 @@ func TestNativePRLockedTransferMatchesNative(t *testing.T) {
 					proof.Candidate.PayloadArtifact.Name = fmt.Sprintf("tmt-pr-rc-payload-v2-pr42-cli-%s-9001-a2", target)
 					schema, err := compiledNativePRSchema(proof.HeadSHA)
 					must(err)
-					if implementation == "Rust" {
-						out := run(nil, "__native-schema", "--source-sha", proof.HeadSHA, "--json")
-						if out.ExitCode != 0 {
-							t.Fatalf("native schema export failed: %s", out.Stdout)
-						}
-						must(json.Unmarshal(out.Stdout, &schema))
-					}
 					proof.Candidate.ApplicationSchema = schema
 					proof.Admission = fixtureNativePRHistoricalAdmission(proof)
 					proof.Admission.SchemaAheadOptIn = true

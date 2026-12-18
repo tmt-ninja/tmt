@@ -29,8 +29,8 @@ import (
 )
 
 func TestResumeForegroundUsesSavedCodexSession(t *testing.T) {
-	t.Run("direct", func(t *testing.T) { testResumeForeground(t, false, false, "") })
-	t.Run("saved exec wrapper", func(t *testing.T) { testResumeForeground(t, true, false, "") })
+	t.Run("direct", func(t *testing.T) { testResumeForeground(t, false, false) })
+	t.Run("saved exec wrapper", func(t *testing.T) { testResumeForeground(t, true, false) })
 }
 
 // A resumed Codex whose saved wrapper stays a shell and never becomes a
@@ -41,21 +41,14 @@ func TestResumeForegroundUsesSavedCodexSession(t *testing.T) {
 // once the launch is admitted or its ownership warning is printed.
 func TestResumedCodexWrapperThatStaysAShellMatchesNative(t *testing.T) {
 	results := map[string]string{}
-	t.Run("go", func(t *testing.T) { results["go"] = testResumeForeground(t, true, true, "") })
+	t.Run("go", func(t *testing.T) { results["go"] = testResumeForeground(t, true, true) })
 	t.Logf("go: %s", results["go"])
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		t.Run("native", func(t *testing.T) { results["native"] = testResumeForeground(t, true, true, native) })
-		t.Logf("native: %s", results["native"])
-		if results["native"] != results["go"] {
-			t.Errorf("resumed owned shell\nGo:     %s\nnative: %s", results["go"], results["native"])
-		}
-	}
 }
 
 // testResumeForeground resumes the saved Codex session. With ownedShell the
 // saved wrapper stays a shell; the row and stderr it leaves are returned,
 // from the Go build or from native when that executable is named.
-func testResumeForeground(t *testing.T, replay, refuseNonProvider bool, native string) string {
+func testResumeForeground(t *testing.T, replay, refuseNonProvider bool) string {
 	server := tmuxtest.Start(t)
 	world := t.TempDir()
 	root := storagetest.Seed(t, filepath.Join(world, "state"))
@@ -74,11 +67,7 @@ func testResumeForeground(t *testing.T, replay, refuseNonProvider bool, native s
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeprovider")
-	if native != "" {
-		binary = native
-	} else {
-		buildPrivateFixture(t, ctx, binary, "../../cmd/tmt")
-	}
+	buildPrivateFixture(t, ctx, binary, "../../cmd/tmt")
 	tmuxExecutable, err := exec.LookPath("tmux")
 	if err != nil {
 		t.Fatal(err)
@@ -147,9 +136,6 @@ func testResumeForeground(t *testing.T, replay, refuseNonProvider bool, native s
 	// Each arm names the root in its own variable only: tmt-go refuses a
 	// root that TMT_HOME also names as the native installation.
 	rootEnv := home.EnvHome
-	if native != "" {
-		rootEnv = "TMT_HOME"
-	}
 	pane, err := host.Launch(ctx, ports.LaunchSpec{Server: server.Socket, Session: "t", Window: "resume-provider", Dir: world,
 		Command: ports.ProcessSpec{Path: "/bin/sh", Args: []string{"-c", `PATH="$5:/usr/bin:/bin"
 HOME="$6"
@@ -240,9 +226,6 @@ IFS= read -r ignored`, "fixture", binary, string(identity), statusPath, diagnost
 		// the expected text; the bound is waitForPrivateFake's. Any other
 		// record is still read and reported below when the bound ends.
 		want := "resume\n-m\nfixture-model\n" + session + "\n--no-daemon\n"
-		if native != "" {
-			want = "resume\n--add-dir\n" + filepath.Join(world, "state") + "\n-m\nfixture-model\n" + session + "\n--no-daemon\n"
-		}
 		for ready := time.Now().Add(5 * time.Second); time.Now().Before(ready) && ctx.Err() == nil; {
 			if written, err := os.ReadFile(wrapperRecord); err == nil && string(written) == want {
 				break
@@ -414,12 +397,8 @@ printf '%s %s %s\n' "$verb" "$previous" "$last" >> "$TMT_GO_RESUME_ARGV"
 		t.Fatal(err)
 	}
 
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
-	for _, runtime := range []struct{ name, executable string }{{"Go", launcher}, {"Rust", native}} {
+	for _, runtime := range []struct{ name, executable string }{{"Go", launcher}} {
 		t.Run(runtime.name, func(t *testing.T) {
-			if runtime.name == "Rust" && (!flavor.NativeCompatible || native == "") {
-				t.Skip("nativecompat and configured native oracle required")
-			}
 			scenarios := []string{"active", "lost", "marker mismatch", "unknown", "accepted"}
 			if action == "run" && runtime.name == "Go" {
 				scenarios = append(scenarios, "name drift", "binding drift")

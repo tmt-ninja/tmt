@@ -113,11 +113,7 @@ esac
 	results := map[string]string{}
 	for _, tc := range []struct{ flavor, executable, rootKey string }{
 		{"go", launcher, flavor.EnvHome},
-		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME"},
 	} {
-		if tc.executable == "" || (tc.flavor == "native" && !flavor.NativeCompatible) {
-			continue
-		}
 		private := filepath.Join(world, tc.flavor)
 		home := filepath.Join(private, "home")
 		if err := os.MkdirAll(home, 0700); err != nil {
@@ -256,8 +252,5 @@ esac
 		!strings.Contains(got, "  stored: live identity rows=1 bindings=0 pane start=none\n") ||
 		!strings.Contains(got, "  stored: live identity rows=0 bindings=0 pane start=none\n") {
 		t.Errorf("Go on an external pane with no sampled start:\n%s", got)
-	}
-	if native, ok := results["native"]; ok && native != got {
-		t.Errorf("an external pane with no sampled start\nGo:\n%s\nnative:\n%s", got, native)
 	}
 }

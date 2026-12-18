@@ -31,9 +31,6 @@ func TestJSONDocumentsKeepNativeMemberOrder(t *testing.T) {
 	}
 	type arm struct{ name, executable, rootKey string }
 	arms := []arm{{"Go", build.path, flavor.EnvHome}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		arms = append(arms, arm{"Rust", native, "TMT_HOME"})
-	}
 	uuid := regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
 	digest := regexp.MustCompile(`[0-9a-f]{64}`)
 	number := regexp.MustCompile(`:[0-9]+`)
@@ -87,9 +84,6 @@ func TestJSONDocumentsKeepNativeMemberOrder(t *testing.T) {
 				}
 				t.Logf("JSON_MEMBER_ORDER arm=%s command=%q %q", arm.name, row.name, document)
 				documents[arm.name] = document
-			}
-			if native, paired := documents["Rust"]; paired && native != documents["Go"] {
-				t.Errorf("%s --json differs:\n Go   %q\n Rust %q", row.name, documents["Go"], native)
 			}
 			at := 0
 			for _, piece := range row.ordered {

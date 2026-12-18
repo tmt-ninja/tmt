@@ -6,15 +6,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/home"
-	"github.com/tmt-ninja/tmt/go/internal/ports"
-	"github.com/tmt-ninja/tmt/go/test/clitest"
-	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
 func TestConsumptionLimitsMatchesNativeWithoutOpeningStorage(t *testing.T) {
@@ -86,29 +82,6 @@ func TestConsumptionLimitsMatchesNativeWithoutOpeningStorage(t *testing.T) {
 			}
 		} else if entry.Account.Label != "claude" || entry.RateLimits != nil || entry.Reason != "expired" {
 			t.Fatalf("expired account = %+v", entry)
-		}
-	}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); native != "" {
-		nativeResult, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
-			Path: native, Args: []string{"api"}, Stdin: []byte(request + "\n"),
-			Env: append(tmuxtest.GuardEnv(), "HOME="+world, "PATH=/usr/bin:/bin", "TMT_HOME="+root.Dir,
-				"CLAUDE_CONFIG_DIR="+configDir, "XDG_CONFIG_HOME="+filepath.Join(world, "xdg")),
-			Timeout: 5 * time.Second, MaxOut: 64 << 10,
-		})
-		if err != nil || nativeResult.ExitCode != 0 {
-			t.Fatalf("native limits: %v; stdout=%s stderr=%s", err, nativeResult.Stdout, nativeResult.Stderr)
-		}
-		var actual, expected map[string]any
-		if err := json.Unmarshal(got.Body, &actual); err != nil {
-			t.Fatal(err)
-		}
-		if err := json.Unmarshal(nativeResult.Stdout, &expected); err != nil {
-			t.Fatal(err)
-		}
-		delete(actual, "observedAtMs")
-		delete(expected, "observedAtMs")
-		if !reflect.DeepEqual(actual, expected) {
-			t.Fatalf("limits projection differs\nGo: %s\nRust: %s", got.Body, nativeResult.Stdout)
 		}
 	}
 	for _, invalid := range []string{

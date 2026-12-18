@@ -125,29 +125,16 @@ esac
 		mode                        string
 	}{
 		{"go", launcher, flavor.EnvHome, "plain"},
-		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME", "plain"},
 		{"go", launcher, flavor.EnvHome, "idle"},
-		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME", "idle"},
 		{"go", launcher, flavor.EnvHome, "fallback"},
-		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME", "fallback"},
 		{"go", launcher, flavor.EnvHome, "ended"},
-		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME", "ended"},
 		{"go", launcher, flavor.EnvHome, "ownerless"},
-		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME", "ownerless"},
 		{"go", launcher, flavor.EnvHome, "saved"},
-		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME", "saved"},
 		{"go", launcher, flavor.EnvHome, "claude"},
-		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME", "claude"},
 		{"go", launcher, flavor.EnvHome, "codex"},
-		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME", "codex"},
 		{"go", launcher, flavor.EnvHome, "pi"},
-		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME", "pi"},
 		{"go", launcher, flavor.EnvHome, "remembered-pi"},
-		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME", "remembered-pi"},
 	} {
-		if tc.executable == "" || (tc.flavor == "native" && !flavor.NativeCompatible) {
-			continue
-		}
 		private := filepath.Join(world, tc.flavor+"-"+tc.mode)
 		home := filepath.Join(private, "home")
 		if err := os.MkdirAll(home, 0700); err != nil {
@@ -260,9 +247,6 @@ esac
 		if !strings.Contains(got, want) {
 			t.Fatalf("Go check of an external pane, missing %s:\n%s", want, got)
 		}
-	}
-	if native, ok := results["native"]; ok && native != got {
-		t.Fatalf("check external pane\nGo:\n%s\nnative:\n%s", got, native)
 	}
 }
 

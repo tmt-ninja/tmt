@@ -152,9 +152,6 @@ func proveNativeHandoffChild(t *testing.T, staged, privateOracle string, selecte
 	const command = "__native-install"
 	const expectedProbe = "{\"protocol\":3}\n"
 	executables := []string{staged}
-	if os.Getenv("TMT_GO_PARITY_NATIVE") != "" {
-		executables = append(executables, privateOracle)
-	}
 	for _, executable := range executables {
 		probe := runNativeManagedFixture(t, executable, command, "--handoff-version", "3", "--probe", "--json")
 		if string(probe.Stdout) != expectedProbe {

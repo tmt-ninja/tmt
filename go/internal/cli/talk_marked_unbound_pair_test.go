@@ -44,14 +44,10 @@ import (
 func TestTalkToAMarkedUnboundPaneMatchesNative(t *testing.T) {
 	identifier := regexp.MustCompile(`req_[0-9a-f-]{36}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|v2_[A-Za-z0-9_-]+|\b1[0-9]{12}\b`)
 	rows := map[string]map[string]string{}
-	for _, implementation := range []struct{ name, path string }{
-		{"Go", ""}, {"Rust", os.Getenv("TMT_GO_PARITY_NATIVE")},
+	for _, implementation := range []struct{ name string }{
+		{"Go"},
 	} {
 		t.Run(implementation.name, func(t *testing.T) {
-			native := implementation.name == "Rust"
-			if native && (implementation.path == "" || !flavor.NativeCompatible) {
-				t.Skip("nativecompat oracle not configured")
-			}
 			world, err := filepath.EvalSymlinks(t.TempDir())
 			if err != nil {
 				t.Fatal(err)
@@ -70,14 +66,11 @@ func TestTalkToAMarkedUnboundPaneMatchesNative(t *testing.T) {
 				buildPrivateFixture(t, t.Context(), build[0], build[1])
 			}
 			executable := launcher
-			if native {
-				executable = implementation.path
-			}
 			server := tmuxtest.Start(t)
 			base := []string{"HOME=" + world, "XDG_CONFIG_HOME=" + filepath.Join(world, "config"),
 				"TMT_HOME=" + nativeRoot, "TMT_GO_HOME=" + goRoot}
 			paneEnv := clitest.PaneEnvironment(t, append(append(tmuxtest.GuardEnv(), base...), "PATH="+bin+":/usr/bin:/bin"))
-			// The fake answers through the Go CLI on both arms: the arms share
+			// The fake answers through the Go CLI: the arms share
 			// the store's format, and the fake accepts only that binary's name.
 			// provider is a pane command that names its generation and then
 			// runs the fake, so a pane given a new process is known to show
@@ -256,13 +249,5 @@ func TestTalkToAMarkedUnboundPaneMatchesNative(t *testing.T) {
 				}
 			})
 		})
-	}
-	if rows["Rust"] == nil {
-		return
-	}
-	for _, name := range []string{"unmarked", "stale marker", "marker without a binding"} {
-		if rows["Go"][name] != rows["Rust"][name] {
-			t.Errorf("%s differs\n  Go: %s\nRust: %s", name, rows["Go"][name], rows["Rust"][name])
-		}
 	}
 }

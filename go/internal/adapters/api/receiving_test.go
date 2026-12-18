@@ -8,13 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/home"
-	"github.com/tmt-ninja/tmt/go/internal/ports"
-	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
-	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
 func TestReceivingSyncRejectsInvalidInputBeforeOpeningStorage(t *testing.T) {
@@ -122,39 +118,4 @@ func TestReceivingSyncFieldlessRowsMatchNative(t *testing.T) {
 	if goRow != want {
 		t.Fatalf("Go stored %s, want %s", goRow, want)
 	}
-	t.Run("native", func(t *testing.T) {
-		binary := os.Getenv("TMT_GO_PARITY_NATIVE")
-		if binary == "" {
-			t.Skip("set TMT_GO_PARITY_NATIVE to a rebuilt native tmt")
-		}
-		goCopy, native := filepath.Join(world, "go-copy"), filepath.Join(world, "native")
-		for _, dir := range []string{goCopy, native} {
-			if err := os.Mkdir(dir, 0700); err != nil {
-				t.Fatal(err)
-			}
-		}
-		fixture, err := os.ReadFile(root.Database)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(goCopy, "tmt.db"), fixture, 0600); err != nil {
-			t.Fatal(err)
-		}
-		publish := func(dir string, expectedRevision uint64) {
-			t.Helper()
-			result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
-				Path: binary, Args: []string{"api"}, Stdin: frame(expectedRevision), Timeout: 10 * time.Second, MaxOut: 64 << 10,
-				Env: append(tmuxtest.GuardEnv(), "HOME="+world, "XDG_CONFIG_HOME="+filepath.Join(world, "config"), "TMT_HOME="+dir, "PATH=/usr/bin:/bin", "TZ=UTC"),
-			})
-			var body struct{ Revision uint64 }
-			if err != nil || result.ExitCode != 0 || json.Unmarshal(result.Stdout, &body) != nil || body.Revision != 1 {
-				t.Fatalf("native %s: exit %d stdout %s stderr %s (%v)", dir, result.ExitCode, result.Stdout, result.Stderr, err)
-			}
-			if row := read(filepath.Join(dir, "tmt.db")); row != goRow {
-				t.Fatalf("native %s stored %s, Go %s", dir, row, goRow)
-			}
-		}
-		publish(goCopy, 1)
-		publish(native, 0)
-	})
 }

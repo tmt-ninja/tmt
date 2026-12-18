@@ -37,9 +37,6 @@ func TestHerdrDriverHintCadenceIsSharedWithNative(t *testing.T) {
 	launcher := filepath.Join(bin, flavor.Binary)
 	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt")
 	executables := map[string]string{"go": launcher}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		executables["native"] = native
-	}
 	results := map[string]string{}
 	for writer := range executables {
 		for reader := range executables {

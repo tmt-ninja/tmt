@@ -36,9 +36,6 @@ func TestListPaintsDriverAddressesLikeNative(t *testing.T) {
 	}
 	type arm struct{ name, executable, rootKey string }
 	arms := []arm{{"Go", build.path, flavor.EnvHome}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		arms = append(arms, arm{"Rust", native, "TMT_HOME"})
-	}
 	members := []struct{ name, driver string }{
 		{"Amber", "claude"}, {"Green", "codex"}, {"Neutral", "pi"}, {"Unknown", "fixture-agent"},
 	}
@@ -116,8 +113,5 @@ func TestListPaintsDriverAddressesLikeNative(t *testing.T) {
 			}
 		}
 		outputs[arm.name] = listed
-	}
-	if native, paired := outputs["Rust"]; paired && native != outputs["Go"] {
-		t.Errorf("ls differs:\n Go   %q\n Rust %q", outputs["Go"], native)
 	}
 }

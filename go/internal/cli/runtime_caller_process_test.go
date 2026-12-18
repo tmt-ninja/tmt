@@ -44,7 +44,7 @@ func TestRuntimeCallerProcessCodexSandboxRefusal(t *testing.T) {
 		// #7527 rewrote the refusal's message and fix; the e2e case asserted the
 		// Go text. The frozen native binary keeps its older wording, so its arm
 		// checks the code and reason only.
-		native := w.executable == os.Getenv("TMT_GO_PARITY_NATIVE")
+		native := false
 		expect := func(got map[string]any, message, fix string) {
 			t.Helper()
 			want := map[string]any{"code": "STORAGE_NOT_WRITABLE", "reason": "codex-sandbox"}
@@ -112,7 +112,7 @@ func TestRuntimeCallerProcessManagedCodexEmbedded(t *testing.T) {
 		if len(launches) != 2 {
 			t.Fatalf("launches %q", launches)
 		}
-		native := w.executable == os.Getenv("TMT_GO_PARITY_NATIVE")
+		native := false
 		for _, args := range launches {
 			// Native still grants its state root to the Codex sandbox; Go stopped
 			// requesting filesystem access in #7527.
@@ -281,7 +281,7 @@ func TestRuntimeCallerProcessIndependentCaller(t *testing.T) {
 				who := caller.jsonCommand("whoami")
 				// callerKind is Go's (#7421); the e2e case asserted the Go output and
 				// the frozen native binary reports no caller kind.
-				if kind, has := who["callerKind"]; w.executable == os.Getenv("TMT_GO_PARITY_NATIVE") && has || w.executable != os.Getenv("TMT_GO_PARITY_NATIVE") && kind != "agent" {
+				if who["callerKind"] != "agent" {
 					t.Fatalf("callerKind %v", who)
 				}
 				delete(who, "callerKind")

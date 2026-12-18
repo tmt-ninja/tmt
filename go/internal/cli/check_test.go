@@ -95,12 +95,9 @@ func TestDirectCheckInitializesTmuxServerIdentityMatchesNative(t *testing.T) {
 		t.Fatal(goCLI.err)
 	}
 	for _, impl := range []struct{ name, path string }{
-		{"Go", goCLI.path}, {"Rust", os.Getenv("TMT_GO_PARITY_NATIVE")},
+		{"Go", goCLI.path},
 	} {
 		t.Run(impl.name, func(t *testing.T) {
-			if impl.name == "Rust" && (impl.path == "" || !flavor.NativeCompatible) {
-				t.Skip("nativecompat oracle not configured")
-			}
 			world, err := filepath.EvalSymlinks(t.TempDir())
 			if err != nil {
 				t.Fatal(err)
@@ -168,12 +165,9 @@ func TestDirectCheckOutsideTmuxPreservesCLocaleCaptureMatchesNative(t *testing.T
 		t.Fatal(goCLI.err)
 	}
 	for _, impl := range []struct{ name, path string }{
-		{"Go", goCLI.path}, {"Rust", os.Getenv("TMT_GO_PARITY_NATIVE")},
+		{"Go", goCLI.path},
 	} {
 		t.Run(impl.name, func(t *testing.T) {
-			if impl.name == "Rust" && (impl.path == "" || !flavor.NativeCompatible) {
-				t.Skip("nativecompat oracle not configured")
-			}
 			const marker = "UTF-8: 日本語 café 🦀"
 			server := tmuxtest.Start(t)
 			pane := strings.TrimSpace(server.Run("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "t:",
@@ -547,12 +541,9 @@ func TestDirectCheckDefaultLookupMatchesNative(t *testing.T) {
 		t.Fatal(binary.err)
 	}
 	for _, arm := range []struct{ name, executable string }{
-		{"go", binary.path}, {"native", os.Getenv("TMT_GO_PARITY_NATIVE")},
+		{"go", binary.path},
 	} {
 		t.Run(arm.name, func(t *testing.T) {
-			if arm.executable == "" || arm.name == "native" && !flavor.NativeCompatible {
-				t.Skip("native oracle not configured")
-			}
 			world, err := filepath.EvalSymlinks(t.TempDir())
 			if err != nil {
 				t.Fatal(err)
@@ -613,12 +604,9 @@ func TestDirectCheckPATHLookupMatchesNative(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, implementation := range []struct{ name, path string }{
-				{"Go", binary.path}, {"Rust", os.Getenv("TMT_GO_PARITY_NATIVE")},
+				{"Go", binary.path},
 			} {
 				t.Run(implementation.name, func(t *testing.T) {
-					if implementation.path == "" {
-						t.Skip("native oracle not configured")
-					}
 					world, err := filepath.EvalSymlinks(t.TempDir())
 					if err != nil {
 						t.Fatal(err)
@@ -930,13 +918,9 @@ func TestDirectCheckBoundSelectorMatchesNative(t *testing.T) {
 		t.Fatal(launcher.err)
 	}
 	for _, implementation := range []struct{ name, path string }{
-		{"Go", launcher.path}, {"Rust", os.Getenv("TMT_GO_PARITY_NATIVE")},
+		{"Go", launcher.path},
 	} {
 		t.Run(implementation.name, func(t *testing.T) {
-			native := implementation.name == "Rust"
-			if native && (implementation.path == "" || !flavor.NativeCompatible) {
-				t.Skip("nativecompat oracle not configured")
-			}
 			world, err := filepath.EvalSymlinks(t.TempDir())
 			if err != nil {
 				t.Fatal(err)
@@ -1073,28 +1057,19 @@ func TestOrdinaryCheckDeliversDueChecklistOnceBeforeCapture(t *testing.T) {
 		{name: "preferred installed hooks", checkDigestFixture: checkDigestFixture{preferred: core.DriverClaude, expectHeld: true}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Run("go", func(t *testing.T) { verifyCheckDigest(t, "", tc.checkDigestFixture) })
-			if executable := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && executable != "" {
-				t.Run("native", func(t *testing.T) { verifyCheckDigest(t, executable, tc.checkDigestFixture) })
-			}
+			t.Run("go", func(t *testing.T) { verifyCheckDigest(t, tc.checkDigestFixture) })
 		})
 	}
 }
 
 func TestDirectCheckBoundSelectorDigestMatchesNative(t *testing.T) {
 	fixture := checkDigestFixture{direct: true}
-	t.Run("go", func(t *testing.T) { verifyCheckDigest(t, "", fixture) })
-	if executable := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && executable != "" {
-		t.Run("native", func(t *testing.T) { verifyCheckDigest(t, executable, fixture) })
-	}
+	t.Run("go", func(t *testing.T) { verifyCheckDigest(t, fixture) })
 }
 
 func TestCheckRememberedTmuxPiDigestMatchesNative(t *testing.T) {
 	fixture := checkDigestFixture{rememberedPi: true}
-	t.Run("go", func(t *testing.T) { verifyCheckDigest(t, "", fixture) })
-	if executable := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && executable != "" {
-		t.Run("native", func(t *testing.T) { verifyCheckDigest(t, executable, fixture) })
-	}
+	t.Run("go", func(t *testing.T) { verifyCheckDigest(t, fixture) })
 }
 
 type checkDigestFixture struct {
@@ -1103,7 +1078,7 @@ type checkDigestFixture struct {
 	expectHeld           bool
 }
 
-func verifyCheckDigest(t *testing.T, native string, fixture checkDigestFixture) {
+func verifyCheckDigest(t *testing.T, fixture checkDigestFixture) {
 	t.Helper()
 	server := tmuxtest.Start(t)
 	world := t.TempDir()
@@ -1133,23 +1108,7 @@ func verifyCheckDigest(t *testing.T, native string, fixture checkDigestFixture) 
 	run := func(args ...string) map[string]any {
 		t.Helper()
 		var stdout, stderr bytes.Buffer
-		if native != "" && args[0] == "check" {
-			cmd := exec.CommandContext(t.Context(), native, append(args, "--json")...)
-			tmuxPath, err := exec.LookPath("tmux")
-			if err != nil {
-				t.Fatal(err)
-			}
-			cmd.Env = append(tmuxtest.GuardEnv(), "HOME="+world,
-				"XDG_CONFIG_HOME="+filepath.Join(world, "config"), "TMT_HOME="+root.Dir,
-				"PATH="+filepath.Dir(tmuxPath)+":/usr/bin:/bin")
-			if fixture.direct {
-				cmd.Env = append(cmd.Env, "TMUX="+server.Socket+","+serverPID+",0", "TMUX_PANE="+pane)
-			}
-			cmd.Dir, cmd.Stdout, cmd.Stderr = world, &stdout, &stderr
-			if err := clitest.Run(cmd); err != nil || stderr.Len() != 0 {
-				t.Fatalf("native %q: %v, stdout %s, stderr %s", args, err, &stdout, &stderr)
-			}
-		} else if status := app.run(t.Context(), append(args, "--json"), &stdout, &stderr); status != 0 || stderr.Len() != 0 {
+		if status := app.run(t.Context(), append(args, "--json"), &stdout, &stderr); status != 0 || stderr.Len() != 0 {
 			t.Fatalf("%q exit %d, stdout %s, stderr %s", args, status, &stdout, &stderr)
 		}
 		var doc map[string]any

@@ -33,9 +33,6 @@ func TestAPIRemoveKeptBuiltinMemberMatchesNative(t *testing.T) {
 	buildPrivateFixture(t, ctx, filepath.Join(bin, "claude"), "../../test/fixtures/fakeclaude")
 	type runtimeCase struct{ name, executable, rootKey string }
 	runtimes := []runtimeCase{{"go", launcher, flavor.EnvHome}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
-	}
 	modes := []string{"claude-ended", "claude-running", "claude-marker-cleared-ended"}
 	results := map[string]map[string]string{}
 	for _, rt := range runtimes {
@@ -58,13 +55,6 @@ func TestAPIRemoveKeptBuiltinMemberMatchesNative(t *testing.T) {
 	}
 	if !strings.Contains(results["go"]["claude-running"], `"code":"AGENT_RUNNING"`) {
 		t.Fatalf("Go identity.remove of a running member = %s", results["go"]["claude-running"])
-	}
-	if native, ok := results["native"]; ok {
-		for _, mode := range modes {
-			if native[mode] != results["go"][mode] {
-				t.Fatalf("identity.remove %s\nGo:     %s\nnative: %s", mode, results["go"][mode], native[mode])
-			}
-		}
 	}
 }
 

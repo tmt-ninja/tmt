@@ -37,9 +37,6 @@ func TestAbsentExtensionCommandsListWhatTheyCreate(t *testing.T) {
 	}
 	type arm struct{ name, executable string }
 	arms := []arm{{"Go", build.path}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		arms = append(arms, arm{"Rust", native})
-	}
 	root := "go" // the directory TMT_GO_HOME names
 	if flavor.NativeCompatible {
 		root = "native" // the directory TMT_HOME names
@@ -103,9 +100,6 @@ func TestAbsentExtensionCommandsListWhatTheyCreate(t *testing.T) {
 				t.Logf("EXTENSION_ABSENT_ROOT arm=%s flavor-root=%s command=%s exit=%d created=%q stdout=%q stderr=%q",
 					arm.name, root, command, result.ExitCode, created, document, strings.TrimSpace(string(result.Stderr)))
 				want := absentExtensionCommandEffects[root+"/"+command]
-				if arm.name == "Rust" && command == "rm" {
-					want.created = []string{"native drwxr-xr-x", "native/skill-install.lock -rw------- 0 bytes", "native/skill-owners.json -rw------- 25 bytes"}
-				}
 				if result.ExitCode != want.exit || document != want.document || !slices.Equal(created, want.created) {
 					t.Errorf("exit %d, document %q, created %q;\nwant exit %d, document %q, created %q",
 						result.ExitCode, document, created, want.exit, want.document, want.created)

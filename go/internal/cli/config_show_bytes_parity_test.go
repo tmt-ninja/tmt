@@ -30,9 +30,6 @@ func TestConfigShowJSONBytesMatchNative(t *testing.T) {
 	}
 	type arm struct{ name, executable, rootKey string }
 	arms := []arm{{"Go", build.path, flavor.EnvHome}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		arms = append(arms, arm{"Rust", native, "TMT_HOME"})
-	}
 	for _, world := range []struct{ name, global, local string }{
 		{name: "defaults"},
 		{name: "global file", global: `{"defaults":{"timeout":90.5,"pasteEnterDelayMs":250,"captureLines":40},"preambleMode":"disabled","theme":{"base":"mono"}}`},
@@ -77,9 +74,6 @@ func TestConfigShowJSONBytesMatchNative(t *testing.T) {
 				document := strings.ReplaceAll(string(result.Stdout), base, "<world>")
 				t.Logf("CONFIG_SHOW_BYTES arm=%s world=%q %q", arm.name, world.name, document)
 				documents[arm.name] = document
-			}
-			if native, paired := documents["Rust"]; paired && native != documents["Go"] {
-				t.Errorf("config --json differs:\n Go   %q\n Rust %q", documents["Go"], native)
 			}
 			// Go alone, from native's source: the order of the top-level
 			// members and of "resolved", and an f64 setting's fraction.

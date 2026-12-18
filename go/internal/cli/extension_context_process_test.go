@@ -166,12 +166,6 @@ func TestExtensionContextProcessPromptFollowsProvider(t *testing.T) {
 		t.Run(provider, func(t *testing.T) {
 			t.Parallel()
 			forEachCLIRuntime(t, func(t *testing.T, w *cliProcessWorld) {
-				if w.executable == os.Getenv("TMT_GO_PARITY_NATIVE") {
-					// The e2e case ran only against go/bin/tmt. The frozen native
-					// binary gives no context to a prompt from another session, the
-					// change this case follows.
-					t.Skip("Go behavior: prompt context across a verified session change")
-				}
 				scenario := w.providerScenario()
 				dir, reply := installContextExtension(t, w.sandbox)
 				reply(map[string]any{"summary": "Next turn: \"quoted\"\nsecond line"})

@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -220,9 +219,6 @@ func TestSendNowStartupSIGINTMatchesNative(t *testing.T) {
 		assertTalkInterruptRows(t, root, 1)
 	}
 	t.Run("go", func(t *testing.T) { run(t, goCLI.path) })
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && !flavor.Trial && native != "" {
-		t.Run("native", func(t *testing.T) { run(t, native) })
-	}
 }
 
 type sendNowStartupState struct {

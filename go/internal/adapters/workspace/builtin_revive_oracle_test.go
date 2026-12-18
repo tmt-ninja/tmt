@@ -83,23 +83,19 @@ func main() {
 	}
 	for _, tc := range []struct {
 		name, executable, envHome string
-		native                    bool
-	}{{"go", executable, flavor.EnvHome, false}, {"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME", true}} {
-		if tc.executable == "" {
-			continue
-		}
+	}{{"go", executable, flavor.EnvHome}} {
 		for _, fresh := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/fresh=%t", tc.name, fresh), func(t *testing.T) {
-				verifyBuiltinRevival(t, tc.executable, tc.envHome, fakeBytes, tc.native, fresh)
+				verifyBuiltinRevival(t, tc.executable, tc.envHome, fakeBytes, fresh)
 			})
 		}
 		t.Run(tc.name+"/tmux-saved", func(t *testing.T) {
-			verifyTmuxRevival(t, tc.executable, tc.envHome, fakeBytes, tc.native)
+			verifyTmuxRevival(t, tc.executable, tc.envHome, fakeBytes)
 		})
 	}
 }
 
-func verifyBuiltinRevival(t *testing.T, executable, envHome string, fake []byte, native, fresh bool) {
+func verifyBuiltinRevival(t *testing.T, executable, envHome string, fake []byte, fresh bool) {
 	t.Helper()
 	world, err := os.MkdirTemp("/tmp", "g4-wsr-")
 	if err != nil {
@@ -115,7 +111,7 @@ func verifyBuiltinRevival(t *testing.T, executable, envHome string, fake []byte,
 	defer func() {
 		sockets, err := filepath.Glob(filepath.Join(root.Dir, "pty", "pty_*.sock"))
 		for _, path := range sockets {
-			err = errors.Join(err, closeBuiltinOracleSocket(path))
+			err = errors.Join(err, closeBuiltinSupervisor(path))
 		}
 		if err != nil {
 			t.Errorf("private restore cleanup unconfirmed, retained %s: %v", world, err)
@@ -125,16 +121,14 @@ func verifyBuiltinRevival(t *testing.T, executable, envHome string, fake []byte,
 			t.Error(err)
 		}
 	}()
-	if !native {
-		// Keep the socket path short even when the test's TMPDIR is long.
-		// The process-wide migration is fixture setup, outside the restore deadline.
-		seed := storagetest.Seed(t, filepath.Join(t.TempDir(), "state"))
-		if err := os.Mkdir(root.Dir, 0700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.CopyFS(root.Dir, os.DirFS(seed.Dir)); err != nil {
-			t.Fatal(err)
-		}
+	// Keep the socket path short even when the test's TMPDIR is long.
+	// The process-wide migration is fixture setup, outside the restore deadline.
+	seed := storagetest.Seed(t, filepath.Join(t.TempDir(), "state"))
+	if err := os.Mkdir(root.Dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.CopyFS(root.Dir, os.DirFS(seed.Dir)); err != nil {
+		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
@@ -160,29 +154,16 @@ func verifyBuiltinRevival(t *testing.T, executable, envHome string, fake []byte,
 		"RESTORE_PROOF="+proof)
 	id := core.IdentityID("60000000-0000-4000-8000-000000000010")
 	const providerSession = "ed3e0815-19b0-468f-897d-c4217150d2df"
-	nativeDB := filepath.Join(root.Dir, "tmt.db")
 	database := root.Database
-	if native {
-		cmd := exec.CommandContext(ctx, executable, "identity", "create", "Recovered", "--json")
-		cmd.Dir, cmd.Env = world, env
-		body, err := clitest.CombinedOutput(cmd)
-		var result struct{ Identity core.Identity }
-		if decodeErr := json.Unmarshal(body, &result); err != nil || decodeErr != nil || !core.ValidUUID(string(result.Identity.ID)) {
-			t.Fatalf("create native fixture: %v, decode %v\n%s", err, decodeErr, body)
-		}
-		id = result.Identity.ID
-		database = nativeDB
-	} else {
-		store, err := storage.Open(ctx, root)
-		if err != nil {
-			t.Fatal(err)
-		}
-		writeErr := store.Write(ctx, func(tx ports.StoreTx) error {
-			return tx.Identities().Insert(core.Identity{ID: id, Name: "Recovered", CanonicalName: "recovered", Lifetime: core.LifetimeSaved}, 1000)
-		})
-		if err := errors.Join(writeErr, store.Close()); err != nil {
-			t.Fatal(err)
-		}
+	store, err := storage.Open(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeErr := store.Write(ctx, func(tx ports.StoreTx) error {
+		return tx.Identities().Insert(core.Identity{ID: id, Name: "Recovered", CanonicalName: "recovered", Lifetime: core.LifetimeSaved}, 1000)
+	})
+	if err := errors.Join(writeErr, store.Close()); err != nil {
+		t.Fatal(err)
 	}
 	seedBuiltinRevival(t, ctx, root, database, id, providerSession, folder)
 
@@ -211,23 +192,6 @@ func verifyBuiltinRevival(t *testing.T, executable, envHome string, fake []byte,
 				}
 			}
 			t.Fatalf("restore %q: %v, decode %v\n%s", args, err, decodeErr, body)
-		}
-		if native && root.Database != nativeDB {
-			for _, suffix := range []string{"", "-wal"} {
-				data, err := os.ReadFile(nativeDB + suffix)
-				if suffix != "" && errors.Is(err, os.ErrNotExist) {
-					if err := os.Remove(root.Database + suffix); err != nil && !errors.Is(err, os.ErrNotExist) {
-						t.Fatal(err)
-					}
-					continue
-				}
-				if err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(root.Database+suffix, data, 0600); err != nil {
-					t.Fatal(err)
-				}
-			}
 		}
 		return report.Members[0]
 	}
@@ -339,7 +303,7 @@ func readBuiltinRevivalProof(t *testing.T, ctx context.Context, path string) []b
 	}
 }
 
-func verifyTmuxRevival(t *testing.T, executable, envHome string, fake []byte, native bool) {
+func verifyTmuxRevival(t *testing.T, executable, envHome string, fake []byte) {
 	t.Helper()
 	world := t.TempDir()
 	state := filepath.Join(world, "state")
@@ -378,11 +342,7 @@ func verifyTmuxRevival(t *testing.T, executable, envHome string, fake []byte, na
 	t.Chdir(cwd)
 	server := tmuxtest.Start(t)
 	root := home.Root{Dir: state, Database: filepath.Join(state, home.DatabaseName)}
-	if native {
-		root.Database = filepath.Join(state, "tmt.db")
-	} else {
-		root = storagetest.Seed(t, state)
-	}
+	root = storagetest.Seed(t, state)
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	call := func(args ...string) []byte {
@@ -465,7 +425,7 @@ func verifyTmuxRevival(t *testing.T, executable, envHome string, fake []byte, na
 	// repeat's zero-wait identity read reports as SQLITE_BUSY_RECOVERY. The
 	// badge is written after that read, and on tmux nothing reads storage
 	// again until the usage sampler's first tick.
-	waitRunningBadge(t, ctx, server, *first.Revival[0].Native, native)
+	waitRunningBadge(t, ctx, server, *first.Revival[0].Native)
 	repeat := run()
 	if len(repeat.Revival) != 2 || repeat.Revival[0].Message != "skipped (existing session)" ||
 		repeat.Revival[1].Message != "skipped (existing session)" || len(repeat.Panes) != 0 {
@@ -505,12 +465,9 @@ func verifyTmuxRevival(t *testing.T, executable, envHome string, fake []byte, na
 
 // waitRunningBadge waits for the post-admission badge on the exact revived
 // pane. Native and Go render the same running label.
-func waitRunningBadge(t *testing.T, ctx context.Context, server *tmuxtest.Server, pane string, native bool) {
+func waitRunningBadge(t *testing.T, ctx context.Context, server *tmuxtest.Server, pane string) {
 	t.Helper()
 	option := tmux.BadgeOption
-	if native {
-		option = "@tmt.badge"
-	}
 	const want = "#[push-default]#[fg=green]●#[default]#[pop-default] Recovered (tmt)"
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()

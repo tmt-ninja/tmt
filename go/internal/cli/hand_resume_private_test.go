@@ -84,7 +84,6 @@ func TestHandResumeMatchesNative(t *testing.T) {
 					"D-stopped":      "first=observed:old listed=resume:old,unbound:true refusal=previous_session_unknown",
 					"E-other-driver": "listed=resume:old,unbound:true refusal=driver_mismatch",
 				}[scenario]
-				nativeWant := want
 				if scenario == "A-adopt" {
 					// The verified main reports the successor before the old
 					// End. Go learns it immediately. Rust waits for resume.
@@ -99,13 +98,6 @@ func TestHandResumeMatchesNative(t *testing.T) {
 				t.Logf("Go %s/%s: %s", provider, scenario, facts)
 				if facts != want {
 					t.Errorf("Go %s/%s\n got: %s\nwant: %s\n%s", provider, scenario, facts, want, transcript)
-				}
-				if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && !flavor.Trial && native != "" {
-					nativeFacts, nativeTranscript := handResumeCase(t, ctx, native, fakes, provider, scenario)
-					t.Logf("native %s/%s: %s", provider, scenario, nativeFacts)
-					if nativeFacts != nativeWant {
-						t.Errorf("native %s/%s\n got: %s\nwant: %s\n  Go: %s\n%s", provider, scenario, nativeFacts, nativeWant, facts, nativeTranscript)
-					}
 				}
 			})
 		}

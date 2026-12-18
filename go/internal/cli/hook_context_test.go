@@ -631,12 +631,6 @@ func TestManagedProviderPromptContextMatchesNative(t *testing.T) {
 			buildPrivateFixture(t, ctx, fake, "../../test/fixtures/"+tc.pkg)
 			type fixtureRuntime struct{ name, executable string }
 			runtimes := []fixtureRuntime{{"Go", launcher}}
-			if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && !flavor.Trial && native != "" {
-				if !filepath.IsAbs(native) {
-					t.Fatal("native prompt context oracle must be an absolute path")
-				}
-				runtimes = append(runtimes, fixtureRuntime{"Rust", native})
-			}
 			for _, rt := range runtimes {
 				t.Run(rt.name, func(t *testing.T) {
 					executable := rt.executable
@@ -908,17 +902,6 @@ func TestExternalIndependentClaudeFormsMatchNative(t *testing.T) {
 			t.Errorf("Go event %d\n got: %s\nwant it to start: %s", i+1, strings.Join(lines[min(i, len(lines)-1):min(i, len(lines)-1)+1], ""), want)
 		}
 	}
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
-	if !flavor.NativeCompatible || flavor.Trial || native == "" {
-		return
-	}
-	nativeGot := checkExternalIndependentHooks(t, ctx, fake, native, "claude", true)
-	for _, line := range strings.Split(nativeGot, "\n") {
-		t.Logf("native: %s", line)
-	}
-	if nativeGot != got {
-		t.Errorf("an external independent Claude's events differ\n    Go:\n%s\nnative:\n%s", got, nativeGot)
-	}
 }
 
 func TestIndependentClaudeClearTurnoverMatchesNative(t *testing.T) {
@@ -968,12 +951,6 @@ func checkIndependentContextPair(t *testing.T, provider, stopMode string) {
 	buildContextCapFixture(t, ctx, launcher)
 	type engine struct{ name, binary string }
 	engines := []engine{{"Go", launcher}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && !flavor.Trial && native != "" {
-		if !filepath.IsAbs(native) {
-			t.Fatal("native prompt context oracle must be an absolute path")
-		}
-		engines = append(engines, engine{"Rust", native})
-	}
 	fake := filepath.Join(bin, provider)
 	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakehookcaller")
 	contexts := make(map[string]string)
@@ -996,10 +973,6 @@ func checkIndependentContextPair(t *testing.T, provider, stopMode string) {
 			})
 			contexts[rt.name] = checkIndependentPrompt(t, ctx, fake, rt.binary, provider, stopMode, note)
 		})
-	}
-	if native, ok := contexts["Rust"]; ok && contexts["Go"] != native {
-		t.Fatalf("independent SessionStart differs\nGo: %s\nRust: %s\nctxfix runs per hook, Go: %s\nctxfix runs per hook, Rust: %s",
-			contexts["Go"], native, strings.Join(extension["Go"], "; "), strings.Join(extension["Rust"], "; "))
 	}
 }
 
@@ -1447,17 +1420,12 @@ IFS= read -r keep
 		current.transition = "forked"
 		check(current, 1, "")
 		wantWarning := filepath.Base(launcher) + ": lifecycle context unavailable; continuing without context.\n"
-		open, refusal, successor := 1, "admission_refused", resumed
-		if launcher != os.Getenv("TMT_GO_PARITY_NATIVE") {
-			// Go learns even a different-thread fork from the verified main.
-			if out, stderr := sendResult(10, start("fork", foreign)); !strings.Contains(out, string(named.ID)) || stderr != "" {
-				t.Fatalf("verified fork stdout=%q stderr=%q", out, stderr)
-			}
-			current.observed, current.remembered = foreign, foreign
-			open, refusal, successor = 0, "", foreign
-		} else if out, stderr := sendResult(10, start("fork", foreign)); out != "" || stderr != wantWarning {
-			t.Fatalf("different-thread Fork stdout=%q stderr=%q, want only %q", out, stderr, wantWarning)
+		// Go learns even a different-thread fork from the verified main.
+		if out, stderr := sendResult(10, start("fork", foreign)); !strings.Contains(out, string(named.ID)) || stderr != "" {
+			t.Fatalf("verified fork stdout=%q stderr=%q", out, stderr)
 		}
+		current.observed, current.remembered = foreign, foreign
+		open, refusal, successor := 0, "", foreign
 		check(current, open, refusal)
 		if out, stderr := sendResult(11, end(cleared)); out != "" || stderr != wantWarning {
 			t.Fatalf("old-thread End stdout=%q stderr=%q, want only %q", out, stderr, wantWarning)
@@ -1679,12 +1647,8 @@ IFS= read -r keep
 	if got := independentContextRow(t, ctx, root.Database, named.ID, pane.PaneID); got != wantRow {
 		t.Fatalf("end session = %+v, want %+v", got, wantRow)
 	}
-	after := ""
-	if launcher != os.Getenv("TMT_GO_PARITY_NATIVE") {
-		after = want
-		wantCalls += "context\n"
-	}
-	if got := event(endIndex+1, session); got != after {
+	wantCalls += "context\n"
+	if got := event(endIndex+1, session); got != want {
 		t.Fatalf("post-end prompt = %q", got)
 	}
 	calls(wantCalls)
@@ -1997,9 +1961,6 @@ func TestClaudeSessionStartContextMatchesNative(t *testing.T) {
 	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeclaude")
 	type runtimeCase struct{ name, executable, rootKey string }
 	runtimes := []runtimeCase{{"go", launcher, flavor.EnvHome}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
-	}
 	outputs := map[string]string{}
 	for _, rt := range runtimes {
 		outputs[rt.name] = claudeStartupOutput(t, ctx, rt.executable, rt.rootKey, fake)
@@ -2007,9 +1968,6 @@ func TestClaudeSessionStartContextMatchesNative(t *testing.T) {
 	}
 	if !strings.HasPrefix(outputs["go"], `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"TMT identity: \"Worker\" (saved)\n`) {
 		t.Fatalf("Go Claude startup context = %q", outputs["go"])
-	}
-	if native, ok := outputs["native"]; ok && native != outputs["go"] {
-		t.Fatalf("Claude startup context\nGo:     %q\nnative: %q", outputs["go"], native)
 	}
 }
 
@@ -2130,9 +2088,6 @@ func TestCodexSessionStartContextMatchesNative(t *testing.T) {
 	}
 	type runtimeCase struct{ name, executable, rootKey string }
 	runtimes := []runtimeCase{{"go", launcher, flavor.EnvHome}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
-	}
 	outputs := map[string][]string{}
 	for _, rt := range runtimes {
 		outputs[rt.name] = codexStartOutputs(t, ctx, rt.executable, rt.rootKey, bin, fake)
@@ -2141,9 +2096,6 @@ func TestCodexSessionStartContextMatchesNative(t *testing.T) {
 	if len(outputs["go"]) != 3 || !strings.Contains(outputs["go"][0], `"additionalContext":"TMT identity: \"Worker\" (saved)`) ||
 		!strings.Contains(outputs["go"][2], "Context was compacted. Re-read your notes using") {
 		t.Fatalf("Go Codex context = %q", outputs["go"])
-	}
-	if native, ok := outputs["native"]; ok && strings.Join(native, "\n") != strings.Join(outputs["go"], "\n") {
-		t.Fatalf("Codex context\nGo:     %q\nnative: %q", outputs["go"], native)
 	}
 }
 
@@ -2220,9 +2172,6 @@ func TestUnboundSessionStartMatchesNative(t *testing.T) {
 	buildPrivateFixture(t, ctx, goBinary, "../../cmd/tmt")
 	type runtimeCase struct{ name, executable, rootKey string }
 	runtimes := []runtimeCase{{"go", goBinary, flavor.EnvHome}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
-	}
 	const session = "22222222-2222-4222-8222-222222222222"
 	payloads := map[string]string{
 		"claude": `{"hook_event_name":"SessionStart","source":"startup","session_id":"` + session + `"}`,
@@ -2270,13 +2219,6 @@ func TestUnboundSessionStartMatchesNative(t *testing.T) {
 	for provider, want := range map[string]string{"claude": `stdout=""`, "codex": `stdout=""`, "pi": `stdout="{}"`} {
 		if got := results["go"][provider]; got != want {
 			t.Fatalf("Go unbound %s = %s, want %s", provider, got, want)
-		}
-	}
-	if native, ok := results["native"]; ok {
-		for provider := range payloads {
-			if native[provider] != results["go"][provider] {
-				t.Fatalf("%s unbound\nGo:     %s\nnative: %s", provider, results["go"][provider], native[provider])
-			}
 		}
 	}
 }
@@ -2342,9 +2284,6 @@ func TestUnboundProviderSessionStartHintMatchesNative(t *testing.T) {
 	}
 	type runtimeCase struct{ name, executable, rootKey string }
 	runtimes := []runtimeCase{{"go", goBinary, flavor.EnvHome}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
-	}
 	results := map[string]map[string]string{}
 	for _, rt := range runtimes {
 		results[rt.name] = map[string]string{}
@@ -2407,13 +2346,6 @@ func TestUnboundProviderSessionStartHintMatchesNative(t *testing.T) {
 	for provider := range providers {
 		if got := results["go"][provider]; got != hint {
 			t.Fatalf("Go unbound %s caller = %s, want %s", provider, got, hint)
-		}
-	}
-	if native, ok := results["native"]; ok {
-		for provider := range providers {
-			if native[provider] != results["go"][provider] {
-				t.Fatalf("%s unbound caller\nGo:     %s\nnative: %s", provider, results["go"][provider], native[provider])
-			}
 		}
 	}
 }

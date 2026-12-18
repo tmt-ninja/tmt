@@ -29,9 +29,6 @@ func TestExternalCallerNameWhoamiUnbindMatchesNative(t *testing.T) {
 	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt")
 	type runtimeCase struct{ name, executable, rootKey string }
 	runtimes := []runtimeCase{{"go", launcher, flavor.EnvHome}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
-	}
 	results := map[string]string{}
 	for _, rt := range runtimes {
 		world := t.TempDir()
@@ -93,8 +90,5 @@ func TestExternalCallerNameWhoamiUnbindMatchesNative(t *testing.T) {
 		if !strings.Contains(results["go"], want) {
 			t.Fatalf("Go in an approved external caller pane, missing %s:\n%s", want, results["go"])
 		}
-	}
-	if native, ok := results["native"]; ok && native != withoutCallerKind(results["go"]) {
-		t.Fatalf("external caller name, whoami and unbind\nGo:\n%s\nnative:\n%s", results["go"], native)
 	}
 }

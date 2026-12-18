@@ -26,7 +26,6 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
-	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
 type exchangeReaderFake struct {
@@ -118,13 +117,10 @@ type exchangeFixtureClock int64
 func (c exchangeFixtureClock) NowMs() int64 { return int64(c) }
 
 func TestStoredThreadAndInboxRoomJSONMatchesNative(t *testing.T) {
-	t.Run("Go", func(t *testing.T) { checkStoredThreadAndInboxRoomJSON(t, "") })
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		t.Run("native", func(t *testing.T) { checkStoredThreadAndInboxRoomJSON(t, native) })
-	}
+	t.Run("Go", func(t *testing.T) { checkStoredThreadAndInboxRoomJSON(t) })
 }
 
-func checkStoredThreadAndInboxRoomJSON(t *testing.T, executable string) {
+func checkStoredThreadAndInboxRoomJSON(t *testing.T) {
 	t.Helper()
 	// Each arm expires the root near the end. Native exchange and inbox
 	// reads clear expired prompt bytes, so extending its timestamp would
@@ -132,7 +128,7 @@ func checkStoredThreadAndInboxRoomJSON(t *testing.T, executable string) {
 	world := t.TempDir()
 	env := installProviderFixture(t, world)
 	root := storagetest.Seed(t, env["TMT_HOME"])
-	setPairedInstallFixtureRoot(env, root.Dir, executable != "")
+	setPairedInstallFixtureRoot(env, root.Dir, false)
 	for key, value := range env {
 		t.Setenv(key, value)
 	}
@@ -189,29 +185,12 @@ func checkStoredThreadAndInboxRoomJSON(t *testing.T, executable string) {
 		t.Helper()
 		args = append(args, "--identity", identity, "--json")
 		var out []byte
-		if executable == "" {
-			var stdout, stderr bytes.Buffer
-			app := application{store: store, requests: service}
-			if status := app.run(t.Context(), args, &stdout, &stderr); status != 0 || stderr.Len() != 0 {
-				t.Fatalf("%v returned %d: %s %s", args, status, &stdout, &stderr)
-			}
-			out = stdout.Bytes()
-		} else {
-			ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
-			defer cancel()
-			cmd := exec.CommandContext(ctx, executable, args...)
-			cmd.Dir = world
-			for key, value := range env {
-				cmd.Env = append(cmd.Env, key+"="+value)
-			}
-			var stderr bytes.Buffer
-			cmd.Stderr = &stderr
-			var err error
-			out, err = clitest.Output(cmd)
-			if err != nil || stderr.Len() != 0 {
-				t.Fatalf("%v: %v, stderr %s", args, err, &stderr)
-			}
+		var stdout, stderr bytes.Buffer
+		app := application{store: store, requests: service}
+		if status := app.run(t.Context(), args, &stdout, &stderr); status != 0 || stderr.Len() != 0 {
+			t.Fatalf("%v returned %d: %s %s", args, status, &stdout, &stderr)
 		}
+		out = stdout.Bytes()
 		if err := json.Unmarshal(out, &doc); err != nil {
 			t.Fatalf("%v: %v, stdout %q", args, err, out)
 		}
@@ -262,7 +241,7 @@ func checkStoredThreadAndInboxRoomJSON(t *testing.T, executable string) {
 // migrated root with no verified caller. Query the old window to distinguish
 // an expired projection from physical removal.
 func TestExchangeHousekeepingRequiresAdmittedIdentity(t *testing.T) {
-	check := func(t *testing.T, native string) {
+	check := func(t *testing.T) {
 		world := t.TempDir()
 		env := installProviderFixture(t, world)
 		state := env["TMT_HOME"]
@@ -316,28 +295,7 @@ func TestExchangeHousekeepingRequiresAdmittedIdentity(t *testing.T) {
 			args = append(args, "--json")
 			var stdout, stderr bytes.Buffer
 			status := 0
-			if native == "" {
-				status = systemApplication().run(t.Context(), args, &stdout, &stderr)
-			} else {
-				ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
-				defer cancel()
-				cmd := exec.CommandContext(ctx, native, args...)
-				cmd.Dir = world
-				cmd.Env = tmuxtest.GuardEnv()
-				for key, value := range env {
-					cmd.Env = append(cmd.Env, key+"="+value)
-				}
-				cmd.Stderr = &stderr
-				body, err := clitest.Output(cmd)
-				if err != nil {
-					var exit *exec.ExitError
-					if !errors.As(err, &exit) {
-						t.Fatal(err)
-					}
-					status = exit.ExitCode()
-				}
-				stdout.Write(body)
-			}
+			status = systemApplication().run(t.Context(), args, &stdout, &stderr)
 			if status != want || stderr.Len() != 0 || errorCode != "" && !strings.Contains(stdout.String(), `"code":"`+errorCode+`"`) {
 				t.Fatalf("x %v = %d %q %q, want %d %q", args, status, &stdout, &stderr, want, errorCode)
 			}
@@ -353,10 +311,7 @@ func TestExchangeHousekeepingRequiresAdmittedIdentity(t *testing.T) {
 		call(0, "", "x", "--identity", string(originator.Name))
 		storedPrompt(false)
 	}
-	t.Run("Go", func(t *testing.T) { check(t, "") })
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		t.Run("native", func(t *testing.T) { check(t, native) })
-	}
+	t.Run("Go", func(t *testing.T) { check(t) })
 }
 
 func TestExchangeListenInterruptDuringOpen(t *testing.T) {
@@ -437,7 +392,7 @@ func TestExchangeListenInterruptDuringOpen(t *testing.T) {
 			args := []string{"x", "listen", "--identity", tc.selector}
 			if tc.due {
 				// A valid positive timeout below half a nanosecond converts to
-				// zero in both runtimes, so the first page is due without sleeping.
+				// zero, so the first page is due without sleeping.
 				args = append(args, "--timeout", "0.0000000001s")
 			}
 			inv, parseFailure := parse(args)
@@ -627,11 +582,8 @@ func TestExchangeListenerLifecycleMatchesNative(t *testing.T) {
 		t.Fatal(binary.err)
 	}
 	for _, arm := range []struct{ name, path string }{
-		{"go", binary.path}, {"native", os.Getenv("TMT_GO_PARITY_NATIVE")},
+		{"go", binary.path},
 	} {
-		if arm.name == "native" && (!flavor.NativeCompatible || arm.path == "") {
-			continue
-		}
 		t.Run(arm.name, func(t *testing.T) {
 			for _, scenario := range []string{"late_queue", "interrupt", "retire"} {
 				t.Run(scenario, func(t *testing.T) {

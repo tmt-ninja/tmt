@@ -157,33 +157,23 @@ func checkAgyExternalFixtures(t *testing.T, scenario string) {
 	executable, fake := filepath.Join(binaries, flavor.Binary), filepath.Join(binaries, "agy")
 	buildPrivateFixture(t, ctx, executable, "../../cmd/tmt")
 	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeprovider")
-	run := func(t *testing.T, binary string, native bool) string {
+	run := func(t *testing.T, binary string) string {
 		if scenario == "startup" || scenario == "fallback" || scenario == "usage" {
-			return checkAgyExternalStartup(t, ctx, binary, fake, scenario, scenario != "startup", native)
+			return checkAgyExternalStartup(t, ctx, binary, fake, scenario, scenario != "startup")
 		}
 		var child, pane string
 		t.Run("child", func(t *testing.T) {
-			child = checkAgyExternalStartup(t, ctx, binary, fake, scenario, false, native)
+			child = checkAgyExternalStartup(t, ctx, binary, fake, scenario, false)
 		})
 		t.Run("pane", func(t *testing.T) {
-			pane = checkAgyExternalStartup(t, ctx, binary, fake, scenario, true, native)
+			pane = checkAgyExternalStartup(t, ctx, binary, fake, scenario, true)
 		})
 		return child + "\n" + pane
 	}
-	var evidence string
-	t.Run("Go", func(t *testing.T) { evidence = run(t, executable, false) })
-	t.Run("Rust", func(t *testing.T) {
-		native := os.Getenv("TMT_GO_PARITY_NATIVE")
-		if !flavor.NativeCompatible || native == "" {
-			t.Skip("nativecompat and configured native oracle required")
-		}
-		if got := run(t, native, true); got != evidence {
-			t.Fatalf("external callback rows differ\nGo:   %s\nRust: %s", evidence, got)
-		}
-	})
+	t.Run("Go", func(t *testing.T) { run(t, executable) })
 }
 
-func checkAgyExternalStartup(t *testing.T, ctx context.Context, executable, fake, mode string, execPane, native bool) string {
+func checkAgyExternalStartup(t *testing.T, ctx context.Context, executable, fake, mode string, execPane bool) string {
 	t.Helper()
 	world := t.TempDir()
 	root := storagetest.Seed(t, filepath.Join(world, "state"))
@@ -380,7 +370,7 @@ cat "$d/$op"
 	}
 	if mode == "activity" || mode == "stop" {
 		return checkAgyExternalActivity(t, ctx, root, db, externalBinding, tmuxBinding, hostCaller, offChain, marker, snapshot,
-			pid, execPane, native, mode == "stop", writeFile, call, write, row)
+			pid, execPane, mode == "stop", writeFile, call, write, row)
 	}
 	if mode == "rebind" {
 		oldRef := ports.PaneRef{Server: ref.Server, PaneID: other}
@@ -489,10 +479,7 @@ cat "$d/$op"
 	return ""
 }
 
-func checkAgyExternalActivity(t *testing.T, ctx context.Context, root home.Root, db *sql.DB, external, tmuxBinding core.Binding,
-	hostCaller, offChain, marker string, snapshot func(uint64, string) string, pid int, execPane, native, stop bool,
-	writeFile func(string, string), call func(string) (string, string), write func(string, ...any), row func(string, ...any) string,
-) string {
+func checkAgyExternalActivity(t *testing.T, ctx context.Context, root home.Root, db *sql.DB, external, tmuxBinding core.Binding, hostCaller, offChain, marker string, snapshot func(uint64, string) string, pid int, execPane, stop bool, writeFile func(string, string), call func(string) (string, string), write func(string, ...any), row func(string, ...any) string) string {
 	t.Helper()
 	active, err := (runtime.Observer{Process: process.Runner{}}).Observe(ctx, pid)
 	if err != nil || active.State != runtime.Alive || !active.Incarnation.Valid() {
@@ -542,7 +529,7 @@ func checkAgyExternalActivity(t *testing.T, ctx context.Context, root home.Root,
 			wantContext := fmt.Sprintf(`{"injectSteps":[{"ephemeralMessage":"Waiting for your reply: 1 request, oldest req_66666666-6666-4666-8666-666666666666 from unknown; pull with %s inbox --identity '%s' --json\n"}]}`,
 				flavor.Binary, binding.IdentityID)
 			if stop {
-				all.WriteString(checkExternalAgyStop(t, ctx, root, binding, route != "tmux", native, active.Incarnation.Start,
+				all.WriteString(checkExternalAgyStop(t, ctx, root, binding, route != "tmux", active.Incarnation.Start,
 					session, wantContext, snapshot(external.PanePID, marker), snapshot(external.PanePID, "null"), run, writeFile, write, row))
 				return
 			}
@@ -560,28 +547,17 @@ func checkAgyExternalActivity(t *testing.T, ctx context.Context, root home.Root,
 					t.Fatalf("refused external %s output=%q, rows %s -> %s", event, out, before, state())
 				}
 			}
-			if !native {
-				write("UPDATE bindings SET runtime_state='unknown',last_transition=NULL,runtime_pid=NULL,runtime_start_identity=NULL,observed_provider_session_id=NULL WHERE id=?", binding.ID)
-				refuse("adopt-first")
-				write("UPDATE bindings SET runtime_state='running',last_transition='started',runtime_pid=?,runtime_start_identity=?,observed_provider_session_id=? WHERE id=?",
-					pid, active.Incarnation.Start, session, binding.ID)
-			}
+			write("UPDATE bindings SET runtime_state='unknown',last_transition=NULL,runtime_pid=NULL,runtime_start_identity=NULL,observed_provider_session_id=NULL WHERE id=?", binding.ID)
+			refuse("adopt-first")
+			write("UPDATE bindings SET runtime_state='running',last_transition='started',runtime_pid=?,runtime_start_identity=?,observed_provider_session_id=? WHERE id=?",
+				pid, active.Incarnation.Start, session, binding.ID)
 			for _, drift := range []struct{ column, bad, good string }{
 				{"runtime_start_identity", "stale-runtime", active.Incarnation.Start},
 				{"pane_incarnation", "stale-pane", *binding.PaneIncarnation},
 				{"observed_provider_session_id", "stale-session", session},
 			} {
 				write("UPDATE bindings SET "+drift.column+"=? WHERE id=?", drift.bad, binding.ID)
-				if native && route == "tmux" && drift.column == "pane_incarnation" {
-					// Native can still render context for this synthetic nested
-					// tmux pane-start drift. It must leave the stored state intact.
-					before := state()
-					if out := run("adopt-later"); out != wantContext || state() != before {
-						t.Fatalf("native stale pane context=%q, rows %s -> %s", out, before, state())
-					}
-				} else {
-					refuse("adopt-later")
-				}
+				refuse("adopt-later")
 				write("UPDATE bindings SET "+drift.column+"=? WHERE id=?", drift.good, binding.ID)
 			}
 			write("UPDATE identity_session_preferences SET provider_session_id='other-session'")
@@ -619,7 +595,7 @@ func checkAgyExternalActivity(t *testing.T, ctx context.Context, root home.Root,
 				}
 				all.WriteString(out + "\n" + facts() + "\n")
 			}
-			all.WriteString(agyToolEvidence(t, ctx, db, native, false, run, write))
+			all.WriteString(agyToolEvidence(t, ctx, db, false, run, write))
 			// CLI-29g: an unscoped callback from the exact runtime and session
 			// while the binding retains a launch owner. Native's
 			// observe_bound_main_event_with never compares launch_owner; both
@@ -906,10 +882,7 @@ func checkAgyStopUsageRows(t *testing.T, ctx context.Context, root home.Root, bi
 	return evidence.String()
 }
 
-func checkExternalAgyStop(t *testing.T, ctx context.Context, root home.Root, binding core.Binding,
-	external, native bool, runtimeStart, session, wantContext, marked, unmarked string, run func(string) string,
-	writeFile func(string, string), write func(string, ...any), row func(string, ...any) string,
-) string {
+func checkExternalAgyStop(t *testing.T, ctx context.Context, root home.Root, binding core.Binding, external bool, runtimeStart, session, wantContext, marked, unmarked string, run func(string) string, writeFile func(string, string), write func(string, ...any), row func(string, ...any) string) string {
 	t.Helper()
 	read := func() string {
 		return row(`SELECT json_array(json_extract(p.driver_state,'$.activity.state'),b.runtime_state,
@@ -1273,24 +1246,14 @@ func checkIndependentAgyPTY(t *testing.T, scenarios []string, adopt bool) {
 	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeprovider")
 	for _, scenario := range scenarios {
 		t.Run(scenario, func(t *testing.T) {
-			var goEvidence string
 			t.Run("Go", func(t *testing.T) {
-				goEvidence = independentAgyPTY(t, ctx, goBinary, fake, scenario, adopt, false)
-			})
-			t.Run("Rust", func(t *testing.T) {
-				native := os.Getenv("TMT_GO_PARITY_NATIVE")
-				if !flavor.NativeCompatible || native == "" {
-					t.Skip("nativecompat and configured native oracle required")
-				}
-				if rust := independentAgyPTY(t, ctx, native, fake, scenario, adopt, true); rust != goEvidence {
-					t.Fatalf("independent PTY callback differs\nGo:   %s\nRust: %s", goEvidence, rust)
-				}
+				independentAgyPTY(t, ctx, goBinary, fake, scenario, adopt)
 			})
 		})
 	}
 }
 
-func independentAgyPTY(t *testing.T, ctx context.Context, executable, fake, scenario string, adopt, native bool) string {
+func independentAgyPTY(t *testing.T, ctx context.Context, executable, fake, scenario string, adopt bool) string {
 	t.Helper()
 	t.Setenv("TMPDIR", "/tmp")
 	world, err := os.MkdirTemp("", "g1-ai-")
@@ -1588,19 +1551,17 @@ func independentAgyPTY(t *testing.T, ctx context.Context, executable, fake, scen
 		}
 		// Reuse the observed supervisor PID with a valid, different old start.
 		write("UPDATE bindings SET server_start_time='ps-v1:Mon Jan 1 00:00:00 2001'")
-		if !native {
-			write(`CREATE TRIGGER drift_agy_selection AFTER INSERT ON binding_reservations BEGIN
+		write(`CREATE TRIGGER drift_agy_selection AFTER INSERT ON binding_reservations BEGIN
 				UPDATE identity_session_preferences SET provider_session_id='drift' WHERE identity_id=NEW.identity_id;
 			END`)
-			hint("bind-admitted")
-			current, err := pty.ObservePane(ctx, root, pane)
-			if err != nil || current.Marker != nil || row("SELECT count(*) FROM bindings") != "0" ||
-				row("SELECT count(*) FROM binding_reservations") != "0" {
-				t.Fatalf("activation refusal left a marker, a lost binding or a reservation: %+v: %v", current, err)
-			}
-			write("DROP TRIGGER drift_agy_selection")
-			write("UPDATE identity_session_preferences SET provider_session_id='agy-fixture-session' WHERE identity_id=?", identity.ID)
+		hint("bind-admitted")
+		current, err = pty.ObservePane(ctx, root, pane)
+		if err != nil || current.Marker != nil || row("SELECT count(*) FROM bindings") != "0" ||
+			row("SELECT count(*) FROM binding_reservations") != "0" {
+			t.Fatalf("activation refusal left a marker, a lost binding or a reservation: %+v: %v", current, err)
 		}
+		write("DROP TRIGGER drift_agy_selection")
+		write("UPDATE identity_session_preferences SET provider_session_id='agy-fixture-session' WHERE identity_id=?", identity.ID)
 		since := hookNowMs()
 		var diagnostic string
 		out, diagnostic = callback("bind-admitted")
@@ -1625,12 +1586,10 @@ func independentAgyPTY(t *testing.T, ctx context.Context, executable, fake, scen
 		}
 	} else if adopt {
 		result = independentAgyPTYAdoptionEvidence(t, ctx, db, root, world, executable, scenario,
-			identity, binding, child.Incarnation, native, callback, refused, row, write)
+			identity, binding, child.Incarnation, callback, refused, row, write)
 	} else {
 		if scenario == "child" {
-			if !native {
-				refused("pty-mixed")
-			}
+			refused("pty-mixed")
 			refused("pty-wrong-socket")
 			mismatchedID := "77777777-7777-4777-8777-777777777777"
 			write("UPDATE host_servers SET server_id=? WHERE server_id=?", mismatchedID, serverID)
@@ -2002,11 +1961,7 @@ func checkAgyPTYStartupReplacement(t *testing.T, ctx context.Context, db *sql.DB
 	return out, result
 }
 
-func independentAgyPTYAdoptionEvidence(t *testing.T, ctx context.Context, db *sql.DB,
-	root home.Root, world, executable, scenario string, identity core.Identity, binding core.Binding,
-	child runtime.Incarnation, native bool, callback func(string) (string, string), refused func(string),
-	row func(string, ...any) string, write func(string, ...any),
-) string {
+func independentAgyPTYAdoptionEvidence(t *testing.T, ctx context.Context, db *sql.DB, root home.Root, world, executable, scenario string, identity core.Identity, binding core.Binding, child runtime.Incarnation, callback func(string) (string, string), refused func(string), row func(string, ...any) string, write func(string, ...any)) string {
 	t.Helper()
 	channel := new(false)
 	switch scenario {
@@ -2038,9 +1993,7 @@ func independentAgyPTYAdoptionEvidence(t *testing.T, ctx context.Context, db *sq
 		return f.assertStopRows(t, f.waitForStopRows(t, ctx, root, db, fmt.Sprint(child.PID)))
 	}
 	if scenario == "prompt child" {
-		if !native {
-			refused("pty-mixed-prompt")
-		}
+		refused("pty-mixed-prompt")
 		refused("pty-wrong-prompt-socket")
 		write("UPDATE bindings SET pane_incarnation='fixture-member-drift'")
 		refused("adopt-first")
@@ -2113,30 +2066,23 @@ func independentAgyPTYAdoptionEvidence(t *testing.T, ctx context.Context, db *sq
 	}
 	if strings.HasPrefix(scenario, "running ") {
 		rows += "\n" + independentAgyPTYRunningEvidence(t, ctx, db, root, world, executable, binding, child,
-			native, wantContext, callback, refused, row, write)
+			wantContext, callback, refused, row, write)
 	}
 	return out + "\n" + rows
 }
 
-func independentAgyPTYRunningEvidence(t *testing.T, ctx context.Context, db *sql.DB,
-	root home.Root, world, executable string, binding core.Binding, child runtime.Incarnation, native bool, wantContext string,
-	callback func(string) (string, string), refused func(string), row func(string, ...any) string, write func(string, ...any),
-) string {
+func independentAgyPTYRunningEvidence(t *testing.T, ctx context.Context, db *sql.DB, root home.Root, world, executable string, binding core.Binding, child runtime.Incarnation, wantContext string, callback func(string) (string, string), refused func(string), row func(string, ...any) string, write func(string, ...any)) string {
 	t.Helper()
-	if !native {
-		// An otherwise current session cannot treat a recorded launch owner
-		// as proof of a scope the callback did not actually present.
-		write("UPDATE bindings SET launch_owner_pid=99,launch_owner_start_identity='fixture-owner'")
-		refused("adopt-first")
-		refused("tool-pre")
-		refused("stop-final")
-		write("UPDATE bindings SET launch_owner_pid=NULL,launch_owner_start_identity=NULL")
-	}
+	// An otherwise current session cannot treat a recorded launch owner
+	// as proof of a scope the callback did not actually present.
+	write("UPDATE bindings SET launch_owner_pid=99,launch_owner_start_identity='fixture-owner'")
+	refused("adopt-first")
+	refused("tool-pre")
+	refused("stop-final")
+	write("UPDATE bindings SET launch_owner_pid=NULL,launch_owner_start_identity=NULL")
 	write("UPDATE bindings SET runtime_start_identity='fixture-runtime-drift'")
 	refused("adopt-later")
-	if !native {
-		refused("adopt-first")
-	}
+	refused("adopt-first")
 	write("UPDATE bindings SET runtime_start_identity=?", child.Start)
 	write("UPDATE bindings SET pane_incarnation='fixture-pane-drift'")
 	refused("adopt-later")
@@ -2169,13 +2115,13 @@ func independentAgyPTYRunningEvidence(t *testing.T, ctx context.Context, db *sql
 		out, _ := callback(stage)
 		return out
 	}
-	tools := agyToolEvidence(t, ctx, db, native, false, run, write)
+	tools := agyToolEvidence(t, ctx, db, false, run, write)
 	if out := run("tool-post"); out != "{}" ||
 		row(`SELECT json_extract(driver_state,'$.activity.state') FROM identity_session_preferences`) != "working" {
 		t.Fatalf("closing unowned waiting state: %q", out)
 	}
 	refused("tool-post")
-	stops := agyStopEvidence(t, ctx, db, root, world, executable, native, false, run)
+	stops := agyStopEvidence(t, ctx, db, root, world, executable, false, run)
 	if row(`SELECT launch_owner_pid IS NULL AND launch_owner_start_identity IS NULL FROM bindings`) != "1" {
 		t.Fatal("ordinary unscoped callbacks inferred a launch owner")
 	}
@@ -2192,24 +2138,14 @@ func checkManagedAgyPTYCallbacks(t *testing.T, scenarios []string) {
 	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeprovider")
 	for _, scenario := range scenarios {
 		t.Run(scenario, func(t *testing.T) {
-			var goRows string
 			t.Run("Go", func(t *testing.T) {
-				goRows = managedAgyPTYCallbacks(t, ctx, goBinary, hookLaunchEnv, fake, scenario, false)
-			})
-			t.Run("Rust", func(t *testing.T) {
-				native := os.Getenv("TMT_GO_PARITY_NATIVE")
-				if !flavor.NativeCompatible || native == "" {
-					t.Skip("nativecompat and configured native oracle required")
-				}
-				if rustRows := managedAgyPTYCallbacks(t, ctx, native, "TMT_LAUNCH_OBSERVATION", fake, scenario, true); rustRows != goRows {
-					t.Fatalf("built-in Antigravity rows differ\nGo:   %s\nRust: %s", goRows, rustRows)
-				}
+				managedAgyPTYCallbacks(t, ctx, goBinary, hookLaunchEnv, fake, scenario)
 			})
 		})
 	}
 }
 
-func managedAgyPTYCallbacks(t *testing.T, ctx context.Context, executable, scope, fake, scenario string, native bool) string {
+func managedAgyPTYCallbacks(t *testing.T, ctx context.Context, executable, scope, fake, scenario string) string {
 	t.Helper()
 	// Keep Unix socket paths within the native limit on macOS as well.
 	t.Setenv("TMPDIR", "/tmp")
@@ -2339,7 +2275,7 @@ func managedAgyPTYCallbacks(t *testing.T, ctx context.Context, executable, scope
 	}
 	rawState := func(includeDiagnostic bool) string {
 		// Native can record diagnostics for other refused calls tracked separately.
-		checkDiagnostic := includeDiagnostic && !native
+		checkDiagnostic := includeDiagnostic
 		return row(`SELECT json_array(b.runtime_state,b.runtime_pid,b.runtime_start_identity,b.launch_owner_pid,
 			b.launch_owner_start_identity,b.observed_provider_session_id,b.runtime_start_refusal,
 			p.preferred_harness,p.channel,p.remembered_harness,p.provider_session_id,p.driver_state,
@@ -2378,11 +2314,9 @@ func managedAgyPTYCallbacks(t *testing.T, ctx context.Context, executable, scope
 			refused(stage)
 		}
 		columns := []string{"server_start_time", "pane_incarnation"}
-		if !native {
-			// Native resolves nested host claims. This slice refuses them.
-			refused("pty-mixed")
-			columns = append(columns, "runtime_start_identity")
-		}
+		// Native resolves nested host claims. This slice refuses them.
+		refused("pty-mixed")
+		columns = append(columns, "runtime_start_identity")
 		for _, column := range columns {
 			original := row("SELECT " + column + " FROM bindings")
 			write("UPDATE bindings SET " + column + "='fixture-drift'")
@@ -2434,8 +2368,7 @@ func managedAgyPTYCallbacks(t *testing.T, ctx context.Context, executable, scope
 		}
 		evidence = early + "\n" + out + "\n" + admitted
 	} else {
-		evidence = managedAgyPTYActivityEvidence(t, ctx, db, root, executable, *entry.identity, *binding, scenario, native,
-			callback, refused, rawState, row, write)
+		evidence = managedAgyPTYActivityEvidence(t, ctx, db, root, executable, *entry.identity, *binding, scenario, callback, refused, rawState, row, write)
 	}
 	send("quit")
 	waitForPrivateFake(t, ctx, func() (bool, error) {
@@ -2535,24 +2468,18 @@ func waitManagedAgyPTYLauncher(ctx context.Context, observer runtime.Observer, p
 	}
 }
 
-func managedAgyPTYActivityEvidence(t *testing.T, ctx context.Context, db *sql.DB,
-	root home.Root, executable string, identity core.Identity, binding core.Binding, scenario string, native bool,
-	callback func(string) string, refused func(string), rawState func(bool) string,
-	row func(string, ...any) string, write func(string, ...any),
-) string {
+func managedAgyPTYActivityEvidence(t *testing.T, ctx context.Context, db *sql.DB, root home.Root, executable string, identity core.Identity, binding core.Binding, scenario string, callback func(string) string, refused func(string), rawState func(bool) string, row func(string, ...any) string, write func(string, ...any)) string {
 	t.Helper()
 	if scenario == "prompt and tools" {
-		if !native {
-			// The managed path cannot learn before admission. On native an
-			// entirely empty binding can independently adopt a prompt, which
-			// remains outside this scoped PTY slice.
-			write(`UPDATE bindings SET runtime_state='unknown',last_transition=NULL,runtime_pid=NULL,
+		// The managed path cannot learn before admission. On native an
+		// entirely empty binding can independently adopt a prompt, which
+		// remains outside this scoped PTY slice.
+		write(`UPDATE bindings SET runtime_state='unknown',last_transition=NULL,runtime_pid=NULL,
 				runtime_start_identity=NULL,launch_owner_pid=NULL,launch_owner_start_identity=NULL`)
-			refused("managed-first")
-			write(`UPDATE bindings SET runtime_state='running',last_transition='started',runtime_pid=?,runtime_start_identity=?,
+		refused("managed-first")
+		write(`UPDATE bindings SET runtime_state='running',last_transition='started',runtime_pid=?,runtime_start_identity=?,
 				launch_owner_pid=?,launch_owner_start_identity=?`,
-				binding.Session.Runtime.PID, binding.Session.Runtime.StartIdentity, binding.PanePID, *binding.PaneIncarnation)
-		}
+			binding.Session.Runtime.PID, binding.Session.Runtime.StartIdentity, binding.PanePID, *binding.PaneIncarnation)
 		write("UPDATE bindings SET pane_incarnation='fixture-drift'")
 		refused("managed-first")
 		write("UPDATE bindings SET pane_incarnation=?", *binding.PaneIncarnation)
@@ -2707,19 +2634,17 @@ func managedAgyPTYActivityEvidence(t *testing.T, ctx context.Context, db *sql.DB
 	case scenario == "stop":
 		// The same held child may not publish a Stop through a drifted
 		// endpoint, absent launch scope, or mixed host claim.
-		if !native {
-			before := row("SELECT count(*) FROM hook_capture_receipts")
-			refused("pty-mixed-stop")
-			refused("pty-unscoped-stop")
-			write("UPDATE bindings SET pane_incarnation='fixture-drift'")
-			refused("stop-final")
-			write("UPDATE bindings SET pane_incarnation=?", *binding.PaneIncarnation)
-			waitPrivateHookCaptures(t, ctx, root)
-			if got := row("SELECT count(*) FROM hook_capture_receipts"); got != before {
-				t.Fatalf("refused PTY Stop published receipts: %s -> %s", before, got)
-			}
+		before := row("SELECT count(*) FROM hook_capture_receipts")
+		refused("pty-mixed-stop")
+		refused("pty-unscoped-stop")
+		write("UPDATE bindings SET pane_incarnation='fixture-drift'")
+		refused("stop-final")
+		write("UPDATE bindings SET pane_incarnation=?", *binding.PaneIncarnation)
+		waitPrivateHookCaptures(t, ctx, root)
+		if got := row("SELECT count(*) FROM hook_capture_receipts"); got != before {
+			t.Fatalf("refused PTY Stop published receipts: %s -> %s", before, got)
 		}
-		return evidence + agyStopEvidence(t, ctx, db, root, private, executable, native, true, callback)
+		return evidence + agyStopEvidence(t, ctx, db, root, private, executable, true, callback)
 	case scenario == "stop unbound" || scenario == "preinvocation unbound":
 		// Keep the recorded supervisor, live pane, marker and launch intact.
 		// Changing only the binding's pane ID makes the original lookup miss.
@@ -2740,27 +2665,25 @@ func managedAgyPTYActivityEvidence(t *testing.T, ctx context.Context, db *sql.DB
 			want = `["admitted","input","not_admitted","stopped:unknown:unbound_session"]`
 			wantReceipts = "[]"
 		}
-		if !native {
-			refuseUnbound := func(stage, reason string) {
-				t.Helper()
-				before := rawState(true)
-				out := callback(stage)
-				waitPrivateHookCaptures(t, ctx, root)
-				if after, receipts := rawState(true), readReceipts(); out != "{}" || after != before || receipts != "[]" {
-					t.Fatalf("PTY %s with %s: output=%q, state %s -> %s, receipts=%s", scenario, reason, out, before, after, receipts)
-				}
+		refuseUnbound := func(stage, reason string) {
+			t.Helper()
+			before := rawState(true)
+			out := callback(stage)
+			waitPrivateHookCaptures(t, ctx, root)
+			if after, receipts := rawState(true), readReceipts(); out != "{}" || after != before || receipts != "[]" {
+				t.Fatalf("PTY %s with %s: output=%q, state %s -> %s, receipts=%s", scenario, reason, out, before, after, receipts)
 			}
-			if scenario == "stop unbound" {
-				refuseUnbound("pty-wrong-unbound-stop-socket", "wrong socket")
-				refuseUnbound("managed-stop-unbound-no-scope", "missing scope")
-				refuseUnbound("managed-forged-stop-unbound", "forged owner start")
-			} else {
-				refuseUnbound("managed-forged-prompt", "forged owner start")
-			}
-			write("UPDATE host_servers SET server_start_time='fixture-drift' WHERE server_id=?", binding.Server.ID)
-			refuseUnbound(stage, "drifted supervisor start")
-			write("UPDATE host_servers SET server_start_time=? WHERE server_id=?", binding.Server.StartTime, binding.Server.ID)
 		}
+		if scenario == "stop unbound" {
+			refuseUnbound("pty-wrong-unbound-stop-socket", "wrong socket")
+			refuseUnbound("managed-stop-unbound-no-scope", "missing scope")
+			refuseUnbound("managed-forged-stop-unbound", "forged owner start")
+		} else {
+			refuseUnbound("managed-forged-prompt", "forged owner start")
+		}
+		write("UPDATE host_servers SET server_start_time='fixture-drift' WHERE server_id=?", binding.Server.ID)
+		refuseUnbound(stage, "drifted supervisor start")
+		write("UPDATE host_servers SET server_start_time=? WHERE server_id=?", binding.Server.StartTime, binding.Server.ID)
 		before, batch := rawState(false), captures()
 		if got := callback(stage); got != "{}" {
 			t.Fatalf("PTY %s output = %q", scenario, got)
@@ -2833,10 +2756,8 @@ func managedAgyPTYActivityEvidence(t *testing.T, ctx context.Context, db *sql.DB
 	write(`UPDATE identity_session_preferences SET driver_state=json_set(driver_state,'$.activity.state','waiting')`)
 	// Isolate this refusal from the earlier foreign first prompt.
 	write("UPDATE launch_observations SET step=NULL,reason=NULL,detail=NULL")
-	if !native {
-		refused("managed-forged-foreign-later")
-		refused("managed-forged-later")
-	}
+	refused("managed-forged-foreign-later")
+	refused("managed-forged-later")
 	foreignPrompt("managed-foreign-later")
 	if out := normalize(managedAgyLaterPromptWithMode(t, ctx, db, callback, write)); out != promptless ||
 		row(`SELECT json_extract(driver_state,'$.activity.state') FROM identity_session_preferences`) != "working" ||
@@ -2844,7 +2765,7 @@ func managedAgyPTYActivityEvidence(t *testing.T, ctx context.Context, db *sql.DB
 		t.Fatalf("later Waiting prompt returned %q or opened another turn: %s", out, rawState(true))
 	}
 	return first + "\n" + start + "\n" + promptless + "\n" + captures() + "\n" +
-		agyToolEvidence(t, ctx, db, native, true, callback, write)
+		agyToolEvidence(t, ctx, db, true, callback, write)
 }
 
 func TestManagedAgyAwaitingContinuationMatchesNative(t *testing.T) {
@@ -2915,21 +2836,10 @@ func checkManagedAgyLaunches(t *testing.T, scenarios []string) {
 	fake := filepath.Join(world, "agy")
 	buildPrivateFixture(t, ctx, goBinary, "../../cmd/tmt")
 	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeprovider")
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
 	for _, scenario := range scenarios {
 		t.Run(scenario, func(t *testing.T) {
-			var goRows string
 			t.Run("Go", func(t *testing.T) {
-				goRows = managedAgyLaunch(t, ctx, world, goBinary, flavor.EnvHome, hookLaunchEnv, fake, scenario)
-			})
-			t.Run("Rust", func(t *testing.T) {
-				if !flavor.NativeCompatible || native == "" {
-					t.Skip("nativecompat and configured native oracle required")
-				}
-				nativeRows := managedAgyLaunch(t, ctx, world, native, "TMT_HOME", "TMT_LAUNCH_OBSERVATION", fake, scenario)
-				if goRows != nativeRows {
-					t.Fatalf("managed startup rows differ\nGo:   %s\nRust: %s", goRows, nativeRows)
-				}
+				managedAgyLaunch(t, ctx, world, goBinary, flavor.EnvHome, hookLaunchEnv, fake, scenario)
 			})
 		})
 	}
@@ -2942,19 +2852,9 @@ func TestManagedAgyExactResumeMatchesNative(t *testing.T) {
 	fake, goBinary := filepath.Join(world, "agy"), filepath.Join(world, flavor.Binary)
 	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeprovider")
 	buildPrivateFixture(t, ctx, goBinary, "../../cmd/tmt")
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
 	for _, stage := range []string{"startup", "adopt-first", "quit", "explicit plain", "resume-exit-31", "hooked-exit-31"} {
 		t.Run(stage, func(t *testing.T) {
-			var goRows string
-			t.Run("Go", func(t *testing.T) { goRows = managedAgyExactResume(t, ctx, world, goBinary, stage) })
-			t.Run("Rust", func(t *testing.T) {
-				if !flavor.NativeCompatible || native == "" {
-					t.Skip("nativecompat and configured native oracle required")
-				}
-				if rows := managedAgyExactResume(t, ctx, world, native, stage); goRows != "" && rows != goRows {
-					t.Fatalf("managed resume rows differ\nGo:\n%s\nRust:\n%s", goRows, rows)
-				}
-			})
+			t.Run("Go", func(t *testing.T) { managedAgyExactResume(t, ctx, world, goBinary, stage) })
 		})
 	}
 }
@@ -3274,7 +3174,6 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 	}
 	// The executed binary, never the env name: in the nativecompat build Go's
 	// hook launch env is native's TMT_LAUNCH_OBSERVATION too (GO2-25).
-	native := os.Getenv("TMT_GO_PARITY_NATIVE") != "" && executable == os.Getenv("TMT_GO_PARITY_NATIVE")
 	snapshot := func() string {
 		t.Helper()
 		var rows string
@@ -3448,7 +3347,7 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 	}
 	evidence := sessionless + "\n" + running + "\n" + response
 	if scenario == "preinvocation caller read failure" {
-		evidence += "\n" + assertAgyPromptCallerReadFailure(t, ctx, db, root, pane, native, callback, read, snapshot, write)
+		evidence += "\n" + assertAgyPromptCallerReadFailure(t, ctx, db, root, pane, callback, read, snapshot, write)
 	}
 	if scenario == "startup" {
 		const want = `{"executable":"agy","model":"gemini-2.5-pro-high","effort":null,"env":{},"binding":"binding","owner_pid":0,"owner_start":"owner","harness":"agy","session":"agy-fixture-session"}`
@@ -3519,11 +3418,7 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 			// Native provider_hook_command.rs:2664-2671 renders each current
 			// prompt, including the still-unacknowledged request
 			// (context_command/presentation.rs:124-141).
-			binary := flavor.Binary
-			if native {
-				binary = "tmt"
-			}
-			wantAttention := fmt.Sprintf(`{"injectSteps":[{"ephemeralMessage":"Waiting for your reply: 1 request, oldest req_22222222-2222-4222-8222-222222222222 from unknown; pull with %s inbox --identity 'member-uuid' --json\n"}]}`, binary)
+			wantAttention := fmt.Sprintf(`{"injectSteps":[{"ephemeralMessage":"Waiting for your reply: 1 request, oldest req_22222222-2222-4222-8222-222222222222 from unknown; pull with %s inbox --identity 'member-uuid' --json\n"}]}`, flavor.Binary)
 			if got := normalize(callback("later-noop")); got != wantAttention || rawState() != working || snapshot() != running {
 				t.Fatalf("later Working callback = %q %s, want %q with unchanged state", got, snapshot(), wantAttention)
 			}
@@ -3542,12 +3437,10 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 			write(`UPDATE identity_session_preferences SET driver_state=json_set(driver_state,'$.activity.state','waiting')`)
 			write("UPDATE launch_observations SET step=NULL,reason=NULL,detail=NULL")
 			waiting, before := rawState(), snapshot()
-			if !native {
-				beforeDiagnostic := foreignPromptDiagnostic()
-				if got := callback("managed-forged-foreign-later"); got != "{}" || rawState() != waiting ||
-					snapshot() != before || foreignPromptDiagnostic() != beforeDiagnostic {
-					t.Fatalf("forged foreign callback changed Waiting or diagnostic: %q %s", got, snapshot())
-				}
+			beforeDiagnostic := foreignPromptDiagnostic()
+			if got := callback("managed-forged-foreign-later"); got != "{}" || rawState() != waiting ||
+				snapshot() != before || foreignPromptDiagnostic() != beforeDiagnostic {
+				t.Fatalf("forged foreign callback changed Waiting or diagnostic: %q %s", got, snapshot())
 			}
 			if got := callback("managed-foreign-later"); got != "{}" || rawState() != waiting || snapshot() != before {
 				t.Fatalf("later foreign callback changed Waiting: %q %s", got, snapshot())
@@ -3556,10 +3449,8 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 				t.Fatalf("foreign tmux PreInvocation diagnostic = %s, want %s", got, wantForeignPrompt)
 			}
 			// Go's scoped path must verify the launcher even on a later event.
-			if !native {
-				if got := callback("managed-forged-later"); got != "{}" || rawState() != waiting || snapshot() != before {
-					t.Fatalf("later forged callback changed Waiting: %q %s", got, snapshot())
-				}
+			if got := callback("managed-forged-later"); got != "{}" || rawState() != waiting || snapshot() != before {
+				t.Fatalf("later forged callback changed Waiting: %q %s", got, snapshot())
 			}
 			later := normalize(managedAgyLaterPromptWithMode(t, ctx, db, callback, write))
 			running = snapshot()
@@ -3579,7 +3470,7 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 		}
 	}
 	if scenario == "tools" {
-		evidence += "\n" + agyToolEvidence(t, ctx, db, native, true, callback, write)
+		evidence += "\n" + agyToolEvidence(t, ctx, db, true, callback, write)
 		running = snapshot()
 		if !strings.HasSuffix(running, `,[["agy","agy-fixture-session",1,1,null,1,null]]]`) {
 			t.Fatalf("managed tool callbacks changed the input batch: %s", running)
@@ -3604,31 +3495,29 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 		if before != `["admitted",null,null,null]` || !strings.HasPrefix(state, `["working",`) || !strings.HasSuffix(state, `,0,0,0]`) {
 			t.Fatalf("PostToolUse fixture starts with diagnostic=%s, state=%s", before, state)
 		}
-		if !native {
-			refuse := func(stage string) {
-				t.Helper()
-				diagnostic, state := readToolState()
-				binding := snapshot()
-				out := callback(stage)
-				if after, saved := readToolState(); out != "{}" || after != diagnostic || saved != state || snapshot() != binding {
-					t.Fatalf("refused PostToolUse %s: output=%q, diagnostic=%s, state=%s", stage, out, after, saved)
-				}
+		refuse := func(stage string) {
+			t.Helper()
+			diagnostic, state := readToolState()
+			binding := snapshot()
+			out := callback(stage)
+			if after, saved := readToolState(); out != "{}" || after != diagnostic || saved != state || snapshot() != binding {
+				t.Fatalf("refused PostToolUse %s: output=%q, diagnostic=%s, state=%s", stage, out, after, saved)
 			}
-			refuse("managed-forged-tool-post")
-			var ownerStart, driverState string
-			if err := db.QueryRowContext(ctx, "SELECT owner_start FROM launch_observations").Scan(&ownerStart); err != nil {
-				t.Fatal(err)
-			}
-			if err := db.QueryRowContext(ctx, "SELECT driver_state FROM identity_session_preferences").Scan(&driverState); err != nil {
-				t.Fatal(err)
-			}
-			write("UPDATE launch_observations SET owner_start='fixture-drift'")
-			refuse("tool-post-launch-drift")
-			write("UPDATE launch_observations SET owner_start=?", ownerStart)
-			write("UPDATE identity_session_preferences SET driver_state=json_set(driver_state,'$.activity.start','fixture-drift')")
-			refuse("tool-post-activity-drift")
-			write("UPDATE identity_session_preferences SET driver_state=?", driverState)
 		}
+		refuse("managed-forged-tool-post")
+		var ownerStart, driverState string
+		if err := db.QueryRowContext(ctx, "SELECT owner_start FROM launch_observations").Scan(&ownerStart); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.QueryRowContext(ctx, "SELECT driver_state FROM identity_session_preferences").Scan(&driverState); err != nil {
+			t.Fatal(err)
+		}
+		write("UPDATE launch_observations SET owner_start='fixture-drift'")
+		refuse("tool-post-launch-drift")
+		write("UPDATE launch_observations SET owner_start=?", ownerStart)
+		write("UPDATE identity_session_preferences SET driver_state=json_set(driver_state,'$.activity.start','fixture-drift')")
+		refuse("tool-post-activity-drift")
+		write("UPDATE identity_session_preferences SET driver_state=?", driverState)
 		if got := callback("tool-post"); got != "{}" {
 			t.Fatalf("PostToolUse without Waiting returned %q", got)
 		}
@@ -3678,7 +3567,7 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 		}
 	}
 	if scenario == "stop" {
-		evidence += "\n" + agyStopEvidence(t, ctx, db, root, private, executable, native, true, callback)
+		evidence += "\n" + agyStopEvidence(t, ctx, db, root, private, executable, true, callback)
 		running = snapshot()
 	}
 	if scenario == "stop unbound" || scenario == "stop unbound unnamed" || scenario == "preinvocation unbound" {
@@ -3714,7 +3603,7 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 		if err := db.QueryRowContext(ctx, diagnosticRow).Scan(&before); err != nil {
 			t.Fatal(err)
 		}
-		if !native && scenario == "stop unbound" {
+		if scenario == "stop unbound" {
 			refused := func(stage string) {
 				t.Helper()
 				if got := callback(stage); got != "{}" || snapshot() != running {
@@ -3784,7 +3673,7 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 			want = `["admitted","input","not_admitted","stopped:unknown:unbound_session"]`
 			wantReceipts = "[]"
 		}
-		if !native && scenario == "preinvocation unbound" {
+		if scenario == "preinvocation unbound" {
 			refuse := func(stage string) {
 				t.Helper()
 				out := callback(stage)
@@ -3897,25 +3786,23 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 			}
 			return readRows()
 		}
-		if !native {
-			refuse := func(stage string) {
-				t.Helper()
-				if before, after := readRows(), runCallback(stage); after != before {
-					t.Fatalf("%s changed durable rows: %+v -> %+v", stage, before, after)
-				}
+		refuse := func(stage string) {
+			t.Helper()
+			if before, after := readRows(), runCallback(stage); after != before {
+				t.Fatalf("%s changed durable rows: %+v -> %+v", stage, before, after)
 			}
-			if scenario == "stop unobserved" {
-				refuse("managed-forged-stop-unobserved")
-			} else {
-				refuse("managed-forged-preinvocation-unobserved")
-				var ownerStart string
-				if err := db.QueryRowContext(ctx, "SELECT owner_start FROM launch_observations").Scan(&ownerStart); err != nil {
-					t.Fatal(err)
-				}
-				write("UPDATE launch_observations SET owner_start='fixture-drift'")
-				refuse("managed-preinvocation-unobserved-drift")
-				write("UPDATE launch_observations SET owner_start=?", ownerStart)
+		}
+		if scenario == "stop unobserved" {
+			refuse("managed-forged-stop-unobserved")
+		} else {
+			refuse("managed-forged-preinvocation-unobserved")
+			var ownerStart string
+			if err := db.QueryRowContext(ctx, "SELECT owner_start FROM launch_observations").Scan(&ownerStart); err != nil {
+				t.Fatal(err)
 			}
+			write("UPDATE launch_observations SET owner_start='fixture-drift'")
+			refuse("managed-preinvocation-unobserved-drift")
+			write("UPDATE launch_observations SET owner_start=?", ownerStart)
 		}
 		got := runCallback(stage)
 		if got != want {
@@ -3946,9 +3833,7 @@ func managedAgyLaunch(t *testing.T, ctx context.Context, world, executable, root
 	return evidence + "\n" + ended
 }
 
-func assertAgyPromptCallerReadFailure(t *testing.T, ctx context.Context, db *sql.DB, root home.Root, pane string, native bool,
-	callback, read func(string) string, snapshot func() string, write func(string, ...any),
-) string {
+func assertAgyPromptCallerReadFailure(t *testing.T, ctx context.Context, db *sql.DB, root home.Root, pane string, callback, read func(string) string, snapshot func() string, write func(string, ...any)) string {
 	t.Helper()
 	row := func(query string) string {
 		t.Helper()
@@ -3971,31 +3856,26 @@ func assertAgyPromptCallerReadFailure(t *testing.T, ctx context.Context, db *sql
 	// the equivalent caller reads, leaving the launch-note table available.
 	write("ALTER TABLE identity_resume_records RENAME TO hidden_resume_records")
 	defer write("ALTER TABLE hidden_resume_records RENAME TO identity_resume_records")
-	if !native {
-		serverID := row("SELECT server_id FROM bindings")
-		reader, err := storage.OpenExistingCapture(ctx, root, 0)
-		if err != nil || reader == nil {
-			t.Fatalf("fixture failed before the caller read: %v", err)
-		}
-		target, _, readErr := readAgyHookTarget(ctx, reader, core.EndpointKey{Host: "tmux", ServerID: serverID, PaneID: pane})
-		if closeErr := reader.Close(); closeErr != nil {
-			t.Fatal(closeErr)
-		}
-		if target != nil || readErr == nil || !strings.Contains(readErr.Error(), "no such table: identity_resume_records") {
-			t.Fatalf("fixture did not fail the retained-session read: %+v, %v", target, readErr)
-		}
-		prior := row(diagnostic)
-		if got := callback("managed-forged-later"); got != "{}" || row(diagnostic) != prior || state() != before {
-			t.Fatalf("forged scoped caller output = %q, diagnostic/state changed or unexpected output", got)
-		}
+	serverID := row("SELECT server_id FROM bindings")
+	reader, err := storage.OpenExistingCapture(ctx, root, 0)
+	if err != nil || reader == nil {
+		t.Fatalf("fixture failed before the caller read: %v", err)
+	}
+	target, _, readErr := readAgyHookTarget(ctx, reader, core.EndpointKey{Host: "tmux", ServerID: serverID, PaneID: pane})
+	if closeErr := reader.Close(); closeErr != nil {
+		t.Fatal(closeErr)
+	}
+	if target != nil || readErr == nil || !strings.Contains(readErr.Error(), "no such table: identity_resume_records") {
+		t.Fatalf("fixture did not fail the retained-session read: %+v, %v", target, readErr)
+	}
+	prior := row(diagnostic)
+	if got := callback("managed-forged-later"); got != "{}" || row(diagnostic) != prior || state() != before {
+		t.Fatalf("forged scoped caller output = %q, diagnostic/state changed or unexpected output", got)
 	}
 	if got := callback("later-context"); got != "{}" || state() != before {
 		t.Fatalf("failed caller read output = %q, binding/activity/capture state changed or unexpected output", got)
 	}
 	binary := flavor.Binary
-	if native {
-		binary = "tmt"
-	}
 	const warning = ": lifecycle context unavailable; continuing without context.\n"
 	if got := read("later-context-stderr"); got != binary+warning {
 		t.Fatalf("failed caller read stderr = %q, want %q", got, binary+warning)
@@ -4325,9 +4205,7 @@ func managedAgyReplayEvidence(t *testing.T, ctx context.Context, db *sql.DB, sce
 	return result + "\n" + preset()
 }
 
-func agyToolEvidence(t *testing.T, ctx context.Context, db *sql.DB, native, scoped bool,
-	callback func(string) string, write func(string, ...any),
-) string {
+func agyToolEvidence(t *testing.T, ctx context.Context, db *sql.DB, scoped bool, callback func(string) string, write func(string, ...any)) string {
 	t.Helper()
 	type toolState struct {
 		driverState, phase, rows, coordinates string
@@ -4397,7 +4275,7 @@ func agyToolEvidence(t *testing.T, ctx context.Context, db *sql.DB, native, scop
 	} else if got := run("tool-foreign"); got != working {
 		t.Fatalf("foreign tool event changed managed state: %+v", got)
 	}
-	if !native && scoped {
+	if scoped {
 		if got := run("managed-forged-tool"); got != working {
 			t.Fatalf("forged tool owner changed managed state: %+v", got)
 		}
@@ -5120,12 +4998,9 @@ func managedAgyAwaitingDigestEvidence(t *testing.T, ctx context.Context, db *sql
 		return len(logs) == 0, err
 	})
 	if scenario == "digest running transcript tool-only" {
-		// The frozen native implementation already committed an empty
-		// receipt at BeforeDigest. Go leaves this to ordinary Stop.
-		if executable != os.Getenv("TMT_GO_PARITY_NATIVE") {
-			if got := row("SELECT count(*) FROM hook_capture_receipts WHERE outcome='committed'"); got != "0" {
-				t.Fatalf("BeforeDigest committed empty: %s", got)
-			}
+		// BeforeDigest leaves the empty receipt to ordinary Stop.
+		if got := row("SELECT count(*) FROM hook_capture_receipts WHERE outcome='committed'"); got != "0" {
+			t.Fatalf("BeforeDigest committed empty: %s", got)
 		}
 		if got := callback("stop-empty"); got != "{}" {
 			t.Fatalf("ordinary Stop: %q", got)
@@ -5437,9 +5312,7 @@ func checkUnavailableAgyStopQueue(t *testing.T, ctx context.Context, root home.R
 	checkState()
 }
 
-func agyStopEvidence(t *testing.T, ctx context.Context, db *sql.DB, root home.Root,
-	private, executable string, native, scoped bool, callback func(string) string,
-) string {
+func agyStopEvidence(t *testing.T, ctx context.Context, db *sql.DB, root home.Root, private, executable string, scoped bool, callback func(string) string) string {
 	t.Helper()
 	config := installManagedAgyStopObserver(t, private, executable)
 	type stopState struct {
@@ -5493,7 +5366,7 @@ func agyStopEvidence(t *testing.T, ctx context.Context, db *sql.DB, root home.Ro
 			t.Fatalf("Stop diagnostic = %s, want %q: %v", diagnostic, detail, err)
 		}
 	}
-	if scoped && !native {
+	if scoped {
 		t.Run("uncertain observer-owned Stop", func(t *testing.T) {
 			learning := core.HookCaptureLearning{Provider: "agy", Detail: new("stopped:turn:Stop:observer_owns_stop")}
 			launch := &learning.Launch
@@ -5571,12 +5444,10 @@ func agyStopEvidence(t *testing.T, ctx context.Context, db *sql.DB, root home.Ro
 	}
 	if scoped {
 		checkDiagnostic(1, named)
-		if !native {
-			if got := run("managed-forged-stop-activity-owned"); got != working {
-				t.Fatalf("forged observer-owned Stop changed managed state: %+v", got)
-			}
-			checkDiagnostic(1, named)
+		if got := run("managed-forged-stop-activity-owned"); got != working {
+			t.Fatalf("forged observer-owned Stop changed managed state: %+v", got)
 		}
+		checkDiagnostic(1, named)
 		checkUnavailableAgyStopQueue(t, ctx, root, callback, checkDiagnostic, func() {
 			t.Helper()
 			if got := read(); got != working || driverState() != before {
@@ -5606,7 +5477,7 @@ func agyStopEvidence(t *testing.T, ctx context.Context, db *sql.DB, root home.Ro
 	} else {
 		checkDiagnostic(0, "")
 	}
-	if !native && scoped {
+	if scoped {
 		if got := run("managed-forged-stop-foreign"); got != working || driverState() != before {
 			t.Fatalf("forged foreign Stop changed managed state: %+v", got)
 		}

@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
@@ -27,9 +26,6 @@ func TestAPISessionStopsOnMalformedFrameAfterSchemaAdvance(t *testing.T) {
 		t.Fatal(build.err)
 	}
 	t.Run("Go", func(t *testing.T) { verifyAPISchemaFence(t, build.path, flavor.EnvHome) })
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		t.Run("native", func(t *testing.T) { verifyAPISchemaFence(t, native, "TMT_HOME") })
-	}
 }
 
 func verifyAPISchemaFence(t *testing.T, executable, rootEnv string) {

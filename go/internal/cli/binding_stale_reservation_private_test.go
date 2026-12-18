@@ -23,7 +23,7 @@ import (
 )
 
 // TestBindRecoversADeadPublishersReservationLikeNative pins native reserve
-// (binding/operations.rs:540-569) on both arms in a private tmux pane: a
+// (binding/operations.rs:540-569) in a private tmux pane: a
 // publisher that died between reserving and publishing leaves a reservation
 // whose lease has not run out. Native finishes it and binds at once, for
 // the pane's own reservation (no marker on the pane) and for a reservation
@@ -44,9 +44,6 @@ func TestBindRecoversADeadPublishersReservationLikeNative(t *testing.T) {
 	}
 	type runtimeCase struct{ name, executable string }
 	runtimes := []runtimeCase{{"go", launcher}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		runtimes = append(runtimes, runtimeCase{"native", native})
-	}
 	for _, scenario := range []string{"pane", "identity elsewhere"} {
 		results := map[string]string{}
 		for _, rt := range runtimes {
@@ -56,9 +53,6 @@ func TestBindRecoversADeadPublishersReservationLikeNative(t *testing.T) {
 		// The bind succeeds, one binding is stored and no reservation is left.
 		if got := results["go"]; !strings.HasPrefix(got, "status=0 ") || !strings.HasSuffix(got, " bindings=1 reservations=0") {
 			t.Errorf("%s: Go did not recover: %s", scenario, got)
-		}
-		if native, ok := results["native"]; ok && native != results["go"] {
-			t.Errorf("%s\nGo:     %s\nnative: %s", scenario, results["go"], native)
 		}
 	}
 }

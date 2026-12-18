@@ -1,4 +1,4 @@
-// fakeprovider answers one framed request in tests via the supplied CLI binary.
+// fakeprovider answers one framed request in tests via the supplied CLI executable.
 package main
 
 import (
@@ -221,14 +221,7 @@ func runAgyDigestFixture(dir, executable string) error {
 			pastedChecklist = true
 			stage = "captured-request-prompt"
 		}
-		binary := executable
-		kind, native := strings.CutPrefix(stage, "native-")
-		if native {
-			binary = os.Getenv("TMT_GO_AGY_NATIVE_ORACLE")
-			if !privateReplyExecutable(binary) {
-				return errors.New("fake Antigravity requires an explicit native oracle")
-			}
-		}
+		kind := stage
 		var externalActivityHost string
 		if activity, ok := strings.CutPrefix(kind, "external-activity-"); ok {
 			externalActivityHost, kind, _ = strings.Cut(activity, "-")
@@ -460,7 +453,7 @@ func runAgyDigestFixture(dir, executable string) error {
 			return fmt.Errorf("unknown fake Antigravity stage %q", stage)
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-		command := exec.CommandContext(ctx, binary, args...)
+		command := exec.CommandContext(ctx, executable, args...)
 		if strings.HasPrefix(kind, "managed-forged") {
 			scope := os.Getenv("TMT_GO_AGY_MANAGED_SCOPE")
 			var data map[string]any

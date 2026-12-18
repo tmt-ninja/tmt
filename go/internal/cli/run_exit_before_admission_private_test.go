@@ -32,9 +32,6 @@ func TestProviderExitBeforeAdmissionMatchesNative(t *testing.T) {
 	buildPrivateFixture(t, ctx, goBinary, "../../cmd/tmt")
 	type runtimeCase struct{ name, executable, rootKey string }
 	runtimes := []runtimeCase{{"go", goBinary, flavor.EnvHome}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
-	}
 	for _, provider := range []string{"pi"} {
 		results := map[string]string{}
 		for _, rt := range runtimes {
@@ -44,9 +41,6 @@ func TestProviderExitBeforeAdmissionMatchesNative(t *testing.T) {
 		if !strings.Contains(results["go"], " exited=ended/ended/runtime=true/") ||
 			!strings.Contains(results["go"], "/owner=true/") {
 			t.Errorf("Go %s fast exit = %s, want an ended row with its owner", provider, results["go"])
-		}
-		if native, ok := results["native"]; ok && native != results["go"] {
-			t.Errorf("%s fast exit\nGo:     %s\nnative: %s", provider, results["go"], native)
 		}
 	}
 }

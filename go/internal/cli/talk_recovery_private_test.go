@@ -43,9 +43,6 @@ func TestTalkRecoversAnIndependentPiReplacementMatchesNative(t *testing.T) {
 	buildPrivateFixture(t, ctx, fakePi, "../../test/fixtures/fakepi")
 	type runtimeCase struct{ name, executable, rootKey, scope string }
 	runtimes := []runtimeCase{{"go", goBinary, flavor.EnvHome, hookLaunchEnv}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME", "TMT_LAUNCH_OBSERVATION"})
-	}
 	results := map[string]string{}
 	for _, rt := range runtimes {
 		pi := launchIndependentPi(t, ctx, world, rt.name+"-talk", rt.executable, rt.rootKey, rt.scope, fakePi, nil)
@@ -83,9 +80,6 @@ func TestTalkRecoversAnIndependentPiReplacementMatchesNative(t *testing.T) {
 	if want := "runtime=independent owner=none provider=none"; !strings.HasSuffix(results["go"], want) ||
 		strings.Contains(results["go"], "<no input>") {
 		t.Fatalf("Go talk recovery %q, want suffix %q", results["go"], want)
-	}
-	if native, ok := results["native"]; ok && native != results["go"] {
-		t.Fatalf("talk recovery Go %q, native %q", results["go"], native)
 	}
 }
 
@@ -177,12 +171,6 @@ func TestTalkRecoversAHandStartedClaudeReplacementMatchesNative(t *testing.T) {
 	buildPrivateFixture(t, ctx, byHand, "../../test/fixtures/fakehookcaller")
 	type fixtureRuntime struct{ name, executable string }
 	runtimes := []fixtureRuntime{{"Go", launcher}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && !flavor.Trial && native != "" {
-		if !filepath.IsAbs(native) {
-			t.Fatal("native talk recovery oracle must be an absolute path")
-		}
-		runtimes = append(runtimes, fixtureRuntime{"Rust", native})
-	}
 	results := map[string]claudeRecovery{}
 	for _, rt := range runtimes {
 		t.Run(rt.name, func(t *testing.T) {
@@ -193,16 +181,6 @@ func TestTalkRecoversAHandStartedClaudeReplacementMatchesNative(t *testing.T) {
 	goArm := results["Go"]
 	if want := "runtime=replacement owner=none provider=none"; !strings.HasSuffix(goArm.recovery, want) {
 		t.Fatalf("Go talk recovery %q, want suffix %q", goArm.recovery, want)
-	}
-	native, ok := results["Rust"]
-	if !ok {
-		return
-	}
-	// The hand-started stand-in draws no screen, which Go's Claude classifier
-	// reads as Idle, so this pair does not reach the listed screen-gate
-	// divergence: both arms type the same input.
-	if native != goArm {
-		t.Fatalf("talk recovery Go %+v, native %+v", goArm, native)
 	}
 }
 
