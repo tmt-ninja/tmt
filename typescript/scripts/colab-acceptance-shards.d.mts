@@ -41,6 +41,11 @@ export function componentShardFiles(
   count: number,
   files?: readonly string[]
 ): string[];
+export function selectedComponentFiles(names?: string, files?: string[]): string[];
+export function componentShardCount(
+  files: readonly string[],
+  weights?: ComponentShardWeights
+): number;
 export function loadShardWeights(text?: string): ShardWeights;
 export function listAcceptanceFiles(directory?: URL): string[];
 export function splitAcceptanceFiles(

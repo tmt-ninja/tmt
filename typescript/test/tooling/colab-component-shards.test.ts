@@ -5,7 +5,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { expect, it } from 'vite-plus/test';
 import {
   COMPONENT_SHARDS,
+  componentShardCount,
   componentShardFiles,
+  selectedComponentFiles,
   listComponentFiles,
   loadComponentWeights,
   listSpecFiles,
@@ -53,15 +55,24 @@ it('runs the measured whole-file split without changing coverage or execution li
   );
   const app = workflow.split('\n  colab-app:\n')[1].split('\n  colab-served:\n')[0];
   const matrix = app
-    .match(/shard: \[([\d, ]+)\]/)?.[1]
+    .match(
+      /shard: \$\{\{ fromJSON\(needs\.changes\.outputs\.colab_component_shards \|\| '\[([\d, ]+)\]'\) \}\}/
+    )?.[1]
     .split(',')
     .map(Number);
   expect(matrix).toEqual(Array.from({ length: COMPONENT_SHARDS }, (_, index) => index + 1));
   expect(app).toContain(
-    `shard_files="$(node scripts/colab-acceptance-shards.mjs \${{ matrix.shard }} ${COMPONENT_SHARDS} component)"`
+    'shard_files="$(node scripts/colab-acceptance-shards.mjs ${{ matrix.shard }} ${{ strategy.job-total }} component)"'
   );
   expect(app).toContain(
-    `name: Colab app component specs (Chromium, shard \${{ matrix.shard }}/${COMPONENT_SHARDS})`
+    'name: Colab app component specs (Chromium, shard ${{ matrix.shard }}/${{ strategy.job-total }})'
+  );
+  // The plan and every shard read the same selection, so a file cannot fall between them.
+  expect(app).toContain(
+    'COLAB_COMPONENT_SPECS: ${{ needs.changes.outputs.colab_component_specs }}'
+  );
+  expect(workflow).toContain(
+    'COLAB_COMPONENT_SPECS: ${{ steps.scope.outputs.colab_component_specs }}'
   );
   expect(app).not.toContain('--shard=');
   expect(app).toContain('read -r -a files <<< "$shard_files"');
@@ -152,4 +163,45 @@ it('uses the smallest shard count predicted within fifteen minutes including job
   expect(() =>
     loadComponentWeights('{"defaultSeconds":1,"jobOverheadSeconds":58,"files":{}}')
   ).toThrow(/model error/);
+});
+
+it('splits a named selection over no more jobs than its longest shard needs', () => {
+  const every = listComponentFiles();
+  expect(selectedComponentFiles('')).toEqual(every);
+  expect(componentShardCount(every)).toBe(COMPONENT_SHARDS);
+  expect(selectedComponentFiles('live.spec.ts ask.spec.ts')).toEqual([
+    'ask.spec.ts',
+    'live.spec.ts',
+  ]);
+  expect(() => selectedComponentFiles('live.spec.ts gone.spec.ts')).toThrow(/gone\.spec\.ts/);
+  expect(componentShardCount(['live.spec.ts'])).toBe(1);
+  const longest = (files: string[], count: number) =>
+    Math.max(...splitSpecFiles(files, count, loadComponentWeights()).map(({ seconds }) => seconds));
+  for (const size of [1, 2, 20, 72, every.length - 1]) {
+    const files = every.slice(0, size);
+    const count = componentShardCount(files);
+    expect(longest(files, count)).toBeLessThanOrEqual(longest(every, COMPONENT_SHARDS));
+    const shards = Array.from({ length: count }, (_, at) =>
+      componentShardFiles(at + 1, count, files)
+    );
+    expect(shards.every((shard) => shard.length > 0)).toBe(true);
+    expect(shards.flat().sort()).toEqual(files.map((file) => `e2e/${file}`));
+  }
+});
+
+it('prints the plan and the same shards from the environment selection', () => {
+  const run = (args: string[], specs: string) =>
+    runPackedCommand(
+      process.execPath,
+      [
+        fileURLToPath(new URL('../../scripts/colab-acceptance-shards.mjs', import.meta.url)),
+        ...args,
+      ],
+      { cwd: process.cwd(), env: { ...process.env, COLAB_COMPONENT_SPECS: specs } }
+    ).trim();
+  expect(JSON.parse(run(['plan'], ''))).toHaveLength(COMPONENT_SHARDS);
+  expect(run(['plan'], 'ask.spec.ts live.spec.ts')).toBe('[1]');
+  expect(run(['1', '1', 'component'], 'ask.spec.ts live.spec.ts')).toBe(
+    'e2e/ask.spec.ts e2e/live.spec.ts'
+  );
 });

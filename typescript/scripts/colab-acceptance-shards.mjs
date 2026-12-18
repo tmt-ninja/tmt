@@ -122,12 +122,43 @@ export function componentShardFiles(index, count, files = listComponentFiles()) 
   return specShardFiles(index, count, COMPONENT, files);
 }
 
+/** The component specs a selection names (space separated), or every one when it names none. */
+export function selectedComponentFiles(names = '', files = listComponentFiles()) {
+  const selected = names.split(' ').filter(Boolean);
+  const unknown = selected.filter((name) => !files.includes(name));
+  if (unknown.length > 0) throw new Error(`Unknown component spec: ${unknown.join(', ')}`);
+  return selected.length === 0 ? files : files.filter((name) => selected.includes(name));
+}
+
+/**
+ * The shard count for a selection: the fewest jobs whose longest is no longer than the longest of
+ * the complete suite, so a smaller selection never waits longer and no shard is empty.
+ */
+export function componentShardCount(files, weights = loadComponentWeights()) {
+  const longest = (names, count) =>
+    Math.max(...splitSpecFiles(names, count, weights).map((shard) => shard.seconds));
+  const limit = longest(listComponentFiles(), COMPONENT_SHARDS);
+  let count = 1;
+  while (count < COMPONENT_SHARDS && longest(files, count) > limit) count += 1;
+  return count;
+}
+
+// `plan` prints the component shard matrix. COLAB_COMPONENT_SPECS narrows both component commands.
 // The optional third argument selects component specs; the existing acceptance command is unchanged.
 // Only plain suite/spec names reach the filters, so splitting this line on spaces is exact.
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [index, count, suite] = process.argv.slice(2);
-  if (suite !== undefined && suite !== 'component')
-    throw new Error('The suite must be component or omitted for acceptance.');
-  const shardFiles = suite === 'component' ? componentShardFiles : acceptanceShardFiles;
-  process.stdout.write(shardFiles(Number(index), Number(count)).join(' ') + '\n');
+  const component = () => selectedComponentFiles(process.env.COLAB_COMPONENT_SPECS);
+  if (index === 'plan') {
+    const shards = Array.from({ length: componentShardCount(component()) }, (_, at) => at + 1);
+    process.stdout.write(JSON.stringify(shards) + '\n');
+  } else {
+    if (suite !== undefined && suite !== 'component')
+      throw new Error('The suite must be component or omitted for acceptance.');
+    const shardFiles =
+      suite === 'component'
+        ? componentShardFiles(Number(index), Number(count), component())
+        : acceptanceShardFiles(Number(index), Number(count));
+    process.stdout.write(shardFiles.join(' ') + '\n');
+  }
 }

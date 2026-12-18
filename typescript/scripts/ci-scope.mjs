@@ -918,7 +918,13 @@ const COLAB_ACCEPTANCE_EXCLUDES = ['extensions/tmt-remote/typescript/browser-add
 // Shared CI and tooling trees (#8028). Here a path selects the whole suite only when a Colab job
 // reads it (colabSharedInputs); the rest of these trees is CI, release and native tooling that
 // no Colab job reads, so it no longer selects every Colab browser job.
-const COLAB_DERIVED_ROOTS = ['.github', 'contracts', 'typescript/scripts', 'typescript/test'];
+const COLAB_DERIVED_ROOTS = [
+  '.github',
+  'contracts',
+  'scripts',
+  'typescript/scripts',
+  'typescript/test',
+];
 const COLAB_WORKFLOW = '.github/workflows/colab-browser.yml';
 // The selector's own job: its result is the selection, which ci-scope.test.ts proves.
 const COLAB_SELECTOR_JOBS = new Set(['changes']);
@@ -1043,6 +1049,187 @@ export function selectsColabFull(path, map = componentMap(), inputs = defaultCol
   )
     return false;
   return !map.rules.some(({ patterns }) => patterns.some((pattern) => pattern.test(path)));
+}
+
+// Component specs by import graph (#8089). A spec, test helper, acceptance or stress file, or skill
+// text reaches a component spec only when that spec's graph loads it, so a change to one selects
+// just those specs. Every other Colab input still selects the whole suite.
+const COLAB_APP_DIR = 'extensions/tmt-colab/typescript/app';
+const COLAB_SPEC_DIR = `${COLAB_APP_DIR}/e2e`;
+const COLAB_SPEC_TREES = [
+  ...['e2e', 'test', 'acceptance', 'stress'].map((dir) => `${COLAB_APP_DIR}/${dir}`),
+  'extensions/tmt-colab/skills',
+];
+// What the component preview build and its runner load for every spec.
+const COLAB_SPEC_SHARED_ENTRIES = [
+  'index.html',
+  'component-preview.ts',
+  'playwright.config.ts',
+  'vite.config.ts',
+].map((file) => `${COLAB_APP_DIR}/${file}`);
+// Opening `/` boots the whole app, so an app source change runs every spec. The exception draws
+// only the document renderer and the design-system docs. Its second list is what it builds itself.
+const COLAB_SOURCE_SCOPED_SPECS = new Map([['design-scenes.spec.ts', ['src/runtime']]]);
+// Inputs those specs also guard that no import shows: the renderer pages, their generators, the
+// runtime pin, the build configuration and the design systems. A change always runs the spec.
+const COLAB_GUARDED_INPUTS = new Map([
+  [
+    'design-scenes.spec.ts',
+    [
+      `${COLAB_APP_DIR}/public`,
+      `${COLAB_APP_DIR}/runtime-pin.json`,
+      `${COLAB_APP_DIR}/vite.config.ts`,
+      'extensions/tmt-colab/scripts',
+      'design/systems',
+    ],
+  ],
+]);
+/** The specs the native served job runs; colab-browser.yml names the same two. */
+const COLAB_SERVED_SPECS = ['served.spec.ts', 'spa-links.spec.ts'];
+// Any quoted path. A template keeps its fixed directory, so `refs/${name}.md` depends on `refs`.
+const QUOTED_PATH = /(['"`])((?:\.{1,2}\/|\/)?[\w@.-]+(?:\/[\w@.-]+)*\/?)(\$\{|\1)/g;
+const GRAPH_SOURCE = /\.(?:[cm]?[jt]sx?|css|html)$/;
+
+/**
+ * Which files of the app each component spec loads: `specs` maps a spec file name to the files and
+ * directories its graph reaches, and `shared` is what every spec loads through the preview build.
+ * `sources` is the same for the specs whose app sources are scoped.
+ */
+export function colabSpecGraph(root = fileURLToPath(new URL('../../', import.meta.url))) {
+  const kind = new Map();
+  const kindOf = (path) => {
+    if (!kind.has(path)) {
+      const absolute = resolve(root, path);
+      const stat = existsSync(absolute) ? statSync(absolute) : undefined;
+      kind.set(path, stat?.isFile() ? 'file' : stat?.isDirectory() ? 'directory' : undefined);
+    }
+    return kind.get(path);
+  };
+  const edges = new Map();
+  const edgesOf = (file) => {
+    if (edges.has(file)) return edges.get(file);
+    const found = new Set();
+    edges.set(file, found);
+    if (!GRAPH_SOURCE.test(file)) return found;
+    for (const [, , literal, end] of readFileSync(resolve(root, file), 'utf8').matchAll(
+      QUOTED_PATH
+    )) {
+      const fixed = end === '${' ? literal.slice(0, literal.lastIndexOf('/') + 1) : literal;
+      // A bare word is not a path; a directory is one only when written with its slash.
+      if (!/[./]/.test(fixed) || fixed === '/') continue;
+      // The preview serves `/src/x.ts` from the app, and a spec's process runs there too.
+      const bases = fixed.startsWith('/') ? [COLAB_APP_DIR] : [posix.dirname(file), COLAB_APP_DIR];
+      for (const base of bases) {
+        const path = posix.join(base, fixed).replace(/\/$/, '');
+        const target = [path, ...['.ts', '.tsx'].map((to) => path.replace(/\.js$/, to))].find(
+          kindOf
+        );
+        if (!target || target.startsWith('..')) continue;
+        // A computed name (`/test/${name}.tsx`) can load anything in its directory. Otherwise a
+        // directory holding a whole spec tree is a root or the preview build's entry listing.
+        const named =
+          fixed.endsWith('/') &&
+          !COLAB_SPEC_TREES.some(
+            (tree) => within(target, tree) && !(end === '${' && target === tree)
+          );
+        if (kindOf(target) === 'file' || named) found.add(target);
+      }
+    }
+    return found;
+  };
+  const reach = (entries) => {
+    const seen = new Set(entries);
+    for (const path of seen)
+      if (kindOf(path) === 'file') for (const next of edgesOf(path)) seen.add(next);
+    return seen;
+  };
+  const filesUnder = (dir) =>
+    readdirSync(resolve(root, dir), { withFileTypes: true }).flatMap((entry) =>
+      entry.isDirectory() ? filesUnder(`${dir}/${entry.name}`) : [`${dir}/${entry.name}`]
+    );
+  const specs = new Map(
+    readdirSync(resolve(root, COLAB_SPEC_DIR))
+      .filter((name) => name.endsWith('.spec.ts'))
+      .sort()
+      .map((name) => [name, reach([`${COLAB_SPEC_DIR}/${name}`])])
+  );
+  if (specs.size === 0) throw new Error('No Colab component specs found.');
+  const sources = new Map();
+  for (const [name, dirs] of COLAB_SOURCE_SCOPED_SPECS) {
+    if (!specs.has(name)) throw new Error(`Source-scoped spec ${name} is missing.`);
+    const built = dirs.flatMap((dir) => filesUnder(`${COLAB_APP_DIR}/${dir}`));
+    sources.set(name, reach([...specs.get(name), ...built]));
+  }
+  return { specs, sources, shared: reach(COLAB_SPEC_SHARED_ENTRIES), exists: kindOf };
+}
+
+let defaultSpecGraph;
+function defaultColabSpecGraph() {
+  if (defaultSpecGraph === undefined) {
+    try {
+      defaultSpecGraph = colabSpecGraph();
+    } catch {
+      defaultSpecGraph = null;
+    }
+  }
+  return defaultSpecGraph;
+}
+
+/**
+ * The component specs a path inside the spec trees can affect, or null when the path is outside
+ * them, every spec loads it, or nothing shows which spec does (fail safe: the whole suite).
+ */
+export function colabSpecsForPath(path, graph = defaultColabSpecGraph()) {
+  if (!graph || !COLAB_SPEC_TREES.some((root) => within(root, path))) return null;
+  const isTest = /\.(?:spec|test)\.tsx?$/.test(path);
+  if (!isTest && !graph.exists(path)) return null;
+  const specsWhere = (matches) =>
+    [...graph.specs].filter(([, files]) => [...files].some(matches)).map(([name]) => name);
+  const names = (file) => within(file, path) && !COLAB_SPEC_TREES.includes(file);
+  if (!isTest && [...graph.shared].some(names)) return null;
+  const specs = specsWhere(names);
+  if (isTest) return specs;
+  // A computed name may load anything in its tree: those specs run too, but explain nothing alone.
+  if (specs.length > 0) return specsWhere((file) => within(file, path));
+  // Helpers and fixtures no spec names are unexplained; the other suites' own files are not.
+  return ['e2e', 'test'].some((dir) => within(`${COLAB_APP_DIR}/${dir}`, path)) ? null : [];
+}
+
+/**
+ * Splits a diff for the Colab browser jobs. `specs` are the component specs its spec-tree changes
+ * reach or that guard a changed input; `rest` is every path that selects jobs by the ordinary rules.
+ */
+export function splitColabSpecChanges(paths, graph = defaultColabSpecGraph()) {
+  const specs = new Set();
+  const rest = [];
+  for (const path of paths) {
+    for (const [name, inputs] of COLAB_GUARDED_INPUTS)
+      if (inputs.some((input) => within(input, path))) specs.add(name);
+    const reached = colabSpecsForPath(path, graph);
+    if (reached) for (const name of reached) specs.add(name);
+    else rest.push(path);
+  }
+  return { specs: [...specs].sort(), rest };
+}
+
+/**
+ * The source-scoped specs a whole-suite selection may leave out: every path that selects the suite
+ * is app TypeScript outside their graph. Styles are global to the preview page, so they never count.
+ */
+export function unaffectedColabSpecs(paths, map = componentMap(), graph = defaultColabSpecGraph()) {
+  if (!graph) return [];
+  const inputs = paths.filter((path) => isColabAppInput(path, map) || path === PNPM_LOCKFILE);
+  return [...graph.sources]
+    .filter(([, files]) =>
+      inputs.every(
+        (path) =>
+          within(`${COLAB_APP_DIR}/src`, path) &&
+          /\.tsx?$/.test(path) &&
+          graph.exists(path) &&
+          !files.has(path)
+      )
+    )
+    .map(([name]) => name);
 }
 
 /**
@@ -1904,8 +2091,10 @@ export function runCiScope(
   // Only pull requests run colab-browser.yml; merge groups, seeds and full runs select none of it.
   const pullRequest = !queue && !seed && !full;
   // Shared or unknown inputs, or an unreadable diff, select every Colab browser job (fail safe).
+  // Spec-tree changes select the specs that load them; the rest of the diff uses the ordinary rules.
+  const colabSpecs = splitColabSpecChanges(pullRequest ? selection.paths : []);
   const colabFull =
-    pullRequest && (Boolean(fallback) || selection.paths.some((path) => selectsColabFull(path)));
+    pullRequest && (Boolean(fallback) || colabSpecs.rest.some((path) => selectsColabFull(path)));
   let goTmtFallback;
   const colabAcceptance =
     colabFull ||
@@ -1922,12 +2111,12 @@ export function runCiScope(
           return null;
         }
       }));
-  const colabHarness = colabFull || (pullRequest && selectColabHarness(selection.paths));
+  const colabHarness = colabFull || (pullRequest && selectColabHarness(colabSpecs.rest));
   let colabLockfileFallback;
-  const colabApp =
+  const colabWholeApp =
     colabFull ||
     (pullRequest &&
-      selectColabApp(selection.paths, undefined, () =>
+      selectColabApp(colabSpecs.rest, undefined, () =>
         colabAppLockfileAffectsSelection(
           base,
           head,
@@ -1939,7 +2128,20 @@ export function runCiScope(
         )
       ));
   const colabServed =
-    colabFull || (pullRequest && selectColabServed(selection.paths, () => colabApp));
+    colabFull ||
+    (pullRequest && selectColabServed(colabSpecs.rest, () => colabWholeApp)) ||
+    colabSpecs.specs.some((name) => COLAB_SERVED_SPECS.includes(name));
+  // Empty means every spec: only a proven subset is named.
+  const colabSkipped =
+    colabWholeApp && !colabFull
+      ? unaffectedColabSpecs(colabSpecs.rest).filter((name) => !colabSpecs.specs.includes(name))
+      : [];
+  const colabComponentSpecs = !colabWholeApp
+    ? colabSpecs.specs
+    : colabSkipped.length > 0
+      ? [...defaultColabSpecGraph().specs.keys()].filter((name) => !colabSkipped.includes(name))
+      : [];
+  const colabApp = colabWholeApp || colabComponentSpecs.length > 0;
   const runtimeProofProduct = (product) =>
     !seed &&
     (full ||
@@ -1965,6 +2167,11 @@ export function runCiScope(
       : renderSelectionEvidence({ base, head, range, ...selection })) +
     `\nColab browser PR selection (client, model, vectors or harness workflow): ${colabHarness}.\n` +
     `\nColab app component suite PR selection (app, client, browser UI, workflow or relevant lockfile): ${colabApp}.\n` +
+    (colabSkipped.length > 0
+      ? `\nColab component specs left out (no changed source in their graph): ${colabSkipped.join(', ')}.\n`
+      : colabComponentSpecs.length > 0
+        ? `\nColab component specs selected by import graph: ${colabComponentSpecs.join(', ')}.\n`
+        : '') +
     (colabLockfileFallback
       ? `\nColab app lockfile fallback (keeping the suite selected): ${colabLockfileFallback}\n`
       : '') +
@@ -1988,6 +2195,7 @@ export function runCiScope(
     `native=${areas.native}\n` +
       `colab_harness=${colabHarness}\n` +
       `colab_app=${colabApp}\n` +
+      `colab_component_specs=${colabComponentSpecs.join(' ')}\n` +
       `colab_served=${colabServed}\n` +
       `colab_acceptance=${colabAcceptance}\n` +
       `colab_chrome=${colabChrome}\n` +
