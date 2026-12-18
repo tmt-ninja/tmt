@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 )
 
@@ -75,5 +76,44 @@ func TestRootLocalAttachStagesUnderTheServeAndListsNothingWithoutTheObjectPeer(t
 	err = page.PublishList(t.Context(), id(1), "stale", w.SourceDigest, colabmodel.DocumentAttachmentChange{})
 	if !errors.Is(err, objectchannel.ErrStale) {
 		t.Fatal("stale list write", err)
+	}
+}
+
+// The base a file was sealed for is gone, so the caller gets the stable code
+// and nothing is left to resume.
+func TestAnAttachToAPageThatMovedIsStaleAndKeepsNoSlot(t *testing.T) {
+	f := start(t)
+	f.create(t)
+	post := func(path string, body object) (int, string) {
+		t.Helper()
+		code, raw, err := Post(t.Context(), f.root, path, wire(t, body))
+		must(t, err)
+		return code, string(raw)
+	}
+	file := []byte("release notes")
+	digest := sha256.Sum256(file)
+	_, raw := post(AttachStagePath, object{"version": 1, "page": id(1), "filename": "notes.txt", "source": encode(file)})
+	var staged Staged
+	must(t, json.Unmarshal([]byte(raw), &staged))
+	attach := object{"version": 1, "page": id(1), "slot": staged.Slot, "sha256": hex.EncodeToString(digest[:])}
+	// Sealed, but not uploaded: there is no object peer here.
+	if code, raw := post(AttachPath, attach); code != 503 || !strings.Contains(raw, "UNAVAILABLE") {
+		t.Fatal(code, raw)
+	}
+	func() {
+		f.writer.Lock()
+		defer f.writer.Unlock()
+		v, err := f.owner.Read(t.Context(), id(1))
+		must(t, err)
+		p, err := f.owner.PrepareContent(t.Context(), v, f.local, id(50), colabdecoder.ContentEdit{Source: "second"})
+		must(t, err)
+		_, _, err = f.owner.Commit(t.Context(), p)
+		must(t, err)
+	}()
+	if code, raw := post(AttachPath, attach); code != 409 || !strings.Contains(raw, `"COLAB_STALE_BASE"`) {
+		t.Fatal(code, raw)
+	}
+	if code, raw := post(AttachPendingPath, object{"version": 1}); code != 200 || !strings.Contains(raw, `"slots":[]`) {
+		t.Fatal("the slot outlived its base", code, raw)
 	}
 }

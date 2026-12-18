@@ -102,6 +102,12 @@ func (c *command) attachment(ctx context.Context, args []string) error {
 	request["slot"] = slot
 	var attached serve.AttachedFile
 	if err := c.post(ctx, serve.AttachPath, request, &attached); err != nil {
+		var refused refusal
+		if errors.As(err, &refused) && refused.code == "COLAB_STALE_BASE" {
+			// The serve discarded the upload and its slot, so there is nothing to resume.
+			fmt.Fprintln(os.Stderr, "The page changed while the file was being attached. Nothing was attached. Run the same command again.")
+			return err
+		}
 		fmt.Fprintf(os.Stderr, "The outcome is uncertain. Rerun to finish without a second upload: tmt colab attachment attach %s --resume %s\n", id, slot)
 		return err
 	}
