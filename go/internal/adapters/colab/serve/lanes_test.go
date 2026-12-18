@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"strings"
 	"testing"
 	"time"
@@ -247,5 +248,25 @@ func TestObjectRepliesNeverSplitAChunkedBroadcast(t *testing.T) {
 	}
 	if chunks < 2 {
 		t.Fatal("nothing was chunked")
+	}
+}
+
+func TestAPanicInOneFrameEndsOnlyItsSocket(t *testing.T) {
+	f, healthy := lanePage(t)
+	// A peer without its server panics in whatever it handles.
+	broken := &peer{conn: f.dial(t, 4)}
+	broken.startLanes()
+	broken.dispatch(frame{Type: "hello"})
+	broken.dispatch(frame{Type: "object"})
+	broken.lanes.finish()
+	if !broken.lanes.closed.Load() {
+		t.Fatal("the broken socket stayed open")
+	}
+	if err := broken.run(frame{Type: "hello"}); !errors.Is(err, net.ErrClosed) {
+		t.Fatal("a closed socket ran a frame", err)
+	}
+	f.saveText(t, healthy, 300, "first", "second")
+	if got := receive(t, healthy, "saveresult"); got["operationId"] != id(300) {
+		t.Fatal(got)
 	}
 }

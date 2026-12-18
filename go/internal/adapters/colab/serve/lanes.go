@@ -3,7 +3,9 @@ package serve
 import (
 	"context"
 	"errors"
+	"log"
 	"net"
+	"runtime/debug"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -140,13 +142,21 @@ func (p *peer) end() {
 	p.conn.CloseNow()
 }
 
-// run handles one frame and reports its refusal to the peer.
-func (p *peer) run(f frame) error {
+// run handles one frame and reports its refusal to the peer. A panic ends this
+// socket alone, as it does in an HTTP handler: lanes run outside net/http's own
+// recovery, and one page's frame must not stop the serve for every other.
+func (p *peer) run(f frame) (err error) {
 	l := &p.lanes
 	if l.closed.Load() {
 		return net.ErrClosed
 	}
-	var err error
+	defer func() {
+		if cause := recover(); cause != nil {
+			log.Printf("colab: panic in a %s frame: %v\n%s", f.Type, cause, debug.Stack())
+			p.end()
+			err = net.ErrClosed
+		}
+	}()
 	// A request already in flight can cross RESYNC_REQUIRED. It must
 	// not mutate the page while the client catches up on a new socket.
 	if l.needsHello.Load() && f.Type != "hello" && f.Type != "ack" {
