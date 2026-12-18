@@ -252,7 +252,9 @@ test('#7677 a work number short link opens its page; an unknown number reads as 
   for (const unknown of ['COLAB-999', 'ABCDEF12'])
     await test.step(unknown, async () => {
       await page.evaluate((selector) => (location.hash = `#/short/${selector}`), unknown);
-      await expect(page.getByText('Page unavailable', { exact: true })).toBeVisible();
+      await expect(
+        page.locator('#root').getByRole('heading', { name: 'Page unavailable', level: 1 }),
+      ).toBeVisible();
       await expect(heading).toHaveCount(0);
     });
 });

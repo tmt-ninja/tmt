@@ -369,7 +369,7 @@ func TestResourceIdentities(t *testing.T) {
 			t.Errorf("%s got %+v want %s", tc.Name, got, tc.Key)
 		}
 	}
-	for _, bad := range []string{"http://example.org/", "http://127.1:2217/", "https://user:secret@example.org/", "/p/12345678#anchor=", "//example.org/p/12345678", "https://example.org:65536/"} {
+	for _, bad := range []string{"http://example.org/", "http://127.1:2217/", "https://user:secret@example.org/", "/p/12345678#anchor=", "//example.org/p/12345678", "https://example.org:65536/", "/p/w-116", "/p/W-0", "/colab/p/W-01"} {
 		if r := c.destination(v.Base, bad); r.Key != "" {
 			t.Errorf("admitted %s", bad)
 		}

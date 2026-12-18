@@ -94,6 +94,24 @@
       "authored": "/p/10000000#it%65m",
       "identity": "[\"the-space\",\"10000000-0000-4000-8000-000000000001\",\"item\"]",
       "key": "colab:acbe03a9d1f4abfe6ac253d56829160a33b0f4fedf404e7f3380bf174fdf03ac"
+    },
+    {
+      "name": "work number short link and anchor (#7677)",
+      "authored": "/p/W-116#item",
+      "identity": "[\"the-space\",\"W-116\",\"item\"]",
+      "key": "colab:15949e1ea5eb1c4f83bf7639bd3c53ede3ef5fd2f767e4d31ed8a9591886a96c"
+    },
+    {
+      "name": "in-app work number link names the number, never a lookup",
+      "authored": "https://colab.example/colab/p/W-116",
+      "identity": "[\"the-space\",\"W-116\",\"\"]",
+      "key": "colab:a1b773ae4504176241324941e02b6fd96962bc0b7cc2d3a456725e181cfc1d65"
+    },
+    {
+      "name": "an unlisted work number keeps its own key, as an unknown prefix does",
+      "authored": "/p/PLAN-9",
+      "identity": "[\"the-space\",\"PLAN-9\",\"\"]",
+      "key": "colab:63ae8caf6bb5a6a99223f00839811b734a3c91965fee5556342372037c90b6ff"
     }
   ],
   "refused": [
@@ -103,6 +121,8 @@
     "https:example.org/guide",
     "https://example.org/a b",
     "https://example.org/a﻿b",
-    "https://example.org/ab"
+    "https://example.org/ab",
+    "/p/w-116",
+    "/p/W-0"
   ]
 }
