@@ -9,6 +9,7 @@ import {
   PrivateTmuxRefused,
   type PrivateTmux,
 } from '../../../../../../typescript/test/support/private-tmux.js';
+import { readJsonLines } from './jsonl.js';
 import { alive, OwnedProcess, paneLeader, until } from './process.js';
 import { serveLockOwners, signalServeLockOwner } from './serve-lock.js';
 import { recordWorld } from './world-registry.js';
@@ -401,14 +402,7 @@ export class AcceptanceWorld {
     ]).trim();
     this.agentPanes.add(pane);
     this.tmux(['set-option', '-w', '-t', pane, 'remain-on-exit', 'on']);
-    const rows = () =>
-      fs.existsSync(log)
-        ? fs
-            .readFileSync(log, 'utf8')
-            .split('\n')
-            .filter(Boolean)
-            .map((line) => JSON.parse(line) as Record<string, unknown>)
-        : [];
+    const rows = () => readJsonLines<Record<string, unknown>>(log);
     if (!options.driver)
       await until(() => rows().some((row) => row.event === 'ready'), `${name} readiness`);
     const namingStarted = performance.now();
@@ -588,14 +582,7 @@ export class AcceptanceWorld {
     command?: string | null;
     atMs?: number;
   }> {
-    const file = path.join(this.barrierDirectory, 'calls.jsonl');
-    return fs.existsSync(file)
-      ? fs
-          .readFileSync(file, 'utf8')
-          .split('\n')
-          .filter(Boolean)
-          .map((line) => JSON.parse(line))
-      : [];
+    return readJsonLines(path.join(this.barrierDirectory, 'calls.jsonl'));
   }
 
   /**

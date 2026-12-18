@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { pairBrowser, startDoor } from './harness/browser.js';
-import { createPage, freePort, openChat, openPage, run } from './harness/ask.js';
+import { createPage, freePort, openChat, openPage, recipientLine, run } from './harness/ask.js';
 import { until } from './harness/process.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 
@@ -52,7 +52,7 @@ test('visible mentions fan out one recorded Chat turn to live and offline saved 
     await input.fill(
       `@${alpha.name} @${beta.name} @${alpha.name} @${offline.name} <script>Keep exact bytes.</script>`,
     );
-    await expect(panel.locator('.annotation-hint[role=status]')).toHaveText(
+    await expect(recipientLine(panel)).toHaveText(
       `Send to ${alpha.name}, ${beta.name}, ${offline.name} (offline) · Enter to send`,
     );
     await input.press('Enter');
@@ -123,7 +123,7 @@ test('visible mentions fan out one recorded Chat turn to live and offline saved 
       await capture('offline');
     }
     await plain.fill('@missing This is a comment.');
-    await expect(panel.locator('.annotation-hint[role=status]')).toHaveText(
+    await expect(recipientLine(panel)).toHaveText(
       'Comment only · No agent named @missing. This posts as a comment.',
     );
     await plain.press('Enter');
