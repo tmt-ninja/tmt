@@ -22,6 +22,8 @@ The Colab contract owns the product limits.
 - [references/development.md](references/development.md): focused test commands per
   area, page source CLI, app and browser-client builds, packaging and archive
   verification.
+- [references/performance.md](references/performance.md): the page path benchmark, its fixed
+  pages and metrics.
 - [references/architecture-state.md](references/architecture-state.md): module layout,
   gotchas, persistence, owner transitions and admission.
 - [references/architecture-sync-decoder.md](references/architecture-sync-decoder.md):
