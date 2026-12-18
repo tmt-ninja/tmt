@@ -547,7 +547,12 @@ test('hosted routes scroll behind the floating pill without clipping or blocking
         path: '/digest/',
         ready: page.getByRole('heading', { level: 1, name: 'Digest', exact: true }),
       },
-      { name: 'remote', path: '/remote/overview', ready: page.locator('#remote-overview-head h2') },
+      {
+        name: 'remote',
+        path: '/remote/overview',
+        // The last line above the list. A scroll before it arrives is moved down by its height.
+        ready: page.locator('#remote-needs-you'),
+      },
       {
         name: 'settings',
         path: '/settings#general',
