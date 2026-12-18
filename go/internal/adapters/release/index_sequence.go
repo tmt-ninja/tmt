@@ -2,6 +2,7 @@ package release
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -30,11 +31,11 @@ func (s indexSequences) last(product string, channel NativeChannel) (uint64, err
 		return 0, nil
 	}
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("Could not read the stored release-index sequence: %w. Make %s readable, then retry", err, path)
 	}
 	sequence, ok := nativeVersionNumber(strings.TrimSuffix(string(raw), "\n"))
 	if !ok || sequence == 0 {
-		return 0, errors.New("The stored release-index sequence in " + path + " is unreadable.")
+		return 0, fmt.Errorf("The stored release-index sequence in %s is damaged. Delete that file, then retry: the next verified release records it again", path)
 	}
 	return sequence, nil
 }

@@ -883,8 +883,9 @@ func TestResolveNativePRComposesCredentialAndSchemaBoundary(t *testing.T) {
 	const runRoute, catalogRoute = fixturePRRunRoute, fixturePRCatalogRoute
 	const catalogBlob, payloadBlob = fixturePRCatalogBlob, fixturePRPayloadBlob
 	w := fixtureNativePRResolverWorld(t, uint32(storage.SchemaVersion))
+	const alphaPointer = "https://raw.githubusercontent.com/tmt-ninja/tmt/release-index/channels/cli/alpha.json"
 	catalog, candidate, archive := w.catalog, &w.candidate, w.archive
-	payloadRoute, knownBodies, public, alphaURLs := w.payloadRoute, w.known, w.public, w.alphaURLs
+	payloadRoute, knownBodies, public := w.payloadRoute, w.known, w.public
 	lookup := fixtureNativePRLookup(t)
 	world := t.TempDir()
 	missingDir := filepath.Join(world, "missing")
@@ -893,9 +894,11 @@ func TestResolveNativePRComposesCredentialAndSchemaBoundary(t *testing.T) {
 	for _, test := range []struct {
 		name, want                                string
 		apply, missing, transportError, paginated bool
+		unsignedAlpha                             bool
 	}{
 		{name: "preview"},
 		{name: "apply", apply: true},
+		{name: "unsigned alpha", unsignedAlpha: true, want: "The release index for tmt alpha could not be authenticated: its signature is missing. Nothing was installed."},
 		{name: "missing private schema", missing: true, want: errUnknownNativePRSchema.Error()},
 		{name: "redacted transport error", transportError: true, want: "HTTPS release request failed"},
 		{name: "incomplete metadata", paginated: true, want: "PR candidate metadata inventory is incomplete."},
@@ -909,7 +912,9 @@ func TestResolveNativePRComposesCredentialAndSchemaBoundary(t *testing.T) {
 				routes = append(routes, payloadZIPURL, payloadBlob)
 			}
 			routes = append(routes, apiURL(pullRoute), apiURL(timelineRoute), apiURL(inventoryRoute), apiURL(runRoute), apiURL(catalogRoute), apiURL(payloadRoute))
-			routes = append(routes, alphaURLs...)
+			if test.unsignedAlpha {
+				routes = append(routes, alphaPointer, alphaPointer+".sig")
+			}
 			if test.transportError || test.paginated {
 				routes = routes[:1]
 			}
@@ -937,10 +942,11 @@ func TestResolveNativePRComposesCredentialAndSchemaBoundary(t *testing.T) {
 				}
 				body := public[raw]
 				status := http.StatusOK
-				if body == nil && !isAPI && raw != catalogZIPURL && raw != payloadZIPURL {
-					status = http.StatusNotFound
-				}
 				switch raw {
+				case alphaPointer:
+					body = []byte("{}")
+				case alphaPointer + ".sig":
+					status = http.StatusNotFound
 				case catalogZIPURL:
 					status = http.StatusFound
 					header.Set("Location", catalogBlob)
@@ -959,9 +965,18 @@ func TestResolveNativePRComposesCredentialAndSchemaBoundary(t *testing.T) {
 				root = missing
 			}
 			before := snapshotNativeInspection(t, world)
+			source := NativePRSource{Client: client, Lookup: lookup, Now: func() (uint64, error) { return catalog.PublishedAtMS + 1000, nil }}
+			if !test.unsignedAlpha {
+				source.alpha = func(ctx context.Context, target string) (release.NativeAlphaManifest, error) {
+					if calls != len(routes) {
+						t.Fatalf("alpha read after %d of %d requests", calls, len(routes))
+					}
+					return w.readAlpha(ctx, target)
+				}
+			}
 			got, err := resolveNativePR(t.Context(), nativePRResolveRequest{
 				root: root, pr: 42, target: candidate.Target, exact: candidate.Version, apply: test.apply, deadline: time.Now().Add(time.Minute),
-			}, client, lookup, func() (uint64, error) { return catalog.PublishedAtMS + 1000, nil })
+			}, source)
 			if calls != len(routes) {
 				t.Fatalf("observed %d of %d expected requests, error: %v", calls, len(routes), err)
 			}
@@ -994,15 +1009,15 @@ func TestResolveNativePRComposesCredentialAndSchemaBoundary(t *testing.T) {
 			})}
 			request := nativePRResolveRequest{root: missing, pr: 42, target: candidate.Target, deadline: time.Now().Add(time.Minute)}
 			before := snapshotNativeInspection(t, world)
-			got, err := resolveNativePR(t.Context(), request, client, func(key string) (string, bool) {
+			got, err := resolveNativePR(t.Context(), request, NativePRSource{Client: client, Lookup: func(key string) (string, bool) {
 				if key == "GH_TOKEN" {
 					return primary, primary != ""
 				}
 				return second, primary != ""
-			}, func() (uint64, error) {
+			}, Now: func() (uint64, error) {
 				t.Fatal("credential refusal reached admission clock")
 				return 0, nil
-			})
+			}})
 			if err == nil || !strings.HasPrefix(err.Error(), "PR channels require GitHub Actions read authentication:") ||
 				strings.Contains(err.Error(), token) || got.fingerprint != "" || !maps.Equal(before, snapshotNativeInspection(t, world)) {
 				t.Fatal("expected redacted credential refusal with the private namespace unchanged")
@@ -1015,41 +1030,12 @@ func TestResolveNativePRComposesCredentialAndSchemaBoundary(t *testing.T) {
 	}
 }
 
-func fixtureNativePRAlphaRoutes(t *testing.T, candidate nativePRCandidate) ([]string, [][]byte) {
+func fixtureNativePRAlpha(t *testing.T, candidate nativePRCandidate) release.NativeAlphaManifest {
 	t.Helper()
-	const index = "https://raw.githubusercontent.com/tmt-ninja/tmt/release-index/"
-	const releaseURL = "https://github.com/tmt-ninja/tmt/releases/download/v1.2.3-alpha.8/"
-	const tag = "v1.2.3-alpha.8"
 	const version = "1.2.3-alpha.8"
 	schema := candidate.ApplicationSchema
 	schema.SourceSHA = strings.Repeat("d", 40)
 	manifest := fixturePRAdmissionManifest(t, candidate, version, schema)
-	asset := func(name, url string, body []byte) map[string]any {
-		return map[string]any{"name": name, "url": url, "size": len(body), "sha256": nativePRDigest(body)}
-	}
-	marshal := func(value map[string]any) []byte {
-		t.Helper()
-		raw, err := json.Marshal(value)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return raw
-	}
-	archives := map[string]any{}
-	for _, target := range nativePRTargets {
-		name := "tmt-cli-" + target + ".tar.gz"
-		archives[target] = asset(name, releaseURL+name, []byte("unused alpha archive"))
-	}
-	record := marshal(map[string]any{
-		"schemaVersion": 1, "product": "cli", "tag": tag, "version": version, "releaseId": 71,
-		"sourceSha": schema.SourceSHA, "manifest": asset("dist-manifest.json", releaseURL+"dist-manifest.json", manifest), "archives": archives,
-	})
-	recordURL := index + "records/" + tag + ".json"
-	pointer := marshal(map[string]any{
-		"schemaVersion": 1, "product": "cli", "tag": tag, "version": version, "channel": "alpha",
-		"record": asset("tmt-release-record.json", recordURL, record),
-	})
-	// The alpha pointer has no .sig, as before signing; a nil body answers 404 (#8009).
-	return []string{index + "channels/cli/alpha.json", index + "channels/cli/alpha.json.sig", recordURL, releaseURL + "dist-manifest.json"},
-		[][]byte{pointer, nil, record, manifest}
+	return release.NativeAlphaManifest{ReleaseID: 71, Version: version, SourceSHA: schema.SourceSHA,
+		ManifestSHA256: nativePRDigest(manifest), Bytes: manifest}
 }

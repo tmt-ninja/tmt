@@ -149,7 +149,8 @@ or optional `paneRenameHints` JSON array, never upgrade failure, retirement, re-
   owned artifacts.
 - Normal discovery reads one fixed raw index pointer per product/channel, then its size/hash-bound
   record. Exact versions read the record from the tag's release assets; historical exact tags without
-  a record refuse, without API fallback. Bootstrap pointers may name a raw index record. The
+  a record refuse, without API fallback. The pointer or exact record must carry a valid
+  [signature](../../../../contracts/release-index-v1.md#signature-format-and-verification). Bootstrap pointers may name a raw index record. The
   [release-index contract](../../../../contracts/release-index-v1.md) owns identities and bounds;
   The published manifest and verified archive define the inventory and application schema. Missing or unreadable
   pointers fail without changing installations; a stale pointer cannot authorize a downgrade.

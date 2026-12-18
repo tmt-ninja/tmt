@@ -2,13 +2,16 @@ package install
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
 	"testing"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 )
@@ -33,7 +36,7 @@ type nativePRResolverWorld struct {
 	archive, manifest []byte
 	payloadRoute      string
 	known, public     map[string][]byte
-	alphaURLs         []string
+	alpha             release.NativeAlphaManifest
 }
 
 // fixtureNativePRResolverWorld serves a candidate at the current Core schema
@@ -74,18 +77,23 @@ func fixtureNativePRResolverWorld(t *testing.T, alphaSchema uint32) nativePRReso
 		uint64(len(payloadZIP)), nativePRDigest(payloadZIP))
 	alpha := *candidate
 	alpha.ApplicationSchema.Databases = []nativePRDatabaseSchema{{Domain: "tmt-core-db", Version: alphaSchema}}
-	alphaURLs, alphaBodies := fixtureNativePRAlphaRoutes(t, alpha)
 	known := map[string][]byte{
 		fixturePRPullRoute: pull, fixturePRTimelineRoute: timeline, fixturePRInventory42: []byte(fixturePRInventory(catalogMetadata)),
 		fixturePRRunRoute: []byte(fixturePRRun(9001, nativePRWorkflowID)), fixturePRCatalogRoute: []byte(catalogMetadata),
 		payloadRoute: []byte(payloadMetadata), fixturePRWorkflowRoute: []byte(`{"id":380603134,"path":".github/workflows/pr-rc.yml"}`),
 	}
 	public := map[string][]byte{fixturePRCatalogBlob: catalogZIP, fixturePRPayloadBlob: payloadZIP}
-	for i, rawURL := range alphaURLs {
-		public[rawURL] = alphaBodies[i]
-	}
 	return nativePRResolverWorld{catalog: catalog, candidate: *candidate, archive: archive, manifest: manifest,
-		payloadRoute: payloadRoute, known: known, public: public, alphaURLs: alphaURLs}
+		payloadRoute: payloadRoute, known: known, public: public, alpha: fixtureNativePRAlpha(t, alpha)}
+}
+
+// readAlpha serves the world's latest alpha as release returns it once its
+// signature verified; release's own tests cover that read.
+func (w nativePRResolverWorld) readAlpha(_ context.Context, target string) (release.NativeAlphaManifest, error) {
+	if target != w.candidate.Target {
+		return release.NativeAlphaManifest{}, errors.New("unexpected alpha target " + target)
+	}
+	return w.alpha, nil
 }
 
 // client serves the world by URL; the credential only reaches API hops.
@@ -107,9 +115,6 @@ func (w nativePRResolverWorld) client(t *testing.T, observe func(string)) *http.
 		header := make(http.Header)
 		status := http.StatusOK
 		body, ok := w.public[raw]
-		if ok && body == nil {
-			status = http.StatusNotFound
-		}
 		switch {
 		case route == fixturePRCatalogRoute+"/zip":
 			status, ok = http.StatusFound, true

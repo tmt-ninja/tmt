@@ -14,7 +14,6 @@ import (
 	"io"
 	"io/fs"
 	"math"
-	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -893,12 +892,14 @@ type nativePRResolveRequest struct {
 
 // resolveNativePR composes acquisition and admission for one invocation.
 // The resolved evidence has no publication or child environment authority.
-func resolveNativePR(ctx context.Context, request nativePRResolveRequest, client *http.Client,
-	lookup home.Env, now func() (uint64, error),
-) (nativePRResolvedAdmission, error) {
-	source, err := release.NewNativeActionsSource(client, lookup)
+func resolveNativePR(ctx context.Context, request nativePRResolveRequest, invocation NativePRSource) (nativePRResolvedAdmission, error) {
+	source, err := release.NewNativeActionsSource(invocation.Client, invocation.Lookup)
 	if err != nil {
 		return nativePRResolvedAdmission{}, err
+	}
+	alpha, now := source.ReadLatestAlphaManifest, invocation.clock()
+	if invocation.alpha != nil {
+		alpha = invocation.alpha
 	}
 	api := newNativePRMetadataReader(source.ReadMetadata, source.ReadArtifactZIP, request.deadline)
 	initial, err := readNativePRInitialObservation(ctx, api, request.pr)
@@ -915,7 +916,7 @@ func resolveNativePR(ctx context.Context, request nativePRResolveRequest, client
 	}
 	return resolveNativePRAdmission(ctx, api, request.pr, initial, frozen, selected, request.apply, request.optIn,
 		nativePRAdmissionSources{
-			alpha: source.ReadLatestAlphaManifest,
+			alpha: alpha,
 			local: func(ctx context.Context) ([]nativePRDatabaseSchema, error) {
 				version, err := storage.ReadApplicationSchema(ctx, request.root)
 				if err != nil {

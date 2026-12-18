@@ -93,7 +93,7 @@ func TestNativeUpgradeMetadataChecksPointerRecordAndManifestWithoutArchive(t *te
 	}
 	recordBytes := marshal(record)
 	pointer := nativePointer{
-		nativeIdentity: identity, Channel: NativeAlpha,
+		nativeIdentity: identity, Channel: NativeAlpha, Sequence: 1,
 		Record: nativeAsset{
 			URL:    nativeIndexURL(previousNativeRepository, "records/"+tag+".json"),
 			Size:   len(recordBytes),
@@ -119,7 +119,6 @@ func TestNativeUpgradeMetadataChecksPointerRecordAndManifestWithoutArchive(t *te
 		wantError    string
 		wantRequests []string
 	}{
-		// No .sig is published for this release, as before signing (#8009).
 		{name: "latest rewrites previous repository", wantRequests: []string{pointerPath, pointerPath + ".sig", recordPath, manifestPath}},
 		{name: "exact skips pointer", exact: version, wantRequests: []string{exactPath, exactPath + ".sig", manifestPath}},
 		{name: "record tampering stops before manifest", adjust: func(routes map[string][]byte) {
@@ -146,7 +145,10 @@ func TestNativeUpgradeMetadataChecksPointerRecordAndManifestWithoutArchive(t *te
 			}
 			var mu sync.Mutex
 			var gotPaths []string
-			source := &NativeSource{get: nativeLoopbackGet(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			keys, sign := signedIndexFixture(t)
+			routes[pointerPath+".sig"] = sign(indexPointer, routes[pointerPath])
+			routes[exactPath+".sig"] = sign(indexRecord, routes[exactPath])
+			source := &NativeSource{keys: keys, get: nativeLoopbackGet(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				mu.Lock()
 				gotPaths = append(gotPaths, r.URL.Path)
 				mu.Unlock()
@@ -272,7 +274,7 @@ func TestLatestExtensionVersionUsesOnlyFixtureMetadata(t *testing.T) {
 			if state == "wrong archive" {
 				recordBytes = []byte(strings.Replace(string(recordBytes), "tmt-ops-aarch64-apple-darwin.tar.gz", "tmt-cli-aarch64-apple-darwin.tar.gz", 1))
 			}
-			pointer := nativePointer{nativeIdentity: identity, Channel: NativeStable,
+			pointer := nativePointer{nativeIdentity: identity, Channel: NativeStable, Sequence: 1,
 				Record: nativeAsset{
 					URL:  nativeIndexURL(previousNativeRepository, "records/"+tag+".json"),
 					Size: len(recordBytes), SHA256: fmt.Sprintf("%x", sha256.Sum256(recordBytes)),
@@ -284,7 +286,8 @@ func TestLatestExtensionVersionUsesOnlyFixtureMetadata(t *testing.T) {
 				recordBytes = []byte(strings.Replace(string(recordBytes), strings.Repeat("b", 40), strings.Repeat("c", 40), 1))
 			}
 			var calls []string
-			source := &NativeSource{get: func(ctx context.Context, address, accept string, limit int, observe nativeDownloadObserver) ([]byte, error) {
+			keys, sign := signedIndexFixture(t)
+			source := &NativeSource{keys: keys, get: func(ctx context.Context, address, accept string, limit int, observe nativeDownloadObserver) ([]byte, error) {
 				calls = append(calls, address)
 				if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > 10*time.Second || observe != nil {
 					t.Fatal("release observation escaped the metadata deadline or enabled downloads")
@@ -299,7 +302,7 @@ func TestLatestExtensionVersionUsesOnlyFixtureMetadata(t *testing.T) {
 					}
 					return marshal(pointer), nil
 				case pointerURL + ".sig":
-					return nil, errNativeReleaseNotFound
+					return sign(indexPointer, marshal(pointer)), nil
 				case recordURL:
 					if limit != len(recordBytes) || accept != "application/octet-stream" {
 						t.Fatal("record read did not use the declared bound")
@@ -420,7 +423,7 @@ func TestAcquireExtensionUsesOnlyFixtureTransport(t *testing.T) {
 				record.Archives["riscv64gc-unknown-linux-musl"] = asset("tmt-colab-riscv64gc-unknown-linux-musl.tar.gz", compressed)
 			}
 			recordBody := marshal(record)
-			pointer := marshal(nativePointer{nativeIdentity: identity, Channel: tc.channel,
+			pointer := marshal(nativePointer{nativeIdentity: identity, Channel: tc.channel, Sequence: 1,
 				Record: nativeAsset{URL: nativeIndexURL(previousNativeRepository, "records/"+tag+".json"), Size: len(recordBody), SHA256: digest(recordBody)}})
 			archive := record.Archives[target]
 			type read struct {
@@ -428,21 +431,21 @@ func TestAcquireExtensionUsesOnlyFixtureTransport(t *testing.T) {
 				limit       int
 				body        []byte
 			}
-			// No .sig is published for this release, as before signing (#8009).
+			keys, sign := signedIndexFixture(t)
 			want := []read{{pointerURL, "application/json", nativePointerLimit, pointer},
-				{pointerURL + ".sig", "application/json", indexSignatureLimit, nil},
+				{pointerURL + ".sig", "application/json", indexSignatureLimit, sign(indexPointer, pointer)},
 				{recordURL, "application/octet-stream", len(recordBody), recordBody},
 				{record.Manifest.URL, "application/octet-stream", len(manifest), manifest},
 				{archive.URL, "application/octet-stream", len(compressed), compressed}}
 			if tc.exact != "" {
 				want = append([]read{{exactURL, "application/json", nativeRecordLimit, recordBody},
-					{exactURL + ".sig", "application/json", indexSignatureLimit, nil}}, want[3:]...)
+					{exactURL + ".sig", "application/json", indexSignatureLimit, sign(indexRecord, recordBody)}}, want[3:]...)
 			}
 			want = want[:tc.wantRequests]
 			calls := 0
 			var events []string
 			var deadline time.Time
-			source := &NativeSource{get: func(ctx context.Context, address, accept string, limit int, observe nativeDownloadObserver) ([]byte, error) {
+			source := &NativeSource{keys: keys, get: func(ctx context.Context, address, accept string, limit int, observe nativeDownloadObserver) ([]byte, error) {
 				if calls >= len(want) {
 					t.Fatalf("unexpected read %s", address)
 				}
@@ -459,7 +462,7 @@ func TestAcquireExtensionUsesOnlyFixtureTransport(t *testing.T) {
 					observe(uint64(len(compressed)), nil)
 				}
 				switch {
-				case expected.body == nil || (tc.defect == "pointer not found" && address == pointerURL) ||
+				case (tc.defect == "pointer not found" && address == pointerURL) ||
 					(tc.defect == "record not found" && address == exactURL):
 					return nil, errNativeReleaseNotFound
 				case (tc.defect == "record changed" && address == recordURL) ||
@@ -941,7 +944,7 @@ func TestReadLatestAlphaManifestStopsBeforeArchive(t *testing.T) {
 		t.Fatal(err)
 	}
 	recordURL := nativeIndexURL(repository, "records/"+tag+".json")
-	pointer := nativePointer{nativeIdentity: identity, Channel: NativeAlpha,
+	pointer := nativePointer{nativeIdentity: identity, Channel: NativeAlpha, Sequence: 1,
 		Record: nativeAsset{URL: recordURL, Size: len(recordBytes), SHA256: hash(recordBytes)}}
 	pointerBytes, err := json.Marshal(pointer)
 	if err != nil {
@@ -949,17 +952,15 @@ func TestReadLatestAlphaManifestStopsBeforeArchive(t *testing.T) {
 	}
 	pointerURL := nativeIndexURL(repository, "channels/cli/alpha.json")
 	urls := []string{pointerURL, pointerURL + ".sig", recordURL, record.Manifest.URL}
+	keys, sign := signedIndexFixture(t)
 	for _, tainted := range []bool{false, true} {
 		calls := 0
-		source := &NativeSource{get: func(_ context.Context, url, _ string, _ int, _ nativeDownloadObserver) ([]byte, error) {
+		source := &NativeSource{keys: keys, get: func(_ context.Context, url, _ string, _ int, _ nativeDownloadObserver) ([]byte, error) {
 			if calls >= len(urls) || url != urls[calls] {
 				t.Fatalf("unexpected alpha request %d: %s", calls, url)
 			}
-			body := [][]byte{pointerBytes, nil, recordBytes, manifest}[calls]
+			body := [][]byte{pointerBytes, sign(indexPointer, pointerBytes), recordBytes, manifest}[calls]
 			calls++
-			if body == nil {
-				return nil, errNativeReleaseNotFound
-			}
 			if tainted && calls == 4 {
 				body = bytes.Clone(body)
 				body[0] = ' '
@@ -1008,7 +1009,7 @@ func TestPreviewExtensionReadsOnlyAlphaMetadata(t *testing.T) {
 	recordBytes := marshal(record)
 	recordURL := nativeIndexURL(repository, "records/"+tag+".json")
 	pointerBytes := marshal(nativePointer{
-		nativeIdentity: identity, Channel: NativeAlpha,
+		nativeIdentity: identity, Channel: NativeAlpha, Sequence: 1,
 		Record: nativeAsset{URL: recordURL, Size: len(recordBytes), SHA256: fmt.Sprintf("%x", sha256.Sum256(recordBytes))},
 	})
 	pointerURL := nativeIndexURL(repository, "channels/ops/alpha.json")
@@ -1016,23 +1017,21 @@ func TestPreviewExtensionReadsOnlyAlphaMetadata(t *testing.T) {
 	for _, triple := range []string{target, "unsupported"} {
 		t.Run(triple, func(t *testing.T) {
 			calls := 0
-			source := &NativeSource{get: func(ctx context.Context, url, accept string, limit int, observe nativeDownloadObserver) ([]byte, error) {
+			keys, sign := signedIndexFixture(t)
+			source := &NativeSource{keys: keys, get: func(ctx context.Context, url, accept string, limit int, observe nativeDownloadObserver) ([]byte, error) {
 				if calls >= len(urls) || url != urls[calls] {
 					t.Fatalf("unexpected preview request %d: %s", calls, url)
 				}
 				if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > 3*time.Second || observe != nil {
 					t.Fatal("preview escaped the three-second metadata deadline")
 				}
-				bodies := [][]byte{pointerBytes, nil, recordBytes}
+				bodies := [][]byte{pointerBytes, sign(indexPointer, pointerBytes), recordBytes}
 				limits := []int{nativePointerLimit, indexSignatureLimit, len(recordBytes)}
 				accepts := []string{"application/json", "application/json", "application/octet-stream"}
 				if limit != limits[calls] || accept != accepts[calls] {
 					t.Fatalf("request %d: accept %q, limit %d", calls, accept, limit)
 				}
 				calls++
-				if bodies[calls-1] == nil {
-					return nil, errNativeReleaseNotFound
-				}
 				return bodies[calls-1], nil
 			}}
 			got, err := source.PreviewExtension(t.Context(), product, triple)

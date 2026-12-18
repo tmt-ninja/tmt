@@ -71,15 +71,10 @@ from the release asset directly; channel selection obtains it from the pointer.
 ## Signatures
 
 Every record and pointer written from #8009 on has a detached Ed25519 signature in a
-sidecar at the same location plus `.sig`: `records/<tag>.json.sig` and
-`channels/<product>/<channel>.json.sig` on `release-index`, and a
-`tmt-release-record.json.sig` release asset. The sidecar is one JSON object of at
-most 1 KiB, `{"schemaVersion":1,"keyId":"<16 hex>","signature":"<base64url>"}`,
-with unpadded base64url. The signed message is `"tmt-release-index-v1\0" + kind +
-"\0" + exact document bytes`, where `kind` is `record` or `pointer`. `keyId` is
-the first 16 hex digits of SHA-256 of the 32 raw public-key bytes. The pinned key
-set has one owner, `go/internal/adapters/release/index_keys.go`; the workflow reads
-it through `go run ./cmd/release-index-keys` from `go/`. The signing key is the
+sidecar, in the [signature format](#signature-format-and-verification) below:
+`records/<tag>.json.sig` and `channels/<product>/<channel>.json.sig` on `release-index`,
+and a `tmt-release-record.json.sig` release asset. The workflow reads the pinned key set
+through `go run ./cmd/release-index-keys` from `go/`. The signing key is the
 `TMT_RELEASE_SIGNING_KEY` secret of the `release` Environment; only the two signing
 steps below, the preflight and the one-time backfill receive it, all in top-level jobs (a
 reusable workflow never receives an Environment secret), and they sign only with the active
@@ -151,25 +146,32 @@ A pointer below the installed version is stale and never installed; existing
 explicit-version downgrade rules remain authoritative. One pointer read per
 product per command suffices; this layout is not a shared aggregate index.
 
-Trust remains HTTPS to GitHub origins plus mandatory sizes and SHA-256 until the
-client verifies the signatures above; that verification, the `sequence` rollback
-check and their refusal codes are Core's (#8009) and not part of this layout. Binaries published
-before the client change still use the API for their first upgrade.
+Trust in a published release is the pinned key: the client verifies the signature of the
+document it starts from, and that document binds the sizes and SHA-256 of the rest. HTTPS
+to GitHub origins stays required. Binaries published before the client change do not
+verify signatures, so their first upgrade still trusts HTTPS, sizes and SHA-256 only.
 
-## Signatures (rollout in progress, #8009)
+## Signature format and verification
 
-The client verifies these signatures in a transition release; the rollout order is on
-#8009. It reads `<pointer>.sig` on the channel path, where the pointer's digest binds
-the record, and `tmt-release-record.json.sig` for an exact `--to` record. A published
-sidecar must verify, with no fallback. A sidecar the index does not serve (404) is
-still tolerated, so releases from before signing install; the next phase refuses it
-with `RELEASE_SIGNATURE_MISSING`. Offline archive installs are not verified until then.
+The client requires these signatures (#8009):
+
+- **Channel path.** It reads `<pointer>.sig`; the pointer's digest binds the record.
+- **Exact `--to` record.** It reads the `tmt-release-record.json.sig` release asset. Only
+  when that asset is absent (404) does it read `records/<tag>.json.sig` from
+  `release-index`, where the backfill signed releases published before signing.
+
+The first published sidecar decides: one that is unreadable or does not verify refuses,
+with no fallback. A document with no sidecar refuses with `RELEASE_SIGNATURE_MISSING`.
+
+**Offline archives.** Not enforced yet (#8127): an install from a local archive, including
+the one `install.sh` hands over, checks the archive against its manifest's SHA-256 and
+does not verify a signature.
 
 **Sidecars.** Each pointer and record is signed over its exact served bytes. The
-signature sits in a sidecar `<document>.sig` at the same location as the document.
+signature sits in a sidecar named after the document plus `.sig`.
 
-- A record has two sidecars: the release asset `tmt-release-record.json.sig`, and
-  `records/<tag>.json.sig` when that index copy exists.
+- `records/<tag>.json.sig` may exist without a `records/<tag>.json` copy. It then signs
+  the exact bytes of that release's `tmt-release-record.json` asset.
 - The sidecar is JSON `{"schemaVersion":1,"keyId":"<16 lowercase hex>","signature":"<base64url>"}`,
   at most 1 KiB, with no other members.
 - `signature` is the 64-byte Ed25519 signature in base64url without padding.
@@ -193,7 +195,7 @@ workflow as `{"schemaVersion":1,"keys":[{"keyId","publicKey","state"}]}`. Its ru
 **Refusals.** A verifying client refuses before it parses or trusts the document, with
 one of these codes:
 
-- `RELEASE_SIGNATURE_MISSING`: there is no readable sidecar.
+- `RELEASE_SIGNATURE_MISSING`: no sidecar is published.
 - `RELEASE_SIGNATURE_INVALID`: the sidecar is malformed, or the signature or kind does
   not match.
 - `RELEASE_KEY_UNTRUSTED`: the key ID is unknown or revoked.
@@ -203,7 +205,8 @@ one of these codes:
 **Sequence.** A signed pointer must carry `sequence`. The client keeps the last
 accepted value per product and channel under its data root, in
 `release-index/<product>.<channel>.sequence`, and raises it only after the record
-the pointer names has verified. An unsigned pointer never changes it.
+the pointer names has verified. A stored value that is damaged or cannot be read refuses,
+naming the file and the recovery step.
 
 These codes are the `code` of the upgrade, extension install and extension upgrade
 failures.
