@@ -35,6 +35,9 @@ import { conversationRecordKey } from './conversation-record-key.js';
 /** Capabilities stay in trusted parent chrome. The mounted adapter owns current
  * page/member/grant admission and returns the existing frozen/signing attempt. */
 export interface AskBinding {
+  /** The binding in force now: a reconnect closes one and puts another in its place. Absent when
+   * this one is never replaced. */
+  current?(): AskBinding | undefined;
   /** How Remote attributed this page session's first send worth saying; absent when none. */
   identity?: SendIdentityNotice;
   /** Status-only read; never the effect-bearing Ask destination admission path. */

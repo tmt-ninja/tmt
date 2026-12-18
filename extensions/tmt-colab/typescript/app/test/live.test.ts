@@ -1616,6 +1616,8 @@ it('last old transport completion admits one typed session replacement while res
   try {
     await h.live.snapshot();
     const old = connections.at(-1)!;
+    const oldAsk = asks.instances.at(-1)!;
+    expect(oldAsk.options.current?.()).toBe(h.live.ask);
     old.close.mockImplementation(() => {
       oldSessionEnded = true;
     });
@@ -1625,6 +1627,9 @@ it('last old transport completion admits one typed session replacement while res
     expect(oldSessionEnded).toBe(true);
     expect(h.live.registration).toBe(h.first);
     const pendingAsk = asks.instances.at(-1)!;
+    // A send that still holds the closed binding finds the one that replaced it.
+    expect(pendingAsk).not.toBe(oldAsk);
+    expect(oldAsk.options.current?.()).toBe(pendingAsk);
     pendingAsk.options.sessionEnded?.();
     pendingAsk.options.sessionEnded?.();
     expectNoRecoveryMutations(h.remote);

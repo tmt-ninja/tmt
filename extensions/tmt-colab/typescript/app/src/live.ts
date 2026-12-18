@@ -414,6 +414,7 @@ export class Live implements PageBinding {
           },
           publish: (root, key, value) => this.#writer.submitOwn(root, key, value),
           connection: () => this.#current,
+          current: () => this.ask,
           observe: () => this.#observe(),
           activityObserved: (agentActivity) => {
             if (

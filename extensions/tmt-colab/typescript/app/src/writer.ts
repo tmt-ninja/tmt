@@ -9,7 +9,7 @@ import {
   requireValue,
 } from '@tmt/colab-client';
 import { Connection } from './connection.js';
-import { RECEIPT_TIMED_OUT } from './connection-state.js';
+import { classify } from './connection-state.js';
 import {
   type JsonValue,
   type OwnRoot,
@@ -336,10 +336,28 @@ export class Writer {
       throw error;
     }
   }
+  /** Runs one step of a write, once more on the replacement when its connection is replaced. */
+  async #surviving<T>(step: (c: Connection) => Promise<T>): Promise<T> {
+    const c = await this.connection();
+    try {
+      return await step(c);
+    } catch (error) {
+      if (!(error instanceof Error) || classify(error).recovery !== 'resync') throw error;
+      const replacement = await this.connection();
+      if (replacement === c) throw error;
+      return await step(replacement);
+    }
+  }
+  /** The serve may hold the append of a replaced connection: the replacement's catch-up says so at
+   * the stream's head, and otherwise the same saved bytes go once more, which the serve admits at
+   * most once at that sequence. A write that was not sealed yet starts on the replacement. */
   async #write(id: string, update: Uint8Array) {
     requireValue(!this.#closed && this.#leader);
-    const c = await this.connection();
+    return this.#surviving((c) => this.#writeOn(c, id, update));
+  }
+  async #writeOn(c: Connection, id: string, update: Uint8Array) {
     await c.ready;
+    requireValue(!this.#closed);
     const state = await this.#settled(c, id);
     if (state.completed.includes(id)) return null;
     const entry = await c.run(async () => {
@@ -371,19 +389,7 @@ export class Writer {
     state.pending = { id, entry };
     await this.record(this.key, state);
     requireValue(!this.#closed);
-    try {
-      await this.#append(c, state, entry);
-    } catch (error) {
-      if (!(error instanceof Error && error.message === RECEIPT_TIMED_OUT)) throw error;
-      // The serve may hold it. The replacement's catch-up says so at the stream's head; otherwise
-      // the same saved bytes go once more, which the serve admits at most once at that sequence.
-      const replacement = await this.connection();
-      if (replacement === c) throw error;
-      await replacement.ready;
-      requireValue(!this.#closed);
-      await this.#settled(replacement, id);
-      return entry.seq;
-    }
+    await this.#append(c, state, entry);
     state.pending = null;
     state.completed.push(id);
     state.completed = state.completed.slice(-64);
@@ -562,21 +568,21 @@ export class Writer {
         ['threads', 'intents', 'messages', 'replies'].includes(record.root),
       ),
     );
-    const c = await this.connection();
-    await c.ready;
-    const prepared = await c.run(() =>
-      c.fold.run({
-        type: 'prepare-own',
-        writer: c.admission.registration.deviceId,
-        records: structuredClone(records),
-      }),
-    );
+    const prepared = await this.#surviving(async (c) => {
+      await c.ready;
+      return c.run(() =>
+        c.fold.run({
+          type: 'prepare-own',
+          writer: c.admission.registration.deviceId,
+          records: structuredClone(records),
+        }),
+      );
+    });
     try {
       // A refusal here is before anything is sealed, stored or sent.
       fits?.(prepared.update.length);
       const receipt = await this.submit(prepared.update);
-      // A lost receipt is settled on a replacement, which is then the one that shows the records.
-      await (await this.connection()).waitForOwnRecords(records, receipt);
+      await this.#surviving((c) => c.waitForOwnRecords(records, receipt));
     } finally {
       prepared.update.fill(0);
     }

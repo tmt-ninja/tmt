@@ -5385,6 +5385,9 @@ at the stream's head (the receipt was lost), and drops one only when the serve a
 signed header cannot change; it then seals the next write under the head it caught up to.
 A receipt that does not arrive within 10 seconds replaces the connection instead of ending the page;
 the interrupted write is settled there by the same rule, once, before its sender is told.
+A write whose connection is replaced to catch up, at any step, finishes on the replacement the same
+way. A send that outlives its Ask binding asks through the one that replaced it, and again only when
+the first one adopted nothing; an uncertain Ask is never sent again.
 
 `append.seq` is positive canonical decimal text. `streamId` equals the principal
 and signed author. `envelopeHash` is canonical base64url hash32. `envelope` is either

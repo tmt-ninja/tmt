@@ -71,9 +71,6 @@ export interface QuestionAnswersInput {
   attached: boolean;
   discussion?: ThreadBinding;
   ask?: AskBinding;
-  /** The Ask binding in force when called. A page that reconnects while an answer is being recorded
-   * replaces it, and the Ask that follows goes out before this hook renders again. */
-  currentAsk(): AskBinding | undefined;
   asks: readonly PageAsk[];
   title: string;
   blocked: boolean;
@@ -101,7 +98,6 @@ export function useQuestionAnswers({
   attached,
   discussion,
   ask,
-  currentAsk,
   asks,
   title,
   blocked,
@@ -339,12 +335,7 @@ export function useQuestionAnswers({
     setError(undefined);
     try {
       const result = await sendAnswers(
-        {
-          discussion: discussion!,
-          get ask() {
-            return currentAsk();
-          },
-        },
+        { discussion: discussion!, ask },
         {
           group: structuredClone(group),
           answers,

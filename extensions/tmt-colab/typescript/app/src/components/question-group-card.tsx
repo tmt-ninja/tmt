@@ -37,7 +37,6 @@ export function QuestionGroupCard({
   placement,
   discussion,
   ask,
-  currentAsk = () => ask,
   asks,
   title,
   blocked,
@@ -63,8 +62,6 @@ export function QuestionGroupCard({
   placement?: AnchorPosition;
   discussion?: ThreadBinding;
   ask?: AskBinding;
-  /** See `QuestionAnswersInput.currentAsk`. */
-  currentAsk?(): AskBinding | undefined;
   asks: readonly PageAsk[];
   title: string;
   blocked: boolean;
@@ -112,7 +109,6 @@ export function QuestionGroupCard({
     attached,
     discussion,
     ask,
-    currentAsk,
     asks,
     title,
     blocked,

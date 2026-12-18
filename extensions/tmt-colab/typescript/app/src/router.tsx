@@ -2307,20 +2307,14 @@ function OpenPage({
   const pageBinding = snapshot.binding;
   const sidePanelOpen =
     panel === 'comments' || panel === 'chat' || panel === 'tidy' || panel === 'resources';
-  // Closing the panel puts its window away with its draft kept; nothing floats in its place. A window
-  // whose Resolve is still in flight cannot close yet, so it goes once that settles: the panel never
-  // leaves an invisible window, its highlight and a hidden Annotate behind (#7064).
+  // Closing the panel puts its window away with its draft kept: it never leaves an invisible window,
+  // its highlight and a hidden Annotate behind (#7064).
   const sidePanelWasOpen = useRef(sidePanelOpen);
-  const closeWhenSettled = useRef(false);
   useEffect(() => {
     if (sidePanelWasOpen.current && !sidePanelOpen && annotationRef.current)
-      closeWhenSettled.current = true;
-    if (sidePanelOpen) closeWhenSettled.current = false;
+      closeRef.current(false);
     sidePanelWasOpen.current = sidePanelOpen;
-    if (!closeWhenSettled.current || changingStatus) return;
-    closeWhenSettled.current = false;
-    if (annotationRef.current) closeRef.current(false);
-  }, [sidePanelOpen, changingStatus, annotationRef, closeRef]);
+  }, [sidePanelOpen, annotationRef, closeRef]);
   // Author loading does not block discussion: sends use the captured quote.
   const discussionBlocked =
     archived || !!liveError || state === 'failed' || state === 'navigation' || discussionPending;
@@ -4444,7 +4438,6 @@ function OpenPage({
                         asks: view.asks,
                         discussion: snapshot.binding?.discussion,
                         ask: snapshot.binding?.ask,
-                        currentAsk: () => snapshot.binding?.ask,
                         blocked: !!(liveError || archived),
                         metadata:
                           snapshot.binding && !liveError && !archived
@@ -4778,8 +4771,8 @@ function OpenPage({
                       anchor={item.selector}
                       asks={view.asks ?? []}
                       title={view.title || snapshot.title}
-                      blocked={discussionBlocked || changingStatus}
-                      recoveryRequired={recoveryRequired && !changingStatus}
+                      blocked={discussionBlocked}
+                      recoveryRequired={recoveryRequired}
                       initialEdit={item.restored}
                       diagramReport={item.diagramReport}
                       activation={
