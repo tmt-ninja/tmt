@@ -473,11 +473,19 @@
           );
         const usesDesign = (source) => /tmt-ui-|<tmt-icon|tmt-starter/i.test(source);
         // One predicate decides whether a frame needs Colab's built-in 139 KB page UI stylesheet (#8064):
-        // every full page gets it; an inline preview (mockup) only gets it when it uses Colab's
-        // built-in page UI without a pinned design system of its own.
+        // every full page gets it; an inline preview (mockup) fails toward loading pageUi whenever
+        // it may use Colab page-UI classes/scope (`tmt-ui-*`/`tmt-brand-*` class, `data-tmt-ds-scope`,
+        // `tmt-starter`), scripts/inline handlers that could add them, or Colab UI without a pinned DS.
         // BEGIN NEEDS COLAB PAGE UI
+        const usesColabPageUiHooks = (source) =>
+          typeof source !== 'string' ||
+          /<script|\bon[a-z]+\s*=|class(?:Name)?\s*=\s*(?:"[^"]*\btmt-(?:ui|brand)-|'[^']*\btmt-(?:ui|brand)-|tmt-(?:ui|brand)-)|\bdata-tmt-ds-scope\b|\btmt-starter\b/i.test(
+            source,
+          );
         const needsColabPageUi = (inlinePreview, hasPinnedDesign, source) =>
-          !inlinePreview || (!hasPinnedDesign && usesDesign(source));
+          !inlinePreview ||
+          usesColabPageUiHooks(source) ||
+          (!hasPinnedDesign && usesDesign(source));
         // END NEEDS COLAB PAGE UI
         // What must stay the same for a source to update the page in place, or null when it never
         // may. A page with a script, an inline handler or the runtime marker owns DOM its source

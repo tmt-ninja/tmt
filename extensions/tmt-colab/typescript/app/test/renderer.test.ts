@@ -707,11 +707,21 @@ test('needsColabPageUi skips the 139 KB pageUi stylesheet for pinned-DS and plai
   expect(needsColabPageUi(false, false, '<p>Plain page</p>')).toBe(true);
   expect(needsColabPageUi(false, true, '<tmt-ui-button>Save</tmt-ui-button>')).toBe(true);
 
-  // Mockups with a pinned design system bring their own ds.style and skip pageUi.
+  // Mockups with a pinned design system bring their own ds.style and skip pageUi...
   expect(needsColabPageUi(true, true, '<tmt-ui-button>Save</tmt-ui-button>')).toBe(false);
   expect(
     needsColabPageUi(true, true, '<div class="p-4"><tmt-ui-badge>Live</tmt-ui-badge></div>'),
   ).toBe(false);
+  // ...unless the mockup directly uses Colab page-UI classes, scope, starter, scripts, or is unsure.
+  expect(needsColabPageUi(true, true, '<dialog class="tmt-ui-dialog" open></dialog>')).toBe(true);
+  expect(needsColabPageUi(true, true, '<div class="tmt-brand-lockup"></div>')).toBe(true);
+  expect(
+    needsColabPageUi(true, true, '<div data-tmt-ds-scope><tmt-ui-button>Go</tmt-ui-button></div>'),
+  ).toBe(true);
+  expect(needsColabPageUi(true, true, '<div class="tmt-starter">Prose</div>')).toBe(true);
+  expect(needsColabPageUi(true, true, '<p>Hi</p><script>window.x = 1;</script>')).toBe(true);
+  expect(needsColabPageUi(true, true, '<button onclick="open()">Hi</button>')).toBe(true);
+  expect(needsColabPageUi(true, true, undefined as unknown as string)).toBe(true);
 
   // Plain HTML/CSS mockups without Colab UI classes skip pageUi.
   expect(needsColabPageUi(true, false, '<div class="card">Hello</div>')).toBe(false);
