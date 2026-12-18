@@ -6573,6 +6573,10 @@ describe('Colab acceptance Go sources', () => {
       'go/internal/cli/root.go',
       'go/internal/colabcmd/settings.go',
       'go/internal/adapters/interrupt/termination.go',
+      // The decoder child is `tmt-colab __decoder`; race_on.go builds only under a tag.
+      'go/internal/adapters/colabdecoder/request.go',
+      'go/internal/adapters/colabdecoder/race_on.go',
+      'go/go.sum',
       'go/test/fixtures/provider-script-fixture/main.go',
       'go/VERSION',
       'go/internal/colabcmd/VERSION',
