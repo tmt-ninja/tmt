@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/internal/remoteprotocol"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
@@ -29,6 +30,9 @@ func TestMain(m *testing.M) {
 	}
 	if filepath.Base(os.Args[0]) == "tmt" {
 		os.Exit(fakeCore(filepath.Dir(os.Args[0]), os.Args[1:]))
+	}
+	if len(os.Args) > 1 && os.Args[1] == "__decoder" {
+		os.Exit(colabdecoder.RunChild(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	}
 	os.Exit(clitest.RunGuarded(m, os.Getenv("TMT_TEST_LEASE_OWNER") != ""))
 }

@@ -93,6 +93,28 @@ func (s *Store) LocalWriter(ctx context.Context, key *Keyring) (string, [32]byte
 	return id, seed, nil
 }
 
+// RefuseRevoked refuses a device whose revocation this store has recorded,
+// whether or not it ever registered. Any other device passes: this is not
+// admission, only a floor for reads that answer before registration.
+func (s *Store) RefuseRevoked(ctx context.Context, id string) error {
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var revoked bool
+	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM device_registrations WHERE device_id=? AND revoked)", id).Scan(&revoked); err != nil {
+		return err
+	}
+	if revoked {
+		return ErrDenied
+	}
+	if _, err = deviceChain(ctx, tx, id); errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	return err
+}
+
 func loadBinding(ctx context.Context, tx *sql.Tx, c DeviceContext) (binding, error) {
 	var b binding
 	var raw []byte

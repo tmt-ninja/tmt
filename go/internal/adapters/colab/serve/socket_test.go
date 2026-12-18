@@ -489,7 +489,7 @@ func TestListedTitleRequiresCurrentVerifiedProgress(t *testing.T) {
 		t.Helper()
 		tokens = tokens[:0]
 		c := settle(func() colabstore.Catalog {
-			raw := f.request(t, "GET", "/api/pages", nil, device(t, 2), 200)
+			raw := f.request(t, "GET", "/api/pages", nil, device(t, 4), 200)
 			var c colabstore.Catalog
 			must(t, json.Unmarshal(raw, &c))
 			tokens = append(tokens, c.Token)
