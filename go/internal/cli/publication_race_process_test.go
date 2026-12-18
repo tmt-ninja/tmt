@@ -169,8 +169,9 @@ func TestPublicationRaceProcess(t *testing.T) {
 				peer := w.mockAgent(base, self.server, nil)
 				traced, _ := traceTmux(t, caller)
 				barrier := newMetadataBarrier(t, traced)
-				// The held binder outlasts the 1 s tmux budget while the
-				// contender runs; its go build raises that budget.
+				// Each process held at the barrier outlasts the 1 s tmux budget
+				// while the other runs; its go build raises that budget. That is
+				// the binder, and a contender that publishes on its own pane.
 				held := *traced
 				held.executable = budgetFixture(t, w)
 				binder := held.startCLI("--json", "name", "Anchor")
@@ -178,8 +179,9 @@ func TestPublicationRaceProcess(t *testing.T) {
 				if w.writerIsLocked() {
 					t.Fatal("writer locked during publication")
 				}
-				contender := traced.startCLI(step.args(peer.pane)...)
+				var contender *runningCLI
 				if step.code != "" {
+					contender = traced.startCLI(step.args(peer.pane)...)
 					code, doc := contender.wait()
 					if code != step.exit || field(doc, "error.code") != step.code {
 						t.Fatalf("contender exit %d %v", code, doc)
@@ -188,6 +190,7 @@ func TestPublicationRaceProcess(t *testing.T) {
 						t.Fatal("writer locked after contender refusal")
 					}
 				} else {
+					contender = held.startCLI(step.args(peer.pane)...)
 					// A reader can see the reservation before BEGIN IMMEDIATE
 					// succeeds. Never retry a lost anchor while waiting for both.
 					waitForPrivateFake(t, t.Context(), func() (bool, error) {
