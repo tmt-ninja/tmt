@@ -129,14 +129,16 @@ func (c Conversations) resources(base string, overrides Object) []Resource {
 	return out
 }
 
-// pageResource names a page by a lower-case ID prefix or a work number in its
-// canonical form (#7677), as the browser's projection does: neither is looked
-// up, so the key is the same on both sides; other spellings drop out.
+// pageResource names a page by a lower-case ID prefix or a work number in any
+// letter case, keyed in its canonical form (#7677), as the browser's projection
+// does: neither is looked up, so the key is the same on both sides.
 func (c Conversations) pageResource(prefix, anchor string) Resource {
 	if anchor != "" && !colabschema.ValidShellAnchor(anchor) {
 		return Resource{}
 	}
-	if colabstore.WorkNumber(prefix) != prefix && !idPrefix(prefix) {
+	if number := colabstore.WorkNumber(prefix); number != "" {
+		prefix = number
+	} else if !idPrefix(prefix) {
 		return Resource{}
 	}
 	id := prefix

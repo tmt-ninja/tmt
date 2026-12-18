@@ -112,6 +112,12 @@
       "authored": "/p/PLAN-9",
       "identity": "[\"the-space\",\"PLAN-9\",\"\"]",
       "key": "colab:63ae8caf6bb5a6a99223f00839811b734a3c91965fee5556342372037c90b6ff"
+    },
+    {
+      "name": "a lower-case work number keys as its canonical form",
+      "authored": "/p/w-116#item",
+      "identity": "[\"the-space\",\"W-116\",\"item\"]",
+      "key": "colab:15949e1ea5eb1c4f83bf7639bd3c53ede3ef5fd2f767e4d31ed8a9591886a96c"
     }
   ],
   "refused": [
@@ -122,7 +128,6 @@
     "https://example.org/a b",
     "https://example.org/a﻿b",
     "https://example.org/ab",
-    "/p/w-116",
     "/p/W-0"
   ]
 }
