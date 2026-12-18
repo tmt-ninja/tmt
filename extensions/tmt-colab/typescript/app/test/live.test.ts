@@ -1945,6 +1945,32 @@ it('disposed pending owner reconnect cannot install its late Registration or Con
   }
 });
 
+it('a lost connection is reported although Remote never says why (#8174)', async () => {
+  const h = heldResync();
+  vi.mocked(h.remote.listAgents).mockImplementation(() => new Promise<never>(() => {}));
+  try {
+    await h.live.snapshot();
+    const disconnected = new Error('Sync disconnected');
+    connectionPlans.push({ ready: h.ready, constructed: h.constructed, closed: () => {} });
+    vi.useFakeTimers();
+    connections.at(-1)!.failed(disconnected);
+    await vi.advanceTimersByTimeAsync(5_000);
+    // It tries the same session once more, and then the page is told.
+    await h.created;
+    expect(h.failed).not.toHaveBeenCalled();
+    const retry = connections.at(-1)!;
+    h.reject(disconnected);
+    retry.failed(disconnected);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(h.failed).toHaveBeenCalledOnce();
+    expect(h.failed.mock.calls[0]![0]).toBeInstanceOf(RecoveryRequiredError);
+    expect(h.reconnect).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+    h.live.close();
+  }
+});
+
 /** Reproduces Connection.close ordering: ready rejects before failed is called. */
 async function pendingSocketClose(replacing = false) {
   const h = heldResync();
