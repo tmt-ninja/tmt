@@ -321,6 +321,38 @@ exit 1`)
 	}
 }
 
+func TestActivityPeopleRangeClick(t *testing.T) {
+	a := sceneBoard(t, boardLooks()[0].look)
+	a.orch = newOrchState(0)
+	a.snapshot().Preferences.LiveWindow = ActivityHour
+	a.syncChartRange()
+	a.key(plainKey(tui.CharKey('2')))
+	draw := func() string { return screenOf(a, 160, 36) }
+	open := func() {
+		t.Helper()
+		for y, line := range strings.Split(draw(), "\n") {
+			if strings.Contains(line, "Range  1h ▾") && strings.Contains(line, "[ ] pages") {
+				clickAt(a, tui.NewRect(uint16(strings.Index(line, "1h ▾")), uint16(y), 1, 1))
+				if s := draw(); !strings.Contains(s, "┌ Range ") || !strings.Contains(s, "1h  ✓") || !strings.Contains(s, "30m") {
+					t.Fatalf("missing current range in menu:\n%s", s)
+				}
+				return
+			}
+		}
+		t.Fatalf("no range alongside navigation:\n%s", draw())
+	}
+	open()
+	a.key(plainKey(tui.KeyCode{Kind: tui.KeyEsc}))
+	if a.menu != nil || a.liveWindowLabel() != "1h" {
+		t.Fatal("Escape must dismiss without applying")
+	}
+	open()
+	clickAt(a, a.menu.surface.state.frame.List.Geometry[3].Visible)
+	if s := draw(); a.menu != nil || a.liveWindowLabel() != "30m" || !strings.Contains(s, "Range  30m ▾") {
+		t.Fatalf("global range did not follow the selection:\n%s", s)
+	}
+}
+
 func TestActivityWindowAndEstimateUseTheSelectedData(t *testing.T) {
 	a := sceneBoard(t, boardLooks()[0].look)
 	a.snapshot().Preferences.LiveWindow, _ = parseLiveWindow("1d")

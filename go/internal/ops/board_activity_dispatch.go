@@ -223,6 +223,8 @@ func (a *boardApp) dispatchCommand(cmd string) {
 		a.showEstimateBasis(true)
 	case "estimate-basis":
 		a.openEstimateBasis()
+	case "range":
+		a.openDigestWindow()
 	case "order":
 		a.chooseImpactOrder()
 	case "inspect":
@@ -430,6 +432,11 @@ func (a *boardApp) paintDispatchNav(b *tui.Buffer, r tui.Rect) {
 			label = " " + label + " "
 		}
 		a.dispatchChip(b, &r, label, p.title, p.current(&a.orch))
+	}
+	// Keep the global range reachable from the routing pages without
+	// displacing the page keys. Savings uses its own reporting period.
+	if a.orch.section != sectionChart && r.Width >= 26 {
+		a.dispatchChip(b, &r, "Range  "+a.liveWindowLabel()+" ▾", "range", false)
 	}
 	if r.Width >= 3 && keys["["] != nil && keys["]"] != nil && uiIs(keys["["], "DeckPrevious") && uiIs(keys["]"], "DeckNext") {
 		label := "[ ]"
