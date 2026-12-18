@@ -76,23 +76,24 @@ IDs are never reused. A removed case leaves a gap.
 
 ### QA-006 Lose the connection while a page is open
 
-### QA-007 Keep a page open while agents create other pages
-
 - **Kind:** functional
 - **Severity:** high
 - **Steps:**
-<<<<<<< HEAD
   1. Open a page of blocks and wait until it shows its content.
   2. Stop Colab with `tmt colab stop`, and type in a block.
   3. Start Colab again with `tmt colab serve --background`.
 - **Expected:** Within 15 seconds after the stop, the page says that it is reconnecting and that what
   you type is kept. After the start it reconnects without a click or a reload, and the typed text is
   saved once.
-=======
+
+### QA-007 Keep a page open while agents create other pages
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
   1. Open a page of blocks and leave it open.
   2. Create two other pages with `tmt colab page create --title Other --no-open`.
   3. Insert a block into the open page with `tmt colab block insert PAGE --type paragraph --text Hello`.
   4. In the open page, add a comment, and send a Chat message with an image.
 - **Expected:** The new block appears within a second, and the page never says that it is reconnecting.
   The comment and the message are sent the first time.
->>>>>>> 7ac9e42170 (fix(colab): keep an open page connected while other pages are created (#8178))
