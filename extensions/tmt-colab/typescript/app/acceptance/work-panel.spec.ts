@@ -553,9 +553,19 @@ test('CLI work fields and to-do numbers appear on the owner page', async () => {
     const size = page.viewportSize()!;
     await page.setViewportSize({ width: size.width, height: 200 });
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
-    await expect(page.getByRole('banner').locator('.tmt-ui-shell-pill-ticket')).toHaveText(
-      'COLAB-1',
-    );
+    await expect(page.getByRole('banner').locator('.tmt-ui-shell-pill-ticket'))
+      .toHaveText('COLAB-1')
+      .catch(async (error: Error) => {
+        // Says whether the page was too short, moved back, or missed the scroll (#8189).
+        const state = await page.evaluate(() => ({
+          scrollY: window.scrollY,
+          pageHeight: document.documentElement.scrollHeight,
+          windowHeight: window.innerHeight,
+          headingBottom: document.querySelector('.page-mobile-title h1')?.getBoundingClientRect()
+            .bottom,
+        }));
+        throw new Error(`${error.message}\nThe page was: ${JSON.stringify(state)}`);
+      });
     await expect(page.getByRole('heading').locator('.colab-work-number')).toHaveText('COLAB-1');
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.setViewportSize(size);
