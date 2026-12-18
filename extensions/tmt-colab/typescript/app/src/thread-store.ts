@@ -178,6 +178,7 @@ export class ThreadStore implements ThreadBinding {
   async #admit() {
     const c = await this.options.connection();
     await c.run(async () => {
+      console.info(`PROBESTEP admit available=${this.options.available()} active=${c.active}`);
       requireValue(this.options.available() && c.active);
       const a = c.admission;
       requireValue(a.head !== null && a.root !== null);
@@ -232,6 +233,7 @@ export class ThreadStore implements ThreadBinding {
     )[],
     prefix: readonly OwnRecord[] = [],
   ) {
+    console.info(`PROBESTEP record available=${this.options.available()}`);
     requireValue(this.options.available());
     const at = String(Date.now());
     const values = records.map((record) => ({ ...record, at }));

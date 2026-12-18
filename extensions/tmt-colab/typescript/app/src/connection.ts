@@ -704,6 +704,12 @@ export class Connection {
       requireValue(
         frame.streamId === this.admission.registration.deviceId && typeof frame.seq === 'string',
       );
+      const forced = globalThis as { probeReplace?: boolean };
+      if (forced.probeReplace) {
+        forced.probeReplace = false;
+        console.info(`PROBESTEP forced replacement with an unconfirmed write`);
+        throw new Error('Fresh membership catchup required');
+      }
       const pending = this.#receipts.get(frame.seq);
       requireValue(pending !== undefined && pending.entry.envelopeHash === frame.envelopeHash);
       if (pending.checkpoint) {

@@ -267,6 +267,7 @@ export class Writer {
       const head = c.admission.head;
       requireValue(head !== null);
       const mine = c.objects.head(c.admission.registration.deviceId);
+      console.info(`PROBESTEP pending seq=${state.pending.entry.seq} mine=${mine.seq} sealed=${sealedRevision(state.pending.entry)} head=${head.revision}`);
       if (
         mine.seq === decimal(state.pending.entry.seq) &&
         equal(mine.hash, binary(state.pending.entry.envelopeHash, 32, 32))
@@ -342,6 +343,8 @@ export class Writer {
     try {
       return await step(c);
     } catch (error) {
+      const e = error;
+      console.info(`PROBESTEP writer step failed active=${c.active} ${e instanceof Error ? `${e.name}: ${e.message} ${(e.stack ?? '').split('\n').slice(1, 5).join(' | ')}` : typeof e}`);
       if (!(error instanceof Error) || classify(error).recovery !== 'resync') throw error;
       const replacement = await this.connection();
       if (replacement === c) throw error;
