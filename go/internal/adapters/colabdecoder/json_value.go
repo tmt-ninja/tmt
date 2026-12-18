@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/reearth/ygo/encoding"
 )
@@ -175,8 +174,14 @@ func appendJSON(out []byte, value any) []byte {
 
 func appendJSONString(out []byte, text string) []byte {
 	out = append(out, '"')
-	for i := 0; i < len(text); {
-		r, size := utf8.DecodeRuneInString(text[i:])
+	plain := 0 // the start of the text not yet copied
+	for i := 0; i < len(text); i++ {
+		r := text[i]
+		if r >= 0x20 && r != '"' && r != '\\' {
+			continue
+		}
+		out = append(out, text[plain:i]...)
+		plain = i + 1
 		switch {
 		case r == '"':
 			out = append(out, '\\', '"')
@@ -192,14 +197,12 @@ func appendJSONString(out []byte, text string) []byte {
 			out = append(out, '\\', 'r')
 		case r == '\t':
 			out = append(out, '\\', 't')
-		case r < 0x20:
+		default:
 			out = append(out, `\u00`...)
 			out = append(out, "0123456789abcdef"[r>>4], "0123456789abcdef"[r&15])
-		default:
-			out = append(out, text[i:i+size]...)
 		}
-		i += size
 	}
+	out = append(out, text[plain:]...)
 	return append(out, '"')
 }
 
