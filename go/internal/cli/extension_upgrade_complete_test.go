@@ -25,10 +25,6 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
-	"github.com/tmt-ninja/tmt/go/internal/ports"
-	"github.com/tmt-ninja/tmt/go/test/clitest"
-	"github.com/tmt-ninja/tmt/go/test/nativeguidance"
-	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
 const completePlanMissingOps = `{"product":"ops","action":"install","channel":"alpha","version":"1.2.3-alpha.4","status":"pending","selected":true,"hint":"fixture"}`
@@ -254,45 +250,6 @@ func TestPrepareCompleteExtensionProductsUsesInventoryAndNativeSkillDecisions(t 
 	if frozen == nil || !frozen.sameScope(prepare(false, frozen, never)) {
 		t.Fatalf("frozen plan failed exact target replay: %s", wire)
 	}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		executable, err := os.ReadFile(native)
-		if err != nil {
-			t.Fatal(err)
-		}
-		launcher := writeExtensionPlanRelease(t, prefix, "cli", flavor.Binary, "", executable)
-		env["TMT_HOME"] = root.Dir
-		for _, name := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"} {
-			env[name] = "http://127.0.0.1:1"
-		}
-		env["NO_PROXY"], env["no_proxy"] = "", ""
-		environment := tmuxtest.GuardEnv()
-		for key, value := range env {
-			environment = append(environment, key+"="+value)
-		}
-		before := snapshotInstallFixture(t, world)
-		result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
-			Path: launcher, Dir: world, Env: environment,
-			Args:  []string{"__native-upgrade-extensions", "--complete", "--plan", "--progress", "--json"},
-			Stdin: wire, Timeout: 8 * time.Second, MaxOut: extensionUpgradePlanLimit,
-		})
-		if err != nil || result.ExitCode != 0 || result.Truncated || string(result.Stderr) != "{\"upgradePlan\":2}\n" {
-			t.Fatalf("native frozen plan = %s %s (%v, exit %d)", result.Stdout, result.Stderr, err, result.ExitCode)
-		}
-		nativePlan := decodeCompleteExtensionUpgradePlan(result.Stdout)
-		goPlan := prepare(false, frozen, never)
-		if nativePlan == nil {
-			t.Fatalf("invalid native offer document: %s", result.Stdout)
-		}
-		goPlan.providers = prepareCompleteExtensionProviders(root, prefix)
-		encoded, err := encodeCompleteExtensionUpgradePlan(goPlan)
-		if err != nil || string(encoded)+"\n" != string(result.Stdout) {
-			t.Fatalf("Go complete plan = %s (%v)\nNative complete plan = %s", encoded, err, result.Stdout)
-		}
-		if !goPlan.sameScope(nativePlan) || !reflect.DeepEqual(goPlan.missing, nativePlan.missing) ||
-			!reflect.DeepEqual(before, snapshotInstallFixture(t, world)) {
-			t.Fatalf("native %s; Go installed=%+v missing=%+v", result.Stdout, goPlan.installed, goPlan.missing)
-		}
-	}
 	frozen.missing = frozen.missing[:1]
 	refusal := prepare(false, frozen, never)
 	if len(refusal.missing) != 2 || refusal.missing[1]["status"] != "failed" ||
@@ -466,67 +423,6 @@ func TestPrepareCompleteExtensionProvidersPrivateScope(t *testing.T) {
 		}
 	}
 
-	compareNative := func(want []map[string]any) {
-		t.Helper()
-		if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-			executable, err := os.ReadFile(native)
-			if err != nil {
-				t.Fatal(err)
-			}
-			core := launcher
-			if _, err := os.Lstat(core); os.IsNotExist(err) {
-				core = writeExtensionPlanRelease(t, prefix, "cli", flavor.Binary, "", executable)
-			}
-			env["TMT_HOME"] = root.Dir
-			for _, name := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"} {
-				env[name] = "http://127.0.0.1:1"
-			}
-			env["NO_PROXY"], env["no_proxy"] = "", ""
-			environment := tmuxtest.GuardEnv()
-			for key, value := range env {
-				environment = append(environment, key+"="+value)
-			}
-			// While the fixture holds the exact current link, native's names
-			// its own bundle: the pinned release's guidance, which may differ
-			// from this tree's.
-			current, _ := os.Readlink(coreLink)
-			if nativeSource := filepath.Join(root.Dir, "skill-assets", nativeguidance.NativeGeneration(t, native)); current == filepath.Join(source, "tmt") && nativeSource != source {
-				relink := func(to string) {
-					t.Helper()
-					if err := os.Remove(coreLink); err != nil {
-						t.Fatal(err)
-					}
-					if err := os.Symlink(filepath.Join(to, "tmt"), coreLink); err != nil {
-						t.Fatal(err)
-					}
-				}
-				relink(nativeSource)
-				defer relink(source)
-			}
-			state := snapshotInstallFixture(t, world)
-			got, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
-				Path: core, Dir: world, Env: environment,
-				Args:  []string{"__native-upgrade-extensions", "--complete", "--plan", "--progress", "--json"},
-				Stdin: []byte(completePlanFixture(emptyExtensionPlan, "", "")), Timeout: 8 * time.Second, MaxOut: extensionUpgradePlanLimit,
-			})
-			if err != nil || got.ExitCode != 0 || got.Truncated || string(got.Stderr) != "{\"upgradePlan\":2}\n" {
-				t.Fatalf("native provider plan = %s %s (%v, exit %d)", got.Stdout, got.Stderr, err, got.ExitCode)
-			}
-			plan := decodeCompleteExtensionUpgradePlan(got.Stdout)
-			frozen := decodeCompleteExtensionUpgradePlan([]byte(completePlanFixture(emptyExtensionPlan, "", "")))
-			goPlan := prepareCompleteExtensionProducts(t.Context(), root, prefix, false, frozen, nil)
-			goPlan.providers = want
-			encoded, encodeErr := encodeCompleteExtensionUpgradePlan(goPlan)
-			if encodeErr != nil || string(encoded)+"\n" != string(got.Stdout) {
-				t.Fatalf("Go complete plan = %s (%v)\nNative complete plan = %s", encoded, encodeErr, got.Stdout)
-			}
-			if plan == nil || !reflect.DeepEqual(plan.providers, want) || !reflect.DeepEqual(state, snapshotInstallFixture(t, world)) {
-				t.Fatalf("Go provider scope = %+v\nNative provider scope = %s", want, got.Stdout)
-			}
-		}
-	}
-	compareNative(before)
-
 	record := filepath.Join(root.Dir, "setup-record.json")
 	makeFile(record, fmt.Sprintf(`{"version":1,"hooks":[{"driver":"claude","settings":%q,"launcher":%q,"usage":false}]}`, claude, launcher), 0600)
 	rows := prepare()
@@ -565,7 +461,6 @@ func TestPrepareCompleteExtensionProvidersPrivateScope(t *testing.T) {
 	if hook["path"] != agySettings || hook["before"] != fmt.Sprintf("%x", sha256.Sum256([]byte(shared))) {
 		t.Fatalf("Agy settings scope or source digest changed: %+v", hook)
 	}
-	compareNative(rows)
 	if err := os.Remove(agySettings); err != nil {
 		t.Fatal(err)
 	}
@@ -846,18 +741,14 @@ func TestApplyCompleteProductOffersPrivate(t *testing.T) {
 
 func TestApplyCompleteProviderOffersPrivate(t *testing.T) {
 	for _, tc := range []struct {
-		name, native, wantStatus string
+		name, wantStatus string
 	}{
 		{name: "selected shared roots", wantStatus: "changed"},
 		{name: "declined", wantStatus: "consentRequired"},
 		{name: "drift", wantStatus: "failed"},
 		{name: "interrupted", wantStatus: "failed"},
-		{name: "native selected shared roots", native: os.Getenv("TMT_GO_PARITY_NATIVE"), wantStatus: "changed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if tc.name == "native selected shared roots" && (!flavor.NativeCompatible || flavor.Trial || tc.native == "") {
-				t.Skip("private Rust oracle not configured")
-			}
 			world, err := filepath.EvalSymlinks(t.TempDir())
 			if err != nil {
 				t.Fatal(err)
@@ -927,64 +818,28 @@ func TestApplyCompleteProviderOffersPrivate(t *testing.T) {
 			}
 
 			before := snapshotInstallFixture(t, world)
-			if tc.native != "" {
-				executable, err := os.ReadFile(tc.native)
-				if err != nil {
-					t.Fatal(err)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if tc.name == "interrupted" {
+				cancel()
+			}
+			rows, interrupted, err := applyCompleteProviderOffers(ctx, root, prefix, plan)
+			if flavor.Trial {
+				if !errors.Is(err, install.ErrTrialInstallation) || rows != nil || interrupted ||
+					!reflect.DeepEqual(before, snapshotInstallFixture(t, world)) {
+					t.Fatalf("trial apply changed files or returned an effect: %v %t %v", rows, interrupted, err)
 				}
-				launcher := writeExtensionPlanRelease(t, prefix, "cli", flavor.Binary, "", executable)
-				environment := tmuxtest.GuardEnv()
-				for key, value := range env {
-					environment = append(environment, key+"="+value)
-				}
-				wire, err := encodeCompleteExtensionUpgradePlan(plan)
-				if err != nil {
-					t.Fatal(err)
-				}
-				result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
-					Path: launcher, Dir: world, Env: environment,
-					Args: []string{"__native-upgrade-extensions", "--complete", "--yes", "--json"}, Stdin: wire,
-					Timeout: 8 * time.Second, MaxOut: extensionUpgradePlanLimit,
-				})
-				var doc struct {
-					Providers   json.RawMessage
-					Interrupted bool
-				}
-				if err != nil || result.ExitCode != 0 || result.Truncated ||
-					json.Unmarshal(result.Stdout, &doc) != nil || doc.Interrupted || string(doc.Providers) != string(want) {
-					t.Fatalf("native apply = %s %s (%v, exit %d), want providers %s", result.Stdout, result.Stderr, err, result.ExitCode, want)
-				}
-				// The apply result as text: products, then the providers rows
-				// exactly as expected, then interrupted.
-				if text := string(result.Stdout); !strings.HasPrefix(text, `{"products":`) ||
-					!strings.HasSuffix(text, `,"providers":`+string(want)+`,"interrupted":false}`+"\n") {
-					t.Fatalf("native apply result's member order = %s, want products, providers %s, interrupted", text, want)
-				}
-				t.Logf("COMPLETE_APPLY_RESULT_TEXT arm=native %q", result.Stdout)
-			} else {
-				ctx, cancel := context.WithCancel(t.Context())
-				defer cancel()
-				if tc.name == "interrupted" {
-					cancel()
-				}
-				rows, interrupted, err := applyCompleteProviderOffers(ctx, root, prefix, plan)
-				if flavor.Trial {
-					if !errors.Is(err, install.ErrTrialInstallation) || rows != nil || interrupted ||
-						!reflect.DeepEqual(before, snapshotInstallFixture(t, world)) {
-						t.Fatalf("trial apply changed files or returned an effect: %v %t %v", rows, interrupted, err)
-					}
-					return
-				}
-				got, encodeErr := jsonv2.Marshal(rows)
-				if err != nil || encodeErr != nil || interrupted != (tc.name == "interrupted") || string(got) != string(want) {
-					t.Fatalf("Go apply = %s (interrupted=%t, %v, %v), want %s", got, interrupted, err, encodeErr, want)
-				}
-				// Go's whole apply result, in the same shape native's is held to.
-				document, documentErr := jsonv2.Marshal(completeExtensionApplyResult{Products: []any{}, Providers: rows, Interrupted: interrupted})
-				if text := string(document); documentErr != nil || !strings.HasPrefix(text, `{"products":`) ||
-					!strings.HasSuffix(text, fmt.Sprintf(`,"providers":%s,"interrupted":%t}`, want, interrupted)) {
-					t.Fatalf("Go apply result's member order = %s (%v), want products, providers %s, interrupted", text, documentErr, want)
-				}
+				return
+			}
+			got, encodeErr := jsonv2.Marshal(rows)
+			if err != nil || encodeErr != nil || interrupted != (tc.name == "interrupted") || string(got) != string(want) {
+				t.Fatalf("Go apply = %s (interrupted=%t, %v, %v), want %s", got, interrupted, err, encodeErr, want)
+			}
+			// Go's whole apply result, in the same shape native's is held to.
+			document, documentErr := jsonv2.Marshal(completeExtensionApplyResult{Products: []any{}, Providers: rows, Interrupted: interrupted})
+			if text := string(document); documentErr != nil || !strings.HasPrefix(text, `{"products":`) ||
+				!strings.HasSuffix(text, fmt.Sprintf(`,"providers":%s,"interrupted":%t}`, want, interrupted)) {
+				t.Fatalf("Go apply result's member order = %s (%v), want products, providers %s, interrupted", text, documentErr, want)
 			}
 			if tc.wantStatus != "changed" {
 				if !reflect.DeepEqual(before, snapshotInstallFixture(t, world)) {

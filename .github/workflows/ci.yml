@@ -849,7 +849,7 @@ jobs:
         run: |
           # Exercise the isolated binary without the shipped version injection.
           tests='TestVersionWithoutInjectionIsTheFlavorDevVersion|TestDefaultRootIsolatedFlavorIgnoresLegacyRoots|TestChildEnvPinsTheIsolatedRoot'
-          env -u TMT_GO_PARITY_NATIVE -u TMUX -u TMUX_PANE go test -v -count=1 -timeout 2m \
+          env -u TMUX -u TMUX_PANE go test -v -count=1 -timeout 2m \
             -run "^($tests)$" ./internal/cli ./internal/home | tee "$RUNNER_TEMP/standalone.log"
           for name in ${tests//|/ }; do
             grep -q "^--- PASS: $name " "$RUNNER_TEMP/standalone.log"
@@ -859,8 +859,8 @@ jobs:
         # step above only compiles. cli is limited to its trial rows and the
         # shipped Herdr approval; a package whose trial rows only skip is not listed.
         run: |
-          env -u TMT_GO_PARITY_NATIVE -u TMUX -u TMUX_PANE go test -tags nativecompat,trial -count=1 -timeout 5m ./internal/home ./internal/adapters/install
-          env -u TMT_GO_PARITY_NATIVE -u TMUX -u TMUX_PANE go test -tags nativecompat,trial -count=1 -timeout 5m \
+          env -u TMUX -u TMUX_PANE go test -tags nativecompat,trial -count=1 -timeout 5m ./internal/home ./internal/adapters/install
+          env -u TMUX -u TMUX_PANE go test -tags nativecompat,trial -count=1 -timeout 5m \
             -run 'Trial|^TestShippedHerdrApprovalPinsActivePrivateReceipt$' ./internal/cli ./internal/adapters/storage
       - name: Go script tests
         # The release plan writer against recorded manifests and dist-workspace.toml, and the
@@ -899,7 +899,7 @@ jobs:
       GO_SPLIT_CONCURRENT: 'true'
       # One exact-name list (owned by go.yml) is skipped by the parallel run and
       # run alone at -p 1, so the real capture budget shares no CPU (#7400).
-      WORKSPACE_BUDGET_PACKAGES: ./internal/adapters/workspace ./internal/cli ./test/e2e
+      WORKSPACE_BUDGET_PACKAGES: ./internal/adapters/workspace ./internal/cli
     steps:
       - uses: actions/checkout@v4
         with:
@@ -937,14 +937,14 @@ jobs:
       - name: Test the shard
         env:
           SHARD: ${{ matrix.shard }}
-        run: env -u TMT_GO_PARITY_NATIVE -u TMUX -u TMUX_PANE python3 scripts/race-shards.py "$SHARD" "$RUNNER_TEMP/go-tests.json"
+        run: env -u TMUX -u TMUX_PANE python3 scripts/race-shards.py "$SHARD" "$RUNNER_TEMP/go-tests.json"
       - name: Workspace budget tests
         if: ${{ !cancelled() && matrix.shard == 'ordinary-rest-1' }}
         run: |
           tags=${ORDINARY_TAGS:+-tags=$ORDINARY_TAGS}
           listed=$(go test $tags -list "$WORKSPACE_BUDGET_TESTS" $WORKSPACE_BUDGET_PACKAGES | grep -c '^Test' || true)
           [ "$listed" = "$WORKSPACE_BUDGET_COUNT" ] || { echo "workspace budget list matches $listed of $WORKSPACE_BUDGET_COUNT tests"; exit 1; }
-          env -u TMT_GO_PARITY_NATIVE -u TMUX -u TMUX_PANE go test $tags -p 1 -count=1 -timeout 14m -run "$WORKSPACE_BUDGET_TESTS" $WORKSPACE_BUDGET_PACKAGES
+          env -u TMUX -u TMUX_PANE go test $tags -p 1 -count=1 -timeout 14m -run "$WORKSPACE_BUDGET_TESTS" $WORKSPACE_BUDGET_PACKAGES
 
   go-race:
     name: Go race
@@ -977,12 +977,12 @@ jobs:
           go build -tags nativecompat -o /dev/null ./cmd/tmt
       - name: Check standalone concurrency on main
         if: github.event_name != 'pull_request' && github.event_name != 'merge_group'
-        run: env -u TMT_GO_PARITY_NATIVE -u TMUX -u TMUX_PANE python3 scripts/race-shards.py concurrent "$RUNNER_TEMP/race-standalone.json"
+        run: env -u TMUX -u TMUX_PANE python3 scripts/race-shards.py concurrent "$RUNNER_TEMP/race-standalone.json"
       - name: Check shipped concurrency
         if: ${{ !contains(needs.changes.outputs.reused, '|go-race-nativecompat|') }}
         run: |
           export GOFLAGS="-ldflags=-X=github.com/tmt-ninja/tmt/go/internal/cli.Version=$(cat VERSION)"
-          env -u TMT_GO_PARITY_NATIVE -u TMUX -u TMUX_PANE ORDINARY_TAGS=nativecompat python3 scripts/race-shards.py concurrent "$RUNNER_TEMP/race-nativecompat.json"
+          env -u TMUX -u TMUX_PANE ORDINARY_TAGS=nativecompat python3 scripts/race-shards.py concurrent "$RUNNER_TEMP/race-nativecompat.json"
       - name: Save Go modules and build cache
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-primary-key != '' && steps.go-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4

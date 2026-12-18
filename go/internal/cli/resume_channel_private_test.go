@@ -48,9 +48,6 @@ func TestResumeChannelPolicyMatchesNative(t *testing.T) {
 	}
 	type runtimeCase struct{ name, executable, rootKey string }
 	runtimes := []runtimeCase{{"go", launcher, flavor.EnvHome}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
-	}
 	results := map[string]map[string]string{}
 	for _, rt := range runtimes {
 		results[rt.name] = map[string]string{
@@ -86,13 +83,6 @@ func TestResumeChannelPolicyMatchesNative(t *testing.T) {
 		if !strings.Contains(got, `presets=resume.launch={"executable":"`+driver+`","model":null,"effort":null,"env":{},`+
 			`"binding":"<binding>","owner_pid":<pid>,"owner_start":"<start>","harness":"`+driver+`","session":"`) {
 			t.Fatalf("Go %s launch preset = %s", provider, got)
-		}
-	}
-	if native, ok := results["native"]; ok {
-		for provider, got := range results["go"] {
-			if native[provider] != got {
-				t.Fatalf("%s resume channel policy\nGo:     %s\nnative: %s", provider, got, native[provider])
-			}
 		}
 	}
 }

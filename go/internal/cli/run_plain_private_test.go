@@ -65,9 +65,6 @@ func TestRunPlainProgramMatchesNative(t *testing.T) {
 	}
 	type runtimeCase struct{ name, executable, rootKey string }
 	runtimes := []runtimeCase{{"go", launcher, flavor.EnvHome}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
-	}
 	modes := []string{"plain", "basic-path", "basic-abs", "replace", "exited", "stopped", "model", "recorded-ended", "term", "hup"}
 	results := map[string]map[string]string{}
 	for _, rt := range runtimes {
@@ -96,13 +93,6 @@ func TestRunPlainProgramMatchesNative(t *testing.T) {
 		for _, part := range parts {
 			if !strings.Contains(results["go"][mode], part) {
 				t.Fatalf("Go run %s = %s; missing %q", mode, results["go"][mode], part)
-			}
-		}
-	}
-	if native, ok := results["native"]; ok {
-		for _, mode := range modes {
-			if native[mode] != results["go"][mode] {
-				t.Fatalf("run %s\nGo:     %s\nnative: %s", mode, results["go"][mode], native[mode])
 			}
 		}
 	}

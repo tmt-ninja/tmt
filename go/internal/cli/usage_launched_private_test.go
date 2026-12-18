@@ -56,13 +56,6 @@ func TestLaunchedClaudeStopRecordsUsageMatchesNative(t *testing.T) {
 			if facts != want {
 				t.Errorf("Go %s\n got: %s\nwant: %s", name, facts, want)
 			}
-			if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && !flavor.Trial && native != "" {
-				nativeFacts := launchedClaudeUsage(t, ctx, native, "TMT_HOME", bin, claudeFake, line+"\n", consented, nil)
-				t.Logf("native %s: %s", name, nativeFacts)
-				if nativeFacts != want || nativeFacts != facts {
-					t.Errorf("native %s\n got: %s\nwant: %s\n  Go: %s", name, nativeFacts, want, facts)
-				}
-			}
 		})
 	}
 	// Native keeps the one-hour part of a model's cache writes
@@ -85,14 +78,6 @@ func TestLaunchedClaudeStopRecordsUsageMatchesNative(t *testing.T) {
 		for _, member := range []string{`"cacheWriteTokens":569,"cacheWrite1hTokens":569`, `,569,569]`} {
 			if !strings.Contains(stored.rows, member) {
 				t.Errorf("Go stored rows hold no %s:\n%s", member, stored.rows)
-			}
-		}
-		if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && !flavor.Trial && native != "" {
-			nativeStored := launchedOneHour{record: line + "\n"}
-			launchedClaudeUsage(t, ctx, native, "TMT_HOME", bin, claudeFake, "", true, &nativeStored)
-			t.Logf("native stored rows: %s", nativeStored.rows)
-			if nativeStored.rows != stored.rows {
-				t.Errorf("stored model rows differ\nnative: %s\n    Go: %s", nativeStored.rows, stored.rows)
 			}
 		}
 	})
@@ -420,13 +405,6 @@ func TestLaunchedCodexStopRecordsUsageMatchesNative(t *testing.T) {
 			t.Logf("Go %s: %s", name, facts)
 			if !strings.HasPrefix(facts, "driver:codex ") || !strings.HasSuffix(facts, want) {
 				t.Errorf("Go %s\n got: %s\nwant: driver:codex ...%s", name, facts, want)
-			}
-			if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && !flavor.Trial && native != "" {
-				nativeFacts := launchedCodexUsage(t, ctx, native, "TMT_HOME", bin, fake, string(record), consented)
-				t.Logf("native %s: %s", name, nativeFacts)
-				if nativeFacts != facts || !strings.HasSuffix(nativeFacts, want) {
-					t.Errorf("native %s\n got: %s\nwant: ...%s\n  Go: %s", name, nativeFacts, want, facts)
-				}
 			}
 		})
 	}

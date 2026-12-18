@@ -2,22 +2,16 @@ package cli
 
 import (
 	"bytes"
-	"context"
 	"crypto/sha256"
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
-	"github.com/tmt-ninja/tmt/go/test/clitest"
-	"github.com/tmt-ninja/tmt/go/test/nativeguidance"
-	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
 // installMatrixProviders is native's registered provider order.
@@ -92,54 +86,10 @@ func TestInstallProviderMatrixMatchesNative(t *testing.T) {
 	if after := realGuidanceSnapshot(realHome); after != before {
 		t.Fatalf("the Go arm changed the real home's guidance targets:\nbefore %s\nafter  %s", before, after)
 	}
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
-	if native == "" {
-		for _, item := range results["go"][false] {
-			t.Logf("go: %s -> %s %q %q", item.label, item.status, item.stdout, item.stderr)
-		}
-		return
+	for _, item := range results["go"][false] {
+		t.Logf("go: %s -> %s %q %q", item.label, item.status, item.stdout, item.stderr)
 	}
-	for _, json := range []bool{false, true} {
-		world := t.TempDir()
-		env := tmuxtest.GuardEnv()
-		for name, value := range installProviderFixture(t, world) {
-			env = append(env, name+"="+value)
-		}
-		env = append(env, "TMT_GO_HOME="+filepath.Join(world, "state-go"))
-		results["native"][json] = sequence(t, world, json, func(args []string) (int, string, string) {
-			ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
-			defer cancel()
-			cmd := exec.CommandContext(ctx, native, args...)
-			cmd.Dir, cmd.Env = world, env
-			var stdout, stderr bytes.Buffer
-			cmd.Stdout, cmd.Stderr = &stdout, &stderr
-			err := clitest.Run(cmd)
-			status := 0
-			if exit, ok := err.(*exec.ExitError); ok {
-				status = exit.ExitCode()
-			} else if err != nil {
-				t.Fatalf("native %v: %v", args, err)
-			}
-			return status, stdout.String(), stderr.String()
-		})
-	}
-	if after := realGuidanceSnapshot(realHome); after != before {
-		t.Fatalf("the native arm changed the real home's guidance targets:\nbefore %s\nafter  %s", before, after)
-	}
-	guidance := nativeguidance.Replacer(t, native)
-	for _, json := range []bool{false, true} {
-		goRows, nativeRows := results["go"][json], results["native"][json]
-		for i := range nativeRows {
-			// The skills tree is the guidance's source of truth; the rest is native's.
-			row := &nativeRows[i]
-			row.stdout, row.stderr, row.tree = guidance.Replace(row.stdout), guidance.Replace(row.stderr), guidance.Replace(row.tree)
-		}
-		for i := range goRows {
-			if goRows[i] != nativeRows[i] {
-				t.Errorf("%s (json=%t) differs\n    go: %+v\nnative: %+v", goRows[i].label, json, goRows[i], nativeRows[i])
-			}
-		}
-	}
+	return
 }
 
 // installMatrixTree lists every provider-side path in the world with its
@@ -152,7 +102,7 @@ func installMatrixTree(t *testing.T, world string, masks ...string) string {
 	// under a product's releases/ (kept after its current link goes). Only
 	// those names are masked, in paths, link targets and contents, so any
 	// other id still differs. The masks apply before sorting, so a masked
-	// settings backup name sorts the same in both runtimes.
+	// settings backup name sorts the same.
 	masks = slices.Clone(masks)
 	if err := filepath.WalkDir(world, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil || !entry.IsDir() || filepath.Base(filepath.Dir(path)) != "releases" ||

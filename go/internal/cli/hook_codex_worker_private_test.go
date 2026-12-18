@@ -41,14 +41,8 @@ func TestCodexHookWorkerNamesItsServerLikeNative(t *testing.T) {
 	}
 	type runtimeCase struct{ name, executable, rootKey string }
 	runtimes := []runtimeCase{{"go", launcher, flavor.EnvHome}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
-	}
 	for _, rt := range runtimes {
 		workspace := "own-server"
-		if rt.name == "native" {
-			workspace = "null"
-		}
 		want := "start: status=0 workspace=own-server version=1 context=true | foreign prompt: status=0 workspace=" +
 			workspace + ` version=1 context=false | ls address: "\x1b[32m"`
 		got := codexWorkerOutcome(t, ctx, rt.executable, rt.rootKey, bin, codexFake)

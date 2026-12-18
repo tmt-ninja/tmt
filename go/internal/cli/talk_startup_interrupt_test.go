@@ -152,9 +152,6 @@ func TestTalkStartupSIGINTMatchesNative(t *testing.T) {
 		})
 	}
 	t.Run("go", func(t *testing.T) { run(t, goCLI.path) })
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && !flavor.Trial && native != "" {
-		t.Run("native", func(t *testing.T) { run(t, native) })
-	}
 }
 
 func checkTalkStartupSIGINT(t *testing.T, binary string, detach bool) {

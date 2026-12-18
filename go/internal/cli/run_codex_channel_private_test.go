@@ -26,12 +26,6 @@ import (
 func TestFreshCodexOptInGetsOneDurableChannelReply(t *testing.T) {
 	t.Run("talk", func(t *testing.T) { verifyPrivateCodexChannelReply(t, codexChannelCase{}) })
 	t.Run("send-now", func(t *testing.T) { verifyPrivateCodexChannelReply(t, codexChannelCase{sendNow: true}) })
-	// The control for every pair on this plain wrapper layout (bin/codex
-	// execs the provider): native must enroll, prove its lease and deliver
-	// here exactly as it does through the npm launcher below.
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		t.Run("native talk", func(t *testing.T) { verifyPrivateCodexChannelReply(t, codexChannelCase{native: native}) })
-	}
 }
 
 // CLI-23: fresh opt-in `run --channel` through the npm Codex launcher, laid
@@ -42,9 +36,6 @@ func TestFreshCodexOptInGetsOneDurableChannelReply(t *testing.T) {
 // withdraw the exact lease on Ctrl-C.
 func TestNpmCodexOptInChannelMatchesNative(t *testing.T) {
 	t.Run("go", func(t *testing.T) { verifyPrivateCodexChannelReply(t, codexChannelCase{npm: true}) })
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		t.Run("native", func(t *testing.T) { verifyPrivateCodexChannelReply(t, codexChannelCase{npm: true, native: native}) })
-	}
 }
 
 // threadFixtureSession is the one fresh thread the fake app-server supplies
@@ -52,11 +43,9 @@ func TestNpmCodexOptInChannelMatchesNative(t *testing.T) {
 const threadFixtureSession = "60000000-0000-4000-8000-000000000001"
 
 // codexChannelCase selects the launch: sendNow delivers with send-now, npm
-// launches through the private npm layout, and native names the native
-// runtime instead of the private Go build.
+// launches through the private npm layout.
 type codexChannelCase struct {
 	sendNow, npm bool
-	native       string
 	// exited makes the channel foreground exit at once, before admission;
 	// the outcome (status, stderr, finished row) is written to *exited.
 	exited *string
@@ -76,11 +65,7 @@ func verifyPrivateCodexChannelReply(t *testing.T, c codexChannelCase) {
 	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
 	defer cancel()
 	executable, fake := filepath.Join(bin, flavor.Binary), filepath.Join(bin, "codex")
-	if c.native != "" {
-		executable = c.native
-	} else {
-		buildPrivateFixture(t, ctx, executable, "../../cmd/tmt")
-	}
+	buildPrivateFixture(t, ctx, executable, "../../cmd/tmt")
 	implementation := filepath.Join(bin, "codex-channel-fixture")
 	if c.npm {
 		// Native observes the launcher's direct child by the name codex
@@ -121,10 +106,6 @@ func verifyPrivateCodexChannelReply(t *testing.T, c codexChannelCase) {
 	}
 	root := storagetest.Seed(t, filepath.Join(world, "state"))
 	t.Setenv(flavor.EnvHome, root.Dir)
-	if c.native != "" {
-		t.Setenv("TMT_HOME", root.Dir)
-		launcherEnv = append(launcherEnv, "TMT_HOME="+root.Dir)
-	}
 	if err := os.WriteFile(root.Config, []byte(`{"experimental":{"channel":true}}`), 0600); err != nil {
 		t.Fatal(err)
 	}

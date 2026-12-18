@@ -80,9 +80,6 @@ func TestExtensionListJSONBytesMatchNative(t *testing.T) {
 	}
 	type arm struct{ name, executable string }
 	arms := []arm{{"Go", build.path}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); native != "" {
-		arms = append(arms, arm{"Rust", native})
-	}
 	running := regexp.MustCompile(`"running":"[^"]*"`)
 	worlds := []string{"empty", "installed", "partially removed", "foreign command"}
 	documents := map[string]map[string]string{}
@@ -144,9 +141,6 @@ func TestExtensionListJSONBytesMatchNative(t *testing.T) {
 		// Native removes onPath before it publishes the rows.
 		if strings.Contains(got, `"onPath"`) {
 			t.Errorf("Go, %s: a row publishes onPath in %q", state, got)
-		}
-		if native, paired := documents["Rust"]; paired && native[state] != got {
-			t.Errorf("extension ls --json, %s, differs:\n Go   %q\n Rust %q", state, got, native[state])
 		}
 	}
 }

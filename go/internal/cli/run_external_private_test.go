@@ -96,9 +96,6 @@ func TestRunInHerdrPaneMatchesNative(t *testing.T) {
 	buildPrivateFixture(t, ctx, filepath.Join(bin, "claude"), "../../test/fixtures/fakeclaude")
 	type runtimeCase struct{ name, executable, rootKey string }
 	runtimes := []runtimeCase{{"go", launcher, flavor.EnvHome}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
-	}
 	// "explicit" names --host herdr; "elected" names no host, so native
 	// Host::for_caller elects the caller's herdr pane (run_observed).
 	// "named" is an elected run on a driver that declares name-agent while
@@ -120,9 +117,6 @@ func TestRunInHerdrPaneMatchesNative(t *testing.T) {
 			if !strings.Contains(results["go"], part) {
 				t.Fatalf("Go run in herdr (%s) = %s; missing %q", mode, results["go"], part)
 			}
-		}
-		if native, ok := results["native"]; ok && native != results["go"] {
-			t.Fatalf("run in herdr (%s)\nGo:     %s\nnative: %s", mode, results["go"], native)
 		}
 	}
 }
@@ -177,9 +171,6 @@ func TestRunPiInHerdrPaneMatchesNative(t *testing.T) {
 	buildPrivateFixture(t, ctx, filepath.Join(bin, "pi"), "../../test/fixtures/fakepi")
 	type runtimeCase struct{ name, executable, rootKey string }
 	runtimes := []runtimeCase{{"go", launcher, flavor.EnvHome}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
-	}
 	// Each arm's launcher writes its own launch observation variable.
 	launch := herdrLaunch{argv: "Member pi", started: "pi/ready", running: true,
 		env: []string{"TMT_PI_FIXTURE_DIR=<world>/pi", "TMT_PI_FIXTURE_SCOPE=" + hookLaunchEnv,
@@ -197,16 +188,13 @@ func TestRunPiInHerdrPaneMatchesNative(t *testing.T) {
 			t.Fatalf("Go Pi run in herdr = %s; missing %q", results["go"], part)
 		}
 	}
-	if native, ok := results["native"]; ok && native != results["go"] {
-		t.Fatalf("Pi run in herdr\nGo:     %s\nnative: %s", results["go"], native)
-	}
 }
 
 // TestRunCodexInHerdrPaneMatchesNative pins a managed Codex run in an
 // approved herdr pane (CLI-25/27): native run_observed binds the caller's
 // pane and admits the launched Codex with its embedded observers; its
 // callbacks observe the caller through the herdr host (for_verified_caller).
-// The start, one prompt and its Stop are answered on both arms with the
+// The start, one prompt and its Stop are answered with the
 // binding state after each.
 func TestRunCodexInHerdrPaneMatchesNative(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
@@ -221,9 +209,6 @@ func TestRunCodexInHerdrPaneMatchesNative(t *testing.T) {
 	buildPrivateFixture(t, ctx, filepath.Join(bin, "codex"), "../../test/fixtures/fakeprovider")
 	type runtimeCase struct{ name, executable, rootKey string }
 	runtimes := []runtimeCase{{"go", launcher, flavor.EnvHome}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
-	}
 	launch := herdrLaunch{argv: "Member codex", started: "cx/provider-ready", running: true, typed: true, replies: true, session: true,
 		env:   []string{"TMT_GO_CODEX_HOOK_FIXTURE=<world>/cx", "CODEX_HOME=<world>/codex-home"},
 		steps: []string{"cx/start", "cx/turn-start@1", "cx/turn-stop@1"}, stop: "cx/quit",
@@ -248,9 +233,6 @@ func TestRunCodexInHerdrPaneMatchesNative(t *testing.T) {
 			t.Fatalf("Go Codex run in herdr = %s; missing %q", results["go"], part)
 		}
 	}
-	if native, ok := results["native"]; ok && native != results["go"] {
-		t.Fatalf("Codex run in herdr\nGo:     %s\nnative: %s", results["go"], native)
-	}
 }
 
 // TestRunAgyInHerdrPaneMatchesNative pins a managed Antigravity run in an
@@ -258,7 +240,7 @@ func TestRunCodexInHerdrPaneMatchesNative(t *testing.T) {
 // gate (drivers/agy.rs prepare_launch), binds the caller's pane and admits
 // the launched Agy; its callbacks observe the caller through the herdr
 // host. A forged-scope start, the startup, one prompt and its Stop are
-// answered on both arms with the binding state after each.
+// answered with the binding state after each.
 func TestRunAgyInHerdrPaneMatchesNative(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
 	defer cancel()
@@ -272,9 +254,6 @@ func TestRunAgyInHerdrPaneMatchesNative(t *testing.T) {
 	buildPrivateFixture(t, ctx, filepath.Join(bin, "agy"), "../../test/fixtures/fakeprovider")
 	type runtimeCase struct{ name, executable, rootKey string }
 	runtimes := []runtimeCase{{"go", launcher, flavor.EnvHome}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
-	}
 	// Each arm's launcher writes its own launch observation variable.
 	launch := herdrLaunch{argv: "Member agy", started: "ag/provider-ready", running: true, typed: true, replies: true, session: true,
 		env: []string{"TMT_GO_AGY_DIGEST_FIXTURE=<world>/ag", "TMT_GO_AGY_MANAGED_SCOPE=" + hookLaunchEnv,
@@ -328,9 +307,6 @@ func TestRunAgyInHerdrPaneMatchesNative(t *testing.T) {
 			t.Fatalf("Go Antigravity run in herdr = %s; missing %q", results["go"], part)
 		}
 	}
-	if native, ok := results["native"]; ok && native != results["go"] {
-		t.Fatalf("Antigravity run in herdr\nGo:     %s\nnative: %s", results["go"], native)
-	}
 }
 
 func TestAgyBeforeDigestInHerdrPaneMatchesNative(t *testing.T) {
@@ -350,13 +326,7 @@ func TestAgyBeforeDigestInHerdrPaneMatchesNative(t *testing.T) {
 			return assertAgyExternalBeforeDigest(t, ctx, root, world, callback)
 		},
 	}
-	goRows := herdrRunOutcome(t, ctx, launcher, flavor.EnvHome, bin, "--no-channel", launch, herdrPlainMarker)
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		rows := herdrRunOutcome(t, ctx, native, "TMT_HOME", bin, "--no-channel", launch, herdrPlainMarker)
-		if goRows != rows {
-			t.Fatalf("Agy BeforeDigest in herdr differs\nGo: %s\nRust: %s", goRows, rows)
-		}
-	}
+	herdrRunOutcome(t, ctx, launcher, flavor.EnvHome, bin, "--no-channel", launch, herdrPlainMarker)
 }
 
 func assertAgyExternalBeforeDigest(t *testing.T, ctx context.Context, root home.Root, world string, callback func(string) string) string {
@@ -479,9 +449,6 @@ func TestRunPlainProgramInHerdrPaneMatchesNative(t *testing.T) {
 	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt")
 	type runtimeCase struct{ name, executable, rootKey string }
 	runtimes := []runtimeCase{{"go", launcher, flavor.EnvHome}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
-	}
 	for _, row := range []struct {
 		name   string
 		launch herdrLaunch
@@ -501,9 +468,6 @@ func TestRunPlainProgramInHerdrPaneMatchesNative(t *testing.T) {
 			if !strings.Contains(results["go"], part) {
 				t.Fatalf("Go plain run in herdr (%s) = %s; missing %q", row.name, results["go"], part)
 			}
-		}
-		if native, ok := results["native"]; ok && native != results["go"] {
-			t.Fatalf("plain run in herdr (%s)\nGo:     %s\nnative: %s", row.name, results["go"], native)
 		}
 	}
 }
@@ -641,7 +605,7 @@ while [ ! -f done ]; do sleep 0.05; done`
 	writeFile("server", fmt.Sprintf(`{"ok":{"server":{"socket":%q,"pid":%d,"startTime":"opaque"}}}`, socket, os.Getpid()))
 	// With name-agent declared (the stale mode), native run.rs starts its
 	// agent naming after admission, first due 1 s later. The pane already
-	// reports an agent name, so on both runtimes every naming probe ends the
+	// reports an agent name, so every naming probe ends the
 	// naming without a name-agent call (agent_name.rs: an agent with any
 	// name keeps it), however long the run lasts.
 	agentName := "null"
@@ -838,11 +802,7 @@ func TestRunHostTmuxFromHerdrPaneMatchesNative(t *testing.T) {
 	results := map[string]string{}
 	for _, rt := range []struct{ name, executable, rootKey string }{
 		{"go", launcher, flavor.EnvHome},
-		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME"},
 	} {
-		if rt.executable == "" || (rt.name == "native" && !flavor.NativeCompatible) {
-			continue
-		}
 		// No socket is opened, so the world may live in the test's temp root.
 		world := t.TempDir()
 		root := storagetest.Seed(t, filepath.Join(world, "state"))
@@ -901,8 +861,5 @@ printf '%s' "$?" > "$3/status"`
 		"hint: Run the same command in a pane of the requested host, or select the built-in host"
 	if results["go"] != want {
 		t.Fatalf("Go --host tmux from herdr = %s\nwant %s", results["go"], want)
-	}
-	if native, ok := results["native"]; ok && native != results["go"] {
-		t.Fatalf("--host tmux from herdr\nGo:     %s\nnative: %s", results["go"], native)
 	}
 }

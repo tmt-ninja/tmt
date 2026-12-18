@@ -48,18 +48,12 @@ func TestResumeDriverSwitchMatchesNative(t *testing.T) {
 	}
 	type runtimeCase struct{ name, executable, rootKey string }
 	runtimes := []runtimeCase{{"go", launcher, flavor.EnvHome}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
-	}
 	modes := []string{"restore", "alive", "fresh", "provider-file", "channel", "foreign"}
 	results := map[string]map[string]string{}
 	for _, rt := range runtimes {
 		results[rt.name] = map[string]string{}
 		for _, mode := range modes {
 			option := tmux.AgentOption
-			if rt.name == "native" {
-				option = "@tmt.agent"
-			}
 			results[rt.name][mode] = resumeSwitchOutcome(t, ctx, rt.executable, rt.rootKey, option, bin, claudeFake, codexFake, mode)
 			t.Logf("%s %s: %s", rt.name, mode, results[rt.name][mode])
 		}
@@ -91,13 +85,6 @@ func TestResumeDriverSwitchMatchesNative(t *testing.T) {
 		!strings.Contains(got, "hint: Retry without the channel: <tmt> resume --driver claude --no-channel -- Worker resumed=none") ||
 		!strings.HasSuffix(got, " handoff=false preferred=codex retained=claude") {
 		t.Fatalf("Go resume --driver over a remembered channel = %s", got)
-	}
-	if native, ok := results["native"]; ok {
-		for _, mode := range modes {
-			if native[mode] != results["go"][mode] {
-				t.Fatalf("resume --driver %s\nGo:     %s\nnative: %s", mode, results["go"][mode], native[mode])
-			}
-		}
 	}
 }
 

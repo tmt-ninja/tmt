@@ -1,16 +1,12 @@
 package install
 
 import (
-	json "encoding/json/v2"
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/home"
-	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
-	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
 // TestHeldSkillInstallLockMatchesNative holds the skill installation lock as
@@ -48,29 +44,5 @@ func TestHeldSkillInstallLockMatchesNative(t *testing.T) {
 	if _, statErr := os.Lstat(target); !os.IsNotExist(statErr) {
 		t.Fatalf("a refused installation published: %v", statErr)
 	}
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
-	if native == "" {
-		t.Logf("go: %v", err)
-		return
-	}
-	nativeState := filepath.Join(world, "native")
-	hold(t, nativeState)
-	out, runErr := clitest.RunSpec(t.Context(), ports.ProcessSpec{
-		Path: native, Dir: world, Timeout: 8 * time.Second, MaxOut: 32 << 10,
-		Args: []string{"install", "--dir", filepath.Join(world, "native-skills"), "--json"},
-		Env: []string{"HOME=" + filepath.Join(world, "home"), "TMT_HOME=" + nativeState,
-			"TMT_GO_HOME=" + filepath.Join(world, "unused-go"), "TMUX_TMPDIR=" + filepath.Join(world, "tmux")},
-	})
-	var answer struct {
-		Error struct {
-			Code    string `json:"code"`
-			Message string `json:"message"`
-		} `json:"error"`
-	}
-	if runErr != nil || out.ExitCode != 1 || json.Unmarshal(out.Stdout, &answer) != nil {
-		t.Fatalf("native held lock: %d %s %s (%v)", out.ExitCode, out.Stdout, out.Stderr, runErr)
-	}
-	if answer.Error.Code != "ERROR" || answer.Error.Message != err.Error() {
-		t.Fatalf("held lock refusal differs\n    go: %v\nnative: %s", err, out.Stdout)
-	}
+	t.Logf("go: %v", err)
 }

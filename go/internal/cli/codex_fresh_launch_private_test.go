@@ -38,11 +38,7 @@ func TestFreshManagedCodexArgvMatchesNative(t *testing.T) {
 			results := map[string]string{}
 			for _, tc := range []struct{ flavor, executable, rootKey string }{
 				{"go", goBinary, flavor.EnvHome},
-				{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME"},
 			} {
-				if tc.flavor == "native" && (tc.executable == "" || !flavor.NativeCompatible) {
-					continue
-				}
 				results[tc.flavor] = freshCodexArgv(t, server, pane, filepath.Join(world, strings.ReplaceAll(row.name, " ", "-"), tc.flavor),
 					tc.executable, tc.rootKey, row.extra)
 			}
@@ -68,9 +64,6 @@ func TestFreshManagedCodexArgvMatchesNative(t *testing.T) {
 			// Which launcher path the hooks name is settled by the native comparison.
 			if got := results["go"]; got != want("<private>/bin/tmt") && got != want("<target>") {
 				t.Fatalf("Go fresh managed Codex argv:\n%s\nwant Go bytes:\n%s", got, want("<target>"))
-			}
-			if native, ok := results["native"]; ok && native != strings.Replace(results["go"], "--no-daemon\n", "--no-daemon\n--add-dir\n<private>/state\n", 1) {
-				t.Fatalf("fresh managed Codex argv differs:\ngo:\n%s\nnative:\n%s", results["go"], native)
 			}
 		})
 	}

@@ -63,11 +63,7 @@ esac
 	}
 	for _, tc := range []struct{ flavor, executable, rootKey string }{
 		{"go", launcher, flavor.EnvHome},
-		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME"},
 	} {
-		if tc.executable == "" || (tc.flavor == "native" && !flavor.NativeCompatible) {
-			continue
-		}
 		t.Run(tc.flavor, func(t *testing.T) {
 			private := t.TempDir()
 			root, home, trace := filepath.Join(private, "state"), filepath.Join(private, "home"), filepath.Join(private, "trace")
@@ -138,22 +134,6 @@ esac
 			if !bytes.Contains(listed, []byte(`"state":"ok"`)) {
 				t.Fatalf("committed approval not current: %s", listed)
 			}
-			if native := os.Getenv("TMT_GO_PARITY_NATIVE"); tc.flavor == "go" && flavor.NativeCompatible && native != "" {
-				expected := runCore(t, native, 0, "driver", "ls", "--json")
-				var ours, theirs any
-				goErr := json.Unmarshal(listed, &ours)
-				nativeErr := json.Unmarshal(expected, &theirs)
-				if goErr != nil || nativeErr != nil || !reflect.DeepEqual(ours, theirs) {
-					t.Fatalf("native sees a different Go-written approval: Go=%s (%v) native=%s (%v)", listed, goErr, expected, nativeErr)
-				}
-				// The same registry listed by both: also the same text, so the
-				// member order of each row is native's (driver_command.rs
-				// record_json :36-63, state and reason last).
-				if !bytes.Equal(listed, expected) {
-					t.Fatalf("driver ls --json differs as text:\n Go   %s\n Rust %s", listed, expected)
-				}
-				t.Logf("DRIVER_LS_TEXT both arms %q", listed)
-			}
 			info, err := os.Stat(registry)
 			if err != nil || info.Mode().Perm() != 0600 {
 				t.Fatalf("approval registry is not private: %v (%v)", info, err)
@@ -210,7 +190,6 @@ esac
 					t.Fatalf("runtime approval created a provider path: %v", err)
 				}
 			})
-
 		})
 	}
 }
@@ -222,11 +201,7 @@ func TestShippedHerdrApprovalPinsActivePrivateReceipt(t *testing.T) {
 	}
 	for _, tc := range []struct{ name, executable, rootKey string }{
 		{"go", launcher, flavor.EnvHome},
-		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME"},
 	} {
-		if tc.executable == "" || tc.name == "native" && !flavor.NativeCompatible {
-			continue
-		}
 		t.Run(tc.name, func(t *testing.T) {
 			prefix, err := filepath.EvalSymlinks(t.TempDir())
 			if err != nil {

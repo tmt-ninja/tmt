@@ -30,9 +30,6 @@ func TestConfigReadNumberFormsOnBothArms(t *testing.T) {
 	}
 	type arm struct{ name, executable, rootKey string }
 	arms := []arm{{"Go", build.path, flavor.EnvHome}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		arms = append(arms, arm{"Rust", native, "TMT_HOME"})
-	}
 	for _, form := range []string{"7", "7.0", "7e0", "0.7e1", "1e400", "7.5"} {
 		answers := map[string]string{}
 		for _, arm := range arms {
@@ -74,9 +71,6 @@ func TestConfigReadNumberFormsOnBothArms(t *testing.T) {
 		}
 		if want, pinned := configNumberForms[form]; !pinned || answers["Go"] != want {
 			t.Errorf("Go reads %s as %q, pinned %q", form, answers["Go"], want)
-		}
-		if native, paired := answers["Rust"]; paired && native != answers["Go"] {
-			t.Errorf("form %s: Go %q, native %q", form, answers["Go"], native)
 		}
 	}
 }

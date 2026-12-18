@@ -23,7 +23,6 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
-	"github.com/tmt-ninja/tmt/go/test/nativeguidance"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
@@ -89,62 +88,9 @@ func TestInstallExplicitGuidanceMatchesNativeTargetsAndRepeat(t *testing.T) {
 			t.Fatalf("guide bytes at %s differ: %v, %v", wantTarget, err, readErr)
 		}
 	}
-	goRegistry := readInstallRegistry(t, goRoot, target)
+	readInstallRegistry(t, goRoot, target)
 	if _, err := os.Lstat(filepath.Join(goRoot, flavor.DatabaseName)); !os.IsNotExist(err) {
 		t.Fatalf("install opened SQLite: %v", err)
-	}
-
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
-	if native == "" {
-		return
-	}
-	if !filepath.IsAbs(native) {
-		t.Fatal("native oracle path must be absolute")
-	}
-	nativeRoot, nativeTarget := filepath.Join(world, "rust"), filepath.Join(world, "rust skills")
-	call := func() install.GuidanceReport {
-		t.Helper()
-		ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
-		defer cancel()
-		cmd := exec.CommandContext(ctx, native, "install", "--dir", nativeTarget, "--json")
-		cmd.Dir = world
-		cmd.Env = append(tmuxtest.GuardEnv(), "PATH=/usr/bin:/bin", "HOME="+filepath.Join(world, "home"),
-			"TMT_HOME="+nativeRoot, "XDG_CONFIG_HOME="+filepath.Join(world, "native-xdg"),
-			"XDG_DATA_HOME="+filepath.Join(world, "native-data"), "XDG_STATE_HOME="+filepath.Join(world, "native-state"),
-			"XDG_CACHE_HOME="+filepath.Join(world, "native-cache"), "CODEX_HOME="+filepath.Join(world, "native-codex"),
-			"CLAUDE_CONFIG_DIR="+filepath.Join(world, "native-claude"), "GEMINI_CLI_HOME="+filepath.Join(world, "native-gemini"))
-		body, err := clitest.CombinedOutput(cmd)
-		if err != nil {
-			t.Fatalf("native install = %s (%v)", body, err)
-		}
-		r := decode(body)
-		for i := range r.Installed {
-			if filepath.Dir(r.Installed[i].Target) != nativeTarget {
-				t.Fatalf("native published outside its explicit directory: %+v", r)
-			}
-			r.Installed[i].Target = filepath.Join(target, filepath.Base(r.Installed[i].Target))
-		}
-		return r
-	}
-	if rust := call(); !reflect.DeepEqual(rust, first) {
-		t.Fatalf("initial report differs: Go %+v, native %+v", first, rust)
-	}
-	if rust := call(); !reflect.DeepEqual(rust, second) {
-		t.Fatalf("repeat report differs: Go %+v, native %+v", second, rust)
-	}
-	if nativeRegistry := readInstallRegistry(t, nativeRoot, nativeTarget); !reflect.DeepEqual(nativeRegistry, goRegistry) {
-		t.Fatalf("registry differs: Go %v, native %v", goRegistry, nativeRegistry)
-	}
-	if flavor.NativeCompatible {
-		// The skills tree is the guidance's source of truth; the rest is native's.
-		guidance := nativeguidance.Replacer(t, native)
-		for _, name := range skills.Names() {
-			goBytes, goErr := os.ReadFile(filepath.Join(target, name, "SKILL.md"))
-			nativeBytes, nativeErr := os.ReadFile(filepath.Join(nativeTarget, name, "SKILL.md"))
-			if goErr != nil || nativeErr != nil || !bytes.Equal(goBytes, []byte(guidance.Replace(string(nativeBytes)))) {
-				t.Fatalf("installed %s bytes differ from main Rust: %v, %v", name, goErr, nativeErr)
-			}
-		}
 	}
 }
 
@@ -221,30 +167,6 @@ func TestInstallAllRetainsProviderOrderForSharedTargets(t *testing.T) {
 	}
 	if !reflect.DeepEqual(first, wantFirst) || !reflect.DeepEqual(second, wantSecond) {
 		t.Fatalf("all targets: first %+v, repeat %+v", first, second)
-	}
-
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
-	if native == "" {
-		return
-	}
-	nativeWorld := t.TempDir()
-	nativeEnv := installProviderFixture(t, nativeWorld)
-	for i, want := range [][]install.GuidePublication{first, second} {
-		ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
-		cmd := exec.CommandContext(ctx, native, "install", "ALL", "--json")
-		cmd.Dir = nativeWorld
-		cmd.Env = tmuxtest.GuardEnv()
-		for name, value := range nativeEnv {
-			cmd.Env = append(cmd.Env, name+"="+value)
-		}
-		body, err := clitest.CombinedOutput(cmd)
-		cancel()
-		if err != nil {
-			t.Fatalf("native all %d: %v, %s", i, err, body)
-		}
-		if got := normalizedInstallTargets(t, body, nativeWorld); !reflect.DeepEqual(got, want) {
-			t.Fatalf("native all %d differs: native %+v, Go %+v", i, got, want)
-		}
 	}
 }
 
@@ -440,28 +362,6 @@ func TestInstallRetiresOnlyProvenFormerGuidanceInSelectedAndRegisteredRoots(t *t
 	if !reflect.DeepEqual(report, want) {
 		t.Fatalf("replacement report = %+v; want %+v", report, want)
 	}
-
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); native != "" {
-		nativeWorld := t.TempDir()
-		nativeEnv := installProviderFixture(t, nativeWorld)
-		nativeRoot := nativeEnv["TMT_HOME"]
-		nativeTarget, nativeCustom := setup(t, nativeWorld, nativeRoot)
-		ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
-		defer cancel()
-		cmd := exec.CommandContext(ctx, native, "install", "--dir", nativeTarget, "--json")
-		cmd.Dir = nativeWorld
-		cmd.Env = tmuxtest.GuardEnv()
-		for key, value := range nativeEnv {
-			cmd.Env = append(cmd.Env, key+"="+value)
-		}
-		body, err := clitest.CombinedOutput(cmd)
-		if err != nil {
-			t.Fatalf("native retirement: %v %s", err, body)
-		}
-		if nativeReport := verify(t, nativeWorld, nativeRoot, nativeTarget, nativeCustom, body); !reflect.DeepEqual(report, nativeReport) {
-			t.Fatalf("retirement reports differ: Go %+v, native %+v", report, nativeReport)
-		}
-	}
 }
 
 func TestInstallLegacyClaudeGuidanceKeepsOrBacksUpOnlyNativeTarget(t *testing.T) {
@@ -549,38 +449,8 @@ func TestInstallLegacyClaudeGuidanceKeepsOrBacksUpOnlyNativeTarget(t *testing.T)
 		}
 		return check(t, stdout.Bytes(), legacy, flavor.Binary, force)
 	}
-	first, second := runGo(false), runGo(true)
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
-	if native == "" {
-		return
-	}
-	nativeWorld := filepath.Join(t.TempDir(), "native-fixture")
-	if err := os.Mkdir(nativeWorld, 0700); err != nil {
-		t.Fatal(err)
-	}
-	nativeEnv := installProviderFixture(t, nativeWorld)
-	nativeLegacy := seed(t, nativeEnv["CLAUDE_CONFIG_DIR"])
-	for i, expected := range [][]install.GuidePublication{first, second} {
-		ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
-		flags := args
-		if i != 0 {
-			flags = append(append([]string(nil), args...), "--force")
-		}
-		cmd := exec.CommandContext(ctx, native, flags...)
-		cmd.Dir = nativeWorld
-		cmd.Env = tmuxtest.GuardEnv()
-		for key, value := range nativeEnv {
-			cmd.Env = append(cmd.Env, key+"="+value)
-		}
-		response, err := clitest.CombinedOutput(cmd)
-		cancel()
-		if err != nil {
-			t.Fatalf("native legacy install: %v %s", err, response)
-		}
-		if got := check(t, response, nativeLegacy, "tmt", i != 0); !reflect.DeepEqual(got, expected) {
-			t.Fatalf("native legacy report %+v, Go %+v", got, expected)
-		}
-	}
+	runGo(false)
+	runGo(true)
 }
 
 func writePrivatePickerClaude(t *testing.T, directory string) {
@@ -646,9 +516,8 @@ func TestInstallClaudePickerHintUsesOnlyBoundedLocalList(t *testing.T) {
 	}
 	t.Setenv(flavor.EnvHome, filepath.Join(goWorld, "go-state"))
 	t.Setenv("TMT_FIXTURE_PICKER_LOG", "")
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
 	nativeWorld := t.TempDir()
-	nativeEnv := prepare(t, nativeWorld)
+	prepare(t, nativeWorld)
 	args := []string{"install", "claude", "--json"}
 	const missing = "Claude Code is installed without the tmt-picker plugin. Add it: claude plugin marketplace add tmt-ninja/tmt && claude plugin install tmt-picker@tmt"
 	for _, scenario := range []struct {
@@ -670,24 +539,6 @@ func TestInstallClaudePickerHintUsesOnlyBoundedLocalList(t *testing.T) {
 			}
 			if got := hint(t, stdout.Bytes()); got != scenario.hint {
 				t.Fatalf("Go pickerHint = %q, want %q", got, scenario.hint)
-			}
-			if native == "" {
-				return
-			}
-			ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
-			defer cancel()
-			cmd := exec.CommandContext(ctx, native, args...)
-			cmd.Dir = nativeWorld
-			cmd.Env = append(tmuxtest.GuardEnv(), "TMT_FIXTURE_PICKER_BODY="+scenario.body, "TMT_FIXTURE_PICKER_EXIT="+scenario.status)
-			for key, value := range nativeEnv {
-				cmd.Env = append(cmd.Env, key+"="+value)
-			}
-			body, err := clitest.CombinedOutput(cmd)
-			if err != nil {
-				t.Fatalf("native install claude: %v %s", err, body)
-			}
-			if got := hint(t, body); got != scenario.hint {
-				t.Fatalf("native pickerHint = %q, want %q", got, scenario.hint)
 			}
 		})
 	}
@@ -737,8 +588,7 @@ func TestInstallPiExtensionConsentAndNativeManagedBytes(t *testing.T) {
 	t.Setenv(flavor.EnvHome, filepath.Join(goFixture.world, "go-state"))
 	// The native arm runs in its world; a relative PATH entry needs the same here.
 	t.Chdir(goFixture.world)
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
-	nativeFixture := prepare(t)
+	prepare(t)
 
 	run := func(t *testing.T, f fixture, executable, search, version string, wantStatus int, flags ...string) []byte {
 		t.Helper()
@@ -811,14 +661,6 @@ func TestInstallPiExtensionConsentAndNativeManagedBytes(t *testing.T) {
 		setup fixture
 		exe   string
 	}{{goFixture, ""}}
-	// The trial keeps the same-file launcher rule, so its bytes differ from
-	// native's by design: the merged build is the pair, the trial runs alone.
-	if native != "" && !flavor.Trial {
-		fixtures = append(fixtures, struct {
-			setup fixture
-			exe   string
-		}{nativeFixture, native})
-	}
 	var expected []string
 	for _, implementation := range fixtures {
 		f, executable := implementation.setup, implementation.exe

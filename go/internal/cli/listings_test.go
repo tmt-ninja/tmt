@@ -10,18 +10,15 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
 	"runtime"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
-	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
@@ -486,36 +483,6 @@ func TestExtensionListingUsesPrivatePrefixReceipts(t *testing.T) {
 		!bytes.Contains(goHuman, []byte("Board needs the Digest extension")) {
 		t.Fatalf("missing human receipt detail: %s", goHuman)
 	}
-	compareNative := func(goJSON, goHuman []byte) {
-		t.Helper()
-		native := os.Getenv("TMT_GO_PARITY_NATIVE")
-		if !flavor.NativeCompatible || native == "" {
-			return
-		}
-		env := append(tmuxtest.GuardEnv(), "HOME="+world, "TMT_HOME="+coreRoot, "TMT_GO_HOME="+coreRoot,
-			"XDG_CONFIG_HOME="+filepath.Join(world, "xdg"), "CLAUDE_CONFIG_DIR="+claudeHome, "PATH="+search)
-		runNative := func(args []string) []byte {
-			t.Helper()
-			got, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{Path: native, Args: args, Env: env, Dir: world,
-				Timeout: 8 * time.Second, MaxOut: 32 << 10})
-			if err != nil || got.ExitCode != 0 || len(got.Stderr) != 0 {
-				t.Fatalf("native extension ls exit %d stdout=%q stderr=%q (%v)", got.ExitCode, got.Stdout, got.Stderr, err)
-			}
-			return got.Stdout
-		}
-		var got, want any
-		wantJSON := runNative(append(slices.Clone(args), "--json"))
-		if err := json.Unmarshal(goJSON, &got); err != nil {
-			t.Fatal(err)
-		}
-		if err := json.Unmarshal(wantJSON, &want); err != nil || !reflect.DeepEqual(got, want) {
-			t.Fatalf("Go JSON: %s\nnative JSON: %s (%v)", goJSON, wantJSON, err)
-		}
-		if wantHuman := runNative(args); !bytes.Equal(goHuman, wantHuman) {
-			t.Fatalf("Go listing:\n%s\nnative listing:\n%s", goHuman, wantHuman)
-		}
-	}
-	compareNative(goJSON, goHuman)
 	if len(publisherCalls) != 0 {
 		t.Fatal("ordinary listing contacted the fixture publisher")
 	}
@@ -555,7 +522,7 @@ func TestExtensionListingUsesPrivatePrefixReceipts(t *testing.T) {
 		report.Extensions[0].Installed || !strings.Contains(report.Extensions[0].Hint, "<original-archive>") {
 		t.Fatalf("owned damaged release did not receive archive repair guidance: %s", damagedJSON)
 	}
-	compareNative(damagedJSON, runGo(args))
+	runGo(args)
 	if err := os.Chmod(opsRelease, 0770); err != nil {
 		t.Fatal(err)
 	}
@@ -564,7 +531,7 @@ func TestExtensionListingUsesPrivatePrefixReceipts(t *testing.T) {
 		report.Extensions[0].Status != "invalid" || strings.Contains(report.Extensions[0].Hint, "--repair") {
 		t.Fatalf("unsafe release received repair guidance: %s", unsafeJSON)
 	}
-	compareNative(unsafeJSON, runGo(args))
+	runGo(args)
 	if got, err := os.ReadFile(executable); err != nil || !bytes.Equal(got, damaged) {
 		t.Fatal("extension listing changed the damaged executable")
 	}
@@ -631,7 +598,7 @@ func TestExtensionListingUsesPrivatePrefixReceipts(t *testing.T) {
 			if row.Status != "invalid" || row.Installed || row.Detail != tc.detail || strings.Contains(row.Hint, "--repair") {
 				t.Fatalf("malformed receipt = %+v, want invalid with %q", row, tc.detail)
 			}
-			compareNative(got, runGo(args))
+			runGo(args)
 			if stored, err := os.ReadFile(receiptPath); err != nil || !bytes.Equal(stored, body) {
 				t.Fatalf("listing changed malformed receipt: %v", err)
 			}

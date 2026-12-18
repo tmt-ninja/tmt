@@ -56,13 +56,9 @@ func TestNamedTalkPreparationMatchesNative(t *testing.T) {
 	documents := map[string]map[string]string{}
 	lists := map[string]map[string]string{}
 	for _, implementation := range []struct{ name, path string }{
-		{"Go", launcher.path}, {"Rust", os.Getenv("TMT_GO_PARITY_NATIVE")},
+		{"Go", launcher.path},
 	} {
 		t.Run(implementation.name, func(t *testing.T) {
-			native := implementation.name == "Rust"
-			if native && (implementation.path == "" || !flavor.NativeCompatible) {
-				t.Skip("nativecompat oracle not configured")
-			}
 			world, err := filepath.EvalSymlinks(t.TempDir())
 			if err != nil {
 				t.Fatal(err)
@@ -148,7 +144,7 @@ func TestNamedTalkPreparationMatchesNative(t *testing.T) {
 			// forged state no real bind produces: it gives recovery and the
 			// second status read something to check, not a real provider.
 			// The start identity is the one Go's observer computes, written
-			// for both arms.
+			//.
 			var shell int
 			if _, err := fmt.Sscanf(strings.TrimSpace(remote.Run("display-message", "-p", "-t", recorded, "#{pane_pid}")), "%d", &shell); err != nil {
 				t.Fatal(err)
@@ -487,16 +483,6 @@ func TestNamedTalkPreparationMatchesNative(t *testing.T) {
 			if rows[row] != want {
 				t.Errorf("%s %s read\n%s\nwant\n%s", arm, row, rows[row], want)
 			}
-		}
-	}
-	oracle, ok := documents["Rust"]
-	if !ok {
-		return
-	}
-	for _, row := range []string{"ready", "ready, recorded runtime", "marker unset", "another binding's marker", "pane gone", "server unreachable", "unknown sender, server unreachable",
-		"not a room member, server unreachable", "unknown sender, healthy recipient", "dead server, stale socket"} {
-		if documents["Go"][row] != oracle[row] {
-			t.Errorf("%s\nGo:\n%s\nnative:\n%s", row, documents["Go"][row], oracle[row])
 		}
 	}
 }

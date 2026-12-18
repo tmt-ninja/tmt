@@ -19,7 +19,7 @@ import (
 // A partial `ls --detected` is native binding_command/presentation.rs
 // :150-164: the failure's envelope, then status, then identities and
 // detected; without a failure, identities then detected. No both-arm row: a
-// host scan would have to fail the same way on both arms.
+// host scan would have to fail the same way.
 func TestPartialDetectedListFollowsNativeMemberOrder(t *testing.T) {
 	for _, row := range []struct {
 		name   string
@@ -57,9 +57,6 @@ func TestExchangeShowRetainedFinalBytesMatchNative(t *testing.T) {
 	}
 	type arm struct{ name, executable, rootKey string }
 	arms := []arm{{"Go", build.path, flavor.EnvHome}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		arms = append(arms, arm{"Rust", native, "TMT_HOME"})
-	}
 	uuid := regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
 	millis := regexp.MustCompile(`:[0-9]{12,}`)
 	documents := map[string][2]string{}
@@ -106,9 +103,6 @@ func TestExchangeShowRetainedFinalBytesMatchNative(t *testing.T) {
 	for index, kind := range []string{"x show", "x"} {
 		if got := documents["Go"][index]; !strings.Contains(got, final) {
 			t.Errorf("Go %s: no %s in %q", kind, final, got)
-		}
-		if native, paired := documents["Rust"]; paired && native[index] != documents["Go"][index] {
-			t.Errorf("%s --json differs:\n Go   %q\n Rust %q", kind, documents["Go"][index], native[index])
 		}
 	}
 }

@@ -2,7 +2,6 @@ package tick
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -12,12 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/flavor"
-	"github.com/tmt-ninja/tmt/go/internal/home"
-	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
-	"github.com/tmt-ninja/tmt/go/test/clitest"
-	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
 func privateTimerPlan(t *testing.T, platform string) TimerPlan {
@@ -198,47 +192,5 @@ func TestUserTimerFencesOwnershipAndUncertainManager(t *testing.T) {
 	}
 	if data, err := os.ReadFile(outside); err != nil || string(data) != replacement {
 		t.Fatalf("symlink target changed: %q, %v", data, err)
-	}
-}
-
-func TestTickTimerPreviewMatchesNative(t *testing.T) {
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
-	if native == "" {
-		t.Skip("set TMT_GO_PARITY_NATIVE to a rebuilt native tmt")
-	}
-	world := t.TempDir()
-	root := home.Root{Dir: filepath.Join(world, "state %$&")}
-	config := filepath.Join(world, "config")
-	env := append(tmuxtest.GuardEnv(), "HOME="+world, "XDG_CONFIG_HOME="+config, "TMT_HOME="+root.Dir, "PATH=/usr/bin:/bin")
-	values := map[string]string{"PATH": "/usr/bin:/bin", "XDG_CONFIG_HOME": config}
-	lookup := func(key string) (string, bool) {
-		value, ok := values[key]
-		return value, ok
-	}
-	plan, err := DiscoverTimer(root, native, world, lookup)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Preview is read-only in both executables. No status, install or remove
-	// command runs against a real service manager.
-	result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{Path: native, Args: []string{"tick", "timer", "preview", "--json"},
-		Env: env, Timeout: 10 * time.Second, MaxOut: 256 << 10})
-	var report TimerPreview
-	if err != nil || result.ExitCode != 0 || json.Unmarshal(result.Stdout, &report) != nil {
-		t.Fatalf("native preview = %d %s %s (%v)", result.ExitCode, result.Stdout, result.Stderr, err)
-	}
-	want := plan.Preview()
-	if flavor.EnvHome != "TMT_HOME" {
-		for i := range report.Files {
-			report.Files[i].Contents = strings.ReplaceAll(report.Files[i].Contents, "TMT_HOME", flavor.EnvHome)
-		}
-	}
-	if !reflect.DeepEqual(report, want) {
-		t.Fatalf("native preview = %+v\nGo preview = %+v", report, want)
-	}
-	for _, path := range []string{root.Dir, plan.manifest.Directory} {
-		if _, err := os.Stat(path); !os.IsNotExist(err) {
-			t.Fatalf("preview created %s: %v", path, err)
-		}
 	}
 }

@@ -889,34 +889,6 @@ func TestNativeSchemaExport(t *testing.T) {
 	if _, failure := parse(args[:3]); failure == nil || failure.Code != "USAGE_ERROR" {
 		t.Fatalf("omitting --json must be refused: %v", failure)
 	}
-	t.Run("native-wire", func(t *testing.T) {
-		native := os.Getenv("TMT_GO_PARITY_NATIVE")
-		if native == "" {
-			t.Skip("main Rust executable not configured")
-		}
-		var nativeRecord map[string]json.RawMessage
-		body := runSetupFixtureCommand(t, world, env, native, 0, args...)
-		if err := json.Unmarshal(body, &nativeRecord); err != nil {
-			t.Fatal(err)
-		}
-		var nativeSources []storage.CompiledSchemaSource
-		if err := json.Unmarshal(nativeRecord["source_files"], &nativeSources); err != nil || len(nativeSources) == 0 {
-			t.Fatalf("native source file shape: %v", err)
-		}
-		delete(nativeRecord, "source_files")
-		if nativeEnvelope := envelope(nativeRecord); !reflect.DeepEqual(nativeEnvelope, want) {
-			t.Fatalf("native export envelope = %v, want %v", nativeEnvelope, want)
-		}
-		for i, invalid := range invalidArguments {
-			nativeFailure := runSetupFixtureCommand(t, world, env, native, 1, invalid...)
-			if !bytes.Equal(nativeFailure, failures[i]) {
-				t.Errorf("%v: Go %s, native %s", invalid, failures[i], nativeFailure)
-			}
-		}
-		if repeatedBody := runSetupFixtureCommand(t, world, env, native, 0, repeated...); !bytes.Equal(repeatedBody, body) {
-			t.Fatal("native repeated --source-sha did not keep the last value")
-		}
-	})
 	for _, name := range []string{"state", "xdg", "xdg-data", "xdg-cache", "xdg-state"} {
 		if _, err := os.Lstat(filepath.Join(world, name)); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("export touched %s: %v", name, err)

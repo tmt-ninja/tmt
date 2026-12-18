@@ -198,54 +198,6 @@ func TestWorkspaceRestoreLayoutOnlyUsesPrivateSocketAndReportsRepeat(t *testing.
 		len(repeat.Windows) != 0 || len(repeat.Panes) != 0 {
 		t.Fatalf("repeat duplicated layout: %+v", repeat)
 	}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); native != "" {
-		if !filepath.IsAbs(native) {
-			t.Fatal("native parity binary must be absolute")
-		}
-		nativeServer := tmuxtest.Start(t)
-		nativeRoot := home.Root{Dir: filepath.Join(world, "native")}
-		nativeStore := filepath.Join(nativeRoot.Dir, "workspace", fmt.Sprintf("%x", sha256.Sum256([]byte(nativeServer.Socket))))
-		if err := os.MkdirAll(nativeStore, 0700); err != nil {
-			t.Fatal(err)
-		}
-		snapshot.Server.Socket = nativeServer.Socket
-		if published, err := workspace.PublishRecorded(nativeRoot, snapshot); err != nil || !published {
-			t.Fatalf("native fixture publish = %t, %v", published, err)
-		}
-		bin := filepath.Join(world, "fixture-bin")
-		if err := os.Mkdir(bin, 0700); err != nil {
-			t.Fatal(err)
-		}
-		tmux, err := exec.LookPath("tmux")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Symlink(tmux, filepath.Join(bin, "tmux")); err != nil {
-			t.Fatal(err)
-		}
-		command := exec.CommandContext(t.Context(), native, "workspace", "restore", "--socket", nativeServer.Socket, "--layout-only", "--json")
-		command.Dir = world
-		command.Env = append(tmuxtest.GuardEnv(), "TMT_HOME="+nativeRoot.Dir, "HOME="+world,
-			"XDG_CONFIG_HOME="+filepath.Join(world, "config"), "SHELL=/bin/sh", "PATH="+bin+":/usr/bin:/bin")
-		data, err := clitest.CombinedOutput(command)
-		if err != nil {
-			t.Fatalf("native guarded restore: %v\n%s", err, data)
-		}
-		var nativeReport workspaceRestoreReport
-		if err := json.Unmarshal(data, &nativeReport); err != nil || nativeReport.Status != first.Status ||
-			len(nativeReport.Sessions) != 1 || nativeReport.Sessions[0].Action != "created" ||
-			len(nativeReport.Windows) != 1 || len(nativeReport.Panes) != 2 {
-			t.Fatalf("native restore shape differs: %v\n%s", err, data)
-		}
-		for i := range first.Panes {
-			const format = "#{pane_current_path}|#{pane_width}|#{pane_height}|#{pane_left}|#{pane_top}|#{pane_active}"
-			want := strings.TrimSpace(nativeServer.Run("display-message", "-p", "-t", nativeReport.Panes[i].Native, format))
-			got := strings.TrimSpace(server.Run("display-message", "-p", "-t", first.Panes[i].Native, format))
-			if first.Panes[i].Recorded != nativeReport.Panes[i].Recorded || got != want {
-				t.Fatalf("restored pane %d differs: Go %q, native %q", i, got, want)
-			}
-		}
-	}
 
 	// A separate snapshot can merge into the original, still unbound lone
 	// window. The shared restored window is invocation-owned to both links.
@@ -271,7 +223,6 @@ func TestWorkspaceRestoreLayoutOnlyUsesPrivateSocketAndReportsRepeat(t *testing.
 	if got := strings.TrimSpace(server.Run("list-windows", "-t", "=linked-fixture:", "-F", "#{window_id}")); got != merged.Windows[0].Native {
 		t.Fatalf("linked session has windows %q, want %s", got, merged.Windows[0].Native)
 	}
-
 }
 
 // Linux can expose a split pane's inherited cwd before its child applies -c.
@@ -364,12 +315,9 @@ func TestWorkspaceRestoreRevivesPrivateExternalCommand(t *testing.T) {
 	binary := filepath.Join(t.TempDir(), flavor.Binary)
 	buildPrivateFixture(t, ctx, binary, "../../cmd/tmt")
 	for _, tc := range []struct{ name, executable, homeKey string }{
-		{"go", binary, flavor.EnvHome}, {"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME"},
+		{"go", binary, flavor.EnvHome},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if tc.executable == "" {
-				t.Skip("set TMT_GO_PARITY_NATIVE to a rebuilt native tmt")
-			}
 			world := t.TempDir()
 			root := home.Root{Dir: filepath.Join(world, "state")}
 			t.Setenv("PATH", world+":"+clitest.ToolPath)
@@ -480,12 +428,9 @@ func TestWorkspaceRestoreReportsUnreadableIdentitiesLikeNative(t *testing.T) {
 	binary := filepath.Join(t.TempDir(), flavor.Binary)
 	buildPrivateFixture(t, ctx, binary, "../../cmd/tmt")
 	for _, tc := range []struct{ name, executable, homeKey, database string }{
-		{"go", binary, flavor.EnvHome, home.DatabaseName}, {"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME", "tmt.db"},
+		{"go", binary, flavor.EnvHome, home.DatabaseName},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if tc.executable == "" {
-				t.Skip("set TMT_GO_PARITY_NATIVE to a rebuilt native tmt")
-			}
 			world := t.TempDir()
 			root := home.Root{Dir: filepath.Join(world, "state")}
 			t.Setenv("PATH", world+":"+clitest.ToolPath)

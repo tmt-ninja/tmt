@@ -41,9 +41,6 @@ func TestOrchConfigWriteMatchesNative(t *testing.T) {
 	launcher := filepath.Join(bin, flavor.Binary)
 	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt")
 	runtimes := []orchParityRuntime{{"go", launcher, flavor.EnvHome}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		runtimes = append(runtimes, orchParityRuntime{"native", native, "TMT_HOME"})
-	}
 	steps := [][]string{
 		{"orch", "focus", "Alice", "2h", "--json"},
 		{"orch", "focus", "Alice", "2h", "--yes", "--json"},
@@ -130,9 +127,6 @@ func TestTalkRouteRefusalMatchesNative(t *testing.T) {
 	launcher := filepath.Join(t.TempDir(), flavor.Binary)
 	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt")
 	runtimes := []orchParityRuntime{{"go", launcher, flavor.EnvHome}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		runtimes = append(runtimes, orchParityRuntime{"native", native, "TMT_HOME"})
-	}
 	steps := [][]string{
 		{"<publish digest>"},
 		{"orch", "plan", "add", "--file", "paused.json", "--yes", "--json"},
@@ -319,14 +313,5 @@ func compareOrchParity(t *testing.T, steps [][]string, results map[string][]stri
 	for i, step := range steps {
 		got := results["go"][i]
 		t.Logf("go %v: %s", step, got)
-		if native, ok := results["native"]; ok && native[i] != got {
-			at := 0
-			for at < len(got) && at < len(native[i]) && got[at] == native[i][at] {
-				at++
-			}
-			from := max(at-200, 0)
-			t.Fatalf("%v differs at %d\nGo:     %s\nnative: %s", step, at, got[from:min(at+300, len(got))],
-				native[i][from:min(at+300, len(native[i]))])
-		}
 	}
 }

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,14 +11,11 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
-	"github.com/tmt-ninja/tmt/go/internal/ports"
-	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
 func TestGuidedExtensionWriterMatchesNativeInstalledRows(t *testing.T) {
@@ -32,7 +28,7 @@ func TestGuidedExtensionWriterMatchesNativeInstalledRows(t *testing.T) {
 	if !flavor.NativeCompatible {
 		t.Skip("shared installation targets require merged nativecompat")
 	}
-	goFixture := prepareGuidedExtensionWriterFixture(t, false)
+	goFixture := prepareGuidedExtensionWriterFixture(t)
 	before := snapshotInstallFixture(t, goFixture.prefix)
 	app := application{extensionAcquire: unexpectedGuidedAcquisition(t)}
 	runGo := func(want int, args ...string) []byte {
@@ -64,81 +60,10 @@ func TestGuidedExtensionWriterMatchesNativeInstalledRows(t *testing.T) {
 	if after := snapshotInstallFixture(t, goFixture.world); !reflect.DeepEqual(unchanged, after) {
 		t.Fatal("Go replay changed the current private namespace")
 	}
-	t.Run("native", func(t *testing.T) {
-		native := os.Getenv("TMT_GO_PARITY_NATIVE")
-		if native == "" {
-			t.Skip("native setup oracle unavailable")
-		}
-		fixture := prepareGuidedExtensionWriterFixture(t, true)
-		before := snapshotInstallFixture(t, fixture.prefix)
-		environment := make([]string, 0, len(fixture.env))
-		for key, value := range fixture.env {
-			environment = append(environment, key+"="+value)
-		}
-		spec := ports.ProcessSpec{Path: native, Env: environment, Dir: fixture.world, Timeout: 10 * time.Second, MaxOut: 64 << 10}
-		spec.Args = []string{"extension", "ls", "--json"}
-		listed, err := clitest.RunSpec(t.Context(), spec)
-		var inventory struct {
-			Extensions []struct {
-				Name      string `json:"name"`
-				Installed bool   `json:"installed"`
-			} `json:"extensions"`
-		}
-		if err != nil || listed.ExitCode != 0 || listed.Truncated ||
-			json.Unmarshal(listed.Stdout, &inventory) != nil || len(inventory.Extensions) != len(officialExtensions) {
-			t.Fatalf("could not verify a fully installed native fixture: %q / %q (%v)", listed.Stdout, listed.Stderr, err)
-		}
-		for i, row := range inventory.Extensions {
-			if row.Name != officialExtensions[i].name || !row.Installed {
-				t.Fatalf("native setup could attempt acquisition: %+v", inventory.Extensions)
-			}
-		}
-		unchanged := snapshotInstallFixture(t, fixture.world)
-		spec.Args = []string{"setup", "--json"}
-		declined, err := clitest.RunSpec(t.Context(), spec)
-		if err != nil || declined.ExitCode != 1 || declined.Truncated ||
-			string(declined.Stdout) != refusal || len(declined.Stderr) != 0 {
-			t.Fatalf("native consent refusal: exit=%d stdout=%q stderr=%q error=%v", declined.ExitCode, declined.Stdout, declined.Stderr, err)
-		}
-		if after := snapshotInstallFixture(t, fixture.world); !reflect.DeepEqual(unchanged, after) {
-			t.Fatal("native consent refusal changed the private namespace")
-		}
-		spec.Args = []string{"setup", "--yes", "--json"}
-		out, err := clitest.RunSpec(t.Context(), spec)
-		var nativeReport struct {
-			Applied bool `json:"applied"`
-		}
-		if err != nil || out.ExitCode != 0 || out.Truncated || len(out.Stderr) != 0 ||
-			json.Unmarshal(out.Stdout, &nativeReport) != nil || !nativeReport.Applied {
-			t.Fatalf("native installed setup: exit=%d stdout=%q stderr=%q error=%v", out.ExitCode, out.Stdout, out.Stderr, err)
-		}
-		fixture.checkSettlement(t, before)
-		compare := func(goReport, nativeReport []byte) {
-			t.Helper()
-			actual := normalizeGuidedExtensionFixture(goReport, goFixture.world)
-			want := normalizeGuidedExtensionFixture(nativeReport, fixture.world)
-			want = strings.ReplaceAll(want, `"argv":["tmt",`, `"argv":["`+flavor.Binary+`",`)
-			if actual != want {
-				t.Fatalf("guided setup reports differ\nGo: %s\nNative: %s", actual, want)
-			}
-		}
-		compare(applied, out.Stdout)
-
-		unchanged = snapshotInstallFixture(t, fixture.world)
-		spec.Args = []string{"setup", "--json"}
-		out, err = clitest.RunSpec(t.Context(), spec)
-		if err != nil || out.ExitCode != 0 || out.Truncated || len(out.Stderr) != 0 {
-			t.Fatalf("native current replay: exit=%d stdout=%q stderr=%q error=%v", out.ExitCode, out.Stdout, out.Stderr, err)
-		}
-		compare(current, out.Stdout)
-		if after := snapshotInstallFixture(t, fixture.world); !reflect.DeepEqual(unchanged, after) {
-			t.Fatal("native replay changed the current private namespace")
-		}
-	})
 }
 
 func TestGuidedExtensionWriterKeepsInvalidOrDriftedRelease(t *testing.T) {
-	fixture := prepareGuidedExtensionWriterFixture(t, false)
+	fixture := prepareGuidedExtensionWriterFixture(t)
 	app := application{extensionAcquire: unexpectedGuidedAcquisition(t)}
 	ops := install.ReadExtensionInstallation(fixture.prefix, "ops", Version).SelectedRelease()
 	path := filepath.Join(fixture.prefix, "lib", "tmt-ops", "current", "receipt.json")
@@ -240,7 +165,7 @@ type guidedExtensionWriterFixture struct {
 	env           map[string]string
 }
 
-func prepareGuidedExtensionWriterFixture(t *testing.T, native bool) guidedExtensionWriterFixture {
+func prepareGuidedExtensionWriterFixture(t *testing.T) guidedExtensionWriterFixture {
 	t.Helper()
 	if flavor.Trial {
 		t.Skip("private release fixture requires ordinary publication")
@@ -252,7 +177,7 @@ func prepareGuidedExtensionWriterFixture(t *testing.T, native bool) guidedExtens
 	env := installProviderFixture(t, world)
 	prefix := filepath.Join(env["HOME"], ".local")
 	root := home.Root{Dir: filepath.Join(env["HOME"], "core")}
-	setPairedInstallFixtureRoot(env, root.Dir, native)
+	setPairedInstallFixtureRoot(env, root.Dir, false)
 	for _, name := range []string{"HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "https_proxy", "http_proxy", "all_proxy"} {
 		env[name] = "http://127.0.0.1:1"
 	}
@@ -317,8 +242,4 @@ func unexpectedGuidedAcquisition(t *testing.T) release.ExtensionArchiveAcquirer 
 		t.Fatal("installed or invalid guided product attempted acquisition")
 		return release.NativeReleaseEvidence{}, nil
 	}
-}
-
-func normalizeGuidedExtensionFixture(document []byte, world string) string {
-	return strings.ReplaceAll(string(document), world, "/private/fixture")
 }

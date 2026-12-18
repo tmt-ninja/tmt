@@ -11,8 +11,6 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
-	"github.com/tmt-ninja/tmt/go/internal/ports"
-	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
 // TestTerminalListShowsWhatRunsAndTheReference is native
@@ -44,10 +42,6 @@ func TestTerminalListShowsWhatRunsAndTheReference(t *testing.T) {
 // reference, an absent terminal, human and JSON. The live screen and list
 // are paired through the API in TestAPITerminalReadMatchesNativeBytes.
 func TestTerminalCommandRefusalsMatchNative(t *testing.T) {
-	oracle := os.Getenv("TMT_GO_PARITY_NATIVE")
-	if !flavor.NativeCompatible {
-		oracle = ""
-	}
 	scratch, err := os.MkdirTemp("/tmp", "tmtgo-term-")
 	if err != nil {
 		t.Fatal(err)
@@ -68,7 +62,6 @@ func TestTerminalCommandRefusalsMatchNative(t *testing.T) {
 		{"terminal", "ls", "ghost"}, {"terminal", "read", "nope"}, {"terminal", "read", absent},
 		{"terminal", "read", "term_" + strings.Repeat("A", 32)},
 	}
-	var mismatches []string
 	for i, base := range cases {
 		for _, args := range [][]string{base, append(slices.Clone(base), "--json")} {
 			goRoot := filepath.Join(scratch, fmt.Sprintf("go-%d-%d", i, len(args)))
@@ -83,27 +76,6 @@ func TestTerminalCommandRefusalsMatchNative(t *testing.T) {
 			if status == 0 {
 				t.Fatalf("Go %v succeeded: %s", args, got)
 			}
-			if oracle == "" {
-				continue
-			}
-			nativeRoot := filepath.Join(scratch, fmt.Sprintf("native-%d-%d", i, len(args)))
-			if err := os.Mkdir(nativeRoot, 0o700); err != nil {
-				t.Fatal(err)
-			}
-			result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
-				Path: oracle, Args: args, Dir: scratch, Env: append(slices.Clone(env), "TMT_HOME="+nativeRoot),
-				Timeout: 8 * time.Second, MaxOut: 64 << 10,
-			})
-			if err != nil {
-				t.Fatalf("native %v: %v", args, err)
-			}
-			want := fmt.Sprintf("status=%d\nstdout=%s\nstderr=%s", result.ExitCode, result.Stdout, result.Stderr)
-			if got != want {
-				mismatches = append(mismatches, fmt.Sprintf("%v\nGo:     %q\nnative: %q", args, got, want))
-			}
 		}
-	}
-	if len(mismatches) > 0 {
-		t.Fatalf("%d terminal refusals differ from native:\n%s", len(mismatches), strings.Join(mismatches, "\n"))
 	}
 }

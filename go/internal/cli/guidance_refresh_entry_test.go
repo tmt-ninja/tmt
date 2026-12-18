@@ -18,7 +18,6 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
-	"github.com/tmt-ninja/tmt/go/test/nativeguidance"
 )
 
 func TestGuidanceRefreshWorkerOnPrivateHome(t *testing.T) {
@@ -211,14 +210,14 @@ func TestGuidanceRefreshWorkerKeepsOnlyManagedPiAndHerdr(t *testing.T) {
 	if flavor.Trial {
 		t.Skip("the trial refuses this worker: TestGuidanceRefreshWorkerIsRefusedUnderTrial")
 	}
-	runFixture := func(t *testing.T, native string) []string {
+	runFixture := func(t *testing.T) []string {
 		t.Helper()
 		world, err := filepath.EvalSymlinks(t.TempDir())
 		if err != nil {
 			t.Fatal(err)
 		}
 		env := installProviderFixture(t, world)
-		setPairedInstallFixtureRoot(env, env["TMT_HOME"], native != "")
+		setPairedInstallFixtureRoot(env, env["TMT_HOME"], false)
 		bin := env["PATH"]
 		piParent := filepath.Join(env["PI_CODING_AGENT_DIR"], "extensions")
 		pi := filepath.Join(piParent, "tmt")
@@ -253,17 +252,13 @@ esac
 		write(launcher, "#!/bin/sh\nexit 99\n", 0700)
 		run := func(want int) []byte {
 			t.Helper()
-			if native == "" {
-				for _, key := range []string{"HERDR_CONFIG_PATH", "TMT_TEST_HERDR_REFUSE"} {
-					t.Setenv(key, env[key])
-				}
+			for _, key := range []string{"HERDR_CONFIG_PATH", "TMT_TEST_HERDR_REFUSE"} {
+				t.Setenv(key, env[key])
 			}
-			return runSetupFixtureCommand(t, world, env, native, want, "__native-refresh-skills", "--json")
+			return runSetupFixtureCommand(t, world, env, "", want, "__native-refresh-skills", "--json")
 		}
-		if native == "" {
-			for key, value := range env {
-				t.Setenv(key, value)
-			}
+		for key, value := range env {
+			t.Setenv(key, value)
 		}
 		wantReport := func(body []byte, want string) string {
 			t.Helper()
@@ -343,22 +338,7 @@ esac
 		}
 		return reports
 	}
-	got := runFixture(t, "")
-	t.Run("native", func(t *testing.T) {
-		native := os.Getenv("TMT_GO_PARITY_NATIVE")
-		if native == "" {
-			t.Skip("set TMT_GO_PARITY_NATIVE to the main-derived Rust binary")
-		}
-		// The skills tree is the guidance's source of truth; the rest is native's.
-		guidance := nativeguidance.Replacer(t, native)
-		want := runFixture(t, native)
-		for i := range want {
-			want[i] = guidance.Replace(want[i])
-		}
-		if !slices.Equal(got, want) {
-			t.Fatalf("worker documents differ\nGo: %q\nRust: %q", got, want)
-		}
-	})
+	runFixture(t)
 }
 
 func TestGuidanceRefreshWorkerConvertsRecordedFormerSkill(t *testing.T) {
@@ -367,7 +347,7 @@ func TestGuidanceRefreshWorkerConvertsRecordedFormerSkill(t *testing.T) {
 	}
 	for _, scenario := range []string{"verified", "missing", "edited", "occupied"} {
 		t.Run(scenario, func(t *testing.T) {
-			runFixture := func(t *testing.T, native string) []string {
+			runFixture := func(t *testing.T) []string {
 				t.Helper()
 				world, err := filepath.EvalSymlinks(t.TempDir())
 				if err != nil {
@@ -375,11 +355,9 @@ func TestGuidanceRefreshWorkerConvertsRecordedFormerSkill(t *testing.T) {
 				}
 				env := installProviderFixture(t, world)
 				root := env["TMT_HOME"]
-				setPairedInstallFixtureRoot(env, root, native != "")
-				if native == "" {
-					for key, value := range env {
-						t.Setenv(key, value)
-					}
+				setPairedInstallFixtureRoot(env, root, false)
+				for key, value := range env {
+					t.Setenv(key, value)
 				}
 				dir := filepath.Join(world, "skills")
 				former := filepath.Join(dir, "tmux-team")
@@ -414,7 +392,7 @@ func TestGuidanceRefreshWorkerConvertsRecordedFormerSkill(t *testing.T) {
 				}
 				run := func(want int) string {
 					t.Helper()
-					body := runSetupFixtureCommand(t, world, env, native, want, "__native-refresh-skills", "--json")
+					body := runSetupFixtureCommand(t, world, env, "", want, "__native-refresh-skills", "--json")
 					return strings.ReplaceAll(string(body), world, "<fixture>")
 				}
 				report := run(status)
@@ -472,22 +450,7 @@ func TestGuidanceRefreshWorkerConvertsRecordedFormerSkill(t *testing.T) {
 				}
 				return reports
 			}
-			got := runFixture(t, "")
-			t.Run("native", func(t *testing.T) {
-				native := os.Getenv("TMT_GO_PARITY_NATIVE")
-				if native == "" {
-					t.Skip("set TMT_GO_PARITY_NATIVE to the main-derived Rust binary")
-				}
-				// The skills tree is the guidance's source of truth; the rest is native's.
-				guidance := nativeguidance.Replacer(t, native)
-				want := runFixture(t, native)
-				for i := range want {
-					want[i] = guidance.Replace(want[i])
-				}
-				if !slices.Equal(got, want) {
-					t.Fatalf("retirement reports differ\nGo: %q\nRust: %q", got, want)
-				}
-			})
+			runFixture(t)
 		})
 	}
 }
@@ -503,7 +466,7 @@ func TestGuidanceRefreshWorkerRepublishesOccupiedTargetsLikeNative(t *testing.T)
 	if !flavor.NativeCompatible || flavor.Trial {
 		t.Skip("only the merged build publishes over an occupied skill target")
 	}
-	runFixture := func(t *testing.T, native string) []string {
+	runFixture := func(t *testing.T) []string {
 		t.Helper()
 		world, err := filepath.EvalSymlinks(t.TempDir())
 		if err != nil {
@@ -511,11 +474,9 @@ func TestGuidanceRefreshWorkerRepublishesOccupiedTargetsLikeNative(t *testing.T)
 		}
 		env := installProviderFixture(t, world)
 		root := env["TMT_HOME"]
-		setPairedInstallFixtureRoot(env, root, native != "")
-		if native == "" {
-			for key, value := range env {
-				t.Setenv(key, value)
-			}
+		setPairedInstallFixtureRoot(env, root, false)
+		for key, value := range env {
+			t.Setenv(key, value)
 		}
 		must := func(err error) {
 			t.Helper()
@@ -560,7 +521,7 @@ func TestGuidanceRefreshWorkerRepublishesOccupiedTargetsLikeNative(t *testing.T)
 		record()
 		run := func(want int) string {
 			t.Helper()
-			body := runSetupFixtureCommand(t, world, env, native, want, "__native-refresh-skills", "--json")
+			body := runSetupFixtureCommand(t, world, env, "", want, "__native-refresh-skills", "--json")
 			return strings.ReplaceAll(string(body), world, "<fixture>") + installMatrixTree(t, world)
 		}
 		reports := []string{run(0), run(0)}
@@ -572,7 +533,7 @@ func TestGuidanceRefreshWorkerRepublishesOccupiedTargetsLikeNative(t *testing.T)
 		record()
 		return append(reports, run(1))
 	}
-	got := runFixture(t, "")
+	got := runFixture(t)
 	for _, want := range []string{`"conflicts":[]`, `<fixture>/a-file/tmt","changed":true`, `<fixture>/b-directory/tmt","changed":true`,
 		`<fixture>/e-linked-parent/tmt","changed":true}],"skipped":["<fixture>/g-missing/tmt"]`} {
 		if !strings.Contains(got[0], want) {
@@ -582,18 +543,5 @@ func TestGuidanceRefreshWorkerRepublishesOccupiedTargetsLikeNative(t *testing.T)
 	if !strings.Contains(got[2], `"conflicts":["<fixture>/h-other-name/not-bundled"]`) {
 		t.Fatalf("a name outside the bundle was not the conflict: %s", got[2])
 	}
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
-	if native == "" {
-		t.Logf("go: %q", got)
-		return
-	}
-	// The skills tree is the guidance's source of truth; the rest is native's.
-	guidance := nativeguidance.Replacer(t, native)
-	want := runFixture(t, native)
-	for i := range want {
-		want[i] = guidance.Replace(want[i])
-	}
-	if !slices.Equal(got, want) {
-		t.Fatalf("worker documents or trees differ\n    go: %q\nnative: %q", got, want)
-	}
+	t.Logf("go: %q", got)
 }

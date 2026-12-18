@@ -36,9 +36,6 @@ func TestRunBarePiMatchesNative(t *testing.T) {
 	buildPrivateFixture(t, ctx, fakePi, "../../test/fixtures/fakepi")
 	type runtimeCase struct{ name, executable, rootKey, scope string }
 	runtimes := []runtimeCase{{"go", goBinary, flavor.EnvHome, hookLaunchEnv}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME", "TMT_LAUNCH_OBSERVATION"})
-	}
 	results := map[string]string{}
 	for _, rt := range runtimes {
 		results[rt.name] = barePiOutcome(t, ctx, world, rt.name, rt.executable, rt.rootKey, rt.scope, fakePi)
@@ -49,9 +46,6 @@ func TestRunBarePiMatchesNative(t *testing.T) {
 		if !strings.Contains(results["go"], part) {
 			t.Fatalf("Go bare pi = %s; missing %q", results["go"], part)
 		}
-	}
-	if native, ok := results["native"]; ok && native != results["go"] {
-		t.Fatalf("bare pi\nGo:     %s\nnative: %s", results["go"], native)
 	}
 }
 

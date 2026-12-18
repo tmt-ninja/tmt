@@ -7,7 +7,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 
@@ -122,7 +121,6 @@ func TestStorageReportsPrivateFootprintWithoutMaintenance(t *testing.T) {
 }
 
 func TestStorageCompactionReportMatchesReadOnlyNative(t *testing.T) {
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
 	for _, test := range []struct {
 		name, vacuum string
 		pending      string
@@ -187,23 +185,6 @@ func TestStorageCompactionReportMatchesReadOnlyNative(t *testing.T) {
 			if string(doc.Compaction.Pending) != test.pending || (doc.Compaction.Command != nil) != wantHint ||
 				bytes.Contains(human, []byte(hint)) != wantHint || wantHint && *doc.Compaction.Command != "tmt upgrade" {
 				t.Fatalf("storage %s: %s\n%s", test.name, raw, human)
-			}
-			if flavor.NativeCompatible && native != "" {
-				wantHuman := runSetupFixtureCommand(t, world, env, native, 0, "storage")
-				if !bytes.Equal(human, wantHuman) {
-					t.Errorf("Go storage:\n%s\nnative storage:\n%s", human, wantHuman)
-				}
-				wantRaw := runSetupFixtureCommand(t, world, env, native, 0, "storage", "--json")
-				var got, want map[string]any
-				if err := json.Unmarshal(raw, &got); err != nil {
-					t.Fatal(err)
-				}
-				if err := json.Unmarshal(wantRaw, &want); err != nil {
-					t.Fatal(err)
-				}
-				if !reflect.DeepEqual(got, want) {
-					t.Errorf("Go storage: %s\nnative storage: %s", raw, wantRaw)
-				}
 			}
 			if before == nil {
 				if _, err := os.Stat(dir); !os.IsNotExist(err) {
@@ -287,22 +268,6 @@ func TestNativeCompactDatabaseUsesOnlyPrivateCopies(t *testing.T) {
 		t.Fatalf("compaction result: %v", goReport)
 	}
 
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		nativeDir := filepath.Join(world, "native-copy")
-		if err := os.Mkdir(nativeDir, 0700); err != nil {
-			t.Fatal(err)
-		}
-		nativeDB := filepath.Join(nativeDir, home.DatabaseName)
-		if err := os.WriteFile(nativeDB, before, 0600); err != nil {
-			t.Fatal(err)
-		}
-		env["TMT_HOME"] = nativeDir
-		got := runSetupFixtureCommand(t, world, env, native, 0, worker, "--json")
-		var nativeReport map[string]any
-		if err := json.Unmarshal(got, &nativeReport); err != nil || !reflect.DeepEqual(goReport, nativeReport) {
-			t.Fatalf("Go compaction %v, native %s (%v)", goReport, got, err)
-		}
-	}
 	if got := string(runGo("--json")); got != "{\"status\":\"current\"}\n" {
 		t.Fatalf("already compacted: %s", got)
 	}

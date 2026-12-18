@@ -7,11 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
-	"github.com/tmt-ninja/tmt/go/internal/ports"
-	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
 // TestUpgradeHumanRefusalsMatchNative pairs the human form of the upgrade
@@ -85,30 +82,8 @@ func TestUpgradeHumanRefusalsMatchNative(t *testing.T) {
 	if after := realGuidanceSnapshot(realHome); after != before {
 		t.Fatalf("the Go arm changed the real home's guidance targets:\nbefore %s\nafter  %s", before, after)
 	}
-	oracle := os.Getenv("TMT_GO_PARITY_NATIVE")
-	if oracle == "" {
-		for i, argv := range rows {
-			t.Logf("go: %v -> %s", argv, goAnswers[i])
-		}
-		return
-	}
 	for i, argv := range rows {
-		root, env := world(t)
-		var list []string
-		for name, value := range env {
-			list = append(list, name+"="+value)
-		}
-		res, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
-			Path: oracle, Args: argv, Dir: root, Env: list, Timeout: 8 * time.Second, MaxOut: 128 << 10,
-		})
-		if err != nil {
-			t.Fatalf("native %v: %v", argv, err)
-		}
-		if native := answer(root, res.ExitCode, res.Stdout, res.Stderr, "tmt"); native != goAnswers[i] {
-			t.Errorf("%v differs\n    go: %s\nnative: %s", argv, goAnswers[i], native)
-		}
+		t.Logf("go: %v -> %s", argv, goAnswers[i])
 	}
-	if after := realGuidanceSnapshot(realHome); after != before {
-		t.Fatalf("the native arm changed the real home's guidance targets:\nbefore %s\nafter  %s", before, after)
-	}
+	return
 }

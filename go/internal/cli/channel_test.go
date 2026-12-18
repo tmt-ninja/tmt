@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -17,8 +16,6 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
-	"github.com/tmt-ninja/tmt/go/test/clitest"
-	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
 const (
@@ -146,36 +143,5 @@ func TestChannelInspectAndRecoverAPiEnrollment(t *testing.T) {
 	}
 	if _, err := os.Lstat(record); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("recovery left the Pi record: %v", err)
-	}
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
-	if !flavor.NativeCompatible || native == "" {
-		return
-	}
-	run := func(args []string) (int, map[string]any) {
-		t.Helper()
-		cmd := exec.CommandContext(t.Context(), native, args...)
-		cmd.Env = append(tmuxtest.GuardEnv(), "HOME="+os.Getenv("HOME"), "TMT_HOME="+root.Dir,
-			"XDG_CONFIG_HOME="+os.Getenv("XDG_CONFIG_HOME"), "PATH="+clitest.ToolPath)
-		out, err := clitest.Output(cmd)
-		status := 0
-		var exit *exec.ExitError
-		if errors.As(err, &exit) {
-			status = exit.ExitCode()
-		} else if err != nil {
-			t.Fatal(err)
-		}
-		var doc map[string]any
-		if err := json.Unmarshal(out, &doc); err != nil {
-			t.Fatalf("native %v: %q", args, out)
-		}
-		return status, doc
-	}
-	write()
-	_, goInspected := goJSON(inspect)
-	if status, nativeInspected := run(inspect); status != 0 || !reflect.DeepEqual(nativeInspected, goInspected) {
-		t.Fatalf("native Pi inspection %d\n%+v\nGo\n%+v", status, nativeInspected, goInspected)
-	}
-	if status, nativeRecovered := run(recover); status != 0 || !reflect.DeepEqual(nativeRecovered, want) {
-		t.Fatalf("native Pi recovery %d %+v", status, nativeRecovered)
 	}
 }

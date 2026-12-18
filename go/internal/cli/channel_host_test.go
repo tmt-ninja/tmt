@@ -111,11 +111,7 @@ esac
 	results := map[string]string{}
 	for _, tc := range []struct{ flavor, executable, rootKey string }{
 		{"go", launcher, flavor.EnvHome},
-		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME"},
 	} {
-		if tc.executable == "" || (tc.flavor == "native" && !flavor.NativeCompatible) {
-			continue
-		}
 		private := filepath.Join(world, tc.flavor)
 		home := filepath.Join(private, "home")
 		if err := os.MkdirAll(home, 0700); err != nil {
@@ -224,8 +220,5 @@ esac
 		!strings.Contains(got, `fx7: status=1 {"error":{"code":"RECONCILIATION_FAILED","message":"Driver fixture: External command failed: Exit { code: None, signal: Some(15) }"}}`) ||
 		!strings.Contains(got, `fx6: status=1 {"error":{"code":"RECONCILIATION_FAILED","message":"Driver fixture: resolve-target: the resolved pane ID is outside the declared syntax"}}`) {
 		t.Fatalf("Go channel inspect of an external member:\n%s", got)
-	}
-	if native, ok := results["native"]; ok && native != results["go"] {
-		t.Fatalf("channel inspect external target\nGo:\n%s\nnative:\n%s", results["go"], native)
 	}
 }

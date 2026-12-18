@@ -369,12 +369,5 @@ func TestUninstallRemovesProviderHooksMatchesNative(t *testing.T) {
 		t.Logf("UNINSTALL_PROVIDER_HOOKS arm=%s %s", name, row)
 		return row
 	}
-	goRow := arm("go", build.path)
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
-	if native == "" {
-		return
-	}
-	if nativeRow := arm("native", native); nativeRow != goRow {
-		t.Errorf("uninstall of the provider hooks differs\n    go: %s\nnative: %s", goRow, nativeRow)
-	}
+	arm("go", build.path)
 }

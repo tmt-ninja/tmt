@@ -46,9 +46,6 @@ func TestResumeAfterIndependentlyRecordedSessionMatchesNative(t *testing.T) {
 	}
 	type runtimeCase struct{ name, executable, rootKey string }
 	runtimes := []runtimeCase{{"go", launcher, flavor.EnvHome}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
-	}
 	// Native resume answers the recorded process first in preflight_attached
 	// (run_command/resume.rs:26-64, check_process :66-89), then rechecks it
 	// at launch in can_admit (run.rs:548-566): gone resumes, live and stopped
@@ -81,9 +78,6 @@ func TestResumeAfterIndependentlyRecordedSessionMatchesNative(t *testing.T) {
 				(!strings.Contains(got, "error: The binding changed before launch. No new agent was launched; inspect the member and rerun this command") ||
 					!strings.HasSuffix(got, " runtime=unknown,"+strconv.FormatUint(1<<31, 10))) {
 				t.Errorf("Go %s = %s, want prefix %s", row, results["go"], want[row])
-			}
-			if native, ok := results["native"]; ok && native != results["go"] {
-				t.Errorf("%s\nGo:     %s\nnative: %s", row, results["go"], native)
 			}
 		}
 	}

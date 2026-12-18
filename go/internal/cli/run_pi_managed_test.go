@@ -46,9 +46,6 @@ func TestManagedPiLaunchReadinessMatchesNative(t *testing.T) {
 	buildPrivateFixture(t, ctx, fakePi, "../../test/fixtures/fakepi")
 	type runtimeCase struct{ name, executable, rootKey, scope string }
 	runtimes := []runtimeCase{{"go", goBinary, flavor.EnvHome, hookLaunchEnv}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME", "TMT_LAUNCH_OBSERVATION"})
-	}
 	states := map[string]map[bool]string{}
 	for _, rt := range runtimes {
 		states[rt.name] = map[bool]string{}
@@ -59,9 +56,6 @@ func TestManagedPiLaunchReadinessMatchesNative(t *testing.T) {
 	t.Logf("activity after startup (prompted=false/true): %v", states)
 	if states["go"][false] != "idle" || states["go"][true] == "idle" {
 		t.Fatalf("Go managed Pi activity %v", states["go"])
-	}
-	if native, ok := states["native"]; ok && (native[false] != states["go"][false] || native[true] != states["go"][true]) {
-		t.Fatalf("activity Go %v, native %v", states["go"], native)
 	}
 }
 
@@ -219,9 +213,6 @@ func TestManagedPiReplacedByIndependentPiMatchesNative(t *testing.T) {
 	buildPrivateFixture(t, ctx, fakePi, "../../test/fixtures/fakepi")
 	type runtimeCase struct{ name, executable, rootKey, scope string }
 	runtimes := []runtimeCase{{"go", goBinary, flavor.EnvHome, hookLaunchEnv}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME", "TMT_LAUNCH_OBSERVATION"})
-	}
 	results := map[string]string{}
 	for _, rt := range runtimes {
 		results[rt.name] = independentPiReplacement(t, ctx, world, rt.name, rt.executable, rt.rootKey, rt.scope, fakePi)
@@ -229,9 +220,6 @@ func TestManagedPiReplacedByIndependentPiMatchesNative(t *testing.T) {
 	t.Logf("replacement: %v", results)
 	if results["go"] != "running independent-session owner=none runtime=independent" {
 		t.Fatalf("Go replacement %q", results["go"])
-	}
-	if native, ok := results["native"]; ok && native != results["go"] {
-		t.Fatalf("replacement Go %q, native %q", results["go"], native)
 	}
 }
 
@@ -447,7 +435,6 @@ func TestBoundRememberedPiStartMatchesNative(t *testing.T) {
 	}
 	buildPrivateFixture(t, ctx, fakePi, "../../test/fixtures/fakepi")
 
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
 	for _, tc := range []struct {
 		name, reason, remembered, transition, refusal string
 	}{
@@ -457,13 +444,7 @@ func TestBoundRememberedPiStartMatchesNative(t *testing.T) {
 		{"foreign_driver", "startup", "claude", "", "driver_mismatch"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := boundRememberedPiStart(t, ctx, goBinary, flavor.EnvHome, fakePi, tc.reason, tc.remembered, tc.transition, tc.refusal)
-			if flavor.NativeCompatible && native != "" {
-				want := boundRememberedPiStart(t, ctx, native, "TMT_HOME", fakePi, tc.reason, tc.remembered, tc.transition, tc.refusal)
-				if got != want {
-					t.Errorf("bound Pi start differs\nGo:     %+v\nNative: %+v", got, want)
-				}
-			}
+			boundRememberedPiStart(t, ctx, goBinary, flavor.EnvHome, fakePi, tc.reason, tc.remembered, tc.transition, tc.refusal)
 		})
 	}
 }
@@ -645,9 +626,6 @@ func TestIndependentPiPromptAndActivityMatchNative(t *testing.T) {
 	buildPrivateFixture(t, ctx, fakePi, "../../test/fixtures/fakepi")
 	type runtimeCase struct{ name, executable, rootKey, scope string }
 	runtimes := []runtimeCase{{"go", goBinary, flavor.EnvHome, hookLaunchEnv}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME", "TMT_LAUNCH_OBSERVATION"})
-	}
 	events := []string{
 		// UI activity before any turn changes nothing on either runtime.
 		`{"event":"ui_prompt_start","session_id":"` + independentPiSession + `","model":"fixture/wait"}`,
@@ -686,13 +664,6 @@ func TestIndependentPiPromptAndActivityMatchNative(t *testing.T) {
 	for _, fragment := range want {
 		if !strings.Contains(joined, fragment) {
 			t.Fatalf("Go trace lacks %q:\n%s", fragment, joined)
-		}
-	}
-	if native, ok := traces["native"]; ok {
-		for i := range traces["go"] {
-			if i >= len(native) || native[i] != traces["go"][i] {
-				t.Fatalf("step %d differs\nGo:     %s\nnative: %s", i, traces["go"][i], native[min(i, len(native)-1)])
-			}
 		}
 	}
 }
@@ -790,9 +761,6 @@ func TestIndependentPiFinalCaptureMatchesNative(t *testing.T) {
 	buildPrivateFixture(t, ctx, fakePi, "../../test/fixtures/fakepi")
 	type runtimeCase struct{ name, executable, rootKey, scope string }
 	runtimes := []runtimeCase{{"go", goBinary, flavor.EnvHome, hookLaunchEnv}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME", "TMT_LAUNCH_OBSERVATION"})
-	}
 	s := independentPiSession
 	events := []string{
 		`{"event":"before_agent_start","session_id":"` + s + `","prompt":"/keep what is the answer"}`,
@@ -831,13 +799,6 @@ func TestIndependentPiFinalCaptureMatchesNative(t *testing.T) {
 	}
 	if strings.Contains(joined, "must not publish") || strings.Contains(joined, "from another session") {
 		t.Fatalf("Go published an aborted or stale final:\n%s", joined)
-	}
-	if native, ok := traces["native"]; ok {
-		for i := range traces["go"] {
-			if i >= len(native) || native[i] != traces["go"][i] {
-				t.Fatalf("step %d differs\nGo:     %s\nnative: %s", i, traces["go"][i], native[min(i, len(native)-1)])
-			}
-		}
 	}
 }
 

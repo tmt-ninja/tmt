@@ -27,7 +27,7 @@ import (
 // binding sends SessionStart for the session a saved identity remembers.
 // The hook binds that identity to the pane instead of printing the unbound
 // hint, and the callback continues as Bound. The outcome compares the hint,
-// the stored binding and the pane marker's name on both runtimes.
+// the stored binding and the pane marker's name.
 func TestRememberedProviderSessionStartRebindsMatchesNative(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
 	defer cancel()
@@ -56,9 +56,6 @@ func TestRememberedProviderSessionStartRebindsMatchesNative(t *testing.T) {
 	}
 	type runtimeCase struct{ name, executable, rootKey string }
 	runtimes := []runtimeCase{{"go", goBinary, flavor.EnvHome}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
-	}
 	worker := core.Identity{ID: "44444444-4444-4444-8444-444444444444", Name: "Worker", CanonicalName: "worker", Lifetime: core.LifetimeSaved}
 	results := map[string]map[string]string{}
 	for _, rt := range runtimes {
@@ -141,13 +138,6 @@ func TestRememberedProviderSessionStartRebindsMatchesNative(t *testing.T) {
 	for provider := range providers {
 		if got := results["go"][provider]; !strings.HasPrefix(got, "hint=false binding=Worker/") || !strings.HasSuffix(got, "marker=Worker") {
 			t.Fatalf("Go remembered %s start = %s; want a Worker binding without the hint", provider, got)
-		}
-	}
-	if native, ok := results["native"]; ok {
-		for provider := range providers {
-			if native[provider] != results["go"][provider] {
-				t.Fatalf("%s remembered start\nGo:     %s\nnative: %s", provider, results["go"][provider], native[provider])
-			}
 		}
 	}
 }

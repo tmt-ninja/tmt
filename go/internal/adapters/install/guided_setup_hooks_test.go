@@ -9,13 +9,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime/usage"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
-	"github.com/tmt-ninja/tmt/go/internal/ports"
-	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
 func TestGuidedSetupHookPreviewMatchesNative(t *testing.T) {
@@ -94,62 +91,11 @@ func TestGuidedSetupHookPreviewMatchesNative(t *testing.T) {
 					t.Fatalf("file plan %+v, Pi plan %+v, kept %+v", file, pi.Plan.Preview(), plan.Kept)
 				}
 			}
-			t.Run("native", func(t *testing.T) {
-				stdout, stderr := runNativeGuidedSetupPreview(t, world, paths, tc.requested)
-				if tc.invalidRecord {
-					if !strings.Contains(stderr, "setup record is invalid") || stdout != "" {
-						t.Fatalf("native bad-record refusal: %q / %q", stdout, stderr)
-					}
-					return
-				}
-				if !strings.Contains(stderr, "pass --yes to apply the plan") ||
-					!strings.Contains(stdout, "~/.codex/hooks.json") || !strings.Contains(stdout, "~/.gemini/config/hooks.json") ||
-					strings.Contains(stdout, "~/.claude/settings.json") ||
-					!strings.Contains(stdout, plan.Kept[0].Reason) {
-					t.Fatalf("native preview differs from the hook and kept rows: %q / %q", stdout, stderr)
-				}
-				piChange := "per-launch usage collection off (saved in setup record)"
-				if tc.wantUsage {
-					piChange = "per-launch usage collection on (saved in setup record)"
-				}
-				if strings.Contains(stdout, piChange) != tc.piChanged ||
-					strings.Contains(stdout, "codex: consumption collection is off") == tc.wantUsage ||
-					strings.Contains(stdout, "pi: consumption collection is off") == tc.wantUsage {
-					t.Fatalf("native usage rows differ: %q", stdout)
-				}
-			})
 			if after := snapshotExtensionPrefix(t, world); !reflect.DeepEqual(before, after) {
 				t.Fatal("guided preview changed the private fixture")
 			}
 		})
 	}
-}
-
-func runNativeGuidedSetupPreview(t *testing.T, world string, paths map[string]string, requested *bool) (stdout, stderr string) {
-	t.Helper()
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
-	if native == "" {
-		t.Skip("native setup preview executable unavailable")
-	}
-	env := make([]string, 0, len(paths))
-	for key, value := range paths {
-		env = append(env, key+"="+value)
-	}
-	args := []string{"setup"}
-	if requested != nil {
-		if *requested {
-			args = append(args, "--usage")
-		} else {
-			args = append(args, "--no-usage")
-		}
-	}
-	out, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
-		Path: native, Args: args, Env: env, Dir: world, Timeout: 10 * time.Second, MaxOut: 64 << 10,
-	})
-	if err != nil || out.ExitCode != 1 || out.Truncated {
-		t.Fatalf("native preview: exit=%d stdout=%q stderr=%q error=%v", out.ExitCode, out.Stdout, out.Stderr, err)
-	}
-	return string(out.Stdout), string(out.Stderr)
 }
 
 func TestGuidedSetupClaudeAllowanceMatchesNative(t *testing.T) {
@@ -237,17 +183,6 @@ func TestGuidedSetupClaudeAllowanceMatchesNative(t *testing.T) {
 				(len(plan.Kept) == 1 && len(plan.Files) == 0) != tc.invalidHook {
 				t.Fatalf("guided plan = %+v, allowance = %+v; want %+v (%v)", plan, plan.Allowance, want, err)
 			}
-			t.Run("native", func(t *testing.T) {
-				stdout, stderr := runNativeGuidedSetupPreview(t, world, paths, tc.requested)
-				hasRow := strings.Contains(stdout, "~/.claude/skills/tmt-allowance") &&
-					strings.Contains(stdout, "rate-limit windows")
-				blocked := "Leaves " + mod.target + " as it is: it is not TMT's, so the claude mod is not installed."
-				wantRow := tc.step != "" && tc.step != GuidedAllowanceBlocked
-				if !strings.Contains(stderr, "pass --yes to apply the plan") || hasRow != wantRow ||
-					strings.Contains(stdout, blocked) != (tc.step == GuidedAllowanceBlocked) {
-					t.Fatalf("native allowance row for %q: %q / %q", tc.step, stdout, stderr)
-				}
-			})
 			if after := snapshotExtensionPrefix(t, world); !reflect.DeepEqual(before, after) {
 				t.Fatal("guided allowance preview changed the private fixture")
 			}

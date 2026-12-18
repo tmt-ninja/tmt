@@ -11,7 +11,6 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/skills"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
-	"github.com/tmt-ninja/tmt/go/test/nativeguidance"
 )
 
 func TestGuidedSetupCoreSkillsMatchNative(t *testing.T) {
@@ -64,50 +63,6 @@ func TestGuidedSetupCoreSkillsMatchNative(t *testing.T) {
 	if after := snapshotExtensionPrefix(t, world); !reflect.DeepEqual(before, after) {
 		t.Fatal("Go skill preview changed the private namespace")
 	}
-
-	t.Run("native", func(t *testing.T) {
-		if os.Getenv("TMT_GO_PARITY_NATIVE") == "" {
-			t.Skip("native setup preview executable unavailable")
-		}
-		// Each flavor sees its own exact dangling current link. The isolated
-		// Go build embeds guidance with a different binary and home env name.
-		nativeLink := filepath.Join(root.Dir, "skill-assets", nativeGuidedCoreBundle(t), "tmt-inbox")
-		if nativeLink != goLink {
-			if err := os.Remove(current); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Symlink(nativeLink, current); err != nil {
-				t.Fatal(err)
-			}
-		}
-		before := snapshotExtensionPrefix(t, world)
-		stdout, stderr := runNativeGuidedSetupPreview(t, world, paths, nil)
-		var rows [][]string
-		for line := range strings.Lines(stdout) {
-			fields := strings.Fields(line)
-			if len(fields) != 0 && fields[0] == "skill" {
-				rows = append(rows, fields[1:])
-			}
-		}
-		wantRows := [][]string{
-			{"~/.claude/skills/tmt", "claude"},
-			{"~/.claude/skills/tmt-inbox", "claude;", "replaces", "an", "older", "TMT", "skill", "from", "~/" + foreign},
-			{"~/.agents/skills/tmt", "codex"},
-		}
-		if !strings.Contains(stderr, "pass --yes to apply the plan") || !reflect.DeepEqual(rows, wantRows) {
-			t.Fatalf("native skill rows = %v, want %v\nstdout=%q\nstderr=%q", rows, wantRows, stdout, stderr)
-		}
-		if after := snapshotExtensionPrefix(t, world); !reflect.DeepEqual(before, after) {
-			t.Fatal("native skill preview changed the private namespace")
-		}
-	})
-}
-
-// nativeGuidedCoreBundle is the generation native links its guides from:
-// the pinned release's own bundle, not this tree's.
-func nativeGuidedCoreBundle(t *testing.T) string {
-	t.Helper()
-	return nativeguidance.NativeGeneration(t, os.Getenv("TMT_GO_PARITY_NATIVE"))
 }
 
 func TestGuidedSetupOwnedSkillsMatchNative(t *testing.T) {
@@ -184,28 +139,6 @@ func TestGuidedSetupOwnedSkillsMatchNative(t *testing.T) {
 			} else if err != nil || !reflect.DeepEqual(plan.OwnedSkills, want) {
 				t.Fatalf("guided owned skills = %+v, want %+v (%v)", plan.OwnedSkills, want, err)
 			}
-			t.Run("native", func(t *testing.T) {
-				stdout, stderr := runNativeGuidedSetupPreview(t, world, env, nil)
-				if invalid {
-					if stdout != "" || stderr != "error: "+registryError+"\n" {
-						t.Fatalf("native invalid registry: %q / %q", stdout, stderr)
-					}
-					return
-				}
-				var rows, wantRows []string
-				for line := range strings.Lines(stdout) {
-					fields := strings.Fields(line)
-					if len(fields) == 3 && fields[0] == "skill" && fields[2] == "extension" {
-						rows = append(rows, fields[1])
-					}
-				}
-				for _, skill := range want {
-					wantRows = append(wantRows, "~"+strings.TrimPrefix(skill.Path, userHome))
-				}
-				if !strings.Contains(stderr, "pass --yes to apply the plan") || !reflect.DeepEqual(rows, wantRows) {
-					t.Fatalf("native owned rows = %v, want %v\nstdout=%q\nstderr=%q", rows, wantRows, stdout, stderr)
-				}
-			})
 			if after := snapshotExtensionPrefix(t, world); !reflect.DeepEqual(before, after) {
 				t.Fatal("owned-skill preview changed the private namespace")
 			}

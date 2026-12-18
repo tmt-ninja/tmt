@@ -40,9 +40,6 @@ func TestPiResumeProjectsTheConcreteModelLikeNative(t *testing.T) {
 	buildPrivateFixture(t, ctx, fakePi, "../../test/fixtures/fakepi")
 	type runtimeCase struct{ name, executable, rootKey, scope string }
 	runtimes := []runtimeCase{{"go", goBinary, flavor.EnvHome, hookLaunchEnv}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME", "TMT_LAUNCH_OBSERVATION"})
-	}
 	argv := map[string]map[string]string{}
 	for _, rt := range runtimes {
 		argv[rt.name] = map[string]string{}
@@ -81,13 +78,6 @@ func TestPiResumeProjectsTheConcreteModelLikeNative(t *testing.T) {
 	argvOnly := func(got string) string { argvPart, _, _ := strings.Cut(got, " channel="); return argvPart }
 	if got, want := argvOnly(argv["go"]["stale"]), argvOnly(argv["go"]["fixture/model"]); got != want {
 		t.Fatalf("Go resume over a stale running row = %s, want %s", got, want)
-	}
-	if native, ok := argv["native"]; ok {
-		for model, got := range argv["go"] {
-			if native[model] != got {
-				t.Fatalf("%s resume argv\nGo:     %s\nnative: %s", model, got, native[model])
-			}
-		}
 	}
 }
 

@@ -6,7 +6,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -32,9 +31,6 @@ func TestOrchJobsAndReadsMatchNative(t *testing.T) {
 	launcher := filepath.Join(t.TempDir(), flavor.Binary)
 	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt")
 	runtimes := []orchParityRuntime{{"go", launcher, flavor.EnvHome}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		runtimes = append(runtimes, orchParityRuntime{"native", native, "TMT_HOME"})
-	}
 	job := func(owner, message string) string {
 		owned := ""
 		if owner != "" {
@@ -674,9 +670,6 @@ func TestOrchJobSendMatchesNative(t *testing.T) {
 	launcher := filepath.Join(t.TempDir(), flavor.Binary)
 	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt")
 	runtimes := []orchParityRuntime{{"go", launcher, flavor.EnvHome}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		runtimes = append(runtimes, orchParityRuntime{"native", native, "TMT_HOME"})
-	}
 	// Every row names its operation id: native generates a random one
 	// otherwise, and prints it in previews and refusals.
 	const first, second = "55555555-5555-4555-8555-555555555555", "66666666-6666-4666-8666-666666666666"

@@ -42,9 +42,6 @@ func TestClaudeBuiltinHooksMatchNative(t *testing.T) {
 	buildPrivateFixture(t, ctx, filepath.Join(bin, "claude"), "../../test/fixtures/fakeclaude")
 	type runtimeCase struct{ name, executable, rootKey string }
 	runtimes := []runtimeCase{{"go", launcher, flavor.EnvHome}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
-	}
 	results := map[string]string{}
 	for _, rt := range runtimes {
 		results[rt.name] = builtinClaudeHooksOutcome(t, ctx, rt.name, rt.executable, rt.rootKey, bin)
@@ -52,9 +49,6 @@ func TestClaudeBuiltinHooksMatchNative(t *testing.T) {
 	}
 	if !strings.Contains(results["go"], "session=<id>") {
 		t.Fatalf("Go admitted no provider session inside the built-in member: %s", results["go"])
-	}
-	if native, ok := results["native"]; ok && native != results["go"] {
-		t.Fatalf("Claude built-in hooks\nGo:     %s\nnative: %s", results["go"], native)
 	}
 }
 

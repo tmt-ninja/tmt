@@ -46,9 +46,6 @@ func TestRemoveKeptBuiltinMemberMatchesNative(t *testing.T) {
 	buildPrivateFixture(t, ctx, filepath.Join(bin, "claude"), "../../test/fixtures/fakeclaude")
 	type runtimeCase struct{ name, executable, rootKey string }
 	runtimes := []runtimeCase{{"go", launcher, flavor.EnvHome}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
-	}
 	modes := []string{"plain-ended", "claude-ended", "plain-running", "claude-running"}
 	results := map[string]map[string]string{}
 	for _, rt := range runtimes {
@@ -71,13 +68,6 @@ func TestRemoveKeptBuiltinMemberMatchesNative(t *testing.T) {
 			t.Fatalf("Go rm --force %s changed the running member: %s", mode, results["go"][mode])
 		}
 	}
-	if native, ok := results["native"]; ok {
-		for _, mode := range modes {
-			if native[mode] != results["go"][mode] {
-				t.Fatalf("rm --force %s\nGo:     %s\nnative: %s", mode, results["go"][mode], native[mode])
-			}
-		}
-	}
 }
 
 // TestRemoveBuiltinMemberRightAfterItsProgramExitsMatchesNative: ops.e2e G3
@@ -98,9 +88,6 @@ func TestRemoveBuiltinMemberRightAfterItsProgramExitsMatchesNative(t *testing.T)
 	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt")
 	type runtimeCase struct{ name, executable, rootKey string }
 	runtimes := []runtimeCase{{"go", launcher, flavor.EnvHome}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
-	}
 	const repeats = 5
 	removed := "rm=0 ✓ Removed identity 'Member'; exchanges are retained identities=0 bindings=0 socket=gone"
 	var failures []string

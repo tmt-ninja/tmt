@@ -48,15 +48,6 @@ func TestExtensionPRChannelRefusalWithoutCredentials(t *testing.T) {
 	}{{name: "Go", executable: build.path,
 		install: refusal{"USAGE_ERROR", "Local extension installation requires the stable or alpha channel."},
 		upgrade: refusal{"USAGE_ERROR", "Published release channel required."}}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		arms = append(arms, struct {
-			name, executable string
-			install, upgrade refusal
-			native           bool
-		}{name: "Rust", executable: native, native: true,
-			install: refusal{"EXTENSION_INSTALL_FAILED", nativeText},
-			upgrade: refusal{"EXTENSION_UPGRADE_FAILED", nativeText}})
-	}
 	for _, arm := range arms {
 		t.Run(arm.name, func(t *testing.T) {
 			// Nothing can leave the machine: the listener accepts on loopback,

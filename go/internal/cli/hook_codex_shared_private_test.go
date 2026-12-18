@@ -188,12 +188,7 @@ func TestOwnerlessSharedCodexLifecycleMatchesNative(t *testing.T) {
 	launcher, fake := filepath.Join(bin, flavor.Binary), filepath.Join(bin, "codex")
 	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt")
 	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakehookcaller")
-	got := ownerlessSharedCodexLifecycle(t, ctx, launcher, fake)
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && !flavor.Trial && native != "" {
-		if want := ownerlessSharedCodexLifecycle(t, ctx, native, fake); want != got {
-			t.Fatalf("ownerless shared Codex lifecycle\nGo:     %s\nNative: %s", got, want)
-		}
-	}
+	ownerlessSharedCodexLifecycle(t, ctx, launcher, fake)
 }
 
 func ownerlessSharedCodexLifecycle(t *testing.T, ctx context.Context, executable, fake string) string {

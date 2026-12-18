@@ -170,22 +170,10 @@ func TestDefaultRootCutoverMatchesNative(t *testing.T) {
 	if after := realGuidanceSnapshot(realHome); after != before {
 		t.Fatalf("the Go arm changed the real home's guidance targets:\nbefore %s\nafter  %s", before, after)
 	}
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
-	if native == "" {
-		for _, answer := range goAnswers {
-			t.Logf("go: %s", answer)
-		}
-		return
+	for _, answer := range goAnswers {
+		t.Logf("go: %s", answer)
 	}
-	nativeAnswers := run(t, native, true)
-	if after := realGuidanceSnapshot(realHome); after != before {
-		t.Fatalf("the native arm changed the real home's guidance targets:\nbefore %s\nafter  %s", before, after)
-	}
-	for i, answer := range goAnswers {
-		if want := nativeAnswers[i]; answer != want {
-			t.Errorf("default-root row differs\n    go: %s\n  want: %s", answer, want)
-		}
-	}
+	return
 }
 
 // TestAbsentExtensionCommandsBeforeTheDefaultRootCutover observes what
@@ -286,21 +274,7 @@ func TestAbsentExtensionCommandsBeforeTheDefaultRootCutover(t *testing.T) {
 		}
 	}
 	check("go", goRows)
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
-	if native == "" {
-		t.Logf("go: %s", goRows["rm --json"])
-		return
-	}
-	nativeRows := run(t, native)
-	if after := realGuidanceSnapshot(realHome); after != before {
-		t.Fatalf("the native arm changed the real home's guidance targets:\nbefore %s\nafter  %s", before, after)
-	}
-	check("native", nativeRows)
-	// The refusal as a document: the code is where the arms could differ.
-	t.Logf("go: %s\nnative: %s", goRows["rm --json"], nativeRows["rm --json"])
-	if goRows["rm --json"] != nativeRows["rm --json"] {
-		t.Errorf("the refused removal's JSON document differs\n    go: %s\nnative: %s", goRows["rm --json"], nativeRows["rm --json"])
-	}
+	t.Logf("go: %s", goRows["rm --json"])
 }
 
 // TestExtensionInstallPathsBeforeTheDefaultRootCutover observes the extension
@@ -442,20 +416,6 @@ func TestExtensionInstallPathsBeforeTheDefaultRootCutover(t *testing.T) {
 		`paths=[".config drwx------" ".config/tmux-team drwx------" ".config/tmux-team/tmt.db -rw-------" "bin drwx------"] child=""`; goRows["install --skills"] != want {
 		t.Errorf("go, install --skills before the root cutover\n got: %s\nwant: %s", goRows["install --skills"], want)
 	}
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
-	if native == "" {
-		return
-	}
-	nativeRows := run(t, native)
-	if after := realGuidanceSnapshot(realHome); after != before {
-		t.Fatalf("the native arm changed the real home's guidance targets:\nbefore %s\nafter  %s", before, after)
-	}
-	for _, command := range commands {
-		t.Logf("DEFAULT_ROOT_EXTENSION_INSTALL arm=native %s", nativeRows[command])
-		if goRows[command] != nativeRows[command] {
-			t.Errorf("extension %s before the root cutover differs\n    go: %s\nnative: %s", command, goRows[command], nativeRows[command])
-		}
-	}
 }
 
 // TestManagedExtensionInstallMovesTheDefaultRootFirst is the managed side of
@@ -587,20 +547,9 @@ func TestManagedExtensionInstallMovesTheDefaultRootFirst(t *testing.T) {
 	}
 	goExecutable := filepath.Join(t.TempDir(), "tmt")
 	buildPrivateFixture(t, t.Context(), goExecutable, "../../cmd/tmt")
-	goRow := run(t, "go", goExecutable)
+	run(t, "go", goExecutable)
 	if after := realGuidanceSnapshot(realHome); after != before {
 		t.Fatalf("the Go arm changed the real home's guidance targets:\nbefore %s\nafter  %s", before, after)
-	}
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
-	if native == "" {
-		return
-	}
-	nativeRow := run(t, "native", native)
-	if after := realGuidanceSnapshot(realHome); after != before {
-		t.Fatalf("the native arm changed the real home's guidance targets:\nbefore %s\nafter  %s", before, after)
-	}
-	if goRow != nativeRow {
-		t.Errorf("the managed install before the root cutover differs\n    go: %s\nnative: %s", goRow, nativeRow)
 	}
 }
 

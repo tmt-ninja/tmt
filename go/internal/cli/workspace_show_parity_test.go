@@ -21,9 +21,8 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
-// Paired ports of typescript/test/native/workspace-show.test.ts and
-// workspace-refresh.test.ts. Each subtest runs the unchanged assertions on
-// tmt-go and, with TMT_GO_PARITY_NATIVE, on main-derived native tmt.
+// Ports of typescript/test/native/workspace-show.test.ts and
+// workspace-refresh.test.ts. Each subtest runs the unchanged assertions on tmt.
 
 func (w *cliProcessWorld) store(socket string) string {
 	sum := sha256.Sum256([]byte(socket))
@@ -638,7 +637,7 @@ func TestWorkspaceValueParsersMatchNative(t *testing.T) {
 // a number in a saved workspace document means what JavaScript makes of it. A
 // whole value written 1.0 or 1e3 reads as that integer; a fraction, or a value
 // outside binary64 (read as null), is refused like any malformed document.
-// Every expectation holds on both runtimes.
+// Every expectation holds.
 func TestWorkspaceDocumentsReadNumbersAsJavaScriptDoesLikeNative(t *testing.T) {
 	forEachOfflineRuntime(t, func(t *testing.T, w *cliProcessWorld) {
 		socket := filepath.Join(w.sandbox, "gone-socket")

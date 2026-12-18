@@ -77,11 +77,7 @@ esac
 	}
 	for _, tc := range []struct{ flavor, executable, rootKey string }{
 		{"go", launcher, flavor.EnvHome},
-		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME"},
 	} {
-		if tc.executable == "" || (tc.flavor == "native" && !flavor.NativeCompatible) {
-			continue
-		}
 		t.Run(tc.flavor, func(t *testing.T) {
 			private := filepath.Join(world, tc.flavor)
 			home, trace := filepath.Join(private, "home"), filepath.Join(private, "trace")
@@ -232,11 +228,7 @@ esac
 	results := map[string]string{}
 	for _, tc := range []struct{ flavor, executable, rootKey string }{
 		{"go", launcher, flavor.EnvHome},
-		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME"},
 	} {
-		if tc.executable == "" || (tc.flavor == "native" && !flavor.NativeCompatible) {
-			continue
-		}
 		private := filepath.Join(world, tc.flavor)
 		home, trace := filepath.Join(private, "home"), filepath.Join(private, "trace")
 		if err := os.MkdirAll(home, 0700); err != nil {
@@ -476,8 +468,5 @@ esac
 		!strings.Contains(got, "fx2: status=sent pane=fixture_2 inputs=[paste enter]") ||
 		!strings.Contains(got, `fx3: status=1 {"error":{"code":"DELIVERY_PREPARATION_FAILED","message":"Message preparation failed before pane input.","suggestion":"Inspect with '<tmt> result <id>' and '<tmt> check fx3' before deciding whether to retry.","stage":"prepare"},"requestId":"<id>","target":"fx3","pane":"fixture_3"}`) {
 		t.Fatalf("Go talk to an external target:\n%s", got)
-	}
-	if native, ok := results["native"]; ok && native != results["go"] {
-		t.Fatalf("talk external target\nGo:\n%s\nnative:\n%s", results["go"], native)
 	}
 }

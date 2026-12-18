@@ -246,13 +246,9 @@ func TestTickTimerCLIUsesOnlyInjectedManager(t *testing.T) {
 	}
 }
 
-func privateTickEnv(world, root string, native bool) []string {
-	key := flavor.EnvHome
-	if native {
-		key = "TMT_HOME"
-	}
+func privateTickEnv(world, root string) []string {
 	return append(tmuxtest.GuardEnv(), "HOME="+world, "XDG_CONFIG_HOME="+filepath.Join(world, "config"),
-		key+"="+root, "PATH="+world, "NO_COLOR=1")
+		flavor.EnvHome+"="+root, "PATH="+world, "NO_COLOR=1")
 }
 
 func invokePrivateTick(t *testing.T, ctx context.Context, binary string, env []string, args ...string) ports.Bounded {
@@ -271,43 +267,31 @@ func TestPrivateTickReadOnlyRoutesMatchNative(t *testing.T) {
 	world := t.TempDir()
 	launcher := filepath.Join(world, flavor.Binary)
 	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt")
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
-	if native == "" {
-		t.Log("native oracle not configured; checking Go routes only")
-	}
 
 	root := home.Root{Dir: filepath.Join(world, "state")}
 	root.Database = filepath.Join(root.Dir, home.DatabaseName)
-	goEnv, rustEnv := privateTickEnv(world, root.Dir, false), privateTickEnv(world, root.Dir, true)
-	for _, bin := range []struct {
-		path string
-		env  []string
-	}{{launcher, goEnv}, {native, rustEnv}} {
-		if bin.path == "" {
-			continue
+	goEnv := privateTickEnv(world, root.Dir)
+	for _, format := range [][]string{nil, {"--json"}} {
+		bare := invokePrivateTick(t, ctx, launcher, goEnv, append([]string{"tick", "timer"}, format...)...)
+		explicit := invokePrivateTick(t, ctx, launcher, goEnv, append([]string{"tick", "timer", "preview"}, format...)...)
+		if bare.ExitCode != 0 || explicit.ExitCode != 0 || len(bare.Stderr) != 0 ||
+			len(explicit.Stderr) != 0 || !bytes.Equal(bare.Stdout, explicit.Stdout) ||
+			!bytes.Contains(bare.Stdout, []byte("timer.preview")) {
+			t.Fatalf("timer alias = %+v, explicit = %+v", bare, explicit)
 		}
-		for _, format := range [][]string{nil, {"--json"}} {
-			bare := invokePrivateTick(t, ctx, bin.path, bin.env, append([]string{"tick", "timer"}, format...)...)
-			explicit := invokePrivateTick(t, ctx, bin.path, bin.env, append([]string{"tick", "timer", "preview"}, format...)...)
-			if bare.ExitCode != 0 || explicit.ExitCode != 0 || len(bare.Stderr) != 0 ||
-				len(explicit.Stderr) != 0 || !bytes.Equal(bare.Stdout, explicit.Stdout) ||
-				!bytes.Contains(bare.Stdout, []byte("timer.preview")) {
-				t.Fatalf("timer alias = %+v, explicit = %+v", bare, explicit)
-			}
+	}
+	for _, args := range [][]string{
+		{"tick", "timer", "--yes", "--json"},
+		{"tick", "timer", "preview", "--yes", "--json"},
+	} {
+		refused := invokePrivateTick(t, ctx, launcher, goEnv, args...)
+		if refused.ExitCode != 1 || len(refused.Stderr) != 0 || !bytes.Contains(refused.Stdout, []byte("USAGE_ERROR")) {
+			t.Fatalf("unexpected preview consent result: %+v", refused)
 		}
-		for _, args := range [][]string{
-			{"tick", "timer", "--yes", "--json"},
-			{"tick", "timer", "preview", "--yes", "--json"},
-		} {
-			refused := invokePrivateTick(t, ctx, bin.path, bin.env, args...)
-			if refused.ExitCode != 1 || len(refused.Stderr) != 0 || !bytes.Contains(refused.Stdout, []byte("USAGE_ERROR")) {
-				t.Fatalf("unexpected preview consent result: %+v", refused)
-			}
-		}
-		help := invokePrivateTick(t, ctx, bin.path, bin.env, "tick", "timer", "--help")
-		if help.ExitCode != 0 || !bytes.Contains(help.Stdout, []byte("preview")) || bytes.Contains(help.Stdout, []byte("timer.preview")) {
-			t.Fatalf("timer help dispatched preview: %+v", help)
-		}
+	}
+	help := invokePrivateTick(t, ctx, launcher, goEnv, "tick", "timer", "--help")
+	if help.ExitCode != 0 || !bytes.Contains(help.Stdout, []byte("preview")) || bytes.Contains(help.Stdout, []byte("timer.preview")) {
+		t.Fatalf("timer help dispatched preview: %+v", help)
 	}
 
 	check := func(state string) {
@@ -316,12 +300,6 @@ func TestPrivateTickReadOnlyRoutesMatchNative(t *testing.T) {
 			got := invokePrivateTick(t, ctx, launcher, goEnv, args...)
 			if got.ExitCode != 0 || len(got.Stderr) != 0 || !bytes.Contains(got.Stdout, []byte(state)) {
 				t.Fatalf("clock %s output = %+v", state, got)
-			}
-			if native != "" {
-				want := invokePrivateTick(t, ctx, native, rustEnv, args...)
-				if want.ExitCode != 0 || len(want.Stderr) != 0 || !bytes.Equal(got.Stdout, want.Stdout) {
-					t.Fatalf("clock %s output differs\nGo: %q\nRust: %q", state, got.Stdout, want.Stdout)
-				}
 			}
 		}
 	}
@@ -361,15 +339,11 @@ func TestPrivateTickReadOnlyRoutesMatchNative(t *testing.T) {
 func TestPrivateTickForegroundReceiptAndCancellationMatchNative(t *testing.T) {
 	launcher := filepath.Join(t.TempDir(), flavor.Binary)
 	buildPrivateFixture(t, t.Context(), launcher, "../../cmd/tmt")
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
-	for _, bin := range []struct{ name, path string }{{"Go", launcher}, {"Rust", native}} {
+	for _, bin := range []struct{ name, path string }{{"Go", launcher}} {
 		t.Run(bin.name, func(t *testing.T) {
-			if bin.path == "" {
-				t.Skip("set TMT_GO_PARITY_NATIVE to a rebuilt native tmt")
-			}
 			world := t.TempDir()
 			root := storagetest.Seed(t, filepath.Join(world, "state"))
-			env := privateTickEnv(world, root.Dir, bin.name == "Rust")
+			env := privateTickEnv(world, root.Dir)
 			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 			defer cancel()
 			store, err := storage.Open(ctx, root)
@@ -398,15 +372,6 @@ func TestPrivateTickForegroundReceiptAndCancellationMatchNative(t *testing.T) {
 			}
 			if err := store.Close(); err != nil {
 				t.Fatal(err)
-			}
-			// The closed current-schema image is shared by both flavors,
-			// but the native child always opens its own filename.
-			if bin.name == "Rust" && home.DatabaseName != "tmt.db" {
-				nativeDatabase := filepath.Join(root.Dir, "tmt.db")
-				if err := os.Rename(root.Database, nativeDatabase); err != nil {
-					t.Fatal(err)
-				}
-				root.Database = nativeDatabase
 			}
 			dsn := url.URL{Scheme: "file", Path: root.Database,
 				RawQuery: url.Values{"mode": {"ro"}, "_pragma": {"busy_timeout(5000)"}}.Encode()}

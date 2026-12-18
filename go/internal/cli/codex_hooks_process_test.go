@@ -194,12 +194,6 @@ func TestCodexHooksProcessIndependentThenShared(t *testing.T) {
 			}
 			time.Sleep(20 * time.Millisecond)
 		}
-		// Resume replays the exact session with the model its hooks reported.
-		// Native still grants its state root to the Codex sandbox; Go stopped
-		// requesting filesystem access in #7527 (contracts/driver-protocol-v1.md).
-		if w.executable == os.Getenv("TMT_GO_PARITY_NATIVE") && len(argv) > 3 && reflect.DeepEqual(argv[1:3], []string{"--add-dir", w.root}) {
-			argv = append(argv[:1:1], argv[3:]...)
-		}
 		if len(argv) != 7 || argv[0] != "resume" || argv[1] != "-c" || !strings.Contains(argv[2], " __digest-hook codex --discover-launch") ||
 			!reflect.DeepEqual(argv[3:], []string{"-m", "gpt-5.3-codex", codexHookSession, "--no-daemon"}) {
 			t.Fatalf("resume argv %q", argv)

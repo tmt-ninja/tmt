@@ -283,14 +283,12 @@ func TestLocalExtensionArchiveMatchesNativeValidation(t *testing.T) {
 					}
 				}
 			}
-			var replacementPrefix string
 			if !refused && !flavor.Trial {
 				t.Run("Go replacement retains its exact predecessor", func(t *testing.T) {
-					replacementPrefix = checkGoExtensionReplacement(t, world, product, binary, archive, manifest)
+					checkGoExtensionReplacement(t, world, product, binary, archive, manifest)
 				})
 			}
 
-			var goRepair map[string]any
 			if !refused && !flavor.Trial {
 				t.Run("Go local archive repair", func(t *testing.T) {
 					repairPrefix := filepath.Join(t.TempDir(), "repair-prefix")
@@ -302,93 +300,14 @@ func TestLocalExtensionArchiveMatchesNativeValidation(t *testing.T) {
 						result, err := InstallLocalExtension(t.Context(), product, repairPrefix, archive, manifest, "", "1.2.3", nil)
 						return localRepairProbeResult{Changed: &result.Changed, Version: result.Version}, err
 					}
-					goRepair = checkLocalArchiveRepair(t, repairPrefix, binary, archive, manifest, run, func() {
+					checkLocalArchiveRepair(t, repairPrefix, binary, archive, manifest, run, func() {
 						checkStaleLocalRepair(t, repairPrefix, product, binary, archive, manifest, target)
 					})
 				})
 			}
 
 			// Native gets its own prefix. Only its CLI publishes a valid fixture.
-			if native := os.Getenv("TMT_GO_PARITY_NATIVE"); native != "" {
-				prefix := filepath.Join(world, "native-prefix")
-				nativeInstall := ports.ProcessSpec{
-					Path: native, Dir: world, Timeout: 8 * time.Second, MaxOut: 32 << 10,
-					Args: []string{"extension", "install", product, "--channel", "alpha", "--archive", archive,
-						"--manifest", manifest, "--prefix", prefix, "--yes", "--json"},
-					Env: []string{"HOME=" + filepath.Join(world, "home"), "TMT_HOME=" + filepath.Join(world, "core"),
-						"TMT_GO_HOME=" + filepath.Join(world, "go"), "TMUX_TMPDIR=" + filepath.Join(world, "tmux")},
-				}
-				result, err := clitest.RunSpec(t.Context(), nativeInstall)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if !refused {
-					if result.ExitCode != 0 {
-						t.Fatalf("native fixture failed: %d %s %s", result.ExitCode, result.Stdout, result.Stderr)
-					}
-					installed, err := os.ReadFile(filepath.Join(prefix, "bin", binary))
-					if err != nil || !bytes.Equal(installed, got.files[binary].body) {
-						t.Fatalf("native installed different executable bytes (%v)", err)
-					}
-					if !flavor.Trial {
-						goReceipt := privateExtensionReceipt(t, goPrefix, binary)
-						nativeReceipt := privateExtensionReceipt(t, prefix, binary)
-						if !reflect.DeepEqual(goReceipt, nativeReceipt) {
-							t.Fatalf("Go receipt = %+v, native receipt = %+v", goReceipt, nativeReceipt)
-						}
-						for _, p := range []string{prefix, goPrefix} {
-							if row := ReadExtensionInstallation(p, product, "1.2.3"); row.Version == nil || *row.Version != version || row.Status != "" {
-								t.Fatalf("Go could not inspect %s: %+v", p, row)
-							}
-						}
-						spec := ports.ProcessSpec{
-							Path: native, Dir: world, Timeout: 8 * time.Second, MaxOut: 32 << 10,
-							Args: []string{"extension", "ls", "--prefix", goPrefix, "--json"},
-							Env: []string{"HOME=" + filepath.Join(world, "home"), "TMT_HOME=" + filepath.Join(world, "core"),
-								"TMT_GO_HOME=" + filepath.Join(world, "go"), "TMUX_TMPDIR=" + filepath.Join(world, "tmux")},
-						}
-						listing, err := clitest.RunSpec(t.Context(), spec)
-						var report struct {
-							Extensions []struct {
-								Name, Version string
-								Installed     bool
-							}
-						}
-						if err != nil || listing.ExitCode != 0 || json.Unmarshal(listing.Stdout, &report) != nil ||
-							!slices.ContainsFunc(report.Extensions, func(row struct {
-								Name, Version string
-								Installed     bool
-							}) bool {
-								return row.Name == product && row.Version == version && row.Installed
-							}) {
-							t.Fatalf("native could not inspect Go installation: %s %s (%v)", listing.Stdout, listing.Stderr, err)
-						}
-					}
-					t.Run("native predecessor retention", func(t *testing.T) {
-						checkNativeExtensionPredecessor(t, nativeInstall, prefix, binary, manifest, replacementPrefix)
-					})
-					t.Run("native local archive repair", func(t *testing.T) {
-						nativeRepair := checkNativeExtensionLocalRepair(t, nativeInstall, prefix, binary, archive, manifest)
-						if goRepair != nil && !reflect.DeepEqual(goRepair, nativeRepair) {
-							t.Fatalf("repair receipts differ: native %+v, Go %+v", nativeRepair, goRepair)
-						}
-					})
-					t.Run("same-release replay", func(t *testing.T) {
-						checkPairedLocalExtensionReplay(t, nativeInstall, prefix, goPrefix, product, binary, archive, manifest)
-					})
-				} else {
-					if result.ExitCode != 1 || !bytes.Contains(result.Stdout, []byte(tc.detail)) ||
-						!bytes.Contains(result.Stdout, []byte(`"error"`)) {
-						t.Fatalf("native exit %d, want %q: %s %s", result.ExitCode, tc.detail, result.Stdout, result.Stderr)
-					}
-					if _, err := os.Lstat(prefix); tc.early && !os.IsNotExist(err) {
-						t.Fatalf("native provisioned a prefix for an archive refused before processing (%v)", err)
-					}
-					if _, err := os.Lstat(filepath.Join(prefix, "bin", binary)); !os.IsNotExist(err) {
-						t.Fatalf("rejected native archive published a command (%v)", err)
-					}
-				}
-			} else if !refused && !flavor.Trial {
+			if !refused && !flavor.Trial {
 				t.Run("same-release replay", func(t *testing.T) {
 					checkPairedLocalExtensionReplay(t, ports.ProcessSpec{Dir: world}, "", goPrefix, product, binary, archive, manifest)
 				})
@@ -764,78 +683,6 @@ func snapshotExtensionPrefix(t *testing.T, prefix string) map[string]extensionPr
 	return result
 }
 
-func checkNativeExtensionPredecessor(t *testing.T, spec ports.ProcessSpec, oldPrefix, binary, manifest, goPrefix string) {
-	t.Helper()
-	prefix := filepath.Join(t.TempDir(), "replacement-prefix")
-	spec.Args = slices.Clone(spec.Args)
-	for i, arg := range spec.Args {
-		if arg == oldPrefix {
-			spec.Args[i] = prefix
-		}
-	}
-	namespace := filepath.Join(prefix, "lib", binary)
-	generations := filepath.Join(namespace, "releases")
-	run := func(version string) ports.Bounded {
-		t.Helper()
-		request := extensionFixtureArgs(spec, manifest, extensionManifestVersion(t, manifest, version))
-		got, err := clitest.RunSpec(t.Context(), request)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return got
-	}
-	install := func(version string) string {
-		t.Helper()
-		got := run(version)
-		var report struct {
-			Changed bool
-			Version string
-		}
-		if got.ExitCode != 0 || json.Unmarshal(got.Stdout, &report) != nil || !report.Changed || report.Version != version {
-			t.Fatalf("native install %s = %d %s %s", version, got.ExitCode, got.Stdout, got.Stderr)
-		}
-		current, err := os.Readlink(filepath.Join(namespace, "current"))
-		if err != nil || !strings.HasPrefix(current, "releases/") {
-			t.Fatalf("current = %q (%v)", current, err)
-		}
-		return filepath.Join(namespace, current)
-	}
-	first := install("1.2.3-alpha.4")
-	firstBefore := snapshotExtensionPrefix(t, first)
-	for _, refusal := range []struct{ version, message string }{
-		{"1.2.3-alpha.3", "Native installation does not permit a version downgrade."},
-		{"1.2.3-alpha.4+another-build", "Build metadata alone cannot select a different installed release."},
-	} {
-		before := snapshotExtensionPrefix(t, prefix)
-		got := run(refusal.version)
-		if got.ExitCode != 1 || !bytes.Contains(got.Stdout, []byte(refusal.message)) ||
-			!reflect.DeepEqual(before, snapshotExtensionPrefix(t, prefix)) {
-			t.Fatalf("native refusal for %s = %d %s %s", refusal.version, got.ExitCode, got.Stdout, got.Stderr)
-		}
-	}
-	second := install("1.2.3-alpha.5")
-	if first == second || !reflect.DeepEqual(firstBefore, snapshotExtensionPrefix(t, first)) {
-		t.Fatal("the first replacement did not preserve its exact predecessor")
-	}
-	secondBefore := snapshotExtensionPrefix(t, second)
-	checkSurvivors := seedExtensionRetentionSurvivors(t, generations)
-	third := install("1.2.3-alpha.6")
-	if third == second || !reflect.DeepEqual(secondBefore, snapshotExtensionPrefix(t, second)) {
-		t.Fatal("the second replacement did not preserve its exact predecessor")
-	}
-	if _, err := os.Lstat(first); !os.IsNotExist(err) {
-		t.Fatalf("the older verified release survived native retention (%v)", err)
-	}
-	checkSurvivors()
-	if goPrefix != "" {
-		nativeReceipt := privateExtensionReceipt(t, prefix, binary)
-		goReceipt := privateExtensionReceipt(t, goPrefix, binary)
-		if !reflect.DeepEqual(nativeReceipt, goReceipt) {
-			t.Fatalf("replacement receipts differ: native %+v, Go %+v", nativeReceipt, goReceipt)
-		}
-	}
-}
-
 func seedExtensionRetentionSurvivors(t *testing.T, releases string) func() {
 	t.Helper()
 	damaged := filepath.Join(releases, "91b19dce-ac3b-4db1-ab40-1cd5a477ed56")
@@ -969,29 +816,6 @@ type localRepairProbeResult struct {
 	Changed         *bool
 	RetainedRelease *string
 	Version         string
-}
-
-func checkNativeExtensionLocalRepair(t *testing.T, install ports.ProcessSpec, originalPrefix, binary, archive, manifest string) map[string]any {
-	t.Helper()
-	prefix := filepath.Join(t.TempDir(), "repair-prefix")
-	install = extensionFixtureArgs(install, originalPrefix, prefix)
-	run := func(candidate, metadata string, repairing bool) (localRepairProbeResult, error) {
-		request := extensionFixtureArgs(extensionFixtureArgs(install, archive, candidate), manifest, metadata)
-		if repairing {
-			request.Args = append(slices.Delete(request.Args, 3, 5), "--repair")
-		}
-		got, err := clitest.RunSpec(t.Context(), request)
-		var result localRepairProbeResult
-		if err != nil {
-			return result, err
-		}
-		if got.ExitCode != 0 {
-			return result, fmt.Errorf("native exit %d: %s %s", got.ExitCode, got.Stdout, got.Stderr)
-		}
-		err = json.Unmarshal(got.Stdout, &result)
-		return result, err
-	}
-	return checkLocalArchiveRepair(t, prefix, binary, archive, manifest, run, nil)
 }
 
 func checkLocalArchiveRepair(t *testing.T, prefix, binary, archive, manifest string,

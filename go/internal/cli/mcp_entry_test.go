@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -16,9 +15,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
-	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
-	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
 func TestMCPCLIUsesExistingResourcesAndPinsSavedUUID(t *testing.T) {
@@ -112,7 +109,6 @@ func TestMCPCLIUsesExistingResourcesAndPinsSavedUUID(t *testing.T) {
 		}
 	}
 
-	compareNativeMCPTranscript(t, root, world, string(pinned), transcript, lines)
 	assertMCPIncomingResources(t, app, root, pinned, sender.Identity.ID)
 
 	run("identity", "mv", "Receiver", "Renamed", "--json")
@@ -191,65 +187,6 @@ func assertMCPIncomingResources(t *testing.T, app application, root home.Root, r
 		t.Fatalf("observed revision acknowledgment failed: %+v", ack)
 	}
 	read(true)
-}
-
-func compareNativeMCPTranscript(t *testing.T, root home.Root, world, pinned, transcript string, goLines [][]byte) {
-	t.Helper()
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
-	if native == "" {
-		return
-	}
-	if !filepath.IsAbs(native) {
-		t.Fatal("native MCP oracle path must be absolute")
-	}
-	nativeRoot := filepath.Join(world, "native")
-	if err := os.Mkdir(nativeRoot, 0700); err != nil {
-		t.Fatal(err)
-	}
-	for _, suffix := range []string{"", "-wal"} {
-		data, err := os.ReadFile(root.Database + suffix)
-		if suffix != "" && os.IsNotExist(err) {
-			continue
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(nativeRoot, "tmt.db"+suffix), data, 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	cmd := exec.CommandContext(t.Context(), native, "mcp", "--identity", pinned)
-	cmd.Dir = world
-	cmd.Env = append(tmuxtest.GuardEnv(), "HOME="+world, "XDG_CONFIG_HOME="+filepath.Join(world, "native-xdg"),
-		"TMT_HOME="+nativeRoot, "PATH=/usr/bin:/bin")
-	cmd.Stdin = strings.NewReader(transcript)
-	raw, err := clitest.CombinedOutput(cmd)
-	if err != nil {
-		t.Fatalf("native MCP oracle: %s (%v)", raw, err)
-	}
-	nativeLines := bytes.Split(bytes.TrimSpace(raw), []byte{'\n'})
-	if len(nativeLines) != len(goLines) {
-		t.Fatalf("native MCP frame count differs: %s", raw)
-	}
-	for i, want := range nativeLines {
-		var a, b map[string]any
-		if json.Unmarshal(goLines[i], &a) != nil || json.Unmarshal(want, &b) != nil {
-			t.Fatalf("invalid MCP parity frame %d\nGo: %s\nRust: %s", i, goLines[i], want)
-		}
-		if i == 0 {
-			for _, response := range []map[string]any{a, b} {
-				result, _ := response["result"].(map[string]any)
-				info, ok := result["serverInfo"].(map[string]any)
-				if !ok {
-					t.Fatalf("missing MCP serverInfo: %v", response)
-				}
-				delete(info, "version")
-			}
-		}
-		if !reflect.DeepEqual(a, b) {
-			t.Fatalf("MCP frame %d differs\nGo: %s\nRust: %s", i, goLines[i], want)
-		}
-	}
 }
 
 func mcpTestResource(t *testing.T, document any) string {

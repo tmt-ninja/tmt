@@ -40,11 +40,8 @@ func TestOfflineOpsActivationMatchesNative(t *testing.T) {
 	requires, requiresManifest := offlineActivationArchive(t, world, "requires-newer", target, "1.2.3", binary, binary, artifact, "refused",
 		extensionArchiveTestEntry{name: extensionUsesFile, body: `{"version":1,"uses":[],"requiresCli":">=999.0.0"}`, mode: 0644})
 	var goReceipts []map[string]any
-	for _, rt := range []struct{ name, path string }{{"go", command}, {"native", os.Getenv("TMT_GO_PARITY_NATIVE")}} {
+	for _, rt := range []struct{ name, path string }{{"go", command}} {
 		t.Run(rt.name, func(t *testing.T) {
-			if rt.path == "" {
-				t.Skip("native installer oracle unavailable")
-			}
 			root := filepath.Join(world, rt.name)
 			prefix := filepath.Join(root, "prefix")
 			run := func(installPrefix, archive, manifest string, extra ...string) ports.Bounded {
@@ -184,11 +181,8 @@ func TestOfflineExtensionProductsMatchNative(t *testing.T) {
 			body := []byte("offline private " + tc.product + " payload")
 			archive, manifest := offlineActivationArchive(t, world, "private-"+tc.product, target, "1.2.3", binary, binary, body, "notices", tc.files...)
 			var goReceipt map[string]any
-			for _, rt := range []struct{ name, path string }{{"go", command}, {"native", os.Getenv("TMT_GO_PARITY_NATIVE")}} {
+			for _, rt := range []struct{ name, path string }{{"go", command}} {
 				t.Run(rt.name, func(t *testing.T) {
-					if rt.path == "" {
-						t.Skip("native installer oracle unavailable")
-					}
 					root := filepath.Join(world, tc.product+"-"+rt.name)
 					prefix := filepath.Join(root, "prefix")
 					home, config := filepath.Join(root, "home"), filepath.Join(root, "config")

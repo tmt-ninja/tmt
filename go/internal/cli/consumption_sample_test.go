@@ -11,11 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
-	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
@@ -28,9 +26,6 @@ func TestUsageSampleWorkerAdmitsExactPrivateCodexSource(t *testing.T) {
 		t.Fatal(build.err)
 	}
 	t.Run("Go", func(t *testing.T) { verifyUsageSampleWorker(t, build.path) })
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		t.Run("native", func(t *testing.T) { verifyUsageSampleWorker(t, native) })
-	}
 }
 
 func verifyUsageSampleWorker(t *testing.T, executable string) {
@@ -206,7 +201,7 @@ func TestAllowanceIntakePublishesNativeBytes(t *testing.T) {
 		}
 	}
 	payload := []byte(`{"rateLimits":[{"kind":"seven_day","percentUsed":42.25,"resetsAt":"2099-12-02T00:00:00Z"},{"kind":"five_hour","percentUsed":12,"resetsAt":"2099-12-01T00:00:00Z"}]}`)
-	run := func(executable, root string, native bool, stdin []byte) {
+	run := func(executable, root string, stdin []byte) {
 		t.Helper()
 		var childEnv = append(tmuxtest.GuardEnv(), "TMT_GO_HOME="+goRoot)
 		for key, value := range env {
@@ -214,7 +209,7 @@ func TestAllowanceIntakePublishesNativeBytes(t *testing.T) {
 				childEnv = append(childEnv, key+"="+value)
 			}
 		}
-		if native || flavor.NativeCompatible {
+		if flavor.NativeCompatible {
 			childEnv = append(childEnv, "TMT_HOME="+root)
 		} else {
 			childEnv = append(childEnv, "TMT_HOME="+nativeRoot)
@@ -228,11 +223,11 @@ func TestAllowanceIntakePublishesNativeBytes(t *testing.T) {
 		}
 	}
 	path := filepath.Join(goRoot, "claude", "allowance.json")
-	run(build.path, goRoot, false, make([]byte, 4097))
+	run(build.path, goRoot, make([]byte, 4097))
 	if _, err := os.Lstat(path); !os.IsNotExist(err) {
 		t.Fatalf("oversized intake published a file: %v", err)
 	}
-	run(build.path, goRoot, false, payload)
+	run(build.path, goRoot, payload)
 	generated, err := os.ReadFile(path)
 	if err != nil || !bytes.Contains(generated, []byte(`"usedPercent":12.0`)) {
 		t.Fatalf("Go callback did not publish the observation: %v", err)
@@ -240,31 +235,4 @@ func TestAllowanceIntakePublishesNativeBytes(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(goRoot, flavor.DatabaseName)); !os.IsNotExist(err) {
 		t.Fatalf("intake created SQLite: %v", err)
 	}
-	t.Run("native", func(t *testing.T) {
-		native := os.Getenv("TMT_GO_PARITY_NATIVE")
-		if !flavor.NativeCompatible || native == "" {
-			t.Skip("native-compatible oracle unavailable")
-		}
-		run(native, nativeRoot, true, payload)
-		want, err := os.ReadFile(filepath.Join(nativeRoot, "claude", "allowance.json"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		var wire struct {
-			Accounts map[string]core.UsageRateLimits `json:"accounts"`
-		}
-		if err := json.Unmarshal(want, &wire); err != nil {
-			t.Fatal(err)
-		}
-		fixedRoot := home.Root{Dir: filepath.Join(world, "fixed-clock")}
-		input := func() ([]byte, error) { return payload, nil }
-		now := func() uint64 { return wire.Accounts["fake-account"].ObservedAtMs }
-		if err := claude.ReceiveAllowance(fixedRoot, env["HOME"], config, input, now); err != nil {
-			t.Fatal(err)
-		}
-		got, err := os.ReadFile(filepath.Join(fixedRoot.Dir, "claude", "allowance.json"))
-		if err != nil || !bytes.Equal(got, want) {
-			t.Fatalf("fixed-clock Go: %s\nnative: %s\n%v", got, want, err)
-		}
-	})
 }

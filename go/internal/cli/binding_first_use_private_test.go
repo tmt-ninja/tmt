@@ -23,7 +23,7 @@ import (
 // TestTwoFirstBindsOnAFreshServerMatchNative pins native
 // ensure_server_id_on (tmux/mod.rs:454-506) through the command: two binds
 // released together in two panes of a private tmux server that has no
-// server ID yet both succeed, on both arms, under one server ID. The loser
+// server ID yet both succeed, under one server ID. The loser
 // of the set-only-if-unset race adopts the winner's ID; before this, Go's
 // bind answered "Could not verify the identity binding." for it. The race
 // itself is forced in adapters/tmux TestTwoFirstCommandsAgreeOnOneServerID;
@@ -45,9 +45,6 @@ func TestTwoFirstBindsOnAFreshServerMatchNative(t *testing.T) {
 	}
 	type runtimeCase struct{ name, executable string }
 	runtimes := []runtimeCase{{"go", launcher}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		runtimes = append(runtimes, runtimeCase{"native", native})
-	}
 	const want = "Left=0 Right=0 bindings=2 servers=1"
 	for _, rt := range runtimes {
 		for round := range 4 {

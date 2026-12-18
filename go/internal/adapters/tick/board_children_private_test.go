@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"context"
 	"maps"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -17,7 +16,6 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
-	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
@@ -84,18 +82,11 @@ func TestPrivateBoardChildrenEndWithTheirOwnChildrenMatchNative(t *testing.T) {
 	if body, err := clitest.FixtureBuild(t.Context(), append(build, "../../../cmd/tmt")...).CombinedOutput(); err != nil {
 		t.Fatalf("build private Core: %v\n%s", err, body)
 	}
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
-	for _, bin := range []struct{ name, path string }{{"Go", launcher}, {"Rust", native}} {
+	for _, bin := range []struct{ name, path string }{{"Go", launcher}} {
 		t.Run(bin.name, func(t *testing.T) {
-			if bin.path == "" {
-				t.Skip("set TMT_GO_PARITY_NATIVE to a rebuilt native tmt")
-			}
 			world := t.TempDir()
 			root := storagetest.Seed(t, filepath.Join(world, "state"))
 			rootEnv := flavor.EnvHome
-			if bin.name == "Rust" {
-				rootEnv = "TMT_HOME"
-			}
 			env := append(tmuxtest.GuardEnv(), "HOME="+world, "XDG_CONFIG_HOME="+filepath.Join(world, "config"),
 				rootEnv+"="+root.Dir, "PATH="+world, "NO_COLOR=1")
 			ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
@@ -117,11 +108,6 @@ func TestPrivateBoardChildrenEndWithTheirOwnChildrenMatchNative(t *testing.T) {
 			}
 			if closeErr := store.Close(); err != nil || closeErr != nil {
 				t.Fatalf("fixture: %v, %v", err, closeErr)
-			}
-			if bin.name == "Rust" && home.DatabaseName != "tmt.db" {
-				if err := os.Rename(root.Database, filepath.Join(root.Dir, "tmt.db")); err != nil {
-					t.Fatal(err)
-				}
 			}
 			start := func(stdin bool, args ...string) (*exec.Cmd, func() error, <-chan error, *bytes.Buffer) {
 				t.Helper()

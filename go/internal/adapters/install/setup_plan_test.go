@@ -6,10 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
-
-	"github.com/tmt-ninja/tmt/go/internal/ports"
-	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
 func TestSetupPlanPreservesOpaqueSettingsAndReversesNativeInsertion(t *testing.T) {
@@ -48,43 +44,6 @@ func TestSetupPlanPreservesOpaqueSettingsAndReversesNativeInsertion(t *testing.T
 			removed, used, err := planSetupDocument(next, test.provider, path, true, true)
 			if err != nil || !used || !bytes.Equal(removed, original) {
 				t.Fatalf("removed bytes = %s, want %s, used = %v (%v)", removed, original, used, err)
-			}
-
-			native := os.Getenv("TMT_GO_PARITY_NATIVE")
-			if native == "" {
-				return
-			}
-			if err := os.WriteFile(settings, original, 0600); err != nil {
-				t.Fatal(err)
-			}
-			run := func(flags ...string) []byte {
-				t.Helper()
-				args := append([]string{"setup", test.provider, "--json", "--yes"}, flags...)
-				result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
-					Path: native, Dir: world, Args: args, Timeout: 8 * time.Second, MaxOut: 65_536,
-					Env: []string{
-						"HOME=" + home, "PATH=" + bin, "TMT_HOME=" + filepath.Join(world, "native"),
-						"TMT_GO_HOME=" + filepath.Join(world, "go"), "TMUX_TMPDIR=" + tmux,
-						"XDG_CONFIG_HOME=" + filepath.Join(world, "xdg"), "XDG_DATA_HOME=" + filepath.Join(world, "data"),
-						"XDG_STATE_HOME=" + filepath.Join(world, "state"), "XDG_CACHE_HOME=" + filepath.Join(world, "cache"),
-						"CLAUDE_CONFIG_DIR=" + filepath.Join(world, "claude"), "CODEX_HOME=" + filepath.Join(world, "codex"),
-						"PI_CODING_AGENT_DIR=" + filepath.Join(world, "pi"), "PREFIX=" + filepath.Join(world, "prefix"),
-					},
-				})
-				if err != nil || result.ExitCode != 0 {
-					t.Fatalf("native %v = %v, %d %s %s", args, err, result.ExitCode, result.Stdout, result.Stderr)
-				}
-				body, err := os.ReadFile(settings)
-				if err != nil {
-					t.Fatal(err)
-				}
-				return body
-			}
-			if actual := run("--no-usage"); !bytes.Equal(actual, next) {
-				t.Fatalf("native add differs\nGo: %s\nRust: %s", next, actual)
-			}
-			if actual := run("--remove"); !bytes.Equal(actual, removed) {
-				t.Fatalf("native removal differs\nGo: %s\nRust: %s", removed, actual)
 			}
 		})
 	}

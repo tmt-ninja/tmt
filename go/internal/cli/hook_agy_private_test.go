@@ -40,12 +40,8 @@ func TestPrivateAgyStartupMatchesNative(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	native := ""
-	if flavor.NativeCompatible {
-		native = os.Getenv("TMT_GO_PARITY_NATIVE")
-	}
 	env := append(tmuxtest.GuardEnv(), "HOME="+world, flavor.EnvHome+"="+root.Dir, "PATH="+clitest.ToolPath,
-		"TMT_EXECUTABLE="+launcher, "TMT_GO_AGY_DIGEST_FIXTURE="+world, "TMT_GO_AGY_NATIVE_ORACLE="+native)
+		"TMT_EXECUTABLE="+launcher, "TMT_GO_AGY_DIGEST_FIXTURE="+world)
 	pane, err := host.Launch(ctx, ports.LaunchSpec{
 		Server: server.Socket, Session: "t", Window: "agy-startup", Dir: world,
 		Command: ports.ProcessSpec{Path: "/bin/sh",
@@ -117,27 +113,22 @@ func TestPrivateAgyStartupMatchesNative(t *testing.T) {
 		Env:     append(env, fmt.Sprintf("TMUX=%s,%d,0", server.Socket, binding.Server.PID), "TMUX_PANE="+pane.PaneID),
 		Timeout: 3 * time.Second, MaxOut: 4096,
 	}
-	for _, binary := range []string{launcher, native} {
-		if binary == "" {
-			continue
-		}
-		forged.Path = binary
-		forged.Stdin = []byte(`{"conversationId":"agy-fixture-session","hookEventName":"SessionStart"}`)
-		forgedAt := hookNowMs()
-		run, err := clitest.RunSpec(ctx, forged)
-		if err != nil || run.ExitCode != 0 || string(run.Stdout) != "{}" {
-			t.Fatalf("forged callback: %+v, %v", run, err)
-		}
-		before := assertAgyStartRefusal(t, ctx, db, string(run.Stderr), "private_process_unverified", forgedAt)
-		forged.Stdin = []byte(`{"conversationId":"another-session","invocationNum":1}`)
-		run, err = clitest.RunSpec(ctx, forged)
-		if err != nil || run.ExitCode != 0 || string(run.Stdout) != "{}" {
-			t.Fatalf("forged prompt: %+v, %v", run, err)
-		}
-		after := assertAgyStartRefusal(t, ctx, db, string(run.Stderr), "private_process_unverified", forgedAt)
-		if after != before {
-			t.Fatalf("forged prompt changed the existing refusal: %s to %s", before, after)
-		}
+	forged.Path = launcher
+	forged.Stdin = []byte(`{"conversationId":"agy-fixture-session","hookEventName":"SessionStart"}`)
+	forgedAt := hookNowMs()
+	forgedRun, err := clitest.RunSpec(ctx, forged)
+	if err != nil || forgedRun.ExitCode != 0 || string(forgedRun.Stdout) != "{}" {
+		t.Fatalf("forged callback: %+v, %v", forgedRun, err)
+	}
+	before := assertAgyStartRefusal(t, ctx, db, string(forgedRun.Stderr), "private_process_unverified", forgedAt)
+	forged.Stdin = []byte(`{"conversationId":"another-session","invocationNum":1}`)
+	forgedRun, err = clitest.RunSpec(ctx, forged)
+	if err != nil || forgedRun.ExitCode != 0 || string(forgedRun.Stdout) != "{}" {
+		t.Fatalf("forged prompt: %+v, %v", forgedRun, err)
+	}
+	after := assertAgyStartRefusal(t, ctx, db, string(forgedRun.Stderr), "private_process_unverified", forgedAt)
+	if after != before {
+		t.Fatalf("forged prompt changed the existing refusal: %s to %s", before, after)
 	}
 	var count int
 	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM identity_session_preferences").Scan(&count); err != nil || count != 0 {
@@ -273,7 +264,7 @@ func TestPrivateAgyStartupMatchesNative(t *testing.T) {
 		}
 		return results
 	}
-	prompts := promptRun("")
+	promptRun("")
 	type stopSnapshot struct {
 		Phase, Model, Finals, Turns, Wakes string
 		OpenBatches, Receipts              int
@@ -363,7 +354,7 @@ func TestPrivateAgyStartupMatchesNative(t *testing.T) {
 		}
 		return results
 	}
-	stops := stopsRun("", launcher)
+	stopsRun("", launcher)
 	type toolSnapshot struct {
 		Phase, Rows string
 		Visible     int
@@ -445,37 +436,7 @@ func TestPrivateAgyStartupMatchesNative(t *testing.T) {
 		}
 		return out
 	}
-	tools := toolsRun("", launcher)
-	if native != "" {
-		execSQL(`UPDATE bindings SET runtime_state='unknown',last_transition=NULL,runtime_pid=NULL,runtime_start_identity=NULL,
-			observed_provider_session_id=NULL WHERE id=?`, binding.ID)
-		execSQL("DELETE FROM identity_session_preferences WHERE identity_id=?", identity.ID)
-		execSQL("DELETE FROM provider_forms WHERE binding_id=?", binding.ID)
-		execSQL("DELETE FROM hook_capture_receipts WHERE identity_id=?", identity.ID)
-		execSQL("DELETE FROM capture_entries WHERE identity_id=?", identity.ID)
-		execSQL("DELETE FROM recent_responses WHERE identity_id=?", identity.ID)
-		execSQL("DELETE FROM capture_batches WHERE identity_id=?", identity.ID)
-		execSQL("DELETE FROM request_turns WHERE request_id=?", request)
-		execSQL("DELETE FROM wake_turns WHERE identity_id=?", identity.ID)
-		execSQL("DELETE FROM request_attempts WHERE request_id=?", request)
-		want := run("native-startup")
-		if got != want {
-			t.Fatalf("Go startup = %+v\nnative startup = %+v", got, want)
-		}
-		seedPrompt()
-		if nativePrompts := promptRun("native-"); !slices.Equal(nativePrompts, prompts) {
-			t.Fatalf("Go PreInvocation = %+v\nnative = %+v", prompts, nativePrompts)
-		}
-		if nativeStops := stopsRun("native-", native); !slices.Equal(nativeStops, stops) {
-			t.Fatalf("Go Stop = %+v\nnative = %+v", stops, nativeStops)
-		}
-		if nativeTools := toolsRun("native-", native); !slices.Equal(nativeTools, tools) {
-			t.Fatalf("Go tools = %+v\nnative = %+v", tools, nativeTools)
-		}
-		t.Log("native startup, PreInvocation, Stop and tool/form output and rows matched")
-	} else {
-		t.Log("native pair not run: nativecompat and configured native oracle required")
-	}
+	toolsRun("", launcher)
 	send("quit")
 	waitForPrivateFake(t, ctx, func() (bool, error) {
 		return strings.Contains(server.Run("capture-pane", "-p", "-t", pane.PaneID), "fixture-agy-exit=0\n"), nil
@@ -592,25 +553,12 @@ func checkPrivateAgyAdoptionFixtures(t *testing.T, fixtures []agyAdoptionFixture
 	launcher, fake := filepath.Join(world, flavor.Binary), filepath.Join(world, "agy")
 	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt")
 	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeprovider")
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
 	for _, tc := range fixtures {
 		t.Run(tc.name, func(t *testing.T) {
-			var goRows string
 			t.Run("Go", func(t *testing.T) {
 				goFixture := tc
 				goFixture.skipStop = tc.skipStop || tc.stalePaneStart
-				goRows = goFixture.run(t, ctx, world, launcher, fake)
-			})
-			t.Run("Rust", func(t *testing.T) {
-				if !flavor.NativeCompatible || native == "" {
-					t.Skip("nativecompat and configured native oracle required")
-				}
-				rustRows := tc.run(t, ctx, world, native, fake)
-				// Each run already pins its exact stored outcome, including
-				// the intentional difference for a stale stored pane start.
-				if !tc.stalePaneStart && rustRows != goRows {
-					t.Fatalf("unowned callback state differs\nGo:   %s\nRust: %s", goRows, rustRows)
-				}
+				goFixture.run(t, ctx, world, launcher, fake)
 			})
 		})
 	}

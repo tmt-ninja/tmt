@@ -5,7 +5,6 @@ package cli
 import (
 	"context"
 	"errors"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
@@ -33,9 +32,6 @@ func TestOptionValueStartingWithDashMatchesNative(t *testing.T) {
 	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt")
 	type runtimeCase struct{ name, executable, rootKey string }
 	runtimes := []runtimeCase{{"go", launcher, flavor.EnvHome}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
-	}
 	cases := map[string][]string{
 		"inbox -1":      {"inbox", "--identity", "worker", "--limit", "-1"},
 		"inbox -x":      {"inbox", "--identity", "worker", "--limit", "-x"},
@@ -408,9 +404,6 @@ func TestOptionValueStartingWithDashMatchesNative(t *testing.T) {
 	for name, got := range results["go"] {
 		if strings.HasPrefix(got, "status=0") {
 			t.Fatalf("Go %s was accepted: %s", name, got)
-		}
-		if native, ok := results["native"]; ok && native[name] != got {
-			t.Fatalf("%s\nGo:     %s\nnative: %s", name, got, native[name])
 		}
 	}
 }

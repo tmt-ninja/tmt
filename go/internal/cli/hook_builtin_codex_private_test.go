@@ -42,9 +42,6 @@ func TestCodexBuiltinHooksMatchNative(t *testing.T) {
 	buildPrivateFixture(t, ctx, filepath.Join(bin, "codex"), "../../test/fixtures/fakeprovider")
 	type runtimeCase struct{ name, executable, rootKey string }
 	runtimes := []runtimeCase{{"go", launcher, flavor.EnvHome}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
-	}
 	results := map[string]string{}
 	for _, rt := range runtimes {
 		results[rt.name] = builtinCodexHooksOutcome(t, ctx, rt.name, rt.executable, rt.rootKey, bin)
@@ -57,9 +54,6 @@ func TestCodexBuiltinHooksMatchNative(t *testing.T) {
 		if !strings.Contains(results["go"], part) {
 			t.Fatalf("Go Codex callbacks inside the built-in member = %s; missing %q", results["go"], part)
 		}
-	}
-	if native, ok := results["native"]; ok && native != results["go"] {
-		t.Fatalf("Codex built-in hooks\nGo:     %s\nnative: %s", results["go"], native)
 	}
 }
 

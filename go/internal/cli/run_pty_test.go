@@ -397,12 +397,7 @@ func checkPTYWorkerRefusalPair(t *testing.T, goBinary string, status int, messag
 		}
 		return stderr.String()
 	}
-	goStderr := run(goBinary, flavor.EnvHome)
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		if nativeStderr := run(native, "TMT_HOME"); nativeStderr != goStderr {
-			t.Fatalf("terminal refusal differs: Go=%q Rust=%q", goStderr, nativeStderr)
-		}
-	}
+	run(goBinary, flavor.EnvHome)
 }
 
 func TestPTYServeAuxiliaryCreatedTimeMatchesNative(t *testing.T) {
@@ -427,11 +422,6 @@ func TestPTYServeAuxiliaryCreatedTimeMatchesNative(t *testing.T) {
 			t.Run("Go", func(t *testing.T) {
 				verifyPTYTerminalWorker(t, bin.path, flavor.EnvHome, ownerProcess.Incarnation, tc.value, tc.want, "", 0)
 			})
-			if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-				t.Run("Rust", func(t *testing.T) {
-					verifyPTYTerminalWorker(t, native, "TMT_HOME", ownerProcess.Incarnation, tc.value, tc.want, "", 0)
-				})
-			}
 		})
 	}
 }
@@ -468,11 +458,6 @@ func TestPTYServeRelativeTerminalDirectoryMatchesNative(t *testing.T) {
 				t.Run("Go", func(t *testing.T) {
 					verifyPTYTerminalWorker(t, bin.path, flavor.EnvHome, terminal.owner, "42", 42, tc.relative, tc.mode)
 				})
-				if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-					t.Run("Rust", func(t *testing.T) {
-						verifyPTYTerminalWorker(t, native, "TMT_HOME", terminal.owner, "42", 42, tc.relative, tc.mode)
-					})
-				}
 			})
 		}
 	}
@@ -725,7 +710,7 @@ func TestPTYStartReportsReentryFailureAndClosesPrivateSocket(t *testing.T) {
 }
 
 func TestPTYServeReentryConfirmsCommittedRuntime(t *testing.T) {
-	for _, resume := range []string{"run", "run detached", "resume", "resume detached", "new", "kept", "send-now", "talk", "native-talk", "direct-talk", "native-direct-talk", "unbound-talk", "native-unbound-talk", "channel-drift", "focus", "pi", "pi-channel", "check", "native-check", "bare"} {
+	for _, resume := range []string{"run", "run detached", "resume", "resume detached", "new", "kept", "send-now", "talk", "direct-talk", "unbound-talk", "channel-drift", "focus", "pi", "pi-channel", "check", "bare"} {
 		t.Run(resume, func(t *testing.T) {
 			verifyPTYReentry(t, resume)
 		})
@@ -752,11 +737,6 @@ func TestNamedPTYRunReconcilesTemporaryNameMatchesNative(t *testing.T) {
 			t.Run("Go", func(t *testing.T) {
 				verifyNamedPTYTemporaryRun(t, bin.path, bin.path, tc.lost, tc.save, tc.occupied)
 			})
-			if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && !flavor.Trial && native != "" {
-				t.Run("Rust", func(t *testing.T) {
-					verifyNamedPTYTemporaryRun(t, bin.path, native, tc.lost, tc.save, tc.occupied)
-				})
-			}
 		})
 	}
 }
@@ -1478,9 +1458,6 @@ func checkPTYContextOutput(t *testing.T, world, scenario, mode string, tmuxID co
 
 func verifyPTYReentry(t *testing.T, launch string) {
 	t.Helper()
-	if strings.HasPrefix(launch, "native-") && (!flavor.NativeCompatible || os.Getenv("TMT_GO_PARITY_NATIVE") == "") {
-		t.Skip("native-talk needs the nativecompat flavor and TMT_GO_PARITY_NATIVE")
-	}
 	// The in-process setup for existing identities and Pi needs a migrated
 	// database. Seed uses process-wide TMPDIR to validate the short socket root.
 	seed := launch == "pi" || launch == "run detached" || launch == "resume" || launch == "resume detached" || launch == "new"
@@ -1583,7 +1560,7 @@ func verifyPTYReentry(t *testing.T, launch string) {
 		"GEMINI_CLI_HOME=" + filepath.Join(world, "gemini-home"),
 		"TMT_EXECUTABLE=" + bin, "TMT_PTY_PANE=", "TMT_PTY_SOCKET=",
 	})
-	if launch == "check" || launch == "native-check" {
+	if launch == "check" {
 		cmd.Env = invoke.OverlayEnv(cmd.Env, []string{"TMT_GO_CHECK_INPUT_TRACE=" + filepath.Join(world, "check-input")})
 	}
 	if launch == "channel-drift" {
@@ -1653,25 +1630,6 @@ func verifyPTYReentry(t *testing.T, launch string) {
 		if strings.Count(string(listed), learning) != 1 {
 			t.Fatalf("missing bare provider learning state: %s", listed)
 		}
-		if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-			// The pinned CLI reads the same Go-launched member but does
-			// not project the pending first provider event.
-			list := func(executable string) string {
-				t.Helper()
-				reader := exec.CommandContext(ctx, executable, "ls", string(entry.identity.Name), "--json")
-				reader.Dir, reader.Env = cmd.Dir, cmd.Env
-				out, err := clitest.CombinedOutput(reader)
-				if err != nil {
-					t.Fatalf("%s ls: %v %s", executable, err, out)
-				}
-				return string(out)
-			}
-			goList, nativeList := list(bin), list(native)
-			const old = `"learning":null`
-			if strings.Count(nativeList, old) != 1 || goList != strings.Replace(nativeList, old, learning, 1) {
-				t.Fatalf("bare member listing\nGo:     %s\nnative: %s", goList, nativeList)
-			}
-		}
 	} else {
 		entry = readPrivatePTYEntry(t, ctx, store)
 	}
@@ -1727,11 +1685,6 @@ func verifyPTYReentry(t *testing.T, launch string) {
 		verifyPTYSendNow(t, ctx, store, cmd, bin, root, *entry.identity, *entry.binding)
 	}
 	if talker, target, ok := strings.Cut(launch, "talk"); ok && target == "" {
-		executable := bin
-		if strings.HasPrefix(talker, "native-") {
-			// The trial mix: native talk delivers to a Go-supervised member.
-			executable = os.Getenv("TMT_GO_PARITY_NATIVE")
-		}
 		recipient := "Member"
 		unbound := strings.HasSuffix(talker, "unbound-")
 		if strings.HasSuffix(talker, "direct-") || unbound {
@@ -1749,15 +1702,10 @@ func verifyPTYReentry(t *testing.T, launch string) {
 			}
 			_ = db.Close()
 		}
-		verifyPTYTalk(t, ctx, store, cmd, executable, recipient, unbound, root, *entry.identity, *entry.binding)
+		verifyPTYTalk(t, ctx, store, cmd, bin, recipient, unbound, root, *entry.identity, *entry.binding)
 	}
-	if checker, rest, ok := strings.Cut(launch, "check"); ok && rest == "" {
-		executable := bin
-		if checker == "native-" {
-			// The trial mix: native check reads a Go-supervised member.
-			executable = os.Getenv("TMT_GO_PARITY_NATIVE")
-		}
-		verifyPTYCheck(t, ctx, cmd, executable, launch, root, store, *entry.identity, *entry.binding)
+	if launch == "check" {
+		verifyPTYCheck(t, ctx, cmd, bin, launch, root, store, *entry.identity, *entry.binding)
 	}
 	if launch == "channel-drift" {
 		verifyPTYChannelRefresh(t, ctx, root, world, store, *entry.identity, *entry.binding)

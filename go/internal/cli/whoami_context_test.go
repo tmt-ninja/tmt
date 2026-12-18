@@ -220,9 +220,6 @@ func TestCallerContextPublishesOnlyConsentedBoundedContribution(t *testing.T) {
 		t.Fatal(build.err)
 	}
 	t.Run("Go", func(t *testing.T) { verifyCallerContextContribution(t, build.path, flavor.EnvHome) })
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); native != "" {
-		t.Run("native", func(t *testing.T) { verifyCallerContextContribution(t, native, "TMT_HOME") })
-	}
 }
 
 func verifyCallerContextContribution(t *testing.T, executable, rootEnv string) {

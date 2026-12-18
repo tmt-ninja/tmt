@@ -74,17 +74,6 @@ func TestLaunchedPromptSampleFactsMatchNative(t *testing.T) {
 			if facts.pinned != want {
 				t.Errorf("Go %s\n got: %s\nwant: %s", provider.name, facts.pinned, want)
 			}
-			native := os.Getenv("TMT_GO_PARITY_NATIVE")
-			if !flavor.NativeCompatible || flavor.Trial || native == "" {
-				return
-			}
-			nativeFacts := launchedPromptSampleFacts(t, ctx, native, "TMT_HOME", bin, provider, false)
-			for _, line := range nativeFacts.lines {
-				t.Logf("native %s: %s", provider.name, line)
-			}
-			if nativeFacts.pinned != want || nativeFacts.pinned != facts.pinned {
-				t.Errorf("native %s\n got: %s\nwant: %s\n  Go: %s", provider.name, nativeFacts.pinned, want, facts.pinned)
-			}
 		})
 	}
 }
@@ -125,15 +114,6 @@ func TestLaunchedCodexPromptReplayShowsItsContextMatchesNative(t *testing.T) {
 	}
 	facts := launchedPromptSampleFacts(t, ctx, launcher, flavor.EnvHome, bin, provider, true)
 	check("Go", facts)
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
-	if !flavor.NativeCompatible || flavor.Trial || native == "" {
-		return
-	}
-	nativeFacts := launchedPromptSampleFacts(t, ctx, native, "TMT_HOME", bin, provider, true)
-	check("native", nativeFacts)
-	if nativeFacts.first != facts.first || nativeFacts.again != facts.again {
-		t.Errorf("the arms differ\n    Go: %q then %q\nnative: %q then %q", facts.first, facts.again, nativeFacts.first, nativeFacts.again)
-	}
 }
 
 type promptSampleProvider struct {

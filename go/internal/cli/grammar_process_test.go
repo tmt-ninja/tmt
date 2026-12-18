@@ -162,23 +162,7 @@ func TestFormerOutputFlagsProcess(t *testing.T) {
 			t.Fatalf("literal: %q %q", literal.Stdout, literal.Stderr)
 		}
 		want := flavor.DevVersion + "\n"
-		if w.executable == os.Getenv("TMT_GO_PARITY_NATIVE") {
-			// The paired release reports its pinned version, not go/VERSION.
-			data, err := os.ReadFile("../../test/parity/native-release.pins")
-			if err != nil {
-				t.Fatal(err)
-			}
-			want = ""
-			for _, line := range strings.Split(string(data), "\n") {
-				if fields := strings.Fields(line); len(fields) == 5 && fields[0] == "tmt" {
-					want = strings.TrimPrefix(fields[1], "v") + "\n"
-					break
-				}
-			}
-			if want == "" {
-				t.Fatal("missing tmt pin")
-			}
-		} else if w.binary == "tmt" {
+		if w.binary == "tmt" {
 			data, err := os.ReadFile("../../VERSION")
 			if err != nil {
 				t.Fatal(err)

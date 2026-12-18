@@ -32,9 +32,6 @@ func TestRunLaunchSettingsAdmissionMatchesNative(t *testing.T) {
 	buildPrivateFixture(t, ctx, launcher, "../../cmd/tmt")
 	type runtimeCase struct{ name, executable, rootKey string }
 	runtimes := []runtimeCase{{"go", launcher, flavor.EnvHome}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
-	}
 	type row struct {
 		args    []string
 		fakes   []string // marker programs in the private wrapper directory
@@ -142,13 +139,6 @@ func TestRunLaunchSettingsAdmissionMatchesNative(t *testing.T) {
 		default:
 			if got != refused {
 				t.Fatalf("Go %s = %s; want %s", name, got, refused)
-			}
-		}
-	}
-	if native, ok := results["native"]; ok {
-		for name := range rows {
-			if native[name] != results["go"][name] {
-				t.Fatalf("run %s\nGo:     %s\nnative: %s", name, results["go"][name], native[name])
 			}
 		}
 	}

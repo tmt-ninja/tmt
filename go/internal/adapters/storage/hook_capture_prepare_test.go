@@ -1,13 +1,11 @@
 package storage
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -818,12 +816,8 @@ func TestPrepareHookCaptureFencesExactLaunchAndCommitsFinal(t *testing.T) {
 // passthrough when ordinary Stop leaves the driver activity at Idle.
 func TestClaudeIdleStopSettlesBoundPassthroughMatchesNative(t *testing.T) {
 	parallelStorageFixture(t)
-	for _, peer := range []string{"Go", "native"} {
+	for _, peer := range []string{"Go"} {
 		t.Run(peer, func(t *testing.T) {
-			native := os.Getenv("TMT_GO_PARITY_NATIVE")
-			if peer == "native" && (!flavor.NativeCompatible || native == "") {
-				t.Skip("native capture oracle not configured")
-			}
 			ctx := t.Context()
 			store, stop := capturePreparationFixture(t)
 			stop.Turn = nil
@@ -859,33 +853,8 @@ func TestClaudeIdleStopSettlesBoundPassthroughMatchesNative(t *testing.T) {
 			if second.Capture.Provisional || !equalOptionalText(second.Capture.Batch, first.Capture.Batch) {
 				t.Fatalf("idle Stop did not target the current batch: %+v", second.Capture)
 			}
-			if peer == "Go" {
-				if receipt, err := store.CommitCapture(ctx, second); err != nil || receipt.Outcome != core.HookCaptureCommitted {
-					t.Fatalf("idle Stop = %+v, %v", receipt, err)
-				}
-			} else {
-				root := home.Root{Dir: filepath.Dir(store.path), Database: store.path}
-				queue := testHookOpen(t, root)
-				if published, err := queue.Enqueue(ctx, second); err != nil || published.Status != core.HookPublicationQueued {
-					t.Fatalf("native Stop enqueue = %+v, %v", published, err)
-				}
-				if err := queue.Close(); err != nil {
-					t.Fatal(err)
-				}
-				fakeHome := t.TempDir()
-				flushCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-				defer cancel()
-				// Like the other __flush fixtures, let the worker create its
-				// own session. The bounded runner makes it a group leader first.
-				cmd := exec.CommandContext(flushCtx, native, "__flush", string(second.ID))
-				cmd.Dir = fakeHome
-				cmd.Env = []string{"HOME=" + fakeHome, "XDG_CONFIG_HOME=" + filepath.Join(fakeHome, "config"), "TMT_HOME=" + root.Dir}
-				var stderr bytes.Buffer
-				cmd.Stderr = &stderr
-				stdout, err := clitest.Output(cmd)
-				if err != nil || string(stdout) != "R" {
-					t.Fatalf("native Stop flush stdout=%q stderr=%q: %v", stdout, stderr.String(), err)
-				}
+			if receipt, err := store.CommitCapture(ctx, second); err != nil || receipt.Outcome != core.HookCaptureCommitted {
+				t.Fatalf("idle Stop = %+v, %v", receipt, err)
 			}
 			var state, captured, after, pending, receipt string
 			var linked bool

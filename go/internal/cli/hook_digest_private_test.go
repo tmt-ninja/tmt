@@ -32,12 +32,9 @@ func TestAgyDigestEmptyResponseMatchesNative(t *testing.T) {
 		t.Fatal(goCore.err)
 	}
 	for _, binary := range []struct{ name, path string }{
-		{"Go", goCore.path}, {"Rust", os.Getenv("TMT_GO_PARITY_NATIVE")},
+		{"Go", goCore.path},
 	} {
 		t.Run(binary.name, func(t *testing.T) {
-			if binary.path == "" {
-				t.Skip("native oracle not configured")
-			}
 			world := t.TempDir()
 			nativeRoot, goRoot := filepath.Join(world, "native"), filepath.Join(world, "go")
 			environment := []string{"HOME=" + world, "TMT_HOME=" + nativeRoot, "TMT_GO_HOME=" + goRoot,
@@ -439,7 +436,6 @@ func privateClaudeTurn(t *testing.T, rebind bool) {
 		logs, err := filepath.Glob(filepath.Join(root.Dir, "hook-flush-*.log"))
 		return len(logs) == 0, err
 	})
-
 }
 
 func TestManagedClaudeStartupStorageDiagnosticMatchesNative(t *testing.T) {
@@ -450,9 +446,6 @@ func TestManagedClaudeStartupStorageDiagnosticMatchesNative(t *testing.T) {
 	buildPrivateFixture(t, ctx, goCore, "../../cmd/tmt")
 	buildPrivateFixture(t, ctx, fake, "../../test/fixtures/fakeclaude")
 	t.Run("Go", func(t *testing.T) { checkClaudeStartupStorageDiagnostic(t, ctx, bin, fake, goCore) })
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && !flavor.Trial && native != "" {
-		t.Run("Native", func(t *testing.T) { checkClaudeStartupStorageDiagnostic(t, ctx, bin, fake, native) })
-	}
 }
 
 func checkClaudeStartupStorageDiagnostic(t *testing.T, ctx context.Context, bin, fake, executable string) {

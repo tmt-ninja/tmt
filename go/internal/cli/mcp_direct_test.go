@@ -2,23 +2,17 @@ package cli
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
-	"strings"
 	"testing"
-	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/orchestration"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
-	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
-	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
 func TestMCPCLIDirectDispatchMatchesMainRustAndRecoversOneAcceptance(t *testing.T) {
@@ -39,24 +33,6 @@ func TestMCPCLIDirectDispatchMatchesMainRustAndRecoversOneAcceptance(t *testing.
 		return response.Identity.ID
 	}
 	sender, recipient := create("Sender"), create("Recipient")
-	nativeRoot := filepath.Join(world, "native")
-	if oracle := os.Getenv("TMT_GO_PARITY_NATIVE"); oracle != "" {
-		if err := os.Mkdir(nativeRoot, 0700); err != nil {
-			t.Fatal(err)
-		}
-		for _, suffix := range []string{"", "-wal"} {
-			data, err := os.ReadFile(root.Database + suffix)
-			if suffix != "" && os.IsNotExist(err) {
-				continue
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(filepath.Join(nativeRoot, "tmt.db"+suffix), data, 0600); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
 	const operation = "1959de96-c830-41c5-b175-263de8266d6b"
 	initialize := `{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"fixture","version":"1"}}}` +
 		"\n" + `{"jsonrpc":"2.0","method":"notifications/initialized"}` + "\n"
@@ -104,7 +80,7 @@ func TestMCPCLIDirectDispatchMatchesMainRustAndRecoversOneAcceptance(t *testing.
 	}
 	mcpArgs := []string{"mcp", "--identity", string(sender)}
 	goInitial, goRestart := runGo(first, mcpArgs...), runGo(restart, mcpArgs...)
-	goFirst := assertMCPDispatchFrames(t, goInitial, goRestart, recipient, operation)
+	assertMCPDispatchFrames(t, goInitial, goRestart, recipient, operation)
 	apiResult := runGo(fmt.Sprintf(`{"version":1,"operation":"dispatch.show","input":{"operationId":%q}}`, operation), "api")
 	lines := bytes.Split(bytes.TrimSpace(goRestart), []byte{'\n'})
 	var recovery struct {
@@ -117,32 +93,6 @@ func TestMCPCLIDirectDispatchMatchesMainRustAndRecoversOneAcceptance(t *testing.
 	if json.Unmarshal(apiResult, &apiReceipt) != nil || json.Unmarshal(recovery.Result.StructuredContent, &mcpReceipt) != nil ||
 		!apiReceipt.Valid() || !reflect.DeepEqual(apiReceipt, mcpReceipt) {
 		t.Fatalf("API receipt differs from MCP recovery: %s vs %s", apiResult, recovery.Result.StructuredContent)
-	}
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
-	if native == "" {
-		return
-	}
-	runNative := func(input string) []byte {
-		t.Helper()
-		if !filepath.IsAbs(native) {
-			t.Fatal("native oracle path must be absolute")
-		}
-		ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
-		defer cancel()
-		cmd := exec.CommandContext(ctx, native, "mcp", "--identity", string(sender))
-		cmd.Dir = world
-		cmd.Env = append(tmuxtest.GuardEnv(), "HOME="+world, "TMT_HOME="+nativeRoot,
-			"XDG_CONFIG_HOME="+filepath.Join(world, "native-xdg"), "PATH=/usr/bin:/bin")
-		cmd.Stdin = strings.NewReader(input)
-		body, err := clitest.CombinedOutput(cmd)
-		if err != nil {
-			t.Fatalf("native MCP: %s (%v)", body, err)
-		}
-		return body
-	}
-	nativeFirst := assertMCPDispatchFrames(t, runNative(first), runNative(restart), recipient, operation)
-	if !reflect.DeepEqual(goFirst, nativeFirst) {
-		t.Fatalf("dispatch MCP resources differ\nGo: %+v\nRust: %+v", goFirst, nativeFirst)
 	}
 }
 

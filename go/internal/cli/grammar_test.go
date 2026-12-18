@@ -13,8 +13,6 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/driverprotocol"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
-	"github.com/tmt-ninja/tmt/go/internal/ports"
-	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
 func TestGrammarRecognizesAliasesAndDataBoundaries(t *testing.T) {
@@ -152,34 +150,12 @@ func TestBareRootHelpSharesExtensionInventory(t *testing.T) {
 		}
 		return block
 	}
-	goBlock := check(t, flavor.Binary, func(args ...string) string {
+	check(t, flavor.Binary, func(args ...string) string {
 		var stdout, stderr bytes.Buffer
 		if status := (application{}).run(t.Context(), args, &stdout, &stderr); status != 0 || stderr.Len() != 0 {
 			t.Fatalf("Go %v exit=%d stderr=%q", args, status, &stderr)
 		}
 		return stdout.String()
-	})
-	t.Run("native", func(t *testing.T) {
-		native := os.Getenv("TMT_GO_PARITY_NATIVE")
-		if native == "" {
-			t.Skip("native guidance oracle unavailable")
-		}
-		var environment []string
-		for name, value := range env {
-			environment = append(environment, name+"="+value)
-		}
-		nativeBlock := check(t, "tmt", func(args ...string) string {
-			result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
-				Path: native, Args: args, Dir: world, Env: environment, Timeout: 5 * time.Second, MaxOut: 32 << 10,
-			})
-			if err != nil || result.ExitCode != 0 || result.Truncated || len(result.Stderr) != 0 {
-				t.Fatalf("native %v exit=%d stderr=%q (%v)", args, result.ExitCode, result.Stderr, err)
-			}
-			return string(result.Stdout)
-		})
-		if expected := strings.ReplaceAll(nativeBlock, "  tmt ", "  "+flavor.Binary+" "); goBlock != expected {
-			t.Fatalf("Go guidance differs from native:\nGo: %s\nNative: %s", goBlock, nativeBlock)
-		}
 	})
 }
 

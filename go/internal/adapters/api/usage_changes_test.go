@@ -5,18 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
-	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
-	"github.com/tmt-ninja/tmt/go/test/clitest"
-	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
 func TestConsumptionChangesAdmissionMatchesNativeBounds(t *testing.T) {
@@ -41,7 +37,7 @@ func TestConsumptionChangesAdmissionMatchesNativeBounds(t *testing.T) {
 
 func TestConsumptionChangesMatchesNativeCursorAndResumeProjection(t *testing.T) {
 	world := t.TempDir()
-	goDir, nativeDir := filepath.Join(world, "go"), filepath.Join(world, "native")
+	goDir := filepath.Join(world, "go")
 	root := home.Root{Dir: goDir, Database: filepath.Join(goDir, home.DatabaseName)}
 	store, err := storage.Open(t.Context(), root)
 	if err != nil {
@@ -97,19 +93,6 @@ func TestConsumptionChangesMatchesNativeCursorAndResumeProjection(t *testing.T) 
 	if err := errors.Join(err, db.Close()); err != nil {
 		t.Fatal(err)
 	}
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
-	if native != "" {
-		if err := os.Mkdir(nativeDir, 0700); err != nil {
-			t.Fatal(err)
-		}
-		fixture, err := os.ReadFile(root.Database)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(nativeDir, "tmt.db"), fixture, 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
 
 	session := requestSession{root: root}
 	defer func() {
@@ -124,17 +107,6 @@ func TestConsumptionChangesMatchesNativeCursorAndResumeProjection(t *testing.T) 
 		var value map[string]any
 		if decode := json.Unmarshal(response.Body, &value); response.Status != 0 || err != nil || decode != nil {
 			t.Fatalf("changes %s: %s (%v, %v)", input, response.Body, err, decode)
-		}
-		if native != "" && expectNative {
-			result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{Path: native, Args: []string{"api"}, Stdin: envelope,
-				Env: append(tmuxtest.GuardEnv(), "HOME="+world, "TMT_HOME="+nativeDir, "PATH=/usr/bin:/bin",
-					"XDG_CONFIG_HOME="+filepath.Join(world, "config")),
-				Timeout: 5 * time.Second, MaxOut: 64 << 10})
-			var expected map[string]any
-			if decode := json.Unmarshal(result.Stdout, &expected); err != nil || result.ExitCode != 0 || decode != nil ||
-				!reflect.DeepEqual(expected, value) {
-				t.Fatalf("native changes mismatch\nGo: %s\nRust: %s (%v, %v)", response.Body, result.Stdout, err, decode)
-			}
 		}
 		return value
 	}

@@ -47,9 +47,6 @@ func TestBoundSeatPresetMatchesNative(t *testing.T) {
 	}
 	type runtimeCase struct{ name, executable, rootKey string }
 	runtimes := []runtimeCase{{"go", launcher, flavor.EnvHome}}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); flavor.NativeCompatible && native != "" {
-		runtimes = append(runtimes, runtimeCase{"native", native, "TMT_HOME"})
-	}
 	results := map[string]boundSeatPreset{}
 	for _, rt := range runtimes {
 		results[rt.name] = boundSeatPresetOutcome(t, ctx, rt.executable, rt.rootKey, bin, claudeFake)
@@ -66,9 +63,6 @@ func TestBoundSeatPresetMatchesNative(t *testing.T) {
 	if got.Resume != "0" || got.ResumeArgs != "--resume "+fakeClaudeSession+" --model sonnet --effort high" ||
 		got.ResumeEnv != "pct=55 mini=60" {
 		t.Errorf("Go resume=%s args=%q env=%q", got.Resume, got.ResumeArgs, got.ResumeEnv)
-	}
-	if native, ok := results["native"]; ok && native != got {
-		t.Fatalf("bound-seat preset\nGo:     %+v\nnative: %+v", got, native)
 	}
 }
 

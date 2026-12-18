@@ -17,9 +17,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
-	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/storagetest"
-	"github.com/tmt-ninja/tmt/go/test/tmuxtest"
 )
 
 const whyIdentity = "11111111-1111-4111-8111-111111111111"
@@ -329,47 +327,21 @@ func TestTalkResumePreviewApplyMatchesNative(t *testing.T) {
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
-	nativeDir := filepath.Join(world, "native")
-	nativeDatabase := filepath.Join(nativeDir, "tmt.db")
-	if native != "" {
-		if err := os.Mkdir(nativeDir, 0700); err != nil {
-			t.Fatal(err)
-		}
-		content, err := os.ReadFile(root.Database)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(nativeDatabase, content, 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
 	session := requestSession{root: root}
 	defer session.close()
 	mutation := fmt.Sprintf(`{"kind":"talks.resume","aId":%q,"bId":%q}`, a, b)
-	call := func(input string, compareNative bool, status int) []byte {
+	call := func(input string, status int) []byte {
 		t.Helper()
 		envelope := []byte(`{"version":1,"operation":"orchestration.write","input":` + input + "}")
 		response, err := session.respond(envelope)
 		if err != nil || response.Status != status {
 			t.Fatalf("Go status %d: %s, %v", response.Status, response.Body, err)
 		}
-		if native != "" && compareNative {
-			result, err := clitest.RunSpec(ctx, ports.ProcessSpec{Path: native, Args: []string{"api"},
-				Stdin: envelope, Timeout: 10 * time.Second, MaxOut: 64 << 10,
-				Env: append(tmuxtest.GuardEnv(), "HOME="+world, "XDG_CONFIG_HOME="+filepath.Join(world, "config"), "TMT_HOME="+nativeDir, "PATH=/usr/bin:/bin", "TZ=UTC"),
-			})
-			var goBody, rustBody any
-			if err != nil || result.ExitCode != status || json.Unmarshal(result.Stdout, &rustBody) != nil ||
-				json.Unmarshal(response.Body, &goBody) != nil || !reflect.DeepEqual(goBody, rustBody) {
-				t.Fatalf("native status %d: %s %s, %v\nGo status %d: %s", result.ExitCode, result.Stdout, result.Stderr, err, response.Status, response.Body)
-			}
-		}
 		return response.Body
 	}
 	preview := func(releases int) orchestration.TalkResumePreview {
 		t.Helper()
-		result := call(`{"phase":"preview","mutation":`+mutation+"}", false, 0)
+		result := call(`{"phase":"preview","mutation":`+mutation+"}", 0)
 		var p orchestration.TalkResumePreview
 		if err := json.Unmarshal(result, &p); err != nil || p.Releases != releases || !p.RequiresConsent {
 			t.Fatalf("preview = %s, %v", result, err)
@@ -379,7 +351,7 @@ func TestTalkResumePreviewApplyMatchesNative(t *testing.T) {
 	apply := func(p orchestration.TalkResumePreview) []byte {
 		input := fmt.Sprintf(`{"phase":"apply","mutation":%s,"expectedConfigurationRevision":%d,"previewAtMs":%d,"previewDigest":%q,"consent":true}`,
 			mutation, p.ConfigurationRevision, p.PreviewAtMs, p.PreviewDigest)
-		return call(input, true, 0)
+		return call(input, 0)
 	}
 	first := preview(1)
 	if len(first.Held) != 2 || first.Held[0].RequestID != request || first.Held[1].State != "expired_unsent" {
@@ -392,9 +364,6 @@ func TestTalkResumePreviewApplyMatchesNative(t *testing.T) {
 	// Move both persisted windows to a fixed earlier stamp so the next
 	// check cannot pass merely because the first and second calls share a millisecond.
 	paths := []string{root.Database}
-	if native != "" {
-		paths = append(paths, nativeDatabase)
-	}
 	for _, path := range paths {
 		conn, err := sql.Open("sqlite", path)
 		if err != nil {
@@ -438,9 +407,6 @@ func TestTalkResumePreviewApplyMatchesNative(t *testing.T) {
 	}
 	for _, path := range paths {
 		checkRows(path)
-	}
-	if native == "" {
-		t.Log("native oracle not run: set TMT_GO_PARITY_NATIVE to a rebuilt native tmt")
 	}
 }
 
@@ -487,23 +453,7 @@ func TestRouteAllowPreviewApplyMatchesNative(t *testing.T) {
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
-	native := os.Getenv("TMT_GO_PARITY_NATIVE")
-	nativeDir := filepath.Join(world, "native")
-	nativeDB := filepath.Join(nativeDir, "tmt.db")
 	paths := []string{root.Database}
-	if native != "" {
-		if err := os.Mkdir(nativeDir, 0700); err != nil {
-			t.Fatal(err)
-		}
-		content, err := os.ReadFile(root.Database)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(nativeDB, content, 0600); err != nil {
-			t.Fatal(err)
-		}
-		paths = append(paths, nativeDB)
-	}
 	// Protect native preview reconstruction from ambient calendar selection.
 	for _, path := range paths {
 		db, err := sql.Open("sqlite", path)
@@ -525,23 +475,6 @@ func TestRouteAllowPreviewApplyMatchesNative(t *testing.T) {
 		response, err := session.respond(envelope)
 		if err != nil || response.Status != status {
 			t.Fatalf("Go status %d: %s, %v", response.Status, response.Body, err)
-		}
-		if native != "" && compare {
-			result, err := clitest.RunSpec(ctx, ports.ProcessSpec{Path: native, Args: []string{"api"}, Stdin: envelope,
-				Timeout: 10 * time.Second, MaxOut: 64 << 10, Env: append(tmuxtest.GuardEnv(), "HOME="+world, "XDG_CONFIG_HOME="+filepath.Join(world, "config"), "TMT_HOME="+nativeDir, "PATH=/usr/bin:/bin")})
-			var goBody, nativeBody any
-			if err != nil || result.ExitCode != status || json.Unmarshal(result.Stdout, &nativeBody) != nil ||
-				json.Unmarshal(response.Body, &goBody) != nil || !reflect.DeepEqual(goBody, nativeBody) {
-				db, openErr := sql.Open("sqlite", nativeDB)
-				if openErr == nil {
-					var schedule, fields, receiving, zone string
-					rowErr := db.QueryRowContext(ctx, `SELECT p.schedule,p.fields,d.settings,s.time_zone FROM orchestration_plans p
-      CROSS JOIN digest_receiving_settings d CROSS JOIN orchestration_settings s`).Scan(&schedule, &fields, &receiving, &zone)
-					t.Logf("private native fixture: schedule=%s fields=%s receiving=%s zone=%s error=%v", schedule, fields, receiving, zone, rowErr)
-					db.Close()
-				}
-				t.Fatalf("Rust status %d: %s %s (%v)\nGo status %d: %s", result.ExitCode, result.Stdout, result.Stderr, err, response.Status, response.Body)
-			}
 		}
 		return response.Body
 	}
@@ -599,8 +532,5 @@ func TestRouteAllowPreviewApplyMatchesNative(t *testing.T) {
 			actor != string(a) || end != until || revision != 2 {
 			t.Fatalf("grant in %s: %q %q %q until=%d revision=%d (%v, %v)", path, from, to, actor, end, revision, err, closeErr)
 		}
-	}
-	if native == "" {
-		t.Log("native oracle not run: set TMT_GO_PARITY_NATIVE to a rebuilt native tmt")
 	}
 }

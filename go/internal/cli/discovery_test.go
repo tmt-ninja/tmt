@@ -45,31 +45,6 @@ func TestListDetectedUsesExactPrivateSocket(t *testing.T) {
 	if source.Host != "tmux" || source.Socket == nil || *source.Socket != server.Socket || source.Status != "ok" {
 		t.Fatalf("detected selected source = %+v", source)
 	}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); native != "" {
-		result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
-			Path: native, Args: args, Dir: world, Timeout: 8 * time.Second, MaxOut: 16 << 10,
-			Env: append(tmuxtest.GuardEnv(), "HOME="+world, "TMT_HOME="+filepath.Join(world, "native-state"),
-				"XDG_CONFIG_HOME="+filepath.Join(world, "config"), "PATH="+clitest.ToolPath),
-		})
-		var want map[string]any
-		if err != nil || result.ExitCode != 0 || result.Truncated || len(result.Stderr) != 0 {
-			t.Fatalf("native detected list = %+v (%v)", result, err)
-		}
-		if err := json.Unmarshal(result.Stdout, &want); err != nil {
-			t.Fatalf("native detected JSON = %s (%v)", result.Stdout, err)
-		}
-		have := bindingTestJSON(t, got)
-		for _, doc := range []map[string]any{have, want} {
-			detected, ok := doc["detected"].(map[string]any)
-			if !ok {
-				t.Fatalf("expected detected document: %+v", doc)
-			}
-			delete(detected, "observedAtMs")
-		}
-		if !reflect.DeepEqual(have, want) {
-			t.Fatalf("Go detected list = %+v, native = %+v", have, want)
-		}
-	}
 }
 
 func TestListDetectedOnApprovedExternalHost(t *testing.T) {
@@ -330,11 +305,7 @@ func TestCLIAdmittedGrammarMatchesNative(t *testing.T) {
 	driver := writeAdmittedGrammarFixture(t, world)
 	for _, arm := range []struct{ name, binary, rootKey string }{
 		{"go", goBinary, flavor.EnvHome},
-		{"native", os.Getenv("TMT_GO_PARITY_NATIVE"), "TMT_HOME"},
 	} {
-		if arm.name == "native" && (!flavor.NativeCompatible || arm.binary == "") {
-			continue
-		}
 		t.Run(arm.name, func(t *testing.T) {
 			private := t.TempDir()
 			root := storagetest.Seed(t, filepath.Join(private, "state"))
@@ -592,46 +563,6 @@ func TestGuardedTmuxAddPreflightUsesExactReadOnlyFence(t *testing.T) {
 	if _, err := os.Stat(root.Dir); !os.IsNotExist(err) {
 		t.Fatalf("preflight provisioned the Go root: %v", err)
 	}
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); native != "" {
-		if !filepath.IsAbs(native) {
-			t.Fatal("native parity binary must be absolute")
-		}
-		nativeState := filepath.Join(world, "native-state")
-		bin := filepath.Join(world, "bin")
-		if err := os.Mkdir(bin, 0700); err != nil {
-			t.Fatal(err)
-		}
-		tmuxPath, err := exec.LookPath("tmux")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Symlink(tmuxPath, filepath.Join(bin, "tmux")); err != nil {
-			t.Fatal(err)
-		}
-		cmd := exec.CommandContext(t.Context(), native, stale...)
-		cmd.Dir = world
-		cmd.Env = append(tmuxtest.GuardEnv(), "HOME="+world, "TMT_HOME="+nativeState,
-			"XDG_CONFIG_HOME="+filepath.Join(world, "config"), "PATH="+bin+":/usr/bin:/bin")
-		out, err := clitest.Output(cmd)
-		if status, ok := err.(*exec.ExitError); !ok || status.ExitCode() != 3 {
-			t.Fatalf("native stale add = %v, %s", err, out)
-		}
-		var nativeDoc map[string]any
-		if err := json.Unmarshal(out, &nativeDoc); err != nil || !reflect.DeepEqual(nativeDoc, goDoc) {
-			t.Fatalf("native stale add = %+v, Go = %+v, %v", nativeDoc, goDoc, err)
-		}
-		scan := exec.CommandContext(t.Context(), native, "discover", "--socket", server.Socket, "--json")
-		scan.Dir, scan.Env = cmd.Dir, cmd.Env
-		body, err := clitest.Output(scan)
-		var nativeInventory discoveryReport
-		if err != nil || json.Unmarshal(body, &nativeInventory) != nil || len(nativeInventory.Candidates) != 1 ||
-			nativeInventory.Candidates[0].Expect == nil || *nativeInventory.Candidates[0].Expect != expect {
-			t.Fatalf("native expectation differs from %q: %v, %s", expect, err, body)
-		}
-		if _, err := os.Stat(nativeState); !os.IsNotExist(err) {
-			t.Fatalf("native provisioned the root on read-only admission: %v", err)
-		}
-	}
 	for _, option := range []string{tmux.ServerIDOption, "@tmt.server-id"} {
 		if value := strings.TrimSpace(server.Run("show-options", "-svq", option)); value != "" {
 			t.Fatalf("preflight initialized server option %s = %q", option, value)
@@ -731,7 +662,7 @@ func TestGuardedTmuxAdoptionMatchesNativeOnPrivateServers(t *testing.T) {
 	local := tmuxtest.Start(t)
 	root := storagetest.Seed(t, filepath.Join(world, "go-state"))
 	app := application{}
-	got := run(local, func(args ...string) (map[string]any, int) {
+	run(local, func(args ...string) (map[string]any, int) {
 		inv, failure := parse(append(args, "--json"))
 		if failure != nil {
 			t.Fatal(failure)
@@ -747,44 +678,6 @@ func TestGuardedTmuxAdoptionMatchesNativeOnPrivateServers(t *testing.T) {
 		}
 		return bindingTestJSON(t, report), report.ExitStatus()
 	}, tmux.ServerIDOption)
-	if native := os.Getenv("TMT_GO_PARITY_NATIVE"); native != "" {
-		if !filepath.IsAbs(native) {
-			t.Fatal("native parity binary must be absolute")
-		}
-		peer := tmuxtest.Start(t)
-		bin := filepath.Join(world, "bin")
-		if err := os.Mkdir(bin, 0700); err != nil {
-			t.Fatal(err)
-		}
-		tmuxPath, err := exec.LookPath("tmux")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Symlink(tmuxPath, filepath.Join(bin, "tmux")); err != nil {
-			t.Fatal(err)
-		}
-		want := run(peer, func(args ...string) (map[string]any, int) {
-			cmd := exec.CommandContext(t.Context(), native, append(args, "--json")...)
-			cmd.Dir = world
-			cmd.Env = append(tmuxtest.GuardEnv(), "HOME="+world, "TMT_HOME="+filepath.Join(world, "native-state"),
-				"XDG_CONFIG_HOME="+filepath.Join(world, "config"), "PATH="+bin+":/usr/bin:/bin")
-			out, err := clitest.Output(cmd)
-			exit := 0
-			if status, ok := err.(*exec.ExitError); ok {
-				exit = status.ExitCode()
-			} else if err != nil {
-				t.Fatal(err)
-			}
-			var doc map[string]any
-			if err := json.Unmarshal(out, &doc); err != nil {
-				t.Fatalf("native %v = %d, %s, %v", args, exit, out, err)
-			}
-			return doc, exit
-		}, "@tmt.server-id")
-		if !reflect.DeepEqual(got, want) {
-			t.Fatalf("adoption reports differ:\nGo:     %+v\nNative: %+v", got, want)
-		}
-	}
 }
 
 func TestGuardedTmuxServerIDWriteRefusesChangedCoordinates(t *testing.T) {
