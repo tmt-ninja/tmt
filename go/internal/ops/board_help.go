@@ -242,6 +242,45 @@ func (a *boardApp) helpModel() tui.KeyHelp {
 		entries = append(entries, helpEntry("binding-"+key, key, description))
 	}
 	sections := []tui.KeyHelpSection{{ID: "bindings", Title: "effective scoped bindings", Entries: entries}}
+	if a.tab == TabActivity || a.tab == TabAgents {
+		guide := tui.KeyHelpSection{ID: "local-shortcuts", Title: "On this page"}
+		add := func(key, desc string) {
+			if bindings[key] == nil {
+				guide.Entries = append(guide.Entries, helpEntry("shortcut-"+key, key, desc))
+			}
+		}
+		if a.tab == TabActivity {
+			for _, page := range a.activityFocusable() {
+				add(page.key, page.title)
+			}
+			if a.digestPanels().SideShown() {
+				add("X", "Inspect blocked routes and approvals")
+				add("v", "Hot pairs · both directions, last hour")
+				add("0", "Return to live rules")
+				if a.orch.section != sectionMatrix && a.orch.section != sectionChart && a.liveRules() {
+					for _, p := range shiftPatterns {
+						add(p.key, p.title+" · "+p.when+" · draft only")
+					}
+				}
+			}
+			if a.showImpact() {
+				add("t", "Compare batching intervals with actual history")
+			}
+		} else {
+			if a.driverKeys != nil {
+				add("i", "Terminal setup")
+			}
+			if a.workspace.Selected != nil {
+				add("p", "Palette")
+			}
+			if len(a.kept.items) > 0 {
+				add("B", "Browse kept messages")
+			}
+		}
+		if len(guide.Entries) > 0 {
+			sections = append([]tui.KeyHelpSection{guide}, sections...)
+		}
+	}
 	sections = append(sections, helpStaticSections[0], helpStaticSections[1])
 	if a.tab == TabAgents || a.tab == TabActivity {
 		sections = append(sections, helpUsageChart)

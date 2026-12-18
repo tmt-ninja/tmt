@@ -880,6 +880,10 @@ func summarizeSavings(status *digestStatus, stale, held bool, identities []strin
 }
 
 type settledCounts struct {
+	reasons           map[string]uint64
+	p90MS, maximumMS  *uint64
+	idle, measured    uint64
+	medianMS          *uint64
 	messages, batches uint64
 	complete          bool
 }
@@ -916,7 +920,43 @@ func settledReportFromDocument(window DigestWindow, document any) *settledReport
 		if _, held := report.members[id]; held {
 			return nil
 		}
-		report.members[id] = settledCounts{messages, batches, complete && ok3 && incomplete == 0 && ok4 && clock == 0}
+		counts := settledCounts{messages: messages, batches: batches, complete: complete && ok3 && incomplete == 0 && ok4 && clock == 0}
+		if delay, ok := digestNumber(Path(row, "actual", "delayMs", "median")); ok && batches > 0 {
+			counts.medianMS = &delay
+			if p90, ok := digestNumber(Path(row, "actual", "delayMs", "p90")); ok && p90 >= delay {
+				counts.p90MS = &p90
+				if maximum, ok := digestNumber(Path(row, "actual", "delayMs", "max")); ok && maximum >= p90 {
+					counts.maximumMS = &maximum
+				}
+			}
+		}
+		if rules, ok := Path(row, "actual", "byRule").(*Object); ok {
+			remaining := batches
+			reasons := map[string]uint64{}
+			for _, k := range rules.Keys() {
+				n, good := digestNumber(rules.Get(k))
+				if !good || n > remaining {
+					reasons = nil
+					break
+				}
+				if n > 0 {
+					reasons[k] = n
+				}
+				remaining -= n
+			}
+			if remaining == 0 {
+				counts.reasons = reasons
+			}
+		}
+		// Work already in progress can absorb more messages. Only the
+		// phase-qualified subset measures wakes. The result can be negative.
+		idle, okI := digestNumber(Path(row, "measuredSavedBasis", "idleArrivals"))
+		measured, okM := digestNumber(Path(row, "measuredSavedBasis", "deliveries"))
+		net, okN := I64(Path(row, "measuredSaved"))
+		if okI && okM && okN && measured > 0 && measured <= batches && idle <= messages && net == int64(idle)-int64(measured) {
+			counts.idle, counts.measured = idle, measured
+		}
+		report.members[id] = counts
 	}
 	return report
 }
@@ -930,21 +970,39 @@ func (s *suppliedLabels) replaceSettled(window DigestWindow, report *settledRepo
 	}
 }
 
-// counts sums the identities' settled messages and batches.
-func (r *settledReport) counts(ids []string) (uint64, uint64, bool, bool) {
-	unique := map[string]bool{}
-	for _, id := range ids {
-		unique[id] = true
+// An identity may be linked to multiple squads. Sum it once. Do not
+// average member medians or substitute messages minus batches for wakes.
+func (r *settledReport) counts(ids []string) (settledCounts, bool) {
+	if r == nil || r.stale {
+		return settledCounts{}, false
 	}
-	observed, messages, batches, complete := 0, uint64(0), uint64(0), true
-	for _, id := range sortedKeys(unique) {
-		counts, ok := r.members[id]
-		if !ok {
+	var c settledCounts
+	c.complete = true
+	seen := make(map[string]bool, len(ids))
+	found := false
+	for _, id := range ids {
+		if seen[id] {
 			continue
 		}
-		observed++
-		messages, batches = messages+counts.messages, batches+counts.batches
-		complete = complete && counts.complete
+		seen[id] = true
+		row, ok := r.members[id]
+		if !ok {
+			c.complete = false
+			continue
+		}
+		found = true
+		if row.messages > rateSafe-c.messages {
+			return settledCounts{}, false
+		}
+		c.messages += row.messages
+		c.batches += row.batches
+		c.measured += row.measured
+		c.idle += row.idle
+		c.medianMS, c.p90MS, c.maximumMS = row.medianMS, row.p90MS, row.maximumMS
+		c.complete = c.complete && row.complete
 	}
-	return messages, batches, complete && observed == len(unique), observed > 0
+	if len(seen) != 1 {
+		c.medianMS, c.p90MS, c.maximumMS = nil, nil, nil
+	}
+	return c, found
 }

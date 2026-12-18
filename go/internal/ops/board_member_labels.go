@@ -35,20 +35,27 @@ func (a *boardApp) openMemberLabel() {
 	}
 	title := "Label"
 	if member := snapshot.Roster.Members[selected.Identity]; member != nil {
-		title = "Label · " + singleLine(member.Name)
+		title = "Status label · " + singleLine(member.Name)
 	}
+	selectedIndex := 0
+	current := snapshot.Preferences.Labels.Members[selected.Identity]
 	var entries []boardMenuEntry
 	for index, label := range snapshot.Preferences.Labels.Definitions {
 		key := ""
 		if index < 9 {
 			key = strconv.Itoa(index + 1)
 		}
-		entries = append(entries, boardMenuEntry{chip: labelChipOf(label), key: key, label: label.Name, id: "label:" + label.ID})
+		name := label.Name
+		if current == label.ID {
+			selectedIndex = index
+			name += "  ✓"
+		}
+		entries = append(entries, boardMenuEntry{chip: labelChipOf(label), key: key, label: name, id: "label:" + label.ID})
 	}
 	entries = append(entries, boardMenuEntry{key: "0", label: "clear", id: "label:"},
 		boardMenuEntry{separator: true, kind: choiceRule},
 		boardMenuEntry{key: "e", label: "Edit labels…", id: "edit-labels"})
-	a.menu = &boardMenu{title: title, entries: entries}
+	a.menu = &boardMenu{title: title, entries: entries, selected: selectedIndex, labelTarget: ptr(*selected)}
 }
 
 // openLabelEditor lists the definitions, or returns to an open draft.

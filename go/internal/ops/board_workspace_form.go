@@ -2,6 +2,7 @@ package ops
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -193,6 +194,7 @@ type workspaceDraft struct {
 	// offerDelete marks a Leave squad review opened by x, which also offers
 	// Close and delete.
 	offerDelete bool
+	linked      []string
 }
 
 func (d *workspaceDraft) prompts() []string {
@@ -468,7 +470,10 @@ func (d *workspaceDraft) reviewText() string {
 		}
 		lines = append(lines, outcome)
 		if d.offerDelete {
-			lines = append(lines, "Close and delete stops it and deletes it from every squad.")
+			if len(d.linked) > 0 {
+				lines = append(lines, "Stays in   "+strings.Join(d.linked, " · "))
+			}
+			lines = append(lines, "Close and delete   Stops this agent and deletes it from every squad.")
 		}
 	case "assign":
 		source := "Common pool"
@@ -656,8 +661,12 @@ func (a *boardApp) workspaceBegin(kind workspaceKind) {
 func (a *boardApp) removeMember() {
 	selected := a.workspace.Selected
 	if a.form != nil && a.form.stage == stagePending || selected == nil || selected.Kind != TargetMember ||
-		!selected.HasRoom || a.workspaceRoom(selected.Room) == nil {
+		!selected.HasRoom {
 		a.workspaceBegin(kindRemoveMember)
+		return
+	}
+	if a.workspaceRoom(selected.Room) == nil {
+		a.say("Refresh this squad before changing membership.")
 		return
 	}
 	// An unconfirmed review holds nothing typed, so x starts over quietly.
@@ -667,6 +676,11 @@ func (a *boardApp) removeMember() {
 	a.workspaceBegin(kindRemove)
 	if draft := a.form; draft != nil && draft.kind == kindRemove && draft.stage == stageReview {
 		draft.offerDelete = true
+		for _, squad := range a.snapshot().Roster.Squads {
+			if squad.RoomID != selected.Room && slices.Contains(squad.Members, selected.Identity) {
+				draft.linked = append(draft.linked, singleLine(squad.Name))
+			}
+		}
 		// The choice opens on Leave squad, the outcome that deletes nothing.
 		draft.review = tui.DialogState{Focus: tui.Focus{Kind: tui.FocusButtons}}
 	}

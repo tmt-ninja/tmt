@@ -118,7 +118,7 @@ func (r savedRow) expected() *Object {
 	return Obj("terminalId", r.terminalID, "expectedRevision", Num(r.revision))
 }
 
-func (r savedRow) treeRow(depth int) OpsTreeRow {
+func (r savedRow) treeRow(clock *frameClock, depth int) OpsTreeRow {
 	var state string
 	switch {
 	case r.timedOut:
@@ -134,7 +134,7 @@ func (r savedRow) treeRow(depth int) OpsTreeRow {
 	default:
 		state = "finished"
 	}
-	state += " · " + requestAge(nowMS(), r.endedMS) + " ago"
+	state += " · " + clock.age(nowMS(), r.endedMS) + " ago"
 	return OpsTreeRow{Target: r.target(), Title: singleLine(r.command), Depth: depth, State: &state}
 }
 
@@ -374,7 +374,7 @@ func (a *boardApp) withSavedRows(rows []OpsTreeRow) []OpsTreeRow {
 		result = append(result, OpsTreeRow{Target: OpsTarget{Kind: TargetLocalTerminals}, Title: "Local"})
 		if !s.localFolded || searching {
 			for _, entry := range local {
-				result = append(result, entry.row.treeRow(1))
+				result = append(result, entry.row.treeRow(&a.clock, 1))
 			}
 		}
 	}
@@ -386,7 +386,7 @@ func (a *boardApp) withSavedRows(rows []OpsTreeRow) []OpsTreeRow {
 	appendChildren := func(held parent) {
 		for _, entry := range shown {
 			if entry.parent == held.target {
-				result = append(result, entry.row.treeRow(held.depth+1))
+				result = append(result, entry.row.treeRow(&a.clock, held.depth+1))
 			}
 		}
 	}

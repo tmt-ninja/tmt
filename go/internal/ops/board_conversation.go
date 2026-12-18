@@ -1,8 +1,10 @@
 package ops
 
 import (
+	"hash/fnv"
 	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/tui"
@@ -38,6 +40,9 @@ type convState struct {
 	// jumpHit is the Jump to latest button painted this frame; pane the
 	// conversation pane's bounds.
 	jumpHit      *tui.Rect
+	track        *talkTrack
+	progressHit  []tui.Rect
+	statusShown  bool
 	pane         *tui.Rect
 	responseArea *tui.Rect
 	// activeTalkRun is the card the Run controller still drives.
@@ -100,6 +105,7 @@ type keepableReply struct {
 // renderedTranscript is the session's painted transcript and the inputs
 // it was built for.
 type renderedTranscript struct {
+	emptyHistory bool
 	// deadline: when the transcript's clock-derived text next changes.
 	deadline        uint64
 	bodiesByText    map[string]*mdMapped
@@ -116,6 +122,8 @@ type renderedTranscript struct {
 	keepIndex       map[string]int
 	entryIDs        map[string]bool
 	newCount        int
+	updateRows      []int
+	liveNotes       []string
 	anchorSources   []int
 	timelineSpans   []bodySpan
 	timelineInputs  []string
@@ -163,10 +171,13 @@ func (c transcriptContext) equal(other transcriptContext) bool {
 // convSession is one viewer's conversation with one agent.
 type convSession struct {
 	// working is the in-memory preamble and running tool (#8040).
-	working  *workingView
-	reply    *convReply
-	finals   []convReply
-	rendered *renderedTranscript
+	working       *workingView
+	beforeInput   map[string]workingBoundary
+	allUpdates    bool
+	resumeUpdates bool
+	reply         *convReply
+	finals        []convReply
+	rendered      *renderedTranscript
 	// stale: content changed after rendered was built; pointer events keep
 	// the last painted frame until the next prepare (#4344).
 	stale    bool
@@ -525,7 +536,7 @@ func (a *boardApp) conversationSpinner(target OpsTarget) *string {
 	if session == nil {
 		return nil
 	}
-	if !retained {
+	if !retained || a.workingStatusFor(target) != "" {
 		session.refreshingMS = nil
 		return nil
 	}
@@ -645,15 +656,27 @@ func (a *boardApp) renderExchange(buffer *tui.Buffer, area tui.Rect, target OpsT
 	}
 	keepable := session.rendered.keepable
 	hovered := a.hoveredKeepable(session.rendered)
-	highlight := session.keptHighlight(a)
+	if interactive {
+		a.landKept(session, identity)
+	}
+	highlight := session.keptHighlight(a, body)
 	sources := session.rendered.mapped.sources
 	offset, shown := a.showExchange(buffer, body, lines, earlierKey, func(index int, line tui.Line) tui.Line {
 		source := index
 		if index < len(sources) {
 			source = sources[index]
 		}
+		line = session.feedbackLine(source, line, nowMS(), a.conversation.statusShown)
 		return session.keptLine(source, line, highlight, body.Width, look)
 	})
+	if interactive && !a.modalOpen() && a.kept.picker == nil {
+		for _, y := range session.rendered.updateRows {
+			if y >= offset && y < offset+shown {
+				hit := tui.NewRect(body.X+min(body.Width, 2), body.Y+uint16(y-offset), satSub16(body.Width, 2), 1)
+				a.conversation.progressHit = append(a.conversation.progressHit, hit)
+			}
+		}
+	}
 	if switched || session.viewport.rendered != session.rendered || session.viewport.row != offset {
 		session.viewport.selectRow(session.rendered, offset)
 	}
@@ -674,6 +697,21 @@ func (a *boardApp) renderExchange(buffer *tui.Buffer, area tui.Rect, target OpsT
 		if shown >= 5 {
 			pickerArea.Height = uint16(shown)
 		}
+		if pane := a.conversation.pane; pane != nil {
+			pickerArea = *pane
+			// The top of Talk can also hold the picker, but the scroll
+			// indicator at the foot of the actual viewport stays readable.
+			if limit := satSub16(body.Y+uint16(shown), pane.Y); limit >= 4 {
+				pickerArea.Height = min(pickerArea.Height, limit)
+			}
+		}
+		// In stacked layouts the reader may only be a few lines
+		// tall. Borrow space above Talk, keeping the scroll hint visible.
+		if pickerArea.Width >= 40 && pickerArea.Height < 18 {
+			add := min(satSub16(pickerArea.Y, buffer.Area.Y+2), 18-pickerArea.Height)
+			pickerArea.Y -= add
+			pickerArea.Height += add
+		}
 		paintKeepPicker(buffer, picker, pickerArea, look, a.glyphs())
 	}
 	if question && (len(session.outgoing) == 0 || session.tail != nil) && footerRows > 0 {
@@ -687,6 +725,57 @@ func (a *boardApp) renderExchange(buffer *tui.Buffer, area tui.Rect, target OpsT
 		a.paintSendNowChip(buffer, tui.NewRect(area.X, area.Bottom()-1, area.Width, 1), *sendNow, name)
 	}
 	a.conversation.responseArea = &body
+}
+
+// With no transcript to read, show the selected agent's current assignment.
+// This is presentation only: the profile is never a selectable reply.
+func (a *boardApp) paintAgentIntro(b *tui.Buffer, area tui.Rect, target OpsTarget) {
+	if area.Width < 38 || area.Height < 9 || target.Kind != TargetMember {
+		return
+	}
+	row := a.snapshot().Roster.memberTargetRow(target)
+	if row == nil {
+		return
+	}
+	w := min(area.Width-4, 64)
+	card := tui.NewRect(area.X+(area.Width-w)/2, area.Y+(area.Height-7)/2, w, 7)
+	accent := a.role(clistyle.RoleAccent)
+	muted := a.role(clistyle.RoleMuted)
+	put := func(x, y int, text string, s tui.Style) {
+		r := tui.NewRect(card.X+uint16(x), card.Y+uint16(y), card.Width-uint16(x), 1)
+		tui.PaintLeft(b, r, tui.StyledLine(fit(text, int(r.Width)), s))
+	}
+	agentPixels(target.Identity, func(y int, pixels string) { put(0, 1+y, pixels, accent) })
+	name := singleLine(row.Title)
+	put(13, 1, name, a.role(clistyle.RoleText).WithModifier(tui.ModifierBold))
+	caption := "Agent"
+	if row.Lead {
+		caption = "Squad lead"
+	}
+	if row.Activity != nil {
+		observed := agentSummary(row.State, row.Activity.Waiting, row.Activity.label(a.activityStale(), a.nowMS))
+		caption += "  ·  " + observed.state
+		if observed.age != nil {
+			caption += " " + *observed.age
+		}
+	}
+	put(13, 2, caption, muted)
+	if label := a.snapshot().Preferences.Labels.assigned(target.Identity); label != nil {
+		role, _ := lookRole(label.Color)
+		put(13, 6, label.Glyph+" "+singleLine(label.Name), a.role(role).WithModifier(tui.ModifierBold))
+	}
+	task, _ := Str(Path(a.snapshot().Rows[target], "task"))
+	task = singleLine(strings.TrimSpace(task))
+	if task == "" {
+		put(13, 4, "No messages here yet", muted)
+	} else {
+		for i, line := range noteWrap(task, int(w)-13) {
+			if i >= 2 {
+				break
+			}
+			put(13, 4+i, line, accent)
+		}
+	}
 }
 
 // paintTranscriptLinks registers and styles the shown rows' links.
@@ -767,8 +856,26 @@ func (a *boardApp) renderedSelectionHint(width int) string {
 	if a.conversation.screenMode {
 		return "v chat · ↑↓ scroll · Esc back"
 	}
+	if a.keptBrowserActive() {
+		if a.kept.full {
+			return "PgUp/Dn read · Home/End · / find · Esc back to Kept"
+		}
+		return "↑↓ choose · ⏎ jump to original · Esc clear search"
+	}
 	if area := a.conversation.responseArea; area == nil || area.IsEmpty() {
 		return ""
+	}
+	if a.kept.focused && !a.kept.collapsed && len(a.kept.hits) != 0 {
+		if a.kept.unpinFocused {
+			return "← back · Enter unpin · Esc read chat"
+		}
+		if !a.kept.preview.area.IsEmpty() {
+			return "PgUp/Dn read · Space close preview · ⏎ jump · Esc read chat"
+		}
+		if width >= 68 {
+			return "↑↓ choose · ⏎ jump · r read · / find · x unpin · Esc back"
+		}
+		return "↑↓ choose · ⏎ jump · r read · / find · Esc back"
 	}
 	if key := a.selectedKeepKey(); key != "" {
 		if binding := a.composerKeepReplyKey(); binding != "" {
@@ -817,6 +924,10 @@ func (a *boardApp) scrollPane(pane Pane, step scrollStep) {
 		return
 	}
 	session.keptAnchor = nil
+	// Manual navigation wins over an earlier request to seek an old reply.
+	if a.kept.jump != nil {
+		a.kept.cancelReading()
+	}
 	forward := step.lines > 0 || step.pages > 0
 	upward := step.top || step.lines < 0 || step.pages < 0
 	if upward && a.paneOutputEnabled() && session.paneOutput.kind == observationObserved && session.paneOutput.page.cursor() != nil && session.rendered != nil {
@@ -838,5 +949,20 @@ func (a *boardApp) scrollPane(pane Pane, step scrollStep) {
 	}
 	if session.follow {
 		session.change = changeCurrent
+	}
+}
+
+func agentPixels(id string, put func(int, string)) {
+	// A stable, mirrored terminal identicon, keyed to identity across renames.
+	seed := fnv.New32a()
+	seed.Write([]byte(id))
+	bits := seed.Sum32()
+	for y := 0; y < 5; y++ {
+		var pixels strings.Builder
+		for x := 0; x < 5; x++ {
+			i := y*3 + min(x, 4-x)
+			pixels.WriteString([]string{"  ", "▄▄", "▀▀", "██"}[(bits>>(2*i))&3])
+		}
+		put(y, pixels.String())
 	}
 }

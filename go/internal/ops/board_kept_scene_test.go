@@ -86,8 +86,8 @@ func keptHomeCase(t *testing.T, scene string, look Look) *boardApp {
 		app.kept.focus()
 		app.renderFrame(tui.EmptyBuffer(tui.NewRect(0, 0, 160, 36)))
 		pressKey(app, tui.KeyEnter, 0)
-		if !app.kept.collapsed {
-			t.Fatal("the jump found its reply and collapsed the list")
+		if app.kept.collapsed || !app.kept.focused || app.conversation.sessions[*app.conversation.active].keptAnchor == nil {
+			t.Fatal("the jump must find its reply and leave the list focused")
 		}
 	case "kept-reply-not-kept":
 		app.loading, app.selected.managed = false, false
@@ -266,7 +266,7 @@ func TestKeepSelectedMessageAndAnswer(t *testing.T) {
 	pressKey(a, tui.KeyEnter, 0)
 	draw()
 	session := a.conversation.sessions[*a.conversation.active]
-	if !a.kept.collapsed || session.keptAnchor == nil || session.keptAnchor.key != req {
+	if a.kept.collapsed || !a.kept.focused || session.keptAnchor == nil || session.keptAnchor.key != req {
 		t.Fatalf("jump missed answer %+v", session.keptAnchor)
 	}
 	pressKey(a, tui.KeyEnter, 0)
@@ -464,6 +464,299 @@ func TestHoverTargetIncludesAgentsToolbar(t *testing.T) {
 		move(r.Right() - 1)
 		if b.HoverTarget() != current {
 			t.Fatalf("moving inside %v requested another frame", r)
+		}
+	}
+}
+
+func TestAgentsKeptNavigationUsesTheVisibleViewport(t *testing.T) {
+	for _, width := range []uint16{188, 160, 100, 80, 60} {
+		a := timelineSetup(t, studioLook(boardLooks()[0].look), jumpDocument(22), false)
+		// The shared setup also supplies a newer legacy exchange. Make
+		// the last page item the actual last reply in this conversation.
+		a.applySent(sentKey(*a.conversationFinals()), nil, nil)
+		a.kept.supported, a.kept.addSupport = ptr(true), ptr(true)
+		a.kept.clearForSwitch(ptr(sceneMember))
+		a.kept.publish(sceneMember, []keptSummary{
+			{member: sceneMember, key: "ask-21", excerpt: "Answer 21"},
+			{member: sceneMember, key: "ask-10", excerpt: "Answer 10"},
+			{member: sceneMember, key: "ask-0", excerpt: "Answer 0"},
+		})
+		a.focus = 1
+		a.kept.focus()
+		draw := func() { a.renderFrame(tui.EmptyBuffer(tui.NewRect(0, 0, width, 42))) }
+		draw()
+		a.jobs = nil
+		s := a.conversation.sessions[*a.conversation.active]
+		for i, k := range []string{"ask-21", "ask-10", "ask-0", "ask-21"} {
+			if i == 3 {
+				pressKey(a, tui.KeyHome, 0)
+			} else if i > 0 {
+				pressKey(a, tui.KeyDown, 0)
+			}
+			pressKey(a, tui.KeyEnter, 0)
+			draw()
+			r := s.rendered
+			v := a.scrollFrame.drawn[PaneReplies]
+			span, ok := r.originals[k]
+			first := a.scrollOffset(PaneReplies)
+			if !ok || first > span[0] || span[0] >= first+v.viewport || first > v.limit || s.keptAnchor == nil || s.keptAnchor.key != k || a.kept.collapsed || !a.kept.focused || len(a.jobs) > 0 {
+				t.Fatalf("width %d key %s span %v viewport %d+%d jobs %d anchor %+v", width, k, span, first, v.viewport, len(a.jobs), s.keptAnchor)
+			}
+			if i == 1 && v.viewport >= 9 && first >= span[0] {
+				t.Fatal("lost preceding context")
+			}
+			if i == 0 && first != v.limit {
+				t.Fatalf("width %d last message span=%v viewport=%+v first=%d", width, span, v, first)
+			}
+		}
+	}
+}
+
+func TestAgentsKeptReaderPaginatesAndCancelsStaleLoads(t *testing.T) {
+	a := keptHomeCase(t, "kept-reply-list", studioLook(boardLooks()[0].look))
+	draw := func() { a.renderFrame(tui.EmptyBuffer(tui.NewRect(0, 0, 160, 38))) }
+	draw()
+	a.jobs = nil
+	a.key(plainKey(tui.CharKey(' ')))
+	if len(a.jobs) != 1 {
+		t.Fatal("opening should read once")
+	}
+	late := a.jobs[0]
+	a.jobs = nil
+	pressKey(a, tui.KeyDown, 0)
+	core, _ := recordingTMT(t, Encode(Obj("key", "k2", "memberId", sceneMember, "text", "old", "source", "sent", "atMs", Num(42))))
+	a.Apply(late.Run(core))
+	if a.kept.expandedKey != nil || a.kept.opening != nil {
+		t.Fatal("a late reply took over another item")
+	}
+	detail := &keptDetail{key: "k1", member: sceneMember, text: strings.Repeat("Long message 中文\n\n", 70) + "Tail"}
+	a.finishedKeptShow(sceneMember, detail, "")
+	draw()
+	p := &a.kept.preview
+	if p.limit < 1 || p.area.IsEmpty() {
+		t.Fatal("missing page")
+	}
+	first := &p.lines[0]
+	pressKey(a, tui.KeyPageDown, 0)
+	draw()
+	if p.offset == 0 || first != &p.lines[0] {
+		t.Fatal("did not reuse the wrapped text while paging")
+	}
+	pressKey(a, tui.KeyPageUp, 0)
+	if p.offset != 0 {
+		t.Fatal("page up did not return to the beginning")
+	}
+	a.mouse(tui.MouseEvent{Kind: tui.MouseScrollDown, Column: p.area.X, Row: p.area.Y})
+	if p.offset == 0 {
+		t.Fatal("wheel did not reach the expanded message")
+	}
+}
+
+func TestAgentsKeptCompactJumpAndShortcut(t *testing.T) {
+	a := timelineSetup(t, studioLook(boardLooks()[0].look), jumpDocument(22), false)
+	a.applySent(sentKey(*a.conversationFinals()), nil, nil)
+	a.kept.supported, a.kept.addSupport = ptr(true), ptr(true)
+	a.kept.clearForSwitch(ptr(sceneMember))
+	a.kept.publish(sceneMember, []keptSummary{
+		{member: sceneMember, key: "ask-21", excerpt: "Latest answer"},
+		{member: sceneMember, key: "ask-10", excerpt: "Middle answer"},
+	})
+	a.focus = 1
+	draw := func() string { return screenOf(a, 80, 24) }
+	draw()
+	a.jobs = nil
+	a.kept.fold()
+	draw()
+	a.key(plainKey(tui.CharKey('B')))
+	pressKey(a, tui.KeyDown, 0)
+	screen := draw()
+	if len(a.kept.hits) == 0 || !strings.Contains(screen, "Middle answer") || !a.kept.focused {
+		t.Fatal(screen)
+	}
+	pressKey(a, tui.KeyEnter, 0)
+	screen = draw()
+	if !strings.Contains(screen, "Middle answer") || !strings.Contains(screen, "Answer 10:") || len(a.jobs) > 0 {
+		t.Fatalf("missing original or unexpected read (%d)\n%s", len(a.jobs), screen)
+	}
+	if h := a.conversation.jumpHit; h == nil || h.Height != 1 || h.Y != a.conversation.responseArea.Bottom()-1 {
+		t.Fatal("jump control covered the transcript")
+	}
+	pressKey(a, tui.KeyEsc, 0)
+	if a.kept.focused || a.kept.collapsed {
+		t.Fatal("Esc should leave the list open and return control to the transcript")
+	}
+	a.key(plainKey(tui.CharKey('B')))
+	if !a.kept.focused || a.kept.selectedItem().key != "ask-10" {
+		t.Fatal("B lost the previous selection")
+	}
+	a.key(plainKey(tui.CharKey('B')))
+	draw()
+	if h := a.kept.badge; h == nil {
+		t.Fatal("missing kept badge")
+	} else {
+		clickAt(a, *h)
+	}
+	if !a.kept.focused || a.kept.collapsed {
+		t.Fatal("kept badge didn't focus the list")
+	}
+	draw()
+	clickAt(a, *a.conversation.jumpHit)
+	draw()
+	if a.kept.focused || a.conversation.jumpHit != nil || a.scrollOffset(PaneReplies) != a.scrollFrame.drawn[PaneReplies].limit {
+		t.Fatal("latest did not return to chat")
+	}
+
+}
+
+func TestAgentsJumpSurvivesReflowUntilManualScroll(t *testing.T) {
+	a := timelineSetup(t, studioLook(boardLooks()[0].look), jumpDocument(22), false)
+	a.applySent(sentKey(*a.conversationFinals()), nil, nil)
+	a.kept.supported, a.kept.addSupport = ptr(true), ptr(true)
+	a.kept.clearForSwitch(ptr(sceneMember))
+	a.kept.publish(sceneMember, []keptSummary{{member: sceneMember, key: "ask-10", excerpt: "Middle"}})
+	a.focus = 1
+	a.kept.focus()
+	screenOf(a, 188, 53)
+	pressKey(a, tui.KeyEnter, 0)
+	screenOf(a, 188, 53)
+	s := a.conversation.sessions[*a.conversation.active]
+	if s.keptAnchor == nil {
+		t.Fatal("missing jump")
+	}
+	s.keptAnchor.untilMS = 0
+	for _, width := range []uint16{80, 160, 60, 100} {
+		frame := screenOf(a, width, 24)
+		if !strings.Contains(frame, "Answer 10:") {
+			t.Fatalf("lost jump when resized to %d\n%s", width, frame)
+		}
+	}
+	a.workspace.Query = "infra"
+	pressKey(a, tui.KeyEsc, 0)
+	if a.kept.focused || a.workspace.Query != "infra" {
+		t.Fatal("Escape cleared the search instead of leaving the kept list")
+	}
+	a.scrollPane(PaneReplies, scrollStep{bottom: true})
+	if s.keptAnchor != nil || !strings.Contains(screenOf(a, 160, 36), "Answer 21:") {
+		t.Fatal("manual navigation should release the reading anchor")
+	}
+}
+
+func TestAgentsKeptWriteWaitsForConfirmation(t *testing.T) {
+	a := keptHomeCase(t, "kept-reply-list", studioLook(boardLooks()[0].look))
+	screenOf(a, 160, 38)
+	key := a.kept.selectedItem().key
+	a.jobs = nil
+	for range 3 {
+		a.key(plainKey(tui.CharKey('x')))
+	}
+	if len(a.jobs) != 1 || !a.kept.holds(key) || !strings.Contains(screenOf(a, 160, 38), "Pending") {
+		t.Fatal("repeat should still be waiting for one write")
+	}
+	a.finishedKeptRemove(sceneMember, key, "offline")
+	if !a.kept.holds(key) || a.kept.writes[key] {
+		t.Fatal("failed removal lost the message or blocked retry")
+	}
+	a.jobs = nil
+	a.key(plainKey(tui.CharKey('x')))
+	if len(a.jobs) != 1 {
+		t.Fatal("missing retry")
+	}
+	a.finishedKeptRemove(sceneMember, key, "")
+	if a.kept.holds(key) || a.kept.writes[key] {
+		t.Fatal("confirmed removal did not settle")
+	}
+}
+
+func TestAgentsKeptFilterAndReading(t *testing.T) {
+	for _, width := range []uint16{60, 80, 100, 160, 188} {
+		a := timelineSetup(t, studioLook(boardLooks()[0].look), jumpDocument(25), false)
+		a.applySent(sentKey(*a.conversationFinals()), nil, nil)
+		a.kept.supported, a.kept.addSupport = ptr(true), ptr(true)
+		a.kept.clearForSwitch(ptr(sceneMember))
+		items := []keptSummary{
+			{member: sceneMember, key: "ask-24", excerpt: "Newest item"},
+			{member: sceneMember, key: "ask-12", excerpt: "Xv3 release notes"},
+			{member: sceneMember, key: "ask-5", excerpt: "Xv3 patch details"},
+		}
+		a.kept.publish(sceneMember, items)
+		a.focus = 1
+		a.kept.focus()
+		draw := func() string { return screenOf(a, width, 36) }
+		ch := func(c rune) { a.key(plainKey(tui.CharKey(c))) }
+		draw()
+		a.jobs = nil
+		ch('/')
+		for _, c := range "xv3" {
+			ch(c)
+		}
+		if a.flow.open || a.conversation.screenMode || a.searching || len(a.kept.visibleItems()) != 2 || len(a.jobs) != 0 {
+			t.Fatal("search leaked hotkeys or read history")
+		}
+		draw()
+		pressKey(a, tui.KeyDown, 0)
+		pressKey(a, tui.KeyEnter, 0)
+		draw()
+		session := a.conversation.sessions[*a.conversation.active]
+		if session.keptAnchor == nil || session.keptAnchor.key != "ask-5" || !a.kept.focused || len(a.kept.hits) == 0 || len(a.jobs) > 0 {
+			t.Fatal("filtered jump missed")
+		}
+		pressKey(a, tui.KeyEsc, 0)
+		if a.kept.filter != nil || a.kept.selectedItem().key != "ask-5" {
+			t.Fatal("clearing changed selection")
+		}
+		for i := 2; i >= 1; i-- {
+			if !a.kept.readHit.IsEmpty() {
+				clickAt(a, a.kept.readHit)
+			} else {
+				ch('r')
+			}
+			if !a.kept.full || len(a.jobs) != 1 {
+				t.Fatalf("reader at %d", width)
+			}
+			a.kept.opening = nil
+			a.finishedKeptShow(sceneMember, &keptDetail{key: items[i].key, member: sceneMember, text: strings.Repeat("## Review\n\nThis is a saved sentence.\n", 80)}, "")
+			a.jobs = nil
+			draw()
+			if a.inputBand != nil || a.conversation.responseArea != nil || a.kept.preview.page < 6 {
+				t.Fatalf("reader competing with transcript at %d, got page %d", width, a.kept.preview.page)
+			}
+			pressKey(a, tui.KeyPageDown, 0)
+			draw()
+			if a.kept.preview.offset <= 0 {
+				t.Fatal("page did not move")
+			}
+			pressKey(a, tui.KeyEsc, 0)
+			if i == 2 {
+				pressKey(a, tui.KeyUp, 0)
+				draw()
+			}
+		}
+		pressKey(a, tui.KeyDown, 0)
+		draw()
+		ch('r')
+		draw()
+		if len(a.jobs) != 0 || !a.kept.full || a.kept.reader.key != "ask-5" {
+			t.Fatal("reread confirmed copy")
+		}
+		updated := append([]keptSummary{}, items...)
+		updated[2].excerpt = "replacement"
+		a.kept.publish(sceneMember, updated)
+		if a.kept.reader != nil || a.kept.full || len(a.kept.copies) != 1 {
+			t.Fatal("stale reader after changed summary")
+		}
+		a.kept.publish(sceneMember, items)
+		ch('r')
+		pressKey(a, tui.KeyEsc, 0)
+		ch('/')
+		a.paste("missing")
+		draw()
+		if len(a.kept.hits) != 0 || a.kept.selectedItem() != nil {
+			t.Fatal("wrong no-match hit")
+		}
+		pressKey(a, tui.KeyEsc, 0)
+		a.kept.publish(sceneMember, items[:1])
+		if len(a.kept.copies) > 0 || a.kept.reader != nil {
+			t.Fatal("kept copy survived removal")
 		}
 	}
 }

@@ -44,7 +44,10 @@ func (a *boardApp) driverChip() *topBarDriver {
 		arrow = "▴"
 	}
 	setup := keys.ReturnKey == nil
-	key := "set up"
+	key := "Set up"
+	if action := a.bindings()["i"]; a.tab == TabAgents && (action == nil || action.Retired) {
+		key += "  i"
+	}
 	if setup {
 		mark = "◆"
 	} else {
@@ -53,16 +56,32 @@ func (a *boardApp) driverChip() *topBarDriver {
 	if keys.Driver == KeyHosted && key == "C-g" {
 		key = "^G"
 	}
-	return &topBarDriver{full: mark + " " + name + " · " + key + " " + arrow, compact: mark + " " + name, setup: setup}
+	compact := mark + " " + name
+	if setup {
+		compact = "Set up " + arrow
+	}
+	return &topBarDriver{full: mark + " " + name + " · " + key + " " + arrow, compact: compact, setup: setup}
 }
 
 // terminalKeysOpen is the keys menu or setup form being open.
 func (a *boardApp) terminalKeysOpen() bool {
-	return a.terminalKeys != nil || a.menu != nil && a.menu.title == "Terminal keys"
+	return a.terminalKeys != nil || a.settings != nil && a.settings.host != nil || a.menu != nil && a.menu.title == "Terminal keys"
 }
 
 // openDriverKeys opens the keys menu under the chip.
 func (a *boardApp) openDriverKeys(anchor tui.Rect) {
+	keys := a.driverKeys
+	if keys == nil {
+		return
+	}
+	if keys.ReturnKey == nil && a.menu == nil {
+		a.editTerminalKey("back", true)
+		return
+	}
+	a.allDriverKeys(anchor)
+}
+
+func (a *boardApp) allDriverKeys(anchor tui.Rect) {
 	keys := a.driverKeys
 	if keys == nil {
 		return
@@ -86,4 +105,17 @@ func (a *boardApp) openDriverKeys(anchor tui.Rect) {
 	}
 	entries = append(entries, boardMenuEntry{key: hostActionKey, label: "Change what " + hostActionKey + " does on an agent", id: "host-action"})
 	a.menu = &boardMenu{title: "Terminal keys", entries: entries, selected: selected, anchor: &anchor}
+}
+
+// All setup surfaces keep their right edge aligned to the toolbar chip.
+func (a *boardApp) driverPanel(screen tui.Rect, limit uint16) tui.Rect {
+	w := min(limit, screen.Width)
+	right, top := screen.Right(), min(screen.Y+1, screen.Bottom())
+	if chip := a.driverChipArea; chip != nil && !chip.IsEmpty() {
+		if chip.Right() >= w+screen.X {
+			right = chip.Right()
+		}
+		top = chip.Bottom()
+	}
+	return tui.NewRect(right-w, top, w, satSub16(screen.Bottom(), top))
 }

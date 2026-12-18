@@ -204,6 +204,7 @@ func (l *BoardLaunch) Configure(core *Core, startProgram func([]string) error) (
 		popup:        options.Popup,
 		nowMS:        nowMS(),
 	}
+	app.look = studioLook(app.look)
 	// A real session lists built-in members' terminals and reads the
 	// selected conversation on its own.
 	app.terminals.automatic = true
@@ -310,6 +311,7 @@ func (b *BoardSession) TakesText() bool {
 func (b *BoardSession) Input(event tui.Event) {
 	if event.Kind == tui.EventFocusLost || event.Kind == tui.EventFocusGained {
 		b.app.unread.unfocused = event.Kind == tui.EventFocusLost
+		b.app.flow.lamp = tui.Rect{}
 	}
 	if event.Kind == tui.EventMouse && event.Mouse.Kind == tui.MouseMoved {
 		b.app.mouse(event.Mouse)
@@ -385,6 +387,9 @@ func (b *BoardSession) ReadJobs() []LaneJob {
 	if job, ok := b.app.flowJob(time.Now()); ok {
 		jobs = append(jobs, job)
 	}
+	if job, ok := b.app.flowEchoJob(time.Now()); ok {
+		jobs = append(jobs, job)
+	}
 	if job, ok := b.app.selectedJob(); ok {
 		jobs = append(jobs, job)
 	}
@@ -408,6 +413,8 @@ func (b *BoardSession) ReadJobs() []LaneJob {
 	}
 	if !activity {
 		jobs = append(jobs, b.app.digestReadJobs()...)
+	} else if job, ok := b.app.settlementJob(time.Now()); ok {
+		jobs = append(jobs, job)
 	}
 	return jobs
 }

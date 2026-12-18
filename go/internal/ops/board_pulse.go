@@ -14,12 +14,15 @@ import (
 // Each content frame supplies its own geometry. Replay always starts from
 // untouched cells, so overlays, resize and expired trails leave no residue.
 type boardPulse struct {
+	spinner workingPulse
 	numbers [3]pulseNumber
 	rail    pulseRail
 	base    *tui.Buffer
 	outputs [2]*tui.Buffer
 	bars    []pulseBar
 	routes  []pulseRoute
+	meter   flowMeter
+	echoes  []flowCaption
 }
 
 // Keep the exact target in the base frame. Sample from the number currently
@@ -299,11 +302,15 @@ func (a *boardApp) motionEnabled() bool {
 // AnimationDelay returns zero when nothing visible needs another frame.
 func (b *BoardSession) AnimationDelay() time.Duration {
 	a := b.app
-	if !a.motionEnabled() {
-		return 0
-	}
 	now := a.nowMS
 	var wait uint64
+	if a.pulse.spinner.glyph != "" {
+		period := uint64(spinnerTick.Milliseconds())
+		wait = period - now%period
+	}
+	if !a.motionEnabled() {
+		return time.Duration(wait) * time.Millisecond
+	}
 	if a.pulse.rail.running(now) {
 		wait = 60
 	}
@@ -333,6 +340,10 @@ func (b *BoardSession) AnimationDelay() time.Duration {
 				wait = delay
 			}
 		}
+	}
+	if a.pulse.spinner.glyph != "" {
+		period := uint64(spinnerTick.Milliseconds())
+		wait = min(wait, period-now%period)
 	}
 	return time.Duration(wait) * time.Millisecond
 }
@@ -396,6 +407,10 @@ func (a *boardApp) replayPulse() *tui.Buffer {
 		out = &tui.Buffer{Area: p.base.Area, Content: make([]tui.BufferCell, len(p.base.Content))}
 	}
 	copy(out.Content, p.base.Content)
+	p.spinner.paint(out, a.nowMS)
+	if !a.motionEnabled() {
+		return p.publish(out)
+	}
 	for _, n := range p.numbers {
 		if n.running(a.nowMS) {
 			n.paint(out, ptr(n.value(a.nowMS)))

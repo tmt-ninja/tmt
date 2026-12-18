@@ -86,9 +86,9 @@ func (f *terminalKeysForm) dialog() tui.Dialog {
 	case f.guide && f.driver == KeyHosted:
 		title = "Welcome · TMT hosted"
 	case f.guide && f.page == keysReturn:
-		title = "Set up Ops for " + f.driverName() + " · 1 / 2"
+		title = f.driverName() + "   /   Return to board   1 of 2"
 	case f.guide:
-		title = "Set up Ops for " + f.driverName() + " · 2 / 2"
+		title = f.driverName() + "   /   Open agent   2 of 2"
 	default:
 		title = "Change key · " + f.driverName()
 	}
@@ -100,7 +100,10 @@ func (f *terminalKeysForm) dialog() tui.Dialog {
 		dialog.Hints = "↑↓ scroll · c copy · r recheck · Esc close"
 		return dialog
 	case f.guide && f.driver != KeyHosted:
-		dialog.Hints = "↑↓ choose · Esc later"
+		dialog.Hints = "↑↓ choose · Tab move · Esc close"
+		if f.page == keysJump {
+			dialog.Hints = "↑↓ choose · Tab move · Esc back"
+		}
 	default:
 		dialog.Hints = "↑↓ fields · ←→ choices · Esc later"
 	}
@@ -115,6 +118,9 @@ func (f *terminalKeysForm) dialog() tui.Dialog {
 		alt = "Back"
 	}
 	dialog.Buttons = []tui.Button{tui.PrimaryButton(caption).WithEnabled(!f.waiting), tui.SecondaryButton(alt)}
+	if f.page == keysReturn {
+		dialog.Buttons = append(dialog.Buttons, tui.SecondaryButton("All keys").WithEnabled(!f.waiting))
+	}
 	return dialog
 }
 
@@ -160,7 +166,7 @@ func (f *terminalKeysForm) fields() []keysField {
 		}
 		return fields
 	case f.returnPicker():
-		fields := radioRows([]string{"Prefix + G   ·   uses your prefix", "M-g          ·   no prefix", "Custom key…   ·   → edit", "None         ·   switch windows yourself"}, f.returnChoice)
+		fields := radioRows([]string{"Prefix + G     Use your prefix", "Alt + g        One chord", "Custom         Choose key and action", "None           Switch windows manually"}, f.returnChoice)
 		if f.returnChoice == 2 {
 			fields = append(fields, f.bindingFields()...)
 		}
@@ -189,6 +195,22 @@ func (f *terminalKeysForm) bindingFields() []keysField {
 	return fields
 }
 
+// Each editable binding displays exactly one visual line. Use the same
+// text area for the caret, click and drag, including a long command.
+func (f *terminalKeysForm) editorAt(index int, rect tui.Rect) (*tui.Editor, tui.Rect) {
+	field := &f.chord
+	label := uint16(18)
+	switch {
+	case f.page == keysJump:
+		field = &f.command
+		label = 12
+	case index != 0 && !(f.returnPicker() && index == 4):
+		field = &f.custom
+	}
+	label = min(rect.Width, label)
+	return field, tui.NewRect(rect.X+label, rect.Y, rect.Width-label, 1)
+}
+
 func (a *boardApp) renderTerminalKeys(buffer *tui.Buffer, body tui.Rect) {
 	f := a.terminalKeys
 	if f == nil {
@@ -205,30 +227,74 @@ func (a *boardApp) renderTerminalKeys(buffer *tui.Buffer, body tui.Rect) {
 	case f.driver == KeyHosted:
 		intro = "Press " + hostActionKey + " to open an agent’s terminal. Use this key to come back."
 	case f.returnPicker():
-		intro = "From an agent pane, how do you come back here?"
+		intro = "How do you get back from an agent pane?"
 	default:
 		intro = "Clear the key to stop using it."
 	}
 	tail := ""
 	switch {
 	case f.returnPicker() && f.driver == KeyTmux:
-		tail = "Ops saves its own ops.tmux.conf. Load it in tmux to use the key."
+		tail = "Load ops.tmux.conf in tmux to activate your changes."
 	case f.returnPicker() && f.driver == KeyHerdr:
 		tail = "Ops shows what to add to your Herdr configuration."
 	case f.page == keysJump:
-		tail = "Preview   z → " + a.jumpPreview(f) + "   ·   Back: " + map[int]string{0: "prefix + G", 1: "M-g", 2: f.chord.String(), 3: "switch windows"}[min(f.returnChoice, 3)]
+		back := map[int]string{0: "Prefix + G", 1: "Alt + g", 2: f.chord.String(), 3: "manual"}[min(f.returnChoice, 3)]
+		if f.returnChoice == 2 && f.prefix {
+			back = "Prefix + " + back
+		}
+		tail = "z → " + a.jumpPreview(f) + "    ·    Return: " + back
 	}
-	width := max(int(dialog.Areas(body, [2]uint16{72, 4}, false).Content.Width), 1)
+	// Keep the two steps, edits and activation instructions under the
+	// same toolbar control. On a compact screen use all remaining rows.
+	widthCap := uint16(60)
+	if f.page == keysInstructions {
+		widthCap = 76
+	}
+	outer := a.driverPanel(buffer.Area, widthCap)
+	x, y0, w := outer.X, outer.Y, outer.Width
+	dialog.Placement = tui.PlacementBody
+	width := max(int(w)-4, 1)
 	introLines := noteWrap(intro, width)
 	var tailLines []string
 	if tail != "" {
 		tailLines = noteWrap(tail, width)
 	}
 	demand := uint16(min(len(introLines)+len(fields)+len(tailLines)+4, 65535))
-	areas := dialog.Areas(body, [2]uint16{72, demand}, false)
+	pad := uint16(0)
+	if len(fields) > 0 && int(outer.Bottom())-int(y0) >= int(demand)+2 {
+		pad = 1
+	}
+	h := min(demand+2*pad, satSub16(outer.Bottom(), y0))
+	area := tui.NewRect(x, y0, w, h)
+	areas := dialog.Areas(area, [2]uint16{w, h}, false)
 	look := a.look
-	hits := dialog.Paint(areas, &f.state, buffer, tui.DialogLook{Theme: look.Theme, Depth: look.Depth, Active: true})
+	if dialog.FooterWidth() > areas.Footer.Width {
+		if f.page == keysInstructions {
+			dialog.Hints = "↑↓ scroll · Esc close"
+		} else if f.page == keysJump {
+			dialog.Hints = "↑↓ pick · Tab · Esc back"
+		} else {
+			dialog.Hints = "↑↓ pick · Tab · Esc close"
+		}
+		if dialog.FooterWidth() > areas.Footer.Width {
+			dialog.Hints = "Tab · Esc"
+		}
+	}
+	hits := dialog.Paint(areas, &f.state, buffer, tui.DialogLook{Theme: look.Theme, Depth: look.Depth, Active: true, Hovered: &a.pointerCue})
+	a.frameDialogCard(buffer, areas, false)
+	if f.state.Focus.Kind == tui.FocusButtons {
+		a.focusButton(buffer, hits, f.state.Focus.Index, clistyle.RoleAccent)
+	}
 	content := hits.Content
+	accent := look.role(clistyle.RoleAccent).WithModifier(tui.ModifierBold)
+	if f.guide && f.driver != KeyHosted && f.page != keysInstructions && !areas.Position.IsEmpty() {
+		n := areas.Position.Width / 2
+		if f.page == keysJump {
+			n = areas.Position.Width
+		}
+		tui.PaintLeft(buffer, areas.Position, tui.StyledLine(strings.Repeat("─", int(areas.Position.Width)), look.role(clistyle.RoleDim)))
+		tui.PaintLeft(buffer, areas.Position, tui.StyledLine(strings.Repeat("━", int(n)), accent))
+	}
 	focused := -1
 	if f.state.Focus.Kind == tui.FocusField {
 		focused = f.state.Focus.Index
@@ -244,20 +310,82 @@ func (a *boardApp) renderTerminalKeys(buffer *tui.Buffer, body tui.Rect) {
 		tui.PaintLeft(buffer, tui.NewRect(content.X, y, content.Width, 1), tui.StyledLine(introLines[index], look.role(clistyle.RoleMuted)))
 		y++
 	}
+	y += pad
 	room := int(satSub16(content.Bottom(), y))
 	first := max(max(focused, 0)-max(room-1, 0), 0)
+	showDiagram := f.page == keysJump && first == 0 && room >= 4 && content.Width >= 52
 	hits.Fields = make([]tui.Rect, len(fields))
 	for index := first; index < len(fields) && index-first < room; index++ {
 		rect := tui.NewRect(content.X, y, content.Width, 1)
-		tui.PaintLeft(buffer, rect, tui.StyledLine(fit(fields[index].text, int(content.Width)), look.selected(focused == index, look.role(clistyle.RoleText))))
+		if showDiagram && index < 4 {
+			rect.Width -= 19
+		}
+		text := fields[index].text
+		prefix := "  "
+		if focused == index {
+			prefix = "› "
+		}
+		style := look.role(clistyle.RoleText)
+		if strings.HasPrefix(text, "●") {
+			style = accent
+		}
+		if focused == index {
+			style = look.focusStyle()
+		}
+		tui.PaintLeft(buffer, rect, tui.StyledLine(fit(prefix+text, int(rect.Width)), style))
 		hits.Fields[index] = rect
+		if f.returnPicker() && index < 4 && rect.Width >= 41 {
+			// Key, description and radio are separate so the key stays
+			// easy to scan without moving the hit area.
+			key := [...]string{"Prefix + G", "Alt + g", "Custom", "None"}[index]
+			keyStyle := look.keycap(false)
+			if f.returnChoice == index {
+				keyStyle = roleChip("", clistyle.RoleAccent, look).Style.WithModifier(tui.ModifierBold)
+			}
+			r := tui.NewRect(rect.X+3, rect.Y, 12, 1)
+			buffer.Clear(r)
+			tui.PaintLeft(buffer, r, tui.StyledLine(tui.FitLine(key, r.Width, tui.TruncateFlow(), clistyle.AlignCenter), keyStyle))
+		}
+		if focused == index && fields[index].kind == tui.FieldText {
+			editor, field := f.editorAt(index, rect)
+			if !field.IsEmpty() {
+				layout := editor.Layout(field.Width)
+				buffer.Clear(field)
+				buffer.SetStyle(field, style)
+				a.inputCaret = layout.Paint(buffer, field, layout.Cursor[0], editor.Selection(), style, style.WithModifier(tui.ModifierReversed))
+			}
+		}
 		y++
 	}
+	if showDiagram {
+		// Preview the actual destination beside the choices. The preview
+		// follows selection and never creates a second set of controls.
+		var panes [3]string
+		switch f.jump {
+		case 0:
+			panes = [3]string{"╭─────────────╮", "│   ▶ Agent   │", "╰─────────────╯"}
+		case 1:
+			panes = [3]string{"╭──────┬──────╮", "│Board │Agent │", "╰──────┴──────╯"}
+		case 2:
+			panes = [3]string{"╭─── Talk ────╮", "│ ▰▰▰▰   ▰▰▰  │", "╰─────────────╯"}
+		case 3:
+			panes = [3]string{"╭─── Shell ───╮", "│ $ run ▌     │", "╰─────────────╯"}
+		}
+		for i, line := range panes {
+			r := tui.NewRect(content.Right()-17, hits.Fields[0].Y+uint16(i), 15, 1)
+			style := accent
+			if i == 1 {
+				style = look.role(clistyle.RoleText).WithModifier(tui.ModifierBold)
+			}
+			tui.PaintLeft(buffer, r, tui.StyledLine(line, style))
+		}
+	}
+	y += pad
 	for _, line := range tailLines {
 		if y >= content.Bottom() {
 			break
 		}
-		tui.PaintLeft(buffer, tui.NewRect(content.X, y, content.Width, 1), tui.StyledLine(line, look.role(clistyle.RoleMuted)))
+		tui.PaintLeft(buffer, tui.NewRect(content.X, y, content.Width, 1), tui.StyledLine(line, look.role(clistyle.RoleAccent)))
 		y++
 	}
 	f.hits = hits

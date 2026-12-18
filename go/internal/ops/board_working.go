@@ -120,10 +120,13 @@ func parseWorkingRead(document any) map[string]workingUpdate {
 
 // merge applies one answer: a reset replaces the held items, otherwise new
 // items append (a repeated id is ignored) and the oldest leave past the cap.
-func (v *workingView) merge(update workingUpdate) {
+func (v *workingView) merge(update workingUpdate) bool {
+	// A rolling window remains at 64 items even as its tail advances.
+	// Invalidate the transcript on a real append, not just a count change.
+	changed := update.reset || v.available != update.view.available || (update.view.dropped && !v.dropped)
 	if !update.view.available {
 		*v = update.view
-		return
+		return changed
 	}
 	held := v.items
 	if update.reset || !v.available {
@@ -136,6 +139,7 @@ func (v *workingView) merge(update workingUpdate) {
 	dropped := v.dropped && !update.reset || update.view.dropped
 	for _, item := range update.view.items {
 		if !seen[item.id] {
+			changed = true
 			seen[item.id] = true
 			held = append(held, item)
 		}
@@ -144,28 +148,184 @@ func (v *workingView) merge(update workingUpdate) {
 		held, dropped = append([]workingItem(nil), held[over:]...), true
 	}
 	*v = workingView{available: true, token: update.view.token, items: held, dropped: dropped, tool: update.view.tool}
+	return changed
 }
 
-// paintWorking paints the held preamble of one batch (nil: items no
-// painted batch claimed) dim, under one "working" mark, in transcript order.
-func (s *convSession) paintWorking(paint *convPaint, batch *string, painted map[string]bool) {
-	if s.working == nil {
+// working.read gives ordered items, not timestamps. Preserve a boundary
+// only for progress already shown when a new input arrives. Never infer
+// interleaving from the relative ages of two independent history reads.
+type workingBoundary struct {
+	sequence uint64 // optimistic send, replaced on acknowledgement
+	request  string
+}
+
+func (s *convSession) splitUpdates(at workingBoundary) {
+	if s.rendered == nil || len(s.rendered.liveNotes) == 0 || s.working == nil {
 		return
 	}
-	marked := false
+	if s.beforeInput == nil {
+		s.beforeInput = make(map[string]workingBoundary)
+	}
 	for _, item := range s.working.items {
-		if painted[item.id] || batch != nil && !sameOptional(item.batch, batch) {
+		if _, placed := s.beforeInput[item.id]; !placed && slices.Contains(s.rendered.liveNotes, item.id) {
+			s.beforeInput[item.id] = at
+		}
+	}
+}
+
+func (s *convSession) resolveUpdateSplit(e *outgoingEntry) {
+	for id, at := range s.beforeInput {
+		if at.sequence != e.ticket.sequence || at.sequence == 0 {
 			continue
 		}
-		painted[item.id] = true
-		if !marked {
-			paint.separate()
-			paint.caption("working")
-			marked = true
+		if req := e.request(); req != nil {
+			s.beforeInput[id] = workingBoundary{request: *req}
+		} else {
+			delete(s.beforeInput, id)
 		}
-		paint.body(item.text, true, s.context.name, noteSource{kind: "working", author: s.context.name})
+	}
+}
+
+// An input from another client has no local ticket. Only split on a
+// provable append after an existing entry, never on a page replacement.
+func (s *convSession) splitAppendedUpdates(old, next *timelinePage) {
+	if old == nil || next == nil || len(old.entries) == 0 || s.rendered == nil || len(s.rendered.liveNotes) == 0 {
+		return
+	}
+	last := old.entries[len(old.entries)-1].id
+	idx := slices.IndexFunc(next.entries, func(e timelineEntry) bool { return e.id == last })
+	if idx < 0 || idx+1 >= len(next.entries) {
+		return
+	}
+	e := next.entries[idx+1]
+	if e.kind != timelineInputKind || slices.ContainsFunc(s.outgoing, func(send *outgoingEntry) bool { return send.pending() || send.requestIs(e.input.request) }) {
+		return
+	}
+	s.splitUpdates(workingBoundary{request: e.input.request})
+}
+
+func (s *convSession) paintBeforeInput(p *convPaint, at workingBoundary) bool {
+	if len(s.beforeInput) == 0 || at == (workingBoundary{}) {
+		return false
+	}
+	// Build the inverse once per paint so deep history doesn't rescan
+	// the working window for each input.
+	if p.noteBreaks == nil {
+		p.noteBreaks = make(map[workingBoundary]bool, len(s.beforeInput))
+		for _, b := range s.beforeInput {
+			p.noteBreaks[b] = true
+		}
+	}
+	if !p.noteBreaks[at] {
+		return false
+	}
+	before := len(p.lines)
+	s.paintWorking(p, nil, at)
+	if before == len(p.lines) {
+		return false
+	}
+	p.separate()
+	return true
+}
+
+// Use a short tail for every group. A new note must not push an entire
+// turn's worth of commentary between a just-sent message and its answer.
+// Keep the complete ordered text available, with separate copy owners.
+func (s *convSession) paintWorking(p *convPaint, batch *string, before workingBoundary) {
+	if s.working == nil || !s.working.available {
+		return
+	}
+	var notes []workingItem
+	for _, item := range s.working.items {
+		if p.paintedNotes[item.id] || batch != nil && !sameOptional(item.batch, batch) || before != (workingBoundary{}) && s.beforeInput[item.id] != before {
+			continue
+		}
+		if p.paintedNotes == nil {
+			p.paintedNotes = map[string]bool{}
+		}
+		p.paintedNotes[item.id] = true
+		if batch == nil && before == (workingBoundary{}) {
+			p.liveNotes = append(p.liveNotes, item.id)
+		}
+		notes = append(notes, item)
+	}
+	if len(notes) == 0 {
+		return
+	}
+	p.separate()
+	start := 0
+	if !s.allUpdates {
+		start = max(0, len(notes)-2)
+	}
+	anchor := "updates live"
+	title := "Updates"
+	if before != (workingBoundary{}) {
+		anchor = "updates before " + notes[0].id
+	}
+	if batch != nil {
+		title = "Turn notes"
+		anchor = "updates batch " + *batch
+	}
+	role := clistyle.RoleAccent
+	if batch != nil || before != (workingBoundary{}) {
+		role = clistyle.RoleMuted
+	}
+	label := title
+	if len(notes) == 1 && batch == nil {
+		label = "Update"
+	}
+	if len(notes) > 1 {
+		label += "  " + itoa(len(notes))
+	}
+	if len(notes) > 2 {
+		label = "▾ " + label + "   Fold"
+		if start > 0 {
+			label = "▸ " + title + "  ·  latest 2 of " + itoa(len(notes)) + "   Show all"
+		}
+		p.updateRows = append(p.updateRows, len(p.lines))
+	}
+	if s.working.dropped && batch == nil && before == (workingBoundary{}) {
+		label += "  ·  earlier notes unavailable"
+	}
+	p.line(exchangeBody(tui.StyledLine(fitCaption(label, max(1, p.width-bodyIndent)), p.look.role(role).WithModifier(tui.ModifierBold)), p.look), nil, anchor)
+	p.chrome()
+	for idx := start; idx < len(notes); idx++ {
+		item := notes[idx]
+		latest := idx == len(notes)-1 && batch == nil && before == (workingBoundary{})
+		begin, end := p.body(item.text, !latest, s.context.name, noteSource{kind: "working", author: s.context.name})
+		for i := begin; i < end; i++ {
+			line := &p.lines[i]
+			if len(line.Spans) == 0 {
+				continue
+			}
+			// The node and rail stay in the non-copyable indent. Body,
+			// command and link columns remain exactly as in the transcript.
+			head := line.Spans[0].Content
+			if head != " " && head != "  " {
+				continue
+			}
+			style := p.look.role(clistyle.RoleDim)
+			glyph := "│"
+			if i == begin {
+				glyph = "○"
+				if latest {
+					glyph = "●"
+					style = p.look.role(role)
+				}
+			}
+			if p.glyphs != clistyle.GlyphsUnicode {
+				glyph = "|"
+				if i == begin {
+					glyph = "+"
+				}
+			}
+			line.Spans[0] = tui.StyledSpan(glyph+head[1:], style)
+			if i == begin {
+				p.anchors[i] = "progress " + item.id
+			}
+		}
 		if item.truncated {
-			paint.caption("… working note truncated")
+			p.caption("… working note truncated")
 		}
 	}
 }
@@ -191,7 +351,7 @@ func workingStatusText(tool *workingTool, turnStartedMS *uint64, nowMS uint64, m
 		elapsed = (nowMS - started) / 1000
 	}
 	parts = append(parts, workingElapsed(elapsed))
-	return strings.TrimRight(fit(feedbackGlyph(nowMS, motion)+" "+strings.Join(parts, " · "), width), " ")
+	return fitCaption(feedbackGlyph(nowMS, motion)+" "+strings.Join(parts, " · "), width)
 }
 
 func workingElapsed(seconds uint64) string {
@@ -203,16 +363,6 @@ func workingElapsed(seconds uint64) string {
 	default:
 		return fmt.Sprintf("%dh%02dm", seconds/3600, seconds/60%60)
 	}
-}
-
-// workingStatusLine styles the status line as an action in progress.
-func workingStatusLine(text string, look Look) tui.Line {
-	return tui.StyledLine(" "+text, look.role(clistyle.RoleMuted))
-}
-
-// paintWorkingStatus fits the line to its row.
-func paintWorkingStatus(buffer *tui.Buffer, area tui.Rect, text string, look Look) {
-	tui.PaintLeft(buffer, area, workingStatusLine(strings.TrimRight(fit(text, max(int(area.Width)-1, 1)), " "), look))
 }
 
 // workingReadEvery paces working.read; elapsed time is drawn locally.
@@ -292,9 +442,8 @@ func (a *boardApp) workingReadJob(now time.Time) (LaneJob, bool) {
 					view = &workingView{}
 					w.views[id] = view
 				}
-				before := len(view.items)
-				view.merge(update)
-				a.workingChanged(id, view, update.reset || len(view.items) != before)
+				changed := view.merge(update)
+				a.workingChanged(id, view, changed)
 			}
 		}
 	}}, true
@@ -308,6 +457,17 @@ func (a *boardApp) workingChanged(id string, view *workingView, items bool) {
 			continue
 		}
 		session.working = view
+		if items {
+			for id := range session.beforeInput {
+				if !slices.ContainsFunc(view.items, func(item workingItem) bool { return item.id == id }) {
+					delete(session.beforeInput, id)
+				}
+			}
+		}
+		if !view.available || len(view.items) == 0 {
+			session.allUpdates = false
+			session.resumeUpdates = false
+		}
 		if items {
 			session.stale = true
 		}
@@ -341,11 +501,9 @@ func (a *boardApp) workingStatus(target OpsTarget, row *Object, session *convSes
 	}
 	now := nowMS()
 	motion := a.motionAllowed(target)
-	if motion {
-		a.clock.spins(now)
-	} else {
-		a.clock.changesAt(now - now%1000 + 1000)
-	}
+	// Tool ages use the ordinary second clock. A pulse animates only
+	// the visible mark between reads, including while typing a draft.
+	a.clock.changesAt(now - now%1000 + 1000)
 	return workingStatusText(tool, turn, now, motion, 1<<15)
 }
 
@@ -357,4 +515,138 @@ func (a *boardApp) workingStatusFor(target OpsTarget) string {
 		return ""
 	}
 	return a.workingStatus(target, row, a.conversation.sessions[keyOf(a.viewerID(), id)])
+}
+
+// Only the live status strip has a spinner. All other progress is a
+// transcript entry or a refresh, not a second running operation.
+func (a *boardApp) paintWorkingStatus(buffer *tui.Buffer, r tui.Rect, text string, target OpsTarget) {
+	if r.Width < 4 || r.IsEmpty() {
+		return
+	}
+	member, ok := a.conversationMemberID()
+	if !ok {
+		return
+	}
+	session := a.conversation.sessions[keyOf(a.viewerID(), member)]
+	if session == nil || session.working == nil {
+		return
+	}
+	role := clistyle.RoleWorking
+	if session.working.tool != nil {
+		role = clistyle.RoleAccent
+	}
+	ink := a.role(role).WithModifier(tui.ModifierBold)
+	wash := a.look.wash(role, 9)
+	buffer.SetStyle(r, wash)
+	_, body, _ := strings.Cut(text, " ")
+	// The stable base owns the slot. capturePulse paints the current phase
+	// on first draw and on each tick without invalidating the transcript.
+	mark := feedbackGlyph(0, true)
+	motion := a.motionAllowed(target) && a.snapshot() != nil && !a.snapshot().Preferences.MotionOff
+	if !motion {
+		mark = "●"
+		if a.asciiGlyphs {
+			mark = "*"
+		}
+	}
+	x := r.X + 1
+	buffer.SetString(x, r.Y, mark, ink.Patch(wash))
+	if motion && !a.modalOpen() && a.menu == nil && !a.searching && a.kept.picker == nil && a.palette == nil {
+		a.pulse.spinner = workingPulse{at: tui.Position{X: x, Y: r.Y}, glyph: mark}
+	}
+	w := int(r.Width) - 4
+	if len(session.working.items) > 2 && session.rendered != nil && len(session.rendered.updateRows) > 0 {
+		hint := "All updates"
+		if session.allUpdates {
+			hint = "Fold updates"
+		}
+		if a.bindings()["U"] == nil && a.input == nil {
+			hint = "U  " + hint
+		}
+		span := " " + hint + " "
+		if w-len(span) > max(18, min(40, clistyle.DisplayWidth(body))) {
+			hit := tui.NewRect(r.Right()-uint16(len(span)), r.Y, uint16(len(span)), 1)
+			buffer.SetString(hit.X, hit.Y, span, a.look.keycap(a.pointerCue == hit))
+			a.conversation.progressHit = append(a.conversation.progressHit, hit)
+			w -= len(span)
+		}
+	}
+	// Fit the potentially long tool label between the name and elapsed time.
+	if at := strings.LastIndex(body, " · "); at >= 0 && clistyle.DisplayWidth(body) > w && at+1 < len(body) {
+		rest := body[at:]
+		if room := w - clistyle.DisplayWidth(rest); room >= 5 {
+			body = fit(body[:at], room) + rest
+		}
+	}
+	body = fitCaption(body, w)
+	name, rest, more := strings.Cut(body, " · ")
+	spans := []tui.Span{tui.StyledSpan(name, ink.Patch(wash))}
+	if more {
+		spans = append(spans, tui.StyledSpan(" · "+rest, a.role(clistyle.RoleText).Patch(wash)))
+	}
+	tui.PaintLeft(buffer, tui.NewRect(r.X+3, r.Y, uint16(w), 1), tui.LineFromSpans(spans...))
+}
+
+func (a *boardApp) toggleUpdates(y *uint16) bool {
+	c := &a.conversation
+	if c.active == nil || a.tab != TabAgents || a.rightTab != RightTalk || a.flow.open || c.screenMode || a.modalOpen() || a.searching || a.kept.picker != nil || a.keptBrowserActive() || a.loading || c.responseArea == nil {
+		return false
+	}
+	id, ok := a.conversationMemberID()
+	if !ok || *c.active != keyOf(a.viewerID(), id) {
+		return false
+	}
+	session := c.sessions[*c.active]
+	if session == nil || session.working == nil || len(session.working.items) < 3 {
+		return false
+	}
+	r := session.rendered
+	if r == nil || len(r.updateRows) == 0 {
+		return false
+	}
+	if !session.allUpdates {
+		// Reveal the first newly visible note, even if the latest two
+		// alone fill the viewport. Returning to compact resumes tail-follow
+		// only for someone who was already following.
+		row := r.updateRows[len(r.updateRows)-1]
+		if y != nil && *y >= c.responseArea.Y && *y < c.responseArea.Bottom() {
+			clicked := a.scrollOffset(PaneReplies) + int(*y-c.responseArea.Y)
+			if !slices.Contains(r.updateRows, clicked) {
+				return false
+			}
+			row = clicked
+		}
+		session.resumeUpdates = session.follow
+		session.setFollow(false)
+		session.keptAnchor = nil
+		session.viewport.selectRow(r, row)
+	} else if session.resumeUpdates {
+		session.setFollow(true)
+		session.resumeUpdates = false
+	}
+	session.allUpdates = !session.allUpdates
+	session.stale = true
+	c.selection = nil
+	c.progressHit = nil
+	return true
+}
+
+func (a *boardApp) updatesKey(k tui.KeyEvent) bool {
+	return k.Code == tui.CharKey('U') && k.Modifiers&^tui.KeyModShift == 0 && a.input == nil && a.bindings()["U"] == nil && a.toggleUpdates(nil)
+}
+
+type workingPulse struct {
+	at    tui.Position
+	glyph string
+}
+
+func (p workingPulse) paint(out *tui.Buffer, now uint64) {
+	if p.glyph == "" || !out.Area.Contains(p.at) {
+		return
+	}
+	// An overlay or completion list can obscure the status strip.
+	cell := out.At(p.at.X, p.at.Y)
+	if cell.Symbol == p.glyph {
+		cell.Symbol = feedbackGlyph(now, true)
+	}
 }

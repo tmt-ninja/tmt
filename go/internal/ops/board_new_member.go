@@ -466,7 +466,7 @@ func (c *newMemberForm) hint(unavailable bool) string {
 	case c.stage == memberStageForm && c.list != nil:
 		return "↑↓ choose · ⏎ pick · Esc back"
 	case c.stage == memberStageForm:
-		return "↑↓ move · ←→ change · Esc cancel"
+		return "Tab / ↑↓ move · ←→ change · Esc cancel"
 	case c.stage == memberStageTemplate:
 		return "Ctrl-R reset · Esc close"
 	}
@@ -493,7 +493,7 @@ func (a *boardApp) renderNewMember(buffer *tui.Buffer, body tui.Rect) {
 	}
 	look := a.look
 	c.readable = false
-	title := "New member"
+	title := "+ New agent"
 	switch c.stage {
 	case memberStageTemplate:
 		title = "Launch template"
@@ -581,7 +581,11 @@ func (a *boardApp) renderNewMember(buffer *tui.Buffer, body tui.Rect) {
 		kind = tui.DialogList
 	}
 	dialog := tui.Dialog{Title: title, Kind: kind, Placement: tui.PlacementCenter, Hints: c.hint(unavailable), Buttons: buttons}
-	painted := dialog.Paint(areas, &state, buffer, tui.DialogLook{Theme: look.Theme, Depth: look.Depth, Active: true})
+	painted := dialog.Paint(areas, &state, buffer, tui.DialogLook{Theme: look.Theme, Depth: look.Depth, Active: true, Hovered: &a.pointerCue})
+	a.frameDialogCard(buffer, areas, false)
+	if index < len(buttons) && buttons[index].IsEnabled() {
+		a.focusButton(buffer, painted, index, clistyle.RoleAccent)
+	}
 	a.inputBand = &areas.Outer
 	hit := func(control memberControl) *tui.Rect {
 		for i, each := range controls {
@@ -628,7 +632,10 @@ func (a *boardApp) renderNewMember(buffer *tui.Buffer, body tui.Rect) {
 		paint(hostLabel(c.draft.text(slotHost))+" · JSON argv; whole {session} / {command} slots", 0, clistyle.RoleMuted)
 		area := tui.NewRect(content.X, content.Y+2, content.Width, satSub16(content.Height, 2))
 		layout := c.template.Layout(area.Width)
-		layout.Paint(buffer, area, 0, c.template.Selection(), look.role(clistyle.RoleText), look.selection())
+		pos := layout.Paint(buffer, area, layout.Reveal(0, area.Height), c.template.Selection(), look.role(clistyle.RoleText), look.selection())
+		if c.focus == 0 {
+			a.inputCaret = pos
+		}
 		c.editorWidth = area.Width
 	default:
 		var lines []string
@@ -672,6 +679,9 @@ func (a *boardApp) paintMemberForm(buffer *tui.Buffer, c *newMemberForm, content
 		at := content.Y + uint16(y)
 		area := tui.NewRect(content.X+label, at, valueWidth, 1)
 		focus := c.at == row && c.list == nil
+		if focus {
+			a.formFocus(buffer, tui.NewRect(content.X, at, content.Width, 1), area)
+		}
 		if row == focusMore {
 			paint("More", y, clistyle.RoleMuted)
 			c.hits.fields = append(c.hits.fields, memberHit{kind: "more", area: tui.NewRect(content.X, at, content.Width, 1)})
@@ -711,7 +721,7 @@ func (a *boardApp) paintMemberForm(buffer *tui.Buffer, c *newMemberForm, content
 		case slot == listSlot:
 			list := c.list
 			layout := list.filter.Layout(area.Width)
-			layout.Paint(buffer, area, 0, list.filter.Selection(), look.role(clistyle.RoleAccent), look.selection())
+			a.inputCaret = layout.Paint(buffer, area, layout.Cursor[0], list.filter.Selection(), look.role(clistyle.RoleAccent), look.selection())
 			c.editorWidth = area.Width
 			typed := uint16(clistyle.DisplayWidth(list.filter.String()))
 			tui.PaintLeft(buffer, tui.NewRect(area.X+typed+2, at, satSub16(area.Width, typed+2), 1), tui.StyledLine("type to filter", look.role(clistyle.RoleMuted)))
@@ -723,6 +733,7 @@ func (a *boardApp) paintMemberForm(buffer *tui.Buffer, c *newMemberForm, content
 				}
 				cursor, role := " ", clistyle.RoleText
 				if index == list.row {
+					buffer.SetStyle(tui.NewRect(content.X+label, content.Y+uint16(y), valueWidth, 1), look.selection())
 					cursor, role = "›", clistyle.RoleAccent
 				}
 				rect := tui.NewRect(content.X+label, content.Y+uint16(y), valueWidth, 1)
@@ -733,7 +744,7 @@ func (a *boardApp) paintMemberForm(buffer *tui.Buffer, c *newMemberForm, content
 			continue
 		}
 		c.hits.fields = append(c.hits.fields, memberHit{kind: "slot", slot: slot, area: area})
-		var typedWidth int
+
 		if slot.typed() {
 			editor := &c.draft.fields[slot]
 			textArea := area
@@ -745,8 +756,17 @@ func (a *boardApp) paintMemberForm(buffer *tui.Buffer, c *newMemberForm, content
 				role = clistyle.RoleAccent
 			}
 			layout := editor.Layout(textArea.Width)
-			layout.Paint(buffer, textArea, 0, editor.Selection(), look.role(role), look.selection())
+			offset := 0
 			if focus {
+				offset = layout.Cursor[0]
+			}
+			fieldStyle := look.role(role)
+			if focus {
+				fieldStyle = look.focusStyle()
+			}
+			pos := layout.Paint(buffer, textArea, offset, editor.Selection(), fieldStyle, fieldStyle.WithModifier(tui.ModifierReversed))
+			if focus {
+				a.inputCaret = pos
 				c.editorWidth = textArea.Width
 			}
 			if editor.IsEmpty() {
@@ -764,9 +784,7 @@ func (a *boardApp) paintMemberForm(buffer *tui.Buffer, c *newMemberForm, content
 					placeholder = c.draft.shell + " (your shell)"
 				}
 				tui.PaintLeft(buffer, textArea, tui.StyledLine(placeholder, look.role(clistyle.RoleMuted)))
-				typedWidth = clistyle.DisplayWidth(placeholder)
-			} else {
-				typedWidth = clistyle.DisplayWidth(c.draft.text(slot))
+
 			}
 		} else {
 			shown, ok := c.draft.shown(slot)
@@ -781,10 +799,10 @@ func (a *boardApp) paintMemberForm(buffer *tui.Buffer, c *newMemberForm, content
 				style = look.selection()
 			}
 			tui.PaintLeft(buffer, area, tui.StyledLine(shown, style))
-			typedWidth = clistyle.DisplayWidth(shown)
+
 		}
 		if slot.listed() && area.Width >= 2 {
-			x := min(uint16(typedWidth)+1, satSub16(area.Width, 1))
+			x := area.Width - 1
 			tui.PaintLeft(buffer, tui.NewRect(area.X+x, at, 1, 1), tui.StyledLine("▾", look.role(clistyle.RoleMuted)))
 		}
 		y++

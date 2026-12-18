@@ -18,6 +18,26 @@ func (a *boardApp) workspaceDiscard() {
 func (a *boardApp) workspaceFormKey(key tui.KeyEvent) {
 	draft := a.form
 	editing := draft.stage == stageFields
+	if editing && (dialogTab(key) || draft.fieldsButton != nil && (key.Code.Kind == tui.KeyLeft || key.Code.Kind == tui.KeyRight)) {
+		var stops []*reviewButton
+		if dialogTab(key) {
+			stops = append(stops, nil)
+		}
+		index := 0
+		for _, slot := range reviewButtons(draft.reopened) {
+			if draft.controls[slot] == nil {
+				continue
+			}
+			if draft.fieldsButton != nil && slot == *draft.fieldsButton {
+				index = len(stops)
+			}
+			stops = append(stops, &slot)
+		}
+		if len(stops) > 0 {
+			draft.fieldsButton = stops[nextStop(index, len(stops), backTab(key) || key.Code.Kind == tui.KeyLeft)]
+		}
+		return
+	}
 	if key.Code.Kind == tui.KeyEsc {
 		a.workspaceClose()
 		a.input = nil
@@ -32,16 +52,10 @@ func (a *boardApp) workspaceFormKey(key tui.KeyEvent) {
 		switch key.Code.Kind {
 		case tui.KeyUp:
 			draft.fieldsButton = nil
-		case tui.KeyLeft, tui.KeyRight:
-			if draft.reopened {
-				next := buttonCancel
-				if *draft.fieldsButton == buttonCancel {
-					next = buttonDiscard
-				}
-				draft.fieldsButton = &next
-			}
 		case tui.KeyEnter:
-			if *draft.fieldsButton == buttonDiscard {
+			if *draft.fieldsButton == buttonApply && a.input != nil {
+				a.workspaceSubmitField(a.input.text.String())
+			} else if *draft.fieldsButton == buttonDiscard {
 				a.workspaceDiscard()
 			} else {
 				a.workspaceClose()
@@ -56,7 +70,7 @@ func (a *boardApp) workspaceFormKey(key tui.KeyEvent) {
 		for index, slot := range order {
 			buttons[index] = tui.SecondaryButton("").WithEnabled(draft.controls[slot] != nil)
 		}
-		switch input := draft.review.Key(tui.DialogConfirm, key, nil, buttons); input.Kind {
+		switch input := agentDialogKey(&draft.review, tui.DialogConfirm, key, nil, buttons, -1); input.Kind {
 		case tui.DialogInputCancel:
 			a.workspaceClose()
 		case tui.DialogInputChoose:
@@ -99,7 +113,11 @@ func (a *boardApp) workspaceFormMouse(event tui.MouseEvent) {
 			case buttonDelete:
 				a.workspaceDeleteInstead()
 			case buttonApply:
-				a.workspaceConfirm()
+				if d.stage == stageFields && a.input != nil {
+					a.workspaceSubmitField(a.input.text.String())
+				} else {
+					a.workspaceConfirm()
+				}
 			}
 			return
 		}

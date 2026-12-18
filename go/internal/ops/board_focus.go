@@ -90,6 +90,10 @@ func (a *boardApp) renderFocus(buffer *tui.Buffer, area tui.Rect) {
 		return
 	}
 	selected := *a.workspace.Selected
+	if selected.Kind == TargetPool && retained == nil && a.tab == TabAgents {
+		a.renderPool(w, area)
+		return
+	}
 	raw := snapshot.Rows[selected]
 	title := "Selection unavailable"
 	if name, ok := Str(raw.Get("name")); raw != nil && ok {
@@ -116,25 +120,7 @@ func (a *boardApp) renderFocus(buffer *tui.Buffer, area tui.Rect) {
 	case selected.Kind == TargetSquad && squad == nil:
 		note = neutralLine("unavailable", look)
 	case selected.Kind == TargetSquad:
-		unique := map[string]bool{}
-		for _, id := range squad.Members {
-			unique[id] = true
-		}
-		waiting := 0
-		for _, state := range squad.MemberStates {
-			if state.Waiting {
-				waiting++
-			}
-		}
-		partial := "~"
-		if squad.Observation == ObservationComplete {
-			partial = ""
-		}
-		spans := []tui.Span{tui.StyledSpan(partial+itoa(len(unique))+" "+plural(len(unique), "member", "members"), look.role(clistyle.RoleMuted))}
-		if waiting > 0 {
-			spans = append(spans, tui.RawSpan(" · "), stateMark(ptr("waiting"), look, a.glyphs()), tui.StyledSpan(" "+partial+itoa(waiting)+" waiting", look.role(clistyle.RoleMuted)))
-		}
-		note = tui.LineFromSpans(spans...)
+		// The squad masthead owns the title, counts and lead together.
 	default:
 		note = a.memberState(selected, max(int(area.Width)-8, 0))
 		if snapshot.Roster.memberTargetRow(selected) == nil {
@@ -144,6 +130,8 @@ func (a *boardApp) renderFocus(buffer *tui.Buffer, area tui.Rect) {
 	var contentY uint16
 	if selected.Kind == TargetMember && raw != nil {
 		contentY = a.renderMemberHeader(buffer, area, title, raw, selected, squad)
+	} else if selected.Kind == TargetSquad && squad != nil {
+		contentY = area.Y
 	} else {
 		titleRule := tui.NewRect(area.X, area.Y, area.Width, 1)
 		paintSectionRule(buffer, titleRule, title, note, a.focused() == PaneReplies, look)
@@ -196,6 +184,11 @@ func (a *boardApp) renderFocus(buffer *tui.Buffer, area tui.Rect) {
 	} else if !memberHeader || a.conversation.screenMode {
 		var spinner tui.Line
 		title := "Conversation"
+		if selected.Kind == TargetSquad && recipient != nil && row != nil {
+			if name, ok := Str(row.Get("name")); ok {
+				title += "  ·  " + singleLine(name)
+			}
+		}
 		if recipient != nil {
 			if glyph := a.conversationSpinner(*recipient); glyph != nil {
 				spinner = neutralLine(*glyph, look)
@@ -211,6 +204,14 @@ func (a *boardApp) renderFocus(buffer *tui.Buffer, area tui.Rect) {
 		return
 	}
 	available := satSub16(area.Bottom(), w.y)
+	// Reading replaces the transcript, but keeps the agent and bookmark
+	// in view. Do not leave composer or history hits behind the page.
+	if selected.Kind == TargetMember && a.kept.full && a.kept.owns(selected.Identity) && !a.conversation.screenMode && retained == nil {
+		a.paintKeptReplies(buffer, tui.NewRect(area.X, w.y, area.Width, available), selected.Identity, true)
+		if a.kept.full {
+			return
+		}
+	}
 	input := uint16(0)
 	if admitted {
 		input = min(composerRows(projection.text, satSub16(area.Width, composerGutter*2), padded), available)
@@ -234,12 +235,21 @@ func (a *boardApp) renderFocus(buffer *tui.Buffer, area tui.Rect) {
 	}
 	// The working status line (#8040) is pinned to the transcript area's
 	// last row, above the composer, whatever the reader has scrolled to.
-	if status := a.workingStatusFor(*recipient); status != "" && content.Height >= 2 {
+	status := a.workingStatusFor(*recipient)
+	if status != "" && content.Height >= 2 && content.Width >= 4 {
+		a.conversation.statusShown = true
 		content.Height--
-		paintWorkingStatus(buffer, tui.NewRect(content.X, content.Bottom(), content.Width, 1), status, look)
 	}
 	height := min(a.exchangeHeight(area.Width, *recipient), content.Height)
 	a.renderExchange(buffer, tui.NewRect(content.X, content.Y, content.Width, height), *recipient, retained == nil)
+	if a.conversation.statusShown {
+		a.paintWorkingStatus(buffer, tui.NewRect(content.X, content.Bottom(), content.Width, 1), status, *recipient)
+	}
+	if a.tab == TabAgents && (selected.Kind == TargetMember || selected.Kind == TargetSquad) && retained == nil && height <= 1 && a.conversationRefresh(*recipient) == refreshCurrent {
+		if rendered := a.conversation.session(keyOf(a.viewerID(), recipient.Identity)).rendered; rendered != nil && rendered.emptyHistory {
+			a.paintAgentIntro(buffer, content, *recipient)
+		}
+	}
 	if admitted {
 		band := tui.NewRect(area.X+min(area.Width, composerGutter), area.Bottom()-input, satSub16(area.Width, composerGutter*2), input)
 		a.inputBand = &band
@@ -255,6 +265,9 @@ const (
 	hitHostAction
 	hitRoomChecklist
 	hitUsageMember
+	hitSquadTimers
+	hitSquadIdle
+	hitPoolEntry
 )
 
 // The owner is the selection that produced the control. A usage row also
@@ -286,6 +299,20 @@ func (a *boardApp) workspaceActionMouse(event tui.MouseEvent) bool {
 			a.perform(hit.action)
 		case hitRoomChecklist:
 			a.openRoomChecklist(hit.owner.Room)
+		case hitSquadTimers:
+			a.workspaceAction("Timers")
+		case hitSquadIdle:
+			a.openIdleAlert(&hit.owner.Room)
+		case hitPoolEntry:
+			for i, r := range a.rows() {
+				if r.Target == hit.destination {
+					a.workspaceSelect(i)
+					a.focus = 0
+					a.lastClick = nil
+					return true
+				}
+			}
+			a.say("This row is no longer visible.")
 		case hitUsageMember:
 			a.revealWorkspaceTarget(hit.destination)
 		}

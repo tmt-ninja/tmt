@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
@@ -11,11 +12,9 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/tuicomponents"
 )
 
-// The squad's conversation pane body (board/agents_focus/squad.rs),
-// key/value rows (board/key_value.rs) and the read-only checklist
-// summaries the board paints (board/conversation_checklist.rs). Reading
-// and writing lists belongs to S6; usage readings to the rate port; the
-// cron view to the cron board reader.
+// The squad pane shares the roster projection, token window and command
+// owners with the Agents list. Header and crew rows register the rects
+// they actually paint, so compact layouts keep the same actions.
 
 type checklistCounts struct{ links, todo int }
 
@@ -174,162 +173,359 @@ func (a *boardApp) renderSquadPane(w *paneWriter, area tui.Rect, squad *OpsSquad
 		w.line(area, neutralLine(" Squad observation unavailable.", look))
 		return
 	}
-	leadName := "—"
-	if lead != nil {
-		if name, ok := Str(lead.Get("name")); ok {
-			leadName = name
-		}
+	// Leave the live conversation and composer room, even in a large squad.
+	if area.Height >= 14 {
+		area.Height -= min(8, area.Height/4)
 	}
-	state := neutralLine("—", look)
-	if squad.Lead != nil {
-		state = a.memberState(memberTarget(&squad.RoomID, *squad.Lead), max(int(area.Width)-20, 0))
-	}
-	identity := []tui.Span{tui.StyledSpan(" lead "+singleLine(leadName)+" · ", look.role(clistyle.RoleMuted))}
-	identity = append(identity, state.Spans...)
-	identity = append(identity, tui.StyledSpan(" · room "+singleLine(squad.Name), look.role(clistyle.RoleMuted)))
-	w.line(area, tui.LineFromSpans(identity...))
-	if w.y < area.Bottom() {
-		label := "—"
-		if alert := squad.IdleAlert; alert != nil {
-			label = "○ off"
-			if alert.Enabled {
-				label = "◷ " + idleThreshold(time.Duration(alert.AfterMS)*time.Millisecond)
-			}
-		}
-		text := " Idle alert  " + label
-		tui.PaintLeft(w.buffer, tui.NewRect(area.X, w.y, area.Width, 1), neutralLine(fit(text, int(area.Width)), look))
-		if width := clistyle.DisplayWidth(text); squad.IdleAlert != nil && a.selectionVisible() && width <= int(area.Width) && a.idleAlertHover != nil && *a.idleAlertHover == squad.RoomID {
-			a.idleHoverArea = ptr(tui.NewRect(area.X, w.y, uint16(width), 1))
-		}
-		w.y++
-	}
-	w.blank(area)
-	if w.y < area.Bottom() {
-		row := tui.ButtonRow{Theme: look.Theme, Depth: look.Depth, Align: clistyle.AlignLeft, Active: !a.modal && !a.searching}
-		buttons := row.Paint(w.buffer, tui.NewRect(area.X, w.y, area.Width, 1), []tui.Button{tui.SecondaryButton(a.roomChecklistLabel(squad.RoomID))})
-		if len(buttons) > 0 && buttons[0] != nil && a.selectionVisible() {
-			a.workspaceActions = append(a.workspaceActions, workspaceActionHit{area: *buttons[0], owner: squadTarget(squad.RoomID), kind: hitRoomChecklist})
-		}
-		w.y++
-	}
-	w.rule(area, "Board", tui.Line{})
+	usage := a.squadReadings(squad)
+	group := a.group(squad)
+	width := int(area.Width)
+	model := a.projectTimers(&squad.RoomID, "Timers", "")
+	states := a.paintSquadBanner(w, area, squad, group, model)
+	accent := look.role(clistyle.RoleAccent)
+	bold := look.role(clistyle.RoleText).WithModifier(tui.ModifierBold)
 	for _, key := range []string{"task", "pending", "next"} {
-		value, _ := Str(Path(lead, "fields", key))
-		if w.y < area.Bottom() {
-			row := keyValueRow{key: key, value: "—"}
-			if value != "" {
-				row = keyValueRow{key: key, value: value, observed: true}
-			}
-			tui.PaintLeft(w.buffer, tui.NewRect(area.X, w.y, area.Width, 1), keyValueLine(row, int(area.Width), look))
-			w.y++
+		if value, ok := Str(Path(lead, "fields", key)); ok && strings.TrimSpace(value) != "" {
+			w.line(area, tui.LineFromSpans(tui.StyledSpan(" "+fit(key, 8), accent), tui.StyledSpan(singleLine(value), bold)))
 		}
 	}
-	w.blank(area)
 	if satSub16(area.Bottom(), w.y) < 2 {
 		return
 	}
-	total, partial, known := a.overviewSquadUsage(squad)
-	note := "last 60m · —"
-	if known {
-		note = "last 60m · " + map[bool]string{true: "~", false: ""}[partial] + sourceTokens(total)
-	}
-	note += " tok"
-	estimate, hasEstimate := a.compactSavingsCaption(a.digestSavings(squad.Members),
-		max(int(area.Width)-(clistyle.DisplayWidth("── Usage ")+5+clistyle.DisplayWidth(note)+3), 0))
-	if hasEstimate {
+	note := "Usage · " + a.liveWindowLabel() + "  " + tokenLabel(rateReading{tokens: usage.total, partial: usage.partial}, usage.known) + " tok"
+	if estimate, ok := a.compactSavingsCaption(a.digestSavings(squad.Members), max(width-22-clistyle.DisplayWidth(note), 0)); ok {
 		note += " · " + estimate
 	}
-	w.rule(area, "Usage", neutralLine(note, look))
-	members := map[string]bool{}
-	var ids []string
-	for _, id := range squad.Members {
-		if !members[id] {
-			members[id] = true
-			ids = append(ids, id)
-		}
-	}
-	sort.Strings(ids)
-	// Positive observations first; unavailable evidence stays distinct from
-	// the observed zero rows at the bottom.
-	rank := func(id string) (int, uint64) {
-		reading, ok := a.overviewMemberUsage(id)
-		switch {
-		case ok && reading.tokens > 0:
-			return 0, reading.tokens
-		case !ok:
-			return 1, 0
-		}
-		return 2, 0
-	}
-	sort.SliceStable(ids, func(i, j int) bool {
-		gi, ti := rank(ids[i])
-		gj, tj := rank(ids[j])
-		return gi < gj || gi == gj && ti > tj
-	})
-	data := sparkData{nameWidth: 12, shareCaption: "% of squad", buckets: 12}
-	for _, id := range ids[:min(len(ids), int(satSub16(area.Bottom(), w.y+1)))] {
-		name := "—"
-		if member := a.snapshot().Roster.Members[id]; member != nil {
-			name = member.Name
-		}
-		var values []*uint64
-		for _, value := range a.overviewMemberTrend(id, 12) {
-			if value == nil {
-				values = append(values, nil)
-			} else {
-				values = append(values, ptr(uint64(*value)))
-			}
-		}
-		reading, ok := a.overviewMemberUsage(id)
-		data.rows = append(data.rows, sparkRow{name: " " + name, values: values,
-			total: tokenLabel(reading, ok), share: shareLabel(reading, ok, total, partial, known)})
-	}
-	usageWidth := satSub16(area.Width, 1)
-	if scene, err := newSparkScene(data, usageWidth, 0, sparkScale(data.rows), false); err == nil {
-		if rows := min(scene.rows, satSub16(area.Bottom(), w.y)); rows > 0 {
-			rect := tui.NewRect(area.X, w.y, usageWidth, rows)
-			layer := tui.EmptyBuffer(rect)
-			if _, err := scene.paint(layer, look, nil, nil); err == nil {
-				mergeBuffer(w.buffer, layer)
-				if a.selectionVisible() {
-					for i, id := range ids[:min(len(ids), int(rows)-1)] {
-						target := memberTarget(&squad.RoomID, id)
-						if a.snapshot().Roster.contains(target) {
-							a.workspaceActions = append(a.workspaceActions, workspaceActionHit{area: tui.NewRect(area.X, w.y+1+uint16(i), area.Width, 1), owner: squadTarget(squad.RoomID), kind: hitUsageMember, destination: target})
-						}
-					}
-				}
-			}
-			w.y += rows
-		}
-	}
-	w.blank(area)
-	model := a.projectTimers(&squad.RoomID, "Timers", "")
-	timersNote := model.note
-	if model.total == 0 && a.cron.cron != nil && a.cron.failure == nil {
-		timersNote = ""
-	}
-	w.rule(area, "Timers", neutralLine(timersNote, look))
-	if len(model.rows) == 0 {
-		empty := " Timers unavailable."
-		if a.cron.cron != nil {
-			empty = " No timers in " + squad.Name + " yet."
-			if key := a.effectiveKey(a.bindings(), isUI("Timers"), ""); key != "" {
-				if instruction := " " + keyLabel(key) + " timers adds one."; clistyle.DisplayWidth(empty)+clistyle.DisplayWidth(instruction) <= int(area.Width) {
-					empty += instruction
-				}
-			}
-		}
-		w.line(area, neutralLine(empty, look))
+	w.rule(area, "Crew", tui.StyledLine(note, accent))
+	if len(group.ids) == 0 {
+		w.line(area, neutralLine(" No members observed.", look))
 	} else {
+		a.paintSquadCrew(w, area, squad, states, usage, len(model.rows) > 0)
+	}
+	if len(model.rows) > 0 && satSub16(area.Bottom(), w.y) >= 2 {
+		w.rule(area, "Timers", neutralLine(model.note, look))
 		for _, row := range model.rows {
-			w.line(area, timerRowLine(row, int(area.Width), look))
+			w.line(area, timerRowLine(row, width, look))
 		}
-		if model.total > len(model.rows) {
-			w.line(area, neutralLine(" "+tuicomponents.MoreHint{}.Label(uint64(model.total-len(model.rows)), tuicomponents.MoreDirectionTruncated, false), look))
+		if n := model.total - len(model.rows); n > 0 {
+			w.line(area, neutralLine(" "+tuicomponents.MoreHint{}.Label(uint64(n), tuicomponents.MoreDirectionTruncated, false), look))
 		}
 	}
 	w.blank(area)
+}
+
+func (a *boardApp) paintSquadBanner(w *paneWriter, area tui.Rect, squad *OpsSquad, group *groupProjection, model timersModel) map[string]string {
+	look, width := a.look, int(area.Width)
+	owner, active := squadTarget(squad.RoomID), a.selectionVisible()
+	muted, accent := look.role(clistyle.RoleMuted), look.role(clistyle.RoleAccent)
+	bold := look.role(clistyle.RoleText).WithModifier(tui.ModifierBold)
+	title := "room " + singleLine(squad.Name)
+	size := itoa(len(group.ids)) + " " + plural(len(group.ids), "member", "members")
+	if squad.Observation != ObservationComplete {
+		size = "~" + size
+	}
+	name := "No lead"
+	if squad.Lead != nil {
+		name = "Lead unavailable"
+		if m := a.snapshot().Roster.Members[*squad.Lead]; m != nil {
+			name = "✦ " + singleLine(m.Name) + "  ·  lead"
+		}
+	}
+	tall := area.Height >= 13 && width >= 53
+	h := uint16(3)
+	if tall {
+		h = 5
+	}
+	h = min(h, area.Height)
+	band := tui.NewRect(area.X, w.y, area.Width, h)
+
+	x := area.X + 1
+	if tall {
+		agentPixels(squad.RoomID, func(i int, line string) {
+			style := accent
+			if i == 0 || i == 4 {
+				style = look.role(clistyle.RoleReview)
+			}
+			tui.PaintLeft(w.buffer, tui.NewRect(x+1, w.y+uint16(i), 10, 1), tui.StyledLine(line, style))
+		})
+		x += 14
+	}
+	span := int(area.Right() - x)
+	put := func(i uint16, line tui.Line) {
+		if i < h {
+			tui.PaintLeft(w.buffer, tui.NewRect(x, w.y+i, uint16(span), 1), line)
+		}
+	}
+	put(0, tui.LineFromSpans(tui.StyledSpan(strings.TrimRight(fit(title, max(1, span-clistyle.DisplayWidth(size)-5)), " "), bold), tui.StyledSpan("  ·  "+size, muted)))
+	put(1, tui.StyledLine(name, accent))
+	states := map[string]int{}
+	stateByID := map[string]string{}
+	for _, m := range group.strip {
+		state := "unknown"
+		if m.state != nil {
+			state = *m.state
+		}
+		stateByID[m.id] = state
+		states[state]++
+	}
+	if tall {
+		// Shrink the legend as a whole so later states are not clipped.
+		labels := []string{"blocked", "waiting", "working", "idle", "ended", "shell", "stale", "unknown"}
+		var pulse tui.Line
+		for _, compact := range []bool{false, true} {
+			pulse = tui.Line{}
+			for _, state := range labels {
+				n := states[state]
+				if n == 0 {
+					continue
+				}
+				word := stateGlyph(&state, a.glyphs()) + " " + itoa(n)
+				if !compact {
+					word += " " + state
+				}
+				if len(pulse.Spans) > 0 {
+					pulse.Spans = append(pulse.Spans, tui.RawSpan("  "))
+				}
+				pulse.Spans = append(pulse.Spans, tui.StyledSpan(word, look.role(squadStateRole(state)).WithModifier(tui.ModifierBold)))
+			}
+			if pulse.Width() <= span {
+				break
+			}
+		}
+		put(2, pulse)
+	}
+	if h >= 3 {
+		x0 := x
+		chip := func(title string, kind workspaceHitKind, role clistyle.Role) {
+			text := " " + title + " "
+			n := clistyle.DisplayWidth(text)
+			if int(x0)+n > int(area.Right()) {
+				return
+			}
+			r := tui.NewRect(x0, band.Bottom()-1, uint16(n), 1)
+			style := look.role(role).Patch(look.wash(role, 22)).WithModifier(tui.ModifierBold)
+			if look.Depth == clistyle.NoColor {
+				style = look.keycap(false)
+			}
+			tui.PaintLeft(w.buffer, r, tui.StyledLine(text, style))
+			if active {
+				a.workspaceActions = append(a.workspaceActions, workspaceActionHit{area: r, owner: owner, kind: kind})
+			}
+			x0 += uint16(n + 1)
+		}
+		list := a.roomChecklistLabel(squad.RoomID)
+		if span < 48 {
+			list = "Checklist"
+		}
+		chip(list, hitRoomChecklist, clistyle.RoleAccent)
+		timer := "Timers"
+		if a.cron.cron != nil && a.cron.failure == nil {
+			timer += " " + itoa(model.total)
+		} else if span >= 63 {
+			timer += " · unavailable"
+		}
+		chip(timer, hitSquadTimers, clistyle.RoleReview)
+		if alert := squad.IdleAlert; alert != nil {
+			status := "off"
+			if alert.Enabled {
+				status = idleThreshold(time.Duration(alert.AfterMS) * time.Millisecond)
+			}
+			label := "Idle alert · " + status
+			if span < 48 {
+				label = "Idle " + status
+			}
+			chip(label, hitSquadIdle, clistyle.RoleWaiting)
+		}
+	}
+	if h > 1 {
+		w.buffer.SetStyle(tui.NewRect(band.X, band.Y, band.Width, h-1), look.wash(clistyle.RoleAccent, 6))
+	}
+	if tall {
+		w.buffer.SetStyle(tui.NewRect(band.X, band.Bottom()-1, 15, 1), look.wash(clistyle.RoleAccent, 6))
+	}
+	w.y += h
+	if tall {
+		w.blank(area)
+	}
+	return stateByID
+}
+
+func (a *boardApp) paintSquadCrew(w *paneWriter, area tui.Rect, squad *OpsSquad, stateByID map[string]string, usage *groupUsage, timers bool) {
+	width := int(area.Width)
+	// Stable ties, with unobserved readings distinct from observed zero.
+	rows := append([]groupReading(nil), usage.values...)
+	rank := func(v groupReading) int {
+		if !v.known {
+			return 1
+		}
+		if v.reading.tokens == 0 {
+			return 2
+		}
+		return 0
+	}
+	sort.Slice(rows, func(i, j int) bool {
+		l, r := rows[i], rows[j]
+		if rank(l) != rank(r) {
+			return rank(l) < rank(r)
+		}
+		if l.reading.tokens != r.reading.tokens {
+			return l.reading.tokens > r.reading.tokens
+		}
+		return l.id < r.id
+	})
+	space := int(satSub16(area.Bottom(), w.y))
+	header := space >= 3
+	if header {
+		space--
+	}
+	if timers && space >= 6 {
+		space -= 3
+	}
+	if len(rows) > space && space > 1 {
+		space--
+	}
+	shown := rows[:min(space, len(rows))]
+	// Keep state and identity first. Task absorbs spare width.
+	trend, share, bar, tok := 0, 0, 0, 0
+	if width >= 32 {
+		tok = 9
+	}
+	if width >= 42 {
+		share = 7
+	}
+	if width >= 61 {
+		trend = 14
+	}
+	if width >= 88 {
+		bar = 12
+	}
+	left := width - tok - share - trend - bar
+	nameW := min(left, min(24, max(6, left/3)))
+	stateW := min(12, max(0, left-nameW))
+	taskW := left - nameW - stateW
+	if taskW < 10 {
+		nameW += taskW
+		taskW = 0
+	}
+	cols := crewTracks{name: nameW, state: stateW, task: taskW, trend: trend, tokens: tok, share: share, bar: bar}
+	if header {
+		cols.paintHeader(a, w, area)
+	}
+	for i, v := range shown {
+		cols.paintMember(a, w, area, squad, v, stateByID[v.id], usage, i)
+	}
+	if n := len(rows) - len(shown); n > 0 {
+		w.line(area, neutralLine(" "+tuicomponents.MoreHint{}.Label(uint64(n), tuicomponents.MoreDirectionTruncated, false), a.look))
+	}
+}
+
+type crewTracks struct{ name, state, task, trend, tokens, bar, share int }
+
+func crewCell(w *paneWriter, area tui.Rect) func(int, int, string, tui.Style, bool) {
+	return func(x, n int, label string, style tui.Style, right bool) {
+		if n <= 0 || w.y >= area.Bottom() {
+			return
+		}
+		align := clistyle.AlignLeft
+		if right {
+			align = clistyle.AlignRight
+		}
+		r := tui.NewRect(area.X+uint16(x), w.y, uint16(n), 1)
+		tui.PaintLeft(w.buffer, r, tui.StyledLine(tui.FitLine(label, uint16(n), tui.TruncateFlow(), align), style))
+	}
+}
+func (c crewTracks) paintHeader(a *boardApp, w *paneWriter, area tui.Rect) {
+	muted := a.look.role(clistyle.RoleMuted)
+	paint := crewCell(w, area)
+	nameW, stateW, taskW, trend, tok, share := c.name, c.state, c.task, c.trend, c.tokens, c.share
+	left, width := nameW+stateW+taskW, int(area.Width)
+	paint(0, nameW, "   AGENT", muted, false)
+	paint(nameW, stateW, "STATE", muted, false)
+	paint(nameW+stateW, taskW, "CURRENT TASK", muted, false)
+	paint(left, trend, "  "+a.liveWindowLabel()+" TREND", muted, false)
+	paint(left+trend, tok, "TOK ", muted, true)
+	paint(width-share, share, "SHARE ", muted, true)
+	w.y++
+}
+func (c crewTracks) paintMember(a *boardApp, w *paneWriter, area tui.Rect, squad *OpsSquad, v groupReading, state string, usage *groupUsage, i int) {
+	look := a.look
+	muted := look.role(clistyle.RoleMuted)
+	bold := look.role(clistyle.RoleText).WithModifier(tui.ModifierBold)
+	active, owner := a.selectionVisible(), squadTarget(squad.RoomID)
+	paint := crewCell(w, area)
+	nameW, stateW, taskW, trend, tok, share, bar := c.name, c.state, c.task, c.trend, c.tokens, c.share, c.bar
+	left, width := nameW+stateW+taskW, int(area.Width)
+	r := tui.NewRect(area.X, w.y, area.Width, 1)
+	id := v.id
+	target := memberTarget(&squad.RoomID, id)
+	role := squadStateRole(state)
+	color := look.role(role)
+
+	name := "—"
+	if m := a.snapshot().Roster.Members[id]; m != nil {
+		name = singleLine(m.Name)
+		if active {
+			a.workspaceActions = append(a.workspaceActions, workspaceActionHit{area: r, owner: owner, kind: hitUsageMember, destination: target})
+		}
+	}
+	prefix := "   "
+	if squad.Lead != nil && *squad.Lead == id {
+		prefix = " ✦ "
+	}
+	paint(0, nameW, prefix+name, bold, false)
+	paint(nameW, stateW, stateGlyph(&state, a.glyphs())+" "+state, color, false)
+	task, _ := Str(Path(a.snapshot().Rows[target], "task"))
+	if task == "" {
+		task, _ = Str(Path(a.snapshot().Rows[target], "fields", "task"))
+	}
+	if taskW > 0 {
+		paint(nameW+stateW, taskW-1, singleLine(task), muted, false)
+	}
+	if trend > 0 {
+		var values []*uint64
+		for _, n := range a.overviewMemberTrend(id, trend-2) {
+			var sample *uint64
+			if n != nil {
+				sample = ptr(uint64(*n))
+			}
+			values = append(values, sample)
+		}
+		scale := sparkScale([]sparkRow{{values: values}})
+		var graph strings.Builder
+		for _, n := range values {
+			graph.WriteString(sparkGlyph(n, scale))
+		}
+		paint(left, trend, "  "+graph.String(), color, false)
+	}
+	paint(left+trend, tok, tokenLabel(v.reading, v.known)+" ", providerStyle(look, a.references.agents[id].hue), true)
+	if bar > 0 && v.known && usage.total > 0 {
+		n := min(bar-2, int(float64(v.reading.tokens)/float64(usage.total)*float64(bar-2)+0.5))
+		if v.reading.tokens > 0 {
+			n = max(n, 1)
+		}
+		paint(left+trend+tok+1, bar-2, strings.Repeat("━", bar-2), look.role(clistyle.RoleDim), false)
+		paint(left+trend+tok+1, n, strings.Repeat("━", n), color, false)
+	}
+	paint(width-share, share, shareLabel(v.reading, v.known, usage.total, usage.partial, usage.known)+" ", muted, true)
+	if i%2 == 0 {
+		w.buffer.SetStyle(r, look.wash(clistyle.RoleAccent, 2))
+	}
+	w.y++
+}
+
+func squadStateRole(state string) clistyle.Role {
+	switch state {
+	case "blocked":
+		return clistyle.RoleBlocked
+	case "waiting":
+		return clistyle.RoleWaiting
+	case "working":
+		return clistyle.RoleWorking
+	case "idle":
+		return clistyle.RoleAccent
+	default:
+		return activityRole(state)
+	}
 }
 
 func tokenLabel(reading rateReading, ok bool) string {
@@ -354,5 +550,115 @@ func mergeBuffer(buffer, other *tui.Buffer) {
 		for x := area.X; x < area.Right(); x++ {
 			*buffer.At(x, y) = *other.At(x, y)
 		}
+	}
+}
+
+// The pool has no conversation of its own. Show destinations from the
+// projected tree only, honoring the current search, scope and visibility.
+func (a *boardApp) renderPool(w *paneWriter, area tui.Rect) {
+	roster := &a.snapshot().Roster
+	rooms := make(map[string]*OpsSquad, len(roster.Squads))
+	for i := range roster.Squads {
+		sq := &roster.Squads[i]
+		rooms[sq.RoomID] = sq
+	}
+	var people, squads []OpsTreeRow
+	for _, r := range a.rows() {
+		switch {
+		case r.Target.Kind == TargetSquad && rooms[r.Target.Room] != nil:
+			squads = append(squads, r)
+		case r.Target.Kind == TargetMember && !r.Target.HasRoom:
+			people = append(people, r)
+		}
+	}
+	accent := a.role(clistyle.RoleAccent).WithModifier(tui.ModifierBold)
+	muted := a.role(clistyle.RoleMuted)
+	unassigned := "Membership unavailable"
+	if roster.complete() {
+		n := len(a.group(nil).ids)
+		unassigned = itoa(n) + " unassigned"
+		if n > 0 && len(people) == 0 {
+			unassigned += "  ·  Expand to see agents"
+		}
+	}
+	w.rule(area, "Common pool", tui.StyledLine(unassigned, accent))
+	register := func(r OpsTreeRow, stripe bool) {
+		line := tui.NewRect(area.X, w.y-1, area.Width, 1)
+		if stripe {
+			w.buffer.SetStyle(line, a.look.wash(clistyle.RoleAccent, 6))
+		}
+		if a.moving == nil && !a.searching && a.input == nil {
+			a.workspaceActions = append(a.workspaceActions, workspaceActionHit{owner: poolTarget(), destination: r.Target, kind: hitPoolEntry, area: line})
+		}
+	}
+	cols := min(24, max(int(area.Width)/3, 10))
+	for i, r := range people {
+		if w.y >= area.Bottom() {
+			return
+		}
+		if len(squads) > 0 && int(satSub16(area.Bottom(), w.y)) <= min(5, len(squads)+2) {
+			w.line(area, neutralLine(" +"+itoa(len(people)-i)+" more in the list", a.look))
+			break
+		}
+
+		state := "unknown"
+		if r.Activity != nil {
+			state = agentSummary(r.State, r.Activity.Waiting, r.Activity.label(a.activityStale(), a.nowMS)).state
+		}
+		task, _ := Str(Path(a.snapshot().Rows[r.Target], "task"))
+		w.line(area, tui.LineFromSpans(tui.StyledSpan(" › "+fit(singleLine(r.Title), cols), accent), tui.StyledSpan(fit(state, 11), a.role(squadStateRole(state))), tui.StyledSpan(singleLine(task), muted)))
+		register(r, i%2 == 0)
+	}
+	if len(squads) == 0 {
+		if len(people) == 0 {
+			w.line(area, neutralLine(" No agents in this view.", a.look))
+		}
+		return
+	}
+	if area.Height > 12 {
+		w.blank(area)
+	}
+	w.rule(area, "Squads", tui.StyledLine("Select a row to open", muted))
+	for i, r := range squads {
+		if w.y >= area.Bottom() {
+			return
+		}
+		if w.y+1 == area.Bottom() && i+1 < len(squads) {
+			w.line(area, neutralLine(" +"+itoa(len(squads)-i)+" more in the list", a.look))
+			return
+		}
+		sq := rooms[r.Target.Room]
+		group := a.group(sq)
+		counts := map[string]int{}
+		for _, m := range group.strip {
+			if m.state != nil {
+				counts[*m.state]++
+			}
+		}
+		size := itoa(len(group.ids))
+		if sq.Observation != ObservationComplete {
+			size = "~" + size
+		}
+		line := tui.LineFromSpans(tui.StyledSpan(" › "+fit(singleLine(r.Title), cols), accent), tui.StyledSpan(fit(size, 4), muted))
+		if area.Width >= 64 {
+			lead := "—"
+			if sq.Lead != nil {
+				if m := roster.Members[*sq.Lead]; m != nil {
+					lead = singleLine(m.Name)
+				}
+			}
+			line.Spans = append(line.Spans, tui.StyledSpan("✦ "+fit(lead, min(20, int(area.Width)-55)), a.role(clistyle.RoleText)))
+		}
+		for _, state := range []string{"blocked", "waiting", "working", "idle"} {
+			count := counts[state]
+			style := a.role(clistyle.RoleDim)
+			if count > 0 {
+				style = a.role(squadStateRole(state)).WithModifier(tui.ModifierBold)
+			}
+			line.Spans = append(line.Spans, tui.StyledSpan(stateGlyph(&state, a.glyphs())+" "+fit(itoa(count), 3), style))
+		}
+
+		w.line(area, line)
+		register(r, i%2 == 0)
 	}
 }

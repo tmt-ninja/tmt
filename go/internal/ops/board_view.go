@@ -125,6 +125,34 @@ func paintOpening(buffer *tui.Buffer, look Look, tab *OpsTab) {
 // renderFrame paints a loaded workspace frame (board/view.rs render_frame):
 // shell, tabs, body and footer, then the selection ink pass.
 func (a *boardApp) renderFrame(buffer *tui.Buffer) {
+	a.flow.sky = tui.Rect{}
+	if !a.flow.open || a.flow.view != flowGlobe || a.modalOpen() || buffer.Area != a.screen {
+		a.flow.lamp = tui.Rect{}
+	}
+	if buffer.Area != a.screen {
+		a.pointerCue = tui.Rect{}
+	}
+	a.agentPulse = [4]agentJump{}
+	a.agentDock = a.agentDock[:0]
+	a.goToHit = tui.Rect{}
+	defer func() {
+		if !a.isFramed() && !a.conversation.screenMode && !a.typingSelectedTerminal() {
+			a.look.fillCanvas(buffer)
+		}
+		if r := a.pointerCue.Intersect(buffer.Area); !r.IsEmpty() {
+			style := tui.NewStyle().WithModifier(tui.ModifierUnderlined | tui.ModifierBold)
+			if !a.modalOpen() && r.Width >= 24 && r.Height == 1 && a.look.Depth == clistyle.TrueColor {
+				a.look.tintRow(buffer, r, a.look.wash(clistyle.RoleAccent, 14))
+				style = tui.NewStyle().WithModifier(tui.ModifierBold)
+			}
+			// Activity cards already paint a hover wash. Underlining the
+			// entire hit rectangle would draw rules through every row.
+			if !a.modalOpen() && a.tab == TabActivity && !a.flow.open && r.Height > 1 {
+				style = tui.NewStyle().WithModifier(tui.ModifierBold)
+			}
+			buffer.SetStyle(r, style)
+		}
+	}()
 	// Before the first completed reload, the initial workspace can still be
 	// assembled in place. Only a published roster is stable across frames.
 	if a.rosterGen == 0 {
@@ -162,6 +190,9 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 	a.beginScrollFrame()
 	// conversation/source.rs begin_frame: painted conversation geometry is per frame.
 	a.conversation.responseArea, a.conversation.pane = nil, nil
+	a.conversation.track = nil
+	a.conversation.progressHit = nil
+	a.conversation.statusShown = false
 	a.conversation.sendNowHit, a.conversation.jumpHit = nil, nil
 	a.unread.painted = nil
 	a.providerAnswer.actionHit = nil
@@ -233,6 +264,14 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 	}
 	a.paintComposer(buffer, body)
 	a.paintFooter(buffer, footer)
+	if a.tab == TabAgents && (a.digest.held != nil || a.newMember != nil && a.newMember.shown || a.form != nil && a.form.shown || a.namePrompt != nil || a.confirm != nil || a.menu != nil && a.menu.labelTarget != nil) {
+		// Dim the board before painting the dialog. Buttons, previews and
+		// the text cursor then retain their unmodified contrast.
+		if a.look.Depth == clistyle.TrueColor {
+			buffer.SetStyle(area, tui.NewStyle().WithModifier(tui.ModifierDim))
+		}
+		a.inputCaret = nil
+	}
 	a.renderBoardOverlays(buffer, body)
 	a.paintMentions(buffer)
 	a.paintSkills(buffer)
@@ -256,6 +295,9 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 	a.paintSelection(buffer)
 	a.paintJumpOver(buffer)
 	a.paintUnreadHover(buffer)
+	if a.palette != nil {
+		a.paintPalette(buffer, body)
+	}
 }
 
 // A preview requested on Activity can arrive after the switch to Flow.

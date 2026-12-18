@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"strings"
 
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
 
@@ -19,6 +20,7 @@ const (
 	keysCopy
 	keysRefresh
 	keysSave
+	keysOverview
 )
 
 // save is the reviewed key change, or why it cannot be saved.
@@ -47,6 +49,8 @@ func (f *terminalKeysForm) save() (*driverKeySave, string) {
 	case f.page == keysJump && f.returnChoice == 1:
 		binding = &DriverKey{Key: "M-g", Action: KeyAction{Kind: KeyGoToBoard}}
 	case f.page == keysJump && f.returnChoice == 3:
+	case f.page == keysJump && f.returnChoice == 2 && strings.TrimSpace(f.chord.String()) == "":
+		return nil, "Enter a custom key or choose None."
 	default:
 		if chord := strings.TrimSpace(f.chord.String()); chord != "" {
 			binding = &DriverKey{Key: chord, Prefix: f.prefix, Action: action}
@@ -70,15 +74,49 @@ func (f *terminalKeysForm) save() (*driverKeySave, string) {
 func (f *terminalKeysForm) event(event tui.Event) (keysEffect, *driverKeySave, string) {
 	dialog := f.dialog()
 	var kinds []tui.FieldKind
-	for _, field := range f.fields() {
+	fields := f.fields()
+	for _, field := range fields {
 		kinds = append(kinds, field.kind)
 	}
 	input := tui.DialogInput{Kind: tui.DialogInputIgnored}
 	switch event.Kind {
 	case tui.EventKey:
-		input = f.state.Key(dialog.Kind, event.Key, kinds, dialog.Buttons)
+		radio := -1
+		if f.returnPicker() {
+			radio = f.returnChoice
+		}
+		if f.page == keysJump {
+			radio = f.jump
+		}
+		input = agentDialogKey(&f.state, dialog.Kind, event.Key, kinds, dialog.Buttons, radio)
 	case tui.EventMouse:
 		input = f.state.Mouse(event.Mouse, f.hits, dialog.Buttons)
+		if left(event.Mouse, tui.MouseDown) || left(event.Mouse, tui.MouseDrag) {
+			i := f.state.Focus.Index
+			if f.state.Focus.Kind == tui.FocusField && i >= 0 && i < len(kinds) && kinds[i] == tui.FieldText && i < len(f.hits.Fields) {
+				editor, area := f.editorAt(i, f.hits.Fields[i])
+				if area.Contains(tui.Position{X: event.Mouse.Column, Y: event.Mouse.Row}) {
+					editor.Place(area.Width, editor.Layout(area.Width).Cursor[0], int(event.Mouse.Column-area.X), event.Mouse.Kind == tui.MouseDrag)
+				}
+			}
+		}
+		if left(event.Mouse, tui.MouseDown) && f.page == keysReturn {
+			for i, r := range f.hits.Fields {
+				if !r.Contains(tui.Position{X: event.Mouse.Column, Y: event.Mouse.Row}) || i >= len(kinds) || kinds[i] != tui.FieldChoice || (f.returnPicker() && i < 4) {
+					continue
+				}
+				direction := tui.KeyRight
+				// The chevrons wrap the value, not the full row.
+				text := fields[i].text
+				before, after, _ := strings.Cut(text, "‹")
+				value, _, _ := strings.Cut(after, "›")
+				mid := 2 + clistyle.DisplayWidth(before) + 1 + clistyle.DisplayWidth(value)/2
+				if int(event.Mouse.Column-r.X) < mid {
+					direction = tui.KeyLeft
+				}
+				input = tui.DialogInput{Kind: tui.DialogInputField, Index: i, Key: plainKey(tui.KeyCode{Kind: direction})}
+			}
+		}
 	}
 	step := func(left bool, at, length int) int {
 		if left {
@@ -90,6 +128,11 @@ func (f *terminalKeysForm) event(event tui.Event) (keysEffect, *driverKeySave, s
 	focusField := func(index int) { f.state.Focus = tui.Focus{Kind: tui.FocusField, Index: index} }
 	switch input.Kind {
 	case tui.DialogInputCancel:
+		if f.page == keysJump && event.Kind == tui.EventKey && event.Key.Code.Kind == tui.KeyEsc {
+			f.page = keysReturn
+			focusField(f.returnChoice)
+			return keysNone, nil, ""
+		}
 		return keysClose, nil, ""
 	case tui.DialogInputChoose:
 		switch {
@@ -99,13 +142,15 @@ func (f *terminalKeysForm) event(event tui.Event) (keysEffect, *driverKeySave, s
 			return keysCopy, nil, ""
 		case input.Index == 0 && f.guide && f.page == keysReturn && f.driver != KeyHosted:
 			f.page = keysJump
-			focusField(0)
+			focusField(f.jump)
 		case input.Index == 0 && !f.waiting:
 			save, problem := f.save()
 			if problem != "" {
 				return keysNone, nil, problem
 			}
 			return keysSave, save, ""
+		case input.Index == 2 && f.page == keysReturn && !f.waiting:
+			return keysOverview, nil, ""
 		case input.Index == 1 && f.page == keysJump:
 			f.page = keysReturn
 			focusField(f.returnChoice)
@@ -189,7 +234,7 @@ func (a *boardApp) editTerminalKey(slot string, guide bool) {
 	}
 	draft := a.terminalKeysDraft
 	a.terminalKeysDraft = nil
-	if draft != nil && draft.driver == keys.Driver && draft.slot == slot &&
+	if draft != nil && draft.driver == keys.Driver && (draft.slot == slot || draft.page == keysInstructions) &&
 		(draft.guide == guide || draft.page == keysInstructions) &&
 		(sameDriverKeys(draft.before, keys.Settings) || draft.waiting || draft.page == keysInstructions) {
 		a.terminalKeys = draft
@@ -219,6 +264,14 @@ func (a *boardApp) terminalKeysEvent(event tui.Event) {
 	switch {
 	case problem != "":
 		a.say(problem)
+	case effect == keysOverview:
+		a.hideTerminalKeys()
+		anchor := form.hits.Outer
+		anchor.Height = 1
+		if a.driverChipArea != nil {
+			anchor = *a.driverChipArea
+		}
+		a.allDriverKeys(anchor)
 	case effect == keysClose:
 		a.hideTerminalKeys()
 	case effect == keysCopy:

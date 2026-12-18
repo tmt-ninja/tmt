@@ -51,6 +51,9 @@ func TestPulseSeparatorPass(t *testing.T) {
 	for _, tab := range "123" {
 		a := liveScene(t, "live-providers", boardLooks()[0].look)
 		a.key(plainKey(tui.CharKey(tab)))
+		if tab == '2' {
+			a.dispatchCommand("Usage")
+		}
 		board := &BoardSession{app: a}
 		draw := func(width uint16) *tui.Buffer {
 			frame := tui.EmptyBuffer(tui.NewRect(0, 0, width, 36))
@@ -169,6 +172,13 @@ func TestLivePanelStaysPutAcrossTabs(t *testing.T) {
 		first := draw()
 		for _, tab := range "1231" {
 			a.key(plainKey(tui.CharKey(tab)))
+			if tab == '2' {
+				dispatch, _ := encodeFrame(draw())
+				if strings.Contains(dispatch[2], "TOK") || strings.Contains(dispatch[6], "BURN") {
+					t.Fatal("usage panel obscures routing controls")
+				}
+				a.dispatchCommand("Usage")
+			}
 			frame := draw()
 			lines, _ := encodeFrame(frame)
 			if (tab == '3') != a.flow.open || tab == '2' && a.tab != TabActivity {
@@ -276,6 +286,9 @@ func TestPulseProviderInk(t *testing.T) {
 			a.activityData.rows = map[string][]historySlice{sceneMember: {{inputTokens: 5}, {inputTokens: 4}, {inputTokens: 7}, {inputTokens: 1}, {inputTokens: 3}, {inputTokens: 6}}}
 			for _, tab := range "12" {
 				a.key(plainKey(tui.CharKey(tab)))
+				if tab == '2' {
+					a.dispatchCommand("Usage")
+				}
 				a.workspace.Selected = ptr(OpsTarget{Kind: TargetDigestAll})
 				a.nowMS += 100
 				a.observeBurn(map[string]*bool{sceneMember: ptr(true)}, a.nowMS)
@@ -311,6 +324,9 @@ func TestPulseMemberHighlights(t *testing.T) {
 			a.snapshot().Preferences.LiveBoardOff = false
 			a.orch = newOrchState(a.nowMS)
 			a.key(plainKey(tui.CharKey(tab)))
+			if tab == '2' {
+				a.dispatchCommand("Usage")
+			}
 			a.references.agents[sceneMember] = inventoryAgent{runtime: ptr("agy"), hue: "cyan"}
 			m := a.snapshot().Roster.Members[sceneMember]
 			m.Activity = ObservedActivity{Phase: PhaseIdle}
@@ -401,10 +417,14 @@ func TestPulseMemberHighlights(t *testing.T) {
 func TestPulseMemberAfterglow(t *testing.T) {
 	for _, theme := range boardLooks() {
 		a := liveScene(t, "live-activity", theme.look)
+		a.dispatchCommand("Usage")
 		a.workspace.Selected = ptr(OpsTarget{Kind: TargetDigestAll})
 		a.references.agents[sceneMember] = inventoryAgent{runtime: ptr("codex"), hue: "green"}
 		a.snapshot().Roster.Members[sceneMember].Activity = ObservedActivity{Phase: PhaseIdle}
+		// The full-width Savings list shows 16 intervals. Preserve
+		// the six observed intervals at the live end of the track.
 		a.activityData.rows = map[string][]historySlice{sceneMember: {
+			{}, {}, {}, {}, {}, {}, {}, {}, {}, {},
 			{inputTokens: 2}, {inputTokens: 1}, {}, {inputTokens: 1}, {inputTokens: 1}, {inputTokens: 2},
 		}}
 		a.observeBurn(map[string]*bool{sceneMember: ptr(true)}, meteredNow)
@@ -462,6 +482,7 @@ func TestPulseMemberAfterglow(t *testing.T) {
 func TestPulseWorkingMemberBeforeTokenReport(t *testing.T) {
 	for _, width := range []uint16{60, 120, 160, 210} {
 		a := liveScene(t, "live-activity", boardLooks()[0].look)
+		a.dispatchCommand("Usage")
 		m := a.snapshot().Roster.Members[sceneMember]
 		m.Waiting = true
 		m.Activity = ObservedActivity{Phase: PhaseWorking, SinceMS: ptr(meteredNow - 60000)}
@@ -472,7 +493,7 @@ func TestPulseWorkingMemberBeforeTokenReport(t *testing.T) {
 		a.renderFrame(frame)
 		lines, _ := encodeFrame(frame)
 		space := " "
-		if width == 210 {
+		if width >= 64 {
 			space = "   "
 		}
 		if !strings.Contains(strings.Join(lines, "\n"), "● working"+space+"12 ") {
@@ -620,6 +641,9 @@ echo '{"kinds":["talk","reply"],"sinceMs":3840000,"observedAtMs":3900000,"bucket
 	board.Apply(job.Run(core))
 	for _, tab := range "123" {
 		board.Input(tui.KeyInputEvent(tui.CharKey(tab), tui.KeyModNone))
+		if tab == '2' {
+			a.dispatchCommand("Usage")
+		}
 		lines, _ := encodeFrame(board.Draw(160, 36))
 		row := strings.Join(strings.Fields(lines[7]), " ")
 		if !strings.Contains(row, "MSG 60s 105 ▄··········█···········▂") || len(a.flow.flights) > 0 || len(a.flow.gains) > 0 {

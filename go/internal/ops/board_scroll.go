@@ -20,28 +20,13 @@ type drawnPane struct {
 	viewport, content, limit int
 }
 
-// scrollFrame is the frame's drawn panes and a pending top alignment.
+// scrollFrame records the panes painted in this frame.
 type scrollFrame struct {
-	drawn      map[Pane]drawnPane
-	alignedTop *struct {
-		pane Pane
-		row  int
-	}
+	drawn map[Pane]drawnPane
 }
 
-// beginScrollFrame forgets where panes were drawn; a render records them.
 func (a *boardApp) beginScrollFrame() {
 	a.scrollFrame.drawn = map[Pane]drawnPane{}
-	a.scrollFrame.alignedTop = nil
-}
-
-// alignTop places a row at the top on its next paint.
-func (a *boardApp) alignTop(pane Pane, row int) {
-	a.scrollFrame.alignedTop = &struct {
-		pane Pane
-		row  int
-	}{pane, row}
-	a.scrolls[pane] = row
 }
 
 // scrollOffset is the first line a pane shows, kept within its content.
@@ -97,25 +82,14 @@ func (a *boardApp) showLines(buffer *tui.Buffer, pane Pane, area tui.Rect, lines
 }
 
 func (a *boardApp) paintViewport(buffer *tui.Buffer, pane Pane, area tui.Rect, content int, indicator scrollIndicator, key *string, paint func(body tui.Rect, offset int)) (int, int) {
-	aligned := -1
-	if top := a.scrollFrame.alignedTop; top != nil && top.pane == pane && top.row < content {
-		aligned = top.row
-		a.scrollFrame.alignedTop = nil
-	}
-	var viewport int
+	viewport := scrollViewport(area, content)
 	if indicator == indicatorTable {
 		viewport = tableViewport(area)
-	} else {
-		extent := content
-		if aligned > 0 {
-			extent = max(content, aligned+int(area.Height))
-		}
-		viewport = scrollViewport(area, extent)
 	}
 	if a.scrollFrame.drawn == nil {
 		a.scrollFrame.drawn = map[Pane]drawnPane{}
 	}
-	a.scrollFrame.drawn[pane] = drawnPane{area: area, viewport: viewport, content: content, limit: max(max(content-viewport, 0), aligned)}
+	a.scrollFrame.drawn[pane] = drawnPane{area: area, viewport: viewport, content: content, limit: max(content-viewport, 0)}
 	offset := a.scrollOffset(pane)
 	a.scrolls[pane] = offset
 	paint(tui.NewRect(area.X, area.Y, area.Width, uint16(viewport)), offset)
@@ -147,8 +121,12 @@ func (a *boardApp) paintViewport(buffer *tui.Buffer, pane Pane, area tui.Rect, c
 		if content > 0 {
 			start = offset + 1
 		}
+		summary := fmt.Sprintf("%d–%d / %d rows", start, end, content)
+		if below > 0 || pane != PaneRows {
+			summary += "  ·  " + more(below, tuicomponents.MoreDirectionDown)
+		}
 		tui.PaintLeft(buffer, tui.NewRect(satAdd16(row.X, 1), row.Y, satSub16(row.Width, 1), 1),
-			tui.StyledLine(fmt.Sprintf("%d–%d / %d rows  ·  %s", start, end, content, more(below, tuicomponents.MoreDirectionDown)), dim))
+			tui.StyledLine(summary, dim))
 	default:
 		var parts []string
 		if above > 0 {

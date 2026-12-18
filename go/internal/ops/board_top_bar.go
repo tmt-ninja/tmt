@@ -165,6 +165,11 @@ func paintTopBar(buffer *tui.Buffer, area tui.Rect, caption topBarCaption, atten
 					}
 				}
 			}
+			// A missing return key needs a reachable setup control even
+			// when the full version and ancillary controls do not fit.
+			if driver == nil && caption.driver != nil && caption.driver.setup && (!fallback || index+1 < len(stages)) {
+				continue
+			}
 			driverWidth := uint16(clistyle.DisplayWidth(driverText))
 			chipRight := leftWidth
 			if driver != nil {
@@ -224,11 +229,11 @@ func paintTopBar(buffer *tui.Buffer, area tui.Rect, caption topBarCaption, atten
 			var driverRect *tui.Rect
 			if driver != nil {
 				rect := tui.NewRect(area.X+chipRight-driverWidth, area.Y, driverWidth, 1)
-				role := clistyle.RoleMuted
+				ink := look.role(clistyle.RoleMuted)
 				if driver.setup {
-					role = clistyle.RoleWaiting
+					ink = look.role(clistyle.RoleWaiting).Patch(look.wash(clistyle.RoleWaiting, 10)).WithModifier(tui.ModifierBold)
 				}
-				tui.PaintLeft(buffer, rect, tui.StyledLine(driverText, look.role(role)))
+				tui.PaintLeft(buffer, rect, tui.StyledLine(driverText, ink))
 				driverRect = &rect
 			}
 			painted := topBarPainted{control: control, driver: driverRect}

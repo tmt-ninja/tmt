@@ -19,10 +19,19 @@ type heldPanel struct {
 	page             heldPage
 	receiving        *heldReceiving
 	busy             bool
+	height           uint16 // do not shrink buttons out from under the pointer after delivery
+	reloading        bool
 	selected, offset int
 	areas            tui.ModalAreas
+	arrivals         []tui.Rect
 	controls         []heldControl
+	pressed          *heldPress
 }
+type heldPress struct {
+	control heldControl
+	request string
+}
+
 type heldControl struct {
 	area tui.Rect
 	key  tui.KeyCode
@@ -77,7 +86,9 @@ func (a *boardApp) paintHeldCell(buffer *tui.Buffer, stripe tui.Rect, slots []fi
 	base := buffer.At(area.X, area.Y)
 	style := a.role(role).WithBg(base.Bg).WithModifier(base.Modifier & tui.ModifierReversed)
 	if a.digest.hover != nil && *a.digest.hover == row.Target && !a.modalOpen() {
-		style = a.role(role).Patch(a.role(clistyle.RoleTrack)).WithModifier(tui.ModifierBold)
+		style = roleChip(clock, role, a.look).Style.WithModifier(tui.ModifierBold)
+	} else if fresh {
+		style = style.Patch(a.look.wash(role, 20)).WithModifier(tui.ModifierBold)
 	}
 	tui.PaintLeft(buffer, area, tui.StyledLine(fmt.Sprintf("%s %3s", clock, label), style))
 }
@@ -106,7 +117,7 @@ func (a *boardApp) openHeld(cell heldCell) {
 // The worker owns no mutable panel state. Even a successful response cannot
 // repopulate a dismissed panel or one reopened on another member.
 func (a *boardApp) loadHeld(p *heldPanel, actor, request string) {
-	p.busy = true
+	p.busy, p.pressed = true, nil
 	id, name := p.target.Identity, p.name
 	progress := "Reading held messages…"
 	if actor != "" {
@@ -133,7 +144,19 @@ func (a *boardApp) loadHeld(p *heldPanel, actor, request string) {
 			if a.digest.held != p {
 				return
 			}
-			p.busy = false
+			p.busy, p.reloading = false, false
+			// A newly delivered request can disappear, or a fresh page
+			// can reorder. Prefer the same message over the same index.
+			if p.selected < len(p.page.items) {
+				wanted := p.page.items[p.selected].request
+				for i, row := range page.items {
+					if row.request == wanted {
+						p.selected = i
+						break
+					}
+				}
+			}
+			p.arrivals = nil
 			p.page = page
 			if actor == "" {
 				p.receiving = receiving
@@ -149,11 +172,27 @@ func (a *boardApp) canDeliverHeld(p *heldPanel) bool {
 		a.snapshot() != nil && a.snapshot().Roster.contains(p.target) && a.view.meID != nil && *a.view.meID != ""
 }
 
+// Viewing a queue never redirects a delivery. Only an explicit handoff
+// to Activity switches tabs, preserving the previous Agents selection.
+func (a *boardApp) heldRecipient(p *heldPanel) *OpsTarget {
+	snap := a.snapshot()
+	if p.busy || snap == nil || !snap.Roster.contains(p.target) || !a.digestPanels().Shown(DigestList) {
+		return nil
+	}
+	for _, row := range a.activityRows(snap) {
+		if row.Target.Kind == TargetMember && row.Target.Identity == p.target.Identity {
+			return &row.Target
+		}
+	}
+	return nil
+}
+
 func (a *boardApp) heldKey(key tui.KeyEvent) {
 	if key.Modifiers&(tui.KeyModAlt|tui.KeyModControl) != 0 {
 		return
 	}
 	p := a.digest.held
+	p.pressed = nil
 	switch key.Code {
 	case tui.KeyCode{Kind: tui.KeyEsc}:
 		a.digest.held = nil
@@ -171,6 +210,32 @@ func (a *boardApp) heldKey(key tui.KeyEvent) {
 		p.selected = max(0, p.selected-1)
 	case tui.KeyCode{Kind: tui.KeyDown}, tui.CharKey('j'):
 		p.selected = min(p.selected+1, max(0, len(p.page.items)-1))
+	case tui.KeyCode{Kind: tui.KeyHome}:
+		p.selected = 0
+	case tui.KeyCode{Kind: tui.KeyEnd}:
+		p.selected = max(0, len(p.page.items)-1)
+	case tui.KeyCode{Kind: tui.KeyPageDown}:
+		p.selected = min(max(0, len(p.page.items)-1), p.selected+max(1, int(p.areas.Content.Height)-1))
+	case tui.KeyCode{Kind: tui.KeyPageUp}:
+		p.selected = max(0, p.selected-max(1, int(p.areas.Content.Height)-1))
+	case tui.CharKey('d'):
+		if target := a.heldRecipient(p); target != nil {
+			a.digest.held = nil
+			a.modal = false
+			a.selectTab(TabActivity)
+			a.workspace.Selected = target
+			a.focusActivity(sectionAgents)
+			if !a.orch.followNow {
+				a.dispatchCommand("OrchestrationNow")
+			}
+		} else if !p.busy {
+			a.say("Recipient no longer visible in Activity. Check the current scope.")
+		}
+	case tui.CharKey('r'):
+		if !p.busy && !a.digest.writing && a.snapshot() != nil && a.snapshot().Roster.contains(p.target) {
+			p.reloading = true
+			a.loadHeld(p, "", "")
+		}
 	case tui.CharKey('s'), tui.CharKey('S'):
 		if !a.canDeliverHeld(p) {
 			return
@@ -191,6 +256,30 @@ func (a *boardApp) heldKey(key tui.KeyEvent) {
 func (a *boardApp) heldMouse(ev tui.MouseEvent) {
 	p := a.digest.held
 	at := tui.Position{X: ev.Column, Y: ev.Row}
+	if ev.Kind == tui.MouseDrag || ev.Kind == tui.MouseDown {
+		p.pressed = nil
+	}
+	if ev.Kind == tui.MouseMoved && p.pressed != nil && !p.pressed.control.area.Contains(at) {
+		p.pressed = nil
+	}
+	if left(ev, tui.MouseUp) {
+		press := p.pressed
+		p.pressed = nil
+		if press == nil || !press.control.area.Contains(at) || !a.canDeliverHeld(p) {
+			return
+		}
+		for _, c := range p.controls {
+			if c != press.control {
+				continue
+			}
+			if c.key == tui.CharKey('s') && (p.selected >= len(p.page.items) || p.page.items[p.selected].request != press.request) {
+				return
+			}
+			a.heldKey(plainKey(c.key))
+			return
+		}
+		return
+	}
 	if !p.areas.Outer.Contains(at) {
 		if left(ev, tui.MouseDown) {
 			a.heldKey(plainKey(tui.KeyCode{Kind: tui.KeyEsc}))
@@ -206,6 +295,16 @@ func (a *boardApp) heldMouse(ev tui.MouseEvent) {
 		if !left(ev, tui.MouseDown) {
 			return
 		}
+		// Multiple requests may land in one bin. Cycle on a repeat click.
+		if len(p.arrivals) == len(p.page.items) {
+			for step := 1; step <= len(p.arrivals); step++ {
+				i := (p.selected + step) % len(p.arrivals)
+				if p.arrivals[i].Contains(at) {
+					p.selected = i
+					return
+				}
+			}
+		}
 		if p.areas.Content.Contains(at) {
 			if i := p.offset + int(at.Y-p.areas.Content.Y); i < len(p.page.items) {
 				p.selected = i
@@ -213,6 +312,18 @@ func (a *boardApp) heldMouse(ev tui.MouseEvent) {
 		}
 		for _, c := range p.controls {
 			if c.area.Contains(at) {
+				// A moving pointer, a new selection or a refresh cannot
+				// turn a press on one message into delivery of another.
+				if c.key == tui.CharKey('s') || c.key == tui.CharKey('S') {
+					if !a.canDeliverHeld(p) {
+						return
+					}
+					p.pressed = &heldPress{control: c}
+					if p.selected < len(p.page.items) {
+						p.pressed.request = p.page.items[p.selected].request
+					}
+					return
+				}
 				a.heldKey(plainKey(c.key))
 				return
 			}

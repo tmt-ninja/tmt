@@ -16,11 +16,13 @@ type boardConfirm struct {
 	action      string
 	destructive bool
 	// choose applies the action once confirmed.
-	choose     func(a *boardApp)
-	cancel     func(*boardApp)
-	state      tui.DialogState
-	hits       tui.DialogHits
-	reviewArea tui.Rect
+	choose            func(a *boardApp)
+	cancel            func(*boardApp)
+	alternative       string
+	chooseAlternative func(*boardApp)
+	state             tui.DialogState
+	hits              tui.DialogHits
+	reviewArea        tui.Rect
 }
 
 func confirmButtons(action string, destructive bool) []tui.Button {
@@ -28,11 +30,15 @@ func confirmButtons(action string, destructive bool) []tui.Button {
 }
 
 func (c *boardConfirm) dialog() tui.Dialog {
-	hints := ""
+	hints := "Tab / ←→ choose · Esc cancel"
 	if c.destructive {
-		hints = "y delete · Esc cancel"
+		hints = "Tab choose · y delete · Esc cancel"
 	}
-	return tui.Dialog{Title: c.title, Kind: tui.DialogConfirm, Placement: tui.PlacementCenter, Hints: hints, Buttons: confirmButtons(c.action, c.destructive)}
+	buttons := confirmButtons(c.action, c.destructive)
+	if c.chooseAlternative != nil {
+		buttons = append(buttons[:1], tui.SecondaryButton(c.alternative), buttons[1])
+	}
+	return tui.Dialog{Title: c.title, Kind: tui.DialogConfirm, Placement: tui.PlacementCenter, Hints: hints, Buttons: buttons}
 }
 
 // confirmReviewed opens on its action, for a reviewed change the person asked
@@ -79,7 +85,15 @@ func (a *boardApp) renderConfirm(buffer *tui.Buffer, body tui.Rect) {
 		dialog.Title, dialog.Buttons, dialog.Hints = "Enlarge to review · Esc close", []tui.Button{tui.SecondaryButton("Cancel")}, ""
 		lines = nil
 	}
-	c.hits = dialog.Paint(areas, &c.state, buffer, tui.DialogLook{Theme: look.Theme, Depth: look.Depth, Active: true})
+	c.hits = dialog.Paint(areas, &c.state, buffer, tui.DialogLook{Theme: look.Theme, Depth: look.Depth, Active: true, Hovered: &a.pointerCue})
+	a.frameDialogCard(buffer, areas, c.destructive)
+	if !short {
+		role := clistyle.RoleAccent
+		if c.state.Focus.Index == 0 && c.destructive {
+			role = clistyle.RoleBlocked
+		}
+		a.focusButton(buffer, c.hits, c.state.Focus.Index, role)
+	}
 	content := areas.Content
 	for row, line := range lines {
 		if row >= int(content.Height) {
@@ -93,12 +107,19 @@ func (a *boardApp) renderConfirm(buffer *tui.Buffer, body tui.Rect) {
 // action's button; only a painted action applies.
 func (a *boardApp) confirmEvent(key *tui.KeyEvent, mouse *tui.MouseEvent) {
 	c := a.confirm
-	buttons := confirmButtons(c.action, false)
+	buttons := c.dialog().Buttons
+	cancel := len(buttons) - 1
 	var input tui.DialogInput
+	if len(c.hits.Buttons) == 1 {
+		// A clipped review has a single real action, Cancel.
+		buttons = []tui.Button{tui.SecondaryButton("Cancel")}
+		cancel = 0
+		c.state.Focus = tui.Focus{Kind: tui.FocusButtons}
+	}
 	if key != nil {
-		input = c.state.Key(tui.DialogConfirm, *key, nil, buttons)
+		input = agentDialogKey(&c.state, tui.DialogConfirm, *key, nil, buttons, -1)
 		if input.Kind == tui.DialogInputIgnored && key.Code == tui.CharKey('n') {
-			input = tui.DialogInput{Kind: tui.DialogInputChoose, Index: 1}
+			input = tui.DialogInput{Kind: tui.DialogInputChoose, Index: cancel}
 		} else if input.Kind == tui.DialogInputIgnored && key.Code == tui.CharKey('y') {
 			input = tui.DialogInput{Kind: tui.DialogInputChoose, Index: 0}
 		}
@@ -106,18 +127,20 @@ func (a *boardApp) confirmEvent(key *tui.KeyEvent, mouse *tui.MouseEvent) {
 		input = c.state.Mouse(*mouse, c.hits, buttons)
 	}
 	switch {
-	case input.Kind == tui.DialogInputCancel, input.Kind == tui.DialogInputChoose && input.Index == 1:
+	case input.Kind == tui.DialogInputCancel, input.Kind == tui.DialogInputChoose && input.Index == cancel:
 		a.confirm = nil
 		if c.cancel != nil {
 			c.cancel(a)
 		}
 	case input.Kind == tui.DialogInputChoose:
 		// A short terminal paints Cancel alone.
-		if len(c.hits.Buttons) != 2 || c.hits.Buttons[0] == nil {
+		if len(c.hits.Buttons) != len(buttons) || c.hits.Buttons[input.Index] == nil {
 			return
 		}
 		a.confirm = nil
-		if c.choose != nil {
+		if input.Index == 1 && c.chooseAlternative != nil {
+			c.chooseAlternative(a)
+		} else if c.choose != nil {
 			c.choose(a)
 		}
 	}

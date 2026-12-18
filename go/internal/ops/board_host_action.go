@@ -24,6 +24,9 @@ type hostSelection struct {
 }
 
 type hostAction struct {
+	quick       bool
+	buttons     []*tui.Rect
+	footerFocus int // 0 for fields, 1 for Save, 2 for Back
 	selection   hostSelection
 	boardPane   *string
 	destination *BindingLocation
@@ -400,10 +403,29 @@ func (o *settingsOverlay) selectedPick() *settingsPick {
 	return nil
 }
 
+// The toolbar starts at the z presets. Keep the full settings projection
+// for validation and authoring, but don't page through unrelated key slots.
+func (o *settingsOverlay) hostList(quick bool) {
+	o.host.quick = quick
+	current, _ := o.entry("bind." + hostActionKey).Value.(string)
+	o.picks = hostPicks(current)
+	rows := o.settings
+	if quick {
+		o.picks = append(o.picks, settingsPick{id: "all-bindings", name: "All bindings…"})
+		rows = &BoardSettings{}
+	}
+	o.ui.reconcile(settingsListRows(rows, o.picks, nil))
+}
+
 // editBinding is Enter in the binding editor: a preset or a key's line
 // opens its preview at the winning destination.
 func (o *settingsOverlay) editBinding() {
 	if pick := o.selectedPick(); pick != nil {
+		if pick.id == "all-bindings" {
+			o.hostList(false)
+			o.ui.list.Select("bind." + hostActionKey)
+			return
+		}
 		current := ""
 		if entry := o.entry("bind." + hostActionKey); entry != nil {
 			current, _ = entry.Value.(string)
@@ -428,10 +450,12 @@ func (o *settingsOverlay) editBinding() {
 
 func (o *settingsOverlay) beginBinding(event string) {
 	o.bindingScope = false
+	o.host.buttons = nil
+	o.host.footerFocus = 0
 	o.host.begin(o.config, event)
-	if o.prompt != nil {
-		o.prompt.list.Scroll.Step(tui.TopStep())
-	}
+	// Mouse-up and another key can arrive before the first preview frame.
+	// Start with a fresh scroll owner and no stale painted targets.
+	o.prompt = newPickerState(nil)
 }
 
 func (o *settingsOverlay) bindingReadonly() bool {
@@ -469,12 +493,12 @@ func (a *boardApp) renderHostPreview(buffer *tui.Buffer, body tui.Rect) {
 	text := o.editing.text
 	meaning := h.meaning(text)
 	cursor := " "
-	if readonly || o.bindingScope {
+	if h.footerFocus == 0 && (readonly || o.bindingScope) {
 		cursor = "›"
 	}
 	scope := cursor + " Scope · " + h.destinationNotice(o.config, event)
 	query := text
-	if !o.bindingScope {
+	if h.footerFocus == 0 && !o.bindingScope {
 		query = text[:o.editing.cursor] + "▏" + text[o.editing.cursor:]
 	}
 	command, problem := h.preview(text)
@@ -482,7 +506,7 @@ func (a *boardApp) renderHostPreview(buffer *tui.Buffer, body tui.Rect) {
 		command = "Preview unavailable: " + problem
 	}
 	var parameters []string
-	if h.sample() != nil {
+	if h.sample() != nil && !(h.quick && readonly) {
 		parameters = parameterInventory(h.parameters())
 	}
 	failed := ""
@@ -503,6 +527,7 @@ func (a *boardApp) renderHostPreview(buffer *tui.Buffer, body tui.Rect) {
 		height += 6
 	}
 	height = min(height, 65535)
+	body.Height = min(body.Height, uint16(height))
 	querySlot, statusSlot := "", ""
 	if !readonly {
 		querySlot = `<tmt-text slot="query" bind="$.query" token="text" class="truncate-middle"/>`
@@ -510,9 +535,13 @@ func (a *boardApp) renderHostPreview(buffer *tui.Buffer, body tui.Rect) {
 	if failed != "" {
 		statusSlot = `<tmt-text slot="status" bind="$.status" token="blocked" wrap="true"/>`
 	}
-	markup := fmt.Sprintf(`<tmt-view version="1"><tmt-modal id="settings-edit" title="%s" placement="docked" class="w-%d h-%d"><tmt-scroll id="body"><tmt-text bind="$.scope" token="text" wrap="true"/><tmt-text bind="$.meaning" token="text" wrap="true"/><tmt-text bind="$.command" token="dim" wrap="true"/><tmt-text token="muted" wrap="true">Parameters · opening sample</tmt-text><tmt-repeat each="$.parameters" as="parameter"><tmt-text bind="parameter.text" token="dim" wrap="true"/></tmt-repeat></tmt-scroll>%s%s<tmt-text slot="footer" bind="$.footer" token="muted"/></tmt-modal></tmt-view>`,
-		title, body.Width, height, querySlot, statusSlot)
-	key := fmt.Sprintf("host|%s|%d|%d|%v", title, body.Width, height, failed != "")
+	heading := ""
+	if len(parameters) != 0 {
+		heading = `<tmt-text token="muted" wrap="true">Parameters · opening sample</tmt-text>`
+	}
+	markup := fmt.Sprintf(`<tmt-view version="1"><tmt-modal id="settings-edit" title="%s" placement="body" class="w-%d h-%d"><tmt-scroll id="body"><tmt-text bind="$.scope" token="text" wrap="true"/><tmt-text bind="$.meaning" token="text" wrap="true"/><tmt-text bind="$.command" token="dim" wrap="true"/>%s<tmt-repeat each="$.parameters" as="parameter"><tmt-text bind="parameter.text" token="dim" wrap="true"/></tmt-repeat></tmt-scroll>%s%s<tmt-text slot="footer" bind="$.footer" token="muted"/></tmt-modal></tmt-view>`,
+		title, body.Width, height, heading, querySlot, statusSlot)
+	key := fmt.Sprintf("host|%s|%d|%d|%v|%v|%v", title, body.Width, height, failed != "", readonly, heading != "")
 	if o.prompt == nil {
 		o.prompt = newPickerState(nil)
 	}
@@ -531,10 +560,35 @@ func (a *boardApp) renderHostPreview(buffer *tui.Buffer, body tui.Rect) {
 	case o.bindingScope:
 		footer = "←→ scope · Enter save · ↑ command · Esc keep"
 	}
+	h.buttons = nil
+	if h.quick {
+		footer = ""
+	}
 	items := []any{}
 	for _, text := range parameters {
 		items = append(items, map[string]any{"text": text})
 	}
 	o.prompt.renderModal(settingsFile, o.template, map[string]any{"rows": []any{}, "query": query, "scope": scope, "meaning": meaning,
 		"command": command, "parameters": items, "status": failed, "footer": footer, "notes": []any{}}, buffer, a.look, body)
+	if h.quick && o.prompt.frame != nil {
+		row := o.prompt.frame.Areas.Footer
+		label := "s Save"
+		if !readonly {
+			label = "⏎ Save"
+		}
+		buttons := []tui.Button{
+			tui.PrimaryButton(label).WithEnabled(o.draft != nil),
+			tui.SecondaryButton("Esc Back"),
+			tui.SecondaryButton("← Scope"),
+			tui.SecondaryButton("Scope →"),
+		}
+		if row.Width < 40 {
+			buttons[2] = tui.SecondaryButton("←")
+			buttons[3] = tui.SecondaryButton("→")
+		}
+		h.buttons = (tui.ButtonRow{Theme: a.look.Theme, Depth: a.look.Depth, Active: true, Hovered: &a.pointerCue}).Paint(buffer, row, buttons)
+		if h.footerFocus > 0 {
+			a.focusButton(buffer, tui.DialogHits{Buttons: h.buttons}, h.footerFocus-1, clistyle.RoleAccent)
+		}
+	}
 }

@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
 
 func workingAnswer(identity string, reset bool, tool any, items ...any) *Object {
@@ -239,5 +241,182 @@ func TestWorkingStatusLineIsPinnedAboveTheComposer(t *testing.T) {
 	a.scrollPane(PaneReplies, scrollStep{pages: -1})
 	if scrolled := statusRow(); scrolled != status {
 		t.Fatalf("scrolling moved the status line from %d to %d", status, scrolled)
+	}
+}
+
+func TestWorkingUpdatesStayReadableAndLive(t *testing.T) {
+	for _, w := range []uint16{60, 80, 120, 188} {
+		a, b := workingSceneTurns(t, &workingTool{name: "Bash", label: "go test ./internal/ops", startedAtMS: nowMS() - 12000}, 1)
+		s := a.conversation.sessions[*a.conversation.active]
+		s.working.items = []workingItem{
+			{id: "1", text: "First note."}, {id: "2", text: "Second note."},
+			{id: "3", text: "Third note."}, {id: "4", text: "Most recent."},
+		}
+		s.stale = true
+		show := func() string { return strings.Join(frameText(b.Draw(w, 36)), "\n") }
+		compact := show()
+		if strings.Contains(compact, "First note.") || !strings.Contains(compact, "Most recent.") || !strings.Contains(compact, "latest 2 of 4") {
+			t.Fatalf("compact at %d\n%s", w, compact)
+		}
+		if len(a.conversation.progressHit) == 0 {
+			t.Fatal("missing click target")
+		}
+		clickAt(a, a.conversation.progressHit[0])
+		if full := show(); !s.allUpdates || !strings.Contains(full, "First note.") || strings.Count(full, "Most recent.") != 1 {
+			t.Fatalf("all at %d\n%s", w, full)
+		}
+		a.key(plainKey(tui.CharKey('U')))
+		if s.allUpdates {
+			t.Fatal("U did not fold")
+		}
+		a.focusComposer()
+		show()
+		a.key(plainKey(tui.CharKey('U')))
+		if s.allUpdates || a.input == nil {
+			t.Fatal("draft intercepted")
+		}
+		show()
+		spin := a.pulse.spinner
+		if spin.glyph == "" || b.AnimationDelay() <= 0 || b.AnimationDelay() > spinnerTick {
+			t.Fatalf("no spinner scheduling while typing at %d", w)
+		}
+		start := a.nowMS
+		for i := 0; i < 12; i++ {
+			now := start + 80*uint64(i)
+			frame := b.Animate(now)
+			if frame == nil || frame.At(spin.at.X, spin.at.Y).Symbol != feedbackGlyph(now, true) {
+				t.Fatalf("missed spinner phase %d", i)
+			}
+			if s.stale || len(tui.Diff(a.pulse.base, frame)) > 1 {
+				t.Fatal("spinner repainted transcript")
+			}
+		}
+		a.snapshot().Preferences.MotionOff = true
+		show()
+		if a.pulse.spinner.glyph != "" || b.AnimationDelay() != 0 {
+			t.Fatal("reduced motion animates")
+		}
+	}
+}
+
+func TestWorkingWindowUpdatesAfterCap(t *testing.T) {
+	v := workingView{available: true}
+	for i := 0; i < workingMaxItems; i++ {
+		v.items = append(v.items, workingItem{id: itoa(i)})
+	}
+	u := workingUpdate{view: workingView{available: true, items: []workingItem{{id: "next", text: "latest"}}}}
+	if !v.merge(u) || len(v.items) != workingMaxItems || v.items[0].id != "1" || v.items[len(v.items)-1].text != "latest" || !v.dropped {
+		t.Fatal("rolling update did not invalidate the transcript")
+	}
+	if v.merge(u) {
+		t.Fatal("repeated note forced another paint")
+	}
+}
+
+func TestWorkingUpdatesOnShortScreen(t *testing.T) {
+	a, b := workingSceneTurns(t, &workingTool{name: "Read", startedAtMS: nowMS()}, 2)
+	s := a.conversation.sessions[*a.conversation.active]
+	for i := range 24 {
+		s.working.items = append(s.working.items, workingItem{id: "note-" + itoa(i), text: "Update number " + itoa(i) + "."})
+	}
+	s.stale = true
+	show := func() string { return strings.Join(frameText(b.Draw(80, 24)), "\n") }
+	if !strings.Contains(show(), "Update number 23.") || !s.follow {
+		t.Fatal("tail lost")
+	}
+	a.key(plainKey(tui.CharKey('U')))
+	if text := show(); !strings.Contains(text, "Update number 0.") || s.follow {
+		t.Fatalf("opening did not reveal earlier updates\n%s", text)
+	}
+	a.key(plainKey(tui.CharKey('U')))
+	if !strings.Contains(show(), "Update number 23.") || !s.follow {
+		t.Fatal("did not resume tail")
+	}
+}
+
+// Neither grouping consecutive inputs by sender nor acknowledging a send
+// may move it above an update the reader had already seen.
+func TestWorkingInterleavesObservedInputs(t *testing.T) {
+	for _, mode := range []string{"other-client", "local", "delayed-ack"} {
+		t.Run(mode, func(t *testing.T) {
+			doc := jumpDocument(0)
+			entries := []any{incidentInput("person", timelineViewer, "Ben", "first question")}
+			doc.Set("entries", entries)
+			a := timelineSetup(t, boardLooks()[0].look, doc, false)
+			a.selected.managed = true
+			b := &BoardSession{app: a}
+			view := &workingView{available: true, items: []workingItem{{id: "p1", text: "reading evidence", batch: ptr("batch-g")}}}
+			a.workingChanged(sceneMember, view, true)
+			if plan := a.conversationRead(); plan != nil {
+				a.applyConversation(*plan, testProjection(plan, ""))
+			}
+			assertOrder := func(width int, want ...string) {
+				t.Helper()
+				screen := strings.Join(frameText(b.Draw(uint16(width), 48)), "\n")
+				pos := -1
+				for _, word := range want {
+					idx := strings.Index(screen, word)
+					if idx <= pos || strings.Count(screen, word) != 1 {
+						t.Fatalf("want %v once in order at %d:\n%s", want, width, screen)
+					}
+					pos = idx
+				}
+			}
+			assertOrder(160, "first question", "reading evidence")
+			var ticket sendTicket
+			ack := func() {
+				a.finishedSend(sendCompleted{ticket: &ticket, outcome: sendOutcome{accepted: delivered("later")}, what: "Message", to: "tmt-infra-lead"})
+			}
+			if mode != "other-client" {
+				ticket = beginSend(t, a, "great news", nowMS())
+				assertOrder(160, "first question", "reading evidence", "great news")
+				if mode == "local" {
+					ack()
+				}
+			}
+			entries = append(entries, incidentInput("later", timelineViewer, "Ben", "great news"))
+			doc.Set("entries", entries)
+			applyTimeline(t, a, doc)
+			view.items = append(view.items, workingItem{id: "p2", text: "checking results", batch: ptr("batch-g")})
+			a.workingChanged(sceneMember, view, true)
+			assertOrder(160, "first question", "reading evidence", "great news", "checking results")
+			if mode == "delayed-ack" {
+				ack()
+			}
+			assertOrder(100, "first question", "reading evidence", "great news", "checking results")
+			doc.Set("entries", append(entries, timelineFinalEntry("done", "rsp_new", timelineViewer, "later", 1)))
+			doc.Set("responses", []any{timelineResponse("rsp_new", "delivered answer", nowMS())})
+			applyTimeline(t, a, doc)
+			assertOrder(160, "first question", "reading evidence", "great news", "checking results", "delivered answer")
+		})
+	}
+}
+
+func TestWorkingBoundariesRespectResetsAndUnrelatedPages(t *testing.T) {
+	a, b := workingScene(t, nil)
+	s := a.conversation.sessions[*a.conversation.active]
+	v := s.working
+	v.items = []workingItem{{id: "step", text: "starting"}}
+	s.stale = true
+	b.Draw(160, 48)
+	doc := jumpDocument(0)
+	doc.Set("entries", []any{incidentInput("unrelated", timelineViewer, "Ben", "other")})
+	applyTimeline(t, a, doc)
+	if len(s.beforeInput) > 0 {
+		t.Fatal("a page with no overlap invented an order")
+	}
+	s.splitUpdates(workingBoundary{sequence: 3})
+	if s.beforeInput["step"].sequence != 3 {
+		t.Fatal("missing boundary")
+	}
+	s.resolveUpdateSplit(&outgoingEntry{ticket: sendTicket{sequence: 3}, outcome: &sendOutcome{}})
+	if len(s.beforeInput) > 0 {
+		t.Fatal("failed send retained a split")
+	}
+	s.splitUpdates(workingBoundary{sequence: 5})
+	v.items = nil
+	a.workingChanged(sceneMember, v, true)
+	if len(s.beforeInput) > 0 {
+		t.Fatal("evicted update retained a split")
 	}
 }

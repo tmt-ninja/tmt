@@ -24,7 +24,7 @@ const (
 	sectionDeck
 )
 
-var orchSectionOrder = []orchSection{sectionChart, sectionAgents, sectionMatrix, sectionDeck}
+var orchSectionOrder = []orchSection{sectionAgents, sectionMatrix, sectionDeck, sectionChart}
 
 // orchRuleRow is one Rules page row: a plan by its index, or the folded
 // row for this many ended one-off rules.
@@ -59,11 +59,13 @@ const (
 type orchMatrixScope struct {
 	room  string
 	leads bool
+	all   bool
 }
 
 type orchMatrixSelection struct {
 	header orchHeader
 	narrow bool
+	heat   bool
 	scope  *orchMatrixScope
 }
 
@@ -80,11 +82,17 @@ const (
 	controlOwnerCard
 	controlOwnerApply
 	controlOwnerDismiss
+	controlDispatch
+	controlInspectRoute
+	controlPreviewTime
+	controlRecipient
 )
 
 // orchControl is what a press on a painted orchestration area does.
 type orchControl struct {
 	kind     orchControlKind
+	command  string
+	instant  uint64
 	section  orchSection
 	row, col int
 	header   orchHeader
@@ -113,8 +121,14 @@ type orchReport struct {
 }
 
 type orchState struct {
-	query   orchQuery
-	section orchSection
+	painted      dispatchSelection
+	showUsage    bool
+	trialMinutes int
+	routeBack    *trialOrigin
+	order        impactOrder
+	impactPeriod *DigestWindow
+	query        orchQuery
+	section      orchSection
 	// job is the selected job, by Core's job UUID.
 	job                *string
 	followNow          bool
@@ -171,6 +185,11 @@ func (s *orchState) addHit(area tui.Rect, control orchControl) {
 // deckPages are the pages Core can fill: Jobs only when it lists jobs.
 func (s *orchState) deckPages() []orchDeckPage {
 	snapshot := s.snapshot()
+	// Keep Jobs in place while a time preview is loading. Do not use
+	// the prior observation to paint or authorize any job.
+	if snapshot == nil && s.report != nil {
+		snapshot = s.report.snapshot
+	}
 	return slices.DeleteFunc(slices.Clone(orchDeckOrder), func(page orchDeckPage) bool {
 		return page == deckJobs && (snapshot == nil || snapshot.jobs.unavailable)
 	})
@@ -359,6 +378,7 @@ func (s *orchState) step(later bool) bool {
 		target = max(snapshot.document.rangeBounds.startMS, 1) - 1
 	}
 	s.note = nil
+	s.matrix.heat = false
 	if next != nil {
 		s.query.atMS, s.followNow = *next, false
 		return true

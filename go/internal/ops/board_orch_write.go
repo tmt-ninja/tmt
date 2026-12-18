@@ -94,6 +94,16 @@ func (a *boardApp) orchPreviewed(title string, mutation *Object, preview any, er
 	case kind == "plan.set":
 		action = "Save"
 	}
+	// Outside the rule's hours the impact can be empty. Show the
+	// actual reviewed candidate as well, including its future scope.
+	if candidate := Path(preview, "mutation", "candidate"); candidate != nil && action == "Save" {
+		if snap := a.orch.snapshot(); snap != nil {
+			if zone, err := time.LoadLocation(snap.document.timeZone); err == nil {
+				row := readOrchPlanRow(candidate, snap.document.members, zone)
+				lines = append([]string{singleLine(row.name), "To    " + singleLine(row.who), "When  " + singleLine(row.when) + " · " + snap.document.timeZone, "Sets  " + singleLine(row.sets), ""}, lines...)
+			}
+		}
+	}
 	apply := func(a *boardApp) { a.orchApply(preview) }
 	// A reviewed rule edit opens on Save; every other confirm on Cancel.
 	if action == "Save" {
@@ -105,11 +115,20 @@ func (a *boardApp) orchPreviewed(title string, mutation *Object, preview any, er
 
 // orchApply applies exactly the preview the person confirmed.
 func (a *boardApp) orchApply(preview any) {
-	a.submit("", func(core *Core) func(*boardApp) {
+	editor := a.orch.form
+	if editor != nil && editor.shown {
+		editor.waiting = true
+	} else {
+		editor = nil
+	}
+	a.submit("Applying rule change…", func(core *Core) func(*boardApp) {
 		result, err := core.API("orchestration.write", Obj("phase", "apply", "mutation", Path(preview, "mutation"),
 			"expectedConfigurationRevision", Path(preview, "configurationRevision"), "previewAtMs", Path(preview, "previewAtMs"),
 			"previewDigest", Path(preview, "previewDigest"), "consent", true))
 		return func(a *boardApp) {
+			if editor != nil {
+				editor.waiting = false
+			}
 			if err != nil {
 				if !a.ownerConflict(err, Path(preview, "mutation")) {
 					a.orchFailed(err)
@@ -130,7 +149,7 @@ func (a *boardApp) orchApply(preview any) {
 			case "talks.resume":
 				notice = "Held talk released"
 			}
-			if strings.HasPrefix(notice, "Rule") && a.planFormShown() {
+			if strings.HasPrefix(notice, "Rule") && editor != nil && a.orch.form == editor {
 				a.orch.form = nil
 			}
 			a.say(notice)
@@ -229,6 +248,10 @@ func (a *boardApp) orchRequest(name string) bool {
 		return nil
 	}
 	writes := name == "AllowOnce" || name == "FocusHour" || name == "EndFocus" || name == "ReleaseHeld" || name == "PlanToggle"
+	if writes && (!state.followNow || state.failure != nil || state.unavailable) {
+		a.say("Return to Now and refresh before changing delivery.")
+		return true
+	}
 	if writes && !snapshot.writes {
 		a.say("This Core does not offer Orchestration changes.")
 		return true
@@ -284,11 +307,12 @@ func (a *boardApp) orchRequest(name string) bool {
 		if selected := a.workspace.Selected; selected != nil && selected.Kind == TargetMember && a.selectionVisible() {
 			who = member(&selected.Identity)
 		}
-		if who == nil {
-			who = member(state.selected)
+		if state.section == sectionMatrix {
+			who, _ = a.matrixSelected()
 		}
 		if who == nil {
-			return false
+			a.say("Select an agent before changing focus.")
+			return true
 		}
 		if name == "FocusHour" {
 			a.orchPreview("Focus "+who.name+" for one hour", Obj("kind", "focus.set", "identityId", who.identityID, "startMs", Num(now), "endMs", Num(now+3_600_000)))

@@ -53,18 +53,25 @@ func left(event tui.MouseEvent, kind tui.MouseEventKind) bool {
 // BoardHover identifies what a pointer highlights across a batch of moves.
 // Compare targets by value, since paint rebuilds the hit rectangles.
 type BoardHover struct {
-	Message                                        string
-	held                                           OpsTarget
-	link                                           notesLinkRef
-	hasLink                                        bool
-	route                                          flowRoute
-	toolbar, composer, command, standalone, inline tui.Rect
-	divider                                        string
+	Message                                             string
+	held                                                OpsTarget
+	link                                                notesLinkRef
+	hasLink                                             bool
+	route                                               flowRoute
+	lamp                                                tui.Rect
+	toolbar, composer, command, standalone, inline, cue tui.Rect
+	divider                                             string
 }
 
 func (b *BoardSession) HoverTarget() BoardHover {
 	a := b.app
-	h := BoardHover{route: a.flow.heat.hovered, toolbar: a.toolbarHover, composer: a.composerHover, divider: a.resize.hover}
+	h := BoardHover{cue: a.pointerCue, route: a.flow.heat.hovered, toolbar: a.toolbarHover, composer: a.composerHover, divider: a.resize.hover}
+	// Animated captions sample the latest pointer at the next pulse,
+	// without rebuilding the globe on every cell crossed by the mouse.
+	// Static scenes need an explicit hover frame.
+	if len(a.pulse.echoes) == 0 || b.AnimationDelay() == 0 {
+		h.lamp = a.flow.lamp
+	}
 	if a.menu != nil {
 		h.command = a.menu.hovered
 	}
@@ -88,6 +95,69 @@ func (b *BoardSession) HoverTarget() BoardHover {
 
 // mouse is one pointer event on the board.
 func (a *boardApp) mouse(event tui.MouseEvent) {
+	a.pointerCue = tui.Rect{}
+	a.flow.lamp = tui.Rect{}
+	if a.palette != nil {
+		a.paletteMouse(event)
+		return
+	}
+	if a.kept.picker != nil && !a.modalOpen() {
+		a.keepPickerMouse(event)
+		return
+	}
+	atPointer := tui.Position{X: event.Column, Y: event.Row}
+	if event.Kind == tui.MouseMoved {
+		a.pointerCue = a.agentHover(atPointer)
+	}
+	if left(event, tui.MouseDown) && a.goToHit.Contains(atPointer) && a.goToAvailable() {
+		a.openGoTo()
+		return
+	}
+	if a.moving != nil {
+		if a.overlayMouse(event) {
+			return
+		}
+		if left(event, tui.MouseDown) {
+			if hit := a.moveDestinationAt(atPointer); hit != nil {
+				a.reviewMoveTo(a.moving, hit.target)
+			}
+		}
+		return
+	}
+	if left(event, tui.MouseDown) && a.tab == TabAgents && !a.modalOpen() && !a.flow.open && a.moving == nil && a.input == nil {
+		for _, item := range a.agentDock {
+			if item.area.Contains(atPointer) {
+				if a.loading || a.searching || a.workspace.Selected == nil || *a.workspace.Selected != item.target || !a.selectionVisible() {
+					return
+				}
+				a.focus = 0
+				a.lastClick = nil
+				if item.action == "Attention" {
+					a.openAttention()
+				} else if item.action == "Palette" {
+					a.openPalette()
+				} else if item.action == "Actions" {
+					a.openRowActions()
+				} else {
+					a.workspaceAction(item.action)
+				}
+				return
+			}
+		}
+		for _, jump := range a.agentPulse {
+			if jump.area.Contains(atPointer) {
+				for i, row := range a.rows() {
+					if row.Target == jump.target {
+						a.focus = 0
+						a.workspaceSelect(i)
+						a.lastClick = nil
+						break
+					}
+				}
+				return
+			}
+		}
+	}
 	if a.resizeMouse(event, time.Now()) {
 		return
 	}
@@ -118,6 +188,16 @@ func (a *boardApp) mouse(event tui.MouseEvent) {
 		}
 		if left(event, tui.MouseDown) {
 			at := tui.Position{X: event.Column, Y: event.Row}
+			if a.flow.captionHit.Contains(at) {
+				a.toggleFlowText()
+				return
+			}
+			for i, area := range a.flow.choices {
+				if area.Contains(at) {
+					a.flow.chooseView(flowView(i))
+					return
+				}
+			}
 			if a.flow.viewHit.Contains(at) {
 				a.openFlowView()
 				return
@@ -131,10 +211,14 @@ func (a *boardApp) mouse(event tui.MouseEvent) {
 			for _, hit := range a.tabHits {
 				if hit.area.Contains(tui.Position{X: event.Column, Y: event.Row}) && hit.tab < 2 {
 					a.flow.open = false
+					a.flow.echo = nil
 					a.selectTab(OpsTab(hit.tab))
 					return
 				}
 			}
+		}
+		if event.Kind == tui.MouseMoved && a.flow.view == flowGlobe && a.flow.sky.Contains(atPointer) {
+			a.flow.lamp = tui.NewRect(atPointer.X, atPointer.Y, 1, 1)
 		}
 		a.flowMouse(event)
 		return
@@ -170,7 +254,7 @@ func (a *boardApp) mouse(event tui.MouseEvent) {
 				}
 			}
 		}
-		if a.menu != nil && a.menu.title == "Command" {
+		if a.menu != nil {
 			a.menuMouse(event)
 			return
 		}
@@ -202,11 +286,21 @@ func (a *boardApp) mouse(event tui.MouseEvent) {
 		a.notesEvent(tui.Event{Kind: tui.EventMouse, Mouse: event})
 		return
 	}
-	if a.moving != nil {
+	if left(event, tui.MouseDown) && !a.modalOpen() {
+		for _, r := range a.conversation.progressHit {
+			if r.Contains(atPointer) {
+				a.toggleUpdates(&event.Row)
+				return
+			}
+		}
+	}
+	if a.seekTalk(event) {
 		return
 	}
-	// The jump button covers transcript links, selections and keep controls.
+	// The jump chip belongs to the transcript footer.
 	if hit := a.conversation.jumpHit; hit != nil && !a.loading && !a.modalOpen() && left(event, tui.MouseDown) && hit.Contains(tui.Position{X: event.Column, Y: event.Row}) {
+		a.kept.unfocus()
+		a.kept.cancelReading()
 		a.scrollPane(PaneReplies, scrollStep{bottom: true})
 		return
 	}
@@ -237,6 +331,9 @@ func (a *boardApp) mouse(event tui.MouseEvent) {
 		return
 	}
 	if event.Kind == tui.MouseScrollUp || event.Kind == tui.MouseScrollDown {
+		if !a.modalOpen() && !a.loading && a.keptRepliesMouse(event) {
+			return
+		}
 		a.kept.hover = nil
 		if !a.modalOpen() {
 			lines := 3
@@ -360,9 +457,26 @@ func (a *boardApp) mouse(event tui.MouseEvent) {
 		// chat's composer stops taking keys once another agent is chosen.
 		a.focus = 0
 		a.notice = nil
-		a.workspaceSelect(hit.row)
+		if a.tab == TabActivity && (a.orch.section != sectionChart || a.showImpact()) {
+			if a.dispatchSelection() != a.orch.painted {
+				return
+			}
+			if !a.showImpact() {
+				a.focusActivity(sectionAgents)
+			}
+			if !a.selectRecipient(hit.target) {
+				return
+			}
+		} else {
+			a.workspaceSelect(hit.row)
+		}
 		double := a.lastClick != nil && a.lastClick.row == hit.row && a.nowMS-a.lastClick.atMS <= doubleClickMS
 		a.lastClick = nil
+		if double && a.tab == TabActivity && (a.orch.section == sectionAgents || a.showImpact() && a.orch.trialMinutes == 0) {
+			a.lastClick = nil
+			a.dispatchCommand("recipient")
+			return
+		}
 		if !double {
 			a.lastClick = &lastClick{row: hit.row, atMS: a.nowMS}
 		}
@@ -438,9 +552,13 @@ func (a *boardApp) overlayMouse(event tui.MouseEvent) bool {
 		if menu.surface != nil && menu.surface.state != nil {
 			outer = menu.surface.state.outer()
 		}
-		// An outside press closes the menu and lands beneath it.
+		if menu.attention != nil {
+			outer = &menu.attention.area
+		}
+		// Dismissing a menu must never activate the row below.
 		if left(event, tui.MouseDown) && (outer == nil || !outer.Contains(tui.Position{X: event.Column, Y: event.Row})) {
 			a.menu = nil
+			return true
 		} else {
 			a.menuMouse(event)
 			return true
@@ -758,4 +876,177 @@ func (a *boardApp) paintPanelSelection(buffer *tui.Buffer, surface panelSurface)
 			buffer.At(x, each.y).SetStyle(style)
 		}
 	}
+}
+
+// Only decorate live hit targets. Hover never changes the keyboard's action.
+func (a *boardApp) agentHover(at tui.Position) tui.Rect {
+	if a.goToHit.Contains(at) && a.goToAvailable() {
+		return a.goToHit
+	}
+	find := func(buttons ...*tui.Rect) tui.Rect {
+		for _, r := range buttons {
+			if r != nil && r.Contains(at) {
+				return *r
+			}
+		}
+		return tui.Rect{}
+	}
+	dialog := func(h tui.DialogHits) tui.Rect {
+		for _, r := range h.Fields {
+			if r.Contains(at) {
+				return r
+			}
+		}
+		return find(h.Buttons...)
+	}
+	switch {
+	case a.digest.held != nil:
+		p := a.digest.held
+		for _, r := range p.arrivals {
+			if r.Contains(at) {
+				return r
+			}
+		}
+		for _, c := range p.controls {
+			if c.area.Contains(at) {
+				return c.area
+			}
+		}
+		if r := p.areas.Content; r.Contains(at) && p.offset+int(at.Y-r.Y) < len(p.page.items) {
+			return tui.NewRect(r.X, at.Y, r.Width, 1)
+		}
+		return tui.Rect{}
+	case a.flow.open && !a.modalOpen():
+		f := &a.flow
+		if m, ok := f.memberAt(at); ok {
+			return m.area
+		}
+		return find(&f.captionHit, &f.viewHit, &f.choices[0], &f.choices[1], &f.rotate[0], &f.rotate[1])
+	case a.menu != nil || a.memberSession != nil || a.rowTool != nil:
+		return tui.Rect{}
+	case a.settings != nil && a.settings.host != nil:
+		o := a.settings
+		if o.editing != nil {
+			return find(o.host.buttons...)
+		}
+		if o.editing == nil && o.ui.frame != nil && o.ui.frame.List != nil {
+			for _, row := range o.ui.frame.List.Geometry {
+				if row.Visible.Contains(at) && strings.HasPrefix(row.ID, "pick:") {
+					return row.Visible
+				}
+			}
+		}
+		return tui.Rect{}
+	case a.namePrompt != nil:
+		return dialog(a.namePrompt.hits)
+	case a.confirm != nil:
+		return dialog(a.confirm.hits)
+	case a.moving != nil:
+		if hit := a.moveDestinationAt(at); hit != nil {
+			return hit.area
+		}
+		return tui.Rect{}
+	case a.planFormShown():
+		if h := a.orch.form.hours; h != nil {
+			for _, c := range h.targets {
+				if c.area.Contains(at) {
+					return c.area
+				}
+			}
+			return dialog(h.hits)
+		}
+		for _, c := range a.orch.form.options {
+			if c.area.Contains(at) {
+				return c.area
+			}
+		}
+		for _, r := range a.orch.form.picks {
+			if r.Contains(at) {
+				return r
+			}
+		}
+		return dialog(a.orch.form.hits)
+	case a.terminalKeys != nil:
+		return dialog(a.terminalKeys.hits)
+	case a.newMember != nil && a.newMember.shown:
+		if e := a.newMember.edit; e != nil && a.newMember.list == nil {
+			return dialog(e.hits)
+		}
+		h := a.newMember.hits
+		for _, f := range h.fields {
+			if f.area.Contains(at) {
+				return f.area
+			}
+		}
+		return find(h.first, h.apply, h.discard)
+	case a.form != nil && a.form.shown:
+		d := a.form
+		if d.close != nil {
+			return dialog(d.close.hits)
+		}
+		if d.stage == stageFields && d.editorArea.Contains(at) {
+			return d.editorArea
+		}
+		return find(d.controls[:]...)
+	case !a.modalOpen() && !a.flow.open:
+		if a.tab == TabActivity {
+			for _, h := range a.orch.hits {
+				if h.area.Contains(at) {
+					return h.area
+				}
+			}
+			for _, h := range a.hits {
+				if h.kind == hitRow && h.area.Contains(at) {
+					return h.area
+				}
+			}
+		}
+		if a.tab == TabAgents {
+			for _, hit := range a.conversation.progressHit {
+				if hit.Contains(at) {
+					return hit
+				}
+			}
+			if tr := a.conversation.track; tr != nil && !tr.area.IsEmpty() {
+				if r := find(&tr.area); !r.IsEmpty() {
+					return r
+				}
+			}
+			if r := find(&a.kept.findHit, &a.kept.readHit, a.kept.heading, a.kept.collapsedHit, a.conversation.jumpHit, a.kept.badge); !r.IsEmpty() {
+				return r
+			}
+			for _, hit := range a.kept.hits {
+				if hit.unpin != nil && hit.unpin.Contains(at) {
+					return *hit.unpin
+				}
+				if hit.area.Contains(at) {
+					return hit.area
+				}
+			}
+		}
+		for _, h := range a.workspaceActions {
+			if (h.owner.Kind == TargetSquad || h.owner.Kind == TargetPool) && h.area.Contains(at) {
+				return h.area
+			}
+		}
+		for _, item := range a.agentDock {
+			if item.area.Contains(at) {
+				return item.area
+			}
+		}
+		for _, jump := range a.agentPulse {
+			if jump.area.Contains(at) {
+				return jump.area
+			}
+		}
+		if a.tab == TabAgents {
+			for _, hit := range a.hits {
+				if hit.kind == hitRow && hit.area.Contains(at) {
+					return hit.area
+				}
+			}
+		}
+		return find(a.driverChipArea)
+	}
+	return tui.Rect{}
 }

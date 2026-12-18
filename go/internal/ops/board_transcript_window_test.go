@@ -264,3 +264,48 @@ func TestTranscriptOlderPagePreservesViewport(t *testing.T) {
 		t.Fatal("accepted a cursor that did not advance")
 	}
 }
+
+func TestTalkPositionTrack(t *testing.T) {
+	for _, width := range []uint16{80, 160, 188} {
+		a := timelineSetup(t, studioLook(boardLooks()[0].look), jumpDocument(25), false)
+		draw := func() string { return screenOf(a, width, 36) }
+		draw()
+		tr := a.conversation.track
+		if tr == nil || tr.limit < 20 {
+			t.Fatalf("missing seek track at %d", width)
+		}
+		clickAt(a, tr.area)
+		draw()
+		if a.scrollOffset(PaneReplies) != 0 || a.conversation.jumpHit == nil {
+			t.Fatal("did not seek earlier")
+		}
+		tr = a.conversation.track
+		if tr == nil || tr.area.Right() > a.conversation.jumpHit.X {
+			t.Fatal("track overlaps jump")
+		}
+		at := tr.area
+		at.X += at.Width / 2
+		clickAt(a, at)
+		draw()
+		offset := a.scrollOffset(PaneReplies)
+		if offset <= tr.limit/3 || offset > tr.limit*2/3 {
+			t.Fatalf("did not reach middle: %d / %d", offset, tr.limit)
+		}
+		tr = a.conversation.track
+		before := a.workspace.Selected
+		a.workspace.Selected = nil
+		clickAt(a, tr.area)
+		if a.scrollOffset(PaneReplies) != offset {
+			t.Fatal("stale track moved another chat")
+		}
+		a.workspace.Selected = before
+		draw()
+		end := a.conversation.track.area
+		end.X = end.Right() - 1
+		clickAt(a, end)
+		draw()
+		if a.conversation.jumpHit != nil || !a.conversation.sessions[tr.key].follow {
+			t.Fatal("did not follow at tail")
+		}
+	}
+}

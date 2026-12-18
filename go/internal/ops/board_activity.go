@@ -53,6 +53,18 @@ func (m MemberActivity) label(stale bool, nowMS uint64) activityLabel {
 	return label
 }
 
+// The roster can mark a task blocked while the terminal is idle. Keep
+// those explicit states visible without attributing a process age to them.
+func agentSummary(state *string, waiting bool, observed activityLabel) activityLabel {
+	if state != nil && *state == "blocked" {
+		return activityLabel{state: "blocked"}
+	}
+	if waiting {
+		return activityLabel{state: "waiting"}
+	}
+	return observed
+}
+
 // fit is the state words and the task that fit width cells.
 func (l activityLabel) fit(width int) (string, *string) {
 	head := l.state
@@ -175,7 +187,11 @@ func (a *boardApp) teamStrip(group *groupProjection, width int, look Look, glyph
 		case member.over:
 			entry = tui.LineFromSpans(overMark(glyphs, look))
 		default:
-			entry = tui.LineFromSpans(stateMark(member.state, look, glyphs))
+			mark := stateMark(member.state, look, glyphs)
+			if member.state != nil && *member.state == "working" {
+				mark.Style = look.role(clistyle.RoleWorking)
+			}
+			entry = tui.LineFromSpans(mark)
 		}
 		gap := 0
 		if len(spans) > 0 {
@@ -273,6 +289,8 @@ func (a *boardApp) activityProjection(row *OpsTreeRow, label activityLabel, widt
 	symbol := stateGlyph(&label.state, glyphs)
 	role := activityRole(label.state)
 	switch {
+	case label.state == "blocked":
+		role = clistyle.RoleBlocked
 	case label.idleOver:
 		symbol, role = overMark(glyphs, a.look).Content, clistyle.RoleWaiting
 	case label.state == "working" && a.tab == TabAgents:
@@ -283,7 +301,11 @@ func (a *boardApp) activityProjection(row *OpsTreeRow, label activityLabel, widt
 	words = fit(words, min(clistyle.DisplayWidth(words), max(width-clistyle.DisplayWidth(symbol), 0)))
 	primary = []tui.Span{tui.StyledSpan(symbol, a.role(role))}
 	if words != "" {
-		primary = append(primary, tui.StyledSpan(words, a.role(clistyle.RoleText)))
+		wordRole := clistyle.RoleText
+		if a.tab == TabAgents && (label.state == "blocked" || label.state == "waiting") {
+			wordRole = role
+		}
+		primary = append(primary, tui.StyledSpan(words, a.role(wordRole)))
 	}
 	if tail != nil {
 		span := tui.StyledSpan(*tail, a.role(taskRole(row)))

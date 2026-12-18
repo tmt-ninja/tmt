@@ -74,6 +74,7 @@ type mdEvent struct {
 	lines  []mdLine
 	// columns is a table's column count.
 	columns int
+	level   int // Heading depth, as parsed from the source.
 }
 
 // mdLine is one code body line and its source bytes, newline included.
@@ -461,6 +462,7 @@ func (w *mdWalk) block(node ast.Node) {
 			end = w.lineEnd(end)
 		}
 		event := open(mdHeading)
+		event.level = n.Level
 		event.end = end
 		w.add(event)
 		w.inlines(n)

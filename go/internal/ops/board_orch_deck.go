@@ -2,6 +2,7 @@ package ops
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
@@ -38,38 +39,21 @@ func (a *boardApp) paintOrchDeck(buffer *tui.Buffer, area tui.Rect) {
 		return
 	}
 	snapshot := state.snapshot()
-	// Every page is named in the heading; a highlight marks the shown one.
-	pages := state.deckPages()
-	var titles []string
-	for _, page := range pages {
-		titles = append(titles, page.title())
-	}
-	note := "[ ] switch"
+	title, note := "Schedule", ""
 	switch state.deck {
+	case deckRules:
+		if snapshot != nil {
+			note = fmt.Sprintf("%d rules · %s", len(snapshot.planRows), snapshot.document.timeZone)
+		}
 	case deckJobs:
-		note = ""
+		title = "Jobs"
 		if snapshot != nil && snapshot.jobs.listed != nil {
 			note = state.jobNote(snapshot.jobs.listed)
 		}
 	case deckOwner:
-		note = a.ownerStatus()
+		title, note = "Digest owner", a.ownerStatus()
 	}
-	paintSectionRule(buffer, deckLine(area, area.Y), strings.Join(titles, " · "), tui.RawLine(note), state.section == sectionDeck, a.look)
-	// The shown page's name, where the rule kept it.
-	x := area.X + 3
-	for _, page := range pages {
-		width := uint16(clistyle.DisplayWidth(page.title()))
-		if page == state.deck {
-			style := a.role(clistyle.RoleAccent).WithModifier(tui.ModifierBold)
-			for column := x; column < min(x+width, area.X+area.Width); column++ {
-				if cell := buffer.At(column, area.Y); cell != nil {
-					cell.SetStyle(style)
-				}
-			}
-			break
-		}
-		x += width + 3
-	}
+	paintSectionRule(buffer, deckLine(area, area.Y), title, tui.RawLine(note), state.section == sectionDeck, a.look)
 	body := tui.NewRect(area.X, area.Y+1, area.Width, satSub16(area.Height, 1))
 	if body.IsEmpty() {
 		return
@@ -96,85 +80,97 @@ func (a *boardApp) paintOrchDeck(buffer *tui.Buffer, area tui.Rect) {
 	}
 }
 
-type deckRow struct {
-	label  string
-	plan   int
-	isPlan bool
-	chosen bool
-	role   clistyle.Role
-}
-
-// paintRules is one line per rule; ended one-off rules fold into a last
-// "N ended ▸" row.
+// One slot per rule. Tall decks have room for a local-day strip and
+// effects. Keep the complete slot clickable, even the timeline.
 func (a *boardApp) paintRules(buffer *tui.Buffer, snapshot *orchSnapshot, area tui.Rect) {
-	state := &a.orch
-	at := snapshot.document.atMS
-	focused := state.section == sectionDeck
-	width := int(satSub16(area.Width, 2))
-	var chosen *orchRuleRow
-	if focused {
-		chosen = state.selectedRuleRow()
-	}
-	var rows []deckRow
-	for _, row := range state.ruleRows() {
-		picked := chosen != nil && *chosen == row
-		if row.isEnded {
-			fold := "▸"
-			if state.endedOpen {
-				fold = "▾"
-			}
-			rows = append(rows, deckRow{label: fmt.Sprintf("%d ended %s", row.ended, fold), chosen: picked, role: clistyle.RoleMuted})
-			continue
+	s := &a.orch
+	rows := s.ruleRows()
+	if len(rows) == 0 {
+		note := "No rules"
+		if a.liveRules() {
+			note += " · n new rule"
 		}
-		if row.plan >= len(snapshot.planRows) {
+		a.deckEmpty(buffer, area, note)
+		return
+	}
+	stride := 1
+	if area.Height >= 6 && area.Width >= 42 {
+		stride = 2
+	}
+	if area.Height >= 9 && area.Width >= 48 {
+		stride = 3
+	}
+	if area.Height >= 16 && area.Width >= 48 {
+		stride = 4
+	}
+	room := int(area.Height) / stride
+	selected := -1
+	if s.section == sectionDeck {
+		if sel := s.selectedRuleRow(); sel != nil {
+			selected = slices.Index(rows, *sel)
+		}
+	}
+	start, _, _, _ := deckWindow(len(rows), room, selected)
+	at := snapshot.document.atMS
+	glyph := cardGlyph{ascii: a.asciiGlyphs}
+	for offset, row := range rows[start:min(len(rows), start+room)] {
+		rect := tui.NewRect(area.X, area.Y+uint16(offset*stride), area.Width, uint16(min(stride, 3)))
+		chosen := selected == start+offset
+		if row.isEnded {
+			word := "Show"
+			if s.endedOpen {
+				word = "Hide"
+			}
+			tui.PaintLeft(buffer, deckLine(rect, rect.Y), tui.StyledLine(fmt.Sprintf("  %s %d ended", word, row.ended), a.look.selected(chosen, a.role(clistyle.RoleMuted))))
+			s.addHit(deckLine(rect, rect.Y), orchControl{kind: controlEndedRow})
 			continue
 		}
 		plan := snapshot.planRows[row.plan]
-		active := false
-		for _, slot := range snapshot.document.timeline {
-			if slot.startMS <= at && at < slot.endMS {
-				for _, id := range slot.planIDs {
-					active = active || id == plan.id
-				}
-			}
-		}
-		// ● is only working (#7256): a rule applying now reads ✓.
-		mark := "○"
+		tag, ink := "Ready", clistyle.RoleAccent
 		switch {
 		case plan.ended(at):
-			mark = "✓"
+			tag, ink = "Ended", clistyle.RoleDim
 		case !plan.enabled:
-			mark = "off"
-		case active:
-			mark = "✓"
+			tag, ink = "Off", clistyle.RoleDim
+		case slices.ContainsFunc(snapshot.document.timeline, func(t orchInterval) bool {
+			return t.startMS <= at && at < t.endMS && slices.Contains(t.planIDs, plan.id)
+		}):
+			tag, ink = "Active", clistyle.RoleWorking
 		}
-		role := clistyle.RoleText
-		if plan.ended(at) {
-			role = clistyle.RoleMuted
+		text := a.role(clistyle.RoleText)
+		muted := a.role(clistyle.RoleMuted)
+		if !plan.enabled || plan.ended(at) {
+			text = muted
 		}
-		label := sanitize(fmt.Sprintf("%s %s   %s   %s   %s", mark, plan.name, plan.who, plan.when, plan.sets))
-		rows = append(rows, deckRow{label: deckCell(label, width), plan: row.plan, isPlan: true, chosen: picked, role: role})
-	}
-	if len(rows) == 0 {
-		a.deckEmpty(buffer, area, "No rules · n new rule")
-		return
-	}
-	selected := -1
-	for i, row := range rows {
-		if row.chosen {
-			selected = i
+		line := func(i uint16, spans ...tui.Span) {
+			tui.PaintLeft(buffer, tui.NewRect(rect.X+2, rect.Y+i, satSub16(rect.Width, 3), 1), tui.LineFromSpans(ellipsizedSpans(spans, int(satSub16(rect.Width, 3)))...))
 		}
-	}
-	room := int(area.Height)
-	start, _, _, _ := deckWindow(len(rows), room, selected)
-	for offset, row := range rows[start:min(start+room, len(rows))] {
-		line := deckLine(area, area.Y+uint16(offset))
-		tui.PaintLeft(buffer, tui.NewRect(line.X+1, line.Y, satSub16(line.Width, 1), line.Height), tui.StyledLine(row.label, a.look.selected(row.chosen, a.role(row.role))))
-		control := orchControl{kind: controlEndedRow}
-		if row.isPlan {
-			control = orchControl{kind: controlPlan, index: row.plan}
+		title := []tui.Span{tui.StyledSpan(fmt.Sprintf("%-7s", tag), a.role(ink).WithModifier(tui.ModifierBold)), tui.StyledSpan(singleLine(plan.name), text.WithModifier(tui.ModifierBold)), tui.StyledSpan("   "+singleLine(plan.when), muted)}
+		if stride == 1 {
+			title = append(title, tui.StyledSpan("   "+singleLine(plan.who)+" · "+singleLine(plan.sets), text))
 		}
-		state.addHit(line, control)
+		line(0, title...)
+		if stride >= 2 {
+			line(1, tui.StyledSpan(singleLine(plan.who)+"  ", a.role(clistyle.RoleAccent)), tui.StyledSpan(singleLine(plan.sets), text))
+		}
+		if stride >= 3 {
+			var bar []tui.Span
+			for _, seg := range dayStrip(snapshot, []string{plan.id}, int(rect.Width), glyph) {
+				bar = append(bar, tui.StyledSpan(seg.text, a.role(seg.role)))
+			}
+			line(2, bar...)
+		}
+		if chosen || a.pointerCue == rect {
+			wash := a.look.wash(clistyle.RoleAccent, 13)
+			for y := rect.Y; y < rect.Bottom(); y++ {
+				a.look.tintRow(buffer, deckLine(rect, y), wash)
+				buffer.SetString(rect.X, y, glyph.pick("▌", "|"), a.role(clistyle.RoleAccent))
+			}
+			if !wash.HasBg {
+				buffer.SetStyle(deckLine(rect, rect.Y), a.look.selection())
+			}
+		}
+		s.addHit(rect, orchControl{kind: controlPlan, index: row.plan})
 	}
 }
 
@@ -293,7 +289,7 @@ func (a *boardApp) paintJobRows(buffer *tui.Buffer, snapshot *orchSnapshot, area
 	}
 	jobs := snapshot.jobs.listed.rows
 	if len(jobs) == 0 {
-		a.deckEmpty(buffer, area, "No jobs · tmt ops sq cron add …")
+		a.deckEmpty(buffer, area, "No jobs · n new job")
 		return
 	}
 	// Columns sized to their widest value; the title yields first.
@@ -329,8 +325,25 @@ func (a *boardApp) paintJobRows(buffer *tui.Buffer, snapshot *orchSnapshot, area
 	columns := func(id, owner, title, schedule, next string) string {
 		return " " + deckCell(id, idW) + " " + deckCell(owner, ownerW) + " " + deckCell(title, titleW) + " " + deckCell(schedule, scheduleW) + " " + deckCell(next, nextW) + " "
 	}
-	stateX := uint16(fixed + titleW + 1)
-	a.deckText(buffer, deckLine(area, area.Y), columns("ID", "OWNER", "TITLE", "SCHEDULE", "NEXT")+"STATE", clistyle.RoleMuted)
+	// Keep the owner, next slot and status visible even with a long
+	// schedule or a narrow split. The detail pane carries the full schedule.
+	compact := stateW < 10 || titleW < min(9, titleFull)
+	if compact {
+		stateW = min(12, int(area.Width)/4)
+		idW = min(idW, 6)
+		ownerW = min(ownerW, int(area.Width)/4)
+		nextW = min(nextW, 9)
+		if area.Width < 46 {
+			nextW = 0
+		}
+		titleW = max(0, int(area.Width)-idW-ownerW-stateW-nextW-5)
+		columns = func(id, owner, title, schedule, next string) string {
+			return " " + deckCell(id, idW) + " " + deckCell(owner, ownerW) + " " + deckCell(title, titleW) + " " + deckCell(next, nextW) + " "
+		}
+	}
+	header := columns("ID", "OWNER", "TITLE", "SCHEDULE", "NEXT")
+	stateX := uint16(clistyle.DisplayWidth(header))
+	a.deckText(buffer, deckLine(area, area.Y), header+"STATE", clistyle.RoleMuted)
 	room := int(satSub16(area.Height, 1))
 	selected := 0
 	for i, job := range jobs {
@@ -360,7 +373,9 @@ func (a *boardApp) paintJobRows(buffer *tui.Buffer, snapshot *orchSnapshot, area
 			tui.StyledSpan(columns(ids[index], owners[index], titles[index], schedules[index], nexts[index]), a.look.selected(chosen, a.role(clistyle.RoleText))),
 			tui.StyledSpan(deckCell(states[index], stateW), a.look.selected(chosen, a.role(roles[index])))))
 		if chosen {
-			a.ink = append(a.ink, tui.NewRect(row.X+stateX, row.Y, uint16(stateW), 1))
+			a.ink = append(a.ink, tui.NewRect(row.X+stateX, row.Y, uint16(stateW), 1).Intersect(row))
+		} else if row == a.pointerCue {
+			a.look.tintRow(buffer, row, a.look.wash(clistyle.RoleAccent, 12))
 		}
 		state.addHit(row, orchControl{kind: controlJob, index: index})
 		y++

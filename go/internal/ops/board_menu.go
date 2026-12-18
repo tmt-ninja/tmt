@@ -61,13 +61,17 @@ type boardMenuEntry struct {
 }
 
 type boardMenu struct {
-	hovered   tui.Rect
-	discovery bool
-	title     string
-	entries   []boardMenuEntry
-	selected  int
-	anchor    *tui.Rect
-	surface   *menuSurface
+	attention   *attentionPanel
+	choiceHint  string
+	find        *menuFind
+	labelTarget *OpsTarget
+	hovered     tui.Rect
+	discovery   bool
+	title       string
+	entries     []boardMenuEntry
+	selected    int
+	anchor      *tui.Rect
+	surface     *menuSurface
 }
 
 type menuSurface struct {
@@ -83,12 +87,22 @@ type menuSurface struct {
 func menuRowID(index int) string { return "entry-" + strconv.Itoa(index) }
 
 func newMenuSurface(title string, entries []boardMenuEntry, anchored bool) *menuSurface {
+	return buildMenuSurface(title, entries, anchored, false, "")
+}
+
+func buildMenuSurface(title string, entries []boardMenuEntry, anchored, filtered bool, choiceHint string) *menuSurface {
+	height := len(entries) + 4
+	querySlot := ""
 	width := 48
+	if filtered {
+		width, height = 58, 17
+		querySlot = `<tmt-text slot="query" bind="$.query" token="text"/>`
+	}
 	if title == liveWindowMenu || title == flowViewMenu {
 		width = 26
 	}
 	placement := "center"
-	if anchored {
+	if anchored || filtered {
 		placement = "body"
 	}
 	surface := &menuSurface{}
@@ -102,8 +116,23 @@ func newMenuSurface(title string, entries []boardMenuEntry, anchored bool) *menu
 	if len(entries) > 0 && entries[0].kind == choiceHeading {
 		surface.heading = 1
 	}
-	if title == liveWindowMenu || title == flowViewMenu {
+	if choiceHint != "" {
+		surface.footer = &choiceHint
+		width = 62
+	} else if title == liveWindowMenu || title == flowViewMenu {
 		footer := "Enter apply · Esc close"
+		surface.footer = &footer
+	} else if filtered && !strings.HasPrefix(title, "Targets  /") {
+		footer := "Type to filter · ↑↓ choose · Enter · Esc back"
+		surface.footer = &footer
+	} else if strings.HasPrefix(title, "Targets  /") {
+		footer := "Type to filter · ↑↓ · Enter toggle · Esc done"
+		surface.footer = &footer
+	} else if strings.HasPrefix(title, "Hours  /") || strings.HasPrefix(title, "Delivery  /") || strings.HasPrefix(title, "New rule  /") {
+		footer := "↑↓ move · Enter choose · Esc back"
+		surface.footer = &footer
+	} else if strings.HasPrefix(title, "Status label") {
+		footer := "↑↓ choose · Enter apply · Esc close"
 		surface.footer = &footer
 	} else if title == "Terminal keys" {
 		footer := "Enter changes a key · Esc closes"
@@ -151,8 +180,8 @@ func newMenuSurface(title string, entries []boardMenuEntry, anchored bool) *menu
 	if surface.leadingChips {
 		row = `<tmt-row class="flex-row gap-0"><tmt-cell bind="row.cursor" class="w-2 shrink-0" token="text"/><tmt-cell bind="row.key" class="w-2 shrink-0" token="accent"/><tmt-cell bind="row.label" class="truncate"/></tmt-row>`
 	}
-	markup := fmt.Sprintf(`<tmt-view version="1"><tmt-modal id="action-menu" title="%s" placement="%s" class="w-%d h-%d"><tmt-scroll id="body">%s<tmt-list id="choices" bind="$.rows" empty="(no actions)">%s</tmt-list></tmt-scroll><tmt-text slot="footer" bind="$.footer" token="muted"/></tmt-modal></tmt-view>`,
-		escaped, placement, width, len(entries)+4, headingNode, row)
+	markup := fmt.Sprintf(`<tmt-view version="1"><tmt-modal id="action-menu" title="%s" placement="%s" class="w-%d h-%d"><tmt-scroll id="body">%s<tmt-list id="choices" bind="$.rows" empty="(no actions)">%s</tmt-list></tmt-scroll>%s<tmt-text slot="footer" bind="$.footer" token="muted"/></tmt-modal></tmt-view>`,
+		escaped, placement, width, height, headingNode, row, querySlot)
 	var scene []string
 	if surface.heading == 1 {
 		scene = []string{"heading"}
@@ -253,9 +282,29 @@ func (a *boardApp) renderMenu(buffer *tui.Buffer, body tui.Rect) {
 		body = *area
 	}
 	if menu.surface == nil {
-		menu.surface = newMenuSurface(menu.title, menu.entries, menu.anchor != nil)
+		menu.surface = buildMenuSurface(menu.title, menu.entries, menu.anchor != nil, menu.find != nil, menu.choiceHint)
+	}
+	if menu.attention != nil {
+		body = a.attentionLayout(buffer, body, menu)
+	} else if menu.find != nil && menu.anchor == nil {
+		// Keep the query at the same height as results narrow.
+		body = (tui.Modal{Placement: tui.PlacementCenter}).Areas(body, [2]uint16{58, 17}, true, false).Outer
+		body.Height = uint16(min(int(body.Height), len(menu.entries)+5))
 	}
 	menu.surface.render(menu.entries, menu.selected, buffer, a.look, body)
+	if frame := menu.surface.state.frame; frame != nil && (menu.choiceHint != "" || menu.find != nil || menu.title == "Terminal keys" || menu.labelTarget != nil || strings.HasPrefix(menu.title, "Actions")) {
+		a.frameDialogCard(buffer, tui.ModalAreas{Outer: frame.Areas.Outer}, false)
+		if frame.List != nil {
+			for _, row := range frame.List.Geometry {
+				if !row.Visible.IsEmpty() && row.ID == menuRowID(menu.selected) {
+					a.look.tintRow(buffer, row.Visible, a.look.wash(clistyle.RoleAccent, 28))
+				}
+			}
+		}
+	}
+	if menu.find != nil {
+		a.paintFindField(buffer, menu)
+	}
 	if !menu.hovered.IsEmpty() {
 		buffer.SetStyle(menu.hovered.Intersect(body), a.look.selection().WithModifier(tui.ModifierBold|tui.ModifierUnderlined))
 	}

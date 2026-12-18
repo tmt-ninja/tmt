@@ -60,7 +60,7 @@ func TestTheLabelMenuAssignsAndClearsTheSelectedAgentsLabel(t *testing.T) {
 		t.Fatalf("jobs %q notice %+v", progress, app.notice)
 	}
 	raw, _ := os.ReadFile(app.snapshot().ConfigPath)
-	if !strings.Contains(string(raw), "[workspace.labels.members]\n"+sceneMember+" = \"pr\"") || app.notice == nil || app.notice.text != "Label saved." {
+	if !strings.Contains(string(raw), "[workspace.labels.members]\n"+sceneMember+" = \"working\"") || app.notice == nil || app.notice.text != "Label saved." {
 		t.Fatalf("ops.toml = %s notice %+v", raw, app.notice)
 	}
 	app.workspaceAction("MemberLabel")
@@ -93,7 +93,7 @@ func TestTheLabelEditorRecolorsMovesAndDeletesADefinition(t *testing.T) {
 		t.Fatalf("jobs %q notice %+v", progress, app.notice)
 	}
 	raw, _ := os.ReadFile(app.snapshot().ConfigPath)
-	if !strings.Contains(string(raw), `{ id = "review", glyph = "R", color = "blocked", name = "review" }`) || app.notice.text != "Labels saved." {
+	if !strings.Contains(string(raw), `{ id = "review", glyph = "◇", color = "blocked", name = "In review" }`) || app.notice.text != "Labels saved." {
 		t.Fatalf("ops.toml = %s notice %+v", raw, app.notice)
 	}
 	app.menuChoose(boardMenuEntry{id: "label-definition:review"})

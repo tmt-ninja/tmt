@@ -23,6 +23,7 @@ type boardMoving struct {
 	// applying: its membership operation is on the lane; awaitingRoster:
 	// it applied and the landing waits for the roster to show it.
 	applying, awaitingRoster bool
+	alsoJoin                 bool
 	// stays names the squads the agent stays in when the move only leaves
 	// its source.
 	stays *string
@@ -378,12 +379,97 @@ func (a *boardApp) shiftMove(direction placementShift) {
 		return
 	}
 	target := groups[at+step]
-	initial, ok := a.admittedMemberOrder(target)
-	if !ok {
+	a.landInGroup(target, direction)
+}
+
+func (a *boardApp) landInGroup(room *string, direction placementShift) bool {
+	m := a.moving
+	if m.order != nil {
+		initial, ok := a.admittedMemberOrder(room)
+		if !ok {
+			a.say("Refresh the destination squad before moving.")
+			return false
+		}
+		m.order.initial = initial
+		m.order.draft = append(MemberOrder(nil), initial...)
+		m.order.draft.land(m.member, direction)
+	}
+	m.target = room
+	return true
+}
+
+// A mouse press on a group or a destination chosen with Tab offers
+// the same review as an arrow-key drop. Never commit on the first press.
+func (a *boardApp) reviewMoveTo(m *boardMoving, target OpsTarget) {
+	if a.moving != m || m.applying || m.awaitingRoster || a.workspace.Selected == nil ||
+		*a.workspace.Selected != memberTarget(m.source, m.member) || a.tab != TabAgents {
 		return
 	}
-	m.order.initial = initial
-	m.order.draft = append(MemberOrder(nil), initial...)
-	m.order.draft.land(m.member, direction)
-	m.target = target
+	if target == groupTarget(m.source) {
+		a.say("Already in this group. Use ↑↓ to reorder or Esc to cancel.")
+		return
+	}
+	for _, room := range movingTargets(a.rows()) {
+		if groupTarget(room) != target {
+			continue
+		}
+		if sameRoom(room, m.target) || a.landInGroup(room, shiftEarlier) {
+			a.applyMove()
+		}
+		return
+	}
+	a.say("The destination changed. Choose a squad again.")
+}
+
+func (a *boardApp) moveDestinations() {
+	m := a.moving
+	menu := &boardMenu{title: "Move  /  " + singleLine(m.name)}
+	for _, room := range movingTargets(a.rows()) {
+		if sameRoom(room, m.source) {
+			continue
+		}
+		target := groupTarget(room)
+		label := "Leave current squad"
+		if room != nil {
+			sq := a.rosterSquad(*room)
+			if sq == nil || sq.Observation != ObservationComplete {
+				continue
+			}
+			label = singleLine(sq.Name)
+			if slices.Contains(sq.Members, m.member) {
+				label += "   · already linked"
+			} else if m.source != nil {
+				label += "   · join or move"
+			}
+		} else if m.source != nil {
+			if sq := a.rosterSquad(*m.source); sq != nil {
+				label = "Leave " + singleLine(sq.Name) + " only"
+			}
+		}
+		if sameRoom(m.target, room) {
+			menu.selected = len(menu.entries)
+		}
+		menu.entries = append(menu.entries, boardMenuEntry{kind: choiceAction, label: label, separator: room == nil, discover: func(app *boardApp) { app.reviewMoveTo(m, target) }})
+	}
+	if len(menu.entries) == 0 {
+		a.say("No other squad is available.")
+		return
+	}
+	a.menu = menu
+}
+
+// Only a painted group header is a mouse destination. Other visible
+// buttons and member rows must not act underneath a lifted member.
+func (a *boardApp) moveDestinationAt(at tui.Position) *boardHit {
+	m := a.moving
+	if m == nil || m.applying || m.awaitingRoster {
+		return nil
+	}
+	for i := range a.hits {
+		h := &a.hits[i]
+		if h.kind == hitRow && (h.target.Kind == TargetSquad || h.target.Kind == TargetPool) && h.target != groupTarget(m.source) && h.area.Contains(at) {
+			return h
+		}
+	}
+	return nil
 }

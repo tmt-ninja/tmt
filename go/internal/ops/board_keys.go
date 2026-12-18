@@ -191,6 +191,57 @@ func (a *boardApp) terminalTypingKey(key tui.KeyEvent) bool {
 	return true
 }
 
+func dialogTab(key tui.KeyEvent) bool {
+	return key.Kind != tui.KeyRelease && !key.Modifiers.Intersects(tui.KeyModAlt|tui.KeyModControl) && (key.Code.Kind == tui.KeyTab || key.Code.Kind == tui.KeyBackTab)
+}
+func backTab(key tui.KeyEvent) bool {
+	return key.Code.Kind == tui.KeyBackTab || key.Modifiers.Contains(tui.KeyModShift)
+}
+func nextStop(i, n int, reverse bool) int {
+	if reverse {
+		return (i + n - 1) % n
+	}
+	return (i + 1) % n
+}
+
+// Traverse explicit controls in paint order. A radio group is one stop;
+// only its arrow keys or a click change the chosen value.
+func agentDialogKey(state *tui.DialogState, kind tui.DialogKind, key tui.KeyEvent, fields []tui.FieldKind, buttons []tui.Button, radio int) tui.DialogInput {
+	if kind == tui.DialogConfirm && len(fields) == 0 && key.Modifiers == tui.KeyModNone {
+		if key.Code.Kind == tui.KeyDown {
+			key.Code.Kind = tui.KeyRight
+		}
+		if key.Code.Kind == tui.KeyUp {
+			key.Code.Kind = tui.KeyLeft
+		}
+	}
+	if !dialogTab(key) {
+		return state.Key(kind, key, fields, buttons)
+	}
+	var stops []tui.Focus
+	for i := range fields {
+		if radio >= 0 && i < 4 && i != radio {
+			continue
+		}
+		stops = append(stops, tui.Focus{Kind: tui.FocusField, Index: i})
+	}
+	for i, b := range buttons {
+		if b.IsEnabled() {
+			stops = append(stops, tui.Focus{Kind: tui.FocusButtons, Index: i})
+		}
+	}
+	if len(stops) > 0 {
+		at := 0
+		for i, stop := range stops {
+			if stop == state.Focus {
+				at = i
+			}
+		}
+		state.Focus = stops[nextStop(at, len(stops), backTab(key))]
+	}
+	return tui.DialogInput{Kind: tui.DialogInputIgnored}
+}
+
 // overlayKey is a key for the shown overlay, if one owns it.
 func (a *boardApp) overlayKey(key tui.KeyEvent) bool {
 	if a.rowTool != nil {
@@ -202,7 +253,7 @@ func (a *boardApp) overlayKey(key tui.KeyEvent) bool {
 	case a.memberSession != nil:
 		a.memberSessionEvent(tui.Event{Kind: tui.EventKey, Key: key})
 		return true
-	case a.menu != nil && a.menu.anchor != nil:
+	case a.menu != nil && (a.menu.anchor != nil || a.planFormShown() && a.confirm == nil):
 		a.menuKey(key)
 		return true
 	case a.namePrompt != nil:
@@ -321,6 +372,7 @@ func (a *boardApp) overlayKey(key tui.KeyEvent) bool {
 
 // key is one key press on the board.
 func (a *boardApp) key(key tui.KeyEvent) {
+	a.pointerCue = tui.Rect{}
 	if key.Kind == tui.KeyRelease {
 		return
 	}
@@ -337,6 +389,10 @@ func (a *boardApp) key(key tui.KeyEvent) {
 		a.quit = true
 		return
 	}
+	if a.palette != nil {
+		a.paletteKey(key)
+		return
+	}
 	a.kept.hover = nil
 	if a.keepPickerKey(key) {
 		return
@@ -348,6 +404,9 @@ func (a *boardApp) key(key tui.KeyEvent) {
 		return
 	}
 	if a.overlayKey(key) {
+		return
+	}
+	if a.keptBrowserKey(key) {
 		return
 	}
 	if a.searching && a.input == nil && !a.modalOpen() {
@@ -371,7 +430,14 @@ func (a *boardApp) key(key tui.KeyEvent) {
 		a.showPerformance = !a.showPerformance
 		return
 	}
+	if key.Modifiers == tui.KeyModControl && key.Code == tui.CharKey('p') && a.goToAvailable() {
+		a.openGoTo()
+		return
+	}
 	if a.flowKey(key) {
+		return
+	}
+	if a.updatesKey(key) {
 		return
 	}
 	if key.Code == tui.CharKey('3') && key.Modifiers == 0 && a.liveBoard() && a.input == nil && !a.modalOpen() && !a.searching && a.bindings()["3"] == nil {
@@ -396,6 +462,10 @@ func (a *boardApp) key(key tui.KeyEvent) {
 		}
 	}
 	if a.notesKey(key) {
+		return
+	}
+	// Leave a nested reader before clearing the committed roster query.
+	if a.kept.focused && key.Code.Kind == tui.KeyEsc && a.keptRepliesKey(key) {
 		return
 	}
 	// A focused checklist gets Escape before a committed search does.
@@ -446,6 +516,23 @@ func (a *boardApp) workspaceKey(key tui.KeyEvent) {
 	}
 	if action := a.bindings()[name]; action != nil && !action.Retired {
 		a.perform(action)
+		return
+	}
+	if name == "N" && a.tab == TabAgents && a.input == nil && !a.modalOpen() && !a.searching {
+		a.openAttention()
+		return
+	}
+	if name == "p" && a.tab == TabAgents && a.input == nil && !a.modalOpen() && !a.searching {
+		a.openPalette()
+		return
+	}
+	if name == "i" && a.tab == TabAgents && a.driverKeys != nil {
+		anchor := tui.NewRect(satSub16(a.screen.Right(), 1), a.screen.Y, 1, 1)
+		if a.driverChipArea != nil {
+			anchor = *a.driverChipArea
+		}
+		a.openDriverKeys(anchor)
+		a.readDriverKeys()
 		return
 	}
 	// ^L opens the checklist everywhere (#7256): on a squad, its room's.

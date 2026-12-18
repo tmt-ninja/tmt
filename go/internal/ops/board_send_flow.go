@@ -275,6 +275,9 @@ func (a *boardApp) beginOutgoingRun(input *boardInput, text string, run *uint64)
 	} else {
 		leadIn, session.tail = session.tail, nil
 	}
+	if run == nil {
+		session.splitUpdates(workingBoundary{sequence: ticket.sequence})
+	}
 	session.outgoing = append(session.outgoing, &outgoingEntry{ticket: ticket, startedMS: nowMS(), leadIn: leadIn})
 	session.trimOutgoing()
 	// A command can finish after the reader has scrolled into history.
@@ -361,6 +364,7 @@ func (a *boardApp) finishedSend(completed sendCompleted) {
 	entry.feedback = sendProgress{kind: progressSent}.feedback(completed.to, nowMS())
 	outcome := completed.outcome
 	entry.outcome = &outcome
+	session.resolveUpdateSplit(entry)
 	session.observeCaptures()
 	session.stale = true
 }

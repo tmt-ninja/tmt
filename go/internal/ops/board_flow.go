@@ -9,9 +9,13 @@ import (
 type flowRoute struct{ from, to string }
 type flowGain struct{ at, n uint64 }
 type liveFlow struct {
+	members                        []flowMemberHit
 	routes                         *flowRoutes
 	view                           flowView
-	viewHit                        tui.Rect
+	viewHit, captionHit            tui.Rect
+	sky, lamp                      tui.Rect
+	onScreen                       []flowRoute
+	choices                        [2]tui.Rect
 	rotation                       int
 	rotate                         [2]tui.Rect
 	open, history, failed, reading bool
@@ -26,6 +30,7 @@ type liveFlow struct {
 	gains                          map[flowRoute][]flowGain
 	page, pages                    int
 	heat                           flowHeat
+	echo                           *flowEchoFeed
 }
 
 const flowBucketMS = 30 * 60 * 1000
@@ -71,6 +76,7 @@ func readFlow(doc any) (*exchangeTraffic, []uint64) {
 		buckets = make([]uint64, (at-since)/step+1)
 	}
 	latest := map[flowRoute]uint64{}
+	signals := map[flowRoute]flowSignal{}
 	var total uint64
 	var pairs []trafficFlow
 	participant := func(v any) (*string, bool) {
@@ -104,6 +110,12 @@ func readFlow(doc any) (*exchangeTraffic, []uint64) {
 			if from != nil && to != nil && count > 0 {
 				key := flowRoute{*from, *to}
 				latest[key] = max(latest[key], start)
+				if step > 0 {
+					existing := signals[key]
+					if start > existing.at || (start == existing.at && (count > existing.n || count == existing.n && kind == "reply")) {
+						signals[key] = flowSignal{at: start, step: step, n: count, reply: kind == "reply"}
+					}
+				}
 			}
 			pairs = append(pairs, trafficFlow{from, to, count})
 		}
@@ -113,6 +125,7 @@ func readFlow(doc any) (*exchangeTraffic, []uint64) {
 		return nil, nil
 	}
 	traffic.latest = latest
+	traffic.signals = signals
 	return traffic, buckets
 }
 
@@ -235,6 +248,10 @@ func (a *boardApp) flowKey(k tui.KeyEvent) bool {
 		return true
 	}
 	switch {
+	case a.flow.view == flowGlobe && k.Code == tui.CharKey('c'):
+		a.toggleFlowText()
+	case a.flowSwitchKey(k):
+		a.flow.chooseView(flowGlobe - a.flow.view)
 	case k.Code == tui.CharKey('v') && a.bindings()["v"] == nil:
 		a.openFlowView()
 	case a.flow.view == flowGlobe && k.Code.Kind == tui.KeyUp:
@@ -245,6 +262,7 @@ func (a *boardApp) flowKey(k tui.KeyEvent) bool {
 		a.quit = true
 	case k.Code.Kind == tui.KeyEsc || k.Code == tui.CharKey('1') || k.Code == tui.CharKey('2'):
 		a.flow.open = false
+		a.flow.echo = nil
 		if k.Code == tui.CharKey('1') {
 			a.selectTab(TabAgents)
 		}

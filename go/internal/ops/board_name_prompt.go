@@ -25,7 +25,8 @@ func (a *boardApp) promptName(title, hint, value string, submit func(*boardApp, 
 func (a *boardApp) renderNamePrompt(buffer *tui.Buffer, body tui.Rect) {
 	m := a.namePrompt
 	areas := m.dialog.Areas(body, [2]uint16{min(body.Width, 60), min(body.Height, 7)}, true)
-	m.hits = m.dialog.Paint(areas, &m.state, buffer, tui.DialogLook{Theme: a.look.Theme, Depth: a.look.Depth, Active: true})
+	m.hits = m.dialog.Paint(areas, &m.state, buffer, tui.DialogLook{Theme: a.look.Theme, Depth: a.look.Depth, Active: true, Hovered: &a.pointerCue})
+	a.frameDialogCard(buffer, areas, false)
 	field := areas.Content
 	if field.IsEmpty() {
 		return
@@ -34,7 +35,10 @@ func (a *boardApp) renderNamePrompt(buffer *tui.Buffer, body tui.Rect) {
 	layout := m.custom.Layout(field.Width)
 	cursor := layout.Paint(buffer, field, layout.Reveal(0, field.Height), m.custom.Selection(), a.look.role(clistyle.RoleText), a.look.selection())
 	if m.state.Focus.Kind == tui.FocusField && cursor != nil {
-		buffer.SetStyle(tui.NewRect(cursor.X, cursor.Y, 1, 1), a.look.selection())
+		a.inputCaret = cursor
+		a.formFocus(buffer, field, field)
+	} else if m.state.Focus.Kind == tui.FocusButtons {
+		a.focusButton(buffer, m.hits, m.state.Focus.Index, clistyle.RoleAccent)
 	}
 }
 
@@ -43,9 +47,15 @@ func (a *boardApp) nameEvent(ev tui.Event) {
 	var in tui.DialogInput
 	switch ev.Kind {
 	case tui.EventKey:
-		in = m.state.Key(m.dialog.Kind, ev.Key, []tui.FieldKind{tui.FieldText}, m.dialog.Buttons)
+		in = agentDialogKey(&m.state, m.dialog.Kind, ev.Key, []tui.FieldKind{tui.FieldText}, m.dialog.Buttons, -1)
 	case tui.EventMouse:
 		in = m.state.Mouse(ev.Mouse, m.hits, m.dialog.Buttons)
+		if len(m.hits.Fields) > 0 && (left(ev.Mouse, tui.MouseDown) || left(ev.Mouse, tui.MouseDrag)) {
+			r := m.hits.Fields[0]
+			if r.Contains(tui.Position{X: ev.Mouse.Column, Y: ev.Mouse.Row}) {
+				m.custom.Place(r.Width, m.custom.Layout(r.Width).Reveal(0, r.Height)+int(ev.Mouse.Row-r.Y), int(ev.Mouse.Column-r.X), ev.Mouse.Kind == tui.MouseDrag)
+			}
+		}
 	case tui.EventPaste:
 		m.custom.Insert(singleLine(ev.Paste), 1024)
 		return

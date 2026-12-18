@@ -63,7 +63,7 @@ func (a *boardApp) renderMemberHeader(buffer *tui.Buffer, area tui.Rect, name st
 	muted := look.role(clistyle.RoleMuted)
 	status := tui.Line{Spans: []tui.Span{tui.RawSpan(stateGlyph(nil, a.glyphs()) + " unknown")}, Style: muted}
 	if row := a.snapshot().Roster.memberTargetRow(target); row != nil && row.Activity != nil {
-		label := row.Activity.label(a.activityStale(), a.nowMS)
+		label := agentSummary(row.State, row.Activity.Waiting, row.Activity.label(a.activityStale(), a.nowMS))
 		mark := stateMark(&label.state, look, a.glyphs())
 		if label.state == "working" {
 			mark = tui.StyledSpan(stateGlyph(&label.state, a.glyphs()), look.role(clistyle.RoleWorking))
@@ -75,9 +75,11 @@ func (a *boardApp) renderMemberHeader(buffer *tui.Buffer, area tui.Rect, name st
 	if line := unreadLine(a.unreadTarget(target), look, a.glyphs()); line != nil {
 		unread = *line
 	}
-	if a.kept.owns(target.Identity) && len(a.kept.items) > 0 {
+	var badge string
+	if a.kept.owns(target.Identity) && len(a.kept.items) > 0 && !a.conversation.screenMode && a.rightTab == RightTalk {
+		badge = clistyle.MarkKeepReply.Glyph(a.glyphs()) + " " + itoa(len(a.kept.items)) + " kept"
 		status.Spans = append(status.Spans, tui.StyledSpan(" · ", look.role(clistyle.RoleDim)),
-			tui.StyledSpan(clistyle.MarkKeepReply.Glyph(a.glyphs())+" "+itoa(len(a.kept.items))+" kept", look.role(clistyle.RoleWaiting)))
+			tui.StyledSpan(badge, look.role(clistyle.RoleWaiting).WithModifier(tui.ModifierBold)))
 	}
 	name = singleLine(name)
 	scopeName := "COMMON POOL"
@@ -175,6 +177,10 @@ func (a *boardApp) renderMemberHeader(buffer *tui.Buffer, area tui.Rect, name st
 		tui.StyledSpan(" "+name, look.role(clistyle.RoleText).WithModifier(tui.ModifierBold)),
 		scope, tui.RawSpan("  "), chip, model,
 		tui.StyledSpan(separator, look.role(clistyle.RoleDim)), driver))
+	if badge != "" && len(status.Spans) > 1 && status.Spans[len(status.Spans)-1].Content == badge && status.Width() <= right {
+		bw := uint16(clistyle.DisplayWidth(badge))
+		a.kept.badge = ptr(tui.NewRect(area.Right()-uint16(right-status.Width())-bw, y, bw, 1))
+	}
 	if unread.Width() > 0 {
 		status.Spans = append(status.Spans, tui.RawSpan("  "))
 		status.Spans = append(status.Spans, unread.Spans...)

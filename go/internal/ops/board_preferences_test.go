@@ -131,6 +131,7 @@ func TestWorkspacePreferences(t *testing.T) {
 	want.Hidden[room] = true
 	want.Sort, want.Reversed, want.Layout, want.TokRange = SortMembers, true, LayoutStack, TokWeek
 	want.ActivityWindow, want.MotionOff, want.SavingsUnit = ActivityFiveMinutes, true, SavingsCost
+	want.Labels.Definitions = append(want.Labels.Definitions, BoardLabel{"pr", "P", "waiting", "PR"})
 	want.Labels.Members[room] = "pr"
 	if !reflect.DeepEqual(preferences, want) {
 		t.Fatalf("%+v", preferences)

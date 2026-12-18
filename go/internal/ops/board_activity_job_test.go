@@ -117,3 +117,77 @@ func TestActivityJobMessage(t *testing.T) {
 		t.Fatal("outside click left overlay open")
 	}
 }
+
+func TestActivityJobDetailFollowsTheSelectedRow(t *testing.T) {
+	for _, width := range []uint16{60, 80, 112, 160, 210} {
+		a := activityJobsCase(t)
+		screenOf(a, width, 36)
+		pressKey(a, tui.KeyHome, 0)
+		got := screenOf(a, width, 36)
+		if !strings.Contains(got, "j4  /  Queue check") || !strings.Contains(got, "Owner     night-2") {
+			t.Fatalf("%d job card: %s", width, got)
+		}
+		for range 3 {
+			pressKey(a, tui.KeyDown, 0)
+		}
+		got = screenOf(a, width, 36)
+		if !strings.Contains(got, "j1  /  Queue review") || !strings.Contains(got, "held · Quiet hours") || !strings.Contains(got, "Held to") || !strings.Contains(got, "route restricted") {
+			t.Fatalf("%d held: %s", width, got)
+		}
+		a.orch.snapshot().jobs.listed.rows = nil
+		for _, k := range []tui.KeyCodeKind{tui.KeyDown, tui.KeyEnd, tui.KeyHome, tui.KeyUp} {
+			pressKey(a, k, 0)
+		}
+		if screen := screenOf(a, width, 36); !strings.Contains(screen, "No scheduled messages.") || strings.Contains(screen, "Queue review") {
+			t.Fatalf("%d stale job: %s", width, screen)
+		}
+	}
+}
+
+func TestActivityJobChangedBeforeConfirm(t *testing.T) {
+	for name, mutate := range map[string]func(*boardApp){
+		"revision":  func(a *boardApp) { a.cron.cron.jobs[0].Job.Revision++ },
+		"preview":   func(a *boardApp) { a.orch.followNow = false },
+		"selection": func(a *boardApp) { a.orch.job = nil },
+		"stale":     func(a *boardApp) { a.orch.failure = ptr("failed") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := activityJobsCase(t)
+			a.orchBound("JobRun", false)
+			if a.confirm == nil {
+				t.Fatal("missing confirmation")
+			}
+			mutate(a)
+			a.confirm.choose(a)
+			if a.cron.writing || len(a.jobs) > 0 || a.notice == nil {
+				t.Fatal("changed request admitted")
+			}
+		})
+	}
+}
+
+func TestActivityJobHistory(t *testing.T) {
+	for _, look := range boardLooks() {
+		a := dispatchScene(t, look.look)
+		a.dispatchCommand("Jobs")
+		frame := screenOf(a, 160, 48)
+		if !strings.Contains(frame, "Recent attempts") || !strings.Contains(frame, "Next runs & holds") || !strings.Contains(frame, "route restricted") || strings.Contains(frame, "Shift preview") {
+			t.Fatal(frame)
+		}
+		area := a.activityLayout(a.workspaceBody(a.screen)).timeline
+		var hit *orchHit
+		for _, h := range a.orch.hits {
+			if h.control.kind == controlJob && area.Contains(tui.Position{X: h.area.X, Y: h.area.Y}) {
+				hit = &h
+				break
+			}
+		}
+		if hit == nil {
+			t.Fatal("missing history target")
+		}
+		clickAt(a, hit.area)
+		if j := a.orch.selectedJob(); j == nil || j.jobID != hit.control.command || len(j.recentRuns) == 0 || len(a.jobs) > 0 || a.confirm != nil {
+			t.Fatal("wrong history job")
+		}
+	}
+}

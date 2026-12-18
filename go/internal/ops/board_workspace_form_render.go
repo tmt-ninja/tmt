@@ -53,7 +53,7 @@ func (a *boardApp) renderWorkspaceForm(buffer *tui.Buffer, body tui.Rect) {
 	draft.invalidate()
 	look := a.look
 	short := body.Height < 8
-	crud := draft.kind == kindRenameMember || draft.kind == kindRemoveMember
+	crud := draft.kind == kindRenameMember || draft.kind == kindRemoveMember || draft.offerDelete
 	placement, bounds := tui.PlacementCenter, body
 	if short {
 		placement, bounds = tui.PlacementBody, buffer.Area
@@ -66,6 +66,9 @@ func (a *boardApp) renderWorkspaceForm(buffer *tui.Buffer, body tui.Rect) {
 	case stageFields:
 		if a.input != nil {
 			text = a.input.prompt
+			if draft.kind == kindRenameMember {
+				text = "New agent name"
+			}
 		}
 	case stageReview:
 		text = draft.reviewText()
@@ -80,10 +83,8 @@ func (a *boardApp) renderWorkspaceForm(buffer *tui.Buffer, body tui.Rect) {
 	}
 	var order []reviewButton
 	switch {
-	case review:
+	case review || fields:
 		order = draft.buttons()
-	case draft.reopened && fields:
-		order = []reviewButton{buttonCancel, buttonDiscard}
 	default:
 		order = []reviewButton{buttonCancel}
 	}
@@ -91,8 +92,11 @@ func (a *boardApp) renderWorkspaceForm(buffer *tui.Buffer, body tui.Rect) {
 	if draft.operation != nil {
 		applyLabel = draft.operation.confirmLabel()
 		if draft.offerDelete && draft.room != nil {
-			applyLabel += " " + draft.room.name
+			applyLabel = "Leave " + draft.room.name
 		}
+	}
+	if fields {
+		applyLabel = "Review"
 	}
 	kind := tui.DialogConfirm
 	if fields {
@@ -131,7 +135,7 @@ func (a *boardApp) renderWorkspaceForm(buffer *tui.Buffer, body tui.Rect) {
 	case review:
 		hints = draft.reviewHints(false)
 	case fields:
-		hints = [][2]string{{"Esc", "cancel"}, {"Enter", "next"}}
+		hints = [][2]string{{"Tab", "move"}, {"Esc", "cancel"}}
 	}
 	dialog.Hints = wholeHints(hints, 200)
 	wide := max(clistyle.DisplayWidth(dialog.Title)+4, int(dialog.FooterWidth()))
@@ -165,6 +169,12 @@ func (a *boardApp) renderWorkspaceForm(buffer *tui.Buffer, body tui.Rect) {
 	var lines []painted
 	for _, line := range strings.Split(text, "\n") {
 		role := clistyle.RoleText
+		if draft.offerDelete && strings.HasPrefix(line, "Stays in") {
+			role = clistyle.RoleWorking
+		}
+		if draft.offerDelete && strings.HasPrefix(line, "Close and delete") {
+			role = clistyle.RoleWaiting
+		}
 		if renameID != "" && line == renameID {
 			role = clistyle.RoleMuted
 		}
@@ -176,7 +186,7 @@ func (a *boardApp) renderWorkspaceForm(buffer *tui.Buffer, body tui.Rect) {
 	if fields {
 		editorRows = 1
 		if a.input != nil {
-			editorRows = min(max(len(*a.input.text.Layout(probe.Content.Width).Lines), 1), 6)
+			editorRows = min(max(len(*a.input.text.Layout(max(satSub16(probe.Content.Width, 2), 1)).Lines), 1), 6)
 		}
 	}
 	demand := uint16(min(max(len(lines), 1)+editorRows+4, 26))
@@ -218,7 +228,15 @@ func (a *boardApp) renderWorkspaceForm(buffer *tui.Buffer, body tui.Rect) {
 		}
 		state = tui.DialogState{Focus: tui.Focus{Kind: tui.FocusButtons, Index: index}}
 	}
-	hits := dialog.Paint(areas, &state, buffer, tui.DialogLook{Theme: look.Theme, Depth: look.Depth, Active: true})
+	hits := dialog.Paint(areas, &state, buffer, tui.DialogLook{Theme: look.Theme, Depth: look.Depth, Active: true, Hovered: &a.pointerCue})
+	a.frameDialogCard(buffer, areas, draft.kind == kindRemove && !draft.offerDelete)
+	if i := state.Focus.Index; i < len(dialog.Buttons) && dialog.Buttons[i].IsEnabled() {
+		role := clistyle.RoleAccent
+		if draft.offerDelete && order[i] == buttonDelete {
+			role = clistyle.RoleBlocked
+		}
+		a.focusButton(buffer, hits, i, role)
+	}
 	if !compact {
 		start := areas.Footer.X
 		for _, area := range hits.Buttons {
@@ -258,6 +276,16 @@ func (a *boardApp) renderWorkspaceForm(buffer *tui.Buffer, body tui.Rect) {
 			tui.PaintLeft(buffer, tui.NewRect(areas.Content.X, areas.Content.Y+uint16(index), areas.Content.Width, 1), tui.StyledLine(line.text, look.role(line.role)))
 		}
 		input := tui.NewRect(areas.Content.X, areas.Content.Y+uint16(promptHeight), areas.Content.Width, areas.Content.Height-uint16(promptHeight))
+		if input.Width >= 6 {
+			style := look.role(clistyle.RoleMuted)
+			if draft.fieldsButton == nil {
+				style = look.role(clistyle.RoleAccent)
+				buffer.SetStyle(input, look.selection())
+			}
+			tui.PaintLeft(buffer, input, tui.StyledLine("› ", style.WithModifier(tui.ModifierBold)))
+			input.X += 2
+			input.Width -= 2
+		}
 		draft.editorArea = input
 		a.paintEditor(buffer, input)
 		return
@@ -280,5 +308,8 @@ func (a *boardApp) paintEditor(buffer *tui.Buffer, area tui.Rect) {
 	}
 	base := a.look.role(clistyle.RoleText)
 	layout := a.input.text.Layout(area.Width)
-	layout.Paint(buffer, area, layout.Reveal(0, area.Height), a.input.text.Selection(), base, base.WithModifier(tui.ModifierReversed))
+	pos := layout.Paint(buffer, area, layout.Reveal(0, area.Height), a.input.text.Selection(), base, base.WithModifier(tui.ModifierReversed))
+	if a.form != nil && a.form.shown && a.form.stage == stageFields && a.form.fieldsButton == nil {
+		a.inputCaret = pos
+	}
 }

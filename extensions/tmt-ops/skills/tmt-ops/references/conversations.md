@@ -55,7 +55,9 @@ The model shown is the last completed turn's model (`consumption.modelId`), fall
 the session-start model, so a mid-session `/model` switch appears after the next completed turn.
 
 While a Claude, Codex or Antigravity agent works, text it writes before its final
-answer appears dim under a `working` mark, ahead of that answer, and stays after it.
+answer appears in **Updates**. New inputs stay between the updates they
+follow and those that come later. Press `U` outside the composer to fold or
+expand longer groups. Typing in the composer keeps the letter literal.
 The chat's last line shows the running tool, a short label and the elapsed time, such as
 `⠋ Bash · go test ./internal/ops · 12s`. Between tools it shows `working` and the turn's
 time. An agent's Agents row may add the tool name. This needs usage consent for that
@@ -100,6 +102,11 @@ The Talk heading shows the member's Checklist button above the scope, provider, 
 state and clickable unread. The composer shows the recipient, open requests, key
 hints and known context, such as `ctx 57% · 147k / 258k`.
 Click Keep reply below the input to toggle it for the current message.
+When the member has saved replies, use unbound `B` outside the composer
+to focus or fold the kept list. Use `/` to filter, ↑/↓ to select, Space
+to read in place and Enter to jump to the reply. Page Up and Page Down
+scroll the preview. With the list focused, `x` unpins the selected reply.
+Right followed by Enter also unpins it.
 Click Checklist to open the member's checklist with the draft intact.
 The shortcut and its label share one click target, including in compact layouts.
 In Talk, `#` searches Colab Work numbers and titles and this conversation's Checklist.

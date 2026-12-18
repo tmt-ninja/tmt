@@ -39,13 +39,15 @@ func (a *boardApp) group(squad *OpsSquad) *groupProjection {
 		p.ids = append(p.ids, id)
 		entry := stripMember{id: id}
 		if member := snapshot.Roster.Members[id]; member != nil {
+			state := member.State
 			activity := MemberActivity{Activity: member.Activity, Waiting: member.Waiting}
 			if squad != nil {
 				if membership, ok := squad.MemberStates[id]; ok {
+					state = membership.State
 					activity.Waiting, activity.IdleOver = membership.Waiting, membership.IdleOver
 				}
 			}
-			label := activity.label(a.activityStale(), a.nowMS)
+			label := agentSummary(state, activity.Waiting, activity.label(a.activityStale(), a.nowMS))
 			entry.state, entry.over = &label.state, label.idleOver
 			if entry.over {
 				p.over++

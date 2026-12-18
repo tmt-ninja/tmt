@@ -10,6 +10,19 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
 
+// Digest windows are coarser than many live windows. Keep their
+// estimates separate instead of extrapolating a rate or dropping data.
+func (a *boardApp) activitySavings(ids []string) savingsSummary {
+	status, stale, held := a.labels.digest()
+	return summarizeSavings(status, stale, held, ids, a.reportWindow())
+}
+func (a *boardApp) activityUnit() SavingsUnit {
+	if a.activityData.cost {
+		return SavingsCost
+	}
+	return SavingsTokens
+}
+
 func (a *boardApp) paintActivitySummary(b *tui.Buffer, l activityLayout) {
 	r := l.band
 	if r.IsEmpty() || a.snapshot() == nil {
@@ -23,7 +36,7 @@ func (a *boardApp) paintActivitySummary(b *tui.Buffer, l activityLayout) {
 	if a.digestWindow != DigestDay {
 		period = "d"
 	}
-	each := fmt.Sprintf(" %d%s per bar ▾ ", max(1, d.each), period)
+	each := fmt.Sprintf(" %d%s per bar ", max(1, d.each), period)
 	if !a.digestMatches() {
 		each = " " + liveCellTime(a.liveWindow(), 1) + " per bar "
 	}
@@ -36,7 +49,7 @@ func (a *boardApp) paintActivitySummary(b *tui.Buffer, l activityLayout) {
 		}
 		return tui.ScreenChip(a.look.Theme, tui.ChipKindSecondary, state, a.look.Depth)
 	}
-	controls := tui.LineFromSpans(tui.StyledSpan("Range ", muted), tui.StyledSpan(span, chip(false)), tui.RawSpan("   "), tui.StyledSpan(each, chip(false)), tui.StyledSpan(" TOK ", chip(!d.cost)), tui.StyledSpan("  ", muted), tui.StyledSpan(" $ ", func() tui.Style {
+	controls := tui.LineFromSpans(tui.StyledSpan("Range ", muted), tui.StyledSpan(span, chip(false)), tui.RawSpan("   "), tui.StyledSpan(each, muted), tui.StyledSpan(" TOK ", chip(!d.cost)), tui.StyledSpan("  ", muted), tui.StyledSpan(" $ ", func() tui.Style {
 		if d.cost {
 			return chip(true)
 		}
@@ -47,6 +60,15 @@ func (a *boardApp) paintActivitySummary(b *tui.Buffer, l activityLayout) {
 	if r.Right()-at > 6 {
 		width := min(uint16(clistyle.DisplayWidth(span)), r.Right()-at-6)
 		a.orch.addHit(tui.NewRect(at+6, r.Y, width, 1), orchControl{kind: controlDigestWindow})
+	}
+	unit := at + uint16(clistyle.DisplayWidth("Range "+span+"   "+each))
+	for _, option := range []struct {
+		offset, width uint16
+		cmd           string
+	}{{0, 5, "tokens"}, {7, 3, "cost"}} {
+		if unit+option.offset+option.width <= r.Right() {
+			a.orch.addHit(tui.NewRect(unit+option.offset, r.Y, option.width, 1), orchControl{kind: controlDispatch, command: option.cmd})
+		}
 	}
 	status := "Digest unavailable"
 	if summary.digestAvailable {
@@ -73,11 +95,15 @@ func (a *boardApp) paintActivitySummary(b *tui.Buffer, l activityLayout) {
 	if r.Height < 2 {
 		return
 	}
-	sum := summary.savings
+	a.rows()
+	sum := a.activitySavings(a.activityData.projection.ids)
 	saved := activitySaved(sum, SavingsTokens)
 	label, tail := saved+" TOK saved", ""
 	if sum.cost.value != nil {
 		cost := usdText(*sum.cost.value)
+		if sum.cost.included < sum.total {
+			cost = "≥" + cost
+		}
 		if d.cost {
 			label = cost + " saved"
 			tail = "  ·  " + saved + " TOK · list price"
@@ -98,9 +124,21 @@ func (a *boardApp) paintActivitySummary(b *tui.Buffer, l activityLayout) {
 		tail += "  ·  data incomplete (" + note + ")"
 	}
 	if !a.digestMatches() {
-		label, tail = "Savings unavailable for "+a.liveWindowLabel(), "  ·  Digest supports 1d, 7d and 30d"
+		if sum.tokens == nil && sum.cost.value == nil {
+			label, tail = "Savings unavailable for "+a.liveWindowLabel(), "  ·  No "+a.digestWindow.label()+" estimate"
+		} else {
+			label = "Digest " + a.digestWindow.label() + "   " + label
+			tail += "  ·  Usage " + a.liveWindowLabel()
+		}
 	}
-	tui.PaintLeft(b, tui.NewRect(r.X, r.Y+1, r.Width, 1), tui.LineFromSpans(tui.StyledSpan(label, a.role(clistyle.RoleWorking).WithModifier(tui.ModifierBold)), tui.StyledSpan(tail, muted)))
+	line := tui.NewRect(r.X, r.Y+1, r.Width, 1)
+	spans := []tui.Span{tui.StyledSpan(label, a.role(clistyle.RoleWorking).WithModifier(tui.ModifierBold))}
+	if c, ok := a.labels.settledReport(a.digestWindow).counts(a.activityData.projection.ids); ok && c.measured > 0 {
+		wakes, role := c.wakeLabel()
+		spans = append(spans, tui.StyledSpan("  ·  "+wakes, a.role(role)))
+	}
+	spans = append(spans, tui.StyledSpan(tail, muted))
+	tui.PaintLeft(b, line, tui.LineFromSpans(ellipsizedSpans(spans, int(r.Width))...))
 	if r.Height < 3 {
 		return
 	}
@@ -218,7 +256,13 @@ func (a *boardApp) paintActivityBars(b *tui.Buffer, r tui.Rect) {
 		if i < 0 || i >= n {
 			i = n - 1
 		}
-		tui.PaintLeft(b, tui.NewRect(r.X, r.Bottom()-1, r.Width, 1), tui.StyledLine(fmt.Sprintf("Bar %d/%d   Used %s   Saved %s", i+1, n, activityTokens(rows[0].values[i]), activityTokens(rows[1].values[i])), a.role(clistyle.RoleText)))
+		hint := fmt.Sprintf("Bar %d/%d   Used %s", i+1, n, activityTokens(rows[0].values[i]))
+		if a.digestMatches() {
+			hint += "   Saved " + activityTokens(rows[1].values[i])
+		} else {
+			hint += "   ·   Savings by bar available at 1d / 7d / 30d"
+		}
+		tui.PaintLeft(b, tui.NewRect(r.X, r.Bottom()-1, r.Width, 1), tui.StyledLine(hint, a.role(clistyle.RoleText)))
 	}
 }
 func activityTokens(n *uint64) string {
@@ -285,5 +329,137 @@ func (a *boardApp) paintActivityBudgets(b *tui.Buffer, r tui.Rect) {
 			return
 		}
 		tui.PaintLeft(b, takeTop(&r, 1), tui.StyledLine(fmt.Sprintf("%s %s %s %s  ·  Spend unavailable", fit(budget.Name, 20), fit(budget.Provider, 20), fit(budget.Period, 12), usdText(budget.LimitUSDMicros)), a.role(clistyle.RoleText)))
+	}
+}
+
+// Measured wake-ups and list-price context estimates answer different
+// questions. A batch may even wake a busy member more often than direct
+// delivery would have. Never present that as a saving.
+func (c settledCounts) wakeLabel() (string, clistyle.Role) {
+	if c.measured == 0 {
+		return "Wakes unknown", clistyle.RoleMuted
+	}
+	n := int64(c.idle) - int64(c.measured)
+	suffix := ""
+	if !c.complete || c.measured != c.batches {
+		suffix = " · partial"
+	}
+	switch {
+	case n == 1:
+		return "1 fewer wake" + suffix, clistyle.RoleWorking
+	case n == -1:
+		return "1 extra wake" + suffix, clistyle.RoleWaiting
+	case n > 0:
+		return fmt.Sprintf("%d fewer wakes", n) + suffix, clistyle.RoleWorking
+	case n < 0:
+		return fmt.Sprintf("%d extra wakes", -n) + suffix, clistyle.RoleWaiting
+	default:
+		return "Wakes unchanged" + suffix, clistyle.RoleText
+	}
+}
+
+func (a *boardApp) paintImpact(b *tui.Buffer, r tui.Rect) {
+	if r.Height < 6 || r.Width < 32 {
+		return
+	}
+	ids := a.activityData.projection.ids
+	title := "All agents"
+	if target := a.selectedMember(); target != nil {
+		ids = []string{target.Identity}
+		if m := a.snapshot().Roster.Members[target.Identity]; m != nil {
+			title = singleLine(m.Name)
+		}
+	}
+	report := a.labels.settledReport(a.reportWindow())
+	data, ok := report.counts(ids)
+	estimate := a.activitySavings(ids)
+	paintSectionRule(b, takeTop(&r, 1), "Digest  /  "+title, tui.RawLine(a.reportWindow().label()), false, a.look)
+	action := tui.NewRect(r.X, r.Bottom()-1, r.Width, 1)
+	r.Height--
+	muted := clistyle.RoleMuted
+	row := func(key, value string, role clistyle.Role) {
+		if r.IsEmpty() {
+			return
+		}
+		spans := []tui.Span{tui.StyledSpan(deckCell("  "+key, 17), a.role(muted)), tui.StyledSpan(value, a.role(role))}
+		tui.PaintLeft(b, takeTop(&r, 1), tui.LineFromSpans(ellipsizedSpans(spans, int(r.Width))...))
+	}
+	if ok {
+		wakes, ink := data.wakeLabel()
+		row("Wake-ups", wakes, ink)
+		delivery := fmt.Sprintf("%d messages → %d deliveries", data.messages, data.batches)
+		if !data.complete {
+			delivery += "  ·  partial"
+		}
+		row("Settled", delivery, clistyle.RoleText)
+		if data.measured > 0 {
+			row("Measured", fmt.Sprintf("%d idle arrivals − %d deliveries", data.idle, data.measured), muted)
+			// The same scale shows the relative cost of waking a member
+			// before and after grouping, even if the second bar is longer.
+			if r.Height >= 6 {
+				width := min(44, int(r.Width)-19)
+				glyph := cardGlyph{ascii: a.asciiGlyphs}
+				bar := func(key string, v uint64, role clistyle.Role) {
+					on := int(float64(v)*float64(width)/float64(max(data.idle, data.measured)) + .5)
+					if v != 0 {
+						on = max(on, 1)
+					}
+					spans := []tui.Span{
+						tui.StyledSpan(deckCell("  "+key, 17), a.role(muted)),
+						tui.StyledSpan(strings.Repeat(glyph.pick("━", "="), on), a.role(role)),
+						tui.StyledSpan(strings.Repeat(glyph.pick("─", "-"), width-on), a.role(clistyle.RoleDim)),
+					}
+					tui.PaintLeft(b, takeTop(&r, 1), tui.LineFromSpans(spans...))
+				}
+				bar("Idle arrivals", data.idle, clistyle.RoleAccent)
+				bar("Deliveries", data.measured, ink)
+			}
+		} else if data.batches != 0 {
+			row("Measured", "Arrival states unknown", muted)
+		}
+		if data.medianMS != nil {
+			delay := settledWait(*data.medianMS)
+			if data.p90MS != nil && r.Width >= 51 {
+				delay += "  ·  P90 " + settledWait(*data.p90MS)
+			}
+			if data.maximumMS != nil && r.Width >= 67 {
+				delay += "  ·  Max " + settledWait(*data.maximumMS)
+			}
+			row("Median wait", delay, clistyle.RoleText)
+		}
+	} else {
+		status := "No settled report"
+		switch {
+		case report != nil && report.stale:
+			status = "Report unavailable · last read failed"
+		case report != nil:
+			status = "No settled data for this selection"
+		case a.digest.reportReading:
+			status = "Reading delivery history…"
+		}
+		row("Wake-ups", status, muted)
+	}
+	if r.Height >= 4 {
+		takeTop(&r, 1)
+	}
+	label := "Unavailable"
+	if estimate.tokens != nil {
+		label = activitySaved(estimate, SavingsTokens) + " input TOK avoided"
+		if estimate.included != estimate.total {
+			label += fmt.Sprintf(" (%d/%d)", estimate.included, estimate.total)
+		}
+	}
+	row("Est. context", label, clistyle.RoleWorking)
+	if price, coverage, reason := savingsValue(estimate, SavingsCost); price != nil {
+		row("Est. cost", *price+coverage, clistyle.RoleText)
+	} else if reason != "" {
+		row("Est. cost", reason, muted)
+	}
+	if share, coverage, _ := savingsValue(estimate, SavingsPercent); share != nil {
+		row("Share", *share+coverage, clistyle.RoleText)
+	}
+	a.dispatchChip(b, &action, "Estimate basis", "estimate-basis", false)
+	if a.selectedMember() != nil {
+		a.dispatchChip(b, &action, "Adjust", "recipient", false)
 	}
 }

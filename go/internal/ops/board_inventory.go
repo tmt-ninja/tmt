@@ -168,18 +168,11 @@ func orDash(value *string) string {
 }
 
 func (e sessionEvidence) compact() string {
+	// The host session (often the squad name) belongs in session details.
 	if e.isUnbound() {
-		return clistyle.MarkWarning.Symbol() + " unbound · " + orDash(e.host)
+		return clistyle.MarkWarning.Symbol() + " " + orDash(e.host)
 	}
-	switch {
-	case e.host != nil && e.hostSession != nil:
-		return *e.host + " · " + *e.hostSession
-	case e.host != nil:
-		return *e.host
-	case e.hostSession != nil:
-		return "— · " + *e.hostSession
-	}
-	return "—"
+	return orDash(e.host)
 }
 
 func (e sessionEvidence) lines(now uint64, last *uint64, clock *frameClock) []string {

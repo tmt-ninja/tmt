@@ -27,6 +27,20 @@ func (c *Config) SaveMemberLabel(expected WorkspaceLabels, member string, label 
 	}
 	return c.write(func(document *editDocument) *SquadError {
 		path := []string{"workspace", "labels", "members", member}
+		// Pin the palette on first assignment so older boards can read new IDs.
+		if label != nil {
+			labels := document.ensureTable(path[:2])
+			if labels == nil {
+				return invalidConfig("Invalid labels table.")
+			}
+			if labels.get("definitions") == nil {
+				array := &editArray{}
+				for i, d := range expected.Definitions {
+					array.insert(i, labelInline(d))
+				}
+				labels.insert(&editKey{name: "definitions"}, &editItem{value: &editValue{raw: array.String()}})
+			}
+		}
 		var problem error
 		// Missing tables are written as their own headers, as toml_edit does.
 		if label != nil && document.ensureTable(path[:3]) == nil {

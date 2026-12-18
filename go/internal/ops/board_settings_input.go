@@ -106,10 +106,8 @@ func (o *settingsOverlay) refresh() {
 				o.overrides[entry.Key] = true
 			}
 		}
-		current, _ := settings.Entries[0].Value.(string)
-		o.picks = hostPicks(current)
 		groupEntries(o.settings)
-		o.ui.reconcile(settingsListRows(o.settings, o.picks, o.providers))
+		o.hostList(o.host.quick)
 		return
 	}
 	settings, err := o.config.Settings(o.settings.Context, o.settings.Host == "tmux", nil)
@@ -254,6 +252,55 @@ func (o *settingsOverlay) editKey(key tui.KeyEvent) bool {
 // key is Overlay::key.
 func (o *settingsOverlay) key(key tui.KeyEvent) settingsInput {
 	none, preview := settingsInput{kind: settingsNone}, settingsInput{kind: settingsPreview}
+	if h := o.host; h != nil && h.quick && o.editing != nil {
+		if dialogTab(key) {
+			// Custom commands have an additional text stop before Scope.
+			const command, scope, save, back = -1, 0, 1, 2
+			start, current := scope, h.footerFocus
+			if !o.bindingReadonly() {
+				start = command
+				if current == scope && !o.bindingScope {
+					current = command
+				}
+			}
+			next := start + nextStop(current-start, back-start+1, backTab(key))
+			if next == save && o.draft == nil {
+				next = start + nextStop(next-start, back-start+1, backTab(key))
+			}
+			h.footerFocus, o.bindingScope = max(next, 0), next == scope
+			return preview
+		}
+		if h.footerFocus != 0 {
+			switch key.Code.Kind {
+			case tui.KeyLeft, tui.KeyRight:
+				if o.draft != nil {
+					h.footerFocus = 3 - h.footerFocus
+				}
+				return preview
+			case tui.KeyEnter:
+				if h.footerFocus == 1 && o.draft != nil {
+					return settingsInput{kind: settingsSave}
+				}
+				key = plainKey(tui.KeyCode{Kind: tui.KeyEsc})
+			case tui.KeyEsc:
+			default:
+				return none
+			}
+		}
+	}
+	if o.host != nil && dialogTab(key) {
+		switch {
+		case o.editing == nil:
+			direction := tui.KeyDown
+			if backTab(key) {
+				direction = tui.KeyUp
+			}
+			key = plainKey(tui.KeyCode{Kind: direction})
+		case !o.bindingReadonly():
+			o.bindingScope = !o.bindingScope
+			return preview
+		}
+	}
 	if o.host != nil && o.editing != nil {
 		readonly := o.bindingReadonly()
 		switch code := key.Code.Kind; {
@@ -406,6 +453,10 @@ func (o *settingsOverlay) mouse(event tui.MouseEvent) {
 // openSettingsJob loads the configuration and opens the Settings overlay
 // for squad, or the binding editor when host is set.
 func (a *boardApp) openSettingsJob(squad *string, host bool) {
+	a.loadSettingsJob(squad, host, false)
+}
+
+func (a *boardApp) loadSettingsJob(squad *string, host, quick bool) {
 	selection := a.hostActionSelection()
 	tmux := a.driver == "tmux"
 	a.submit("Loading settings…", func(core *Core) func(a *boardApp) {
@@ -428,6 +479,9 @@ func (a *boardApp) openSettingsJob(squad *string, host bool) {
 			var problem *SquadError
 			if host {
 				overlay, problem = openHostActionOverlay(config, selection, boardPane)
+				if quick && overlay != nil {
+					overlay.hostList(true)
+				}
 			} else {
 				home, _ := invoke.LookupEnv("HOME")
 				overlay, problem = openSettingsOverlay(config, squad, nil, nil, tmux, home)
@@ -482,6 +536,40 @@ func (a *boardApp) readProviders() {
 func (a *boardApp) settingsEvent(event tui.Event) {
 	o := a.settings
 	if event.Kind == tui.EventMouse {
+		if h := o.host; h != nil && h.quick && o.editing != nil && left(event.Mouse, tui.MouseDown) {
+			for i, rect := range h.buttons {
+				if rect == nil || !rect.Contains(tui.Position{X: event.Mouse.Column, Y: event.Mouse.Row}) {
+					continue
+				}
+				switch i {
+				case 0:
+					if o.draft != nil && o.save() {
+						a.refreshWanted = true
+					}
+				case 1:
+					o.key(plainKey(tui.KeyCode{Kind: tui.KeyEsc}))
+				default:
+					o.bindingScope, h.footerFocus = true, 0
+					h.cycleDestination(o.config, i == 3)
+					o.preview()
+				}
+				h.buttons = nil
+				return
+			}
+		}
+		if o.host != nil && o.editing == nil && left(event.Mouse, tui.MouseDown) && o.ui.frame != nil && o.ui.frame.List != nil {
+			at := tui.Position{X: event.Mouse.Column, Y: event.Mouse.Row}
+			for _, row := range o.ui.frame.List.Geometry {
+				if row.Visible.Contains(at) && strings.HasPrefix(row.ID, "pick:") {
+					o.ui.list.Select(row.ID)
+					if id, ok := o.ui.list.Selected(); !ok || id != row.ID {
+						return
+					}
+					a.settingsEvent(tui.Event{Kind: tui.EventKey, Key: plainKey(tui.KeyCode{Kind: tui.KeyEnter})})
+					return
+				}
+			}
+		}
 		o.mouse(event.Mouse)
 		return
 	}

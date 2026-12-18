@@ -5,7 +5,7 @@ Read when you use the Home dashboard, the Activity tab, Digest time or its owner
 ## Live board
 
 Unicode terminals offer Flow by default. At 88 columns and 26 rows or more,
-Agents, Activity and Flow share a usage panel. Click **Range** in Usage or Activity, or the arrow
+Agents, Activity’s Usage view and Flow share a usage panel. Click **Range** in Usage or Activity, or the arrow
 by TOK or BURN. The same range applies across all tabs and named views.
 Choose 60s, 5m, 10m, 30m, 1h (default), 3h, 6h, 1d, 7d or 30d. Unbound
 `W` cycles the five short ranges through 1h. The board saves the choice
@@ -39,8 +39,8 @@ sender, receiver and count. Click to pin it, then click again to unpin.
 Press `H` to switch between Live and History, use ←/→ to page and press Esc to return.
 Use [Settings](keys.md) for the classic layout or to turn off motion.
 
-Click **View** at the top right of Flow or press unbound `v` to switch
-views. Both use the same observations. The choice lasts for this
+Select **Lines** or **3D Globe** at the top right. Space, `[` and `]` switch
+views directly when available. Unbound `v` opens the view menu. Both use the same observations. The choice lasts for this
 board session. Small terminals fall back to the line chart or route list.
 
 - **Lines** shows senders on the left and receivers on the right.
@@ -51,6 +51,13 @@ board session. Small terminals fall back to the line chart or route list.
   globe in 15° steps. Each page fits up to 64 distinct agents, fewer on
   shorter screens. Both ends of each route stay together. Positions follow
   identity order, so distance on the globe does not measure message volume.
+
+Hover highlights a route without pausing motion. Click a member name to open
+Talk. On the globe, moving points reveal short conversation excerpts. The
+pointer lights up nearby phrases. These come from listing previews matched
+to a visible sender, recipient, direction and time bucket. No message body
+is fetched. Before sharing your screen, press `c` in Globe to hide excerpts
+and clear the preview cache. Press it again to show them.
 
 ## Home dashboard
 
@@ -127,21 +134,25 @@ ordinary deliveries; owner and urgent messages can still interrupt.
 
 ## Activity tab
 
-`2` opens **Activity**. The usage chart and the allowance span the top: Used and
-Saved rows over a date axis, with ←→ choosing a bar and a line naming it. Below,
-**Agents by TOK** is on the left. The right column holds, top to bottom:
+Press `2` for **Activity**. Use `[` and `]` or Shift+Tab and Tab to cycle
+through visible pages in either direction. The shortcuts stay the same
+when you hide a panel. Click a page name to go there directly.
 
-- **Who can talk to whom**: the route matrix;
-- a context panel explaining the current selection;
-- a bottom deck holding one page at a time.
+- `P` **People** shows recipients and their effective delivery settings.
+- `M` **Routes** shows who can reach whom. Use `v` to switch between the
+  matrix and busy pairs. Select a pair to compare both directions.
+- `R` **Rules**, `J` **Jobs** and `O` **Owner** open the corresponding
+  schedule, job list and Digest owner controls.
+- `S` **Savings** compares deliveries, estimated avoided input and waiting
+  time over 1d, 7d or 30d. Use **Usage** to inspect the token chart for
+  the shared live range. Space switches between Savings and Usage.
 
-From 120 columns the board uses these two columns; below 120 it stacks the areas
-and opens only the focused one. Tab moves Chart → Agents → matrix → deck,
-Shift+Tab goes back, and both reach only areas drawn at the current size. The
-focused area's heading is lit. In every area ↑↓, Home and End move the selection
-and stop at the first and last row; the Range control selects 1d, 7d or 30d.
+On a supported route or in Savings, `t` compares batching intervals. The
+estimate covers the recipient's incoming traffic across all senders. Trying
+a different interval does not change delivery. Review the draft and confirm
+the Core preview to apply a rule.
 
-In **Agents by TOK**, a leading `≥` marks a lower bound when some usage or
+In **People**, a leading `≥` marks a lower bound when some usage or
 savings data is missing. The `all` row shows a positive HELD total only when
 every agent has a current count. A blank HELD cell can mean zero or unknown.
 
@@ -152,7 +163,7 @@ For a matrix cell it says whether sending is allowed, this hour's count and limi
 and the receiver's batch. For a rule it says whom the rule applies to, when, and
 what it sets; the agents it applies to are marked ▌ in the list and the matrix.
 
-In Agents, `h` opens HELD for the selected agent, `w` opens **Why**, `/` filters
+In People, `h` opens HELD for the selected agent, `w` opens **Why**, `/` filters
 and `i` shows the estimate basis. `f` focuses the selected member for an hour and
 `F` ends focus.
 
@@ -164,7 +175,7 @@ matrix. Limits count both directions together from Core's window start. `a`
 previews a temporary allowance for a blocked direction and `r` previews releasing
 a held pair. When routes are unavailable, `r` retries the read.
 
-`[` and `]` switch the deck between **Rules**, **Jobs** and **Owner**. Rules shows
+**Rules** shows
 one line per rule: its mark, name, who, when and what it sets. Ended one-off rules
 fold into an "N ended ▸" row. `n` creates a rule, Enter edits it and Space toggles
 it. The editor can preview Save or Delete. The board applies only the exact Core

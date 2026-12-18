@@ -30,6 +30,7 @@ const (
 	savePrune saveNotice = iota
 	saveReordered
 	saveLanded
+	saveLinked
 )
 
 // decodePlacements is placement.rs Placements::decode.
@@ -207,6 +208,8 @@ func (a *boardApp) finishedPlacement(saved Placements, failure string, reveal *O
 	if failure != "" {
 		a.placementPruneFailed = a.placementPruneFailed || notice == savePrune
 		switch notice {
+		case saveLinked:
+			a.say("Added a squad link for " + name + ". Placement not saved: " + failure)
 		case saveLanded:
 			a.say("Moved " + name + ". Placement not saved: " + failure)
 		default:
@@ -221,6 +224,8 @@ func (a *boardApp) finishedPlacement(saved Placements, failure string, reveal *O
 	switch notice {
 	case saveReordered:
 		a.say("Moved " + name + " in the Agents list.")
+	case saveLinked:
+		a.say(name + " joined the squad. Other links kept.")
 	case saveLanded:
 		a.say("Moved " + name + " and saved the landing position.")
 	}
@@ -251,7 +256,7 @@ func (a *boardApp) observedMemberOrder(room *string, order MemberOrder) bool {
 // movingKey: a lifted row takes the arrows, Enter and Esc.
 func (a *boardApp) movingKey(key tui.KeyEvent) bool {
 	// The leave review owns its keys while the agent stays lifted under it.
-	if a.confirm != nil {
+	if a.confirm != nil || a.menu != nil {
 		return false
 	}
 	m := a.moving
@@ -260,11 +265,23 @@ func (a *boardApp) movingKey(key tui.KeyEvent) bool {
 			return false
 		}
 		a.moving = nil
-		a.say("Moved " + m.name + ". Placement not saved.")
+		if m.alsoJoin {
+			a.say("Added a squad link for " + m.name + ". Placement not saved.")
+		} else {
+			a.say("Moved " + m.name + ". Placement not saved.")
+		}
 		return true
 	}
 	if m.applying {
-		return false
+		return true
+	}
+	if dialogTab(key) {
+		a.moveDestinations()
+		return true
+	}
+	if key.Code == tui.CharKey('m') && key.Modifiers == 0 {
+		a.moving = nil
+		return true
 	}
 	if m.order == nil {
 		switch key.Code.Kind {
@@ -276,8 +293,6 @@ func (a *boardApp) movingKey(key tui.KeyEvent) bool {
 			a.moving = nil
 		case tui.KeyEnter:
 			a.applyMove()
-		default:
-			return false
 		}
 		return true
 	}
@@ -316,8 +331,6 @@ func (a *boardApp) movingKey(key tui.KeyEvent) bool {
 			reveal = &target
 		}
 		a.savePlacement(next, reveal, saveReordered, m.name)
-	default:
-		return false
 	}
 	return true
 }
@@ -343,85 +356,101 @@ func (a *boardApp) applyMove() {
 			return
 		}
 	}
-	member := m.member
-	op := &workspaceOperation{member: &member}
-	switch {
-	case m.target != nil:
-		destination := a.workspaceRoom(*m.target)
-		if destination == nil {
-			a.say(name + " is no longer observed; refresh first.")
-			return
-		}
-		// Already in the destination: the move only leaves the source, after a
-		// review. (A future "also join" choice belongs beside this one.)
-		if m.source != nil {
-			if squad := a.rosterSquad(*m.target); squad != nil && slices.Contains(squad.Members, m.member) {
-				source := a.workspaceRoom(*m.source)
-				if source == nil {
-					a.say("The source squad is no longer observed; refresh first.")
-					return
-				}
-				who, from := singleLine(m.name), singleLine(source.name)
-				a.confirmReviewed("Move "+who, []string{who + " is already in " + name + ".", "Moving it there removes it from " + from + ".",
-					"It keeps running; its " + name + " place and history stay."}, "Leave "+from, func(a *boardApp) { a.leaveSource() })
-				return
-			}
-		}
-		op.kind, op.room = "assign", destination
-		if m.source != nil {
-			if op.source = a.workspaceRoom(*m.source); op.source == nil {
-				a.say("The source squad is no longer observed; refresh first.")
-				return
-			}
-			op.moveMember = true
-		}
-	default:
-		if op.room = a.workspaceRoom(*m.source); op.room == nil {
-			a.say("The source squad is no longer observed; refresh first.")
-			return
-		}
-		op.kind = "remove"
-		// Common pool leaves only the source; the agent's other squads stay.
-		var others []string
-		if snapshot := a.snapshot(); snapshot != nil {
-			for _, squad := range squadsOf(&snapshot.Roster, m.member) {
-				if squad != op.room.name {
-					others = append(others, squad)
-				}
-			}
-		}
-		if len(others) > 0 {
-			stays := strings.Join(others, ", ")
-			m.stays = &stays
-		}
-	}
-	m.applying = true
-	a.submit("Applying workspace operation…", func(core *Core) func(a *boardApp) {
-		config, err := LoadConfig(core)
-		var outcome Outcome
-		if err == nil {
-			outcome, err = applyWorkspace(core, config, op, nil)
-		}
-		return func(a *boardApp) { a.finishedMembershipMove(outcome, err) }
-	})
+	a.reviewMembership(m, name)
 }
 
-// leaveSource leaves the lifted agent's source squad: the reviewed move into
-// a squad it is already in, through the same Remove the forms use (#7534).
-func (a *boardApp) leaveSource() {
-	m := a.moving
-	if m == nil || m.applying || m.awaitingRoster || m.source == nil {
-		return
-	}
-	source := a.workspaceRoom(*m.source)
-	if source == nil {
-		a.say("The source squad is no longer observed; refresh first.")
-		return
-	}
-	stays := m.targetName(a.rows())
-	m.applying, m.order, m.stays = true, nil, &stays
+// Freeze both room revisions, just as the workspace form does. Order changes
+// inside a group never come here. A cross-group drop only changes one link.
+func (a *boardApp) reviewMembership(m *boardMoving, name string) {
 	member := m.member
-	op := &workspaceOperation{kind: "remove", room: source, member: &member}
+	who := singleLine(m.name)
+	var source, destination *roomTarget
+	if m.source != nil {
+		source = a.workspaceRoom(*m.source)
+	}
+	if m.target != nil {
+		destination = a.workspaceRoom(*m.target)
+	}
+	if m.source != nil && (source == nil || !slices.Contains(a.rosterSquad(*m.source).Members, member)) || m.target != nil && destination == nil {
+		a.say("Membership changed. Refresh and lift the agent again.")
+		a.moving = nil
+		return
+	}
+	var stays []string
+	for _, sq := range a.snapshot().Roster.Squads {
+		if (source == nil || sq.RoomID != source.id) && slices.Contains(sq.Members, member) {
+			stays = append(stays, singleLine(sq.Name))
+		}
+	}
+	valid := func(app *boardApp) bool {
+		if app.moving != m || m.applying || m.awaitingRoster || app.workspace.Selected == nil || *app.workspace.Selected != memberTarget(m.source, member) {
+			return false
+		}
+		for _, r := range []*roomTarget{source, destination} {
+			if r != nil {
+				if current := app.workspaceRoom(r.id); current == nil || *current != *r {
+					return false
+				}
+			}
+		}
+		return true
+	}
+	run := func(op *workspaceOperation) func(*boardApp) {
+		return func(app *boardApp) {
+			if !valid(app) {
+				app.moving = nil
+				app.say("The selection or squad changed. Review the move again.")
+				return
+			}
+			m.alsoJoin = op.kind == "assign" && op.source != nil && !op.moveMember
+			if op.kind == "remove" && len(stays) > 0 {
+				m.stays = ptr(strings.Join(stays, ", "))
+				m.order = nil
+			}
+			app.commitMembership(m, op)
+		}
+	}
+	if source == nil {
+		if destination != nil {
+			a.confirmReviewed("Join "+name, []string{who + " joins " + name + " from Common pool.", "The same agent keeps its session and history."}, "Join squad", run(&workspaceOperation{kind: "assign", member: &member, room: destination}))
+		}
+		return
+	}
+	from := singleLine(source.name)
+	if destination == nil || slices.Contains(a.rosterSquad(destination.id).Members, member) {
+		lines := []string{who + " leaves " + from + ". Its timers there pause."}
+		if destination != nil {
+			lines = append([]string{who + " already belongs to " + name + "."}, lines...)
+		}
+		if len(stays) > 0 {
+			lines = append(lines, "Stays in   "+strings.Join(stays, " · "))
+		} else {
+			lines = append(lines, "Returns to Common pool if no other squad remains.")
+		}
+		lines = append(lines, "The agent keeps running. History stays.")
+		leave := run(&workspaceOperation{kind: "remove", room: source, member: &member})
+		if destination != nil {
+			a.confirmReviewed("Move "+who, lines, "Leave "+from, leave)
+		} else {
+			a.confirmWith("Leave "+from, lines, "Leave squad", false, leave)
+		}
+		return
+	}
+	lines := []string{from + "  →  " + singleLine(name), "", "Also join   Keep both squad links.", "Move link   Leave " + from + " and pause its timers."}
+	if len(stays) > 0 {
+		lines = append(lines, "Unchanged   "+strings.Join(stays, " · "))
+	}
+	lines = append(lines, "Same agent, session and history.")
+	link := workspaceOperation{kind: "assign", member: &member, source: source, room: destination}
+	move := link
+	move.moveMember = true
+	a.confirmReviewed("Squads  /  "+who, lines, "Also join", run(&link))
+	a.confirm.alternative = "Move link"
+	a.confirm.chooseAlternative = run(&move)
+}
+
+func (a *boardApp) commitMembership(m *boardMoving, op *workspaceOperation) {
+	m.applying = true
 	a.submit("Applying workspace operation…", func(core *Core) func(a *boardApp) {
 		config, err := LoadConfig(core)
 		var outcome Outcome
@@ -441,7 +470,11 @@ func (a *boardApp) finishedMembershipMove(outcome Outcome, err *SquadError) {
 	}
 	if m.order != nil && err == nil && outcome.Complete {
 		m.applying, m.awaitingRoster = false, true
-		a.say("Moved " + m.name + ". Checking the landing position…")
+		if m.alsoJoin {
+			a.say("Added a squad link for " + m.name + ". Checking the landing position…")
+		} else {
+			a.say("Moved " + m.name + ". Checking the landing position…")
+		}
 		return
 	}
 	a.moving = nil
@@ -467,11 +500,14 @@ func (a *boardApp) finishedMembershipMove(outcome Outcome, err *SquadError) {
 		}
 		// Leaving the source keeps the agent selected in the squad it stays in.
 		if m.target != nil {
-			target := memberTarget(m.target, m.member)
-			a.workspace.Selected = &target
+			a.selectLanding(m)
 		}
 		a.say(m.name + " left " + source + "; it stays in " + *m.stays + ".")
+	case outcome.Complete && m.alsoJoin:
+		a.selectLanding(m)
+		a.say(m.name + " also joined " + name + ". Existing squads kept.")
 	case outcome.Complete:
+		a.selectLanding(m)
 		a.say("Moved " + m.name + " to " + name + ".")
 	default:
 		message, ok := Str(Path(outcome.Document, "failed", "error", "message"))

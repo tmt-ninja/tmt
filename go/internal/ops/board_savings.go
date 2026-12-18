@@ -186,14 +186,16 @@ func (a *boardApp) openDigestWindow() {
 }
 
 // Hold the selected row and the price sources together while Evidence is open.
-func (a *boardApp) openEstimateBasis() {
+func (a *boardApp) openEstimateBasis() { a.showEstimateBasis(false) }
+
+func (a *boardApp) showEstimateBasis(all bool) {
 	var ids []string
 	title := "All agents"
 	for _, row := range a.rows() {
 		if row.Target.Kind != TargetMember {
 			continue
 		}
-		if a.workspace.Selected != nil && *a.workspace.Selected == row.Target {
+		if !all && a.workspace.Selected != nil && *a.workspace.Selected == row.Target {
 			title = singleLine(row.Title)
 			ids = []string{row.Target.Identity}
 			break
@@ -202,8 +204,32 @@ func (a *boardApp) openEstimateBasis() {
 	}
 	summary := a.digestSavings(ids)
 	lines := []string{title + " · " + a.liveWindowLabel(), savingsCaption(summary, a.digestWindow, a.savingsUnit(), 90)}
-	if !a.digestMatches() {
+	if a.tab == TabActivity {
+		report := a.activitySavings(ids)
+		lines = []string{title + " · Digest " + a.reportWindow().label(), savingsCaption(report, a.reportWindow(), a.activityUnit(), 90)}
+		if a.showImpact() {
+			other := SavingsCost
+			if a.activityUnit() == SavingsCost {
+				other = SavingsTokens
+			}
+			lines = append(lines, savingsCaption(report, a.reportWindow(), other, 90))
+		}
+	} else if !a.digestMatches() {
 		lines[1] = "Savings unavailable for " + a.liveWindowLabel()
+	}
+	if a.tab == TabActivity {
+		if data, ok := a.labels.settledReport(a.reportWindow()).counts(ids); ok {
+			lines = append(lines, "Delivery history · "+a.reportWindow().label())
+			lines = append(lines, "", fmt.Sprintf("%d settled messages → %d deliveries.", data.messages, data.batches))
+			if data.measured != 0 {
+				net, _ := data.wakeLabel()
+				lines = append(lines, fmt.Sprintf("%d idle arrivals minus %d deliveries with known phases: %s.", data.idle, data.measured, net))
+			}
+			lines = append(lines, "A busy member can absorb queued messages. A smaller delivery count alone does not measure wake-ups.")
+			if data.measured != data.batches || !data.complete {
+				lines = append(lines, "Partial coverage. Only deliveries with known arrival phases count toward wake-ups.")
+			}
+		}
 	}
 	sources := []string{}
 	status, stale, _ := a.labels.digest()

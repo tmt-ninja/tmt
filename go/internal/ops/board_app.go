@@ -69,6 +69,10 @@ type boardApp struct {
 	modal, searching                     bool
 	searchEditor                         tui.Editor
 	searchHit, searchClear, toolbarHover tui.Rect
+	pointerCue                           tui.Rect
+	agentDock                            []agentControl
+	goToHit                              tui.Rect
+	agentPulse                           [4]agentJump
 	// input is the open editor and its prompt (App.input).
 	input       *boardInput
 	err         *string
@@ -191,6 +195,7 @@ type boardApp struct {
 	pulse                   boardPulse
 	activityData            activityData
 	flow                    liveFlow
+	hideFlowText            bool
 	cron                    cronState
 	digest                  boardDigest
 	labels                  suppliedLabels
@@ -221,6 +226,7 @@ type boardApp struct {
 	work workState
 	// themePicker is the open theme preview.
 	themePicker *themePicker
+	palette     *paletteEditor
 	panels      *panelsPicker
 	// quotaDetails is the open subscriptions Details modal.
 	quotaDetails *quotaDetails

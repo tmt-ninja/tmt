@@ -349,15 +349,19 @@ func (s *convSession) statusEntry(source int) (*outgoingEntry, bool) {
 }
 
 // feedbackLine turns a working status's mark on the shared tick.
-func (s *convSession) feedbackLine(source int, line tui.Line, now uint64) tui.Line {
+func (s *convSession) feedbackLine(source int, line tui.Line, now uint64, running bool) tui.Line {
 	entry, starts := s.statusEntry(source)
-	if entry == nil || !starts || entry.clock == nil || !entry.clock.animates(now) {
+	if entry == nil || !starts || entry.status().state != feedbackWorking || !running && (entry.clock == nil || !entry.clock.animates(now)) {
 		return line
 	}
 	painted := tui.Line{Spans: slices.Clone(line.Spans), Style: line.Style}
 	for index := 1; index < len(painted.Spans); index++ {
 		if painted.Spans[index].Content != "" {
-			painted.Spans[index].Content = feedbackGlyph(now, true)
+			if running {
+				painted.Spans[index].Content = "›"
+			} else {
+				painted.Spans[index].Content = feedbackGlyph(now, true)
+			}
 			break
 		}
 	}

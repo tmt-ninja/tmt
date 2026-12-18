@@ -42,7 +42,7 @@ func (a *boardApp) paintActivityAgents(b *tui.Buffer, area tui.Rect) {
 	muted := a.role(clistyle.RoleMuted)
 	focused := a.orch.section == sectionAgents
 	heading := takeTop(&area, 1)
-	paintSectionRule(b, heading, "Agents by TOK", tui.RawLine("/ Search"), false, a.look)
+	paintSectionRule(b, heading, "Agents by TOK  /  "+a.liveWindowLabel(), tui.RawLine("Saved · "+a.digestWindow.label()), false, a.look)
 	if focused {
 		a.markFocusedRule(b, &heading, nil)
 	}
@@ -126,7 +126,7 @@ func (a *boardApp) paintActivityAgents(b *tui.Buffer, area tui.Rect) {
 					}
 				}
 			}
-			amount := activitySaved(a.digestSavings(who), a.savingsUnit())
+			amount := activitySaved(a.activitySavings(who), a.activityUnit())
 			fields := [7]string{row.Title, state, value, "", amount, a.activityHeld(who), a.orch.deliveryTag(target.Identity)}
 			columns(y, func(i int, r tui.Rect) {
 				style := a.role(clistyle.RoleText)

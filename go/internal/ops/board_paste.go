@@ -11,6 +11,25 @@ import (
 // with their surfaces.
 
 func (a *boardApp) paste(text string) {
+	if m := a.menu; m != nil && m.find != nil {
+		if !hasControl(text, "") && m.find.editor.Insert(sanitize(text), 128) {
+			m.filterRows()
+		}
+		return
+	}
+	if a.keptBrowserActive() {
+		if f := a.kept.filter; f != nil && f.editing && !hasControl(text, "") && f.editor.Insert(sanitize(text), 128) {
+			a.kept.matchExcerpts()
+		}
+		return
+	}
+	if a.palette != nil {
+		a.palettePaste(text)
+		return
+	}
+	if a.kept.picker != nil {
+		return
+	}
 	// A paste closes the paste preview and the painted chips.
 	a.composer.pastePreview, a.composer.pasteHits = nil, nil
 	switch {

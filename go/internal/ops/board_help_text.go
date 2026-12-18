@@ -36,7 +36,7 @@ var (
 		{"details", "click a quota row or choose Quota details from Actions for source timestamps, reset and pace; no new default key"},
 	})
 	helpDigestEstimate = helpSection("digest-estimate", "Digest estimate", [][2]string{
-		{"window", "Digest Range selects 1d, 7d or 30d for its chart, list and panel; [ and ] change it independently of Agents."},
+		{"window", "In Rules, V lists the selected schedule and other rules active at the same time. Preview a period, then press 0 for live. Compare 1d, 7d or 30d in Savings. The live board window is independent. V or a column heading orders Savings. Full records precede partial records, then unknowns."},
 		{"Est. ctx avoided", "Estimated context input tokens avoided by delivering messages together. Assumes each message would otherwise have been delivered on its own. Not billed tokens, not cost, not turns saved."},
 		{"coverage", "— means unavailable; known zero is 0. (N of M) counts included members. A null 30d percentage stays unavailable until Core has full gap-free coverage."},
 		{"unit", "Click the estimate, choose Savings unit in the Actions menu, or press a key bound to savings-unit, to cycle tokens, percent of input and cost; the choice is shared by Agents views; Digest u changes window totals only and its chart stays TOK. In Agents, click the TOK or ≈$ word of the column heading (hover shows the unit it switches to), or any TOK figure, to switch the column between tokens and cost; the sort for that column is the one mark cell before the word. Percent is not available for all time. Cost is an estimate at list price for uncached input, never money saved or a bill; Estimate basis lists the price table behind it."},
@@ -44,15 +44,16 @@ var (
 	helpLiveBoard = helpSection("live-board", "Live board", [][2]string{
 		{",", "Settings → Live board is on by default (board.live_board). Turn it off for the classic layout. Motion is separate."},
 		{"Providers", "Press 4 to switch Providers and Agents. W changes the live window across all tabs and saves it."},
-		{"3", "Open Flow on Unicode terminals. H switches live and hourly traffic, ←/→ page routes and Esc returns."},
+		{"3", "Open Flow on Unicode terminals. Space or [ ] switches Lines and Globe, v opens the picker. H changes live/history order, W changes range, ↑↓ rotates Globe, c hides or shows short message previews. Click an agent to talk, ←/→ pages routes and Esc returns."},
 	})
 	helpActivityTab = helpSection("activity-tab", "Activity tab", [][2]string{
-		{"chart", "TOK used plus estimated saved input; Per bar combines whole hourly (1d) or daily (7d/30d) buckets. No dollar bars or invented finer data."},
-		{"areas", "Tab and Shift+Tab move between the chart, Agents, who can talk to whom, and the bottom deck; only drawn areas are reached. ↑↓, Home and End stop at the first and last row."},
-		{"context", "The panel under the matrix explains the selection: an agent's non-default settings and the rule that set each, a matrix cell, or a rule."},
-		{"agents", "h opens HELD, w opens Why, i shows the estimate basis."},
-		{"matrix", "✓ N can send (N this hour), ◷ N waits for a batch, ✕ blocked. s switches squad, Esc returns to the agent, a allows once, r releases a held pair."},
-		{"deck", "[ and ] switch Rules, Jobs and Owner. In Rules, Enter edits a rule, n makes one and Space toggles it; verify the preview before confirming. c opens Owner."},
+		{"pages", "Cycle visible pages with [ ] or Tab and Shift+Tab. Up and Down move within a page."},
+		{"delivery", "People shows effective receiving settings and their sources. Enter adjusts one recipient. Use the action menu to change the base mode or prepare a rule."},
+		{"routes", "Rows send to columns. In a narrow view the sender is at the top. Space finds a sender and recipient. Enter inspects actions. / selects a squad."},
+		{"heat", "Talk counts cover both directions together over one hour. Each permission applies in one direction. Left and Right choose direction in Hot pairs."},
+		{"rules", "Enter edits the selected rule. Ctrl+P picks recipients. Ctrl+T picks a schedule. Press e there for custom weekdays and hours. Check the impact preview before confirming."},
+		{"savings", "Compare periods with Left and Right. Negative wake changes mean fewer interruptions. Avoided input and list prices are estimates."},
+		{"usage", "Space switches between delivery history and token usage. Usage combines whole hourly or daily buckets."},
 	})
 	helpChatDelivery = helpSection("chat-delivery", "chat delivery", [][2]string{
 		{"direct message", "A person's eligible message goes straight to the agent's pane. Core settles the oldest open request after delivery; capture hooks do not decide eligibility."},
