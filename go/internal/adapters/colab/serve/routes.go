@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 )
@@ -421,6 +422,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		report, err := s.reclaim(ctx, req.Page)
+		if errors.Is(err, page.ErrNoHistory) {
+			err = codedError{409, page.ErrNoHistory.Error(), err}
+		}
 		result(w, report, err)
 	case "POST " + local + "page-compact":
 		var req struct {

@@ -1914,6 +1914,21 @@ func TestStorageReclaimCombinesOnlyOnceAndPreservesSource(t *testing.T) {
 	}
 }
 
+func TestReclaimThroughTheServeRefusesAPageWithNoOldContent(t *testing.T) {
+	f := start(t)
+	f.create(t)
+	before, err := f.owner.Read(t.Context(), id(1))
+	must(t, err)
+	if _, err := Reclaim(t.Context(), f.root, f.exe, id(1)); !errors.Is(err, page.ErrNoHistory) {
+		t.Fatal("discarded a page with no old content", err)
+	}
+	after, err := f.owner.Read(t.Context(), id(1))
+	must(t, err)
+	if after.Revision != before.Revision {
+		t.Fatal("a refused discard moved the page")
+	}
+}
+
 func TestStorageReclaimReportsFailureWithoutDiscardingTail(t *testing.T) {
 	f := start(t)
 	f.create(t)

@@ -236,6 +236,9 @@ func Publish(ctx context.Context, root, exe, id string, freeze func(*page.Owner,
 		} else {
 			report, err = Reclaim(ctx, root, exe, id)
 		}
+		if errors.Is(err, page.ErrNoHistory) {
+			return nil, page.ErrCompressedCapacity
+		}
 		if err != nil {
 			return nil, err
 		}

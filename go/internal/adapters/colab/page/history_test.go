@@ -3,6 +3,7 @@ package page
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -53,6 +54,10 @@ func TestDiscardHistoryKeepsTheCurrentPageAndFreesItsHistory(t *testing.T) {
 		if p.ID == page && (p.Reclaimed == nil || *p.Reclaimed != 1_700_000_000_000) {
 			t.Fatal("no audit", p.Reclaimed)
 		}
+	}
+	// A second discard would free nothing: it is refused and stores nothing.
+	if err := f.DiscardHistory(ctx, after, f.local, 1); !errors.Is(err, ErrNoHistory) || read().Revision != after.Revision {
+		t.Fatal("discarded an already current page", err)
 	}
 	// The next edit lands on the rebuilt checkpoint.
 	job, err := f.PrepareContent(ctx, after, f.local, id(120), colabdecoder.ContentEdit{Source: "after"})
