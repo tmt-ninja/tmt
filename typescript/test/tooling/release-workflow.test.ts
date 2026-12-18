@@ -2583,4 +2583,12 @@ describe('release signing key scope (#8009, #8057)', () => {
       /const preflight = requireSigningPreflight\(api\.latestPreflightRun\(\)\);[\s\S]*signDraftRecord\(/
     );
   });
+  it('publishes with full history so a draft behind main still reads its cut declaration', () => {
+    expect(job(run, 'publish')).toMatch(
+      /- uses: actions\/checkout@v4\n {8}with:\n {10}fetch-depth: 0\n/
+    );
+    expect(read('typescript/scripts/release-publish.mjs')).toContain(
+      'map: declarationSource(release.target_commitish)'
+    );
+  });
 });

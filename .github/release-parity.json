@@ -26,7 +26,7 @@
           "id:sign",
           "id:publish"
         ],
-        "sha256": "83c30199206dea038900c896892cb9ec92268b0bcd62fb6069b43d13b7129a29",
+        "sha256": "2fc95baa82854d89480de0d3946407cecbae0af9d2989ac6445f36e61168f0bb",
         "releaseOnly": "Signing the stored draft record with the release Environment's TMT_RELEASE_SIGNING_KEY and publishing the signed, cleared draft are authorized mutations unavailable before merge, and the Environment secret is main-only (#8009, #8057). The key placement is pinned by release-workflow.test.ts and asserted by the release-rehearsal signing job, which signs each rehearsed bundle with a throwaway key; the sign-record checks, the preflight gate and every fail-closed path are release-draft-assets and release-index tooling tests, and release-signing-preflight.yml proves the real key on main before signing may run."
       },
       "published": {
