@@ -1449,8 +1449,8 @@ export function e2eImageCommands(root = REPOSITORY) {
 
 /**
  * The Go sources of the Docker E2E image. The selector job installs no Go toolchain, so this follows
- * every import in the files themselves and ignores build constraints: it can hold more packages
- * than `go list`, never fewer (checkE2eImageSources, run by Code quality).
+ * every import in the files themselves and ignores build constraints. Code quality compares it with
+ * `go list` (checkE2eImageSources).
  */
 export function readE2eImageSources(root = REPOSITORY) {
   const packages = new Set(e2eImageCommands(root).map((command) => posix.join('go', command)));
@@ -1478,36 +1478,66 @@ export function readE2eImageSources(root = REPOSITORY) {
 
 /**
  * The packages of this repository that `go list` finds in the image's build. It never downloads:
- * Code quality restores no Go modules, and a third-party package cannot lead back to this one, so
- * `-e` may leave those unresolved. Go still prints `go: downloading` for each; nothing else passes.
+ * Code quality restores no Go modules, so `-e` leaves third-party packages unresolved. Only that
+ * exact error is allowed, and never on a package of this repository.
  */
 export function listE2eImagePackages(root = REPOSITORY, run = runPackedCommand) {
-  const offline = (command, [list, ...args], options) => {
-    const env = {
-      ...options.env,
-      GOFLAGS: '-mod=readonly',
-      GOPROXY: 'off',
-      GOTOOLCHAIN: 'local',
-      GOWORK: 'off',
-    };
-    try {
-      return run(command, [list, '-e', ...args], { ...options, env });
-    } catch (error) {
-      const { status, stdout, stderr = '' } = error.cause ?? {};
-      if (status === 0 && /^(?:go: downloading \S+ \S+\n)+$/.test(stderr)) return stdout;
-      throw error;
-    }
-  };
-  return readGoTmtSources(root, offline, undefined, e2eImageCommands(root)).packages;
+  let output;
+  try {
+    output = run(
+      'go',
+      [
+        'list',
+        '-e',
+        '-deps',
+        '-tags',
+        'nativecompat',
+        '-json=ImportPath,Error,DepsErrors',
+        ...e2eImageCommands(root),
+      ],
+      {
+        cwd: resolve(root, 'go'),
+        env: {
+          ...process.env,
+          CGO_ENABLED: '0',
+          GOFLAGS: '-mod=readonly',
+          GOPROXY: 'off',
+          GOTOOLCHAIN: 'local',
+          GOWORK: 'off',
+        },
+        timeoutMs: 120_000,
+        maxBuffer: 16 * 1024 * 1024,
+      }
+    );
+  } catch (error) {
+    // Go still announces each download it then refuses to make.
+    const { status, stdout, stderr = '' } = error.cause ?? {};
+    if (status !== 0 || !/^(?:go: downloading \S+ \S+\n)+$/.test(stderr)) throw error;
+    output = stdout;
+  }
+  const packages = [];
+  for (const text of output.split(/\n(?=\{)/)) {
+    const { ImportPath: name, Error: own, DepsErrors: inherited = [] } = JSON.parse(text);
+    const ours = `${name}/`.startsWith(GO_MODULE);
+    const broken = [...(own ? [own] : []), ...inherited].find(
+      (error) =>
+        (ours && error === own) || !error.Err?.endsWith('module lookup disabled by GOPROXY=off')
+    );
+    if (broken) throw new Error(`go list could not resolve ${name}: ${broken.Err}`);
+    if (ours) packages.push(posix.join('go', name.slice(GO_MODULE.length)));
+  }
+  return packages;
 }
 
-/** Fails when `go list` reports a package the image sources miss. */
+/** Fails unless `go list` and the image sources name exactly the same packages. */
 export function checkE2eImageSources(root = REPOSITORY, list = listE2eImagePackages) {
-  const sources = readE2eImageSources(root);
+  const { packages } = readE2eImageSources(root);
   const listed = list(root);
-  const missing = listed.filter((dir) => !sources.packages.includes(dir));
+  const missing = listed.filter((dir) => !packages.includes(dir));
   if (missing.length > 0)
     throw new Error(`Docker E2E selection misses Go packages: ${missing.join(', ')}`);
+  const unlisted = packages.filter((dir) => !listed.includes(dir));
+  if (unlisted.length > 0) throw new Error(`go list did not report: ${unlisted.join(', ')}`);
   return listed.length;
 }
 

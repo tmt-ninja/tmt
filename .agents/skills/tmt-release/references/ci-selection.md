@@ -225,7 +225,7 @@ file or an existing Go source in `go/cmd` or `go/internal` outside the packages 
 builds. Embedded, deleted, module, test-data and unknown paths run it, and so does an unreadable
 source list. The selector job has no Go toolchain, so `readE2eImageSources` follows the imports
 from the commands named in the E2E Dockerfile and `build-cli.sh`. Code quality runs
-`ci-scope.mjs check-e2e-sources`, which fails if `go list` reports a package that list misses.
+`ci-scope.mjs check-e2e-sources`, which fails unless an offline `go list` names the same packages.
 The skip relies on CI's `TMT_E2E_ADAPTER_TESTS=0`. `Docker E2E` and `Native package matrix` accept
 skipped shards only for an explicit `false`, and then require all three to be skipped. A main push
 reruns E2E that its merge group skipped.

@@ -6284,33 +6284,70 @@ describe('Docker E2E selection', () => {
     );
   });
 
-  it('lists the image packages offline and accepts only download notices', () => {
-    const root = fileURLToPath(new URL('../../../', import.meta.url));
-    const stdout = e2eImageCommands()
-      .map((command) =>
-        JSON.stringify({
-          Dir: path.join(root, 'go', command),
-          Module: { Path: 'github.com/tmt-ninja/tmt/go' },
-        })
-      )
-      .join('\n');
-    const list = (cause?: { status: number; stderr: string }) =>
-      listE2eImagePackages(root, (_command, args, { env }) => {
+  it('fails when go list reports fewer packages than the selection holds', () => {
+    expect(() => checkE2eImageSources(undefined, () => sources.packages.slice(1))).toThrow(
+      `go list did not report: ${sources.packages[0]}`
+    );
+  });
+
+  describe('offline go list', () => {
+    const module = 'github.com/tmt-ninja/tmt/go';
+    const offline = { Err: 'module lookup disabled by GOPROXY=off' };
+    const notice = 'go: downloading golang.org/x/term v0.48.0\n';
+    type Row = { ImportPath: string; Error?: object; DepsErrors?: object[] };
+    const healthy: Row[] = [
+      { ImportPath: 'golang.org/x/term', Error: offline },
+      { ImportPath: `${module}/internal/cli`, DepsErrors: [offline] },
+      { ImportPath: `${module}/cmd/tmt`, DepsErrors: [offline] },
+    ];
+    const list = (rows: Row[], cause?: { status: number; stderr: string }) => {
+      const stdout = rows.map((row) => JSON.stringify(row, null, '\t')).join('\n');
+      return listE2eImagePackages(undefined, (_command, args, { env }) => {
         expect(args.slice(0, 2)).toEqual(['list', '-e']);
         expect(env).toMatchObject({ GOPROXY: 'off', GOTOOLCHAIN: 'local' });
         if (cause) throw new Error('go list', { cause: { ...cause, stdout } });
         return stdout;
       });
-    const packages = e2eImageCommands().map((command) => path.posix.join('go', command));
-    expect(list()).toEqual(packages);
-    const notice = 'go: downloading golang.org/x/term v0.48.0\n';
-    expect(list({ status: 0, stderr: notice })).toEqual(packages);
-    for (const cause of [
-      { status: 1, stderr: notice },
-      { status: 0, stderr: `${notice}go: warning\n` },
-      { status: 0, stderr: '' },
-    ])
-      expect(() => list(cause)).toThrow('go list');
+    };
+
+    it('accepts third-party packages that were not downloaded, and only download notices', () => {
+      const packages = ['go/internal/cli', 'go/cmd/tmt'];
+      expect(list(healthy)).toEqual(packages);
+      expect(list(healthy, { status: 0, stderr: notice })).toEqual(packages);
+      for (const cause of [
+        { status: 1, stderr: notice },
+        { status: 0, stderr: `${notice}go: warning\n` },
+        { status: 0, stderr: '' },
+      ])
+        expect(() => list(healthy, cause)).toThrow('go list');
+    });
+
+    it.each<[string, Row]>([
+      [
+        'a missing import of this module, which go blames on the proxy',
+        {
+          ImportPath: `${module}/internal/nothere`,
+          Error: { Err: 'connectrpc.com/connect@v1.21.1: module lookup disabled by GOPROXY=off' },
+        },
+      ],
+      [
+        'a file of this module that does not parse',
+        { ImportPath: `${module}/internal/home`, Error: { Err: 'string literal not terminated' } },
+      ],
+      [
+        'any other dependency error',
+        { ImportPath: `${module}/internal/home`, DepsErrors: [offline, { Err: 'import cycle' }] },
+      ],
+      [
+        'a third-party package broken for another reason',
+        { ImportPath: 'golang.org/x/sys', Error: { Err: 'missing go.sum entry' } },
+      ],
+    ])('fails for %s', (_reason, row) => {
+      for (const cause of [undefined, { status: 0, stderr: notice }])
+        expect(() => list([...healthy, row], cause)).toThrow(
+          `go list could not resolve ${row.ImportPath}`
+        );
+    });
   });
 
   it.each([
