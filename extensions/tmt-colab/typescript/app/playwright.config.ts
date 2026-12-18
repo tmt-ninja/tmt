@@ -21,8 +21,9 @@ const build =
 export default defineConfig({
   testDir: './e2e',
   // Both workers share a file's tests, so a long file never leaves one idle (#8192). A test must
-  // not need another test of its file; a file with shared setup opts out with
-  // `test.describe.configure({ mode: 'default' })` and runs in order on one worker.
+  // not need another test of its file. A file with a `beforeAll` is cut in two halves, and each
+  // half runs the hook for itself. Only a file whose setup must happen once, such as a native door,
+  // opts out with `test.describe.configure({ mode: 'default' })`.
   fullyParallel: true,
   workers: 2,
   retries: 0,

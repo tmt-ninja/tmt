@@ -18,9 +18,6 @@ const policy = [
 ].join('; ');
 
 // Every chunk, sealed, as a standalone copy carries it (#6085).
-// One setup serves every test of this file: they run in order on one worker (#8192).
-test.describe.configure({ mode: 'default' });
-
 let runtime = '';
 let theme = '';
 test.beforeAll(() => {
