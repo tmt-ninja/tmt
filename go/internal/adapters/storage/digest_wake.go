@@ -2,7 +2,6 @@ package storage
 
 import (
 	"context"
-	"math"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -57,20 +56,39 @@ func (s *Storage) WakePending(ctx context.Context, id core.IdentityID) (bool, er
 	return err == nil && pending, err
 }
 
-const digestOpensIdle = `NOT (i.source='result' AND EXISTS(SELECT 1 FROM quiet_responses q WHERE q.request_id=i.request_id))`
-
-// DigestHeldWakes is a flush preflight. Quiet replies can join a batch or
-// turn boundary but cannot open an idle delivery by themselves.
+// DigestHeldWakes checks both idle delivery paths without consuming a wake.
 func (s *Storage) DigestHeldWakes(ctx context.Context, q core.DigestDueQuery) (bool, error) {
-	if q.NowMs == 0 || q.NowMs > math.MaxInt64 {
+	if !safeTime(q.NowMs) {
 		return false, digestInvalid()
 	}
+	cal, err := s.loadDigestCalendar(ctx)
+	if err != nil {
+		return false, err
+	}
 	var wakes bool
-	err := s.transact(ctx, true, func(r records) error {
-		return r.one(`SELECT EXISTS(SELECT 1 FROM focus_items i JOIN request_attempts a USING(request_id)
-			WHERE i.identity_id=?1 AND i.checklist_id IS NULL AND a.retention_expires_at_ms>?2
-			AND `+digestOpensIdle+`)`,
-			q.IdentityID, int64(q.NowMs)).Scan(&wakes)
+	err = s.transact(ctx, true, func(r records) error {
+		identity, err := digestIdentity(r, q.IdentityID)
+		if err != nil {
+			return err
+		}
+		policy, err := digestPolicy(r, q.IdentityID)
+		if err != nil {
+			return err
+		}
+		e, err := digestEligibilityFor(r, identity, policy, cal, core.DigestOpportunityIdle, q.NowMs)
+		if err != nil {
+			return err
+		}
+		count, err := digestWakeableCount(r, q.IdentityID, e, q.NowMs)
+		if err != nil {
+			return err
+		}
+		if count > 0 {
+			wakes = true
+			return nil
+		}
+		wakes, _, err = digestWakeRelease(r, q, cal)
+		return err
 	})
 	return err == nil && wakes, err
 }
@@ -110,37 +128,47 @@ func (s *Storage) WakeReleased(ctx context.Context, q core.DigestDueQuery) (bool
 	}
 	var released bool
 	err = s.transact(ctx, false, func(r records) error {
-		marker, err := readDigestWakeMarker(r, q.IdentityID)
-		if err != nil || marker == nil || marker.checklist != nil {
-			return err
-		}
-		identity, err := r.Identities().FindByID(q.IdentityID)
-		if err != nil {
-			return err
-		}
-		user, err := digestIsUser(r, q.IdentityID)
-		if err != nil {
-			return err
-		}
-		if identity == nil || user {
+		ready, clear, err := digestWakeRelease(r, q, cal)
+		released = ready
+		if err == nil && clear {
 			return clearUnclaimedWake(r, q.IdentityID)
 		}
-		classes, err := eligibleDigestWakeClasses(r, q.IdentityID, marker.classes, q.NowMs)
-		if err != nil {
-			return err
-		}
-		if classes == 0 {
-			return clearUnclaimedWake(r, q.IdentityID)
-		}
-		receiving, err := resolveDigestReceiving(r, identity, cal, q.NowMs)
-		if err != nil || receiving.mode == "" {
-			return err
-		}
-		allowed, err := releasedDigestClasses(r, q.IdentityID, receiving.mode, q.NowMs)
-		released = classes&allowed != 0
 		return err
 	})
 	return err == nil && released, err
+}
+
+// Only the wake scanner may remove an obsolete marker. Flush preflight
+// needs the same release decision in a read-only snapshot.
+func digestWakeRelease(r records, q core.DigestDueQuery, cal digestCalendar) (released, clear bool, err error) {
+	marker, err := readDigestWakeMarker(r, q.IdentityID)
+	if err != nil || marker == nil || marker.checklist != nil {
+		return false, false, err
+	}
+	identity, err := r.Identities().FindByID(q.IdentityID)
+	if err != nil {
+		return false, false, err
+	}
+	user, err := digestIsUser(r, q.IdentityID)
+	if err != nil {
+		return false, false, err
+	}
+	if identity == nil || user {
+		return false, true, nil
+	}
+	classes, err := eligibleDigestWakeClasses(r, q.IdentityID, marker.classes, q.NowMs)
+	if err != nil {
+		return false, false, err
+	}
+	if classes == 0 {
+		return false, true, nil
+	}
+	receiving, err := resolveDigestReceiving(r, identity, cal, q.NowMs)
+	if err != nil || receiving.mode == "" {
+		return false, false, err
+	}
+	allowed, err := releasedDigestClasses(r, q.IdentityID, receiving.mode, q.NowMs)
+	return classes&allowed != 0, false, err
 }
 
 func clearUnclaimedWake(r records, id core.IdentityID) error {

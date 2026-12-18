@@ -362,6 +362,10 @@ func TestQuietReplyJoinsOrdinaryHeldReplyWithoutChangingReplay(t *testing.T) {
 	if _, hint, err := service.SubmitQuietResponseWithHint(ctx, ordinary, nil); err != nil || hint != nil {
 		t.Fatalf("quiet replay of ordinary final: %+v %v", hint, err)
 	}
+	if wakes, err := store.DigestHeldWakes(ctx, query); err != nil || wakes {
+		t.Fatalf("held companion opened a delivery before release: %t %v", wakes, err)
+	}
+	query.NowMs = 30001
 	if wakes, err := store.DigestHeldWakes(ctx, query); err != nil || !wakes {
 		t.Fatalf("ordinary held final did not open a delivery: %t %v", wakes, err)
 	}
@@ -379,4 +383,47 @@ func enqueueQuietReplyFixture(t *testing.T, service *RequestService, in core.Pre
 		t.Fatalf("enqueued attempt: %+v %v", prepared, err)
 	}
 	return core.SubmitResponse{RequestID: in.RequestID, Receipt: prepared.Receipt, Body: "Done"}
+}
+
+func TestQuietReplyWaitsForEligibleCompanion(t *testing.T) {
+	parallelStorageFixture(t)
+	ctx := t.Context()
+	store := holdStorageFixture(t)
+	clock := &requestClock{ms: 10000}
+	service := NewRequestService(store, clock)
+	in := holdRequest()
+	in.Originator.IdentityID, in.Recipient, in.Route.Recipient = in.Recipient, in.Originator.IdentityID, in.Originator.IdentityID
+	in.Wait = false
+	quiet := enqueueQuietReplyFixture(t, service, in)
+	if _, _, err := service.SubmitQuietResponseWithHint(ctx, quiet, nil); err != nil {
+		t.Fatal(err)
+	}
+	clock.ms = 21000
+	low := optIntoRequestHold(holdRequest())
+	low.RequestID, low.AttemptID = noticeTestID, core.AttemptID("a_"+string(noticeTestID))
+	low.Wait, low.Kind = false, core.RequestKindAnnouncement
+	low.DeliveryPolicy.Priority, low.DeliveryPolicy.LowIntervalMs = "low", 600000
+	if p, err := service.Enqueue(ctx, low); err != nil || p.DigestUntilMs == nil || *p.DigestUntilMs != 600000 {
+		t.Fatalf("low: %+v %v", p, err)
+	}
+	for _, tc := range []struct{ at, due uint64 }{{599999, 0}, {600000, 2}} {
+		stats, err := store.ReadStats(ctx, core.DigestIdentityQuery{IdentityIDs: []core.IdentityID{bindingOwnerID}, NowMs: tc.at})
+		if err != nil || len(stats) != 1 || stats[0].HeldCount != 2 || stats[0].DueCount != tc.due {
+			t.Fatalf("stats at %d: %+v %v", tc.at, stats, err)
+		}
+		if wakes, err := store.DigestHeldWakes(ctx, core.DigestDueQuery{IdentityID: bindingOwnerID, NowMs: tc.at}); err != nil || wakes != (tc.due > 0) {
+			t.Errorf("wake at %d: %t %v", tc.at, wakes, err)
+		}
+	}
+	// A marker alone cannot turn the low announcement into a released summary.
+	if _, err := store.db.ExecContext(ctx, "INSERT INTO orchestration_pending_wakes(identity_id,released_classes,released_at_ms) VALUES (?,1,?)", bindingOwnerID, 599999); err != nil {
+		t.Fatal(err)
+	}
+	if wakes, err := store.DigestHeldWakes(ctx, core.DigestDueQuery{IdentityID: bindingOwnerID, NowMs: 599999}); err != nil || wakes {
+		t.Fatalf("marker bypassed eligibility: %t %v", wakes, err)
+	}
+	if pending, err := store.WakePending(ctx, bindingOwnerID); err != nil || !pending {
+		t.Fatalf("preflight consumed marker: %t %v", pending, err)
+	}
+
 }

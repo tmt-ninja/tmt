@@ -227,10 +227,16 @@ func TestRequestHoldQueuesAtomicallyAndSnapshotsStoredActivity(t *testing.T) {
 	}
 
 	q := core.DigestDueQuery{IdentityID: bindingOwnerID, NowMs: 19999}
+	if wakes, err := store.DigestHeldWakes(ctx, q); err != nil || wakes {
+		t.Fatalf("preflight bypassed focus: %t %v", wakes, err)
+	}
 	if released, err := store.WakeReleased(ctx, q); err != nil || released {
 		t.Fatalf("ordinary wakes in focus: %t %v", released, err)
 	}
 	q.NowMs = 20000
+	if wakes, err := store.DigestHeldWakes(ctx, q); err != nil || !wakes {
+		t.Fatalf("preflight lost released summary: %t %v", wakes, err)
+	}
 	if released, err := store.WakeReleased(ctx, q); err != nil || !released {
 		t.Fatalf("expired focus releases: %t %v", released, err)
 	}

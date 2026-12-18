@@ -106,6 +106,15 @@ func digestSelectedCount(r records, id core.IdentityID, e digestEligibility, now
 	return count, err
 }
 
+// A quiet result may join a batch but cannot open one. Test the
+// selected range, including its opportunity, watermark and priority gates.
+func digestWakeableCount(r records, id core.IdentityID, e digestEligibility, now uint64) (uint64, error) {
+	const opens = `NOT (i.source='result' AND EXISTS(SELECT 1 FROM quiet_responses q WHERE q.request_id=i.request_id))`
+	var count uint64
+	err := r.one("SELECT CASE WHEN MAX("+opens+") THEN COUNT(*) ELSE 0 END"+e.selectedFrom(), id, e.through, now).Scan(&count)
+	return count, err
+}
+
 func (s *Storage) ReadStats(ctx context.Context, q core.DigestIdentityQuery) ([]core.DigestStats, error) {
 	if !safeTime(q.NowMs) || len(q.IdentityIDs) == 0 || len(q.IdentityIDs) > 256 {
 		return nil, digestInvalid()
@@ -149,10 +158,7 @@ func (read *digestEligibilityReader) stats(r records, identity *core.Identity, c
 	if err != nil {
 		return stats, err
 	}
-	// A quiet result may ride with an eligible idle batch, but cannot
-	// open one. Keep the full selection available to turn-boundary claims.
-	err = r.one("SELECT CASE WHEN MAX("+digestOpensIdle+") THEN COUNT(*) ELSE 0 END"+eligible.selectedFrom(),
-		id, eligible.through, now).Scan(&stats.DueCount)
+	stats.DueCount, err = digestWakeableCount(r, id, eligible, now)
 	if err != nil {
 		return stats, err
 	}
