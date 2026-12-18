@@ -9,7 +9,6 @@ import {
   requireValue,
 } from '@tmt/colab-client';
 import { Connection } from './connection.js';
-import { classify } from './connection-state.js';
 import {
   type JsonValue,
   type OwnRoot,
@@ -336,13 +335,16 @@ export class Writer {
       throw error;
     }
   }
-  /** Runs one step of a write, once more on the replacement when its connection is replaced. */
+  /** Runs one step of a write, once more on the replacement when its connection is replaced. What
+   * the step fails with does not matter: closing a connection wipes its keys, so a step caught
+   * halfway can fail on any of its checks. Only a refusal is an answer, which closes a link
+   * session's connection too: its sender is told, and nothing is sent for them. */
   async #surviving<T>(step: (c: Connection) => Promise<T>): Promise<T> {
     const c = await this.connection();
     try {
       return await step(c);
     } catch (error) {
-      if (!(error instanceof Error) || classify(error).recovery !== 'resync') throw error;
+      if (c.active || error instanceof OwnAppendRefused) throw error;
       const replacement = await this.connection();
       if (replacement === c) throw error;
       return await step(replacement);
