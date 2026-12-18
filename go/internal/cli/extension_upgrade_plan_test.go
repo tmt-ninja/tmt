@@ -250,8 +250,11 @@ func TestExtensionUpgradePlanProcessWithoutDiscovery(t *testing.T) {
 		before := snapshotInstallFixture(t, world)
 		body := runSetupFixtureCommand(t, world, env, core, 0, "__native-upgrade-extensions", "--plan", "--json")
 		var plan struct {
-			Products []struct{ Product, Status string }
-			Pending  []json.RawMessage
+			Products []struct {
+				Product, Status string
+				Error           struct{ Code string }
+			}
+			Pending []json.RawMessage
 		}
 		if err := json.Unmarshal(body, &plan); err != nil || plan.Products == nil || len(plan.Pending) != 0 || !inventory && len(plan.Products) != 0 {
 			t.Fatalf("plan (inventory %t) = %s (%v)", inventory, body, err)
@@ -260,9 +263,13 @@ func TestExtensionUpgradePlanProcessWithoutDiscovery(t *testing.T) {
 			if len(plan.Products) != 3 {
 				t.Fatalf("inventory plan = %s", body)
 			}
-			for i, product := range []string{"ops", "remote", "colab"} {
-				if plan.Products[i].Product != product || plan.Products[i].Status != "failed" {
-					t.Fatalf("inventory row %d = %s", i, body)
+			for i, want := range [][3]string{
+				{"ops", "skippedPinned", ""},
+				{"remote", "failed", "EXTENSION_INSTALLATION_INVALID"},
+				{"colab", "failed", "EXTENSION_INSTALLATION_INVALID"},
+			} {
+				if row := plan.Products[i]; row.Product != want[0] || row.Status != want[1] || row.Error.Code != want[2] {
+					t.Fatalf("inventory row %d = %s, want %q", i, body, want)
 				}
 			}
 		}
