@@ -368,8 +368,12 @@ print the bounded private-JSON summary.
 On main, `test:stress` runs large page compaction, idle tab and connection soak
 with one Chromium worker. Monday shares the 05:23 UTC weekly build. The other
 six days run stress at 02:37 UTC without the weekly matrix. The job checks the
-same binary digests as acceptance and keeps traces private. Only the scheduled
-failure reporter can write the tracking issue.
+same binary digests as acceptance and keeps traces private. A manual main run
+without inputs includes stress for nightly recovery. Every scheduled main job feeds
+one reporter. It records failing jobs and up to three spec locations per job,
+comments on recovery and leaves closure to a person. Dispatching with
+`report_fixture=true` deliberately fails selection and exercises a separate
+rehearsal issue without running browsers.
 
 ## Gate-time budgets
 

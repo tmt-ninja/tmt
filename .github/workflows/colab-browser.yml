@@ -1,5 +1,5 @@
 name: Colab browser verification
-run-name: ${{ inputs.release_cut && format('Colab release cut {0}', inputs.release_cut) || '' }}
+run-name: ${{ inputs.report_fixture && 'Colab nightly report rehearsal' || inputs.release_cut && format('Colab release cut {0}', inputs.release_cut) || github.event_name == 'workflow_dispatch' && 'Colab nightly recovery' || '' }}
 
 # Advisory evidence for L1 acceptance and the app component specs; never part of the required CI aggregates.
 # Release cuts dispatch the Linux suite for the exact cut SHA, isolated by run ID.
@@ -12,6 +12,10 @@ on:
     - cron: '37 2 * * 0,2-6'
   workflow_dispatch:
     inputs:
+      report_fixture:
+        description: Fail with a synthetic spec location and exercise the isolated rehearsal issue
+        type: boolean
+        default: false
       release_cut:
         description: Exact main commit requested by the release cut
         required: false
@@ -37,6 +41,11 @@ jobs:
       colab_served: ${{ steps.scope.outputs.colab_served || 'false' }}
       colab_acceptance: ${{ steps.scope.outputs.colab_acceptance || 'false' }}
     steps:
+      - name: Simulate a failing nightly without running browser jobs
+        if: inputs.report_fixture
+        run: |
+          echo '1) stress/rehearsal.spec.ts:42:7 › synthetic failure'
+          exit 1
       - name: Verify the dispatched release commit
         if: inputs.release_cut != ''
         env:
@@ -181,7 +190,7 @@ jobs:
 
   colab-webkit-macos:
     name: Colab WebKit conformance (macOS)
-    if: github.event.schedule == '23 5 * * 1' || (github.event_name == 'workflow_dispatch' && !inputs.release_cut)
+    if: github.event.schedule == '23 5 * * 1' || (github.event_name == 'workflow_dispatch' && !inputs.release_cut && !inputs.report_fixture)
     concurrency:
       group: colab-browser-webkit-macos-${{ github.ref }}
       cancel-in-progress: false
@@ -313,7 +322,7 @@ jobs:
     name: Colab real executables (built once)
     needs: changes
     if: >-
-      !cancelled() && (
+      !cancelled() && !inputs.report_fixture && (
       (github.event.action != 'labeled' && needs.changes.outputs.colab_served == 'true') ||
       github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'pull_request' && github.event.action != 'labeled' && github.event.action != 'unlabeled' &&
@@ -552,7 +561,7 @@ jobs:
   colab-stress:
     name: Colab nightly real-binary stress (Chromium)
     needs: colab-binaries
-    if: github.event_name == 'schedule' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'schedule' && github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !inputs.release_cut && !inputs.report_fixture)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -585,9 +594,53 @@ jobs:
         working-directory: typescript
         run: pnpm --filter @tmt/colab-app --fail-if-no-match test:stress --workers=1 --output "$RUNNER_TEMP/colab-stress-private"
 
-  report-stress:
-    needs: [colab-binaries, colab-stress]
-    if: failure() && github.event_name == 'schedule' && github.ref == 'refs/heads/main'
+  nightly-details:
+    needs: [changes, colab-browser, colab-webkit-macos, colab-app, colab-binaries, colab-served, colab-acceptance, colab-stress]
+    if: &report-event >-
+      !cancelled() && ((github.event_name == 'schedule' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_dispatch' && inputs.report_fixture))
+    permissions:
+      actions: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    outputs:
+      failed: ${{ contains(needs.*.result, 'failure') }}
+      details: ${{ steps.jobs.outputs.details }}
+    steps:
+      - id: jobs
+        if: contains(needs.*.result, 'failure')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # Never forward log text, test titles, traces or assertion payloads.
+          endpoint="repos/$GITHUB_REPOSITORY/actions"
+          jobs=$(gh api "$endpoint/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
+            --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out") | [.id, .name] | @tsv')
+          test -n "$jobs"
+          {
+            echo 'details<<END_JOBS'
+            while IFS=$'\t' read -r id name; do
+              printf -- '- %s' "$name"
+              if locations=$(gh api --allow-escape-sequences "$endpoint/jobs/$id/logs" |
+                perl -pe 's/\e\[[0-9;]*[a-zA-Z]//g' |
+                grep -E ' (✘ +[0-9]+|[0-9]+\)) ' |
+                grep -Eo '[A-Za-z0-9_-]+\.spec\.tsx?:[0-9]+(:[0-9]+)?' |
+                awk '!seen[$0]++ && ++n <= 3' | paste -sd ' ' -); then
+                printf ' — %s' "$locations"
+              fi
+              echo
+            done <<< "$jobs"
+            echo END_JOBS
+          } >> "$GITHUB_OUTPUT"
+
+  report-nightly:
+    needs: nightly-details
+    if: *report-event
     permissions:
       issues: write
     uses: ./.github/workflows/report-scheduled-failure.yml
+    with:
+      failed: ${{ needs.nightly-details.result != 'success' || needs.nightly-details.outputs.failed != 'false' }}
+      details: ${{ needs.nightly-details.outputs.details }}
+      rehearsal: ${{ inputs.report_fixture || false }}

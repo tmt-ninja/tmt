@@ -1,37 +1,61 @@
 name: Report scheduled CI failure
 on:
   workflow_call:
+    inputs:
+      failed:
+        type: boolean
+        default: true
+      details:
+        type: string
+      rehearsal:
+        type: boolean
+        default: false
 
 permissions: {}
 
 jobs:
   report:
-    if: github.event_name == 'schedule' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'schedule' && github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.workflow == 'Colab browser verification' && inputs.rehearsal)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     concurrency: scheduled-failure-${{ github.workflow }}
     permissions:
       issues: write
     steps:
-      - name: Record the latest failed audit in one tracking issue
+      - name: Record the latest audit in one tracking issue
         env:
+          FAILED: ${{ inputs.failed }}
+          DETAILS: ${{ inputs.details }}
+          REHEARSAL: ${{ inputs.rehearsal }}
           AUDIT: ${{ github.workflow }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           case "$AUDIT" in
             go) title='Nightly Go race failing on main'; marker='<!-- nightly-go-race -->' ;;
-            'Colab browser verification') title='Nightly Colab stress failing on main'; marker='<!-- nightly-colab-stress -->' ;;
+            'Colab browser verification') title='Nightly Colab browser verification failing on main'; marker='<!-- nightly-colab-stress -->' ;;
             *) echo "Unknown scheduled audit" >&2; exit 1 ;;
           esac
+          if [ "$REHEARSAL" = true ]; then
+            title='[Rehearsal] Colab nightly failure reporting'
+            marker='<!-- nightly-colab-rehearsal -->'
+          fi
           run="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
           body="$marker
-          Latest failure on main at $GITHUB_SHA. [Inspect the failed jobs]($run)."
+          Latest failure on $GITHUB_REF_NAME at $GITHUB_SHA. [Inspect the failed jobs]($run).
+
+          $DETAILS"
           endpoint="repos/$GITHUB_REPOSITORY/issues"
-          number=$(gh api --paginate "$endpoint?state=all&creator=github-actions%5Bbot%5D&per_page=100" |
+          state=all
+          if [ "$FAILED" = false ]; then state=open; fi
+          number=$(gh api --paginate "$endpoint?state=$state&creator=github-actions%5Bbot%5D&per_page=100" |
             jq -r --arg marker "$marker" '.[] | select(.pull_request == null and (.body // "" | startswith($marker))) | .number' | sort -n | sed -n '1p')
-          if [ -n "$number" ]; then
-            gh api --method PATCH "$endpoint/$number" -f state=open -f body="$body" --silent
+          if [ "$FAILED" = false ]; then
+            if [ -n "$number" ]; then
+              gh api --method POST "$endpoint/$number/comments" -f body="[Nightly passed]($run) at $GITHUB_SHA. Please review before closing." --silent
+            fi
+          elif [ -n "$number" ]; then
+            gh api --method PATCH "$endpoint/$number" -f state=open -f title="$title" -f body="$body" --silent
           else
             gh api --method POST "$endpoint" -f title="$title" -f body="$body" --silent
           fi

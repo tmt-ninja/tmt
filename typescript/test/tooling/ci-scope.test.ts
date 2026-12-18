@@ -5151,7 +5151,7 @@ describe('required CI gate', () => {
     expect(macos).toContain('name: colab-webkit-macos-results');
     const admission = macos.match(/^ {4}if: (.+)$/m)?.[1];
     expect(admission).toBe(
-      "github.event.schedule == '23 5 * * 1' || (github.event_name == 'workflow_dispatch' && !inputs.release_cut)"
+      "github.event.schedule == '23 5 * * 1' || (github.event_name == 'workflow_dispatch' && !inputs.release_cut && !inputs.report_fixture)"
     );
     const admitted = new Function('github', 'inputs = {}', `return (${admission})`);
     expect(
@@ -5188,7 +5188,7 @@ describe('required CI gate', () => {
     // One job builds what the served and acceptance jobs run (#6938 CI step 1); they never build.
     const binaries = job('colab-binaries');
     expect(binaries).toContain('needs: changes');
-    expect(binaries).toMatch(/^ {4}if: >-\n {6}!cancelled\(\) && \(\n/m);
+    expect(binaries).toMatch(/^ {4}if: >-\n {6}!cancelled\(\) && !inputs.report_fixture && \(\n/m);
     expect(binaries).toContain(
       "(github.event.action != 'labeled' && needs.changes.outputs.colab_served == 'true') ||"
     );
@@ -5396,11 +5396,29 @@ describe('required CI gate', () => {
       'pnpm --filter @tmt/colab-app --fail-if-no-match test:stress --workers=1'
     );
     expect(stress).not.toMatch(/issues: write|upload-artifact|test:acceptance|cache\/save/);
-    const report = job('report-stress');
-    expect(report).toContain('needs: [colab-binaries, colab-stress]');
-    expect(report).toContain(
-      "if: failure() && github.event_name == 'schedule' && github.ref == 'refs/heads/main'"
+    expect(stress).toContain(
+      "(github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !inputs.release_cut && !inputs.report_fixture)"
     );
+    expect(workflow).toContain(
+      "github.event_name == 'workflow_dispatch' && 'Colab nightly recovery'"
+    );
+    const details = job('nightly-details');
+    const jobs = [...workflow.split('\njobs:\n')[1]!.matchAll(/^  ([a-z-]+):$/gm)]
+      .map((m) => m[1])
+      .filter((id) => !['nightly-details', 'report-nightly'].includes(id));
+    expect(details).toContain(`needs: [${jobs.join(', ')}]`);
+    expect(details).toContain(`if: &report-event >-
+      !cancelled() && ((github.event_name == 'schedule' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_dispatch' && inputs.report_fixture))`);
+    expect(details).toContain("failed: ${{ contains(needs.*.result, 'failure') }}");
+    expect(details).toContain('permissions:\n      actions: read');
+    expect(details).toContain('/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100');
+    const report = job('report-nightly');
+    expect(report).toContain('needs: nightly-details\n    if: *report-event');
+    expect(report).toContain(
+      "needs.nightly-details.result != 'success' || needs.nightly-details.outputs.failed != 'false'"
+    );
+    expect(workflow.match(/issues: write/g)).toHaveLength(1);
     expect(report).toContain('permissions:\n      issues: write');
     expect(report).toContain('uses: ./.github/workflows/report-scheduled-failure.yml');
     for (const consumer of [acceptance, served, stress]) {
