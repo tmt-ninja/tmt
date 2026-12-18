@@ -451,7 +451,7 @@
           "name:Draft immutable source cuts and dispatch their native gates",
           "uses:actions/upload-artifact@v4"
         ],
-        "sha256": "af5eed75633627de3a32971e1103862dc911b8e91616955bef2d41b5bfab0b2a",
+        "sha256": "321ecdb0e3a212bdc96fade044c5fef1d507c7bcbb2804cd1ab4006db6ed89dc",
         "releaseOnly": "Cadence, draft visibility and concurrent allocation/recovery admission depend on live main and release state, and the planner needs a token that sees drafts, which no pull request holds. The pure cut planner is tested pre-merge; the commit-title input that once broke it is checked on every pull request (#1643)."
       }
     },

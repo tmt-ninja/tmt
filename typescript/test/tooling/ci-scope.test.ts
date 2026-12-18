@@ -27,6 +27,7 @@ import { UNIT_CONSUMER_NAMES } from '../../scripts/unit-test-consumers.mjs';
 import {
   PROCESS_JOBS,
   MAIN_FULL_JOBS,
+  GO_TEST_SHARDS,
   admitMainFull,
   mainFullGatePasses,
   notifyMainFullFailure,
@@ -329,28 +330,64 @@ describe('complete trusted-main verification', () => {
       status: 'completed',
       conclusion: 'success',
     };
-    const names = [
-      'Go checks',
+    const wireStep = 'Lint, breaking-check and drift-check the wire contracts';
+    const goTests = GO_TEST_SHARDS.map((shard) => `Go tests (nativecompat, ${shard})`);
+    const gallery = [
+      'Design gallery audits (Chromium, shard 1/3)',
+      'Design gallery audits (Chromium, shard 2/3)',
+      'Design gallery audits (Chromium, shard 3/3)',
+      'Design gallery audits (Chromium, TUI docs)',
+    ];
+    // Jobs every selected merge group runs with the same work whatever its scope.
+    const anyScope = [
       'Native dependency notices',
-      'Native process shard 1/2',
-      'Native process shard 2/2',
+      'Code quality',
+      'Colab chrome spec (Chromium)',
+      ...gallery,
+      ...goTests,
+      'Go race',
       'Unit tests',
       'Retained tooling tests',
       'Shell and release subprocess tests',
-      'Packed install (Linux glibc + musl arm64)',
-      'Packed install (Linux glibc + musl x64)',
+      'Native process shard 1/2',
       'Docker E2E',
       'Docker E2E shard 1/3',
+      'Build native runtime (x86_64-unknown-linux-musl)',
+      'Build native runtime (aarch64-unknown-linux-musl)',
+    ];
+    // Jobs that only a full-scope merge group runs.
+    const fullOnly = [
+      'Go checks',
+      'Native process shard 2/2',
+      'Packed install (Linux glibc + musl arm64)',
+      'Packed install (Linux glibc + musl x64)',
       'Docker E2E shard 2/3',
       'Docker E2E shard 3/3',
     ];
-    const rows = names.map((name) => ({
+    type JobRow = {
+      name: string;
+      run_id: number;
+      head_sha: string;
+      status: string;
+      conclusion: string;
+      steps?: unknown;
+    };
+    const row = (name: string): JobRow => ({
       name,
       run_id: 100,
       head_sha: context.sha,
       status: 'completed',
       conclusion: 'success',
-    }));
+      steps:
+        name === 'Code quality'
+          ? [
+              { name: 'Check out repository', conclusion: 'success' },
+              { name: wireStep, conclusion: 'skipped' },
+            ]
+          : [],
+    });
+    const rows = [...fullOnly, ...anyScope].map(row);
+    const routes: string[] = [];
     function read(candidate = run, jobs = rows, count = jobs.length) {
       const output = capture();
       runCiScope(['main-admit'], {
@@ -364,6 +401,7 @@ describe('complete trusted-main verification', () => {
         stdout: output,
         stderr: capture(),
         request(route) {
+          routes.push(route);
           if (route === 'git/ref/heads/main') return { object: { sha: context.sha } };
           if (
             route ===
@@ -377,37 +415,99 @@ describe('complete trusted-main verification', () => {
       });
       return /^reused=(.*)$/m.exec(output.text())![1];
     }
+    const tokens = (reused: string) => reused.split('|').filter(Boolean).sort();
     const reused = read();
-    const ids = [
-      'go-checks',
+    // Two reads at most: the exact-SHA merge-group run and its attempt's jobs.
+    expect(routes.filter((route) => route.startsWith('actions/'))).toHaveLength(2);
+    // Partial tokens reuse the nativecompat half of a job that main still runs.
+    const partial = ['go-tests-nativecompat', 'go-race-nativecompat'];
+    const scopedIds = [
       'native-notices',
-      'native-process-shard-1',
-      'native-process-shard-2',
+      'code-quality',
+      'colab-chrome',
+      'browser-ui',
+      ...partial,
       'unit-tooling',
       'unit-release',
+    ];
+    const ids = [
+      ...scopedIds,
+      'go-checks',
       'packed-native-install',
+      'native-runtime-build',
+      'native-process-shard-1',
+      'native-process-shard-2',
       'docker-e2e',
       'docker-e2e-shard-1',
       'docker-e2e-shard-2',
       'docker-e2e-shard-3',
     ];
+    const jobIds = ids.filter((id) => !partial.includes(id));
+    expect(jobIds.every((id) => MAIN_FULL_JOBS.includes(id))).toBe(true);
     const workflow = readFileSync(
       new URL('../../../.github/workflows/ci.yml', import.meta.url),
       'utf8'
     );
+    const jobOf = (id: string) => workflow.split(`\n  ${id}:\n`)[1]!.split(/\n  [\w-]+:\n/)[0]!;
     for (const id of MAIN_FULL_JOBS) {
-      const job = workflow.split(`\n  ${id}:\n`)[1]!.split(/\n  [\w-]+:\n/)[0]!;
-      const condition = /^    if: (.*)$/m.exec(job)?.[1] ?? '';
-      expect(condition.includes('outputs.reused'), id).toBe(ids.includes(id));
-      if (ids.includes(id)) {
+      const condition = /^    if: (.*)$/m.exec(jobOf(id))?.[1] ?? '';
+      expect(condition.includes('outputs.reused'), id).toBe(jobIds.includes(id));
+      if (jobIds.includes(id)) {
         expect(condition).toContain(`!contains(needs.changes.outputs.reused, '|${id}|')`);
-        if (id !== 'docker-e2e')
+        // Code quality and the Docker E2E aggregate have no consumer besides complete-main.
+        if (!['docker-e2e', 'code-quality'].includes(id))
           expect(workflow).toContain(
             `needs.${id}.result == 'skipped' && contains(needs.changes.outputs.reused, '|${id}|') && 'success' || needs.${id}.result`
           );
       }
     }
-    expect(reused.split('|').filter(Boolean).sort()).toEqual(ids.sort());
+    // Main runs standalone Go tests alone when every nativecompat shard is reused.
+    const goTestsJob = jobOf('go-tests');
+    expect(goTestsJob).toContain(
+      `contains(needs.changes.outputs.reused, '|go-tests-nativecompat|') && '["standalone"]' || '["standalone","nativecompat"]'`
+    );
+    expect(/^ {8}shard:\n((?: {10}- [\w-]+\n)+)/m.exec(goTestsJob)![1]!.match(/[\w-]+$/gm)).toEqual(
+      GO_TEST_SHARDS
+    );
+    expect(jobOf('go-race')).toMatch(
+      /- name: Check shipped concurrency\n {8}if: \$\{\{ !contains\(needs\.changes\.outputs\.reused, '\|go-race-nativecompat\|'\) \}\}\n/
+    );
+    expect(jobOf('go-race')).toMatch(
+      /- name: Check standalone concurrency on main\n {8}if: github\.event_name != 'pull_request' && github\.event_name != 'merge_group'\n/
+    );
+    expect(tokens(reused)).toEqual([...ids].sort());
+
+    // A scoped merge group (no Go checks) proves only the jobs whose work ignores scope:
+    // its first native and Docker shards ran the scope's files, not the full inventory.
+    const scoped = anyScope.map(row);
+    expect(tokens(read(run, scoped))).toEqual([...scopedIds].sort());
+    expect(tokens(read(run, rows.slice(1)))).toEqual([...scopedIds].sort());
+    // Ops runs no Chromium, notices or wire work: what is left still counts.
+    expect(
+      tokens(
+        read(
+          run,
+          [
+            'Code quality',
+            ...goTests,
+            'Go race',
+            'Unit tests',
+            'Retained tooling tests',
+            'Shell and release subprocess tests',
+            'Native process shard 1/2',
+            'Docker E2E shard 1/3',
+            'Docker E2E',
+          ].map(row)
+        )
+      )
+    ).toEqual([
+      'code-quality',
+      'go-race-nativecompat',
+      'go-tests-nativecompat',
+      'unit-release',
+      'unit-tooling',
+    ]);
+
     for (const change of [
       { head_sha: 'b'.repeat(40) },
       { event: 'push' },
@@ -419,8 +519,53 @@ describe('complete trusted-main verification', () => {
     ])
       expect(read({ ...run, ...change })).toBe('');
     expect(read(run, rows, 101)).toBe('');
-    expect(read(run, rows.slice(1))).toBe('|native-notices|');
-    expect(read(run, [...rows, rows[2]])).not.toContain('|native-process-shard-1|');
+    expect(
+      read(run, [...rows, rows[fullOnly.length + anyScope.indexOf('Native process shard 1/2')]!])
+    ).not.toContain('|native-process-shard-1|');
+    // The Linux runtime feeds the packed installs and unit consumers: it stays on main
+    // whenever any one of them does.
+    for (const consumer of [
+      'Packed install (Linux glibc + musl arm64)',
+      'Packed install (Linux glibc + musl x64)',
+      'Retained tooling tests',
+    ]) {
+      const kept = read(
+        run,
+        rows.map((job) => (job.name === consumer ? { ...job, conclusion: 'failure' } : job))
+      );
+      expect(kept, consumer).not.toContain('|native-runtime-build|');
+    }
+    // One missing nativecompat shard or gallery entry keeps the whole job on main.
+    expect(
+      read(
+        run,
+        rows.filter((job) => job.name !== goTests[5])
+      )
+    ).not.toContain('go-tests');
+    expect(
+      read(
+        run,
+        rows.filter((job) => job.name !== gallery[3])
+      )
+    ).not.toContain('browser-ui');
+    // Main runs the wire step unconditionally: a merge group that ran it, or whose step
+    // evidence is missing or ambiguous, leaves Code quality to main.
+    const codeQuality = (steps: unknown) =>
+      read(
+        run,
+        rows.map((job) => (job.name === 'Code quality' ? { ...job, steps } : job))
+      );
+    for (const steps of [
+      [{ name: wireStep, conclusion: 'success' }],
+      [{ name: wireStep, conclusion: 'failure' }],
+      [],
+      undefined,
+      [
+        { name: wireStep, conclusion: 'skipped' },
+        { name: wireStep, conclusion: 'skipped' },
+      ],
+    ])
+      expect(codeQuality(steps), JSON.stringify(steps)).not.toContain('code-quality');
     for (const change of [
       { head_sha: 'b'.repeat(40) },
       { run_id: 101 },
@@ -429,27 +574,35 @@ describe('complete trusted-main verification', () => {
       { conclusion: 'skipped' },
       { status: 'queued' },
     ]) {
-      const partial = read(
+      const partialRows = read(
         run,
-        rows.map((row) => ({
-          ...row,
-          ...(row.name === 'Unit tests' || row.name.endsWith('arm64)') || row.name.endsWith('2/3')
+        rows.map((job) => ({
+          ...job,
+          ...(job.name === 'Unit tests' || job.name.endsWith('arm64)') || job.name.endsWith('2/3')
             ? change
             : {}),
         }))
       );
-      expect(partial).not.toMatch(/unit-|packed-|docker-/);
+      expect(partialRows).not.toMatch(/unit-|packed-|docker-|native-runtime-build/);
+      expect(partialRows).toContain('|go-tests-nativecompat|');
     }
+
     const needs = completeNeeds();
     needs.changes.outputs!.reused = reused;
-    for (const id of ids) needs[id].result = 'skipped';
+    for (const id of jobIds) needs[id].result = 'skipped';
     expect(mainFullGatePasses(context, needs)).toBe(true);
     for (const id of MAIN_FULL_JOBS) {
-      for (const result of ['failure', 'cancelled', ids.includes(id) ? 'success' : 'skipped'])
+      for (const result of ['failure', 'cancelled', jobIds.includes(id) ? 'success' : 'skipped'])
         expect(mainFullGatePasses(context, { ...needs, [id]: { ...needs[id], result } }), id).toBe(
           false
         );
     }
+    // A partial token never excuses its job: Go tests and Go race still run on main.
+    const partialOnly = completeNeeds();
+    partialOnly.changes.outputs!.reused = '|go-tests-nativecompat||go-race-nativecompat|';
+    expect(mainFullGatePasses(context, partialOnly)).toBe(true);
+    partialOnly['go-tests'].result = 'skipped';
+    expect(mainFullGatePasses(context, partialOnly)).toBe(false);
     needs.changes.outputs!.reused += '|go-tests|';
     needs['go-tests'].result = 'skipped';
     expect(mainFullGatePasses(context, needs)).toBe(false);
@@ -904,7 +1057,7 @@ describe('native dependency notices selection', () => {
     const native = job('native-install-gate');
     expect(chrome).toContain('needs: changes');
     expect(chrome).toContain(
-      "needs.changes.outputs.verify == 'true' && needs.changes.outputs.colab_chrome == 'true'"
+      "if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.colab_chrome == 'true' && !contains(needs.changes.outputs.reused, '|colab-chrome|')"
     );
     expect(chrome).toContain('permissions:\n      contents: read');
     expect(chrome).toContain('persist-credentials: false');
@@ -946,7 +1099,9 @@ describe('native dependency notices selection', () => {
     );
     expect(native).toMatch(/needs:[\s\S]*colab-chrome,/);
     expect(native).toContain('CHROME_SELECTED: ${{ needs.changes.outputs.colab_chrome }}');
-    expect(native).toContain('CHROME_RESULT: ${{ needs.colab-chrome.result }}');
+    expect(native).toContain(
+      "CHROME_RESULT: ${{ needs.colab-chrome.result == 'skipped' && contains(needs.changes.outputs.reused, '|colab-chrome|') && 'success' || needs.colab-chrome.result }}"
+    );
     expect(native).toContain('gate "$CHROME_SELECTED" "$CHROME_RESULT"');
     expect(job('code-quality')).not.toContain('colab-chrome');
     expect(job('complete-main')).toContain('      - colab-chrome\n');
@@ -3941,7 +4096,7 @@ describe('required CI gate', () => {
     const tests = job('go-tests');
     const beforeMerge = "github.event_name == 'pull_request' || github.event_name == 'merge_group'";
     expect(tests).toContain(
-      `fromJSON((${beforeMerge}) && '["nativecompat"]' || '["standalone","nativecompat"]')`
+      `fromJSON((${beforeMerge}) && '["nativecompat"]' || contains(needs.changes.outputs.reused, '|go-tests-nativecompat|') && '["standalone"]' || '["standalone","nativecompat"]')`
     );
     // race-shards.py ORDINARY_SHARDS, in order; the workspace budget step runs beside the last.
     const shards = ['cli-0', 'cli-1', 'cli-2', 'cli-3', 'rest-0', 'rest-1'];
@@ -4606,7 +4761,7 @@ describe('required CI gate', () => {
     // runs for the seeding runs, whose scope is full, and the other two only for verification events.
     // A scoped component that declares unitTests keeps the runtime builds and Unit tests.
     expect(job('native-runtime-build')).toContain(
-      "if: needs.changes.outputs.native_scope == 'full' || needs.changes.outputs.scoped_unit_tests == 'true'"
+      "if: (needs.changes.outputs.native_scope == 'full' || needs.changes.outputs.scoped_unit_tests == 'true') && !contains(needs.changes.outputs.reused, '|native-runtime-build|')"
     );
     for (const consumer of ['unit-tooling', 'unit-release'])
       expect(job(consumer)).toContain(
@@ -5596,7 +5751,9 @@ describe('browser UI gallery gate', () => {
         text.indexOf('      - name: Point Playwright'),
         text.indexOf('      - name: Install pinned Rust toolchain')
       );
-    expect(browser).toContain("needs.changes.outputs.browser_ui == 'true'");
+    expect(browser).toContain(
+      "if: needs.changes.outputs.browser_ui == 'true' && !contains(needs.changes.outputs.reused, '|browser-ui|')"
+    );
     expect(browser).toContain('runs-on: ubuntu-24.04');
     expect(browser).toContain('timeout-minutes: 15');
     expect(browser).toContain('SHARD: ${{ matrix.shard }}');
@@ -5625,7 +5782,9 @@ describe('browser UI gallery gate', () => {
     const gate = job('native-install-gate');
     expect(gate).toMatch(/needs:[\s\S]*browser-ui,/);
     expect(gate).toContain('BROWSER_UI_SELECTED: ${{ needs.changes.outputs.browser_ui }}');
-    expect(gate).toContain('BROWSER_UI_RESULT: ${{ needs.browser-ui.result }}');
+    expect(gate).toContain(
+      "BROWSER_UI_RESULT: ${{ needs.browser-ui.result == 'skipped' && contains(needs.changes.outputs.reused, '|browser-ui|') && 'success' || needs.browser-ui.result }}"
+    );
     expect(gate).toContain('gate "$BROWSER_UI_SELECTED" "$BROWSER_UI_RESULT"');
     expect(job('complete-main')).toContain('      - browser-ui\n');
     expect(MAIN_FULL_JOBS).toContain('browser-ui');

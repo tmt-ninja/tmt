@@ -1341,14 +1341,57 @@ export function admitMainFull(context, readMain) {
   return main === context.sha;
 }
 
-// Only jobs without main-only steps or cache writes are eligible. A successful
-// Go checks job proves full scope (Ops and none skip it). In particular, shard
-// 1 on a scoped merge group cannot stand in for the full main inventory.
+/** The `Go tests` matrix shards of race-shards.py ORDINARY_SHARDS, in workflow order. */
+export const GO_TEST_SHARDS = [
+  ...[0, 1, 2, 3].map((n) => `ordinary-cli-${n}`),
+  ...[0, 1].map((n) => `ordinary-rest-${n}`),
+];
+
+// A main push reuses work its merge group passed on the exact same SHA; main
+// runs everything else. A group's names must all have passed. Jobs selected
+// by native scope (`full`) count only when the merge group ran full scope,
+// which a successful Go checks job proves (Ops and none skip it): shard 1 on
+// a scoped merge group cannot stand in for the full main inventory. Other
+// groups do the same work whenever they are selected. A main-only cache save
+// skipped by reuse self-heals: the next push whose merge group skipped the
+// job runs it on main, and the weekly seed covers browser caches.
+// Ids that are not jobs (`-nativecompat`) reuse one part of a job that still
+// runs on main: its standalone flavour has no merge-group counterpart.
+// `steps` requires exact step conclusions inside a named merge-group job.
+// Native process build stays out: main runs its Remote and Colab runtime
+// proofs, which a merge group selects only from its diff.
 const reuseGroups = [
   { ids: ['native-notices'], names: ['Native dependency notices'] },
   { ids: ['go-checks'], names: ['Go checks'] },
+  // Main runs the wire step unconditionally. Its selector (selectWireContracts)
+  // names every input, so a merge group that skipped it changed none of them
+  // since a main that verified them; it also keeps the wire cache key, which
+  // that main seeded. A merge group that ran it leaves Code quality to main.
+  {
+    ids: ['code-quality'],
+    names: ['Code quality'],
+    steps: {
+      'Code quality': {
+        'Lint, breaking-check and drift-check the wire contracts': 'skipped',
+      },
+    },
+  },
+  { ids: ['colab-chrome'], names: ['Colab chrome spec (Chromium)'] },
+  {
+    ids: ['browser-ui'],
+    names: [
+      ...[1, 2, 3].map((n) => `Design gallery audits (Chromium, shard ${n}/3)`),
+      'Design gallery audits (Chromium, TUI docs)',
+    ],
+  },
+  {
+    ids: ['go-tests-nativecompat'],
+    names: GO_TEST_SHARDS.map((shard) => `Go tests (nativecompat, ${shard})`),
+  },
+  // Main still checks standalone concurrency and saves the Go cache.
+  { ids: ['go-race-nativecompat'], names: ['Go race'] },
   // The collector already proved all three reports against one run ID. Never
-  // combine reports from different runs. Main still verifies both Go flavours.
+  // combine reports from different runs. The Go suites are reused separately.
   {
     ids: ['unit-tooling', 'unit-release'],
     names: ['Retained tooling tests', 'Shell and release subprocess tests', 'Unit tests'],
@@ -1356,14 +1399,32 @@ const reuseGroups = [
   {
     ids: ['packed-native-install'],
     names: ['Packed install (Linux glibc + musl x64)', 'Packed install (Linux glibc + musl arm64)'],
+    full: true,
+  },
+  // The Linux runtime only feeds the unit consumers and packed install above:
+  // it is reused only when all of them are.
+  {
+    ids: ['native-runtime-build'],
+    names: [
+      'Build native runtime (x86_64-unknown-linux-musl)',
+      'Build native runtime (aarch64-unknown-linux-musl)',
+      'Retained tooling tests',
+      'Shell and release subprocess tests',
+      'Unit tests',
+      'Packed install (Linux glibc + musl x64)',
+      'Packed install (Linux glibc + musl arm64)',
+    ],
+    full: true,
   },
   ...[1, 2].map((n) => ({
     ids: [`native-process-shard-${n}`],
     names: [`Native process shard ${n}/2`],
+    full: true,
   })),
   {
     ids: ['docker-e2e-shard-1', 'docker-e2e-shard-2', 'docker-e2e-shard-3', 'docker-e2e'],
     names: ['Docker E2E shard 1/3', 'Docker E2E shard 2/3', 'Docker E2E shard 3/3', 'Docker E2E'],
+    full: true,
   },
 ];
 
@@ -1390,20 +1451,33 @@ function mergeGroupReuse(context, request) {
     `actions/runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=100`
   );
   if (!Array.isArray(jobs) || jobs.length !== total_count || total_count > 100) return '';
-  const passed = (name) => {
+  const passedJob = (name) => {
     const rows = jobs.filter((job) => job.name === name);
-    return (
-      rows.length === 1 &&
+    return rows.length === 1 &&
       rows[0].run_id === run.id &&
       rows[0].head_sha === context.sha &&
       rows[0].status === 'completed' &&
       rows[0].conclusion === 'success'
+      ? rows[0]
+      : null;
+  };
+  const passed = (name) => passedJob(name) !== null;
+  const stepsMatch = (name, expected) => {
+    const steps = passedJob(name)?.steps;
+    return (
+      Array.isArray(steps) &&
+      Object.entries(expected).every(([step, conclusion]) => {
+        const rows = steps.filter((row) => row?.name === step);
+        return rows.length === 1 && rows[0].conclusion === conclusion;
+      })
     );
   };
   return reuseGroups
     .filter(
       (group) =>
-        group.names.every(passed) && (group.ids[0] === 'native-notices' || passed('Go checks'))
+        group.names.every(passed) &&
+        (!group.full || passed('Go checks')) &&
+        Object.entries(group.steps ?? {}).every(([name, steps]) => stepsMatch(name, steps))
     )
     .flatMap((group) => group.ids)
     .map((id) => `|${id}|`)

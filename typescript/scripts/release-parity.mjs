@@ -183,10 +183,11 @@ function checkCounterpart(counterpart, stage, label, read) {
   }
   if (selection.kind === 'always') {
     // An always-run counterpart is selected by no path: the job runs on every verification event,
-    // so its `if` may name the event class (`verify`) and nothing a changed path decides.
+    // so its `if` may name the event class (`verify`) and nothing a changed path decides. `reused`
+    // is written only by main admission, so it is empty on every pull request and merge group.
     const condition = job.body.match(/^ {4}if:\s*(.+)$/m)?.[1] ?? '';
     ensure(
-      !/needs\.changes\.outputs\.(?!verify\b)/.test(condition),
+      !/needs\.changes\.outputs\.(?!(?:verify|reused)\b)/.test(condition),
       `${label}: an always-run job must not depend on a path selection`
     );
     ensure(
