@@ -22,7 +22,7 @@ import (
 // Keep these independent of both the real product and the verifier.
 const (
 	index        = "<!doctype html><script src=\"./assets/app.js\"></script><link href=\"./assets/app.css\" rel=\"stylesheet\">tiny embedded app\n"
-	assetVersion = "f7de90b7429d01bb72cf1d831c33fccfaf605bc3952f4f8ff1fc77e596c179c9"
+	assetVersion = "857325387e43cef19fed2b08e79f7034154570dd48ffa2ca0e11636002008455"
 	sha          = "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb"
 	declaration  = `{"hosting":{"version":1,"files":[{"path":"/index.html","sha256":"` + sha + `","length":1,"contentType":"text/html","csp":"default-src 'none'"}]}}`
 )
@@ -197,6 +197,8 @@ func respond(conn net.Conn, variant string) error {
 		return response(conn, 200, "text/html", body)
 	case "/renderer.html":
 		return response(conn, 200, "text/html", "<!doctype html>tiny renderer\n")
+	case "/mockup-renderer.html":
+		return response(conn, 200, "text/html", "<!doctype html>tiny mockup renderer\n")
 	case "/reader.html":
 		return response(conn, 200, "text/html", "<!doctype html>tiny reader\n")
 	case "/assets/app.js", "app.js":

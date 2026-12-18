@@ -156,7 +156,7 @@ func shortArchiveRoot(t *testing.T) string {
 
 func TestColabArchiveWireAndFailureVariants(t *testing.T) {
 	bin := archivePeer(t, "colab-runtime-fixture")
-	const digest = "f7de90b7429d01bb72cf1d831c33fccfaf605bc3952f4f8ff1fc77e596c179c9"
+	const digest = "857325387e43cef19fed2b08e79f7034154570dd48ffa2ca0e11636002008455"
 	const raw = "<!doctype html><script src=\"./assets/app.js\"></script><link href=\"./assets/app.css\" rel=\"stylesheet\">tiny embedded app\n"
 	for _, variant := range []string{"valid", "LEAK_SOCKET", "REQUEST_BARRIER", "CORRUPT_ASSET", "MISSING_VERSIONED_ASSET", "PLACEHOLDER", "LEGACY_INDEX", "WRONG_DIGEST"} {
 		t.Run(variant, func(t *testing.T) {
@@ -230,6 +230,7 @@ func TestColabArchiveWireAndFailureVariants(t *testing.T) {
 				check("/index.html", true, wire(200, "text/html", index))
 				check("/reader.html", true, wire(200, "text/html", "<!doctype html>tiny reader\n"))
 				check("/renderer.html", true, wire(200, "text/html", "<!doctype html>tiny renderer\n"))
+				check("/mockup-renderer.html", true, wire(200, "text/html", "<!doctype html>tiny mockup renderer\n"))
 				check("/THIRD-PARTY-NOTICES.txt", true, wire(200, "text/plain", "Tiny app attribution\n"))
 				check("/assets/colab-module.js", true, "HTTP/1.1 307 Response\r\nLocation: ./"+version+"/colab-module.js\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
 				check("/assets/"+version+"/colab-module.js", true, wire(200, "text/javascript", "export const fixture = true;\n"))

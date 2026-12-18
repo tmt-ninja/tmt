@@ -39,12 +39,15 @@ async function open(
     libraryProposals = false,
   }: { at?: string; holdHome?: boolean; libraryIntake?: boolean; libraryProposals?: boolean } = {},
 ) {
-  // Match the native door's renderer entry; Vite otherwise returns the parent SPA.
-  await page.route('**/colab/renderer.html', async (route) =>
-    route.fulfill({
-      response: await route.fetch({ url: new URL('/renderer.html', route.request().url()).href }),
-    }),
-  );
+  // Match the native door's renderer entries; Vite otherwise returns the parent SPA.
+  await page.route(/\/colab\/(renderer\.html|mockup-renderer\.html)$/, async (route) => {
+    const file = new URL(route.request().url()).pathname.endsWith('/mockup-renderer.html')
+      ? '/mockup-renderer.html'
+      : '/renderer.html';
+    await route.fulfill({
+      response: await route.fetch({ url: new URL(file, route.request().url()).href }),
+    });
+  });
   await servePageRuntime(page);
   await page.addInitScript((policy) => {
     (

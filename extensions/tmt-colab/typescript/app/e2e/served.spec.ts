@@ -263,10 +263,14 @@ for (let run = 1; run <= 2; run++) {
       await context.addCookies([{ name: 'owner', value: '1', url: server.origin }]);
       const response = await page.goto(server.origin + mount);
       expect(response!.status()).toBe(200);
-      // The asset version covers every /assets/ file and the renderer shell (#7449), routes in byte
-      // order, as the native server hashes them.
+      // The asset version covers every /assets/ file and the renderer shells (#7449, #8064), routes
+      // in byte order, as the native server hashes them.
       const files = (await readdir(app + '/assets')).sort();
-      const routes = [...files.map((name) => `/assets/${name}`), '/renderer.html'].sort();
+      const routes = [
+        ...files.map((name) => `/assets/${name}`),
+        '/renderer.html',
+        '/mockup-renderer.html',
+      ].sort();
       const digest = createHash('sha256');
       const size = Buffer.alloc(8);
       for (const name of routes) {
@@ -348,7 +352,7 @@ for (let run = 1; run <= 2; run++) {
           expect(asset.headers()['content-type']).toBe('text/css; charset=utf-8');
       }
       const roots = await readdir(app);
-      for (const name of ['THIRD-PARTY-NOTICES.txt', 'renderer.html']) {
+      for (const name of ['THIRD-PARTY-NOTICES.txt', 'renderer.html', 'mockup-renderer.html']) {
         if (!roots.includes(name)) continue;
         const asset = await context.request.get(server.origin + mount + name);
         expect(asset.status()).toBe(200);
@@ -424,24 +428,26 @@ for (let run = 1; run <= 2; run++) {
         });
       await context.addCookies([{ name: 'owner', value: '1', url: server.origin }]);
 
-      // CSP sandbox also protects a top-level renderer, without an iframe attribute.
-      await page.goto(server.origin + mount + 'renderer.html');
-      const isolation = await page.evaluate(() => {
-        const denied = (read: () => unknown) => {
-          try {
-            read();
-            return false;
-          } catch {
-            return true;
-          }
-        };
-        return {
-          storage: denied(() => localStorage.getItem('secret')),
-          cookie: denied(() => document.cookie),
-          indexedDB: denied(() => indexedDB.open('keys')),
-        };
-      });
-      expect(isolation).toEqual({ storage: true, cookie: true, indexedDB: true });
+      // CSP sandbox also protects top-level renderers, without an iframe attribute.
+      for (const shell of ['renderer.html', 'mockup-renderer.html']) {
+        await page.goto(server.origin + mount + shell);
+        const isolation = await page.evaluate(() => {
+          const denied = (read: () => unknown) => {
+            try {
+              read();
+              return false;
+            } catch {
+              return true;
+            }
+          };
+          return {
+            storage: denied(() => localStorage.getItem('secret')),
+            cookie: denied(() => document.cookie),
+            indexedDB: denied(() => indexedDB.open('keys')),
+          };
+        });
+        expect(isolation, shell).toEqual({ storage: true, cookie: true, indexedDB: true });
+      }
 
       // The real bundled runtime (#1693) runs in the opaque frame under the production CSP:
       // `window.tmt` exists before the page script, and Tailwind styles the page without eval.

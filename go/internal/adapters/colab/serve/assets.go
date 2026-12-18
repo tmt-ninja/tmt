@@ -108,7 +108,7 @@ func ReadApp(tree fs.FS) (*App, error) {
 			return errAssets
 		}
 		switch name {
-		case "index.html", "renderer.html", "reader.html", "THIRD-PARTY-NOTICES.txt":
+		case "index.html", "renderer.html", "mockup-renderer.html", "reader.html", "THIRD-PARTY-NOTICES.txt":
 		default:
 			if !assetName.MatchString(name) {
 				return errAssets
@@ -139,7 +139,7 @@ func ReadApp(tree fs.FS) (*App, error) {
 	if !js || !css {
 		return nil, errAssets
 	}
-	for _, name := range []string{"/index.html", "/renderer.html", "/reader.html"} {
+	for _, name := range []string{"/index.html", "/renderer.html", "/mockup-renderer.html", "/reader.html"} {
 		data := a.files[name]
 		if len(data) == 0 || !utf8.Valid(data) {
 			return nil, errAssets
@@ -153,7 +153,7 @@ func ReadApp(tree fs.FS) (*App, error) {
 	}
 	h := sha256.New()
 	for _, route := range slices.Sorted(maps.Keys(a.files)) {
-		if strings.HasPrefix(route, "/assets/") || route == "/renderer.html" {
+		if strings.HasPrefix(route, "/assets/") || route == "/renderer.html" || route == "/mockup-renderer.html" {
 			for _, part := range [][]byte{[]byte(route), a.files[route]} {
 				h.Write(binary.BigEndian.AppendUint64(nil, uint64(len(part))))
 				h.Write(part)
@@ -166,7 +166,7 @@ func ReadApp(tree fs.FS) (*App, error) {
 
 func publicAsset(name string, body []byte) bool {
 	switch name {
-	case "/renderer.html", "/assets/reader.js", "/assets/reader.css", "/assets/reader-fold.js", "/assets/recovery.js", "/assets/colab-runtime.css", "/assets/chrome.css":
+	case "/renderer.html", "/mockup-renderer.html", "/assets/reader.js", "/assets/reader.css", "/assets/reader-fold.js", "/assets/recovery.js", "/assets/colab-runtime.css", "/assets/chrome.css":
 		return true
 	}
 	if m := runtimeFile.FindStringSubmatch(name); m != nil {
@@ -214,8 +214,8 @@ func (a *App) serve(w http.ResponseWriter, r *http.Request, owner bool) {
 		name = "/index.html"
 	}
 	if m := versioned.FindStringSubmatch(name); m != nil {
-		if m[2] == "renderer.html" {
-			name = "/renderer.html"
+		if m[2] == "renderer.html" || m[2] == "mockup-renderer.html" {
+			name = "/" + m[2]
 		} else if !owner {
 			// Like the raw route, a versioned app file is owner-only.
 			deny(w, 403)
@@ -226,7 +226,7 @@ func (a *App) serve(w http.ResponseWriter, r *http.Request, owner bool) {
 			deny(w, 404)
 			return
 		}
-		if m[1] == a.version && (name == "/renderer.html" || path.Ext(name) == ".js") {
+		if m[1] == a.version && (name == "/renderer.html" || name == "/mockup-renderer.html" || path.Ext(name) == ".js") {
 			w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
 		}
 	} else if name == "/assets/colab-module.js" && owner && a.files[name] != nil {
@@ -248,7 +248,7 @@ func (a *App) serve(w http.ResponseWriter, r *http.Request, owner bool) {
 	if runtimeFile.MatchString(name) && publicAsset(name, body) && r.URL.Path == name {
 		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 	}
-	if name == "/renderer.html" {
+	if name == "/renderer.html" || name == "/mockup-renderer.html" {
 		w.Header().Set("Content-Security-Policy", rendererPolicy)
 	}
 	if name == "/index.html" {

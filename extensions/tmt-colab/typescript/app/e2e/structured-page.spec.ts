@@ -3569,6 +3569,57 @@ test('a page without a diagram never loads the diagram drawer (#6746)', async ({
   expect(loaded.some((url) => url.includes('diagram-draw'))).toBe(true);
 });
 
+test('a plain mockup opens in the slim shell and still forwards its links and anchors (#8064)', async ({
+  page,
+}) => {
+  await servePageRuntime(page);
+  await page.goto('/');
+  // What the frame sends the page: the parent's link bar and scroll take it from here.
+  await page.evaluate(() => {
+    (window as unknown as { frameSent: unknown[] }).frameSent = [];
+    addEventListener('message', (event) => {
+      const type = (event.data as { type?: string } | null)?.type;
+      if (type === 'colab.render.link' || type === 'colab.render.anchor')
+        (window as unknown as { frameSent: unknown[] }).frameSent.push(event.data);
+    });
+  });
+  await page.evaluate(async () => {
+    const path = '/test/structured-page-browser.tsx';
+    (await import(path)).mount('spec', {
+      mockup: {
+        preset: '390',
+        markup:
+          '<main><a href="https://outside.example/a">Outside</a><div style="height:900px"></div><h2 id="end">End</h2><a href="#end">To the end</a></main>',
+      },
+    });
+  });
+  const mock = page.locator('#structured-page-fixture [data-block-id="mock"]');
+  await mock.first().scrollIntoViewIfNeeded();
+  const frame = mock.locator('iframe');
+  await expect(frame).toHaveAttribute('src', /\/mockup-renderer\.html$/);
+  const inner = mock.frameLocator('iframe');
+  const sent = () =>
+    page.evaluate(() => (window as unknown as { frameSent: { type: string }[] }).frameSent);
+  await inner.getByRole('link', { name: 'Outside', exact: true }).click();
+  await expect.poll(sent).toContainEqual(
+    expect.objectContaining({
+      type: 'colab.render.link',
+      href: 'https://outside.example/a',
+      newTab: false,
+    }),
+  );
+  await inner.getByRole('link', { name: 'To the end', exact: true }).click();
+  await expect
+    .poll(async () => (await sent()).find((m) => m.type === 'colab.render.anchor'))
+    .toEqual(expect.objectContaining({ top: expect.any(Number) }));
+  const top = (await sent()).find((m) => m.type === 'colab.render.anchor') as unknown as {
+    top: number;
+  };
+  expect(top.top).toBeGreaterThan(800);
+  // The frame stayed on its own document: no link navigated it.
+  await expect(inner.getByRole('heading', { name: 'End', exact: true })).toBeAttached();
+});
+
 test('a mockup renders only in an opaque sandboxed frame, never in the page', async ({ page }) => {
   await servePageRuntime(page);
   const host = await mountFixture(page, 'spec');

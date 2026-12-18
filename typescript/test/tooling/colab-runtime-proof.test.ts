@@ -25,6 +25,7 @@ beforeAll(() => {
     '<!doctype html><script src="./assets/app.js"></script><link href="./assets/app.css" rel="stylesheet">tiny embedded app\n'
   );
   writeFileSync(path.join(app, 'renderer.html'), '<!doctype html>tiny renderer\n');
+  writeFileSync(path.join(app, 'mockup-renderer.html'), '<!doctype html>tiny mockup renderer\n');
   writeFileSync(path.join(app, 'reader.html'), '<!doctype html>tiny reader\n');
   writeFileSync(path.join(app, 'assets/app.js'), "console.log('embedded fixture');\n");
   writeFileSync(path.join(app, 'assets/app.css'), 'body { color: blue; }\n');
@@ -242,7 +243,7 @@ describe('relocated native Colab app proof', () => {
     ['PLACEHOLDER', 'placeholder or incomplete app'],
     ['CORRUPT_ASSET', 'embedded bytes differ: /assets/app.js'],
     ['WRONG_DIGEST', 'embedded index differs from the digest-versioned build'],
-    ['MISSING_VERSIONED_ASSET', 'Colab asset unavailable: /assets/f7de90b74'],
+    ['MISSING_VERSIONED_ASSET', 'Colab asset unavailable: /assets/857325387'],
     ['STARTUP_FAILURE', 'COLAB_APP_UNAVAILABLE'],
     ['LEAK_SOCKET', 'did not clean up its socket'],
   ])('fails the %s mutation after the positive control passes', async (variant, message) => {
@@ -263,7 +264,7 @@ describe('relocated native Colab app proof', () => {
 describe('declared app entries', () => {
   it('reads the one declaration the native inventory compiles in', () => {
     expect(appEntries()).toEqual({
-      html: ['index.html', 'renderer.html', 'reader.html'],
+      html: ['index.html', 'renderer.html', 'mockup-renderer.html', 'reader.html'],
       text: ['THIRD-PARTY-NOTICES.txt'],
     });
     expect(() => appEntries('html index.html extra\n')).toThrow('Invalid app entry declaration');
@@ -279,6 +280,7 @@ describe('declared app entries', () => {
       '/assets/app.js',
       '/assets/colab-module.js',
       '/index.html',
+      '/mockup-renderer.html',
       '/reader.html',
       '/renderer.html',
     ]);
@@ -293,6 +295,7 @@ describe('declared app entries', () => {
     for (const missing of [
       'index.html',
       'renderer.html',
+      'mockup-renderer.html',
       'reader.html',
       'THIRD-PARTY-NOTICES.txt',
     ]) {

@@ -7,9 +7,11 @@ import {
   admitOutline,
   isRenderRectangle,
   MAX_RENDER_SOURCE_BYTES,
+  mockupRendererUrl,
   mountRenderer,
   rendererUrl,
   sourceFrameKey,
+  usesColabPageUi,
 } from '../src/renderer.js';
 
 const html = readFileSync(new URL('../public/renderer.html', import.meta.url), 'utf8');
@@ -764,4 +766,163 @@ test('minifyRendererHtml escapes constant-folded <!-- and rejects unsafe or brok
   expect(() =>
     minifyRendererHtml('<!doctype html><body><script>function (</script></body>'),
   ).toThrow();
+});
+
+test('mockup-renderer.html shares the exact bind protocol and minify guard with renderer.html (#8064)', () => {
+  const mockupHtml = readFileSync(
+    new URL('../public/mockup-renderer.html', import.meta.url),
+    'utf8',
+  );
+  const mockupScript = mockupHtml.match(/<script>([\s\S]*?)<\/script>/)![1]!;
+  expect(mockupHtml.length).toBeLessThan(html.length / 4);
+
+  // Minification shrinks mockup-renderer.html, leaves zero <!-- or </script, and stays valid JS.
+  const built = minifyRendererHtml(mockupHtml);
+  expect(built.length).toBeLessThan(mockupHtml.length);
+  const builtScript = built.match(/<script>([\s\S]*?)<\/script>/)![1]!;
+  expect(builtScript).not.toMatch(/<!--|<\/script/i);
+  expect(() => runInNewContext(`(() => { return; ${builtScript} })()`, {})).not.toThrow();
+
+  // Shared bind admission: accepts valid parent bind, rejects wrong renderId/extra keys/closing </script>.
+  const parent = {};
+  let listener: ((event: unknown) => void) | undefined;
+  const writes: string[] = [];
+  const win = {
+    parent,
+    addEventListener: (_: string, fn: typeof listener) => {
+      listener = fn;
+    },
+    removeEventListener: (_: string, fn: typeof listener) => {
+      if (listener === fn) listener = undefined;
+    },
+  };
+  runInNewContext(mockupScript, {
+    window: win,
+    ArrayBuffer,
+    TextEncoder,
+    DOMParser: class {
+      parseFromString() {
+        return { querySelector: () => null };
+      }
+    },
+    document: { open() {}, write: (s: string) => writes.push(s), close() {} },
+  });
+  const digest = 'a'.repeat(64);
+  const renderId = `00000000-0000-4000-8000-000000000001:${digest}`;
+  // Rejected: extra key, wrong source, closing </script> in runtime script.
+  listener!({
+    source: {},
+    ports: [{}],
+    data: {
+      type: 'colab.render.bind',
+      renderId,
+      sourceDigest: digest,
+      source: '<p>x</p>',
+      theme: 'light',
+    },
+  });
+  listener!({
+    source: parent,
+    ports: [{}],
+    data: {
+      type: 'colab.render.bind',
+      renderId,
+      sourceDigest: digest,
+      source: '<p>x</p>',
+      theme: 'light',
+      extra: 1,
+    },
+  });
+  listener!({
+    source: parent,
+    ports: [{}],
+    data: {
+      type: 'colab.render.bind',
+      renderId,
+      sourceDigest: digest,
+      source: '<p>x</p>',
+      theme: 'light',
+      runtime: { scripts: ['</script>'], style: '' },
+    },
+  });
+  expect(writes).toHaveLength(0);
+  // Accepted: valid bind writes document once and detaches listener.
+  listener!({
+    source: parent,
+    ports: [{}],
+    data: {
+      type: 'colab.render.bind',
+      renderId,
+      sourceDigest: digest,
+      source: '<tmt-ui-button>Save</tmt-ui-button>',
+      theme: 'light',
+      inlinePreview: true,
+    },
+  });
+  expect(writes).toHaveLength(1);
+  expect(listener).toBeUndefined();
+
+  // Route selection mirrors rendererUrl and fails toward full renderer.html when unsure.
+  expect(
+    mockupRendererUrl(
+      'https://host/r/abc/x/colab/',
+      `https://host/r/abc/x/colab/assets/${digest}/app.js`,
+    ),
+  ).toBe(`https://host/r/abc/x/colab/assets/${digest}/mockup-renderer.html`);
+  expect(usesColabPageUi('<tmt-ui-button>Save</tmt-ui-button>', true)).toBe(false);
+  expect(usesColabPageUi('<div class="card">Hello</div>', false)).toBe(false);
+  expect(usesColabPageUi('<dialog class="tmt-ui-dialog" open></dialog>', true)).toBe(true);
+  expect(usesColabPageUi('<div data-tmt-ds-scope></div>', true)).toBe(true);
+  expect(usesColabPageUi('<tmt-icon name="check"></tmt-icon>', true)).toBe(true);
+  expect(usesColabPageUi('<p>Hi</p><script>1</script>', true)).toBe(true);
+});
+
+test('the slim shell carries renderer.html FRAME regions verbatim (#8064)', () => {
+  const mockupHtml = readFileSync(
+    new URL('../public/mockup-renderer.html', import.meta.url),
+    'utf8',
+  );
+  // One owner: link and anchor forwarding, downloads, images, height, fit, scheme and the parent
+  // messages are the page frame's own code, never a second copy that could drift.
+  for (const name of ['HELPERS', 'SETUP', 'CORE', 'LINKS', 'MESSAGES']) {
+    const region = html.match(
+      new RegExp(`[^\\n]*// BEGIN FRAME ${name}\\n[\\s\\S]*?// END FRAME ${name}`),
+    )?.[0];
+    expect(region, name).toBeDefined();
+    expect(mockupHtml.includes(region!), name).toBe(true);
+  }
+  for (const type of [
+    'colab.render.link',
+    'colab.render.anchor',
+    'colab.render.attachment-download',
+  ])
+    expect(mockupHtml).toContain(`'${type}'`);
+});
+
+test('the shell choice never picks the slim shell for a page the frame would draw with page UI', () => {
+  // renderer.html decides page UI after bind; renderer.ts picks the shell before it. The parent's
+  // choice must cover every source the frame would need page UI for.
+  const region = html.match(
+    /\/\/ BEGIN NEEDS COLAB PAGE UI\n([\s\S]*?)\/\/ END NEEDS COLAB PAGE UI/,
+  )![1]!;
+  const usesDesign = html.match(/const usesDesign = [^\n]+/)![0];
+  const needs = runInNewContext(`${usesDesign}\n${region}\nneedsColabPageUi`) as (
+    inlinePreview: boolean,
+    pinned: boolean,
+    source: string,
+  ) => boolean;
+  const sources = [
+    '<div class="card">Hello</div>',
+    '<tmt-ui-button>Save</tmt-ui-button>',
+    '<dialog class="tmt-ui-dialog" open></dialog>',
+    "<p class='x tmt-brand-mark'>a</p>",
+    '<div data-tmt-ds-scope></div>',
+    '<tmt-icon name="check"></tmt-icon>',
+    '<section class="tmt-starter">s</section>',
+    '<button onclick="x()">b</button>',
+    '<p>Hi</p><script>1</script>',
+  ];
+  for (const source of sources)
+    for (const pinned of [true, false])
+      if (needs(true, pinned, source)) expect(usesColabPageUi(source, pinned), source).toBe(true);
 });

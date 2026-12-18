@@ -798,7 +798,7 @@ Colab state is created. A missing, unsafe or incomplete checkout default MUST
 still start the service with the owner build-hint placeholder.
 
 When supplied, build-time `TMT_COLAB_APP_DIR` MUST name an absolute complete Vite
-output directory. The build script requires `index.html`, `renderer.html`, `reader.html` and
+output directory. The build script requires `index.html`, `renderer.html`, `mockup-renderer.html`, `reader.html` and
 `THIRD-PARTY-NOTICES.txt`, and validates them with flat `assets/` files using
 the same names, media types, entry references and 128-file/16-MiB bounds as runtime
 admission. Directories and files MUST be real, and files nonempty and regular.
@@ -856,7 +856,7 @@ dependency or output is therefore a reviewed `runtime-pin.json` diff.
 Disk loading MUST admit only nonempty regular files through no-follow directory-
 anchored opens. Both disk and embedded inventories MUST have at most 160 files
 and 24 MiB total. The inventory requires
-`index.html`, `renderer.html` and `reader.html`, and admits optional `THIRD-PARTY-NOTICES.txt`, and flat generated `assets/` files;
+`index.html`, `renderer.html`, `mockup-renderer.html` and `reader.html`, and admits optional `THIRD-PARTY-NOTICES.txt`, and flat generated `assets/` files;
 unknown output, symlinks and missing HTML entry references reject the inventory.
 JavaScript and CSS are required. Supported asset suffixes are `html`, `js`, `css`,
 `woff2`, `woff`, `ttf`, `otf`, `png`, `jpg`, `jpeg`, `svg`, `webp`, `ico` and `txt`.
@@ -870,15 +870,16 @@ content type. Asset access MUST NOT require Colab registration, since the app
 performs that registration. Anonymous root GET retains private-space guidance.
 Without owner context, exactly these static files are served (GET only, the same
 policy headers as owner responses): `/read` (the bytes of `reader.html`),
-`/renderer.html`, `/assets/reader.js`, `/assets/reader.css`, `/assets/reader-fold.js`,
+`/renderer.html`, `/mockup-renderer.html`, `/assets/reader.js`, `/assets/reader.css`, `/assets/reader-fold.js`,
 each runtime chunk `/assets/colab-runtime-<name>-<hash>.js` for a non-reserved vector name and 16 lowercase hex
 digits, `/assets/colab-runtime.css` and `/assets/recovery.js`, plus the native `/assets/chrome.css` stylesheet,
 which is also available without an app build. They are public static bytes with no secret and no API. Every
 other asset request without owner context, including `/index.html`, `/reader.html`,
-`/THIRD-PARTY-NOTICES.txt` and the hashed owner assets, returns 403. The renderer shell is also
-served at `/assets/<version>/renderer.html` (#7449), with or without owner context, as the same bytes
-under the renderer policy: when `<version>` (64 lowercase hex digits) is the build's asset version,
-whose digest covers `renderer.html` and every `/assets/` file, the response is
+`/THIRD-PARTY-NOTICES.txt` and the hashed owner assets, returns 403. Each renderer shell is also
+served at `/assets/<version>/renderer.html` and `/assets/<version>/mockup-renderer.html` (#7449, #8064),
+with or without owner context, as the same bytes under the renderer policy: when `<version>` (64
+lowercase hex digits) is the build's asset version, whose digest covers both shells and every
+`/assets/` file, the response is
 `Cache-Control: private, max-age=31536000, immutable`, so a page of many frames reads the shell once;
 any other version gets the current shell with `no-store`, so a page left open across an upgrade still
 draws. An app loaded from a versioned module path asks for that build's shell. `/read` has no trailing
@@ -913,7 +914,7 @@ URLs and revokes them when the descriptor or access changes or the page closes. 
 that blocks blob images uses validated data URL copies and drops them from the page cache at the
 same lifecycle boundaries.
 
-The exact owner-only `/renderer.html` route, and its versioned path, use their own response policy instead
+The exact `/renderer.html` and `/mockup-renderer.html` routes, and their versioned paths, use their own response policy instead
 of the app policy, whether served from the embedded table or `--app-dir`:
 
 ```text
@@ -2610,7 +2611,10 @@ change of the state and not every second of it.
 ## Renderer and live anchors
 
 HTML runs in an opaque-origin iframe whose `src` is the same-mount
-`renderer.html` document, behind the separate response CSP defined above.
+`renderer.html` document, behind the separate response CSP defined above. An inline mockup preview
+whose source needs no Colab page UI uses the slim `mockup-renderer.html` shell instead (#8064): the
+same bind protocol and frame behaviour, generated from `renderer.html`'s frame regions, under the same
+CSP and sandbox, without page UI, morph, annotations, selection or outline.
 It MUST NOT use `srcdoc` or inherit inline permissions from trusted chrome.
 Scripts run on every page: the frame uses `sandbox="allow-scripts"`, without
 same-origin, top navigation, popups, forms or modals. There is no static mode.

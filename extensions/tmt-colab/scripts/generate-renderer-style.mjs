@@ -1,10 +1,12 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { buildPageUi } from './page-ui.mjs';
+import { buildMockupRendererHtml, buildRendererBind } from './renderer-bind.mjs';
 
 const tokens = JSON.parse(
   await readFile(new URL('../../../design/tokens/tokens.json', import.meta.url), 'utf8'),
 );
 const file = new URL('../typescript/app/public/renderer.html', import.meta.url);
+const mockupFile = new URL('../typescript/app/public/mockup-renderer.html', import.meta.url);
 const mode = process.argv[2];
 if (process.argv.length !== 3 || !['--write', '--check'].includes(mode))
   throw new Error('Use --write or --check');
@@ -76,20 +78,52 @@ const expected = generate(
   'pageUi',
   pageUiStyle,
 );
-const withIcons = generate(
-  generate(expected, 'PAGE ICONS', 'pageIcons', pageIcons),
-  'DS PROSE',
-  'dsProse',
-  dsProseStyle,
-);
+const withIcons = generate(expected, 'PAGE ICONS', 'pageIcons', pageIcons);
 const startComponent = '          // BEGIN GENERATED THREAD REFERENCE COMPONENT';
 const endComponent = '          // END GENERATED THREAD REFERENCE COMPONENT';
 const componentStart = withIcons.indexOf(startComponent);
 const componentEnd = withIcons.indexOf(endComponent);
 if (componentStart < 0 || componentEnd <= componentStart) throw new Error('Missing thread reference component markers');
-const complete = `${withIcons.slice(0, componentStart)}${startComponent}\n${referenceComponent.trim().split('\n').map((line) => `          ${line}`).join('\n')}\n${withIcons.slice(componentEnd)}`;
+const withComponent = `${withIcons.slice(0, componentStart)}${startComponent}\n${referenceComponent.trim().split('\n').map((line) => `          ${line}`).join('\n')}\n${withIcons.slice(componentEnd)}`;
+const startBind = '        // BEGIN GENERATED RENDERER BIND';
+const endBind = '        // END GENERATED RENDERER BIND';
+const bindStart = withComponent.indexOf(startBind);
+const bindEnd = withComponent.indexOf(endBind);
+if (bindStart < 0 || bindEnd <= bindStart) throw new Error('Missing renderer bind markers');
+const complete = `${withComponent.slice(0, bindStart)}${startBind}\n${buildRendererBind(dsProseStyle)}\n${withComponent.slice(bindEnd)}`;
+
+const starterAt = pageUiStyle.indexOf('@layer tmt-starter{');
+if (starterAt <= 0) throw new Error('Missing @layer tmt-starter{ in pageUiStyle');
+const colabFramePrefix = pageUiStyle.slice(0, starterAt);
+// The slim shell takes everything it shares with a page frame from renderer.html's FRAME regions,
+// marker lines included, so a change there reaches both shells or fails --check (#8064).
+const frameRegion = (name) => {
+  const begin = complete.indexOf(`// BEGIN FRAME ${name}\n`);
+  const end = complete.indexOf(`// END FRAME ${name}\n`, begin);
+  if (begin < 0 || end < 0) throw new Error(`Missing FRAME ${name} markers`);
+  const lineStart = complete.lastIndexOf('\n', begin) + 1;
+  return complete.slice(lineStart, complete.indexOf('\n', end));
+};
+const completeMockup = buildMockupRendererHtml({
+  regions: {
+    helpers: frameRegion('HELPERS'),
+    setup: frameRegion('SETUP'),
+    core: frameRegion('CORE'),
+    links: frameRegion('LINKS'),
+    messages: frameRegion('MESSAGES'),
+  },
+  colabFramePrefix,
+  frameStyle,
+  dsProseStyle,
+});
+
 if (mode === '--write') {
   await writeFile(file, complete);
+  await writeFile(mockupFile, completeMockup);
   await writeFile(names, namesText);
-} else if (source !== complete || (await readFile(names, 'utf8').catch(() => '')) !== namesText)
-  throw new Error('Renderer generated styles are stale');
+} else if (
+  source !== complete ||
+  (await readFile(mockupFile, 'utf8').catch(() => '')) !== completeMockup ||
+  (await readFile(names, 'utf8').catch(() => '')) !== namesText
+)
+  throw new Error('Renderer generated styles or shells are stale');
