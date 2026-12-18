@@ -244,7 +244,7 @@ func (c *command) local(ctx context.Context, args []string) error {
 			return err
 		}
 		if meta, _ := v.Content["meta"].(object); selection.active() && !selection.legacy && meta["pageType"] != nil {
-			return colabstore.ErrInvalid
+			return sourceOnly(meta, "page read --grep, --lines or --out")
 		}
 		if selection.out != "" {
 			return c.writeSource(v, id, source, selection)

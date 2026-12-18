@@ -874,3 +874,25 @@ func TestUnknownColabOptionsNameTheReason(t *testing.T) {
 		}
 	}
 }
+
+// #8081: grep and find/replace read HTML source; on a page of blocks they name
+// the block commands instead of a bare store error, and change nothing.
+func TestSourceOperationsOnBlocksPageNameBlockCommands(t *testing.T) {
+	c, run := testLocalCommand(t)
+	id := run("page", "create", "--title", "Tracker", "--no-open")["pageId"].(string)
+	run("block", "insert", id, "--type", "paragraph", "--text", "W-116 tracked")
+	before := run("page", "read", id)["revision"]
+	for _, args := range [][]string{
+		{"page", "read", id, "--grep", "W-116", "--context", "4"},
+		{"page", "read", id, "--lines", "1:1"},
+		{"patch", id, "--find", "W-116 tracked", "--replace", "W-117 tracked"},
+	} {
+		err := c.local(t.Context(), args)
+		if !errors.Is(err, errInputInvalid) || !strings.Contains(err.Error(), "page of blocks") || !strings.Contains(err.Error(), "tmt colab block text PAGE BLOCK --find") {
+			t.Fatalf("%v: %v", args, err)
+		}
+	}
+	if after := run("page", "read", id); after["revision"] != before || !strings.Contains(fmt.Sprint(after["blocks"]), "W-116 tracked") {
+		t.Fatal(after)
+	}
+}
