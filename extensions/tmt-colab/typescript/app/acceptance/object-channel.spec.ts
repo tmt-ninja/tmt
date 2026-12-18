@@ -6,6 +6,7 @@ import path from 'node:path';
 import { expect, test, type Page, type WebSocket } from '@playwright/test';
 import { createPage, openPage, revokeMachine, run } from './harness/ask.js';
 import { pairBrowser, restartColab, restartRemote, startDoor } from './harness/browser.js';
+import { readJsonLines } from './harness/jsonl.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 
 // Shipped binaries and their actual discovery/handshake, never a transport stand-in.
@@ -19,23 +20,10 @@ test('object channel: first demand and replacement use live discovery', async ({
   await withWorld(async (world) => {
     await info.attach('world-root.txt', { body: world.root, contentType: 'text/plain' });
     world.linkExtensions();
-    const discovery = () => {
-      const file = path.join(world.barrierDirectory, 'discovery.jsonl');
-      return fs.existsSync(file)
-        ? fs
-            .readFileSync(file, 'utf8')
-            .trim()
-            .split('\n')
-            .map(
-              (line) =>
-                JSON.parse(line) as {
-                  elapsedMs: number;
-                  code: number;
-                  signal: string | null;
-                },
-            )
-        : [];
-    };
+    const discovery = () =>
+      readJsonLines<{ elapsedMs: number; code: number; signal: string | null }>(
+        path.join(world.barrierDirectory, 'discovery.jsonl'),
+      );
     const status = () =>
       JSON.parse(run(world, world.binaries.remote, ['status', '--objects', '--json'])) as {
         objectChannels: { extension: string; state: string }[];

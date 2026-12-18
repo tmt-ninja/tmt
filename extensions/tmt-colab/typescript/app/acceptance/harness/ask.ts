@@ -364,6 +364,12 @@ export async function openChat(page: Page) {
   await expect(page.getByTestId('chat-panel')).toBeVisible();
 }
 /**
+ * The composer's own line, which names who a send asks. The panel can show other status hints
+ * beside it, such as "Could not observe agent results" (#8048).
+ */
+export const recipientLine = (panel: Locator) =>
+  panel.getByTestId('annotation-compose').locator('.annotation-hint[role="status"]');
+/**
  * Nothing is sent until the composer asks the named agent (#6349). A directory that settles
  * without the agent leaves the draft a plain comment, which would only fail later as a delivery
  * timeout; this fails at the cause instead. Call it again right before a send that follows other
@@ -371,7 +377,7 @@ export async function openChat(page: Page) {
  */
 export async function expectAsks(panel: Locator, agent: string) {
   await expect(
-    panel.locator('.annotation-hint[role="status"]'),
+    recipientLine(panel),
     `the composer does not ask ${agent}: the agent directory did not list it`,
   ).toContainText(new RegExp(`^Send to .*${agent.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
 }
