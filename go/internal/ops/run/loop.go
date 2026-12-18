@@ -231,6 +231,14 @@ func (l *boardLoop) run() int {
 	var width, height int
 	overlay := board.OverlayOpen()
 	renewMouse := false
+	// One timer per board. A content frame can replace the next animation
+	// deadline before it fires, especially while keys arrive in bursts.
+	var timer *time.Timer
+	defer func() {
+		if timer != nil {
+			timer.Stop()
+		}
+	}()
 	var animate <-chan time.Time
 	schedule := func() {
 		animate = nil
@@ -238,7 +246,14 @@ func (l *boardLoop) run() int {
 			if l.meter.degraded {
 				delay = l.meter.delay(delay, time.Now())
 			}
-			animate = time.After(delay)
+			if timer == nil {
+				timer = time.NewTimer(delay)
+			} else {
+				timer.Reset(delay)
+			}
+			animate = timer.C
+		} else if timer != nil {
+			timer.Stop()
 		}
 	}
 	idle := l.afterIdle != nil
@@ -302,14 +317,14 @@ func (l *boardLoop) run() int {
 		var wake loopWake
 		if len(l.pending) != 0 {
 			wake = loopWake{kind: wakeInput, open: true}
-		} else {
+		} else if idle {
 			var ok bool
 			if wake, ok = l.wait(false, animate); !ok {
-				if idle {
-					idle = l.afterIdle()
-				}
+				idle = l.afterIdle()
 				wake, _ = l.wait(true, animate)
 			}
+		} else {
+			wake, _ = l.wait(true, animate)
 		}
 		switch wake.kind {
 		case wakeAnimate:
