@@ -240,7 +240,9 @@ func confirmDigestPromptInputs(r records, id core.IdentityID, batch, prompt stri
 	confirmed, err := scanRows(r, `UPDATE focus_checklists AS c SET confirmed_at_ms=?3
 		WHERE c.identity_id=?1 AND c.projection='full' AND c.state='delivered'
 			AND c.opportunity='idle' AND c.confirmed_at_ms IS NULL
-			AND EXISTS (SELECT 1 FROM focus_items i WHERE i.checklist_id=c.id AND instr(?2,i.request_id)>0)
+			AND EXISTS (SELECT 1 FROM focus_items i LEFT JOIN request_passthrough p
+				ON p.request_id=i.request_id AND p.state='bound' AND p.bound_at_ms=?3
+				WHERE i.checklist_id=c.id AND (instr(?2,i.request_id)>0 OR p.request_id IS NOT NULL))
 		RETURNING id`, func(row scanner) (string, error) {
 		var checklist string
 		err := row.Scan(&checklist)

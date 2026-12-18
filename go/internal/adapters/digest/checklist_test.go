@@ -10,6 +10,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/output"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
@@ -22,6 +23,17 @@ type checklistFixture struct {
 	readErr     error
 	readSize    int
 	summaries   int
+	missed      bool
+	released    int
+}
+
+func (f *checklistFixture) DigestHandoffMissed(context.Context, core.IdentityID) (bool, error) {
+	return f.missed, nil
+}
+
+func (f *checklistFixture) ReleaseMissedDigest(context.Context, core.IdentityID, uint64) error {
+	f.released++
+	return nil
 }
 
 func (f *checklistFixture) ClaimableItems(context.Context, core.DigestClaimableQuery) (core.DigestChecklistPage, error) {
@@ -193,12 +205,12 @@ func TestCodexBoundaryLeavesReplyableWorkForAPrompt(t *testing.T) {
 	second := first
 	second.Sequence, second.Reply = 2, &core.DigestReplyProof{Receipt: "v2_fixture"}
 	f := &checklistFixture{items: []core.DigestItem{first, second}, readSize: 1}
-	if claim, err := ClaimChecklist(t.Context(), f, input); err != nil || claim == nil || claim.Batch.ThroughSequence != 1 || !strings.Contains(claim.Text, "notice") {
-		t.Fatalf("notice prefix %+v %v", claim, err)
+	if claim, err := ClaimChecklist(t.Context(), f, input); err != nil || claim == nil || claim.Batch.ThroughSequence != 1 || !strings.Contains(claim.Text, "notice") || f.released != 1 {
+		t.Fatalf("notice prefix %+v released=%d %v", claim, f.released, err)
 	}
 	f = &checklistFixture{items: []core.DigestItem{second}}
-	if claim, err := ClaimChecklist(t.Context(), f, input); err != nil || claim != nil || f.claim.ThroughLimit != nil {
-		t.Fatalf("reply claimed before prompt %+v %v", claim, err)
+	if claim, err := ClaimChecklist(t.Context(), f, input); err != nil || claim != nil || f.claim.ThroughLimit != nil || f.released != 1 {
+		t.Fatalf("reply claimed before prompt %+v released=%d %v", claim, f.released, err)
 	}
 }
 
@@ -261,20 +273,23 @@ func TestIdleChecklistUsesNativePromptBudgets(t *testing.T) {
 		name    string
 		driver  core.DriverName
 		message string
+		missed  bool
 		wake    bool
 	}{
-		{"Claude fitting", core.DriverClaude, "private request", true},
-		{"Claude oversized", core.DriverClaude, strings.Repeat("x", 9001), false},
-		{"Codex fitting ASCII", core.DriverCodex, strings.Repeat("x", 4500), true},
-		{"Codex oversized CJK", core.DriverCodex, strings.Repeat("界", 2001), false},
-		{"no prompt route", "", "private request", false},
+		{"Claude fitting", core.DriverClaude, "private request", false, true},
+		{"Claude oversized", core.DriverClaude, strings.Repeat("x", 9001), false, true},
+		{"Claude after a missed handoff", core.DriverClaude, "private request", true, false},
+		{"Codex fitting ASCII", core.DriverCodex, strings.Repeat("x", 4500), false, true},
+		{"Codex oversized CJK", core.DriverCodex, strings.Repeat("界", 2001), false, true},
+		{"Codex after a missed handoff", core.DriverCodex, "private request", true, false},
+		{"no prompt route", "", "private request", false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := &checklistFixture{items: []core.DigestItem{
 				{DigestItemEvidence: core.DigestItemEvidence{Sequence: 1}, RequestID: "req_09175482-a733-409c-b94e-05f93de8e1a8",
 					Source: core.DigestSourceIncoming, Kind: core.DigestKindReview, Prompt: &tc.message,
 					Reply: &core.DigestReplyProof{Receipt: "v2_fixture"}},
-			}, readSize: 1}
+			}, readSize: 1, missed: tc.missed}
 			delivered, err := DeliverChecklist(t.Context(), f, ClaimInput{
 				IdentityID: "member", Opportunity: core.DigestOpportunityIdle, AllowSummary: true, NowMs: 5000, PromptWake: tc.driver,
 			}, func(_ context.Context, text string) (ports.DeliveryOutcome, bool, error) {
@@ -302,12 +317,13 @@ func TestIdleChecklistUsesNativePromptBudgets(t *testing.T) {
 
 func TestWakeLineParserUsesExactCanonicalChecklistID(t *testing.T) {
 	const id = core.DigestChecklistID("44444444-4444-4444-8444-444444444444")
-	for _, text := range []string{WakeLine(id, 1), WakeLine(id, 2), " " + WakeLine(id, 1) + "\n"} {
+	legacy := "▚ TMT Digest · 2 items waiting · " + string(id)
+	for _, text := range []string{WakeLine(id, 1), WakeLine(id, 2), " " + WakeLine(id, 1) + "\n", legacy, legacy + "\n"} {
 		if got := wakeChecklist(text); got != id {
 			t.Fatalf("wake %q named %q", text, got)
 		}
 	}
-	for _, text := range []string{WakeLine(id, 0), WakeLine("malformed", 1), WakeLine(id, 1) + " extra", "quoted " + WakeLine(id, 1)} {
+	for _, text := range []string{WakeLine(id, 0), WakeLine("malformed", 1), WakeLine(id, 1) + " extra", "quoted " + WakeLine(id, 1), legacy + " extra", "quoted " + legacy} {
 		if got := wakeChecklist(text); got != "" {
 			t.Fatalf("unexpected wake %q named %q", text, got)
 		}
@@ -356,5 +372,94 @@ func TestRemoteChecklistAttribution(t *testing.T) {
 		if !strings.Contains(block, "\n[remote: &#91;Desk&#93;]\n&#91;remote: Example]\nhello") {
 			t.Fatalf("checklist = %q", block)
 		}
+	}
+}
+
+func TestIdleCodexWakeLineLeavesCaptureToTheHandoff(t *testing.T) {
+	first := core.DigestItem{DigestItemEvidence: core.DigestItemEvidence{Sequence: 1}, RequestID: "req_09175482-a733-409c-b94e-05f93de8e1a8",
+		Source: core.DigestSourceIncoming, Kind: core.DigestKindReview, Prompt: new("first request"), Reply: &core.DigestReplyProof{Receipt: "v2_fixture"}}
+	second := first
+	second.Sequence, second.RequestID = 2, "req_22336688-a733-409c-b94e-05f93de8e1a8"
+	for _, missed := range []bool{false, true} {
+		f := &capturedChecklistFixture{checklistFixture: checklistFixture{items: []core.DigestItem{first, second}, readSize: 1, missed: missed}}
+		var typed string
+		target := &PreparedDelivery{Launch: core.DigestLaunchFence{Driver: core.DriverCodex}}
+		target.sendAfterProof = func(ctx context.Context, text string, before func(context.Context) error) (ports.DeliveryOutcome, bool, error) {
+			typed = text
+			if before != nil {
+				if err := before(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			return ports.DeliveryDelivered, false, nil
+		}
+		target.Send = func(ctx context.Context, text string) (ports.DeliveryOutcome, bool, error) {
+			return target.sendAfterProof(ctx, text, nil)
+		}
+		outcome, err := DeliverIdleChecklist(t.Context(), f, ClaimInput{IdentityID: "worker", Opportunity: core.DigestOpportunityIdle,
+			AllowSummary: true, PromptWake: core.DriverCodex, NowMs: 5000}, target)
+		if err != nil || outcome == nil || *outcome != ports.DeliveryDelivered || f.claim.ThroughLimit == nil || *f.claim.ThroughLimit != 1 {
+			t.Fatalf("missed=%t delivery = %v, claim = %+v, %v", missed, outcome, f.claim, err)
+		}
+		if missed {
+			if !strings.Contains(typed, "first request") || f.request != first.RequestID || f.prompt != typed || len(f.settled) != 1 || len(f.wakeSettled) != 0 {
+				t.Fatalf("typed fallback = %q, capture = %q", typed, f.request)
+			}
+		} else if typed != WakeLine(f.claim.ChecklistID, 1) || f.request != "" || len(f.wakeSettled) != 1 || len(f.settled) != 0 {
+			t.Fatalf("wake line = %q, early capture = %q", typed, f.request)
+		}
+	}
+}
+
+func (f *capturedChecklistFixture) ReadDigestPromptHandoff(context.Context, core.DigestChecklistQuery) (core.DigestPromptHandoffPage, error) {
+	return core.DigestPromptHandoffPage{CaptureRequest: f.request,
+		DigestChecklistPage: core.DigestChecklistPage{Items: f.items, Total: uint64(len(f.items))}}, nil
+}
+
+func TestPromptContextShowsWholeItemsOrTheCommandThatReadsThem(t *testing.T) {
+	const id, request = core.DigestChecklistID("44444444-4444-4444-8444-444444444444"), "req_09175482-a733-409c-b94e-05f93de8e1a8"
+	item := func(text string) core.DigestItem {
+		return core.DigestItem{DigestItemEvidence: core.DigestItemEvidence{Sequence: 1}, RequestID: request, Source: core.DigestSourceIncoming,
+			Kind: core.DigestKindReview, Prompt: &text, Reply: &core.DigestReplyProof{Receipt: "v2_fixture"}}
+	}
+	result := core.DigestItem{DigestItemEvidence: core.DigestItemEvidence{Sequence: 1}, RequestID: request, Source: core.DigestSourceResult, Kind: core.DigestKindResult}
+	result.Final.Response = new(strings.Repeat("y", 12000))
+	receipt, footer := flavor.Binary+" reply "+request+" --receipt v2_fixture", "your final message is recorded as the reply"
+	show := flavor.Binary + " x show " + request + " --incoming --identity member --json"
+	for _, tc := range []struct {
+		name    string
+		driver  core.DriverName
+		item    core.DigestItem
+		capture core.RequestID
+		want    []string
+		forbid  []string
+	}{
+		{"Claude whole", core.DriverClaude, item("whole body"), "", []string{"whole body", receipt, output.SharedClosingGuidance}, []string{show, footer}},
+		{"Codex captured", core.DriverCodex, item("whole body"), request, []string{"whole body", footer}, []string{receipt, output.SharedClosingGuidance}},
+		{"Claude oversized", core.DriverClaude, item(strings.Repeat("x", 9900)), "", []string{show, receipt}, []string{"xxxx"}},
+		{"Codex oversized captured", core.DriverCodex, item(strings.Repeat("界", 2300)), request, []string{show, footer}, []string{"界", receipt}},
+		{"oversized result", core.DriverClaude, result, "", []string{flavor.Binary + " result " + request}, []string{"yyyy"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &capturedChecklistFixture{checklistFixture: checklistFixture{items: []core.DigestItem{tc.item}}, request: tc.capture}
+			line := WakeLine(id, 1)
+			text, handoff := PromptContext(t.Context(), f, "member", tc.driver, line, "ordinary context", 5000)
+			if handoff == nil || handoff.ChecklistID != id || handoff.IdentityID != "member" || handoff.CaptureRequest != tc.capture || handoff.Prompt != line {
+				t.Fatalf("handoff = %+v", handoff)
+			}
+			if !strings.HasPrefix(text, checklistHeader) || !strings.HasSuffix(text, "ordinary context") {
+				t.Fatalf("context = %q", text)
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(text, want) {
+					t.Errorf("context lost %q: %q", want, text)
+				}
+			}
+			for _, forbid := range tc.forbid {
+				if strings.Contains(text, forbid) {
+					t.Errorf("context kept %q", forbid)
+				}
+			}
+		})
 	}
 }

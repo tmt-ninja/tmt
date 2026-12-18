@@ -767,12 +767,12 @@ func TestDigestWakeHandoffIsExactAndSurvivesPasteSettlement(t *testing.T) {
 		}
 	}
 	assertOpen(bindingOtherID, false)
-	if err := store.ConfirmDigestPromptHandoff(ctx, bindingOtherID, batch.ID, 11100); err != nil {
-		t.Fatal(err)
+	if confirmed, err := store.ConfirmDigestPromptHandoff(ctx, core.DigestPromptHandoff{IdentityID: bindingOtherID, ChecklistID: batch.ID, NowMs: 11100}); err != nil || confirmed {
+		t.Fatal(confirmed, err)
 	}
 	assertOpen(bindingOwnerID, true)
-	if err := store.ConfirmDigestPromptHandoff(ctx, bindingOwnerID, batch.ID, 11100); err != nil {
-		t.Fatal(err)
+	if confirmed, err := store.ConfirmDigestPromptHandoff(ctx, core.DigestPromptHandoff{IdentityID: bindingOwnerID, ChecklistID: batch.ID, NowMs: 11100}); err != nil || !confirmed {
+		t.Fatal(confirmed, err)
 	}
 	assertOpen(bindingOwnerID, false)
 	if changed, err := store.SettleDigestWakeLine(ctx, core.DigestSettlement{

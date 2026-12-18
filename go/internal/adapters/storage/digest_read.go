@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"errors"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
 )
@@ -162,8 +163,8 @@ func readChecklistPage(r records, q core.DigestChecklistQuery, page *core.Digest
 const digestPromptHandoffOpen = `c.identity_id=?1 AND c.id=?2 AND c.projection='full' AND
 	c.state IN ('claimed','delivered') AND c.opportunity='idle' AND c.confirmed_at_ms IS NULL`
 
-func (s *Storage) ReadDigestPromptHandoff(ctx context.Context, q core.DigestChecklistQuery) (core.DigestChecklistPage, error) {
-	var page core.DigestChecklistPage
+func (s *Storage) ReadDigestPromptHandoff(ctx context.Context, q core.DigestChecklistQuery) (core.DigestPromptHandoffPage, error) {
+	var page core.DigestPromptHandoffPage
 	if q.ChecklistID == nil || !validDigestPage(q.NowMs, q.After, q.Limit) {
 		return page, digestInvalid()
 	}
@@ -174,28 +175,131 @@ func (s *Storage) ReadDigestPromptHandoff(ctx context.Context, q core.DigestChec
 			q.IdentityID, *q.ChecklistID).Scan(&open); err != nil || !open {
 			return err
 		}
-		return readChecklistPage(r, q, &page)
+		if err := readChecklistPage(r, q, &page.DigestChecklistPage); err != nil {
+			return err
+		}
+		request, err := digestCaptureRequest(r, q.IdentityID, page.Items)
+		page.CaptureRequest = request
+		return err
 	})
 	return page, err
 }
 
+// digestCaptureRequest names the one request a managed Codex turn answers with
+// its final message. A request with an earlier capture that can no longer bind
+// keeps its reply command instead.
+func digestCaptureRequest(r records, id core.IdentityID, items []core.DigestItem) (core.RequestID, error) {
+	var request core.RequestID
+	for _, item := range items {
+		if item.Source != core.DigestSourceIncoming || item.Reply == nil {
+			continue
+		}
+		if request != "" {
+			return "", nil
+		}
+		request = item.RequestID
+	}
+	if request == "" {
+		return "", nil
+	}
+	recipient, err := digestRecipientEvidence(r, id)
+	if err != nil || recipient.rememberedDriver == nil || *recipient.rememberedDriver != core.DriverCodex {
+		return "", err
+	}
+	managed, err := managedCodexReplyTarget(r, recipient)
+	if err != nil || !managed {
+		return "", err
+	}
+	var spent bool
+	if err := r.one("SELECT EXISTS(SELECT 1 FROM request_passthrough WHERE request_id=? AND state<>'pending')", request).Scan(&spent); err != nil || spent {
+		return "", err
+	}
+	return request, nil
+}
+
+var errDigestCaptureUnbound = errors.New("Digest reply capture could not bind the current turn")
+
 // ConfirmDigestPromptHandoff records the context only after the exact prompt
 // commits and has an encodable response. The current batch owns its inputs.
-func (s *Storage) ConfirmDigestPromptHandoff(ctx context.Context, identity core.IdentityID, id core.DigestChecklistID, now uint64) error {
-	if !safeTime(now) {
-		return digestInvalid()
+// A reply capture binds in this same write, so a checklist the hook did not
+// hand over can never take the turn's final message as its answer.
+func (s *Storage) ConfirmDigestPromptHandoff(ctx context.Context, q core.DigestPromptHandoff) (bool, error) {
+	if !safeTime(q.NowMs) || q.CaptureRequest != "" && q.Prompt == "" {
+		return false, digestInvalid()
 	}
-	return s.transact(ctx, false, func(r records) error {
-		changed, err := affectedOne(r.exec("UPDATE focus_checklists AS c SET confirmed_at_ms=?3 WHERE "+digestPromptHandoffOpen,
-			identity, id, now))
+	var changed bool
+	err := s.transact(ctx, false, func(r records) error {
+		var err error
+		changed, err = affectedOne(r.exec("UPDATE focus_checklists AS c SET confirmed_at_ms=?3 WHERE "+digestPromptHandoffOpen,
+			q.IdentityID, q.ChecklistID, q.NowMs))
 		if err != nil || !changed {
 			return err
 		}
+		if q.CaptureRequest != "" {
+			if err := bindDigestReplyCapture(r, q); err != nil {
+				return err
+			}
+		}
 		_, err = r.exec(`UPDATE capture_entries SET batch_id=(SELECT id FROM capture_batches WHERE identity_id=?1 AND closed_ms IS NULL)
 			WHERE identity_id=?1 AND checklist_id=?2 AND kind='input'
-			AND EXISTS(SELECT 1 FROM capture_batches WHERE identity_id=?1 AND closed_ms IS NULL)`, identity, id)
+			AND EXISTS(SELECT 1 FROM capture_batches WHERE identity_id=?1 AND closed_ms IS NULL)`, q.IdentityID, q.ChecklistID)
 		return err
 	})
+	return changed && err == nil, err
+}
+
+// bindDigestReplyCapture ties the request to the turn the prompt just opened.
+// One turn's final answers at most one request.
+func bindDigestReplyCapture(r records, q core.DigestPromptHandoff) error {
+	recipient, err := digestRecipientEvidence(r, q.IdentityID)
+	if err != nil {
+		return err
+	}
+	managed, err := managedCodexReplyTarget(r, recipient)
+	if err != nil {
+		return err
+	}
+	started := false
+	if managed {
+		started, err = startCaptureFor(r, q.CaptureRequest, q.Prompt, q.NowMs, false)
+		if err != nil {
+			return err
+		}
+	}
+	if !started {
+		return errDigestCaptureUnbound
+	}
+	bound, err := affectedOne(r.exec(`UPDATE request_passthrough AS p SET state='bound',bound_session=b.session_id,
+			bound_turn=b.provider_turn,bound_at_ms=?3,prompt_text=?4
+		FROM capture_batches b WHERE p.request_id=?2 AND p.state='pending' AND p.records_reply=1
+			AND EXISTS(SELECT 1 FROM focus_items i WHERE i.checklist_id=?5 AND i.request_id=p.request_id)
+			AND b.identity_id=?1 AND b.closed_ms IS NULL AND b.driver='codex'
+			AND NOT EXISTS(SELECT 1 FROM request_passthrough o JOIN request_attempts a ON a.request_id=o.request_id
+				WHERE a.recipient_identity_id=?1 AND o.state IN ('bound','answered') AND o.bound_session=b.session_id
+					AND o.bound_turn IS b.provider_turn)`,
+		q.IdentityID, q.CaptureRequest, q.NowMs, q.Prompt, q.ChecklistID))
+	if err == nil && !bound {
+		err = errDigestCaptureUnbound
+	}
+	return err
+}
+
+// DigestHandoffMissed looks only at the latest idle checklist this recipient
+// was sent. A prompt hook confirms it and its items stay with it. A turn end
+// that offers the items again takes them away, so a checklist without items was
+// missed. A confirmed typed checklist therefore restores wake lines after a miss.
+func (s *Storage) DigestHandoffMissed(ctx context.Context, id core.IdentityID) (bool, error) {
+	var missed bool
+	err := s.transact(ctx, true, func(r records) error {
+		err := r.one(`SELECT c.confirmed_at_ms IS NULL OR NOT EXISTS(SELECT 1 FROM focus_items i WHERE i.checklist_id=c.id)
+			FROM focus_checklists c WHERE c.identity_id=? AND c.opportunity='idle' AND c.projection='full' AND c.state='delivered'
+			ORDER BY c.created_at_ms DESC,c.rowid DESC LIMIT 1`, id).Scan(&missed)
+		if isNoRows(err) {
+			return nil
+		}
+		return err
+	})
+	return missed, err
 }
 
 func (s *Storage) ReadHistory(ctx context.Context, q core.DigestChecklistQuery) (core.DigestHistoryPage, error) {

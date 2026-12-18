@@ -411,7 +411,7 @@ if (configIndex >= 0) {
 // same, so the installed UserPromptSubmit hook hands the checklist over (#6985).
 readline.createInterface({ input: process.stdin }).on('line', (line) => {
   log({ event: 'paste', line });
-  if (!line.startsWith('▚ TMT Digest · ') || !args.includes('--settings')) return;
+  if (!line.startsWith('▚ TMT · ') || !args.includes('--settings')) return;
   void emitInstalledHooks(
     {
       hook_event_name: 'UserPromptSubmit',

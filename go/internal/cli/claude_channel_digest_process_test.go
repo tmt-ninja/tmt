@@ -237,11 +237,11 @@ func TestClaudeChannelDigestProcess(t *testing.T) {
 					}
 					lines := s.texts("paste", "line")
 					input = strings.Join(lines, "\n")
-					return len(lines) >= 2 && lines[len(lines)-1] == "" && (!busy || (strings.Count("\n"+input, "\n"+c.binary+" reply ") >= 2 && strings.Contains(input, "Report submission errors.")))
+					return len(lines) >= 2 && lines[len(lines)-1] == ""
 				})
-				if !tc.channel && !busy {
+				if !tc.channel {
 					lines := s.texts("paste", "line")
-					if !slices.Equal(lines, []string{"▚ TMT Digest · 2 items waiting · " + checklist(state), ""}) {
+					if !slices.Equal(lines, []string{"▚ TMT · 2 items waiting · details in context, or run " + c.binary + " inbox · " + checklist(state), ""}) {
 						t.Fatal(lines)
 					}
 					response := s.emit("UserPromptSubmit", lines[0])

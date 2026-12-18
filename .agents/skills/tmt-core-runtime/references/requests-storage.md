@@ -216,7 +216,11 @@ and keeps the `x show` pointer otherwise.
 - A delivered checklist keeps `confirmed_at_ms` null until later evidence arrives (pre-068 rows are
   confirmed by the migration). One typed at an idle opportunity is confirmed by the hook's
   runtime-observation transaction when an admitted turn start's prompt names one of its request
-  ids (`requests::confirm_digest_by_prompt`). One handed to a Stop hook marks a continuation open
+  ids or binds a capture of one (`confirmDigestPromptInputs`). One woken by a line is confirmed only by
+  `ConfirmDigestPromptHandoff`, which also binds a managed Codex reply capture in that write.
+  `DigestHandoffMissed` derives a missed hand-over from the latest idle checklist (unconfirmed, or
+  emptied by a later offer), so no column records it. `ReleaseMissedDigest` serves a Codex turn end and
+  never releases a request whose typed text already has a capture. One handed to a Stop hook marks a continuation open
   (`digest_continuation_open`), cleared by the continuation's own Stop, any later prompt or the end of its provider run
   (`end_digest_continuation`, called from `bindings::session::set_state` and binding removal); `digest::idle_entry` refuses an idle opportunity meanwhile. `digest_claimable_items` and
   `claim_digest_checklist` add the unconfirmed items only at a turn-boundary opportunity, skipping

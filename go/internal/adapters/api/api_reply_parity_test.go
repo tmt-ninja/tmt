@@ -768,8 +768,10 @@ func TestDigestCapDeliversOnceToAdmittedResume(t *testing.T) {
 				flush(true, "delivered")
 				flush(true, "nothing_due")
 				got := paneTranscript(t, w, delivered, "after-cap")
-				if strings.Count(got, message) != 1 || strings.Count(got, "--receipt ") != 1 {
-					t.Fatalf("expected one full checklist: %q", got)
+				wake := driver == "codex"
+				if wake && (strings.Count(got, "▚ TMT · 1 item waiting · ") != 1 || strings.Contains(got, message)) ||
+					!wake && (strings.Count(got, message) != 1 || strings.Count(got, "--receipt ") != 1) {
+					t.Fatalf("expected one delivery: %q", got)
 				}
 			})
 		})

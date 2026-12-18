@@ -348,7 +348,47 @@ func digestWorthOffering(r records, id core.IdentityID, batch *core.DigestCheckl
 	}
 }
 
+// ReleaseMissedDigest serves a turn end that must leave its items for an idle
+// prompt, as a Codex continuation cannot bind a captured reply. Text typed with
+// its capture can still be queued behind this turn, so it stays sent.
+func (s *Storage) ReleaseMissedDigest(ctx context.Context, id core.IdentityID, now uint64) error {
+	if !safeTime(now) {
+		return digestInvalid()
+	}
+	cal, err := s.loadDigestCalendar(ctx)
+	if err != nil {
+		return err
+	}
+	return s.transact(ctx, false, func(r records) error {
+		identity, err := digestIdentity(r, id)
+		if err != nil {
+			return err
+		}
+		active, err := activeDigest(r, id)
+		if err != nil || active != nil {
+			return err
+		}
+		policy, err := digestPolicy(r, id)
+		if err != nil {
+			return err
+		}
+		e, err := digestEligibilityFor(r, identity, policy, cal, core.DigestOpportunityTurnBoundary, now)
+		if err != nil {
+			return err
+		}
+		return releaseDigestItems(r, id, e, now, func(item digestItemRow) (bool, error) {
+			var queued bool
+			err := r.one("SELECT EXISTS(SELECT 1 FROM request_passthrough WHERE request_id=?)", item.RequestID).Scan(&queued)
+			return !queued, err
+		})
+	})
+}
+
 func releaseDigestReoffers(r records, id core.IdentityID, e digestEligibility, now uint64) error {
+	return releaseDigestItems(r, id, e, now, func(digestItemRow) (bool, error) { return true, nil })
+}
+
+func releaseDigestItems(r records, id core.IdentityID, e digestEligibility, now uint64, missed func(digestItemRow) (bool, error)) error {
 	open, through, err := digestUnconfirmedItems(r, id, now)
 	if err != nil {
 		return err
@@ -356,6 +396,9 @@ func releaseDigestReoffers(r records, id core.IdentityID, e digestEligibility, n
 	later := make([]uint64, 0)
 	for _, item := range open {
 		eligible, err := digestItemSelected(r, item, e)
+		if err == nil && eligible {
+			eligible, err = missed(item)
+		}
 		if err != nil {
 			return err
 		}

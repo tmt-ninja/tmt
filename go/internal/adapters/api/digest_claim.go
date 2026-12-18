@@ -126,10 +126,10 @@ func (s *requestSession) flushChecklist(ctx context.Context, in flushInput, now 
 			}
 		}
 		input.Launch, send = &target.Launch, target.Send
+		input.PromptWake = digest.PromptWakeDriver(s.root, target.Launch)
 	}
 	var outcome *ports.DeliveryOutcome
 	if input.AllowSummary {
-		input.PromptWake = digest.PromptWakeDriver(s.root, target.Launch)
 		outcome, err = digest.DeliverIdleChecklist(ctx, s.store, input, target)
 	} else {
 		outcome, err = digest.DeliverChecklist(ctx, s.store, input, send)

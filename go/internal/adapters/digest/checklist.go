@@ -24,8 +24,14 @@ const (
 	checklistItems  = 128
 	capturedNotes   = 5
 	separator       = "\n\n"
-	wakePrefix      = "▚ TMT Digest · "
+	wakePrefix      = "▚ TMT · "
+	wakeDetails     = "details in context, or run " + flavor.Binary + " inbox"
+	legacyPrefix    = "▚ TMT Digest · "
 )
+
+// PromptContextBytes holds any checklist within a provider's prompt budget:
+// its widest text is 9,800 characters of at most four UTF-8 bytes.
+const PromptContextBytes = 40 * 1024
 
 type ClaimInput struct {
 	IdentityID      core.IdentityID
@@ -86,6 +92,10 @@ func ClaimChecklistWithStage(ctx context.Context, store ports.DigestStore, input
 	if input.Opportunity == core.DigestOpportunityTurnBoundary && input.Launch != nil && input.Launch.Driver == core.DriverCodex {
 		for i, item := range page.Items {
 			if item.Reply != nil {
+				// One whose wake line or paste was missed goes back to the held pool.
+				if err := store.ReleaseMissedDigest(ctx, input.IdentityID, input.NowMs); err != nil {
+					return nil, ChecklistFitting, err
+				}
 				page.Items = page.Items[:i]
 				break
 			}
@@ -100,8 +110,16 @@ func ClaimChecklistWithStage(ctx context.Context, store ports.DigestStore, input
 		batch, err := store.Claim(ctx, request)
 		return finishChecklistClaim(ctx, store, batch, err, input, wakeLine)
 	}
-	if measure, limit, _ := promptBudget(input.PromptWake); measure != nil && !input.capturesReplies {
-		claim, stage, err := claimThrough(checklistThrough(page.Items, measure, limit, false, false), true)
+	wake, err := useWakeLine(ctx, store, input)
+	if err != nil {
+		return nil, ChecklistFitting, err
+	}
+	if wake {
+		measure, limit, _ := promptBudget(input.PromptWake)
+		// An oversized first item is handed over as its header and read command.
+		pointer := validRequestID(page.Items[0].RequestID)
+		oneReply := input.PromptWake.CapturesReplies()
+		claim, stage, err := claimThrough(checklistThrough(page.Items, measure, limit, pointer, oneReply), true)
 		if claim != nil {
 			claim.Text = WakeLine(claim.Batch.ID, len(claim.Page.Items))
 			claim.wakeLine = true
@@ -111,6 +129,16 @@ func ClaimChecklistWithStage(ctx context.Context, store ports.DigestStore, input
 		}
 	}
 	return claimThrough(checklistThrough(page.Items, func(s string) int { return len(s) }, checklistLimit, !input.RequireFirstFit, input.capturesReplies), false)
+}
+
+// useWakeLine types the checklist itself after a wake line or paste that no
+// prompt hook confirmed. The next confirmed delivery restores wake lines.
+func useWakeLine(ctx context.Context, store ports.DigestStore, input ClaimInput) (bool, error) {
+	if measure, _, _ := promptBudget(input.PromptWake); measure == nil {
+		return false, nil
+	}
+	missed, err := store.DigestHandoffMissed(ctx, input.IdentityID)
+	return !missed && err == nil, err
 }
 
 func checklistThrough(items []core.DigestItem, measure func(string) int, limit int, firstMayExceed, capturesReplies bool) uint64 {
@@ -209,6 +237,11 @@ func renderCapturedChecklist(ctx context.Context, store ports.DigestStore, id co
 }
 
 func renderFullChecklist(items []core.DigestItem) string {
+	return renderItems(items, func(item core.DigestItem) (string, bool) { return renderChecklistBlock(item, false) })
+}
+
+// renderItems adds the closing guidance when any block carries a reply command.
+func renderItems(items []core.DigestItem, render func(core.DigestItem) (string, bool)) string {
 	var text strings.Builder
 	text.WriteString(checklistHeader)
 	replyable := false
@@ -216,7 +249,7 @@ func renderFullChecklist(items []core.DigestItem) string {
 		if i > 0 {
 			text.WriteString(separator)
 		}
-		block, reply := renderChecklistBlock(item, false)
+		block, reply := render(item)
 		replyable = replyable || reply
 		text.WriteString(block)
 	}
@@ -266,12 +299,18 @@ func WakeLine(id core.DigestChecklistID, items int) string {
 	if items == 1 {
 		noun = "item"
 	}
-	return fmt.Sprintf("%s%d %s waiting · %s", wakePrefix, items, noun, id)
+	return fmt.Sprintf("%s%d %s waiting · %s · %s", wakePrefix, items, noun, wakeDetails, id)
 }
 
 func wakeChecklist(prompt string) core.DigestChecklistID {
-	rest, ok := strings.CutPrefix(strings.TrimSpace(prompt), wakePrefix)
-	count, id, separated := strings.Cut(rest, " · ")
+	prompt = strings.TrimSpace(prompt)
+	rest, ok := strings.CutPrefix(prompt, wakePrefix)
+	count, id, separated := strings.Cut(rest, " · "+wakeDetails+" · ")
+	if !ok {
+		// A line typed before an upgrade can be submitted after it.
+		rest, ok = strings.CutPrefix(prompt, legacyPrefix)
+		count, id, separated = strings.Cut(rest, " · ")
+	}
 	number, noun, suffixed := strings.Cut(count, " ")
 	n, err := strconv.ParseUint(number, 10, 64)
 	if !ok || !separated || !suffixed || err != nil || n == 0 ||
@@ -285,26 +324,56 @@ func wakeChecklist(prompt string) core.DigestChecklistID {
 // Errors are advisory and preserve the ordinary verified prompt context.
 func PromptContext(ctx context.Context, store ports.DigestPromptHandoffStore, id core.IdentityID, driver core.DriverName,
 	prompt, contextText string, now uint64,
-) (string, core.DigestChecklistID) {
+) (string, *core.DigestPromptHandoff) {
 	measure, limit, margin := promptBudget(driver)
 	checklistID := wakeChecklist(prompt)
 	if measure == nil || checklistID == "" {
-		return contextText, ""
+		return contextText, nil
 	}
 	page, err := store.ReadDigestPromptHandoff(ctx, core.DigestChecklistQuery{
 		IdentityID: id, ChecklistID: &checklistID, Limit: checklistItems, NowMs: now,
 	})
 	if err != nil || len(page.Items) == 0 || page.Total != uint64(len(page.Items)) {
-		return contextText, ""
+		return contextText, nil
 	}
-	checklist := renderFullChecklist(page.Items)
-	if measure(checklist) > limit {
-		return contextText, ""
+	handoff := &core.DigestPromptHandoff{IdentityID: id, ChecklistID: checklistID, CaptureRequest: page.CaptureRequest, Prompt: prompt, NowMs: now}
+	checklist := renderHandoff(page.Items, page.CaptureRequest)
+	if measure(checklist) > limit+margin && len(page.Items) == 1 {
+		checklist = renderPointer(id, page.Items[0], page.CaptureRequest)
+	}
+	if measure(checklist) > limit+margin {
+		return contextText, nil
 	}
 	if contextText == "" || measure(checklist)+measure(separator)+measure(contextText) > limit+margin {
-		return checklist, checklistID
+		return checklist, handoff
 	}
-	return checklist + separator + contextText, checklistID
+	return checklist + separator + contextText, handoff
+}
+
+// renderHandoff is the full checklist, whose captured request says that the
+// turn's final message is its reply.
+func renderHandoff(items []core.DigestItem, capture core.RequestID) string {
+	return renderItems(items, func(item core.DigestItem) (string, bool) {
+		captured := capture != "" && item.RequestID == capture
+		block, reply := renderChecklistBlock(item, captured)
+		return block, reply && !captured
+	})
+}
+
+// renderPointer names an item too large for the provider's context and the
+// command that prints all of it. It never shortens the body silently.
+func renderPointer(id core.IdentityID, item core.DigestItem, capture core.RequestID) string {
+	read := flavor.Binary + " result " + string(item.RequestID)
+	if item.Source == core.DigestSourceIncoming {
+		read = flavor.Binary + " x show " + string(item.RequestID) + " --incoming --identity " + string(id) + " --json"
+	}
+	note := "This message is too long to show here. Read all of it with:\n" + read
+	if item.Source == core.DigestSourceResult {
+		item.Final.Response = &note
+	} else {
+		item.Prompt = &note
+	}
+	return renderHandoff([]core.DigestItem{item}, capture)
 }
 
 // DeliverChecklist spends a fresh checklist claim once and settles from the
@@ -315,11 +384,17 @@ func DeliverChecklist(ctx context.Context, store ports.DigestStore, input ClaimI
 		return nil, err
 	}
 	if claim.wakeLine {
-		outcome, _, _ := send(ctx, claim.Text)
-		return &outcome, settleClaim(ctx, store.SettleDigestWakeLine, claim.Batch, outcome, false, uint64(time.Now().UnixMilli()))
+		return deliverWakeLine(ctx, store, claim, send)
 	}
 	outcome, started, _ := send(ctx, claim.Text)
 	return &outcome, SettleClaim(ctx, store, claim.Batch, outcome, started, uint64(time.Now().UnixMilli()))
+}
+
+// deliverWakeLine settles without confirming. Only the prompt hook that hands
+// the checklist over confirms it and binds its reply capture.
+func deliverWakeLine(ctx context.Context, store ports.DigestStore, claim *ClaimedChecklist, send SendIdle) (*ports.DeliveryOutcome, error) {
+	outcome, _, _ := send(ctx, claim.Text)
+	return &outcome, settleClaim(ctx, store.SettleDigestWakeLine, claim.Batch, outcome, false, uint64(time.Now().UnixMilli()))
 }
 
 // DeliverIdleChecklist starts a reply capture after the fresh launch
@@ -336,6 +411,9 @@ func DeliverIdleChecklist(ctx context.Context, store ports.DigestStore, input Cl
 	claim, err := ClaimChecklist(ctx, store, input)
 	if err != nil || claim == nil {
 		return nil, err
+	}
+	if claim.wakeLine {
+		return deliverWakeLine(ctx, store, claim, target.Send)
 	}
 	var captureErr error
 	start := func(ctx context.Context) error {
@@ -388,8 +466,7 @@ const sharedGuidance = separator + output.SharedClosingGuidance
 // renderChecklistBlock returns the item text and whether it expects a reply.
 func renderChecklistBlock(item core.DigestItem, captured bool) (string, bool) {
 	id := string(item.RequestID)
-	suffix, prefixed := strings.CutPrefix(id, "req_")
-	safeID := prefixed && core.ValidUUID(suffix)
+	safeID := validRequestID(item.RequestID)
 	inspect := "inspect retained request"
 	if safeID {
 		inspect = flavor.Binary + " result " + id + " --json"
@@ -428,6 +505,11 @@ func renderChecklistBlock(item core.DigestItem, captured bool) (string, bool) {
 		body = output.RemotePrefix(item.RemoteDevice) + body
 	}
 	return fmt.Sprintf("▚ %s · %s\n%s", item.Kind, output.EscapeFrameText(name), body), reply
+}
+
+func validRequestID(id core.RequestID) bool {
+	suffix, prefixed := strings.CutPrefix(string(id), "req_")
+	return prefixed && core.ValidUUID(suffix)
 }
 
 // Preview is a display-only single line for checklist JSON and sender names.
