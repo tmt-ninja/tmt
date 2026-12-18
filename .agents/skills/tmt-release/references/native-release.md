@@ -34,11 +34,11 @@ Environment secrets reach only top-level jobs of the triggering workflow: a job 
 reusable bundle reads them empty even when it declares `environment: release` (#2496,
 #8057). So the bundle ends at `decide`, and `native-release.yml` owns everything after
 it as top-level jobs: `publish` (sign, then publish), `published`, `smoke`,
-`project-release` and `release-index`. Exactly three steps receive
+`project-release` and `release-index`. Exactly four steps receive
 `TMT_RELEASE_SIGNING_KEY`, each through `env:` in a top-level `release` job and each
 starting with the presence check: `Sign the release record` in `publish`
 (`release-draft-assets.mjs sign-record`, before publication), `Advance the verified
-release index`, and the preflight below. `checkSigningKeyPlacement` in
+release index`, and the preflight and backfill below. `checkSigningKeyPlacement` in
 `release-rehearsal.mjs` owns that list; `release-workflow.test.ts` and the rehearsal's
 `signing` job both run it. Node removes the key from its environment before any child
 process, holds it only as a key object, and refuses unless it is the active pinned key
@@ -53,6 +53,16 @@ preflight again after any change to the secret or the pinned keys. Tests and the
 the tests' fixture key list and no workflow passes it. Dispatch the rehearsal
 (`gh workflow run release-rehearsal.yml --ref <branch> -f product=<p>`) for dry
 evidence. Agents never dispatch the preflight or any workflow that reads the real key.
+
+`release-signature-backfill.yml` is the one-time, main-only dispatch that signs the records
+published before index signing. Their releases are immutable, so it writes only
+`records/<tag>.json.sig` to `release-index`: one product per run, in one non-force commit. It
+re-derives every record from its release's metadata and stored digests and refuses the whole run on
+one mismatch. A repeated run keeps sidecars that verify and refuses on one that does not. `dry_run`
+(the default) checks and lists the tags without the key or the App token. The same check runs
+locally, read-only:
+`GITHUB_REPOSITORY=tmt-ninja/tmt node typescript/scripts/release-signature-backfill.mjs --product <p> --dry-run`.
+Verify changes with `test/tooling/release-signature-backfill.test.ts`.
 
 Digest releases additionally carry `tmt-digest-pricing-v2.json`, copied from
 `extensions/tmt-digest/pricing/pricing-v2.json` at the captured cut, never current main.

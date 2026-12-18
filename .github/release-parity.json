@@ -482,6 +482,37 @@
           }
         ]
       }
+    },
+    "release-signature-backfill.yml": {
+      "backfill": {
+        "steps": [
+          "name:Require main",
+          "uses:actions/checkout@v4",
+          "uses:actions/setup-node@v4",
+          "name:Set up Go for the pinned index key list",
+          "name:Check the records and list the tags",
+          "name:Require release index App credentials",
+          "id:index-app",
+          "name:Sign the records and write their sidecars"
+        ],
+        "sha256": "af5e49d2d6d763ba2881ca51f6c8535deeb0e61cf28c1705094731f65d2f5854",
+        "preMerge": [
+          {
+            "workflow": "ci.yml",
+            "job": "unit-tooling",
+            "selection": {
+              "kind": "ci-scope",
+              "output": "native_scope",
+              "value": "full"
+            },
+            "coverage": "policy",
+            "tests": [
+              "typescript/test/tooling/release-workflow.test.ts",
+              "typescript/test/tooling/release-signature-backfill.test.ts"
+            ]
+          }
+        ]
+      }
     }
   },
   "publicationGates": {

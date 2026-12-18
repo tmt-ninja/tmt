@@ -120,6 +120,7 @@ export const SIGNING_KEY_STEPS = Object.freeze([
   ['native-release.yml', 'publish', 'Sign the release record'],
   ['native-release.yml', 'release-index', 'Advance the verified release index'],
   [SIGNING_PREFLIGHT_WORKFLOW, 'preflight', 'Sign and verify the preflight message'],
+  ['release-signature-backfill.yml', 'backfill', 'Sign the records and write their sidecars'],
 ]);
 const SIGNING_KEY_ENV_LINE = `          ${SIGNING_KEY_ENV}: \${{ secrets.${SIGNING_KEY_ENV} }}`;
 /** The non-secret presence check every key step runs first: it names the variable, never its value. */

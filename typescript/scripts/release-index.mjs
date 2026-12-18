@@ -55,6 +55,8 @@ export const RELEASE_TARGETS = Object.freeze([
   'aarch64-unknown-linux-musl',
   'x86_64-unknown-linux-musl',
 ]);
+const RECORD_SIGNATURE_PATH = /^records\/[a-z0-9.-]+\.json\.sig$/;
+const SIGNATURES_PER_TREE = 100;
 const LEGACY_INTEL_TARGET = 'x86_64-apple-darwin';
 const digest = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const object = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -476,6 +478,52 @@ export function verifyReleaseRecord({ recordBytes, ...input }) {
 }
 
 /**
+ * Re-derives the record of a published release from what GitHub reports about that release alone
+ * (its ID, source commit and the stored digest and size of each asset) and requires the published
+ * bytes to equal it. Records published before the org rename name the previous repository. It
+ * downloads no archive: an immutable release's digests are GitHub's own over the stored bytes.
+ */
+export function requirePublishedRecord({ product, release, recordBytes }) {
+  const tag = release.tag_name;
+  const assets = new Map((release.assets ?? []).map((entry) => [entry.name, entry]));
+  assert(release.draft === false && release.immutable === true, `${tag} is not immutable`);
+  assert.equal(assets.size, release.assets.length, `${tag} has duplicate assets`);
+  const stored = assets.get(RELEASE_RECORD);
+  assert(
+    stored?.size === recordBytes.length && stored.digest === `sha256:${digest(recordBytes)}`,
+    `${tag}: ${RELEASE_RECORD} bytes differ from their stored digest`
+  );
+  const published = parseReleaseRecord(recordBytes);
+  const derive = (repository) => {
+    const describe = (name) => ({
+      name,
+      url: `${releaseBase(repository)}${tag}/${name}`,
+      size: assets.get(name)?.size,
+      sha256: /^sha256:([a-f0-9]{64})$/.exec(assets.get(name)?.digest ?? '')?.[1],
+    });
+    const archives = [...RELEASE_TARGETS, LEGACY_INTEL_TARGET]
+      .map((target) => [target, `${archivePrefix(product)}-${target}.tar.gz`])
+      .filter(([, name]) => assets.has(name))
+      .sort(([a], [b]) => a.localeCompare(b));
+    return releaseRecordBytes({
+      schemaVersion: 1,
+      product,
+      version: versionOfTag(tag, product),
+      tag,
+      releaseId: release.id,
+      sourceSha: release.target_commitish,
+      manifest: describe('dist-manifest.json'),
+      archives: Object.fromEntries(archives.map(([target, name]) => [target, describe(name)])),
+    });
+  };
+  assert(
+    [RELEASE_REPOSITORY, PREVIOUS_REPOSITORY].some((name) => derive(name).equals(recordBytes)),
+    `${tag}: ${RELEASE_RECORD} differs from the record re-derived from its release`
+  );
+  return published;
+}
+
+/**
  * A pointer binds the exact record bytes that publication verification checked. `sequence` is the
  * previous pointer's plus one, so Core can refuse a replayed older pointer.
  */
@@ -681,6 +729,8 @@ export function ghIndexApi({ repository, env = process.env, spawn = spawnSync, s
     );
     return value;
   }
+  const commitTree = (tip, tree, message) =>
+    sha(checked('git/commits', 'POST', { message, tree: sha(tree), parents: [sha(tip.sha)] }).sha);
   return {
     readTip() {
       const ref = checked('git/ref/heads/release-index');
@@ -725,13 +775,44 @@ export function ghIndexApi({ repository, env = process.env, spawn = spawnSync, s
         ),
       }));
       const nextTree = checked('git/trees', 'POST', { base_tree: sha(tip.tree), tree });
-      return sha(
-        checked('git/commits', 'POST', {
-          message: `Advance verified release index: ${entries[0].path}`,
-          tree: sha(nextTree.sha),
-          parents: [sha(tip.sha)],
-        }).sha
+      return commitTree(tip, nextTree.sha, `Advance verified release index: ${entries[0].path}`);
+    },
+    /** The Git blob SHA of every record sidecar at `tip`, by path. */
+    listRecordSignatures(tip) {
+      const listing = checked(`git/trees/${sha(tip.tree)}?recursive=1`);
+      assert(
+        listing.truncated === false && Array.isArray(listing.tree),
+        'Index tree listing is incomplete'
       );
+      return new Map(
+        listing.tree
+          .filter(({ path: file }) => RECORD_SIGNATURE_PATH.test(file))
+          .map(({ path: file, sha: blob }) => [file, sha(blob)])
+      );
+    },
+    /**
+     * One commit of many record sidecars (#8009). Sidecars are ASCII JSON, so trees carry them
+     * inline: a blob request for each would meet GitHub's limits on content creation.
+     */
+    createSignatureCommit(tip, entries, message) {
+      assert(
+        entries.length > 0 && entries.every(({ path: file }) => RECORD_SIGNATURE_PATH.test(file)),
+        'Signature commits hold record sidecars only'
+      );
+      let tree = sha(tip.tree);
+      for (let start = 0; start < entries.length; start += SIGNATURES_PER_TREE)
+        tree = sha(
+          checked('git/trees', 'POST', {
+            base_tree: tree,
+            tree: entries.slice(start, start + SIGNATURES_PER_TREE).map((entry) => ({
+              path: entry.path,
+              mode: '100644',
+              type: 'blob',
+              content: entry.bytes.toString('ascii'),
+            })),
+          }).sha
+        );
+      return commitTree(tip, tree, message);
     },
     advance(commit) {
       const response = request('git/refs/heads/release-index', 'PATCH', {
