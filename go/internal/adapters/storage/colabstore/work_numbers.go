@@ -342,6 +342,19 @@ func (s *Store) WorkSource(ctx context.Context, page string) (WorkSource, error)
 	return src, err
 }
 
+// workNumber is a permanent number as the owner issues it: a project prefix
+// and a positive count, such as W-116.
+var workNumber = regexp.MustCompile(`^[A-Z]{1,6}-[1-9][0-9]{0,18}$`)
+
+// WorkNumber is the canonical form of an operand naming a work number, in
+// any letter case, or "" when it is not one.
+func WorkNumber(operand string) string {
+	if canonical := strings.ToUpper(operand); workNumber.MatchString(canonical) {
+		return canonical
+	}
+	return ""
+}
+
 var repositoryName = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?/[a-zA-Z0-9_.][a-zA-Z0-9_.-]{0,99}$`)
 
 func (s *Store) TitleExclusions(ctx context.Context, item, repo string, number int64, ignore bool) ([]int64, error) {

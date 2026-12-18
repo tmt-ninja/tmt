@@ -16,6 +16,8 @@ import (
 type PageID struct {
 	ID      string `json:"pageId"`
 	Deleted bool   `json:"deleted"`
+	// WorkNumber stays owner-side: the app reads numbers from Pages rows.
+	WorkNumber string `json:"-"`
 }
 type ProjectPins struct {
 	Names     []string `json:"names"`
@@ -132,7 +134,7 @@ ORDER BY p.page LIMIT 1001`)
 		if err != nil {
 			return nil, err
 		}
-		c.All = append(c.All, PageID{p.ID, a.Policy.Deleted})
+		c.All = append(c.All, PageID{ID: p.ID, Deleted: a.Policy.Deleted, WorkNumber: p.WorkNumber})
 		if a.Policy.Deleted {
 			continue
 		}
@@ -358,6 +360,18 @@ func (s *Store) Usage(ctx context.Context, key *Keyring, page string) (*Usage, e
 		u.Freeable["history"] = min(u.Freeable["history"], u.History)
 	}
 	return u, nil
+}
+
+// Number is a page's work number, or "" when none was issued.
+func (c *Catalog) Number(id string) string {
+	if c != nil {
+		for _, entry := range c.All {
+			if entry.ID == id {
+				return entry.WorkNumber
+			}
+		}
+	}
+	return ""
 }
 
 // ShortID considers the complete history, including archived and deleted pages.

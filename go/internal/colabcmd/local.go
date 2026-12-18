@@ -588,17 +588,20 @@ func (c *command) commitCreation(ctx context.Context, req serve.Create, door ser
 		return nil, errors.New("invalid creation head")
 	}
 
-	id := req.Page
+	id, number := req.Page, ""
 	// The page is durable. A catalog read failure leaves its full ID usable.
 	_ = serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
 		catalog, e := o.Store.Catalog(ctx, o.Key)
 		if e == nil {
-			id = catalog.ShortID(req.Page)
+			id, number = catalog.ShortID(req.Page), catalog.Number(req.Page)
 		}
 		return e
 	})
 	path := "/colab/p/" + id
 	out := object{"spaceId": space, "pageId": req.Page, "title": req.Title, "path": path, "operationId": m.ID, "membershipHead": ack.MembershipHead, "opened": false, "link": nil, "shortLink": nil, "paired": nil, "next": []string{}}
+	if number != "" {
+		out["workNumber"] = number
+	}
 	if door.Origin != "" {
 		out["link"] = door.Origin + path
 		out["shortLink"] = out["link"]
