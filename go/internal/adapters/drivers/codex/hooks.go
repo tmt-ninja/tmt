@@ -191,7 +191,7 @@ func (t *orderedTable) set(key string, value any) {
 	*t = append(*t, tableEntry{key, value})
 }
 
-func composeHooks(hooks orderedTable, sources []hookDocument, launcher string, includeDigest bool) (string, error) {
+func composeHooks(hooks orderedTable, sources []hookDocument, launcher string, includeDigest, includeRules bool) (string, error) {
 	serialized, err := output.Marshal(hooks)
 	if err != nil {
 		return "", ErrHookSources
@@ -200,7 +200,7 @@ func composeHooks(hooks orderedTable, sources []hookDocument, launcher string, i
 	hooks = slices.Clone(hooks)
 	// The caller's events keep their source order; native appends an event the
 	// caller did not configure after them, in the order Core adds it.
-	appendHook := func(event, command string) error {
+	appendHook := func(event string, group map[string]any) error {
 		var groups []any
 		if previous, present := hooks.lookup(event); present {
 			var ok bool
@@ -209,7 +209,7 @@ func composeHooks(hooks orderedTable, sources []hookDocument, launcher string, i
 				return ErrHookSources
 			}
 		}
-		hooks.set(event, append(slices.Clone(groups), observerHook(command)))
+		hooks.set(event, append(slices.Clone(groups), group))
 		return nil
 	}
 	quoted := quoteLauncher(launcher)
@@ -230,13 +230,20 @@ func composeHooks(hooks orderedTable, sources []hookDocument, launcher string, i
 			if event == "Stop" {
 				command += " --activity-only"
 			}
-			if err := appendHook(event, command); err != nil {
+			if err := appendHook(event, observerHook(command)); err != nil {
 				return "", err
 			}
 		}
 	}
 	if includeDigest {
-		if err := appendHook("Stop", quoted+" __digest-hook codex --discover-launch"); err != nil {
+		if err := appendHook("Stop", observerHook(quoted+" __digest-hook codex --discover-launch")); err != nil {
+			return "", err
+		}
+	}
+	if includeRules {
+		group := observerHook(quoted + " __rule-hook codex")
+		group["matcher"] = "Bash"
+		if err := appendHook("PreToolUse", group); err != nil {
 			return "", err
 		}
 	}

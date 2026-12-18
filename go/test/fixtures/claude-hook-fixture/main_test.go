@@ -11,11 +11,11 @@ func TestScriptedFixtureKeepsScenarioArguments(t *testing.T) {
 	args := []string{"--no-daemon", "--add-dir", "/private-state"}
 	args = append(args, want...)
 	args = append(args, "-c", "hooks={Stop=[]}")
-	got, err := scriptedLaunchOptions(args)
+	got, err := scriptedLaunchOptions(args, new(map[string]any))
 	if err != nil || !slices.Equal(want, got) {
 		t.Fatalf("scripted options = %q, %v", got, err)
 	}
-	if _, err := scriptedLaunchOptions([]string{"--no-daemon", "--add-dir", "relative"}); err == nil {
+	if _, err := scriptedLaunchOptions([]string{"--no-daemon", "--add-dir", "relative"}, new(map[string]any)); err == nil {
 		t.Fatal("accepted a relative managed state root")
 	}
 }

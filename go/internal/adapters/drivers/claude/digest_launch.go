@@ -46,14 +46,15 @@ var (
 )
 
 type digestLaunchSettings struct {
-	launch core.HookCaptureLaunch
-	dir    string
-	env    []string
+	launch       core.HookCaptureLaunch
+	includeRules bool
+	dir          string
+	env          []string
 }
 
 // AddDigestLaunchHooks composes the currently selected settings for one
 // verified launch. Native setup hooks remain the only persistent observers.
-func AddDigestLaunchHooks(command ports.ProcessSpec, executable string, launch core.HookCaptureLaunch) (ports.ProcessSpec, error) {
+func AddDigestLaunchHooks(command ports.ProcessSpec, executable string, launch core.HookCaptureLaunch, includeRules bool) (ports.ProcessSpec, error) {
 	if !core.ValidUUID(string(launch.IdentityID)) || !core.ValidUUID(string(launch.BindingID)) ||
 		launch.OwnerPID == 0 || launch.OwnerStart == "" {
 		return ports.ProcessSpec{}, errLaunchCoordinates
@@ -66,7 +67,7 @@ func AddDigestLaunchHooks(command ports.ProcessSpec, executable string, launch c
 			return ports.ProcessSpec{}, err
 		}
 	}
-	args, err := composeLaunchHooks(command.Args, executable, &digestLaunchSettings{launch: launch, dir: dir, env: command.Env})
+	args, err := composeLaunchHooks(command.Args, executable, &digestLaunchSettings{launch: launch, includeRules: includeRules, dir: dir, env: command.Env})
 	if err != nil {
 		return ports.ProcessSpec{}, err
 	}

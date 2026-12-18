@@ -38,7 +38,8 @@ func claudeDigestLaunchFixture(t *testing.T, global string, args ...string) (por
 }
 
 type observedHookGroup struct {
-	Hooks []struct{ Command string }
+	Matcher string
+	Hooks   []struct{ Command string }
 }
 
 func digestLaunchSettingsValue(t *testing.T, args []string) (map[string][]observedHookGroup, string) {
@@ -59,7 +60,7 @@ func digestLaunchSettingsValue(t *testing.T, args []string) (map[string][]observ
 
 func TestDigestLaunchAddsOneActivityObserverAndOneScopedStop(t *testing.T) {
 	command, launcher, launch := claudeDigestLaunchFixture(t, "", "--resume", "session", "--model", "model")
-	prepared, err := AddDigestLaunchHooks(command, launcher, launch)
+	prepared, err := AddDigestLaunchHooks(command, launcher, launch, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +100,7 @@ func TestDigestLaunchPreservesSetupObserversAndExplicitSettings(t *testing.T) {
 	if err := os.WriteFile(explicit, []byte(original), 0600); err != nil {
 		t.Fatal(err)
 	}
-	prepared, err := AddDigestLaunchHooks(command, launcher, launch)
+	prepared, err := AddDigestLaunchHooks(command, launcher, launch, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +123,7 @@ func TestDigestLaunchPreservesSetupObserversAndExplicitSettings(t *testing.T) {
 	}
 
 	command.Args = []string{"--setting-sources=project"}
-	prepared, err = AddDigestLaunchHooks(command, launcher, launch)
+	prepared, err = AddDigestLaunchHooks(command, launcher, launch, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +148,7 @@ func TestDigestLaunchRefusesAmbiguousSettingsWithoutReadsOrWrites(t *testing.T) 
 		if err := os.Symlink("settings.json", filepath.Join(command.Dir, "linked.json")); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := AddDigestLaunchHooks(command, launcher, launch); err == nil {
+		if _, err := AddDigestLaunchHooks(command, launcher, launch, false); err == nil {
 			t.Errorf("admitted ambiguous settings %q", args)
 		}
 	}
@@ -231,7 +232,7 @@ func TestDigestLaunchSettingsMatchNativeBytes(t *testing.T) {
 				args = []string{"--settings", tc.input}
 			}
 			command, launcher, launch := claudeDigestLaunchFixture(t, "", args...)
-			prepared, err := AddDigestLaunchHooks(command, launcher, launch)
+			prepared, err := AddDigestLaunchHooks(command, launcher, launch, false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -257,5 +258,34 @@ func TestDigestLaunchSettingsMatchNativeBytes(t *testing.T) {
 				t.Fatalf("launch settings\n got: %s\nwant: %s", got, want)
 			}
 		})
+	}
+}
+
+func TestDigestLaunchRuleMatcherPreservesMonitorIdentity(t *testing.T) {
+	const original = `{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"user-hook"}]}]}}`
+	command, launcher, launch := claudeDigestLaunchFixture(t, original)
+
+	for _, enabled := range []bool{false, true} {
+		prepared, err := AddDigestLaunchHooks(command, launcher, launch, enabled)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hooks, _ := digestLaunchSettingsValue(t, prepared.Args)
+		pre := hooks["PreToolUse"]
+		if len(pre) == 0 || pre[0].Matcher != "AskUserQuestion|ExitPlanMode" {
+			t.Fatalf("lost activity hook: %+v", pre)
+		}
+		if !enabled {
+			if len(pre) != 1 {
+				t.Fatalf("unexpected rule hook: %+v", pre)
+			}
+			continue
+		}
+		if len(pre) != 2 || pre[1].Matcher != "Bash|Monitor" || len(pre[1].Hooks) != 1 || pre[1].Hooks[0].Command != quoteHookWord(launcher)+" __rule-hook claude" {
+			t.Fatalf("wrong rule hook: %+v", pre)
+		}
+	}
+	if got, err := os.ReadFile(filepath.Join(command.Dir, "fake-claude", "settings.json")); err != nil || string(got) != original {
+		t.Fatalf("provider settings changed: %q, %v", got, err)
 	}
 }

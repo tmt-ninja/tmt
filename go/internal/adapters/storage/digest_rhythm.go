@@ -155,6 +155,15 @@ func (s *Storage) DigestRhythm(ctx context.Context, ids []core.IdentityID, from,
 				}
 			}
 		}
+		shared, err := scanRows(r, sharedCodexSeats+" AND b.identity_id IN (SELECT value FROM json_each(?))", scanHookSeat, string(b))
+		if err != nil {
+			return err
+		}
+		for _, id := range shared {
+			if v := out[id]; v.Coverage["hook"] == nil {
+				v.Missing["hook"] = "shared_codex_app_server"
+			}
+		}
 		return nil
 	})
 	return out, err

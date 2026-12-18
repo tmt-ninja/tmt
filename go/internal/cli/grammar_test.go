@@ -184,7 +184,7 @@ func TestBareRootHelpSharesExtensionInventory(t *testing.T) {
 }
 
 func TestHiddenNamesAreReservedButAbsentFromHelp(t *testing.T) {
-	for _, name := range []string{"__complete", "__digest-hook", "__focus-hook", "__native-install", "team"} {
+	for _, name := range []string{"__complete", "__rule-hook", "__digest-hook", "__focus-hook", "__native-install", "team"} {
 		child := grammar.child(name)
 		if child == nil || !child.hidden {
 			t.Fatalf("hidden name %q was not reserved", name)

@@ -291,5 +291,7 @@ zero-output wake with only previously answered requests counts as no work.
 `priorityByPurpose` counts requests separately from wakes. `hookHits`,
 `timerRuns`, `skippedByCheck`, `checkErrors` and `wouldAct` count recorded
 evaluations only. A null entry in `observations` with `missingReasons`
-means that no events of that kind were recorded. A zero action count with
+means that no events of that kind were recorded. For a currently shared
+Codex session with no hook events, the reason is `shared_codex_app_server`.
+A zero action count with
 positive observation coverage means the action was never selected.

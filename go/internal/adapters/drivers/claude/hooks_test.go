@@ -19,7 +19,7 @@ func TestDigestLaunchHooksAreInlineAndPreserveCallerSettings(t *testing.T) {
 	if err := os.WriteFile(launcher, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\"\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	got, err := AddDigestLaunchHooks(command, launcher, launch)
+	got, err := AddDigestLaunchHooks(command, launcher, launch, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +63,7 @@ func TestDigestLaunchHooksRefuseUnsupportedSettings(t *testing.T) {
 		{`--settings={"hooks":{"Stop": false}}`},
 	} {
 		command, launcher, launch := claudeDigestLaunchFixture(t, "", args...)
-		if _, err := AddDigestLaunchHooks(command, launcher, launch); err == nil {
+		if _, err := AddDigestLaunchHooks(command, launcher, launch, false); err == nil {
 			t.Errorf("accepted settings %q", args)
 		}
 	}
@@ -90,7 +90,7 @@ func TestClaudeLaunchesAddNoPluginDirAndKeepTheUsersOwn(t *testing.T) {
 				t.Fatal(err)
 			}
 			prepared.Dir, prepared.Env = fixture.Dir, fixture.Env
-			command, err := AddDigestLaunchHooks(prepared, launcher, launch)
+			command, err := AddDigestLaunchHooks(prepared, launcher, launch, false)
 			if err != nil {
 				t.Fatal(err)
 			}

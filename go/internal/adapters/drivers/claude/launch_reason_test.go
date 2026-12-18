@@ -86,7 +86,7 @@ func TestDigestLaunchRefusalsSayNativesReason(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(command.Dir, "latin1.json"), []byte("{\"a\":\"\xe9\"}"), 0600); err != nil {
 				t.Fatal(err)
 			}
-			_, err := AddDigestLaunchHooks(command, launcher, launch)
+			_, err := AddDigestLaunchHooks(command, launcher, launch, false)
 			if err == nil || err.Error() != row.want {
 				t.Fatalf("reason = %v, want %q", err, row.want)
 			}
@@ -96,15 +96,15 @@ func TestDigestLaunchRefusalsSayNativesReason(t *testing.T) {
 	// The two that are about the caller, not the provider's settings.
 	command, launcher, launch := claudeDigestLaunchFixture(t, "")
 	// dg :19-23.
-	if _, err := AddDigestLaunchHooks(command, "relative/"+flavor.Binary, launch); err == nil || err.Error() != "Invalid hook launcher." {
+	if _, err := AddDigestLaunchHooks(command, "relative/"+flavor.Binary, launch, false); err == nil || err.Error() != "Invalid hook launcher." {
 		t.Fatalf("relative launcher = %v", err)
 	}
-	if _, err := AddDigestLaunchHooks(command, launcher+"\n", launch); err == nil || err.Error() != "Invalid hook launcher." {
+	if _, err := AddDigestLaunchHooks(command, launcher+"\n", launch, false); err == nil || err.Error() != "Invalid hook launcher." {
 		t.Fatalf("launcher with a control character = %v", err)
 	}
 	// dg :24-26.
 	launch.OwnerPID = 0
-	if _, err := AddDigestLaunchHooks(command, launcher, launch); err == nil || err.Error() != "Invalid hook launch coordinates." {
+	if _, err := AddDigestLaunchHooks(command, launcher, launch, false); err == nil || err.Error() != "Invalid hook launch coordinates." {
 		t.Fatalf("invalid coordinates = %v", err)
 	}
 }
@@ -116,13 +116,13 @@ func TestDigestLaunchRefusalsSayNativesReason(t *testing.T) {
 // side is changed alone.
 func TestDigestLaunchTakesTheSeparatorAsTheSettingsValue(t *testing.T) {
 	command, launcher, launch := claudeDigestLaunchFixture(t, "", "--settings", "--", "prompt")
-	if _, err := AddDigestLaunchHooks(command, launcher, launch); err == nil || err.Error() != "The explicit settings file does not exist." {
+	if _, err := AddDigestLaunchHooks(command, launcher, launch, false); err == nil || err.Error() != "The explicit settings file does not exist." {
 		t.Fatalf("no such file: %v", err)
 	}
 	if err := os.WriteFile(filepath.Join(command.Dir, "--"), []byte(`{"note":1}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	prepared, err := AddDigestLaunchHooks(command, launcher, launch)
+	prepared, err := AddDigestLaunchHooks(command, launcher, launch, false)
 	if err != nil || len(prepared.Args) != 3 || prepared.Args[0] != "--settings" ||
 		!strings.Contains(prepared.Args[1], `"note":1`) || prepared.Args[2] != "prompt" {
 		t.Fatalf("composed = %q (%v)", prepared.Args, err)
@@ -135,7 +135,7 @@ func TestDigestLaunchRefusesComposedSettingsOverTheLimit(t *testing.T) {
 	// Under the limit as given, over it once the hooks are added.
 	padding := strings.Repeat("x", settingsLimit-len(`{"note":""}`))
 	command, launcher, launch := claudeDigestLaunchFixture(t, "", "--settings", `{"note":"`+padding+`"}`)
-	_, err := AddDigestLaunchHooks(command, launcher, launch)
+	_, err := AddDigestLaunchHooks(command, launcher, launch, false)
 	if err == nil || err.Error() != "Provider settings exceed the 1 MiB setup limit." {
 		t.Fatalf("reason = %.120v", err)
 	}

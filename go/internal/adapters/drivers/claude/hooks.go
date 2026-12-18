@@ -208,6 +208,20 @@ func composeLaunchHooks(args []string, executable string, digest *digestLaunchSe
 			return nil, err
 		}
 	}
+	if digest.includeRules {
+		// A Bash-only matcher makes Claude disguise Monitor commands as
+		// Bash. Include Monitor so DecodeRuleHook can exclude it by name.
+		group := hookGroup{Matcher: "Bash|Monitor", Hooks: []hookCommand{{
+			Type: "command", Command: launcher + " __rule-hook claude", Timeout: 1,
+		}}}
+		encoded, err := json.Marshal(group)
+		if err != nil {
+			return nil, err
+		}
+		if hooksText, err = appendRawEvent(hooksText, "PreToolUse", string(encoded)); err != nil {
+			return nil, err
+		}
+	}
 	scope, err := json.Marshal(digest.launch)
 	if err != nil {
 		return nil, err

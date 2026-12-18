@@ -46,9 +46,9 @@ func TestCallerSessionMarkersSelectOneProvider(t *testing.T) {
 	}
 }
 
-// Native main.rs learn_session exempts exactly these invocations.
+// Internal callbacks and protocol workers must not trigger ambient session learning.
 func TestCallerSessionLearningExemptsNativeWorkers(t *testing.T) {
-	for _, path := range []string{"__hook", "__digest-hook", "__flush", "__reply-notice-worker", "__request-observer", "mcp", "api"} {
+	for _, path := range []string{"__hook", "__rule-hook", "__digest-hook", "__flush", "__reply-notice-worker", "__request-observer", "mcp", "api"} {
 		if learnsCallerSession(invocation{path: []string{path}}) {
 			t.Fatalf("%s learns", path)
 		}
