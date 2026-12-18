@@ -1,12 +1,13 @@
 {
-  "baseline": "PR gate median retains the #3284 K2 series (n=5); PR gate p90 retains 1095s. Native process shard p90s: #6219 REST gate-time measurement, 2026-11-11, newest 40 successful runs per PR/MG event; shard 1 n=31/36, shard 2 n=31/35. Other jobs and MG gate limits retain #3230; the Unit tests limits predate the Go suites joining its span. Docker E2E has no budget for its current three shards.",
+  "baseline": "PR gate median retains the #3284 K2 series (n=5); PR gate p90 retains 1095s. Native process shard p90s: #6219 REST gate-time measurement, 2026-11-11, newest 40 successful runs per PR/MG event; shard 1 n=31/36, shard 2 n=31/35, taken with two shards; the three current shards keep those limits (shard 3 takes shard 2's) until they are measured. Other jobs and MG gate limits retain #3230; the Unit tests limits predate the Go suites joining its span. Docker E2E has no budget for its current three shards.",
   "gate": {
     "pull_request": { "median": 710, "p90": 1095 },
     "merge_group": { "median": 790, "p90": 911 }
   },
   "jobs": {
-    "Native process shard 1/2": { "pull_request": 420, "merge_group": 413 },
-    "Native process shard 2/2": { "pull_request": 393, "merge_group": 399 },
+    "Native process shard 1/3": { "pull_request": 420, "merge_group": 413 },
+    "Native process shard 2/3": { "pull_request": 393, "merge_group": 399 },
+    "Native process shard 3/3": { "pull_request": 393, "merge_group": 399 },
     "Code quality": { "pull_request": 180, "merge_group": 176 },
     "Unit tests": { "pull_request": 175, "merge_group": 170 },
     "Native package matrix": { "pull_request": 14, "merge_group": 15 }

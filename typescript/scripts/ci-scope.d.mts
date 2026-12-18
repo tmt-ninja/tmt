@@ -277,7 +277,7 @@ export function runCiScope(
   }
 ): void;
 export function ciGatePasses(selected: string, results: readonly string[]): boolean;
-export const PROCESS_JOBS: readonly ['build', 'shard1', 'shard2'];
+export const PROCESS_JOBS: readonly ['build', 'shard1', 'shard2', 'shard3'];
 export interface MainVerificationContext {
   readonly repository?: string;
   readonly eventName?: string;

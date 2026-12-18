@@ -146,16 +146,18 @@ describe('recorded gate cohort', () => {
     expect(unmeasuredBudgets(summary, limits)).toEqual(missing);
     expect(unmeasuredBudgets(summary, budgets)).toEqual(
       ['pull_request', 'merge_group'].flatMap((event) =>
-        ['Native process shard 1/2', 'Native process shard 2/2'].map((job) => ({
-          event,
-          job,
-        }))
+        ['Native process shard 1/3', 'Native process shard 2/3', 'Native process shard 3/3'].map(
+          (job) => ({
+            event,
+            job,
+          })
+        )
       )
     );
     expect(renderReport(summary, limits)).toMatch(
       /## Budgeted jobs without samples\n\n.*\n\n- PR Renamed away job\n- Merge group Renamed away job\n/
     );
-    expect(renderReport(summary, budgets)).toContain('- PR Native process shard 1/2');
+    expect(renderReport(summary, budgets)).toContain('- PR Native process shard 1/3');
     // A job whose every run was skipped has no sample either.
     const skipped = {
       ...summary.pull_request.jobs[0]!,
@@ -307,9 +309,10 @@ describe('gate measurement edge cases', () => {
     });
     expect(budgets.gate.pull_request).toEqual({ median: 710, p90: 1095 });
     expect(budgets.gate.merge_group).toEqual({ median: 790, p90: 911 });
-    expect(Object.keys(budgets.jobs).filter((name) => /Rust|shard \d\/2$/.test(name))).toEqual([
-      'Native process shard 1/2',
-      'Native process shard 2/2',
+    expect(Object.keys(budgets.jobs).filter((name) => /Rust|shard \d\/\d$/.test(name))).toEqual([
+      'Native process shard 1/3',
+      'Native process shard 2/3',
+      'Native process shard 3/3',
     ]);
   });
 
@@ -379,16 +382,17 @@ describe('collection failures', () => {
 });
 
 describe('budget file', () => {
-  it('budgets the two process workers rather than their wait-only aggregate', () => {
+  it('budgets the three process workers rather than their wait-only aggregate', () => {
     expect(budgets.jobs['Native process contracts']).toBeUndefined();
-    expect(budgets.jobs['Native process shard 1/2']).toEqual({
+    expect(budgets.jobs['Native process shard 1/3']).toEqual({
       pull_request: 420,
       merge_group: 413,
     });
-    expect(budgets.jobs['Native process shard 2/2']).toEqual({
-      pull_request: 393,
-      merge_group: 399,
-    });
+    for (const shard of ['2/3', '3/3'])
+      expect(budgets.jobs[`Native process shard ${shard}`]).toEqual({
+        pull_request: 393,
+        merge_group: 399,
+      });
   });
 
   it('parses, with both events and every job budgeted by a positive figure', () => {
