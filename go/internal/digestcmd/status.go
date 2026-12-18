@@ -114,7 +114,7 @@ type statusDelivery struct {
 	Limit        *uint64 `json:"limitMs"`
 }
 
-func deliveryStatus(now uint64, enabled bool, row statusMember, tick *uint64, failure *digesthistory.DeliveryFailure, historyOK bool) statusDelivery {
+func deliveryStatus(now uint64, enabled bool, row statusMember, tick *uint64, failure *digesthistory.DeliveryFailure, evidenceOK bool) statusDelivery {
 	d := statusDelivery{State: "ok", Limit: row.Interval}
 	if row.Caps != nil {
 		d.Limit = &row.Caps.Wait
@@ -122,7 +122,7 @@ func deliveryStatus(now uint64, enabled bool, row statusMember, tick *uint64, fa
 	switch {
 	case !enabled || row.Mode == "off":
 		d.State, d.Reason = "none", "off"
-	case row.Held == nil || row.Due == nil || !historyOK || d.Limit == nil:
+	case row.Held == nil || row.Due == nil || !evidenceOK || d.Limit == nil:
 		d.State, d.Reason = "unknown", "no_data"
 	case *row.Held == 0:
 		return d
@@ -175,7 +175,7 @@ func (c coreClient) status(ctx context.Context, window string, maxBuckets uint64
 	if failure != nil {
 		return nil, failure
 	}
-	root, rootFailure := c.dataRoot(ctx)
+	root, _ := c.dataRoot(ctx)
 	fetchAt := time.Now().UnixMilli()
 	observations := make([]tickDocument, len(ids))
 	for start := 0; start < len(ids); start += statusBatchSize {
@@ -213,10 +213,10 @@ func (c coreClient) status(ctx context.Context, window string, maxBuckets uint64
 		result.Global.Text = "Digest: on (" + config.Default + ")"
 	}
 	var history *digesthistory.Store
-	var openErr error
 	if root != "" {
 		result.Tick.Last = digest.ReadComponentTick(root)
-		history, openErr = digesthistory.Open(ctx, root, false)
+		// Both an absent file and an open failure leave history unavailable.
+		history, _ = digesthistory.Open(ctx, root, false)
 		if history != nil {
 			defer history.Close()
 		}
@@ -230,20 +230,23 @@ func (c coreClient) status(ctx context.Context, window string, maxBuckets uint64
 		for i := start; i < end; i++ {
 			id := ids[i]
 			row := computeStatusRow(config, id, observations[i], now)
-			err := openErr
+			var err error
 			if history != nil {
 				row.Savings, _ = history.Savings(ctx, id.ID, window, maxBuckets, now, row.Delivered, prices.Table)
 				row.LastDelivery, err = history.LastDelivery(ctx, id.ID)
 			}
-			// Batch the decision reads for held seats. A nil cutoff means no prior delivery.
-			if history != nil && err == nil && row.Held != nil && *row.Held > 0 && config.Enabled && row.Mode != "off" {
-				var cutoff *uint64
+			held := row.Held != nil && *row.Held > 0
+			evidenceOK := history != nil && err == nil && (!held || row.StatsAt != nil && row.Age != nil && *row.Age <= *row.StatsAt)
+			if evidenceOK && held && config.Enabled && row.Mode != "off" {
+				// A message may leave without a delivery. Do not charge its
+				// failures to a queue that arrived later.
+				cutoff := *row.StatsAt - *row.Age
 				if row.LastDelivery != nil {
-					cutoff = &row.LastDelivery.SettledAtMs
+					cutoff = max(cutoff, row.LastDelivery.SettledAtMs)
 				}
-				cutoffs[id.ID] = cutoff
+				cutoffs[id.ID] = &cutoff
 			} else {
-				row.Delivery = deliveryStatus(now, config.Enabled, row, result.Tick.Last, nil, rootFailure == nil && err == nil)
+				row.Delivery = deliveryStatus(now, config.Enabled, row, result.Tick.Last, nil, evidenceOK)
 			}
 			result.Members = append(result.Members, row)
 		}

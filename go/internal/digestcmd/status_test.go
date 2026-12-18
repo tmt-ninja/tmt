@@ -128,6 +128,8 @@ func TestStatusDeliveryHistoryEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := uint64(time.Now().UnixMilli())
+	age := uint64(2 * 60 * minuteMillis)
+	held, due := uint64(3), uint64(2)
 	c := coreClient{program: "/fake-core", run: func(r invoke.Request, _ func() bool) (*invoke.Output, *invoke.Error) {
 		var req struct{ Operation string }
 		if r.Args[0] == "api" {
@@ -146,7 +148,7 @@ func TestStatusDeliveryHistoryEvidence(t *testing.T) {
 		case "storage.root":
 			reply = fmt.Sprintf(`{"dataRoot":%q}`, root)
 		case "digest.stats.show":
-			reply = fmt.Sprintf(`{"stats":[{"identityId":%q,"heldCount":3,"dueCount":2,"observedAtMs":%d,"oldestHeldAgeMs":3600000}]}`, id, now)
+			reply = fmt.Sprintf(`{"stats":[{"identityId":%q,"heldCount":%d,"dueCount":%d,"observedAtMs":%d,"oldestHeldAgeMs":%d}]}`, id, held, due, now, age)
 		default:
 			t.Fatal(req.Operation)
 		}
@@ -160,24 +162,28 @@ func TestStatusDeliveryHistoryEvidence(t *testing.T) {
 			t.Fatalf("status failed: %+v", failure)
 		}
 		m := doc.Members[0]
-		if m.Due == nil || *m.Due != 2 || m.Delivery.State != state || m.Delivery.Reason != reason {
-			t.Fatalf("due %v delivery %+v", m.Due, m.Delivery)
+		if m.Due == nil || *m.Due != due || m.Delivery.State != state || m.Delivery.Reason != reason {
+			t.Errorf("want %s/%s, got %+v", state, reason, m.Delivery)
+		}
+		if state == "ok" && m.Delivery.FailingSince != nil {
+			t.Errorf("unexpected failure at %d", *m.Delivery.FailingSince)
 		}
 	}
-	check("unknown", "no_tick")
+	check("unknown", "no_data")
 	tick, err := digest.AcquireComponentTick(root)
 	if err != nil || tick == nil {
 		t.Fatalf("tick lock: %v", err)
 	}
 	tick.Record(now)
 	tick.Close()
+	check("unknown", "no_data") // A fresh tick can precede creation of history.
 	h, err := digesthistory.Open(ctx, root, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	check("ok", "")
 	decision := digesthistory.Decision{
-		Identity: id, AtMs: now - 11*minuteMillis, Rule: "interval_deadline", IntervalMs: new(uint64(300000)),
+		Identity: id, AtMs: now - 60*minuteMillis, Rule: "interval_deadline", IntervalMs: new(uint64(300000)),
 		HeldCount: 3, OldestHeldAgeMs: new(uint64(1_000_000)), Outcome: new("unavailable"),
 	}
 	if err := h.RecordDecision(ctx, decision); err != nil {
@@ -187,6 +193,17 @@ func TestStatusDeliveryHistoryEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("late", "unavailable")
+	// The original message left without a delivery. Only the replacement is held.
+	held, due = 1, 1
+	age = 1000
+	check("ok", "")
+	age = 60 * minuteMillis
+	check("ok", "")
+	age++
+	check("late", "unavailable")
+	age = now + 1
+	check("unknown", "no_data")
+	age = 2 * 60 * minuteMillis
 	if err := os.WriteFile(filepath.Join(root, "digest", "history", "history.sqlite"), []byte("invalid SQLite"), 0600); err != nil {
 		t.Fatal(err)
 	}
