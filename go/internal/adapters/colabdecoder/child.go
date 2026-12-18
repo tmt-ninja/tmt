@@ -2,6 +2,7 @@ package colabdecoder
 
 import (
 	"bufio"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"os"
@@ -127,36 +128,32 @@ func execute(request Request, limited bool) ([]byte, error) {
 			return nil, err
 		}
 		limit := colabschema.MaxStateBytes
-		switch {
-		case request.ProjectOnly:
-			projection = before
-		case request.Records != nil:
+		if request.Records != nil {
 			limit = updateBytes
 			if merged, projection, err = editOwn(doc, before, request.Records); err != nil {
 				return nil, err
 			}
-		default:
+		} else {
 			if merged, err = crdt.MergeUpdatesV1(request.Updates...); err != nil {
 				return nil, ErrRejected
 			}
 			projection = before
 		}
-		if !request.ProjectOnly {
-			if merged, err = canonicalUpdate(merged); err != nil || len(merged) > limit {
-				return nil, ErrRejected
-			}
+		if merged, err = canonicalUpdate(merged); err != nil || len(merged) > limit {
+			return nil, ErrRejected
 		}
 	}
 	memory := memoryUnavailable
 	if limited {
 		memory = memoryEnforced
 	}
+	encoded := base64.RawURLEncoding
 	reply := []byte(`{"version":1,"namespace":`)
 	reply = appendJSONString(reply, request.Namespace)
 	reply = append(reply, `,"input_hash":`...)
-	reply = appendBinary(reply, request.InputHash[:])
+	reply = appendJSONString(reply, encoded.EncodeToString(request.InputHash[:]))
 	reply = append(reply, `,"merged":`...)
-	reply = appendBinary(reply, merged)
+	reply = appendJSONString(reply, encoded.EncodeToString(merged))
 	reply = append(reply, `,"projection":`...)
 	reply = appendJSON(reply, projectionValue(projection))
 	reply = append(reply, `,"memory_limit":`...)

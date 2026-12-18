@@ -109,36 +109,6 @@ func (s *Store) ListToken(ctx context.Context) (string, error) {
 	return token, err
 }
 
-// PageRevision returns a live page's current revision without reading its
-// encrypted bodies. It refuses a deleted page as a fold does.
-func (s *Store) PageRevision(ctx context.Context, key *Keyring, page string) (string, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return "", err
-	}
-	defer tx.Rollback()
-	a, err := readLog(ctx, tx, key, page)
-	if err != nil {
-		return "", err
-	}
-	if a.Policy.Deleted {
-		return "", colabmodel.ErrInvalid
-	}
-	if err = current(ctx, tx, Stream{Page: page, Epoch: a.Policy.Epoch}); err != nil {
-		return "", err
-	}
-	revision, err := listedRevision(ctx, tx, a)
-	if err != nil || revision != "" {
-		return revision, err
-	}
-	// A frozen page has no listed revision.
-	p, err := loadSnapshot(ctx, tx, a)
-	if err != nil {
-		return "", err
-	}
-	return p.Revision, nil
-}
-
 // listedRevision takes the same stream cuts as a full page read without
 // copying encrypted bodies into the owner list.
 func listedRevision(ctx context.Context, tx *sql.Tx, a *colabmodel.Authority) (string, error) {

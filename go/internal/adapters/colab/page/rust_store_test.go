@@ -49,7 +49,7 @@ func TestRustWrittenStoreReads(t *testing.T) {
 			len(catalog.Pages[0].Projects) != 1 || catalog.Pages[0].Projects[0] != "Fixture" {
 			t.Fatalf("catalog = %+v", catalog)
 		}
-		view, err := (&Owner{Store: store, Key: key, Decoder: decoder}).Read(t.Context(), page)
+		view, err := (&Owner{store, key, decoder}).Read(t.Context(), page)
 		check(t, err)
 		if title := object(view.Content["meta"])["title"]; title != "Renamed recorded page" {
 			t.Fatalf("title = %v", title)

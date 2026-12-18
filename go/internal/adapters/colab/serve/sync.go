@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -142,8 +143,6 @@ type deliveryWindow struct {
 
 type peer struct {
 	output         deliveryWindow
-	series         sync.Mutex // keeps an object's chunks behind its reference
-	lanes          lanes
 	objects        mountedObjects
 	mintBatch      bool
 	server         *Server
@@ -152,10 +151,7 @@ type peer struct {
 	scope          scope
 	subscribed     bool
 	waitingForAck  bool // under hub, cleared on a concurrent publication
-	catching       bool // under hub, acks belong to the running catchup
-	acks           chan frame
-	gone           <-chan struct{} // the read loop ended
-	batchReply     bool            // under hub, keep the batch receipt ahead of a required resync
+	batchReply     bool // under hub, keep the batch receipt ahead of a required resync
 	partial        *transfer
 	commitPosition bool
 	reader         string // a reader session's principal; such a peer only reads
@@ -204,7 +200,7 @@ func (s *Server) upgrade(w http.ResponseWriter, r *http.Request, device colabsto
 		s.hub.Unlock()
 		return
 	}
-	p := &peer{server: s, conn: conn, device: device, reader: reader, acks: make(chan frame, frameWindow), objects: mountedObjects{origin: r.Header.Get("Tmt-Origin")}, mintBatch: conn.Subprotocol() == mintBatchProtocol}
+	p := &peer{server: s, conn: conn, device: device, reader: reader, objects: mountedObjects{origin: r.Header.Get("Tmt-Origin")}, mintBatch: conn.Subprotocol() == mintBatchProtocol}
 	for _, offered := range strings.Split(r.Header.Get("Sec-WebSocket-Protocol"), ",") {
 		if strings.TrimSpace(offered) == "colab-commit-position-v1" {
 			p.commitPosition = true
@@ -225,16 +221,17 @@ func (s *Server) upgrade(w http.ResponseWriter, r *http.Request, device colabsto
 	var active atomic.Int64
 	active.Store(time.Now().UnixNano())
 	alive, stop := context.WithCancel(context.Background())
+	defer stop()
 	// Started like the package's other tickers (agents.go, release.go).
 	time.AfterFunc(0, func() { p.keepalive(alive, &active) })
-	p.gone = alive.Done()
-	p.startLanes()
-	defer func() {
-		stop()
-		p.lanes.finish()
-	}()
-	for !p.lanes.closed.Load() {
-		kind, raw, err := conn.Read(alive)
+	needsHello := false
+	for {
+		ctx, cancel := alive, context.CancelFunc(func() {})
+		if p.partial != nil {
+			ctx, cancel = context.WithDeadline(alive, p.partial.deadline)
+		}
+		kind, raw, err := conn.Read(ctx)
+		cancel()
 		if err != nil || kind != websocket.MessageText {
 			return
 		}
@@ -243,7 +240,40 @@ func (s *Server) upgrade(w http.ResponseWriter, r *http.Request, device colabsto
 		if err != nil || f.Space != s.Space() {
 			return
 		}
-		p.dispatch(f)
+		// A request already in flight can cross RESYNC_REQUIRED. It must
+		// not mutate the page while the client catches up on a new socket.
+		if needsHello && f.Type != "hello" && f.Type != "ack" {
+			err = colabstore.ErrResync
+		} else {
+			ctx, cancel = context.WithTimeout(context.Background(), 60*time.Second)
+			err = p.handle(ctx, f)
+			cancel()
+			if err == nil && f.Type == "hello" {
+				needsHello = false
+			}
+		}
+		if err != nil {
+			p.partial = nil
+			code := "INVALID"
+			switch {
+			case errors.Is(err, colabstore.ErrDenied):
+				code = "DENIED"
+			case errors.Is(err, colabstore.ErrResync):
+				needsHello = true
+				code = "RESYNC_REQUIRED"
+			case errors.Is(err, colabstore.ErrStaleEpoch):
+				code = "STALE_EPOCH"
+			case errors.Is(err, colabstore.ErrConflict):
+				code = "CONFLICT"
+			case errors.Is(err, colabstore.ErrGap):
+				code = "GAP"
+			case errors.Is(err, colabstore.ErrCapacity):
+				code = "CAPACITY"
+			}
+			if p.send(f.scope, "error", object{"code": code}) != nil || code == "DENIED" {
+				return
+			}
+		}
 	}
 }
 
@@ -281,13 +311,6 @@ func encodeFrame(sc scope, kind string, fields object) ([]byte, error) {
 }
 
 func (p *peer) send(sc scope, kind string, fields object) error {
-	p.series.Lock()
-	defer p.series.Unlock()
-	return p.sendFrame(sc, kind, fields)
-}
-
-// sendFrame requires series: no other frame may split a chunked object.
-func (p *peer) sendFrame(sc scope, kind string, fields object) error {
 	raw, err := encodeFrame(sc, kind, fields)
 	if err != nil || len(raw) > frameLimit {
 		return colabstore.ErrCapacity
@@ -385,13 +408,12 @@ func (p *peer) handle(ctx context.Context, f frame) error {
 	if err := p.admit(ctx, f.scope); err != nil {
 		return err
 	}
-	switch {
-	case f.Type == "object":
-		return p.objectRequest(ctx, f)
-	case f.Type == "chunk" || f.Type != "ack" && p.partial != nil:
+	if (p.partial != nil && f.Type != "ack") || f.Type == "chunk" {
 		return p.chunk(ctx, f)
 	}
 	switch f.Type {
+	case "object":
+		return p.objectRequest(ctx, f)
 	case "usage", "compact":
 		if !s.admit() {
 			return colabstore.ErrDenied
@@ -641,10 +663,7 @@ func (s *Server) broadcast(ctx context.Context, sc scope, e colabstore.Envelope,
 		if len(chains) > 0 {
 			data["chains"] = chains
 		}
-		q.series.Lock()
-		err := deliver(q.sendFrame, sc, "broadcast", data, data, "envelope", e.Bytes, e.Hash)
-		q.series.Unlock()
-		if err != nil {
+		if deliver(q.send, sc, "broadcast", data, data, "envelope", e.Bytes, e.Hash) != nil {
 			q.conn.CloseNow()
 		}
 	}

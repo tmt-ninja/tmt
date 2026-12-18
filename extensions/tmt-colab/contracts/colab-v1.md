@@ -49,11 +49,7 @@ After sync hello, an `object` frame carries the current sync scope, a generated
 `discard`, `verify`, `read`, `history`, `historynext` or `historycancel`. Responses
 are correlated `object-result` frames in that same scope, containing only `ok` or
 `error`. Eight outstanding requests are allowed per peer; queue failure is a bare
-unavailable response and never a retry. One peer's object requests run in their own
-order, beside its document frames: neither waits for the other, and an object frame may
-arrive between the chunks of a save or append. Appends, chunks, saves, edits and
-`savestatus` keep their wire order. A `hello` or `subscribe` orders both: earlier object
-requests finish before it and later ones start after it. Missing channels do not activate storage. A
+unavailable response and never a retry. Missing channels do not activate storage. A
 connection upgraded without an origin (Remote's object setup missed its budget) has no peer
 object handle: every object request on it answers the typed `no-object-channel`, while its page
 sync is unaffected. Only that case does; any other missing handle (no channel client behind a
@@ -1957,8 +1953,7 @@ Validate child/Worker output against namespace roots, types, role and size limit
 before atomic application. Panic, timeout, invalid output or cleanup failure
 applies nothing and dispatches nothing; reject the update and flag the stream.
 No repeated launch may bypass unconfirmed cleanup. At most one decoder runs per
-page. An owner may answer a read with the projection a child already returned for exactly the same
-input bytes; it never reuses one for other bytes, and a refusal is not remembered. The retained hostile corpus uses a one-second per-case deadline and
+page. The retained hostile corpus uses a one-second per-case deadline and
 45-second suite budget, distinct from the production defaults below. L2/L4
 must prove termination/backpressure at those production bounds. #830 established
 process-time containment, not macOS memory containment. Its fixture budgets

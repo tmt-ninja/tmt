@@ -5,6 +5,8 @@ import (
 	"context"
 	"slices"
 
+	"github.com/coder/websocket"
+
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 )
@@ -36,13 +38,6 @@ func (p *peer) catchup(ctx context.Context, f frame, epoch uint64) error {
 	if f.Type == "ack" {
 		return p.acknowledge()
 	}
-	p.catching = true
-	defer func() {
-		p.catching = false
-		for len(p.acks) > 0 {
-			<-p.acks
-		}
-	}()
 	w := &p.output
 	w.Lock()
 	if w.active && (len(w.pending) != 0 || p.scope != f.scope) {
@@ -89,15 +84,6 @@ func (p *peer) catchup(ctx context.Context, f frame, epoch uint64) error {
 	}
 	if err = s.sendCatchup(ctx, f.scope, boot, positions, after, false, send); err != nil {
 		return err
-	}
-	// Acks that arrived while the last frames were leaving.
-	for len(p.acks) > 0 {
-		if _, err = p.cursors(ctx, <-p.acks, epoch); err != nil {
-			return err
-		}
-		if credit++; credit > frameWindow {
-			return colabstore.ErrInvalid
-		}
 	}
 	w.Lock()
 	w.active = true
@@ -304,44 +290,21 @@ func sendStream(sc scope, send sendFrame, e colabstore.Envelope, kind string, ch
 	return deliver(send, sc, "catchup", data, entry, "envelope", e.Bytes, e.Hash)
 }
 
-// catchupAck hands an ack to the running catchup. The read loop admits every
-// other ack itself.
-func (p *peer) catchupAck(f frame) bool {
-	p.server.hub.Lock()
-	defer p.server.hub.Unlock()
-	if !p.catching {
-		return false
-	}
-	select {
-	case p.acks <- f:
-	default: // More acks than frames.
-		p.end()
-	}
-	return true
-}
-
-// Only a matching ACK can advance this snapshot. A write during the unlocked
-// wait requires fresh catchup.
+// The socket reader is inside catchup. Only a matching ACK can advance
+// this snapshot. A write during the unlocked read requires fresh catchup.
 func (p *peer) awaitCatchupAck(ctx context.Context, sc scope, epoch uint64) error {
 	s := p.server
 	p.waitingForAck = true
 	s.hub.Unlock()
-	var ack frame
-	var err error
-	select {
-	case ack = <-p.acks:
-	case <-ctx.Done():
-		err = ctx.Err()
-	case <-p.gone:
-		err = colabstore.ErrInvalid
-	}
+	kind, raw, err := p.conn.Read(ctx)
 	s.hub.Lock()
 	missed := !p.waitingForAck
 	p.waitingForAck = false
 	if err != nil {
 		return err
 	}
-	if ack.scope != sc {
+	ack, err := parseFrame(raw)
+	if kind != websocket.MessageText || err != nil || ack.Type != "ack" || ack.scope != sc {
 		return colabstore.ErrInvalid
 	}
 	if err := p.admit(ctx, sc); err != nil {

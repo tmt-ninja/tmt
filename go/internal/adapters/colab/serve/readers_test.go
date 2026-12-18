@@ -12,11 +12,11 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 )
 
-func (f *fixture) manage(t testing.TB, operation string, payload object) object {
+func (f *fixture) manage(t *testing.T, operation string, payload object) object {
 	t.Helper()
 	return f.managePage(t, id(1), operation, payload)
 }
-func (f *fixture) managePage(t testing.TB, pageID, operation string, payload object) object {
+func (f *fixture) managePage(t *testing.T, pageID, operation string, payload object) object {
 	t.Helper()
 	c, err := f.Catalog(t.Context())
 	must(t, err)
@@ -33,7 +33,7 @@ func (f *fixture) managePage(t testing.TB, pageID, operation string, payload obj
 
 var testIDs = 100
 
-func newTestID(t testing.TB) string { testIDs++; return id(testIDs) }
+func newTestID(t *testing.T) string { testIDs++; return id(testIDs) }
 
 type linkReader struct {
 	chain []byte
