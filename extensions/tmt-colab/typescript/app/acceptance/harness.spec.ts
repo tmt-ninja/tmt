@@ -1,7 +1,7 @@
 import { text } from '../src/strings.js';
 import fs from 'node:fs';
 import { expect, test } from '@playwright/test';
-import { expectLive, pairedMachines } from './harness/ask.js';
+import { expectLive, expectReconnecting, pairedMachines } from './harness/ask.js';
 import { openColab, pairBrowser, startDoor } from './harness/browser.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 
@@ -944,6 +944,25 @@ test('harness: a stopped preview names the closed cause its terminal notice show
   await expect(expectLive(page, 300)).rejects.toThrow();
   expect(attached()).toEqual([...causes.map(([cause]) => cause), 'other', 'none']);
   expect(JSON.stringify(attached())).not.toContain('Authored');
+});
+
+// #8174: a page that does not say it is reconnecting is still live, or has ended for a named cause.
+test('harness: a missing reconnecting notice names what the page showed instead', async ({
+  page,
+}) => {
+  const header = (label: string) =>
+    `<span class="status page-connection"><span class="status-label">${label}</span></span>`;
+  await page.setContent(
+    `${header(text.reconnecting)}<span class="page-attention" data-attention="reconnecting">◐</span>`,
+  );
+  await expectReconnecting(page, 300);
+  await page.setContent(header(text.live));
+  await expect(expectReconnecting(page, 300)).rejects.toThrow(/ · page live, ended none$/);
+  const [cause, reference] = Object.entries(text.failureReference)[0]!;
+  await page.setContent(`${header(text.blocked)}<code data-failure-reference>${reference}</code>`);
+  await expect(expectReconnecting(page, 300)).rejects.toThrow(
+    new RegExp(` · page stopped, ended ${cause}$`),
+  );
 });
 
 // A stopped preview names its renderer notice without inferring an unobserved cause.

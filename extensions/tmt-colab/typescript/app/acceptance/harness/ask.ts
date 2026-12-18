@@ -232,58 +232,78 @@ const liveLabels: ReadonlyArray<readonly [string, string]> = [
 const endedCauses = Object.entries(text.failureReference);
 
 /**
- * Wait for the page header to say Live. A failure attaches `colab-live-state`: which state the
- * header stayed in, whether the renderer frame exists, the tab's visibility and the cause an ended
- * connection names. It reads the parent's status label and reference label only, never authored
- * frame text, and rethrows the original failure.
+ * Attaches `colab-live-state` and returns it with the renderer notice: which state the header is in,
+ * whether the renderer frame exists, the tab's visibility and the cause an ended connection names. It
+ * reads the parent's status label, reference label and product notices only, never authored frame
+ * text. Undefined when the page cannot be read: a missing diagnostic never replaces a failure.
  */
+async function attachLiveState(page: Page) {
+  try {
+    // #3083: name only the renderer notice shown, not the cause of its failure.
+    // An ended connection can also stop the preview without either renderer notice.
+    // These notices are product copy, so naming which one shows leaks no page text.
+    const seen = await page.locator('body').evaluate(
+      (_body, { failed, navigation }) => {
+        const notice = document.body.innerText;
+        return {
+          label: document.querySelector('.page-connection .status-label')?.textContent ?? null,
+          frame: document.querySelector('iframe') !== null,
+          visible: document.visibilityState === 'visible',
+          reference: document.querySelector('[data-failure-reference]')?.textContent ?? null,
+          stop: notice.includes(failed)
+            ? 'failed'
+            : notice.includes(navigation)
+              ? 'navigation'
+              : 'none',
+        };
+      },
+      { failed: text.failed, navigation: text.navigation },
+      { timeout: 1_000 },
+    );
+    const known = liveLabels.find(([, value]) => value === seen.label);
+    const shown = {
+      state: seen.label === null ? 'none' : (known?.[0] ?? 'other'),
+      frame: seen.frame,
+      visibility: seen.visible ? 'visible' : 'hidden',
+      ended:
+        seen.reference === null
+          ? 'none'
+          : (endedCauses.find(([, label]) => label === seen.reference)?.[0] ?? 'other'),
+    };
+    await test.info().attach('colab-live-state', {
+      body: JSON.stringify(shown),
+      contentType: 'application/json',
+    });
+    return { ...shown, stop: seen.stop };
+  } catch {
+    return undefined;
+  }
+}
+
+/** Wait for the page header to say Live. A failure attaches `colab-live-state` and is rethrown. */
 export async function expectLive(page: Page, timeout?: number): Promise<void> {
   const label = page.locator('.page-connection .status-label');
   try {
     await expect(label).toHaveText(text.live, { timeout });
   } catch (error) {
-    // #3083: name only the renderer notice shown, not the cause of its failure.
-    // An ended connection can also stop the preview without either renderer notice.
-    // These notices are product copy, so naming which one shows leaks no page text.
-    let stop = 'unavailable';
-    try {
-      const seen = await page.locator('body').evaluate(
-        (_body, { failed, navigation }) => {
-          const notice = document.body.innerText;
-          return {
-            label: document.querySelector('.page-connection .status-label')?.textContent ?? null,
-            frame: document.querySelector('iframe') !== null,
-            visible: document.visibilityState === 'visible',
-            reference: document.querySelector('[data-failure-reference]')?.textContent ?? null,
-            stop: notice.includes(failed)
-              ? 'failed'
-              : notice.includes(navigation)
-                ? 'navigation'
-                : 'none',
-          };
-        },
-        { failed: text.failed, navigation: text.navigation },
-        { timeout: 1_000 },
-      );
-      stop = seen.stop;
-      const known = liveLabels.find(([, value]) => value === seen.label);
-      await test.info().attach('colab-live-state', {
-        body: JSON.stringify({
-          state: seen.label === null ? 'none' : (known?.[0] ?? 'other'),
-          frame: seen.frame,
-          visibility: seen.visible ? 'visible' : 'hidden',
-          ended:
-            seen.reference === null
-              ? 'none'
-              : (endedCauses.find(([, label]) => label === seen.reference)?.[0] ?? 'other'),
-        }),
-        contentType: 'application/json',
-      });
-    } catch {
-      // A missing diagnostic never replaces the original failure.
-    }
+    const shown = await attachLiveState(page);
     // The hosted log keeps this line for the renderer notice, which the live-state row does not carry.
-    if (error instanceof Error) error.message += ` · renderer stop ${stop}`;
+    if (error instanceof Error) error.message += ` · renderer stop ${shown?.stop ?? 'unavailable'}`;
+    throw error;
+  }
+}
+
+/** Wait for the page to say it is reconnecting. A failure says in the hosted log what the page showed
+ * instead: still live, or ended and for which cause (#8174). */
+export async function expectReconnecting(page: Page, timeout = 30_000): Promise<void> {
+  try {
+    await expect(page.locator('.page-attention[data-attention="reconnecting"]')).toBeVisible({
+      timeout,
+    });
+  } catch (error) {
+    const shown = await attachLiveState(page);
+    if (error instanceof Error)
+      error.message += ` · page ${shown?.state ?? 'unavailable'}, ended ${shown?.ended ?? 'unavailable'}`;
     throw error;
   }
 }

@@ -4,7 +4,14 @@ import path from 'node:path';
 import { expect, test } from '@playwright/test';
 import { pairBrowser, restartColab, startDoor } from './harness/browser.js';
 import { recordBlocksResults } from './harness/blocks-results.js';
-import { freePort, openChat, pairedMachine, revokeMachine, run } from './harness/ask.js';
+import {
+  expectReconnecting,
+  freePort,
+  openChat,
+  pairedMachine,
+  revokeMachine,
+  run,
+} from './harness/ask.js';
 import { pageTest } from './harness/page-journey.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 import { text } from '../src/strings.js';
@@ -56,9 +63,7 @@ test('a replacement owner pairing offers the old device’s kept typing without 
     await page.goto(address);
     await expect(page.locator('.page-connection .status-label')).toHaveText('Live');
     await restartColab(world, door, async () => {
-      await expect(page.locator('.page-attention[data-attention="reconnecting"]')).toBeVisible({
-        timeout: 30_000,
-      });
+      await expectReconnecting(page);
       await page.evaluate((id) => {
         window.addEventListener('colab:block-draft-durable', (event) => {
           if ((event as CustomEvent<{ id: string }>).detail.id === id)
@@ -109,9 +114,7 @@ test('a replacement owner pairing offers the old device’s kept typing without 
     const discard = notice.getByRole('button', { name: text.blockDelete.discard });
     for (let reconnect = 0; reconnect < 2; reconnect++) {
       await restartColab(world, door, async () => {
-        await expect(
-          reopened.locator('.page-attention[data-attention="reconnecting"]'),
-        ).toBeVisible({ timeout: 30_000 });
+        await expectReconnecting(reopened);
         await expect(notice).toBeVisible();
         await expect(keep).toBeDisabled();
         await expect(discard).toBeDisabled();
@@ -884,9 +887,7 @@ test('typing kept while Colab is stopped survives the page being archived meanwh
       });
     });
     await restartColab(world, door, async () => {
-      await expect(page.locator('.page-attention[data-attention="reconnecting"]')).toBeVisible({
-        timeout: 30_000,
-      });
+      await expectReconnecting(page);
       await block.click();
       await block.locator('[contenteditable="true"]').press(textEnd);
       await page.keyboard.type(' after');
@@ -986,9 +987,7 @@ test('typing whose block is deleted while the page is archived is offered once i
       });
     });
     await restartColab(world, door, async () => {
-      await expect(page.locator('.page-attention[data-attention="reconnecting"]')).toBeVisible({
-        timeout: 30_000,
-      });
+      await expectReconnecting(page);
       await block.click();
       await block.locator('[contenteditable="true"]').press(textEnd);
       await page.keyboard.type(' after');
