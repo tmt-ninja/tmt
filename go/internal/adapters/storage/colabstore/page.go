@@ -400,10 +400,7 @@ func (p *PageSnapshot) streamCuts() []colabmodel.StreamCut {
 	}
 	return cuts
 }
-
-// Same reports that two unfrozen reads of a page decode to one fold under the
-// same device certificates and revocations.
-func (p *PageSnapshot) Same(other *PageSnapshot) bool {
+func (p *PageSnapshot) same(other *PageSnapshot) bool {
 	return !p.Frozen && !other.Frozen && p.Revision == other.Revision && p.Secret == other.Secret && reflect.DeepEqual(p.Revoked, other.Revoked) && reflect.DeepEqual(p.Devices, other.Devices) && bytes.Equal(p.Baseline, other.Baseline) && bytes.Equal(p.Descriptor, other.Descriptor)
 }
 

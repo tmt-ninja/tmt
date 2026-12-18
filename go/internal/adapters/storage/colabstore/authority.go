@@ -238,7 +238,7 @@ func (s *Store) Transition(ctx context.Context, key *Keyring, base *PageSnapshot
 	if err != nil {
 		return nil, err
 	}
-	if !current.Same(base) {
+	if !current.same(base) {
 		return nil, ErrConflict
 	}
 	outcome, err := s.applyTransition(ctx, tx, key, current, statement, epoch, by)
@@ -474,7 +474,7 @@ func (s *Store) ChangeShare(ctx context.Context, key *Keyring, base *PageSnapsho
 	if err != nil {
 		return nil, err
 	}
-	if !current.Same(base) {
+	if !current.same(base) {
 		return nil, ErrConflict
 	}
 	shared, err := s.applyTransition(ctx, tx, key, current, statement, nil, nil)
