@@ -741,6 +741,17 @@ jobs:
           UNIT_TEST_EVIDENCE: ${{ runner.temp }}/unit-tooling
         run: |
           pnpm test:run --project=tooling --maxWorkers=3 --reporter=default --reporter=json --reporter=./scripts/unit-test-consumers.mjs --outputFile="$RUNNER_TEMP/unit-tooling/results.json"
+      # #8165: unrelated tests timed out together on a slow runner. Show which resource stalled.
+      - name: Record runner pressure after failure
+        if: failure()
+        run: |
+          uptime
+          head -v -n 20 /proc/pressure/cpu /proc/pressure/io /proc/pressure/memory || true
+          # Ticks since boot: user nice system idle iowait irq softirq steal.
+          head -n 1 /proc/stat
+          grep -vE ' (loop|ram)[0-9]+ ' /proc/diskstats || true
+          free -m
+          df -h / /tmp "$RUNNER_TEMP"
       - name: Preserve retained tooling evidence
         if: always()
         uses: actions/upload-artifact@v4
