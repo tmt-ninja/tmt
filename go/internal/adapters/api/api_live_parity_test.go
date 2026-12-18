@@ -137,6 +137,30 @@ func (w *liveAPIWorld) api(operation, input string) (int, string) {
 	return res.ExitCode, strings.TrimSpace(string(res.Stdout)) + "|" + string(res.Stderr)
 }
 
+// shellPrompt is a terminal.read text whose last drawn line ends in the
+// prompt; the read trims the space after it.
+var shellPrompt = regexp.MustCompile(`"text":"[^"]*\$(\\n)*"`)
+
+// waitTerminalPrompt waits for a new terminal's first prompt, the sign that
+// its login shell finished its startup files. "busy":false in terminal.list
+// is not that sign: each program /etc/profile runs takes the foreground for
+// a moment, so a list between two of them reads idle, and a line sent during
+// the next is refused as TERMINAL_BUSY.
+func (w *liveAPIWorld) waitTerminalPrompt(terminal string) {
+	w.t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		_, answer := w.api("terminal.read", `{"terminalId":"`+terminal+`"}`)
+		if shellPrompt.MatchString(answer) {
+			return
+		}
+		if time.Now().After(deadline) {
+			w.t.Fatalf("%s terminal %s never drew its prompt: %s", w.rt.name, terminal, answer)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
 // closeAll force-closes every terminal the member still lists, so no
 // supervisor outlives its runtime's subtest.
 func (w *liveAPIWorld) closeAll() {
@@ -667,16 +691,10 @@ func TestAPITerminalReadMatchesNativeBytes(t *testing.T) {
 		}
 		run := `{"identityId":"` + w.memberID + `","terminalId":"` + terminal + `","command":"printf 'tmt-read-%s\\n' marker"}`
 		read := `{"terminalId":"` + terminal + `"}`
+		// The typed command follows the prompt on both runtimes (an early
+		// line echoes before it).
+		w.waitTerminalPrompt(terminal)
 		deadline := time.Now().Add(10 * time.Second)
-		// The shell's first prompt is drawn before the line is typed, so
-		// the typed command follows it on both runtimes (an early line
-		// echoes before the prompt).
-		for {
-			if _, answer := w.api("terminal.read", read); strings.Contains(answer, `"text":"$ `) || time.Now().After(deadline) {
-				break
-			}
-			time.Sleep(50 * time.Millisecond)
-		}
 		for {
 			status, answer := w.api("terminal.run", run)
 			if !strings.Contains(answer, `"TERMINAL_BUSY"`) || time.Now().After(deadline) {
@@ -886,7 +904,7 @@ func TestTerminalSendTypedAndPendingMatchNativeBytes(t *testing.T) {
 		if terminal == "" {
 			t.Fatalf("%s terminal.open answered no terminal: %s", w.rt.name, opened)
 		}
-		idle(terminal)
+		w.waitTerminalPrompt(terminal)
 		// The owning member types at once from its own pane.
 		status, answer := send(w.inPane, terminal, "printf 'tmt-send-%s\\n' owner", false)
 		record("member send human", status, answer)

@@ -69,6 +69,7 @@ func TestRememberedClaudeStartInBuiltInTerminalMatchesNative(t *testing.T) {
 		if terminal == "" {
 			t.Fatalf("%s terminal.open answered no terminal: %s", w.rt.name, opened)
 		}
+		w.waitTerminalPrompt(terminal)
 		deadline := time.Now().Add(30 * time.Second)
 		waitFor := func(what string, done func() bool) {
 			t.Helper()
@@ -79,10 +80,6 @@ func TestRememberedClaudeStartInBuiltInTerminalMatchesNative(t *testing.T) {
 				time.Sleep(25 * time.Millisecond)
 			}
 		}
-		waitFor("idle terminal", func() bool {
-			_, listed := w.api("terminal.list", `{"identityId":"`+w.memberID+`"}`)
-			return regexp.MustCompile(`"terminalId":"` + terminal + `"[^}]*"busy":false`).MatchString(listed)
-		})
 		dir := filepath.Join(w.sandbox, "caller")
 		if err := os.Mkdir(dir, 0o700); err != nil {
 			t.Fatal(err)
