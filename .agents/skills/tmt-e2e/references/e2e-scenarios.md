@@ -49,11 +49,8 @@ orphan-child cleanup evidence. The image places its binary at
 `rust/target/debug/tmt` and leaves the selector unset, so it exercises the
 developer default path.
 
-Hosted Docker E2E, Packed install musl and dependency-archive seed jobs use a best-effort registry mirror for unchanged digest-pinned base images; admitted-archive and seed Buildx builders use a digest-pinned mirrored builder image and fall back to the same digest directly from Docker Hub with the runner-provided Buildx plugin. Local `pnpm test:e2e` is unchanged.
+Hosted Docker E2E and Packed install musl use a best-effort registry mirror for unchanged digest-pinned base images. Local `pnpm test:e2e` is unchanged.
 
-- CI may restore an exact main-owned Actions archive of dev Cargo dependencies before compiling current source; misses use the original single Docker build, and the default local command does not read this archive.
-
-- Hosted and local `pnpm test:e2e` images disable incremental compilation in `native-tests` and debug symbols for its dev/test fixtures; debug assertions remain enabled for those profiles, with fewer source details in backtraces.
 - `typescript/test/e2e/cli-assertions.ts` owns `expectJsonResult` (success envelope
   only); scenarios keep their exact payload assertions and independent SQL oracles.
   Do not build a permissive shared schema or import product types to manufacture

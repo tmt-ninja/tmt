@@ -263,21 +263,11 @@ recording remains disabled. Temporary traces still exist during a test.
 
 ## Cache ownership
 
-The mixed SQLite parity peer uses a separate pinned source checkout. The cache
-seed and the native Docker target read that exact tree. The key includes the
-revision and the current recipes. Misses build cold and real build failures propagate.
-The Go test image always builds from the reviewed working tree.
-The native process build restores a dedicated cache for the pinned Remote and
-Colab store peers. Only main seeds it, and both reopen tests run even on a hit.
+Docker E2E images build cold from the reviewed working tree and share no cache.
 `ci.yml` sets `SEGMENT_DOWNLOAD_TIMEOUT_MINS: '2'`, so a throttled or stalled restore
 (Actions cache egress limit) becomes a miss within two minutes, and every
 `setup-buildx-action` keeps `cache-binary: false` to avoid a stalled binary-cache
-restore (#5708). Docker E2E and its seed retain the pinned primary download; on
-failure they first require an available local `docker buildx` and omit the fallback
-version input, so fallback reuses that plugin without a GitHub Releases download.
-A missing local plugin fails closed before the fallback action (#6129). The fallback
-pulls the same BuildKit digest from `registry-1.docker.io` to bypass the daemon mirror.
-Quota errors get two retries after 5 and 15 seconds, with a 60-second pull limit per attempt.
+restore (#5708).
 Artifact downloads in CI jobs and the release manifest step retry once after 45
 seconds within a bounded step; a second failure fails the job (#5743).
 CI disables dev debug info/incremental compilation; release profiles follow manifests.

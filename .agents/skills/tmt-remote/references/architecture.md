@@ -26,7 +26,7 @@ Remote's internal structure.
 
 The Go packages own production changes. The module names and Rust paths below
 describe the reference implementation at [the cutover revision](https://github.com/tmt-ninja/tmt/tree/1e9574057bc952de5a39f7993209a4660060f6b6/extensions/tmt-remote/rust/tmt-remote).
-CI builds only the store peer there, using its original lockfile.
+CI does not build it.
 
 `canonical`, `crypto` and `wire` have no I/O, clock, storage or `CoreClient` access.
 

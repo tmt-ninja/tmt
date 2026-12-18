@@ -1,4 +1,4 @@
-// Package parity checks that a reopened Go store keeps its records and pins the
-// historical release archives the Colab parity legs run.
+// Package parity checks that a Go store reopened by a new process keeps its
+// records, receipts and captures.
 // Owner: tmt-go-lead.
 package parity

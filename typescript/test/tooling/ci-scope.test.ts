@@ -1381,7 +1381,7 @@ describe('CI area selection', () => {
     expect(workflow).toContain('test:browser');
   });
 
-  it('pairs the Go Remote door and keeps store reopens against one locked revision', () => {
+  it('pairs the Go Remote door and builds process fixtures without Rust', () => {
     const workflow = (name: string) =>
       readFileSync(new URL(`../../../.github/workflows/${name}.yml`, import.meta.url), 'utf8');
     const pairing = workflow('remote-pairing');
@@ -1390,32 +1390,11 @@ describe('CI area selection', () => {
     const process = ci
       .split('\n  native-process-build:\n')[1]!
       .split('\n  native-process-shard-1:')[0]!;
-    expect(process).toContain(
-      'ref: 1e9574057bc952de5a39f7993209a4660060f6b6\n          path: remote-reference\n          persist-credentials: false'
-    );
-    expect(process).toContain('cargo build --locked -p tmt-remote');
-    expect(process).toContain('remote-reference/rust/target/debug/');
-    for (const source of [pairing, process]) {
-      expect(source).toContain('.Action == "pass" and .Test == $row');
-    }
+    expect(process).not.toMatch(/cargo|rustup|rust-cache|install-ci-rust|remote-reference/);
+    expect(pairing).toContain('.Action == "pass" and .Test == $row');
     const restore = process.indexOf('Restore the reviewed development source before process tests');
     expect(restore).toBeGreaterThanOrEqual(0);
     expect(process.indexOf('Pack the process-test executables')).toBeGreaterThan(restore);
-    const checkout = process.indexOf('Check out the locked Rust Remote store peer');
-    expect(checkout).toBeGreaterThan(restore);
-    const colab = process.indexOf('Reopen private Colab stores across Go and Rust');
-    expect(process.indexOf('Pack the process-test executables')).toBeGreaterThan(
-      process.indexOf('Verify Rust and Go can reopen')
-    );
-    expect(colab).toBeGreaterThan(checkout);
-    const reopen = process.slice(colab, process.indexOf('Verify Rust and Go can reopen'));
-    expect(reopen).toContain('remote-reference/rust/target/debug/examples/colab_store_peer');
-    expect(reopen).toContain(
-      'cd remote-reference/rust && cargo build --locked -p tmt-colab --example colab_store_peer'
-    );
-    expect(reopen).toContain('Rust-to-Go Go-to-Rust');
-    expect(reopen).toContain('.Action == "pass" and .Test == $row');
-    expect(process).toContain('Go_then_Rust Rust_then_Go');
     expect(pairing).toContain('--fail-if-no-match test:browser');
     expect(pairing).toContain('TestFullRefusalQueueClosesOverflowAndStopsBeforeResponseDeadline');
   });
@@ -4461,27 +4440,17 @@ describe('required CI gate', () => {
     expect(workflow).toContain(
       'run: node typescript/scripts/ci-scope.mjs merge-group "$HEAD_SHA" >> "$GITHUB_OUTPUT"'
     );
-    expect(workflow.match(/Swatinem\/rust-cache@/g)).toHaveLength(1);
-    expect(workflow).toContain(
-      'workspaces: remote-reference/rust\n          shared-key: native-process-store-peers'
-    );
-    expect(workflow).toContain(
-      "save-if: ${{ github.ref == 'refs/heads/main' && (needs.changes.outputs.verify == 'false' || needs.changes.outputs.main_full_admitted == 'true') }}"
-    );
+    expect(workflow).not.toContain('Swatinem/rust-cache@');
     for (const name of ['code-quality', 'docker-e2e', 'native-install-gate']) {
       const body = workflow.split(`\n  ${name}:\n`)[1].split(/\n {2}[a-z0-9-]+:\n/)[0];
       expect(body).toContain("!cancelled() && needs.changes.outputs.verify != 'false'");
     }
   });
-  it('keeps the independently pinned store and socket peers outside the product tree', () => {
+  it('keeps the independently pinned socket fixture outside the product tree', () => {
     const ci = readFileSync(new URL('../../../.github/workflows/ci.yml', import.meta.url), 'utf8');
-    for (const dir of ['remote-reference', 'chrome-reference']) {
-      expect(ci).toContain(
-        'ref: 1e9574057bc952de5a39f7993209a4660060f6b6\n          path: ' +
-          dir +
-          '\n          persist-credentials: false'
-      );
-    }
+    expect(ci).toContain(
+      'ref: 1e9574057bc952de5a39f7993209a4660060f6b6\n          path: chrome-reference\n          persist-credentials: false'
+    );
     expect(ci).toContain('--manifest-path chrome-reference/rust/Cargo.toml');
     expect(ci).not.toMatch(/cargo (?:fetch|clippy)|workspace-partitions/);
   });
@@ -4817,58 +4786,19 @@ describe('required CI gate', () => {
     for (const name of ['docker-e2e-shard-1', 'docker-e2e-shard-2', 'docker-e2e-shard-3']) {
       expect(job(name).match(/^ {4}runs-on: (.+)$/gm)).toEqual(['    runs-on: ubuntu-latest']);
     }
-    const builder = steps(job('docker-e2e-shard-1')).find((step) =>
-      step.body.includes('id: e2e-mirror-builder')
-    )!;
-    expect(builder.body).toContain('cleanup: false');
-    expect(builder.body).toContain(
-      'docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435'
-    );
-    expect(builder.body).toContain('version: v0.29.1');
-    expect(builder.body).toContain(
-      'image=mirror.gcr.io/moby/buildkit:buildx-stable-1@sha256:cec9f139f45e93c5c69c60f8b07cfad9f43f4ef6b6a6cd917527fea5ff2e3dea'
-    );
+    expect(dockerSteps).not.toMatch(/buildx|cargo|rust/i);
     const workflows = new URL('../../../.github/workflows/', import.meta.url);
     for (const file of readdirSync(workflows).filter((name) => /\.ya?ml$/.test(name))) {
-      const disabled = steps(readFileSync(new URL(file, workflows), 'utf8')).filter((step) =>
-        /cleanup:\s*false/.test(step.body)
-      );
-      expect(
-        disabled.map((step) => step.name),
-        file
-      ).toEqual(file === 'ci.yml' ? ['Set up Buildx only for an admitted archive'] : []);
-      // #5708: keep binary cache restores disabled; #6129 fallback uses the runner plugin.
       const allSteps = steps(readFileSync(new URL(file, workflows), 'utf8'));
-      const buildx = allSteps.filter((step) => step.body.includes('docker/setup-buildx-action@'));
-      for (const step of buildx)
+      expect(
+        allSteps.filter((step) => /cleanup:\s*false/.test(step.body)).map((step) => step.name),
+        file
+      ).toEqual([]);
+      // #5708: keep binary cache restores disabled.
+      for (const step of allSteps.filter((step) =>
+        step.body.includes('docker/setup-buildx-action@')
+      ))
         expect(step.body, `${file}: ${step.name}`).toMatch(/\n\s+cache-binary: false(\n|$)/);
-      if (['ci.yml', 'e2e-dependency-cache.yml'].includes(file)) {
-        expect(buildx, file).toHaveLength(2);
-        const [primary, fallback] = buildx;
-        expect(primary.body).toContain('version: v0.29.1');
-        expect(primary.body).toContain('continue-on-error: true');
-        expect(fallback.name).toBe('Fall back to runner-provided Buildx');
-        expect(fallback.body).not.toMatch(/\n\s+version:/);
-        const preflight = allSteps.find(
-          (step) => step.name === 'Verify runner-provided Buildx for fallback'
-        )!;
-        expect(preflight.body).toContain('id: direct-buildkit');
-        expect(preflight.body).toMatch(
-          /docker buildx version\s+bash \.github\/actions\/setup-docker-mirror\/pull-buildkit\.sh/
-        );
-        expect(fallback.body).toContain(
-          'driver-opts: image=${{ steps.direct-buildkit.outputs.image }}'
-        );
-        expect(preflight.body).not.toContain('continue-on-error: true');
-        const condition =
-          file === 'ci.yml'
-            ? "steps.e2e-admission.outputs.usable == 'true' && steps.e2e-mirror-builder.outcome == 'failure'"
-            : "steps.existing.outputs.cache-hit != 'true' && steps.mirror-builder.outcome == 'failure'";
-        expect(preflight.body).toContain(`if: ${condition}`);
-        expect(fallback.body).toContain(`if: ${condition}`);
-        expect(allSteps.indexOf(preflight)).toBeGreaterThan(allSteps.indexOf(primary));
-        expect(allSteps.indexOf(fallback)).toBe(allSteps.indexOf(preflight) + 1);
-      }
     }
     // A throttled restore (actions/cache and rust-cache) falls back to a miss in
     // minutes instead of the toolkit's 10-minute segment timeout.
@@ -4947,13 +4877,7 @@ describe('required CI gate', () => {
       steps(job(worker))
         .filter((step) => step.scope === `needs.changes.outputs.native_scope == '${scope}'`)
         .map((step) => step.name);
-    expect(scoped('native-process-build', 'full')).toEqual([
-      'Install Rust for the pinned store peers',
-      'Check out the locked Rust Remote store peer',
-      'Cache locked store peer dependencies',
-      'Reopen private Colab stores across Go and Rust',
-      "Verify Rust and Go can reopen each other's Remote stores",
-    ]);
+    expect(scoped('native-process-build', 'full')).toEqual([]);
     expect(scoped('native-process-build', 'ops')).toEqual(['Test Ops and architecture']);
     const goFixtures = steps(job('native-process-build')).find(
       (step) => step.name === 'Build the shipped Go CLI and its process fixtures'
@@ -5547,40 +5471,6 @@ it('schedules full CI for the component map and archive producers', () => {
     expect(selectNativeScope([file]), file).toBe('full');
   }
 });
-it('keeps native E2E archive consumers restore-only and the sole writer main-only', () => {
-  const ci = readFileSync(new URL('../../../.github/workflows/ci.yml', import.meta.url), 'utf8');
-  const shard = ci.slice(ci.indexOf('  docker-e2e-shard-1:'), ci.indexOf('  docker-e2e-shard-2:'));
-  expect(shard).toContain('uses: actions/cache/restore@v4');
-  expect(shard).toContain('continue-on-error: true');
-  expect(shard).not.toMatch(
-    /actions\/cache\/save|restore-keys|cache-(?:from|to)|fail-on-cache-miss/
-  );
-  expect(shard).toContain("if: steps.e2e-admission.outputs.usable == 'true'");
-  expect(shard).toContain('node typescript/scripts/e2e-dependency-cache.mjs admit');
-  expect(shard).toContain("steps.e2e-admission.outputs.usable == 'true' && format");
-  const seed = readFileSync(
-    new URL('../../../.github/workflows/e2e-dependency-cache.yml', import.meta.url),
-    'utf8'
-  );
-  expect(seed).toContain("if: github.event_name == 'push' && github.ref == 'refs/heads/main'");
-  expect(seed).toContain('group: e2e-dependency-cache-${{ github.ref }}');
-  expect(seed).toContain('cancel-in-progress: false');
-  expect(seed).toContain('lookup-only: true');
-  expect(seed).toContain('uses: actions/cache/save@v4');
-  expect(seed).toContain('outputs: type=local,dest=${{ runner.temp }}/tmt-e2e-dependencies');
-  expect(seed).toContain('provenance: false');
-  expect(seed).toContain('sbom: false');
-  expect(seed).not.toMatch(/pull_request|merge_group|workflow_dispatch|restore-keys|type=gha/);
-  expect(seed.split('permissions:')[0]).not.toMatch(/Cargo|rust-toolchain|\.rs|\.cargo/);
-  for (const recipe of [
-    'typescript/scripts/e2e-dependency-cache.mjs',
-    'typescript/test/e2e/dependency-cache.Dockerfile',
-    'typescript/test/e2e/Dockerfile',
-  ])
-    expect(seed).toContain('- ' + recipe);
-  expect(seed).toContain('node typescript/scripts/e2e-dependency-cache.mjs stamp');
-});
-
 it('enforces current PR Agent attribution for PRs and merge groups in Code quality', () => {
   const ci = readFileSync(new URL('../../../.github/workflows/ci.yml', import.meta.url), 'utf8');
   const quality = ci.split('\n  code-quality:\n')[1].split(/\n {2}[a-z0-9-]+:\n/)[0];

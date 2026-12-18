@@ -466,37 +466,6 @@ jobs:
           # /parity-bin, so it is installed root-owned.
           fixtures="$RUNNER_TEMP/tmt-go-parity/fixtures"
           sudo install -o 0 -g 0 -m 0755 "$fixtures/native-release-fixture/tmt-driver-herdr" "$RUNNER_TEMP/tmt-go-parity/bin/tmt-driver-herdr"
-      - name: Verify mixed Go and native SQLite
-        if: matrix.shard == 0
-        working-directory: .
-        shell: bash
-        run: |
-          start=$(date +%s)
-          trap 'echo "test (mixed SQLite): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
-          set -euo pipefail
-          peer_dir="$RUNNER_TEMP/tmt-go-parity/mixed"
-          reports="$RUNNER_TEMP/tmt-go-parity/reports"
-          test -x "$peer_dir/native-peer"
-
-          cd go
-          env -u TMUX -u TMUX_PANE TMT_GO_SQLITE_RUST_PEER="$peer_dir/native-peer" \
-            go test -json -tags nativecompat -count=1 -timeout 1m \
-              ./internal/sqliteopen -run '^TestMixedNativeSQLiteProcess$' \
-            | tee "$reports/mixed-sqlite.json"
-          python3 - "$reports/mixed-sqlite.json" <<'PY'
-          import json
-          import sys
-          from pathlib import Path
-
-          events = [json.loads(line) for line in Path(sys.argv[1]).read_text().splitlines()]
-          terminal = [
-              event["Action"] for event in events
-              if event.get("Test") == "TestMixedNativeSQLiteProcess"
-              and event["Action"] in ("pass", "fail", "skip")
-          ]
-          if terminal != ["pass"]:
-              raise SystemExit(f"Mixed SQLite test must run and pass exactly once; got {terminal}")
-          PY
       - &typescript-case-selection
         name: Plan or run unchanged TypeScript cases
         working-directory: .
@@ -679,168 +648,35 @@ jobs:
       # inject-release-version leaves Node selection to its caller.
       - name: Set up Node.js and pnpm
         uses: ./.github/actions/setup-tooling
-      - name: Name exact native E2E dependencies
-        id: e2e-dependency-key
-        working-directory: .
-        run: node typescript/scripts/e2e-dependency-cache.mjs key >> "$GITHUB_OUTPUT"
-      - name: Restore main's native E2E dependency archive
-        id: e2e-dependencies
-        continue-on-error: true
-        uses: actions/cache/restore@v4
-        env:
-          SEGMENT_DOWNLOAD_TIMEOUT_MINS: '2'
-        with:
-          path: ${{ runner.temp }}/tmt-e2e-dependencies
-          key: ${{ steps.e2e-dependency-key.outputs.key }}
-      - name: Admit restored native E2E dependencies
-        id: e2e-admission
-        if: steps.e2e-dependencies.outcome == 'success' && steps.e2e-dependencies.outputs.cache-hit == 'true'
-        working-directory: .
-        env:
-          DEPENDENCY_KEY: ${{ steps.e2e-dependency-key.outputs.key }}
-          DEPENDENCY_ROOT: ${{ runner.temp }}/tmt-e2e-dependencies
-        run: node typescript/scripts/e2e-dependency-cache.mjs admit "$DEPENDENCY_ROOT" "$DEPENDENCY_KEY" >> "$GITHUB_OUTPUT"
       - name: Configure the hosted Docker mirror
         uses: ./.github/actions/setup-docker-mirror
-      - name: Set up Buildx only for an admitted archive
-        id: e2e-mirror-builder
-        continue-on-error: true
-        if: steps.e2e-admission.outputs.usable == 'true'
-        uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
-        with:
-          version: v0.29.1
-          cache-binary: false
-          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1@sha256:cec9f139f45e93c5c69c60f8b07cfad9f43f4ef6b6a6cd917527fea5ff2e3dea
-          buildkitd-config-inline: |
-            [registry."docker.io"]
-              mirrors = ["mirror.gcr.io"]
-      - name: Check out the independent SQLite peer build inputs
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ steps.e2e-dependency-key.outputs.peer }}
-          path: sqlite-reference
-          persist-credentials: false
-      - name: Isolate the reference context from the product and source checks
+      - name: Build the E2E image once
         working-directory: .
-        run: mv sqlite-reference "$RUNNER_TEMP/sqlite-reference"
-      - name: Build the existing native E2E images once
-        working-directory: .
-        env:
-          DEPENDENCY_HIT: ${{ steps.e2e-dependencies.outputs.cache-hit }}
-          DEPENDENCY_RESTORE: ${{ steps.e2e-dependencies.outcome }}
-          DEPENDENCY_USABLE: ${{ steps.e2e-admission.outputs.usable }}
-          BUILDX_SETUP: ${{ steps.e2e-mirror-builder.outcome }}
         run: |
           set -euo pipefail
           start=$(date +%s)
-          trap 'echo "compile and fixture (native E2E images): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
-          dockerfile=typescript/test/e2e/Dockerfile
-          build=(docker build)
-          cache=miss
-          if [ "$DEPENDENCY_USABLE" = true ]; then
-            cache=admitted
-          elif [ "$DEPENDENCY_HIT" = true ] || [ "$DEPENDENCY_RESTORE" != success ]; then
-            cache=refused
-          fi
-          printf 'TypeScript native dependency cache: %s\n' "$cache" | tee -a "$GITHUB_STEP_SUMMARY"
-
-          reason=
-          if [ "$cache" = admitted ]; then
-            rendered="$RUNNER_TEMP/typescript-parity-cache.Dockerfile"
-            if [ "$BUILDX_SETUP" != success ]; then
-              reason='Buildx setup failed'
-            elif node --input-type=module - "$dockerfile" "$rendered" <<'JS'
-          import { readFileSync, writeFileSync } from 'node:fs';
-          import { renderDependencyDockerfile } from './typescript/scripts/e2e-dependency-cache.mjs';
-
-          const [source, destination] = process.argv.slice(2);
-          writeFileSync(destination, renderDependencyDockerfile(readFileSync(source, 'utf8')));
-          JS
-            then
-              dockerfile="$rendered"
-              build=(docker buildx build --load --build-context "tmtdeps=$RUNNER_TEMP/tmt-e2e-dependencies")
-            else
-              reason='Dependency Dockerfile could not be rendered'
-            fi
-          fi
-          if [ -n "$reason" ]; then
-            printf 'TypeScript native dependency cache cold fallback: %s\n' "$reason" | tee -a "$GITHUB_STEP_SUMMARY"
-          fi
-          # Buildx uses the same exit status for build and infrastructure errors.
-          # Once a build starts, propagate its failure without a cold retry.
-          "${build[@]}" --tag "$PARITY_IMAGE" --build-arg TMT_E2E_ADAPTER_TESTS=0 --file "$dockerfile" .
-          "${build[@]}" --target native-tests --tag "$PARITY_IMAGE-native" --build-arg TMT_E2E_ADAPTER_TESTS=0 --file "$dockerfile" "$RUNNER_TEMP/sqlite-reference"
-          docker image inspect --format '{{.RepoTags}} {{.Size}} bytes' "$PARITY_IMAGE" "$PARITY_IMAGE-native" >> "$GITHUB_STEP_SUMMARY"
-      - name: Build the native peer for mixed SQLite
-        working-directory: .
-        shell: bash
-        run: |
-          start=$(date +%s)
-          trap 'echo "fixture compile (mixed SQLite peer): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
-          set -euo pipefail
-          image="$PARITY_IMAGE-native"
-          peer_dir="$RUNNER_TEMP/tmt-go-parity/mixed"
-          peer_source="$GITHUB_WORKSPACE/go/internal/sqliteopen/testdata/native_peer.rs"
-          mkdir -p "$peer_dir"
-
-          python3 - "$image" "$peer_source" "$peer_dir" <<'PY'
-          import json
-          import subprocess
-          import sys
-
-          image, source, output = sys.argv[1:]
-          # Cargo and rustc run in separate disposable containers. Keep the
-          # exact dev artifacts in the same job-local mount for both commands.
-          container = [
-              "docker", "run", "--rm", "--network", "none",
-              "--mount", f"type=bind,source={output},target=/mixed",
-          ]
-          cargo = subprocess.check_output([
-              *container, image, "cargo", "build", "--locked", "--offline",
-              "--target-dir", "/mixed/target", "--profile", "dev",
-              "-p", "tmt-extension-state", "--message-format=json",
-          ], text=True)
-          messages = [json.loads(line) for line in cargo.splitlines() if line]
-
-          def exactly_one(values, label):
-              if len(values) != 1:
-                  raise SystemExit(f"Expected one {label} from tmt-extension-state, found {sorted(values)}")
-              return next(iter(values))
-
-          artifacts = [m for m in messages if m["reason"] == "compiler-artifact"]
-          rusqlite = exactly_one({
-              path for m in artifacts if m["target"]["name"] == "rusqlite"
-              for path in m["filenames"] if path.endswith(".rlib")
-          }, "rusqlite archive")
-          sqlite_sys = exactly_one({
-              m["package_id"] for m in artifacts if m["target"]["name"] == "libsqlite3_sys"
-          }, "libsqlite3-sys package")
-          sqlite_out = exactly_one({
-              m["out_dir"] for m in messages
-              if m["reason"] == "build-script-executed" and m["package_id"] == sqlite_sys
-          }, "bundled SQLite output directory")
-          subprocess.run([
-              *container, "--mount", f"type=bind,source={source},target=/native_peer.rs,readonly",
-              image, "sh", "-eu", "-c",
-              'test -f "$1/libsqlite3.a"; test -f "$2"; exec rustc --edition 2024 '
-              '-L dependency=/mixed/target/debug/deps -L "native=$1" '
-              '--extern "rusqlite=$2" /native_peer.rs -o /mixed/native-peer',
-              "mixed-sqlite", sqlite_out, rusqlite,
-          ], check=True)
-          PY
-
+          trap 'echo "compile and fixture (E2E image): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
+          docker build --tag "$PARITY_IMAGE" --build-arg TMT_E2E_ADAPTER_TESTS=0 --file typescript/test/e2e/Dockerfile .
+          docker image inspect --format '{{.RepoTags}} {{.Size}} bytes' "$PARITY_IMAGE" >> "$GITHUB_STEP_SUMMARY"
       - uses: ./.github/actions/setup-go-toolchain
         with:
           go-mod: go/go.mod
       - *go-cache-restore
+      # The suite installs this executable and reads its embedded skill, so it
+      # needs the shipped build, as in ci.yml.
       - name: Build Go Colab for TypeScript fixtures
-        working-directory: go
-        env:
-          CGO_ENABLED: '0'
+        working-directory: .
         run: |
+          set -euo pipefail
           fixtures="$RUNNER_TEMP/tmt-go-parity/fixtures"
           mkdir -p "$fixtures/native-release-fixture"
-          go build -trimpath -tags nativecompat -o "$fixtures/tmt-colab" ./cmd/tmt-colab
+          (
+            cd typescript
+            pnpm --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts
+            pnpm --filter @tmt/colab-app --fail-if-no-match build
+          )
+          sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist "$fixtures/tmt-colab" "$(cat go/internal/colabcmd/VERSION)"
+          "$fixtures/tmt-colab" skill | cmp - extensions/tmt-colab/skills/tmt-colab/SKILL.md
       - name: Build Go Digest for TypeScript fixtures
         working-directory: go
         env:
@@ -893,7 +729,6 @@ jobs:
           root="$RUNNER_TEMP/tmt-go-parity"
           files=(
             bin/storage-probe-go
-            mixed/native-peer
             fixtures/tmt-colab
             fixtures/tmt-digest
             fixtures/recording-cli-fixture
@@ -966,7 +801,7 @@ jobs:
         with:
           name: typescript-parity-plan
           path: ${{ runner.temp }}/typescript-parity-plan
-      - name: Verify Go CLI case coverage and mixed SQLite evidence
+      - name: Verify Go CLI case coverage
         if: always()
         run: node scripts/verify-parity-legs.mjs typescript "$RUNNER_TEMP/parity-proofs" "$RUNNER_TEMP/typescript-parity-plan/plan.json"
 
@@ -1000,88 +835,44 @@ jobs:
           start=$(date +%s)
           trap 'echo "compile (Colab app): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
           pnpm --filter @tmt/colab-app --fail-if-no-match build
-      - name: Fetch the pinned native releases and build the provider fixture
-        # tmt, tmt-colab and tmt-remote are the published releases pinned in
-        # test/parity/native-release.pins, each checked against its digest;
-        # no Rust is built. Both arms run the Core at the pinned tmt version.
-        run: |
-          start=$(date +%s)
-          trap 'echo "fetch and fixture (Colab native set): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
-          set -eu
-          native="$RUNNER_TEMP/colab-parity-stage/native"
-          releases="$RUNNER_TEMP/colab-native-releases"
-          mkdir -p "$native/examples"
-          for product in tmt tmt-colab tmt-remote; do
-            cp "$(sh scripts/native-release-oracle.sh "$releases" "$product")" "$native/$product"
-          done
-          go build -trimpath -o "$native/examples/provider-script-fixture" ./test/fixtures/provider-script-fixture
-          version=$(sed -n 's/^tmt v\([^ ]*\) .*/\1/p' test/parity/native-release.pins | sort -u)
-          test "$(printf '%s\n' "$version" | wc -l)" -eq 1
-          test "$("$native/tmt" --version)" = "$version"
-          echo "COLAB_CLI_VERSION=$version" >> "$GITHUB_ENV"
-      - name: Build the nativecompat Go CLI
+      - name: Build the Go CLI, Colab, Remote and provider fixture
         shell: bash
         run: |
           start=$(date +%s)
-          trap 'echo "compile and fixture (Colab Go arm): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
+          trap 'echo "compile and fixture (Colab Go set): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
           set -euo pipefail
-          arm="$RUNNER_TEMP/colab-parity-stage/go"
-          mkdir -p "$arm"
-          go build -trimpath -tags nativecompat -ldflags "-X github.com/tmt-ninja/tmt/go/internal/cli.Version=$COLAB_CLI_VERSION" -o "$arm/tmt" ./cmd/tmt
-          test "$("$arm/tmt" --version)" = "$COLAB_CLI_VERSION"
-      - name: Pack and checksum the common files and separate CLIs
+          bin="$RUNNER_TEMP/colab-parity-stage/bin"
+          mkdir -p "$bin/examples"
+          version=$(cat VERSION)
+          sh scripts/build-cli.sh "$bin/tmt"
+          test "$("$bin/tmt" --version)" = "$version"
+          sh scripts/build-colab.sh "$TMT_COLAB_APP_DIR" "$bin/tmt-colab" "$(cat internal/colabcmd/VERSION)"
+          go build -trimpath -tags nativecompat -o "$bin/tmt-remote" ./cmd/tmt-remote
+          go build -trimpath -tags nativecompat -o "$bin/examples/provider-script-fixture" ./test/fixtures/provider-script-fixture
+      - name: Pack and checksum the executables and app
         run: |
           set -euo pipefail
           start=$(date +%s)
-          trap 'echo "pack (Colab bundles): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
-          stage="$RUNNER_TEMP/colab-parity-stage"
-          native="$stage/native"
-          bundles="$RUNNER_TEMP/colab-parity-bundles"
-          mkdir -p "$stage/bin/examples" "$bundles"/{common,native,go}
+          trap 'echo "pack (Colab bundle): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
+          bundle="$RUNNER_TEMP/colab-parity-bundle"
+          mkdir -p "$bundle"
           test -s "$TMT_COLAB_APP_DIR/index.html"
-          test "$("$native/tmt" --version)" = "$COLAB_CLI_VERSION"
-          cp "$native/tmt-remote" "$native/tmt-colab" "$stage/bin/"
-          cp "$native/examples/provider-script-fixture" "$stage/bin/examples/"
-          tar -cf - -C "$stage" bin -C "$(dirname "$TMT_COLAB_APP_DIR")" dist \
-            | zstd -T2 -1 -o "$bundles/common/bundle.tar.zst"
-          tar -cf - -C "$native" tmt | zstd -T2 -1 -o "$bundles/native/bundle.tar.zst"
-          tar -cf - -C "$stage/go" tmt | zstd -T2 -1 -o "$bundles/go/bundle.tar.zst"
-          for bundle in common native go; do
-            (
-              cd "$bundles/$bundle"
-              sha256sum bundle.tar.zst > bundle.sha256
-              printf 'Colab %s bundle: %d bytes\n' "$bundle" "$(wc -c < bundle.tar.zst)" >> "$GITHUB_STEP_SUMMARY"
-            )
-          done
+          tar -cf - -C "$RUNNER_TEMP/colab-parity-stage" bin -C "$(dirname "$TMT_COLAB_APP_DIR")" dist \
+            | zstd -T2 -1 -o "$bundle/bundle.tar.zst"
+          cd "$bundle"
+          sha256sum bundle.tar.zst > bundle.sha256
+          printf 'Colab bundle: %d bytes\n' "$(wc -c < bundle.tar.zst)" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
-          name: colab-parity-bundle-common
-          path: ${{ runner.temp }}/colab-parity-bundles/common/
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 1
-          overwrite: true
-      - uses: actions/upload-artifact@v4
-        with:
-          name: colab-parity-bundle-native
-          path: ${{ runner.temp }}/colab-parity-bundles/native/
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 1
-          overwrite: true
-      - uses: actions/upload-artifact@v4
-        with:
-          name: colab-parity-bundle-go
-          path: ${{ runner.temp }}/colab-parity-bundles/go/
+          name: colab-parity-bundle
+          path: ${{ runner.temp }}/colab-parity-bundle/
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
           overwrite: true
 
   colab-parity-leg:
-    # Both arms use the same app and native companions. Only the selected Core
-    # executable is downloaded. Integration refs use six duration-balanced
-    # shards; seat refs use the same four as the main acceptance workflow.
+    # Integration refs use six duration-balanced shards; other refs use four.
     if: ${{ (!cancelled() && github.event_name == 'workflow_dispatch' && (inputs.colab == 'yes' || (inputs.colab == 'auto' && (github.ref == 'refs/heads/poc/go' || startsWith(github.ref, 'refs/heads/lead/integration-'))))) && !inputs.release_prepare }}
     needs: colab-parity-bundle
     runs-on: ubuntu-24.04
@@ -1091,10 +882,9 @@ jobs:
       matrix:
         # Keep the producer-failure diagnostic runnable if its output is absent.
         shard: ${{ fromJSON(needs.colab-parity-bundle.outputs.shards || '[1,2,3,4]') }}
-        arm: [native, go]
     env:
       CGO_ENABLED: '0'
-      PARITY_ARM: ${{ matrix.arm }}
+      PARITY_ARM: go
       PARITY_SHARD: ${{ matrix.shard }}
       TMT_COLAB_APP_DIR: ${{ github.workspace }}/extensions/tmt-colab/typescript/app/dist
     steps:
@@ -1111,53 +901,33 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/download-artifact@v4
-        id: colab-common
+        id: colab-bundle
         continue-on-error: true
         with:
-          name: colab-parity-bundle-common
-          path: ${{ runner.temp }}/colab-parity-bundles/common
-      - uses: actions/download-artifact@v4
-        id: colab-cli
-        continue-on-error: true
-        with:
-          name: colab-parity-bundle-${{ matrix.arm }}
-          path: ${{ runner.temp }}/colab-parity-bundles/cli
-      - name: Verify and unpack the Colab bundles
+          name: colab-parity-bundle
+          path: ${{ runner.temp }}/colab-parity-bundle
+      - name: Verify and unpack the Colab bundle
         env:
-          COMMON_DOWNLOAD: ${{ steps.colab-common.outcome }}
-          CLI_DOWNLOAD: ${{ steps.colab-cli.outcome }}
+          BUNDLE_DOWNLOAD: ${{ steps.colab-bundle.outcome }}
         run: |
           set -euo pipefail
           start=$(date +%s)
-          trap 'echo "verify and unpack (Colab bundles): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
-          bundles="$RUNNER_TEMP/colab-parity-bundles"
-          if [ "$COMMON_DOWNLOAD" != success ] || [ "$CLI_DOWNLOAD" != success ]; then
-            echo "::error::Missing same-run Colab parity bundle for $PARITY_ARM"
+          trap 'echo "verify and unpack (Colab bundle): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
+          bundle="$RUNNER_TEMP/colab-parity-bundle"
+          if [ "$BUNDLE_DOWNLOAD" != success ] || [ ! -s "$bundle/bundle.tar.zst" ] || [ ! -s "$bundle/bundle.sha256" ]; then
+            echo "::error::Missing or incomplete same-run Colab parity bundle"
             exit 1
           fi
-          for bundle in common cli; do
-            (
-              cd "$bundles/$bundle"
-              test -s bundle.tar.zst && test -s bundle.sha256 || {
-                echo "::error::Incomplete same-run Colab $bundle bundle"
-                exit 1
-              }
-              sha256sum -c bundle.sha256
-            )
-          done
+          (cd "$bundle" && sha256sum -c bundle.sha256)
           base="$RUNNER_TEMP/colab-parity"
-          common="$base/common"
-          if [ "$PARITY_ARM" = native ]; then dir="$base/native-bin"; else dir="$base/go-bin"; fi
-          mkdir -p "$common" "$dir"
-          zstd -dc "$bundles/common/bundle.tar.zst" | tar -xf - -C "$common"
-          test ! -e "$common/bin/tmt" && test ! -L "$common/bin/tmt"
-          test -s "$common/dist/index.html"
+          mkdir -p "$base"
+          zstd -dc "$bundle/bundle.tar.zst" | tar -xf - -C "$base"
+          test -s "$base/dist/index.html"
           test ! -e "$TMT_COLAB_APP_DIR" && test ! -L "$TMT_COLAB_APP_DIR"
-          mv "$common/dist" "$TMT_COLAB_APP_DIR"
-          cp -a "$common/bin/." "$dir/"
-          zstd -dc "$bundles/cli/bundle.tar.zst" | tar -xf - -C "$dir" tmt
-          test -x "$dir/tmt" && test -x "$dir/tmt-remote" && test -x "$dir/tmt-colab"
-          test -x "$dir/examples/provider-script-fixture"
+          mv "$base/dist" "$TMT_COLAB_APP_DIR"
+          for file in tmt tmt-remote tmt-colab examples/provider-script-fixture; do
+            test -x "$base/bin/$file"
+          done
       - uses: ./.github/actions/setup-tooling
       - uses: ./.github/actions/apt-install
         with:
@@ -1169,29 +939,19 @@ jobs:
       - name: Install Chromium
         working-directory: typescript
         run: pnpm --filter @tmt/colab-app exec playwright install chromium
-      - name: Verify the selected Colab executable set
+      - name: Verify the Colab executable set
         run: |
-          base="$RUNNER_TEMP/colab-parity"
-          native="$base/native-bin"
-          if [ "$PARITY_ARM" = native ]; then
-            dir="$native"
-          else
-            if [ -e "$native/tmt" ] || [ -L "$native/tmt" ]; then
-              echo "Native CLI is still present on the Go Colab arm." >&2
-              exit 1
-            fi
-            dir="$base/go-bin"
-          fi
-          version=$(sed -n 's/^tmt v\([^ ]*\) .*/\1/p' "$GITHUB_WORKSPACE/go/test/parity/native-release.pins" | sort -u)
-          test "$("$dir/tmt" --version)" = "$version"
-          mkdir -p "$base/reports"
-          (cd "$dir" && sha256sum tmt tmt-remote tmt-colab examples/provider-script-fixture) > "$base/reports/binaries.sha256"
-      - name: Run this Colab acceptance shard on the selected arm
+          dir="$RUNNER_TEMP/colab-parity/bin"
+          reports="$RUNNER_TEMP/colab-parity/reports"
+          test "$("$dir/tmt" --version)" = "$(cat VERSION)"
+          mkdir -p "$reports"
+          (cd "$dir" && sha256sum tmt tmt-remote tmt-colab examples/provider-script-fixture) > "$reports/binaries.sha256"
+      - name: Run this Colab acceptance shard
         working-directory: typescript
         shell: bash
         run: |
           start=$(date +%s)
-          trap 'echo "test (Colab selected arm): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
+          trap 'echo "test (Colab acceptance): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
           # Record the selected child's status before rendering any report.
           set -uo pipefail
           evidence="$GITHUB_WORKSPACE/go/scripts/colab-parity-identities.mjs"
@@ -1214,7 +974,7 @@ jobs:
           rows="| Arm | Passed | Failed | Flaky | Skipped |"$'\n'"| --- | ---: | ---: | ---: | ---: |"
           failed=0
           arm="$PARITY_ARM"
-          if [ "$arm" = native ]; then dir="$base/native-bin"; else dir="$base/go-bin"; fi
+          dir="$base/bin"
           # Raw Playwright output stays private, as in colab-browser.yml; only the
           # report script's outcome rows are published.
           private="$base/$arm/colab-acceptance-private"
@@ -1273,7 +1033,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: colab-parity-proof-${{ matrix.shard }}-${{ matrix.arm }}
+          name: colab-parity-proof-${{ matrix.shard }}-go
           overwrite: true
           path: |
             ${{ runner.temp }}/colab-parity/reports/

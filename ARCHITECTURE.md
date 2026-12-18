@@ -84,8 +84,7 @@ Selected missing, failed, cancelled or unexpectedly skipped work and empty disco
 cannot satisfy required gates. Publication reuses the native aggregate's scope-skip
 proof with check-suite provenance, never recomputed selection or bare skips.
 
-Core tests run Go only. The [release pins](go/test/parity/native-release.pins) name the
-historical binaries that the dispatched Colab parity legs run.
+Core, Colab and Remote store tests run Go only.
 
 ## Runtime layers
 

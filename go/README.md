@@ -38,11 +38,10 @@ beside the native `tmt`, never replacing or aliasing it.
 `TestTrialSchemaPinsMatchNativeSources` checks them and the hook queue version
 against the recorded migration history. Returning to a Rust CLI after a Go write is unsupported.
 
-## Historical release pins
+## Go-only checks
 
-`test/parity/native-release.pins` names the published Rust archives that the
-dispatched Colab parity legs run. No CI job runs the Core suites against a Rust
-binary. `PORTING.md` records the source revisions and test mappings.
+No CI job runs Core against a Rust binary. `PORTING.md` records the source
+revisions and test mappings of the port.
 
 ### Herdr companion
 
@@ -62,27 +61,3 @@ The Go CLI archive keeps the executable and notices in their existing slots.
 If the cutover needs to roll back, reinstall the preceding verified CLI
 archive with its original Rust companion through the supported installer. Keep
 the data root and live Herdr state in place.
-
-### Mixed SQLite check
-
-`TestMixedNativeSQLiteProcess` verifies Go and native SQLite locking, WAL
-visibility and the opted-in last close on one temporary database. Build
-`internal/sqliteopen/testdata/native_peer.rs` with
-the same Rust toolchain and bundled SQLite artifacts as the native parity
-target. Use the exact `librusqlite-*.rlib` and the directory containing the
-matching `libsqlite3.a` from that build. Run from `go/`:
-
-```sh
-rustc --edition 2024 \
-  -L "dependency=$TMT_NATIVE_DEBUG/deps" \
-  -L "native=$TMT_NATIVE_SQLITE_LIB_DIR" \
-  --extern "rusqlite=$TMT_NATIVE_RUSQLITE_RLIB" \
-  internal/sqliteopen/testdata/native_peer.rs \
-  -o "$TMT_GO_SQLITE_RUST_PEER"
-TMT_GO_SQLITE_RUST_PEER="$TMT_GO_SQLITE_RUST_PEER" GOMAXPROCS=3 GOFLAGS=-p=3 \
-  go test -tags nativecompat -count=1 -v ./internal/sqliteopen \
-  -run '^TestMixedNativeSQLiteProcess$'
-```
-
-Set the peer path to an absolute executable path under a private directory.
-Without that path the `nativecompat` test reports the mixed check as skipped.

@@ -2,9 +2,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { acceptanceCasesPerShard, declaredSkipCount } from './colab-parity-identities.mjs';
 
-const arms = ['native', 'go'];
 const suites = ['native', 'e2e'];
-const companions = ['tmt-remote', 'tmt-colab', 'examples/provider-script-fixture'];
 
 function check(condition, message) {
   if (!condition) throw new Error(message);
@@ -37,21 +35,6 @@ function context(proof, arm) {
       proof.exitCode === 0,
     'Invalid matrix key, run provenance, or child exit'
   );
-}
-
-function verifySQLite(file) {
-  let events;
-  try {
-    events = readFileSync(file, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
-  } catch {
-    throw new Error('Missing or malformed mixed SQLite witness');
-  }
-  const actions = events
-    .filter((row) => row.Test === 'TestMixedNativeSQLiteProcess' &&
-      ['run', 'pass', 'fail', 'skip'].includes(row.Action))
-    .map((row) => row.Action);
-  check(actions.length === 2 && actions[0] === 'run' && actions[1] === 'pass',
-    'Mixed SQLite proof must run and pass exactly once');
 }
 
 function caseKeys(cases, suite) {
@@ -99,7 +82,6 @@ function verifyTypeScript(directory, planPath) {
         proof.imageId === plan.imageId && proof.fixturesSha256 === plan.fixturesSha256 &&
         proof.selected === selected.length && proof.passed === passed.length &&
         JSON.stringify(passed) === JSON.stringify(selected), 'Incomplete or duplicate TypeScript cases in ' + leg);
-      if (shard === 0) verifySQLite(join(dir, 'mixed-sqlite.json'));
       union.push(...passed);
     }
     check(JSON.stringify(union.sort()) === JSON.stringify(expected),
@@ -108,69 +90,37 @@ function verifyTypeScript(directory, planPath) {
   }
 }
 
-function companionHashes(directory) {
-  try {
-    const lines = readFileSync(join(directory, 'reports', 'binaries.sha256'), 'utf8').trim().split('\n');
-    return new Map(lines.flatMap((line) => {
-      const match = /^([a-f0-9]{64})  ([a-z/\-]+)$/.exec(line);
-      return match && companions.includes(match[2]) ? [[match[2], match[1]]] : [];
-    }));
-  } catch {
-    // The reproducibility measurement is diagnostic, independent of the case gate.
-    return new Map();
-  }
-}
-
-function reportCompanionHashes(shard, directories) {
-  const [native, go] = directories.map(companionHashes);
-  for (const companion of companions) {
-    const nativeHash = native.get(companion);
-    const goHash = go.get(companion);
-    const state = !nativeHash || !goHash ? 'unavailable' : nativeHash === goHash ? 'match' : 'differ';
-    console.log('Colab shard ' + shard + ' ' + companion + ' SHA-256: native=' +
-      (nativeHash ?? 'unavailable') + ' go=' + (goHash ?? 'unavailable') + ' (' + state + ').');
-  }
-}
-
 function verifyColab(directory, count) {
   const expectedCounts = acceptanceCasesPerShard(count);
-  const shards = expectedCounts.map((_, index) => index + 1);
-  const name = (shard, arm) => 'colab-parity-proof-' + shard + '-' + arm;
-  requireLegs(directory, shards.flatMap((shard) => arms.map((arm) => name(shard, arm))));
+  const name = (shard) => 'colab-parity-proof-' + shard + '-go';
+  requireLegs(directory, expectedCounts.map((_, index) => name(index + 1)));
   let totalSkips = 0;
   let discoverySha256;
-  for (const shard of shards) {
-    const proofs = arms.map((arm) => {
-      const dir = join(directory, name(shard, arm));
-      const proof = read(join(dir, 'reports', arm + '-identity-proof.json'), 'Colab identity proof');
-      context(proof, arm);
-      const verdict = read(join(dir, arm, 'colab-acceptance-results', 'outcomes.json'), 'Colab accepted execution report');
-      const expected = expectedCounts[shard - 1];
-      check(proof.shard === shard &&
-        proof.identities === expected &&
-        Number.isInteger(proof.skipped) && proof.skipped >= 0 && proof.skipped <= declaredSkipCount &&
-        proof.passed === expected - proof.skipped &&
-        verdict.run?.status === 'passed' &&
-        Array.isArray(verdict.tests) &&
-        verdict.tests.length === expected &&
-        verdict.tests.filter((row) => row.outcome === 'expected').length === proof.passed &&
-        verdict.tests.filter((row) => row.outcome === 'skipped').length === proof.skipped &&
-        /^[a-f0-9]{64}$/.test(proof.identitySha256 ?? ''), 'Incomplete Colab case proof');
-      // Each leg proved its subset of the same complete discovery. The
-      // planner checks that the file partitions are disjoint and exhaustive.
-      check(/^[a-f0-9]{64}$/.test(proof.discoverySha256 ?? ''), 'Missing Colab discovery digest');
-      discoverySha256 ??= proof.discoverySha256;
-      check(discoverySha256 === proof.discoverySha256, 'Colab legs discovered different case inventories');
-      return proof;
-    });
-    check(proofs[0].identitySha256 === proofs[1].identitySha256 &&
-      proofs[0].skipped === proofs[1].skipped, 'Colab arm identities or skips differ');
-    totalSkips += proofs[0].skipped;
-    console.log('Colab shard ' + shard + ': ' + proofs[0].passed + ' exact passes and ' +
-      proofs[0].skipped + ' declared skips on each arm.');
-    reportCompanionHashes(shard, arms.map((arm) => join(directory, name(shard, arm))));
+  for (const [index, expected] of expectedCounts.entries()) {
+    const shard = index + 1;
+    const dir = join(directory, name(shard));
+    const proof = read(join(dir, 'reports', 'go-identity-proof.json'), 'Colab identity proof');
+    context(proof, 'go');
+    const verdict = read(join(dir, 'go', 'colab-acceptance-results', 'outcomes.json'), 'Colab accepted execution report');
+    check(proof.shard === shard &&
+      proof.identities === expected &&
+      Number.isInteger(proof.skipped) && proof.skipped >= 0 && proof.skipped <= declaredSkipCount &&
+      proof.passed === expected - proof.skipped &&
+      verdict.run?.status === 'passed' &&
+      Array.isArray(verdict.tests) &&
+      verdict.tests.length === expected &&
+      verdict.tests.filter((row) => row.outcome === 'expected').length === proof.passed &&
+      verdict.tests.filter((row) => row.outcome === 'skipped').length === proof.skipped &&
+      /^[a-f0-9]{64}$/.test(proof.identitySha256 ?? ''), 'Incomplete Colab case proof');
+    // Each leg proved its subset of the same complete discovery. The
+    // planner checks that the file partitions are disjoint and exhaustive.
+    check(/^[a-f0-9]{64}$/.test(proof.discoverySha256 ?? ''), 'Missing Colab discovery digest');
+    discoverySha256 ??= proof.discoverySha256;
+    check(discoverySha256 === proof.discoverySha256, 'Colab legs discovered different case inventories');
+    totalSkips += proof.skipped;
+    console.log('Colab shard ' + shard + ': ' + proof.passed + ' exact passes and ' + proof.skipped + ' declared skips.');
   }
-  check(totalSkips === declaredSkipCount, 'Expected exactly ' + declaredSkipCount + ' declared Colab skips per arm');
+  check(totalSkips === declaredSkipCount, 'Expected exactly ' + declaredSkipCount + ' declared Colab skips');
 }
 
 try {
