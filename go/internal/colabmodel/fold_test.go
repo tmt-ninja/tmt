@@ -104,7 +104,7 @@ func TestColabFoldModelMatchesCommittedOracle(t *testing.T) {
 // Objects.cuts and Objects.revision field order for one content update.
 func TestRevisionMatchesClientWithEmptyOwnCut(t *testing.T) {
 	a := Authority{Space: "sssssssssssssssssssssssssssssssssssssssssss", Page: "60000000-0000-4000-8000-000000000001"}
-	a.Head.Revision = 2
+	a.PageHead.Revision = 2
 	a.Policy.Epoch = 1
 	const stream = "60000000-0000-4000-8000-000000000002"
 	var tail [32]byte

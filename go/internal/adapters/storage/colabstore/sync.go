@@ -100,16 +100,12 @@ func (s *Store) AppendDevice(ctx context.Context, key *Keyring, c DeviceContext,
 	}
 	// An admitted owner may have sealed this before a same-epoch share
 	// change. Require fresh proof without reporting a loss of access.
-	if h.Context.MembershipRevision != a.PublicationHead().Revision {
-		cert, err := b.chain.Certificate()
-		issued, valid := colabmodel.Decimal(cert.MembershipRevision, false)
-		cited, ok := colabmodel.Decimal(h.Context.MembershipRevision, false)
-		if err != nil || !valid || !ok || cited < issued || cited >= a.Head.Revision {
-			return 0, nil, ErrDenied
-		}
-		if !a.UnrelatedSince(cited) {
-			return 0, nil, ErrResync
-		}
+	cert, err := b.chain.Certificate()
+	if err != nil {
+		return 0, nil, ErrDenied
+	}
+	if err = admitCitation(a, cert, h.Context.MembershipRevision); err != nil {
+		return 0, nil, err
 	}
 	if checkpoint {
 		accepted, err := s.commitCheckpoint(ctx, tx, e, nil)
@@ -126,6 +122,21 @@ func (s *Store) AppendDevice(ctx context.Context, key *Keyring, c DeviceContext,
 		return 0, nil, ErrConflict
 	}
 	return accepted, b.chain, nil
+}
+
+// admitCitation decides whether a write may cite this revision. Who may write
+// is already decided at the head of the same log, so the citation only has to
+// hold every statement that can concern the page or its writer.
+func admitCitation(a *colabmodel.Authority, cert colabmodel.Certificate, revision string) error {
+	issued, valid := colabmodel.Decimal(cert.MembershipRevision, false)
+	cited, ok := colabmodel.Decimal(revision, false)
+	if !valid || !ok || cited < issued || cited > a.Head.Revision {
+		return ErrDenied
+	}
+	if !a.UnrelatedSince(cited) {
+		return ErrResync
+	}
+	return nil
 }
 
 type Bootstrap struct {

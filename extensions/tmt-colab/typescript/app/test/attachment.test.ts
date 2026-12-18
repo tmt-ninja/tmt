@@ -40,7 +40,7 @@ it('matches native page tokens and object namespaces from independent signed pos
       space: vector.space,
       page: vector.page,
       epoch: vector.epoch,
-      head: { revision: BigInt(vector.revision), hash: c.binary(vector.headHash, 32, 32) },
+      pageHead: { revision: BigInt(vector.revision), hash: c.binary(vector.headHash, 32, 32) },
       root,
       readAuthor: () => ({ key: c.binary(corpus.publicKey, 32, 32), ownerDevice: true }),
       readRoot() {

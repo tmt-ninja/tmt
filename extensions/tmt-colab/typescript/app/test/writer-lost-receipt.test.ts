@@ -37,6 +37,7 @@ function connection(head: { seq: bigint; hash: Uint8Array }, append: () => Promi
     admission: {
       registration: { deviceId: 'owner' },
       head: { revision: 1n },
+      pageHead: { revision: 1n },
       ownAuthor: async () => {},
     },
     objects: { head: () => head },

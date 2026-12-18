@@ -287,13 +287,13 @@ func (p *peer) objectAuthority(sc scope) func(context.Context, objects.Method, c
 			return zero, objectchannel.ErrDenied
 		}
 		if method == objects.MethodConfig {
-			return a.Head.Hash, nil
+			return a.PageHead.Hash, nil
 		}
 		// A reader configures its channel and reads; it writes nothing.
 		if reader {
 			return zero, objectchannel.ErrDenied
 		}
-		if !a.Policy.Writable() || snap.Frozen || d.Epoch != sc.Epoch || d.MembershipRevision != number(a.Head.Revision) {
+		if !a.Policy.Writable() || snap.Frozen || d.Epoch != sc.Epoch || d.MembershipRevision != number(a.PageHead.Revision) {
 			return zero, objectchannel.ErrDenied
 		}
 		switch d.Source.Kind {
@@ -319,20 +319,20 @@ func (p *peer) objectAuthority(sc scope) func(context.Context, objects.Method, c
 				return zero, objectchannel.ErrStale
 			}
 		case "message":
-			expected, err := colabmodel.MessageAttachmentFence(sc.Space, sc.Page, sc.Epoch, d.MembershipRevision, a.Head.Hash, p.device.ID)
+			expected, err := colabmodel.MessageAttachmentFence(sc.Space, sc.Page, sc.Epoch, d.MembershipRevision, a.PageHead.Hash, p.device.ID)
 			if err != nil || d.Source.WriterID != p.device.ID || expected != base {
 				return zero, objectchannel.ErrDenied
 			}
 		default:
 			return zero, objectchannel.ErrDenied
 		}
-		return a.Head.Hash, nil
+		return a.PageHead.Hash, nil
 	}
 }
 
 // objectReference resolves a selected attachment in the page this peer reads.
 // The returned check reopens the device's admission and the same reference.
-// A revision binds the membership head, epoch and every stream cut, so an
+// A revision binds the page head, epoch and every stream cut, so an
 // unchanged one resolves the same descriptor without decoding the page again:
 // a heavy page's images must not hold the peer's other requests.
 func (p *peer) objectReference(sc scope) func(context.Context, colabmodel.AttachmentSelector) (colabmodel.AttachmentDescriptor, objectchannel.Check, error) {

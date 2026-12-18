@@ -194,7 +194,7 @@ func (s *Store) NewPage(ctx context.Context, key *Keyring, page string, shell bo
 		if err != nil || hash != e.Hash {
 			return ErrInvalid
 		}
-		expected := colabmodel.ObjectContext{Space: key.space, Page: page, Epoch: "1", Kind: "update", Namespace: "content", AuthorDevice: e.Stream.ID, MembershipRevision: a.PublicationHead().Revision, StreamSeq: strconv.FormatUint(e.Sequence, 10), PrevHash: e.Previous}
+		expected := colabmodel.ObjectContext{Space: key.space, Page: page, Epoch: "1", Kind: "update", Namespace: "content", AuthorDevice: e.Stream.ID, MembershipRevision: a.Citation().Revision, StreamSeq: strconv.FormatUint(e.Sequence, 10), PrevHash: e.Previous}
 		if _, err = obj.OpenObject(expected, secret, cert.SigningKey); err != nil {
 			return err
 		}

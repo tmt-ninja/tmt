@@ -131,3 +131,53 @@ test('a page of blocks over one update renders after its epoch advances', async 
     await renders(await open(), 'After');
   });
 });
+
+// #8178: an edit cites the last membership statement that concerns its own page, so an open page
+// that has not heard of a page created since shows the edit on the connection it has. A change to
+// the page's own settings still needs a reconnect, which is what every such edit cost before: the
+// two medians in the log are that cost and the cost now.
+test('an open page shows edits on the same connection while other pages are created', async () => {
+  test.setTimeout(240_000);
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const browser = await pairBrowser(world, 'other-pages-owner');
+    const colab = (args: string[]) =>
+      JSON.parse(run(world, world.binaries.colab, [...args, '--json'])) as Record<string, unknown>;
+    const create = (title: string) =>
+      colab(['page', 'create', '--structured', '--title', title, '--no-open']);
+    const created = create('Open page');
+    const pageId = created.pageId as string;
+    const page = await browser.context.newPage();
+    let connections = 0;
+    page.on('websocket', (socket) => {
+      if (new URL(socket.url()).pathname.endsWith('/sync')) connections++;
+    });
+    await page.goto(new URL(created.path as string, `${door.address}/`).href);
+    const blocks = page.locator('.structured-page-stage [data-block-id]');
+    const edit = async (text: string) => {
+      const shown = blocks.filter({ hasText: text }).waitFor({ timeout: 60_000 });
+      const start = performance.now();
+      colab(['block', 'insert', pageId, '--type', 'paragraph', '--text', text]);
+      await shown;
+      return Math.round(performance.now() - start);
+    };
+    await edit('First');
+    const opened = connections;
+    const same: number[] = [];
+    for (let index = 0; index < 5; index++) {
+      create(`Other page ${index}`);
+      same.push(await edit(`After other page ${index}`));
+    }
+    expect(connections).toBe(opened);
+    const replaced: number[] = [];
+    for (let index = 0; index < 5; index++) {
+      colab(['share', 'history', pageId, index % 2 ? 'shared' : 'current', '--yes']);
+      replaced.push(await edit(`After own change ${index}`));
+    }
+    expect(connections).toBeGreaterThan(opened);
+    const median = (values: number[]) => values.toSorted((a, b) => a - b)[2];
+    console.log(
+      `colab-edit-display ${JSON.stringify({ same, replaced, sameMedian: median(same), replacedMedian: median(replaced) })}`,
+    );
+  });
+});

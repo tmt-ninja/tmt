@@ -51,6 +51,7 @@ function leader(options: { refuse?: () => Error } = {}) {
       registration: { deviceId: device, keys: { sign: new Uint8Array(32) } },
       root: new Uint8Array(32),
       head: { revision: 1n },
+      pageHead: { revision: 1n },
       space: 's',
       page: 'p',
       epoch: '1',

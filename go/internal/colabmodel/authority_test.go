@@ -420,12 +420,48 @@ func TestLinkSeedRetainedUntilLinkIdentityAndKeyChange(t *testing.T) {
 }
 
 func TestUnrelatedOwnerAppendWindow(t *testing.T) {
-	a := Authority{Head: StatementHead{Revision: 300}, lastRelevant: 42}
+	a := Authority{Head: StatementHead{Revision: 300}, PageHead: StatementHead{Revision: 42}}
 	if !a.UnrelatedSince(44) || a.UnrelatedSince(43) || a.UnrelatedSince(301) || a.UnrelatedSince(0) {
 		t.Fatal("invalid owner append window")
 	}
-	a.lastRelevant = 290
+	a.PageHead.Revision = 290
 	if a.UnrelatedSince(289) || !a.UnrelatedSince(290) {
 		t.Fatal("skipped a relevant change")
+	}
+}
+
+func TestPageHeadAndCitationMatchTheSharedVectors(t *testing.T) {
+	var v struct {
+		Statements []struct {
+			Operation, Payload string
+			Page               *string
+		}
+		Citations []struct {
+			Name, Cited    string
+			Head, PageHead uint64 `json:",string"`
+		}
+	}
+	readVector(t, "page-head-v1.json", &v)
+	if len(v.Statements) < 14 || len(v.Citations) < 4 {
+		t.Fatal("missing cases")
+	}
+	for _, s := range v.Statements {
+		payload, err := DecodeStatementPayload(s.Operation, []byte(s.Payload))
+		if err != nil {
+			t.Fatal(s.Operation, err)
+		}
+		want := ""
+		if s.Page != nil {
+			want = *s.Page
+		}
+		if got := statementPage(payload); got != want {
+			t.Errorf("%s is confined to %q", s.Operation, got)
+		}
+	}
+	for _, c := range v.Citations {
+		a := Authority{Head: StatementHead{Revision: c.Head}, PageHead: StatementHead{Revision: c.PageHead}}
+		if got := a.Citation().Revision; got != c.Cited {
+			t.Errorf("%s: cited %s", c.Name, got)
+		}
 	}
 }

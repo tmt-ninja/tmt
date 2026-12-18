@@ -116,7 +116,7 @@ owns record fields, limits, revision semantics and trust boundaries.
   are read only when selected.
   `ThreadStore.create/createChat/reply` take the preallocated message ID and committed
   originals and write the proofs with the message in one batch; edit refuses a message that
-  has references. A message attachment is fenced by `messageFence` (membership head, epoch,
+  has references. A message attachment is fenced by `messageFence` (page head, epoch,
   author; `attachments.ts` `currentBase`), mirrored by native `message_fence`, so a foreign
   write mid-upload never stales it. Checks: `test/attachment-{file,service,draft}.test.ts`,
   `colab-client/test/attachment-fence.test.ts`, the

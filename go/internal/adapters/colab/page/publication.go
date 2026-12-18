@@ -37,7 +37,7 @@ func entry(obj *colabmodel.ObjectEnvelope, stream string) (colabstore.Envelope, 
 	return colabstore.Envelope{Stream: colabstore.Stream{Page: c.Page, ID: stream, Epoch: epoch}, Namespace: colabstore.Namespace(c.Namespace), Sequence: seq, Hash: hash, Previous: c.PrevHash, Bytes: obj.Bytes()}, err
 }
 func writerContext(a *colabmodel.Authority, w Writer, ns string) colabmodel.ObjectContext {
-	return colabmodel.ObjectContext{Space: a.Space, Page: a.Page, Epoch: number(a.Policy.Epoch), Kind: "update", Namespace: ns, AuthorDevice: w.ID, MembershipRevision: a.PublicationHead().Revision}
+	return colabmodel.ObjectContext{Space: a.Space, Page: a.Page, Epoch: number(a.Policy.Epoch), Kind: "update", Namespace: ns, AuthorDevice: w.ID, MembershipRevision: a.Citation().Revision}
 }
 
 func (o *Owner) Create(ctx context.Context, page string, w Writer, content Object) error {
@@ -230,7 +230,7 @@ func prepare(v *View, w Writer, op, ns string, updates [][]byte, source string) 
 		}
 		objects = append(objects, obj)
 	}
-	m := colabmodel.Manifest{OperationID: op, SpaceID: a.Space, PageID: a.Page, Epoch: c.Epoch, StreamID: w.ID, Kind: ns, Head: a.PublicationHead(), BaseRevision: p.Revision}
+	m := colabmodel.Manifest{OperationID: op, SpaceID: a.Space, PageID: a.Page, Epoch: c.Epoch, StreamID: w.ID, Kind: ns, Head: a.Citation(), BaseRevision: p.Revision}
 	chain, err := p.Devices[w.ID].JSON()
 	if err != nil {
 		return nil, err
@@ -330,7 +330,7 @@ func (v *View) NativeAttachment(writer string) (NativeAttachment, error) {
 		return NativeAttachment{}, ErrInvalid
 	}
 	meta := object(v.Content["meta"])
-	n := NativeAttachment{Epoch: number(a.Policy.Epoch), Head: number(a.Head.Revision), Secret: p.Secret, Source: sha256.Sum256([]byte(str(v.Content["html"]))), Blocks: meta["pageType"] == "blocks"}
+	n := NativeAttachment{Epoch: number(a.Policy.Epoch), Head: number(a.PageHead.Revision), Secret: p.Secret, Source: sha256.Sum256([]byte(str(v.Content["html"]))), Blocks: meta["pageType"] == "blocks"}
 	var err error
 	if n.Base, err = p.ContentRevision(); err != nil {
 		return NativeAttachment{}, err

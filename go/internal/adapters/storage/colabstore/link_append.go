@@ -44,9 +44,12 @@ func (s *Store) AppendLink(ctx context.Context, key *Keyring, chain *colabmodel.
 	if err != nil {
 		return 0, ErrDenied
 	}
-	expected := colabmodel.ObjectContext{Space: key.space, Page: e.Stream.Page, Epoch: e.Stream.epochKey(), Kind: "update", Namespace: string(Own), AuthorDevice: e.Stream.ID, MembershipRevision: a.PublicationHead().Revision, StreamSeq: strconv.FormatUint(e.Sequence, 10), PrevHash: e.Previous}
+	expected := colabmodel.ObjectContext{Space: key.space, Page: e.Stream.Page, Epoch: e.Stream.epochKey(), Kind: "update", Namespace: string(Own), AuthorDevice: e.Stream.ID, MembershipRevision: h.Context.MembershipRevision, StreamSeq: strconv.FormatUint(e.Sequence, 10), PrevHash: e.Previous}
 	if h.Context != expected || !obj.VerifyAuthor(cert.SigningKey) {
 		return 0, ErrDenied
+	}
+	if err = admitCitation(a, cert, h.Context.MembershipRevision); err != nil {
+		return 0, err
 	}
 	accepted, err := s.appendIn(ctx, tx, e, true)
 	if err != nil {

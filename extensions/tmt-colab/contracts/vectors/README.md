@@ -242,6 +242,11 @@ is the oracle.
 grammar is Unicode `White_Space` (not JavaScript `\s`, which also takes U+FEFF) and Unicode
 control characters. Edit the cases by hand and run both tests.
 
+`page-head-v1.json` holds the page head rule (#8178, colab-v1 "Page head"): one payload of every
+statement operation with the one page it is confined to, or null when it can concern every page, and
+the revision a writer cites for a log head and a page head. `colabmodel` and the app's `admission.ts`
+both read it.
+
 `page-icon-v1.json` holds the page icon grammar (#6997, colab-v1 "Page icon"): one emoji of at
 most 32 UTF-8 bytes, with VS16, skin tones, ZWJ sequences, flag pairs, keycaps and subdivision
 flags, and the near misses each side must refuse. The serve's decoder (`page_state::valid_icon`)

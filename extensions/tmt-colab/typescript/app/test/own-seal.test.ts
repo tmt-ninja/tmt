@@ -29,6 +29,7 @@ async function fixture() {
     epoch: '1',
     root,
     head: { revision: 3n },
+    pageHead: { revision: 3n },
     registration: { deviceId: v.page, keys: { sign } },
   } as unknown as Admission;
   return { a, root };

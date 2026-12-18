@@ -113,6 +113,7 @@ async function world(kind: Kind, reader?: object) {
     epoch: v.epoch,
     root,
     head: { revision: REVISION },
+    pageHead: { revision: REVISION },
     closeKeys() {},
     validatePage: vi.fn(),
     registration: {
@@ -547,7 +548,7 @@ it('offers a kept append sealed before the membership head moved first, and drop
     expect((await w.saved())?.pending?.entry.seq).toBe('5');
     // The reopened session has caught up to the new head: the serve refuses the bytes a third time
     // and they are dropped.
-    w.admission.head = { revision: REVISION + 1n };
+    w.admission.head = w.admission.pageHead = { revision: REVISION + 1n };
     await expect(w.save()).rejects.not.toBeInstanceOf(OwnAppendRefused);
     expect((await w.saved())?.pending).toBeNull();
     await w.save();
@@ -569,7 +570,7 @@ it('tells whoever still waits on a dropped stale append that it was refused, and
   try {
     const id = crypto.randomUUID();
     await w.leave(id);
-    w.admission.head = { revision: REVISION + 1n };
+    w.admission.head = w.admission.pageHead = { revision: REVISION + 1n };
     Channel.posted.length = 0;
     await expect(w.save()).rejects.not.toBeInstanceOf(OwnAppendRefused);
     expect(Channel.posted).toContainEqual({ type: 'append-refused', id });
@@ -603,7 +604,7 @@ it('drops an older kept append that the serve refuses when it is retried', async
 
 it('retries a kept append sealed under an earlier revision, and keeps the write when the serve admits it (#4103)', async () => {
   // The serve admits an older revision when the statements it missed only concern other pages, so
-  // the retry of the exact bytes is stored and the next write seals under the head.
+  // the retry of the exact bytes is stored, and the next write cites the same page head (#8178).
   const w = await writerOver([new Error('Sync disconnected'), undefined, undefined]);
   try {
     await expect(w.save()).rejects.not.toBeInstanceOf(OwnAppendRefused);
@@ -614,7 +615,7 @@ it('retries a kept append sealed under an earlier revision, and keeps the write 
     expect(w.appended.map((entry) => sealedRevision(entry))).toEqual([
       REVISION,
       REVISION,
-      REVISION + 1n,
+      REVISION,
     ]);
     expect((await w.saved())?.pending).toBeNull();
   } finally {
@@ -631,7 +632,7 @@ it('does not send a kept append again when the serve already holds it, even past
     await expect(w.save()).rejects.not.toBeInstanceOf(OwnAppendRefused);
     const kept = (await w.saved())!.pending!;
     w.land(kept.entry);
-    w.admission.head = { revision: REVISION + 1n };
+    w.admission.head = w.admission.pageHead = { revision: REVISION + 1n };
     await w.save();
     // Only the new write was sent, after the one that was already there.
     expect(w.appended.map((entry) => entry.seq)).toEqual(['5', '6']);

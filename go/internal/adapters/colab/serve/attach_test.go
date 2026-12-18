@@ -169,6 +169,13 @@ func TestAnAttachBaseDoesNotFollowTheDiscussion(t *testing.T) {
 	if after.Writer.Base != before.Writer.Base {
 		t.Error("a comment moved the attach base")
 	}
+	// Another page is nothing to this one (#8178).
+	f.otherPage(t, 70)
+	other, err := native.Capture(t.Context(), id(1))
+	must(t, err)
+	if other.Writer.Revision != after.Writer.Revision || other.Writer.Base != after.Writer.Base {
+		t.Error("another page moved the page revision or the attach base")
+	}
 }
 
 // Every change that can make a sealed file wrong refuses both writes, which
@@ -184,7 +191,7 @@ func TestAnAttachRefusesEveryOtherChange(t *testing.T) {
 			f.editPage(t, page.Writer{ID: id(4), Seed: [32]byte{4}}, 50)
 		}},
 		{"a membership change", false, func(t *testing.T, f *fixture) {
-			must(t, f.owner.Create(t.Context(), id(70), f.local, object{"html": "x", "meta": object{"title": "Other"}}))
+			f.manage(t, "page.history", object{"pageId": id(1), "mode": "current"})
 		}},
 		{"an epoch advance", false, func(t *testing.T, f *fixture) {
 			v, err := f.owner.Read(t.Context(), id(1))

@@ -36,7 +36,7 @@ func TestPageAndContentRevisionsMatchTheSharedVectors(t *testing.T) {
 	}
 	for _, v := range corpus.ReferenceRevisions {
 		a := &colabmodel.Authority{Space: v.Space, Page: v.Page}
-		a.Head.Revision, a.Head.Hash, a.Policy.Epoch = 7, hash(v.HeadHash), 1
+		a.PageHead.Revision, a.PageHead.Hash, a.Policy.Epoch = 7, hash(v.HeadHash), 1
 		p := &PageSnapshot{Authority: a, Streams: map[string]*PageStream{}}
 		for _, e := range v.Entries {
 			st := p.Streams[v.Writer]

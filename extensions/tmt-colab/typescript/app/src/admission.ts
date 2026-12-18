@@ -37,6 +37,32 @@ export interface ReaderSeat {
   expiresAt: number;
 }
 
+/** The one page a statement is confined to, or null when it can concern every page. An operation
+ * this list does not name concerns every page. Mirrors `statementPage` in `colabmodel`. */
+export function statementPage(p: statement.Verified['payload']): string | null {
+  switch (p.operation) {
+    case 'epoch.advance':
+    case 'page.share':
+    case 'page.history':
+    case 'retention.set':
+    case 'page.archive':
+    case 'page.unarchive':
+    case 'page.delete':
+      return p.value.pageId;
+    default:
+      return null;
+  }
+}
+
+/** How far behind the log head a write may cite, as the serve's `UnrelatedSince` allows. */
+const CITATION_WINDOW = 256n;
+/** The revision a writer seals under: the page head, or the log head when the page head is outside
+ * the append window. Mirrors `Authority.Citation`. */
+export function citedRevision({ head, pageHead }: Pick<Admission, 'head' | 'pageHead'>): bigint {
+  requireValue(head !== null && pageHead !== null);
+  return head.revision - pageHead.revision <= CITATION_WINDOW ? pageHead.revision : head.revision;
+}
+
 export interface Lifecycle {
   archived: boolean;
   deleted: boolean;
@@ -105,6 +131,9 @@ export function ownerOnlyPriorEpochCuts(
 /** Content subset for the owner browser or a link reader. A transport head/hash is never log authority. */
 export class Admission {
   head: statement.Head | null = null;
+  /** The last statement that can concern this page: it stays when another page is created or
+   * shared, so it is what page revisions, uploads and writes bind (colab-v1, "Page head"). */
+  pageHead: statement.Head | null = null;
   #log: statement.Verified[] = [];
   #raw: string[] = [];
   #target: { revision: bigint; hash: Uint8Array } | null = null;
@@ -236,17 +265,24 @@ export class Admission {
     requireValue(Array.isArray(stored) && stored.every((raw) => typeof raw === 'string'));
     this.#budget(stored);
     const log: statement.Verified[] = [];
-    let head: statement.Head | null = null;
+    let head: statement.Head | null = null,
+      pageHead: statement.Head | null = null;
     for (const raw of stored) {
       const entry = await this.#verify(raw, head);
       log.push(entry.verified);
       head = entry.verified.head;
+      if (this.#concerned(entry.verified)) pageHead = head;
     }
     pageLifecycle(log, this.page);
     this.head = head;
+    this.pageHead = pageHead;
     this.#log = log;
     this.#raw = stored;
     this.#authors.set(this.registration.deviceId, this.registration.chain.certificate());
+  }
+  #concerned({ payload }: statement.Verified): boolean {
+    const page = statementPage(payload);
+    return page === null || page === this.page;
   }
   async #verify(raw: string | StatementTransfer, head: statement.Head | null) {
     const bytes =
@@ -286,7 +322,8 @@ export class Admission {
         value.statements.length <= 64 &&
         typeof value.more === 'boolean',
     );
-    let head = this.head;
+    let head = this.head,
+      pageHead = this.pageHead;
     const log = [...this.#log],
       raw = [...this.#raw];
     for (const entry of value.statements) {
@@ -297,6 +334,7 @@ export class Admission {
       if (typeof entry === 'string') binary(entry, 32 * 1024);
       const next = await this.#verify(entry, head);
       head = next.verified.head;
+      if (this.#concerned(next.verified)) pageHead = head;
       log.push(next.verified);
       raw.push(next.raw);
     }
@@ -325,6 +363,7 @@ export class Admission {
       });
     // Publish only after every check and durable transaction completes.
     this.head = head;
+    this.pageHead = pageHead;
     this.#log = log;
     this.#raw = raw;
     this.#target = target;

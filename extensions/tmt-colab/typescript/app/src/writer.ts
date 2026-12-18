@@ -17,6 +17,7 @@ import {
   UPDATE_BYTES,
 } from './fold-protocol.js';
 import type { ObjectEntry } from './objects.js';
+import { citedRevision } from './admission.js';
 import { currentEntry, sealOwnUpdate, sealedKind, sealedRevision } from './own-seal.js';
 import { record as durableRecord } from './storage.js';
 import {
@@ -263,8 +264,6 @@ export class Writer {
       exactKeys(state.pending, ['id', 'entry']);
       generatedId(state.pending.id);
       state.pending.entry = currentEntry(state.pending.entry);
-      const head = c.admission.head;
-      requireValue(head !== null);
       const mine = c.objects.head(c.admission.registration.deviceId);
       if (
         mine.seq === decimal(state.pending.entry.seq) &&
@@ -304,7 +303,11 @@ export class Writer {
         // was refused, as for a taken sequence; the next write seals at the stream's head under the
         // current revision, and a retry of the same write is that next write.
         if (
-          !(error instanceof Error && error.message === 'RESYNC_REQUIRED' && sealed < head.revision)
+          !(
+            error instanceof Error &&
+            error.message === 'RESYNC_REQUIRED' &&
+            sealed < citedRevision(c.admission)
+          )
         )
           throw error;
         const dropped = state.pending.id;
@@ -415,8 +418,9 @@ export class Writer {
         if (encoded.update.length === 0) return null;
         const a = c.admission,
           head = c.objects.head(device);
-        requireValue(a.root !== null && a.head !== null && c.objects.tail(device) === merged);
-        await a.ownAuthor(a.head.revision.toString());
+        requireValue(a.root !== null && c.objects.tail(device) === merged);
+        const membershipRevision = citedRevision(a).toString();
+        await a.ownAuthor(membershipRevision);
         const envelope = await Envelope.seal(
           {
             space: a.space,
@@ -425,7 +429,7 @@ export class Writer {
             kind: 'checkpoint',
             namespace: 'own',
             authorDevice: device,
-            membershipRevision: a.head.revision.toString(),
+            membershipRevision,
             streamSeq: head.seq.toString(),
             prevHash: head.hash,
           },
