@@ -10,8 +10,10 @@ import (
 
 // Writes through the CLI and HTML saves compact a page as they land. Block
 // edits in the browser do not, to stay fast, so the serve cleans a page once
-// nobody has written to it for a while: at most one page a minute, under the
-// same writer lock and access checks as every other compaction.
+// nobody has written to it for a while, at most one page a minute. Reading and
+// encoding a large page takes seconds, so that happens on a decoder of its
+// own with no lock held. The writer lock covers only the commits, which
+// refuse a page that moved or was shared meanwhile; a later pass tries again.
 const (
 	idlePoll  = time.Minute
 	idleAfter = 5 * time.Minute
@@ -56,11 +58,6 @@ func (s *Server) idlePass(ctx context.Context, pages map[string]idlePage, now ti
 		return ""
 	}
 	defer s.admitted.Done()
-	// A write in progress goes first; the next minute looks again.
-	if !s.writer.TryLock() {
-		return ""
-	}
-	defer s.writer.Unlock()
 	catalog, err := s.Catalog(ctx)
 	if err != nil {
 		return ""
@@ -102,20 +99,22 @@ func (s *Server) idlePass(ctx context.Context, pages map[string]idlePage, now ti
 // cleanIdle compacts one idle page when that frees something, and returns
 // when an unchanged page is worth reading again.
 func (s *Server) cleanIdle(ctx context.Context, id string, now time.Time, idle time.Duration) time.Time {
-	v, err := s.owner.Read(ctx, id)
+	decoder, err := colabdecoder.NewOwner(s.exe)
+	if err != nil {
+		return now.Add(idleLocked)
+	}
+	o := &page.Owner{Store: s.owner.Store, Key: s.owner.Key, Decoder: decoder}
+	v, err := o.Read(ctx, id)
 	if err != nil {
 		return now.Add(idleLocked)
 	}
 	if idle < idleLocked && v.Locked() {
 		return now.Add(idleAfter)
 	}
-	due, again := s.owner.CleanupDue(ctx, v, s.local, uint64(now.UnixMilli()))
+	due, again := o.CleanupDue(ctx, v, s.local, uint64(now.UnixMilli()))
 	if due {
-		s.hub.Lock()
-		err = s.compactIdle(ctx, v, now)
-		s.hub.Unlock()
-		if err != nil {
-			return now.Add(idleLocked)
+		if err := s.compactIdle(ctx, o, v, id, now); err != nil {
+			return now.Add(idleAfter)
 		}
 		_ = s.owner.Store.MarkCleaned(ctx, id, now.UnixMilli())
 	}
@@ -125,16 +124,44 @@ func (s *Server) cleanIdle(ctx context.Context, id string, now time.Time, idle t
 	return time.UnixMilli(int64(again))
 }
 
-// compactIdle holds the hub, so open tabs hear the change in order.
-func (s *Server) compactIdle(ctx context.Context, v *page.View, now time.Time) error {
-	v, _, announce, err := s.purgeDeletedAt(ctx, v, now)
-	announce()
+func (s *Server) compactIdle(ctx context.Context, o *page.Owner, v *page.View, id string, now time.Time) error {
+	purge, err := o.PreparePurge(ctx, v, s.local, newOperation(), uint64(now.UnixMilli()))
 	if err != nil {
 		return err
 	}
-	if _, err = s.owner.Compact(ctx, v, s.local, s.local.ID); err != nil {
+	if purge != nil {
+		if err := s.commitIdle(func() error {
+			if err := o.CommitPurge(ctx, purge); err != nil {
+				return err
+			}
+			s.announce(ctx, purge.Manifest())
+			return nil
+		}); err != nil {
+			return err
+		}
+		if v, err = o.Read(ctx, id); err != nil {
+			return err
+		}
+	}
+	compaction, err := o.PrepareCompact(ctx, v, s.local, s.local.ID)
+	if err != nil || compaction.Merged == 0 {
 		return err
 	}
-	s.announceCheckpoints(ctx, v.Conversations().PageID, s.local.ID)
-	return nil
+	return s.commitIdle(func() error {
+		if err := o.CommitCompact(ctx, compaction); err != nil {
+			return err
+		}
+		s.announceCheckpoints(ctx, id, s.local.ID)
+		return nil
+	})
+}
+
+// commitIdle holds the locks a write holds, so open tabs hear each change in
+// order with every other.
+func (s *Server) commitIdle(commit func() error) error {
+	s.writer.Lock()
+	defer s.writer.Unlock()
+	s.hub.Lock()
+	defer s.hub.Unlock()
+	return commit()
 }

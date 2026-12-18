@@ -392,7 +392,7 @@ test('a slash quote turns the empty paragraph in place, and undo and redo keep i
   await expect(editor).toBeFocused();
   await expect(editor).toHaveText('');
   await page.keyboard.press('ControlOrMeta+z');
-  await expect(block).toHaveAttribute('data-kind', 'paragraph');
+  await expect(block).toHaveAttribute('data-kind', 'text');
   await expect.poll(() => page.evaluate(() => window.serveText('e'))).toBe('');
   await page.keyboard.press('ControlOrMeta+Shift+z');
   await expect(block).toHaveAttribute('data-kind', 'quote');
@@ -2965,10 +2965,13 @@ test('nested HTML paste assigns a checkbox only to its own item', async ({ page 
   const todo = host.getByRole('listitem', { name: 'todo: Verify' });
   await expect(todo).toHaveAttribute('aria-level', '3');
   await expect(todo.getByRole('checkbox', { name: 'Verify' })).toBeChecked();
+  // The empty paragraph turns into the first item in place; the rest are new.
   await expect
     .poll(() =>
       page.evaluate(() =>
-        window.sent.filter((op) => op.op === 'insert').map(({ type, props }) => [type, props]),
+        window.sent
+          .filter((op) => op.op === 'retype' || op.op === 'insert')
+          .map(({ type, props }) => [type, props]),
       ),
     )
     .toEqual([

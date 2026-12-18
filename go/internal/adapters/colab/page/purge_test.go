@@ -407,3 +407,33 @@ func TestOnlyAPageNobodyElseCanReadIsCleaned(t *testing.T) {
 		})
 	}
 }
+
+// The serve prepares an idle page's cleanup with no lock held. A write that
+// lands meanwhile wins, and nothing of the cleanup is stored.
+func TestACleanupPreparedBeforeAWriteIsRefused(t *testing.T) {
+	b := newBoard(t)
+	b.edit(t, 1, insert(2000, "kept"), insert(2001, "gone"))
+	b.edit(t, 1, remove(2001))
+	v := b.read(t)
+	purge, err := b.PreparePurge(t.Context(), v, b.local, b.next(), 2+week)
+	check(t, err)
+	compaction, err := b.PrepareCompact(t.Context(), v, b.local, b.local.ID)
+	check(t, err)
+	if purge == nil || compaction.Merged == 0 {
+		t.Fatal("nothing prepared")
+	}
+	b.edit(t, 2, insert(2002, "meanwhile"))
+	before := b.read(t)
+	if err := b.CommitPurge(t.Context(), purge); !errors.Is(err, colabstore.ErrConflict) {
+		t.Fatal("purge", err)
+	}
+	if err := b.CommitCompact(t.Context(), compaction); !errors.Is(err, colabstore.ErrConflict) {
+		t.Fatal("compaction", err)
+	}
+	if after := b.read(t); after.Revision != before.Revision || !reflect.DeepEqual(after.Content, before.Content) {
+		t.Fatal("a refused cleanup changed the page")
+	}
+	if !b.clean(t, 2+week) || len(object(b.read(t).Content["blocks"])) != 2 {
+		t.Fatal("the next pass did not clean it")
+	}
+}

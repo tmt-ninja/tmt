@@ -29,11 +29,20 @@ func (o *Owner) onlyMine(ctx context.Context, v *View, w Writer) (bool, error) {
 	return o.Store.SoleAccess(ctx, v.snapshot)
 }
 
-// PurgeDeleted publishes the removal of blocks deleted longer ago than the
-// retention, as one ordinary signed update of this writer. It returns nil
-// when nothing is due or the page is not onlyMine; the next compaction then
-// frees what the removed blocks held.
+// PurgeDeleted prepares and commits a purge. It returns nil when nothing is
+// due or the page is not onlyMine.
 func (o *Owner) PurgeDeleted(ctx context.Context, v *View, w Writer, op string, now uint64) (*Publication, error) {
+	p, err := o.PreparePurge(ctx, v, w, op, now)
+	if err != nil || p == nil {
+		return nil, err
+	}
+	return p, o.CommitPurge(ctx, p)
+}
+
+// PreparePurge seals the removal of blocks deleted longer ago than the
+// retention, as one ordinary signed update of this writer, and stores
+// nothing. The compaction after it frees what the removed blocks held.
+func (o *Owner) PreparePurge(ctx context.Context, v *View, w Writer, op string, now uint64) (*Publication, error) {
 	blocks := object(v.Content["blocks"])
 	if len(colabschema.PurgeBlocks(blocks, now, false)) == len(blocks) {
 		return nil, nil
@@ -45,21 +54,24 @@ func (o *Owner) PurgeDeleted(ctx context.Context, v *View, w Writer, op string, 
 		"kind": "purge", "action": "block.purge", "body": Object{},
 		"attribution": Object{"writerId": w.ID, "timeMs": json.Number(number(now))},
 	}})
-	if err != nil || p == nil {
-		return nil, err
-	}
+	return p, err
+}
+
+// CommitPurge publishes a prepared purge. It refuses with ErrConflict when
+// the page or who may read it changed since.
+func (o *Owner) CommitPurge(ctx context.Context, p *Publication) error {
 	data, _, err := o.Store.PublishPurge(ctx, o.Key, p.base, p.job, p.packet)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	var out colabstore.Outcome
 	if err := json.Unmarshal(data, &out); err != nil {
-		return nil, err
+		return err
 	}
 	if out.Status != "committed" {
-		return nil, colabstore.ErrConflict
+		return colabstore.ErrConflict
 	}
-	return p, nil
+	return nil
 }
 
 // CleanupDue reports whether compacting an idle page frees anything worth a
@@ -89,15 +101,45 @@ func (o *Owner) CleanupDue(ctx context.Context, v *View, w Writer, now uint64) (
 	return false, colabschema.NextPurge(blocks, now)
 }
 
-// Compact combines one writer's updates. On a page that is onlyMine its
+// Compaction is a writer's combined updates, sealed and not yet stored.
+type Compaction struct {
+	Merged  int // how many stored objects it replaces; 0 stores nothing
+	base    *colabstore.PageSnapshot
+	pair    [2]colabstore.Envelope
+	signer  *string
+	collect bool
+}
+
+// Compact prepares and commits one writer's compaction.
+func (o *Owner) Compact(ctx context.Context, v *View, w Writer, stream string) (int, error) {
+	c, err := o.PrepareCompact(ctx, v, w, stream)
+	if err != nil {
+		return 0, err
+	}
+	return c.Merged, o.CommitCompact(ctx, c)
+}
+
+// CommitCompact stores a prepared compaction. It refuses with ErrConflict
+// when the page changed since, or who may read a collected one.
+func (o *Owner) CommitCompact(ctx context.Context, c *Compaction) error {
+	switch {
+	case c.base == nil:
+		return nil
+	case c.collect:
+		return o.Store.CollectedPair(ctx, o.Key, c.base, c.pair)
+	}
+	return o.Store.CheckpointPair(ctx, o.Key, c.base, c.pair, c.signer)
+}
+
+// PrepareCompact combines one writer's updates. On a page that is onlyMine its
 // content also drops what was deleted or replaced. Anywhere else foreign
 // content can depend on absent structs, so it only merges.
-func (o *Owner) Compact(ctx context.Context, v *View, w Writer, stream string) (int, error) {
+func (o *Owner) PrepareCompact(ctx context.Context, v *View, w Writer, stream string) (*Compaction, error) {
 	p := v.snapshot
 	a := p.Authority
 	st := p.Streams[stream]
 	if st == nil || len(st.Updates) == 0 {
-		return 0, nil
+		return &Compaction{}, nil
 	}
 	var signer *string
 	if stream != w.ID {
@@ -107,7 +149,7 @@ func (o *Owner) Compact(ctx context.Context, v *View, w Writer, stream string) (
 	if stream == w.ID && len(v.streams[stream][colabstore.Content]) > 0 {
 		var err error
 		if collect, err = o.onlyMine(ctx, v, w); err != nil {
-			return 0, err
+			return nil, err
 		}
 	}
 	var pair [2]colabstore.Envelope
@@ -115,11 +157,11 @@ func (o *Owner) Compact(ctx context.Context, v *View, w Writer, stream string) (
 	for i, ns := range []colabstore.Namespace{colabstore.Content, colabstore.Own} {
 		cert, err := a.Writer(p.Devices[w.ID], w.ID, string(ns), a.Head.Revision, nil)
 		if err != nil || p.Revoked[w.ID] || cert.SigningKey != colabmodel.SigningPublicKey(w.Seed) {
-			return 0, ErrInvalid
+			return nil, ErrInvalid
 		}
 		covered, err := a.Writer(p.Devices[stream], stream, string(ns), a.Head.Revision, nil)
 		if err != nil || signer != nil && (cert.IssuerKind != "member" || covered.IssuerKind != "member" || cert.IssuerID != a.Head.OwnerMember.ID || covered.IssuerID != cert.IssuerID) {
-			return 0, ErrInvalid
+			return nil, ErrInvalid
 		}
 		parts := v.streams[stream][ns]
 		merged := []byte{0, 0}
@@ -142,7 +184,7 @@ func (o *Owner) Compact(ctx context.Context, v *View, w Writer, stream string) (
 				collect = collect && ns != colabstore.Content
 				merged, err = o.Decoder.Merge(string(ns), parts, stopped(ctx))
 				if err != nil {
-					return 0, err
+					return nil, err
 				}
 			}
 			// A stream's content may depend on another writer. Check its
@@ -164,10 +206,10 @@ func (o *Owner) Compact(ctx context.Context, v *View, w Writer, stream string) (
 			}
 			check, err := o.Decoder.Decode(batch, stopped(ctx))
 			if err != nil {
-				return 0, err
+				return nil, err
 			}
 			if !reflect.DeepEqual(expected, check.Projection) {
-				return 0, ErrInvalid
+				return nil, ErrInvalid
 			}
 		}
 		c := writerContext(a, w, string(ns))
@@ -182,17 +224,14 @@ func (o *Owner) Compact(ctx context.Context, v *View, w Writer, stream string) (
 			obj, err = colabmodel.SealObject(c, p.Secret, w.Seed, merged)
 		}
 		if err != nil {
-			return 0, err
+			return nil, err
 		}
 		pair[i], err = entry(obj, stream)
 		if err != nil {
-			return 0, err
+			return nil, err
 		}
 	}
-	if collect {
-		return count, o.Store.CollectedPair(ctx, o.Key, p, pair)
-	}
-	return count, o.Store.CheckpointPair(ctx, o.Key, p, pair, signer)
+	return &Compaction{count, p, pair, signer, collect}, nil
 }
 
 // Combining a writer's own tail starts past these, as the native owner does.

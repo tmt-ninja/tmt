@@ -594,11 +594,7 @@ func (s *Server) combineLocal(ctx context.Context, page string) func() {
 // allows it. It returns the view to compact, how many blocks went, and the
 // announcement of the update, which comes before any checkpoint's.
 func (s *Server) purgeDeleted(ctx context.Context, v *page.View) (*page.View, int, func(), error) {
-	return s.purgeDeletedAt(ctx, v, time.Now())
-}
-
-func (s *Server) purgeDeletedAt(ctx context.Context, v *page.View, now time.Time) (*page.View, int, func(), error) {
-	p, err := s.owner.PurgeDeleted(ctx, v, s.local, newOperation(), uint64(now.UnixMilli()))
+	p, err := s.owner.PurgeDeleted(ctx, v, s.local, newOperation(), uint64(time.Now().UnixMilli()))
 	if err != nil || p == nil {
 		return v, 0, func() {}, err
 	}

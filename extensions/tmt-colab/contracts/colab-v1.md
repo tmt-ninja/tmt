@@ -2015,9 +2015,11 @@ to disk with incremental vacuum; reclaim failure never fails or rolls back the w
 CLI writes and HTML saves combine the serve's own tail as they land; block edits from the browser do
 not. The serve therefore also cleans idle pages, one page a minute at most and without requiring an
 object channel. A page is idle after five minutes with no write, or after an hour while it holds an
-unreleased edit lock. The visit yields to a write in progress, holds the serving compaction path's
-lock, equality guard and publication fence, and compacts only when that frees something: the
-automatic tail threshold is passed, a deleted block is due for its [purge](#tombstones), or the page
+unreleased edit lock. The visit reads the page and prepares its changes on a decoder of its own with
+no lock held. The serving path's locks cover only each commit, whose equality guard and publication
+fence refuse a page that moved or was shared meanwhile; a later visit tries again. It compacts only
+when that frees something: the automatic tail threshold is passed, a deleted block is due for its
+[purge](#tombstones), or the page
 stores over 1 MiB and three times what it shows. Archived and deleted pages are not visited, and an
 unchanged page is not read again until its next deleted block is due or a day has passed.
 Existing paired checkpoints without a tail remain immutable: their histories can

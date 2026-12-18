@@ -109,11 +109,8 @@ func TestAnIdlePageEditedInTheBrowserIsCleaned(t *testing.T) {
 	}
 	// With no further write, the page is due when its block is.
 	later := now.Add(8 * 24 * time.Hour)
-	f.writer.Lock()
-	busy := pass(later)
-	f.writer.Unlock()
-	if busy != "" || pass(later) != id(1) {
-		t.Fatal("the due page was not cleaned, or went ahead of a writer")
+	if pass(later) != id(1) {
+		t.Fatal("the due page was not cleaned")
 	}
 	if left := blocks(); len(left) != 2 || left[id(51)] != nil {
 		t.Fatal("still stores the deleted block", left)

@@ -1463,10 +1463,15 @@ export function useBlockEditing(
       { at = 0, lead = '', marks = [] }: { at?: number; lead?: string; marks?: BlockOp[] } = {},
     ) => {
       const literal = current.text;
+      // The typed filter or marker is gone from the text, which may then need no op of its own:
+      // its draft goes when the change lands, as a split's does.
+      const ahead = recovery?.matching(current.id, undefined, literal);
       current.typed(text);
       const ops = [...typedOps(current, false), retype, ...marks];
       showRef.current(current, { text, caret: at, from: literal, dropped: false });
-      if (!(await out(current, ops)) && sync.current === current) {
+      const landed = await out(current, ops);
+      if (landed && ahead) void recovery?.admitted(ahead);
+      if (!landed && sync.current === current) {
         const shown = current.text;
         const restored = lead + shown;
         current.typed(restored);
@@ -1478,7 +1483,7 @@ export function useBlockEditing(
         });
       }
     },
-    [out, typedOps],
+    [out, recovery, typedOps],
   );
   /** A block-start marker converts the paragraph. Undo restores the literal marker as one step,
    * even if the typing had not reached the page. */
