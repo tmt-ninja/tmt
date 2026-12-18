@@ -239,7 +239,7 @@ describe('checkCommit', () => {
     expect(ci).toContain("needs.changes.outputs.native_scope == 'full'");
     expect(ci).toContain('UNIT_RESULT: ${{ needs.unit-tests.result }}');
     expect(ci).toContain(
-      'gate-native "$MACOS_SELECTED" "$NATIVE_SCOPE" "$CONTRACT_RESULT" "$UNIT_RESULT"'
+      'gate-native "$MACOS_SELECTED" "$NATIVE_SCOPE" "$DOCKER_E2E" "$CONTRACT_RESULT" "$UNIT_RESULT"'
     );
   });
 

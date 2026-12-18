@@ -182,7 +182,32 @@ export function readGoTmtSources(
 ): GoTmtSources;
 export function goTmtSourcesInclude(closure: GoTmtSources, path: string): boolean;
 export function selectColabChrome(paths: readonly string[], map?: ComponentMap): boolean;
-export function selectBrowserUi(paths: readonly string[]): boolean;
+export function selectBrowserUi(
+  paths: readonly string[],
+  workflowAffects?: () => boolean
+): boolean;
+export function browserUiWorkflowChanged(before: string, after: string): boolean;
+export interface E2eImageSources {
+  readonly packages: readonly string[];
+  readonly embedded: readonly string[];
+}
+export function e2eImageCommands(root?: string): string[];
+export function readE2eImageSources(root?: string): E2eImageSources;
+export function checkE2eImageSources(
+  root?: string,
+  list?: (
+    root: string,
+    run: undefined,
+    platforms: undefined,
+    commands: string[]
+  ) => { readonly packages: readonly string[] }
+): number;
+export function selectDockerE2e(
+  paths: readonly string[],
+  map?: ComponentMap,
+  readSources?: () => E2eImageSources,
+  exists?: (path: string) => boolean
+): boolean;
 export function selectWireContracts(paths: readonly string[]): boolean;
 export function selectNativeNotices(paths: readonly string[]): boolean;
 export function selectNativeScope(paths: readonly string[], map?: ComponentMap): string;

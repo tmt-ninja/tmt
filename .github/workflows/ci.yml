@@ -51,6 +51,7 @@ jobs:
       browser_ui: ${{ steps.mainfull.outputs.browser_ui || steps.scope.outputs.browser_ui || steps.queue.outputs.browser_ui || steps.seed.outputs.browser_ui || 'false' }}
       scoped_native_tests: ${{ steps.mainfull.outputs.scoped_native_tests || steps.scope.outputs.scoped_native_tests || steps.queue.outputs.scoped_native_tests }}
       scoped_unit_tests: ${{ steps.mainfull.outputs.scoped_unit_tests || steps.scope.outputs.scoped_unit_tests || steps.queue.outputs.scoped_unit_tests || 'false' }}
+      docker_e2e: ${{ steps.mainfull.outputs.docker_e2e || steps.scope.outputs.docker_e2e || steps.queue.outputs.docker_e2e || steps.seed.outputs.docker_e2e }}
       e2e_shard_1: ${{ steps.mainfull.outputs.e2e_shard_1 || steps.scope.outputs.e2e_shard_1 || steps.queue.outputs.e2e_shard_1 }}
       e2e_shard_2: ${{ steps.mainfull.outputs.e2e_shard_2 || steps.scope.outputs.e2e_shard_2 || steps.queue.outputs.e2e_shard_2 }}
       e2e_shard_3: ${{ steps.mainfull.outputs.e2e_shard_3 || steps.scope.outputs.e2e_shard_3 || steps.queue.outputs.e2e_shard_3 }}
@@ -172,6 +173,8 @@ jobs:
         run: env -u RUSTUP_TOOLCHAIN cargo --version
       - name: Build the Go TOML helper for cut and source-gate fixtures
         run: cd go && go build -mod=readonly -trimpath -o bin/release-version ./cmd/release-version
+      - name: Check the Docker E2E selection against the Go build
+        run: node typescript/scripts/ci-scope.mjs check-e2e-sources
       - name: Check portable CLI style on WebAssembly
         working-directory: go
         run: GOOS=js GOARCH=wasm go test -c -o "$RUNNER_TEMP/clistyle.wasm" ./internal/clistyle
@@ -1120,11 +1123,12 @@ jobs:
       - name: Require every selected Docker E2E shard
         env:
           NATIVE_SCOPE: ${{ needs.changes.outputs.native_scope }}
+          DOCKER_E2E: ${{ needs.changes.outputs.docker_e2e }}
           SHARD_1_RESULT: ${{ needs.docker-e2e-shard-1.result }}
           SHARD_2_RESULT: ${{ needs.docker-e2e-shard-2.result }}
           SHARD_3_RESULT: ${{ needs.docker-e2e-shard-3.result }}
         run: |
-          node typescript/scripts/ci-scope.mjs gate-e2e "$NATIVE_SCOPE" "$SHARD_1_RESULT" "$SHARD_2_RESULT" "$SHARD_3_RESULT"
+          node typescript/scripts/ci-scope.mjs gate-e2e "$NATIVE_SCOPE" "$DOCKER_E2E" "$SHARD_1_RESULT" "$SHARD_2_RESULT" "$SHARD_3_RESULT"
 
   native-runtime-build:
     name: Build native runtime (${{ matrix.target }})
@@ -1356,6 +1360,7 @@ jobs:
       - name: Require every selected native gate
         env:
           NATIVE_SCOPE: ${{ needs.changes.outputs.native_scope }}
+          DOCKER_E2E: ${{ needs.changes.outputs.docker_e2e }}
           CONTRACT_RESULT: ${{ needs.changes.outputs.native_scope == 'none' && 'skipped' || steps.process.outcome }}
           UNIT_RESULT: ${{ needs.unit-tests.result }}
           SHARD_1_RESULT: ${{ needs.docker-e2e-shard-1.result == 'skipped' && contains(needs.changes.outputs.reused, '|docker-e2e-shard-1|') && 'success' || needs.docker-e2e-shard-1.result }}
@@ -1367,7 +1372,7 @@ jobs:
           MACOS_MATRIX_RESULT: ${{ needs.packed-native-install-macos.result }}
           MACOS_SELECTED: ${{ needs.changes.outputs.macos }}
         run: |
-          node typescript/scripts/ci-scope.mjs gate-native "$MACOS_SELECTED" "$NATIVE_SCOPE" "$CONTRACT_RESULT" "$UNIT_RESULT" "$SHARD_1_RESULT" "$SHARD_2_RESULT" "$SHARD_3_RESULT" "$BUILD_RESULT" "$MATRIX_RESULT" "$MACOS_BUILD_RESULT" "$MACOS_MATRIX_RESULT"
+          node typescript/scripts/ci-scope.mjs gate-native "$MACOS_SELECTED" "$NATIVE_SCOPE" "$DOCKER_E2E" "$CONTRACT_RESULT" "$UNIT_RESULT" "$SHARD_1_RESULT" "$SHARD_2_RESULT" "$SHARD_3_RESULT" "$BUILD_RESULT" "$MATRIX_RESULT" "$MACOS_BUILD_RESULT" "$MACOS_MATRIX_RESULT"
       - name: Require selected dependency notices verification
         env:
           NOTICES_SELECTED: ${{ needs.changes.outputs.native_notices }}
