@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { setTimeout as realWait } from 'node:timers/promises';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 import { binary } from '@tmt/colab-client';
-import { AskController, type AskControllerOptions } from '../src/ask-attempt.js';
+import { UnadoptedAskError, AskController, type AskControllerOptions } from '../src/ask-attempt.js';
 import { AskRecordStore } from '../src/ask-record-store.js';
 import { OwnRecordConflict } from '../src/own-publication.js';
 import {
@@ -104,6 +104,22 @@ it('coalesces concurrent inventory reads and never gates Send on missing optiona
     expect((await controller.send(preview)).state).toBe('accepted');
     expect(list).toHaveBeenCalledTimes(2);
     expect(remote.sends).toHaveLength(1);
+  } finally {
+    clock.mockRestore();
+  }
+});
+it('a send checks its own session before the optional inventory read beside it (#8176)', async () => {
+  const { controller, remote } = await setup();
+  await controller.destinations();
+  const preview = controller.prepare(destination());
+  const now = performance.now();
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(now + 5000);
+  const context = vi.spyOn(remote, 'context').mockRejectedValueOnce(new Error('Network lost'));
+  try {
+    // The first request after Send is the send's own: losing it stops the send, with nothing adopted.
+    await expect(controller.send(preview)).rejects.toBeInstanceOf(UnadoptedAskError);
+    expect(context).toHaveBeenCalledTimes(2);
+    expect(remote.sends).toHaveLength(0);
   } finally {
     clock.mockRestore();
   }

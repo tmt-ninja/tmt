@@ -2522,7 +2522,8 @@ activity floor (60 s); during an Ask the observation's own read is used when it 
 
 Phase times belong to the owner's wall clock. The anchor for an explicit Send is
 `observedAtMs` from the latest pre-Send directory read if it is younger than twice
-the current Ask cadence interval; otherwise one directory read is made at Send.
+the current Ask cadence interval; otherwise one directory read is made at Send,
+beside the session check and never before it.
 Without that fresh owner-clock anchor the line stays `Sent`; the viewer's intent
 issuedAt is never substituted. Working since the anchor, including equality, shows
 `⠹ <name> is working · m:ss`; earlier working shows

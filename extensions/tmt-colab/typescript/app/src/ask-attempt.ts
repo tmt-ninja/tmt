@@ -281,19 +281,14 @@ export class AskController {
         evicted: SessionEvictedError | null = null;
       try {
         requireValue(!this.#ended);
-        if (
-          !this.#directory ||
-          performance.now() - this.#directory.receivedAt >= 2 * this.#intervalMs
-        )
-          await this.observeDestinations();
-        const before = this.#directory;
-        if (before && performance.now() - before.receivedAt < 2 * this.#intervalMs) {
-          const rows = before.snapshot.machines
-            .filter((m) => m.id === preview.view.machine)
-            .flatMap((m) => m.agents.filter((a) => a.id === preview.view.agent));
-          if (rows.length === 1) this.#activity.anchor(id, rows[0].observedAtMs);
-        }
-        const current = await remote.context(),
+        // The session check is this send's own and starts first. A list of agents too old to say what
+        // the recipient was doing before the message is read beside it, never before it (#8176).
+        const admission = remote.context(),
+          older =
+            !this.#directory ||
+            performance.now() - this.#directory.receivedAt >= 2 * this.#intervalMs,
+          read = older ? this.observeDestinations() : undefined;
+        const current = await admission,
           view = preview.view;
         requireValue(
           current.deviceId === store.scope.deviceId &&
@@ -303,6 +298,14 @@ export class AskController {
             current.deviceName === view.deviceName &&
             (current.expiresAtMs === null || Date.now() < current.expiresAtMs),
         );
+        await read;
+        const before = this.#directory;
+        if (before && performance.now() - before.receivedAt < 2 * this.#intervalMs) {
+          const rows = before.snapshot.machines
+            .filter((m) => m.id === preview.view.machine)
+            .flatMap((m) => m.agents.filter((a) => a.id === preview.view.agent));
+          if (rows.length === 1) this.#activity.anchor(id, rows[0].observedAtMs);
+        }
         const signed = await preview.signed(key);
         adoptionPhase = 'pending';
         const adoption = await store.adopt(signed, view, retryOf);
