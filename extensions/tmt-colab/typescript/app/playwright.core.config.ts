@@ -10,7 +10,7 @@ export default defineConfig({
     {
       name: 'core-pages',
       testDir: './acceptance',
-      testMatch: ['**/page-conversion.spec.ts', '**/structured-page.spec.ts'],
+      testMatch: ['**/page-conversion.spec.ts', '**/structured-page*.spec.ts'],
       grep: pageJourneys,
     },
     {

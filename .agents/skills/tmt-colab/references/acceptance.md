@@ -34,7 +34,7 @@ before execution. Keep that directory unchanged throughout both acceptance runs.
 
 Run it twice for lifecycle acceptance; it remains a recorded manual gate on the PR head.
 The separate advisory `colab-browser.yml` acceptance job runs once weekly, manually,
-or for a PR carrying `colab-acceptance`, as four shards of whole spec files assigned by measured duration
+or for a PR carrying `colab-acceptance`, as eight shards of whole spec files assigned by measured duration
 to fit each shard’s cutoff (`typescript/scripts/colab-acceptance-shards.mjs`); each shard uses one
 app/native build and one Playwright worker. PR runs test the default merge ref and record
 both the PR head and tested merge SHA in each shard's `tested-head.txt`. It retains exact build hashes, test outcomes and bounded assertion locations/timeouts
@@ -42,7 +42,7 @@ without private error values, traces or profiles. An unexpected outcome also pri
 bounded summary even if the list reporter's detailed failure is absent from the job log;
 selection and concurrency are owned by the [CI reference](../../tmt-release/references/ci-selection.md#advisory-browser-selection).
 The acceptance job records its start timestamp before checkout. The ordinary suite is interrupted
-at +1,740 seconds on all four shards, including setup/build time. The runner
+at +1,740 seconds on every shard, including setup/build time. The runner
 owns a new process group: SIGINT allows up to 30 seconds for final JSON and cleanup, then SIGKILL
 bounds that group only. Deadline and job-signal interruption remain nonzero even if the child
 exits zero. Setup and suite have 1,740 seconds, with 30 seconds each for teardown and reporting.

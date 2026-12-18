@@ -127,15 +127,13 @@ describe('acceptance process owner', () => {
     expect(result.status).toBe(0);
     const [deadlines, ...refused] = JSON.parse(result.stdout) as [number[], boolean, boolean];
     expect([deadlines, ...refused]).toEqual([
-      [2_380_000, 2_740_000, 2_740_000, 2_740_000, 2_740_000, 2_740_000, 2_740_000, 2_740_000],
+      [2_740_000, 2_740_000, 2_740_000, 2_740_000, 2_740_000, 2_740_000, 2_740_000, 2_740_000],
       true,
       true,
     ]);
-    expect(
-      deadlines.map(
-        (deadline, index) => (deadline - 1_000_000) / 1000 + 30 + (index === 0 ? 360 : 0) + 30
-      )
-    ).toEqual([1800, 1800, 1800, 1800, 1800, 1800, 1800, 1800]);
+    expect(deadlines.map((deadline) => (deadline - 1_000_000) / 1000 + 30 + 30)).toEqual([
+      1800, 1800, 1800, 1800, 1800, 1800, 1800, 1800,
+    ]);
   });
 
   it('publishes an incomplete verdict through the workflow CLI paths when no JSON flushed', () => {
