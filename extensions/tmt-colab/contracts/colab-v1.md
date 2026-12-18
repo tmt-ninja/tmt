@@ -49,7 +49,11 @@ After sync hello, an `object` frame carries the current sync scope, a generated
 `discard`, `verify`, `read`, `history`, `historynext` or `historycancel`. Responses
 are correlated `object-result` frames in that same scope, containing only `ok` or
 `error`. Eight outstanding requests are allowed per peer; queue failure is a bare
-unavailable response and never a retry. Missing channels do not activate storage. A
+unavailable response and never a retry. One peer's object requests run in their own
+order, beside its document frames: neither waits for the other, and an object frame may
+arrive between the chunks of a save or append. Appends, chunks, saves, edits and
+`savestatus` keep their wire order. A `hello` or `subscribe` orders both: earlier object
+requests finish before it and later ones start after it. Missing channels do not activate storage. A
 connection upgraded without an origin (Remote's object setup missed its budget) has no peer
 object handle: every object request on it answers the typed `no-object-channel`, while its page
 sync is unaffected. Only that case does; any other missing handle (no channel client behind a
