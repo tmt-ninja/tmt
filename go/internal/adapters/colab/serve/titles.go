@@ -86,64 +86,23 @@ func (s *Server) listed(ctx context.Context) (*colabstore.Catalog, error) {
 		}
 	}
 	s.activity.mu.Unlock()
+	// A list that starts during a write answers at once with what is kept.
 	if s.writer.TryLock() {
-		func() {
-			defer s.writer.Unlock()
-			limited, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
-			defer cancel()
-			for _, i := range order {
-				p := &c.Pages[i]
-				if limited.Err() != nil {
-					break
-				}
-				if _, known := owners[p.ID]; known && p.Title != "" || p.Revision == "" {
-					continue
-				}
-				v, e := s.owner.Read(limited, p.ID)
-				if e != nil || v.Revision != p.Revision {
-					continue
-				}
-				meta, _ := v.Content["meta"].(object)
-				title, _ := meta["title"].(string)
-				todos := v.TodoIDs()
-				if p.Title == "" {
-					if s.owner.Store.RecordDisplay(limited, *p, title, todos) != nil {
-						continue
-					}
-					p.Title = colabstore.DisplayTitle(title)
-				}
-				if meta["pageType"] == "blocks" {
-					states, err := s.owner.QuestionStates(limited, v, true)
-					if err != nil {
-						continue
-					}
-					open := openQuestions(states)
-					numbers := map[string]string{}
-					if len(todos) > 0 {
-						var err error
-						numbers, err = s.owner.Store.TodoNumbers(limited, s.owner.Key, p.ID, todos)
-						if err != nil {
-							continue
-						}
-					}
-					p.Summary = blockSummary(v, todos, numbers, &open)
-				} else if _, shell := meta["shell"]; !shell {
-					// An explicit registry owns the answer count.
-					var states []any
-					if registry, _ := meta["questions"].([]any); len(registry) > 0 {
-						if states, err := s.owner.QuestionStates(limited, v, true); err == nil {
-							p.Summary = htmlSummary(v, states)
-						}
-					} else {
-						p.Summary = htmlSummary(v, states)
-					}
-				}
-				row := displayOf(v, p.Summary)
-				p.Summary = row.summary
-				owners[p.ID] = row
-				s.rememberDisplay(p.ID, row)
+		s.writer.Unlock()
+		limited, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+		for _, i := range order {
+			p := &c.Pages[i]
+			if _, known := owners[p.ID]; known && p.Title != "" || p.Revision == "" {
+				continue
 			}
-		}()
+			if limited.Err() != nil {
+				break
+			}
+			if row, ok := s.readDisplay(limited, p); ok {
+				owners[p.ID] = row
+			}
+		}
+		cancel()
 	}
 	s.addListLinks(ctx, c, owners)
 	raw, err := json.Marshal(c)
@@ -172,6 +131,63 @@ func (s *Server) listed(ctx context.Context) (*colabstore.Catalog, error) {
 		return nil, colabstore.ErrCapacity
 	}
 	return c, nil
+}
+
+// readDisplay reads one listed page and keeps its title and summary. It reads
+// without the write lock and takes it only to record them, so a write waits for
+// one page's records and never for a list. A page written since the catalog was
+// read is left out: its row must not mix two revisions.
+func (s *Server) readDisplay(ctx context.Context, p *colabstore.CatalogPage) (pageDisplay, bool) {
+	none := pageDisplay{}
+	v, err := s.owner.Read(ctx, p.ID)
+	if err != nil || v.Revision != p.Revision {
+		return none, false
+	}
+	for !s.writer.TryLock() {
+		select {
+		case <-ctx.Done():
+			return none, false
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	defer s.writer.Unlock()
+	meta, _ := v.Content["meta"].(object)
+	title, _ := meta["title"].(string)
+	todos := v.TodoIDs()
+	if p.Title == "" {
+		if s.owner.Store.RecordDisplay(ctx, *p, title, todos) != nil {
+			return none, false
+		}
+		p.Title = colabstore.DisplayTitle(title)
+	}
+	if meta["pageType"] == "blocks" {
+		states, err := s.owner.QuestionStates(ctx, v, true)
+		if err != nil {
+			return none, false
+		}
+		open := openQuestions(states)
+		numbers := map[string]string{}
+		if len(todos) > 0 {
+			if numbers, err = s.owner.Store.TodoNumbers(ctx, s.owner.Key, p.ID, todos); err != nil {
+				return none, false
+			}
+		}
+		p.Summary = blockSummary(v, todos, numbers, &open)
+	} else if _, shell := meta["shell"]; !shell {
+		// An explicit registry owns the answer count.
+		var states []any
+		if registry, _ := meta["questions"].([]any); len(registry) > 0 {
+			if states, err := s.owner.QuestionStates(ctx, v, true); err == nil {
+				p.Summary = htmlSummary(v, states)
+			}
+		} else {
+			p.Summary = htmlSummary(v, states)
+		}
+	}
+	row := displayOf(v, p.Summary)
+	p.Summary = row.summary
+	s.rememberDisplay(p.ID, row)
+	return row, true
 }
 
 // A live edit can reach the browser before another page list is requested.
