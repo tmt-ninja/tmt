@@ -131,8 +131,9 @@ export function ownerOnlyPriorEpochCuts(
 /** Content subset for the owner browser or a link reader. A transport head/hash is never log authority. */
 export class Admission {
   head: statement.Head | null = null;
-  /** The last statement that can concern this page: it stays when another page is created or
-   * shared, so it is what page revisions, uploads and writes bind (colab-v1, "Page head"). */
+  /** The last statement that can concern this page: any but one confined to another page. Creating
+   * another page leaves it; a share link moves it, whatever page the link is for. Page revisions,
+   * uploads and writes bind it (colab-v1, "Page head"). */
   pageHead: statement.Head | null = null;
   #log: statement.Verified[] = [];
   #raw: string[] = [];

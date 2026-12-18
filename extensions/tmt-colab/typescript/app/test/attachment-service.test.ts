@@ -303,6 +303,24 @@ it('a document attachment is fenced by the content revision, not the page revisi
   expect(edited).toBeInstanceOf(AttachmentStaleError);
 });
 
+it('an upload to a page far behind the log cites the page head, which the serve compares (#8178)', async () => {
+  const { service, admission } = await fixture();
+  // Outside the append window a write cites the log head; an upload never does.
+  admission.head = { revision: 300n, hash: new Uint8Array(32).fill(9) };
+  const { original } = await service.upload(input(), { kind: 'message', messageId }, () => {});
+  expect(original.descriptor.membershipRevision).toBe('1');
+  expect(original.base).toBe(
+    await attachment.messageFence({
+      space,
+      page,
+      epoch: '1',
+      membershipRevision: '1',
+      membershipHash: new Uint8Array(32),
+      author: device,
+    }),
+  );
+});
+
 it('a message attachment is fenced by the page head, not the page revision', async () => {
   let revision = `v1:${hex(64)}`;
   const fx = await fixture({ revision: () => revision });

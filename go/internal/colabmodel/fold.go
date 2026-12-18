@@ -87,10 +87,11 @@ type grant struct {
 type Authority struct {
 	Space, Page string
 	Head        StatementHead
-	// PageHead is the last statement that can concern this page. It moves
-	// with every change to the page, its epoch or its writers, and not when
-	// another page is created or shared, so a reader that missed only such
-	// statements still agrees on it.
+	// PageHead is the last statement that can concern this page: any but one
+	// confined to another page (statementPage). Creating another page or
+	// changing its share mode leaves it; adding a link, a member or a device
+	// revocation moves it, whatever page it was meant for. A reader that
+	// missed only confined statements still agrees on it.
 	PageHead   StatementHead
 	Policy     PagePolicy
 	policies   []PagePolicy

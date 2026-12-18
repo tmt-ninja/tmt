@@ -553,8 +553,8 @@ payload, and an operation that is not listed here as page-scoped is treated as t
 
 **Page head (#8178).** A page's head is the last statement that is not page-scoped to another page: its
 revision and statement hash. The page's creation, sharing, history, retention, archive and epoch
-statements move it, and so does every `member.*`, `link.*`, `device.revoke` and `bridge.add`. A page
-created or changed elsewhere does not, so a session that has not heard of it holds the same page head.
+statements move it, and so does every `member.*`, `link.*`, `device.revoke` and `bridge.add`, whatever
+pages it lists. Creating another page, or a statement that names only that page, does not, so a session that has not heard of it holds the same page head.
 The log head is the last statement of any kind. What binds a page to its membership binds the page
 head: the page `revision`, the attachment base and message fence, and the revision a writer cites. A
 writer seals an update, checkpoint or fold, and names as a publication manifest's `membershipHead`, the

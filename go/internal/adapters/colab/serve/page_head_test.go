@@ -1,9 +1,12 @@
 package serve
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"strconv"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
@@ -219,5 +222,86 @@ func TestAnUploadGoesOnAfterAnotherPageIsCreated(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Agents create many pages, so a page nobody changed for a while is more than
+// the append window behind the log. Writes to it cite the log head, an upload
+// still cites the page head, and neither refuses the other.
+func TestAPageFarBehindTheLogTakesEditsCommentsAndFiles(t *testing.T) {
+	f := start(t)
+	f.create(t)
+	f.register(t, 4)
+	f.otherPage(t, 70)
+	for n := range 260 {
+		f.managePage(t, id(70), "page.history", object{"pageId": id(70), "mode": []string{"current", "shared"}[n%2]})
+	}
+	behind := f.snapshot(t).Authority
+	if behind.Head.Revision-behind.PageHead.Revision <= 256 || behind.Citation() != behind.PublicationHead() {
+		t.Fatal("the page is not outside the window", behind.Head.Revision, behind.PageHead.Revision)
+	}
+
+	// An edit and a comment, as an open page sends and receives them.
+	c := f.dial(t, 4)
+	c.SetReadLimit(frameLimit)
+	f.hello(t, c, 4)
+	f.send(t, c, "save", object{"operationId": id(82), "source": encode([]byte("next")), "baseSha256": digest([]byte("first")), "sourceSha256": digest([]byte("next"))})
+	if got := receive(t, c, "saveresult"); got["state"] != "committed" || got["revision"] != f.snapshot(t).Revision {
+		t.Fatal(got)
+	}
+	if got := cited(t, receive(t, c, "broadcast")); got != behind.Head.Revision {
+		t.Fatal("the edit cites", got)
+	}
+	writer := page.Writer{ID: id(4), Seed: [32]byte{4}}
+	var context colabstore.DeviceContext
+	must(t, json.Unmarshal([]byte(device(t, 4).Get("Tmt-Device-Context")), &context))
+	old := envelopeOf(t, f.citing(t, f.snapshot(t), writer, number(behind.PageHead.Revision)), 1)
+	if _, _, err := f.owner.Store.AppendDevice(t.Context(), f.owner.Key, context, old, false); !errors.Is(err, colabstore.ErrResync) {
+		t.Fatal("a citation outside the window was taken", err)
+	}
+	f.comment(t, writer, 1_000_000) // Beyond the operation IDs used above.
+
+	// A browser's upload, with another page created on the way.
+	p := peer{server: f.Server}
+	p.device = context
+	check := p.objectAuthority(scope{f.Space(), id(1), "1"})
+	base, err := colabmodel.MessageAttachmentFence(f.Space(), id(1), "1", number(behind.PageHead.Revision), behind.PageHead.Hash, id(4))
+	must(t, err)
+	upload := colabmodel.AttachmentDescriptor{Space: f.Space(), Page: id(1), AuthorDevice: id(4), Epoch: "1", MembershipRevision: number(behind.PageHead.Revision), Source: colabmodel.AttachmentSource{Kind: "message", WriterID: id(4)}}
+	_, err = check(t.Context(), extobjects.MethodBegin, upload, base)
+	must(t, err)
+
+	// The CLI's attach: the file is sealed, proven and listed on the page.
+	native := nativePage{f.Server}
+	cut, err := native.Capture(t.Context(), id(1))
+	must(t, err)
+	file := []byte("release notes")
+	sealed, err := colabmodel.SealObject(cut.Writer.Context, cut.Writer.Secret, cut.Writer.SigningSeed, file)
+	must(t, err)
+	header, err := sealed.Header()
+	must(t, err)
+	hash, err := sealed.Hash()
+	must(t, err)
+	signature := sealed.Signature()
+	d := colabmodel.AttachmentDescriptor{
+		Version: 1, AttachmentID: id(80), Space: f.Space(), Page: id(1), Epoch: "1", Namespace: "content",
+		ObjectID: header.ObjectID, AuthorDevice: f.local.ID, MembershipRevision: header.Context.MembershipRevision,
+		Source:       colabmodel.AttachmentSource{Kind: "document", SourceDigest: fmt.Sprintf("%x", cut.Writer.SourceDigest)},
+		EnvelopeHash: fmt.Sprintf("%x", hash), Signature: encode(signature[:]),
+		PayloadSHA256: fmt.Sprintf("%x", sha256.Sum256(sealed.Bytes())), PayloadBytes: strconv.Itoa(len(sealed.Bytes())),
+		PlaintextBytes: strconv.Itoa(len(file)), Filename: "notes.txt", MediaType: "text/plain",
+	}
+	f.otherPage(t, 71)
+	_, err = check(t.Context(), extobjects.MethodCommit, upload, base)
+	must(t, err)
+	proven, err := d.Hash()
+	must(t, err)
+	must(t, native.PublishProof(t.Context(), cut.Writer.Base, colabmodel.AttachmentPublication{Version: 1, Kind: "attachment-publication", SpaceID: d.Space, PageID: d.Page, Epoch: d.Epoch, SenderDevice: d.AuthorDevice, MembershipRevision: d.MembershipRevision, AttachmentID: d.AttachmentID, DescriptorHash: fmt.Sprintf("%x", proven), Source: d.Source, BaseRevision: cut.Writer.Revision}))
+	must(t, native.PublishList(t.Context(), id(1), cut.Writer.Base, cut.Writer.SourceDigest, colabmodel.DocumentAttachmentChange{Set: []colabmodel.AttachmentDescriptor{d}}))
+	v, err := f.owner.Read(t.Context(), id(1))
+	must(t, err)
+	got, err := v.ResolveAttachment(colabmodel.AttachmentSelector{Kind: "document-current", AttachmentID: d.AttachmentID, DescriptorHash: fmt.Sprintf("%x", proven), ContentRevision: v.Revision})
+	if err != nil || got != d {
+		t.Fatal("the file is not on the page", err)
 	}
 }
