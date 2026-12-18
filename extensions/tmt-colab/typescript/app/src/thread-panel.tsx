@@ -20,6 +20,7 @@ import { conversationRecordKey } from './conversation-record-key.js';
 import { threadNotificationDestination } from './reply-notification-context.js';
 import { MarkdownText } from './components/markdown-text.js';
 import { useBlockReferenceText } from './components/reply-text.js';
+import type { AnchorCheck } from './renderer.js';
 import { EchoAttachments, MessageAttachments } from './message-attachments.js';
 import { ConversationTurn } from './components/conversation-turn.js';
 import { isOpenThread } from './thread-status-view.js';
@@ -463,7 +464,7 @@ export type ThreadWindowProps = {
   /** A new annotation of a whole block, from Selection mode, rather than of text selected in it. */
   wholeBlock?: boolean;
   attached: boolean;
-  anchorsChecked: boolean;
+  anchorsChecked: AnchorCheck;
   selection: QuoteSelector | null;
   binding?: ThreadBinding;
   ask?: AskBinding;
@@ -553,6 +554,8 @@ export function ThreadWindow({
   // A resolved thread leaves the page's marker set, so its attachment is not
   // observed until Reopen restores the marker.
   const tracked = !!anchor && !shownResolved;
+  // A quote the page did not get to look up may still be there.
+  const detached = tracked && !attached && anchorsChecked !== 'limited';
   const messageIds = [
     ...echoes.map((echo) => `echo:${echo.local}`),
     ...(thread?.comments
@@ -721,8 +724,8 @@ export function ThreadWindow({
                   {anchor && (
                     <span
                       className="comment-status"
-                      style={{ visibility: tracked && !attached ? 'visible' : 'hidden' }}
-                      aria-hidden={!tracked || attached}
+                      style={{ visibility: detached ? 'visible' : 'hidden' }}
+                      aria-hidden={!detached}
                     >
                       {text.commentDetached}
                     </span>
@@ -785,7 +788,11 @@ export function ThreadWindow({
           {putAway}
           {tracked && anchorsChecked && !attached && (
             <p className="annotation-hint">
-              {gone ? text.commentBlockDeleted : text.commentQuoteChanged}
+              {gone
+                ? text.commentBlockDeleted
+                : anchorsChecked === 'limited'
+                  ? text.commentQuoteUnsearched
+                  : text.commentQuoteChanged}
             </p>
           )}
           {thread?.comments
@@ -816,7 +823,7 @@ export function ThreadWindow({
             !thread.deleted &&
             owned &&
             tracked &&
-            anchorsChecked &&
+            anchorsChecked === true &&
             !attached && (
               <div className="comment-actions">
                 {/* Without a selection there is nothing to reattach to: say how, not a dimmed action. */}
@@ -906,7 +913,7 @@ export function ThreadPanel({
   threads: readonly ThreadView[];
   numbers?: ReadonlyMap<string, number>;
   resolved: readonly string[];
-  anchorsChecked: boolean;
+  anchorsChecked: AnchorCheck;
   selection: QuoteSelector | null;
   binding?: ThreadBinding;
   ask?: AskBinding;

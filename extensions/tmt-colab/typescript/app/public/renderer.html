@@ -1552,8 +1552,10 @@
           document.head.append(ui);
           sheet.textContent = inlinePreview ? pageFrame : highlightStyle;
           document.head.append(sheet);
-          function collect(root = document.body, boundaries) {
-            const deadline = performance.now() + 20;
+          // BEGIN TEXT MATCHING
+          // Reads a page's text. It yields wherever its caller may stop it: the caller says how
+          // long it may take, and the limits on its size hold for every caller.
+          function* collecting(root, boundaries) {
             const walker = document.createTreeWalker(
               root,
               NodeFilter.SHOW_TEXT | (boundaries ? NodeFilter.SHOW_COMMENT : 0),
@@ -1568,7 +1570,8 @@
               count = 0,
               white = false;
             while ((node = walker.nextNode())) {
-              if (++count > 20000 || performance.now() > deadline) throw new Error('text budget');
+              if (++count > 20000) throw new Error('text budget');
+              yield;
               if (node.parentElement?.closest(excluded)) continue;
               if (node.nodeType === Node.COMMENT_NODE) {
                 if (boundaries.has(node.data)) boundaries.set(node.data, pointAtUnit.length);
@@ -1577,8 +1580,7 @@
               let offset = 0;
               for (const point of node.data) {
                 const end = offset + point.length;
-                if ((offset & 127) === 0 && performance.now() > deadline)
-                  throw new Error('text budget');
+                if ((offset & 127) === 0) yield;
                 const space = /\s/u.test(point);
                 if (!space || (!white && points.length)) {
                   // String.indexOf returns a UTF-16 offset. A low surrogate is never a start.
@@ -1601,6 +1603,85 @@
             }
             return { points, nodes, offsets, pointAtUnit, text: points.join('') };
           }
+          // Finds a quote that stands exactly once, for annotation and question anchors alike. One
+          // with too many candidates is ambiguous.
+          function* quoting(map, selector) {
+            let offset = 0,
+              matches = 0,
+              selected = -1,
+              candidates = 0;
+            while ((offset = map.text.indexOf(selector.exact, offset)) >= 0) {
+              if (++candidates > 64) return;
+              yield;
+              if (
+                map.text.endsWith(selector.prefix, offset) &&
+                map.text.startsWith(selector.suffix, offset + selector.exact.length)
+              ) {
+                matches++;
+                selected = offset;
+              }
+              offset++;
+            }
+            if (matches !== 1) return;
+            const start = map.pointAtUnit[selected],
+              end = start + [...selector.exact].length - 1;
+            if (start < 0 || !map.nodes[end]) return;
+            const range = document.createRange();
+            range.setStart(map.nodes[start], map.offsets[start]);
+            range.setEnd(map.nodes[end], map.offsets[end] + map.points[end].length);
+            return range;
+          }
+          function within(deadline, work) {
+            for (;;) {
+              const step = work.next();
+              if (performance.now() > deadline) throw new Error('match budget');
+              if (step.done) return step.value;
+            }
+          }
+          function collect(root = document.body, boundaries) {
+            return within(performance.now() + 20, collecting(root, boundaries));
+          }
+          function quoteRange(map, selector, deadline) {
+            return within(deadline, quoting(map, selector));
+          }
+          /** Puts the range of each item found at that item's own index. */
+          function* locating(items, ranges) {
+            if (!items.length) return;
+            const map = yield* collecting(document.body);
+            for (const [index, item] of items.entries()) {
+              yield;
+              ranges[index] = yield* quoting(map, item.selector);
+            }
+          }
+          // Comment marks are not given up because a page is long or the machine busy (#8157).
+          // The work runs in slices, with a pause as long as a slice after each, so the page keeps
+          // at least half of the time. One pass works for at most a second in all.
+          const SLICE_MS = 40,
+            PASS_MS = 1000;
+          /** Calls `done` with whether the work came to its end. Returns a function that stops it. */
+          function inSlices(work, done) {
+            let spent = 0,
+              timer;
+            const slice = () => {
+              const started = performance.now();
+              let used = 0,
+                ended = false;
+              try {
+                do {
+                  ended = work.next().done;
+                  used = performance.now() - started;
+                } while (!ended && used < SLICE_MS);
+              } catch {
+                return done(false);
+              }
+              spent += used;
+              if (ended || spent >= PASS_MS) done(ended);
+              else timer = setTimeout(slice, SLICE_MS);
+            };
+            slice();
+            return () => clearTimeout(timer);
+          }
+          // END TEXT MATCHING
           let selecting = false,
             completedSelection = false,
             hover,
@@ -2378,34 +2459,6 @@
             }
             report(positions);
           }
-          // The same normal quote owner resolves annotation and question anchors.
-          function quoteRange(map, selector, deadline) {
-            let offset = 0,
-              matches = 0,
-              selected = -1,
-              candidates = 0;
-            while ((offset = map.text.indexOf(selector.exact, offset)) >= 0) {
-              if (++candidates > 64 || performance.now() > deadline)
-                throw new Error('match budget');
-              if (
-                map.text.endsWith(selector.prefix, offset) &&
-                map.text.startsWith(selector.suffix, offset + selector.exact.length)
-              ) {
-                matches++;
-                selected = offset;
-              }
-              offset++;
-            }
-            if (performance.now() > deadline) throw new Error('match budget');
-            if (matches !== 1) return;
-            const start = map.pointAtUnit[selected],
-              end = start + [...selector.exact].length - 1;
-            if (start < 0 || !map.nodes[end]) return;
-            const range = document.createRange();
-            range.setStart(map.nodes[start], map.offsets[start]);
-            range.setEnd(map.nodes[end], map.offsets[end] + map.points[end].length);
-            return range;
-          }
           // The quote of an authored heading: its normalized text between the whitespace that
           // surrounds it, accepted only when it equals the title the parent admitted.
           function headingSelector(map, heading, title) {
@@ -2743,7 +2796,11 @@
             });
             port.postMessage({ type: 'colab.render.parent-page-views', renderId, positions });
           }
-          function resolve() {
+          // Stops the matching pass that is running, if one is.
+          let stopPass, resolveAgain;
+          /** `later`: the page only moved or changed under a running pass. That pass ends first, so a
+           * page that never rests still gets its marks, and then the page is matched again. */
+          function resolve(later = false) {
             resolveRules();
             resolveThreadReferences();
             resolveSlots();
@@ -2751,36 +2808,45 @@
             resolveQuestions();
             resolveLocks();
             if (stopped || !requestId) return;
+            if (later && stopPass) {
+              resolveAgain = true;
+              return;
+            }
+            stopPass?.();
+            resolveAgain = false;
+            const ranges = [];
+            const items = [...batch, ...unsent];
+            if (quiet && !batch.some((item) => item.id === quiet.id)) items.push(quiet);
+            let ended = false;
+            const stop = inSlices(locating(items, ranges), (complete) => {
+              ended = true;
+              stopPass = undefined;
+              drawMarks(ranges, !complete);
+              if (resolveAgain) schedule();
+            });
+            if (!ended) stopPass = stop;
+          }
+          // Until a pass has ended, the page keeps the marks of the one before it. The first range
+          // measurement can lay out the whole page (#7744), so every quote is matched before this.
+          function drawMarks(ranges, limited) {
             // Rebuilding markers must not drop an opener that currently owns keyboard focus.
             const focusedMarkerIds = document.hasFocus()
               ? markerThreads.get(document.activeElement)
               : undefined;
             clear();
             const resolved = [],
-              ranges = [],
-              positions = [];
+              positions = [],
+              commented = [];
             try {
-              // As in resolveQuestions: no text walk when there is nothing to match.
-              const map = batch.length || quiet || unsent.length ? collect() : null,
-                deadline = performance.now() + 20;
-              // The first range measurement can lay out the whole page (#7744). Finish
-              // every quote under one matching deadline before reading any geometry.
-              const match = (item) => {
-                if (performance.now() > deadline) throw new Error('match budget');
-                return quoteRange(map, item.selector, deadline);
-              };
-              const matches = batch.map(match);
-              const quietRange =
-                quiet && !batch.some((item) => item.id === quiet.id) && match(quiet);
-              const unsentRanges = unsent.map(match);
+              const quietRange = ranges[batch.length + unsent.length];
               const lines = [];
               for (const [index, item] of batch.entries()) {
-                const range = matches[index];
+                const range = ranges[index];
                 if (!range) continue;
                 resolved.push(item.id);
                 // Empty ID is the unsaved composer's quote: resolve without drawing a marker.
                 if (item.id === '') continue;
-                ranges.push(range);
+                commented.push(range);
                 anchorRanges.set(item.id, { range, length: [...item.selector.exact].length });
                 const box = range.getBoundingClientRect();
                 const tail = [...range.getClientRects()]
@@ -2845,9 +2911,9 @@
                   }
                 }
               }
-              if (ranges.length && typeof Highlight === 'function' && CSS.highlights) {
-                CSS.highlights.set('colab-comments', new Highlight(...ranges));
-              } else if (ranges.length) {
+              if (commented.length && typeof Highlight === 'function' && CSS.highlights) {
+                CSS.highlights.set('colab-comments', new Highlight(...commented));
+              } else if (commented.length) {
                 layer = frameNode('div');
                 layer.dataset.colabHighlight = '';
                 layer.style.cssText =
@@ -2945,7 +3011,7 @@
               const pending = { sending: [], failed: [] };
               let rectangles = 0;
               for (const [index, item] of unsent.entries()) {
-                const range = unsentRanges[index];
+                const range = ranges[batch.length + index];
                 if (!range) continue;
                 if (typeof Highlight === 'function' && CSS.highlights) {
                   pending[item.state].push(range);
@@ -2985,6 +3051,7 @@
             } catch {
               positions.length = 0;
               resolved.length = 0;
+              limited = true;
               clear();
             }
             const hoverId = hover?.dataset.colabThreadOutline;
@@ -3007,11 +3074,12 @@
               requestId,
               resolved,
               positions,
+              ...(limited ? { limited } : {}),
             });
           }
           const schedule = () => {
             clearTimeout(timer);
-            timer = setTimeout(resolve, 100);
+            timer = setTimeout(() => resolve(true), 100);
           };
           // The source an update compares with; parsed once, at the first update.
           const sourceState = new WeakMap();
@@ -3815,6 +3883,7 @@
             () => {
               stopped = true;
               clearTimeout(timer);
+              stopPass?.();
               clearTimeout(heightTimer);
               clearTimeout(schemeTimer);
               cancelAnimationFrame(selectionFrame);

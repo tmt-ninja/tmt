@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { commentsRegion } from '../test/comments-region.js';
+import { text } from '../src/strings.js';
 import { chooseThreadFilter, pageAction } from '../test/page-actions.js';
 
 /**
@@ -54,6 +55,40 @@ const messages = (page: Page) =>
   page.evaluate(() => ({
     ...(window as unknown as { frameMessages: Record<string, number> }).frameMessages,
   }));
+
+/** Every look at the clock costs the page's frame this many milliseconds, as on a busy machine. */
+const slowFrame = (page: Page, cost: number) =>
+  page.addInitScript((cost) => {
+    if (window === top) return;
+    const now = performance.now.bind(performance);
+    let spent = 0;
+    performance.now = () => now() + (spent += cost);
+  }, cost);
+
+// Matching once had 20 ms for the whole page, and then dropped every mark (#8157).
+test('a large page draws every thread mark when matching takes many slices', async ({ page }) => {
+  await slowFrame(page, 0.3);
+  await page.goto('/');
+  await run(page, 'mount', { statusAgents: true });
+  await run(page, 'largePage', { paragraphs: 400, threads: 120 });
+  await expect(frame(page).locator('[data-colab-thread]')).toHaveCount(120);
+});
+
+test('a comment whose text the page could not get to says so, and not that it changed', async ({
+  page,
+}) => {
+  await slowFrame(page, 5);
+  await page.goto('/');
+  await run(page, 'mount', { statusAgents: true });
+  await run(page, 'largePage', { paragraphs: 400, threads: 120 });
+  await (await pageAction(page, 'Comments')).click();
+  const drawer = commentsRegion(page);
+  await chooseThreadFilter(page, 'All');
+  const cards = drawer.getByTestId('comments-list').getByRole('button');
+  await cards.filter({ hasText: 'Comment on paragraph 7.' }).click();
+  await expect(drawer.getByText(text.commentQuoteUnsearched)).toBeVisible();
+  await expect(drawer.getByText(text.commentQuoteChanged)).toHaveCount(0);
+});
 
 test('a reply on a large page updates its thread and leaves the document alone', async ({
   page,

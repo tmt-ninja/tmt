@@ -341,11 +341,11 @@ test('the source part of the frame key: script-free pages share a key, any scrip
 
 test('late headings skip preceding text and quotes retain normalized DOM offsets (#7693)', () => {
   const collect = script.slice(
-    script.indexOf('function collect('),
-    script.indexOf('let selecting'),
+    script.indexOf('// BEGIN TEXT MATCHING'),
+    script.indexOf('// END TEXT MATCHING'),
   );
   const match = script.slice(
-    script.indexOf('function quoteRange('),
+    script.indexOf('function headingSelector('),
     script.indexOf('function resolveQuestions('),
   );
   const before = { data: 'a'.repeat(8000) + '🌍  ' };
@@ -384,65 +384,106 @@ test('late headings skip preceding text and quotes retain normalized DOM offsets
   ).toBeLessThan(32);
 });
 
-test('annotation matching shares one deadline and finishes before a slow first layout (#7744)', () => {
-  const resolve = script.slice(
-    script.indexOf('function resolve()'),
-    script.indexOf('const schedule = () =>', script.indexOf('function resolve()')),
+/** The frame's matching pass with its drawing, over stand-in quotes; `passes` end when told to. */
+function markPass(batch: { id: string; selector: { exact: string } }[]) {
+  const source = script.slice(
+    script.indexOf('let stopPass, resolveAgain;'),
+    script.indexOf('const schedule = () =>', script.indexOf('function drawMarks(')),
   );
-  const batch = Array.from({ length: 120 }, (_, i) => ({
-    id: String(i),
-    selector: { exact: String(i) },
-  }));
   const noop = () => {};
-  const run = (matchCost: number) => {
-    let now = 0;
-    const postMessage = vi.fn();
-    const measure = vi.fn(() => {
-      now = 55;
-      // A hidden range still resolves in canonical text, without drawing a marker.
-      return { width: 0, height: 0 };
-    });
-    const quoteRange = vi.fn(() => {
-      now += matchCost;
-      return { getBoundingClientRect: measure, getClientRects: () => [] };
-    });
-    runInNewContext(`${resolve}\nresolve()`, {
-      batch,
-      quiet: { id: 'quiet', selector: { exact: 'quiet' } },
-      unsent: [{ state: 'sending', selector: { exact: 'sending' } }],
-      stopped: false,
-      requestId: 'request',
-      renderId: 'render',
-      hover: null,
-      resolveRules: noop,
-      resolveThreadReferences: noop,
-      resolveSlots: noop,
-      resolveParentPageViews: noop,
-      resolveQuestions: noop,
-      resolveLocks: noop,
-      clear: noop,
-      paintSelected: noop,
-      collect: () => ({}),
-      quoteRange,
-      performance: { now: () => now },
-      document: { hasFocus: () => false },
-      anchorRanges: new Map(),
-      port: { postMessage },
-      CSS: { highlights: new Map() },
-      Highlight: class {},
-    });
-    return { measure, quoteRange, resolved: postMessage.mock.calls[0]![0].resolved };
+  const order: string[] = [];
+  const range = {
+    // A hidden range still resolves in canonical text, without drawing a marker.
+    getBoundingClientRect: () => (order.push('measure'), { width: 0, height: 0 }),
+    getClientRects: () => [],
   };
-  const fast = run(0);
-  expect(fast.resolved).toEqual(batch.map(({ id }) => id));
-  expect(fast.quoteRange).toHaveBeenCalledTimes(122);
-  expect(fast.quoteRange.mock.invocationCallOrder.at(-1)).toBeLessThan(
-    fast.measure.mock.invocationCallOrder[0]!,
-  );
-  const slow = run(21);
-  expect(slow.quoteRange).toHaveBeenCalledTimes(1);
-  expect(slow.measure).not.toHaveBeenCalled();
-  expect(slow.resolved).toEqual([]);
+  const passes: { end(complete: boolean): void; stop: ReturnType<typeof vi.fn> }[] = [];
+  const postMessage = vi.fn();
+  const schedule = vi.fn();
+  const resolve = runInNewContext(`${source}\nresolve`, {
+    batch,
+    quiet: { id: 'quiet' },
+    unsent: [{ state: 'sending' }],
+    stopped: false,
+    requestId: 'request',
+    renderId: 'render',
+    hover: null,
+    resolveRules: noop,
+    resolveThreadReferences: noop,
+    resolveSlots: noop,
+    resolveParentPageViews: noop,
+    resolveQuestions: noop,
+    resolveLocks: noop,
+    clear: () => order.push('clear'),
+    paintSelected: noop,
+    schedule,
+    locating(items: unknown[], ranges: unknown[]) {
+      for (const index of items.keys()) {
+        order.push('match');
+        ranges[index] = range;
+      }
+    },
+    inSlices(_work: unknown, end: (complete: boolean) => void) {
+      const stop = vi.fn();
+      passes.push({ end, stop });
+      return stop;
+    },
+    document: { hasFocus: () => false },
+    anchorRanges: new Map(),
+    port: { postMessage },
+    CSS: { highlights: new Map() },
+    Highlight: class {},
+  }) as (later?: boolean) => void;
+  return {
+    resolve,
+    order,
+    passes,
+    schedule,
+    results: () => postMessage.mock.calls.map(([v]) => v),
+  };
+}
+const marked = Array.from({ length: 120 }, (_, i) => ({
+  id: String(i),
+  selector: { exact: String(i) },
+}));
+
+test('a page is laid out only after every annotation quote is matched (#7744)', () => {
+  const { resolve, order, passes, results } = markPass(marked);
+  resolve();
+  passes[0]!.end(true);
+  expect(order.lastIndexOf('match')).toBe(121);
+  expect(order.indexOf('measure')).toBeGreaterThan(121);
+  const result = {
+    type: 'colab.render.anchors',
+    renderId: 'render',
+    requestId: 'request',
+    resolved: marked.map(({ id }) => id),
+    positions: [],
+  };
+  expect(results()).toEqual([result]);
+  // A pass that met a limit reports what it found, and that it did not look everywhere.
+  resolve();
+  passes[1]!.end(false);
+  expect(results()[1]).toEqual({ ...result, limited: true });
+});
+
+test('marks stay until the next pass ends, which a moving page waits for (#8157)', () => {
+  const { resolve, order, passes, schedule, results } = markPass(marked.slice(0, 2));
+  resolve();
+  expect(order).not.toContain('clear');
+  resolve(true);
+  resolve(true);
+  expect(passes).toHaveLength(1);
+  expect(passes[0]!.stop).not.toHaveBeenCalled();
+  passes[0]!.end(true);
+  expect(order.filter((step) => step === 'clear')).toHaveLength(1);
+  expect(schedule).toHaveBeenCalledOnce();
+  // A new request or source does not wait: the running pass is for what the page no longer shows.
+  resolve();
+  resolve();
+  expect(passes).toHaveLength(3);
+  expect(passes[1]!.stop).toHaveBeenCalledOnce();
+  expect(results()).toHaveLength(1);
 });
 
 test('closed details hide body targets through every ancestor but preserve the first summary', () => {
