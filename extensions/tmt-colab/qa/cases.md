@@ -73,3 +73,15 @@ IDs are never reused. A removed case leaves a gap.
   to search, the question says why the answer cannot be sent, and the review and the reading say
   that the page is too large to look them up. None of them is an empty space or a disabled button
   without a reason.
+
+### QA-006 Lose the connection while a page is open
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. Open a page of blocks and wait until it shows its content.
+  2. Stop Colab with `tmt colab stop`, and type in a block.
+  3. Start Colab again with `tmt colab serve --background`.
+- **Expected:** Within 15 seconds after the stop, the page says that it is reconnecting and that what
+  you type is kept. After the start it reconnects without a click or a reload, and the typed text is
+  saved once.

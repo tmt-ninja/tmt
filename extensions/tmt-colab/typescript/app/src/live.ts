@@ -120,6 +120,10 @@ interface LiveOpen {
   paintScheduled?: boolean;
 }
 
+/** How long a lost connection waits for Remote to say why. Remote can take up to 40 s to answer, and
+ * until then the page still reads as live although nothing reaches it (#8174). */
+const DIAGNOSIS_MS = 5_000;
+
 /** Mounted update-only page binding. A fresh reconnect reconstructs from seq 1;
  * unsupported history is a blocking failure rather than a partial projection. */
 /** Whether a page lists exactly these descriptors, in this order, every field equal. The page
@@ -947,24 +951,32 @@ export class Live implements PageBinding {
     ) {
       if (this.#diagnosing === open) return;
       this.#diagnosing = open;
+      let told = false;
+      const recover = (reason: Error) => {
+        if (told) return;
+        told = true;
+        clearTimeout(timer);
+        if (this.#owns(open)) this.#recoverFailure(reason);
+      };
+      const done = () => {
+        if (this.#diagnosing === open) this.#diagnosing = null;
+      };
+      const timer = setTimeout(() => {
+        recover(error);
+        done();
+      }, DIAGNOSIS_MS);
       void remote
         .listAgents()
         .then(
-          () => {
-            if (this.#owns(open)) this.#recoverFailure(error);
-          },
-          (reason: unknown) => {
-            if (this.#owns(open))
-              this.#recoverFailure(
-                reason instanceof SessionEvictedError || reason instanceof SessionEndedError
-                  ? reason
-                  : error,
-              );
-          },
+          () => recover(error),
+          (reason: unknown) =>
+            recover(
+              reason instanceof SessionEvictedError || reason instanceof SessionEndedError
+                ? reason
+                : error,
+            ),
         )
-        .finally(() => {
-          if (this.#diagnosing === open) this.#diagnosing = null;
-        });
+        .finally(done);
       return;
     }
     this.#recoverFailure(error);

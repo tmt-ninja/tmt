@@ -2275,7 +2275,9 @@ uncertainty: the helper resyncs its sequence and reads the original operation ID
 Each mounted tab opens its own Remote session and binds its sync WebSockets through
 the SDK's `transportUrl`; tabs on one paired device may remain live concurrently.
 After a socket disconnect, a read through the old verified operations helper
-distinguishes ordinary session end from limit eviction. Ordinary end or
+distinguishes ordinary session end from limit eviction. The page waits 5 seconds for that read and then
+treats the disconnect as an ordinary lost connection, so it never reads as live while Remote is silent
+(#8174). Ordinary end or
 unrecoverable sequence state signals Registration to reconnect silently; eviction
 stops that tab and shows the reported limit, optional Remote settings URL and
 the `tmt remote settings sessions-per-device <n>` command. It MUST NOT reopen
