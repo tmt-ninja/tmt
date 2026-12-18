@@ -5346,6 +5346,8 @@ bytes of an interrupted own append, sends nothing again when its catch-up shows 
 at the stream's head (the receipt was lost), and drops one only when the serve answers
 `RESYNC_REQUIRED` after the session has caught up past the revision the entry cites, because the
 signed header cannot change; it then seals the next write under the head it caught up to.
+A receipt that does not arrive within 10 seconds replaces the connection instead of ending the page;
+the interrupted write is settled there by the same rule, once, before its sender is told.
 
 `append.seq` is positive canonical decimal text. `streamId` equals the principal
 and signed author. `envelopeHash` is canonical base64url hash32. `envelope` is either

@@ -168,6 +168,7 @@ export async function sendAnswers(
   asks: readonly PageAsk[],
 ): Promise<AnswerBatchResult> {
   const { answers, recipients } = input;
+  const initial = bindings.ask;
   requireValue(answers.length > 0);
   if (answers.length > 1 && !batchFits(input)) return { refused: 'too-large' };
   // The earlier conversation of a thread is captured before this Send adds its comment.
@@ -216,17 +217,21 @@ export async function sendAnswers(
   const [first] = recorded;
   const canonical = { question: first.answer.question.id, context: first.context };
   if (!recipients.length) return { answers: states, canonical, failures: [] };
+  // A reconnect while the answers were being recorded leaves a new Ask binding, which admits a
+  // recipient only against its own directory read. A failed read is reported by its `prepare`.
+  const ask = bindings.ask;
+  if (ask && ask !== initial) await ask.destinations().catch(() => {});
   const common = { title: input.title, url: input.url };
   const failures =
     recorded.length === 1
-      ? await sendCommentAsks(bindings.ask, first.context, recipients, {
+      ? await sendCommentAsks(ask, first.context, recipients, {
           ...common,
           quote: first.answer.selector.exact,
           comment: first.answer.body,
           conversation: earlier[first.conversation],
         })
       : await sendCommentAsks(
-          bindings.ask,
+          ask,
           first.context,
           recipients,
           {

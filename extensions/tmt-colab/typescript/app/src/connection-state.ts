@@ -33,6 +33,9 @@ export interface Classification {
 
 /** The opaque message Connection gives a socket error or close. */
 export const SYNC_DISCONNECTED = 'Sync disconnected';
+/** An append's receipt did not arrive in time. The serve may hold the append, so the replacement
+ * connection's catch-up decides it: see `Writer`. */
+export const RECEIPT_TIMED_OUT = 'Append receipt timed out';
 
 export class ResumeRejected extends Error {}
 
@@ -49,6 +52,7 @@ const recover = (recovery: Recovery, cause: FailureCause = 'generic'): Classific
  */
 export const CONNECTION_CODES: Readonly<Record<string, Classification>> = {
   [SYNC_DISCONNECTED]: recover('resync'),
+  [RECEIPT_TIMED_OUT]: recover('resync'),
   RESYNC_REQUIRED: recover('resync'),
   'Fresh membership catchup required': recover('resync'),
   'Remote session ended': recover('session'),

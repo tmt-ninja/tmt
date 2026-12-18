@@ -101,9 +101,20 @@ type mountedObjects struct {
 	client       *objectchannel.Client
 	peer         *objectchannel.Peer
 	history      *attachmentHistory
+	// The one fold an object request resolved against, valid for exactly its
+	// scope and revision. It ends with the request and with the peer.
+	fold *pageFold
+}
+
+type pageFold struct {
+	scope scope
+	view  *page.View
 }
 
 func (p *peer) objectRequest(ctx context.Context, f frame) error {
+	// One fold serves every selector of this request. Released checks keep
+	// only their descriptor, so an idle peer retains no decoded page.
+	defer func() { p.objects.fold = nil }()
 	if !colabmodel.ValidGeneratedID(f.RequestID) {
 		return colabstore.ErrInvalid
 	}
@@ -323,18 +334,25 @@ func (p *peer) objectAuthority(sc scope) func(context.Context, objects.Method, c
 
 // objectReference resolves a selected attachment in the page this peer reads.
 // The returned check reopens the device's admission and the same reference.
+// A revision binds the membership head, epoch and every stream cut, so an
+// unchanged one resolves the same descriptor without decoding the page again:
+// a heavy page's images must not hold the peer's other requests.
 func (p *peer) objectReference(sc scope) func(context.Context, colabmodel.AttachmentSelector) (colabmodel.AttachmentDescriptor, objectchannel.Check, error) {
 	s := p.server
-	resolve := func(ctx context.Context, ref colabmodel.AttachmentSelector) (colabmodel.AttachmentDescriptor, error) {
+	current := func(ctx context.Context) (string, error) {
 		if p.admit(ctx, sc) != nil {
-			return colabmodel.AttachmentDescriptor{}, objectchannel.ErrDenied
+			return "", objectchannel.ErrDenied
 		}
-		s.writer.Lock()
-		v, err := s.owner.Read(ctx, sc.Page)
-		s.writer.Unlock()
+		snap, err := s.owner.Store.Snapshot(ctx, s.owner.Key, sc.Page)
 		if err != nil {
-			return colabmodel.AttachmentDescriptor{}, err
+			return "", err
 		}
+		if snap.Authority.Policy.Deleted {
+			return "", page.ErrInvalid
+		}
+		return snap.Revision, nil
+	}
+	resolve := func(ctx context.Context, v *page.View, ref colabmodel.AttachmentSelector) (colabmodel.AttachmentDescriptor, error) {
 		d, err := v.ResolveAttachment(ref)
 		if errors.Is(err, page.ErrStaleAttachment) {
 			return d, objectchannel.ErrStale
@@ -349,12 +367,41 @@ func (p *peer) objectReference(sc scope) func(context.Context, colabmodel.Attach
 		return d, nil
 	}
 	return func(ctx context.Context, ref colabmodel.AttachmentSelector) (colabmodel.AttachmentDescriptor, objectchannel.Check, error) {
-		d, err := resolve(ctx, ref)
+		var none colabmodel.AttachmentDescriptor
+		revision, err := current(ctx)
+		if err != nil {
+			return none, nil, err
+		}
+		held := p.objects.fold
+		if held == nil || held.scope != sc || held.view.Revision != revision {
+			p.objects.fold = nil
+			v, err := s.attachmentView(ctx, sc.Page)
+			if err != nil {
+				return none, nil, err
+			}
+			held = &pageFold{sc, v}
+			p.objects.fold = held
+		}
+		v := held.view
+		d, err := resolve(ctx, v, ref)
 		if err != nil {
 			return d, nil, err
 		}
+		resolved := v.Revision
 		return d, func(ctx context.Context) error {
-			again, err := resolve(ctx, ref)
+			revision, err := current(ctx)
+			if err != nil || revision == resolved {
+				return err
+			}
+			// A document reference names the revision it was read at.
+			if ref.Kind == "document-current" {
+				return objectchannel.ErrStale
+			}
+			v, err := s.attachmentView(ctx, sc.Page)
+			if err != nil {
+				return err
+			}
+			again, err := resolve(ctx, v, ref)
 			if err == nil && again != d {
 				err = objectchannel.ErrStale
 			}

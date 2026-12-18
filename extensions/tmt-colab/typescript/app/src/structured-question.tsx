@@ -45,6 +45,8 @@ export interface QuestionPage {
   asks?: readonly PageAsk[];
   discussion?: ThreadBinding;
   ask?: AskBinding;
+  /** See `QuestionAnswersInput.currentAsk`. */
+  currentAsk?(): AskBinding | undefined;
   /** No answer can be sent now (the page is not live, or this device may not write). */
   blocked: boolean;
   /** What a question's recipient is chosen through (the owner device's metadata frame): the page's
@@ -107,6 +109,7 @@ export function StructuredQuestion({
     attached: true,
     discussion: page.discussion,
     ask: page.ask,
+    currentAsk: page.currentAsk ?? (() => page.ask),
     asks: page.asks ?? [],
     title: page.title,
     blocked: page.blocked,

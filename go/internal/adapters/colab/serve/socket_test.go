@@ -1514,6 +1514,137 @@ func TestBlockImageAndDescriptorCommitTogether(t *testing.T) {
 	}
 }
 
+// One page socket answers its requests in order, so the images of a heavy page
+// must not fold it again for each recheck: the answer sent behind them would
+// wait past the browser's receipt limit.
+func TestImageRechecksReuseOneFoldUntilThePageOrDeviceChanges(t *testing.T) {
+	f := start(t)
+	f.register(t, 4)
+	f.manage(t, "page.create", object{"pageId": id(1), "title": "Files", "pageType": "blocks", "source": ""})
+	ctx := t.Context()
+	raw, err := os.ReadFile("../../../../../extensions/tmt-colab/contracts/vectors/block-attachments-v1.json")
+	must(t, err)
+	var vector struct {
+		Descriptor colabmodel.AttachmentDescriptor
+	}
+	must(t, json.Unmarshal(raw, &vector))
+	d := vector.Descriptor
+	d.Space, d.Page, d.AuthorDevice, d.AttachmentID = f.Space(), id(1), f.local.ID, id(80)
+	d.Signature = encode(bytes.Repeat([]byte{1}, 64))
+	d.Source.SourceDigest = fmt.Sprintf("%x", sha256.Sum256(nil))
+	h, err := d.Hash()
+	must(t, err)
+	f.writer.Lock()
+	base, err := f.owner.Read(ctx, id(1))
+	f.writer.Unlock()
+	must(t, err)
+	must(t, nativePage{f.Server}.PublishProof(ctx, colabmodel.AttachmentPublication{Version: 1, Kind: "attachment-publication", SpaceID: d.Space, PageID: d.Page, Epoch: d.Epoch, SenderDevice: d.AuthorDevice, MembershipRevision: d.MembershipRevision, AttachmentID: d.AttachmentID, DescriptorHash: fmt.Sprintf("%x", h), Source: d.Source, BaseRevision: base.Revision}))
+	c := f.dial(t, 4, "colab-commit-position-v1")
+	f.send(t, c, "blocks", object{"operationId": id(83), "ops": []any{}, "attachments": colabmodel.DocumentAttachmentChange{Set: []colabmodel.AttachmentDescriptor{d}}})
+	if got := receive(t, c, "blocksresult"); got["state"] != "committed" {
+		t.Fatal(got)
+	}
+	p := &peer{server: f.Server}
+	must(t, json.Unmarshal([]byte(device(t, 4).Get("Tmt-Device-Context")), &p.device))
+	resolve := p.objectReference(scope{f.Space(), id(1), "1"})
+	reference := func() colabmodel.AttachmentSelector {
+		snap, err := f.owner.Store.Snapshot(ctx, f.owner.Key, id(1))
+		must(t, err)
+		return colabmodel.AttachmentSelector{Kind: "document-current", AttachmentID: d.AttachmentID, DescriptorHash: fmt.Sprintf("%x", h), ContentRevision: snap.Revision}
+	}
+	ref := reference()
+	got, check, err := resolve(ctx, ref)
+	must(t, err)
+	if got != d {
+		t.Fatal("wrong descriptor")
+	}
+	warm := p.objects.fold
+	// A fold needs the writer, so holding it proves that none happens.
+	f.writer.Lock()
+	done := make(chan error, 1)
+	go func() {
+		for range 4 {
+			if err := check(ctx); err != nil {
+				done <- err
+				return
+			}
+		}
+		again, _, err := resolve(ctx, ref)
+		if err == nil && again != d {
+			err = errors.New("wrong reused descriptor")
+		}
+		done <- err
+	}()
+	select {
+	case err = <-done:
+		f.writer.Unlock()
+		must(t, err)
+	case <-time.After(requestWait):
+		f.writer.Unlock()
+		t.Fatal("an unchanged page was folded again")
+	}
+
+	insert := object{"op": "insert", "id": id(70), "type": "paragraph", "text": "Next"}
+	f.send(t, c, "blocks", object{"operationId": id(84), "ops": []any{insert}})
+	if got := receive(t, c, "blocksresult"); got["state"] != "committed" {
+		t.Fatal(got)
+	}
+	if err = check(ctx); !errors.Is(err, objectchannel.ErrStale) {
+		t.Fatal("a changed page kept the old reference", err)
+	}
+	if _, _, err = resolve(ctx, ref); !errors.Is(err, objectchannel.ErrStale) {
+		t.Fatal("a changed page resolved the old reference", err)
+	}
+	ref = reference()
+	_, check, err = resolve(ctx, ref)
+	must(t, err)
+	must(t, check(ctx))
+	if p.objects.fold == warm || p.objects.fold.view.Revision != ref.ContentRevision {
+		t.Fatal("a new revision did not replace the fold")
+	}
+	if _, _, err = p.objectReference(scope{f.Space(), id(1), "2"})(ctx, ref); !errors.Is(err, objectchannel.ErrDenied) {
+		t.Fatal("another scope used the fold", err)
+	}
+	f.request(t, "POST", "/.tmt/remote/device-events", wire(t, object{"type": "device.revoked", "deviceId": id(4), "grantRevision": 2}), http.Header{"Tmt-Device-Event": {"1"}}, 200)
+	if err = check(ctx); !errors.Is(err, objectchannel.ErrDenied) {
+		t.Fatal("a revoked device kept reading", err)
+	}
+	if _, _, err = resolve(ctx, ref); !errors.Is(err, objectchannel.ErrDenied) {
+		t.Fatal("a revoked device resolved a retained fold", err)
+	}
+}
+
+func TestClosedPeerReleasesItsFold(t *testing.T) {
+	f := start(t)
+	f.create(t)
+	f.register(t, 4)
+	c := f.dial(t, 4)
+	f.hello(t, c, 4)
+	f.hub.Lock()
+	var p *peer
+	for p = range f.peers {
+	}
+	f.hub.Unlock()
+	// No attachment is named, but the page is folded to find that out.
+	missing := colabmodel.AttachmentSelector{Kind: "message", WriterID: id(5), MessageID: id(79), MessageRevision: "1", AttachmentID: id(80), DescriptorHash: strings.Repeat("0", 64)}
+	if _, _, err := p.objectReference(scope{f.Space(), id(1), "1"})(t.Context(), missing); err == nil {
+		t.Fatal("resolved a missing attachment")
+	}
+	f.hub.Lock()
+	warm := p.objects.fold != nil
+	f.hub.Unlock()
+	if !warm {
+		t.Fatal("no fold to release")
+	}
+	c.CloseNow()
+	settle(func() bool { f.hub.Lock(); defer f.hub.Unlock(); return !f.peers[p] }, func(gone bool) bool { return gone })
+	f.hub.Lock()
+	defer f.hub.Unlock()
+	if f.peers[p] || p.objects.fold != nil {
+		t.Fatal("a closed peer kept its fold")
+	}
+}
+
 func TestDetachedHistoryKeepsLiveEpochAndChecksTheCurrentCut(t *testing.T) {
 	f := start(t)
 	f.create(t)

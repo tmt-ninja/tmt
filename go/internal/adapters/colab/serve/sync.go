@@ -212,6 +212,7 @@ func (s *Server) upgrade(w http.ResponseWriter, r *http.Request, device colabsto
 	defer func() {
 		conn.CloseNow()
 		s.hub.Lock()
+		p.objects.fold = nil
 		delete(s.peers, p)
 		s.hub.Unlock()
 		s.tunnels.Done()

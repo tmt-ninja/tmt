@@ -25,7 +25,7 @@ import { Fold } from './fold.js';
 import type { AdmittedUpdate, JsonValue, OwnRecord, Projection } from './fold-protocol.js';
 import type { PageView } from './transport.js';
 import { Frames } from './frames.js';
-import { ResumeRejected, SYNC_DISCONNECTED } from './connection-state.js';
+import { RECEIPT_TIMED_OUT, ResumeRejected, SYNC_DISCONNECTED } from './connection-state.js';
 import { recoveryDiagnostics, type ClientDrop } from './recovery-diagnostics.js';
 import { hex } from './export.js';
 import {
@@ -1006,7 +1006,7 @@ export class Connection {
     plaintext.fill(0);
     requireValue(!this.#receipts.has(entry.seq));
     await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => this.close(new Error('Append receipt timed out')), 10_000);
+      const timer = setTimeout(() => this.close(new Error(RECEIPT_TIMED_OUT)), 10_000);
       this.#receipts.set(entry.seq, {
         entry,
         checkpoint: checkpoint ? { head: h.context.prevHash.slice() } : null,

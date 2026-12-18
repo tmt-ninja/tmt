@@ -4531,6 +4531,86 @@ test('a question written in the browser is registered and its answer reaches the
   });
 });
 
+for (const landed of [true, false])
+  test(`an answer whose receipt is lost is recorded and asked once on the replacement connection (${landed ? 'landed' : 'never arrived'})`, async () => {
+    test.setTimeout(240_000);
+    await withWorld(async (world) => {
+      const door = await startDoor(world, await freePort());
+      const agent = await world.startAgent('answer-agent');
+      const browser = await pairBrowser(world, 'lost-receipt', { talk: true });
+      world.linkExtensions();
+      const colab = (args: string[], input = '') =>
+        JSON.parse(run(world, world.binaries.colab, [...args, '--json'], input, agent.pane));
+      const created = colab(['page', 'create', '--title', 'Answers', '--structured', '--no-open']);
+      const questions = ['First question', 'Second question'].map((title) => ({
+        id: crypto.randomUUID(),
+        title,
+      }));
+      colab(
+        ['block', 'batch', created.pageId, '--file', '-'],
+        JSON.stringify(
+          questions.map(({ id, title }) => ({
+            op: 'insert',
+            id,
+            type: 'question',
+            text: title,
+            props: { kind: 'single', choices: ['Yes', 'No'], description: 'Why it matters.' },
+          })),
+        ),
+      );
+      // The first append of the page loses its receipt, with or without reaching the serve.
+      let lost = 0;
+      const page = await browser.context.newPage();
+      await page.routeWebSocket(/\/sync/, (ws) => {
+        const server = ws.connectToServer();
+        let withheld: string | undefined;
+        ws.onMessage((message) => {
+          const frame = typeof message === 'string' ? JSON.parse(message) : undefined;
+          if (frame?.type === 'append' && lost === 0) {
+            lost++;
+            withheld = frame.seq;
+            if (!landed) return;
+          }
+          server.send(message);
+        });
+        server.onMessage((message) => {
+          const frame = typeof message === 'string' ? JSON.parse(message) : undefined;
+          if (frame?.type === 'receipt' && frame.seq === withheld) return;
+          ws.send(message);
+        });
+      });
+      await page.goto(new URL(created.path, `${door.address}/`).href);
+      const answer = async ({ id }: { id: string }) => {
+        const card = page.locator(`[data-block-id="${id}"]`);
+        await card.getByLabel('Yes', { exact: true }).check();
+        await card.getByRole('button', { name: 'Send' }).click();
+        await expect(card.getByRole('button', { name: 'Change answer' })).toBeVisible({
+          timeout: 45_000,
+        });
+        await expect(card.getByRole('alert')).toHaveCount(0);
+      };
+      const comments = () =>
+        (
+          colab(['threads', created.pageId]).threads as { comments: { questionId?: string }[] }[]
+        ).flatMap((thread) => thread.comments.map((comment) => comment.questionId));
+      await answer(questions[0]!);
+      // The receipt is waited for 10 seconds; then the page reconnects, settles and asks.
+      await until(
+        () => agent.received().length === 1,
+        'the first answer reached the agent',
+        45_000,
+      );
+      expect(lost).toBe(1);
+      expect(comments()).toEqual([questions[0]!.id]);
+      // The page was never reloaded and still answers.
+      await answer(questions[1]!);
+      await until(() => agent.received().length === 2, 'the second answer reached the agent');
+      expect(comments().sort()).toEqual(questions.map(({ id }) => id).sort());
+      expect(agent.received()[0]!.message).toContain('Answer to “First question”: Yes');
+      expect(agent.received()[1]!.message).toContain('Answer to “Second question”: Yes');
+    });
+  });
+
 test('short question answer keys cannot change the blocks on the page', async () => {
   await withWorld(async (world) => {
     const door = await startDoor(world, await freePort());
