@@ -187,7 +187,7 @@ Text, including HTML-shaped text, and PDFs are download-only and never rendered 
 raster previews. The native and browser detectors share `vectors/attachment-media-type-v1.json`.
 
 On Send the browser allocates the message ID once, then for each chip seals the asset
-under that ID (message revision 1), freezes it with the message fence (the membership head, epoch and author; see [attachment-v1](attachment-v1.md)) as its base,
+under that ID (message revision 1), freezes it with the message fence (the page head, epoch and author; see [attachment-v1](attachment-v1.md)) as its base,
 and runs `begin`, ordered `part`s and `commit`; progress is per chip and a failed Send
 leaves the text and the other chips as they are. `refused` outcomes (including a
 backend limit) never took effect and are retried only by an explicit action. A thrown
@@ -550,6 +550,17 @@ policy (creating a page appends its first `page.share`). Every other operation (
 `device.revoke`, `bridge.add`) is not page-scoped, even when its payload lists pages: it can change who or
 what a writer is. A rule that asks whether a statement can touch a page reads its page scope from the
 payload, and an operation that is not listed here as page-scoped is treated as touching every page.
+
+**Page head (#8178).** A page's head is the last statement that is not page-scoped to another page: its
+revision and statement hash. The page's creation, sharing, history, retention, archive and epoch
+statements move it, and so does every `member.*`, `link.*`, `device.revoke` and `bridge.add`, whatever
+pages it lists. Creating another page, or a statement that names only that page, does not, so a session that has not heard of it holds the same page head.
+The log head is the last statement of any kind. What binds a page to its membership binds the page
+head: the page `revision`, the attachment base and message fence, and the revision a writer cites. A
+writer seals an update, checkpoint or fold, and names as a publication manifest's `membershipHead`, the
+page head of the log it verified; when that is more than 256 revisions behind the log head, it uses the
+log head instead. Citing grants nothing: whether a writer may write is read from the latest log, below.
+`vectors/page-head-v1.json` holds the rule for both implementations.
 
 The root owner is implicit, not an assignable member role; v1 has no co-owner
 or signing delegation. Every log statement is produced and signed by the owner's
@@ -5382,7 +5393,7 @@ and resume replays no object-channel operations.
 An admission check or catchup that cannot read the store because SQLite stays busy or locked past
 its 2 s timeout answers `RESYNC_REQUIRED`, never `DENIED` (#2956): it says nothing about the
 device, and the client resyncs. A refusal the store answered keeps its code.
-An append that cites an earlier membership revision than the head is admitted when every membership
+An owner device's or link session's append that cites an earlier membership revision than the log head is admitted when every membership
 statement after the cited revision, up to the head, is page-scoped (see Page scope under the
 statement table) and names a page other than the append's own: a page created or shared elsewhere
 changes nothing for this page or this writer, and every authority fact (revocation, chain, role, page
@@ -5391,11 +5402,12 @@ names this page or is not page-scoped, leaves the append stale, and it answers `
 never `DENIED` (#4088): the session's view is out of date, which says nothing about the device. A
 window of more than 256 statements also answers `RESYNC_REQUIRED`. A revision the head has not
 reached is `DENIED`, and so is one before the device certificate's own `membershipRevision`
-(#4103). The refusal stores nothing. The owner browser keeps no copy of this rule: it retries the exact
+(#4103). The device, link, role and epoch checks never use the cited revision: a revoked device, a
+removed link or an ended epoch is refused although the write cites a revision from before it. The refusal stores nothing. The owner browser keeps no copy of this rule: it retries the exact
 bytes of an interrupted own append, sends nothing again when its catch-up shows those bytes already
 at the stream's head (the receipt was lost), and drops one only when the serve answers
-`RESYNC_REQUIRED` after the session has caught up past the revision the entry cites, because the
-signed header cannot change; it then seals the next write under the head it caught up to.
+`RESYNC_REQUIRED` after the revision the session would now cite has moved past the entry's, because the
+signed header cannot change; it then seals the next write under that newer revision.
 A receipt that does not arrive within 10 seconds replaces the connection instead of ending the page;
 the interrupted write is settled there by the same rule, once, before its sender is told.
 A write whose connection is replaced, at any step and whatever that step failed with, finishes on
@@ -7652,10 +7664,10 @@ five-second EOF deadline. Invalid UTF-8, capacity, stale-base and inactive-page 
 reject without mutating page content. The browser Save below is the same preparation and commit with a different front door.
 
 The opaque `revision` is `v1:` plus lowercase hex SHA-256 of framed domain
-`tmt-colab-page-revision-v1`, space, page, decimal membership revision, head hash,
+`tmt-colab-page-revision-v1`, space, page, decimal page-head revision, page-head hash,
 decimal epoch and serialized ordered namespace-cut payloads. It fences content
-appends as well as membership/epoch/checkpoint changes; it is not the membership
-revision alone. With an expected token, a mismatch returns `COLAB_STALE_BASE`.
+appends as well as epoch/checkpoint changes and the membership changes that can concern the page;
+it is not the membership revision alone, and a page created elsewhere leaves it as it is. With an expected token, a mismatch returns `COLAB_STALE_BASE`.
 Without one, the write captures its base when it starts. Commit rechecks that
 same base in a writer transaction, never silently rebasing a replacement.
 All failures exit 1. JSON errors use the extension's `{error:{code,message}}` shape.
@@ -8262,7 +8274,9 @@ reject explicit null for optional `nativeEvidence`. IDs/counters/hashes reuse th
 canonical UUIDv4, space ID, positive-u64 decimal, lowercase hex32 and base64url rules.
 The manifest is `{version:1,operationId,spaceId,pageId,epoch,streamId,kind:"content"|"own",
 membershipHead:{revision,statementHash},baseRevision,entries,packetBytes,packetHash}` plus
-optional `{sourceSha256,memoryLimit,chainHash}` native evidence.
+optional `{sourceSha256,memoryLimit,chainHash}` native evidence. `membershipHead` is the revision the
+writer cites and its statement hash (see Page head), and the commit refuses any other as
+`COLAB_STALE_BASE`.
 `baseRevision` is `v1:` plus
 lowercase hex32. Each entry is `{namespace,seq,envelopeHash,envelopeBytes}` with
 `namespace` equal to the manifest `kind`; a job never mixes namespaces;
@@ -8809,7 +8823,7 @@ writable page, not the base). It asks `status` first, begins only an unobserved 
 and then the `meta.attachments` change bound to the sealed source digest, each through the single
 writer. Progress is read from the page and the backend, never remembered, so a retry never uploads
 or publishes twice. The captured base is the page's content: its content streams, epoch and
-membership head. A comment or an agent's answer moves the page revision and not the base, so it
+page head. A comment or an agent's answer moves the page revision and not the base, so it
 refuses nothing. A browser's upload to the document names the same base, computed from its own
 admitted streams (`contentToken` in `vectors/attachment-v1.json`). A page edited after sealing, at any step before the list is
 published, is a terminal `COLAB_STALE_BASE`: the serve discards the uploaded original, disposes the

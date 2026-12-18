@@ -403,7 +403,7 @@ func (p *PageSnapshot) streamCuts() []colabmodel.StreamCut {
 
 // ContentRevision names the page as Revision does, leaving out what people
 // and agents say about it: it moves with the content of any writer, the epoch
-// and the membership head, and not with a comment or an answer. A stream that
+// and the page head, and not with a comment or an answer. A stream that
 // never wrote content is left out, so a device's first comment changes nothing.
 func (p *PageSnapshot) ContentRevision() (string, error) {
 	var cuts []colabmodel.StreamCut

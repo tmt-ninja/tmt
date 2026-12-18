@@ -1,0 +1,101 @@
+{
+  "version": 1,
+  "statements": [
+    {
+      "operation": "member.add",
+      "page": null,
+      "payload": "{\"memberId\":\"60000000-0000-4000-8000-000000000002\",\"role\":\"viewer\",\"signKey\":\"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo\",\"encKey\":\"2e7FcRXqJ0M5fBj8zvbAQiR88-ty-6ipW8tyMr0xiH4\",\"pages\":[\"60000000-0000-4000-8000-000000000001\"]}"
+    },
+    {
+      "operation": "member.role",
+      "page": null,
+      "payload": "{\"memberId\":\"60000000-0000-4000-8000-000000000002\",\"role\":\"editor\",\"cuts\":[]}"
+    },
+    {
+      "operation": "member.remove",
+      "page": null,
+      "payload": "{\"memberId\":\"60000000-0000-4000-8000-000000000002\",\"cuts\":[]}"
+    },
+    {
+      "operation": "link.add",
+      "page": null,
+      "payload": "{\"linkId\":\"60000000-0000-4000-8000-000000000002\",\"role\":\"viewer\",\"linkSignKey\":\"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo\",\"linkEncKey\":\"2e7FcRXqJ0M5fBj8zvbAQiR88-ty-6ipW8tyMr0xiH4\",\"pages\":[\"60000000-0000-4000-8000-000000000001\"]}"
+    },
+    {
+      "operation": "link.remove",
+      "page": null,
+      "payload": "{\"linkId\":\"60000000-0000-4000-8000-000000000002\",\"cuts\":[]}"
+    },
+    {
+      "operation": "device.revoke",
+      "page": null,
+      "payload": "{\"deviceId\":\"60000000-0000-4000-8000-000000000002\",\"cuts\":[]}"
+    },
+    {
+      "operation": "bridge.add",
+      "page": null,
+      "payload": "{\"machineId\":\"60000000-0000-4000-8000-000000000002\",\"machineSignKey\":\"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo\",\"encKey\":\"2e7FcRXqJ0M5fBj8zvbAQiR88-ty-6ipW8tyMr0xiH4\",\"pages\":[\"60000000-0000-4000-8000-000000000001\"]}"
+    },
+    {
+      "operation": "epoch.advance",
+      "page": "60000000-0000-4000-8000-000000000001",
+      "payload": "{\"pageId\":\"60000000-0000-4000-8000-000000000001\",\"epoch\":\"2\",\"cuts\":[],\"baseline\":{\"pageId\":\"60000000-0000-4000-8000-000000000001\",\"epoch\":\"2\",\"sourceDigest\":\"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE\",\"baselineCommitment\":\"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE\",\"title\":\"Page\",\"objectEnvelopeHash\":\"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE\",\"membershipRevision\":\"3\"},\"wraps\":[]}"
+    },
+    {
+      "operation": "page.share",
+      "page": "60000000-0000-4000-8000-000000000001",
+      "payload": "{\"pageId\":\"60000000-0000-4000-8000-000000000001\",\"mode\":\"private\",\"epoch\":\"1\"}"
+    },
+    {
+      "operation": "page.history",
+      "page": "60000000-0000-4000-8000-000000000001",
+      "payload": "{\"pageId\":\"60000000-0000-4000-8000-000000000001\",\"mode\":\"current\"}"
+    },
+    {
+      "operation": "retention.set",
+      "page": "60000000-0000-4000-8000-000000000001",
+      "payload": "{\"pageId\":\"60000000-0000-4000-8000-000000000001\",\"days\":30}"
+    },
+    {
+      "operation": "page.archive",
+      "page": "60000000-0000-4000-8000-000000000001",
+      "payload": "{\"pageId\":\"60000000-0000-4000-8000-000000000001\"}"
+    },
+    {
+      "operation": "page.unarchive",
+      "page": "60000000-0000-4000-8000-000000000001",
+      "payload": "{\"pageId\":\"60000000-0000-4000-8000-000000000001\"}"
+    },
+    {
+      "operation": "page.delete",
+      "page": "60000000-0000-4000-8000-000000000001",
+      "payload": "{\"pageId\":\"60000000-0000-4000-8000-000000000001\"}"
+    }
+  ],
+  "citations": [
+    {
+      "name": "the page head is the log head",
+      "head": "7",
+      "pageHead": "7",
+      "cited": "7"
+    },
+    {
+      "name": "another page was created since",
+      "head": "8",
+      "pageHead": "7",
+      "cited": "7"
+    },
+    {
+      "name": "the page head is at the edge of the window",
+      "head": "263",
+      "pageHead": "7",
+      "cited": "7"
+    },
+    {
+      "name": "the page head is outside the window",
+      "head": "264",
+      "pageHead": "7",
+      "cited": "264"
+    }
+  ]
+}

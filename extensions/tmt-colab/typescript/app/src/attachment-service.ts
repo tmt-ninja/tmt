@@ -238,10 +238,10 @@ export class AttachmentService implements AttachmentBinding {
   async #seal(input: AttachmentInput, target: AttachmentTarget, payloadLimit: number) {
     const c = await this.#channel(),
       a = c.admission;
-    requireValue(!a.reader && a.head !== null && a.root !== null);
+    requireValue(!a.reader && a.pageHead !== null && a.root !== null);
     a.validatePage(this.options.sharing);
     const device = a.registration.deviceId,
-      membership = a.head.revision.toString();
+      membership = a.pageHead.revision.toString();
     a.author(device, membership);
     const envelope = await Envelope.seal(
         {

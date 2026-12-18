@@ -114,6 +114,7 @@ function connect(
   const admission = {
     reader: undefined,
     head: { revision: 1n, hash: new Uint8Array(32) },
+    pageHead: { revision: 1n, hash: new Uint8Array(32) },
     root: {},
     space,
     page,
@@ -302,7 +303,25 @@ it('a document attachment is fenced by the content revision, not the page revisi
   expect(edited).toBeInstanceOf(AttachmentStaleError);
 });
 
-it('a message attachment is fenced by the membership head, not the page revision', async () => {
+it('an upload to a page far behind the log cites the page head, which the serve compares (#8178)', async () => {
+  const { service, admission } = await fixture();
+  // Outside the append window a write cites the log head; an upload never does.
+  admission.head = { revision: 300n, hash: new Uint8Array(32).fill(9) };
+  const { original } = await service.upload(input(), { kind: 'message', messageId }, () => {});
+  expect(original.descriptor.membershipRevision).toBe('1');
+  expect(original.base).toBe(
+    await attachment.messageFence({
+      space,
+      page,
+      epoch: '1',
+      membershipRevision: '1',
+      membershipHash: new Uint8Array(32),
+      author: device,
+    }),
+  );
+});
+
+it('a message attachment is fenced by the page head, not the page revision', async () => {
   let revision = `v1:${hex(64)}`;
   const fx = await fixture({ revision: () => revision });
   const { service, admission } = fx;
@@ -312,7 +331,7 @@ it('a message attachment is fenced by the membership head, not the page revision
   const moved = await service.publication([stored]).catch((e) => e);
   expect(moved).not.toBeInstanceOf(AttachmentStaleError);
   // A membership change does.
-  admission.head = { revision: 2n, hash: new Uint8Array(32) };
+  admission.pageHead = { revision: 2n, hash: new Uint8Array(32) };
   const failure = await service.publication([stored]).catch((e) => e);
   expect(failure).toBeInstanceOf(AttachmentStaleError);
   expect(failure.attachmentIds).toEqual([stored.original.descriptor.attachmentId]);
@@ -323,7 +342,7 @@ it('the message fence is not a page revision and changes with epoch or membershi
   const stored = await service.upload(input(10), { kind: 'message', messageId }, () => {});
   expect(stored.original.base).toMatch(/^v1:[0-9a-f]{64}$/);
   expect(stored.original.base).not.toBe(`v1:${hex(64)}`);
-  admission.head = { revision: 1n, hash: Uint8Array.from({ length: 32 }, () => 7) };
+  admission.pageHead = { revision: 1n, hash: Uint8Array.from({ length: 32 }, () => 7) };
   const hashMoved = await service.publication([stored]).catch((e) => e);
   expect(hashMoved).toBeInstanceOf(AttachmentStaleError);
 });

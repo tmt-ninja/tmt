@@ -6,7 +6,7 @@ import {
   Envelope,
   requireValue,
 } from '@tmt/colab-client';
-import type { Admission } from './admission.js';
+import { citedRevision, type Admission } from './admission.js';
 import { UPDATE_ENVELOPE_BYTES, type ObjectEntry } from './objects.js';
 
 /** Admission owns fresh issuer/role/lifetime checks; sealing never recreates that policy. */
@@ -20,8 +20,9 @@ export async function sealOwnUpdate(
   author: OwnAuthor,
 ): Promise<ObjectEntry> {
   const a = admission;
-  requireValue(a.root !== null && a.head !== null);
-  await author(a.registration.deviceId, a.head.revision.toString());
+  requireValue(a.root !== null);
+  const membershipRevision = citedRevision(a).toString();
+  await author(a.registration.deviceId, membershipRevision);
   const envelope = await Envelope.seal(
     {
       space: a.space,
@@ -30,7 +31,7 @@ export async function sealOwnUpdate(
       kind: 'update',
       namespace: 'own',
       authorDevice: a.registration.deviceId,
-      membershipRevision: a.head.revision.toString(),
+      membershipRevision,
       streamSeq: String(head.seq + 1n),
       prevHash: head.hash,
     },
@@ -45,8 +46,7 @@ export async function sealOwnUpdate(
   };
 }
 
-/** The membership revision a sealed own entry cites. The serve admits an append only at its current
- * membership head, so an entry that cites an earlier one can never be taken. */
+/** The membership revision a sealed own entry cites. */
 export function sealedRevision(entry: ObjectEntry): bigint {
   const envelope = Envelope.fromBytes(binary(entry.envelope, UPDATE_ENVELOPE_BYTES));
   return decimal(decodeHeader(envelope.header()).context.membershipRevision);

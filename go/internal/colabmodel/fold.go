@@ -85,15 +85,20 @@ type grant struct {
 	revoked         bool
 }
 type Authority struct {
-	Space, Page  string
-	Head         StatementHead
-	Policy       PagePolicy
-	lastRelevant uint64
-	policies     []PagePolicy
-	reductions   []reduction
-	seals        []VerifiedStatement
-	issuers      map[[2]string][]grant
-	revoked      map[string]VerifiedStatement
+	Space, Page string
+	Head        StatementHead
+	// PageHead is the last statement that can concern this page: any but one
+	// confined to another page (statementPage). Creating another page or
+	// changing its share mode leaves it; adding a link, a member or a device
+	// revocation moves it, whatever page it was meant for. A reader that
+	// missed only confined statements still agrees on it.
+	PageHead   StatementHead
+	Policy     PagePolicy
+	policies   []PagePolicy
+	reductions []reduction
+	seals      []VerifiedStatement
+	issuers    map[[2]string][]grant
+	revoked    map[string]VerifiedStatement
 }
 
 // VerifiedLog separates space-wide chain verification from the page-specific
@@ -154,7 +159,7 @@ func (v *VerifiedLog) Fold(page string) (*Authority, error) {
 			return nil, ErrInvalid
 		}
 		if named := statementPage(s.Payload); named == "" || named == page {
-			a.lastRelevant = s.Head.Revision
+			a.PageHead = s.Head
 		}
 		a.Head = s.Head
 		a.policies = append(a.policies, a.Policy)
@@ -181,10 +186,19 @@ func statementPage(payload any) string {
 	}
 }
 
-// UnrelatedSince matches the bounded owner-append window. The verified
+// UnrelatedSince matches the bounded append window. The verified
 // chain is contiguous, so the last relevant revision covers every gap.
 func (a *Authority) UnrelatedSince(cited uint64) bool {
-	return cited > 0 && cited <= a.Head.Revision && a.Head.Revision-cited <= 256 && cited >= a.lastRelevant
+	return cited > 0 && cited <= a.Head.Revision && a.Head.Revision-cited <= 256 && cited >= a.PageHead.Revision
+}
+
+// Citation is the head a writer seals under: the page head, or the log head
+// when the page head is outside the append window.
+func (a *Authority) Citation() PublicationHead {
+	if a.UnrelatedSince(a.PageHead.Revision) {
+		return publicationHead(a.PageHead)
+	}
+	return a.PublicationHead()
 }
 
 func FoldLog(space, page string, owner [32]byte, member OwnerMember, log [][]byte) (*Authority, error) {
@@ -303,7 +317,11 @@ func IssueCertificate(c Certificate, issuerHash, seed [32]byte) (*CertificateCha
 }
 
 func (a *Authority) PublicationHead() PublicationHead {
-	return PublicationHead{strconv.FormatUint(a.Head.Revision, 10), hex.EncodeToString(a.Head.Hash[:])}
+	return publicationHead(a.Head)
+}
+
+func publicationHead(h StatementHead) PublicationHead {
+	return PublicationHead{strconv.FormatUint(h.Revision, 10), hex.EncodeToString(h.Hash[:])}
 }
 
 // RetainedPolicy selects the signed page policy before the next epoch.
@@ -340,7 +358,7 @@ func (a *Authority) Revision(cuts []StreamCut) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	input, err := frame([]byte("tmt-colab-page-revision-v1"), []byte(a.Space), []byte(a.Page), []byte(a.PublicationHead().Revision), a.Head.Hash[:], []byte(epoch), raw)
+	input, err := frame([]byte("tmt-colab-page-revision-v1"), []byte(a.Space), []byte(a.Page), []byte(strconv.FormatUint(a.PageHead.Revision, 10)), a.PageHead.Hash[:], []byte(epoch), raw)
 	if err != nil {
 		return "", err
 	}

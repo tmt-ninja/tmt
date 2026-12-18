@@ -130,9 +130,9 @@ test('an @agent comment on a design-system example becomes a live patch of that 
       .toBe(true);
     expect(sync.size).toBe(2);
 
-    // A membership change elsewhere in the space (a new page) moves every page's revision but no
-    // component's content revision: the follow reads no component page for it (#6179). The next
-    // component edit then reads only that page and the root.
+    // A new page elsewhere in the space changes the page list but no component's content revision:
+    // the follow reads no component page for it (#6179). The next component edit then reads only
+    // that page and the root.
     const answered = heldAnswers;
     const connectionsBefore = syncOpened;
     const membershipAt = Date.now();

@@ -1,7 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { expect, it, vi } from 'vite-plus/test';
 import * as c from '@tmt/colab-client';
-import { Admission, STATEMENT_ENVELOPE_BYTES, ownerOnlyPriorEpochCuts } from '../src/admission.js';
+import {
+  Admission,
+  STATEMENT_ENVELOPE_BYTES,
+  citedRevision,
+  ownerOnlyPriorEpochCuts,
+  statementPage,
+} from '../src/admission.js';
 import { Frames } from '../src/frames.js';
 import { Catchup } from '../src/catchup.js';
 import { Objects } from '../src/objects.js';
@@ -445,6 +451,55 @@ it('reuses a verified statement only for the same bytes, key and head, and skips
     verify.mockRestore();
   }
 });
+it('agrees with the serve on the page a statement is confined to and on the cited revision (#8178)', () => {
+  const vector = JSON.parse(
+    readFileSync(new URL('../../../contracts/vectors/page-head-v1.json', import.meta.url), 'utf8'),
+  ) as {
+    statements: { operation: string; payload: string; page: string | null }[];
+    citations: { name: string; head: string; pageHead: string; cited: string }[];
+  };
+  expect(vector.statements.length).toBeGreaterThanOrEqual(14);
+  for (const { operation, payload, page } of vector.statements)
+    expect(statementPage(c.payload.decode(operation, c.text(payload))), operation).toBe(page);
+  expect(vector.citations.length).toBeGreaterThanOrEqual(4);
+  const at = (revision: string) => ({ revision: BigInt(revision) }) as c.statement.Head;
+  for (const { name, head, pageHead, cited } of vector.citations)
+    expect(citedRevision({ head: at(head), pageHead: at(pageHead) }), name).toBe(BigInt(cited));
+});
+
+it("keeps a page's head and revision when a statement names only another page (#8178)", async () => {
+  // The fixture registration's certificate is valid at this clock.
+  vi.useFakeTimers();
+  vi.setSystemTime(50);
+  const other = '60000000-0000-4000-8000-000000000009';
+  try {
+    // The first statement enrolls the owner; the second changes the history of `v.page` alone.
+    for (const [page, pageHead] of [
+      [v.page, 2n],
+      [other, 1n],
+    ] as const) {
+      records.clear();
+      const open = () => new Admission(v.space, page, '1', root, admission().registration);
+      const a = open();
+      await a.membership(head(), true);
+      const before = await new Objects(a).revision();
+      await a.membership(
+        { ...(await secondHead()), statements: (await secondHead()).statements.slice(1) },
+        true,
+      );
+      expect(a.head!.revision).toBe(2n);
+      expect(a.pageHead!.revision).toBe(pageHead);
+      expect(citedRevision(a)).toBe(pageHead);
+      expect((await new Objects(a).revision()) === before).toBe(page === other);
+      const restored = open();
+      await restored.restore();
+      expect(restored.pageHead).toEqual(a.pageHead);
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it('persists a verified root/log before dependent state, and rejects lower heads/forks', async () => {
   records.clear();
   const a = admission();

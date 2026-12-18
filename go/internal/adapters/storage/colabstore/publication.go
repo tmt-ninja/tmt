@@ -135,7 +135,7 @@ func (s *Store) publish(ctx context.Context, ring *Keyring, base *PageSnapshot, 
 	switch {
 	case !current.Authority.Policy.Writable():
 		out.Code = "COLAB_PAGE_INACTIVE"
-	case !current.same(base) || current.Revision != m.BaseRevision || current.Authority.PublicationHead() != m.Head || strconv.FormatUint(current.Authority.Policy.Epoch, 10) != m.Epoch:
+	case !current.same(base) || current.Revision != m.BaseRevision || current.Authority.Citation() != m.Head || strconv.FormatUint(current.Authority.Policy.Epoch, 10) != m.Epoch:
 		out.Code = "COLAB_STALE_BASE"
 	default:
 		err = capacity(ctx, tx, m.PageID, charge+65536+len(packet), len(objects)+1)

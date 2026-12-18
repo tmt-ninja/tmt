@@ -270,7 +270,7 @@ export class Objects {
   }
   async #token(cuts: string): Promise<string> {
     const a = this.admission,
-      head = a.head;
+      head = a.pageHead;
     requireValue(head !== null);
     const bytes = await digest(
       frame(

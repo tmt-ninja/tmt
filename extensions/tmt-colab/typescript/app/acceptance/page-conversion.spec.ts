@@ -196,9 +196,11 @@ test('a page converts in place and restores retained HTML after counted confirma
       .toBe('New block edited');
     await capture(page, 'edited-block');
     const beforeReferencePage = colab(['page', 'read', created.pageId, '--legacy']);
+    let referenceId: string;
     {
       // The shipped editor on a new blocks page is the reference for the converted page.
       const reference = colab(['page', 'create', '--title', 'Legacy example', '--no-open']);
+      referenceId = reference.pageId;
       const referencePage = await browser.context.newPage();
       await referencePage.goto(new URL(reference.path, `${door.address}/`).href);
       await expect(referencePage.locator('[data-slot="block-doc"]')).toHaveCount(1);
@@ -221,7 +223,15 @@ test('a page converts in place and restores retained HTML after counted confirma
     }
     const afterReferencePage = colab(['page', 'read', created.pageId, '--legacy']);
     expect(afterReferencePage.membershipHead).not.toEqual(beforeReferencePage.membershipHead);
-    expect(afterReferencePage.revision).not.toBe(beforeReferencePage.revision);
+    // Another page leaves this page's revision as it is (#8178).
+    expect(afterReferencePage.revision).toBe(beforeReferencePage.revision);
+    // A share link can concern every page, so it moves the revision even when it is another page's.
+    // The open page has not heard of it, and must still be able to switch back below.
+    colab(['share', 'mode', referenceId, 'link', '--yes']);
+    colab(['share', 'link', 'add', referenceId, '--yes']);
+    expect(colab(['page', 'read', created.pageId, '--legacy']).revision).not.toBe(
+      beforeReferencePage.revision,
+    );
     expect(colab(['block', 'ls', created.pageId]).blocks).toHaveLength(1);
     const dialog = page.getByRole('dialog', { name: 'Switch back to HTML?' });
     const revertAction = await pageAction(page, 'Switch back to HTML…');

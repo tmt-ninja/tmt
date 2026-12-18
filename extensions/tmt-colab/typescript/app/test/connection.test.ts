@@ -296,6 +296,7 @@ it('reuses an admitted zero-entry fold without worker apply or publication', asy
   const first = await open(false, undefined, { retain });
   Object.assign(first.connection.admission, {
     head: { revision: 3n, hash: new Uint8Array(32) },
+    pageHead: { revision: 3n, hash: new Uint8Array(32) },
   });
   provenance.cursors = [
     {

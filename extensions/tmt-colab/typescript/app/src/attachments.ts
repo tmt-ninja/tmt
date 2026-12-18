@@ -208,7 +208,7 @@ export class AdmittedAttachmentRead {
 }
 /** The base this descriptor's creation is fenced by in `snapshot`. A document attachment binds
  * the source it was written against, so it needs the page's content revision; a message attachment
- * binds only its writer and message, so it needs the membership head and epoch it was sealed
+ * binds only its writer and message, so it needs the page head and epoch it was sealed
  * under and nothing a foreign write can move. Mirrors the serve's `objectAuthority`. */
 export async function currentBase(
   d: attachment.AttachmentDescriptor,
@@ -216,13 +216,13 @@ export async function currentBase(
 ): Promise<string> {
   if (d.source.kind === 'document') return snapshot.contentRevision;
   const a = snapshot.admission;
-  requireValue(a.head !== null);
+  requireValue(a.pageHead !== null);
   return attachment.messageFence({
     space: a.space,
     page: a.page,
     epoch: a.epoch,
-    membershipRevision: a.head.revision.toString(),
-    membershipHash: Uint8Array.from(a.head.hash),
+    membershipRevision: a.pageHead.revision.toString(),
+    membershipHash: Uint8Array.from(a.pageHead.hash),
     author: d.authorDevice,
   });
 }
@@ -248,7 +248,7 @@ export async function prepareAttachmentPublication(
       d.page === a.page &&
       d.epoch === a.epoch &&
       d.authorDevice === a.registration.deviceId &&
-      d.membershipRevision === a.head!.revision.toString(),
+      d.membershipRevision === a.pageHead!.revision.toString(),
   );
   a.author(d.authorDevice, d.membershipRevision);
   if (d.source.kind === 'document')
