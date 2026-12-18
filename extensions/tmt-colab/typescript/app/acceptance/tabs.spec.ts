@@ -7,6 +7,7 @@ import {
   annotationInput,
   revokeMachine,
   createPage,
+  expectLive,
   openPage,
   run,
   selectInRenderer,
@@ -118,13 +119,18 @@ test('three tabs on two pages sync edits and annotations, then all lose a revoke
     const a = await openPage(door, browser, first);
     const b = await openPage(door, browser, first);
     const c = await openPage(door, browser, second);
-    for (const tab of [a, b])
-      await expect(
-        tab.frameLocator('iframe').getByRole('heading', { name: 'First page' }),
-      ).toBeVisible();
-    await expect(
-      c.frameLocator('iframe').getByRole('heading', { name: 'Second page' }),
-    ).toBeVisible();
+    for (const [tab, name] of [
+      [a, 'First page'],
+      [b, 'First page'],
+      [c, 'Second page'],
+    ] as const)
+      try {
+        await expect(tab.frameLocator('iframe').getByRole('heading', { name })).toBeVisible();
+      } catch (error) {
+        // Rarely, one of the three is not drawn in time: say where its opening stands.
+        await expectLive(tab, 1_000);
+        throw error;
+      }
 
     await (await pageAction(a, 'Source')).click();
     await a.getByRole('textbox').fill('<h1>Edited in A</h1><p id="quote">Quote A.</p>');
