@@ -267,9 +267,11 @@ export default defineConfig(({ mode }) => ({
       closeBundle() {
         if (mode === 'runtime' || mode === 'reader' || mode === 'module' || mode === 'recovery')
           return;
-        const rendererPath = fileURLToPath(new URL('./dist/renderer.html', import.meta.url));
-        if (!existsSync(rendererPath)) return;
-        writeFileSync(rendererPath, minifyRendererHtml(readFileSync(rendererPath, 'utf8')));
+        for (const name of ['renderer.html', 'mockup-renderer.html']) {
+          const rendererPath = fileURLToPath(new URL(`./dist/${name}`, import.meta.url));
+          if (!existsSync(rendererPath)) continue;
+          writeFileSync(rendererPath, minifyRendererHtml(readFileSync(rendererPath, 'utf8')));
+        }
       },
     },
     {
@@ -395,10 +397,12 @@ function rendererPolicy(
       }
       request.url = '/src/guidance.ts';
     }
-    if (path === '/renderer.html' || /^\/r\/[a-z0-9]+\/x\/colab\/renderer\.html$/.test(path)) {
-      // Mirror the native exact renderer route for mounted protocol fixtures.
+    const rendererMatch =
+      /^(?:\/r\/[a-z0-9]+\/x\/colab)?\/(renderer\.html|mockup-renderer\.html)$/.exec(path);
+    if (rendererMatch) {
+      // Mirror the native exact renderer routes for mounted protocol fixtures.
       // Vite otherwise serves the app fallback at this prefix.
-      request.url = '/renderer.html';
+      request.url = `/${rendererMatch[1]}`;
       response.setHeader('Content-Security-Policy', RENDERER_POLICY);
       response.setHeader('Referrer-Policy', 'no-referrer');
       response.setHeader('X-Content-Type-Options', 'nosniff');

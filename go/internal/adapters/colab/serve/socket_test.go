@@ -63,7 +63,7 @@ func startWithCore(t *testing.T, core string) *fixture {
 	must(t, err)
 	app, err := ReadApp(fstest.MapFS{
 		"index.html":    {Data: []byte(`<head></head><script src="./assets/owner.js"></script>`)},
-		"renderer.html": {Data: []byte("opaque")}, "reader.html": {Data: []byte("<head></head>")},
+		"renderer.html": {Data: []byte("opaque")}, "mockup-renderer.html": {Data: []byte("opaque-mockup")}, "reader.html": {Data: []byte("<head></head>")},
 		"assets/owner.js": {Data: []byte("owner")}, "assets/recovery.js": {Data: []byte("reconnect")}, "assets/app.css": {Data: []byte("body{}")},
 	})
 	must(t, err)

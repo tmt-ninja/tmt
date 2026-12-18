@@ -222,9 +222,34 @@ export type SourceUpdate = 'applied' | 'remount' | 'superseded';
 /** The renderer resolves against the mounted app, at the build's versioned path when the app runs
  * from one (`assets/<version>/`, #7449): the serve lets the browser keep that shell, so a page of
  * many frames reads it once. `moduleUrl` is where this code was loaded from. */
-export function rendererUrl(baseUri: string, moduleUrl: string = import.meta.url): string {
+export function rendererUrl(
+  baseUri: string,
+  moduleUrl: string = import.meta.url,
+  file: 'renderer.html' | 'mockup-renderer.html' = 'renderer.html',
+): string {
   const version = /\/assets\/([0-9a-f]{64})\/[^/]+$/.exec(new URL(moduleUrl).pathname)?.[1];
-  return new URL(version ? `./assets/${version}/renderer.html` : './renderer.html', baseUri).href;
+  return new URL(version ? `./assets/${version}/${file}` : `./${file}`, baseUri).href;
+}
+
+/** Slim opaque mockup shell URL (#8064); mirrors `rendererUrl` at the same versioned path. */
+export function mockupRendererUrl(baseUri: string, moduleUrl: string = import.meta.url): string {
+  return rendererUrl(baseUri, moduleUrl, 'mockup-renderer.html');
+}
+
+/**
+ * Whether an inline mockup preview needs the full `renderer.html` shell (139 KB `pageUi` CSS and
+ * `tmt-icon` element) rather than the slim `mockup-renderer.html` shell (#8064). Fails toward the
+ * full shell whenever the source may use Colab page-UI classes/scope, `<tmt-icon>`, scripts,
+ * inline handlers, or Colab UI without a pinned design system.
+ */
+export function usesColabPageUi(source: string, hasPinnedDesign: boolean): boolean {
+  if (
+    /<script|\bon[a-z]+\s*=|<tmt-icon\b|class(?:Name)?\s*=\s*(?:"[^"]*\btmt-(?:ui|brand)-|'[^']*\btmt-(?:ui|brand)-|tmt-(?:ui|brand)-)|\bdata-tmt-ds-scope\b|\btmt-starter\b/i.test(
+      source,
+    )
+  )
+    return true;
+  return !hasPinnedDesign && /tmt-ui-|<tmt-icon|tmt-starter/i.test(source);
 }
 
 /** Only plaintext HTML and render metadata enter the opaque frame. Page scripts
@@ -1972,7 +1997,10 @@ export async function mountRenderer(
       [channel.port2],
     );
   };
-  frame.src = rendererUrl(base);
+  const useSlimMockup =
+    options.inlinePreview === true &&
+    !usesColabPageUi(source, Boolean(options.designSystem && namesDesignSystem(source)));
+  frame.src = useSlimMockup ? mockupRendererUrl(base) : rendererUrl(base);
   // Preserve the current offset through replacement, without replaying an older
   // offset when a later height report arrives after the person has scrolled.
   const scroll =

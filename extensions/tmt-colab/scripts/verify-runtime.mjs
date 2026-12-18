@@ -56,6 +56,7 @@ if (assets.some((file) => file.endsWith('.wasm'))) throw new Error('Unexpected W
 const binderBytes = readFileSync(join(directory, 'assets/colab-standalone-binder.js'));
 for (const bytes of [
   readFileSync(join(directory, 'renderer.html')),
+  readFileSync(join(directory, 'mockup-renderer.html')),
   binderBytes,
   ...chunks.map(({ bytes }) => bytes),
 ]) {
