@@ -14,9 +14,6 @@ const cases = vectors.cases.filter((candidate) => candidate.scope === 'parser');
 const module = '/src/questions.ts';
 const results = new Map<string, QuestionInspection>();
 
-// One setup serves every test of this file: they run in order on one worker (#8192).
-test.describe.configure({ mode: 'default' });
-
 test.beforeAll(async ({ browser }) => {
   const page = await browser.newPage();
   await page.goto('/');

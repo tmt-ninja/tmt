@@ -11,9 +11,6 @@ import { readFrameStyle } from './frame-style.js';
 import { servePageRuntime } from './page-runtime.js';
 import { chooseTheme } from '../test/shell-menu.js';
 
-// One setup serves every test of this file: they run in order on one worker (#8192).
-test.describe.configure({ mode: 'default' });
-
 let capture: Server;
 let origin: string;
 const requests: string[] = [];
