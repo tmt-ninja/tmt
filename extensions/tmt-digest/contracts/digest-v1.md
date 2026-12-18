@@ -117,7 +117,7 @@ Each row contains:
 
 `autoCaps` (`{maxWaitMs, maxCount}`, the caps in force) is an additive field on `auto` rows only.
 
-`dueCount` is the nullable number of held messages Core can currently offer. Answered messages, policy holds and ineligible priorities can leave this at zero even with a nonempty queue.
+`dueCount` is the nullable number of held messages Core can currently offer. Answered messages, policy holds and ineligible priorities can leave this at zero even with a nonempty queue. Quiet replies alone give zero. They count when they can join a batch opened by another eligible item.
 
 `delivery` adds `{state, reason, failingSinceMs, limitMs}`. The limit is `intervalMs` for interval mode, `autoCaps.maxWaitMs` for auto and null for off. Read the first matching condition below. An empty reason is `""`.
 

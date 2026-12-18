@@ -353,6 +353,11 @@ func TestQuietReplyJoinsOrdinaryHeldReplyWithoutChangingReplay(t *testing.T) {
 	if _, hint, err := service.SubmitResponseWithHint(ctx, ordinary, nil); err != nil || hint != nil {
 		t.Fatalf("ordinary held final: %+v %v", hint, err)
 	}
+	// Once the hold expires, the ordinary reply can carry the quiet one.
+	stats, err := store.ReadStats(ctx, core.DigestIdentityQuery{IdentityIDs: []core.IdentityID{query.IdentityID}, NowMs: 30001})
+	if err != nil || len(stats) != 1 || stats[0].HeldCount != 2 || stats[0].DueCount != 2 {
+		t.Fatalf("mixed idle batch: %+v %v", stats, err)
+	}
 	before := noticeChanges(t, store)
 	if _, hint, err := service.SubmitQuietResponseWithHint(ctx, ordinary, nil); err != nil || hint != nil {
 		t.Fatalf("quiet replay of ordinary final: %+v %v", hint, err)

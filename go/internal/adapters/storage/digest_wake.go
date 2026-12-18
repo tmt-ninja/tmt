@@ -57,6 +57,8 @@ func (s *Storage) WakePending(ctx context.Context, id core.IdentityID) (bool, er
 	return err == nil && pending, err
 }
 
+const digestOpensIdle = `NOT (i.source='result' AND EXISTS(SELECT 1 FROM quiet_responses q WHERE q.request_id=i.request_id))`
+
 // DigestHeldWakes is a flush preflight. Quiet replies can join a batch or
 // turn boundary but cannot open an idle delivery by themselves.
 func (s *Storage) DigestHeldWakes(ctx context.Context, q core.DigestDueQuery) (bool, error) {
@@ -67,7 +69,7 @@ func (s *Storage) DigestHeldWakes(ctx context.Context, q core.DigestDueQuery) (b
 	err := s.transact(ctx, true, func(r records) error {
 		return r.one(`SELECT EXISTS(SELECT 1 FROM focus_items i JOIN request_attempts a USING(request_id)
 			WHERE i.identity_id=?1 AND i.checklist_id IS NULL AND a.retention_expires_at_ms>?2
-			AND NOT (i.source='result' AND EXISTS(SELECT 1 FROM quiet_responses q WHERE q.request_id=i.request_id)))`,
+			AND `+digestOpensIdle+`)`,
 			q.IdentityID, int64(q.NowMs)).Scan(&wakes)
 	})
 	return err == nil && wakes, err

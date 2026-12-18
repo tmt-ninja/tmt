@@ -105,6 +105,9 @@ func (s *requestSession) flushChecklist(ctx context.Context, in flushInput, now 
 		return nil, err
 	}
 	if !wakes {
+		// A pending orchestration wake can reach this preflight even
+		// when the only held references are quiet replies.
+		doc["state"] = "nothing_due"
 		return doc, nil
 	}
 	input := digest.ClaimInput{IdentityID: in.IdentityID, Opportunity: core.DigestOpportunityIdle, NowMs: now}

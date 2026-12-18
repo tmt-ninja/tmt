@@ -131,6 +131,10 @@ reason and ends this member's offers for the invocation. A later tick may
 deliver independent arrivals under the ordinary due and readiness rules.
 No timer, status read or elapsed duration authorizes replay.
 
+Quiet replies alone do not open an idle delivery. They stay held for a turn
+boundary or another eligible item. A quiet-only flush returns `nothing_due`
+and the recorded decision clears the previous failure period.
+
 Held counts include active sealed items. A live claim can therefore leave
 the due count at zero even with later arrivals. When Core answers `nothing_due`
 and the minute still has time, the tick checks the current due count. A

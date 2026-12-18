@@ -95,9 +95,13 @@ func (read *digestEligibilityReader) eligibility(r records, identity *core.Ident
 	return e, err
 }
 
+func (e digestEligibility) selectedFrom() string {
+	return " FROM focus_items i JOIN request_attempts a USING(request_id) WHERE " + e.pending + " AND (" + e.selection + ")"
+}
+
 func digestSelectedCount(r records, id core.IdentityID, e digestEligibility, now uint64) (core.DigestDue, error) {
 	var count core.DigestDue
-	err := r.one("SELECT COUNT(*),COALESCE(MAX(i.sequence),0) FROM focus_items i JOIN request_attempts a USING(request_id) WHERE "+e.pending+" AND ("+e.selection+")",
+	err := r.one("SELECT COUNT(*),COALESCE(MAX(i.sequence),0)"+e.selectedFrom(),
 		id, e.through, now).Scan(&count.HeldCount, &count.ThroughSequence)
 	return count, err
 }
@@ -145,13 +149,15 @@ func (read *digestEligibilityReader) stats(r records, identity *core.Identity, c
 	if err != nil {
 		return stats, err
 	}
-	count, err := digestSelectedCount(r, id, eligible, now)
+	// A quiet result may ride with an eligible idle batch, but cannot
+	// open one. Keep the full selection available to turn-boundary claims.
+	err = r.one("SELECT CASE WHEN MAX("+digestOpensIdle+") THEN COUNT(*) ELSE 0 END"+eligible.selectedFrom(),
+		id, eligible.through, now).Scan(&stats.DueCount)
 	if err != nil {
 		return stats, err
 	}
-	stats.DueCount = count.HeldCount
 	switch {
-	case count.HeldCount > 0:
+	case stats.DueCount > 0:
 		stats.NextEligibleAtMs = &now
 	case view.HeldCount > 0:
 		if eligible.priorities {

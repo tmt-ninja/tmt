@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -266,6 +267,10 @@ func TestDigestAPIClaimsExactHeldRequestAndFlushRefusesOffline(t *testing.T) {
 		if due, err := session.store.MarkDue(t.Context(), core.DigestDueQuery{IdentityID: sender, NowMs: now}); err != nil || due.HeldCount != 1 {
 			t.Fatalf("quiet due item: %+v %v", due, err)
 		}
+		stats := call(t, "digest.stats.show", fmt.Sprintf(`{"identities":[%q]}`, sender))
+		if stats.Status != 0 || !strings.Contains(string(stats.Body), `"heldCount":1,`) || !strings.Contains(string(stats.Body), `"dueCount":0,`) || !strings.Contains(string(stats.Body), `"nextEligibleAtMs":null`) {
+			t.Errorf("quiet reply must stay held without an idle opportunity: %s", stats.Body)
+		}
 		// A relative PATH entry makes readiness fail at executable lookup.
 		// The quiet-only flush must return before either readiness path.
 		t.Chdir(t.TempDir())
@@ -274,26 +279,36 @@ func TestDigestAPIClaimsExactHeldRequestAndFlushRefusesOffline(t *testing.T) {
 		if err := os.WriteFile("tmux", []byte("#!/bin/sh\nexit 97\n"), 0700); err != nil {
 			t.Fatal(err)
 		}
-		cursor, usage, err := session.store.ReadChangeCursors(t.Context())
-		if err != nil {
-			t.Fatal(err)
-		}
-		beforePending, err := session.store.WakePending(t.Context(), sender)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, busy := range []bool{false, true} {
-			got := call(t, "digest.checklist.flush", fmt.Sprintf(`{"identityId":%q,"whenBusy":%t}`, sender, busy))
-			if got.Status != 0 || !strings.Contains(string(got.Body), `"state":"not_idle"`) {
-				t.Fatalf("quiet flush (whenBusy=%t) = %s", busy, got.Body)
+		checkFlush := func(beforePending bool) {
+			t.Helper()
+			cursor, usage, err := session.store.ReadChangeCursors(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, busy := range []bool{false, true} {
+				got := call(t, "digest.checklist.flush", fmt.Sprintf(`{"identityId":%q,"whenBusy":%t}`, sender, busy))
+				if got.Status != 0 || !strings.Contains(string(got.Body), `"state":"nothing_due"`) {
+					t.Errorf("quiet flush (pending=%t, whenBusy=%t) = %s", beforePending, busy, got.Body)
+				}
+			}
+			after, afterUsage, err := session.store.ReadChangeCursors(t.Context())
+			pending, pendingErr := session.store.WakePending(t.Context(), sender)
+			if err != nil || pendingErr != nil || pending != beforePending || after != cursor || afterUsage != usage {
+				t.Fatalf("quiet flush moved cursor or removed pending wake: %d/%d -> %d/%d, pending %t, %v %v",
+					cursor, usage, after, afterUsage, pending, err, pendingErr)
 			}
 		}
-		after, afterUsage, err := session.store.ReadChangeCursors(t.Context())
-		pending, pendingErr := session.store.WakePending(t.Context(), sender)
-		if err != nil || pendingErr != nil || pending != beforePending || after != cursor || afterUsage != usage {
-			t.Fatalf("quiet flush moved cursor or removed pending wake: %d/%d -> %d/%d, pending %t, %v %v",
-				cursor, usage, after, afterUsage, pending, err, pendingErr)
+		checkFlush(false)
+		// A pending orchestration wake bypasses the ordinary zero-due shortcut.
+		db, err := sql.Open("sqlite", root.Database)
+		if err != nil {
+			t.Fatal(err)
 		}
+		defer db.Close()
+		if _, err := db.ExecContext(t.Context(), "INSERT INTO orchestration_pending_wakes(identity_id,released_classes,released_at_ms) VALUES (?,1,?)", sender, now); err != nil {
+			t.Fatal(err)
+		}
+		checkFlush(true)
 		got := call(t, "digest.checklist.claim", fmt.Sprintf(`{"identityId":%q,"opportunity":"turn_boundary"}`, sender))
 		if got.Status != 0 || !strings.Contains(string(got.Body), `"claimed":true`) ||
 			!strings.Contains(string(got.Body), string(in.RequestID)) || !strings.Contains(string(got.Body), answer) {
