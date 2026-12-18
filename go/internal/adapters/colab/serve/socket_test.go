@@ -1542,7 +1542,9 @@ func TestImageRechecksReuseOneFoldUntilThePageOrDeviceChanges(t *testing.T) {
 	base, err := f.owner.Read(ctx, id(1))
 	f.writer.Unlock()
 	must(t, err)
-	must(t, nativePage{f.Server}.PublishProof(ctx, colabmodel.AttachmentPublication{Version: 1, Kind: "attachment-publication", SpaceID: d.Space, PageID: d.Page, Epoch: d.Epoch, SenderDevice: d.AuthorDevice, MembershipRevision: d.MembershipRevision, AttachmentID: d.AttachmentID, DescriptorHash: fmt.Sprintf("%x", h), Source: d.Source, BaseRevision: base.Revision}))
+	cut, err := nativePage{f.Server}.Capture(ctx, id(1))
+	must(t, err)
+	must(t, nativePage{f.Server}.PublishProof(ctx, cut.Writer.Base, colabmodel.AttachmentPublication{Version: 1, Kind: "attachment-publication", SpaceID: d.Space, PageID: d.Page, Epoch: d.Epoch, SenderDevice: d.AuthorDevice, MembershipRevision: d.MembershipRevision, AttachmentID: d.AttachmentID, DescriptorHash: fmt.Sprintf("%x", h), Source: d.Source, BaseRevision: base.Revision}))
 	c := f.dial(t, 4, "colab-commit-position-v1")
 	f.send(t, c, "blocks", object{"operationId": id(83), "ops": []any{}, "attachments": colabmodel.DocumentAttachmentChange{Set: []colabmodel.AttachmentDescriptor{d}}})
 	if got := receive(t, c, "blocksresult"); got["state"] != "committed" {

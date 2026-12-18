@@ -12,11 +12,12 @@ import (
 
 // Page is the publication boundary owned by the page fold. Capture must
 // authenticate the live writable page and current writer. Both writes compare
-// the supplied revision atomically and return nil only on a committed outcome.
+// the supplied base atomically, refuse another with ErrStale, and return nil
+// only on a committed outcome.
 type Page interface {
 	Capture(context.Context, string) (Cut, error)
-	PublishProof(context.Context, model.AttachmentPublication) error
-	PublishList(ctx context.Context, page, revision string, source [32]byte, change model.DocumentAttachmentChange) error
+	PublishProof(ctx context.Context, base string, proof model.AttachmentPublication) error
+	PublishList(ctx context.Context, page, base string, source [32]byte, change model.DocumentAttachmentChange) error
 }
 
 // Cut contains only verified own-stream proofs. A descriptor by itself is
@@ -50,7 +51,7 @@ func (c Cut) find(id string) (model.AttachmentDescriptor, bool) {
 }
 
 func (c Cut) current(d model.AttachmentDescriptor, base string) error {
-	if c.Writer.Revision != base || hex.EncodeToString(c.Writer.SourceDigest[:]) != d.Source.SourceDigest {
+	if c.Writer.Base != base || hex.EncodeToString(c.Writer.SourceDigest[:]) != d.Source.SourceDigest {
 		return ErrStale
 	}
 	if c.Writer.Context != d.Context() {
@@ -59,13 +60,13 @@ func (c Cut) current(d model.AttachmentDescriptor, base string) error {
 	return nil
 }
 
-func proof(u Upload) (model.AttachmentPublication, error) {
+func proof(u Upload, revision string) (model.AttachmentPublication, error) {
 	d := u.descriptor
 	h, err := d.Hash()
 	if err != nil {
 		return model.AttachmentPublication{}, err
 	}
-	p := model.AttachmentPublication{Version: 1, Kind: "attachment-publication", SpaceID: d.Space, PageID: d.Page, Epoch: d.Epoch, SenderDevice: d.AuthorDevice, MembershipRevision: d.MembershipRevision, AttachmentID: d.AttachmentID, DescriptorHash: hex.EncodeToString(h[:]), Source: d.Source, BaseRevision: u.base}
+	p := model.AttachmentPublication{Version: 1, Kind: "attachment-publication", SpaceID: d.Space, PageID: d.Page, Epoch: d.Epoch, SenderDevice: d.AuthorDevice, MembershipRevision: d.MembershipRevision, AttachmentID: d.AttachmentID, DescriptorHash: hex.EncodeToString(h[:]), Source: d.Source, BaseRevision: revision}
 	return p, p.Matches(d)
 }
 
@@ -200,11 +201,11 @@ func (x *slot) publish(ctx context.Context, page Page, c *Client, u Upload) erro
 			return failed(err)
 		}
 		clear(plain)
-		p, err := proof(u)
+		p, err := proof(u, cut.Writer.Revision)
 		if err != nil {
 			return err
 		}
-		if err = page.PublishProof(ctx, p); err != nil {
+		if err = page.PublishProof(ctx, u.base, p); err != nil {
 			return err
 		}
 		cut, err = page.Capture(ctx, x.Page)
@@ -215,9 +216,9 @@ func (x *slot) publish(ctx context.Context, page Page, c *Client, u Upload) erro
 			return ErrUnavailable
 		}
 	}
-	// The proof advances the own stream. Use the new revision for the list
-	// write, but never re-author a descriptor over changed source bytes.
-	if err = cut.current(d, cut.Writer.Revision); err != nil {
+	// The proof advances the own stream, which is no change to the content.
+	// Never list a descriptor over content other than it was sealed for.
+	if err = cut.current(d, u.base); err != nil {
 		return err
 	}
 	change := model.DocumentAttachmentChange{Set: []model.AttachmentDescriptor{d}}
@@ -230,5 +231,5 @@ func (x *slot) publish(ctx context.Context, page Page, c *Client, u Upload) erro
 	if _, err = change.Apply(cut.Listed); err != nil {
 		return err
 	}
-	return page.PublishList(ctx, x.Page, cut.Writer.Revision, cut.Writer.SourceDigest, change)
+	return page.PublishList(ctx, x.Page, u.base, cut.Writer.SourceDigest, change)
 }

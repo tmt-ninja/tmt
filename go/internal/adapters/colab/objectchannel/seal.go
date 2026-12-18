@@ -25,7 +25,8 @@ func freshID() string {
 type Writer struct {
 	Context             model.ObjectContext
 	Secret, SigningSeed [32]byte
-	Revision            string
+	Revision            string // the page as a whole
+	Base                string // its content alone: a file is sealed for this
 	SourceDigest        [32]byte
 }
 
@@ -57,7 +58,7 @@ func (w Writer) seal(filename string, plain []byte) (Upload, []byte, error) {
 		PayloadSHA256: hex.EncodeToString(digest[:]), PayloadBytes: strconv.Itoa(len(raw)),
 		PlaintextBytes: strconv.Itoa(len(plain)), Filename: filename, MediaType: mediaType(plain),
 	}
-	u, err := Freeze(d, w.Revision, freshID())
+	u, err := Freeze(d, w.Base, freshID())
 	return u, raw, err
 }
 

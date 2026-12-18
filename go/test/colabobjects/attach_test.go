@@ -72,12 +72,12 @@ func (p *page) advance(event string) {
 	p.events = append(p.events, event)
 	p.Writer.Revision = fmt.Sprintf("v1:%064x", len(p.events)+1)
 }
-func (p *page) PublishProof(ctx context.Context, proof model.AttachmentPublication) error {
+func (p *page) PublishProof(ctx context.Context, base string, proof model.AttachmentPublication) error {
 	if p.edits > 0 {
 		p.edits--
-		p.Writer.Revision = fmt.Sprintf("v1:%064x", 100+p.edits)
+		p.Writer.Base = fmt.Sprintf("v1:%064x", 100+p.edits)
 	}
-	if p.Writer.Revision != proof.BaseRevision {
+	if p.Writer.Base != base {
 		return client.ErrStale
 	}
 	if proof.Validate() != nil {
@@ -87,8 +87,8 @@ func (p *page) PublishProof(ctx context.Context, proof model.AttachmentPublicati
 	p.advance("proof")
 	return nil
 }
-func (p *page) PublishList(ctx context.Context, id, revision string, digest [32]byte, change model.DocumentAttachmentChange) error {
-	if revision != p.Writer.Revision || digest != p.Writer.SourceDigest {
+func (p *page) PublishList(ctx context.Context, id, base string, digest [32]byte, change model.DocumentAttachmentChange) error {
+	if base != p.Writer.Base || digest != p.Writer.SourceDigest {
 		return client.ErrStale
 	}
 	if len(p.Proofs) == 0 || p.Proofs[len(p.Proofs)-1].Publication.Matches(change.Set[0]) != nil {
@@ -99,6 +99,7 @@ func (p *page) PublishList(ctx context.Context, id, revision string, digest [32]
 		return err
 	}
 	p.Listed = listed
+	p.Writer.Base = fmt.Sprintf("v1:%064x", 200+len(p.events))
 	if len(change.Remove) > 0 {
 		p.advance("swap")
 	} else {
@@ -109,7 +110,7 @@ func (p *page) PublishList(ctx context.Context, id, revision string, digest [32]
 }
 
 func testWriter() client.Writer {
-	return client.Writer{Revision: fmt.Sprintf("v1:%064x", 1), SourceDigest: sha256.Sum256([]byte("page")), SigningSeed: [32]byte{7}, Secret: [32]byte{8},
+	return client.Writer{Revision: fmt.Sprintf("v1:%064x", 1), Base: fmt.Sprintf("v1:%064x", 2), SourceDigest: sha256.Sum256([]byte("page")), SigningSeed: [32]byte{7}, Secret: [32]byte{8},
 		Context: model.ObjectContext{Space: "4kph3kmtxo7dinlvoixpw642ozfibd2w", Page: "00000000-0000-4000-8000-000000000002", AuthorDevice: "00000000-0000-4000-8000-000000000012", Kind: "asset", Namespace: "content", StreamSeq: "0", Epoch: "1", MembershipRevision: "2"}}
 }
 
@@ -288,44 +289,57 @@ func TestAttach(t *testing.T) {
 type moving struct {
 	*page
 	captures, at int
+	write        func(*client.Writer)
 }
 
 func (m *moving) Capture(ctx context.Context, id string) (client.Cut, error) {
 	m.captures++
 	if m.captures == m.at {
-		m.Writer.Revision = fmt.Sprintf("v1:%064x", 900)
+		m.write(&m.Writer)
 	}
 	return m.page.Capture(ctx, id)
 }
 
-// The first capture fixes the base. Whatever step of the upload a later write
+func comment(w *client.Writer) { w.Revision = fmt.Sprintf("v1:%064x", 900) }
+func edit(w *client.Writer)    { comment(w); w.Base = fmt.Sprintf("v1:%064x", 901) }
+
+// attachMoving attaches one file while somebody writes just before the nth
+// capture, and reports whether the attach got that far.
+func attachMoving(t *testing.T, c *client.Client, at int, write func(*client.Writer)) (p *moving, left int, err error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	layout, e := extstate.OpenLayout(t.TempDir(), "colab", nil)
+	check(t, e)
+	slots, e := client.OpenSlots(layout)
+	check(t, e)
+	p = &moving{page: &page{Cut: client.Cut{Writer: testWriter()}}, at: at, write: write}
+	src := []byte("example")
+	digest := sha256.Sum256(src)
+	id, e := slots.Stage(p.Writer.Context.Page, "example.txt", "", src, 123)
+	check(t, e)
+	_, err = slots.Attach(ctx, id, &digest, p, c)
+	pending, e := slots.Pending()
+	check(t, e)
+	return p, len(pending), err
+}
+
+func attached(p *moving, err error) bool {
+	return err == nil && len(p.Listed) == 1 && slices.Equal(p.events, []string{"proof", "list"})
+}
+
+// The first capture fixes the base. Whatever step of the upload a later edit
 // lands in, the caller learns that the page moved, and nothing is left to
-// resume. Once the file is listed, a write no longer matters.
+// resume. Once the file is listed, an edit no longer matters.
 func TestAttachReportsAMovedPageAtEveryStep(t *testing.T) {
 	c, _ := paired(t)
 	stale := 0
 	for at := 2; ; at++ {
-		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
-		layout, err := extstate.OpenLayout(t.TempDir(), "colab", nil)
-		check(t, err)
-		slots, err := client.OpenSlots(layout)
-		check(t, err)
-		p := &moving{page: &page{Cut: client.Cut{Writer: testWriter()}}, at: at}
-		src := []byte("example")
-		digest := sha256.Sum256(src)
-		id, err := slots.Stage(p.Writer.Context.Page, "example.txt", "", src, 123)
-		check(t, err)
-		_, err = slots.Attach(ctx, id, &digest, p, c)
-		cancel()
-		pending, pendingErr := slots.Pending()
-		check(t, pendingErr)
-		listed := slices.Equal(p.events, []string{"proof", "list"})
-		switch {
-		case errors.Is(err, client.ErrStale) && len(p.Listed) == 0 && len(pending) == 0:
+		p, left, err := attachMoving(t, c, at, edit)
+		if errors.Is(err, client.ErrStale) && len(p.Listed) == 0 && left == 0 {
 			stale++
-		case err == nil && listed && len(p.Listed) == 1:
-		default:
-			t.Errorf("moved at capture %d: %v, events %v, %d slots left", at, err, p.events, len(pending))
+		} else if !attached(p, err) {
+			t.Errorf("moved at capture %d: %v, events %v, %d slots left", at, err, p.events, left)
 		}
 		if p.captures < at {
 			break // the page never moved: every step was covered
@@ -333,5 +347,19 @@ func TestAttachReportsAMovedPageAtEveryStep(t *testing.T) {
 	}
 	if stale < 20 {
 		t.Fatalf("only %d steps were refused", stale)
+	}
+}
+
+// A comment or an agent's answer moves the page's revision and not its content.
+func TestAttachIgnoresACommentAtEveryStep(t *testing.T) {
+	c, _ := paired(t)
+	for at := 1; ; at++ {
+		p, _, err := attachMoving(t, c, at, comment)
+		if !attached(p, err) {
+			t.Errorf("commented at capture %d: %v, events %v", at, err, p.events)
+		}
+		if p.captures < at {
+			return
+		}
 	}
 }

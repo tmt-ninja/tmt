@@ -176,6 +176,7 @@ func (n nativePage) Capture(ctx context.Context, id string) (objectchannel.Cut, 
 		Secret:       state.Secret,
 		SigningSeed:  w.Seed,
 		Revision:     v.Revision,
+		Base:         state.Base,
 		SourceDigest: state.Source,
 	}, Listed: state.Listed}
 	for _, p := range state.Proofs {
@@ -184,7 +185,7 @@ func (n nativePage) Capture(ctx context.Context, id string) (objectchannel.Cut, 
 	return cut, nil
 }
 
-func (n nativePage) PublishProof(ctx context.Context, p colabmodel.AttachmentPublication) error {
+func (n nativePage) PublishProof(ctx context.Context, base string, p colabmodel.AttachmentPublication) error {
 	raw, err := json.Marshal(p)
 	if err != nil {
 		return err
@@ -196,17 +197,24 @@ func (n nativePage) PublishProof(ctx context.Context, p colabmodel.AttachmentPub
 		return err
 	}
 	return n.commit(ctx, p.PageID, func(v *page.View) (*page.Publication, error) {
+		state, err := v.NativeAttachment(n.s.local.ID)
+		if err != nil {
+			return nil, err
+		}
+		if state.Base != base {
+			return nil, objectchannel.ErrStale
+		}
 		return n.s.owner.PrepareOwn(ctx, v, n.s.local, newOperation(), []page.Record{{Root: "intents", Key: p.AttachmentID, Value: value}})
 	})
 }
 
-func (n nativePage) PublishList(ctx context.Context, id, revision string, source [32]byte, change colabmodel.DocumentAttachmentChange) error {
+func (n nativePage) PublishList(ctx context.Context, id, base string, source [32]byte, change colabmodel.DocumentAttachmentChange) error {
 	return n.commit(ctx, id, func(v *page.View) (*page.Publication, error) {
 		state, err := v.NativeAttachment(n.s.local.ID)
 		if err != nil {
 			return nil, err
 		}
-		if v.Revision != revision || state.Source != source {
+		if state.Base != base || state.Source != source {
 			return nil, objectchannel.ErrStale
 		}
 		edit := colabdecoder.ContentEdit{Source: str(v.Content["html"]), Attachments: &change}
