@@ -159,6 +159,25 @@ exit "$STATUS"
     ).toBe(input);
   });
 
+  it('waits for a denied group that is still exiting, and needs its observed absence', () => {
+    const root = createFixture();
+    const kill = process.kill.bind(process);
+    let probes = 0;
+    const signal = vi.spyOn(process, 'kill').mockImplementation((pid, operation) => {
+      // macOS: the signal and the first looks are denied while the group is still exiting.
+      if (operation === 'SIGKILL' || ++probes < 4)
+        throw Object.assign(new Error('Simulated exiting group'), { code: 'EPERM' });
+      return kill(pid, operation);
+    });
+    try {
+      expect(runNode(root, "process.stdout.write('done');")).toBe('done');
+      expect(probes).toBeGreaterThanOrEqual(4);
+    } finally {
+      signal.mockRestore();
+      removeFixture(root);
+    }
+  });
+
   it('excuses signal EPERM only after direct termination and a real ESRCH group probe', () => {
     const root = createFixture();
     const kill = process.kill.bind(process);
@@ -225,7 +244,9 @@ exit "$STATUS"
         expect(() => runNode(root, parent)).toThrow(denied);
         const { child, group } = JSON.parse(readFileSync(marker, 'utf8'));
         expect(signals).toBe(1);
-        expect(probes).toBe(1);
+        // Only a group that stays denied is looked at again, for at most a second.
+        if (observation === 'EPERM') expect(probes).toBeGreaterThan(1);
+        else expect(probes).toBe(1);
         expect(kill(child, 0)).toBe(true);
         expect(kill(-group, 0)).toBe(true);
       } finally {

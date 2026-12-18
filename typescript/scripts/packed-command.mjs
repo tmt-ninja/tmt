@@ -72,10 +72,18 @@ export function runPackedCommand(
       let absent = error.code === 'ESRCH';
       const closed = Number.isInteger(result.status) || typeof result.signal === 'string';
       if (error.code === 'EPERM' && closed) {
-        try {
-          process.kill(-result.pid, 0);
-        } catch (inspectionError) {
-          absent = inspectionError.code === 'ESRCH';
+        // Darwin keeps denying an exiting group for a few milliseconds; a live one fails at once.
+        const deadline = performance.now() + 1_000;
+        let exiting = true;
+        while (exiting) {
+          exiting = false;
+          try {
+            process.kill(-result.pid, 0);
+          } catch (inspectionError) {
+            absent = inspectionError.code === 'ESRCH';
+            exiting = inspectionError.code === 'EPERM' && performance.now() < deadline;
+          }
+          if (exiting) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2);
         }
       }
       if (!absent) throw error;
