@@ -12,8 +12,9 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 )
 
-// Deadline is one decoder child's whole budget.
-const Deadline = 2 * time.Second
+// Deadline is one decoder child's whole budget: 2 s as shipped, scaled only
+// in race builds (race_on.go).
+const Deadline = RaceScale * 2 * time.Second
 
 var (
 	// ErrInvalidOutput is a successful child whose reply breaks the contract.
