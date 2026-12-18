@@ -156,7 +156,7 @@ describe('scripts/ci-wake.sh', () => {
     const talks = c.lines('talk.log');
     expect(talks).toHaveLength(1);
     expect(talks[0]).toBe(
-      'talk core-ops ci-wake #42 aaaaaaaaaaaa: green (3 checks) --detach --urgent --kind fyi|pane=unset|tmux=unset'
+      'talk core-ops ci-wake #42 aaaaaaaaaaaa: green (3 checks) --no-reply --urgent --kind fyi|pane=unset|tmux=unset'
     );
     expect(talks[0]).not.toContain('--identity');
     // Delivered, so nothing is left behind, and GitHub was read only by REST.
@@ -176,7 +176,7 @@ describe('scripts/ci-wake.sh', () => {
       statuses: tsv(['error', 'ci/legacy']),
     });
     expect(c.wait().status).toBe(0);
-    expect(c.lines('talk.log')[0]).toContain(': failed: ci/legacy, e2e, rust (linux) --detach');
+    expect(c.lines('talk.log')[0]).toContain(': failed: ci/legacy, e2e, rust (linux) --no-reply');
     expect(c.lines('sleeps.log')).toEqual([]);
   });
 
@@ -189,7 +189,7 @@ describe('scripts/ci-wake.sh', () => {
       ),
     });
     expect(c.wait().status).toBe(0);
-    expect(c.lines('talk.log')[0]).toContain(': green (2 checks) --detach');
+    expect(c.lines('talk.log')[0]).toContain(': green (2 checks) --no-reply');
   });
 
   it.each(['failure', 'cancelled', 'timed_out', 'action_required'])(
@@ -203,7 +203,7 @@ describe('scripts/ci-wake.sh', () => {
       expect(c.wait().status).toBe(0);
       expect(c.lines('talk.log')).toEqual([
         expect.stringContaining(
-          ': failed so far: ci/failing, rust; 2 checks still running --detach'
+          ': failed so far: ci/failing, rust; 2 checks still running --no-reply'
         ),
       ]);
       expect(c.lines('sleeps.log')).toHaveLength(1);
@@ -224,7 +224,9 @@ describe('scripts/ci-wake.sh', () => {
         ),
       });
       expect(c.wait().status).toBe(0);
-      expect(c.lines('talk.log')).toEqual([expect.stringContaining(': green (2 checks) --detach')]);
+      expect(c.lines('talk.log')).toEqual([
+        expect.stringContaining(': green (2 checks) --no-reply'),
+      ]);
       expect(c.lines('sleeps.log')).toHaveLength(2);
     }
   );
@@ -238,7 +240,7 @@ describe('scripts/ci-wake.sh', () => {
     });
     expect(c.wait().status).toBe(0);
     expect(c.lines('talk.log')).toEqual([
-      expect.stringContaining(': failed so far: rust; 1 checks still running --detach'),
+      expect.stringContaining(': failed so far: rust; 1 checks still running --no-reply'),
     ]);
     expect(c.lines('sleeps.log')).toHaveLength(2);
   });
@@ -250,7 +252,7 @@ describe('scripts/ci-wake.sh', () => {
     });
     expect(c.wait().status).toBe(0);
     expect(c.lines('talk.log')).toEqual([
-      expect.stringContaining(': failed so far: ci/legacy; 1 checks still running --detach'),
+      expect.stringContaining(': failed so far: ci/legacy; 1 checks still running --no-reply'),
     ]);
     expect(c.lines('sleeps.log')).toHaveLength(1);
   });
@@ -300,7 +302,7 @@ describe('scripts/ci-wake.sh', () => {
   it('ends the wait when the PR merges, closes or gets a new head', () => {
     const merged = newCase([open, `closed true ${HEAD}`]);
     expect(merged.wait(['--until', 'merged']).status).toBe(0);
-    expect(merged.lines('talk.log')[0]).toContain(': merged --detach');
+    expect(merged.lines('talk.log')[0]).toContain(': merged --no-reply');
 
     const closed = newCase([open, `closed false ${HEAD}`]);
     expect(closed.wait().status).toBe(0);
@@ -318,7 +320,7 @@ describe('scripts/ci-wake.sh', () => {
       runs: tsv(check('completed', 'success', 'rust')),
     });
     expect(c.wait(['--until', 'merged']).status).toBe(0);
-    expect(c.lines('talk.log')).toEqual([expect.stringContaining(': merged --detach')]);
+    expect(c.lines('talk.log')).toEqual([expect.stringContaining(': merged --no-reply')]);
     expect(c.lines('gh.log').join('\n')).not.toContain('check-runs');
     expect(c.lines('sleeps.log')).toHaveLength(1);
   });
@@ -371,9 +373,9 @@ describe('scripts/ci-wake.sh', () => {
     const lookup = 'identity show ' + identity + ' --json';
     expect(c.lines('identity.log')).toEqual(identity === UUID ? [lookup, lookup] : [lookup]);
     expect(c.lines('talk.log')).toEqual([
-      `talk ${target} ci-wake #42 aaaaaaaaaaaa: merged --detach --urgent --kind fyi|pane=unset|tmux=unset`,
+      `talk ${target} ci-wake #42 aaaaaaaaaaaa: merged --no-reply --urgent --kind fyi|pane=unset|tmux=unset`,
     ]);
-    const log = /; log (\S+)\n$/.exec(result.stdout)![1];
+    const log = /; log (\S+)\n/.exec(result.stdout)![1];
     expect(existsSync(log)).toBe(false);
   });
 
@@ -389,7 +391,7 @@ describe('scripts/ci-wake.sh', () => {
     });
     const result = c.run(['42', '--identity', UUID, '--foreground']);
     expect(result.status).toBe(3);
-    const log = /; log (\S+)\n$/.exec(result.stdout)![1];
+    const log = /; log (\S+)\n/.exec(result.stdout)![1];
     expect(readFileSync(log, 'utf8')).toContain('to a safe local name; not sent');
     expect(c.lines('talk.log')).toEqual([]);
   });
@@ -419,7 +421,7 @@ describe('scripts/ci-wake.sh', () => {
     while (c.lines('talk.log').length === 0 && Date.now() < deadline) {
       spawnSync('/bin/sleep', ['0.1']);
     }
-    expect(c.lines('talk.log')).toEqual([expect.stringContaining(': merged --detach --urgent')]);
+    expect(c.lines('talk.log')).toEqual([expect.stringContaining(': merged --no-reply --urgent')]);
     while (existsSync(match![1]) && Date.now() < deadline) spawnSync('/bin/sleep', ['0.1']);
     expect(existsSync(match![1])).toBe(false);
   });
@@ -428,7 +430,7 @@ describe('scripts/ci-wake.sh', () => {
     const c = newCase([open, `closed true ${HEAD}`], { 'talk-fails': '' });
     const result = c.run(['42', '--identity', 'core-ops', '--until', 'merged']);
     expect(result.status).toBe(0);
-    const log = /; log (\S+)\n$/.exec(result.stdout)![1];
+    const log = /; log (\S+)\n/.exec(result.stdout)![1];
     const deadline = Date.now() + 8_000;
     while (!readFileSync(log, 'utf8').includes('not retried') && Date.now() < deadline) {
       spawnSync('/bin/sleep', ['0.1']);
@@ -464,8 +466,30 @@ describe('scripts/ci-wake.sh', () => {
     expect(result.stdout).toContain('ci-wake: foreground pid');
     expect(c.lines('sleeps.log')).toHaveLength(1);
     expect(c.lines('talk.log')).toEqual([expect.stringContaining(': no final state after 0 min')]);
-    const log = /; log (\S+)\n$/.exec(result.stdout)![1];
+    const log = /; log (\S+)\n/.exec(result.stdout)![1];
     expect(existsSync(log)).toBe(false);
+  });
+
+  it.each([
+    { seat: 'Claude', env: { CLAUDECODE: '1' }, talks: 0 },
+    { seat: 'Codex', env: { CODEX_TOOL_CALL_ID: 'fixture-call' }, talks: 1 },
+    { seat: 'Codex inside Claude', env: { CLAUDECODE: '1', CODEX_TOOL_CALL_ID: 'x' }, talks: 1 },
+    { seat: 'agy', env: { ANTIGRAVITY_AGENT: '1' }, talks: 1 },
+    { seat: 'another shell', env: {}, talks: 1 },
+  ])('prints the outcome for $seat and sends $talks messages', ({ env, talks }) => {
+    const c = newCase([open], { runs: tsv(check('completed', 'success', 'rust')) });
+    const result = c.run(['42', '--identity', 'core-ops', '--foreground'], env);
+    expect(result.status).toBe(0);
+    const [start, ...outcome] = result.stdout.split('\n');
+    expect(outcome).toEqual(['ci-wake #42 aaaaaaaaaaaa: green (1 checks)', '']);
+    expect(c.lines('talk.log')).toHaveLength(talks);
+    expect(existsSync(/; log (\S+)$/.exec(start)![1])).toBe(false);
+  });
+
+  it('still messages a Claude seat when the wait is detached', () => {
+    const c = newCase([open], { runs: tsv(check('completed', 'success', 'rust')) });
+    expect(c.wait([], { CLAUDECODE: '1' }).status).toBe(0);
+    expect(c.lines('talk.log')).toHaveLength(1);
   });
 
   it('retains startup and exit evidence when a foreground notification fails', () => {
@@ -475,7 +499,7 @@ describe('scripts/ci-wake.sh', () => {
     });
     const result = c.run(['42', '--identity', 'core-ops', '--foreground']);
     expect(result.status).toBe(3);
-    const log = /; log (\S+)\n$/.exec(result.stdout)![1];
+    const log = /; log (\S+)\n/.exec(result.stdout)![1];
     const evidence = readFileSync(log, 'utf8');
     expect(evidence).toContain('requested foreground mode');
     expect(evidence).toContain('waiter started pid=');
@@ -496,7 +520,7 @@ describe('scripts/ci-wake.sh', () => {
     });
     const result = c.run(['42', '--identity', 'core-ops', '--foreground']);
     expect(result.status).toBe(status);
-    const log = /; log (\S+)\n$/.exec(result.stdout)![1];
+    const log = /; log (\S+)\n/.exec(result.stdout)![1];
     expect(readFileSync(log, 'utf8')).toContain(
       `waiter exit status=${status} phase=interval reason=signal:${signal}`
     );
@@ -507,7 +531,7 @@ describe('scripts/ci-wake.sh', () => {
     const c = newCase([open], { 'gh-fails': '' });
     const result = c.run(['42', '--identity', 'core-ops', '--foreground']);
     expect(result.status).toBe(3);
-    const log = /; log (\S+)\n$/.exec(result.stdout)![1];
+    const log = /; log (\S+)\n/.exec(result.stdout)![1];
     const evidence = readFileSync(log, 'utf8');
     expect(evidence).toContain('fixture GH failure');
     expect(evidence).toContain('cannot read #42');
