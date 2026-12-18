@@ -3,6 +3,7 @@ package colabdecoder
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -313,5 +314,64 @@ func TestRebuildReplacedContent(t *testing.T) {
 		if err != nil || !bytes.Equal(again, encoded) {
 			t.Fatal("checkpoint was not stable", err)
 		}
+	}
+}
+
+// A converted page holds its old source beside its blocks. The largest one
+// still makes one baseline, within the production deadline and memory limit,
+// from updates that each keep the single-update cap.
+func TestBaselineOfTheLargestBlockPage(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner, err := NewOwner(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocks := object{}
+	add := func(kind, parent string, props object) (string, object) {
+		n := len(blocks) + 1
+		key := fmt.Sprintf("00000000-0000-4000-8000-%012x", n)
+		b := object{"type": kind, "parent": parent, "pos": fmt.Sprintf("a%04d1", n), "props": props}
+		blocks[key] = b
+		return key, b
+	}
+	num := func(n int) json.Number { return json.Number(fmt.Sprint(n)) }
+	// Dense marks cost far more as updates than their text does.
+	var marks []any
+	for i := range 400 {
+		marks = append(marks, object{"mark": "bold", "from": num(i * 2), "to": num(i*2 + 1)})
+	}
+	_, dense := add("paragraph", "root", object{})
+	dense["text"] = object{"s": strings.Repeat("ab", 400), "marks": marks}
+	// One row can hold as much text as a whole update, with the cells of
+	// removed columns.
+	var columns []any
+	cells := object{}
+	for i := range 64 {
+		column := fmt.Sprintf("c%d", i)
+		if i < 32 {
+			columns = append(columns, object{"id": column, "name": column})
+		}
+		cells[column] = object{"s": strings.Repeat("c", 4096), "marks": []any{}}
+	}
+	table, _ := add("table", "root", object{"columns": columns})
+	_, row := add("row", table, object{})
+	row["cells"] = cells
+	for size := 400 << 10; size < 4<<20-70<<10; size += 64 << 10 {
+		_, b := add("paragraph", "root", object{})
+		b["text"] = object{"s": strings.Repeat("🎈abc", 9000), "marks": []any{}}
+	}
+	view := object{"html": strings.Repeat("<p>old</p>", 209000), "meta": object{"title": "Page", "pageType": "blocks"}, "blocks": blocks}
+	start := time.Now()
+	baseline, err := owner.Baseline(view, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("%d blocks, %d byte baseline in %v of %v", len(blocks), len(baseline), time.Since(start), Deadline)
+	decoded, err := owner.Decode(Batch{Namespace: "content", Baseline: baseline}, nil)
+	if err != nil || !reflect.DeepEqual(decoded.Projection, map[string]any(view)) {
+		t.Fatal("the baseline is not the page", err)
 	}
 }

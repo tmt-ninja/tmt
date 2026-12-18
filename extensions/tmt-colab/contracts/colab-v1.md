@@ -1734,10 +1734,11 @@ The baseline is an explicit epoch reset, not a checkpoint reattributing others'
 old updates to the owner.
 
 The implemented decoder library producer/verifier for #1159 uses the existing
-isolated child. Source admission is 2 MiB, title admission is 256 KiB, and
-update-v1 admission is 2 MiB + 256 KiB + 1 KiB framing. The serialized
-stream cap (limits table) applies to both modes. Verification sends update bytes,
-authenticated source digest and title once; the child reconstructs source and
+isolated child. Source admission is 2 MiB, title admission is 256 KiB, and the one
+baseline update is bounded by the 24 MiB state budget. The producer writes a page in
+steps of at most 256 KiB each, a page of blocks included, and encodes the finished
+document as that update. The serialized stream cap (limits table) applies to both
+modes. Verification sends update bytes, authenticated source digest and title once; the child reconstructs source and
 checks its digest and the commitment. Production checks its generated update
 inside the child without transmitting both copies as input. Descriptor signing, encrypted publication, owner folds
 and atomic epoch transitions remain caller-owned, later integration work.

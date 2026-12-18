@@ -5,6 +5,7 @@ import (
 	"github.com/reearth/ygo/crdt"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 	"maps"
+	"math"
 	"reflect"
 	"slices"
 	"unicode/utf16"
@@ -17,13 +18,20 @@ func asObject(v any) object { m, _ := v.(object); return m }
 
 // Plan with unlocked reads. The transaction holds ygo's write lock, including
 // when it attaches a preliminary map or text to its parent.
-type mutation func(*crdt.Transaction)
+type mutation struct {
+	// size estimates the bytes this change adds to an update.
+	size  int
+	apply func(*crdt.Transaction)
+}
+
+// itemBytes is a generous allowance for one struct's IDs and parent.
+const itemBytes = 64
 
 func patchMap(m *crdt.YMap, kind string, before, after object) ([]mutation, error) {
 	var ops []mutation
 	for _, k := range slices.Sorted(maps.Keys(before)) {
 		if _, ok := after[k]; !ok {
-			ops = append(ops, func(tx *crdt.Transaction) { m.Delete(tx, k) })
+			ops = append(ops, mutation{itemBytes, func(tx *crdt.Transaction) { m.Delete(tx, k) }})
 		}
 	}
 	for _, k := range slices.Sorted(maps.Keys(after)) {
@@ -41,7 +49,7 @@ func patchMap(m *crdt.YMap, kind string, before, after object) ([]mutation, erro
 			child, _ := current.(*crdt.YMap)
 			if child == nil {
 				child = crdt.NewMapPrelim()
-				ops = append(ops, func(tx *crdt.Transaction) { m.Set(tx, k, child) })
+				ops = append(ops, mutation{itemBytes + len(k), func(tx *crdt.Transaction) { m.Set(tx, k, child) }})
 			}
 			sub := k
 			if kind == "blocks" {
@@ -56,7 +64,7 @@ func patchMap(m *crdt.YMap, kind string, before, after object) ([]mutation, erro
 			text, _ := current.(*crdt.YText)
 			if text == nil {
 				text = crdt.NewTextPrelim()
-				ops = append(ops, func(tx *crdt.Transaction) { m.Set(tx, k, text) })
+				ops = append(ops, mutation{itemBytes + len(k), func(tx *crdt.Transaction) { m.Set(tx, k, text) }})
 			}
 			ops = append(ops, patchText(text, asObject(old), asObject(v)))
 		default:
@@ -64,7 +72,7 @@ func patchMap(m *crdt.YMap, kind string, before, after object) ([]mutation, erro
 			if !ok {
 				return nil, ErrInvalidInput
 			}
-			ops = append(ops, func(tx *crdt.Transaction) { m.Set(tx, k, value) })
+			ops = append(ops, mutation{itemBytes + len(k) + len(appendJSON(nil, v)), func(tx *crdt.Transaction) { m.Set(tx, k, value) }})
 		}
 	}
 	return ops, nil
@@ -91,7 +99,10 @@ func patchText(text *crdt.YText, old, next object) mutation {
 	for _, mark := range previous {
 		reset[asObject(mark)["mark"].(string)] = nil
 	}
-	return func(tx *crdt.Transaction) {
+	marks := next["marks"].([]any)
+	// A mark is two structs, one at each end, that both name its value.
+	size := itemBytes + len(inserted) + 2*(itemBytes*len(marks)+len(appendJSON(nil, marks)))
+	return mutation{size, func(tx *crdt.Transaction) {
 		if removed > 0 {
 			text.Delete(tx, offsets[left], removed)
 		}
@@ -101,7 +112,7 @@ func patchText(text *crdt.YText, old, next object) mutation {
 		if len(reset) > 0 && len(b) > 0 {
 			text.Format(tx, 0, offsets[len(b)], reset)
 		}
-		for _, raw := range next["marks"].([]any) {
+		for _, raw := range marks {
 			mark := asObject(raw)
 			from, _ := mark["from"].(json.Number).Int64()
 			to, _ := mark["to"].(json.Number).Int64()
@@ -111,7 +122,7 @@ func patchText(text *crdt.YText, old, next object) mutation {
 			}
 			text.Format(tx, offsets[from], offsets[to]-offsets[from], crdt.Attributes{mark["mark"].(string): value})
 		}
-	}
+	}}
 }
 
 func contentDoc(inputs [][]byte) (*crdt.Doc, object, error) {
@@ -170,7 +181,7 @@ func changeHTML(html *crdt.YText, old, source string, chunk int) []mutation {
 	inserted := 0
 	flush := func() {
 		apply := group
-		ops = append(ops, func(tx *crdt.Transaction) {
+		ops = append(ops, mutation{inserted, func(tx *crdt.Transaction) {
 			for _, step := range apply {
 				if step.remove > 0 {
 					html.Delete(tx, step.at, step.remove)
@@ -179,7 +190,7 @@ func changeHTML(html *crdt.YText, old, source string, chunk int) []mutation {
 					html.Insert(tx, step.at, step.text, nil)
 				}
 			}
-		})
+		}})
 		group, inserted = nil, 0
 	}
 	for _, step := range steps {
@@ -203,7 +214,31 @@ func utf16Len(s string) int {
 	return n
 }
 
+// pack joins consecutive changes into groups of at most limit estimated
+// bytes. A larger change stays alone.
+func pack(ops []mutation, limit int) []mutation {
+	var groups []mutation
+	for start := 0; start < len(ops); {
+		end, size := start+1, ops[start].size
+		for end < len(ops) && size+ops[end].size <= limit {
+			size += ops[end].size
+			end++
+		}
+		group := ops[start:end]
+		groups = append(groups, mutation{size, func(tx *crdt.Transaction) {
+			for _, op := range group {
+				op.apply(tx)
+			}
+		}})
+		start = end
+	}
+	return groups
+}
+
 // Replay every emitted delta in a second fresh document before release.
+// An edit of blocks is one update, so a reader never shows half of it. With
+// no inputs the document is new and nobody reads its steps: a page of blocks
+// over one update is written in several.
 func changeContent(d *crdt.Doc, inputs [][]byte, before, next object, chunk int) ([][]byte, error) {
 	if colabschema.ValidateContent(next) != nil || chunk < 1024 || chunk > updateBytes-1024 {
 		return nil, ErrInvalidInput
@@ -222,22 +257,24 @@ func changeContent(d *crdt.Doc, inputs [][]byte, before, next object, chunk int)
 	if old, source := before["html"].(string), next["html"].(string); old != source {
 		ops = append(ops, changeHTML(d.GetText("html"), old, source, chunk)...)
 	}
-	if len(ops) > 1 && len(next["html"].(string)) <= chunk {
-		changes := ops
-		ops = []mutation{func(tx *crdt.Transaction) {
-			for _, op := range changes {
-				op(tx)
-			}
-		}}
+	limit := 4 << 20
+	if len(inputs) == 0 {
+		limit = MaxStateBytes // the one baseline update, not a recent tail
+	}
+	if len(inputs) == 0 && next["blocks"] != nil {
+		// Half the cap leaves room for what the estimate misses.
+		ops = pack(ops, chunk/2)
+	} else if len(next["html"].(string)) <= chunk {
+		ops = pack(ops, math.MaxInt)
 	}
 	var updates [][]byte
 	total := 0
 	for _, op := range ops {
 		state := d.StateVector()
-		d.Transact(op, nil)
+		d.Transact(op.apply, nil)
 		raw, err := canonicalUpdate(crdt.EncodeStateAsUpdateV1(d, state))
 		total += len(raw)
-		if err != nil || len(raw) > updateBytes || total > 4<<20 || len(updates) >= 200 {
+		if err != nil || len(raw) > updateBytes || total > limit || len(updates) >= 200 {
 			return nil, ErrRejected
 		}
 		updates = append(updates, raw)
