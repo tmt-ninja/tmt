@@ -195,13 +195,16 @@ export function e2eImageCommands(root?: string): string[];
 export function readE2eImageSources(root?: string): E2eImageSources;
 export function checkE2eImageSources(
   root?: string,
-  list?: (
-    root: string,
-    run: undefined,
-    platforms: undefined,
-    commands: string[]
-  ) => { readonly packages: readonly string[] }
+  list?: (root: string) => readonly string[]
 ): number;
+export function listE2eImagePackages(
+  root?: string,
+  run?: (
+    command: string,
+    args: string[],
+    options: { env: Record<string, string | undefined> }
+  ) => string
+): string[];
 export function selectDockerE2e(
   paths: readonly string[],
   map?: ComponentMap,

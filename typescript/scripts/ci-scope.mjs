@@ -1476,10 +1476,35 @@ export function readE2eImageSources(root = REPOSITORY) {
   return { packages: [...packages].sort(), embedded: [...new Set(embedded)].sort() };
 }
 
+/**
+ * The packages of this repository that `go list` finds in the image's build. It never downloads:
+ * Code quality restores no Go modules, and a third-party package cannot lead back to this one, so
+ * `-e` may leave those unresolved. Go still prints `go: downloading` for each; nothing else passes.
+ */
+export function listE2eImagePackages(root = REPOSITORY, run = runPackedCommand) {
+  const offline = (command, [list, ...args], options) => {
+    const env = {
+      ...options.env,
+      GOFLAGS: '-mod=readonly',
+      GOPROXY: 'off',
+      GOTOOLCHAIN: 'local',
+      GOWORK: 'off',
+    };
+    try {
+      return run(command, [list, '-e', ...args], { ...options, env });
+    } catch (error) {
+      const { status, stdout, stderr = '' } = error.cause ?? {};
+      if (status === 0 && /^(?:go: downloading \S+ \S+\n)+$/.test(stderr)) return stdout;
+      throw error;
+    }
+  };
+  return readGoTmtSources(root, offline, undefined, e2eImageCommands(root)).packages;
+}
+
 /** Fails when `go list` reports a package the image sources miss. */
-export function checkE2eImageSources(root = REPOSITORY, list = readGoTmtSources) {
+export function checkE2eImageSources(root = REPOSITORY, list = listE2eImagePackages) {
   const sources = readE2eImageSources(root);
-  const listed = list(root, undefined, undefined, e2eImageCommands(root)).packages;
+  const listed = list(root);
   const missing = listed.filter((dir) => !sources.packages.includes(dir));
   if (missing.length > 0)
     throw new Error(`Docker E2E selection misses Go packages: ${missing.join(', ')}`);

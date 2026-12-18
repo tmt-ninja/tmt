@@ -54,6 +54,7 @@ import {
   colabSpecGraph,
   colabSpecsForPath,
   e2eImageCommands,
+  listE2eImagePackages,
   readE2eImageSources,
   selectDockerE2e,
   selectColabApp,
@@ -6277,12 +6278,39 @@ describe('Docker E2E selection', () => {
       expect.arrayContaining(['go/cmd/tmt', 'go/internal/cli', 'go/internal/adapters/storage'])
     );
     expect(sources.packages).not.toContain('go/internal/colabcmd');
-    expect(checkE2eImageSources(undefined, () => ({ packages: sources.packages }))).toBe(
-      sources.packages.length
+    expect(checkE2eImageSources(undefined, () => sources.packages)).toBe(sources.packages.length);
+    expect(() => checkE2eImageSources(undefined, () => ['go/internal/unseen'])).toThrow(
+      'misses Go packages: go/internal/unseen'
     );
-    expect(() =>
-      checkE2eImageSources(undefined, () => ({ packages: ['go/internal/unseen'] }))
-    ).toThrow('misses Go packages: go/internal/unseen');
+  });
+
+  it('lists the image packages offline and accepts only download notices', () => {
+    const root = fileURLToPath(new URL('../../../', import.meta.url));
+    const stdout = e2eImageCommands()
+      .map((command) =>
+        JSON.stringify({
+          Dir: path.join(root, 'go', command),
+          Module: { Path: 'github.com/tmt-ninja/tmt/go' },
+        })
+      )
+      .join('\n');
+    const list = (cause?: { status: number; stderr: string }) =>
+      listE2eImagePackages(root, (_command, args, { env }) => {
+        expect(args.slice(0, 2)).toEqual(['list', '-e']);
+        expect(env).toMatchObject({ GOPROXY: 'off', GOTOOLCHAIN: 'local' });
+        if (cause) throw new Error('go list', { cause: { ...cause, stdout } });
+        return stdout;
+      });
+    const packages = e2eImageCommands().map((command) => path.posix.join('go', command));
+    expect(list()).toEqual(packages);
+    const notice = 'go: downloading golang.org/x/term v0.48.0\n';
+    expect(list({ status: 0, stderr: notice })).toEqual(packages);
+    for (const cause of [
+      { status: 1, stderr: notice },
+      { status: 0, stderr: `${notice}go: warning\n` },
+      { status: 0, stderr: '' },
+    ])
+      expect(() => list(cause)).toThrow('go list');
   });
 
   it.each([
