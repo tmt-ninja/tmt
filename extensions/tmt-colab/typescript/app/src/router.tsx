@@ -4771,8 +4771,8 @@ function OpenPage({
                       anchor={item.selector}
                       asks={view.asks ?? []}
                       title={view.title || snapshot.title}
-                      blocked={discussionBlocked || changingStatus}
-                      recoveryRequired={recoveryRequired && !changingStatus}
+                      blocked={discussionBlocked}
+                      recoveryRequired={recoveryRequired}
                       initialEdit={item.restored}
                       diagramReport={item.diagramReport}
                       activation={
