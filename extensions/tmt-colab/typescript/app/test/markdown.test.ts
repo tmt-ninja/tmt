@@ -176,6 +176,12 @@ it('reads a pipe table: header, delimiter and body rows, with inline marks and e
 
 it('opens same-space page links and keeps outside links inert', () => {
   expect(classifyHref('/p/deadbeef', origin)).toEqual({ kind: 'page', href: '/p/deadbeef' });
+  expect(classifyHref('/p/w-116#a', origin, false)).toEqual({ kind: 'page', href: '/p/W-116#a' });
+  expect(classifyHref(`${origin}/colab/p/W-116`, origin, true)).toEqual({
+    kind: 'page',
+    href: '/colab/p/W-116',
+  });
+  expect(classifyHref('/p/W-0', origin)).toEqual({ kind: 'none' });
   expect(classifyHref('/p/deadbeef#section-1', origin)).toEqual({
     kind: 'page',
     href: '/p/deadbeef#section-1',

@@ -12,7 +12,7 @@ import { canonical } from './closed.js';
 import type { CompactReport, PageUsage } from './page-usage.js';
 import { disclosureScope } from './attachment-service.js';
 import { LiveDocumentFiles, type DocumentFiles } from './document-files.js';
-import { shortPageId } from './short-links.js';
+import { pageHandle } from './short-links.js';
 import { commentsForAnswerBatch } from './answer-batch.js';
 import { inspectQuestions } from './questions.js';
 import { askedForm, blockQuestion, formDigest } from './question-form.js';
@@ -336,9 +336,11 @@ export class Live implements PageBinding {
           remote,
           space: bootstrap.space,
           page: page.pageId,
-          shortId: shortPageId(
+          // The Ask link names the page by its work number when it has one (#7677).
+          shortId: pageHandle(
             page.pageId,
             bootstrap.pageIds.map((page) => page.pageId),
+            page.workNumber,
           ),
           sharing: page.sharing,
           deviceId: registration.deviceId,

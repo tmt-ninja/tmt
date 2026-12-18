@@ -1,5 +1,5 @@
 import { inShell } from './entry.js';
-import { shortLocation, shortLocationPrefix, validPagePrefix } from './short-links.js';
+import { pageSelector, shortLocation, shortLocationPrefix } from './short-links.js';
 
 /**
  * A small, safe Markdown subset for comment and Chat bodies (#4112). The parser outputs a tree, never
@@ -58,16 +58,21 @@ export type HrefKind =
   | { kind: 'outside'; href: string }
   | { kind: 'none' };
 
+/** An authored link's selector in any letter case: an ID prefix, or a work number. */
+const linkSelector = (value: string | undefined) =>
+  value === undefined ? undefined : pageSelector(value.toLowerCase());
+
 export function classifyHref(raw: string, origin: string, shell = inShell()): HrefKind {
   if (raw.length === 0 || raw.length > MAX_HREF) return { kind: 'none' };
   // No whitespace or control character anywhere, so no scheme can be split or hidden by one.
   if (/[\s\p{Cc}\\]/u.test(raw)) return { kind: 'none' };
   if (raw.startsWith('//')) return { kind: 'none' };
-  // An authored page link is always `/p/<prefix>`; the app opens it at its own short location.
-  const relative = /^(\/(?:colab\/)?p\/[0-9a-fA-F-]+)(#[A-Za-z0-9_-]{1,64})?$/.exec(raw);
+  // An authored page link is always `/p/<prefix>` or `/p/<work number>`; the app opens it at its own
+  // short location.
+  const relative = /^(\/(?:colab\/)?p\/[0-9A-Za-z-]+)(#[A-Za-z0-9_-]{1,64})?$/.exec(raw);
   if (relative) {
-    const prefix = shortLocationPrefix(relative[1], shell)?.toLowerCase();
-    return prefix && validPagePrefix(prefix)
+    const prefix = linkSelector(shortLocationPrefix(relative[1], shell));
+    return prefix
       ? { kind: 'page', href: `${shortLocation(prefix, shell)}${relative[2] ?? ''}` }
       : { kind: 'none' };
   }
@@ -79,8 +84,8 @@ export function classifyHref(raw: string, origin: string, shell = inShell()): Hr
     return { kind: 'none' };
   }
   if (url.username || url.password) return { kind: 'none' };
-  const same = shortLocationPrefix(url.pathname, shell)?.toLowerCase();
-  if (url.origin === origin && same && validPagePrefix(same))
+  const same = linkSelector(shortLocationPrefix(url.pathname, shell));
+  if (url.origin === origin && same)
     return { kind: 'page', href: `${shortLocation(same, shell)}${url.hash}` };
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
   if (url.protocol === 'https:' || (url.protocol === 'http:' && local))

@@ -16,15 +16,31 @@ export function validPagePrefix(prefix: string): boolean {
     [...prefix].every((c, i) => ([8, 13, 18, 23].includes(i) ? c === '-' : /^[0-9a-f]$/.test(c)))
   );
 }
-/** The short location of a page: `/p/<prefix>` on its own origin, `/colab/p/<prefix>` as a route of
- * the one TMT web app, where a click stays in the open document. */
-export function shortLocation(prefix: string, shell: boolean): string {
-  requireValue(validPagePrefix(prefix));
-  return `${shell ? '/colab' : ''}/p/${prefix}`;
+/** A page's work number (#7677) in its canonical upper case, such as `W-116`, by the owner's rule;
+ * undefined when the value is not one. Letter case is not significant. */
+export function workNumber(value: string): string | undefined {
+  const upper = value.toUpperCase();
+  return /^[A-Z]{1,6}-[1-9][0-9]{0,18}$/.test(upper) ? upper : undefined;
 }
-/** The prefix a short location names: `/p/<prefix>` anywhere, `/colab/p/<prefix>` only in the app. */
+/** The page a short location names: a page-ID prefix, or a work number in canonical case. Only the
+ * signed-in owner's catalog resolves either; the selector alone grants nothing. */
+export function pageSelector(value: string): string | undefined {
+  return validPagePrefix(value) ? value : workNumber(value);
+}
+/** A page's link handle: its work number when it has one, else its shortest unique ID prefix. */
+export function pageHandle(page: string, pages: readonly string[], number?: string): string {
+  return (number && workNumber(number)) || shortPageId(page, pages);
+}
+/** The short location of a page: `/p/<selector>` on its own origin, `/colab/p/<selector>` as a route
+ * of the one TMT web app, where a click stays in the open document. */
+export function shortLocation(selector: string, shell: boolean): string {
+  requireValue(pageSelector(selector) === selector);
+  return `${shell ? '/colab' : ''}/p/${selector}`;
+}
+/** The selector a short location names, as written: `/p/<selector>` anywhere, `/colab/p/<selector>`
+ * only in the app. Callers canonicalize it with `pageSelector`. */
 export function shortLocationPrefix(pathname: string, shell: boolean): string | undefined {
-  const match = (shell ? /^(?:\/colab)?\/p\/([0-9a-fA-F-]+)$/ : /^\/p\/([0-9a-fA-F-]+)$/).exec(
+  const match = (shell ? /^(?:\/colab)?\/p\/([0-9A-Za-z-]+)$/ : /^\/p\/([0-9A-Za-z-]+)$/).exec(
     pathname,
   );
   return match?.[1];
@@ -48,7 +64,9 @@ export function shortPageId(page: string, pages: readonly string[]): string {
 }
 export function shortPageUrl(origin: string, page: string, prefix: string): string {
   generatedId(page);
-  requireValue(validPagePrefix(prefix) && page.startsWith(prefix));
+  requireValue(
+    workNumber(prefix) === prefix || (validPagePrefix(prefix) && page.startsWith(prefix)),
+  );
   const url = new URL(origin);
   requireValue(['http:', 'https:'].includes(url.protocol) && !url.username && !url.password);
   return new URL(`/p/${prefix}`, url.origin).href;

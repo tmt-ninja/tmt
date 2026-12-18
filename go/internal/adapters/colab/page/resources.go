@@ -12,6 +12,7 @@ import (
 	"unicode"
 	"unicode/utf16"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 )
@@ -128,18 +129,17 @@ func (c Conversations) resources(base string, overrides Object) []Resource {
 	return out
 }
 
+// pageResource names a page by a lower-case ID prefix or a work number in any
+// letter case, keyed in its canonical form (#7677), as the browser's projection
+// does: neither is looked up, so the key is the same on both sides.
 func (c Conversations) pageResource(prefix, anchor string) Resource {
-	if len(prefix) < 8 || len(prefix) > 36 || anchor != "" && !colabschema.ValidShellAnchor(anchor) {
+	if anchor != "" && !colabschema.ValidShellAnchor(anchor) {
 		return Resource{}
 	}
-	for i, b := range []byte(prefix) {
-		if i == 8 || i == 13 || i == 18 || i == 23 {
-			if b != '-' {
-				return Resource{}
-			}
-		} else if !strings.ContainsRune("0123456789abcdef", rune(b)) {
-			return Resource{}
-		}
+	if number := colabstore.WorkNumber(prefix); number != "" {
+		prefix = number
+	} else if !idPrefix(prefix) {
+		return Resource{}
 	}
 	id := prefix
 	if strings.HasPrefix(c.PageID, prefix) {
@@ -151,6 +151,23 @@ func (c Conversations) pageResource(prefix, anchor string) Resource {
 		title += "#" + anchor
 	}
 	return Resource{Key: "colab:" + sha(key), Group: "colab", Title: title, Target: Object{"kind": "colab", "page": id, "anchor": anchor}}
+}
+
+// idPrefix is a lower-case page ID prefix of at least eight characters.
+func idPrefix(prefix string) bool {
+	if len(prefix) < 8 || len(prefix) > 36 {
+		return false
+	}
+	for i, b := range []byte(prefix) {
+		if i == 8 || i == 13 || i == 18 || i == 23 {
+			if b != '-' {
+				return false
+			}
+		} else if !strings.ContainsRune("0123456789abcdef", rune(b)) {
+			return false
+		}
+	}
+	return true
 }
 
 var githubResource = regexp.MustCompile(`^/[^/]+/[^/]+/(issues|pull)/[0-9]+(/|$)`)
