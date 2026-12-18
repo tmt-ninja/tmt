@@ -111,9 +111,17 @@ func (f *fixture) folded(page, revision string) bool {
 	return ok && row.revision == revision
 }
 
+// Waits bound by decoder children, so race builds scale them as they scale the
+// decoder's own deadline.
+const (
+	requestWait     = colabdecoder.RaceScale * 6 * time.Second
+	receiveWait     = colabdecoder.RaceScale * 8 * time.Second
+	publicationWait = colabdecoder.RaceScale * 5 * time.Second
+)
+
 func (f *fixture) request(t *testing.T, method, path string, body []byte, h http.Header, want int) []byte {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), requestWait)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, method, "http://localhost"+path, bytes.NewReader(body))
 	must(t, err)
@@ -237,7 +245,7 @@ func (f *fixture) send(t *testing.T, c *websocket.Conn, kind string, fields obje
 }
 func receive(t *testing.T, c *websocket.Conn, kind string) object {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), receiveWait)
 	defer cancel()
 	_, raw, err := c.Read(ctx)
 	must(t, err)
@@ -1322,7 +1330,7 @@ func TestWideLivePublicationPreservesSocketAndWireOrder(t *testing.T) {
 	select {
 	case err := <-done:
 		must(t, err)
-	case <-time.After(5 * time.Second):
+	case <-time.After(publicationWait):
 		t.Fatal("stalled reader blocked publication")
 	}
 	f.hub.Lock()
