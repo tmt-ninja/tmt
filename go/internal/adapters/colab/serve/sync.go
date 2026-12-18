@@ -65,6 +65,8 @@ type frame struct {
 	Ops        json.RawMessage `json:"ops"`
 	Expected   string          `json:"expectedRevision"`
 	Data       string          `json:"data"`
+	// batch is the admitted request of a subpage.createBatch, never read from a frame.
+	batch *colabstore.Batch
 }
 
 var required = map[string]string{

@@ -22,7 +22,7 @@ func TestWorkEdits(t *testing.T) {
 		}
 	}
 	readVector(t, "work-v2.json", &v)
-	if len(v.Cases) != 43 {
+	if len(v.Cases) != 47 {
 		t.Fatal(len(v.Cases))
 	}
 	for _, row := range v.Cases {

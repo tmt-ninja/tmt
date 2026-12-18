@@ -28,7 +28,15 @@ export function applyWorkAction(
     keys(body, []);
     delete next.summary;
   } else if (action === 'work.migrate') keys(body, []);
-  else {
+  else if (action === 'subpage.attachAll') {
+    keys(body, ['pageIds']);
+    const pages = body.pageIds;
+    requireValue(Array.isArray(pages) && pages.length > 0);
+    for (const page of pages) {
+      id(page);
+      next.order.push(page);
+    }
+  } else {
     requireValue(['subpage.attach', 'subpage.move', 'subpage.detach'].includes(action));
     keys(body, ['pageId'], action === 'subpage.detach' ? [] : ['before']);
     const page = body.pageId;

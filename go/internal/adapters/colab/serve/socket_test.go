@@ -949,9 +949,8 @@ func TestSubpageCreationAndReplay(t *testing.T) {
 	f.hello(t, c, 4)
 	for attempt := range 2 {
 		f.send(t, c, "work", object{"operationId": id(83), "action": "subpage.createBatch", "body": object{"titles": []string{"One", "Two"}}})
-		// The tab that asked hears each attached page and stays subscribed.
+		// The tab that asked hears the one update that lists both pages and stays subscribed.
 		if attempt == 0 {
-			receive(t, c, "broadcast")
 			receive(t, c, "broadcast")
 		}
 		batch := receive(t, c, "workresult")
@@ -998,9 +997,11 @@ func TestCatchupCreditRequiresAnAdmittedAck(t *testing.T) {
 	f.create(t)
 	f.register(t, 4)
 	c := f.dial(t, 4)
-	f.send(t, c, "work", object{"operationId": id(88), "action": "subpage.createBatch", "body": object{"titles": []string{"One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight"}}})
-	if result := receive(t, c, "workresult"); result["state"] != "committed" {
-		t.Fatal(result)
+	for n := range 8 {
+		f.send(t, c, "work", object{"operationId": id(100 + n), "action": "subpage.create", "body": object{"title": "Page"}})
+		if result := receive(t, c, "workresult"); result["state"] != "committed" {
+			t.Fatal(result)
+		}
 	}
 	f.send(t, c, "hello", object{"device": id(4), "membershipRevision": "0", "cursors": []any{}})
 	for range 8 {

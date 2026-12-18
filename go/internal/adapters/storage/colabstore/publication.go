@@ -33,6 +33,15 @@ type Outcome struct {
 	// Reclaimed is when the owner discarded the page's content history to
 	// admit this write.
 	Reclaimed uint64 `json:"historyReclaimedAtMs,omitzero"`
+	// Batch is set when the publication lists the pages of one batch request.
+	Batch *Batch `json:"batch,omitzero"`
+}
+
+// Batch is the request a batch publication answers: how many pages it asked
+// for, and the digest of what it asked.
+type Batch struct {
+	Pages  int    `json:"pages"`
+	Digest string `json:"digest"`
 }
 
 func publicationKey(m colabmodel.Manifest) (JobKey, error) {
@@ -95,16 +104,22 @@ func (s *Store) PublicationStatus(ctx context.Context, ring *Keyring, m colabmod
 // Publish accepts the batch checked by the page owner outside SQLite. It
 // reauthenticates the exact bytes and rechecks all preparation fences.
 func (s *Store) Publish(ctx context.Context, ring *Keyring, base *PageSnapshot, job colabmodel.SignedJob, packet []byte) ([]byte, Accepted, error) {
-	return s.publish(ctx, ring, base, job, packet, false)
+	return s.publish(ctx, ring, base, job, packet, false, nil)
+}
+
+// PublishBatch is Publish for the update that lists a batch's pages. It keeps
+// the request with the outcome, in the transaction that commits the update.
+func (s *Store) PublishBatch(ctx context.Context, ring *Keyring, base *PageSnapshot, job colabmodel.SignedJob, packet []byte, batch Batch) ([]byte, Accepted, error) {
+	return s.publish(ctx, ring, base, job, packet, false, &batch)
 }
 
 // PublishPurge is Publish for a removal of deleted content: it refuses with
 // ErrConflict unless the page still has SoleAccess as it commits.
 func (s *Store) PublishPurge(ctx context.Context, ring *Keyring, base *PageSnapshot, job colabmodel.SignedJob, packet []byte) ([]byte, Accepted, error) {
-	return s.publish(ctx, ring, base, job, packet, true)
+	return s.publish(ctx, ring, base, job, packet, true, nil)
 }
 
-func (s *Store) publish(ctx context.Context, ring *Keyring, base *PageSnapshot, job colabmodel.SignedJob, packet []byte, sole bool) ([]byte, Accepted, error) {
+func (s *Store) publish(ctx context.Context, ring *Keyring, base *PageSnapshot, job colabmodel.SignedJob, packet []byte, sole bool, batch *Batch) ([]byte, Accepted, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, 0, err
@@ -180,6 +195,7 @@ func (s *Store) publish(ctx context.Context, ring *Keyring, base *PageSnapshot, 
 			return nil, 0, err
 		}
 	}
+	out.Batch = batch
 	raw, err := json.Marshal(out)
 	if err != nil {
 		return nil, 0, err

@@ -3,6 +3,7 @@ package serve
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
@@ -273,47 +274,148 @@ func (p *peer) createSubpages(ctx context.Context, f frame, body object, reply f
 		return err
 	}
 	if !batch {
-		_, err = p.createSubpage(ctx, f, graph, contents[0], reply)
+		return p.createSubpage(ctx, f, graph, contents[0], reply)
+	}
+	epoch, _ := colabmodel.Decimal(f.Epoch, false)
+	if err := s.owner.Store.AdmitDevice(ctx, s.owner.Key, p.device, f.Page, epoch); err != nil {
 		return err
 	}
-	var result object
+	request := colabstore.Batch{Pages: len(pages), Digest: batchDigest(pages)}
+	old, err := s.owner.Store.Recorded(ctx, f.Space, f.Page, f.Epoch, s.local.ID, f.Operation)
+	if err != nil {
+		return err
+	}
+	if old != nil {
+		if old.Batch == nil || *old.Batch != request {
+			return finish(object{"operationId": f.Operation, "state": "rejected", "code": "COLAB_INVALID", "message": "This batch was sent before with other pages."})
+		}
+		entries = batchEntries(f, old)
+		return finish(p.saveResult(f, old))
+	}
+	planned := make([]object, len(pages))
+	for i := range pages {
+		planned[i] = batchEntry(f, i)
+	}
+	list, ok, err := p.unlisted(ctx, f, graph, planned)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return refuse("COLAB_INVALID", 0)
+	}
 	for i, n := range pages {
-		entry := f
-		entry.Operation = workID("subpage-batch-entry", f.Space, fmt.Sprintf("%s:%d", f.Operation, i))
-		created, err := p.createSubpage(ctx, entry, graph, contents[i], func(out object) error { result = out; return nil })
-		if err != nil {
+		if err := s.owner.Store.AdmitDevice(ctx, s.owner.Key, p.device, f.Page, epoch); err != nil {
 			return err
 		}
-		if result["state"] != "committed" && result["state"] != "unchanged" {
-			return finish(result)
-		}
-		made := object{"operationId": entry.Operation, "state": result["state"], "childPage": result["childPage"]}
-		// Only a page made now is known to hold the source this request sent.
-		if n.source != nil && created {
-			if made["contentRevision"], err = s.owner.Store.ListedContentRevision(ctx, result["childPage"].(string)); err != nil {
+		child := planned[i]["childPage"].(string)
+		if _, exists := graph[child]; !exists {
+			if err := s.owner.CreateChecked(ctx, child, s.local, contents[i]); err != nil {
 				return err
 			}
+			// Only a page made now is known to hold the source this request sent.
+			if n.source != nil {
+				if planned[i]["contentRevision"], err = s.owner.Store.ListedContentRevision(ctx, child); err != nil {
+					return err
+				}
+			}
 		}
-		entries = append(entries, made)
+		entries = append(entries, planned[i])
 		s.gate.Lock()
 		s.pending[f.Operation] = pendingSave{scope: f.scope, entries: entries}
 		s.gate.Unlock()
 	}
-	return finish(object{"state": "committed", "revision": result["revision"]})
+	if len(list) == 0 {
+		view, err := s.owner.Read(ctx, f.Page)
+		if err != nil {
+			return err
+		}
+		return finish(object{"operationId": f.Operation, "state": "committed", "revision": view.Revision})
+	}
+	f.batch = &request
+	edit := colabdecoder.ContentEdit{Structured: object{"kind": "work", "action": "subpage.attachAll", "body": object{"pageIds": list}}}
+	// The tab hears the pages it asked for before the result that names them.
+	var result object
+	if err := p.publishLocked(ctx, f, edit, func(out object) error { result = out; return nil }); err != nil {
+		return err
+	}
+	return finish(result)
 }
 
-// createSubpage makes one page and attaches it, and says whether this call
-// made the page.
-func (p *peer) createSubpage(ctx context.Context, f frame, graph workGraph, content *page.NewContent, reply func(object) error) (bool, error) {
+// batchDigest names what a batch asked for: its admitted titles and sources.
+func batchDigest(pages []newSubpage) string {
+	asked := make([]object, len(pages))
+	for i, n := range pages {
+		asked[i] = object{"title": n.title, "html": n.html, "source": n.source}
+	}
+	data, _ := json.Marshal(asked)
+	return digest(data)
+}
+
+// batchEntry is the page a batch makes at one index. Its IDs depend only on
+// the batch ID, so a resend finds the page.
+func batchEntry(f frame, index int) object {
+	operation := workID("subpage-batch-entry", f.Space, fmt.Sprintf("%s:%d", f.Operation, index))
+	return object{"operationId": operation, "state": "committed", "childPage": childID(f.Space, operation)}
+}
+
+// batchEntries are the pages of a recorded batch.
+func batchEntries(f frame, out *colabstore.Outcome) []object {
+	entries := []object{}
+	if out.Status == "committed" {
+		for i := range out.Batch.Pages {
+			entries = append(entries, batchEntry(f, i))
+		}
+	}
+	return entries
+}
+
+// unlisted returns the batch's pages the parent must still list, in order, and
+// whether it may list them all. A page that already has a parent stays there,
+// and so does one that an earlier version listed under its own entry and
+// somebody took off the list since.
+func (p *peer) unlisted(ctx context.Context, f frame, graph workGraph, entries []object) ([]any, bool, error) {
+	list := []any{}
+	placed := graph.parents()
+	next := maps.Clone(graph)
+	for _, entry := range entries {
+		child := entry["childPage"].(string)
+		if _, ok := placed[child]; ok {
+			continue
+		}
+		if _, exists := graph[child]; exists {
+			old, err := p.server.owner.Store.Recorded(ctx, f.Space, f.Page, f.Epoch, p.server.local.ID, entry["operationId"].(string))
+			if err != nil {
+				return nil, false, err
+			}
+			if old != nil && old.Status == "committed" {
+				continue
+			}
+		}
+		if !next.canAttach(f.Page, child, true) {
+			return nil, false, nil
+		}
+		parent := next[f.Page]
+		parent.children = append(slices.Clone(parent.children), child)
+		next[f.Page] = parent
+		if _, exists := next[child]; !exists {
+			next[child] = workLinks{}
+		}
+		list = append(list, child)
+	}
+	return list, true, nil
+}
+
+// createSubpage makes one page and attaches it.
+func (p *peer) createSubpage(ctx context.Context, f frame, graph workGraph, content *page.NewContent, reply func(object) error) error {
 	s := p.server
 	epoch, _ := colabmodel.Decimal(f.Epoch, false)
 	if err := s.owner.Store.AdmitDevice(ctx, s.owner.Key, p.device, f.Page, epoch); err != nil {
-		return false, err
+		return err
 	}
 	child := childID(f.Space, f.Operation)
 	old, err := s.owner.Store.Recorded(ctx, f.Space, f.Page, f.Epoch, s.local.ID, f.Operation)
 	if err != nil {
-		return false, err
+		return err
 	}
 	_, exists := graph[child]
 	if old != nil {
@@ -321,33 +423,22 @@ func (p *peer) createSubpage(ctx context.Context, f frame, graph workGraph, cont
 		if exists {
 			result["childPage"] = child
 		}
-		return false, reply(result)
+		return reply(result)
 	}
 	refused := object{"operationId": f.Operation, "state": "rejected", "code": "COLAB_INVALID"}
 	if exists {
 		refused["childPage"] = child
 	}
 	if !graph.canAttach(f.Page, child, true) {
-		return false, reply(refused)
+		return reply(refused)
 	}
 	if !exists {
 		if err := s.owner.CreateChecked(ctx, child, s.local, content); err != nil {
-			return false, err
+			return err
 		}
 	}
 	edit := colabdecoder.ContentEdit{Structured: object{"kind": "work", "action": "subpage.attach", "body": object{"pageId": child}}}
-	return !exists, p.publishLocked(ctx, f, edit, func(out object) error {
-		// The next entry sees exactly the edges committed so far. Drop
-		// their cache keys until a fresh catalog confirms content progress.
-		if out["state"] == "committed" {
-			parent := graph[f.Page]
-			parent.children = append(parent.children, child)
-			parent.revision = ""
-			graph[f.Page] = parent
-			if !exists {
-				graph[child] = workLinks{}
-			}
-		}
+	return p.publishLocked(ctx, f, edit, func(out object) error {
 		out["childPage"] = child
 		return reply(out)
 	})
