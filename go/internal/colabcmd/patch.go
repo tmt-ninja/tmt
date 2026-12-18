@@ -402,7 +402,7 @@ func (c *command) patch(ctx context.Context, id string, args []string) error {
 		meta, _ := v.Content["meta"].(object)
 		source, ok := v.Content["html"].(string)
 		if !ok || meta["pageType"] == "blocks" {
-			return edit, colabstore.ErrInvalid
+			return edit, sourceOnly(meta, "page patch")
 		}
 		if guarded && revision != v.Revision {
 			return edit, colabstore.ErrConflict
@@ -686,4 +686,14 @@ func (c *command) selectedSource(source string, out object, s readSelection) err
 	}
 	_, err = buf.WriteTo(c.out)
 	return err
+}
+
+// sourceOnly refuses an operation on HTML source for a page that has none. A
+// page of blocks is found and changed block by block, so the refusal names
+// those commands instead of a bare store error (#8081).
+func sourceOnly(meta object, operation string) error {
+	if meta["pageType"] != "blocks" {
+		return colabstore.ErrInvalid
+	}
+	return fmt.Errorf("%w: %s works on HTML source, and this is a page of blocks. Find the block with `tmt colab block ls PAGE --json`, then change it with `tmt colab block text PAGE BLOCK --find OLD --replace NEW`.", errInputInvalid, operation)
 }

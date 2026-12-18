@@ -11,6 +11,9 @@ tmt colab page read PAGE --grep 'quoted text' --context 3 --json
 tmt colab page read PAGE --lines 40:60 --json
 ```
 
+These read and patch commands work on HTML source. On a page of blocks they refuse; find the
+block with `tmt colab block ls PAGE --json` and change it with `block text PAGE BLOCK --find`
+(see [blocks](blocks.md)).
 `--grep` is literal and merges overlapping ranges. Read `rangeSha256` and `revision` for the
 patch. Out-of-bounds reads refuse (`COLAB_READ_RANGE`, `COLAB_READ_TOO_LARGE`).
 `--out FILE` writes exact whole-page or range bytes to a new private, unencrypted
