@@ -439,7 +439,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.hub.Lock()
-		report, err := s.owner.CompactPage(ctx, v, s.local, s.notifyCheckpoint)
+		report, err := s.compactPage(ctx, v)
 		s.hub.Unlock()
 		result(w, report, err)
 	default:

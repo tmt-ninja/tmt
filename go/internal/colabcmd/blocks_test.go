@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"os"
 	"path/filepath"
@@ -894,5 +895,53 @@ func TestSourceOperationsOnBlocksPageNameBlockCommands(t *testing.T) {
 	}
 	if after := run("page", "read", id); after["revision"] != before || !strings.Contains(fmt.Sprint(after["blocks"]), "W-116 tracked") {
 		t.Fatal(after)
+	}
+}
+
+func TestDeletedCardHidesItsChildrenAndABadBatchIsNamed(t *testing.T) {
+	var out bytes.Buffer
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := command{root: t.TempDir(), exe: exe, core: "/nonexistent/tmt", out: &out, json: true}
+	run := func(input string, args ...string) object {
+		t.Helper()
+		out.Reset()
+		c.stdin = strings.NewReader(input)
+		if err := c.local(t.Context(), args); err != nil {
+			t.Fatalf("%s: %v", args, err)
+		}
+		var result object
+		if err := json.Unmarshal(out.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	id := run("", "page", "create", "--structured", "--title", "Board", "--no-open")["pageId"].(string)
+	const card, todo = "00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"
+	run(`[{"op":"insert","id":"`+card+`","type":"card"},{"op":"insert","id":"`+todo+`","type":"todo","parent":"`+card+`","text":"Ship"}]`, "block", "batch", id, "--file", "-")
+	run("", "block", "delete", id, card)
+	if rows := run("", "block", "ls", id)["blocks"].([]any); len(rows) != 0 {
+		t.Fatal("the deleted card's child is listed", rows)
+	}
+	rows := run("", "block", "ls", id, "--all")["blocks"].([]any)
+	if len(rows) != 2 || rows[0].(object)["deleted"] == nil || rows[1].(object)["hidden"] != true {
+		t.Fatal("the child reads as live", rows)
+	}
+	if run("", "block", "get", id, todo)["block"].(object)["hidden"] != true {
+		t.Fatal("the child reads as live on its own")
+	}
+	run("", "block", "delete", id, todo)
+	run("", "block", "restore", id, card)
+	if rows := run("", "block", "ls", id)["blocks"].([]any); len(rows) != 1 {
+		t.Fatal("a child deleted after its card came back with it", rows)
+	}
+
+	c.stdin = strings.NewReader(`[{"op":"delete","id":"` + card + `"},{"op":"insert","type":"paragraph","text":"x","before":"` + card + `"}]`)
+	err = c.local(t.Context(), []string{"block", "batch", id, "--file", "-"})
+	var refused *colabschema.BlockRefused
+	if !errors.As(err, &refused) || refused.Code != "COLAB_INPUT_INVALID" || !strings.Contains(err.Error(), "Operation 2 (insert ") || !strings.Contains(err.Error(), `"before"`) {
+		t.Fatal(err)
 	}
 }

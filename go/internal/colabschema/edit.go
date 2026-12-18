@@ -102,6 +102,13 @@ func EditContent(base fieldsMap, source string, publisher, attachments any, layo
 			if err == nil {
 				err = editAttachments(obj(base["blocks"]), obj(next["blocks"]), meta, body["attachments"], stringOf(base["html"]))
 			}
+		case "purge":
+			// Only the owner's own compaction sends this; see PurgeBlocks.
+			if meta["pageType"] != "blocks" || action != "block.purge" || len(body) != 0 || !validProjectionMillis(attr["timeMs"]) {
+				return nil, ErrInvalid
+			}
+			now, _ := jsonUint(attr["timeMs"])
+			next["blocks"] = PurgeBlocks(obj(base["blocks"]), now, false)
 		case "title":
 			title, _ := body["title"].(string)
 			if action != "page.title" || len(body) != 1 || title == "" || len(title) > 512 || strings.TrimSpace(title) != title {

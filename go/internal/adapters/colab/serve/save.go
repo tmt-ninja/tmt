@@ -284,16 +284,17 @@ func (p *peer) publishLocked(ctx context.Context, f frame, edit colabdecoder.Con
 	// Capture the signed interval before combining drops the covered updates.
 	// The next CLI edit can start as soon as the browser sees the receipt.
 	snap, readErr := s.owner.Store.Snapshot(ctx, s.owner.Key, f.Page)
-	combined := f.Type == "save" && s.combineLocal(ctx, f.Page)
+	combined := func() {}
+	if f.Type == "save" {
+		combined = s.combineLocal(ctx, f.Page)
+	}
 	err = reply(result)
 	if readErr != nil {
 		s.disconnect(f.Page)
 		return err
 	}
 	s.announceSnapshot(ctx, pub.Manifest(), snap)
-	if combined {
-		s.announceCheckpoints(ctx, f.Page, s.local.ID)
-	}
+	combined()
 	return err
 }
 

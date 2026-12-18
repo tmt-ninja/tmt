@@ -3218,9 +3218,13 @@ function OpenPage({
     catalogue,
     readCatalogue,
   ]);
-  // A block anchor whose block the page deleted (#6725); HTML anchors are never gone.
-  const anchorGone = (anchor: ThreadAnchor) =>
-    view.pageType === 'blocks' && 'block' in anchor && !!view.blocks?.[anchor.block]?.deleted;
+  // A block anchor whose block the page deleted (#6725) or has since purged (#8101); HTML anchors
+  // are never gone.
+  const anchorGone = (anchor: ThreadAnchor) => {
+    if (view.pageType !== 'blocks' || !('block' in anchor) || !view.blocks) return false;
+    const block = view.blocks[anchor.block];
+    return !block || block.deleted !== undefined;
+  };
   function commentRecovery(key: string) {
     const stored = drafts.current.get(key);
     if (!stored?.destination || archived || discussionPending || discussionBlocked) return;

@@ -1974,14 +1974,26 @@ this contract does not authorize external reporting by itself.
 
 Compaction is by the stream's own original device, from only that writer's
 verified update set: the state encoding of exactly those updates, never of a
-document that also holds another writer's. For a writable, non-public page using
-`current` history, native content checkpoints and owner folds GC-encode only the
-original writer's self-contained content document in the isolated child. The child
-requires no pending structs or delete sets and verifies identical projection, client
-clocks and updates equal under a canonical re-encoding (nested map keys sorted) that includes item
-content and delete sets; raw byte order can differ. A writer depending on missing foreign structs
-keeps its ordinary `merge_updates_v1` representation. Public and shared-history
-pages, and the own namespace, retain ordinary native merge semantics.
+document that also holds another writer's. On a page that is
+[the owner's alone](#the-owners-alone-8101), the serve's content checkpoint GC-encodes that
+one writer's self-contained content document in the isolated child, which drops deleted blocks'
+bytes once purged and the old text of every edit. The child
+requires no pending structs or delete sets, repeats the encoding until it is stable (at most six
+passes) and verifies the identical projection, client clocks and bytes of a fresh replay. A content
+document that does not settle keeps its ordinary merged representation. Every other page, owner
+folds and the own namespace retain ordinary native merge semantics.
+
+#### The owner's alone (#8101)
+
+Stored content may lose what was deleted only where nobody else can read it. A page qualifies while
+all of these hold: it is writable and private, with no link and no member but the owner (a removed
+one does not count); it is on its first epoch with no baseline; it has no cloud copy or publication
+and no pinned content checkpoint; and the serve's own writer wrote all of its content. The history
+mode does not matter: `shared` history reaches whoever joins later, and they receive what the page
+still holds then. The transaction that publishes a purge or installs a GC-encoded checkpoint checks
+the access conditions, the membership head and the epoch again, so a share that races with it aborts
+it. A page that does not qualify keeps everything, as before.
+
 A browser device encodes the state of the document that holds
 exactly its own admitted `own` updates (Yjs `encodeStateAsUpdate`), which also drops
 the deleted content a merge keeps. A browser checkpoint is published only when that
@@ -2002,10 +2014,16 @@ pair atomically prunes both covered prefixes and superseded unpinned checkpoints
 After a prune commits, the local Store best-effort returns up to 64 free SQLite pages
 to disk with incremental vacuum; reclaim failure never fails or rolls back the write.
 
-The serve's existing maintenance worker also visits one eligible page per minute,
-without requiring an object channel. It uses the existing automatic content-tail
-thresholds and the serving compaction path's lock, equality guard and publication
-fence. Archived/deleted pages and own-only tails do not trigger history rebuild.
+CLI writes and HTML saves combine the serve's own tail as they land; block edits from the browser do
+not. The serve therefore also cleans idle pages, one page a minute at most and without requiring an
+object channel. A page is idle after five minutes with no write, or after an hour while it holds an
+unreleased edit lock. The visit reads the page and prepares its changes on a decoder of its own with
+no lock held. The serving path's locks cover only each commit, whose equality guard and publication
+fence refuse a page that moved or was shared meanwhile; a later visit tries again. It compacts only
+when that frees something: the automatic tail threshold is passed, a deleted block is due for its
+[purge](#tombstones), or the page
+stores over 1 MiB and three times what it shows. Archived and deleted pages are not visited, and an
+unchanged page is not read again until its next deleted block is due or a day has passed.
 Existing paired checkpoints without a tail remain immutable: their histories can
 shrink at the next checkpoint after a new edit, not by replacing an existing head.
 Every pinned checkpoint, latest paired original, signed-cut committed tail and
@@ -3207,7 +3225,8 @@ below; any other key, type or shape is refused.
 | `deleted` | Tombstone: the integer UTC milliseconds of the delete; absent while the block is live                                                                            |
 
 A deleted block, with everything under it, is hidden; its descendants keep their own state and come
-back with it on `restore`.
+back with it on `restore`. Hidden to-dos and questions count nowhere, and `block ls --all` and
+`block get` mark a descendant with `hidden: true`.
 
 | Type          | Text  | Props (all optional unless noted)                                                                                                                                                                                                      |
 | ------------- | ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -3459,6 +3478,7 @@ each a list of attachment IDs). Refusals are typed: `COLAB_BLOCK_NOT_FOUND` (an 
 `COLAB_BLOCK_TEXT_AMBIGUOUS` (`replace`), `COLAB_BLOCK_MARKUP` (a mockup's markup has page-check
 findings), `COLAB_BLOCK_ATTACHMENT` ([attachments](#attachments-on-a-page-of-blocks)),
 `COLAB_CAPACITY`, and `COLAB_INPUT_INVALID` for anything else.
+The CLI's message names the operation by its number from 1, its block ID and the reason.
 
 #### Question description (#7436)
 
@@ -3627,13 +3647,23 @@ through the native `blocks::attachments` and the browser's `admitAttachments`.
 
 #### Tombstones
 
-A deleted block stays so that history, comments and `restore` keep working. When compaction builds a
-new epoch baseline it purges: a tombstone older than seven days goes with its subtree, and while the
-page holds more than 1536 blocks the oldest remaining tombstones go with theirs. A purged ID is gone
-for good: `restore` and every other op that names it is refused as `COLAB_BLOCK_NOT_FOUND`.
+A deleted block stays so that history, comments and `restore` keep working, until it is purged. A
+purged ID is gone for good: `restore` and every other op that names it is refused as
+`COLAB_BLOCK_NOT_FOUND`. A thread on a purged block stays in Discussion, as one on a deleted block
+does, and answers stay in their own records. A to-do made from an Ask (`props.thread`) is never
+purged, nor are the blocks it is under: the browser adds it again to a page that lacks it.
 
-The purge happens only while a baseline is built, and the baseline replaces the updates of the
-earlier epoch, so a `restore` meets it in one of two ways: it lands before the baseline and the
+**In place (#8101).** On a page that is [the owner's alone](#the-owners-alone-8101), a tombstone older
+than seven days goes with its subtree when the serve combines its own tail, when the owner runs
+`page compact` and when [the page is idle](#decoder-isolation-compaction-and-limits). The serve's writer publishes the removal as one ordinary signed `update`, which open
+tabs receive like any edit, and the checkpoint after it drops the bytes. A crash between the two
+leaves a whole page that the next compaction finishes. Every content change passes that one writer,
+which refuses a late `restore` and a block placed under a purged parent, so no device has to have
+synced first; a device whose cursor the checkpoint passed starts over with `RESYNC_REQUIRED`.
+
+**With a new epoch.** Building an epoch baseline purges by the same rule on any page, and while the
+page holds more than 1536 blocks the oldest remaining tombstones go too. The baseline replaces the
+updates of the earlier epoch, so a `restore` meets it in one of two ways: it lands before the baseline and the
 block (with its subtree) is in the baseline, or it finds the page without the block and the whole
 batch is refused. Nothing of a purged subtree is ever left behind, and a refused batch writes
 nothing. The decoder test `a_restore_after_the_purge_is_not_found_and_resurrects_nothing` builds
@@ -7990,7 +8020,8 @@ never races a write through the serve. The reply is a `Report`: `pageId`, `compa
 over one checkpoint's size or did not finish in time), `by` (the device whose stream was combined),
 `through` (the checkpoints now cover that stream's changes `1..=through`; 0 when nothing was
 combined), `mergedObjects`, `sourceSha256` (the folded source after) and `before` / `after`
-usage; `folded`, `left` and `unfolded` are described under the owner fold, and `compacted` is true when
+usage; `purgedBlocks` counts the [blocks purged first](#tombstones) and is absent when none were;
+`folded`, `left` and `unfolded` are described under the owner fold, and `compacted` is true when
 either this device's stream or another's was combined. The folded source is the same before and after: the merge is compared with the page's own
 projections before its first checkpoint is published, or nothing is. A second request finds no
 change after the checkpoints and writes nothing (`compacted:false`, the stored state
@@ -8027,9 +8058,9 @@ about 42% of that:
 | 300      | 6.16 MB    | 2.60 MB       | 51        |
 | 400      | 8.21 MB    | 3.46 MB       | 69        |
 
-These measurements describe the merge-only path. Eligible current-history content can now
-GC-encode a self-contained original writer at a new checkpoint; public, shared-history and
-incomplete-dependency cases retain merge-only bytes. `percent` still includes the gzipped state.
+These measurements describe the merge-only path. A page that is
+[the owner's alone](#the-owners-alone-8101) GC-encodes its content at a new checkpoint instead, so its
+size follows what it shows; every other page retains merge-only bytes. `percent` still includes the gzipped state.
 
 ### Local storage and reclaim (#5283)
 

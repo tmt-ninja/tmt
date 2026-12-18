@@ -20,6 +20,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pagecheck"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 )
 
@@ -89,7 +90,7 @@ func pagePulls(parts []pagecheck.WorkPart, blocks object) ([]pullLink, bool) {
 	}
 	for _, id := range slices.Sorted(maps.Keys(blocks)) {
 		b, _ := blocks[id].(object)
-		if _, deleted := b["deleted"]; !deleted {
+		if !colabschema.BlockHidden(blocks, id) {
 			visit(b["text"])
 			visit(b["cells"])
 		}
@@ -359,7 +360,7 @@ func (s *Server) workFacts(ctx context.Context, device colabstore.DeviceContext,
 	item, num := row.ID, row.WorkNumber
 	if req.Block != "" {
 		b, _ := blocks[req.Block].(object)
-		if b["type"] != "todo" || b["deleted"] != nil {
+		if b["type"] != "todo" || colabschema.BlockHidden(blocks, req.Block) {
 			return nil, colabstore.ErrDenied
 		}
 		item += ":" + req.Block
@@ -530,9 +531,9 @@ func workCounts(parts []pagecheck.WorkPart, blocks object) (int, int) {
 			}
 		}
 	}
-	for _, raw := range blocks {
+	for id, raw := range blocks {
 		b, _ := raw.(object)
-		if b["type"] != "todo" || b["deleted"] != nil {
+		if b["type"] != "todo" || colabschema.BlockHidden(blocks, id) {
 			continue
 		}
 		total++

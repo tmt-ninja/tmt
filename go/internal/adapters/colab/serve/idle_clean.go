@@ -1,0 +1,167 @@
+package serve
+
+import (
+	"context"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
+)
+
+// Writes through the CLI and HTML saves compact a page as they land. Block
+// edits in the browser do not, to stay fast, so the serve cleans a page once
+// nobody has written to it for a while, at most one page a minute. Reading and
+// encoding a large page takes seconds, so that happens on a decoder of its
+// own with no lock held. The writer lock covers only the commits, which
+// refuse a page that moved or was shared meanwhile; a later pass tries again.
+const (
+	idlePoll  = time.Minute
+	idleAfter = 5 * time.Minute
+	// An unreleased edit lock means someone is mid-edit, until it has been
+	// silent this long: a holder that died never releases it.
+	idleLocked = time.Hour
+)
+
+// idlePage is what the cleaner knows about a page since the serve started.
+type idlePage struct {
+	revision string
+	since    time.Time // first seen at this revision
+	next     time.Time // not to be read before; zero until it was read once
+}
+
+func (s *Server) idleLoop(ctx context.Context) func() {
+	done := make(chan struct{})
+	// The same timer-started worker as watchRelease.
+	time.AfterFunc(0, func() {
+		defer close(done)
+		ticker := time.NewTicker(idlePoll)
+		defer ticker.Stop()
+		pages := map[string]idlePage{}
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-s.closed:
+				return
+			case <-ticker.C:
+				s.idlePass(ctx, pages, time.Now())
+			}
+		}
+	})
+	return func() { <-done }
+}
+
+// idlePass visits the page that has waited longest, if any is due. It
+// returns that page, for tests.
+func (s *Server) idlePass(ctx context.Context, pages map[string]idlePage, now time.Time) string {
+	if !s.admit() {
+		return ""
+	}
+	defer s.admitted.Done()
+	catalog, err := s.Catalog(ctx)
+	if err != nil {
+		return ""
+	}
+	listed, pick := map[string]bool{}, ""
+	for _, row := range catalog.Pages {
+		if row.Revision == "" || row.Archived {
+			continue
+		}
+		listed[row.ID] = true
+		known := pages[row.ID]
+		if known.revision != row.Revision {
+			pages[row.ID] = idlePage{revision: row.Revision, since: now}
+			continue
+		}
+		if now.Sub(known.since) < idleAfter || now.Before(known.next) {
+			continue
+		}
+		if pick == "" || known.since.Before(pages[pick].since) {
+			pick = row.ID
+		}
+	}
+	for id := range pages {
+		if !listed[id] {
+			delete(pages, id)
+		}
+	}
+	if pick == "" {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, 4*colabdecoder.Deadline)
+	defer cancel()
+	visited := pages[pick]
+	visited.next = s.cleanIdle(ctx, pick, now, now.Sub(visited.since))
+	pages[pick] = visited
+	return pick
+}
+
+// cleanIdle compacts one idle page when that frees something, and returns
+// when an unchanged page is worth reading again.
+func (s *Server) cleanIdle(ctx context.Context, id string, now time.Time, idle time.Duration) time.Time {
+	decoder, err := colabdecoder.NewOwner(s.exe)
+	if err != nil {
+		return now.Add(idleLocked)
+	}
+	o := &page.Owner{Store: s.owner.Store, Key: s.owner.Key, Decoder: decoder}
+	v, err := o.Read(ctx, id)
+	if err != nil {
+		return now.Add(idleLocked)
+	}
+	if idle < idleLocked && v.Locked() {
+		return now.Add(idleAfter)
+	}
+	due, again := o.CleanupDue(ctx, v, s.local, uint64(now.UnixMilli()))
+	if due {
+		if err := s.compactIdle(ctx, o, v, id, now); err != nil {
+			return now.Add(idleAfter)
+		}
+		_ = s.owner.Store.MarkCleaned(ctx, id, now.UnixMilli())
+	}
+	if again == 0 {
+		return now.Add(24 * time.Hour)
+	}
+	return time.UnixMilli(int64(again))
+}
+
+func (s *Server) compactIdle(ctx context.Context, o *page.Owner, v *page.View, id string, now time.Time) error {
+	purge, err := o.PreparePurge(ctx, v, s.local, newOperation(), uint64(now.UnixMilli()))
+	if err != nil {
+		return err
+	}
+	if purge != nil {
+		if err := s.commitIdle(func() error {
+			if err := o.CommitPurge(ctx, purge); err != nil {
+				return err
+			}
+			s.announce(ctx, purge.Manifest())
+			return nil
+		}); err != nil {
+			return err
+		}
+		if v, err = o.Read(ctx, id); err != nil {
+			return err
+		}
+	}
+	compaction, err := o.PrepareCompact(ctx, v, s.local, s.local.ID)
+	if err != nil || compaction.Merged == 0 {
+		return err
+	}
+	return s.commitIdle(func() error {
+		if err := o.CommitCompact(ctx, compaction); err != nil {
+			return err
+		}
+		s.announceCheckpoints(ctx, id, s.local.ID)
+		return nil
+	})
+}
+
+// commitIdle holds the locks a write holds, so open tabs hear each change in
+// order with every other.
+func (s *Server) commitIdle(commit func() error) error {
+	s.writer.Lock()
+	defer s.writer.Unlock()
+	s.hub.Lock()
+	defer s.hub.Unlock()
+	return commit()
+}

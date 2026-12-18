@@ -239,6 +239,7 @@ func (s *Server) Run(ctx context.Context, door string) error {
 	stopAgents := s.watchAgents(ctx)
 	rekeyed := s.rekeyLoop(ctx)
 	s.nudgeRekey()
+	cleaned := s.idleLoop(ctx)
 	err := server.Serve(listener)
 	stopAgents()
 	join()
@@ -262,6 +263,7 @@ func (s *Server) Run(ctx context.Context, door string) error {
 	}
 	s.hub.Unlock()
 	rekeyed()
+	cleaned()
 	s.objects.Close()
 	s.tunnels.Wait()
 	if err != nil {
