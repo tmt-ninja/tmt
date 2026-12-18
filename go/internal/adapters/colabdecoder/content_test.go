@@ -2,6 +2,7 @@ package colabdecoder
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -167,7 +168,7 @@ func TestBaselineKnownAnswersAndConcurrentReplay(t *testing.T) {
 				action := object{"mode": "verify", "update": update, "commitment": commitment}
 				req := object{"version": 1, "source": "", "source_digest": row["sourceDigest"], "title": row["title"], "action": action}
 				f.forget(t)
-				reply, err := owner.contentCall("baseline", req, nil)
+				reply, err := owner.contentCall("baseline", marshaled(t, req), nil)
 				assertBaselineReaped(t, f)
 				if !want {
 					if err != ErrRejected || reply != nil {
@@ -373,5 +374,85 @@ func TestBaselineOfTheLargestBlockPage(t *testing.T) {
 	decoded, err := owner.Decode(Batch{Namespace: "content", Baseline: baseline}, nil)
 	if err != nil || !reflect.DeepEqual(decoded.Projection, map[string]any(view)) {
 		t.Fatal("the baseline is not the page", err)
+	}
+}
+
+func marshaled(t *testing.T, value any) []byte {
+	t.Helper()
+	raw, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+// A prepare frame names every byte it carries and the base it edits.
+func TestPrepareFrameAdmitsOnlyItsOwnBytesAndBase(t *testing.T) {
+	view := object{"html": "first", "meta": object{"title": "Page"}}
+	d, before, err := contentDoc(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := changeContent(d, nil, before, view, updateBytes-1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest, err := viewDigest(view)
+	if err != nil {
+		t.Fatal(err)
+	}
+	header := func(change object) object {
+		req := object{"version": 1, "source": "second", "base_digest": digest, "publisher_agent": nil}
+		maps.Copy(req, change)
+		return req
+	}
+	frame := func(batch Batch, change object) []byte {
+		t.Helper()
+		raw, _, err := prepareFrame(batch, header(change))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	batch := Batch{Namespace: "content", Updates: first}
+	good := frame(batch, nil)
+	reply, err := prepareCommand(good)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := viewDigest(object{"html": "second", "meta": object{"title": "Page"}})
+	if err != nil || reply["projection_digest"] != want {
+		t.Fatal("wrong result", reply, err)
+	}
+	other, err := viewDigest(object{"html": "other", "meta": object{"title": "Page"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The header is rewritten by hand, so its sizes can lie.
+	lying := func(sizes ...any) []byte {
+		raw := marshaled(t, header(object{"sizes": sizes}))
+		out := append(binary.BigEndian.AppendUint32(nil, uint32(len(raw))), raw...)
+		return append(out, first[0]...)
+	}
+	n := len(first[0])
+	for name, raw := range map[string][]byte{
+		"another base":        frame(batch, object{"base_digest": other}),
+		"no base":             frame(batch, object{"base_digest": nil}),
+		"unknown member":      frame(batch, object{"expected_base": view}),
+		"damaged update":      frame(Batch{Namespace: "content", Updates: [][]byte{first[0][:n-1]}}, nil),
+		"empty frame":         nil,
+		"short length":        good[:3],
+		"header past the end": append([]byte{0xff, 0xff, 0xff, 0xff}, good[4:]...),
+		"trailing byte":       append(bytes.Clone(good), 0),
+		"missing byte":        good[:len(good)-1],
+		"unclaimed byte":      lying(0, n-1),
+		"size past the end":   lying(0, n+1),
+		"negative size":       lying(-1, n+1),
+		"fraction size":       lying(0, float64(n)+0.5),
+		"no sizes":            lying(),
+	} {
+		if reply, err := prepareCommand(raw); err == nil {
+			t.Errorf("%s was admitted: %v", name, reply)
+		}
 	}
 }

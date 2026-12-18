@@ -99,8 +99,10 @@ func (o *Owner) request(batch Batch, mergeOnly, rebuild bool, stop func() bool) 
 		return Decoded{}, ErrInvalidInput
 	}
 	read := batch.projectOnly(mergeOnly)
+	var key [32]byte
 	if read {
-		if decoded, ok := o.memo.get(batch); ok {
+		key = batch.digest()
+		if decoded, ok := o.memo.get(key); ok {
 			return decoded, nil
 		}
 	}
@@ -108,7 +110,7 @@ func (o *Owner) request(batch Batch, mergeOnly, rebuild bool, stop func() bool) 
 	defer o.child.Unlock()
 	if read {
 		// Another caller may have decoded it while this one waited.
-		if decoded, ok := o.memo.get(batch); ok {
+		if decoded, ok := o.memo.get(key); ok {
 			return decoded, nil
 		}
 	}
@@ -119,7 +121,7 @@ func (o *Owner) request(batch Batch, mergeOnly, rebuild bool, stop func() bool) 
 	}
 	decoded, err := admitReply(stdout, batch, sha256.Sum256(input), mergeOnly, rebuild)
 	if err == nil && read {
-		o.memo.put(batch, decoded)
+		o.memo.put(key, batch.size(), decoded)
 	}
 	return decoded, err
 }

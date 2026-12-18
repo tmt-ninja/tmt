@@ -1,21 +1,21 @@
 package colabdecoder
 
 import (
-	"bytes"
+	"crypto/sha256"
+	"encoding/binary"
 	"slices"
 	"sync"
 )
 
-// A remembered projection keeps its whole input beside it, and on an old page
-// that is many times the text it shows. These bounds keep the pages being
-// worked on, not the whole space.
+// A projection costs memory in step with the input it came from. These bounds
+// keep the pages being worked on, not the whole space.
 const (
 	rememberedBatches = 64
 	rememberedBytes   = 32 << 20
 )
 
-// memo remembers projections by the exact bytes they were decoded from, the
-// last used at the end. Decoding depends on nothing else, so an equal input
+// memo remembers projections by the digest of the exact bytes they were decoded
+// from, the last used at the end. Decoding depends on nothing else, so an equal input
 // needs no child: the answer is the one a child gave. It says nothing about
 // who may read a page or whether the input is still the stored one.
 type memo struct {
@@ -25,15 +25,31 @@ type memo struct {
 }
 
 type remembered struct {
-	batch   Batch
+	input   [32]byte
 	size    int
 	decoded Decoded
 }
 
-func (m *memo) get(batch Batch) (Decoded, bool) {
+// digest names a batch's input. Every part carries its length, so no other
+// split, order or namespace has the same name.
+func (b Batch) digest() [32]byte {
+	h := sha256.New()
+	part := func(raw []byte) {
+		h.Write(binary.BigEndian.AppendUint64(nil, uint64(len(raw))))
+		h.Write(raw)
+	}
+	part([]byte(b.Namespace))
+	part(b.Baseline)
+	for _, update := range b.Updates {
+		part(update)
+	}
+	return [32]byte(h.Sum(nil))
+}
+
+func (m *memo) get(input [32]byte) (Decoded, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	i := m.index(batch)
+	i := m.index(input)
 	if i < 0 {
 		return Decoded{}, false
 	}
@@ -45,20 +61,18 @@ func (m *memo) get(batch Batch) (Decoded, bool) {
 }
 
 // put keeps a copy of the projection, because its caller may change theirs.
-// The input is shared: no caller writes to bytes it has decoded.
-func (m *memo) put(batch Batch, decoded Decoded) {
-	size := batch.size()
+func (m *memo) put(input [32]byte, size int, decoded Decoded) {
 	if size > rememberedBytes {
 		return
 	}
 	decoded.Projection = copied(decoded.Projection)
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if i := m.index(batch); i >= 0 {
+	if i := m.index(input); i >= 0 {
 		m.bytes -= m.held[i].size
 		m.held = slices.Delete(m.held, i, i+1)
 	}
-	m.held = append(m.held, remembered{batch, size, decoded})
+	m.held = append(m.held, remembered{input, size, decoded})
 	m.bytes += size
 	for len(m.held) > rememberedBatches || m.bytes > rememberedBytes {
 		m.bytes -= m.held[0].size
@@ -66,11 +80,8 @@ func (m *memo) put(batch Batch, decoded Decoded) {
 	}
 }
 
-func (m *memo) index(batch Batch) int {
-	return slices.IndexFunc(m.held, func(r remembered) bool {
-		return r.batch.Namespace == batch.Namespace && bytes.Equal(r.batch.Baseline, batch.Baseline) &&
-			slices.EqualFunc(r.batch.Updates, batch.Updates, bytes.Equal)
-	})
+func (m *memo) index(input [32]byte) int {
+	return slices.IndexFunc(m.held, func(r remembered) bool { return r.input == input })
 }
 
 func copied(value any) any {

@@ -10,33 +10,35 @@ import (
 
 func remember(m *memo, n, size int) Batch {
 	b := Batch{Namespace: "content", Baseline: []byte{byte(n)}, Updates: [][]byte{make([]byte, size)}}
-	m.put(b, Decoded{Projection: object{"n": n}})
+	m.put(b.digest(), b.size(), Decoded{Projection: object{"n": n}})
 	return b
 }
 
 func TestOnlyTheExactInputIsRemembered(t *testing.T) {
 	var m memo
 	held := Batch{Namespace: "own", Baseline: []byte{1}, Updates: [][]byte{{2, 3}, {4}}}
-	m.put(held, Decoded{Projection: object{"a": []any{object{"b": "c"}}}})
+	m.put(held.digest(), held.size(), Decoded{Projection: object{"a": []any{object{"b": "c"}}}})
 	for name, other := range map[string]Batch{
 		"namespace": {Namespace: "content", Baseline: []byte{1}, Updates: [][]byte{{2, 3}, {4}}},
 		"baseline":  {Namespace: "own", Updates: [][]byte{{1}, {2, 3}, {4}}},
 		"byte":      {Namespace: "own", Baseline: []byte{1}, Updates: [][]byte{{2, 3}, {5}}},
+		"joined":    {Namespace: "own", Baseline: []byte{1}, Updates: [][]byte{{2, 3, 4}}},
+		"trailing":  {Namespace: "own", Baseline: []byte{1}, Updates: [][]byte{{2, 3}, {4}, {}}},
 		"split":     {Namespace: "own", Baseline: []byte{1}, Updates: [][]byte{{2}, {3, 4}}},
 		"order":     {Namespace: "own", Baseline: []byte{1}, Updates: [][]byte{{4}, {2, 3}}},
 		"prefix":    {Namespace: "own", Baseline: []byte{1}, Updates: [][]byte{{2, 3}}},
 	} {
-		if _, ok := m.get(other); ok {
+		if _, ok := m.get(other.digest()); ok {
 			t.Errorf("another %s was answered", name)
 		}
 	}
 	same := Batch{Namespace: "own", Baseline: []byte{1}, Updates: [][]byte{{2, 3}, {4}}}
-	got, ok := m.get(same)
+	got, ok := m.get(same.digest())
 	if !ok {
 		t.Fatal("the same bytes were not remembered")
 	}
 	got.Projection.(object)["a"].([]any)[0].(object)["b"] = "changed"
-	if again, _ := m.get(same); !reflect.DeepEqual(again.Projection, object{"a": []any{object{"b": "c"}}}) {
+	if again, _ := m.get(same.digest()); !reflect.DeepEqual(again.Projection, object{"a": []any{object{"b": "c"}}}) {
 		t.Fatal("a caller changed the remembered projection")
 	}
 }
@@ -48,16 +50,16 @@ func TestRememberedInputsStayWithinTheirBounds(t *testing.T) {
 	for n := 2; n < rememberedBatches; n++ {
 		remember(&m, n, 0)
 	}
-	if _, ok := m.get(first); !ok {
+	if _, ok := m.get(first.digest()); !ok {
 		t.Fatal("an input within the bound was forgotten")
 	}
 	remember(&m, rememberedBatches, 0)
-	if _, ok := m.get(second); ok || len(m.held) != rememberedBatches {
+	if _, ok := m.get(second.digest()); ok || len(m.held) != rememberedBatches {
 		t.Fatal("the least recently used input was kept")
 	}
 	half := remember(&m, 100, rememberedBytes/2-1)
 	last := remember(&m, 101, rememberedBytes/2-1)
-	if _, ok := m.get(half); !ok || m.bytes > rememberedBytes {
+	if _, ok := m.get(half.digest()); !ok || m.bytes > rememberedBytes {
 		t.Fatal("wrong byte bound", m.bytes)
 	}
 	remember(&m, 101, rememberedBytes/2-1)
@@ -65,7 +67,7 @@ func TestRememberedInputsStayWithinTheirBounds(t *testing.T) {
 		t.Fatal("an input was counted twice", len(m.held), m.bytes)
 	}
 	remember(&m, 102, rememberedBytes)
-	if _, ok := m.get(last); !ok {
+	if _, ok := m.get(last.digest()); !ok {
 		t.Fatal("an input past the bound displaced another")
 	}
 }
