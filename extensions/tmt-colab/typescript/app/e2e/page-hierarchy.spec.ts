@@ -240,6 +240,23 @@ for (const width of [1440, 1100, 800, 390])
     await expect(child).toContainText('Blocked · Waiting for Core');
   });
 
+test('#7677 a work number short link opens its page; an unknown number reads as an unknown ID', async ({
+  page,
+}) => {
+  await mount(page, 'work-fields');
+  const heading = page.getByRole('heading', { name: 'Release plan', level: 1 });
+  await expect(heading).toBeVisible();
+  await page.evaluate(() => (location.hash = '#/short/colab-128'));
+  await expect(page).toHaveURL(/#\/pages\/notes$/);
+  await expect(heading).toBeVisible();
+  for (const unknown of ['COLAB-999', 'ABCDEF12'])
+    await test.step(unknown, async () => {
+      await page.evaluate((selector) => (location.hash = `#/short/${selector}`), unknown);
+      await expect(page.getByText('Page unavailable', { exact: true })).toBeVisible();
+      await expect(heading).toHaveCount(0);
+    });
+});
+
 test('the parent chip menu goes up or across', async ({ page }) => {
   await mount(page);
   const details = await openDetails(page);

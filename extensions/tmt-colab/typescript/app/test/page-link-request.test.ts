@@ -59,6 +59,8 @@ describe('untrusted page link admission', () => {
     expect(classifyPageLink('/colab/p/20000000', base, space, false)).toEqual({ kind: 'refused' });
     expect(classifyPageLink('/colab/p/short', base, space, true)).toEqual({ kind: 'refused' });
     expect(shortLinkRoute('/colab/p/20000000', '', true)).toMatchObject({ prefix: '20000000' });
+    expect(shortLinkRoute('/colab/p/W-116', '', true)).toMatchObject({ route: '/short/W-116' });
+    expect(shortLinkRoute('/colab/p/w-116', '', true)).toBeUndefined();
     expect(shortLinkRoute('/colab/p/20000000', '', false)).toBeUndefined();
     expect(shortLinkRoute('/colab/pages/20000000', '', true)).toBeUndefined();
   });

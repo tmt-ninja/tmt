@@ -71,7 +71,7 @@ import {
 } from '@tmt/browser-ui/react';
 import { browserUiClasses as ui } from '@tmt/browser-ui/static';
 import { registeredDoors } from '@tmt/remote-client/registered-doors';
-import { shortLocation, shortPageId, validPagePrefix } from './short-links.js';
+import { pageHandle, pageSelector, shortLocation, workNumber } from './short-links.js';
 import {
   hintFragment,
   hintSearch,
@@ -141,7 +141,7 @@ import {
   useRouterState,
   useRouter,
 } from '@tanstack/react-router';
-import type { PageView, PageSnapshot, PageTransport } from './transport.js';
+import type { PageView, PageSnapshot, PageTransport, SpaceHome } from './transport.js';
 import type { PageRouting } from './page-routing.js';
 import {
   EmbeddedPageContext,
@@ -716,7 +716,17 @@ function composerConnection(state: ConnectionState): ComposerConnectionPresentat
   };
 }
 
-type KnownPages = readonly { pageId: string; deleted: boolean }[];
+type KnownPages = readonly { pageId: string; deleted: boolean; workNumber?: string }[];
+/** The catalog the short-URL history resolves against: every ID, with each listed page's number. */
+function knownPagesOf(home: SpaceHome): KnownPages {
+  const numbers = new Map(home.pages.map((page) => [page.id, page.workNumber]));
+  return (home.pageIds ?? home.pages.map((page) => ({ pageId: page.id, deleted: false }))).map(
+    (row) => {
+      const number = numbers.get(row.pageId);
+      return number ? { ...row, workNumber: number } : row;
+    },
+  );
+}
 type AppContext = {
   transport: PageTransport;
   space?: string;
@@ -1004,9 +1014,7 @@ async function loadSpaceHome({ context }: { context: AppContext }) {
     throw error;
   }
   const home = withoutDesignSystems(loaded);
-  context.rememberPages?.(
-    home.pageIds ?? home.pages.map((page) => ({ pageId: page.id, deleted: false })),
-  );
+  context.rememberPages?.(knownPagesOf(home));
   // A quick switcher opened later shows this list at once and refreshes it. Home reads the list as
   // remembered, so a page the owner is refolding keeps its last summary there too (#7314).
   rememberPages(context.transport, context.space, home.pages);
@@ -1157,20 +1165,26 @@ const shortPage = createRoute({
     ...openSearch(search),
   }),
   loader: async ({ context, params, location }) => {
-    if (!validPagePrefix(params.prefix)) throw new Error('Page unavailable');
+    const selector = pageSelector(params.prefix);
+    if (!selector) throw new Error('Page unavailable');
     const home = await context.transport.spaceHome();
-    const known = home.pageIds ?? home.pages.map((page) => ({ pageId: page.id, deleted: false }));
+    const known = knownPagesOf(home);
     context.rememberPages?.(known);
-    const pages = known
-      .filter((page) => page.pageId.startsWith(params.prefix))
-      .map((row) => ({
-        id: row.pageId,
-        deleted: row.deleted,
-        title: row.deleted
-          ? ''
-          : (home.pages.find((page) => page.id === row.pageId)?.title ?? text.unknownPageTitle),
-        archived: row.deleted ? false : home.pages.find((page) => page.id === row.pageId)?.archived,
-      }));
+    // A work number (#7677) names a listed page exactly, from the signed-in owner's own catalog; an
+    // unknown number reads as an unknown ID does.
+    const number = workNumber(selector);
+    const pages = (
+      number
+        ? known.filter((page) => page.workNumber === number)
+        : known.filter((page) => page.pageId.startsWith(selector))
+    ).map((row) => ({
+      id: row.pageId,
+      deleted: row.deleted,
+      title: row.deleted
+        ? ''
+        : (home.pages.find((page) => page.id === row.pageId)?.title ?? text.unknownPageTitle),
+      archived: row.deleted ? false : home.pages.find((page) => page.id === row.pageId)?.archived,
+    }));
     if (pages.length === 0) throw new Error('Page unavailable');
     if (pages.length === 1 && !pages[0].deleted)
       throw redirect({
@@ -3062,12 +3076,17 @@ function OpenPage({
     return block?.id;
   };
   const blockDeepLink = useCallback(
-    (block: string) =>
-      new URL(
-        routing.pageHref(snapshot.id, { anchor: `block-${block}` }),
-        new URL(window.location.pathname, window.location.origin),
-      ).href,
-    [routing, snapshot.id],
+    (block: string) => {
+      const anchor = `block-${block}`;
+      const number = snapshot.workNumber && workNumber(snapshot.workNumber);
+      // Inside the app a numbered page's link names its number (#7677); the address bar keeps the ID.
+      const href =
+        number && inShell()
+          ? `${shortLocation(number, true)}?${new URLSearchParams({ anchor })}`
+          : routing.pageHref(snapshot.id, { anchor });
+      return new URL(href, new URL(window.location.pathname, window.location.origin)).href;
+    },
+    [routing, snapshot.id, snapshot.workNumber],
   );
   const copyBlockLink = useCallback(
     async (block: string) => {
@@ -3169,7 +3188,16 @@ function OpenPage({
       pages,
       catalogue,
       readCatalogue,
-      hrefForPage: (id: string) => shortLocation(id, inShell()),
+      // A cited page is linked by its work number when the owner's list knows one (#7677).
+      hrefForPage: (id: string) =>
+        shortLocation(
+          workNumber(
+            (id === snapshot.id ? snapshot.workNumber : undefined) ??
+              listedPages?.find((page) => page.id === id)?.workNumber ??
+              '',
+          ) ?? id,
+          inShell(),
+        ),
       remotes: registeredRemotes,
       openOutside: (href: string, trigger: HTMLElement) =>
         requestPageLink(
@@ -3182,6 +3210,7 @@ function OpenPage({
     listedPages,
     snapshot.id,
     snapshot.title,
+    snapshot.workNumber,
     view.title,
     view.icon,
     registeredRemotes,
@@ -5384,7 +5413,7 @@ export function shellLocation() {
   const fragment = new URLSearchParams(hash);
   // An owner link names its space; the router checks it once it knows this space.
   linkSpace = fragment.get('space') ?? undefined;
-  const short = /^\/colab\/p\/([A-Za-z0-9_-]{4,64})$/.exec(location.pathname)?.[1];
+  const short = /^\/colab\/p\/([A-Za-z0-9_-]{3,64})$/.exec(location.pathname)?.[1];
   let path: string | undefined;
   let keep = '';
   if (hash.startsWith('/')) path = hash;
@@ -5407,7 +5436,7 @@ export function shellLocation() {
     if (fragment.has(key)) keys.set(key, fragment.get(key)!);
   const search = keys.size ? `?${keys}` : '';
   if (
-    /^\/(?:all|work(?:\/list)?|settings|templates|pages\/[0-9a-f-]+|short\/[A-Za-z0-9_-]{4,64})?$/.test(
+    /^\/(?:all|work(?:\/list)?|settings|templates|pages\/[0-9a-f-]+|short\/[A-Za-z0-9_-]{3,64})?$/.test(
       path,
     )
   )
@@ -5418,7 +5447,14 @@ export function createAppRouter(
   space?: string,
   pageIds: readonly { pageId: string; deleted: boolean }[] = [],
 ) {
-  let knownPages = pageIds;
+  let knownPages: KnownPages = pageIds;
+  // The pages a short location names: by work number, or by ID prefix.
+  const named = (selector: string) => {
+    const number = workNumber(selector);
+    return knownPages.filter((row) =>
+      number ? row.workNumber === number : row.pageId.startsWith(selector),
+    );
+  };
   // An owner link to another space opens the blocked view, never a page of this one.
   if (inShell() && space && linkSpace !== undefined && linkSpace !== space)
     window.history.replaceState(window.history.state, '', '/colab/blocked');
@@ -5436,7 +5472,7 @@ export function createAppRouter(
             if (publicEntry()) {
               try {
                 const target = entryOpenTarget();
-                const matches = knownPages.filter((row) => row.pageId.startsWith(prefix));
+                const matches = named(prefix);
                 const params = new URLSearchParams(location.search);
                 path = !prefix
                   ? params.get('work') === 'list'
@@ -5464,7 +5500,11 @@ export function createAppRouter(
                 path = path.slice(0, question);
               }
             }
-            if (!/^\/(?:all|work(?:\/list)?|pages\/[0-9a-f-]+|short\/[0-9a-f-]{8,36})?$/.test(path))
+            if (
+              !/^\/(?:all|work(?:\/list)?|pages\/[0-9a-f-]+|short\/(?:[0-9a-f-]{8,36}|[A-Za-z]{1,6}-[0-9]{1,19}))?$/.test(
+                path,
+              )
+            )
               path = '/blocked';
             const search = hint
               ? hintSearch(hint)
@@ -5492,15 +5532,20 @@ export function createAppRouter(
             if (path === WORK_HOME_PATH || path.startsWith('/?')) return `/colab${path}`;
             const { route, hint } = splitPageHint(path);
             const id = route.replace(/^\/(?:pages|short)\//, '');
-            if (route === '/' || !validPagePrefix(id)) return '/colab/';
+            if (route === '/' || !pageSelector(id)) return '/colab/';
             const current = location.pathname.startsWith('/p/') ? location.pathname.slice(3) : '';
-            const matches = knownPages.filter((row) => row.pageId.startsWith(current));
+            const matches = named(current);
+            // The address keeps the selector it was opened by; otherwise it names the page by its
+            // work number, else its shortest unique prefix (#7677).
             const target = route.startsWith('/pages/')
-              ? validPagePrefix(current) && matches.length === 1 && matches[0].pageId === id
+              ? pageSelector(current) === current &&
+                matches.length === 1 &&
+                matches[0].pageId === id
                 ? current
-                : shortPageId(
+                : pageHandle(
                     id,
                     knownPages.map((row) => row.pageId),
+                    knownPages.find((row) => row.pageId === id)?.workNumber,
                   )
               : id;
             const tail = hint

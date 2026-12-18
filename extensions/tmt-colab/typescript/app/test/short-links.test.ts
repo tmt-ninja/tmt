@@ -1,11 +1,14 @@
 import { expect, it } from 'vite-plus/test';
 import {
   carriesThreadFragment,
+  pageHandle,
+  pageSelector,
   shortLocation,
   shortLocationPrefix,
   shortPageId,
   shortPageUrl,
   validPagePrefix,
+  workNumber,
 } from '../src/short-links.js';
 import { FrozenAsk } from '../src/ask-intent.js';
 import { destination, selection } from './ask-fixtures.js';
@@ -68,4 +71,25 @@ it('carries a thread fragment on the short location, or on the page route inside
   expect(carriesThreadFragment('/colab/short/12345678', true)).toBe(true);
   expect(carriesThreadFragment('/colab/', true)).toBe(false);
   expect(carriesThreadFragment('/p/12345678', true)).toBe(false);
+});
+it('names a numbered page by its work number in every short link (#7677)', () => {
+  const page = '12345678-0000-4000-8000-000000000001';
+  expect(workNumber('w-116')).toBe('W-116');
+  for (const bad of ['W-0', 'W-01', 'W-', 'W116', 'WWWWWWW-1', '12345678', 'W-1x'])
+    expect(workNumber(bad)).toBeUndefined();
+  expect(pageSelector('W-116')).toBe('W-116');
+  expect(pageSelector('12345678')).toBe('12345678');
+  expect(pageSelector('ABCDEF12')).toBeUndefined();
+  expect(pageHandle(page, [page], 'W-116')).toBe('W-116');
+  expect(pageHandle(page, [page], undefined)).toBe('12345678');
+  expect(pageHandle(page, [page], 'not a number')).toBe('12345678');
+  expect(shortLocation('W-7', true)).toBe('/colab/p/W-7');
+  expect(() => shortLocation('w-7', true)).toThrow();
+  expect(shortLocationPrefix('/colab/p/W-116', true)).toBe('W-116');
+  expect(shortPageUrl('https://example.test', page, 'W-116')).toBe('https://example.test/p/W-116');
+  expect(() => shortPageUrl('https://example.test', page, 'w-116')).toThrow();
+  const admitted = { ...selection(), shortId: 'W-116' };
+  expect(FrozenAsk.capture(admitted, destination()).view.message).toContain(
+    'Link: https://example.test/p/W-116\n',
+  );
 });

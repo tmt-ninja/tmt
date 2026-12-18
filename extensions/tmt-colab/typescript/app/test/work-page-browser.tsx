@@ -402,6 +402,7 @@ export function mountWorkPage(
       sharing,
       ...(scenario === 'work-fields'
         ? {
+            workNumber: 'COLAB-128',
             projects:
               fill === 'long'
                 ? ['Colab', 'Core', 'Web Ops', 'Remote', 'Design', 'Release', 'Docs', 'Pairing']

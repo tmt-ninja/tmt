@@ -1,5 +1,5 @@
 import { inShell } from './entry.js';
-import { shortLocationPrefix, validPagePrefix } from './short-links.js';
+import { pageSelector, shortLocationPrefix, validPagePrefix } from './short-links.js';
 import { validShellAnchor } from './shell.js';
 
 export const PAGE_LINK_BYTES = 8 * 1024;
@@ -32,8 +32,9 @@ export function shortLinkRoute(
   hash: string,
   shell = inShell(),
 ): { prefix: string; route: string; anchor?: string } | 'refused' | undefined {
+  // An ID prefix in lower case, or a work number in its canonical case.
   const prefix = shortLocationPrefix(pathname, shell);
-  if (!prefix || prefix !== prefix.toLowerCase() || !validPagePrefix(prefix)) return undefined;
+  if (!prefix || pageSelector(prefix) !== prefix) return undefined;
   let anchor: string | undefined;
   try {
     anchor = hash ? decodeURIComponent(hash.slice(1)) : undefined;
