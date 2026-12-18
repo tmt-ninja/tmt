@@ -52,6 +52,9 @@ const designSource = `<section class="tmt-ui-card" id="card"><h2 class="tmt-ui-c
 // file as in the frame.
 const paintedSource = `<style>body{background:#fffdf7;color:#2b2b2b}</style>${designSource}`;
 
+// One setup serves every test of this file: they run in order on one worker (#8192).
+test.describe.configure({ mode: 'default' });
+
 let directory = '';
 let copy = '';
 const designCopies = { unpainted: '', painted: '' };

@@ -226,6 +226,9 @@ test('a page that opts in to the runtime renders in the shell with the runtime f
   ]);
 });
 
+// One setup serves every test of this file: they run in order on one worker (#8192).
+test.describe.configure({ mode: 'default' });
+
 test.describe('the door serving the TMT app', () => {
   let door: IsolatedDoor | undefined;
   let origin: string;

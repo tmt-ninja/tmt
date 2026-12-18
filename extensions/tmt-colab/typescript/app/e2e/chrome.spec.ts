@@ -31,6 +31,9 @@ const captureDirectory =
   fileURLToPath(new URL('../test-results/chrome-captures/', import.meta.url));
 const run = promisify(execFile);
 const nativeResponses = ['private', 'recovery', 'public-recovery', 'owner', 'css'];
+// One setup serves every test of this file: they run in order on one worker (#8192).
+test.describe.configure({ mode: 'default' });
+
 let nativeDirectory: string;
 let nativeFixture: ReturnType<typeof run> | undefined;
 
