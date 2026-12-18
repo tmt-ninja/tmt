@@ -49,7 +49,11 @@ import {
   scopedChecks,
   selectCiAreas,
   selectNativeScope,
+  colabSpecGraph,
+  colabSpecsForPath,
   selectColabApp,
+  splitColabSpecChanges,
+  unaffectedColabSpecs,
   selectColabHarness,
   selectColabChrome,
   selectBrowserUi,
@@ -2367,6 +2371,7 @@ describe('Colab real-binary acceptance selection', () => {
     ['.github/release-parity.json', 'release parity manifest'],
     ['.github/actions/warm-xcrun/action.yml', 'action no Colab job uses'],
     ['contracts/discovery-v1.json', 'shared contract'],
+    ['scripts/ci-wake.sh', 'repository script no Colab job runs'],
     ['contracts/remote-channel-v1.md', 'contract prose'],
     ['typescript/scripts/ci-scope.mjs', "the selector, which only the selector's job runs"],
     ['typescript/scripts/anything-new.mjs', 'tooling script'],
@@ -2557,6 +2562,189 @@ describe('Colab real-binary acceptance selection', () => {
       expect(selectColabAcceptance(paths, undefined, () => closure)).toBe(acceptance);
     }
   );
+
+  describe('component specs by import graph (#8089)', () => {
+    const app = 'extensions/tmt-colab/typescript/app';
+    const graph = colabSpecGraph();
+
+    it('reaches helpers, page fixtures, fixture directories and skill text through the real specs', () => {
+      const spec = (name: string) => [...(graph.specs.get(`${name}.spec.ts`) ?? [])];
+      expect(spec('large-page-idle')).toEqual(
+        expect.arrayContaining([
+          `${app}/test/ask-page-browser.tsx`,
+          `${app}/test/ask-browser-attempt.ts`,
+        ])
+      );
+      expect(spec('design-scenes')).toEqual(
+        expect.arrayContaining([
+          `${app}/e2e/page-runtime.ts`,
+          `${app}/test/design-scenes-browser.tsx`,
+          `${app}/src/renderer.ts`,
+        ])
+      );
+      expect(
+        colabSpecsForPath('extensions/tmt-colab/skills/tmt-colab/references/layout.md')
+      ).toEqual(['skill-samples.spec.ts']);
+      expect(
+        colabSpecsForPath('extensions/tmt-colab/skills/tmt-colab/references/runtime.md')
+      ).toContain('served.spec.ts');
+      const template = readdirSync(
+        new URL(`../../../${app}/test/fixtures/page-templates/`, import.meta.url)
+      )[0];
+      expect(colabSpecsForPath(`${app}/test/fixtures/page-templates/${template}`)).toContain(
+        'skill-samples.spec.ts'
+      );
+      // inline-slots imports `/test/${name}.tsx`, so it depends on the whole directory.
+      expect(colabSpecsForPath(`${app}/test/ask-page-browser.tsx`)).toContain(
+        'inline-slots.spec.ts'
+      );
+      expect(colabSpecsForPath(`${app}/acceptance/harness/ask.ts`)).toContain(
+        'draft-retention.spec.ts'
+      );
+    });
+
+    it.each([
+      ['e2e/live.spec.ts', ['live.spec.ts']],
+      ['e2e/deleted.spec.ts', []],
+      ['test/live.test.ts', []],
+      ['acceptance/ask.spec.ts', []],
+      ['stress/connection-soak.spec.ts', []],
+    ])('selects only the specs that load %s', (file, specs) => {
+      expect(colabSpecsForPath(`${app}/${file}`)).toEqual(specs);
+    });
+
+    it.each([
+      ['src/chat-panel.tsx', 'app source'],
+      ['package.json', 'app manifest'],
+      ['playwright.config.ts', 'runner configuration'],
+      ['test/document-policy.ts', 'helper the build configuration loads'],
+      ['e2e/shard-weights.json', 'file no spec names'],
+      ['test/new-helper.ts', 'missing or deleted helper'],
+    ])('keeps the ordinary whole-suite rules for %s (%s)', (file) => {
+      expect(colabSpecsForPath(`${app}/${file}`)).toBeNull();
+      expect(selectColabApp([`${app}/${file}`]) || selectsColabFull(`${app}/${file}`)).toBe(true);
+    });
+
+    it('keeps every ordinary rule when the graph cannot be read', () => {
+      const paths = [`${app}/e2e/live.spec.ts`, `${app}/src/live.ts`];
+      expect(splitColabSpecChanges(paths, null)).toEqual({ specs: [], rest: paths });
+      expect(unaffectedColabSpecs(paths, undefined, null)).toEqual([]);
+    });
+
+    it('leaves design-scenes out only for app TypeScript outside its graph', () => {
+      const skips = (...files: string[]) =>
+        unaffectedColabSpecs(
+          files.map((file) => (file.includes('/') ? file : `${app}/src/${file}`))
+        );
+      expect(skips('chat-panel.tsx')).toEqual(['design-scenes.spec.ts']);
+      expect(skips('chat-panel.tsx', 'AGENTS.md/unrelated')).toEqual(['design-scenes.spec.ts']);
+      for (const file of [
+        'renderer.ts',
+        'style.css',
+        'about-drawer.css',
+        'deleted-module.ts',
+        `${app}/src/runtime/entry.ts`,
+        `${app}/vite.config.ts`,
+        'design/browser-ui/src/shell.ts',
+        'extensions/tmt-colab/typescript/colab-client/src/index.ts',
+        'typescript/pnpm-lock.yaml',
+      ])
+        expect(skips('chat-panel.tsx', file), file).toEqual([]);
+    });
+
+    it('names the native served specs the workflow runs', () => {
+      const workflow = readFileSync(
+        new URL('../../../.github/workflows/colab-browser.yml', import.meta.url),
+        'utf8'
+      );
+      const source = readFileSync(
+        new URL('../../scripts/ci-scope.mjs', import.meta.url),
+        'utf8'
+      ).match(/const COLAB_SERVED_SPECS = \[(.+)\];/)![1];
+      const listed = [...source.matchAll(/'([^']+)'/g)].map(([, name]) => `e2e/${name}`);
+      expect(workflow).toContain(`native_specs=(${listed.join(' ')}\n`);
+    });
+
+    it('emits the selected specs and keeps unrelated Colab jobs off', () => {
+      const root = mkdtempSync(path.join(tmpdir(), 'colab-spec-scope-'));
+      try {
+        const git = (...args: string[]) =>
+          runPackedCommand('git', args, { cwd: root, env: process.env }).trim();
+        git('init', '-q');
+        git('config', 'user.email', 'ci@example.invalid');
+        git('config', 'user.name', 'CI');
+        git('config', 'commit.gpgsign', 'false');
+        const commit = (...files: string[]) => {
+          for (const file of files) {
+            mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+            writeFileSync(path.join(root, file), `${file} ${Math.random()}`);
+          }
+          git('add', '-A');
+          git('commit', '-q', '--allow-empty', '-m', 'change');
+          return git('rev-parse', 'HEAD');
+        };
+        const select = (...files: string[]) => {
+          const base = commit();
+          const head = commit(...files);
+          let out = '';
+          runCiScope([base, head], {
+            cwd: root,
+            stdout: { write: (text: string) => (out += text) },
+            stderr: { write: () => true },
+            readTmtSources: () => ({ packages: [], embedded: [] }),
+          } as never);
+          const rows = out
+            .trim()
+            .split('\n')
+            .map((line) => line.split(/=(.*)/s).slice(0, 2));
+          const all = Object.fromEntries(rows) as Record<string, string>;
+          return [
+            all.colab_harness,
+            all.colab_app,
+            all.colab_served,
+            all.colab_acceptance,
+            all.colab_component_specs,
+          ];
+        };
+        const skill = 'extensions/tmt-colab/skills/tmt-colab/references';
+        expect(select(`${app}/e2e/live.spec.ts`)).toEqual([
+          'false',
+          'true',
+          'false',
+          'true',
+          'live.spec.ts',
+        ]);
+        expect(select(`${app}/stress/connection-soak.spec.ts`)).toEqual([
+          'false',
+          'false',
+          'false',
+          'true',
+          '',
+        ]);
+        expect(select(`${skill}/layout.md`).slice(1)).toEqual([
+          'true',
+          'false',
+          'true',
+          'skill-samples.spec.ts',
+        ]);
+        expect(select(`${skill}/runtime.md`)[2]).toBe('true');
+        // A whole-suite input names no subset, whatever else changed.
+        expect(select(`${app}/src/renderer.ts`, `${app}/e2e/live.spec.ts`)).toEqual([
+          'false',
+          'true',
+          'true',
+          'true',
+          '',
+        ]);
+        const scoped = select(`${app}/src/chat-panel.tsx`)[4].split(' ');
+        expect(scoped).toHaveLength(graph.specs.size - 1);
+        expect(scoped).not.toContain('design-scenes.spec.ts');
+        expect(select(`${app}/src/chat-panel.tsx`, `${app}/e2e/design-scenes.spec.ts`)[4]).toBe('');
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+  });
 
   it('derives the shared inputs from the Colab workflow, its actions, scripts and source reads', () => {
     const root = mkdtempSync(path.join(tmpdir(), 'colab-inputs-'));
@@ -2902,6 +3090,7 @@ describe('CI diff and command integration', () => {
         native: 'true',
         colab_harness: 'false',
         colab_app: 'false',
+        colab_component_specs: '',
         colab_served: 'false',
         colab_acceptance: 'false',
         colab_chrome: 'false',
@@ -4996,10 +5185,10 @@ describe('required CI gate', () => {
     // Whole-file shards retain separate concurrency groups and evidence; none cancels another.
     expect(app).toContain('fail-fast: false');
     expect(app).toContain(
-      `shard: [${Array.from({ length: COMPONENT_SHARDS }, (_, index) => index + 1).join(', ')}]`
+      `|| '[${Array.from({ length: COMPONENT_SHARDS }, (_, index) => index + 1).join(', ')}]') }}`
     );
     expect(app).toContain(
-      `shard_files="$(node scripts/colab-acceptance-shards.mjs \${{ matrix.shard }} ${COMPONENT_SHARDS} component)"`
+      'shard_files="$(node scripts/colab-acceptance-shards.mjs ${{ matrix.shard }} ${{ strategy.job-total }} component)"'
     );
     expect(app).not.toContain('--shard=');
     expect(app).toContain('--reporter=dot,json');

@@ -146,6 +146,23 @@ export function selectsColabFull(
   map?: ComponentMap,
   inputs?: ReadonlySet<string> | null
 ): boolean;
+export interface ColabSpecGraph {
+  readonly specs: ReadonlyMap<string, ReadonlySet<string>>;
+  readonly sources: ReadonlyMap<string, ReadonlySet<string>>;
+  readonly shared: ReadonlySet<string>;
+  readonly exists: (path: string) => 'file' | 'directory' | undefined;
+}
+export function colabSpecGraph(root?: string): ColabSpecGraph;
+export function colabSpecsForPath(path: string, graph?: ColabSpecGraph | null): string[] | null;
+export function splitColabSpecChanges(
+  paths: readonly string[],
+  graph?: ColabSpecGraph | null
+): { specs: string[]; rest: string[] };
+export function unaffectedColabSpecs(
+  paths: readonly string[],
+  map?: ComponentMap,
+  graph?: ColabSpecGraph | null
+): string[];
 export function selectColabAcceptance(
   paths: readonly string[],
   map?: ComponentMap,

@@ -34,6 +34,8 @@ jobs:
     outputs:
       colab_harness: ${{ steps.scope.outputs.colab_harness || 'false' }}
       colab_app: ${{ steps.scope.outputs.colab_app || 'false' }}
+      colab_component_specs: ${{ steps.scope.outputs.colab_component_specs }}
+      colab_component_shards: ${{ steps.shards.outputs.matrix }}
       colab_served: ${{ steps.scope.outputs.colab_served || 'false' }}
       colab_acceptance: ${{ steps.scope.outputs.colab_acceptance || 'false' }}
     steps:
@@ -61,6 +63,14 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: node typescript/scripts/ci-scope.mjs "$BASE_SHA" "$HEAD_SHA" >> "$GITHUB_OUTPUT"
+      - name: Size the component shards for the selected specs
+        if: steps.scope.outputs.colab_app == 'true'
+        id: shards
+        env:
+          COLAB_COMPONENT_SPECS: ${{ steps.scope.outputs.colab_component_specs }}
+        run: |
+          matrix="$(node typescript/scripts/colab-acceptance-shards.mjs plan)"
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
 
   colab-browser:
     name: Colab browser (${{ github.event_name == 'pull_request' && 'Chromium' || 'Chromium, Firefox; WebKitGTK refusal' }})
@@ -239,7 +249,7 @@ jobs:
           key: ${{ steps.browsers.outputs.cache-primary-key }}
 
   colab-app:
-    name: Colab app component specs (Chromium, shard ${{ matrix.shard }}/14)
+    name: Colab app component specs (Chromium, shard ${{ matrix.shard }}/${{ strategy.job-total }})
     needs: changes
     concurrency:
       group: colab-browser-app-${{ github.event.pull_request.number || github.ref }}${{ inputs.release_cut && format('-cut-{0}', github.run_id) || '' }}-${{ matrix.shard }}
@@ -252,7 +262,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+        # Cuts, schedules and whole-suite PRs run all fourteen; a PR that names specs runs fewer.
+        shard: ${{ fromJSON(needs.changes.outputs.colab_component_shards || '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]') }}
     permissions:
       contents: read
     steps:
@@ -288,11 +299,12 @@ jobs:
       - name: Run the app component specs
         env:
           PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/colab-app-results/results.json
+          COLAB_COMPONENT_SPECS: ${{ needs.changes.outputs.colab_component_specs }}
         working-directory: typescript
         shell: bash
         run: |
           set -euo pipefail
-          shard_files="$(node scripts/colab-acceptance-shards.mjs ${{ matrix.shard }} 14 component)"
+          shard_files="$(node scripts/colab-acceptance-shards.mjs ${{ matrix.shard }} ${{ strategy.job-total }} component)"
           read -r -a files <<< "$shard_files"
           if [ "${#files[@]}" -eq 0 ]; then
             echo 'No component spec files selected for this shard.' >&2

@@ -306,11 +306,18 @@ selector skips an otherwise unrelated lockfile change only when the merge base,
 PR base and head prove the same app importer and resolved package closure.
 Unknown references, parser failures and resolution configuration changes keep
 the suite selected. Standalone TUI docs tests stay in their gallery lane.
+A change to a spec, test helper, acceptance or stress file, or Colab skill text runs only the
+component specs whose import graph loads it (`colabSpecGraph`, #8089), and no other browser job
+unless its own rule matches. App source changes run every spec, except that `design-scenes` is
+left out when only TypeScript outside its graph changed. A file that no graph explains, an
+unreadable graph and every other input run the whole suite. `colab_component_specs` names a
+subset (empty means all), and the shard script's `plan` sizes the matrix so its longest shard is
+never longer than the full suite's. Cuts and schedules always run every spec.
 `@tmt/colab-app test:browser` runs Chromium with one
 worker/no retries/no Rust; native-executable specs skip with a named reason, so
 the run proves the browser components only. Bounded logs/failure traces last seven days. Whole-file weights in
 `e2e/shard-weights.json` use `typescript/scripts/colab-acceptance-shards.mjs`;
-helper/matrix share fourteen whole-file shards under a 900-second modeled
+the full suite uses fourteen whole-file shards under a 900-second modeled
 wall guard (`colab-component-shards.test.ts`, run by Code quality on every PR and merge
 group, so a spec-only change that skips Unit tests still runs it), assigning each spec exactly once, including
 new default-weight files. Keep the 20-minute job/30-second test limits, one worker
@@ -337,7 +344,7 @@ served step exceeds 90 seconds or the job 15 minutes.
 Real-binary acceptance runs on release cuts, weekly/manual runs and selected PRs.
 A PR selects it through the Go `tmt`, `tmt-remote` and `tmt-colab` build closure and the
 acceptance roots in `ci-scope.mjs`. Go module files, the workspace manifest and unknown paths
-select every Colab browser job. Inside `.github/`, `contracts/`, `typescript/scripts/` and
+select every Colab browser job. Inside `.github/`, `contracts/`, `scripts/`, `typescript/scripts/` and
 `typescript/test/`, only `colabSharedInputs` paths do that (#8028): the workflow, the local
 actions and workflows it uses, the scripts they run with their relative imports, and files Colab
 sources read outside the extension. The selector's own `changes` job is not counted.
