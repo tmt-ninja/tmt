@@ -207,8 +207,9 @@ entry. The component rule keeps full native scope; this is not product adoption
 or broader advisory browser coverage. E2E and archive checks verify the CSS inputs at their expected Docker destinations.
 
 `colab-power-cut` runs `go/scripts/power-cut.sh` on hosted Ubuntu 24.04 for changes to
-the Colab store (`storage/colabstore`), `colab/page`, `colab/pageowner`, the script or
-`go/go.mod` and `go/go.sum`. Selection failure keeps the proof. Every admitted main push
+the Colab store (`storage/colabstore`), `colab/page`, `colab/pageowner`, the script,
+`go/go.mod`, `go/go.sum`, `.github/workflows/ci.yml` or `.github/actions/setup-go-toolchain/`.
+Selection failure keeps the proof. Every admitted main push
 runs it again. Native package matrix requires success when selected. Missing sudo or
 `dm-log-writes` fails the job. Replay checks distinct disk states at flushes, FUA writes
 and confirmation marks without sampling.

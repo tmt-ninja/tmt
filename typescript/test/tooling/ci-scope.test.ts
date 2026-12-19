@@ -1064,6 +1064,13 @@ describe('native dependency notices selection', () => {
     expect(ciGatePasses('', ['skipped'])).toBe(false);
   });
 
+  it.each(['.github/workflows/ci.yml', '.github/actions/setup-go-toolchain/action.yml'])(
+    'runs the power-cut proof when only %s changes',
+    (file) => {
+      expect(selectColabPowerCut([file])).toBe(true);
+    }
+  );
+
   it('keeps the power-cut proof scoped to page persistence and its build inputs', () => {
     for (const file of [
       'go/internal/adapters/storage/colabstore/pagestore/key.go',
@@ -1077,6 +1084,8 @@ describe('native dependency notices selection', () => {
       expect(selectColabPowerCut(['README.md', file]), file).toBe(true);
     expect(
       selectColabPowerCut([
+        '.github/workflows/ci.yml.bak',
+        '.github/actions/setup-go-toolchain-extra/action.yml',
         'go/internal/adapters/storage/colabstore2/store.go',
         'go/internal/adapters/colab/pages/page.go',
         'go/internal/adapters/colab/pageowners/owner.go',

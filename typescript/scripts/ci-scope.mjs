@@ -1592,6 +1592,8 @@ function imageInput(readSources) {
 export function selectColabPowerCut(paths) {
   return paths.some(
     (path) =>
+      path === CI_WORKFLOW ||
+      within('.github/actions/setup-go-toolchain', path) ||
       within('go/internal/adapters/storage/colabstore', path) ||
       within('go/internal/adapters/colab/page', path) ||
       within('go/internal/adapters/colab/pageowner', path) ||
