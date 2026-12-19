@@ -77,6 +77,8 @@ export class OwnedProcess {
     });
     this.child.stderr.on('data', (chunk: Buffer) => {
       fs.appendFileSync(options.stderrPath, chunk);
+      const line = /FAIL: page store: .*/.exec(chunk.toString());
+      if (line) console.log(line[0]);
     });
     this.exited = new Promise((resolve) => {
       this.child.once('error', () => resolve({ code: 1, signal: null }));

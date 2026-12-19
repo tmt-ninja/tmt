@@ -15,6 +15,7 @@ export async function withWorld<T>(
   const info = test.info();
   const world = new AcceptanceWorld(undefined, {
     ...options,
+    ...(info.file.includes('structured-page') ? { pageStore: true } : {}),
     caseIdentity: { case: info.title, worker: info.workerIndex },
   });
   active.add(world);

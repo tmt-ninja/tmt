@@ -312,6 +312,23 @@ export async function pairBrowser(
   const context =
     options.reuse?.context ?? (await chromium.launchPersistentContext(profile, { headless: true }));
   if (!options.reuse) {
+    const kinds: string[] = [];
+    context.on('page', (page) => {
+      const at = context.pages().length;
+      page.on('pageerror', (error) => kinds.push(`${at}:error ${error.message}`));
+      page.on('websocket', (socket) => {
+        kinds.push(`${at}:open`);
+        socket.on('close', () => kinds.push(`${at}:closed`));
+        const heard = (payload: string | Buffer, from: string) => {
+          if (typeof payload !== 'string') return;
+          const { type, code } = JSON.parse(payload) as { type?: string; code?: string };
+          if (type && type !== 'ack') kinds.push(`${at}:${from}${type} ${code ?? ''}`.trim());
+        };
+        socket.on('framesent', ({ payload }) => heard(payload, '>'));
+        socket.on('framereceived', ({ payload }) => heard(payload, '<'));
+      });
+    });
+    world.onFailure(async () => console.log(`${name}: ${kinds.slice(-120).join(' ')}`));
     world.onFailure(() => attachOwnPublications(context));
     world.onDispose((stage) => closeContext(context, stage));
   }
