@@ -254,6 +254,169 @@ func TestReminderDeleteConfirmation(t *testing.T) {
 	}
 }
 
+func TestReminderSimilarRows(t *testing.T) {
+	a := reminderScene(t)
+	p := a.reminders
+	p.reading = false
+	a.jobs = nil
+	r := reminderRule{id: "handoff-a", name: "Handoff", target: sceneMember, revision: 3, compact: true, enabled: true, prompt: "Review"}
+	other := r
+	other.id = "handoff-b"
+	p.replace([]reminderRule{other, r}, 0)
+	draw := func() string { return drawReminders(a, 60, 23) }
+	frame := draw()
+	if !strings.Contains(frame, "1. Handoff") || !strings.Contains(frame, "2. Handoff") {
+		t.Fatal(frame)
+	}
+	for _, hit := range p.hits {
+		if hit.id == other.id {
+			clickAt(a, hit.area)
+			break
+		}
+	}
+	if got := draw(); p.selected != other.id || !strings.Contains(got, "handoff-b") || !strings.Contains(got, "▌  2. Handoff") {
+		t.Fatal(got)
+	}
+	p.team.members[0].Name = "review-worker-for-the-second-shift"
+	r.name = "Review the release checklist on Mondays"
+	other.name = "Review the release checklist on Tuesdays"
+	p.replace([]reminderRule{r, other}, 0)
+	frame = drawReminders(a, 32, 15)
+	if !strings.Contains(frame, "1. Review") || !strings.Contains(frame, "2. Review") {
+		t.Fatal(frame)
+	}
+	for _, want := range []string{"Tuesdays", "Send to", "second-shift", "handoff-b"} {
+		if !strings.Contains(frame, want) {
+			t.Errorf("missing %q in readable details\n%s", want, frame)
+		}
+	}
+	pressKey(a, tui.KeyEnter, 0)
+	if p.draft == nil || p.draft.original != other || p.draft.editors[0].String() != other.name {
+		t.Fatal("display numbering changed the selected rule or editable name")
+	}
+}
+
+func TestReminderLongFeedbackKeepsActions(t *testing.T) {
+	a := reminderScene(t)
+	p := a.reminders
+	p.reading = false
+	p.replace([]reminderRule{{id: "one", name: "Check", enabled: true, target: "*", compact: true}}, 0)
+	p.notice = "Deleted #" + sceneMember
+	frame := drawReminders(a, 54, 16)
+	if !strings.Contains(frame, "Refresh") || !strings.Contains(frame, p.notice) {
+		t.Fatal(frame)
+	}
+	for _, action := range []rune{' ', 'x'} {
+		a.reminderAction(action)
+		if got := drawReminders(a, 60, 9); !strings.Contains(got, "Reason") || p.draft.hits.Fields[0].IsEmpty() {
+			t.Fatal(got)
+		}
+		a.paste("On hold")
+		if p.draft.reason() != "On hold" {
+			t.Fatal("reason no longer editable in one row")
+		}
+		pressKey(a, tui.KeyBackTab, 0)
+		pressKey(a, tui.KeyEnter, 0)
+		if p.draft != nil {
+			t.Fatal("discard lost focus")
+		}
+	}
+}
+
+func TestReminderExistingRuleReview(t *testing.T) {
+	for _, action := range []rune{'e', ' ', 'x'} {
+		a := reminderScene(t)
+		p := a.reminders
+		p.reading = false
+		a.jobs = nil
+		r := reminderRule{id: "handoff-b", name: "Handoff", target: sceneMember, revision: 7, compact: true, enabled: true, prompt: "Check the queue"}
+		p.replace([]reminderRule{r}, 0)
+		a.reminderAction(action)
+		d := p.draft
+		form := drawReminders(a, 84, 24)
+		if action != 'e' && (!strings.Contains(form, "worker") || !strings.Contains(form, r.id)) {
+			t.Errorf("missing context before entering a reason\n%s", form)
+		}
+		d.editors[len(d.editors)-1] = tui.NewEditor("Shift change")
+		pressKey(a, tui.KeyEnter, 0)
+		reminderRun(t, a, fakeTMT(t, "exit 2"))
+		review := drawReminders(a, 84, 24)
+		for _, want := range []string{"worker", "Handoff", "revision 7", "Rule ID", r.id, "Shift change"} {
+			if !strings.Contains(review, want) {
+				t.Errorf("action %q missing %q\n%s", action, want, review)
+			}
+		}
+		if action == ' ' && !strings.Contains(review, "Disable") || action == 'x' && !strings.Contains(review, "Permanent") {
+			t.Fatal(review)
+		}
+		if action == 'x' {
+			if narrow := drawReminders(a, 36, 12); !strings.Contains(narrow, "Delete permanently?") {
+				t.Fatalf("the warning scrolled out of view\n%s", narrow)
+			}
+		}
+		pressKey(a, tui.KeyEnter, 0)
+		if d.review || len(a.jobs) != 0 || d.reason() != "Shift change" {
+			t.Fatal("default action changed a rule or lost the reason")
+		}
+	}
+}
+
+func TestReminderDeleteNeighbor(t *testing.T) {
+	for _, tc := range []struct {
+		remove, want string
+		duplicate    bool
+	}{{"b", "c", false}, {"c", "b", false}, {"d", "c", false}, {"b", "c", true}} {
+		a := reminderScene(t)
+		p := a.reminders
+		a.jobs = nil
+		p.reading = false
+		var rows []reminderRule
+		var remaining []any
+		var deleted *Object
+		for _, id := range []string{"a", "b", "c", "d"} {
+			r := reminderRule{id: id, name: "Check " + id, target: "*", revision: 2, compact: true, enabled: true, prompt: "Review", actor: sceneMember, reason: "Keep"}
+			if id == "d" {
+				r.target = sceneMember
+			}
+			if tc.duplicate && id == "c" {
+				r.name = "Check b"
+			}
+			rows = append(rows, r)
+			item := r.definition().Set("id", id).Set("actor", r.actor).Set("revision", Num(2)).Set("reason", r.reason)
+			if id == tc.remove {
+				deleted = item.Set("operation", "delete").Set("revision", Num(3)).Set("reason", "Retired")
+			} else {
+				remaining = append(remaining, item)
+			}
+		}
+		p.replace(rows, 0)
+		p.selectRule(tc.remove)
+		a.reminderAction('x')
+		drawReminders(a, 84, 24)
+		a.paste("Retired")
+		pressKey(a, tui.KeyEnter, 0)
+		core := fakeTMT(t, `case "$(cat)" in
+ *digest.rules.delete*) echo '`+Encode(deleted)+`' ;;
+ *digest.rules.list*) echo '`+Encode(Obj("items", remaining))+`' ;;
+ *) exit 2 ;;
+ esac`)
+		reminderRun(t, a, core)
+		drawReminders(a, 84, 24)
+		pressKey(a, tui.KeyRight, 0)
+		pressKey(a, tui.KeyEnter, 0)
+		reminderRun(t, a, core)
+		reminderRun(t, a, core)
+		got := drawReminders(a, 36, 15)
+		notice := "Deleted Check " + tc.remove
+		if tc.duplicate {
+			notice = "Deleted #" + tc.remove
+		}
+		if p.selected != tc.want || !strings.Contains(got, notice) || !strings.Contains(got, "Disable") {
+			t.Errorf("delete %s selected %q, want %s and feedback\n%s", tc.remove, p.selected, tc.want, got)
+		}
+	}
+}
+
 func TestReminderRankingsAndClearedFrame(t *testing.T) {
 	a := liveScene(t, "live-providers", boardLooks()[0].look)
 	drawReminders(a, 100, 36)
@@ -680,7 +843,7 @@ func TestReminderRefreshActions(t *testing.T) {
 			continue
 		}
 		reminderRun(t, a, fakeTMT(t, "exit 2"))
-		if !d.review || d.reviewed != current || !strings.Contains(d.summary, current.prompt) || !strings.Contains(d.summary, "Permanent") {
+		if !d.review || d.reviewed != current || !strings.Contains(d.summary, current.prompt) || !strings.Contains(d.summary, "Permanent") || !strings.Contains(d.summary, "Rule ID  timer") || !strings.Contains(d.summary, "revision 3") {
 			t.Fatal(d.summary)
 		}
 		drawReminders(a, 84, 24)

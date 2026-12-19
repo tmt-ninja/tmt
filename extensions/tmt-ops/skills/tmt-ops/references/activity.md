@@ -146,11 +146,18 @@ team or one agent. Use Tab to move and arrows to change choices.
   Codex compact starts when space permits. It does not wake the agent.
 
 Click a rule or select it with the arrows, `j` or `k`. Home and End jump to
-the first and last rules. The wheel changes selection over the list and
-scrolls the message over the details. Page Up and Page Down also scroll
-details and long errors. Enter edits, Space toggles and `x`
-permanently deletes the rule. In the message field, Ctrl+N inserts a line
-and Tab moves to the next field. On short screens, Tab and Shift+Tab
+the first and last rules. A number beside a clipped or duplicate name
+shows its position in the current list. Use the rule ID in the details
+and review to identify the rule across edits. The wheel changes selection
+over the list and scrolls the message over the details. Page Up and
+Page Down also scroll details and long errors.
+
+Enter edits, Space toggles and `x` starts permanent deletion. Each asks
+for a reason before review. After deletion, the board selects a nearby
+rule for the same recipient when possible.
+
+In the message field, Ctrl+N inserts a line and Tab moves to the next
+field. On short screens, Tab and Shift+Tab
 keep the active field visible. The wheel scrolls through fields. Arrows
 beside a label show more text above or below. In single-line fields,
 Home and End move across the full value. If an edit exceeds the byte
