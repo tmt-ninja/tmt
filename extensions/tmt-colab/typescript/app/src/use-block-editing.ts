@@ -338,7 +338,7 @@ export interface Editing {
   /** The text the editor showed when `text` was made; absent when the editor opens on `text`. Keys
    * it takes before it draws `text` merge onto it from here (#6221). */
   from?: string;
-  /** The latest of both, when the editor draws; none where it merges its keys itself (`from`). */
+  /** The latest of both, when the editor draws; absent where it merges its keys itself (`from`). */
   draw?(): Shown | undefined;
 }
 
@@ -691,11 +691,17 @@ export function useBlockEditing(
   /** The block an Enter just left, while its editor is still drawn and can take a key before the
    * new block's editor is (#6229): its text as split, and where the split cut it. */
   const handoff = useRef<{ from: string; text: string; at: number; to: BlockTextSync }>(undefined);
-  const draw = useCallback((current: BlockTextSync) => {
-    const shown = current.draw(caret.current);
-    if (shown) caret.current = shown.caret;
-    return shown;
-  }, []);
+  const drawOf = useCallback(
+    (current: BlockTextSync) =>
+      current.ordered
+        ? () => {
+            const shown = current.draw(caret.current);
+            if (shown) caret.current = shown.caret;
+            return shown;
+          }
+        : undefined,
+    [],
+  );
   const open = useCallback(
     (next: BlockTextSync, at: number) => {
       handoff.current = undefined;
@@ -707,10 +713,10 @@ export function useBlockEditing(
         text: next.text,
         caret: at,
         version: ++version.current,
-        draw: () => draw(next),
+        draw: drawOf(next),
       });
     },
-    [draw],
+    [drawOf],
   );
 
   // `flush` and `show` call each other; `flush` reaches `show` through a ref, so both stay stable.
@@ -863,12 +869,12 @@ export function useBlockEditing(
         caret: shown.caret,
         version: ++version.current,
         from: shown.from,
-        draw: () => draw(current),
+        draw: drawOf(current),
       });
       // Typing that waited for the op in flight goes out now.
       if (current.pending && !current.sending) timer.current = setTimeout(flush, TEXT_FLUSH_MS);
     },
-    [draw, flush],
+    [drawOf, flush],
   );
   showRef.current = show;
 

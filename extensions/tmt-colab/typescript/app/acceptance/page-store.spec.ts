@@ -84,9 +84,25 @@ test('two browsers type into one paragraph of the page store', async () => {
         expect(tab.frames('blocks')).toHaveLength(0);
       }
 
+      // Chinese letters that are being composed stay whole while the other tab types.
+      await a.text.press('Home');
+      const ime = await a.page.context().newCDPSession(a.page);
+      const compose = (text: string) =>
+        ime.send('Input.imeSetComposition', { text, selectionStart: 2, selectionEnd: 2 });
+      await compose('ㄓㄨ');
+      await b.text.press(textEnd);
+      await b.text.pressSequentially('.', { delay: 30 });
+      // The other tab shows the letter of this one once the change went around.
+      await expect(read.getByText(`${both}.`, { exact: false })).toBeVisible();
+      await compose('ㄓㄨㄥ');
+      await ime.send('Input.insertText', { text: '中' });
+      const composed = `中${both}.`;
+      for (const tab of [a, b]) await expect(tab.text).toHaveText(composed);
+      expect(stored()).toBe(composed);
+
       // What a command writes goes between the letters of the open tabs.
       json(['block', 'text', pageId, id, '--find', 'middle', '--replace', 'centre']);
-      const edited = both.replace('middle', 'centre');
+      const edited = composed.replace('middle', 'centre');
       for (const tab of [a, b]) await expect(tab.text).toHaveText(edited);
 
       // The serve restarts while one tab types on.

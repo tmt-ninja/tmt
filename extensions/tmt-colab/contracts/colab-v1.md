@@ -2046,7 +2046,7 @@ each. A tab ends the connection on a change that does not follow the last one, a
 
 - **Typing** shows at once. After 300 ms without a key, or one second of typing, it goes out as exactly
   what changed. What others change meanwhile moves it, and the caret, by the rules below; nothing is
-  merged from whole texts. Any other edit of blocks goes out as the same batch as before.
+  merged from whole texts. Letters that are still being composed are not redrawn. Any other edit of blocks goes out as the same batch as before.
 - **The connection ends:** the tab keeps the page and the change on its way. Back again, `last` says
   whether that was stored, and if not it goes out again from the revision the tab has by then.
 - **The serve forgot the tab,** or no longer has the changes between: the tab gets the whole page. What
