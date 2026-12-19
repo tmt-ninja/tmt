@@ -2167,6 +2167,10 @@ The store's key is a file of 32 bytes outside the data folder:
 - A copy of the store is made only while its key can be read, and names the key's file.
 - Messages may name the file. They never hold the key or the check value.
 
+**Changes to the tables:** every change of the tables in `pages.db` needs a new
+version and a migration from the version before. A version that a build does not know is refused, and the file is
+left as it is.
+
 `space.db` keeps its own copy of every page with its keys beside it (#8228) until a later stage.
 
 ## Decoder isolation, compaction and limits
