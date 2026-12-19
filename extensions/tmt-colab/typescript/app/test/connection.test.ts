@@ -7,6 +7,7 @@ import { AskController } from '../src/ask-attempt.js';
 import type { AskRecordStore } from '../src/ask-record-store.js';
 import { Connection, type RetainedFold } from '../src/connection.js';
 import { ResumeRejected, SYNC_DISCONNECTED } from '../src/connection-state.js';
+import { PageChannel } from '../src/page-channel.js';
 import { recoveryDiagnostics } from '../src/recovery-diagnostics.js';
 import type { ReceivedEntry } from '../src/objects.js';
 import type { OwnState } from '../src/fold-protocol.js';
@@ -101,7 +102,10 @@ class Socket extends EventTarget {
     this.readyState = Socket.CLOSED;
     this.dispatchEvent(new Event('close'));
   });
-  constructor(readonly url: string | URL) {
+  constructor(
+    readonly url: string | URL,
+    readonly offered: readonly string[] = [],
+  ) {
     super();
     Socket.current = this;
   }
@@ -173,6 +177,7 @@ async function open(
   budget?: TitleReadBudget,
   reconnect?: ConstructorParameters<typeof Connection>[9],
   diagnostics = false,
+  channel?: PageChannel,
 ) {
   calls.length = 0;
   projection.own = undefined;
@@ -206,6 +211,7 @@ async function open(
     budget,
     diagnostics,
     reconnect,
+    channel,
   );
   expect(Socket.current.url).toBe(admission.registration.syncUrl);
   Socket.current.receive({ ...scope, type: 'catchup', streams: [], more: false });
@@ -1249,4 +1255,116 @@ it('sends a question recipient clear after an outstanding save without replacing
     await directory;
     connection.close();
   }
+});
+
+const block = '40000000-0000-4000-8000-000000000001';
+const stored = (s: string) => ({
+  html: '',
+  meta: { pageType: 'blocks', title: 'Stored' },
+  blocks: {
+    [block]: { type: 'paragraph', parent: 'root', pos: 'V', props: {}, text: { s, marks: [] } },
+  },
+});
+/** One message of the page store in one frame, as the serve sends it. */
+const pageFrame = (type: string, value: object) => ({
+  ...scope,
+  type,
+  index: 0,
+  count: 1,
+  bytes: encodeBinary(text(JSON.stringify(value))),
+});
+const sentFrames = (socket: Socket, type: string) =>
+  socket.send.mock.calls.map(([raw]) => JSON.parse(raw)).filter((frame) => frame.type === type);
+
+it('shows a page of the page store instead of the signed content, and sends its changes', async () => {
+  const channel = new PageChannel();
+  const first = await open(false, undefined, undefined, false, channel);
+  expect(first.socket.offered).toContain('colab-page-store-v1');
+  first.socket.receive({ ...scope, type: 'page-ready' });
+  await vi.waitFor(() => expect(sentFrames(first.socket, 'page-join')).toHaveLength(1));
+  const [join] = sentFrames(first.socket, 'page-join');
+  expect(join).toMatchObject({ ...scope, fresh: true, from: '0' });
+  first.socket.receive(
+    pageFrame('page-joined', { stored: true, revision: 7, known: true, page: stored('one') }),
+  );
+  await vi.waitFor(() =>
+    expect(first.publish).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        title: 'Stored',
+        pageType: 'blocks',
+        blocks: stored('one').blocks,
+      }),
+    ),
+  );
+  const op = { op: 'text', id: block, set: 'one!', base: 'one' } as const;
+  const landed = channel.change([op]);
+  const [{ change }] = sentFrames(first.socket, 'page-change');
+  expect(change).toEqual({
+    number: 1,
+    base: 7,
+    ops: [{ edit: { kind: 'blocks', action: 'block.batch', body: { ops: [op] } } }],
+  });
+
+  // The connection ends before the answer. On the next one the page goes on from where it was, and
+  // the serve already has the change.
+  first.connection.close(new Error(SYNC_DISCONNECTED));
+  const second = await open(false, undefined, undefined, false, channel);
+  expect(second.publish).toHaveBeenLastCalledWith(expect.objectContaining({ title: 'Stored' }));
+  second.socket.receive({ ...scope, type: 'page-ready' });
+  await vi.waitFor(() => expect(sentFrames(second.socket, 'page-join')).toHaveLength(1));
+  expect(sentFrames(second.socket, 'page-join')[0]).toMatchObject({
+    writer: join.writer,
+    fresh: false,
+    from: '7',
+  });
+  const text8 = { id: block, text: [{ k: 3 }, { i: '!' }] };
+  second.socket.receive(
+    pageFrame('page-joined', {
+      stored: true,
+      revision: 8,
+      last: 1,
+      known: true,
+      missed: [{ revision: 8, writer: join.writer, number: 1, ops: [text8] }],
+    }),
+  );
+  await landed;
+  expect(sentFrames(second.socket, 'page-change')).toEqual([]);
+  expect(channel.text(block)).toBe('one!');
+  second.connection.close();
+});
+
+it('goes back to the signed content when the page leaves the page store', async () => {
+  const channel = new PageChannel();
+  const { connection, socket, publish } = await open(false, undefined, undefined, false, channel);
+  socket.receive({ ...scope, type: 'page-ready' });
+  socket.receive(
+    pageFrame('page-joined', { stored: true, revision: 1, known: true, page: stored('one') }),
+  );
+  await vi.waitFor(() => expect(channel.page).toBeDefined());
+  socket.receive({ ...scope, type: 'page-ready' });
+  socket.receive(pageFrame('page-joined', { stored: false }));
+  await vi.waitFor(() => expect(channel.page).toBeUndefined());
+  const last = publish.mock.lastCall![0];
+  expect([last.title, last.source, last.blocks]).toEqual(['Title', 'initial', undefined]);
+  await expect(channel.change([])).rejects.toBeInstanceOf(SaveNotApplied);
+  connection.close();
+});
+
+it.each([
+  ['a change that skips one', 'page-changed', { revision: 3, ops: [] }],
+  [
+    'a page that is not a page of blocks',
+    'page-joined',
+    { stored: true, revision: 1, known: true, page: {} },
+  ],
+])('ends the connection on %s', async (_, type, value) => {
+  const channel = new PageChannel();
+  const { socket, failed } = await open(false, undefined, undefined, false, channel);
+  socket.receive({ ...scope, type: 'page-ready' });
+  if (type === 'page-changed')
+    socket.receive(
+      pageFrame('page-joined', { stored: true, revision: 1, known: true, page: stored('one') }),
+    );
+  socket.receive(pageFrame(type, value));
+  await vi.waitFor(() => expect(failed).toHaveBeenCalledOnce());
 });
