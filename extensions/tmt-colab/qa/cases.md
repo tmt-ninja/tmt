@@ -348,7 +348,7 @@ IDs are never reused. A removed case leaves a gap.
 
 ## Devices and open pages
 
-### QA-027 Return to a page after reaching the device session limit
+### QA-029 Return to a page after reaching the device session limit
 
 - **Kind:** functional
 - **Severity:** medium

@@ -5799,11 +5799,12 @@ describe('required CI gate', () => {
     expect(acceptance).toContain('persist-credentials: false');
     // The executables and fixture are placed before the shard runs and recorded as tested.
     expect(acceptance.indexOf('*place-colab-binaries')).toBeLessThan(
-      acceptance.indexOf('test:acceptance --workers=2 --reporter=list,json')
+      acceptance.indexOf('test:acceptance --workers=1 --reporter=list,json')
     );
     expect(acceptance).toContain(
       '(cd go/bin/real-binaries && sha256sum tmt tmt-remote tmt-colab examples/provider-script-fixture) >'
     );
+    expect(acceptance).toContain('test:acceptance --workers=1 --reporter=list,json');
     expect(acceptance).toContain(
       'TMT_ACCEPTANCE_LONGEST_FIRST=1 node scripts/colab-acceptance-run.mjs'
     );

@@ -478,7 +478,7 @@ jobs:
           retention-days: 7
 
   colab-acceptance:
-    name: Colab real-binary acceptance (Chromium, shard ${{ matrix.shard }}/8)
+    name: Colab real-binary acceptance (Chromium, shard ${{ matrix.shard }}/8)${{ matrix.pair && format(' pair {0}', matrix.pair) || '' }}
     needs: [changes, colab-binaries]
     if: >-
       !cancelled() && needs.colab-binaries.result == 'success' && (
@@ -493,16 +493,18 @@ jobs:
     # admits it: `labeled` starts the wave (a PR created with the label gets `opened` and
     # `labeled` for the same head, and only `labeled` runs), and later heads run on `synchronize`.
     concurrency:
-      group: colab-acceptance-${{ github.event.pull_request.number || github.ref }}${{ inputs.release_cut && format('-cut-{0}', github.run_id) || '' }}-${{ matrix.shard }}
+      group: colab-acceptance-${{ github.event.pull_request.number || github.ref }}${{ inputs.release_cut && format('-cut-{0}', github.run_id) || '' }}-${{ matrix.pair }}-${{ matrix.shard }}
       # A label edit must never cancel a running acceptance check.
       cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'labeled' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    # Two workers take whole files longest first within each of the eight measured shards.
+    # Temporary #8089 measurement. Both arms use the same runner, binaries and eight shards.
+    # Only this PR runs pairs. Release cuts and other events keep the one-worker control.
     strategy:
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        pair: ${{ fromJSON(github.event_name == 'pull_request' && github.head_ref == 'gui-codex/8089-acceptance' && '[1,2,3]' || '[0]') }}
     permissions:
       contents: read
     env:
@@ -542,9 +544,11 @@ jobs:
           printf 'pr-head: %s\ntested-merge: %s\n' "$PR_HEAD_SHA" "$(git rev-parse HEAD)" > "$RUNNER_TEMP/colab-acceptance-results/tested-head.txt"
           (cd go/bin/real-binaries && sha256sum tmt tmt-remote tmt-colab examples/provider-script-fixture) > "$RUNNER_TEMP/colab-acceptance-results/binaries.sha256"
           find extensions/tmt-colab/typescript/app/dist -type f -print0 | sort -z | xargs -0 sha256sum > "$RUNNER_TEMP/colab-acceptance-results/assets.sha256"
-      - name: Run this shard of the real-binary suite with two workers
+      - name: Run this shard of the real-binary suite
         working-directory: typescript
         shell: bash
+        env:
+          PAIR: ${{ matrix.pair }}
         run: |
           set -euo pipefail
           shard_files="$(node scripts/colab-acceptance-shards.mjs ${{ matrix.shard }} 8)"
@@ -553,7 +557,50 @@ jobs:
             echo "Shard ${{ matrix.shard }} of 8 has no spec files; refusing to run the whole suite." >&2
             exit 1
           fi
-          TMT_ACCEPTANCE_LONGEST_FIRST=1 node scripts/colab-acceptance-run.mjs ${{ matrix.shard }} pnpm --filter @tmt/colab-app --fail-if-no-match test:acceptance --workers=2 --reporter=list,json --output "$RUNNER_TEMP/colab-acceptance-private/traces" "${files[@]}"
+          arms=(1)
+          if [[ "$PAIR" == 2 ]]; then
+            arms=(1 2)
+          elif [[ "$PAIR" != 0 ]]; then
+            arms=(2 1)
+          fi
+          public="$RUNNER_TEMP/colab-acceptance-results"
+          for workers in "${arms[@]}"; do
+            export PLAYWRIGHT_JSON_OUTPUT_FILE="$RUNNER_TEMP/colab-acceptance-private/$workers.json"
+            echo "PLAYWRIGHT_JSON_OUTPUT_FILE=$PLAYWRIGHT_JSON_OUTPUT_FILE" >> "$GITHUB_ENV"
+            start=$(date +%s%3N)
+            if [[ "$workers" == 2 ]]; then
+              TMT_ACCEPTANCE_LONGEST_FIRST=1 node scripts/colab-acceptance-run.mjs ${{ matrix.shard }} pnpm --filter @tmt/colab-app --fail-if-no-match test:acceptance --workers=2 --reporter=list,json --output "$RUNNER_TEMP/colab-acceptance-private/traces-2" "${files[@]}"
+            else
+              node scripts/colab-acceptance-run.mjs ${{ matrix.shard }} pnpm --filter @tmt/colab-app --fail-if-no-match test:acceptance --workers=1 --reporter=list,json --output "$RUNNER_TEMP/colab-acceptance-private/traces-1" "${files[@]}"
+            fi
+            if [[ "$PAIR" != 0 ]]; then
+              echo "$workers $start $(date +%s%3N)" >> "$public/paired-ms.txt"
+              (cd .. && node typescript/scripts/colab-acceptance-report.mjs)
+              mv "$public/outcomes.json" "$public/outcomes-$workers.json"
+            fi
+          done
+          if [[ "$PAIR" != 0 ]]; then
+            node --input-type=module <<'NODE'
+            import fs from 'node:fs';
+            import assert from 'node:assert/strict';
+            const read = file => JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP + '/colab-acceptance-' + file));
+            const inventory = workers => {
+              const { config, errors } = read('private/' + workers + '.json');
+              assert.equal(config.workers, workers);
+              assert.equal(config.metadata.actualWorkers, workers);
+              assert.ok(config.projects.every(project => project.retries === 0));
+              assert.equal(errors.length, 0);
+              const { run, tests } = read('results/outcomes-' + workers + '.json');
+              assert.equal(run.status, 'passed');
+              return tests.map(({file, title, expectedStatus, outcome, results}) => {
+                assert.ok(file && title && (outcome === 'expected' || outcome === 'skipped'));
+                assert.equal(results.length, 1);
+                return JSON.stringify([file, title, expectedStatus, outcome, results[0].status]);
+              }).sort();
+            };
+            assert.deepEqual(inventory(2), inventory(1));
+          NODE
+          fi
       - name: Retain only test outcomes without credentials or trace payloads
         if: always()
         shell: bash
@@ -563,7 +610,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: colab-acceptance-results-${{ matrix.shard }}
+          name: colab-acceptance-results-${{ matrix.shard }}${{ matrix.pair && format('-pair-{0}', matrix.pair) || '' }}
           path: ${{ runner.temp }}/colab-acceptance-results
           if-no-files-found: warn
           retention-days: 7
