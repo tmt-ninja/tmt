@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -18,6 +17,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
 // TestFullDisk types until a small file system has no room (#8101). Whoever
@@ -168,7 +168,7 @@ func fillDisk(t *testing.T, path string) {
 		if _, err = file.Write(make([]byte, size)); err == nil {
 			err = file.Sync()
 		}
-		if errors.Is(err, syscall.ENOSPC) {
+		if err != nil && sys.IOErrorKind(err) == "StorageFull" {
 			size /= 2
 			continue
 		}

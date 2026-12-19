@@ -11,9 +11,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
-	"github.com/tmt-ninja/tmt/go/internal/sqliteopen"
 )
 
 // ForTests turns the page store on and gets everything that goes wrong in it.
@@ -82,7 +82,7 @@ func (s *Set) Report(err error) { s.report(err) }
 func (s *Set) Close() error { return s.store.Close() }
 
 // Hold keeps the page store as it is now, to copy it.
-func (s *Set) Hold(ctx context.Context) (*sqliteopen.Moment, pagestore.KeyFile, error) {
+func (s *Set) Hold(ctx context.Context) (*colabstore.Moment, pagestore.KeyFile, error) {
 	return s.store.Hold(ctx)
 }
 

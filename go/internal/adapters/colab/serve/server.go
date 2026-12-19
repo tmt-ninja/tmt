@@ -120,12 +120,11 @@ func openOwner(ctx context.Context, root, exe string, inherit bool, copy ...copi
 
 // openPages opens the page store.
 func openPages(ctx context.Context, root, space string, copy ...copied) (*pagestore.Store, pagestore.KeyFile, error) {
+	var key pagestore.KeyFile
+	var err error
 	if len(copy) > 0 {
-		store, err := pagestore.Open(ctx, root, space, *copy[0].key)
-		return store, *copy[0].key, err
-	}
-	key, err := findPageKey(root, space)
-	if err != nil {
+		key = *copy[0].key
+	} else if key, err = findPageKey(root, space); err != nil {
 		return nil, key, err
 	}
 	store, err := pagestore.Open(ctx, root, space, key)

@@ -1972,12 +1972,12 @@ machine and a power cut. This holds for every commit of `space.db` and of `pages
 `tmt colab backup FOLDER` copies the space into a new folder. With a running serve or without one, nobody waits:
 each database is copied as it was at one moment.
 
-| In the folder                                    | What it is                                                                                        |
-| ------------------------------------------------ | ------------------------------------------------------------------------------------------------- |
-| `colab/space.db`, `colab/pages.db`               | Both databases. Text that only `pages.db` had is written back in the copy, so `space.db` is whole |
-| `colab/owner.key`, `colab/settings.json`         | Copied as they are                                                                                |
-| `colab/objects/blobs`                            | The attachments, sealed as they are                                                               |
-| `remote/objects.db`, if there are attachments    | Remote's list of them, from `tmt remote backup objects`. Without it no attachment opens           |
+| In the folder                                 | What it is                                                                                        |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `colab/space.db`, `colab/pages.db`            | Both databases. Text that only `pages.db` had is written back in the copy, so `space.db` is whole |
+| `colab/owner.key`, `colab/settings.json`      | Copied as they are                                                                                |
+| `colab/objects/blobs`                         | The attachments, sealed as they are                                                               |
+| `remote/objects.db`, if there are attachments | Remote's list of them, from `tmt remote backup objects`. Without it no attachment opens           |
 
 - **The backup is as secret as the data folder.** Files have mode 0600 and folders 0700. The command warns not to
   sync it to cloud storage unencrypted.

@@ -16,7 +16,6 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
-	"github.com/tmt-ninja/tmt/go/internal/sqliteopen"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
@@ -172,7 +171,7 @@ func (s *Server) copyStores(ctx context.Context, folder string) (_ *pagestore.Ke
 	if info, err := os.Lstat(folder); err != nil || !filepath.IsAbs(folder) || !info.IsDir() || info.Mode().Perm() != 0o700 || !sys.FileOwnedByEffectiveUser(info) {
 		return nil, errors.Join(os.ErrPermission, err)
 	}
-	moments := map[string]*sqliteopen.Moment{}
+	moments := map[string]*colabstore.Moment{}
 	defer func() {
 		for _, m := range moments {
 			err = errors.Join(err, m.Close())
