@@ -166,6 +166,11 @@ func TestExtensionContextProcessPromptFollowsProvider(t *testing.T) {
 		t.Run(provider, func(t *testing.T) {
 			t.Parallel()
 			forEachCLIRuntime(t, func(t *testing.T, w *cliProcessWorld) {
+				// Like the independent Stop scenarios, this checks the exact
+				// contribution across session changes. Keep the immediate fake
+				// reply independent of the shipped extension scheduling cap.
+				launcher := filepath.Join(t.TempDir(), w.binary)
+				buildContextCapFixture(t, w.ctx, launcher)
 				scenario := w.providerScenario()
 				dir, reply := installContextExtension(t, w.sandbox)
 				reply(map[string]any{"summary": "Next turn: \"quoted\"\nsecond line"})
@@ -204,7 +209,16 @@ func TestExtensionContextProcessPromptFollowsProvider(t *testing.T) {
 				env["PATH"] = dir + string(os.PathListSeparator) + env["PATH"]
 				pane := scenario.shell()
 				log := strings.TrimSuffix(report, ".json") + ".log"
-				scenario.typeCommand(pane, env, log, scenario.runtime[provider], w.executable, steps, report)
+				trace := report + ".trace"
+				env["TMT_TEST_HOOK_TRACE"] = trace
+				t.Cleanup(func() {
+					if t.Failed() {
+						events, traceErr := os.ReadFile(trace)
+						calls, callsErr := os.ReadFile(filepath.Join(dir, "ctxfix-calls"))
+						t.Logf("ctxfix calls %q (%v), provider trace (%v):\n%s", calls, callsErr, traceErr, events)
+					}
+				})
+				scenario.typeCommand(pane, env, log, scenario.runtime[provider], launcher, steps, report)
 				if status := scenario.exitStatus(log); status != "0" {
 					t.Fatalf("runtime exit %s: %s", status, mustRead(t, log))
 				}
