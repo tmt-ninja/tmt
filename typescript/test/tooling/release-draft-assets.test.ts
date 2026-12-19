@@ -123,14 +123,16 @@ function fakeApi(
       if (bytes === undefined) throw new Error('missing stored bytes');
       return bytes;
     },
-    readRelease: (tag) => api.listReleases().find((release) => release.tag_name === tag) ?? null,
     listReleases: () => {
+      throw new Error('Draft operations must not enumerate release history.');
+    },
+    readRelease: (tag) => {
       const listed = JSON.parse(JSON.stringify(mutable)) as typeof mutable;
       if (withheld > 0) {
         withheld -= 1;
         for (const release of listed) for (const asset of release.assets) asset.digest = null;
       }
-      return listed;
+      return listed.find((release) => release.tag_name === tag) ?? null;
     },
     upload: (release, name, file) => {
       calls.push(`upload ${name}`);
@@ -263,6 +265,17 @@ describe('signDraftRecord (#8009)', () => {
     fake.releases[0] as unknown as { id: number; assets: StoredAsset[] };
   const stored = (fake: Fake, name: string) =>
     draftOf(fake).assets.filter((asset) => asset.name === name);
+
+  it('rejects a replacement draft during signature readback', () => {
+    const { fake, directory } = prepared();
+    const read = fake.api.readRelease;
+    vi.spyOn(fake.api, 'readRelease')
+      .mockImplementationOnce(read)
+      .mockReturnValueOnce(draft(TAG, [], { id: 2 }));
+    expect(() => sign(fake, directory, throwawaySigner().signer)).toThrow(
+      'identity changed during signing'
+    );
+  });
 
   it('signs the exact stored record bytes onto the draft before publication, idempotently', () => {
     const { signer } = throwawaySigner();

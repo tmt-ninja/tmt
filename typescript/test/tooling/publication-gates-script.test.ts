@@ -136,6 +136,11 @@ if (method === 'POST') {
 } else if (joined.includes('/actions/workflows/colab-browser.yml/runs?')) {
   const query = new URL('https://api.github.com/' + args[1]).searchParams;
   out({ workflow_runs: state.colabRuns.filter((run) => run.head_sha === query.get('head_sha') && run.event === query.get('event')) });
+} else if (args[1] === 'graphql') {
+  const row = state.releases.find((r) => args.includes('tag=' + r.tag_name));
+  out({data:{repository:{release:row ? {databaseId:row.id,tagName:row.tag_name} : null}}});
+} else if (args[1]?.startsWith('repos/wkh237/tmt/releases/')) {
+  out(state.releases.find((r) => args[1] === 'repos/wkh237/tmt/releases/' + r.id));
 } else if (joined.includes('/releases')) {
   out([state.releases]);
 } else {
@@ -146,6 +151,9 @@ if (method === 'POST') {
 
 const list = (count: number) =>
   `package storage\nvar migrationNames = [...]string{\n${Array.from({ length: count }, (_, index) => `  "m${index}",`).join('\n')}\n}\n`;
+
+const isWrite = (call: string[]) =>
+  call.includes('--method') && call[call.indexOf('--method') + 1] !== 'GET';
 
 const green = REQUIRED_CONTEXTS.map((name) => ({
   name,
@@ -545,7 +553,7 @@ describe('publication-gates.mjs early', () => {
       'Early gates passed. Publication still requires the final decision.'
     );
     expect(uploaded('publication-held.json')).toBeNull();
-    expect(calls().filter((call) => call.includes('--method'))).toEqual([]);
+    expect(calls().filter(isWrite)).toEqual([]);
   });
 
   it('passes a scope-skipped required check using the same-suite native aggregate from REST', () => {
@@ -575,7 +583,7 @@ describe('publication-gates.mjs early', () => {
     expect(result.output).toMatch(/^held=\nskip=\ncolab_sha=[a-f0-9]{40}\ncolab_started=\d{13}\n$/);
     expect(result.summary).toContain('- passed `migration`');
     expect(uploaded('publication-held.json')).toBeNull();
-    expect(calls().filter((call) => call.includes('--method'))).toEqual([]);
+    expect(calls().filter(isWrite)).toEqual([]);
   });
 
   it.each(['missing', 'failure', 'cancelled', 'unexpected-skip'])(
@@ -783,7 +791,7 @@ describe('publication-gates.mjs dry', () => {
       const result = fixture.run(dry(fixture.candidate));
       expect(result.status, result.stderr).toBe(0);
       expect(result.summary).toContain(`- reported, never held in a rehearsal: \`colab\` ${line}`);
-      expect(fixture.calls().filter((call) => call.includes('--method'))).toEqual([]);
+      expect(fixture.calls().filter(isWrite)).toEqual([]);
     }
   );
 
@@ -797,7 +805,7 @@ describe('publication-gates.mjs dry', () => {
       fixture.previous
     );
     expect(fixture.git('tag', '--list', 'v5.0.0-alpha.77')).toBe('');
-    expect(fixture.calls().filter((call) => call.includes('--method'))).toEqual([]);
+    expect(fixture.calls().filter(isWrite)).toEqual([]);
     expect(fixture.uploaded('publication-held.json')).toBeNull();
   });
 
@@ -810,7 +818,7 @@ describe('publication-gates.mjs dry', () => {
       `published tag(s) do not resolve to a commit: ${fixture.previousTag}`
     );
     expect(fixture.git('tag', '--list', fixture.previousTag)).toBe('');
-    expect(fixture.calls().filter((call) => call.includes('--method'))).toEqual([]);
+    expect(fixture.calls().filter(isWrite)).toEqual([]);
     expect(fixture.uploaded('publication-held.json')).toBeNull();
   });
 
@@ -825,7 +833,7 @@ describe('publication-gates.mjs dry', () => {
       `published tag(s) do not resolve to a commit: ${fixture.previousTag}`
     );
     expect(fixture.git('rev-parse', `refs/tags/${fixture.previousTag}`)).toBe(tree);
-    expect(fixture.calls().filter((call) => call.includes('--method'))).toEqual([]);
+    expect(fixture.calls().filter(isWrite)).toEqual([]);
     expect(fixture.uploaded('publication-held.json')).toBeNull();
   });
 
@@ -846,7 +854,7 @@ describe('publication-gates.mjs dry', () => {
     expect(fixture.git('rev-parse', `refs/tags/${fixture.previousTag}^{commit}`)).toBe(
       fixture.previous
     );
-    expect(fixture.calls().filter((call) => call.includes('--method'))).toEqual([]);
+    expect(fixture.calls().filter(isWrite)).toEqual([]);
     expect(fixture.uploaded('publication-held.json')).toBeNull();
   });
 
@@ -859,7 +867,7 @@ describe('publication-gates.mjs dry', () => {
     expect(fixture.git('rev-parse', `refs/tags/${fixture.previousTag}^{commit}`)).toBe(
       fixture.previous
     );
-    expect(fixture.calls().filter((call) => call.includes('--method'))).toEqual([]);
+    expect(fixture.calls().filter(isWrite)).toEqual([]);
     expect(fixture.uploaded('publication-held.json')).toBeNull();
   });
 
@@ -887,7 +895,7 @@ describe('publication-gates.mjs dry', () => {
         'api',
         `repos/wkh237/tmt/contents/${PRICING_SOURCE}?ref=${candidate}`,
       ]);
-      expect(calls().filter((call) => call.includes('--method'))).toEqual([]);
+      expect(calls().filter(isWrite)).toEqual([]);
       expect(uploaded('publication-held.json')).toBeNull();
     }
   );
@@ -904,7 +912,7 @@ describe('publication-gates.mjs dry', () => {
     expect(result.summary).toContain('nothing was recorded or published');
     expect(result.output).toBe('');
     expect(uploaded('publication-held.json')).toBeNull();
-    expect(calls().filter((call) => call.includes('--method'))).toEqual([]);
+    expect(calls().filter(isWrite)).toEqual([]);
   });
 
   it('runs the commit gate on main, where the candidate is a merged commit', () => {
@@ -921,7 +929,7 @@ describe('publication-gates.mjs dry', () => {
     expect(result.stderr).toContain('would hold v5.0.0-alpha.999999 at migration');
     expect(result.summary).toContain('**Would hold** at `migration`');
     expect(uploaded('publication-held.json')).toBeNull();
-    expect(calls().filter((call) => call.includes('--method'))).toEqual([]);
+    expect(calls().filter(isWrite)).toEqual([]);
   });
 
   it('holds when the newest published release is not immutable', () => {
@@ -1020,7 +1028,7 @@ describe('publication-gates.mjs colab', () => {
     // It only reads: no run is started, rerun or cancelled.
     const workflowCalls = calls().filter((call) => call.join(' ').includes('/actions/'));
     expect(workflowCalls.length).toBeGreaterThan(0);
-    expect(calls().filter((call) => call.includes('--method'))).toEqual([]);
+    expect(calls().filter(isWrite)).toEqual([]);
     for (const call of workflowCalls) expect(call.join(' ')).not.toMatch(/rerun|dispatches|cancel/);
   });
 });
@@ -1067,6 +1075,12 @@ describe('publication-gates.mjs finish', () => {
     expect(result.output).toBe('held=\n');
     expect(result.summary).toContain('- passed `upgrade`');
     expect(uploaded('publication-held.json')).toBeNull();
+    expect(calls().map((call) => call[1])).toEqual([
+      'graphql',
+      'repos/wkh237/tmt/releases/2',
+      'graphql',
+      'repos/wkh237/tmt/releases/2',
+    ]);
     expect(calls().filter((call) => call.includes('DELETE'))).toEqual([]);
   });
 
@@ -1122,7 +1136,7 @@ describe('held-draft rerun publication decisions', () => {
       finish('success', 'proved', ['--rerun-gate', 'colab', '--colab-result', ''])
     );
     expect(decision.output).toContain('held=colab\n');
-    expect(calls().filter((call) => call.includes('--method'))).toEqual([]);
+    expect(calls().filter(isWrite)).toEqual([]);
     expect(publication).toThrow('is held');
   });
 
@@ -1141,7 +1155,7 @@ describe('held-draft rerun publication decisions', () => {
     for (const gate of ['channel', 'commit', 'immutability', 'monotonic', 'migration']) {
       expect(planned.summary).toContain(`- passed \`${gate}\``);
     }
-    expect(calls().filter((call) => call.includes('--method'))).toEqual([]);
+    expect(calls().filter(isWrite)).toEqual([]);
     const result = run(finish('success', 'proved', ['--rerun-gate', 'upgrade']));
     expect(result.status, result.stderr).toBe(0);
     expect(result.summary).toContain('Every gate passed. The next step publishes the release.');
@@ -1164,7 +1178,7 @@ describe('held-draft rerun publication decisions', () => {
       const decision = run(finish(result, 'proved', ['--rerun-gate', 'upgrade']));
       expect(decision.status).toBe(0);
       expect(decision.output).toContain('held=upgrade');
-      expect(calls().filter((call) => call.includes('--method'))).toEqual([]);
+      expect(calls().filter(isWrite)).toEqual([]);
       expect(uploaded('publication-held.json')).toBeNull();
       expect(readState().assetTexts['150']).toBe(marker);
       expect(publication).toThrow('is held');
@@ -1179,7 +1193,7 @@ describe('held-draft rerun publication decisions', () => {
     const result = run([...early, '--rerun']);
     expect(result.output).toContain('held=migration');
     expect(result.summary).toContain('- FAILED `migration`');
-    expect(calls().filter((call) => call.includes('--method'))).toEqual([]);
+    expect(calls().filter(isWrite)).toEqual([]);
   });
 
   it.each([
@@ -1189,7 +1203,7 @@ describe('held-draft rerun publication decisions', () => {
   ])('refuses mismatching marker %o without mutations', (hold) => {
     const { run, calls } = scenario({ hold });
     expect(run([...early, '--rerun']).status).toBe(1);
-    expect(calls().filter((call) => call.includes('--method'))).toEqual([]);
+    expect(calls().filter(isWrite)).toEqual([]);
   });
 
   it('refuses a non-held draft and a finish gate mismatch or skip', () => {
@@ -1199,7 +1213,7 @@ describe('held-draft rerun publication decisions', () => {
     expect(
       run(finish('success', 'proved', ['--rerun-gate', 'upgrade', '--skip', 'upgrade'])).status
     ).toBe(1);
-    expect(calls().filter((call) => call.includes('--method'))).toEqual([]);
+    expect(calls().filter(isWrite)).toEqual([]);
     expect(run([...early, '--rerun', '--release-hold']).status).toBe(1);
   });
 });

@@ -636,8 +636,11 @@ function main(argv, environment) {
   }
   const runUrl = `${environment.GITHUB_SERVER_URL ?? 'https://github.com'}/${repository}/actions/runs/${environment.GITHUB_RUN_ID ?? ''}`;
   const api = ghApi({ repository });
-  const releases = api.listReleases();
-  const release = releases.find((candidate) => candidate.tag_name === values.tag);
+  // Early gates compare publications. Finish needs only the current draft.
+  const releases = command === 'early' ? api.listReleases() : null;
+  const release = releases
+    ? releases.find((candidate) => candidate.tag_name === values.tag)
+    : api.readRelease(values.tag);
   if (!release) throw new Error(`There is no release ${values.tag}.`);
   if (release.draft !== true) throw new Error(`Release ${values.tag} is already published.`);
   const sha = release.target_commitish;

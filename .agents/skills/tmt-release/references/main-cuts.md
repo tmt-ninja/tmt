@@ -250,14 +250,15 @@ No recent-window truncation is safe yet: old held/tagless drafts still reserve
 versions. A future early-terminating scan must prove equivalence for allocated
 ancestor selection, including non-main cuts and failed drafts, or use a reviewed index.
 
-Check and the final publish guard resolve only the requested tag's database ID
+Check, attachment, signing, failure and hold markers, the final gate decision
+and the publish guard resolve only the requested tag's database ID
 through GraphQL, because the REST tag endpoint excludes tagless drafts, then GET
 that ID through REST. The shared reader checks identity/tag and record shape, rejects
 GraphQL errors, and bounds all exact discovery/reads to 60 requests / 90 seconds.
 Missing, inaccessible or changed evidence never becomes a partial catalogue or a
-publication permission. Broader publication history gates, CLI latest convergence,
-upgrade-history discovery, and attachment/hold/failure operations retain their existing
-history reads in this stage.
+publication permission. Attachment and signing re-resolve the draft after uploads
+and compare its ID and target commit before accepting stored digests. Early publication
+history gates, CLI latest convergence and upgrade-history discovery still read full history.
 
 `cargo-workspace.mjs::readCargoWorkspace(root, {runner})` owns offline locked
 format-version-1 metadata acquisition, with no Git logic or handwritten manifest
