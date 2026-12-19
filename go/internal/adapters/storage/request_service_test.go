@@ -14,7 +14,7 @@ type requestClock struct{ ms int64 }
 
 func (c *requestClock) NowMs() int64 { return c.ms }
 
-func seedRequestService(t *testing.T) (*Storage, *RequestService, *requestClock) {
+func seedRequestService(t testing.TB) (*Storage, *RequestService, *requestClock) {
 	t.Helper()
 	store := testStorage(t)
 	clock := &requestClock{ms: 10_000}
@@ -251,6 +251,38 @@ func TestAnswerRequiresUnambiguousRecordedRecipient(t *testing.T) {
 	}
 	_, err = service.Answer(ctx, core.AnswerRequest{Recipient: "receiver", Originator: &from})
 	requireRequestFailure(t, err, "ANSWER_NOT_WAITING", 3)
+}
+
+func TestCaptureReplyDropsExpiredEmptyBatchWithoutExpiringEntries(t *testing.T) {
+	parallelStorageFixture(t)
+	store, service, clock := seedRequestService(t)
+	const cutoff = 10_000
+	clock.ms = responseTimelineRetentionMs + cutoff
+	ctx := t.Context()
+	in := inboxRequest("fresh-reply")
+	in.ExpiresAtMs = uint64(clock.ms) + 1000
+	prepared, err := service.Enqueue(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	editResumeFixture(t, store, `INSERT INTO capture_batches
+		(id,identity_id,binding_id,driver,session_id,runtime_pid,runtime_start,created_ms,closed_ms)
+		VALUES('expired','receiver','old-binding','claude','session',1,'start',?1,?1),
+			('fresh','receiver','old-binding','claude','session',1,'start',?1+1,?1+1)`, cutoff)
+	if _, err := service.SubmitResponse(ctx, core.SubmitResponse{
+		RequestID: in.RequestID, Receipt: prepared.Receipt, Body: "answer",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var batch, request string
+	var floor bool
+	err = store.db.QueryRowContext(ctx, `SELECT
+		(SELECT group_concat(id) FROM capture_batches),
+		(SELECT group_concat(request_id) FROM capture_entries WHERE kind='reply'),
+		EXISTS(SELECT 1 FROM capture_floor)`).Scan(&batch, &request, &floor)
+	if err != nil || batch != "fresh" || request != string(in.RequestID) || floor {
+		t.Fatalf("batch %q, reply %q, floor %t, %v", batch, request, floor, err)
+	}
 }
 
 // Native capture_batches.rs::reply, prune maps to first-final storage.
@@ -693,6 +725,46 @@ func TestTalkRestrictedBeforeStorage(t *testing.T) {
 				FROM request_attempts JOIN orchestration_talk_holds USING(request_id) WHERE request_id=?`, req.RequestID).Scan(&status, &wait, &cadence, &revision, &expires)
 			if err != nil || status != core.AttemptPrepared || wait || cadence || revision != 0 || expires != 10000+core.RetentionDayMs {
 				t.Fatalf("held attempt %s %v %v %d %d %v", status, wait, cadence, revision, expires, err)
+			}
+		})
+	}
+}
+
+// BenchmarkExchangeRetention measures writer housekeeping with retained but
+// unexpired requests and replies. Keep the same snapshot throughout each run.
+func BenchmarkExchangeRetention(b *testing.B) {
+	_, service, clock := seedRequestService(b)
+	ctx := b.Context()
+	clock.ms = core.ExchangeFlowMaxWindowMs + core.ExchangeFlowBucketMs
+	for i := range 50 {
+		in := inboxRequest(core.RequestID(fmt.Sprintf("retained-%d", i)))
+		in.ExpiresAtMs = uint64(clock.ms) + 1000
+		prepared, err := service.Enqueue(ctx, in)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if _, err := service.SubmitResponse(ctx, core.SubmitResponse{RequestID: in.RequestID, Receipt: prepared.Receipt, Body: "done"}); err != nil {
+			b.Fatal(err)
+		}
+	}
+	for _, bench := range []struct {
+		name string
+		run  func(records, uint64) error
+	}{
+		{"requests", pruneRequests},
+		{"replyTimeline", func(r records, now uint64) error { return pruneCaptureTimeline(r, "receiver", now) }},
+	} {
+		b.Run(bench.name, func(b *testing.B) {
+			b.ReportAllocs()
+			if err := service.transact(b.Context(), false, func(r records, now uint64) error {
+				for b.Loop() {
+					if err := bench.run(r, now); err != nil {
+						return err
+					}
+				}
+				return nil
+			}); err != nil {
+				b.Fatal(err)
 			}
 		})
 	}
