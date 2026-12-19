@@ -5,6 +5,8 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"fmt"
 	"io"
 	"maps"
@@ -63,8 +65,11 @@ func loadHelpPages() map[string]string {
 // helpTopicPaths are the help pages' command paths, sorted. Completing the
 // grammar needs only these, not the pages' rewritten text.
 func helpTopicPaths() []string {
-	var pages map[string]json.RawMessage
-	if err := json.Unmarshal(nativeHelpJSON, &pages); err != nil {
+	var pages map[string]struct{}
+	skipPage := jsonv2.UnmarshalFromFunc(func(dec *jsontext.Decoder, _ *struct{}) error {
+		return dec.SkipValue()
+	})
+	if err := jsonv2.Unmarshal(nativeHelpJSON, &pages, jsonv2.WithUnmarshalers(skipPage)); err != nil {
 		panic(err)
 	}
 	return slices.Sorted(maps.Keys(pages))

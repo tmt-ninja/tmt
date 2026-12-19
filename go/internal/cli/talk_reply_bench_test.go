@@ -3,12 +3,28 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 )
+
+// Talk and reply each build the public grammar once in a fresh process.
+// The in-process exchange benchmark amortizes this startup cost away.
+func BenchmarkHelpTopicPaths(b *testing.B) {
+	want := slices.Sorted(maps.Keys(helpPages()))
+	b.ReportAllocs()
+	var got []string
+	for b.Loop() {
+		got = helpTopicPaths()
+	}
+	if !slices.Equal(got, want) {
+		b.Fatal("grammar paths differ from rendered help topics")
+	}
+}
 
 func benchCLI(b *testing.B, args ...string) []byte {
 	b.Helper()
