@@ -364,7 +364,7 @@ func TestContentCollectionAndItsCommitFences(t *testing.T) {
 		return [32]byte(key.PublicKey().Bytes())
 	}
 	exec := func(t *testing.T, b *board, query string, args ...any) {
-		db, err := sql.Open("sqlite", filepath.Join(b.root, "colab", "space.db"))
+		db, err := sql.Open("sqlite", filepath.Join(b.root, "colab", "space.db")+"?_pragma=busy_timeout(5000)")
 		check(t, err)
 		defer db.Close()
 		_, err = db.Exec(query, args...)
