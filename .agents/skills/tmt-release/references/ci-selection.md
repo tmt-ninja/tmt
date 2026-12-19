@@ -157,7 +157,11 @@ downloaded files (`--no-download`) in two 240 s attempts; before the second, it 
 `dpkg --configure -a`, so the retry starts from a repaired dpkg state. After the first
 timeout of either network phase, only Azure is removed from the verified runner-image
 mirror list for remaining attempts; unexpected layouts are logged and unchanged.
-Native-process contracts retain a 20-minute job limit and unchanged test deadlines.
+Go test and native process shards use the [archive cache](../../../../.github/actions/apt-install/cached/action.yml)
+for `tmux zsh`. Only standalone Go shard `ordinary-cli-0` on a main push seeds the
+shell key. Shell and Chromium archives use separate keys and directories, with the
+same validation and bounded apt fallback. Native-process contracts retain a 20-minute
+job limit and unchanged test deadlines.
 
 `Native package matrix` checks process results directly. Its process step gates one `Native process build` and three `Native process
 shard` jobs (#3836). The extension process build compiles its selected process fixtures once, and uploads the executables as one zstd tar; the shards download it

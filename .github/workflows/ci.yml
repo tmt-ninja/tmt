@@ -758,9 +758,10 @@ jobs:
         working-directory: typescript
         run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Install shell test dependency
-        uses: ./.github/actions/apt-install
+        uses: ./.github/actions/apt-install/cached
         with:
-          packages: zsh tmux
+          family: shell
+          packages: tmux zsh
       - name: Download the process-test executables
         uses: ./.github/actions/download-artifact-retry
         timeout-minutes: 10
@@ -1069,8 +1070,10 @@ jobs:
           go-mod: go/go.mod
       - *go-cache-restore
       - name: Install tmux
-        uses: ./.github/actions/apt-install
+        uses: ./.github/actions/apt-install/cached
         with:
+          family: shell
+          save: ${{ github.event_name == 'push' && matrix.flavour == 'standalone' && matrix.shard == 'ordinary-cli-0' }}
           # zsh: the zsh completion tests skip without it.
           packages: tmux zsh
       - name: Read the workspace budget list from go.yml

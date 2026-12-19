@@ -1,27 +1,28 @@
-name: Install Chromium system dependencies
-description: >-
-  Installs the pinned Playwright Ubuntu 24.04 Chromium and tools dependencies
-  from a trusted main archive cache or through the shared bounded apt action.
-  Browser binaries remain caller-owned.
+name: Install apt packages with an exact archive cache
+description: Validate and install main-written archives or use the bounded apt installer.
+inputs:
+  family:
+    description: Archive family (chromium or shell).
+    required: true
+  packages:
+    description: Space-separated package names.
+    required: true
+  save:
+    description: Allow this job to seed the cache on main.
+    default: 'false'
 runs:
   using: composite
   steps:
-    # Playwright 1.63.0 ubuntu24.04-x64 tools + Chromium, shared by Chromium CI consumers.
-    # Refresh this list and its pinning test together when the Playwright pin changes.
-    - name: Identify the Chromium apt cache
+    - name: Identify the apt cache
       id: debs
       if: runner.os == 'Linux'
       shell: bash
       env:
-        CACHE_WRITER: ${{ github.ref == 'refs/heads/main' }}
-        PACKAGES: >-
-          xvfb fonts-noto-color-emoji fonts-unifont libfontconfig1 libfreetype6 xfonts-cyrillic
-          xfonts-scalable fonts-liberation fonts-ipafont-gothic fonts-wqy-zenhei fonts-tlwg-loma-otf
-          fonts-freefont-ttf libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64
-          libcairo2 libcups2t64 libdbus-1-3 libdrm2 libgbm1 libglib2.0-0t64 libnspr4 libnss3
-          libpango-1.0-0 libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3
-          libxkbcommon0 libxrandr2
+        CACHE_WRITER: ${{ github.ref == 'refs/heads/main' && inputs.save == 'true' }}
+        FAMILY: ${{ inputs.family }}
+        PACKAGES: ${{ inputs.packages }}
       run: |
+        [[ "$FAMILY" == chromium || "$FAMILY" == shell ]] || exit 1
         read -r -a packages <<< "$PACKAGES"
         printf 'packages=%s\n' "${packages[*]}" >> "$GITHUB_OUTPUT"
         source /etc/os-release
@@ -32,11 +33,11 @@ runs:
           exit 0
         fi
         hash=$(printf '%s\n' "${packages[@]}" | sha256sum)
-        printf 'key=chromium-debs-v1-%s-%s-%s-%s\n' "$VERSION_ID" "$ImageVersion" "$arch" "${hash%% *}" >> "$GITHUB_OUTPUT"
+        printf 'key=%s-debs-v1-%s-%s-%s-%s\n' "$FAMILY" "$VERSION_ID" "$ImageVersion" "$arch" "${hash%% *}" >> "$GITHUB_OUTPUT"
         if [[ "$CACHE_WRITER" == true ]]; then
-          printf 'capture=%s/tmt-chromium-debs-capture\n' "$RUNNER_TEMP" >> "$GITHUB_OUTPUT"
+          printf 'capture=%s/tmt-%s-debs-capture\n' "$RUNNER_TEMP" "$FAMILY" >> "$GITHUB_OUTPUT"
         fi
-    - name: Restore the Chromium apt archives
+    - name: Restore the apt archives
       id: cache
       if: steps.debs.outputs.key != ''
       uses: actions/cache/restore@v4
@@ -44,9 +45,9 @@ runs:
       env:
         SEGMENT_DOWNLOAD_TIMEOUT_MINS: '2'
       with:
-        path: ${{ runner.temp }}/tmt-chromium-debs
+        path: ${{ runner.temp }}/tmt-${{ inputs.family }}-debs
         key: ${{ steps.debs.outputs.key }}
-    - name: Install Chromium dependencies from local archives
+    - name: Install packages from local archives
       id: offline
       if: runner.os == 'Linux'
       shell: bash
@@ -55,13 +56,14 @@ runs:
         RESTORE_OUTCOME: ${{ steps.cache.outcome }}
         EXACT_HIT: ${{ steps.cache.outputs.cache-hit }}
         PACKAGES: ${{ steps.debs.outputs.packages }}
+        FAMILY: ${{ inputs.family }}
         LC_ALL: C
       run: |
-        fallback() { printf 'chromium-debs: %s\n' "$1"; exit 0; }
+        fallback() { printf '%s-debs: %s\n' "$FAMILY" "$1"; exit 0; }
         [[ -n "$CACHE_KEY" ]] || fallback 'miss (unsupported runner image)'
         [[ "$RESTORE_OUTCOME" != failure ]] || fallback 'miss (archive restore failed)'
         [[ "$EXACT_HIT" == true ]] || fallback 'miss (no exact archive cache)'
-        cache="$RUNNER_TEMP/tmt-chromium-debs"
+        cache="$RUNNER_TEMP/tmt-$FAMILY-debs"
         manifest=manifest.sha256
         [[ -d "$cache" && ! -L "$cache" ]] || fallback 'fallback (invalid cache directory)'
         shopt -s nullglob dotglob
@@ -86,7 +88,7 @@ runs:
         (( $(stat -c %s -- "$cache/$manifest") <= 32 * 1024 )) &&
           (cd "$cache" && sha256sum -- "${names[@]}" | cmp -s - "$manifest") ||
           fallback 'fallback (archive checksum mismatch)'
-        lists=$(mktemp -d "$RUNNER_TEMP/tmt-chromium-lists.XXXXXXXX")
+        lists=$(mktemp -d "$RUNNER_TEMP/tmt-apt-lists.XXXXXXXX")
         trap 'rmdir "$lists" || true' EXIT
         read -r -a packages <<< "$PACKAGES"
         apt=(apt-get -o Dir::Etc::sourcelist=/dev/null -o Dir::Etc::sourceparts=-
@@ -94,7 +96,7 @@ runs:
              --no-download --no-remove --no-install-recommends -y)
         sudo timeout --kill-after=10s 30s "${apt[@]}" --simulate install "${packages[@]}" "${debs[@]}" >/dev/null 2>&1 ||
           fallback 'fallback (local package set does not resolve)'
-        printf 'chromium-debs: hit (%s archives, %s bytes; offline)\n' "${#debs[@]}" "$bytes"
+        printf '%s-debs: hit (%s archives, %s bytes; offline)\n' "$FAMILY" "${#debs[@]}" "$bytes"
         sudo timeout --kill-after=10s 240s "${apt[@]}" install "${packages[@]}" "${debs[@]}"
         printf 'installed=true\n' >> "$GITHUB_OUTPUT"
     - uses: ./.github/actions/apt-install
@@ -102,13 +104,14 @@ runs:
       with:
         packages: ${{ steps.debs.outputs.packages }}
         archive-output: ${{ steps.cache.outputs.cache-hit != 'true' && steps.debs.outputs.capture || '' }}
-    - name: Pack the trusted Chromium apt inventory
+    - name: Pack the trusted apt inventory
       id: pack
       if: steps.debs.outputs.capture != '' && steps.cache.outputs.cache-hit != 'true'
       continue-on-error: true
       shell: bash
       env:
         CAPTURE: ${{ steps.debs.outputs.capture }}
+        FAMILY: ${{ inputs.family }}
         LC_ALL: C
       run: |
         [[ -f "$CAPTURE/.complete" ]] || exit 0
@@ -120,25 +123,25 @@ runs:
         for deb in "${debs[@]}"; do
           size=$(stat -c %s -- "$deb")
           if (( size <= 0 || size > 32 * 1024 * 1024 )); then
-            printf 'chromium-debs: skip save (archive size %s bytes outside 1 byte to 32 MiB)\n' "$size"
+            printf '%s-debs: skip save (archive size %s bytes outside 1 byte to 32 MiB)\n' "$FAMILY" "$size"
             exit 0
           fi
           bytes=$((bytes + size))
         done
         if (( bytes > 48 * 1024 * 1024 )); then
-          printf 'chromium-debs: skip save (archive total %s bytes exceeds 48 MiB)\n' "$bytes"
+          printf '%s-debs: skip save (archive total %s bytes exceeds 48 MiB)\n' "$FAMILY" "$bytes"
           exit 0
         fi
         sha256sum -- "${debs[@]}" > manifest.sha256
-        cache="$RUNNER_TEMP/tmt-chromium-debs"
+        cache="$RUNNER_TEMP/tmt-$FAMILY-debs"
         rm -rf -- "$cache"
         mkdir -- "$cache"
         mv -- "${debs[@]}" manifest.sha256 "$cache/"
         printf 'ready=true\n' >> "$GITHUB_OUTPUT"
-    - name: Save the Chromium apt archives on main only
+    - name: Save the apt archives on main only
       if: steps.pack.outputs.ready == 'true'
       uses: actions/cache/save@v4
       continue-on-error: true
       with:
-        path: ${{ runner.temp }}/tmt-chromium-debs
+        path: ${{ runner.temp }}/tmt-${{ inputs.family }}-debs
         key: ${{ steps.debs.outputs.key }}

@@ -17,9 +17,9 @@ const definitions = [
   ...readdirSync(path.join(repository, '.github/workflows'))
     .filter((name) => /\.ya?ml$/.test(name))
     .map((name) => `.github/workflows/${name}`),
-  ...readdirSync(path.join(repository, '.github/actions'), { withFileTypes: true })
-    .filter((entry) => entry.isDirectory())
-    .map((entry) => `.github/actions/${entry.name}/action.yml`),
+  ...readdirSync(path.join(repository, '.github/actions'), { recursive: true, encoding: 'utf8' })
+    .filter((name) => /^action\.ya?ml$/.test(path.basename(name)))
+    .map((name) => `.github/actions/${name}`),
 ].map((file) => ({ file, text: read(file) }));
 
 /** The `with:` block of each step that uses the exact-toolchain action. */

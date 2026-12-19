@@ -1319,7 +1319,7 @@ describe('native dependency notices selection', () => {
     }
 
     expect(helper).toContain('using: composite');
-    const packages = (helper.match(/\n {8}PACKAGES: >-\n((?: {10}.+\n)+)/)?.[1] ?? '')
+    const packages = (helper.match(/\n {8}packages: >-\n((?: {10}.+\n)+)/)?.[1] ?? '')
       .trim()
       .split(/\s+/);
     expect(packages).toEqual([
@@ -1331,12 +1331,22 @@ describe('native dependency notices selection', () => {
       ...['libnspr4', 'libnss3', 'libpango-1.0-0', 'libx11-6', 'libxcb1', 'libxcomposite1'],
       ...['libxdamage1', 'libxext6', 'libxfixes3', 'libxkbcommon0', 'libxrandr2'],
     ]);
-    expect(helper.match(/uses: \.\/\.github\/actions\/apt-install/g)).toHaveLength(1);
-    expect(helper).toContain('packages: ${{ steps.debs.outputs.packages }}');
-    expect(helper).toContain("CACHE_WRITER: ${{ github.ref == 'refs/heads/main' }}");
-    expect(helper).toContain('uses: actions/cache/restore@v4');
-    expect(helper).toContain('uses: actions/cache/save@v4');
-    expect(helper).not.toContain('restore-keys:');
+    expect(helper).toContain(
+      "uses: ./.github/actions/apt-install/cached\n      with:\n        family: chromium\n        save: 'true'"
+    );
+    const cached = readFileSync(
+      new URL('../../../.github/actions/apt-install/cached/action.yml', import.meta.url),
+      'utf8'
+    );
+    expect(cached.match(/uses: \.\/\.github\/actions\/apt-install/g)).toHaveLength(1);
+    expect(cached).toContain('packages: ${{ steps.debs.outputs.packages }}');
+    expect(cached).toMatch(/\n  save:\n    description: [^\n]+\n    default: 'false'/);
+    expect(cached).toContain(
+      "CACHE_WRITER: ${{ github.ref == 'refs/heads/main' && inputs.save == 'true' }}"
+    );
+    expect(cached).toContain('uses: actions/cache/restore@v4');
+    expect(cached).toContain('uses: actions/cache/save@v4');
+    expect(cached).not.toContain('restore-keys:');
   });
   it('bounds Chromium-only installs while retaining the three-engine safety net', () => {
     const workflows = fileURLToPath(new URL('../../../.github/workflows/', import.meta.url));
@@ -2569,6 +2579,7 @@ describe('Colab real-binary acceptance selection', () => {
   it.each([
     ['.github/workflows/colab-browser.yml', 'Colab workflow'],
     ['.github/actions/install-chromium-deps/action.yml', 'composite action a Colab job uses'],
+    ['.github/actions/apt-install/cached/action.yml', 'nested archive action'],
     ['.github/actions/apt-install/action.yml', 'action used by a used action'],
     ['.github/actions/setup-go-toolchain/action.yml', 'Go setup action'],
     ['.github/actions/fill-tool-cache/action.yml', 'action the Go and Node setups use'],
@@ -3067,10 +3078,13 @@ describe('Colab real-binary acceptance selection', () => {
     const files = [...colabSharedInputs()].flatMap((input) => {
       const absolute = path.join(repository, input);
       return statSync(absolute).isDirectory()
-        ? readdirSync(absolute).map((name) => path.join(absolute, name))
+        ? readdirSync(absolute, { recursive: true, withFileTypes: true })
+            .filter((entry) => !entry.isDirectory())
+            .map((entry) => path.join(entry.parentPath, entry.name))
         : [absolute];
     });
     expect(files.length).toBeGreaterThan(10);
+    expect(files).toContain(path.join(repository, '.github/actions/apt-install/cached/action.yml'));
     expect(files.filter((file) => readFileSync(file, 'utf8').includes('dist-workspace'))).toEqual(
       []
     );
@@ -3609,6 +3623,7 @@ describe('CI diff and command integration', () => {
     'design/browser-ui/src/static.css',
     'design/browser-ui/docs/tui/catalog.ts',
     '.github/workflows/colab-browser.yml',
+    '.github/actions/apt-install/cached/action.yml',
     '.github/actions/install-chromium-deps/action.yml',
     'typescript/pnpm-lock.yaml',
     'go/internal/adapters/colab/serve/assets.go',
@@ -4768,6 +4783,9 @@ describe('required CI gate', () => {
     );
     expect(tests).toContain("matrix.shard == 'ordinary-rest-1'");
     expect(tests).toContain('ORDINARY_TAGS=nativecompat');
+    expect(tests).toContain(
+      "uses: ./.github/actions/apt-install/cached\n        with:\n          family: shell\n          save: ${{ github.event_name == 'push' && matrix.flavour == 'standalone' && matrix.shard == 'ordinary-cli-0' }}"
+    );
     expect(tests).toContain('packages: tmux zsh');
     const checks = job('go-checks');
     const trial = checks.split('name: Trial build tests')[1]!.split('\n      - ')[0]!;
@@ -5570,7 +5588,7 @@ describe('required CI gate', () => {
     }
     const shardSteps = job('native-process-shard-1');
     expect(shardSteps).toContain(
-      'uses: ./.github/actions/apt-install\n        with:\n          packages: zsh'
+      'uses: ./.github/actions/apt-install/cached\n        with:\n          family: shell\n          packages: tmux zsh'
     );
     expect(shardSteps).toContain('uses: ./.github/actions/download-artifact-retry');
     expect(shardSteps).toContain('node scripts/native-shards.mjs "$NATIVE_SHARD"');
@@ -6263,6 +6281,7 @@ describe('browser UI gallery gate', () => {
       '.github/actions/fill-tool-cache/action.yml',
       '.github/actions/setup-node-toolchain/action.yml',
       '.github/actions/apt-install/action.yml',
+      '.github/actions/apt-install/cached/action.yml',
       '.github/actions/install-chromium-deps/action.yml',
       'go/internal/ops/testdata/board/home/tests/oracle.json',
       'go/internal/clistyle/theme.go',
