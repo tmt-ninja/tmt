@@ -357,7 +357,7 @@ test('page images keep their attachment references after a key change and the se
       }
     };
     await check();
-    revokeMachine(world, author.name);
+    revokeMachine(world, author);
     let current = old;
     await expect
       .poll(

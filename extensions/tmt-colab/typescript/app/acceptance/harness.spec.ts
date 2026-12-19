@@ -1,7 +1,14 @@
 import { text } from '../src/strings.js';
 import fs from 'node:fs';
 import { expect, test } from '@playwright/test';
-import { expectLive, expectReconnecting, pairedMachines } from './harness/ask.js';
+import {
+  expectLive,
+  expectReconnecting,
+  pairedMachine,
+  pairedMachines,
+  revokeMachine,
+  run,
+} from './harness/ask.js';
 import { openColab, pairBrowser, startDoor } from './harness/browser.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 
@@ -16,6 +23,29 @@ test('harness: pairing targets its form when shell controls precede it', async (
       browser.page.getByRole('button', { name: /^tmt · /, includeHidden: true }),
     ).toHaveCount(1);
     expect(pairedMachines(world).map((machine) => machine.name)).toContain(browser.name);
+  });
+});
+
+test('harness: revoking a renamed browser targets its original pairing', async () => {
+  await withWorld(async (world) => {
+    await startDoor(world);
+    const browser = await pairBrowser(world, 'original');
+    const other = await pairBrowser(world, 'other');
+    run(world, world.binaries.remote, [
+      'members',
+      'rename-machine',
+      browser.clientId,
+      'renamed',
+      '--json',
+    ]);
+    expect(pairedMachine(world, browser).name).toBe('renamed');
+    revokeMachine(world, browser);
+    expect(pairedMachines(world)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ clientId: browser.clientId, name: 'renamed', revoked: true }),
+        expect.objectContaining({ clientId: other.clientId, name: other.name, revoked: false }),
+      ]),
+    );
   });
 });
 

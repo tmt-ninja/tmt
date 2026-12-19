@@ -183,7 +183,7 @@ const triggers: Array<{ name: string; apply(s: OpenOwner): Promise<void> }> = [
     name: 'grant revision change',
     async apply(s) {
       const change = (enabled: string) => {
-        const machine = pairedMachine(s.world, s.browser.name);
+        const machine = pairedMachine(s.world, s.browser);
         run(s.world, s.world.binaries.remote, [
           'members',
           'sending',
@@ -193,7 +193,7 @@ const triggers: Array<{ name: string; apply(s: OpenOwner): Promise<void> }> = [
           String(machine.memberRevision),
           '--json',
         ]);
-        return pairedMachine(s.world, s.browser.name);
+        return pairedMachine(s.world, s.browser);
       };
       const off = change('off');
       expect(off.sendingScope).toBe(false);
@@ -452,7 +452,7 @@ test('connection soak: explicit revoke ends access and cannot dispatch a retaine
     const input = await annotationInput(panel);
     await input.fill('@soak-agent Do not dispatch after revoke.');
     const before = world.coreCalls().filter((call) => call.operation === 'dispatch.create').length;
-    revokeMachine(world, s.browser.name);
+    revokeMachine(world, s.browser);
     await expect(
       s.page.locator('.tmt-side-panel .discussion-region[data-panel="chat"]'),
     ).toContainText(text.failurePairingRemoved, { timeout: 90_000 });

@@ -425,7 +425,7 @@ test('a device revoked while the serve is being upgraded still ends with the acc
 
     upgrade.install();
     await expect(status(page)).toContainText('Reconnecting…', { timeout: 60_000 });
-    revokeMachine(world, 'restart-revoked');
+    revokeMachine(world, device);
 
     const card = page.locator('.tmt-ui-notice');
     await expect(card).toContainText(text.failurePairingRemoved, { timeout: 90_000 });

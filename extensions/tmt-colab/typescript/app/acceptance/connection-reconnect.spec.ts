@@ -119,7 +119,7 @@ test('a device revoked while its page is open ends with the access card and Pair
     const page = await openPage(door, browser, created);
     await expect(page.locator('.status.live .status-label')).toHaveText('Live');
 
-    revokeMachine(world, 'revoked-owner');
+    revokeMachine(world, browser);
 
     const card = page.locator('.tmt-ui-notice');
     await expect(card).toContainText(text.failurePairingRemoved, { timeout: 90_000 });
@@ -147,7 +147,7 @@ test('a device revoked while its Chat drawer is open shows the ended notice in t
     await expect(drawer).toBeVisible();
     await expect(drawer.locator('.drawer-recovery')).toHaveCount(0);
 
-    revokeMachine(world, 'revoked-drawer');
+    revokeMachine(world, browser);
 
     const notice = drawer.getByTestId('annotation-compose').getByRole('status');
     await expect(drawer.locator('.drawer-recovery')).toHaveCount(0);

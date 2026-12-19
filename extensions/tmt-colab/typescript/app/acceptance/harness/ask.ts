@@ -108,16 +108,17 @@ export function pairedMachines(world: AcceptanceWorld): PairedMachine[] {
   );
 }
 
-/** The active paired machine with this name. */
-export function pairedMachine(world: AcceptanceWorld, name: string): PairedMachine {
-  const machine = pairedMachines(world).find((m) => m.name === name && !m.revoked);
-  if (!machine) throw new Error(`No active paired machine named ${name}`);
+/** Names can change or repeat. Read current revisions for the client Remote paired (#7846). */
+export function pairedMachine(world: AcceptanceWorld, browser: PairedBrowser): PairedMachine {
+  const machine = pairedMachines(world).find((m) => m.clientId === browser.clientId);
+  if (!machine) throw new Error(`Paired client for ${browser.name} is absent from the roster`);
+  if (machine.revoked) throw new Error(`Paired client for ${browser.name} is already revoked`);
   return machine;
 }
 
 /** Revoke one exact machine through Remote, fenced on the revisions just observed. */
-export function revokeMachine(world: AcceptanceWorld, name: string): void {
-  const machine = pairedMachine(world, name);
+export function revokeMachine(world: AcceptanceWorld, browser: PairedBrowser): void {
+  const machine = pairedMachine(world, browser);
   run(world, world.binaries.remote, [
     'members',
     'remove-machine',
