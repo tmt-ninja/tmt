@@ -1525,6 +1525,84 @@ describe('rehearsal upgrade proof and the publishing upgrade call', () => {
     )({ cancelled: false, ...context });
   const ifOf = (text: string) => /^ {4}if: (.+)$/m.exec(text)?.[1] ?? '';
 
+  it('uses independent local clones only for depth-one cuts at the tooling SHA', () => {
+    const action = read('.github/actions/checkout-release-source/action.yml');
+    const conditions = [...action.matchAll(/^      if: (.+)$/gm)].map((m) => m[1]);
+    expect(action).toContain("default: '1'");
+    expect(action).toContain('uses: actions/checkout@v4');
+    expect(action).toContain('persist-credentials: false');
+    for (const key of ['ref', 'path', 'fetch-depth'])
+      expect(action).toContain(key + ': ${{ inputs.' + key + ' }}');
+    const sha = 'a'.repeat(40);
+    for (const ref of [sha, 'b'.repeat(40)]) {
+      for (const depth of ['0', '1']) {
+        const local = ref === sha && depth === '1';
+        const inputs = { ref, 'fetch-depth': depth };
+        expect(conditions.map((c) => evaluate(c, { inputs, github: { sha } }))).toEqual([
+          local,
+          !local,
+        ]);
+      }
+    }
+    for (const [stage, copies] of [
+      [job(prepare, 'assemble'), 2],
+      [job(prepare, 'verify'), 1],
+      [job(proveWf, 'prove'), 1],
+    ] as const) {
+      expect(stage.match(/uses: \.\/\.github\/actions\/checkout-release-source/g)).toHaveLength(
+        copies
+      );
+      expect(stage).toContain('persist-credentials: false\n          ref: ${{ github.sha }}');
+    }
+  });
+
+  it('clones the exact committed tree twice without carrying injected or untracked files', () => {
+    const action = read('.github/actions/checkout-release-source/action.yml');
+    const script = action.split('      run: |\n')[1].split('\n    - uses:')[0];
+    const cwd = mkdtempSync(path.join(os.tmpdir(), 'release-checkout-'));
+    try {
+      writeFileSync(path.join(cwd, 'clone.sh'), script);
+      const result = spawnSync(
+        'bash',
+        [
+          '-euc',
+          `
+        git init -q fixture
+        echo original > fixture/VERSION
+        git -C fixture add VERSION
+        git -C fixture -c user.name=Fixture -c user.email=test@example.org commit -qm fixture -m 'Co-authored-by: Codex <codex@openai.com>'
+        git clone -q --no-local --depth 1 fixture tooling
+        cd tooling
+        git checkout -q --detach
+        export CUT=$(git rev-parse HEAD)
+        echo scratch > untracked
+        if CUT=wrong DEST=build-source bash ../clone.sh; then exit 1; fi
+        DEST=build-source bash ../clone.sh
+        echo injected > build-source/VERSION
+        git -C build-source add VERSION
+        DEST=release-source bash ../clone.sh
+        for d in build-source release-source; do
+          test "$(git -C "$d" rev-parse HEAD)" = "$CUT"
+          test "$(git -C "$d" rev-parse --is-shallow-repository)" = true
+          test -d "$d/.git"
+          test ! -e "$d/.git/objects/info/alternates"
+          test ! -e "$d/untracked"
+          test -z "$(git -C "$d" remote)"
+        done
+        test "$(git -C build-source show :VERSION)" = injected
+        test "$(git show :VERSION)" = original
+        test "$(cat release-source/VERSION)" = original
+        test -z "$(git -C release-source status --porcelain)"
+      `,
+        ],
+        { cwd, encoding: 'utf8', timeout: 10000 }
+      );
+      expect(result.status, result.stderr).toBe(0);
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
   it('seeds adapter dependencies only from main Darwin CLI proofs without adding compilation', () => {
     const prove = job(proveWf, 'prove');
     const caches = prove
