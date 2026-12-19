@@ -119,7 +119,7 @@ func requiresOriginator(operation string) bool {
 // Server serves local API requests against the invocation's resolved data root.
 type Server struct {
 	Board            BoardReads
-	RuleActor        func(context.Context, *storage.Storage) core.IdentityID
+	RuleActor        func(context.Context, *storage.Storage, bool) core.IdentityID
 	Root             home.Root
 	ExecuteJob       JobExecution
 	CaptureWorkspace workspace.CaptureSocket
@@ -138,7 +138,7 @@ type Server struct {
 type requestSession struct {
 	board     BoardReads
 	flow      boardFlowSnapshot
-	ruleActor func(context.Context, *storage.Storage) core.IdentityID
+	ruleActor func(context.Context, *storage.Storage, bool) core.IdentityID
 	// discover is set while the session has no root yet (Server.Discover).
 	discover         func() (Server, bool)
 	root             home.Root
@@ -342,7 +342,8 @@ func (s *requestSession) respondContext(ctx context.Context, body []byte) (Sessi
 		if fault := s.open(ctx); fault != nil {
 			return encodeFault(fault)
 		}
-		result, err := s.store.DigestRules(ctx, strings.TrimPrefix(request.Operation, "digest.rules."), input, s.ruleActor(ctx, s.store), now)
+		preview := request.Operation == "digest.rules.show" && input.DryRun
+		result, err := s.store.DigestRules(ctx, strings.TrimPrefix(request.Operation, "digest.rules."), input, s.ruleActor(ctx, s.store, preview), now)
 		if err != nil {
 			return encodeFault(operationFault(err))
 		}

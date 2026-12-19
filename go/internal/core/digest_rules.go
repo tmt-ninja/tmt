@@ -6,6 +6,14 @@ import (
 	"strings"
 )
 
+type TimerResult struct {
+	RuleID    string `json:"ruleId"`
+	TriggerID string `json:"triggerId"`
+	Check     string `json:"check"`
+	Sent      bool   `json:"sent"`
+	Reason    string `json:"reason"`
+}
+
 type DigestRuleTrigger struct {
 	Kind    string `json:"kind,omitzero" toml:"kind"`
 	Cron    string `json:"cron,omitzero" toml:"cron"`

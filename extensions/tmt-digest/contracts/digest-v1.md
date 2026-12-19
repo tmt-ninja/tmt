@@ -854,6 +854,41 @@ are unknown. Effect takes revision and windowMs (up to 15 days) and compares
 adjacent before and after windows for affected members. Partial data has no
 delta. Other changes may overlap. These are observed differences.
 
+### Timer rules
+
+With Digest installed and enabled, the leased Core clock checks the current
+minute against each timer's five-field cron and zone (UTC by default). There
+is no catch-up. The clock reads current active team membership, seat overrides,
+enabled state and scope. It skips model checks. This internal caller uses the
+same calendar as evaluate and does not grant a seat to the public caller.
+
+An enforced `none` check queues the configured prompt through Core's normal
+automation delivery. Observe never sends. No runtime approval source exists,
+so a script always returns `script_unapproved` without starting a process.
+An approved check requires a successful exit and nonempty stdout within
+`timeoutMs` and the minute deadline. Empty stdout gives `empty_stdout`,
+timeout gives `timeout` and failed or truncated output gives `script_failed`.
+Output is bounded to 8 KiB and never stored in history.
+
+Digest history stores one JSON result per seat, team-qualified rule ID and
+scheduled UTC minute. Before dispatch, a unique claim commits `interrupted`
+with `sent=false`. A restart never resends that slot, even after a revision
+change. An interrupted result cannot establish whether delivery occurred.
+The final result replaces that value. `sent=true` means Core queued the request,
+without promising a new turn. Timer rows follow the 30-day history window and
+share its byte budget (result and qualified ID bytes plus 96 per row).
+The current minute stays protected from size eviction.
+
+`tmt digest rules try ID --team TEAM --seat SEAT --json` simulates one occurrence
+regardless of schedule through `digest.rules.show` with `dryRun=true`. This
+verifies the caller without reconciling the pane binding. It prints
+one line, for example
+`{"ruleId":"report","triggerId":"simulation","check":"none","sent":false,"reason":"would_send"}`.
+An excluded or disabled seat gives `inactive`. A matching observe rule gives
+`observe`. Simulation never claims a slot, writes evidence or sends. Live results
+use the scheduled minute's Unix milliseconds as a decimal string for `triggerId`.
+Historical `dry-run` remains an evidence replay.
+
 Go provisions the optional Digest v1 tables atomically on the first committed
 rule or explicitly prioritized request. Reads and previews leave an untouched
 store unchanged. Digest provisioning does not advance the shared migration

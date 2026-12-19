@@ -21,6 +21,7 @@ type RunOptions struct {
 	Build            string
 	Foreground       bool
 	WorkspaceCapture bool
+	SendTimer        TimerSend
 }
 
 var errClockStorage = errors.New("Clock storage is unavailable.")
@@ -63,10 +64,15 @@ func runClock(ctx context.Context, root home.Root, options RunOptions, clock clo
 		Storage: store, Lease: lease, SchemaVersion: uint64(storage.SchemaVersion),
 		Executable: options.Executable, Env: env,
 	}
+	// Verify the immutable token while the clock renews its heartbeat.
+	timerLease := *lease
 	work := clockWork{
 		time: clock, lease: lease, leaseToken: lease.holder.Token, executable: options.Executable,
 		env: env, runner: runner, digestInstalled: digest != "", workspaceCapture: options.WorkspaceCapture,
 		cleanupUnconfirmed: cleanupUnconfirmed,
+		timerPass: func(ctx context.Context, now uint64, runner ports.Process, within func() bool) error {
+			return runTimers(ctx, root, store, now, runner, within, timerLease.Verify, options.SendTimer)
+		},
 		jobPass: func(ctx context.Context, window *Window, runner ports.Process, now uint64, within func() bool) (JobPassReport, error) {
 			bound := jobs
 			bound.Runner = runner

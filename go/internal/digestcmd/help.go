@@ -4,7 +4,7 @@ import "github.com/tmt-ninja/tmt/go/internal/clistyle"
 
 func commandHelp() map[route]clistyle.HelpSpec {
 	return map[route]clistyle.HelpSpec{
-		rulesRoute: {Program: "tmt digest rules", Usage: "<list|show|set|revert|history|dry-run|effect> [ID] --team TEAM [--seat SEAT] [--json]", Summary: "Review and change Digest rules", Details: "For set use --file PATH, --mode observe|enforce or --enabled true|false. Both set and revert require --reason TEXT and --if-revision N (0 creates a rule). Use set --dry-run for a preview, dry-run --file PATH --since 1h for replay, and effect --revision N --window 1h to compare wake turns."},
+		rulesRoute: {Program: "tmt digest rules", Usage: "<list|show|set|revert|history|try|dry-run|effect> [ID] --team TEAM [--seat SEAT] [--json]", Summary: "Review and change Digest rules", Details: "For set use --file PATH, --mode observe|enforce or --enabled true|false. Both set and revert require --reason TEXT and --if-revision N (0 creates a rule). Use try ID --seat SEAT to simulate a timer without sending. Use set --dry-run for a preview, dry-run --file PATH --since 1h for replay, and effect --revision N --window 1h to compare wake turns."},
 		memberRoute: {
 			Program: "tmt digest",
 			Usage:   "[OPTIONS] <MEMBER> <DURATION|auto|off|default>\n       tmt digest <COMMAND>",

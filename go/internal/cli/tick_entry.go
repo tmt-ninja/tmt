@@ -9,8 +9,10 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/api"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/interrupt"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tick"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
+	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 )
 
@@ -27,7 +29,7 @@ func publishTickFailure(stdout, stderr io.Writer, asJSON bool, err error) int {
 	return publish(stdout, stderr, bindingFailure(code, message, status), asJSON)
 }
 
-func runTick(ctx context.Context, root home.Root, inv invocation, stdout, stderr io.Writer) int {
+func (app application) runTick(ctx context.Context, root home.Root, inv invocation, stdout, stderr io.Writer) int {
 	executable, err := os.Executable()
 	if err != nil {
 		return publishTickFailure(stdout, stderr, inv.json, err)
@@ -37,6 +39,19 @@ func runTick(ctx context.Context, root home.Root, inv invocation, stdout, stderr
 	complete, err := tick.Run(ctx, root, tick.RunOptions{
 		Executable: executable, Build: Version, Foreground: len(inv.path) == 2,
 		WorkspaceCapture: api.SupportsOperation("workspace.capture"),
+		SendTimer: func(ctx context.Context, store *storage.Storage, timer storage.DigestTimer) (core.DispatchAcceptance, error) {
+			delivery := app.apiDispatchDelivery(root)
+			settings, err := delivery.Settings()
+			if err != nil {
+				return "", err
+			}
+			service := storage.NewRequestService(store, wallClock{})
+			item, err := service.SendDigestTimer(ctx, timer, settings.RetentionDays)
+			if err == nil && item.Acceptance == core.DispatchQueued {
+				delivery.Wake(ctx, store, service, item, core.DirectDispatchWake{SenderName: "anonymous", Message: timer.Rule.Output.Prompt}, core.RequestDeliveryRequest, settings.PasteDelay)
+			}
+			return item.Acceptance, err
+		},
 	}, func(report tick.MinuteReport) error {
 		fields := []clistyle.DetailField{
 			{Label: "accepted", Value: strconv.FormatUint(report.Jobs.Accepted, 10)},

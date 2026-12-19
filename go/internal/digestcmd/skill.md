@@ -95,6 +95,10 @@ Use `tmt digest rules list --team core --json` and `show ID --team core --seat N
 to inspect current scope and revision. Use a team lead or user identity for edits.
 Never put credentials or private content in a rule or change reason.
 
+Use `tmt digest rules try report --team core --seat NAME --json` to simulate
+one timer occurrence without sending or changing history. Only enforced timers
+with no check can send today. Script checks return `script_unapproved`.
+
 ```sh
 tmt digest rules dry-run ci --team core --file rules.toml --since 1h --json
 tmt digest rules set ci --team core --file rules.toml --if-revision 0 --reason "Measure repeated checks" --json

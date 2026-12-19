@@ -6,14 +6,21 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/core"
 )
 
-type teamHookRule struct {
+type teamRuleHead struct {
 	team core.RoomID
 	head ruleRevision
 }
 
+func scanTeamHead(row scanner) (teamRuleHead, error) {
+	var rule teamRuleHead
+	var err error
+	rule.head, err = scanTeamRule(row, &rule.team)
+	return rule, err
+}
+
 // Read current definitions for every active room of this seat. Installation
 // depends on the team, so a later enable or scope change needs no restart.
-func hookRules(r records, seat core.IdentityID) ([]teamHookRule, error) {
+func hookRules(r records, seat core.IdentityID) ([]teamRuleHead, error) {
 	present, err := digestTables(r, false)
 	if err != nil || !present {
 		return nil, err
@@ -22,12 +29,7 @@ func hookRules(r records, seat core.IdentityID) ([]teamHookRule, error) {
  WHERE team_id IN (SELECT m.room_id FROM office_meeting_members m JOIN office_meeting_rooms t ON t.room_id=m.room_id
  WHERE m.identity_id=? AND t.retired=0) AND `+currentRuleHead+`
  AND json_extract(document,'$.rule.trigger.kind')='hook' AND json_extract(document,'$.rule.check.kind')='none'
- ORDER BY rule_id,team_id LIMIT 257`, func(row scanner) (teamHookRule, error) {
-		var rule teamHookRule
-		var err error
-		rule.head, err = scanTeamRule(row, &rule.team)
-		return rule, err
-	}, seat)
+ ORDER BY rule_id,team_id LIMIT 257`, scanTeamHead, seat)
 	if err != nil {
 		return nil, err
 	}
@@ -38,7 +40,7 @@ func hookRules(r records, seat core.IdentityID) ([]teamHookRule, error) {
 }
 
 func (s *Storage) HasDigestHookRules(ctx context.Context, seat core.IdentityID) (bool, error) {
-	var rules []teamHookRule
+	var rules []teamRuleHead
 	err := s.transact(ctx, true, func(r records) error {
 		var err error
 		rules, err = hookRules(r, seat)
@@ -51,12 +53,12 @@ func (s *Storage) HasDigestHookRules(ctx context.Context, seat core.IdentityID) 
 type DigestHookMatch struct {
 	seat  core.IdentityID
 	event core.DigestRuleEvent
-	rules []teamHookRule
+	rules []teamRuleHead
 }
 
 // MatchDigestHook can reject a miss before the provider and pane probes.
 func (s *Storage) MatchDigestHook(ctx context.Context, seat core.IdentityID, event core.DigestRuleEvent) (*DigestHookMatch, error) {
-	var matches []teamHookRule
+	var matches []teamRuleHead
 	err := s.transact(ctx, true, func(r records) error {
 		rules, err := hookRules(r, seat)
 		if err != nil {

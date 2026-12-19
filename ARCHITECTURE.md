@@ -129,6 +129,7 @@ input may have reached a terminal, and uncertainty never authorizes replay.
 Digest (`go/cmd/tmt-digest`, `go/internal/digestcmd`) owns holds, history, pricing and valuation.
 It uses `tmt tick`, Digest hooks and Core's usage rollup. Core owns delivery acceptance,
 identity state, priority admission, audited rule revisions and event evidence.
+The clock claims [timers](extensions/tmt-digest/contracts/digest-v1.md#timer-rules) in Digest history before Core dispatch.
 Core's launch-only `__rule-hook` matches shell calls read-only and verifies the
 managed caller before recording [observations](extensions/tmt-digest/contracts/digest-v1.md#team-rules).
 

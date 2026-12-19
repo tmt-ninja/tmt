@@ -14,7 +14,23 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/output"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
+
+// Simulation verifies the same live endpoint without touching or detaching
+// a binding as normal implicit caller reconciliation would.
+func previewRuleActor(ctx context.Context, store ports.Store, claim callerClaim, probe core.EndpointProbe) core.IdentityID {
+	var identity *core.Identity
+	err := store.Read(ctx, func(tx ports.StoreTx) error {
+		var err error
+		identity, err = verifiedCaller(tx, claim, probe)
+		return err
+	})
+	if err != nil || identity == nil {
+		return ""
+	}
+	return identity.ID
+}
 
 func (app application) runAPI(args []string, stdout, stderr io.Writer) int {
 	var session, help, jsonOutput bool
@@ -73,7 +89,14 @@ func (app application) runAPI(args []string, stdout, stderr io.Writer) int {
 			return api.Server{}, false
 		}
 		return api.Server{
-			RuleActor: func(ctx context.Context, store *storage.Storage) core.IdentityID {
+			RuleActor: func(ctx context.Context, store *storage.Storage, preview bool) core.IdentityID {
+				if preview {
+					claim, probe, failure := app.caller.observe(ctx)
+					if failure != nil {
+						return ""
+					}
+					return previewRuleActor(ctx, store, claim, probe)
+				}
 				caller := app
 				caller.store = store
 				id, failure := caller.terminalSender(ctx, discovered)

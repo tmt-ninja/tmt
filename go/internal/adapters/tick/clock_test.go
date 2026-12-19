@@ -109,9 +109,14 @@ func TestFiniteClockAdmitsOneMinuteAndJoinsBothComponents(t *testing.T) {
 	clock := &scriptedClock{at: clockReading{wallMs: 59_000}}
 	lease := &recordedClockLease{}
 	calls := make(chan ports.ProcessSpec, 2)
+	timers := make(chan uint64, 1)
 	run := clockWork{
 		time: clock, lease: lease, leaseToken: "lease", executable: "/fixture/tmt", env: []string{"TMT_HOME=/private/tmt"},
 		digestInstalled: true, workspaceCapture: true, cleanupUnconfirmed: func(error) bool { return false },
+		timerPass: func(_ context.Context, now uint64, _ ports.Process, _ func() bool) error {
+			timers <- now
+			return nil
+		},
 		runner: clockProcessFunc(func(_ context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
 			calls <- spec
 			return ports.Bounded{Stdout: []byte(`{"sent":1}`)}, nil
@@ -126,6 +131,9 @@ func TestFiniteClockAdmitsOneMinuteAndJoinsBothComponents(t *testing.T) {
 	count := 0
 	ok, err := run.run(t.Context(), false, func(report MinuteReport) error {
 		count++
+		if len(timers) != 1 || <-timers != 59000 {
+			t.Fatal("timer pass not joined for the admitted minute")
+		}
 		if !report.Complete || report.Stopped || report.StartedAtMs != 59_000 || report.EndedAtMs != 60_000 ||
 			report.Digest.State != "completed" || string(report.Digest.Result) != `{"sent":1}` ||
 			report.WorkspaceCapture.State != "completed" ||

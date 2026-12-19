@@ -63,6 +63,16 @@ func TestImplicitCallerReconcilesItsPaneBeforeTheCommand(t *testing.T) {
 				Marker: &core.BindingMarker{Name: member.Name, CanonicalName: member.CanonicalName, IdentityID: member.ID,
 					BindingID: core.BindingID(tc.marker), ServerID: server.ID, PanePID: 4}}}}
 			selected := identitySelection{claim: callerClaim{pane: ports.PaneRef{Server: server.Socket, PaneID: "%1"}}, probe: probe}
+			if !tc.explicit {
+				var want core.IdentityID
+				if tc.marker == "bound" {
+					want = member.ID
+				}
+				if id := previewRuleActor(t.Context(), store, selected.claim, probe); id != want || !slices.Equal(calls, []string{"read"}) {
+					t.Fatalf("simulation caller %q calls %v", id, calls)
+				}
+				calls = nil
+			}
 			if tc.explicit {
 				selected = identitySelection{explicit: &name}
 			}
