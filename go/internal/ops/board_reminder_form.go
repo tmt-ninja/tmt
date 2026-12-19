@@ -22,6 +22,7 @@ type reminderDraft struct {
 	editors                         []tui.Editor
 	dialog                          tui.Dialog
 	state                           tui.DialogState
+	returnFocus                     tui.Focus
 	hits                            tui.DialogHits
 	scroll                          tui.ScrollState
 	problem, summary                string
@@ -78,7 +79,8 @@ func (d *reminderDraft) form() {
 		title = "Delete " + d.original.title()
 	}
 	d.dialog = tui.Dialog{Title: title, Kind: tui.DialogForm, Placement: tui.PlacementCenter, Buttons: []tui.Button{tui.PrimaryButton("Review"), tui.SecondaryButton("Discard")}, Hints: "Tab fields · Esc keep draft"}
-	d.state = tui.NewDialogState(d.fields, d.dialog.Buttons)
+	d.state = tui.DialogState{Focus: d.returnFocus}
+	d.scroll = tui.ScrollState{}
 	d.hits = tui.DialogHits{}
 }
 
@@ -86,16 +88,21 @@ func (d *reminderDraft) reason() string {
 	return strings.TrimSpace(d.editors[len(d.editors)-1].String())
 }
 
+func (d *reminderDraft) invalid(i int, problem string) string {
+	d.state.Focus = tui.Focus{Kind: tui.FocusField, Index: i}
+	return problem
+}
+
 func (d *reminderDraft) validate() string {
 	for i, label := range d.labels {
 		value := strings.TrimSpace(d.editors[i].String())
 		if d.fields[i] == tui.FieldText && value == "" {
-			return label + " is required."
+			return d.invalid(i, label+" is required.")
 		}
 		switch label {
 		case "Name":
 			if len(value) > 128 {
-				return "Name exceeds 128 bytes."
+				return d.invalid(i, "Name exceeds 128 bytes.")
 			}
 			if d.original.name == "" && value == d.original.title() {
 				d.pending.name = ""
@@ -107,7 +114,7 @@ func (d *reminderDraft) validate() string {
 			if len(f) == 2 && (strings.EqualFold(f[0], "daily") || strings.EqualFold(f[0], "weekdays")) {
 				at, err := time.Parse("15:04", f[1])
 				if err != nil {
-					return "Use 24-hour time, for example Weekdays 09:00."
+					return d.invalid(i, "Use 24-hour time, for example Weekdays 09:00.")
 				}
 				days := "*"
 				if strings.EqualFold(f[0], "weekdays") {
@@ -115,7 +122,7 @@ func (d *reminderDraft) validate() string {
 				}
 				value = fmt.Sprintf("%d %d * * %s", at.Minute(), at.Hour(), days)
 			} else if len(f) != 5 {
-				return "Use Daily 09:00, Weekdays 09:00 or five cron fields."
+				return d.invalid(i, "Use Daily 09:00, Weekdays 09:00 or five cron fields.")
 			}
 			d.pending.cron = value
 		case "Time zone":
@@ -268,6 +275,7 @@ func (a *boardApp) reviewReminder(d *reminderDraft) {
 			}
 			d.dialog = tui.Dialog{Kind: tui.DialogConfirm, Title: title, Placement: tui.PlacementCenter, Buttons: []tui.Button{tui.PrimaryButton("Back"), tui.SecondaryButton(action)}, Hints: "←→ choose · Enter confirm"}
 			d.scroll = tui.ScrollState{}
+			d.returnFocus = d.state.Focus
 			d.state = tui.NewDialogState(nil, d.dialog.Buttons)
 			d.hits = tui.DialogHits{}
 		}
@@ -304,6 +312,14 @@ func (a *boardApp) reminderEvent(ev tui.Event) {
 	d := p.draft
 	if p.saving || d.checking {
 		return
+	}
+	// Input can arrive between opening a draft (or switching triggers)
+	// and its first paint. Check the same geometry the painter will use.
+	if d.hits.Content.IsEmpty() && !(ev.Kind == tui.EventKey && ev.Key.Code.Kind == tui.KeyEsc) {
+		_, _, body, _ := workspaceBands(a.screen)
+		if d.areas(body).Content.IsEmpty() {
+			return
+		}
 	}
 	var in tui.DialogInput
 	fields := d.fields
@@ -344,6 +360,15 @@ func (a *boardApp) reminderEvent(ev tui.Event) {
 		in = d.state.Mouse(ev.Mouse, d.hits, d.dialog.Buttons)
 		if d.review {
 			d.scroll.Input(ev)
+		} else if d.scroll.Limit() > 0 && d.scroll.Input(ev) {
+			// Wheel navigation keeps the caret in the visible field window.
+			first := d.scroll.Offset()
+			last := first + int(d.hits.Content.Height) - 1
+			i := first
+			if f.Kind == tui.FocusField {
+				i = min(max(first, f.Index), last)
+			}
+			d.state.Focus = tui.Focus{Kind: tui.FocusField, Index: i}
 		} else if left(ev.Mouse, tui.MouseDown) {
 			for i, r := range d.hits.Fields {
 				if r.Contains(tui.Position{X: ev.Mouse.Column, Y: ev.Mouse.Row}) {
@@ -368,6 +393,7 @@ func (a *boardApp) reminderEvent(ev tui.Event) {
 			d.form()
 		} else {
 			d.shown = false
+			d.hits = tui.DialogHits{}
 		}
 	case tui.DialogInputChoose:
 		if d.hits.Content.IsEmpty() || in.Index >= len(d.hits.Buttons) || d.hits.Buttons[in.Index] == nil {
@@ -440,25 +466,49 @@ func (d *reminderDraft) limit(i int) int {
 	}
 }
 
-func (a *boardApp) paintReminderDraft(b *tui.Buffer, body tui.Rect) {
-	p := a.reminders
-	d := p.draft
-	height := uint16(len(d.fields) + 9)
+func (d *reminderDraft) areas(body tui.Rect) tui.ModalAreas {
+	rows := len(d.fields)
+	height := uint16(rows + 9)
 	if d.review {
+		rows = strings.Count(d.summary, "\n") + 1
 		height = body.Height
 	}
 	areas := d.dialog.Areas(body, [2]uint16{min(body.Width, 80), min(body.Height, height)}, true)
+	// Spend the vertical margins on fields before scrolling. Keep the
+	// normal dialog width, even on a wide, short board.
+	dialog := d.dialog
+	if int(areas.Content.Height) < rows {
+		dialog.Placement = tui.PlacementBody
+		body.X, body.Width = areas.Outer.X, areas.Outer.Width
+		areas = dialog.Areas(body, [2]uint16{}, true)
+	}
+	dialog.Hints = ""
+	if areas.Content.IsEmpty() || areas.Footer.Width < dialog.FooterWidth() {
+		return tui.ModalAreas{}
+	}
+	return areas
+}
+
+func (a *boardApp) paintReminderDraft(b *tui.Buffer, body tui.Rect) {
+	p := a.reminders
+	d := p.draft
+	areas := d.areas(body)
+	if areas.Content.IsEmpty() {
+		d.hits = tui.DialogHits{}
+		tui.PaintLeft(b, takeTop(&body, 1), tui.StyledLine("Resize to edit · Esc to go back", a.role(clistyle.RoleMuted)))
+		return
+	}
 	var lines []string
 	if d.review {
 		lines = reminderLines(d.summary, areas.Content.Width)
-		if spare := int(areas.Content.Height) - len(lines); spare > 0 {
+		if spare := int(areas.Content.Height) - len(lines); spare > 0 && areas.Outer.Height < body.Height {
 			areas = d.dialog.Areas(body, [2]uint16{areas.Outer.Width, areas.Outer.Height - uint16(spare)}, true)
 		}
 	}
 	d.hits = d.dialog.Paint(areas, &d.state, b, tui.DialogLook{Theme: a.look.Theme, Depth: a.look.Depth, Active: true, Hovered: &a.pointerCue})
 	a.frameDialogCard(b, areas, d.deleting)
 	area := areas.Content
-	hint := "← → change a choice"
+	var hint string
 	if d.review {
 		d.scroll.Update(area, len(lines), nil)
 		for _, line := range lines[d.scroll.Offset():] {
@@ -471,63 +521,8 @@ func (a *boardApp) paintReminderDraft(b *tui.Buffer, body tui.Rect) {
 		if position, ok := d.scroll.OverflowPosition(); ok {
 			hint = "PgUp/PgDn · " + position
 		}
-	} else if area.Width <= 13 || int(area.Height) < len(d.fields) {
-		d.hits.Buttons = nil
-		hint = "Enlarge the terminal to edit."
 	} else {
-		for i, label := range d.labels {
-			h := uint16(1)
-			if label == "Message" {
-				h = area.Height - uint16(len(d.fields)-i-1)
-			}
-			row := takeTop(&area, h)
-			value := row
-			tui.PaintLeft(b, takeLeft(&value, 12), tui.StyledLine(label, a.role(clistyle.RoleMuted)))
-			d.hits.Fields = append(d.hits.Fields, value)
-			active := d.state.Focus.Kind == tui.FocusField && d.state.Focus.Index == i
-			if active {
-				a.formFocus(b, row, value)
-			}
-			if d.fields[i] == tui.FieldChoice {
-				text := p.team.label(d.pending.target)
-				if label == "Trigger" {
-					text = "Timer"
-					if d.pending.compact {
-						text = "After compaction"
-					}
-				}
-				if label == "Enabled" {
-					text = "Off"
-					if d.pending.enabled {
-						text = "On"
-					}
-				}
-				tui.PaintLeft(b, value, tui.StyledLine("‹ "+text+" ›", a.role(clistyle.RoleAccent)))
-			} else {
-				e := &d.editors[i]
-				layout := e.Layout(value.Width)
-				caret := layout.Paint(b, value, layout.Reveal(0, value.Height), e.Selection(), a.role(clistyle.RoleText), a.look.selection())
-				if active {
-					a.inputCaret = caret
-				}
-			}
-			if active {
-				switch label {
-				case "Schedule":
-					hint = "Daily 09:00 · Weekdays 09:00 · or five cron fields"
-				case "Trigger":
-					hint = "Timer or after compaction (Claude and Codex only)."
-				case "Reason":
-					hint = "Required for the change history."
-				case "Time zone":
-					hint = "Use UTC or a city zone such as Asia/Taipei."
-				case "Name":
-					hint = "Example: Morning review"
-				case "Message":
-					hint = "Ctrl+N new line · ↑↓ move in message"
-				}
-			}
-		}
+		hint = a.paintReminderFields(b, areas)
 	}
 	role := clistyle.RoleMuted
 	if d.checking {
@@ -541,4 +536,88 @@ func (a *boardApp) paintReminderDraft(b *tui.Buffer, body tui.Rect) {
 		role = clistyle.RoleBlocked
 	}
 	tui.PaintLeft(b, areas.Status, tui.StyledLine(hint, a.role(role)))
+}
+
+func (a *boardApp) paintReminderFields(b *tui.Buffer, areas tui.ModalAreas) string {
+	p := a.reminders
+	d := p.draft
+	area := areas.Content
+	hint := "← → change a choice"
+	var selected *tui.LineRange
+	if f := d.state.Focus; f.Kind == tui.FocusField {
+		selected = &tui.LineRange{Start: f.Index, End: f.Index + 1}
+	}
+	d.scroll.Update(area, len(d.fields), selected)
+	if position, ok := d.scroll.OverflowPosition(); ok {
+		tui.PaintLeft(b, areas.Position, tui.StyledLine("Fields "+position+" ", a.role(clistyle.RoleMuted)))
+	}
+	// Preserve logical indices for focus, clicks and cursor movement.
+	d.hits.Fields = make([]tui.Rect, len(d.fields))
+	for i := d.scroll.Offset(); i < len(d.fields) && !area.IsEmpty(); i++ {
+		label := d.labels[i]
+		h := uint16(1)
+		if label == "Message" && d.scroll.Limit() == 0 {
+			h = area.Height - uint16(len(d.fields)-i-1)
+		}
+		row := takeTop(&area, h)
+		value := row
+		caption := takeLeft(&value, 12)
+		tui.PaintLeft(b, caption, tui.StyledLine(label, a.role(clistyle.RoleMuted)))
+		d.hits.Fields[i] = value
+		active := d.state.Focus.Kind == tui.FocusField && d.state.Focus.Index == i
+		if active {
+			a.formFocus(b, row, value)
+		}
+		if d.fields[i] == tui.FieldChoice {
+			text := p.team.label(d.pending.target)
+			if label == "Trigger" {
+				text = "Timer"
+				if d.pending.compact {
+					text = "After compaction"
+				}
+			}
+			if label == "Enabled" {
+				text = "Off"
+				if d.pending.enabled {
+					text = "On"
+				}
+			}
+			tui.PaintLeft(b, value, tui.StyledLine("‹ "+text+" ›", a.role(clistyle.RoleAccent)))
+		} else {
+			e := &d.editors[i]
+			layout := e.Layout(value.Width)
+			offset := layout.Reveal(0, value.Height)
+			more := ""
+			if offset > 0 {
+				more += "↑"
+			}
+			if offset+int(value.Height) < len(*layout.Lines) {
+				more += "↓"
+			}
+			if more != "" {
+				tui.PaintRight(b, caption, tui.StyledLine(more+" ", a.role(clistyle.RoleAccent)))
+			}
+			caret := layout.Paint(b, value, offset, e.Selection(), a.role(clistyle.RoleText), a.look.selection())
+			if active {
+				a.inputCaret = caret
+			}
+		}
+		if active {
+			switch label {
+			case "Schedule":
+				hint = "Daily 09:00 · Weekdays 09:00 · or five cron fields"
+			case "Trigger":
+				hint = "Timer or after compaction (Claude and Codex only)."
+			case "Reason":
+				hint = "Required for the change history."
+			case "Time zone":
+				hint = "Use UTC or a city zone such as Asia/Taipei."
+			case "Name":
+				hint = "Example: Morning review"
+			case "Message":
+				hint = "Ctrl+N new line · ↑↓ move in message"
+			}
+		}
+	}
+	return hint
 }

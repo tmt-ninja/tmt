@@ -260,7 +260,7 @@ func (a *boardApp) helpModel() tui.KeyHelp {
 				{"PgUp / PgDn", "Read the full message, author and reason. The wheel scrolls over the details."},
 				{"x", "Delete permanently with a reason and confirmation."},
 				{"n / d", "Create a reminder or resume a draft. Esc keeps the draft. Discard clears it."},
-				{"Tab / Shift-Tab", "Move between fields. Arrows change the recipient, trigger and enabled state."},
+				{"Tab / Shift-Tab", "Move between fields. On short screens the wheel scrolls the form. Arrows change choices."},
 				{"Ctrl+N", "Insert a line in the message. Use Tab to leave the field."},
 				{"Review", "Check recipient, schedule and reason. After a conflict use Esc, r, then d. Compare the current rule with your changes before applying."},
 			})
