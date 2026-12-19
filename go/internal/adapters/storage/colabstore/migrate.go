@@ -12,9 +12,6 @@ import (
 // migrate makes schema and data changes in one writer reservation. A reader
 // can delay commit without undoing the already published pre-migration copy.
 func migrate(ctx context.Context, db *sql.DB, path string) error {
-	if _, err := db.ExecContext(ctx, "PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL;"); err != nil {
-		return err
-	}
 	steps, err := schemaSteps()
 	if err != nil {
 		return err

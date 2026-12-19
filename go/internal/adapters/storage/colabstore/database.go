@@ -14,14 +14,20 @@ import (
 
 const busyMillis = 5000
 
+// maxLogBytes is what the write-ahead log keeps of its size after a large
+// commit. SQLite takes it over into the database every 1,000 pages.
+const maxLogBytes = 4 << 20
+
 // openColabSQLite opens a leaf already admitted by the extension state owner.
-// Existing opens keep the stored journal mode.
+// A writer's commit returns once the disk has it: with a rollback journal that
+// takes EXTRA, which is FULL for the write-ahead log, and on a Mac fullfsync.
 func openColabSQLite(path string, writable bool) (*sql.DB, error) {
-	mode := "ro"
+	mode, pragmas := "ro", []string{"busy_timeout(" + strconv.Itoa(busyMillis) + ")"}
 	if writable {
 		mode = "rw"
+		pragmas = append(pragmas, "foreign_keys(ON)", "synchronous(EXTRA)", "fullfsync(ON)", "checkpoint_fullfsync(ON)", "journal_size_limit("+strconv.Itoa(maxLogBytes)+")")
 	}
-	query := url.Values{"mode": {mode}, "_pragma": {"busy_timeout(" + strconv.Itoa(busyMillis) + ")"}, "_txlock": {"immediate"}}
+	query := url.Values{"mode": {mode}, "_pragma": pragmas, "_txlock": {"immediate"}}
 	dsn, err := sqliteopen.ConfigureDSN(url.URL{Scheme: "file", Path: path, RawQuery: query.Encode()}, sqliteopen.Options{NoFollow: true})
 	if err != nil {
 		return nil, err
@@ -47,7 +53,7 @@ func (e *SchemaError) Error() string {
 	if e.Backup == "" {
 		return "This space was saved by a newer Colab."
 	}
-	return fmt.Sprintf("This space was saved by a newer Colab. Run tmt upgrade to open it. To stay on this version instead, stop Colab and replace space.db with the backup from before that update (%s); changes made since then are lost.", e.Backup)
+	return fmt.Sprintf("This space was saved by a newer Colab. Run tmt upgrade to open it. To stay on this version instead, stop Colab, delete space.db-wal and space.db-shm if they exist, and replace space.db with the backup from before that update (%s); changes made since then are lost.", e.Backup)
 }
 
 func (e *SchemaError) Code() string {
@@ -95,13 +101,17 @@ func checkVersion(ctx context.Context, reader schemaReader, path string) (uint32
 	return 0, fault
 }
 
-func forceDeleteJournal(ctx context.Context, db *sql.DB) error {
+// UseLog turns the write-ahead log on, with which a commit waits for the disk
+// once instead of four times. Turning it on and off takes longer than a single
+// commit, so only a serve uses it. The file keeps it until Close, or until an
+// older release sets a rollback journal. Without it commits are just slower.
+func (s *Store) UseLog(ctx context.Context) error {
 	var journal string
-	if err := db.QueryRowContext(ctx, "PRAGMA journal_mode=DELETE").Scan(&journal); err != nil {
+	if err := s.db.QueryRowContext(ctx, "PRAGMA journal_mode=WAL").Scan(&journal); err != nil {
 		return err
 	}
-	if journal != "delete" {
-		return errors.New("Colab SQLite could not enter DELETE journal mode")
+	if journal != "wal" {
+		return errors.New("Colab SQLite could not turn on its write-ahead log")
 	}
 	return nil
 }

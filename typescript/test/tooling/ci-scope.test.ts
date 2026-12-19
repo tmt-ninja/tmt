@@ -64,6 +64,7 @@ import {
   selectColabHarness,
   selectColabChrome,
   selectColabContainer,
+  selectColabPowerCut,
   selectBrowserUi,
   selectWireContracts,
   selectColabServed,
@@ -302,6 +303,7 @@ describe('complete trusted-main verification', () => {
       'native_notices',
       'colab_chrome',
       'colab_container',
+      'colab_power_cut',
       'browser_ui',
       'docker_e2e',
     ]) {
@@ -1060,6 +1062,67 @@ describe('native dependency notices selection', () => {
       expect(ciGatePasses('true', [result])).toBe(false);
     expect(ciGatePasses('false', ['skipped'])).toBe(true);
     expect(ciGatePasses('', ['skipped'])).toBe(false);
+  });
+
+  it.each(['.github/workflows/ci.yml', '.github/actions/setup-go-toolchain/action.yml'])(
+    'runs the power-cut proof when only %s changes',
+    (file) => {
+      expect(selectColabPowerCut([file])).toBe(true);
+    }
+  );
+
+  it('keeps the power-cut proof scoped to page persistence and its build inputs', () => {
+    for (const file of [
+      'go/internal/adapters/storage/colabstore/pagestore/key.go',
+      'go/internal/adapters/storage/colabstore/log_test.go',
+      'go/internal/adapters/colab/page/power_cut_test.go',
+      'go/internal/adapters/colab/pageowner/nested/removed.go',
+      'go/scripts/power-cut.sh',
+      'go/go.mod',
+      'go/go.sum',
+    ])
+      expect(selectColabPowerCut(['README.md', file]), file).toBe(true);
+    expect(
+      selectColabPowerCut([
+        '.github/workflows/ci.yml.bak',
+        '.github/actions/setup-go-toolchain-extra/action.yml',
+        'go/internal/adapters/storage/colabstore2/store.go',
+        'go/internal/adapters/colab/pages/page.go',
+        'go/internal/adapters/colab/pageowners/owner.go',
+        'go/scripts/power-cut.sh.bak',
+        'go/go.mod.old',
+        'go/internal/adapters/colab/serve/serve.go',
+      ])
+    ).toBe(false);
+  });
+
+  it('requires fresh Linux power-cut recovery even if selection fails', () => {
+    const ci = readFileSync(new URL('../../../.github/workflows/ci.yml', import.meta.url), 'utf8');
+    const job = (name: string) => ci.split(`\n  ${name}:\n`)[1].split(/\n  [a-z0-9-]+:\n/)[0];
+    expect(job('changes')).toContain(
+      'colab_power_cut: ${{ steps.mainfull.outputs.colab_power_cut || steps.scope.outputs.colab_power_cut || steps.queue.outputs.colab_power_cut }}'
+    );
+    const proof = job('colab-power-cut');
+    expect(proof).toContain('needs: changes');
+    expect(proof).toContain(
+      "if: ${{ !cancelled() && (needs.changes.result == 'failure' || (needs.changes.outputs.verify == 'true' && needs.changes.outputs.colab_power_cut != 'false')) }}"
+    );
+    expect(proof).toContain(
+      'runs-on: ubuntu-24.04\n    timeout-minutes: 15\n    permissions:\n      contents: read\n'
+    );
+    expect(proof).toContain('persist-credentials: false');
+    expect(proof).toContain(
+      'uses: ./.github/actions/setup-go-toolchain\n        with:\n          go-mod: go/go.mod'
+    );
+    expect(proof).toContain('sudo -n true\n          go/scripts/power-cut.sh\n');
+    expect(proof).not.toMatch(/reused|continue-on-error|secrets|: write|strategy:/);
+    const gate = job('native-install-gate');
+    expect(gate).toContain('colab-power-cut,');
+    expect(gate).toContain('POWER_CUT_SELECTED: ${{ needs.changes.outputs.colab_power_cut }}');
+    expect(gate).toContain('POWER_CUT_RESULT: ${{ needs.colab-power-cut.result }}');
+    expect(gate).toContain('gate "$POWER_CUT_SELECTED" "$POWER_CUT_RESULT"');
+    expect(MAIN_FULL_JOBS).toContain('colab-power-cut');
+    expect(job('complete-main')).toContain('- colab-power-cut\n');
   });
 
   it('requires a fresh hosted Colab recovery on selected diffs and every admitted main push', () => {
@@ -3254,6 +3317,7 @@ describe('CI diff and command integration', () => {
         colab_acceptance: 'false',
         colab_chrome: 'false',
         colab_container: 'false',
+        colab_power_cut: 'false',
         browser_ui: 'false',
         native_scope: 'ops',
         go_tests: 'false',
@@ -4084,6 +4148,7 @@ describe('CI diff and command integration', () => {
       expect(empty.outputs).toEqual({
         ...full,
         colab_container: 'true',
+        colab_power_cut: 'true',
         native_notices: 'true',
         wire_contracts: 'true',
       });
@@ -4098,6 +4163,7 @@ describe('CI diff and command integration', () => {
         expect(fallback.outputs).toEqual({
           ...full,
           colab_container: 'true',
+          colab_power_cut: 'true',
           native_notices: 'true',
           wire_contracts: 'true',
         });
@@ -4107,8 +4173,11 @@ describe('CI diff and command integration', () => {
       expect(chromeQueue.outputs.colab_chrome).toBe('true');
       expect(chromeQueue.outputs.colab_container).toBe('true');
       expect(docsRun.outputs.colab_container).toBe('false');
+      expect(docsRun.outputs.colab_power_cut).toBe('false');
       expect(select(['main-full']).outputs.colab_container).toBe('true');
+      expect(select(['main-full']).outputs.colab_power_cut).toBe('true');
       expect(select(['seed']).outputs.colab_container).toBe('false');
+      expect(select(['seed']).outputs.colab_power_cut).toBe('false');
       // The PR range holds unknown-input and Office paths, which fail safe to every Colab browser
       // job; only PRs run colab-browser.yml, so the queue selects none of it and matches otherwise.
       const noColabBrowser = {
@@ -4158,11 +4227,13 @@ describe('CI diff and command integration', () => {
       expect(siteOnly.outputs.native_notices).toBe('false');
       const pending = select(['merge-group', siteTip]);
       expect(siteOnly.outputs.colab_container).toBe('false');
+      expect(siteOnly.outputs.colab_power_cut).toBe('false');
       expect(pending.outputs).toEqual({
         ...full,
         native_notices: 'true',
         wire_contracts: 'true',
         colab_container: 'true',
+        colab_power_cut: 'true',
       });
       expect(pending.evidence).toContain(`${base.slice(0, 12)}..${siteTip.slice(0, 12)}`);
       for (const file of ['go/go.mod', 'go/go.sum']) {
@@ -4173,6 +4244,7 @@ describe('CI diff and command integration', () => {
       expect(absentTarget.outputs).toEqual({
         ...full,
         colab_container: 'true',
+        colab_power_cut: 'true',
         native_notices: 'true',
         wire_contracts: 'true',
       });
@@ -4210,6 +4282,7 @@ describe('CI diff and command integration', () => {
       expect(fallback.outputs).toEqual({
         ...full,
         colab_container: 'true',
+        colab_power_cut: 'true',
         native_notices: 'true',
         wire_contracts: 'true',
       });

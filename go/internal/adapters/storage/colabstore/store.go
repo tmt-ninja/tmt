@@ -80,9 +80,6 @@ func openStore(ctx context.Context, path string, write, upgrade bool, warn func(
 		return nil, err
 	}
 	if upgrade {
-		if err := forceDeleteJournal(ctx, db); err != nil {
-			return nil, err
-		}
 		if err := migrate(ctx, db, path); err != nil {
 			return nil, err
 		}
@@ -100,7 +97,7 @@ func openStore(ctx context.Context, path string, write, upgrade bool, warn func(
 		return nil, &SchemaError{Version: version}
 	}
 	success = true
-	return &Store{db: db, path: path, now: time.Now}, nil
+	return &Store{db: db, path: path, writes: write, now: time.Now}, nil
 }
 
 // existingDatabase only inspects the path. Opening an extra raw descriptor

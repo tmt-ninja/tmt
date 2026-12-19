@@ -1589,6 +1589,20 @@ function imageInput(readSources) {
   };
 }
 
+export function selectColabPowerCut(paths) {
+  return paths.some(
+    (path) =>
+      path === CI_WORKFLOW ||
+      within('.github/actions/setup-go-toolchain', path) ||
+      within('go/internal/adapters/storage/colabstore', path) ||
+      within('go/internal/adapters/colab/page', path) ||
+      within('go/internal/adapters/colab/pageowner', path) ||
+      path === 'go/scripts/power-cut.sh' ||
+      path === 'go/go.mod' ||
+      path === 'go/go.sum'
+  );
+}
+
 // Inputs outside the package scan for build-container.sh, the two Go builders and the app.
 const COLAB_CONTAINER_INPUTS = [
   CI_WORKFLOW,
@@ -1754,6 +1768,7 @@ export const MAIN_FULL_JOBS = [
   'native-notices',
   'colab-chrome',
   'colab-container',
+  'colab-power-cut',
   'browser-ui',
   'native-process-build',
   'native-process-shard-1',
@@ -1964,6 +1979,7 @@ export function mainFullGatePasses(context, needs) {
       'native_notices',
       'colab_chrome',
       'colab_container',
+      'colab_power_cut',
       'browser_ui',
       'docker_e2e',
     ].some((key) => outputs[key] !== 'true')
@@ -2511,6 +2527,8 @@ export function runCiScope(
     (full ||
       selectBrowserUi(selection.paths, () => ciWorkflowAffectsBrowserUi(base, head, range, cwd)));
   const colabChrome = mainFull || (!seed && !full && selectColabChrome(selection.paths));
+  const colabPowerCut =
+    mainFull || (!seed && !full && (Boolean(fallback) || selectColabPowerCut(selection.paths)));
   const colabContainer =
     mainFull ||
     (!seed && !full && (Boolean(fallback) || selectColabContainer(selection.paths, cwd)));
@@ -2535,6 +2553,7 @@ export function runCiScope(
       ? `\nGo tmt build closure unreadable (keeping acceptance selected): ${goTmtFallback}\n`
       : '') +
     `\nColab cross-screen chrome spec selection (app suite inputs or native fallback chrome; required through Native package matrix): ${colabChrome}.\n` +
+    `\nColab power-cut recovery (store, page, page owner, script or Go module inputs; required through Native package matrix): ${colabPowerCut}.\n` +
     `\nColab container recovery (image, app or Go build inputs; required through Native package matrix): ${colabContainer}.\n` +
     `\nBrowser UI gallery audits selection (leaf, tokens or closed build inputs; required through Native package matrix): ${browserUi}.\n` +
     `\nNative dependency notices selection: ${nativeNotices}.\n`;
@@ -2558,6 +2577,7 @@ export function runCiScope(
       `colab_acceptance=${colabAcceptance}\n` +
       `colab_chrome=${colabChrome}\n` +
       `colab_container=${colabContainer}\n` +
+      `colab_power_cut=${colabPowerCut}\n` +
       `browser_ui=${browserUi}\n` +
       `wire_contracts=${wireContracts}\n` +
       `native_notices=${nativeNotices}\n` +

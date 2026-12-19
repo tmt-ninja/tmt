@@ -131,7 +131,11 @@ func (k KeyFile) read(suffix string) (key [32]byte, err error) {
 	if err != nil {
 		return key, err
 	}
-	if !privateFile(info) {
+	// A container's secret belongs to root, and everyone in there can read it.
+	if k.Given && !(info.Mode().IsRegular() && info.Mode().Perm()&0o022 == 0) {
+		return key, &KeyError{Path: k.Path, Reason: "must be a regular file that only its owner can write"}
+	}
+	if !k.Given && !privateFile(info) {
 		return key, &KeyError{Path: k.Path, Reason: "must be a regular file of yours with mode 0600"}
 	}
 	var raw [len(key) + 1]byte

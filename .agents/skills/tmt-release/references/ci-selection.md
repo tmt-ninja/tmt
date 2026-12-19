@@ -206,6 +206,14 @@ Its import guard confines production to the leaf and excludes React from the sta
 entry. The component rule keeps full native scope; this is not product adoption
 or broader advisory browser coverage. E2E and archive checks verify the CSS inputs at their expected Docker destinations.
 
+`colab-power-cut` runs `go/scripts/power-cut.sh` on hosted Ubuntu 24.04 for changes to
+the Colab store (`storage/colabstore`), `colab/page`, `colab/pageowner`, the script,
+`go/go.mod`, `go/go.sum`, `.github/workflows/ci.yml` or `.github/actions/setup-go-toolchain/`.
+Selection failure keeps the proof. Every admitted main push
+runs it again. Native package matrix requires success when selected. Missing sudo or
+`dm-log-writes` fails the job. Replay checks distinct disk states at flushes, FUA writes
+and confirmation marks without sampling.
+
 `colab-container` runs the [single-user container recovery proof](../../../../extensions/tmt-colab/contracts/colab-v1.md#single-user-container)
 on hosted Linux x64. `colab_container` selects the Dockerfile, build and recovery scripts,
 the embedded app and skills, workspace and setup inputs, and the Go imports and embedded

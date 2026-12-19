@@ -182,6 +182,7 @@ export function readGoTmtSources(
 ): GoTmtSources;
 export function goTmtSourcesInclude(closure: GoTmtSources, path: string): boolean;
 export function selectColabChrome(paths: readonly string[], map?: ComponentMap): boolean;
+export function selectColabPowerCut(paths: readonly string[]): boolean;
 export function selectColabContainer(paths: readonly string[], root?: string): boolean;
 export function selectBrowserUi(
   paths: readonly string[],

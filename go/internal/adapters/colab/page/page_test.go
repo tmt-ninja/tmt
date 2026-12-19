@@ -43,7 +43,22 @@ type fixture struct {
 
 func setup(t *testing.T) *fixture {
 	t.Helper()
-	root := t.TempDir()
+	f := openSpace(t, t.TempDir())
+	if pageowner.ForTests != nil {
+		f.startPages(t)
+	}
+	for _, w := range []Writer{f.local, f.other} {
+		enc, err := colabmodel.EncryptionPublicKey([32]byte{9})
+		check(t, err)
+		check(t, f.Store.RegisterOwnerDevice(t.Context(), f.Key, w.ID, colabmodel.SigningPublicKey(w.Seed), enc, colabmodel.MaxTimestamp))
+	}
+	check(t, f.Create(t.Context(), id(1), f.other, Object{"html": "first", "meta": Object{"title": "Page", "originalAuthor": "creator", "publisherAgent": "creator"}}))
+	return f
+}
+
+// openSpace opens the space in a data folder, or makes it.
+func openSpace(t *testing.T, root string) *fixture {
+	t.Helper()
 	key, err := colabstore.OpenKeyring(root)
 	check(t, err)
 	store, err := colabstore.Open(t.Context(), root, nil)
@@ -54,15 +69,6 @@ func setup(t *testing.T) *fixture {
 	check(t, err)
 	f := &fixture{&Owner{Store: store, Key: key, Decoder: d}, root, Writer{id(4), [32]byte{4}}, Writer{id(2), [32]byte{2}}}
 	t.Cleanup(func() { f.Store.Close(); key.Close() })
-	if pageowner.ForTests != nil {
-		f.startPages(t)
-	}
-	for _, w := range []Writer{f.local, f.other} {
-		enc, err := colabmodel.EncryptionPublicKey([32]byte{9})
-		check(t, err)
-		check(t, store.RegisterOwnerDevice(t.Context(), key, w.ID, colabmodel.SigningPublicKey(w.Seed), enc, colabmodel.MaxTimestamp))
-	}
-	check(t, f.Create(t.Context(), id(1), f.other, Object{"html": "first", "meta": Object{"title": "Page", "originalAuthor": "creator", "publisherAgent": "creator"}}))
 	return f
 }
 

@@ -29,15 +29,23 @@ var (
 )
 
 type Store struct {
-	db   *sql.DB
-	path string
-	now  func() time.Time
+	db     *sql.DB
+	path   string
+	writes bool
+	now    func() time.Time
 	// counted holds the pages whose counters this process has checked: nil
 	// when they were right, or the transaction that corrected them.
 	counted sync.Map
 }
 
-func (s *Store) Close() error { return s.db.Close() }
+// Close leaves one file that any release and a reader without rights to the
+// folder can open. If somebody still reads, the log stays, and is valid.
+func (s *Store) Close() error {
+	if s.writes {
+		_, _ = s.db.Exec("PRAGMA journal_mode=DELETE")
+	}
+	return s.db.Close()
+}
 
 type Namespace string
 
