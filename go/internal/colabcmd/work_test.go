@@ -207,7 +207,7 @@ func TestListHidesArchivedPagesAndSummarizesWork(t *testing.T) {
 	if rows := ids("ls"); len(rows) != 1 || rows[kept] == nil {
 		t.Fatal("default list", rows)
 	}
-	if rows := ids("ls", "--archived"); len(rows) != 2 || rows[gone]["archived"] != true {
+	if rows := ids("ls", "--archived"); len(rows) != 2 || rows[gone]["archived"] != true || fmt.Sprint(rows[gone]["warnings"]) != "[title-unavailable]" {
 		t.Fatal("archived list", rows)
 	}
 	summary, _ := ids("ls", "--work")[kept]["summary"].(object)

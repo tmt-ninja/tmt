@@ -591,10 +591,9 @@ group and socket after stop.
   content, in the same transaction as its receipt. Page time is nondecreasing; exact
   replay, own/discussion/Ask updates, checkpoints and policy/epoch changes do not
   refresh it. A failed later operation receipt rolls back content and time together.
-  The verified bootstrap checks the owner log and supplies one retention/expiry
-  projection to inspection and mounted discovery. Older stores can retain a confirmed expiry
-  in `cloud_page_rows` (schema 11). The mounted runtime reads that history and writes no new
-  confirmations. An unsigned date is only a display hint.
+  The verified bootstrap checks the owner log and supplies the retention policy and
+  last edit to inspection and mounted discovery. Neither reads historical cloud
+  confirmations. The existing tables and rows stay intact.
 - The store never decides authority. Callers verify signatures, roles, sessions and epochs
   before an append (`Admission`, below).
 
@@ -1156,17 +1155,11 @@ controls, and the shared readers keep `ShellNotice`.
   page's owner log plus discovery absence and the frozen initiating context.
   Without that evidence, last-page deletion remains acknowledged/awaiting
   verification. A dropped/DENIED target socket never erases the acknowledgment.
-- `expiry.ts` formats browser relative retention time and local absolute dates;
-  `retention-hint.tsx` presents the same hint inside home cards and the dialog.
-  Warnings begin seven days ahead with a waiting mark and body text color; normal
-  hints are dim. The CLI formats the same projection with one local clock per human
-  result: relative last edits, short expiry values, and dim list hints under each link.
-  Finite expiry within seven days has a waiting mark; its footer says "Expiry never
-  deletes your local copy." JSON keeps exact milliseconds, and pages gone from the cloud remain
-  available locally. Browser hints use the same lowercase wording (`expires in 6 days`,
-  `not in the cloud`, `local only`); CLI values use UX's lowercase values: `kept forever`,
-  `local only` and `not in the cloud`.
-  Exact warning codes and forever semantics live in the contract.
+- `expiry.ts` formats the retention setting and local last-edit date.
+  `retention-hint.tsx` shows the setting in the list menu and About.
+  The CLI retention read reports the policy, last edit, last activity and
+  auto-archive deadline. Its seven-day mark applies to auto-archive.
+  The contract defines the JSON fields and the archived title warning.
   The link artifact is a transient ID/seed, not a new reader URL/import grammar.
 
 ## Sub-page relationship admission

@@ -215,8 +215,6 @@ async function fixture(
                 archived: false,
                 retentionDays: 30,
                 lastUpdateAtMs: null,
-                expiresAtMs: null,
-                warnings: [],
                 projects: [],
               },
             ],
@@ -313,8 +311,6 @@ for (const width of [1440, 390]) {
       archived: false,
       retentionDays: 30,
       lastUpdateAtMs: null,
-      expiresAtMs: null,
-      warnings: [],
       projects: [],
     }));
     await page.route(`**${mount}api/pages`, (route) =>
@@ -569,8 +565,6 @@ test('trusted sharing confirms narrowing, retries frozen bytes and exposes a new
             archived: false,
             retentionDays: 30,
             lastUpdateAtMs: null,
-            expiresAtMs: null,
-            warnings: [],
             projects: [],
           },
         ],
@@ -844,8 +838,6 @@ test('trusted home manages retention, archive and verified or awaiting deletion'
         archived: false,
         retentionDays: 30,
         lastUpdateAtMs: null,
-        expiresAtMs: null,
-        warnings: [],
         projects: [],
       },
     ]),
@@ -954,7 +946,7 @@ test('trusted home manages retention, archive and verified or awaiting deletion'
   const manage = page.getByRole('menuitem', { name: 'Manage…' });
   await manage.click();
   const dialog = page.locator('dialog.management-dialog');
-  await expect(dialog).toContainText('local only');
+  await expect(dialog).toContainText('30-day retention');
   // Focus opens on the dialog's first control, its Close, named for the page; the keyboard ring
   // shows once the keyboard moves focus.
   const close = dialog.getByRole('button', { name: `Close ${text.unknownPageTitle}`, exact: true });
@@ -1115,17 +1107,15 @@ test('trusted home manages retention, archive and verified or awaiting deletion'
   ).toBeVisible();
 });
 
-test.describe('relative retention evidence', () => {
+test.describe('page retention', () => {
   test.use({ timezoneId: 'Asia/Tokyo' });
-  test('home actions and management keep retention with local-date hover', async ({
+  test('home actions and management keep retention separate from the local edit date', async ({
     page,
   }, testInfo) => {
     let now = Date.UTC(2026, 9, 4, 12, 34, 56, 789);
     await page.clock.setFixedTime(now);
     const f = await fixture(page, false, false, () => now);
-    let warning = 'expires-soon';
     const updated = Date.UTC(2026, 8, 10, 12, 34, 56, 789);
-    const expires = updated + 30 * 86400000;
     await page.route(`**${mount}api/pages`, (route) =>
       route.fulfill({
         json: {
@@ -1144,8 +1134,6 @@ test.describe('relative retention evidence', () => {
               archived: false,
               retentionDays: 30,
               lastUpdateAtMs: updated,
-              expiresAtMs: expires,
-              warnings: warning ? [warning] : [],
               projects: [],
             },
           ],
@@ -1158,12 +1146,19 @@ test.describe('relative retention evidence', () => {
     const row = page.locator(`.page-list-table [data-page-id="${pageId}"]`);
     const hint = page.getByRole('menu').locator('.retention-hint');
     await row.getByRole('button', { name: /^More for/ }).click();
-    await expect(hint).toHaveText('expires in 6 days');
-    await expect(hint).toHaveAttribute('title', 'Sat 10-10 21:34');
-    await expect(hint.locator('.retention-mark .lucide-clock')).toHaveClass(/lucide-clock/);
+    await expect(hint).toHaveText('30-day retention');
+    await expect(hint).not.toHaveAttribute('title');
+    await expect(hint.locator('svg')).toHaveCount(0);
+    // An ordinary hint is dim text: the muted colour, read from a probe in the list.
     await expect(hint).toHaveCSS(
       'color',
-      await page.locator('body').evaluate((node) => getComputedStyle(node).color),
+      await page.locator('section.home').evaluate((home) => {
+        const probe = home.appendChild(document.createElement('span'));
+        probe.style.color = 'var(--tmt-ui-color-secondary)';
+        const color = getComputedStyle(probe).color;
+        probe.remove();
+        return color;
+      }),
     );
     await expect(row.locator('a')).toBeVisible();
     const dialog = page.locator('.management-dialog');
@@ -1180,8 +1175,8 @@ test.describe('relative retention evidence', () => {
           fullPage: true,
         });
         await page.getByRole('menuitem', { name: 'Manage…' }).click();
-        await expect(dialog.locator('.retention-hint')).toHaveText('expires in 6 days');
-        await expect(dialog.locator('.retention-hint')).toHaveAttribute('title', 'Sat 10-10 21:34');
+        await expect(dialog.locator('.retention-hint')).toHaveText('30-day retention');
+        await expect(dialog.locator('.retention-hint')).not.toHaveAttribute('title');
         await dialog.getByText('Details', { exact: true }).click();
         await expect(dialog).toContainText('Last edit: Thu 09-10 21:34');
         await dialog.getByText('Details', { exact: true }).click();
@@ -1201,41 +1196,18 @@ test.describe('relative retention evidence', () => {
           .click();
       }
     }
-    warning = 'not-in-cloud';
-    now = expires + 2 * 86400000;
+    now += 8 * 86400000;
     await page.clock.setFixedTime(now);
     await page.reload();
     await showAllPages(page);
     await row.getByRole('button', { name: /^More for/ }).click();
-    await expect(hint).toHaveText('not in the cloud');
+    await expect(hint).toHaveText('30-day retention');
     await expect(row.locator('a')).toBeVisible();
     await page.getByRole('menuitem', { name: 'Manage…' }).click();
-    await expect(dialog.locator('.retention-hint')).toContainText('not in the cloud');
+    await expect(dialog.locator('.retention-hint')).toContainText('30-day retention');
     await expect(
       dialog.getByRole('button', { name: 'Set access expiry', exact: true }),
     ).toBeEnabled();
-    await dialog
-      .getByRole('button', { name: `Close ${text.unknownPageTitle}`, exact: true })
-      .click();
-    warning = '';
-    now = expires - 10 * 86400000;
-    await page.clock.setFixedTime(now);
-    await page.reload();
-    await showAllPages(page);
-    await row.getByRole('button', { name: /^More for/ }).click();
-    await expect(hint).toHaveText('expires in 10 days');
-    await expect(hint.locator('.retention-mark .lucide-clock')).toHaveCount(0);
-    // An ordinary hint is dim text: the muted colour, read from a probe in the list.
-    await expect(hint).toHaveCSS(
-      'color',
-      await page.locator('section.home').evaluate((home) => {
-        const probe = home.appendChild(document.createElement('span'));
-        probe.style.color = 'var(--tmt-ui-color-secondary)';
-        const color = getComputedStyle(probe).color;
-        probe.remove();
-        return color;
-      }),
-    );
   });
 });
 

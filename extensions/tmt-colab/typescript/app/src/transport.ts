@@ -57,8 +57,8 @@ export interface PageView extends Projection {
 }
 import type { PageActivity, PageId, ProjectPins } from './bootstrap.js';
 import type { DraftStore } from './draft-store.js';
-import type { ExpiryInfo } from './expiry.js';
-export interface PageSummary extends Partial<ExpiryInfo> {
+import type { RetentionInfo } from './expiry.js';
+export interface PageSummary extends Partial<RetentionInfo> {
   readonly workNumber?: string;
   readonly state?: PageView['state'];
   readonly progress?: PageView['progress'];

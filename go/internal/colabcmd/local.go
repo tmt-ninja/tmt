@@ -622,20 +622,20 @@ func (c *command) commitCreation(ctx context.Context, req serve.Create, door ser
 	return out, nil
 }
 
-// listedPage adds CLI-only archive information. Cloud retention and
-// expiry are separate fields on the shared catalog row.
+// listedPage adds CLI-only archive information and title warnings.
 type listedPage struct {
 	colabstore.CatalogPage
-	Active *int64  `json:"lastActivityAtMs"`
-	Days   *uint64 `json:"archiveAfterDays"`
-	Due    *int64  `json:"archiveAtMs"`
-	State  string  `json:"state,omitempty"`
+	Warnings []string `json:"warnings"`
+	Active   *int64   `json:"lastActivityAtMs"`
+	Days     *uint64  `json:"archiveAfterDays"`
+	Due      *int64   `json:"archiveAtMs"`
+	State    string   `json:"state,omitempty"`
 }
 
 const dayMS = 86400000
 
 func listRow(p colabstore.CatalogPage, space *uint64) listedPage {
-	r := listedPage{CatalogPage: p, Active: p.Activity, Days: space}
+	r := listedPage{CatalogPage: p, Active: p.Activity, Days: space, Warnings: []string{}}
 	if p.RetentionSet {
 		r.Days = p.Retention
 	}

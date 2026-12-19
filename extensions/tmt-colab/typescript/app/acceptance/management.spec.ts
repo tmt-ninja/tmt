@@ -78,11 +78,10 @@ test('native sharing and lifecycle verification preserve Ask, page recovery and 
       (item: { pageId: string }) => item.pageId === first.pageId,
     );
     expect(Number.isSafeInteger(initialPage.lastUpdateAtMs)).toBe(true);
-    // No cloud copy was ever confirmed in this world, so the page is only local: no cloud expiry
-    // to show and nothing to warn of.
-    expect(initialPage.expiresAtMs).toBeNull();
+    expect(initialPage.retentionDays).toBe(30);
+    expect(initialPage).not.toHaveProperty('expiresAtMs');
     expect(initialPage.warnings).toEqual([]);
-    await expect(dialog.locator('.retention-hint')).toHaveText('local only');
+    await expect(dialog.locator('.retention-hint')).toHaveText('30-day retention');
     await expect(dialog.locator('.retention-hint')).not.toHaveAttribute('title');
     for (const theme of ['light', 'dark']) {
       await page.evaluate((theme) => {
@@ -127,8 +126,9 @@ test('native sharing and lifecycle verification preserve Ask, page recovery and 
       run(world, world.binaries.colab, ['show', first.pageId, '--json']),
     ).page;
     expect(forever.lastUpdateAtMs).toBe(initialPage.lastUpdateAtMs);
-    expect(forever.expiresAtMs).toBeNull();
-    expect(forever.warnings).toEqual([]);
+    expect(forever.retentionDays).toBeNull();
+    expect(forever).not.toHaveProperty('expiresAtMs');
+    expect(forever).not.toHaveProperty('warnings');
     await expect(page.getByTestId('ask-preview')).toHaveCount(0);
     await dialog.getByRole('button', { name: 'Close Managed page', exact: true }).click();
     await expect(page.locator('iframe')).toBeVisible();

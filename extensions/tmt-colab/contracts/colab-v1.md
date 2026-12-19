@@ -5680,8 +5680,8 @@ name the selected release and manual recovery, and the service exits unsuccessfu
 An older serve that predates this behavior still needs the named manual restart. Browser
 reload remains explicit and follows the existing draft rules.
 `pages`is sorted by page ID, at most 1,000 entries, each exactly`{pageId, epoch, sharing, history, archived, retentionDays, lastUpdateAtMs,
-expiresAtMs, warnings, projects}` plus `pinned:true` on a pinned page ([Pins](#pins-4356)); `projects`is the page's [display-only project set](#projects-3747). These time/expiry hints use the same verified projection
-as`ls/show`, defined in [Local management CLI](#local-management-cli-1307).
+projects}` plus `pinned:true` on a pinned page ([Pins](#pins-4356)). `projects` is the page's [display-only project set](#projects-3747). Retention and last edit use the same verified projection
+as `ls/show`, defined in [Local management CLI](#local-management-cli-1307).
 Local creation/epoch records own
 existence; sharing/history/archive/delete derive from verified owner statements.
 Absent sharing/history mean private/shared. Deleted pages are excluded. Titles
@@ -6226,9 +6226,8 @@ owner-only cleanup are specified in [Local storage and reclaim](#local-storage-a
 Pruning uses the local paired checkpoint and preserves pinned checkpoints and fold anchors.
 Legacy publication cursors remain stored without limiting local pruning or recovery.
 
-Local expiry never deletes local data: existing local warnings begin seven days
-ahead in the browser and `ls/show`, and expired local pages remain readable and
-writable unless signed archive/delete policy forbids it. Local retention accepts
+Local expiry never deletes local data. Pages remain readable and
+writable subject to signed policy, including archive and deletion. Local retention accepts
 its existing positive day count or forever; this is separate from signed archive or deletion. Local page data (content, comments and their revisions, the receipt ledger) is never
 automatically deleted; an attachment object that no retained reference reaches is removed 30 days
 after this machine first saw it unreferenced ([Unreferenced attachments](#unreferenced-attachments-5284)).
@@ -6244,14 +6243,14 @@ overrides it (`forever` never archives), and one function decides which applies:
 several machines serve one space the shortest wins. The setting signs nothing and changes no
 stored statement. Nothing applies it yet; the scheduled archive of #2600 will.
 
-The local management reads (`ls`, `show`, `retention`) report it per page; the catalog the
-browser is served does not carry it. `lastActivityAtMs` is the page's effective activity (the later of the last activity and
+The local `ls` and `retention` reads report the auto-archive setting per page.
+The browser catalog and `show` omit it. `lastActivityAtMs` is the page's effective activity (the later of the last activity and
 the last content edit; null when neither was ever recorded), `archiveAfterDays` is the days that
 apply to the page (its own `retention.set`, else the space setting; null for never), and
 `archiveAtMs` is `lastActivityAtMs` plus those days, or null when the page is already archived,
 never expires, has no recorded activity (an unknown activity is never an old one) or the time
 would not fit a record. `ls --expiring` lists the pages whose `archiveAtMs` is within seven days
-of now or already past. Human `show` and `retention` add `last activity` and `auto-archive` lines
+of now or already past. Human `retention` adds `last activity` and `auto-archive` lines
 (`never`, `in 12 days`, `◷ in 4 days` within seven days, `due now`, or `N days after last activity
 (none recorded yet)`). Reading never refreshes the evidence.
 
@@ -6769,12 +6768,13 @@ conflicts and an unsaved request cannot revive the deleted page.
 
 Link listings return `{pageId, membershipHead, links}`.
 Retention reads return `{membershipHead, page:{pageId, retentionDays,
-lastUpdateAtMs, lastActivityAtMs, archiveAfterDays, archiveAtMs, expiresAtMs, warnings}}`.
+lastUpdateAtMs, lastActivityAtMs, archiveAfterDays, archiveAtMs}}`.
 Page lists return `{spaceId, membershipHead, pages}`; an uninitialized list has null
 space/head and empty pages. Show returns `{spaceId, membershipHead, page, members,
-links, discussions:"not-available"}`. Page fields are `pageId, title, epoch,
-sharing, history, archived, retentionDays, lastUpdateAtMs, lastActivityAtMs,
-archiveAfterDays, archiveAtMs, expiresAtMs, warnings`.
+links, discussions:"not-available"}`. Shared page fields include `pageId, title, epoch,
+sharing, history, archived, retentionDays, lastUpdateAtMs`. Only `ls` adds
+`lastActivityAtMs, archiveAfterDays, archiveAtMs, warnings`. Its warnings array is
+empty unless the archived title is unavailable.
 IDs, epochs and revisions retain canonical full values; times are UTC
 milliseconds. Policy derives from verified owner statements. `ls` reads titles from current
 `page_titles` rows; only missing or stale rows use the authenticated fold and isolated decoder.
@@ -6824,7 +6824,7 @@ lifecycle once applied, drops its row in the same transaction as the archive fla
 a page drops it with the page's other data and the tombstone stays. A later unarchive waits for the next
 verified fold. The serve starts one fold of every page without a fresh summary when it starts, and each
 list read schedules the same, so a store that gained the projection by an upgrade fills without
-anyone opening the list; there is no backfill state. The cloud row's `expiresAtMs` never removes it. The projection is rebuildable,
+anyone opening the list; there is no backfill state. The projection is rebuildable,
 so losing it loses no source or authority, and it never enters an owner statement, sync or cloud
 payload, share-link bootstrap or export.
 
@@ -6836,11 +6836,9 @@ stays within its 2 MiB bound; one that no longer fits is left out, never the cat
 summary it appears only in this owner list, not in a reader link's or a member's views, and not in
 the CLI's `show`; the owner's `ls` uses it as described above. Every consumer treats it as untrusted text.
 
-Retention defaults to 30 days; forever is null. Existing stores can expose the last
-confirmed expiry for the current epoch as `expiresAtMs` (schema 11). The local serve does not
-refresh this historical value. It is null if there was no confirmation for that epoch. JSON
-keeps exact UTC milliseconds. The age and expiry hints never change stored time, grant authority
-or delete data.
+Retention defaults to 30 days. Forever is null. Discovery and CLI reads ignore
+historical cloud records. JSON keeps exact UTC milliseconds for the last edit and
+activity. Display hints never change stored time, grant authority or delete data.
 
 One verified owner-log projection supplies these hints to CLI and `/api/pages`.
 Discovery metadata never grants signed policy or write authority. Local expiry
@@ -7395,9 +7393,9 @@ The cache holds each page's _own_ work (its manual state and direct sub-pages); 
 never cached, because a page's progress changes when a sub-page's state does.
 `summary` is at most `{comments:4294967295, waiting, needsYou:350, author:128 bytes, work:{counts
 to 256}, parent}` per page (the author escapes to at most 256 bytes on the wire), so a full space of
-1,000 pages with the longest labels measures 1,052,197 bytes before titles (`status` adds at most 28 bytes a page, 28,000 in all) and stays within the
-2 MiB discovery cap with every page's longest title (the browser boundary test pins the complete
-encoded reply).
+1,000 pages with the longest labels measures 1,005,197 bytes before titles and revision pairs.
+The browser boundary test also checks the 2 MiB discovery cap with revision pairs.
+The owner adds titles only while the encoded reply fits.
 
 ### Owner chapter details (#3578)
 
@@ -9124,13 +9122,9 @@ Metadata catchup reuses bounded frame/chunk assembly and owner-log admission,
 then closes before content decoding. Baseline ciphertext can be consumed as part
 of wire framing but is never decrypted or materialized for management. A failed
 preview does not remove home management access. Retention defaults to 30 days.
-Chrome presents the native durable last-update/expiry display hints as relative
-retention time, with the absolute local date on hover. The hint stays inside the
-page card under its status badge. The seven-day warning and the not-in-the-cloud state
-add a waiting mark and body text color; ordinary hints, including `local only`, use dim text. The copy is the
-CLI's lowercase wording (`expires in 6 days`, `kept forever`, `local only`,
-`not in the cloud`); the
-local-copy note is separate (the dialog's retention form and the CLI footer). The collapsed Details line includes the local last-edit date.
+The list menu and About show the configured period in dim text, such as
+`30-day retention` or `kept forever`. The dialog's retention form and the CLI footer
+explain that expiry preserves the local copy. Details includes the local last-edit date.
 Local expiry never automatically deletes data or ends access.
 
 Confirmation discloses shared/current history scope, the 64-epoch limit, editors'

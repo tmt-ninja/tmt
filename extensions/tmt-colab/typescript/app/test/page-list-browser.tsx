@@ -115,8 +115,6 @@ function page(n: number, title: string, projects: string[], changes: Partial<Pag
     archived: false,
     lastUpdateAtMs: listNow - n * 3600_000,
     retentionDays: 30,
-    expiresAtMs: null,
-    warnings: [],
     projects,
     ...changes,
   };

@@ -36,8 +36,6 @@ const page: PageInfo = {
   archived: false,
   retentionDays: 30,
   lastUpdateAtMs: null,
-  expiresAtMs: null,
-  warnings: [],
   projects: [],
 };
 async function fixture() {

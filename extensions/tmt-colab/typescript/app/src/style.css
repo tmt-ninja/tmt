@@ -250,13 +250,6 @@ footer {
   margin: 4px 0 0;
   color: var(--tmt-ui-color-secondary);
 }
-.retention-warning {
-  color: var(--tmt-ui-color-text);
-}
-.retention-mark {
-  color: var(--tmt-ui-color-waiting);
-  margin-right: 6px;
-}
 .page-main {
   min-height: 0;
 }
