@@ -1227,7 +1227,9 @@ describe('native dependency notices selection', () => {
     expect(proof).toBeGreaterThan(build);
     expect(save).toBeGreaterThan(proof);
     const cache = chrome.slice(restore, build);
-    expect(cache).toContain('uses: actions/cache/restore@v4');
+    expect(cache).toContain(
+      "uses: actions/cache/restore@v4\n        continue-on-error: true\n        env:\n          SEGMENT_DOWNLOAD_TIMEOUT_MINS: '2'"
+    );
     expect(cache).toContain('path: chrome-reference/rust/target');
     expect(cache).toContain(
       'key: colab-socket-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.version }}-${{ steps.reference.outputs.commit }}-${{ env.CARGO_PROFILE_DEV_DEBUG }}-${{ env.CARGO_INCREMENTAL }}'
@@ -1268,7 +1270,8 @@ describe('native dependency notices selection', () => {
     );
     expect(chrome).toContain('e2e/chrome.spec.ts --list --reporter=json');
     expect(chrome).toContain('e2e/chrome.spec.ts --workers=1 --reporter=list,json');
-    expect(chrome.trim()).not.toContain('continue-on-error');
+    // Only the optional socket restore can fail without failing the job.
+    expect(chrome.match(/continue-on-error/g)).toHaveLength(1);
     expect(chrome).not.toMatch(/--retries|sleep /);
     expect(chrome.indexOf('sh scripts/install-ci-rust.sh ')).toBeLessThan(
       chrome.indexOf('cargo test --locked --manifest-path chrome-reference/rust/Cargo.toml')

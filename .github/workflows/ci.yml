@@ -414,6 +414,9 @@ jobs:
       - name: Restore frozen socket build outputs
         id: socket-cache
         uses: actions/cache/restore@v4
+        continue-on-error: true
+        env:
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: '2'
         with:
           path: chrome-reference/rust/target
           key: colab-socket-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.version }}-${{ steps.reference.outputs.commit }}-${{ env.CARGO_PROFILE_DEV_DEBUG }}-${{ env.CARGO_INCREMENTAL }}
