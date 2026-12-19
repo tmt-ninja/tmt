@@ -190,6 +190,13 @@ trap 'exit_reason=signal:INT; exit 130' INT
 trap 'exit_reason=signal:TERM; exit 143' TERM
 note "waiter started pid=$$"
 
+receipt_has() {
+  case $receipt in
+    *"$1"*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 wake() {
   phase=notification
   text="ci-wake #$pr ${head%"${head#????????????}"}: $1"
@@ -220,14 +227,19 @@ wake() {
       *'"waitingFor":"person"'*) reason='held for a person' ;;
       *'"notification":"not_attempted"'* | *'"offline":true'*) reason='blocked (inbox only)' ;;
       *'"deliveryState":"uncertain"'*) reason='uncertain delivery' ;;
-      *'"status":"queued"'*'"notification":"held","waitingFor":"digest_checklist"'*) reason= ;;
-      *'"notification":"held"'* | *'"status":"held"'*) reason='held' ;;
+      *'"notification":"held"'*)
+        reason='held'
+        if receipt_has '"status":"queued"' && receipt_has '"waitingFor":"digest_checklist"'; then
+          reason=
+        fi
+        ;;
+      *'"status":"held"'*) reason='held' ;;
       *'"status":"sent"'*) reason= ;;
       *) reason='unconfirmed delivery' ;;
     esac
     if [ -n "$reason" ]; then
       exit_reason=blocked
-      request=$(printf '%s\n' "$receipt" | sed -n 's/^{"requestId":"\([a-zA-Z0-9_-]*\)".*/\1/p')
+      request=$(printf '%s\n' "$receipt" | sed -n 's/.*[,{]"requestId":"\([a-zA-Z0-9_-]*\)".*/\1/p')
       message="ci-wake: wake for $target $reason (request ${request:-unknown}); not retried"
       note "$message"
       report "$message"

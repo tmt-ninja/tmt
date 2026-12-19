@@ -502,11 +502,11 @@ describe('scripts/ci-wake.sh', () => {
         members: [{ identityId: UUID, effective: { receiving: { value: { mode: 'hold' } } } }],
       }),
       receipt: JSON.stringify({
-        requestId: 'req_42',
         status: 'queued',
-        digest: true,
+        requestId: 'req_42',
         notification: 'held',
         waitingFor: 'digest_checklist',
+        digest: true,
       }),
     });
     const result = c.run(['42', '--identity', 'core-ops', '--foreground'], {
@@ -543,7 +543,26 @@ describe('scripts/ci-wake.sh', () => {
     expect(c.lines('talk.log')).toHaveLength(1);
   });
 
+  it('accepts a direct checklist handoff with reordered and separated keys', () => {
+    const c = newCase(['closed true ' + HEAD], {
+      receipt: JSON.stringify({
+        waitingFor: 'digest_checklist',
+        requestId: 'req_1',
+        notification: 'held',
+        target: 'core-ops',
+        status: 'queued',
+      }),
+    });
+    const result = c.wait();
+    expect(result.status).toBe(0);
+    expect(existsSync(result.log)).toBe(false);
+    expect(c.lines('talk.log')).toHaveLength(1);
+  });
+
   it.each([
+    ['held', { notification: 'held', waitingFor: 'digest_checklist' }],
+    ['held', { status: 'queued', notification: 'held' }],
+    ['unconfirmed delivery', { status: 'queued', waitingFor: 'digest_checklist' }],
     ['held for a person', { status: 'held', notification: 'held', waitingFor: 'person' }],
     ['inbox only', { status: 'queued', offline: true, notification: 'not_attempted' }],
     ['uncertain delivery', { status: 'sent', deliveryState: 'uncertain' }],
