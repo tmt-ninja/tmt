@@ -98,9 +98,9 @@ func run() error {
 			if err := report(fixture, step, out); err != nil {
 				return err
 			}
-		case "startup-debug-denied", "startup-quiet-denied", "startup-debug-refused", "startup-quiet-refused", "startup-debug-success":
+		case "startup-debug-denied", "startup-quiet-denied", "startup-debug-refused", "startup-quiet-refused", "startup-debug-success", "compact-contended":
 			debug := "1"
-			if step == "startup-quiet-denied" || step == "startup-quiet-refused" {
+			if step == "startup-quiet-denied" || step == "startup-quiet-refused" || step == "compact-contended" {
 				debug = "0"
 			}
 			if err := startupDiagnostic(binary, fixture, step, debug); err != nil {
@@ -359,8 +359,12 @@ func report(fixture, name string, data []byte) error {
 }
 
 func startupDiagnostic(binary, fixture, step, debug string) error {
+	source := "startup"
+	if step == "compact-contended" {
+		source = "compact"
+	}
 	body, err := json.Marshal(map[string]string{
-		"hook_event_name": "SessionStart", "source": "startup", "session_id": session, "model": "after-model",
+		"hook_event_name": "SessionStart", "source": source, "session_id": session, "model": "after-model",
 	})
 	if err != nil {
 		return err

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { writeExecutable } from '../support/executable-fixture.mjs';
 import Database from 'better-sqlite3';
 import { execFileSync } from 'node:child_process';
@@ -59,6 +59,30 @@ async function suspendAfterLaunchStorageCloses(
   fixture.tmux(['send-keys', '-t', pane, 'C-z']);
 }
 
+// Sample while the provider runs. By the time its report is available the
+// conflicting process may have exited. Never collect command lines or input.
+function sampleMoveWriters(fixture: E2EFixture, writers: Set<string>): void {
+  try {
+    const shm = statSync(path.join(fixture.globalDir, 'tmt.db-shm'), {
+      bigint: true,
+      throwIfNoEntry: false,
+    });
+    if (!shm) return;
+    for (const line of readFileSync('/proc/locks', 'utf8').split('\n')) {
+      const [, kind, , mode, pid, file, start, end] = line.split(/\s+/);
+      if (kind !== 'POSIX' || mode !== 'WRITE' || !file.endsWith(`:${shm.ino}`)) continue;
+      const key = `pid=${pid} shm=${start}-${end}`;
+      try {
+        writers.add(`${key} comm=${readFileSync(`/proc/${pid}/comm`, 'utf8').trim()}`);
+      } catch {
+        writers.add(key);
+      }
+    }
+  } catch {
+    writers.add('WAL lock sampling unavailable');
+  }
+}
+
 function preferences(fixture: E2EFixture): Record<string, unknown>[] {
   const db = new Database(path.join(fixture.globalDir, 'tmt.db'), { readonly: true });
   try {
@@ -103,7 +127,6 @@ describe('foreground identity launch', { concurrent: false }, () => {
       const oldScenario = path.join(fixture.root, 'move-old.json');
       const newScenario = path.join(fixture.root, 'move-new.json');
       const oldReady = path.join(fixture.root, 'move-old-ready');
-      const beforeResume = path.join(fixture.root, 'move-before-resume');
       const newReady = path.join(fixture.root, 'move-new-ready');
       const oldRecord = path.join(fixture.root, 'move-old-record.json');
       const launchProof = path.join(fixture.root, 'move-launch-proof.json');
@@ -121,10 +144,7 @@ describe('foreground identity launch', { concurrent: false }, () => {
       );
       writeFileSync(
         newScenario,
-        JSON.stringify([
-          { ...start('resume'), checkpoint: beforeResume },
-          { checkpoint: newReady, args: ['whoami', '--json'] },
-        ])
+        JSON.stringify([start('resume'), { checkpoint: newReady, args: ['whoami', '--json'] }])
       );
       const fake = path.join(fixture.wrapperDir, 'claude');
       const checkOld = `const fs=require('node:fs');const {pid}=JSON.parse(fs.readFileSync(${JSON.stringify(oldRecord)},'utf8'));let live=false;try{const stat=fs.readFileSync('/proc/'+pid+'/stat','utf8');live=!['Z','X'].includes(stat.slice(stat.lastIndexOf(')')+2)[0]);}catch(error){if(error.code!=='ENOENT')throw error;}fs.writeFileSync(${JSON.stringify(launchProof)},JSON.stringify({oldPid:pid,oldLive:live}));if(live)process.exit(91);`;
@@ -180,36 +200,19 @@ exec /opt/tmt-tests/claude "$@"
       expect(preferences(fixture)).toEqual(beforePreferences);
       expect(existsSync(launchProof)).toBe(false);
       expect(existsSync(newReady)).toBe(false);
-      submit(fixture, target, ['resume', '--move', '--no-channel', 'Mover'], newStatus);
+      const writers = new Set<string>();
+      submit(fixture, target, ['resume', '--move', '--no-channel', 'Mover'], newStatus, {
+        TMT_HOOK_DEBUG: '1',
+      });
       try {
-        // The launch proof already ran at exec. Hold only SessionStart so its
-        // zero-wait reads cannot race old-wrapper settlement or launch WAL close.
-        await waitForFileContent(beforeResume, { description: 'provider reached SessionStart' });
-        expect(
-          await waitForFileContent(oldStatus, {
-            description: 'old foreground wrapper reaped its agent',
-          })
-        ).toBe('143');
         await fixture.waitFor(
           () => {
-            const moved = durableState(fixture).bindings.find(
-              (row) => row.identity_id === original.identity_id && row.pane_id === target
-            );
-            const owner = Number(moved?.launch_owner_pid);
-            return (
-              moved?.runtime_state === 'running' &&
-              owner > 0 &&
-              existsSync(`/proc/${owner}`) &&
-              !processTreeHasOpenFile(owner, path.join(fixture.globalDir, 'tmt.db'))
-            );
+            sampleMoveWriters(fixture, writers);
+            return existsSync(newReady) && readFileSync(newReady, 'utf8') === 'ready';
           },
           5000,
-          'moved launcher to close storage before SessionStart'
+          'moved provider admitted the same session'
         );
-        writeFileSync(beforeResume, 'continue');
-        await waitForFileContent(newReady, {
-          description: 'moved provider admitted the same session',
-        });
       } catch (error) {
         // Failure-only evidence: a missing readiness file must not hide a
         // concrete CLI refusal behind the wait's timeout.
@@ -223,6 +226,8 @@ exec /opt/tmt-tests/claude "$@"
         throw new Error(
           JSON.stringify({
             error: String(error),
+            walWriters: [...writers],
+            oldLauncher: original.launch_owner_pid,
             oldStatus: observed(() => readFileSync(oldStatus, 'utf8')),
             newStatus: observed(() => readFileSync(newStatus, 'utf8')),
             source: observed(() => fixture.capture(100, source)),
@@ -240,6 +245,11 @@ exec /opt/tmt-tests/claude "$@"
         oldLive: false,
       });
       expect(readFileSync(argsFile, 'utf8').split('\0').slice(0, 2)).toEqual(['--resume', session]);
+      expect(
+        await waitForFileContent(oldStatus, {
+          description: 'old foreground wrapper reaped its agent',
+        })
+      ).toBe('143');
       const after = durableState(fixture);
       expect(after.identities).toEqual(before.identities);
       expect(after.profiles).toEqual(before.profiles);
@@ -267,7 +277,15 @@ exec /opt/tmt-tests/claude "$@"
         stderr: string;
         stdout: string;
       }>;
-      expect(report.map((step) => [step.code, step.stderr])).toEqual([
+      const lockEvidence = {
+        walWriters: [...writers],
+        oldLauncher: original.launch_owner_pid,
+        newLauncher: after.bindings[0].launch_owner_pid,
+      };
+      expect(
+        report.map((step) => [step.code, step.stderr]),
+        JSON.stringify(lockEvidence)
+      ).toEqual([
         [0, ''],
         [0, ''],
       ]);

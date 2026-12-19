@@ -10,6 +10,19 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// OtherReaderPID queries POSIX record locks without acquiring one. F_GETLK
+// excludes this process's own locks. Zero means no conflicting reader was seen.
+func OtherReaderPID(file *os.File) (int, error) {
+	lock := unix.Flock_t{Type: unix.F_WRLCK}
+	if err := unix.FcntlFlock(file.Fd(), unix.F_GETLK, &lock); err != nil {
+		return 0, err
+	}
+	if lock.Type != unix.F_RDLCK {
+		return 0, nil
+	}
+	return int(lock.Pid), nil
+}
+
 // TryLockExclusive attempts an advisory flock on file without waiting.
 // It returns false, nil when another open file description holds the lock.
 // Closing file releases a successful lock, provided it has no duplicated descriptors.
