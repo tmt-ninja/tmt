@@ -36,7 +36,7 @@ export function readCutMetadata(
 
 export function readReleaseCatalog(input: { repository: string; token?: string; sleep?: (milliseconds: number) => void }, execute?: Parameters<typeof readCutMetadata>[1]): ReturnType<typeof readCutMetadata>['releases'];
 
-export function createReleaseReader(input: { repository: string; token?: string; sleep?: (milliseconds: number) => void }, execute?: Parameters<typeof readCutMetadata>[1]): {
+export function createReleaseReader(input: { repository: string; retryReads?: boolean; token?: string; sleep?: (milliseconds: number) => void }, execute?: Parameters<typeof readCutMetadata>[1]): {
   byTag(tag: string): ReleaseDetails | null;
   byId(id: number): ReleaseDetails;
 };

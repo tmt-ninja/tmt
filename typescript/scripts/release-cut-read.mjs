@@ -140,7 +140,10 @@ export function readReleaseCatalog({ repository, token, sleep }, execute = runPa
 }
 
 /** Exact release reads share one 60-request/90-second budget; no listing or pagination. */
-export function createReleaseReader({ repository, token, sleep }, execute = runPackedCommand) {
+export function createReleaseReader(
+  { repository, token, sleep, retryReads = true },
+  execute = runPackedCommand
+) {
   if (!/^[\w.-]+\/[\w.-]+$/.test(repository ?? ''))
     throw new Error('Release reader needs a repository.');
   const [owner, name] = repository.split('/');
@@ -159,7 +162,11 @@ export function createReleaseReader({ repository, token, sleep }, execute = runP
           })
         );
       },
-      { label: 'Exact release read', retryIf: (failure) => failure !== budgetFailure, sleep }
+      {
+        label: 'Exact release read',
+        retryIf: (failure) => retryReads && failure !== budgetFailure,
+        sleep,
+      }
     );
     if (result?.errors) throw new Error('Exact release discovery returned GraphQL errors.');
     return result;

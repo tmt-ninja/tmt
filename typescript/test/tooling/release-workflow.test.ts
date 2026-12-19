@@ -783,9 +783,9 @@ describe('per-tag release run (native-release.yml)', () => {
     const plan = job(run, 'plan');
     expect(plan).toContain("if: github.ref == 'refs/heads/main'");
     expect(plan).toContain('typescript/scripts/plan-release-builds.mjs');
-    expect(plan).toContain(
-      'plan-release-builds.mjs --github --product "$PRODUCT" --tag "$RELEASE_TAG"'
-    );
+    expect(plan).toContain('plan-release-builds.mjs --github');
+    expect(plan).not.toContain('--paginate');
+    expect(plan).toContain('--tag "$RELEASE_TAG"');
     expect(plan).toContain('--product "$PRODUCT"');
     expect(plan).toContain('--retry "$RETRY"');
     expect(plan).toContain("if: failure() && steps.plan.outputs.draft_missing == 'true'");
