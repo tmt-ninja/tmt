@@ -1,17 +1,11 @@
+import { fixturePage, runAsk as run } from './ask-fixture.js';
 import { mkdirSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { captureDirectory } from './captures.js';
 import { expectAnswered } from './question-line.js';
 
-const fixture = '/test/ask-page-browser.tsx';
-async function run(page: Page, method: string, argument?: unknown) {
-  return page.evaluate(
-    async ({ fixture, method, argument }) => (await import(fixture))[method](argument),
-    { fixture, method, argument },
-  );
-}
 async function mount(page: Page, options = {}) {
-  await page.goto('/');
+  await page.goto(fixturePage);
   await run(page, 'mount');
   await run(page, 'chipPage', options);
   const rows = page.locator('.question-line');
@@ -104,7 +98,7 @@ for (const width of [1440, 390])
       const directory = `${captureDirectory()}/question-details`;
       mkdirSync(directory, { recursive: true });
       for (const count of [1, 2] as const) {
-        await page.goto('/');
+        await page.goto(fixturePage);
         await run(page, 'mount');
         await run(page, 'detailsQuestions', { count, darkPage: theme === 'dark' });
         const outer = frame(page).locator('#outer');

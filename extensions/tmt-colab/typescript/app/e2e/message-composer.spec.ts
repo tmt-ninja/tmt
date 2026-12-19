@@ -1,9 +1,10 @@
+import { fixturePage } from './ask-fixture.js';
 import { discussionThread } from '../test/comments-region.js';
 import { chatAction, pageAction } from '../test/page-actions.js';
 import { expect, test, type Page } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { id } from '../test/ask-fixtures.js';
-import { capturePath } from './captures.js';
+import { captureForReview, capturePath } from './captures.js';
 
 const fixture = '/test/message-composer-browser.html';
 const longCitation =
@@ -23,10 +24,7 @@ for (const width of [1440, 390])
       await page.addInitScript((value) => {
         document.documentElement.dataset.theme = value;
       }, theme);
-      await page.route('**/src/main.tsx', (route) =>
-        route.fulfill({ body: '', contentType: 'text/javascript' }),
-      );
-      await page.goto('/');
+      await page.goto(fixturePage);
       await page.evaluate(async (outlineFirstTitle) => {
         const path = '/test/ask-page-browser.tsx';
         await (
@@ -137,10 +135,7 @@ for (const width of [1440, 390]) {
       await page.addInitScript((value) => {
         document.documentElement.dataset.theme = value;
       }, theme);
-      await page.route('**/src/main.tsx', (route) =>
-        route.fulfill({ body: '', contentType: 'text/javascript' }),
-      );
-      await page.goto('/');
+      await page.goto(fixturePage);
       await page.evaluate(async () => {
         const path = '/test/ask-page-browser.tsx';
         await (await import(path)).mount({ structuredOutline: true, creator: true });
@@ -481,14 +476,17 @@ for (const width of [1440, 390]) {
   for (const theme of ['light', 'dark'] as const) {
     test(`interaction presentation evidence: ${width}px ${theme}`, async ({ page }) => {
       const directory =
-        process.env.COLAB_INTERACTION_CAPTURE_DIR ?? '/tmp/colab-interaction-captures';
-      mkdirSync(directory, { recursive: true });
+        process.env.COLAB_INTERACTION_CAPTURE_DIR ??
+        (captureForReview || process.env.COLAB_INTERACTION_BASELINE
+          ? '/tmp/colab-interaction-captures'
+          : undefined);
+      if (directory) mkdirSync(directory, { recursive: true });
       await page.setViewportSize({ width, height: 900 });
       await page.emulateMedia({ colorScheme: theme });
       await page.addInitScript((theme) => {
         document.documentElement.dataset.theme = theme;
       }, theme);
-      await page.goto('/');
+      await page.goto(fixturePage);
       const run = (method: string) =>
         page.evaluate(async (method) => {
           const path = '/test/ask-page-browser.tsx';
@@ -590,6 +588,7 @@ for (const width of [1440, 390]) {
           if (button.disabled && button.variant === 'text')
             expect(button.color, `${button.label} reads as disabled`).toBe(button.disabledColor);
         }
+        if (!directory) return;
         writeFileSync(
           `${directory}/${width}-${theme}-${name}.json`,
           `${JSON.stringify(state, null, 2)}\n`,

@@ -1,3 +1,4 @@
+import { resetAskPage, runAsk as run } from './ask-fixture.js';
 import { anchorQuote } from '../src/thread-records.js';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
@@ -6,15 +7,8 @@ import { destination, id } from '../test/ask-fixtures.js';
 import { expectAnswered } from './question-line.js';
 import { chooseTheme } from '../test/shell-menu.js';
 
-const fixture = '/test/ask-page-browser.tsx';
-async function run(page: Page, method: string, argument?: unknown) {
-  return page.evaluate(
-    async ({ fixture, method, argument }) => (await import(fixture))[method](argument),
-    { fixture, method, argument },
-  );
-}
 async function mount(page: Page, group = {}, options = {}) {
-  await page.goto('/');
+  await resetAskPage(page);
   await run(page, 'mount', options);
   await run(page, 'questionGroup', group);
   const surface = page.locator('[data-question-group]').first();

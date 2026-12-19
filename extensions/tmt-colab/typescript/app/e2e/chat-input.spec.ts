@@ -1,3 +1,4 @@
+import { fixturePage } from './ask-fixture.js';
 import { expect, test, type Page } from '@playwright/test';
 import { annotationInput } from '../acceptance/harness/ask.js';
 const fixture = '/test/chat-input-browser.tsx';
@@ -25,7 +26,7 @@ async function run(page: Page, method: string, argument?: unknown) {
   );
 }
 async function composer(page: Page, options: object) {
-  await page.goto('/');
+  await page.goto(fixturePage);
   await run(page, 'mountComposer', options);
   return page.getByRole('combobox', { name: 'Message', exact: true });
 }
@@ -139,7 +140,7 @@ test('Enter that ends an IME composition commits it and only the next Enter send
 test('the row menu sits in the byline row, appears on hover and focus, and keeps focus predictable', async ({
   page,
 }) => {
-  await page.goto('/');
+  await page.goto(fixturePage);
   await run(page, 'mountMenu');
   const row = page.getByTestId('row');
   const trigger = page.getByRole('button', { name: 'Message actions' });
@@ -184,7 +185,7 @@ test('the row menu sits in the byline row, appears on hover and focus, and keeps
 test('the top-layer row menu flips above its trigger when it would leave the visual viewport', async ({
   page,
 }) => {
-  await page.goto('/');
+  await page.goto(fixturePage);
   await page.setViewportSize({ width: 600, height: 430 });
   await run(page, 'mountMenu', { tight: true, spaceAbove: true });
   const trigger = page.getByRole('button', { name: 'Message actions' });
@@ -201,7 +202,7 @@ test('the top-layer row menu flips above its trigger when it would leave the vis
 });
 
 test('a top-layer row menu remains clickable outside its short row container', async ({ page }) => {
-  await page.goto('/');
+  await page.goto(fixturePage);
   await run(page, 'mountMenu', { tight: true });
   const trigger = page.getByRole('button', { name: 'Message actions' });
   await trigger.hover();

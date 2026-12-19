@@ -1,16 +1,10 @@
+import { fixturePage, runAsk as run } from './ask-fixture.js';
 import { expect, test, type Page } from '@playwright/test';
-import { capturePath } from './captures.js';
+import { captureForReview, capturePath } from './captures.js';
 import { chatAction, pageAction } from '../test/page-actions.js';
 
 // #5870: a Chat send belongs to Chat's composer, not to the open panel, so Chat closes while the
 // send runs. A failure after closing stays in Chat and is counted on its button (#7544).
-const fixture = '/test/ask-page-browser.tsx';
-async function run(page: Page, method: string, argument?: unknown) {
-  return page.evaluate(
-    async ({ fixture, method, argument }) => (await import(fixture))[method](argument),
-    { fixture, method, argument },
-  );
-}
 const host = (page: Page) => page.locator('#ask-page-fixture');
 const chat = (page: Page) => page.getByTestId('chat-panel');
 const input = (page: Page) => chat(page).getByRole('combobox', { name: 'Message', exact: true });
@@ -21,7 +15,7 @@ async function openChat(page: Page) {
   await expect(chat(page)).toBeVisible();
 }
 async function sendHeld(page: Page, body: string) {
-  await page.goto('/');
+  await page.goto(fixturePage);
   await run(page, 'mount');
   await expect(page.locator('#ask-page-fixture .status')).toContainText('Live');
   await openChat(page);
@@ -79,7 +73,8 @@ test('a Chat send failing after Chat closed stays in Chat, counted on its button
     for (const theme of ['light', 'dark'] as const) {
       await page.setViewportSize({ width, height: 900 });
       await page.emulateMedia({ colorScheme: theme });
-      await page.screenshot({ path: capturePath(`chat-unsent-count-${width}-${theme}.png`) });
+      if (captureForReview)
+        await page.screenshot({ path: capturePath(`chat-unsent-count-${width}-${theme}.png`) });
     }
   await button.click();
   await expect(chat(page)).toBeVisible();
@@ -102,7 +97,7 @@ test('a Chat send failing after Chat closed stays in Chat, counted on its button
 test('a Chat copy an earlier visit left is counted on Chat and listed there, never said on the page (#7544)', async ({
   page,
 }) => {
-  await page.goto('/');
+  await page.goto(fixturePage);
   await page.evaluate(() =>
     sessionStorage.setItem(
       'colab-fixture-drafts:00000000-0000-4000-8000-000000000001',
