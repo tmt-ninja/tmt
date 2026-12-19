@@ -32,7 +32,11 @@ func (run *familyRun) incomplete(reason string) {
 	}
 }
 
-func (run *familyRun) addRows(rows []core.UsageModel) {
+func (run *familyRun) addChildUsage(value core.ConsumptionReading) {
+	if value.IncompleteReason != nil {
+		run.incomplete(*value.IncompleteReason)
+	}
+	rows := value.DeltaByModel
 	if run.rowsDropped || rows == nil {
 		return
 	}
@@ -82,7 +86,7 @@ func (run *familyRun) follow(ctx context.Context, files familyScanFiles, now uin
 		source, err := files.tail(ctx, member.File)
 		var next *core.UsageCounterState
 		if source != nil && err == nil {
-			next = nextUsageCounter(source, &member.State, false, now)
+			next = readUsageCounter(source, &member.State, counterOptions{child: true}, now)
 		}
 		if next != nil {
 			if next.Value.Gap {
@@ -91,7 +95,7 @@ func (run *familyRun) follow(ctx context.Context, files familyScanFiles, now uin
 				}
 				continue
 			}
-			run.addRows(next.Value.DeltaByModel)
+			run.addChildUsage(next.Value)
 			member.State = familyKeepCounter(*next)
 			member.TouchedMs = now
 			run.changed[member.File] = true
@@ -104,6 +108,8 @@ func (run *familyRun) follow(ctx context.Context, files familyScanFiles, now uin
 				advanced := *cursor
 				advanced.Offset = offset
 				member.State.Cursor = &advanced
+				// Growth without a counter may have crossed a turn boundary.
+				member.State.Value.ModelID = nil
 				member.TouchedMs = now
 				run.changed[member.File] = true
 			case quiet:
@@ -135,12 +141,12 @@ func (run *familyRun) create(ctx context.Context, files familyScanFiles, candida
 	}
 	if source, err := files.tail(ctx, candidate.path); err == nil && source != nil {
 		if run.header.Warm {
-			if state := nextUsageCounter(source, nil, false, now); state != nil {
+			if state := readUsageCounter(source, nil, counterOptions{child: true}, now); state != nil {
 				member.Base = familyCounts(state.Value.UsageTokens)
 				member.State = familyKeepCounter(*state)
 			}
-		} else if state := nextUsageCounter(source, &zero, false, now); state != nil && !state.Value.Gap {
-			run.addRows(state.Value.DeltaByModel)
+		} else if state := readUsageCounter(source, &zero, counterOptions{child: true}, now); state != nil && !state.Value.Gap {
+			run.addChildUsage(state.Value)
 			member.State = familyKeepCounter(*state)
 		}
 	}

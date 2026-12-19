@@ -112,11 +112,15 @@ func usageTokens(info usageWireInfo) (core.UsageTokens, bool) {
 	return tokens, usage.ValidTotals(tokens) && *total.All == tokens.InputTokens+tokens.OutputTokens
 }
 
-func nextUsageCounter(source *usage.Source, previous *core.UsageCounterState, legacy bool, now uint64) *core.UsageCounterState {
-	return nextUsageCounterWithFamily(source, previous, nil, legacy, nil, now)
+type counterOptions struct {
+	family *familyContribution
+	legacy bool
+	credit *creditRequest
+	child  bool
 }
 
-func nextUsageCounterWithFamily(source *usage.Source, previous *core.UsageCounterState, family *familyContribution, legacy bool, credit *creditRequest, now uint64) *core.UsageCounterState {
+func readUsageCounter(source *usage.Source, previous *core.UsageCounterState, options counterOptions, now uint64) *core.UsageCounterState {
+	family := options.family
 	tokens, complete, accepted := latestUsageTotals(source.Tail)
 	if accepted == nil {
 		return nil
@@ -170,8 +174,12 @@ func nextUsageCounterWithFamily(source *usage.Source, previous *core.UsageCounte
 	value.UsageTokens, value.ObservedAtMs = total.Tokens(), now
 	value.RateLimits, value.Credits = readUsageAllowance(accepted)
 	var unattributed string
-	if detail := readUsageAttribution(source, previous, reset, credit); detail != nil {
+	if detail := readUsageAttribution(source, previous, reset, options.credit); detail != nil {
 		value.CacheWriteTokens, value.ModelID, value.ServiceTier, value.DeltaByModel = detail.cache, detail.model, detail.tier, detail.rows
+		if options.child {
+			// A turn boundary can follow the last token event.
+			value.ModelID = detail.cursorModel
+		}
 		if detail.reason == reasonAttributionBudget || detail.reason == reasonRuntimeStart {
 			unattributed = detail.reason
 		}
@@ -187,7 +195,7 @@ func nextUsageCounterWithFamily(source *usage.Source, previous *core.UsageCounte
 	if previous != nil && !reset && family != nil {
 		value.DeltaByModel = familyMergeRows(value.DeltaByModel, family.rows)
 	}
-	value.Gap = legacy || reset
+	value.Gap = options.legacy || reset
 	value.Complete = complete && !value.Gap && !incomplete && unattributed == ""
 	if !reset {
 		if unattributed != "" && reason == "" {

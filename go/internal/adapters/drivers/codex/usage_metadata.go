@@ -96,6 +96,7 @@ func usageDigits(value string, limit int) bool {
 type usageAttribution struct {
 	cache       *uint64
 	model, tier *string
+	cursorModel *string
 	rows        []core.UsageModel
 	// reason names why the delta could not be attributed; empty when it was.
 	reason string
@@ -311,6 +312,7 @@ func readUsageAttribution(source *usage.Source, previous *core.UsageCounterState
 			out.rows, out.reason = nil, reasonRuntimeStart
 		}
 	}
+	out.cursorModel = model
 	return &out
 }
 

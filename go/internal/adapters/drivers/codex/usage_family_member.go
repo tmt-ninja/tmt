@@ -115,7 +115,9 @@ func familyMemberContribution(m core.UsageFamilyMember) core.UsageCounts {
 func familyKeepCounter(state core.UsageCounterState) core.UsageCounterState {
 	state.Value.RateLimits = nil
 	state.Value.Credits = nil
-	state.Value.ModelID = nil
+	if !state.Value.Complete {
+		state.Value.ModelID = nil
+	}
 	state.Value.ServiceTier = nil
 	state.Value.DeltaByModel = nil
 	state.Family = nil
