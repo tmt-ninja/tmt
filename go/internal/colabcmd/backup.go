@@ -17,7 +17,7 @@ func (c *command) backup(ctx context.Context, args []string) error {
 	if len(args) != 1 || args[0] == "" || strings.HasPrefix(args[0], "-") {
 		return fmt.Errorf("%w: expected backup FOLDER, a folder that does not exist yet", errInputInvalid)
 	}
-	report, err := serve.Backup(ctx, c.root, c.exe, args[0])
+	report, err := serve.Backup(ctx, c.root, c.exe, c.core, args[0])
 	if err != nil {
 		return err
 	}
@@ -30,6 +30,7 @@ func (c *command) backup(ctx context.Context, args []string) error {
 	fields := []clistyle.DetailField{
 		{Label: "backup", Value: report.Folder},
 		{Label: "pages", Value: strconv.Itoa(report.Pages)},
+		{Label: "attachments", Value: strconv.Itoa(report.Attachments)},
 		{Label: "size", Value: fmt.Sprintf("%s in %d files", storageSize(report.Bytes), report.Files)},
 	}
 	if report.KeyFile != "" {

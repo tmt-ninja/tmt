@@ -12,6 +12,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/colabpages"
 )
 
@@ -19,7 +20,19 @@ func backupOf(t *testing.T, root, to string) (*BackupReport, error) {
 	t.Helper()
 	exe, err := os.Executable()
 	must(t, err)
-	return Backup(t.Context(), root, exe, to)
+	return Backup(t.Context(), root, exe, remoteCore(t, remoteCopies), to)
+}
+
+const remoteCopies = `printf list > "$5"; chmod 600 "$5"; printf '{"path":"%s","bytes":4,"objects":3,"schemaVersion":1}' "$5"`
+
+// remoteCore stands in for tmt, whose Remote copies the attachment list.
+func remoteCore(t *testing.T, does string) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	must(t, err)
+	core := filepath.Join(dir, "tmt")
+	must(t, clitest.LinkScript(core, "#!/bin/sh\n[ \"$1 $2 $3 $4\" = 'remote backup objects --output' ] || exit 1\n"+does+"\n"))
+	return core
 }
 
 // listed names the files below a folder, all of them private.
@@ -65,8 +78,8 @@ func TestABackupOpensOnAnEmptyMachine(t *testing.T) {
 	// Who types goes on, and that is not in the backup.
 	tab.send(typing("Later. "))
 	tab.changed()
-	files := []string{blob, "colab/owner.key", "colab/pages.db", "colab/space.db"}
-	if got := listed(t, to); !slices.Equal(got, files) || report.Files != len(files) || report.Pages != 1 || report.Space != f.Space() {
+	files := []string{blob, "colab/owner.key", "colab/pages.db", "colab/space.db", "remote/objects.db"}
+	if got := listed(t, to); !slices.Equal(got, files) || report.Files != len(files) || report.Pages != 1 || report.Attachments != 3 || report.Space != f.Space() {
 		t.Fatalf("%v %+v", got, report)
 	}
 	if formatOf(t, to) != colabstore.SchemaVersion || formatOf(t, f.root) != colabstore.SchemaVersion+1 {
@@ -106,7 +119,7 @@ func TestBackupsWhilePeopleWork(t *testing.T) {
 	go func() {
 		var err error
 		for n := range 4 {
-			_, e := Backup(t.Context(), f.root, exe, filepath.Join(folder, string(rune('a'+n))))
+			_, e := Backup(t.Context(), f.root, exe, "/nonexistent", filepath.Join(folder, string(rune('a'+n))))
 			err = errors.Join(err, e)
 		}
 		done <- err
@@ -169,6 +182,15 @@ func TestNoHalfBackupIsLeft(t *testing.T) {
 		}
 		if _, err := os.Stat(filepath.Join(c.to, "colab")); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("%s: %v", c.name, err)
+		}
+	}
+	// Attachments without their list, or a Remote that does not know the command.
+	must(t, os.MkdirAll(filepath.Join(f.root, "colab", "objects", "blobs"), 0o700))
+	for _, does := range []string{"exit 2", "printf '{}'", `printf '{"objects":1}'`, `: > "$5"; printf '{"objects":1}'`} {
+		exe, err := os.Executable()
+		must(t, err)
+		if _, err := Backup(t.Context(), f.root, exe, remoteCore(t, does), filepath.Join(folder, "other")); !errors.Is(err, ErrBackup) || !strings.Contains(err.Error(), "tmt remote backup objects") {
+			t.Errorf("%s: %v", does, err)
 		}
 	}
 	if left, err := os.ReadDir(folder); err != nil || len(left) != 2 {

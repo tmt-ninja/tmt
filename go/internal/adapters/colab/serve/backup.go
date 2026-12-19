@@ -11,19 +11,24 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/sqliteopen"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
 // A backup is a folder that can take the place of the data folder's colab
-// folder. Both databases are copied as they were at one moment, while people
+// folder, with Remote's list of the attachments beside it. Both databases are copied as they were at one moment, while people
 // go on working. Text that only the page store had then is written back in the
 // copy, as after a crash. That also shows that the copy opens with its key.
 
-const backupPath = local + "backup"
+const (
+	backupPath   = local + "backup"
+	listDeadline = time.Minute
+)
 
 // ErrBackup says why there is no backup.
 var ErrBackup = errors.New("no backup was made")
@@ -33,14 +38,16 @@ type BackupReport struct {
 	Folder string `json:"folder"`
 	Space  string `json:"spaceId"`
 	Pages  int    `json:"pages"`
-	Files  int    `json:"files"`
-	Bytes  int64  `json:"bytes"`
+	// Attachments counts what Remote lists, also what is no longer in use.
+	Attachments int   `json:"attachments"`
+	Files       int   `json:"files"`
+	Bytes       int64 `json:"bytes"`
 	// KeyFile opens the page store and is not in the backup.
 	KeyFile string `json:"keyFile,omitempty"`
 }
 
 // Backup copies the space kept under root into a new folder.
-func Backup(ctx context.Context, root, exe, to string) (_ *BackupReport, err error) {
+func Backup(ctx context.Context, root, exe, core, to string) (_ *BackupReport, err error) {
 	defer func() {
 		if err != nil && !errors.Is(err, context.Canceled) {
 			err = fmt.Errorf("%w: %w", ErrBackup, err)
@@ -90,6 +97,12 @@ func Backup(ctx context.Context, root, exe, to string) (_ *BackupReport, err err
 	if err != nil {
 		return nil, err
 	}
+	// The list is later than the pages that name attachments, and the files are
+	// later than the list, so neither misses any.
+	attachments, err := copyAttachmentList(ctx, core, folder, filepath.Join(work, "remote"))
+	if err != nil {
+		return nil, err
+	}
 	if err = copyAttachments(ctx, source, folder); err != nil {
 		return nil, err
 	}
@@ -102,6 +115,7 @@ func Backup(ctx context.Context, root, exe, to string) (_ *BackupReport, err err
 	if err != nil {
 		return nil, err
 	}
+	report.Attachments = attachments
 	for _, name := range []string{"serve.lock", "keyring.lock"} {
 		if err = os.Remove(filepath.Join(folder, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return nil, err
@@ -213,9 +227,38 @@ func checkBackup(ctx context.Context, work, exe string, key *pagestore.KeyFile) 
 	return report, nil
 }
 
+const attachmentFolder = "objects"
+
+// copyAttachmentList has Remote copy its list, which says what each file is.
+// Without it no attachment in the backup could be opened.
+func copyAttachmentList(ctx context.Context, core, folder, to string) (int, error) {
+	if _, err := os.Lstat(filepath.Join(folder, attachmentFolder)); errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err := os.Mkdir(to, 0o700); err != nil {
+		return 0, err
+	}
+	file := filepath.Join(to, "objects.db")
+	out, err := invoke.Run(invoke.Request{Program: core, Args: []string{"remote", "backup", "objects", "--output", file, "--json"}, Deadline: time.Now().Add(listDeadline), MaxStreamBytes: 64 << 10}, func() bool { return ctx.Err() != nil })
+	if err != nil {
+		return 0, fmt.Errorf("the list of attachments could not be copied: %w", err)
+	}
+	var copied struct {
+		Path    string `json:"path"`
+		Objects *int   `json:"objects"`
+	}
+	if !out.Status.Success() || json.Unmarshal(out.Stdout, &copied) != nil || copied.Objects == nil {
+		return 0, errors.New("the list of attachments could not be copied by tmt remote backup objects; update Remote with tmt upgrade, or run that command to see why")
+	}
+	if info, err := os.Lstat(file); err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 || info.Size() == 0 {
+		return 0, errors.Join(errors.New("tmt remote backup objects left no private file"), err)
+	}
+	return *copied.Objects, nil
+}
+
 // copyAttachments copies the files that are not there yet.
 func copyAttachments(ctx context.Context, from, to string) error {
-	blobs := filepath.Join("objects", "blobs")
+	blobs := filepath.Join(attachmentFolder, "blobs")
 	err := filepath.WalkDir(filepath.Join(from, blobs), func(path string, entry fs.DirEntry, err error) error {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil // removed just now, or there are none
