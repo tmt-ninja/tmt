@@ -38,7 +38,7 @@ func TestCapacityRecoveryAndReclaimKeepThePageEditable(t *testing.T) {
 	}
 	// Compaction frees old text by itself unless something depends on it. Pin a
 	// content checkpoint, so the page keeps its history and fills.
-	db, err := sql.Open("sqlite", filepath.Join(c.root, "colab", "space.db"))
+	db, err := sql.Open("sqlite", filepath.Join(c.root, "colab", "space.db")+"?_pragma=busy_timeout(5000)")
 	if err != nil {
 		t.Fatal(err)
 	}

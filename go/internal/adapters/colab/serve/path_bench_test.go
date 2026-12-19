@@ -269,7 +269,7 @@ func benchSize(b *testing.B, s *benchServe) {
 	must(b, err)
 	file, _, err := s.owner.Store.DatabaseBytes(b.Context())
 	must(b, err)
-	db, err := sql.Open("sqlite", filepath.Join(s.root, "colab", "space.db"))
+	db, err := sql.Open("sqlite", filepath.Join(s.root, "colab", "space.db")+"?_pragma=busy_timeout(5000)")
 	must(b, err)
 	defer db.Close()
 	var records int
@@ -286,7 +286,7 @@ func benchSize(b *testing.B, s *benchServe) {
 
 // benchFold reads a page that has no stored copy, and makes one it cannot keep.
 func benchFold(b *testing.B, s *benchServe) {
-	db, err := sql.Open("sqlite", filepath.Join(s.root, "colab", "space.db"))
+	db, err := sql.Open("sqlite", filepath.Join(s.root, "colab", "space.db")+"?_pragma=busy_timeout(5000)")
 	must(b, err)
 	_, err = db.ExecContext(b.Context(), "DELETE FROM page_views; CREATE TRIGGER no_copy AFTER INSERT ON page_views BEGIN DELETE FROM page_views; END")
 	must(b, err)

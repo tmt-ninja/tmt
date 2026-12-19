@@ -33,7 +33,7 @@ func TestARevokedDeviceGetsNothingFromAStoredCopy(t *testing.T) {
 
 	// The next serve remembers nothing, and no child can answer it in time.
 	f := serveAt(t, first.root, first.exe, "")
-	db, err := sql.Open("sqlite", filepath.Join(f.root, "colab", "space.db"))
+	db, err := sql.Open("sqlite", filepath.Join(f.root, "colab", "space.db")+"?_pragma=busy_timeout(5000)")
 	must(t, err)
 	defer db.Close()
 	stored := func(page string) (sealed []byte) {

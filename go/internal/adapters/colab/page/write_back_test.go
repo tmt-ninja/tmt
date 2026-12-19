@@ -86,7 +86,7 @@ func (f *typist) stored() string {
 
 func (f *fixture) format(t *testing.T) (version int) {
 	t.Helper()
-	db, err := sql.Open("sqlite", "file:"+filepath.Join(f.root, "colab", "space.db")+"?mode=ro")
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(f.root, "colab", "space.db")+"?mode=ro&_pragma=busy_timeout(5000)")
 	check(t, err)
 	defer db.Close()
 	check(t, db.QueryRow("PRAGMA user_version").Scan(&version))
