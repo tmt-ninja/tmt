@@ -135,6 +135,7 @@ func (d *reminderDraft) validate() string {
 }
 
 func (d *reminderDraft) choice(team reminderTeam, i, step int) {
+	d.problem = ""
 	switch d.labels[i] {
 	case "Trigger":
 		d.pending.compact = !d.pending.compact
@@ -238,9 +239,9 @@ func (a *boardApp) reviewReminder(d *reminderDraft) {
 	}
 	d.checking = true
 	a.submit("", func(core *Core) func(*boardApp) {
-		next, problem := "Permanent · history retained. Re-create to restore.", ""
+		next, field, problem := "Permanent · history retained. Re-create to restore.", "", ""
 		if !d.deleting {
-			next, problem = reminderNext(r, int64(nowMS()))
+			next, field, problem = reminderNext(r, int64(nowMS()))
 		}
 		if r.id == "" && problem == "" {
 			id, err := newV4()
@@ -257,6 +258,9 @@ func (a *boardApp) reviewReminder(d *reminderDraft) {
 			d.checking = false
 			if problem != "" {
 				d.problem = singleLine(problem)
+				if i := slices.Index(d.labels, field); i >= 0 {
+					d.state.Focus = tui.Focus{Kind: tui.FocusField, Index: i}
+				}
 				return
 			}
 			d.review = true
@@ -282,29 +286,32 @@ func (a *boardApp) reviewReminder(d *reminderDraft) {
 	})
 }
 
-func reminderNext(r reminderRule, now int64) (string, string) {
+func reminderNext(r reminderRule, now int64) (next, field, problem string) {
 	if r.compact {
 		if !r.enabled {
-			return "Off · no reminders will be sent.", ""
+			return "Off · no reminders will be sent.", "", ""
 		}
-		return "On · Claude and Codex only. No wake.", ""
+		return "On · Claude and Codex only. No wake.", "", ""
+	}
+	loc, bad := time.LoadLocation(r.zone)
+	if bad != nil || r.zone == "Local" {
+		return "", "Time zone", "Invalid zone · try UTC"
 	}
 	schedule, err := ParseCronSchedule(jobcalendar.Cron(r.cron), r.zone, now)
 	if err != nil {
-		return "", err.Message
+		return "", "Schedule", err.Message
 	}
 	if !r.enabled {
-		return "Off · no reminders will be sent.", ""
+		return "Off · no reminders will be sent.", "", ""
 	}
 	at, ok, e := schedule.NextAfter(now)
 	if e != nil {
-		return "", e.Message
+		return "", "Schedule", e.Message
 	}
-	loc, bad := time.LoadLocation(r.zone)
-	if !ok || bad != nil {
-		return "", "No next time. Check the schedule and time zone."
+	if !ok {
+		return "", "Schedule", "No next time. Check the schedule and time zone."
 	}
-	return "On · next scheduled for " + time.UnixMilli(at).In(loc).Format("Mon 02 Jan 2006 15:04 MST"), ""
+	return "On · next scheduled for " + time.UnixMilli(at).In(loc).Format("Mon 02 Jan 2006 15:04 MST"), "", ""
 }
 
 func (a *boardApp) reminderEvent(ev tui.Event) {
@@ -329,8 +336,7 @@ func (a *boardApp) reminderEvent(ev tui.Event) {
 	f := d.state.Focus
 	switch ev.Kind {
 	case tui.EventKey:
-		if d.review && (ev.Key.Code.Kind == tui.KeyUp || ev.Key.Code.Kind == tui.KeyDown || ev.Key.Code.Kind == tui.KeyPageDown || ev.Key.Code.Kind == tui.KeyPageUp) {
-			d.scroll.Input(ev)
+		if d.review && d.scroll.Input(ev) {
 			return
 		}
 		if !d.review && f.Kind == tui.FocusField && d.labels[f.Index] == "Message" && d.messageKey(f.Index, ev.Key) {
@@ -343,18 +349,34 @@ func (a *boardApp) reminderEvent(ev tui.Event) {
 	case tui.EventPaste:
 		if !d.review && f.Kind == tui.FocusField && fields[f.Index] == tui.FieldText {
 			value := lineBreaks(ev.Paste)
+			if hasControl(value, "\n") {
+				d.problem = "Paste contains control characters."
+				return
+			}
 			if d.labels[f.Index] != "Message" {
 				value = singleLine(value)
 			}
-			if hasControl(value, "\n") || !d.editors[f.Index].Insert(value, d.limit(f.Index)) {
-				d.problem = "Paste refused. Check length and control characters."
-			} else {
-				d.problem = ""
-			}
+			d.insert(f.Index, value)
 		}
 		return
 	case tui.EventMouse:
 		if d.hits.Outer.IsEmpty() {
+			return
+		}
+		if ev.Mouse.Kind == tui.MouseMoved {
+			at := tui.Position{X: ev.Mouse.Column, Y: ev.Mouse.Row}
+			for _, r := range d.hits.Buttons {
+				if r != nil && r.Contains(at) {
+					a.pointerCue = *r
+					return
+				}
+			}
+			for i, r := range d.hits.Fields {
+				if fields[i] == tui.FieldChoice && r.Contains(at) {
+					a.pointerCue = r
+					return
+				}
+			}
 			return
 		}
 		in = d.state.Mouse(ev.Mouse, d.hits, d.dialog.Buttons)
@@ -379,8 +401,8 @@ func (a *boardApp) reminderEvent(ev tui.Event) {
 						}
 						d.choice(p.team, i, step)
 					} else {
-						editor := &d.editors[i]
-						editor.Place(r.Width, editor.Layout(r.Width).Reveal(0, r.Height)+int(ev.Mouse.Row-r.Y), int(ev.Mouse.Column-r.X), false)
+						_, offset := d.textLayout(i, r, f.Kind == tui.FocusField && f.Index == i)
+						d.editors[i].Place(r.Width, offset+int(ev.Mouse.Row-r.Y), int(ev.Mouse.Column-r.X), false)
 					}
 				}
 			}
@@ -423,13 +445,46 @@ func (a *boardApp) reminderEvent(ev tui.Event) {
 				step = -1
 			}
 			d.choice(p.team, i, step)
+		} else if in.Key.Code.Kind == tui.KeyChar && in.Key.Modifiers&^tui.KeyModShift == 0 && !isControl(in.Key.Code.Char) {
+			d.insert(i, string(in.Key.Code.Char))
 		} else {
-			w := uint16(1)
-			if i < len(d.hits.Fields) {
+			// Home, End and line deletion cover the full single-line value.
+			w := ^uint16(0)
+			if d.labels[i] == "Message" && i < len(d.hits.Fields) {
 				w = max(1, d.hits.Fields[i].Width)
 			}
 			d.editors[i].Key(in.Key, w, d.limit(i))
 		}
+	}
+}
+
+// Single-line fields preview their beginning until focused. When the last
+// character fills the row, keep that row visible and put the caret in the
+// dialog's right padding. Message uses the composer's normal wrapped rows.
+func (d *reminderDraft) textLayout(i int, r tui.Rect, active bool) (tui.EditorLayout, int) {
+	layout := d.editors[i].Layout(r.Width)
+	if d.labels[i] != "Message" {
+		lines := *layout.Lines
+		if last := len(lines) - 1; last > 0 && len(lines[last].Cells) == 0 {
+			lines = lines[:last]
+			layout.Lines = &lines
+			if layout.Cursor[0] == last {
+				layout.Cursor = [2]int{last - 1, int(r.Width)}
+			}
+		}
+		if !active {
+			return layout, 0
+		}
+	}
+	return layout, layout.Reveal(0, r.Height)
+}
+
+// Editor.Key consumes printable keys even when the edit exceeds the limit.
+// Use Insert for all text so typing, paste and newlines give the same feedback.
+func (d *reminderDraft) insert(i int, text string) {
+	d.problem = ""
+	if !d.editors[i].Insert(text, d.limit(i)) {
+		d.problem = fmt.Sprintf("%s limit · %d bytes", d.labels[i], d.limit(i))
 	}
 }
 
@@ -443,10 +498,7 @@ func (d *reminderDraft) messageKey(i int, key tui.KeyEvent) bool {
 	switch {
 	case key.Code.Kind == tui.KeyEnter && key.Modifiers.Intersects(tui.KeyModShift|tui.KeyModAlt),
 		key.Modifiers == tui.KeyModControl && (key.Code == tui.CharKey('j') || key.Code == tui.CharKey('n')):
-		d.problem = ""
-		if !e.Insert("\n", d.limit(i)) {
-			d.problem = "Message exceeds 4,096 bytes."
-		}
+		d.insert(i, "\n")
 		return true
 	case (key.Code.Kind == tui.KeyUp || key.Code.Kind == tui.KeyDown) && i < len(d.hits.Fields):
 		width := max(1, d.hits.Fields[i].Width)
@@ -520,9 +572,11 @@ func (a *boardApp) paintReminderDraft(b *tui.Buffer, body tui.Rect) {
 			}
 			tui.PaintLeft(b, takeTop(&area, 1), tui.StyledLine(line, a.role(clistyle.RoleText)))
 		}
-		hint = "Check the details before confirming."
+		hint = "←→ pick · Enter"
 		if position, ok := d.scroll.OverflowPosition(); ok {
-			hint = "PgUp/PgDn · " + position
+			hint = reminderPosition("PgUp/PgDn · ", position, areas.Status.Width)
+		} else if areas.Footer.Width >= d.dialog.FooterWidth() {
+			hint = "Check the details before confirming."
 		}
 	} else {
 		hint = a.paintReminderFields(b, areas)
@@ -538,21 +592,32 @@ func (a *boardApp) paintReminderDraft(b *tui.Buffer, body tui.Rect) {
 		hint = d.problem
 		role = clistyle.RoleBlocked
 	}
-	tui.PaintLeft(b, areas.Status, tui.StyledLine(hint, a.role(role)))
+	tui.PaintLeft(b, areas.Status, tui.StyledLine(fit(hint, int(areas.Status.Width)), a.role(role)))
+}
+
+func reminderPosition(prefix, position string, width uint16) string {
+	if clistyle.DisplayWidth(prefix+position) > int(width) {
+		position, _, _ = strings.Cut(position, " · ")
+	}
+	if clistyle.DisplayWidth(prefix+position) > int(width) {
+		return position
+	}
+	return prefix + position
 }
 
 func (a *boardApp) paintReminderFields(b *tui.Buffer, areas tui.ModalAreas) string {
 	p := a.reminders
 	d := p.draft
 	area := areas.Content
-	hint := "← → change a choice"
+	hint := "←→ pick · Enter"
 	var selected *tui.LineRange
 	if f := d.state.Focus; f.Kind == tui.FocusField {
 		selected = &tui.LineRange{Start: f.Index, End: f.Index + 1}
 	}
 	d.scroll.Update(area, len(d.fields), selected)
 	if position, ok := d.scroll.OverflowPosition(); ok {
-		tui.PaintLeft(b, areas.Position, tui.StyledLine("Fields "+position+" ", a.role(clistyle.RoleMuted)))
+		note := reminderPosition("Fields ", position, areas.Position.Width)
+		tui.PaintLeft(b, areas.Position, tui.StyledLine(note+" ", a.role(clistyle.RoleMuted)))
 	}
 	// Preserve logical indices for focus, clicks and cursor movement.
 	d.hits.Fields = make([]tui.Rect, len(d.fields))
@@ -585,11 +650,17 @@ func (a *boardApp) paintReminderFields(b *tui.Buffer, areas tui.ModalAreas) stri
 					text = "On"
 				}
 			}
-			tui.PaintLeft(b, value, tui.StyledLine("‹ "+text+" ›", a.role(clistyle.RoleAccent)))
+			text = "‹ " + strings.TrimRight(fit(text, max(0, int(value.Width)-4)), " ") + " ›"
+			value.Width = min(value.Width, uint16(clistyle.DisplayWidth(text)))
+			d.hits.Fields[i] = value
+			style := a.role(clistyle.RoleAccent)
+			if a.pointerCue == value {
+				style = a.look.keycap(true)
+			}
+			tui.PaintLeft(b, value, tui.StyledLine(text, style))
 		} else {
 			e := &d.editors[i]
-			layout := e.Layout(value.Width)
-			offset := layout.Reveal(0, value.Height)
+			layout, offset := d.textLayout(i, value, active)
 			more := ""
 			if offset > 0 {
 				more += "↑"
@@ -600,25 +671,40 @@ func (a *boardApp) paintReminderFields(b *tui.Buffer, areas tui.ModalAreas) stri
 			if more != "" {
 				tui.PaintRight(b, caption, tui.StyledLine(more+" ", a.role(clistyle.RoleAccent)))
 			}
+			if layout.Cursor[1] == int(value.Width) {
+				value.Width++
+			}
 			caret := layout.Paint(b, value, offset, e.Selection(), a.role(clistyle.RoleText), a.look.selection())
 			if active {
 				a.inputCaret = caret
 			}
 		}
 		if active {
+			hint = "← → change choice"
+			compact := ""
 			switch label {
 			case "Schedule":
 				hint = "Daily 09:00 · Weekdays 09:00 · or five cron fields"
+				compact = "Daily 09:00 or cron"
 			case "Trigger":
 				hint = "Timer or after compaction (Claude and Codex only)."
+				compact = "← → change trigger"
+				if d.pending.compact {
+					compact = "Claude and Codex only"
+				}
 			case "Reason":
-				hint = "Required for the change history."
+				hint = "Required for history"
 			case "Time zone":
 				hint = "Use UTC or a city zone such as Asia/Taipei."
+				compact = "UTC or Asia/Taipei"
 			case "Name":
-				hint = "Example: Morning review"
+				hint = "e.g. Morning review"
 			case "Message":
 				hint = "Ctrl+N new line · ↑↓ move in message"
+				compact = "Ctrl+N new line"
+			}
+			if compact != "" && clistyle.DisplayWidth(hint) > int(areas.Status.Width) {
+				hint = compact
 			}
 		}
 	}

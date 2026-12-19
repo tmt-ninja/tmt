@@ -431,6 +431,198 @@ func TestReminderMessageEditing(t *testing.T) {
 	}
 }
 
+func TestReminderInputLimits(t *testing.T) {
+	a := reminderScene(t)
+	reminderRun(t, a, fakeTMT(t, `echo '{"items":[]}'`))
+	a.reminderAction('n')
+	d := a.reminders.draft
+	drawReminders(a, 60, 15)
+	for _, i := range []int{0, 5, 7} {
+		d.state.Focus = tui.Focus{Kind: tui.FocusField, Index: i}
+		text := strings.Repeat("x", d.limit(i)-1)
+		a.paste(text)
+		pressKey(a, tui.KeyLeft, tui.KeyModShift)
+		e := &d.editors[i]
+		selection := e.Selection()
+		a.key(plainKey(tui.CharKey('€')))
+		if e.String() != text || selection.Len() != 1 || e.Selection() != selection || !strings.Contains(d.problem, itoa(d.limit(i))) {
+			t.Fatalf("missing byte-limit feedback for %s: %q", d.labels[i], d.problem)
+		}
+		a.key(plainKey(tui.CharKey('é')))
+		if d.problem != "" || e.String() != text[:len(text)-1]+"é" || !e.Selection().IsEmpty() {
+			t.Fatalf("replacement at the limit failed for %s", d.labels[i])
+		}
+		a.paste("x")
+		if !strings.Contains(d.problem, itoa(d.limit(i))) || e.Len() != d.limit(i) {
+			t.Fatalf("paste at limit for %s: %q", d.labels[i], d.problem)
+		}
+		if i == 5 {
+			pressKey(a, tui.KeyEnter, tui.KeyModShift)
+			if !strings.Contains(d.problem, "4096") || e.Len() != 4096 {
+				t.Fatal("missing newline feedback")
+			}
+		}
+		pressKey(a, tui.KeyBackspace, 0)
+		if d.problem != "" || e.Len() != d.limit(i)-2 {
+			t.Fatal("correction did not clear the error")
+		}
+	}
+	if len(a.jobs) != 0 {
+		t.Fatal("a rejected edit scheduled work")
+	}
+}
+
+func TestReminderScheduleRecovery(t *testing.T) {
+	a := reminderScene(t)
+	core := fakeTMT(t, `echo '{"items":[]}'`)
+	reminderRun(t, a, core)
+	a.reminderAction('n')
+	d := a.reminders.draft
+	draw := func() string { return drawReminders(a, 44, 12) }
+	d.editors[0] = tui.NewEditor("Review")
+	d.editors[5] = tui.NewEditor("Check the queue")
+	d.editors[7] = tui.NewEditor("Daily handoff")
+	for _, tc := range []struct {
+		i         int
+		bad, good string
+	}{
+		{3, "99 9 * * *", "Daily 08:00"},
+		{4, "No/Such_City", "UTC"},
+		{4, "Local", "UTC"},
+	} {
+		d.editors[tc.i] = tui.NewEditor(tc.bad)
+		d.state.Focus = tui.Focus{Kind: tui.FocusField, Index: 7}
+		draw()
+		pressKey(a, tui.KeyEnter, 0)
+		reminderRun(t, a, core)
+		frame := draw()
+		if d.review || d.checking || d.problem == "" || d.state.Focus != (tui.Focus{Kind: tui.FocusField, Index: tc.i}) || d.hits.Fields[tc.i].IsEmpty() || !strings.Contains(frame, tc.bad) || d.reason() != "Daily handoff" {
+			t.Fatalf("%q focus %+v\n%s", d.problem, d.state.Focus, frame)
+		}
+		d.editors[tc.i] = tui.NewEditor(tc.good)
+	}
+	pressKey(a, tui.KeyEnter, 0)
+	reminderRun(t, a, core)
+	if !d.review || !strings.Contains(d.summary, "Daily 08:00 UTC") || len(a.jobs) != 0 {
+		t.Fatalf("could not recover: %s", d.problem)
+	}
+}
+
+func TestReminderExactWidthField(t *testing.T) {
+	a := reminderScene(t)
+	reminderRun(t, a, fakeTMT(t, `echo '{"items":[]}'`))
+	a.reminderAction('n')
+	d := a.reminders.draft
+	draw := func() string { return drawReminders(a, 30, 14) }
+	if got := draw(); !strings.Contains(got, "Weekdays 09:00") {
+		t.Fatal(got)
+	}
+	for range 3 {
+		pressKey(a, tui.KeyTab, 0)
+	}
+	if got := draw(); !strings.Contains(got, "Weekdays 09:00") || !strings.Contains(got, "Daily 09:00") || a.inputCaret == nil || a.inputCaret.Y != d.hits.Fields[3].Y {
+		t.Fatal(got)
+	}
+	r := d.hits.Fields[3]
+	clickAt(a, tui.NewRect(r.X, r.Y, 1, 1))
+	if d.editors[3].Cursor() != 0 {
+		t.Fatal("click missed the start of the schedule")
+	}
+	pressKey(a, tui.KeyEnd, 0)
+	a.key(tui.NewKeyEvent(tui.CharKey('u'), tui.KeyModControl))
+	if !d.editors[3].IsEmpty() {
+		t.Fatal("Ctrl+U left a hidden schedule")
+	}
+	a.paste("Weekdays 09:00")
+	pressKey(a, tui.KeyTab, 0)
+	if got := drawReminders(a, 26, 14); !strings.Contains(got, "Weekdays") || !strings.Contains(got, "Asia/Taipei") || !strings.Contains(got, "Fields 1–6 of 8 ─") {
+		t.Fatal(got)
+	}
+	r = d.hits.Fields[3]
+	clickAt(a, tui.NewRect(r.X+1, r.Y, 1, 1))
+	if d.editors[3].Cursor() != 1 {
+		t.Fatal("click on the preview used the previously hidden row")
+	}
+}
+
+func TestReminderReviewReader(t *testing.T) {
+	a := reminderScene(t)
+	core := fakeTMT(t, `echo '{"items":[]}'`)
+	reminderRun(t, a, core)
+	a.reminderAction('n')
+	d := a.reminders.draft
+	d.editors[0] = tui.NewEditor("Review")
+	d.editors[5] = tui.NewEditor(strings.Repeat("One more check.\n", 26))
+	d.editors[7] = tui.NewEditor("Daily handoff")
+	draw := func() string { return drawReminders(a, 44, 14) }
+	draw()
+	pressKey(a, tui.KeyEnter, 0)
+	reminderRun(t, a, core)
+	draw()
+	pressKey(a, tui.KeyEnd, 0)
+	if frame := draw(); !strings.Contains(frame, "Daily handoff") || d.scroll.Offset() != d.scroll.Limit() || d.scroll.Offset() == 0 {
+		t.Fatal(frame)
+	}
+	pressKey(a, tui.KeyHome, 0)
+	if d.scroll.Offset() != 0 {
+		t.Fatal("Home did not return to the start")
+	}
+	a.key(plainKey(tui.CharKey('j')))
+	if d.scroll.Offset() != 1 {
+		t.Fatal("j did not scroll by one row")
+	}
+	a.key(plainKey(tui.CharKey('k')))
+	if d.scroll.Offset() != 0 || d.state.Focus != (tui.Focus{Kind: tui.FocusButtons, Index: 0}) {
+		t.Fatal("scrolling moved confirmation focus")
+	}
+	action := *d.hits.Buttons[1]
+	a.mouse(tui.MouseEvent{Kind: tui.MouseMoved, Column: action.X, Row: action.Y})
+	if a.pointerCue != action || d.state.Focus.Index != 0 {
+		t.Fatal("hover should highlight Save without arming it")
+	}
+	pressKey(a, tui.KeyEnter, 0)
+	if d.review || len(a.jobs) != 0 || d.reason() != "Daily handoff" {
+		t.Fatal("Back lost the draft or scheduled a write")
+	}
+}
+
+func TestReminderChoiceTargets(t *testing.T) {
+	a := reminderScene(t)
+	reminderRun(t, a, fakeTMT(t, `echo '{"items":[]}'`))
+	a.reminderAction('n')
+	d := a.reminders.draft
+	drawReminders(a, 84, 24)
+	r := d.hits.Fields[1]
+	a.mouse(tui.MouseEvent{Kind: tui.MouseDown, Button: tui.MouseLeft, Column: d.hits.Content.Right() - 1, Row: r.Y})
+	if d.pending.target != "*" || d.state.Focus.Index != 0 {
+		t.Fatal("blank space after the recipient changed the draft")
+	}
+	clickAt(a, tui.NewRect(r.Right()-1, r.Y, 1, 1))
+	if d.pending.target != sceneMember {
+		t.Fatal("next target missed")
+	}
+	a.reminders.team.members[0].Name = strings.Repeat("Long name ", 8)
+	frame := drawReminders(a, 36, 20)
+	r = d.hits.Fields[1]
+	row := strings.Split(frame, "\n")[r.Y]
+	if !strings.Contains(row, "‹ Long") || !strings.Contains(row, " ›") || r.Right() > d.hits.Content.Right() {
+		t.Fatal(frame)
+	}
+	a.mouse(tui.MouseEvent{Kind: tui.MouseMoved, Column: r.X, Row: r.Y})
+	if a.pointerCue != r || d.pending.target != sceneMember {
+		t.Fatal("hover changed the recipient or missed the painted choice")
+	}
+	clickAt(a, tui.NewRect(r.X, r.Y, 1, 1))
+	if d.pending.target != "*" {
+		t.Fatal("previous target missed")
+	}
+	d.problem = "Invalid zone · try UTC"
+	clickAt(a, d.hits.Fields[2])
+	if !d.pending.compact || d.problem != "" {
+		t.Fatal("switching to compaction left a hidden timer error")
+	}
+}
+
 func TestReminderNarrowDetail(t *testing.T) {
 	// A wide grapheme on the boundary wraps as one display unit.
 	lines := reminderLines("1234\U0001F469\u200D\U0001F4BB\n\nNext", 5)
