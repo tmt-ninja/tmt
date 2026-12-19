@@ -248,8 +248,8 @@ sandbox frame; its messages are cosmetic claims, never authority. Parent scripts
 and styles are self-hosted. The frame's policy denies network access, but author
 self-navigation can still leak a request. Only an owner-confirmed Design intake asks native Colab
 to download a library from the fixed esm.sh host. Preview, rendering and export use stored bytes.
-Only the isolated native decoder child
-parses Yjs. No browser route serves plaintext except owner-only local page titles;
+The isolated native decoder child parses Yjs. A process that holds a writer's key
+also edits content which that writer alone signed. No browser route serves plaintext except owner-only local page titles;
 the browser Worker provides resource containment, not a security sandbox. Design-system library
 helpers come from the pinned page runtime or a locally stored artifact. A release hashes its exact
 library names, versions and added library bytes. Renderers verify the stored digest before execution.
