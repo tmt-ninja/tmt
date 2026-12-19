@@ -109,6 +109,7 @@ function expectNativeSchema(
       'reply_notices',
       'consumption_family',
       'consumption_family_files',
+      'consumption_sessions',
       'request_passthrough',
       'request_turns',
       'recent_response_floor',
