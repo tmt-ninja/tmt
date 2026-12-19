@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json/v2"
 	"fmt"
 	"io"
@@ -11,11 +12,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/control"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/objects"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/remotestore"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
@@ -68,6 +72,9 @@ func TestExecutableHelpAndVersionUseNoState(t *testing.T) {
 		if got := run(flag); got != "remote "+Version+"\n" {
 			t.Fatalf("%s = %q", flag, got)
 		}
+	}
+	if got := run("backup", "objects", "--help"); got != run("help", "backup") || !strings.Contains(got, "--output") {
+		t.Fatal(got)
 	}
 	help := run("--help")
 	for _, alias := range []string{"-h", "help"} {
@@ -435,5 +442,101 @@ func verifyBusyRestart(t *testing.T, ctx context.Context, owner control.Client, 
 	ended, err := stream.Next()
 	if err != nil || fields(ended).text("event") != "ended" {
 		t.Fatal("lost manual offer", err)
+	}
+}
+
+func TestExecutableObjectBackup(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	exe, root := buildRemote(t, ctx), t.TempDir()
+	core := filepath.Join(root, "core")
+	if err := os.WriteFile(core, []byte(coreFixture), 0700); err != nil {
+		t.Fatal(err)
+	}
+	open := func(path string) objects.Handle {
+		t.Helper()
+		store, err := remotestore.OpenServing(ctx, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := store.Close(); err != nil {
+				t.Error(err)
+			}
+		})
+		local, err := objects.Open(ctx, store, objects.ContractQuotas(), func() int64 { return 1000 })
+		if err != nil {
+			t.Fatal(err)
+		}
+		h, err := local.Handle("colab")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h
+	}
+	h := open(filepath.Join(root, "state"))
+	ns := objects.ID{1}
+	payload := []byte("private payload")
+	spec := objects.Spec{Intent: objects.ID{2}, Key: objects.Key{Namespace: ns, Object: objects.ID{3}}, Digest: sha256.Sum256(payload), Length: int64(len(payload)), Binding: []byte("private binding")}
+	if _, err := h.Begin(ctx, spec); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.Append(ctx, spec.Intent, 0, payload); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.Commit(ctx, spec.Intent); err != nil {
+		t.Fatal(err)
+	}
+	list := func(handle objects.Handle) []objects.ListedObject {
+		t.Helper()
+		rows, err := handle.List(ctx, ns, nil, 10)
+		if err != nil || len(rows) != 1 {
+			t.Fatalf("list = %d rows, %v", len(rows), err)
+		}
+		return rows
+	}
+	want := list(h)
+	dest := filepath.Join(root, "copy with spaces")
+	path := filepath.Join(dest, "remote", "objects.db")
+	run := func(success bool) []byte {
+		t.Helper()
+		cmd := exec.CommandContext(ctx, exe, "backup", "objects", "--output", path, "--json")
+		cmd.Env = []string{"HOME=" + root, "TMT_EXECUTABLE=" + core, "TMT_HOME=" + filepath.Join(root, "home"), "PATH=" + root}
+		cmd.Dir = root
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		out, err := clitest.Output(cmd)
+		if (err == nil) != success || stderr.Len() != 0 || bytes.Contains(out, []byte("private binding")) || bytes.Contains(out, payload) {
+			t.Fatalf("unexpected backup output or status: %v", err)
+		}
+		return out
+	}
+	out := run(true)
+	var got struct {
+		Path          string `json:"path"`
+		Bytes         int64  `json:"bytes"`
+		Objects       int64  `json:"objects"`
+		SchemaVersion int    `json:"schemaVersion"`
+	}
+	if err := json.Unmarshal(out, &got, json.RejectUnknownMembers(true)); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(path)
+	if err != nil || info.Mode().Perm() != 0600 || got.Path != path || got.Bytes != info.Size() || got.Bytes <= 0 || got.Objects != 1 || got.SchemaVersion != 1 {
+		t.Fatalf("backup metadata %+v, %v", got, err)
+	}
+	parent, err := os.Stat(filepath.Dir(path))
+	if err != nil || parent.Mode().Perm() != 0700 {
+		t.Fatalf("backup parent: %v %v", parent, err)
+	}
+	entries, err := os.ReadDir(filepath.Dir(path))
+	if err != nil || len(entries) != 1 || entries[0].Name() != "objects.db" {
+		t.Fatalf("backup files: %v, %v", entries, err)
+	}
+	if !bytes.Contains(run(false), []byte("REMOTE_BACKUP_FAILED")) {
+		t.Fatal("missing overwrite refusal")
+	}
+	if !slices.Equal(want, list(open(dest))) || !slices.Equal(want, list(h)) {
+		t.Fatal("object list changed")
 	}
 }

@@ -33,6 +33,10 @@ func Run(args []string, stdout, stderr *os.File) int {
 		return result(runNetwork(args, stdout, stderr), true, stdout, stderr)
 	}
 	if len(args) == 3 {
+		if word == "backup" && args[1] == "objects" && (args[2] == "--help" || args[2] == "-h") ||
+			word == "help" && args[1] == "backup" && args[2] == "objects" {
+			return showHelp(stdout, commandHelp["backup"])
+		}
 		action := ""
 		if word == "members" && (args[2] == "-h" || args[2] == "--help") {
 			action = args[1]

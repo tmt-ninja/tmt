@@ -58,6 +58,8 @@ func (c command) option(k string) (allowed, value bool) {
 		return c.name != "launch", false
 	case "open", "no-open":
 		return c.name == "open" || c.name == "launch" || c.name == "pair" || k == "no-open" && c.name == "restart", false
+	case "output":
+		return c.name == "backup", true
 	case "since":
 		return c.name == "diagnostics", true
 	case "talk", "hold":
@@ -161,6 +163,10 @@ func parseCommand(args []string) (command, error) {
 	c.json = c.has("json")
 	n := len(c.words)
 	switch c.name {
+	case "backup":
+		if n != 1 || c.words[0] != "objects" || c.flags["output"] == "" || !c.json {
+			return c, fmt.Errorf("usage: %s backup objects --output FILE --json", program)
+		}
 	case "open":
 		if n > 1 {
 			return c, bad
@@ -287,6 +293,12 @@ func (c command) execute() error {
 	c.client = control.Client{Directory: filepath.Join(root, "remote")}
 	ctx := context.Background()
 	switch c.name {
+	case "backup":
+		backup, err := remotestore.BackupObjects(ctx, root, c.flags["output"])
+		if err != nil {
+			return remoteprotocol.NewError("REMOTE_BACKUP_FAILED", err.Error())
+		}
+		return writeJSON(c.out, backup)
 	case "settings":
 		return c.settings()
 	case "open", "launch":
