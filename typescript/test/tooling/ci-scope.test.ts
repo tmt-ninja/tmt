@@ -1218,6 +1218,30 @@ describe('native dependency notices selection', () => {
     );
     expect(chrome).toContain('permissions:\n      contents: read');
     expect(chrome).toContain('persist-credentials: false');
+    const restore = chrome.indexOf('id: socket-cache');
+    const build = chrome.indexOf('      - name: Build the native chrome fixture');
+    const proof = chrome.indexOf('node scripts/colab-native-spec-report.mjs');
+    const save = chrome.indexOf('      - name: Save frozen socket build outputs on main');
+    expect(restore).toBeGreaterThan(0);
+    expect(build).toBeGreaterThan(restore);
+    expect(proof).toBeGreaterThan(build);
+    expect(save).toBeGreaterThan(proof);
+    const cache = chrome.slice(restore, build);
+    expect(cache).toContain(
+      "uses: actions/cache/restore@v4\n        continue-on-error: true\n        env:\n          SEGMENT_DOWNLOAD_TIMEOUT_MINS: '2'"
+    );
+    expect(cache).toContain('path: chrome-reference/rust/target');
+    expect(cache).toContain(
+      'key: colab-socket-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.version }}-${{ steps.reference.outputs.commit }}-${{ env.CARGO_PROFILE_DEV_DEBUG }}-${{ env.CARGO_INCREMENTAL }}'
+    );
+    expect(cache).not.toContain('restore-keys');
+    expect(chrome.slice(build, proof)).not.toContain('socket-cache');
+    expect(chrome.slice(save)).toContain(
+      "if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.socket-cache.outputs.cache-primary-key != '' && steps.socket-cache.outputs.cache-hit != 'true'\n        uses: actions/cache/save@v4\n        continue-on-error: true"
+    );
+    expect(chrome.slice(save)).toContain(
+      'path: chrome-reference/rust/target\n          key: ${{ steps.socket-cache.outputs.cache-primary-key }}'
+    );
     expect(chrome).toContain('--manifest-path chrome-reference/rust/Cargo.toml');
     expect(chrome).toContain('-p tmt-colab --test socket --no-run --message-format=json');
     expect(chrome).toContain(
@@ -1246,7 +1270,8 @@ describe('native dependency notices selection', () => {
     );
     expect(chrome).toContain('e2e/chrome.spec.ts --list --reporter=json');
     expect(chrome).toContain('e2e/chrome.spec.ts --workers=1 --reporter=list,json');
-    expect(chrome.trim()).not.toContain('continue-on-error');
+    // Only the socket cache restore and save can fail without failing the job.
+    expect(chrome.match(/continue-on-error/g)).toHaveLength(2);
     expect(chrome).not.toMatch(/--retries|sleep /);
     expect(chrome.indexOf('sh scripts/install-ci-rust.sh ')).toBeLessThan(
       chrome.indexOf('cargo test --locked --manifest-path chrome-reference/rust/Cargo.toml')
