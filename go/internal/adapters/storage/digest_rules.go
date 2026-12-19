@@ -217,7 +217,7 @@ func (s *Storage) DigestRules(ctx context.Context, op string, q core.DigestRuleI
 		case "show":
 			view := h.view(seat)
 			if h.Document.Rule.Trigger.Kind == "hook" && h.Document.Rule.Check.Kind == "none" {
-				if err := hookRuleStatus(r, team.ID, h, seat, view); err != nil {
+				if err := s.hookRuleStatus(r, team.ID, h, seat, view); err != nil {
 					return err
 				}
 			}

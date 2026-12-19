@@ -35,17 +35,19 @@ func prune(ctx context.Context, conn *sql.Conn, now, limit uint64) error {
 		"DELETE FROM events WHERE collected<?",
 		"DELETE FROM decisions WHERE at_ms<?",
 		"DELETE FROM timer_runs WHERE minute<?",
+		"DELETE FROM polling_events WHERE at_ms<?",
 	} {
 		if _, err := conn.ExecContext(ctx, statement, cutoff); err != nil {
 			return err
 		}
 	}
-	var eventSize, usageCount, decisionCount, timerBytes uint64
+	var eventSize, usageCount, decisionCount, timerBytes, pollBytes uint64
 	if err := conn.QueryRowContext(ctx, `SELECT
 		(SELECT COALESCE(SUM(length(inputs)),0) FROM events),
 		(SELECT COUNT(*) FROM usage_minutes),
 		(SELECT COUNT(*) FROM decisions),
-		(SELECT COALESCE(SUM(length(result)+length(rule)+96),0) FROM timer_runs)`).Scan(&eventSize, &usageCount, &decisionCount, &timerBytes); err != nil {
+		(SELECT COALESCE(SUM(length(result)+length(rule)+96),0) FROM timer_runs),
+		(SELECT COUNT(*)*256 FROM polling_events)`).Scan(&eventSize, &usageCount, &decisionCount, &timerBytes, &pollBytes); err != nil {
 		return err
 	}
 	if decisionCount > decisionRows {
@@ -55,11 +57,12 @@ func prune(ctx context.Context, conn *sql.Conn, now, limit uint64) error {
 		}
 		decisionCount = decisionRows
 	}
-	raw := timerBytes + eventSize + usageCount*usageBytes + decisionCount*decisionBytes
+	raw := pollBytes + timerBytes + eventSize + usageCount*usageBytes + decisionCount*decisionBytes
 	for raw > limit {
 		var kind int
 		var identity, checklist string
-		var sequence, size uint64
+		var sequence int64
+		var size uint64
 		var settled *uint64
 		if err := conn.QueryRowContext(ctx, `
 			SELECT kind,identity,checklist,sequence,settled,size FROM (
@@ -75,10 +78,17 @@ func prune(ctx context.Context, conn *sql.Conn, now, limit uint64) error {
 			 UNION ALL
 			 SELECT 3,'','',rowid,NULL,bytes,minute FROM
 			   (SELECT rowid,length(result)+length(rule)+96 AS bytes,minute FROM timer_runs WHERE minute<? ORDER BY minute LIMIT 1)
+			 UNION ALL
+			 SELECT 4,'','',rowid,NULL,256,at_ms FROM
+			   (SELECT rowid,at_ms FROM polling_events ORDER BY at_ms LIMIT 1)
 			) ORDER BY age,kind LIMIT 1`, now-now%60000).Scan(&kind, &identity, &checklist, &sequence, &settled, &size); err != nil {
 			return err
 		}
 		switch kind {
+		case 4:
+			if _, err := conn.ExecContext(ctx, "DELETE FROM polling_events WHERE rowid=?", sequence); err != nil {
+				return err
+			}
 		case 3:
 			if _, err := conn.ExecContext(ctx, "DELETE FROM timer_runs WHERE rowid=?", sequence); err != nil {
 				return err

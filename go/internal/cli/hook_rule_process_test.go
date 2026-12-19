@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"fmt"
+	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -46,6 +47,13 @@ func TestDigestRuleHookProcess(t *testing.T) {
 					if _, err := store.DigestRules(w.ctx, "set", q, core.IdentityID(lead), uint64(time.Now().UnixMilli())); err != nil {
 						t.Fatal(err)
 					}
+					q.Id = "poll"
+					if rev == 0 {
+						q.Rule = &core.DigestRule{Trigger: core.DigestRuleTrigger{Kind: "hook", Tool: "shell", Matcher: "polling"}}
+					}
+					if _, err := store.DigestRules(w.ctx, "set", q, core.IdentityID(lead), uint64(time.Now().UnixMilli())); err != nil {
+						t.Fatal(err)
+					}
 				}
 				set(0, true)
 				const session = "11111111-1111-4111-8111-111111111111"
@@ -66,6 +74,9 @@ func TestDigestRuleHookProcess(t *testing.T) {
 					add(fmt.Sprintf("watch-%d", i), "gh run watch 123", session)
 				}
 				add("watch-0", "gh run watch 123", session)
+				add("", "gh pr checks 123 --watch", session)
+				add("", "gh pr checks 123 --watch", session)
+				add("loop", "while true; do gh run view 42 --json status; sleep 10; done", session)
 				add("wrong", "gh run watch 123", "another-session")
 				if provider == "codex" {
 					add("shared", "gh run watch 123", session)["sharedCodex"] = true
@@ -142,6 +153,11 @@ func TestDigestRuleHookProcess(t *testing.T) {
 					t.Fatalf("launcher exit %s", status)
 				}
 				p.waitRuntimeExit(provider)
+				for _, file := range []string{".claude/settings.json", ".codex/config.toml"} {
+					if _, err := os.Lstat(filepath.Join(w.sandbox, "home", file)); !os.IsNotExist(err) {
+						t.Fatalf("unexpected provider config %s: %v", file, err)
+					}
+				}
 				var timings [2][]float64
 				for i, r := range results[1:] {
 					if r.Stdout != "" || r.ElapsedMs == nil {
@@ -173,6 +189,15 @@ func TestDigestRuleHookProcess(t *testing.T) {
 					if row["revision"] != rev || row["outcome"] != "block" || !strings.Contains(evidence, `"mode":"observe"`) || strings.Contains(encode(row), "gh run") {
 						t.Fatalf("wrong observation %d: %v", i, row)
 					}
+				}
+				history, err := sql.Open("sqlite", "file:"+filepath.Join(w.root, "digest", "history", "history.sqlite")+"?mode=ro")
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer history.Close()
+				var total, verified int
+				if err := history.QueryRowContext(w.ctx, `SELECT count(*),sum(driver=? AND matcher='polling' AND decision='would_block' AND rule LIKE '%/poll' AND at_ms>0) FROM polling_events`, provider).Scan(&total, &verified); err != nil || total != n+4 || verified != total {
+					t.Fatalf("polling observations %d verified %d: %v", total, verified, err)
 				}
 				for i, samples := range timings {
 					slices.Sort(samples)
