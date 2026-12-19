@@ -20,9 +20,10 @@ import (
 )
 
 // A backup is a folder that can take the place of the data folder's colab
-// folder, with Remote's list of the attachments beside it. Both databases are copied as they were at one moment, while people
-// go on working. Text that only the page store had then is written back in the
-// copy, as after a crash. That also shows that the copy opens with its key.
+// folder, with Remote's list of the attachments beside it. Both databases are
+// copied as they were at one moment, while people go on working. Text that only
+// the page store had then is written back in the copy, as after a crash. That
+// also shows that the copy opens with its key.
 
 const (
 	backupPath   = local + "backup"
