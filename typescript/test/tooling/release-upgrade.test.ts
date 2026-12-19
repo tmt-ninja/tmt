@@ -328,6 +328,59 @@ describe('stageRecord: the signed record of a published release (#8127)', () => 
   const write = (asset: DraftAsset, file: string) =>
     writeFileSync(file, contents.get(asset.id) ?? '');
 
+  it('downloads each shared asset once and stages independent verified files for every host', () => {
+    const directory = mkdtempSync(path.join(root, 'shared-assets-'));
+    const candidate = release('v5.0.0-alpha.9', { draft: true, targets: TARGETS });
+    const previous = withRecord('v5.0.0-alpha.8');
+    const requested: number[] = [];
+    const download = ghAssetDownloader({
+      repository: 'tmt-ninja/tmt',
+      spawn: (_, args) => {
+        const id = Number(args.at(-1)!.split('/').at(-1));
+        requested.push(id);
+        return { status: 0, stdout: Buffer.from(contents.get(id)!), stderr: Buffer.alloc(0) };
+      },
+    });
+    const plan = fetchUpgrade({
+      releases: [candidate, previous],
+      product: 'cli',
+      tag: candidate.tag_name,
+      directory,
+      download,
+    });
+    const expected = [candidate, previous].flatMap((r) => r.assets!.map((a) => a.id));
+    expect(requested.sort()).toEqual(expected.sort());
+    for (const target of TARGETS) {
+      for (const [kind, source] of [
+        ['candidate', candidate],
+        ['previous', previous],
+      ] as const) {
+        for (const asset of source.assets!) {
+          if (asset.name.endsWith('.tar.gz') && !asset.name.includes(target)) continue;
+          const file = path.posix.join(target, kind, asset.name);
+          expect(plan.files[file]).toBe(asset.digest);
+          expect(readFileSync(path.join(directory, file), 'utf8')).toBe(contents.get(asset.id));
+        }
+      }
+    }
+    const manifest = (target: string) =>
+      path.join(directory, target, 'previous', 'dist-manifest.json');
+    writeFileSync(manifest(TARGETS[0]), 'corrupt');
+    expect(readFileSync(manifest(TARGETS[1]), 'utf8')).toBe(
+      previous.tag_name + ':dist-manifest.json'
+    );
+    expect(() =>
+      stageRelease({
+        download,
+        release: previous,
+        product: 'cli',
+        target: TARGETS[1],
+        directory: mkdtempSync(path.join(root, 'corrupt-copy-')),
+      })
+    ).toThrow('dist-manifest.json of v5.0.0-alpha.8 does not match its recorded digest');
+    expect(requested).toHaveLength(expected.length);
+  });
+
   it('stages the record and its release-asset sidecar beside the archive', () => {
     const directory = mkdtempSync(path.join(root, 'record-'));
     const digests = stageRecord({
@@ -1557,6 +1610,25 @@ describe('releaseCommit', () => {
 });
 
 describe('ghAssetDownloader', () => {
+  it('keeps reads without a recorded digest independent and shares nothing across fetches', () => {
+    const directory = mkdtempSync(path.join(root, 'separate-fetches-'));
+    const spawn = vi.fn(() => ({
+      status: 0,
+      stdout: Buffer.from('record'),
+      stderr: Buffer.alloc(0),
+    }));
+    const options = { repository: 'tmt-ninja/tmt', spawn };
+    const download = ghAssetDownloader(options);
+    const record = { id: 42, name: 'tmt-release-record.json' };
+    download(record, path.join(directory, 'first'));
+    download(record, path.join(directory, 'second'));
+    expect(spawn).toHaveBeenCalledTimes(2);
+    const checked = { ...record, digest: digestOf('record') };
+    download(checked, path.join(directory, 'third'));
+    ghAssetDownloader(options)(checked, path.join(directory, 'fourth'));
+    expect(spawn).toHaveBeenCalledTimes(4);
+  });
+
   it('asks the asset endpoint for the bytes by id and writes them', () => {
     const seen: string[][] = [];
     const spawn = (_command: string, args: string[]) => {
