@@ -6311,6 +6311,9 @@ describe('browser UI gallery gate', () => {
       expect(browser).toContain(`- { suite: gallery, shard: ${shard} }`);
     expect(browser).toContain('- { suite: tui-docs, shard: 4 }');
     expect(browser).toContain("if: matrix.suite == 'tui-docs'");
+    expect(browser).toContain(
+      'run: pnpm --filter @tmt/browser-ui --fail-if-no-match test:tui-docs --fully-parallel --workers=2\n'
+    );
     expect(browser).toContain('fail-fast: false');
     expect(browser).toContain('retention-days: 7');
     expect(browser).not.toContain('continue-on-error');

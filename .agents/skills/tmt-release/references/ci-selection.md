@@ -233,7 +233,8 @@ The Colab three-engine safety net installs the pinned Playwright package union t
 `browser-ui` runs the design gallery's six computed-style audits and overlay motion checks
 in Chromium, with seeded negative controls. It is one matrix job under one gate: three gallery
 shards and a parallel TUI docs entry (`test:tui-docs`), each within the 15-minute limit,
-with fail-fast off. Shard 3 runs the docs preview width sweeps. Shards 1 and 2 exclude
+with fail-fast off. The TUI docs entry runs its single spec file across two Playwright
+workers. Each case has an isolated page and distinct capture paths. Shard 3 runs the docs preview width sweeps. Shards 1 and 2 exclude
 those sweeps with the same title pattern and split the remaining gallery tests in two.
 `browser_ui` selects `design/browser-ui/**`,
 `design/tokens/**`, the Ops oracle and CLI theme the TUI docs read at build time, and the
