@@ -92,7 +92,7 @@ func TestRetiredCloudRowsDoNotChangeListOrRetention(t *testing.T) {
 			t.Fatal(row)
 		}
 	}
-	db, err := sql.Open("sqlite", filepath.Join(c.root, "colab", "space.db"))
+	db, err := sql.Open("sqlite", filepath.Join(c.root, "colab", "space.db")+"?_pragma=busy_timeout(5000)")
 	if err != nil {
 		t.Fatal(err)
 	}

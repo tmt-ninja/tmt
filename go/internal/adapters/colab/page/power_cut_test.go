@@ -248,7 +248,7 @@ func tool(home, name string, args ...string) error {
 
 func readsWhole(t *testing.T, path string) {
 	t.Helper()
-	db, err := sql.Open("sqlite", "file:"+path+"?mode=rw")
+	db, err := sql.Open("sqlite", "file:"+path+"?mode=rw&_pragma=busy_timeout(5000)")
 	check(t, err)
 	defer db.Close()
 	var result string

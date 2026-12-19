@@ -273,7 +273,7 @@ func TestTheReleasedBuildKeepsTheCountersRight(t *testing.T) {
 
 func checkCounters(t *testing.T, root string, atLeast int) {
 	t.Helper()
-	db, err := sql.Open("sqlite", "file:"+filepath.Join(root, "colab", "space.db")+"?mode=ro")
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(root, "colab", "space.db")+"?mode=ro&_pragma=busy_timeout(5000)")
 	must(t, err)
 	defer db.Close()
 	var counted, receipts, counters, bytes int64

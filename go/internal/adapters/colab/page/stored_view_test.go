@@ -19,7 +19,7 @@ import (
 
 func (f *fixture) database(t *testing.T) *sql.DB {
 	t.Helper()
-	db, err := sql.Open("sqlite", filepath.Join(f.root, "colab", "space.db"))
+	db, err := sql.Open("sqlite", filepath.Join(f.root, "colab", "space.db")+"?_pragma=busy_timeout(5000)")
 	check(t, err)
 	t.Cleanup(func() { db.Close() })
 	return db

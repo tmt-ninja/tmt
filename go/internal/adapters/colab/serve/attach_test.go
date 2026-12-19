@@ -203,7 +203,7 @@ func TestAnAttachRefusesEveryOtherChange(t *testing.T) {
 		{"an archive", true, func(t *testing.T, f *fixture) { f.manage(t, "page.archive", object{"pageId": id(1)}) }},
 		{"a deletion", true, func(t *testing.T, f *fixture) { f.manage(t, "page.delete", object{"pageId": id(1)}) }},
 		{"a freeze", true, func(t *testing.T, f *fixture) {
-			db, err := sql.Open("sqlite", filepath.Join(f.root, "colab", "space.db"))
+			db, err := sql.Open("sqlite", filepath.Join(f.root, "colab", "space.db")+"?_pragma=busy_timeout(5000)")
 			must(t, err)
 			defer db.Close()
 			_, err = db.Exec("UPDATE streams SET frozen=1")
