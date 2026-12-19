@@ -46,8 +46,12 @@ IDs are never reused. A removed case leaves a gap.
   1. Open the same page and its Chat on two paired devices.
   2. Send an image in Chat from the first device.
   3. Create another page, then scroll to the image on the second device.
-- **Expected:** The image appears on the second device without a reload. If it cannot be read, its
-  tile says so and offers Retry; it never stays on "Opening".
+  4. On a test server that can delay image checks, reload with the image in view. Let the
+     first check time out and the next one finish. Repeat with both checks timing out.
+- **Expected:** The image appears on the second device without a reload. A single timeout
+  recovers without a click or an access denial. After two timeouts the tile offers Retry
+  and stops trying on its own. An unreadable image shows a reason and offers Retry.
+  The tile never stays on "Opening".
 
 ### QA-004 Open a long page with many comments
 
@@ -106,9 +110,13 @@ IDs are never reused. A removed case leaves a gap.
   1. Open the Design tab and select New design system.
   2. Enter a name and select Create. Note the time until the dialog closes.
   3. Open the Button page of the new system. Note the time until its examples are drawn.
+  4. Start another system with the same options and a different name. Interrupt the connection
+     during page creation. Reconnect and use Resume or Try again if offered. After reload,
+     compare the two systems' page lists.
 - **Expected:** The dialog counts the pages while it works and closes within 15 seconds. The Button
   page shows its examples within 3 seconds after it opens, and every page of the system has its
-  content.
+  content. Time the uninterrupted run only. The resumed system has the same pages in the same
+  order, each listed once with its content.
 
 ## Editing and conversation
 
@@ -229,10 +237,8 @@ IDs are never reused. A removed case leaves a gap.
 - **Steps:**
   1. Open a page while disconnected, restore the connection and retry.
   2. Compare with a page whose access has ended and one over the read limit.
-  3. In another tab, reach the Remote session limit. Free a session and reload.
 - **Expected:** A temporary interruption offers Retry and shows the technical detail separately.
   A refusal explains the access change. An oversized page offers export guidance. Both omit Retry.
-  The session notice names the limit before explaining how to close a tab or raise it.
 
 ### QA-017 Check About and compact a page
 
@@ -272,9 +278,12 @@ IDs are never reused. A removed case leaves a gap.
      through the same paired browser. Compare light and dark at 1440 and 390 px.
   2. Scroll a populated list behind the menu. Try the content next to it and the menu itself.
   3. In Work, scroll with the keyboard, tab to search, open a row and go Back.
+  4. At 901 px wide, open a populated Team dashboard. Compare the heading with the first
+     card once the page settles.
 - **Expected:** Titles start below the menu. A long title wraps clear of its tools. The menu
   stays usable and does not intercept neighbouring controls. The list scrolls independently,
-  search has a visible focus indicator and Back restores the exact position.
+  search has a visible focus indicator and Back restores the exact position. The dashboard
+  heading clears the menu and its left edge lines up with the first card.
 
 ### QA-020 Search across applications
 
@@ -345,3 +354,74 @@ IDs are never reused. A removed case leaves a gap.
   2. Decline one request, let another expire and check the result on a second owner device.
 - **Expected:** Only the owner sees the sender, exact line, destination and remaining time.
   Each request settles once. Expired requests show their outcome without answer buttons.
+
+## Devices and open pages
+
+### QA-028 Revoke a device with several tabs open
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. Pair a second browser with room for three sessions. Open one page in two tabs and
+     a different page in a third tab. Give each page a distinct passage.
+  2. Edit the first page's heading in one tab. From the other two tabs, annotate the
+     passage on each page. Check both pages on the owner device.
+  3. Revoke the second browser from the owner device and reload all three tabs.
+- **Expected:** Before revocation both copies show the new heading. Each comment stays on
+  its own page and passage. After reload all three tabs hide the content and offer Pair
+  this browser. The owner can still read both pages.
+
+### QA-029 Return to a page after reaching the device session limit
+
+- **Kind:** functional
+- **Severity:** medium
+- **Steps:**
+  1. On an isolated test machine, note the current limit with `tmt remote settings`.
+     Set `tmt remote settings sessions-per-device 2` before opening any tabs.
+  2. Open the same page twice on one paired device. Try a third tab for that page.
+     Edit the page in the first tab and check the second.
+  3. Close the second tab and reload the third. Restore the original limit after the check.
+- **Expected:** The third tab shows the limit of two, explains how to free a session,
+  links to Remote settings and suggests `tmt remote settings sessions-per-device 3`.
+  The two open tabs keep working. Reloading the third opens the edited page without
+  pairing again.
+
+### QA-030 Keep simultaneous edits on different pages through a restart
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. In a private test space, open two pages with a long edit history on two devices.
+     Record a distinctive line from each page.
+  2. Have one person append a sentence to the first page while another appends a different
+     sentence to the second. Wait for both saves and compare both devices.
+  3. Restart the test space's Colab service. Reopen both pages, edit each again and reload.
+- **Expected:** Each page retains its original line and only its own additions, once each.
+  Both devices show the same saved text before and after the restart and the final reload.
+
+### QA-031 Keep editing after a full page recovers
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. Use a disposable owner-only page prepared for automatic history recovery on its next
+     save. Record the current text, make that save and open the page as the owner.
+  2. Note the recovery date, select OK, reload and open About.
+  3. Make a second edit, save and reopen the page. Check both a page of blocks and an HTML page.
+- **Expected:** The notice appears once. About keeps the same recovery date after dismissal.
+  The original content and both edits survive, and the page stays editable.
+
+### QA-032 Type in Chat while comments are being resolved
+
+- **Kind:** performance
+- **Severity:** medium
+- **Steps:**
+  1. In Chromium, open a small test page with 30 open comments. Record a Performance trace
+     while typing `typing while background writes run, one key at a time.` in Chat.
+  2. Clear the draft. On a slow connection, send an annotation to a test agent and confirm
+     Resolve all in Comments. Reopen Chat and type the same sentence while those requests
+     finish. Record this trace too.
+  3. Repeat on a 512 KiB page. Compare the drafts and count main-thread long tasks in
+     each trace from the first key to the last.
+- **Expected:** Every draft matches the sentence exactly. Focus stays in Chat as the comments
+  settle. Each typing interval has at most two long tasks over 50 ms.
