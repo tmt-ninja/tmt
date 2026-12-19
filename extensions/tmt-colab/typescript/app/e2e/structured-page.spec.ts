@@ -4332,10 +4332,20 @@ test('a mockup keeps one frame through size changes, and drawn again reserves it
   await expect(heading('同一個框')).toBeVisible();
   await expect(mock.locator('iframe')).toHaveCount(1);
   const viewport = mock.locator('.tmt-block-mockup-viewport');
+  // The frame and stage can agree on the heading alone before the button's height report
+  // reaches the parent (#8258). Wait for the complete content to size the frame first.
+  const button = mock.frameLocator('iframe').getByRole('button');
+  await expect(button).toBeVisible();
   await expect
-    .poll(() => viewport.evaluate((node) => node.getBoundingClientRect().height))
-    .toBeGreaterThan(40);
+    .poll(() =>
+      button.evaluate(
+        () => Math.ceil(document.body.getBoundingClientRect().bottom + scrollY) === innerHeight,
+      ),
+    )
+    .toBe(true);
+  await expect.poll(settledOn(viewport)).toBe(true);
   const drawn = await viewport.evaluate((node) => node.getBoundingClientRect().height);
+  expect(drawn).toBeGreaterThan(40);
   // The same block drawn again in this session, its design system still loading: the stage
   // already stands at the height it drew, so nothing below it moves when it draws.
   await page.evaluate(async () => {
