@@ -5268,6 +5268,57 @@ for (const [width, theme] of [
 
 for (const [width, theme] of [
   [1440, 'light'],
+  [390, 'dark'],
+] as const)
+  test(`an answer that did not reach its agent says so, and Ask again sends that answer once (#8111) ${width} ${theme}`, async ({
+    page,
+  }, info) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ colorScheme: theme });
+    await page.goto(fixturePage);
+    await page.evaluate(async () => {
+      const path = '/test/structured-page-browser.tsx';
+      (await import(path)).mount('spec', { failAsks: 2 });
+    });
+    const question = page.locator(
+      '#structured-page-fixture [data-block-id="7a1c2e3f-4b5d-4e6f-8a9b-0c1d2e3f4a5b"]',
+    );
+    const failure = question.getByTestId('recipient-failure');
+    // With a recipient, the recorded answer names it.
+    const answer = (choice: string) =>
+      `Answer to “先做哪個區塊？”: ${choice}\nPage: 區塊編輯器\n@tmt-gui-lead`;
+    const recorded = () =>
+      page.evaluate(() => window.answers()).then((all) => all.map(({ body }) => body));
+    const send = async (choice: string) => {
+      await question.getByLabel(choice, { exact: true }).check();
+      await question.getByRole('button', { name: 'Send', exact: true }).click();
+      await expect(question.getByRole('button', { name: 'Change answer' })).toBeVisible();
+    };
+
+    await send('圖片');
+    await expect(failure).toContainText('tmt-gui-lead · Not delivered');
+    expect(await page.evaluate(() => window.asked)).toEqual([]);
+    await question.scrollIntoViewIfNeeded();
+    await page.mouse.move(0, 0);
+    await question.screenshot({
+      path: info.outputPath(`structured-question-${width}-${theme}-not-delivered.png`),
+    });
+
+    // A changed answer fails as well: one notice, for the answer on show.
+    await question.getByRole('button', { name: 'Change answer' }).click();
+    await send('問題');
+    await expect.poll(recorded).toEqual([answer('圖片'), answer('問題')]);
+    await expect(failure).toHaveCount(1);
+    await failure.getByRole('button', { name: 'Ask again', exact: true }).click();
+    await expect(failure).toHaveCount(0);
+    expect(await page.evaluate(() => window.asked)).toEqual([
+      { agent: 'tmt-gui-lead', comment: answer('問題') },
+    ]);
+    expect(await recorded()).toEqual([answer('圖片'), answer('問題')]);
+  });
+
+for (const [width, theme] of [
+  [1440, 'light'],
   [1440, 'dark'],
   [390, 'light'],
   [390, 'dark'],

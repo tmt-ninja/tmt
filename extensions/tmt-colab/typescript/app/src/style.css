@@ -2193,6 +2193,22 @@ p.question-history,
 .question-history {
   margin-top: 16px;
 }
+/* Under a question block's card, folded or open: who was not asked, and the retry beside it. */
+.question-undelivered > [role='status'] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--tmt-ui-space-xs);
+  margin-top: var(--tmt-ui-space-xs);
+  padding-inline: var(--tmt-ui-space-m);
+}
+.question-undelivered .notice-line {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.question-undelivered :is(.notice-line, .agent-chip, [role='alert']) {
+  color: var(--tmt-ui-color-blocked);
+}
 .question-history h3 {
   font-size: 14px;
   font-weight: 600;

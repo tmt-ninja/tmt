@@ -19,6 +19,7 @@ import {
 } from './question-registry.js';
 import { answerOf, draftOf, earlierRoundAnswers, type QuestionGroup } from './questions.js';
 import { MarkdownText } from './components/markdown-text.js';
+import { CommentSendFailures } from './comment-send-failures.js';
 import { blockAnswerChoices, blockQuestion } from './question-form.js';
 export { blockQuestion } from './question-form.js';
 import { text } from './strings.js';
@@ -140,6 +141,10 @@ export function StructuredQuestion({
   const answered =
     row.echo ??
     (row.answer ? (answerOf(question, row.answer.body) ?? row.answer.body) : pendingDisplayAnswer);
+  // The answer on show, recorded but not delivered (#8111). A changed answer leaves the failure of
+  // the one it replaced behind: asking again would send the old answer.
+  const current = row.draft.pending?.message.id ?? row.answer?.messageId;
+  const undelivered = answers.undelivered.filter((failure) => failure.message === current);
   // The form a change opens with: the answer's choices, Other text or short text (#6749).
   const given = answered === undefined ? undefined : draftOf(question, answered);
   const choices = blockAnswerChoices(question);
@@ -247,6 +252,16 @@ export function StructuredQuestion({
             : undefined
         }
       />
+      {undelivered.length > 0 && (
+        <div className="question-undelivered">
+          <CommentSendFailures
+            failures={undelivered}
+            binding={page.ask}
+            blocked={answers.disabled}
+            settled={answers.settleFailure}
+          />
+        </div>
+      )}
     </>
   );
 }

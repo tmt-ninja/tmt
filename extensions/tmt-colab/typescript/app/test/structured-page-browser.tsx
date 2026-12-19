@@ -13,6 +13,7 @@ import {
 } from '../src/block-model.js';
 import type { WorkBundleSource } from '@tmt/browser-ui/blocks';
 import type { Mark } from '../src/blocks.js';
+import type { AskBinding } from '../src/ask-panel.js';
 import type { ThreadBinding } from '../src/thread-store.js';
 import type { QuoteSelector, ThreadView } from '../src/thread-records.js';
 import type { ParentPageViewSource } from '../src/parent-page-view.js';
@@ -572,6 +573,8 @@ declare global {
     refuseBatch(kind: 'stale' | 'unavailable' | 'missing' | 'unknown', times?: number): void;
     /** The answer comments this page recorded, in order. */
     answers(): { body: string; questionId?: string }[];
+    /** With `failAsks`: the answer comments an agent was asked about, in order. */
+    asked: { agent: string; comment: string }[];
     /** The owner-only gate closes: the owner sources withhold from now on. */
     revokeOwner(): void;
     /** Links the page asked to open, in order. */
@@ -658,6 +661,8 @@ export function mount(
     questionAnswered?: string;
     /** Start with `discussionPending: true` until `window.resolveDiscussion()` is called. */
     discussionPending?: boolean;
+    /** The page can ask agents, and this many Asks fail before anything is sent (#8111). */
+    failAsks?: number;
     copyBlockLink?: boolean;
   } = {},
 ) {
@@ -960,6 +965,30 @@ export function mount(
       return { thread: ref, threadRevision: '1', message: comment.ref, messageRevision: '1' };
     },
   } as unknown as ThreadBinding;
+  window.asked = [];
+  let failAsks = options.failAsks ?? 0;
+  const ask = {
+    destinations: async () => [
+      {
+        ...destination(),
+        agent: '50000000-0000-4000-8000-000000000003',
+        agentName: 'tmt-gui-lead',
+      },
+    ],
+    async prepare({ destination: to, comment }: Parameters<AskBinding['prepare']>[0]) {
+      if (failAsks > 0) {
+        failAsks--;
+        throw new Error('The connection closed before the Ask');
+      }
+      return {
+        preview: { view: { operationId: crypto.randomUUID() } },
+        async send() {
+          window.asked.push({ agent: to.agentName, comment });
+          return { state: 'accepted', adopted: true };
+        },
+      };
+    },
+  } as unknown as AskBinding;
   // The real sandboxed renderer, as the router's mount uses it; one function for the page's life.
   // The built-in tmt GUI system ships with the app, so it needs no page behind it.
   const normalDesignSystem = pageDesignSystems({} as PageTransport);
@@ -1421,6 +1450,7 @@ export function mount(
               threads: pendingDiscussion ? undefined : pageThreads,
               discussionPending: pendingDiscussion,
               discussion,
+              ...(options.failAsks !== undefined && { ask }),
               blocked: false,
               ...(options.recipients && {
                 metadata: {
