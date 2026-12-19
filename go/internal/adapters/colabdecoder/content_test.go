@@ -350,6 +350,45 @@ func TestRebuildReplacedContent(t *testing.T) {
 	}
 }
 
+// The initial writer releases both forms. Neither may rely on the other to
+// reconstruct the page, and both must put later edits at the same clocks.
+func TestBaselineAndInitialChunksReplayTheSameBlocks(t *testing.T) {
+	source := []byte(strings.Repeat("old", 800))
+	blocks := object{"00000000-0000-4000-8000-000000000001": object{
+		"type": "paragraph", "parent": "root", "pos": "a1", "props": object{},
+		"text": object{"s": strings.Repeat("🎈abc", 500), "marks": []any{}},
+	}}
+	want := object{"html": string(source), "meta": object{"title": "Page", "pageType": "blocks"}, "blocks": blocks}
+	frame := marshaled(t, object{
+		"version": 1, "title": "Page", "source": url64.EncodeToString(source), "source_digest": sum64(source),
+		"action": object{"mode": "produce", "blocks": blocks, "chunk_bytes": 1024},
+	})
+	var out bytes.Buffer
+	if err := contentCommand("baseline", bytes.NewReader(frame), &out, false); err != nil {
+		t.Fatal(err)
+	}
+	reply, err := parseFrame(out.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	chunks, err := decodedList(reply["chunks"], 200, MaxStateBytes)
+	if err != nil || len(chunks) < 2 {
+		t.Fatal("expected several chunks", err)
+	}
+	update, err := decodedList([]any{reply["update"]}, 1, MaxStateBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fromChunks, a, err := contentDoc(chunks)
+	if err != nil || !reflect.DeepEqual(a, want) {
+		t.Fatal("chunk replay", err)
+	}
+	fromUpdate, b, err := contentDoc(update)
+	if err != nil || !reflect.DeepEqual(b, want) || !maps.Equal(fromChunks.StateVector(), fromUpdate.StateVector()) {
+		t.Fatal("baseline replay or clocks", err)
+	}
+}
+
 // A converted page holds its old source beside its blocks. The largest one
 // still makes one baseline, within the production deadline and memory limit,
 // from updates that each keep the single-update cap.

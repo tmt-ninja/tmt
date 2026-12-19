@@ -10,6 +10,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 	"io"
 	"os"
+	"reflect"
 	"unicode/utf8"
 )
 
@@ -104,6 +105,7 @@ func baselineCommand(req object) (object, error) {
 		return nil, ErrInvalidInput
 	}
 	var update []byte
+	var produced object
 	reply := object{}
 	switch action["mode"] {
 	case "produce":
@@ -134,12 +136,18 @@ func baselineCommand(req object) (object, error) {
 			}
 			chunk = int(n)
 		}
-		updates, err := changeContent(d, nil, before, view, chunk)
-		if err != nil {
-			return nil, err
-		}
+		// Replay each representation we release. InitialUpdates returns the
+		// chunks too. For a baseline alone, build the same bounded steps but
+		// check the complete page against the final update's replay below.
+		produced = view
 		if action["chunk_bytes"] != nil {
+			updates, err := changeContent(d, nil, before, view, chunk)
+			if err != nil {
+				return nil, err
+			}
 			reply["chunks"] = encodedList(updates)
+		} else if _, err := contentUpdates(d, true, before, view, chunk); err != nil {
+			return nil, err
 		}
 		update, err = canonicalUpdate(crdt.EncodeStateAsUpdateV1(d, nil))
 		if err != nil {
@@ -158,7 +166,7 @@ func baselineCommand(req object) (object, error) {
 		return nil, ErrInvalidInput
 	}
 	_, view, err := contentDoc([][]byte{update})
-	if err != nil || asObject(view["meta"])["title"] != title {
+	if err != nil || asObject(view["meta"])["title"] != title || produced != nil && !reflect.DeepEqual(view, produced) {
 		return nil, ErrRejected
 	}
 	text := []byte(view["html"].(string))

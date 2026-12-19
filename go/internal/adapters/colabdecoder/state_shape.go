@@ -2,7 +2,6 @@ package colabdecoder
 
 import (
 	"slices"
-	"unicode/utf16"
 
 	"github.com/reearth/ygo/encoding"
 )
@@ -191,7 +190,7 @@ func scanContent(d *encoding.Decoder, tag byte, item *scannedItem) (uint64, erro
 			return 0, ErrRejected
 		}
 		item.isString = true
-		length := uint64(len(utf16.Encode([]rune(text))))
+		length := uint64(utf16Len(text))
 		if length == 0 {
 			return 0, ErrRejected
 		}
