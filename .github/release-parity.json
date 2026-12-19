@@ -396,7 +396,7 @@
           "id:failure",
           "name:Fail a release the proof cannot run for"
         ],
-        "sha256": "d53025274f35b36b797e8c719dd4a23ab5ebc081633401e4e084fc258b566032",
+        "sha256": "4eda482bf414108ce3f05bf4c7168de9be1c1890c975f8790ecf9dee7f9f02d4",
         "mainPush": [
           {
             "workflow": "release-rehearsal.yml",

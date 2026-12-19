@@ -1486,25 +1486,37 @@ describe('rehearsal upgrade proof and the publishing upgrade call', () => {
     expect(prove).not.toContain('cargo test');
   });
 
-  it('keeps the same jobs running and the same outputs consumed on the publication path', () => {
+  it('avoids an empty diagnostic job only after a successful three-host upgrade', () => {
+    const conclude = job(proveWf, 'conclude');
+    expect(conclude).toContain('needs: prove');
+    const condition = ifOf(conclude);
+    for (const outcome of ['proved', 'nothing', 'predates', '']) {
+      for (const result of ['success', 'failure', 'skipped', 'cancelled']) {
+        for (const reason of ['', 'fetch evidence']) {
+          const inputs = { outcome, 'fetch-reason': reason };
+          const needs = { prove: { result } };
+          const empty = outcome === 'proved' && result === 'success' && reason === '';
+          expect(evaluate(condition, { inputs, needs })).toBe(!empty);
+          expect(evaluate(condition, { inputs, needs, cancelled: true })).toBe(false);
+        }
+      }
+    }
+  });
+
+  it('preserves upgrade proof admission and publication outputs', () => {
     const call = ifOf(job(upgradeWf, 'prove'));
     const proveIf = ifOf(job(proveWf, 'prove'));
-    const concludeIf = ifOf(job(proveWf, 'conclude'));
     for (const fetchResult of ['success', 'failure', 'skipped', 'cancelled']) {
       for (const cancelled of [false, true]) {
         for (const outcome of ['proved', 'nothing', 'predates']) {
           const needs = { fetch: { result: fetchResult, outputs: { outcome } } };
           const callRuns = evaluate(call, { cancelled, needs });
-          // Before: prove ran when fetch succeeded and proved; conclude ran unless cancelled after a
-          // successful fetch. After: the call runs under the old conclude condition, and the stages
-          // apply the old prove condition to the outcome handed over.
-          const oldConclude = !cancelled && fetchResult === 'success';
-          expect(callRuns, `${fetchResult}/${cancelled}/${outcome}`).toBe(oldConclude);
+          expect(callRuns, `${fetchResult}/${cancelled}/${outcome}`).toBe(
+            !cancelled && fetchResult === 'success'
+          );
           if (!callRuns) continue;
           const inputs = { outcome };
           expect(evaluate(proveIf, { inputs })).toBe(outcome === 'proved');
-          // Before and after, a prove failure or skip never stops conclude from running.
-          expect(evaluate(concludeIf, { cancelled, inputs })).toBe(!cancelled);
         }
       }
     }

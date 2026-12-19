@@ -498,8 +498,9 @@ floor and driving CLI still come from published releases only, and a synthetic c
 newer than the newest published release or the fetch fails. The same proof stages
 (`native-release-upgrade-prove.yml`) then run on the three hosts, including the CLI adapter
 acceptance. The write-token `fetch` of `native-release-upgrade.yml` is called only by the publication
-bundle on main, so a pull request can only reach the local fetch; the publication path's upgrade
-job keeps its jobs and outputs (`release-workflow.test.ts` evaluates the conditions).
+bundle on main, so a pull request can only reach the local fetch. Both paths omit the diagnostic
+job only when the fetch reports `proved` with an empty reason and the three-host matrix succeeds.
+Otherwise it still reports failures and rejects `predates` unless the run was cancelled.
 
 **Rehearsal publication gates.** The same rehearsal runs `gates-dry` in the prepare workflow:
 `publication-gates.mjs dry --product P --tag <synthetic tag> --sha <candidate> [--on-main]` evaluates
