@@ -1,0 +1,39 @@
+name: Check out an independent release source
+description: Reuse the tooling commit locally for a depth-one cut at the same SHA.
+inputs:
+  ref:
+    description: Exact release commit
+    required: true
+  path:
+    description: Separate source directory under the workspace
+    required: true
+  fetch-depth:
+    description: Use zero when declaration discovery needs all tags and history
+    default: '1'
+runs:
+  using: composite
+  steps:
+    - name: Clone the already checked out cut
+      if: inputs.ref == github.sha && inputs.fetch-depth == '1'
+      shell: bash
+      working-directory: ${{ github.workspace }}
+      env:
+        CUT: ${{ inputs.ref }}
+        DEST: ${{ inputs.path }}
+      run: |
+        set -euo pipefail
+        [[ "$DEST" == build-source || "$DEST" == release-source ]]
+        [[ ! -e "$DEST" && ! -L "$DEST" ]]
+        test "$(git rev-parse HEAD)" = "$CUT"
+        # Each injection owns its worktree, index and objects. Never copy untracked build output.
+        git clone --quiet --no-hardlinks --no-checkout . "$DEST"
+        git -C "$DEST" checkout --quiet --detach "$CUT"
+        git -C "$DEST" remote remove origin
+        test "$(git -C "$DEST" rev-parse HEAD)" = "$CUT"
+    - uses: actions/checkout@v4
+      if: inputs.ref != github.sha || inputs.fetch-depth != '1'
+      with:
+        persist-credentials: false
+        ref: ${{ inputs.ref }}
+        path: ${{ inputs.path }}
+        fetch-depth: ${{ inputs.fetch-depth }}

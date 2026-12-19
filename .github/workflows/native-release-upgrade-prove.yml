@@ -77,9 +77,8 @@ jobs:
           persist-credentials: false
           ref: ${{ github.sha }}
       # Candidate data and adapter acceptance stay at the release commit on reruns.
-      - uses: actions/checkout@v4
+      - uses: ./.github/actions/checkout-release-source
         with:
-          persist-credentials: false
           ref: ${{ inputs.sha }}
           path: release-source
       - name: Set up Node.js and pnpm

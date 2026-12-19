@@ -64,15 +64,13 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
-      - uses: actions/checkout@v4
+      - uses: ./.github/actions/checkout-release-source
         with:
-          persist-credentials: false
           ref: ${{ inputs.sha || github.sha }}
           path: build-source
       # Assemble against an independent copy of the cut, including its skills inventory.
-      - uses: actions/checkout@v4
+      - uses: ./.github/actions/checkout-release-source
         with:
-          persist-credentials: false
           ref: ${{ inputs.sha || github.sha }}
           path: release-source
           # Tagless extensions select from local ancestry. Frozen cuts read the exact
@@ -364,9 +362,8 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
-      - uses: actions/checkout@v4
+      - uses: ./.github/actions/checkout-release-source
         with:
-          persist-credentials: false
           ref: ${{ inputs.sha || github.sha }}
           path: release-source
       - name: Set up Node.js and pnpm

@@ -78,6 +78,7 @@ describe('release rehearsal selection', () => {
     '.github/workflows/native-release-upgrade.yml',
     '.github/workflows/native-release-upgrade-prove.yml',
     '.github/workflows/release-rehearsal.yml',
+    '.github/actions/checkout-release-source/action.yml',
     '.github/actions/inject-release-version/action.yml',
     '.github/actions/setup-tooling/action.yml',
     '.github/actions/setup-go-toolchain/action.yml',

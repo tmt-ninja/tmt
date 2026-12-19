@@ -88,6 +88,11 @@ check against the final manifest, the CLI schema export, and the executable form
 (`file`; on macOS `lipo -archs`, `otool -hv`, `codesign --verify --strict` and the Go linker's
 ad-hoc signature).
 
+Build, assembly, verification and upgrade use independent source checkouts. For a
+depth-one cut at the tooling SHA, `checkout-release-source` clones the local Git
+objects without hard links and detaches at the exact cut. Other commits and
+full-history declaration reads use GitHub checkout with credential persistence disabled.
+
 **Release rehearsal.** `release-rehearsal.yml` runs it on each main push, never for a pull
 request or merge group, and apart from `ci.yml` so main verification never waits on macOS
 (#2547). A push rehearses over its `before..sha` diff:
