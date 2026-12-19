@@ -226,6 +226,7 @@ export interface StructuredPageProps {
     caret: number;
     version: number;
     from?: string;
+    draw?(): { readonly text: string; readonly caret: number } | undefined;
   };
   /** The person focused a text block. */
   /** A click starts editing a text block, with the caret at `at` (a scalar offset) when the click
@@ -2147,6 +2148,7 @@ function Table({
                 caret={editing.caret}
                 version={editing.version}
                 from={editing.from}
+                draw={editing.draw}
                 onTyped={(text, caret) => onTyped?.(row.id, text, caret)}
                 onKey={(event, text) => onCellKey?.(event, text) ?? false}
               />
@@ -2233,6 +2235,7 @@ function Content({
       caret={editing.caret}
       version={editing.version}
       from={editing.from}
+      draw={editing.draw}
       placeholder={placeholder}
       onTyped={(value, caret) => onTyped?.(block.id, value, caret)}
       onKey={(event, value, caret, range) => onKey?.(block.id, event, value, caret, range) ?? false}

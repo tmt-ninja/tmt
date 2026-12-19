@@ -164,6 +164,7 @@ type peer struct {
 	gone           <-chan struct{} // the read loop ended
 	partial        *transfer
 	commitPosition bool
+	pageStore      bool       // it can join a page of the page store
 	reader         string     // a reader session's principal; such a peer only reads
 	joined         joinedPage // of the document lane
 }
@@ -213,8 +214,11 @@ func (s *Server) upgrade(w http.ResponseWriter, r *http.Request, device colabsto
 	}
 	p := &peer{server: s, conn: conn, device: device, reader: reader, acks: make(chan frame, frameWindow), objects: mountedObjects{origin: r.Header.Get("Tmt-Origin")}, mintBatch: conn.Subprotocol() == mintBatchProtocol}
 	for _, offered := range strings.Split(r.Header.Get("Sec-WebSocket-Protocol"), ",") {
-		if strings.TrimSpace(offered) == "colab-commit-position-v1" {
+		switch strings.TrimSpace(offered) {
+		case "colab-commit-position-v1":
 			p.commitPosition = true
+		case pageStoreProtocol:
+			p.pageStore = true
 		}
 	}
 	s.peers[p] = true

@@ -18,6 +18,17 @@ import (
 // gets the page, then every change in order, its own included. See "The page
 // store" in colab-v1.md.
 
+// A tab offers this protocol if it can join.
+const pageStoreProtocol = "colab-page-store-v1"
+
+// offerPage asks a tab to join its page, once it has what was signed so far.
+func (p *peer) offerPage(sc scope) error {
+	if !p.pageStore || p.server.owner.Pages == nil {
+		return nil
+	}
+	return p.send(sc, "page-ready", object{})
+}
+
 // pageJoined answers a join. A page without a store of its own has only Stored
 // false, and the tab goes on with the signed updates.
 type pageJoined struct {
@@ -114,7 +125,7 @@ func (p *peer) changePage(ctx context.Context, f frame) error {
 	refusal := object{"number": number(c.Number), "code": "COLAB_UNAVAILABLE"}
 	switch {
 	case errors.As(err, &refused):
-		refusal["code"], refusal["reason"] = refused.Code, refused.Reason
+		refusal["code"], refusal["message"] = refused.Code, refused.Error()
 	case errors.Is(err, pageowner.ErrTooOld), errors.Is(err, pageowner.ErrClosed), errors.Is(err, pageowner.ErrUnknown):
 		p.end() // it comes back and gets the page
 		return nil

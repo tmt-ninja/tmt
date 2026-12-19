@@ -27,7 +27,7 @@ func (p *peer) catchup(ctx context.Context, f frame, epoch uint64) error {
 			return colabstore.ErrDenied
 		}
 		p.subscribed = true
-		return nil
+		return p.offerPage(f.scope)
 	}
 	positions, err := p.cursors(ctx, f, epoch)
 	if err != nil {

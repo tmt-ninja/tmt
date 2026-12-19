@@ -22,6 +22,7 @@ import { jsonResponse, type Registration } from './registration.js';
 import type { ReaderLink } from './reader-link.js';
 import { deriveReaderKeys } from './reader-keys.js';
 import { PageAnswer, sendEditRequest, type EditOutcome } from './link-edit.js';
+import { PageChannel } from './page-channel.js';
 import type { PageView } from './transport.js';
 import { memoryRecords, Writer } from './writer.js';
 
@@ -67,6 +68,7 @@ export class ReaderSession {
   #failures = 0;
   /** The source of the latest page the connection admitted, which a sent edit waits to see change. */
   readonly #page = new PageAnswer();
+  readonly #texts = new PageChannel(true);
   /** Sends this link device's edit requests; created by its first edit. */
   #writer: Writer | null = null;
   #metadata?: MetadataRequests;
@@ -224,6 +226,11 @@ export class ReaderSession {
         },
         resolve,
         ['colab-sync-v2', `colab-reader-v1.${encodeBinary(token)}`],
+        false,
+        undefined,
+        false,
+        undefined,
+        this.#texts,
       );
     });
     token.fill(0);
@@ -300,6 +307,7 @@ export class ReaderSession {
   }
   close() {
     this.#closed = true;
+    this.#texts.close();
     this.#metadata?.end();
     this.#writer?.close();
     this.#writer = null;

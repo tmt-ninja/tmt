@@ -281,6 +281,8 @@ export interface BlockTextEditorProps {
   /** The text the editor showed when `text` was made; keys taken since merge onto `text`. Absent
    * when the editor opens on `text`. */
   from?: string;
+  /** The latest text and caret, asked for when the editor draws; `text` may be a little older. */
+  draw?(): { readonly text: string; readonly caret: number } | undefined;
   /** The person typed: the editor's text and caret now. */
   textFits?(value: string): boolean;
   maxBytes?: number;
@@ -323,6 +325,7 @@ function Editor({
   caret,
   version,
   from,
+  draw,
   onTyped,
   textFits,
   maxBytes = BLOCK_TEXT_BYTES,
@@ -418,15 +421,18 @@ function Editor({
     // Initial text and the explicit focus on mount share the same Lexical update.
     const initial = shownTexts.current.editor !== editor;
     const seen = initial ? new Set<string>() : shownTexts.current.texts;
-    const { late, shown, texts } = textRedraw(seen, now, from, text);
+    const latest = draw?.();
+    const { late, shown, texts } = latest
+      ? { late: false, shown: latest.text, texts: new Set([latest.text]) }
+      : textRedraw(seen, now, from, text);
     shownTexts.current = { editor, texts };
     if (now === shown) return;
-    pageText.current = text;
+    pageText.current = latest ? shown : text;
     editor.update(
       () =>
         late
           ? $replace(shown, undefined, caretThrough(now, shown, at))
-          : $replace(text, displayMarks, caret),
+          : $replace(shown, shown === text ? displayMarks : undefined, latest?.caret ?? caret),
       { tag: pageUpdateTags(editor, initial) },
     );
     // Only a new text from the page moves the caret; the caret alone never does.

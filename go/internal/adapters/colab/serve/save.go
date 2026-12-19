@@ -372,6 +372,15 @@ func (p *peer) commitEdit(ctx context.Context, f frame, e *preparedEdit, reply f
 		return reply(result)
 	}
 	e.committed = true
+	if f.Action == "page.convert" { // from here on it is a page of blocks
+		defer func() {
+			for q := range s.peers {
+				if q.scope == f.scope && q.subscribed && q.offerPage(f.scope) != nil {
+					q.conn.CloseNow()
+				}
+			}
+		}()
+	}
 	// The next CLI edit can start as soon as the browser sees a save's receipt.
 	combined := func() {}
 	if f.Type == "save" {
