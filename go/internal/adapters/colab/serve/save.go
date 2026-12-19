@@ -369,13 +369,17 @@ func (p *peer) commitEdit(ctx context.Context, f frame, e *preparedEdit, reply f
 		return reply(result)
 	}
 	e.committed = true
-	// The next CLI edit can start as soon as the browser sees the receipt.
+	// The next CLI edit can start as soon as the browser sees a save's receipt.
 	combined := func() {}
 	if f.Type == "save" {
 		combined = s.combineLocal(ctx, f.Page)
 	}
 	err = reply(result)
 	s.announce(ctx, e.pub)
+	if f.Type != "save" {
+		// While someone types, the receipt does not wait for this.
+		combined = s.combineLocal(ctx, f.Page)
+	}
 	combined()
 	return err
 }

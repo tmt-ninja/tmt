@@ -123,6 +123,17 @@ IDs are never reused. A removed case leaves a gap.
 - **Expected:** The heading keeps its final title. The draft keeps its text and recipient until
   Send. After reload there is one message and one reply.
 
+### QA-027 Type for a long time without a pause
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. Open a page of blocks in two tabs of a private test space.
+  2. Type in one block for five minutes without stopping for long. Edit another block in the
+     second tab meanwhile.
+- **Expected:** No edit is refused as too many changes. Both tabs show the same text at the end,
+  and after a reload.
+
 ### QA-010 Recover from a refused Chat send
 
 - **Kind:** functional

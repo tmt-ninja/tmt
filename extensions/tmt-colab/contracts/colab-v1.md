@@ -2030,9 +2030,10 @@ pair atomically prunes both covered prefixes and superseded unpinned checkpoints
 After a prune commits, the local Store best-effort returns up to 64 free SQLite pages
 to disk with incremental vacuum; reclaim failure never fails or rolls back the write.
 
-CLI writes and HTML saves combine the serve's own tail as they land; block edits from the browser do
-not. The serve therefore also cleans idle pages, one page a minute at most and without requiring an
-object channel. A page is idle after five minutes with no write, or after an hour while it holds an
+Every edit the serve commits combines its own tail once that is due: a CLI write or an HTML save
+before its receipt, any other browser edit after it. Typing without a pause therefore does not fill
+the page's limit of recent changes. The serve also cleans idle pages, one page a minute at most and
+without requiring an object channel. A page is idle after five minutes with no write, or after an hour while it holds an
 unreleased edit lock. The visit reads the page and prepares its changes on a decoder of its own with
 no lock held. The serving path's locks cover only each commit, whose equality guard and publication
 fence refuse a page that moved or was shared meanwhile; a later visit tries again. It compacts only
