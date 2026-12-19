@@ -348,8 +348,8 @@ func TestOnlyAPageNobodyElseCanReadIsCleaned(t *testing.T) {
 			_, err := b.AdvanceEpoch(t.Context(), b.read(t), b.next(), 2)
 			check(t, err)
 		},
-		"cloud copy": func(t *testing.T, b *board) {
-			exec(t, b, "INSERT INTO cloud_page_rows VALUES (?,'1',0)", b.page)
+		"pinned checkpoint": func(t *testing.T, b *board) {
+			exec(t, b, "UPDATE checkpoints SET pinned=1 WHERE page=? AND namespace='content'", b.page)
 		},
 		"another writer": func(t *testing.T, b *board) {
 			p, err := b.PrepareContent(t.Context(), b.read(t), b.other, b.next(), colabdecoder.ContentEdit{Structured: Object{"kind": "title", "action": "page.title", "body": Object{"title": "Theirs"}, "attribution": Object{"writerId": b.other.ID, "timeMs": json.Number("1")}}})
@@ -360,9 +360,22 @@ func TestOnlyAPageNobodyElseCanReadIsCleaned(t *testing.T) {
 	filled := func(t *testing.T) *board {
 		b := newBoard(t)
 		b.edit(t, 1, insert(2000, "kept"), insert(2001, strings.Repeat("gone", 5000)))
+		_, err := b.Compact(t.Context(), b.read(t), b.local, b.local.ID)
+		check(t, err)
 		b.edit(t, 1, remove(2001))
 		return b
 	}
+	// What a formerly synced page still has on record holds nothing: cloud
+	// publishing is gone, and no reader catches up from a cloud copy.
+	t.Run("formerly synced", func(t *testing.T) {
+		t.Parallel()
+		b := filled(t)
+		exec(t, b, "INSERT INTO cloud_page_rows VALUES (?,'1',0)", b.page)
+		exec(t, b, "INSERT INTO cloud_publications VALUES (?,'1',?,zeroblob(32),'owner','1','1')", b.page, b.local.ID)
+		if !b.clean(t, 2+week) || stored(b.read(t)) > 2000 {
+			t.Fatal("a retired cloud record keeps deleted text")
+		}
+	})
 	for name, block := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -377,6 +390,13 @@ func TestOnlyAPageNobodyElseCanReadIsCleaned(t *testing.T) {
 			}
 			if !reflect.DeepEqual(before.Content, b.read(t).Content) {
 				t.Fatal("changed the page")
+			}
+			// The owner's discard and a full page's recovery share the rule, but a
+			// member does not hold them yet (#8124).
+			v := b.read(t)
+			err := b.DiscardHistory(t.Context(), v, b.local, 2)
+			if errors.Is(err, ErrHistoryBlocked) == (name == "member") || b.read(t).Revision != v.Revision {
+				t.Fatal("discard", err)
 			}
 		})
 	}
@@ -396,7 +416,7 @@ func TestOnlyAPageNobodyElseCanReadIsCleaned(t *testing.T) {
 			if _, _, err := b.Store.PublishPurge(t.Context(), b.Key, p.base, p.job, p.packet); !errors.Is(err, colabstore.ErrConflict) && !errors.Is(err, colabstore.ErrStaleEpoch) {
 				t.Fatal("purged a page that was just shared", err)
 			}
-			if name != "cloud copy" { // its check reads the row again and only merges
+			if name != "pinned checkpoint" { // its check reads the pin again and only merges
 				if _, err := b.Compact(t.Context(), v, b.local, b.local.ID); !errors.Is(err, colabstore.ErrConflict) {
 					t.Fatal("collected a page that was just shared", err)
 				}

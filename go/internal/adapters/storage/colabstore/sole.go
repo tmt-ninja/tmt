@@ -5,11 +5,34 @@ import (
 	"database/sql"
 )
 
+// HistoryKept reports whether a page must keep its stored history whoever
+// asks: it is not writable, public, shared by link, past its first epoch, or
+// has a pinned content checkpoint. The automatic cleanup, the owner's
+// discard and the recovery of a full page share this rule.
+func (s *Store) HistoryKept(ctx context.Context, p *PageSnapshot) (bool, error) {
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	return historyKept(ctx, tx, p)
+}
+
+func historyKept(ctx context.Context, tx *sql.Tx, p *PageSnapshot) (bool, error) {
+	policy := p.Authority.Policy
+	if p.Frozen || !policy.Writable() || policy.Public || policy.Link || policy.Epoch != 1 || len(p.Baseline) > 0 {
+		return true, nil
+	}
+	var pinned bool
+	err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM checkpoints WHERE page=? AND namespace='content' AND pinned=1 AND payload IS NOT NULL)", p.Authority.Page).Scan(&pinned)
+	return pinned, err
+}
+
 // SoleAccess reports whether no one but the owner can read the page and
-// nothing else depends on its stored history, so deleted content may be
-// dropped for good: the page is writable, private, without a link or another
-// member, still on its first epoch, and has no cloud copy or pinned content
-// checkpoint. The caller checks who wrote the content.
+// nothing depends on its stored history, so deleted content may be dropped
+// for good without asking: HistoryKept does not hold it, and there is no link
+// or other member. A full page shared with a member still recovers (#8124).
+// The caller checks who wrote the content.
 func (s *Store) SoleAccess(ctx context.Context, p *PageSnapshot) (bool, error) {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
@@ -21,9 +44,6 @@ func (s *Store) SoleAccess(ctx context.Context, p *PageSnapshot) (bool, error) {
 
 func soleAccess(ctx context.Context, tx *sql.Tx, p *PageSnapshot) (bool, error) {
 	a := p.Authority
-	if p.Frozen || !a.Policy.Writable() || a.Policy.Public || a.Policy.Link || a.Policy.Epoch != 1 || len(p.Baseline) > 0 {
-		return false, nil
-	}
 	for _, kind := range []string{"member", "link"} {
 		for _, principal := range a.PagePrincipals(kind) {
 			if !principal.Revoked && (kind == "link" || principal.ID != a.Head.OwnerMember.ID) {
@@ -31,11 +51,8 @@ func soleAccess(ctx context.Context, tx *sql.Tx, p *PageSnapshot) (bool, error) 
 			}
 		}
 	}
-	var held bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM cloud_page_rows WHERE page=?1) OR
- EXISTS(SELECT 1 FROM cloud_publications WHERE page=?1) OR
- EXISTS(SELECT 1 FROM checkpoints WHERE page=?1 AND namespace='content' AND pinned=1 AND payload IS NOT NULL)`, a.Page).Scan(&held)
-	return !held, err
+	kept, err := historyKept(ctx, tx, p)
+	return !kept, err
 }
 
 // fenceSole repeats the check inside the transaction that drops content, so

@@ -30,29 +30,61 @@ func TestCapacityRecoveryAndReclaimKeepThePageEditable(t *testing.T) {
 		source = next
 		return out
 	}
-	// Compaction frees old text by itself unless something else depends on it.
-	// Record a cloud copy, so the page fills.
+	write := func(next string) error {
+		t.Helper()
+		lines := strings.Count(source, "\n") + 1
+		c.stdin = strings.NewReader(next)
+		return c.local(t.Context(), []string{"page", "patch", id, "--lines", fmt.Sprintf("1:%d", lines), "--range-sha256", fmt.Sprintf("%x", sha256.Sum256([]byte(source))), "--file", "-"})
+	}
+	// Compaction frees old text by itself unless something depends on it. Pin a
+	// content checkpoint, so the page keeps its history and fills.
 	db, err := sql.Open("sqlite", filepath.Join(c.root, "colab", "space.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err := db.Exec("INSERT INTO cloud_page_rows VALUES (?,'1',0)", id); err != nil {
-		t.Fatal(err)
+	pin := func(pinned bool) int64 {
+		t.Helper()
+		result, err := db.Exec("UPDATE checkpoints SET pinned=?1 WHERE page=?2 AND namespace='content' AND payload IS NOT NULL", pinned, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n, err := result.RowsAffected()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	// A page that was synced to the retired cloud recovers like any other.
+	for _, record := range []string{"INSERT INTO cloud_page_rows VALUES (?,'1',0)", "INSERT INTO cloud_publications VALUES (?,'1','writer',zeroblob(32),'owner','1','1')"} {
+		if _, err := db.Exec(record, id); err != nil {
+			t.Fatal(err)
+		}
 	}
 	revision := func(n int) string {
 		payload := sha3.SumSHAKE256([]byte(fmt.Sprint(n)), 337_500)
 		return fmt.Sprintf("<p>Capacity fixture revision %d</p><pre>%s</pre>", n, base64.StdEncoding.EncodeToString(payload))
 	}
-	var reclaimed any
-	for n := 0; n < 20 && reclaimed == nil; n++ {
-		reclaimed = replace(revision(n))["historyReclaimedAtMs"]
+	full, held := "", false
+	for n := 0; n < 20 && full == ""; n++ {
+		next := revision(n)
+		if err := write(next); held && errors.Is(err, page.ErrCompressedCapacity) {
+			full = next
+			break
+		} else if err != nil {
+			t.Fatal("a full page that keeps its history", err)
+		}
+		source, held = next, held || pin(true) > 0
 	}
-	if reclaimed == nil {
-		t.Fatal("writes past the page limits never reclaimed history")
+	if full == "" {
+		t.Fatal("the page never filled")
 	}
-	if _, err := db.Exec("DELETE FROM cloud_page_rows"); err != nil {
-		t.Fatal(err)
+	if blocked, _ := run("page", "reclaim", id, "--dry-run")["historyPreview"].(object)["blocked"].(string); !strings.Contains(blocked, "is pinned") {
+		t.Fatal("preview", blocked)
+	}
+	pin(false)
+	if replace(full)["historyReclaimedAtMs"] == nil {
+		t.Fatal("a write past the page limit did not recover")
 	}
 	// From here the page frees its own old text and stays under the limit.
 	for n := range 20 {
@@ -75,13 +107,11 @@ func TestCapacityRecoveryAndReclaimKeepThePageEditable(t *testing.T) {
 	}
 	// Hold one replaced revision behind the page, so a discard has it to free.
 	// It does not compress, so it frees at least the bytes it was made from.
-	if _, err := db.Exec("INSERT INTO cloud_page_rows VALUES (?,'1',0)", id); err != nil {
-		t.Fatal(err)
+	if pin(true) == 0 {
+		t.Fatal("nothing to pin")
 	}
 	replace(revision(200))
-	if _, err := db.Exec("DELETE FROM cloud_page_rows"); err != nil {
-		t.Fatal(err)
-	}
+	pin(false)
 	if err := c.local(t.Context(), []string{"page", "reclaim", id, "--discard-content-history"}); err == nil || err.Error() != "COLAB_CONFIRMATION_REQUIRED" {
 		t.Fatal(err)
 	}

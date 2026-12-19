@@ -18,8 +18,8 @@ import (
 //go:embed page_usage.sql
 var pageUsageSQL string
 
-// pageUsage is what a page's limits count, apart from its baselines and cloud
-// publications, which are few.
+// pageUsage is what a page's limits count, apart from its baselines, which
+// are few.
 type pageUsage struct {
 	receipts, receiptBytes, checkpointBytes, operations, operationBytes int64
 }

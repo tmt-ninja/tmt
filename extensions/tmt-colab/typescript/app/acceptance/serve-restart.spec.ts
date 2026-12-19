@@ -118,21 +118,39 @@ async function verifyRecoveryAudit(page: Page, recoveredAt: number) {
   await page.getByRole('button', { name: `Close ${text.aboutPage}`, exact: true }).click();
 }
 
-/** Runs `fill` while the page has a cloud copy on record. The serve frees the old text of a page only
- * its owner reads (#8101), so without one these writes would never reach the page's limit. */
-function keepingHistory<T>(world: AcceptanceWorld, pageId: string, fill: () => T): T {
-  const change = (sql: string) => {
+/** Writes revisions until the page is full, and returns the time of the recovery that the last one
+ * then gets. The serve frees the old text of a page only its owner reads (#8101), so the page keeps
+ * its history through a pinned checkpoint while it fills. Full and pinned, it refuses the write. */
+function fillAndRecover(
+  world: AcceptanceWorld,
+  pageId: string,
+  revisions: number,
+  write: (revision: number) => { historyReclaimedAtMs?: number },
+): number {
+  const pin = (pinned: 0 | 1) => {
     const db = new DatabaseSync(path.join(world.dataRoot, 'colab', 'space.db'), { timeout: 5_000 });
     try {
-      expect(db.prepare(sql).run(pageId).changes).toBe(1);
+      return db
+        .prepare(
+          "UPDATE checkpoints SET pinned=? WHERE page=? AND namespace='content' AND payload IS NOT NULL",
+        )
+        .run(pinned, pageId).changes;
     } finally {
       db.close();
     }
   };
-  change("INSERT INTO cloud_page_rows VALUES (?,'1',0)");
-  const result = fill();
-  change('DELETE FROM cloud_page_rows WHERE page=?');
-  return result;
+  let held = false;
+  for (let revision = 1; revision <= revisions; revision++) {
+    try {
+      expect(write(revision).historyReclaimedAtMs).toBeUndefined();
+    } catch (error) {
+      if (!held || !String(error).includes('COLAB_CAPACITY')) throw error;
+      pin(0);
+      return write(revision).historyReclaimedAtMs!;
+    }
+    held ||= Number(pin(1)) > 0;
+  }
+  throw new Error('The page never filled.');
 }
 
 test('capacity recovery shows the owner its dated audit and the page remains editable', async () => {
@@ -143,24 +161,19 @@ test('capacity recovery shows the owner its dated audit and the page remains edi
     const created = createPage(world, 'Capacity recovery audit', '<p>First source.</p>');
     let source = '';
     // Pair only after recovery: a page already admitted to another device is ineligible.
-    const recoveredAt = keepingHistory(world, created.pageId, () => {
-      for (let revision = 0; revision < 20; revision++) {
-        const payload = createHash('shake256', { outputLength: 337_500 })
-          .update(String(revision))
-          .digest('base64');
-        source = `<p>Capacity fixture revision ${revision}</p><pre>${payload}</pre>`;
-        const receipt = JSON.parse(
-          run(world, colab, patchArgs(world, created.pageId, ['--file', '-', '--json']), source),
-        );
-        if (receipt.historyReclaimedAtMs !== undefined)
-          return receipt.historyReclaimedAtMs as number;
-      }
-      return undefined;
+    const recoveredAt = fillAndRecover(world, created.pageId, 20, (revision) => {
+      const payload = createHash('shake256', { outputLength: 337_500 })
+        .update(String(revision))
+        .digest('base64');
+      source = `<p>Capacity fixture revision ${revision}</p><pre>${payload}</pre>`;
+      return JSON.parse(
+        run(world, colab, patchArgs(world, created.pageId, ['--file', '-', '--json']), source),
+      );
     });
     expect(recoveredAt).toBeGreaterThan(0);
     const device = await pairBrowser(world, 'capacity-audit-owner');
     const page = await openPage(door, device, created);
-    await verifyRecoveryAudit(page, recoveredAt!);
+    await verifyRecoveryAudit(page, recoveredAt);
     const editor = await openSource(page);
     await expect(editor).toHaveValue(source);
     const next = `${source}<p>The next browser save works.</p>`;
@@ -208,29 +221,27 @@ test('block capacity recovery preserves the document and the next browser edit',
       { op: 'table', id: table, action: 'add-row', row, cells: { state: 'Keep this cell' } },
       ...ids.map((id, index) => ({ op: 'insert', id, type: 'paragraph', text: current[index] })),
     ]);
-    const recoveredAt = keepingHistory(world, pageId, () => {
-      for (let revision = 1; revision <= 38; revision++) {
-        const next = churn(revision);
-        const before = blocks();
-        const receipt = batch(
-          ids.map((id, index) => ({ op: 'text', id, base: current[index], set: next[index] })),
-        );
-        expect(receipt.droppedHunks).toEqual([]);
-        current = next;
-        if (receipt.historyReclaimedAtMs === undefined) continue;
+    const recoveredAt = fillAndRecover(world, pageId, 44, (revision) => {
+      const next = churn(revision);
+      const before = blocks();
+      const receipt = batch(
+        ids.map((id, index) => ({ op: 'text', id, base: current[index], set: next[index] })),
+      );
+      expect(receipt.droppedHunks).toEqual([]);
+      current = next;
+      if (receipt.historyReclaimedAtMs !== undefined) {
         const expected = before.map((block: { id: string; text?: { s: string } }) => {
           const index = ids.indexOf(block.id);
           return index < 0 ? block : { ...block, text: { ...block.text, s: next[index] } };
         });
         expect(blocks()).toEqual(expected);
-        return receipt.historyReclaimedAtMs as number;
       }
-      return undefined;
+      return receipt;
     });
     expect(recoveredAt).toBeGreaterThan(0);
     const device = await pairBrowser(world, 'block-capacity-audit-owner');
     const page = await openPage(door, device, created);
-    await verifyRecoveryAudit(page, recoveredAt!);
+    await verifyRecoveryAudit(page, recoveredAt);
     await expect(page.locator(`[data-block-id="${marked}"]`)).toHaveText('Keep the bold mark');
     await expect(page.getByText('Keep this cell', { exact: true })).toBeVisible();
     const block = page.locator(`[data-block-id="${editable}"]`);

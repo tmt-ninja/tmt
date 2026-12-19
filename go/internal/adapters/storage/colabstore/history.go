@@ -34,9 +34,8 @@ func (s *Store) DiscardHistory(ctx context.Context, key *Keyring, base *PageSnap
 	if !current.same(base) {
 		return ErrConflict
 	}
-	var pinned bool
-	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM checkpoints WHERE page=? AND namespace='content' AND pinned=1 AND payload IS NOT NULL)", stream.Page).Scan(&pinned); err != nil || pinned {
-		return cmpErr(err, ErrInvalid)
+	if kept, err := historyKept(ctx, tx, current); err != nil || kept {
+		return cmpErr(err, ErrDenied)
 	}
 	// The anchor adds a few bytes to a page that may be at its limit; the
 	// checkpoint below frees far more before the commit is checked.
@@ -110,11 +109,8 @@ type HistoryDiscard struct {
 	UpdateBytes     int64 `json:"updateBytes"`
 }
 
-func (s *Store) HistoryDependencies(ctx context.Context, page string) (cloud bool, pinned string, seq uint64, err error) {
-	err = s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM cloud_page_rows WHERE page=?)", page).Scan(&cloud)
-	if err != nil || cloud {
-		return
-	}
+// PinnedContent names the first pinned content checkpoint a page keeps.
+func (s *Store) PinnedContent(ctx context.Context, page string) (pinned string, seq uint64, err error) {
 	err = s.db.QueryRowContext(ctx, "SELECT stream,seq FROM checkpoints WHERE page=? AND namespace='content' AND pinned=1 AND payload IS NOT NULL ORDER BY epoch,stream,seq LIMIT 1", page).Scan(&pinned, &seq)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = nil

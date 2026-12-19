@@ -253,16 +253,12 @@ func (s *Store) capacity(ctx context.Context, tx *sql.Tx, page string, added, id
 	if err != nil {
 		return err
 	}
-	var baselines, publication int64
-	if err := tx.QueryRowContext(ctx, `SELECT
-		(SELECT COALESCE(sum(length(envelope)),0) FROM baselines WHERE page=?1),
-		(SELECT COALESCE(sum(length(binding)+length(CAST(uid AS BLOB))+length(CAST(epoch AS BLOB))+
-			length(CAST(stream AS BLOB))+length(CAST(bootstrap_seq AS BLOB))+length(CAST(confirmed_seq AS BLOB))),0)
-			FROM cloud_publications WHERE page=?1)`, page).Scan(&baselines, &publication); err != nil {
+	var baselines int64
+	if err := tx.QueryRowContext(ctx, "SELECT COALESCE(sum(length(envelope)),0) FROM baselines WHERE page=?", page).Scan(&baselines); err != nil {
 		return err
 	}
 	budget := int64(pageBytes - added)
-	for _, used := range []int64{u.receiptBytes, u.checkpointBytes, baselines, u.operationBytes, publication} {
+	for _, used := range []int64{u.receiptBytes, u.checkpointBytes, baselines, u.operationBytes} {
 		if used < 0 {
 			return ErrInvalid
 		}
