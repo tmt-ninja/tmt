@@ -2012,7 +2012,8 @@ followed again in that process, and the difference is reported without any conte
 - **The mark.** Before the first such change of a page is stored, `space.db` gets a row for the page in
   `unwritten_pages` and its version becomes 31, one above the schema's. Writing back removes the row in
   the same transaction, and the last one makes the version 30 again. A row therefore may stand without
-  text behind it, but text never without a row.
+  text behind it, but text never without a row: this one transaction waits until the disk has it, as each
+  change of a page does (`synchronous=EXTRA`, `fullfsync=ON`).
 - **An older release** refuses `space.db` at version 31, so it never shows or overwrites older text. After
   a serve stopped, or once the newer release has started again, the older one opens the space as before.
 - **A content write** to a marked page that did not write back first is refused in its own transaction
