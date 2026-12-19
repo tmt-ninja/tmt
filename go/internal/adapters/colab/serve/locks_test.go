@@ -225,6 +225,7 @@ func TestAnEditOfAPageThatMovedIsPreparedAgain(t *testing.T) {
 		{"new epoch", nil, func(t *testing.T, h *heldServe) { h.revoke(t, 5) }, "", nil, firstText},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel() // each has its own serve; one after another they take a race build 33 s
 			h := startHeld(t)
 			release := h.slow(t, 10, c.fields)
 			defer release()
