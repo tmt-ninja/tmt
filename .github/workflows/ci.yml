@@ -529,7 +529,8 @@ jobs:
         working-directory: typescript
         env:
           TUI_DOCS_TEST_RESULTS: ${{ github.workspace }}/design/browser-ui/test-results/tui-docs
-        run: pnpm --filter @tmt/browser-ui --fail-if-no-match test:tui-docs
+        # One spec file. Each case owns its page and uniquely named captures.
+        run: pnpm --filter @tmt/browser-ui --fail-if-no-match test:tui-docs --fully-parallel --workers=2
       - name: Record browser disk usage after failure
         if: failure()
         run: |
