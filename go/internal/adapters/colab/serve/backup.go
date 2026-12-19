@@ -26,7 +26,7 @@ import (
 const backupPath = local + "backup"
 
 // ErrBackup says why there is no backup.
-var ErrBackup = errors.New("COLAB_BACKUP_FAILED")
+var ErrBackup = errors.New("no backup was made")
 
 // BackupReport says what a backup holds.
 type BackupReport struct {
@@ -43,7 +43,7 @@ type BackupReport struct {
 func Backup(ctx context.Context, root, exe, to string) (_ *BackupReport, err error) {
 	defer func() {
 		if err != nil && !errors.Is(err, context.Canceled) {
-			err = fmt.Errorf("%w: no backup was made: %w", ErrBackup, err)
+			err = fmt.Errorf("%w: %w", ErrBackup, err)
 		}
 	}()
 	to, err = filepath.Abs(to)

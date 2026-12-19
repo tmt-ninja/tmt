@@ -69,7 +69,7 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, app fs.FS) in
 			fmt.Fprintf(stdout, "Usage: tmt colab block <COMMAND>\n\nTypes: %s. Run tmt colab block types for props and insert examples.\n", strings.Join(names, ", "))
 			return 0
 		}
-		fmt.Fprintln(stdout, "Usage: tmt colab <COMMAND>\n\nCommands: skill, serve, stop, settings, agents, spaces, open, page, show, threads, work, project, subpage, summary, dashboard, block, question, pin, unpin, archive, unarchive, retention, share, design, template, storage\n\nUsage: tmt colab serve [--foreground | --background] [--app-dir DIR] [--json]")
+		fmt.Fprintln(stdout, "Usage: tmt colab <COMMAND>\n\nCommands: skill, serve, stop, settings, agents, spaces, open, page, show, threads, work, project, subpage, summary, dashboard, block, question, pin, unpin, archive, unarchive, retention, share, design, template, storage, backup\n\nUsage: tmt colab serve [--foreground | --background] [--app-dir DIR] [--json]")
 		return 0
 	}
 	if app != nil {
@@ -95,6 +95,9 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, app fs.FS) in
 		}
 		if errors.Is(err, errPatchConflict) {
 			code = "COLAB_PATCH_CONFLICT"
+		}
+		if errors.Is(err, serve.ErrBackup) {
+			code = "COLAB_BACKUP_FAILED"
 		}
 		if errors.Is(err, serve.ErrNotServing) {
 			code = "COLAB_UNAVAILABLE"
@@ -226,6 +229,8 @@ func (c *command) execute(args []string) error {
 		}
 	case "settings":
 		return c.settings(ctx, args[1:])
+	case "backup":
+		return c.backup(ctx, args[1:])
 	default:
 		return c.local(ctx, args)
 	}
