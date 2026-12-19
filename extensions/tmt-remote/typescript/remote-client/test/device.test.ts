@@ -357,3 +357,29 @@ for (const code of ['REMOTE_DEVICE_REVOKED', 'REMOTE_GRANT_EXPIRED']) {
     }
   });
 }
+
+test('network invitations pin the address and exchange the fragment only by POST', async () => {
+  const door = new Door();
+  const address = 'https://door.example/r/abcdefghijklmnop';
+  const descriptor = { ...door.descriptor, address, binding: 'network-https' };
+  const secret = base32(door.code);
+  const link = address + '/join#' + secret;
+  const parsed = await resolveLink(link, (async (url: string, init: RequestInit) => {
+    assert.equal(url, address + '/pair');
+    assert.equal(init.method, 'POST');
+    assert.equal(init.redirect, 'error');
+    assert.equal(init.credentials, 'omit');
+    assert.deepEqual(JSON.parse(String(init.body)), { secret });
+    return Response.json(descriptor);
+  }) as typeof fetch);
+  assert.deepEqual(Buffer.from(parsed.code), door.code);
+  assert.equal(parsed.secret, secret);
+  for (const other of [
+    address.replace('door', 'elsewhere'),
+    address.replace('mnop', 'aaaa'),
+    address.replace('https', 'http'),
+  ]) {
+    assert.throws(() => parseLink(link, { ...descriptor, address: other }));
+  }
+  assert.throws(() => parseLink(link, { ...descriptor, binding: 'loopback-http' }));
+});

@@ -13,26 +13,51 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/extserve"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/control"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/door"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/remotestore"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/remoteprotocol"
 )
 
 type serveOptions struct {
 	foreground, background, worker, json bool
 	port                                 *uint16
+	network                              door.NetworkBinding
 }
 
 func parseServe(args []string) (serveOptions, error) {
 	var o serveOptions
 	seen := map[string]bool{}
+	b := &o.network
+	values := bindingFlags(b)
+	for flag, p := range values {
+		*p, _ = invoke.LookupEnv("TMT_REMOTE_" + strings.ToUpper(strings.ReplaceAll(flag[2:], "-", "_")))
+	}
 	for i := 0; i < len(args); i++ {
 		k, v, has := strings.Cut(args[i], "=")
+		if p := values[k]; p != nil && !seen[k] {
+			seen[k] = true
+			if !has {
+				i++
+				if i >= len(args) {
+					return o, missingOptionValue(k)
+				}
+				v = args[i]
+			}
+			if v == "" || strings.HasPrefix(v, "--") {
+				return o, missingOptionValue(k)
+			}
+			*p = v
+			continue
+		}
 		if seen[k] || has && k != "--port" {
 			return o, unexpectedOption("serve", k)
 		}
 		seen[k] = true
 		switch k {
+		case "--change-origin":
+			b.ChangeOrigin = true
 		case "--foreground":
 			if o.background {
 				return o, conflictingOptions("serve", "--background", k)
@@ -72,6 +97,9 @@ func parseServe(args []string) (serveOptions, error) {
 			return o, unexpectedOption("serve", k)
 		}
 	}
+	if *b != (door.NetworkBinding{}) && (o.port != nil || b.Listen == "") {
+		return o, inputError("Network options require --listen and cannot be combined with --port.")
+	}
 	if o.worker && !o.foreground {
 		return o, requiredOption("serve", "--foreground", "--foreground")
 	}
@@ -98,11 +126,11 @@ type descriptor struct {
 
 func validateReady(raw legacy.RawMessage) (legacy.RawMessage, *extserve.StartupError) {
 	var d descriptor
-	if json.Unmarshal(raw, &d, json.RejectUnknownMembers(true)) != nil || d.Profile != "local-v1" || d.State != "ready" || d.Binding != "loopback-http" || d.Calls != 2 || !remoteprotocol.CoreID(d.Machine) || !remoteprotocol.CoreID(d.Window) {
+	if json.Unmarshal(raw, &d, json.RejectUnknownMembers(true)) != nil || d.Profile != "local-v1" || d.State != "ready" || d.Binding != "loopback-http" && d.Binding != "network-https" || d.Calls != 2 || !remoteprotocol.CoreID(d.Machine) || !remoteprotocol.CoreID(d.Window) {
 		return nil, &handshake.Unconfirmed
 	}
 	origin, path, ok := strings.Cut(d.Address, "/r/")
-	if !ok || !remoteprotocol.ValidDoorOrigin(origin) || !remotestore.ValidRoutePrefix("/r/"+path) {
+	if !ok || (d.Binding == "network-https") != remoteprotocol.NetworkOrigin(origin) || !remoteprotocol.ValidDoorOrigin(origin) || !remotestore.ValidRoutePrefix("/r/"+path) {
 		return nil, &handshake.Unconfirmed
 	}
 	return raw, nil
@@ -168,7 +196,7 @@ func serve(opts serveOptions, out, stderr *os.File) error {
 	if !launcher {
 		return foreground(opts, out, stderr, &stop, nil)
 	}
-	d, err := launchBackground(opts.port, &stop)
+	d, err := launchBinding(opts.port, &stop, opts.network)
 	if err != nil {
 		return err
 	}
@@ -181,6 +209,10 @@ func serve(opts serveOptions, out, stderr *os.File) error {
 func publish(out *os.File, d descriptor, asJSON, detached bool) error {
 	if asJSON {
 		return writeJSON(out, d)
+	}
+	if d.Binding == "network-https" {
+		_, err := fmt.Fprintln(out, "Network door ready at", d.Address)
+		return err
 	}
 	if err := clistyle.WriteWarning(out, clistyle.OutputTerminal(out, false, nil), "Door ready; pair a device with tmt remote pair", ""); err != nil {
 		return err
@@ -225,6 +257,12 @@ func result(err error, asJSON bool, out, stderr *os.File) int {
 }
 
 func launchBackground(port *uint16, stop *atomic.Bool) (descriptor, error) {
+	return launchBinding(port, stop, door.NetworkBinding{})
+}
+func bindingFlags(b *door.NetworkBinding) map[string]*string {
+	return map[string]*string{"--listen": &b.Listen, "--public-origin": &b.PublicOrigin, "--tls": &b.TLS, "--tls-cert": &b.Cert, "--tls-key": &b.Key, "--proxy-peers": &b.ProxyPeers}
+}
+func launchBinding(port *uint16, stop *atomic.Bool, b door.NetworkBinding) (descriptor, error) {
 	program, err := os.Executable()
 	if err != nil {
 		return descriptor{}, &handshake.Unconfirmed
@@ -232,6 +270,14 @@ func launchBackground(port *uint16, stop *atomic.Bool) (descriptor, error) {
 	args := []string{"serve", "--foreground", "--worker"}
 	if port != nil {
 		args = append(args, "--port", strconv.Itoa(int(*port)))
+	}
+	for flag, v := range bindingFlags(&b) {
+		if *v != "" {
+			args = append(args, flag, *v)
+		}
+	}
+	if b.ChangeOrigin {
+		args = append(args, "--change-origin")
 	}
 	raw, startErr := extserve.Start(extserve.Launch{Program: program, Args: args, Handshake: &handshake}, stop, validateReady)
 	if startErr != nil {

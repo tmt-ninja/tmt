@@ -98,22 +98,25 @@ export async function verifyResponse(
   valid(expected.sessionId === undefined || sessionId === expected.sessionId);
   const payloadText = text('payload');
   const payload = base64urlBytes(payloadText, Math.floor((payloadText.length * 6) / 8));
-  const signed = await envelopeSigningBytes({
-    version: 1,
-    profile: 'local-v1',
-    kind: 'response',
-    id: text('id'),
-    correlationId: expected.id,
-    machineId: paired.machineId,
-    windowId: expected.windowId,
-    clientId: paired.clientId,
-    sessionId,
-    sequence: text('sequence'),
-    timestampMs: reply.timestampMs as number,
-    origin: paired.origin,
-    operation: expected.operation,
-    payload,
-  });
+  const signed = await envelopeSigningBytes(
+    {
+      version: 1,
+      profile: 'local-v1',
+      kind: 'response',
+      id: text('id'),
+      correlationId: expected.id,
+      machineId: paired.machineId,
+      windowId: expected.windowId,
+      clientId: paired.clientId,
+      sessionId,
+      sequence: text('sequence'),
+      timestampMs: reply.timestampMs as number,
+      origin: paired.origin,
+      operation: expected.operation,
+      payload,
+    },
+    paired.address,
+  );
   const sequence = BigInt(text('sequence'));
   valid(sequence > expected.after);
   valid(

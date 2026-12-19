@@ -103,6 +103,15 @@ func (s *Store) Associate(ctx context.Context, actor *remoteprotocol.Grant, r As
 		if err != nil {
 			return out, err
 		}
+		for _, id := range []string{source.MemberID, target.MemberID} {
+			network, err := networkMember(tx, id)
+			if err != nil {
+				return out, err
+			}
+			if network {
+				return out, conflict()
+			}
+		}
 		if source.RevokedAtMs != nil {
 			return out, conflict()
 		}

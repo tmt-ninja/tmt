@@ -97,12 +97,13 @@ func (s *State) Idle() time.Duration {
 // DeviceContext is the authenticated owner-device context, as defined by the
 // extension channel API.
 type DeviceContext struct {
-	DeviceID      string
-	Kind          string
-	Origin        string
-	Name          string
-	PublicKey     [32]byte
-	GrantRevision uint64
+	MemberID, MemberRole, MemberKind string
+	DeviceID                         string
+	Kind                             string
+	Origin                           string
+	Name                             string
+	PublicKey                        [32]byte
+	GrantRevision                    uint64
 }
 
 // HeaderValue is compact JSON with every non-ASCII or control character
@@ -116,7 +117,10 @@ func (c DeviceContext) HeaderValue() string {
 		PublicKey     string `json:"publicKey"`
 		Owner         bool   `json:"owner"`
 		GrantRevision uint64 `json:"grantRevision"`
-	}{c.DeviceID, c.Kind, c.Origin, c.Name, remoteprotocol.EncodeBase64URL(c.PublicKey[:]), true, c.GrantRevision})
+		MemberID      string `json:"memberId,omitzero"`
+		MemberRole    string `json:"memberRole,omitzero"`
+		MemberKind    string `json:"memberKind,omitzero"`
+	}{c.DeviceID, c.Kind, c.Origin, c.Name, remoteprotocol.EncodeBase64URL(c.PublicKey[:]), c.MemberID == "" || c.MemberRole == "owner", c.GrantRevision, c.MemberID, c.MemberRole, c.MemberKind})
 	var out strings.Builder
 	for _, char := range string(text) {
 		if char < 0x80 && char >= 0x20 && char != 0x7f {

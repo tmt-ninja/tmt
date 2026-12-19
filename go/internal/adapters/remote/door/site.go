@@ -65,7 +65,7 @@ func (s *Site) extra(path string) string {
 	}
 	return ""
 }
-func (s *Site) ExtraAppRoute(path string) bool { return s.extra(path) != "" }
+func (s *Site) ExtraAppRoute(path string) bool { return s.Routes.invites == nil && s.extra(path) != "" }
 func (s *Site) extension(path string) (string, string, bool) {
 	if name, base, ok := s.Mounts.ExtensionOf(path); ok {
 		return name, base, true
@@ -77,6 +77,20 @@ func (s *Site) extension(path string) (string, string, bool) {
 }
 func (s *Site) Admit(r *http.Request) (int, *Reply) {
 	p := r.RequestURI
+	if n := s.Routes.invites; n != nil {
+		switch p {
+		case n.Prefix + "/join":
+			if r.Method != "GET" || Upgrade(r) || foreign(r, n.Origin) {
+				return 0, Empty(403)
+			}
+			return 0, nil
+		case "/sdk/pair.js", "/sdk/remote-v1.js", "/sdk/pages.css":
+			return s.Pages.admit(r)
+		case s.Mounts.Base() + "-/shell":
+		default:
+			return s.Routes.Admit(r)
+		}
+	}
 	if key, ok := strings.CutPrefix(p, s.Mounts.Base()+"-/"); ok {
 		if key == "diagnostics" {
 			if s.Diagnostics == nil || r.Method != "POST" || Upgrade(r) {
@@ -134,6 +148,11 @@ func respond(w http.ResponseWriter, reply *Reply) {
 }
 func (s *Site) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p := r.RequestURI
+	if n := s.Routes.invites; n != nil && p == n.Prefix+"/join" {
+		body := strings.Replace(pairDocument, `<script type="module" src="/sdk/shell.js"></script>`, "", 1)
+		respond(w, page("text/html; charset=utf-8", body, pairPolicy))
+		return
+	}
 	if key, ok := strings.CutPrefix(p, s.Mounts.Base()+"-/"); ok {
 		if !mount.SameOriginFetch(r) {
 			respond(w, Empty(403))
@@ -146,7 +165,16 @@ func (s *Site) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if key == "shell" {
 			s.Mounts.ReadOwner(w, r, func(a session.Admitted) ([]byte, error) {
 				ctx := r.Context()
-				v := map[string]any{"version": 1, "modules": s.shell.snapshot(ctx)}
+				v := map[string]any{"version": 1}
+				if n := s.Routes.invites; n != nil {
+					if a.Context.MemberRole != "owner" {
+						return nil, session.ErrClosed
+					}
+					v["origins"] = []string{n.Origin}
+					v["modules"] = []any{}
+				} else {
+					v["modules"] = s.shell.snapshot(ctx)
+				}
 				if name, ok := remotestore.ReadSettingsOrDefault(s.cfg.Root).RemoteName(); ok {
 					v["machineName"] = name
 				}

@@ -30,7 +30,8 @@ var Operations = [...]string{"/append", "/subscribe", "/ack", "/pair"}
 type Routes struct {
 	prefix    string
 	bodyLimit int
-	pairing   *pairing.Service
+	pairing   pairing.Enroller
+	invites   *pairing.Invites
 	sessions  *session.Sessions
 	messages  *session.MessageService
 	now       func() time.Time
@@ -84,6 +85,9 @@ func (r *Routes) attempt() bool {
 // route never takes, before its body is read.
 func (r *Routes) Admit(req *http.Request) (int, *Reply) {
 	suffix := r.suffix(req.RequestURI)
+	if r.invites != nil && suffix != "/pair" && suffix != "/append" {
+		return 0, Empty(404)
+	}
 	if suffix == "" || req.Method != "POST" || Upgrade(req) {
 		return 0, Empty(404)
 	}
@@ -163,6 +167,9 @@ func (r *Routes) append(ctx context.Context, origin *string, body []byte) ([]byt
 			return opened.Response, opened.Cookie, nil
 		}
 	}
+	if r.invites != nil {
+		return r.networkRequest(ctx, origin, message)
+	}
 	if r.messages == nil || !message.Within(len(body), r.messages.InputLimit()) {
 		return nil, "", session.ErrClosed
 	}
@@ -177,6 +184,10 @@ func (r *Routes) pair(ctx context.Context, origin *string, body []byte) *Reply {
 	wire, cancel := pairingWire(body)
 	result := r.pairing.Submit(ctx, wire, origin, cancel)
 	switch result.Outcome {
+	case pairing.DescriptorReady:
+		reply := Empty(200)
+		reply.Body = result.Receipt
+		return reply
 	case pairing.Receipt:
 		reply := Empty(200)
 		encoded, err := json.Marshal(map[string]string{
@@ -212,4 +223,56 @@ func pairingWire(body []byte) ([]byte, bool) {
 		return body, false
 	}
 	return wire, true
+}
+
+// WithInvites selects network enrolment without opening a local offer.
+func (r *Routes) WithInvites(n *pairing.Invites) { r.pairing = n; r.invites = n }
+
+func (r *Routes) networkRequest(ctx context.Context, origin *string, msg remoteprotocol.SignedMessage) ([]byte, string, error) {
+	p, refusal := r.sessions.AdmitMessage(ctx, session.Append, origin, msg)
+	if refusal != nil {
+		if refusal.Signed != nil {
+			return refusal.Signed, "", nil
+		}
+		return nil, "", session.ErrClosed
+	}
+	defer p.Release()
+	var answer any
+	var err error
+	switch msg.Envelope().Operation {
+	case "network.invite":
+		var in remotestore.InviteRequest
+		if json.Unmarshal(msg.Input, &in, json.RejectUnknownMembers(true)) != nil {
+			return nil, "", session.ErrClosed
+		}
+		_, err = p.WithStore(ctx, func(_ *remotestore.Store) error {
+			var issueErr error
+			answer, issueErr = r.invites.Issue(ctx, &p.Grant, in)
+			return issueErr
+		})
+	case "network.status":
+		id, role, kind, e := r.invites.Store.Principal(ctx, p.Grant)
+		err = e
+		answer = map[string]any{"memberId": id, "memberRole": role, "kind": kind, "origins": []string{r.invites.Origin}}
+	case "network.revoke":
+		var in struct {
+			Client   string `json:"clientId"`
+			Revision uint64 `json:"grantRevision"`
+		}
+		if json.Unmarshal(msg.Input, &in, json.RejectUnknownMembers(true)) != nil {
+			return nil, "", session.ErrClosed
+		}
+		_, err = p.WithStore(ctx, func(s *remotestore.Store) error { return s.NetworkRevoke(ctx, p.Grant, in.Client, in.Revision) })
+		if err == nil {
+			r.sessions.EndDevice(ctx, in.Client)
+		}
+		answer = map[string]any{"revoked": true}
+	default:
+		return nil, "", session.ErrClosed
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	raw, err := p.Response(ctx, answer)
+	return raw, "", err
 }

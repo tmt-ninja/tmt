@@ -35,6 +35,11 @@ type Authority struct {
 }
 
 func (grant Grant) Authority() (Authority, error) {
+	if NetworkOrigin(grant.Origin) {
+		if grant.Agents != "[]" || !slices.Equal(grant.Scopes, []string{"ext.use"}) || grant.Mode != "direct" || grant.ExpiresAtMs == nil || grant.Kind != "browser" && grant.Kind != "cli" {
+			return Authority{}, errInvalidBytes
+		}
+	}
 	authority := Authority{all: grant.Agents == "all", hold: grant.Mode == "hold"}
 	if (grant.Mode != "direct" && grant.Mode != "hold") || grant.Revision == 0 || grant.Revision > maxTimestamp ||
 		grant.IssuedAtMs > maxTimestamp || (grant.ExpiresAtMs != nil && *grant.ExpiresAtMs > maxTimestamp) {
@@ -52,7 +57,7 @@ func (grant Grant) Authority() (Authority, error) {
 		}
 	}
 	for i, scope := range grant.Scopes {
-		if !slices.Contains(supportedScopes[:], scope) || (i > 0 && grant.Scopes[i-1] >= scope) {
+		if !(scope == "ext.use" && NetworkOrigin(grant.Origin)) && !slices.Contains(supportedScopes[:], scope) || (i > 0 && grant.Scopes[i-1] >= scope) {
 			return Authority{}, errInvalidBytes
 		}
 	}

@@ -225,6 +225,19 @@ func (s *Sessions) OpenMessage(ctx context.Context, requestOrigin *string, messa
 	if envelope.Kind != "control" || envelope.Operation != "session.open" {
 		return Opened{}, false
 	}
+	if envelope.WindowID != s.cfg.WindowID && remoteprotocol.NetworkOrigin(s.cfg.DoorOrigin) {
+		// An authenticated device can learn the new window after restart. A stale
+		// open never establishes a session or advances a sequence.
+		if _, valid := clientNonce(message.Input); !valid {
+			return Opened{}, false
+		}
+		grant, valid := s.verifyDevice(ctx, requestOrigin, message, now)
+		if !valid || !grant.LiveAt(now) {
+			return Opened{}, false
+		}
+		reply, err := s.rejectedOpen(ctx, message, map[string]any{"error": map[string]string{"code": "REMOTE_WINDOW_CHANGED", "windowId": s.cfg.WindowID}}, now)
+		return reply, err == nil
+	}
 	grant, ok := s.authenticateKey(ctx, requestOrigin, message, now)
 	if !ok {
 		return Opened{}, false
@@ -289,7 +302,7 @@ func (s *Sessions) OpenMessage(ctx context.Context, requestOrigin *string, messa
 		}
 	}
 	var token *[32]byte
-	if grant.Kind == "browser" {
+	if grant.Kind == "browser" || remoteprotocol.NetworkOrigin(grant.Origin) {
 		var value [32]byte
 		if _, err := rand.Read(value[:]); err != nil {
 			return Opened{}, false
@@ -320,6 +333,9 @@ func (s *Sessions) OpenMessage(ctx context.Context, requestOrigin *string, messa
 	opened := Opened{Response: response}
 	if token != nil {
 		opened.Cookie = CookieName + "=" + remoteprotocol.EncodeBase64URL(token[:]) + "; Path=" + s.cfg.CookiePath + "; HttpOnly; SameSite=Strict"
+		if remoteprotocol.NetworkOrigin(grant.Origin) {
+			opened.Cookie += "; Secure"
+		}
 	}
 	return opened, true
 }
@@ -465,9 +481,16 @@ func (s *Sessions) authenticate(ctx context.Context, requestOrigin *string, mess
 // authenticateKey proves only the stored key, even after revocation or
 // expiry; it grants no operation authority by itself.
 func (s *Sessions) authenticateKey(ctx context.Context, requestOrigin *string, message remoteprotocol.SignedMessage, now uint64) (remoteprotocol.Grant, bool) {
+	if message.Envelope().WindowID != s.cfg.WindowID {
+		return remoteprotocol.Grant{}, false
+	}
+	return s.verifyDevice(ctx, requestOrigin, message, now)
+}
+
+func (s *Sessions) verifyDevice(ctx context.Context, requestOrigin *string, message remoteprotocol.SignedMessage, now uint64) (remoteprotocol.Grant, bool) {
 	envelope := message.Envelope()
 	skew := uint64(ClockSkew.Milliseconds())
-	if envelope.MachineID != s.cfg.MachineID || envelope.WindowID != s.cfg.WindowID || absDiff(now, envelope.TimestampMs) > skew {
+	if envelope.MachineID != s.cfg.MachineID || absDiff(now, envelope.TimestampMs) > skew {
 		return remoteprotocol.Grant{}, false
 	}
 	s.storeMu.Lock()
@@ -477,13 +500,17 @@ func (s *Sessions) authenticateKey(ctx context.Context, requestOrigin *string, m
 		return remoteprotocol.Grant{}, false
 	}
 	matches := false
-	switch grant.Kind {
-	case "cli":
-		matches = requestOrigin == nil && envelope.Origin == "cli"
-	case "browser":
-		matches = envelope.Origin == s.cfg.DoorOrigin && requestOrigin != nil && *requestOrigin == envelope.Origin
-	case "addon":
-		matches = requestOrigin != nil && *requestOrigin == envelope.Origin
+	if remoteprotocol.NetworkOrigin(s.cfg.DoorOrigin) {
+		matches = grant.Origin == s.cfg.DoorOrigin && requestOrigin != nil && *requestOrigin == grant.Origin
+	} else {
+		switch grant.Kind {
+		case "cli":
+			matches = requestOrigin == nil && envelope.Origin == "cli"
+		case "browser":
+			matches = envelope.Origin == s.cfg.DoorOrigin && requestOrigin != nil && *requestOrigin == envelope.Origin
+		case "addon":
+			matches = requestOrigin != nil && *requestOrigin == envelope.Origin
+		}
 	}
 	if !matches || !edsig.Verify(grant.PublicKey[:], message.SigningBytes(), message.Signature[:]) {
 		return remoteprotocol.Grant{}, false
@@ -868,8 +895,16 @@ func (s *Sessions) mountedContext(ctx context.Context, cookie, requested *string
 	if touch {
 		state.Touch()
 	}
-	return Admitted{Context: DeviceContext{DeviceID: grant.ClientID, Kind: grant.Kind, Origin: grant.Origin, Name: grant.Name,
-		PublicKey: grant.PublicKey, GrantRevision: grant.Revision}, Session: state}, true
+	admitted := Admitted{Context: DeviceContext{DeviceID: grant.ClientID, Kind: grant.Kind, Origin: grant.Origin, Name: grant.Name,
+		PublicKey: grant.PublicKey, GrantRevision: grant.Revision}, Session: state}
+	if remoteprotocol.NetworkOrigin(grant.Origin) {
+		d := &admitted.Context
+		d.MemberID, d.MemberRole, d.MemberKind, err = s.cfg.Store.Principal(ctx, grant)
+		if err != nil {
+			return Admitted{}, false
+		}
+	}
+	return admitted, true
 }
 
 func (s *Sessions) cookieSession(hash [32]byte, requested *string) (string, uint64, *State, bool) {
@@ -940,6 +975,9 @@ func permitsScope(grant remoteprotocol.Grant, scope string) bool {
 }
 
 func (s *Sessions) BrowserRole(ctx context.Context, device DeviceContext) string {
+	if device.MemberID != "" {
+		return device.MemberRole
+	}
 	if device.Kind != "browser" {
 		return ""
 	}

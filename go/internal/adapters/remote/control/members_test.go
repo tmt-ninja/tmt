@@ -2,11 +2,33 @@ package control
 
 import (
 	"encoding/json/v2"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/pairing"
 	"github.com/tmt-ninja/tmt/go/internal/remoteprotocol"
 )
+
+func TestNetworkStatusOmitsInvitation(t *testing.T) {
+	f := fresh(t)
+	f.cfg.Origin = "https://door.example"
+	check(t, f.store.BindOrigin(t.Context(), f.cfg.Origin, false))
+	f.cfg.Invites = &pairing.Invites{Store: f.store, Origin: f.cfg.Origin, Prefix: f.cfg.Prefix}
+	f.start()
+	invite := f.call("{\"op\":\"network.invite\",\"input\":{\"name\":\"Pat\",\"role\":\"owner\"}}")
+	_, code, ok := strings.Cut(invite["url"].(string), "#")
+	if !ok || len(code) != 26 {
+		t.Fatal("missing invitation fragment")
+	}
+	for _, request := range []string{"{\"op\":\"status\"}", "{\"op\":\"status\",\"machine\":true}", "{\"op\":\"status\",\"objects\":true}"} {
+		raw, err := json.Marshal(f.call(request))
+		check(t, err)
+		if !strings.Contains(string(raw), f.cfg.Origin) || strings.Contains(string(raw), code) {
+			t.Fatal("invalid status projection")
+		}
+	}
+}
 
 func (f *fixture) members(op string, in row) document {
 	f.t.Helper()

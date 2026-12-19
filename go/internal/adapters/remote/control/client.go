@@ -172,12 +172,20 @@ func (c Client) Status(ctx context.Context, p Projection) (map[string]jsontext.V
 	if err != nil || d == nil {
 		return nil, err
 	}
-	ok := len(d) == 3
+	size := len(d)
+	if remoteprotocol.NetworkOrigin(d.text("origin")) {
+		var origins []string
+		if json.Unmarshal(d["origins"], &origins) != nil || len(origins) != 1 || origins[0] != d.text("origin") || !remoteprotocol.ValidRemoteID(d.text("windowId")) {
+			return nil, invalid()
+		}
+		size -= 2
+	}
+	ok := size == 3
 	if p == Machine {
-		ok = len(d) == 4 && remoteprotocol.ValidRemoteID(d.text("machineId"))
+		ok = size == 4 && remoteprotocol.ValidRemoteID(d.text("machineId"))
 	}
 	if p == Objects {
-		ok = len(d) == 4 && validChannels(d["objectChannels"])
+		ok = size == 4 && validChannels(d["objectChannels"])
 	}
 	if !ok || string(d["running"]) != "true" || !validAddress(d) {
 		return nil, socketError("invalid live status descriptor")

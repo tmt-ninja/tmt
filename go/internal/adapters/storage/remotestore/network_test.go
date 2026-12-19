@@ -1,0 +1,148 @@
+package remotestore
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/remoteprotocol"
+)
+
+const testOrigin = "https://door.example"
+
+func TestNetworkAuthority(t *testing.T) {
+	ctx := t.Context()
+	f := household(t)
+	if err := f.BindOrigin(ctx, testOrigin, false); err != nil {
+		t.Fatal(err)
+	}
+	issue := func(actor *remoteprotocol.Grant, in InviteRequest) (Invitation, remoteprotocol.Enrollment, [16]byte) {
+		t.Helper()
+		inv, err := f.Invite(ctx, testOrigin, actor, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		code, err := remoteprotocol.ParsePairingCode(inv.Secret)
+		if err != nil {
+			t.Fatal(err)
+		}
+		offer, err := f.Offer(ctx, testOrigin, code)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e := remoteprotocol.Enrollment{MachineID: f.request.RemoteID, OfferID: inv.ID, Origin: testOrigin, Kind: offer.Kind, Name: "device"}
+		copy(e.PublicKey[:], inv.ID)
+		return inv, e, code
+	}
+	claim := func(e remoteprotocol.Enrollment, c [16]byte) Claim {
+		t.Helper()
+		v, err := f.ClaimInvite(ctx, e, c, [32]byte{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	confirmed, candidate, secret := issue(nil, InviteRequest{Name: "Sam", Confirm: true})
+	if _, err := f.ClaimInvite(ctx, candidate, secret, [32]byte{}); err == nil {
+		t.Fatal("claimed before confirmation")
+	}
+	if err := f.ConfirmInvite(ctx, confirmed.ID, candidate.PublicKey); err != nil {
+		t.Fatal(err)
+	}
+	if offer, err := f.Offer(ctx, testOrigin, secret); err != nil || offer.Confirm {
+		t.Fatal("repeated confirmation", err)
+	}
+	wrong := candidate
+	wrong.PublicKey[0]++
+	if _, err := f.ClaimInvite(ctx, wrong, secret, [32]byte{}); err == nil {
+		t.Fatal("approval accepted another device")
+	}
+	claim(candidate, secret)
+	person, e, code := issue(nil, InviteRequest{Name: "Pat", Role: "owner"})
+	results := make(chan Claim, 2)
+	for range 2 {
+		go func() { v, _ := f.ClaimInvite(ctx, e, code, [32]byte{}); results <- v }()
+	}
+	first, second := <-results, <-results
+	if first.Grant.ClientID == "" {
+		first, second = second, first
+	}
+	g := first.Grant
+	if g.ClientID == "" || second.Grant.ClientID != "" || g.Agents != "[]" || len(g.Scopes) != 1 || g.Scopes[0] != "ext.use" {
+		t.Fatal("expected one extension-only winner")
+	}
+	if _, err := f.Invite(ctx, testOrigin, &g, InviteRequest{Name: "Other", Role: "owner"}); err == nil {
+		t.Fatal("browser bootstrapped owner")
+	}
+	if _, err := f.SetTalk(ctx, g.ClientID, true); err == nil {
+		t.Fatal("network member gained talk")
+	}
+	for i := 1; i <= DevicesPerMember; i++ {
+		_, en, c := issue(&g, InviteRequest{Self: true})
+		_, err := f.ClaimInvite(ctx, en, c, [32]byte{})
+		if (err == nil) != (i < DevicesPerMember) {
+			t.Fatalf("device %d: %v", i+1, err)
+		}
+	}
+	_, exp, expired := issue(nil, InviteRequest{Name: "Expiring"})
+	f.exec("UPDATE invites SET expires_at_ms=0 WHERE invite_id=?", exp.OfferID)
+	if _, err := f.ClaimInvite(ctx, exp, expired, [32]byte{}); err == nil {
+		t.Fatal("expired invitation succeeded")
+	}
+	agent, a, c := issue(&g, InviteRequest{Name: "Robot", Owner: person.Member})
+	ag := claim(a, c).Grant
+	if id, role, kind, err := f.Principal(ctx, ag); err != nil || id != agent.Member || role != "user" || kind != "agent" || ag.Kind != "cli" {
+		t.Fatal("incorrect agent principal", err)
+	}
+	_, rot, rc := issue(&ag, InviteRequest{Self: true, Rotate: true})
+	replacement := claim(rot, rc)
+	if retry := claim(rot, rc); retry.Grant.ClientID != replacement.Grant.ClientID || replacement.Replaced != ag.ClientID {
+		t.Fatal("rotation receipt changed")
+	}
+	rot.PublicKey[0]++
+	if _, err := f.ClaimInvite(ctx, rot, rc, [32]byte{}); err == nil {
+		t.Fatal("different key received rotation receipt")
+	}
+	f.reopen()
+	if err := f.BindOrigin(ctx, "https://other.example", false); err == nil {
+		t.Fatal("changed origin after restart")
+	}
+	m, err := f.ResolveMember(ctx, person.Member)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Role != "owner" {
+		t.Fatal("owner role lost")
+	}
+	if _, err := f.TerminalMember(ctx, m.Target(), "revoke", "", false); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{g.ClientID, ag.ClientID, replacement.Grant.ClientID} {
+		grant, ok, err := f.Grant(ctx, id)
+		if err != nil || !ok || !grant.Disabled {
+			t.Fatal("cascade left live device", err)
+		}
+	}
+	f.check("SELECT count(*) FROM network_members JOIN members USING(remote_id,member_id) WHERE kind='agent' AND revoked_at_ms IS NULL", 0)
+	files, err := filepath.Glob(filepath.Join(f.root, "remote", "remote.db*"))
+	if err != nil || len(files) == 0 {
+		t.Fatal("missing database")
+	}
+	for _, path := range files {
+		raw, err := os.ReadFile(path)
+		if err != nil || bytes.Contains(raw, []byte(person.Secret)) || bytes.Contains(raw, code[:]) {
+			t.Fatal("invite leaked in database or audit", err)
+		}
+	}
+	if err := f.BindOrigin(ctx, "https://other.example", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Offer(ctx, testOrigin, code); err == nil {
+		t.Fatal("old offer survived")
+	}
+	if person.Expires < uint64(time.Now().Add(23*time.Hour).UnixMilli()) {
+		t.Fatal("wrong lifetime")
+	}
+}

@@ -1,4 +1,4 @@
-// Package door is the Remote loopback HTTP door. It owns sockets, strict
+// Package door is the Remote HTTP door. It owns sockets, strict
 // request framing, Host admission, bounds and shutdown; a Handler owns routes,
 // Origin policy and authority. Its contract is the loopback-http binding of
 // remote-client-v1.
@@ -8,11 +8,13 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/textproto"
 	"net/url"
 	"slices"
@@ -97,10 +99,13 @@ type Handler interface {
 	Shutdown()
 }
 
-// Door is a bound loopback listener.
+// Door is a bound listener.
 type Door struct {
-	listener *net.TCPListener
-	// Origin is the exact http://127.0.0.1:<port>, whose authority is the
+	listener  *net.TCPListener
+	tlsConfig *tls.Config
+	peers     []netip.Prefix
+	preAuth   chan struct{}
+	// Origin is the exact configured origin, whose authority is the
 	// only admitted Host.
 	Origin string
 	host   string
@@ -189,10 +194,19 @@ func (d *Door) Run(ctx context.Context, handler Handler) error {
 			conn.Close()
 			break
 		}
+		if !d.allows(conn.RemoteAddr().(*net.TCPAddr).AddrPort().Addr()) {
+			conn.Close()
+			continue
+		}
 		retain(conn)
 		select {
 		case slots <- struct{}{}:
 		default:
+			if d.tlsConfig != nil {
+				forget(conn)
+				conn.Close()
+				continue
+			}
 			select {
 			case refusals <- struct{}{}:
 				workers.Add(1)
@@ -214,7 +228,16 @@ func (d *Door) Run(ctx context.Context, handler Handler) error {
 			defer workers.Done()
 			defer forget(conn)
 			defer conn.Close()
-			w := d.serve(serving, conn, handler, func() { <-slots })
+			var transport connection = conn
+			if d.tlsConfig != nil {
+				secure := tls.Server(conn, d.tlsConfig)
+				if secure.SetDeadline(time.Now().Add(Acquisition)) != nil || secure.HandshakeContext(serving) != nil || secure.SetDeadline(time.Time{}) != nil {
+					<-slots
+					return
+				}
+				transport = secure
+			}
+			w := d.serve(serving, transport, handler, func() { <-slots })
 			if !w.hijacked {
 				<-slots
 			}
@@ -237,7 +260,7 @@ func (d *Door) Run(ctx context.Context, handler Handler) error {
 
 // serve acquires one request and answers it. A hijacking handler frees its
 // edge slot at once; the tunnel has its own cap.
-func (d *Door) serve(ctx context.Context, conn *net.TCPConn, handler Handler, freeSlot func()) (w *writer) {
+func (d *Door) serve(ctx context.Context, conn connection, handler Handler, freeSlot func()) (w *writer) {
 	w = &writer{conn: conn, header: http.Header{}, freeSlot: freeSlot}
 	r, reserved, refusal := d.acquire(ctx, conn, handler)
 	if refusal != nil {
@@ -245,6 +268,15 @@ func (d *Door) serve(ctx context.Context, conn *net.TCPConn, handler Handler, fr
 		return w
 	}
 	defer d.budget.release(reserved)
+	if d.preAuth != nil && (strings.HasSuffix(r.RequestURI, "/pair") || strings.HasSuffix(r.RequestURI, "/append")) {
+		select {
+		case d.preAuth <- struct{}{}:
+			defer func() { <-d.preAuth }()
+		default:
+			write(conn, Empty(429), time.Now().Add(Response))
+			return w
+		}
+	}
 	defer func() {
 		if p := recover(); p != nil {
 			// The handler aborted after committing a response: the stream
@@ -264,7 +296,7 @@ func (d *Door) serve(ctx context.Context, conn *net.TCPConn, handler Handler, fr
 
 // acquire reads exactly one request: no pipelining, forwarded authority or
 // HTTP transfer encoding. The body is read only after admission.
-func (d *Door) acquire(ctx context.Context, conn *net.TCPConn, handler Handler) (*http.Request, int, *Reply) {
+func (d *Door) acquire(ctx context.Context, conn connection, handler Handler) (*http.Request, int, *Reply) {
 	deadline := time.Now().Add(Acquisition)
 	var data []byte
 	chunk := make([]byte, 1024)
@@ -297,6 +329,9 @@ func (d *Door) acquire(ctx context.Context, conn *net.TCPConn, handler Handler) 
 	var host, contentLength *string
 	for _, field := range head.fields {
 		name := strings.ToLower(field[0])
+		if d.preAuth != nil && (name == "forwarded" || strings.HasPrefix(name, "x-forwarded-")) {
+			continue
+		}
 		key := textproto.CanonicalMIMEHeaderKey(name)
 		if _, seen := header[key]; seen || slices.Contains([]string{"transfer-encoding", "authorization", "forwarded", "x-forwarded-host", "x-forwarded-proto"}, name) {
 			return nil, 0, Empty(400)
@@ -354,6 +389,12 @@ func (d *Door) acquire(ctx context.Context, conn *net.TCPConn, handler Handler) 
 		RequestURI: path,
 		RemoteAddr: conn.RemoteAddr().String(),
 	}).WithContext(ctx)
+	if d.preAuth != nil {
+		o := Origin(r)
+		if r.Method == "OPTIONS" || o != nil && *o != d.Origin || o == nil && (r.Method != "GET" || Upgrade(r)) {
+			return nil, 0, Empty(403)
+		}
+	}
 	if contentLength != nil {
 		r.ContentLength = int64(size)
 	}
@@ -410,7 +451,7 @@ func payload(r *http.Request) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(r.Body, BodyBytes+1))
 }
 
-func read(conn *net.TCPConn, data *[]byte, chunk []byte, deadline time.Time) *Reply {
+func read(conn connection, data *[]byte, chunk []byte, deadline time.Time) *Reply {
 	if !time.Now().Before(deadline) {
 		return Empty(408)
 	}
@@ -510,7 +551,7 @@ func Head(status int, header [][2]string, length int) string {
 }
 
 // write sends one complete reply, then waits for the peer's EOF.
-func write(conn *net.TCPConn, reply *Reply, deadline time.Time) {
+func write(conn connection, reply *Reply, deadline time.Time) {
 	if conn.SetWriteDeadline(deadline) != nil {
 		return
 	}
@@ -523,7 +564,7 @@ func write(conn *net.TCPConn, reply *Reply, deadline time.Time) {
 // finish half-closes and waits, within the reply deadline and the drain
 // budget, for the peer's EOF: a close with unread input can reset a fully
 // written reply.
-func finish(conn *net.TCPConn, deadline time.Time) {
+func finish(conn connection, deadline time.Time) {
 	if conn.CloseWrite() != nil || conn.SetReadDeadline(deadline) != nil {
 		return
 	}
@@ -534,7 +575,7 @@ func finish(conn *net.TCPConn, deadline time.Time) {
 // written as it goes; any other is buffered and framed when the handler
 // returns.
 type writer struct {
-	conn              *net.TCPConn
+	conn              connection
 	header            http.Header
 	status            int
 	buffered          bytes.Buffer

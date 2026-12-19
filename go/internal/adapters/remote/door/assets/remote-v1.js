@@ -3583,15 +3583,21 @@ function binary(value, length) {
 	return lp(value);
 }
 var addonOrigin = (value) => value.length === 51 && ADDON_ORIGIN.test(value);
-function doorOrigin(value) {
+function doorOrigin(value, address) {
+	if (value.startsWith("https://")) try {
+		const url = new URL(value);
+		return address?.split("/r/")[0] === value && url.origin === value && value.length <= 128;
+	} catch {
+		return false;
+	}
 	const port = DOOR_ORIGIN.exec(value)?.[1];
 	return port !== void 0 && Number(port) <= 65535;
 }
-function origin(value) {
-	requireValue$1(text$2(value).length <= 128 && (value === "cli" || addonOrigin(value) || doorOrigin(value)), "origin");
+function origin(value, address) {
+	requireValue$1(text$2(value).length <= 128 && (value === "cli" || addonOrigin(value) || doorOrigin(value, address)), "origin");
 }
 /** Hash the exact supplied payload bytes, without parsing or reserializing them. */
-async function envelopeSigningBytes(value) {
+async function envelopeSigningBytes(value, address) {
 	requireValue$1(value.version === 1 && value.profile === "local-v1", "envelope profile/version");
 	requireValue$1([
 		"request",
@@ -3620,7 +3626,7 @@ async function envelopeSigningBytes(value) {
 		requireValue$1(value.sequence !== "0", "normal sequence");
 	}
 	requireValue$1(Number.isSafeInteger(value.timestampMs) && value.timestampMs >= 0, "timestampMs");
-	origin(value.origin);
+	origin(value.origin, address);
 	requireValue$1(text$2(value.operation).length > 0, "operation");
 	requireValue$1(value.payload instanceof Uint8Array, "payload bytes");
 	const payload = new Uint8Array(value.payload);
@@ -3644,15 +3650,15 @@ async function envelopeSigningBytes(value) {
 	return concat([...fields, lp(digest)]);
 }
 /** Encode a decoded enrollment candidate; no key validity, proof or authority is established. */
-function enrollmentSigningBytes(value) {
+function enrollmentSigningBytes(value, address) {
 	requireValue$1(value.profile === "local-v1", "enrollment profile");
 	for (const id of [
 		value.machineId,
 		value.windowId,
 		value.offerId
 	]) uuid(id);
-	origin(value.origin);
-	requireValue$1(value.kind === "addon" && addonOrigin(value.origin) || value.kind === "browser" && doorOrigin(value.origin) || value.kind === "cli" && value.origin === "cli", "kind/origin");
+	origin(value.origin, address);
+	requireValue$1(value.kind === "addon" && addonOrigin(value.origin) || value.kind === "browser" && doorOrigin(value.origin, address) || value.kind === "cli" && (value.origin === "cli" || value.origin.startsWith("https://") && doorOrigin(value.origin, address)), "kind/origin");
 	const name = text$2(value.name);
 	requireValue$1(name.length >= 1 && name.length <= 64 && value.name.trim().length > 0 && !Array.from(value.name).some((character) => {
 		const point = character.codePointAt(0);
@@ -8409,7 +8415,7 @@ async function verifyResponse(value, paired, expected) {
 		origin: paired.origin,
 		operation: expected.operation,
 		payload
-	});
+	}, paired.address);
 	const sequence = BigInt(text("sequence"));
 	valid(sequence > expected.after);
 	valid(await verifyEd25519(paired.machinePublicKey, signed, base64urlBytes(text("signature"), 64)));
@@ -8792,7 +8798,7 @@ async function attempt(channel, timeoutMs, operation, id, payload, sequence, par
 			const signature = await channel.key.sign(await envelopeSigningBytes({
 				...envelope,
 				payload
-			}));
+			}, channel.paired.address));
 			if (abort.signal.aborted) throw new Error("Abandoned signing.");
 			published = true;
 			channel.clientSequence = sequence + 1n;
@@ -11558,7 +11564,7 @@ var DESCRIPTOR_FIELDS = [
 ];
 function pairingUrl(link) {
 	const url = new URL(link);
-	requireValue(url.protocol === "http:" && url.hostname === "127.0.0.1" && url.pathname === "/remote/pair" && url.search === "" && url.username === "" && url.password === "" && /^[A-Z2-7]{26}$/.test(url.hash.slice(1)), "pairing link");
+	requireValue((url.protocol === "http:" && url.hostname === "127.0.0.1" && url.pathname === "/remote/pair" || url.protocol === "https:" && /^\/r\/[a-z2-7]{16}\/join$/.test(url.pathname)) && url.search === "" && url.username === "" && url.password === "" && /^[A-Z2-7]{26}$/.test(url.hash.slice(1)), "pairing link");
 	pairingCode(url.hash.slice(1));
 	return url;
 }
@@ -11567,7 +11573,7 @@ function parseLink(link, value) {
 	const url = pairingUrl(link);
 	requireValue(value !== null && typeof value === "object" && !Array.isArray(value), "pairing descriptor");
 	const descriptor = value;
-	requireValue(Object.keys(descriptor).length === DESCRIPTOR_FIELDS.length && DESCRIPTOR_FIELDS.every((field) => typeof descriptor[field] === "string") && descriptor.profile === "local-v1" && descriptor.binding === "loopback-http" && [
+	requireValue(Object.keys(descriptor).length === DESCRIPTOR_FIELDS.length && DESCRIPTOR_FIELDS.every((field) => typeof descriptor[field] === "string") && descriptor.profile === "local-v1" && (url.protocol === "https:" ? descriptor.binding === "network-https" && descriptor.address === url.origin + url.pathname.slice(0, -5) : descriptor.binding === "loopback-http") && [
 		"machineId",
 		"windowId",
 		"offerId"
@@ -11577,9 +11583,25 @@ function parseLink(link, value) {
 		code: pairingCode(url.hash.slice(1))
 	};
 }
-/** Fetch only the public offer; the code never enters a request URL or body here. */
+/** Loopback fetches a public offer. HTTPS exchanges the fragment only in a same-origin POST. */
 async function resolveLink(link, network = fetch) {
-	const response = await network(`${pairingUrl(link).origin}/sdk/pair-offer`, { cache: "no-store" });
+	const url = pairingUrl(link);
+	if (url.protocol === "https:") {
+		const secret = url.hash.slice(1);
+		const reply = await network(url.origin + url.pathname.slice(0, -5) + "/pair", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			credentials: "omit",
+			redirect: "error",
+			body: JSON.stringify({ secret })
+		});
+		requireValue(reply.status === 200, "network invitation");
+		return {
+			...parseLink(link, await reply.json()),
+			secret
+		};
+	}
+	const response = await network(`${url.origin}/sdk/pair-offer`, { cache: "no-store" });
 	requireValue(response.status === 200, "pairing offer");
 	return parseLink(link, await response.json());
 }
@@ -11589,6 +11611,7 @@ async function resolveAutomaticLink(link, network = fetch) {
 	requireValue(/^#auto=[A-Z2-7]{26}$/.test(launch.hash), "automatic pairing link");
 	launch.hash = launch.hash.slice(6);
 	const url = pairingUrl(launch.href);
+	requireValue(url.protocol === "http:", "local automatic offer");
 	const response = await network(`${url.origin}/sdk/pair-offer`, {
 		cache: "no-store",
 		redirect: "error",
@@ -11626,7 +11649,7 @@ async function enrollmentRequest(options, cancel) {
 		origin: options.origin,
 		name: options.name,
 		publicKey
-	});
+	}, descriptor.binding === "network-https" ? descriptor.address : void 0);
 	const mac = await hmac(code, enrollment);
 	const signature = await key.sign(cancel ? enrollmentCancellationSigningBytes(enrollment, mac) : enrollmentPossessionSigningBytes(enrollment, mac));
 	return {
@@ -11674,7 +11697,11 @@ async function pair(options) {
 		const response = await send(`${descriptor.address}/pair`, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
-			body,
+			body: descriptor.binding === "network-https" ? JSON.stringify({
+				secret: options.secret,
+				candidate: JSON.parse(body)
+			}) : body,
+			redirect: "error",
 			signal: options.signal
 		});
 		if (response.status === 202 && Date.now() < deadline) continue;
@@ -11692,6 +11719,7 @@ function accept(receipt, descriptor, options, publicKey) {
 	const parsed = JSON.parse(strictUtf8.decode(receipt));
 	const grant = parsed.grant ?? {};
 	requireValue(typeof parsed.machinePublicKey === "string" && typeof grant.clientId === "string" && UUID.test(grant.clientId) && grant.machineId === descriptor.machineId && grant.profile === "local-v1" && grant.publicKey === base64url(publicKey) && grant.kind === options.kind && grant.origin === options.origin && Number.isSafeInteger(grant.revision) && grant.disabled === false, "receipt");
+	if (descriptor.binding === "network-https") requireValue(Array.isArray(grant.scopes) && grant.scopes.length === 1 && grant.scopes[0] === "ext.use" && Array.isArray(grant.agents) && grant.agents.length === 0 && Number.isSafeInteger(grant.expiresAtMs), "network grant");
 	return {
 		clientId: grant.clientId,
 		machineId: descriptor.machineId,
@@ -11727,7 +11755,7 @@ async function openSession(paired, key, windowId, send = fetch, options) {
 		profile: "local-v1",
 		...control,
 		payload
-	}));
+	}, paired.address));
 	const response = await send(`${paired.address}/append`, {
 		method: "POST",
 		headers: { "Content-Type": "application/json" },
@@ -12268,7 +12296,9 @@ async function pairingPage(link) {
 	});
 	if (document.readyState === "loading") await new Promise((resolve) => document.addEventListener("DOMContentLoaded", () => resolve(), { once: true }));
 	if (lifetime.signal.aborted) return;
-	const automatic = link.includes("#auto=");
+	const network = new URL(link).protocol === "https:";
+	if (network && new URL(link).origin !== location.origin) return;
+	const automatic = !network && link.includes("#auto=");
 	for (const id of ["pairing-title", "heading"]) {
 		const node = element(id);
 		if (!manualPairingText.has(node)) manualPairingText.set(node, node.textContent ?? "");
@@ -12282,7 +12312,11 @@ async function pairingPage(link) {
 	button.disabled = true;
 	form.hidden = true;
 	try {
-		if (await existingPairing(lifetime.signal)) {
+		if (network && await load()) {
+			showState(status, "blocked", "This browser already has a device for this origin. Open the invitation in a separate browser profile.");
+			return;
+		}
+		if (!network && await existingPairing(lifetime.signal)) {
 			active(lifetime.signal);
 			showState(status, "paired", "This browser is already paired.");
 			location.replace("/remote/overview");
@@ -12306,7 +12340,7 @@ async function pairingPage(link) {
 	} catch {
 		if (lifetime.signal.aborted) return;
 		form.hidden = true;
-		showState(status, "blocked", "This pairing link is unavailable. Run tmt remote pair again for a new link.");
+		showState(status, "blocked", network ? "This invitation is unavailable. Ask the owner for a new link." : "This pairing link is unavailable. Run tmt remote pair again for a new link.");
 		return;
 	}
 	form.addEventListener("submit", (event) => {
@@ -12318,11 +12352,11 @@ async function pairingPage(link) {
 		ceremony(parsed, name, status, lifetime.signal).catch((error) => {
 			if (lifetime.signal.aborted) return;
 			if (document.activeElement === element("comparison")) status.focus({ preventScroll: true });
-			showState(status, "blocked", error instanceof ReopenSessionError ? pairingRecovery(error) : "Pairing did not complete. Run tmt remote pair again for a new link.");
+			showState(status, "blocked", error instanceof ReopenSessionError ? pairingRecovery(error) : network ? "This invitation did not complete. Ask the owner for a new link." : "Pairing did not complete. Run tmt remote pair again for a new link.");
 		});
 	}, { signal: lifetime.signal });
 	form.hidden = false;
-	showState(status, "waiting", "Name this browser and choose Pair to request terminal confirmation.");
+	showState(status, "waiting", network ? "Name this browser and choose Pair to accept the invitation." : "Name this browser and choose Pair to request terminal confirmation.");
 	element("state-label").textContent = "Ready to pair";
 	button.disabled = false;
 }
@@ -12426,7 +12460,7 @@ async function automaticPairingPage(link, lifetime) {
 		globalThis.removeEventListener?.("pagehide", departed);
 	}
 }
-async function ceremony({ descriptor, code }, name, status, signal) {
+async function ceremony({ descriptor, code, secret }, name, status, signal) {
 	const key = await DeviceKey.generate();
 	signal.throwIfAborted();
 	const indexes = await fingerprintIndexes(key.publicKey());
@@ -12435,10 +12469,11 @@ async function ceremony({ descriptor, code }, name, status, signal) {
 	const comparison = element("comparison");
 	comparison.hidden = false;
 	if (document.activeElement === status) comparison.focus({ preventScroll: true });
-	showState(status, "waiting", "Waiting for confirmation in your terminal. Compare these words and confirm only if they match.");
+	showState(status, "waiting", secret ? "If the owner requested confirmation, compare these words with them." : "Waiting for confirmation in your terminal. Compare these words and confirm only if they match.");
 	const result = await pair({
 		descriptor,
 		code,
+		secret,
 		key,
 		kind: "browser",
 		origin: location.origin,
@@ -12465,6 +12500,7 @@ async function ceremony({ descriptor, code }, name, status, signal) {
 	}
 	signal.throwIfAborted();
 	showState(status, "paired", "This browser is paired. You can close this page.");
+	if (descriptor.binding === "network-https") return;
 	element("entry-link").hidden = false;
 	if (document.activeElement === comparison || document.activeElement === status) element("entry-link").querySelector("a").focus({ preventScroll: true });
 }

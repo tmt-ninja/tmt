@@ -2,7 +2,7 @@ package remotecmd
 
 import "github.com/tmt-ninja/tmt/go/internal/clistyle"
 
-var commandOrder = []string{"open", "members", "serve", "diagnostics", "stop", "restart", "status", "pair", "settings", "approve", "cancel"}
+var commandOrder = []string{"open", "members", "agents", "login", "rotate", "serve", "diagnostics", "stop", "restart", "status", "pair", "settings", "approve", "cancel"}
 
 var helpOption = clistyle.HelpOption{Short: 'h', Long: "help", Description: "Print help"}
 var jsonOption = clistyle.HelpOption{Long: "json", Description: "Print JSON"}
@@ -27,18 +27,28 @@ func remoteHelp(name, usage, summary, details, example, note string, opts ...cli
 }
 
 var commandHelp = map[string]clistyle.HelpSpec{
+	"agents": remoteHelp("agents", "create <name> [--owner <member-id>] [--confirm]", "Invite an agent owned by a person", "The sole active network owner is the default. Share the one-time fragment privately.", "agents create helper", "Create a CLI invitation"),
+	"login":  remoteHelp("login", "<https-join-address>", "Enrol a CLI device", "Supply only the fragment on stdin or in TMT_REMOTE_INVITE. Never put the fragment in the command line.", "login https://door.example/r/abcdefghijklmnop/join", "Read the invitation from stdin"),
+	"rotate": remoteHelp("rotate", "", "Replace this device key", "Retry after a lost response to recover the staged device.", "rotate", "Rotate this device"),
 	"open": remoteHelp("open", "[OPTIONS] [target]", "Open a local page and connect this browser",
 		"Only a short path on the running local door is accepted. New browsers receive read-only access. While a manual pairing is open, the page opens without connecting a new browser. Printed links never contain a pairing code. --json alone never opens; --open explicitly opens even with --json. --no-open always suppresses opening.",
 		"open /remote/overview", "Open this Remote overview",
 		clistyle.HelpOption{Long: "open", Description: "Open even when automatic opening is suppressed"},
 		clistyle.HelpOption{Long: "no-open", Description: "Print the short link without opening or pairing"}),
-	"members": remoteHelp("members", "[OPTIONS] [COMMAND]", "List people paired with this Remote", "Local owner only. Works while Remote is stopped. Person names and machine names are separate. Ambiguous names require a member ID.",
+	"members": remoteHelp("members", "[OPTIONS] [COMMAND]", "List people paired with this Remote", "Local owner only. Works while Remote is stopped. Invite with members invite <name> [--role owner|user] [--confirm]. Confirm a device with members confirm <invite-id> <four words>. Person names and machine names are separate. Ambiguous names require a member ID.",
 		"members --json", "Read the people roster and current revisions"),
-	"serve": remoteHelp("serve", "[OPTIONS]", "Start the IPv4-loopback owner-device door",
+	"serve": remoteHelp("serve", "[OPTIONS]", "Start the Remote door on loopback by default",
 		"Human output starts in the background; use status and stop to inspect and end it.\n--foreground owns the door until Ctrl-C or SIGTERM. Bare --json remains foreground; use --background --json to detach.\nSigned direct sends reach core; held sends wait for local approval.\nMounts colab under <prefix>/x/colab/ while its owner-only socket exists.\nWithout --port, reuse the last bound port; if busy, refuse until freed or explicitly overridden. --port 0 selects a random unused port.",
 		"serve --json", "Print the bound descriptor for local testing",
 		clistyle.HelpOption{Long: "foreground", Description: "Keep the door owned by this command"},
 		clistyle.HelpOption{Long: "background", Description: "Detach after the private readiness handoff"},
+		clistyle.HelpOption{Long: "listen", Value: "<ip:port>", Description: "Enable the network binding without mounted Colab"},
+		clistyle.HelpOption{Long: "public-origin", Value: "<https-origin>", Description: "Exact public origin"},
+		clistyle.HelpOption{Long: "tls", Value: "<direct|proxy>", Description: "Select one TLS boundary"},
+		clistyle.HelpOption{Long: "tls-cert", Value: "<file>", Description: "Direct TLS certificate"},
+		clistyle.HelpOption{Long: "tls-key", Value: "<file>", Description: "Direct TLS private key"},
+		clistyle.HelpOption{Long: "proxy-peers", Value: "<cidrs>", Description: "Comma-separated trusted proxy networks"},
+		clistyle.HelpOption{Long: "change-origin", Description: "Revoke old network grants and change the origin"},
 		clistyle.HelpOption{Long: "port", Value: "<port>", Description: "Loopback port; omitted reuses the last port, 0 selects an unused port"}),
 	"diagnostics": remoteHelp("diagnostics", "[OPTIONS]", "Export recent local connection diagnostics",
 		"Reads bounded diagnostic rings from the running local door. --since takes a positive number of seconds, minutes or hours up to 24h. Observations contain only event categories, close codes and timings.",

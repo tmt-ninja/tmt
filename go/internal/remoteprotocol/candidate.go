@@ -85,6 +85,9 @@ func ParseCandidate(body []byte, offer ActiveOffer, requestOrigin *string) (Cand
 }
 
 func matchesPairOrigin(kind, proposed, door string, actual *string) bool {
+	if NetworkOrigin(door) {
+		return (kind == "browser" || kind == "cli") && proposed == door && actual != nil && *actual == door
+	}
 	switch kind {
 	case "cli":
 		return actual == nil

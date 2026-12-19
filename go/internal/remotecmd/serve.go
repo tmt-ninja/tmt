@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -88,7 +89,19 @@ func foreground(opts serveOptions, out, stderr *os.File, stop *atomic.Bool, h *e
 			if stop.Load() {
 				return &handshake.Cancelled
 			}
-			listener, err := door.Bind(int(port))
+			var listener *door.Door
+			network := opts.network.Listen != ""
+			binding := "loopback-http"
+			if network {
+				if err := checkNetworkMount(root); err != nil {
+					return err
+				}
+
+				binding = "network-https"
+				listener, err = opts.network.Bind()
+			} else {
+				listener, err = door.Bind(int(port))
+			}
 			if err != nil {
 				var refusal *remoteprotocol.Error
 				if opts.port == nil && remembered && errors.As(err, &refusal) && refusal.Code == "REMOTE_PORT_BUSY" {
@@ -121,7 +134,10 @@ func foreground(opts serveOptions, out, stderr *os.File, stop *atomic.Bool, h *e
 				_ = clistyle.WriteWarning(stderr, clistyle.OutputTerminal(stderr, false, nil), msg, "")
 			}
 			setup, cancel := context.WithTimeout(ctx, control.ServeStartup)
-			hub, err := objecthub.Open(setup, store, strings.TrimPrefix(origin, "http://"), prefix)
+			var hub *objecthub.Service
+			if !network {
+				hub, err = objecthub.Open(setup, store, strings.TrimPrefix(origin, "http://"), prefix)
+			}
 			cancel()
 			if err != nil {
 				code := objects.ErrUnavailable.Error()
@@ -139,14 +155,20 @@ func foreground(opts serveOptions, out, stderr *os.File, stop *atomic.Bool, h *e
 				cfg.Prepare = prepareOrigin(hub, sessions)
 			}
 			site := door.NewSite(routes, cfg, door.NewPages(origin, machine.ID, window, prefix).WithPairing(pair))
-			site.Reads = door.NewReads(core.Executable())
-			site.Reads.Launch = launch
+			var invites *pairing.Invites
+			if network {
+				invites = &pairing.Invites{Store: store, Machine: machine.ID, Window: window, Origin: origin, Prefix: prefix, Key: key.Public(), EndDevice: sessions.EndDevice}
+				routes.WithInvites(invites)
+			} else {
+				site.Reads = door.NewReads(core.Executable())
+				site.Reads.Launch = launch
+			}
 			site.Diagnostics = &door.Diagnostics{}
 			if stop.Load() {
 				return &handshake.Cancelled
 			}
 			server, err := control.Bind(store, control.Config{
-				Origin: origin, Prefix: prefix, Pairing: pair, Sessions: sessions,
+				Origin: origin, Prefix: prefix, Invites: invites, Pairing: pair, Sessions: sessions,
 				Devices: devices, Approval: approval, Stop: stop, Objects: hub,
 				Diagnostics: site.Diagnostics.Snapshot, ValidTarget: door.ValidOpen,
 				Restart: &control.RestartView{Background: h != nil, Registrations: mount.Registrations()},
@@ -154,7 +176,11 @@ func foreground(opts serveOptions, out, stderr *os.File, stop *atomic.Bool, h *e
 			if err != nil {
 				return err
 			}
-			return listener.Serve(ctx, site, server, devices.RunEvents, func(ctx context.Context) error {
+			events := devices.RunEvents
+			if network {
+				events = nil
+			}
+			return listener.Serve(ctx, site, server, events, func(ctx context.Context) error {
 				if hub != nil {
 					hub.Startup(ctx, func(_ string, err error) {
 						if !objecthub.ListenerAbsent(err) {
@@ -165,13 +191,17 @@ func foreground(opts serveOptions, out, stderr *os.File, stop *atomic.Bool, h *e
 				if stop.Load() || ctx.Err() != nil {
 					return &handshake.Cancelled
 				}
-				if err := store.RememberPort(ctx, uint16(listener.Addr().Port)); err != nil {
+				if network {
+					if err := store.BindOrigin(ctx, origin, opts.network.ChangeOrigin); err != nil {
+						return err
+					}
+				} else if err := store.RememberPort(ctx, uint16(listener.Addr().Port)); err != nil {
 					return err
 				}
 				if stop.Load() {
 					return &handshake.Cancelled
 				}
-				ready := descriptor{Address: origin + prefix, Binding: "loopback-http", Machine: machine.ID, Profile: "local-v1", Calls: 2, State: "ready", Window: window}
+				ready := descriptor{Address: origin + prefix, Binding: binding, Machine: machine.ID, Profile: "local-v1", Calls: 2, State: "ready", Window: window}
 				if h != nil {
 					if err := h.Ready(ready); err != nil {
 						return err
@@ -203,4 +233,11 @@ func prepareOrigin(hub *objecthub.Service, sessions *session.Sessions) func(cont
 		}
 		return t.ID().String(), t
 	}
+}
+
+func checkNetworkMount(root string) error {
+	if _, err := os.Lstat(filepath.Join(root, "colab", "door.sock")); !os.IsNotExist(err) {
+		return remoteprotocol.NewError("REMOTE_COLAB_NETWORK_DISABLED", "Cannot use --listen while Colab is mounted. Per-operation roles and socket revocation are pending GUI approval.")
+	}
+	return nil
 }
