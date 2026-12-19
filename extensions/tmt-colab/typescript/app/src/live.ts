@@ -821,6 +821,9 @@ export class Live implements PageBinding {
       requireValue(this.#owns(open));
       if (this.#diagnostics) recoveryDiagnostics.phase('sync', syncStarted);
       c.send('subscribe', { cursors: [] });
+      // Editing goes on once the page shows what happened meanwhile, an archive among it.
+      await this.texts.online();
+      requireValue(this.#owns(open));
       this.#attempts = 0;
       ready = true;
       return c;

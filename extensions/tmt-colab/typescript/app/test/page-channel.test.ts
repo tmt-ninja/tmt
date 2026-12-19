@@ -16,6 +16,7 @@ import { SaveNotApplied, SaveRefused } from '../src/save.js';
 
 const ID = '10000000-0000-4000-8000-000000000001';
 const OTHER = '10000000-0000-4000-8000-000000000002';
+const NEW = '10000000-0000-4000-8000-000000000003';
 const paragraph = (s: string, pos: string) => ({
   type: 'paragraph' as const,
   parent: 'root',
@@ -94,6 +95,7 @@ class Tab {
   up: Record<string, unknown>[] = [];
   down: Record<string, unknown>[] = [];
   connected = false;
+  writable = true;
   sync?: BlockTextSync;
   drawn = '';
   caret = 0;
@@ -110,6 +112,7 @@ class Tab {
         const sync = this.sync;
         if (sync) this.show(sync.remote(this.channel.text(ID)!, this.caret));
       },
+      writable: () => this.writable,
       lost: () => {
         throw new Error('A change had no answer');
       },
@@ -285,6 +288,33 @@ describe('a page of the page store in a tab', () => {
     owner.refuse = false;
     await settle([a!]);
     expect(owner.page.blocks[ID]!.text!.s).toBe('one!');
+  });
+
+  it('keeps what was typed while away in the editor when the page was archived', async () => {
+    const owner = new Owner('one');
+    const [a] = await open(owner, 1);
+    a!.type(3, 0, '!');
+    a!.flush();
+    await turn();
+    a!.drop();
+    a!.writable = false;
+    a!.connect();
+    const online = a!.channel.online();
+    while (a!.step(true) || a!.step(false));
+    await online;
+    await turn();
+    expect(owner.log).toEqual([]);
+    expect([a!.sync!.text, a!.sync!.pending, a!.sync!.sending]).toEqual(['one!', true, false]);
+    a!.drop();
+    a!.writable = true;
+    await settle([a!]);
+    expect(owner.page.blocks[ID]!.text!.s).toBe('one!');
+  });
+
+  it('never takes a signed block that the page does not have yet for a deleted one', async () => {
+    const [a] = await open(new Owner('one'), 1);
+    const blocks = { ...content('one').blocks, [NEW]: paragraph('new', 'X') } as never;
+    expect(a!.channel.over({ source: '', title: 'Page', blocks })!.blocks).not.toHaveProperty(NEW);
   });
 
   it('still knows a block that left', async () => {

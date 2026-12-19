@@ -73,6 +73,8 @@ export interface PageLine {
   send(type: string, fields: Record<string, unknown>): void;
   /** The page's content moved. */
   shown(): void;
+  /** Whether this tab may change the page now; not an archived one. */
+  writable(): boolean;
   /** The answer to a change did not come: this connection ends, and the next one tells. */
   lost(): void;
 }
@@ -119,8 +121,8 @@ export class PageChannel implements OrderedTexts {
     if (!page) return undefined;
     if (this.#over?.page !== page || this.#over.signed !== signed.blocks) {
       const left = Object.entries(signed.blocks ?? {})
-        .filter(([id]) => !page.blocks[id])
-        .map(([id, block]) => [id, block.deleted === undefined ? { ...block, deleted: 0 } : block]);
+        // One that is signed and not here yet is new, not gone.
+        .filter(([id, block]) => !page.blocks[id] && block.deleted !== undefined);
       const view = projectionOf({
         ...page,
         blocks: { ...Object.fromEntries(left), ...this.#gone, ...page.blocks },
@@ -139,10 +141,18 @@ export class PageChannel implements OrderedTexts {
   get waits(): boolean {
     return this.#page !== undefined && this.#line === undefined;
   }
+  /** Until this tab is on its page again, or its connection ended. */
+  async online(): Promise<void> {
+    if (this.waits) await new Promise<void>((resolve) => this.#waiters.push(resolve));
+  }
+  #waiters: (() => void)[] = [];
+  #online() {
+    for (const resolve of this.#waiters.splice(0)) resolve();
+  }
 
   /** A connection caught up: join the page on it, if the serve has the page store on. */
   connect(line: PageLine, on = true): void {
-    this.disconnect();
+    this.#offline();
     if (!on) return this.#leave(line);
     line.send('page-join', {
       writer: this.reader ? '' : this.#writer,
@@ -152,6 +162,10 @@ export class PageChannel implements OrderedTexts {
     this.#joining = line;
   }
   disconnect(): void {
+    this.#offline();
+    this.#online();
+  }
+  #offline() {
     clearTimeout(this.#answer);
     this.#line = this.#joining = this.#parts = undefined;
   }
@@ -199,6 +213,7 @@ export class PageChannel implements OrderedTexts {
     this.#page = this.#watched = undefined;
     this.#fail(new SaveNotApplied(''));
     if (had) line.shown();
+    this.#online();
   }
 
   #joined(joined: Record<string, unknown>) {
@@ -241,6 +256,7 @@ export class PageChannel implements OrderedTexts {
     // It was not stored, and goes out again from this revision.
     if (this.#sent) this.#sent.number = undefined;
     line.shown();
+    this.#online();
   }
 
   #take(change: AppliedChange) {
@@ -303,6 +319,8 @@ export class PageChannel implements OrderedTexts {
   /** Sends the next change once the one before it is on the page. */
   #next() {
     if (!this.#line) return;
+    // Nothing more is on its way that could be stored, so what waits is decided by its sender.
+    if (!this.#line.writable()) return this.#fail(new SaveNotApplied(''));
     this.#sent ??= this.#queue.shift();
     const sent = this.#sent;
     if (!sent || sent.number !== undefined) return;

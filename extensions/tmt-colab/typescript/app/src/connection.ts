@@ -796,6 +796,14 @@ export class Connection {
           shown: () => {
             if (!this.#stopped) this.#emit(this.#projection);
           },
+          writable: () => {
+            try {
+              this.admission.validatePage(this.sharing);
+              return true;
+            } catch {
+              return false;
+            }
+          },
           lost: () => this.close(new Error(REPLY_TIMED_OUT)),
         },
         frame.on,
