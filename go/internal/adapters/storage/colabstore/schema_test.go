@@ -43,7 +43,6 @@ func TestColabSchemaMatchesNativeMigrationHistory(t *testing.T) {
 		"ebaf3e5e3c24a679843fca243bb7aa64e0d82d4ff6cfa9e47617e53e2a48bba5", // 28
 		"5668902f1294b9f1d54f59732b6b57dde47d9e4d5d46de08f3dccf69b090fedb", // 29
 		"92b973bd6e6ddd3cbfd84bff5f7bf3537717a3b851d5b6ce8f3b276a7c003c55", // 30
-		"9ec935820eac44d9f875e5cc0c09107be85a02421b992580e62829a4e498189a", // 31, Go only
 	}
 	steps, err := schemaSteps()
 	if err != nil {

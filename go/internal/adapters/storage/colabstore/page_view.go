@@ -3,6 +3,7 @@ package colabstore
 import (
 	"context"
 	"database/sql"
+	_ "embed"
 	"errors"
 
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
@@ -14,6 +15,26 @@ import (
 // schema's triggers delete it in the transaction that drops any of the history
 // it was made from, changes the page's epoch or deletes the page, so it never
 // outlives the text it shows.
+
+// The table is optional and no schema step: a build that does not know it opens
+// the space as before, and the triggers work in that build too. A space without
+// it has no views, so its pages are decoded.
+//
+//go:embed page_view.sql
+var pageViewSQL string
+
+// addPageViews creates the table and its triggers together or not at all.
+func addPageViews(ctx context.Context, db *sql.DB) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx, pageViewSQL); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
 
 // maxPageView keeps an extreme page from being copied on every cold read.
 const maxPageView = 8 << 20
