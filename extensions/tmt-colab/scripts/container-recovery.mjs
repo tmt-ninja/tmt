@@ -1,4 +1,4 @@
-// Standalone Linux CI check. Only Docker's fresh, disposable volume is ever mounted.
+// Standalone Linux CI check. Only fresh, disposable Docker volumes are mounted.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { basename, resolve } from 'node:path';
@@ -13,6 +13,14 @@ const docker = (...args) =>
   execFileSync('docker', args, { encoding: 'utf8', timeout: 60_000 }).trim();
 const imageIds = () => docker('image', 'ls', '-q', image);
 assert.equal(imageIds(), '', 'Refusing to replace an existing image');
+
+const volumes = [];
+function createVolume() {
+  const id = docker('volume', 'create');
+  assert.match(id, /^[a-f0-9]{64}$/);
+  volumes.push(id);
+  return id;
+}
 
 let volume;
 let container;
@@ -136,19 +144,27 @@ function crash() {
   removeContainer();
 }
 
-// A restart alone can reuse a sealed page view. On the second crash, evict
-// only this page's optional copy while the store has no live owner. Use the
-// repository's pinned native verification image to keep SQLite out of production.
-function evictView(pageId) {
+// Keep offline checks in the pinned verification image, separate from serve.
+function runOffline(options, ...command) {
+  assert.equal(container, undefined);
   container = docker(
     'create',
     '--network',
     'none',
-    '--user',
-    '10001:10001',
-    '--mount',
-    mount(),
+    ...options,
     'node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33',
+    ...command
+  );
+  docker('start', '-a', container);
+  assert.equal(state().ExitCode, 0);
+  removeContainer();
+}
+
+// A restart alone can reuse a sealed page view. On the second crash, evict
+// only this page's optional copy while the store has no live owner.
+function evictView(pageId) {
+  runOffline(
+    ['--user', '10001:10001', '--mount', mount()],
     'node',
     '--input-type=module',
     '-e',
@@ -163,9 +179,28 @@ function evictView(pageId) {
     `,
     pageId
   );
-  docker('start', '-a', container);
-  assert.equal(state().ExitCode, 0);
-  removeContainer();
+}
+
+// Copy the entire stopped Docker volume, including Remote, with ownership intact.
+function copyStoppedVolume() {
+  const copy = createVolume();
+  assert.notEqual(copy, volume);
+  runOffline(
+    [
+      '--mount',
+      `${mount()},readonly`,
+      '--mount',
+      `type=volume,source=${copy},target=/copy,volume-nocopy`,
+    ],
+    'sh',
+    '-ec',
+    `
+      cp -a /var/lib/tmt/. /copy/
+      [ "$(stat -c '%u:%g:%a' /copy/data)" = 10001:10001:700 ]
+      [ "$(stat -c '%u:%g:%a' /copy/data/colab/owner.key)" = 10001:10001:600 ]
+    `
+  );
+  return copy;
 }
 
 try {
@@ -174,8 +209,7 @@ try {
     stdio: 'inherit',
     timeout: 600_000,
   });
-  volume = docker('volume', 'create');
-  assert.match(volume, /^[a-f0-9]{64}$/);
+  volume = createVolume();
   await start();
   const { pageId, spaceId } = colab('page', 'create', '--title', 'Recovery');
   assert(pageId && spaceId);
@@ -223,16 +257,25 @@ try {
   stop();
   assert.equal(await start(), machine);
   assert.deepEqual(read(), offline);
-  append('After Remote recovery', offline);
+  const recovered = append('After Remote recovery', offline);
+  stop();
+
+  volume = copyStoppedVolume();
+  assert.equal(await start(), machine);
+  assert.deepEqual(read(), recovered);
+  append('On the restored volume', recovered);
   stop();
 } finally {
   if (container) removeContainer();
-  if (volume) {
-    docker('volume', 'rm', volume);
-    assert.equal(docker('volume', 'ls', '-q', '--filter', `name=${volume}`), '');
+  for (const id of volumes) {
+    docker('volume', 'rm', id);
+    assert.equal(docker('volume', 'ls', '-q', '--filter', `name=${id}`), '');
   }
   if (imageIds()) docker('image', 'rm', image);
   assert.equal(imageIds(), '');
 }
 console.log('Colab refused a second owner and retained edits on the original volume.');
 console.log('Colab recovered after replacement, cold replay and a Remote-only crash.');
+console.log(
+  'A stopped volume copy preserved Remote identity and Colab edits and accepted a write.'
+);
