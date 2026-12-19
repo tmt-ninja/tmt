@@ -116,3 +116,8 @@ func tidySchemaBackups(path string, taken uint32) {
 		_ = sys.UnlinkEntry(dir, backup.name, false)
 	}
 }
+
+// Hold keeps the store as it is now, to copy it while others go on writing.
+func (s *Store) Hold(ctx context.Context) (*sqliteopen.Moment, error) {
+	return sqliteopen.Hold(ctx, s.path)
+}

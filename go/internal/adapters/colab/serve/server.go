@@ -75,7 +75,11 @@ func (s *Server) Catalog(ctx context.Context) (*colabstore.Catalog, error) {
 	return s.owner.Store.Catalog(ctx, s.owner.Key)
 }
 
-func openOwner(ctx context.Context, root, exe string, inherit bool) (*Server, error) {
+// copied is a space that was just copied. key opens its page store, if it has
+// one, and lies beside the original.
+type copied struct{ key *pagestore.KeyFile }
+
+func openOwner(ctx context.Context, root, exe string, inherit bool, copy ...copied) (*Server, error) {
 	acquire := colabstore.AcquireServeLock
 	if inherit {
 		acquire = colabstore.AdoptServeLock
@@ -107,7 +111,7 @@ func openOwner(ctx context.Context, root, exe string, inherit bool) (*Server, er
 	if err != nil {
 		return nil, err
 	}
-	if err = s.startPages(ctx, root); err != nil {
+	if err = s.startPages(ctx, root, copy...); err != nil {
 		return nil, err
 	}
 	ok = true
@@ -115,7 +119,11 @@ func openOwner(ctx context.Context, root, exe string, inherit bool) (*Server, er
 }
 
 // openPages opens the page store.
-func openPages(ctx context.Context, root, space string) (*pagestore.Store, pagestore.KeyFile, error) {
+func openPages(ctx context.Context, root, space string, copy ...copied) (*pagestore.Store, pagestore.KeyFile, error) {
+	if len(copy) > 0 {
+		store, err := pagestore.Open(ctx, root, space, *copy[0].key)
+		return store, *copy[0].key, err
+	}
 	home, err := invoke.UserHomeDir()
 	if err != nil {
 		return nil, pagestore.KeyFile{}, err

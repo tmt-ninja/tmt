@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -37,7 +38,10 @@ type typedPages struct {
 // startPages opens the page store if it is on, and also when a former serve
 // left text only there. Then it has to open: going on with space.db would hide
 // that something is missing.
-func (s *Server) startPages(ctx context.Context, root string) error {
+func (s *Server) startPages(ctx context.Context, root string, copy ...copied) error {
+	if len(copy) > 0 {
+		return s.startCopy(ctx, root, copy[0])
+	}
 	unwritten, err := s.owner.Store.Unwritten(ctx)
 	if err != nil {
 		return err
@@ -78,6 +82,51 @@ func (s *Server) startPages(ctx context.Context, root string) error {
 		return s.closePages()
 	}
 	return nil
+}
+
+// startCopy opens the page store of a copied space, where nothing may go wrong.
+// With the store closed again, every page is read from space.db.
+func (s *Server) startCopy(ctx context.Context, root string, c copied) error {
+	unwritten, err := s.owner.Store.Unwritten(ctx)
+	if err != nil {
+		return err
+	}
+	if c.key == nil {
+		if len(unwritten) > 0 {
+			return fmt.Errorf("%d pages have text that only the page store has, and it is not open", len(unwritten))
+		}
+		return nil
+	}
+	store, _, err := openPages(ctx, root, s.Space(), c)
+	if err != nil {
+		return err
+	}
+	var wrong error
+	report := func(err error) { wrong = errors.Join(wrong, err) }
+	s.owner.Pages = &page.Pages{Set: pageowner.NewSet(store, s.owner, unwritten, report), Writer: s.local}
+	for _, id := range unwritten {
+		if err := s.owner.WriteBack(ctx, id); err != nil {
+			return err
+		}
+	}
+	// Reading a page brings the page store to what space.db has, and compares.
+	kept, err := store.Pages(ctx)
+	if err != nil {
+		return err
+	}
+	catalog, err := s.Catalog(ctx)
+	if err != nil {
+		return err
+	}
+	for _, p := range catalog.Pages {
+		if !slices.Contains(kept, p.ID) {
+			continue
+		}
+		if _, err := s.owner.Read(ctx, p.ID); err != nil {
+			return err
+		}
+	}
+	return errors.Join(wrong, s.closePages())
 }
 
 // closePages writes everything back and closes the page store. What cannot be
