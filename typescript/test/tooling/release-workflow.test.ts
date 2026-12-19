@@ -218,10 +218,13 @@ describe('signature-limited native install wiring (#1806)', () => {
   });
 });
 
+const assemblyStart = '      - name: Install pinned Rust\n';
+const buildStage = (source: string) => jobs(source).get('assemble')!.split(assemblyStart)[0];
+
 describe('compiled CLI schema preparation order', () => {
   const blocks = (source: string) => ({
-    build: source.split('  build:\n')[1].split('  assemble:\n')[0],
-    assemble: source.split('  assemble:\n')[1].split('  verify:\n')[0],
+    build: buildStage(source),
+    assemble: jobs(source).get('assemble')!.split(assemblyStart)[1],
     verify: source.split('  verify:\n')[1].split('  upgrade-fetch:\n')[0],
   });
   const trustedInstallName = 'name: Install trusted CLI verification dependencies';
@@ -291,7 +294,7 @@ describe('compiled CLI schema preparation order', () => {
       capture
     );
     expect(capture).toBeLessThan(build.indexOf('name: Recheck version-only source'));
-    expect(build).toContain('release-source/target/distrib/*-application-schema.json');
+    expect(build).toContain('build-source/target/distrib/*-application-schema.json');
     const merge = assemble.indexOf('dist build --tag');
     const attach = assemble.indexOf('native-application-schema.mjs" assemble');
     expect(attach).toBeGreaterThan(merge);
@@ -453,7 +456,7 @@ describe('independent release-tag concurrency guard', () => {
 
 describe('release version gate workflow boundaries', () => {
   it('keeps Cargo out of the cross-compiled build and refuses a pre-Go cut', () => {
-    const build = job(prepare, 'build');
+    const build = buildStage(prepare);
     expect(build).not.toMatch(/rustup|cargo [+a-z]|native-cargo|musl-tools|Cargo\.toml/);
     expect(build).toContain(
       'if { [ "$PRODUCT" = cli ] && [ ! -f go/cmd/tmt-driver-herdr/main.go ]; } || { [ "$PRODUCT" != cli ] && [ "${#go_args[@]}" -eq 0 ]; }; then'
@@ -641,7 +644,6 @@ describe('release version gate workflow boundaries', () => {
       'go.yml:release-build',
       'go.yml:typescript-parity-image',
       'native-release-prepare.yml:assemble',
-      'native-release-prepare.yml:build',
       'native-release-prepare.yml:verify',
       'native-release-upgrade-prove.yml:prove',
       'release-version-injection.yml:injection',
@@ -961,7 +963,7 @@ describe('release bundle pipeline (native-release-bundle.yml)', () => {
     expect(run).toMatch(
       /options:\n {10}- cli\n {10}- ops\n {10}- driver-herdr\n {10}- remote\n {10}- colab/
     );
-    expect(job(prepare, 'build')).toMatch(
+    expect(job(prepare, 'assemble')).toMatch(
       /- name: Set up Node.js and pnpm\n {8}uses: \.\/\.github\/actions\/setup-tooling/
     );
     const verify = job(prepare, 'verify');
@@ -987,7 +989,7 @@ describe('release bundle pipeline (native-release-bundle.yml)', () => {
     expect(bundle).not.toContain('workflow_dispatch');
     expect(prepare).toMatch(/^on:\n {2}workflow_call:/m);
     expect(prepare).not.toContain('workflow_dispatch');
-    for (const name of ['build', 'assemble', 'verify']) {
+    for (const name of ['assemble', 'verify']) {
       expect(job(prepare, name), name).toContain('ref: ${{ inputs.sha || github.sha }}');
     }
     expect(job(bundle, 'prepare')).toContain('sha: ${{ inputs.sha }}');
@@ -1008,10 +1010,68 @@ describe('release bundle pipeline (native-release-bundle.yml)', () => {
     expect(job(prepare, 'declaration')).toContain(
       "if: inputs.product != 'cli' && inputs.product != 'driver-herdr'"
     );
-    expect(job(prepare, 'build')).toContain('needs: declaration');
-    expect(job(prepare, 'build')).toContain("needs.declaration.result == 'skipped'");
-    expect(job(prepare, 'assemble')).toContain('needs: [build, declaration]');
+    expect(job(prepare, 'assemble')).toContain('needs: declaration');
+    expect(job(prepare, 'assemble')).toContain("needs.declaration.result == 'skipped'");
     expect(job(prepare, 'verify')).toContain('needs: [assemble, declaration]');
+  });
+
+  it('rechecks the build before injecting a separate assembly checkout of the same cut', () => {
+    const combined = job(prepare, 'assemble');
+    for (const root of ['build-source', 'release-source']) {
+      expect(combined).toContain('ref: ${{ inputs.sha || github.sha }}\n          path: ' + root);
+      expect(combined.split('source-root: ' + root)).toHaveLength(3);
+    }
+    expect(combined.match(/phase: verify/g)).toHaveLength(2);
+    const order = [
+      'id: build-version',
+      'name: Build every target archive',
+      'name: Recheck version-only source after the build',
+      'id: version',
+      'name: Stage target archives',
+      'id: plan',
+      'name: Recheck version-only source after this stage',
+      'name: native-release-',
+    ].map((part) => combined.indexOf(part));
+    expect(order[0]).toBeGreaterThan(0);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    expect(combined).not.toContain('download-artifact');
+  });
+
+  it.each(['cli', 'ops'])('stages only the %s build evidence for assembly', (product) => {
+    const step = job(prepare, 'assemble')
+      .split('      - name: Stage target archives')[1]
+      .split('\n      - ')[0];
+    const script = step.split('        run: |\n')[1].replace(/^ {10}/gm, '');
+    const root = mkdtempSync(path.join(os.tmpdir(), 'tmt-assembly-'));
+    try {
+      const input = path.join(root, 'build-source/target/distrib');
+      const cwd = path.join(root, 'release-source');
+      const output = path.join(cwd, 'target/distrib');
+      mkdirSync(input, { recursive: true });
+      mkdirSync(cwd);
+      const files = ['a.tar.gz', 'a.tar.gz.sha256', 'a-dist-manifest.json', 'a-notices.txt'];
+      const schema = 'x86_64-unknown-linux-musl-application-schema.json';
+      for (const file of [...files, schema, 'install.sh'])
+        writeFileSync(path.join(input, file), file);
+      const stage = () =>
+        spawnSync('bash', ['-c', script], {
+          cwd,
+          encoding: 'utf8',
+          timeout: 10000,
+          env: { PATH: process.env.PATH, GITHUB_WORKSPACE: root, PRODUCT: product },
+        });
+      const result = stage();
+      expect(result.status, result.stderr).toBe(0);
+      if (product === 'cli') files.push(schema);
+      expect(readdirSync(output).sort()).toEqual(files.sort());
+      for (const file of files) expect(readFileSync(path.join(output, file), 'utf8')).toBe(file);
+      expect(stage().status).toBe(1);
+      rmSync(output, { recursive: true });
+      rmSync(path.join(input, product === 'cli' ? schema : 'a.tar.gz.sha256'));
+      expect(stage().status).toBe(1);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it('qualifies release artifacts by the draft tag and emits tagless CLI reports only', () => {
@@ -1067,7 +1127,7 @@ describe('release bundle pipeline (native-release-bundle.yml)', () => {
   });
 
   it('cross-compiles every target in one uncached Linux job (#8028)', () => {
-    const build = job(prepare, 'build');
+    const build = buildStage(prepare);
     expect(build).toContain('    runs-on: ubuntu-24.04\n');
     expect(build).not.toMatch(/strategy:|matrix\.|rust-cache|actions\/cache|rustup|musl-tools/);
     expect(build).toContain('uses: ./.github/actions/setup-go-toolchain');
@@ -1167,7 +1227,7 @@ describe('release upgrade proof (native-release-upgrade.yml)', () => {
   });
 
   it('builds on the same three targets and proves install and upgrade on the same three supported hosts', () => {
-    const built = /for TARGET in ([^;]+); do/.exec(job(prepare, 'build'))![1].split(' ');
+    const built = /for TARGET in ([^;]+); do/.exec(job(prepare, 'assemble'))![1].split(' ');
     expect(built.sort()).toEqual(targets(job(prepare, 'verify')).map(([target]) => target));
     expect(targets(proveWf)).toEqual([
       ['aarch64-apple-darwin', 'macos-15'],
@@ -1317,7 +1377,6 @@ describe('shared prepare pipeline and release rehearsal', () => {
     );
     expect([...jobs(prepare).keys()]).toEqual([
       'declaration',
-      'build',
       'assemble',
       'verify',
       'upgrade-fetch',

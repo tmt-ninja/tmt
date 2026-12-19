@@ -191,8 +191,8 @@ describe('macOS toolchain warm-up before the native runtime proof', () => {
     const prepare = read('.github/workflows/native-release-prepare.yml');
     expect(proofJobs(prepare).map(([name]) => name)).toEqual(['verify']);
     // The build host is Linux (#8028); the schema export there needs no warm-up.
-    expect(runsOnMacOs(prepare, jobs(prepare).get('build')!)).toBe(false);
-    expect(steps(prepare, jobs(prepare).get('build')!).join('\n')).toContain(
+    expect(runsOnMacOs(prepare, jobs(prepare).get('assemble')!)).toBe(false);
+    expect(steps(prepare, jobs(prepare).get('assemble')!).join('\n')).toContain(
       `${scripts}/${hostConsumer}`
     );
     assertWorkflowWarmup(prepare, 'prepare');

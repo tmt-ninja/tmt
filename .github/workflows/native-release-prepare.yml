@@ -69,12 +69,18 @@ jobs:
   # that execute a target binary run in `verify` on that target's own host; the CLI schema is
   # captured here from the linux x64 binary, which this host can run, and every target's export
   # is checked against it there.
-  build:
+  assemble:
     needs: declaration
     if: ${{ !cancelled() && (needs.declaration.result == 'success' || needs.declaration.result == 'skipped') }}
-    name: Build ${{ inputs.product }} for every target
+    name: Build and assemble ${{ inputs.product }} for every target
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 15
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      go-remote: ${{ steps.plan.outputs.go-remote }}
+    env:
+      RUSTUP_TOOLCHAIN: 1.97.0
+      CARGO_TARGET_DIR: ${{ github.workspace }}/release-source/rust/target
     defaults:
       run:
         working-directory: release-source
@@ -88,31 +94,38 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ inputs.sha || github.sha }}
+          path: build-source
+      # Assemble against an independent copy of the cut, including its skills inventory.
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.sha || github.sha }}
           path: release-source
       - name: Set up Node.js and pnpm
         uses: ./.github/actions/setup-tooling
       - name: Set up Go for Go archives
         uses: ./.github/actions/setup-go-toolchain
         with:
-          go-mod: release-source/go/go.mod
+          go-mod: build-source/go/go.mod
       - name: Inject the reviewed draft version and verify its source/lock contract
-        id: version
+        id: build-version
         uses: ./.github/actions/inject-release-version
         with:
           product: ${{ inputs.product }}
           tag: ${{ inputs.tag }}
-          source-root: release-source
+          source-root: build-source
           declaration: ${{ needs.declaration.outputs.declaration || 'null' }}
       - name: Build the Colab app for the Go archive
         if: inputs.product == 'colab'
-        working-directory: release-source/typescript
+        working-directory: build-source/typescript
         run: |
           corepack pnpm@10.33.0 --filter @tmt/colab-app... --fail-if-no-match install --frozen-lockfile --ignore-scripts
           corepack pnpm@10.33.0 --filter @tmt/colab-app --fail-if-no-match build
       - name: Build every target archive and its target manifest
+        working-directory: build-source
         env:
           PRODUCT: ${{ inputs.product }}
-          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+          RELEASE_TAG: ${{ steps.build-version.outputs.tag }}
           TMT_RELEASE_TOOLING_ROOT: ${{ github.workspace }}
           TMT_RELEASE_VERSION_STATE: ${{ runner.temp }}/release-version-state.json
         run: |
@@ -155,6 +168,7 @@ jobs:
           done
       - name: Capture compiled CLI schema from the linux x64 archive
         if: inputs.product == 'cli'
+        working-directory: build-source
         env:
           TARGET: x86_64-unknown-linux-musl
         run: |
@@ -166,54 +180,26 @@ jobs:
             "$RUNNER_TEMP/schema-archive/tmt-cli-$TARGET/tmt" "target/distrib/tmt-cli-$TARGET.tar.gz" \
             "target/distrib/$TARGET-application-schema.json"
           SCHEMA
-      - name: Recheck version-only source after this stage
+      - name: Recheck version-only source after the build
         uses: ./.github/actions/inject-release-version
         with:
           product: ${{ inputs.product }}
           tag: ${{ inputs.tag }}
-          source-root: release-source
+          source-root: build-source
           declaration: ${{ needs.declaration.outputs.declaration || 'null' }}
           phase: verify
       - uses: actions/upload-artifact@v4
         with:
           name: native-${{ inputs.product }}-targets-${{ inputs.tag || 'main' }}
           path: |
-            release-source/target/distrib/*.tar.gz
-            release-source/target/distrib/*.sha256
-            release-source/target/distrib/*-dist-manifest.json
-            release-source/target/distrib/*-notices.txt
-            release-source/target/distrib/*-application-schema.json
+            build-source/target/distrib/*.tar.gz
+            build-source/target/distrib/*.sha256
+            build-source/target/distrib/*-dist-manifest.json
+            build-source/target/distrib/*-notices.txt
+            build-source/target/distrib/*-application-schema.json
           if-no-files-found: error
           retention-days: 7
 
-  assemble:
-    name: Assemble authoritative ${{ inputs.product }} release manifest
-    needs: [build, declaration]
-    if: ${{ !cancelled() && needs.build.result == 'success' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    outputs:
-      tag: ${{ steps.version.outputs.tag }}
-      go-remote: ${{ steps.plan.outputs.go-remote }}
-    env:
-      RUSTUP_TOOLCHAIN: 1.97.0
-      CARGO_TARGET_DIR: ${{ github.workspace }}/release-source/rust/target
-    defaults:
-      run:
-        working-directory: release-source
-    steps:
-      # Reviewed main tooling owns injection; source and ordinary archive proof stay at cut X.
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          ref: ${{ github.sha }}
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          ref: ${{ inputs.sha || github.sha }}
-          path: release-source
-      - name: Set up Node.js and pnpm
-        uses: ./.github/actions/setup-tooling
       - name: Install pinned Rust
         if: hashFiles('release-source/rust/Cargo.toml') != '' && (inputs.product != 'cli')
         run: sh "$GITHUB_WORKSPACE/scripts/retry-command.sh" 3 30 rustup toolchain install 1.97.0 --profile minimal
@@ -254,27 +240,18 @@ jobs:
       - name: Install verification dependencies
         working-directory: release-source/typescript
         run: pnpm install --frozen-lockfile --ignore-scripts
-      # One retry after a backoff: hosted blob storage has failed every internal retry
-      # of this download while other jobs downloaded artifacts normally (#5743). A
-      # failed attempt took almost four minutes; a second failure fails closed.
-      - name: Download the target archives
-        id: archives-download
-        continue-on-error: true
-        timeout-minutes: 5
-        uses: actions/download-artifact@v4
-        with:
-          name: native-${{ inputs.product }}-targets-${{ inputs.tag || 'main' }}
-          path: release-source/target/distrib
-      - name: Wait before retrying the target archive download
-        if: steps.archives-download.outcome == 'failure'
-        run: sleep 45
-      - name: Retry the target archive download once
-        if: steps.archives-download.outcome == 'failure'
-        timeout-minutes: 5
-        uses: actions/download-artifact@v4
-        with:
-          name: native-${{ inputs.product }}-targets-${{ inputs.tag || 'main' }}
-          path: release-source/target/distrib
+      - name: Stage target archives from the build checkout
+        env:
+          PRODUCT: ${{ inputs.product }}
+        run: |
+          set -euo pipefail
+          built="$GITHUB_WORKSPACE/build-source/target/distrib"
+          mkdir -p target
+          mkdir target/distrib
+          cp "$built"/*.tar.gz "$built"/*.sha256 "$built"/*-dist-manifest.json "$built"/*-notices.txt target/distrib/
+          if [ "$PRODUCT" = cli ]; then
+            cp "$built"/x86_64-unknown-linux-musl-application-schema.json target/distrib/
+          fi
       - name: Merge with cargo-dist and verify bootstrap inputs
         id: plan
         env:

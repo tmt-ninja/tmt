@@ -18,7 +18,7 @@ describe('release gate parity inventory', () => {
   it('covers all four release entry points and every local reusable workflow with current evidence', () => {
     expect(checkReleaseParity(manifest(), { read })).toEqual({
       workflows: 9,
-      jobs: 31,
+      jobs: 30,
       publicationGates: 7,
     });
     expect(Object.keys(releaseInventory(read))).toContain('release-index-bootstrap.yml');
@@ -239,7 +239,6 @@ describe('release gate parity inventory', () => {
     for (const [file, job] of [
       ['native-release-bundle.yml', 'prepare'],
       ['native-release-prepare.yml', 'declaration'],
-      ['native-release-prepare.yml', 'build'],
       ['native-release-prepare.yml', 'assemble'],
       ['native-release-prepare.yml', 'verify'],
     ])
@@ -435,7 +434,7 @@ describe('release gate parity inventory', () => {
     expect(manifest().incidents['5451']).toEqual({
       release: {
         workflow: 'native-release-prepare.yml',
-        job: 'build',
+        job: 'assemble',
         step: 'name:Capture compiled CLI schema from the linux x64 archive',
       },
       preMerge: [

@@ -137,53 +137,31 @@
       }
     },
     "native-release-prepare.yml": {
-      "build": {
-        "steps": [
-          "uses:actions/checkout@v4",
-          "uses:actions/checkout@v4#2",
-          "name:Set up Node.js and pnpm",
-          "name:Set up Go for Go archives",
-          "id:version",
-          "name:Build the Colab app for the Go archive",
-          "name:Build every target archive and its target manifest",
-          "name:Capture compiled CLI schema from the linux x64 archive",
-          "name:Recheck version-only source after this stage",
-          "uses:actions/upload-artifact@v4"
-        ],
-        "sha256": "c06b7d1954b043a57357fc56f883c059e1a0b1b97af45c3bd7ff588b8d201333",
-        "mainPush": [
-          {
-            "workflow": "release-rehearsal.yml",
-            "job": "prepare",
-            "selection": {
-              "kind": "ci-scope",
-              "output": "release_rehearsal",
-              "value": "true",
-              "source": "typescript/scripts/release-rehearsal.mjs"
-            },
-            "coverage": "runtime"
-          }
-        ]
-      },
       "assemble": {
         "steps": [
           "uses:actions/checkout@v4",
           "uses:actions/checkout@v4#2",
+          "uses:actions/checkout@v4#3",
           "name:Set up Node.js and pnpm",
+          "name:Set up Go for Go archives",
+          "id:build-version",
+          "name:Build the Colab app for the Go archive",
+          "name:Build every target archive and its target manifest",
+          "name:Capture compiled CLI schema from the linux x64 archive",
+          "name:Recheck version-only source after the build",
+          "uses:actions/upload-artifact@v4",
           "name:Install pinned Rust",
           "id:version",
           "id:tools-restore",
           "id:tools-retry",
           "name:Require an exact packaging tools cache hit",
           "name:Install verification dependencies",
-          "id:archives-download",
-          "name:Wait before retrying the target archive download",
-          "name:Retry the target archive download once",
+          "name:Stage target archives from the build checkout",
           "id:plan",
           "name:Recheck version-only source after this stage",
-          "uses:actions/upload-artifact@v4"
+          "uses:actions/upload-artifact@v4#2"
         ],
-        "sha256": "ed7a07b836bf6aa8613b869625445ca353cd90c882c42e23fd1fda1af5b9b850",
+        "sha256": "d6cfbcdfbc717300c75b5d5fd26faec1c85397598bc745293db809ec1acb6efe",
         "mainPush": [
           {
             "workflow": "release-rehearsal.yml",
@@ -1268,7 +1246,7 @@
     "5451": {
       "release": {
         "workflow": "native-release-prepare.yml",
-        "job": "build",
+        "job": "assemble",
         "step": "name:Capture compiled CLI schema from the linux x64 archive"
       },
       "preMerge": [
