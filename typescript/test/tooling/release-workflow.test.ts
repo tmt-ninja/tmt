@@ -1601,6 +1601,9 @@ describe('publication gates (native-release-bundle.yml)', () => {
       expect(text, name).toMatch(/^ {6}contents: write$/m);
     }
     expect(gates).toContain('fetch-depth: 0');
+    expect(finish).toMatch(
+      /uses: actions\/checkout@v4\n +with:\n +persist-credentials: false\n +fetch-depth: 1\n/
+    );
     expect(gates).toMatch(/^ {6}pull-requests: read$/m);
     expect(gates).toMatch(/^ {6}checks: read$/m);
     expect(finish).not.toMatch(/pull-requests|checks:/);
