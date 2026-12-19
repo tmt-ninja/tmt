@@ -3,7 +3,7 @@
 # so the seat can end its turn instead of polling (#5897). It starts one
 # detached, finite process per wait and returns at once. That process polls
 # GitHub's REST API (never GraphQL) every <interval> seconds plus jitter, stops
-# at the first final state, and sends exactly one anonymous, urgent
+# at the first final state, and requests exactly one urgent
 # `tmt talk <self> --no-reply` with the outcome: one line that asks for no reply.
 # A failed send is logged and never retried.
 # Foreground mode also prints the outcome on stdout. In a Claude Code call that
@@ -25,7 +25,7 @@
 # - `--until merged`: the PR merged.
 # - Either mode: the PR merged or closed, its head changed, or the cap.
 # The log (under ${TMPDIR:-/tmp}/ci-wake, owner-only) is removed after a
-# delivered wake and kept when the wait or the send fails.
+# successful handoff and kept on failure, policy hold or blocked delivery.
 # Exit codes: 0 started (detached) or completed (foreground); 2 usage;
 # 3 unsafe detached context, unresolved identity, or failed wake delivery.
 # Codex and agy tool calls must use --foreground in a provider-native background task;
@@ -89,8 +89,7 @@ if [ "$interval" -lt "$MIN_INTERVAL" ] || [ "$cap" -gt "$MAX_CAP" ] || [ "$cap" 
   exit 2
 fi
 
-# The wake is anonymous, so route rules and talk limits that bind an attributed
-# sender cannot hold it, and urgent, so Digest cannot batch it.
+# Clear inherited pane hints. Core still resolves the caller and applies policy.
 anonymous() {
   env -i PATH="$PATH" HOME="$HOME" ${TMT_HOME:+TMT_HOME="$TMT_HOME"} \
     ${XDG_CONFIG_HOME:+XDG_CONFIG_HOME="$XDG_CONFIG_HOME"} "$@"
@@ -109,6 +108,12 @@ uuid_name() {
         '1s/^\([A-Za-z0-9][A-Za-z0-9._-]\{0,63\}\)"[,}].*$/\1/p'
       ;;
   esac
+}
+
+# Only Claude Code starts a turn when its own background task ends.
+output_wakes() {
+  [ -n "$foreground" ] && [ -n "${CLAUDECODE:-}" ] &&
+    [ -z "${CODEX_TOOL_CALL_ID:-}" ] && [ -z "${ANTIGRAVITY_AGENT:-}" ]
 }
 
 if [ -z "$run" ]; then
@@ -139,6 +144,15 @@ if [ -z "$run" ]; then
   launch_mode=detached
   [ -z "$foreground" ] || launch_mode=foreground
   printf '%s launcher pid=%s requested %s mode\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$$" "$launch_mode" >"$log"
+  # Give the seat a warning while its turn is still active. Receiving can
+  # change before CI finishes, so this snapshot never decides the send.
+  if ! output_wakes && command -v jq >/dev/null 2>&1 &&
+    anonymous "$TMT" orch --json 2>/dev/null |
+    jq -e --argjson seat "$identity" 'any(.members[]; .identityId == $seat.identity.id and .effective.receiving.value.mode == "hold")' >/dev/null 2>&1; then
+    warning="ci-wake: $self currently holds even urgent messages. The wait will run, but a held wake cannot start a turn. Tell your lead."
+    printf '%s\n' "$warning" >&2
+    printf '%s\n' "$warning" >>"$log"
+  fi
   if [ -n "$foreground" ]; then
     printf 'ci-wake: foreground pid %s waiting on #%s (%s); log %s\n' "$$" "$pr" "$until" "$log"
     # The log takes the waiter's output. Descriptor 3 stays the caller's stdout.
@@ -166,12 +180,6 @@ note() {
 # Tells the caller of a foreground wait.
 report() {
   [ -z "$foreground" ] || printf '%s\n' "$1" >&3
-}
-
-# Only Claude Code starts a turn when its own background task ends.
-output_wakes() {
-  [ -n "$foreground" ] && [ -n "${CLAUDECODE:-}" ] &&
-    [ -z "${CODEX_TOOL_CALL_ID:-}" ] && [ -z "${ANTIGRAVITY_AGENT:-}" ]
 }
 
 phase=starting
@@ -203,16 +211,37 @@ wake() {
       exit 3
     fi
   fi
-  if delivery_error=$(anonymous "$TMT" talk "$target" "$text" --no-reply --urgent --kind fyi 2>&1 >/dev/null); then
-    # Delivered: the log has nothing left to explain.
-    exit_reason=delivered
+  if receipt=$(anonymous "$TMT" talk "$target" "$text" --no-reply --urgent --kind fyi --json 2>&1); then
+    # Core also labels a normal direct checklist handoff "held". Only a
+    # policy hold adds digest=true. Match the compact CLI wire without jq.
+    case $receipt in
+      *'Could not wake '*) reason='blocked during checklist handoff' ;;
+      *'"digest":true'*) reason='held by Digest' ;;
+      *'"waitingFor":"person"'*) reason='held for a person' ;;
+      *'"notification":"not_attempted"'* | *'"offline":true'*) reason='blocked (inbox only)' ;;
+      *'"deliveryState":"uncertain"'*) reason='uncertain delivery' ;;
+      *'"status":"queued"'*'"notification":"held","waitingFor":"digest_checklist"'*) reason= ;;
+      *'"notification":"held"'* | *'"status":"held"'*) reason='held' ;;
+      *'"status":"sent"'*) reason= ;;
+      *) reason='unconfirmed delivery' ;;
+    esac
+    if [ -n "$reason" ]; then
+      exit_reason=blocked
+      request=$(printf '%s\n' "$receipt" | sed -n 's/^{"requestId":"\([a-zA-Z0-9_-]*\)".*/\1/p')
+      message="ci-wake: wake for $target $reason (request ${request:-unknown}); not retried"
+      note "$message"
+      report "$message"
+      exit 3
+    fi
+    exit_reason=handed-off
     [ -z "$log" ] || rm -f "$log"
     exit 0
   fi
-  if [ -n "$delivery_error" ]; then
-    first_line=$(printf '%s\n' "$delivery_error" | awk 'NR == 1 { print substr($0, 1, 500); exit }')
+  if [ -n "$receipt" ]; then
+    first_line=$(printf '%s\n' "$receipt" | awk 'NR == 1 { print substr($0, 1, 500); exit }')
     note "wake delivery error: $first_line"
   fi
+  report "ci-wake: wake could not be sent to $self; see $log"
   note "wake could not be sent to $self; not retried"
   exit 3
 }
