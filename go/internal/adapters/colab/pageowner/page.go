@@ -283,7 +283,7 @@ func (p *Page) prepare(s state, w *waiting, save func()) (state, *pagestore.Step
 		return s, nil, err
 	}
 	w.out = colabschema.AppliedChange{Revision: s.revision + 1, Writer: name, Number: c.Number, Ops: result.Ops}
-	after, step, err := s.step(w.out, result, trash, w.from.Device, w.at)
+	after, step, err := s.step(w.out, result, trash, blocks, w.from.Device, w.at)
 	if err != nil {
 		return s, nil, err
 	}
@@ -340,9 +340,9 @@ func trashed(rows map[string]*pagestore.Trashed) (object, error) {
 	return blocks, nil
 }
 
-// step is what a result stores, and the state after it. trash is what the
-// result was made with.
-func (s state) step(applied colabschema.AppliedChange, r colabschema.PageResult, trash map[string]*pagestore.Trashed, person string, at uint64) (state, *pagestore.Step, error) {
+// step is what a result stores, and the state after it. The result was made
+// with the rows in trash, which off has as blocks.
+func (s state) step(applied colabschema.AppliedChange, r colabschema.PageResult, trash map[string]*pagestore.Trashed, off object, person string, at uint64) (state, *pagestore.Step, error) {
 	next := s
 	next.revision, next.PageState, next.sizes = applied.Revision, r.Page, maps.Clone(s.sizes)
 	step := &pagestore.Step{Parts: map[string][]byte{}, Trash: map[string]*pagestore.Trashed{}}
@@ -376,11 +376,12 @@ func (s state) step(applied colabschema.AppliedChange, r colabschema.PageResult,
 		}
 	}
 	for id, h := range r.Hidden {
+		if old := trash[id]; old != nil && old.HiddenBlock == h && same(r.Off[id].(object), off[id]) {
+			continue
+		}
 		raw, e := json.Marshal(r.Off[id])
 		err = errors.Join(err, e)
-		if old := trash[id]; old == nil || old.HiddenBlock != h || !bytes.Equal(old.Value, raw) {
-			step.Trash[id] = &pagestore.Trashed{HiddenBlock: h, Value: raw}
-		}
+		step.Trash[id] = &pagestore.Trashed{HiddenBlock: h, Value: raw}
 	}
 	for _, id := range slices.Sorted(maps.Keys(r.Replaced)) {
 		raw, e := json.Marshal(r.Replaced[id])

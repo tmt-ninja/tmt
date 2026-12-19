@@ -52,7 +52,7 @@ then rebuild and `--update` the pin.
 ## Package gates
 
 ```sh
-(cd go && go test ./internal/colabcmd ./internal/colabmodel ./internal/colabschema ./internal/adapters/colab/... ./internal/adapters/colabdecoder ./internal/adapters/storage/colabstore ./internal/archtest)
+(cd go && go test ./internal/colabcmd ./internal/colabmodel ./internal/colabschema ./internal/adapters/colab/... ./internal/adapters/colabdecoder ./internal/adapters/storage/colabstore/... ./internal/archtest)
 (cd typescript && corepack pnpm exec vp test run --config vitest.config.ts test/tooling/ci-scope.test.ts)
 ```
 

@@ -244,11 +244,20 @@ func settle(shown, before, after PageState, done []AppliedOp, edited map[string]
 	}
 	for _, op := range done {
 		old, now := obj(before.Blocks[op.ID]), obj(after.Blocks[op.ID])
-		if old != nil && now != nil && takesAway(old, now) {
+		if old != nil && now != nil && (op.deletes() || takesAway(old, now)) {
 			r.Replaced[op.ID], r.Typed[op.ID] = old, !edited[op.ID]
 		}
 	}
 	return r
+}
+
+func (op AppliedOp) deletes() bool {
+	for _, d := range append(slices.Collect(maps.Values(op.Moves)), op.Text) {
+		if slices.ContainsFunc(d, func(s Step) bool { return s.Delete > 0 }) {
+			return true
+		}
+	}
+	return false
 }
 
 // withBlock is blocks with one of them changed, if it is valid afterwards.
@@ -407,23 +416,19 @@ func SameBlock(a, b map[string]any) bool {
 	return reflect.ValueOf(a).Pointer() == reflect.ValueOf(b).Pointer()
 }
 
-// takesAway reports whether a change removed something a person could miss:
-// text, a mark, a property or the type. Text that was only added is no loss.
+// takesAway reports whether a change removed something a person could miss,
+// beside text: a mark, a cell, a property or the type.
 func takesAway(old, now fieldsMap) bool {
-	text := func(a, b any) bool {
-		from, to := stringOf(obj(a)["s"]), stringOf(obj(b)["s"])
-		if from == to {
-			marked, _ := obj(a)["marks"].([]any)
-			return len(marked) > 0 && !reflect.DeepEqual(a, b)
-		}
-		return slices.ContainsFunc(TextHunks(from, to), func(h Hunk) bool { return h.To > h.From })
+	marks := func(a, b any) bool {
+		marked, _ := obj(a)["marks"].([]any)
+		return len(marked) > 0 && obj(a)["s"] == obj(b)["s"] && !reflect.DeepEqual(a, b)
 	}
-	if old["type"] != now["type"] || has(old, "text") && text(old["text"], now["text"]) {
+	if old["type"] != now["type"] || marks(old["text"], now["text"]) {
 		return true
 	}
 	cells := obj(now["cells"])
 	for cell, value := range obj(old["cells"]) {
-		if cells[cell] == nil || text(value, cells[cell]) {
+		if cells[cell] == nil || marks(value, cells[cell]) {
 			return true
 		}
 	}

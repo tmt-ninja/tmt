@@ -435,8 +435,8 @@ func order(blocks fieldsMap) []string {
 // The file's expected parts are written by this test on request, from the
 // inputs beside them, and reviewed like any other change of it.
 func TestWriteExpectedPageChanges(t *testing.T) {
-	if os.Getenv("TMT_WRITE_VECTORS") == "" {
-		t.Skip("set TMT_WRITE_VECTORS=1 to write them again")
+	if os.Getenv("TMT_BLESS_VECTORS") == "" {
+		t.Skip("set TMT_BLESS_VECTORS=1 to write them again")
 	}
 	var corpus map[string][]map[string]any
 	readVector(t, "page-change-v1.json", &corpus)

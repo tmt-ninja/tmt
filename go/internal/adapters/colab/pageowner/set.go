@@ -150,7 +150,7 @@ func plain(p *colabschema.PageState) error {
 func create(ctx context.Context, store *pagestore.Store, id string, page colabschema.PageState, now uint64) error {
 	empty := state{sizes: map[string]int{}}
 	result := colabschema.ReplaceContent(empty.PageState, nil, page)
-	_, step, err := empty.step(colabschema.AppliedChange{Revision: 1}, result, nil, "", now)
+	_, step, err := empty.step(colabschema.AppliedChange{Revision: 1}, result, nil, nil, "", now)
 	if err != nil {
 		return err
 	}
@@ -175,7 +175,7 @@ func (p *Page) follow(ctx context.Context, want colabschema.PageState, now uint6
 	result := colabschema.ReplaceContent(p.now.PageState, blocks, want)
 	applied := colabschema.AppliedChange{Revision: p.now.revision + 1, Ops: result.Ops}
 	// space.db does not say who typed, so each earlier text is kept.
-	next, step, err := p.now.step(applied, result, rows, "", now)
+	next, step, err := p.now.step(applied, result, rows, blocks, "", now)
 	if err != nil || len(step.Parts)+len(step.Trash) == 0 {
 		return err
 	}
