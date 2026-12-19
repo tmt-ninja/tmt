@@ -35,8 +35,9 @@ before execution. Keep that directory unchanged throughout both acceptance runs.
 Run it twice for lifecycle acceptance; it remains a recorded manual gate on the PR head.
 The separate advisory `colab-browser.yml` acceptance job runs once weekly, manually,
 or for a PR carrying `colab-acceptance`, as eight shards of whole spec files assigned by measured duration
-to fit each shard’s cutoff (`typescript/scripts/colab-acceptance-shards.mjs`); each shard uses one
-app/native build and one Playwright worker. PR runs test the default merge ref and record
+to fit each shard’s cutoff (`typescript/scripts/colab-acceptance-shards.mjs`). All eight use the same
+app/native build. Each shard runs two Playwright workers, longest files first. The local
+default and the stress suite keep one worker. PR runs test the default merge ref and record
 both the PR head and tested merge SHA in each shard's `tested-head.txt`. It retains exact build hashes, test outcomes and bounded assertion locations/timeouts
 without private error values, traces or profiles. An unexpected outcome also prints this
 bounded summary even if the list reporter's detailed failure is absent from the job log;
@@ -90,7 +91,8 @@ socket paths are limited to about 100 bytes:
 - an agent environment (`TMT_AGENT=1`, `BROWSER`) with stand-in `open`, `xdg-open` and `wslview`
   first on `PATH` that only append to `opener.log`; `dispose()` fails the run if that log
   exists, so no command in a world can reach the host browser;
-- the real `tmt-remote` door with the real `tmt-colab` mounted, started by `startDoor`;
+- the real `tmt-remote` door with the real `tmt-colab` mounted. `startDoor` binds port zero
+  and a restart reuses the assigned port from the door descriptor;
 - one Chromium profile per paired device (`pairBrowser`: the real `pair --json` ceremony), so
   two viewers have separate keys, IndexedDB and cookies;
 - a recipient pane (`harness/recipient.mjs`) that appends a durable `received` row before it
@@ -217,7 +219,9 @@ recorded owners, rechecking current serve-lock ownership before signalling a ret
 unrelated processes sharing an executable remain untouched.
 `harness.spec.ts` also runs an excluded child fixture through real Playwright timeouts,
 including a timeout while cleanup is already running, and checks process absence. A worker that Playwright kills
-outright (a hook timeout) can still leave a world behind; no hook can run then.
+outright (a hook timeout) can still leave a world behind. Workers record their worlds in
+separate files. The sweep test touches only its own process. Global teardown sweeps the
+checkout and fails on live worlds. Global setup also sweeps after an interrupted run.
 
 `reader.spec.ts` (#1545) drives the read-only share link: the page, `share link add`/`reset` and `page patch`
 are real owner commands, and each reader is an unpaired Chromium profile (`openReaderLink`) that

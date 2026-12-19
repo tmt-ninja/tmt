@@ -394,10 +394,10 @@ use `fail-fast: false`, separate concurrency/artifacts and whole-file duration
 weights (`colab-acceptance-shards.mjs`, `acceptance/shard-weights.json`), exactly once
 per direct file. Each tests the default merge ref and records head/merge SHAs in
 `tested-head.txt`, builds the app then all three executables once, and runs Ubuntu
-x64 Chromium with one worker in 30 minutes. The #8089 trial branch alone pairs
-that run with two workers on the same runner, dispatching whole files longest
-first. Each world has a private home, workspace, socket, browser profile and
-loopback listener. Only global setup and teardown sweep across workers. Seven-day
+x64 Chromium with two workers and a 30-minute job limit. Each shard dispatches
+whole files in descending weight order, with ties by name. Each world has a private
+home, workspace, socket, browser profile and loopback listener. Only global
+setup and teardown sweep across workers. Seven-day
 evidence retains only source/build hashes/outcomes with bounded assertion
 locations/timeouts, never raw errors/private traces/profiles. Unexpected outcomes
 print the bounded private-JSON summary.
