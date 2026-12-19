@@ -407,6 +407,11 @@ Build `go/bin/release-version` as shown above for the
 source-gate fixtures. These tests exercise scope-skip evidence and durable hold
 markers without dispatching a release workflow; they grant no recovery authorization.
 
+For release parsing, publication gates and native verification, scope the frozen,
+script-disabled pnpm install to the `tmt` tooling package with `--fail-if-no-match`.
+Keep the full workspace install in source checkouts at a different SHA and in
+Colab’s final verification checkout for its independent app build.
+
 Within one upgrade fetch, targets sharing a digest-bearing GitHub asset get separate
 copies from one download. Each copy is checked against the recorded digest during
 staging and the proof checks staged bytes again on its matching host.

@@ -170,6 +170,47 @@ describe('signature-limited native install wiring (#1806)', () => {
     );
     expect(prepare).toContain('uses: ./.github/workflows/native-release-upgrade-prove.yml');
   });
+  it('scopes frozen installs to release tooling while retaining older cuts and Colab app dependencies', () => {
+    const base = 'pnpm install --frozen-lockfile --ignore-scripts';
+    const filter = '--filter tmt --fail-if-no-match';
+    const command = (stage: string, label: string) => {
+      const step = stage
+        .split('\n      - ')
+        .find((part) => part.startsWith('name: ' + label + '\n'))!;
+      expect(step).not.toContain('continue-on-error');
+      return /^ +run: (.+)$/m.exec(step)![1];
+    };
+    const prove = job(upgrade, 'prove');
+    for (const [stage, label] of [
+      [
+        job(read('.github/workflows/release.yml'), 'cut'),
+        'Install reviewed release parsing and rendering dependencies',
+      ],
+      [job(bundle, 'gates'), 'Install reviewed publication-gate dependencies'],
+      [job(prepare, 'gates-dry'), 'Install reviewed publication-gate dependencies'],
+      [prove, 'Install verification dependencies'],
+    ])
+      expect(command(stage, label)).toBe(base + ' ' + filter);
+
+    const sha = 'a'.repeat(40);
+    for (const [stage, label, app] of [
+      [job(prepare, 'assemble'), 'Install verification dependencies', false],
+      [job(prepare, 'verify'), 'Install verification dependencies', true],
+      [prove, 'Install release-cut proof dependencies', false],
+    ] as const) {
+      const install = command(stage, label);
+      const expression = /\$\{\{ (.+) \}\}$/.exec(install)!;
+      expect(install.slice(0, expression.index)).toBe(base + ' ');
+      const scope = new Function('inputs', 'github', 'return ' + expression[1]);
+      for (const product of ['cli', 'driver-herdr', 'ops', 'digest', 'remote', 'colab']) {
+        for (const cut of [sha, 'b'.repeat(40), ...(stage === prove ? [] : [''])]) {
+          const full = (cut && cut !== sha) || (app && product === 'colab');
+          expect(scope({ product, sha: cut }, { sha })).toBe(full ? '' : filter);
+        }
+      }
+    }
+  });
+
   it('rejects a verification install that permits lifecycle scripts or lockfile drift', () => {
     const owner = selected(upgrade, 'prove', 'conclude');
     for (const option of ['--ignore-scripts', '--frozen-lockfile']) {
