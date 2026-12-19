@@ -68,6 +68,12 @@ Verified original Colab source commit: `2981a7ba178cc60c35a8c42445f11377e1e4b205
   with a 50% vs 20.2% elapsed bar), approved by Ben on Colab page `885eb4c6`
   on 13 December 2026.
   SHA-256: `3c4076177d9940198fcaa5f1984b8a06488b42abe7053b0e85976eb92fd72ac8`.
+  `gpt-6-3-astra-usage-cut-200-plan.png` compares the December 13 launch
+  reading (2.2×) with the December 18 audit (2.1×) against the December 2 Sol
+  baseline of $5.30 per point, assuming twice the allowance on Pro 200.
+  Ben approved the red and black card and article previews on 19 December
+  2026 before import from Colab page `ff9ec14b` (W-424).
+  SHA-256: `885952bdbc15d8464d6ef1d24e1c80ffd4008d52fd4de522f2da13a07b253366`.
 
 The owner-approved blog home mock (1 November 2026, #5908) supplies the shared
 sticky header/footer, index questions, statistics and date/article/key-number rows.
