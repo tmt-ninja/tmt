@@ -145,6 +145,12 @@ team or one agent. Use Tab to move and arrows to change choices.
 - **After compaction** adds the message after notes in verified Claude and
   Codex compact starts when space permits. It does not wake the agent.
 
+Press `/` or click **Find** to search this team by name, recipient, rule ID
+or trigger. Type `is:on` or `is:off` to show only enabled or disabled rules.
+Use the arrows or wheel to choose a result, then press Enter or click it
+to jump to the rule. Esc cancels. A parked draft stays with its original
+rule.
+
 Click a rule or select it with the arrows, `j` or `k`. Home and End jump to
 the first and last rules. A number beside a clipped or duplicate name
 shows its position in the current list. Use the rule ID in the details

@@ -49,6 +49,49 @@ func (p *reminderBoard) selectRule(id string) {
 	}
 }
 
+func (p *reminderBoard) ready() bool {
+	return !p.reading && !p.saving && p.problem == "" && p.team.room != ""
+}
+
+// Find jumps within the loaded team. Keep the board's selection and any
+// parked draft intact until the user chooses a result.
+func (a *boardApp) findReminder() {
+	p := a.reminders
+	if !p.ready() || len(p.rules) == 0 {
+		return
+	}
+	room := p.team.room
+	menu := &boardMenu{title: "Find reminder · is:on / is:off", selected: p.index(), choiceHint: "↑↓ move · ⏎ jump · Esc back"}
+	search := make(map[string]string, len(p.rules))
+	for i, r := range p.rules {
+		name, recipient, state, when := r.title(), p.team.label(r.target), r.state(), r.when()
+		search[r.id] = strings.Join([]string{state, name, recipient, when, r.id}, " ")
+		label := deckCell(itoa(i+1)+". "+name, 19) + " " + deckCell(state, 4) + deckCell(recipient, 12) + " " + when
+		id := r.id
+		menu.entries = append(menu.entries, boardMenuEntry{id: id, label: label, kind: choiceAction, discover: func(app *boardApp) {
+			if app.reminders == p && p.team.room == room && p.ready() {
+				if _, ok := p.currentRule(id); ok {
+					p.notice = ""
+					p.selectRule(id)
+					return
+				}
+			}
+			app.say("Reminders changed. Reopen Find.")
+		}})
+	}
+	menu.allowFilter(nil)
+	menu.find.search = search
+	// Reserve exact state queries even when a name contains the same text.
+	menu.find.match = func(text, query string) bool {
+		if strings.EqualFold(query, "is:on") || strings.EqualFold(query, "is:off") {
+			state, _, _ := strings.Cut(text, " ")
+			return strings.EqualFold("is:"+state, query)
+		}
+		return matchesQuery(text, query)
+	}
+	a.menu = menu
+}
+
 func (a *boardApp) reminderKey(k tui.KeyEvent) {
 	p := a.reminders
 	if p.editing() {
@@ -120,6 +163,8 @@ func (a *boardApp) reminderAction(key rune) {
 		a.quit = true
 	case '?':
 		a.openHelp(false)
+	case '/':
+		a.findReminder()
 	case 'j':
 		p.move(1)
 	case 'k':
@@ -147,7 +192,7 @@ func (a *boardApp) reminderAction(key rune) {
 			a.refreshWanted = true
 		}
 	case 'n', 'e', ' ', 'x':
-		if p.reading || p.saving || p.problem != "" || p.team.room == "" {
+		if !p.ready() {
 			return
 		}
 		i := p.index()
@@ -278,7 +323,7 @@ func (a *boardApp) paintReminders(b *tui.Buffer, body, footer tui.Rect) {
 	}
 	paintSectionRule(b, takeTop(&area, 1), title, tui.StyledLine(note, a.role(clistyle.RoleMuted)), !a.modalOpen(), a.look)
 	busy := p.reading || p.saving
-	ready := !busy && p.problem == "" && p.team.room != ""
+	ready := p.ready()
 	list := takeTop(&area, satSub16(area.Height, 1))
 	if ready && p.index() >= 0 {
 		a.paintReminderList(b, list)
@@ -306,19 +351,26 @@ func (a *boardApp) paintReminderFooter(b *tui.Buffer, footer tui.Rect, ready boo
 	}
 	var hints []keyHint
 	if !p.reading && !p.saving {
-		switch {
-		case p.draft != nil:
+		selected := ready && p.index() >= 0
+		if p.draft != nil {
 			hints = append(hints, keyHint{"d", "resume draft"})
-		case ready && p.index() >= 0:
-			hints = append(hints, keyHint{"↑↓", "rule"}, keyHint{"⏎", "edit"}, keyHint{"n", "new"})
-		case ready:
+		} else if selected {
+			hints = append(hints, keyHint{"↑↓", "rule"})
+		}
+		if selected {
+			hints = append(hints, keyHint{"/", "find"})
+		}
+		if ready && p.draft == nil {
+			if selected {
+				hints = append(hints, keyHint{"⏎", "edit"})
+			}
 			hints = append(hints, keyHint{"n", "new"})
 		}
 		hints = append(hints, keyHint{"r", "refresh"})
 		if p.multiple && p.draft == nil {
 			hints = append(hints, keyHint{"[ ]", "team"})
 		}
-		if ready && p.index() >= 0 && p.draft == nil {
+		if selected && p.draft == nil {
 			hints = append(hints, keyHint{"Space", "toggle"}, keyHint{"x", "delete"})
 		}
 	}
@@ -415,6 +467,9 @@ func (a *boardApp) paintReminderButtons(b *tui.Buffer, area tui.Rect, ready bool
 	if ready && room("Refresh") {
 		add("Refresh", 'r')
 	}
+	if ready && len(p.rules) > 0 && room("Find") {
+		add("Find", '/')
+	}
 	if inline {
 		tui.PaintLeft(b, area, tui.StyledLine(p.notice, a.role(clistyle.RoleMuted)))
 	}
@@ -486,10 +541,7 @@ func (a *boardApp) paintReminderList(b *tui.Buffer, area tui.Rect) {
 				continue
 			}
 			r := p.rules[index]
-			state, marker := "Off", "   "
-			if r.enabled {
-				state = "On"
-			}
+			marker := "   "
 			if index == selected {
 				marker = "▌  "
 			}
@@ -497,7 +549,7 @@ func (a *boardApp) paintReminderList(b *tui.Buffer, area tui.Rect) {
 			if numbered(index) {
 				title = itoa(index+1) + ". " + title
 			}
-			line(row, marker+title, state, r.when(), index == selected, clistyle.RoleText)
+			line(row, marker+title, r.state(), r.when(), index == selected, clistyle.RoleText)
 			p.hits = append(p.hits, reminderHit{row, 0, r.id})
 		}
 	}
