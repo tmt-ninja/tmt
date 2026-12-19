@@ -122,6 +122,9 @@ func (c *command) settings(ctx context.Context, args []string) error {
 	if err := c.describePageStore(out); err != nil {
 		return err
 	}
+	if len(args) == 2 && args[0] == "page-store" {
+		out["next"] = "A running Colab reads this when it starts again: tmt colab stop, then tmt colab serve."
+	}
 	return c.print(out)
 }
 

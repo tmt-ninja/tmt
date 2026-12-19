@@ -2002,7 +2002,7 @@ serve makes every change of a page there.
 #### Turning it on and off
 
 `tmt colab settings page-store on|off` writes `pageStore` in `settings.json`: the time in milliseconds since
-which it is on. The next start of Colab reads it. `on` first makes or checks the [key](#the-page-store-8101), and
+which it is on. The next start of Colab reads it, and `next` in the answer says so. `on` first makes or checks the [key](#the-page-store-8101), and
 changes nothing if that fails. Turning it on while it is on and well changes nothing either.
 
 - **Only new pages come in.** The pages of the space that the store does not have at the first start after it was

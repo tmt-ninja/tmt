@@ -39,6 +39,9 @@ func TestBackupAndPageStoreCommands(t *testing.T) {
 		t.Fatal(got)
 	}
 	on := setting("page-store", "on")
+	if !strings.Contains(out.String(), "tmt colab stop, then tmt colab serve") {
+		t.Fatal(out)
+	}
 	key, _ := on["keyFile"].(string)
 	if on["state"] != "on" || on["sinceMs"] == nil || key != filepath.Join(c.root+".keys", filepath.Base(key)) {
 		t.Fatal(on)
