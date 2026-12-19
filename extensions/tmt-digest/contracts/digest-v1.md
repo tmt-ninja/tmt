@@ -785,6 +785,12 @@ trigger = { kind = "timer", cron = "0 * * * *", zone = "UTC" }
 check = { kind = "script", body = "check-report", timeoutMs = 5000 }
 output = { prompt = "Review changed issues." }
 
+[rules.handoff]
+name = "Review handoff"
+mode = "enforce"
+trigger = { kind = "discipline", mode = "compact" }
+output = { prompt = "Check the shared review queue." }
+
 [rules.remind]
 trigger = { kind = "discipline", mode = "passive", n = 5 }
 check = { kind = "nl", body = "Has the issue changed?", model = "configured-model", fields = ["issueRevision", "lastSeenRevision"] }
@@ -836,8 +842,25 @@ Seats may disable, change passive n or override the check timeout.
 NL fields allow kind, issueRevision and lastSeenRevision.
 
 API input uses team, id (except list), optional seat and the selected rule as
-`rule`. Set and revert require a member marked user or orchestration lead,
-nonblank reason and ifRevision (0 to create). Supply teamId to pin room identity.
+`rule`. Members read through their verified seat. Agent edits require both
+membership and orchestration lead authority. A verified local human may list,
+show, inspect history, set, revert and delete team rules in any active room
+without membership. Core resolves the already recorded user, who appears as
+the actor. This exemption cannot select a seat or evaluate a rule. Unknown
+callers, explicit identity selection, agent panes, Remote network members and
+Remote devices receive no exemption.
+Local verification checks process ancestry without authenticating the
+caller, so a process running as the same OS user in an unbound terminal
+counts as the local human.
+
+Set, revert and delete require a nonblank reason and ifRevision (0 creates a
+new ID). Supply teamId to pin room identity. The optional display name is
+at most 128 bytes. The board derives a label for unnamed rules and keeps
+the ID in the details. Delete accepts the whole rule only. It appends a permanent tombstone and removes the rule
+from eligibility in one transaction. No subsequent edit can reuse that ID.
+A new ID may reuse the name. List and show hide tombstones unless the caller
+sets `all: true` (CLI `--all`). History retains every revision including deletion.
+
 Set can patch enabled or mode. dryRun previews a set. Revert removes a seat
 patch or disables the team rule. Show returns effective fields, sources, actor,
 changedAtMs, reason and revision. List and history return items. History returns
@@ -892,6 +915,31 @@ is null. Zero means no recorded matches and cannot establish coverage.
 `unsupportedDrivers` lists `agy`. Shared Codex remains unsupported.
 `relaunchSeats` conservatively flags applicable launches before the current
 polling revision, even when a previous rule already installed the hook.
+
+### After compaction
+
+An enforced discipline rule with trigger mode `compact` takes a prompt and
+no check, count, cron expression or zone. A verified Claude or Codex
+`SessionStart` with source `compact` appends complete reminders after notes
+in room and rule ID order. They use only the remaining context bytes and
+never wake a seat. Storage failure leaves the normal context intact.
+A later startup cannot reuse a previous compact transition.
+
+Core records `injected` or `no_space` once per rule revision, seat, driver,
+provider session and compaction boundary. After verification, the driver
+can use the end offset of the latest complete Claude `compact_boundary`
+or Codex `compacted` record in the bounded tail of the named session's
+transcript. This uses the existing usage consent and path restrictions.
+Only the position enters the evidence. Unrelated trailing records do not
+advance the boundary. A new hook process seeing the same boundary cannot
+inject again or replace the first outcome.
+
+Without a visible boundary, the key uses the last verified provider
+activity preserved across compact starts, or the initial session state
+when no activity exists. Compactions with indistinguishable evidence
+coalesce until that evidence advances. Show lists agy, Gemini and Pi in
+`unsupportedDrivers`. Their hooks do no reminder reads or writes.
+Evaluate and replay cannot substitute for a verified compact start.
 
 ### Discipline reminders
 

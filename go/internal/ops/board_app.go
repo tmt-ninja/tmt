@@ -195,6 +195,8 @@ type boardApp struct {
 	pulse                   boardPulse
 	activityData            activityData
 	flow                    liveFlow
+	reminders               *reminderBoard
+	reminderDraft           *reminderDraft
 	hideFlowText            bool
 	cron                    cronState
 	digest                  boardDigest

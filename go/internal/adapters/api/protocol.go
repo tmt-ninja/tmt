@@ -119,7 +119,7 @@ func requiresOriginator(operation string) bool {
 // Server serves local API requests against the invocation's resolved data root.
 type Server struct {
 	Board            BoardReads
-	RuleActor        func(context.Context, *storage.Storage, bool) core.IdentityID
+	RuleActor        func(context.Context, *storage.Storage, bool) storage.RuleActor
 	Root             home.Root
 	ExecuteJob       JobExecution
 	CaptureWorkspace workspace.CaptureSocket
@@ -138,7 +138,7 @@ type Server struct {
 type requestSession struct {
 	board     BoardReads
 	flow      boardFlowSnapshot
-	ruleActor func(context.Context, *storage.Storage, bool) core.IdentityID
+	ruleActor func(context.Context, *storage.Storage, bool) storage.RuleActor
 	// discover is set while the session has no root yet (Server.Discover).
 	discover         func() (Server, bool)
 	root             home.Root
@@ -334,7 +334,7 @@ func (s *requestSession) respondContext(ctx context.Context, body []byte) (Sessi
 			return encodeFault(operationFault(err))
 		}
 		value = data
-	case "digest.rules.list", "digest.rules.show", "digest.rules.history", "digest.rules.set", "digest.rules.revert", "digest.rules.evaluate", "digest.rules.dry-run", "digest.rules.effect":
+	case "digest.rules.list", "digest.rules.show", "digest.rules.history", "digest.rules.set", "digest.rules.revert", "digest.rules.delete", "digest.rules.evaluate", "digest.rules.dry-run", "digest.rules.effect":
 		var input core.DigestRuleInput
 		if !decodeObject(request.Input, &input) || input.Team == "" || s.ruleActor == nil {
 			return encodeFault(invalid())
@@ -343,7 +343,7 @@ func (s *requestSession) respondContext(ctx context.Context, body []byte) (Sessi
 			return encodeFault(fault)
 		}
 		preview := request.Operation == "digest.rules.show" && input.DryRun
-		result, err := s.store.DigestRules(ctx, strings.TrimPrefix(request.Operation, "digest.rules."), input, s.ruleActor(ctx, s.store, preview), now)
+		result, err := s.store.DigestRulesAs(ctx, strings.TrimPrefix(request.Operation, "digest.rules."), input, s.ruleActor(ctx, s.store, preview), now)
 		if err != nil {
 			return encodeFault(operationFault(err))
 		}
@@ -832,7 +832,7 @@ func encodeFault(fault *Fault) (SessionResponse, error) {
 // capabilities answer advertises it.
 var nativeOperationOrder = []string{
 	"digest.rhythm",
-	"digest.rules.list", "digest.rules.show", "digest.rules.history", "digest.rules.set", "digest.rules.revert", "digest.rules.evaluate", "digest.rules.dry-run", "digest.rules.effect",
+	"digest.rules.list", "digest.rules.show", "digest.rules.history", "digest.rules.set", "digest.rules.revert", "digest.rules.delete", "digest.rules.evaluate", "digest.rules.dry-run", "digest.rules.effect",
 	"orchestration.read", "orchestration.write", "orchestration.job.run", "tick.status",
 	"digest.receiving.sync", "digest.wake.step", "digest.policy.set", "digest.policy.clear",
 	"digest.policy.show", "digest.checklist.dueNow", "digest.checklist.flush", "digest.stats.show",

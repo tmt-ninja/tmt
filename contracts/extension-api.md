@@ -2891,7 +2891,7 @@ can be pinned and how long it stays.
 
 ## Digest rules and rhythm
 
-Go Core exposes `digest.rules.list|show|history|set|revert|evaluate|dry-run|effect`
+Go Core exposes `digest.rules.list|show|history|set|revert|delete|evaluate|dry-run|effect`
 (one operation per suffix) and `digest.rhythm` through the v1 envelope.
 The rule actor comes from the verified caller, never an input identity.
 See [rule definitions](../extensions/tmt-digest/contracts/digest-v1.md#team-rules)

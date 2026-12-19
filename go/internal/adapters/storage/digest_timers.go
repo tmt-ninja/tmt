@@ -89,7 +89,7 @@ func (s *RequestService) SendDigestTimer(ctx context.Context, t DigestTimer, day
 			return err
 		}
 		v, _ := h.Document.effective(t.Seat)
-		if h.Revision != t.revision || !v.Trigger.Scheduled() || v.Mode != "enforce" || v.Enabled == nil || !*v.Enabled || !v.Applies(t.Seat) || v.Check.Kind != "none" && v.Check.Kind != "script" {
+		if h.Operation == "delete" || h.Revision != t.revision || !v.Trigger.Scheduled() || v.Mode != "enforce" || v.Enabled == nil || !*v.Enabled || !v.Applies(t.Seat) || v.Check.Kind != "none" && v.Check.Kind != "script" {
 			return ruleDenied()
 		}
 		intent := dispatchIntent{operationID: core.DispatchOperationID(id), recipients: []core.IdentityID{t.Seat}, roomID: &t.Team,

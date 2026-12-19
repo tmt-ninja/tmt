@@ -92,7 +92,16 @@ Install the official extension through `tmt extension install digest --skills`. 
 ## Team rules
 
 Use `tmt digest rules list --team core --json` and `show ID --team core --seat NAME --json`
-to inspect current scope and revision. Use a team lead or user identity for edits.
+to inspect current scope and revision. A bound agent must be a room member and
+orchestration lead to edit. The recorded local human may manage team rules in
+any room from a personal terminal without selecting an identity or seat.
+Use `delete ID --team core --if-revision N --reason TEXT` to permanently retire
+a rule. List and show accept `--all` to include retired IDs. History keeps the
+deletion. Create a new ID to reuse the name.
+
+For a reminder after compaction, use enforce mode, a discipline trigger with
+mode `compact`, no check and an output prompt. Claude and Codex receive it
+after notes when space permits. It never wakes the agent.
 Never put credentials or private content in a rule or change reason.
 
 Use `tmt digest rules try report --team core --seat NAME --json` to simulate

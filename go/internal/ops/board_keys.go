@@ -389,6 +389,10 @@ func (a *boardApp) key(key tui.KeyEvent) {
 		a.quit = true
 		return
 	}
+	if a.reminders != nil && a.reminders.editing() {
+		a.reminderKey(key)
+		return
+	}
 	if a.palette != nil {
 		a.paletteKey(key)
 		return
@@ -404,6 +408,14 @@ func (a *boardApp) key(key tui.KeyEvent) {
 		return
 	}
 	if a.overlayKey(key) {
+		return
+	}
+	if a.reminders != nil {
+		a.reminderKey(key)
+		return
+	}
+	if key.Code == tui.CharKey('5') && key.Modifiers == 0 && a.liveBoard() && a.input == nil && !a.modalOpen() && !a.searching && a.bindings()["5"] == nil && !a.keptBrowserActive() {
+		a.openReminders()
 		return
 	}
 	if a.keptBrowserKey(key) {

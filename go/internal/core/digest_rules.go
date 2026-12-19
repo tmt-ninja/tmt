@@ -46,6 +46,7 @@ type DigestRuleScope struct {
 }
 
 type DigestRule struct {
+	Name    string            `json:"name,omitzero" toml:"name"`
 	Mode    string            `json:"mode,omitzero" toml:"mode"`
 	Enabled *bool             `json:"enabled,omitzero" toml:"enabled"`
 	Trigger DigestRuleTrigger `json:"trigger,omitzero" toml:"trigger"`
@@ -55,6 +56,7 @@ type DigestRule struct {
 }
 
 type DigestRuleInput struct {
+	All        bool             `json:"all,omitzero" toml:"all"`
 	Team       string           `json:"team,omitzero" toml:"team"`
 	TeamId     string           `json:"teamId,omitzero" toml:"teamId"`
 	Id         string           `json:"id,omitzero" toml:"id"`
@@ -88,6 +90,9 @@ func (r DigestRule) Applies(id IdentityID) bool {
 
 // Normalize admits a rule without running the condition or granting it any capabilities.
 func (r *DigestRule) Normalize() bool {
+	if len(r.Name) > 128 || (r.Name != "" && (strings.TrimSpace(r.Name) == "" || strings.ContainsAny(r.Name, "\r\n"))) {
+		return false
+	}
 	t, c, o := &r.Trigger, &r.Check, &r.Output
 	if r.Mode == "" {
 		r.Mode = "observe"
@@ -165,6 +170,9 @@ func (r *DigestRule) Normalize() bool {
 	if t.Matcher != "" || t.Tool != "" || t.Event != "" || t.Pattern != "" || o.Action != "" || o.Message != "" || strings.TrimSpace(o.Prompt) == "" || len(o.Prompt) > 4096 {
 		return false
 	}
+	if t.Kind == "discipline" && t.Mode == "compact" {
+		return t.N == 0 && t.Cron == "" && t.Zone == "" && c.Kind == "none" && r.Mode == "enforce"
+	}
 	if t.Kind == "discipline" && t.Mode == "passive" {
 		if t.N == 0 {
 			t.N = 5
@@ -183,7 +191,7 @@ func (t DigestRuleTrigger) Scheduled() bool {
 
 func (r DigestRule) Matches(e DigestRuleEvent) bool {
 	t := r.Trigger
-	if e.Kind != t.Kind {
+	if e.Kind != t.Kind || t.Mode == "compact" {
 		return false
 	}
 	if t.Kind == "hook" {

@@ -11,7 +11,7 @@ import (
 func DigestOperations() []string {
 	return []string{
 		"digest.rhythm", "digest.rules.list", "digest.rules.show", "digest.rules.history",
-		"digest.rules.set", "digest.rules.revert", "digest.rules.evaluate", "digest.rules.dry-run", "digest.rules.effect",
+		"digest.rules.set", "digest.rules.revert", "digest.rules.delete", "digest.rules.evaluate", "digest.rules.dry-run", "digest.rules.effect",
 	}
 }
 

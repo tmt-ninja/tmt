@@ -99,6 +99,29 @@ func CollectStoredUsage(ctx context.Context, root home.Root, target core.Runtime
 	return location.collect(ctx, target, locator, observedAtMs)
 }
 
+// CompactBoundary identifies a verified compact start using only the
+// session's main transcript. A transcript alone never triggers a reminder.
+func CompactBoundary(ctx context.Context, root home.Root, session, path string) uint64 {
+	if filepath.Base(path) != session+".jsonl" {
+		return 0
+	}
+	location, ok := consentedClaudeUsage(root)
+	if !ok {
+		return 0
+	}
+	return usage.LatestRecordEnd(ctx, location.projects, path, func(line []byte) bool {
+		if !bytes.Contains(line, []byte(`"compact_boundary"`)) {
+			return false
+		}
+		var record struct {
+			Type      string `json:"type"`
+			Subtype   string `json:"subtype"`
+			Sidechain bool   `json:"isSidechain"`
+		}
+		return jsonv2.Unmarshal(line, &record) == nil && record.Type == "system" && record.Subtype == "compact_boundary" && !record.Sidechain
+	})
+}
+
 // StartupUsageLocator projects only the consented lexical source coordinate
 // from an admitted startup. The source may not exist yet.
 func StartupUsageLocator(root home.Root, payload []byte) (*string, bool) {

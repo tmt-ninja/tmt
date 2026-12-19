@@ -351,3 +351,30 @@ func TestRuntimeStartIsTheRecordedUTCSecond(t *testing.T) {
 		t.Fatal("nil runtime parsed")
 	}
 }
+
+func TestCodexCompactBoundary(t *testing.T) {
+	root, provider := home.Root{Dir: t.TempDir()}, t.TempDir()
+	t.Setenv("CODEX_HOME", provider)
+	dir := filepath.Join(provider, "sessions")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "rollout-fixture-"+usageFixtureSession+".jsonl")
+	prefix := strings.Repeat("x", usage.TailLimit) + "\n"
+	const marker = `{"type":"compacted","payload":{}}` + "\n"
+	writeUsageFixture(t, path, prefix+marker+`{"type":"event_msg","payload":{"type":"context_compacted"}}`+"\n")
+	if CompactBoundary(t.Context(), root, usageFixtureSession, path) != 0 {
+		t.Fatal("read without consent")
+	}
+	config, err := json.Marshal(map[string]any{"hooks": map[string]any{"Stop": []any{observerHook("'/fixture/tmt' __hook codex")}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeUsageFixture(t, filepath.Join(provider, "hooks.json"), string(config))
+	if got := CompactBoundary(t.Context(), root, usageFixtureSession, path); got != uint64(len(prefix)+len(marker)) {
+		t.Fatalf("absolute boundary end %d", got)
+	}
+	if CompactBoundary(t.Context(), root, "other", path) != 0 {
+		t.Fatal("accepted a different session")
+	}
+}

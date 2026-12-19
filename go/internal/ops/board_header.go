@@ -132,19 +132,24 @@ func (a *boardApp) tabLine(area tui.Rect) (tui.Line, [][2]any) {
 	labels := []string{TabAgents.label(), TabActivity.label()}
 	selected := int(a.tab)
 	if a.liveBoard() {
-		labels = append(labels, "Flow")
-		var key *string
-		if a.bindings()["3"] == nil {
-			key = ptr("3")
+		labels = append(labels, "Flow", "Rankings", "Reminders")
+		for _, shortcut := range []string{"3", "4", "5"} {
+			var key *string
+			if a.bindings()[shortcut] == nil {
+				key = ptr(shortcut)
+			}
+			keys = append(keys, key)
 		}
-		keys = append(keys, key)
+		if a.reminders != nil {
+			selected = 4
+		}
 		if a.flow.open {
 			selected = 2
 		}
 	}
 	line, hits := tabStripLine(labels, keys, selected, area, a.look, false)
 	scope := len(a.workspace.Visibility.Scope)
-	if scope != 0 && line.Width()+clistyle.DisplayWidth(" Scope "+strconv.Itoa(scope)+" × ") > int(area.Width) {
+	if line.Width() > int(area.Width) || scope != 0 && line.Width()+clistyle.DisplayWidth(" Scope "+strconv.Itoa(scope)+" × ") > int(area.Width) {
 		line, hits = tabStripLine(labels, keys, selected, area, a.look, true)
 	}
 	return line, hits
@@ -158,7 +163,17 @@ func (a *boardApp) paintTabs(buffer *tui.Buffer, area tui.Rect) {
 	}
 	used := uint16(line.Width())
 	tui.PaintLeft(buffer, area, line)
-	if a.flow.open {
+	// Rankings toggles the visible leaderboard. Dim it when there is no panel.
+	if a.reminders != nil || !a.instruments(a.screen) {
+		for i, hit := range a.tabHits {
+			if hit.tab == 3 {
+				buffer.SetStyle(hit.area, tui.NewStyle().WithModifier(tui.ModifierDim))
+				a.tabHits = append(a.tabHits[:i], a.tabHits[i+1:]...)
+				break
+			}
+		}
+	}
+	if a.reminders != nil || a.flow.open {
 		a.paintGoTo(buffer, area, used)
 		return
 	}

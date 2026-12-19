@@ -19,7 +19,7 @@ and file bytes, preserving comments and unrelated keys; a conflict keeps the
 current effective choice. Theme can use all-boards or selected-squad scope;
 Common pool has only the shared scope.
 
-Choose **Live board** with ↑↓ and press Enter to toggle Providers and Flow.
+Choose **Live board** with ↑↓ and press Enter to toggle Providers, Flow and Reminders.
 The global option defaults to on. To keep the live layout without animation,
 turn **Motion** off instead. To restore the classic board, set this in `ops.toml`:
 

@@ -3,7 +3,9 @@
 package codex
 
 import (
+	"bytes"
 	"context"
+	"encoding/json/v2"
 	"io"
 	"os"
 	"path/filepath"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime/usage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 )
 
 const usageScanEntries = 4096
@@ -75,6 +78,29 @@ func readUsageSource(ctx context.Context, path string, locator *string, session 
 		return nil, nil
 	}
 	return source, err
+}
+
+// CompactBoundary reads only the exact rollout named by the verified
+// compact start. A nested payload or context_compacted notice is not a
+// second compaction record.
+func CompactBoundary(ctx context.Context, root home.Root, session, path string) uint64 {
+	name := filepath.Base(path)
+	if !strings.HasPrefix(name, "rollout-") || !strings.HasSuffix(name, "-"+session+".jsonl") {
+		return 0
+	}
+	paths, err := currentProviderPaths()
+	if err != nil || !codexUsageConsented(root, paths) {
+		return 0
+	}
+	return usage.LatestRecordEnd(ctx, filepath.Join(paths.home, "sessions"), path, func(line []byte) bool {
+		if !bytes.Contains(line, []byte(`"compacted"`)) {
+			return false
+		}
+		var record struct {
+			Type string `json:"type"`
+		}
+		return json.Unmarshal(line, &record) == nil && record.Type == "compacted"
+	})
 }
 
 type usageDirectory struct {

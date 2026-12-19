@@ -100,31 +100,36 @@ const (
 // bounded ancestry of pid; unknown when that ancestry cannot be read within
 // budget; human otherwise. It reads no pane, binding or provider settings.
 func (s callerSelector) callerKind(ctx context.Context, pid int, budget time.Duration) string {
+	kind, _ := s.callerEvidence(ctx, pid, budget)
+	return kind
+}
+
+func (s callerSelector) callerEvidence(ctx context.Context, pid int, budget time.Duration) (string, []string) {
 	if s.lookup == nil {
-		return callerUnknown
+		return callerUnknown, nil
 	}
 	if _, marked := s.lookup("TMT_AGENT"); marked || drivers.HasSessionEnvironment(s.lookup) {
-		return callerAgent
+		return callerAgent, nil
 	}
 	if s.ancestry == nil {
-		return callerUnknown
+		return callerUnknown, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	observer := runtime.Observer{Process: s.ancestry}
 	table, err := observer.ReadCallerProcessTable(ctx)
 	if err != nil {
-		return callerUnknown
+		return callerUnknown, nil
 	}
 	chain, err := table.Commands(pid)
 	if err != nil || ctx.Err() != nil {
-		return callerUnknown
+		return callerUnknown, nil
 	}
 	providers := drivers.NativeExecutables()
 	if slices.ContainsFunc(chain, func(command string) bool { return slices.Contains(providers[:], command) }) {
-		return callerAgent
+		return callerAgent, nil
 	}
-	return callerHuman
+	return callerHuman, chain
 }
 
 // mayPromptUpgrade mirrors native preview::can_prompt_upgrade: only an

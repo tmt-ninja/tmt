@@ -129,8 +129,8 @@ input may have reached a terminal, and uncertainty never authorizes replay.
 Digest (`go/cmd/tmt-digest`, `go/internal/digestcmd`) owns holds, history, pricing and valuation.
 It uses Digest hooks, Core's usage rollup and `tmt tick`, which claims [timers](extensions/tmt-digest/contracts/digest-v1.md#timer-rules) in Digest history before dispatch.
 Core owns delivery acceptance, identity state, priority admission, audited rule revisions, event evidence and [discipline counts](extensions/tmt-digest/contracts/digest-v1.md#discipline-reminders) at checklist settlement.
-Core's launch-only `__rule-hook` matches shell calls read-only and verifies the
-managed caller before recording [observations](extensions/tmt-digest/contracts/digest-v1.md#team-rules). [Polling counts](extensions/tmt-digest/contracts/digest-v1.md#polling-observations) live in private Digest history.
+Core appends [reminders](extensions/tmt-digest/contracts/digest-v1.md#after-compaction) on verified compact starts. Its launch-only `__rule-hook`
+verifies the managed caller before recording read-only [shell observations](extensions/tmt-digest/contracts/digest-v1.md#team-rules). [Polling counts](extensions/tmt-digest/contracts/digest-v1.md#polling-observations) live in private Digest history.
 
 The tmt-core-runtime references own each area's module rules:
 [identities, names and bindings](.agents/skills/tmt-core-runtime/references/identity-bindings.md#ownership-overview),

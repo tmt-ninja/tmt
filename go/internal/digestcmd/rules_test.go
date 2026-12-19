@@ -37,3 +37,45 @@ func TestTimerSimulationReadsOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestRuleTombstoneCommands(t *testing.T) {
+	for _, op := range []string{"delete", "show", "list"} {
+		args := []string{"rules", op, "--team", "core", "--json"}
+		if op != "list" {
+			args = append(args, "daily")
+		}
+		if op == "delete" {
+			args = append(args, "--if-revision", "2", "--reason", "Removed")
+		} else {
+			args = append(args, "--all")
+		}
+		opts, err := parse(args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		calls := 0
+		client := coreClient{run: func(r invoke.Request, _ func() bool) (*invoke.Output, *invoke.Error) {
+			calls++
+			var req struct {
+				Operation string
+				Input     struct {
+					Team, ID, Reason string
+					All              bool
+					IfRevision       uint64
+				}
+			}
+			if json.Unmarshal(r.Input, &req) != nil || req.Operation != "digest.rules."+op || req.Input.Team != "core" || req.Input.All != (op != "delete") || op == "delete" && (req.Input.IfRevision != 2 || req.Input.Reason != "Removed" || req.Input.ID != "daily") {
+				t.Fatalf("unexpected request %s", r.Input)
+			}
+			return &invoke.Output{Stdout: []byte(`{"items":[]}`)}, nil
+		}}
+		if _, fail := client.rules(t.Context(), opts); fail != nil || calls != 1 {
+			t.Fatalf("%v calls %d", fail, calls)
+		}
+	}
+	for _, args := range [][]string{{"delete", "daily"}, {"delete", "daily", "--reason", "gone", "--if-revision", "2", "--seat", "agent"}, {"list", "--identity", "owner"}, {"history", "daily", "--all"}} {
+		if _, err := parse(append([]string{"rules", "--team", "core"}, args...)); err == nil {
+			t.Fatalf("accepted %v", args)
+		}
+	}
+}

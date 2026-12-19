@@ -106,6 +106,37 @@ func (a *boardApp) mouse(event tui.MouseEvent) {
 		return
 	}
 	atPointer := tui.Position{X: event.Column, Y: event.Row}
+	if a.reminders != nil {
+		if !a.reminders.editing() && a.overlayMouse(event) {
+			return
+		}
+		if !a.reminders.editing() && !a.modalOpen() && left(event, tui.MouseDown) {
+			if a.goToHit.Contains(atPointer) {
+				a.openGoTo()
+				return
+			}
+			for _, hit := range a.tabHits {
+				if hit.area.Contains(atPointer) && hit.tab < 3 {
+					a.reminderAction('1' + rune(hit.tab))
+					return
+				}
+			}
+		}
+		a.reminderMouse(event)
+		return
+	}
+	if !a.modalOpen() && !a.searching && a.input == nil && left(event, tui.MouseDown) {
+		for _, hit := range a.tabHits {
+			if hit.tab == 3 && hit.area.Contains(atPointer) && !a.leaderboard.area.IsEmpty() {
+				a.leaderboard.toggle()
+				return
+			}
+			if hit.tab == 4 && hit.area.Contains(atPointer) {
+				a.openReminders()
+				return
+			}
+		}
+	}
 	if event.Kind == tui.MouseMoved {
 		a.pointerCue = a.agentHover(atPointer)
 	}

@@ -80,6 +80,8 @@ var errHookCommitBudget = errors.New("hook budget too short to commit")
 // the server of an admitted observation (native Observation.workspace) and a
 // failure the provider-facing report keeps silent (a turn end's Err).
 type hookBudgetState struct {
+	provider     core.DriverName
+	payload      []byte
 	refused      bool
 	failed       bool
 	workspace    *core.ServerEvidence
