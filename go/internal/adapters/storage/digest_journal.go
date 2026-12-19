@@ -28,6 +28,14 @@ func recordDigestClaim(r records, c core.DigestChecklist, d digestReceiving, now
 }
 
 func recordDigestSettlement(r records, c digestChecklistRow, outcome core.DigestState, now uint64) error {
+	// Both ordinary settlement and stale reaping reach this point only
+	// after changing the exact claim from claimed to a terminal state.
+	if (outcome == core.DigestStateDelivered || outcome == core.DigestStateUncertain) && c.sealed != nil {
+		if _, err := r.exec(`INSERT INTO digest_counters(identity_id,settled_messages) VALUES(?,?)
+			ON CONFLICT(identity_id) DO UPDATE SET settled_messages=settled_messages+excluded.settled_messages`, c.IdentityID, *c.sealed); err != nil {
+			return err
+		}
+	}
 	var raw []byte
 	if err := r.one("SELECT orchestration_context FROM focus_checklists WHERE id=?", c.ID).Scan(&raw); err != nil || raw == nil {
 		return err

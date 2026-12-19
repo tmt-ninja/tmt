@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -386,7 +387,7 @@ func readDigestHistory(r records, q core.DigestChecklistQuery) (core.DigestHisto
 }
 
 func digestHistoryRows(r records, q core.DigestChecklistQuery, limit uint64) ([]core.DigestHistoryRecord, error) {
-	statement, err := r.tx.PrepareContext(r.ctx, "SELECT "+digestChecklistColumns+`,settlement_sequence,settled_at_ms
+	statement, err := r.tx.PrepareContext(r.ctx, "SELECT "+digestChecklistColumns+`,settlement_sequence,settled_at_ms,discipline
 		FROM focus_checklists WHERE identity_id=?1 AND settlement_sequence IS NOT NULL
 		AND ((?2 IS NULL AND settlement_sequence>?3) OR id=?2) ORDER BY settlement_sequence LIMIT ?4`)
 	if err != nil {
@@ -408,7 +409,11 @@ func scanDigestHistoryRecord(row scanner) (core.DigestHistoryRecord, error) {
 	var c digestChecklistRow
 	var h core.DigestHistoryRecord
 	fields := c.fields()
-	err := row.Scan(append(fields, &h.SettlementSequence, &h.SettledAtMs)...)
+	var discipline []byte
+	err := row.Scan(append(fields, &h.SettlementSequence, &h.SettledAtMs, &discipline)...)
+	if err == nil && discipline != nil {
+		err = json.Unmarshal(discipline, &h.Discipline)
+	}
 	if err == nil {
 		err = c.validate()
 	}

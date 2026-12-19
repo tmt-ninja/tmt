@@ -69,7 +69,7 @@ func (app application) runCodexDigest(ctx context.Context, root home.Root, out *
 	proofApp := app
 	proofApp.store = store
 	claim := digest.ClaimedChecklist{
-		Batch: core.DigestChecklist{IdentityID: handoff.Launch.IdentityID, ID: handoff.ChecklistID, AttemptToken: handoff.AttemptToken},
+		Batch: core.DigestChecklist{IdentityID: handoff.Launch.IdentityID, ID: handoff.ChecklistID, AttemptToken: handoff.AttemptToken, ReminderResult: handoff.ReminderResult},
 		Text:  handoff.Digest,
 	}
 	var proofRefusal hookDigestRefusal
@@ -191,7 +191,7 @@ func (app application) claimCodexDigestHandoff(ctx context.Context, root home.Ro
 			}
 			return writeDigestWorkerHandoff(ctx, out, closeStore, hookDigestHandoff{
 				Launch: launch, Runtime: &evidence.main, Session: event.Session,
-				ChecklistID: claim.Batch.ID, AttemptToken: claim.Batch.AttemptToken, Digest: claim.Text,
+				ChecklistID: claim.Batch.ID, AttemptToken: claim.Batch.AttemptToken, Digest: claim.Text, ReminderResult: claim.Batch.ReminderResult,
 			})
 		})
 }

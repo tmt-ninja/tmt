@@ -486,6 +486,9 @@ stored usage through its remembered driver's reader; no provider refresh or exte
 I/O occurs in the holding transaction. `api::digest` and the Digest adapter project
 the trusted local consumer seam; the owning local API contract defines stats,
 legacy-counter provenance and the difference between idle and turn-boundary eligibility.
+Schema 107 extends the same seat counter with [discipline messages](../../../../extensions/tmt-digest/contracts/digest-v1.md#discipline-reminders).
+The winning terminal transition updates the counter through the common settlement
+writer, including the separate stale Stop path. Fitting precedes selection.
 Schema 94 adds `focus_items.phase_at_arrival`: the recipient's verified driver
 activity phase (`requests::delivery::activity`) read in the holding transaction,
 null when unknown. It also adds `wake_turns` (`consumption_history::wake_turns`,

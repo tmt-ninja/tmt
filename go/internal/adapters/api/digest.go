@@ -223,6 +223,9 @@ func historyDocument(id core.IdentityID, page core.DigestHistoryPage) any {
 			{"membershipComplete", record.SealedCount != nil && *record.SealedCount == record.RetainedCount},
 			{"nextItemAfter", record.NextItemAfter}, {"items", items},
 		}
+		if record.Discipline != nil {
+			document.set("discipline", record.Discipline)
+		}
 		if counts := record.Summary; counts != nil {
 			document.set("projection", orderedObject{
 				{"kind", core.DigestProjectionIncomingSummary}, {"incomingCount", counts.IncomingCount}, {"urgentCount", counts.UrgentCount},

@@ -38,9 +38,13 @@ func TestTimerPass(t *testing.T) {
 		t.Fatal(err)
 	}
 	const now = 3600000
-	for _, id := range []string{"observe", "script", "send"} {
+	for _, id := range []string{"observe", "script", "send", "active"} {
 		rev := uint64(0)
 		rule := core.DigestRule{Mode: "enforce", Trigger: core.DigestRuleTrigger{Kind: "timer", Cron: "0 * * * *"}, Output: core.DigestRuleOutput{Prompt: id}}
+		if id == "active" {
+			rule.Trigger.Kind = "discipline"
+			rule.Trigger.Mode = "active"
+		}
 		if id == "observe" {
 			rule.Mode = "observe"
 		}
@@ -65,7 +69,7 @@ func TestTimerPass(t *testing.T) {
 	}
 	pass(now)
 	pass(now)
-	if !slices.Equal(sends, []string{"send"}) {
+	if !slices.Equal(sends, []string{"active", "send"}) {
 		t.Fatalf("dispatch attempts %v", sends)
 	}
 	var samples []time.Duration
@@ -74,7 +78,7 @@ func TestTimerPass(t *testing.T) {
 		pass(now + 60000)
 		samples = append(samples, time.Since(start))
 	}
-	if len(sends) != 1 {
+	if len(sends) != 2 {
 		t.Fatal("idle tick sent")
 	}
 	slices.Sort(samples)

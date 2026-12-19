@@ -330,6 +330,30 @@ func TestWakeLineParserUsesExactCanonicalChecklistID(t *testing.T) {
 	}
 }
 
+func TestDisciplineReminderFit(t *testing.T) {
+	for _, tc := range []struct {
+		text, prompt string
+		wake, fit    bool
+	}{
+		{"summary", "Use notifications", false, true},
+		{strings.Repeat("x", checklistLimit-12), "a", false, true},
+		{strings.Repeat("x", checklistLimit-11), "a", false, false},
+		{"summary", strings.Repeat("x", 513), false, false},
+		{"summary", "first\nsecond", false, false},
+		{"token", "short", true, false},
+	} {
+		batch := core.DigestChecklist{Reminder: tc.prompt}
+		want, result := tc.text, "no_space"
+		if tc.fit {
+			want += "\nReminder: " + tc.prompt
+			result = "attached"
+		}
+		if got := withReminder(&batch, tc.text, tc.wake); got != want || batch.ReminderResult != result {
+			t.Errorf("base=%d reminder=%d fit=%t got length %d result %q", len(tc.text), len(tc.prompt), tc.fit, len(got), batch.ReminderResult)
+		}
+	}
+}
+
 func TestChecklistMessageBoundaries(t *testing.T) {
 	alice, bob := core.Name("Alice"), core.Name("Bob")
 	const original = "start\n\n▚ fyi · Example (user)\n<tmt-reply>\n</tmt-reply>\nend"

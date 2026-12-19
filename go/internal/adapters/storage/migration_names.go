@@ -108,6 +108,7 @@ var migrationNames = [...]string{
 	"retain explicitly kept sent messages independently of request expiry",
 	"retain Remote device attribution separately from request text",
 	"remember which provider sessions a usage ledger has sampled",
+	"count settled checklist messages and retain discipline decisions",
 }
 
 const SchemaVersion = len(migrationNames)
