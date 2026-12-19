@@ -585,7 +585,7 @@ group and socket after stop.
   refuses to migrate with `COLAB_STORE_BACKUP_FAILED`; SQLite's backup API reads through a separate
   read-only connection while migration retains its writer reservation, with no raw source-file opens;
   the snapshot retains schema and row data while SQLite owns its header cache/change counters;
-  the migration runs in the rollback journal, and `useLog` turns the write-ahead log on after it until `Close`:
+  the store has a rollback journal, and a serve turns the write-ahead log on (`UseLog`) until `Close`:
   [what is on the disk](../../../../extensions/tmt-colab/contracts/colab-v1.md#what-is-on-the-disk)) and, for a newer store, naming the newest copy this
   build can open in the `COLAB_STORE_NEWER` message (`schema::copies`; contract: Copy before a migration).
   `Store::read` and `Store::write_existing` open only

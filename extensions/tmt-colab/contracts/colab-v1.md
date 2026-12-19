@@ -1953,10 +1953,11 @@ file systems are untested and not supported.
 **Stored** means that the disk has it: what Colab answered as saved survives a crash of the process, of the
 machine and a power cut. This holds for every commit of `space.db` and of `pages.db`.
 
-- While a serve or a command writes, `space.db` has a write-ahead log, with `synchronous=EXTRA` (which is
-  `FULL` for a log), `fullfsync=ON` and `checkpoint_fullfsync=ON`. If the log cannot be turned on, the rollback
-  journal keeps the same promise with the same settings, only slower.
-- **`space.db-wal` and `space.db-shm` are then part of the store.** The log can hold the newest changes, so a
+- Every writer of `space.db` uses `synchronous=EXTRA` (which is `FULL` for a log), `fullfsync=ON` and
+  `checkpoint_fullfsync=ON`. A command that writes while no serve runs keeps SQLite's rollback journal.
+- A serve uses a write-ahead log, which makes each commit faster. If it cannot be turned on, the serve
+  goes on with the rollback journal, which keeps the same promise.
+- **`space.db-wal` and `space.db-shm` are part of the store while they exist.** The log can hold the newest changes, so a
   copy of `space.db` alone can miss them, and a log beside another `space.db` damages it. A copy MUST use
   SQLite's online backup, as the one before a migration does, or be made of the whole folder while Colab is stopped.
 - SQLite moves the log into `space.db` every 1,000 pages, and the log keeps at most 4 MiB of its size afterwards. A clean stop

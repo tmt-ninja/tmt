@@ -84,7 +84,6 @@ func openStore(ctx context.Context, path string, write, upgrade bool, warn func(
 			return nil, err
 		}
 		// All are optional: without them the space works, only slower or larger.
-		// The log comes last, so a refused migration leaves the file as it was.
 		if err := addPageViews(ctx, db); err != nil && warn != nil {
 			warn(err)
 		}
@@ -92,9 +91,6 @@ func openStore(ctx context.Context, path string, write, upgrade bool, warn func(
 			warn(err)
 		}
 		if err := enableIncremental(ctx, db); err != nil && warn != nil {
-			warn(err)
-		}
-		if err := useLog(ctx, db); err != nil && warn != nil {
 			warn(err)
 		}
 	} else if write && version < SchemaVersion {

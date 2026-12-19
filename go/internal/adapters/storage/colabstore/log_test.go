@@ -16,12 +16,17 @@ func TestEveryCommitWaitsForTheDisk(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	var journal string
-	if err := s.db.QueryRow("PRAGMA journal_mode").Scan(&journal); err != nil || journal != "wal" {
-		t.Fatal(journal, err)
-	}
-	for pragma, want := range map[string]int{"synchronous": 3, "fullfsync": 1, "checkpoint_fullfsync": 1, "foreign_keys": 1} {
-		assertCount(t, s, "PRAGMA "+pragma, want)
+	for _, want := range []string{"delete", "wal"} {
+		var journal string
+		if err := s.db.QueryRow("PRAGMA journal_mode").Scan(&journal); err != nil || journal != want {
+			t.Fatal(journal, err)
+		}
+		for pragma, want := range map[string]int{"synchronous": 3, "fullfsync": 1, "checkpoint_fullfsync": 1, "foreign_keys": 1} {
+			assertCount(t, s, "PRAGMA "+pragma, want)
+		}
+		if err := s.UseLog(t.Context()); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
@@ -35,6 +40,9 @@ func TestTheLogStaysSmallAndEndsWithTheStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
+	if err := s.UseLog(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	write := func(query string) {
 		t.Helper()
 		if _, err := s.db.ExecContext(t.Context(), query); err != nil {

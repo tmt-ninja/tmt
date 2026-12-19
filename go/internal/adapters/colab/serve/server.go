@@ -142,6 +142,8 @@ func BindWithLock(ctx context.Context, root, exe string, app *App, inherit bool)
 			s.release()
 		}
 	}()
+	// It can fail while somebody reads. Commits then keep their promise without it.
+	_ = s.owner.Store.UseLog(ctx)
 	s.app = app
 	s.root, s.exe = root, exe
 	s.templateSlot = make(chan struct{}, 1)

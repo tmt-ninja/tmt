@@ -52,6 +52,7 @@ func TestPowerCutWrites(t *testing.T) {
 	check(t, os.Mkdir(root, 0o700))
 	pagestore.FastForTests = false
 	space := openSpace(t, root)
+	check(t, space.Store.UseLog(t.Context()))
 	enc, err := colabmodel.EncryptionPublicKey([32]byte{9})
 	check(t, err)
 	for _, w := range []Writer{space.local, space.other} {
@@ -81,6 +82,27 @@ func TestPowerCutWrites(t *testing.T) {
 			// that writes to the disk too and would hide what is not there yet.
 			texts = append(texts, f.text)
 			confirm()
+			_, err = f.Read(t.Context(), id(typedPage))
+			check(t, err)
+			continue
+		case n%40 == 22: // a command while no serve runs, which does without the log
+			check(t, f.WriteBack(t.Context(), id(typedPage)))
+			reopen := func() {
+				check(t, f.Store.Close())
+				var err error
+				f.Store, err = colabstore.Open(t.Context(), root, nil)
+				check(t, err)
+			}
+			reopen()
+			v, err := f.Read(t.Context(), id(typedPage))
+			check(t, err)
+			f.text = fmt.Sprintf("Alone %d. %s", n, f.text)
+			_, err = f.edit(v, f.text)
+			check(t, err)
+			texts = append(texts, f.text)
+			confirm()
+			reopen()
+			check(t, f.Store.UseLog(t.Context()))
 			_, err = f.Read(t.Context(), id(typedPage))
 			check(t, err)
 			continue

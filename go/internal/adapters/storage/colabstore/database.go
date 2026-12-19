@@ -101,12 +101,13 @@ func checkVersion(ctx context.Context, reader schemaReader, path string) (uint32
 	return 0, fault
 }
 
-// useLog turns the write-ahead log on, with which a commit waits for the disk
-// once instead of four times. The file keeps it until Close or an older
-// release, which sets a rollback journal whenever it opens the file to write.
-func useLog(ctx context.Context, db *sql.DB) error {
+// UseLog turns the write-ahead log on, with which a commit waits for the disk
+// once instead of four times. Turning it on and off takes longer than a single
+// commit, so only a serve uses it. The file keeps it until Close, or until an
+// older release sets a rollback journal. Without it commits are just slower.
+func (s *Store) UseLog(ctx context.Context) error {
 	var journal string
-	if err := db.QueryRowContext(ctx, "PRAGMA journal_mode=WAL").Scan(&journal); err != nil {
+	if err := s.db.QueryRowContext(ctx, "PRAGMA journal_mode=WAL").Scan(&journal); err != nil {
 		return err
 	}
 	if journal != "wal" {
