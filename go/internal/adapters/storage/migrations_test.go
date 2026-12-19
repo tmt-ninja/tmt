@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"go/ast"
@@ -13,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -95,7 +97,7 @@ func TestOpenCurrentSchema(t *testing.T) {
 		{"PRAGMA synchronous", "1"},
 		{"PRAGMA busy_timeout", "5000"},
 		{"PRAGMA journal_size_limit", "4194304"},
-		{"SELECT COUNT(*) FROM _migrations", "107"},
+		{"SELECT COUNT(*) FROM _migrations", "108"},
 		{"SELECT name FROM _migrations WHERE version = 101", "mark confirmation-only replies quiet"},
 		{"SELECT name FROM _migrations WHERE version = 102", "record capture-only replies by their typed text"},
 		{"SELECT name FROM _migrations WHERE version = 103", "hold lines agents ask to type into another member's terminal"},
@@ -103,6 +105,7 @@ func TestOpenCurrentSchema(t *testing.T) {
 		{"SELECT name FROM _migrations WHERE version = 105", "retain Remote device attribution separately from request text"},
 		{"SELECT name FROM _migrations WHERE version = 106", "remember which provider sessions a usage ledger has sampled"},
 		{"SELECT name FROM _migrations WHERE version = 107", "count settled checklist messages and retain discipline decisions"},
+		{"SELECT name FROM _migrations WHERE version = 108", "adopt Digest priorities, rule revisions and rule events"},
 		{"SELECT COUNT(*) FROM pragma_foreign_key_check", "0"},
 	} {
 		var got string
@@ -150,7 +153,7 @@ func previousSchemaRoot(t *testing.T) home.Root {
 	root := testRoot(t)
 	// Migrations also create a hook queue. Snapshot just the old Core DB
 	// into a clean root so strict opener tests can detect provisioning.
-	conn := predecessor(t, 106)
+	conn := predecessor(t, 107)
 	if err := secureDirectory(root.Dir); err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +184,189 @@ func TestDisciplineMigration(t *testing.T) {
 	}
 }
 
-func TestHookFlusherRequiresSchema107(t *testing.T) {
+// The last lazy provisioner used the same SQL as 108 (apart from its
+// leading newline). Pin that provenance independently of the ledger name.
+func legacyDigestSQL(t *testing.T) string {
+	t.Helper()
+	body, err := migrationSQL(108)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprintf("%x", sha256.Sum256([]byte(body))) != "17167b08bf13e1b8572bb48d9f75f9825ae1d45316ca4279246494d42269dcdb" {
+		t.Fatal("108 no longer matches the legacy Digest v1 DDL")
+	}
+	return body
+}
+
+func TestDigestMigrationFrom103(t *testing.T) {
+	for _, installed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("installed=%t", installed), func(t *testing.T) {
+			ctx := t.Context()
+			root := testRoot(t)
+			conn := openBaselineFixture(t, root)
+			if err := migrateThrough(ctx, conn, 103); err != nil {
+				t.Fatal(err)
+			}
+			if installed {
+				execMigrationTest(t, conn, legacyDigestSQL(t))
+			}
+			if err := conn.Close(); err != nil {
+				t.Fatal(err)
+			}
+			db, err := openSQLite(root.Database)
+			if err != nil {
+				t.Fatal(err)
+			}
+			old := &Storage{db: db, path: root.Database}
+			defer old.Close()
+			rev := uint64(0)
+			q := core.DigestRuleInput{Team: "core", Id: "checks", IfRevision: &rev, Reason: "first definition", Rule: &core.DigestRule{
+				Trigger: core.DigestRuleTrigger{Kind: "hook", Tool: "shell", Pattern: "^gh pr checks"},
+				Output:  core.DigestRuleOutput{Action: "warn", Message: "Use a watch."},
+			}}
+			call := func(store *Storage, op, want string) {
+				t.Helper()
+				v, err := store.DigestRules(ctx, op, q, bindingOwnerID, 1000000+rev)
+				if err != nil {
+					t.Fatal(op, err)
+				}
+				b, err := json.Marshal(v)
+				if err != nil || !strings.Contains(string(b), want) {
+					t.Fatalf("%s: %s, %v", op, b, err)
+				}
+			}
+			if installed {
+				editResumeFixture(t, old, `INSERT INTO identities(id,name,canonical_name,lifetime,created_at,updated_at) VALUES(?,'Alice','alice','saved','1','1')`, bindingOwnerID)
+				putRoomFixture(t, old, testRoomID, core.RoomWrite{Name: "core", MemberIDs: []core.IdentityID{bindingOwnerID}})
+				editResumeFixture(t, old, "INSERT INTO orchestration_leads(identity_id) VALUES (?)", bindingOwnerID)
+				editResumeFixture(t, old, `INSERT INTO request_attempts(attempt_id,request_id,route_kind,recipient_identity_id,wait_active,status,
+					inject_preamble,cadence_reserved,prepared_at_ms,expires_at_ms,retention_expires_at_ms)
+					VALUES ('a1','r1','inbox','agent',0,'queued',0,0,1000,3601000,604801000),
+ ('a2','r2','inbox','agent',0,'queued',0,0,2000,3602000,604802000)`)
+				editResumeFixture(t, old, "INSERT INTO digest_priorities VALUES('r1','urgent','normal',1234),('r2','urgent','urgent',2000)")
+				call(old, "set", `"revision":1`)
+				rev++
+				q.Rule = nil
+				q.Mode = "enforce"
+				q.Reason = "second definition"
+				call(old, "set", `"revision":2`)
+				rev++
+				q.Event = &core.DigestRuleEvent{Kind: "hook", Id: "once", Tool: "shell", Command: "gh pr checks 1"}
+				call(old, "evaluate", `"action":"warn"`)
+			}
+			before := roomFixtureCursor(t, old)
+			if err := old.Close(); err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				s, err := Open(ctx, root)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if version, err := s.SchemaVersion(ctx); err != nil || version != 108 {
+					t.Fatal(version, err)
+				}
+				if err := s.transact(ctx, true, func(r records) error { _, err := digestTables(r, true); return err }); err != nil {
+					t.Fatal(err)
+				}
+				if installed {
+					var id string
+					if err := s.db.QueryRowContext(ctx, `SELECT attempt_id FROM digest_priorities JOIN request_attempts USING(request_id)
+						WHERE request_id='r1' AND requested='urgent' AND effective='normal' AND eligible_ms=1234`).Scan(&id); err != nil || id != "a1" {
+						t.Fatal(id, err)
+					}
+					if err := s.db.QueryRowContext(ctx, `SELECT attempt_id FROM digest_priorities JOIN request_attempts USING(request_id)
+						WHERE request_id='r2' AND requested='urgent' AND effective='urgent' AND eligible_ms=2000`).Scan(&id); err != nil || id != "a2" {
+						t.Fatal(id, err)
+					}
+					call(s, "history", "first definition")
+					call(s, "history", "second definition")
+					call(s, "evaluate", `"reason":"duplicate"`)
+				}
+				if got := roomFixtureCursor(t, s); got != before {
+					t.Fatalf("cursor %d -> %d", before, got)
+				}
+				if err := s.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+func TestDigestMigrationAtomicCreationAndAdoption(t *testing.T) {
+	ctx := t.Context()
+	conn := predecessor(t, 107)
+	// Fail after CREATE, at the last step of 108. No Digest object may leak.
+	execMigrationTest(t, conn, `CREATE TRIGGER refuse_108 BEFORE INSERT ON _migrations
+		WHEN NEW.version=108 BEGIN SELECT RAISE(ABORT,'refuse ledger entry'); END`)
+	before := storeImage(t, conn)
+	if err := migrateThrough(ctx, conn, 108); err == nil || !strings.Contains(err.Error(), "refuse ledger entry") {
+		t.Fatalf("expected ledger refusal, got %v", err)
+	}
+	if !slices.Equal(before, storeImage(t, conn)) {
+		t.Fatal("failed ledger insertion left Digest objects")
+	}
+	execMigrationTest(t, conn, "DROP TRIGGER refuse_108")
+	execMigrationTest(t, conn, legacyDigestSQL(t))
+	read := func(query string) int64 {
+		t.Helper()
+		var n int64
+		if err := conn.QueryRowContext(ctx, query).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	const cursor = "SELECT value FROM change_cursor WHERE id=1"
+	schema, changes := read("PRAGMA schema_version"), read("SELECT total_changes()")
+	if err := migrateThrough(ctx, conn, 108); err != nil {
+		t.Fatal(err)
+	}
+	if read("PRAGMA schema_version") != schema || read("SELECT total_changes()") != changes+1 || read("SELECT MAX(version) FROM _migrations") != 108 {
+		t.Fatal("adoption must only insert the ledger row")
+	}
+	start := read(cursor)
+	execMigrationTest(t, conn, `INSERT INTO digest_rule_revisions VALUES('team','rule',1,'actor',10,'initial','set','','{}');
+		INSERT INTO digest_rule_events VALUES('team','rule',1,'seat','event',11,'miss','{}');
+		UPDATE digest_rule_events SET outcome='miss';
+		UPDATE digest_rule_events SET outcome='warn';
+		DELETE FROM digest_rule_events;
+		DELETE FROM digest_rule_revisions;`)
+	if got := read(cursor) - start; got != 5 {
+		t.Fatalf("cursor advanced by %d, want five real changes", got)
+	}
+}
+
+func TestDigestMigrationRejectsIncompatibleStore(t *testing.T) {
+	for _, tc := range []struct {
+		version int
+		change  string
+	}{
+		{103, "DROP TABLE digest_rule_events"},
+		{107, "DROP INDEX digest_rule_events_window"},
+		{107, "ALTER TABLE digest_priorities ADD COLUMN draft TEXT"},
+		{107, "CREATE INDEX extra ON digest_rule_events(outcome)"},
+		{107, "DROP TRIGGER digest_rule_events_advances_change_cursor_on_insert; CREATE TRIGGER digest_rule_events_advances_change_cursor_on_insert AFTER INSERT ON digest_rule_events BEGIN SELECT 1; END"},
+	} {
+		t.Run(tc.change, func(t *testing.T) {
+			ctx := t.Context()
+			conn := predecessor(t, tc.version)
+			execMigrationTest(t, conn, legacyDigestSQL(t))
+			execMigrationTest(t, conn, tc.change)
+			before := storeImage(t, conn)
+			err := migrateThrough(ctx, conn, 108)
+			var failure *MigrationError
+			if !errors.As(err, &failure) || failure.Version != 108 || !IsIncompatibleSchema(err) {
+				t.Fatalf("expected incompatible migration 108, got %v", err)
+			}
+			if !slices.Equal(before, storeImage(t, conn)) {
+				t.Fatal("failed migration changed schema, ledger or stored rows")
+			}
+		})
+	}
+}
+
+func TestHookFlusherRequiresSchema108(t *testing.T) {
 	parallelStorageFixture(t)
 	ctx := t.Context()
 	root := testRoot(t)
@@ -200,7 +385,7 @@ func TestHookFlusherRequiresSchema107(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if flusher, err := OpenHookFlusher(ctx, root); flusher != nil || err == nil || !strings.Contains(err.Error(), "requires schema version 107, found 106") {
+	if flusher, err := OpenHookFlusher(ctx, root); flusher != nil || err == nil || !strings.Contains(err.Error(), "requires schema version 108, found 107") {
 		if flusher != nil {
 			_ = flusher.Close()
 		}

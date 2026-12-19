@@ -134,6 +134,7 @@ export const AFTER_SCHEMA_8 = [
   { version: 105, name: 'retain Remote device attribution separately from request text' },
   { version: 106, name: 'remember which provider sessions a usage ledger has sampled' },
   { version: 107, name: 'count settled checklist messages and retain discipline decisions' },
+  { version: 108, name: 'adopt Digest priorities, rule revisions and rule events' },
 ];
 
 export const EXPECTED_GO_SCHEMA_VERSION = 8 + AFTER_SCHEMA_8.length;

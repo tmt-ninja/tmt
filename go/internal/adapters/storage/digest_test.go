@@ -826,9 +826,6 @@ func BenchmarkDigestTickReads(b *testing.B) {
 			s := testStorage(b)
 			q := core.DigestIdentityQuery{NowMs: 60000}
 			err := s.transact(ctx, false, func(r records) error {
-				if _, err := digestTables(r, true); err != nil {
-					return err
-				}
 				for n := range size {
 					id := core.IdentityID(fmt.Sprintf("020b1600-4d94-4f36-91e0-%012d", n))
 					name := fmt.Sprintf("agent-%d", n)
@@ -893,9 +890,8 @@ func TestDigestStatsRechecksSchemaAndKeepsMemberCountersSeparate(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(1)
-	// The next read must see both a newly installed priority schema and
-	// the low-priority deferral. A later incompatible change must fail closed.
-	editResumeFixture(t, s, digestSchemaV1)
+	// The next read must see the low-priority deferral. A later
+	// incompatible schema change must fail closed.
 	editResumeFixture(t, s, "INSERT INTO digest_priorities VALUES (?,'low','low',20000)", request)
 	check(0)
 	q.NowMs = 20000

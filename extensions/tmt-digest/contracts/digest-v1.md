@@ -961,8 +961,10 @@ An excluded or disabled seat gives `inactive`. A matching observe rule gives
 use the scheduled minute's Unix milliseconds as a decimal string for `triggerId`.
 Historical `dry-run` remains an evidence replay.
 
-Go provisions the optional Digest v1 tables atomically on the first committed
-rule or explicitly prioritized request. Reads and previews leave an untouched
-store unchanged. Digest provisioning does not advance the shared migration
-ledger. Migration 104 adds storage for kept sent messages. Go refuses to open
-a database whose schema version exceeds the version the binary supports.
+Core migration 108 owns Digest priorities, rule revisions and rule events.
+The migration creates the three tables, their index and nine change-cursor
+triggers together or adopts an exact earlier installation without rewriting
+rows. Partial or divergent definitions stop the upgrade. Reads, previews and
+writes never provision or repair these objects. Migration 104 adds storage for
+kept sent messages. Go refuses to open a database whose schema version exceeds
+the version the binary supports.
