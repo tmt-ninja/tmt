@@ -116,9 +116,13 @@ docker() {
     expect(result.calls).toBe('');
   });
 
-  it('wires both hosted daemon consumers before their image builds', () => {
+  it('wires all hosted daemon consumers before their image builds', () => {
     const ci = readFileSync(path.join(root, '.github/workflows/ci.yml'), 'utf8');
-    expect(ci.match(/uses: \.\/\.github\/actions\/setup-docker-mirror/g)).toHaveLength(2);
+    expect(ci.match(/uses: \.\/\.github\/actions\/setup-docker-mirror/g)).toHaveLength(3);
+    const recovery = ci.split('\n  colab-container:\n')[1].split(/\n  [a-z0-9-]+:\n/)[0];
+    expect(recovery).toMatch(
+      /uses: \.\/\.github\/actions\/setup-docker-mirror[\s\S]*run: node extensions\/tmt-colab\/scripts\/container-recovery.mjs/
+    );
     expect(ci).toContain('steps: *docker-e2e-steps');
     expect(ci.indexOf('Configure the hosted Docker mirror')).toBeLessThan(
       ci.indexOf('Run Docker end-to-end tests')

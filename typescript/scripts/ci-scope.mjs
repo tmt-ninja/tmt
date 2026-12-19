@@ -848,11 +848,14 @@ const PNPM_RESOLUTION_INPUTS = new Set([
   'typescript/pnpm-workspace.yaml',
 ]);
 
-function isColabAppInput(path, map) {
+function isColabAppSource(path, map) {
   return (
-    COLAB_APP_INPUTS.has(path) ||
-    (COLAB_APP_OWNERS.has(ownerOf(path, map)) && COLAB_APP_ROOTS.some((root) => within(root, path)))
+    COLAB_APP_OWNERS.has(ownerOf(path, map)) && COLAB_APP_ROOTS.some((root) => within(root, path))
   );
+}
+
+function isColabAppInput(path, map) {
+  return COLAB_APP_INPUTS.has(path) || isColabAppSource(path, map);
 }
 
 /** Empty/unknown diffs do not select advisory work; weekly/manual runs cover shared drift. */
@@ -1325,11 +1328,10 @@ function offlineGoList(run) {
   };
 }
 
-// Everything the `Colab real executables` job builds.
+// build-container.sh builds the same three executables as acceptance, without its fixture.
+const COLAB_CONTAINER_COMMANDS = ['./cmd/tmt', './cmd/tmt-remote', './cmd/tmt-colab'];
 const COLAB_ACCEPTANCE_COMMANDS = [
-  './cmd/tmt',
-  './cmd/tmt-remote',
-  './cmd/tmt-colab',
+  ...COLAB_CONTAINER_COMMANDS,
   './test/fixtures/provider-script-fixture',
 ];
 
@@ -1569,19 +1571,10 @@ export function checkE2eImageSources(root = REPOSITORY, list = listE2eImagePacka
   return listed.length;
 }
 
-/**
- * Whether a diff can affect Docker E2E. Only two kinds of native path cannot: a Go test file, since
- * CI skips the image's adapter test compile, and an existing Go source outside every package the
- * image builds. Everything else runs it, including deleted sources, module files and test data.
- */
-export function selectDockerE2e(
-  paths,
-  map = componentMap(),
-  readSources = readE2eImageSources,
-  exists = (path) => existsSync(resolve(REPOSITORY, path))
-) {
+// The selector has no Go toolchain. Scan imports lazily and keep the job on scan failure.
+function imageInput(readSources) {
   let sources;
-  const inImage = (path) => {
+  return (path) => {
     if (sources === undefined)
       try {
         sources = readSources();
@@ -1594,6 +1587,64 @@ export function selectDockerE2e(
       sources.embedded.some((pattern) => within(pattern, path) || globToRegExp(pattern).test(path))
     );
   };
+}
+
+// Inputs outside the package scan for build-container.sh, the two Go builders and the app.
+const COLAB_CONTAINER_INPUTS = [
+  CI_WORKFLOW,
+  '.github/components.json',
+  '.github/actions/setup-go-toolchain',
+  '.github/actions/setup-tooling',
+  '.github/actions/setup-node-toolchain',
+  '.github/actions/fill-tool-cache',
+  '.github/actions/fetch-pinned-archive',
+  '.github/actions/setup-docker-mirror',
+  'scripts/retry-command.sh',
+  'typescript/scripts/ci-scope.mjs',
+  'go/VERSION',
+  'go/internal/colabcmd/VERSION',
+  'go/scripts/build-cli.sh',
+  'go/scripts/build-colab.sh',
+  'extensions/tmt-colab/Dockerfile',
+  'extensions/tmt-colab/scripts',
+  'extensions/tmt-colab/skills',
+  'extensions/tmt-colab/contracts/vectors',
+  'extensions/tmt-remote/typescript/remote-client/package.json',
+  'design/tokens',
+  'design/systems',
+  'go/internal/ops/testdata/board/home/tests/oracle.json',
+  'typescript/scripts/lint-config.mjs',
+  PNPM_LOCKFILE,
+  ...PNPM_RESOLUTION_INPUTS,
+  ...COLAB_FULL_INPUTS,
+];
+
+export function selectColabContainer(paths, root = REPOSITORY) {
+  const inImage = imageInput(() => scanGoSources(root, COLAB_CONTAINER_COMMANDS));
+  const map = componentMap();
+  return paths.some(
+    (path) =>
+      COLAB_CONTAINER_INPUTS.some((input) => within(input, path)) ||
+      path.startsWith('typescript/scripts/bundled-license-') ||
+      isColabAppSource(path, map) ||
+      (within('go', path) &&
+        (inImage(path) ||
+          (path.endsWith('.go') && !path.endsWith('_test.go') && !existsSync(resolve(root, path)))))
+  );
+}
+
+/**
+ * Whether a diff can affect Docker E2E. Only two kinds of native path cannot: a Go test file, since
+ * CI skips the image's adapter test compile, and an existing Go source outside every package the
+ * image builds. Everything else runs it, including deleted sources, module files and test data.
+ */
+export function selectDockerE2e(
+  paths,
+  map = componentMap(),
+  readSources = readE2eImageSources,
+  exists = (path) => existsSync(resolve(REPOSITORY, path))
+) {
+  const inImage = imageInput(readSources);
   const native = explainCiSelection(paths, map).filter((row) => row.native);
   return (
     paths.length === 0 ||
@@ -1702,6 +1753,7 @@ export const MAIN_FULL_JOBS = [
   'code-quality',
   'native-notices',
   'colab-chrome',
+  'colab-container',
   'browser-ui',
   'native-process-build',
   'native-process-shard-1',
@@ -1911,6 +1963,7 @@ export function mainFullGatePasses(context, needs) {
       'native',
       'native_notices',
       'colab_chrome',
+      'colab_container',
       'browser_ui',
       'docker_e2e',
     ].some((key) => outputs[key] !== 'true')
@@ -2458,6 +2511,9 @@ export function runCiScope(
     (full ||
       selectBrowserUi(selection.paths, () => ciWorkflowAffectsBrowserUi(base, head, range, cwd)));
   const colabChrome = mainFull || (!seed && !full && selectColabChrome(selection.paths));
+  const colabContainer =
+    mainFull ||
+    (!seed && !full && (Boolean(fallback) || selectColabContainer(selection.paths, cwd)));
   const evidence =
     (full || seed || fallback
       ? `### CI selection\n\n${fallback ?? (mainFull ? 'Complete trusted-main verification.' : full ? 'Weekly/manual retained-product verification.' : 'Main cache seed.')}\n`
@@ -2479,6 +2535,7 @@ export function runCiScope(
       ? `\nGo tmt build closure unreadable (keeping acceptance selected): ${goTmtFallback}\n`
       : '') +
     `\nColab cross-screen chrome spec selection (app suite inputs or native fallback chrome; required through Native package matrix): ${colabChrome}.\n` +
+    `\nColab container recovery (image, app or Go build inputs; required through Native package matrix): ${colabContainer}.\n` +
     `\nBrowser UI gallery audits selection (leaf, tokens or closed build inputs; required through Native package matrix): ${browserUi}.\n` +
     `\nNative dependency notices selection: ${nativeNotices}.\n`;
   stderr.write(evidence);
@@ -2500,6 +2557,7 @@ export function runCiScope(
       `colab_served=${colabServed}\n` +
       `colab_acceptance=${colabAcceptance}\n` +
       `colab_chrome=${colabChrome}\n` +
+      `colab_container=${colabContainer}\n` +
       `browser_ui=${browserUi}\n` +
       `wire_contracts=${wireContracts}\n` +
       `native_notices=${nativeNotices}\n` +
