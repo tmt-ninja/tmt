@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	releases "github.com/tmt-ninja/tmt/go/internal/adapters/release"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
@@ -295,9 +296,23 @@ func (f *fixture) halt(t *testing.T) {
 	}
 }
 
+// firstWriteBack is the first release that has the page store (#8296).
+const firstWriteBack = "0.1.0-alpha.695"
+
+// writesBack tells by a build's version whether it knows the page store.
+func writesBack(t *testing.T, root, program string) bool {
+	t.Helper()
+	version := strings.TrimSpace(strings.TrimPrefix(string(released(t, program, root, "--version")), "colab "))
+	build, err := releases.ParseSemanticVersion(version)
+	must(t, err)
+	first, err := releases.ParseSemanticVersion(firstWriteBack)
+	must(t, err)
+	return build.Compare(first) >= 0
+}
+
 // A space goes back to the released build after a normal stop. After a crash
-// the released build refuses it until this one has written the newest text
-// back.
+// a release that knows the page store writes the newest text back itself. One
+// from before refuses the space until a newer build has done that.
 func TestTheReleasedBuildNeverShowsOlderText(t *testing.T) {
 	program := releasedBinary(t)
 	f := typedFixture(t)
@@ -312,7 +327,12 @@ func TestTheReleasedBuildNeverShowsOlderText(t *testing.T) {
 		return string(out), err
 	}
 	crashed := f.crashed(t)
-	if out, err := list(crashed); err == nil || !strings.Contains(out, "saved by a newer Colab") || strings.Contains(out, "Start.") {
+	out, err := list(crashed)
+	if writesBack(t, f.root, program) {
+		if err != nil || !strings.Contains(out, "Typed. Start.") {
+			t.Fatal(out, err)
+		}
+	} else if err == nil || !strings.Contains(out, "saved by a newer Colab") || strings.Contains(out, "Start.") {
 		t.Fatal(out, err)
 	}
 	exe, err := os.Executable()
