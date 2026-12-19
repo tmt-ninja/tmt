@@ -461,7 +461,8 @@ Offline installation remains strict and does not prove self-upgrade delegation.
 
 Every distinct source also passes the existing managed lifecycle/migration checks
 and actual-archive adapter acceptance. Compile the candidate's adapter lib tests
-once per host. Current CLI cuts use Go with `nativecompat,releaseproof` and
+once per host. Match the rehearsal build’s `-trimpath` so Go can reuse compiled
+packages on that host. Current CLI cuts use Go with `nativecompat,releaseproof` and
 discover exactly one `TestRealArchiveUpgrade` in `internal/adapters/release`.
 Older cuts retain their Rust ignored-test discovery. Require one passing execution
 per source. Acquisition is injected; production candidate delegation and real

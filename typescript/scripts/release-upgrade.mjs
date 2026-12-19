@@ -513,6 +513,8 @@ export function proveArchiveAcceptance({
         [
           'test',
           '-mod=readonly',
+          // Match go-native-artifact.sh so Go can reuse packages built earlier on this host.
+          '-trimpath',
           '-tags',
           rehearsalKey ? 'nativecompat,releaseproof,releaserehearsal' : 'nativecompat,releaseproof',
           ...(rehearsalKey

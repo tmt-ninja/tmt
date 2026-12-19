@@ -1026,6 +1026,7 @@ describe('fetchUpgrade and proveStaged', () => {
             expect(path.basename(options.cwd)).toBe('go');
             if (++calls === 1) {
               expect(exe).toBe('go');
+              expect(args).toContain('-trimpath');
               expect(args).toContain('nativecompat,releaseproof');
               expect(options.env.GOPROXY).toBe('off');
               expect(options.env.GOTOOLCHAIN).toBe('local');
@@ -1069,6 +1070,7 @@ describe('fetchUpgrade and proveStaged', () => {
       };
       expect(compile()).not.toContain('-ldflags');
       const rehearsal = compile({ publicKey: 'K'.repeat(43) });
+      expect(rehearsal).toContain('-trimpath');
       expect(rehearsal).toContain('nativecompat,releaseproof,releaserehearsal');
       expect(rehearsal.join(' ')).toContain(
         '-X github.com/tmt-ninja/tmt/go/internal/adapters/release.rehearsalIndexKey=' +
