@@ -113,12 +113,20 @@ row per page, and ordinary writes do not touch it. Triggers delete it in the tra
 update or checkpoint, changes the epoch or deletes the page, so it never outlives text its page
 dropped. A fold inside a store transaction (`foldSnapshot`) uses no copy, because the store has one connection.
 
-The table is no schema step (`colabstore/page_view.sql`). A serve or a stopped write adds it with its
-triggers, all or nothing, when it opens the space; a space without it is decoded. Other builds ignore the
-table, and its triggers work in them too. Derived data belongs there. Raise `SchemaVersion` only for data
-that every build must understand: stopped commands refuse an older space until a serve has migrated it, and
-the previous release refuses a newer one, so the Colab upgrade proof (read, write, roll back) cannot pass
-across a step.
+Every update a page ever had keeps its row, so an exact retry, a conflicting one and an old position are
+still recognized. Everyday work passes the covered ones by (`colabstore/page_usage.go`): a load starts at
+the row before the last cut that has a checkpoint in both namespaces, a prune visits only rows that still
+have their bytes, and the page's limits read one counter row (`page_usage`). SQL triggers keep the
+counters, so a build that does not know them keeps them right. A process counts a page's rows itself at its
+first write, and the idle cleanup does so again. That count decides, corrects the counters and logs a
+difference; wrong counters never refuse or admit a write.
+
+Neither table is a schema step (`colabstore/page_view.sql`, `page_usage.sql`). A serve or a stopped write
+adds each with its triggers and indexes, all or nothing, when it opens the space; a space without them is
+decoded and counted. Other builds ignore the tables, and the triggers work in them too. Derived data
+belongs there. Raise `SchemaVersion` only for data that every build must understand: stopped commands
+refuse an older space until a serve has migrated it, and the previous release refuses a newer one, so the
+Colab upgrade proof (read, write, roll back) cannot pass across a step.
 
 The local CLI reads attachments through the serve's owner-only attachment route
 in `go/internal/adapters/colab/serve`. Reads require an established object channel.

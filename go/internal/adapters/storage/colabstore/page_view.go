@@ -24,13 +24,16 @@ import (
 var pageViewSQL string
 
 // addPageViews creates the table and its triggers together or not at all.
-func addPageViews(ctx context.Context, db *sql.DB) error {
+func addPageViews(ctx context.Context, db *sql.DB) error { return addOptional(ctx, db, pageViewSQL) }
+
+// addOptional creates derived objects that other builds can ignore.
+func addOptional(ctx context.Context, db *sql.DB, objects string) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err = tx.ExecContext(ctx, pageViewSQL); err != nil {
+	if _, err = tx.ExecContext(ctx, objects); err != nil {
 		return err
 	}
 	return tx.Commit()

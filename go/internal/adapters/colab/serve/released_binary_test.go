@@ -1,0 +1,264 @@
+package serve
+
+import (
+	"bufio"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
+)
+
+// releasedBinary is the tmt-colab that users run today. A space goes back and
+// forth between it and this build on every upgrade and rollback.
+func releasedBinary(t *testing.T) string {
+	t.Helper()
+	program := os.Getenv("TMT_COLAB_RELEASED_BINARY")
+	if program == "" {
+		t.Skip("TMT_COLAB_RELEASED_BINARY names no released tmt-colab")
+	}
+	return program
+}
+
+// releasedEnvironment reaches nothing of the machine it runs on: its Core only
+// names the data folder, so there is no door, member or other space.
+func releasedEnvironment(t *testing.T, root string) []string {
+	t.Helper()
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	must(t, err)
+	core := filepath.Join(home, "tmt")
+	must(t, clitest.LinkScript(core, "#!/bin/sh\nread -r request\ncase $request in *'\"storage.root\"'*) printf '{\"dataRoot\":\"%s\"}' '"+root+"';; *) exit 1;; esac\n"))
+	data, err := filepath.EvalSymlinks(root)
+	must(t, err)
+	return []string{"HOME=" + home, "TMT_HOME=" + data, "TMT_EXECUTABLE=" + core, "PATH=", "LANG=C"}
+}
+
+func released(t *testing.T, program, root string, args ...string) []byte {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), program, args...)
+	cmd.Env = releasedEnvironment(t, root)
+	cmd.Stderr = os.Stderr
+	out, err := clitest.Output(cmd)
+	must(t, err)
+	return out
+}
+
+// releasedServe runs the released serve on root, without a browser door, until
+// the returned function ends it.
+func releasedServe(t *testing.T, program, root string) (*fixture, func()) {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), program, "serve", "--foreground", "--json")
+	cmd.Env = releasedEnvironment(t, root)
+	cmd.Stderr = os.Stderr
+	out, err := cmd.StdoutPipe()
+	must(t, err)
+	must(t, clitest.Start(cmd))
+	ended := make(chan error, 1)
+	stopped := false
+	stop := func() {
+		if stopped {
+			return
+		}
+		stopped = true
+		_ = cmd.Process.Signal(os.Interrupt)
+		select {
+		case err := <-ended:
+			must(t, err)
+		case <-time.After(10 * time.Second):
+			_ = cmd.Process.Kill()
+			t.Error("the released serve did not exit")
+		}
+	}
+	line, err := bufio.NewReader(out).ReadBytes('\n')
+	go func() { ended <- cmd.Wait() }()
+	t.Cleanup(stop)
+	must(t, err)
+	var ready struct{ State, Socket string }
+	must(t, json.Unmarshal(line, &ready))
+	if ready.State != "mounted" || ready.Socket != filepath.Join(root, "colab", "door.sock") {
+		t.Fatalf("%s", line)
+	}
+	tr := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", ready.Socket)
+	}}
+	t.Cleanup(tr.CloseIdleConnections)
+	return &fixture{root: root, client: &http.Client{Transport: tr}}, stop
+}
+
+// A browser that was away while its updates were combined, and the serve
+// replaced by the previous release, gets the answers this build gives it.
+func TestTheReleasedBuildAnswersForCoveredUpdates(t *testing.T) {
+	program := releasedBinary(t)
+	f := start(t)
+	f.create(t)
+	f.register(t, 4)
+	space := f.Space()
+	snap, err := f.owner.Store.Snapshot(t.Context(), f.owner.Key, id(1))
+	must(t, err)
+	var updates []object
+	var previous [32]byte
+	update := func(body []byte, seq int, after [32]byte) (object, [32]byte) {
+		obj, err := colabmodel.SealObject(colabmodel.ObjectContext{Space: space, Page: id(1), Epoch: "1", Kind: "update", Namespace: "own", AuthorDevice: id(4), MembershipRevision: number(snap.Authority.Head.Revision), StreamSeq: fmt.Sprint(seq), PrevHash: after}, snap.Secret, [32]byte{4}, body)
+		must(t, err)
+		hash, err := obj.Hash()
+		must(t, err)
+		return object{"streamId": id(4), "seq": fmt.Sprint(seq), "envelopeHash": encode(hash[:]), "envelope": encode(obj.Bytes())}, hash
+	}
+	for seq := 1; seq <= 8; seq++ {
+		var fields object
+		fields, previous = update([]byte{0, 0}, seq, previous)
+		updates = append(updates, fields)
+	}
+	// Another content at a place that is taken.
+	conflict, _ := update([]byte{0, 0}, 2, [32]byte{})
+
+	tab := f.dial(t, 4)
+	for _, u := range updates[:5] {
+		f.send(t, tab, "append", u)
+		receive(t, tab, "receipt")
+	}
+	v, err := f.owner.Read(t.Context(), id(1))
+	must(t, err)
+	merged, err := f.owner.Compact(t.Context(), v, f.local, id(4))
+	must(t, err)
+	if payload, err := f.owner.Store.Payload(t.Context(), colabstore.Stream{Page: id(1), ID: id(4), Epoch: 1}, 2); merged == 0 || err != nil || payload != nil {
+		t.Fatalf("the updates are not covered: merged %d, %d bytes, %v", merged, len(payload), err)
+	}
+	tab.CloseNow()
+	f.halt(t)
+
+	answers := func(t *testing.T, f *fixture) (got []string) {
+		send := func(c *websocket.Conn, kind string, fields object) {
+			fields["version"], fields["space"], fields["page"], fields["epoch"], fields["type"] = 1, space, id(1), "1", kind
+			must(t, c.Write(t.Context(), websocket.MessageText, wire(t, fields)))
+		}
+		answer := func(name string, c *websocket.Conn) (out object) {
+			ctx, cancel := context.WithTimeout(t.Context(), receiveWait)
+			defer cancel()
+			_, raw, err := c.Read(ctx)
+			must(t, err)
+			must(t, json.Unmarshal(raw, &out))
+			if name != "" {
+				code, _ := out["code"].(string)
+				got = append(got, strings.TrimSpace(fmt.Sprintf("%s: %v %s", name, out["type"], code)))
+			}
+			return out
+		}
+		at := func(n int) object {
+			return object{"cursors": []any{object{"namespace": "own", "streamId": id(4), "seq": updates[n-1]["seq"], "envelopeHash": updates[n-1]["envelopeHash"]}}}
+		}
+		c := f.dial(t, 4)
+		send(c, "hello", object{"device": id(4), "membershipRevision": "0", "cursors": []any{}})
+		for more := true; more; {
+			out := answer("", c)
+			if out["type"] != "catchup" {
+				t.Fatalf("%v", out)
+			}
+			more = out["more"] == true
+			send(c, "ack", at(2)) // gets an answer only when it is refused
+		}
+		send(c, "savestatus", object{"operationId": id(99)})
+		answer("acknowledged a covered update", c)
+		send(c, "append", updates[1])
+		answer("the same update again", c)
+		send(c, "append", updates[5])
+		answer("a new update", c)
+		behind := f.dial(t, 4)
+		send(behind, "subscribe", at(2))
+		answer("resumed from a covered update", behind)
+		last := f.dial(t, 4)
+		send(last, "append", conflict)
+		answer("another update at a covered place", last)
+		send(last, "append", updates[6])
+		answer("after the conflict", last)
+		return got
+	}
+	copied, err := os.MkdirTemp("/tmp", "cs-")
+	must(t, err)
+	t.Cleanup(func() { must(t, os.RemoveAll(copied)) })
+	copyRoot(t, f.root, copied)
+	old, stop := releasedServe(t, program, f.root)
+	fromRelease := answers(t, old)
+	stop()
+	exe, err := os.Executable()
+	must(t, err)
+	fromThis := answers(t, serveAt(t, copied, exe, ""))
+	want := []string{
+		"acknowledged a covered update: saveresult", "the same update again: receipt", "a new update: receipt",
+		"resumed from a covered update: error RESYNC_REQUIRED", "another update at a covered place: error CONFLICT", "after the conflict: error CONFLICT",
+	}
+	if !slices.Equal(fromRelease, want) || !slices.Equal(fromThis, want) {
+		t.Errorf("the released build\n %q\nthis build\n %q\nwant\n %q", fromRelease, fromThis, want)
+	}
+}
+
+// The counters stay right while the released build, which does not know them,
+// writes to a page and combines it.
+func TestTheReleasedBuildKeepsTheCountersRight(t *testing.T) {
+	program := releasedBinary(t)
+	f := start(t)
+	f.manage(t, "page.create", object{"pageId": id(1), "title": "Counted", "pageType": "blocks", "source": ""})
+	f.halt(t)
+	for n := range 4 {
+		released(t, program, f.root, "block", "insert", id(1), "--type", "paragraph", "--text", fmt.Sprint("from the release ", n), "--json")
+	}
+	checkCounters(t, f.root, 4)
+	released(t, program, f.root, "page", "compact", id(1), "--json")
+	checkCounters(t, f.root, 4)
+	exe, err := os.Executable()
+	must(t, err)
+	next := serveAt(t, f.root, exe, "")
+	v, err := next.owner.Read(t.Context(), id(1))
+	must(t, err)
+	if blocks := v.Content["blocks"].(object); len(blocks) < 4 {
+		t.Errorf("%d blocks after the release wrote four", len(blocks))
+	}
+	edit, err := structuredEdit(frame{Type: "blocks", Ops: wire(t, []any{object{"op": "insert", "type": "paragraph", "id": id(700), "text": "from this build"}})})
+	must(t, err)
+	attribute(edit.Structured, next.local.ID)
+	edit.Receipt = &colabschema.BlockReceipt{}
+	p, err := next.owner.PrepareContent(t.Context(), v, next.local, id(701), edit)
+	must(t, err)
+	_, _, err = next.owner.Commit(t.Context(), p)
+	must(t, err)
+	checkCounters(t, f.root, 5)
+}
+
+func checkCounters(t *testing.T, root string, atLeast int) {
+	t.Helper()
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(root, "colab", "space.db")+"?mode=ro")
+	must(t, err)
+	defer db.Close()
+	var counted, receipts, counters, bytes int64
+	must(t, db.QueryRowContext(t.Context(), `SELECT (SELECT count(*) FROM receipts WHERE page=?1), receipts,
+		(SELECT coalesce(sum(length(payload)),0) FROM receipts WHERE page=?1), receipt_bytes FROM page_usage WHERE page=?1`, id(1)).Scan(&counted, &receipts, &bytes, &counters))
+	if counted != receipts || bytes != counters || counted < int64(atLeast) {
+		t.Errorf("%d updates of %d bytes, counted as %d of %d", counted, bytes, receipts, counters)
+	}
+}
+
+// halt ends the fixture's serve and waits for it.
+func (f *fixture) halt(t *testing.T) {
+	t.Helper()
+	f.Stop()
+	select {
+	case err := <-f.done:
+		must(t, err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("serve did not exit")
+	}
+}

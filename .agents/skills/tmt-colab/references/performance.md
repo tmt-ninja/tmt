@@ -48,7 +48,7 @@ Remote or real space is involved.
 | read      | Another read of the same, unchanged page                                           |
 | open      | Dial, hello and catch-up, with every frame acknowledged at once                    |
 | edit      | One block insert, from send to result                                              |
-| answer    | One empty own-stream append, then one small request behind it; binds no answer     |
+| answer    | An owner tab's answer to a question, then one small request behind it              |
 | images    | The permission checks of all 8 images as one mint batch, without Remote's own work |
 
 | Metric                      | Meaning                                                                           |

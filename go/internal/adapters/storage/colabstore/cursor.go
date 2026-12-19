@@ -78,9 +78,10 @@ func (s *Store) NamespaceNext(ctx context.Context, stream Stream, ns Namespace, 
 	if c.Sequence == 0 {
 		err = tx.QueryRowContext(ctx, `SELECT c.seq,c.hash,c.digest,length(c.payload) FROM checkpoints c
  WHERE c.page=? AND c.epoch=? AND c.stream=? AND c.namespace=? AND c.payload IS NOT NULL
- AND NOT EXISTS(SELECT 1 FROM receipts r WHERE r.page=c.page AND r.epoch=c.epoch AND r.stream=c.stream AND r.seq<=c.seq
+ AND NOT EXISTS(SELECT 1 FROM (VALUES('content'),('own')) n
+ WHERE EXISTS(SELECT 1 FROM receipts r WHERE r.page=c.page AND r.epoch=c.epoch AND r.stream=c.stream AND r.namespace=n.column1 AND r.seq<=c.seq)
  AND NOT EXISTS(SELECT 1 FROM checkpoints p WHERE p.page=c.page AND p.epoch=c.epoch AND p.stream=c.stream
- AND p.namespace=r.namespace AND p.seq=c.seq AND p.payload IS NOT NULL))
+ AND p.namespace=n.column1 AND p.seq=c.seq AND p.payload IS NOT NULL))
  ORDER BY c.seq DESC LIMIT 1`, args...).Scan(&seq, &hash, &digest, &size)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return nil, err

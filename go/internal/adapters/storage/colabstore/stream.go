@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"math"
 	"strconv"
+	"sync"
 	"time"
 )
 
@@ -31,6 +32,9 @@ type Store struct {
 	db   *sql.DB
 	path string
 	now  func() time.Time
+	// counted holds the pages whose counters this process has checked: nil
+	// when they were right, or the transaction that corrected them.
+	counted sync.Map
 }
 
 func (s *Store) Close() error { return s.db.Close() }
@@ -116,9 +120,10 @@ func unfrozen(ctx context.Context, tx *sql.Tx, s Stream) error {
 func position(ctx context.Context, tx *sql.Tx, s Stream) (uint64, [32]byte, error) {
 	var seq string
 	err := tx.QueryRowContext(ctx, `SELECT seq FROM (
-		SELECT seq FROM receipts WHERE page=?1 AND epoch=?2 AND stream=?3
-		UNION ALL SELECT seq FROM checkpoints WHERE page=?1 AND epoch=?2 AND stream=?3)
-		ORDER BY seq DESC LIMIT 1`, s.Page, s.epochKey(), s.ID).Scan(&seq)
+		SELECT max(seq) seq FROM receipts WHERE page=?1 AND epoch=?2 AND stream=?3
+		UNION ALL SELECT max(seq) FROM checkpoints WHERE page=?1 AND epoch=?2 AND stream=?3 AND namespace='content'
+		UNION ALL SELECT max(seq) FROM checkpoints WHERE page=?1 AND epoch=?2 AND stream=?3 AND namespace='own')
+		WHERE seq IS NOT NULL ORDER BY seq DESC LIMIT 1`, s.Page, s.epochKey(), s.ID).Scan(&seq)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, [32]byte{}, nil
 	}
@@ -210,7 +215,7 @@ func (s *Store) appendIn(ctx context.Context, tx *sql.Tx, e Envelope, shared boo
 	case previous != e.Previous:
 		return 0, ErrConflict
 	}
-	if err := capacity(ctx, tx, stream.Page, len(e.Bytes), 1); err != nil {
+	if err := s.capacity(ctx, tx, stream.Page, len(e.Bytes), 1); err != nil {
 		return 0, err
 	}
 	if _, err := tx.ExecContext(ctx, "INSERT INTO receipts VALUES (?,?,?,?,?,?,?,?)",
@@ -242,26 +247,22 @@ func (s *Store) touchActivity(ctx context.Context, tx *sql.Tx, page string, name
 	return nil
 }
 
-func capacity(ctx context.Context, tx *sql.Tx, page string, added, identities int) error {
-	var receipts, checkpoints, baselines, outcomes, publication, count, operations int64
+// capacity refuses a write that takes a page past its limits.
+func (s *Store) capacity(ctx context.Context, tx *sql.Tx, page string, added, identities int) error {
+	u, err := s.usage(ctx, tx, page)
+	if err != nil {
+		return err
+	}
+	var baselines, publication int64
 	if err := tx.QueryRowContext(ctx, `SELECT
-		(SELECT COALESCE(sum(length(payload)),0) FROM receipts WHERE page=?1),
-		(SELECT COALESCE(sum(length(payload)),0) FROM checkpoints WHERE page=?1),
 		(SELECT COALESCE(sum(length(envelope)),0) FROM baselines WHERE page=?1),
-		(SELECT COALESCE(sum(length(outcome)+length(digest)+length(CAST(id AS BLOB))+
-			length(CAST(publication_kind AS BLOB))+length(CAST(space AS BLOB))+length(CAST(page AS BLOB))+
-			length(CAST(original_epoch AS BLOB))+length(CAST(original_stream AS BLOB))),0)
-			FROM owner_operations WHERE page=?1 AND publication_kind IS NOT NULL),
 		(SELECT COALESCE(sum(length(binding)+length(CAST(uid AS BLOB))+length(CAST(epoch AS BLOB))+
 			length(CAST(stream AS BLOB))+length(CAST(bootstrap_seq AS BLOB))+length(CAST(confirmed_seq AS BLOB))),0)
-			FROM cloud_publications WHERE page=?1),
-		(SELECT count(*) FROM receipts WHERE page=?1),
-		(SELECT count(*) FROM owner_operations WHERE page=?1 AND publication_kind IS NOT NULL)`, page).
-		Scan(&receipts, &checkpoints, &baselines, &outcomes, &publication, &count, &operations); err != nil {
+			FROM cloud_publications WHERE page=?1)`, page).Scan(&baselines, &publication); err != nil {
 		return err
 	}
 	budget := int64(pageBytes - added)
-	for _, used := range []int64{receipts, checkpoints, baselines, outcomes, publication} {
+	for _, used := range []int64{u.receiptBytes, u.checkpointBytes, baselines, u.operationBytes, publication} {
 		if used < 0 {
 			return ErrInvalid
 		}
@@ -271,7 +272,7 @@ func capacity(ctx context.Context, tx *sql.Tx, page string, added, identities in
 		budget -= used
 	}
 	left := int64(pageReceipts - identities)
-	if count > left || operations > left-count {
+	if u.receipts > left || u.operations > left-u.receipts {
 		return ErrCapacity
 	}
 	return nil

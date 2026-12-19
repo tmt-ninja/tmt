@@ -282,8 +282,9 @@ func loadSnapshot(ctx context.Context, tx *sql.Tx, a *colabmodel.Authority) (*Pa
 }
 
 func (st *PageStream) load(ctx context.Context, tx *sql.Tx, scope Stream) error {
-	rows, err := tx.QueryContext(ctx, `SELECT namespace,seq,hash,digest,head,payload,signer FROM checkpoints c
- WHERE page=? AND epoch=? AND stream=? AND seq=(SELECT max(seq) FROM checkpoints WHERE page=c.page AND epoch=c.epoch AND stream=c.stream AND namespace=c.namespace)`, scope.Page, scope.epochKey(), scope.ID)
+	rows, err := tx.QueryContext(ctx, `SELECT c.namespace,c.seq,c.hash,c.digest,c.head,c.payload,c.signer FROM (VALUES('content'),('own')) n
+ JOIN checkpoints c ON c.page=?1 AND c.epoch=?2 AND c.stream=?3 AND c.namespace=n.column1
+ AND c.seq=(SELECT max(seq) FROM checkpoints WHERE page=?1 AND epoch=?2 AND stream=?3 AND namespace=n.column1)`, scope.Page, scope.epochKey(), scope.ID)
 	if err != nil {
 		return err
 	}
@@ -321,7 +322,10 @@ func (st *PageStream) load(ctx context.Context, tx *sql.Tx, scope Stream) error 
 	if err = rows.Err(); err != nil {
 		return err
 	}
-	rows, err = tx.QueryContext(ctx, `SELECT namespace,seq,hash,digest,payload FROM receipts WHERE page=? AND epoch=? AND stream=? ORDER BY seq`, scope.Page, scope.epochKey(), scope.ID)
+	// Every receipt below the cut is covered in both namespaces, and no longer
+	// needed here. Only the one before the cut still names its predecessor.
+	cut := min(st.Checkpoints[Content].Sequence, st.Checkpoints[Own].Sequence)
+	rows, err = tx.QueryContext(ctx, `SELECT namespace,seq,hash,digest,payload FROM receipts WHERE page=? AND epoch=? AND stream=? AND seq>=? ORDER BY seq`, scope.Page, scope.epochKey(), scope.ID, sequence(max(cut, 1)-1))
 	if err != nil {
 		return err
 	}
@@ -344,7 +348,7 @@ func (st *PageStream) load(ctx context.Context, tx *sql.Tx, scope Stream) error 
 			// A later fold retains just the anchor at its covered boundary.
 			if n == st.Last+1 {
 				prev = st.Hash
-			} else if n > min(st.Checkpoints[Content].Sequence, st.Checkpoints[Own].Sequence) {
+			} else if n > cut {
 				return ErrGap
 			}
 		}

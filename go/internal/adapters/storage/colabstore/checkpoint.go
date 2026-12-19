@@ -31,9 +31,10 @@ func (s *Store) commitCheckpoint(ctx context.Context, tx *sql.Tx, e Envelope, si
 	args := []any{stream.Page, stream.epochKey(), stream.ID, sequence(e.Sequence)}
 	var paired bool
 	if err := tx.QueryRowContext(ctx, `SELECT NOT EXISTS(
-		SELECT 1 FROM receipts r WHERE r.page=?1 AND r.epoch=?2 AND r.stream=?3 AND r.seq<=?4
-		AND NOT EXISTS(SELECT 1 FROM checkpoints c WHERE c.page=r.page AND c.epoch=r.epoch AND c.stream=r.stream
-			AND c.namespace=r.namespace AND c.seq=?4 AND c.payload IS NOT NULL))`, args...).Scan(&paired); err != nil {
+		SELECT 1 FROM (VALUES('content'),('own')) n
+		WHERE EXISTS(SELECT 1 FROM receipts WHERE page=?1 AND epoch=?2 AND stream=?3 AND namespace=n.column1 AND seq<=?4)
+		AND NOT EXISTS(SELECT 1 FROM checkpoints WHERE page=?1 AND epoch=?2 AND stream=?3
+			AND namespace=n.column1 AND seq=?4 AND payload IS NOT NULL))`, args...).Scan(&paired); err != nil {
 		return 0, err
 	}
 	if paired {
@@ -41,7 +42,7 @@ func (s *Store) commitCheckpoint(ctx context.Context, tx *sql.Tx, e Envelope, si
 			return 0, err
 		}
 	}
-	if err := capacity(ctx, tx, stream.Page, 0, 0); err != nil {
+	if err := s.capacity(ctx, tx, stream.Page, 0, 0); err != nil {
 		return 0, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -104,9 +105,10 @@ func checkpointIn(ctx context.Context, tx *sql.Tx, e Envelope, signer *string) (
 
 // Estimates and commits use the same predicates. An owner fold keeps the
 // original receipt at the cut, and pinned checkpoints are never candidates.
+// Rows pruned before are not visited again.
 const (
-	receiptCandidates    = "page=?1 AND epoch=?2 AND stream=?3 AND seq<=?4 AND (seq<>?4 OR NOT ?5)"
-	checkpointCandidates = "page=?1 AND epoch=?2 AND stream=?3 AND seq<?4 AND pinned=0"
+	receiptCandidates    = "page=?1 AND epoch=?2 AND stream=?3 AND seq<=?4 AND (seq<>?4 OR NOT ?5) AND payload IS NOT NULL"
+	checkpointCandidates = "page=?1 AND epoch=?2 AND stream=?3 AND seq<?4 AND pinned=0 AND payload IS NOT NULL"
 )
 
 func pruneArgs(ctx context.Context, tx *sql.Tx, args []any) ([]any, error) {

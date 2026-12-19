@@ -90,7 +90,7 @@ func (s *Store) checkpointPair(ctx context.Context, key *Keyring, base *PageSnap
 	if err = pruneCheckpointPrefix(ctx, tx, []any{stream.Page, epoch, stream.ID, seq}); err != nil {
 		return err
 	}
-	if err = capacity(ctx, tx, stream.Page, 0, 0); err != nil {
+	if err = s.capacity(ctx, tx, stream.Page, 0, 0); err != nil {
 		return err
 	}
 	return tx.Commit()
