@@ -231,6 +231,7 @@ func TestCodexUsageAttributesDeltaLargerThanTail(t *testing.T) {
 		next.Value.DeltaByModel[0].ModelID != "gpt-6.3-astra" || next.Value.DeltaByModel[0].InputTokens != 800 {
 		t.Fatalf("delta larger than the tail = %+v", next)
 	}
+	previous := next
 	// Without the scan the same delta is unattributed and says so.
 	source, err = readUsageSource(t.Context(), root, &locator, usageFixtureSession, usageScan{}, nil)
 	if err != nil || source == nil {
@@ -240,6 +241,32 @@ func TestCodexUsageAttributesDeltaLargerThanTail(t *testing.T) {
 	if next == nil || next.Value.Complete || len(next.Value.DeltaByModel) != 0 ||
 		next.Value.IncompleteReason == nil || *next.Value.IncompleteReason != "attribution-budget" {
 		t.Fatalf("unscanned delta = %+v", next)
+	}
+
+	// The turn context is still outside the tail, but both subsequent
+	// samples advance by only one record and need no head scan.
+	for i := uint64(1); i <= 2; i++ {
+		second += usageFixtureLine(900+10*i, 40+i, 500)
+		writeUsageFixture(t, filepath.Join(root, locator), second)
+		tail, err := readUsageSource(t.Context(), root, &locator, usageFixtureSession, usageScan{from: previous.Cursor}, nil)
+		if err != nil || tail == nil || tail.Head != nil || tail.Cursor.Offset-uint64(len(tail.Tail)) > previous.Cursor.Offset {
+			t.Fatalf("expected ordinary tail sample %d: %v", i, err)
+		}
+		invalid := "invalid model"
+		for _, id := range []*string{nil, &invalid} {
+			unknown := *previous
+			unknown.Value.ModelID = id
+			got := nextUsageCounter(tail, &unknown, false, 30+i)
+			if got == nil || got.Value.ModelID != nil || len(got.Value.DeltaByModel) != 0 {
+				t.Fatalf("unproven model on sample %d: %+v", i, got)
+			}
+		}
+		previous = nextUsageCounter(tail, previous, false, 30+i)
+		if previous == nil || !previous.Value.Complete || previous.Value.ModelID == nil || *previous.Value.ModelID != "gpt-6.3-astra" ||
+			len(previous.Value.DeltaByModel) != 1 || previous.Value.DeltaByModel[0].ModelID != "gpt-6.3-astra" ||
+			previous.Value.DeltaByModel[0].InputTokens != 10 || previous.Value.DeltaByModel[0].OutputTokens != 1 {
+			t.Fatalf("ordinary tail sample %d: %+v", i, previous)
+		}
 	}
 }
 
