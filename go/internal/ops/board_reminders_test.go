@@ -411,6 +411,51 @@ func TestReminderFindPointer(t *testing.T) {
 	}
 }
 
+func TestReminderFeedbackKeepsTeamButtons(t *testing.T) {
+	a := reminderScene(t)
+	core := fakeTMT(t, `echo '{"items":[]}'`)
+	reminderRun(t, a, core)
+	p := a.reminders
+	first := p.team.room
+	other := OpsSquad{Name: "harbor", RoomID: "other"}
+	a.snapshot().Roster.Squads = append(a.snapshot().Roster.Squads, other)
+	a.reminderAction('r')
+	reminderRun(t, a, core)
+	for _, tc := range []struct {
+		width  uint16
+		notice string
+		key    rune
+		room   string
+	}{
+		{64, "Saved Resume checklist", ']', other.RoomID},
+		{80, "Deleted Release handoff checklist", '[', first},
+		{51, "Saved Resume checklist", ']', other.RoomID},
+	} {
+		p.replace([]reminderRule{{id: "one", name: "Resume checklist", enabled: true, target: "*", compact: true}}, 0)
+		p.notice = tc.notice
+		drawReminders(a, 132, 34)
+		if small := drawReminders(a, 50, 19); strings.Contains(small, "‹ Team") || strings.Contains(small, "Team ›") {
+			t.Fatalf("partial team controls:\n%s", small)
+		}
+		frame := drawReminders(a, tc.width, 19)
+		for _, label := range []string{"Disable", "‹ Team", "Team ›", tc.notice} {
+			if !strings.Contains(frame, label) {
+				t.Fatalf("missing %q after resize:\n%s", label, frame)
+			}
+		}
+		for _, hit := range p.hits {
+			if hit.key == tc.key {
+				clickAt(a, hit.area)
+				break
+			}
+		}
+		reminderRun(t, a, core)
+		if p.team.room != tc.room || p.notice != "" {
+			t.Fatalf("after %c got room %q and notice %q", tc.key, p.team.room, p.notice)
+		}
+	}
+}
+
 func TestReminderLongFeedbackKeepsActions(t *testing.T) {
 	a := reminderScene(t)
 	p := a.reminders
