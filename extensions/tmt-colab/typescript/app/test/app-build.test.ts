@@ -106,6 +106,7 @@ it('reads only a strict serve release', () => {
     { running: '1', restartFailed: true },
     { running: '1', installed: '2', restartFailed: false },
     { running: '1', installed: '2', restartFailed: 'true' },
+    { running: '1', pageStoreStopped: false },
   ])
     expect(parseServeRelease(bad)).toBeNull();
 });
@@ -294,4 +295,25 @@ it('a module without a stamp (the dev server) stays quiet', async () => {
   const { watch, requests } = await moduleIn({ mount, served: 'NEWNEW34' });
   expect(await watch.check()).toBe(false);
   expect(requests).not.toContain(mountEntry);
+});
+
+it('says that the page store stopped, until it is on again', async () => {
+  const w = releaseWatch(async () => ({ running: '57', pageStoreStopped: true }));
+  expect(parseServeRelease({ running: '57', pageStoreStopped: true })).toEqual({
+    running: '57',
+    pageStoreStopped: true,
+  });
+  await w.instance.check();
+  expect([w.instance.pageStoreStopped(), w.notified()]).toEqual([true, 1]);
+  // A read that fails says nothing new.
+  for (const [now, read, stopped] of [
+    [61_000, async () => null, true],
+    [122_000, async () => ({ running: '57' }), false],
+  ] as const) {
+    w.state.now = now;
+    w.state.release = read;
+    await w.instance.check();
+    expect(w.instance.pageStoreStopped()).toBe(stopped);
+  }
+  expect(w.notified()).toBe(2);
 });

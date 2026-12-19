@@ -59,8 +59,10 @@ func (s *Server) idleLoop(ctx context.Context) func() {
 // is still a page: it comes back with its trash.
 func (s *Server) tendPages(ctx context.Context, now time.Time) {
 	if s.owner.Pages == nil {
+		s.endPageStore(ctx, now)
 		return
 	}
+	s.noteUse(ctx, now)
 	s.owner.Pages.Tend(ctx, now, func() ([]string, error) {
 		c, err := s.owner.Store.Catalog(ctx, s.owner.Key)
 		if err != nil {

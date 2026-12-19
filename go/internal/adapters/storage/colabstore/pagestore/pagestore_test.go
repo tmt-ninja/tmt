@@ -523,25 +523,28 @@ func TestABackupNeedsItsKey(t *testing.T) {
 	must(t, os.MkdirAll(copied, 0o700))
 	must(t, os.Chmod(filepath.Dir(copied), 0o700))
 	path := filepath.Join(copied, DatabaseName)
-	key, err := s.Backup(t.Context(), path)
+	moment, file, err := s.Hold(t.Context())
 	must(t, err)
+	must(t, s.Create(t.Context(), "later", now, parts("Two"), nil)) // nobody waits for the copy
+	must(t, os.WriteFile(path, nil, 0o600))
+	must(t, errors.Join(moment.Copy(t.Context(), path), moment.Close()))
+	key := file.Path
 	other, err := Open(t.Context(), filepath.Dir(copied), space, KeyFile{Path: key})
 	must(t, err)
 	defer other.Close()
 	if p := load(t, other, page); !strings.Contains(string(p.Parts["block-0"]), "One") {
 		t.Fatal("the copy is another page")
 	}
+	if pages, err := other.Pages(t.Context()); err != nil || len(pages) != 1 {
+		t.Fatal("the copy is not of one moment", pages, err)
+	}
 	for _, change := range []func() error{
 		func() error { return os.WriteFile(key, bytes.Repeat([]byte{7}, 32), 0o600) },
 		func() error { return os.Remove(key) },
 	} {
 		must(t, change())
-		again := filepath.Join(t.TempDir(), "again.db")
-		if _, err = s.Backup(t.Context(), again); !strings.Contains(reason(err), "a backup would not be complete") {
+		if _, _, err = s.Hold(t.Context()); !strings.Contains(reason(err), "a backup would not be complete") {
 			t.Fatal(err)
-		}
-		if _, err = os.Stat(again); !errors.Is(err, os.ErrNotExist) {
-			t.Fatal("a copy without a key was left", err)
 		}
 	}
 }
@@ -629,7 +632,7 @@ func TestSavesTogetherStandAlone(t *testing.T) {
 
 // Other tables need another version, and a way there once a store is in use.
 func TestAVersionMeansItsTables(t *testing.T) {
-	if got := fmt.Sprintf("%d %x", schemaVersion, sha256.Sum256([]byte(schema))); got != "1 0d4d735ee01b5f60f7d349302f5f0be337dbc6f836366c47d50bbbb5503044f2" {
+	if got := fmt.Sprintf("%d %x", schemaVersion, sha256.Sum256([]byte(schema))); got != "1 765c85ff3f67b7794be49cb18b3a534415d43468de4c14ea58a5823fc3e8ec11" {
 		t.Fatal("the tables changed without a new version, or this line was not updated with it:", got)
 	}
 }

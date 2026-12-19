@@ -1392,6 +1392,12 @@ export const text = {
     command: 'tmt colab serve',
     tail: 'to update.',
   },
+  pageStoreStopped: {
+    lead: 'Colab stopped using the page store for new pages, because something in it was wrong.',
+    restart: 'Run',
+    command: 'tmt colab settings',
+    tail: 'to see what.',
+  },
   pages: 'Pages',
   shared: 'Shared',
   archived: 'Archived',

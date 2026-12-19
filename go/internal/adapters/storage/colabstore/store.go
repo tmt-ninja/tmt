@@ -18,7 +18,7 @@ var errUnsafeFile = errors.New("Colab files must be owned regular 0600 files.")
 
 var stateFiles = []string{
 	"owner.key", "serve.lock", "keyring.lock", databaseName, "settings.json",
-	"work-index.json", "work-index.lock", "template-index.json", "template-index.lock", templateLockName, "serve-error.json",
+	"work-index.json", "work-index.lock", "template-index.json", "template-index.lock", templateLockName, "serve-error.json", "page-store.json",
 }
 
 // Open admits the extension's private root and migrates its store. The caller

@@ -146,6 +146,19 @@ func (k KeyFile) read(suffix string) (key [32]byte, err error) {
 	return [32]byte(raw[:len(key)]), nil
 }
 
+// Prepare makes sure that there is a key, before a store is turned on. made
+// says whether the space has a store already: then its key is never replaced.
+func (k KeyFile) Prepare(made bool) error {
+	_, err := k.read("")
+	if errors.Is(err, os.ErrNotExist) && !k.Given && !made {
+		return k.write("", newKey())
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return &KeyError{Path: k.Path, Reason: "is missing", Err: err}
+	}
+	return err
+}
+
 // write makes a new key file. It is on the disk when write returns, and an
 // existing file is never replaced.
 func (k KeyFile) write(suffix string, key [32]byte) error {

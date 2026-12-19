@@ -289,7 +289,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if name == "/api/serve-release" && r.Method == "GET" {
-		respond(w, 200, s.releaseInfo.status())
+		status := s.releaseInfo.status()
+		if s.pageStoreStopped() {
+			status["pageStoreStopped"] = true
+		}
+		respond(w, 200, status)
 		return
 	}
 	if name == "/api/session" && r.Method == "GET" {
@@ -434,6 +438,21 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			err = codedError{409, page.ErrNoHistory.Error(), err}
 		}
 		result(w, report, err)
+	case "POST " + backupPath:
+		var req struct {
+			Version int    `json:"version"`
+			Folder  string `json:"folder"`
+		}
+		if strict(body, &req) != nil || req.Version != 1 {
+			deny(w, 400)
+			return
+		}
+		key, err := s.copyStores(ctx, req.Folder)
+		if err != nil {
+			respond(w, 409, object{"message": err.Error()})
+			return
+		}
+		respond(w, 200, storeCopy{key})
 	case "POST " + settlePath:
 		var req struct {
 			Version int    `json:"version"`

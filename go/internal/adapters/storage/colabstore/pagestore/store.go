@@ -159,7 +159,7 @@ func (s *Store) unlock(ctx context.Context) error {
 	}
 	if sealed == nil || s.opens(s.keys, sealed) {
 		if sealed == nil {
-			_, err = s.db.ExecContext(ctx, "INSERT INTO store VALUES(1,?,0) ON CONFLICT DO UPDATE SET sealed=excluded.sealed", s.proof(s.keys))
+			_, err = s.db.ExecContext(ctx, "INSERT INTO store VALUES(1,?,0,0) ON CONFLICT DO UPDATE SET sealed=excluded.sealed", s.proof(s.keys))
 		}
 		return errors.Join(err, s.dropNext())
 	}
@@ -246,37 +246,27 @@ func (s *Store) reseal(ctx context.Context, tx *sql.Tx, next *keys) error {
 	return err
 }
 
-// Backup writes a whole copy to a new file while the store is in use, and
+// Hold keeps the store as it is now, to copy it while people go on typing, and
 // names the key file that opens it. Without that key a copy is worth nothing,
 // so none is made.
-func (s *Store) Backup(ctx context.Context, path string) (key string, err error) {
+func (s *Store) Hold(ctx context.Context) (*sqliteopen.Moment, KeyFile, error) {
 	held, err := s.file.read("")
 	if err != nil {
-		return "", &KeyError{Path: s.file.Path, Reason: "cannot be read, so a backup would not be complete", Err: err}
+		return nil, s.file, &KeyError{Path: s.file.Path, Reason: "cannot be read, so a backup would not be complete", Err: err}
 	}
 	k, err := newKeys(held)
 	if err != nil {
-		return "", err
+		return nil, s.file, err
 	}
 	var sealed []byte
 	if err = s.db.QueryRowContext(ctx, "SELECT sealed FROM store").Scan(&sealed); err != nil {
-		return "", err
+		return nil, s.file, err
 	}
 	if !s.opens(k, sealed) {
-		return "", &KeyError{Path: s.file.Path, Reason: "does not open this store, so a backup would not be complete", Err: ErrSealed}
+		return nil, s.file, &KeyError{Path: s.file.Path, Reason: "does not open this store, so a backup would not be complete", Err: ErrSealed}
 	}
-	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return "", err
-	}
-	defer file.Close()
-	if _, err = s.db.ExecContext(ctx, "VACUUM INTO ?", path); err == nil {
-		err = file.Sync()
-	}
-	if err != nil {
-		return "", errors.Join(err, os.Remove(path))
-	}
-	return s.file.Path, nil
+	m, err := sqliteopen.Hold(ctx, s.path)
+	return m, s.file, err
 }
 
 // save is one piece of work that waits for the disk.

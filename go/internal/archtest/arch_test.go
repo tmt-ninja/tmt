@@ -319,8 +319,8 @@ func TestTheColabStoreIsOpenedInOnePlace(t *testing.T) {
 	}
 }
 
-// Colab's page store is off until a backup can name its key (#8101). Only
-// tests turn it on, so no file of a program may set one of its switches.
+// Colab's page store takes new pages once its owner turns it on (#8101). Only
+// tests have it take every page, so no program may set one of their switches.
 func TestOnlyTestsTurnTheColabPageStoreOn(t *testing.T) {
 	switches := map[string]bool{"internal/adapters/colab/pageowner ForTests": false, colabPageStore + " FastForTests": false}
 	for _, f := range load(t) {

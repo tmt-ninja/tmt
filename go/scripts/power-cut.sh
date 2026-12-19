@@ -2,6 +2,7 @@
 # Proves that what Colab's page store confirmed survives a power cut (#8101).
 # It runs the writing test on an ext4 file system whose every write and flush
 # Linux's dm-log-writes keeps, then opens the disk as it was at each flush.
+# At the end it types until a small ext4 file system is full, and goes on.
 # Needs Linux, root through sudo and the module: without them it fails, and it
 # never skips.
 # Usage: go/scripts/power-cut.sh
@@ -21,8 +22,10 @@ sudo modprobe dm-log-writes
 
 work=$(mktemp -d)
 device="tmt-power-cut-$$"
-data='' log='' made='' mounted=''
+data='' log='' made='' mounted='' small=''
 release() {
+  [ -z "$small" ] || sudo umount "$work/small" || return 1
+  small=''
   [ -z "$mounted" ] || sudo umount "$work/mount" || return 1
   mounted=''
   [ -z "$made" ] || sudo dmsetup remove --retry "$device" || return 1
@@ -63,6 +66,7 @@ run() {
   sudo env -i PATH="$PATH" HOME="$work/home" TMPDIR="$work/tmp" TMT_TEST_COLAB_PAGE_STORE=1 \
     TMT_POWER_CUT_MOUNT="$work/mount" TMT_POWER_CUT_DEVICE="$device" TMT_POWER_CUT_TEXTS="$work/texts.json" \
     TMT_POWER_CUT_DISK="$work/disk.img" TMT_POWER_CUT_LOG="$work/log.img" \
+    TMT_FULL_DISK_MOUNT="$work/small" \
     "$work/page.test" -test.run "^$1\$" -test.timeout "$2" -test.v
 }
 run TestPowerCutWrites 4m
@@ -73,3 +77,10 @@ run TestPowerCutReplay 9m > "$work/replay.txt" 2>&1 || {
   exit 1
 }
 grep 'power cuts over' "$work/replay.txt"
+
+mkdir "$work/small"
+truncate -s 32M "$work/small.img"
+mkfs.ext4 -q -F -m 0 "$work/small.img"
+sudo mount -o loop "$work/small.img" "$work/small"
+small=1
+run TestFullDisk 2m

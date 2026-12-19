@@ -20,7 +20,6 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/extserve"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
-	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
@@ -67,6 +66,7 @@ type Server struct {
 	shutdown    bool
 	holds       chan struct{}
 	typed       typedPages
+	switched    pageSwitch
 	rekeyDue    chan struct{}
 }
 
@@ -75,7 +75,11 @@ func (s *Server) Catalog(ctx context.Context) (*colabstore.Catalog, error) {
 	return s.owner.Store.Catalog(ctx, s.owner.Key)
 }
 
-func openOwner(ctx context.Context, root, exe string, inherit bool) (*Server, error) {
+// copied is a space that was just copied. key opens its page store, if it has
+// one, and lies beside the original.
+type copied struct{ key *pagestore.KeyFile }
+
+func openOwner(ctx context.Context, root, exe string, inherit bool, copy ...copied) (*Server, error) {
 	acquire := colabstore.AcquireServeLock
 	if inherit {
 		acquire = colabstore.AdoptServeLock
@@ -107,7 +111,7 @@ func openOwner(ctx context.Context, root, exe string, inherit bool) (*Server, er
 	if err != nil {
 		return nil, err
 	}
-	if err = s.startPages(ctx, root); err != nil {
+	if err = s.startPages(ctx, root, copy...); err != nil {
 		return nil, err
 	}
 	ok = true
@@ -115,13 +119,12 @@ func openOwner(ctx context.Context, root, exe string, inherit bool) (*Server, er
 }
 
 // openPages opens the page store.
-func openPages(ctx context.Context, root, space string) (*pagestore.Store, pagestore.KeyFile, error) {
-	home, err := invoke.UserHomeDir()
-	if err != nil {
-		return nil, pagestore.KeyFile{}, err
-	}
-	key, err := pagestore.FindKeyFile(root, space, invoke.Getenv, home)
-	if err != nil {
+func openPages(ctx context.Context, root, space string, copy ...copied) (*pagestore.Store, pagestore.KeyFile, error) {
+	var key pagestore.KeyFile
+	var err error
+	if len(copy) > 0 {
+		key = *copy[0].key
+	} else if key, err = findPageKey(root, space); err != nil {
 		return nil, key, err
 	}
 	store, err := pagestore.Open(ctx, root, space, key)

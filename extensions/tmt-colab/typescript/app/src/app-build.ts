@@ -48,6 +48,8 @@ export interface ServeRelease {
   running: string;
   installed?: string;
   restartFailed?: true;
+  /** The page store takes no new pages until the owner looks (#8101). */
+  pageStoreStopped?: true;
 }
 const RELEASE_VERSION = /^[0-9A-Za-z.+-]{1,64}$/;
 
@@ -55,25 +57,25 @@ const RELEASE_VERSION = /^[0-9A-Za-z.+-]{1,64}$/;
 export function parseServeRelease(value: unknown): ServeRelease | null {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return null;
   const keys = Object.keys(value);
-  const { running, installed, restartFailed } = value as Record<string, unknown>;
-  const known = keys.every(
-    (key) => key === 'running' || key === 'installed' || key === 'restartFailed',
+  const { running, installed, restartFailed, pageStoreStopped } = value as Record<string, unknown>;
+  const known = keys.every((key) =>
+    ['running', 'installed', 'restartFailed', 'pageStoreStopped'].includes(key),
   );
   const plain = (v: unknown): v is string => typeof v === 'string' && RELEASE_VERSION.test(v);
   if (
     !known ||
     !plain(running) ||
     (keys.includes('installed') && !plain(installed)) ||
-    (keys.includes('restartFailed') && (restartFailed !== true || !plain(installed)))
+    (keys.includes('restartFailed') && (restartFailed !== true || !plain(installed))) ||
+    (keys.includes('pageStoreStopped') && pageStoreStopped !== true)
   )
     return null;
-  return keys.includes('installed')
-    ? {
-        running,
-        installed: installed as string,
-        ...(restartFailed === true ? { restartFailed: true as const } : {}),
-      }
-    : { running };
+  return {
+    running,
+    ...(keys.includes('installed') ? { installed: installed as string } : {}),
+    ...(restartFailed === true ? { restartFailed } : {}),
+    ...(pageStoreStopped === true ? { pageStoreStopped } : {}),
+  };
 }
 
 /** The serve's release, or null when the route is absent (an older serve) or unreadable. */
@@ -115,6 +117,7 @@ export function createBuildWatch(
 ) {
   let stale = false;
   let older: ServeRelease | null = null;
+  let stopped = false;
   let checking = false;
   let last = -Infinity;
   const listeners = new Set<() => void>();
@@ -122,6 +125,7 @@ export function createBuildWatch(
     stale: () => stale,
     /** The serve is older than the installed release; reloading cannot fix this. */
     serveOlder: () => older,
+    pageStoreStopped: () => stopped,
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => void listeners.delete(listener);
@@ -136,7 +140,9 @@ export function createBuildWatch(
         const release = (await sources.release?.().catch(() => null)) ?? null;
         stale = !!loaded && !!served && isNewerBuild(loaded, served);
         if (release?.installed && release.installed !== release.running) older = release;
-        if (stale || older) listeners.forEach((listener) => listener());
+        const was = stopped;
+        if (release) stopped = release.pageStoreStopped === true;
+        if (stale || older || stopped !== was) listeners.forEach((listener) => listener());
       } catch {
         // An unreachable server is not an upgrade.
       } finally {
@@ -155,4 +161,8 @@ export function useStaleBuild(watch = buildWatch): boolean {
 
 export function useServeOlder(watch = buildWatch): ServeRelease | null {
   return useSyncExternalStore(watch.subscribe, watch.serveOlder);
+}
+
+export function usePageStoreStopped(watch = buildWatch): boolean {
+  return useSyncExternalStore(watch.subscribe, watch.pageStoreStopped);
 }

@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 )
@@ -36,6 +37,7 @@ type Set struct {
 	used      map[string]time.Time
 	stopped   map[string]bool
 	recovered map[string]bool // unwritten when this process started, and not opened yet
+	admits    func(page string) bool
 	tended    time.Time
 }
 
@@ -48,10 +50,41 @@ func NewSet(store *pagestore.Store, space Space, unwritten []string, report func
 	return s
 }
 
+// Admit has only those pages come in that the store does not have and admits
+// answers true for. The ones in stopped stay with space.db. Without this call
+// every page comes in.
+func (s *Set) Admit(admits func(page string) bool, stopped []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.admits = admits
+	for _, id := range stopped {
+		s.stopped[id] = true
+	}
+}
+
+// Pages lists the pages that the store has.
+func (s *Set) Pages(ctx context.Context) ([]string, error) { return s.store.Pages(ctx) }
+
+// Problem is what went wrong with one page.
+type Problem struct {
+	Page string
+	Err  error
+}
+
+func (p *Problem) Error() string {
+	return fmt.Sprintf("page %s stays with space.db: %v", p.Page, p.Err)
+}
+func (p *Problem) Unwrap() error { return p.Err }
+
 // Report passes on what went wrong with a page.
 func (s *Set) Report(err error) { s.report(err) }
 
 func (s *Set) Close() error { return s.store.Close() }
+
+// Hold keeps the page store as it is now, to copy it.
+func (s *Set) Hold(ctx context.Context) (*colabstore.Moment, pagestore.KeyFile, error) {
+	return s.store.Hold(ctx)
+}
 
 // Open returns the page's owner.
 func (s *Set) Open(ctx context.Context, id string, now time.Time) (*Page, error) {
@@ -120,7 +153,7 @@ func (s *Set) Follow(ctx context.Context, id string, c Content, now time.Time) o
 func (s *Set) stop(id string, err error) {
 	s.stopped[id] = true
 	s.close(id)
-	s.report(fmt.Errorf("page %s stays with space.db: %w", id, err))
+	s.report(&Problem{id, err})
 }
 
 // close ends every connection of a page.
@@ -157,6 +190,9 @@ func (s *Set) follow(ctx context.Context, id string, c Content, at time.Time) (o
 	want.Blocks = colabschema.PurgeBlocks(want.Blocks, now, false)
 	p, err := s.open(ctx, id, at)
 	if errors.Is(err, pagestore.ErrNoPage) {
+		if s.admits != nil && !s.admits(id) {
+			return c.Page, nil
+		}
 		if err = create(ctx, s.store, id, want, now); err == nil {
 			p, err = s.open(ctx, id, at)
 		}

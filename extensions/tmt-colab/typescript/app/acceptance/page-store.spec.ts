@@ -29,6 +29,14 @@ function sent(world: AcceptanceWorld, page: Page, name: string) {
   return (type: string) => frames.filter((frame) => frame.type === type);
 }
 
+/** The executable ends when anything goes wrong in the page store, and says what. */
+function tellPageStoreFailures(door: Awaited<ReturnType<typeof startDoor>>) {
+  door.colab.child.stderr.on('data', (chunk: Buffer) => {
+    const line = /FAIL: page store: .*/.exec(chunk.toString());
+    if (line) console.log(line[0]);
+  });
+}
+
 // The page store (#8101): tabs type into one paragraph at once and see each other's letters, a
 // command reads what is not written back yet, nothing is lost or doubled over a serve restart, and
 // undo takes back only this tab's typing.
@@ -37,11 +45,7 @@ test('two browsers type into one paragraph of the page store', async () => {
   await withWorld(
     async (world) => {
       const door = await startDoor(world, await freePort());
-      // The executable ends when anything goes wrong in the page store, and says what.
-      door.colab.child.stderr.on('data', (chunk: Buffer) => {
-        const line = /FAIL: page store: .*/.exec(chunk.toString());
-        if (line) console.log(line[0]);
-      });
+      tellPageStoreFailures(door);
       const first = await pairBrowser(world, 'pages-first');
       const second = await pairBrowser(world, 'pages-second');
       const colab = world.binaries.colab;
@@ -142,6 +146,99 @@ test('two browsers type into one paragraph of the page store', async () => {
       await expect(a.page.locator('[data-block-id]').filter({ hasText: /^next$/ })).toHaveCount(0);
       await expect(a.text).toHaveText(away);
       expect(stored()).toBe(away);
+    },
+    undefined,
+    { pageStore: true },
+  );
+});
+
+// Every letter typed here is another one, so a lost or doubled letter shows wherever it lands. The
+// carets move at random, words start and end at random times, and one of the two browsers can no
+// longer write to its own store. Colab restarts in the middle.
+test('random typing in two browsers loses and doubles nothing, also when one cannot save', async () => {
+  test.setTimeout(240_000);
+  await withWorld(
+    async (world) => {
+      const door = await startDoor(world, await freePort());
+      tellPageStoreFailures(door);
+      const browsers = [await pairBrowser(world, 'random-a'), await pairBrowser(world, 'random-b')];
+      const json = (args: string[]) =>
+        JSON.parse(run(world, world.binaries.colab, [...args, '--json'])) as never;
+      const { pageId, path } = json(['page', 'create', '--title', 'Random', '--no-open']) as {
+        pageId: string;
+        path: string;
+      };
+      const start = 'start';
+      json(['block', 'insert', pageId, '--type', 'paragraph', '--text', start]);
+      const stored = () =>
+        (json(['block', 'ls', pageId]) as { blocks: { text?: { s: string } }[] }).blocks
+          .map((block) => block.text?.s ?? '')
+          .join('\n');
+
+      const seed = Number(process.env.TMT_COLAB_RANDOM_SEED ?? 8101);
+      world.onFailure(async () => console.log(`TMT_COLAB_RANDOM_SEED=${seed}`));
+      const tabs = await Promise.all(
+        browsers.map(async (browser, n) => {
+          const page = await browser.context.newPage();
+          const frames = sent(world, page, browser.name);
+          await page.goto(new URL(path, `${door.address}/`).href);
+          await expect(page.locator('[data-block-id]').filter({ hasText: start })).toBeVisible();
+          await expect.poll(() => frames('page-join').length).toBeGreaterThan(0);
+          // A small generator of its own for each tab, so that a seed gives the same keys again.
+          let state = (seed + n * 7919) >>> 0;
+          const random = (below: number) => {
+            state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+            return Math.floor((state / 2 ** 32) * below);
+          };
+          return { page, frames, random, next: 0x4e00 + n * 0x1000, typed: '' };
+        }),
+      );
+      await tabs[1]!.page.evaluate(() => {
+        const full = () => {
+          throw new DOMException('The disk is full.', 'QuotaExceededError');
+        };
+        IDBObjectStore.prototype.put = full;
+        IDBObjectStore.prototype.add = full;
+      });
+      for (const { page } of tabs)
+        await page.locator('[data-block-id]').filter({ hasText: start }).click();
+
+      const type = async (tab: (typeof tabs)[number], rounds: number) => {
+        for (let round = 0; round < rounds; round++) {
+          const move = tab.random(10);
+          if (move < 2) await tab.page.keyboard.press('Home');
+          else if (move < 4) await tab.page.keyboard.press(textEnd);
+          else for (let n = tab.random(6); n > 0; n--) await tab.page.keyboard.press('ArrowLeft');
+          if (tab === tabs[0] && tab.random(8) === 0) await tab.page.keyboard.press('Enter');
+          for (let n = 1 + tab.random(4); n > 0; n--) {
+            const letter = String.fromCodePoint(tab.next++);
+            tab.typed += letter;
+            await tab.page.keyboard.type(letter);
+          }
+          await tab.page.waitForTimeout(tab.random(250));
+        }
+      };
+      const both = (rounds: number) => Promise.all(tabs.map((tab) => type(tab, rounds)));
+      await both(25);
+      await restartColab(world, door, async () => {
+        await both(6);
+      });
+      tellPageStoreFailures(door);
+      await both(25);
+
+      const letters = (text: string) => [...text].filter((letter) => letter !== '\n').sort();
+      const all = letters(start + tabs[0]!.typed + tabs[1]!.typed);
+      await expect.poll(() => letters(stored()), { timeout: 30_000 }).toEqual(all);
+      const text = stored();
+      for (const { page, frames } of tabs) {
+        await expect
+          .poll(async () =>
+            (await page.locator('[data-block-id]').allInnerTexts()).map((t) => t.trim()),
+          )
+          .toEqual(text.split('\n').map((t) => t.trim()));
+        expect(frames('page-change').length).toBeGreaterThan(10);
+        expect(frames('blocks')).toHaveLength(0);
+      }
     },
     undefined,
     { pageStore: true },

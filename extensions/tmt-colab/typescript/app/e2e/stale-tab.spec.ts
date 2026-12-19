@@ -161,6 +161,38 @@ test('a serve older than the installed release says to restart it, with no Reloa
   }
 });
 
+test('a page store that stopped by itself says which command tells more', async ({
+  page,
+  context,
+}, testInfo) => {
+  await serve(context, () => OLD);
+  await context.route('**/api/serve-release', (route) =>
+    route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify({ running: '0.1.0-alpha.57', pageStoreStopped: true }),
+    }),
+  );
+  await page.goto(mount);
+  await expect(notice(page)).toHaveText(
+    'Colab stopped using the page store for new pages, because something in it was wrong. Run tmt colab settings to see what.',
+  );
+  await expect(notice(page)).toHaveAttribute('role', 'status');
+  for (const theme of ['light', 'dark']) {
+    await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      const [row, words] = await Promise.all([
+        notice(page).boundingBox(),
+        notice(page).locator('span').boundingBox(),
+      ]);
+      expect(words!.height).toBeLessThanOrEqual(row!.height);
+      await page.screenshot({
+        path: testInfo.outputPath(`page-store-stopped-${theme}-${width}.png`),
+      });
+    }
+  }
+});
+
 for (const [name, reply] of [
   ['the same release', { status: 200, body: { running: '0.1.0-alpha.57' } }],
   ['an older serve without the route', { status: 404, body: {} }],
