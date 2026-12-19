@@ -99,7 +99,7 @@ const attemptColumns = `attempt_id, request_id, request_kind, COALESCE(origin, '
 	prepared_at_ms, sending_at_ms, settled_at_ms, wait_released_at_ms, response_submitted_at_ms,
 	expires_at_ms, retention_days, retention_expires_at_ms, withdrawn_at_ms, withdrawal_reason, thread_root_request_id, ` + routeColumns + ", " + attemptRemoteColumns
 
-func readAttempt(row scanner) (*core.RequestAttempt, error) {
+func readAttempt(row scanner, extra ...any) (*core.RequestAttempt, error) {
 	var a core.RequestAttempt
 	var route routeRow
 	var withdrawnAt *uint64
@@ -108,7 +108,8 @@ func readAttempt(row scanner) (*core.RequestAttempt, error) {
 		&a.Originator.Kind, &a.Originator.IdentityID, &a.Recipient, &a.RoomID, &a.WaitActive, &a.Status, &a.CadenceReserved,
 		&a.PreparedAtMs, &a.SendingAtMs, &a.SettledAtMs, &a.WaitReleasedAtMs, &a.ResponseSubmittedAtMs,
 		&a.ExpiresAtMs, &a.RetentionDays, &a.RetentionExpiresAtMs, &withdrawnAt, &reason, &a.ThreadRootRequestID}
-	if err := row.Scan(append(targets, route.targets()...)...); err != nil {
+	targets = append(targets, route.targets()...)
+	if err := row.Scan(append(targets, extra...)...); err != nil {
 		return nil, err
 	}
 	for _, ms := range []uint64{a.PreparedAtMs, a.ExpiresAtMs, a.RetentionDays, a.RetentionExpiresAtMs} {

@@ -585,35 +585,39 @@ func observeListedBindings(ctx context.Context, entries []bindingEntry, selected
 }
 
 func reconcileListedBinding(tx ports.StoreTx, previous bindingEntry, probe core.EndpointProbe, now uint64) (reconciledBinding, error) {
-	row, err := observeListedBinding(tx, previous, probe)
-	if err != nil || row.entry.binding == nil || row.state == core.BindingUnknown {
-		return row, err
+	current, err := currentListEntry(tx, previous.identity.ID)
+	if err != nil {
+		return reconciledBinding{}, err
 	}
-	return reconcileBindingEntry(tx, row.entry, row.state, now)
+	return listWithSupport.listedBinding(tx, previous, current, probe, now)
 }
 
-func observeListedBinding(tx ports.StoreTx, previous bindingEntry, probe core.EndpointProbe) (reconciledBinding, error) {
+func currentListEntry(tx ports.StoreTx, id core.IdentityID) (bindingEntry, error) {
 	current := bindingEntry{}
 	var err error
-	current.identity, err = tx.Identities().FindByID(previous.identity.ID)
+	current.identity, err = tx.Identities().FindByID(id)
 	if err != nil || current.identity == nil {
-		return reconciledBinding{}, err
+		return bindingEntry{}, err
 	}
 	bindings := tx.Bindings()
 	current.binding, err = bindings.FindByIdentity(current.identity.ID)
 	if err != nil {
-		return reconciledBinding{}, err
+		return bindingEntry{}, err
 	}
+	return current, nil
+}
+
+func observeListedBinding(previous, current bindingEntry, probe core.EndpointProbe) reconciledBinding {
 	if current.binding == nil {
-		return reconciledBinding{entry: current}, nil
+		return reconciledBinding{entry: current}
 	}
 	state, _ := core.EvaluateBinding(*current.identity, current.binding, probe)
 	// Loss observed for an older row cannot detach its replacement.
 	if state != core.BindingActive && !sameBindingEntryForCLI(previous, current) {
-		return reconciledBinding{entry: current}, nil
+		return reconciledBinding{entry: current}
 	}
 
-	return reconciledBinding{entry: current, state: state}, nil
+	return reconciledBinding{entry: current, state: state}
 }
 
 func reconcileBindingEntry(tx ports.StoreTx, current bindingEntry, state core.BindingEvidence, now uint64) (reconciledBinding, error) {
@@ -684,24 +688,30 @@ func (b bindingCLI) readListEntries(ctx context.Context, inv invocation) (room *
 				return roomFailure(err)
 			}
 		}
-		identities, err := tx.Identities().List()
-		if err != nil {
-			return err
-		}
-		bindings, err := tx.Bindings().List()
-		if err != nil {
-			return err
-		}
-		byIdentity := make(map[core.IdentityID]*core.Binding, len(bindings))
-		for _, binding := range bindings {
-			byIdentity[binding.IdentityID] = &binding
-		}
-		for _, identity := range identities {
-			entries = append(entries, bindingEntry{identity: &identity, binding: byIdentity[identity.ID]})
-		}
-		return nil
+		entries, err = readBindingEntries(tx)
+		return err
 	})
 	return room, entries, err
+}
+
+func readBindingEntries(tx ports.StoreTx) ([]bindingEntry, error) {
+	identities, err := tx.Identities().List()
+	if err != nil {
+		return nil, err
+	}
+	bindings, err := tx.Bindings().List()
+	if err != nil {
+		return nil, err
+	}
+	byIdentity := make(map[core.IdentityID]*core.Binding, len(bindings))
+	for _, binding := range bindings {
+		byIdentity[binding.IdentityID] = &binding
+	}
+	entries := make([]bindingEntry, 0, len(identities))
+	for _, identity := range identities {
+		entries = append(entries, bindingEntry{identity: &identity, binding: byIdentity[identity.ID]})
+	}
+	return entries, nil
 }
 
 type listedBinding struct {
@@ -719,13 +729,13 @@ const (
 	listBoardSnapshot
 )
 
-func (mode listMode) listedBinding(tx ports.StoreTx, prior bindingEntry, probe core.EndpointProbe, now uint64) (reconciledBinding, error) {
-	if mode != listBoardSnapshot {
-		return reconcileListedBinding(tx, prior, probe, now)
+func (mode listMode) listedBinding(tx ports.StoreTx, prior, current bindingEntry, probe core.EndpointProbe, now uint64) (reconciledBinding, error) {
+	row := observeListedBinding(prior, current, probe)
+	if row.entry.binding == nil || row.state == core.BindingUnknown {
+		return row, nil
 	}
-	row, err := observeListedBinding(tx, prior, probe)
-	if err != nil || row.entry.identity == nil {
-		return row, err
+	if mode != listBoardSnapshot {
+		return reconcileBindingEntry(tx, current, row.state, now)
 	}
 	// Mirror the visible result of ls without touching active rows,
 	// detaching saved members or retiring temporary identities.
@@ -809,12 +819,33 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 	var visible []listedBinding
 	now := b.now()
 	err = prepare(ctx, func(tx ports.StoreTx) error {
+		// Re-read after probing. Keep the original membership and compare
+		// against the current binding before any touch, detach or retirement.
+		var current map[core.IdentityID]bindingEntry
+		if len(entries) > 1 {
+			fresh, err := readBindingEntries(tx)
+			if err != nil {
+				return err
+			}
+			current = make(map[core.IdentityID]bindingEntry, len(fresh))
+			for _, entry := range fresh {
+				current[entry.identity.ID] = entry
+			}
+		}
 		for _, prior := range entries {
 			var probe core.EndpointProbe
 			if prior.binding != nil {
 				probe = observations[prior.binding.Server]
 			}
-			row, err := mode.listedBinding(tx, prior, probe, now)
+			entry := current[prior.identity.ID]
+			if current == nil {
+				var err error
+				entry, err = currentListEntry(tx, prior.identity.ID)
+				if err != nil {
+					return err
+				}
+			}
+			row, err := mode.listedBinding(tx, prior, entry, probe, now)
 			if err != nil {
 				return err
 			}

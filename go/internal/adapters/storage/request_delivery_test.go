@@ -107,11 +107,18 @@ func TestDeliveryUsesRetainedPassthroughWindowAndTurnEnd(t *testing.T) {
 	if _, err := store.db.ExecContext(ctx, "INSERT INTO request_turns VALUES (?,10000,11000)", sendNowID); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := service.Enqueue(ctx, inboxRequest("zzz-lookahead")); err != nil {
+		t.Fatal(err)
+	}
 	show := func(reason string) {
 		t.Helper()
 		x, err := service.ShowX(ctx, "receiver", core.XIncoming, sendNowID)
 		if err != nil || x.Exchange.MessageState.State != "unconfirmed" || x.Exchange.MessageState.Reason != reason {
 			t.Fatalf("delivery = %+v, %v, want %s", x.Exchange.MessageState, err, reason)
+		}
+		page, err := service.Inbox(ctx, core.InboxQuery{Recipient: "receiver", Limit: 1})
+		if err != nil || !page.More || len(page.Items) != 1 || page.Items[0].RequestID != sendNowID || !reflect.DeepEqual(page.Items[0].MessageState, x.Exchange.MessageState) {
+			t.Fatalf("inbox = %+v, %v, want first delivery %+v with more", page, err, x.Exchange.MessageState)
 		}
 	}
 	show("turn_ended_without_reply")

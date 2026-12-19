@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"encoding/json/v2"
 	"fmt"
 	"strings"
 	"unicode/utf8"
@@ -36,23 +37,93 @@ func (s *RequestService) Inbox(ctx context.Context, q core.InboxQuery) (core.Inb
 		page.More = len(items) > int(limit)
 		page.Items = items[:min(len(items), int(limit))]
 		delivery := deliveryProjector{r: r, now: now, calendar: calendar}
-		for i := range page.Items {
-			attempt, err := r.Requests().FindByID(page.Items[i].RequestID)
-			if err != nil {
+		return delivery.projectInbox(page.Items)
+	})
+	return page, err
+}
+
+// Only hydrate the displayed page. The lookahead and terminal sends do
+// not participate in delivery validation. Each join is unique per request.
+func (p *deliveryProjector) projectInbox(items []core.InboxItem) error {
+	if len(items) == 0 {
+		return nil
+	}
+	ids := make([]core.RequestID, len(items))
+	for i := range items {
+		ids[i] = items[i].RequestID
+	}
+	data, err := json.Marshal(ids)
+	if err != nil {
+		return err
+	}
+	rows, err := p.r.query(`SELECT a.*, x.state,coalesce(x.delivered_at_ms,0),x.bound_at_ms,coalesce(x.folded,0),x.reply_refusal,
+		t.started_ms,t.ended_ms,EXISTS(SELECT 1 FROM orchestration_talk_holds h WHERE h.request_id=a.request_id),
+		i.created_at_ms,c.state,c.opportunity,c.confirmed_at_ms
+		FROM json_each(?) ids CROSS JOIN (SELECT `+attemptColumns+`,wake_state,receipt_deadline_ms FROM request_attempts) a
+		ON a.request_id=ids.value
+		LEFT JOIN request_passthrough x ON x.request_id=a.request_id
+		LEFT JOIN request_turns t ON t.request_id=a.request_id
+		LEFT JOIN focus_items i ON i.identity_id=a.recipient_identity_id AND i.request_id=a.request_id AND i.source='incoming'
+		LEFT JOIN focus_checklists c ON c.id=i.checklist_id
+		ORDER BY ids.key`, string(data))
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for i := range items {
+		if !rows.Next() {
+			if err := rows.Err(); err != nil {
 				return err
 			}
-			if attempt == nil {
-				return errDeliveryEvidence
-			}
-			page.Items[i].RoomID = attempt.RoomID
-			page.Items[i].MessageState, err = delivery.project(*attempt)
+			return errDeliveryEvidence
+		}
+		if err := p.readInboxDelivery(rows, &items[i]); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}
+
+func (p *deliveryProjector) readInboxDelivery(row scanner, item *core.InboxItem) error {
+	var facts core.DeliveryFacts
+	var wake requestWake
+	var answer, refusal *string
+	var delivered uint64
+	var folded bool
+	var bound, ended, since, confirmed *uint64
+	var state *core.DigestState
+	var opportunity *core.DigestOpportunity
+	attempt, err := readAttempt(row, &wake.state, &wake.deadline, &answer, &delivered, &bound, &folded, &refusal,
+		&facts.TurnStartedMs, &ended, &facts.TalkHeld, &since, &state, &opportunity, &confirmed)
+	if err != nil {
+		return err
+	}
+	if attempt.RequestID != item.RequestID || attempt.Recipient == nil {
+		return errDeliveryEvidence
+	}
+	facts.Attempt = *attempt
+	item.RoomID = attempt.RoomID
+	if answer != nil {
+		facts.Answer, err = deliveryAnswer(*answer, delivered, bound, folded, refusal, p.now)
+		if err != nil {
+			return err
+		}
+	}
+	if facts.Answer == core.DeliveryNoAnswer {
+		if !wake.state.Valid() {
+			return requestState()
+		}
+		facts.Wake = wake.observed(p.now)
+		facts.TurnEnded = ended != nil
+		if since != nil {
+			facts.Hold, facts.HeldAtMs, err = deliveryHold(*since, state, opportunity, confirmed)
 			if err != nil {
 				return err
 			}
 		}
-		return nil
-	})
-	return page, err
+	}
+	item.MessageState, err = p.projectFacts(facts)
+	return err
 }
 
 // openRequestRule selects the requests that still admit a reply from identity

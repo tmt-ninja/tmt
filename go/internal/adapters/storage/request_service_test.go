@@ -769,3 +769,19 @@ func BenchmarkExchangeRetention(b *testing.B) {
 		})
 	}
 }
+
+func BenchmarkInboxPage(b *testing.B) {
+	_, service, _ := seedRequestService(b)
+	ctx := b.Context()
+	for i := range defaultExchangeLimit + 1 {
+		if _, err := service.Enqueue(ctx, inboxRequest(core.RequestID(fmt.Sprintf("page-%03d", i)))); err != nil {
+			b.Fatal(err)
+		}
+	}
+	for b.Loop() {
+		page, err := service.Inbox(ctx, core.InboxQuery{Recipient: "receiver"})
+		if err != nil || !page.More || len(page.Items) != defaultExchangeLimit {
+			b.Fatalf("page length %d, more %t, error %v", len(page.Items), page.More, err)
+		}
+	}
+}
