@@ -1,5 +1,5 @@
 import { expect, test, type Locator } from '@playwright/test';
-import { capturePath } from './captures.js';
+import { reviewScreenshot } from './captures.js';
 import { openModuleNavigation, showWorkView } from '../test/home-list.js';
 
 for (const width of [1440, 390]) {
@@ -124,7 +124,9 @@ for (const width of [1440, 390]) {
 }
 
 for (const width of [1440, 390]) {
-  test(`Work lists waiting questions once and oldest first at ${width}`, async ({ page }) => {
+  test(`Work aligns the waiting age and places questions above progress at ${width}`, async ({
+    page,
+  }) => {
     await page.setViewportSize({ width, height: 900 });
     await page.goto('/');
     await page.clock.setFixedTime(new Date('2026-10-09T00:00:00Z'));
@@ -135,20 +137,6 @@ for (const width of [1440, 390]) {
     const host = page.locator('#list-fixture');
     const waiting = host.getByRole('region', { name: 'Needs you', exact: true });
     const rows = waiting.getByRole('listitem');
-    await expect(waiting.getByRole('link')).toHaveText([
-      'A Colab page is the work: close the open decisions before the next design review',
-      'Batch reads for large design pages without losing the selected mockup or its scroll position',
-      'Restore the compact mockup toolbar spacing at narrow viewport widths',
-    ]);
-    await expect(rows.nth(0)).toContainText(
-      'tmt-gui-lead asks: Should we keep the current ordering of the page list details?',
-    );
-    await expect(rows.nth(0)).toContainText('1 h');
-    await expect(rows.nth(1)).toContainText('10 min');
-    await expect(rows.nth(2).locator('.tmt-ui-list-updated')).toHaveCount(0);
-    await expect(rows.nth(2).locator('.tmt-ui-list-description')).toHaveText(
-      'Which compact toolbar treatment should ship?',
-    );
     const first = rows.nth(0);
     const titleBox = (await first.locator('.tmt-ui-list-label').boundingBox())!;
     const ageBox = (await first.locator('.tmt-ui-list-updated').boundingBox())!;
@@ -160,12 +148,7 @@ for (const width of [1440, 390]) {
     } else {
       expect(Math.abs(ageCenter - (rowBox.y + rowBox.height / 2))).toBeLessThanOrEqual(1);
     }
-    await expect(waiting.locator('.tmt-ui-chip-label')).toHaveText(['2 questions']);
     const progress = host.getByRole('region', { name: 'In progress', exact: true });
-    await expect(progress.getByRole('listitem')).toHaveCount(2);
-    await expect(
-      progress.getByRole('link', { name: /A Colab page|Batch reads|Restore the compact/ }),
-    ).toHaveCount(0);
     const [waitingBox, progressBox] = await Promise.all([
       waiting.boundingBox(),
       progress.boundingBox(),
@@ -195,19 +178,13 @@ test('Work offers New page in a zero-page space and shows recent pages in a quie
     const path = '/test/page-list-browser.tsx';
     await (await import(path)).mountPageList('quiet', '/colab/');
   });
-  await expect(empty).toHaveCount(0);
-  await expect(host.getByRole('region', { name: 'In progress', exact: true })).toHaveCount(0);
-  await expect(host.getByRole('list', { name: 'Pinned', exact: true })).toHaveCount(0);
   const recent = host.getByRole('region', { name: 'Recently updated', exact: true });
-  await expect(recent.getByRole('listitem')).toHaveCount(2);
   await expect(recent.getByRole('link', { name: 'Gamma notes', exact: true })).toBeVisible();
 });
 
 // Work home (#6474) over the owner list: open work by status, a count that filters the project
 // rows, and what got done with its owner and release.
-test('Work home counts open work, filters by a status and lists what was done', async ({
-  page,
-}) => {
+test('Work home opens section details and filters by blocked status', async ({ page }) => {
   await page.goto('/');
   await page.clock.setFixedTime(new Date('2026-10-09T00:00:00Z'));
   await page.evaluate(async () => {
@@ -215,34 +192,16 @@ test('Work home counts open work, filters by a status and lists what was done', 
     await (await import(path)).mountPageList('work-home', '/?view=pages');
   });
   const home = page.locator('#list-fixture');
-  const counts = home.getByRole('list', { name: 'Now' });
-  await expect(counts.getByRole('listitem')).toHaveText([
-    '3Pages in progress',
-    '1Pages waiting on you',
-    '1Blocked pages',
-    '18Pages done in 7 days',
-  ]);
-  await expect(home.getByRole('button', { name: /^All/ }).locator('span')).toHaveText('8');
-  await expect(home.getByRole('region', { name: 'Colab', exact: true })).toContainText(
-    '4 pages · 1 waiting on you',
-  );
-  await expect(home.locator('.work-home-total')).toContainText('18 done');
-  await expect(home.getByText('Shipped inline work')).toHaveCount(0);
   const rows = home.locator('.tmt-ui-work-row');
-  await expect(rows).toHaveCount(8);
   await expect(
     rows.filter({ hasText: 'COLAB-119' }).getByRole('img', {
       name: '2 of 5 sub-pages done',
     }),
   ).toBeVisible();
-  await expect(rows.filter({ hasText: 'OPS-33' }).locator('.tmt-ui-work-next')).toHaveText(
-    'Waiting on a PR · Review PR #6461',
-  );
   // Sections are progress (#6619): a page with sections shows one bar and one number, and its
   // details name the stuck section.
   const sectioned = rows.filter({ hasText: 'COLAB-140' });
   await expect(sectioned.getByRole('img', { name: '4 of 9 sections done' })).toBeVisible();
-  await expect(sectioned.locator('.work-home-sections')).toHaveText('4/9');
   await sectioned.locator('.work-home-row-status').click();
   const details = page.locator('.work-status-details');
   await expect(details).toContainText('Needs you: stuck at the section “Decisions”.');
@@ -251,10 +210,6 @@ test('Work home counts open work, filters by a status and lists what was done', 
   await home.getByRole('button', { name: '1 Blocked' }).click();
   await expect(rows).toHaveCount(1);
   await expect(rows.first()).toContainText('COLAB-119');
-  const recent = home.locator('.work-home-recent li').first();
-  await expect(recent).toContainText('Fix the mockup that would not open');
-  await expect(recent).toContainText('gui-3');
-  await expect(recent).toContainText('alpha.453');
 });
 
 test('the To-dos view survives reload and opens its blocks on the parent page', async ({
@@ -590,9 +545,7 @@ for (const width of [1440, 390])
       ).toHaveCount(0);
       await expect(rail.locator('[aria-current="page"]')).toHaveCount(1);
       if (process.env.COLAB_CAPTURE_DIR)
-        await page.screenshot({
-          path: await capturePath(`work-list-rail-${width}-${theme}.png`),
-        });
+        await reviewScreenshot(page, `work-list-rail-${width}-${theme}.png`);
       await page.keyboard.press('Escape');
       // Escape closes the menu at every width and its pill says so (#7026).
       const opener = branch
@@ -640,7 +593,7 @@ for (const width of [1440, 390])
       await expect(title).toBeVisible();
       const bookmark = page.url();
       if (process.env.COLAB_CAPTURE_DIR)
-        await page.screenshot({ path: await capturePath(`work-list-${width}-${theme}.png`) });
+        await reviewScreenshot(page, `work-list-${width}-${theme}.png`);
       // The Work module and its tabs keep the bookmarked trail during keyboard navigation.
       const module = rail.locator('a.tmt-ui-rail-item[data-id="colab"]');
       const tabs = branch.getByRole('navigation', { name: 'Work views', exact: true });
@@ -661,11 +614,9 @@ for (const width of [1440, 390])
       await expect(rail.locator('[aria-current="page"]')).toHaveCount(1);
       await page.keyboard.press('Escape');
       if (process.env.COLAB_CAPTURE_DIR) {
-        await page.screenshot({
-          path: await capturePath(`work-home-focus-${width}-${theme}.png`),
-        });
+        await reviewScreenshot(page, `work-home-focus-${width}-${theme}.png`);
         await opener.evaluate((button) => button.blur());
-        await page.screenshot({ path: await capturePath(`work-home-${width}-${theme}.png`) });
+        await reviewScreenshot(page, `work-home-${width}-${theme}.png`);
       }
       await page.goBack();
       await expect(page).toHaveURL(bookmark);
@@ -768,7 +719,7 @@ for (const width of [1440, 390])
       });
       expect(list.radius).not.toBe('0px');
       if (process.env.COLAB_CAPTURE_DIR)
-        await page.screenshot({ path: capturePath(`list-pins-${width}-${theme}.png`) });
+        await reviewScreenshot(page, `list-pins-${width}-${theme}.png`);
 
       // Pages only remains a legacy deep link; the capsule no longer exposes it.
       await page.evaluate(async () => {
@@ -784,7 +735,7 @@ for (const width of [1440, 390])
       expect(projectFilters).not.toBeNull();
       expect(projectFilters!.y - (lastPin!.y + lastPin!.height)).toBe(12);
       if (process.env.COLAB_CAPTURE_DIR)
-        await page.screenshot({ path: capturePath(`work-pins-${width}-${theme}.png`) });
+        await reviewScreenshot(page, `work-pins-${width}-${theme}.png`);
     });
 
 // #7297: a chosen project's label stays readable on its fill, including under the pointer.

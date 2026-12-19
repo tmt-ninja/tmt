@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { capturePath } from './captures.js';
+import { reviewScreenshot } from './captures.js';
 
 /** Pages of tests whose cases run as steps, each case with one mount. */
 const stepped = new WeakSet<Page>();
@@ -213,7 +213,7 @@ test('one page viewport with a scrolling hero and lazy rows at each width and th
               .evaluate((node) => node.scrollWidth > node.clientWidth),
           ).toBe(true);
         }
-        await page.screenshot({ path: await capturePath(`4273-list-${width}-${theme}.png`) });
+        await reviewScreenshot(page, `4273-list-${width}-${theme}.png`);
 
         const list = app(page).locator('[data-page-list]');
         await list.evaluate((node) => (node.scrollTop = node.scrollHeight));
@@ -228,9 +228,7 @@ test('one page viewport with a scrolling hero and lazy rows at each width and th
         expect(await page.evaluate(() => document.documentElement.scrollHeight > innerHeight)).toBe(
           false,
         );
-        await page.screenshot({
-          path: await capturePath(`4273-list-${width}-${theme}-scrolled.png`),
-        });
+        await reviewScreenshot(page, `4273-list-${width}-${theme}-scrolled.png`);
       });
 });
 
@@ -494,7 +492,7 @@ test('website page dialogs remain contained at each width and theme', async ({ p
             .locator('svg[aria-hidden="true"]'),
         ).toHaveCount(1);
         expect(await create.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
-        await page.screenshot({ path: await capturePath(`new-page-${width}-${theme}.png`) });
+        await reviewScreenshot(page, `new-page-${width}-${theme}.png`);
         await create.getByRole('button', { name: 'Cancel', exact: true }).click();
         await expect(opener).toBeFocused();
         const menu = rows(page)
@@ -515,7 +513,7 @@ test('website page dialogs remain contained at each width and theme', async ({ p
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
           true,
         );
-        await page.screenshot({ path: await capturePath(`archive-${width}-${theme}.png`) });
+        await reviewScreenshot(page, `archive-${width}-${theme}.png`);
         await cancel.click();
         await expect(archive).toHaveCount(0);
         await expect(menu).toBeFocused();
@@ -579,7 +577,7 @@ for (const width of [1440, 390])
         await (await import(path)).mountPageList('quiet');
       });
       await expect(rows(page)).toHaveCount(2);
-      await page.screenshot({ path: await capturePath(`4883-icons-${width}-${theme}.png`) });
+      await reviewScreenshot(page, `4883-icons-${width}-${theme}.png`);
       const geometry = await rows(page)
         .first()
         .locator('.tmt-data-table-lead')
@@ -652,7 +650,7 @@ for (const width of [1440, 390])
       const first = rows(page)
         .filter({ has: page.locator('.tmt-page-list-project') })
         .first();
-      await page.screenshot({ path: await capturePath(`4883-alignment-${width}-${theme}.png`) });
+      await reviewScreenshot(page, `4883-alignment-${width}-${theme}.png`);
       const title = (await first.locator('.tmt-ui-list-title > a').boundingBox())!;
       const tag = (await first.locator('.tmt-page-list-project').first().boundingBox())!;
       await test.info().attach('title-tag-geometry', {
@@ -798,7 +796,7 @@ test('sticky controls retain search and commands at each width and theme', async
           ].map((selector) => node.querySelector(selector)!.getBoundingClientRect().height),
         );
         expect(heights).toEqual([36, 36, 36, 36]);
-        await page.screenshot({ path: await capturePath(`5818-sticky-${width}-${theme}.png`) });
+        await reviewScreenshot(page, `5818-sticky-${width}-${theme}.png`);
         await search.focus();
         await expect(search).toBeFocused();
         const create = home.getByRole('button', { name: 'New page', exact: true });

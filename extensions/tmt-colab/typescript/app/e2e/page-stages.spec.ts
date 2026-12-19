@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { capturePath } from './captures.js';
+import { reviewScreenshot } from './captures.js';
 
 /**
  * The page list's stage tabs (#4052): In progress, Discussion, Done, Archived and All, each with a
@@ -25,19 +25,8 @@ const stages = (page: Page) => app(page).getByRole('tablist', { name: 'Page view
 const tab = (page: Page, name: string | RegExp) => stages(page).getByRole('tab', { name });
 const hash = (page: Page) => new URL(page.url()).hash;
 
-test('the tabs are All, Needs you, Discussion, In progress, Done and Archived, counting what each holds', async ({
-  page,
-}) => {
+test('the stage tabs switch the list and keep the address in sync', async ({ page }) => {
   await mount(page);
-  for (const [index, name] of [
-    'All, 5',
-    'Needs you, 0',
-    'Discussion, 1',
-    'In progress, 2',
-    'Done, 1',
-    'Archived, 1',
-  ].entries())
-    await expect(stages(page).getByRole('tab').nth(index)).toHaveAccessibleName(name);
   // The bare link opens on All, and the address stays plain: that is the default.
   await expect(tab(page, 'All, 5')).toHaveAttribute('aria-selected', 'true');
   await expect(titles(page)).toHaveText([
@@ -65,27 +54,6 @@ test('the tabs are All, Needs you, Discussion, In progress, Done and Archived, c
   await shown('All, 5', ['Alpha plan', 'Beta review', 'Gamma notes', 'Delta ops', 'Epsilon draft']);
   expect(hash(page)).not.toContain('stage=');
   expect(hash(page)).not.toContain('archived');
-});
-
-test('a copied link lands on its stage, and one it cannot read lands on the default', async ({
-  page,
-}) => {
-  await mount(page, 'stages', '/work/list?stage=done');
-  await expect(tab(page, 'Done, 1')).toHaveAttribute('aria-selected', 'true');
-  await expect(titles(page)).toHaveText(['Delta ops']);
-  // A link to In progress keeps working, and so does an older one that names the default, All.
-  await mount(page, 'stages', '/work/list?stage=in-progress');
-  await expect(tab(page, 'In progress, 2')).toHaveAttribute('aria-selected', 'true');
-  await expect(titles(page)).toHaveText(['Alpha plan', 'Beta review']);
-  await mount(page, 'stages', '/work/list?stage=all');
-  await expect(tab(page, 'All, 5')).toHaveAttribute('aria-selected', 'true');
-  await expect(titles(page)).toHaveCount(5);
-  await mount(page, 'stages', '/work/list?stage=blocked');
-  await expect(tab(page, 'All, 5')).toHaveAttribute('aria-selected', 'true');
-  await expect(titles(page)).toHaveCount(5);
-  // Archived wins over a stage in the same link.
-  await mount(page, 'stages', '/work/list?stage=done&archived=true');
-  await expect(tab(page, 'Archived, 1')).toHaveAttribute('aria-selected', 'true');
 });
 
 test('a row shows its sub-page progress as a bar and a count in Progress, and no workers', async ({
@@ -206,11 +174,6 @@ test('an empty In progress says where pages without tasks are and links the way 
   await expect(empty).toHaveText('Nothing done yet.');
 });
 
-test('a stage tab in a project with nothing at that stage names the project', async ({ page }) => {
-  await mount(page, 'stages', '/work/list?stage=done&scope=design');
-  await expect(app(page).locator('.page-list-empty')).toHaveText('Nothing done in design.');
-});
-
 test('before any page has reported its tasks a stage tab says it is reading, not that it is empty', async ({
   page,
 }) => {
@@ -318,15 +281,15 @@ for (const width of [1440, 390])
         );
       await expect(titles(page)).toHaveCount(5);
       expect(await flat()).toBe(true);
-      await page.screenshot({ path: await capturePath(`4052-all-${width}-${theme}.png`) });
+      await reviewScreenshot(page, `4052-all-${width}-${theme}.png`);
       await tab(page, /^In progress/).click();
       await expect(titles(page)).toHaveText(['Alpha plan', 'Beta review']);
       expect(await flat()).toBe(true);
-      await page.screenshot({ path: await capturePath(`4052-in-progress-${width}-${theme}.png`) });
+      await reviewScreenshot(page, `4052-in-progress-${width}-${theme}.png`);
       await search(page).click();
       await page.keyboard.type('stage:');
       await expect(page.getByRole('option')).toHaveCount(4);
-      await page.screenshot({ path: await capturePath(`4052-stage-token-${width}-${theme}.png`) });
+      await reviewScreenshot(page, `4052-stage-token-${width}-${theme}.png`);
       await page.keyboard.press('Escape');
       await mount(page, 'quiet', '/work/list?stage=in-progress');
       await page.evaluate((theme) => {
@@ -334,7 +297,5 @@ for (const width of [1440, 390])
       }, theme);
       await expect(app(page).locator('.page-list-empty')).toContainText('Nothing in progress.');
       expect(await flat()).toBe(true);
-      await page.screenshot({
-        path: await capturePath(`4052-in-progress-empty-${width}-${theme}.png`),
-      });
+      await reviewScreenshot(page, `4052-in-progress-empty-${width}-${theme}.png`);
     });

@@ -157,3 +157,82 @@ IDs are never reused. A removed case leaves a gap.
      next 600 ms.
 - **Expected:** The answer appears once in its row. No pending mark flashes during the send or
   after confirmation, and the row stays in place.
+
+## Work, page lists and Design
+
+### QA-013 Follow a filtered list link
+
+- **Kind:** functional
+- **Severity:** medium
+- **Steps:**
+  1. In a space with active and archived pages, open a project and compare the stage counts with
+     the pages listed under each tab. Copy a link to Done.
+  2. Open the link in another tab. Try a link with an unknown stage, then one naming a deleted
+     project. Open a project with no pages done.
+  3. Check the list in an empty space.
+- **Expected:** A valid link restores the stage and project. An unreadable filter falls back to
+  the default list. Archived takes precedence over a stage. A project with no matches is named.
+  An empty space offers a first page without a waiting filter or a Clear filters action.
+
+### QA-014 Read Work at a glance
+
+- **Kind:** visual
+- **Severity:** medium
+- **Steps:**
+  1. On a phone and a desktop, open Work with pinned pages, waiting questions, blocked pages
+     and completed work. Compare Overview, the page counts and the list.
+  2. Check the oldest question, filter by Blocked and read the most recent completed item.
+  3. Repeat in a quiet space with only recently updated pages.
+- **Expected:** Waiting questions appear once, oldest first, above the work in progress. Ages
+  align with their rows. Counts match the pages, the recent item names its owner and release,
+  and waiting and to-do counts stay readable. Quiet Work shows recent pages without empty groups.
+
+### QA-015 Check the first page list update times
+
+- **Kind:** performance
+- **Severity:** medium
+- **Steps:**
+  1. Create two pages with the same update time and one older page. Record the screen while
+     opening the list.
+  2. Inspect the first frame containing the rows and compare it with the settled list.
+- **Expected:** Zero frames show an incorrect initial age. Newest pages come first, with English
+  title order breaking ties. The ages and ordering are correct on the first visible frame.
+
+### QA-016 Recover from an interrupted page opening
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. Open a page while disconnected, restore the connection and retry.
+  2. Compare with a page whose access has ended and one over the read limit.
+  3. In another tab, reach the Remote session limit. Free a session and reload.
+- **Expected:** A temporary interruption offers Retry and shows the technical detail separately.
+  A refusal explains the access change. An oversized page offers export guidance. Both omit Retry.
+  The session notice names the limit before explaining how to close a tab or raise it.
+
+### QA-017 Check About and compact a page
+
+- **Kind:** functional
+- **Severity:** medium
+- **Steps:**
+  1. Open About on a canvas page with an original author and a different publisher. Compare
+     with an older page without a known author.
+  2. Check the layout and reason, change count, recent bytes and stored size when measured.
+  3. Compact a page and inspect the remaining usage. Repeat with changes on another device and
+     after an interrupted request.
+- **Expected:** Author and publisher stay distinct. Missing authors are identified as unknown.
+  Only canvas shows a reason. The result explains what can still be combined on another device.
+  A still-full page offers export and an interrupted request offers another attempt.
+
+### QA-018 Confirm a Design library
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. In Libraries, type an exact package and version and a library name. Continue and go back.
+  2. Pick a suggested package and version with the keyboard. Compare its confirmation with a
+     proposal from an agent whose display name contains markup.
+  3. Decline a proposal and check the remaining list.
+- **Expected:** Back preserves the name. Suggestions and proposer names show markup as text.
+  The confirmation names the package and host and explains any draft runtime change. Published
+  versions keep their runtime. No package downloads before approval or on decline.

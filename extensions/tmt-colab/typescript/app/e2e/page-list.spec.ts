@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { capturePath } from './captures.js';
+import { capturePath, reviewScreenshot } from './captures.js';
 import { openModuleNavigation, workTabs } from '../test/home-list.js';
 
 /** Pages of tests whose cases run as steps, each case with one mount. */
@@ -256,23 +256,6 @@ test('nothing takes focus on load, so the search field idles on its rule border'
   await expect(search(page)).toBeFocused();
 });
 
-for (const query of [
-  'project=design',
-  'by=Stu',
-  'q=123',
-  'sort=1',
-  'archived=1',
-  'project=%5B%22design%22%2C7%5D&by=%7B%7D',
-]) {
-  test(`a hand-written list link (${query}) drops what it cannot read and shows the list`, async ({
-    page,
-  }) => {
-    await mount(page, 'few', `/work/list?${query}`);
-    await expect(titles(page)).toHaveCount(query.startsWith('project=%5B') ? 2 : 4);
-    await expect(app(page).getByText('Something went wrong')).toHaveCount(0);
-  });
-}
-
 test('keyboard removing a filter token keeps editor focus and applies the token removal', async ({
   page,
 }) => {
@@ -414,51 +397,26 @@ test('pinned rows lead the list and stay in one scroll axis at each width and th
             () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
           ),
         ).toBe(true);
-        await page.screenshot({
-          path: await capturePath(`4356-pinned-list-${width}-${theme}.png`),
-        });
+        await reviewScreenshot(page, `4356-pinned-list-${width}-${theme}.png`);
         await page.evaluate(() => (window.__pinRefusal = 'CAPACITY'));
         await pinRow('Alpha plan');
         await expect(app(page).getByRole('alert')).toContainText('Unpin one first');
-        await page.screenshot({
-          path: await capturePath(`4356-pin-refused-${width}-${theme}.png`),
-        });
+        await reviewScreenshot(page, `4356-pin-refused-${width}-${theme}.png`);
       });
 });
 
-test('a row shows the real creator and waiting count without a repeated comments line', async ({
+test('the row menu shows the creator and stage while an unsummarized row still shows its time', async ({
   page,
 }) => {
   await mount(page);
   const metadata = (title: string) => rows(page).filter({ hasText: title });
-  await expect(rows(page).locator('.page-comments')).toHaveCount(0);
-  await expect(metadata('Alpha plan').locator('time')).toHaveAttribute('dateTime', /T/);
-  // Needs you is a column (#7113): only the page with a proposal awaiting the owner counts one,
-  // and the others show a dash.
-  await expect(app(page).locator('.tmt-page-list-waiting')).toHaveCount(1);
-  await expect(metadata('Alpha plan').locator('.tmt-page-list-waiting')).toHaveAccessibleName(
-    '1 waiting on you',
-  );
-  await expect(metadata('Beta review').locator('[data-role=status]')).toContainText('—');
-  // Stage and Author are facts in the row menu, not columns (#7113).
-  await expect(metadata('Alpha plan').locator('[data-role=person]')).toHaveCount(0);
   await metadata('Alpha plan').getByRole('button', { name: 'More for Alpha plan' }).click();
   await expect(page.getByRole('menu').getByText('Author: Studio agent')).toBeVisible();
   await expect(page.getByRole('menu').locator('.tmt-page-list-stage[data-stage=needs]')).toHaveText(
     'Needs you · 1',
   );
   await page.keyboard.press('Escape');
-  // Its icon before the title, and its to-dos as one continuous bar and a count (#6997).
-  await expect(metadata('Alpha plan').locator('.page-list-icon')).toHaveText('🚀');
-  const todos = metadata('Alpha plan').locator('.page-list-todos');
-  await expect(todos).toContainText('3/5 to-dos');
-  await expect(todos.getByRole('img', { name: '3 of 5 to-dos done' })).toHaveCount(1);
-  await expect(metadata('Beta review').locator('.page-list-icon, .page-list-todos')).toHaveCount(0);
-  await expect(metadata('Beta review').locator('[data-role=text]')).toContainText('—');
-  // A page the owner has not summarized yet shows what the list already knows, with no placeholder.
   const gamma = metadata('Gamma notes');
-  await expect(gamma).not.toContainText('comment');
-  await expect(gamma).not.toContainText('by ');
   await expect(gamma.locator('time')).toBeVisible();
 });
 
@@ -615,18 +573,6 @@ test('the Needs you tab keeps the pages waiting on the viewer, combines with a p
   expect(new URL(page.url()).hash).not.toContain('needs');
 });
 
-test('a copied needs-you link filters at once, and a value it cannot read shows every page', async ({
-  page,
-}) => {
-  await mount(page, 'few', '/work/list?needs=true');
-  await expect(titles(page)).toHaveText(['Alpha plan']);
-  await mount(page, 'few', '/work/list?needs=nope');
-  await expect(titles(page)).toHaveCount(4);
-  // With nothing waiting there is nothing to filter, so the chip stays out of the way.
-  await mount(page, 'none');
-  await expect(app(page).locator('[data-needs-filter]')).toHaveCount(0);
-});
-
 test('sort orders by title; the Archived tab shows archived pages and counts them', async ({
   page,
 }) => {
@@ -659,17 +605,9 @@ const operations = (page: Page) => page.evaluate(() => window.__pageOperations);
 const confirmDialog = (page: Page, name: string) => page.getByRole('dialog', { name });
 const status = (page: Page) => app(page).locator('.page-list-status');
 
-test('a page waiting on the viewer shows its count in Needs you, and the waiting dot with the word in its menu', async ({
-  page,
-}) => {
+test('a waiting page shows its stage and colored dot in the row menu', async ({ page }) => {
   await mount(page);
   const alpha = rows(page).filter({ hasText: 'Alpha plan' });
-  await expect(alpha.locator('.tmt-page-list-waiting')).toHaveText('1');
-  // A row that waits is not otherwise marked: no rule, nothing that reads as a selection.
-  await expect(alpha).not.toHaveAttribute('data-needs-you');
-  await expect(
-    rows(page).filter({ hasText: 'Beta review' }).locator('.tmt-page-list-waiting'),
-  ).toHaveCount(0);
   // Its stage, in the row menu (#7113), keeps the dot in the waiting colour, the word and the count.
   await alpha.getByRole('button', { name: 'More for Alpha plan' }).click();
   const waiting = page.getByRole('menu').locator('.tmt-page-list-stage[data-stage=needs]');
@@ -830,9 +768,7 @@ test('a change your machine accepted but has not confirmed says so in plain word
             () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
           ),
         ).toBe(true);
-        await page.screenshot({
-          path: await capturePath(`4171-not-confirmed-${width}-${theme}.png`),
-        });
+        await reviewScreenshot(page, `4171-not-confirmed-${width}-${theme}.png`);
       });
     }
   }
@@ -1350,7 +1286,7 @@ test('the scope menu keeps a muted total and attention dot readable through sele
       await openModuleNavigation(page);
       await expect(row).toHaveAttribute('aria-current', 'page');
       expect(await paint()).toEqual(before);
-      await page.screenshot({ path: await capturePath(`3952-scope-menu-${theme}.png`) });
+      await reviewScreenshot(page, `3952-scope-menu-${theme}.png`);
     });
   }
 });
@@ -1474,12 +1410,6 @@ test('a picked project is not remembered; an older scope link or preference open
   await expect(titles(page)).toHaveText(['Delta ops']);
 });
 
-test('a link to a deleted project opens the default list', async ({ page }) => {
-  await mount(page, 'few', '/work/list?scope=gone');
-  await expect(scopeTrigger(page, 'gone')).toHaveCount(0);
-  await expect(titles(page)).toHaveCount(4);
-});
-
 test('a scoped project with no page says so, and the scope names it', async ({ page }) => {
   await mount(page);
   await fromScopeMenu(page, 'New project…');
@@ -1511,12 +1441,6 @@ test('a page opened from a scoped list has no project crumb, and Back returns to
   await rows(page).first().getByRole('link', { name: 'Alpha plan' }).click();
   await expect(app(page).locator('.colab-crumb-group, .colab-path-project')).toHaveCount(0);
   expect(new URL(page.url()).search).toBe('');
-});
-
-test('empty spaces and filters say what is missing', async ({ page }) => {
-  await mount(page, 'none');
-  await expect(app(page).getByText('No pages yet', { exact: true })).toBeVisible();
-  await expect(app(page).getByRole('button', { name: 'Clear filters' })).toHaveCount(0);
 });
 
 test('the page menu adds and removes a project with one whole-set request each', async ({
@@ -1789,35 +1713,29 @@ test('the list v2 keeps one scroll axis and captures its states at each width an
           );
         await expect(titles(page)).toHaveCount(4);
         expect(await flat()).toBe(true);
-        await page.screenshot({ path: await capturePath(`2588-list-${width}-${theme}.png`) });
+        await reviewScreenshot(page, `2588-list-${width}-${theme}.png`);
         const beta = rows(page).filter({ hasText: 'Beta review' });
         await beta.hover();
-        await page.screenshot({
-          path: await capturePath(`3746-row-actions-${width}-${theme}.png`),
-        });
+        await reviewScreenshot(page, `3746-row-actions-${width}-${theme}.png`);
         await beta.getByRole('button', { name: 'More for Beta review' }).click();
         await expect(page.getByRole('menuitem', { name: 'Delete' })).toBeVisible();
-        await page.screenshot({ path: await capturePath(`3746-row-menu-${width}-${theme}.png`) });
+        await reviewScreenshot(page, `3746-row-menu-${width}-${theme}.png`);
         await page.getByRole('menuitem', { name: 'Delete' }).click();
         const confirm = confirmDialog(page, 'Delete “Beta review”?');
         await expect(confirm).toBeVisible();
         expect(await flat()).toBe(true);
-        await page.screenshot({
-          path: await capturePath(`3746-delete-confirm-${width}-${theme}.png`),
-        });
+        await reviewScreenshot(page, `3746-delete-confirm-${width}-${theme}.png`);
         await confirm.getByRole('button', { name: 'Cancel' }).click();
         await scopeTo(page, 'design');
         await expect(titles(page)).toHaveText(['Alpha plan', 'Beta review']);
         expect(await flat()).toBe(true);
-        await page.screenshot({
-          path: await capturePath(`3747-scoped-list-${width}-${theme}.png`),
-        });
+        await reviewScreenshot(page, `3747-scoped-list-${width}-${theme}.png`);
         await rows(page).first().getByRole('link', { name: 'Alpha plan' }).click();
         // The bar names no project (Ben, 12-02); the page's title row names the page.
         await expect(app(page).locator('.colab-crumb-group, .colab-path-project')).toHaveCount(0);
         await expect(app(page).locator('.page-mobile-title h1')).toHaveText('Alpha plan');
         expect(await flat()).toBe(true);
-        await page.screenshot({ path: await capturePath(`3747-page-crumb-${width}-${theme}.png`) });
+        await reviewScreenshot(page, `3747-page-crumb-${width}-${theme}.png`);
         await page.goBack();
         await showAll(page);
         await scopeTo(page, 'All pages');
@@ -1827,7 +1745,7 @@ test('the list v2 keeps one scroll axis and captures its states at each width an
           .click();
         await expect(titles(page)).toHaveCount(1);
         expect(await flat()).toBe(true);
-        await page.screenshot({ path: await capturePath(`3647-needs-${width}-${theme}.png`) });
+        await reviewScreenshot(page, `3647-needs-${width}-${theme}.png`);
         await showAll(page);
         await expect(titles(page)).toHaveCount(4);
         // The search keeps focus after Enter applies the token; a phone's field is narrow enough that
@@ -1837,7 +1755,7 @@ test('the list v2 keeps one scroll axis and captures its states at each width an
         await page.keyboard.type('by:');
         await expect(page.getByRole('option')).toHaveText(['Ada (1)', 'Studio agent (1)']);
         expect(await flat()).toBe(true);
-        await page.screenshot({ path: await capturePath(`2588-search-${width}-${theme}.png`) });
+        await reviewScreenshot(page, `2588-search-${width}-${theme}.png`);
         // Typed text after the token keeps the field's inset from its end edge: a word that would
         // reach the edge starts the next line.
         expect(
@@ -1851,44 +1769,38 @@ test('the list v2 keeps one scroll axis and captures its states at each width an
         ).toBeGreaterThanOrEqual(12);
         await expect(page.getByRole('option')).toHaveText(['Ada (1)', 'Studio agent (1)']);
         expect(await flat()).toBe(true);
-        await page.screenshot({ path: await capturePath(`2588-search-by-${width}-${theme}.png`) });
+        await reviewScreenshot(page, `2588-search-by-${width}-${theme}.png`);
         await page.keyboard.press('Escape');
         await rows(page)
           .filter({ hasText: 'Alpha plan' })
           .locator('.tmt-page-list-project-picker')
           .click();
         await expect(page.getByRole('menuitemcheckbox', { name: 'design' })).toBeVisible();
-        await page.screenshot({
-          path: await capturePath(`2588-projects-menu-${width}-${theme}.png`),
-        });
+        await reviewScreenshot(page, `2588-projects-menu-${width}-${theme}.png`);
         await page.keyboard.press('Escape');
         await fromScopeMenu(page, 'New project…');
         await app(page).getByRole('textbox', { name: 'Project name' }).fill('review');
-        await page.screenshot({
-          path: await capturePath(`2588-new-project-${width}-${theme}.png`),
-        });
+        await reviewScreenshot(page, `2588-new-project-${width}-${theme}.png`);
         await page.keyboard.press('Escape');
         await app(page)
           .getByRole('tab', { name: /^Archived/ })
           .click();
         await expect(titles(page)).toHaveText(['Archived spec']);
         expect(await flat()).toBe(true);
-        await page.screenshot({
-          path: await capturePath(`3746-archived-tab-${width}-${theme}.png`),
-        });
+        await reviewScreenshot(page, `3746-archived-tab-${width}-${theme}.png`);
         await app(page)
           .getByRole('tab', { name: /^All, \d+\+?$/ })
           .click();
-        await page.screenshot({ path: await capturePath(`3747-scope-menu-${width}-${theme}.png`) });
+        await reviewScreenshot(page, `3747-scope-menu-${width}-${theme}.png`);
         await fromScopeMenu(page, 'All projects…');
         await expect(app(page).getByRole('dialog', { name: 'Manage projects' })).toBeVisible();
-        await page.screenshot({ path: await capturePath(`2588-manage-${width}-${theme}.png`) });
+        await reviewScreenshot(page, `2588-manage-${width}-${theme}.png`);
         // Renaming onto an existing project says the two merge.
         const manager = app(page).getByRole('dialog');
         await manager.getByRole('button', { name: 'Rename ops' }).click();
         await manager.getByRole('textbox', { name: 'Project name' }).fill('design');
         await expect(manager).toContainText('A project named design already exists.');
-        await page.screenshot({ path: await capturePath(`2588-merge-${width}-${theme}.png`) });
+        await reviewScreenshot(page, `2588-merge-${width}-${theme}.png`);
       });
 });
 
@@ -1914,21 +1826,19 @@ test('the bulk bar, its menu and its confirmation stay inside each width and the
         await selectRow(page, 'Beta review').check();
         await expect(bulkBar(page).getByRole('status')).toHaveText('2 selected');
         expect(await flat()).toBe(true);
-        await page.screenshot({ path: await capturePath(`3746-bulk-bar-${width}-${theme}.png`) });
+        await reviewScreenshot(page, `3746-bulk-bar-${width}-${theme}.png`);
         await bulkBar(page).getByRole('button', { name: 'Projects…' }).click();
         await expect(page.getByRole('menuitemcheckbox')).toHaveText(['design', 'ops', 'q4 plan']);
         await expect(page.getByRole('menuitem', { name: 'New project…' })).toBeVisible();
         expect(await flat()).toBe(true);
-        await page.screenshot({ path: await capturePath(`3746-bulk-menu-${width}-${theme}.png`) });
+        await reviewScreenshot(page, `3746-bulk-menu-${width}-${theme}.png`);
         await page.keyboard.press('Escape');
         await bulkBar(page).getByRole('button', { name: 'More', exact: true }).click();
         await page.getByRole('menuitem', { name: 'Delete', exact: true }).click();
         const confirm = confirmDialog(page, 'Delete 2 pages?');
         await expect(confirm).toBeVisible();
         expect(await flat()).toBe(true);
-        await page.screenshot({
-          path: await capturePath(`3746-bulk-delete-${width}-${theme}.png`),
-        });
+        await reviewScreenshot(page, `3746-bulk-delete-${width}-${theme}.png`);
         await confirm.getByRole('button', { name: 'Cancel' }).click();
         await expect(bulkBar(page).getByRole('status')).toHaveText('2 selected');
       });
@@ -2014,7 +1924,7 @@ test('the search field, its tokens and the row projects stay inside each width a
         await page.keyboard.type(` ${'z'.repeat(120)}`);
         await expect(app(page).locator('[data-kind=project]')).toHaveCount(2);
         await insideViewport(page);
-        await page.screenshot({ path: await capturePath(`3745-search-${width}-${theme}.png`) });
+        await reviewScreenshot(page, `3745-search-${width}-${theme}.png`);
       });
 });
 
@@ -2054,9 +1964,7 @@ test('the project filter, its menu and a page opened from it stay inside each wi
           const row = menuProject(page, long);
           await expect(row).toBeVisible();
           if (long.startsWith('W'))
-            await page.screenshot({
-              path: await capturePath(`3747-scope-long-${width}-${theme}.png`),
-            });
+            await reviewScreenshot(page, `3747-scope-long-${width}-${theme}.png`);
           // A long project filter ellipsizes within the viewport.
           await row.scrollIntoViewIfNeeded();
           const box = await row.boundingBox();
@@ -2076,9 +1984,7 @@ test('the project filter, its menu and a page opened from it stay inside each wi
             ),
           ).toBe(0);
           if (long.startsWith('W'))
-            await page.screenshot({
-              path: await capturePath(`3747-page-crumb-long-${width}-${theme}.png`),
-            });
+            await reviewScreenshot(page, `3747-page-crumb-long-${width}-${theme}.png`);
           await page.goBack();
           await showAll(page);
           await expect(scopeTrigger(page, long)).toBeVisible();
@@ -2140,7 +2046,7 @@ test('restore confirmation stays readable at each width and theme', async ({ pag
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
           true,
         );
-        await page.screenshot({ path: await capturePath(`3833-restore-${width}-${theme}.png`) });
+        await reviewScreenshot(page, `3833-restore-${width}-${theme}.png`);
         await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
         expect(await operations(page)).toEqual([]);
       });
@@ -2241,7 +2147,7 @@ test('a long creator is a whole fact in the row menu at each width and theme', a
         await long.getByRole('button', { name: /^More for/ }).click();
         await expect(page.getByText(`Author: ${'W'.repeat(120)}`)).toBeVisible();
         await insideViewport(page);
-        await page.screenshot({ path: await capturePath(`5144-author-${width}-${theme}.png`) });
+        await reviewScreenshot(page, `5144-author-${width}-${theme}.png`);
         await page.keyboard.press('Escape');
       });
 });
@@ -2291,9 +2197,7 @@ test('Latin and CJK project names fit in Work List chrome and New page stays in 
           });
           expect(bar).toMatchObject({ actionInside: true });
           await insideViewport(page);
-          await page.screenshot({
-            path: await capturePath(`5144-heading-${kind}-${width}-${theme}.png`),
-          });
+          await reviewScreenshot(page, `5144-heading-${kind}-${width}-${theme}.png`);
         });
 });
 

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { capturePath } from './captures.js';
+import { capturePath, reviewScreenshot } from './captures.js';
 
 /**
  * #4012: a page that cannot open says so in plain words. A failure that reopening may cure (a closed
@@ -220,33 +220,6 @@ async function openAlphaFailing(page: Page, message: string) {
   await app(page).getByRole('link', { name: 'Alpha plan' }).click();
 }
 
-for (const message of [
-  'Sync disconnected',
-  'INVALID',
-  'Remote session ended',
-  'Something nobody classified',
-])
-  test(`"${message}" while opening is plain copy with Retry, not a red failure`, async ({
-    page,
-  }) => {
-    await mount(page);
-    await openAlphaFailing(page, message);
-    await expect(failure(page)).toBeVisible();
-    await expect(failure(page)).toContainText('This page could not open.');
-    await expect(failure(page)).toContainText('The page did not finish opening. Try again.');
-    // Retry is the filled first action; Return to space is the text link beside it.
-    await expect(retry(page)).toBeVisible();
-    await expect(retry(page)).toHaveAttribute('data-variant', 'primary');
-    await expect(app(page).getByRole('link', { name: 'Return to space' })).toBeVisible();
-    // The technical detail is a small reference, never the sentence, and nothing is red or failed.
-    await expect(failure(page).locator('[data-failure-reference]')).toHaveText(message);
-    await expect(failure(page)).not.toContainText('failed');
-    await expect(app(page).getByRole('alert')).toHaveCount(0);
-    await expect(app(page).getByRole('heading', { level: 1 })).toHaveText(
-      'This page could not open.',
-    );
-  });
-
 test('Retry runs the open again and the page opens when it works', async ({ page }) => {
   await mount(page);
   await openAlphaFailing(page, 'Sync disconnected');
@@ -272,43 +245,6 @@ test('a Retry that fails again keeps the card and offers Retry again', async ({ 
   await retry(page).click();
   await expect.poll(() => page.evaluate(() => window.pageOpens.length)).toBe(3);
   await expect(failure(page)).toContainText('This page could not open.');
-});
-
-for (const [message, sentence, label] of [
-  ['Access ended', 'Your access to this page ended.', 'Access denied'],
-  ['REMOTE_DEVICE_REVOKED', "This browser's pairing was removed.", 'Pairing removed'],
-  ['Page unavailable', 'This page is unavailable.', 'Page unavailable'],
-] as const)
-  test(`"${message}" while opening is a refusal: the red card, its sentence and no Retry`, async ({
-    page,
-  }) => {
-    await mount(page);
-    await openAlphaFailing(page, message);
-    const alert = app(page).getByRole('alert');
-    await expect(alert).toBeVisible();
-    await expect(alert).toContainText('Page unavailable');
-    await expect(alert).toContainText('failed');
-    await expect(alert).toContainText(sentence);
-    await expect(alert.locator('[data-failure-reference]')).toHaveText(label);
-    await expect(alert.locator('[data-failure-reference]')).toHaveAttribute('title', message);
-    await expect(retry(page)).toHaveCount(0);
-    await expect(app(page).getByRole('link', { name: 'Return to space' })).toBeVisible();
-  });
-
-test('a page over the read limits says so and offers no Retry', async ({ page }) => {
-  await mount(page);
-  await openAlphaFailing(page, 'CAPACITY');
-  await expect(failure(page)).toContainText('This page is too large to open here.');
-  await expect(failure(page)).toContainText(
-    'Export it with tmt colab export and open the copy as a new page.',
-  );
-  await expect(retry(page)).toHaveCount(0);
-  await expect(app(page).getByRole('link', { name: 'Return to space' })).toBeVisible();
-  // A readable label, not the raw token; the header says what the card says.
-  await expect(failure(page).locator('[data-failure-reference]')).toHaveText('Page too large');
-  await expect(app(page).getByRole('heading', { level: 1 })).toHaveText(
-    'This page is too large to open here.',
-  );
 });
 
 test('while Retry runs the page shows the same opening frame as a first open', async ({ page }) => {
@@ -343,6 +279,11 @@ for (const theme of ['light', 'dark'] as const)
         await openAlphaFailing(page, message);
         await expect(app(page).getByRole('heading', { level: 1 })).toBeVisible();
         await expect(app(page).locator('.tmt-ui-notice')).toBeVisible();
+        // Copy and classification are covered by page-open-failure.test.ts.
+        const card = name === 'refused' ? app(page).getByRole('alert') : failure(page);
+        await expect(card).toBeVisible();
+        await expect(app(page).getByRole('link', { name: 'Return to space' })).toBeVisible();
+        if (name === 'retry') await expect(retry(page)).toBeVisible();
         if (name === 'retrying') {
           await page.evaluate(() => {
             window.failPages = undefined;
@@ -352,7 +293,5 @@ for (const theme of ['light', 'dark'] as const)
           await expect(app(page).getByRole('status', { name: 'Opening page' })).toBeVisible();
         }
         await page.mouse.move(0, 0);
-        await page.screenshot({
-          path: capturePath(`4012-open-failure-${name}-${width}-${theme}.png`),
-        });
+        await reviewScreenshot(page, `4012-open-failure-${name}-${width}-${theme}.png`);
       });

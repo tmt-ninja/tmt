@@ -1,3 +1,4 @@
+import { fixturePage } from './ask-fixture.js';
 import { shellCases } from './shell-cases.js';
 import { pendingDot, openNeedsYou } from '../test/page-actions.js';
 import { expect, test } from '@playwright/test';
@@ -7,7 +8,7 @@ for (const group of shellCases(vectors.cases)) {
   test(`native/browser legacy pending parity, starting with ${group[0]!.name}`, async ({
     page,
   }) => {
-    await page.goto('/');
+    await page.goto(fixturePage);
     for (const vector of group)
       await test.step(vector.name, async () => {
         await page.evaluate(async (vector) => {
