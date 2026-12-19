@@ -468,6 +468,21 @@ still abort the proof.
 Keep each prove job's thirteen-minute timeout and per-source bootstrap/adapter plus compile durations.
 Historical Rust main-ref Darwin CLI proofs may seed the purpose-specific adapter dependency cache, reusing the existing compilation when applicable and its environment hash; PRs, Linux and non-CLI proofs only restore. Adapter stderr separately records compile, discovery and each source run's start plus returned/failed elapsed seconds; a returned command is not proof acceptance, and a start without a terminal line has no measured completion. Do not dispatch a publishing workflow to obtain proof.
 
+**Signed record and rehearsal builds (#8127).** An archive install needs the release's signed record
+next to the archive, and no unpublished candidate has one: the release key signs only after the
+gates. Proofs that install a candidate therefore run a rehearsal build of the same source
+(`release-rehearsal-build.mjs`, `go-native-artifact.sh --rehearsal-index-key`): it trusts the production
+keys and one throwaway key generated in that proof's own process, never written, uploaded, logged or
+named in an upload step, and it prints "(rehearsal build)" in `--version`. For a CLI candidate the
+rehearsal archive, manifest, installer and a record signed by the throwaway key replace the candidate;
+for an extension the real candidate keeps its bytes, gets a throwaway-signed record, and a rehearsal
+CLI at the driver's published version installs it. The previous release, floor and their real
+signed records (`stageRecord`: the release asset, else `records/<tag>.json.sig`) are staged
+beside their archives and verify with the production key. A source without
+`go/internal/adapters/release/local_release.go` has no gate and proves as before. `go.yml`'s
+`release-verify` runs the same rehearsal. Archive-byte checks (`verify-native-artifact.mjs`) stay on
+the real bundle.
+
 **Rehearsal upgrade proof.** The release rehearsal (`release-rehearsal.yml` on selected main
 pushes, nightly and by dispatch, never a pull request or merge group) passes `upgrade: true` to
 `native-release-prepare.yml`. Its read-only `upgrade-fetch` job stages the candidate from the

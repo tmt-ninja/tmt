@@ -116,7 +116,7 @@ func (app application) run(ctx context.Context, args []string, stdout, stderr io
 	// Native main.rs Invocation::Version: the version alone. A bare -V or
 	// --version needs no grammar, help pages or state.
 	if len(args) == 1 && (args[0] == "--version" || args[0] == "-V") {
-		if _, err := fmt.Fprintf(stdout, "%s\n", Version); err == nil {
+		if _, err := fmt.Fprintf(stdout, "%s%s\n", Version, release.VersionLabel); err == nil {
 			return 0
 		}
 	}
@@ -166,7 +166,7 @@ func (app application) run(ctx context.Context, args []string, stdout, stderr io
 		}
 	case invocation.version:
 		// Native main.rs Invocation::Version: the version alone.
-		_, err = fmt.Fprintf(stdout, "%s\n", Version)
+		_, err = fmt.Fprintf(stdout, "%s%s\n", Version, release.VersionLabel)
 	case invocation.path[0] == "learn":
 		err = writeLearn(stdout, invocation)
 	case invocation.path[0] == "__completion-script":

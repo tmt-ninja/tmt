@@ -5,6 +5,7 @@ import path from 'node:path';
 import { readCoreDatabase } from './native-database-layout.mjs';
 import { bootstrapTools } from './native-bootstrap-proof.mjs';
 import { runPackedCommand } from './packed-command.mjs';
+import { candidateVersion } from './rehearsal-label.mjs';
 import { assertMacOsArchitecture } from './native-runtime-proof.mjs';
 import { checkMigratedState, snapshotState, writePriorState } from './migrated-state.mjs';
 import { CLI_NAMESPACE, readCliLayout } from './native-install-layout.mjs';
@@ -243,10 +244,14 @@ export function proveSourceBootstrap({
         TMT_FIXTURE_NAME: current.name,
         TMT_FIXTURE_MANIFEST: path.resolve(manifest),
         TMT_FIXTURE_ARCHIVE: path.resolve(archive),
+        TMT_FIXTURE_RECORD: path.join(
+          path.dirname(path.resolve(archive)),
+          'tmt-release-record.json'
+        ),
       },
     }
   );
-  assert.equal(run(['--version']).trim(), current.version);
+  assert.equal(run(['--version']).trim(), candidateVersion(current.version));
   const active = readCliLayout(prefix);
   if (hasMovedInstallerHandoff(sourceRoot)) {
     assert.equal(active.namespace, CLI_NAMESPACE, 'Bootstrap did not move the CLI namespace.');

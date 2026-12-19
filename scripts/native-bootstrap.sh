@@ -1,6 +1,9 @@
 #!/bin/sh
 # Generated from verified cargo-dist artifacts; do not maintain release facts here.
-# HTTPS and embedded digests trust the official origin, not an independent signature.
+# HTTPS and embedded digests trust the official origin. The installed binary
+# also checks the release's signed record next to the archive (#8127); that
+# binary comes from the archive itself, so for a first install this check
+# catches mismatched or half-replaced files, not a tampered archive.
 set -eu
 
 main() {
@@ -57,6 +60,14 @@ main() {
   verify "$stage/dist-manifest.json" @@MANIFEST_SIZE@@ '@@MANIFEST_HASH@@'
   download "$base/$archive" "$stage/$archive" "$archive_size"
   verify "$stage/$archive" "$archive_size" "$archive_hash"
+  # The release's signed record names this archive and manifest; the installer
+  # binary below refuses to install without a record whose signature verifies.
+  for record_file in tmt-release-record.json:262144 tmt-release-record.json.sig:1024; do
+    if ! download "$base/${record_file%:*}" "$stage/${record_file%:*}" "${record_file#*:}"; then
+      step failed 'This release has no signed release record to download, so nothing was installed.' >&2
+      return 1
+    fi
+  done
   step ok 'Downloaded and verified archive'
 
   # Do not extract archive paths into the filesystem. The generator has checked

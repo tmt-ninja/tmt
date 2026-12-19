@@ -6,8 +6,11 @@ RUN go mod download
 COPY go/cmd/ ./cmd/
 COPY go/internal/ ./internal/
 COPY go/scripts/build-cli.sh ./scripts/build-cli.sh
+COPY go/test/rehearsalkey/ ./test/rehearsalkey/
 COPY go/VERSION ./VERSION
-RUN sh scripts/build-cli.sh /go-cli/tmt && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o /go-cli/ ./cmd/tmt-ops ./cmd/tmt-remote
+# A rehearsal build for the fixtures that install local archives: it also trusts the throwaway
+# key of the seed beside it (#8127). The image is for tests and never published.
+RUN sh scripts/build-cli.sh --rehearsal /go-cli/rehearsal.test-only-seed /go-cli/tmt && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o /go-cli/ ./cmd/tmt-ops ./cmd/tmt-remote
 
 FROM go-cli AS go-fixtures
 COPY go/test/fixtures/ ./test/fixtures/
@@ -53,6 +56,7 @@ COPY --from=go-fixtures /go-fixtures/adapter-tests /opt/tmt-tests/adapter-tests
 # Exercise the same unset-selector path as a developer checkout: the default
 # CLI is the Go tmt at go/bin/tmt; Ops is built independently from the same Go sources.
 COPY --from=go-cli /go-cli/tmt /workspace/go/bin/tmt
+COPY --from=go-cli /go-cli/rehearsal.test-only-seed /workspace/go/bin/rehearsal.test-only-seed
 COPY --from=go-cli /go-cli/tmt-ops /workspace/go/bin/tmt-ops
 COPY --from=go-cli /go-cli/tmt-remote /workspace/go/bin/tmt-remote
 # test/support/cli-process launches native scenarios through this neutral caller fixture.

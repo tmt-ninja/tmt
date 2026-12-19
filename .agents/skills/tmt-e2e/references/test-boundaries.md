@@ -48,6 +48,13 @@ probe=$(node -p 'JSON.stringify({executable:require("node:path").resolve("go/bin
 
 Installation and upgrade tests build their fixtures per the
 [release skill](../../tmt-release/references/installation-fixtures.md).
+An archive install needs a signed release record beside the archive (#8127). A CLI that
+runs such a test is built `sh go/scripts/build-cli.sh --rehearsal go/bin/rehearsal.test-only-seed
+<out>`: a never-shipped rehearsal build that also trusts the fresh throwaway key of that seed file
+(mode 0600, never printed; `TMT_TEST_REHEARSAL_SEED` overrides the path). `createArtifact`
+signs a record and sidecar with it, so the gate itself runs in every fixture install; without the
+seed no record is written and an archive install refuses. Its `--version` stays plain; its
+refusals say "(rehearsal build)".
 `test/support/workspace-version.ts` reads the CLI version from `go/VERSION`.
 CI explicitly selects the same-checkout Go CLI with `TMT_TEST_CLI`.
 

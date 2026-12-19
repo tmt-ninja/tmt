@@ -23,6 +23,14 @@ export function stageRelease(input: {
   directory: string;
 }): { archive: string; manifest: string; digests: Record<string, string> };
 
+export function stageRecord(input: {
+  download: (asset: DraftAsset, file: string) => void;
+  /** The `release-index` sidecar of a release published before signing, or null. */
+  readSidecar?: (tag: string) => Uint8Array | null;
+  release: DraftRelease;
+  directory: string;
+}): Record<string, string>;
+
 export interface UpgradePlan {
   product: string;
   tag: string;
@@ -43,6 +51,8 @@ export function localCandidate(input: {
 export function fetchUpgrade(input: {
   releases: readonly DraftRelease[];
   download: (asset: DraftAsset, file: string) => void;
+  /** Reads the index sidecar of a published release that has no sidecar asset. */
+  readSidecar?: (tag: string) => Uint8Array | null;
   product: string;
   tag: string;
   directory: string;
@@ -57,6 +67,11 @@ export function proveStaged(input: {
   run: (script: string, args: string[]) => void;
   skill?: string;
   sourceRoot?: string;
+  /** Rehearsal builds that stand in for the unpublished candidate and the CLI that drives it (#8127). */
+  rehearsal?: {
+    candidate?: { archive: string; manifest: string; bootstrap?: string | null };
+    driver?: { archive: string; manifest: string };
+  };
 }): { previous: string | null };
 export const ACCEPTANCE_TEST: string;
 export function acceptanceApplicability(sourceRoot: string): 'applicable' | 'predates';

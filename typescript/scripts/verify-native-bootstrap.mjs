@@ -6,6 +6,7 @@ import path from 'node:path';
 import { assertNoCoreDatabase } from './native-database-layout.mjs';
 import { parseArgs } from 'node:util';
 import { generateNativeBootstrap } from './native-bootstrap.mjs';
+import { candidateVersion, expectRehearsalCandidate } from './rehearsal-label.mjs';
 import { selectNativeArtifact } from './native-artifact-policy.mjs';
 import { runPackedCommand } from './packed-command.mjs';
 import { assertMacOsArchitecture } from './native-runtime-proof.mjs';
@@ -17,10 +18,15 @@ import {
 } from './native-upgrade-proof.mjs';
 
 const { values } = parseArgs({
-  options: Object.fromEntries(
-    ['manifest', 'archive', 'target', 'skill'].map((name) => [name, { type: 'string' }])
-  ),
+  options: {
+    ...Object.fromEntries(
+      ['manifest', 'archive', 'target', 'skill'].map((name) => [name, { type: 'string' }])
+    ),
+    // The candidate is a rehearsal build with its signed record beside it (#8127).
+    rehearsal: { type: 'boolean', default: false },
+  },
 });
+expectRehearsalCandidate(values.rehearsal);
 for (const name of ['manifest', 'archive', 'target', 'skill']) {
   assert(values[name], `--${name} is required`);
 }
@@ -57,6 +63,10 @@ try {
     TMT_FIXTURE_NAME: metadata.name,
     TMT_FIXTURE_MANIFEST: path.resolve(values.manifest),
     TMT_FIXTURE_ARCHIVE: path.resolve(values.archive),
+    TMT_FIXTURE_RECORD: path.join(
+      path.dirname(path.resolve(values.archive)),
+      'tmt-release-record.json'
+    ),
   };
   const options = { cwd: root, env, timeoutMs: 30_000 };
   const bootstrap = (flags = []) =>
@@ -83,7 +93,7 @@ try {
   const executable = path.join(prefix, 'bin/tmt');
   assertMacOsArchitecture(executable, values.target, options);
   const run = (args) => runPackedCommand(executable, args, options);
-  assert.equal(run(['--version']).trim(), metadata.version);
+  assert.equal(run(['--version']).trim(), candidateVersion(metadata.version));
   const layout = readCliLayout(prefix);
   const moved = hasMovedInstallerHandoff(new URL('../../', import.meta.url));
   assert.equal(layout.namespace, moved ? CLI_NAMESPACE : LEGACY_CLI_NAMESPACE);
@@ -144,7 +154,7 @@ try {
   assertMacOsArchitecture(defaultExecutable, values.target, options);
   assert.equal(
     runPackedCommand(defaultExecutable, ['--version'], options).trim(),
-    metadata.version
+    candidateVersion(metadata.version)
   );
   assert(
     !fs.readdirSync(root).some((name) => name.startsWith('tmt-bootstrap.')),

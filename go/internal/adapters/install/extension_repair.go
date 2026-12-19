@@ -38,7 +38,7 @@ func RepairPublishedExtension(ctx context.Context, product, prefix, running stri
 			// Native repair_with: a local-archive release names its exact
 			// archive repair (RepairRequired with requires_archive).
 			return localExtensionArchive{}, &extensionReceiptDamage{requiresArchive: true,
-				detail: "Local-archive repair requires the original archive and matching manifest."}
+				detail: "Local-archive repair requires the original archive, its matching manifest and the signed release record next to it."}
 		}
 		if acquire == nil {
 			return localExtensionArchive{}, errors.New("Published extension acquisition is unavailable.")

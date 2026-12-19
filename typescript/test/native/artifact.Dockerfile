@@ -117,7 +117,7 @@ COPY extensions/tmt-colab/skills/ expected-colab-skills/
 COPY typescript/scripts/native-install-layout.mjs typescript/scripts/native-database-layout.mjs typescript/scripts/
 COPY typescript/scripts/native-application-schema.mjs typescript/scripts/
 COPY typescript/test/support/performance-contract.mjs typescript/test/support/performance-contract.mjs
-COPY typescript/scripts/native-bootstrap.mjs typescript/scripts/generate-native-bootstrap.mjs typescript/scripts/verify-native-bootstrap.mjs typescript/scripts/
+COPY typescript/scripts/native-bootstrap.mjs typescript/scripts/generate-native-bootstrap.mjs typescript/scripts/verify-native-bootstrap.mjs typescript/scripts/rehearsal-label.mjs typescript/scripts/
 COPY scripts/native-bootstrap.sh scripts/native-bootstrap.sh
 COPY skills/tmt/SKILL.md expected-skill.md
 COPY skills/tmt/SKILL.md skills/tmt/SKILL.md

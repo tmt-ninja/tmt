@@ -38,6 +38,8 @@ done
 case "$1" in
   "https://github.com/tmt-ninja/tmt/releases/download/v$TMT_FIXTURE_VERSION/dist-manifest.json") source=$TMT_FIXTURE_MANIFEST ;;
   "https://github.com/tmt-ninja/tmt/releases/download/v$TMT_FIXTURE_VERSION/$TMT_FIXTURE_NAME") source=$TMT_FIXTURE_ARCHIVE ;;
+  "https://github.com/tmt-ninja/tmt/releases/download/v$TMT_FIXTURE_VERSION/tmt-release-record.json") source=$TMT_FIXTURE_RECORD ;;
+  "https://github.com/tmt-ninja/tmt/releases/download/v$TMT_FIXTURE_VERSION/tmt-release-record.json.sig") source=$TMT_FIXTURE_RECORD.sig ;;
   *) exit 91 ;;
 esac
 exec cp "$source" "$destination"

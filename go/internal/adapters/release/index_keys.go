@@ -30,14 +30,14 @@ type indexKeySet struct {
 	revoked []string
 }
 
-// pinnedIndexKeys is the only production key set. Changing it needs the
+// productionIndexKeys is the only production key set; every build pins it. Changing it needs the
 // owner's approval in a pull request; the architecture test records the
 // reviewed key IDs.
 //
 // The active key is the owner's release key, provisioned on 2026-12-18
 // (SPKI PEM MCowBQYDK2VwAyEAGIsvCF9DqC44zqGWBsnnayBcA3Vx7onCbSR+dA9St6Y=).
 // No standby key exists yet; provisioning one is a follow-up on #8009.
-var pinnedIndexKeys = indexKeySet{
+var productionIndexKeys = indexKeySet{
 	keys: []indexKey{{state: indexKeyActive, public: [32]byte{
 		0x18, 0x8b, 0x2f, 0x08, 0x5f, 0x43, 0xa8, 0x2e, 0x38, 0xce, 0xa1, 0x96, 0x06, 0xc9, 0xe7, 0x6b,
 		0x20, 0x5c, 0x03, 0x75, 0x71, 0xee, 0x89, 0xc2, 0x6d, 0x24, 0x7e, 0x74, 0x0f, 0x52, 0xb7, 0xa6,

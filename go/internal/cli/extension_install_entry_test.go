@@ -771,7 +771,7 @@ func TestPublishedExtensionRepairRequiresExactRecordedSource(t *testing.T) {
 		{name: "healthy"},
 		{name: "no consent", refusal: "EXTENSION_CONSENT_REQUIRED"},
 		{name: "exact repair", calls: 1, verifies: 1},
-		{name: "local source", refusal: "requires the original archive and matching manifest"},
+		{name: "local source", refusal: "requires the original archive, its matching manifest and the signed release record next to it"},
 		{name: "PR source", refusal: "Invalid native PR provenance"},
 		{name: "wrong release ID", refusal: "original release provenance does not match", calls: 1},
 		{name: "wrong manifest", refusal: "original release provenance does not match", calls: 1},

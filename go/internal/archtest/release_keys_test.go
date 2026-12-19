@@ -10,12 +10,26 @@ import (
 	"testing"
 )
 
-// Release-index trust has one owner: index_keys.go declares the only pinned
-// key set, and no shipped release code can hold or make signing keys, so a
-// test key can never ship (#8009). The reviewed key IDs are asserted by the
-// release package's own tests.
+// Release-index trust has one owner: the pinned key set is declared once per
+// build tag (index_keys_production.go, and index_keys_rehearsal.go for the
+// rehearsal build of #8127), and no shipped release code can hold or make
+// signing keys, so a test key can never ship (#8009). The reviewed key IDs are
+// asserted by the release package's own tests.
 func TestReleaseIndexKeysHaveOneOwner(t *testing.T) {
 	root := moduleRoot(t)
+	owners := map[string]string{
+		"internal/adapters/release/index_keys_production.go": "!releaserehearsal",
+		"internal/adapters/release/index_keys_rehearsal.go":  "releaserehearsal",
+	}
+	for path, constraint := range owners {
+		source, err := os.ReadFile(filepath.Join(root, path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if first, _, _ := strings.Cut(string(source), "\n"); first != "//go:build "+constraint {
+			t.Errorf("%s must start with //go:build %s, so exactly one pinned set exists per build", path, constraint)
+		}
+	}
 	signing := map[string]bool{"GenerateKey": true, "NewKeyFromSeed": true, "Sign": true, "PrivateKey": true}
 	for _, dir := range []string{"internal/adapters/release", "cmd/release-index-keys"} {
 		entries, err := os.ReadDir(filepath.Join(root, dir))
@@ -40,8 +54,14 @@ func TestReleaseIndexKeysHaveOneOwner(t *testing.T) {
 					}
 				case *ast.ValueSpec:
 					for _, id := range n.Names {
-						if id.Name == "pinnedIndexKeys" && path != "internal/adapters/release/index_keys.go" {
-							t.Errorf("%s declares pinnedIndexKeys; index_keys.go is its only owner", path)
+						if id.Name == "pinnedIndexKeys" && owners[path] == "" {
+							t.Errorf("%s declares pinnedIndexKeys; only the per-tag key files own it", path)
+						}
+						if id.Name == "productionIndexKeys" && path != "internal/adapters/release/index_keys.go" {
+							t.Errorf("%s declares productionIndexKeys; index_keys.go owns the production set", path)
+						}
+						if id.Name == "rehearsalIndexKey" && owners[path] != "releaserehearsal" {
+							t.Errorf("%s declares rehearsalIndexKey; only the rehearsal build holds it", path)
 						}
 					}
 				case *ast.AssignStmt:
@@ -52,8 +72,8 @@ func TestReleaseIndexKeysHaveOneOwner(t *testing.T) {
 					}
 				case *ast.CompositeLit:
 					if id, ok := n.Type.(*ast.Ident); ok && (id.Name == "indexKey" || id.Name == "indexKeySet") &&
-						path != "internal/adapters/release/index_keys.go" {
-						t.Errorf("%s builds an %s; only index_keys.go pins keys", path, id.Name)
+						owners[path] == "" && path != "internal/adapters/release/index_keys.go" {
+						t.Errorf("%s builds an %s; only the key files pin keys", path, id.Name)
 					}
 				}
 				return true

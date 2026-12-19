@@ -163,9 +163,36 @@ The client requires these signatures (#8009):
 The first published sidecar decides: one that is unreadable or does not verify refuses,
 with no fallback. A document with no sidecar refuses with `RELEASE_SIGNATURE_MISSING`.
 
-**Offline archives.** Not enforced yet (#8127): an install from a local archive, including
-the one `install.sh` hands over, checks the archive against its manifest's SHA-256 and
-does not verify a signature.
+**Offline archives (#8127).** An install from a local archive (`__native-install --archive`,
+`extension install --archive` and its `--repair` form) requires the release's signed record and
+its sidecar in the archive's own directory, under the names of the release assets:
+`tmt-release-record.json` and `tmt-release-record.json.sig`. There is no flag or setting that skips
+the check, for users or for our own scripts. The installer checks, in order, before it decodes
+anything:
+
+1. Both files are readable regular files within their caps (256 KiB, 1 KiB); otherwise
+   `RELEASE_SIGNATURE_MISSING`.
+2. The sidecar verifies over the exact record bytes as kind `record`, under the same rules as an
+   online record (`RELEASE_SIGNATURE_INVALID`, `RELEASE_KEY_UNTRUSTED`). Nothing is parsed before.
+3. The record is for this product and the manifest's version, and names the manifest and the
+   archive of the install target by size and SHA-256 (`RELEASE_RECORD_MISMATCH`); the file name
+   of the saved archive does not matter, its bytes do.
+
+A release published before signing has no sidecar asset: its sidecar is
+`records/<tag>.json.sig` on `release-index`, which the user saves as
+`tmt-release-record.json.sig`. A release with no record at all cannot be installed from an
+archive. There is no pointer, so no `sequence` check applies; the downgrade rules still do.
+`install.sh` downloads both files from its own release next to the archive, and the installer
+binary it runs does the check. That binary comes from the archive itself, so for a first install
+the check catches mismatched or half-replaced files, not a tampered archive: bootstrap trust
+stays HTTPS to GitHub. For an installed CLI (extension installs, repair) the check is real. The
+PR-channel handoff has its own evidence contract and is not covered here.
+
+A proof of an unpublished candidate cannot have a release signature: the release key signs only
+after the gates. Such proofs install through a *rehearsal build* (Go build tag `releaserehearsal`)
+of the same source, which trusts the production keys plus one throwaway key made inside the proof
+job. It says "(rehearsal build)" in `--version` and in every refusal, is never published, and its
+throwaway key is never written, uploaded or logged.
 
 **Sidecars.** Each pointer and record is signed over its exact served bytes. The
 signature sits in a sidecar named after the document plus `.sig`.
@@ -201,6 +228,8 @@ one of these codes:
 - `RELEASE_KEY_UNTRUSTED`: the key ID is unknown or revoked.
 - `RELEASE_INDEX_ROLLBACK`: a signed pointer's `sequence` is below the last one this
   installation accepted.
+- `RELEASE_RECORD_MISMATCH`: an offline archive or manifest is not the one an authentic signed
+  record names (#8127).
 
 **Sequence.** A signed pointer must carry `sequence`. The client keeps the last
 accepted value per product and channel under its data root, in
@@ -208,5 +237,5 @@ accepted value per product and channel under its data root, in
 the pointer names has verified. A stored value that is damaged or cannot be read refuses,
 naming the file and the recovery step.
 
-These codes are the `code` of the upgrade, extension install and extension upgrade
-failures.
+These codes are the `code` of the upgrade, extension install, extension upgrade and offline
+`__native-install` failures.

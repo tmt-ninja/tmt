@@ -154,6 +154,14 @@ or optional `paneRenameHints` JSON array, never upgrade failure, retirement, re-
   [release-index contract](../../../../contracts/release-index-v1.md) owns identities and bounds;
   The published manifest and verified archive define the inventory and application schema. Missing or unreadable
   pointers fail without changing installations; a stale pointer cannot authorize a downgrade.
+- An archive installed from a local path (`__native-install --archive`, `extension install --archive`
+  and `--repair`) must pass `release.AuthenticateLocalRelease`, called only from
+  `verifyLocalCLIArchive` and `verifyLocalExtensionArchive` through `install.VerifyLocalRelease`.
+  A signed `tmt-release-record.json` and its sidecar beside the archive must name the manifest and
+  the archive; the [contract](../../../../contracts/release-index-v1.md#signature-format-and-verification)
+  owns the rules and codes. Only `_test.go` files assign that variable (archtest). A build with tag
+  `releaserehearsal` additionally trusts one throwaway key for proofs of unpublished candidates; it
+  is never shipped, and the archtest limits who may name the tag.
 - `upgrade_preview` prepares a release without acquiring its native payload or running a
   candidate. Ordinary channels authenticate the selected manifest; PR channels authenticate the
   catalog and recheck the current head, eligibility, producer and artifact metadata without fetching

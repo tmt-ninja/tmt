@@ -444,7 +444,11 @@ jobs:
           start=$(date +%s)
           trap 'echo "compile (Go CLI): $(( $(date +%s) - start ))s" >> "$GITHUB_STEP_SUMMARY" || :' EXIT
           mkdir -p "$RUNNER_TEMP/tmt-go-parity/bin" "$RUNNER_TEMP/tmt-go-parity/reports"
-          sh scripts/build-cli.sh "$RUNNER_TEMP/tmt-go-parity/bin/tmt"
+          # A rehearsal build for the fixtures that install local archives (#8127); never published.
+          # It trusts the throwaway key of the seed the image job made for the fixture CLI, which
+          # the test process reads beside the CLI under /parity-bin.
+          install -m 0600 "$RUNNER_TEMP/tmt-go-parity/fixtures/rehearsal.test-only-seed" "$RUNNER_TEMP/tmt-go-parity/bin/rehearsal.test-only-seed"
+          sh scripts/build-cli.sh --rehearsal "$RUNNER_TEMP/tmt-go-parity/bin/rehearsal.test-only-seed" "$RUNNER_TEMP/tmt-go-parity/bin/tmt"
           test "$("$RUNNER_TEMP/tmt-go-parity/bin/tmt" --version)" = "$PARITY_CLI_VERSION"
       - name: Install the Ops and Herdr companions
         working-directory: .
@@ -596,6 +600,8 @@ jobs:
                   "--mount", f"type=bind,source={root / 'fixtures' / 'native-release-fixture' / 'tmt-driver-herdr'},target=/workspace/rust/target/debug/tmt-driver-herdr,readonly",
                   "--mount", f"type=bind,source={root / 'fixtures' / 'recording-cli-fixture'},target=/workspace/go/bin/fixtures/recording-cli-fixture,readonly",
                   "--env", f"TMT_TEST_CLI={descriptor}", "--env", f"TMT_TEST_PEER_CLI={descriptor}",
+                  # The fixtures sign their archives' records with the seed of this run's rehearsal CLIs.
+                  "--env", "TMT_TEST_REHEARSAL_SEED=/parity-bin/rehearsal.test-only-seed",
                   # Only performance-baseline.e2e reads it: native's tmux call counts are the contract (Ben 12-05).
                   "--env", "TMT_PERFORMANCE_BASELINE=1",
                   "--env", f"TMT_TEST_STORAGE_PROBE={storage_probe}",
@@ -704,7 +710,7 @@ jobs:
         working-directory: .
         run: |
           expected=$(node -pe 'require(process.argv[1]).version' "$RUNNER_TEMP/release-version-state.json")
-          sh go/scripts/build-cli.sh "$RUNNER_TEMP/tmt-go-parity/fixtures/native-release-fixture/tmt" "" "$expected"
+          sh go/scripts/build-cli.sh --rehearsal "$RUNNER_TEMP/tmt-go-parity/fixtures/rehearsal.test-only-seed" "$RUNNER_TEMP/tmt-go-parity/fixtures/native-release-fixture/tmt" "" "$expected"
       - name: Verify the synthetic alpha fixture source gate
         uses: ./.github/actions/inject-release-version
         with:
@@ -740,7 +746,12 @@ jobs:
               exit 1
             }
           done
-          tar -cf - -C "$root" "${files[@]}" | zstd -T2 -1 -o fixtures.tar.zst
+          # The throwaway key the fixture CLI and the leg's CLI both trust (#8127); not an executable.
+          test -s "$root/fixtures/rehearsal.test-only-seed" || {
+            echo "::error::Missing the rehearsal test seed"
+            exit 1
+          }
+          tar -cf - -C "$root" "${files[@]}" fixtures/rehearsal.test-only-seed | zstd -T2 -1 -o fixtures.tar.zst
           sha256sum image.tar.zst > image.sha256
           sha256sum fixtures.tar.zst > fixtures.sha256
           image_bytes=$(stat -c %s image.tar.zst)
@@ -1281,6 +1292,24 @@ jobs:
       - name: Warm the macOS toolchain lookup
         if: runner.os == 'macOS'
         uses: ./.github/actions/warm-xcrun
+      - uses: ./.github/actions/setup-go-toolchain
+        with:
+          go-mod: go/go.mod
+      - name: Build the rehearsal candidate that the offline installs below use (never published)
+        # An archive install needs a signed release record, and this unpublished
+        # bundle has none (#8127). The same source is built as a rehearsal build
+        # that also trusts one throwaway key made inside this step; it signs the
+        # bundle's record, and the key is never written, uploaded or logged. The
+        # real bundle above keeps every archive-byte check. The rehearsal output
+        # stays in this job and is named in no upload.
+        env:
+          TARGET: ${{ matrix.target }}
+          MACOSX_DEPLOYMENT_TARGET: '11.0'
+        run: |
+          set -euo pipefail
+          node typescript/scripts/release-rehearsal-build.mjs cli \
+            --bundle "$RUNNER_TEMP/bundle/distrib" --target "$TARGET" \
+            --out "$RUNNER_TEMP/rehearsal-build" --bootstrap --go-test
       - name: Execute the Go archive and installer with the matching target process
         # The native verifiers: the archive's inventory, linkage, version,
         # skill, Herdr companion, a managed install by the archived Go
@@ -1297,6 +1326,7 @@ jobs:
             XDG_STATE_HOME="$private/state" XDG_CACHE_HOME="$private/cache"
           unset TMUX TMUX_PANE TMT_HOME TMT_GO_HOME
           bundle="$RUNNER_TEMP/bundle/distrib"
+          rehearsal="$RUNNER_TEMP/rehearsal-build"
           scripts/run-native-verification.sh "$TARGET" <<VERIFY
           node typescript/scripts/verify-native-artifact.mjs \
             --manifest "$bundle/dist-manifest.json" \
@@ -1306,9 +1336,9 @@ jobs:
             --schema-snapshot "$RUNNER_TEMP/release-version-state.json" \
             --schema-evidence "$bundle/$TARGET-application-schema.json"
           node typescript/scripts/verify-native-bootstrap.mjs \
-            --manifest "$bundle/dist-manifest.json" \
-            --archive "$bundle/tmt-cli-$TARGET.tar.gz" --target "$TARGET" \
-            --skill skills/tmt/SKILL.md
+            --manifest "$rehearsal/dist-manifest.json" \
+            --archive "$rehearsal/tmt-cli-$TARGET.tar.gz" --target "$TARGET" \
+            --skill skills/tmt/SKILL.md --rehearsal
           node typescript/scripts/generate-native-bootstrap.mjs --manifest "$bundle/dist-manifest.json" \
             --archive-dir "$bundle" > "$RUNNER_TEMP/installer.sh"
           cmp "$RUNNER_TEMP/installer.sh" "$bundle/tmt-installer.sh"
@@ -1331,9 +1361,12 @@ jobs:
           unset TMUX TMUX_PANE TMT_HOME TMT_GO_HOME
           bundle="$RUNNER_TEMP/bundle/distrib"
           prefix="$root/prefix"
-          tar -xzf "$bundle/tmt-cli-$TARGET.tar.gz" -C "$root/extract"
+          # The rehearsal candidate: its record sits beside the archive, as an
+          # archive install requires (#8127).
+          rehearsal="$RUNNER_TEMP/rehearsal-build"
+          tar -xzf "$rehearsal/tmt-cli-$TARGET.tar.gz" -C "$root/extract"
           "$root/extract/tmt-cli-$TARGET/tmt" __native-install \
-            --archive "$bundle/tmt-cli-$TARGET.tar.gz" --manifest "$bundle/dist-manifest.json" \
+            --archive "$rehearsal/tmt-cli-$TARGET.tar.gz" --manifest "$rehearsal/dist-manifest.json" \
             --prefix "$prefix" --channel alpha --json > "$root/install.json"
           "$prefix/bin/tmt" --version > "$root/version.txt"
           "$prefix/bin/tmt" __native-schema --json --source-sha "$GITHUB_SHA" > "$root/schema.json"
