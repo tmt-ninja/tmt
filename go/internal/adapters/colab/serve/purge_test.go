@@ -10,10 +10,8 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 )
 
-// An open tab gets the removal as an ordinary change before the checkpoints
-// that replace it. A device that stopped before the purge starts over from
-// the checkpoint instead of keeping the purged block.
-func TestPurgeReachesOpenTabsAndResyncsAnOldDevice(t *testing.T) {
+func sharedBoardWithDeletion(t *testing.T) (*fixture, linkReader) {
+	t.Helper()
 	f := start(t)
 	text := func(s string) object { return object{"s": s, "marks": []any{}} }
 	must(t, f.owner.CreateIn(t.Context(), id(1), f.local, object{"html": "", "meta": object{"title": "Board", "pageType": "blocks"}, "blocks": object{
@@ -26,15 +24,29 @@ func TestPurgeReachesOpenTabsAndResyncsAnOldDevice(t *testing.T) {
 	must(t, err)
 	_, _, err = f.owner.Commit(t.Context(), p)
 	must(t, err)
-	f.register(t, 2)
-	tab := f.dial(t, 2)
-	old := f.hello(t, tab, 2)
+	f.manage(t, "page.share", object{"pageId": id(1), "mode": "link"})
+	return f, f.addLink(t, id(80), [32]byte{80})
+}
 
+func compactSharedBoard(t *testing.T, f *fixture) {
+	t.Helper()
 	var report struct{ PurgedBlocks int }
 	must(t, json.Unmarshal(f.request(t, "POST", local+"page-compact", wire(t, object{"version": 1, "page": id(1)}), nil, 200), &report))
 	if report.PurgedBlocks != 1 {
 		t.Fatal("purged", report.PurgedBlocks)
 	}
+}
+
+// An open tab gets the removal as an ordinary change before the checkpoints
+// that replace it. A device that stopped before the purge starts over from
+// the checkpoint instead of keeping the purged block.
+func TestPurgeReachesOpenTabsAndResyncsAnOldDevice(t *testing.T) {
+	f, reader := sharedBoardWithDeletion(t)
+	f.register(t, 2)
+	tab := f.dial(t, 2)
+	old := f.hello(t, tab, 2)
+
+	compactSharedBoard(t, f)
 	update := receive(t, tab, "broadcast")
 	for range 2 {
 		if got := receive(t, tab, "checkpoint"); got["streamId"] != f.local.ID {
@@ -61,6 +73,37 @@ func TestPurgeReachesOpenTabsAndResyncsAnOldDevice(t *testing.T) {
 	if tail := f.hello(t, fresh, 4); len(tail) != 0 {
 		t.Fatal("a fresh device still receives the purged updates", len(tail))
 	}
+
+	// The original link still opens and delivers the collected signed pair.
+	granted := f.session(t, reader, 200)
+	link := f.dialReader(t, granted["token"].(string))
+	f.send(t, link, "hello", object{"device": granted["principal"], "membershipRevision": "0", "cursors": []any{}})
+	snap, err := f.owner.Store.Snapshot(t.Context(), f.owner.Key, id(1))
+	must(t, err)
+	checkpoints := snap.Streams[f.local.ID].Checkpoints
+	if len(checkpoints) != 2 {
+		t.Fatal("missing checkpoint pair")
+	}
+	for range 15 {
+		out := receive(t, link, "catchup")
+		for _, raw := range out["streams"].([]any) {
+			stream := raw.(object)
+			ns := colabstore.Namespace(stream["namespace"].(string))
+			cp, ok := checkpoints[ns]
+			if !ok || stream["streamId"] != f.local.ID || len(stream["tail"].([]any)) != 0 || stream["checkpoint"].(object)["envelopeHash"] != encode(cp.Hash[:]) {
+				t.Fatal("link did not receive the current checkpoint", ns)
+			}
+			delete(checkpoints, ns)
+		}
+		f.send(t, link, "ack", object{"cursors": []any{}})
+		if out["more"] == false {
+			if len(checkpoints) != 0 {
+				t.Fatal("missing link checkpoint")
+			}
+			return
+		}
+	}
+	t.Fatal("incomplete link catch-up")
 }
 
 // Edits made only in the browser never compact as they land (#8101). The
@@ -68,14 +111,13 @@ func TestPurgeReachesOpenTabsAndResyncsAnOldDevice(t *testing.T) {
 func TestAnIdlePageEditedInTheBrowserIsCleaned(t *testing.T) {
 	f := start(t)
 	must(t, f.owner.CreateIn(t.Context(), id(1), f.local, object{"html": "", "meta": object{"title": "Board", "pageType": "blocks"}, "blocks": object{}}, ""))
+	f.manage(t, "page.share", object{"pageId": id(1), "mode": "link"})
 	f.register(t, 2)
 	tab := f.dial(t, 2)
 	f.hello(t, tab, 2)
-	op := 100
 	edit := func(ops ...any) {
 		t.Helper()
-		op++
-		f.send(t, tab, "blocks", object{"operationId": id(op), "ops": ops})
+		f.send(t, tab, "blocks", object{"operationId": newTestID(t), "ops": ops})
 		if got := receive(t, tab, "blocksresult"); got["state"] != "committed" {
 			t.Fatal(got)
 		}

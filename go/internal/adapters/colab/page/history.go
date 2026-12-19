@@ -14,7 +14,7 @@ import (
 )
 
 // ErrHistoryBlocked reports a page whose content history cannot be
-// discarded locally: it is shared, archived, past its first epoch, or holds
+// discarded locally: it is pinned, archived, past its first epoch, or holds
 // content another writer depends on.
 var ErrHistoryBlocked = colabstore.ErrDenied
 
@@ -29,15 +29,10 @@ var ErrNoHistory = errors.New("COLAB_NO_HISTORY")
 func (o *Owner) DiscardHistory(ctx context.Context, v *View, w Writer, at uint64) error {
 	p := v.snapshot
 	a := p.Authority
-	if kept, err := o.Store.HistoryKept(ctx, p); err != nil {
+	if ok, err := o.canCollect(ctx, v, w); err != nil {
 		return err
-	} else if kept {
+	} else if !ok {
 		return ErrHistoryBlocked
-	}
-	for id, streams := range v.streams {
-		if id != w.ID && len(streams[colabstore.Content]) > 0 {
-			return ErrHistoryBlocked
-		}
 	}
 	st := p.Streams[w.ID]
 	if st == nil || st.Last == 0 || len(v.streams[w.ID][colabstore.Content]) == 0 {
@@ -135,9 +130,6 @@ func (o *Owner) historyBlock(ctx context.Context, v *View, local string) (string
 	if !p.Writable() {
 		return "Page is archived or deleted.", nil
 	}
-	if p.Public || p.Link {
-		return "Page has public or link access.", nil
-	}
 	pinned, seq, err := o.Store.PinnedContent(ctx, a.Page)
 	if err != nil {
 		return "", err
@@ -150,17 +142,12 @@ func (o *Owner) historyBlock(ctx context.Context, v *View, local string) (string
 	case pinned != "":
 		return fmt.Sprintf("Content checkpoint %s at sequence %d is pinned.", pinned, seq), nil
 	}
-	for _, m := range a.PagePrincipals("member") {
-		if !m.Revoked && m.ID != a.Head.OwnerMember.ID {
-			return fmt.Sprintf("Recipient %s still has access to this page.", m.ID), nil
-		}
-	}
-	for _, id := range slices.Sorted(maps.Keys(v.streams)) {
-		if id != local && len(v.streams[id][colabstore.Content]) > 0 {
+	for _, id := range slices.Sorted(maps.Keys(v.content)) {
+		if id != local {
 			return fmt.Sprintf("Content from writer %s must be preserved.", id), nil
 		}
 	}
-	if len(v.streams[local][colabstore.Content]) == 0 {
+	if !v.ownerDevice(local) || len(v.streams[local][colabstore.Content]) == 0 {
 		return "No local content writer to rebuild.", nil
 	}
 	return "", nil
@@ -244,8 +231,8 @@ func (o *Owner) PreviewHistory(ctx context.Context, v *View, source *string) (*H
 		}
 	}
 	a := snap.Authority
-	changes := !a.Policy.CurrentHistory
-	r.Changes, r.Recipients = &changes, new(int)
+	// A checkpoint changes neither the history mode nor any grants.
+	r.Changes, r.Recipients = new(bool), new(int)
 	r.Discard, err = o.Store.HistoryDiscardSize(ctx, colabstore.Stream{Page: a.Page, Epoch: a.Policy.Epoch, ID: local}, v.snapshot.Streams[local].Last)
 	return r, err
 }

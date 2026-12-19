@@ -193,7 +193,7 @@ func spaceSummary(rows []serve.CleanupPage, dry bool, uncertain error) (*spaceCl
 	return report, nil
 }
 
-const sharedHistoryNote = "This page retains edit history for future collaborators. Combining changes keeps deleted text inside the checkpoint. Freeing those bytes would require explicitly discarding old content history."
+const sharedHistoryNote = "Ordinary reclaim skips shared history. Automatic compaction can still remove replaced text and blocks deleted over seven days ago. Copies already received stay with their readers."
 
 func (c *command) cleanPage(ctx context.Context, selector string) error {
 	id, err := c.pageID(ctx, selector)
@@ -295,9 +295,6 @@ func (c *command) printPreview(p *page.HistoryPreview) error {
 		d := p.Discard
 		fmt.Fprintf(&b, "Would discard %d content checkpoints (%d bytes) and %d content updates (%d bytes).\n", d.Checkpoints, d.CheckpointBytes, d.Updates, d.UpdateBytes)
 		fmt.Fprintln(&b, "Existing sharing recipients affected: 0.")
-		if *p.Changes {
-			fmt.Fprintln(&b, "History would change from shared to current. Future link readers and members would start at the new cut.")
-		}
 		fmt.Fprintln(&b, p.Detail)
 		fmt.Fprintln(&b, p.Loss)
 	}

@@ -14,18 +14,18 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 )
 
-// onlyMine reports whether deleted content may leave the stored page: no one
-// but the owner can read it, and this writer wrote all of it, so every content
-// change passes this machine's checks and none can arrive late.
-func (o *Owner) onlyMine(ctx context.Context, v *View, w Writer) (bool, error) {
-	if !v.onlyFrom(w) {
+// canCollect requires one owner writer for the entire content stream.
+// Readers and writers of discussion alone introduce no content dependencies.
+func (o *Owner) canCollect(ctx context.Context, v *View, w Writer) (bool, error) {
+	if !v.ownerDevice(w.ID) || !v.onlyFrom(w) {
 		return false, nil
 	}
-	return o.Store.SoleAccess(ctx, v.snapshot)
+	kept, err := o.Store.HistoryKept(ctx, v.snapshot)
+	return !kept, err
 }
 
 // PurgeDeleted prepares and commits a purge. It returns nil when nothing is
-// due or the page is not onlyMine.
+// due or the page cannot be collected.
 func (o *Owner) PurgeDeleted(ctx context.Context, v *View, w Writer, op string, now uint64) (*Publication, error) {
 	p, err := o.PreparePurge(ctx, v, w, op, now)
 	if err != nil || p == nil {
@@ -42,7 +42,7 @@ func (o *Owner) PreparePurge(ctx context.Context, v *View, w Writer, op string, 
 	if len(colabschema.PurgeBlocks(blocks, now, false)) == len(blocks) {
 		return nil, nil
 	}
-	if mine, err := o.onlyMine(ctx, v, w); err != nil || !mine {
+	if ok, err := o.canCollect(ctx, v, w); err != nil || !ok {
 		return nil, err
 	}
 	p, err := o.PrepareContent(ctx, v, w, op, colabdecoder.ContentEdit{Structured: Object{
@@ -77,7 +77,7 @@ func (o *Owner) CleanupDue(ctx context.Context, v *View, w Writer, now uint64) (
 	if v.TailDue(w) {
 		return true, 0
 	}
-	if mine, err := o.onlyMine(ctx, v, w); err != nil || !mine {
+	if ok, err := o.canCollect(ctx, v, w); err != nil || !ok {
 		return false, 0
 	}
 	blocks := object(v.Content["blocks"])
@@ -126,9 +126,9 @@ func (o *Owner) CommitCompact(ctx context.Context, c *Compaction) error {
 	return o.Store.CheckpointPair(ctx, o.Key, c.base, c.pair, c.signer)
 }
 
-// PrepareCompact combines one writer's updates. On a page that is onlyMine its
-// content also drops what was deleted or replaced. Anywhere else foreign
-// content can depend on absent structs, so it only merges.
+// PrepareCompact combines one writer's updates. For eligible content it
+// also drops purged blocks and replaced text. Foreign content can depend
+// on absent structs, so it only merges.
 func (o *Owner) PrepareCompact(ctx context.Context, v *View, w Writer, stream string) (*Compaction, error) {
 	p := v.snapshot
 	a := p.Authority
@@ -143,7 +143,7 @@ func (o *Owner) PrepareCompact(ctx context.Context, v *View, w Writer, stream st
 	collect := false
 	if stream == w.ID && len(v.streams[stream][colabstore.Content]) > 0 {
 		var err error
-		if collect, err = o.onlyMine(ctx, v, w); err != nil {
+		if collect, err = o.canCollect(ctx, v, w); err != nil {
 			return nil, err
 		}
 	}

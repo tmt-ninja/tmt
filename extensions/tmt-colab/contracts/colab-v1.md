@@ -1821,8 +1821,9 @@ This owner-local library seam does not enable a browser management endpoint.
 A page's history mode is `shared` by default. A member joining a `shared` page
 receives, in the same owner transition as `member.add`, owner-signed wraps of
 every retained earlier epoch key of that page; no epoch advance is needed, and
-persisted content, own streams, comments, deleted text and snapshots stay
-readable to them. The owner may set `page.history` to `current` per page. A
+they can read the recent history the page still holds, including own streams,
+comments, snapshots and any deleted text still present. [Collection](#content-collection-8101)
+cannot recall copies a device already received. The owner may set `page.history` to `current` per page. A
 member joining a `current` page receives only the current source/title through
 an epoch advance with a baseline, and no earlier epoch keys, old own streams,
 deleted text or old snapshots. A mode change affects later joins only; keys a
@@ -1847,8 +1848,8 @@ authority and an explicit new edit are required.
 
 Links follow the same mode. Under `shared`, `link.add` carries wraps of the
 retained earlier epoch keys to the link key. Trusted share UI MUST then state
-plainly that anyone with the link can read the page's whole shared history,
-including deleted text, snapshots, comments and agent replies. Under `current`, a link join reads
+plainly that anyone with the link can read retained shared history,
+including snapshots, comments, agent replies and any remaining deleted text. Under `current`, a link join reads
 everything in the current epoch since its last advance and no earlier epochs; an
 owner can cut that window with an epoch advance. There is no automatic
 per-link-holder history reset.
@@ -1894,7 +1895,7 @@ owner transaction. This discloses current live source and
 everything protected by that key thereafter: own streams, comments, intents,
 agent-reply copies and attachments. Earlier epochs are published too unless the
 page history mode is `current`: trusted confirmation MUST state plainly that
-going public publishes the whole shared history, including deleted text,
+going public publishes the retained shared history, including any remaining deleted text,
 snapshots, comments and agent replies, and MUST state that exact
 scope. Public HTML with private discussion is not supported by this key boundary.
 Public readership grants no writing, device certification, grant or Send access.
@@ -2061,7 +2062,7 @@ this contract does not authorize external reporting by itself.
 Compaction is by the stream's own original device, from only that writer's
 verified update set: the state encoding of exactly those updates, never of a
 document that also holds another writer's. On a page that is
-[the owner's alone](#the-owners-alone-8101), the serve's content checkpoint GC-encodes that
+[eligible for collection](#content-collection-8101), the serve's content checkpoint GC-encodes that
 one writer's self-contained content document in the isolated child, which drops deleted blocks'
 bytes once purged and the old text of every edit. The child
 requires no pending structs or delete sets, repeats the encoding until it is stable (at most six
@@ -2069,16 +2070,22 @@ passes) and verifies the identical projection, client clocks and bytes of a fres
 document that does not settle keeps its ordinary merged representation. Every other page, owner
 folds and the own namespace retain ordinary native merge semantics.
 
-#### The owner's alone (#8101)
+#### Content collection (#8101)
 
-Stored content may lose what was deleted only where nobody else can read it. A page qualifies while
-all of these hold: it is writable and private, with no link and no member but the owner (a removed
-one does not count); it is on its first epoch with no baseline; it has no pinned content
-checkpoint; and the serve's own writer wrote all of its content. The history
-mode does not matter: `shared` history reaches whoever joins later, and they receive what the page
-still holds then. The transaction that publishes a purge or installs a GC-encoded checkpoint checks
-the access conditions, the membership head and the epoch again, so a share that races with it aborts
-it. A page that does not qualify keeps everything, as before.
+A writable, unfrozen page qualifies in its first epoch with no baseline or pinned content
+checkpoint when the serve's owner writer wrote and signed all the content. A link, a member
+or another device's discussion alone does not block collection. A different content writer or
+signer does. The history mode does not affect eligibility.
+
+On eligible pages the same seven-day restore window applies to deleted blocks and their subtrees
+whether private or shared. Replaced text can disappear as soon as the writer combines its tail.
+Comments, Chat and answers remain in their own streams. Collection changes no keys, epoch, grants
+or history mode. A later joiner receives only what the page still holds under its history mode.
+Collection cannot recall text a device already received, including quotes in discussion.
+
+The transaction that publishes a purge or installs a collected checkpoint rechecks eligibility,
+the membership head, epoch and stream cuts. A concurrent share, removal, pin or write invalidates
+the prepared change even if the page would still qualify. Other pages keep their ordinary merge.
 
 A browser device encodes the state of the document that holds
 exactly its own admitted `own` updates (Yjs `encodeStateAsUpdate`), which also drops
@@ -3752,7 +3759,7 @@ purged ID is gone for good: `restore` and every other op that names it is refuse
 does, and answers stay in their own records. A to-do made from an Ask (`props.thread`) is never
 purged, nor are the blocks it is under: the browser adds it again to a page that lacks it.
 
-**In place (#8101).** On a page that is [the owner's alone](#the-owners-alone-8101), a tombstone older
+**In place (#8101).** On a page [eligible for collection](#content-collection-8101), a tombstone older
 than seven days goes with its subtree when the serve combines its own tail, when the owner runs
 `page compact` and when [the page is idle](#decoder-isolation-compaction-and-limits). The serve's writer publishes the removal as one ordinary signed `update`, which open
 tabs receive like any edit, and the checkpoint after it drops the bytes. A crash between the two
@@ -6771,7 +6778,7 @@ confirmation sends and writes nothing. Each refusal is `COLAB_CONFIRMATION_REQUI
 and names the resolved full `pageId`, the consequence of that command alone (a
 widening never prints the deletion text) and the retry, as
 "<consequence> Run again with --yes to <action>." Shared-history pages add that the
-history includes deleted text, snapshots, comments and agent replies. The full management commands (#1572)
+retained history includes snapshots, comments, agent replies and any remaining deleted text. The full management commands (#1572)
 also require `--yes` for member addition, role widening, history widening and
 every deletion. Role reductions, member removal, archive and retention changes
 are explicit commands without an additional confirmation. A seed is canonical
@@ -7829,9 +7836,8 @@ outcome exits 1 with its code: `COLAB_STALE_BASE`, `COLAB_CAPACITY`, `COLAB_PAGE
 A local native `page patch`, `block batch` or `block text` whose otherwise admitted edit
 would exceed the 5,000,000-byte compressed page budget can request one recovery before
 any publication is frozen. The sole writer independently prepares the exact requested
-edit on the named revision and verifies this specific refusal. The owner must hold the
-current, writable, private epoch-one page with a single local writer, no other page device,
-no access for another recipient and no pinned content checkpoint. A record of the retired cloud
+edit on the named revision and verifies this specific refusal. The page must be
+[eligible for collection](#content-collection-8101). A record of the retired cloud
 publication holds no history.
 Attachment and policy changes, browser edits, partial merges and every other limit use
 ordinary refusal.
@@ -8202,7 +8208,7 @@ about 42% of that:
 | 400      | 8.21 MB    | 3.46 MB       | 69        |
 
 These measurements describe the merge-only path. A page that is
-[the owner's alone](#the-owners-alone-8101) GC-encodes its content at a new checkpoint instead, so its
+[eligible for collection](#content-collection-8101) GC-encodes its content at a new checkpoint instead, so its
 size follows what it shows; every other page retains merge-only bytes. `percent` still includes the gzipped state.
 
 ### Local storage and reclaim (#5283)
@@ -8218,11 +8224,11 @@ contexts cannot request either route. Bodies are `{version:1,page,dryRun?}`; unk
 malformed page IDs refuse. No route starts another service or changes sharing.
 
 The owner CLI's `page reclaim PAGE --dry-run [--source FILE]` also builds a
-hypothetical reduced content checkpoint in memory for a private HTML page with
-one content writer. It compares the current source, metadata and discussion
+hypothetical reduced content checkpoint in memory for an HTML page
+[eligible for collection](#content-collection-8101). It compares the current source, metadata and discussion
 with the rebuilt projection before reporting compressed bytes before and after,
 remaining headroom, and an estimated number of similarly compressible whole
-rewrites. A named dependency or access restriction explains an unavailable
+rewrites. A named dependency or page restriction explains an unavailable
 preview. The estimate assumes future sources compress like the current one.
 Without the proposed HTML the fit of a specific write is unknown. With
 `--source FILE` (or `--source -` for stdin), the CLI measures that write against
@@ -8231,13 +8237,13 @@ measurement in `historyPreview`; ordinary reclaim still follows the page's
 existing history policy.
 
 The owner can run `page reclaim PAGE --discard-content-history --yes [--json]` on
-one eligible local HTML page while serve is stopped. The command refuses the
-preview's blockers and an ineffective or
+one eligible local page through the running serve or with the serve stopped. The
+command also supports block pages and refuses an ineffective or
 oversized rebuild. A rebuild that is no smaller than the content already stored, as on a page the
-automatic cleanup has just compacted, is refused as `COLAB_NO_HISTORY` and changes nothing. It prints the preview's compressed before and candidate
-figures, the exact sealed content checkpoint and update counts and bytes being
-discarded, the irreversible loss, and any change from shared to current history
-before committing. No sharing recipient or device wrap is changed. Later
+automatic cleanup has just compacted, is refused as `COLAB_NO_HISTORY` and changes nothing.
+The preview reports compressed before and candidate figures, discarded checkpoint and
+update counts and bytes, and irreversible loss. It reports `changesHistoryPolicy: false`
+and `affectedRecipients: 0`. No sharing recipient or device wrap is changed. Later
 recipients start from the new cut. It does not request deletion of a previously
 published copy. The browser points to the dry run.
 

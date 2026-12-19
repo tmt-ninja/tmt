@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	mathrand "math/rand"
 	"path/filepath"
 	"reflect"
@@ -33,6 +34,12 @@ func newBoard(t *testing.T) *board {
 	check(t, b.Create(t.Context(), b.page, b.local, Object{"html": "", "meta": Object{"title": "Board", "pageType": "blocks"}, "blocks": Object{}}))
 	return b
 }
+func (b *board) share(t *testing.T, mode string) {
+	t.Helper()
+	_, err := b.Transition(t.Context(), b.read(t), b.next(), "page.share", Object{"mode": mode}, nil)
+	check(t, err)
+}
+
 func (b *board) read(t *testing.T) *View {
 	t.Helper()
 	v, err := b.Read(t.Context(), b.page)
@@ -85,6 +92,9 @@ func TestPurgeGivesEveryDeviceTheSamePage(t *testing.T) {
 			t.Parallel()
 			r := mathrand.New(mathrand.NewSource(seed))
 			b := newBoard(t)
+			if seed%2 == 1 {
+				b.share(t, "link")
+			}
 			now, next := uint64(1), 10000
 			live, gone := map[int]bool{}, map[int]uint64{}
 			type device struct{ seen [][]byte }
@@ -294,10 +304,16 @@ func TestPurgeOfALargePageAndWhatPointsAtIt(t *testing.T) {
 // frees the bytes.
 func TestPurgeSurvivesACrashBeforeItsCheckpoint(t *testing.T) {
 	b := newBoard(t)
+	b.share(t, "link")
 	b.edit(t, 1, insert(2000, "kept"), insert(2001, strings.Repeat("gone", 5000)))
 	b.edit(t, 1, remove(2001))
 	p, err := b.PurgeDeleted(t.Context(), b.read(t), b.local, b.next(), 2+week)
 	check(t, err)
+	// Reopen the durable store with a cold decoder before attempting the pair.
+	check(t, b.Store.Close())
+	b.Store, err = colabstore.Open(t.Context(), b.root, nil)
+	check(t, err)
+	b.fixture = b.restarted(t)
 	between := b.read(t)
 	if p == nil || len(object(between.Content["blocks"])) != 1 || stored(between) < 20_000 {
 		t.Fatal("the update alone removes the block and frees nothing")
@@ -311,7 +327,36 @@ func TestPurgeSurvivesACrashBeforeItsCheckpoint(t *testing.T) {
 	}
 }
 
-func TestOnlyAPageNobodyElseCanReadIsCleaned(t *testing.T) {
+// Discussion from a different writer and the owner's replies use own streams.
+// Pair the other writer's stream too, so its empty content checkpoint is present.
+func (b *board) discuss(t *testing.T) {
+	t.Helper()
+	var d struct{ Thread, Comment Object }
+	readVector(t, "discussion-v1", &d)
+	for _, record := range []Object{d.Thread, d.Comment} {
+		record["spaceId"], record["pageId"] = b.Key.SpaceID(), b.page
+	}
+	chat := maps.Clone(d.Thread)
+	chat["threadId"], chat["anchor"] = b.other.ID, nil
+	p, err := b.PrepareOwn(t.Context(), b.read(t), b.other, b.next(), []Record{
+		{"threads", id(3) + ":1", d.Thread}, {"threads", b.other.ID + ":1", chat},
+	})
+	check(t, err)
+	b.commit(t, p, colabstore.New)
+	_, err = b.Compact(t.Context(), b.read(t), b.other, b.other.ID)
+	check(t, err)
+	message := maps.Clone(d.Comment)
+	message["thread"], message["messageId"], message["body"] = Object{"writer": b.other.ID, "id": b.other.ID}, id(6), "Chat"
+	answer := maps.Clone(d.Comment)
+	answer["messageId"], answer["questionId"], answer["body"] = id(7), id(8), "Friday"
+	p, err = b.PrepareOwn(t.Context(), b.read(t), b.local, b.next(), []Record{
+		{"messages", id(5) + ":1", d.Comment}, {"messages", id(6) + ":1", message}, {"messages", id(7) + ":1", answer},
+	})
+	check(t, err)
+	b.commit(t, p, colabstore.New)
+}
+
+func TestContentCollectionAndItsCommitFences(t *testing.T) {
 	enc := func(t *testing.T) [32]byte {
 		key, err := ecdh.X25519().GenerateKey(rand.Reader)
 		check(t, err)
@@ -332,18 +377,20 @@ func TestOnlyAPageNobodyElseCanReadIsCleaned(t *testing.T) {
 	}
 	share := func(mode string) func(*testing.T, *board) {
 		return func(t *testing.T, b *board) {
-			_, err := b.Transition(t.Context(), b.read(t), b.next(), "page.share", Object{"mode": mode}, nil)
-			check(t, err)
+			b.share(t, mode)
 		}
 	}
 	member := func(t *testing.T, b *board) {
 		_, err := b.ChangeMember(t.Context(), b.next(), revision(t, b), colabstore.MemberChange{Operation: "member.add", ID: id(70), Role: "viewer", Sign: colabmodel.SigningPublicKey([32]byte{70}), Enc: enc(t), Pages: []string{b.page}}, 1)
 		check(t, err)
 	}
-	cases := map[string]func(*testing.T, *board){
-		"link":   share("link"),
-		"public": share("public"),
-		"member": member,
+	shared := map[string]func(*testing.T, *board){"link": share("link"), "member": member}
+	blocked := map[string]func(*testing.T, *board){
+		"public advances epoch": share("public"),
+		"archived": func(t *testing.T, b *board) {
+			_, err := b.Transition(t.Context(), b.read(t), b.next(), "page.archive", nil, nil)
+			check(t, err)
+		},
 		"new epoch": func(t *testing.T, b *board) {
 			_, err := b.AdvanceEpoch(t.Context(), b.read(t), b.next(), 2)
 			check(t, err)
@@ -376,13 +423,57 @@ func TestOnlyAPageNobodyElseCanReadIsCleaned(t *testing.T) {
 			t.Fatal("a retired cloud record keeps deleted text")
 		}
 	})
-	for name, block := range cases {
+	for name, grant := range shared {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			b := filled(t)
+			grant(t, b)
+			b.discuss(t)
+			b.edit(t, 2, Object{"op": "text", "id": id(2000), "base": "kept", "set": strings.Repeat("old", 8000)})
+			b.edit(t, 3, Object{"op": "text", "id": id(2000), "base": strings.Repeat("old", 8000), "set": "kept"})
+			before := b.read(t)
+			if due, again := b.CleanupDue(t.Context(), before, b.local, week+1); due || again != week+2 || b.clean(t, week+1) {
+				t.Fatal("lost the last millisecond of the restore window", due, again)
+			}
+			if current := b.read(t); stored(current) >= stored(before)-20_000 || !reflect.DeepEqual(before.Content, current.Content) {
+				t.Fatal("combining should free the replaced text and keep the restorable block")
+			}
+			b.edit(t, week+1, Object{"op": "restore", "id": id(2001)})
+			if block := object(object(b.read(t).Content["blocks"])[id(2001)]); object(block["text"])["s"] != strings.Repeat("gone", 5000) {
+				t.Fatal("restore lost the text")
+			}
+			b.edit(t, week+2, remove(2001))
+			if due, _ := b.CleanupDue(t.Context(), b.read(t), b.local, 2*week+3); !due || !b.clean(t, 2*week+3) {
+				t.Fatal("shared deletion never became due")
+			}
+			after := b.read(t)
+			if blocks := object(after.Content["blocks"]); len(blocks) != 1 || blocks[id(2000)] == nil || stored(after) > 2000 {
+				t.Fatal("purge did not free the deleted block", stored(after))
+			}
+			if before.snapshot.Secret != after.snapshot.Secret || after.snapshot.Authority.Policy.Epoch != 1 || before.snapshot.Authority.PublicationHead() != after.snapshot.Authority.PublicationHead() {
+				t.Fatal("collection changed the key, epoch or grants")
+			}
+			discussion := before.Conversations()
+			if len(discussion.Threads) != 2 || len(discussion.Threads[0].Comments)+len(discussion.Threads[1].Comments) != 3 ||
+				!reflect.DeepEqual(before.Own, after.Own) || !reflect.DeepEqual(discussion, after.Conversations()) {
+				t.Fatal("collection changed the discussion")
+			}
+			if err := b.DiscardHistory(t.Context(), after, b.local, 2*week+4); !errors.Is(err, ErrNoHistory) {
+				t.Fatal("recovery disagrees with compaction", err)
+			}
+		})
+	}
+	for name, block := range blocked {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			b := filled(t)
 			block(t, b)
 			before := b.read(t)
-			if b.clean(t, 2+week) {
+			if !before.snapshot.Authority.Policy.Writable() {
+				if p, err := b.PreparePurge(t.Context(), before, b.local, b.next(), 2+week); p != nil || err != nil {
+					t.Fatal("prepared a purge of an archived page", err)
+				}
+			} else if b.clean(t, 2+week) {
 				t.Fatal("purged")
 			}
 			if b.read(t).snapshot.Authority.Policy.Epoch == 1 && stored(b.read(t)) < 20_000 {
@@ -391,35 +482,44 @@ func TestOnlyAPageNobodyElseCanReadIsCleaned(t *testing.T) {
 			if !reflect.DeepEqual(before.Content, b.read(t).Content) {
 				t.Fatal("changed the page")
 			}
-			// The owner's discard and a full page's recovery share the rule, but a
-			// member does not hold them yet (#8124).
 			v := b.read(t)
 			err := b.DiscardHistory(t.Context(), v, b.local, 2)
-			if errors.Is(err, ErrHistoryBlocked) == (name == "member") || b.read(t).Revision != v.Revision {
+			if !errors.Is(err, ErrHistoryBlocked) || b.read(t).Revision != v.Revision {
 				t.Fatal("discard", err)
 			}
 		})
 	}
-	// Access granted between the check and the commit aborts both steps.
-	for name, race := range cases {
-		if name == "another writer" {
-			continue // the revision fence covers a write; TestPurgeOfALargePage checks it
-		}
+	// Prepare both writes before every race, including the pin.
+	maps.Copy(blocked, shared)
+	blocked["removal"] = func(t *testing.T, b *board) { b.share(t, "private") }
+	for name, race := range blocked {
 		t.Run("race with "+name, func(t *testing.T) {
 			t.Parallel()
 			b := filled(t)
+			if name == "removal" {
+				b.share(t, "link")
+			}
 			v := b.read(t)
-			p, err := b.PrepareContent(t.Context(), v, b.local, b.next(), colabdecoder.ContentEdit{Structured: Object{"kind": "purge", "action": "block.purge", "body": Object{}, "attribution": Object{"writerId": b.local.ID, "timeMs": json.Number(number(2 + week))}}})
+			p, err := b.PreparePurge(t.Context(), v, b.local, b.next(), 2+week)
 			check(t, err)
+			c, err := b.PrepareCompact(t.Context(), v, b.local, b.local.ID)
+			check(t, err)
+			if p == nil || !c.collect {
+				t.Fatal("nothing prepared")
+			}
 			race(t, b)
 			before := b.read(t)
-			if _, _, err := b.Store.PublishPurge(t.Context(), b.Key, p.base, p.job, p.packet); !errors.Is(err, colabstore.ErrConflict) && !errors.Is(err, colabstore.ErrStaleEpoch) {
-				t.Fatal("purged a page that was just shared", err)
-			}
-			if name != "pinned checkpoint" { // its check reads the pin again and only merges
-				if _, err := b.Compact(t.Context(), v, b.local, b.local.ID); !errors.Is(err, colabstore.ErrConflict) {
-					t.Fatal("collected a page that was just shared", err)
+			err = b.CommitPurge(t.Context(), p)
+			if !before.snapshot.Authority.Policy.Writable() {
+				// An archive denies the writer at admission, before the commit fence.
+				if !errors.Is(err, colabmodel.ErrInvalid) {
+					t.Fatal("archived writer", err)
 				}
+			} else if !errors.Is(err, colabstore.ErrConflict) && !errors.Is(err, colabstore.ErrStaleEpoch) {
+				t.Fatal("stale purge", err)
+			}
+			if err := b.CommitCompact(t.Context(), c); !errors.Is(err, colabstore.ErrConflict) {
+				t.Fatal("stale checkpoint", err)
 			}
 			if after := b.read(t); after.Revision != before.Revision || !reflect.DeepEqual(after.Content, before.Content) {
 				t.Fatal("an aborted purge changed the page")

@@ -206,6 +206,37 @@ func TestTheReleasedBuildAnswersForCoveredUpdates(t *testing.T) {
 	}
 }
 
+func TestTheReleasedBuildReadsAndEditsCollectedSharedContent(t *testing.T) {
+	program := releasedBinary(t)
+	f, _ := sharedBoardWithDeletion(t)
+	compactSharedBoard(t, f)
+	f.halt(t)
+	var listed struct{ Blocks []object }
+	must(t, json.Unmarshal(released(t, program, f.root, "block", "ls", id(1), "--all", "--json"), &listed))
+	if len(listed.Blocks) != 1 || listed.Blocks[0]["id"] != id(50) || listed.Blocks[0]["text"].(object)["s"] != "kept" {
+		t.Fatal("release did not read the collected page", listed)
+	}
+	released(t, program, f.root, "block", "insert", id(1), "--type", "paragraph", "--text", "from the release", "--json")
+	exe, err := os.Executable()
+	must(t, err)
+	next := serveAt(t, f.root, exe, "")
+	v, err := next.owner.Read(t.Context(), id(1))
+	must(t, err)
+	blocks := v.Content["blocks"].(object)
+	if len(blocks) != 2 || blocks[id(50)] == nil || blocks[id(51)] != nil {
+		t.Fatal("release edit did not survive restart", blocks)
+	}
+	for key, block := range blocks {
+		want := "from the release"
+		if key == id(50) {
+			want = "kept"
+		}
+		if block.(object)["text"].(object)["s"] != want {
+			t.Fatal("unexpected text after restart", key)
+		}
+	}
+}
+
 // The counters stay right while the released build, which does not know them,
 // writes to a page and combines it.
 func TestTheReleasedBuildKeepsTheCountersRight(t *testing.T) {

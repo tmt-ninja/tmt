@@ -17,8 +17,8 @@ env -u TMUX -u TMUX_PANE go test ./internal/adapters/colab/serve -run '^$' \
 ```
 
 `BenchmarkPageGrowth` runs the same operations on a page whose visible content stays the same while its
-history grows to 4, 16 and 32 times that content: `private` (replaced text is dropped when the tail is
-combined), `shared` (it is kept) and `deleted` (text deleted within the last seven days). A cost that
+edits reach 4, 16 and 32 times that content. The `private` and link-shared `shared` fixtures drop
+replaced text when the tail is combined. The `deleted` fixture keeps blocks within the seven-day restore window. A cost that
 rises along the curve is paid for the past. Report it for a change to what a page stores or loads:
 
 ```sh
@@ -27,7 +27,8 @@ env -u TMUX -u TMUX_PANE go test ./internal/adapters/colab/serve -run '^$' \
 ```
 
 Building its pages takes two to four minutes, once with the variable set. The points differ in how much
-tail is not combined yet, so compare the same point before and after, not neighbours.
+tail is not combined yet, so compare the same point before and after. Use a fresh fixture directory
+for each revision when measuring a change to how the history itself is collected.
 
 The first run of a page builds it; the heavy one takes about a minute. The variable keeps the built
 pages, so two revisions are measured on the same bytes: without it each run builds its own. To
