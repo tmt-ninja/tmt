@@ -849,6 +849,9 @@ without membership. Core resolves the already recorded user, who appears as
 the actor. This exemption cannot select a seat or evaluate a rule. Unknown
 callers, explicit identity selection, agent panes, Remote network members and
 Remote devices receive no exemption.
+Local verification checks process ancestry without authenticating the
+caller, so a process running as the same OS user in an unbound terminal
+counts as the local human.
 
 Set, revert and delete require a nonblank reason and ifRevision (0 creates a
 new ID). Supply teamId to pin room identity. The optional display name is
