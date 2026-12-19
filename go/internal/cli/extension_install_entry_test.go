@@ -2242,6 +2242,8 @@ func TestStandaloneExtensionFirstInstallTmuxOfferMatchesNative(t *testing.T) {
 						archivePath, manifestPath := filepath.Join(dir, name), filepath.Join(dir, "dist-manifest.json")
 						must(os.WriteFile(archivePath, archive, 0600))
 						must(os.WriteFile(manifestPath, manifest, 0600))
+						// The signed record is an input, so it exists before the state is snapshotted.
+						clitest.SignArchiveRecord(archivePath, manifestPath)
 						return []string{"extension", "install", test.product, "--yes", "--channel", "stable",
 							"--prefix", prefix, "--archive", archivePath, "--manifest", manifestPath}
 					}
