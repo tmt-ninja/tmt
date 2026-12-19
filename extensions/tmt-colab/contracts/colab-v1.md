@@ -803,6 +803,44 @@ nor tunnel effects. Rename is validated and acknowledged without local
 presentation state. Other reserved paths reject; remote refuses the `/.tmt`
 subtree beneath browser mounts. There is no browser revocation route.
 
+### Single-user container
+
+The [image](../Dockerfile) runs the foreground Colab serve as UID/GID 10001 with the embedded
+app, Core CLI and Remote. One serve owns the volume under the existing serve lock. Storage and
+recovery use the local SQLite store and signed history. The transport stays on the owner socket
+and Remote's container-local loopback. There is no published port, external network binding,
+TLS or new user authentication (#8232). Use `docker exec` for owner operations. Anyone with
+control of the Docker daemon has owner access. This deployment requires a trusted host.
+
+Build from the checkout root on Linux with Docker, Go from `go/go.mod` and the repository's
+[Node and pnpm versions](../../../.github/actions/setup-tooling/action.yml).
+
+```sh
+(cd typescript && pnpm install --frozen-lockfile)
+sh extensions/tmt-colab/scripts/build-container.sh tmt-colab:local
+docker volume create colab-state
+docker run -d --name colab --network none --restart unless-stopped \
+  --mount type=volume,source=colab-state,target=/var/lib/tmt tmt-colab:local
+docker inspect --format '{{.State.Health.Status}}' colab
+```
+
+Wait for `healthy` before using `docker exec colab tmt colab ls --json`. The probe asks the
+live owner to read the catalog through its private socket and discards the reply. It checks
+local readiness only. Docker reports a failed probe as unhealthy. The restart policy acts
+on process exit. Check Remote separately with `docker exec colab tmt remote status --json`.
+
+**The volume holds the keys beside the store** (#8228). Colab keeps its existing sealing,
+but a volume copy includes the keys needed to read the data. Encrypt the host storage and
+backups. Mount the whole volume, including `data/colab/owner.key`, `space.db`, its journal
+files and Remote state. Back up the stopped volume with ownership and permissions intact.
+To replace the container, run `docker stop -t 90 colab` and `docker rm colab`, then repeat
+the run command with the same named volume. A fresh volume creates a different space.
+
+After a crash, startup reopens the store. On access, the page owner verifies signed history
+and can rebuild a missing decoded view with the isolated child. The [Linux CI check](../scripts/container-recovery.mjs)
+replaces a killed container on its original volume, then repeats with the test page's optional
+view removed. Both recoveries must preserve the space, page, revision and blocks and accept edits.
+
 ### Implemented mounted browser assets (#1253)
 
 The foreground executable selects optional `serve --app-dir <absolute directory>`

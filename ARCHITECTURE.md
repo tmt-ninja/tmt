@@ -232,9 +232,9 @@ Remote mounts Colab over an owner-only socket and owns Host/Origin checks, pairi
 and grants. Colab owns content admission and sealing. It uses only public Core and
 Remote interfaces. Dependency guards live in `go/internal/archtest`. Decoder isolation
 is tested in `go/internal/adapters/colabdecoder`. The model in `go/internal/colabmodel`
-reads the frozen wire vectors. The release command in
-`go/cmd/tmt-colab` uses `internal/adapters/colab/serve` for the socket, registration,
-sync and Remote lifecycle.
+reads the frozen wire vectors. `go/cmd/tmt-colab` uses `internal/adapters/colab/serve`
+for the socket, registration, sync and Remote lifecycle. The [single-user container](extensions/tmt-colab/contracts/colab-v1.md#single-user-container)
+keeps one serve per volume, its owner socket and Remote's loopback binding.
 One writer commits the capacity-triggered cut, edit and bounded recovery receipt together.
 The Go `internal/adapters/storage/colabstore` uses the same extension-owned
 `space.db`, migration versions, private layout and pre-upgrade backup names.
