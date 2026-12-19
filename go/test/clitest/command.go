@@ -45,6 +45,7 @@ func CachedBuild(ctx context.Context, pkg string, flags ...string) (string, erro
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
+	flags = rehearsalBuildFlags(pkg, flags)
 	key := strings.Join(append([]string{pkg}, flags...), "\x00")
 	build := sync.OnceValues(func() (string, error) {
 		dir, err := os.MkdirTemp(buildRoot, "build-")
@@ -180,6 +181,7 @@ func guard(cmd *exec.Cmd) error {
 		if err := refuseHostedOnlyRow(cmd.Args[1:]); err != nil {
 			return err
 		}
+		signArchiveRecord(cmd.Args[1:])
 	}
 	cmd.Env = env
 	return nil
@@ -197,6 +199,7 @@ func RunSpec(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded, error)
 	if err := refuseHostedOnlyRow(spec.Args); err != nil {
 		return ports.Bounded{}, err
 	}
+	signArchiveRecord(spec.Args)
 	spec.Env = env
 	return (process.Runner{}).Run(ctx, spec)
 }
