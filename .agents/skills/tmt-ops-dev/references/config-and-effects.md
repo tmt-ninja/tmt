@@ -13,10 +13,11 @@ board-only home/meter/`usage.*` data.
 - Core executable discovery refuses `TMT_EXECUTABLE` or the first `tmt` on PATH when
   it names the running Squad executable, including symbolic and hard links. This
   rejects direct recursive configuration loading; select the Core `tmt` executable instead.
-  Bootstrap config discovery sets `TMT_OPS_CONFIG_LOOKUP=1` only on its Core
-  `config show --json` child. An inherited marker refuses another bootstrap spawn
-  with `SQUAD_CORE_UNAVAILABLE`, bounding indirect launchers too. Ordinary Core/API
-  calls and hook dispatch retain their existing policy; the parent environment is unchanged.
+  Bootstrap config discovery sets `TMT_OPS_CONFIG_LOOKUP=1` on its Core
+  `config show --json` child or the [reminder session](data-and-state.md#staleness-and-reminders)
+  that reads `board.config`. An inherited marker refuses another bootstrap spawn
+  with `SQUAD_CORE_UNAVAILABLE` or a silent reminder. Ordinary API sessions and the
+  parent environment are unchanged.
 - `Config::write` owns format-preserving replacement for the legacy `me`/`me_id` removal, tab order, board
   views, theme bases and settings edits. It checks the original bytes, edits a cloned
   document, skips unchanged bytes and assigns the new document only after successful

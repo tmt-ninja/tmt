@@ -35,8 +35,11 @@ func (c *Core) runSession(stop func() bool) (*runSession, *SquadError) {
 }
 
 func (c *Core) openAPIChannel(deadline time.Time, stop func() bool) (*invoke.LineChannel, *invoke.Error) {
-	return invoke.StartLineChannel(invoke.LineChannelOptions{Program: c.executable, Args: []string{"api", "--session"},
-		Deadline: deadline, MaxFrameBytes: coreOutputLimit}, stop)
+	options := invoke.LineChannelOptions{Program: c.executable, Args: []string{"api", "--session"}, Deadline: deadline, MaxFrameBytes: coreOutputLimit}
+	if !c.deadline.IsZero() {
+		options.Launch = invoke.LaunchOptions{Group: invoke.InheritCallerGroup, Environment: configLookupEnvironment()}
+	}
+	return invoke.StartLineChannel(options, stop)
 }
 
 func (s *runSession) close() {

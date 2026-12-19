@@ -189,10 +189,15 @@ func (s *Squad) Members(core *Core, metadata bool) ([]*Member, *SquadError) {
 
 // RosterSnapshot reads rooms.roster: the room and its members.
 func (s *Squad) RosterSnapshot(core *Core, metadata bool) ([]*Member, any, *SquadError) {
+	return s.rosterSnapshot(core, s.RoomID, metadata)
+}
+
+// A name lookup resolves the room and its roster in one Core read.
+func (s *Squad) rosterSnapshot(core *Core, room string, metadata bool) ([]*Member, any, *SquadError) {
 	prefix := s.Prefix()
-	input := Obj("room", s.RoomID, "metadataPrefix", prefix)
+	input := Obj("room", room, "metadataPrefix", prefix)
 	if metadata {
-		input = Obj("room", s.RoomID)
+		input = Obj("room", room)
 	}
 	roster, err := core.API("rooms.roster", input)
 	if err != nil {

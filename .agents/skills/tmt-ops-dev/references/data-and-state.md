@@ -208,10 +208,11 @@ skill (`extensions/tmt-ops/skills/tmt-ops/SKILL.md`).
   through 24 hours.
 - `reminder` consumes the generic consented `context_v1` callback at SessionStart and
   prompt submission, never Stop. A cache-only gate exits before core calls or room locks
-  for cold/off/fresh/claimed/non-lead cases. A warm candidate uses public config and room
-  commands to validate its root and room UUID, then `observe::Mode::Reminder` reads only
-  the roster, notes and bounded room history; the roster must independently establish the
-  callback identity as the sole lead. It runs no providers, presence probes or inbox
+  for cold/off/fresh/claimed/non-lead cases. Warm candidates share a single `tmt api --session` through
+  shutdown. `board.config` validates the config path. Under the cache lock,
+  `rooms.roster` resolves the exact squad name and the returned room UUID must
+  match the cached room before reading notes and bounded room history. The roster
+  must independently establish the callback identity as the sole lead. It runs no providers, presence probes or inbox
   overlays. `staleness` publishes per-generation claims under the same lock before
   returning a summary, and `reminder` states all claims as names/counts in one sanitized
   line.
