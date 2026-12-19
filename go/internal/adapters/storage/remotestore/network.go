@@ -11,23 +11,6 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/remoteprotocol"
 )
 
-// The v1 opener rejects later ledger numbers and uses positional inserts
-// into members. Keep optional attributes in a one-to-one extension of that
-// row so a rollback can still start and pair loopback devices.
-const networkSchema = `
-CREATE TABLE IF NOT EXISTS network_binding(singleton INTEGER PRIMARY KEY CHECK(singleton=1),origin TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS network_members(
- remote_id TEXT NOT NULL, member_id TEXT PRIMARY KEY,
- kind TEXT NOT NULL CHECK(kind IN ('person','agent')), owner_member_id TEXT REFERENCES network_members(member_id),
- CHECK((kind='agent')=(owner_member_id IS NOT NULL)),
- FOREIGN KEY(remote_id,member_id) REFERENCES members(remote_id,member_id));
-CREATE TABLE IF NOT EXISTS invites(
- invite_id TEXT PRIMARY KEY, member_id TEXT NOT NULL REFERENCES network_members(member_id),
- kind TEXT NOT NULL CHECK(kind IN ('browser','cli')), secret_hash BLOB UNIQUE NOT NULL CHECK(length(secret_hash)=32),
- expires_at_ms INTEGER NOT NULL, used_at_ms INTEGER, created_by TEXT NOT NULL,
- origin TEXT NOT NULL, confirm INTEGER NOT NULL, approved_key BLOB, replace_id TEXT, claimed_id TEXT REFERENCES grants(client_id));
-`
-
 const (
 	DevicesPerMember     = 5
 	InviteLifetime       = 24 * time.Hour
