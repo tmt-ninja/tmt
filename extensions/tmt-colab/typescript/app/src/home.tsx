@@ -169,7 +169,7 @@ export function Home() {
   const theme = useSyncExternalStore(subscribeTheme, getTheme, () => 'light' as const);
   const phone = useMedia('(max-width: 760px)');
   const space = workFrameRoute.useLoaderData();
-  const { transport, space: spaceId } = rootRoute.useRouteContext();
+  const { transport, space: spaceId, managedList } = rootRoute.useRouteContext();
   const shortcutRequest = useContext(ShortcutMenuRequestSlot);
   const routeSearch = homeRoute.useSearch();
   const projectNames = projectCounts(space.pages, space.projects).map((project) => project.name);
@@ -625,6 +625,13 @@ export function Home() {
   // The list owns the dialog even when a refreshed list no longer contains its page.
   const [managedPage, setManagedPage] = useState<Pick<PageSummary, 'id' | 'title'>>();
   const managedReturn = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (!managedPage) return;
+    managedList.current = space;
+    return () => {
+      managedList.current = undefined;
+    };
+  }, [managedList, managedPage, space]);
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
   // Only pages the list shows count: a filter, a tab or a refresh drops the rest from the selection.
   const chosen = port ? pages.filter((page) => selectedIds.has(page.id)) : [];
