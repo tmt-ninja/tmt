@@ -260,8 +260,6 @@ export async function mountedTransport(
                 archived: policy.archived,
                 retentionDays: policy.retentionDays,
                 lastUpdateAtMs: policy.lastUpdateAtMs,
-                expiresAtMs: policy.expiresAtMs,
-                warnings: policy.warnings,
                 projects: page.projects,
                 workNumber: page.workNumber,
                 ...(page.pinned ? { pinned: true } : {}),

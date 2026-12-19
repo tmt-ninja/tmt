@@ -263,7 +263,7 @@ active rows. Each row shows a relative update time with an absolute local date
 in its tooltip, and Private, Shared or Archived. Missing and out-of-range times
 show `Update time unknown` without a date or `time` element. On compact screens,
 metadata sits beneath the title. The Actions disclosure contains Details, full
-page ID, the shared expiry hint and Manage page. The index uses window scrolling;
+page ID, the retention setting and Manage page. The index uses window scrolling;
 only the header stays fixed. Neither titles nor retention hints grant access.
 
 The browser window scrolls the author page. `renderer.ts` initially sizes the

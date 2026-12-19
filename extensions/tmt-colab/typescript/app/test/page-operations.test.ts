@@ -12,8 +12,6 @@ const page = (n: number, title = `Page ${n}`) =>
     archived: false,
     lastUpdateAtMs: 0,
     retentionDays: 30,
-    expiresAtMs: null,
-    warnings: [],
   }) as PageSummary;
 
 /** A port whose steps run in order and record what they were given. */

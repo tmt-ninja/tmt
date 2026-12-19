@@ -24,8 +24,6 @@ const view: ManagementView = {
     retentionDays: 30,
     deleted: false,
     lastUpdateAtMs: null,
-    expiresAtMs: null,
-    warnings: [],
   },
   root: 'A'.repeat(43),
   revision: '1',

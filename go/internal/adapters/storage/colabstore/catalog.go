@@ -24,7 +24,7 @@ type ProjectPins struct {
 	Automatic bool     `json:"automatic"`
 }
 type CatalogPage struct {
-	// The CLI combines these with space settings. Cloud expiry is independent.
+	// The CLI combines these with space settings for auto-archive.
 	Activity       *int64          `json:"-"`
 	RetentionSet   bool            `json:"-"`
 	ComputedStatus json.RawMessage `json:"computedStatus,omitempty"`
@@ -34,8 +34,6 @@ type CatalogPage struct {
 	Revision        string          `json:"revision,omitempty"`
 	ContentRevision string          `json:"contentRevision,omitempty"`
 
-	Expires  *int64   `json:"expiresAtMs"`
-	Warnings []string `json:"warnings"`
 	Projects []string `json:"projects"`
 	Title    string   `json:"title,omitempty"`
 	Pinned   bool     `json:"pinned,omitempty"`
@@ -104,15 +102,10 @@ func (s *Store) Catalog(ctx context.Context, key *Keyring) (*Catalog, error) {
 			return nil, err
 		}
 	}
-	var cloud bool
-	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM cloud_page_rows)").Scan(&cloud); err != nil {
-		return nil, err
-	}
-	now := s.now().UnixMilli()
 	pins := map[string]int64{}
 	recent := map[string]int64{}
-	rows, err := tx.QueryContext(ctx, `SELECT p.page,p.epoch,p.last_update_at_ms,p.last_activity_at_ms,cloud.expires_at_ms,pin.seq,COALESCE(w.prefix||'-'||w.n,''),COALESCE(t.progress,''),COALESCE(t.title,''),p.history_reclaimed_at_ms
-FROM pages p LEFT JOIN cloud_page_rows cloud ON p.page=cloud.page AND p.epoch=cloud.epoch
+	rows, err := tx.QueryContext(ctx, `SELECT p.page,p.epoch,p.last_update_at_ms,p.last_activity_at_ms,pin.seq,COALESCE(w.prefix||'-'||w.n,''),COALESCE(t.progress,''),COALESCE(t.title,''),p.history_reclaimed_at_ms
+FROM pages p
 LEFT JOIN page_titles t ON t.page=p.page AND length(CAST(t.title AS BLOB))<=512
 LEFT JOIN page_pins pin ON pin.page=p.page LEFT JOIN work_numbers w ON w.item=p.page
 ORDER BY p.page LIMIT 1001`)
@@ -121,10 +114,10 @@ ORDER BY p.page LIMIT 1001`)
 	}
 	defer rows.Close()
 	for rows.Next() {
-		p := CatalogPage{Warnings: []string{}}
+		var p CatalogPage
 		var pin *int64
 		var title, at string
-		if err = rows.Scan(&p.ID, &p.Epoch, &p.Updated, &p.Activity, &p.Expires, &pin, &p.WorkNumber, &at, &title, &p.Reclaimed); err != nil {
+		if err = rows.Scan(&p.ID, &p.Epoch, &p.Updated, &p.Activity, &pin, &p.WorkNumber, &at, &title, &p.Reclaimed); err != nil {
 			return nil, err
 		}
 		if !colabmodel.ValidGeneratedID(p.ID) || len(c.All) >= 1000 {
@@ -173,12 +166,6 @@ ORDER BY p.page LIMIT 1001`)
 		}
 		if p.Projects, err = catalogNames(ctx, tx, "SELECT project FROM page_projects WHERE page=? ORDER BY project", p.ID); err != nil {
 			return nil, err
-		}
-		switch {
-		case p.Expires == nil && p.Retention != nil && cloud || p.Expires != nil && *p.Expires <= now:
-			p.Warnings = append(p.Warnings, "not-in-cloud")
-		case p.Expires != nil && *p.Expires-now <= 7*86400000:
-			p.Warnings = append(p.Warnings, "expires-soon")
 		}
 		if !p.Archived {
 			if pin != nil {

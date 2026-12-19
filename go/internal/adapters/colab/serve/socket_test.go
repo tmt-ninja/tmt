@@ -502,6 +502,9 @@ func TestListedTitleRequiresCurrentVerifiedProgress(t *testing.T) {
 		tokens = tokens[:0]
 		c := settle(func() colabstore.Catalog {
 			raw := f.request(t, "GET", "/api/pages", nil, device(t, 4), 200)
+			if bytes.Contains(raw, []byte(`"expiresAtMs":`)) || bytes.Contains(raw, []byte(`"warnings":`)) {
+				t.Fatal("retired cloud fields in page discovery")
+			}
 			var c colabstore.Catalog
 			must(t, json.Unmarshal(raw, &c))
 			tokens = append(tokens, c.Token)

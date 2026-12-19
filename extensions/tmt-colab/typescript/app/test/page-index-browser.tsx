@@ -18,8 +18,6 @@ function page(index: number, changes: Partial<PageSnapshot> = {}): PageSnapshot 
     source: '<h1>Local page fixture</h1>',
     lastUpdateAtMs: indexNow - index * 60000,
     retentionDays: 30,
-    expiresAtMs: null,
-    warnings: [],
     ...changes,
   };
 }

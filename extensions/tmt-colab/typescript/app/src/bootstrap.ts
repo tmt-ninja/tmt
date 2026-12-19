@@ -21,7 +21,7 @@ import { QUESTION_AGENT_POINTS, QUESTION_LIMIT, QUESTION_TITLE_POINTS } from './
 import { validateRegisteredAgent } from './question-registry.js';
 import type { Projection } from './fold-protocol.js';
 
-import type { ExpiryInfo } from './expiry.js';
+import type { RetentionInfo } from './expiry.js';
 
 /** Project limits; `limits.rs` and the contract's Projects section hold the same numbers. */
 export const PROJECT_POINTS = 32;
@@ -257,7 +257,7 @@ function todoWorkItem(value: unknown): void {
       (!('ask' in item) || TODO_ASKS.some((state) => state === item.ask)),
   );
 }
-export interface PageInfo extends ExpiryInfo {
+export interface PageInfo extends RetentionInfo {
   ticketRepository?: string;
   /** An owner-local audit of the last capacity-triggered history discard. */
   historyReclaimedAtMs?: number;
@@ -592,8 +592,6 @@ export async function discover(
       'archived',
       'retentionDays',
       'lastUpdateAtMs',
-      'expiresAtMs',
-      'warnings',
       'projects',
       ...(page !== null && typeof page === 'object' && 'historyReclaimedAtMs' in page
         ? ['historyReclaimedAtMs']
@@ -657,16 +655,9 @@ export async function discover(
       page.retentionDays === null ||
         (Number.isSafeInteger(page.retentionDays) && Number(page.retentionDays) > 0),
     );
-    for (const key of ['lastUpdateAtMs', 'expiresAtMs'])
-      requireValue(
-        page[key] === null || (Number.isSafeInteger(page[key]) && Number(page[key]) >= 0),
-      );
     requireValue(
-      Array.isArray(page.warnings) &&
-        page.warnings.length <= 1 &&
-        page.warnings.every(
-          (w) => typeof w === 'string' && ['expires-soon', 'not-in-cloud'].includes(w),
-        ),
+      page.lastUpdateAtMs === null ||
+        (Number.isSafeInteger(page.lastUpdateAtMs) && Number(page.lastUpdateAtMs) >= 0),
     );
     // Projects are display-only text from the owner store; the owner enforces the full grammar, the
     // browser only refuses what it could not render safely or what the store never writes.

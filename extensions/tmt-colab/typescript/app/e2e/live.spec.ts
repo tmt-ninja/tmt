@@ -192,8 +192,6 @@ async function wire(
             archived: false,
             retentionDays: 30,
             lastUpdateAtMs: null,
-            expiresAtMs: null,
-            warnings: [],
             projects: [],
           },
         ],

@@ -242,9 +242,13 @@ IDs are never reused. A removed case leaves a gap.
   1. Open About on a canvas page with an original author and a different publisher. Compare
      with an older page without a known author.
   2. Check the layout and reason, change count, recent bytes and stored size when measured.
-  3. Compact a page and inspect the remaining usage. Repeat with changes on another device and
+  3. Compare the list menu and About for a 30-day page and one kept forever, in both themes
+     at desktop and phone widths. Check the last edit in Details.
+  4. Compact a page and inspect the remaining usage. Repeat with changes on another device and
      after an interrupted request.
 - **Expected:** Author and publisher stay distinct. Missing authors are identified as unknown.
+  Both surfaces show the same retention setting without a cloud countdown or warning.
+  The last edit stays readable and the controls fit at both widths.
   Only canvas shows a reason. The result explains what can still be combined on another device.
   A still-full page offers export and an interrupted request offers another attempt.
 

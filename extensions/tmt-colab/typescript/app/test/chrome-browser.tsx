@@ -99,9 +99,7 @@ export async function mount(screen: Screen, failure: RecoveryFailure = 'uncertai
         sharing: 'private',
         archived: screen === 'archived',
         retentionDays: 30,
-        expiresAtMs: null,
         lastUpdateAtMs: null,
-        warnings: [],
       }),
     );
     const transport = localTransport('Studio pages', pages);
