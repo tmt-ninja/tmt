@@ -8,9 +8,7 @@ import { AgentChip, AgentList, agentSentence } from './agent-chip.js';
 import type { AnchorPosition } from '../renderer.js';
 import type { ComposerConnectionPresentation } from '../router.js';
 import { AttachButton } from '../attachment-tray.js';
-import { askedMessageIds } from '../answer-batch.js';
 import type { AskBinding, PageAsk } from '../ask-panel.js';
-import { sameMessageIds } from '../ask-records.js';
 import { CommentSendFailures } from '../comment-send-failures.js';
 import { recipientId, MESSAGE_RECIPIENT_LIMIT } from '../message-recipient.js';
 import { answerOf, draftOf, type Question, type QuestionGroup } from '../questions.js';
@@ -85,8 +83,8 @@ export function QuestionGroupCard({
     recipients,
     setRecipientState,
     error,
-    failures,
-    setFailures,
+    undelivered,
+    settleFailure,
     sending,
     directory,
     retryDirectory: retry,
@@ -416,26 +414,10 @@ export function QuestionGroupCard({
       )}
       {error && <p role="alert">{error}</p>}
       <CommentSendFailures
-        failures={failures.filter(
-          (failure) =>
-            !asks.some(
-              (record) =>
-                record.agent === failure.recipient.agent &&
-                record.machine === failure.recipient.machine &&
-                sameMessageIds(record.messageIds ?? [], askedMessageIds(failure.input)),
-            ),
-        )}
+        failures={undelivered}
         binding={ask}
         blocked={disabled}
-        settled={(failure, outcome) =>
-          setFailures((previous) =>
-            outcome.adopted === true
-              ? previous.filter((item) => item !== failure)
-              : outcome.adopted === false
-                ? previous
-                : previous.map((item) => (item === failure ? { ...item, uncertain: true } : item)),
-          )
-        }
+        settled={settleFailure}
       />
     </div>
   );
@@ -610,7 +592,7 @@ export function QuestionGroupCard({
                     </div>
                   );
                 })}
-                {!sendable && (error || failures.length > 0) && footer}
+                {!sendable && (error || undelivered.length > 0) && footer}
               </QuestionAnswerCard>,
             )}
           </Fragment>

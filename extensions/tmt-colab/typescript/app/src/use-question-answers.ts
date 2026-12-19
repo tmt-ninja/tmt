@@ -3,7 +3,7 @@ import { type SetStateAction, useEffect, useRef, useState, useSyncExternalStore 
 import { AnswerFiles } from './answer-files.js';
 import { text } from './strings.js';
 import { askedForm } from './question-form.js';
-import { sendAnswers, type BatchAnswer } from './answer-batch.js';
+import { askedMessageIds, sendAnswers, type BatchAnswer } from './answer-batch.js';
 import type { AskAgainInput } from './ask-again.js';
 import type { AskBinding, PageAsk } from './ask-panel.js';
 import { sameMessageIds } from './ask-records.js';
@@ -181,6 +181,25 @@ export function useQuestionAnswers({
   const failures = block.failures;
   const setFailures = (value: SetStateAction<MessageSendFailure[]>) =>
     updateBlock('failures', value);
+  // An admitted Ask for the same comments and recipient replaces the failure it retried.
+  const undelivered = failures.filter(
+    (failure) =>
+      !asks.some(
+        (record) =>
+          record.agent === failure.recipient.agent &&
+          record.machine === failure.recipient.machine &&
+          sameMessageIds(record.messageIds ?? [], askedMessageIds(failure.input)),
+      ),
+  );
+  /** What an explicit retry came to: adopted, not sent after all, or unknown (never sent again). */
+  const settleFailure = (failure: MessageSendFailure, outcome: { adopted?: boolean }) =>
+    setFailures((previous) =>
+      outcome.adopted === true
+        ? previous.filter((item) => item !== failure)
+        : outcome.adopted === false
+          ? previous
+          : previous.map((item) => (item === failure ? { ...item, uncertain: true } : item)),
+    );
   const [sending, setSending] = useState<readonly string[]>([]);
   const busy = useRef(false);
   const { directory, retry } = useAgentDirectory(ask);
@@ -435,8 +454,8 @@ export function useQuestionAnswers({
     recipients,
     setRecipientState,
     error,
-    failures,
-    setFailures,
+    undelivered,
+    settleFailure,
     sending,
     directory,
     retryDirectory: retry,

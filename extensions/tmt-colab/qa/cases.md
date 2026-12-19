@@ -158,6 +158,19 @@ IDs are never reused. A removed case leaves a gap.
 - **Expected:** The answer appears once in its row. No pending mark flashes during the send or
   after confirmation, and the row stays in place.
 
+### QA-026 Ask again when an answer did not reach its agent
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. Open a page of blocks with two questions for an agent. Answer the first while the page's
+     connection is being cut, until the answer is recorded but the agent is not asked.
+  2. Use Ask again under that question. Repeat in the other theme and on a narrow screen.
+  3. On the second question, let the delivery fail again, then change the answer.
+- **Expected:** The notice under the question names the agent and says Not delivered. Ask again
+  reaches the agent once, adds no second answer, and the notice leaves. After a change, only the
+  answer on show can be asked again. An unconfirmed delivery offers no resend.
+
 ## Work, page lists and Design
 
 ### QA-013 Follow a filtered list link
