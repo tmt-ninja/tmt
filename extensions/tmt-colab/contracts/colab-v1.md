@@ -1975,6 +1975,18 @@ reverting, CLI and browser confirmation show how many blocks will be removed; th
 `--yes` when that count is nonzero. CLI and browser conversion confirmation name the empty result
 and retained source. An agent may rebuild the content using the block commands.
 
+### One owner and stored changes (#8101)
+
+One process at a time owns a space. It MUST take the exclusive `serve.lock` before it opens the store and
+hold it until the store is closed; a second one is refused and changes nothing. A command that writes while
+no serve runs takes the same lock. Inside that process each page has one owner, which makes its edits in
+order. A change and the receipt that answers its retry are one transaction, and the answer is sent only
+after that transaction is stored. What the process keeps in memory is a copy of stored state, never the only
+one. Any other store or lock MUST keep all of this.
+
+The lock is a file lock. A data folder therefore belongs on a local disk, for one serve at a time. Network
+file systems are untested and not supported.
+
 ## Decoder isolation, compaction and limits
 
 The separate local-byte accounting and conservative cleanup estimate do not replace write admission

@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -431,6 +432,30 @@ func TestAServiceReplacementFinishesAnAdmittedSaveBeforeClosingTheSocket(t *test
 	must(t, err)
 	if out == nil || out.Status != "committed" {
 		t.Fatal("missing durable receipt")
+	}
+}
+
+// One process owns a space: a second serve is refused before it opens the store,
+// and the first goes on.
+func TestASecondServeIsRefusedWhileOneOwnsTheSpace(t *testing.T) {
+	f := start(t)
+	f.create(t)
+	f.register(t, 4)
+	exe, err := os.Executable()
+	must(t, err)
+	// The key is read between the lock and the store, so without it a serve that
+	// passed the lock fails in another way.
+	key := filepath.Join(f.root, "colab", "owner.key")
+	must(t, os.Rename(key, key+".away"))
+	if _, err = Bind(t.Context(), f.root, exe, nil); !errors.Is(err, colabstore.ErrAlreadyServing) {
+		t.Fatal("a second serve", err)
+	}
+	must(t, os.Rename(key+".away", key))
+	c := f.dial(t, 4, "colab-commit-position-v1")
+	source := []byte("still here")
+	f.send(t, c, "save", object{"operationId": id(25), "baseSha256": digest([]byte("first")), "sourceSha256": digest(source), "source": encode(source)})
+	if got := receive(t, c, "saveresult"); got["state"] != "committed" {
+		t.Fatal(got)
 	}
 }
 

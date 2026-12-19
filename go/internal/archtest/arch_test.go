@@ -211,6 +211,108 @@ func TestOpsSQLiteBoundary(t *testing.T) {
 	}
 }
 
+const colabStore = "internal/adapters/storage/colabstore"
+
+func importsSQL(f file) bool {
+	return slices.ContainsFunc(f.imports, func(imp string) bool {
+		return under(imp, "database/sql") || under(imp, "modernc.org/sqlite") || under(imp, module+"/"+sqliteOpenPackage)
+	})
+}
+
+// Colab's data has one place that speaks SQL: its store. Neither a package
+// that uses the store nor one that such a package imports may go around it.
+// The other stores and extstate own their own databases.
+func TestOnlyTheColabStoreUsesSQL(t *testing.T) {
+	files := slices.DeleteFunc(load(t), func(f file) bool { return f.test })
+	near := map[string]bool{}
+	for _, f := range files {
+		if slices.Contains(f.imports, module+"/"+colabStore) {
+			near[f.pkg] = true
+		}
+	}
+	if !near["internal/adapters/colab/serve"] || !near["internal/adapters/colab/page"] {
+		t.Fatal("the serve and the page code no longer use the store", near)
+	}
+	for _, f := range files {
+		if slices.Contains(f.imports, module+"/"+colabStore) {
+			for _, imp := range f.imports {
+				if target, internal := internalOf(imp); internal {
+					near[target] = true
+				}
+			}
+		}
+	}
+	for _, f := range files {
+		if near[f.pkg] && !under(f.pkg, "internal/adapters/storage") && f.pkg != sqliteOpenPackage && !under(f.pkg, "internal/extstate") && importsSQL(f) {
+			t.Errorf("%s uses SQL beside the Colab store", f.path)
+		}
+	}
+}
+
+// opensColabStore names the functions of a file that refer to the store's Open.
+func opensColabStore(t *testing.T, source []byte) (openers []string) {
+	t.Helper()
+	tree, err := parser.ParseFile(token.NewFileSet(), "", source, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := ""
+	for _, spec := range tree.Imports {
+		if spec.Path.Value == strconv.Quote(module+"/"+colabStore) {
+			name = "colabstore"
+			if spec.Name != nil {
+				name = spec.Name.Name
+			}
+		}
+	}
+	if name == "" {
+		return nil
+	}
+	for _, decl := range tree.Decls {
+		in := "a declaration"
+		if fn, ok := decl.(*ast.FuncDecl); ok {
+			in = fn.Name.Name
+		}
+		for node := range ast.Preorder(decl) {
+			if sel, ok := node.(*ast.SelectorExpr); ok && sel.Sel.Name == "Open" {
+				if x, ok := sel.X.(*ast.Ident); ok && x.Name == name {
+					openers = append(openers, in)
+				}
+			}
+		}
+	}
+	return openers
+}
+
+// openOwner takes the serve lock first, so a store opened there has one owner.
+func TestTheColabStoreIsOpenedInOnePlace(t *testing.T) {
+	var found []string
+	for _, f := range load(t) {
+		if f.test || !slices.Contains(f.imports, module+"/"+colabStore) {
+			continue
+		}
+		source, err := os.ReadFile(f.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, in := range opensColabStore(t, source) {
+			found = append(found, f.pkg+"/"+filepath.Base(f.path)+" "+in)
+		}
+	}
+	if !slices.Equal(found, []string{"internal/adapters/colab/serve/server.go openOwner"}) {
+		t.Error("the Colab store is opened in", found)
+	}
+	for source, want := range map[string][]string{
+		"import \"%s\"\nfunc a() { colabstore.Open() }":        {"a"},
+		"import s \"%s\"\nvar open = s.Open":                   {"a declaration"},
+		"import \"%s\"\nfunc a() { colabstore.OpenKeyring() }": nil,
+	} {
+		if got := opensColabStore(t, []byte("package p\n"+strings.Replace(source, "%s", module+"/"+colabStore, 1))); !slices.Equal(got, want) {
+			t.Errorf("%s: %v", source, got)
+		}
+	}
+}
+
 func TestLayerRules(t *testing.T) {
 	for _, f := range load(t) {
 		for _, imp := range f.imports {

@@ -550,6 +550,13 @@ group and socket after stop.
   seconds (`store::BUSY`) for another connection. `Keyring` publishes the owner seed create-only; an existing wrong-length key
   fails closed (`COLAB_KEY_INVALID`) and is never replaced. The seed never leaves
   `Keyring`; callers ask it to sign or seal.
+- Storage and ownership each have one place, so either can be replaced later: only `colabstore` uses
+  SQL, and only `openOwner` (`serve/server.go`) opens it, after `AcquireServeLock`. `go/internal/archtest`
+  guards both, and the [contract](../../../../extensions/tmt-colab/contracts/colab-v1.md#one-owner-and-stored-changes-8101)
+  states what a replacement must keep. There is no interface until a second store is built. A server
+  database would take `colabstore`'s place and file storage the place of Remote's attachment files. Several
+  serves on one database would need a lease with a number that grows with each owner, checked by the store
+  inside every write transaction, so that a serve that lost the lease cannot write (#8232).
 - `space.db` schemas are append-only (the store schema): 1 ciphertext (pages, streams,
   receipts, checkpoints), 2 owner authority (membership log, recipients, devices, epoch
   secrets, wraps, `owner_operations`), 3 `device_registrations`, 4 `baselines`,
