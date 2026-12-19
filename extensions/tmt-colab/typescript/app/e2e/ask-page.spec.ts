@@ -1,3 +1,4 @@
+import { fixturePage, resetAskPage, runAsk as run } from './ask-fixture.js';
 import { headerHeight } from './tokens.js';
 import {
   backToComments,
@@ -9,50 +10,15 @@ import {
 import { pageAction, chatAction } from '../test/page-actions.js';
 import { expect, test, type Page } from '@playwright/test';
 import { servePageRuntime } from './page-runtime.js';
-import { capturePath } from './captures.js';
+import { captureForReview, capturePath } from './captures.js';
 import { text } from '../src/strings.js';
 import { destination, id } from '../test/ask-fixtures.js';
 import { topmostAtViewerCorner } from '../test/layer-order.js';
-const fixture = '/test/ask-page-browser.tsx';
-test.beforeEach(async ({ page }) => {
-  // This fixture owns the only app root; do not also start the preview app.
-  await page.route('**/src/main.tsx', (route) =>
-    route.fulfill({
-      contentType: 'text/javascript',
-      body: '',
-    }),
-  );
-});
-async function run(page: Page, method: string, argument?: unknown) {
-  return page.evaluate(
-    async ({ fixture, method, argument }) => (await import(fixture))[method](argument),
-    { fixture, method, argument },
-  );
-}
 /** Pages of tests whose cases run as steps, each case with one load. */
 const stepped = new WeakSet<Page>();
-/** Loads the app, or in a stepped test after its first case, resets the loaded page for the next
- * fixture mount. */
 async function load(page: Page) {
-  // A test that runs its cases as steps loads the page once; each case's fixture mount then replaces the
-  // fixture's root, router and Remote double in place, with what a new tab would have: no stored
-  // records (local, session or device storage), no selection or hover, no explicit theme, at the
-  // top. Fixture module state the remount does not replace is listed in the PR (#7705).
-  if (stepped.has(page) && page.url() !== 'about:blank') {
-    await page.mouse.move(0, 0);
-    await page.evaluate(async () => {
-      localStorage.clear();
-      sessionStorage.clear();
-      await new Promise<void>((resolve, reject) => {
-        const request = indexedDB.deleteDatabase('tmt-colab');
-        request.onsuccess = () => resolve();
-        request.onerror = () => reject(request.error);
-      });
-      getSelection()?.removeAllRanges();
-      window.scrollTo(0, 0);
-      delete document.documentElement.dataset.theme;
-    });
-  } else await page.goto('/');
+  if (stepped.has(page)) await resetAskPage(page);
+  else await page.goto(fixturePage);
 }
 async function mount(page: Page) {
   await load(page);
@@ -161,28 +127,29 @@ test('Chat shows held, pending, replied and display-only reply timeout without c
   await expect(status).toHaveText('Waiting for approval');
   await expect(entry.getByTestId('ask-state')).toHaveCount(0);
   const retained = await placeholder.elementHandle();
-  await page.screenshot({ path: '/tmp/1730-390-dark-held.png' });
+  if (captureForReview) await page.screenshot({ path: capturePath('1730-390-dark-held.png') });
   await run(page, 'pending');
   await expect(entry).toHaveAttribute('data-ledger-state', 'accepted');
   await expect(status).toHaveText('Agent 1 is working on a reply');
   await expect(entry.getByTestId('ask-state')).toHaveCount(0);
   expect(await placeholder.evaluate((node, original) => node === original, retained)).toBe(true);
-  await page.screenshot({ path: '/tmp/1730-390-dark-waiting.png' });
+  if (captureForReview) await page.screenshot({ path: capturePath('1730-390-dark-waiting.png') });
   await page.clock.fastForward(2 * 60 * 60 * 1000 + 1);
   await expect(entry).toHaveAttribute('data-ledger-state', 'accepted');
   await expect(status).toHaveText('Agent 1 is working on a reply');
   expect(await placeholder.evaluate((node, original) => node === original, retained)).toBe(true);
-  await page.screenshot({ path: '/tmp/1645-chromium-390-dark-timeout.png' });
+  if (captureForReview)
+    await page.screenshot({ path: capturePath('1645-chromium-390-dark-timeout.png') });
   await run(page, 'syncRecords', 'accepted');
   await expect(placeholder).toHaveCount(0);
   await expect(page.getByTestId('ask-reply')).toHaveCount(2);
   await expect(
     page.getByTestId('ask-entry').locator('[data-turn-role="agent"] .tmt-chat-bubble-meta').first(),
   ).toContainText('Agent 1');
-  await page.screenshot({ path: '/tmp/1730-390-dark-replied.png' });
+  if (captureForReview) await page.screenshot({ path: capturePath('1730-390-dark-replied.png') });
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.evaluate(() => (document.documentElement.dataset.theme = 'light'));
-  await page.screenshot({ path: '/tmp/1730-1440-light-replied.png' });
+  if (captureForReview) await page.screenshot({ path: capturePath('1730-1440-light-replied.png') });
   expect((await run(page, 'proof')).sends).toEqual([]);
 });
 test('verified refusal reasons use actionable copy without exposing a resend', async ({ page }) => {
@@ -192,18 +159,14 @@ test('verified refusal reasons use actionable copy without exposing a resend', a
       'TALK_NOT_ENABLED',
       'cannot send to agents. Ask the owner to enable sending for your member in Remote settings, or on the machine that runs Remote: tmt remote members sending <member-id> on',
     ],
-    ['REMOTE_SCOPE_DENIED', 'Your Remote permission does not allow this ask.'],
-    ['REMOTE_INPUT_INVALID', 'Remote rejected this message. Write a new message.'],
-    ['REMOTE_RATE_LIMITED', 'Remote is busy. Try again later.'],
-    [
-      'REMOTE_INTENT_CONFLICT',
-      'This operation already has a different message. Write a new message.',
-    ],
-    ['REMOTE_CLOSED', 'Remote is closed. Reconnect before writing another message.'],
-    [
-      'REMOTE_SESSION_ENDED',
-      'Your Remote session ended. Reconnect before writing another message.',
-    ],
+    // ask-panel.test.ts pins the exact recovery copy. Here the live record must
+    // replace the previous reason and keep the problem mark and action fence.
+    ['REMOTE_SCOPE_DENIED', text.askScopeDenied],
+    ['REMOTE_INPUT_INVALID', text.askInputInvalid],
+    ['REMOTE_RATE_LIMITED', text.askRateLimited],
+    ['REMOTE_INTENT_CONFLICT', text.askIntentConflict],
+    ['REMOTE_CLOSED', text.askRemoteClosed],
+    ['REMOTE_SESSION_ENDED', text.askSessionEnded],
   ]) {
     await run(page, 'syncRefusal', reason);
     await expect(page.getByTestId('ask-state').first()).toContainText('Not delivered');
@@ -227,10 +190,11 @@ test('verified refusal reasons use actionable copy without exposing a resend', a
     ).toHaveCount(0);
   }
   expect((await run(page, 'proof')).sends).toEqual([]);
-  await page.screenshot({
-    path: capturePath('ask-refused-session.png'),
-    fullPage: true,
-  });
+  if (captureForReview)
+    await page.screenshot({
+      path: capturePath('ask-refused-session.png'),
+      fullPage: true,
+    });
 });
 
 test('read refusals show ephemeral copy without changing the admitted operation or dispatching', async ({
@@ -251,10 +215,11 @@ test('read refusals show ephemeral copy without changing the admitted operation 
     await expect(page.getByTestId('ask-state').first()).toHaveAttribute('data-state', 'uncertain');
     expect((await run(page, 'proof')).sends).toEqual([]);
   }
-  await page.screenshot({
-    path: capturePath('ask-read-refused.png'),
-    fullPage: true,
-  });
+  if (captureForReview)
+    await page.screenshot({
+      path: capturePath('ask-read-refused.png'),
+      fullPage: true,
+    });
 });
 
 test('an action error stays through a refresh of the same records and clears when the ask changes (#5911)', async ({
@@ -267,8 +232,16 @@ test('an action error stays through a refresh of the same records and clears whe
   const alert = page.locator('.ask-panel [role=alert]');
   await expect(alert).toContainText('The agent service is unavailable.');
   // The page reads its records again and nothing changed: the error is still the answer.
+  // The fixture reissues the same operation with a fresh timestamp. Wait for that
+  // render so the assertion cannot pass against the previous view.
+  const issued = page
+    .locator(`[data-testid="ask-entry"][data-operation-id="${id(21)}"] time`)
+    .first();
+  const issuedAt = async () => Date.parse((await issued.getAttribute('datetime')) ?? '');
+  const before = await issuedAt();
+  expect(Number.isFinite(before)).toBe(true);
   await run(page, 'syncRecords');
-  await page.waitForTimeout(100);
+  await expect.poll(issuedAt).toBeGreaterThan(before);
   await expect(alert).toContainText('The agent service is unavailable.');
   // The ask itself moved on: its old error no longer describes it.
   await run(page, 'syncRecords', 'accepted');
@@ -441,7 +414,7 @@ for (const theme of ['light', 'dark'] as const)
     await page.addInitScript((theme) => {
       document.documentElement.dataset.theme = theme;
     }, theme);
-    await page.goto('/');
+    await page.goto(fixturePage);
     await run(page, 'mount');
     const frame = page.frameLocator('#ask-page-fixture iframe');
     const quote = frame.locator('#selected');
@@ -470,7 +443,8 @@ for (const theme of ['light', 'dark'] as const)
     const actionBox = (await action.boundingBox())!;
     expect(actionBox.x).toBeGreaterThan(box.x + box.width);
     expect(actionBox.x + actionBox.width).toBeLessThanOrEqual(390);
-    await page.screenshot({ path: capturePath(`selection-finished-390-${theme}.png`) });
+    if (captureForReview)
+      await page.screenshot({ path: capturePath(`selection-finished-390-${theme}.png`) });
     await expect(page.getByRole('button', { name: 'Annotate', exact: true })).toHaveAttribute(
       'aria-keyshortcuts',
       'c Alt+Enter',
@@ -484,7 +458,8 @@ for (const theme of ['light', 'dark'] as const)
     await expect(input).toHaveText('', { useInnerText: true });
     expect((await run(page, 'proof')).sends).toEqual([]);
     // Capture the opened annotation before the separate editing and IME controls type into it.
-    await page.screenshot({ path: capturePath(`selection-annotation-390-${theme}.png`) });
+    if (captureForReview)
+      await page.screenshot({ path: capturePath(`selection-annotation-390-${theme}.png`) });
     await input.press('c');
     await expect(
       page.locator('.tmt-side-rail').getByRole('button', { name: 'Selection mode', exact: true }),
@@ -613,7 +588,7 @@ test('Chat at the end suppresses own and foreign replies across reopen and page 
 test('initial admitted reply history stays silent after loading and reopening', async ({
   page,
 }) => {
-  await page.goto('/');
+  await page.goto(fixturePage);
   await run(page, 'mount', { pastReplies: true });
   await expect(page.locator('#ask-page-fixture .status')).toContainText('Live');
   const live = page.locator('.tmt-ui-notification-status');
@@ -642,14 +617,15 @@ for (const width of [1440, 390])
       await page.addInitScript((value) => {
         document.documentElement.dataset.theme = value;
       }, theme);
-      await page.goto('/');
+      await page.goto(fixturePage);
       await run(page, 'mount');
       const mode = page
         .locator('.tmt-side-rail')
         .getByRole('button', { name: 'Selection mode', exact: true });
       await expect(mode).toHaveAttribute('aria-pressed', 'false');
       await expect(mode).toHaveAttribute('aria-keyshortcuts', 'c');
-      await page.screenshot({ path: capturePath(`1923-off-${width}-${theme}.png`) });
+      if (captureForReview)
+        await page.screenshot({ path: capturePath(`1923-off-${width}-${theme}.png`) });
       await mode.focus();
       for (const key of ['Shift+c', 'Alt+c', 'Control+c', 'Meta+c']) await page.keyboard.press(key);
       await expect(mode).toHaveAttribute('aria-pressed', 'false');
@@ -699,11 +675,13 @@ for (const width of [1440, 390])
           return style.color === look[0] && style.backgroundColor === look[1];
         }),
       ).toBe(true);
-      await page.screenshot({ path: capturePath(`1923-on-${width}-${theme}.png`) });
+      if (captureForReview)
+        await page.screenshot({ path: capturePath(`1923-on-${width}-${theme}.png`) });
       const frame = page.frameLocator('#ask-page-fixture iframe');
       await frame.locator('#selected').hover();
       await expect(frame.locator('[data-colab-selection-outline]')).toHaveCount(1);
-      await page.screenshot({ path: capturePath(`1923-hover-${width}-${theme}.png`) });
+      if (captureForReview)
+        await page.screenshot({ path: capturePath(`1923-hover-${width}-${theme}.png`) });
       await frame.locator('#selected').click();
       const input = page
         .getByRole('dialog', { name: 'Annotate selection' })
@@ -731,7 +709,8 @@ for (const width of [1440, 390])
           modeBox.x + modeBox.width <= windowBox.x ||
           modeBox.x >= windowBox.x + windowBox.width,
       ).toBe(true);
-      await page.screenshot({ path: capturePath(`1923-discussion-${width}-${theme}.png`) });
+      if (captureForReview)
+        await page.screenshot({ path: capturePath(`1923-discussion-${width}-${theme}.png`) });
       const originalDraft = await input.textContent();
       await page
         .getByRole('dialog', { name: 'Annotate selection' })
@@ -758,7 +737,8 @@ for (const width of [1440, 390])
         await expect(openPanel(page)).toHaveCount(1);
         // The rail stays at the window's end, under the Source drawer; the mode stays on (#7026).
         await expect(mode).toHaveAttribute('aria-pressed', 'true');
-        await page.screenshot({ path: capturePath(`1923-panel-${width}-${theme}.png`) });
+        if (captureForReview)
+          await page.screenshot({ path: capturePath(`1923-panel-${width}-${theme}.png`) });
         await page.getByRole('button', { name: 'Close Source', exact: true }).click();
       }
       await run(
@@ -770,7 +750,8 @@ for (const width of [1440, 390])
       await frame.locator('#empty').click();
       await expect(frame.getByRole('status')).toHaveText('Select some text to comment');
       await expect(page.getByRole('dialog', { name: 'Annotate selection' })).toHaveCount(0);
-      await page.screenshot({ path: capturePath(`1923-textless-${width}-${theme}.png`) });
+      if (captureForReview)
+        await page.screenshot({ path: capturePath(`1923-textless-${width}-${theme}.png`) });
       expect((await run(page, 'proof')).sends).toEqual([]);
       await frame.locator('#selected').hover();
       await expect(frame.getByRole('status')).toHaveCount(0);
@@ -971,11 +952,12 @@ test('an open Discussion leaves the low block comment reachable at each width, t
       }, target);
       await expect(low).toBeInViewport();
       if ((width === 1440 || width === 390) && headings) {
-        await page.screenshot({
-          path: capturePath(
-            `6832-discussion-${width}-${theme}${collapsed ? '-collapsed' : ''}.png`,
-          ),
-        });
+        if (captureForReview)
+          await page.screenshot({
+            path: capturePath(
+              `6832-discussion-${width}-${theme}${collapsed ? '-collapsed' : ''}.png`,
+            ),
+          });
       }
       const hit = await low.evaluate((button) => {
         const box = button.getBoundingClientRect();
@@ -1000,7 +982,7 @@ for (const width of [1440, 1280, 1024, 390]) {
     await page.setViewportSize({ width, height: 900 });
     if (width === 1280 || width === 1024)
       await page.addInitScript(() => localStorage.setItem('tmt:colab:outline-pin', 'pinned'));
-    await page.goto('/');
+    await page.goto(fixturePage);
     await run(page, 'mount', {
       structuredOutline: true,
       commentOnly: true,
@@ -1517,7 +1499,7 @@ for (const outline of ['open', 'closed'] as const)
     await page.emulateMedia({ reducedMotion: 'reduce' });
     const place = async (width: number, outlineSections: number, headingless = false) => {
       await page.setViewportSize({ width, height: 900 });
-      await page.goto('/');
+      await page.goto(fixturePage);
       await page.mouse.move(width / 2, 450);
       await run(page, 'mount', { structuredOutline: true, outlineSections, headingless });
       const stage = page.locator('.structured-page-stage');
@@ -1544,7 +1526,7 @@ for (const width of [1280, 1440, 1920, 2560])
     page,
   }) => {
     await page.setViewportSize({ width, height: 900 });
-    await page.goto('/');
+    await page.goto(fixturePage);
     await page.mouse.move(width / 2, 450);
     const pageTitle =
       'Release plan for the hosted reader, the pairing door, the collapsed outline strip, the phone bar and every rollout step that follows them';
@@ -1577,7 +1559,7 @@ for (const width of [390, 900])
     page,
   }) => {
     await page.setViewportSize({ width, height: 900 });
-    await page.goto('/');
+    await page.goto(fixturePage);
     await run(page, 'mount', { structuredOutline: true });
     const outline = page.getByRole('navigation', { name: 'Page outline' });
     const toggle = outline.locator('.page-outline-toggle');
@@ -1624,7 +1606,7 @@ for (const width of [390, 900])
 test('phone outline keeps the tapped heading through a long smooth jump', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 900 });
   await page.emulateMedia({ reducedMotion: 'no-preference' });
-  await page.goto('/');
+  await page.goto(fixturePage);
   await run(page, 'mount', { structuredOutline: true, outlineSections: 30 });
   const outline = page.getByRole('navigation', { name: 'Page outline' });
   const toggle = outline.locator('.page-outline-toggle');
@@ -1670,7 +1652,7 @@ for (const width of [1440, 390])
     page,
   }) => {
     await page.setViewportSize({ width, height: 900 });
-    await page.goto('/');
+    await page.goto(fixturePage);
     await run(page, 'mount');
     await run(page, 'authored', '<h2>Only one</h2><h3>Only two</h3>');
     await expect(
@@ -1794,7 +1776,7 @@ test('HTML outline follows and jumps within the bounded inner-scroll fallback', 
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto('/');
+  await page.goto(fixturePage);
   await run(page, 'mount');
   await run(
     page,
@@ -1826,7 +1808,7 @@ for (const width of [1440, 390])
     page,
   }) => {
     await page.setViewportSize({ width, height: 900 });
-    await page.goto('/');
+    await page.goto(fixturePage);
     // A new page's pointer starts wherever the platform puts it; at the left edge (Linux) it floats
     // the rail over the page. This case reads the page with the pointer over it.
     await page.mouse.move(width / 2, 450);
@@ -2071,7 +2053,7 @@ test('the outline dims only off-screen tick ink and restores it on hover and key
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto('/');
+  await page.goto(fixturePage);
   await page.mouse.move(720, 450);
   await run(page, 'mount', { structuredOutline: true, structuredKind: 'table' });
   const strip = page
@@ -2218,7 +2200,7 @@ for (const theme of ['light', 'dark'] as const)
     }) => {
       await page.setViewportSize({ width: 1440, height: 900 });
       await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
-      await page.goto('/');
+      await page.goto(fixturePage);
       await page.mouse.move(720, 450);
       await page.evaluate((value) => {
         document.documentElement.dataset.theme = value;
@@ -2307,7 +2289,7 @@ for (const width of [1440, 390])
       await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
       await page.addInitScript((value) => localStorage.setItem('tmt-ui-theme', value), theme);
       await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
-      await page.goto('/');
+      await page.goto(fixturePage);
       await page.mouse.move(width / 2, 450);
       await run(page, 'mount', { structuredOutline: true, outlineTopic: true });
       const surface = page.locator('.structured-topic-surface');
@@ -2393,7 +2375,7 @@ for (const width of [1440, 1280] as const)
   }) => {
     await page.setViewportSize({ width, height: 860 });
     await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
-    await page.goto('/');
+    await page.goto(fixturePage);
     await run(page, 'mount', { structuredOutline: true, structuredKind: 'table' });
     const outline = page.getByRole('navigation', { name: 'Page outline' });
     const strip = outline.locator('.page-outline-strip');
@@ -2503,7 +2485,7 @@ test('a 40+ section page self-scrolls the strip, popover, and pinned column to k
 }) => {
   await page.setViewportSize({ width: 1440, height: 860 });
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
-  await page.goto('/');
+  await page.goto(fixturePage);
   await run(page, 'mount', { structuredOutline: true, outlineSections: 72, outlineTodos: true });
   const outline = page.getByRole('navigation', { name: 'Page outline' });
   const strip = outline.locator('.page-outline-strip');
@@ -2610,7 +2592,7 @@ for (const width of [1440, 390])
     }) => {
       await page.setViewportSize({ width, height: 900 });
       await page.emulateMedia({ colorScheme });
-      await page.goto('/');
+      await page.goto(fixturePage);
       await page.mouse.move(width / 2, 450);
       await run(page, 'mount', {
         structuredOutline: true,
@@ -2742,7 +2724,7 @@ test('the wide HTML outline stays at the shell edge and clears the framed column
     });
   });
   await page.setViewportSize({ width: 1200, height: 900 });
-  await page.goto('/');
+  await page.goto(fixturePage);
   await page.mouse.move(720, 450);
   await run(page, 'mount');
   await run(page, 'setLayout', { layout: 'column' });
@@ -2921,7 +2903,7 @@ test('HTML outline uses the strip beside a column page and takes no width from a
   page,
 }) => {
   await page.setViewportSize({ width: 2200, height: 900 });
-  await page.goto('/');
+  await page.goto(fixturePage);
   await run(page, 'mount');
   await run(page, 'setLayout', { layout: 'column' });
   await run(page, 'authored', '<h2>First</h2><h3>Second</h3><h2>Third</h2>');
@@ -2943,7 +2925,7 @@ test('HTML outline uses the strip beside a column page and takes no width from a
 
 test('Escape leaves a block editor when the outline floats on hover (#7155)', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto('/');
+  await page.goto(fixturePage);
   await run(page, 'mount', { structuredOutline: true, selectOutlineBlocks: true });
 
   const block = page.locator('.structured-page-stage [data-block-id]').filter({
@@ -2994,7 +2976,7 @@ test('HTML outline stays below the bar and clears the pill and crumb as the shel
   };
 
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto('/');
+  await page.goto(fixturePage);
   await page.mouse.move(720, 450);
   await run(page, 'mount');
   await run(page, 'setLayout', { layout: 'column' });
@@ -3141,7 +3123,7 @@ test('a comment-only reader can comment on a whole block at 390 in each theme', 
 });
 
 test('a structured text selection can ask an agent with the selected quote', async ({ page }) => {
-  await page.goto('/');
+  await page.goto(fixturePage);
   await run(page, 'mount', { structured: true });
   const block = page.locator('[data-block-id]').filter({ hasText: 'Exact selected text' });
   await expect(block).toBeVisible();
@@ -3214,7 +3196,7 @@ test('a full-screen mockup view paints above the open side panel at each width (
 for (const kind of ['duplicate', 'image', 'mockup'] as const)
   test(`a ${kind} block comment stays on the chosen block`, async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto('/');
+    await page.goto(fixturePage);
     await run(page, 'mount', { structured: true, structuredKind: kind, commentOnly: true });
     const chosen = page.locator(`[data-block-id="${id(99)}"]`);
     const other = page.locator(`[data-block-id="${id(98)}"]`);
@@ -3273,7 +3255,7 @@ for (const kind of ['duplicate', 'image', 'mockup'] as const)
 test('selection uses admitted comment authority without Ask; a read-only page has no mode or C action', async ({
   page,
 }) => {
-  await page.goto('/');
+  await page.goto(fixturePage);
   await run(page, 'mount', { commentOnly: true });
   const mode = page
     .locator('.tmt-side-rail')
@@ -3313,7 +3295,7 @@ for (const width of [1440, 390])
       await page.addInitScript((value) => {
         document.documentElement.dataset.theme = value;
       }, theme);
-      await page.goto('/');
+      await page.goto(fixturePage);
       await run(page, 'mount');
       await run(page, 'conversation', {
         surface: 'thread',
@@ -3338,7 +3320,8 @@ for (const width of [1440, 390])
       const point = await passage();
       await page.mouse.move(point.x, point.y);
       await expect(frame.locator('[data-colab-selection-outline]')).toHaveCount(1);
-      await page.screenshot({ path: capturePath(`2586-hover-${width}-${theme}.png`) });
+      if (captureForReview)
+        await page.screenshot({ path: capturePath(`2586-hover-${width}-${theme}.png`) });
       await page.mouse.click(point.x, point.y);
       const window = page.getByTestId('comment-thread');
       await expect(window).toBeVisible();
@@ -3346,7 +3329,8 @@ for (const width of [1440, 390])
       await expect(
         window.getByText('Existing anchored discussion', { exact: true }).first(),
       ).toBeVisible();
-      await page.screenshot({ path: capturePath(`2586-open-${width}-${theme}.png`) });
+      if (captureForReview)
+        await page.screenshot({ path: capturePath(`2586-open-${width}-${theme}.png`) });
       const input = window.getByRole('combobox', { name: 'Message' });
       await input.fill('Keep this discussion draft');
       await commentsClose(page, 'discussion').click();
@@ -3419,7 +3403,7 @@ test('a verified restore keeps a Chat draft inert until the reader sends', async
 });
 
 test('archive keeps an open anchored draft mounted as read-only Copy text', async ({ page }) => {
-  await page.goto('/');
+  await page.goto(fixturePage);
   await run(page, 'mount');
   const quote = page.frameLocator('iframe').locator('#selected');
   await quote.evaluate((node) => {
@@ -3476,7 +3460,7 @@ for (const [width, height, theme] of [
     await page.addInitScript((value) => {
       document.documentElement.dataset.theme = value;
     }, theme);
-    await page.goto('/');
+    await page.goto(fixturePage);
     await run(page, 'mount');
     await run(
       page,
@@ -3511,7 +3495,8 @@ for (const [width, height, theme] of [
     for (const key of ['Shift+Escape', 'Alt+Escape', 'Control+Escape', 'Meta+Escape'])
       await input.press(key);
     await expect(window).toBeVisible();
-    await page.screenshot({ path: capturePath(`2719-thread-${width}-${height}-${theme}.png`) });
+    if (captureForReview)
+      await page.screenshot({ path: capturePath(`2719-thread-${width}-${height}-${theme}.png`) });
     if (height <= 500) {
       if (width === 1440) {
         const box = (await window.boundingBox())!;
@@ -3531,7 +3516,10 @@ for (const [width, height, theme] of [
           return action.y >= shell.y && action.y + action.height <= shell.y + shell.height;
         })
         .toBe(true);
-      await page.screenshot({ path: capturePath(`2719-composer-${width}-${height}-${theme}.png`) });
+      if (captureForReview)
+        await page.screenshot({
+          path: capturePath(`2719-composer-${width}-${height}-${theme}.png`),
+        });
     }
     // With no list rung, Escape closes the Discussion and retains selection mode.
     await input.press('Escape');
@@ -3616,7 +3604,7 @@ test('Escape closes Chat after suggestions, keeps its draft and keeps a busy sen
 });
 
 test('Escape does not close the Discussion view during its explicit send', async ({ page }) => {
-  await page.goto('/');
+  await page.goto(fixturePage);
   await run(page, 'mount');
   await run(page, 'conversation', {
     surface: 'thread',
@@ -3649,7 +3637,7 @@ for (const [width, theme] of [
   test(`@ opens the existing Chat once and retains its editor ${width}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     await page.emulateMedia({ colorScheme: theme });
-    await page.goto('/');
+    await page.goto(fixturePage);
     await run(page, 'mount');
     const frame = page.frameLocator('#ask-page-fixture iframe');
     await frame.locator('#selected').click();
@@ -3687,7 +3675,8 @@ for (const [width, theme] of [
     await expect(input).toBeFocused();
     await expect(input).toHaveText('@');
     await expect(page.getByRole('option').first()).toBeVisible();
-    await page.screenshot({ path: capturePath(`2722-chat-shortcut-${width}-${theme}.png`) });
+    if (captureForReview)
+      await page.screenshot({ path: capturePath(`2722-chat-shortcut-${width}-${theme}.png`) });
     await input.press('Escape');
     await input.fill('Retained Chat draft');
     await input.evaluate((node) => node.setAttribute('data-editor-lifetime', 'retained'));
@@ -3699,7 +3688,8 @@ for (const [width, theme] of [
     await expect(input).toBeFocused();
     await expect(input).toHaveText('Retained Chat draft');
     await expect(input).toHaveAttribute('data-editor-lifetime', 'retained');
-    await page.screenshot({ path: capturePath(`2722-chat-${width}-${theme}.png`) });
+    if (captureForReview)
+      await page.screenshot({ path: capturePath(`2722-chat-${width}-${theme}.png`) });
     await input.press('Escape');
     await expect(chat).toBeHidden();
     await expect(page.locator('#ask-page-fixture iframe')).toBeFocused();
@@ -3729,7 +3719,8 @@ for (const [width, theme] of [
     await page.keyboard.press('Tab');
     await page.keyboard.press('Shift+Tab');
     await expect(dismiss).toBeFocused();
-    await page.screenshot({ path: capturePath(`2722-thread-${width}-${theme}.png`) });
+    if (captureForReview)
+      await page.screenshot({ path: capturePath(`2722-thread-${width}-${theme}.png`) });
     await page.keyboard.press('Shift+@');
     await expect(input).toBeFocused();
     // The window is Comments' and stays there, mounted, while Chat shows (#7026, m3).
@@ -3744,7 +3735,7 @@ for (const [width, theme] of [
   test(`all shared drawer gutters preserve the author frame ${width}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     await page.emulateMedia({ colorScheme: theme });
-    await page.goto('/');
+    await page.goto(fixturePage);
     await run(page, 'mount', { attachments: true });
     const frame = page.locator('#ask-page-fixture iframe');
     await expect(frame).toBeVisible();
@@ -3766,7 +3757,8 @@ for (const [width, theme] of [
       expect(box.y + box.height).toBe(900 - gap);
       await expect(drawer).toHaveCSS('border-right-width', '1px');
       expect((await frame.boundingBox())?.width).toBe(before?.width);
-      await page.screenshot({ path: capturePath(`2722-gutter-${panel}-${width}-${theme}.png`) });
+      if (captureForReview)
+        await page.screenshot({ path: capturePath(`2722-gutter-${panel}-${width}-${theme}.png`) });
       await drawer.getByRole('button', { name: /^Close / }).click();
       await expect(drawer).toBeHidden();
     }
@@ -3808,7 +3800,7 @@ test('@ waits for restored drafts and cancels on close, closed early or not', as
 for (const width of [1440, 390])
   test(`@ refuses a live archived page ${width}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
-    await page.goto('/');
+    await page.goto(fixturePage);
     await run(page, 'mount');
     await run(page, 'archive');
     await expect(page.locator('#ask-page-fixture .status')).toContainText(text.archiveReadOnly);
@@ -3823,7 +3815,7 @@ for (const width of [1440, 390])
 
 test('on a phone the annotation window leaves its quote in view (#6731)', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto('/');
+  await page.goto(fixturePage);
   await run(page, 'mount');
   await run(
     page,
@@ -3939,7 +3931,7 @@ for (const width of [1440, 390])
         .context()
         .route('https://github.com/**', (route) => route.fulfill({ body: 'GitHub fixture' }));
       await servePageRuntime(page);
-      await page.goto('/');
+      await page.goto(fixturePage);
       await run(page, 'mount', {
         structured: true,
         ticketReferences: 'owner',
@@ -3955,10 +3947,11 @@ for (const width of [1440, 390])
       await page.keyboard.press('Enter');
       const ticket = page.getByRole('dialog', { name: '#6745' });
       await expect(ticket.getByText('tmt-ninja/tmt')).toBeVisible();
-      await page.screenshot({
-        path: capturePath(`ticket-github-${width}-${colorScheme}.png`),
-        animations: 'disabled',
-      });
+      if (captureForReview)
+        await page.screenshot({
+          path: capturePath(`ticket-github-${width}-${colorScheme}.png`),
+          animations: 'disabled',
+        });
       expect(page.url()).toBe(initial);
       const [popup] = await Promise.all([
         page.waitForEvent('popup'),
@@ -4010,7 +4003,7 @@ for (const width of [1440, 390])
             (element) => getComputedStyle(element, '::backdrop').backdropFilter,
           ),
         ).toBe('none');
-        if (link === colab)
+        if (link === colab && captureForReview)
           await page.screenshot({
             path: capturePath(`ticket-colab-${width}-${colorScheme}.png`),
             animations: 'disabled',
@@ -4056,10 +4049,11 @@ for (const width of [1440, 390])
         'naturalWidth',
         600,
       );
-      await page.screenshot({
-        path: capturePath(`ticket-route-${width}-${colorScheme}.png`),
-        animations: 'disabled',
-      });
+      if (captureForReview)
+        await page.screenshot({
+          path: capturePath(`ticket-route-${width}-${colorScheme}.png`),
+          animations: 'disabled',
+        });
     });
 
 for (const width of [1440, 390])
@@ -4069,7 +4063,7 @@ for (const width of [1440, 390])
     }) => {
       await page.setViewportSize({ width, height: 900 });
       await page.emulateMedia({ colorScheme });
-      await page.goto('/');
+      await page.goto(fixturePage);
       await run(page, 'mount', {
         structured: true,
         ticketReferences: 'owner',
@@ -4085,10 +4079,11 @@ for (const width of [1440, 390])
       await expect(drawer.locator('iframe')).toHaveAttribute('sandbox', 'allow-scripts');
       await expect(frame.getByText('Verify the rollout.')).toBeInViewport();
       await expect(frame.locator('article')).toHaveCSS('border-left-width', '4px');
-      await page.screenshot({
-        path: capturePath(`ticket-html-${width}-${colorScheme}.png`),
-        animations: 'disabled',
-      });
+      if (captureForReview)
+        await page.screenshot({
+          path: capturePath(`ticket-html-${width}-${colorScheme}.png`),
+          animations: 'disabled',
+        });
       await page.keyboard.press('Escape');
       await expect(drawer).toHaveCount(0);
       await run(page, 'navigateTicket');
@@ -4102,10 +4097,11 @@ for (const width of [1440, 390])
           requestAnimationFrame(() => requestAnimationFrame(() => done())),
         );
       });
-      await page.screenshot({
-        path: capturePath(`ticket-html-route-${width}-${colorScheme}.png`),
-        animations: 'disabled',
-      });
+      if (captureForReview)
+        await page.screenshot({
+          path: capturePath(`ticket-html-route-${width}-${colorScheme}.png`),
+          animations: 'disabled',
+        });
     });
 
 for (const width of [1440, 390])
@@ -4115,20 +4111,21 @@ for (const width of [1440, 390])
     }) => {
       await page.setViewportSize({ width, height: 900 });
       await page.emulateMedia({ colorScheme });
-      await page.goto('/');
+      await page.goto(fixturePage);
       await run(page, 'mount', { structured: true, ticketReferences: 'reader' });
       const stage = page.locator('.structured-page-stage');
       await expect(stage).toContainText('#6745');
       await expect(stage.getByRole('link', { name: '#6745' })).toHaveCount(0);
       await expect(stage.getByRole('link', { name: 'W-182' })).toHaveCount(0);
-      await page.screenshot({
-        path: capturePath(`ticket-reader-${width}-${colorScheme}.png`),
-        animations: 'disabled',
-      });
+      if (captureForReview)
+        await page.screenshot({
+          path: capturePath(`ticket-reader-${width}-${colorScheme}.png`),
+          animations: 'disabled',
+        });
     });
 
 test('Resources asks the page agent through one Chat send (#7322)', async ({ page }) => {
-  await page.goto('/');
+  await page.goto(fixturePage);
   await run(page, 'mount', {
     structuredOutline: true,
     structuredKind: 'diagram',
@@ -4235,7 +4232,7 @@ test('Tidy to-dos only opens the To-dos tab; its Send waits while the creator ag
   page,
 }) => {
   await page.clock.install();
-  await page.goto('/');
+  await page.goto(fixturePage);
   await run(page, 'mount', {
     structuredOutline: true,
     structuredKind: 'diagram',
@@ -4333,7 +4330,8 @@ test('Tidy to-dos only opens the To-dos tab; its Send waits while the creator ag
   await expect(tell).toBeVisible({ timeout: 30_000 });
   await expect(tell).toBeDisabled();
   await expect(tell).toHaveAccessibleDescription(/is working on a request/);
-  await page.screenshot({ path: capturePath('tidy-busy-1440.png'), animations: 'disabled' });
+  if (captureForReview)
+    await page.screenshot({ path: capturePath('tidy-busy-1440.png'), animations: 'disabled' });
 
   // Remote's unknown and ended states hold nothing back: a waiting dot, and an offline ring.
   for (const [state, phrase, tone, shape] of [
@@ -4377,7 +4375,7 @@ test('Tidy to-dos only opens the To-dos tab; its Send waits while the creator ag
 test('the To-dos tab of a page without to-dos shows its empty state and still sends (#7157)', async ({
   page,
 }) => {
-  await page.goto('/');
+  await page.goto(fixturePage);
   await run(page, 'mount', { structured: true, creator: true });
   await expect(page.locator('#ask-page-fixture .status')).toContainText('Live');
   await page
@@ -4410,7 +4408,7 @@ for (const width of [1440, 390])
       await page.addInitScript((value) => localStorage.setItem('tmt-ui-theme', value), theme);
       await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
       await page.clock.install();
-      await page.goto('/');
+      await page.goto(fixturePage);
       await run(page, 'mount', {
         structuredOutline: true,
         creator: true,

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { capturePath } from './captures.js';
+import { captureForReview, capturePath } from './captures.js';
 
 const fixture = '/test/reply-notifications-browser.ts';
 const run = (page: Page, method: string, argument?: unknown) =>
@@ -100,7 +100,8 @@ for (const width of [320, 390, 1440])
         const group = await page.locator('.tmt-side-rail').boundingBox();
         expect(group!.x).toBeGreaterThanOrEqual(0);
         expect(group!.x + group!.width).toBeLessThanOrEqual(width);
-        await page.screenshot({ path: capturePath(`chat-unread-${width}-${theme}.png`) });
+        if (captureForReview)
+          await page.screenshot({ path: capturePath(`chat-unread-${width}-${theme}.png`) });
         await action(page).click();
         await expect(page.getByTestId('chat-panel')).toBeVisible();
         await expect(
@@ -111,11 +112,13 @@ for (const width of [320, 390, 1440])
           .getByRole('combobox', { name: 'Message', exact: true });
         await input.fill('Keep this exact unsent draft.');
         const editor = await input.elementHandle();
-        await page.screenshot({ path: capturePath(`chat-open-${width}-${theme}.png`) });
+        if (captureForReview)
+          await page.screenshot({ path: capturePath(`chat-open-${width}-${theme}.png`) });
         await page.keyboard.press('Escape');
         await expect(page.getByTestId('chat-panel')).toBeHidden();
         await expect(action(page)).toBeFocused();
-        await page.screenshot({ path: capturePath(`chat-cleared-${width}-${theme}.png`) });
+        if (captureForReview)
+          await page.screenshot({ path: capturePath(`chat-cleared-${width}-${theme}.png`) });
         await action(page).click();
         await expect(
           page.locator('.tmt-side-panel .discussion-region[data-panel="chat"]'),

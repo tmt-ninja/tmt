@@ -1,3 +1,4 @@
+import { fixturePage } from './ask-fixture.js';
 import { pageAction } from '../test/page-actions.js';
 import {
   backToComments,
@@ -9,7 +10,7 @@ import {
 import { expect, test, type Page } from '@playwright/test';
 import { text } from '../src/strings.js';
 import { destination } from '../test/ask-fixtures.js';
-import { capturePath } from './captures.js';
+import { captureForReview, capturePath } from './captures.js';
 import {
   mount as mountAttachments,
   openChat as openAttachmentChat,
@@ -123,9 +124,10 @@ test('an agent send has a stable turn and no transient problem on each surface, 
           await expect(echo(page)).toHaveCount(1);
           const before = (await echo(page).boundingBox())!;
           const composeBefore = (await page.locator('.annotation-compose').boundingBox())!;
-          await page.screenshot({
-            path: capturePath(`send-${surface}-pending-${width}-${theme}.png`),
-          });
+          if (captureForReview)
+            await page.screenshot({
+              path: capturePath(`send-${surface}-pending-${width}-${theme}.png`),
+            });
           await expect.poll(async () => (await run(page, 'proof')).preparations).toBe(1);
           await run(page, 'publishRecorded');
           // The signed intent has arrived but its state publication is still in flight.
@@ -146,9 +148,10 @@ test('an agent send has a stable turn and no transient problem on each surface, 
             await expect(page.getByTestId('ask-state')).toHaveAttribute('data-state', 'accepted');
           const after = (await page.getByTestId('comment-entry').boundingBox())!;
           const composeAfter = (await page.locator('.annotation-compose').boundingBox())!;
-          await page.screenshot({
-            path: capturePath(`send-${surface}-settled-${width}-${theme}.png`),
-          });
+          if (captureForReview)
+            await page.screenshot({
+              path: capturePath(`send-${surface}-settled-${width}-${theme}.png`),
+            });
           expect(after.y).toBeCloseTo(before.y, 0);
           expect(after.height).toBeCloseTo(before.height, 0);
           expect(composeAfter.y).toBeCloseTo(composeBefore.y, 0);
@@ -493,7 +496,7 @@ async function openAnnotation(page: Page) {
       const path = '/test/ask-page-browser.tsx';
       return (await import(path))[method]();
     }, method);
-  await page.goto('/');
+  await page.goto(fixturePage);
   await page_('mount');
   await expect(page.locator('#ask-page-fixture .status')).toContainText('Live');
   await page
@@ -665,7 +668,7 @@ test('chat: a failed message survives closing and reopening Chat', async ({ page
       const path = '/test/ask-page-browser.tsx';
       return (await import(path))[method]();
     }, method);
-  await page.goto('/');
+  await page.goto(fixturePage);
   await page_('mount');
   await expect(page.locator('#ask-page-fixture .status')).toContainText('Live');
   const fixtureRoot = page.locator('#ask-page-fixture');

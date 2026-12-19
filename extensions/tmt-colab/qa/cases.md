@@ -109,3 +109,51 @@ IDs are never reused. A removed case leaves a gap.
 - **Expected:** The dialog counts the pages while it works and closes within 15 seconds. The Button
   page shows its examples within 3 seconds after it opens, and every page of the system has its
   content.
+
+## Editing and conversation
+
+### QA-009 Edit a block while Chat holds a draft
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. Open a page of blocks, start a Chat message with an agent mention and close Chat.
+  2. Insert a heading with the slash menu. Type a title, undo the edit and redo it.
+  3. Reopen Chat, send the draft once and reload after the reply arrives.
+- **Expected:** The heading keeps its final title. The draft keeps its text and recipient until
+  Send. After reload there is one message and one reply.
+
+### QA-010 Recover from a refused Chat send
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. From a member browser that can read the page but cannot send to agents, send a Chat message.
+  2. Close and reopen Chat. Check the message and its recovery instructions.
+  3. Have the owner enable sending for that member. Send a new message.
+- **Expected:** The refused message says Not delivered and explains how to enable sending.
+  The browser ID is identified separately from the member ID. Only the new message reaches the
+  agent, once.
+
+### QA-011 Read and answer a group on a narrow screen
+
+- **Kind:** visual
+- **Severity:** medium
+- **Steps:**
+  1. Open a page with a group of questions, a long recipient name and a paragraph below it.
+  2. Answer one question, attach an image to another and open the recipient list.
+  3. Send the answers, expand a recorded answer and collapse it again. Repeat in the other theme.
+- **Expected:** Choices, attachments and Send stay within the screen. The group never overlaps
+  the next paragraph. Keyboard focus stays visible, and the paragraph returns to its original
+  position when the answer closes.
+
+### QA-012 Confirm a fast answer without a busy flash
+
+- **Kind:** performance
+- **Severity:** medium
+- **Steps:**
+  1. On a responsive connection, record the screen while sending an answer in a question group.
+  2. Review a send that reaches its verified answer in under 400 ms. Watch the row through the
+     next 600 ms.
+- **Expected:** The answer appears once in its row. No pending mark flashes during the send or
+  after confirmation, and the row stays in place.

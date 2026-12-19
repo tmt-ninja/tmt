@@ -1,31 +1,10 @@
+import { resetAskPage, runAsk as run } from './ask-fixture.js';
 import { expect, test, type Page } from '@playwright/test';
-import { capturePath } from './captures.js';
+import { captureForReview, capturePath } from './captures.js';
 import { chooseTheme } from '../test/shell-menu.js';
 
-const fixture = '/test/ask-page-browser.tsx';
-async function run(page: Page, method: string, argument?: unknown) {
-  return page.evaluate(
-    async ({ fixture, method, argument }) => (await import(fixture))[method](argument),
-    { fixture, method, argument },
-  );
-}
 async function mount(page: Page, question: object) {
-  // One load per test: a later mount replaces the fixture's root and Remote double in place, with
-  // the storage (web and IndexedDB), selection and hover a new tab would have.
-  if (page.url() === 'about:blank') await page.goto('/');
-  else {
-    await page.mouse.move(0, 0);
-    await page.evaluate(async () => {
-      localStorage.clear();
-      sessionStorage.clear();
-      await new Promise<void>((resolve, reject) => {
-        const request = indexedDB.deleteDatabase('tmt-colab');
-        request.onsuccess = () => resolve();
-        request.onerror = () => reject(request.error);
-      });
-      getSelection()?.removeAllRanges();
-    });
-  }
+  await resetAskPage(page);
   await run(page, 'mount', {});
   await run(page, 'question', question);
   await expect(page.locator('[data-inline-question]')).not.toHaveAttribute('data-detached');
@@ -80,7 +59,8 @@ for (const width of [390]) {
       await card.getByRole('checkbox', { name: 'Keep it', exact: true }).check();
       await expect(card.getByRole('checkbox', { name: 'Keep it', exact: true })).toBeChecked();
       await expect(card.getByRole('checkbox', { name: 'Other', exact: true })).toBeChecked();
-      await page.screenshot({ path: capturePath(`question-rows-${width}-${theme}.png`) });
+      if (captureForReview)
+        await page.screenshot({ path: capturePath(`question-rows-${width}-${theme}.png`) });
     });
   }
 }
@@ -147,9 +127,10 @@ for (const width of [1586, 390])
           expect(
             await page.evaluate(() => document.documentElement.scrollWidth),
           ).toBeLessThanOrEqual(width);
-          await page.screenshot({
-            path: capturePath(`choice-description-${kind}-${width}-${theme}.png`),
-          });
+          if (captureForReview)
+            await page.screenshot({
+              path: capturePath(`choice-description-${kind}-${width}-${theme}.png`),
+            });
           await card.getByRole('button', { name: /^Send answer/ }).click();
           await expect(card.locator('.question-line')).toHaveAttribute('aria-expanded', 'false');
           const threads = await run(page, 'discussionProof');

@@ -1,20 +1,14 @@
+import { fixturePage, runAsk as run } from './ask-fixture.js';
 import { expect, test, type Page } from '@playwright/test';
-import { capturePath } from './captures.js';
+import { captureForReview, capturePath } from './captures.js';
 import { expectOnePrimaryPerGroup } from './primary-groups.js';
 import { rgb, tokens } from './tokens.js';
 
 /** Waiting questions use a rounded sheet; recorded answers fold to compact strips. */
-const fixture = '/test/ask-page-browser.tsx';
-async function run(page: Page, method: string, argument?: unknown) {
-  return page.evaluate(
-    async ({ fixture, method, argument }) => (await import(fixture))[method](argument),
-    { fixture, method, argument },
-  );
-}
 async function mount(page: Page, width: number, scheme: 'light' | 'dark') {
   await page.setViewportSize({ width, height: 900 });
   await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
-  await page.goto('/');
+  await page.goto(fixturePage);
   await run(page, 'mount', {});
 }
 // The shard model has no room for more cases: two views cover both widths and both schemes.
@@ -97,7 +91,8 @@ for (const [width, scheme] of [
     await radios[0].focus();
     await expect(radios[0]).toBeFocused();
     await page.mouse.move(0, 0);
-    await page.screenshot({ path: capturePath(`question-card-v2-${width}-${scheme}.png`) });
+    if (captureForReview)
+      await page.screenshot({ path: capturePath(`question-card-v2-${width}-${scheme}.png`) });
 
     await send.click();
     const strip = card.locator('.answered-strip');

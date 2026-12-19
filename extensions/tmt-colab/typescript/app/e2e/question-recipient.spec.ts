@@ -1,5 +1,6 @@
+import { fixturePage } from './ask-fixture.js';
 import { expect, test, type Page } from '@playwright/test';
-import { capturePath } from './captures.js';
+import { captureForReview, capturePath } from './captures.js';
 
 const fixture = (query = '') => `/test/question-recipient-browser.html${query}`;
 const recipient = (page: Page) => page.locator('.question-recipient');
@@ -163,7 +164,7 @@ test('a directory that is loading, failed, empty or missing offers nothing to ch
 // The picker on the block question editor's recipient line (#6194's line, #6197).
 const QUESTION = '7a1c2e3f-4b5d-4e6f-8a9b-0c1d2e3f4a5b';
 async function openEditor(page: Page, options: { recipients?: boolean; follows?: boolean } = {}) {
-  await page.goto('/');
+  await page.goto(fixturePage);
   await page.evaluate(async (options) => {
     const path = '/test/structured-page-browser.tsx';
     (await import(path)).mount('spec', options);
@@ -212,9 +213,10 @@ for (const width of [1440, 390])
       const box = (await list.boundingBox())!;
       expect(box.x).toBeGreaterThanOrEqual(0);
       expect(box.x + box.width).toBeLessThanOrEqual(width);
-      await page.screenshot({
-        path: capturePath(`question-editor-recipient-${width}-${theme}-open.png`),
-      });
+      if (captureForReview)
+        await page.screenshot({
+          path: capturePath(`question-editor-recipient-${width}-${theme}-open.png`),
+        });
       // The editor stays open while the menu is used.
       await expect(edit).toBeVisible();
     });

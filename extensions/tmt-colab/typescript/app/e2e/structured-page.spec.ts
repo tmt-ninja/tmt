@@ -1,6 +1,7 @@
+import { fixturePage } from './ask-fixture.js';
 import { expect, test } from '@playwright/test';
 import { servePageRuntime } from './page-runtime.js';
-import { capturePath } from './captures.js';
+import { captureForReview, capturePath } from './captures.js';
 import { text } from '../src/strings.js';
 
 /** The platform's key to the line's end: End, and Cmd+Right on macOS, where End scrolls the
@@ -11,7 +12,7 @@ const lineEnd = process.platform === 'darwin' ? 'Meta+ArrowRight' : 'End';
 const textEnd = process.platform === 'darwin' ? 'Meta+ArrowDown' : 'Control+End';
 
 async function mountFixture(page: import('@playwright/test').Page, content = 'plan') {
-  await page.goto('/');
+  await page.goto(fixturePage);
   await page.evaluate(async (content) => {
     const path = '/test/structured-page-browser.tsx';
     (await import(path)).mount(content);
@@ -51,7 +52,6 @@ test('an empty writer starts the first paragraph with one insert; a reader sees 
     text: 'A',
   });
   await expect(host.locator('[data-block-id]')).toHaveCount(1);
-  await page.reload();
   const reader = await mountFixture(page, 'empty-reader');
   await expect(reader.getByText('This page is empty.')).toBeVisible();
   await captureEmptyState(page, 'empty-reader-fixture');
@@ -929,7 +929,7 @@ test('typing in a block draws it pixel for pixel as at rest, in valid markup', a
 });
 
 test('Copy link to block copies one canonical URL by pointer and keyboard', async ({ page }) => {
-  await page.goto('/');
+  await page.goto(fixturePage);
   await page.evaluate(async () => {
     const clipboard: string[] = [];
     Object.defineProperty(navigator, 'clipboard', {
@@ -3046,7 +3046,8 @@ for (const theme of ['light', 'dark'] as const)
       expect(await page.evaluate(() => getComputedStyle(document.body).backgroundColor)).not.toBe(
         'rgb(255, 255, 255)',
       );
-    await page.screenshot({ path: capturePath(`structured-kept-toast-390-${theme}.png`) });
+    if (captureForReview)
+      await page.screenshot({ path: capturePath(`structured-kept-toast-390-${theme}.png`) });
     // It takes edits again: the text lands and the line goes.
     await page.evaluate(() => {
       window.stopEdits(false);
@@ -3612,7 +3613,7 @@ test('a plain mockup opens in the slim shell and still forwards its links and an
   page,
 }) => {
   await servePageRuntime(page);
-  await page.goto('/');
+  await page.goto(fixturePage);
   // What the frame sends the page: the parent's link bar and scroll take it from here.
   await page.evaluate(() => {
     (window as unknown as { frameSent: unknown[] }).frameSent = [];
@@ -3850,7 +3851,7 @@ test('a stored mockup with no preset draws Auto: its markup at its natural size,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await servePageRuntime(page);
-  await page.goto('/');
+  await page.goto(fixturePage);
   await page.evaluate(async () => {
     const path = '/test/structured-page-browser.tsx';
     (await import(path)).mount('spec', {
@@ -3910,7 +3911,7 @@ for (const [name, markup, widths] of [
   }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await servePageRuntime(page);
-    await page.goto('/');
+    await page.goto(fixturePage);
     await page.evaluate(async (markup) => {
       const path = '/test/structured-page-browser.tsx';
       (await import(path)).mount('spec', {
@@ -3950,7 +3951,7 @@ test('markup that paints its own colours draws once, with the themes off (#7244)
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await servePageRuntime(page);
-  await page.goto('/');
+  await page.goto(fixturePage);
   await page.evaluate(async () => {
     const path = '/test/structured-page-browser.tsx';
     (await import(path)).mount('spec', {
@@ -3994,7 +3995,7 @@ test('markup that paints its own colours draws once, with the themes off (#7244)
 test('an open fixed dialog draws whole, at its own height (#7244)', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await servePageRuntime(page);
-  await page.goto('/');
+  await page.goto(fixturePage);
   await page.evaluate(async () => {
     const path = '/test/structured-page-browser.tsx';
     const lines = Array.from({ length: 10 }, (_, index) => `<p>Dialog line ${index + 1}</p>`);
@@ -4035,7 +4036,7 @@ test('an open fixed dialog draws whole, at its own height (#7244)', async ({ pag
 test('Auto keeps a page sized by the viewport at scale 1 (#7244)', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await servePageRuntime(page);
-  await page.goto('/');
+  await page.goto(fixturePage);
   await page.evaluate(async () => {
     const path = '/test/structured-page-browser.tsx';
     (await import(path)).mount('spec', {
@@ -4070,7 +4071,7 @@ test('a design-system stage with no height draws its content, and the frame name
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await servePageRuntime(page);
-  await page.goto('/');
+  await page.goto(fixturePage);
   await page.evaluate(async () => {
     const path = '/test/structured-page-browser.tsx';
     (await import(path)).mount('spec', {
@@ -4101,7 +4102,7 @@ test('a design-system stage with no height draws its content, and the frame name
 test('an outline badge reads in a light stage and in a dark one (#7244)', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await servePageRuntime(page);
-  await page.goto('/');
+  await page.goto(fixturePage);
   await page.evaluate(async () => {
     const path = '/test/structured-page-browser.tsx';
     const stage = (theme: string) =>
@@ -4146,7 +4147,7 @@ test('a mockup shows loading until its design system draws', async ({ page }) =>
     for (const theme of ['light', 'dark'] as const) {
       await page.setViewportSize({ width, height: 900 });
       await page.emulateMedia({ colorScheme: theme });
-      await page.goto('/');
+      await page.goto(fixturePage);
       await page.evaluate(async () => {
         const path = '/test/structured-page-browser.tsx';
         (await import(path)).mount('spec', { slowMockup: true });
@@ -4205,7 +4206,7 @@ test('a stored height reserves exactly that height before the first draw, and a 
       return next.getBoundingClientRect().top;
     });
   // The height this stage draws at, on a first page. The mockup starts once it is near the view.
-  await page.goto('/');
+  await page.goto(fixturePage);
   await mount({ preset: '390', theme: 'light', markup });
   await mock.scrollIntoViewIfNeeded();
   await page.evaluate(() => window.releaseMockup());
@@ -4215,7 +4216,7 @@ test('a stored height reserves exactly that height before the first draw, and a 
   const drawn = await height();
   // A fresh page in a browser that remembers nothing (#7449), with that height stored: reserved
   // before the draw, and the draw moves nothing below it, at any point while it draws.
-  await page.goto('/');
+  await page.goto(fixturePage);
   await page.evaluate(() => localStorage.clear());
   await mount({ preset: '390', theme: 'light', markup, height: drawn });
   await mock.scrollIntoViewIfNeeded();
@@ -4248,7 +4249,7 @@ test('mockups start near the view a few at a time, and a far one only once it is
 }) => {
   await servePageRuntime(page);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto('/');
+  await page.goto(fixturePage);
   await page.evaluate(async () => {
     // Each stage is 700px tall, drawn or waiting (its stored height), so the page does not move.
     const markup = (n: number) =>
@@ -4290,7 +4291,7 @@ test('a mockup keeps one frame through size changes, and drawn again reserves it
 }) => {
   await servePageRuntime(page);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto('/');
+  await page.goto(fixturePage);
   await page.evaluate(async () => {
     const path = '/test/structured-page-browser.tsx';
     (await import(path)).mount('spec');
@@ -4400,7 +4401,7 @@ test('full screen, a size and a theme go into the one open frame, and Escape in 
   page.on('framenavigated', (frame) => {
     if (frame !== page.mainFrame() && frame.url().includes('renderer.html')) loads += 1;
   });
-  await page.goto('/');
+  await page.goto(fixturePage);
   await page.evaluate(async () => {
     const path = '/test/structured-page-browser.tsx';
     (await import(path)).mount('spec');
@@ -4458,7 +4459,7 @@ test('a mockup drawn before in this browser reserves that height after a reload,
   const frame = mock.locator('.tmt-block-mockup-frame');
   const viewport = mock.locator('.tmt-block-mockup-viewport');
   const height = () => viewport.evaluate((node) => node.getBoundingClientRect().height);
-  await page.goto('/');
+  await page.goto(fixturePage);
   await mountMockup(page, { preset: '390', theme: 'light', markup });
   await mock.scrollIntoViewIfNeeded();
   await page.evaluate(() => window.releaseMockup());
@@ -4474,7 +4475,7 @@ test('a mockup drawn before in this browser reserves that height after a reload,
   expect(kept).not.toContain('mock');
   // Opened again: the box stands at that height while the frame loads, with the busy mark in it,
   // and the draw moves nothing below.
-  await page.goto('/');
+  await page.goto(fixturePage);
   await mountMockup(page, { preset: '390', theme: 'light', markup });
   await mock.scrollIntoViewIfNeeded();
   await expect(frame).toHaveAttribute('aria-busy', 'true');
@@ -4500,7 +4501,7 @@ test('a mockup drawn before in this browser reserves that height after a reload,
       JSON.stringify(kept.map(([name]) => [name, 99_999])),
     );
   });
-  await page.goto('/');
+  await page.goto(fixturePage);
   await mountMockup(page, { preset: '390', theme: 'light', markup });
   await mock.scrollIntoViewIfNeeded();
   await expect(frame).toHaveAttribute('aria-busy', 'true');
@@ -4514,7 +4515,7 @@ test('a stage height the markup declares is reserved on a first view, and the dr
   await page.setViewportSize({ width: 1440, height: 900 });
   const mock = page.locator('[data-block-id="mock"]').first();
   const viewport = mock.locator('.tmt-block-mockup-viewport');
-  await page.goto('/');
+  await page.goto(fixturePage);
   await mountMockup(page, {
     preset: '390',
     theme: 'light',
@@ -4549,7 +4550,7 @@ test("each mockup screen shows the page's attached images, read through the page
 }) => {
   await servePageRuntime(page);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto('/');
+  await page.goto(fixturePage);
   // A short reference and a full ID, one per screen: both name descriptors this page holds.
   await mountMockup(page, {
     layout: 'grid',
@@ -4590,7 +4591,7 @@ for (const [combination, markup] of [
       page,
     }) => {
       await servePageRuntime(page);
-      await page.goto('/');
+      await page.goto(fixturePage);
       await mountMockup(page, { preset: '390', theme, markup });
       await page.evaluate(() => window.releaseMockup());
       const mock = page.locator('[data-block-id="mock"]').first();
@@ -4634,7 +4635,7 @@ test('a carousel of screens draws the shown one, the next when reached, and full
 }) => {
   await servePageRuntime(page);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto('/');
+  await page.goto(fixturePage);
   await mountMockup(page, { screens: SCREENS });
   await page.evaluate(() => window.releaseMockup());
   const mock = page.locator('[data-block-id="mock"]').first();
@@ -4697,7 +4698,7 @@ test('grid tiles screens two to a row and each opens full screen on itself; sing
 }) => {
   await servePageRuntime(page);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto('/');
+  await page.goto(fixturePage);
   await mountMockup(page, { screens: SCREENS, layout: 'grid' });
   await page.evaluate(() => window.releaseMockup());
   const mock = page.locator('[data-block-id="mock"]').first();
@@ -4720,7 +4721,7 @@ test('grid tiles screens two to a row and each opens full screen on itself; sing
   await page.keyboard.press('Escape');
   await expect(view).toHaveCount(0);
 
-  await page.goto('/');
+  await page.goto(fixturePage);
   await mountMockup(page, { screens: SCREENS, layout: 'single' });
   await page.evaluate(() => window.releaseMockup());
   await mock.scrollIntoViewIfNeeded();
@@ -4773,7 +4774,7 @@ for (const width of [1440, 390])
       const mock = page.locator('[data-block-id="mock"]').first();
       const screen = (index: number) => mock.locator(`[data-screen="${index}"]`);
       for (const layout of ['carousel', 'grid', 'single'] as const) {
-        await page.goto('/');
+        await page.goto(fixturePage);
         await mountMockup(page, { screens: SCREENS, layout });
         await page.evaluate(() => window.releaseMockup());
         await mock.scrollIntoViewIfNeeded();
@@ -5370,6 +5371,7 @@ for (const width of [1440, 390])
       await expect(table.locator('thead th')).toHaveCount(4);
       await table.scrollIntoViewIfNeeded();
       const shot = async (name: string, below = 0) => {
+        if (!captureForReview) return;
         const box = (await table.boundingBox())!;
         await page.screenshot({
           path: capturePath(`structured-table-${width}-${theme}-${name}.png`),
@@ -5533,10 +5535,11 @@ for (const width of [1440, 390])
       await expect(html).toHaveAttribute('data-theme', theme);
       await page.evaluate(() => scrollTo(0, 0));
       await expect(host.locator('[contenteditable="true"]')).toHaveCount(0);
-      await page.screenshot({
-        path: capturePath(`structured-${width}-${theme}-read.png`),
-        fullPage: true,
-      });
+      if (captureForReview)
+        await page.screenshot({
+          path: capturePath(`structured-${width}-${theme}-read.png`),
+          fullPage: true,
+        });
       await host.locator('[data-block-id="long"]').click();
       const editor = host.locator('[data-block-id="long"] [contenteditable="true"]');
       await editor.press(textEnd);
@@ -5544,10 +5547,11 @@ for (const width of [1440, 390])
       // The pointer leaves, so only the typed-in block shows a tint.
       await page.mouse.move(0, 0);
       await expect(editor).toContainText('頁面的字排在前面。我正在打');
-      await page.screenshot({
-        path: capturePath(`structured-${width}-${theme}-typing.png`),
-        fullPage: true,
-      });
+      if (captureForReview)
+        await page.screenshot({
+          path: capturePath(`structured-${width}-${theme}-typing.png`),
+          fullPage: true,
+        });
       // Enter at the end makes an empty paragraph; / there opens the insert menu.
       await editor.press('End');
       await editor.press('Enter');
@@ -5558,20 +5562,24 @@ for (const width of [1440, 390])
       await expect(page.getByRole('listbox', { name: 'Insert a block' })).toBeVisible();
       await page.mouse.move(0, 0);
       // The window as the person sees it: a phone sheet is fixed to the viewport, not the page.
-      await page.screenshot({ path: capturePath(`structured-${width}-${theme}-insert.png`) });
+      if (captureForReview)
+        await page.screenshot({ path: capturePath(`structured-${width}-${theme}-insert.png`) });
       // Esc closes the menu, Esc again selects the block; the table is selected and deleted.
       await empty.press('Escape');
       await empty.press('Escape');
       await page.keyboard.press('ArrowDown');
       await expect(host.locator('[data-block-id="table"]')).toHaveAttribute('data-selected', '');
-      await page.screenshot({ path: capturePath(`structured-${width}-${theme}-selected.png`) });
+      if (captureForReview)
+        await page.screenshot({ path: capturePath(`structured-${width}-${theme}-selected.png`) });
       await page.keyboard.press('Delete');
       await expect(page.getByRole('status').filter({ hasText: 'Deleted 1 block' })).toBeVisible();
-      await page.screenshot({ path: capturePath(`structured-${width}-${theme}-deleted.png`) });
+      if (captureForReview)
+        await page.screenshot({ path: capturePath(`structured-${width}-${theme}-deleted.png`) });
       // The block menu on the selected block from the menu key (the phone shows the sheet).
       await page.keyboard.press('Shift+F10');
       await expect(page.getByRole('menu', { name: 'Block actions' })).toBeVisible();
-      await page.screenshot({ path: capturePath(`structured-${width}-${theme}-blockmenu.png`) });
+      if (captureForReview)
+        await page.screenshot({ path: capturePath(`structured-${width}-${theme}-blockmenu.png`) });
       await page.keyboard.press('Escape');
       if (width === 1440) {
         // Dragging the long paragraph by its grip, held over the list.
@@ -5584,12 +5592,16 @@ for (const width of [1440, 390])
         await page.mouse.move(grip.x + 4, over.y + over.height - 2, { steps: 8 });
         await expect(host.locator('[data-slot="block-drop"]')).toHaveCount(1);
         await expect(host.locator('[data-slot="block-ghost"]')).toBeVisible();
-        await page.screenshot({ path: capturePath(`structured-${width}-${theme}-drag.png`) });
+        if (captureForReview)
+          await page.screenshot({ path: capturePath(`structured-${width}-${theme}-drag.png`) });
         // Over the card's middle the block would go into it: the card takes the selection tint.
         const card = (await host.locator('[data-block-id="card"]').boundingBox())!;
         await page.mouse.move(grip.x + 4, card.y + card.height / 2, { steps: 8 });
         await expect(host.locator('[data-block-id="card"]')).toHaveAttribute('data-selected', '');
-        await page.screenshot({ path: capturePath(`structured-${width}-${theme}-drag-card.png`) });
+        if (captureForReview)
+          await page.screenshot({
+            path: capturePath(`structured-${width}-${theme}-drag-card.png`),
+          });
         await page.keyboard.press('Escape');
         await page.mouse.up();
         await expect(host.locator('[data-slot="block-drop"]')).toHaveCount(0);
@@ -5946,7 +5958,7 @@ for (const width of [1440, 390])
         return route.abort();
       });
       // Loading: the reads wait, so each held image is its grey tile.
-      await page.goto('/');
+      await page.goto(fixturePage);
       await page.evaluate(async () => {
         const path = '/test/structured-page-browser.tsx';
         (await import(path)).mount('spec');
@@ -6576,7 +6588,7 @@ for (const how of ['drop', 'paste'] as const)
 for (const theme of ['light', 'dark'] as const)
   test(`the question answer field uses one soft-to-strong edge in ${theme}`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
-    await page.goto('/');
+    await page.goto(fixturePage);
     await page.evaluate(async () => {
       const fixture = '/test/structured-page-browser.tsx';
       (await import(fixture)).mount('spec', { questionKind: 'short' });
@@ -6615,7 +6627,7 @@ for (const theme of ['light', 'dark'] as const)
 
 for (const kind of ['single', 'multiple', 'short'] as const) {
   test(`a selected ${kind} question takes an answer directly (#6749)`, async ({ page }) => {
-    await page.goto('/');
+    await page.goto(fixturePage);
     await page.evaluate(async (kind) => {
       const fixture = '/test/structured-page-browser.tsx';
       (await import(fixture)).mount('spec', { questionKind: kind });
@@ -6792,7 +6804,7 @@ for (const [width, theme] of [
       }).observe({ type: 'layout-shift', buffered: true });
     });
     await servePageRuntime(page);
-    await page.goto('/');
+    await page.goto(fixturePage);
     await page.evaluate(async () => {
       const fixture = '/test/structured-page-browser.tsx';
       (await import(fixture)).mount('spec', {

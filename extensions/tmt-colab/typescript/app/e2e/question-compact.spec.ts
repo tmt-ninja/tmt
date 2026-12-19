@@ -1,20 +1,11 @@
+import { fixturePage, runAsk as run } from './ask-fixture.js';
 import { pendingDot, openNeedsYou } from '../test/page-actions.js';
 import { expect, test, type Page } from '@playwright/test';
 import { rgb, tokens } from './tokens.js';
 import { expectAnswered } from './question-line.js';
 
-const fixture = '/test/ask-page-browser.tsx';
-async function run(page: Page, method: string, argument?: unknown) {
-  return page.evaluate(
-    async ({ fixture, method, argument }) => (await import(fixture))[method](argument),
-    { fixture, method, argument },
-  );
-}
 async function mount(page: Page, options = {}, session = {}) {
-  await page.route('**/src/main.tsx', (route) =>
-    route.fulfill({ contentType: 'text/javascript', body: '' }),
-  );
-  await page.goto('/');
+  await page.goto(fixturePage);
   await run(page, 'mount', session);
   await run(page, 'questionGroup', options);
   const rows = page.locator('.question-line');
@@ -185,10 +176,7 @@ for (const width of [1440, 390]) {
 
   test(`compact stacks reserve their full trusted height at ${width}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
-    await page.route('**/src/main.tsx', (route) =>
-      route.fulfill({ contentType: 'text/javascript', body: '' }),
-    );
-    await page.goto('/');
+    await page.goto(fixturePage);
     await run(page, 'mount');
     await run(page, 'questionGroup', { count: 6 });
     const block = page.locator('.question-compact-block');

@@ -12,3 +12,7 @@ export function capturePath(name: string) {
   mkdirSync(directory, { recursive: true });
   return path.join(directory, name);
 }
+
+/** CI collects failure traces but discards the temporary design-review directory. Keep local
+ * captures and explicit review runs. Never gate pixel assertions or report attachments. */
+export const captureForReview = !process.env.CI || !!process.env.COLAB_CAPTURE_DIR;

@@ -1,10 +1,11 @@
+import { fixturePage, resetAskPage, runAsk as run } from './ask-fixture.js';
 import { mkdirSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
 
 test('removes only the admitted question while preserving all other source bytes', async ({
   page,
 }) => {
-  await page.goto('/');
+  await page.goto(fixturePage);
   const result = await page.evaluate(async () => {
     const modulePath = '/src/question-source.ts';
     const { removeQuestion } = await import(modulePath);
@@ -19,15 +20,8 @@ test('removes only the admitted question while preserving all other source bytes
   );
 });
 
-const fixture = '/test/ask-page-browser.tsx';
-async function run(page: import('@playwright/test').Page, method: string, argument?: unknown) {
-  return page.evaluate(
-    async ({ fixture, method, argument }) => (await import(fixture))[method](argument),
-    { fixture, method, argument },
-  );
-}
 async function answered(page: import('@playwright/test').Page) {
-  await page.goto('/');
+  await resetAskPage(page);
   await run(page, 'mount', { dismissQuestions: true });
   await run(page, 'question', {});
   const card = page.locator('.question-group-card');
@@ -115,7 +109,7 @@ test('keeps restoration when reopen fails and retries only reopen', async ({ pag
 test('a question group shows all unanswered fields and folds each answer to its own strip', async ({
   page,
 }) => {
-  await page.goto('/');
+  await page.goto(fixturePage);
   await run(page, 'mount', {});
   await run(page, 'questionGroup', { count: 2 });
   const group = page.locator('[data-question-group]').first();
@@ -130,7 +124,7 @@ test('a question group shows all unanswered fields and folds each answer to its 
 test('a partial group answer leaves the other questions together with one Send footer', async ({
   page,
 }) => {
-  await page.goto('/');
+  await page.goto(fixturePage);
   await run(page, 'mount', {});
   await run(page, 'questionGroup', { count: 3 });
   const group = page.locator('[data-question-group]').first();
@@ -150,7 +144,7 @@ for (const width of [390, 1440]) {
     test(`question redesign captures ${width} ${theme}`, async ({ page }, info) => {
       await page.setViewportSize({ width, height: 900 });
       await page.emulateMedia({ colorScheme: theme });
-      await page.goto('/');
+      await page.goto(fixturePage);
       await run(page, 'mount', { dismissQuestions: true });
       await run(page, 'question', {});
       const card = page.locator('.question-group-card');

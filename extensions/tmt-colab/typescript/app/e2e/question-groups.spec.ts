@@ -1,3 +1,4 @@
+import { fixturePage, runAsk as run } from './ask-fixture.js';
 import { anchorQuote } from '../src/thread-records.js';
 import { mkdirSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
@@ -7,15 +8,8 @@ import { rgb, tokens } from './tokens.js';
 import { expectAnswered } from './question-line.js';
 import { chooseTheme } from '../test/shell-menu.js';
 
-const fixture = '/test/ask-page-browser.tsx';
-async function run(page: Page, method: string, argument?: unknown) {
-  return page.evaluate(
-    async ({ fixture, method, argument }) => (await import(fixture))[method](argument),
-    { fixture, method, argument },
-  );
-}
 async function mount(page: Page, options = {}) {
-  if (page.url() === 'about:blank') await page.goto('/');
+  if (page.url() === 'about:blank') await page.goto(fixturePage);
   await run(page, 'mount');
   await run(page, 'questionGroup', options);
   const group = page.locator('[data-question-group]').first();
@@ -149,7 +143,7 @@ for (const outcome of ['empty', 'failed'] as const) {
   test(`resolved-${outcome} directory keeps intentional comment-only group Send`, async ({
     page,
   }) => {
-    await page.goto('/');
+    await page.goto(fixturePage);
     await run(page, 'mount', {
       holdQuestionDirectory: true,
       ...(outcome === 'empty' ? { agents: [] } : { agentsUnavailable: true }),
@@ -186,7 +180,7 @@ test('explicitly removing seeded recipients keeps comment-only Send', async ({ p
 });
 
 test('single-question Enter cannot bypass pending recipient initialization', async ({ page }) => {
-  await page.goto('/');
+  await page.goto(fixturePage);
   await run(page, 'mount', { holdQuestionDirectory: true });
   await run(page, 'question', { kind: 'short' });
   const group = page.locator('[data-question-group]').first();
@@ -208,7 +202,7 @@ test('single-question Enter cannot bypass pending recipient initialization', asy
 });
 
 test('replacing a held directory cannot seed the replacement group', async ({ page }) => {
-  await page.goto('/');
+  await page.goto(fixturePage);
   await run(page, 'mount', { holdQuestionDirectory: true });
   await run(page, 'questionGroup');
   await expect(page.locator('[data-question-group]').first()).not.toHaveAttribute('data-detached');
@@ -298,7 +292,7 @@ test('a single-member group and a lone question have no tab strip', async ({ pag
 test('a successful local callback cannot supply a verified answer or close the question', async ({
   page,
 }) => {
-  await page.goto('/');
+  await page.goto(fixturePage);
   await run(page, 'mount', { holdQuestionView: true });
   await run(page, 'questionGroup');
   const group = page.locator('[data-question-group]');
@@ -327,7 +321,7 @@ test('a successful local callback cannot supply a verified answer or close the q
 test('a delayed verified answer preserves a question the reader explicitly opened meanwhile', async ({
   page,
 }) => {
-  await page.goto('/');
+  await page.goto(fixturePage);
   await run(page, 'mount', { holdQuestionView: true });
   await run(page, 'questionGroup', { count: 3 });
   const group = page.locator('[data-question-group]');
@@ -354,7 +348,7 @@ test('a delayed verified answer preserves a question the reader explicitly opene
 test('an echo on the folded line is replaced in place by the verified answer, nothing moved', async ({
   page,
 }) => {
-  await page.goto('/');
+  await page.goto(fixturePage);
   await run(page, 'mount', { holdQuestionView: true });
   await run(page, 'questionGroup');
   const group = page.locator('[data-question-group]');
@@ -397,7 +391,8 @@ test('an echo on the folded line is replaced in place by the verified answer, no
 });
 
 test('an answer verified within 0.4 s never shows the pending mark', async ({ page }) => {
-  await page.goto('/');
+  await page.clock.install();
+  await page.goto(fixturePage);
   await run(page, 'mount');
   await run(page, 'questionGroup');
   const group = page.locator('[data-question-group]');
@@ -413,7 +408,7 @@ test('an answer verified within 0.4 s never shows the pending mark', async ({ pa
   await activeCard(page).getByLabel('Keep it', { exact: true }).check();
   await group.getByRole('button', { name: /^Send (?:answer|\d+ answers?)/ }).click();
   await expectAnswered(rows.first(), 'Keep it');
-  await page.waitForTimeout(600);
+  await page.clock.runFor(600);
   expect(
     await page.evaluate(() => (window as unknown as { markSeen: { mark: boolean } }).markSeen.mark),
   ).toBe(false);

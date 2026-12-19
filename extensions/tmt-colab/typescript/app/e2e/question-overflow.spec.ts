@@ -1,18 +1,12 @@
+import { fixturePage, runAsk as run } from './ask-fixture.js';
 import { mkdirSync } from 'node:fs';
-import { expect, test, type Page } from '@playwright/test';
-const fixture = '/test/ask-page-browser.tsx';
-async function run(page: Page, method: string, argument?: unknown) {
-  return page.evaluate(
-    async ({ fixture, method, argument }) => (await import(fixture))[method](argument),
-    { fixture, method, argument },
-  );
-}
+import { expect, test } from '@playwright/test';
 for (const width of [390, 1440]) {
   for (const theme of ['light', 'dark'] as const) {
     test(`question blocks reflow without overlap at ${width} ${theme}`, async ({ page }, info) => {
       await page.setViewportSize({ width, height: 900 });
       await page.emulateMedia({ colorScheme: theme });
-      await page.goto('/');
+      await page.goto(fixturePage);
       await test.step('long title and twenty choices', async () => {
         await run(page, 'mount', {});
         // No data-group: Ben's original case, at the full 200-code-point title limit.

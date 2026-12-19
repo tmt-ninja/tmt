@@ -1,14 +1,10 @@
+import { fixturePage, runAsk as run } from './ask-fixture.js';
 import { mkdirSync } from 'node:fs';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { text } from '../src/strings.js';
-import { PNG, actions, fixture } from '../test/attachment-page.js';
+import { PNG, actions } from '../test/attachment-page.js';
 
 /** Answers carry images through the shared attachment tray (#4024). */
-const run = (page: Page, method: string, argument?: unknown) =>
-  page.evaluate(
-    async ({ fixture, method, argument }) => (await import(fixture))[method](argument),
-    { fixture, method, argument },
-  );
 const picture = (name: string) => ({ name, mimeType: 'image/png', buffer: PNG });
 /** The uploads and the answer comments the fixture recorded, as `message:<question>:<files>`. */
 const published = async (page: Page) =>
@@ -17,7 +13,7 @@ const published = async (page: Page) =>
     .map((action) => action.replace(/^message:Answer to “([^”]+)”[^]*:(\d+)$/, 'message:$1:$2'));
 
 async function mount(page: Page, options: object = {}) {
-  await page.goto('/');
+  await page.goto(fixturePage);
   await run(page, 'mount', { attachments: true, ...options });
   await run(page, 'questionGroup', { count: 3 });
   const group = page.locator('[data-question-group]').first();

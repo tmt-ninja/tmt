@@ -1,7 +1,8 @@
+import { askFixture as fixture, fixturePage, resetAskPage, runAsk as run } from './ask-fixture.js';
 import { dismissOpen, pageAction, showResolvedOn } from '../test/page-actions.js';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { captureDirectory, capturePath } from './captures.js';
+import { captureDirectory, captureForReview, capturePath } from './captures.js';
 import { text } from '../src/strings.js';
 import {
   backToComments,
@@ -9,16 +10,10 @@ import {
   discussionThread,
   openCard,
 } from '../test/comments-region.js';
-const fixture = '/test/ask-page-browser.tsx';
-const captureDir = process.env.COLAB_TURN_CAPTURE_DIR ?? captureDirectory();
+const captureDir =
+  process.env.COLAB_TURN_CAPTURE_DIR ?? (captureForReview ? captureDirectory() : undefined);
 const request = 'Explain <img src=x onerror=alert(1)> in this selection.\nKeep the exact text.';
 const reply = 'Keep <script>reply</script> as text.\nThis is Atlas’s answer.';
-async function run(page: Page, method: string, argument?: unknown) {
-  return page.evaluate(
-    async ({ fixture, method, argument }) => (await import(fixture))[method](argument),
-    { fixture, method, argument },
-  );
-}
 /** Infinite animations running in a thread: the marks that turn while an agent works (#3978). */
 /** The marks that turn in `thread`: one busy mark counts once, though each of its dots animates. */
 const turning = (thread: Locator) =>
@@ -48,25 +43,8 @@ const arrived = (node: Locator) =>
 /** Pages of tests whose cases run as steps, each case with one mount. */
 const stepped = new WeakSet<Page>();
 async function mount(page: Page, surface: 'thread' | 'chat', state = 'waiting') {
-  // A test that runs its cases as steps loads the page once; each case's mount then replaces the
-  // fixture's root, router and Remote double in place, with what a new tab would have: no stored
-  // records (local, session or device storage), no selection or hover, no explicit theme, at the
-  // top. Fixture module state the remount does not replace is listed in the PR (#7705).
-  if (stepped.has(page) && page.url() !== 'about:blank') {
-    await page.mouse.move(0, 0);
-    await page.evaluate(async () => {
-      localStorage.clear();
-      sessionStorage.clear();
-      await new Promise<void>((resolve, reject) => {
-        const request = indexedDB.deleteDatabase('tmt-colab');
-        request.onsuccess = () => resolve();
-        request.onerror = () => reject(request.error);
-      });
-      getSelection()?.removeAllRanges();
-      window.scrollTo(0, 0);
-      delete document.documentElement.dataset.theme;
-    });
-  } else await page.goto('/test/ask-page-browser.html');
+  if (stepped.has(page)) await resetAskPage(page);
+  else await page.goto(fixturePage);
   await run(page, 'mount');
   await run(page, 'conversation', { surface, state });
   const host = page.locator('#ask-page-fixture');
@@ -88,7 +66,7 @@ const agentStatus = (chat: Locator) => agentPlaceholder(chat).getByRole('status'
 test('Chat keeps the same agent placeholder from Send through approval and work until the reply', async ({
   page,
 }) => {
-  await page.goto('/');
+  await page.goto(fixturePage);
   await run(page, 'mount', {
     creator: true,
     observeSend: true,
@@ -151,7 +129,7 @@ test('Chat keeps the same agent placeholder from Send through approval and work 
 test('Chat leaves only the failed message status and Retry sends the same draft once', async ({
   page,
 }) => {
-  await page.goto('/');
+  await page.goto(fixturePage);
   await run(page, 'mount', { creator: true, observeSend: true });
   const host = page.locator('#ask-page-fixture');
   await expect(host.locator('.status')).toContainText('Live');
@@ -207,7 +185,6 @@ test('Chat keeps one tail placeholder per agent as queued replies arrive at each
           return boxes[2].top - boxes[1].bottom;
         });
         expect(gap).toBeCloseTo(16, 0);
-        mkdirSync(captureDir, { recursive: true });
         await capture(page, chat, `chat-agent-placeholder-${width}-${theme}`);
         const original = await agentPlaceholder(chat).elementHandle();
         await run(page, 'queuedChat', { replied: 1 });
@@ -302,7 +279,7 @@ test('Chat Check again hit target stays clear of adjacent turns at each width', 
 });
 
 async function annotate(page: Page) {
-  await page.goto('/test/ask-page-browser.html');
+  await page.goto(fixturePage);
   await run(page, 'mount');
   await page
     .frameLocator('#ask-page-fixture iframe')
@@ -318,6 +295,8 @@ async function annotate(page: Page) {
   await expect(page.getByTestId('annotation-window')).toBeVisible();
 }
 async function capture(page: Page, window: Locator, name: string) {
+  if (!captureDir) return;
+  mkdirSync(captureDir, { recursive: true });
   await page.screenshot({ path: `${captureDir}/${name}.png` });
   writeFileSync(`${captureDir}/${name}.json`, JSON.stringify(await window.boundingBox()));
 }
@@ -446,7 +425,6 @@ for (const width of [1440, 390]) {
       await page.addInitScript((theme) => {
         document.documentElement.dataset.theme = theme;
       }, theme);
-      mkdirSync(captureDir, { recursive: true });
       const computed: Record<string, Awaited<ReturnType<typeof styles>>> = {};
       // Chat's turns are the shared chat bubbles (#7026), whose look the design system's own specs
       // cover; here, the side panel's Chat tab: no caption (Ben, #7194), and its tabs and Close in
@@ -694,7 +672,6 @@ for (const width of [1440, 390])
       visibleChatComposer(long);
       expect(long.composer.height).toBeCloseTo(short.composer.height, 1);
       expect(long.historyOverflow).toBeGreaterThan(0);
-      mkdirSync(captureDir, { recursive: true });
       await capture(page, window, `chat-composer-${width}-${theme}`);
       await history.evaluate((node) => {
         node.scrollTop = 150;
@@ -732,7 +709,8 @@ for (const width of [1440, 390])
             return tab.contains(document.elementFromPoint(x + width / 2, y + height / 2));
           }),
         ).toBe(true);
-        await page.screenshot({ path: `${captureDir}/chat-minimum-${width}-${theme}.png` });
+        if (captureDir)
+          await page.screenshot({ path: `${captureDir}/chat-minimum-${width}-${theme}.png` });
         visibleChatComposer(minimum);
         expect(minimum.composer.height).toBeCloseTo(long.composer.height, 1);
         expect(minimum.history.height).toBeLessThanOrEqual(1);
@@ -1089,7 +1067,7 @@ for (const width of [1440, 390])
       await page.addInitScript((theme) => {
         document.documentElement.dataset.theme = theme;
       }, theme);
-      await page.goto('/');
+      await page.goto(fixturePage);
       await run(page, 'mount');
       await expect(page.locator('#ask-page-fixture .status')).toContainText('Live');
       await run(
@@ -1167,7 +1145,6 @@ for (const width of [1440, 390]) {
       await page.addInitScript((theme) => {
         document.documentElement.dataset.theme = theme;
       }, theme);
-      mkdirSync(captureDir, { recursive: true });
       for (const surface of ['chat', 'thread'] as const) {
         await mount(page, surface, 'replied');
         const window = page.getByTestId(surface === 'chat' ? 'chat-panel' : 'comment-thread');
@@ -1286,7 +1263,7 @@ for (const [width, theme] of [
     await page.addInitScript((theme) => {
       document.documentElement.dataset.theme = theme;
     }, theme);
-    await page.goto('/');
+    await page.goto(fixturePage);
     await run(page, 'mount', { attachments: true, creator: true });
     await run(page, 'chatPolish', 'empty');
     await (await pageAction(page.locator('#ask-page-fixture'), 'Chat')).click();
@@ -1298,7 +1275,6 @@ for (const [width, theme] of [
     ).toBeVisible();
     await expect(panel.locator('.chat-empty h3')).toHaveText(text.chatEmpty);
     await expect(panel.locator('.chat-empty p')).toHaveText(text.chatEmptyHint);
-    mkdirSync(captureDir, { recursive: true });
     await capture(page, panel, `chat-polish-empty-${width}-${theme}`);
     await run(page, 'chatPolish', 'messages');
     await expect(panel.locator('.chat-day')).toHaveCount(2);
@@ -1355,7 +1331,7 @@ for (const [width, theme] of [
   test(`archived empty Chat has no @ invitation ${width} ${theme}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     await page.emulateMedia({ colorScheme: theme });
-    await page.goto('/');
+    await page.goto(fixturePage);
     await run(page, 'mount');
     await run(page, 'chatPolish', 'empty');
     await (await pageAction(page.locator('#ask-page-fixture'), 'Chat')).click();
@@ -1885,7 +1861,8 @@ test("every Chat bubble keeps the panel's inline inset at each width", async ({ 
         expect(bubble.start, `${bubble.kind} start`).toBeGreaterThanOrEqual(bubbles.inset - 0.5);
         expect(bubble.end, `${bubble.kind} end`).toBeGreaterThanOrEqual(bubbles.inset - 0.5);
       }
-      await page.screenshot({ path: capturePath(`chat-typing-inset-${width}.png`) });
+      if (captureForReview)
+        await page.screenshot({ path: capturePath(`chat-typing-inset-${width}.png`) });
     });
 });
 
@@ -2256,7 +2233,7 @@ for (const surface of ['chat', 'thread'] as const)
 for (const width of [320, 390])
   test(`Chat opens long history at its final scroll position ${width}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
-    await page.goto('/');
+    await page.goto(fixturePage);
     await run(page, 'mount', { history: 'chat' });
     const host = page.locator('#ask-page-fixture');
     await expect(host.locator('.status')).toContainText('Live');
@@ -2317,7 +2294,7 @@ for (const width of [320, 390])
 for (const width of [390, 1440])
   test(`Chat history opens while fonts are delayed at ${width}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
-    await page.goto('/');
+    await page.goto(fixturePage);
     await run(page, 'mount', { history: 'chat' });
     const host = page.locator('#ask-page-fixture');
     await expect(host.locator('.status')).toContainText('Live');
@@ -2333,7 +2310,7 @@ const batch = 50;
 
 /** Chat opened on a long history, as a page that has one opens: the turns are there first. */
 async function openLongChat(page: Page, turns: number) {
-  await page.goto('/');
+  await page.goto(fixturePage);
   await run(page, 'mount');
   await run(page, 'conversation', { surface: 'chat', state: 'waiting' });
   await run(page, 'scrollHistory', turns);
