@@ -40,9 +40,60 @@ async function start() {
     assert(performance.now() < deadline, 'Owner socket did not become ready');
     await delay(500);
   }
-  const remote = cli('remote', 'status');
+  const remote = cli('remote', 'status', '--machine');
   assert.equal(remote.running, true);
   assert.equal(new URL(remote.origin).hostname, '127.0.0.1');
+  assert(remote.machineId);
+  // A live control socket alone does not prove the door can reach Colab.
+  const mounted = docker(
+    'exec',
+    container,
+    'curl',
+    '--disable',
+    '--noproxy',
+    '*',
+    '--silent',
+    '--fail',
+    '--max-time',
+    '4',
+    '--output',
+    '/dev/null',
+    '--write-out',
+    '%{http_code} %{size_download}',
+    `${remote.origin}${remote.path}/x/colab/renderer.html`
+  );
+  assert.match(mounted, /^200 [1-9]\d*$/);
+  return remote.machineId;
+}
+
+function crashRemote() {
+  // Resolve and signal only the one Remote executable inside this container.
+  docker(
+    'exec',
+    container,
+    'sh',
+    '-ec',
+    `
+      set -- $(pidof tmt-remote)
+      [ "$#" -eq 1 ]
+      [ "$1" -gt 1 ]
+      [ "$(readlink "/proc/$1/exe")" = /usr/local/bin/tmt-remote ]
+      kill -KILL "$1"
+    `
+  );
+  assert.equal(cli('remote', 'status').running, false);
+  // Docker's last health result may predate the crash. Probe the live owner now.
+  const [kind, ...probe] = JSON.parse(
+    docker('inspect', '--format', '{{json .Config.Healthcheck.Test}}', container)
+  );
+  assert.equal(kind, 'CMD');
+  docker('exec', container, ...probe);
+}
+
+function stop() {
+  docker('stop', '--timeout', '20', container);
+  assert.equal(state().ExitCode, 0);
+  removeContainer();
 }
 
 function removeContainer() {
@@ -130,11 +181,23 @@ try {
   }
   crash();
   evictView(pageId);
-  await start();
+  const machine = await start();
   assert.deepEqual(read(), second);
-  append('After replay');
-  docker('stop', '--timeout', '20', container);
-  assert.equal(state().ExitCode, 0);
+  const replayed = append('After replay');
+
+  crashRemote();
+  assert.deepEqual(read(), replayed);
+  const offline = append('While Remote was down');
+  assert.notEqual(offline.revision, replayed.revision);
+  for (const [id, block] of Object.entries(replayed.blocks)) {
+    assert.deepEqual(offline.blocks[id], block);
+  }
+  assert.equal(cli('remote', 'status').running, false);
+  stop();
+  assert.equal(await start(), machine);
+  assert.deepEqual(read(), offline);
+  append('After Remote recovery');
+  stop();
 } finally {
   if (container) removeContainer();
   if (volume) {
@@ -144,4 +207,4 @@ try {
   if (imageIds()) docker('image', 'rm', image);
   assert.equal(imageIds(), '');
 }
-console.log('Colab recovered and accepted edits after replacement and cold replay.');
+console.log('Colab recovered after replacement, cold replay and a Remote-only crash.');
