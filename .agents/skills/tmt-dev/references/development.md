@@ -273,11 +273,15 @@ scripts/ci-wake.sh <pr> --identity <self> [--until checks|merged] [--interval <s
 
 Follow the [wait rule](../../../../AGENTS.md#delivery-lifecycle). In Claude Code, run it with
 `--foreground` in a background Bash call: the finished task wakes the session and its output
-carries the outcome, so no message follows. Other seats get one message that takes no reply. In Codex and
+carries the outcome, so no message follows. Other seats rely on one urgent TMT notification. In Codex and
 `agy`, start `sh <repo-worktree>/scripts/ci-wake.sh <pr> --identity <self> --foreground`
 as its own provider-native retained background task (in `agy`, use `run_command`
 with `WaitMsBeforeAsync`, for example `500`). Keep the session identifier and
-end the turn. Run the tracked script from a repository worktree. Never use
+check startup output before ending the turn. A completed terminal command alone cannot
+wake Codex. Sleep holds even urgent messages. Report a hold to the lead and keep
+the log path. With jq installed the launcher checks current receiving. A hold at
+send time leaves the outcome and request ID in the log. Do not resend.
+Run the tracked script from a repository worktree. Never use
 a copy, `nohup` or `&`. The [waiter header](../../../../scripts/ci-wake.sh) owns
 provider launch details, failure confirmation, bounds, logs and exit codes.
 

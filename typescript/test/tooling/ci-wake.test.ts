@@ -68,6 +68,8 @@ esac`
     else
       printf '%s\\n' '{"identity":{"id":"${UUID}","name":"core-ops","canonicalName":"core-ops","lifetime":"saved"},"resume":null}'
     fi ;;
+  orch)
+    if [ -f "$HOME/orch" ]; then cat "$HOME/orch"; else echo '{"members":[]}'; fi ;;
   talk)
     printf '%s|pane=%s|tmux=%s\\n' "$*" "\${TMUX_PANE-unset}" "\${TMUX-unset}" >> "$HOME/talk.log"
     case " $* " in
@@ -80,7 +82,8 @@ esac`
     if [ -f "$HOME/talk-fails" ]; then
       printf '%s\\n' 'fixture delivery failure' 'second diagnostic line' >&2
       exit 1
-    fi ;;
+    fi
+    if [ -f "$HOME/receipt" ]; then cat "$HOME/receipt"; else echo '{"requestId":"req_1","status":"sent"}'; fi ;;
 esac`
   );
   // A fake clock that only a nap advances, so the cap is reached by naps, never by how
@@ -156,7 +159,7 @@ describe('scripts/ci-wake.sh', () => {
     const talks = c.lines('talk.log');
     expect(talks).toHaveLength(1);
     expect(talks[0]).toBe(
-      'talk core-ops ci-wake #42 aaaaaaaaaaaa: green (3 checks) --no-reply --urgent --kind fyi|pane=unset|tmux=unset'
+      'talk core-ops ci-wake #42 aaaaaaaaaaaa: green (3 checks) --no-reply --urgent --kind fyi --json|pane=unset|tmux=unset'
     );
     expect(talks[0]).not.toContain('--identity');
     // Delivered, so nothing is left behind, and GitHub was read only by REST.
@@ -373,7 +376,7 @@ describe('scripts/ci-wake.sh', () => {
     const lookup = 'identity show ' + identity + ' --json';
     expect(c.lines('identity.log')).toEqual(identity === UUID ? [lookup, lookup] : [lookup]);
     expect(c.lines('talk.log')).toEqual([
-      `talk ${target} ci-wake #42 aaaaaaaaaaaa: merged --no-reply --urgent --kind fyi|pane=unset|tmux=unset`,
+      `talk ${target} ci-wake #42 aaaaaaaaaaaa: merged --no-reply --urgent --kind fyi --json|pane=unset|tmux=unset`,
     ]);
     const log = /; log (\S+)\n/.exec(result.stdout)![1];
     expect(existsSync(log)).toBe(false);
@@ -489,6 +492,89 @@ describe('scripts/ci-wake.sh', () => {
   it('still messages a Claude seat when the wait is detached', () => {
     const c = newCase([open], { runs: tsv(check('completed', 'success', 'rust')) });
     expect(c.wait([], { CLAUDECODE: '1' }).status).toBe(0);
+    expect(c.lines('talk.log')).toHaveLength(1);
+  });
+
+  it('warns the active Codex seat about Sleep and preserves its held green wake', () => {
+    const c = newCase([open], {
+      runs: tsv(check('completed', 'success', 'go')),
+      orch: JSON.stringify({
+        members: [{ identityId: UUID, effective: { receiving: { value: { mode: 'hold' } } } }],
+      }),
+      receipt: JSON.stringify({
+        status: 'queued',
+        requestId: 'req_42',
+        notification: 'held',
+        waitingFor: 'digest_checklist',
+        digest: true,
+      }),
+    });
+    const result = c.run(['42', '--identity', 'core-ops', '--foreground'], {
+      CODEX_TOOL_CALL_ID: 'codex',
+    });
+    expect(result.stderr).toContain('currently holds even urgent messages');
+    expect(result.status).toBe(3);
+    expect(result.stdout).toContain('green (1 checks)');
+    expect(result.stdout).toContain('held by Digest (request req_42)');
+    const log = /; log (\S+)\n/.exec(result.stdout)![1];
+    expect(statSync(log).mode & 0o777).toBe(0o600);
+    const evidence = readFileSync(log, 'utf8');
+    expect(evidence).toContain('held by Digest (request req_42)');
+    expect(evidence).toContain('phase=notification reason=blocked');
+    expect(c.lines('talk.log')).toHaveLength(1);
+  });
+
+  it.each([true, false])('reports a direct checklist handoff (blocked=%s)', (blocked) => {
+    const c = newCase(['closed true ' + HEAD], {
+      receipt:
+        (blocked ? 'Could not wake the seat\n' : '') +
+        JSON.stringify({
+          requestId: 'req_1',
+          status: 'queued',
+          notification: 'held',
+          waitingFor: 'digest_checklist',
+        }),
+    });
+    const result = c.wait();
+    expect(result.status).toBe(blocked ? 3 : 0);
+    expect(existsSync(result.log)).toBe(blocked);
+    if (blocked)
+      expect(result.stdout).toContain('blocked during checklist handoff (request req_1)');
+    expect(c.lines('talk.log')).toHaveLength(1);
+  });
+
+  it('accepts a direct checklist handoff with reordered and separated keys', () => {
+    const c = newCase(['closed true ' + HEAD], {
+      receipt: JSON.stringify({
+        waitingFor: 'digest_checklist',
+        requestId: 'req_1',
+        notification: 'held',
+        target: 'core-ops',
+        status: 'queued',
+      }),
+    });
+    const result = c.wait();
+    expect(result.status).toBe(0);
+    expect(existsSync(result.log)).toBe(false);
+    expect(c.lines('talk.log')).toHaveLength(1);
+  });
+
+  it.each([
+    ['held', { notification: 'held', waitingFor: 'digest_checklist' }],
+    ['held', { status: 'queued', notification: 'held' }],
+    ['unconfirmed delivery', { status: 'queued', waitingFor: 'digest_checklist' }],
+    ['held for a person', { status: 'held', notification: 'held', waitingFor: 'person' }],
+    ['inbox only', { status: 'queued', offline: true, notification: 'not_attempted' }],
+    ['uncertain delivery', { status: 'sent', deliveryState: 'uncertain' }],
+    ['unconfirmed delivery', {}],
+  ] as const)('keeps a successful command with %s visible', (reason, fields) => {
+    const c = newCase(['closed true ' + HEAD], {
+      receipt: JSON.stringify({ requestId: 'req_2', ...fields }),
+    });
+    const result = c.wait();
+    expect(result.status).toBe(3);
+    expect(result.stdout).toContain(reason);
+    expect(existsSync(result.log)).toBe(true);
     expect(c.lines('talk.log')).toHaveLength(1);
   });
 
