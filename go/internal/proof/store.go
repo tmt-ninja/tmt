@@ -24,6 +24,11 @@ const schema = `
 CREATE TABLE IF NOT EXISTS pages(page TEXT PRIMARY KEY, rev INTEGER NOT NULL, owner INTEGER NOT NULL) STRICT;
 CREATE TABLE IF NOT EXISTS blocks(page TEXT NOT NULL, id TEXT NOT NULL, value BLOB NOT NULL, PRIMARY KEY(page,id)) STRICT, WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS changes(page TEXT NOT NULL, rev INTEGER NOT NULL, at INTEGER NOT NULL, value BLOB NOT NULL, PRIMARY KEY(page,rev)) STRICT, WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS trash(page TEXT NOT NULL, id TEXT NOT NULL, root TEXT NOT NULL, at INTEGER NOT NULL, value BLOB NOT NULL, PRIMARY KEY(page,id)) STRICT, WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS trash_root ON trash(page,root);
+CREATE INDEX IF NOT EXISTS trash_at ON trash(at);
+CREATE TABLE IF NOT EXISTS versions(page TEXT NOT NULL, id TEXT NOT NULL, rev INTEGER NOT NULL, at INTEGER NOT NULL, value BLOB NOT NULL, PRIMARY KEY(page,id,rev)) STRICT, WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS versions_at ON versions(at);
 CREATE TABLE IF NOT EXISTS devices(page TEXT NOT NULL, device TEXT NOT NULL, removed INTEGER NOT NULL, PRIMARY KEY(page,device)) STRICT, WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS writers(page TEXT NOT NULL, writer TEXT NOT NULL, device TEXT NOT NULL, seq INTEGER NOT NULL, hash TEXT NOT NULL, rev INTEGER NOT NULL, PRIMARY KEY(page,writer)) STRICT, WITHOUT ROWID;`
 
@@ -195,7 +200,7 @@ func one(result sql.Result, err error, otherwise error) error {
 
 // commit stores a change, what it made and its receipt together. It refuses a
 // former owner and a removed device in the same transaction.
-func (s *Store) commit(ctx context.Context, page string, owner uint64, device, hash string, a Applied, rows map[string][]byte, now int64) error {
+func (s *Store) commit(ctx context.Context, page string, owner uint64, device, hash string, a Applied, rows map[string][]byte, m moved, now int64) error {
 	raw, err := json.Marshal(a)
 	if err != nil {
 		return err
@@ -216,6 +221,9 @@ func (s *Store) commit(ctx context.Context, page string, owner uint64, device, h
 			}
 		}
 		if _, err = tx.ExecContext(ctx, "INSERT INTO changes VALUES(?,?,?,?)", page, a.Rev, now, s.close(fmt.Sprint(page, "/change/", a.Rev), raw)); err != nil {
+			return err
+		}
+		if err = s.move(ctx, tx, page, a.Rev, m, now); err != nil {
 			return err
 		}
 		if a.Rev > Kept {

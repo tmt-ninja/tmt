@@ -78,6 +78,7 @@ type Page struct {
 	blocks object
 	sizes  map[string]int
 	size   int
+	trash  bool      // deleted blocks and replaced text leave the page
 	log    []Applied // the last ones, in order; exactly what is stored of them
 	seqs   map[string]Writer
 	subs   map[*Sub]bool
@@ -129,8 +130,14 @@ func (p *Page) Change(ctx context.Context, from *Sub, c Change, now int64) (Appl
 	out := Applied{Rev: p.rev + 1, Writer: from.Writer, Seq: c.Seq}
 	blocks := maps.Clone(p.blocks)
 	touched := map[string]bool{}
+	var m moved
 	ops := p.reorder(from.Writer, c)
 	for _, op := range ops {
+		if p.trash {
+			if err := p.before(ctx, blocks, op, &m); err != nil {
+				return Applied{}, err
+			}
+		}
 		done, err := apply(blocks, op, now)
 		if err != nil {
 			return Applied{}, err
@@ -140,6 +147,7 @@ func (p *Page) Change(ctx context.Context, from *Sub, c Change, now int64) (Appl
 			touched[o.ID] = true
 		}
 	}
+	p.after(blocks, touched, &m)
 	if len(blocks) > colabschema.MaxBlocks {
 		return Applied{}, ErrInvalid
 	}
@@ -156,7 +164,7 @@ func (p *Page) Change(ctx context.Context, from *Sub, c Change, now int64) (Appl
 	if size > colabschema.MaxBlockBytes {
 		return Applied{}, ErrInvalid
 	}
-	if err := p.store.commit(ctx, p.id, p.token, from.Device, c.hash(), out, rows, now); err != nil {
+	if err := p.store.commit(ctx, p.id, p.token, from.Device, c.hash(), out, rows, m, now); err != nil {
 		return Applied{}, err
 	}
 	p.rev, p.blocks, p.size = out.Rev, blocks, size
