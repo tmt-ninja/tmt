@@ -110,17 +110,8 @@ func (a *boardApp) mouse(event tui.MouseEvent) {
 		if !a.reminders.editing() && a.overlayMouse(event) {
 			return
 		}
-		if !a.reminders.editing() && !a.modalOpen() && left(event, tui.MouseDown) {
-			if a.goToHit.Contains(atPointer) {
-				a.openGoTo()
-				return
-			}
-			for _, hit := range a.tabHits {
-				if hit.area.Contains(atPointer) && hit.tab < 3 {
-					a.reminderAction('1' + rune(hit.tab))
-					return
-				}
-			}
+		if !a.modalOpen() && a.reminderShellMouse(event, atPointer) {
+			return
 		}
 		a.reminderMouse(event)
 		return

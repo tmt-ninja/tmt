@@ -136,16 +136,19 @@ ordinary deliveries; owner and urgent messages can still interrupt.
 ## Reminders
 
 Open **Reminders** with `5` on the live board or choose it in **Go to**.
-Use `[` and `]` to change teams and `r` to refresh. Press `n` to name a rule
-for the whole team or one agent. Use Tab to move and arrows to change choices.
+Use `[` and `]` to switch between available teams and `r` to refresh.
+Press `?` for this tab’s shortcuts. Press `n` to name a rule for the whole
+team or one agent. Use Tab to move and arrows to change choices.
 
 - **Timer** accepts `Daily 09:00`, `Weekdays 09:00` or a five-field cron
   expression. Choose a time zone and review the next scheduled time.
 - **After compaction** adds the message after notes in verified Claude and
   Codex compact starts when space permits. It does not wake the agent.
 
-Select a rule with the arrows. Use Page Up and Page Down or the wheel over
-the details to read a long message. Enter edits, Space toggles and `x`
+Click a rule or select it with the arrows, `j` or `k`. Home and End jump to
+the first and last rules. The wheel changes selection over the list and
+scrolls the message over the details. Page Up and Page Down also scroll
+details and long errors. Enter edits, Space toggles and `x`
 permanently deletes the rule. In the message field, Ctrl+N inserts a line
 and Tab moves to the next field. On short screens, Tab and Shift+Tab
 keep the active field visible. The wheel scrolls through fields. Arrows
@@ -156,7 +159,9 @@ Esc keeps the draft during this board session. If the rule changed elsewhere,
 press Esc, `r` to refresh, then `d` to resume. Review compares the latest
 rule with the proposed result. **Apply draft** keeps the latest values for
 fields you left alone and uses your edits where both versions changed.
-A missing rule cannot be saved. Other Digest rule types stay in the CLI.
+A missing rule cannot be saved. If a draft’s squad becomes unavailable,
+refresh when it returns or discard the draft to switch teams. Other Digest
+rule types stay in the CLI.
 Use a personal terminal as the recorded user or a verified member pane with
 orchestration lead authority to edit.
 

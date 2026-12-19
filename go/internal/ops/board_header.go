@@ -77,6 +77,9 @@ func (a *boardApp) paintShell(buffer *tui.Buffer, area tui.Rect) {
 	if painted.driver != nil && a.terminalKeysOpen() {
 		buffer.SetStyle(*painted.driver, roleChip("", clistyle.RoleAccent, a.look).Style.WithModifier(tui.ModifierBold))
 	}
+	if a.reminders != nil {
+		a.reminders.snapshots = tui.Rect{}
+	}
 	if painted.control == nil {
 		return
 	}
@@ -90,6 +93,9 @@ func (a *boardApp) paintShell(buffer *tui.Buffer, area tui.Rect) {
 	for index, rect := range row.Paint(buffer, *painted.control, buttons) {
 		if rect != nil && enabled && controls[index].action == "OpenWeb" {
 			a.webArea = rect
+		}
+		if rect != nil && enabled && a.reminders != nil && controls[index].action == "WorkspaceSnapshots" {
+			a.reminders.snapshots = *rect
 		}
 		if rect == nil || controls[index].key == "" {
 			continue
@@ -151,6 +157,20 @@ func (a *boardApp) tabLine(area tui.Rect) (tui.Line, [][2]any) {
 	scope := len(a.workspace.Visibility.Scope)
 	if line.Width() > int(area.Width) || scope != 0 && line.Width()+clistyle.DisplayWidth(" Scope "+strconv.Itoa(scope)+" × ") > int(area.Width) {
 		line, hits = tabStripLine(labels, keys, selected, area, a.look, true)
+	}
+	// Keep the active Reminders tab visible. Drop the unavailable
+	// Rankings control first, then reduce other labels to their keycaps.
+	if selected == 4 && line.Width() > int(area.Width) {
+		labels[3], keys[3] = "", nil
+		line, hits = tabStripLine(labels, keys, selected, area, a.look, true)
+		for i := 2; i >= 0 && line.Width() > int(area.Width); i-- {
+			labels[i] = ""
+			line, hits = tabStripLine(labels, keys, selected, area, a.look, true)
+		}
+		if line.Width() > int(area.Width) {
+			keys[selected] = nil
+			line, hits = tabStripLine(labels, keys, selected, area, a.look, true)
+		}
 	}
 	return line, hits
 }

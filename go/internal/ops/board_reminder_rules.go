@@ -182,9 +182,6 @@ func (a *boardApp) openReminders() {
 	if t := a.workspace.Selected; t != nil {
 		room = t.Room
 	}
-	if a.reminderDraft != nil {
-		room = a.reminderDraft.room
-	}
 	a.loadReminders(room, 0)
 }
 
@@ -193,14 +190,23 @@ func (a *boardApp) loadReminders(room string, step int) {
 	if p == nil || p.saving || p.reading {
 		return
 	}
+	if p.draft != nil {
+		room = p.draft.room
+	}
 	teams := a.reminderTeams()
-	if len(teams) == 0 {
-		p.problem = "No available squad. Add a squad or refresh."
-		p.rules = nil
-		p.team = reminderTeam{}
+	p.multiple = len(teams) > 1
+	p.hits = nil
+	p.list = tui.Rect{}
+	p.detail = tui.ScrollState{}
+	i := slices.IndexFunc(teams, func(t reminderTeam) bool { return t.room == room })
+	if len(teams) == 0 || p.draft != nil && i < 0 {
+		p.problem = "No available squad. Add a squad in Agents, then refresh."
+		if p.draft != nil {
+			p.problem = "Original squad unavailable. Draft kept. Refresh or discard."
+		}
+		p.rules, p.team, p.selected, p.notice = nil, reminderTeam{}, "", ""
 		return
 	}
-	i := slices.IndexFunc(teams, func(t reminderTeam) bool { return t.room == room })
 	team := teams[(max(i, 0)+step+len(teams))%len(teams)]
 	if p.team.room != team.room {
 		p.selected = ""
@@ -208,8 +214,6 @@ func (a *boardApp) loadReminders(room string, step int) {
 		p.hidden = 0
 		p.notice = ""
 	}
-	p.hits = nil
-	p.detail = tui.ScrollState{}
 	p.team = team
 	p.reading = true
 	p.problem = ""
@@ -227,6 +231,10 @@ func (a *boardApp) loadReminders(room string, step int) {
 			p.reading = false
 			if err != nil {
 				p.problem = singleLine(err.Message)
+				if strings.TrimSpace(p.problem) == "" {
+					p.problem = "Could not read reminders."
+				}
+				p.notice = ""
 				p.rules = nil
 				return
 			}

@@ -213,6 +213,21 @@ func parameterInventory(p TemplateParameters) []string {
 
 // helpModel is the panel's key help.
 func (a *boardApp) helpModel() tui.KeyHelp {
+	if a.reminders != nil {
+		return tui.KeyHelp{Sections: []tui.KeyHelpSection{helpSection("reminders", "Reminders", [][2]string{
+			{"↑↓ / j k", "Select a rule, or click or scroll in the list."},
+			{"Home / End", "Select the first or last rule."},
+			{"PgUp / PgDn", "Read details. The wheel scrolls under the pointer."},
+			{"[ ] / r", "Switch teams or refresh the current team."},
+			{"n / ⏎", "Create a reminder or edit the selected rule."},
+			{"Space / x", "Toggle a rule or review permanent deletion."},
+			{"Esc / d", "Park or resume a draft. Discard clears it."},
+			{"Tab / Shift-Tab", "Move between fields. Arrows change choices. The wheel scrolls short forms."},
+			{"Ctrl+N", "Insert a line in the message. Tab leaves the field."},
+			{"Review", "Check the change and reason. After a conflict press Esc, r, then d to compare."},
+			{"Esc / q", "Leave Reminders or quit the board."},
+		})}}
+	}
 	bindings := a.bindings()
 	keys := make([]string, 0, len(bindings))
 	for key := range bindings {
@@ -253,18 +268,7 @@ func (a *boardApp) helpModel() tui.KeyHelp {
 			add("4", "Rankings · switch providers and agents when visible")
 			add("5", "Reminders · team and agent rules")
 		}
-		if a.reminders != nil {
-			guide = helpSection("reminders", "Reminders", [][2]string{
-				{"[ ] / r", "Change teams or refresh from Core"},
-				{"↑↓ / j k", "Choose a rule. Enter edits it. Space enables or disables it."},
-				{"PgUp / PgDn", "Read the full message, author and reason. The wheel scrolls over the details."},
-				{"x", "Delete permanently with a reason and confirmation."},
-				{"n / d", "Create a reminder or resume a draft. Esc keeps the draft. Discard clears it."},
-				{"Tab / Shift-Tab", "Move between fields. On short screens the wheel scrolls the form. Arrows change choices."},
-				{"Ctrl+N", "Insert a line in the message. Use Tab to leave the field."},
-				{"Review", "Check recipient, schedule and reason. After a conflict use Esc, r, then d. Compare the current rule with your changes before applying."},
-			})
-		} else if a.tab == TabActivity {
+		if a.tab == TabActivity {
 			for _, page := range a.activityFocusable() {
 				add(page.key, page.title)
 			}
@@ -402,6 +406,12 @@ func (a *boardApp) renderHelp(buffer *tui.Buffer, body tui.Rect) {
 		footer = helpSettingsFooter
 	case len(settings) == 0:
 		footer = helpFooter
+	}
+	if a.reminders != nil && int(body.Width) < clistyle.DisplayWidth(footer)+4 {
+		footer = "↑↓ scroll · Esc close"
+		if focus {
+			footer = "↑↓ choose · Enter apply"
+		}
 	}
 	value := map[string]any{"help": a.helpModel().Value(), "rows": rows, "query": "", "status": "", "notes": []any{}, "footer": footer}
 	h.ui.render(helpFile, helpTemplate(), value, buffer, a.look, body)
