@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -244,6 +245,9 @@ func (s *Server) checkReader(ctx context.Context, id string, sc scope) (*readerS
 		return nil, colabstore.ErrDenied
 	}
 	epoch, _, err := s.owner.Store.AdmitReader(ctx, s.owner.Key, sc.Page, session.chain, now)
+	if err != nil && !refused(err) {
+		return nil, errors.Join(colabstore.ErrDenied, errUnchecked)
+	}
 	if err != nil || number(epoch) != sc.Epoch {
 		return nil, colabstore.ErrDenied
 	}

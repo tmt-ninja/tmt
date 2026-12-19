@@ -88,7 +88,7 @@ func TestOnlyLocalExtensionCanManageNamespacesEvenWithMountedOwnerGrant(t *testi
 	p.upload(b, []byte("x"))
 	before := p.usage()
 	remove := wire.NamespaceInput{Namespace: b.Namespace}
-	for _, owner := range []*OwnerBinding{nil, {DeviceID: uuid(), GrantRevision: 1, Current: func() bool { return true }}} {
+	for _, owner := range []*OwnerBinding{nil, {DeviceID: uuid(), GrantRevision: 1, Current: func() (bool, error) { return true, nil }}} {
 		tab := p.tab(owner)
 		for _, call := range []wire.Call{remove, wire.UsageScope{Namespace: &b.Namespace}, wire.ListInput{Namespace: b.Namespace, Limit: 1}, wire.RemoveInput{Namespace: b.Namespace, OpaqueKey: b.OpaqueKey, PayloadSHA256: b.PayloadSHA256, PayloadBytes: 1}} {
 			p.send(call)

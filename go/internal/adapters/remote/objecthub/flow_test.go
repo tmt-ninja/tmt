@@ -2,6 +2,7 @@ package objecthub
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"sync/atomic"
@@ -93,7 +94,7 @@ func TestOnlyEstablishedOriginsOnTheCurrentGenerationCanCall(t *testing.T) {
 
 func TestOwnerRecoveryFollowsDeviceAndAnonymousRecoveryEndsWithTab(t *testing.T) {
 	p := running(t)
-	owner := OwnerBinding{DeviceID: uuid(), GrantRevision: 1, Current: func() bool { return true }}
+	owner := OwnerBinding{DeviceID: uuid(), GrantRevision: 1, Current: func() (bool, error) { return true, nil }}
 	tab := p.tab(&owner)
 	b := begin(5, []byte("x"))
 	r := p.request(wire.ConfigInput{}, func(a *wire.Admit) wire.Decision {
@@ -133,17 +134,27 @@ func TestOwnerRecoveryFollowsDeviceAndAnonymousRecoveryEndsWithTab(t *testing.T)
 	want(t, p.usage().ActiveUploads, uint32(1))
 }
 
+// Only a session known to have ended is denied. One that could not be checked
+// in time is unavailable, so its browser asks again. Neither gets anything.
 func TestGrantRevocationSuppressesOwnerDisclosure(t *testing.T) {
+	t.Run("revoked", func(t *testing.T) { endsDisclosure(t, nil, wire.CodeDenied) })
+	t.Run("not checked in time", func(t *testing.T) { endsDisclosure(t, errors.New("busy"), wire.CodeUnavailable) })
+}
+
+func endsDisclosure(t *testing.T, unknown error, refusal wire.Code) {
 	p := running(t)
 	payload := begin(77, []byte("x"))
 	p.upload(payload, []byte("x"))
 	var live atomic.Bool
-	owner := OwnerBinding{DeviceID: uuid(), GrantRevision: 1, Current: func() bool {
+	owner := OwnerBinding{DeviceID: uuid(), GrantRevision: 1, Current: func() (bool, error) {
 		_ = p.Snapshot() // No registry lock across a session check.
-		return live.Load()
+		if live.Load() {
+			return true, nil
+		}
+		return false, unknown
 	}}
 	p.tab(&owner)
-	p.fails(wire.ConfigInput{}, wire.CodeDenied)
+	p.fails(wire.ConfigInput{}, refusal)
 	var n byte
 	for _, step := range []wire.Checkpoint{wire.CheckpointAcquire, wire.CheckpointEffect, wire.CheckpointDisclose} {
 		n++
@@ -159,7 +170,7 @@ func TestGrantRevocationSuppressesOwnerDisclosure(t *testing.T) {
 				}
 				return wire.DecisionAllow
 			})
-			code := wire.CodeDenied
+			code := refusal
 			if call.Method().Mutates() && step == wire.CheckpointDisclose {
 				code = wire.CodeUnknown
 			}
@@ -313,7 +324,7 @@ func TestStartupRetriesLateExtensionWithCappedExponentialBackoff(t *testing.T) {
 
 func TestSixteenTicketsAreIsolatedAndBounded(t *testing.T) {
 	p := running(t)
-	owner := OwnerBinding{DeviceID: uuid(), GrantRevision: 3, Current: func() bool { return true }}
+	owner := OwnerBinding{DeviceID: uuid(), GrantRevision: 3, Current: func() (bool, error) { return true, nil }}
 	tabs := make([]*Ticket, 16)
 	for i := range tabs {
 		tabs[i] = p.tab(&owner)

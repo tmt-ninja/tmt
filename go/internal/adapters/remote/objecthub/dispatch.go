@@ -172,10 +172,9 @@ func (e *exchange) execute() (wire.Success, *wire.ErrorCode) {
 	if e.ctx.Err() != nil {
 		return e.refuse(wire.CodeUnavailable)
 	}
-	var ok bool
-	e.principal, ok = e.standing(e.request.Origin)
-	if !ok {
-		return e.refuse(wire.CodeDenied)
+	var code wire.Code
+	if e.principal, code = e.standing(e.request.Origin); code != 0 {
+		return e.refuse(code)
 	}
 	if code := e.prepare(); code != 0 {
 		return e.refuse(code)

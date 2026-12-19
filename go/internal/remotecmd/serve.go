@@ -195,7 +195,7 @@ func prepareOrigin(hub *objecthub.Service, sessions *session.Sessions) func(cont
 			if err != nil {
 				return "", nil
 			}
-			owner = &objecthub.OwnerBinding{DeviceID: id, GrantRevision: binding.GrantRevision, Current: func() bool { return sessions.Current(context.Background(), *binding) }}
+			owner = &objecthub.OwnerBinding{DeviceID: id, GrantRevision: binding.GrantRevision, Current: func() (bool, error) { return sessions.Current(context.Background(), *binding) }}
 		}
 		t := hub.Pending(name, owner)
 		if t == nil {
