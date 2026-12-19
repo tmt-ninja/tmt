@@ -97,14 +97,10 @@ jobs:
               echo 'Publication requires an exact allocated tag, retry, hold or rerun.' >&2
               exit 1
             fi
-            if [ -n "$RELEASE_TAG" ] && [ -z "$RETRY$HOLD$RERUN" ]; then
-              node typescript/scripts/plan-release-builds.mjs --github --product "$PRODUCT" --tag "$RELEASE_TAG"
-            else
-              gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases" | node typescript/scripts/plan-release-builds.mjs \
-                --product "$PRODUCT" --tag "$RELEASE_TAG" --retry "$RETRY" --hold "$HOLD" --rerun "$RERUN"
-            fi
+            node typescript/scripts/plan-release-builds.mjs --github \
+              --product "$PRODUCT" --tag "$RELEASE_TAG" --retry "$RETRY" --hold "$HOLD" --rerun "$RERUN"
           fi
-      - name: Park the draft missing from the catalogue
+      - name: Park the missing allocated draft
         if: failure() && steps.plan.outputs.draft_missing == 'true'
         env:
           GH_TOKEN: ${{ github.token }}

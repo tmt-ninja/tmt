@@ -11,7 +11,6 @@ import {
   FAILURE_ASSET,
   HOLD_ASSET,
   planReleaseBuilds,
-  readAllocatedDraftList,
   releasesFrom,
   renderPlanSummary,
   type ReleaseObject,
@@ -43,49 +42,16 @@ function draft(
 
 const tags = (plan: { builds: readonly { tag: string }[] }) => plan.builds.map(({ tag }) => tag);
 
-describe('#6800 allocated draft catalogue visibility', () => {
-  // A fake clock: each read costs `readMs`, each pause its own length.
-  function budgeted(lists: string[][], readMs: number) {
-    let clock = 0;
-    const budgets: number[] = [];
-    const result = readAllocatedDraftList({
-      tag: 'v1.0.0',
-      now: () => clock,
-      sleep: (ms) => (clock += ms),
-      list: (budget) => {
-        budgets.push(budget);
-        clock += readMs;
-        const rows = lists[budgets.length - 1];
-        if (rows === undefined) throw new Error('Unexpected additional catalogue read');
-        return rows.map((tag_name) => ({ tag_name }));
-      },
-    });
-    return { result, budgets };
-  }
-
-  it('gives one slow catalogue read the whole 200 s budget, not a fixed per-read cap', () => {
-    // A full paginated read took up to 24 s on hosted runners; a 25 s cap failed two plans.
-    const { result, budgets } = budgeted([['v1.0.0']], 40_000);
-    expect(result.missing).toBe(false);
-    expect(budgets).toEqual([200_000]);
-  });
-
-  it('re-reads only while enough budget remains, then reports the tag missing', () => {
-    // 50 s reads: 200 -> 150 -> 97 -> 44 s left; a fourth read would start under 48 s.
-    const { result, budgets } = budgeted([[], [], [], []], 50_000);
-    expect(result.missing).toBe(true);
-    expect(budgets).toEqual([200_000, 147_000, 94_000]);
-  });
-
+describe('#6800 allocated draft visibility', () => {
   const tag = 'tmt-remote-v0.1.0-alpha.315';
   const selected = { ...draft(tag, '2'), id: 42 };
   const runUrl = 'https://github.com/example/tmt/actions/runs/123';
 
   function withFakeGh(
-    lists: readonly unknown[],
+    observations: readonly unknown[],
     exact: typeof selected | null,
     check: (fixture: {
-      plan: () => SpawnSyncReturns<string>;
+      plan: (...args: string[]) => SpawnSyncReturns<string>;
       park: () => SpawnSyncReturns<string>;
       events: () => string[];
       outputs: () => string;
@@ -95,7 +61,7 @@ describe('#6800 allocated draft catalogue visibility', () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'tmt-allocated-draft-'));
     try {
       for (const file of ['events', 'outputs', 'delays']) writeFileSync(path.join(dir, file), '');
-      writeFileSync(path.join(dir, 'fixture.json'), JSON.stringify({ lists, exact }));
+      writeFileSync(path.join(dir, 'fixture.json'), JSON.stringify({ observations, exact }));
       writeExecutable(
         path.join(dir, 'gh'),
         `#!/usr/bin/env node
@@ -105,20 +71,19 @@ const args = process.argv.slice(2);
 const fixture = JSON.parse(fs.readFileSync(dir + '/fixture.json', 'utf8'));
 const events = dir + '/events';
 const record = event => fs.appendFileSync(events, event + '\\n');
-if (args.includes('--slurp')) {
-  const reads = fs.readFileSync(events, 'utf8').split('\\n').filter(event => event === 'list');
-  record('list');
-  const rows = fixture.lists[reads.length];
-  if (rows === 'bad-read') { process.stderr.write('HTTP 403'); process.exit(1); }
-  if (rows === undefined) throw new Error('Unexpected additional catalogue read');
-  process.stdout.write(JSON.stringify([rows]));
-} else if (args[1] === 'graphql') {
+const reads = fs.readFileSync(events, 'utf8').split('\\n').filter(event => event === 'exact-tag').length;
+const lookup = (index) => process.env.TEST_PLAN ? fixture.observations[index] : fixture.exact;
+if (args[1] === 'graphql') {
   record('exact-tag');
-  const release = fixture.exact ? { databaseId: fixture.exact.id, tagName: fixture.exact.tag_name } : null;
+  if (!args.includes('tag=${tag}')) throw new Error('Unexpected draft tag');
+  const row = lookup(reads);
+  if (row === undefined) throw new Error('Unexpected additional exact read');
+  if (row === 'bad-read') { process.stderr.write('HTTP 403'); process.exit(1); }
+  const release = row ? { databaseId: row.id, tagName: row.tag_name } : null;
   process.stdout.write(JSON.stringify({ data: { repository: { release } } }));
 } else if (args[1] === 'repos/example/tmt/releases/42' && args.includes('GET')) {
   record('exact-id');
-  process.stdout.write(JSON.stringify(fixture.exact));
+  process.stdout.write(JSON.stringify(lookup(reads - 1)));
 } else if (args.includes('https://uploads.github.com/repos/example/tmt/releases/42/assets?name=verification-failed.json')) {
   record('upload');
   fs.copyFileSync(args[args.indexOf('--input') + 1], dir + '/marker');
@@ -134,6 +99,7 @@ if (args.includes('--slurp')) {
             ...process.env,
             PATH: [dir, path.dirname(process.execPath), process.env.PATH].join(path.delimiter),
             TEST_DIR: dir,
+            TEST_PLAN: args.includes('--github') ? '1' : '',
             GITHUB_OUTPUT: path.join(dir, 'outputs'),
             GITHUB_STEP_SUMMARY: '',
             GITHUB_REPOSITORY: 'example/tmt',
@@ -142,8 +108,16 @@ if (args.includes('--slurp')) {
       const noWait =
         "data:text/javascript,import{appendFileSync}from'node:fs';Atomics.wait=(_a,_b,_c,ms)=>appendFileSync(process.env.TEST_DIR+'/delays',String(ms)+'\\n')";
       check({
-        plan: () =>
-          run(['--import', noWait, script, '--github', '--product', 'remote', '--tag', tag]),
+        plan: (...args) =>
+          run([
+            '--import',
+            noWait,
+            script,
+            '--github',
+            '--product',
+            'remote',
+            ...(args.length ? args : ['--tag', tag]),
+          ]),
         park: () =>
           run([draftAssetsScript, 'record-plan-failure', '--tag', tag, '--run-url', runUrl]),
         events: () => [
@@ -158,53 +132,84 @@ if (args.includes('--slurp')) {
     }
   }
 
-  it('plans the draft when it appears on a later list read', () => {
-    withFakeGh([[], [], [selected]], null, ({ plan, outputs, events }) => {
+  it('plans the draft when it appears on a later exact read', () => {
+    withFakeGh([null, null, selected], null, ({ plan, outputs, events }) => {
       const result = plan();
       expect(result.status, result.stderr).toBe(0);
       expect(outputs()).toBe(
         `matrix={"include":[{"tag":"${tag}","sha":"${sha('2')}"}]}\nany=true\n`
       );
-      expect(events()).toEqual(['list', 'list', 'list', '3000', '3000']);
+      expect(events()).toEqual(['exact-tag', 'exact-tag', 'exact-tag', 'exact-id', '3000', '3000']);
     });
   });
 
   it('fails closed after five re-reads and parks only the independently verified draft', () => {
-    withFakeGh(
-      Array.from({ length: 6 }, () => []),
-      selected,
-      ({ plan, park, outputs, events, marker }) => {
-        const result = plan();
-        expect(result.status).toBe(1);
-        expect(result.stderr).toContain('not a draft release');
-        expect(outputs()).toBe('draft_missing=true\n');
-        const recovery = park();
-        expect(recovery.status, recovery.stderr).toBe(0);
-        expect(events()).toEqual([
-          ...Array(6).fill('list'),
-          'exact-tag',
-          'exact-id',
-          'upload',
-          ...Array(5).fill('3000'),
-        ]);
-        expect(marker()).toMatchObject({
-          tag,
-          sha: sha('2'),
-          runUrl,
-          failedJobs: ['Plan the draft releases to build or publish'],
-        });
-      }
-    );
+    withFakeGh(Array(6).fill(null), selected, ({ plan, park, outputs, events, marker }) => {
+      const result = plan();
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('not a draft release');
+      expect(outputs()).toBe('draft_missing=true\n');
+      const recovery = park();
+      expect(recovery.status, recovery.stderr).toBe(0);
+      expect(events()).toEqual([
+        ...Array(6).fill('exact-tag'),
+        'exact-tag',
+        'exact-id',
+        'upload',
+        ...Array(5).fill('3000'),
+      ]);
+      expect(marker()).toMatchObject({
+        tag,
+        sha: sha('2'),
+        runUrl,
+        failedJobs: ['Plan the draft releases to build or publish'],
+      });
+    });
   });
 
   it.each([
-    { name: 'published tag', first: [{ ...selected, draft: false }] },
-    { name: 'list API error', first: 'bad-read' },
-  ])('does not re-read or emit a recovery request for $name', ({ first }) => {
+    {
+      name: 'published tag',
+      first: { ...selected, draft: false },
+      calls: ['exact-tag', 'exact-id'],
+    },
+    { name: 'API error', first: 'bad-read', calls: ['exact-tag'] },
+    {
+      name: 'invalid assets',
+      first: { ...selected, assets: [{}] },
+      calls: ['exact-tag', 'exact-id'],
+    },
+  ])('does not re-read or emit a recovery request for $name', ({ first, calls }) => {
     withFakeGh([first], null, ({ plan, outputs, events }) => {
       expect(plan().status).toBe(1);
       expect(outputs()).toBe('');
-      expect(events()).toEqual(['list']);
+      expect(events()).toEqual(calls);
+    });
+  });
+
+  it.each(['--retry', '--hold', '--rerun'])('reads only the named %s draft once', (option) => {
+    const names = option === '--retry' ? [FAILURE_ASSET] : [BUNDLE_ASSET, HOLD_ASSET];
+    const assets = names.map((name, i) => ({ name, id: i + 1 }));
+    withFakeGh([{ ...selected, assets }], null, ({ plan, outputs, events }) => {
+      const result = plan(option, tag);
+      expect(result.status, result.stderr).toBe(0);
+      expect(outputs()).toBe(
+        `matrix={"include":[{"tag":"${tag}","sha":"${sha('2')}"}]}\nany=true\n`
+      );
+      expect(events()).toEqual(['exact-tag', 'exact-id']);
+    });
+    withFakeGh([null], null, ({ plan, outputs, events }) => {
+      expect(plan(option, tag).status).toBe(1);
+      expect(outputs()).toBe('');
+      expect(events()).toEqual(['exact-tag']);
+    });
+  });
+
+  it('rejects conflicting recovery inputs before discovery', () => {
+    withFakeGh([], null, ({ plan, outputs, events }) => {
+      expect(plan('--tag', tag, '--rerun', tag).status).toBe(1);
+      expect(outputs()).toBe('');
+      expect(events().filter(Boolean)).toEqual([]);
     });
   });
 

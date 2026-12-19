@@ -8,9 +8,9 @@
           "uses:actions/checkout@v4",
           "uses:actions/setup-node@v4",
           "id:plan",
-          "name:Park the draft missing from the catalogue"
+          "name:Park the missing allocated draft"
         ],
-        "sha256": "0a00d538247f50fc27d7d8d114c56d8f8931c9439bacebbca98456c583ae9def",
+        "sha256": "470e548bac36f887b259a693fc6a0598c7b5ff04551ec7226fd61fab7782cfc9",
         "releaseOnly": "Preparation and draft/recovery admission are main-only: this job resolves live draft and release state that cannot exist before publication. Tagless preparation itself runs after merge through the main-push and nightly release rehearsals, which skip this planning."
       },
       "bundle": {

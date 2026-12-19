@@ -250,7 +250,7 @@ No recent-window truncation is safe yet: old held/tagless drafts still reserve
 versions. A future early-terminating scan must prove equivalence for allocated
 ancestor selection, including non-main cuts and failed drafts, or use a reviewed index.
 
-Check, attachment, signing, failure and hold markers, the final gate decision
+Plan, Check, attachment, signing, failure and hold markers, the final gate decision
 and the publish guard resolve only the requested tag's database ID
 through GraphQL, because the REST tag endpoint excludes tagless drafts, then GET
 that ID through REST. The shared reader checks identity/tag and record shape, rejects
@@ -316,9 +316,11 @@ node typescript/scripts/release-retention.mjs plan --draft-visibility trusted [-
 `tag=<tag>`. Its pipeline concurrency group includes that tag. A tagless `prepare`
 run builds the selected main commit without a draft and publishes nothing.
 
-If the allocated tag is absent from the release list, planning reads it again up
-to five times at three-second intervals. A persistent miss fails the run and
-records the failure marker after an exact read confirms an unbundled draft.
+Plan resolves one tag through the shared exact reader. Only an explicit absent identity for
+a newly allocated tag triggers up to five rechecks at three-second intervals within the
+reader’s 90-second budget. Recovery dispatches read once. Read errors fail immediately.
+A persistent allocation miss fails the run and records the failure marker only after an
+independent exact read confirms an unbundled draft.
 The failed allocation still reserves its version and no longer covers its
 commits in later cuts.
 
