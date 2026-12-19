@@ -53,7 +53,7 @@ func rehearsalBuildFlags(pkg string, flags []string) []string {
 		}
 	}
 	if !tagged {
-		out = append(out, "-tags=nativecompat,releaserehearsal")
+		out = append(out, "-tags=releaserehearsal")
 	}
 	const pkgPath = "github.com/tmt-ninja/tmt/go/internal/adapters/release."
 	extra := fmt.Sprintf("-X %srehearsalIndexKey=%s -X %srehearsalPlainVersion=1",

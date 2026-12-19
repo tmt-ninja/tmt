@@ -22,6 +22,10 @@ func TestRehearsalBuildFlagsOnlyTouchTheCLI(t *testing.T) {
 	if !strings.Contains(got[len(got)-1], "rehearsalIndexKey="+want) || !strings.Contains(got[len(got)-1], "rehearsalPlainVersion=1") {
 		t.Fatalf("the process key is not injected: %q", got[len(got)-1])
 	}
+	// A build without tags (the isolated flavor) gets only the rehearsal tag: nativecompat would change the flavor.
+	if plain := rehearsalBuildFlags("../../cmd/tmt", nil); !slices.Contains(plain, "-tags=releaserehearsal") {
+		t.Fatalf("untagged build = %q", plain)
+	}
 	// A caller's own -ldflags (a version) survives: two -ldflags flags would drop the first.
 	merged := rehearsalBuildFlags("../../cmd/tmt", []string{"-tags=nativecompat", "-ldflags=-X x.Version=1.2.3-alpha.4"})
 	var withVersion []string
