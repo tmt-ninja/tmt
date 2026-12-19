@@ -1,7 +1,7 @@
 import { pageAction, readerAction } from '../test/page-actions.js';
 import { expect, test, type Page } from '@playwright/test';
 import { text } from '../src/strings.js';
-import { capturePath } from './captures.js';
+import { reviewScreenshot } from './captures.js';
 
 /** Pages of tests whose cases run as steps, each case with one load. */
 const stepped = new WeakSet<Page>();
@@ -178,7 +178,7 @@ test('link edit notices at each width and theme', async ({ page }) => {
                     : text.linkEditTooLarge(200 * 1024, 128 * 1024),
             ),
           ).toBeVisible();
-          await page.screenshot({ path: capturePath(`link-edit-${notice}-${width}-${theme}.png`) });
+          await reviewScreenshot(page, `link-edit-${notice}-${width}-${theme}.png`);
         });
 });
 
@@ -226,9 +226,7 @@ test('link edit Save is dim and unhighlighted while disabled at each width and t
         });
         expect(colors.button).toBe(colors.dim);
         expect(colors.cursor).toBe('default');
-        await page.screenshot({
-          path: capturePath(`link-edit-save-disabled-${width}-${theme}.png`),
-        });
+        await reviewScreenshot(page, `link-edit-save-disabled-${width}-${theme}.png`);
       });
 });
 
@@ -320,7 +318,7 @@ for (const width of [1440, 390])
       () => document.documentElement.scrollWidth <= window.innerWidth,
     );
     expect(noOverflow).toBe(true);
-    await page.screenshot({ path: capturePath(`hosted-not-sent-${width}.png`) });
+    await reviewScreenshot(page, `hosted-not-sent-${width}.png`);
   });
 
 test('a request that was not sent can be sent again with the next deliberate Save, once each', async ({
@@ -373,7 +371,7 @@ test('the owner Source toolbar separates action text from metadata and code at 1
       await expect(save).toHaveCSS('font-size', '11px');
       await expect(save).toHaveCSS('font-weight', '620');
       expect((await save.boundingBox())!.height).toBeCloseTo(30.84375, 2);
-      await page.screenshot({ path: capturePath(`source-toolbar-owner-1024-${theme}.png`) });
+      await reviewScreenshot(page, `source-toolbar-owner-1024-${theme}.png`);
     });
 });
 

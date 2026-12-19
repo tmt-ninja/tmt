@@ -19,6 +19,6 @@ export function capturePath(name: string) {
 export const captureForReview = !process.env.CI || !!process.env.COLAB_CAPTURE_DIR;
 
 /** Temporary review images only. Keep assertion inputs and attachments at the call site. */
-export async function reviewScreenshot(page: Page, name: string) {
-  if (captureForReview) await page.screenshot({ path: capturePath(name) });
+export async function reviewScreenshot(page: Page, name: string, options?: { fullPage: boolean }) {
+  if (captureForReview) await page.screenshot({ path: capturePath(name), ...options });
 }

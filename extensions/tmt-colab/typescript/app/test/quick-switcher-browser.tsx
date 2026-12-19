@@ -15,6 +15,42 @@ let release: (() => void) | undefined;
 let pages: PageSummary[] = [];
 export const id = (n: number) => `c${String(n).padStart(7, '0')}-1111-4111-8111-000000000001`;
 
+export function switcherPages(): PageSummary[] {
+  return [
+    {
+      id: id(1),
+      title: 'Alpha brief',
+      sharing: 'private',
+      projects: ['design'],
+      lastUpdateAtMs: 30,
+      summary: { comments: 0, waiting: false, needsYou: 0, author: 'Ada' },
+    },
+    {
+      id: id(2),
+      title: 'Beta review',
+      sharing: 'private',
+      projects: ['ops'],
+      lastUpdateAtMs: 20,
+      summary: { comments: 1, waiting: true, needsYou: 1, author: 'Pat' },
+    },
+    {
+      id: id(3),
+      title: 'Long title <img src=x onerror="window.executed=true"> kept as text',
+      sharing: 'private',
+      projects: ['design', 'a long label to wrap at narrow widths'],
+      lastUpdateAtMs: 10,
+      summary: { comments: 0, waiting: false, needsYou: 0, author: 'Ada' },
+    },
+    {
+      id: id(4),
+      title: 'Archived work',
+      sharing: 'private',
+      archived: true,
+      projects: ['ops'],
+    },
+  ];
+}
+
 /** Deterministic data only; production parser, ranking, hook, routing and renderer stay real. */
 export async function mount(
   mode: 'home' | 'page' | 'empty' | 'cold-failed' | 'cold-loading' | 'navigation-rejected' = 'home',
@@ -26,42 +62,7 @@ export async function mount(
   failedPage = undefined;
   navigationRejections = 0;
   release = undefined;
-  pages =
-    mode === 'empty'
-      ? []
-      : [
-          {
-            id: id(1),
-            title: 'Alpha brief',
-            sharing: 'private',
-            projects: ['design'],
-            lastUpdateAtMs: 30,
-            summary: { comments: 0, waiting: false, needsYou: 0, author: 'Ada' },
-          },
-          {
-            id: id(2),
-            title: 'Beta review',
-            sharing: 'private',
-            projects: ['ops'],
-            lastUpdateAtMs: 20,
-            summary: { comments: 1, waiting: true, needsYou: 1, author: 'Pat' },
-          },
-          {
-            id: id(3),
-            title: 'Long title <img src=x onerror="window.executed=true"> kept as text',
-            sharing: 'private',
-            projects: ['design', 'a long label to wrap at narrow widths'],
-            lastUpdateAtMs: 10,
-            summary: { comments: 0, waiting: false, needsYou: 0, author: 'Ada' },
-          },
-          {
-            id: id(4),
-            title: 'Archived work',
-            sharing: 'private',
-            archived: true,
-            projects: ['ops'],
-          },
-        ];
+  pages = mode === 'empty' ? [] : switcherPages();
   const gate =
     mode === 'cold-loading'
       ? new Promise<void>((resolve) => {

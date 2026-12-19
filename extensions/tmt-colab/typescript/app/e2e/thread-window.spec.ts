@@ -1,18 +1,10 @@
+import { fixturePage, runAsk as run } from './ask-fixture.js';
 import { expect, test, type Page } from '@playwright/test';
 import { chatAction, commentsAction, threadFilterItem } from '../test/page-actions.js';
 import { commentsClose, commentsRegion } from '../test/comments-region.js';
 
-async function run(page: Page, method: string, argument?: unknown) {
-  return page.evaluate(
-    async ({ method, argument }) => {
-      const path = '/test/ask-page-browser.tsx';
-      return (await import(path))[method](argument);
-    },
-    { method, argument },
-  );
-}
 async function open(page: Page, count = 2, body = '@ghost-agent Opening note') {
-  await page.goto('/');
+  await page.goto(fixturePage);
   await run(page, 'mount');
   await expect(page.locator('#ask-page-fixture .status')).toContainText('Live');
   await run(page, 'seedThread', body);
@@ -149,7 +141,7 @@ test('an agent resolution leaves Open immediately with a notice and remains unse
 test('a passive fragment restores an unseen thread without acknowledging it (#7168)', async ({
   page,
 }) => {
-  await page.goto('/');
+  await page.goto(fixturePage);
   await page.evaluate(() => localStorage.setItem('colab.comments.filter', 'all'));
   await run(page, 'mount', { restoreResolvedThread: true });
 
@@ -169,7 +161,7 @@ test('a passive fragment restores an unseen thread without acknowledging it (#71
 test('passive arrivals in an already open empty view never acknowledge a resolution', async ({
   page,
 }) => {
-  await page.goto('/');
+  await page.goto(fixturePage);
   await page.evaluate(() => localStorage.setItem('colab.comments.filter', 'all'));
   await run(page, 'mount');
   await commentsAction(page).click();
@@ -199,7 +191,7 @@ test('passive arrivals in an already open empty view never acknowledge a resolut
 test('Resolve all confirms the filter snapshot, preserves Cancel and notifies a mentioned agent only once', async ({
   page,
 }) => {
-  await page.goto('/');
+  await page.goto(fixturePage);
   await run(page, 'mount', { statusAgents: true });
   await run(page, 'seedThread', '@Agent 1 First note');
   await run(page, 'seedThread', '@Agent 1 Second note');
@@ -247,7 +239,7 @@ test('a confirmed Resolve-all snapshot excludes an arrival while the confirmatio
 test('Resolve all remains busy until original notification attempts settle, including after a new arrival', async ({
   page,
 }) => {
-  await page.goto('/');
+  await page.goto(fixturePage);
   await run(page, 'mount', { statusAgents: true, holdStatusNotice: true });
   await run(page, 'seedThread', '@Agent 1 First note');
   await commentsAction(page).click();

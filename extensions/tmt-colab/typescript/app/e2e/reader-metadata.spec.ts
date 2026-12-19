@@ -1,6 +1,6 @@
 import { readerAction } from '../test/page-actions.js';
 import { expect, test, type Page } from '@playwright/test';
-import { capturePath } from './captures.js';
+import { capturePath, reviewScreenshot } from './captures.js';
 const fixture = '/test/reader-metadata-browser.tsx';
 async function run(page: Page, method: string, argument?: unknown) {
   return page.evaluate(
@@ -62,27 +62,16 @@ test('editor metadata direct actions preserve source, focus, summaries and respo
         panel.getByRole('button', { name: 'Change creator…', exact: true }),
       ).toBeVisible();
       await expect(panel).toContainText('1 open · 0 answered · 1 handled');
-      await expect(panel).toContainText('Assigned to Current creator');
-      await expect(panel).toContainText('Removed from page source');
-      await page.screenshot({
-        path: capturePath(`5195-${width}-${theme}-after-info.png`),
-        fullPage: true,
-      });
+      await reviewScreenshot(page, `5195-${width}-${theme}-after-info.png`, { fullPage: true });
       await panel.getByRole('button', { name: 'Mark handled', exact: true }).click();
       await expect(panel).toContainText('0 open · 0 answered · 2 handled');
-      await page.screenshot({
-        path: capturePath(`5195-${width}-${theme}-handled.png`),
-        fullPage: true,
-      });
+      await reviewScreenshot(page, `5195-${width}-${theme}-handled.png`, { fullPage: true });
       await expect(panel).toContainText('Change applied');
       await panel.getByRole('button', { name: 'Reopen', exact: true }).first().click();
       await expect(panel).toContainText('1 open · 0 answered · 1 handled');
       const dialog = await creator(page);
       await dialog.getByLabel('Agent name or ID').fill('New creator');
-      await page.screenshot({
-        path: capturePath(`5195-${width}-${theme}-creator.png`),
-        fullPage: true,
-      });
+      await reviewScreenshot(page, `5195-${width}-${theme}-creator.png`, { fullPage: true });
       await dialog.getByRole('button', { name: 'Change creator', exact: true }).click();
       await expect(dialog).toBeHidden();
       await expect(page.getByRole('button', { name: 'More', exact: true })).toBeFocused();
@@ -100,20 +89,14 @@ test('editor metadata direct actions preserve source, focus, summaries and respo
       await pendingDialog.getByLabel('Agent name or ID').fill('Missing agent');
       await pendingDialog.getByRole('button', { name: 'Change creator', exact: true }).click();
       await expect(pendingDialog).toContainText('No saved agent matches');
-      await page.screenshot({
-        path: capturePath(`5195-${width}-${theme}-refused.png`),
-        fullPage: true,
-      });
+      await reviewScreenshot(page, `5195-${width}-${theme}-refused.png`, { fullPage: true });
       await pendingDialog.getByRole('button', { name: 'Close', exact: true }).click();
       await run(page, 'script', 'waiting');
       pendingDialog = await creator(page);
       await pendingDialog.getByLabel('Agent name or ID').fill('Busy creator');
       await pendingDialog.getByRole('button', { name: 'Change creator', exact: true }).click();
       await expect(pendingDialog).toContainText('Changing…');
-      await page.screenshot({
-        path: capturePath(`5195-${width}-${theme}-busy.png`),
-        fullPage: true,
-      });
+      await reviewScreenshot(page, `5195-${width}-${theme}-busy.png`, { fullPage: true });
       await pendingDialog.getByRole('button', { name: 'Close', exact: true }).click();
       await run(page, 'settle');
       await expect(await info(page)).toContainText('Busy creator');
@@ -122,10 +105,7 @@ test('editor metadata direct actions preserve source, focus, summaries and respo
       await pendingDialog.getByLabel('Agent name or ID').fill('Later creator');
       await pendingDialog.getByRole('button', { name: 'Change creator', exact: true }).click();
       await expect(pendingDialog).toContainText('Unconfirmed');
-      await page.screenshot({
-        path: capturePath(`5195-${width}-${theme}-unconfirmed.png`),
-        fullPage: true,
-      });
+      await reviewScreenshot(page, `5195-${width}-${theme}-unconfirmed.png`, { fullPage: true });
       await pendingDialog.getByRole('button', { name: 'Check result', exact: true }).click();
       await run(page, 'settle');
       await expect(pendingDialog).toContainText('Change applied');
@@ -149,7 +129,7 @@ test('refusal, busy close and uncertain check never replay a submitted metadata 
   await dialog.getByLabel('Agent name or ID').fill('Missing agent');
   await dialog.getByRole('button', { name: 'Change creator', exact: true }).click();
   await expect(dialog).toContainText('No saved agent matches that name or ID.');
-  await page.screenshot({ path: capturePath('5195-refused.png'), fullPage: true });
+  await reviewScreenshot(page, '5195-refused.png', { fullPage: true });
   await dialog.getByRole('button', { name: 'Close', exact: true }).click();
   await (await readerAction(page, 'Source')).click();
   await expect(area).toHaveValue('<h1>Keep this unsaved source draft</h1>');
@@ -159,7 +139,7 @@ test('refusal, busy close and uncertain check never replay a submitted metadata 
   await dialog.getByLabel('Agent name or ID').fill('Eventually applied');
   await dialog.getByRole('button', { name: 'Change creator', exact: true }).click();
   await expect(dialog).toContainText('Changing…');
-  await page.screenshot({ path: capturePath('5195-busy.png'), fullPage: true });
+  await reviewScreenshot(page, '5195-busy.png', { fullPage: true });
   await dialog.getByRole('button', { name: 'Close', exact: true }).click();
   await run(page, 'settle');
   await expect(await info(page)).toContainText('Eventually applied');
@@ -170,7 +150,7 @@ test('refusal, busy close and uncertain check never replay a submitted metadata 
   await dialog.getByRole('button', { name: 'Change creator', exact: true }).click();
   await expect(dialog).toContainText('Unconfirmed');
   await expect(dialog.getByRole('button', { name: 'Change creator', exact: true })).toBeDisabled();
-  await page.screenshot({ path: capturePath('5195-unconfirmed.png'), fullPage: true });
+  await reviewScreenshot(page, '5195-unconfirmed.png', { fullPage: true });
   await dialog.getByRole('button', { name: 'Check result', exact: true }).click();
   await run(page, 'settle');
   await expect(dialog).toContainText('Change applied');

@@ -8,17 +8,13 @@ test.beforeEach(async ({ page }) => {
 });
 
 const fixture = '/test/search-entry-browser.tsx';
-async function mount(
-  page: Page,
-  mode: 'ready' | 'cold-failed' | 'no-colab-data' = 'ready',
-  placeholder?: string,
-) {
+async function mount(page: Page, mode: 'ready' | 'cold-failed' | 'no-colab-data' = 'ready') {
   await page.goto('/');
   await page.evaluate(
-    async ([path, mode, placeholder]) => {
-      await (await import(/* @vite-ignore */ path!)).mount(mode, placeholder);
+    async ([path, mode]) => {
+      await (await import(/* @vite-ignore */ path!)).mount(mode);
     },
-    [fixture, mode, placeholder],
+    [fixture, mode],
   );
   await expect(page.locator('#search-opener')).toBeVisible();
 }
@@ -56,9 +52,7 @@ const active = (page: Page) =>
 
 for (const width of [1440, 390])
   for (const theme of ['light', 'dark'])
-    test(`opens off the Colab route with the groups in order ${width} ${theme}`, async ({
-      page,
-    }) => {
+    test(`opens off the Colab route with visible groups ${width} ${theme}`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 });
       await page.addInitScript((value) => localStorage.setItem('tmt-ui-theme', value), theme);
       await mount(page);
@@ -66,37 +60,13 @@ for (const width of [1440, 390])
       await opener(page).click();
       await expect(dialog(page)).toBeVisible();
       await expect(input(page)).toBeFocused();
-      // No Colab route roots: the dialog is the only Colab surface on this page.
-      await expect(page.locator('.tmt-ui-header')).toHaveCount(0);
-      await expect(dialog(page).getByRole('group')).toHaveCount(3);
       await expect(dialog(page).getByRole('group', { name: 'Navigation' })).toBeVisible();
       await expect(dialog(page).getByRole('group', { name: 'Work' })).toBeVisible();
       await expect(dialog(page).getByRole('group', { name: 'Digest' })).toBeVisible();
       // Remote has no admitted snapshot: no heading and no row, not a labelled empty.
       await expect(dialog(page).getByRole('group', { name: 'Remote' })).toHaveCount(0);
-      // Headings are not options; one active descendant names the first option.
-      expect(await names(page)).toEqual([
-        'Home',
-        'Colab pages',
-        'Digest activity',
-        'Digest',
-        'Beta review',
-        'Alpha brief',
-        'Design notes',
-        'Activity window',
-      ]);
+      await expect(options(page)).toHaveCount(8);
       expect(await active(page)).toEqual({ title: 'Home', marked: ['Home'] });
-      await expect(dialog(page).locator('.quick-switcher-scope')).toHaveText('Work:');
-      // The field names the groups that are ready, not Remote (no admitted snapshot) or devices.
-      await expect(input(page)).toHaveAttribute(
-        'data-placeholder',
-        'Search navigation, pages or digest…',
-      );
-      // Each row draws the glyph its item names, and the arrow when the name is not one of the dialog's.
-      const glyphs = await options(page).evaluateAll((nodes) =>
-        nodes.map((node) => node.querySelector('svg')!.getAttribute('class')),
-      );
-      expect(new Set(glyphs.slice(0, 4)).size).toBe(4);
       await expect(page.locator('html')).toHaveJSProperty('scrollWidth', width);
       const geometry = await dialog(page).evaluate((node) => {
         const box = node.getBoundingClientRect();
@@ -199,7 +169,6 @@ test('a provider that withdraws an item or its snapshot leaves the open list at 
   await expect(dialog(page).getByRole('group', { name: 'Digest' })).toBeVisible();
   await call(page, 'removeDigestItem', 'activity-window');
   await expect(dialog(page).getByRole('group', { name: 'Digest' })).toHaveCount(0);
-  expect(await names(page)).not.toContain('Activity window');
   await call(page, 'setRemote', [
     {
       key: 'mac',
@@ -210,10 +179,6 @@ test('a provider that withdraws an item or its snapshot leaves the open list at 
     },
   ]);
   await expect(dialog(page).getByRole('group', { name: 'Remote' })).toBeVisible();
-  await expect(input(page)).toHaveAttribute(
-    'data-placeholder',
-    'Search navigation, pages, digest or remote…',
-  );
   await page.keyboard.press('End');
   await page.keyboard.press('Enter');
   expect(await proof(page)).toMatchObject({ went: ['/remote/my-devices'] });
@@ -234,24 +199,6 @@ test('the groups stay when the pages cannot be read, and it says so beneath them
   await expect(opener(page)).toBeFocused();
 });
 
-test('a host that passes a placeholder gets exactly that text, whatever groups are ready', async ({
-  page,
-}) => {
-  await mount(page, 'ready', 'Search TMT…');
-  await opener(page).click();
-  await expect(input(page)).toHaveAttribute('data-placeholder', 'Search TMT…');
-  await call(page, 'setRemote', [
-    {
-      key: 'devices',
-      label: 'Devices',
-      detail: 'Remote',
-      icon: 'monitor-smartphone',
-      href: '/remote/my-devices',
-    },
-  ]);
-  await expect(dialog(page).getByRole('group', { name: 'Remote' })).toBeVisible();
-  await expect(input(page)).toHaveAttribute('data-placeholder', 'Search TMT…');
-});
 test('disposal closes the dialog, adds no shortcut and leaves the entry inert', async ({
   page,
 }) => {

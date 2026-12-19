@@ -5,26 +5,17 @@ import { expect, onTestFinished, test, vi } from 'vite-plus/test';
 import { DesignLibraryDialog } from '../src/design-library-dialog.js';
 import { localTransport } from '../src/transport.js';
 import { libraryProposals, lookupDesignLibrary } from './design-library-fixture.js';
-import { setupPage } from './page-component.js';
+import { setupPage, setupDialog } from './page-component.js';
 
 // The compiler's CSS bundle is only needed after the owner approves a download.
 vi.mock('../src/design-system.js', () => ({}));
 
 function show(proposed = false) {
   setupPage();
-  // jsdom lacks the native modal lifecycle. Playwright owns keyboard, top layer and visibility.
-  const proto = HTMLDialogElement.prototype;
-  const { showModal, close } = proto;
-  proto.showModal = function () {
-    this.open = true;
-  };
-  proto.close = function () {
-    this.open = false;
-  };
+  setupDialog();
   const root = createRoot(document.getElementById('root')!);
   onTestFinished(() => {
     act(() => root.unmount());
-    Object.assign(proto, { showModal, close });
   });
   act(() =>
     root.render(

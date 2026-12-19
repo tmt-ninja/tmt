@@ -2,6 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vite-plus/test';
 import { AgentChip, AgentList, agentSentence } from '../src/components/agent-chip.js';
+import { text } from '../src/strings.js';
 import { AgentActivityProvider } from '../src/components/agent-activity.js';
 
 const render = (props: Parameters<typeof AgentChip>[0]) =>
@@ -18,11 +19,12 @@ it('shows the normal agent icon and the name, inline by default', () => {
 });
 
 it('marks a working agent with a static dot and its words, never a spinner', () => {
-  const working = render({ name: 'Studio agent', activity: 'working' });
+  const working = render({ name: 'Atlas', activity: 'working' });
+  expect(working).toContain('<span class="agent-chip-name">Atlas</span>');
   expect(working).toContain('lucide-bot');
-  expect(working).toContain('data-working');
+  expect(working.match(/data-working/g)).toHaveLength(1);
   expect(working).toContain('data-activity="working"');
-  expect(working).toContain('title="Studio agent, working"');
+  expect(working).toContain('title="Atlas, working"');
   expect(working).toContain(
     '<span class="agent-chip-state tmt-ui-visually-hidden">, working</span>',
   );
@@ -42,14 +44,16 @@ it('marks a working agent with a static dot and its words, never a spinner', () 
 });
 
 it('leaves the idle icon out beside an avatar but keeps the working dot', () => {
-  const idle = render({ name: 'Studio agent', mark: false });
+  const idle = render({ name: 'Atlas', mark: false, activity: 'idle' });
   expect(idle).not.toContain('lucide-bot');
   expect(idle).not.toContain('agent-chip-mark');
-  expect(idle).toContain('<span class="agent-chip-name">Studio agent</span>');
-  const working = render({ name: 'Studio agent', mark: false, activity: 'working' });
+  expect(idle).toContain('<span class="agent-chip-name">Atlas</span>');
+  const working = render({ name: 'Atlas', mark: false, activity: 'working' });
   expect(working).toContain('lucide-bot');
-  expect(working).toContain('data-working');
-  expect(working).toContain('agent-chip-state');
+  expect(working.match(/data-working/g)).toHaveLength(1);
+  expect(working).toContain(
+    '<span class="agent-chip-state tmt-ui-visually-hidden">, working</span>',
+  );
   expect(
     renderToStaticMarkup(createElement(AgentList, { names: ['alpha', 'beta'], mark: false })),
   ).not.toContain('lucide-bot');
@@ -175,4 +179,23 @@ it('a page observation never marks stale, stopped, missing or ambiguous agents a
     ),
   );
   expect(markup).toContain('data-working');
+});
+
+it('places the named chips in the no-reply and not-notified copy', () => {
+  const sentence = renderToStaticMarkup(
+    createElement('p', null, agentSentence(text.askNoReply, 'Atlas')),
+  );
+  const list = renderToStaticMarkup(
+    createElement(
+      'p',
+      null,
+      text.threadNotNotified,
+      ' ',
+      createElement(AgentList, { names: ['alpha', 'beta'] }),
+    ),
+  );
+  expect(sentence.replace(/<[^>]*>/g, '')).toBe('No reply yet from Atlas');
+  expect(sentence.match(/class="agent-chip"/g)).toHaveLength(1);
+  expect(list.replace(/<[^>]*>/g, '')).toBe('Not notified: alpha, beta');
+  expect(list.match(/class="agent-chip"/g)).toHaveLength(2);
 });

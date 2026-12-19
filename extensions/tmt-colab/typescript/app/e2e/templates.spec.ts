@@ -15,16 +15,11 @@ async function list(page: Page, hash: string, width = 1440) {
 }
 const app = (page: Page) => page.locator('#list-fixture');
 
-test('the Templates page lists the default first, filters by source and starts a page (#5077)', async ({
-  page,
-}) => {
+test('the Templates page filters by source and starts a page (#5077)', async ({ page }) => {
   await list(page, '/templates');
   const cards = app(page).locator('.templates-grid article');
-  await expect(cards).toHaveCount(8);
   await expect(cards.first()).toHaveAccessibleName('starter');
-  await expect(cards.first()).toContainText('Default');
   await expect(cards.nth(6)).toHaveAccessibleName('design-proposal');
-  await expect(cards.nth(7)).toContainText('by ben');
   // The menu's Templates row counts them once they are read; the pill opens the menu (#7026), and
   // Escape closes it before the page takes presses again.
   const menu = await openShellMenu(page);

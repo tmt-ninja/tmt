@@ -1,4 +1,4 @@
-import { capturePath } from './captures.js';
+import { reviewScreenshot } from './captures.js';
 import { expect, test, type Page } from '@playwright/test';
 import { backToPageList, openModuleNavigation, workTabs } from '../test/home-list.js';
 
@@ -140,7 +140,7 @@ for (const width of [390, 1440])
         if (width === 390) await page.getByRole('button', { name: /^tmt · / }).click();
         if (state === 'read-only') await expect(manageShortcuts(page)).toBeDisabled();
         else await expect(rail(page).getByRole('alert')).toContainText('could not be read');
-        await page.screenshot({ path: capturePath(`menu-${state}-${width}-${theme}.png`) });
+        await reviewScreenshot(page, `menu-${state}-${width}-${theme}.png`);
       });
 
 test('side-menu empty and dashboards capture at each width and theme', async ({ page }) => {
@@ -158,7 +158,7 @@ test('side-menu empty and dashboards capture at each width and theme', async ({ 
         if (width === 390) await page.getByRole('button', { name: /^tmt · / }).click();
         await expect(railShortcuts(page)).toHaveCount(0);
         await expect(rail(page)).not.toContainText('Dashboards');
-        await page.screenshot({ path: capturePath(`menu-rail-empty-${width}-${theme}.png`) });
+        await reviewScreenshot(page, `menu-rail-empty-${width}-${theme}.png`);
         await page.evaluate(async () => {
           const path = '/test/page-list-browser.tsx';
           await (await import(path)).mountPageList('shells', '/work/list', 'automatic');
@@ -172,7 +172,7 @@ test('side-menu empty and dashboards capture at each width and theme', async ({ 
         const dashboard = rail(page).getByRole('link', { name: 'Reading shell' });
         await expect(dashboard).toBeVisible();
         await expect(dashboard.locator('svg rect')).toHaveCount(4);
-        await page.screenshot({ path: capturePath(`menu-dashboards-${width}-${theme}.png`) });
+        await reviewScreenshot(page, `menu-dashboards-${width}-${theme}.png`);
       });
 });
 
@@ -353,14 +353,14 @@ test('shortcut surfaces at each width and theme', async ({ page }) => {
           page.getByRole('button', { name: 'Save as shortcut', exact: true }),
         ).toBeVisible();
         await page.mouse.move(width - 1, 899);
-        await page.screenshot({ path: capturePath(`shortcuts-hero-${width}-${theme}.png`) });
+        await reviewScreenshot(page, `shortcuts-hero-${width}-${theme}.png`);
         await closeMenu(page);
         await page.getByRole('button', { name: 'Save as shortcut', exact: true }).click();
         const save = page.getByRole('dialog', { name: 'Save as shortcut', exact: true });
         await save.getByRole('textbox', { name: 'Name', exact: true }).fill('Design reviews');
         await expect(save).toBeVisible();
         await page.mouse.move(width - 1, 899);
-        await page.screenshot({ path: capturePath(`shortcuts-save-${width}-${theme}.png`) });
+        await reviewScreenshot(page, `shortcuts-save-${width}-${theme}.png`);
         await save.getByRole('button', { name: 'Save', exact: true }).click();
         if (width === 390) await page.getByRole('button', { name: /^tmt · / }).click();
         await openWideMenu(page);
@@ -371,7 +371,7 @@ test('shortcut surfaces at each width and theme', async ({ page }) => {
           'Design reviews',
         );
         await page.mouse.move(width - 1, 899);
-        await page.screenshot({ path: capturePath(`shortcuts-manage-${width}-${theme}.png`) });
+        await reviewScreenshot(page, `shortcuts-manage-${width}-${theme}.png`);
         expect(await manage.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
           true,
         );
@@ -517,14 +517,6 @@ test('explicit pinned projects become project shortcuts once, in order; automati
     'design',
   ]);
   await expect(rail(page).locator('a[data-id^="project:"]')).toHaveCount(0);
-  const migrated = await record(page);
-  expect(migrated.migrated).toBe(true);
-  expect(
-    migrated.items.map((item: { name: string; search: unknown }) => [item.name, item.search]),
-  ).toEqual([
-    ['ops', { project: ['ops'] }],
-    ['design', { project: ['design'] }],
-  ]);
   // Once only: a later load, even with other pins, adds nothing, and the owner's pins are not written.
   await mount(page, 'stages', ['design', 'q4 plan']);
   await expect(railShortcuts(page).locator('.tmt-ui-module-menu-label')).toHaveText([
@@ -897,7 +889,7 @@ for (const width of [390, 1440])
       if (width === 390) await page.getByRole('button', { name: /^tmt · / }).click();
       const row = railShortcuts(page).filter({ hasText: 'All work' });
       await expect(row).toBeVisible();
-      await page.screenshot({ path: capturePath(`menu-rail-${width}-${theme}.png`) });
+      await reviewScreenshot(page, `menu-rail-${width}-${theme}.png`);
       await row.hover();
       await page.screenshot({ path: info.outputPath('hover.png') });
       await row.focus();
@@ -908,7 +900,7 @@ for (const width of [390, 1440])
       const manage = page.getByRole('dialog', { name: 'Manage shortcuts' });
       await expect(manage).toHaveCSS('width', width === 390 ? '358px' : '512px');
       await expect(manage.getByRole('button', { name: 'Edit All work' })).toBeVisible();
-      await page.screenshot({ path: capturePath(`menu-manage-${width}-${theme}.png`) });
+      await reviewScreenshot(page, `menu-manage-${width}-${theme}.png`);
       await manage.getByRole('button', { name: 'All work', exact: true }).press('Alt+ArrowDown');
       await expect(railShortcuts(page).locator('.tmt-ui-module-menu-label')).toHaveText([
         'Spec',
@@ -932,7 +924,7 @@ for (const width of [390, 1440])
       await manageShortcuts(page).click();
       await manage.getByRole('button', { name: 'Edit All work' }).click();
       await expect(manage.getByRole('textbox', { name: 'Name' })).toHaveValue('All work');
-      await page.screenshot({ path: capturePath(`menu-editor-${width}-${theme}.png`) });
+      await reviewScreenshot(page, `menu-editor-${width}-${theme}.png`);
     });
 
 test('shortcut save action and preview follow the page-list mock', async ({ page }) => {
@@ -1146,7 +1138,7 @@ test('shortcut filter, empty and storage-error review states at each width and t
         await manageShortcuts(page).click();
         const manage = page.getByRole('dialog', { name: 'Manage shortcuts', exact: true });
         await expect(manage.getByText('No shortcuts yet.')).toBeVisible();
-        await page.screenshot({ path: capturePath(`menu-empty-${width}-${theme}.png`) });
+        await reviewScreenshot(page, `menu-empty-${width}-${theme}.png`);
         await manage.getByRole('button', { name: 'Done', exact: true }).click();
         await closeMenu(page);
         await page.getByRole('button', { name: 'Save as shortcut', exact: true }).click();

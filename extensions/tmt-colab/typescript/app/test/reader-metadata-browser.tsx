@@ -114,29 +114,8 @@ async function answer(
     (writer) => writer === id(2),
   );
 }
-export async function mount(
-  nextRole: typeof role = 'editor',
-  /** Sections the page carries after its title (#6470: three or more give the reader an outline). */
-  sections: readonly string[] = [],
-) {
-  controller?.end();
-  root?.unmount();
-  document.getElementById('root')!.style.display = 'none';
-  let host = document.getElementById('reader-metadata-fixture');
-  if (!host) {
-    host = document.createElement('div');
-    host.id = 'reader-metadata-fixture';
-    document.body.append(host);
-  }
-  root = createRoot(host);
-  role = nextRole;
-  component = ReaderApp;
-  referenceShown = false;
-  generation++;
-  mode = 'applied';
-  requests.length = 0;
-  saves.length = 0;
-  view = {
+export function readerMetadata(sections: readonly string[] = []): PageView {
+  return {
     title: 'Editor metadata',
     source: `<h1>Editor metadata</h1><tmt-questions data-id="${id(20)}"><p data-title>Questions</p><tmt-question data-id="${id(3)}" data-kind="short"><p data-question>First question</p></tmt-question></tmt-questions>${sections.map((name) => `<h2>${name}</h2><p>${name} text.</p>`).join('')}`,
     creator: {
@@ -159,6 +138,31 @@ export async function mount(
     ],
     threads: [],
   };
+}
+
+export async function mount(
+  nextRole: typeof role = 'editor',
+  /** Sections the page carries after its title (#6470: three or more give the reader an outline). */
+  sections: readonly string[] = [],
+) {
+  controller?.end();
+  root?.unmount();
+  document.getElementById('root')!.style.display = 'none';
+  let host = document.getElementById('reader-metadata-fixture');
+  if (!host) {
+    host = document.createElement('div');
+    host.id = 'reader-metadata-fixture';
+    document.body.append(host);
+  }
+  root = createRoot(host);
+  role = nextRole;
+  component = ReaderApp;
+  referenceShown = false;
+  generation++;
+  mode = 'applied';
+  requests.length = 0;
+  saves.length = 0;
+  view = readerMetadata(sections);
   const active = new MetadataRequests(`fixture:${generation}`, id(1), async (request) => {
     requests.push(request);
     if (mode === 'waiting' || mode === 'unconfirmed') {

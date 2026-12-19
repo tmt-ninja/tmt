@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { capturePath } from './captures.js';
+import { reviewScreenshot } from './captures.js';
 import { openModuleNavigation } from '../test/home-list.js';
 
 // The capsule menu's Teams rows (#7522): the team pages from the owner list's team tree, sub-teams
@@ -43,7 +43,7 @@ for (const width of [1440, 390])
       await expect(link(`team:${gui}`).locator('svg')).toHaveCount(1);
       // No filter for a short tree.
       await expect(menu.locator('.tmt-ui-rail-filter')).toHaveCount(0);
-      await page.screenshot({ path: await capturePath(`7522-teams-${width}-${theme}.png`) });
+      await reviewScreenshot(page, `7522-teams-${width}-${theme}.png`);
 
       // Open tmt-gui: its sub-team, then the page its agent owns, with the agent mark.
       await disclosure(`team:${gui}`).click();
@@ -67,7 +67,7 @@ for (const width of [1440, 390])
       const tipBox = (await tip.boundingBox())!;
       expect(tipBox.x).toBeGreaterThanOrEqual(0);
       expect(tipBox.x + tipBox.width).toBeLessThanOrEqual(width);
-      await page.screenshot({ path: await capturePath(`7522-teams-open-${width}-${theme}.png`) });
+      await reviewScreenshot(page, `7522-teams-open-${width}-${theme}.png`);
 
       // The open rows are this browser's: opening Colab again keeps them.
       const again = await mount(page, width, theme);

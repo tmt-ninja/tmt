@@ -1,23 +1,17 @@
+import { fixturePage, runAsk as run } from './ask-fixture.js';
 import { expect, test, type Page } from '@playwright/test';
 import { commentsRegion } from '../test/comments-region.js';
 import { commentsAction } from '../test/page-actions.js';
 
 // Comments opens to a list of thread cards (m3, #7089). A card opens its thread's view, which goes
 // back to the list with Back or Escape; a marker opens the thread's view directly.
-const fixture = '/test/ask-page-browser.tsx';
-async function run(page: Page, method: string, argument?: unknown) {
-  return page.evaluate(
-    async ({ fixture, method, argument }) => (await import(fixture))[method](argument),
-    { fixture, method, argument },
-  );
-}
 const reads = async (page: Page) =>
   ((await run(page, 'directoryProof')) as { reads: number }).reads;
 
 /** Five numbered threads; the fifth is resolved. */
 async function mount(page: Page, width = 1440) {
   await page.setViewportSize({ width, height: 900 });
-  await page.goto('/');
+  await page.goto(fixturePage);
   await run(page, 'mount', { creator: true });
   await run(page, 'annotationLook');
   await expect(commentsAction(page)).toBeEnabled();

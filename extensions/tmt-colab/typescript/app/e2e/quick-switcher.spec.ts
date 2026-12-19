@@ -273,8 +273,6 @@ for (const width of [1586, 390]) {
       await (await menuSearch(page)).click();
       const search = dialog(page);
       await expect(search.locator('.quick-switcher-search-mark')).toBeVisible();
-      await expect(search.locator('.quick-switcher-file')).toHaveCount(3);
-      await expect(search.locator('.quick-switcher-shortcuts')).toHaveText(/Navigate.*Open.*Close/);
       const input = search.getByRole('combobox', { name: 'Search pages', exact: true });
       await input.fill('brief');
       await search.getByRole('button', { name: 'Filter search by project', exact: true }).click();

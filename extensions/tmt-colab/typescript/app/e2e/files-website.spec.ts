@@ -1,7 +1,7 @@
+import { fixturePage, askFixture as fixture } from './ask-fixture.js';
 import { expect, test, type Page } from '@playwright/test';
 import { pageAction } from '../test/page-actions.js';
 
-const fixture = '/test/ask-page-browser.tsx';
 const PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==',
   'base64',
@@ -9,7 +9,7 @@ const PNG = Buffer.from(
 const proof = (page: Page) =>
   page.evaluate(async (path) => (await import(path)).proof().actions as string[], fixture);
 async function open(page: Page) {
-  await page.goto('/');
+  await page.goto(fixturePage);
   await page.evaluate(async (path) => (await import(path)).mount({ attachments: true }), fixture);
   await expect(page.locator('#ask-page-fixture .status')).toContainText('Live');
   await (await pageAction(page.locator('#ask-page-fixture'), 'Files')).click();
