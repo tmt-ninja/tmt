@@ -107,3 +107,32 @@ func TestStoreRefusesNewerForeignAndUnsafeState(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A sidecar that another SQLite writer deletes while it is being admitted is
+// absent, not a refusal: a rollback journal lives only for one commit.
+func TestSidecarVanishingDuringAdmissionIsAbsent(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "ops.db-journal")
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			if file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
+				file.Close()
+			}
+			os.Remove(path)
+		}
+	}()
+	defer func() { close(stop); <-done }()
+	for i := 0; i < 200000; i++ {
+		if _, err := admitExistingFile(path, "admit SQLite sidecar"); err != nil {
+			t.Fatalf("attempt %d: %v", i, err)
+		}
+	}
+}

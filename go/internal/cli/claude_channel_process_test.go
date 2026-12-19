@@ -157,13 +157,16 @@ func claudePeer(t *testing.T) {
 					continue
 				}
 				cmd := exec.Command(os.Getenv("TMT_TEST_CLAUDE_CLI"), "__hook", "claude")
-				cmd.Env = os.Environ()
+				// A callback that spent its work budget says so on stderr, which
+				// tells it apart from a refused admission.
+				cmd.Env = append(os.Environ(), "TMT_HOOK_DEBUG=1")
 				cmd.Stdin = strings.NewReader(string(data))
 				var diag strings.Builder
 				cmd.Stderr = &diag
+				started := time.Now()
 				output, err := clitest.Output(cmd)
 				if err != nil || diag.Len() > 0 {
-					record("hook-error", map[string]any{"stderr": diag.String(), "err": fmt.Sprint(err)})
+					record("hook-error", map[string]any{"stderr": diag.String(), "err": fmt.Sprint(err), "elapsed": time.Since(started).String()})
 				} else {
 					record("hook-recorded", map[string]any{"stdout": string(output)})
 					if jsonObject(t, string(data))["hook_event_name"] == "Stop" {

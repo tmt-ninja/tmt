@@ -1005,7 +1005,10 @@ func checkIndependentPrompt(t *testing.T, ctx context.Context, fake, launcher, p
 	server := tmuxtest.Start(t)
 	env := clitest.RequireEnvironment(t, append(tmuxtest.GuardEnv(),
 		"HOME="+world, flavor.EnvHome+"="+root.Dir, "PATH="+world+":"+clitest.ToolPath,
-		"TMT_HOOK_CALLER_DIR="+world, "TMT_EXECUTABLE="+launcher))
+		"TMT_HOOK_CALLER_DIR="+world, "TMT_EXECUTABLE="+launcher,
+		// A callback that spent its work budget then says so on stderr, which
+		// tells it apart from a refused admission.
+		"TMT_HOOK_DEBUG=1"))
 	if err := invoke.CheckTmuxTestObservedSocket(server.Socket, env); err != nil {
 		t.Fatal(err)
 	}
@@ -1135,8 +1138,11 @@ IFS= read -r keep
 		// The input file is rewritten by every run: only one written since
 		// this event was published speaks for this hook.
 		input, inputErr := os.Stat(filepath.Join(world, "ctxfix-input"))
-		note(fmt.Sprintf("%s %d input=%t %s %dms", stage, strings.Count(string(ran), "\n"),
-			inputErr == nil && !input.ModTime().Before(published), independentHookEffect(ctx, root.Database), elapsed))
+		// The fixture's own wall time of the callback, apart from its pickup and
+		// the poll: it shows whether the hook or the harness took the time.
+		hook, _ := os.ReadFile(filepath.Join(world, stage+".elapsed"))
+		note(fmt.Sprintf("%s %d input=%t %s %dms hook=%s", stage, strings.Count(string(ran), "\n"),
+			inputErr == nil && !input.ModTime().Before(published), independentHookEffect(ctx, root.Database), elapsed, hook))
 		return out, stderr
 	}
 	sendResult := func(index int, payload string) (string, string) {

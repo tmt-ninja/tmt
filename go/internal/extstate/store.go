@@ -91,6 +91,12 @@ func admitExistingFile(path, operation string) (bool, *Error) {
 		return false, ioError(path, operation, symlinkRefusal(path))
 	}
 	print, err := fingerprintPath(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		// Another process removed it after the lookup above (a rollback
+		// journal lives for one commit): the file is absent, as if the
+		// lookup had come later.
+		return false, nil
+	}
 	if err != nil {
 		return false, ioError(path, operation, err)
 	}
