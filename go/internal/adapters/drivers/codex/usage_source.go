@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime/usage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -15,7 +16,43 @@ import (
 
 const usageScanEntries = 4096
 
-func readUsageSource(ctx context.Context, path string, locator *string, session string, beforeTail func(*os.Root, string)) (*usage.Source, error) {
+// usageScan says what a source read streams before the tail: from the stored
+// cursor, or from the file start for a first sample that asks for credit.
+type usageScan struct {
+	from    *core.UsageSourceCursor
+	startMs *uint64
+}
+
+// scanFor plans the read for one sample. A target whose state holds no counter
+// starts a new session: its first sample is credited against the
+// runtime start. Storage credits it only when the session is not the one the
+// ledger already holds, so a state that lost its counter never double counts.
+func scanFor(target core.RuntimeUsageTarget) (usageScan, *creditRequest) {
+	if previous := usage.Previous(usage.Document(target.State)["consumption"]); previous != nil {
+		return usageScan{from: previous.Cursor}, nil
+	}
+	start := runtimeStartMs(target.Binding.Session.Runtime)
+	return usageScan{from: &core.UsageSourceCursor{}, startMs: start}, &creditRequest{startMs: start}
+}
+
+// runtimeStartMs reads the recorded UTC process start (ps-v1 token, whole
+// seconds). Anything else is unknown, never guessed.
+func runtimeStartMs(process *core.ProcessIncarnation) *uint64 {
+	if process == nil {
+		return nil
+	}
+	stamp, ok := strings.CutPrefix(process.StartIdentity, "ps-v1:")
+	if !ok {
+		return nil
+	}
+	at, err := time.Parse("Mon Jan 2 15:04:05 2006", strings.Join(strings.Fields(stamp), " "))
+	if err != nil || at.UnixMilli() <= 0 {
+		return nil
+	}
+	return new(uint64(at.UnixMilli()))
+}
+
+func readUsageSource(ctx context.Context, path string, locator *string, session string, scan usageScan, beforeTail func(*os.Root, string)) (*usage.Source, error) {
 	if ctx.Err() != nil || !filepath.IsAbs(path) {
 		return nil, ctx.Err()
 	}
@@ -33,7 +70,7 @@ func readUsageSource(ctx context.Context, path string, locator *string, session 
 	if beforeTail != nil && usage.ValidLocator(name) {
 		beforeTail(root, name)
 	}
-	source, err := usage.ReadSource(ctx, root, name)
+	source, err := usage.ReadSourceFrom(ctx, root, name, scan.from, attributionKeep(scan.startMs))
 	if source != nil && source.Tail == nil && source.Cursor.Offset > usage.TailLimit {
 		return nil, nil
 	}

@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime/usage"
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -168,12 +169,12 @@ func TestCodexUsageLocatorRejectsLinksEscapesAndAmbiguity(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, locator := range []string{"../" + name, "./" + name, "linked/" + name, outsideFile} {
-		if got, err := readUsageSource(t.Context(), root, &locator, usageFixtureSession, nil); got != nil || err != nil {
+		if got, err := readUsageSource(t.Context(), root, &locator, usageFixtureSession, usageScan{}, nil); got != nil || err != nil {
 			t.Fatalf("locator %s: %+v, %v", locator, got, err)
 		}
 	}
 	writeUsageFixture(t, filepath.Join(root, name), usageFixtureLine(1, 2, 0))
-	if got, err := readUsageSource(t.Context(), root, nil, usageFixtureSession, nil); got == nil || err != nil {
+	if got, err := readUsageSource(t.Context(), root, nil, usageFixtureSession, usageScan{}, nil); got == nil || err != nil {
 		t.Fatalf("unique rollout: %+v, %v", got, err)
 	}
 	dir := filepath.Join(root, "other")
@@ -181,7 +182,7 @@ func TestCodexUsageLocatorRejectsLinksEscapesAndAmbiguity(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeUsageFixture(t, filepath.Join(dir, name), usageFixtureLine(1, 2, 0))
-	if got, err := readUsageSource(t.Context(), root, nil, usageFixtureSession, nil); got != nil || err != nil {
+	if got, err := readUsageSource(t.Context(), root, nil, usageFixtureSession, usageScan{}, nil); got != nil || err != nil {
 		t.Fatalf("ambiguous rollout: %+v, %v", got, err)
 	}
 }
@@ -196,5 +197,130 @@ func writeUsageFixture(t *testing.T, path, text string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte(text), 0600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A delta larger than the 1 MiB tail keeps its model attribution because the
+// head scan streams from the stored cursor; a delta past the scan bound stays
+// unattributed with a named incomplete reason.
+func TestCodexUsageAttributesDeltaLargerThanTail(t *testing.T) {
+	turn := "{\"type\":\"turn_context\",\"payload\":{\"model\":\"gpt-6.3-astra\",\"turn_id\":\"t1\"}}\n"
+	first := turn + usageFixtureLine(100, 10, 50)
+	filler := "{\"type\":\"response_item\",\"payload\":{\"text\":\"" + strings.Repeat("x", 4000) + "\"}}\n"
+	body := strings.Repeat(filler, 3*1024*1024/len(filler)+1)
+	second := first + body + usageFixtureLine(900, 40, 500)
+	root := t.TempDir()
+	locator := "2026/10/23/rollout-x-" + usageFixtureSession + ".jsonl"
+	_ = os.MkdirAll(filepath.Dir(filepath.Join(root, locator)), 0o700)
+	writeUsageFixture(t, filepath.Join(root, locator), first)
+	baseSource, err := readUsageSource(t.Context(), root, &locator, usageFixtureSession, usageScan{}, nil)
+	if err != nil || baseSource == nil {
+		t.Fatalf("base source = %+v, %v", baseSource, err)
+	}
+	base := nextUsageCounter(baseSource, nil, false, 10)
+	if base == nil || base.Value.ModelID == nil {
+		t.Fatalf("base = %+v", base)
+	}
+	writeUsageFixture(t, filepath.Join(root, locator), second)
+	source, err := readUsageSource(t.Context(), root, &locator, usageFixtureSession, usageScan{from: base.Cursor}, nil)
+	if err != nil || source == nil || source.Head == nil || !source.Head.Done || uint64(len(source.Tail)) >= source.Cursor.Offset-base.Cursor.Offset {
+		t.Fatalf("source = %+v, %v", source, err)
+	}
+	next := nextUsageCounter(source, base, false, 20)
+	if next == nil || !next.Value.Complete || len(next.Value.DeltaByModel) != 1 ||
+		next.Value.DeltaByModel[0].ModelID != "gpt-6.3-astra" || next.Value.DeltaByModel[0].InputTokens != 800 {
+		t.Fatalf("delta larger than the tail = %+v", next)
+	}
+	// Without the scan the same delta is unattributed and says so.
+	source, err = readUsageSource(t.Context(), root, &locator, usageFixtureSession, usageScan{}, nil)
+	if err != nil || source == nil {
+		t.Fatal(err)
+	}
+	next = nextUsageCounter(source, base, false, 30)
+	if next == nil || next.Value.Complete || len(next.Value.DeltaByModel) != 0 ||
+		next.Value.IncompleteReason == nil || *next.Value.IncompleteReason != "attribution-budget" {
+		t.Fatalf("unscanned delta = %+v", next)
+	}
+}
+
+func stampedLine(at string, input, output, cached uint64) string {
+	return fmt.Sprintf(`{"timestamp":%q,"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"total_tokens":8},"model_context_window":8000,"total_token_usage":{"input_tokens":%d,"output_tokens":%d,"cached_input_tokens":%d,"total_tokens":%d}}}}`+"\n",
+		at, input, output, cached, input+output)
+}
+
+func stampedTurn(at, model string) string {
+	return fmt.Sprintf(`{"timestamp":%q,"type":"turn_context","payload":{"model":%q,"turn_id":"t"}}`+"\n", at, model)
+}
+
+func creditFixture(t *testing.T, text string, startMs *uint64) *core.UsageCounterState {
+	t.Helper()
+	root := t.TempDir()
+	locator := "2026/12/18/rollout-x-" + usageFixtureSession + ".jsonl"
+	if err := os.MkdirAll(filepath.Dir(filepath.Join(root, locator)), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeUsageFixture(t, filepath.Join(root, locator), text)
+	source, err := readUsageSource(t.Context(), root, &locator, usageFixtureSession, usageScan{from: &core.UsageSourceCursor{}, startMs: startMs}, nil)
+	if err != nil || source == nil {
+		t.Fatalf("source = %+v, %v", source, err)
+	}
+	return nextUsageCounterWithFamily(source, nil, nil, false, &creditRequest{startMs: startMs}, 1_000)
+}
+
+func ms(t *testing.T, stamp string) *uint64 {
+	t.Helper()
+	at, err := time.Parse(time.RFC3339, stamp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return new(uint64(at.UnixMilli()))
+}
+
+func TestCodexFirstSampleCreditsOnlyWhatTheRuntimeUsed(t *testing.T) {
+	start := ms(t, "2026-12-18T10:00:00Z")
+	t.Run("a new session credits from zero", func(t *testing.T) {
+		got := creditFixture(t, stampedTurn("2026-12-18T10:00:05Z", "gpt-6.3-astra")+stampedLine("2026-12-18T10:01:00Z", 900, 40, 500), start)
+		if got == nil || got.Value.StartCredit == nil || *got.Value.StartCredit != (core.UsageTokens{InputTokens: 900, OutputTokens: 40, CachedInputTokens: 500}) ||
+			!got.Value.Complete || len(got.Value.DeltaByModel) != 1 || got.Value.DeltaByModel[0].ModelID != "gpt-6.3-astra" || got.Value.DeltaByModel[0].InputTokens != 900 {
+			t.Fatalf("new session = %+v", got)
+		}
+	})
+	t.Run("a resumed session credits only post-start usage", func(t *testing.T) {
+		text := stampedLine("2026-12-17T09:00:00Z", 1000, 50, 600) + stampedLine("2026-12-18T10:00:00Z", 1100, 60, 650) +
+			stampedTurn("2026-12-18T10:00:30Z", "gpt-6.3-astra") + stampedLine("2026-12-18T10:02:00Z", 1500, 90, 800)
+		got := creditFixture(t, text, start)
+		if got == nil || got.Value.StartCredit == nil || *got.Value.StartCredit != (core.UsageTokens{InputTokens: 400, OutputTokens: 30, CachedInputTokens: 150}) ||
+			got.Value.InputTokens != 1500 || len(got.Value.DeltaByModel) != 1 || got.Value.DeltaByModel[0].InputTokens != 400 {
+			t.Fatalf("resumed session = %+v", got)
+		}
+	})
+	t.Run("an unknown start credits nothing and says so", func(t *testing.T) {
+		got := creditFixture(t, stampedTurn("2026-12-18T10:00:05Z", "gpt-6.3-astra")+stampedLine("2026-12-18T10:01:00Z", 900, 40, 500), nil)
+		if got == nil || got.Value.StartCredit != nil || got.Value.Complete || got.Value.IncompleteReason == nil || *got.Value.IncompleteReason != "runtime-start" {
+			t.Fatalf("unknown start = %+v", got)
+		}
+	})
+	t.Run("a second sample never credits again", func(t *testing.T) {
+		first := creditFixture(t, stampedTurn("2026-12-18T10:00:05Z", "gpt-6.3-astra")+stampedLine("2026-12-18T10:01:00Z", 900, 40, 500), start)
+		source := usage.Source{Tail: []byte(stampedLine("2026-12-18T10:03:00Z", 1000, 45, 550)), Cursor: core.UsageSourceCursor{Device: 1, Inode: 1, Offset: 10}}
+		first.Cursor = &core.UsageSourceCursor{Device: 1, Inode: 1, Offset: 5}
+		if next := nextUsageCounterWithFamily(&source, first, nil, false, &creditRequest{startMs: start}, 2_000); next == nil || next.Value.StartCredit != nil {
+			t.Fatalf("second sample = %+v", next)
+		}
+	})
+}
+
+func TestRuntimeStartIsTheRecordedUTCSecond(t *testing.T) {
+	got := runtimeStartMs(&core.ProcessIncarnation{PID: 1, StartIdentity: "ps-v1:Tue Dec 15 05:36:28 2026"})
+	if got == nil || *got != 1797312988000 {
+		t.Fatalf("start = %v", got)
+	}
+	for _, bad := range []string{"", "ps-v1:garbage", "native:123"} {
+		if runtimeStartMs(&core.ProcessIncarnation{StartIdentity: bad}) != nil {
+			t.Fatalf("%q parsed", bad)
+		}
+	}
+	if runtimeStartMs(nil) != nil {
+		t.Fatal("nil runtime parsed")
 	}
 }

@@ -69,6 +69,8 @@ func validConsumptionReading(latest *core.ConsumptionLatest) bool {
 	r := latest.Consumption
 	return validUsageTokens(r.UsageTokens) && validCacheWrite(r.CacheWriteTokens, r.InputTokens) &&
 		(r.ModelID == nil || validHookModel(*r.ModelID)) && validUsageModels(r.DeltaByModel, r.UsageTokens) &&
+		(r.StartCredit == nil || validUsageTokens(*r.StartCredit) && r.StartCredit.InputTokens <= r.InputTokens &&
+			r.StartCredit.OutputTokens <= r.OutputTokens && r.StartCredit.CachedInputTokens <= r.CachedInputTokens && r.Sequence == 1) &&
 		(r.RateLimits == nil || validUsageLimits(r.RateLimits)) && (r.Credits == nil || validUsageCredits(r.Credits)) &&
 		(r.ServiceTier == nil || validUsageTier(*r.ServiceTier)) && core.ValidUUID(strings.ToLower(r.Epoch)) &&
 		safeTime(r.Sequence) && safeTime(r.ObservedAtMs) && !(r.Complete && r.Gap) &&
@@ -78,7 +80,7 @@ func validConsumptionReading(latest *core.ConsumptionLatest) bool {
 func validIncompleteReason(reason string) bool {
 	switch reason {
 	case "partial-line", "child-usage-unreadable", "child-unreadable", "child-backlog", "family-budget",
-		"family-scan", "family-members", "family", "no-token-source":
+		"family-scan", "family-members", "family", "no-token-source", "attribution-budget", "runtime-start":
 		return true
 	default:
 		return false

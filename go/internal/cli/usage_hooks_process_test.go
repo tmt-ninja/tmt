@@ -235,6 +235,12 @@ func TestUsageHooksProcessRememberedConversation(t *testing.T) {
 				if provider.name == "claude" {
 					wantKeys = append(wantKeys, "deltaByModel", "modelId")
 				}
+				if provider.name == "codex" {
+					// The fixture binding records no ps-v1 runtime start, so the
+					// first sample cannot be credited and says so.
+					wantKeys = append(wantKeys, "incompleteReason")
+					requireSubset(t, consumption, map[string]any{"incompleteReason": "runtime-start"})
+				}
 				slices.Sort(wantKeys)
 				if !slices.Equal(sortedKeys(consumption), wantKeys) {
 					t.Fatalf("consumption keys %v, want %v", sortedKeys(consumption), wantKeys)

@@ -1362,11 +1362,28 @@ ledger. Missing (or null) new fields mean unknown, never a measured zero:
   `child-backlog` (it grew past one bounded read), `family-budget` (this tick's budget
   ended before every started session was read), `family-scan` (the session tree was
   not listed whole, or a header is pending), `family-members` (more started sessions
-  than are followed) and `family` (an earlier tick's incomplete family, not read
-  since). A started session whose new whole lines are all provider records other
+  than are followed), `family` (an earlier tick's incomplete family, not read
+  since) and `attribution-budget` (the session grew by more than one bounded scan
+  from the stored cursor, 512 MiB read or 8 MiB of metadata kept per sample, so
+  the sample's delta has no per-model rows; its totals stay exact and nothing is
+  attributed by guess). A delta within the bound keeps its per-model rows however
+  large it is; the scan streams from the stored cursor and is not limited to the
+  newest 1 MiB. A started session whose new whole lines are all provider records other
   than usage is idle, not incomplete. Agy value: `no-token-source` (the provider
   transcript and hook payloads expose no token counters, so totals of 0 are
   uncovered rather than measured zero).
+- `consumption.startCredit` (input, output, cached; optional) is carried only by the
+  first reading of a new provider session. It is what the runtime used before that
+  sample: the counter minus the last cumulative total the log records at or before
+  the runtime process start (`ps-v1` token, UTC seconds), so a new session credits
+  from zero and a resumed one credits only usage after the restart. When
+  `deltaByModel` is present it splits the credit. Storage credits it only the first
+  time the seat's ledger meets that session (a remembered session list, never again
+  after a switch away and back), places it at the sample time, and still leaves the time before the sample
+  uncovered. Missing means nothing was credited, not zero. Codex reads the log from
+  its start to find the pre-start total (512 MiB per sample); an unrecorded or
+  unparseable start, or a log not read whole, credits nothing and makes the reading
+  incomplete with `incompleteReason` `runtime-start`.
 - `consumption.cacheWriteTokens` is a cumulative cache-write counter in the
   same token units and epoch as input. Cache-write and cache-read are subsets
   of the existing input count; neither is added to input or total again.

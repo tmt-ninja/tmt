@@ -207,7 +207,20 @@ func recordUsageSample(r records, id core.IdentityID, next *core.ConsumptionLate
 		}
 		previous = &old
 	}
-	delta := usageSampleDelta(previous, next)
+	met := false
+	if next != nil {
+		var known int
+		if err := r.one("SELECT COUNT(*) FROM consumption_sessions WHERE identity_id=? AND driver=? AND session=?", id, next.Driver, next.Session).Scan(&known); err != nil {
+			return err
+		}
+		met = known > 0
+		if !met {
+			if _, err := r.exec("INSERT INTO consumption_sessions(identity_id,driver,session) VALUES(?,?,?)", id, next.Driver, next.Session); err != nil {
+				return err
+			}
+		}
+	}
+	delta := usageSampleDelta(previous, next, met)
 	snapshot, err := encodeUsageValue(next)
 	if err != nil {
 		return err
@@ -232,7 +245,8 @@ func recordUsageSample(r records, id core.IdentityID, next *core.ConsumptionLate
 	if err := writeUsageBucket(r, id, rollup, true); err != nil {
 		return err
 	}
-	if delta != nil && previous.Consumption.Complete && next.Consumption.Complete && oldAt != nil &&
+	if delta != nil && previous != nil && previous.Session == next.Session && previous.Driver == next.Driver &&
+		previous.Consumption.Complete && next.Consumption.Complete && oldAt != nil &&
 		(now-*oldAt <= 2*usageFineWidth || *oldAt/usageRollupWidth == now/usageRollupWidth) {
 		if err := coverUsageSampleInterval(r, id, *oldAt, now); err != nil {
 			return err
@@ -286,7 +300,14 @@ type usageIncrement struct {
 	usageDetails
 }
 
-func usageSampleDelta(previous, next *core.ConsumptionLatest) *usageIncrement {
+// usageSampleDelta turns two consecutive readings into the tokens between
+// them. met says the ledger already knew next's session before this sample: a
+// start credit is given once per session, whatever came between.
+func usageSampleDelta(previous, next *core.ConsumptionLatest, met bool) *usageIncrement {
+	if next != nil && next.Consumption.StartCredit != nil && !met &&
+		(previous == nil || previous.Driver != next.Driver || previous.Session != next.Session) {
+		return startCreditDelta(next)
+	}
 	if previous == nil || next == nil || previous.Driver != next.Driver || previous.Session != next.Session {
 		return nil
 	}
@@ -315,6 +336,24 @@ func usageSampleDelta(previous, next *core.ConsumptionLatest) *usageIncrement {
 	}
 	if delta.InputTokens != 0 || delta.OutputTokens != 0 {
 		delta.ByDriver = []core.UsageDriver{{Driver: next.Driver, UsageTokens: delta.UsageTokens}}
+	}
+	return delta
+}
+
+// startCreditDelta is the first sample of a new provider session: the part of
+// the counter that belongs to this runtime, measured by the driver against the
+// log. It credits the tokens, not the time before the sample.
+func startCreditDelta(next *core.ConsumptionLatest) *usageIncrement {
+	credit := *next.Consumption.StartCredit
+	if !validUsageTokens(credit) {
+		return nil
+	}
+	delta := &usageIncrement{UsageTokens: credit}
+	if validUsageModels(next.Consumption.DeltaByModel, credit) {
+		delta.ByModel = slices.Clone(next.Consumption.DeltaByModel)
+	}
+	if credit.InputTokens != 0 || credit.OutputTokens != 0 {
+		delta.ByDriver = []core.UsageDriver{{Driver: next.Driver, UsageTokens: credit}}
 	}
 	return delta
 }
