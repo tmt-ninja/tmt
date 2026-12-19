@@ -87,6 +87,8 @@ export function proveArchiveAcceptance(input: {
     options: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs: number }
   ) => string;
   environment?: NodeJS.ProcessEnv;
+  /** The throwaway key a rehearsal build of the acceptance test trusts (#8127). */
+  rehearsalKey?: { publicKey: string };
   report?: (message: string) => void;
   /** Monotonic milliseconds for passive stderr diagnostics only. */
   clock?: () => number;

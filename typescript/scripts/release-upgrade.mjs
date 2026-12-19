@@ -453,6 +453,7 @@ export function proveArchiveAcceptance({
   environment = process.env,
   report = () => {},
   clock = () => performance.now(),
+  rehearsalKey,
 }) {
   if (product !== 'cli') throw new Error('The adapter archive acceptance proof is CLI-only.');
   const { previous, now, before, floor } = stagedUpgrade({ directory, product, tag, target });
@@ -513,7 +514,13 @@ export function proveArchiveAcceptance({
           'test',
           '-mod=readonly',
           '-tags',
-          'nativecompat,releaseproof',
+          rehearsalKey ? 'nativecompat,releaseproof,releaserehearsal' : 'nativecompat,releaseproof',
+          ...(rehearsalKey
+            ? [
+                '-ldflags',
+                `-X github.com/tmt-ninja/tmt/go/internal/adapters/release.rehearsalIndexKey=${rehearsalKey.publicKey}`,
+              ]
+            : []),
           '-c',
           '-o',
           goBinary,
@@ -813,6 +820,29 @@ async function main(argv, environment) {
   };
   if (command === 'acceptance') {
     required(['product', 'tag', 'target', 'directory']);
+    // The acceptance test installs the published previous release and the floor by archive in
+    // its own process, so a release source with the record gate compiles it as a rehearsal build
+    // trusting the throwaway key that signs the records a release lacks (#8127).
+    const source = path.resolve(values['source-root'] ?? path.join(here, '../..'));
+    const { rehearsalKey, recordUnrecordedReleases, sourceHasRecordGate } =
+      await import('./release-rehearsal-build.mjs');
+    let key;
+    if (values.product === 'cli' && sourceHasRecordGate(source)) {
+      const directory = path.resolve(values.directory);
+      const plan = JSON.parse(readFileSync(path.join(directory, PLAN), 'utf8'));
+      if (plan.previous) {
+        key = rehearsalKey();
+        recordUnrecordedReleases({
+          directory,
+          target: values.target,
+          key,
+          releases: {
+            previous: { product: 'cli', tag: plan.previous },
+            ...(plan.floor ? { floor: { product: 'cli', tag: plan.floor } } : {}),
+          },
+        });
+      }
+    }
     proveArchiveAcceptance({
       directory: path.resolve(values.directory),
       product: values.product,
@@ -821,6 +851,7 @@ async function main(argv, environment) {
       sourceRoot: values['source-root'],
       environment,
       report,
+      rehearsalKey: key,
     });
     return;
   }

@@ -153,6 +153,25 @@ describe('recordUnrecordedReleases', () => {
     );
   });
 
+  it('re-signs its own earlier record with the next key but never a published one', () => {
+    const { directory, dir } = stage('floor', false);
+    const releases = { floor: { product: 'cli', tag: 'v5.0.0-alpha.150' } };
+    recordUnrecordedReleases({ directory, target: TARGETS[2], key: rehearsalKey(), releases });
+    const first = readFileSync(path.join(dir, 'tmt-release-record.json.sig'), 'utf8');
+    recordUnrecordedReleases({ directory, target: TARGETS[2], key: rehearsalKey(), releases });
+    expect(readFileSync(path.join(dir, 'tmt-release-record.json.sig'), 'utf8')).not.toBe(first);
+    const published = stage('previous', true);
+    recordUnrecordedReleases({
+      directory: published.directory,
+      target: TARGETS[2],
+      key: rehearsalKey(),
+      releases: { previous: { product: 'cli', tag: 'v5.0.0-alpha.870' } },
+    });
+    expect(readFileSync(path.join(published.dir, 'tmt-release-record.json.sig'), 'utf8')).toBe(
+      'published sidecar'
+    );
+  });
+
   it('skips a kind that was not staged', () => {
     const directory = mkdtempSync(path.join(root, 'staged-'));
     expect(() =>

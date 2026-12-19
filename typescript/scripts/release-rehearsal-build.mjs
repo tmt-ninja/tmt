@@ -199,13 +199,19 @@ export async function rehearseCli({
  * (`previous`, `floor`, `driver`) to `{ product, tag }`. A release that has both files is left
  * as published; the record's other targets name this target's archive, which no install reads.
  */
+const REHEARSAL_RECORD_MARK = '.rehearsal-record';
+
 export function recordUnrecordedReleases({ directory, target, releases, key }) {
   for (const [kind, { product, tag }] of Object.entries(releases)) {
     const dir = path.join(directory, target, kind);
     const archive = path.join(dir, `${archivePrefix(product)}-${target}.tar.gz`);
     const manifest = path.join(dir, 'dist-manifest.json');
     if (!existsSync(archive) || !existsSync(manifest)) continue;
+    // A record written here is marked, so a later proof in another process re-signs it with its
+    // own throwaway key; a published record carries no mark and is never replaced.
+    const mark = path.join(dir, REHEARSAL_RECORD_MARK);
     if (
+      !existsSync(mark) &&
       existsSync(path.join(dir, RELEASE_RECORD)) &&
       existsSync(path.join(dir, signaturePath(RELEASE_RECORD)))
     )
@@ -219,6 +225,7 @@ export function recordUnrecordedReleases({ directory, target, releases, key }) {
       out: dir,
       key,
     });
+    writeFileSync(mark, 'signed with a throwaway key; never published\n');
   }
 }
 
