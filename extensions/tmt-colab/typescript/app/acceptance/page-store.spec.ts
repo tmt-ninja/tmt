@@ -1,21 +1,31 @@
 import { expect, test, type Page } from '@playwright/test';
 import { openReaderLink, pairBrowser, restartColab, startDoor } from './harness/browser.js';
 import { expectReconnecting, freePort, run } from './harness/ask.js';
+import type { AcceptanceWorld } from './harness/world.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 import { textEnd } from './harness/structured-page.js';
 
 test.afterEach(disposeActiveWorlds);
 
-/** The messages that this tab sent, by type. */
-function sent(page: Page) {
+/** The messages that this tab sent, by type, and on a failure the kinds of all its messages. */
+function sent(world: AcceptanceWorld, page: Page, name: string) {
   const frames: Record<string, unknown>[] = [];
-  page.on('websocket', (socket) =>
-    socket.on('framesent', ({ payload }) => {
+  const kinds: string[] = [];
+  page.on('websocket', (socket) => {
+    kinds.push('open');
+    socket.on('close', () => kinds.push('closed'));
+    const heard = (payload: string | Buffer, from: string) => {
       if (typeof payload !== 'string') return;
       const frame = JSON.parse(payload) as Record<string, unknown>;
-      if (typeof frame.type === 'string') frames.push(frame);
-    }),
-  );
+      if (typeof frame.type !== 'string' || frame.type === 'ack') return;
+      kinds.push(`${from}${frame.type}${typeof frame.code === 'string' ? ` ${frame.code}` : ''}`);
+      if (from === '>') frames.push(frame);
+    };
+    socket.on('framesent', ({ payload }) => heard(payload, '>'));
+    socket.on('framereceived', ({ payload }) => heard(payload, '<'));
+  });
+  page.on('pageerror', (error) => kinds.push(`error: ${error.message}`));
+  world.onFailure(async () => console.log(`${name}: ${kinds.slice(-80).join(' ')}`));
   return (type: string) => frames.filter((frame) => frame.type === type);
 }
 
@@ -27,6 +37,11 @@ test('two browsers type into one paragraph of the page store', async () => {
   await withWorld(
     async (world) => {
       const door = await startDoor(world, await freePort());
+      // The executable ends when anything goes wrong in the page store, and says what.
+      door.colab.child.stderr.on('data', (chunk: Buffer) => {
+        const line = /FAIL: page store: .*/.exec(chunk.toString());
+        if (line) console.log(line[0]);
+      });
       const first = await pairBrowser(world, 'pages-first');
       const second = await pairBrowser(world, 'pages-second');
       const colab = world.binaries.colab;
@@ -48,9 +63,14 @@ test('two browsers type into one paragraph of the page store', async () => {
       const stored = () =>
         (json(['block', 'get', pageId, id]) as { block: { base: string } }).block.base;
 
+      json(['share', 'mode', pageId, 'link', '--yes']);
+      const { readerPath } = json(['share', 'link', 'add', pageId, '--yes']) as {
+        readerPath: string;
+      };
+
       const open = async (browser: typeof first) => {
         const page = await browser.context.newPage();
-        const frames = sent(page);
+        const frames = sent(world, page, browser.name);
         await page.goto(new URL(path, `${door.address}/`).href);
         const block = page.locator(`[data-block-id="${id}"]`);
         await expect(block).toContainText('middle');
@@ -58,10 +78,6 @@ test('two browsers type into one paragraph of the page store', async () => {
         return { page, frames, block, text: block.locator('[contenteditable="true"]') };
       };
       const [a, b] = [await open(first), await open(second)];
-      json(['share', 'mode', pageId, 'link', '--yes']);
-      const { readerPath } = json(['share', 'link', 'add', pageId, '--yes']) as {
-        readerPath: string;
-      };
       const reader = await openReaderLink(world, door, readerPath, 'pages-reader');
       const read = reader.page.frameLocator('main iframe');
       await expect(read.getByText('middle', { exact: true })).toBeVisible({ timeout: 30_000 });
