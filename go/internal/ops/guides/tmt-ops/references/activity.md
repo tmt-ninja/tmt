@@ -152,8 +152,15 @@ details and long errors. Enter edits, Space toggles and `x`
 permanently deletes the rule. In the message field, Ctrl+N inserts a line
 and Tab moves to the next field. On short screens, Tab and Shift+Tab
 keep the active field visible. The wheel scrolls through fields. Arrows
-beside a label show more text above or below. Review takes you to the
-first missing field. Give a reason and review before confirming.
+beside a label show more text above or below. In single-line fields,
+Home and End move across the full value. If an edit exceeds the byte
+limit, the field keeps its text and selection.
+
+Give a reason and choose **Review**. The form returns to a missing
+field, invalid schedule or unknown time zone so you can correct it.
+Scroll a long review with the wheel, ↑ and ↓, `j` and `k`, or Page Up
+and Page Down. Home and End jump to the start and end. Back is selected
+by default. Press → to select the action, then Enter to confirm.
 
 Esc keeps the draft during this board session. If the rule changed elsewhere,
 press Esc, `r` to refresh, then `d` to resume. Review compares the latest
