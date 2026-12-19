@@ -109,6 +109,7 @@ var migrationNames = [...]string{
 	"retain Remote device attribution separately from request text",
 	"remember which provider sessions a usage ledger has sampled",
 	"count settled checklist messages and retain discipline decisions",
+	"adopt Digest priorities, rule revisions and rule events",
 }
 
 const SchemaVersion = len(migrationNames)

@@ -75,7 +75,7 @@ func TestGoReopenKeepsStoreAndReceipts(t *testing.T) {
 	request := func(text string) (requestID, receipt string) {
 		t.Helper()
 		args := []string{"talk", "Receiver", text, "--identity", "Sender", "--timeout", "20ms"}
-		// Exercise the optional Digest tables before reopening the database.
+		// Exercise a Digest priority grant before reopening the database.
 		if text == "still waiting" {
 			args = append(args, "--priority", "normal")
 		}
@@ -97,6 +97,9 @@ func TestGoReopenKeepsStoreAndReceipts(t *testing.T) {
 	run(0, "reply", answered, "--receipt", receipt, "--message", "Go reply")
 	waiting, waitingReceipt := request("still waiting")
 	before := storeRows(t, filepath.Join(state, "tmt.db"))
+	if !slices.Contains(before["_migrations"], "version=108") {
+		t.Fatal("missing Digest migration before reopen")
+	}
 	if !slices.Contains(before["digest_priorities"], "request_id="+waiting) {
 		t.Fatal("missing priority evidence before reopen")
 	}

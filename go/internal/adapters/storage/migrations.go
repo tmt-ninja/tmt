@@ -39,7 +39,18 @@ func migrateVersions(ctx context.Context, conn *sql.Conn, last int) error {
 		if _, err := tx.ExecContext(ctx, createMigrationHistory); err != nil {
 			return err
 		}
-		return validateHistoryTable(ctx, tx)
+		if err := validateHistoryTable(ctx, tx); err != nil {
+			return err
+		}
+		// A pre-108 store can already have Digest v1. Refuse a broken
+		// installation before committing any intervening ledger entries.
+		// Migration 108 rechecks under its own writer before adoption.
+		if current < digestMigration-1 && last >= digestMigration {
+			if _, err := digestTables(records{ctx: ctx, tx: tx}, false); err != nil {
+				return &MigrationError{Version: digestMigration, cause: err}
+			}
+		}
+		return nil
 	}); err != nil {
 		return fmt.Errorf("initialize migration history: %w", err)
 	}
@@ -130,8 +141,17 @@ func applyMigration(ctx context.Context, conn *sql.Conn, version int) (err error
 				return err
 			}
 		}
-		if _, err := tx.ExecContext(ctx, body); err != nil {
-			return fmt.Errorf("apply migration SQL: %w", err)
+		adopt := false
+		if version == digestMigration {
+			adopt, err = digestTables(records{ctx: ctx, tx: tx}, false)
+			if err != nil {
+				return err
+			}
+		}
+		if !adopt {
+			if _, err := tx.ExecContext(ctx, body); err != nil {
+				return fmt.Errorf("apply migration SQL: %w", err)
+			}
 		}
 		switch version {
 		case 6:

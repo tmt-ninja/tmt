@@ -46,26 +46,36 @@ func TestDigestRuleRevisionObserveReplay(t *testing.T) {
 	if _, err := s.DigestRules(ctx, "set", q, bindingOtherID, 1000000); err == nil {
 		t.Fatal("member edited team rule")
 	}
-	assertTables := func(want bool) {
+	assertTables := func(wantRevisions int) {
 		t.Helper()
 		if err := s.transact(ctx, true, func(r records) error {
 			present, err := digestTables(r, false)
-			if present != want {
-				t.Fatalf("optional tables present=%t, want %t", present, want)
+			if err != nil {
+				return err
+			}
+			if !present {
+				t.Fatal("missing migrated Digest tables")
+			}
+			var revisions int
+			if err := r.one("SELECT count(*) FROM digest_rule_revisions").Scan(&revisions); err != nil {
+				return err
+			}
+			if revisions != wantRevisions {
+				t.Fatalf("rule revisions = %d, want %d", revisions, wantRevisions)
 			}
 			var version int
-			if err == nil {
-				err = r.one("SELECT MAX(version) FROM _migrations").Scan(&version)
+			if err := r.one("SELECT MAX(version) FROM _migrations").Scan(&version); err != nil {
+				return err
 			}
 			if version != SchemaVersion {
 				t.Fatalf("changed shared ledger version: %d", version)
 			}
-			return err
+			return nil
 		}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	assertTables(false)
+	assertTables(0)
 	call("list", q, bindingOwnerID, `"items":[]`)
 	q.SinceMs = 60000
 	call("dry-run", q, bindingOwnerID, `"coverage":"unknown"`, "no_history")
@@ -74,10 +84,10 @@ func TestDigestRuleRevisionObserveReplay(t *testing.T) {
 	}
 	q.DryRun = true
 	call("set", q, bindingOwnerID, `"mode":"observe"`)
-	assertTables(false)
+	assertTables(0)
 	q.DryRun = false
 	call("set", q, bindingOwnerID, `"revision":1`)
-	assertTables(true)
+	assertTables(1)
 	if _, err := s.DigestRules(ctx, "set", q, bindingOwnerID, 1000000); err == nil {
 		t.Fatal("stale write")
 	}
@@ -228,7 +238,6 @@ func TestDigestRejectsIncompatibleStorage(t *testing.T) {
 			s := bindingFixture(t)
 			putRoomFixture(t, s, testRoomID, core.RoomWrite{Name: "core", MemberIDs: []core.IdentityID{bindingOwnerID}})
 			editResumeFixture(t, s, "INSERT INTO orchestration_leads(identity_id) VALUES (?)", bindingOwnerID)
-			editResumeFixture(t, s, digestSchemaV1)
 			editResumeFixture(t, s, change)
 			snapshot := func() [3]int64 {
 				t.Helper()
