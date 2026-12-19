@@ -3,7 +3,9 @@
 package colabmodel
 
 import (
+	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"strconv"
 )
@@ -44,6 +46,16 @@ func ValidCoreID(value string) bool {
 		}
 	}
 	return true
+}
+
+// NewGeneratedID makes a random version 4 UUID.
+func NewGeneratedID() string {
+	var b [16]byte
+	rand.Read(b[:])
+	b[6] = b[6]&15 | 64
+	b[8] = b[8]&63 | 128
+	h := hex.EncodeToString(b[:])
+	return h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:]
 }
 
 func ValidGeneratedID(value string) bool {

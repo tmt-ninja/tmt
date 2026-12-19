@@ -52,8 +52,11 @@ func setup(t *testing.T) *fixture {
 	check(t, err)
 	d, err := colabdecoder.NewOwner(exe)
 	check(t, err)
-	f := &fixture{&Owner{Store: store, Key: key, Decoder: d, Pages: pageStore(t, root, key.SpaceID())}, root, Writer{id(4), [32]byte{4}}, Writer{id(2), [32]byte{2}}}
+	f := &fixture{&Owner{Store: store, Key: key, Decoder: d}, root, Writer{id(4), [32]byte{4}}, Writer{id(2), [32]byte{2}}}
 	t.Cleanup(func() { f.Store.Close(); key.Close() })
+	if pageowner.ForTests != nil {
+		f.startPages(t)
+	}
 	for _, w := range []Writer{f.local, f.other} {
 		enc, err := colabmodel.EncryptionPublicKey([32]byte{9})
 		check(t, err)
@@ -63,18 +66,25 @@ func setup(t *testing.T) *fixture {
 	return f
 }
 
-// pageStore is the owner's page store where the tests run with it.
-func pageStore(t *testing.T, root, space string) *pageowner.Set {
+// startPages opens the page store as a serve does at its start. A store that
+// was open before stays as a crash leaves it.
+func (f *fixture) startPages(t *testing.T) {
 	t.Helper()
-	if pageowner.ForTests == nil {
-		return nil
-	}
-	key, err := pagestore.FindKeyFile(root, space, func(string) string { return "" }, "/nonexistent")
+	key, err := pagestore.FindKeyFile(f.root, f.Key.SpaceID(), func(string) string { return "" }, "/nonexistent")
 	check(t, err)
-	store, err := pagestore.Open(t.Context(), root, space, key)
+	store, err := pagestore.Open(t.Context(), f.root, f.Key.SpaceID(), key)
 	check(t, err)
 	t.Cleanup(func() { store.Close() })
-	return pageowner.NewSet(store, pageowner.ForTests)
+	unwritten, err := f.Store.Unwritten(t.Context())
+	check(t, err)
+	report := pageowner.ForTests
+	if report == nil {
+		report = func(err error) { t.Error(err) }
+	}
+	f.Pages = &Pages{Set: pageowner.NewSet(store, f, unwritten, report), Writer: f.local}
+	for _, id := range unwritten {
+		check(t, f.WriteBack(t.Context(), id))
+	}
 }
 func (f *fixture) read(t *testing.T) *View {
 	t.Helper()

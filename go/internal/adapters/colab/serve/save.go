@@ -179,8 +179,10 @@ func (p *peer) publishPage(ctx context.Context, f frame, edit colabdecoder.Conte
 	}
 	s.writer.Lock()
 	defer s.writer.Unlock()
+	resume := s.pause(f.Page)
+	defer resume()
 	s.hub.Lock()
-	if revision, err := s.owner.Store.PageRevision(ctx, s.owner.Key, f.Page); err != nil || revision != e.view.Revision {
+	if revision, err := s.owner.Store.PageRevision(ctx, s.owner.Key, f.Page); err != nil || revision != e.view.Revision || s.unwritten(f.Page) {
 		s.hub.Unlock()
 		return p.publishLocked(ctx, f, edit, reply)
 	}
@@ -213,6 +215,7 @@ func contentCode(err error) string {
 
 // publishLocked requires the write lock.
 func (p *peer) publishLocked(ctx context.Context, f frame, edit colabdecoder.ContentEdit, reply func(object) error) error {
+	defer p.server.pause(f.Page)()
 	e, err := p.prepareEdit(ctx, f, edit, reply)
 	if e == nil {
 		return err
@@ -399,6 +402,11 @@ func (s *Server) announce(ctx context.Context, p *page.Publication) {
 // announceUpdates includes the writer certificate needed by tabs that have
 // never seen this root's CLI device.
 func (s *Server) announceUpdates(ctx context.Context, m colabmodel.Manifest, updates []colabstore.Envelope, writer *colabmodel.CertificateChain) {
+	s.announceWritten(ctx)
+	s.sendUpdates(ctx, m, updates, writer)
+}
+
+func (s *Server) sendUpdates(ctx context.Context, m colabmodel.Manifest, updates []colabstore.Envelope, writer *colabmodel.CertificateChain) {
 	raw, err := writer.JSON()
 	if err != nil {
 		s.disconnect(m.PageID)

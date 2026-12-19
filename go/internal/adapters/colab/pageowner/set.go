@@ -23,22 +23,33 @@ var ForTests func(error)
 // ErrDiffers reports a page that the two stores do not hold alike.
 var ErrDiffers = errors.New("the page store holds this page differently")
 
-// Set has the owners of a space's pages. In this stage space.db stays the
-// truth: the set makes each change again, compares, and answers from what it
-// stored.
+// Set has the owners of a space's pages. space.db stays the truth, except for
+// what people did in open tabs and is not written back yet. The set follows
+// space.db, compares, and answers from what it stored.
 type Set struct {
-	mu      sync.Mutex
-	store   *pagestore.Store
-	report  func(error)
-	pages   map[string]*Page
-	used    map[string]time.Time
-	stopped map[string]bool
-	tended  time.Time
+	mu        sync.Mutex
+	store     *pagestore.Store
+	space     Space
+	report    func(error)
+	pages     map[string]*Page
+	gates     map[string]*gate
+	used      map[string]time.Time
+	stopped   map[string]bool
+	recovered map[string]bool // unwritten when this process started, and not opened yet
+	tended    time.Time
 }
 
-func NewSet(store *pagestore.Store, report func(error)) *Set {
-	return &Set{store: store, report: report, pages: map[string]*Page{}, used: map[string]time.Time{}, stopped: map[string]bool{}}
+// NewSet gets the pages that space.db lists as unwritten.
+func NewSet(store *pagestore.Store, space Space, unwritten []string, report func(error)) *Set {
+	s := &Set{store: store, space: space, report: report, pages: map[string]*Page{}, gates: map[string]*gate{}, used: map[string]time.Time{}, stopped: map[string]bool{}, recovered: map[string]bool{}}
+	for _, id := range unwritten {
+		s.recovered[id] = true
+	}
+	return s
 }
+
+// Report passes on what went wrong with a page.
+func (s *Set) Report(err error) { s.report(err) }
 
 func (s *Set) Close() error { return s.store.Close() }
 
@@ -46,6 +57,9 @@ func (s *Set) Close() error { return s.store.Close() }
 func (s *Set) Open(ctx context.Context, id string, now time.Time) (*Page, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.stopped[id] {
+		return nil, ErrStopped
+	}
 	return s.open(ctx, id, now)
 }
 
@@ -53,8 +67,12 @@ func (s *Set) open(ctx context.Context, id string, now time.Time) (*Page, error)
 	p := s.pages[id]
 	if p == nil {
 		var err error
-		if p, err = open(ctx, s.store, id); err != nil {
+		if p, err = open(ctx, s.store, s.space, s.gateOf(id), id); err != nil {
 			return nil, err
+		}
+		if p.unwritten = s.recovered[id]; p.unwritten {
+			p.first, p.last = now, now
+			delete(s.recovered, id)
 		}
 		s.pages[id] = p
 	}
@@ -62,22 +80,30 @@ func (s *Set) open(ctx context.Context, id string, now time.Time) (*Page, error)
 	return p, nil
 }
 
+// Content is a page's content in space.db at one moment.
+type Content struct {
+	Page     object
+	Revision string
+	// Newest tells whether space.db still has it.
+	Newest func() (bool, error)
+}
+
 // Follow brings a page to the content that space.db has, and returns it as the
-// page store holds it. current tells whether the content is still the newest.
-// When it is not, or anything fails, the caller's content is the answer.
-func (s *Set) Follow(ctx context.Context, id string, content object, current func() (bool, error), now time.Time) object {
+// page store holds it. When the content is not the newest, this store is
+// ahead, or anything fails, the caller's content is the answer.
+func (s *Set) Follow(ctx context.Context, id string, c Content, now time.Time) object {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.stopped[id] {
-		return content
+	if s.stopped[id] || s.recovered[id] {
+		return c.Page
 	}
-	newest, err := current()
+	newest, err := c.Newest()
 	if err != nil || !newest {
-		return content
+		return c.Page
 	}
-	out := content
-	if content["meta"].(object)["pageType"] == "blocks" {
-		out, err = s.follow(ctx, id, content, now)
+	out := c.Page
+	if c.Page["meta"].(object)["pageType"] == "blocks" {
+		out, err = s.follow(ctx, id, c, now)
 	} else {
 		err = s.leave(ctx, id)
 	}
@@ -85,11 +111,31 @@ func (s *Set) Follow(ctx context.Context, id string, content object, current fun
 		return out
 	}
 	if ctx.Err() == nil {
-		s.stopped[id] = true
-		delete(s.pages, id)
-		s.report(fmt.Errorf("page %s stays with space.db: %w", id, err))
+		s.stop(id, err)
 	}
-	return content
+	return c.Page
+}
+
+// stop leaves a page to space.db until the next start.
+func (s *Set) stop(id string, err error) {
+	s.stopped[id] = true
+	s.close(id)
+	s.report(fmt.Errorf("page %s stays with space.db: %w", id, err))
+}
+
+// close ends every connection of a page.
+func (s *Set) close(id string) {
+	p := s.pages[id]
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	for sub := range p.subs {
+		p.drop(sub)
+	}
+	p.mu.Unlock()
+	delete(s.pages, id)
+	delete(s.used, id)
 }
 
 // leave removes a page that is no longer one of blocks.
@@ -101,13 +147,14 @@ func (s *Set) leave(ctx context.Context, id string) error {
 	return s.delete(ctx, id)
 }
 
-func (s *Set) follow(ctx context.Context, id string, content object, at time.Time) (object, error) {
+func (s *Set) follow(ctx context.Context, id string, c Content, at time.Time) (object, error) {
 	now := uint64(at.UnixMilli())
-	blocks := content["blocks"].(object)
-	want := colabschema.PageState{HTML: content["html"].(string), Meta: content["meta"].(object), Blocks: colabschema.PurgeBlocks(blocks, now, false)}
-	if err := plain(&want); err != nil {
+	blocks := c.Page["blocks"].(object)
+	want, err := PageState(c.Page)
+	if err != nil {
 		return nil, err
 	}
+	want.Blocks = colabschema.PurgeBlocks(want.Blocks, now, false)
 	p, err := s.open(ctx, id, at)
 	if errors.Is(err, pagestore.ErrNoPage) {
 		if err = create(ctx, s.store, id, want, now); err == nil {
@@ -117,15 +164,12 @@ func (s *Set) follow(ctx context.Context, id string, content object, at time.Tim
 	if err != nil {
 		return nil, err
 	}
-	if err = p.follow(ctx, want, now); err != nil {
-		return nil, err
+	have, err := p.follow(ctx, want, c.Revision, now)
+	if errors.Is(err, errAhead) {
+		return c.Page, nil
 	}
-	have, err := p.stored(ctx, now)
 	if err != nil {
 		return nil, err
-	}
-	if !reflect.DeepEqual(have, want) {
-		return nil, ErrDiffers
 	}
 	// space.db removes a deleted block a little later than its time. Until
 	// then an edit has to see it.
@@ -137,15 +181,17 @@ func (s *Set) follow(ctx context.Context, id string, content object, at time.Tim
 	return object{"html": have.HTML, "meta": have.Meta, "blocks": have.Blocks}, nil
 }
 
-// plain gives a page the types it has after it was stored.
-func plain(p *colabschema.PageState) error {
-	raw, err := json.Marshal(p)
+// PageState reads a page's content with the types it has after it was stored.
+func PageState(content object) (p colabschema.PageState, err error) {
+	raw, err := json.Marshal(content)
 	if err != nil {
-		return err
+		return p, err
 	}
-	*p = colabschema.PageState{}
-	return decode(raw, p)
+	err = decode(raw, &p)
+	return p, err
 }
+
+var errAhead = errors.New("the page store is ahead")
 
 func create(ctx context.Context, store *pagestore.Store, id string, page colabschema.PageState, now uint64) error {
 	empty := state{sizes: map[string]int{}}
@@ -160,35 +206,47 @@ func create(ctx context.Context, store *pagestore.Store, id string, page colabsc
 	return store.Create(ctx, id, now, step.Parts, step.Trash)
 }
 
-// follow makes the change that leads from what is stored to this content.
-func (p *Page) follow(ctx context.Context, want colabschema.PageState, now uint64) error {
+// follow makes the change that leads from what is stored to this content,
+// reads the page back from the disk and compares.
+func (p *Page) follow(ctx context.Context, want colabschema.PageState, revision string, now uint64) (colabschema.PageState, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.unwritten {
+		return want, errAhead
+	}
 	rows, err := p.store.Trash(ctx, p.page, now)
 	if err != nil {
-		return err
+		return want, err
 	}
 	blocks, err := trashed(rows)
 	if err != nil {
-		return err
+		return want, err
 	}
 	result := colabschema.ReplaceContent(p.now.PageState, blocks, want)
 	applied := colabschema.AppliedChange{Revision: p.now.revision + 1, Ops: result.Ops}
 	// space.db does not say who typed, so each earlier text is kept.
 	next, step, err := p.now.step(applied, result, rows, blocks, "", now)
-	if err != nil || len(step.Parts)+len(step.Trash) == 0 {
-		return err
+	if err != nil {
+		return want, err
 	}
-	if err = p.save(ctx, []*pagestore.Step{step}, next); err == nil {
+	if len(step.Parts)+len(step.Trash) > 0 {
+		if err = p.save(ctx, []*pagestore.Step{step}, next); err != nil {
+			return want, err
+		}
 		p.tell(applied)
 	}
-	return err
+	have, err := p.stored(ctx, now)
+	if err == nil && !reflect.DeepEqual(have, want) {
+		err = ErrDiffers
+	}
+	if err == nil {
+		p.content = revision
+	}
+	return have, err
 }
 
 // stored reads the page back from the disk, with its deleted blocks.
 func (p *Page) stored(ctx context.Context, now uint64) (colabschema.PageState, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
 	parts, err := p.store.Reread(ctx, p.page)
 	if err != nil {
 		return colabschema.PageState{}, err
@@ -204,6 +262,146 @@ func (p *Page) stored(ctx context.Context, now uint64) (colabschema.PageState, e
 	blocks, err := trashed(rows)
 	maps.Copy(s.Blocks, blocks)
 	return s, err
+}
+
+// Unwritten returns a page that space.db does not have yet, with its deleted
+// blocks and its revision here. It returns nil for any other page.
+func (s *Set) Unwritten(ctx context.Context, id string, now time.Time) (*colabschema.PageState, uint64, error) {
+	s.mu.Lock()
+	p := s.pages[id]
+	if p == nil && s.recovered[id] {
+		var err error
+		if p, err = s.open(ctx, id, now); err != nil {
+			s.mu.Unlock()
+			return nil, 0, err
+		}
+	}
+	s.mu.Unlock()
+	if p == nil {
+		return nil, 0, nil
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.unwritten {
+		return nil, 0, nil
+	}
+	have, err := p.stored(ctx, uint64(now.UnixMilli()))
+	if err != nil {
+		return nil, 0, err
+	}
+	return &have, p.now.revision, nil
+}
+
+// IsUnwritten reports whether this store is ahead on a page.
+func (s *Set) IsUnwritten(id string) bool {
+	s.mu.Lock()
+	p, recovered := s.pages[id], s.recovered[id]
+	s.mu.Unlock()
+	if p == nil {
+		return recovered
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.unwritten
+}
+
+// Written stores a page in space.db as it was at a revision, and returns the
+// content revision it has there. last says that nothing newer came since.
+type Written func(last bool) (string, error)
+
+// WriteBack ends a page's unwritten state if write stores its newest revision.
+func (s *Set) WriteBack(id string, revision uint64, write Written) error {
+	s.mu.Lock()
+	p := s.pages[id]
+	s.mu.Unlock()
+	if p == nil {
+		return ErrStopped
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	last := p.now.revision == revision
+	content, err := write(last)
+	if err != nil {
+		return err
+	}
+	p.first = time.Now()
+	if last {
+		p.unwritten, p.content = false, content
+	}
+	return nil
+}
+
+// Due lists the pages whose write-back should not wait any longer: nothing was
+// typed for idle, or the first unwritten change is older than most.
+func (s *Set) Due(now time.Time, idle, most time.Duration) (ids []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ids = slices.Collect(maps.Keys(s.recovered))
+	for id, p := range s.pages {
+		p.mu.Lock()
+		if p.unwritten && (now.Sub(p.last) >= idle || now.Sub(p.first) >= most) {
+			ids = append(ids, id)
+		}
+		p.mu.Unlock()
+	}
+	slices.Sort(ids)
+	return ids
+}
+
+// Pause lets an edit of space.db take its turn on a page: changes from tabs
+// wait until resume. Several edits can ask for it at once.
+func (s *Set) Pause(id string) (resume func()) {
+	s.mu.Lock()
+	g := s.gateOf(id)
+	s.mu.Unlock()
+	return g.pause()
+}
+
+func (s *Set) gateOf(id string) *gate {
+	g := s.gates[id]
+	if g == nil {
+		g = &gate{}
+		s.gates[id] = g
+	}
+	return g
+}
+
+// gate lets changes in while nobody has paused them.
+type gate struct {
+	mu             sync.Mutex
+	moved          sync.Cond
+	inside, paused int
+}
+
+func (g *gate) wait(while func() bool) {
+	g.moved.L = &g.mu
+	for while() {
+		g.moved.Wait()
+	}
+}
+
+func (g *gate) change(n *int, by int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	*n += by
+	g.moved.Broadcast()
+}
+
+func (g *gate) enter() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.wait(func() bool { return g.paused > 0 })
+	g.inside++
+}
+
+func (g *gate) leave() { g.change(&g.inside, -1) }
+
+func (g *gate) pause() (resume func()) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.paused++
+	g.wait(func() bool { return g.inside > 0 })
+	return sync.OnceFunc(func() { g.change(&g.paused, -1) })
 }
 
 const (
@@ -269,7 +467,11 @@ func (s *Set) tend(ctx context.Context, now time.Time, live func() ([]string, er
 	return nil
 }
 
-func (p *Page) idle() bool { p.mu.Lock(); defer p.mu.Unlock(); return len(p.subs) == 0 }
+func (p *Page) idle() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.subs) == 0 && !p.unwritten
+}
 
 // Delete removes a page with its deleted blocks, its versions and its key.
 func (s *Set) Delete(ctx context.Context, id string) {
@@ -282,14 +484,8 @@ func (s *Set) Delete(ctx context.Context, id string) {
 
 func (s *Set) delete(ctx context.Context, ids ...string) error {
 	for _, id := range ids {
-		if p := s.pages[id]; p != nil {
-			p.mu.Lock()
-			for sub := range p.subs {
-				p.drop(sub)
-			}
-			p.mu.Unlock()
-			delete(s.pages, id)
-		}
+		s.close(id)
+		delete(s.recovered, id)
 	}
 	return s.store.Delete(ctx, ids...)
 }

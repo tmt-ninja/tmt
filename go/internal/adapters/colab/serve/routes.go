@@ -434,6 +434,16 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			err = codedError{409, page.ErrNoHistory.Error(), err}
 		}
 		result(w, report, err)
+	case "POST " + settlePath:
+		var req struct {
+			Version int    `json:"version"`
+			Page    string `json:"page"`
+		}
+		if strict(body, &req) != nil || req.Version != 1 || req.Page != "" && !colabmodel.ValidGeneratedID(req.Page) {
+			deny(w, 400)
+			return
+		}
+		result(w, object{}, s.settle(ctx, req.Page))
 	case "POST " + local + "page-compact":
 		var req struct {
 			Version int    `json:"version"`

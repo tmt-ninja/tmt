@@ -11,7 +11,8 @@ import (
 // SchemaVersion is what a build must understand to open a space. A step ends
 // going back to an earlier release, which refuses a newer space, and stopped
 // commands refuse an older one until a serve has migrated it. Derived data that
-// other builds can ignore takes no step (see page_view.sql).
+// other builds can ignore takes no step (see page_view.sql). The next step skips
+// unwrittenVersion.
 const SchemaVersion = 30
 
 //go:embed schema.sql

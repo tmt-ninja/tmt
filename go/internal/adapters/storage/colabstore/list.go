@@ -165,6 +165,15 @@ func currentRevision(ctx context.Context, tx *sql.Tx, a *colabmodel.Authority) (
 // listedRevision takes the same stream cuts as a full page read without
 // copying encrypted bodies into the owner list.
 func listedRevision(ctx context.Context, tx *sql.Tx, a *colabmodel.Authority) (string, error) {
+	cuts, err := listedCuts(ctx, tx, a)
+	if err != nil || cuts == nil {
+		return "", err
+	}
+	return a.Revision(cuts)
+}
+
+// listedCuts returns nil for a frozen page.
+func listedCuts(ctx context.Context, tx *sql.Tx, a *colabmodel.Authority) ([]colabmodel.StreamCut, error) {
 	rows, err := tx.QueryContext(ctx, `WITH ns(name) AS (VALUES('content'),('own'))
 SELECT s.stream,s.frozen,ns.name,c.seq,c.hash,c.head,r.seq,r.hash
 FROM streams s CROSS JOIN ns
@@ -174,7 +183,7 @@ LEFT JOIN receipts r ON r.page=s.page AND r.epoch=s.epoch AND r.stream=s.stream 
 AND r.seq=(SELECT MAX(seq) FROM receipts WHERE page=s.page AND epoch=s.epoch AND stream=s.stream AND namespace=ns.name)
 WHERE s.page=? AND s.epoch=? LIMIT 513`, a.Page, strconv.FormatUint(a.Policy.Epoch, 10))
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	defer rows.Close()
 	p := PageSnapshot{Streams: map[string]*PageStream{}}
@@ -185,15 +194,15 @@ WHERE s.page=? AND s.epoch=? LIMIT 513`, a.Page, strconv.FormatUint(a.Policy.Epo
 		var cp, tail *string
 		var checkpoint, head, hash []byte
 		if err = rows.Scan(&id, &frozen, &ns, &cp, &checkpoint, &head, &tail, &hash); err != nil {
-			return "", err
+			return nil, err
 		}
 		if frozen {
-			return "", nil
+			return nil, nil
 		}
 		st := p.Streams[id]
 		if st == nil {
 			if len(p.Streams) >= 256 {
-				return "", ErrCapacity
+				return nil, ErrCapacity
 			}
 			st = &PageStream{Checkpoints: map[Namespace]Envelope{}}
 			p.Streams[id] = st
@@ -201,20 +210,24 @@ WHERE s.page=? AND s.epoch=? LIMIT 513`, a.Page, strconv.FormatUint(a.Policy.Epo
 		if cp != nil {
 			n, e := strconv.ParseUint(*cp, 10, 64)
 			if e != nil || len(checkpoint) != 32 || len(head) != 32 {
-				return "", ErrInvalid
+				return nil, ErrInvalid
 			}
 			st.Checkpoints[ns] = Envelope{Sequence: n, Hash: [32]byte(checkpoint), Previous: [32]byte(head)}
 		}
 		if tail != nil {
 			n, e := strconv.ParseUint(*tail, 10, 64)
 			if e != nil || len(hash) != 32 {
-				return "", ErrInvalid
+				return nil, ErrInvalid
 			}
 			st.Updates = append(st.Updates, Envelope{Namespace: ns, Sequence: n, Hash: [32]byte(hash)})
 		}
 	}
 	if err = rows.Err(); err != nil {
-		return "", err
+		return nil, err
 	}
-	return a.Revision(p.streamCuts())
+	cuts := p.streamCuts()
+	if cuts == nil {
+		cuts = []colabmodel.StreamCut{}
+	}
+	return cuts, nil
 }

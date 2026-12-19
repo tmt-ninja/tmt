@@ -102,6 +102,12 @@ func EditContent(base fieldsMap, source string, publisher, attachments any, layo
 			if err == nil {
 				err = editAttachments(obj(base["blocks"]), obj(next["blocks"]), meta, body["attachments"], stringOf(base["html"]))
 			}
+		case "content":
+			// Only the page's owner sends this; see "The page store" in colab-v1.md.
+			if meta["pageType"] != "blocks" || action != "page.write-back" || !shape(body, "html meta blocks", "") || obj(body["meta"])["pageType"] != "blocks" {
+				return nil, ErrInvalid
+			}
+			next = maps.Clone(body)
 		case "purge":
 			// Only the owner's own compaction sends this; see PurgeBlocks.
 			if meta["pageType"] != "blocks" || action != "block.purge" || len(body) != 0 || !validProjectionMillis(attr["timeMs"]) {

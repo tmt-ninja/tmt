@@ -3,7 +3,6 @@ package serve
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -204,7 +203,7 @@ func (n nativePage) PublishProof(ctx context.Context, base string, p colabmodel.
 		if state.Base != base {
 			return nil, objectchannel.ErrStale
 		}
-		return n.s.owner.PrepareOwn(ctx, v, n.s.local, newOperation(), []page.Record{{Root: "intents", Key: p.AttachmentID, Value: value}})
+		return n.s.owner.PrepareOwn(ctx, v, n.s.local, colabmodel.NewGeneratedID(), []page.Record{{Root: "intents", Key: p.AttachmentID, Value: value}})
 	})
 }
 
@@ -230,7 +229,7 @@ func (n nativePage) PublishList(ctx context.Context, id, base string, source [32
 			edit = colabdecoder.ContentEdit{Structured: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": []any{}, "attachments": body}}}
 			attribute(edit.Structured, n.s.local.ID)
 		}
-		p, err := n.s.owner.PrepareContent(ctx, v, n.s.local, newOperation(), edit)
+		p, err := n.s.owner.PrepareContent(ctx, v, n.s.local, colabmodel.NewGeneratedID(), edit)
 		if err == nil && p == nil {
 			err = colabstore.ErrInvalid
 		}
@@ -246,6 +245,7 @@ func (n nativePage) commit(ctx context.Context, id string, prepare func(*page.Vi
 	defer s.admitted.Done()
 	s.writer.Lock()
 	defer s.writer.Unlock()
+	defer s.pause(id)()
 	v, err := s.owner.Read(ctx, id)
 	if err != nil {
 		return err
@@ -276,15 +276,6 @@ func (n nativePage) commit(ctx context.Context, id string, prepare func(*page.Vi
 func str(v any) string {
 	s, _ := v.(string)
 	return s
-}
-
-func newOperation() string {
-	var b [16]byte
-	rand.Read(b[:])
-	b[6] = b[6]&15 | 64
-	b[8] = b[8]&63 | 128
-	h := hex.EncodeToString(b[:])
-	return h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:]
 }
 
 // AttachReadPath returns one verified attachment's plaintext to the owner's

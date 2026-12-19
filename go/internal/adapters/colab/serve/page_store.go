@@ -1,0 +1,254 @@
+package serve
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
+)
+
+// What is done in an open tab goes to the page store first and is written back
+// to space.db after a pause, or after a while of steady typing. See "The page
+// store" in colab-v1.md.
+const (
+	writeBackIdle = 5 * time.Second
+	writeBackMost = 30 * time.Second
+	writeBackPoll = time.Second
+	// turnFor is how long what is typed waits for a command that read the page
+	// and is about to write it.
+	turnFor = 2 * time.Second
+)
+
+type typedPages struct {
+	mu    sync.Mutex
+	wrote []*page.Publication // not announced yet
+	turns map[string]func()   // resumes a page that a command is about to write
+}
+
+// startPages opens the page store if it is on, and also when a former serve
+// left text only there. Then it has to open: going on with space.db would hide
+// that something is missing.
+func (s *Server) startPages(ctx context.Context, root string) error {
+	unwritten, err := s.owner.Store.Unwritten(ctx)
+	if err != nil {
+		return err
+	}
+	report := pageowner.ForTests
+	on := report != nil
+	if !on {
+		if len(unwritten) == 0 {
+			return nil
+		}
+		report = func(err error) { log.Printf("colab: %v", err) }
+	}
+	store, key, err := openPages(ctx, root, s.Space())
+	switch {
+	case err == nil:
+	case len(unwritten) > 0:
+		return fmt.Errorf("%d pages have text that only the page store has, and it does not open: %w", len(unwritten), err)
+	case key.Given:
+		return err
+	default:
+		report(err)
+		return nil
+	}
+	s.owner.Pages = &page.Pages{Set: pageowner.NewSet(store, s.owner, unwritten, report), Writer: s.local, Wrote: s.wrote}
+	for _, id := range unwritten {
+		err := s.owner.WriteBack(ctx, id)
+		if errors.Is(err, pagestore.ErrNoPage) {
+			return err
+		}
+		if err != nil {
+			report(err) // it is tried again, and stays readable in the page store
+		}
+	}
+	if !on {
+		if left, err := s.owner.Store.Unwritten(ctx); err != nil || len(left) > 0 {
+			return err
+		}
+		return s.closePages()
+	}
+	return nil
+}
+
+// closePages writes everything back and closes the page store. What cannot be
+// written back stays there, and space.db says so.
+func (s *Server) closePages() error {
+	if s.owner.Pages == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	var err error
+	for _, id := range s.owner.Pages.Due(time.Now(), 0, 0) {
+		err = errors.Join(err, s.owner.WriteBack(ctx, id))
+	}
+	err = errors.Join(err, s.owner.Pages.Close())
+	clear(s.owner.Pages.Writer.Seed[:])
+	s.owner.Pages = nil
+	return err
+}
+
+func (s *Server) writeBackLoop(ctx context.Context) func() {
+	done := make(chan struct{})
+	if s.owner.Pages == nil {
+		close(done)
+		return func() {}
+	}
+	// The same timer-started worker as watchRelease.
+	time.AfterFunc(0, func() {
+		defer close(done)
+		ticker := time.NewTicker(writeBackPoll)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-s.closed:
+				return
+			case <-ticker.C:
+				for _, id := range s.owner.Pages.Due(time.Now(), writeBackIdle, writeBackMost) {
+					s.writeBack(ctx, id)
+				}
+			}
+		}
+	})
+	return func() { <-done }
+}
+
+// writeBack also keeps the page's signed history short, as after any edit.
+func (s *Server) writeBack(ctx context.Context, id string) {
+	if !s.admit() {
+		return
+	}
+	defer s.admitted.Done()
+	if err := s.owner.WriteBack(ctx, id); err != nil {
+		s.owner.Pages.Report(err)
+		return
+	}
+	s.writer.Lock()
+	defer s.writer.Unlock()
+	s.hub.Lock()
+	defer s.hub.Unlock()
+	s.announceWritten(ctx)
+	s.combineOwnTail(ctx, id)
+}
+
+// wrote keeps a write-back for the tabs that read signed updates. It runs under
+// locks of every kind, so the next announcement or the timer sends it.
+func (s *Server) wrote(p *page.Publication) {
+	s.typed.mu.Lock()
+	s.typed.wrote = append(s.typed.wrote, p)
+	s.typed.mu.Unlock()
+	time.AfterFunc(0, func() {
+		s.hub.Lock()
+		defer s.hub.Unlock()
+		s.announceWritten(context.Background())
+	})
+}
+
+// announceWritten sends the write-backs so far, in order and before anything
+// that this device signed later. The caller holds the hub.
+func (s *Server) announceWritten(ctx context.Context) {
+	s.typed.mu.Lock()
+	list := s.typed.wrote
+	s.typed.wrote = nil
+	s.typed.mu.Unlock()
+	for _, p := range list {
+		updates, writer, err := p.Updates()
+		if err != nil {
+			s.disconnect(p.Manifest().PageID)
+			continue
+		}
+		s.sendUpdates(ctx, p.Manifest(), updates, writer)
+	}
+}
+
+// pause lets an edit of space.db take its turn on a page: what is typed
+// meanwhile waits until resume.
+func (s *Server) pause(id string) (resume func()) {
+	if s.owner.Pages == nil {
+		return func() {}
+	}
+	return s.owner.Pages.Pause(id)
+}
+
+func (s *Server) unwritten(id string) bool {
+	return s.owner.Pages != nil && s.owner.Pages.IsUnwritten(id)
+}
+
+const settlePath = local + "page-settle"
+
+// settleLocal has the newest text of every page written back before a command
+// reads space.db beside the serve that has it. page, if any, also waits for
+// what the command is about to write.
+func settleLocal(ctx context.Context, root, exe, page string) error {
+	raw, err := json.Marshal(object{"version": 1, "page": page})
+	if err != nil {
+		return err
+	}
+	code, _, err := Post(ctx, root, settlePath, raw)
+	if errors.Is(err, ErrNotServing) {
+		// A serve ended without writing back. Opening the space as its owner does.
+		s, err := openOwner(ctx, root, exe, false)
+		if errors.Is(err, colabstore.ErrAlreadyServing) {
+			return ErrUnavailable
+		}
+		if err != nil {
+			return err
+		}
+		return s.release()
+	}
+	if err == nil && code != http.StatusOK {
+		err = ErrUnavailable
+	}
+	return err
+}
+
+// settle answers settleLocal.
+func (s *Server) settle(ctx context.Context, id string) error {
+	if s.owner.Pages == nil {
+		return nil
+	}
+	if id != "" {
+		s.takeTurn(id)
+	}
+	for _, id := range s.owner.Pages.Due(time.Now(), 0, 0) {
+		if err := s.owner.WriteBack(ctx, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// takeTurn pauses a page until the command's write arrives, or for a moment.
+func (s *Server) takeTurn(id string) {
+	resume := s.pause(id)
+	time.AfterFunc(turnFor, resume)
+	s.endTurn(id)
+	s.typed.mu.Lock()
+	defer s.typed.mu.Unlock()
+	if s.typed.turns == nil {
+		s.typed.turns = map[string]func(){}
+	}
+	s.typed.turns[id] = resume
+}
+
+func (s *Server) endTurn(id string) {
+	s.typed.mu.Lock()
+	resume := s.typed.turns[id]
+	delete(s.typed.turns, id)
+	s.typed.mu.Unlock()
+	if resume != nil {
+		resume()
+	}
+}

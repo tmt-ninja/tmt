@@ -6,6 +6,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
+	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 )
 
 // Writes through the CLI and HTML saves compact a page as they land. Block
@@ -136,7 +137,7 @@ func (s *Server) cleanIdle(ctx context.Context, id string, now time.Time, idle t
 }
 
 func (s *Server) compactIdle(ctx context.Context, o *page.Owner, v *page.View, id string, now time.Time) error {
-	purge, err := o.PreparePurge(ctx, v, s.local, newOperation(), uint64(now.UnixMilli()))
+	purge, err := o.PreparePurge(ctx, v, s.local, colabmodel.NewGeneratedID(), uint64(now.UnixMilli()))
 	if err != nil {
 		return err
 	}

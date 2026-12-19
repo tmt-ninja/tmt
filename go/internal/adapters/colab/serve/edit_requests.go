@@ -36,6 +36,7 @@ func (s *Server) applyEditRequests(ctx context.Context, sc scope) {
 	defer s.admitted.Done()
 	s.writer.Lock()
 	defer s.writer.Unlock()
+	defer s.pause(sc.Page)()
 	snap, err := s.owner.Store.Snapshot(ctx, s.owner.Key, sc.Page)
 	if err != nil || snap.Authority.Policy.Epoch != epoch {
 		return

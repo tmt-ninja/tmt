@@ -410,14 +410,18 @@ func (p *PageSnapshot) streamCuts() []colabmodel.StreamCut {
 // and the page head, and not with a comment or an answer. A stream that
 // never wrote content is left out, so a device's first comment changes nothing.
 func (p *PageSnapshot) ContentRevision() (string, error) {
-	var cuts []colabmodel.StreamCut
-	for _, cut := range p.Cuts {
+	return p.Authority.Revision(contentCuts(p.Cuts))
+}
+
+func contentCuts(cuts []colabmodel.StreamCut) (content []colabmodel.StreamCut) {
+	for _, cut := range cuts {
 		if cut.Namespace == string(Content) && cut.TailHeadSeq != "0" {
-			cuts = append(cuts, cut)
+			content = append(content, cut)
 		}
 	}
-	return p.Authority.Revision(cuts)
+	return content
 }
+
 func (p *PageSnapshot) same(other *PageSnapshot) bool {
 	return !p.Frozen && !other.Frozen && p.Revision == other.Revision && p.Secret == other.Secret && reflect.DeepEqual(p.Revoked, other.Revoked) && reflect.DeepEqual(p.Devices, other.Devices) && bytes.Equal(p.Baseline, other.Baseline) && bytes.Equal(p.Descriptor, other.Descriptor)
 }

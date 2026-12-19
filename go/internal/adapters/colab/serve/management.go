@@ -316,7 +316,7 @@ func (s *Server) newPage(ctx context.Context, operation string, payload []byte) 
 	attached := err == nil && graph.canAttach(req.Parent, req.Page, false) && nativePage{s}.commit(ctx, req.Parent, func(v *page.View) (*page.Publication, error) {
 		edit := colabdecoder.ContentEdit{Structured: object{"kind": "work", "action": "subpage.attach", "body": object{"pageId": req.Page}}}
 		attribute(edit.Structured, s.local.ID)
-		return s.owner.PrepareContent(ctx, v, s.local, newOperation(), edit)
+		return s.owner.PrepareContent(ctx, v, s.local, colabmodel.NewGeneratedID(), edit)
 	}) == nil
 	return reply(attached)
 }

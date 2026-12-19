@@ -32,7 +32,7 @@ type Owner struct {
 	Store   *colabstore.Store
 	Key     *colabstore.Keyring
 	Decoder *colabdecoder.Owner
-	Pages   *pageowner.Set // nil while the page store is off
+	Pages   *Pages // nil while the page store is off
 }
 type Writer struct {
 	ID   string
@@ -164,18 +164,32 @@ func openEntry(p *colabstore.PageSnapshot, e colabstore.Envelope, checkpoint boo
 // decoded last, so a page read again, or read after this owner's own edit,
 // needs no decoder child.
 func (o *Owner) Read(ctx context.Context, page string) (*View, error) {
+	if o.Pages != nil {
+		if err := o.WriteBack(ctx, page); err != nil {
+			return nil, err
+		}
+	}
+	v, err := o.readStored(ctx, page)
+	if err != nil || o.Pages == nil {
+		return v, err
+	}
+	content, err := v.ContentRevision()
+	if err != nil {
+		return v, nil // a frozen page stays with space.db
+	}
+	v.Content = o.Pages.Follow(ctx, page, pageowner.Content{Page: v.Content, Revision: content, Newest: func() (bool, error) {
+		now, err := o.Store.Snapshot(ctx, o.Key, page)
+		return err == nil && now.Revision == v.Revision, err
+	}}, time.Now())
+	return v, nil
+}
+
+func (o *Owner) readStored(ctx context.Context, page string) (*View, error) {
 	p, err := o.Store.Snapshot(ctx, o.Key, page)
 	if err != nil {
 		return nil, err
 	}
-	v, err := o.fold(ctx, p, pageCopy{ctx, o, p})
-	if err == nil && o.Pages != nil {
-		v.Content = o.Pages.Follow(ctx, page, v.Content, func() (bool, error) {
-			now, err := o.Store.Snapshot(ctx, o.Key, page)
-			return err == nil && now.Revision == p.Revision, err
-		}, time.Now())
-	}
-	return v, err
+	return o.fold(ctx, p, pageCopy{ctx, o, p})
 }
 
 // foldSnapshot decodes a snapshot inside the store transaction that read it.

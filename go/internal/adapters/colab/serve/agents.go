@@ -216,7 +216,7 @@ func createAgentPage(ctx context.Context, root, exe, space string, a savedAgent,
 	if err != nil || parent == "" {
 		return "", err
 	}
-	_, err = Edit(ctx, root, exe, parent, newOperation(), func(v *page.View) (colabdecoder.ContentEdit, error) {
+	_, err = Edit(ctx, root, exe, parent, colabmodel.NewGeneratedID(), func(v *page.View) (colabdecoder.ContentEdit, error) {
 		m, _ := v.Content["meta"].(object)
 		if teams[str(m["team"])] != parent {
 			return colabdecoder.ContentEdit{}, ErrStaleBase
@@ -231,7 +231,7 @@ func createAgentPage(ctx context.Context, root, exe, space string, a savedAgent,
 
 func renameAgent(ctx context.Context, root, exe string, p agentPage, a savedAgent) error {
 	edit := func(kind, action string, body object) error {
-		out, err := Edit(ctx, root, exe, p.id, newOperation(), func(v *page.View) (colabdecoder.ContentEdit, error) {
+		out, err := Edit(ctx, root, exe, p.id, colabmodel.NewGeneratedID(), func(v *page.View) (colabdecoder.ContentEdit, error) {
 			if v.Revision != p.revision || boundAgent(v).ID != a.ID {
 				return colabdecoder.ContentEdit{}, ErrStaleBase
 			}
@@ -276,7 +276,7 @@ func MarkAgents(ctx context.Context, root string) error {
 	if err != nil || doc == nil {
 		return err
 	}
-	return doc.Update(ctx, func([]byte) ([]byte, error) { return []byte(newOperation()), nil })
+	return doc.Update(ctx, func([]byte) ([]byte, error) { return []byte(colabmodel.NewGeneratedID()), nil })
 }
 func markerValue(root string) string {
 	doc, err := agentMarker(root)

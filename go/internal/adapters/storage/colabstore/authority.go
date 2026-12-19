@@ -268,6 +268,21 @@ func (s *Store) applyTransition(ctx context.Context, tx *sql.Tx, key *Keyring, c
 			return nil, ErrInvalid
 		}
 	}
+	switch v.Header.Operation {
+	case "page.archive", "page.delete":
+		unwritten, err := isUnwritten(ctx, tx, page)
+		if err != nil {
+			return nil, err
+		}
+		if unwritten && v.Header.Operation == "page.archive" {
+			return nil, ErrConflict // an archived page could not take it any more
+		}
+		if unwritten {
+			if err = setUnwritten(ctx, tx, page, false); err != nil {
+				return nil, err
+			}
+		}
+	}
 	statementJSON, err := statement.JSON()
 	if err != nil {
 		return nil, err

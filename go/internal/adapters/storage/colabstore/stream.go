@@ -204,6 +204,11 @@ func (s *Store) appendIn(ctx context.Context, tx *sql.Tx, e Envelope, shared boo
 	if err := unfrozen(ctx, tx, stream); err != nil {
 		return 0, err
 	}
+	if e.Namespace == Content {
+		if unwritten, err := isUnwritten(ctx, tx, stream.Page); err != nil || unwritten {
+			return 0, cmpErr(err, ErrConflict)
+		}
+	}
 	latest, previous, err := position(ctx, tx, stream)
 	switch {
 	case err != nil:

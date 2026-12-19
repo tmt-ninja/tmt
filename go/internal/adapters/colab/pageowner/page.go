@@ -13,7 +13,9 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 )
@@ -28,6 +30,7 @@ var (
 	ErrUnknown = errors.New("this writer is no longer known")
 	ErrClosed  = errors.New("this connection was replaced")
 	ErrGone    = errors.New("this version can no longer come back")
+	ErrStopped = errors.New("the page store does not hold this page")
 )
 
 // What a page keeps of its last changes, for tabs that were away: the newest
@@ -45,6 +48,23 @@ type Page struct {
 	now    state
 	subs   map[*Sub]bool
 	shared pagestore.Together[waiting]
+	space  Space
+	gate   *gate
+
+	// One of the two stores is ahead at a time. unwritten says that it is this
+	// one. Otherwise content is the revision of space.db that was followed last.
+	unwritten   bool
+	content     string
+	first, last time.Time // the unwritten changes
+}
+
+// Space is space.db as a page's owner needs it.
+type Space interface {
+	// MarkUnwritten lists a page there before a change is stored only here. It
+	// fails with colabstore.ErrBehind if the page's content is another one.
+	MarkUnwritten(ctx context.Context, page, content string) error
+	// CatchUp lets the page store follow the page's newest content.
+	CatchUp(ctx context.Context, page string) error
 }
 
 // state is replaced, never changed, so that a failed save leaves it alone.
@@ -87,12 +107,12 @@ func decode(raw []byte, into any) error {
 	return d.Decode(into)
 }
 
-func open(ctx context.Context, store *pagestore.Store, id string) (*Page, error) {
+func open(ctx context.Context, store *pagestore.Store, space Space, g *gate, id string) (*Page, error) {
 	loaded, err := store.Load(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	p := &Page{store: store, page: loaded, subs: map[*Sub]bool{}, now: state{revision: loaded.Revision, sizes: map[string]int{}, writers: loaded.Writers}}
+	p := &Page{store: store, space: space, gate: g, page: loaded, subs: map[*Sub]bool{}, now: state{revision: loaded.Revision, sizes: map[string]int{}, writers: loaded.Writers}}
 	if p.now.PageState, err = parse(loaded.Parts); err != nil {
 		return nil, err
 	}
@@ -173,9 +193,18 @@ func (p *Page) Change(ctx context.Context, from *Sub, c colabschema.PageChange, 
 	if err != nil {
 		return colabschema.AppliedChange{}, err
 	}
-	w := &waiting{ctx: ctx, from: from, change: c, attribution: attribution, at: at, raw: raw}
-	p.shared.Do(w, p.together)
-	return w.out, w.err
+	for try := 0; ; try++ {
+		w := &waiting{ctx: ctx, from: from, change: c, attribution: attribution, at: at, raw: raw}
+		p.gate.enter()
+		p.shared.Do(w, p.together)
+		p.gate.leave()
+		if !errors.Is(w.err, colabstore.ErrBehind) || try == 3 {
+			return w.out, w.err
+		}
+		if err = p.space.CatchUp(ctx, p.page.ID); err != nil {
+			return colabschema.AppliedChange{}, err
+		}
+	}
 }
 
 func number(v any) string { n, _ := v.(json.Number); return n.String() }
@@ -191,7 +220,11 @@ func (p *Page) together(all []*waiting) {
 		if len(steps) == 0 {
 			return
 		}
-		err := p.save(context.WithoutCancel(stored[0].ctx), steps, next)
+		ctx := context.WithoutCancel(stored[0].ctx)
+		err := p.ahead(ctx)
+		if err == nil {
+			err = p.save(ctx, steps, next)
+		}
 		for _, w := range stored {
 			if w.err = err; err == nil {
 				p.tell(w.out)
@@ -213,6 +246,20 @@ func (p *Page) together(all []*waiting) {
 		steps, stored = append(steps, step), append(stored, w)
 	}
 	save()
+}
+
+// ahead makes sure that space.db names this page before a change is stored
+// only here.
+func (p *Page) ahead(ctx context.Context) error {
+	p.last = time.Now()
+	if p.unwritten {
+		return nil
+	}
+	if err := p.space.MarkUnwritten(ctx, p.page.ID, p.content); err != nil {
+		return err
+	}
+	p.unwritten, p.first = true, p.last
+	return nil
 }
 
 // errSavedFirst asks for another try: the change reads the trash, and changes
@@ -463,6 +510,13 @@ func (p *Page) drop(s *Sub) {
 	}
 }
 
+// Watch opens a connection that only reads.
+func (p *Page) Watch(from uint64) (*Sub, Joined) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.enter(&Sub{}, from)
+}
+
 // Join opens a writer's connection at a revision it has, or 0, and ends its
 // former one. fresh says that the writer was never here: any other unknown one
 // was forgotten, and has to go on under a new name.
@@ -487,18 +541,24 @@ func (p *Page) Join(ctx context.Context, device, writer string, fresh bool, from
 			p.drop(s)
 		}
 	}
-	s := &Sub{Device: device, Writer: writer, Out: make(chan colabschema.AppliedChange, 256)}
+	s, j := p.enter(&Sub{Device: device, Writer: writer}, from)
+	j.Last, j.Known = last.Number, known
+	return s, j, nil
+}
+
+func (p *Page) enter(s *Sub, from uint64) (*Sub, Joined) {
+	s.Out = make(chan colabschema.AppliedChange, 256)
 	p.subs[s] = true
-	j := Joined{Revision: p.now.revision, Last: last.Number, Known: known}
+	j := Joined{Revision: p.now.revision}
 	if from == 0 || !p.now.keeps(from) {
 		page := p.now.PageState
 		j.Page = &page
-		return s, j, nil
+		return s, j
 	}
 	for _, c := range p.now.since(from) {
 		j.Missed = append(j.Missed, c.Shown())
 	}
-	return s, j, nil
+	return s, j
 }
 
 // Leave ends a connection.
