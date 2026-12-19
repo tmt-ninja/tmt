@@ -204,6 +204,14 @@ Its import guard confines production to the leaf and excludes React from the sta
 entry. The component rule keeps full native scope; this is not product adoption
 or broader advisory browser coverage. E2E and archive checks verify the CSS inputs at their expected Docker destinations.
 
+`colab-container` runs the [single-user container recovery proof](../../../../extensions/tmt-colab/contracts/colab-v1.md#single-user-container)
+on hosted Linux x64. `colab_container` selects the Dockerfile, build and recovery scripts,
+the embedded app and skills, workspace and setup inputs, and the Go imports and embedded
+files of tmt, Remote and Colab. An unreadable merge-group diff selects recovery.
+Every admitted main push runs it again. Native package matrix requires success when
+selected and a skip otherwise. The job uses pinned images and a disposable local
+volume without publishing images.
+
 `colab-chrome` runs `e2e/chrome.spec.ts` against the native fallback chrome. `colab_chrome`
 selects app-suite inputs, `ci.yml`, and the Go chrome build, asset and IPC inputs.
 The job checks out an independent pinned reference for the `tmt-colab`

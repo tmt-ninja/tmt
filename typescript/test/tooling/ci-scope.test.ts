@@ -63,6 +63,7 @@ import {
   unaffectedColabSpecs,
   selectColabHarness,
   selectColabChrome,
+  selectColabContainer,
   selectBrowserUi,
   selectWireContracts,
   selectColabServed,
@@ -300,6 +301,7 @@ describe('complete trusted-main verification', () => {
       'native',
       'native_notices',
       'colab_chrome',
+      'colab_container',
       'browser_ui',
       'docker_e2e',
     ]) {
@@ -1058,6 +1060,84 @@ describe('native dependency notices selection', () => {
       expect(ciGatePasses('true', [result])).toBe(false);
     expect(ciGatePasses('false', ['skipped'])).toBe(true);
     expect(ciGatePasses('', ['skipped'])).toBe(false);
+  });
+
+  it('requires a fresh hosted Colab recovery on selected diffs and every admitted main push', () => {
+    const read = (file: string) =>
+      readFileSync(new URL('../../../' + file, import.meta.url), 'utf8');
+    const ci = read('.github/workflows/ci.yml');
+    const job = (name: string) => ci.split(`\n  ${name}:\n`)[1].split(/\n  [a-z0-9-]+:\n/)[0];
+    const recovery = job('colab-container');
+    expect(job('changes')).toContain(
+      'colab_container: ${{ steps.mainfull.outputs.colab_container || steps.scope.outputs.colab_container || steps.queue.outputs.colab_container }}'
+    );
+    expect(recovery).toContain('name: Colab container recovery');
+    expect(recovery).toContain(
+      "if: needs.changes.outputs.verify == 'true' && needs.changes.outputs.colab_container == 'true'\n"
+    );
+    expect(recovery).toContain('runs-on: ubuntu-24.04');
+    expect(recovery).toContain('timeout-minutes: 15');
+    expect(recovery).toContain('persist-credentials: false');
+    expect(recovery).toContain(
+      'uses: ./.github/actions/setup-go-toolchain\n        with:\n          go-mod: go/go.mod'
+    );
+    expect(recovery).toContain('uses: ./.github/actions/setup-tooling');
+    expect(recovery).toContain(
+      'working-directory: typescript\n        run: pnpm install --frozen-lockfile\n'
+    );
+    expect(recovery).toContain('run: node extensions/tmt-colab/scripts/container-recovery.mjs\n');
+    expect(recovery).not.toMatch(/reused|continue-on-error|secrets|docker (login|push)|: write/);
+    const gate = job('native-install-gate');
+    expect(gate).toContain('colab-container,');
+    expect(gate).toContain('CONTAINER_SELECTED: ${{ needs.changes.outputs.colab_container }}');
+    expect(gate).toContain('CONTAINER_RESULT: ${{ needs.colab-container.result }}');
+    expect(gate).toContain('gate "$CONTAINER_SELECTED" "$CONTAINER_RESULT"');
+    expect(MAIN_FULL_JOBS).toContain('colab-container');
+    expect(read('extensions/tmt-colab/Dockerfile')).toMatch(/^FROM \S+@sha256:[a-f0-9]{64}$/m);
+    expect(read('extensions/tmt-colab/scripts/container-recovery.mjs')).toMatch(
+      /'node:[^']+@sha256:[a-f0-9]{64}'/
+    );
+  });
+
+  it('follows container builders, embedded files, three Go commands and the app workspace', () => {
+    for (const file of [
+      'extensions/tmt-colab/Dockerfile',
+      'extensions/tmt-colab/scripts/build-container.sh',
+      'extensions/tmt-colab/scripts/container-recovery.mjs',
+      'extensions/tmt-colab/skills/tmt-colab/SKILL.md',
+      'extensions/tmt-colab/typescript/app/src/main.tsx',
+      'extensions/tmt-colab/typescript/colab-client/src/index.ts',
+      'extensions/tmt-remote/typescript/remote-client/src/registered-doors.ts',
+      'design/browser-ui/generated/static.css',
+      'design/systems/tmt-gui/generated/bundle.json',
+      'typescript/pnpm-lock.yaml',
+      'go/go.mod',
+      'go/go.sum',
+      'go/VERSION',
+      'go/internal/colabcmd/VERSION',
+      'go/scripts/build-cli.sh',
+      'go/scripts/build-colab.sh',
+      'go/cmd/tmt/main.go',
+      'go/cmd/tmt-colab/main.go',
+      'go/cmd/tmt-remote/main.go',
+      'go/internal/cli/help_native.json',
+      'go/internal/remoteprotocol/bip39-english.txt',
+      'go/internal/adapters/colab/serve/ipc.go',
+      'go/internal/adapters/storage/schema/new.sql',
+      '.github/workflows/ci.yml',
+      '.github/actions/fill-tool-cache/action.yml',
+    ])
+      expect(selectColabContainer([file]), file).toBe(true);
+    for (const file of [
+      'ARCHITECTURE.md',
+      'extensions/tmt-colab/contracts/colab-v1.md',
+      'extensions/tmt-remote/typescript/browser-addon/package.json',
+      'go/internal/cli/help_test.go',
+      'go/cmd/tmt-digest/main.go',
+      'go/test/rehearsalkey/main.go',
+    ])
+      expect(selectColabContainer([file]), file).toBe(false);
+    expect(selectColabContainer(['go/internal/cli/help.go'], '/missing')).toBe(true);
   });
 
   it('gates the Colab chrome spec through the native gate with a required fixture', () => {
@@ -3173,6 +3253,7 @@ describe('CI diff and command integration', () => {
         colab_served: 'false',
         colab_acceptance: 'false',
         colab_chrome: 'false',
+        colab_container: 'false',
         browser_ui: 'false',
         native_scope: 'ops',
         go_tests: 'false',
@@ -4002,6 +4083,7 @@ describe('CI diff and command integration', () => {
       git(['update-ref', 'refs/remotes/origin/main', base]);
       expect(empty.outputs).toEqual({
         ...full,
+        colab_container: 'true',
         native_notices: 'true',
         wire_contracts: 'true',
       });
@@ -4015,6 +4097,7 @@ describe('CI diff and command integration', () => {
         const fallback = select(args);
         expect(fallback.outputs).toEqual({
           ...full,
+          colab_container: 'true',
           native_notices: 'true',
           wire_contracts: 'true',
         });
@@ -4022,6 +4105,10 @@ describe('CI diff and command integration', () => {
       }
       const chromeQueue = select(['merge-group', chromeHead]);
       expect(chromeQueue.outputs.colab_chrome).toBe('true');
+      expect(chromeQueue.outputs.colab_container).toBe('true');
+      expect(docsRun.outputs.colab_container).toBe('false');
+      expect(select(['main-full']).outputs.colab_container).toBe('true');
+      expect(select(['seed']).outputs.colab_container).toBe('false');
       // The PR range holds unknown-input and Office paths, which fail safe to every Colab browser
       // job; only PRs run colab-browser.yml, so the queue selects none of it and matches otherwise.
       const noColabBrowser = {
@@ -4070,7 +4157,13 @@ describe('CI diff and command integration', () => {
       expect(siteOnly.outputs.native_scope).toBe('none');
       expect(siteOnly.outputs.native_notices).toBe('false');
       const pending = select(['merge-group', siteTip]);
-      expect(pending.outputs).toEqual({ ...full, native_notices: 'true', wire_contracts: 'true' });
+      expect(siteOnly.outputs.colab_container).toBe('false');
+      expect(pending.outputs).toEqual({
+        ...full,
+        native_notices: 'true',
+        wire_contracts: 'true',
+        colab_container: 'true',
+      });
       expect(pending.evidence).toContain(`${base.slice(0, 12)}..${siteTip.slice(0, 12)}`);
       for (const file of ['go/go.mod', 'go/go.sum']) {
         expect(pending.evidence).toContain(file);
@@ -4079,6 +4172,7 @@ describe('CI diff and command integration', () => {
       const absentTarget = select(['merge-group', siteTip]);
       expect(absentTarget.outputs).toEqual({
         ...full,
+        colab_container: 'true',
         native_notices: 'true',
         wire_contracts: 'true',
       });
@@ -4115,6 +4209,7 @@ describe('CI diff and command integration', () => {
       const fallback = select(['merge-group', core], shallow);
       expect(fallback.outputs).toEqual({
         ...full,
+        colab_container: 'true',
         native_notices: 'true',
         wire_contracts: 'true',
       });
