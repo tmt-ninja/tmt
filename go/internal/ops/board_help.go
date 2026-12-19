@@ -226,6 +226,7 @@ func (a *boardApp) helpModel() tui.KeyHelp {
 			{"Tab / Shift-Tab", "Move between fields. Arrows change choices. The wheel scrolls short forms."},
 			{"Send to", "Press / or click the name to find a recipient by name or ID."},
 			{"Ctrl+N", "Insert a line in the message. Tab leaves the field."},
+			{"Ctrl+Home / Ctrl+End", "Jump to the start or end of the message."},
 			{"Review", "Check the change and reason. After a conflict press Esc, r, then d to compare."},
 			{"Esc / q", "Leave Reminders or quit the board."},
 		})}}

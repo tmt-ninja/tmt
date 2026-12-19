@@ -709,6 +709,77 @@ func TestReminderMessageEditing(t *testing.T) {
 	}
 }
 
+func TestReminderMessagePreview(t *testing.T) {
+	a := reminderScene(t)
+	a.jobs = nil
+	p := a.reminders
+	p.reading = false
+	const message = "Check the notes\nFirst task\nSecond task\nLast task"
+	p.replace([]reminderRule{{id: "notes", name: "Handoff", revision: 1, target: "*", compact: true, prompt: message}}, 0)
+	a.reminderAction('e')
+	d := p.draft
+	draw := func() string { return drawReminders(a, 36, 15) }
+	preview := func() {
+		t.Helper()
+		if got := draw(); !strings.Contains(got, "↓ Check the notes") || !strings.Contains(got, "First task") || strings.Contains(got, "Last task") {
+			t.Fatal(got)
+		}
+	}
+	preview()
+	for range 3 {
+		pressKey(a, tui.KeyTab, 0)
+	}
+	if got := draw(); !strings.Contains(got, "Last task") || a.inputCaret == nil {
+		t.Fatal(got)
+	}
+	pressKey(a, tui.KeyHome, tui.KeyModControl)
+	if got := draw(); !strings.Contains(got, "Check the notes") || d.editors[3].Cursor() != 0 {
+		t.Fatal(got)
+	}
+	pressKey(a, tui.KeyEnd, tui.KeyModControl)
+	pressKey(a, tui.KeyTab, 0)
+	drawReminders(a, 84, 24)
+	pressKey(a, tui.KeyEsc, 0)
+	a.reminderAction('d')
+	preview()
+	pressKey(a, tui.KeyBackTab, 0)
+	if got := draw(); d.editors[3].Cursor() != len(message) || !strings.Contains(got, "Last task") {
+		t.Fatal(got)
+	}
+	pressKey(a, tui.KeyTab, 0)
+	preview()
+	r := d.hits.Fields[3]
+	clickAt(a, tui.NewRect(r.X, r.Y+1, 1, 1))
+	a.paste("New ")
+	if got := d.editors[3].String(); got != "Check the notes\nNew First task\nSecond task\nLast task" || len(a.jobs) != 0 {
+		t.Fatalf("click missed the preview row: %q", got)
+	}
+}
+
+func TestReminderMessagePreviewBoundary(t *testing.T) {
+	a := reminderScene(t)
+	a.jobs = nil
+	a.reminders.reading = false
+	a.reminderAction('n')
+	d := a.reminders.draft
+	draw := func() string { return drawReminders(a, 36, 15) }
+	draw()
+	r := d.hits.Fields[5]
+	if r.Width < 3 || r.Height != 1 {
+		t.Fatal(r)
+	}
+	// End with a two-cell grapheme so byte length cannot stand in for width.
+	full := strings.Repeat("a", int(r.Width)-2) + "\u754c"
+	for _, ending := range []string{"", "\n", "next"} {
+		d.editors[5] = tui.NewEditor(full + ending)
+		frame := draw()
+		row := strings.Split(frame, "\n")[r.Y]
+		if !strings.Contains(row, full) || strings.Contains(row, "↑") || strings.Contains(row, "↓") != (ending != "") {
+			t.Errorf("preview ending %q: %s", ending, row)
+		}
+	}
+}
+
 func TestReminderInputLimits(t *testing.T) {
 	a := reminderScene(t)
 	reminderRun(t, a, fakeTMT(t, `echo '{"items":[]}'`))
@@ -1327,7 +1398,7 @@ func TestReminderShellAndHelp(t *testing.T) {
 		t.Fatal("help did not open")
 	}
 	got := draw()
-	for _, part := range []string{"Home", "End", "Esc", "PgUp", "Ctrl+N", "is:off"} {
+	for _, part := range []string{"Home", "End", "Esc", "PgUp", "Ctrl+N", "Ctrl+Home", "Ctrl+End", "is:off"} {
 		if !strings.Contains(got, part) {
 			t.Errorf("help missing %s", part)
 		}
