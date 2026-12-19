@@ -76,6 +76,18 @@ export function resolveBinaries(env = process.env): Binaries {
   return binaries;
 }
 
+/** Colab with its page store on, which is in no package (#8101). A missing one fails with the
+ * build command, never a skip. */
+export function resolvePageStoreColab(env = process.env): string {
+  const directory = env.TMT_ACCEPTANCE_BIN_DIR ?? path.join(repository, 'go/bin');
+  const file = path.join(directory, 'tmt-colab-unpackaged-page-store-on');
+  if (!path.isAbsolute(file) || !fs.existsSync(file))
+    throw new Error(
+      `Missing ${file}. Build with: sh go/scripts/build-colab.sh --unpackaged-page-store-on extensions/tmt-colab/typescript/app/dist go/bin/tmt-colab-unpackaged-page-store-on`,
+    );
+  return file;
+}
+
 /** Core's Go interpreted-provider fixture, packaged under examples/ alongside the CLI.
  * A missing one fails with the build command, never a skip. */
 export function resolveProviderFixture(env = process.env): string {
@@ -149,10 +161,14 @@ export class AcceptanceWorld {
       closerBoundMs?: number;
       caseIdentity?: { case: string; worker: number };
       tmuxExecutable?: string;
+      pageStore?: boolean;
     } = {},
   ) {
     this.built = binaries === undefined;
-    this.binaries = binaries ?? resolveBinaries();
+    this.binaries = binaries ?? {
+      ...resolveBinaries(),
+      ...(options.pageStore ? { colab: resolvePageStoreColab() } : {}),
+    };
     this.caseIdentity = options.caseIdentity ?? { case: 'direct world', worker: -1 };
     this.closerBoundMs = options.closerBoundMs ?? CLOSER_BOUND_MS;
     for (const directory of [

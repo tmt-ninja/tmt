@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"errors"
+	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	"os"
 	"testing"
 	"time"
@@ -139,7 +140,7 @@ esac
 		return `<h1>Rekey</h1>é<img src="colab-attachment:` + full + `"><img src="colab-attachment:` + short + `">🦀`
 	}
 	old := before.Descriptor.AttachmentID
-	_, err = Edit(ctx, f.root, f.exe, id(1), newOperation(), func(*page.View) (colabdecoder.ContentEdit, error) {
+	_, err = Edit(ctx, f.root, f.exe, id(1), colabmodel.NewGeneratedID(), func(*page.View) (colabdecoder.ContentEdit, error) {
 		return colabdecoder.ContentEdit{Source: html(old, old[:8])}, nil
 	})
 	must(t, err)

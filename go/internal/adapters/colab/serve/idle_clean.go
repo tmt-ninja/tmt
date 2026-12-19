@@ -6,6 +6,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
+	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 )
 
 // Writes through the CLI and HTML saves compact a page as they land. Block
@@ -54,11 +55,23 @@ func (s *Server) idleLoop(ctx context.Context) func() {
 	return func() { <-done }
 }
 
-// tendPages removes what is past its time from the page store.
+// tendPages removes what is past its time from the page store. An archived page
+// is still a page: it comes back with its trash.
 func (s *Server) tendPages(ctx context.Context, now time.Time) {
-	if s.owner.Pages != nil {
-		s.owner.Pages.Tend(ctx, now, func() ([]string, error) { return s.owner.Store.Pages(ctx, s.owner.Key) })
+	if s.owner.Pages == nil {
+		return
 	}
+	s.owner.Pages.Tend(ctx, now, func() ([]string, error) {
+		c, err := s.owner.Store.Catalog(ctx, s.owner.Key)
+		if err != nil {
+			return nil, err
+		}
+		var ids []string
+		for _, p := range c.Pages {
+			ids = append(ids, p.ID)
+		}
+		return ids, nil
+	})
 }
 
 // idlePass visits the page that has waited longest, if any is due. It
@@ -136,7 +149,7 @@ func (s *Server) cleanIdle(ctx context.Context, id string, now time.Time, idle t
 }
 
 func (s *Server) compactIdle(ctx context.Context, o *page.Owner, v *page.View, id string, now time.Time) error {
-	purge, err := o.PreparePurge(ctx, v, s.local, newOperation(), uint64(now.UnixMilli()))
+	purge, err := o.PreparePurge(ctx, v, s.local, colabmodel.NewGeneratedID(), uint64(now.UnixMilli()))
 	if err != nil {
 		return err
 	}

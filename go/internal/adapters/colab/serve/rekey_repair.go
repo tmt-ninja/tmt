@@ -10,6 +10,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pagecheck"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 )
 
 const attachmentScheme = "colab-attachment:"
@@ -140,6 +141,7 @@ func isSpace(c byte) bool { return c == ' ' || c == '\t' || c == '\n' || c == '\
 func (s *Server) repairPage(ctx context.Context, id, revision string, digestWant [32]byte, old, new string, short bool) error {
 	s.writer.Lock()
 	defer s.writer.Unlock()
+	defer s.pause(id)()
 	v, err := s.owner.Read(ctx, id)
 	if err != nil {
 		return err
@@ -166,7 +168,7 @@ func (s *Server) repairPage(ctx context.Context, id, revision string, digestWant
 	if repaired == source {
 		return nil
 	}
-	pub, err := s.owner.PrepareContent(ctx, v, s.local, newOperation(), colabdecoder.ContentEdit{Source: repaired})
+	pub, err := s.owner.PrepareContent(ctx, v, s.local, colabmodel.NewGeneratedID(), colabdecoder.ContentEdit{Source: repaired})
 	if err != nil || pub == nil {
 		return err
 	}

@@ -46,6 +46,7 @@ import {
   TEXT_FLUSH_MS,
   TEXT_MAX_WAIT_MS,
 } from './block-text-sync.js';
+import type { OrderedTexts } from './page-channel.js';
 import { marked, typedMarks } from './block-marks.js';
 import {
   indentBlock,
@@ -337,6 +338,8 @@ export interface Editing {
   /** The text the editor showed when `text` was made; absent when the editor opens on `text`. Keys
    * it takes before it draws `text` merge onto it from here (#6221). */
   from?: string;
+  /** The latest of both, when the editor draws; absent where it merges its keys itself (`from`). */
+  draw?(): Shown | undefined;
 }
 
 /** A batch the serve refused: what the status line says, and whether it may be sent again. It may
@@ -485,6 +488,8 @@ export function useBlockEditing(
   blocked = false,
   canComment = false,
   copyBlockLink?: (id: string) => void,
+  /** The exact text of the blocks, on a page of the page store (#8101). */
+  texts?: OrderedTexts,
 ) {
   /** This tab's batches on their way: the page draws them at once and drops each when the page's
    * view shows it (`shownAt`: the view order of its commit), or when it was refused (#6249). A
@@ -542,6 +547,10 @@ export function useBlockEditing(
     editing !== undefined &&
     drawing.some((batch) => batch.ops.some((op) => op.op === 'restore' && op.id === editing.id));
   const sync = useRef<BlockTextSync | undefined>(undefined);
+  const edit = useCallback(
+    (id: string, text: string, cell?: TableCell) => new BlockTextSync(id, text, cell, texts),
+    [texts],
+  );
   const caret = useRef(0);
   const version = useRef(0);
   const firstUnsent = useRef<number | undefined>(undefined);
@@ -682,18 +691,33 @@ export function useBlockEditing(
   /** The block an Enter just left, while its editor is still drawn and can take a key before the
    * new block's editor is (#6229): its text as split, and where the split cut it. */
   const handoff = useRef<{ from: string; text: string; at: number; to: BlockTextSync }>(undefined);
-  const open = useCallback((next: BlockTextSync, at: number) => {
-    handoff.current = undefined;
-    sync.current = next;
-    caret.current = at;
-    setEditing({
-      id: next.id,
-      column: next.cell?.column,
-      text: next.text,
-      caret: at,
-      version: ++version.current,
-    });
-  }, []);
+  const drawOf = useCallback(
+    (current: BlockTextSync) =>
+      current.ordered
+        ? () => {
+            const shown = current.draw(caret.current);
+            if (shown) caret.current = shown.caret;
+            return shown;
+          }
+        : undefined,
+    [],
+  );
+  const open = useCallback(
+    (next: BlockTextSync, at: number) => {
+      handoff.current = undefined;
+      sync.current = next;
+      caret.current = at;
+      setEditing({
+        id: next.id,
+        column: next.cell?.column,
+        text: next.text,
+        caret: at,
+        version: ++version.current,
+        draw: drawOf(next),
+      });
+    },
+    [drawOf],
+  );
 
   // `flush` and `show` call each other; `flush` reaches `show` through a ref, so both stay stable.
   const showRef = useRef<(current: BlockTextSync, shown: Shown) => void>(() => {});
@@ -845,11 +869,12 @@ export function useBlockEditing(
         caret: shown.caret,
         version: ++version.current,
         from: shown.from,
+        draw: drawOf(current),
       });
       // Typing that waited for the op in flight goes out now.
       if (current.pending && !current.sending) timer.current = setTimeout(flush, TEXT_FLUSH_MS);
     },
-    [flush],
+    [drawOf, flush],
   );
   showRef.current = show;
 
@@ -978,7 +1003,7 @@ export function useBlockEditing(
     latest = latestDrafts.current.get(id)?.editing ?? latest;
     savingDrafts.current.delete(id);
     arriving.current = newId;
-    const replacement = new BlockTextSync(newId, draft.editing.text);
+    const replacement = edit(newId, draft.editing.text);
     replacement.typed(latest.text);
     open(replacement, latest.caret);
     if (replacement.pending) flush();
@@ -1048,9 +1073,9 @@ export function useBlockEditing(
       if (sync.current?.id === id && !sync.current.cell) return;
       flush();
       const end = [...block.text].length;
-      open(new BlockTextSync(id, block.text), at === undefined ? end : Math.min(at, end));
+      open(edit(id, block.text), at === undefined ? end : Math.min(at, end));
     },
-    [tree, flush, open],
+    [edit, tree, flush, open],
   );
   const typed = useCallback(
     (id: string, text: string, at: number) => {
@@ -1067,7 +1092,7 @@ export function useBlockEditing(
             const scalars = [...shown];
             const place = Math.min(typed.at, scalars.length);
             const next = [...scalars.slice(0, place), typed.text, ...scalars.slice(place)].join('');
-            current.typed(next);
+            current.put(next);
             showRef.current(current, {
               text: next,
               caret: place + [...typed.text].length,
@@ -1121,9 +1146,9 @@ export function useBlockEditing(
       flush();
       const text = drawnText(treeRef.current, { id: row, cell: { table, column } });
       if (text === undefined) return;
-      open(new BlockTextSync(row, text, { table, column }), [...text].length);
+      open(edit(row, text, { table, column }), [...text].length);
     },
-    [flush, open],
+    [edit, flush, open],
   );
   /** A new empty row after `after` (last when absent), its first cell focused: one gesture. */
   const addRowTo = useCallback(
@@ -1137,7 +1162,7 @@ export function useBlockEditing(
       const ops = [addRow(table, row, after)];
       history.current.record(treeRef.current, ops);
       arriving.current = row;
-      open(new BlockTextSync(row, '', { table, column: first.id }), 0);
+      open(edit(row, '', { table, column: first.id }), 0);
       if (!(await out(undefined, ops))) {
         // Refused: no row was added, and the editor closes.
         if (sync.current?.id === row) {
@@ -1147,7 +1172,7 @@ export function useBlockEditing(
         }
       }
     },
-    [flush, open, out],
+    [edit, flush, open, out],
   );
   /** A key in the focused cell; true when the cell took it. Tab and Shift+Tab move along the
    * table's cells, and Tab in the last cell adds a row; Esc selects the table. A cell is plain
@@ -1215,7 +1240,7 @@ export function useBlockEditing(
       arriving.current = newId;
       // Keys typed while the op before was in flight landed at the split: the caret stays after
       // them in the new block, so typing goes on in order.
-      const into = new BlockTextSync(newId, tail);
+      const into = edit(newId, tail);
       open(into, Math.max(0, Math.min([...tail].length, [...text].length - length)));
       handoff.current = { from: current.id, text, at, to: into };
       // Keys typed while the batch before was out were kept as this block's draft, with the text
@@ -1228,14 +1253,14 @@ export function useBlockEditing(
         // Refused: nothing changed on the page. The person's text goes back where it was.
         if (sync.current?.id === newId) {
           arriving.current = undefined;
-          const back = new BlockTextSync(current.id, before.get(current.id)?.text ?? '');
+          const back = edit(current.id, before.get(current.id)?.text ?? '');
           back.typed(text);
           open(back, at);
           timer.current = setTimeout(flush, TEXT_FLUSH_MS);
         }
       }
     },
-    [open, out, flush, fits, recovery],
+    [edit, open, out, flush, fits, recovery],
   );
 
   /** Backspace at the start: the text joins the end of the text block before it, focused at the
@@ -1264,14 +1289,14 @@ export function useBlockEditing(
         await out(undefined, ops);
         return;
       }
-      const into = new BlockTextSync(previous.id, previous.text!);
+      const into = edit(previous.id, previous.text!);
       into.typed(previous.text! + current.text);
       // The join's text op is the one `into` has on its way.
       into.flush();
       open(into, [...previous.text!].length);
       await out(into, ops);
     },
-    [flush, open, out],
+    [edit, flush, open, out],
   );
 
   /** A format key or a pasted link on `range` of the focused block: the mark goes on, or off when
@@ -1424,7 +1449,7 @@ export function useBlockEditing(
           ...inverseOps(tree, [conversion]),
         ],
       );
-      current.typed(converted.s);
+      current.put(converted.s);
       const ops = [...typedOps(current, false), ...formats];
       closedAt.current = { id: current.id, text: converted.s, at: converted.caret };
       showRef.current(current, {
@@ -1466,7 +1491,7 @@ export function useBlockEditing(
       // The typed filter or marker is gone from the text, which may then need no op of its own:
       // its draft goes when the change lands, as a split's does.
       const ahead = recovery?.matching(current.id, undefined, literal);
-      current.typed(text);
+      current.put(text);
       const ops = [...typedOps(current, false), retype, ...marks];
       showRef.current(current, { text, caret: at, from: literal, dropped: false });
       const landed = await out(current, ops);
@@ -1474,7 +1499,7 @@ export function useBlockEditing(
       if (!landed && sync.current === current) {
         const shown = current.text;
         const restored = lead + shown;
-        current.typed(restored);
+        current.put(restored);
         showRef.current(current, {
           text: restored,
           caret: [...lead].length + caret.current,
@@ -1525,7 +1550,7 @@ export function useBlockEditing(
         setEditing(undefined);
         setSelection(selectBlock(divider));
         if (!(await out(undefined, [...typing, ...replace])) && !sync.current) {
-          const back = new BlockTextSync(current.id, base);
+          const back = edit(current.id, base);
           back.typed(literal);
           open(back, marker.length);
           setSelection(undefined);
@@ -1542,7 +1567,7 @@ export function useBlockEditing(
       history.current.record(new BlockTree([before]), [current.operation(text, literal), retype]);
       await turnFocused(current, retype, text, { lead: marker });
     },
-    [flush, open, out, turnFocused, typedOps],
+    [edit, flush, open, out, turnFocused, typedOps],
   );
   /** A URL pasted over a selected range links the range. */
   const pasteUrl = useCallback(
@@ -1596,7 +1621,7 @@ export function useBlockEditing(
         const head = scalars.slice(0, range.from).join('');
         const text = head + one.text + scalars.slice(range.to).join('');
         const shown = current.text;
-        current.typed(text);
+        current.put(text);
         const caretAt = [...head].length + [...one.text].length;
         showRef.current(current, { text, caret: caretAt, dropped: false, from: shown });
         const typing = typedOps(current, false);
@@ -1636,21 +1661,21 @@ export function useBlockEditing(
         return;
       }
       arriving.current = focus;
-      const into = new BlockTextSync(focus, text);
+      const into = edit(focus, text);
       open(into, caretAt);
       handoff.current = { from: current.id, text: current.text, at: range.from, to: into };
       if (!(await out(undefined, ops))) {
         // Refused: nothing changed on the page. The person's text goes back where it was.
         if (sync.current?.id === focus) {
           arriving.current = undefined;
-          const back = new BlockTextSync(current.id, before.get(current.id)?.text ?? '');
+          const back = edit(current.id, before.get(current.id)?.text ?? '');
           back.typed(current.text);
           open(back, range.from);
           timer.current = setTimeout(flush, TEXT_FLUSH_MS);
         }
       }
     },
-    [open, out, flush, turnFocused, typedOps],
+    [edit, open, out, flush, turnFocused, typedOps],
   );
   /** Text or HTML pasted into the focused block: blocks when it holds structure, else the editor's
    * own paste. A paste too large to make blocks of goes in as plain text, with a notice. */
@@ -1714,7 +1739,7 @@ export function useBlockEditing(
         history.current.record(treeRef.current, ops);
         if (focus) {
           arriving.current = focus;
-          open(new BlockTextSync(focus, ''), 0);
+          open(edit(focus, ''), 0);
         } else if (type === 'question') setAuthoring(newId);
         if (!(await out(undefined, ops)) && arriving.current === focus)
           arriving.current = undefined;
@@ -1726,7 +1751,7 @@ export function useBlockEditing(
       setMenuAt(undefined);
       const type = insertType(entry);
       if (type === 'paragraph' || entry === 'file') {
-        current.typed('');
+        current.put('');
         open(current, 0);
         flush();
         // The picked files go after the cleared paragraph (#6202).
@@ -1762,7 +1787,7 @@ export function useBlockEditing(
       history.current.record(treeRef.current, ops);
       if (focus) {
         arriving.current = focus;
-        open(new BlockTextSync(focus, ''), 0);
+        open(edit(focus, ''), 0);
       } else {
         sync.current = undefined;
         setEditing(undefined);
@@ -1770,7 +1795,7 @@ export function useBlockEditing(
       }
       if (!(await out(undefined, ops)) && arriving.current === focus) arriving.current = undefined;
     },
-    [open, out, flush, turnFocused],
+    [edit, open, out, flush, turnFocused],
   );
 
   /** A notice in the status line, in place of a delete's. */
@@ -1954,7 +1979,7 @@ export function useBlockEditing(
       const end = Math.min(chars.length, at.from + (at.topic ? 3 : 1) + [...at.query].length);
       const label = [...entry.label];
       const next = [...chars.slice(0, at.from), ...label, ' ', ...chars.slice(end)].join('');
-      current.typed(next);
+      current.put(next);
       const to = at.from + label.length;
       open(current, to + 1);
       void format(current, { from: at.from, to }, entry.mark as 'agent' | 'block', entry.value);
@@ -2217,7 +2242,7 @@ export function useBlockEditing(
           restored.text?.startsWith('--- ') &&
           removed?.type === 'divider'
         ) {
-          open(new BlockTextSync(restored.id, restored.text), '--- '.length);
+          open(edit(restored.id, restored.text), '--- '.length);
           setSelection(undefined);
         } else if (
           restored?.type === 'divider' &&
@@ -2233,7 +2258,7 @@ export function useBlockEditing(
         setSelection({ anchor: restored[0]!, focus: restored[restored.length - 1]! });
       void out(undefined, ops);
     },
-    [out, fits, open, questionRefused],
+    [edit, out, fits, open, questionRefused],
   );
   replayRef.current = replay;
   const undo = useCallback(() => replay('undo'), [replay]);
@@ -2451,7 +2476,7 @@ export function useBlockEditing(
       setSelection(undefined);
       setBlockMenu(undefined);
       arriving.current = newId;
-      const next = new BlockTextSync(newId, text);
+      const next = edit(newId, text);
       open(next, [...text].length);
       setMenuAt(text.startsWith('/') ? { id: newId, query: text } : undefined);
       history.current.record(treeRef.current, ops);
@@ -2466,7 +2491,7 @@ export function useBlockEditing(
       });
       return sent;
     },
-    [flush, open, out],
+    [edit, flush, open, out],
   );
   /** Add opens the picker without creating a block until a type is chosen. */
   const insertAfter = useCallback(

@@ -1,12 +1,23 @@
 #!/bin/sh
 # Build the shipped Colab executable from the supplied browser output.
 # Separate staging directories keep simultaneous builds and source trees apart.
+# With --unpackaged-page-store-on it builds an executable for browser tests whose page
+# store is on (#8101). Its name and version say so, and no release step may name it.
 set -eu
+pages=
+if [ "${1:-}" = --unpackaged-page-store-on ]; then
+  pages=1
+  shift
+fi
 if [ "$#" != 2 ] && [ "$#" != 3 ]; then
-  echo 'Usage: go/scripts/build-colab.sh APP_DIST OUTPUT [VERSION]' >&2
+  echo 'Usage: go/scripts/build-colab.sh [--unpackaged-page-store-on] APP_DIST OUTPUT [VERSION]' >&2
   exit 2
 fi
 app=$(CDPATH='' cd -- "$1" && pwd -P)
+if [ -n "$pages" ] && [ "$(basename -- "$2")" != tmt-colab-unpackaged-page-store-on ]; then
+  echo 'The test executable has to be named tmt-colab-unpackaged-page-store-on.' >&2
+  exit 2
+fi
 parent=$(dirname -- "$2")
 mkdir -p -- "$parent"
 parent=$(CDPATH='' cd -- "$parent" && pwd -P)
@@ -45,6 +56,16 @@ var files embed.FS
 func init() { app = files }
 
 GO
+if [ -n "$pages" ]; then
+  version="$version+unpackaged-page-store-on"
+  cat > "$stage/pages.go" <<'GO'
+package main
+
+import "github.com/tmt-ninja/tmt/go/test/colabpages"
+
+func init() { colabpages.On() }
+GO
+fi
 CGO_ENABLED=0 go build -trimpath -tags nativecompat \
   -ldflags "-s -w -X github.com/tmt-ninja/tmt/go/internal/colabcmd.Version=$version" -o "$out" "$stage"
 if [ -z "${GOOS:-}${GOARCH:-}" ]; then

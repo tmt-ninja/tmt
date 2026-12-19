@@ -79,6 +79,12 @@ func checkVersion(ctx context.Context, reader schemaReader, path string) (uint32
 	if version <= SchemaVersion {
 		return version, nil
 	}
+	if version == unwrittenVersion {
+		var pages int
+		if err := reader.QueryRowContext(ctx, "SELECT count(*) FROM unwritten_pages").Scan(&pages); err == nil && pages > 0 {
+			return SchemaVersion, nil
+		}
+	}
 	fault := &SchemaError{Version: version}
 	for _, backup := range schemaBackups(path) {
 		if backup.version <= SchemaVersion {

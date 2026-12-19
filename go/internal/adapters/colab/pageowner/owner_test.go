@@ -81,10 +81,10 @@ func newPage(t testing.TB, blocks object, devices ...string) (*pagestore.Store, 
 
 func fill(t testing.TB, store *pagestore.Store, blocks object, devices ...string) *Page {
 	t.Helper()
-	content := colabschema.PageState{Meta: object{"title": "Page", "pageType": "blocks"}, Blocks: blocks}
-	must(t, plain(&content))
+	content, err := PageState(object{"meta": object{"title": "Page", "pageType": "blocks"}, "blocks": blocks})
+	must(t, err)
 	must(t, create(t.Context(), store, pageID, content, start))
-	p, err := open(t.Context(), store, pageID)
+	p, err := open(t.Context(), store, alone{}, &gate{}, pageID)
 	must(t, err)
 	for _, d := range devices {
 		must(t, p.Admit(t.Context(), d))
@@ -92,9 +92,15 @@ func fill(t testing.TB, store *pagestore.Store, blocks object, devices ...string
 	return p
 }
 
+// alone is a space.db that nobody else writes.
+type alone struct{}
+
+func (alone) MarkUnwritten(context.Context, string, string) error { return nil }
+func (alone) CatchUp(context.Context, string) error               { return nil }
+
 func reopen(t testing.TB, store *pagestore.Store) *Page {
 	t.Helper()
-	p, err := open(context.Background(), store, pageID)
+	p, err := open(context.Background(), store, alone{}, &gate{}, pageID)
 	must(t, err)
 	return p
 }
@@ -597,7 +603,7 @@ func TestAForgottenWriterKeepsItsTyping(t *testing.T) {
 	sub := joinTab(t, page, "a", &a)
 	typeAt(&a, 0, "late ")
 	send(t, page, sub, &a)
-	set := NewSet(store, func(err error) { t.Error(err) })
+	set := NewSet(store, alone{}, nil, func(err error) { t.Error(err) })
 	set.pages[pageID] = page
 	set.used[pageID] = time.UnixMilli(int64(start + 31*day))
 	set.Tend(t.Context(), time.UnixMilli(int64(start+31*day)), func() ([]string, error) { return []string{pageID}, nil })
@@ -876,7 +882,7 @@ func typists(root, round string) {
 	die(err)
 	store, err := pagestore.Open(ctx, root, "space", key)
 	die(err)
-	page, err := open(ctx, store, pageID)
+	page, err := open(ctx, store, alone{}, &gate{}, pageID)
 	die(err)
 	seed, err := strconv.Atoi(round)
 	die(err)

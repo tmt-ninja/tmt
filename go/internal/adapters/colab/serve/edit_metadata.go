@@ -221,7 +221,7 @@ func (s *Server) publishEditResult(ctx context.Context, sc scope, record object)
 	if err != nil {
 		return err
 	}
-	pub, err := s.owner.PrepareOwn(ctx, v, s.local, newOperation(), []page.Record{{Root: "messages", Key: outcomeKey(writer, operation), Value: record}})
+	pub, err := s.owner.PrepareOwn(ctx, v, s.local, colabmodel.NewGeneratedID(), []page.Record{{Root: "messages", Key: outcomeKey(writer, operation), Value: record}})
 	if err != nil || pub == nil {
 		return err
 	}

@@ -51,6 +51,7 @@ import { SessionEndedError, SessionEvictedError, type RemoteClient } from './ask
 import { classify, ResumeRejected, SYNC_DISCONNECTED } from './connection-state.js';
 import { Admission } from './admission.js';
 import { blockFrameFits, Connection, SAVE_REPLY_MS, type RetainedFold } from './connection.js';
+import { PageChannel } from './page-channel.js';
 import { Writer, type OwnCompaction } from './writer.js';
 import {
   SAVE_REOPEN_MS,
@@ -167,6 +168,8 @@ export class Live implements PageBinding {
    * It orders views only within this binding and is never sent anywhere. */
   #contentSeq = 0;
   #admitted: PageView = { source: '', title: '' };
+  /** The page's content where the page store has it. */
+  readonly texts = new PageChannel();
   #connection: Connection | null = null;
   #current: Promise<Connection>;
   #writer: Writer;
@@ -737,7 +740,13 @@ export class Live implements PageBinding {
           this.page.sharing,
           (value) => {
             if (!this.#owns(open)) return;
-            this.#admitted = { ...structuredClone(value), seq: ++this.#contentSeq };
+            // Blocks are never changed in place, and what draws them can tell which ones moved.
+            const { blocks, ...rest } = value;
+            this.#admitted = {
+              ...structuredClone(rest),
+              ...(blocks ? { blocks } : {}),
+              seq: ++this.#contentSeq,
+            };
             this.#refreshWorkFacts();
             void this.#refreshTodoNumbers(value);
             const progressKey = canonical({ work: value.work, state: value.state });
@@ -786,6 +795,7 @@ export class Live implements PageBinding {
               this.#retainedFold = state;
             },
           },
+          this.texts,
         );
         this.#connection = open.connection = c;
         return c;
@@ -811,6 +821,9 @@ export class Live implements PageBinding {
       requireValue(this.#owns(open));
       if (this.#diagnostics) recoveryDiagnostics.phase('sync', syncStarted);
       c.send('subscribe', { cursors: [] });
+      // Editing goes on once the page shows what happened meanwhile, an archive among it.
+      await this.texts.online();
+      requireValue(this.#owns(open));
       this.#attempts = 0;
       ready = true;
       return c;
@@ -1483,6 +1496,11 @@ export class Live implements PageBinding {
     attachments?: attachment.DocumentChange,
   ): Promise<BlocksOutcome> {
     if (this.#closed || this.#error) throw new Error('Page editing unavailable');
+    if (this.texts.page && (!attachments || attachment.emptyDocumentChange(attachments))) {
+      await this.texts.change(ops);
+      if (this.canWork()) this.#retryTodoNumbers();
+      return { droppedHunks: [], seq: this.#contentSeq };
+    }
     const c = await this.#current;
     const operationId = crypto.randomUUID();
     let result: BlocksResult;
@@ -1826,6 +1844,7 @@ export class Live implements PageBinding {
     this.#admitted = { source: '', title: '' };
     this.#writer.close();
     this.#connection?.close();
+    this.texts.close();
     this.#listeners.clear();
   }
 }

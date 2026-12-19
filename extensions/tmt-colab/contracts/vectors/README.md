@@ -51,7 +51,8 @@ merge_generated` rewrites it).
 changes of one text over each other, `pages` makes changes of one page in their stored order, with composed
 input, emoji, two tabs of one device, table cells and the trash. The inputs are written by hand. The Go rules
 fill in the results (`TMT_BLESS_VECTORS=1 go test ./internal/colabschema -run WriteExpected`), which are
-reviewed by reading them. A TypeScript client must give the same results and reach `result` from `applied`.
+reviewed by reading them. The browser's `page-change.ts` runs the same cases: it must move its own changes to
+the same place and reach `result` from `applied`.
 
 `template-marks-v1.json` contains the two template marks of a page's content metadata
 (`template` and `fromTemplate`, #5066) with their expected verdicts, shared by the native

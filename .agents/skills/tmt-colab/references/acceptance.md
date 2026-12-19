@@ -12,11 +12,16 @@ From the repository root, build the CLI, Remote, Colab and provider fixture unde
 ```bash
 corepack pnpm@10.33.0 --dir typescript --filter @tmt/colab-app --fail-if-no-match build
 sh go/scripts/build-colab.sh extensions/tmt-colab/typescript/app/dist go/bin/tmt-colab
+sh go/scripts/build-colab.sh --unpackaged-page-store-on extensions/tmt-colab/typescript/app/dist go/bin/tmt-colab-unpackaged-page-store-on
 sh go/scripts/build-cli.sh go/bin/tmt
 (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-remote ./cmd/tmt-remote)
 (cd go && CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/examples/provider-script-fixture ./test/fixtures/provider-script-fixture)
 corepack pnpm@10.33.0 --dir typescript --filter @tmt/colab-app --fail-if-no-match test:acceptance
 ```
+
+`tmt-colab-unpackaged-page-store-on` has the [page store](../../../../extensions/tmt-colab/contracts/colab-v1.md#the-page-store-8101)
+on and ends when anything goes wrong in it. Only `page-store.spec.ts` runs it, through `withWorld`'s
+`pageStore` option. No release step may name it, which `archtest` checks.
 
 A recipient started as a `claude` or `codex` driver is that fixture copied under the provider
 basename, with `TMT_TEST_PROVIDER_INTERPRETER` set to the absolute Node: it accepts Core's managed

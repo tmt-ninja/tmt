@@ -5781,6 +5781,13 @@ describe('required CI gate', () => {
     expect(binaries).toContain(
       'cp go/bin/examples/provider-script-fixture "$out/real-binaries/examples/"'
     );
+    // Built for the page store's browser test alone (#8101); archtest keeps its name out of every
+    // release and package step.
+    for (const line of [
+      'sh go/scripts/build-colab.sh --unpackaged-page-store-on extensions/tmt-colab/typescript/app/dist go/bin/tmt-colab-unpackaged-page-store-on "$(cat go/internal/colabcmd/VERSION)"\n',
+      'cp go/bin/tmt-colab-unpackaged-page-store-on "$out/real-binaries/"\n',
+    ])
+      expect(binaries).toContain(line);
     expect(binaries).not.toContain('-p tmt-adapters');
     expect(binaries).toContain(
       '(cd "$out" && find real-binaries app-dist -type f -print0 | sort -z | xargs -0 sha256sum) > "$RUNNER_TEMP/SHA256SUMS"'

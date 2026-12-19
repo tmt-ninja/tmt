@@ -1950,14 +1950,72 @@ file systems are untested and not supported.
 ### The page store (#8101)
 
 **Off for everyone.** Only tests turn the page store on, until `tmt colab backup` exists and names its key.
-While it is off, nothing in this section happens and no file of it exists.
+While it is off, nothing in this section happens but a `page-ready` that says so, and no file of it exists.
 
 The page store keeps each page of blocks as it is now, in `pages.db` beside `space.db`. One owner in the
-serve makes every change of a page. In this first stage `space.db` stays the truth: before each read of a
-page the owner makes the same change in `pages.db`, reads it back, compares both and answers from
-`pages.db`. A read that is no longer the newest is not followed. When the two differ, or the page store
-fails, the answer comes from `space.db`, the page is not followed again in that process, and the
-difference is reported without any content.
+serve makes every change of a page there.
+
+#### Two files, one of them ahead
+
+`space.db` stays the truth, with one exception: what people type in open tabs is in `pages.db` first and
+is **written back** a little later. Commands, buttons and published pages write `space.db` as before, and
+the page store follows them: before each read of a page the owner makes the same change in `pages.db`,
+reads it back, compares both and answers from `pages.db`. A read that is no longer the newest is not
+followed. When the two differ, or the page store fails, the answer comes from `space.db`, the page is not
+followed again in that process, and the difference is reported without any content.
+
+- **Written back** five seconds after the last letter, at the latest 30 seconds after the first one,
+  before a command or a button reads or writes the page, and when the serve stops. All of it becomes one
+  signed update. It is stored only if `space.db` still has the content that the text was typed on;
+  otherwise the page store follows that first and tries again.
+- **The mark.** Before the first such change of a page is stored, `space.db` gets a row for the page in
+  `unwritten_pages` and its version becomes 31, one above the schema's. Writing back removes the row in
+  the same transaction, and the last one makes the version 30 again. A row therefore may stand without
+  text behind it, but text never without a row: this one transaction waits until the disk has it, as each
+  change of a page does (`synchronous=EXTRA`, `fullfsync=ON`).
+- **An older release** refuses `space.db` at version 31, so it never shows or overwrites older text. After
+  a serve stopped, or once the newer release has started again, the older one opens the space as before.
+- **A content write** to a marked page that did not write back first is refused in its own transaction
+  (`COLAB_STALE_BASE`). Commands and buttons do not meet this: the serve writes back for them. What a
+  button changes does not count as out of date only because people typed meanwhile.
+- **After a crash** the next serve writes everything back when it starts. A command without a serve does
+  the same first, with the serve lock, and then its own work as a separate step: the recovered text keeps
+  its author and stays also if the command then fails. While another process holds the lock the command
+  waits or is refused as any write is. If the page store or its key cannot be opened, the command names
+  the cause and leaves both files as they are.
+- **A full page** is combined once, as `page compact` does, to make room for what was typed.
+
+#### A tab on its page
+
+A page connection that can show such a page offers `colab-page-store-v1` beside `colab-sync-v2`. It is
+never selected. Everything goes over the page's one connection, and the signed updates go on: records,
+comments, files and the proof of who wrote come from them. Only the title, the properties and the blocks
+that the tab shows come from the page store.
+
+| Message        | From  | Holds                                                                                                                                                       |
+| -------------- | ----- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `page-ready`   | Serve | `on`. The tab is subscribed and may join if it is true, also again after a page was converted to blocks. A serve without the page store sends it with false |
+| `page-join`    | Tab   | `writer`, `fresh` if the writer was never here, and `from`, the revision the tab has, or 0. A link reader has an empty `writer`                             |
+| `page-joined`  | Serve | `stored`. If true also `revision`, `last` (the writer's last stored number), `known`, and `missed` changes or the whole `page`                              |
+| `page-change`  | Tab   | One `change`. The next goes out after the answer                                                                                                            |
+| `page-changed` | Serve | One stored change. Every tab gets each of them in order, and for the sender it is the answer                                                                |
+| `page-refused` | Serve | `number`, `code` and for blocks `message`. Nothing was stored, and the number is free again                                                                 |
+
+`page-joined` and `page-changed` are JSON cut into frames with `index`, `count` and `bytes`, at most 32 KiB
+each. A tab ends the connection on a change that does not follow the last one, and comes back.
+
+- **Typing** shows at once. After 300 ms without a key, or one second of typing, it goes out as exactly
+  what changed. What others change meanwhile moves it, and the caret, by the rules below; nothing is
+  merged from whole texts. Letters that are still being composed are not redrawn. Any other edit of blocks goes out as the same batch as before.
+- **The connection ends:** the tab keeps the page and the change on its way. Back again, `last` says
+  whether that was stored, and if not it goes out again from the revision the tab has by then.
+  Until it has joined again the tab goes on showing what it had, so signed and typed content change
+  together. A change without an answer for 30 seconds ends the connection.
+- **The serve forgot the tab,** or no longer has the changes between: the tab gets the whole page. What
+  was typed and is not in it is merged once, as a [block's text](#structured-pages-6004) is.
+- **Who may join:** a device that may write the page, checked again whenever a change is stored. Removing
+  a device ends its connections and refuses a change on its way. A link reader gets the page and sends
+  nothing.
 
 #### A change
 
@@ -2007,7 +2065,8 @@ deleted block, and where only they can tell a limit, an earlier topic code or th
 - **Removal** happens when the serve starts and then every hour. It deletes the rows, writes the file anew
   and empties the log, because SQLite leaves copies of rows behind when it only deletes them. Afterwards
   no file of the store holds them, readable or sealed. Copies made before still do.
-- Deleting a page removes its rows, its trash and its key the same way.
+- Deleting a page removes its rows, its trash and its key the same way. An archived page keeps
+  them.
 
 #### Sealing and the key
 
@@ -5456,8 +5515,9 @@ upgrade cannot establish authorship. Removed access terminates live subscription
 An upgrade that offers only `colab-sync-v1` (a tab loaded before #5876) is accepted under that
 protocol only to send `{"type":"error","code":"upgradeRequired"}` and close; nothing of the space
 is read or sent, and reloading the tab loads the current app.
-A page connection may also offer `colab-commit-position-v1`, which is never selected: it only asks
-for block batch positions ([One batch entry](#one-batch-entry), #6735).
+A page connection may also offer [`colab-page-store-v1`](#a-tab-on-its-page) and `colab-commit-position-v1`. Neither is ever selected. The first
+adds the `page-` messages of its section; the second only asks for block batch positions
+([One batch entry](#one-batch-entry), #6735).
 `colab-sync-v2` uses strict typed JSON control frames with version `1`, type,
 space, page and epoch. The backend moves bytes, not Yjs state vectors. The wire
 operations are:

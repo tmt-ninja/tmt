@@ -1,0 +1,383 @@
+import { binary, concat, decodeText, exactKeys, requireValue } from '@tmt/colab-client';
+import type { BlockOp } from './block-model.js';
+import type { BlockEntry } from './blocks.js';
+import {
+  admitPage,
+  applyChange,
+  projectionOf,
+  rebase,
+  type AppliedChange,
+  type AppliedOp,
+  type Delta,
+  type PageContent,
+  type PageOp,
+} from './page-change.js';
+import type { Projection } from './fold-protocol.js';
+import { SaveNotApplied, SaveRefused } from './save.js';
+import type { PageView } from './transport.js';
+
+/**
+ * A page of the page store in this tab (#8101): its content, then every change in the order its
+ * owner made them, this tab's included. See "The page store" in colab-v1.md. It lives as long as
+ * the page is open, across connections: the change on its way goes out again on the next one, and
+ * its number keeps it from counting twice.
+ */
+
+/** What the text being edited hears about itself. The page already has the change. */
+export interface TextWatcher {
+  /** Someone changed it, this tab too if it was not typed here. `first` says that this tab's
+   * letters come first at one place. */
+  moved(change: Delta, first: boolean): void;
+  /** The page came whole. */
+  replaced(): void;
+  /** The typed change behind this operation, if that is the one on its way. */
+  sending(op: BlockOp): TypedChange | undefined;
+  /** A typed change is on the page. */
+  stored(typed: TypedChange): void;
+  /** A typed change did not reach the page. */
+  dropped(typed: TypedChange): void;
+}
+
+/** The text of the page's blocks, exactly as ordered, for the one that is being edited. */
+export interface OrderedTexts {
+  text(id: string): string | undefined;
+  /** One text is edited at a time: this ends the watch before it. */
+  watch(id: string, watcher: TextWatcher): void;
+  watches(watcher: TextWatcher): boolean;
+}
+
+/** What was typed into a text, exactly. */
+export interface TypedChange {
+  readonly change: Delta;
+  readonly watcher: TextWatcher;
+  /** What changed the text after it was typed and before it went out. */
+  readonly since: { readonly change: Delta; readonly first: boolean }[];
+  /** Its place in the text is no longer known. */
+  lost?: boolean;
+}
+/** The typed change behind a text operation. Such an operation goes out as that change, and as the
+ * whole text where the page is not in the page store. */
+export const typedChanges = new WeakMap<BlockOp, TypedChange>();
+
+interface Waiting {
+  /** The operations, always moved to the page's revision here. */
+  ops: readonly PageOp[];
+  number?: number;
+  readonly typed: readonly TypedChange[];
+  resolve(): void;
+  reject(error: Error): void;
+}
+
+/** The connection that the page is on. */
+export interface PageLine {
+  send(type: string, fields: Record<string, unknown>): void;
+  /** The page's content moved. */
+  shown(): void;
+  /** Whether this tab may change the page now; not an archived one. */
+  writable(): boolean;
+  /** The answer to a change did not come: this connection ends, and the next one tells. */
+  lost(): void;
+}
+
+/** How long the answer to a change may take, as for a save. */
+const ANSWER_MS = 30_000;
+
+/** A tab offers this to the serve if it can join a page of the page store. */
+export const PAGE_STORE_PROTOCOL = 'colab-page-store-v1';
+
+export class PageChannel implements OrderedTexts {
+  /** A writer is one tab. The serve ties the name to this device. */
+  #writer = crypto.randomUUID();
+  #fresh = true;
+  #number = 0;
+  #revision = 0;
+  #page?: PageContent;
+  #sent?: Waiting;
+  #queue: Waiting[] = [];
+  #line?: PageLine;
+  #joining?: PageLine;
+  #parts: { kind: string; list: Uint8Array[]; count: number } | undefined;
+  #watched?: { id: string; watcher: TextWatcher };
+  #closed = false;
+  #answer?: ReturnType<typeof setTimeout>;
+  /** The serve no longer knew this tab, so it cannot tell which of the changes were its own. */
+  #forgotten = false;
+
+  /** A link reader gets the page and sends nothing. */
+  constructor(readonly reader = false) {}
+
+  /** The page, or nothing while its content comes from the signed updates. */
+  get page(): PageContent | undefined {
+    return this.#page;
+  }
+
+  #over?: { page: PageContent; signed: Projection['blocks']; view: Partial<PageView> };
+  /** The blocks that left while this tab looked on. */
+  #gone: Record<string, BlockEntry> = {};
+  /** What this page shows instead of the signed content. A block that left is not on the page,
+   * but undo and what was said about it still need to know it. */
+  over(signed: Projection): Partial<PageView> | undefined {
+    const page = this.#page;
+    if (!page) return undefined;
+    if (this.#over?.page !== page || this.#over.signed !== signed.blocks) {
+      const left = Object.entries(signed.blocks ?? {})
+        // One that is signed and not here yet is new, not gone.
+        .filter(([id, block]) => !page.blocks[id] && block.deleted !== undefined);
+      const view = projectionOf({
+        ...page,
+        blocks: { ...Object.fromEntries(left), ...this.#gone, ...page.blocks },
+      });
+      this.#over = {
+        page,
+        signed: signed.blocks,
+        view: { ...view, state: view.pageState ?? 'todo' },
+      };
+    }
+    return this.#over.view;
+  }
+
+  /** A new connection did not join yet. What is signed is newer there than the page that this
+   * tab still has: the two are shown together once both are. */
+  get waits(): boolean {
+    return this.#page !== undefined && this.#line === undefined;
+  }
+  /** Until this tab is on its page again, or its connection ended. */
+  async online(): Promise<void> {
+    if (this.waits) await new Promise<void>((resolve) => this.#waiters.push(resolve));
+  }
+  #waiters: (() => void)[] = [];
+  #online() {
+    for (const resolve of this.#waiters.splice(0)) resolve();
+  }
+
+  /** A connection caught up: join the page on it, if the serve has the page store on. */
+  connect(line: PageLine, on = true): void {
+    this.#offline();
+    if (!on) return this.#leave(line);
+    line.send('page-join', {
+      writer: this.reader ? '' : this.#writer,
+      fresh: this.#fresh,
+      from: String(this.#page && !this.#forgotten ? this.#revision : 0),
+    });
+    this.#joining = line;
+  }
+  disconnect(): void {
+    this.#offline();
+    this.#online();
+  }
+  #offline() {
+    clearTimeout(this.#answer);
+    this.#line = this.#joining = this.#parts = undefined;
+  }
+
+  /** One of this channel's messages. */
+  receive(frame: Record<string, unknown>): void {
+    const envelope = ['version', 'type', 'space', 'page', 'epoch'];
+    if (frame.type === 'page-refused') {
+      exactKeys(frame, [...envelope, 'number', 'code', ...('message' in frame ? ['message'] : [])]);
+      this.#refused(frame);
+      return;
+    }
+    exactKeys(frame, [...envelope, 'index', 'count', 'bytes']);
+    const whole = this.#whole(frame);
+    if (!whole) return;
+    if (frame.type === 'page-joined') this.#joined(whole as Record<string, unknown>);
+    else {
+      this.#take(whole as AppliedChange);
+      this.#line?.shown();
+    }
+    this.#next();
+  }
+
+  #whole(frame: Record<string, unknown>): unknown {
+    const kind = frame.type as string;
+    const count = frame.count as number;
+    const parts = (this.#parts ??= { kind, list: [], count });
+    requireValue(
+      parts.kind === kind &&
+        Number.isSafeInteger(count) &&
+        count > 0 &&
+        count <= 1024 &&
+        parts.count === count &&
+        frame.index === parts.list.length,
+    );
+    parts.list.push(binary(frame.bytes, 32 * 1024));
+    if (parts.list.length < count) return undefined;
+    this.#parts = undefined;
+    return JSON.parse(decodeText(concat(...parts.list)));
+  }
+
+  /** The page is not in the page store, or no longer: its signed updates show it. */
+  #leave(line: PageLine) {
+    const had = this.#page;
+    this.#page = this.#watched = undefined;
+    this.#fail(new SaveNotApplied(''));
+    if (had) line.shown();
+    this.#online();
+  }
+
+  #joined(joined: Record<string, unknown>) {
+    requireValue(this.#joining !== undefined);
+    const line = this.#joining;
+    this.#joining = undefined;
+    if (joined.stored !== true) {
+      this.#leave(line);
+      return;
+    }
+    if (!this.reader && joined.known !== true) {
+      // Away for so long that the serve forgot this tab, and what it stored of it. Nothing is sent
+      // again: the whole page shows that, and what was typed is still in the editor and its draft.
+      this.#forgotten = true;
+      this.#writer = crypto.randomUUID();
+      this.#fresh = true;
+      this.#number = 0;
+      if (this.#sent) this.#sent.number = undefined;
+      this.connect(line);
+      return;
+    }
+    this.#line = line;
+    this.#fresh = false;
+    const last = (joined.last as number | undefined) ?? 0;
+    const sent = this.#sent;
+    const stored = sent?.number !== undefined && sent.number <= last;
+    this.#number = last;
+    for (const change of (joined.missed as AppliedChange[] | undefined) ?? []) this.#take(change);
+    if (joined.page) {
+      this.#page = admitPage(joined.page);
+      this.#revision = joined.revision as number;
+      this.#forgotten = false;
+      if (this.#watched && this.text(this.#watched.id) !== undefined)
+        this.#watched.watcher.replaced();
+      if (stored) this.#settle();
+      // What was not stored has lost its place: its sender decides again.
+      this.#fail(new SaveNotApplied(''));
+    }
+    requireValue(this.#revision === joined.revision);
+    // It was not stored, and goes out again from this revision.
+    if (this.#sent) this.#sent.number = undefined;
+    line.shown();
+    this.#online();
+  }
+
+  #take(change: AppliedChange) {
+    requireValue(this.#page !== undefined && change.revision === this.#revision + 1);
+    const own = change.writer === this.#writer;
+    const sent = own ? this.#sent : undefined;
+    for (const { id, gone } of change.ops)
+      if (gone && this.#page.blocks[id])
+        this.#gone[id] = { ...this.#page.blocks[id], deleted: Date.now() };
+    this.#page = applyChange(this.#page, change);
+    this.#revision = change.revision;
+    const first = !own && this.#writer < (change.writer ?? '');
+    for (const waiting of [this.#sent, ...this.#queue])
+      if (waiting && waiting !== sent)
+        for (const op of change.ops) ({ ops: waiting.ops } = rebase(waiting.ops, op, first));
+    for (const op of change.ops) this.#tell(op, first, sent);
+    if (sent) this.#settle();
+  }
+
+  #tell(op: AppliedOp, first: boolean, sent?: Waiting) {
+    const { id, watcher } = this.#watched ?? {};
+    const move = op.text ? (op.cell ? undefined : op.text) : op.moves?.[''];
+    if (!watcher || op.hidden || op.id !== id || !move?.length) return;
+    // What was typed here is not news: it is stored once its change is (`#settle`).
+    if (!op.text || !sent?.typed.some((typed) => typed.watcher === watcher))
+      watcher.moved(move, first);
+  }
+
+  #settle() {
+    clearTimeout(this.#answer);
+    const sent = this.#sent!;
+    this.#sent = undefined;
+    this.#number = Math.max(this.#number, sent.number ?? 0);
+    for (const typed of sent.typed) if (this.watches(typed.watcher)) typed.watcher.stored(typed);
+    sent.resolve();
+  }
+
+  #refused(frame: Record<string, unknown>) {
+    const sent = this.#sent;
+    requireValue(sent?.number !== undefined && frame.number === String(sent.number));
+    clearTimeout(this.#answer);
+    this.#sent = undefined;
+    this.#drop(sent, new SaveRefused(String(frame.code), String(frame.message ?? '')));
+    this.#next();
+  }
+
+  #drop(waiting: Pick<Waiting, 'typed' | 'reject'>, error: Error) {
+    for (const typed of waiting.typed)
+      if (this.watches(typed.watcher)) typed.watcher.dropped(typed);
+    waiting.reject(error);
+  }
+
+  #fail(error: Error) {
+    const waiting = [...(this.#sent ? [this.#sent] : []), ...this.#queue];
+    this.#sent = undefined;
+    this.#queue = [];
+    for (const one of waiting) this.#drop(one, error);
+  }
+
+  /** Sends the next change once the one before it is on the page. */
+  #next() {
+    if (!this.#line) return;
+    // Nothing more is on its way that could be stored, so what waits is decided by its sender.
+    if (!this.#line.writable()) return this.#fail(new SaveNotApplied(''));
+    this.#sent ??= this.#queue.shift();
+    const sent = this.#sent;
+    if (!sent || sent.number !== undefined) return;
+    sent.number = this.#number + 1;
+    const line = this.#line;
+    this.#answer = setTimeout(() => line.lost(), ANSWER_MS);
+    this.#line.send('page-change', {
+      change: { number: sent.number, base: this.#revision, ops: sent.ops },
+    });
+  }
+
+  /** Makes one change. It resolves once the page shows it. */
+  change(ops: readonly BlockOp[]): Promise<void> {
+    const typed: TypedChange[] = [];
+    const list: PageOp[] = [];
+    let batch: BlockOp[] | undefined;
+    for (const op of ops) {
+      const known = typedChanges.get(op) ?? this.#watched?.watcher.sending(op);
+      const text = op.op === 'text' ? op : undefined;
+      if (known || (text && 'format' in text)) batch = undefined;
+      if (known && text) {
+        typed.push(known);
+        list.push({ id: text.id, text: known.change });
+      } else if (text && 'format' in text) list.push({ id: text.id, format: text.format });
+      else if (batch) batch.push(op);
+      else
+        list.push({
+          edit: { kind: 'blocks', action: 'block.batch', body: { ops: (batch = [op]) } },
+        });
+    }
+    return new Promise((resolve, reject) => {
+      const waiting: Waiting = { ops: list, typed, resolve, reject };
+      if (this.#closed || !this.#page || this.reader || typed.some(({ lost }) => lost))
+        return this.#drop(waiting, new SaveNotApplied(''));
+      for (const { since } of typed)
+        for (const { change, first } of since) {
+          const { id } = list.find(({ text }) => text)!;
+          ({ ops: waiting.ops } = rebase(waiting.ops, { id: id!, text: change }, first));
+        }
+      this.#queue.push(waiting);
+      this.#next();
+    });
+  }
+
+  text(id: string): string | undefined {
+    return this.#page?.blocks[id]?.text?.s;
+  }
+  watch(id: string, watcher: TextWatcher): void {
+    this.#watched = { id, watcher };
+  }
+  watches(watcher: TextWatcher): boolean {
+    return this.#watched?.watcher === watcher;
+  }
+
+  close(): void {
+    this.#closed = true;
+    this.disconnect();
+    this.#fail(new Error('Page closed'));
+  }
+}

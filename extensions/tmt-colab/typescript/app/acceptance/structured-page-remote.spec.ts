@@ -419,32 +419,40 @@ for (const width of [1440, 390]) {
     });
   }
 
-  test(`remote insertion above the viewport preserves the reading position at ${width}`, async () => {
-    await withWorld(async (world) => {
-      const { page, batch, url } = await remoteEditPage(world, width);
-      const items = Array.from({ length: 40 }, (_, i) => ({
-        op: 'insert',
-        id: crypto.randomUUID(),
-        type: 'paragraph',
-        text: `Line ${i}`,
-      }));
-      batch(items);
-      await page.goto(url);
-      const block = (id: string) => page.locator(`[data-block-id="${id}"]`);
-      const target = block(items[20]!.id);
-      await target.evaluate((node) =>
-        node.scrollIntoView({ block: 'center', behavior: 'instant' }),
+  // With the page store (#8101) the signed block can come first, and must not count as drawn.
+  for (const pageStore of width === 1440 ? [false, true] : [false])
+    test(`remote insertion above the viewport preserves the reading position at ${width}${pageStore ? ' on the page store' : ''}`, async () => {
+      await withWorld(
+        async (world) => {
+          const { page, batch, url } = await remoteEditPage(world, width);
+          const items = Array.from({ length: 40 }, (_, i) => ({
+            op: 'insert',
+            id: crypto.randomUUID(),
+            type: 'paragraph',
+            text: `Line ${i}`,
+          }));
+          batch(items);
+          await page.goto(url);
+          const block = (id: string) => page.locator(`[data-block-id="${id}"]`);
+          const target = block(items[20]!.id);
+          await target.evaluate((node) =>
+            node.scrollIntoView({ block: 'center', behavior: 'instant' }),
+          );
+          await expect(target).toBeInViewport({ ratio: 1 });
+          await expect(block(items[0]!.id)).not.toBeInViewport();
+          const top = () => target.evaluate((node) => node.getBoundingClientRect().top);
+          const before = await top();
+          const id = crypto.randomUUID();
+          batch([
+            { op: 'insert', id, type: 'paragraph', text: 'Earlier note', after: items[0]!.id },
+          ]);
+          await expect(block(id)).toHaveText('Earlier note');
+          expect(await top()).toBe(before);
+        },
+        undefined,
+        { pageStore },
       );
-      await expect(target).toBeInViewport({ ratio: 1 });
-      await expect(block(items[0]!.id)).not.toBeInViewport();
-      const top = () => target.evaluate((node) => node.getBoundingClientRect().top);
-      const before = await top();
-      const id = crypto.randomUUID();
-      batch([{ op: 'insert', id, type: 'paragraph', text: 'Earlier note', after: items[0]!.id }]);
-      await expect(block(id)).toHaveText('Earlier note');
-      expect(await top()).toBe(before);
     });
-  });
 }
 
 test('remote deletion preserves typing until the person keeps or discards the draft', async () => {

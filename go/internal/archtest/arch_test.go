@@ -1260,6 +1260,41 @@ func TestColabV1ObjectParserGuardProbe(t *testing.T) {
 	}
 }
 
+// The executable with the page store on is for Colab's browser tests alone: no
+// other workflow and no other script may name it, so it is in no package.
+func TestThePageStoreExecutableIsNeverPackaged(t *testing.T) {
+	const name = "unpackaged-page-store-on"
+	root := filepath.Join(moduleRoot(t), "..")
+	may := map[string]int{
+		".github/workflows/colab-browser.yml": 4, // build, its name, copy, chmod
+		"go/scripts/build-colab.sh":           -1,
+	}
+	for _, dir := range []string{".github", "go/scripts", "scripts", "typescript/scripts", "extensions/tmt-colab/scripts"} {
+		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			rel, err := filepath.Rel(root, path)
+			if err != nil {
+				return err
+			}
+			rel = filepath.ToSlash(rel)
+			got, want := strings.Count(string(data), name), may[rel]
+			if want >= 0 && got != want || want < 0 && got == 0 {
+				t.Errorf("%s names the executable with the page store on %d times, want %d", rel, got, want)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // Every invocation must exercise the same Go artifact that ships on a release cut.
 func TestColabReleaseCutUsesShippedBinary(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(moduleRoot(t), "..", ".github", "workflows", "colab-browser.yml"))

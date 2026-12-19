@@ -1,0 +1,387 @@
+import { encodeBinary, text as bytes, textMerge } from '@tmt/colab-client';
+import { describe, expect, it } from 'vite-plus/test';
+import type { BlockOp } from '../src/block-model.js';
+import { BlockTextSync, type Shown } from '../src/block-text-sync.js';
+import {
+  applyChange,
+  rebase,
+  typedChange,
+  type AppliedChange,
+  type AppliedOp,
+  type PageContent,
+  type PageOp,
+} from '../src/page-change.js';
+import { PageChannel } from '../src/page-channel.js';
+import { SaveNotApplied, SaveRefused } from '../src/save.js';
+
+const ID = '10000000-0000-4000-8000-000000000001';
+const OTHER = '10000000-0000-4000-8000-000000000002';
+const NEW = '10000000-0000-4000-8000-000000000003';
+const paragraph = (s: string, pos: string) => ({
+  type: 'paragraph' as const,
+  parent: 'root',
+  pos,
+  props: {},
+  text: { s, marks: [] },
+});
+const content = (text: string): PageContent => ({
+  html: '',
+  meta: { title: 'Page', pageType: 'blocks' },
+  blocks: { [ID]: paragraph(text, 'V'), [OTHER]: paragraph('other', 'W') } as never,
+});
+
+/** The order that the serve's page owner keeps, with the same rules. */
+class Owner {
+  page: PageContent;
+  revision = 1;
+  log: AppliedChange[] = [];
+  writers = new Map<string, number>();
+  tabs = new Set<Tab>();
+  refuse = false;
+  constructor(text: string) {
+    this.page = content(text);
+  }
+  join(tab: Tab, frame: Record<string, unknown>) {
+    const { writer, fresh, from } = frame as { writer: string; fresh: boolean; from: string };
+    const known = this.writers.has(writer) || fresh;
+    if (known && !this.writers.has(writer)) this.writers.set(writer, 0);
+    const missed = this.log.filter(({ revision }) => revision > Number(from));
+    const whole = from === '0' || missed.length !== this.revision - Number(from);
+    this.tabs.add(tab);
+    tab.writer = writer;
+    tab.hear('page-joined', {
+      stored: true,
+      revision: this.revision,
+      last: this.writers.get(writer) ?? 0,
+      known,
+      ...(whole ? { page: this.page } : { missed }),
+    });
+  }
+  change(
+    tab: Tab,
+    { number, base, ops }: { number: number; base: number; ops: readonly PageOp[] },
+  ) {
+    expect(number).toBe(this.writers.get(tab.writer)! + 1);
+    if (this.refuse)
+      return tab.hear('page-refused', { number: String(number), code: 'COLAB_CAPACITY' }, true);
+    for (const theirs of this.log.filter(({ revision }) => revision > base))
+      for (const op of theirs.ops) ({ ops } = rebase(ops, op, tab.writer < (theirs.writer ?? '')));
+    const made = ops.flatMap((op): AppliedOp[] => {
+      if (op.text) return op.text.length ? [{ id: op.id!, text: op.text }] : [];
+      const [set] = (op.edit!.body as { ops: { id: string; set: string; base: string }[] }).ops;
+      const now = this.page.blocks[set!.id]!.text!.s;
+      const { text } = textMerge.merge(set!.base, now, set!.set, 'both');
+      return [
+        {
+          id: set!.id,
+          put: { ...this.page.blocks[set!.id], text: { s: text, marks: [] } },
+          moves: { '': typedChange(now, text) },
+        },
+      ];
+    });
+    const applied = { revision: ++this.revision, writer: tab.writer, number, ops: made };
+    this.writers.set(tab.writer, number);
+    this.log.push(applied);
+    this.page = applyChange(this.page, applied);
+    for (const one of this.tabs) one.hear('page-changed', applied);
+  }
+}
+
+/** A tab as the page has it: the channel, one focused text, its sends in turn, and an editor that
+ * draws a little later than it is told. Both directions of its connection have a delay. */
+class Tab {
+  writer = '';
+  channel = new PageChannel();
+  up: Record<string, unknown>[] = [];
+  down: Record<string, unknown>[] = [];
+  connected = false;
+  writable = true;
+  sync?: BlockTextSync;
+  drawn = '';
+  caret = 0;
+  late = false;
+  queue: Promise<unknown> = Promise.resolve();
+  views = 0;
+  constructor(readonly owner: Owner) {}
+  connect() {
+    this.connected = true;
+    this.channel.connect({
+      send: (type, fields) => this.up.push(JSON.parse(JSON.stringify({ type, ...fields }))),
+      shown: () => {
+        this.views++;
+        const sync = this.sync;
+        if (sync) this.show(sync.remote(this.channel.text(ID)!, this.caret));
+      },
+      writable: () => this.writable,
+      lost: () => {
+        throw new Error('A change had no answer');
+      },
+    });
+  }
+  drop() {
+    this.connected = false;
+    this.owner.tabs.delete(this);
+    this.up = [];
+    this.down = [];
+    this.channel.disconnect();
+  }
+  hear(type: string, value: object, plain = false) {
+    const head = { version: 1, type, space: 's', page: 'p', epoch: 'e' };
+    if (plain) return this.down.push({ ...head, ...value });
+    const raw = bytes(JSON.stringify(value));
+    const size = 32 * 1024;
+    const count = Math.ceil(raw.length / size);
+    for (let index = 0; index < count; index++)
+      this.down.push({
+        ...head,
+        index,
+        count,
+        bytes: encodeBinary(raw.subarray(index * size, (index + 1) * size)),
+      });
+  }
+  focus() {
+    const text = this.channel.text(ID)!;
+    this.sync = new BlockTextSync(ID, text, undefined, this.channel);
+    this.drawn = text;
+    this.caret = [...text].length;
+    this.late = false;
+  }
+  show(shown: Shown) {
+    this.caret = shown.caret;
+    this.late = true;
+  }
+  /** The editor draws the last it was told, as `BlockTextEditor` does. */
+  draw() {
+    if (!this.late) return;
+    this.late = false;
+    const { text, caret } = this.sync!.draw(this.caret)!;
+    this.drawn = text;
+    this.caret = caret;
+  }
+  type(at: number, gone: number, put: string) {
+    const from = [...this.drawn];
+    this.drawn = [...from.slice(0, at), put, ...from.slice(at + gone)].join('');
+    this.sync!.typed(this.drawn);
+    this.caret = at + [...put].length;
+  }
+  send(ops: readonly BlockOp[], sync?: BlockTextSync) {
+    const sent = this.queue.then(() => this.channel.change(ops));
+    const settled = sent.then(
+      () => true,
+      (error: unknown) => {
+        if (!(error instanceof SaveNotApplied || error instanceof SaveRefused)) throw error;
+        return false;
+      },
+    );
+    this.queue = settled;
+    void settled.then((applied) => {
+      if (sync && this.sync === sync) this.show(sync.settled(applied, this.caret));
+    });
+    return settled;
+  }
+  flush() {
+    const op = this.sync?.flush();
+    if (op) void this.send([op], this.sync);
+  }
+  step(up: boolean) {
+    const frame = (up ? this.up : this.down).shift();
+    if (!frame) return false;
+    if (!up) this.channel.receive(frame);
+    else if (frame.type === 'page-join') this.owner.join(this, frame);
+    else this.owner.change(this, frame.change as never);
+    return true;
+  }
+}
+const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+async function settle(tabs: Tab[]) {
+  for (let quiet = 0; quiet < 2;) {
+    let moved = false;
+    for (const tab of tabs) {
+      if (!tab.connected) tab.connect();
+      while (tab.step(true) || tab.step(false)) moved = true;
+      await turn();
+      tab.draw();
+      tab.flush();
+      await turn();
+      if (tab.up.length || tab.down.length) moved = true;
+    }
+    quiet = moved ? 0 : quiet + 1;
+  }
+}
+
+async function open(owner: Owner, count: number) {
+  const tabs = Array.from({ length: count }, () => new Tab(owner));
+  await settle(tabs);
+  for (const tab of tabs) tab.focus();
+  return tabs;
+}
+
+describe('a page of the page store in a tab', () => {
+  it('shows a change at once where it was typed, and everywhere once it is ordered', async () => {
+    const owner = new Owner('one two');
+    const [a, b] = await open(owner, 2);
+    a!.type(3, 0, '!');
+    b!.type(7, 0, '?');
+    a!.flush();
+    b!.flush();
+    await turn();
+    await settle([a!, b!]);
+    expect(owner.page.blocks[ID]!.text!.s).toBe('one! two?');
+    for (const tab of [a!, b!]) {
+      expect(tab.drawn).toBe('one! two?');
+      expect(tab.channel.page).toEqual(owner.page);
+    }
+    // Typing goes out as the letters alone.
+    expect(owner.log.map(({ ops }) => ops)).toEqual([
+      [{ id: ID, text: [{ k: 3 }, { i: '!' }] }],
+      [{ id: ID, text: [{ k: 8 }, { i: '?' }] }],
+    ]);
+  });
+
+  it('keeps a typed letter once when the answer to it is lost', async () => {
+    const owner = new Owner('one');
+    const [a] = await open(owner, 1);
+    a!.type(3, 0, '!');
+    a!.flush();
+    await turn();
+    expect(a!.step(true)).toBe(true);
+    a!.drop();
+    a!.type(4, 0, '?');
+    await settle([a!]);
+    expect([owner.page.blocks[ID]!.text!.s, a!.drawn]).toEqual(['one!?', 'one!?']);
+  });
+
+  it('keeps what was typed when the serve forgot the tab', async () => {
+    const owner = new Owner('one');
+    const [a, b] = await open(owner, 2);
+    a!.type(3, 0, '!');
+    a!.flush();
+    await turn();
+    a!.step(true);
+    a!.drop();
+    a!.type(4, 0, '?');
+    b!.type(0, 0, '>');
+    b!.flush();
+    await turn();
+    b!.step(true);
+    owner.writers.delete(a!.writer);
+    await settle([a!, b!]);
+    expect([owner.page.blocks[ID]!.text!.s, a!.drawn]).toEqual(['>one!?', '>one!?']);
+  });
+
+  it('keeps refused typing in the editor, and the next change goes out', async () => {
+    const owner = new Owner('one');
+    const [a] = await open(owner, 1);
+    owner.refuse = true;
+    a!.type(3, 0, '!');
+    a!.flush();
+    await turn();
+    a!.step(true);
+    a!.step(false);
+    await turn();
+    expect([owner.page.blocks[ID]!.text!.s, a!.sync!.text, a!.sync!.pending]).toEqual([
+      'one',
+      'one!',
+      true,
+    ]);
+    owner.refuse = false;
+    await settle([a!]);
+    expect(owner.page.blocks[ID]!.text!.s).toBe('one!');
+  });
+
+  it('keeps what was typed while away in the editor when the page was archived', async () => {
+    const owner = new Owner('one');
+    const [a] = await open(owner, 1);
+    a!.type(3, 0, '!');
+    a!.flush();
+    await turn();
+    a!.drop();
+    a!.writable = false;
+    a!.connect();
+    const online = a!.channel.online();
+    while (a!.step(true) || a!.step(false));
+    await online;
+    await turn();
+    expect(owner.log).toEqual([]);
+    expect([a!.sync!.text, a!.sync!.pending, a!.sync!.sending]).toEqual(['one!', true, false]);
+    a!.drop();
+    a!.writable = true;
+    await settle([a!]);
+    expect(owner.page.blocks[ID]!.text!.s).toBe('one!');
+  });
+
+  it('never takes a signed block that the page does not have yet for a deleted one', async () => {
+    const [a] = await open(new Owner('one'), 1);
+    const blocks = { ...content('one').blocks, [NEW]: paragraph('new', 'X') } as never;
+    expect(a!.channel.over({ source: '', title: 'Page', blocks })!.blocks).not.toHaveProperty(NEW);
+  });
+
+  it('still knows a block that left', async () => {
+    const owner = new Owner('one');
+    const [a] = await open(owner, 1);
+    owner.log.push({ revision: ++owner.revision, ops: [{ id: OTHER, gone: true }] });
+    owner.page = applyChange(owner.page, owner.log.at(-1)!);
+    a!.hear('page-changed', owner.log.at(-1)!);
+    a!.step(false);
+    const signed = { source: '', title: 'Page', blocks: content('').blocks as never };
+    const { blocks } = a!.channel.over(signed)!;
+    expect(blocks![OTHER]!.deleted).toBeGreaterThan(0);
+    expect(a!.channel.page!.blocks[OTHER]).toBeUndefined();
+  });
+
+  it('never loses or repeats a letter, whatever the order of events', async () => {
+    let seed = 11;
+    const next = (below: number) => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return Math.floor((seed / 2147483648) * below);
+    };
+    const runs = Number(process.env.TMT_COLAB_RANDOM_RUNS ?? 60);
+    for (let run = 0; run < runs; run++) {
+      const owner = new Owner('some text');
+      const tabs = await open(owner, 2 + next(2));
+      let letter = 0x4e00;
+      const typed: string[] = [];
+      for (let step = 0; step < 120; step++) {
+        const tab = tabs[next(tabs.length)]!;
+        const what = next(20);
+        if (what < 8) {
+          const put = String.fromCodePoint(letter++);
+          typed.push(put);
+          tab.type(next([...tab.drawn].length + 1), 0, put);
+        } else if (what < 10) tab.flush();
+        else if (what === 10 && !tab.sync!.sending) {
+          // A split, a paste or an undo: the page's own code changes the text, in a batch that
+          // does not go out as typing.
+          const sync = tab.sync!;
+          const put = String.fromCodePoint(letter++);
+          typed.push(put);
+          const from = [...sync.text];
+          const at = next(from.length + 1);
+          const base = sync.base;
+          sync.put([...from.slice(0, at), put, ...from.slice(at)].join(''));
+          tab.show({ text: sync.text, caret: at + 1, dropped: false, from: '' });
+          sync.flush();
+          void tab.send([sync.operation(sync.text, base)], sync);
+        } else if (what < 12) tab.draw();
+        else if (what < 18) tab.step(next(2) === 0);
+        else if (what === 18 && tab.connected) tab.drop();
+        else if (!tab.connected) tab.connect();
+        if (next(3) === 0) await turn();
+      }
+      await settle(tabs);
+      const text = owner.page.blocks[ID]!.text!.s;
+      const context = `run ${run}`;
+      for (const tab of tabs) {
+        expect([tab.drawn, tab.sync!.text, tab.channel.text(ID)], context).toEqual([
+          text,
+          text,
+          text,
+        ]);
+        expect(tab.channel.page, context).toEqual(owner.page);
+      }
+      expect([...text].filter((one) => one >= '\u4e00').sort(), context).toEqual(typed.sort());
+      expect([...text].filter((one) => one < '\u4e00').join(''), context).toBe('some text');
+    }
+  });
+});

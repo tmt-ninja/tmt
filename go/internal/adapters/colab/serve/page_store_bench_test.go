@@ -37,10 +37,10 @@ func benchPageStore(b *testing.B, s *benchServe) {
 	store, err := pagestore.Open(b.Context(), root, "space", key)
 	must(b, err)
 	defer store.Close()
-	fresh := func() *pageowner.Set { return pageowner.NewSet(store, func(err error) { b.Fatal(err) }) }
+	fresh := func() *pageowner.Set { return pageowner.NewSet(store, s.owner, nil, func(err error) { b.Fatal(err) }) }
 	at := time.Now()
 	set := fresh()
-	set.Follow(b.Context(), id(1), content, func() (bool, error) { return true, nil }, at)
+	set.Follow(b.Context(), id(1), pageowner.Content{Page: content, Newest: func() (bool, error) { return true, nil }}, at)
 	p, err := set.Open(b.Context(), id(1), at)
 	must(b, err)
 	view, _ := p.View()

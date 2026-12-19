@@ -36,6 +36,9 @@ func (s *Server) deviceEvent(ctx context.Context, w http.ResponseWriter, body []
 		changed, err := s.owner.RevokeRemote(ctx, e.ID, e.Grant, uint64(time.Now().UnixMilli()))
 		if err == nil && changed {
 			s.refreshPeers(ctx, e.ID, "")
+			if s.owner.Pages != nil {
+				s.owner.Pages.Remove(ctx, e.ID)
+			}
 		}
 		s.hub.Unlock()
 		s.writer.Unlock()

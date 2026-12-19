@@ -137,22 +137,43 @@ func jobEnvelopes(m colabmodel.Manifest, objects []*colabmodel.ObjectEnvelope) (
 // Publish accepts the batch checked by the page owner outside SQLite. It
 // reauthenticates the exact bytes and rechecks all preparation fences.
 func (s *Store) Publish(ctx context.Context, ring *Keyring, base *PageSnapshot, job colabmodel.SignedJob, packet []byte) ([]byte, Accepted, error) {
-	return s.publish(ctx, ring, base, job, packet, false, nil)
+	return s.publish(ctx, ring, base, job, packet, publication{})
 }
 
 // PublishBatch is Publish for the update that lists a batch's pages. It keeps
 // the request with the outcome, in the transaction that commits the update.
 func (s *Store) PublishBatch(ctx context.Context, ring *Keyring, base *PageSnapshot, job colabmodel.SignedJob, packet []byte, batch Batch) ([]byte, Accepted, error) {
-	return s.publish(ctx, ring, base, job, packet, false, &batch)
+	return s.publish(ctx, ring, base, job, packet, publication{batch: &batch})
 }
 
 // PublishPurge is Publish for a removal of deleted content: it refuses with
 // ErrConflict unless the page still qualifies for collection.
 func (s *Store) PublishPurge(ctx context.Context, ring *Keyring, base *PageSnapshot, job colabmodel.SignedJob, packet []byte) ([]byte, Accepted, error) {
-	return s.publish(ctx, ring, base, job, packet, true, nil)
+	return s.publish(ctx, ring, base, job, packet, publication{collect: true})
 }
 
-func (s *Store) publish(ctx context.Context, ring *Keyring, base *PageSnapshot, job colabmodel.SignedJob, packet []byte, collect bool, batch *Batch) ([]byte, Accepted, error) {
+// PublishWriteBack is Publish for what the page store held before this store
+// did. last ends the page's mark, in the same transaction: nothing newer is
+// only there. It returns the page's content revision with the outcome.
+func (s *Store) PublishWriteBack(ctx context.Context, ring *Keyring, base *PageSnapshot, job colabmodel.SignedJob, packet []byte, last bool) ([]byte, string, error) {
+	back := writeBack{last: last}
+	raw, _, err := s.publish(ctx, ring, base, job, packet, publication{back: &back})
+	return raw, back.content, err
+}
+
+type writeBack struct {
+	last    bool
+	content string
+}
+
+// publication says what a publish does beside appending its updates.
+type publication struct {
+	collect bool
+	batch   *Batch
+	back    *writeBack
+}
+
+func (s *Store) publish(ctx context.Context, ring *Keyring, base *PageSnapshot, job colabmodel.SignedJob, packet []byte, as publication) ([]byte, Accepted, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, 0, err
@@ -174,8 +195,20 @@ func (s *Store) publish(ctx context.Context, ring *Keyring, base *PageSnapshot, 
 	if saved != nil {
 		return saved, Replay, nil
 	}
-	if collect {
+	if as.collect {
 		if err = fenceCollection(ctx, tx, current, base); err != nil {
+			return nil, 0, err
+		}
+	}
+	unwritten, err := isUnwritten(ctx, tx, m.PageID)
+	if err != nil {
+		return nil, 0, err
+	}
+	if as.back != nil {
+		if !unwritten {
+			return nil, 0, ErrConflict
+		}
+		if err = setUnwritten(ctx, tx, m.PageID, false); err != nil {
 			return nil, 0, err
 		}
 	}
@@ -187,7 +220,7 @@ func (s *Store) publish(ctx context.Context, ring *Keyring, base *PageSnapshot, 
 	switch {
 	case !current.Authority.Policy.Writable():
 		out.Code = "COLAB_PAGE_INACTIVE"
-	case !current.same(base) || current.Revision != m.BaseRevision || current.Authority.Citation() != m.Head || strconv.FormatUint(current.Authority.Policy.Epoch, 10) != m.Epoch:
+	case unwritten && as.back == nil && m.Kind == string(Content), !current.same(base) || current.Revision != m.BaseRevision || current.Authority.Citation() != m.Head || strconv.FormatUint(current.Authority.Policy.Epoch, 10) != m.Epoch:
 		out.Code = "COLAB_STALE_BASE"
 	default:
 		err = s.capacity(ctx, tx, m.PageID, charge+65536+len(packet), len(objects)+1)
@@ -222,7 +255,17 @@ func (s *Store) publish(ctx context.Context, ring *Keyring, base *PageSnapshot, 
 			return nil, 0, err
 		}
 	}
-	out.Batch = batch
+	if as.back != nil {
+		if out.Status == "rejected" || !as.back.last {
+			if err = setUnwritten(ctx, tx, m.PageID, true); err != nil {
+				return nil, 0, err
+			}
+		}
+		if as.back.content, err = contentRevision(ctx, tx, current.Authority); err != nil && out.Status != "rejected" {
+			return nil, 0, err
+		}
+	}
+	out.Batch = as.batch
 	raw, err := json.Marshal(out)
 	if err != nil {
 		return nil, 0, err

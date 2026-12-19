@@ -359,6 +359,7 @@ export function LiveStructuredPage({
     !editable,
     !!onAnnotateBlock,
     onCopyBlockLink,
+    binding?.texts,
   );
   settled.current = settle;
   useBlocker({

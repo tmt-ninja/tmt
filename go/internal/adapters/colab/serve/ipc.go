@@ -187,6 +187,7 @@ func (s *Server) commitManagement(ctx context.Context, raw []byte, device string
 	}
 	s.writer.Lock()
 	defer s.writer.Unlock()
+	defer s.pause(m.Page)()
 	s.hub.Lock()
 	defer s.hub.Unlock()
 	if m.Operation == "page.pin" {
@@ -375,6 +376,7 @@ func (s *Server) publish(ctx context.Context, raw []byte) (any, error) {
 	if !ok || digest(chain) != m.Evidence.ChainHash {
 		return nil, colabstore.ErrInvalid
 	}
+	defer s.endTurn(m.PageID)
 	packet, ok := colabmodel.Binary(req.Packet, m.PacketBytes)
 	if !ok {
 		return nil, colabstore.ErrInvalid
@@ -553,7 +555,7 @@ func (s *Server) combineLocal(ctx context.Context, page string) func() {
 // allows it. It returns the view to compact, how many blocks went, and the
 // announcement of the update, which comes before any checkpoint's.
 func (s *Server) purgeDeleted(ctx context.Context, v *page.View) (*page.View, int, func(), error) {
-	p, err := s.owner.PurgeDeleted(ctx, v, s.local, newOperation(), uint64(time.Now().UnixMilli()))
+	p, err := s.owner.PurgeDeleted(ctx, v, s.local, colabmodel.NewGeneratedID(), uint64(time.Now().UnixMilli()))
 	if err != nil || p == nil {
 		return v, 0, func() {}, err
 	}

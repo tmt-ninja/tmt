@@ -17,10 +17,10 @@ type (
 	step  = colabschema.Step
 )
 
-// tab stands for a browser until the next stage has the real one. It is what a
-// browser keeps of a page: the page as the owner stored it, and its own changes
-// that are not in there yet, always moved to fit on top. Every field is saved
-// in the browser before anything is sent, so a reload goes on where it was.
+// tab stands for a browser in this package's random runs; page-channel.ts is
+// the real one. It keeps the page as the owner stored it, and its own changes
+// that are not in there yet, always moved to fit on top. Every field survives
+// a reload, which the real one leaves to its drafts.
 type tab struct {
 	Writer   string
 	Met      bool // the owner has known this writer

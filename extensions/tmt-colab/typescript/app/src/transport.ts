@@ -183,6 +183,8 @@ export interface PageBinding {
    * resolves once the page shows the commit, with the typed hunks a whole-text op could not apply.
    * Throws `SaveRefused` with the serve's code (`COLAB_BLOCK_BAD_AFTER`, …). */
   blocksFit?(ops: readonly BlockOp[]): boolean;
+  /** The exact text of the blocks, on a page of the page store (#8101). */
+  readonly texts?: import('./page-channel.js').OrderedTexts;
   blocks?(ops: readonly BlockOp[], attachments?: attachment.DocumentChange): Promise<BlocksOutcome>;
   /** Metadata writes belong only to the authenticated owner device, independently of Work. */
   canMetadata?(): boolean;

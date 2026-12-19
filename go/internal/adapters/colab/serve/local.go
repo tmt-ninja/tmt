@@ -19,6 +19,11 @@ import (
 
 // ReadLocal opens an existing store without creating or upgrading any state.
 func ReadLocal(ctx context.Context, root, exe string, read func(*page.Owner) error) error {
+	return readLocal(ctx, root, exe, "", read)
+}
+
+// readLocal names the page that the caller is about to write, if any.
+func readLocal(ctx context.Context, root, exe, about string, read func(*page.Owner) error) error {
 	key, err := colabstore.ReadKeyring(root)
 	if err != nil {
 		return err
@@ -35,6 +40,15 @@ func ReadLocal(ctx context.Context, root, exe string, read func(*page.Owner) err
 	defer db.Close()
 	if err = db.RequireCurrentSchema(ctx); err != nil {
 		return err
+	}
+	if unwritten, err := db.Unwritten(ctx); err != nil {
+		return err
+	} else if len(unwritten) > 0 {
+		// Newest text is in the page store only. What comes after this is as new
+		// to this command as any later edit.
+		if err = settleLocal(ctx, root, exe, about); err != nil {
+			return err
+		}
 	}
 	return read(&page.Owner{Key: key, Store: db, Decoder: dec})
 }
@@ -223,7 +237,7 @@ func Publish(ctx context.Context, root, exe, id string, freeze func(*page.Owner,
 		if s != nil {
 			return prepare(s.owner)
 		}
-		return ReadLocal(ctx, root, exe, prepare)
+		return readLocal(ctx, root, exe, id, prepare)
 	}
 	// A write past the page's compressed limit discards the content history
 	// behind the current page, as the native owner does, and is prepared

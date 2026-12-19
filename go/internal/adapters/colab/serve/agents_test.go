@@ -2,6 +2,7 @@ package serve
 
 import (
 	"fmt"
+	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	"os"
 	"testing"
 
@@ -78,7 +79,7 @@ esac
 	if out := sync(); len(out["renamed"].([]object)) != 1 || read(builder).Content["meta"].(object)["title"] != "renamed" {
 		t.Fatal(out)
 	}
-	_, err = Edit(ctx, f.root, f.exe, builder, newOperation(), func(*page.View) (colabdecoder.ContentEdit, error) {
+	_, err = Edit(ctx, f.root, f.exe, builder, colabmodel.NewGeneratedID(), func(*page.View) (colabdecoder.ContentEdit, error) {
 		return colabdecoder.ContentEdit{Structured: object{"kind": "title", "action": "page.title", "body": object{"title": "My page"}}}, nil
 	})
 	must(t, err)

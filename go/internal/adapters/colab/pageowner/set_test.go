@@ -27,12 +27,12 @@ func newFollower(t *testing.T) *follower {
 	pagestore.FastForTests = true
 	defer func() { pagestore.FastForTests = false }()
 	f := &follower{t: t, at: time.UnixMilli(int64(start))}
-	f.Set = NewSet(openStore(t, t.TempDir()+"/data"), func(err error) { f.reports = append(f.reports, err.Error()) })
+	f.Set = NewSet(openStore(t, t.TempDir()+"/data"), alone{}, nil, func(err error) { f.reports = append(f.reports, err.Error()) })
 	return f
 }
 
 func (f *follower) follow(content object) object {
-	return f.Follow(f.t.Context(), pageID, content, func() (bool, error) { return true, nil }, f.at)
+	return f.Follow(f.t.Context(), pageID, Content{Page: content, Newest: func() (bool, error) { return true, nil }}, f.at)
 }
 
 func content(blocks object) object {
@@ -149,7 +149,7 @@ func TestAnOldReadIsNotFollowed(t *testing.T) {
 		func() (bool, error) { return false, nil },
 		func() (bool, error) { return false, errors.New("closed") },
 	} {
-		if got := f.Follow(t.Context(), pageID, old, current, f.at); !reflect.DeepEqual(got, old) {
+		if got := f.Follow(t.Context(), pageID, Content{Page: old, Newest: current}, f.at); !reflect.DeepEqual(got, old) {
 			t.Fatal("another answer")
 		}
 	}

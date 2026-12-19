@@ -24,6 +24,7 @@ import { Catchup } from './catchup.js';
 import { Fold } from './fold.js';
 import type { AdmittedUpdate, JsonValue, OwnRecord, Projection } from './fold-protocol.js';
 import type { PageView } from './transport.js';
+import { PAGE_STORE_PROTOCOL, type PageChannel } from './page-channel.js';
 import { Frames } from './frames.js';
 import {
   RECEIPT_TIMED_OUT,
@@ -94,6 +95,9 @@ function sameValue(a: JsonValue | undefined, b: JsonValue): boolean {
     keys.every((key) => Object.hasOwn(a, key) && sameValue(a[key], b[key]))
   );
 }
+
+const stateOf = (page: Pick<PageView, 'pageType' | 'pageState'>) =>
+  page.pageType === 'shell' ? null : (page.pageState ?? 'todo');
 
 const CHUNK_BYTES = 32 * 1024;
 /** The most one sync frame may hold, either way; the serve's `WS_FRAME_BYTES`. */
@@ -280,6 +284,8 @@ export class Connection {
       retain(state: RetainedFold): void;
       reuseView?(previous: Admission): boolean;
     },
+    /** The page's content where the page store has it; it outlives this connection. */
+    readonly page?: PageChannel,
   ) {
     this.attachmentObjects = new AttachmentObjectChannel(
       (request, deadline, progress) => this.objectRequest(request, deadline, progress),
@@ -304,6 +310,7 @@ export class Connection {
     url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
     const socket = (this.#socket = new WebSocket(admission.registration.syncUrl ?? url, [
       ...protocols,
+      ...(page ? [PAGE_STORE_PROTOCOL] : []),
       'colab-sync-v2-mint-batch',
     ]));
     socket.binaryType = 'arraybuffer';
@@ -494,12 +501,11 @@ export class Connection {
     this.#socket.send(raw);
   }
   #emit(projection: PageView) {
-    this.#projection = {
-      ...projection,
-      state: projection.pageType === 'shell' ? null : (projection.pageState ?? 'todo'),
-    };
+    this.#projection = { ...projection, state: stateOf(projection) };
+    if (this.page?.waits) return;
     this.publish({
       ...this.#projection,
+      ...this.page?.over(projection),
       ownData: this.objects.ownData,
       ownerOnlyContent: this.ownerOnlyContent,
       ownerOnlyWorkBundle: this.ownerOnlyWorkBundle,
@@ -781,7 +787,29 @@ export class Connection {
       this.#pageReply = null;
       clearTimeout(pending.timer);
       pending.resolve(value);
-    } else throw new Error('Unexpected sync message');
+    } else if (frame.type === 'page-ready' && this.page) {
+      exactKeys(frame, ['version', 'type', 'space', 'page', 'epoch', 'on']);
+      requireValue(typeof frame.on === 'boolean');
+      this.page.connect(
+        {
+          send: (type, fields) => this.send(type, fields),
+          shown: () => {
+            if (!this.#stopped) this.#emit(this.#projection);
+          },
+          writable: () => {
+            try {
+              this.admission.validatePage(this.sharing);
+              return true;
+            } catch {
+              return false;
+            }
+          },
+          lost: () => this.close(new Error(REPLY_TIMED_OUT)),
+        },
+        frame.on,
+      );
+    } else if (String(frame.type).startsWith('page-') && this.page) this.page.receive(frame);
+    else throw new Error('Unexpected sync message');
   }
   /** How full the page is, from the serve's own snapshot. Owner devices only. */
   async usage(): Promise<PageUsage> {
@@ -1085,6 +1113,7 @@ export class Connection {
     this.#intentionalClose = error === undefined && !this.#drop;
     error ??= new Error('Page closed');
     this.#stopped = true;
+    this.page?.disconnect();
     this.#objectFetch.abort();
     this.#frames.close();
     this.#catchup.close();
