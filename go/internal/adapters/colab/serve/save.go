@@ -13,6 +13,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 	"sort"
 	"strings"
+	"sync"
 	"unicode/utf8"
 )
 
@@ -115,7 +116,7 @@ func (p *peer) publish(ctx context.Context, f frame, edit colabdecoder.ContentEd
 		return colabstore.ErrInvalid
 	}
 	s := p.server
-	reply := func(result object) error { return p.send(f.scope, f.Type+"result", result) }
+	send := func(result object) error { return p.send(f.scope, f.Type+"result", result) }
 	s.gate.Lock()
 	if s.draining {
 		s.gate.Unlock()
@@ -126,7 +127,7 @@ func (p *peer) publish(ctx context.Context, f frame, edit colabdecoder.ContentEd
 		if sc.scope != f.scope {
 			return colabstore.ErrConflict
 		}
-		return reply(sc.result(f.Operation))
+		return send(sc.result(f.Operation))
 	}
 	pending := pendingSave{scope: f.scope}
 	if f.Type == "work" && f.Action == "subpage.createBatch" {
@@ -135,12 +136,20 @@ func (p *peer) publish(ctx context.Context, f frame, edit colabdecoder.ContentEd
 	s.pending[f.Operation] = pending
 	s.admitted.Add(1)
 	s.gate.Unlock()
-	defer func() {
+	defer s.admitted.Done()
+	// A terminal reply can be observed while broadcast or combining is still
+	// running. Stop masking the recorded outcome before sending that reply.
+	// On failure without a reply, release only our own pending entry.
+	finish := sync.OnceFunc(func() {
 		s.gate.Lock()
 		delete(s.pending, f.Operation)
 		s.gate.Unlock()
-		s.admitted.Done()
-	}()
+	})
+	defer finish()
+	reply := func(result object) error {
+		finish()
+		return send(result)
+	}
 	if concernsOnePage(f) {
 		return p.publishPage(ctx, f, edit, reply)
 	}

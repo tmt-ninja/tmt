@@ -177,16 +177,19 @@ func TestSavedTaskUsesExactRevisionAndRecoversFromLostReply(t *testing.T) {
 		t.Fatal(out)
 	}
 	send(51, before.Revision)
-	if out := receive(t, c, "metadataresult"); out["state"] != "committed" {
-		t.Fatal(out)
+	committed := receive(t, c, "metadataresult")
+	if committed["operationId"] != id(51) || committed["state"] != "committed" {
+		t.Fatal(committed)
 	}
 	c.CloseNow()
 	other := f.dial(t, 2)
 	f.send(t, other, "savestatus", object{"operationId": id(51)})
-	if out := receive(t, other, "saveresult"); out["state"] != "committed" {
-		t.Fatal(out)
-	}
+	status := receive(t, other, "saveresult")
 	after := read()
+	if status["operationId"] != id(51) || status["state"] != "committed" ||
+		status["revision"] != committed["revision"] || status["revision"] != after.Revision {
+		t.Fatalf("receipt %v, status %v, saved revision %s", committed, status, after.Revision)
+	}
 	if after.Content["html"] != strings.Replace(source, `<input type="`, `<input checked type="`, 1) {
 		t.Fatal(after.Content)
 	}
@@ -203,6 +206,28 @@ func TestSavedTaskUsesExactRevisionAndRecoversFromLostReply(t *testing.T) {
 	must(t, json.Unmarshal(f.request(t, "POST", "/api/work-facts", wire(t, object{"pageId": id(1)}), device(t, 2), 200), &facts))
 	if facts.State != "done" || len(facts.Sections) != 2 || facts.Sections[0].ID != "h1" || facts.Sections[0].Done != 2 {
 		t.Fatal(facts)
+	}
+}
+
+func TestSaveStatusIsFinalWhileBroadcastIsBlocked(t *testing.T) {
+	f, _ := lanePage(t)
+	subscriber := f.only(t)
+	writer := f.dial(t, 4)
+	observer := f.dial(t, 4)
+
+	// Hold fan-out after the writer receives its receipt. The observer is
+	// already connected because a new upgrade also needs the broadcast lock.
+	subscriber.series.Lock()
+	defer subscriber.series.Unlock()
+	f.saveText(t, writer, 51, "first", "second")
+	receipt := receive(t, writer, "saveresult")
+	if receipt["operationId"] != id(51) || receipt["state"] != "committed" || receipt["revision"] == nil {
+		t.Fatal(receipt)
+	}
+	f.send(t, observer, "savestatus", object{"operationId": id(51)})
+	status := receive(t, observer, "saveresult")
+	if status["operationId"] != id(51) || status["state"] != "committed" || status["revision"] != receipt["revision"] {
+		t.Fatal(status)
 	}
 }
 
