@@ -78,8 +78,13 @@ func TestPowerCutWrites(t *testing.T) {
 			f.text = fmt.Sprintf("Command %d. %s", n, f.text)
 			_, err = f.edit(v, f.text)
 			check(t, err)
-			_, err = f.Read(t.Context(), id(typedPage)) // the tab hears of it
+			// The command has its answer. The tab hears of the edit only then, as
+			// that writes to the disk too and would hide what is not there yet.
+			texts = append(texts, f.text)
+			confirm()
+			_, err = f.Read(t.Context(), id(typedPage))
 			check(t, err)
+			continue
 		case n%20 == 15: // a block comes and goes, and its trash is removed later
 			v, err := f.Read(t.Context(), id(typedPage))
 			check(t, err)
