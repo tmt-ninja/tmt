@@ -24,6 +24,42 @@ func registrationProof(purpose string, key [32]byte, issued uint64) colabmodel.D
 	return colabmodel.DeviceProof{PublicKey: base64.RawURLEncoding.EncodeToString(key[:]), IssuedAt: issued, Signature: base64.RawURLEncoding.EncodeToString(sig)}
 }
 
+func TestRemotePrincipalDoesNotConferOwnerAccess(t *testing.T) {
+	public := colabmodel.SigningPublicKey([32]byte{9})
+	user := DeviceContext{
+		ID: "00000000-0000-4000-8000-000000000001", Kind: "browser", Origin: "https://team.example",
+		MemberID: "00000000-0000-4000-8000-000000000002", MemberKind: "person", MemberRole: "user",
+		PublicKey: b64(public[:]), Revision: 1,
+	}
+	agent := user
+	agent.Kind, agent.MemberKind = "cli", "agent"
+	owner := user
+	owner.MemberRole, owner.Owner = "owner", true
+	for _, c := range []DeviceContext{user, agent, owner} {
+		if _, err := c.Key(); !c.validMember() || err != ErrDenied {
+			t.Fatalf("wrong principal or owner admission for %s", c.MemberKind)
+		}
+	}
+	for _, change := range []func(*DeviceContext){
+		func(c *DeviceContext) { c.MemberID = "" },
+		func(c *DeviceContext) { c.Revision = 0 },
+		func(c *DeviceContext) { c.PublicKey = "" },
+		func(c *DeviceContext) { c.MemberID = "invalid" },
+		func(c *DeviceContext) { c.MemberKind = "agent" },
+		func(c *DeviceContext) { c.MemberRole = "editor" },
+		func(c *DeviceContext) { c.Owner = true },
+		func(c *DeviceContext) { c.Origin = "http://localhost" },
+		func(c *DeviceContext) { c.Origin = "https://team.example/path" },
+		func(c *DeviceContext) { c.Kind = "cli" },
+	} {
+		c := user
+		change(&c)
+		if c.validMember() {
+			t.Errorf("accepted inconsistent member context for %s", c.ID)
+		}
+	}
+}
+
 // Two tabs of one paired browser register the same device with the same keys
 // at once (#8025). Both requests are queued behind the store's one connection
 // before the clock moves, so a request that judged the winner's certificate

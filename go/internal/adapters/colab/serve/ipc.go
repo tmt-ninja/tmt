@@ -336,6 +336,9 @@ func (s *Server) commitManagement(ctx context.Context, raw []byte, device string
 // owners to reopen on the new epoch instead of resuming their old cursors.
 func (s *Server) refreshPeers(ctx context.Context, revoked, resyncPage string) {
 	for p := range s.peers {
+		if p.lanes.closed.Load() {
+			continue
+		}
 		if revoked != "" && p.device.ID == revoked {
 			p.conn.CloseNow()
 			continue
@@ -577,7 +580,7 @@ func (s *Server) compactPage(ctx context.Context, v *page.View) (object, error) 
 	if err != nil {
 		return nil, err
 	}
-	report, err := s.owner.CompactPage(ctx, v, s.local, s.notifyCheckpoint)
+	report, err := s.owner.CompactPage(ctx, v, s.local, func(cp colabstore.Envelope) { s.notifyCheckpoint(ctx, cp) })
 	if err == nil && purged > 0 {
 		report["purgedBlocks"] = purged
 	}
@@ -596,15 +599,19 @@ func (s *Server) announceCheckpoint(ctx context.Context, sc scope, stream string
 	if !ok || cp.Sequence != seq {
 		return
 	}
-	s.notifyCheckpoint(cp)
+	s.notifyCheckpoint(ctx, cp)
 }
 
 // notifyCheckpoint sends only the signed cut identity under the hub lock.
 // A subscriber learns the contents through verified catch-up.
-func (s *Server) notifyCheckpoint(cp colabstore.Envelope) {
+func (s *Server) notifyCheckpoint(ctx context.Context, cp colabstore.Envelope) {
 	sc := scope{s.Space(), cp.Stream.Page, number(cp.Stream.Epoch)}
 	for q := range s.peers {
 		if q.scope == sc && q.subscribed {
+			if q.device.MemberID != "" && q.admit(ctx, sc) != nil {
+				q.end()
+				continue
+			}
 			if err := q.send(sc, "checkpoint", object{"streamId": cp.Stream.ID, "namespace": string(cp.Namespace), "seq": number(cp.Sequence), "envelopeHash": encode(cp.Hash[:])}); err != nil {
 				q.conn.CloseNow()
 			}
@@ -622,7 +629,7 @@ func (s *Server) announceCheckpoints(ctx context.Context, page, stream string) {
 	}
 	for _, ns := range []colabstore.Namespace{colabstore.Content, colabstore.Own} {
 		if cp, ok := snap.Streams[stream].Checkpoints[ns]; ok {
-			s.notifyCheckpoint(cp)
+			s.notifyCheckpoint(ctx, cp)
 		}
 	}
 }
