@@ -20,7 +20,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
@@ -286,24 +285,4 @@ func replayWrites(log io.ReaderAt, each func(int, loggedWrite) error) error {
 		}
 	}
 	return nil
-}
-
-// TestCommandTime says what one command waits for, on the runner's own disk.
-func TestCommandTime(t *testing.T) {
-	f := newTypist(t)
-	var took []time.Duration
-	for n := range 120 {
-		v, err := f.Read(t.Context(), id(typedPage))
-		check(t, err)
-		p, err := f.PrepareContent(t.Context(), v, f.local, colabmodel.NewGeneratedID(), colabdecoder.ContentEdit{Structured: Object{"kind": "blocks", "action": "block.batch",
-			"body":        Object{"ops": []any{Object{"op": "text", "id": id(firstBlock), "set": fmt.Sprint("Edit ", n), "base": blockText(t, v)}}},
-			"attribution": Object{"writerId": f.local.ID, "timeMs": json.Number("1")}}})
-		check(t, err)
-		start := time.Now()
-		_, _, err = f.Commit(t.Context(), p)
-		took = append(took, time.Since(start))
-		check(t, err)
-	}
-	slices.Sort(took)
-	t.Logf("one command's commit: median %v, p95 %v, most %v", took[60], took[114], took[119])
 }
