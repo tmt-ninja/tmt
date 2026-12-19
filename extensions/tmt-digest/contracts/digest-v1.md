@@ -776,6 +776,10 @@ check = { kind = "none" }
 output = { action = "block", message = "Use the existing CI notification." }
 scope = { seats = ["*"], skipAgentIds = [] }
 
+[rules.poll]
+enabled = true
+trigger = { kind = "hook", tool = "shell", matcher = "polling" }
+
 [rules.report]
 trigger = { kind = "timer", cron = "0 * * * *", zone = "UTC" }
 check = { kind = "script", body = "check-report", timeoutMs = 5000 }
@@ -853,6 +857,41 @@ recent observations using fingerprints. Changed checks without retained evidence
 are unknown. Effect takes revision and windowMs (up to 15 days) and compares
 adjacent before and after windows for affected members. Partial data has no
 delta. Other changes may overlap. These are observed differences.
+
+### Polling observations
+
+The optional `polling` matcher in `rules.poll` defaults to disabled. It requires
+a shell PreToolUse hook, observe mode and check kind `none`. Omit the pattern
+and output. Enforcement, public evaluate, replay and effect are unavailable.
+A seat cannot enable polling while the team rule is disabled. Such a set
+returns `DIGEST_RULE_INVALID`. Once enabled for the team, a seat can opt out
+and later resume the team setting.
+A disabled or out-of-scope polling rule alone installs no hook. A later enable
+may require relaunch. Existing pattern rules keep their own behavior.
+
+Managed Claude and embedded Codex can contribute one observation per rule
+and foreground call. The matcher accepts literal `gh run watch` and
+`gh pr checks --watch` calls. It also recognizes `gh run view`, `gh run list`,
+`gh pr checks` and `gh pr view` in a simple `while true` or `while :` loop
+with optional sleep, or twice identically with a sleep in between. A fresh
+keyed fingerprint compares those two reads within one command. Separate calls,
+complex shell syntax, quoted arguments, background jobs and script contents
+are outside this comparison. No check, wake or permission response is possible.
+
+After Core rechecks the binding, membership and revision, Digest records only
+the team-qualified rule ID, matcher ID, seat, driver, `would_block` decision
+and timestamp in private history. It stores no command, arguments, path, URL
+or output. Session-scoped retries use a keyed local row identifier. Keys and
+fingerprints stay on the machine. ID-less calls count independently. The
+30-day raw history and size limits apply. A busy store, crash or failed proof
+can lose an observation without affecting the call.
+
+`tmt digest rules show poll --team core --json` returns `wouldBlock` across
+retained polling revisions, optionally filtered by seat. `observedActions`
+is null. Zero means no recorded matches and cannot establish coverage.
+`unsupportedDrivers` lists `agy`. Shared Codex remains unsupported.
+`relaunchSeats` conservatively flags applicable launches before the current
+polling revision, even when a previous rule already installed the hook.
 
 ### Timer rules
 

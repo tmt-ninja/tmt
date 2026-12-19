@@ -288,6 +288,43 @@ func TestDigestHookRulesObserveOnlyMatches(t *testing.T) {
 	model.Enabled = new(true)
 	set("model", model)
 	has(false)
+	poll := core.DigestRule{Trigger: core.DigestRuleTrigger{Kind: "hook", Tool: "shell", Matcher: "polling"}}
+	set("off", poll)
+	has(false)
+	for _, viaFile := range []bool{false, true} {
+		q := core.DigestRuleInput{Team: "rules", Id: "off", Seat: string(bindingOwnerID), Enabled: new(true), IfRevision: new(uint64(1)), Reason: "opt in"}
+		if viaFile {
+			q.Rule = &core.DigestRule{Enabled: q.Enabled}
+			q.Enabled = nil
+		}
+		_, err := s.DigestRules(ctx, "set", q, bindingOwnerID, 2851)
+		var failure *core.RequestFailure
+		if !errors.As(err, &failure) || failure.Code != "DIGEST_RULE_INVALID" || !strings.Contains(failure.Message, "team") {
+			t.Fatalf("viaFile=%t: expected team enable guidance, got %v", viaFile, err)
+		}
+	}
+	has(false)
+	if match, err := s.MatchDigestHook(ctx, bindingOwnerID, core.DigestRuleEvent{Kind: "hook", Tool: "shell", Command: "gh run watch 123"}); err != nil || match != nil {
+		t.Fatalf("disabled polling matched: %v %v", match, err)
+	}
+	poll.Enabled = new(true)
+	set("poll", poll)
+	has(true)
+	override := core.DigestRuleInput{Team: "rules", Id: "poll", Seat: string(bindingOwnerID), Enabled: new(false), IfRevision: new(uint64(1)), Reason: "opt out"}
+	if _, err := s.DigestRules(ctx, "set", override, bindingOwnerID, 2851); err != nil {
+		t.Fatal(err)
+	}
+	has(false)
+	override.Enabled = nil
+	override.IfRevision = new(uint64(2))
+	if _, err := s.DigestRules(ctx, "revert", override, bindingOwnerID, 2852); err != nil {
+		t.Fatal(err)
+	}
+	has(true)
+	qPoll := core.DigestRuleInput{Team: "rules", Id: "poll", IfRevision: new(uint64(3)), Event: &core.DigestRuleEvent{Kind: "hook", Tool: "shell", Id: "manual", Command: "gh run watch 1"}}
+	if _, err := s.DigestRules(ctx, "evaluate", qPoll, bindingOwnerID, 2860); err == nil {
+		t.Fatal("polling accepted unverified event")
+	}
 	set("watch", base)
 	has(true)
 	skip := base
@@ -302,7 +339,7 @@ func TestDigestHookRulesObserveOnlyMatches(t *testing.T) {
 		if m == nil || err != nil {
 			return err
 		}
-		return s.ObserveDigestHook(ctx, b, m, 2870)
+		return s.ObserveDigestHook(ctx, b, m, "codex", 2870)
 	}
 	before := roomFixtureCursor(t, s)
 	if err := observe(*binding); err != nil {
@@ -327,6 +364,10 @@ func TestDigestHookRulesObserveOnlyMatches(t *testing.T) {
 	var count int
 	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM digest_rule_events").Scan(&count); err != nil || count != 6 {
 		t.Fatalf("got %d events: %v", count, err)
+	}
+	resultPoll, err := s.DigestRules(ctx, "show", core.DigestRuleInput{Team: "rules", Id: "poll"}, bindingOwnerID, 2890)
+	if err != nil || resultPoll.(map[string]any)["wouldBlock"] != int64(3) {
+		t.Fatalf("polling history: %v %v", resultPoll, err)
 	}
 	for id, action := range map[string]string{"watch": "block", "warn": "warn"} {
 		q := core.DigestRuleInput{Team: "rules", Id: id}
@@ -355,7 +396,7 @@ func TestDigestHookRulesObserveOnlyMatches(t *testing.T) {
 	if len(launch) != 1 {
 		t.Fatalf("expected one launch, got %d", len(launch))
 	}
-	err = s.ObserveDigestHook(ctx, *binding, pending, 2891)
+	err = s.ObserveDigestHook(ctx, *binding, pending, "codex", 2891)
 	var conflict *core.RequestFailure
 	if !errors.As(err, &conflict) || conflict.Code != "DIGEST_RULE_CONFLICT" {
 		t.Fatalf("expected rule conflict, got %v", err)

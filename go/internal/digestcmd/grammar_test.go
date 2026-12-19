@@ -96,6 +96,10 @@ func TestDigestCIWatchExample(t *testing.T) {
 	if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
 		t.Fatal(err)
 	}
+	_, poll, err := settings.ReadRuleFile(path, "poll", "")
+	if err != nil || !poll.Normalize() || !*poll.Enabled || poll.Trigger.Matcher != "polling" || !poll.Matches(core.DigestRuleEvent{Kind: "hook", Tool: "shell", Command: "gh run watch 123"}) {
+		t.Fatalf("invalid polling example %v", err)
+	}
 	_, rule, err := settings.ReadRuleFile(path, "ci", "")
 	if err != nil {
 		t.Fatal(err)

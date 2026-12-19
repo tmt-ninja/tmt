@@ -107,6 +107,12 @@ tmt digest rules effect ci --team core --revision 1 --window 1h --json
 tmt digest usage report --since 1h --json
 ```
 
+For observe-only polling counts, use `trigger = { kind = "hook", tool = "shell", matcher = "polling" }`
+with `enabled = true`, no pattern and no output. Polling defaults off and rejects
+enforcement. Read `wouldBlock` with `tmt digest rules show ID --team core --json`.
+Only managed Claude and embedded Codex can contribute. Agy is unsupported.
+Zero observations do not prove coverage. Replay and effect exclude polling.
+
 Use the returned revision for every edit. New rules observe by default.
 Review would-be actions before setting `--mode enforce`. Revert a seat to team
 settings with `revert ID --seat NAME` or disable the team rule with `revert ID`.

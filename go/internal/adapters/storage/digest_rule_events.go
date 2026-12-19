@@ -37,14 +37,17 @@ func ruleDue(trigger core.DigestRuleTrigger, now uint64) (bool, error) {
 }
 
 func ruleEvidence(r records, team *core.MeetingRoom, seat, actor core.IdentityID, h ruleRevision, op string, q core.DigestRuleInput, now uint64) (any, error) {
+	if op == "dry-run" && q.Rule != nil {
+		h.Document.Rule = *q.Rule
+		h.Document.Overrides = nil
+	}
+	if h.Document.Rule.Trigger.Matcher != "" {
+		return nil, ruleInvalid("Polling observations require a verified hook. Use rules show for counts.")
+	}
 	if op == "effect" {
 		return ruleEffect(r, team, h, q.WindowMs, now)
 	}
 	if op == "dry-run" {
-		if q.Rule != nil {
-			h.Document.Rule = *q.Rule
-			h.Document.Overrides = nil
-		}
 		if err := validRule(&h.Document.Rule, now); err != nil {
 			return nil, err
 		}

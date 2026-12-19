@@ -22,6 +22,7 @@ type DigestRuleTrigger struct {
 	N       int    `json:"n,omitzero" toml:"n"`
 	Event   string `json:"event,omitzero" toml:"event"`
 	Tool    string `json:"tool,omitzero" toml:"tool"`
+	Matcher string `json:"matcher,omitzero" toml:"matcher"`
 	Pattern string `json:"pattern,omitzero" toml:"pattern"`
 }
 
@@ -114,7 +115,7 @@ func (r *DigestRule) Normalize() bool {
 		c.Kind = "nl"
 	}
 	if r.Enabled == nil {
-		on := c.Kind != "nl"
+		on := c.Kind != "nl" && t.Matcher == ""
 		r.Enabled = &on
 	}
 	if c.Kind != "nl" && (c.Model != "" || len(c.Fields) != 0) {
@@ -150,6 +151,9 @@ func (r *DigestRule) Normalize() bool {
 		if t.Event != "PreToolUse" || t.Cron != "" || t.Zone != "" || t.Mode != "" || t.N != 0 || t.Tool == "" && t.Pattern == "" || len(t.Pattern) > 1024 {
 			return false
 		}
+		if t.Matcher != "" {
+			return t.Matcher == "polling" && t.Tool == "shell" && t.Pattern == "" && r.Mode == "observe" && c.Kind == "none" && *o == (DigestRuleOutput{})
+		}
 		if _, err := regexp.Compile(t.Pattern); err != nil {
 			return false
 		}
@@ -158,7 +162,7 @@ func (r *DigestRule) Normalize() bool {
 		}
 		return o.Prompt == "" && slices.Contains([]string{"allow", "warn", "block", "digest"}, o.Action) && (o.Action == "allow" || strings.TrimSpace(o.Message) != "") && len(o.Message) <= 4096
 	}
-	if t.Tool != "" || t.Event != "" || t.Pattern != "" || o.Action != "" || o.Message != "" || strings.TrimSpace(o.Prompt) == "" || len(o.Prompt) > 4096 {
+	if t.Matcher != "" || t.Tool != "" || t.Event != "" || t.Pattern != "" || o.Action != "" || o.Message != "" || strings.TrimSpace(o.Prompt) == "" || len(o.Prompt) > 4096 {
 		return false
 	}
 	if t.Kind == "discipline" && t.Mode == "passive" {
@@ -179,6 +183,9 @@ func (r DigestRule) Matches(e DigestRuleEvent) bool {
 		return false
 	}
 	if t.Kind == "hook" {
+		if t.Matcher != "" {
+			return t.Matcher == "polling" && e.Tool == "shell" && pollingCommand(e.Command)
+		}
 		ok, err := regexp.MatchString(t.Pattern, e.Command)
 		return err == nil && ok && (t.Tool == "" || t.Tool == e.Tool) && (t.Pattern == "" || e.Command != "")
 	}

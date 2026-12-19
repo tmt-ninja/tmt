@@ -33,6 +33,7 @@ var schema string
 type Store struct {
 	db       *sql.DB
 	writable bool
+	wait     time.Duration
 }
 
 func invalid(message string) error { return fmt.Errorf("%w: %s", ErrInvalid, message) }
@@ -44,6 +45,10 @@ func notPrivate() error {
 // Open resolves the Core-reported root, then admits only private descendants.
 // Read-only opening never provisions files or upgrades an existing catalog.
 func Open(ctx context.Context, root string, write bool) (*Store, error) {
+	return openHistory(ctx, root, write, writeWait)
+}
+
+func openHistory(ctx context.Context, root string, write bool, wait time.Duration) (*Store, error) {
 	resolved, err := filepath.EvalSymlinks(root)
 	if err != nil {
 		if !write && errors.Is(err, os.ErrNotExist) {
@@ -82,7 +87,7 @@ func Open(ctx context.Context, root string, write bool) (*Store, error) {
 			_ = db.Close()
 		}
 	}()
-	store := &Store{db: db, writable: write}
+	store := &Store{db: db, writable: write, wait: wait}
 	if err := store.admitCatalog(ctx); err != nil {
 		return nil, err
 	}
@@ -207,7 +212,7 @@ func (s *Store) admitCatalog(ctx context.Context) error {
 		if version < 0 || version > 3 {
 			return invalid("Unsupported history schema")
 		}
-		_, err := conn.ExecContext(ctx, schema+timerSchema+"\nPRAGMA user_version=3")
+		_, err := conn.ExecContext(ctx, schema+timerSchema+pollingSchema+"\nPRAGMA user_version=3")
 		return err
 	}); err != nil {
 		return err
@@ -234,7 +239,7 @@ func (s *Store) write(ctx context.Context, apply func(*sql.Conn) error) error {
 	}
 	defer conn.Close()
 	started := time.Now()
-	if _, err := conn.ExecContext(ctx, "PRAGMA busy_timeout=5000; BEGIN IMMEDIATE"); err != nil {
+	if _, err := conn.ExecContext(ctx, fmt.Sprintf("PRAGMA busy_timeout=%d; BEGIN IMMEDIATE", s.wait.Milliseconds())); err != nil {
 		return err
 	}
 	committed := false
@@ -251,7 +256,7 @@ func (s *Store) write(ctx context.Context, apply func(*sql.Conn) error) error {
 	if err := apply(conn); err != nil {
 		return err
 	}
-	remaining := max(0, (writeWait - time.Since(started)).Milliseconds())
+	remaining := max(0, (s.wait - time.Since(started)).Milliseconds())
 	if _, err := conn.ExecContext(ctx, fmt.Sprintf("PRAGMA busy_timeout=%d", remaining)); err != nil {
 		return err
 	}

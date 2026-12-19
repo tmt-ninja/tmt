@@ -86,5 +86,5 @@ func (app application) observeRuleHook(ctx context.Context, root home.Root, inv 
 	}
 	// A lost observation must leave session learning and the provider's
 	// permission decision untouched, even on a conflict or timeout.
-	_ = store.ObserveDigestHook(ctx, b, match, hookNowMs())
+	_ = store.ObserveDigestHook(ctx, b, match, provider, hookNowMs())
 }

@@ -171,6 +171,8 @@ func TestDigestRulesAcrossAPISessions(t *testing.T) {
 			t.Fatalf("%s: %d %v %s", op, status, err, buf.String())
 		}
 	}
+	call("set", `{"id":"poll","team":"core","ifRevision":0,"reason":"Measure","rule":{"trigger":{"kind":"hook","tool":"shell","matcher":"polling"}}}`, `"enabled":false`)
+	call("show", `{"id":"poll","team":"core"}`, `"unsupportedDrivers":["agy"]`)
 	call("set", `{"id":"ping","team":"core","ifRevision":0,"reason":"Check reminders","rule":{"trigger":{"kind":"discipline","mode":"passive"},"output":{"prompt":"Use notifications."}}}`, `"revision":1`)
 	call("set", `{"id":"ping","team":"core","seat":"owner","ifRevision":1,"reason":"Fewer reminders","rule":{"trigger":{"n":10}}}`, `"trigger.n":"seat"`)
 	call("evaluate", `{"id":"ping","team":"core","ifRevision":2,"event":{"kind":"discipline","id":"m10","count":10}}`, `"wouldAct":"deliver"`)
