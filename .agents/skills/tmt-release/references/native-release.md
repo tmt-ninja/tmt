@@ -478,7 +478,12 @@ rehearsal archive, manifest, installer and a record signed by the throwaway key 
 for an extension the real candidate keeps its bytes, gets a throwaway-signed record, and a rehearsal
 CLI at the driver's published version installs it. The previous release, floor and their real
 signed records (`stageRecord`: the release asset, else `records/<tag>.json.sig`) are staged
-beside their archives and verify with the production key. A source without
+beside their archives and verify with the production key. Starting with CLI
+`5.0.0-alpha.872`, the published source installer must refuse a rehearsal candidate
+with `RELEASE_KEY_UNTRUSTED` naming its exact archive and sidecar key. The proof checks
+that the installation and SQLite remain unchanged, then requires the rehearsal
+bootstrap to authenticate and install that same candidate. Older published installers
+keep their original acceptance or inventory rejection checks. A candidate source without
 `go/internal/adapters/release/local_release.go` has no gate and proves as before. `go.yml`'s
 `release-verify` runs the same rehearsal. Archive-byte checks (`verify-native-artifact.mjs`) stay on
 the real bundle.

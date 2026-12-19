@@ -24,6 +24,11 @@ export function requireMovedInstallerProtocol(
 export function requireLegacyInventoryError(result: {
   error?: { code: string; message: string };
 }): void;
+export function rehearsalSourceRefusal(
+  version: string,
+  rehearsal: boolean,
+  archive: string
+): { error: { code: string; message: string } } | null;
 interface Artifact {
   version: string;
   target: string;
@@ -33,6 +38,7 @@ interface Artifact {
 export function proveSourceBootstrap(input: {
   root: string;
   source: string;
+  rehearsal: boolean;
   current: Artifact;
   previous: Artifact;
   bootstrap: string;
