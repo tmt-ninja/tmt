@@ -21,17 +21,17 @@ const action = readFileSync(
   'utf8'
 );
 const script = action.split('      run: |\n')[1].replace(/^        /gm, '');
-const chromium = readFileSync(
-  path.join(repository, '.github/actions/install-chromium-deps/action.yml'),
+const cached = readFileSync(
+  path.join(repository, '.github/actions/apt-install/cached/action.yml'),
   'utf8'
 );
-const keyScript = chromium
+const keyScript = cached
   .split('      id: debs\n')[1]
   .split('      run: |\n')[1]
   .split('\n    - ')[0]
   .replace(/^        /gm, '')
   .replace('source /etc/os-release', 'source "$OS_RELEASE"');
-const offlineScript = chromium
+const offlineScript = cached
   .split('      id: offline\n')[1]
   .split('      run: |\n')[1]
   .split('\n    - ')[0]
@@ -273,7 +273,7 @@ const download = `${options} ${packages} --download-only zsh binutils musl-tools
 const unpack = `${options} ${packages} --no-download zsh binutils musl-tools`;
 const interrupted = 'E: dpkg was interrupted';
 
-describe('Chromium archive restore', () => {
+describe.each(['chromium', 'shell'])('%s archive restore', (family) => {
   it.each([
     ['24.04', 'amd64', true],
     ['26.04', 'amd64', true],
@@ -293,9 +293,10 @@ describe('Chromium archive restore', () => {
         ARCH: arch,
         OS_RELEASE: release,
         GITHUB_OUTPUT: output,
+        FAMILY: family,
         CACHE_WRITER: 'true',
         RUNNER_TEMP: temp,
-        PACKAGES: 'zsh  xvfb',
+        PACKAGES: family === 'shell' ? 'tmux  zsh' : 'zsh  xvfb',
         ImageVersion: '20261122.9.1',
       },
       encoding: 'utf8',
@@ -303,11 +304,14 @@ describe('Chromium archive restore', () => {
     });
     expect(result.error).toBeUndefined();
     expect(result.status, result.stderr).toBe(0);
-    const digest = createHash('sha256').update('zsh\nxvfb\n').digest('hex');
-    const expected = ['packages=zsh xvfb'];
+    const packages = family === 'shell' ? 'tmux zsh' : 'zsh xvfb';
+    const digest = createHash('sha256')
+      .update(packages.replace(' ', '\n') + '\n')
+      .digest('hex');
+    const expected = [`packages=${packages}`];
     if (supported) {
-      expected.push(`key=chromium-debs-v1-${version}-20261122.9.1-${arch}-${digest}`);
-      expected.push(`capture=${temp}/tmt-chromium-debs-capture`);
+      expected.push(`key=${family}-debs-v1-${version}-20261122.9.1-${arch}-${digest}`);
+      expected.push(`capture=${temp}/tmt-${family}-debs-capture`);
     }
     expect(readFileSync(output, 'utf8').trim().split('\n')).toEqual(expected);
   });
@@ -326,7 +330,7 @@ describe('Chromium archive restore', () => {
     writeFileSync(path.join(capture, 'a.deb'), String(first));
     writeFileSync(path.join(capture, 'b.deb'), String(second));
     writeExecutable(path.join(temp, 'stat'), '#!/bin/sh\ncat "$4"\n', 0o755);
-    const pack = chromium
+    const pack = cached
       .split('      id: pack\n')[1]
       .split('      run: |\n')[1]
       .split('\n    - ')[0]
@@ -334,6 +338,7 @@ describe('Chromium archive restore', () => {
     const run = spawnSync('/bin/bash', ['-e', '-o', 'pipefail', '-c', pack], {
       env: {
         PATH: `${temp}:/usr/bin:/bin:/sbin`,
+        FAMILY: family,
         CAPTURE: capture,
         RUNNER_TEMP: temp,
         GITHUB_OUTPUT: output,
@@ -343,7 +348,7 @@ describe('Chromium archive restore', () => {
     });
     expect(run.status, run.stderr).toBe(0);
     expect(readFileSync(output, 'utf8')).toBe(result === 'ready' ? 'ready=true\n' : '');
-    expect(existsSync(path.join(temp, 'tmt-chromium-debs', 'manifest.sha256'))).toBe(
+    expect(existsSync(path.join(temp, `tmt-${family}-debs`, 'manifest.sha256'))).toBe(
       result === 'ready'
     );
     if (result !== 'ready') expect(run.stdout).toContain('skip save (' + result + ')');
@@ -362,7 +367,7 @@ describe('Chromium archive restore', () => {
   ] as const)('handles a %s before choosing the install path', (scenario, message, calls) => {
     const temp = mkdtempSync(path.join(root, 'chromium-'));
     const tools = path.join(temp, 'bin');
-    const cache = path.join(temp, 'tmt-chromium-debs');
+    const cache = path.join(temp, `tmt-${family}-debs`);
     const output = path.join(temp, 'outputs');
     const log = path.join(temp, 'apt');
     const archive = 'zsh_1_amd64.deb';
@@ -412,10 +417,11 @@ esac
         RUNNER_TEMP: temp,
         GITHUB_OUTPUT: output,
         APT_LOG: log,
+        FAMILY: family,
         CACHE_KEY: scenario === 'unsupported' ? '' : 'test-key',
         RESTORE_OUTCOME: scenario === 'restore-failed' ? 'failure' : 'success',
         EXACT_HIT: scenario === 'miss' ? 'false' : 'true',
-        PACKAGES: 'zsh',
+        PACKAGES: family === 'shell' ? 'tmux zsh' : 'zsh',
         SCENARIO: scenario,
         LC_ALL: 'C',
       },
@@ -424,13 +430,14 @@ esac
     });
     expect(result.error).toBeUndefined();
     expect(result.status, result.stderr).toBe(0);
-    expect(result.stdout).toBe(`chromium-debs: ${message}\n`);
+    expect(result.stdout).toBe(`${family}-debs: ${message}\n`);
     const commands = readFileSync(log, 'utf8').trim().split('\n').filter(Boolean);
     expect(commands).toHaveLength(calls);
     for (const command of commands) {
       expect(command).toContain('Dir::Etc::sourcelist=/dev/null');
       expect(command).toContain('Dir::Etc::sourceparts=-');
       expect(command).toContain(`Dir::Cache::archives=${cache}`);
+      if (family === 'shell') expect(command).toContain('install tmux zsh ');
       expect(command).toContain('--no-download');
       expect(command).toContain(path.join(cache, archive));
     }

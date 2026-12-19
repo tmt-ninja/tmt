@@ -830,6 +830,7 @@ const COLAB_APP_INPUTS = new Set([
   'go/internal/clistyle/theme.go',
   'go/internal/colabcmd/settings.go',
   'extensions/tmt-colab/scripts/page-ui-names.json',
+  '.github/actions/apt-install/cached/action.yml',
   '.github/actions/install-chromium-deps/action.yml',
   '.github/workflows/colab-browser.yml',
 ]);
@@ -945,7 +946,7 @@ const COLAB_SOURCE_ROOTS = [
 const SOURCE_FILE = /\.(?:[cm]?[jt]sx?|mts)$/;
 const SKIPPED_DIRS = new Set(['node_modules', 'dist', 'test-results', 'playwright-report']);
 const LOCAL_USES =
-  /^\s*(?:- )?uses: \.\/(\.github\/(?:actions\/[\w.-]+|workflows\/[\w.-]+\.ya?ml))\s*$/gm;
+  /^\s*(?:- )?uses: \.\/(\.github\/(?:actions(?:\/[\w.-]+)+|workflows\/[\w.-]+\.ya?ml))\s*$/gm;
 const SCRIPT_PATH =
   /(?:\$GITHUB_WORKSPACE\/|\$\{\{ github\.workspace \}\}\/)?((?:[\w.-]+\/)*[\w.-]+\.(?:mjs|cjs|js|sh|py))\b/g;
 const WORKING_DIRECTORY = /^\s*working-directory: (\S+)\s*$/gm;
@@ -1460,6 +1461,7 @@ const BROWSER_UI_INPUTS = new Set([
   '.github/actions/fill-tool-cache/action.yml',
   '.github/actions/setup-node-toolchain/action.yml',
   '.github/actions/apt-install/action.yml',
+  '.github/actions/apt-install/cached/action.yml',
   '.github/actions/install-chromium-deps/action.yml',
   'typescript/scripts/lint-config.mjs',
   'typescript/package.json',
