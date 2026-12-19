@@ -1,6 +1,4 @@
-import { act } from 'react';
 import { onTestFinished, vi } from 'vite-plus/test';
-import type { mountPageList } from './page-list-browser.js';
 
 export function setupPage() {
   const original = { url: location.href, state: history.state, open: window.open };
@@ -36,24 +34,6 @@ export function setupPage() {
     vi.useRealTimers();
     vi.unstubAllGlobals();
   });
-}
-export async function mountList(
-  size: Parameters<typeof mountPageList>[0],
-  path = '/work/list',
-  pinned?: Parameters<typeof mountPageList>[2],
-) {
-  setupPage();
-  const { listNow, mountPageList, unmountPageList } = await import('./page-list-browser.js');
-  vi.setSystemTime(listNow);
-  let router: Awaited<ReturnType<typeof mountPageList>>;
-  onTestFinished(() => {
-    act(unmountPageList);
-    router?.history.destroy();
-  });
-  await act(async () => {
-    router = await mountPageList(size, path, pinned);
-  });
-  return document.querySelector('#list-fixture')!;
 }
 
 export function setupDialog() {

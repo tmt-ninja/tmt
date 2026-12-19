@@ -2,7 +2,8 @@
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, onTestFinished, test, vi } from 'vite-plus/test';
-import { mountList, setupPage } from './page-component.js';
+import { setupPage } from './page-component.js';
+import { mountList } from './page-list-component.js';
 import { ColabSettings } from '../src/colab-settings.js';
 
 vi.mock('../src/design-system.js', () => ({}));

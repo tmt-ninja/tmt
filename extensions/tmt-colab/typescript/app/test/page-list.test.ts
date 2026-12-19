@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { expect, test, vi, onTestFinished } from 'vite-plus/test';
-import { mountList as mount } from './page-component.js';
+import { pageListSpace } from './page-list-browser.js';
+import { mountList as mount } from './page-list-component.js';
 
 vi.mock('../src/design-system.js', () => ({}));
 
@@ -167,7 +168,6 @@ test('the Team tree rolls up all projects and labels the two top-level teams', a
 });
 
 test('the mounted list stores explicit pins as ordered project shortcuts', async () => {
-  const { pageListSpace } = await import('./page-list-browser.js');
   const key = 'tmt-colab-shortcuts-v1:' + pageListSpace;
   const original = localStorage.getItem(key);
   localStorage.removeItem(key);
