@@ -189,13 +189,12 @@ func readUsageAttribution(source *usage.Source, previous *core.UsageCounterState
 	}
 	if attributable && !crediting {
 		switch {
-		case head != nil && head.Done && head.From == previous.Cursor.Offset:
+		case head == nil && previous.Cursor.Offset >= tailFrom,
+			head != nil && head.Done && head.From == previous.Cursor.Offset:
 			if id := previous.Value.ModelID; id != nil && usage.ValidModel(*id) {
 				model = id // the turn open at the cursor keeps its model
 			}
-		case head != nil:
-			attributable, out.reason = false, reasonAttributionBudget
-		case previous.Cursor.Offset < tailFrom:
+		default:
 			attributable, out.reason = false, reasonAttributionBudget
 		}
 	}
