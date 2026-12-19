@@ -1,0 +1,12 @@
+{
+  "slug": "gpt-6-3-astra-usage-cut-200-plan",
+  "title": "Was Astra 6.3 usage cut on the $200 plan?",
+  "date": "2026-12-19",
+  "language": "en",
+  "summary": "Pro 200 covered $21.75 of Astra work per weekly percentage point, 6.3% below a doubling. We compare the local Codex logs with our December 13 reading.",
+  "tags": ["usage", "workflow"],
+  "keyNumber": {
+    "value": "$21.75 / 1% (2.1×)",
+    "label": "Astra on Pro 200 vs the Dec 2 Sol baseline, assuming twice the Pro Lite allowance"
+  }
+}

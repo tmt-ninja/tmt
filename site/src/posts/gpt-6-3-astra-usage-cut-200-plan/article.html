@@ -1,0 +1,241 @@
+<article id="blog-article"><style>
+.post-shell{width:100%;max-width:1160px;padding:40px 32px 76px}
+.post-heading{display:none}
+@media(max-width:899px){.post-shell{max-width:690px;padding:24px 20px 55px}}
+#blog-article{--body:#c9c5bd;--mono:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:16px;line-height:1.68;color:var(--body);overflow-wrap:normal}
+#blog-article .eyebrow::before{content:none}
+#blog-article :not(pre)>code{padding:0;background:transparent;font-size:.92em}
+#blog-article p,#blog-article h1,#blog-article h2,#blog-article h3,#blog-article figure,#blog-article .counts,#blog-article .value{margin:0}
+#blog-article a{color:inherit;text-decoration-color:var(--c-red);text-underline-offset:4px}
+#blog-article a:hover,#blog-article a:focus-visible{color:var(--c-text)}
+#blog-article .barlabel,#blog-article .ledger h3,#blog-article .key span,#blog-article .equation,#blog-article .ticks,#blog-article .timeline figcaption{display:flex;align-items:center}
+#blog-article .equation,#blog-article .ticks,#blog-article .timeline figcaption{justify-content:space-between}
+#blog-article .kicker,#blog-article figcaption,#blog-article .equation,#blog-article .key,#blog-article .ticks,#blog-article .seal span,#blog-article .date,#blog-article .axis,#blog-article .small{font:12px/1.55 var(--mono);color:var(--c-muted)}
+#blog-article .kicker,#blog-article .seal span{font-size:11px;text-transform:uppercase;letter-spacing:.09em}
+#blog-article .eyebrow{color:var(--c-red);margin-bottom:12px}
+#blog-article .hero,#blog-article .spread,#blog-article .means{display:grid;align-items:center;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:5%}
+#blog-article .hero{padding:18px 0 30px}
+#blog-article .hero .eyebrow{margin-bottom:26px}
+#blog-article h1,#blog-article h2,#blog-article h3,#blog-article strong{color:var(--c-text)}
+#blog-article h1{font-weight:800;letter-spacing:-.035em;font-size:clamp(32px,4vw,50px);line-height:1.08;margin-bottom:16px;text-wrap:balance}
+#blog-article h1 em{font-style:normal;color:var(--c-red);white-space:nowrap}
+#blog-article .standfirst{font-size:17px;line-height:1.65}
+#blog-article p{max-width:67ch;text-wrap:pretty}
+#blog-article p+p{margin-top:16px}
+#blog-article .standfirst strong:first-child,#blog-article .copy strong:first-child{background:linear-gradient(transparent 52%,color-mix(in srgb,var(--c-red) 48%,transparent) 52%);padding:0 2px}
+#blog-article .standfirst strong+strong{color:var(--c-red);font-size:1.17em;line-height:1}
+#blog-article .note{position:relative;aspect-ratio:600/330;display:grid;place-items:center;container-type:inline-size;background:var(--c-paper)}
+#blog-article .plate{position:absolute;inset:0;width:100%;height:100%}
+#blog-article .seal{position:relative;text-align:center;display:grid;justify-items:center;gap:1.5cqw}
+#blog-article .seal span{font-size:max(10px,2.7cqw);letter-spacing:.04em;color:var(--body)}
+#blog-article .seal strong{color:var(--c-red);font-size:23cqw;line-height:1;font-weight:750;letter-spacing:-.055em}
+#blog-article .spread,#blog-article .pace,#blog-article .book,#blog-article .method,#blog-article .test,#blog-article .terms{padding:36px 0;border-top:1px solid var(--c-rule)}
+#blog-article .spread{grid-template-columns:minmax(0,4fr) minmax(0,6fr)}
+#blog-article h2{font-size:25px;line-height:1.25;letter-spacing:-.03em;margin-bottom:18px;font-weight:600}
+#blog-article h3{font-size:19px;font-weight:600;letter-spacing:-.02em;line-height:1.3}
+#blog-article .pair{display:grid;grid-template-columns:1fr 1fr;gap:5%}
+#blog-article .pair p+p{margin:0}
+#blog-article .history-note{margin-top:24px;padding-top:20px;border-top:1px solid var(--c-rule);max-width:95ch}
+#blog-article .social{margin:28px auto 10px;max-width:900px}
+#blog-article .social svg{display:block;width:100%;height:auto}
+#blog-article .test>.small{margin:auto;max-width:900px}
+#blog-article figure figcaption{margin-top:0;border-bottom:1px solid var(--c-rule);padding-bottom:12px;margin-bottom:20px;color:var(--body)}
+#blog-article .bar{display:grid;grid-template-columns:155px 1fr 80px;gap:14px;align-items:center;font:14px var(--mono)}
+#blog-article .bar+.bar{margin-top:16px}
+#blog-article .bar strong{text-align:right;font-size:19px}
+#blog-article .bar:has(.C) strong,#blog-article .ledger section:has(.C) .counts>div:nth-child(5) .value{color:var(--c-red)}
+#blog-article .letter{display:inline-grid;place-items:center;color:var(--c-paper);width:23px;height:23px;font:700 14px/1 var(--mono);margin-right:9px}
+#blog-article .A{--color:var(--body)}.B{--color:var(--c-muted)}.C{--color:var(--c-red)}
+#blog-article .letter,#blog-article .fill{background:var(--color)}
+#blog-article .letter.B{border-radius:50%}
+#blog-article .letter.C{clip-path:polygon(0 0,100% 0,100% 73%,73% 100%,0 100%)}
+#blog-article .track{background:var(--c-accent-soft);height:24px}
+#blog-article .fill{height:100%}
+#blog-article .equation{margin:21px 0 13px;border-top:1px solid var(--c-rule);padding-top:14px;color:var(--body);font-size:13px}
+#blog-article .pace>p,#blog-article .book>p:not(.small){max-width:73ch}
+#blog-article .timeline{margin:30px 0 24px;--height:185px}
+#blog-article .timeline figcaption{margin:0}
+#blog-article .timeline figcaption span{color:var(--c-muted)}
+#blog-article .history{position:relative;margin-left:43px;padding-top:55px}
+#blog-article .key{display:flex;position:absolute;top:12px;left:0;right:0}
+#blog-article .key span{color:var(--color);gap:12px;border-left:1px solid;padding-left:9px;position:relative}
+#blog-article .key span:after{content:"";position:absolute;border-left:1px dashed;opacity:.5;top:100%;left:-1px;height:calc(var(--height) + 24px)}
+#blog-article .key i{font-style:normal}
+#blog-article .history svg{width:100%;height:var(--height);display:block;border-bottom:1px solid var(--c-rule);background:linear-gradient(to bottom,transparent 11.11%,var(--c-rule) 11.11% calc(11.11% + 1px),transparent calc(11.11% + 1px) 55.55%,var(--c-rule) 55.55% calc(55.55% + 1px),transparent calc(55.55% + 1px))}
+#blog-article .history g{fill:var(--color)}
+#blog-article .axis{position:absolute;left:-42px;line-height:1;transform:translateY(50%)}
+#blog-article .hi{bottom:calc(var(--height)*8/9)}.mid{bottom:calc(var(--height)*4/9)}.low{bottom:0}
+#blog-article .ticks{margin:9px 0 12px 43px}
+#blog-article .means{grid-template-columns:30% 65%;border-top:1px solid var(--c-rule);padding-top:24px}
+#blog-article .means .bar+.bar{margin-top:10px}
+#blog-article .ledger,#blog-article .notes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3.6%;margin:28px 0 18px}
+#blog-article .ledger section,#blog-article .notes>div{border-top:1px solid var(--c-rule);padding-top:16px}
+#blog-article .date span{float:right;color:var(--c-text)}
+#blog-article .date{margin:10px 0 16px}
+#blog-article .ledger .counts>div{display:flex;justify-content:space-between;align-items:baseline;border-top:1px solid var(--c-rule);padding:7px 0;font-size:14px}
+#blog-article .value{font:14px var(--mono)}
+#blog-article .ledger .counts>div:nth-child(5),#blog-article .ledger .counts>div:nth-child(5) .value{font-weight:700}
+#blog-article .book p.small{max-width:105ch}
+#blog-article .notes h3{margin-bottom:12px}
+#blog-article .notes p{font-size:15px}
+#blog-article code{white-space:nowrap;font:.92em var(--mono)}
+@media(max-width:1100px){
+#blog-article .ledger,#blog-article .notes{gap:2%}
+#blog-article .value,#blog-article .date{font-size:12px}
+#blog-article .bar{grid-template-columns:145px 1fr 70px;gap:10px;font-size:13px}
+#blog-article .bar strong{font-size:17px}
+}
+@media(min-width:900px) and (max-width:1070px),(max-width:359px){#blog-article .date span{display:block;float:none}}
+@media(max-width:899px){
+#blog-article .ledger,#blog-article .notes{grid-template-columns:1fr;gap:24px}
+#blog-article .hero,#blog-article .spread,#blog-article .means{grid-template-columns:minmax(0,1fr);gap:22px}
+#blog-article .hero{padding-bottom:24px}
+#blog-article .note{width:100%;max-width:490px;margin:auto}
+#blog-article .spread,#blog-article .pace,#blog-article .book,#blog-article .method,#blog-article .test,#blog-article .terms{padding:26px 0}
+#blog-article h2{font-size:23px}
+#blog-article .standfirst{font-size:16px}
+#blog-article .means h3 br{display:none}
+#blog-article .means{gap:14px}
+#blog-article .key i{display:none}
+#blog-article .notes{margin-bottom:0}
+#blog-article .pair{display:block}
+#blog-article .pair p+p{margin-top:16px}
+}
+@media(max-width:580px){
+#blog-article .small,#blog-article figcaption,#blog-article .key,#blog-article .ticks,#blog-article .axis{font-size:11px}
+#blog-article .bar{grid-template-columns:1fr auto;gap:7px}
+#blog-article .bar strong{grid-area:1/2}
+#blog-article .track{grid-column:1/-1;height:17px}
+#blog-article .equation{font-size:12px;flex-wrap:wrap;gap:8px}
+#blog-article .timeline{--height:125px;margin-top:25px}
+#blog-article .history,#blog-article .ticks{margin-left:31px}
+#blog-article .axis{left:-31px}
+#blog-article .means .bar+.bar{margin-top:15px}
+#blog-article .date{font-size:11px}
+#blog-article .value{font-size:13px}
+#blog-article .test{margin-inline:-16px;border:0;position:relative}
+#blog-article .test:before{content:"";position:absolute;inset:0 16px auto;border-top:1px solid var(--c-rule)}
+#blog-article .test>:not(.social){margin-inline:16px}
+}
+</style>
+<div class="hero">
+<div><div class="kicker eyebrow">TMT Journal &nbsp; / &nbsp; <span>19 Dec 2026</span><br>GPT-6.3 Astra &nbsp; / &nbsp; Dec 12–18</div>
+<h1>Was Astra 6.3 <em>usage cut</em> on the $200 plan?</h1>
+<p class="standfirst"><strong>We can’t tell.</strong> On Pro 200, each percentage point of the weekly limit covered <strong>$21.75</strong> of Astra work at API prices. That’s 6.3% below the $23.22 we’d expect if doubling the price doubled the allowance. We changed plans, so we can’t isolate a change in Astra itself.</p></div>
+<figure class="note"><svg viewBox="0 0 600 330" aria-hidden="true" class="plate">
+    <g fill="none" stroke="var(--c-red)" stroke-width="1" style="opacity:.72"><path d="M17 165A283 138 0 1 0 583 165A283 138 0 1 0 17 165Z" style="transform-origin:300px 165px;transform:rotate(-18.85deg)"></path><path d="M17 165A283 138 0 1 0 583 165A283 138 0 1 0 17 165Z" style="transform-origin:300px 165px;transform:rotate(-17.55deg)"></path><path d="M17 165A283 138 0 1 0 583 165A283 138 0 1 0 17 165Z" style="transform-origin:300px 165px;transform:rotate(-16.25deg)"></path><path d="M17 165A283 138 0 1 0 583 165A283 138 0 1 0 17 165Z" style="transform-origin:300px 165px;transform:rotate(-14.950000000000001deg)"></path><path d="M17 165A283 138 0 1 0 583 165A283 138 0 1 0 17 165Z" style="transform-origin:300px 165px;transform:rotate(-13.65deg)"></path><path d="M17 165A283 138 0 1 0 583 165A283 138 0 1 0 17 165Z" style="transform-origin:300px 165px;transform:rotate(-12.35deg)"></path><path d="M17 165A283 138 0 1 0 583 165A283 138 0 1 0 17 165Z" style="transform-origin:300px 165px;transform:rotate(-11.05deg)"></path><path d="M17 165A283 138 0 1 0 583 165A283 138 0 1 0 17 165Z" style="transform-origin:300px 165px;transform:rotate(-9.75deg)"></path><path d="M17 165A283 138 0 1 0 583 165A283 138 0 1 0 17 165Z" style="transform-origin:300px 165px;transform:rotate(-8.450000000000001deg)"></path><path d="M17 165A283 138 0 1 0 583 165A283 138 0 1 0 17 165Z" style="transform-origin:300px 165px;transform:rotate(-7.15deg)"></path><path d="M17 165A283 138 0 1 0 583 165A283 138 0 1 0 17 165Z" style="transform-origin:300px 165px;transform:rotate(-5.8500000000000005deg)"></path><path d="M17 165A283 138 0 1 0 583 165A283 138 0 1 0 17 165Z" style="transform-origin:300px 165px;transform:rotate(-4.55deg)"></path><path d="M17 165A283 138 0 1 0 583 165A283 138 0 1 0 17 165Z" style="transform-origin:300px 165px;transform:rotate(-3.25deg)"></path><path d="M17 165A283 138 0 1 0 583 165A283 138 0 1 0 17 165Z" style="transform-origin:300px 165px;transform:rotate(-1.9500000000000002deg)"></path><path d="M17 165A283 138 0 1 0 583 165A283 138 0 1 0 17 165Z" style="transform-origin:300px 165px;transform:rotate(-0.65deg)"></path><path d="M17 165A283 138 0 1 0 583 165A283 138 0 1 0 17 165Z" style="transform-origin:300px 165px;transform:rotate(0.65deg)"></path><path d="M17 165A283 138 0 1 0 583 165A283 138 0 1 0 17 165Z" style="transform-origin:300px 165px;transform:rotate(1.9500000000000002deg)"></path><path d="M17 165A283 138 0 1 0 583 165A283 138 0 1 0 17 165Z" style="transform-origin:300px 165px;transform:rotate(3.25deg)"></path><path d="M17 165A283 138 0 1 0 583 165A283 138 0 1 0 17 165Z" style="transform-origin:300px 165px;transform:rotate(4.55deg)"></path><path d="M17 165A283 138 0 1 0 583 165A283 138 0 1 0 17 165Z" style="transform-origin:300px 165px;transform:rotate(5.8500000000000005deg)"></path><path d="M17 165A283 138 0 1 0 583 165A283 138 0 1 0 17 165Z" style="transform-origin:300px 165px;transform:rotate(7.15deg)"></path><path d="M17 165A283 138 0 1 0 583 165A283 138 0 1 0 17 165Z" style="transform-origin:300px 165px;transform:rotate(8.450000000000001deg)"></path><path d="M17 165A283 138 0 1 0 583 165A283 138 0 1 0 17 165Z" style="transform-origin:300px 165px;transform:rotate(9.75deg)"></path><path d="M17 165A283 138 0 1 0 583 165A283 138 0 1 0 17 165Z" style="transform-origin:300px 165px;transform:rotate(11.05deg)"></path><path d="M17 165A283 138 0 1 0 583 165A283 138 0 1 0 17 165Z" style="transform-origin:300px 165px;transform:rotate(12.35deg)"></path><path d="M17 165A283 138 0 1 0 583 165A283 138 0 1 0 17 165Z" style="transform-origin:300px 165px;transform:rotate(13.65deg)"></path><path d="M17 165A283 138 0 1 0 583 165A283 138 0 1 0 17 165Z" style="transform-origin:300px 165px;transform:rotate(14.950000000000001deg)"></path><path d="M17 165A283 138 0 1 0 583 165A283 138 0 1 0 17 165Z" style="transform-origin:300px 165px;transform:rotate(16.25deg)"></path><path d="M17 165A283 138 0 1 0 583 165A283 138 0 1 0 17 165Z" style="transform-origin:300px 165px;transform:rotate(17.55deg)"></path><path d="M17 165A283 138 0 1 0 583 165A283 138 0 1 0 17 165Z" style="transform-origin:300px 165px;transform:rotate(18.85deg)"></path></g></svg>
+<div class="seal"><span>Below the 2× estimate</span><strong>6.3%</strong><span>Dec 18 &nbsp; / &nbsp; Pro 200</span></div>
+</figure>
+</div>
+<section class="test">
+<div class="kicker eyebrow">The release comparison</div>
+<h2>Where the 2.2× came from</h2>
+<div class="pair">
+<p>In <a href="https://tmt.ninja/blog/posts/gpt-6-3-astra-first-34-hours/">our first 34 hours</a>, we logged $580.69 of Astra 6.3 usage at API prices. We used 50% of the $100 plan’s weekly limit. That works out to <strong>$11.61 per percentage point</strong>. Divide by <a href="https://tmt.ninja/blog/posts/what-one-percent-buys-two-reset-weeks/">$5.30 for Sol 6.2 on Dec 2</a> and you get 2.2×.</p>
+<p>For the same comparison on the $200 plan, we divided our new reading by two, then by $5.30. That gives <strong>2.1×</strong>. The division assumes twice the allowance. Without it, the raw figure is 4.1× the $100 Sol baseline and includes the change of plan.</p>
+</div>
+<figure class="social"><svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" role="img" aria-label="Astra 6.3 relative to the December 2 Sol baseline. Release 2.2 times. Audit 2.1 times assuming twice the allowance. A cut cannot be confirmed." style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;color:#f2efe9" fill="#f2efe9">
+    <rect width="1200" height="630" fill="#0a0a0a"></rect>
+    <path d="M0 0H1200V9H0Z" fill="#e2452c"></path>
+    <text x="70" y="86" style="font-size:59px;font-weight:700;letter-spacing:-2px">Was Astra 6.3 </text><text x="430.4" y="86" fill="#e2452c" style="font-size:59px;font-weight:700;letter-spacing:-2px">usage cut?</text>
+    <text x="72" y="135" fill="#c9c5bd" style="font-size:30px">API value per 1% vs Dec 2 Sol ($5.30) · assumes 2× on Pro 200</text>
+    <path d="M72 161H1128M600 184V423M72 535H1128" stroke="#262626" stroke-width="2"></path>
+    <g style="transform:translate(72px,0px)">
+        <text y="207" fill="#c9c5bd" style="font-size:26px;letter-spacing:2px">DEC 13   /   $100 PLAN</text>
+        <text y="326" fill="#f2efe9" style="font-size:124px;font-weight:650;letter-spacing:-6px">2.2×</text>
+        <rect y="351" width="492" height="22" fill="#1a1a1a"></rect>
+        <rect y="351" width="449.0660" height="22" fill="#f2efe9"></rect>
+        <text y="418" style="font-size:30px">$11.61 per point</text></g>
+    <g style="transform:translate(636px,0px)">
+        <text y="207" fill="#c9c5bd" style="font-size:26px;letter-spacing:2px">DEC 18   /   $200 PLAN</text>
+        <text y="326" fill="#e2452c" style="font-size:124px;font-weight:650;letter-spacing:-6px">2.1×</text>
+        <rect y="351" width="492" height="22" fill="#1a1a1a"></rect>
+        <rect y="351" width="420.6560" height="22" fill="#e2452c"></rect>
+        <text y="418" style="font-size:30px">$21.75 per point ÷ 2</text></g>
+    <text x="72" y="498" fill="#e2452c" style="font-size:40px;font-weight:600;letter-spacing:-1px">6.3% below a doubling.</text><text x="474" y="498" style="font-size:40px;font-weight:600;letter-spacing:-1px"> We can’t confirm a cut.</text>
+    <g style="transform:translate(78px,558px) scale(.04)"><path fill="currentColor" d="M 10 351 C 33 245 82 143 160 89 C 213 52 275 12 319 11 C 403 9 536 78 622 207 L 459 144 C 518 217 548 282 558 325 C 578 410 504 440 396 476 C 301 507 189 543 119 573 C 217 570 317 531 414 497 C 505 465 616 425 716 416 L 639 552 C 550 550 468 574 414 612 C 518 585 646 631 711 746 C 611 694 506 680 404 690 C 300 701 198 713 117 697 C 35 682 0 638 20 576 C 27 549 38 529 60 506 C 17 478 -1 445 5 407 C 6 389 8 370 10 351 Z M 100 345 C 100 273 186 234 290 234 C 394 234 480 273 480 345 C 480 417 394 456 290 456 C 186 456 100 417 100 345 Z" style="fill-rule:evenodd"></path><path d="M 219 312 L 283 353 L 219 394 M 314 392 H 382" fill="none" stroke="currentColor" stroke-width="27" style="stroke-linecap:round;stroke-linejoin:round"></path></g><text x="122" y="582" style="font-size:23px;font-weight:700">tmt</text><text x="166" y="582" fill="#8f8b84" style="font-size:23px;font-weight:400">  ~/journal</text>
+    <rect x="275" y="562" width="12" height="23" fill="#e2452c"></rect>
+    <text x="1128" y="582" fill="#e2452c" style="text-anchor:end;font-size:23px">tmt.ninja/blog</text></svg></figure>
+<p class="small">We rounded the ratios to one decimal place. To check the gap, compare 2 × $11.61 = $23.22 with our measured $1,457.32 ÷ 67 = $21.75 per point.</p>
+</section>
+<div class="spread">
+<div class="copy">
+<div class="kicker eyebrow">The weekly limit</div>
+<h2>Could rounding explain it?</h2>
+<p><strong>No.</strong> If the meter rounds to the nearest point, the launch reading implies $23.00–$23.46 after doubling. Our $200 reading gives $21.59–$21.91. Those ranges don’t overlap.</p>
+<p>We have high confidence in the local totals and low confidence that the gap signals a cut. Other models share the meter, and usage on other machines is unavailable. To settle it, we’d need comparable Astra-only runs on the same tier at the same speed, before and after, with all usage accounted for.</p>
+</div>
+<figure class="chart">
+<figcaption>Full audit · API dollars per point</figcaption>
+<div class="bar"><span class="barlabel"><b class="letter A">A</b>$100 Pro Lite</span>
+    <div class="track" aria-hidden="true"><div class="fill A" style="width:46.02871%"></div></div>
+    <strong>$11.51</strong></div>
+<div class="bar"><span class="barlabel"><b class="letter C">C</b>$200 Pro</span>
+    <div class="track" aria-hidden="true"><div class="fill C" style="width:87.00397%"></div></div>
+    <strong>$21.75</strong></div>
+<div class="equation"><span>A &nbsp; $678.92 ÷ 59</span><span>C &nbsp; $1,457.32 ÷ 67</span></div>
+<p class="small">Extending the $100 window from launch to the upgrade puts A at $11.51 per point. C covered <strong>1.89×</strong> that much. We use the earlier $11.61 for the release comparison above.</p>
+</figure>
+</div>
+<section class="terms">
+<div class="kicker eyebrow">What OpenAI says</div>
+<h2>Three times what?</h2>
+<div class="pair">
+<p><a href="https://help.openai.com/en/articles/9793128-about-chatgpt-pro-tiers">OpenAI’s plan guide</a> says Pro 200 includes more weekly usage than Pro 100, the tier we called Pro Lite. It gives no exact multiple. We use 2× as a benchmark because the price doubled.</p>
+<p>The <a href="https://openai.com/index/introducing-gpt-6-3-astra/">launch announcement</a> compared Astra 6.3 with Astra 6.2. <a href="https://help.openai.com/en/articles/20001354-choosing-a-model-in-chatgpt">OpenAI still describes about 3× included usage</a> on the same plan at Standard speed. Our Sol comparison answers a different question.</p>
+</div>
+<p class="history-note">For context, <a href="https://tmt.ninja/blog/posts/what-one-percent-buys-after-october/">our October and November Pro 200 runs</a> ranged from $7.40 to at most $10.65 per point. The high end includes paid credits. The Dec 18 reading of $21.75 is 2.04–2.94× that range. On Pro Lite, we saw about $6.60 on Nov 18 and $5.30 on Dec 2. Those weeks used different models.</p>
+</section>
+<section class="pace">
+<div class="kicker eyebrow">The pace of work</div>
+<h2>The busiest stretch was the shortest.</h2>
+<p>In the 19.72 hours from our estimated upgrade time to the reset, our agents averaged <strong>$28.14 an hour</strong>. After the reset they settled back to $16.22, about 7.5% above the original pace. Quiet hours count in every average.</p>
+<figure class="timeline">
+<figcaption>Astra usage at API prices <span>USD per hour</span></figcaption>
+<div class="history"><div class="key"><span class="A" style="width:29.103488%"><b>A</b><i>44.98 h</i></span><span class="B" style="width:12.757152%"><b>B</b><i>19.72 h</i></span><span class="C" style="width:58.139360%"><b>C</b><i>89.86 h</i></span></div>
+    <svg role="img" aria-label="Hourly API value, in order from A to C. The highest hour in B reached $81.74.">
+    <g class="A"><rect x="0.000000000%" y="84.565555556%" width="0.530559389%" height="15.434444444%"></rect><rect x="0.647023645%" y="72.177222222%" width="0.530559389%" height="27.822777778%"></rect><rect x="1.294047290%" y="71.410555556%" width="0.530559389%" height="28.589444444%"></rect><rect x="1.941070935%" y="91.565000000%" width="0.530559389%" height="8.435000000%"></rect><rect x="2.588094580%" y="76.242222222%" width="0.530559389%" height="23.757777778%"></rect><rect x="3.235118225%" y="74.487222222%" width="0.530559389%" height="25.512777778%"></rect><rect x="3.882141870%" y="68.259444444%" width="0.530559389%" height="31.740555556%"></rect><rect x="4.529165515%" y="57.175555556%" width="0.530559389%" height="42.824444444%"></rect><rect x="5.176189160%" y="77.456666667%" width="0.530559389%" height="22.543333333%"></rect><rect x="5.823212805%" y="59.257777778%" width="0.530559389%" height="40.742222222%"></rect><rect x="6.470236450%" y="77.812777778%" width="0.530559389%" height="22.187222222%"></rect><rect x="7.117260095%" y="88.392222222%" width="0.530559389%" height="11.607777778%"></rect><rect x="7.764283740%" y="91.511111111%" width="0.530559389%" height="8.488888889%"></rect><rect x="8.411307385%" y="92.315555556%" width="0.530559389%" height="7.684444444%"></rect><rect x="9.058331030%" y="96.661666667%" width="0.530559389%" height="3.338333333%"></rect><rect x="9.705354675%" y="89.303888889%" width="0.530559389%" height="10.696111111%"></rect><rect x="10.352378320%" y="96.698888889%" width="0.530559389%" height="3.301111111%"></rect><rect x="10.999401965%" y="92.649444444%" width="0.530559389%" height="7.350555556%"></rect><rect x="11.646425610%" y="88.163888889%" width="0.530559389%" height="11.836111111%"></rect><rect x="12.293449255%" y="100.000000000%" width="0.530559389%" height="0.000000000%"></rect><rect x="12.940472900%" y="98.469444444%" width="0.530559389%" height="1.530555556%"></rect><rect x="13.587496545%" y="99.743888889%" width="0.530559389%" height="0.256111111%"></rect><rect x="14.234520190%" y="59.020555556%" width="0.530559389%" height="40.979444444%"></rect><rect x="14.881543835%" y="83.368888889%" width="0.530559389%" height="16.631111111%"></rect><rect x="15.528567480%" y="72.127777778%" width="0.530559389%" height="27.872222222%"></rect><rect x="16.175591125%" y="71.933333333%" width="0.530559389%" height="28.066666667%"></rect><rect x="16.822614770%" y="65.248333333%" width="0.530559389%" height="34.751666667%"></rect><rect x="17.469638415%" y="66.944444444%" width="0.530559389%" height="33.055555556%"></rect><rect x="18.116662060%" y="77.299444444%" width="0.530559389%" height="22.700555556%"></rect><rect x="18.763685705%" y="63.373333333%" width="0.530559389%" height="36.626666667%"></rect><rect x="19.410709351%" y="79.446111111%" width="0.530559389%" height="20.553888889%"></rect><rect x="20.057732996%" y="93.135000000%" width="0.530559389%" height="6.865000000%"></rect><rect x="20.704756641%" y="98.078888889%" width="0.530559389%" height="1.921111111%"></rect><rect x="21.351780286%" y="75.275000000%" width="0.530559389%" height="24.725000000%"></rect><rect x="21.998803931%" y="64.106111111%" width="0.530559389%" height="35.893888889%"></rect><rect x="22.645827576%" y="83.038333333%" width="0.530559389%" height="16.961666667%"></rect><rect x="23.292851221%" y="71.485000000%" width="0.530559389%" height="28.515000000%"></rect><rect x="23.939874866%" y="81.517777778%" width="0.530559389%" height="18.482222222%"></rect><rect x="24.586898511%" y="95.922222222%" width="0.530559389%" height="4.077777778%"></rect><rect x="25.233922156%" y="100.000000000%" width="0.530559389%" height="0.000000000%"></rect><rect x="25.880945801%" y="100.000000000%" width="0.530559389%" height="0.000000000%"></rect><rect x="26.527969446%" y="100.000000000%" width="0.530559389%" height="0.000000000%"></rect><rect x="27.174993091%" y="100.000000000%" width="0.530559389%" height="0.000000000%"></rect><rect x="27.822016736%" y="100.000000000%" width="0.530559389%" height="0.000000000%"></rect><rect x="28.469040381%" y="100.000000000%" width="0.520207011%" height="0.000000000%"></rect></g><g class="B"><rect x="29.103493281%" y="74.273333333%" width="0.530559389%" height="25.726666667%"></rect><rect x="29.750516926%" y="61.573888889%" width="0.530559389%" height="38.426111111%"></rect><rect x="30.397540571%" y="55.696111111%" width="0.530559389%" height="44.303888889%"></rect><rect x="31.044564216%" y="58.991666667%" width="0.530559389%" height="41.008333333%"></rect><rect x="31.691587861%" y="67.215555556%" width="0.530559389%" height="32.784444444%"></rect><rect x="32.338611506%" y="66.944444444%" width="0.530559389%" height="33.055555556%"></rect><rect x="32.985635151%" y="63.807222222%" width="0.530559389%" height="36.192777778%"></rect><rect x="33.632658796%" y="43.703888889%" width="0.530559389%" height="56.296111111%"></rect><rect x="34.279682441%" y="9.181666667%" width="0.530559389%" height="90.818333333%"></rect><rect x="34.926706086%" y="60.798333333%" width="0.530559389%" height="39.201666667%"></rect><rect x="35.573729731%" y="42.507777778%" width="0.530559389%" height="57.492222222%"></rect><rect x="36.220753376%" y="66.995555556%" width="0.530559389%" height="33.004444444%"></rect><rect x="36.867777021%" y="29.582777778%" width="0.530559389%" height="70.417222222%"></rect><rect x="37.514800666%" y="88.731111111%" width="0.530559389%" height="11.268888889%"></rect><rect x="38.161824311%" y="99.575555556%" width="0.530559389%" height="0.424444444%"></rect><rect x="38.808847956%" y="100.000000000%" width="0.530559389%" height="0.000000000%"></rect><rect x="39.455871601%" y="100.000000000%" width="0.530559389%" height="0.000000000%"></rect><rect x="40.102895246%" y="100.000000000%" width="0.530559389%" height="0.000000000%"></rect><rect x="40.749918891%" y="96.286666667%" width="0.530559389%" height="3.713333333%"></rect><rect x="41.396942536%" y="97.624444444%" width="0.380265039%" height="2.375555556%"></rect></g><g class="C"><rect x="41.860673626%" y="98.686111111%" width="0.530559389%" height="1.313888889%"></rect><rect x="42.507697271%" y="94.153888889%" width="0.530559389%" height="5.846111111%"></rect><rect x="43.154720916%" y="94.773333333%" width="0.530559389%" height="5.226666667%"></rect><rect x="43.801744561%" y="96.201111111%" width="0.530559389%" height="3.798888889%"></rect><rect x="44.448768206%" y="97.417777778%" width="0.530559389%" height="2.582222222%"></rect><rect x="45.095791851%" y="25.260555556%" width="0.530559389%" height="74.739444444%"></rect><rect x="45.742815496%" y="23.647777778%" width="0.530559389%" height="76.352222222%"></rect><rect x="46.389839141%" y="59.960555556%" width="0.530559389%" height="40.039444444%"></rect><rect x="47.036862786%" y="24.143333333%" width="0.530559389%" height="75.856666667%"></rect><rect x="47.683886431%" y="80.808333333%" width="0.530559389%" height="19.191666667%"></rect><rect x="48.330910076%" y="74.556666667%" width="0.530559389%" height="25.443333333%"></rect><rect x="48.977933721%" y="92.529444444%" width="0.530559389%" height="7.470555556%"></rect><rect x="49.624957366%" y="77.681666667%" width="0.530559389%" height="22.318333333%"></rect><rect x="50.271981011%" y="66.935555556%" width="0.530559389%" height="33.064444444%"></rect><rect x="50.919004656%" y="66.931111111%" width="0.530559389%" height="33.068888889%"></rect><rect x="51.566028301%" y="78.749444444%" width="0.530559389%" height="21.250555556%"></rect><rect x="52.213051946%" y="73.846666667%" width="0.530559389%" height="26.153333333%"></rect><rect x="52.860075591%" y="84.562777778%" width="0.530559389%" height="15.437222222%"></rect><rect x="53.507099236%" y="91.986666667%" width="0.530559389%" height="8.013333333%"></rect><rect x="54.154122881%" y="99.668888889%" width="0.530559389%" height="0.331111111%"></rect><rect x="54.801146526%" y="82.852222222%" width="0.530559389%" height="17.147777778%"></rect><rect x="55.448170171%" y="100.000000000%" width="0.530559389%" height="0.000000000%"></rect><rect x="56.095193816%" y="100.000000000%" width="0.530559389%" height="0.000000000%"></rect><rect x="56.742217461%" y="100.000000000%" width="0.530559389%" height="0.000000000%"></rect><rect x="57.389241106%" y="100.000000000%" width="0.530559389%" height="0.000000000%"></rect><rect x="58.036264751%" y="100.000000000%" width="0.530559389%" height="0.000000000%"></rect><rect x="58.683288396%" y="100.000000000%" width="0.530559389%" height="0.000000000%"></rect><rect x="59.330312041%" y="75.373333333%" width="0.530559389%" height="24.626666667%"></rect><rect x="59.977335686%" y="97.392222222%" width="0.530559389%" height="2.607777778%"></rect><rect x="60.624359331%" y="75.217777778%" width="0.530559389%" height="24.782222222%"></rect><rect x="61.271382976%" y="81.092222222%" width="0.530559389%" height="18.907777778%"></rect><rect x="61.918406621%" y="83.755555556%" width="0.530559389%" height="16.244444444%"></rect><rect x="62.565430266%" y="93.870555556%" width="0.530559389%" height="6.129444444%"></rect><rect x="63.212453911%" y="82.374444444%" width="0.530559389%" height="17.625555556%"></rect><rect x="63.859477556%" y="81.811111111%" width="0.530559389%" height="18.188888889%"></rect><rect x="64.506501201%" y="85.501666667%" width="0.530559389%" height="14.498333333%"></rect><rect x="65.153524846%" y="86.766666667%" width="0.530559389%" height="13.233333333%"></rect><rect x="65.800548491%" y="79.390555556%" width="0.530559389%" height="20.609444444%"></rect><rect x="66.447572136%" y="53.420555556%" width="0.530559389%" height="46.579444444%"></rect><rect x="67.094595781%" y="47.586666667%" width="0.530559389%" height="52.413333333%"></rect><rect x="67.741619426%" y="69.943333333%" width="0.530559389%" height="30.056666667%"></rect><rect x="68.388643071%" y="87.566666667%" width="0.530559389%" height="12.433333333%"></rect><rect x="69.035666716%" y="32.681111111%" width="0.530559389%" height="67.318888889%"></rect><rect x="69.682690361%" y="53.362777778%" width="0.530559389%" height="46.637222222%"></rect><rect x="70.329714006%" y="59.253888889%" width="0.530559389%" height="40.746111111%"></rect><rect x="70.976737651%" y="60.132777778%" width="0.530559389%" height="39.867222222%"></rect><rect x="71.623761296%" y="59.906666667%" width="0.530559389%" height="40.093333333%"></rect><rect x="72.270784941%" y="66.122222222%" width="0.530559389%" height="33.877777778%"></rect><rect x="72.917808586%" y="78.376111111%" width="0.530559389%" height="21.623888889%"></rect><rect x="73.564832231%" y="80.584444444%" width="0.530559389%" height="19.415555556%"></rect><rect x="74.211855876%" y="81.357777778%" width="0.530559389%" height="18.642222222%"></rect><rect x="74.858879521%" y="84.868333333%" width="0.530559389%" height="15.131666667%"></rect><rect x="75.505903166%" y="93.963333333%" width="0.530559389%" height="6.036666667%"></rect><rect x="76.152926811%" y="79.612222222%" width="0.530559389%" height="20.387777778%"></rect><rect x="76.799950456%" y="82.807222222%" width="0.530559389%" height="17.192777778%"></rect><rect x="77.446974101%" y="87.222777778%" width="0.530559389%" height="12.777222222%"></rect><rect x="78.093997747%" y="88.354444444%" width="0.530559389%" height="11.645555556%"></rect><rect x="78.741021392%" y="96.468888889%" width="0.530559389%" height="3.531111111%"></rect><rect x="79.388045037%" y="94.217777778%" width="0.530559389%" height="5.782222222%"></rect><rect x="80.035068682%" y="79.682777778%" width="0.530559389%" height="20.317222222%"></rect><rect x="80.682092327%" y="89.585000000%" width="0.530559389%" height="10.415000000%"></rect><rect x="81.329115972%" y="96.648888889%" width="0.530559389%" height="3.351111111%"></rect><rect x="81.976139617%" y="100.000000000%" width="0.530559389%" height="0.000000000%"></rect><rect x="82.623163262%" y="100.000000000%" width="0.530559389%" height="0.000000000%"></rect><rect x="83.270186907%" y="100.000000000%" width="0.530559389%" height="0.000000000%"></rect><rect x="83.917210552%" y="100.000000000%" width="0.530559389%" height="0.000000000%"></rect><rect x="84.564234197%" y="100.000000000%" width="0.530559389%" height="0.000000000%"></rect><rect x="85.211257842%" y="70.039444444%" width="0.530559389%" height="29.960555556%"></rect><rect x="85.858281487%" y="93.522777778%" width="0.530559389%" height="6.477222222%"></rect><rect x="86.505305132%" y="100.000000000%" width="0.530559389%" height="0.000000000%"></rect><rect x="87.152328777%" y="100.000000000%" width="0.530559389%" height="0.000000000%"></rect><rect x="87.799352422%" y="100.000000000%" width="0.530559389%" height="0.000000000%"></rect><rect x="88.446376067%" y="100.000000000%" width="0.530559389%" height="0.000000000%"></rect><rect x="89.093399712%" y="100.000000000%" width="0.530559389%" height="0.000000000%"></rect><rect x="89.740423357%" y="100.000000000%" width="0.530559389%" height="0.000000000%"></rect><rect x="90.387447002%" y="85.090555556%" width="0.530559389%" height="14.909444444%"></rect><rect x="91.034470647%" y="61.947222222%" width="0.530559389%" height="38.052777778%"></rect><rect x="91.681494292%" y="65.221111111%" width="0.530559389%" height="34.778888889%"></rect><rect x="92.328517937%" y="64.839444444%" width="0.530559389%" height="35.160555556%"></rect><rect x="92.975541582%" y="69.916666667%" width="0.530559389%" height="30.083333333%"></rect><rect x="93.622565227%" y="64.592222222%" width="0.530559389%" height="35.407777778%"></rect><rect x="94.269588872%" y="79.828888889%" width="0.530559389%" height="20.171111111%"></rect><rect x="94.916612517%" y="68.620555556%" width="0.530559389%" height="31.379444444%"></rect><rect x="95.563636162%" y="84.288888889%" width="0.530559389%" height="15.711111111%"></rect><rect x="96.210659807%" y="100.000000000%" width="0.530559389%" height="0.000000000%"></rect><rect x="96.857683452%" y="85.308888889%" width="0.530559389%" height="14.691111111%"></rect><rect x="97.504707097%" y="96.597222222%" width="0.530559389%" height="3.402777778%"></rect><rect x="98.151730742%" y="91.362222222%" width="0.530559389%" height="8.637777778%"></rect><rect x="98.798754387%" y="94.338888889%" width="0.530559389%" height="5.661111111%"></rect><rect x="99.445778032%" y="93.617777778%" width="0.454487895%" height="6.382222222%"></rect></g></svg><span class="axis hi">$80</span><span class="axis mid">$40</span><span class="axis low">$0</span></div>
+<div class="ticks"><span>Dec 12</span><span>Dec 18</span></div>
+<p class="small">The tallest bar is a single hour worth $81.74 at API prices. We start a new bar at each boundary and show the last partial hour at its actual value.</p>
+</figure>
+<div class="means"><h3>Average value <br>per hour</h3><div>
+<div class="bar"><span class="barlabel"><b class="letter A">A</b>Before upgrade</span>
+    <div class="track" aria-hidden="true"><div class="fill A" style="width:50.31237%"></div></div>
+    <strong>$15.09</strong></div>
+<div class="bar"><span class="barlabel"><b class="letter B">B</b>Until reset</span>
+    <div class="track" aria-hidden="true"><div class="fill B" style="width:93.80535%"></div></div>
+    <strong>$28.14</strong></div>
+<div class="bar"><span class="barlabel"><b class="letter C">C</b>After reset</span>
+    <div class="track" aria-hidden="true"><div class="fill C" style="width:54.06082%"></div></div>
+    <strong>$16.22</strong></div>
+</div></div>
+</section>
+<section class="book">
+<div class="kicker eyebrow">The ledger &nbsp; / &nbsp; UTC</div>
+<h2>About $0.54 per million tokens</h2>
+<p>The list prices we used stayed the same. Nearly 99% of input came from cache, keeping the blended cost of a million input and output tokens between $0.532 and $0.543.</p>
+<div class="ledger"><section><h3><b class="letter A">A</b>Pro Lite</h3>
+    <div class="date">Dec 12 · 04:01 → Dec 14 · 01:00 <span>44.98 h</span></div>
+    <div class="counts"><div><div class="label">Input</div><div class="value">1,260,244,895</div></div><div><div class="label">Of which cached</div><div class="value">1,247,042,560</div></div><div><div class="label">Output</div><div class="value">1,862,195</div></div><div><div class="label">Cache hit rate</div><div class="value">98.95%</div></div><div><div class="label">API value</div><div class="value">$678.92</div></div><div><div class="label">Per million tokens</div><div class="value">$0.538</div></div><div><div class="label">Weekly limit used</div><div class="value">59%</div></div></div></section><section><h3><b class="letter B">B</b>Upgrade interval</h3>
+    <div class="date">Dec 14 · 01:00 → Dec 14 · 20:43 <span>19.72 h</span></div>
+    <div class="counts"><div><div class="label">Input</div><div class="value">1,020,544,348</div></div><div><div class="label">Of which cached</div><div class="value">1,008,831,909</div></div><div><div class="label">Output</div><div class="value">1,440,659</div></div><div><div class="label">Cache hit rate</div><div class="value">98.85%</div></div><div><div class="label">API value</div><div class="value">$554.86</div></div><div><div class="label">Per million tokens</div><div class="value">$0.543</div></div><div><div class="label">Weekly limit used</div><div class="value">Unavailable</div></div></div></section><section><h3><b class="letter C">C</b>Pro</h3>
+    <div class="date">Dec 14 · 20:43 → Dec 18 · 14:34 <span>89.86 h</span></div>
+    <div class="counts"><div><div class="label">Input</div><div class="value">2,734,245,007</div></div><div><div class="label">Of which cached</div><div class="value">2,706,308,994</div></div><div><div class="label">Output</div><div class="value">3,782,620</div></div><div><div class="label">Cache hit rate</div><div class="value">98.98%</div></div><div><div class="label">API value</div><div class="value">$1,457.32</div></div><div><div class="label">Per million tokens</div><div class="value">$0.532</div></div><div><div class="label">Weekly limit used</div><div class="value">67%</div></div></div></section></div>
+<p class="small">A starts at the 04:01:10 UTC reset. We split A and B at about 01:00 on Dec 14. The last reading in B showed 23% at 20:34:06. We have no reading at the 20:43 reset, so we leave B out of the per-point calculation. C ends with the 14:34:23 reading on Dec 18.</p>
+</section>
+<section class="method">
+<div class="kicker eyebrow">Audit notes</div>
+<h2>How we counted</h2>
+<div class="notes">
+<div><h3>The upgrade time</h3>
+<p>The last Pro Lite reading came at 01:35:12 UTC and the first Pro reading at 01:45:55. Moving the split to that gap shifts $4.06 from B to A. The C-to-A ratio becomes <strong>1.88×</strong>.</p>
+<p>If the meter rounds to the nearest point, the original C-to-A ratio ranges from 1.86× to 1.92× from rounding alone.</p></div>
+<div><h3>Why Digest looked lower</h3>
+<p>TMT Digest put C at $16.47 per point from partial records. We checked each report against local logs for its exact time window. Digest came in 15.5% lower in A, 20.9% in B and 24.3% in C.</p>
+<p>The final report ran another 8.1 hours past the meter reading. We found no further local Astra calls in that time.</p></div>
+<div><h3>What we counted</h3>
+<p>We subtracted consecutive cumulative token counts in local Codex logs and kept only turns running <code>gpt-6.3-astra</code>. We excluded automatic reviews and checked each increment against the call’s own counts. Across 20 files, none of the 32,578 calls exceeded 272,000 input tokens.</p>
+<p>We valued each million tokens at $8 for fresh input, $0.40 for cached input and $40 for output. These are API equivalents. Our subscription bill is separate.</p></div>
+</div>
+</section>
+</article>
