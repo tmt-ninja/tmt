@@ -329,6 +329,9 @@ func updateDefinition(h *ruleRevision, team *core.MeetingRoom, seat core.Identit
 		}
 		if patch.Enabled != nil && *patch.Enabled {
 			if !*d.Rule.Enabled {
+				if d.Rule.Trigger.Matcher == "polling" {
+					return ruleInvalid("Enable polling for the team before enabling it for a seat.")
+				}
 				return ruleDenied()
 			}
 			patch.Enabled = nil

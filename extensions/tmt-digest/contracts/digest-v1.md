@@ -863,6 +863,9 @@ delta. Other changes may overlap. These are observed differences.
 The optional `polling` matcher in `rules.poll` defaults to disabled. It requires
 a shell PreToolUse hook, observe mode and check kind `none`. Omit the pattern
 and output. Enforcement, public evaluate, replay and effect are unavailable.
+A seat cannot enable polling while the team rule is disabled. Such a set
+returns `DIGEST_RULE_INVALID`. Once enabled for the team, a seat can opt out
+and later resume the team setting.
 A disabled or out-of-scope polling rule alone installs no hook. A later enable
 may require relaunch. Existing pattern rules keep their own behavior.
 

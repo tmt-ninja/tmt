@@ -291,6 +291,22 @@ func TestDigestHookRulesObserveOnlyMatches(t *testing.T) {
 	poll := core.DigestRule{Trigger: core.DigestRuleTrigger{Kind: "hook", Tool: "shell", Matcher: "polling"}}
 	set("off", poll)
 	has(false)
+	for _, viaFile := range []bool{false, true} {
+		q := core.DigestRuleInput{Team: "rules", Id: "off", Seat: string(bindingOwnerID), Enabled: new(true), IfRevision: new(uint64(1)), Reason: "opt in"}
+		if viaFile {
+			q.Rule = &core.DigestRule{Enabled: q.Enabled}
+			q.Enabled = nil
+		}
+		_, err := s.DigestRules(ctx, "set", q, bindingOwnerID, 2851)
+		var failure *core.RequestFailure
+		if !errors.As(err, &failure) || failure.Code != "DIGEST_RULE_INVALID" || !strings.Contains(failure.Message, "team") {
+			t.Fatalf("viaFile=%t: expected team enable guidance, got %v", viaFile, err)
+		}
+	}
+	has(false)
+	if match, err := s.MatchDigestHook(ctx, bindingOwnerID, core.DigestRuleEvent{Kind: "hook", Tool: "shell", Command: "gh run watch 123"}); err != nil || match != nil {
+		t.Fatalf("disabled polling matched: %v %v", match, err)
+	}
 	poll.Enabled = new(true)
 	set("poll", poll)
 	has(true)
