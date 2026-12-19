@@ -64,10 +64,11 @@ jobs:
       awaiting: ${{ steps.check.outputs.awaiting }}
       declaration: ${{ steps.declaration.outputs.declaration }}
     steps:
+      # Frozen declarations read the cut tree and check ancestry via REST. Keep older cuts available.
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 0
+          fetch-depth: ${{ (inputs.product == 'cli' || inputs.product == 'driver-herdr' || inputs.sha == github.sha) && 1 || 0 }}
       - uses: actions/setup-node@v4
         with:
           node-version: 26.15.1

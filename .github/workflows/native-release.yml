@@ -158,11 +158,10 @@ jobs:
     outputs:
       published: ${{ steps.publish.outcome }}
     steps:
-      # Full history: an extension's declaration is read from the draft's cut commit, which is
-      # behind main whenever main moved after the cut or a stranded draft is published later.
+      # Only extensions read a cut tree. Keep history for a draft behind the workflow commit.
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          fetch-depth: ${{ (inputs.product == 'cli' || inputs.product == 'driver-herdr' || matrix.sha == github.sha) && 1 || 0 }}
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:

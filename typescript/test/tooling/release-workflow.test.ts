@@ -2729,10 +2729,27 @@ describe('release signing key scope (#8009, #8057)', () => {
       /const preflight = requireSigningPreflight\(api\.latestPreflightRun\(\)\);[\s\S]*signDraftRecord\(/
     );
   });
-  it('publishes with full history so a draft behind main still reads its cut declaration', () => {
-    expect(job(run, 'publish')).toMatch(
-      /- uses: actions\/checkout@v4\n {8}with:\n {10}fetch-depth: 0\n/
-    );
+  it('keeps history for older extension cuts in both draft admission and publication', () => {
+    const sha = 'a'.repeat(40);
+    const older = 'b'.repeat(40);
+    for (const [workflow, name] of [
+      [bundle, 'check'],
+      [run, 'publish'],
+    ] as const) {
+      const stage = job(workflow, name);
+      const checkout = /- uses: actions\/checkout@v4\n {8}with:\n((?: {10}.+\n)+)/.exec(stage)![1];
+      expect(checkout).toContain('persist-credentials: false');
+      const depth = /fetch-depth: \$\{\{ (.+) \}\}/.exec(checkout)![1];
+      const evaluate = new Function('inputs', 'matrix', 'github', `return ${depth}`);
+      for (const product of ['cli', 'driver-herdr', 'ops', 'digest', 'remote', 'colab']) {
+        for (const cut of [sha, older]) {
+          const inputs = name === 'check' ? { product, sha: cut } : { product };
+          const matrix = name === 'publish' ? { sha: cut } : {};
+          const extension = product !== 'cli' && product !== 'driver-herdr';
+          expect(evaluate(inputs, matrix, { sha })).toBe(extension && cut !== sha ? 0 : 1);
+        }
+      }
+    }
     expect(read('typescript/scripts/release-publish.mjs')).toContain(
       'map: declarationSource(release.target_commitish)'
     );

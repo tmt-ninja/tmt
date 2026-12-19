@@ -260,6 +260,10 @@ publication permission. Attachment and signing re-resolve the draft after upload
 and compare its ID and target commit before accepting stored digests. Early publication
 history gates, CLI latest convergence and upgrade-history discovery still read full history.
 
+Check and Sign and publish use a depth-one tooling checkout for CLI, Herdr and
+extension cuts at the workflow SHA. Older extension drafts retain full Git history
+so both steps can read the cut tree. Frozen CLI ancestry is verified through REST.
+
 `cargo-workspace.mjs::readCargoWorkspace(root, {runner})` owns offline locked
 format-version-1 metadata acquisition, with no Git logic or handwritten manifest
 parser. It exposes resolved versions, manifest paths/directories, binary targets,
