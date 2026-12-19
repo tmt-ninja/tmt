@@ -119,11 +119,7 @@ func TestPublicationRaceProcess(t *testing.T) {
 			caller, self, _ := w.agentWorld(nil)
 			traced, _ := traceTmux(t, caller)
 			barrier := newMetadataBarrier(t, traced)
-			// The held binder outlasts the 1 s tmux budget while list runs;
-			// its go build raises that budget (tmuxbudgetfixture).
-			held := *traced
-			held.executable = budgetFixture(t, w)
-			binder := held.startCLI("--json", "name", "Published")
+			binder := traced.startHeldCLI("--json", "name", "Published")
 			barrier.entered()
 			requireCounts(t, w, map[string]int64{"identities": 1, "bindings": 0, "profiles": 0})
 			if w.pendingReservations("published") != 1 || w.writerIsLocked() {
@@ -169,12 +165,7 @@ func TestPublicationRaceProcess(t *testing.T) {
 				peer := w.mockAgent(base, self.server, nil)
 				traced, _ := traceTmux(t, caller)
 				barrier := newMetadataBarrier(t, traced)
-				// Each process held at the barrier outlasts the 1 s tmux budget
-				// while the other runs; its go build raises that budget. That is
-				// the binder, and a contender that publishes on its own pane.
-				held := *traced
-				held.executable = budgetFixture(t, w)
-				binder := held.startCLI("--json", "name", "Anchor")
+				binder := traced.startHeldCLI("--json", "name", "Anchor")
 				barrier.entered()
 				if w.writerIsLocked() {
 					t.Fatal("writer locked during publication")
@@ -190,7 +181,7 @@ func TestPublicationRaceProcess(t *testing.T) {
 						t.Fatal("writer locked after contender refusal")
 					}
 				} else {
-					contender = held.startCLI(step.args(peer.pane)...)
+					contender = traced.startHeldCLI(step.args(peer.pane)...)
 					// A reader can see the reservation before BEGIN IMMEDIATE
 					// succeeds. Never retry a lost anchor while waiting for both.
 					waitForPrivateFake(t, t.Context(), func() (bool, error) {
@@ -239,7 +230,7 @@ func TestPublicationRaceProcess(t *testing.T) {
 			requireCounts(t, w, map[string]int64{"identities": 1, "bindings": 0, "profiles": 1})
 			traced, _ := traceTmux(t, caller)
 			barrier := newMetadataBarrierFor(t, traced, "after", "publish")
-			killed := traced.startCLI("--json", "name", "Preserved")
+			killed := traced.startHeldCLI("--json", "name", "Preserved")
 			barrier.applied()
 			if !strings.Contains(w.paneMarker(self.server, self.pane), "Preserved") {
 				t.Fatal("marker not applied")
@@ -281,7 +272,7 @@ func TestPublicationRaceProcess(t *testing.T) {
 			profile := w.profileRow(identity["id"].(string))
 			traced, _ := traceTmux(t, caller)
 			barrier := newMetadataBarrierFor(t, traced, "before", "clear")
-			unbinder := traced.startCLI("--json", "unbind")
+			unbinder := traced.startHeldCLI("--json", "unbind")
 			barrier.entered()
 			if !strings.Contains(w.paneMarker(self.server, self.pane), "OldIdentity") || w.writerIsLocked() {
 				t.Fatal("marker cleared early or writer locked")
@@ -309,20 +300,18 @@ func TestPublicationRaceProcess(t *testing.T) {
 	})
 }
 
-// budgetFixture is the go arm's tmt built with the tmuxbudgetfixture tag;
-// the native arm keeps its own executable.
-func budgetFixture(t *testing.T, w *cliProcessWorld) string {
-	t.Helper()
-	if strings.HasSuffix(t.Name(), "/native") {
-		return w.executable
-	}
+// Only commands deliberately blocked inside tmux use the barrier fixture.
+// Otherwise the normal one-second operation deadline can undo the very
+// publication the test is inspecting before it releases or kills the binder.
+func (w cliProcessWorld) startHeldCLI(args ...string) *runningCLI {
+	w.t.Helper()
 	tags := "-tags=tmuxbudgetfixture"
 	if flavor.NativeCompatible {
 		tags = "-tags=nativecompat,tmuxbudgetfixture"
 	}
-	binary := filepath.Join(t.TempDir(), flavor.Binary)
-	if err := clitest.LinkBuild(t.Context(), binary, "../../cmd/tmt", tags); err != nil {
-		t.Fatalf("link tmux-budget fixture: %v", err)
+	w.executable = filepath.Join(w.t.TempDir(), flavor.Binary)
+	if err := clitest.LinkBuild(w.t.Context(), w.executable, "../../cmd/tmt", tags); err != nil {
+		w.t.Fatalf("link tmux-budget fixture: %v", err)
 	}
-	return binary
+	return w.startCLI(args...)
 }

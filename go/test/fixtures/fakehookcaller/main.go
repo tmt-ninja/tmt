@@ -109,8 +109,12 @@ func run() error {
 		if err := cmd.Run(); err != nil {
 			fmt.Fprintf(&stderr, "\nexit: %v", err)
 		}
-		// The callback's wall time, so a test can tell a spent budget.
-		if err := publish(dir, name+".elapsed", []byte(time.Since(started).String())); err != nil {
+		// Distinguish time spent running from time blocked or descheduled.
+		elapsed := time.Since(started).String()
+		if state := cmd.ProcessState; state != nil {
+			elapsed += fmt.Sprintf(" user=%s sys=%s", state.UserTime(), state.SystemTime())
+		}
+		if err := publish(dir, name+".elapsed", []byte(elapsed)); err != nil {
 			return err
 		}
 		if err := publish(dir, name+".out", stdout.Bytes()); err != nil {

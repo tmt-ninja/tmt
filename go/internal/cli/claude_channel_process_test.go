@@ -1331,7 +1331,7 @@ func (s *claudeSeat) hook(data map[string]any) string {
 	}
 	waitWithin(s.t, 10*time.Second, "hook admission", func() bool {
 		if errors := s.events("hook-error"); len(errors) > 0 {
-			s.t.Fatal(errors)
+			s.t.Fatalf("%v: %v; %s", data["hook_event_name"], errors, independentHookEffect(s.ctx, s.database))
 		}
 		return len(s.events("hook-recorded")) > n
 	})
@@ -1439,7 +1439,7 @@ PATH="$READER_PATH" exec tmux "$@"
 		reader.env["READER_PATH"] = reader.env["PATH"]
 		reader.env["READER_GATE"] = dir
 		reader.env["PATH"] = dir + ":" + reader.env["PATH"]
-		proc := reader.startCLI("whoami", "--json")
+		proc := reader.startHeldCLI("whoami", "--json")
 		waitWithin(t, 5*time.Second, "whoami snapshot", func() bool { _, err := os.Stat(filepath.Join(dir, "entered")); return err == nil })
 		output := s.hook(map[string]any{"hook_event_name": "SessionStart", "session_id": session, "source": "resume", "model": "model-a"})
 		select {

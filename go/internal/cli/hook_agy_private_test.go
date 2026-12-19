@@ -728,7 +728,7 @@ func (f agyAdoptionFixture) run(t *testing.T, ctx context.Context, world, execut
 		// from the default binding that adopt_initial_session requires.
 		write("UPDATE bindings SET runtime_start_refusal=NULL WHERE id=?", binding.ID)
 	}
-	if f.firstPrompt != nil {
+	if f.firstPrompt != nil || f.name == "child first" {
 		var pid int
 		if _, err := fmt.Sscan(ready, &pid); err != nil {
 			t.Fatal(err)
@@ -737,7 +737,16 @@ func (f agyAdoptionFixture) run(t *testing.T, ctx context.Context, world, execut
 		if err != nil || observed.State != runtime.Alive || !observed.Incarnation.Valid() {
 			t.Fatalf("private Agy child = %+v, %v", observed, err)
 		}
-		return f.firstPrompt.run(t, ctx, binding, db, observed.Incarnation, callback, read, write)
+		if f.firstPrompt != nil {
+			return f.firstPrompt.run(t, ctx, binding, db, observed.Incarnation, callback, read, write)
+		}
+		// This child has no preceding SessionStart. Verify that the published
+		// marker and the original pane incarnation are visible before prompting.
+		fresh, err := host.ProbeBinding(ctx, pane)
+		state, current := core.EvaluateBinding(identity, &binding, fresh)
+		if err != nil || state != core.BindingActive || current == nil {
+			t.Fatalf("before initial prompt: binding=%v probe=%v", state, err)
+		}
 	}
 	if f.replacement != nil {
 		return f.replacement.run(t, ctx, server, host.ProbeBinding, binding, db, ready, callback, read, write)
@@ -822,7 +831,8 @@ func (f agyAdoptionFixture) run(t *testing.T, ctx context.Context, world, execut
 		expected = "{}"
 	}
 	if response != expected {
-		t.Fatalf("adopted prompt output = %q, want %q", response, expected)
+		t.Fatalf("adopted prompt output = %q, want %q; callback=%s stderr=%q %s",
+			response, expected, read(stage+"-elapsed"), read(stage+"-stderr"), independentHookEffect(ctx, root.Database))
 	}
 	var rows string
 	if err := db.QueryRowContext(ctx, `SELECT json_array(

@@ -571,7 +571,11 @@ func runAgyDigestFixture(dir, executable string) error {
 		var err error
 		var diagnostic bytes.Buffer
 		splitOutput := os.Getenv("TMT_GO_AGY_SPLIT_HOOK_OUTPUT") == "1"
+		started := time.Now()
 		if splitOutput {
+			if kind == "adopt-first" && command.Env == nil {
+				command.Env = append(os.Environ(), "TMT_HOOK_DEBUG=1")
+			}
 			command.Stderr = &diagnostic
 			output, err = command.Output()
 		} else if strings.HasPrefix(kind, "bind-") || strings.HasPrefix(kind, "adopt-") || kind == "managed-forged" || os.Getenv("TMT_GO_AGY_MANAGED_SCOPE") != "" {
@@ -585,6 +589,9 @@ func runAgyDigestFixture(dir, executable string) error {
 		}
 		path := filepath.Join(dir, stage)
 		if splitOutput {
+			if err := os.WriteFile(path+"-elapsed", []byte(time.Since(started).String()), 0600); err != nil {
+				return err
+			}
 			if err := os.WriteFile(path+"-stderr", diagnostic.Bytes(), 0600); err != nil {
 				return err
 			}
