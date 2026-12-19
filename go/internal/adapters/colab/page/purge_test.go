@@ -528,10 +528,39 @@ func TestContentCollectionAndItsCommitFences(t *testing.T) {
 	}
 }
 
+func TestCollectedReplayMismatchCommitsTheOrdinaryMerge(t *testing.T) {
+	b := newBoard(t)
+	b.share(t, "link")
+	b.edit(t, 1, insert(2000, "earlier"))
+	ctx := t.Context()
+	stale, err := b.Decoder.RebuildContent(b.read(t).streams[b.local.ID][colabstore.Content], nil)
+	check(t, err)
+	b.edit(t, 2, Object{"op": "text", "id": id(2000), "base": "earlier", "set": "latest"})
+	v := b.read(t)
+	if err := b.checkReplacement(ctx, v, b.local.ID, colabstore.Content, stale.Merged); !errors.Is(err, ErrInvalid) {
+		t.Fatal("expected a valid checkpoint of a different page state", err)
+	}
+	want, err := b.Decoder.Merge("content", v.streams[b.local.ID][colabstore.Content], nil)
+	check(t, err)
+	c, err := b.preparePair(ctx, v, b.local, b.local.ID, stale.Merged)
+	check(t, err)
+	if c.collect || c.Merged == 0 {
+		t.Fatal("did not fall back to the ordinary merge")
+	}
+	check(t, b.CommitCompact(ctx, c))
+	got := b.read(t)
+	parts := got.streams[b.local.ID][colabstore.Content]
+	if len(parts) != 1 || !bytes.Equal(parts[0], want) || !reflect.DeepEqual(got.Content, v.Content) {
+		t.Fatal("stored checkpoint differs from the ordinary merge")
+	}
+	b.edit(t, 3, Object{"op": "text", "id": id(2000), "base": "latest", "set": "after"})
+}
+
 // The serve prepares an idle page's cleanup with no lock held. A write that
 // lands meanwhile wins, and nothing of the cleanup is stored.
 func TestACleanupPreparedBeforeAWriteIsRefused(t *testing.T) {
 	b := newBoard(t)
+	b.share(t, "link")
 	b.edit(t, 1, insert(2000, "kept"), insert(2001, "gone"))
 	b.edit(t, 1, remove(2001))
 	v := b.read(t)
@@ -539,11 +568,16 @@ func TestACleanupPreparedBeforeAWriteIsRefused(t *testing.T) {
 	check(t, err)
 	compaction, err := b.PrepareCompact(t.Context(), v, b.local, b.local.ID)
 	check(t, err)
-	if purge == nil || compaction.Merged == 0 {
+	if purge == nil || compaction.Merged == 0 || !compaction.collect {
 		t.Fatal("nothing prepared")
 	}
 	b.edit(t, 2, insert(2002, "meanwhile"))
 	before := b.read(t)
+	if before.snapshot.Authority.PublicationHead() != v.snapshot.Authority.PublicationHead() ||
+		before.snapshot.Authority.Policy.Epoch != v.snapshot.Authority.Policy.Epoch ||
+		reflect.DeepEqual(before.snapshot.Cuts, v.snapshot.Cuts) || before.Revision == v.Revision {
+		t.Fatal("expected only the stream cuts to move under a fixed head and epoch")
+	}
 	if err := b.CommitPurge(t.Context(), purge); !errors.Is(err, colabstore.ErrConflict) {
 		t.Fatal("purge", err)
 	}

@@ -283,6 +283,38 @@ func assertBaselineReaped(t *testing.T, f childFixture) {
 	assertGone(t, pid)
 }
 
+func TestRebuildRejectsTheSamePageWithEarlierClientClocks(t *testing.T) {
+	var inputs, earlier [][]byte
+	for _, html := range []string{"first", "changed", "first"} {
+		d, base, err := contentDoc(inputs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		updates, err := changeContent(d, inputs, base, object{"html": html, "meta": object{"title": "Page"}}, updateBytes-1024)
+		if err != nil {
+			t.Fatal(err)
+		}
+		inputs = append(inputs, updates...)
+		if earlier == nil {
+			earlier = inputs
+		}
+	}
+	before, oldPage, err := contentDoc(earlier)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now, page, err := contentDoc(inputs)
+	if err != nil || !reflect.DeepEqual(oldPage, page) || maps.Equal(before.StateVector(), now.StateVector()) {
+		t.Fatal("fixture needs equal projections and different clocks", err)
+	}
+	if _, err := rebuildContent(before, earlier); err != nil {
+		t.Fatal("the earlier checkpoint must be valid on its own", err)
+	}
+	if _, err := rebuildContent(now, earlier); err != ErrRejected {
+		t.Fatal("accepted an earlier clock", err)
+	}
+}
+
 func TestRebuildReplacedContent(t *testing.T) {
 	var inputs [][]byte
 	for i := 0; i < 2; i++ {
