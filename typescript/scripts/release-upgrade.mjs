@@ -693,7 +693,12 @@ export function releaseCommit({ release, commitOfTag }) {
 
 /** Downloads one immutable release asset by id; only acquisition failures get bounded retries. */
 export function ghAssetDownloader({ repository, env = process.env, spawn = spawnSync, sleep }) {
+  // The same catalogue object supplies shared files for each target in this fetch.
+  // Copy distinct files so every staging caller still checks its own bytes against GitHub.
+  const staged = new WeakMap();
   return (asset, file) => {
+    const first = staged.get(asset);
+    if (first) return copyFileSync(first, file);
     const bytes = retryReleaseRead(
       () => {
         const result = spawn(
@@ -719,6 +724,7 @@ export function ghAssetDownloader({ repository, env = process.env, spawn = spawn
     );
     // File writes and the caller's byte verification are never retried.
     writeFileSync(file, bytes);
+    if (DIGEST.test(asset.digest ?? '')) staged.set(asset, file);
   };
 }
 

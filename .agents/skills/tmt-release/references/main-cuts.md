@@ -403,6 +403,10 @@ Build `go/bin/release-version` as shown above for the
 source-gate fixtures. These tests exercise scope-skip evidence and durable hold
 markers without dispatching a release workflow; they grant no recovery authorization.
 
+Within one upgrade fetch, targets sharing a digest-bearing GitHub asset get separate
+copies from one download. Each copy is checked against the recorded digest during
+staging and the proof checks staged bytes again on its matching host.
+
 Rerun uses the main commit selected by the dispatch for Node verifier scripts and
 their locked dependencies. Archives, manifest, version and digests come from the
 draft. Expected CLI skill bytes, migration counts and the applicable
