@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { commentsRegion } from '../test/comments-region.js';
 import { text } from '../src/strings.js';
 import { chooseThreadFilter, pageAction } from '../test/page-actions.js';
+import { slowFrame } from './slow-frame.js';
 
 /**
  * An admitted update on a large page re-renders what changed. A reply to one thread updates that
@@ -55,15 +56,6 @@ const messages = (page: Page) =>
   page.evaluate(() => ({
     ...(window as unknown as { frameMessages: Record<string, number> }).frameMessages,
   }));
-
-/** Every look at the clock costs the page's frame this many milliseconds, as on a busy machine. */
-const slowFrame = (page: Page, cost: number) =>
-  page.addInitScript((cost) => {
-    if (window === top) return;
-    const now = performance.now.bind(performance);
-    let spent = 0;
-    performance.now = () => now() + (spent += cost);
-  }, cost);
 
 // Matching once had 20 ms for the whole page, and then dropped every mark (#8157).
 test('a large page draws every thread mark when matching takes many slices', async ({ page }) => {
