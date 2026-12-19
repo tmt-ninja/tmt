@@ -209,7 +209,9 @@ jobs:
   conclude:
     name: Conclude the upgrade proof of ${{ inputs.tag }}
     needs: prove
-    if: ${{ !cancelled() }}
+    # A successful matrix already proves the upgrade. Only allocate a diagnostic
+    # runner when there is a result or reason left to handle.
+    if: ${{ !cancelled() && (inputs.outcome != 'proved' || needs.prove.result != 'success' || inputs.fetch-reason != '') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
