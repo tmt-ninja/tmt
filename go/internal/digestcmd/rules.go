@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/digest"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/digest/settings"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 )
@@ -21,7 +22,7 @@ func (o options) validateRules() error {
 	}
 	op := o.operands[0]
 	extra, ok := map[string]string{
-		"list": "", "show": "", "history": "", "set": "reason if-revision dry-run file mode enabled", "revert": "reason if-revision", "effect": "revision window", "dry-run": "file since",
+		"list": "", "show": "", "try": "", "history": "", "set": "reason if-revision dry-run file mode enabled", "revert": "reason if-revision", "effect": "revision window", "dry-run": "file since",
 	}[op]
 	if !ok {
 		return unexpected(op)
@@ -54,6 +55,9 @@ func (o options) validateRules() error {
 		if o.has("file") && o.has("enabled") {
 			return fmt.Errorf("--file and --enabled conflict")
 		}
+	}
+	if op == "try" && !o.has("seat") {
+		return missing("--seat SEAT")
 	}
 	if op == "dry-run" && !o.has("file") {
 		return missing("--file PATH")
@@ -115,6 +119,36 @@ func (c coreClient) rules(ctx context.Context, o options) ([]byte, *operationErr
 			return nil, &operationError{"DIGEST_RULE_INVALID", err.Error()}
 		}
 		q.TeamId, q.Rule = team, rule
+	}
+	if op == "try" {
+		q.DryRun = true
+		data, fail := c.api(ctx, "digest.rules.show", q)
+		if fail != nil {
+			return nil, fail
+		}
+		var view struct {
+			core.DigestRule
+			ID         string `json:"id"`
+			Applicable *bool  `json:"applicable"`
+		}
+		if json.Unmarshal(data, &view) != nil || view.ID != q.Id || view.Enabled == nil || view.Applicable == nil {
+			return nil, invalidCoreDocument()
+		}
+		if view.Trigger.Kind != "timer" {
+			return nil, &operationError{"DIGEST_RULE_INVALID", "Choose a timer rule."}
+		}
+		result := core.TimerResult{RuleID: q.Id, TriggerID: "simulation", Check: view.Check.Kind, Reason: "inactive"}
+		if *view.Enabled && *view.Applicable {
+			result.Reason = digest.CheckTimer(ctx, view.DigestRule, nil, nil)
+			if result.Reason == "" {
+				result.Reason = "would_send"
+			}
+		}
+		line, err := json.Marshal(result)
+		if err != nil {
+			return nil, invalidCoreDocument()
+		}
+		return line, nil
 	}
 	data, fail := c.api(ctx, "digest.rules."+op, q)
 	if fail != nil || o.has("json") {

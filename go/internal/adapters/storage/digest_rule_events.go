@@ -26,6 +26,16 @@ func ruleFingerprint(value any) string {
 	return fmt.Sprintf("%x", sha256.Sum256(b))
 }
 
+func ruleDue(trigger core.DigestRuleTrigger, now uint64) (bool, error) {
+	schedule, err := jobcalendar.Parse(jobcalendar.Cron(trigger.Cron), trigger.Zone, int64(now))
+	if err != nil {
+		return false, err
+	}
+	minute := int64(now - now%60000)
+	tick, ok, err := schedule.NextAfter(minute - 1)
+	return ok && tick == minute, err
+}
+
 func ruleEvidence(r records, team *core.MeetingRoom, seat, actor core.IdentityID, h ruleRevision, op string, q core.DigestRuleInput, now uint64) (any, error) {
 	if op == "effect" {
 		return ruleEffect(r, team, h, q.WindowMs, now)
@@ -61,21 +71,16 @@ func ruleEvidence(r records, team *core.MeetingRoom, seat, actor core.IdentityID
 	}
 	matched := v.Matches(*e)
 	if v.Trigger.Cron != "" {
-		schedule, err := jobcalendar.Parse(jobcalendar.Cron(v.Trigger.Cron), v.Trigger.Zone, int64(now))
+		due, err := ruleDue(v.Trigger, now)
 		if err != nil {
 			return nil, err
 		}
-		minute := now - now%60000
-		tick, ok, err := schedule.NextAfter(int64(minute) - 1)
-		if err != nil {
-			return nil, err
-		}
-		matched = ok && tick == int64(minute)
+		matched = due
 		if !matched {
 			result["reason"] = "not_due"
 			return result, nil
 		}
-		e.Id = fmt.Sprint(minute)
+		e.Id = fmt.Sprint(now - now%60000)
 	}
 	obs := ruleObservation{Trigger: ruleFingerprint(v.Trigger), Check: ruleFingerprint(v.Check), Triggered: matched, Mode: v.Mode, Kind: e.Kind}
 	outcome := "miss"

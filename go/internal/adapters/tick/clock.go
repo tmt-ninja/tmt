@@ -59,6 +59,7 @@ type clockWork struct {
 	digestInstalled    bool
 	workspaceCapture   bool
 	cleanupUnconfirmed func(error) bool
+	timerPass          func(context.Context, uint64, ports.Process, func() bool) error
 	jobPass            func(context.Context, *Window, ports.Process, uint64, func() bool) (JobPassReport, error)
 }
 
@@ -154,12 +155,28 @@ func (c clockWork) minute(parent context.Context, window *Window, start clockRea
 		)
 		go func() { result <- runComponent(ctx, runner, spec) }()
 	}
+	// Keep the heartbeat and scheduled jobs independent of timer delivery.
+	var timers chan error
+	if digest != nil && c.timerPass != nil && ctx.Err() == nil && within() {
+		timers = make(chan error, 1)
+		timerCtx, stop := context.WithTimeout(ctx, end-c.time.now().elapsed)
+		go func() {
+			defer stop()
+			timers <- c.timerPass(timerCtx, start.wallMs, runner, within)
+		}()
+	}
 	err := c.runMinuteWork(ctx, window, within, end, heartbeat, runner, &report)
 	if err != nil {
 		cancel()
 	}
 	if digest != nil {
 		report.Digest = <-digest
+	}
+	if timers != nil {
+		if timerErr := <-timers; timerErr != nil && parent.Err() == nil && report.Digest.State != "failed" {
+			report.Digest.State = "failed"
+			report.Digest.Code = "DIGEST_TIMER_FAILED"
+		}
 	}
 	if runner.cleanupFailed.Load() {
 		return report, errClockChildCleanup

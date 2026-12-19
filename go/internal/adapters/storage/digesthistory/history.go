@@ -207,7 +207,7 @@ func (s *Store) admitCatalog(ctx context.Context) error {
 		if version < 0 || version > 3 {
 			return invalid("Unsupported history schema")
 		}
-		_, err := conn.ExecContext(ctx, schema+"\nPRAGMA user_version=3")
+		_, err := conn.ExecContext(ctx, schema+timerSchema+"\nPRAGMA user_version=3")
 		return err
 	}); err != nil {
 		return err

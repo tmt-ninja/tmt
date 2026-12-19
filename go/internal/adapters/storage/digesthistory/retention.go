@@ -34,16 +34,18 @@ func prune(ctx context.Context, conn *sql.Conn, now, limit uint64) error {
 		"UPDATE members SET raw_from=MAX(raw_from,?)",
 		"DELETE FROM events WHERE collected<?",
 		"DELETE FROM decisions WHERE at_ms<?",
+		"DELETE FROM timer_runs WHERE minute<?",
 	} {
 		if _, err := conn.ExecContext(ctx, statement, cutoff); err != nil {
 			return err
 		}
 	}
-	var eventSize, usageCount, decisionCount uint64
+	var eventSize, usageCount, decisionCount, timerBytes uint64
 	if err := conn.QueryRowContext(ctx, `SELECT
 		(SELECT COALESCE(SUM(length(inputs)),0) FROM events),
 		(SELECT COUNT(*) FROM usage_minutes),
-		(SELECT COUNT(*) FROM decisions)`).Scan(&eventSize, &usageCount, &decisionCount); err != nil {
+		(SELECT COUNT(*) FROM decisions),
+		(SELECT COALESCE(SUM(length(result)+length(rule)+96),0) FROM timer_runs)`).Scan(&eventSize, &usageCount, &decisionCount, &timerBytes); err != nil {
 		return err
 	}
 	if decisionCount > decisionRows {
@@ -53,7 +55,7 @@ func prune(ctx context.Context, conn *sql.Conn, now, limit uint64) error {
 		}
 		decisionCount = decisionRows
 	}
-	raw := eventSize + usageCount*usageBytes + decisionCount*decisionBytes
+	raw := timerBytes + eventSize + usageCount*usageBytes + decisionCount*decisionBytes
 	for raw > limit {
 		var kind int
 		var identity, checklist string
@@ -70,10 +72,17 @@ func prune(ctx context.Context, conn *sql.Conn, now, limit uint64) error {
 			 UNION ALL
 			 SELECT 2,identity_id,checklist_id,sequence,settled,length(inputs),collected
 			   FROM (SELECT * FROM events ORDER BY collected,sequence LIMIT 1)
-			) ORDER BY age,kind LIMIT 1`).Scan(&kind, &identity, &checklist, &sequence, &settled, &size); err != nil {
+			 UNION ALL
+			 SELECT 3,'','',rowid,NULL,bytes,minute FROM
+			   (SELECT rowid,length(result)+length(rule)+96 AS bytes,minute FROM timer_runs WHERE minute<? ORDER BY minute LIMIT 1)
+			) ORDER BY age,kind LIMIT 1`, now-now%60000).Scan(&kind, &identity, &checklist, &sequence, &settled, &size); err != nil {
 			return err
 		}
 		switch kind {
+		case 3:
+			if _, err := conn.ExecContext(ctx, "DELETE FROM timer_runs WHERE rowid=?", sequence); err != nil {
+				return err
+			}
 		case 0:
 			if _, err := conn.ExecContext(ctx, "DELETE FROM decisions WHERE id=?", sequence); err != nil {
 				return err

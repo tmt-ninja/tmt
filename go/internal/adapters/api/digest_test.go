@@ -157,7 +157,11 @@ func TestDigestRulesAcrossAPISessions(t *testing.T) {
 	if closeErr := store.Close(); err != nil || closeErr != nil {
 		t.Fatalf("%v %v", err, closeErr)
 	}
-	server := Server{Root: root, RuleActor: func(context.Context, *storage.Storage) core.IdentityID { return owner }}
+	preview := false
+	server := Server{Root: root, RuleActor: func(_ context.Context, _ *storage.Storage, readOnly bool) core.IdentityID {
+		preview = readOnly
+		return owner
+	}}
 	call := func(op, input, want string) {
 		t.Helper()
 		in, _ := sessionFiles(t, []byte(fmt.Sprintf(`{"version":1,"operation":"digest.rules.%s","input":%s}`, op, input)))
@@ -172,4 +176,11 @@ func TestDigestRulesAcrossAPISessions(t *testing.T) {
 	call("evaluate", `{"id":"ping","team":"core","ifRevision":2,"event":{"kind":"discipline","id":"m10","count":10}}`, `"wouldAct":"deliver"`)
 	call("revert", `{"id":"ping","team":"core","seat":"owner","ifRevision":2,"reason":"Restore cadence"}`, `"n":5`)
 	call("history", `{"id":"ping","team":"core","seat":"owner"}`, `"reason":"Fewer reminders"`)
+	if preview {
+		t.Fatal("ordinary caller path changed")
+	}
+	call("show", `{"id":"ping","team":"core","seat":"owner","dryRun":true}`, `"applicable":true`)
+	if !preview {
+		t.Fatal("preview reconciles caller")
+	}
 }
