@@ -227,7 +227,8 @@ func Publish(ctx context.Context, root, exe, id string, freeze func(*page.Owner,
 	}
 	// A write past the page's compressed limit discards the content history
 	// behind the current page, as the native owner does, and is prepared
-	// once more. A full recent tail stays a refusal.
+	// once more. A full recent tail, or a page that must keep its history,
+	// stays a refusal.
 	err = run()
 	if errors.Is(err, page.ErrCompressedCapacity) {
 		var report HistoryRecovery
@@ -236,7 +237,7 @@ func Publish(ctx context.Context, root, exe, id string, freeze func(*page.Owner,
 		} else {
 			report, err = Reclaim(ctx, root, exe, id)
 		}
-		if errors.Is(err, page.ErrNoHistory) {
+		if errors.Is(err, page.ErrNoHistory) || errors.Is(err, page.ErrHistoryBlocked) {
 			return nil, page.ErrCompressedCapacity
 		}
 		if err != nil {

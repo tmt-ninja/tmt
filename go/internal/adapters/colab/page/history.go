@@ -29,7 +29,9 @@ var ErrNoHistory = errors.New("COLAB_NO_HISTORY")
 func (o *Owner) DiscardHistory(ctx context.Context, v *View, w Writer, at uint64) error {
 	p := v.snapshot
 	a := p.Authority
-	if !a.Policy.Writable() || p.Frozen || a.Policy.Public || a.Policy.Link || a.Policy.Epoch != 1 || len(v.batch.Baseline) > 0 {
+	if kept, err := o.Store.HistoryKept(ctx, p); err != nil {
+		return err
+	} else if kept {
 		return ErrHistoryBlocked
 	}
 	for id, streams := range v.streams {
@@ -136,13 +138,11 @@ func (o *Owner) historyBlock(ctx context.Context, v *View, local string) (string
 	if p.Public || p.Link {
 		return "Page has public or link access.", nil
 	}
-	cloud, pinned, seq, err := o.Store.HistoryDependencies(ctx, a.Page)
+	pinned, seq, err := o.Store.PinnedContent(ctx, a.Page)
 	if err != nil {
 		return "", err
 	}
 	switch {
-	case cloud:
-		return "A cloud page row is recorded for this page. Local recovery cannot discard that dependency.", nil
 	case p.Epoch != 1 || len(v.batch.Baseline) > 0:
 		return fmt.Sprintf("Epoch %d depends on an earlier baseline.", p.Epoch), nil
 	case object(v.Content["meta"])["pageType"] != nil:

@@ -2003,8 +2003,8 @@ folds and the own namespace retain ordinary native merge semantics.
 
 Stored content may lose what was deleted only where nobody else can read it. A page qualifies while
 all of these hold: it is writable and private, with no link and no member but the owner (a removed
-one does not count); it is on its first epoch with no baseline; it has no cloud copy or publication
-and no pinned content checkpoint; and the serve's own writer wrote all of its content. The history
+one does not count); it is on its first epoch with no baseline; it has no pinned content
+checkpoint; and the serve's own writer wrote all of its content. The history
 mode does not matter: `shared` history reaches whoever joins later, and they receive what the page
 still holds then. The transaction that publishes a purge or installs a GC-encoded checkpoint checks
 the access conditions, the membership head and the epoch again, so a share that races with it aborts
@@ -7762,7 +7762,8 @@ would exceed the 5,000,000-byte compressed page budget can request one recovery 
 any publication is frozen. The sole writer independently prepares the exact requested
 edit on the named revision and verifies this specific refusal. The owner must hold the
 current, writable, private epoch-one page with a single local writer, no other page device,
-no access for another recipient, no cloud dependency and no pinned content checkpoint.
+no access for another recipient and no pinned content checkpoint. A record of the retired cloud
+publication holds no history.
 Attachment and policy changes, browser edits, partial merges and every other limit use
 ordinary refusal.
 
@@ -8162,7 +8163,7 @@ existing history policy.
 
 The owner can run `page reclaim PAGE --discard-content-history --yes [--json]` on
 one eligible local HTML page while serve is stopped. The command refuses the
-preview's blockers, including cloud publication state, and an ineffective or
+preview's blockers and an ineffective or
 oversized rebuild. A rebuild that is no smaller than the content already stored, as on a page the
 automatic cleanup has just compacted, is refused as `COLAB_NO_HISTORY` and changes nothing. It prints the preview's compressed before and candidate
 figures, the exact sealed content checkpoint and update counts and bytes being
