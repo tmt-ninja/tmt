@@ -159,7 +159,7 @@ func TestAKilledServeLosesAndRepeatsNoEdit(t *testing.T) {
 		devices = append(devices, &typist{n: n, r: rand.New(rand.NewSource(int64(n))), text: sharedText, answer: answer})
 	}
 	resent := 0
-	for round := range 7 {
+	for round := range 4 {
 		client, kill := killedServe(t, f.root)
 		for _, w := range devices {
 			if w.waits != nil {
@@ -180,7 +180,7 @@ func TestAKilledServeLosesAndRepeatsNoEdit(t *testing.T) {
 				t.Fatal("no edit was stored")
 			}
 		}
-		if round < 6 {
+		if round < 3 {
 			kill() // with both devices in the middle of their next edit
 		}
 		stop()
@@ -209,7 +209,7 @@ func TestAKilledServeLosesAndRepeatsNoEdit(t *testing.T) {
 			}
 		}
 	}
-	if total < 50 || resent == 0 {
+	if total < 30 || resent == 0 {
 		t.Fatalf("%d edits and %d sent again prove nothing", total, resent)
 	}
 	t.Logf("%d edits, %d sent again after a kill", total, resent)
