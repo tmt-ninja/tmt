@@ -12,6 +12,40 @@ import (
 	"github.com/reearth/ygo/encoding"
 )
 
+func TestCanonicalUpdatePreservesInputAndStringClocks(t *testing.T) {
+	// Write with the library encoder, including multi-byte client and clock
+	// values and an origin-linked item with a redundant parent-key bit.
+	encode := func(info byte) []byte {
+		e := encoding.NewEncoder()
+		for _, n := range []uint64{1, 1, 16385, 128} {
+			e.WriteVarUint(n)
+		}
+		e.WriteUint8(info)
+		e.WriteVarUint(16385)
+		e.WriteVarUint(127)
+		e.WriteVarString("a🎈界")
+		for _, n := range []uint64{1, 16385, 1, 128, 4} {
+			e.WriteVarUint(n)
+		}
+		return e.Bytes()
+	}
+	raw := encode(v1String | v1Origin | v1ParentSub)
+	before := slices.Clone(raw)
+	got, err := canonicalUpdate(raw)
+	if err != nil || !slices.Equal(raw, before) || !slices.Equal(got, encode(v1String|v1Origin)) {
+		t.Fatal("canonical update changed input or encoded different bytes", err)
+	}
+	d := encoding.NewDecoder(got)
+	for range 4 {
+		if _, err := d.ReadVarUint(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, length, err := scanStruct(d); err != nil || length != 4 {
+		t.Fatalf("string occupies %d UTF-16 units, want 4: %v", length, err)
+	}
+}
+
 func deletions(t *testing.T, update []byte) *crdt.IDSet {
 	t.Helper()
 	d := crdt.New(crdt.WithGC(false))

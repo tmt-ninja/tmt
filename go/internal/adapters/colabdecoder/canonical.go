@@ -1,6 +1,7 @@
 package colabdecoder
 
 import (
+	"encoding/binary"
 	"slices"
 
 	"github.com/reearth/ygo/crdt"
@@ -56,17 +57,19 @@ func canonicalDelta(update []byte, known *crdt.IDSet) ([]byte, error) {
 			if _, _, err := scanStruct(d); err != nil {
 				return nil, err
 			}
-			raw := slices.Clone(start[:len(start)-d.Remaining()])
-			if raw[0]&(v1Origin|v1RightOrigin) != 0 {
-				raw[0] &^= v1ParentSub
-			}
-			group.structs = append(group.structs, raw)
+			group.structs = append(group.structs, start[:len(start)-d.Remaining()])
 		}
 		groups = append(groups, group)
 	}
 	clients, err := d.ReadVarUint()
 	if err != nil || clients > uint64(d.Remaining()) {
 		return nil, ErrRejected
+	}
+	// A small edit can discard a large historical delete set. Reserve only
+	// through the struct groups in that case.
+	size := len(update)
+	if !known.IsEmpty() {
+		size -= d.Remaining()
 	}
 	deletes := make([]deleteRanges, 0, clients)
 	for range clients {
@@ -102,26 +105,32 @@ func canonicalDelta(update []byte, known *crdt.IDSet) ([]byte, error) {
 	}
 	slices.SortStableFunc(groups, func(a, b structGroup) int { return compareDescending(a.client, b.client) })
 	slices.SortStableFunc(deletes, func(a, b deleteRanges) int { return compareDescending(a.client, b.client) })
-	e := encoding.NewEncoder()
-	e.WriteVarUint(uint64(len(groups)))
+	// V1 varuint is unsigned LEB128. Preallocate the output and normalize
+	// each header there so the input can stay borrowed through the sort.
+	out := make([]byte, 0, size)
+	out = binary.AppendUvarint(out, uint64(len(groups)))
 	for _, group := range groups {
-		e.WriteVarUint(uint64(len(group.structs)))
-		e.WriteVarUint(group.client)
-		e.WriteVarUint(group.clock)
+		out = binary.AppendUvarint(out, uint64(len(group.structs)))
+		out = binary.AppendUvarint(out, group.client)
+		out = binary.AppendUvarint(out, group.clock)
 		for _, raw := range group.structs {
-			e.WriteRaw(raw)
+			at := len(out)
+			out = append(out, raw...)
+			if out[at]&(v1Origin|v1RightOrigin) != 0 {
+				out[at] &^= v1ParentSub
+			}
 		}
 	}
-	e.WriteVarUint(uint64(len(deletes)))
+	out = binary.AppendUvarint(out, uint64(len(deletes)))
 	for _, entry := range deletes {
-		e.WriteVarUint(entry.client)
-		e.WriteVarUint(uint64(len(entry.ranges)))
+		out = binary.AppendUvarint(out, entry.client)
+		out = binary.AppendUvarint(out, uint64(len(entry.ranges)))
 		for _, r := range entry.ranges {
-			e.WriteVarUint(r[0])
-			e.WriteVarUint(r[1])
+			out = binary.AppendUvarint(out, r[0])
+			out = binary.AppendUvarint(out, r[1])
 		}
 	}
-	return e.Bytes(), nil
+	return out, nil
 }
 
 func compareDescending(a, b uint64) int {

@@ -79,6 +79,18 @@ func patchMap(m *crdt.YMap, kind string, before, after object) ([]mutation, erro
 }
 
 func patchText(text *crdt.YText, old, next object) mutation {
+	marks := next["marks"].([]any)
+	// A mark is two structs, one at each end, that both name its value.
+	size := itemBytes + 2*(itemBytes*len(marks)+len(appendJSON(nil, marks)))
+	if old == nil && len(marks) == 0 {
+		// Fresh plain text needs neither a diff nor a UTF-16 mark index.
+		s := next["s"].(string)
+		return mutation{size + len(s), func(tx *crdt.Transaction) {
+			if s != "" {
+				text.Insert(tx, 0, s, crdt.Attributes{})
+			}
+		}}
+	}
 	prev, _ := old["s"].(string)
 	a, b := []rune(prev), []rune(next["s"].(string))
 	left, right := 0, 0
@@ -99,10 +111,7 @@ func patchText(text *crdt.YText, old, next object) mutation {
 	for _, mark := range previous {
 		reset[asObject(mark)["mark"].(string)] = nil
 	}
-	marks := next["marks"].([]any)
-	// A mark is two structs, one at each end, that both name its value.
-	size := itemBytes + len(inserted) + 2*(itemBytes*len(marks)+len(appendJSON(nil, marks)))
-	return mutation{size, func(tx *crdt.Transaction) {
+	return mutation{size + len(inserted), func(tx *crdt.Transaction) {
 		if removed > 0 {
 			text.Delete(tx, offsets[left], removed)
 		}
