@@ -58,7 +58,15 @@ type pageSwitch struct {
 	compare atomic.Bool
 	mu      sync.Mutex
 	used    time.Time
-	stopped bool
+	stopped bool // by itself
+	closed  bool // it is on and did not open
+}
+
+// pageStoreStopped tells open tabs that the owner has something to look at.
+func (s *Server) pageStoreStopped() bool {
+	s.switched.mu.Lock()
+	defer s.switched.mu.Unlock()
+	return s.switched.stopped || s.switched.closed
 }
 
 func pageStateFile(root string) (*extstate.Document, error) {

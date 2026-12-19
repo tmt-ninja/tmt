@@ -164,7 +164,13 @@ func TestADifferenceStopsNewPages(t *testing.T) {
 		must(t, err)
 	}
 	must(t, db.Close())
+	if w.s.pageStoreStopped() {
+		t.Fatal("stopped before anything was wrong")
+	}
 	w.read(1) // answered from space.db
+	if !w.s.pageStoreStopped() {
+		t.Fatal("open tabs do not hear of it")
+	}
 	w.page(4)
 	w.s.compareDue(t.Context())
 	stop := ReadPageStoreState(w.root).Stopped
@@ -195,6 +201,29 @@ func TestADifferenceStopsNewPages(t *testing.T) {
 	if state := ReadPageStoreState(w.root); state.Stopped != nil {
 		t.Fatalf("%+v", state.Stopped)
 	}
+}
+
+// On, and its key is gone: Colab goes on with space.db and says so.
+func TestAPageStoreThatDoesNotOpenSaysSo(t *testing.T) {
+	w := newSwitchSpace(t)
+	w.turn(true)
+	w.restart()
+	w.page(1)
+	key, err := PageStoreKey(w.root)
+	must(t, err)
+	must(t, os.Rename(key.Path, key.Path+".away"))
+	w.restart()
+	w.read(1)
+	if state := ReadPageStoreState(w.root); !strings.Contains(state.Problem, "is missing") || !w.s.pageStoreStopped() || w.s.owner.Pages != nil {
+		t.Fatalf("%+v", state)
+	}
+	must(t, os.Rename(key.Path+".away", key.Path))
+	w.restart()
+	w.read(1)
+	if state := ReadPageStoreState(w.root); state.Problem != "" || w.s.pageStoreStopped() {
+		t.Fatalf("%+v", state)
+	}
+	w.holds(1)
 }
 
 // Text that cannot be written back stops new pages too, and stays readable.

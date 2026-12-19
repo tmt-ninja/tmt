@@ -64,6 +64,7 @@ func (s *Server) startPages(ctx context.Context, root string, copy ...copied) er
 		return err
 	default:
 		report(err)
+		s.switched.closed = true
 		s.noteState(ctx, func(n *PageStoreState) { n.Problem = err.Error() })
 		return nil
 	}

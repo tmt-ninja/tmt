@@ -1,31 +1,39 @@
 import { BrowserAction } from '@tmt/browser-ui/react';
 import { useEffect } from 'react';
-import { useServeOlder, useStaleBuild } from './app-build.js';
+import { usePageStoreStopped, useServeOlder, useStaleBuild } from './app-build.js';
 import { text } from './strings.js';
 import './update-notice.css';
 
 /**
  * Non-blocking: it explains a stale tab and offers Reload, or a serve older than the installed
- * release and says to restart it (a Reload cannot help). It never reloads or restarts anything.
+ * release and says to restart it (a Reload cannot help), or a page store that stopped by itself
+ * (#8101). It never reloads or restarts anything.
  */
 export function UpdateNotice() {
   const tabStale = useStaleBuild();
   const serve = useServeOlder();
-  const stale = tabStale || !!serve;
+  const stopped = usePageStoreStopped();
+  const shown = tabStale || !!serve || stopped;
+  const words = serve?.installed
+    ? { ...text.serveOlder, lead: text.serveOlder.lead(serve.installed, serve.running) }
+    : stopped && !tabStale
+      ? text.pageStoreStopped
+      : null;
+  const row = words ? 'serve' : '';
   // The stylesheet reserves the row's height so content moves down instead of being covered.
   useEffect(() => {
-    if (!stale) return;
-    document.documentElement.setAttribute('data-colab-update', serve?.installed ? 'serve' : '');
+    if (!shown) return;
+    document.documentElement.setAttribute('data-colab-update', row);
     return () => document.documentElement.removeAttribute('data-colab-update');
-  }, [stale, serve]);
+  }, [shown, row]);
   // Inside the TMT web shell, Colab's notices row places it under the header (shell-notices.tsx).
-  if (!stale) return null;
-  if (serve?.installed)
+  if (!shown) return null;
+  if (words)
     return (
       <div className="update-notice" role="status" data-update-notice data-serve-older>
         <span>
-          {text.serveOlder.lead(serve.installed, serve.running)} {text.serveOlder.restart}{' '}
-          <code className="tmt-ui-code">{text.serveOlder.command}</code> {text.serveOlder.tail}
+          {words.lead} {words.restart} <code className="tmt-ui-code">{words.command}</code>{' '}
+          {words.tail}
         </span>
       </div>
     );

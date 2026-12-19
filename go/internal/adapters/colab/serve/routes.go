@@ -289,7 +289,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if name == "/api/serve-release" && r.Method == "GET" {
-		respond(w, 200, s.releaseInfo.status())
+		status := s.releaseInfo.status()
+		if s.pageStoreStopped() {
+			status["pageStoreStopped"] = true
+		}
+		respond(w, 200, status)
 		return
 	}
 	if name == "/api/session" && r.Method == "GET" {
