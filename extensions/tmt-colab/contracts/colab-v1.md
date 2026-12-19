@@ -6875,6 +6875,12 @@ migrations only. Conversion is best effort: failure leaves the store usable and 
 the next open. The stored vacuum mode marks completion, with no schema-version change.
 Reads never convert or reclaim the file; per-prune reclaim failures stay silent.
 
+**Optional derived data (#8101).** A store may hold `page_views`: at most one sealed copy per page of
+what its signed history decodes to. It is optional, belongs to no schema version and is never a source.
+A missing table, or a missing, damaged or foreign row, means the page is decoded. A build that opens the
+store for writing may add the table, only together with the triggers that delete a page's row in the
+transaction that drops any of its history, changes its epoch or deletes the page.
+
 ### Projects (#3747)
 
 The owner assigns an ordinary page a permanent `workNumber` once, as a prefix and positive
