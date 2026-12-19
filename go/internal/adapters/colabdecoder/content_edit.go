@@ -270,9 +270,7 @@ func changeContent(d *crdt.Doc, inputs [][]byte, before, next object, chunk int)
 	var updates [][]byte
 	total := 0
 	for _, op := range ops {
-		state := d.StateVector()
-		d.Transact(op.apply, nil)
-		raw, err := canonicalUpdate(crdt.EncodeStateAsUpdateV1(d, state))
+		raw, err := changeUpdate(d, op.apply)
 		total += len(raw)
 		if err != nil || len(raw) > updateBytes || total > limit || len(updates) >= 200 {
 			return nil, ErrRejected

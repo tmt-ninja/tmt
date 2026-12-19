@@ -3,6 +3,7 @@ package colabdecoder
 import (
 	"slices"
 
+	"github.com/reearth/ygo/crdt"
 	"github.com/reearth/ygo/encoding"
 )
 
@@ -20,7 +21,22 @@ type deleteRanges struct {
 // groups and delete-set clients from the highest client down, and an item
 // linked by an origin without the parent-key bit, which only an item that
 // names its parent may carry. Struct and range contents are unchanged.
-func canonicalUpdate(update []byte) ([]byte, error) {
+func canonicalUpdate(update []byte) ([]byte, error) { return canonicalDelta(update, crdt.NewIDSet()) }
+
+// changeUpdate makes one change and encodes what is new in d, as an update
+// that follows everything d held before.
+//
+// The library encodes a difference with the delete set of the whole document.
+// Repeating it would make each small edit carry every deletion the page ever
+// had, so only the deletions of this change stay.
+func changeUpdate(d *crdt.Doc, change func(*crdt.Transaction)) ([]byte, error) {
+	state, known := d.StateVector(), crdt.DeleteSetFromDoc(d)
+	d.Transact(change, nil)
+	return canonicalDelta(crdt.EncodeStateAsUpdateV1(d, state), known)
+}
+
+// canonicalDelta is canonicalUpdate without the known deletions.
+func canonicalDelta(update []byte, known *crdt.IDSet) ([]byte, error) {
 	d := encoding.NewDecoder(update)
 	count, err := d.ReadVarUint()
 	if err != nil || count > uint64(d.Remaining()) {
@@ -59,6 +75,7 @@ func canonicalUpdate(update []byte) ([]byte, error) {
 		if errClient != nil || errRanges != nil || ranges > uint64(d.Remaining()) {
 			return nil, ErrRejected
 		}
+		all := crdt.NewIDSet()
 		entry := deleteRanges{client: client, ranges: make([][2]uint64, 0, ranges)}
 		for range ranges {
 			clock, errClock := d.ReadVarUint()
@@ -67,6 +84,16 @@ func canonicalUpdate(update []byte) ([]byte, error) {
 				return nil, ErrRejected
 			}
 			entry.ranges = append(entry.ranges, [2]uint64{clock, length})
+			all.Add(crdt.ClientID(client), clock, length)
+		}
+		if known.Ranges(crdt.ClientID(client)) != nil {
+			entry.ranges = entry.ranges[:0]
+			for _, r := range crdt.ExcludeIDSet(all, known).Ranges(crdt.ClientID(client)) {
+				entry.ranges = append(entry.ranges, [2]uint64{r.Clock, r.Len})
+			}
+			if len(entry.ranges) == 0 {
+				continue
+			}
 		}
 		deletes = append(deletes, entry)
 	}

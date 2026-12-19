@@ -76,9 +76,8 @@ func editOwn(doc *crdt.Doc, before map[string]any, raw []byte) ([]byte, any, err
 		}
 		writes = append(writes, record)
 	}
-	vector := doc.StateVector()
 	var failed bool
-	doc.Transact(func(txn *crdt.Transaction) {
+	merged, err := changeUpdate(doc, func(txn *crdt.Transaction) {
 		for _, record := range writes {
 			value, ok := anyFromJSON(record.Value)
 			if !ok {
@@ -88,10 +87,9 @@ func editOwn(doc *crdt.Doc, before map[string]any, raw []byte) ([]byte, any, err
 			txn.GetMap(record.Root).Set(txn, record.Key, value)
 		}
 	})
-	if failed {
+	if failed || err != nil {
 		return nil, nil, ErrRejected
 	}
-	merged := crdt.EncodeStateAsUpdateV1(doc, vector)
 	projection, err := project(doc, "own")
 	if err != nil {
 		return nil, nil, err
