@@ -16,9 +16,12 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/extserve"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
@@ -104,8 +107,35 @@ func openOwner(ctx context.Context, root, exe string, inherit bool) (*Server, er
 	if err != nil {
 		return nil, err
 	}
+	if report := pageowner.ForTests; report != nil {
+		if s.owner.Pages, err = openPages(ctx, root, s.Space(), report); err != nil {
+			return nil, err
+		}
+	}
 	ok = true
 	return s, nil
+}
+
+// openPages opens the page store. Without its key Colab goes on with space.db
+// and says so, unless the key was to be handed in: then it does not start.
+func openPages(ctx context.Context, root, space string, report func(error)) (*pageowner.Set, error) {
+	home, err := invoke.UserHomeDir()
+	if err != nil {
+		return nil, err
+	}
+	key, err := pagestore.FindKeyFile(root, space, invoke.Getenv, home)
+	var store *pagestore.Store
+	if err == nil {
+		store, err = pagestore.Open(ctx, root, space, key)
+	}
+	if err == nil {
+		return pageowner.NewSet(store, report), nil
+	}
+	if key.Given {
+		return nil, err
+	}
+	report(err)
+	return nil, nil
 }
 
 func Bind(ctx context.Context, root, exe string, app *App) (*Server, error) {
@@ -194,6 +224,9 @@ func (s *Server) cleanup() error {
 		}
 	}
 	clear(s.local.Seed[:])
+	if s.owner.Pages != nil {
+		err = errors.Join(err, s.owner.Pages.Close())
+	}
 	if s.owner.Store != nil {
 		err = errors.Join(err, s.owner.Store.Close())
 	}

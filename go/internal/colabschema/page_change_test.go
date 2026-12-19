@@ -1,0 +1,491 @@
+package colabschema
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"math/rand"
+	"os"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// pageChangeVector is the file that Go and TypeScript share. Over has two
+// changes of one text. Pages has changes of one page in their stored order.
+type pageChangeVector struct {
+	Over []struct {
+		Name           string
+		Text           string
+		A, B           Delta
+		AFirst         bool `json:"aFirst"`
+		AOverB, BOverA Delta
+		Result         string
+	}
+	Pages []struct {
+		Name    string
+		Page    PageState
+		Changes []struct {
+			Writer      string
+			Attribution map[string]any
+			Change      PageChange
+			Refused     string
+			Applied     *AppliedChange // as readers get it
+		}
+		Result PageState
+		Trash  map[string]struct {
+			HiddenBlock
+			Block map[string]any
+		}
+	}
+}
+
+func spliced(t testing.TB, s string, d Delta) string {
+	t.Helper()
+	h, err := d.hunks(len([]rune(s)))
+	if err != nil {
+		t.Fatal(err, d, s)
+	}
+	return spliceText(plain(s), h)["s"].(string)
+}
+
+func asJSON(t testing.TB, v any) string {
+	t.Helper()
+	raw, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+func TestPageChangesMatchTheSharedVectors(t *testing.T) {
+	var corpus pageChangeVector
+	readVector(t, "page-change-v1.json", &corpus)
+	if len(corpus.Over) == 0 || len(corpus.Pages) == 0 {
+		t.Fatal("missing page change vectors")
+	}
+	for _, c := range corpus.Over {
+		a, b := c.A.Over(c.B, c.AFirst), c.B.Over(c.A, !c.AFirst)
+		if asJSON(t, a) != asJSON(t, c.AOverB) || asJSON(t, b) != asJSON(t, c.BOverA) {
+			t.Errorf("%s: %s and %s", c.Name, asJSON(t, a), asJSON(t, b))
+		}
+		for _, got := range []string{spliced(t, spliced(t, c.Text, c.A), b), spliced(t, spliced(t, c.Text, c.B), a)} {
+			if got != c.Result {
+				t.Errorf("%s: %q", c.Name, got)
+			}
+		}
+	}
+	for _, c := range corpus.Pages {
+		p := newSmallOwner(c.Page)
+		reader := maps.Clone(c.Page.Blocks)
+		for i, change := range c.Changes {
+			applied, err := p.change(change.Writer, change.Change, change.Attribution)
+			if change.Refused != "" {
+				if err == nil || !strings.Contains(err.Error(), change.Refused) {
+					t.Errorf("%s: change %d gives %v", c.Name, i+1, err)
+				}
+				continue
+			}
+			if err != nil {
+				t.Fatalf("%s: change %d: %v", c.Name, i+1, err)
+			}
+			if got, want := asJSON(t, applied.Shown()), asJSON(t, change.Applied); got != want {
+				t.Errorf("%s: change %d is applied as\n%s, want\n%s", c.Name, i+1, got, want)
+			}
+			read(t, reader, *change.Applied)
+		}
+		if got, want := asJSON(t, p.page), asJSON(t, c.Result); got != want {
+			t.Errorf("%s: the page is\n%s, want\n%s", c.Name, got, want)
+		}
+		if got, want := asJSON(t, reader), asJSON(t, c.Result.Blocks); got != want {
+			t.Errorf("%s: a reader has\n%s, want\n%s", c.Name, got, want)
+		}
+		if len(p.trash) != len(c.Trash) {
+			t.Errorf("%s: the trash has %d blocks", c.Name, len(p.trash))
+		}
+		for id, want := range c.Trash {
+			if p.hidden[id] != want.HiddenBlock || asJSON(t, p.trash[id]) != asJSON(t, want.Block) {
+				t.Errorf("%s: the trash has %s as %v %s", c.Name, id, p.hidden[id], asJSON(t, p.trash[id]))
+			}
+		}
+	}
+}
+
+// read is all that a reader does with a change.
+func read(t testing.TB, blocks map[string]any, c AppliedChange) {
+	t.Helper()
+	for _, op := range c.Ops {
+		switch {
+		case op.Hidden || op.ID == "meta" || op.ID == "html":
+		case op.Gone:
+			delete(blocks, op.ID)
+		case op.Put != nil:
+			blocks[op.ID] = op.Put
+		default:
+			next, err := withBlock(blocks, op.ID, func(b fieldsMap) error {
+				return changeText(blocks, b, PageOp{ID: op.ID, Cell: op.Cell, Text: op.Text, Format: op.Format})
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			maps.Copy(blocks, next)
+		}
+	}
+}
+
+// smallOwner orders changes as an owner does, without storing them.
+type smallOwner struct {
+	page     PageState
+	trash    map[string]any
+	hidden   map[string]HiddenBlock
+	changes  []AppliedChange
+	versions map[string]map[uint64]map[string]any
+	revision uint64
+	whole    bool // always reads the whole trash
+}
+
+func newSmallOwner(p PageState) *smallOwner {
+	return &smallOwner{page: p, trash: map[string]any{}, hidden: map[string]HiddenBlock{}, versions: map[string]map[uint64]map[string]any{}, revision: 1}
+}
+
+func (p *smallOwner) change(writer string, c PageChange, attribution map[string]any) (AppliedChange, error) {
+	now, _ := jsonUint(attribution["timeMs"])
+	for id, h := range p.hidden { // what is past its time is not there
+		if h.Until > 0 && now > h.Until {
+			delete(p.trash, id)
+			delete(p.hidden, id)
+		}
+	}
+	ops := Rebase(c.Ops, writer, p.changes[c.Base-1:])
+	held := slices.ContainsFunc(slices.Collect(maps.Values(p.hidden)), func(h HiddenBlock) bool { return h.Until == 0 })
+	names, whole := DeletedFor(p.page, ops, len(p.trash), held)
+	whole = whole || p.whole || slices.ContainsFunc(names, func(id string) bool { return p.trash[id] != nil })
+	var trash map[string]any
+	if whole {
+		trash = p.trash
+	}
+	var versions []map[string]any
+	for _, op := range ops {
+		if op.Version > 0 {
+			old := p.versions[op.ID][op.Version]
+			if old == nil {
+				return AppliedChange{}, errors.New("no such version")
+			}
+			versions = append(versions, old)
+		}
+	}
+	r, err := ApplyChange(p.page, trash, ops, attribution, versions)
+	if err != nil {
+		return AppliedChange{}, err
+	}
+	p.revision++
+	if whole {
+		p.trash, p.hidden = map[string]any{}, map[string]HiddenBlock{}
+	}
+	maps.Copy(p.trash, r.Off)
+	maps.Copy(p.hidden, r.Hidden)
+	for id, old := range r.Replaced {
+		if p.versions[id] == nil {
+			p.versions[id] = map[uint64]map[string]any{}
+		}
+		p.versions[id][p.revision] = obj(old)
+	}
+	p.page = r.Page
+	applied := AppliedChange{Revision: p.revision, Writer: writer, Number: c.Number, Ops: r.Ops}
+	p.changes = append(p.changes, applied)
+	return applied, nil
+}
+
+func randomDelta(r *rand.Rand, length int, letter rune) Delta {
+	var d Delta
+	for at := 0; ; {
+		keep := min(r.Intn(5), length-at)
+		d = d.add(Step{Keep: keep})
+		at += keep
+		if r.Intn(2) == 0 {
+			d = d.add(Step{Insert: string([]rune{letter, letter + 1}[:1+r.Intn(2)])})
+		} else if at < length {
+			n := min(1+r.Intn(3), length-at)
+			d = d.add(Step{Delete: n})
+			at += n
+		}
+		if at >= length || r.Intn(4) == 0 {
+			return d
+		}
+	}
+}
+
+// Two changes of one text give the same text in either order.
+func TestTwoChangesMeet(t *testing.T) {
+	r := rand.New(rand.NewSource(1))
+	for range 100_000 {
+		base := make([]rune, r.Intn(12))
+		for i := range base {
+			base[i] = rune('0' + i%10)
+		}
+		a, b := randomDelta(r, len(base), 'a'), randomDelta(r, len(base), '😀')
+		left := r.Intn(2) == 0
+		one := spliced(t, spliced(t, string(base), a), b.Over(a, !left))
+		two := spliced(t, spliced(t, string(base), b), a.Over(b, left))
+		if one != two {
+			t.Fatalf("%q a=%v b=%v left=%v: %q %q", string(base), a, b, left, one, two)
+		}
+	}
+}
+
+func TestAChangeThatRunsPastTheTextIsRefused(t *testing.T) {
+	for _, d := range []Delta{{{Keep: 4}}, {{Delete: 4}}, {{Keep: 2}, {Delete: 2}}, {{Keep: -1}}, {{Delete: -1}}} {
+		if _, err := d.hunks(3); !errors.Is(err, ErrDelta) {
+			t.Error(d, err)
+		}
+	}
+}
+
+func testID(n int) string { return fmt.Sprintf("10000000-0000-4000-8000-%012d", n) }
+
+func number(n uint64) json.Number { return json.Number(fmt.Sprint(n)) }
+
+// randomPage has cards with blocks in them, tables, to-dos of an Ask, and
+// blocks deleted at different times, also under deleted ones.
+func randomPage(r *rand.Rand, now uint64) map[string]any {
+	blocks := map[string]any{}
+	parents := []string{blockRoot}
+	for n := range 5 + r.Intn(20) {
+		id, parent := testID(n), parents[r.Intn(len(parents))]
+		b := fieldsMap{"type": "paragraph", "parent": parent, "pos": fmt.Sprintf("a%dV", n), "props": fieldsMap{}, "text": plain(fmt.Sprint("Text ", n))}
+		switch kind := r.Intn(6); {
+		case kind == 0 && parent == blockRoot:
+			b["type"], b["props"] = "card", fieldsMap{}
+			delete(b, "text")
+			parents = append(parents, id)
+		case kind == 1:
+			b["type"], b["props"] = "todo", fieldsMap{"checked": false}
+		case kind == 2:
+			b["type"], b["props"] = "todo", fieldsMap{"checked": false, "thread": testID(900 + n)}
+		}
+		if r.Intn(3) == 0 {
+			b["deleted"] = number(now - uint64(r.Intn(10*24))*3600*1000 - 1800*1000) // never just at the limit
+		}
+		blocks[id] = b
+	}
+	if err := ValidateBlocks(blocks); err != nil {
+		panic(err)
+	}
+	return blocks
+}
+
+// What the trash drops is exactly what today's purge removes.
+func TestTheTrashEndsWhenTodaysPurgeWould(t *testing.T) {
+	const now = 1_900_000_000_000
+	r := rand.New(rand.NewSource(7))
+	for range 3000 {
+		blocks := randomPage(r, now)
+		hidden := HiddenBlocks(blocks)
+		kept := PurgeBlocks(blocks, now, false)
+		for id := range blocks {
+			h, off := hidden[id]
+			if off != BlockHidden(blocks, id) {
+				t.Fatalf("%s off the page: %v\n%s", id, off, asJSON(t, blocks))
+			}
+			if gone := off && h.Until > 0 && now > h.Until; gone == (kept[id] != nil) {
+				t.Fatalf("%s is past its time: %v\n%s", id, gone, asJSON(t, blocks))
+			}
+		}
+	}
+}
+
+// A page that keeps its deleted blocks apart takes the same edits as today's,
+// with the same result. Only a position may differ, next to deleted blocks.
+func TestEditsWithATrashGiveTodaysPage(t *testing.T) {
+	const start = 1_900_000_000_000
+	r := rand.New(rand.NewSource(11))
+	attribution := func(at uint64) map[string]any {
+		return fieldsMap{"writerId": testID(1), "timeMs": number(at)}
+	}
+	done, refused := 0, 0
+	for run := range 250 {
+		today := fieldsMap{"html": "", "meta": fieldsMap{"title": "Page", "pageType": "blocks"}, "blocks": PurgeBlocks(randomPage(r, start), start, false)}
+		r0 := ReplaceContent(PageState{}, nil, PageState{Meta: obj(today["meta"]), Blocks: obj(today["blocks"])})
+		p := newSmallOwner(r0.Page)
+		p.trash, p.hidden = r0.Off, r0.Hidden
+		if p.trash == nil {
+			p.trash = map[string]any{}
+		}
+		next := 100
+		for range 40 {
+			// Today's page loses what is past its time a little later.
+			today["blocks"] = PurgeBlocks(obj(today["blocks"]), start+p.revision, false)
+			ids := slices.Sorted(maps.Keys(obj(today["blocks"])))
+			pick := func() string { return ids[r.Intn(len(ids))] }
+			var ops []any
+			for range 1 + r.Intn(3) {
+				id := pick()
+				switch r.Intn(9) {
+				case 0, 1:
+					ops = append(ops, fieldsMap{"op": "delete", "id": id})
+				case 2:
+					ops = append(ops, fieldsMap{"op": "restore", "id": id})
+				case 3:
+					next++
+					ops = append(ops, fieldsMap{"op": "insert", "id": testID(next), "type": "heading", "props": fieldsMap{"topic": true}, "text": "Topic"})
+				case 4:
+					next++
+					ops = append(ops, fieldsMap{"op": "insert", "id": testID(next), "type": "paragraph", "after": id, "text": "New"})
+				case 5:
+					ops = append(ops, fieldsMap{"op": "insert", "id": id, "type": "paragraph", "text": "Again"})
+				case 6:
+					ops = append(ops, fieldsMap{"op": "move", "id": id, "parent": pick()})
+				case 7:
+					ops = append(ops, fieldsMap{"op": "text", "id": id, "replace": fieldsMap{"find": "Text", "with": "Word"}})
+				case 8:
+					next++
+					ops = append(ops, fieldsMap{"op": "insert", "id": testID(next), "type": "question", "text": "Which?", "props": fieldsMap{"description": "Pick one.", "choices": []any{"A", "B"}}})
+				}
+			}
+			edit := fieldsMap{"kind": "blocks", "action": "block.batch", "body": fieldsMap{"ops": ops}}
+			who := attribution(start + uint64(p.revision))
+			full := maps.Clone(edit)
+			full["attribution"] = who
+			want, wantErr := EditContent(today, "", nil, nil, nil, full, nil)
+			_, err := p.change("w", PageChange{Number: p.revision, Base: p.revision, Ops: []PageOp{{Edit: edit}}}, who)
+			if (err == nil) != (wantErr == nil) || err != nil && err.Error() != wantErr.Error() {
+				t.Fatalf("run %d: %v, today %v\n%s", run, err, wantErr, asJSON(t, ops))
+			}
+			if err != nil {
+				refused++
+				continue
+			}
+			done++
+			today = want
+			all := maps.Clone(p.page.Blocks)
+			maps.Copy(all, p.trash)
+			if err := ValidateBlocks(all); err != nil {
+				t.Fatalf("run %d: the page is not valid after %s", run, asJSON(t, ops))
+			}
+			if !reflect.DeepEqual(withoutPos(all), withoutPos(obj(want["blocks"]))) || !reflect.DeepEqual(p.page.Meta, want["meta"]) {
+				t.Fatalf("run %d: %s\n gives %s %s\n today %s %s", run, asJSON(t, ops), asJSON(t, p.page.Meta), asJSON(t, all), asJSON(t, want["meta"]), asJSON(t, want["blocks"]))
+			}
+			if got, want := order(p.page.Blocks), order(visible(obj(want["blocks"]))); !slices.Equal(got, want) {
+				t.Fatalf("run %d: %s\n orders %v\n today %v", run, asJSON(t, ops), got, want)
+			}
+			// Both go on from the same positions.
+			maps.Copy(obj(today["blocks"]), all)
+		}
+	}
+	if done < 1000 || refused < 1000 {
+		t.Fatal("too few edits", done, refused)
+	}
+}
+
+// A table counts its deleted rows, as it does today.
+func TestATableHasALimitOfRowsWithItsDeletedOnes(t *testing.T) {
+	blocks := fieldsMap{testID(1): fieldsMap{"type": "table", "parent": blockRoot, "pos": "V", "props": fieldsMap{"columns": []any{fieldsMap{"id": "c", "name": "C"}}}}}
+	for n := range blockTableRows - 1 {
+		row := fieldsMap{"type": blockRow, "parent": testID(1), "pos": fmt.Sprintf("a%dV", n), "props": fieldsMap{}, "cells": fieldsMap{}}
+		if n%2 == 0 {
+			row["deleted"] = number(1_900_000_000_000)
+		}
+		blocks[testID(10+n)] = row
+	}
+	r := ReplaceContent(PageState{}, nil, PageState{Meta: fieldsMap{"pageType": "blocks"}, Blocks: blocks})
+	p := newSmallOwner(r.Page)
+	p.trash, p.hidden = r.Off, r.Hidden
+	who := fieldsMap{"writerId": testID(1), "timeMs": number(1_900_000_000_000)}
+	for n, want := range []error{nil, errBlockLimit} {
+		edit := fieldsMap{"kind": "blocks", "action": "block.batch", "body": fieldsMap{"ops": []any{fieldsMap{"op": "table", "id": testID(1), "action": "add-row", "row": testID(2000 + n)}}}}
+		if _, err := p.change("w", PageChange{Number: 1, Base: p.revision, Ops: []PageOp{{Edit: edit}}}, who); !errors.Is(err, want) {
+			t.Errorf("row %d: %v", n, err)
+		}
+	}
+}
+
+func withoutPos(blocks fieldsMap) fieldsMap {
+	out := fieldsMap{}
+	for id, b := range blocks {
+		c := maps.Clone(obj(b))
+		delete(c, "pos")
+		out[id] = c
+	}
+	return out
+}
+
+func visible(blocks fieldsMap) fieldsMap {
+	out := fieldsMap{}
+	for id, b := range blocks {
+		if !BlockHidden(blocks, id) {
+			out[id] = b
+		}
+	}
+	return out
+}
+
+func order(blocks fieldsMap) []string {
+	ids := slices.Collect(maps.Keys(blocks))
+	key := func(id string) string {
+		b := obj(blocks[id])
+		return stringOf(b["parent"]) + "/" + stringOf(b["pos"]) + "/" + id
+	}
+	slices.SortFunc(ids, func(a, b string) int { return strings.Compare(key(a), key(b)) })
+	return ids
+}
+
+// The file's expected parts are written by this test on request, from the
+// inputs beside them, and reviewed like any other change of it.
+func TestWriteExpectedPageChanges(t *testing.T) {
+	if os.Getenv("TMT_WRITE_VECTORS") == "" {
+		t.Skip("set TMT_WRITE_VECTORS=1 to write them again")
+	}
+	var corpus map[string][]map[string]any
+	readVector(t, "page-change-v1.json", &corpus)
+	into := func(v, to any) {
+		d := json.NewDecoder(strings.NewReader(asJSON(t, v)))
+		d.UseNumber()
+		if err := d.Decode(to); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range corpus["over"] {
+		var a, b Delta
+		into(c["a"], &a)
+		into(c["b"], &b)
+		first := c["aFirst"].(bool)
+		c["aOverB"], c["bOverA"] = a.Over(b, first), b.Over(a, !first)
+		c["result"] = spliced(t, spliced(t, c["text"].(string), a), b.Over(a, !first))
+	}
+	for _, c := range corpus["pages"] {
+		var page PageState
+		into(c["page"], &page)
+		p := newSmallOwner(page)
+		for i, raw := range c["changes"].([]any) {
+			row := raw.(map[string]any)
+			var change PageChange
+			into(row["change"], &change)
+			applied, err := p.change(row["writer"].(string), change, obj(row["attribution"]))
+			if row["refused"] != nil {
+				continue
+			}
+			if err != nil {
+				t.Fatalf("%s: change %d: %v", c["name"], i+1, err)
+			}
+			row["applied"] = applied.Shown()
+		}
+		trash := map[string]any{}
+		for id, b := range p.trash {
+			trash[id] = map[string]any{"root": p.hidden[id].Root, "until": p.hidden[id].Until, "block": b}
+		}
+		c["result"], c["trash"] = p.page, trash
+	}
+	var out bytes.Buffer
+	e := json.NewEncoder(&out)
+	e.SetEscapeHTML(false)
+	e.SetIndent("", "  ")
+	if err := e.Encode(corpus); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(vectors+"page-change-v1.json", out.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}

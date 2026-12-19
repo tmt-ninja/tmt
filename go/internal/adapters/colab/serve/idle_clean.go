@@ -34,6 +34,7 @@ func (s *Server) idleLoop(ctx context.Context) func() {
 	// The same timer-started worker as watchRelease.
 	time.AfterFunc(0, func() {
 		defer close(done)
+		s.tendPages(ctx, time.Now())
 		ticker := time.NewTicker(idlePoll)
 		defer ticker.Stop()
 		pages := map[string]idlePage{}
@@ -45,11 +46,19 @@ func (s *Server) idleLoop(ctx context.Context) func() {
 				return
 			case <-ticker.C:
 				s.owner.Decoder.CloseIdle(time.Now().Add(-idleAfter))
+				s.tendPages(ctx, time.Now())
 				s.idlePass(ctx, pages, time.Now())
 			}
 		}
 	})
 	return func() { <-done }
+}
+
+// tendPages removes what is past its time from the page store.
+func (s *Server) tendPages(ctx context.Context, now time.Time) {
+	if s.owner.Pages != nil {
+		s.owner.Pages.Tend(ctx, now, func() ([]string, error) { return s.owner.Store.Pages(ctx, s.owner.Key) })
+	}
 }
 
 // idlePass visits the page that has waited longest, if any is due. It
@@ -104,7 +113,7 @@ func (s *Server) cleanIdle(ctx context.Context, id string, now time.Time, idle t
 	if err != nil {
 		return now.Add(idleLocked)
 	}
-	o := &page.Owner{Store: s.owner.Store, Key: s.owner.Key, Decoder: decoder}
+	o := &page.Owner{Store: s.owner.Store, Key: s.owner.Key, Decoder: decoder, Pages: s.owner.Pages}
 	_ = s.owner.Store.Recount(ctx, id)
 	v, err := o.Read(ctx, id)
 	if err != nil {

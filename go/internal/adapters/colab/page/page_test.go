@@ -7,10 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
+	"github.com/tmt-ninja/tmt/go/test/colabpages"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -22,7 +25,7 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == "__decoder" {
 		os.Exit(colabdecoder.RunChild(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	}
-	os.Exit(clitest.RunGuarded(m, false))
+	os.Exit(colabpages.Twice(func() int { return clitest.RunGuarded(m, false) }))
 }
 func id(i int) string { return fmt.Sprintf("00000000-0000-4000-8000-%012x", i) }
 func check(t *testing.T, err error) {
@@ -49,7 +52,7 @@ func setup(t *testing.T) *fixture {
 	check(t, err)
 	d, err := colabdecoder.NewOwner(exe)
 	check(t, err)
-	f := &fixture{&Owner{Store: store, Key: key, Decoder: d}, root, Writer{id(4), [32]byte{4}}, Writer{id(2), [32]byte{2}}}
+	f := &fixture{&Owner{Store: store, Key: key, Decoder: d, Pages: pageStore(t, root, key.SpaceID())}, root, Writer{id(4), [32]byte{4}}, Writer{id(2), [32]byte{2}}}
 	t.Cleanup(func() { f.Store.Close(); key.Close() })
 	for _, w := range []Writer{f.local, f.other} {
 		enc, err := colabmodel.EncryptionPublicKey([32]byte{9})
@@ -58,6 +61,20 @@ func setup(t *testing.T) *fixture {
 	}
 	check(t, f.Create(t.Context(), id(1), f.other, Object{"html": "first", "meta": Object{"title": "Page", "originalAuthor": "creator", "publisherAgent": "creator"}}))
 	return f
+}
+
+// pageStore is the owner's page store where the tests run with it.
+func pageStore(t *testing.T, root, space string) *pageowner.Set {
+	t.Helper()
+	if pageowner.ForTests == nil {
+		return nil
+	}
+	key, err := pagestore.FindKeyFile(root, space, func(string) string { return "" }, "/nonexistent")
+	check(t, err)
+	store, err := pagestore.Open(t.Context(), root, space, key)
+	check(t, err)
+	t.Cleanup(func() { store.Close() })
+	return pageowner.NewSet(store, pageowner.ForTests)
 }
 func (f *fixture) read(t *testing.T) *View {
 	t.Helper()

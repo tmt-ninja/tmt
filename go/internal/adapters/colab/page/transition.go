@@ -55,7 +55,11 @@ func (o *Owner) Transition(ctx context.Context, v *View, operation, action strin
 	if err != nil {
 		return nil, err
 	}
-	return o.Store.Transition(ctx, o.Key, v.snapshot, statement, nil, operation, by)
+	out, err := o.Store.Transition(ctx, o.Key, v.snapshot, statement, nil, operation, by)
+	if err == nil && action == "page.delete" && o.Pages != nil {
+		o.Pages.Delete(ctx, a.Page)
+	}
+	return out, err
 }
 
 func (o *Owner) AdvanceEpoch(ctx context.Context, v *View, operation string, now uint64) ([]byte, error) {

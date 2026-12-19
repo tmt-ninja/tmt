@@ -9,12 +9,14 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	json "encoding/json/v2"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	"maps"
 	"slices"
 	"strconv"
+	"time"
 )
 
 type Object = map[string]any
@@ -30,6 +32,7 @@ type Owner struct {
 	Store   *colabstore.Store
 	Key     *colabstore.Keyring
 	Decoder *colabdecoder.Owner
+	Pages   *pageowner.Set // nil while the page store is off
 }
 type Writer struct {
 	ID   string
@@ -165,7 +168,14 @@ func (o *Owner) Read(ctx context.Context, page string) (*View, error) {
 	if err != nil {
 		return nil, err
 	}
-	return o.fold(ctx, p, pageCopy{ctx, o, p})
+	v, err := o.fold(ctx, p, pageCopy{ctx, o, p})
+	if err == nil && o.Pages != nil {
+		v.Content = o.Pages.Follow(ctx, page, v.Content, func() (bool, error) {
+			now, err := o.Store.Snapshot(ctx, o.Key, page)
+			return err == nil && now.Revision == p.Revision, err
+		}, time.Now())
+	}
+	return v, err
 }
 
 // foldSnapshot decodes a snapshot inside the store transaction that read it.

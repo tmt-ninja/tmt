@@ -18,6 +18,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
+	"github.com/tmt-ninja/tmt/go/test/colabpages"
 )
 
 // serveUntilKilled is the serve a test kills: a process of its own.
@@ -42,7 +43,7 @@ func killedServe(t *testing.T, root string) (*http.Client, func()) {
 	exe, err := os.Executable()
 	must(t, err)
 	cmd := exec.CommandContext(t.Context(), exe, "__serve", root)
-	cmd.Env = releasedEnvironment(t, root)
+	cmd.Env = append(releasedEnvironment(t, root), colabpages.Env()...)
 	cmd.Stderr = os.Stderr
 	must(t, clitest.Start(cmd))
 	kill := sync.OnceFunc(func() {
