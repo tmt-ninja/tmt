@@ -284,10 +284,10 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 1
-      - uses: ./.github/actions/setup-tooling
-      - name: Install reviewed publication-gate dependencies
-        working-directory: typescript
-        run: pnpm install --frozen-lockfile --ignore-scripts
+      # Colab and finish use only Node built-ins and checked-in modules.
+      - uses: ./.github/actions/setup-node-toolchain
+        with:
+          node-version: 26.15.1
       # The alpha gate (#6938 CI step 1): the Colab dispatch for this cut passed,
       # on its first attempt or the one rerun a tracked flake gets. `finish` holds on its verdict.
       - name: Read the Colab browser dispatch for the release commit

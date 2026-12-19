@@ -127,12 +127,11 @@
       "decide": {
         "steps": [
           "uses:actions/checkout@v4",
-          "uses:./.github/actions/setup-tooling",
-          "name:Install reviewed publication-gate dependencies",
+          "uses:./.github/actions/setup-node-toolchain",
           "id:colab",
           "id:finish"
         ],
-        "sha256": "2e0b900fa2691ca29de68ace2fccc0663e243c37ad3e69ce27aeb486572cd2ec",
+        "sha256": "d7119e2a78f6ca6c627f7fc8417966cd4b10c433977312b35eded3bbea8f291c",
         "releaseOnly": "Decide reads the release-dispatched Colab verdict for the early draft SHA after upgrade. The deadline bounds pending waits only. Recording the live hold on a real draft requires authorized mutations unavailable before merge; a cleared draft is signed and published by native-release.yml's top-level publish job."
       }
     },

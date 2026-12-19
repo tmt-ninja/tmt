@@ -165,6 +165,18 @@ export function attributeCutCommits(commits, map, product, workspace) {
   );
 }
 
+/** Publication sees the same cut range, additive consumers and nested breaks as the notes. */
+export function releaseCommits({ from, to, product, map, workspace }, readGit) {
+  return attributeCutCommits(readCutRange(readGit, from, to), map, product, workspace).map(
+    (commit) => ({
+      sha: commit.sha,
+      subject: commit.message.split('\n')[0],
+      body: commit.message,
+      breaking: parseReleaseCommits([commit]).some((parsed) => parsed.notes.length > 0),
+    })
+  );
+}
+
 export function nextAlphaVersion(version) {
   const match = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)-alpha\.(0|[1-9]\d*)$/.exec(version);
   if (

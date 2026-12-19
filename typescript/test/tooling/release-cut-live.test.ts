@@ -29,10 +29,10 @@ import {
   type CutClient,
   type DraftRelease,
 } from '../../scripts/release-cut-live.mjs';
-import { planReleaseCuts, type CutMetadata } from '../../scripts/release-cut.mjs';
+import { planReleaseCuts, releaseCommits, type CutMetadata } from '../../scripts/release-cut.mjs';
 import { DECLARATION_SUPPORT } from '../../scripts/release-declaration.mjs';
 import { parseComponentMap } from '../../scripts/ci-scope.mjs';
-import { checkMigration, releaseCommits } from '../../scripts/publication-gates.mjs';
+import { checkMigration } from '../../scripts/publication-gates.mjs';
 import { readCargoWorkspace, type CargoWorkspace } from '../../scripts/cargo-workspace.mjs';
 import { readReleaseSourceAtRef } from '../../scripts/release-source-at-ref.mjs';
 
