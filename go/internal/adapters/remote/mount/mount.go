@@ -417,11 +417,7 @@ func (m *Mounts) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer m.release(conn)
-	if err := m.forward(conn, r, target, body, owner, id); err != nil {
-		refuse(w, 502)
-		return
-	}
-	reply, err := readHead(conn)
+	reply, err := m.forward(conn, r, target, body, owner, id)
 	if err != nil {
 		refuse(w, 502)
 		return

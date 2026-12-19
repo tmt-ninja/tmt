@@ -86,12 +86,6 @@ func setup(t *testing.T, config Config) *fixture {
 				if err != nil {
 					return
 				}
-				data, err := io.ReadAll(r.Body)
-				if err != nil {
-					return
-				}
-				r.Body = io.NopCloser(bytes.NewReader(data))
-				f.requests <- r
 				f.mu.Lock()
 				reply := f.reply
 				f.mu.Unlock()
@@ -111,6 +105,17 @@ func setup(t *testing.T, config Config) *fixture {
 	return f
 }
 func (f *fixture) respond(fn func(net.Conn, *http.Request)) {
+	f.respondOnHead(func(c net.Conn, r *http.Request) {
+		data, err := io.ReadAll(r.Body)
+		if err != nil {
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(data))
+		f.requests <- r
+		fn(c, r)
+	})
+}
+func (f *fixture) respondOnHead(fn func(net.Conn, *http.Request)) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.reply = fn

@@ -76,8 +76,8 @@ func (m *Mounts) connect(ctx context.Context, ep endpoint) (net.Conn, error) {
 // connection, content length and optional object origin are reconstructed.
 var forwarded = []string{"Accept", "Accept-Language", "Content-Type", "If-Modified-Since", "If-None-Match", "Sec-WebSocket-Extensions", "Sec-WebSocket-Key", "Sec-WebSocket-Protocol", "Sec-WebSocket-Version"}
 
-func (m *Mounts) forward(c net.Conn, r *http.Request, target route, body []byte, owner *session.Admitted, id string) error {
-	var head strings.Builder
+func (m *Mounts) forward(c net.Conn, r *http.Request, target route, body []byte, owner *session.Admitted, id string) (response, error) {
+	var head bytes.Buffer
 	fmt.Fprintf(&head, "%s %s HTTP/1.1\r\nhost: %s\r\ntmt-mount: %s\r\n", r.Method, target.rest, m.host, m.path())
 	if site := r.Header.Get("Origin"); site != "" {
 		fmt.Fprintf(&head, "origin: %s\r\n", site)
@@ -85,7 +85,7 @@ func (m *Mounts) forward(c net.Conn, r *http.Request, target route, body []byte,
 	for _, key := range forwarded {
 		for _, value := range r.Header.Values(key) {
 			if strings.ContainsAny(value, "\r\n") {
-				return invalid
+				return response{}, invalid
 			}
 			fmt.Fprintf(&head, "%s: %s\r\n", strings.ToLower(key), value)
 		}
@@ -102,14 +102,14 @@ func (m *Mounts) forward(c net.Conn, r *http.Request, target route, body []byte,
 		head.WriteString("connection: close\r\n")
 	}
 	fmt.Fprintf(&head, "content-length: %d\r\n\r\n", len(body))
-	if _, err := io.WriteString(c, head.String()); err != nil {
-		return err
+	request := net.Buffers{head.Bytes(), body}
+	n, err := request.WriteTo(c)
+	if err != nil && n < int64(head.Len()) {
+		return response{}, err
 	}
-	if len(body) > 0 {
-		_, err := c.Write(body)
-		return err
-	}
-	return nil
+	// An extension can refuse on the head alone and close during the body
+	// write. Read its reply under the original deadline without retrying.
+	return readHead(c)
 }
 
 type response struct {

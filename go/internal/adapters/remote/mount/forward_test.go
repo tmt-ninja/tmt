@@ -60,6 +60,44 @@ func TestOwnerAndGuestForwardOnlyAdmittedFields(t *testing.T) {
 		}
 	}
 }
+func TestForwardPreservesRefusalBeforeBodyRead(t *testing.T) {
+	f := setup(t, Config{})
+	f.respondOnHead(func(c net.Conn, r *http.Request) {
+		if r.Method != "POST" || r.RequestURI != "/api/management" || r.ContentLength != maxBody {
+			t.Error("unexpected request", r)
+			return
+		}
+		if _, err := io.WriteString(c, "HTTP/1.1 403 Forbidden\r\nContent-Length: 6\r\n\r\ndenied"); err != nil {
+			t.Error(err)
+		}
+	})
+	conn, err := net.DialTimeout("unix", f.socket, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	// Keep the body larger than the socket queue even after header read-ahead.
+	if err := conn.(*net.UnixConn).SetWriteBuffer(4096); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	defer cancel()
+	deadline, _ := ctx.Deadline()
+	if err := conn.SetDeadline(deadline); err != nil {
+		t.Fatal(err)
+	}
+	r := request("POST", base+"api/management", origin)
+	reply, err := f.forward(conn, r, route{rest: "/api/management"}, make([]byte, maxBody), nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := httptest.NewRecorder()
+	relayHTTP(ctx, got, reply, false)
+	if got.Code != 403 || got.Body.String() != "denied" {
+		t.Fatal(got.Code, got.Body.String())
+	}
+}
+
 func TestPublicReaderExactPathAndResponsePolicy(t *testing.T) {
 	f := setup(t, Config{Sessions: noLookup{}})
 	for _, id := range []string{"aB_0", strings.Repeat("Z9_-", 16)} {
