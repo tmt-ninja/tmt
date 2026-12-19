@@ -3,11 +3,10 @@ package workspace
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/tmt-ninja/tmt/go/internal/home"
 )
 
 // Native reads, before it observes the host, only latest.json, the index
@@ -19,22 +18,23 @@ import (
 // retained or protected generation refuses a changed capture, not every
 // capture.
 func TestWorkspaceUnchangedCaptureDoesNotCheckTheOtherRetainedGenerations(t *testing.T) {
-	for name, damage := range map[string]func(t *testing.T, path string){
-		"the protected generation is gone": func(t *testing.T, path string) {
+	for name, damage := range map[string]func(t *testing.T, path string) error{
+		"the protected generation is gone": func(t *testing.T, path string) error {
 			if err := os.Remove(path); err != nil {
 				t.Fatal(err)
 			}
+			return os.ErrNotExist
 		},
-		"the protected generation is other bytes": func(t *testing.T, path string) {
+		"the protected generation is other bytes": func(t *testing.T, path string) error {
 			if err := os.WriteFile(path, []byte(`{"version":1}`), 0600); err != nil {
 				t.Fatal(err)
 			}
+			return errSnapshot
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			dir := t.TempDir()
-			root := home.Root{Dir: dir, Config: filepath.Join(dir, "config.json")}
-			const socket = "/tmp/example/socket"
+			root, socket, store := namedFixture(t)
+			root.Config = filepath.Join(root.Dir, "config.json")
 			at := func(captured, panes int) Snapshot {
 				t.Helper()
 				snapshot, err := DecodeSnapshot(snapshotFixture(t, socket, captured, panes))
@@ -50,14 +50,13 @@ func TestWorkspaceUnchangedCaptureDoesNotCheckTheOtherRetainedGenerations(t *tes
 				})
 				return published, observed, err
 			}
-			// Four panes, then one: the second is a shrink, so the first
-			// stays the protected generation and is not the latest.
+			// Seed the shrink through the real publisher. Only the two events
+			// after damage need to exercise the capture budget and observation.
 			for _, snapshot := range []Snapshot{at(1, 4), at(2, 1)} {
-				if published, _, err := capture(snapshot); err != nil || !published {
-					t.Fatalf("setup capture = %v, %v", published, err)
+				if published, err := PublishRecorded(root, snapshot); err != nil || !published {
+					t.Fatalf("setup publication = %v, %v", published, err)
 				}
 			}
-			store := filepath.Join(root.Dir, "workspace", digestHex([]byte(socket)))
 			directory, err := os.Open(store)
 			if err != nil {
 				t.Fatal(err)
@@ -68,7 +67,7 @@ func TestWorkspaceUnchangedCaptureDoesNotCheckTheOtherRetainedGenerations(t *tes
 				*catalogue.Protected != catalogue.Entries[0].ID {
 				t.Fatalf("setup catalogue = %+v, %v; want two generations with the first protected", catalogue, err)
 			}
-			damage(t, filepath.Join(store, "auto-"+catalogue.Entries[0].ID[2:]+".json"))
+			wantErr := damage(t, filepath.Join(store, "auto-"+catalogue.Entries[0].ID[2:]+".json"))
 			latest := filepath.Join(store, "latest.json")
 			before, err := os.ReadFile(latest)
 			if err != nil {
@@ -79,8 +78,8 @@ func TestWorkspaceUnchangedCaptureDoesNotCheckTheOtherRetainedGenerations(t *tes
 				t.Errorf("an unchanged capture = published %v, observed %v, %v; want the host observed and nothing published or refused", published, observed, err)
 			}
 			published, observed, err = capture(at(4, 2))
-			if published || !observed || err == nil {
-				t.Errorf("a changed capture = published %v, observed %v, %v; want it refused after the observation", published, observed, err)
+			if published || !observed || !errors.Is(err, wantErr) {
+				t.Errorf("a changed capture = published %v, observed %v, %v; want %v after the observation", published, observed, err, wantErr)
 			}
 			if after, err := os.ReadFile(latest); err != nil || !bytes.Equal(after, before) {
 				t.Errorf("latest.json changed: %v", err)

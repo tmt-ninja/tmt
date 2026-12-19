@@ -671,7 +671,9 @@ func main() {
 		os.Exit(95)
 	}
 	report, _ := json.Marshal(map[string]any{"pid": os.Getpid(), "argv": os.Args[1:]})
-	if os.WriteFile(config.Report, report, 0600) != nil {
+	// Both callers take the report's existence as readiness.
+	stage := config.Report + ".pending"
+	if os.WriteFile(stage, report, 0600) != nil || os.Rename(stage, config.Report) != nil {
 		os.Exit(94)
 	}
 	peer, err := listener.Accept()
