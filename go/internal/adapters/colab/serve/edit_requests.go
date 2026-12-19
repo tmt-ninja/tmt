@@ -170,7 +170,7 @@ func (s *Server) settleEditRequest(ctx context.Context, sc scope, snap *colabsto
 	switch out.Status {
 	case "committed":
 		if accepted == colabstore.New {
-			s.announce(ctx, pub.Manifest())
+			s.announce(ctx, pub)
 		}
 		return "applied"
 	case "rejected":

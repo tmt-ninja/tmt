@@ -47,7 +47,9 @@ type baselineBody struct {
 	Update string `json:"update"`
 }
 
-func (o *Owner) baseline(ctx context.Context, p *colabstore.PageSnapshot) ([]byte, error) {
+// baseline opens the state this epoch began with, or returns nil for a page in
+// its first epoch. Its projection still has to match: see matches.
+func baseline(p *colabstore.PageSnapshot) (*openedBaseline, error) {
 	a := p.Authority
 	if a.Policy.Baseline == nil {
 		if len(p.Baseline) > 0 || a.Policy.Epoch != 1 {
@@ -92,15 +94,16 @@ func (o *Owner) baseline(ctx context.Context, p *colabstore.PageSnapshot) ([]byt
 	if !ok || len(source) > 2<<20 || binary(digest[:]) != desc.SourceDigest || binary(commitment[:]) != desc.BaselineCommitment {
 		return nil, ErrInvalid
 	}
-	decoded, err := o.Decoder.Decode(colabdecoder.Batch{Namespace: "content", Baseline: update}, stopped(ctx))
-	if err != nil {
-		return nil, err
-	}
-	view := object(decoded.Projection)
-	if view["html"] != body.Source || object(view["meta"])["title"] != *desc.Title {
-		return nil, ErrInvalid
-	}
-	return update, nil
+	return &openedBaseline{update, body.Source, *desc.Title}, nil
+}
+
+type openedBaseline struct {
+	update        []byte
+	source, title string
+}
+
+func (b *openedBaseline) matches(view Object) bool {
+	return view["html"] == b.source && object(view["meta"])["title"] == b.title
 }
 
 func openEntry(p *colabstore.PageSnapshot, e colabstore.Envelope, checkpoint bool) ([]byte, error) {
@@ -156,18 +159,31 @@ func (o *Owner) Read(ctx context.Context, page string) (*View, error) {
 	if err != nil {
 		return nil, err
 	}
-	return o.foldSnapshot(ctx, p)
+	return o.fold(ctx, p, pageCopy{ctx, o, p})
 }
+
+// foldSnapshot decodes a snapshot inside the store transaction that read it.
+// It uses no stored copy: the store has one connection, and that holds it.
 func (o *Owner) foldSnapshot(ctx context.Context, p *colabstore.PageSnapshot) (*View, error) {
+	return o.fold(ctx, p, nil)
+}
+
+func (o *Owner) fold(ctx context.Context, p *colabstore.PageSnapshot, stored colabdecoder.PageCopy) (*View, error) {
 	if p.Authority.Policy.Deleted {
 		return nil, ErrInvalid
 	}
-	baseline, err := o.baseline(ctx, p)
+	base, err := baseline(p)
 	if err != nil {
 		return nil, err
 	}
-	v := &View{snapshot: p, Revision: p.Revision, Own: map[string]Object{}, batch: colabdecoder.Batch{Namespace: "content", Baseline: baseline}, streams: map[string]map[colabstore.Namespace][][]byte{}}
+	v := &View{snapshot: p, Revision: p.Revision, Own: map[string]Object{}, batch: colabdecoder.Batch{Namespace: "content"}, streams: map[string]map[colabstore.Namespace][][]byte{}}
 	threads := 0
+	var writers []string
+	var batches []colabdecoder.Batch
+	if base != nil {
+		v.batch.Baseline = base.update
+		batches = append(batches, v.batch)
+	}
 	for _, id := range slices.Sorted(maps.Keys(p.Streams)) {
 		stream := p.Streams[id]
 		parts := map[colabstore.Namespace][][]byte{}
@@ -188,28 +204,58 @@ func (o *Owner) foldSnapshot(ctx context.Context, p *colabstore.PageSnapshot) (*
 		}
 		v.batch.Updates = append(v.batch.Updates, parts[colabstore.Content]...)
 		if updates := parts[colabstore.Own]; len(updates) > 0 {
-			reply, err := o.Decoder.Decode(colabdecoder.Batch{Namespace: "own", Updates: updates}, stopped(ctx))
-			if err != nil {
-				return nil, err
-			}
-			own := object(reply.Projection)
-			if !scoped(own, p.Authority, id) {
-				return nil, ErrInvalid
-			}
-			threads += len(object(own["threads"]))
-			if threads > 1000 {
-				return nil, colabstore.ErrCapacity
-			}
-			v.Own[id] = own
+			writers = append(writers, id)
+			batches = append(batches, colabdecoder.Batch{Namespace: "own", Updates: updates})
 		}
 	}
-	reply, err := o.Decoder.Decode(v.batch, stopped(ctx))
+	batches = append(batches, v.batch)
+	decoded, err := o.Decoder.DecodePage(batches, stored, stopped(ctx))
 	if err != nil {
 		return nil, err
 	}
-	v.Content = object(reply.Projection)
+	v.Content = object(decoded[len(decoded)-1].Projection)
+	if base != nil {
+		if !base.matches(object(decoded[0].Projection)) {
+			return nil, ErrInvalid
+		}
+		decoded = decoded[1:]
+	}
+	for i, id := range writers {
+		own := object(decoded[i].Projection)
+		if !scoped(own, p.Authority, id) {
+			return nil, ErrInvalid
+		}
+		threads += len(object(own["threads"]))
+		if threads > 1000 {
+			return nil, colabstore.ErrCapacity
+		}
+		v.Own[id] = own
+	}
 	return v, nil
 }
+
+// pageCopy keeps a page's decoded inputs in the store, for a snapshot already
+// read and verified under the current authority. The copy can always be made
+// again, so a store that cannot answer or take one is no failure: a read-only
+// command, for one, stores none.
+type pageCopy struct {
+	ctx context.Context
+	o   *Owner
+	p   *colabstore.PageSnapshot
+}
+
+func (c pageCopy) Load(name string) []byte {
+	view, err := c.o.Store.PageView(c.ctx, c.p, name)
+	if err != nil {
+		return nil
+	}
+	return view
+}
+
+func (c pageCopy) Store(name string, view []byte) {
+	_ = c.o.Store.RecordPageView(c.ctx, c.o.Key, c.p, name, view)
+}
+
 func scoped(own Object, a *colabmodel.Authority, id string) bool {
 	for _, root := range own {
 		for _, value := range object(root) {

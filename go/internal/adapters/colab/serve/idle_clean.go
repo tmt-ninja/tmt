@@ -134,7 +134,7 @@ func (s *Server) compactIdle(ctx context.Context, o *page.Owner, v *page.View, i
 			if err := o.CommitPurge(ctx, purge); err != nil {
 				return err
 			}
-			s.announce(ctx, purge.Manifest())
+			s.announce(ctx, purge)
 			return nil
 		}); err != nil {
 			return err

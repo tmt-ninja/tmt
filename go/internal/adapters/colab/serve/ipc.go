@@ -397,6 +397,10 @@ func (s *Server) publish(ctx context.Context, raw []byte) (any, error) {
 	if err != nil || !bytes.Equal(chain, current) {
 		return nil, colabstore.ErrDenied
 	}
+	updates, err := colabstore.JobUpdates(job, packet, base.Devices[s.local.ID])
+	if err != nil {
+		return nil, err
+	}
 	data, accepted, err := s.owner.Store.Publish(ctx, s.owner.Key, base, job, packet)
 	if err != nil {
 		return nil, err
@@ -406,7 +410,7 @@ func (s *Server) publish(ctx context.Context, raw []byte) (any, error) {
 		return nil, err
 	}
 	if accepted == colabstore.New && out.Status == "committed" {
-		s.announce(ctx, m)
+		s.announceUpdates(ctx, m, updates, base.Devices[s.local.ID])
 		s.combineOwnTail(ctx, m.PageID)
 	}
 	return object{"outcome": json.RawMessage(data), "revision": out.Revision}, nil
@@ -598,17 +602,8 @@ func (s *Server) purgeDeleted(ctx context.Context, v *page.View) (*page.View, in
 	if err != nil || p == nil {
 		return v, 0, func() {}, err
 	}
-	m := p.Manifest()
-	// The checkpoint drops the covered update, so keep it for open tabs now.
-	snap, snapErr := s.owner.Store.Snapshot(ctx, s.owner.Key, m.PageID)
-	announce := func() {
-		if snapErr != nil {
-			s.disconnect(m.PageID)
-			return
-		}
-		s.announceSnapshot(ctx, m, snap)
-	}
-	next, err := s.owner.Read(ctx, m.PageID)
+	announce := func() { s.announce(ctx, p) }
+	next, err := s.owner.Read(ctx, p.Manifest().PageID)
 	if err != nil {
 		return v, 0, announce, err
 	}

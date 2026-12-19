@@ -197,7 +197,7 @@ func (s *Server) decideMetadata(ctx context.Context, sc scope, snap *colabstore.
 		return nil
 	}
 	if accepted == colabstore.New {
-		s.announce(ctx, pub.Manifest())
+		s.announce(ctx, pub)
 	}
 	return object{"operationId": op, "state": "committed", "revision": out.Revision}
 }
@@ -229,7 +229,7 @@ func (s *Server) publishEditResult(ctx context.Context, sc scope, record object)
 	defer s.hub.Unlock()
 	_, accepted, err := s.owner.Commit(ctx, pub)
 	if err == nil && accepted == colabstore.New {
-		s.announce(ctx, pub.Manifest())
+		s.announce(ctx, pub)
 	}
 	return err
 }

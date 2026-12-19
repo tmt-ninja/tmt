@@ -30,6 +30,7 @@ var (
 type Owner struct {
 	program string
 	memo    memo
+	reading sync.Mutex // one plain read decodes at a time, then its waiters look again
 
 	child    sync.Mutex // held for one child, and for the fields below
 	deadline time.Duration
@@ -76,7 +77,28 @@ type Decoded struct {
 // writes them; a read returns no merged state, which costs as much again as
 // applying the updates (#8101). A read of bytes decoded before needs no child.
 func (o *Owner) Decode(batch Batch, stop func() bool) (Decoded, error) {
-	return o.request(batch, false, false, stop)
+	if !batch.projectOnly(false) {
+		return o.request(batch, false, false, stop)
+	}
+	return o.read(batch, batch.digest(), stop)
+}
+
+// read answers a plain read from memory or a child. key is batch's digest.
+func (o *Owner) read(batch Batch, key [32]byte, stop func() bool) (Decoded, error) {
+	if decoded, ok := o.memo.get(key); ok {
+		return decoded, nil
+	}
+	o.reading.Lock()
+	defer o.reading.Unlock()
+	// Another caller may have decoded it while this one waited.
+	if decoded, ok := o.memo.get(key); ok {
+		return decoded, nil
+	}
+	decoded, err := o.request(batch, false, false, stop)
+	if err == nil {
+		o.memo.put(key, batch.size(), decoded)
+	}
+	return decoded, err
 }
 
 // Merge merges one device's updates without projecting the page.
@@ -98,32 +120,14 @@ func (o *Owner) request(batch Batch, mergeOnly, rebuild bool, stop func() bool) 
 		batch.Namespace != "content" && batch.Namespace != "own" {
 		return Decoded{}, ErrInvalidInput
 	}
-	read := batch.projectOnly(mergeOnly)
-	var key [32]byte
-	if read {
-		key = batch.digest()
-		if decoded, ok := o.memo.get(key); ok {
-			return decoded, nil
-		}
-	}
 	o.child.Lock()
 	defer o.child.Unlock()
-	if read {
-		// Another caller may have decoded it while this one waited.
-		if decoded, ok := o.memo.get(key); ok {
-			return decoded, nil
-		}
-	}
 	input := wireBatch(batch, mergeOnly, rebuild)
 	stdout, err := o.run(input, stop)
 	if err != nil {
 		return Decoded{}, err
 	}
-	decoded, err := admitReply(stdout, batch, sha256.Sum256(input), mergeOnly, rebuild)
-	if err == nil && read {
-		o.memo.put(key, batch.size(), decoded)
-	}
-	return decoded, err
+	return admitReply(stdout, batch, sha256.Sum256(input), mergeOnly, rebuild)
 }
 
 // run requires the child lock.

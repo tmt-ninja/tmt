@@ -90,6 +90,16 @@ edit's child already replayed the page with the edit, so the read after its comm
 appended answer decodes only its own stream. Each caller gets its own projection. The owner runs one
 child at a time, and an attachment read does not take the serve's writer.
 
+After a start the first read of a page uses its stored copy (`page_views`, `colabstore/page_view.go`):
+the same projections, each under the digest of its input, sealed with the page's epoch secret under the
+name of its exact content input and decoder program. The copy is derived and never grants access.
+`page.Owner.Read` consults it only after it has loaded, verified and decrypted the current snapshot. A
+missing, damaged or out-of-date one does not open; the page is decoded and the copy replaced. Another
+page's change does not waste it, and after an answer only that writer's stream is decoded. There is one
+row per page, and ordinary writes do not touch it. Triggers delete it in the transaction that drops an
+update or checkpoint, changes the epoch or deletes the page, so it never outlives text its page
+dropped. A fold inside a store transaction (`foldSnapshot`) uses no copy, because the store has one connection.
+
 The local CLI reads attachments through the serve's owner-only attachment route
 in `go/internal/adapters/colab/serve`. Reads require an established object channel.
 They recheck current authority and exact authenticated references, and verify

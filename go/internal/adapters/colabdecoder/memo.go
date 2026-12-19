@@ -46,6 +46,12 @@ func (b Batch) digest() [32]byte {
 	return [32]byte(h.Sum(nil))
 }
 
+func (m *memo) has(input [32]byte) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.index(input) >= 0
+}
+
 func (m *memo) get(input [32]byte) (Decoded, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

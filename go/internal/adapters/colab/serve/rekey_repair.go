@@ -184,7 +184,7 @@ func (s *Server) repairPage(ctx context.Context, id, revision string, digestWant
 		return objectchannel.ErrStale
 	}
 	if accepted == colabstore.New {
-		s.announce(ctx, pub.Manifest())
+		s.announce(ctx, pub)
 	}
 	return nil
 }
