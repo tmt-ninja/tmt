@@ -73,6 +73,18 @@ func TestDigestExecutableOffline(t *testing.T) {
 			t.Fatalf("help alias %q differs from --help", args)
 		}
 	}
+	for route, spec := range commandHelp() {
+		t.Run(spec.Program, func(t *testing.T) {
+			args := append(strings.Fields(string(route)), "--help")
+			got := runDigestExecutable(t, root, env, binary, args...)
+			if got.code != 0 || got.stderr != "" || !strings.Contains(got.stdout, "Usage: "+spec.Program) || !strings.Contains(got.stdout, "Examples:") {
+				t.Fatalf("help for %q = %+v", args, got)
+			}
+			if route == rulesRoute && !strings.Contains(got.stdout, "tmt digest rules try report --team core --seat worker --json") {
+				t.Fatalf("missing timer simulation example in %q", got.stdout)
+			}
+		})
+	}
 	for _, args := range [][]string{
 		{"worker", "0s"}, {"global", "1s", "--max-count", "101"},
 		{"tick", "--component-lease", "token"}, {"status"},
