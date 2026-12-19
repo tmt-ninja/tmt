@@ -28,7 +28,12 @@ const typedPage, firstBlock = 7, 11
 
 func newTypist(t *testing.T) *typist {
 	t.Helper()
-	f := &typist{fixture: setup(t), t: t, text: "Start."}
+	return typistOn(t, setup(t))
+}
+
+func typistOn(t *testing.T, space *fixture) *typist {
+	t.Helper()
+	f := &typist{fixture: space, t: t, text: "Start."}
 	if f.Pages == nil {
 		f.startPages(t)
 	}
