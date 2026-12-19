@@ -268,12 +268,18 @@ func (a *boardApp) reviewReminder(d *reminderDraft) {
 			d.reviewed = r
 			name := r.title()
 			if r.revision != 0 {
-				name += fmt.Sprintf("  ·  revision %d", r.revision)
+				name += fmt.Sprintf("  ·  revision %d\nRule ID  %s", r.revision, singleLine(r.id))
 			}
 			d.summary = comparison + fmt.Sprintf("Team     %s\nSend to  %s\nRule     %s\nTrigger  %s\n%s\n\n%s\n\nReason   %s", singleLine(p.team.name), p.team.label(r.target), name, r.when(), next, sanitize(r.prompt), d.reason())
 			title, action := "Review reminder", "Save"
 			if d.deleting {
-				title, action = "Delete reminder?", "Delete"
+				title, action = "Delete permanently?", "Delete"
+			} else if d.toggle {
+				action = "Disable"
+				if r.enabled {
+					action = "Enable"
+				}
+				title = action + " reminder?"
 			} else if comparison != "" {
 				title, action = "Review updated reminder", "Apply draft"
 			}
@@ -609,6 +615,22 @@ func (a *boardApp) paintReminderFields(b *tui.Buffer, areas tui.ModalAreas) stri
 	p := a.reminders
 	d := p.draft
 	area := areas.Content
+	if d.toggle || d.deleting {
+		// The reason is the only editable field. Keep it visible even
+		// when the terminal cannot fit the read-only context above it.
+		for _, pair := range [][2]string{
+			{"Send to", p.team.label(d.original.target)},
+			{"Rule ID", singleLine(d.original.id)},
+			{"Trigger", d.original.when()},
+		} {
+			if area.Height <= 1 {
+				break
+			}
+			row := takeTop(&area, 1)
+			tui.PaintLeft(b, takeLeft(&row, 12), tui.StyledLine(pair[0], a.role(clistyle.RoleMuted)))
+			tui.PaintLeft(b, row, tui.StyledLine(fit(pair[1], int(row.Width)), a.role(clistyle.RoleText)))
+		}
+	}
 	hint := "←→ pick · Enter"
 	var selected *tui.LineRange
 	if f := d.state.Focus; f.Kind == tui.FocusField {

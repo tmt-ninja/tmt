@@ -268,6 +268,17 @@ func (p *reminderBoard) replace(rows []reminderRule, hidden int) {
 	}
 }
 
+// Equal titles for the same recipient are adjacent after replace sorts them.
+func (p *reminderBoard) duplicateTitle(i int) bool {
+	r := p.rules[i]
+	for _, j := range []int{i - 1, i + 1} {
+		if j >= 0 && j < len(p.rules) && r.target == p.rules[j].target && r.title() == p.rules[j].title() {
+			return true
+		}
+	}
+	return false
+}
+
 func (p *reminderBoard) currentRule(id string) (reminderRule, bool) {
 	for _, r := range p.rules {
 		if r.id == id {
@@ -318,6 +329,19 @@ func (a *boardApp) saveReminder(d *reminderDraft) {
 			p.notice = "Saved " + rule.title()
 			if d.deleting {
 				p.notice = "Deleted " + rule.title()
+				// Follow the next rule in this group, or its previous
+				// sibling at the end. Carry the ID through the reload.
+				if i := p.index(); i >= 0 && len(p.rules) > 1 {
+					if p.duplicateTitle(i) {
+						p.notice = "Deleted #" + singleLine(rule.id)
+					}
+					neighbor := i + 1
+					hasPrevious := i > 0 && p.rules[i-1].target == rule.target
+					if neighbor == len(p.rules) || hasPrevious && p.rules[neighbor].target != rule.target {
+						neighbor = i - 1
+					}
+					p.selected = p.rules[neighbor].id
+				}
 			}
 			if Path(result, "changed") == false {
 				p.notice = "No changes"

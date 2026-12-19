@@ -286,7 +286,11 @@ func (a *boardApp) paintReminders(b *tui.Buffer, body, footer tui.Rect) {
 		a.paintReminderStatus(b, list)
 	}
 	if !busy && !area.IsEmpty() {
-		a.paintReminderButtons(b, area, ready)
+		if !a.paintReminderButtons(b, area, ready) && !a.modalOpen() && a.notice == nil {
+			// Keep the row actions available even when the result needs
+			// the footer's notice chip on a narrow terminal.
+			footer = (&boardNotice{text: p.notice, wide: true}).paint(b, footer, a.look)
+		}
 	}
 	if a.modalOpen() {
 		a.renderBoardOverlays(b, body)
@@ -360,7 +364,8 @@ func (a *boardApp) paintReminderStatus(b *tui.Buffer, area tui.Rect) {
 	}
 }
 
-func (a *boardApp) paintReminderButtons(b *tui.Buffer, area tui.Rect, ready bool) {
+// paintReminderButtons reports whether the notice fit alongside the controls.
+func (a *boardApp) paintReminderButtons(b *tui.Buffer, area tui.Rect, ready bool) bool {
 	p := a.reminders
 	add := func(label string, k rune) {
 		w := clistyle.DisplayWidth(label) + 2
@@ -386,10 +391,15 @@ func (a *boardApp) paintReminderButtons(b *tui.Buffer, area tui.Rect, ready bool
 			}
 		}
 	}
-	// Leave room for feedback on narrow terminals. The team and refresh
-	// shortcuts remain in the footer when their buttons cannot fit.
+	// Reserve space for inline feedback only if it fits. A long notice
+	// moves to the footer and leaves the button row available.
+	noticeWidth := clistyle.DisplayWidth(p.notice)
+	inline := noticeWidth <= int(area.Width)
+	if !inline {
+		noticeWidth = 0
+	}
 	room := func(labels ...string) bool {
-		needed := clistyle.DisplayWidth(p.notice)
+		needed := noticeWidth
 		for _, label := range labels {
 			needed += clistyle.DisplayWidth(label) + 3
 		}
@@ -405,7 +415,10 @@ func (a *boardApp) paintReminderButtons(b *tui.Buffer, area tui.Rect, ready bool
 	if ready && room("Refresh") {
 		add("Refresh", 'r')
 	}
-	tui.PaintLeft(b, area, tui.StyledLine(fit(p.notice, int(area.Width)), a.role(clistyle.RoleMuted)))
+	if inline {
+		tui.PaintLeft(b, area, tui.StyledLine(p.notice, a.role(clistyle.RoleMuted)))
+	}
+	return inline
 }
 
 func (a *boardApp) paintReminderList(b *tui.Buffer, area tui.Rect) {
@@ -434,6 +447,11 @@ func (a *boardApp) paintReminderList(b *tui.Buffer, area tui.Rect) {
 	nameWidth := max(1, width-6)
 	if width >= 42 {
 		nameWidth = min(34, width/2, width-8-clistyle.DisplayWidth("After compaction")-1)
+	}
+	// Clipped and duplicate names can look identical. Number only those
+	// rows and keep the stored name and ID for the editor and hit targets.
+	numbered := func(i int) bool {
+		return clistyle.DisplayWidth(p.rules[i].title())+3 > nameWidth || p.duplicateTitle(i)
 	}
 	line := func(row tui.Rect, id, state, when string, active bool, role clistyle.Role) {
 		name := takeLeft(&row, uint16(nameWidth))
@@ -464,7 +482,7 @@ func (a *boardApp) paintReminderList(b *tui.Buffer, area tui.Rect) {
 			}
 			row := takeTop(&tree, 1)
 			if index < 0 {
-				tui.PaintLeft(b, row, tui.StyledLine(" ▾ "+p.team.label(p.rules[-index-1].target), a.role(clistyle.RoleMuted)))
+				tui.PaintLeft(b, row, tui.StyledLine(fit(" ▾ "+p.team.label(p.rules[-index-1].target), width), a.role(clistyle.RoleMuted)))
 				continue
 			}
 			r := p.rules[index]
@@ -475,11 +493,15 @@ func (a *boardApp) paintReminderList(b *tui.Buffer, area tui.Rect) {
 			if index == selected {
 				marker = "▌  "
 			}
-			line(row, marker+r.title(), state, r.when(), index == selected, clistyle.RoleText)
+			title := r.title()
+			if numbered(index) {
+				title = itoa(index+1) + ". " + title
+			}
+			line(row, marker+title, state, r.when(), index == selected, clistyle.RoleText)
 			p.hits = append(p.hits, reminderHit{row, 0, r.id})
 		}
 	}
-	a.paintReminderDetail(b, area, p.rules[selected])
+	a.paintReminderDetail(b, area, p.rules[selected], numbered(selected))
 }
 
 // Wrap each paragraph separately so pasted line breaks and blank lines
@@ -496,7 +518,7 @@ func reminderLines(text string, width uint16) []string {
 	return lines
 }
 
-func (a *boardApp) paintReminderDetail(b *tui.Buffer, area tui.Rect, r reminderRule) {
+func (a *boardApp) paintReminderDetail(b *tui.Buffer, area tui.Rect, r reminderRule, numbered bool) {
 	p := a.reminders
 	header := takeTop(&area, 1)
 	if area.IsEmpty() {
@@ -511,6 +533,18 @@ func (a *boardApp) paintReminderDetail(b *tui.Buffer, area tui.Rect, r reminderR
 			label = ""
 		}
 	}
+	recipient := p.team.label(r.target)
+	revision := strconv.FormatUint(r.revision, 10)
+	note := "Revision " + revision
+	if numbered {
+		field("Rule ID", r.id)
+		if sectionNeeded(r.title(), clistyle.DisplayWidth(note)) > int(header.Width) {
+			field("Name", r.title())
+		}
+	}
+	if clistyle.DisplayWidth(recipient)+3 > int(header.Width) {
+		field("Send to", recipient)
+	}
 	if r.compact {
 		field("Trigger", "After compaction · Claude and Codex")
 	} else {
@@ -523,13 +557,14 @@ func (a *boardApp) paintReminderDetail(b *tui.Buffer, area tui.Rect, r reminderR
 	}
 	field("Set by", actor)
 	field("Reason", strings.TrimSpace(r.reason))
-	field("Rule ID", r.id)
+	if !numbered {
+		field("Rule ID", r.id)
+	}
 	if len(lines) > int(area.Height) {
-		field("Revision", strconv.FormatUint(r.revision, 10))
+		field("Revision", revision)
 	}
 	p.detail.Update(area, len(lines), nil)
-	title := r.title() + "  /  " + p.team.label(r.target)
-	note := "Revision " + strconv.FormatUint(r.revision, 10)
+	title := r.title() + "  /  " + recipient
 	if position, ok := p.detail.OverflowPosition(); ok {
 		note = "PgUp/PgDn · " + position
 		if sectionNeeded(title, clistyle.DisplayWidth(note)) > int(header.Width) {
