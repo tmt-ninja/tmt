@@ -1,0 +1,151 @@
+package serve
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strconv"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
+	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+)
+
+// A tab that shows a page of the page store joins it on its page socket: it
+// gets the page, then every change in order, its own included. See "The page
+// store" in colab-v1.md.
+
+// pageJoined answers a join. A page without a store of its own has only Stored
+// false, and the tab goes on with the signed updates.
+type pageJoined struct {
+	Stored   bool                        `json:"stored"`
+	Revision uint64                      `json:"revision,omitempty"`
+	Last     uint64                      `json:"last,omitempty"`
+	Known    bool                        `json:"known,omitempty"`
+	Page     *colabschema.PageState      `json:"page,omitempty"`
+	Missed   []colabschema.AppliedChange `json:"missed,omitempty"`
+}
+
+type joinedPage struct {
+	page *pageowner.Page
+	sub  *pageowner.Sub
+}
+
+func (p *peer) leavePage() {
+	if p.joined.sub != nil {
+		p.joined.page.Leave(p.joined.sub)
+		p.joined = joinedPage{}
+	}
+}
+
+func (p *peer) joinPage(ctx context.Context, f frame) error {
+	from, ok := colabmodel.Decimal(f.From, true)
+	if !ok || f.Writer != "" && !colabmodel.ValidGeneratedID(f.Writer) || (f.Writer == "") != (p.reader != "") || p.scope != f.scope {
+		return colabstore.ErrInvalid
+	}
+	p.leavePage()
+	none := func() error { return p.sendWhole(f.scope, "page-joined", pageJoined{}) }
+	s := p.server
+	if s.owner.Pages == nil {
+		return none()
+	}
+	// The page store follows what others did to the page before this tab came.
+	if _, err := s.owner.Read(ctx, f.Page); err != nil {
+		return err
+	}
+	now := time.Now()
+	owner, err := s.owner.Pages.Open(ctx, f.Page, now)
+	if errors.Is(err, pagestore.ErrNoPage) || errors.Is(err, pageowner.ErrStopped) {
+		return none()
+	}
+	if err != nil {
+		return err
+	}
+	var joined pageowner.Joined
+	if p.reader != "" {
+		p.joined.sub, joined = owner.Watch(from)
+	} else {
+		if err = owner.Admit(ctx, p.device.ID); err != nil {
+			return err
+		}
+		if p.joined.sub, joined, err = owner.Join(ctx, p.device.ID, f.Writer, f.Fresh, from, uint64(now.UnixMilli())); err != nil {
+			return err
+		}
+	}
+	p.joined.page = owner
+	if err = p.sendWhole(f.scope, "page-joined", pageJoined{true, joined.Revision, joined.Last, joined.Known, joined.Page, joined.Missed}); err != nil {
+		return err
+	}
+	sub := p.joined.sub
+	// Started like the package's other workers. It ends with the connection.
+	time.AfterFunc(0, func() {
+		for c := range sub.Out {
+			if p.sendWhole(f.scope, "page-changed", c) != nil {
+				break
+			}
+		}
+		// The page no longer sends to this tab, which has to come back.
+		if !p.lanes.closed.Load() && owner.Ended(sub) {
+			p.end()
+		}
+	})
+	return nil
+}
+
+// changePage makes a tab's change. Its answer is the change itself, in order
+// with everyone's, or a refusal that leaves the number free.
+func (p *peer) changePage(ctx context.Context, f frame) error {
+	if p.joined.sub == nil || p.scope != f.scope || !p.server.admit() {
+		return colabstore.ErrDenied
+	}
+	defer p.server.admitted.Done()
+	var c colabschema.PageChange
+	if strict(f.Change, &c) != nil || c.Number == 0 {
+		return colabstore.ErrInvalid
+	}
+	_, err := p.joined.page.Change(ctx, p.joined.sub, c, object{"writerId": p.server.local.ID, "timeMs": json.Number(strconv.FormatInt(time.Now().UnixMilli(), 10))})
+	if err == nil {
+		return nil
+	}
+	var refused *colabschema.BlockRefused
+	refusal := object{"number": number(c.Number), "code": "COLAB_UNAVAILABLE"}
+	switch {
+	case errors.As(err, &refused):
+		refusal["code"], refusal["reason"] = refused.Code, refused.Reason
+	case errors.Is(err, pageowner.ErrTooOld), errors.Is(err, pageowner.ErrClosed), errors.Is(err, pageowner.ErrUnknown):
+		p.end() // it comes back and gets the page
+		return nil
+	case errors.Is(err, colabstore.ErrDenied), errors.Is(err, pageowner.ErrDenied):
+		return colabstore.ErrDenied
+	case errors.Is(err, pageowner.ErrGone):
+		refusal["code"] = "COLAB_VERSION_GONE"
+	case errors.Is(err, colabschema.ErrInvalid), errors.Is(err, colabschema.ErrDelta), errors.Is(err, pageowner.ErrOther):
+		refusal["code"] = "COLAB_INVALID"
+	case errors.Is(err, colabstore.ErrCapacity):
+		refusal["code"] = "COLAB_CAPACITY"
+	default:
+		p.server.owner.Pages.Report(err)
+	}
+	return p.send(f.scope, "page-refused", refusal)
+}
+
+// sendWhole sends one value in as many frames as it needs.
+func (p *peer) sendWhole(sc scope, kind string, value any) error {
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	p.series.Lock()
+	defer p.series.Unlock()
+	count := (len(raw) + chunkSize - 1) / chunkSize
+	for i := range count {
+		part := raw[i*chunkSize : min(len(raw), (i+1)*chunkSize)]
+		if err = p.sendFrame(sc, kind, object{"index": i, "count": count, "bytes": encode(part)}); err != nil {
+			return err
+		}
+	}
+	return nil
+}

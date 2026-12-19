@@ -89,6 +89,7 @@ type kept struct {
 type Sub struct {
 	Device, Writer string
 	Out            chan colabschema.AppliedChange
+	left           bool
 }
 
 // Joined is what a tab gets at one moment: what it missed, or the whole page
@@ -562,10 +563,30 @@ func (p *Page) enter(s *Sub, from uint64) (*Sub, Joined) {
 }
 
 // Leave ends a connection.
-func (p *Page) Leave(s *Sub) { p.mu.Lock(); defer p.mu.Unlock(); p.drop(s) }
+func (p *Page) Leave(s *Sub) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	s.left = true
+	p.drop(s)
+}
+
+// Ended reports whether the page ended a connection that did not leave.
+func (p *Page) Ended(s *Sub) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return !p.subs[s] && !s.left
+}
 
 // Admit lets a device change the page.
-func (p *Page) Admit(ctx context.Context, device string) error { return p.admit(ctx, device, true) }
+func (p *Page) Admit(ctx context.Context, device string) error {
+	p.mu.Lock()
+	already := p.page.Devices[device]
+	p.mu.Unlock()
+	if already {
+		return nil
+	}
+	return p.admit(ctx, device, true)
+}
 
 // Remove ends a device's access: its connections, and any change on its way.
 func (p *Page) Remove(ctx context.Context, device string) error { return p.admit(ctx, device, false) }

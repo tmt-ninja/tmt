@@ -182,6 +182,13 @@ func (s *Server) pause(id string) (resume func()) {
 	return s.owner.Pages.Pause(id)
 }
 
+// onlyTyped reports whether a button's edit can go on although the page moved:
+// what people typed meanwhile does not concern it. Turning a page into another
+// kind does not go on, because it takes the text away.
+func (s *Server) onlyTyped(f frame, revision string) bool {
+	return s.owner.Pages != nil && f.Action != "page.convert" && f.Action != "page.revert" && s.owner.Pages.OnlyTyped(f.Page, f.Expected, revision)
+}
+
 func (s *Server) unwritten(id string) bool {
 	return s.owner.Pages != nil && s.owner.Pages.IsUnwritten(id)
 }

@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
+	"sync"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
@@ -21,6 +23,32 @@ type Pages struct {
 	Writer Writer
 	// Wrote hears of each write-back, for tabs that still read signed updates.
 	Wrote func(*Publication)
+
+	mu    sync.Mutex
+	moves map[string][]string
+}
+
+// moved notes that only a write-back lies between two revisions of a page.
+func (p *Pages) moved(page, from, to string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	list := p.moves[page]
+	if len(list) == 0 || list[len(list)-1] != from {
+		list = []string{from}
+	}
+	if p.moves == nil {
+		p.moves = map[string][]string{}
+	}
+	p.moves[page] = append(list[max(0, len(list)-100):], to)
+}
+
+// OnlyTyped reports whether nothing but text from open tabs came to a page
+// between two revisions.
+func (p *Pages) OnlyTyped(page, from, to string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	list := p.moves[page]
+	return len(list) > 0 && list[len(list)-1] == to && slices.Contains(list, from)
 }
 
 // MarkUnwritten and CatchUp make an owner the pageowner.Space of its pages.
@@ -104,6 +132,7 @@ func (o *Owner) writeBack(ctx context.Context, page string) error {
 		}
 		switch {
 		case out.Status == "committed":
+			o.Pages.moved(page, v.Revision, out.Revision)
 			return content, nil
 		case out.Code == "COLAB_STALE_BASE":
 			return "", errMoved

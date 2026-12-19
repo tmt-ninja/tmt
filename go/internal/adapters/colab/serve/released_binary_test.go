@@ -294,3 +294,37 @@ func (f *fixture) halt(t *testing.T) {
 		t.Fatal("serve did not exit")
 	}
 }
+
+// A space goes back to the released build after a normal stop. After a crash
+// the released build refuses it until this one has written the newest text
+// back.
+func TestTheReleasedBuildNeverShowsOlderText(t *testing.T) {
+	program := releasedBinary(t)
+	f := typedFixture(t)
+	tab := f.openTab(t, f.dial(t, 4), id(4))
+	tab.join(colabmodel.NewGeneratedID(), true)
+	tab.send(typing("Typed. "))
+	tab.changed()
+	list := func(root string) (string, error) {
+		cmd := exec.CommandContext(t.Context(), program, "block", "ls", id(1), "--json")
+		cmd.Env = releasedEnvironment(t, root)
+		out, err := clitest.CombinedOutput(cmd)
+		return string(out), err
+	}
+	crashed := f.crashed(t)
+	if out, err := list(crashed); err == nil || !strings.Contains(out, "saved by a newer Colab") || strings.Contains(out, "Start.") {
+		t.Fatal(out, err)
+	}
+	exe, err := os.Executable()
+	must(t, err)
+	s, err := openOwner(t.Context(), crashed, exe, false)
+	must(t, err)
+	must(t, s.release())
+	if out, err := list(crashed); err != nil || !strings.Contains(out, "Typed. Start.") {
+		t.Fatal(out, err)
+	}
+	f.halt(t)
+	if out, err := list(f.root); err != nil || !strings.Contains(out, "Typed. Start.") {
+		t.Fatal(out, err)
+	}
+}

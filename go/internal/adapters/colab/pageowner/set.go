@@ -473,6 +473,18 @@ func (p *Page) idle() bool {
 	return len(p.subs) == 0 && !p.unwritten
 }
 
+// Remove ends a device's access to every page: no change of its is stored from
+// here on, also when one is on its way.
+func (s *Set) Remove(ctx context.Context, device string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id, p := range s.pages {
+		if err := p.Remove(ctx, device); err != nil {
+			s.report(fmt.Errorf("page %s: a removed device: %w", id, err))
+		}
+	}
+}
+
 // Delete removes a page with its deleted blocks, its versions and its key.
 func (s *Set) Delete(ctx context.Context, id string) {
 	s.mu.Lock()

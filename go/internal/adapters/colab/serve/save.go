@@ -288,7 +288,7 @@ func (p *peer) prepareEdit(ctx context.Context, f frame, edit colabdecoder.Conte
 			edit.Source, merged = next, true
 		}
 	} else {
-		if f.Type == "metadata" && f.Expected != view.Revision {
+		if f.Type == "metadata" && f.Expected != view.Revision && !s.onlyTyped(f, view.Revision) {
 			return reject("COLAB_STALE_BASE")
 		}
 		body := edit.Structured["body"].(object)

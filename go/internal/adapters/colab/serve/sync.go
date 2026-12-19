@@ -65,6 +65,10 @@ type frame struct {
 	Ops        json.RawMessage `json:"ops"`
 	Expected   string          `json:"expectedRevision"`
 	Data       string          `json:"data"`
+	Writer     string          `json:"writer"`
+	Fresh      bool            `json:"fresh"`
+	From       string          `json:"from"`
+	Change     json.RawMessage `json:"change"`
 	// batch is the admitted request of a subpage.createBatch, never read from a frame.
 	batch *colabstore.Batch
 }
@@ -77,6 +81,7 @@ var required = map[string]string{
 	"hello":    "device membershipRevision cursors", "subscribe": "cursors", "ack": "cursors",
 	"append": "streamId seq envelopeHash envelope", "chunk": "objectId envelopeHash index count bytes",
 	"save": "operationId baseSha256 sourceSha256 source", "savestatus": "operationId", "awareness": "device data",
+	"page-join": "writer fresh from", "page-change": "change",
 }
 
 func parseFrame(raw []byte) (frame, error) {
@@ -159,7 +164,8 @@ type peer struct {
 	gone           <-chan struct{} // the read loop ended
 	partial        *transfer
 	commitPosition bool
-	reader         string // a reader session's principal; such a peer only reads
+	reader         string     // a reader session's principal; such a peer only reads
+	joined         joinedPage // of the document lane
 }
 
 // admit checks the peer's current authority for one page scope: an owner
@@ -233,6 +239,7 @@ func (s *Server) upgrade(w http.ResponseWriter, r *http.Request, device colabsto
 	defer func() {
 		stop()
 		p.lanes.finish()
+		p.leavePage()
 	}()
 	for !p.lanes.closed.Load() {
 		kind, raw, err := conn.Read(alive)
@@ -354,6 +361,9 @@ func (p *peer) handle(ctx context.Context, f frame) error {
 		if f.Type == "object" {
 			return p.objectRequest(ctx, f)
 		}
+		if f.Type == "page-join" {
+			return p.joinPage(ctx, f)
+		}
 		// A link session's only write: its own-stream original, which the
 		// owner log admits by the link's role (an editor's edit request, a
 		// commenter's comment).
@@ -451,6 +461,10 @@ func (p *peer) handle(ctx context.Context, f frame) error {
 		}
 		p.partial = &transfer{start: f, id: ref.ID, hash: hash, deadline: time.Now().Add(30 * time.Second)}
 		return nil
+	case "page-join":
+		return p.joinPage(ctx, f)
+	case "page-change":
+		return p.changePage(ctx, f)
 	case "metadata", "blocks", "work":
 		edit, err := structuredEdit(f)
 		if err != nil {
