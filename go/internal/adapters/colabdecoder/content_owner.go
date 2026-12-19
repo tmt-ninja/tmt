@@ -194,11 +194,11 @@ func (o *Owner) PrepareContent(batch Batch, base object, edit ContentEdit, stop 
 	if err != nil {
 		return nil, nil, err
 	}
-	if batch.Mine {
+	if batch.OwnPage != "" {
 		if reflect.DeepEqual(expected, base) {
 			return nil, base, nil
 		}
-		if updates := o.open.edit(batch, base, expected); updates != nil {
+		if updates := o.open.edit(batch, base, expected, o.budget(), stop); updates != nil {
 			o.rememberEdit(batch, updates, expected)
 			return updates, expected, nil
 		}

@@ -18,23 +18,10 @@ import (
 // but the owner can read it, and this writer wrote all of it, so every content
 // change passes this machine's checks and none can arrive late.
 func (o *Owner) onlyMine(ctx context.Context, v *View, w Writer) (bool, error) {
-	if !v.writtenBy(w) {
+	if !v.onlyFrom(w) {
 		return false, nil
 	}
 	return o.Store.SoleAccess(ctx, v.snapshot)
-}
-
-// writtenBy reports whether this writer wrote all the content updates.
-func (v *View) writtenBy(w Writer) bool {
-	for id, parts := range v.streams {
-		for _, part := range parts[colabstore.Content] {
-			// A namespace with no change holds an empty checkpoint.
-			if id != w.ID && !bytes.Equal(part, []byte{0, 0}) {
-				return false
-			}
-		}
-	}
-	return true
 }
 
 // PurgeDeleted prepares and commits a purge. It returns nil when nothing is

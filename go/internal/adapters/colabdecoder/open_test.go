@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/reearth/ygo/crdt"
 )
@@ -44,7 +45,7 @@ func openPageFixture(t *testing.T) (*Owner, childFixture, Batch, object) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return owner, f, Batch{Namespace: "content", Updates: updates, Mine: true}, page
+	return owner, f, Batch{Namespace: "content", Updates: updates, OwnPage: blockName(0)}, page
 }
 
 // Every edit on an open page is what a child makes of the stored bytes.
@@ -102,18 +103,15 @@ func TestEditsOfAnOpenPageAreWhatAChildReads(t *testing.T) {
 // An edit that was prepared and not stored leaves no trace in the next one.
 func TestAnEditThatWasNotStoredIsForgotten(t *testing.T) {
 	owner, f, batch, view := openPageFixture(t)
-	insert := func(n int) ContentEdit {
-		return blockOps(t, object{"op": "insert", "id": blockName(n), "type": "paragraph", "text": fmt.Sprint(n)})
-	}
-	first, shown, err := owner.PrepareContent(batch, view, insert(1), nil)
+	first, shown, err := owner.PrepareContent(batch, view, insertBlock(t, 1), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	batch, view = batch.with(first), shown
-	if _, _, err = owner.PrepareContent(batch, view, insert(2), nil); err != nil {
+	if _, _, err = owner.PrepareContent(batch, view, insertBlock(t, 2), nil); err != nil {
 		t.Fatal(err)
 	}
-	stored, shown, err := owner.PrepareContent(batch, view, insert(3), nil)
+	stored, shown, err := owner.PrepareContent(batch, view, insertBlock(t, 3), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,9 +132,9 @@ func TestAnEditThatWasNotStoredIsForgotten(t *testing.T) {
 // Content another writer signed is decoded in a child, as any stranger's is.
 func TestAnotherWritersContentNeedsAChild(t *testing.T) {
 	owner, f, batch, view := openPageFixture(t)
-	batch.Mine = false
+	batch.OwnPage = ""
 	f.forget(t)
-	if _, _, err := owner.PrepareContent(batch, view, blockOps(t, object{"op": "insert", "id": blockName(1), "type": "paragraph", "text": "x"}), nil); err != nil {
+	if _, _, err := owner.PrepareContent(batch, view, insertBlock(t, 1), nil); err != nil {
 		t.Fatal(err)
 	}
 	if f.recordedPID(t) == 0 || len(owner.open.held) != 0 {
@@ -148,7 +146,7 @@ func TestOpenPagesStayWithinTheirBounds(t *testing.T) {
 	var p openPages
 	add := func(n, size int) [32]byte {
 		key := [32]byte{byte(n)}
-		p.keep(&openPage{input: key, size: size, edits: crdt.New()})
+		p.keep(&openPage{input: key, size: size, used: time.Now(), edits: crdt.New()})
 		return key
 	}
 	first := add(1, 1)
@@ -165,4 +163,52 @@ func TestOpenPagesStayWithinTheirBounds(t *testing.T) {
 	if p.take(last) == nil || p.take(last) != nil {
 		t.Fatal("two edits got one page")
 	}
+}
+
+// Nothing can stop a decode in this process, so a page that took too long once
+// is left to a child, and so is an edit that panics.
+func TestAPageThatIsSlowHereIsLeftToAChild(t *testing.T) {
+	owner, f, batch, view := openPageFixture(t)
+	_, next, err := owner.PrepareContent(batch, view, insertBlock(t, 1), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if owner.open.edit(batch, view, next, 0, nil) == nil {
+		t.Fatal("the edit itself was fine")
+	}
+	f.forget(t)
+	if _, _, err := owner.PrepareContent(batch, view, insertBlock(t, 1), nil); err != nil || f.recordedPID(t) == 0 {
+		t.Fatal("the slow page was edited here again", err)
+	}
+	other := batch
+	other.OwnPage = blockName(1)
+	f.forget(t)
+	if _, _, err := owner.PrepareContent(other, view, insertBlock(t, 1), nil); err != nil || f.recordedPID(t) != 0 {
+		t.Fatal("another page needs a child too", err)
+	}
+
+	owner.open.keep(&openPage{input: batch.digest(), view: view, used: time.Now()}) // without documents
+	f.forget(t)
+	if _, _, err := owner.PrepareContent(other, view, insertBlock(t, 2), nil); err != nil || f.recordedPID(t) == 0 {
+		t.Fatal("a panic was not handed to a child", err)
+	}
+}
+
+func TestIdlePagesAreClosed(t *testing.T) {
+	owner, _, batch, view := openPageFixture(t)
+	start := time.Now()
+	if _, _, err := owner.PrepareContent(batch, view, insertBlock(t, 1), nil); err != nil {
+		t.Fatal(err)
+	}
+	if owner.CloseIdle(start); len(owner.open.held) != 1 {
+		t.Fatal("a page in use was closed")
+	}
+	if owner.CloseIdle(time.Now()); len(owner.open.held) != 0 {
+		t.Fatal("an idle page stays open")
+	}
+}
+
+func insertBlock(t *testing.T, n int) ContentEdit {
+	t.Helper()
+	return blockOps(t, object{"op": "insert", "id": blockName(n), "type": "paragraph", "text": fmt.Sprint(n)})
 }

@@ -67,15 +67,22 @@ func (o *Owner) SetDeadline(deadline time.Duration) error {
 	return nil
 }
 
+// budget is what one decode may take.
+func (o *Owner) budget() time.Duration {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.deadline
+}
+
 // Batch is a namespace's baseline and the updates on top of it.
 type Batch struct {
 	Namespace string
 	Baseline  []byte
 	Updates   [][]byte
 	Records   json.RawMessage
-	// Mine says that this owner's own writer signed every byte of it, so it
-	// holds nothing a child has to contain.
-	Mine bool
+	// OwnPage names the page when this owner's own writer signed every byte of
+	// its content, so it holds nothing a child has to contain. Else it is empty.
+	OwnPage string
 }
 
 // Decoded is an admitted reply: the projection the owner checked again, and

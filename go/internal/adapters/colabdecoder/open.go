@@ -1,9 +1,11 @@
 package colabdecoder
 
 import (
+	"log"
 	"reflect"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/reearth/ygo/crdt"
 )
@@ -22,11 +24,13 @@ const (
 type openPages struct {
 	mu   sync.Mutex
 	held []*openPage
+	slow map[string]bool // pages left to a child until a restart
 }
 
 type openPage struct {
 	input [32]byte
 	size  int
+	used  time.Time
 	view  object
 	edits *crdt.Doc // where edits are made
 	reads *crdt.Doc // where their updates are replayed, as any reader does
@@ -59,18 +63,26 @@ func (p *openPages) keep(page *openPage) {
 	}
 }
 
-// edit changes the page's content from before to next and returns the updates,
-// or nil when a child should do it: for content this process cannot decode,
-// or that does not show before.
-func (p *openPages) edit(batch Batch, before, next object) (updates [][]byte) {
-	defer func() {
-		if recover() != nil {
-			updates = nil
-		}
-	}()
-	if batch.size() > openBytesKept {
+// edit changes a page this owner wrote from before to next, a checked view,
+// and returns the updates. It returns nil when a child should do it: when this
+// process cannot decode the page or does not see before, or when an earlier
+// edit of it took longer than a child may.
+func (p *openPages) edit(batch Batch, before, next object, budget time.Duration, stop func() bool) (updates [][]byte) {
+	if batch.size() > openBytesKept || len(batch.Updates) > MaxUpdates || p.isSlow(batch.OwnPage) {
 		return nil
 	}
+	started := time.Now()
+	defer func() {
+		if cause := recover(); cause != nil {
+			log.Printf("colab: page %s is edited in a child after a panic: %v", batch.OwnPage, cause)
+			updates = nil
+		}
+		// Nothing can stop a decode in this process, so one that overran is the last.
+		if took := time.Since(started); took > budget {
+			p.setSlow(batch.OwnPage)
+			log.Printf("colab: page %s is edited in a child from now on: one edit here took %v", batch.OwnPage, took)
+		}
+	}()
 	inputs := batch.inputs()
 	page := p.take(batch.digest())
 	if page == nil {
@@ -80,7 +92,7 @@ func (p *openPages) edit(batch Batch, before, next object) (updates [][]byte) {
 		}
 		page = &openPage{view: view, edits: doc}
 	}
-	if !reflect.DeepEqual(page.view, before) {
+	if !reflect.DeepEqual(page.view, before) || stop != nil && stop() {
 		return nil
 	}
 	updates, err := contentUpdates(page.edits, false, before, next, updateBytes-1024)
@@ -101,9 +113,32 @@ func (p *openPages) edit(batch Batch, before, next object) (updates [][]byte) {
 		return nil
 	}
 	after := batch.with(updates)
-	page.input, page.size = after.digest(), after.size()
+	page.input, page.size, page.used = after.digest(), after.size(), time.Now()
 	p.keep(page)
 	return updates
+}
+
+func (p *openPages) isSlow(page string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.slow[page]
+}
+
+func (p *openPages) setSlow(page string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.slow == nil {
+		p.slow = map[string]bool{}
+	}
+	p.slow[page] = true
+}
+
+// CloseIdle forgets the open pages nobody has edited since then.
+func (o *Owner) CloseIdle(since time.Time) {
+	p := &o.open
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.held = slices.DeleteFunc(p.held, func(page *openPage) bool { return page.used.Before(since) })
 }
 
 func (b Batch) inputs() [][]byte {

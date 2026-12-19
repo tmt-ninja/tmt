@@ -326,7 +326,7 @@ func TestAuthenticatedFoldVectors(t *testing.T) {
 				t.Fatal("missing fold")
 			}
 			for _, e := range folds {
-				if _, err = openEntry(p, e, true); err != nil {
+				if _, _, err = openEntry(p, e, true); err != nil {
 					break
 				}
 			}
