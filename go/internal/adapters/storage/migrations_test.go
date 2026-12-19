@@ -668,6 +668,8 @@ func TestApplicationSchemaSnapshotSurvivesWALAdvance(t *testing.T) {
 var separateSQLiteStores = map[string]string{
 	"go/internal/adapters/storage/colabstore/schema.go":     "Colab space.db; colabstore.TestColabSchemaMatchesNativeMigrationHistory",
 	"go/internal/adapters/storage/colabstore/schema.sql":    "Colab space.db; colabstore.TestColabSchemaMatchesNativeMigrationHistory",
+	"go/internal/adapters/storage/colabstore/page_view.go":  "Colab space.db, optional derived table; colabstore.TestPageViewsTakeNoSchemaStep",
+	"go/internal/adapters/storage/colabstore/page_view.sql": "Colab space.db, optional derived table; colabstore.TestPageViewsTakeNoSchemaStep",
 	"go/internal/adapters/storage/digesthistory/history.go": "Digest's digest/history/history.sqlite; digesthistory.TestCompiledHistorySchemaMatchesNative",
 	"go/internal/adapters/storage/digesthistory/schema.sql": "Digest's digest/history/history.sqlite; digesthistory.TestCompiledHistorySchemaMatchesNative",
 	"go/internal/extstate/store.go":                         "an extension state store's own tables; extstate.TestStoreMigratesWritesAndReadsLikeTheNativeStore",

@@ -175,14 +175,3 @@ ALTER TABLE pages ADD COLUMN history_reclaimed_at_ms INTEGER;
     CREATE TABLE recovery_operations(id TEXT PRIMARY KEY, at_ms INTEGER NOT NULL,
         digest BLOB NOT NULL CHECK(length(digest)=32), outcome BLOB NOT NULL) WITHOUT ROWID;
     CREATE INDEX recovery_operations_age ON recovery_operations(at_ms,id);
-
--- colab schema 31
-CREATE TABLE page_views(page TEXT PRIMARY KEY, sealed BLOB NOT NULL, FOREIGN KEY(page) REFERENCES pages(page));
-    CREATE TRIGGER page_views_receipt AFTER UPDATE OF payload ON receipts WHEN NEW.payload IS NULL
-        BEGIN DELETE FROM page_views WHERE page=NEW.page; END;
-    CREATE TRIGGER page_views_checkpoint AFTER UPDATE OF payload ON checkpoints WHEN NEW.payload IS NULL
-        BEGIN DELETE FROM page_views WHERE page=NEW.page; END;
-    CREATE TRIGGER page_views_epoch AFTER UPDATE OF epoch ON pages
-        BEGIN DELETE FROM page_views WHERE page=NEW.page; END;
-    CREATE TRIGGER page_views_deletion AFTER INSERT ON page_deletions
-        BEGIN DELETE FROM page_views WHERE page=NEW.page; END;

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -313,4 +314,15 @@ func TestAnAnswerKeepsTheStoredContent(t *testing.T) {
 	}
 	again := f.restarted(t)
 	again.childless(t, func() { f.sameAsDecoded(t, again.read(t), "the next start") })
+}
+
+// A space whose serve has not added the table yet is read as before.
+func TestASpaceWithoutTheCopyTableIsDecoded(t *testing.T) {
+	f := setup(t)
+	want := f.read(t).Content
+	_, err := f.database(t).ExecContext(t.Context(), "DROP TABLE page_views")
+	check(t, err)
+	if got := f.restarted(t).read(t).Content; !reflect.DeepEqual(got, want) {
+		t.Fatalf("%v", got)
+	}
 }

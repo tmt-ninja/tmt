@@ -100,6 +100,13 @@ row per page, and ordinary writes do not touch it. Triggers delete it in the tra
 update or checkpoint, changes the epoch or deletes the page, so it never outlives text its page
 dropped. A fold inside a store transaction (`foldSnapshot`) uses no copy, because the store has one connection.
 
+The table is no schema step (`colabstore/page_view.sql`). A serve or a stopped write adds it with its
+triggers, all or nothing, when it opens the space; a space without it is decoded. Other builds ignore the
+table, and its triggers work in them too. Derived data belongs there. Raise `SchemaVersion` only for data
+that every build must understand: stopped commands refuse an older space until a serve has migrated it, and
+the previous release refuses a newer one, so the Colab upgrade proof (read, write, roll back) cannot pass
+across a step.
+
 The local CLI reads attachments through the serve's owner-only attachment route
 in `go/internal/adapters/colab/serve`. Reads require an established object channel.
 They recheck current authority and exact authenticated references, and verify

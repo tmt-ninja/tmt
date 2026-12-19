@@ -92,6 +92,10 @@ func openStore(ctx context.Context, path string, write, upgrade bool, warn func(
 		if err := migrate(ctx, db, path); err != nil {
 			return nil, err
 		}
+		// Both are optional: without them the space works, only slower or larger.
+		if err := addPageViews(ctx, db); err != nil && warn != nil {
+			warn(err)
+		}
 		if err := enableIncremental(ctx, db); err != nil && warn != nil {
 			warn(err)
 		}
