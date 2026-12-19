@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
 
 // A team definition scoped to one identity can carry its own schedule and
@@ -207,6 +209,7 @@ func (a *boardApp) loadReminders(room string, step int) {
 		p.notice = ""
 	}
 	p.hits = nil
+	p.detail = tui.ScrollState{}
 	p.team = team
 	p.reading = true
 	p.problem = ""
@@ -244,6 +247,26 @@ func (p *reminderBoard) replace(rows []reminderRule, hidden int) {
 	})
 	p.rules, p.hidden = rows, hidden
 	p.move(0)
+	if d := p.draft; d != nil && d.room == p.team.room && d.original.revision > 0 {
+		latest, found := p.currentRule(d.original.id)
+		switch {
+		case !found:
+			d.problem = "Rule unavailable. Draft kept. Refresh or discard."
+		case latest.revision != d.original.revision:
+			d.problem = fmt.Sprintf("Now revision %d. Review changes before saving.", latest.revision)
+		default:
+			d.problem = ""
+		}
+	}
+}
+
+func (p *reminderBoard) currentRule(id string) (reminderRule, bool) {
+	for _, r := range p.rules {
+		if r.id == id {
+			return r, true
+		}
+	}
+	return reminderRule{}, false
 }
 
 func (a *boardApp) saveReminder(d *reminderDraft) {
@@ -251,7 +274,7 @@ func (a *boardApp) saveReminder(d *reminderDraft) {
 	if p == nil || p.saving || p.reading || p.draft != d || !d.review || p.team.room != d.room {
 		return
 	}
-	rule := d.pending
+	rule := d.reviewed
 	request := rule.request(d.room, d.reason(), d.toggle)
 	op := "digest.rules.set"
 	if d.deleting {
@@ -267,7 +290,8 @@ func (a *boardApp) saveReminder(d *reminderDraft) {
 			if err != nil {
 				d.problem = singleLine(err.Message)
 				if err.Code == "DIGEST_RULE_CONFLICT" {
-					d.problem = "Changed elsewhere. Close and refresh before editing."
+					d.problem = "Changed elsewhere. Esc to close, then r to refresh."
+					p.problem = "Changed elsewhere. Press r to refresh, then d to resume."
 				}
 				d.review = false
 				d.form()

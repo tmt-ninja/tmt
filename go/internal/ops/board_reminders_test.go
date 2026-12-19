@@ -286,3 +286,214 @@ func TestReminderRankingsAndClearedFrame(t *testing.T) {
 		t.Fatal(frame)
 	}
 }
+
+func TestReminderReading(t *testing.T) {
+	a := reminderScene(t)
+	p := a.reminders
+	p.reading = false
+	p.replace([]reminderRule{
+		{id: "long", name: "Checklist", revision: 3, target: "*", compact: true, prompt: "Start here\nSecond line\n" + strings.Repeat("Review the notes.\n", 24) + "Final instruction", actor: sceneMember, reason: "Recheck"},
+		{id: "other", name: "Review", revision: 1, target: "*", compact: true, prompt: "Short reminder"},
+	}, 0)
+	draw := func() string { return drawReminders(a, 60, 18) }
+	first := draw()
+	if !strings.Contains(first, "PgUp") || strings.Contains(first, "Start here Second line") || !strings.Contains(first, "Second line") {
+		t.Fatal(first)
+	}
+	pressKey(a, tui.KeyPageDown, 0)
+	if got := draw(); strings.Contains(got, "Start here") || p.selected != "long" {
+		t.Fatal(got)
+	}
+	before := p.detail.Offset()
+	a.mouse(tui.MouseEvent{Kind: tui.MouseScrollDown, Column: 14, Row: 12})
+	if p.selected != "long" || p.detail.Offset() != before+tui.WheelLines {
+		t.Fatal("wheel over detail should scroll only the message")
+	}
+	for range 8 {
+		pressKey(a, tui.KeyPageDown, 0)
+	}
+	if got := draw(); !strings.Contains(got, "Final instruction") || !strings.Contains(got, "Rule ID") || !strings.Contains(got, "Recheck") {
+		t.Fatal(got)
+	}
+	pressKey(a, tui.KeyPageUp, 0)
+	if got := draw(); strings.Contains(got, "Rule ID") {
+		t.Fatal(got)
+	}
+	a.mouse(tui.MouseEvent{Kind: tui.MouseScrollDown, Column: 14, Row: 5})
+	if got := draw(); !strings.Contains(got, "Short reminder") || strings.Contains(got, "PgUp") {
+		t.Fatal(got)
+	}
+	pressKey(a, tui.KeyUp, 0)
+	if got := draw(); !strings.Contains(got, "Start here") {
+		t.Fatal(got)
+	}
+}
+
+func TestReminderRefreshParkedDraft(t *testing.T) {
+	a := reminderScene(t)
+	p := a.reminders
+	p.reading = false
+	a.jobs = nil
+	original := reminderRule{id: "morning", name: "Morning", revision: 3, enabled: true, target: "*", compact: true, prompt: "Initial"}
+	p.replace([]reminderRule{original}, 0)
+	a.reminderAction('e')
+	d := p.draft
+	d.editors[3] = tui.NewEditor("My changes")
+	d.editors[len(d.editors)-1] = tui.NewEditor("Keep the checklist")
+	pressKey(a, tui.KeyEsc, 0)
+	current := original
+	current.revision = 4
+	current.prompt = "Team edits"
+	current.name = "Updated"
+	current.enabled = false
+	p.replace([]reminderRule{current}, 0)
+	a.reminderAction('d')
+	drawReminders(a, 90, 28)
+	pressKey(a, tui.KeyEnter, 0)
+	core := fakeTMT(t, `cat > "$0.request"; echo '{"error":{"code":"DIGEST_RULE_CONFLICT","message":"stale"}}';exit 1`)
+	reminderRun(t, a, core)
+	if !d.review || !strings.Contains(d.summary, "Team edits") || !strings.Contains(d.summary, "My changes") || !strings.Contains(d.summary, "Updated") || !strings.Contains(d.summary, "revision 4") {
+		t.Fatal(d.summary)
+	}
+	drawReminders(a, 90, 28)
+	pressKey(a, tui.KeyEnter, 0)
+	if d.review || len(a.jobs) != 0 || d.editors[3].String() != "My changes" {
+		t.Fatal("Back lost draft or wrote")
+	}
+	drawReminders(a, 90, 28)
+	pressKey(a, tui.KeyEnter, 0)
+	reminderRun(t, a, core)
+	drawReminders(a, 90, 28)
+	pressKey(a, tui.KeyRight, 0)
+	pressKey(a, tui.KeyEnter, 0)
+	reminderRun(t, a, core)
+	data, err := os.ReadFile(core.executable + ".request")
+	doc, _ := Decode(data)
+	q := Path(doc, "input")
+	if err != nil || Path(q, "ifRevision") != Num(4) || Path(q, "rule", "name") != "Updated" || Path(q, "rule", "enabled") != false || Path(q, "rule", "output", "prompt") != "My changes" {
+		t.Fatalf("stale or destructive write %s", data)
+	}
+	drawReminders(a, 90, 28)
+	pressKey(a, tui.KeyEnter, 0)
+	if len(a.jobs) != 0 {
+		t.Fatal("conflict retried before refresh")
+	}
+	pressKey(a, tui.KeyEsc, 0)
+	if got := drawReminders(a, 60, 18); strings.Contains(got, "1 off") || !strings.Contains(got, "r to refresh") {
+		t.Fatal(got)
+	}
+	a.reminderAction('r')
+	reminderRun(t, a, fakeTMT(t, `echo '{"items":[]}'`))
+	if got := drawReminders(a, 60, 18); !strings.Contains(got, "resume your draft") || strings.Contains(got, "+ New") {
+		t.Fatal(got)
+	}
+	a.reminderAction('d')
+	drawReminders(a, 90, 28)
+	pressKey(a, tui.KeyEnter, 0)
+	if len(a.jobs) != 0 || d.problem == "" || d.editors[3].String() != "My changes" {
+		t.Fatal("missing rule could be saved or draft lost")
+	}
+}
+
+func TestReminderMessageEditing(t *testing.T) {
+	a := reminderScene(t)
+	p := a.reminders
+	p.reading = false
+	a.jobs = nil
+	a.reminderAction('n')
+	d := p.draft
+	drawReminders(a, 80, 24)
+	a.paste("Handoff")
+	for range 5 {
+		pressKey(a, tui.KeyTab, 0)
+	}
+	a.paste("One\rTwo\r\nThree")
+	if d.editors[5].String() != "One\nTwo\nThree" {
+		t.Fatalf("terminal paste: %q %s", d.editors[5].String(), d.problem)
+	}
+	pressKey(a, tui.KeyEnter, tui.KeyModShift)
+	a.paste("Four")
+	a.key(tui.NewKeyEvent(tui.CharKey('n'), tui.KeyModControl))
+	a.paste("Five")
+	if d.editors[5].String() != "One\nTwo\nThree\nFour\nFive" || len(a.jobs) != 0 {
+		t.Fatal("newline started a review or changed field")
+	}
+	pressKey(a, tui.KeyUp, 0)
+	pressKey(a, tui.KeyEnd, 0)
+	a.paste(" more")
+	if got := d.editors[5].String(); got != "One\nTwo\nThree\nFour more\nFive" {
+		t.Fatal(got)
+	}
+	a.paste("rejected\x1b[31m")
+	if d.problem == "" || strings.Contains(d.editors[5].String(), "rejected") {
+		t.Fatal("unsafe paste accepted")
+	}
+}
+
+func TestReminderNarrowDetail(t *testing.T) {
+	// A wide grapheme on the boundary wraps as one display unit.
+	lines := reminderLines("1234\U0001F469\u200D\U0001F4BB\n\nNext", 5)
+	if len(lines) != 4 || strings.TrimSpace(lines[1]) != "\U0001F469\u200D\U0001F4BB" || lines[2] != "" || lines[3] != "Next" {
+		t.Fatal(lines)
+	}
+	a := reminderScene(t)
+	p := a.reminders
+	p.reading = false
+	p.replace([]reminderRule{{id: "one", name: strings.Repeat("Long name ", 10), target: "*", prompt: strings.Repeat("Check notes.\n", 20), compact: true, revision: 42}}, 0)
+	p.notice = "Saved Release handoff"
+	if got := drawReminders(a, 60, 18); !strings.Contains(got, "Saved Release handoff") || !strings.Contains(got, "PgUp/PgDn") {
+		t.Fatal(got)
+	}
+	pressKey(a, tui.KeyPageDown, 0)
+	if got := drawReminders(a, 120, 48); strings.Contains(got, "PgUp") || !strings.Contains(got, "Revision 42") || p.detail.Offset() != 0 {
+		t.Fatal(got)
+	}
+}
+
+func TestReminderRefreshActions(t *testing.T) {
+	old := reminderRule{id: "timer", name: "Daily", revision: 2, enabled: true, target: "*", cron: "0 9 * * *", zone: "UTC", prompt: "Original"}
+	current := old
+	current.revision++
+	current.name = "New title"
+	current.zone = "Asia/Taipei"
+	current.prompt = "Other message"
+	d := newReminderDraft(reminderTeam{}, old, 'e')
+	d.pending.cron = "0 8 * * *"
+	got := d.proposal(current)
+	want := current
+	want.cron = d.pending.cron
+	if got != want {
+		t.Fatalf("unrelated fields changed: %+v", got)
+	}
+	for _, action := range []rune{'x', ' '} {
+		a := reminderScene(t)
+		a.jobs = nil
+		p := a.reminders
+		p.reading = false
+		p.replace([]reminderRule{old}, 0)
+		a.reminderAction(action)
+		d := p.draft
+		a.paste("Review change")
+		pressKey(a, tui.KeyEsc, 0)
+		current.enabled = false
+		p.replace([]reminderRule{current}, 0)
+		a.reminderAction('d')
+		drawReminders(a, 84, 24)
+		pressKey(a, tui.KeyEnter, 0)
+		if action == ' ' {
+			if len(a.jobs) != 0 || d.review || !strings.Contains(d.problem, "Already changed") {
+				t.Fatal("redundant toggle was offered")
+			}
+			continue
+		}
+		reminderRun(t, a, fakeTMT(t, "exit 2"))
+		if !d.review || d.reviewed != current || !strings.Contains(d.summary, current.prompt) || !strings.Contains(d.summary, "Permanent") {
+			t.Fatal(d.summary)
+		}
+		drawReminders(a, 84, 24)
+		pressKey(a, tui.KeyEnter, 0)
+		if d.review || len(a.jobs) != 0 {
+			t.Fatal("delete must default to Back")
+		}
+	}
+}

@@ -144,10 +144,16 @@ for the whole team or one agent. Use Tab to move and arrows to change choices.
 - **After compaction** adds the message after notes in verified Claude and
   Codex compact starts when space permits. It does not wake the agent.
 
-Select a rule with the arrows. Enter edits, Space toggles and `x` permanently
-deletes the rule. Give a reason and review the change before confirming.
-Esc keeps the draft during this board session. Press `d` to resume it.
-A stale revision requires a refresh. Other Digest rule types stay in the CLI.
+Select a rule with the arrows. Use Page Up and Page Down or the wheel over
+the details to read a long message. Enter edits, Space toggles and `x`
+permanently deletes the rule. In the message field, Ctrl+N inserts a line
+and Tab moves to the next field. Give a reason and review before confirming.
+
+Esc keeps the draft during this board session. If the rule changed elsewhere,
+press Esc, `r` to refresh, then `d` to resume. Review compares the latest
+rule with the proposed result. **Apply draft** keeps the latest values for
+fields you left alone and uses your edits where both versions changed.
+A missing rule cannot be saved. Other Digest rule types stay in the CLI.
 Use a personal terminal as the recorded user or a verified member pane with
 orchestration lead authority to edit.
 
