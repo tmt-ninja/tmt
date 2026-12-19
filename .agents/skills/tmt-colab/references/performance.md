@@ -16,6 +16,19 @@ env -u TMUX -u TMUX_PANE go test ./internal/adapters/colab/serve -run '^$' \
   -bench 'PagePath/heavy/images' -benchtime 2x
 ```
 
+`BenchmarkPageGrowth` runs the same operations on a page whose visible content stays the same while its
+history grows to 4, 16 and 32 times that content: `private` (replaced text is dropped when the tail is
+combined), `shared` (it is kept) and `deleted` (text deleted within the last seven days). A cost that
+rises along the curve is paid for the past. Report it for a change to what a page stores or loads:
+
+```sh
+env -u TMUX -u TMUX_PANE go test ./internal/adapters/colab/serve -run '^$' \
+  -bench 'PageGrowth' -benchtime 10x
+```
+
+Building its pages takes two to four minutes, once with the variable set. The points differ in how much
+tail is not combined yet, so compare the same point before and after, not neighbours.
+
 The first run of a page builds it; the heavy one takes about a minute. The variable keeps the built
 pages, so two revisions are measured on the same bytes: without it each run builds its own. To
 compare with a revision that lacks the benchmark, copy the benchmark and the test files it shares into a
@@ -35,7 +48,7 @@ Remote or real space is involved.
 | read      | Another read of the same, unchanged page                                           |
 | open      | Dial, hello and catch-up, with every frame acknowledged at once                    |
 | edit      | One block insert, from send to result                                              |
-| answer    | One own-stream append, then one small request behind it                            |
+| answer    | One empty own-stream append, then one small request behind it; binds no answer     |
 | images    | The permission checks of all 8 images as one mint batch, without Remote's own work |
 
 | Metric                      | Meaning                                                                           |
@@ -47,5 +60,6 @@ Remote or real space is involved.
 | writer-held-ms, hub-held-ms | Time each server lock was taken, sampled about every 20 µs                        |
 | receipt-ms                  | The part of `answer` until its receipt                                            |
 | stored-B, live-B            | State bytes stored, and the JSON of the blocks not deleted                        |
+| records                     | Rows kept for the page's updates, with or without their text                      |
 
 Counts and bytes barely depend on the host; compare those first. Times need a quiet host.

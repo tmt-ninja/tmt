@@ -3,10 +3,12 @@ package colabdecoder
 import (
 	"bytes"
 	"compress/flate"
+	"crypto/sha256"
 	"fmt"
 	"io"
 	"os"
 	"slices"
+	"sync"
 )
 
 // maxStoredView bounds what an unpacked copy may hold.
@@ -59,11 +61,43 @@ func (o *Owner) DecodePage(batches []Batch, stored PageCopy, stop func() bool) (
 // decodes, or is empty when that cannot be read. Another build may decode the
 // same bytes differently, so neither uses the other's copies.
 func (o *Owner) copyName(content [32]byte) string {
-	info, err := os.Stat(o.program)
+	program, err := o.build.hash(o.program)
 	if err != nil {
 		return ""
 	}
-	return fmt.Sprintf("%x %d %d", content, info.Size(), info.ModTime().UnixNano())
+	return fmt.Sprintf("%x %x", content, program)
+}
+
+// build remembers the hash of the program file. Releases can have the same
+// size, and a restored file its old time, so only the bytes tell them apart.
+type build struct {
+	mu   sync.Mutex
+	file os.FileInfo // what was hashed
+	sum  [32]byte
+}
+
+// hash reads the program once, and again if its file is another one or changed.
+func (b *build) hash(program string) ([32]byte, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	file, err := os.Open(program)
+	if err != nil {
+		return [32]byte{}, err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return [32]byte{}, err
+	}
+	if b.file != nil && os.SameFile(b.file, info) && b.file.Size() == info.Size() && b.file.ModTime().Equal(info.ModTime()) {
+		return b.sum, nil
+	}
+	h := sha256.New()
+	if _, err = io.Copy(h, file); err != nil {
+		return [32]byte{}, err
+	}
+	b.file, b.sum = info, [32]byte(h.Sum(nil))
+	return b.sum, nil
 }
 
 func packView(keys [][32]byte, decoded []Decoded) []byte {

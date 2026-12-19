@@ -30,6 +30,7 @@ var (
 type Owner struct {
 	program string
 	memo    memo
+	build   build
 	reading sync.Mutex // one plain read decodes at a time, then its waiters look again
 
 	child    sync.Mutex // held for one child, and for the fields below

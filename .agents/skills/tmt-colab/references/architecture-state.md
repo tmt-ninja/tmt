@@ -92,7 +92,7 @@ child at a time, and an attachment read does not take the serve's writer.
 
 After a start the first read of a page uses its stored copy (`page_views`, `colabstore/page_view.go`):
 the same projections, each under the digest of its input, sealed with the page's epoch secret under the
-name of its exact content input and decoder program. The copy is derived and never grants access.
+name of its exact content input and the hash of the decoder program. The copy is derived and never grants access.
 `page.Owner.Read` consults it only after it has loaded, verified and decrypted the current snapshot. A
 missing, damaged or out-of-date one does not open; the page is decoded and the copy replaced. Another
 page's change does not waste it, and after an answer only that writer's stream is decoded. There is one
