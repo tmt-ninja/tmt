@@ -1076,6 +1076,9 @@ test('trusted home manages retention, archive and verified or awaiting deletion'
   await expect(dialog).not.toContainText('This device is not allowed to manage this page');
   expect(management.find((request) => request.operation === 'page.delete')?.pageId).toBe(pageId);
   expect(contexts.slice(contextsBeforeDelete)).toContain(other);
+  // A failed list read once detached Check again between locating and clicking it (#7691).
+  const checkAgain = dialog.getByRole('button', { name: 'Check again' });
+  await checkAgain.focus();
   // The next successful refresh removes the archived row. Neither read may lose the acknowledgment.
   const failed = page.waitForEvent('requestfailed', (r) => r.url().endsWith('/api/pages'));
   await failRefresh!();
@@ -1086,9 +1089,12 @@ test('trusted home manages retention, archive and verified or awaiting deletion'
   await expect(dialog.getByRole('alert')).toContainText(
     'Your machine accepted the deletion, but it is not confirmed yet',
   );
-  await dialog.getByRole('button', { name: 'Check again' }).click();
+  await expect(checkAgain).toBeFocused();
+  const beforeCheck = contexts.length;
+  await checkAgain.click();
   await expect(dialog.getByRole('status')).toContainText('Done.');
   await expect(dialog.getByRole('alert')).toHaveCount(0);
+  expect(contexts.slice(beforeCheck)).toEqual([other]);
   expect(requests).toBe(4);
   await expect(dialog.getByRole('button', { name: 'Manage another change' })).toHaveCount(0);
   await dialog.getByRole('button', { name: `Close ${text.unknownPageTitle}`, exact: true }).click();
