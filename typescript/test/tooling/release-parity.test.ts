@@ -385,7 +385,12 @@ describe('release gate parity inventory', () => {
     expect(checks).toContain(
       "needs.changes.outputs.verify == 'true' && needs.changes.outputs.native_scope == 'full'"
     );
-    expect(checks).not.toContain('continue-on-error: true');
+    // Only the optional cache restore can fail without failing Go checks.
+    const required = checks.replace(
+      '        uses: actions/cache/restore@v4\n        continue-on-error: true\n',
+      ''
+    );
+    expect(required).not.toContain('continue-on-error:');
     expect(checks).toContain('working-directory: go');
     expect(checks).toContain('go build -tags nativecompat ./...');
     expect(checks).toContain(
