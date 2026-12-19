@@ -1377,9 +1377,9 @@ ledger. Missing (or null) new fields mean unknown, never a measured zero:
   sample: the counter minus the last cumulative total the log records at or before
   the runtime process start (`ps-v1` token, UTC seconds), so a new session credits
   from zero and a resumed one credits only usage after the restart. When
-  `deltaByModel` is present it splits the credit. Storage credits it only when the
-  ledger's latest sample is another session or none (never the same session again),
-  places it at the sample time, and still leaves the time before the sample
+  `deltaByModel` is present it splits the credit. Storage credits it only the first
+  time the seat's ledger meets that session (a remembered session list, never again
+  after a switch away and back), places it at the sample time, and still leaves the time before the sample
   uncovered. Missing means nothing was credited, not zero. Codex reads the log from
   its start to find the pre-start total (512 MiB per sample); an unrecorded or
   unparseable start, or a log not read whole, credits nothing and makes the reading

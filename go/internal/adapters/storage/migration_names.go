@@ -107,6 +107,7 @@ var migrationNames = [...]string{
 	"hold lines agents ask to type into another member's terminal",
 	"retain explicitly kept sent messages independently of request expiry",
 	"retain Remote device attribution separately from request text",
+	"remember which provider sessions a usage ledger has sampled",
 }
 
 const SchemaVersion = len(migrationNames)
