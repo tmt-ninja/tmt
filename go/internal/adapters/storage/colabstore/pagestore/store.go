@@ -159,7 +159,7 @@ func (s *Store) unlock(ctx context.Context) error {
 	}
 	if sealed == nil || s.opens(s.keys, sealed) {
 		if sealed == nil {
-			_, err = s.db.ExecContext(ctx, "INSERT INTO store VALUES(1,?,0) ON CONFLICT DO UPDATE SET sealed=excluded.sealed", s.proof(s.keys))
+			_, err = s.db.ExecContext(ctx, "INSERT INTO store VALUES(1,?,0,0) ON CONFLICT DO UPDATE SET sealed=excluded.sealed", s.proof(s.keys))
 		}
 		return errors.Join(err, s.dropNext())
 	}

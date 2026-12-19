@@ -428,6 +428,38 @@ func (s *Store) Recount(ctx context.Context, p *Page) (known map[string]Writer, 
 
 var tables = []string{"pages", "parts", "changes", "writers", "devices", "trash", "versions"}
 
+// Begin notes when the owner turned the store on. The space's pages that the
+// store does not have by then stay outside, and only later ones come in.
+func (s *Store) Begin(ctx context.Context, since uint64, space []string) (outside map[string]bool, err error) {
+	outside = map[string]bool{}
+	err = s.alone(ctx, func(tx *sql.Tx) error {
+		var was uint64
+		if err := tx.QueryRowContext(ctx, "SELECT since FROM store").Scan(&was); err != nil {
+			return err
+		}
+		if was != since {
+			if _, err := tx.ExecContext(ctx, "DELETE FROM outside"); err != nil {
+				return err
+			}
+			for _, page := range space {
+				if _, err := tx.ExecContext(ctx, "INSERT INTO outside SELECT ?1 WHERE NOT EXISTS(SELECT 1 FROM pages WHERE page=?1)", page); err != nil {
+					return err
+				}
+			}
+			if _, err := tx.ExecContext(ctx, "UPDATE store SET since=?", since); err != nil {
+				return err
+			}
+		}
+		return each(ctx, tx, func(rows *sql.Rows) error {
+			var page string
+			err := rows.Scan(&page)
+			outside[page] = true
+			return err
+		}, "SELECT page FROM outside")
+	})
+	return outside, err
+}
+
 // Delete removes pages with all that belongs to them, their keys included.
 func (s *Store) Delete(ctx context.Context, pages ...string) error {
 	var all []removal

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"net/http"
 	"slices"
 	"sync"
@@ -46,13 +45,15 @@ func (s *Server) startPages(ctx context.Context, root string, copy ...copied) er
 	if err != nil {
 		return err
 	}
-	report := pageowner.ForTests
-	on := report != nil
-	if !on {
-		if len(unwritten) == 0 {
-			return nil
-		}
-		report = func(err error) { log.Printf("colab: %v", err) }
+	since, report := uint64(0), pageowner.ForTests
+	if report == nil {
+		since, report = pageStoreSince(root), s.pageProblem
+	}
+	s.switched.root, s.switched.since = root, since
+	on := pageowner.ForTests != nil || since > 0
+	if !on && len(unwritten) == 0 {
+		s.endPageStore(ctx, time.Now())
+		return nil
 	}
 	store, key, err := openPages(ctx, root, s.Space())
 	switch {
@@ -63,16 +64,23 @@ func (s *Server) startPages(ctx context.Context, root string, copy ...copied) er
 		return err
 	default:
 		report(err)
+		s.noteState(ctx, func(n *PageStoreState) { n.Problem = err.Error() })
 		return nil
 	}
-	s.owner.Pages = &page.Pages{Set: pageowner.NewSet(store, s.owner, unwritten, report), Writer: s.local, Wrote: s.wrote, Shortened: s.shortened}
+	set := pageowner.NewSet(store, s.owner, unwritten, report)
+	if since > 0 {
+		if err = s.limitPages(ctx, store, set, since); err != nil {
+			return errors.Join(err, store.Close())
+		}
+	}
+	s.owner.Pages = &page.Pages{Set: set, Writer: s.local, Wrote: s.wrote, Shortened: s.shortened}
 	for _, id := range unwritten {
 		err := s.owner.WriteBack(ctx, id)
 		if errors.Is(err, pagestore.ErrNoPage) {
 			return err
 		}
 		if err != nil {
-			report(err) // it is tried again, and stays readable in the page store
+			report(&pageowner.Problem{Page: id, Err: err}) // it is tried again, and stays readable in the page store
 		}
 	}
 	if !on {
@@ -165,6 +173,7 @@ func (s *Server) writeBackLoop(ctx context.Context) func() {
 			case <-s.closed:
 				return
 			case <-ticker.C:
+				s.compareDue(ctx)
 				for _, id := range s.owner.Pages.Due(time.Now(), writeBackIdle, writeBackMost) {
 					s.writeBack(ctx, id)
 				}
@@ -181,7 +190,7 @@ func (s *Server) writeBack(ctx context.Context, id string) {
 	}
 	defer s.admitted.Done()
 	if err := s.owner.WriteBack(ctx, id); err != nil {
-		s.owner.Pages.Report(err)
+		s.owner.Pages.Report(&pageowner.Problem{Page: id, Err: err})
 		return
 	}
 	s.writer.Lock()

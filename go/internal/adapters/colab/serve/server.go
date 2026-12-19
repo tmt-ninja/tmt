@@ -20,7 +20,6 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/extserve"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
-	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
@@ -67,6 +66,7 @@ type Server struct {
 	shutdown    bool
 	holds       chan struct{}
 	typed       typedPages
+	switched    pageSwitch
 	rekeyDue    chan struct{}
 }
 
@@ -124,11 +124,7 @@ func openPages(ctx context.Context, root, space string, copy ...copied) (*pagest
 		store, err := pagestore.Open(ctx, root, space, *copy[0].key)
 		return store, *copy[0].key, err
 	}
-	home, err := invoke.UserHomeDir()
-	if err != nil {
-		return nil, pagestore.KeyFile{}, err
-	}
-	key, err := pagestore.FindKeyFile(root, space, invoke.Getenv, home)
+	key, err := findPageKey(root, space)
 	if err != nil {
 		return nil, key, err
 	}

@@ -7,13 +7,15 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
 	"github.com/tmt-ninja/tmt/go/internal/extstate"
 )
 
 func (c *command) settings(ctx context.Context, args []string) error {
 	args = withoutJSON(args)
-	invalid := fmt.Errorf("%w: expected settings [open on|off | agent-pages on|off | page-expiry DAYS|off|default]", errInputInvalid)
+	invalid := fmt.Errorf("%w: expected settings [open on|off | agent-pages on|off | page-expiry DAYS|off|default | page-store on|off]", errInputInvalid)
 	if len(args) == 1 && args[0] == "page-expiry" {
 		args = nil
 	}
@@ -33,6 +35,23 @@ func (c *command) settings(ctx context.Context, args []string) error {
 				key = "agentPages"
 			}
 			value = args[1] == "on"
+		case "page-store":
+			if args[1] != "on" && args[1] != "off" {
+				return invalid
+			}
+			key = "pageStore"
+			if args[1] == "off" {
+				break
+			}
+			if _, err := serve.PreparePageStore(c.root); err != nil {
+				return fmt.Errorf("the page store stays off: %w", err)
+			}
+			now := uint64(time.Now().UnixMilli())
+			// Already on and working: the pages made since then stay in.
+			if since, stopped := c.pageStore(); since > 0 && !stopped {
+				now = since
+			}
+			value = now
 		case "page-expiry":
 			key = "pageExpiry"
 			switch args[1] {
@@ -100,7 +119,53 @@ func (c *command) settings(ctx context.Context, args []string) error {
 	if v, ok := fields["defaultTemplate"].(string); ok && v != "" {
 		out["defaultTemplate"] = v
 	}
+	if err := c.describePageStore(out); err != nil {
+		return err
+	}
 	return c.print(out)
+}
+
+func (c *command) pageStore() (since uint64, stopped bool) {
+	var settings struct {
+		PageStore uint64 `json:"pageStore"`
+	}
+	if json.Unmarshal(readSettings(c.root), &settings) != nil {
+		return 0, false
+	}
+	stop := serve.ReadPageStoreState(c.root).Stopped
+	return settings.PageStore, stop != nil && uint64(stop.AtMS) >= settings.PageStore
+}
+
+// describePageStore says whether the page store takes new pages, and if not why.
+func (c *command) describePageStore(out object) error {
+	since, _ := c.pageStore()
+	state := serve.ReadPageStoreState(c.root)
+	if since == 0 && state == (serve.PageStoreState{}) {
+		out["pageStore"] = object{"state": "off"}
+		return nil
+	}
+	store := object{"state": "on"}
+	switch {
+	case since == 0:
+		store["state"] = "off"
+	case state.Problem != "":
+		store["state"], store["problem"] = "closed", state.Problem
+	case state.Stopped != nil:
+		store["state"] = "stopped"
+	}
+	if since > 0 {
+		store["sinceMs"] = since
+	}
+	if state.Stopped != nil {
+		store["stopped"] = state.Stopped
+	}
+	key, err := serve.PageStoreKey(c.root)
+	if err != nil {
+		return err
+	}
+	store["keyFile"] = key.Path
+	out["pageStore"] = store
+	return nil
 }
 
 func readSettings(root string) []byte {
