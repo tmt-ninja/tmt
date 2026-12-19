@@ -997,6 +997,32 @@ describe('fetchUpgrade and proveStaged', () => {
         expect(() => run(name, out)).toThrow('passing executed');
     });
 
+    it('compiles the Go acceptance test as a rehearsal build only when given a throwaway key', () => {
+      const name = 'TestRealArchiveUpgrade';
+      const ok = '--- PASS: ' + name + ' (1.00s)\nPASS\n';
+      const compile = (rehearsalKey?: { publicKey: string }) => {
+        let compileArgs: string[] = [];
+        let calls = 0;
+        proveArchiveAcceptance({
+          ...input(),
+          sourceRoot: undefined,
+          rehearsalKey,
+          execute: (_exe, args) => {
+            if (++calls === 1) compileArgs = args;
+            return calls === 2 ? name : ok;
+          },
+        });
+        return compileArgs;
+      };
+      expect(compile()).not.toContain('-ldflags');
+      const rehearsal = compile({ publicKey: 'K'.repeat(43) });
+      expect(rehearsal).toContain('nativecompat,releaseproof,releaserehearsal');
+      expect(rehearsal.join(' ')).toContain(
+        '-X github.com/tmt-ninja/tmt/go/internal/adapters/release.rehearsalIndexKey=' +
+          'K'.repeat(43)
+      );
+    });
+
     it('compiles the adapter only, binds verified archives, and executes exactly the ignored test', () => {
       const calls: { executable: string; args: string[]; env: NodeJS.ProcessEnv; cwd: string }[] =
         [];

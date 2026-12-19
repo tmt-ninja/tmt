@@ -214,12 +214,14 @@
           "name:Verify the target binary version against the injected tag",
           "name:Capture compiled CLI schema on the matching host",
           "name:Build independent expected Colab app bytes",
+          "name:Set up Go for the rehearsal candidate",
+          "name:Build the rehearsal candidate that the installer check uses (never published)",
           "name:Execute final archive and bootstrap with the matching target process",
           "name:Recheck version-only source after this stage",
           "name:Capture the final CLI preparation report",
           "name:Retain the matching-host verification report"
         ],
-        "sha256": "343ea4f425eea8056858b46c3be803ae9ec40f18810a0e7db894110d5f0526d2",
+        "sha256": "e80f725971b8bbe90ab35bde733454a0d0cf7f65200fa088e913d10ae9f774ba",
         "mainPush": [
           {
             "workflow": "release-rehearsal.yml",

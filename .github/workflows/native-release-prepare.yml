@@ -509,6 +509,27 @@ jobs:
           corepack pnpm@10.33.0 --filter @tmt/colab-app --fail-if-no-match install --frozen-lockfile --ignore-scripts
           corepack pnpm@10.33.0 --filter @tmt/colab-app --fail-if-no-match build
           mv ../extensions/tmt-colab/typescript/app/dist "$RUNNER_TEMP/colab-app"
+      - name: Set up Go for the rehearsal candidate
+        if: inputs.product == 'cli' && hashFiles('release-source/go/internal/adapters/release/local_release.go') != ''
+        uses: ./.github/actions/setup-go-toolchain
+        with:
+          go-mod: release-source/go/go.mod
+      - name: Build the rehearsal candidate that the installer check uses (never published)
+        # An archive install needs a signed release record (#8127), and this unsigned bundle has
+        # none: the key signs only at publication, after every gate. The same source is built as
+        # a rehearsal build that also trusts one throwaway key made inside this step; it signs the
+        # bundle's record, and the key is never written, uploaded or logged. The real bundle keeps
+        # every archive-byte check, and the rehearsal output is named in no upload. A cut whose
+        # source has no record gate keeps the old installer check below.
+        if: inputs.product == 'cli' && hashFiles('release-source/go/internal/adapters/release/local_release.go') != ''
+        env:
+          TARGET: ${{ matrix.target }}
+          MACOSX_DEPLOYMENT_TARGET: '11.0'
+        run: |
+          set -euo pipefail
+          node typescript/scripts/release-rehearsal-build.mjs cli \
+            --bundle target/distrib --target "$TARGET" \
+            --out "$RUNNER_TEMP/rehearsal-build" --bootstrap
       - name: Execute final archive and bootstrap with the matching target process
         env:
           PRODUCT: ${{ inputs.product }}
@@ -525,10 +546,18 @@ jobs:
               --notices "target/distrib/$TARGET-notices.txt" --source-root "$PWD" \
               --schema-snapshot "$RUNNER_TEMP/release-version-state.json" \
               --schema-evidence "target/distrib/$TARGET-application-schema.json"
-            node typescript/scripts/verify-native-bootstrap.mjs \
-              --manifest target/distrib/dist-manifest.json \
-              --archive "target/distrib/tmt-cli-$TARGET.tar.gz" --target "$TARGET" \
-              --skill skills/tmt/SKILL.md
+            if [ -f go/internal/adapters/release/local_release.go ]; then
+              rehearsal="$RUNNER_TEMP/rehearsal-build"
+              node typescript/scripts/verify-native-bootstrap.mjs \
+                --manifest "$rehearsal/dist-manifest.json" \
+                --archive "$rehearsal/tmt-cli-$TARGET.tar.gz" --target "$TARGET" \
+                --skill skills/tmt/SKILL.md --rehearsal
+            else
+              node typescript/scripts/verify-native-bootstrap.mjs \
+                --manifest target/distrib/dist-manifest.json \
+                --archive "target/distrib/tmt-cli-$TARGET.tar.gz" --target "$TARGET" \
+                --skill skills/tmt/SKILL.md
+            fi
             node typescript/scripts/generate-native-bootstrap.mjs --manifest target/distrib/dist-manifest.json --archive-dir target/distrib > "$RUNNER_TEMP/installer.sh"
             cmp "$RUNNER_TEMP/installer.sh" target/distrib/tmt-installer.sh
             cmp target/distrib/tmt-installer.sh target/distrib/install.sh
