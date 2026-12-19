@@ -285,6 +285,12 @@ test('every remaining hosted route starts below the pill, and a centred notice k
       for (const route of routes)
         await test.step(`${route.name} ${width}`, async () => {
           await go(route.path);
+          // ShellContent shows the same heading while loading, then replaces the entire
+          // head when ShellBody mounts. Measure the final row and its actual first card.
+          if (route.name === 'dashboard')
+            await expect(page.locator('.shell-page > .shell-glance')).toBeVisible({
+              timeout: 15_000,
+            });
           await expect(route.first).toBeVisible({ timeout: 15_000 });
           await route.first.evaluate(() => document.fonts.ready.then(() => undefined));
           // The title block eases its start in as the page's columns settle: measure at rest.

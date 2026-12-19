@@ -272,9 +272,11 @@ IDs are never reused. A removed case leaves a gap.
      through the same paired browser. Compare light and dark at 1440 and 390 px.
   2. Scroll a populated list behind the menu. Try the content next to it and the menu itself.
   3. In Work, scroll with the keyboard, tab to search, open a row and go Back.
+  4. At 901 px, open a Team dashboard and watch the title as the first card appears.
 - **Expected:** Titles start below the menu. A long title wraps clear of its tools. The menu
   stays usable and does not intercept neighbouring controls. The list scrolls independently,
-  search has a visible focus indicator and Back restores the exact position.
+  search has a visible focus indicator and Back restores the exact position. The loaded
+  dashboard title clears the menu and aligns with the first card.
 
 ### QA-020 Search across applications
 
@@ -348,7 +350,7 @@ IDs are never reused. A removed case leaves a gap.
 
 ## Devices and open pages
 
-### QA-026 Revoke a device with several tabs open
+### QA-028 Revoke a device with several tabs open
 
 - **Kind:** functional
 - **Severity:** high
