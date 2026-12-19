@@ -107,7 +107,7 @@ func (a *boardApp) mouse(event tui.MouseEvent) {
 	}
 	atPointer := tui.Position{X: event.Column, Y: event.Row}
 	if a.reminders != nil {
-		if !a.reminders.editing() && a.overlayMouse(event) {
+		if !a.reminderFormFocused() && a.overlayMouse(event) {
 			return
 		}
 		if !a.modalOpen() && a.reminderShellMouse(event, atPointer) {

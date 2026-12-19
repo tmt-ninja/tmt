@@ -134,6 +134,66 @@ func (d *reminderDraft) validate() string {
 	return ""
 }
 
+func (t reminderTeam) memberIndex(id string) int {
+	return slices.IndexFunc(t.members, func(m ManagementActor) bool { return m.ID == id })
+}
+
+// The picker owns input above the form, including paste and outside clicks.
+func (a *boardApp) reminderFormFocused() bool {
+	return a.reminders.editing() && a.menu == nil
+}
+
+func (a *boardApp) pickReminderRecipient() {
+	p := a.reminders
+	d := p.draft
+	menu := &boardMenu{title: "Send to", choiceHint: "↑↓ move · ⏎ choose · Esc back"}
+	search := make(map[string]string, len(p.team.members))
+	add := func(id, label string) {
+		if id == d.pending.target {
+			menu.selected = len(menu.entries)
+		}
+		menu.entries = append(menu.entries, boardMenuEntry{id: id, label: label, kind: choiceAction, discover: func(app *boardApp) {
+			if app.reminders != p || p.draft != d || !d.shown || d.review {
+				return
+			}
+			if p.team.room != d.room || id != "*" && p.team.memberIndex(id) < 0 {
+				d.problem = "Recipient unavailable. Refresh the team."
+				return
+			}
+			d.pending.target = id
+			d.problem = ""
+		}})
+	}
+	// A parked draft can outlive a membership. Enter on its old target
+	// must not silently widen delivery to everyone. Keep the cursor here
+	// until the user chooses an available recipient.
+	if id := d.pending.target; id != "*" && p.team.memberIndex(id) < 0 {
+		menu.entries = append(menu.entries, boardMenuEntry{
+			id: id, label: "Unavailable · " + singleLine(id), kind: choiceAction,
+			discover: func(app *boardApp) {
+				menu.title = "Choose another recipient"
+				menu.surface = nil
+				app.menu = menu
+			},
+		})
+	}
+	add("*", p.team.label("*"))
+	nameWidth := 0
+	for i, member := range p.team.members {
+		nameWidth = max(nameWidth, len(itoa(i+1))+2+clistyle.DisplayWidth(singleLine(member.Name)))
+	}
+	for i, member := range p.team.members {
+		name, id := singleLine(member.Name), singleLine(member.ID)
+		search[member.ID] = name + " " + id
+		add(member.ID, deckCell(itoa(i+1)+". "+name, min(32, nameWidth))+"  "+id)
+	}
+	menu.allowFilter(nil)
+	menu.find.search = search
+	// A second click after closing the picker can precede the form's repaint.
+	d.hits = tui.DialogHits{}
+	a.menu = menu
+}
+
 func (d *reminderDraft) choice(team reminderTeam, i, step int) {
 	d.problem = ""
 	switch d.labels[i] {
@@ -156,7 +216,7 @@ func (d *reminderDraft) choice(team reminderTeam, i, step int) {
 		d.state.Focus = tui.Focus{Kind: tui.FocusField, Index: i}
 	case "Send to":
 		n := len(team.members) + 1
-		scope := slices.IndexFunc(team.members, func(m ManagementActor) bool { return m.ID == d.pending.target }) + 1
+		scope := team.memberIndex(d.pending.target) + 1
 		scope = (scope + step + n) % n
 		d.pending.target = "*"
 		if scope > 0 {
@@ -200,6 +260,14 @@ func (d *reminderDraft) proposal(current reminderRule) reminderRule {
 	return r
 }
 
+func (t reminderTeam) reviewRecipient(id string) string {
+	label := t.label(id)
+	if id == "*" || label == singleLine(id) {
+		return label
+	}
+	return label + "  ·  " + singleLine(id)
+}
+
 func (a *boardApp) reviewReminder(d *reminderDraft) {
 	if d.problem = d.validate(); d.problem != "" {
 		return
@@ -229,11 +297,7 @@ func (a *boardApp) reviewReminder(d *reminderDraft) {
 			r = d.proposal(current)
 			comparison = fmt.Sprintf("Changed elsewhere · revision %d → %d\n", d.original.revision, current.revision)
 			if !d.deleting {
-				state := "Off"
-				if current.enabled {
-					state = "On"
-				}
-				comparison += fmt.Sprintf("Current  %s · %s · %s\n         %s\n%s\n\nProposed change\n", current.title(), p.team.label(current.target), state, current.when(), sanitize(current.prompt))
+				comparison += fmt.Sprintf("Current  %s · %s · %s\n         %s\n%s\n\nProposed change\n", current.title(), p.team.reviewRecipient(current.target), current.state(), current.when(), sanitize(current.prompt))
 			}
 		}
 	}
@@ -270,7 +334,7 @@ func (a *boardApp) reviewReminder(d *reminderDraft) {
 			if r.revision != 0 {
 				name += fmt.Sprintf("  ·  revision %d\nRule ID  %s", r.revision, singleLine(r.id))
 			}
-			d.summary = comparison + fmt.Sprintf("Team     %s\nSend to  %s\nRule     %s\nTrigger  %s\n%s\n\n%s\n\nReason   %s", singleLine(p.team.name), p.team.label(r.target), name, r.when(), next, sanitize(r.prompt), d.reason())
+			d.summary = comparison + fmt.Sprintf("Team     %s\nSend to  %s\nRule     %s\nTrigger  %s\n%s\n\n%s\n\nReason   %s", singleLine(p.team.name), p.team.reviewRecipient(r.target), name, r.when(), next, sanitize(r.prompt), d.reason())
 			title, action := "Review reminder", "Save"
 			if d.deleting {
 				title, action = "Delete permanently?", "Delete"
@@ -345,6 +409,10 @@ func (a *boardApp) reminderEvent(ev tui.Event) {
 		if d.review && d.scroll.Input(ev) {
 			return
 		}
+		if !d.review && f.Kind == tui.FocusField && d.labels[f.Index] == "Send to" && ev.Key.Code == tui.CharKey('/') && ev.Key.Modifiers == 0 {
+			a.pickReminderRecipient()
+			return
+		}
 		if !d.review && f.Kind == tui.FocusField && d.labels[f.Index] == "Message" && d.messageKey(f.Index, ev.Key) {
 			return
 		}
@@ -401,6 +469,10 @@ func (a *boardApp) reminderEvent(ev tui.Event) {
 			for i, r := range d.hits.Fields {
 				if r.Contains(tui.Position{X: ev.Mouse.Column, Y: ev.Mouse.Row}) {
 					if fields[i] == tui.FieldChoice {
+						if d.labels[i] == "Send to" && ev.Mouse.Column > r.X && ev.Mouse.Column < r.Right()-1 {
+							a.pickReminderRecipient()
+							return
+						}
 						step := 1
 						if ev.Mouse.Column == r.X {
 							step = -1
@@ -667,10 +739,7 @@ func (a *boardApp) paintReminderFields(b *tui.Buffer, areas tui.ModalAreas) stri
 				}
 			}
 			if label == "Enabled" {
-				text = "Off"
-				if d.pending.enabled {
-					text = "On"
-				}
+				text = d.pending.state()
 			}
 			text = "‹ " + strings.TrimRight(fit(text, max(0, int(value.Width)-4)), " ") + " ›"
 			value.Width = min(value.Width, uint16(clistyle.DisplayWidth(text)))
@@ -705,6 +774,9 @@ func (a *boardApp) paintReminderFields(b *tui.Buffer, areas tui.ModalAreas) stri
 			hint = "← → change choice"
 			compact := ""
 			switch label {
+			case "Send to":
+				hint = "← → change · / or click name to find an agent"
+				compact = "← → change · / find"
 			case "Schedule":
 				hint = "Daily 09:00 · Weekdays 09:00 · or five cron fields"
 				compact = "Daily 09:00 or cron"

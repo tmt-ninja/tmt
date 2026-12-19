@@ -11,7 +11,7 @@ import (
 // with their surfaces.
 
 func (a *boardApp) paste(text string) {
-	if a.reminders.editing() {
+	if a.reminderFormFocused() {
 		a.reminderEvent(tui.Event{Kind: tui.EventPaste, Paste: text})
 		return
 	}

@@ -140,6 +140,12 @@ Use `[` and `]` to switch between available teams and `r` to refresh.
 Press `?` for this tab’s shortcuts. Press `n` to name a rule for the whole
 team or one agent. Use Tab to move and arrows to change choices.
 
+In **Send to**, press `/` or click the name between the arrows to search
+by agent name or identity ID. Press Enter or click a result to choose it.
+Esc returns to the form without changing the recipient. The arrows still
+cycle through agents and **Whole team**. Check the agent ID in the review
+before saving.
+
 - **Timer** accepts `Daily 09:00`, `Weekdays 09:00` or a five-field cron
   expression. Choose a time zone and review the next scheduled time.
 - **After compaction** adds the message after notes in verified Claude and
