@@ -1,6 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
 import { captureDirectory } from './captures.js';
+import { slowFrame } from './slow-frame.js';
 
 for (const width of [1440, 390])
   for (const theme of ['light', 'dark'] as const) {
@@ -12,6 +13,8 @@ for (const width of [1440, 390])
       await page.addInitScript((theme) => {
         document.documentElement.dataset.theme = theme;
       }, theme);
+      // Force matching across slices where the mobile fallback once had no overlay (#7563).
+      if (width === 390 && theme === 'light') await slowFrame(page, 10);
       await page.goto('/');
       await page.evaluate(async () => {
         document.getElementById('root')?.setAttribute('hidden', '');
@@ -66,6 +69,7 @@ for (const width of [1440, 390])
           },
         ]),
       );
+      await expect(host).toHaveAttribute('data-anchors', JSON.stringify(['one', 'two']));
       await expect(frame.locator('[data-colab-highlight]:not([data-colab-markers])')).toHaveCount(
         1,
       );
