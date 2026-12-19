@@ -113,10 +113,10 @@ func usageTokens(info usageWireInfo) (core.UsageTokens, bool) {
 }
 
 func nextUsageCounter(source *usage.Source, previous *core.UsageCounterState, legacy bool, now uint64) *core.UsageCounterState {
-	return nextUsageCounterWithFamily(source, previous, nil, legacy, now)
+	return nextUsageCounterWithFamily(source, previous, nil, legacy, nil, now)
 }
 
-func nextUsageCounterWithFamily(source *usage.Source, previous *core.UsageCounterState, family *familyContribution, legacy bool, now uint64) *core.UsageCounterState {
+func nextUsageCounterWithFamily(source *usage.Source, previous *core.UsageCounterState, family *familyContribution, legacy bool, credit *creditRequest, now uint64) *core.UsageCounterState {
 	tokens, complete, accepted := latestUsageTotals(source.Tail)
 	if accepted == nil {
 		return nil
@@ -169,15 +169,30 @@ func nextUsageCounterWithFamily(source *usage.Source, previous *core.UsageCounte
 	}
 	value.UsageTokens, value.ObservedAtMs = total.Tokens(), now
 	value.RateLimits, value.Credits = readUsageAllowance(accepted)
-	if detail := readUsageAttribution(source, previous, reset); detail != nil {
+	var unattributed string
+	if detail := readUsageAttribution(source, previous, reset, credit); detail != nil {
 		value.CacheWriteTokens, value.ModelID, value.ServiceTier, value.DeltaByModel = detail.cache, detail.model, detail.tier, detail.rows
+		if detail.reason == reasonAttributionBudget || detail.reason == reasonRuntimeStart {
+			unattributed = detail.reason
+		}
+		if detail.preKnown && tokens.InputTokens >= detail.pre.InputTokens && tokens.OutputTokens >= detail.pre.OutputTokens &&
+			tokens.CachedInputTokens >= detail.pre.CachedInputTokens {
+			value.StartCredit = &core.UsageTokens{InputTokens: tokens.InputTokens - detail.pre.InputTokens,
+				OutputTokens: tokens.OutputTokens - detail.pre.OutputTokens, CachedInputTokens: tokens.CachedInputTokens - detail.pre.CachedInputTokens}
+		} else if detail.preKnown {
+			unattributed = reasonRuntimeStart // the counter fell below its own start: not trustworthy
+			value.DeltaByModel = nil
+		}
 	}
 	if previous != nil && !reset && family != nil {
 		value.DeltaByModel = familyMergeRows(value.DeltaByModel, family.rows)
 	}
 	value.Gap = legacy || reset
-	value.Complete = complete && !value.Gap && !incomplete
+	value.Complete = complete && !value.Gap && !incomplete && unattributed == ""
 	if !reset {
+		if unattributed != "" && reason == "" {
+			reason = unattributed
+		}
 		if !complete {
 			reason = "partial-line"
 		}

@@ -59,11 +59,12 @@ func CollectUsage(ctx context.Context, root home.Root, runner ports.Process, ide
 			family, familyWrite = advanceCodexFamily(scanCtx, familyFiles(sessions), name, target.Session, observedAtMs, *target.Family)
 		}
 	}
-	source, err := readUsageSource(ctx, filepath.Join(paths.home, "sessions"), target.Locator, target.Session, scan)
+	plan, credit := scanFor(target)
+	source, err := readUsageSource(ctx, filepath.Join(paths.home, "sessions"), target.Locator, target.Session, plan, scan)
 	if err != nil || source == nil {
 		return nil, err
 	}
-	next, counter, observed := sampleCodexUsage(source, target, family, observedAtMs)
+	next, counter, observed := sampleCodexUsage(source, target, family, credit, observedAtMs)
 	if next == nil || !observed {
 		familyWrite = nil
 	}
@@ -123,12 +124,13 @@ func CollectQueuedUsage(ctx context.Context, root home.Root, target core.Runtime
 	if locator == nil {
 		return result, nil
 	}
-	source, err := usage.ReadScopedSource(ctx, sessions, *locator)
+	plan, credit := scanFor(target)
+	source, err := usage.ReadScopedSourceFrom(ctx, sessions, *locator, plan.from, attributionKeep(plan.startMs))
 	if err != nil {
 		return nil, err
 	}
 	if source != nil {
-		result.NextState, result.Reading, _ = sampleCodexUsage(source, target, nil, observedAtMs)
+		result.NextState, result.Reading, _ = sampleCodexUsage(source, target, nil, credit, observedAtMs)
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -136,13 +138,13 @@ func CollectQueuedUsage(ctx context.Context, root home.Root, target core.Runtime
 	return result, nil
 }
 
-func sampleCodexUsage(source *usage.Source, target core.RuntimeUsageTarget, family *familyContribution, observedAtMs uint64) (*core.ResumeDriverState, *core.ConsumptionReading, bool) {
+func sampleCodexUsage(source *usage.Source, target core.RuntimeUsageTarget, family *familyContribution, credit *creditRequest, observedAtMs uint64) (*core.ResumeDriverState, *core.ConsumptionReading, bool) {
 	fields := usage.Document(target.State)
 	previous := usage.Previous(fields["consumption"])
 	contextUsage := latestUsageContext(source.Tail, observedAtMs)
 	var reading *core.UsageCounterState
 	if contextUsage != nil || previous != nil {
-		reading = nextUsageCounterWithFamily(source, previous, family, target.State != nil && previous == nil, observedAtMs)
+		reading = nextUsageCounterWithFamily(source, previous, family, target.State != nil && previous == nil, credit, observedAtMs)
 	}
 	next, counter := usage.Encode(fields, contextUsage, reading)
 	return next, counter, contextUsage != nil || counter != nil

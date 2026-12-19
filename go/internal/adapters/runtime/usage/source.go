@@ -3,6 +3,7 @@
 package usage
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -20,15 +21,60 @@ import (
 const usageLocatorLimit = 4096
 const TailLimit = 1024 * 1024
 
+// Head scan bounds. The scan streams the bytes between the stored cursor and
+// the tail so a sample can attribute a delta larger than TailLimit; past a
+// bound the delta stays unattributed and the caller names the reason.
+const (
+	HeadScanBytes = 512 << 20 // source bytes read per sample
+	HeadKeepBytes = 8 << 20   // matched lines retained per sample
+	headLineMax   = 256 << 10 // longer lines are skipped, never parsed
+)
+
+// HeadLine is one complete source line kept by a head scan. End is the source
+// offset just after its newline.
+type HeadLine struct {
+	End  uint64
+	Line []byte
+}
+
+// HeadKeep is a keep filter's verdict on one head line.
+type HeadKeep uint8
+
+const (
+	HeadDrop   HeadKeep = iota // not needed
+	HeadRetain                 // kept in Lines
+	HeadLatest                 // only the newest such line is kept, in Latest
+)
+
+// HeadScan is the outcome of streaming [From, TailFrom). Lines holds only the
+// lines the caller's filter retained and Latest the newest line it marked
+// HeadLatest. Done is false when a byte, memory or time bound ended the scan
+// early; Lines and Latest are then empty.
+type HeadScan struct {
+	From, TailFrom uint64
+	Lines          []HeadLine
+	Latest         *HeadLine
+	Done           bool
+}
+
 type Source struct {
 	Locator string
 	Cursor  core.UsageSourceCursor
 	Tail    []byte
 	Raw     []byte
+	Head    *HeadScan // nil unless ReadSourceFrom scanned before the tail
 }
 
 // ReadSource captures a bounded tail from one admitted no-follow descriptor.
 func ReadSource(ctx context.Context, root *os.Root, name string) (*Source, error) {
+	return ReadSourceFrom(ctx, root, name, nil, nil)
+}
+
+// ReadSourceFrom is ReadSource that also streams the part of the file between
+// a previous cursor and the tail, keeping the lines keep accepts. The scan
+// runs only when the cursor lies before the tail and names the same file; a
+// cursor with no device and inode names any file (a scan from its offset).
+func ReadSourceFrom(ctx context.Context, root *os.Root, name string, from *core.UsageSourceCursor, keep func([]byte) HeadKeep) (*Source, error) {
 	if !ValidLocator(name) || ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
@@ -59,7 +105,52 @@ func ReadSource(ctx context.Context, root *os.Root, name string) (*Source, error
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return &Source{Locator: name, Cursor: core.UsageSourceCursor{Device: info.Device, Inode: info.Inode, Offset: info.Size}, Tail: tail, Raw: raw}, nil
+	source := &Source{Locator: name, Cursor: core.UsageSourceCursor{Device: info.Device, Inode: info.Inode, Offset: info.Size}, Tail: tail, Raw: raw}
+	if tailFrom := info.Size - uint64(len(tail)); from != nil && keep != nil && tail != nil &&
+		(from.Device == 0 && from.Inode == 0 || from.Device == info.Device && from.Inode == info.Inode) && from.Offset < tailFrom {
+		source.Head = scanHead(ctx, file, from.Offset, tailFrom, keep)
+	}
+	return source, nil
+}
+
+// scanHead streams [from, tailFrom) once. Lines over headLineMax are skipped
+// unparsed; they cannot be the small metadata lines a keep filter wants.
+func scanHead(ctx context.Context, file *os.File, from, tailFrom uint64, keep func([]byte) HeadKeep) *HeadScan {
+	scan := &HeadScan{From: from, TailFrom: tailFrom}
+	if tailFrom-from > HeadScanBytes {
+		return scan
+	}
+	reader := bufio.NewReaderSize(io.NewSectionReader(file, int64(from), int64(tailFrom-from)), headLineMax)
+	offset, kept, oversize := from, 0, false
+	for offset < tailFrom && ctx.Err() == nil {
+		line, err := reader.ReadSlice('\n')
+		offset += uint64(len(line))
+		switch {
+		case errors.Is(err, bufio.ErrBufferFull):
+			oversize = true
+		case oversize:
+			oversize = false // the rest of a skipped line
+		case err == nil:
+			switch keep(line) {
+			case HeadRetain:
+				if kept += len(line); kept > HeadKeepBytes {
+					scan.Lines, scan.Latest = nil, nil
+					return scan
+				}
+				scan.Lines = append(scan.Lines, HeadLine{End: offset, Line: bytes.Clone(line)})
+			case HeadLatest:
+				scan.Latest = &HeadLine{End: offset, Line: bytes.Clone(line)}
+			}
+		}
+		if err != nil && !errors.Is(err, bufio.ErrBufferFull) {
+			break
+		}
+	}
+	scan.Done = offset == tailFrom && ctx.Err() == nil
+	if !scan.Done {
+		scan.Lines, scan.Latest = nil, nil
+	}
+	return scan
 }
 
 func ValidLocator(name string) bool {
@@ -127,6 +218,11 @@ func OpenDir(root *os.Root, relative string) (*os.File, error) {
 
 // ReadScopedSource retains the verified root until the source is captured.
 func ReadScopedSource(ctx context.Context, path, locator string) (*Source, error) {
+	return ReadScopedSourceFrom(ctx, path, locator, nil, nil)
+}
+
+// ReadScopedSourceFrom is ReadScopedSource with a head scan; see ReadSourceFrom.
+func ReadScopedSourceFrom(ctx context.Context, path, locator string, from *core.UsageSourceCursor, keep func([]byte) HeadKeep) (*Source, error) {
 	if !filepath.IsAbs(path) || !ValidLocator(locator) || ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
@@ -135,5 +231,5 @@ func ReadScopedSource(ctx context.Context, path, locator string) (*Source, error
 		return nil, nil
 	}
 	defer root.Close()
-	return ReadSource(ctx, root, locator)
+	return ReadSourceFrom(ctx, root, locator, from, keep)
 }

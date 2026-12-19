@@ -97,19 +97,111 @@ type usageAttribution struct {
 	cache       *uint64
 	model, tier *string
 	rows        []core.UsageModel
+	// reason names why the delta could not be attributed; empty when it was.
+	reason string
+	// pre is the counter the runtime inherited at its process start; preKnown
+	// says the log was read far enough to prove it. Set only in credit mode.
+	pre      core.UsageTokens
+	preKnown bool
 }
 
-// readUsageAttribution follows only turn and settings metadata. A missing
-// new turn model invalidates attribution for its delta, not the totals.
-func readUsageAttribution(source *usage.Source, previous *core.UsageCounterState, reset bool) *usageAttribution {
+// creditRequest asks the first sample of a new provider session to measure
+// what this runtime used before it. startMs is the runtime process start, nil
+// when the binding does not record one.
+type creditRequest struct{ startMs *uint64 }
+
+// Attribution-relevant line kinds. A head scan keeps only these.
+var attributionMarkers = [][]byte{[]byte(`"turn_context"`), []byte(`"task_started"`), []byte(`"turn_started"`),
+	[]byte(`"thread_settings_applied"`), []byte(`"token_count"`)}
+
+func attributionLine(line []byte) bool {
+	for _, marker := range attributionMarkers {
+		if bytes.Contains(line, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+// lineStampMs reads the record's own timestamp; ok is false when it is absent
+// or not a time.
+func lineStampMs(line []byte) (uint64, bool) {
+	const key = `"timestamp":"`
+	at := bytes.Index(line, []byte(key))
+	if at < 0 {
+		return 0, false
+	}
+	rest := line[at+len(key):]
+	end := bytes.IndexByte(rest, '"')
+	if end < 0 || end > 40 {
+		return 0, false
+	}
+	stamp, err := time.Parse(time.RFC3339Nano, string(rest[:end]))
+	if err != nil || stamp.UnixMilli() <= 0 {
+		return 0, false
+	}
+	return uint64(stamp.UnixMilli()), true
+}
+
+// attributionKeep filters a head scan. With a runtime start, lines at or
+// before it are only needed for the newest token_count (the counter the
+// runtime inherited); everything after it is retained.
+func attributionKeep(startMs *uint64) func([]byte) usage.HeadKeep {
+	return func(line []byte) usage.HeadKeep {
+		if !attributionLine(line) {
+			return usage.HeadDrop
+		}
+		if startMs == nil {
+			return usage.HeadRetain
+		}
+		if at, ok := lineStampMs(line); ok && at <= *startMs {
+			if bytes.Contains(line, []byte(`"token_count"`)) {
+				return usage.HeadLatest
+			}
+			return usage.HeadDrop
+		}
+		return usage.HeadRetain
+	}
+}
+
+// readUsageAttribution follows only turn and settings metadata, from the
+// stored cursor through the head scan and the tail. A delta it cannot cover
+// (scan bound, new turn without a model) stays unattributed with a named
+// reason; it is never guessed.
+func readUsageAttribution(source *usage.Source, previous *core.UsageCounterState, reset bool, credit *creditRequest) *usageAttribution {
 	var out usageAttribution
 	var model *string
 	var turn string
-	offset := source.Cursor.Offset - uint64(len(source.Tail))
+	tailFrom := source.Cursor.Offset - uint64(len(source.Tail))
+	head := source.Head
+	attributable := !reset && previous != nil
+	crediting := credit != nil && previous == nil && !reset
+	var creditBad bool
+	if crediting {
+		attributable = true
+		out.rows = []core.UsageModel{}
+		switch {
+		case credit.startMs == nil:
+			creditBad = true
+		case tailFrom > 0 && (head == nil || !head.Done || head.From != 0):
+			creditBad = true // the log before the tail was not read whole
+		}
+	}
+	if attributable && !crediting {
+		switch {
+		case head != nil && head.Done && head.From == previous.Cursor.Offset:
+			if id := previous.Value.ModelID; id != nil && usage.ValidModel(*id) {
+				model = id // the turn open at the cursor keeps its model
+			}
+		case head != nil:
+			attributable, out.reason = false, reasonAttributionBudget
+		case previous.Cursor.Offset < tailFrom:
+			attributable, out.reason = false, reasonAttributionBudget
+		}
+	}
 	var seen core.UsageTokens
 	var seenCache *uint64
-	attributable := !reset && previous != nil && previous.Cursor.Offset >= offset
-	if attributable {
+	if attributable && !crediting {
 		out.rows = []core.UsageModel{}
 		seen = previous.Value.UsageTokens
 		if previous.Family != nil {
@@ -119,17 +211,22 @@ func readUsageAttribution(source *usage.Source, previous *core.UsageCounterState
 		}
 		seenCache = previous.Value.CacheWriteTokens
 	}
-	for line := range bytes.SplitAfterSeq(source.Tail, []byte{'\n'}) {
-		offset += uint64(len(line))
-		if len(line) == 0 || line[len(line)-1] != '\n' {
-			break
-		}
+	visit := func(line []byte, offset uint64) bool {
 		var env struct {
 			Type    string          `json:"type"`
 			Payload json.RawMessage `json:"payload"`
 		}
 		if json.Unmarshal(line, &env) != nil {
-			return nil
+			return false
+		}
+		before := false
+		if crediting && !creditBad {
+			at, ok := lineStampMs(line)
+			if !ok {
+				creditBad = true
+				return true
+			}
+			before = at <= *credit.startMs
 		}
 		var event struct {
 			Type     string `json:"type"`
@@ -140,7 +237,7 @@ func readUsageAttribution(source *usage.Source, previous *core.UsageCounterState
 			} `json:"thread_settings"`
 		}
 		if json.Unmarshal(env.Payload, &event) != nil {
-			continue
+			return true
 		}
 		switch {
 		case env.Type == "turn_context":
@@ -164,21 +261,65 @@ func readUsageAttribution(source *usage.Source, previous *core.UsageCounterState
 			info, _, _ := usageInfo(line)
 			next, ok := usageTokens(info)
 			if !ok {
-				return nil
+				return false
 			}
 			var cache *uint64
 			if json.Unmarshal(info.Total.CacheWrite, &cache) != nil || cache != nil && *cache > next.InputTokens {
 				cache = nil
 			}
 			out.cache, out.model = cache, model
-			if attributable && offset > previous.Cursor.Offset {
-				attributable = addUsageDelta(&out.rows, model, next, seen, cache, seenCache)
+			if crediting {
+				if before {
+					seen, seenCache, out.pre = next, cache, next
+				} else if attributable && !creditBad {
+					if attributable = addUsageDelta(&out.rows, model, next, seen, cache, seenCache); !attributable {
+						out.reason = reasonUnattributedDelta
+					}
+					seen, seenCache = next, cache
+				}
+			} else if attributable && offset > previous.Cursor.Offset {
+				if attributable = addUsageDelta(&out.rows, model, next, seen, cache, seenCache); !attributable {
+					out.reason = reasonUnattributedDelta
+				}
 				seen, seenCache = next, cache
 			}
+		}
+		return true
+	}
+	if head != nil && head.Done {
+		if head.Latest != nil && !visit(head.Latest.Line, head.Latest.End) {
+			return nil
+		}
+		for _, row := range head.Lines {
+			if !visit(row.Line, row.End) {
+				return nil
+			}
+		}
+	}
+	offset := tailFrom
+	for line := range bytes.SplitAfterSeq(source.Tail, []byte{'\n'}) {
+		offset += uint64(len(line))
+		if len(line) == 0 || line[len(line)-1] != '\n' {
+			break
+		}
+		if !visit(line, offset) {
+			return nil
+		}
+	}
+	if crediting {
+		out.preKnown = !creditBad
+		if creditBad {
+			out.rows, out.reason = nil, reasonRuntimeStart
 		}
 	}
 	return &out
 }
+
+const (
+	reasonAttributionBudget = "attribution-budget"
+	reasonRuntimeStart      = "runtime-start"
+	reasonUnattributedDelta = "attribution-delta"
+)
 
 func addUsageDelta(rows *[]core.UsageModel, model *string, next, old core.UsageTokens, cache, priorCache *uint64) bool {
 	if next.InputTokens < old.InputTokens || next.OutputTokens < old.OutputTokens || next.CachedInputTokens < old.CachedInputTokens {

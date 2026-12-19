@@ -180,9 +180,14 @@ type ConsumptionLatest struct {
 
 type ConsumptionReading struct {
 	UsageTokens
-	CacheWriteTokens *uint64          `json:"cacheWriteTokens,omitempty"`
-	ModelID          *string          `json:"modelId,omitempty"`
-	DeltaByModel     []UsageModel     `json:"deltaByModel,omitzero"`
+	CacheWriteTokens *uint64      `json:"cacheWriteTokens,omitempty"`
+	ModelID          *string      `json:"modelId,omitempty"`
+	DeltaByModel     []UsageModel `json:"deltaByModel,omitzero"`
+	// StartCredit is what the runtime used before this reading's first sample
+	// of a new provider session: the counter minus its last total at or before
+	// the runtime process start. Only a first reading carries it; DeltaByModel
+	// then splits it. Absent means nothing was credited, not zero.
+	StartCredit      *UsageTokens     `json:"startCredit,omitempty"`
 	RateLimits       *UsageRateLimits `json:"rateLimits,omitempty"`
 	Credits          *UsageCredits    `json:"credits,omitempty"`
 	ServiceTier      *string          `json:"serviceTier,omitempty"`
