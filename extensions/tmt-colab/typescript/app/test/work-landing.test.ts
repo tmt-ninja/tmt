@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { expect, test, vi } from 'vite-plus/test';
-import { mountList as mount } from './page-component.js';
+import { mountList as mount } from './page-list-component.js';
 
 vi.mock('../src/design-system.js', () => ({}));
 
