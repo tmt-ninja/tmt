@@ -619,26 +619,50 @@ test('hosted routes start below the pill and scroll behind it without clipping o
               : route.name === 'all-pages'
                 ? 520
                 : 240;
-            await shellMain.evaluate(
-              (main, { inner, populated, scroll }) => {
-                const scroller = inner ? main.querySelector(inner)! : document.scrollingElement!;
-                if (populated && scroller.scrollHeight - scroller.clientHeight < scroll) {
-                  throw new Error(
-                    'Populated List, Work and To-dos must scroll without fixture padding',
-                  );
-                }
-                if (scroller.scrollHeight - scroller.clientHeight < scroll) {
-                  // Empty private routes still exercise their real scroller. Trailing room
-                  // cannot be the hit target at the top of the viewport.
-                  const tail = document.createElement('div');
-                  tail.dataset.geometryTail = '';
-                  tail.style.minBlockSize = '100vh';
-                  (inner ? scroller : main).append(tail);
-                }
-                scroller.scrollTo(0, scroll);
-              },
-              { inner, populated: route.name === 'all-pages' || !!crossingRow, scroll },
-            );
+            // #7442: sample the boxes in the scroll call itself. A failure sample only reads
+            // geometry, so it cannot reset a scroll offset that moved after layout.
+            const scrollGeometry = (target?: number) =>
+              shellMain.evaluate(
+                (main, { inner, populated, target }) => {
+                  const scroller = inner ? main.querySelector(inner)! : document.scrollingElement!;
+                  if (
+                    target !== undefined &&
+                    scroller.scrollHeight - scroller.clientHeight < target
+                  ) {
+                    if (populated) {
+                      throw new Error(
+                        'Populated List, Work and To-dos must scroll without fixture padding',
+                      );
+                    }
+                    // Empty private routes still exercise their real scroller. Trailing room
+                    // cannot be the hit target at the top of the viewport.
+                    const tail = document.createElement('div');
+                    tail.dataset.geometryTail = '';
+                    tail.style.minBlockSize = '100vh';
+                    (inner ? scroller : main).append(tail);
+                  }
+                  const height = (selector: string) =>
+                    main.querySelector(selector)?.getBoundingClientRect().height ?? null;
+                  const sample = {
+                    top: scroller.scrollTop,
+                    viewport: scroller.clientHeight,
+                    extent: scroller.scrollHeight,
+                    main: main.getBoundingClientRect().height,
+                    head: height('[data-shell-head-row]'),
+                    title: height('.page-mobile-title'),
+                    meta: height('.page-meta-line'),
+                    blocks: height('.structured-page-stage'),
+                    remoteStatus: height('#remote-needs-you'),
+                    digestTabs: height('.digest-head .tmt-ui-tabs-header'),
+                    digestSeats: height('.digest-seats-head'),
+                  };
+                  if (target !== undefined) scroller.scrollTo(0, target);
+                  return sample;
+                },
+                { inner, populated: route.name === 'all-pages' || !!crossingRow, target },
+                target === undefined ? { timeout: 1000 } : {},
+              );
+            const before = await scrollGeometry(scroll);
             const compact = page.locator('.page-list-controls');
             if (route.name === 'all-pages') {
               await expect(page.locator('.home[data-page-list]')).toHaveAttribute(
@@ -705,7 +729,22 @@ test('hosted routes start below the pill and scroll behind it without clipping o
                   };
                 }, inner),
               )
-              .toEqual({ xInViewport: true, scroll, hitsContent: true, shellHit: false });
+              .toEqual({ xInViewport: true, scroll, hitsContent: true, shellHit: false })
+              .catch(async (error: unknown) => {
+                const after = await scrollGeometry().catch(() => null);
+                console.log(
+                  '#7442 hosted scroll',
+                  JSON.stringify({
+                    view: route.name,
+                    width,
+                    theme,
+                    scroll,
+                    before,
+                    after,
+                  }),
+                );
+                throw error;
+              });
             if (workTop !== undefined) {
               const scrolledPill = (await pill.boundingBox())!;
               expect(
