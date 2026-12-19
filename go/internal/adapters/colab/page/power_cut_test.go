@@ -69,11 +69,16 @@ func TestPowerCutWrites(t *testing.T) {
 		switch {
 		case n%10 == 4:
 			check(t, f.WriteBack(t.Context(), id(typedPage)))
+			if got := f.stored(); got != f.text {
+				t.Fatalf("without any cut the page reads %.200q, and not %.200q", got, f.text)
+			}
 		case n%20 == 9: // a command, which reads the page first
 			v, err := f.Read(t.Context(), id(typedPage))
 			check(t, err)
 			f.text = fmt.Sprintf("Command %d. %s", n, f.text)
 			_, err = f.edit(v, f.text)
+			check(t, err)
+			_, err = f.Read(t.Context(), id(typedPage)) // the tab hears of it
 			check(t, err)
 		case n%20 == 15: // a block comes and goes, and its trash is removed later
 			v, err := f.Read(t.Context(), id(typedPage))
