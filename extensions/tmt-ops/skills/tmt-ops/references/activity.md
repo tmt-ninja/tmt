@@ -137,7 +137,8 @@ ordinary deliveries; owner and urgent messages can still interrupt.
 
 Open **Reminders** with `5` on the live board or choose it in **Go to**.
 Use `[` and `]` to switch between available teams and `r` to refresh.
-Press `?` for this tab’s shortcuts. Press `n` to name a rule for the whole
+Press `?` or choose **Help** in **Go to** for this tab’s shortcuts.
+Press `n` to name a rule for the whole
 team or one agent. Use Tab to move and arrows to change choices.
 
 In **Send to**, press `/` or click the name between the arrows to search
@@ -158,13 +159,15 @@ to jump to the rule. Esc cancels. A parked draft stays with its original
 rule.
 
 Click a rule or select it with the arrows, `j` or `k`. Home and End jump to
-the first and last rules. A number beside a clipped or duplicate name
+the first and last rules. When the list scrolls, the **Name** heading
+shows the selected rule’s position and the total number of rules.
+A number beside a clipped or duplicate name
 shows its position in the current list. Use the rule ID in the details
 and review to identify the rule across edits. The wheel changes selection
 over the list and scrolls the message over the details. Page Up and
 Page Down also scroll details and long errors.
 
-Enter edits, Space toggles and `x` starts permanent deletion. Each asks
+Enter or `e` edits, Space toggles and `x` starts permanent deletion. Each asks
 for a reason before review. After deletion, the board selects a nearby
 rule for the same recipient when possible.
 

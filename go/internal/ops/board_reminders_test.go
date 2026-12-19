@@ -1398,7 +1398,7 @@ func TestReminderShellAndHelp(t *testing.T) {
 		t.Fatal("help did not open")
 	}
 	got := draw()
-	for _, part := range []string{"Home", "End", "Esc", "PgUp", "Ctrl+N", "Ctrl+Home", "Ctrl+End", "is:off"} {
+	for _, part := range []string{"Home", "End", "Esc", "PgUp", "Ctrl+N", "Ctrl+Home", "Ctrl+End", "is:off", "⏎ / e"} {
 		if !strings.Contains(got, part) {
 			t.Errorf("help missing %s", part)
 		}
@@ -1435,6 +1435,68 @@ func TestReminderShellAndHelp(t *testing.T) {
 	}
 }
 
+func TestReminderCompactStrip(t *testing.T) {
+	for index, title := range []string{"Agents", "Activity", "Flow"} {
+		page := '1' + rune(index)
+		a := sceneBoard(t, boardLooks()[0].look)
+		a.snapshot().Preferences.LiveBoardOff = false
+		a.key(plainKey(tui.CharKey(page)))
+		for _, width := range []uint16{36, 26, 54, 80} {
+			frame := drawReminders(a, width, 15)
+			strip := strings.Split(frame, "\n")[1]
+			if !strings.Contains(strip, title) ||
+				width >= 36 && !strings.Contains(strip, "Reminders") {
+				t.Errorf("%c at %d: %s", page, width, strip)
+			}
+			var target tui.Rect
+			for _, hit := range a.tabHits {
+				if hit.tab == 4 {
+					target = hit.area
+				}
+			}
+			if target.IsEmpty() || target.Right() > width || !strings.Contains(strip, "5") {
+				t.Errorf("missing Reminders target at %d: %s", width, strip)
+				continue
+			}
+			clickAt(a, target)
+			if a.reminders == nil || a.flow.open {
+				t.Fatal("click did not switch to Reminders")
+			}
+			active := strings.Split(drawReminders(a, width, 15), "\n")[1]
+			if !strings.Contains(active, "5  Reminders") {
+				t.Errorf("active tab at %d: %s", width, active)
+			}
+			a.key(plainKey(tui.CharKey(page)))
+		}
+	}
+}
+
+func TestReminderCompactBoundKey(t *testing.T) {
+	a := sceneBoard(t, boardLooks()[0].look)
+	a.snapshot().Preferences.LiveBoardOff = false
+	keys := WorkspaceKeys{Bindings: a.bindings(), Sources: map[string]string{"5": "section"}}
+	keys.Bindings["5"] = mustParseAction("help")
+	a.snapshot().Sections = map[OpsTarget]map[OpsKeyScope]WorkspaceKeys{*a.workspace.Selected: {a.scope(): keys}}
+	strip := strings.Split(drawReminders(a, 26, 12), "\n")[1]
+	if strings.Contains(strip, "5") || !strings.Contains(strip, "Reminders") {
+		t.Fatal(strip)
+	}
+	a.key(plainKey(tui.CharKey('5')))
+	if a.help == nil || a.reminders != nil {
+		t.Fatal("custom key should still open help")
+	}
+	pressKey(a, tui.KeyEsc, 0)
+	drawReminders(a, 26, 12)
+	for _, hit := range a.tabHits {
+		if hit.tab == 4 {
+			clickAt(a, hit.area)
+		}
+	}
+	if a.reminders == nil {
+		t.Fatal("unbound tab needs a complete mouse target")
+	}
+}
+
 func TestReminderCompactNavigation(t *testing.T) {
 	a := reminderScene(t)
 	p := a.reminders
@@ -1447,6 +1509,9 @@ func TestReminderCompactNavigation(t *testing.T) {
 		{id: "four", name: "Fourth", target: sceneMember, enabled: true, compact: true},
 		{id: "five", name: "Last", target: sceneMember, enabled: true, compact: true, prompt: strings.Repeat("Check\n", 12)},
 	}, 0)
+	if got := drawReminders(a, 36, 15); !strings.Contains(got, "1/5") {
+		t.Error(got)
+	}
 	pressKey(a, tui.KeyEnd, 0)
 	for _, size := range [][2]uint16{{36, 15}, {26, 12}, {54, 18}} {
 		got := drawReminders(a, size[0], size[1])
@@ -1458,7 +1523,22 @@ func TestReminderCompactNavigation(t *testing.T) {
 			t.Fatal("empty heading above worker group", got)
 		}
 	}
-	drawReminders(a, 36, 15)
+	if got := drawReminders(a, 26, 12); !strings.Contains(got, "5/5") {
+		t.Error(got)
+	}
+	pressKey(a, tui.KeyPageDown, 0)
+	offset := p.detail.Offset()
+	a.key(tui.NewKeyEvent(tui.CharKey('p'), tui.KeyModControl))
+	a.paste("help")
+	drawReminders(a, 26, 12)
+	pressKey(a, tui.KeyEnter, 0)
+	if got := drawReminders(a, 26, 12); a.help == nil || !strings.Contains(got, "Select a rule") {
+		t.Fatal(got)
+	}
+	pressKey(a, tui.KeyEsc, 0)
+	if got := drawReminders(a, 36, 15); a.reminders != p || p.selected != "five" || offset == 0 || p.detail.Offset() != offset {
+		t.Fatal(got)
+	}
 	for _, hit := range a.tabHits {
 		if hit.tab == 1 {
 			a.mouse(tui.MouseEvent{Kind: tui.MouseDown, Button: tui.MouseLeft, Column: hit.area.X, Row: hit.area.Y})
