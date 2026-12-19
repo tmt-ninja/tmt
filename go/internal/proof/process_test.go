@@ -61,6 +61,7 @@ func owner(t testing.TB, store, socket string) process {
 // person types in a real connection, and comes back after it breaks.
 type person struct {
 	Tab
+	device  string
 	r       *rand.Rand
 	n, made int
 	stored  map[string]bool
@@ -71,7 +72,7 @@ type person struct {
 }
 
 func (w *person) run(ctx context.Context, p process, every time.Duration) error {
-	c, _, err := websocket.Dial(ctx, fmt.Sprintf("ws://page/?device=%s&from=%d", w.Device, w.Rev), &websocket.DialOptions{HTTPClient: p.client})
+	c, _, err := websocket.Dial(ctx, fmt.Sprintf("ws://page/?device=%s&writer=%s&fresh=%v&from=%d", w.device, w.Writer, !w.Met, w.Rev), &websocket.DialOptions{HTTPClient: p.client})
 	if err != nil {
 		return nil
 	}
@@ -100,18 +101,11 @@ func (w *person) run(ctx context.Context, p process, every time.Duration) error 
 	if !ok {
 		return nil
 	}
-	if first.Page != nil {
-		if w.Rev > 0 {
-			w.Restart(first.Page, first.Rev, first.Seq)
-		} else {
-			w.Blocks, w.Rev = first.Page, first.Rev
-		}
+	before := w.Sending()
+	if err := w.Rejoin(*first.Joined, w.Writer+"'"); err != nil {
+		return err
 	}
-	for _, a := range first.Missed {
-		if err := w.take(a); err != nil {
-			return err
-		}
-	}
+	w.settled(before)
 	var sent time.Time
 	send := func() error {
 		change, ok := w.Next()
@@ -176,13 +170,18 @@ func (w *person) take(a Applied) error {
 	if err := w.Take(a); err != nil {
 		return err
 	}
+	w.settled(before)
+	return nil
+}
+
+// settled notes the letters of a change that is now known to be stored.
+func (w *person) settled(before bool) {
 	if before && !w.Sending() {
 		for _, letter := range w.waits[:w.flight] {
 			w.stored[letter] = true
 		}
 		w.waits, w.flight = w.waits[w.flight:], 0
 	}
-	return nil
 }
 
 func fourBlocks() object {
@@ -197,7 +196,7 @@ func group(n int) (people []*person, names []string) {
 	for i := range n {
 		name := fmt.Sprintf("d%d", i)
 		names = append(names, name)
-		people = append(people, &person{Tab: Tab{Device: name}, n: i, r: rand.New(rand.NewSource(int64(i))), stored: map[string]bool{}, seen: make(chan struct{}, 1000)})
+		people = append(people, &person{Tab: Tab{Writer: "w" + name}, device: name, n: i, r: rand.New(rand.NewSource(int64(i))), stored: map[string]bool{}, seen: make(chan struct{}, 1000)})
 	}
 	return people, names
 }
@@ -223,6 +222,9 @@ func TestAKilledOwnerLosesNothing(t *testing.T) {
 		for _, w := range all {
 			if w.Sending() {
 				resent++
+			}
+			if r.Intn(2) == 0 { // the browser goes too, and starts again from what it saved
+				w.Tab = Load(w.Save())
 			}
 			go func() { ended <- w.run(ctx, p, 2*time.Millisecond) }()
 		}
@@ -261,20 +263,20 @@ func TestAKilledOwnerLosesNothing(t *testing.T) {
 	}
 	stored, unsure := 0, 0
 	for _, w := range all {
-		t.Logf("%s typed %d letters", w.Device, w.made)
+		t.Logf("%s typed %d letters", w.device, w.made)
 		if w.made >= 10000 {
 			t.Fatal("a device ran out of its own letters")
 		}
 		for letter := range w.stored {
 			stored++
 			if n := strings.Count(all4.String(), letter); n != 1 {
-				t.Fatalf("%s: a confirmed letter is there %d times", w.Device, n)
+				t.Fatalf("%s: a confirmed letter is there %d times", w.device, n)
 			}
 		}
 		for _, letter := range w.waits {
 			unsure++
 			if n := strings.Count(all4.String(), letter); n > 1 {
-				t.Fatalf("%s: an unconfirmed letter is there %d times", w.Device, n)
+				t.Fatalf("%s: an unconfirmed letter is there %d times", w.device, n)
 			}
 		}
 	}
@@ -323,28 +325,36 @@ func TestFormerOwnerAndRemovedDeviceAreRefused(t *testing.T) {
 	must(t, store.Create(t.Context(), "p", fourBlocks(), "a", "b"))
 	old, err := Open(t.Context(), store, "p")
 	must(t, err)
-	write := func(p *Page, device string, base uint64) error {
-		_, err := p.Change(t.Context(), device, Change{Seq: p.Seq(device) + 1, Base: base, Ops: []Op{{ID: blockID(0), Text: Delta{{Insert: "x"}}}}}, 0)
+	join := func(p *Page, device string, from uint64) (*Sub, error) {
+		sub, _, err := p.Join(t.Context(), device, "tab of "+device, from == 0, from)
+		return sub, err
+	}
+	write := func(p *Page, from *Sub, seq, base uint64) error {
+		_, err := p.Change(t.Context(), from, Change{Seq: seq, Base: base, Ops: []Op{{ID: blockID(0), Text: Delta{{Insert: "x"}}}}}, 0)
 		return err
 	}
-	must(t, write(old, "a", 1))
+	a, err := join(old, "a", 0)
+	must(t, err)
+	must(t, write(old, a, 1, 1))
 	next, err := Open(t.Context(), store, "p")
 	must(t, err)
-	if err := write(old, "a", 2); !errors.Is(err, ErrNotOwner) {
+	if err := write(old, a, 2, 2); !errors.Is(err, ErrNotOwner) {
 		t.Fatal("a former owner wrote", err)
 	}
-	must(t, write(next, "a", 2))
-	sub, _, _, _, err := next.Join(t.Context(), "b", 0)
+	a, err = join(next, "a", 2)
+	must(t, err)
+	must(t, write(next, a, 2, 2))
+	b, err := join(next, "b", 0)
 	must(t, err)
 	must(t, next.Remove(t.Context(), "b"))
-	must(t, write(next, "a", 3))
-	if a, ok := <-sub.Out; ok {
+	must(t, write(next, a, 3, 3))
+	if a, ok := <-b.Out; ok {
 		t.Fatal("a removed device got a change", a)
 	}
-	if err := write(next, "b", 3); !errors.Is(err, ErrDenied) {
+	if err := write(next, b, 1, 4); !errors.Is(err, ErrClosed) {
 		t.Fatal("a removed device wrote", err)
 	}
-	if _, _, _, _, err := next.Join(t.Context(), "b", 3); !errors.Is(err, ErrDenied) {
+	if _, err := join(next, "b", 3); !errors.Is(err, ErrDenied) {
 		t.Fatal("a removed device came back", err)
 	}
 	// A copy taken while the store is in use is the same page elsewhere.

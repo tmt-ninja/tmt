@@ -16,13 +16,10 @@ import (
 // the page or what was missed once, then every change in order, the device's
 // own included: that is its receipt.
 type Frame struct {
-	Change  *Change   `json:"change,omitempty"`
-	Page    object    `json:"page,omitempty"`
-	Missed  []Applied `json:"missed,omitempty"`
-	Applied *Applied  `json:"applied,omitempty"`
-	Rev     uint64    `json:"rev,omitempty"`
-	Seq     uint64    `json:"seq,omitempty"`
-	Error   string    `json:"error,omitempty"`
+	Change  *Change  `json:"change,omitempty"`
+	Applied *Applied `json:"applied,omitempty"`
+	Joined  *Joined  `json:"joined,omitempty"`
+	Error   string   `json:"error,omitempty"`
 }
 
 // Handler serves one page. Sign-in is out of the proof: the query names the
@@ -31,7 +28,7 @@ func Handler(p *Page) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		device := r.URL.Query().Get("device")
 		from, _ := strconv.ParseUint(r.URL.Query().Get("from"), 10, 64)
-		sub, missed, blocks, rev, err := p.Join(r.Context(), device, from)
+		sub, joined, err := p.Join(r.Context(), device, r.URL.Query().Get("writer"), r.URL.Query().Get("fresh") == "true", from)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusForbidden)
 			return
@@ -52,7 +49,7 @@ func Handler(p *Page) http.Handler {
 			}
 			return c.Write(ctx, websocket.MessageText, raw)
 		}
-		if write(Frame{Page: blocks, Missed: missed, Rev: rev, Seq: p.Seq(device)}) != nil {
+		if write(Frame{Joined: &joined}) != nil {
 			return
 		}
 		failed := make(chan string, 1)
@@ -68,7 +65,7 @@ func Handler(p *Page) http.Handler {
 					return
 				}
 				// A repeated change was already in what was missed.
-				if _, err = p.Change(ctx, device, *f.Change, time.Now().UnixMilli()); err != nil {
+				if _, err = p.Change(ctx, sub, *f.Change, time.Now().UnixMilli()); err != nil {
 					failed <- err.Error()
 					return
 				}
@@ -86,7 +83,7 @@ func Handler(p *Page) http.Handler {
 				return
 			case a, ok := <-sub.Out:
 				if !ok {
-					_ = write(Frame{Error: ErrDenied.Error()})
+					_ = write(Frame{Error: ErrClosed.Error()})
 					return
 				}
 				if write(Frame{Applied: &a}) != nil {

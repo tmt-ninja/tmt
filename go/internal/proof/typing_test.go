@@ -190,7 +190,7 @@ func (w *ordered) send(p int) {
 }
 func (w *ordered) arrive(p int) {
 	if e := w.all[p]; e.up != nil {
-		_, err := w.page.Change(w.t.Context(), e.Device, *e.up, 0)
+		_, err := w.page.Change(w.t.Context(), e.sub, *e.up, 0)
 		must(w.t, err)
 		e.up = nil
 	}
@@ -208,7 +208,7 @@ func (w *ordered) text() string {
 }
 func (w *ordered) quiet() bool {
 	for _, e := range w.all {
-		if len(e.Pending) > 0 || len(e.sub.Out) > 0 {
+		if len(e.own()) > 0 || len(e.sub.Out) > 0 {
 			return false
 		}
 	}

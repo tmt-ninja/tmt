@@ -2,6 +2,8 @@ package proof
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"maps"
@@ -20,6 +22,9 @@ var (
 	ErrTooOld   = errors.New("the change starts from a revision that is no longer kept")
 	ErrInvalid  = errors.New("the change is not valid")
 	ErrNotOwner = errors.New("another process owns the page")
+	ErrOther    = errors.New("another change already has this number")
+	ErrUnknown  = errors.New("this writer is no longer known")
+	ErrClosed   = errors.New("this connection was replaced")
 )
 
 // Op changes one block: its text, the marks on a range, or anything else by
@@ -38,11 +43,26 @@ type Change struct {
 	Ops  []Op   `json:"ops"`
 }
 
+// A Writer is one tab. Its number and the content of its last stored change
+// tell a repeat from another change.
+type Writer struct {
+	Device string `json:"device"`
+	Seq    uint64 `json:"seq"`
+	Hash   string `json:"hash"`
+	Rev    uint64 `json:"rev"`
+}
+
+func (c Change) hash() string {
+	raw, _ := json.Marshal(c)
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
 // Applied is a change as the owner made it, at its place in the page's order.
 // Its text and marks fit the text before it, and Block is the whole new block.
 type Applied struct {
 	Rev    uint64 `json:"rev"`
-	Device string `json:"device"`
+	Writer string `json:"writer"`
 	Seq    uint64 `json:"seq"`
 	Ops    []Op   `json:"ops"`
 }
@@ -58,14 +78,15 @@ type Page struct {
 	blocks object
 	sizes  map[string]int
 	size   int
-	log    []Applied // the last ones, in order
-	seqs   map[string]uint64
+	log    []Applied // the last ones, in order; exactly what is stored of them
+	seqs   map[string]Writer
 	subs   map[*Sub]bool
 }
 
 // Sub gets every change after the revision it joined at.
 type Sub struct {
 	Device string
+	Writer string
 	Out    chan Applied
 }
 
@@ -78,31 +99,37 @@ func Open(ctx context.Context, store *Store, id string) (*Page, error) {
 	return p, nil
 }
 
-// Change makes one change: check, order, store, then confirm.
-func (p *Page) Change(ctx context.Context, device string, c Change, now int64) (Applied, error) {
+// Change makes one change: check, order, store, then confirm. It takes one only
+// from a connection that still stands, so nothing sent before a writer came
+// back can arrive after it did.
+func (p *Page) Change(ctx context.Context, from *Sub, c Change, now int64) (Applied, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if last := p.seqs[device]; c.Seq != last+1 {
-		if c.Seq != last || last == 0 {
-			return Applied{}, ErrInvalid
+	if !p.subs[from] {
+		return Applied{}, ErrClosed
+	}
+	last, known := p.seqs[from.Writer]
+	switch {
+	case !known:
+		return Applied{}, ErrUnknown
+	case c.Seq == last.Seq && c.Seq > 0:
+		if c.hash() != last.Hash {
+			return Applied{}, ErrOther
 		}
-		// It was stored, and its answer was lost.
-		if rev, err := p.store.result(ctx, p.id, device, c.Seq); err != nil {
-			return Applied{}, err
-		} else {
-			return Applied{Rev: rev, Device: device, Seq: c.Seq}, nil
-		}
+		return Applied{Rev: last.Rev, Writer: from.Writer, Seq: c.Seq}, nil // its answer was lost
+	case c.Seq != last.Seq+1:
+		return Applied{}, ErrInvalid
 	}
 	if c.Base > p.rev || len(c.Ops) == 0 || len(c.Ops) > 256 {
 		return Applied{}, ErrInvalid
 	}
-	if c.Base < p.rev && (len(p.log) == 0 || p.log[0].Rev > c.Base+1) {
+	if !p.keeps(c.Base) {
 		return Applied{}, ErrTooOld
 	}
-	out := Applied{Rev: p.rev + 1, Device: device, Seq: c.Seq}
+	out := Applied{Rev: p.rev + 1, Writer: from.Writer, Seq: c.Seq}
 	blocks := maps.Clone(p.blocks)
 	touched := map[string]bool{}
-	ops := p.reorder(device, c)
+	ops := p.reorder(from.Writer, c)
 	for _, op := range ops {
 		done, err := apply(blocks, op, now)
 		if err != nil {
@@ -129,22 +156,27 @@ func (p *Page) Change(ctx context.Context, device string, c Change, now int64) (
 	if size > colabschema.MaxBlockBytes {
 		return Applied{}, ErrInvalid
 	}
-	if err := p.store.commit(ctx, p.id, p.token, out, rows, now); err != nil {
+	if err := p.store.commit(ctx, p.id, p.token, from.Device, c.hash(), out, rows, now); err != nil {
 		return Applied{}, err
 	}
 	p.rev, p.blocks, p.size = out.Rev, blocks, size
 	for id, raw := range rows {
 		p.sizes[id] = len(raw)
 	}
-	p.seqs[device] = c.Seq
+	p.seqs[from.Writer] = Writer{from.Device, c.Seq, c.hash(), out.Rev}
 	p.log = append(p.log, out)
-	if uint64(len(p.log)) >= 2*Kept {
-		p.log = append([]Applied(nil), p.log[uint64(len(p.log))-Kept:]...)
+	if over := len(p.log) - int(Kept); over > 0 {
+		p.log = p.log[over:]
 	}
 	for s := range p.subs {
 		p.send(s, out)
 	}
 	return out, nil
+}
+
+// keeps reports whether every change after a revision is still there.
+func (p *Page) keeps(rev uint64) bool {
+	return rev == p.rev || rev < p.rev && len(p.log) > 0 && p.log[0].Rev <= rev+1
 }
 
 func (p *Page) send(s *Sub, a Applied) {
@@ -163,14 +195,14 @@ func (p *Page) drop(s *Sub) {
 }
 
 // reorder moves the change over everything stored since its base.
-func (p *Page) reorder(device string, c Change) []Op {
+func (p *Page) reorder(writer string, c Change) []Op {
 	ops := append([]Op(nil), c.Ops...)
 	if c.Base == p.rev {
 		return ops
 	}
 	for _, a := range p.log[c.Base+1-p.log[0].Rev:] {
 		for _, theirs := range a.Ops {
-			ops, _ = overOp(ops, theirs, device < a.Device)
+			ops, _ = overOp(ops, theirs, writer < a.Writer)
 		}
 	}
 	return ops
@@ -254,23 +286,52 @@ func plainJSON(v any) any {
 	return decode(raw)
 }
 
-// Join returns what a device that was last at from has missed, or the whole
-// page when that is no longer kept, and its subscription to the rest.
-func (p *Page) Join(ctx context.Context, device string, from uint64) (*Sub, []Applied, object, uint64, error) {
+// Joined is what a tab gets at one moment: what it has missed, or the whole
+// page when that is no longer kept, and the last change stored from it.
+type Joined struct {
+	Missed []Applied
+	Page   object
+	Rev    uint64
+	Last   uint64
+	Hash   string
+	Known  bool
+}
+
+// Join opens the writer's connection at revision from, and ends its former one.
+// fresh says that the writer was never here; any other unknown one was forgotten.
+func (p *Page) Join(ctx context.Context, device, writer string, fresh bool, from uint64) (*Sub, Joined, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if ok, err := p.store.admitted(ctx, p.id, device); err != nil || !ok {
-		return nil, nil, nil, 0, errors.Join(ErrDenied, err)
+		return nil, Joined{}, errors.Join(ErrDenied, err)
 	}
-	s := &Sub{Device: device, Out: make(chan Applied, 256)}
+	last, known := p.seqs[writer]
+	if known && last.Device != device {
+		return nil, Joined{}, ErrDenied
+	}
+	if !known && fresh {
+		last = Writer{Device: device}
+		if err := p.store.know(ctx, p.id, writer, device); err != nil {
+			return nil, Joined{}, err
+		}
+		p.seqs[writer], known = last, true
+	}
+	for s := range p.subs {
+		if s.Writer == writer {
+			p.drop(s)
+		}
+	}
+	s := &Sub{Device: device, Writer: writer, Out: make(chan Applied, 256)}
 	p.subs[s] = true
-	if from == p.rev && from > 0 {
-		return s, nil, nil, p.rev, nil
+	j := Joined{Rev: p.rev, Last: last.Seq, Hash: last.Hash, Known: known}
+	if from > 0 && p.keeps(from) {
+		if from < p.rev {
+			j.Missed = append([]Applied(nil), p.log[from+1-p.log[0].Rev:]...)
+		}
+		return s, j, nil
 	}
-	if from > 0 && from < p.rev && len(p.log) > 0 && p.log[0].Rev <= from+1 {
-		return s, append([]Applied(nil), p.log[from+1-p.log[0].Rev:]...), nil, p.rev, nil
-	}
-	return s, nil, p.blocks, p.rev, nil
+	j.Page = p.blocks
+	return s, j, nil
 }
 
 func (p *Page) Leave(s *Sub) { p.mu.Lock(); defer p.mu.Unlock(); p.drop(s) }
@@ -292,6 +353,3 @@ func (p *Page) Remove(ctx context.Context, device string) error {
 
 // View is the page now. The maps are never changed afterwards.
 func (p *Page) View() (object, uint64) { p.mu.Lock(); defer p.mu.Unlock(); return p.blocks, p.rev }
-
-// Seq is the last change stored for a device.
-func (p *Page) Seq(device string) uint64 { p.mu.Lock(); defer p.mu.Unlock(); return p.seqs[device] }

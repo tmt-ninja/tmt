@@ -80,17 +80,20 @@ func compare(b *testing.B, root string, edits int) {
 	must(b, err)
 	b.Cleanup(func() { os.RemoveAll(dir) })
 	path := filepath.Join(dir, "p.db")
-	store, err := pageowner.OpenStore(b.Context(), path)
+	store, err := pageowner.OpenSafe(b.Context(), path, [32]byte{1})
 	must(b, err)
 	must(b, store.Create(b.Context(), "p", blocks, "past", "tab"))
 	page, err := pageowner.Open(b.Context(), store, "p")
+	must(b, err)
+	past, _, err := page.Join(b.Context(), "past", "past", true, 0)
 	must(b, err)
 	for n := range min(edits, 1000) { // the past it keeps: paragraphs of 400 B written again
 		_, rev := page.View()
 		view, _ := page.View()
 		old := len([]rune(view[block].(object)["text"].(object)["s"].(string)))
-		_, err := page.Change(b.Context(), "past", pageowner.Change{Seq: uint64(n + 1), Base: rev, Ops: []pageowner.Op{{ID: block, Text: pageowner.Delta{{Delete: old}, {Insert: strings.Repeat(string(rune('a'+n%26)), 400)}}}}}, 0)
+		_, err := page.Change(b.Context(), past, pageowner.Change{Seq: uint64(n + 1), Base: rev, Ops: []pageowner.Op{{ID: block, Text: pageowner.Delta{{Delete: old}, {Insert: strings.Repeat(string(rune('a'+n%26)), 400)}}}}}, 0)
 		must(b, err)
+		<-past.Out
 	}
 	held, log, err := store.Size(b.Context(), "p")
 	must(b, err)
@@ -130,7 +133,7 @@ func compare(b *testing.B, root string, edits int) {
 		return f
 	}
 	dial := func(b *testing.B) (*websocket.Conn, pageowner.Frame) {
-		c, _, err := websocket.Dial(b.Context(), "ws://page/?device=tab", &websocket.DialOptions{HTTPClient: client})
+		c, _, err := websocket.Dial(b.Context(), fmt.Sprintf("ws://page/?device=tab&fresh=true&writer=w%d", time.Now().UnixNano()), &websocket.DialOptions{HTTPClient: client})
 		must(b, err)
 		c.SetReadLimit(64 << 20)
 		return c, read(b, c)
@@ -138,8 +141,8 @@ func compare(b *testing.B, root string, edits int) {
 	b.Run("open-owner", func(b *testing.B) {
 		for b.Loop() {
 			c, f := dial(b)
-			if len(f.Page) != len(blocks) {
-				b.Fatal(len(f.Page))
+			if len(f.Joined.Page) != len(blocks) {
+				b.Fatal(len(f.Joined.Page))
 			}
 			c.CloseNow()
 		}
@@ -147,7 +150,7 @@ func compare(b *testing.B, root string, edits int) {
 	change := func(b *testing.B, op func(n int) pageowner.Op) {
 		c, f := dial(b)
 		defer c.CloseNow()
-		seq, rev, n := f.Seq, f.Rev, 0
+		seq, rev, n := uint64(0), f.Joined.Rev, 0
 		var took []float64
 		defer func() {
 			slices.Sort(took)

@@ -39,7 +39,7 @@ func TestCommitCost(t *testing.T) {
 		slices.Sort(took)
 		t.Logf("%-32s median %8v, 95%% %8v, most %v", c.name, took[100].Round(10*time.Microsecond), took[190].Round(10*time.Microsecond), took[199].Round(10*time.Microsecond))
 	}
-	one := Applied{Rev: 12345, Device: "00000000-0000-4000-8000-000000000001", Seq: 678, Ops: []Op{{ID: blockID(1), Text: Delta{{Keep: 120}, {Insert: "a few words "}}}}}
+	one := Applied{Rev: 12345, Writer: "00000000-0000-4000-8000-000000000001", Seq: 678, Ops: []Op{{ID: blockID(1), Text: Delta{{Keep: 120}, {Insert: "a few words "}}}}}
 	fmt.Println("one typing change is", len(mustJSON(t, one)), "bytes")
 }
 

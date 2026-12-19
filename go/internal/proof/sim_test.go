@@ -14,29 +14,34 @@ func blockID(n int) string { return fmt.Sprintf("10000000-0000-4000-8000-%012d",
 
 // world is one owner and several tabs on a network that delays, loses and cuts.
 type world struct {
-	t       testing.TB
-	r       *rand.Rand
-	store   *Store
-	page    *Page
-	tabs    []*tabEnd
-	blocks  []string
-	typed   map[rune]bool // false once someone deleted it
-	letter  rune
-	nextID  int
-	crashes int
-	cuts    int
-	resent  int
-	lost    int // answers lost after the change was stored
-	away    int // came back too late for the kept changes
-	changes int
-	keepAll bool // nobody deletes, so every letter must be there
+	count     map[rune]int // of the few letters everyone types in keepAll, less those in drafts
+	typedKeep map[rune]int
+	reloads   int
+	drafts    int
+	t         testing.TB
+	r         *rand.Rand
+	store     *Store
+	page      *Page
+	tabs      []*tabEnd
+	blocks    []string
+	typed     map[rune]bool // false once someone deleted it
+	letter    rune
+	nextID    int
+	crashes   int
+	cuts      int
+	resent    int
+	lost      int // answers lost after the change was stored
+	away      int // came back too late for the kept changes
+	changes   int
+	keepAll   bool // nobody deletes, so every letter must be there
 }
 
 type tabEnd struct {
 	Tab
-	sub   *Sub
-	up    *Change // sent, not yet at the owner
-	sleep int     // steps it stays away
+	device string
+	sub    *Sub
+	up     *Change // sent, not yet at the owner
+	sleep  int     // steps it stays away
 }
 
 func newWorld(t testing.TB, seed int64, tabs int) *world {
@@ -44,7 +49,7 @@ func newWorld(t testing.TB, seed int64, tabs int) *world {
 	store, err := openStore(t.Context(), filepath.Join(t.TempDir(), "p.db"), "OFF")
 	must(t, err)
 	t.Cleanup(func() { store.Close() })
-	w := &world{t: t, r: r, store: store, typed: map[rune]bool{}, letter: 0x4e00, nextID: 100}
+	w := &world{t: t, r: r, store: store, typed: map[rune]bool{}, count: map[rune]int{}, typedKeep: map[rune]int{}, letter: 0x4e00, nextID: 100}
 	blocks := object{}
 	for n := range 4 {
 		id := blockID(n)
@@ -55,15 +60,16 @@ func newWorld(t testing.TB, seed int64, tabs int) *world {
 		}
 		blocks[id] = object{"type": kind, "parent": "root", "pos": string(rune('a' + n)), "props": props, "text": text("Start.")}
 	}
+	// Two tabs on every device.
 	var names []string
-	for n := range tabs {
+	for n := range (tabs + 1) / 2 {
 		names = append(names, fmt.Sprintf("d%d", n))
 	}
 	must(t, store.Create(t.Context(), "p", plainJSON(blocks).(object), names...))
 	w.page, err = Open(t.Context(), store, "p")
 	must(t, err)
-	for _, name := range names {
-		w.tabs = append(w.tabs, &tabEnd{Tab: Tab{Device: name}})
+	for n := range tabs {
+		w.tabs = append(w.tabs, &tabEnd{Tab: Tab{Writer: fmt.Sprintf("w%d", n)}, device: names[n/2]})
 	}
 	return w
 }
@@ -76,19 +82,16 @@ func must(t testing.TB, err error) {
 }
 
 func (w *world) join(e *tabEnd) {
-	sub, missed, blocks, rev, err := w.page.Join(context.Background(), e.Device, e.Rev)
+	sub, joined, err := w.page.Join(context.Background(), e.device, e.Writer, !e.Met, e.Rev)
 	must(w.t, err)
 	e.sub = sub
-	if blocks != nil {
-		if e.Rev > 0 {
-			w.away++
-			e.Restart(blocks, rev, w.page.Seq(e.Device))
-		} else {
-			e.Blocks, e.Rev = blocks, rev
-		}
+	if joined.Page != nil && e.Rev > 0 {
+		w.away++
 	}
-	for _, a := range missed {
-		must(w.t, e.Take(a))
+	must(w.t, e.Rejoin(joined, e.Writer+"'"))
+	if !e.Met {
+		w.join(e)
+		return
 	}
 	if e.Sending() {
 		w.resent++
@@ -109,9 +112,17 @@ func (w *world) edit(e *tabEnd) {
 	switch n := w.r.Intn(20); {
 	case n < 11:
 		at := w.r.Intn(len([]rune(e.Text(id))) + 1)
-		w.letter++
-		w.typed[w.letter] = true
-		e.Type(Op{ID: id, Text: Delta{}.add(Step{Keep: at}).add(Step{Insert: string(w.letter)})})
+		letter := w.letter + 1
+		if w.keepAll { // everyone types the same few letters, often at one place
+			letter = rune('x' + w.r.Intn(3))
+			at = min(at, w.r.Intn(3))
+			w.count[letter]++
+			w.typedKeep[letter]++
+		} else {
+			w.letter++
+			w.typed[letter] = true
+		}
+		e.Type(Op{ID: id, Text: Delta{}.add(Step{Keep: at}).add(Step{Insert: string(letter)})})
 	case n < 14:
 		if w.keepAll {
 			return
@@ -163,7 +174,7 @@ func (w *world) step(trouble bool) {
 		if e.up != nil && e.sub != nil {
 			c := *e.up
 			e.up = nil
-			_, err := w.page.Change(context.Background(), e.Device, c, int64(w.changes))
+			_, err := w.page.Change(context.Background(), e.sub, c, int64(w.changes))
 			if errors.Is(err, ErrTooOld) {
 				w.cut(e)
 				return
@@ -187,6 +198,10 @@ func (w *world) step(trouble bool) {
 		if trouble && e.sub != nil {
 			w.cuts++
 			w.cut(e)
+			if w.r.Intn(2) == 0 {
+				w.reloads++
+				e.Tab = Load(e.Save())
+			}
 			if w.keepAll && w.r.Intn(4) == 0 {
 				e.sleep = 60
 			}
@@ -234,8 +249,9 @@ func (w *world) settle() {
 				continue
 			}
 			busy = true
-			if _, err := w.page.Change(context.Background(), e.Device, c, 0); errors.Is(err, ErrTooOld) {
+			if _, err := w.page.Change(context.Background(), e.sub, c, 0); errors.Is(err, ErrTooOld) {
 				w.cut(e)
+				continue
 			} else {
 				must(w.t, err)
 			}
@@ -257,12 +273,29 @@ func (w *world) check(seed int64) {
 	}
 	for _, e := range w.tabs {
 		if e.Rev != rev || !same(e.Blocks, view) {
-			w.t.Fatalf("seed %d: %s ends on another page", seed, e.Device)
+			w.t.Fatalf("seed %d: %s ends on another page", seed, e.Writer)
 		}
 	}
 	var all strings.Builder
 	for _, b := range view {
 		all.WriteString(b.(object)["text"].(object)["s"].(string))
+	}
+	// What several typed and nobody deleted is on the page, or kept for the person.
+	for _, e := range w.tabs {
+		if !w.keepAll && len(e.Drafts) > 0 {
+			w.t.Fatalf("seed %d: %s could not place typing", seed, e.Writer)
+		}
+		for _, d := range e.Drafts {
+			w.drafts++
+			for letter := range w.count {
+				w.count[letter] -= strings.Count(d.Shown, string(letter)) - strings.Count(d.From, string(letter))
+			}
+		}
+	}
+	for letter, want := range w.count {
+		if n := strings.Count(all.String(), string(letter)); n != want {
+			w.t.Fatalf("seed %d: %q is on the page %d times, want %d", seed, letter, n, want)
+		}
 	}
 	for letter, kept := range w.typed {
 		want := 0
@@ -296,7 +329,7 @@ func TestRandomEditsMeet(t *testing.T) {
 func TestLongAbsenceKeepsTyping(t *testing.T) {
 	defer func(n uint64) { Kept = n }(Kept)
 	Kept = 15
-	var away, letters int
+	var away, letters, drafts, reloads int
 	for seed := range int64(100) {
 		w := newWorld(t, seed, 4)
 		w.keepAll = true
@@ -305,11 +338,14 @@ func TestLongAbsenceKeepsTyping(t *testing.T) {
 		}
 		w.settle()
 		w.check(seed)
-		away, letters = away+w.away, letters+len(w.typed)
+		away, drafts, reloads = away+w.away, drafts+w.drafts, reloads+w.reloads
+		for _, n := range w.typedKeep {
+			letters += n
+		}
 		w.store.Close()
 	}
-	if away == 0 {
-		t.Fatal("no tab was away for long")
+	if away == 0 || drafts == 0 {
+		t.Fatal("no tab was away for long, or every letter could be placed")
 	}
-	t.Logf("100 runs: %d letters typed, %d returns after more than %d changes", letters, away, Kept)
+	t.Logf("100 runs: %d letters x, y and z typed, %d reloads, %d returns after more than %d changes, %d drafts kept", letters, reloads, away, Kept, drafts)
 }
