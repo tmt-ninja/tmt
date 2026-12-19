@@ -1,5 +1,5 @@
 import { commentsClose, commentsRegion, discussionThread } from '../test/comments-region.js';
-import { chatAction, commentsAction, pageAction } from '../test/page-actions.js';
+import { chatAction, commentsAction, pageAction, showResolvedOn } from '../test/page-actions.js';
 import { expect, test, type Page } from '@playwright/test';
 import { text } from '../src/strings.js';
 import { annotationInput } from '../acceptance/harness/ask.js';
@@ -23,10 +23,10 @@ async function call(page: Page, method: string, argument?: unknown) {
     { fixture, method, argument },
   );
 }
-async function select(page: Page) {
+async function select(page: Page, selector = '#selected') {
   await page
     .frameLocator('#ask-page-fixture iframe')
-    .locator('#selected')
+    .locator(selector)
     .evaluate((node) => {
       const range = node.ownerDocument.createRange();
       range.selectNodeContents(node);
@@ -333,37 +333,53 @@ test('switching to Chat and back keeps an unsent new-thread window and its text'
 });
 
 // A status change runs on its own: closing the panel puts its thread away at once (#7064), and the
-// next passage can be annotated while the write is still out (#8148).
-test('a passage can be annotated while a Resolve is still being written', async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto('/');
-  await mount(page, 'session');
-  await select(page);
-  const composer = page.getByRole('dialog', { name: 'Annotate selection' });
-  const input = composer.getByRole('combobox', { name: 'Message', exact: true });
-  await input.pressSequentially('A comment to resolve.');
-  await input.press('Enter');
-  const thread = discussionThread(page);
-  await expect(thread.getByTestId('comment-entry')).toHaveCount(1);
-  await expect(composer).toHaveCount(0);
-  await call(page, 'holdStatusOnce');
-  await commentsRegion(page).getByRole('button', { name: text.threadResolve, exact: true }).click();
-  // The rail's Comments is fenced while the status is busy; the panel's own Close still ends it.
-  await page
-    .locator('.tmt-side-panel:not([hidden])')
-    .getByRole('button', { name: text.discussionClose, exact: true })
-    .click();
-  await expect(page.locator('.tmt-side-panel:not([hidden])')).toHaveCount(0);
-  await expect(thread).toHaveCount(0);
-  await select(page);
-  await input.pressSequentially('Typed during the write.');
-  await call(page, 'releaseStatus');
-  // The settled status belongs to the other thread: this window keeps its words and can send them.
-  await expect(input).toHaveText('Typed during the write.', { useInnerText: true });
-  await input.press('Enter');
-  await expect(thread.getByTestId('comment-entry')).toHaveText(/Typed during the write\./);
-  expect((await call(page, 'proof')).actions).toContain('status:resolve');
-});
+// next passage can be annotated while the write is still out (#8148, #7608).
+for (const action of [text.threadResolve, text.threadReopen]) {
+  test(`a passage can be annotated while a ${action} is still being written`, async ({ page }) => {
+    const reopening = action === text.threadReopen;
+    await page.setViewportSize({ width: 1440, height: 900 });
+    if (reopening) await showResolvedOn(page);
+    await page.goto('/');
+    await mount(page, 'session');
+    if (reopening) {
+      await call(page, 'change', source + '<p id="next">A second passage.</p>');
+      await expect(page.frameLocator('#ask-page-fixture iframe').locator('#next')).toBeVisible();
+    }
+    await select(page);
+    const composer = page.getByRole('dialog', { name: 'Annotate selection' });
+    const input = composer.getByRole('combobox', { name: 'Message', exact: true });
+    await input.pressSequentially('A comment to resolve.');
+    await input.press('Enter');
+    const thread = discussionThread(page);
+    await expect(thread.getByTestId('comment-entry')).toHaveCount(1);
+    await expect(composer).toHaveCount(0);
+    const statusButton = (name: string) =>
+      commentsRegion(page).getByRole('button', { name, exact: true });
+    if (reopening) await statusButton(text.threadResolve).click();
+    await expect(statusButton(action)).toBeEnabled();
+    await call(page, 'holdStatusOnce');
+    await statusButton(action).click();
+    await expect(
+      statusButton(reopening ? text.threadReopening : text.threadResolving),
+    ).toBeDisabled();
+    // The rail's Comments is fenced while the status is busy; the panel's own Close still ends it.
+    await commentsClose(page, 'discussion').click();
+    await expect(page.locator('.tmt-side-panel:not([hidden])')).toHaveCount(0);
+    await expect(thread).toHaveCount(0);
+    await select(page, reopening ? '#next' : '#selected');
+    await expect(input).toBeEnabled();
+    await input.pressSequentially('Typed during the write.');
+    await expect(input).toHaveText('Typed during the write.', { useInnerText: true });
+    await call(page, 'releaseStatus');
+    // The settled status belongs to the other thread: this window keeps its words and can send them.
+    await expect(input).toHaveText('Typed during the write.', { useInnerText: true });
+    await input.press('Enter');
+    await expect(thread.getByTestId('comment-entry')).toHaveText(/Typed during the write\./);
+    expect((await call(page, 'proof')).actions).toContain(
+      reopening ? 'status:reopen' : 'status:resolve',
+    );
+  });
+}
 
 test('Chat and thread reply drafts survive reload; an emptied draft stays gone', async ({
   page,
