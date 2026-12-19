@@ -87,8 +87,17 @@ Decoding depends only on its input bytes, so `colabdecoder.Owner` remembers its 
 the digest of their exact input (`memo.go`, at most 64 inputs and 32 MiB of input, in memory only). Every read still loads,
 verifies and decrypts the page's current snapshot; a remembered input saves only the child. A content
 edit's child already replayed the page with the edit, so the read after its commit starts none, and an
-appended answer decodes only its own stream. Each caller gets its own projection. The owner runs one
-child at a time, and an attachment read does not take the serve's writer.
+appended answer decodes only its own stream. Each caller gets its own projection. The owner runs at
+most two children at a time (`Children`), and an attachment read does not take the serve's writer.
+
+The serve has three locks, taken only in this order (`serve/locks.go`): a page's edit lock, the write
+lock, the broadcast lock. An edit that concerns one page (`concernsOnePage` in `save.go`) is read, decoded
+and signed under its page's lock alone, so a large page does not delay another one. It then takes the
+write and broadcast locks, compares the page's current revision with the one it was prepared on, and
+commits. If that moved, it is prepared once more under the write lock and commits or is refused.
+Everything that looks at several pages (sub-pages, creation, sharing, epoch changes, purge, compaction)
+holds the write lock throughout and takes no page lock. The package's tests fail on any lock taken out
+of order.
 
 After a start the first read of a page uses its stored copy (`page_views`, `colabstore/page_view.go`):
 the same projections, each under the digest of its input, sealed with the page's epoch secret under the

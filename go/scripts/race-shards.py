@@ -65,6 +65,16 @@ TARGETS = {
         "TestConcurrentSessionsShareOneDeviceJournalAndIdempotentAck",
     },
     "internal/adapters/remote/objects": {"TestConcurrentReservation"},
+    "internal/adapters/colab/serve": {
+        "TestLocksAreTakenInOneOrder",
+        "TestASaveDoesNotWaitForAnotherPage",
+        "TestEditsOfOnePageWaitForEachOther",
+        "TestAnEditOfAPageThatMovedIsPreparedAgain",
+    },
+    "internal/adapters/colabdecoder": {
+        "TestOnlyTwoChildrenRunAtATime",
+        "TestConcurrentReadsOfOnePageStartOneChild",
+    },
 }
 
 

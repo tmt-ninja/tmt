@@ -58,9 +58,7 @@ func baselineView(req object, text string) (object, error) {
 }
 
 func (o *Owner) contentCall(cmd string, raw []byte, stop func() bool) (object, error) {
-	o.child.Lock()
 	result, err := o.run(raw, stop, cmd)
-	o.child.Unlock()
 	if err != nil {
 		return nil, err
 	}

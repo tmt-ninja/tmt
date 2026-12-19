@@ -127,12 +127,13 @@ func serveBench(b *testing.B, root string) *benchServe {
 // runDecoder is the child entry. Beside a benchmark's program it also
 // records how many bytes the parent sent and received.
 func runDecoder() int {
+	input := heldInput()
 	record, err := os.OpenFile(os.Args[0]+".io", os.O_WRONLY|os.O_APPEND, 0)
 	if err != nil {
-		return colabdecoder.RunChild(os.Args[2:], os.Stdin, os.Stdout, os.Stderr)
+		return colabdecoder.RunChild(os.Args[2:], input, os.Stdout, os.Stderr)
 	}
 	defer record.Close()
-	in, out := &counter{Reader: os.Stdin}, &counter{Writer: os.Stdout}
+	in, out := &counter{Reader: input}, &counter{Writer: os.Stdout}
 	code := colabdecoder.RunChild(os.Args[2:], in, out, os.Stderr)
 	fmt.Fprintln(record, in.n+out.n)
 	return code
@@ -182,7 +183,10 @@ func (s *benchServe) cost(b *testing.B) pathCost {
 }
 
 // held samples one lock and adds up the time it was taken.
-func held(lock *sync.Mutex) (stop func() time.Duration) {
+func held(lock interface {
+	TryLock() bool
+	Unlock()
+}) (stop func() time.Duration) {
 	done, result := make(chan struct{}), make(chan time.Duration)
 	go func() {
 		var total time.Duration

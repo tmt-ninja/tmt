@@ -44,10 +44,11 @@ type Server struct {
 	listener    *net.UnixListener
 	identity    os.FileInfo
 	door        string
-	writer      sync.Mutex
+	edits       pageLocks
+	writer      writeLock
 	links       map[string]workLinks // guarded by writer
 	managed     managedReplies
-	hub         sync.Mutex
+	hub         broadcastLock
 	peers       map[*peer]bool
 	readers     readerSessions
 	attach      attachSlots

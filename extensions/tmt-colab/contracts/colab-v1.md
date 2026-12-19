@@ -1967,8 +1967,8 @@ code. Its output is untrusted.
 Validate child/Worker output against namespace roots, types, role and size limits
 before atomic application. Panic, timeout, invalid output or cleanup failure
 applies nothing and dispatches nothing; reject the update and flag the stream.
-No repeated launch may bypass unconfirmed cleanup. At most one decoder runs per
-page. An owner may answer a read with the projection a child already returned for exactly the same
+No repeated launch may bypass unconfirmed cleanup. An owner runs at most two decoders
+at a time, each with its own deadline and memory limit. An owner may answer a read with the projection a child already returned for exactly the same
 input bytes; it never reuses one for other bytes, and a refusal is not remembered. The retained hostile corpus uses a one-second per-case deadline and
 45-second suite budget, distinct from the production defaults below. L2/L4
 must prove termination/backpressure at those production bounds. #830 established

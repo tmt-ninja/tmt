@@ -114,7 +114,7 @@ with `nativecompat,releaseproof` without running them. Release proofs still run
 them against real archives. PRs and merge groups test the shipped
 nativecompat flavour. Main also tests standalone. For each flavour,
 [`race-shards.py`](../../../../go/scripts/race-shards.py) assigns the full
-goroutine owners from `concurrentPackages` and targeted CLI, storage and Remote
+goroutine owners from `concurrentPackages` and targeted CLI, storage, Remote and Colab
 tests to one `Go race` job with CGO enabled. The three `Go tests` shards run the
 complement with CGO disabled, including `internal/archtest`. The rest shard
 isolates the workspace budget tests at `-p 1`. The required Unit tests
