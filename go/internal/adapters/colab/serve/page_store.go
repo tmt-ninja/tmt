@@ -61,7 +61,7 @@ func (s *Server) startPages(ctx context.Context, root string) error {
 		report(err)
 		return nil
 	}
-	s.owner.Pages = &page.Pages{Set: pageowner.NewSet(store, s.owner, unwritten, report), Writer: s.local, Wrote: s.wrote}
+	s.owner.Pages = &page.Pages{Set: pageowner.NewSet(store, s.owner, unwritten, report), Writer: s.local, Wrote: s.wrote, Shortened: s.shortened}
 	for _, id := range unwritten {
 		err := s.owner.WriteBack(ctx, id)
 		if errors.Is(err, pagestore.ErrNoPage) {
@@ -153,6 +153,15 @@ func (s *Server) wrote(p *page.Publication) {
 		s.hub.Lock()
 		defer s.hub.Unlock()
 		s.announceWritten(context.Background())
+	})
+}
+
+// shortened has the tabs of a page catch up again, as after any discard.
+func (s *Server) shortened(id string) {
+	time.AfterFunc(0, func() {
+		s.hub.Lock()
+		defer s.hub.Unlock()
+		s.disconnect(id)
 	})
 }
 

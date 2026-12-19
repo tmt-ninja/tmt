@@ -250,3 +250,16 @@ func TestAWriteBackWaitsForNobody(t *testing.T) {
 		t.Fatal(f.stored(), f.format(t))
 	}
 }
+
+// A page that can keep no more changes is shortened instead of staying behind.
+func TestAFullPageIsStillWrittenBack(t *testing.T) {
+	f := newTypist(t)
+	limit := (&View{}).tally("").UpdateLimit
+	for range limit + 5 {
+		f.typed("x")
+		check(t, f.WriteBack(t.Context(), id(typedPage)))
+	}
+	if f.stored() != f.text {
+		t.Fatal(len(f.stored()), len(f.text))
+	}
+}

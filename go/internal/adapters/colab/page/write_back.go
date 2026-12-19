@@ -23,6 +23,8 @@ type Pages struct {
 	Writer Writer
 	// Wrote hears of each write-back, for tabs that still read signed updates.
 	Wrote func(*Publication)
+	// Shortened hears of a page whose signed history was discarded for room.
+	Shortened func(page string)
 
 	mu    sync.Mutex
 	moves map[string][]string
@@ -68,8 +70,15 @@ var ErrNotWrittenBack = errors.New("the page's newest text could not be written 
 // WriteBack brings to space.db what so far only the page store has, as one
 // ordinary edit of this device. It does nothing for any other page.
 func (o *Owner) WriteBack(ctx context.Context, page string) error {
+	roomy := false
 	for try := 0; ; try++ {
 		err := o.writeBack(ctx, page)
+		if errors.Is(err, colabstore.ErrCapacity) && !roomy {
+			roomy = true
+			if err = o.makeRoom(ctx, page, errors.Is(err, ErrCompressedCapacity)); err == nil {
+				continue
+			}
+		}
 		// A comment can land between the read and the write.
 		if errors.Is(err, errMoved) && try < 5 {
 			continue
@@ -79,6 +88,26 @@ func (o *Owner) WriteBack(ctx context.Context, page string) error {
 		}
 		return nil
 	}
+}
+
+// makeRoom shortens what space.db keeps of a page, as a command's write does.
+func (o *Owner) makeRoom(ctx context.Context, page string, history bool) error {
+	v, err := o.readStored(ctx, page)
+	if err != nil {
+		return err
+	}
+	if !history {
+		_, err = o.Compact(ctx, v, o.Pages.Writer, o.Pages.Writer.ID)
+		return err
+	}
+	err = o.DiscardHistory(ctx, v, o.Pages.Writer, uint64(time.Now().UnixMilli()))
+	if errors.Is(err, ErrNoHistory) || errors.Is(err, ErrHistoryBlocked) {
+		return ErrCompressedCapacity
+	}
+	if err == nil && o.Pages.Shortened != nil {
+		o.Pages.Shortened(page)
+	}
+	return err
 }
 
 var errMoved = errors.New("the page moved")
