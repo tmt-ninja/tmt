@@ -249,7 +249,20 @@ func (a *boardApp) helpModel() tui.KeyHelp {
 				guide.Entries = append(guide.Entries, helpEntry("shortcut-"+key, key, desc))
 			}
 		}
-		if a.tab == TabActivity {
+		if a.liveBoard() {
+			add("4", "Rankings · switch providers and agents when visible")
+			add("5", "Reminders · team and agent rules")
+		}
+		if a.reminders != nil {
+			guide = helpSection("reminders", "Reminders", [][2]string{
+				{"[ ] / r", "Change teams or refresh from Core"},
+				{"↑↓ / j k", "Choose a rule. Enter edits it. Space enables or disables it."},
+				{"x", "Delete permanently with a reason and confirmation."},
+				{"n / d", "Create a reminder or resume a draft. Esc keeps the draft. Discard clears it."},
+				{"Tab / Shift-Tab", "Move between fields. Arrows change the recipient, trigger and enabled state."},
+				{"Review", "Check recipient, schedule and reason. Select Save to confirm. A stale revision cannot overwrite a newer rule."},
+			})
+		} else if a.tab == TabActivity {
 			for _, page := range a.activityFocusable() {
 				add(page.key, page.title)
 			}

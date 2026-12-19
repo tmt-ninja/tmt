@@ -10,7 +10,8 @@ by TOK or BURN. The same range applies across all tabs and named views.
 Choose 60s, 5m, 10m, 30m, 1h (default), 3h, 6h, 1d, 7d or 30d. Unbound
 `W` cycles the five short ranges through 1h. The board saves the choice
 in `board.live_window`. Older activity fades as it approaches the cutoff.
-Click Providers or Agents or press `4` to switch rankings. Provider quota
+Click **Rankings**, Providers or Agents or press `4` to switch rankings.
+Rankings is dimmed while the panel is hidden. Provider quota
 and exhaustion estimates depend on available readings. A missing reading
 does not mean zero.
 
@@ -131,6 +132,24 @@ conflict says to reload and retry; there is no automatic retry or recurring cade
 Core owns digest and held items; Squad stores no policy. The command passes through
 Core errors, including when an older Core has no digest operation. Digest delays
 ordinary deliveries; owner and urgent messages can still interrupt.
+
+## Reminders
+
+Open **Reminders** with `5` on the live board or choose it in **Go to**.
+Use `[` and `]` to change teams and `r` to refresh. Press `n` to name a rule
+for the whole team or one agent. Use Tab to move and arrows to change choices.
+
+- **Timer** accepts `Daily 09:00`, `Weekdays 09:00` or a five-field cron
+  expression. Choose a time zone and review the next scheduled time.
+- **After compaction** adds the message after notes in verified Claude and
+  Codex compact starts when space permits. It does not wake the agent.
+
+Select a rule with the arrows. Enter edits, Space toggles and `x` permanently
+deletes the rule. Give a reason and review the change before confirming.
+Esc keeps the draft during this board session. Press `d` to resume it.
+A stale revision requires a refresh. Other Digest rule types stay in the CLI.
+Use a personal terminal as the recorded user or a verified member pane with
+orchestration lead authority to edit.
 
 ## Activity tab
 

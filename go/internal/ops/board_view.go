@@ -221,6 +221,10 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 		a.paintShell(buffer, header)
 	}
 	a.paintTabs(buffer, tabs)
+	if a.reminders != nil {
+		a.paintReminders(buffer, body, footer)
+		return
+	}
 	var usage liveUsage
 	full := a.instruments(area)
 	if full || a.flow.open {
