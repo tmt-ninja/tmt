@@ -6,9 +6,9 @@ func commandHelp() map[route]clistyle.HelpSpec {
 	return map[route]clistyle.HelpSpec{
 		rulesRoute: {
 			Program: "tmt digest rules",
-			Usage:   "<list|show|set|revert|history|try|dry-run|effect> [ID] --team TEAM [--seat SEAT] [--json]",
+			Usage:   "<list|show|set|revert|delete|history|try|dry-run|effect> [ID] --team TEAM [--seat SEAT] [--json]",
 			Summary: "Review and change Digest rules",
-			Details: "For set use --file PATH, --mode observe|enforce or --enabled true|false. Both set and revert require --reason TEXT and --if-revision N (0 creates a rule). Use try ID --seat SEAT to simulate a timer or active discipline rule without sending. Use set --dry-run for a preview, dry-run --file PATH --since 1h for replay, and effect --revision N --window 1h to compare wake turns.",
+			Details: "For set use --file PATH, --mode observe|enforce or --enabled true|false. Delete permanently retires the ID. Use list or show --all to include deleted rules. Set, revert and delete require --reason TEXT and --if-revision N (0 creates a rule). Use try ID --seat SEAT to simulate a timer or active discipline rule without sending. Use set --dry-run for a preview, dry-run --file PATH --since 1h for replay, and effect --revision N --window 1h to compare wake turns.",
 			Examples: []clistyle.Example{
 				{Command: "tmt digest rules list --team core --json", Note: "List the team's rules"},
 				{Command: "tmt digest rules try report --team core --seat worker --json", Note: "Simulate one report timer occurrence without waking worker"},

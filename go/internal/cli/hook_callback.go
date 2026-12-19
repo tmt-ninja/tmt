@@ -174,6 +174,7 @@ func (app application) observeHook(ctx context.Context, root home.Root, inv invo
 	ctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
 	ctx, budget := withHookBudget(ctx)
+	budget.provider = core.DriverName(provider)
 	const limit = 64 * 1024
 	body, err := process.ReadInputStdinFor(app.stdin, limit, time.Until(deadline))
 	if ctx.Err() != nil {

@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/api"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/digest"
@@ -927,7 +928,7 @@ func verifiedContextText(ctx context.Context, root home.Root, snapshot core.Call
 	for {
 		text := document.human()
 		if len(text) <= callerContextLimit {
-			return text, nil
+			return text + compactReminders(ctx, root, snapshot.Binding, compacted, min(callerContextLimit, hookContextLimit)-len(text)), nil
 		}
 		shorter, ok := shortenCallerContext(document)
 		if !ok {
@@ -935,6 +936,40 @@ func verifiedContextText(ctx context.Context, root home.Root, snapshot core.Call
 		}
 		document = shorter
 	}
+}
+
+// The driver decoders admit compact starts only for Claude and Codex.
+// Neither supplies a distinct event ID. Share a nonce across render attempts
+// within one callback. Unsupported starts can record coverage but add no text.
+func compactReminders(ctx context.Context, root home.Root, b core.Binding, compacted bool, remaining int) string {
+	state, ok := ctx.Value(hookBudgetKey{}).(*hookBudgetState)
+	if !ok || b.Session.ProviderSessionID == nil || !commitWindowOpen(ctx, time.Now()) {
+		return ""
+	}
+	switch state.provider {
+	case core.DriverCodex, core.DriverClaude:
+		if !compacted {
+			return ""
+		}
+	case "pi", core.DriverAgy, core.DriverGemini:
+	default:
+		return ""
+	}
+	work, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+	defer cancel()
+	store, err := storage.OpenExistingCapture(work, root, 0)
+	if err != nil || store == nil {
+		return ""
+	}
+	defer store.Close()
+	if state.reminderEvent == "" {
+		state.reminderEvent = talkUUID()
+	}
+	extra, err := store.DigestCompaction(work, b, state.provider, state.reminderEvent, remaining, hookNowMs())
+	if err != nil {
+		return ""
+	}
+	return extra
 }
 
 // openRequestLine keeps an unanswered request visible on every prompt. One the

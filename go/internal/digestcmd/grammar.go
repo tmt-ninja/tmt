@@ -46,7 +46,7 @@ var autoCaps = []option{
 
 var optionsByRoute = map[route][]option{
 	rulesRoute: {
-		{"team", "TEAM", nil}, {"seat", "SEAT", nil}, {"reason", "TEXT", nil}, {"file", "PATH", nil}, {"mode", "MODE", oneOf("observe", "enforce")}, {"enabled", "BOOL", oneOf("true", "false")}, {"if-revision", "N", countInRange(0, settings.MaxMillis)}, {"revision", "N", countInRange(1, settings.MaxMillis)}, {"window", "DURATION", nil}, {"since", "DURATION", nil}, {"dry-run", "", nil}, {"json", "", nil},
+		{"team", "TEAM", nil}, {"seat", "SEAT", nil}, {"reason", "TEXT", nil}, {"file", "PATH", nil}, {"mode", "MODE", oneOf("observe", "enforce")}, {"enabled", "BOOL", oneOf("true", "false")}, {"if-revision", "N", countInRange(0, settings.MaxMillis)}, {"revision", "N", countInRange(1, settings.MaxMillis)}, {"window", "DURATION", nil}, {"since", "DURATION", nil}, {"all", "", nil}, {"dry-run", "", nil}, {"json", "", nil},
 	},
 	memberRoute: autoCaps,
 	globalRoute: autoCaps,

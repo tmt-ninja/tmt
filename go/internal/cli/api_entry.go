@@ -6,6 +6,8 @@ import (
 	"io"
 	"os"
 	"slices"
+	"strings"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/api"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
@@ -89,21 +91,8 @@ func (app application) runAPI(args []string, stdout, stderr io.Writer) int {
 			return api.Server{}, false
 		}
 		return api.Server{
-			RuleActor: func(ctx context.Context, store *storage.Storage, preview bool) core.IdentityID {
-				if preview {
-					claim, probe, failure := app.caller.observe(ctx)
-					if failure != nil {
-						return ""
-					}
-					return previewRuleActor(ctx, store, claim, probe)
-				}
-				caller := app
-				caller.store = store
-				id, failure := caller.terminalSender(ctx, discovered)
-				if failure != nil {
-					return ""
-				}
-				return id
+			RuleActor: func(ctx context.Context, store *storage.Storage, preview bool) storage.RuleActor {
+				return app.ruleActor(ctx, discovered, store, preview)
 			},
 			Board: app.boardReads(discovered),
 			Root:  discovered, ExecuteJob: app.jobAPIExecution(discovered),
@@ -151,4 +140,60 @@ func adapterRoot() (home.Root, *output.Failure) {
 		return home.Root{}, &output.Failure{Code: "NATIVE_ROOT_REFUSED", Message: err.Error(), Status: 2}
 	}
 	return root, nil
+}
+
+// Only the local API installs this verifier. A missing or stale binding alone
+// is never evidence of a human. A bound pane retains its own seat authority.
+func (app application) ruleActor(ctx context.Context, root home.Root, store *storage.Storage, preview bool) storage.RuleActor {
+	claim, probe, failure := app.caller.observe(ctx)
+	endpoint := core.EndpointKey{Host: probe.Server.Host, ServerID: probe.Server.ID, PaneID: claim.pane.PaneID}
+	if failure == nil {
+		id := previewRuleActor(ctx, store, claim, probe)
+		if id != "" {
+			if !preview {
+				app.store = store
+				if actual, bad := app.terminalSender(ctx, root); bad != nil || actual != id {
+					return storage.RuleActor{}
+				}
+			}
+			return storage.RuleActor{ID: id, Endpoint: &endpoint}
+		}
+	}
+	kind, chain := app.caller.callerEvidence(ctx, os.Getpid(), time.Second)
+	if kind != callerHuman || !localRuleCaller(chain, failure, claim, probe) {
+		return storage.RuleActor{}
+	}
+	setting, err := configuredUserNameResolver(root)()
+	if err != nil {
+		return storage.RuleActor{}
+	}
+	person, err := api.ReadConfiguredPerson(ctx, store, setting)
+	if err != nil || person == nil {
+		return storage.RuleActor{}
+	}
+	actor := storage.RuleActor{ID: person.ID, LocalHuman: true}
+	if failure == nil {
+		actor.Endpoint = &endpoint
+	}
+	return actor
+}
+
+func localRuleCaller(chain []string, failure *output.Failure, claim callerClaim, probe core.EndpointProbe) bool {
+	for _, cmd := range chain {
+		if strings.HasPrefix(cmd, "tmt-remote") || cmd == "sshd" || cmd == "sshd-session" || failure != nil && strings.HasPrefix(cmd, "tmux") {
+			return false
+		}
+	}
+	if failure != nil {
+		return failure.Code == "IDENTITY_REQUIRED"
+	}
+	if !claim.matchesProbe(probe) || probe.Server.ID == "" {
+		return false
+	}
+	for _, p := range probe.Panes {
+		if p.ID == claim.pane.PaneID {
+			return p.MarkerEmpty && p.Marker == nil
+		}
+	}
+	return false
 }

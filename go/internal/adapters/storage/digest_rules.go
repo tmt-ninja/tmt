@@ -29,7 +29,7 @@ type ruleRevision struct {
 
 func ruleInvalid(msg string) error { return requestFailure("DIGEST_RULE_INVALID", msg, 2) }
 func ruleDenied() error {
-	return requestFailure("DIGEST_RULE_DENIED", "A verified team member is required.", 1)
+	return requestFailure("DIGEST_RULE_DENIED", "Use a local personal terminal or a verified team member pane.", 1)
 }
 
 var ruleName = regexp.MustCompile("^[A-Za-z0-9_-]{1,64}$")
@@ -75,10 +75,14 @@ func (d ruleDocument) effective(seat core.IdentityID) (core.DigestRule, map[stri
 }
 func (h ruleRevision) view(seat core.IdentityID) map[string]any {
 	v, src := h.Document.effective(seat)
-	return map[string]any{"id": h.ID, "revision": h.Revision, "seat": seat, "actor": h.Actor, "changedAtMs": h.Changed, "reason": h.Reason, "operation": h.Operation, "enabled": v.Enabled, "mode": v.Mode, "trigger": v.Trigger, "check": v.Check, "output": v.Output, "scope": v.Scope, "sources": src, "applicable": seat == "" || v.Applies(seat)}
+	view := map[string]any{"id": h.ID, "revision": h.Revision, "seat": seat, "actor": h.Actor, "changedAtMs": h.Changed, "reason": h.Reason, "operation": h.Operation, "enabled": v.Enabled, "mode": v.Mode, "trigger": v.Trigger, "check": v.Check, "output": v.Output, "scope": v.Scope, "sources": src, "applicable": seat == "" || v.Applies(seat)}
+	if v.Name != "" {
+		view["name"] = v.Name
+	}
+	return view
 }
 
-func ruleScope(r records, q core.DigestRuleInput, actor core.IdentityID) (*core.MeetingRoom, core.IdentityID, error) {
+func ruleScope(r records, q core.DigestRuleInput, actor core.IdentityID, human bool) (*core.MeetingRoom, core.IdentityID, error) {
 	if actor == "" || q.Team == "" {
 		return nil, "", ruleDenied()
 	}
@@ -94,7 +98,7 @@ func ruleScope(r records, q core.DigestRuleInput, actor core.IdentityID) (*core.
 	if err != nil {
 		return nil, "", err
 	}
-	if team == nil || !slices.Contains(team.MemberIDs, actor) {
+	if team == nil || !human && !slices.Contains(team.MemberIDs, actor) {
 		return nil, "", ruleDenied()
 	}
 	if q.TeamId != "" && q.TeamId != string(team.ID) {
@@ -121,26 +125,63 @@ func ruleScope(r records, q core.DigestRuleInput, actor core.IdentityID) (*core.
 }
 
 func (s *Storage) DigestRules(ctx context.Context, op string, q core.DigestRuleInput, actor core.IdentityID, now uint64) (any, error) {
-	write := op == "set" || op == "revert"
+	return s.DigestRulesAs(ctx, op, q, RuleActor{ID: actor}, now)
+}
+
+// RuleActor is supplied only by the local caller verifier, never decoded from input.
+type RuleActor struct {
+	ID         core.IdentityID
+	LocalHuman bool
+	Endpoint   *core.EndpointKey
+}
+
+func (s *Storage) DigestRulesAs(ctx context.Context, op string, q core.DigestRuleInput, principal RuleActor, now uint64) (any, error) {
+	actor := principal.ID
+	write := op == "set" || op == "revert" || op == "delete"
+	if q.All && op != "list" && op != "show" {
+		return nil, ruleInvalid("Only list and show accept all.")
+	}
+	if principal.LocalHuman && (q.Seat != "" || (!write && op != "list" && op != "show" && op != "history")) {
+		return nil, ruleDenied()
+	}
 	var result any
 	err := s.transact(ctx, !write && op != "evaluate", func(r records) error {
-		team, seat, err := ruleScope(r, q, actor)
-		if err != nil {
-			return err
+		if actor == "" {
+			return ruleDenied()
 		}
-		if write {
-			user, err := digestIsUser(r, actor)
+		// Recheck the observed endpoint under the same lock as membership and
+		// the revision. Even an unmarked pane can still have a recorded binding.
+		if principal.Endpoint != nil {
+			b, err := r.Bindings().FindByEndpoint(*principal.Endpoint)
 			if err != nil {
 				return err
 			}
-			if !user {
-				var lead bool
-				if err := r.one("SELECT EXISTS(SELECT 1 FROM orchestration_leads WHERE identity_id=?)", actor).Scan(&lead); err != nil {
-					return err
+			if principal.LocalHuman {
+				if b != nil {
+					return ruleDenied()
 				}
-				if !lead {
-					return requestFailure("DIGEST_RULE_DENIED", "Only an orchestration lead or user in this team can edit a rule.", 1)
-				}
+			} else if b == nil || b.IdentityID != actor {
+				return ruleDenied()
+			}
+		}
+		team, seat, err := ruleScope(r, q, actor, principal.LocalHuman)
+		if err != nil {
+			return err
+		}
+		user, err := digestIsUser(r, actor)
+		if err != nil {
+			return err
+		}
+		if principal.LocalHuman && !user || !principal.LocalHuman && principal.Endpoint != nil && user {
+			return ruleDenied()
+		}
+		if write && !user {
+			var lead bool
+			if err := r.one("SELECT EXISTS(SELECT 1 FROM orchestration_leads WHERE identity_id=?)", actor).Scan(&lead); err != nil {
+				return err
+			}
+			if !lead {
+				return requestFailure("DIGEST_RULE_DENIED", "Edit from a local personal terminal or a team orchestration lead pane.", 1)
 			}
 		}
 		if op == "effect" && (q.Revision == 0 || seat != "") {
@@ -158,7 +199,11 @@ func (s *Storage) DigestRules(ctx context.Context, op string, q core.DigestRuleI
 			return nil
 		}
 		if op == "list" {
-			rows, err := scanRows(r, "SELECT "+ruleColumns+" FROM digest_rule_revisions h WHERE team_id=?1 AND "+currentRuleHead+" ORDER BY rule_id LIMIT 257", scanRule, team.ID)
+			head := currentRuleHead
+			if q.All {
+				head = latestRuleHead
+			}
+			rows, err := scanRows(r, "SELECT "+ruleColumns+" FROM digest_rule_revisions h WHERE team_id=?1 AND "+head+" ORDER BY rule_id LIMIT 257", scanRule, team.ID)
 			if err != nil {
 				return err
 			}
@@ -213,9 +258,15 @@ func (s *Storage) DigestRules(ctx context.Context, op string, q core.DigestRuleI
 		} else if op != "set" && op != "dry-run" {
 			return requestFailure("DIGEST_RULE_NOT_FOUND", "Unknown rule or revision.", 1)
 		}
+		if h.Operation == "delete" && !(op == "show" && q.All) && op != "effect" {
+			return requestFailure("DIGEST_RULE_NOT_FOUND", "Deleted rule. Create a new ID.", 1)
+		}
 		switch op {
 		case "show":
 			view := h.view(seat)
+			if h.Document.Rule.Trigger.Mode == "compact" {
+				view["unsupportedDrivers"] = []string{"agy", "gemini", "pi"}
+			}
 			if h.Document.Rule.Trigger.Kind == "discipline" && h.Document.Rule.Trigger.Mode == "passive" {
 				view["countScope"] = "seat_checklist_messages"
 				view["countsDirectTyping"] = false
@@ -237,7 +288,7 @@ func (s *Storage) DigestRules(ctx context.Context, op string, q core.DigestRuleI
 		case "evaluate", "effect", "dry-run":
 			result, err = ruleEvidence(r, team, seat, actor, h, op, q, now)
 			return err
-		case "set", "revert":
+		case "set", "revert", "delete":
 		default:
 			return ruleInvalid("Unknown rule operation.")
 		}
@@ -252,7 +303,7 @@ func (s *Storage) DigestRules(ctx context.Context, op string, q core.DigestRuleI
 		if err := updateDefinition(&h, team, seat, op, q, now); err != nil {
 			return err
 		}
-		if h.Revision > 0 && ruleFingerprint(h.Document) == old {
+		if op != "delete" && h.Revision > 0 && ruleFingerprint(h.Document) == old {
 			before["changed"] = false
 			result = before
 			return nil
@@ -296,6 +347,12 @@ func validRule(v *core.DigestRule, now uint64) error {
 	return nil
 }
 func updateDefinition(h *ruleRevision, team *core.MeetingRoom, seat core.IdentityID, op string, q core.DigestRuleInput, now uint64) error {
+	if op == "delete" {
+		if seat != "" || q.Mode != "" || q.Rule != nil || q.Enabled != nil {
+			return ruleInvalid("Delete the whole rule by ID without a replacement.")
+		}
+		return nil
+	}
 	d := &h.Document
 	d.Members = team.MemberIDs
 	if d.Overrides == nil {
@@ -313,7 +370,9 @@ func updateDefinition(h *ruleRevision, team *core.MeetingRoom, seat core.Identit
 		} else {
 			off := false
 			d.Rule.Enabled = &off
-			d.Rule.Mode = "observe"
+			if d.Rule.Trigger.Mode != "compact" {
+				d.Rule.Mode = "observe"
+			}
 		}
 		return nil
 	}
@@ -331,7 +390,7 @@ func updateDefinition(h *ruleRevision, team *core.MeetingRoom, seat core.Identit
 			rest.Enabled = nil
 			rest.Trigger.N = 0
 			rest.Check.TimeoutMs = 0
-			if rest.Trigger != (core.DigestRuleTrigger{}) || rest.Mode != "" || rest.Output != (core.DigestRuleOutput{}) || rest.Check.Kind != "" || rest.Check.Body != "" || rest.Check.Model != "" || rest.Check.Fields != nil || rest.Scope.Seats != nil || rest.Scope.SkipAgentIds != nil {
+			if rest.Name != "" || rest.Trigger != (core.DigestRuleTrigger{}) || rest.Mode != "" || rest.Output != (core.DigestRuleOutput{}) || rest.Check.Kind != "" || rest.Check.Body != "" || rest.Check.Model != "" || rest.Check.Fields != nil || rest.Scope.Seats != nil || rest.Scope.SkipAgentIds != nil {
 				return ruleInvalid("Only enabled, trigger.n and check.timeoutMs can be overridden.")
 			}
 		}
@@ -380,4 +439,5 @@ func updateDefinition(h *ruleRevision, team *core.MeetingRoom, seat core.Identit
 	return nil
 }
 
-const currentRuleHead = "revision=(SELECT MAX(revision) FROM digest_rule_revisions WHERE team_id=h.team_id AND rule_id=h.rule_id)"
+const currentRuleHead = latestRuleHead + " AND h.operation<>'delete'"
+const latestRuleHead = "revision=(SELECT MAX(revision) FROM digest_rule_revisions WHERE team_id=h.team_id AND rule_id=h.rule_id)"

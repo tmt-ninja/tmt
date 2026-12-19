@@ -22,7 +22,7 @@ func (o options) validateRules() error {
 	}
 	op := o.operands[0]
 	extra, ok := map[string]string{
-		"list": "", "show": "", "try": "", "history": "", "set": "reason if-revision dry-run file mode enabled", "revert": "reason if-revision", "effect": "revision window", "dry-run": "file since",
+		"list": "all", "show": "all", "delete": "reason if-revision", "try": "", "history": "", "set": "reason if-revision dry-run file mode enabled", "revert": "reason if-revision", "effect": "revision window", "dry-run": "file since",
 	}[op]
 	if !ok {
 		return unexpected(op)
@@ -45,7 +45,7 @@ func (o options) validateRules() error {
 			return unexpected("--" + k)
 		}
 	}
-	if op == "set" || op == "revert" {
+	if op == "set" || op == "revert" || op == "delete" {
 		if strings.TrimSpace(o.values["reason"]) == "" || !o.has("if-revision") {
 			return missing("--reason TEXT", "--if-revision N")
 		}
@@ -62,7 +62,7 @@ func (o options) validateRules() error {
 	if op == "dry-run" && !o.has("file") {
 		return missing("--file PATH")
 	}
-	if op == "effect" && o.has("seat") {
+	if (op == "effect" || op == "delete") && o.has("seat") {
 		return unexpected("--seat")
 	}
 	if op == "effect" && !o.has("revision") {
@@ -74,7 +74,7 @@ func (o options) validateRules() error {
 func (c coreClient) rules(ctx context.Context, o options) ([]byte, *operationError) {
 	op := o.operands[0]
 	v := o.values
-	q := core.DigestRuleInput{Team: v["team"], Seat: v["seat"], Mode: v["mode"], Reason: v["reason"], DryRun: o.has("dry-run")}
+	q := core.DigestRuleInput{All: o.has("all"), Team: v["team"], Seat: v["seat"], Mode: v["mode"], Reason: v["reason"], DryRun: o.has("dry-run")}
 	if len(o.operands) == 2 {
 		q.Id = o.operands[1]
 	}

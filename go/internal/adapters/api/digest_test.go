@@ -167,9 +167,9 @@ func TestDigestRulesAcrossAPISessions(t *testing.T) {
 		t.Fatalf("%v %v", err, closeErr)
 	}
 	preview := false
-	server := Server{Root: root, RuleActor: func(_ context.Context, _ *storage.Storage, readOnly bool) core.IdentityID {
+	server := Server{Root: root, RuleActor: func(_ context.Context, _ *storage.Storage, readOnly bool) storage.RuleActor {
 		preview = readOnly
-		return owner
+		return storage.RuleActor{ID: owner}
 	}}
 	call := func(op, input, want string) {
 		t.Helper()

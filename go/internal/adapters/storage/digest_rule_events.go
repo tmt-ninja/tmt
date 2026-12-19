@@ -41,6 +41,9 @@ func ruleEvidence(r records, team *core.MeetingRoom, seat, actor core.IdentityID
 		h.Document.Rule = *q.Rule
 		h.Document.Overrides = nil
 	}
+	if h.Document.Rule.Trigger.Mode == "compact" && op != "effect" {
+		return nil, ruleInvalid("After-compaction reminders require a verified hook.")
+	}
 	if h.Document.Rule.Trigger.Matcher != "" {
 		return nil, ruleInvalid("Polling observations require a verified hook. Use rules show for counts.")
 	}
