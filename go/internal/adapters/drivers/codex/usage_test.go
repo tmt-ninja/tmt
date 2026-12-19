@@ -28,19 +28,19 @@ func usageFixtureLine(input, output, cached uint64) string {
 func TestCodexUsageCountersKeepExactCursorAndResetOnEvidenceLoss(t *testing.T) {
 	first := "{\"type\":\"turn_context\",\"payload\":{\"model\":\"gpt-5.5\",\"turn_id\":\"fixture\"}}\n" + usageFixtureLine(120, 25, 30)
 	source := usage.Source{Tail: []byte(first), Cursor: core.UsageSourceCursor{Device: 2, Inode: 3, Offset: uint64(len(first))}}
-	base := nextUsageCounter(&source, nil, false, 10)
+	base := readUsageCounter(&source, nil, counterOptions{}, 10)
 	if base == nil || base.Value.Sequence != 1 || base.Value.InputTokens != 120 || base.Value.OutputTokens != 25 ||
 		base.Value.CachedInputTokens != 30 || !base.Value.Complete || base.Value.Gap || base.Value.ModelID == nil ||
 		*base.Value.ModelID != "gpt-5.5" || base.Value.Credits == nil || base.Value.Credits.Balance != "12.340" ||
 		base.Value.RateLimits == nil || base.Value.RateLimits.Windows[0].ResetsAtMs != 1791948558000 {
 		t.Fatalf("baseline = %+v", base)
 	}
-	if got := nextUsageCounter(&source, base, false, 20); got != base {
+	if got := readUsageCounter(&source, base, counterOptions{}, 20); got != base {
 		t.Fatalf("unchanged sample advanced: %+v", got)
 	}
 	second := first + usageFixtureLine(140, 30, 35)
 	source.Tail, source.Cursor.Offset = []byte(second+"{"), uint64(len(second)+1)
-	grown := nextUsageCounter(&source, base, false, 30)
+	grown := readUsageCounter(&source, base, counterOptions{}, 30)
 	if grown == nil || grown.Value.Epoch != base.Value.Epoch || grown.Value.Sequence != 2 ||
 		grown.Value.Complete || grown.Value.Gap || grown.Value.IncompleteReason == nil ||
 		*grown.Value.IncompleteReason != "partial-line" || len(grown.Value.DeltaByModel) != 1 ||
@@ -52,19 +52,19 @@ func TestCodexUsageCountersKeepExactCursorAndResetOnEvidenceLoss(t *testing.T) {
 		t.Fatalf("stored counter = %s, decoded %+v", document, decoded)
 	}
 	source.Tail, source.Cursor.Offset = []byte(second+`{"type":"other"}`+"\n"), uint64(len(second+`{"type":"other"}`+"\n"))
-	caught := nextUsageCounter(&source, grown, false, 40)
+	caught := readUsageCounter(&source, grown, counterOptions{}, 40)
 	if caught == nil || !caught.Value.Complete || caught.Value.Sequence != 3 || caught.Value.Epoch != grown.Value.Epoch {
 		t.Fatalf("caught-up sample = %+v", caught)
 	}
 	replaced := usageFixtureLine(3, 4, 2)
 	source.Tail, source.Cursor = []byte(replaced), core.UsageSourceCursor{Device: 2, Inode: 4, Offset: uint64(len(replaced))}
-	reset := nextUsageCounter(&source, caught, false, 50)
+	reset := readUsageCounter(&source, caught, counterOptions{}, 50)
 	if reset == nil || reset.Value.Sequence != 1 || !reset.Value.Gap || reset.Value.Complete || reset.Value.Epoch == caught.Value.Epoch {
 		t.Fatalf("replacement = %+v", reset)
 	}
 	bad := first + strings.Replace(usageFixtureLine(140, 30, 35), `"total_tokens":170`, `"total_tokens":1`, 1)
 	source.Tail, source.Cursor.Offset = []byte(bad), uint64(len(bad))
-	if got := nextUsageCounter(&source, base, false, 60); got != nil {
+	if got := readUsageCounter(&source, base, counterOptions{}, 60); got != nil {
 		t.Fatalf("corrupt newest counter reused older metadata: %+v", got)
 	}
 }
@@ -217,7 +217,7 @@ func TestCodexUsageAttributesDeltaLargerThanTail(t *testing.T) {
 	if err != nil || baseSource == nil {
 		t.Fatalf("base source = %+v, %v", baseSource, err)
 	}
-	base := nextUsageCounter(baseSource, nil, false, 10)
+	base := readUsageCounter(baseSource, nil, counterOptions{}, 10)
 	if base == nil || base.Value.ModelID == nil {
 		t.Fatalf("base = %+v", base)
 	}
@@ -226,7 +226,7 @@ func TestCodexUsageAttributesDeltaLargerThanTail(t *testing.T) {
 	if err != nil || source == nil || source.Head == nil || !source.Head.Done || uint64(len(source.Tail)) >= source.Cursor.Offset-base.Cursor.Offset {
 		t.Fatalf("source = %+v, %v", source, err)
 	}
-	next := nextUsageCounter(source, base, false, 20)
+	next := readUsageCounter(source, base, counterOptions{}, 20)
 	if next == nil || !next.Value.Complete || len(next.Value.DeltaByModel) != 1 ||
 		next.Value.DeltaByModel[0].ModelID != "gpt-6.3-astra" || next.Value.DeltaByModel[0].InputTokens != 800 {
 		t.Fatalf("delta larger than the tail = %+v", next)
@@ -237,7 +237,7 @@ func TestCodexUsageAttributesDeltaLargerThanTail(t *testing.T) {
 	if err != nil || source == nil {
 		t.Fatal(err)
 	}
-	next = nextUsageCounter(source, base, false, 30)
+	next = readUsageCounter(source, base, counterOptions{}, 30)
 	if next == nil || next.Value.Complete || len(next.Value.DeltaByModel) != 0 ||
 		next.Value.IncompleteReason == nil || *next.Value.IncompleteReason != "attribution-budget" {
 		t.Fatalf("unscanned delta = %+v", next)
@@ -256,12 +256,12 @@ func TestCodexUsageAttributesDeltaLargerThanTail(t *testing.T) {
 		for _, id := range []*string{nil, &invalid} {
 			unknown := *previous
 			unknown.Value.ModelID = id
-			got := nextUsageCounter(tail, &unknown, false, 30+i)
+			got := readUsageCounter(tail, &unknown, counterOptions{}, 30+i)
 			if got == nil || got.Value.ModelID != nil || len(got.Value.DeltaByModel) != 0 {
 				t.Fatalf("unproven model on sample %d: %+v", i, got)
 			}
 		}
-		previous = nextUsageCounter(tail, previous, false, 30+i)
+		previous = readUsageCounter(tail, previous, counterOptions{}, 30+i)
 		if previous == nil || !previous.Value.Complete || previous.Value.ModelID == nil || *previous.Value.ModelID != "gpt-6.3-astra" ||
 			len(previous.Value.DeltaByModel) != 1 || previous.Value.DeltaByModel[0].ModelID != "gpt-6.3-astra" ||
 			previous.Value.DeltaByModel[0].InputTokens != 10 || previous.Value.DeltaByModel[0].OutputTokens != 1 {
@@ -291,7 +291,7 @@ func creditFixture(t *testing.T, text string, startMs *uint64) *core.UsageCounte
 	if err != nil || source == nil {
 		t.Fatalf("source = %+v, %v", source, err)
 	}
-	return nextUsageCounterWithFamily(source, nil, nil, false, &creditRequest{startMs: startMs}, 1_000)
+	return readUsageCounter(source, nil, counterOptions{credit: &creditRequest{startMs: startMs}}, 1_000)
 }
 
 func ms(t *testing.T, stamp string) *uint64 {
@@ -331,7 +331,7 @@ func TestCodexFirstSampleCreditsOnlyWhatTheRuntimeUsed(t *testing.T) {
 		first := creditFixture(t, stampedTurn("2026-12-18T10:00:05Z", "gpt-6.3-astra")+stampedLine("2026-12-18T10:01:00Z", 900, 40, 500), start)
 		source := usage.Source{Tail: []byte(stampedLine("2026-12-18T10:03:00Z", 1000, 45, 550)), Cursor: core.UsageSourceCursor{Device: 1, Inode: 1, Offset: 10}}
 		first.Cursor = &core.UsageSourceCursor{Device: 1, Inode: 1, Offset: 5}
-		if next := nextUsageCounterWithFamily(&source, first, nil, false, &creditRequest{startMs: start}, 2_000); next == nil || next.Value.StartCredit != nil {
+		if next := readUsageCounter(&source, first, counterOptions{credit: &creditRequest{startMs: start}}, 2_000); next == nil || next.Value.StartCredit != nil {
 			t.Fatalf("second sample = %+v", next)
 		}
 	})

@@ -250,6 +250,128 @@ func TestCodexFamilyReadsOnlyAdmittedDescendants(t *testing.T) {
 	}
 }
 
+func TestCodexFamilyRetainsChildTurnModel(t *testing.T) {
+	dir := t.TempDir()
+	const parent = "00000000-0000-0000-0000-000000000000"
+	const child = "00000000-0000-0000-0000-000000000001"
+	main := "2026/11/30/rollout-2026-11-30T01-02-00-" + parent + ".jsonl"
+	path := filepath.Join(dir, "2026/11/30/rollout-2026-11-30T01-02-01-"+child+".jsonl")
+	body := familyTestHeader(child, parent) + stampedTurn("2026-11-30T01:02:01Z", "child-model") + usageFixtureLine(100, 10, 20)
+	writeFamilyFixture(t, path, body)
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	files := familyFiles(root)
+	now := uint64(time.Now().UnixMilli())
+	base, first := advanceCodexFamily(t.Context(), files, main, parent, now, core.UsageFamilySnapshot{})
+	if base == nil || base.counts != (core.UsageCounts{}) || len(first.Upserts) != 1 {
+		t.Fatalf("warm baseline = %+v", base)
+	}
+	stored := &core.UsageFamily{Header: *first.Header, Members: first.Upserts}
+	mainLine := usageFixtureLine(500, 50, 100)
+	source := &usage.Source{Tail: []byte(mainLine), Cursor: core.UsageSourceCursor{Offset: uint64(len(mainLine))}}
+	previous := readUsageCounter(source, nil, counterOptions{}, now)
+	// Each append fits the tail, but after two samples the context is gone.
+	padding := "{\"type\":\"response_item\",\"payload\":{\"text\":\"" + strings.Repeat("x", usage.TailLimit/2) + "\"}}\n"
+	for i := uint64(1); i <= 3; i++ {
+		body += padding + usageFixtureLine(100+10*i, 10+i, 20+2*i)
+		writeFamilyFixture(t, path, body)
+		family, write := advanceCodexFamily(t.Context(), files, main, parent, now+i, core.UsageFamilySnapshot{Stored: stored})
+		if family == nil || family.reason != "" || len(write.Upserts) != 1 {
+			t.Fatalf("sample %d family = %+v", i, family)
+		}
+		stored.Members = write.Upserts
+		previous = readUsageCounter(source, previous, counterOptions{family: family}, now+i)
+		want := core.UsageTokens{InputTokens: 500 + 10*i, OutputTokens: 50 + i, CachedInputTokens: 100 + 2*i}
+		if previous == nil || !previous.Value.Complete || previous.Value.UsageTokens != want {
+			t.Fatalf("sample %d parent = %+v", i, previous)
+		}
+		rows := previous.Value.DeltaByModel
+		if len(rows) != 1 || rows[0].ModelID != "child-model" || rows[0].UsageTokens != (core.UsageTokens{InputTokens: 10, OutputTokens: 1, CachedInputTokens: 2}) {
+			t.Fatalf("sample %d parent delta = %+v", i, rows)
+		}
+	}
+	snapshot := core.UsageFamilySnapshot{Stored: stored}
+	idle, unchanged := advanceCodexFamily(t.Context(), files, main, parent, now+4, snapshot)
+	if idle == nil || len(idle.rows) != 0 || len(unchanged.Upserts) != 0 ||
+		readUsageCounter(source, previous, counterOptions{family: idle}, now+4) != previous {
+		t.Fatal("idle child replayed a delta")
+	}
+	writeFamilyFixture(t, path, body+padding+padding+usageFixtureLine(140, 14, 28))
+	over, _ := advanceCodexFamily(t.Context(), files, main, parent, now+5, snapshot)
+	got := readUsageCounter(source, previous, counterOptions{family: over}, now+5)
+	if got == nil || got.Value.Complete || got.Value.IncompleteReason == nil || *got.Value.IncompleteReason != reasonAttributionBudget ||
+		len(got.Value.DeltaByModel) != 0 || got.Value.UsageTokens != (core.UsageTokens{InputTokens: 540, OutputTokens: 54, CachedInputTokens: 108}) {
+		t.Fatalf("parent after over-budget child append = %+v", got)
+	}
+}
+
+func TestCodexFamilyIsolatesChildModelEvidence(t *testing.T) {
+	const boundary = "{\"type\":\"event_msg\",\"payload\":{\"type\":\"task_started\",\"turn_id\":\"new\"}}\n"
+	for _, tc := range []struct {
+		name          string
+		model         *string
+		before, after string
+		reset         bool
+	}{
+		{name: "missing"},
+		{name: "invalid", model: new("invalid model")},
+		{name: "new turn", model: new("old"), before: boundary},
+		{name: "reset", model: new("old"), reset: true},
+		{name: "boundary after tokens", model: new("old"), after: boundary},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			member := func(name string, model *string) core.UsageFamilyMember {
+				return core.UsageFamilyMember{Child: name, File: name, State: core.UsageCounterState{
+					Cursor: &core.UsageSourceCursor{Offset: 100},
+					Value:  core.ConsumptionReading{Epoch: usage.Epoch(), Sequence: 1, ModelID: model, Complete: true},
+				}}
+			}
+			run := familyRun{changed: make(map[string]bool), members: []core.UsageFamilyMember{
+				member("sibling", new("sibling-model")), member("child", tc.model),
+			}}
+			files := familyScanFiles{
+				grew: func(string, core.UsageSourceCursor) bool { return true },
+				tail: func(_ context.Context, name string) (*usage.Source, error) {
+					line := usageFixtureLine(20, 2, 4)
+					cursor := core.UsageSourceCursor{Offset: 100}
+					if name == "child" {
+						line = tc.before + usageFixtureLine(10, 1, 2) + tc.after
+						if tc.reset {
+							cursor.Inode++
+						}
+					}
+					cursor.Offset += uint64(len(line))
+					return &usage.Source{Cursor: cursor, Tail: []byte(line)}, nil
+				},
+			}
+			if !run.follow(t.Context(), files, 10, nil) {
+				t.Fatal("follow failed")
+			}
+			rows := run.contribution.rows
+			if len(rows) == 0 || rows[0].ModelID != "sibling-model" || rows[0].InputTokens != 20 {
+				t.Fatalf("sibling delta = %+v", rows)
+			}
+			if tc.after != "" {
+				if len(rows) != 2 || rows[1].ModelID != "old" || rows[1].InputTokens != 10 {
+					t.Fatalf("pre-boundary delta = %+v", rows)
+				}
+			} else if len(rows) != 1 {
+				t.Fatalf("unproven child delta = %+v", rows)
+			}
+			if tc.reset {
+				if len(run.members) != 1 || !reflect.DeepEqual(run.write.Deletes, []string{"child"}) {
+					t.Fatal("reset child was retained")
+				}
+			} else if len(run.members) != 2 || run.members[1].State.Value.ModelID != nil {
+				t.Fatal("unproven child model retained")
+			}
+		})
+	}
+}
+
 func TestCodexFamilyGrowthAndReadBudget(t *testing.T) {
 	file, err := os.CreateTemp(t.TempDir(), "*.jsonl")
 	if err != nil {

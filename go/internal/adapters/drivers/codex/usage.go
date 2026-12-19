@@ -144,7 +144,7 @@ func sampleCodexUsage(source *usage.Source, target core.RuntimeUsageTarget, fami
 	contextUsage := latestUsageContext(source.Tail, observedAtMs)
 	var reading *core.UsageCounterState
 	if contextUsage != nil || previous != nil {
-		reading = nextUsageCounterWithFamily(source, previous, family, target.State != nil && previous == nil, credit, observedAtMs)
+		reading = readUsageCounter(source, previous, counterOptions{family: family, legacy: target.State != nil && previous == nil, credit: credit}, observedAtMs)
 	}
 	next, counter := usage.Encode(fields, contextUsage, reading)
 	return next, counter, contextUsage != nil || counter != nil
