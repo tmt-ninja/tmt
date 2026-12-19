@@ -52,7 +52,7 @@ export function useAttachmentOpener(
   };
   const owner = resolveOwner();
   const tail = useRef(Promise.resolve());
-  /** Attachments already read once more after a page change, so a retry never loops. */
+  /** Attachments already read once more on their own, so a retry never loops. */
   const retried = useRef(new Set<string>()).current;
   const downloads = useRef<BlobDownloads | null>(null);
   const [state, setState] = useState({
@@ -122,7 +122,7 @@ export function useAttachmentOpener(
       active: typeof owner,
     ) => Promise<void>,
     automatic?: () => boolean | undefined,
-    /** A message thumbnail may be read once more after a page change; a click is never replayed. */
+    /** A message thumbnail may be read once more on its own; a click is never replayed. */
     quietRetry = false,
   ) => {
     const work = tail.current.then(async () => {
@@ -148,11 +148,11 @@ export function useAttachmentOpener(
       const selected = explicit
         ? latest.descriptors.find((item) => item.attachmentId === d.attachmentId)
         : d;
-      // A page that changed under the read is usually settled a moment later: read once more,
-      // quietly, before saying so (#5955).
+      // A page that changed under the read is usually settled a moment later (#5955), and so is a
+      // check that could not finish in time (#8077): read once more, quietly, before saying so.
       const fail = (reason: ReadFailure) => {
-        if (!quietRetry || reason !== 'changed' || retried.has(d.attachmentId))
-          failure(d.attachmentId, reason);
+        const passing = reason === 'changed' || reason === 'unavailable';
+        if (!quietRetry || !passing || retried.has(d.attachmentId)) failure(d.attachmentId, reason);
         else {
           retried.add(d.attachmentId);
           void run(d, use, undefined, true);

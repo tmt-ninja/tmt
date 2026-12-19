@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"runtime"
 	"slices"
 	"strconv"
@@ -35,7 +36,7 @@ const (
 	// authority and cleanup scans.
 	MaintenanceInterval = time.Second
 	// currentWait bounds how long a currentness check waits for the live
-	// fence before it fails closed.
+	// fence before it gives up without an answer.
 	currentWait = 250 * time.Millisecond
 	// nonceLimit bounds remembered session.open nonces; beyond it opens refuse.
 	nonceLimit = 4096
@@ -786,16 +787,20 @@ func lockBy(mu *sync.Mutex, deadline time.Time) bool {
 	return false
 }
 
+// errUncertain is a currentness check that could not finish in time.
+var errUncertain = errors.New("the session could not be checked in time")
+
 // Current reports whether binding's session is still the live one with the
 // same device and revision, not ended, expired or revoked. It waits for the
-// live fence only briefly and answers false when it cannot tell.
-func (s *Sessions) Current(ctx context.Context, binding OwnerBinding) bool {
+// live fence only briefly. An error means it cannot tell: the caller must not
+// go on, and must not call the session ended either.
+func (s *Sessions) Current(ctx context.Context, binding OwnerBinding) (bool, error) {
 	if !lockBy(&s.mu, time.Now().Add(currentWait)) {
-		return false
+		return false, errUncertain
 	}
 	defer s.mu.Unlock()
 	if s.live.stopped {
-		return false
+		return false, nil
 	}
 	var session *entry
 	for _, candidate := range s.live.bySession {
@@ -805,16 +810,19 @@ func (s *Sessions) Current(ctx context.Context, binding OwnerBinding) bool {
 		}
 	}
 	if session == nil || session.grantRevision != binding.GrantRevision || session.clientID != binding.DeviceID || s.expired(session) {
-		return false
+		return false, nil
 	}
 	now, ok := wallNow()
 	if !ok {
-		return false
+		return false, errUncertain
 	}
 	s.storeMu.Lock()
 	grant, exists, err := s.cfg.Store.Grant(ctx, session.clientID)
 	s.storeMu.Unlock()
-	return err == nil && exists && grant.LiveAt(now) && grant.Revision == binding.GrantRevision
+	if err != nil {
+		return false, err
+	}
+	return exists && grant.LiveAt(now) && grant.Revision == binding.GrantRevision, nil
 }
 
 // Context resolves a raw Cookie header to its live session's device.

@@ -463,15 +463,22 @@ func TestCookieContextCarriesTheDeviceAndRefusesEverythingElse(t *testing.T) {
 		t.Fatalf("context did not touch the session: idle %v", admitted.Session.Idle())
 	}
 	binding := OwnerBinding{Session: admitted.Session, DeviceID: door.grant.ClientID, GrantRevision: 1}
-	if !door.sessions.Current(t.Context(), binding) {
-		t.Fatal("the live binding is not current")
+	if live, err := door.sessions.Current(t.Context(), binding); !live || err != nil {
+		t.Fatal("the live binding is not current", err)
+	}
+	// Other session work in the way says nothing about this session.
+	door.sessions.mu.Lock()
+	live, err := door.sessions.Current(t.Context(), binding)
+	door.sessions.mu.Unlock()
+	if live || err == nil {
+		t.Fatal("a check that could not finish gave an answer", live)
 	}
 	// A revision change refuses the cookie and ends the device's sessions.
 	door.oracle("UPDATE grants SET revision=revision+1")
 	if _, ok := door.sessions.Context(t.Context(), &cookie); ok {
 		t.Fatal("a cookie of an old revision was admitted")
 	}
-	if !admitted.Session.Ended() || door.sessions.Current(t.Context(), binding) {
+	if live, err := door.sessions.Current(t.Context(), binding); !admitted.Session.Ended() || live || err != nil {
 		t.Fatal("the old revision's session survived its refused cookie")
 	}
 }

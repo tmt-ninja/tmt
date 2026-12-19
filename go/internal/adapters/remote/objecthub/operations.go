@@ -229,7 +229,9 @@ func (e *exchange) fence() wire.Code {
 	if e.ctx.Err() != nil || !time.Now().Before(e.until) {
 		return wire.CodeUnavailable
 	}
-	if c, ok := e.standing(e.request.Origin); !ok || c != e.principal {
+	if c, code := e.standing(e.request.Origin); code != 0 {
+		return code
+	} else if c != e.principal {
 		return wire.CodeDenied
 	}
 	if e.expiry != 0 && e.service.nowMS() >= e.expiry {

@@ -214,6 +214,33 @@ func TestActualRevokeAfterEffectSuppressesDisclosureAndPreservesUnknown(t *testi
 	}
 }
 
+// A check that fails without an answer is not a refusal: the caller may ask
+// again, and Remote is told the same.
+func TestACheckThatCannotFinishIsNotARefusal(t *testing.T) {
+	p := pair(t)
+	v := vectors(t)[0]
+	var busy atomic.Bool
+	target := Target{Binding: p.owner, Current: func(context.Context, model.AttachmentDescriptor, string) error {
+		if busy.Load() {
+			return errors.New("the store is busy")
+		}
+		return nil
+	}}
+	done := make(chan error, 1)
+	go func() {
+		_, err := p.client.transfer(t.Context(), target, v.u, v.u.begin)
+		done <- err
+	}()
+	req := p.next().(*wire.Request)
+	busy.Store(true)
+	p.admit(req, wire.CheckpointAcquire, p.owner.Context, wire.DecisionUnavailable)
+	busy.Store(false)
+	check(t, p.Send(&wire.ResultFrame{Generation: p.Generation(), RequestID: req.RequestID, Method: wire.MethodBegin, TransferID: &v.u.begin.TransferID, Failure: &wire.ErrorCode{Code: wire.CodeUnavailable}}))
+	if err := <-done; !errors.Is(err, ErrUnavailable) || errors.Is(err, ErrDenied) {
+		t.Fatal("refused", err)
+	}
+}
+
 func TestWrongGrant(t *testing.T) {
 	p := pair(t)
 	v := vectors(t)[0]

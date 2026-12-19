@@ -51,13 +51,20 @@ async function mount(messageId: string, { images: count = 2, inView = true } = {
     },
   );
   vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 10, 10));
-  const state = { scope: 'head:1', reads: [] as string[], denied: false, finish: () => {} };
+  const state = {
+    scope: 'head:1',
+    reads: [] as string[],
+    denied: false,
+    failing: 0,
+    finish: () => {},
+  };
   const binding = {
     scope: () => state.scope,
     async open(_reference: unknown, descriptor: { filename: string }) {
       state.reads.push(`${descriptor.filename} ${state.scope}`);
       await new Promise<void>((resolve) => (state.finish = resolve));
       if (state.denied) throw new AttachmentReadError('denied');
+      if (state.failing-- > 0) throw new AttachmentReadError('unavailable');
       return png.slice();
     },
   } as unknown as AttachmentBinding;
@@ -124,4 +131,21 @@ test('a read that fails after the scope moved says so and offers Retry', async (
   expect(images()).toBe(0);
   expect(host.querySelectorAll('[role="alert"]')).toHaveLength(2);
   expect(host.querySelectorAll('.attachment-tile-failure button')).toHaveLength(2);
+});
+
+// A reload can ask while the machine is still opening its session, and the check gives up (#8077).
+test('a read that could not be checked in time is tried once more, and only once', async () => {
+  const { state, host, images, finishAll } = await mount(id(7), { images: 1 });
+  state.failing = 1;
+  await finishAll();
+  expect(images()).toBe(1);
+  expect(state.reads).toHaveLength(2);
+
+  const again = await mount(id(8), { images: 1 });
+  again.state.failing = 5;
+  await again.finishAll();
+  expect(again.state.reads).toHaveLength(2);
+  expect(again.images()).toBe(0);
+  expect(host.querySelectorAll('[role="alert"]')).toHaveLength(0);
+  expect(again.host.querySelectorAll('[role="alert"]')).toHaveLength(1);
 });

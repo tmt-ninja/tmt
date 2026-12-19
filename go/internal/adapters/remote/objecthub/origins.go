@@ -4,16 +4,17 @@ import wire "github.com/tmt-ninja/tmt/go/internal/extobjects"
 
 // OwnerBinding is supplied only by the door. Current checks the captured
 // session, device and grant against live state under the session check bound.
+// Its error means that it cannot tell, which neither admits nor ends anything.
 type OwnerBinding struct {
 	DeviceID      wire.Uuid4
 	GrantRevision uint64
-	Current       func() bool
+	Current       func() (bool, error)
 }
 
 type Ticket struct {
 	channel        *channel
 	principal      wire.Context
-	current        func() bool
+	current        func() (bool, error)
 	established    bool
 	closeTransport func()
 }
@@ -100,24 +101,40 @@ func (t *Ticket) transition(establish bool) {
 	}
 }
 
-func (c *channel) standing(o wire.Origin) (wire.Context, bool) {
+// standing returns the origin's context, or the code of its refusal: denied
+// when it is gone, unavailable when its session could not be checked.
+func (c *channel) standing(o wire.Origin) (wire.Context, wire.Code) {
 	s := c.service
 	s.mu.Lock()
 	live := func() bool { d := s.find(c.ext); return d.active == c && d.running() }
 	if !o.Mounted {
 		ok := live()
 		s.mu.Unlock()
-		return wire.Context{}, ok
+		return wire.Context{}, denied(ok)
 	}
 	t := s.origins[o.ID]
 	ok := t != nil && t.channel == c && t.established && live()
 	s.mu.Unlock()
-	if !ok || t.current != nil && !t.current() {
-		return wire.Context{}, false
+	if !ok {
+		return wire.Context{}, wire.CodeDenied
+	}
+	if t.current != nil {
+		if current, err := t.current(); err != nil {
+			return wire.Context{}, wire.CodeUnavailable
+		} else if !current {
+			return wire.Context{}, wire.CodeDenied
+		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return t.principal, s.origins[o.ID] == t && live()
+	return t.principal, denied(s.origins[o.ID] == t && live())
+}
+
+func denied(stands bool) wire.Code {
+	if stands {
+		return 0
+	}
+	return wire.CodeDenied
 }
 
 func (s *Service) detach(c *channel) {

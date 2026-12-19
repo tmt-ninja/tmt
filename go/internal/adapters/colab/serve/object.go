@@ -265,6 +265,32 @@ func (p *peer) mintEach(ctx context.Context, f frame, selectors []json.RawMessag
 	return reply(object{"ok": object{"result": "mint-end"}})
 }
 
+// admitObject is admit for a file request. Only a real refusal is denied: a
+// browser gives up on that, and asks again after a check that did not finish.
+func (p *peer) admitObject(ctx context.Context, sc scope) error {
+	switch err := p.admit(ctx, sc); {
+	case err == nil:
+		return nil
+	case errors.Is(err, errUnchecked) || !refused(err):
+		return objectchannel.ErrUnavailable
+	}
+	return objectchannel.ErrDenied
+}
+
+// errUnchecked marks a reader refused because the check did not finish.
+var errUnchecked = errors.New("the reader could not be checked")
+
+// refused reports whether an admission error is an answer, rather than a
+// store that could not give one.
+func refused(err error) bool {
+	for _, refusal := range []error{colabstore.ErrDenied, colabstore.ErrStaleEpoch, colabstore.ErrConflict, colabstore.ErrInvalid, colabmodel.ErrInvalid} {
+		if errors.Is(err, refusal) {
+			return true
+		}
+	}
+	return false
+}
+
 func (p *peer) objectAuthority(sc scope) func(context.Context, objects.Method, colabmodel.AttachmentDescriptor, string) ([32]byte, error) {
 	s := p.server
 	epoch, _ := colabmodel.Decimal(sc.Epoch, false)
@@ -274,8 +300,8 @@ func (p *peer) objectAuthority(sc scope) func(context.Context, objects.Method, c
 	var decoded, sourceDigest string
 	return func(ctx context.Context, method objects.Method, d colabmodel.AttachmentDescriptor, base string) ([32]byte, error) {
 		var zero [32]byte
-		if p.admit(ctx, sc) != nil {
-			return zero, objectchannel.ErrDenied
+		if err := p.admitObject(ctx, sc); err != nil {
+			return zero, err
 		}
 		snap, err := s.owner.Store.Snapshot(ctx, s.owner.Key, sc.Page)
 		if err != nil {
@@ -338,8 +364,8 @@ func (p *peer) objectAuthority(sc scope) func(context.Context, objects.Method, c
 func (p *peer) objectReference(sc scope) func(context.Context, colabmodel.AttachmentSelector) (colabmodel.AttachmentDescriptor, objectchannel.Check, error) {
 	s := p.server
 	current := func(ctx context.Context) (string, error) {
-		if p.admit(ctx, sc) != nil {
-			return "", objectchannel.ErrDenied
+		if err := p.admitObject(ctx, sc); err != nil {
+			return "", err
 		}
 		return s.owner.Store.PageRevision(ctx, s.owner.Key, sc.Page)
 	}

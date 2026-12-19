@@ -273,8 +273,14 @@ func (c *Client) answer(ctx context.Context, r request, a *wire.Admit, first tim
 	}
 	defer func() { <-c.callbacks }()
 	decision := wire.DecisionDeny
-	if ordered && r.matches(a) && r.current(ctx, c) == nil {
-		decision = wire.DecisionAllow
+	if ordered && r.matches(a) {
+		switch err := r.current(ctx, c); {
+		case err == nil:
+			decision = wire.DecisionAllow
+		case !errors.Is(err, ErrDenied) && !errors.Is(err, ErrStale):
+			// The check failed to finish, which says nothing about access.
+			decision = wire.DecisionUnavailable
+		}
 	}
 	c.send.Lock()
 	defer c.send.Unlock()

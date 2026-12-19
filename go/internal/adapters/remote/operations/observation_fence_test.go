@@ -97,7 +97,7 @@ func overlap(t *testing.T, operation string, change during) {
 	core.write("agents", `{"identities":[]}`)
 	operations := core.operations()
 	session, binding := door.opened()
-	if !door.sessions.Current(t.Context(), binding) {
+	if live, err := door.sessions.Current(t.Context(), binding); !live || err != nil {
 		t.Fatal("not current after open")
 	}
 	id := remoteprotocol.NewID()
@@ -136,10 +136,10 @@ func overlap(t *testing.T, operation string, change during) {
 		return door.verifyReply(door.reply(result.reply), wire)
 	}
 	if change == duringCurrency {
-		current := door.sessions.Current(t.Context(), binding)
+		current, err := door.sessions.Current(t.Context(), binding)
 		release()
 		reply := verified()
-		if !current || has(reply, "error") {
+		if err != nil || !current || has(reply, "error") {
 			t.Fatalf("%s: owner session must stay current while Core observation is held (%v): %v", operation, current, reply)
 		}
 	} else {
@@ -166,7 +166,8 @@ func overlap(t *testing.T, operation string, change during) {
 		}
 		release()
 		reply := verified()
-		if err != nil || path(reply, "error", "code") != "REMOTE_CLOSED" || has(reply, "identities") || door.sessions.Current(t.Context(), binding) {
+		live, unknown := door.sessions.Current(t.Context(), binding)
+		if err != nil || path(reply, "error", "code") != "REMOTE_CLOSED" || has(reply, "identities") || live || unknown != nil {
 			t.Fatalf("%s: change %v, reply %v; Core payload must not escape after authority loss", operation, err, reply)
 		}
 	}

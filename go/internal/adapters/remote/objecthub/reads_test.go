@@ -154,7 +154,7 @@ func TestReadConfirmationValidatesResponseHead(t *testing.T) {
 func TestPairedViewerReadsPreviewWhileAuthorDisclosureIsPending(t *testing.T) {
 	p := running(t)
 	owner := func() *OwnerBinding {
-		return &OwnerBinding{DeviceID: uuid(), GrantRevision: 1, Current: func() bool { return true }}
+		return &OwnerBinding{DeviceID: uuid(), GrantRevision: 1, Current: func() (bool, error) { return true, nil }}
 	}
 	author, viewer := owner(), owner()
 	first := p.tab(author)

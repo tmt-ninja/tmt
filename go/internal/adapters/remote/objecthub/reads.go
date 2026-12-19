@@ -25,8 +25,8 @@ type permit struct {
 }
 
 func (p *permit) current() bool {
-	c, ok := p.channel.standing(wire.Origin{Mounted: true, ID: p.principal.OriginID})
-	return ok && c == p.principal && time.Now().Before(p.expires)
+	c, code := p.channel.standing(wire.Origin{Mounted: true, ID: p.principal.OriginID})
+	return code == 0 && c == p.principal && time.Now().Before(p.expires)
 }
 
 func (s *Service) insert(e *exchange, m wire.MintedRead) bool {

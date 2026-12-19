@@ -72,7 +72,7 @@ func TestGoHubOwnerAndReader(t *testing.T) {
 	defer cancel()
 	device, err := wire.ParseUuid4("11111111-1111-4111-8111-111111111111")
 	check(t, err)
-	owner := &objecthub.OwnerBinding{DeviceID: device, GrantRevision: 1, Current: func() bool { return true }}
+	owner := &objecthub.OwnerBinding{DeviceID: device, GrantRevision: 1, Current: func() (bool, error) { return true, nil }}
 	tab := hub.Pending("colab", owner)
 	if tab == nil {
 		t.Fatal("no origin")
