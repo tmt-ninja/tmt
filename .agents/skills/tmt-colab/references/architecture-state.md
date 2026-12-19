@@ -558,10 +558,15 @@ group and socket after stop.
   database would take `colabstore`'s place and file storage the place of Remote's attachment files. Several
   serves on one database would need a lease with a number that grows with each owner, checked by the store
   inside every write transaction, so that a serve that lost the lease cannot write (#8232).
-- **The page store (#8101, stage 1) is off.** Its rules are in `colabschema` (`delta.go`, `page_change.go`,
+- **The page store (#8101, stage 2) is off.** Its rules are in `colabschema` (`delta.go`, `page_change.go`,
   `page_trash.go`), its owner in `pageowner`, its tables and key in `pagestore`; the
   [contract](../../../../extensions/tmt-colab/contracts/colab-v1.md#the-page-store-8101) has the behavior.
-  `page.Owner.Read` lets `pageowner.Set` follow `space.db` and compare. `pageowner.ForTests` is the only
+  `page.Owner.Read` lets `pageowner.Set` follow `space.db` and compare. `page/write_back.go` takes typed text
+  back to `space.db`, `colabstore/unwritten.go` keeps the mark, and `serve/page_store.go` decides when:
+  anything that reads or writes `space.db` content past `page.Owner` calls `pause` or `settleLocal` first.
+  Tabs come in through `serve/page_sync.go`. In the browser `page-change.ts` has the rules,
+  `page-channel.ts` the page across connections, and `block-text-sync.ts` the text being typed.
+  `pageowner.ForTests` is the only
   switch, and `archtest` refuses a program that sets it. `go/test/colabpages` runs the `page`, `serve` and
   `colabcmd` tests twice, off and on: a test there must hold for both, and a child process it starts gets
   `colabpages.Env()`.
