@@ -1,4 +1,5 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vite-plus/test';
@@ -8,6 +9,7 @@ import {
   verifyIndexSignature,
 } from '../../scripts/release-index.mjs';
 import {
+  recordUnrecordedReleases,
   rehearsalKey,
   sourceHasRecordGate,
   writeRehearsalRecord,
@@ -18,6 +20,7 @@ import {
   expectRehearsalCandidate,
 } from '../../scripts/rehearsal-label.mjs';
 
+const createHashHex = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 const TARGETS = ['aarch64-apple-darwin', 'aarch64-unknown-linux-musl', 'x86_64-unknown-linux-musl'];
 let root = '';
 beforeAll(() => {
@@ -104,6 +107,62 @@ describe('rehearsal records (#8127; throwaway keys, test only)', () => {
         key,
       })
     ).toThrow(/needs an archive for aarch64-apple-darwin/);
+  });
+});
+
+describe('recordUnrecordedReleases', () => {
+  const stage = (kind: string, withRecord: boolean) => {
+    const directory = mkdtempSync(path.join(root, 'staged-'));
+    const dir = path.join(directory, TARGETS[2], kind);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, `tmt-cli-${TARGETS[2]}.tar.gz`), 'published archive');
+    writeFileSync(path.join(dir, 'dist-manifest.json'), '{}');
+    if (withRecord) {
+      writeFileSync(path.join(dir, 'tmt-release-record.json'), 'published record');
+      writeFileSync(path.join(dir, 'tmt-release-record.json.sig'), 'published sidecar');
+    }
+    return { directory, dir };
+  };
+
+  it('signs a record for a published release that has none, over its real bytes', () => {
+    const key = rehearsalKey();
+    const { directory, dir } = stage('floor', false);
+    recordUnrecordedReleases({
+      directory,
+      target: TARGETS[2],
+      key,
+      releases: { floor: { product: 'cli', tag: 'v5.0.0-alpha.150' } },
+    });
+    const record = readFileSync(path.join(dir, 'tmt-release-record.json'));
+    expect(parseReleaseRecord(record)).toMatchObject({ product: 'cli', tag: 'v5.0.0-alpha.150' });
+    expect(record.toString()).toContain(
+      createHashHex(readFileSync(path.join(dir, `tmt-cli-${TARGETS[2]}.tar.gz`)))
+    );
+  });
+
+  it('leaves a release that has its published record and sidecar alone', () => {
+    const { directory, dir } = stage('previous', true);
+    recordUnrecordedReleases({
+      directory,
+      target: TARGETS[2],
+      key: rehearsalKey(),
+      releases: { previous: { product: 'cli', tag: 'v5.0.0-alpha.870' } },
+    });
+    expect(readFileSync(path.join(dir, 'tmt-release-record.json'), 'utf8')).toBe(
+      'published record'
+    );
+  });
+
+  it('skips a kind that was not staged', () => {
+    const directory = mkdtempSync(path.join(root, 'staged-'));
+    expect(() =>
+      recordUnrecordedReleases({
+        directory,
+        target: TARGETS[2],
+        key: rehearsalKey(),
+        releases: { driver: { product: 'cli', tag: 'v5.0.0-alpha.1' } },
+      })
+    ).not.toThrow();
   });
 });
 

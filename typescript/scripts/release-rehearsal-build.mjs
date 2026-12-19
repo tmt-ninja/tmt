@@ -193,16 +193,65 @@ export async function rehearseCli({
 }
 
 /**
+ * Gives each staged published release that carries no signed record a throwaway-signed one beside
+ * its archive, for the real bytes (a release published before records, such as the support floor,
+ * has none, and the key that signs a real record is not here). `releases` maps a staged kind
+ * (`previous`, `floor`, `driver`) to `{ product, tag }`. A release that has both files is left
+ * as published; the record's other targets name this target's archive, which no install reads.
+ */
+export function recordUnrecordedReleases({ directory, target, releases, key }) {
+  for (const [kind, { product, tag }] of Object.entries(releases)) {
+    const dir = path.join(directory, target, kind);
+    const archive = path.join(dir, `${archivePrefix(product)}-${target}.tar.gz`);
+    const manifest = path.join(dir, 'dist-manifest.json');
+    if (!existsSync(archive) || !existsSync(manifest)) continue;
+    if (
+      existsSync(path.join(dir, RELEASE_RECORD)) &&
+      existsSync(path.join(dir, signaturePath(RELEASE_RECORD)))
+    )
+      continue;
+    writeRehearsalRecord({
+      product,
+      tag,
+      sourceSha: sourceSha(),
+      archives: Object.fromEntries(RELEASE_TARGETS.map((name) => [name, archive])),
+      manifest,
+      out: dir,
+      key,
+    });
+  }
+}
+
+/**
  * What the staged cut proof of `product` uses in place of its unpublished candidate or published
  * driver, built under `<directory>/<target>/rehearsal-build/`. A CLI candidate is rebuilt as a
  * rehearsal build with its record and installer. An extension candidate keeps its real bytes, gets
  * a record signed with the throwaway key and is driven by a rehearsal build of the CLI at the
  * driver's published version. Returns `{ candidate, driver }`, each `{ archive, manifest, ... }`.
  */
-export async function rehearseStaged({ directory, product, tag, target, sourceRoot, driverTag }) {
+export async function rehearseStaged({
+  directory,
+  product,
+  tag,
+  target,
+  sourceRoot,
+  driverTag,
+  previousTag,
+  floorTag,
+}) {
   const out = path.join(directory, target, 'rehearsal-build');
   const staged = (name, kind) => path.join(directory, name, kind);
   const key = rehearsalKey();
+  recordUnrecordedReleases({
+    directory,
+    target,
+    key,
+    releases: {
+      ...(previousTag ? { previous: { product, tag: previousTag } } : {}),
+      ...(floorTag ? { floor: { product, tag: floorTag } } : {}),
+      ...(driverTag ? { driver: { product: 'cli', tag: driverTag } } : {}),
+    },
+  });
   if (product === 'cli') {
     const candidate = await rehearseCli({
       manifest: path.join(staged(target, 'candidate'), 'dist-manifest.json'),

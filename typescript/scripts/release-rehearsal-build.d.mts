@@ -38,6 +38,12 @@ export function rehearseCli(input: {
   goTest?: boolean;
   key?: RehearsalKey;
 }): Promise<RehearsalCli>;
+export function recordUnrecordedReleases(input: {
+  directory: string;
+  target: string;
+  releases: Record<string, { product: string; tag: string }>;
+  key: RehearsalKey;
+}): void;
 export function rehearseStaged(input: {
   directory: string;
   product: string;
@@ -45,6 +51,8 @@ export function rehearseStaged(input: {
   target: string;
   sourceRoot: string;
   driverTag?: string | null;
+  previousTag?: string | null;
+  floorTag?: string | null;
 }): Promise<{
   candidate: { archive: string; manifest: string; bootstrap?: string | null };
   driver?: { archive: string; manifest: string };

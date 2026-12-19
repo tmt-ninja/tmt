@@ -846,6 +846,8 @@ async function main(argv, environment) {
           target: values.target,
           sourceRoot: source,
           driverTag: plan.driver,
+          previousTag: plan.previous,
+          floorTag: plan.floor,
         });
     }
     const { previous } = proveStaged({
