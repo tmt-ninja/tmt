@@ -536,23 +536,25 @@ func (a *boardApp) reminderEvent(ev tui.Event) {
 	}
 }
 
-// Single-line fields preview their beginning until focused. When the last
-// character fills the row, keep that row visible and put the caret in the
-// dialog's right padding. Message uses the composer's normal wrapped rows.
+// Preview every field from the start. A focused message uses the composer's
+// normal wrapped rows so editing and vertical movement share a layout.
 func (d *reminderDraft) textLayout(i int, r tui.Rect, active bool) (tui.EditorLayout, int) {
 	layout := d.editors[i].Layout(r.Width)
-	if d.labels[i] != "Message" {
-		lines := *layout.Lines
-		if last := len(lines) - 1; last > 0 && len(lines[last].Cells) == 0 {
-			lines = lines[:last]
-			layout.Lines = &lines
-			if layout.Cursor[0] == last {
-				layout.Cursor = [2]int{last - 1, int(r.Width)}
-			}
+	if active && d.labels[i] == "Message" {
+		return layout, layout.Reveal(0, r.Height)
+	}
+	// A wrap added for the caret starts at the previous row's end.
+	// A real trailing newline consumes bytes and stays visible.
+	lines := *layout.Lines
+	if last := len(lines) - 1; last > 0 && len(lines[last].Cells) == 0 && lines[last].Start == lines[last-1].End {
+		lines = lines[:last]
+		layout.Lines = &lines
+		if layout.Cursor[0] == last {
+			layout.Cursor = [2]int{last - 1, int(r.Width)}
 		}
-		if !active {
-			return layout, 0
-		}
+	}
+	if !active {
+		return layout, 0
 	}
 	return layout, layout.Reveal(0, r.Height)
 }
@@ -795,6 +797,9 @@ func (a *boardApp) paintReminderFields(b *tui.Buffer, areas tui.ModalAreas) stri
 				hint = "e.g. Morning review"
 			case "Message":
 				hint = "Ctrl+N new line · ↑↓ move in message"
+				if extra := " · Ctrl+Home / Ctrl+End jump"; clistyle.DisplayWidth(hint+extra) <= int(areas.Status.Width) {
+					hint += extra
+				}
 				compact = "Ctrl+N new line"
 			}
 			if compact != "" && clistyle.DisplayWidth(hint) > int(areas.Status.Width) {

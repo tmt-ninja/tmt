@@ -168,12 +168,15 @@ Enter edits, Space toggles and `x` starts permanent deletion. Each asks
 for a reason before review. After deletion, the board selects a nearby
 rule for the same recipient when possible.
 
-In the message field, Ctrl+N inserts a line and Tab moves to the next
-field. On short screens, Tab and Shift+Tab
-keep the active field visible. The wheel scrolls through fields. Arrows
-beside a label show more text above or below. In single-line fields,
-Home and End move across the full value. If an edit exceeds the byte
-limit, the field keeps its text and selection.
+The message preview starts at the beginning. Click a visible line to edit
+there. Returning to **Message** with Tab or Shift+Tab restores the caret.
+Ctrl+Home and Ctrl+End jump to the start and end. Ctrl+N inserts a line.
+
+On short screens, Tab and Shift+Tab keep the active field visible.
+The wheel scrolls through fields. Arrows beside a label show more text
+above or below. In single-line fields, Home and End move across the full
+value. If an edit exceeds the byte limit, the field keeps its text and
+selection.
 
 Give a reason and choose **Review**. The form returns to a missing
 field, invalid schedule or unknown time zone so you can correct it.
