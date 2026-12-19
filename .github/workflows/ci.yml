@@ -399,13 +399,24 @@ jobs:
           path: ${{ env.PLAYWRIGHT_BROWSERS_PATH }}
           key: ${{ steps.browsers.outputs.cache-primary-key }}
       - name: Install pinned Rust toolchain
-        run: sh scripts/install-ci-rust.sh 1.97.0 --profile minimal
+        id: rust
+        run: |
+          sh scripts/install-ci-rust.sh 1.97.0 --profile minimal
+          version=$(rustc --version)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Check out the frozen socket fixture alongside the current browser tests
+        id: reference
         uses: actions/checkout@v4
         with:
           ref: 1e9574057bc952de5a39f7993209a4660060f6b6
           path: chrome-reference
           persist-credentials: false
+      - name: Restore frozen socket build outputs
+        id: socket-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: chrome-reference/rust/target
+          key: colab-socket-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.version }}-${{ steps.reference.outputs.commit }}-${{ env.CARGO_PROFILE_DEV_DEBUG }}-${{ env.CARGO_INCREMENTAL }}
       - name: Build the native chrome fixture
         id: fixture
         shell: bash
@@ -466,6 +477,12 @@ jobs:
             pnpm --filter @tmt/colab-app --fail-if-no-match test:browser e2e/chrome.spec.ts --list --reporter=json
           pnpm --filter @tmt/colab-app --fail-if-no-match test:browser e2e/chrome.spec.ts --workers=1 --reporter=list,json,../../../../design/browser-ui/e2e/web-server-reporter.ts --output "$RUNNER_TEMP/colab-chrome-results/traces"
           node scripts/colab-native-spec-report.mjs "$RUNNER_TEMP/colab-chrome-results/list.json" "$PLAYWRIGHT_JSON_OUTPUT_FILE"
+      - name: Save frozen socket build outputs on main
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.socket-cache.outputs.cache-primary-key != '' && steps.socket-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: chrome-reference/rust/target
+          key: ${{ steps.socket-cache.outputs.cache-primary-key }}
       - name: Record browser disk usage after failure
         if: failure()
         run: |

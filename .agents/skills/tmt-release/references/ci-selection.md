@@ -329,6 +329,11 @@ seconds within a bounded step; a second failure fails the job (#5743).
 CI disables dev debug info/incremental compilation; release profiles follow manifests.
 [Native release verification](native-release.md#cli-upgrade-proof) owns release/adapter caches.
 
+Colab chrome restores only the frozen socket fixture’s Cargo target directory, keyed
+by platform, compiler, fixture commit and build settings. Only main pushes save it
+after the browser proof. Every selected job runs the locked build and reads the
+executable from Cargo’s current output, including on a cache hit.
+
 Tooling jobs warm the historical Cargo pin from `typescript/test/fixtures/cargo/`
 before parallel tests copy it into synthetic workspaces. Pinned peers retain their own manifests.
 Rust CI consumers use [install-ci-rust.sh](../../../../scripts/install-ci-rust.sh)
