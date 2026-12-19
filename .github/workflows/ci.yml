@@ -51,6 +51,7 @@ jobs:
       colab_runtime_proof: ${{ steps.mainfull.outputs.colab_runtime_proof || steps.scope.outputs.colab_runtime_proof || steps.queue.outputs.colab_runtime_proof || 'false' }}
       colab_chrome: ${{ steps.mainfull.outputs.colab_chrome || steps.scope.outputs.colab_chrome || steps.queue.outputs.colab_chrome || 'false' }}
       colab_container: ${{ steps.mainfull.outputs.colab_container || steps.scope.outputs.colab_container || steps.queue.outputs.colab_container }}
+      colab_power_cut: ${{ steps.mainfull.outputs.colab_power_cut || steps.scope.outputs.colab_power_cut || steps.queue.outputs.colab_power_cut }}
       browser_ui: ${{ steps.mainfull.outputs.browser_ui || steps.scope.outputs.browser_ui || steps.queue.outputs.browser_ui || steps.seed.outputs.browser_ui || 'false' }}
       scoped_native_tests: ${{ steps.mainfull.outputs.scoped_native_tests || steps.scope.outputs.scoped_native_tests || steps.queue.outputs.scoped_native_tests }}
       scoped_unit_tests: ${{ steps.mainfull.outputs.scoped_unit_tests || steps.scope.outputs.scoped_unit_tests || steps.queue.outputs.scoped_unit_tests || 'false' }}
@@ -308,6 +309,27 @@ jobs:
           name: native-dependency-notices
           path: rust/target/native-notices/verified/
           retention-days: 7
+
+  colab-power-cut:
+    name: Colab power-cut recovery
+    needs: changes
+    # A failed selector or missing decision must never silently drop the proof.
+    if: ${{ !cancelled() && (needs.changes.result == 'failure' || (needs.changes.outputs.verify == 'true' && needs.changes.outputs.colab_power_cut != 'false')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-go-toolchain
+        with:
+          go-mod: go/go.mod
+      - name: Replay Colab writes at power-cut boundaries
+        run: |
+          sudo -n true
+          go/scripts/power-cut.sh
 
   colab-container:
     name: Colab container recovery
@@ -1484,6 +1506,7 @@ jobs:
         native-notices,
         colab-chrome,
         colab-container,
+        colab-power-cut,
         browser-ui,
         native-process-build,
         native-process-shard-1,
@@ -1544,6 +1567,11 @@ jobs:
           CHROME_SELECTED: ${{ needs.changes.outputs.colab_chrome }}
           CHROME_RESULT: ${{ needs.colab-chrome.result == 'skipped' && contains(needs.changes.outputs.reused, '|colab-chrome|') && 'success' || needs.colab-chrome.result }}
         run: node typescript/scripts/ci-scope.mjs gate "$CHROME_SELECTED" "$CHROME_RESULT"
+      - name: Require selected Colab power-cut recovery
+        env:
+          POWER_CUT_SELECTED: ${{ needs.changes.outputs.colab_power_cut }}
+          POWER_CUT_RESULT: ${{ needs.colab-power-cut.result }}
+        run: node typescript/scripts/ci-scope.mjs gate "$POWER_CUT_SELECTED" "$POWER_CUT_RESULT"
       - name: Require selected Colab container recovery
         env:
           CONTAINER_SELECTED: ${{ needs.changes.outputs.colab_container }}
@@ -1563,6 +1591,7 @@ jobs:
       - native-notices
       - colab-chrome
       - colab-container
+      - colab-power-cut
       - browser-ui
       - native-process-build
       - native-process-shard-1
