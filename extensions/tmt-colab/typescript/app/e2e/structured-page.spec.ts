@@ -1510,6 +1510,15 @@ test('at the window’s bottom edge the insert and @ menus open above their bloc
   // The @ menu at the end of a block on the bottom edge.
   await page.setViewportSize({ width: 1280, height: 720 });
   const spec = await mountFixture(page, 'spec');
+  // A click can center an offscreen row. Place it near the bottom before
+  // typing so the menu has to choose the side with room.
+  await spec.locator('[data-block-id="l2"]').evaluate(async (node) => {
+    await document.fonts.ready;
+    window.scrollBy({
+      top: node.getBoundingClientRect().bottom - (innerHeight - 40),
+      behavior: 'instant',
+    });
+  });
   const { item, menu } = await atMenu(page, spec);
   const at = (await item.boundingBox())!;
   // The block sits low enough that the menu has no room under it.
