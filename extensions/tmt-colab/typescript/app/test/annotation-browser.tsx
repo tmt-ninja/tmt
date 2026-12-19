@@ -181,8 +181,7 @@ export function mount(
     | 'discovery-failure'
     | 'write-failure' = 'held',
 ) {
-  root?.unmount();
-  document.getElementById('annotation-fixture')?.remove();
+  unmount();
   document.getElementById('root')?.setAttribute('hidden', '');
   const host = document.createElement('main');
   host.id = 'annotation-fixture';
@@ -567,8 +566,7 @@ export function panelSlot(host: HTMLElement, className = 'discussion-annotation'
 }
 
 export function mountWindow(mode = 'ready') {
-  root?.unmount();
-  document.getElementById('annotation-fixture')?.remove();
+  unmount();
   document.getElementById('root')?.setAttribute('hidden', '');
   const capture = mode.startsWith('capture-');
   const host = document.createElement(capture ? 'div' : 'main');
@@ -717,4 +715,10 @@ export function finishWindowWrite(mode?: string) {
 }
 export function windowWriteProof() {
   return { writes, captured };
+}
+
+export function unmount() {
+  root?.unmount();
+  document.getElementById('annotation-fixture')?.remove();
+  root = undefined;
 }

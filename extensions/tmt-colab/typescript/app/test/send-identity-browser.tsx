@@ -11,8 +11,7 @@ let notice: SendIdentityNotice | undefined;
 
 /** Mount the panel; `identity` is what Remote said about the first send, absent for none. */
 export function mountChat(identity?: SendIdentity) {
-  root?.unmount();
-  document.getElementById('identity-fixture')?.remove();
+  unmountChat();
   document.getElementById('root')?.setAttribute('hidden', '');
   const main = document.createElement('main');
   main.id = 'identity-fixture';
@@ -46,4 +45,11 @@ export function mountChat(identity?: SendIdentity) {
 /** A later send in the same page session: the line is not shown again. */
 export function sendAgain(identity: SendIdentity) {
   notice?.show(identity);
+}
+
+export function unmountChat() {
+  root?.unmount();
+  root = undefined;
+  notice = undefined;
+  document.getElementById('identity-fixture')?.remove();
 }

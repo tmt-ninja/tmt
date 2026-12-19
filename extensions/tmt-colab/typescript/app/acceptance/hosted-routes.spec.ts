@@ -35,7 +35,79 @@ function titleChain(title: Locator) {
   });
 }
 
-test('hosted Colab, Digest and Design share the hosted content start below the pill (#7220, #7113)', async () => {
+// Check the resting geometry before any expansion or scrolling. The populated routes
+// reuse this visit for #7242, including Remote's separate readiness check.
+async function expectContentStart(
+  page: Page,
+  name: string,
+  headingNode: Locator,
+  width: number,
+  theme: 'light' | 'dark',
+) {
+  await expect(headingNode).toHaveCount(1, { timeout: 15_000 });
+  await expect(headingNode).toBeVisible();
+  await headingNode.evaluate(() => document.fonts.ready.then(() => undefined));
+  const bar = page.locator('.tmt-ui-shell-bar:visible');
+  await expect(bar.locator('.tmt-ui-shell-open')).toBeVisible();
+  await expect(bar).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  expect(await bar.evaluate((node) => getComputedStyle(node, '::after').content)).toBe('none');
+  // The scrollport still starts under the bar; the resting content uses the shell offset.
+  const main = page.locator('.tmt-ui-shell-main');
+  const content = await main.boundingBox();
+  const heading = await headingNode.boundingBox();
+  const pill = await bar.locator('.tmt-ui-shell-open').boundingBox();
+  const headTop = width === 1440 ? pill!.y + pill!.height + 24 : 56;
+  expect(content?.y).toBe(0);
+  expect(await main.evaluate((node) => getComputedStyle(node).paddingBlockStart)).toBe(
+    `${headTop}px`,
+  );
+  const sharedWork = ['all-pages', 'work', 'to-dos'].includes(name);
+  // All Work tabs use the former catalog title's exact centered offset on phones.
+  const restY = headTop + (width === 390 && sharedWork ? 0.59375 : 0);
+  if (width === 1440) {
+    expect(headTop).toBe(71);
+    await expect(page.locator('[data-shell-head-row]:visible')).toHaveCSS(
+      'padding-inline-start',
+      '0px',
+    );
+    if (name === 'gui' || name === 'user')
+      await expect(page.locator('.design-page-tree')).toHaveCount(0);
+  }
+  if (heading?.y !== restY)
+    console.log(`#7293 ${name} ${width} ${theme}: ${await titleChain(headingNode)}`);
+  expect(heading?.y).toBe(restY);
+  if (width === 390) {
+    // Keep the same reading widths as the original routes, with the Pages/Menu
+    // affordance occupying only the top line.
+    if (name === 'gui' || name === 'user') {
+      // The overview's column is the window less its 16px gutters.
+      expect((await page.locator('.design-system-main').boundingBox())?.width).toBe(390);
+      expect(heading?.width).toBe(358);
+    } else if (name === 'tui') {
+      expect((await page.locator('.docs-article').boundingBox())?.width).toBe(358);
+    }
+  }
+  if (name === 'user') {
+    // A space system's version and actions sit in its head row, at the row's end.
+    const controls = page.locator('.design-system-head');
+    await expect(controls.getByRole('button', { name: /^Shown version: Draft$/ })).toBeVisible();
+    await expect(controls.getByRole('link', { name: 'Open in Work', exact: true })).toBeVisible();
+    await expect(controls.getByRole('button', { name: /^Publish / })).toBeVisible();
+    const actions = await controls.locator('.design-header-actions').boundingBox();
+    expect(actions).not.toBeNull();
+    expect(actions!.x + actions!.width).toBe(heading!.x + heading!.width);
+    expect(actions!.y).toBeGreaterThanOrEqual(heading!.y);
+    expect(actions!.y + actions!.height).toBeLessThanOrEqual(heading!.y + heading!.height);
+  }
+  if (process.env.COLAB_CAPTURE_DIR) {
+    await page.screenshot({
+      path: capturePath(`7220-${name}-${width}-${theme}.png`),
+      animations: 'disabled',
+    });
+  }
+}
+
+test('a short Colab page and a new Design system start below the hosted pill (#7220, #7113)', async () => {
   test.setTimeout(240_000);
   await withWorld(async (world) => {
     const door = await startDoor(world, await freePort());
@@ -79,44 +151,7 @@ test('hosted Colab, Digest and Design share the hosted content start below the p
     const userSystem = new URL(page.url()).pathname;
 
     const routes = [
-      {
-        name: 'remote',
-        path: '/remote/overview',
-        heading: page.getByRole('heading', { level: 2, name: 'Remote', exact: true }),
-      },
       { name: 'colab', path: colab.path, heading: page.locator('.page-mobile-title h1') },
-      {
-        name: 'all-pages',
-        path: '/colab/work/list',
-        heading: page.getByRole('heading', { level: 1, name: 'Work', exact: true }),
-      },
-      ...(['Pages only', 'To-dos only'] as const).map((mode) => ({
-        name: mode === 'Pages only' ? 'work' : 'to-dos',
-        path: `/colab/?view=${mode === 'Pages only' ? 'pages' : 'todos'}`,
-        heading: page.getByRole('heading', { level: 1, name: 'Work', exact: true }),
-        mode,
-      })),
-      {
-        name: 'digest',
-        path: '/digest/',
-        heading: page.getByRole('heading', { level: 1, name: 'Digest', exact: true }),
-      },
-      {
-        name: 'gui',
-        path: '/design/ds/gui',
-        heading: page.locator('.design-system-head').filter({
-          has: page.getByRole('heading', { level: 2, name: 'tmt GUI', exact: true }),
-        }),
-      },
-      {
-        name: 'tui',
-        path: '/design/ds/tui',
-        heading: page.getByRole('heading', {
-          level: 1,
-          name: 'TMT TUI design system',
-          exact: true,
-        }),
-      },
       {
         name: 'user',
         path: userSystem,
@@ -128,87 +163,12 @@ test('hosted Colab, Digest and Design share the hosted content start below the p
 
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: 900 });
-      const barHeight = width === 1440 ? 62 : 56;
       for (const theme of ['light', 'dark'] as const) {
         await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
         for (const route of routes) {
           await test.step(`${route.name} ${width} ${theme}`, async () => {
             await go(route.path);
-            await expect(route.heading).toHaveCount(1, { timeout: 15_000 });
-            await expect(route.heading).toBeVisible();
-            if ('mode' in route && route.mode) {
-              const view = route.mode === 'Pages only' ? 'pages' : 'todos';
-              await expect(page).toHaveURL(new RegExp(`[?&]view=${view}(?:&|$)`));
-            }
-            await route.heading.evaluate(() => document.fonts.ready.then(() => undefined));
-            const bar = page.locator('.tmt-ui-shell-bar:visible');
-            await expect(bar.locator('.tmt-ui-shell-open')).toBeVisible();
-            await expect(bar).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-            expect(await bar.evaluate((node) => getComputedStyle(node, '::after').content)).toBe(
-              'none',
-            );
-            // The scrollport still starts under the bar; the resting content uses the shell offset.
-            const main = page.locator('.tmt-ui-shell-main');
-            const content = await main.boundingBox();
-            const heading = await route.heading.boundingBox();
-            const pill = await bar.locator('.tmt-ui-shell-open').boundingBox();
-            const headTop = width === 1440 ? pill!.y + pill!.height + 24 : barHeight;
-            expect(content?.y).toBe(0);
-            expect(await main.evaluate((node) => getComputedStyle(node).paddingBlockStart)).toBe(
-              `${headTop}px`,
-            );
-            const sharedWork = ['all-pages', 'work', 'to-dos'].includes(route.name);
-            // All Work tabs use the former catalog title's exact centered offset on phones.
-            const restY = headTop + (width === 390 && sharedWork ? 0.59375 : 0);
-            if (width === 1440) {
-              expect(headTop).toBe(71);
-              await expect(page.locator('[data-shell-head-row]:visible')).toHaveCSS(
-                'padding-inline-start',
-                '0px',
-              );
-              if (route.name === 'gui' || route.name === 'user')
-                await expect(page.locator('.design-page-tree')).toHaveCount(0);
-            }
-            if (heading?.y !== restY)
-              console.log(
-                `#7293 ${route.name} ${width} ${theme}: ${await titleChain(route.heading)}`,
-              );
-            expect(heading?.y).toBe(restY);
-            if (width === 390) {
-              // Keep the same reading widths as the original routes, with the Pages/Menu
-              // affordance occupying only the top line.
-              if (route.name === 'gui' || route.name === 'user') {
-                // The overview's column is the window less its 16px gutters.
-                expect((await page.locator('.design-system-main').boundingBox())?.width).toBe(390);
-                expect(heading?.width).toBe(358);
-              } else if (route.name === 'tui') {
-                expect((await page.locator('.docs-article').boundingBox())?.width).toBe(358);
-              }
-            }
-            if (route.name === 'user') {
-              // A space system's version and actions sit in its head row, at the row's end.
-              const controls = page.locator('.design-system-head');
-              await expect(
-                controls.getByRole('button', { name: /^Shown version: Draft$/ }),
-              ).toBeVisible();
-              await expect(
-                controls.getByRole('link', { name: 'Open in Work', exact: true }),
-              ).toBeVisible();
-              await expect(controls.getByRole('button', { name: /^Publish / })).toBeVisible();
-              const actions = await controls.locator('.design-header-actions').boundingBox();
-              expect(actions).not.toBeNull();
-              expect(actions!.x + actions!.width).toBe(heading!.x + heading!.width);
-              expect(actions!.y).toBeGreaterThanOrEqual(heading!.y);
-              expect(actions!.y + actions!.height).toBeLessThanOrEqual(
-                heading!.y + heading!.height,
-              );
-            }
-            if (process.env.COLAB_CAPTURE_DIR) {
-              await page.screenshot({
-                path: capturePath(`7220-${route.name}-${width}-${theme}.png`),
-                animations: 'disabled',
-              });
-            }
+            await expectContentStart(page, route.name, route.heading, width, theme);
           });
         }
       }
@@ -475,7 +435,7 @@ function seedWorkScrollCatalog(world: AcceptanceWorld): number {
   return count;
 }
 
-test('hosted routes scroll behind the floating pill without clipping or blocking content (#7242)', async () => {
+test('hosted routes start below the pill and scroll behind it without clipping or blocking content (#7220, #7113, #7242)', async () => {
   test.setTimeout(240_000);
   await withWorld(async (world) => {
     const door = await startDoor(world, await freePort());
@@ -503,6 +463,14 @@ test('hosted routes scroll behind the floating pill without clipping or blocking
     const shellMain = page.locator('.tmt-ui-shell-main');
     const bar = page.locator('.tmt-ui-shell-bar:visible');
     const pill = bar.locator('.tmt-ui-shell-open');
+    const workHeading = page.getByRole('heading', { level: 1, name: 'Work', exact: true });
+    const guiHeading = page.getByRole('heading', { level: 2, name: 'tmt GUI', exact: true });
+    const tuiHeading = page.getByRole('heading', {
+      level: 1,
+      name: 'TMT TUI design system',
+      exact: true,
+    });
+    const digestHeading = page.getByRole('heading', { level: 1, name: 'Digest', exact: true });
     const routes = [
       { name: 'colab', path: colab.path, ready: page.locator('.page-mobile-title h1') },
       {
@@ -516,42 +484,44 @@ test('hosted routes scroll behind the floating pill without clipping or blocking
       {
         name: 'all-pages',
         path: '/colab/work/list',
-        ready: page.getByRole('heading', { level: 1, name: 'Work', exact: true }),
+        ready: workHeading,
+        heading: workHeading,
         inner: '.work-frame',
       },
       ...(['Pages only', 'To-dos only'] as const).map((mode) => ({
         name: mode === 'Pages only' ? 'work' : 'to-dos',
         path: `/colab/?view=${mode === 'Pages only' ? 'pages' : 'todos'}`,
-        ready: page.getByRole('heading', { level: 1, name: 'Work', exact: true }),
+        ready: workHeading,
+        heading: workHeading,
         mode,
         inner: '.work-frame',
       })),
       {
-        name: 'design-gui',
+        name: 'gui',
         path: '/design/ds/gui',
-        ready: page.getByRole('heading', { level: 2, name: 'tmt GUI', exact: true }),
+        ready: guiHeading,
+        heading: page.locator('.design-system-head').filter({ has: guiHeading }),
         inner: '.design-workspace',
       },
       {
-        name: 'design-tui',
+        name: 'tui',
         path: '/design/ds/tui',
-        ready: page.getByRole('heading', {
-          level: 1,
-          name: 'TMT TUI design system',
-          exact: true,
-        }),
+        ready: tuiHeading,
+        heading: tuiHeading,
         inner: '.design-workspace',
       },
       {
         name: 'digest',
         path: '/digest/',
-        ready: page.getByRole('heading', { level: 1, name: 'Digest', exact: true }),
+        ready: digestHeading,
+        heading: digestHeading,
       },
       {
         name: 'remote',
         path: '/remote/overview',
         // The last line above the list. A scroll before it arrives is moved down by its height.
         ready: page.locator('#remote-needs-you'),
+        heading: page.getByRole('heading', { level: 2, name: 'Remote', exact: true }),
       },
       {
         name: 'settings',
@@ -572,6 +542,8 @@ test('hosted routes scroll behind the floating pill without clipping or blocking
               const view = route.mode === 'Pages only' ? 'pages' : 'todos';
               await expect(page).toHaveURL(new RegExp(`[?&]view=${view}(?:&|$)`));
             }
+            if ('heading' in route && route.heading)
+              await expectContentStart(page, route.name, route.heading, width, theme);
             const workRows =
               route.name === 'work'
                 ? page.locator('.work-home-page-row').filter({ hasText: 'Private catalog page' })
@@ -629,7 +601,9 @@ test('hosted routes scroll behind the floating pill without clipping or blocking
             const capture = async (state: 'rest' | 'scrolled') => {
               if (!process.env.COLAB_CAPTURE_DIR) return;
               await page.screenshot({
-                path: capturePath(`7242-${route.name}-${width}-${theme}-${state}.png`),
+                path: capturePath(
+                  `7242-${route.name === 'gui' || route.name === 'tui' ? 'design-' : ''}${route.name}-${width}-${theme}-${state}.png`,
+                ),
                 animations: 'disabled',
               });
             };

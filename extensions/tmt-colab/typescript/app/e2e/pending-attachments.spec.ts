@@ -1,7 +1,7 @@
 import { moreAction } from '../test/page-actions.js';
 import { expect, test } from '@playwright/test';
 import { mount, openChat, attach, send, actions } from '../test/attachment-page.js';
-import { capturePath } from './captures.js';
+import { reviewScreenshot } from './captures.js';
 const captures = process.env.COLAB_2554_COMPOSER_CAPTURE_DIR;
 for (const surface of ['chat', 'thread'] as const)
   for (const width of [1440, 390])
@@ -179,14 +179,14 @@ for (const width of [1440, 390])
       await expect(tray).toHaveCount(0);
       const empty = await editorInset();
       expect(Math.abs(empty.gap - empty.padding)).toBeLessThanOrEqual(0.5);
-      await page.screenshot({ path: capturePath(`chat-composer-empty-${width}-${scheme}.png`) });
+      await reviewScreenshot(page, `chat-composer-empty-${width}-${scheme}.png`);
       await attach(page, [
         { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('Notes') },
       ]);
       await expect(tray).toBeVisible();
       await expect(tray.getByTestId('attachment-chip')).toHaveCount(1);
       expect((await editorInset()).gap).toBeGreaterThan(empty.gap);
-      await page.screenshot({ path: capturePath(`chat-composer-one-file-${width}-${scheme}.png`) });
+      await reviewScreenshot(page, `chat-composer-one-file-${width}-${scheme}.png`);
       await tray.getByRole('button', { name: 'Remove notes.txt', exact: true }).click();
       await expect(tray).toHaveCount(0);
       expect(await editorInset()).toEqual(empty);

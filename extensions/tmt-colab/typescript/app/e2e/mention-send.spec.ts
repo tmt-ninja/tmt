@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { messageSendCopy } from '../src/message-send-refusal.js';
-import { capturePath } from './captures.js';
+import { captureForReview, capturePath } from './captures.js';
 import { destination, id } from '../test/ask-fixtures.js';
 /** Pages of tests whose cases run as steps, each case with one load. */
 const stepped = new WeakSet<Page>();
@@ -238,6 +238,7 @@ test('comment write failure retains draft and prepares no Ask; preparation failu
   await expect(page.getByRole('alert')).toContainText('Not sent. Your draft is kept; try again.');
   // Failure notices in the composer's slot, in the danger tone (#5911).
   const capture = async (state: string) => {
+    if (!captureForReview) return;
     for (const theme of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme: theme });
       await page

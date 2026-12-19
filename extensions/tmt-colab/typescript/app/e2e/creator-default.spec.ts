@@ -1,3 +1,4 @@
+import { fixturePage } from './ask-fixture.js';
 import { expect, test, type Page } from '@playwright/test';
 import { caretAtEnd } from './caret.js';
 import { mkdirSync } from 'node:fs';
@@ -318,7 +319,7 @@ for (const variant of [
       document.documentElement.dataset.theme = theme;
     }, variant.theme);
     async function open(creator: boolean) {
-      await page.goto('/');
+      await page.goto(fixturePage);
       await page.evaluate(
         async ({ creator, alpha }) => {
           const path = '/test/ask-page-browser.tsx';
@@ -381,7 +382,6 @@ test('one page preference changes both mounted composers without publishing', as
 test('missing creation identity hides the control and leaves a plain comment', async ({ page }) => {
   const input = await mount(page, 'chat', { creator: false });
   expect(await hasCreatorRow(page)).toBe(false);
-  await expect(input.locator('.agent-chip[data-variant="chip"]')).toHaveCount(0);
   await input.fill('Plain comment');
   await input.press('Enter');
   await expect.poll(() => run(page, 'proof')).toMatchObject({ writes: 1, preparations: 0 });

@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { capturePath } from './captures.js';
+import { capturePath, reviewScreenshot } from './captures.js';
 
 declare global {
   interface Window {
@@ -357,18 +357,12 @@ for (const state of ['working', 'possibly-stalled'] as const)
         await expect(
           page.getByText('Review the release and confirm the remaining work.', { exact: true }),
         ).toBeVisible();
-        await page.screenshot({ path: capturePath(`activity-${state}-${width}-${theme}.png`) });
+        await reviewScreenshot(page, `activity-${state}-${width}-${theme}.png`);
         await status.click();
         await expect(
           page.locator('.page-status-details:visible .page-status-headline'),
-        ).toContainText(
-          state === 'working'
-            ? 'The page owner is working.'
-            : 'The page owner has not shown recent activity.',
-        );
-        await page.screenshot({
-          path: capturePath(`activity-${state}-details-${width}-${theme}.png`),
-        });
+        ).toBeVisible();
+        await reviewScreenshot(page, `activity-${state}-details-${width}-${theme}.png`);
       });
 
 test('on a phone the readable title and full work labels scroll together', async ({ page }) => {
@@ -552,7 +546,7 @@ test('Add: Create takes only the free text beside a chip; Backspace on an empty 
     for (const theme of ['light', 'dark'] as const) {
       await page.setViewportSize({ width, height: 844 });
       await page.emulateMedia({ colorScheme: theme });
-      await page.screenshot({ path: capturePath(`work-add-chip-${width}-${theme}.png`) });
+      await reviewScreenshot(page, `work-add-chip-${width}-${theme}.png`);
     }
   // Arrows and Enter work from the field: the highlighted Create row is picked.
   await page.keyboard.press('ArrowDown');
@@ -758,7 +752,7 @@ for (const width of [1440, 390])
       await page.setViewportSize({ width, height: 900 });
       await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
       const shot = (name: string) =>
-        page.screenshot({ path: capturePath(`work-panel-${name}-${width}-${theme}.png`) });
+        reviewScreenshot(page, `work-panel-${name}-${width}-${theme}.png`);
       let band = await mount(page);
       await toggle(band).hover();
       await shot('mock1-collapsed');

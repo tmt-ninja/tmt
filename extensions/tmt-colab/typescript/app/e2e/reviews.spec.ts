@@ -1,41 +1,10 @@
+import { fixturePage, resetAskPage, runAsk as run } from './ask-fixture.js';
 import { pendingDot } from '../test/page-actions.js';
 import { expect, test, type Page } from '@playwright/test';
-import { capturePath } from './captures.js';
+import { reviewScreenshot } from './captures.js';
 import { expectAnswered } from './question-line.js';
 import { chooseTheme } from '../test/shell-menu.js';
 
-/** Pages of tests whose cases run as steps, each case with one load. */
-const stepped = new WeakSet<Page>();
-/** Loads the app, or in a stepped test after its first case, resets the loaded page for the next
- * fixture mount. */
-async function load(page: Page) {
-  // A test that runs its cases as steps loads the page once; each case's fixture mount then replaces the
-  // fixture's root, router and Remote double in place, with what a new tab would have: no stored
-  // records (local, session or device storage), no selection or hover, no explicit theme, at the
-  // top. Fixture module state the remount does not replace is listed in the PR (#7705).
-  if (stepped.has(page) && page.url() !== 'about:blank') {
-    await page.mouse.move(0, 0);
-    await page.evaluate(async () => {
-      localStorage.clear();
-      sessionStorage.clear();
-      await new Promise<void>((resolve, reject) => {
-        const request = indexedDB.deleteDatabase('tmt-colab');
-        request.onsuccess = () => resolve();
-        request.onerror = () => reject(request.error);
-      });
-      getSelection()?.removeAllRanges();
-      window.scrollTo(0, 0);
-      delete document.documentElement.dataset.theme;
-    });
-  } else await page.goto('/');
-}
-const fixture = '/test/ask-page-browser.tsx';
-async function run(page: Page, method: string, argument?: unknown) {
-  return page.evaluate(
-    async ({ fixture, method, argument }) => (await import(fixture))[method](argument),
-    { fixture, method, argument },
-  );
-}
 const frame = (page: Page) => page.frameLocator('#ask-page-fixture iframe');
 const section = (page: Page, index = 1) =>
   frame(page)
@@ -79,7 +48,7 @@ async function reviewLayout(page: Page) {
 }
 
 async function mount(page: Page, options = {}) {
-  await page.goto('/');
+  await page.goto(fixturePage);
   await run(page, 'mount');
   await run(page, 'review', options);
   await expect(page.locator('[data-inline-review]').first()).not.toHaveAttribute('data-detached');
@@ -264,7 +233,7 @@ test('an agent resolving the thread does not close the section; Confirm reopens,
 });
 
 test('page HTML cannot close a section, count or draw controls', async ({ page }) => {
-  await page.goto('/');
+  await page.goto(fixturePage);
   await run(page, 'mount');
   await run(page, 'review', { forged: true });
   const card = page.locator('.review-card').first();
@@ -281,7 +250,7 @@ test('page HTML cannot close a section, count or draw controls', async ({ page }
 });
 
 test('duplicate and nested sections supply no controls', async ({ page }) => {
-  await page.goto('/');
+  await page.goto(fixturePage);
   await run(page, 'mount');
   await run(page, 'review', { placement: 'duplicate' });
   await expect(page.locator('.review-card')).toHaveCount(0);
@@ -400,7 +369,7 @@ test('a group inside a section closes it only when every question is answered', 
 });
 
 test('the controls wait for the asking agent to resolve, then name it', async ({ page }) => {
-  await page.goto('/');
+  await page.goto(fixturePage);
   await run(page, 'mount', { holdQuestionDirectory: true });
   await run(page, 'review');
   const card = page.locator('.review-card').first();
@@ -468,7 +437,6 @@ test('section look at each width, theme and page theme: three states, no overflo
   page,
 }, testInfo) => {
   test.setTimeout(8 * 30_000);
-  stepped.add(page);
   for (const [width, theme] of [
     [1440, 'light'],
     [1440, 'dark'],
@@ -478,7 +446,7 @@ test('section look at each width, theme and page theme: three states, no overflo
     for (const darkPage of [false, true]) {
       await test.step(`${width} ${theme} page-${darkPage ? 'dark' : 'light'}`, async () => {
         await page.setViewportSize({ width, height: 1100 });
-        await load(page);
+        await resetAskPage(page);
         await run(page, 'mount', { statusAgents: true });
         await run(page, 'review', { sections: 3, darkPage });
         await chooseTheme(page.locator('#ask-page-fixture'), theme === 'dark' ? 'Dark' : 'Light');
@@ -587,12 +555,11 @@ test('section look at each width, theme and page theme: three states, no overflo
         // Faded, not hidden: the closed content stays at least large-text readable.
         expect(contrast).toBeGreaterThanOrEqual(3);
         await expect(closed.getByText('Content of section 3.')).toBeVisible();
-        await page.screenshot({
-          fullPage: true,
-          path: capturePath(
-            `review-sections-${width}-${theme}-page-${darkPage ? 'dark' : 'light'}.png`,
-          ),
-        });
+        await reviewScreenshot(
+          page,
+          `review-sections-${width}-${theme}-page-${darkPage ? 'dark' : 'light'}.png`,
+          { fullPage: true },
+        );
       });
     }
   }
@@ -601,7 +568,7 @@ test('section look at each width, theme and page theme: three states, no overflo
 test('Confirm tells the asking agent once; Reopen and a change request send no status notice', async ({
   page,
 }) => {
-  await page.goto('/');
+  await page.goto(fixturePage);
   await run(page, 'mount', { statusAgents: true });
   await run(page, 'review');
   const card = page.locator('.review-card').first();
@@ -668,7 +635,7 @@ test('a Reopen result that arrives after the page changed never reaches the next
 test('a page with no Ask facade lets a reader confirm with the comment staying on the page', async ({
   page,
 }) => {
-  await page.goto('/');
+  await page.goto(fixturePage);
   await run(page, 'mount', { commentOnly: true });
   await run(page, 'review');
   const card = page.locator('.review-card').first();

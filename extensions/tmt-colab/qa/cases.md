@@ -236,3 +236,88 @@ IDs are never reused. A removed case leaves a gap.
 - **Expected:** Back preserves the name. Suggestions and proposer names show markup as text.
   The confirmation names the package and host and explains any draft runtime change. Published
   versions keep their runtime. No package downloads before approval or on decline.
+
+## Hosted navigation and Work
+
+### QA-019 Read and scroll under the floating menu
+
+- **Kind:** visual
+- **Severity:** high
+- **Steps:**
+  1. Open a page, Work list, Pages, To-dos, Digest, Remote and both built-in Design systems
+     through the same paired browser. Compare light and dark at 1440 and 390 px.
+  2. Scroll a populated list behind the menu. Try the content next to it and the menu itself.
+  3. In Work, scroll with the keyboard, tab to search, open a row and go Back.
+- **Expected:** Titles start below the menu. A long title wraps clear of its tools. The menu
+  stays usable and does not intercept neighbouring controls. The list scrolls independently,
+  search has a visible focus indicator and Back restores the exact position.
+
+### QA-020 Search across applications
+
+- **Kind:** functional
+- **Severity:** medium
+- **Steps:**
+  1. Open search from Digest with Work pages available. Compare it with search inside Work.
+  2. Have a provider add or withdraw results while search is open. Repeat with a custom prompt.
+  3. Move across groups with the keyboard, open a result and return.
+- **Expected:** Navigation, Work and Digest follow their configured order. Unavailable groups
+  disappear. The default prompt tracks providers and a custom prompt stays intact. Only one
+  result is active. Page search shows one icon per active page and hints for the keyboard.
+
+### QA-021 Read team totals and restore saved project views
+
+- **Kind:** functional
+- **Severity:** medium
+- **Steps:**
+  1. Open Work with saved project pins. Follow the shortcuts, then reopen with different pins.
+  2. In Team, compare the summary with the work of each lead and their members. Expand a squad.
+  3. Check details on a page with an active owner and another with no recent activity.
+- **Expected:** Explicit pins become shortcuts once in the original order. Each opens the right
+  project. Team includes work across projects and counts each descendant once. Waiting counts,
+  progress and the explanation of the owner's activity agree with the work shown.
+
+### QA-022 Identify settings and choose a template
+
+- **Kind:** functional
+- **Severity:** medium
+- **Steps:**
+  1. Compare the read-only example values in Settings with a source reporting current values.
+  2. Open Templates, filter by source and use a space template. Change the default and return.
+- **Expected:** Examples are labelled and never presented as current settings. The default is
+  first, space templates name their authors and the chosen template opens in New page.
+
+## Conversation and decisions
+
+### QA-023 Identify the sender and recipients
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. Compare an idle and a working agent in a sentence, a list and beside an avatar.
+  2. Start Chat on a page without a creator. Send without a login name and dismiss the notice.
+  3. Compare a name already used by an agent and a Remote that omits sender information.
+- **Expected:** Agent names and working cues remain clear. No recipient is invented. Missing
+  identity shows the command as code, a collision explains the chosen name, and an older
+  Remote adds no notice. Dismissal lasts for the page session.
+
+### QA-024 Check discussion and question permissions
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. Open another writer's thread as an owner member, a read-only member and while blocked.
+  2. Compare Questions and reader Info after a question is answered, renamed, handled or
+     removed from the source. Include a verified answer with bold text and inline code.
+- **Expected:** Only an admitted member can resolve. Status and assignment match the discussion.
+  Verified answers retain their formatting. Removed questions are labelled and never create
+  a target on the page.
+
+### QA-025 Respond to a terminal request in Chat
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. In a private test session, compare a waiting request on the owner's and a non-owner's device.
+  2. Decline one request, let another expire and check the result on a second owner device.
+- **Expected:** Only the owner sees the sender, exact line, destination and remaining time.
+  Each request settles once. Expired requests show their outcome without answer buttons.

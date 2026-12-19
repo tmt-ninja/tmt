@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from 'react';
-import { expect, test, vi } from 'vite-plus/test';
+import { expect, test, vi, onTestFinished } from 'vite-plus/test';
 import { mountList as mount } from './page-component.js';
 
 vi.mock('../src/design-system.js', () => ({}));
@@ -145,5 +145,43 @@ test('stage tabs count only their own pages in display order', async () => {
     'In progress, 2',
     'Done, 1',
     'Archived, 1',
+  ]);
+});
+
+test('the Team tree rolls up all projects and labels the two top-level teams', async () => {
+  const app = await mount('team', '/?view=team');
+  expect(app.querySelector('[role="group"][aria-label="Project"]')).toBeNull();
+  const tree = app.querySelector('[data-team-tree]')!;
+  const cards = tree.querySelector('[aria-label="Team"]')!;
+  expect(cards.textContent).toContain('2 questions');
+  expect(cards.textContent).toContain('56%');
+  const rows = Array.from(tree.querySelectorAll('.team-work-row'));
+  expect(rows.map((row) => row.querySelector('.team-work-name > a')?.textContent)).toEqual([
+    'tmt-gui',
+    'tmt-core',
+  ]);
+  expect(rows.map((row) => row.querySelector('.team-work-needs')?.textContent)).toEqual([
+    'Needs you 2',
+    '',
+  ]);
+});
+
+test('the mounted list stores explicit pins as ordered project shortcuts', async () => {
+  const { pageListSpace } = await import('./page-list-browser.js');
+  const key = 'tmt-colab-shortcuts-v1:' + pageListSpace;
+  const original = localStorage.getItem(key);
+  localStorage.removeItem(key);
+  onTestFinished(() => {
+    if (original === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, original);
+  });
+  await mount('stages', '/work/list', ['ops', 'design']);
+  const migrated = JSON.parse(localStorage.getItem(key)!);
+  expect(migrated.migrated).toBe(true);
+  expect(
+    migrated.items.map((item: { name: string; search: unknown }) => [item.name, item.search]),
+  ).toEqual([
+    ['ops', { project: ['ops'] }],
+    ['design', { project: ['design'] }],
   ]);
 });
