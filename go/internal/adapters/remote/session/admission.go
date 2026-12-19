@@ -315,6 +315,12 @@ func messagePolicy(action BindingAction, grant remoteprotocol.Grant, envelope re
 	if !action.matches(envelope) {
 		return "REMOTE_INPUT_INVALID", "Route and signed operation disagree."
 	}
+	if remoteprotocol.NetworkOrigin(grant.Origin) {
+		if action == Append && (envelope.Operation == "network.invite" || envelope.Operation == "network.status" || envelope.Operation == "network.revoke") {
+			return "", ""
+		}
+		return "REMOTE_SCOPE_DENIED", "Network members have no Core scopes."
+	}
 	operation, ok := remoteprotocol.LookupOperation(envelope.Operation)
 	if !ok {
 		return "REMOTE_INPUT_INVALID", "Operation is not remotely callable."

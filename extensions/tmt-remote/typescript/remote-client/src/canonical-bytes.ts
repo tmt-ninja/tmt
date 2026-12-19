@@ -88,20 +88,29 @@ function binary(value: Uint8Array, length: number): Uint8Array {
 }
 
 const addonOrigin = (value: string): boolean => value.length === 51 && ADDON_ORIGIN.test(value);
-function doorOrigin(value: string): boolean {
+function doorOrigin(value: string, address?: string): boolean {
+  if (value.startsWith('https://')) {
+    try {
+      const url = new URL(value);
+      return address?.split('/r/')[0] === value && url.origin === value && value.length <= 128;
+    } catch {
+      return false;
+    }
+  }
   const port = DOOR_ORIGIN.exec(value)?.[1];
   return port !== undefined && Number(port) <= 65535;
 }
 
-function origin(value: string): void {
+function origin(value: string, address?: string): void {
   requireValue(
-    text(value).length <= 128 && (value === 'cli' || addonOrigin(value) || doorOrigin(value)),
+    text(value).length <= 128 &&
+      (value === 'cli' || addonOrigin(value) || doorOrigin(value, address)),
     'origin',
   );
 }
 
 /** Hash the exact supplied payload bytes, without parsing or reserializing them. */
-export async function envelopeSigningBytes(value: Envelope): Promise<Uint8Array> {
+export async function envelopeSigningBytes(value: Envelope, address?: string): Promise<Uint8Array> {
   requireValue(value.version === 1 && value.profile === 'local-v1', 'envelope profile/version');
   requireValue(['request', 'response', 'control'].includes(value.kind), 'envelope kind');
   for (const id of [value.id, value.machineId, value.windowId, value.clientId]) uuid(id);
@@ -135,7 +144,7 @@ export async function envelopeSigningBytes(value: Envelope): Promise<Uint8Array>
     requireValue(value.sequence !== '0', 'normal sequence');
   }
   requireValue(Number.isSafeInteger(value.timestampMs) && value.timestampMs >= 0, 'timestampMs');
-  origin(value.origin);
+  origin(value.origin, address);
   requireValue(text(value.operation).length > 0, 'operation');
   requireValue(value.payload instanceof Uint8Array, 'payload bytes');
   // Snapshot all caller-owned data before the asynchronous hash boundary (including Buffers).
@@ -161,14 +170,16 @@ export async function envelopeSigningBytes(value: Envelope): Promise<Uint8Array>
 }
 
 /** Encode a decoded enrollment candidate; no key validity, proof or authority is established. */
-export function enrollmentSigningBytes(value: Enrollment): Uint8Array {
+export function enrollmentSigningBytes(value: Enrollment, address?: string): Uint8Array {
   requireValue(value.profile === 'local-v1', 'enrollment profile');
   for (const id of [value.machineId, value.windowId, value.offerId]) uuid(id);
-  origin(value.origin);
+  origin(value.origin, address);
   requireValue(
     (value.kind === 'addon' && addonOrigin(value.origin)) ||
-      (value.kind === 'browser' && doorOrigin(value.origin)) ||
-      (value.kind === 'cli' && value.origin === 'cli'),
+      (value.kind === 'browser' && doorOrigin(value.origin, address)) ||
+      (value.kind === 'cli' &&
+        (value.origin === 'cli' ||
+          (value.origin.startsWith('https://') && doorOrigin(value.origin, address)))),
     'kind/origin',
   );
   const name = text(value.name);

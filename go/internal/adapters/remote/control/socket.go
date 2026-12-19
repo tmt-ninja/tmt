@@ -48,6 +48,7 @@ type RestartView struct {
 type Config struct {
 	Origin, Prefix string
 	Pairing        *pairing.Service
+	Invites        *pairing.Invites
 	Sessions       *session.Sessions
 	Devices        *operations.Devices
 	Approval       *operations.Approval

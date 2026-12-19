@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/objecthub"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/remotestore"
 	"github.com/tmt-ninja/tmt/go/internal/remoteprotocol"
 )
 
@@ -23,6 +24,10 @@ func (s *Server) handle(c *net.UnixConn) {
 		return
 	}
 	ctx := context.Background()
+	if s.cfg.Invites != nil && (d.text("op") == "pair" || d.text("op") == "auto-pair") {
+		respond(c, nil, invalid())
+		return
+	}
 	switch d.text("op") {
 	case "pair":
 		s.manual(ctx, c, r)
@@ -41,6 +46,23 @@ func (s *Server) handle(c *net.UnixConn) {
 func (s *Server) dispatch(ctx context.Context, d document) (any, error) {
 	cfg := s.cfg
 	switch op := d.text("op"); op {
+	case "network.invite":
+		if cfg.Invites == nil || !d.only("op", "input") {
+			return nil, invalid()
+		}
+		var input remotestore.InviteRequest
+		if json.Unmarshal(d["input"], &input, json.RejectUnknownMembers(true)) != nil {
+			return nil, invalid()
+		}
+		return cfg.Invites.Issue(ctx, nil, input)
+	case "network.confirm":
+		if cfg.Invites == nil || !d.only("op", "inviteId", "words") {
+			return nil, invalid()
+		}
+		if err := cfg.Invites.Confirm(ctx, d.text("inviteId"), d.text("words")); err != nil {
+			return nil, err
+		}
+		return row{"confirmed": true}, nil
 	case "stop":
 		if d.only("op") {
 			cfg.Stop.Store(true)
@@ -53,10 +75,16 @@ func (s *Server) dispatch(ctx context.Context, d document) (any, error) {
 		cfg.Pairing.CancelAutomatic(d.text("offerId"))
 		return row{"cancelled": true}, nil
 	case "restart-snapshot":
+		if cfg.Invites != nil {
+			return nil, invalid()
+		}
 		if cfg.Restart != nil && d.only("op") {
 			return row{"background": cfg.Restart.Background, "windowId": cfg.Pairing.WindowID(), "origin": cfg.Origin, "path": cfg.Prefix, "registrations": cfg.Restart.Registrations}, nil
 		}
 	case "restart-stop":
+		if cfg.Invites != nil {
+			return nil, invalid()
+		}
 		return s.restart(ctx, d)
 	case "diagnostics":
 		var ms uint64
@@ -68,6 +96,10 @@ func (s *Server) dispatch(ctx context.Context, d document) (any, error) {
 		}
 	case "status":
 		v := row{"running": true, "origin": cfg.Origin, "path": cfg.Prefix}
+		if cfg.Invites != nil {
+			v["origins"] = []string{cfg.Origin}
+			v["windowId"] = cfg.Pairing.WindowID()
+		}
 		switch {
 		case d.only("op"):
 			return v, nil

@@ -505,3 +505,37 @@ func TestLoopbackMissingTalkBeforeOperationOwnership(t *testing.T) {
 		})
 	}
 }
+
+// Exercise the shared transport against the fixture mount. The public
+// network binding keeps Colab disabled until GUI approves page-role changes.
+func TestNetworkMemberRevocationClosesMountedTransport(t *testing.T) {
+	ctx := t.Context()
+	h := loopback(t, "browser", 0)
+	tab := h.tab()
+	conn := h.attach(tab)
+	member, err := h.store.ResolveMember(ctx, h.grant.ClientID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	devices := NewDevices(h.sessions, nil)
+	deadline := time.Now().Add(time.Second)
+	_, err = devices.Terminal(ctx, func(s *remotestore.Store) (remotestore.Change, error) {
+		return s.TerminalMember(ctx, member.Target(), "revoke", "", false)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.SetReadDeadline(deadline); err != nil {
+		t.Fatal(err)
+	}
+	var b [1]byte
+	if n, err := conn.Read(b[:]); n != 0 || err != io.EOF || time.Now().After(deadline) {
+		t.Fatalf("member tunnel still open: %d %v", n, err)
+	}
+	if !tab.state.Ended() {
+		t.Fatal("session did not end")
+	}
+	if _, ok := h.sessions.Context(ctx, &tab.cookie); ok {
+		t.Fatal("cookie survived member revocation")
+	}
+}

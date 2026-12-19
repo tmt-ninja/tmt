@@ -71,6 +71,12 @@ func designated(tx *sql.Tx) (string, error) {
 }
 
 func designate(ctx context.Context, tx *sql.Tx, g remoteprotocol.Grant, origin string, now uint64) error {
+	if remoteprotocol.NetworkOrigin(origin) {
+		m, err := memberOf(ctx, tx, g.ClientID)
+		if err != nil || m.Role != "owner" || m.RevokedAtMs != nil {
+			return denied()
+		}
+	}
 	if g.Kind != "browser" || g.Origin != origin || !g.LiveAt(now) {
 		return invalidManagement()
 	}
@@ -221,6 +227,21 @@ func personEffect(ctx context.Context, tx *sql.Tx, m Member, action, name string
 			}
 		}
 		c.Clients = ids
+		children, err := idsIn(tx, "SELECT n.member_id FROM network_members n JOIN members m USING(member_id,remote_id) WHERE n.owner_member_id=? AND m.revoked_at_ms IS NULL", m.MemberID)
+		if err != nil {
+			return c, err
+		}
+		for _, child := range children {
+			agent, err := personIn(tx, m.RemoteID, child)
+			if err != nil {
+				return c, err
+			}
+			change, err := personEffect(ctx, tx, agent, "revoke", "", false, now)
+			if err != nil {
+				return c, err
+			}
+			c.Clients = append(c.Clients, change.Clients...)
+		}
 		if err := one(tx, "UPDATE members SET revoked_at_ms=?,sending_enabled=0 WHERE remote_id=? AND member_id=?", now, m.RemoteID, m.MemberID); err != nil {
 			return c, err
 		}

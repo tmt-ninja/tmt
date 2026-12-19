@@ -74,7 +74,7 @@ func insertMemberMapping(ctx context.Context, tx *sql.Tx, machineID string, gran
 func syncMemberDesignation(ctx context.Context, tx *sql.Tx) error {
 	// A role reflects the owner designation; the role itself grants no authority.
 	if _, err := tx.ExecContext(ctx, `UPDATE members SET role='user',revision=revision+1
-		WHERE role='owner' AND NOT EXISTS(
+		WHERE role='owner' AND NOT EXISTS(SELECT 1 FROM network_members n WHERE n.member_id=members.member_id) AND NOT EXISTS(
 			SELECT 1 FROM member_machines mm
 			JOIN settings_designation d ON d.client_id=mm.client_id
 			JOIN machine m ON m.singleton=d.singleton

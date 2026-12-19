@@ -117,7 +117,7 @@ export class DeviceKey {
 /** The public current-offer descriptor printed by `tmt remote pair` and served by the door. */
 export interface Descriptor {
   profile: 'local-v1';
-  binding: 'loopback-http';
+  binding: 'loopback-http' | 'network-https';
   machineId: string;
   windowId: string;
   offerId: string;
@@ -137,9 +137,10 @@ const DESCRIPTOR_FIELDS = [
 function pairingUrl(link: string): URL {
   const url = new URL(link);
   requireValue(
-    url.protocol === 'http:' &&
+    ((url.protocol === 'http:' &&
       url.hostname === '127.0.0.1' &&
-      url.pathname === '/remote/pair' &&
+      url.pathname === '/remote/pair') ||
+      (url.protocol === 'https:' && /^\/r\/[a-z2-7]{16}\/join$/.test(url.pathname))) &&
       url.search === '' &&
       url.username === '' &&
       url.password === '' &&
@@ -153,7 +154,7 @@ function pairingUrl(link: string): URL {
 export function parseLink(
   link: string,
   value: unknown,
-): { descriptor: Descriptor; code: Uint8Array } {
+): { descriptor: Descriptor; code: Uint8Array; secret?: string } {
   const url = pairingUrl(link);
   requireValue(
     value !== null && typeof value === 'object' && !Array.isArray(value),
@@ -164,7 +165,10 @@ export function parseLink(
     Object.keys(descriptor).length === DESCRIPTOR_FIELDS.length &&
       DESCRIPTOR_FIELDS.every((field) => typeof descriptor[field] === 'string') &&
       descriptor.profile === 'local-v1' &&
-      descriptor.binding === 'loopback-http' &&
+      (url.protocol === 'https:'
+        ? descriptor.binding === 'network-https' &&
+          descriptor.address === url.origin + url.pathname.slice(0, -5)
+        : descriptor.binding === 'loopback-http') &&
       ['machineId', 'windowId', 'offerId'].every((id) => UUID.test(descriptor[id] as string)) &&
       HEX16.test(descriptor.serverChallenge as string) &&
       (descriptor.address as string).startsWith(`${url.origin}/r/`) &&
@@ -173,12 +177,24 @@ export function parseLink(
   );
   return { descriptor: descriptor as unknown as Descriptor, code: pairingCode(url.hash.slice(1)) };
 }
-/** Fetch only the public offer; the code never enters a request URL or body here. */
+/** Loopback fetches a public offer. HTTPS exchanges the fragment only in a same-origin POST. */
 export async function resolveLink(
   link: string,
   network: typeof fetch = fetch,
 ): Promise<ReturnType<typeof parseLink>> {
   const url = pairingUrl(link);
+  if (url.protocol === 'https:') {
+    const secret = url.hash.slice(1);
+    const reply = await network(url.origin + url.pathname.slice(0, -5) + '/pair', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'omit',
+      redirect: 'error',
+      body: JSON.stringify({ secret }),
+    });
+    requireValue(reply.status === 200, 'network invitation');
+    return { ...parseLink(link, await reply.json()), secret };
+  }
   const response = await network(`${url.origin}/sdk/pair-offer`, { cache: 'no-store' });
   requireValue(response.status === 200, 'pairing offer');
   return parseLink(link, await response.json());
@@ -193,6 +209,7 @@ export async function resolveAutomaticLink(
   requireValue(/^#auto=[A-Z2-7]{26}$/.test(launch.hash), 'automatic pairing link');
   launch.hash = launch.hash.slice(6);
   const url = pairingUrl(launch.href);
+  requireValue(url.protocol === 'http:', 'local automatic offer');
   const response = await network(`${url.origin}/sdk/pair-offer`, {
     cache: 'no-store',
     redirect: 'error',
@@ -241,6 +258,7 @@ export interface Paired {
   grantRevision: number;
 }
 export interface PairOptions {
+  secret?: string;
   descriptor: Descriptor;
   code: Uint8Array;
   key: DeviceKey;
@@ -259,18 +277,21 @@ async function enrollmentRequest(
   const { descriptor, code, key } = options;
   const publicKey = key.publicKey();
   const clientNonce = random(16);
-  const enrollment = enrollmentSigningBytes({
-    profile: 'local-v1',
-    machineId: descriptor.machineId,
-    windowId: descriptor.windowId,
-    offerId: descriptor.offerId,
-    serverChallenge: fromHex(descriptor.serverChallenge),
-    clientNonce,
-    kind: options.kind,
-    origin: options.origin,
-    name: options.name,
-    publicKey,
-  });
+  const enrollment = enrollmentSigningBytes(
+    {
+      profile: 'local-v1',
+      machineId: descriptor.machineId,
+      windowId: descriptor.windowId,
+      offerId: descriptor.offerId,
+      serverChallenge: fromHex(descriptor.serverChallenge),
+      clientNonce,
+      kind: options.kind,
+      origin: options.origin,
+      name: options.name,
+      publicKey,
+    },
+    descriptor.binding === 'network-https' ? descriptor.address : undefined,
+  );
   const mac = await hmac(code, enrollment);
   const signature = await key.sign(
     cancel
@@ -322,7 +343,11 @@ export async function pair(options: PairOptions): Promise<Paired> {
     const response = await send(`${descriptor.address}/pair`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body,
+      body:
+        descriptor.binding === 'network-https'
+          ? JSON.stringify({ secret: options.secret, candidate: JSON.parse(body) })
+          : body,
+      redirect: 'error',
       signal: options.signal,
     });
     if (response.status === 202 && Date.now() < deadline) continue;
@@ -367,6 +392,17 @@ function accept(
       grant.disabled === false,
     'receipt',
   );
+  if (descriptor.binding === 'network-https') {
+    requireValue(
+      Array.isArray(grant.scopes) &&
+        grant.scopes.length === 1 &&
+        grant.scopes[0] === 'ext.use' &&
+        Array.isArray(grant.agents) &&
+        grant.agents.length === 0 &&
+        Number.isSafeInteger(grant.expiresAtMs),
+      'network grant',
+    );
+  }
   return {
     clientId: grant.clientId,
     machineId: descriptor.machineId,
@@ -412,7 +448,10 @@ export async function openSession(
     operation: 'session.open',
   };
   const signature = await key.sign(
-    await envelopeSigningBytes({ version: 1, profile: 'local-v1', ...control, payload }),
+    await envelopeSigningBytes(
+      { version: 1, profile: 'local-v1', ...control, payload },
+      paired.address,
+    ),
   );
   const response = await send(`${paired.address}/append`, {
     method: 'POST',

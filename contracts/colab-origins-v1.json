@@ -8,6 +8,10 @@
     "http://127.0.0.1:<otherPort>",
     "http://192.168.1.20:<port>"
   ],
+  "network": {
+    "origin": "https://door.example:8443",
+    "outsideOrigins": ["null", "https://other.example:8443", "https://door.example", "http://door.example:8443", "https://door.example:443"]
+  },
   "pagePaths": {
     "accepted": [
       {

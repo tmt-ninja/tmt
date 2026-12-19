@@ -163,6 +163,9 @@ func writeLocal[T any](ctx context.Context, s *Store, action func(*sql.Tx, uint6
 }
 
 func setScope(tx *sql.Tx, g remoteprotocol.Grant, enabled bool) (bool, error) {
+	if enabled && remoteprotocol.NetworkOrigin(g.Origin) {
+		return false, denied()
+	}
 	if slices.Contains(g.Scopes, "talk") == enabled {
 		return false, nil
 	}
@@ -230,7 +233,11 @@ func revokeIn(ctx context.Context, tx *sql.Tx, id string, now uint64) error {
  WHERE mm.remote_id=? AND mm.member_id=? AND g.disabled=0)`, m.RemoteID, m.MemberID).Scan(&live); err != nil {
 		return err
 	}
-	if !live && m.RevokedAtMs == nil {
+	network, err := networkMember(tx, m.MemberID)
+	if err != nil {
+		return err
+	}
+	if !live && m.RevokedAtMs == nil && !network {
 		if err := one(tx, "UPDATE members SET revoked_at_ms=?,sending_enabled=0 WHERE remote_id=? AND member_id=?", now, m.RemoteID, m.MemberID); err != nil {
 			return err
 		}

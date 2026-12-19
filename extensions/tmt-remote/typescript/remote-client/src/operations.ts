@@ -578,7 +578,7 @@ async function attempt<T>(
           operation,
         };
         const signature = await channel.key.sign(
-          await envelopeSigningBytes({ ...envelope, payload }),
+          await envelopeSigningBytes({ ...envelope, payload }, channel.paired.address),
         );
         if (abort.signal.aborted) throw new Error('Abandoned signing.');
         published = true;

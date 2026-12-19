@@ -26,7 +26,8 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			return err
 		}
 	}
-	return nil
+	_, err = db.ExecContext(ctx, networkSchema)
+	return err
 }
 
 func migrationCount(ctx context.Context, db *sql.DB) (int, error) {
@@ -75,7 +76,9 @@ func applyMigration(ctx context.Context, db *sql.DB, index int) error {
 	case "short_route_prefix":
 		err = shortenRoutePrefix(ctx, tx)
 	case "members":
-		err = migrateMembers(ctx, tx)
+		if _, err = tx.ExecContext(ctx, networkSchema); err == nil {
+			err = migrateMembers(ctx, tx)
+		}
 	}
 	if err != nil {
 		return err

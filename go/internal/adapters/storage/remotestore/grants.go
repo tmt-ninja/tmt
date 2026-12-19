@@ -113,6 +113,12 @@ func insertGrant(ctx context.Context, tx *sql.Tx, grant remoteprotocol.Grant) er
 	if _, err := tx.ExecContext(ctx, "DELETE FROM settings_designation WHERE public_key=?1", grant.PublicKey[:]); err != nil {
 		return err
 	}
+	if err := insertGrantRow(ctx, tx, grant); err != nil {
+		return err
+	}
+	return mapLocalGrant(ctx, tx, grant)
+}
+func insertGrantRow(ctx context.Context, tx *sql.Tx, grant remoteprotocol.Grant) error {
 	scopes := strings.Join(grant.Scopes, " ")
 	_, err := tx.ExecContext(ctx, "INSERT INTO grants VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
 		grant.ClientID, grant.PublicKey[:], grant.Kind, grant.Origin, grant.Name, grant.Agents, scopes,
@@ -124,12 +130,15 @@ func insertGrant(ctx context.Context, tx *sql.Tx, grant remoteprotocol.Grant) er
 		}
 		return err
 	}
+	return nil
+}
+func mapLocalGrant(ctx context.Context, tx *sql.Tx, grant remoteprotocol.Grant) error {
 	machine, err := machineIn(ctx, tx)
 	if err != nil {
 		return err
 	}
 	if err := insertMemberMapping(ctx, tx, machine.ID, memberGrant{
-		id: grant.ClientID, name: grant.Name, scopes: scopes, issued: int64(grant.IssuedAtMs), disabled: grant.Disabled,
+		id: grant.ClientID, name: grant.Name, scopes: strings.Join(grant.Scopes, " "), issued: int64(grant.IssuedAtMs), disabled: grant.Disabled,
 	}); err != nil {
 		return err
 	}

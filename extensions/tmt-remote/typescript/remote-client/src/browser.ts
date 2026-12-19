@@ -736,7 +736,9 @@ export async function pairingPage(link: string): Promise<void> {
     );
   }
   if (lifetime.signal.aborted) return;
-  const automatic = link.includes('#auto=');
+  const network = new URL(link).protocol === 'https:';
+  if (network && new URL(link).origin !== location.origin) return;
+  const automatic = !network && link.includes('#auto=');
   for (const id of ['pairing-title', 'heading']) {
     const node = element(id);
     if (!manualPairingText.has(node)) manualPairingText.set(node, node.textContent ?? '');
@@ -750,7 +752,15 @@ export async function pairingPage(link: string): Promise<void> {
   button.disabled = true;
   form.hidden = true;
   try {
-    if (await existingPairing(lifetime.signal)) {
+    if (network && (await load())) {
+      showState(
+        status,
+        'blocked',
+        'This browser already has a device for this origin. Open the invitation in a separate browser profile.',
+      );
+      return;
+    }
+    if (!network && (await existingPairing(lifetime.signal))) {
       active(lifetime.signal);
       showState(status, 'paired', 'This browser is already paired.');
       location.replace('/remote/overview');
@@ -780,7 +790,9 @@ export async function pairingPage(link: string): Promise<void> {
     showState(
       status,
       'blocked',
-      'This pairing link is unavailable. Run tmt remote pair again for a new link.',
+      network
+        ? 'This invitation is unavailable. Ask the owner for a new link.'
+        : 'This pairing link is unavailable. Run tmt remote pair again for a new link.',
     );
     return;
   }
@@ -800,7 +812,9 @@ export async function pairingPage(link: string): Promise<void> {
           'blocked',
           error instanceof ReopenSessionError
             ? pairingRecovery(error)
-            : 'Pairing did not complete. Run tmt remote pair again for a new link.',
+            : network
+              ? 'This invitation did not complete. Ask the owner for a new link.'
+              : 'Pairing did not complete. Run tmt remote pair again for a new link.',
         );
       });
     },
@@ -810,7 +824,9 @@ export async function pairingPage(link: string): Promise<void> {
   showState(
     status,
     'waiting',
-    'Name this browser and choose Pair to request terminal confirmation.',
+    network
+      ? 'Name this browser and choose Pair to accept the invitation.'
+      : 'Name this browser and choose Pair to request terminal confirmation.',
   );
   element('state-label').textContent = 'Ready to pair';
   button.disabled = false;
@@ -928,7 +944,7 @@ async function automaticPairingPage(link: string, lifetime: AbortController): Pr
   }
 }
 async function ceremony(
-  { descriptor, code }: ReturnType<typeof parseLink>,
+  { descriptor, code, secret }: ReturnType<typeof parseLink>,
   name: string,
   status: HTMLElement,
   signal: AbortSignal,
@@ -944,11 +960,14 @@ async function ceremony(
   showState(
     status,
     'waiting',
-    'Waiting for confirmation in your terminal. Compare these words and confirm only if they match.',
+    secret
+      ? 'If the owner requested confirmation, compare these words with them.'
+      : 'Waiting for confirmation in your terminal. Compare these words and confirm only if they match.',
   );
   const result = await pair({
     descriptor,
     code,
+    secret,
     key,
     kind: 'browser',
     origin: location.origin,
@@ -974,6 +993,7 @@ async function ceremony(
   }
   signal.throwIfAborted();
   showState(status, 'paired', 'This browser is paired. You can close this page.');
+  if (descriptor.binding === 'network-https') return;
   element('entry-link').hidden = false;
   if (document.activeElement === comparison || document.activeElement === status)
     element('entry-link').querySelector<HTMLAnchorElement>('a')!.focus({ preventScroll: true });

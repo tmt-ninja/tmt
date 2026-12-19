@@ -163,6 +163,9 @@ func (d *Devices) RunEvents(ctx context.Context, deliver func(context.Context, m
 			if ctx.Err() != nil {
 				return
 			}
+			if remoteprotocol.NetworkOrigin(g.Origin) {
+				continue
+			}
 			if !deliver(ctx, deviceEvent(g)) {
 				ack = false
 			}

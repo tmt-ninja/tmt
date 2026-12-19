@@ -29,6 +29,9 @@ func Run(args []string, stdout, stderr *os.File) int {
 		return showHelp(stdout, rootHelp())
 	}
 	word := args[0]
+	if networkCommand(args) && !(len(args) == 2 && (args[1] == "--help" || args[1] == "-h")) {
+		return result(runNetwork(args, stdout, stderr), true, stdout, stderr)
+	}
 	if len(args) == 3 {
 		action := ""
 		if word == "members" && (args[2] == "-h" || args[2] == "--help") {

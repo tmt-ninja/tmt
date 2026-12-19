@@ -48,7 +48,9 @@ func (d *Door) Serve(ctx context.Context, site *Site, server ownerServer, events
 		controlErr = server.Serve(func(work func()) { go work() })
 		cancel()
 	})
-	loops.Go(func() { events(ctx, site.Mounts.DeviceEvent) })
+	if events != nil {
+		loops.Go(func() { events(ctx, site.Mounts.DeviceEvent) })
+	}
 	defer func() {
 		cancel()
 		err := server.Close()

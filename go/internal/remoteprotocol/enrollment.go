@@ -6,6 +6,8 @@ import (
 	"encoding/base32"
 	"encoding/base64"
 	"encoding/hex"
+	"net/netip"
+	"net/url"
 	"strconv"
 	"strings"
 	"unicode"
@@ -35,7 +37,7 @@ func (offer Enrollment) CanonicalBytes() ([]byte, error) {
 	}
 	switch offer.Kind {
 	case "cli":
-		if offer.Origin != "cli" {
+		if offer.Origin != "cli" && !NetworkOrigin(offer.Origin) {
 			return nil, errInvalidBytes
 		}
 	case "browser":
@@ -92,6 +94,9 @@ func canonicalID(value string) bool {
 }
 
 func doorOrigin(value string) bool {
+	if NetworkOrigin(value) {
+		return true
+	}
 	port, matches := strings.CutPrefix(value, "http://127.0.0.1:")
 	if !matches || len(port) == 0 || len(port) > 5 {
 		return false
@@ -183,8 +188,54 @@ func NewID() string {
 	return text[:8] + "-" + text[8:12] + "-" + text[12:16] + "-" + text[16:20] + "-" + text[20:]
 }
 
-// ValidDoorOrigin checks the canonical loopback address in live descriptors.
+// ValidDoorOrigin checks the canonical binding origin in live descriptors.
 func ValidDoorOrigin(s string) bool { return doorOrigin(s) }
 
 // ValidRemoteID checks the UUIDv4 grammar used by remote machines.
 func ValidRemoteID(s string) bool { return remoteID(s) }
+
+// NetworkOrigin admits only the serialized HTTPS origin a browser sends.
+func NetworkOrigin(value string) bool {
+	if !strings.HasPrefix(value, "https://") || len(value) > 128 {
+		return false
+	}
+	u, err := url.Parse(value)
+	if err != nil || u.User != nil || u.Host == "" || value != "https://"+u.Host || strings.ToLower(value) != value {
+		return false
+	}
+	host := u.Hostname()
+	if addr, e := netip.ParseAddr(host); e == nil {
+		if addr.Zone() != "" || addr.String() != host || addr.Is4In6() {
+			return false
+		}
+		if addr.Is6() {
+			host = "[" + host + "]"
+		}
+	} else {
+		if len(host) > 253 {
+			return false
+		}
+		for _, part := range strings.Split(host, ".") {
+			if len(part) == 0 || len(part) > 63 || part[0] == '-' || part[len(part)-1] == '-' {
+				return false
+			}
+			for _, c := range part {
+				if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') {
+					return false
+				}
+			}
+		}
+		last := host[strings.LastIndex(host, ".")+1:]
+		if _, err := strconv.ParseUint(last, 10, 64); err == nil || strings.HasPrefix(last, "0x") {
+			return false
+		}
+	}
+	if p := u.Port(); p != "" {
+		n, e := strconv.ParseUint(p, 10, 16)
+		if e != nil || n == 0 || n == 443 || strconv.Itoa(int(n)) != p {
+			return false
+		}
+		host += ":" + p
+	}
+	return u.Host == host
+}

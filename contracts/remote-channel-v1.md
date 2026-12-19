@@ -27,6 +27,72 @@ The local door pairs a device key to the machine and exact origin. It checks Hos
 authorizes operations with the persisted grant and revalidates effects at the existing fence.
 Revoking a grant ends its sessions. Colab owns its own page, epoch, role and writer checks.
 
+## Transport binding: `network-https`
+
+A door has one binding. Without network configuration it starts on IPv4 loopback.
+To opt in, use `tmt remote serve --listen <ip:port> --public-origin <https-origin>`
+with one TLS mode. The origin is a single canonical HTTPS origin with no path,
+credentials, query, fragment or explicit default port.
+
+- `--tls direct --tls-cert <path> --tls-key <path>` requires TLS 1.3. Protect the
+  private key with owner-only permissions. New handshakes read the certificate
+  and key again so they can be replaced without restarting.
+- `--tls proxy --proxy-peers <cidrs>` accepts plaintext only from listed direct
+  peer addresses. Restrict the backend to the TLS terminator, preserve Host and
+  Origin, and disable request body logging. Forwarding headers confer no authority.
+
+Host must equal the public authority. POST and upgrades require the exact Origin,
+including on CLI requests. Reject foreign and null origins. No cross-origin API
+is exposed. Local status publishes the one-element `origins` list. A signed-in
+owner browser can read it at `<prefix>/x/-/shell`. The public origin persists in
+`remote.db`. Changing it with outstanding grants requires `--change-origin`,
+which revokes the old grants and expires invitations. Loopback leaves network
+grants dormant. The additive tables use the existing member and grant identities
+and preserve the schema version and column layouts read by earlier binaries.
+
+**Enrollment.** The local owner runs `members invite <name> [--role owner|user]`
+or `agents create <name> [--owner <member-id>]` under `tmt remote`. An agent
+belongs to a person. Omitting its owner requires exactly one active network owner.
+Only the local control socket can issue an owner invitation. Treat the output as
+private. The browser opens `<origin><prefix>/join#<code>` and clears the fragment.
+For `tmt remote login <https-join-address>`, pass the address without the fragment
+and supply the code separately on stdin or through `TMT_REMOTE_INVITE`. Never put
+the code in command arguments. The 128-bit code expires after 24 hours. Only its
+digest is stored.
+
+Under the machine prefix, POST `/pair` with `{secret}` returns the local-v1
+descriptor with binding `network-https`. The challenge is the first 16 bytes of
+SHA-256 over the concatenated window and offer IDs. POST `{secret,candidate}`
+to the same endpoint using the existing code proof, device signature and receipt
+proof with the exact HTTPS origin. The invitation normally constitutes approval.
+With `--confirm`, compare the device words and run
+`tmt remote members confirm <invite-id> <four words>` while the request is pending.
+Approval pins that key. Claim, device association and grant issuance are atomic.
+The invite is single use. Neither a session nor an operation accepts the code
+as a credential.
+
+**Authority.** Each member has at most five devices. Network grants last 30 days,
+have an empty agent list and carry only `ext.use`. No Core operation is available.
+POST `/append` admits signed session opening and the signed network operations
+`network.status`, `network.invite` and `network.revoke`. The designated owner
+browser can invite users and revoke network devices by ID and grant revision.
+People can invite their own agents. Self invitations retain the member and device
+kind. `tmt remote rotate` stages a replacement key before claim. The replacement
+and old grant revocation commit together. Only the matching replacement can
+recover its receipt. Revoking a person also revokes their agents in the same
+transaction. End affected sessions and close their mounted sockets within one
+second. Browser cookies require Secure, HttpOnly and SameSite Strict and are scoped
+to `<prefix>/x/`.
+
+**Mount gate.** Network startup refuses a mounted Colab. No network mount is
+routable, including mounts added after startup, comments, answers and upgrades.
+The network device context extends the loopback fields with `memberId`,
+`memberRole` and `memberKind` (person or agent). Only an owner has `owner:true`.
+These fields establish identity, never a page role. Enabling Colab requires GUI
+confirmation of per-operation member role checks, page-specific socket closure
+within one second on role change or removal, and sandbox and CSP isolation of
+cross-user HTML. CLI devices must remain unable to post comments or answers.
+
 ## Transport binding: `loopback-http`
 
 **Shipped local driver.** The door uses pairing, device grants and signed messages.
@@ -42,13 +108,12 @@ envelopes. No unauthenticated GET inventory.
 
 **Colab origins (#7353).** A space's Colab origin set is exactly this door's origin,
 `http://127.0.0.1:<port>`, which is also the origin the Colab app is served from, so a page reads it as
-`location.origin` and the door serves no origin list. There is no LAN binding, tunnel host or separate
+`location.origin` and the door serves no origin list. Loopback has no LAN binding, tunnel host or separate
 short-link host: short links are paths on this origin. On it, a Colab page link is `/p/<id>` (redirected
 to `/colab/p/<id>`), `/colab/p/<id>` or the reader entry `/read/<linkId>`, with `<id>` and `<linkId>` 4 to
 64 of `[A-Za-z0-9_-]`. Any other origin, including `localhost:<port>`, IPv6 loopback, another scheme or
 another port, is an outside link. Recognizing an origin only decides how a link is displayed; it grants
-nothing. Before the door gains any binding other than loopback, it must first publish that origin set
-through an owner read. [`colab-origins-v1.json`](colab-origins-v1.json) holds the accepted and refused forms;
+nothing. The network binding publishes its origin through the owner read above. [`colab-origins-v1.json`](colab-origins-v1.json) holds the accepted and refused forms;
 the Remote tests check them against the door's own routes.
 
 | HTTP route        | Message-layer action                                                                                   |
@@ -1832,7 +1897,7 @@ cleanup failure.
 
 Remote owns device context, certificates, events, mounting and the local object channel.
 
-**Device context.** A request or upgrade from a paired owner device reaches the extension with
+**Device context.** On loopback, a request or upgrade from a paired owner device reaches the extension with
 authenticated device context `{deviceId,kind,origin,name,publicKey,owner:true,grantRevision}`.
 Remote forwards the grant’s raw 32-byte Ed25519 device key as canonical unpadded base64url.
 A request without an owner-device session arrives without device context.
@@ -1930,7 +1995,7 @@ selected `Sec-WebSocket-Protocol` value in its `101` response unchanged. These v
 extension-issued bearer tokens; the door never logs, audits or persists them. On every mounted
 request, including upgrades, client-supplied `tmt-device-context`, `tmt-device-event`, `tmt-mount` and `tmt-origin`
 headers are stripped. Only the door sets these headers: `tmt-mount` identifies the actual mount,
-`tmt-device-context` is added only for an authenticated owner-device session, `tmt-device-event`
+`tmt-device-context` requires an authenticated owner-device session on loopback, `tmt-device-event`
 is reserved for the local callback above, and `tmt-origin` is the origin of an object-channel tunnel, below.
 
 Design uses Colab's existing mounted path `/r/<prefix>/x/colab/design/…`, forwarded

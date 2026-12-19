@@ -340,3 +340,13 @@ var (
 	_ = context.Background
 	_ = jsontext.Value(nil)
 )
+
+func TestNetworkGrantDeniesEveryLocalOperation(t *testing.T) {
+	g := remoteprotocol.Grant{Origin: "https://door.example", Scopes: []string{"ext.use"}}
+	for _, op := range remoteprotocol.Operations {
+		e := remoteprotocol.Envelope{Kind: "request", Operation: op.Name}
+		if code, _ := messagePolicy(Append, g, e); code != "REMOTE_SCOPE_DENIED" {
+			t.Errorf("%s: %s", op.Name, code)
+		}
+	}
+}
