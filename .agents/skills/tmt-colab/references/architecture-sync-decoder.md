@@ -73,9 +73,6 @@ input, budget and canonical-output checks with a decoder change.
 - Parent chrome policy and renderer policy are two constants in
   `go/internal/adapters/colab/serve/assets.go` (`policy`, `rendererPolicy`); change them only with the colab-v1 renderer section and the
   `renderer.spec.ts` browser checks.
-- The browser Worker produces no content updates: Save is native (Page source and export). `Fold.prepareContent`
-  (the private `prepare-content` Worker command, which also applies a typed attachment change like the
-  child) remains for tests and shared-vector parity with no production caller. It returns an explicit
-  no-op or bounded ordered content deltas with the expected projection. Preparation leaves
-  committed Worker state unchanged, and the parent validates the typed result against its
-  admitted base. This interface has no signing or transport capability.
+- The browser Worker reads and checks content. Only the serving machine prepares
+  content changes in its isolated decoder. The Worker still prepares own-stream
+  updates. For page fixtures use `pageUpdate` in `test/update-fixtures.ts`.

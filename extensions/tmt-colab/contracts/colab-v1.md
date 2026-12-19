@@ -261,15 +261,15 @@ objects, links, page membership and roles, epochs, sharing and rotation,
 snapshots, decoder isolation, renderer and anchors, Send and its ledger, page
 retention policy and conformance. Each affected section below carries a marker:
 
-| Section                                   | Disposition                                                                                                                                          |
-| ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Trust root, statements and device chains  | Split: space ID, owner membership log and page members' device certificates stay; owner-device enrollment and chains move to remote device identity. |
-| Browser management requests               | Stay as colab requests carried over the relay; the sender is the remote device context.                                                              |
-| Local sign-in and owner-device enrollment | Move to remote device identity and pairing.                                                                                                          |
-| Pairing and machine-local grants          | Retired: pairing moves to remote; agent access follows remote trust grants.                                                                          |
-| Explicit Send and bridge ledger           | Split: explicit Send and the ledger stay; dispatch and recovery use remote operations.                                                               |
-| Sync and backend admission                | Split: edge admission, bindings and transport frames move to the remote relay; page, epoch, role and writer checks stay as colab's admission hook.   |
-| Retention and management                  | Split: page expiry policy and warnings stay; backend enforcement uses remote-provisioned resources that colab declares.                              |
+| Section                                  | Disposition                                                                                                                                          |
+| ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Trust root, statements and device chains | Split: space ID, owner membership log and page members' device certificates stay; owner-device enrollment and chains move to remote device identity. |
+| Browser management requests              | Stay as colab requests carried over the relay; the sender is the remote device context.                                                              |
+| Owner-device enrollment                  | Remote owns sign-in and pairing.                                                                                                                     |
+| Pairing and machine-local grants         | Retired: pairing moves to remote; agent access follows remote trust grants.                                                                          |
+| Explicit Send and bridge ledger          | Split: explicit Send and the ledger stay; dispatch and recovery use remote operations.                                                               |
+| Sync and backend admission               | Split: edge admission, bindings and transport frames move to the remote relay; page, epoch, role and writer checks stay as colab's admission hook.   |
+| Retention and management                 | Split: page expiry policy and warnings stay; backend enforcement uses remote-provisioned resources that colab declares.                              |
 
 Until the remote implementation lands, the moved sections describe the local
 colab pilot; its working code relocates into `tmt-remote` rather than being
@@ -572,7 +572,7 @@ and baseline through the owner; `create` imports source without executing it.
 **Channel boundary: stays,** carried over the relay with the remote device context as sender.
 
 The owner's enrolled browser never receives the root key. To request sharing,
-member/link changes, epoch advance, script policy, retention or display-only projects, it submits a
+link changes, epoch advance, script policy, retention or display-only projects, it submits a
 device-signed typed management request to the owner's `tmt colab`. Canonical
 input is LP("tmt-colab-management-v1", "1", space, page, expectedRevision,
 operationId, operation, SHA256(payloadBytes), senderDevice, issuedAt, expiresAt).
@@ -580,9 +580,12 @@ The payload is exact strict typed JSON describing the requested operation's
 user-selected fields above, not machine-computed cuts, baselines or wraps;
 the request names the affected page, not a caller-selected signing key. Transport
 contains exactly `{request, payload, signature}` as binary fields. Operation
-IDs are unique, and the validity window is at most ten minutes. Space-wide
-member actions name their affected page set in the typed payload; the page
-field binds the initiating page context, never widens that set.
+IDs are unique, and the validity window is at most ten minutes. The initiating page must belong
+to the affected set. Neither the CLI nor the management channel accepts
+`member.add`, `member.role` or `member.remove`. These remain valid signed log
+records for owner bootstrap and historical verification, including role changes,
+revocations and stream cuts. The owner registers their own devices through Remote.
+Other readers use sharing links.
 
 Verify the live owner-device session, strict possession signature, certificate
 chain, owner member binding, page scope and expiry before signing. Under the
@@ -599,14 +602,14 @@ The root-local engine exposes `OwnerRequest` / `OwnerAction` through
 `Engine::apply`. An admitted management caller supplies an optional exact
 transport digest and `RequestScope {initiating_page, affected_pages}`. Scope IDs
 are sorted/unique and the initiating page belongs to the affected set. Scoped
-member removal/role changes and link removal/Reset match the target's stored page
+link removal/Reset requests match the target's stored page
 assignment during planning and the in-transaction recheck. Page actions bind a
 singleton page set. An absent scope is reserved for root-local composition.
 The replay digest purpose-separates normalized action, scope and transport bytes;
 an exact replay returns the original outcome and signed head, and conflicting
 bytes/scope return `CONFLICT`. A fresh scope mismatch returns `STALE_HEAD`.
 With neither transport nor scope, existing root-local digests remain unchanged.
-The runner implements member/link/device/epoch and page-policy actions. Public
+The runner implements link/device/epoch and page-policy actions. Public
 publication requires trusted loopback composition; request bytes cannot assert
 the backend's identity.
 This API is not transport admission. The caller serializes through sync first,
@@ -652,53 +655,12 @@ issuer revocation or grant roles not present in the current log. Bridge streams
 use the owner-pinned machine key from `bridge.add`; a bridge cannot certify
 human/link devices. Keys from transport records cannot replace log bindings.
 
-### Local sign-in and owner-device enrollment
-
-**Channel boundary: moves** to remote device identity and pairing.
-
-`serve` prints a single-use sign-in URL whose secret is a uniformly random
-128-bit code carried only in its fragment, with expiry at most ten minutes.
-The URL also identifies a nonsecret code ID and pinned space. Trusted browser
-code imports/removes the fragment before renderer creation; it never enters
-HTTP URLs, logs or analytics. The code stays only in the owner's running process
-memory; durable expiry/consumption state stays in the extension's private subtree.
-Server exit invalidates outstanding codes; a restart issues a fresh one.
-
-The browser generates device Ed25519/X25519 keys and a nonce16. It sends the
-code ID, space, device ID, both public keys and nonce, with canonical input
-LP("tmt-colab-signin-v1", "1", codeId, space, deviceId, deviceEdPublic,
-deviceXPublic, nonce16). Its proof is full HMAC-SHA256(code, input); possession
-is a device signature over LP("tmt-colab-signin-possession-v1", "1", input).
-The secret code is never sent as a transport field. Wrong proofs/signatures,
-expired codes, replay and second use reject without certifying or issuing a
-session.
-
-After verifying the code proof and possession, the owner's `tmt colab` issues
-the framed `device.cert` under the owner's member signing key. The owner's
-member ID/key binding is pinned in revision 1's owner-signed `member.add`
-statement with editor role. Only that initial member is the owner's management
-principal; later member additions cannot claim it or reuse its keys. The owner
-management member cannot be removed or re-roled. Root
-ownership remains implicit and is not a role
-that another member can obtain. This certificate identifies an owner-enrolled
-device for page/management access; it grants no local-agent access. Enrollment
-consumes the code and records the exact device binding atomically, before
-returning the certificate/session.
-
-The server issues a 256-bit random session token, stores only its SHA256 hash,
-and binds it to the certified device, space, finite expiry (at most 24 hours)
-and current revocation state. Deliver it as an HttpOnly, SameSite=Strict cookie
-scoped to the space (Secure on HTTPS); the browser automatically presents that
-Cookie header on admitted API/upgrade requests. Browser WebSocket construction
-cannot set an arbitrary authorization header, so tokens MUST NOT be moved into
-query strings as a workaround. The token never enters a URL, renderer message
-or log. `device.revoke` invalidates its sessions immediately when the
-local server applies the verified statement. Every API/upgrade checks expiry,
-device binding and revocation; a cached token cannot revive a revoked device.
-The sign-in code, device certificate and server session do not create a machine-
-local agent grant; that requires the separate pairing ceremony below.
-
 ### Implemented owner-browser registration (#1162)
+
+Revision 1 pins the owner's editor principal in an owner-signed `member.add`.
+Only that initial principal can certify owner devices for management. It cannot
+be removed or re-roled. Later records cannot claim its ID or reuse its keys.
+Enrollment grants no local-agent access.
 
 Remote owns sign-in and pairing. Colab accepts `POST /api/devices/register` on
 its owner-only mount socket, beneath remote's `/r/<prefix>/x/colab/` mount. The
@@ -1742,8 +1704,7 @@ The generic own writer prepares at most 32 records in one update; thread creatio
 publishes its thread and opening message together. Preparation cannot change the
 committed projection. Only admitted encrypted appends commit; failures preserve
 parent drafts. Current device/page/epoch admission is required for every mutation.
-Disconnected, read-only and inactive views disable actions. General member-role
-UI remains planned.
+Disconnected, read-only and inactive views disable actions.
 
 Native `tmt colab threads <page> [--json]` reads the same authenticated current-epoch
 conversation projection as export. Its page operand uses the same owner-catalog
@@ -1769,8 +1730,7 @@ Approve or Decline activation may dispatch through the existing Ask path. Standa
 
 ### Current-view baseline and history modes
 
-Every epoch advance, including member addition under `current` history,
-MUST atomically commit an owner-signed baseline descriptor and an encrypted copy
+Every epoch advance MUST atomically commit an owner-signed baseline descriptor and an encrypted copy
 of the exact current HTML source under the new epoch. The descriptor binds
 `pageId, epoch, sourceDigest, baselineCommitment, title, objectEnvelopeHash, membershipRevision` in
 the signed epoch payload. The owner computes it from its authenticated fold
@@ -1818,17 +1778,15 @@ commit rechecks every captured namespace cut and device projection before pinnin
 checkpoints; moving snapshots retry at most three times, then fail `STALE_HEAD`.
 This owner-local library seam does not enable a browser management endpoint.
 
-A page's history mode is `shared` by default. A member joining a `shared` page
-receives, in the same owner transition as `member.add`, owner-signed wraps of
-every retained earlier epoch key of that page; no epoch advance is needed, and
-they can read the recent history the page still holds, including own streams,
-comments, snapshots and any deleted text still present. [Collection](#content-collection-8101)
-cannot recall copies a device already received. The owner may set `page.history` to `current` per page. A
-member joining a `current` page receives only the current source/title through
-an epoch advance with a baseline, and no earlier epoch keys, old own streams,
-deleted text or old snapshots. A mode change affects later joins only; keys a
-recipient already holds are never recalled. Trusted share UI MUST state which
-mode applies before adding a member or link.
+A page's history mode is `shared` by default. The owner may set `page.history`
+to `current`. Shared history covers the recent history the page still holds,
+including own streams, comments, snapshots and any remaining deleted text.
+[Collection](#content-collection-8101) cannot recall copies a device already
+received. A mode change affects later joins only. Recipients keep keys they
+already hold. Trusted sharing controls state the mode before creating a link.
+When reading old logs, preserve prior grants and wraps. A historical `member.add`
+under `current` started a new epoch with a baseline. Under `shared` it could
+carry retained earlier keys.
 
 Forward wraps are bounded. Under `shared`, a page shares at most its 64 most
 recent epochs (the current epoch plus 63 earlier, the same bound as public
@@ -1884,9 +1842,10 @@ model derivation and never stored in statements, projections or public replay
 outcomes. The owner caller retains/distributes a replacement seed only after
 success. A current-mode link add wraps the existing current epoch only; Reset
 creates the fresh baseline/epoch before joining its optional replacement. Shared
-joins and replacements use the same bounded history wrap lists as members.
+joins and replacements use the bounded history wrap lists above.
 
-Private pages admit named members only. Link pages additionally admit
+Private pages show “Only me”. The owner can open them on paired devices.
+A historical member record does not enroll a device. Link pages additionally admit
 link-certified devices at the link role. Public mode is loopback-only. Going
 public first advances the epoch with a baseline, then publishes the new current
 epoch key in an owner-signed statement, with bounded earlier keys under shared
@@ -2389,8 +2348,7 @@ through `Admission` and `Objects` with the whole catch-up.
 
 **Channel boundary: retired.** Pairing moves to remote; agent access follows remote trust grants.
 
-Page enrollment, including the one-time sign-in link printed by `serve`, grants
-page access only. Agent access requires `colab-pair-v1`, distinct from Remote
+Owner-device enrollment grants page access only. Agent access requires `colab-pair-v1`, distinct from Remote
 `local-v1`. Machine-local grants contain `grantId, deviceKey, agentIds,
 expiresAt, revision` and exist only on the owner's machine. Pairing scopes the
 exact device, machine, space, agents and expiry.
@@ -5679,8 +5637,9 @@ protocol error (`INVALID`) or a terminal `rejected` result and commits nothing; 
 that leaves the list as it is publishes nothing. A change also may not make a short reference
 (`colab-attachment:` and 8 hex digits) of the source it saves ambiguous: when the page held exactly
 one descriptor with that prefix and the list afterwards holds several, the save is refused (the
-same rule as on a [page of blocks](#attachments-on-a-page-of-blocks)). The browser's private `Fold.prepareContent`
-applies the same change and both preparers consume
+same rule as on a [page of blocks](#attachments-on-a-page-of-blocks)). The browser checks the requested attachment change
+against its projection. Only the serving machine prepares content updates.
+Both sides check
 [`attachment-change-v1.json`](vectors/attachment-change-v1.json) (oracle
 `attachment-change-reference.py`).
 
@@ -6419,8 +6378,8 @@ The local-build management surface is defined in [Local management CLI](#local-m
 Those commands are proposals, not installed usage guidance. Edit computes minimal text diffs as Yjs
 operations so concurrent browser/CLI edits merge. Comment never dispatches.
 Space home/CLI management expose sharing, threads, anchors, conversations,
-members, snapshots, activity/expiry and held/uncertain sends. Enrollment, member
-management and local-agent grants remain distinct controls.
+snapshots, activity/expiry and held/uncertain sends. Device enrollment and
+local-agent grants remain distinct controls.
 
 ### Local management admission (#1306)
 
@@ -6440,9 +6399,6 @@ Request payloads contain user selections only, separate from owner statement DTO
 | `epoch.advance`, `page.archive`, `page.unarchive`, `page.delete` | `pageId`                                                                     |
 | `page.share`, `page.history`                                     | `pageId, mode`                                                               |
 | `retention.set`                                                  | `pageId, days` (positive safe integer or null)                               |
-| `member.add`                                                     | `memberId, role, signKey, encKey, pages`                                     |
-| `member.remove`                                                  | `memberId, pages`                                                            |
-| `member.role`                                                    | `memberId, role, pages`                                                      |
 | `link.add`                                                       | `linkId, role, pages, seed`                                                  |
 | `link.remove`                                                    | `linkId, pages, replacement` (required null, or a complete link-add request) |
 
@@ -6453,7 +6409,7 @@ supply replacement keys, epochs, recipients, history, expiry or restored content
 
 Page IDs match the framed initiating context. Page sets are sorted, unique and
 bounded to 256 generated IDs. The engine fences the affected assignment in its
-plan and writer transaction; remove/re-role scope includes the complete stored
+plan and writer transaction; link removal includes the complete stored
 assignment. A non-null replacement requests atomic Reset through the link engine,
 not a new signing operation. Requests cannot supply cuts, baselines, epoch numbers,
 wraps, publishedKeys, grant revisions or signing instructions. Public publication
@@ -6507,7 +6463,7 @@ socket's: the exact textual code with its status. The browser also reads JSON ex
 `{code}`. It takes only INVALID, DENIED, EXPIRED, CONFLICT, STALE_HEAD, CAPACITY and
 UNAVAILABLE with their status above and shows that code (#5916); any other body, code or
 status is an unknown outcome.
-The runner implements member/link/epoch and sharing/history/retention/archive/delete
+The runner implements link/epoch and sharing/history/retention/archive/delete
 actions. This socket composition selects loopback publication; the page-policy
 engine owns rotation, published keys and deletion. Methods other
 than POST and upgrade attempts are INVALID. Unknown reserved routes
@@ -6814,12 +6770,9 @@ ls --deleted --json
 show <page>
 share mode <page> <private|link|public>
 share link list <page>
-share link add <page> [--seed-file <file|->] [--link-id <uuid>]
+share link add <page> [--role <viewer|commenter|editor>] [--seed-file <file|->] [--link-id <uuid>]
 share link reset <page> <link> [--seed-file <file|->] [--link-id <uuid>]
 share link remove <page> <link>
-share member add <page> <member> <viewer|commenter|editor> --sign-key <key> --enc-key <key>
-share member remove <page> <member>
-share member role <page> <member> <viewer|commenter|editor>
 share history <page> <shared|current>
 retention <page> [<days>|forever]
 archive <page>
@@ -6862,8 +6815,7 @@ effect and `candidates:[{pageId,shortId,title,deleted}]` in JSON. The message re
 shortest unique IDs and authenticated titles; empty titles read
 "Untitled page", archived titles read "Archived page (title unavailable)",
 unreadable titles read "title unavailable", and tombstones read "Deleted page".
-The catalog and owner head are rechecked after title projection. Member, link
-and operation IDs still require their full canonical UUIDs. Successful JSON and
+The catalog and owner head are rechecked after title projection. Link and operation IDs still require their full canonical UUIDs. Successful JSON and
 confirmations always name the resolved full `pageId`, never the input prefix.
 Audience widening and link addition/Reset MUST require explicit `--yes`; absent
 confirmation sends and writes nothing. Each refusal is `COLAB_CONFIRMATION_REQUIRED`
@@ -6871,8 +6823,7 @@ and names the resolved full `pageId`, the consequence of that command alone (a
 widening never prints the deletion text) and the retry, as
 "<consequence> Run again with --yes to <action>." Shared-history pages add that the
 retained history includes snapshots, comments, agent replies and any remaining deleted text. The full management commands (#1572)
-also require `--yes` for member addition, role widening, history widening and
-every deletion. Role reductions, member removal, archive and retention changes
+also require `--yes` for history widening and every deletion. Archive and retention changes
 are explicit commands without an additional confirmation. A seed is canonical
 base64url seed32 from an owned regular 0600 file or bounded stdin (`--seed-file`,
 for scripts and exact retries), never argv. Without `--seed-file`, `link add` and
@@ -6882,12 +6833,8 @@ fragment (`readerPath`) that a successful add or reset prints once; `ls`, `remov
 and every other output never carry it. After an uncertain outcome, retry with the
 same `--link-id` and `--seed-file`; a generated seed is not recoverable, so the
 fallback is Reset.
-Links created or reset by this v1 CLI always have the viewer role. Removal/Reset
-capture complete verified assignments, as do member removal and role changes.
-Member addition assigns only the initiating page. Its raw Ed25519/X25519 public
-keys and canonical member UUID are caller-supplied; this is advanced or scripted
-use. Editors can change
-page scripts for every viewer; member access never grants agent access.
+New links default to viewer. Reset keeps the link's role. Removal and Reset
+capture complete verified assignments. Page access never grants agent access.
 
 Retention without a value reads verified policy without folding content. Day
 counts are canonical positive safe integers; `forever` means null. Archive freezes
@@ -8421,7 +8368,7 @@ at version 4 (`objects.list` and `objects.remove`); on an older Remote it record
   on the page still references, [live or deleted and not yet purged](#attachments-on-a-page-of-blocks);
   all of them while the page holds a frozen legacy HTML source), every message revision of every
   readable epoch (an earlier revision of a deleted message still holds its files), and the objects of
-  unfinished native attaches. Snapshot manifests join it once they exist (#2299). Superseded
+  unfinished native attaches. Superseded
   old-epoch document lists are not references: no reader can address them, so a rekeyed object's old
   copy is removed and its exposure window ends. A page with more than 64 epochs, an epoch that cannot
   be read, a listing over 1,024 objects or a spent budget decides nothing that visit.
@@ -9248,7 +9195,7 @@ no download and follows the create-only rules above.
 
 ### Trusted browser space management (#1308)
 
-The paired owner app exposes sharing/history, member add/remove/role, link
+The paired owner app exposes sharing/history, link
 create/remove/Reset and epoch advance in parent chrome. Home and page chrome open
 the same dialog; local samples remain read-only. Home offers the tabs All, Needs you (the
 active pages waiting on the viewer, `needs=true`), Discussion, In progress and Done (from each row's `summary.status` when present: `needs-you`
@@ -9319,9 +9266,8 @@ read-only input, not production modules.
 
 Required L1 gates include:
 
-- Sign-in HMAC/possession and owner management bytes,
-  typed payloads and expected-revision fencing; L2 proves expiry, replay/second-use
-  denial, wrong-device signatures, atomic enrollment, token-hash persistence and
+- Owner-device registration proofs, management bytes, typed payloads and expected-revision fencing.
+  L2 proves expiry, replay handling, wrong-device signature rejection, atomic enrollment and
   device-revocation denial. Owner-only management rejects editor substitution,
   stale/offline requests and unverified baseline signing.
 - Namespace field bytes and single-field negatives; relabeling, mixed roots,

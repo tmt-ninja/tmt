@@ -64,7 +64,6 @@ func DeriveLinkKeys(seed [32]byte, space, id string) (*LinkKeys, error) {
 
 func (k *LinkKeys) SigningPublic() [32]byte { return [32]byte(k.signer[32:]) }
 func (k *LinkKeys) Recipient() RecipientKey { return k.recipient }
-func (k *LinkKeys) JoinProof() [32]byte     { return k.joinProof }
 func (k *LinkKeys) RulesToken() string      { return binaryEncoding.EncodeToString(k.rulesToken[:]) }
 
 func (k *LinkKeys) Certify(cert Certificate) ([64]byte, error) {

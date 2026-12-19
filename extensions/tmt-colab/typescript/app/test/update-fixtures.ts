@@ -1,5 +1,20 @@
-/** Hostile update encoders only; production foreign decoding remains in Worker. */
+/** Test-only Yjs encoders; production foreign decoding remains in Worker. */
 import * as Y from 'yjs';
+/** Make a source update against the exact fixture structs. An offset inserts instead of replacing. */
+export function pageUpdate(source: string, base?: Uint8Array, offset?: number): Uint8Array {
+  const doc = new Y.Doc();
+  try {
+    if (base) Y.applyUpdate(doc, base);
+    const seen = Y.encodeStateVector(doc);
+    const html = doc.getText('html');
+    if (offset === undefined && html.length) html.delete(0, html.length);
+    html.insert(offset ?? 0, source);
+    return Y.encodeStateAsUpdate(doc, seen);
+  } finally {
+    doc.destroy();
+  }
+}
+
 export function invalidUpdates(): Uint8Array[] {
   const unknown = new Y.Doc();
   unknown.getText('permission').insert(0, 'editor');

@@ -70,7 +70,7 @@ for (const width of [1440, 390]) {
         'there is no restore action here.',
       );
       await confirm('Delete page…', 'Delete page', 'this page cannot be restored.');
-      await choose('Who can open this page', 'Named members only');
+      await choose('Who can open this page', 'Only me');
       await expect(dialog).toContainText('Existing links stop working on these pages:');
       await capture('stop-link-access');
       await cancel();
@@ -84,24 +84,7 @@ for (const width of [1440, 390]) {
       );
       await capture('history-choice');
       await cancel();
-      await choose('What this member can do', 'Edit');
-      await expect(dialog).toContainText('Content already received cannot be taken back.');
-      await capture('member-permission');
-      await cancel();
-      await confirm(
-        'Remove this member’s access…',
-        "Remove this member's access",
-        'a separate link they still hold can continue to grant access.',
-      );
-      await dialog.getByLabel('Member ID', { exact: true }).fill('new-reader');
-      await dialog.getByLabel('Signing public key').fill('fixture-signing-key');
-      await dialog.getByLabel('Encryption public key').fill('fixture-encryption-key');
-      await choose('Permission for this new recipient', 'Read');
-      await confirm(
-        'Give this member access…',
-        'Give this member access',
-        'not access to send requests to your agents.',
-      );
+      await choose('Permission for this link', 'Read');
       await confirm(
         'Create a sharing link…',
         'Create a sharing link',
@@ -180,9 +163,9 @@ for (const width of [1440, 390])
         await page.goto('/test/command-browser.html?share-copy&unconfirmed');
         await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
         const dialog = page.getByRole('dialog', { name: 'Review notes', exact: true });
-        await dialog.getByRole('button', { name: /^Permission for this new recipient/ }).click();
+        await dialog.getByRole('button', { name: /^Permission for this link/ }).click();
         await dialog
-          .getByRole('menu', { name: 'Permission for this new recipient' })
+          .getByRole('menu', { name: 'Permission for this link' })
           .getByRole('menuitemradio', { name: option, exact: true })
           .click();
         await dialog.getByRole('button', { name: 'Create a sharing link…', exact: true }).click();

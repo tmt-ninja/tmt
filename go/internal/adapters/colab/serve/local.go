@@ -68,7 +68,7 @@ func ManageWithAssets(ctx context.Context, root, exe string, m Management, tree 
 		}
 		if m.Revision != "" && m.Revision != catalog.Revision {
 			switch m.Operation {
-			case "member.add", "member.role", "member.remove", "link.add", "link.remove", "page.share", "page.history":
+			case "link.add", "link.remove", "page.share", "page.history":
 				var err error
 				replay, err = recordedShare(ctx, o, m)
 				return err
@@ -368,16 +368,6 @@ func recordedShare(ctx context.Context, o *page.Owner, m Management) ([]byte, er
 	var saved []byte
 	var err error
 	switch m.Operation {
-	case "member.add", "member.role", "member.remove":
-		change, expected, e := memberSelection(m, payload)
-		if e != nil {
-			return nil, e
-		}
-		digest, e := change.MemberDigest(o.Key, m.ID, expected)
-		if e != nil {
-			return nil, e
-		}
-		saved, err = o.Store.RecordedTransition(ctx, m.ID, digest)
 	case "link.add", "link.remove":
 		remove, add, expected, e := linkSelection(m, payload)
 		if e != nil {

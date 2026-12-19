@@ -5,6 +5,7 @@ import (
 	"crypto/ecdh"
 	"crypto/rand"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -362,12 +363,6 @@ func TestContentCollectionAndItsCommitFences(t *testing.T) {
 		check(t, err)
 		return [32]byte(key.PublicKey().Bytes())
 	}
-	revision := func(t *testing.T, b *board) uint64 {
-		c, err := b.Store.Catalog(t.Context(), b.Key)
-		check(t, err)
-		n, _ := colabmodel.Decimal(c.Revision, false)
-		return n
-	}
 	exec := func(t *testing.T, b *board, query string, args ...any) {
 		db, err := sql.Open("sqlite", filepath.Join(b.root, "colab", "space.db"))
 		check(t, err)
@@ -381,8 +376,25 @@ func TestContentCollectionAndItsCommitFences(t *testing.T) {
 		}
 	}
 	member := func(t *testing.T, b *board) {
-		_, err := b.ChangeMember(t.Context(), b.next(), revision(t, b), colabstore.MemberChange{Operation: "member.add", ID: id(70), Role: "viewer", Sign: colabmodel.SigningPublicKey([32]byte{70}), Enc: enc(t), Pages: []string{b.page}}, 1)
+		// A page created before member sharing was retired can still have a
+		// signed grant. Load it as history without a member management API.
+		head := b.read(t).snapshot.Authority.Head
+		sign, encryption := colabmodel.SigningPublicKey([32]byte{70}), enc(t)
+		body, err := json.Marshal(Object{"memberId": id(70), "role": "viewer", "pages": []string{b.page},
+			"signKey": base64.RawURLEncoding.EncodeToString(sign[:]), "encKey": base64.RawURLEncoding.EncodeToString(encryption[:])})
 		check(t, err)
+		entry, err := b.Key.SignStatement(&head, "member.add", body)
+		check(t, err)
+		verified, err := entry.VerifyNext(b.Key.SpaceID(), b.Key.OwnerPublic(), &head)
+		check(t, err)
+		raw, err := entry.JSON()
+		check(t, err)
+		rev := fmt.Sprintf("%020d", verified.Head.Revision)
+		exec(t, b, "INSERT INTO membership_log VALUES (?,?,?)", rev, verified.Head.Hash[:], raw)
+		exec(t, b, "UPDATE owner_state SET revision=?,hash=?", rev, verified.Head.Hash[:])
+		if grant, ok := b.read(t).snapshot.Authority.Principal("member", id(70)); !ok || grant.Role != "viewer" {
+			t.Fatal("lost historical member")
+		}
 	}
 	shared := map[string]func(*testing.T, *board){"link": share("link"), "member": member}
 	blocked := map[string]func(*testing.T, *board){

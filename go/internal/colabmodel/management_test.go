@@ -61,6 +61,9 @@ func checkManagementFields(t *testing.T, req ManagementRequest, raw, payload []b
 		reject(1, "2")
 		reject(4, "01")
 		reject(6, "unknown")
+		for _, op := range []string{"member.add", "member.role", "member.remove"} {
+			reject(6, op)
+		}
 		reject(9, "01790860000000")
 		reject(10, "1790860000000")
 		return
@@ -136,7 +139,7 @@ func TestManagementOperationsRespectPageAndRevisionScope(t *testing.T) {
 			}
 		})
 	}
-	for _, op := range []string{"page.labels", "page.scripts"} {
+	for _, op := range []string{"page.labels", "page.scripts", "member.add", "member.role", "member.remove"} {
 		r := req
 		r.Operation = op
 		if _, err := r.Encode(); err == nil {

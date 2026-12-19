@@ -85,7 +85,7 @@ func TestPageMarkupVectors(t *testing.T) {
 			used["diagram-"+d.Reason] = true
 		}
 	}
-	for _, code := range Codes() {
+	for _, code := range codes() {
 		if !used[code] {
 			t.Errorf("uncovered or duplicate code %q", code)
 		}
@@ -123,5 +123,88 @@ func TestDiagramVectors(t *testing.T) {
 		if err != nil || !slices.Equal(codes, expected) {
 			t.Errorf("case %d got %v %v want %v", i, codes, err, expected)
 		}
+	}
+}
+
+// codes returns the stable offline markup vocabulary in native order.
+func codes() []string {
+	return []string{
+		"page-too-deep",
+		"thread-ref-invalid",
+		"question-page-limit",
+		"question-marker-misplaced",
+		"question-choice-description-invalid",
+		"question-description-invalid",
+		"diagram-empty",
+		"diagram-kind",
+		"diagram-size",
+		"diagram-directive",
+		"diagram-lines",
+		"question-id-invalid",
+		"question-id-duplicate",
+		"question-nested",
+		"question-group-child-invalid",
+		"question-group-id-invalid",
+		"question-group-conflict",
+		"question-group-limit",
+		"question-heading-missing",
+		"question-heading-multiple",
+		"question-title-empty",
+		"question-title-too-long",
+		"question-title-control",
+		"question-kind-invalid",
+		"question-choices-too-many",
+		"question-choice-empty",
+		"question-choice-too-long",
+		"question-choice-control",
+		"question-choice-duplicate",
+		"question-choices-missing",
+		"question-choices-unexpected",
+		"question-other-unexpected",
+		"question-agent-invalid",
+		"group-id-invalid",
+		"group-id-duplicate",
+		"group-nested",
+		"group-title-missing",
+		"group-title-multiple",
+		"group-title-empty",
+		"group-title-too-long",
+		"group-title-control",
+		"group-questions-too-many",
+		"group-label-too-long",
+		"group-label-control",
+		"group-form-invalid",
+		"question-form-invalid",
+		"question-form-member",
+		"reading-page-limit",
+		"reading-id-invalid",
+		"reading-id-duplicate",
+		"reading-nested",
+		"reading-heading-missing",
+		"reading-heading-multiple",
+		"reading-title-empty",
+		"reading-title-too-long",
+		"reading-title-control",
+		"reading-agent-invalid",
+		"reading-why-invalid",
+		"review-page-limit",
+		"review-id-invalid",
+		"review-id-duplicate",
+		"review-nested",
+		"review-heading-missing",
+		"review-heading-multiple",
+		"review-title-empty",
+		"review-title-too-long",
+		"review-title-control",
+		"review-agent-invalid",
+		"group-empty",
+		"image-data-oversized",
+		"image-data-total",
+		"attachment-ref-invalid",
+		"attachment-ref-too-many",
+		"attachment-ref-unresolved",
+		"attachment-ref-ambiguous",
+		"unknown-ui-class",
+		"unknown-icon",
 	}
 }

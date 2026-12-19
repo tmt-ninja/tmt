@@ -45,12 +45,6 @@ func Read(ctx context.Context, root string) (*Store, error) {
 	return openExisting(ctx, root, false)
 }
 
-// WriteExisting requires the caller to hold the lifecycle lock and opens an
-// already-current database without creating or migrating it.
-func WriteExisting(ctx context.Context, root string) (*Store, error) {
-	return openExisting(ctx, root, true)
-}
-
 func openExisting(ctx context.Context, root string, writable bool) (*Store, error) {
 	layout, err := extstate.ExistingLayout(root, "colab", stateFiles)
 	if err != nil {

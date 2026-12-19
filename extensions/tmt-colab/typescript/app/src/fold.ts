@@ -1,6 +1,6 @@
 import { BLOCKS } from './blocks.js';
 import { id as blockId, object } from './closed.js';
-import { attachment, exactKeys, generatedId, requireValue } from '@tmt/colab-client';
+import { exactKeys, generatedId, requireValue } from '@tmt/colab-client';
 import {
   BASELINE_UPDATE_BYTES,
   READ_TAIL_UPDATES,
@@ -13,17 +13,12 @@ import {
   validateOwn,
   type FoldCommand,
   type FoldResult,
-  type DecoderCommand,
-  type ContentSnapshot,
-  type ContentPreparation,
-  validateContentUpdates,
-  sameContent,
 } from './fold-protocol.js';
 
 const DECODE_BASE_MS = 2000;
 const DECODE_MS_PER_MIB = 1000;
 /** The bytes one command asks the decoder to read; commands that carry no foreign bytes count zero. */
-function inputBytes(command: DecoderCommand): number {
+function inputBytes(command: FoldCommand): number {
   switch (command.type) {
     case 'apply':
     case 'check':
@@ -35,8 +30,6 @@ function inputBytes(command: DecoderCommand): number {
     case 'baseline':
     case 'own-conflict':
       return command.update.length;
-    case 'prepare-content':
-      return command.source.length + command.base.source.length;
     default:
       return 0;
   }
@@ -44,7 +37,7 @@ function inputBytes(command: DecoderCommand): number {
 /** The time budget of one command: a 2 s floor, growing 1 s per MiB read, so a large legitimate
  * checkpoint on a slow machine finishes while a stalled decoder is still terminated. Input is
  * capped by the state limits above, so the budget is too. */
-export const decodeBudgetMs = (command: DecoderCommand) =>
+export const decodeBudgetMs = (command: FoldCommand) =>
   DECODE_BASE_MS + Math.floor((inputBytes(command) * DECODE_MS_PER_MIB) / (1024 * 1024));
 
 /** Fixed, non-sensitive reasons why a decoder cannot accept a command. */
@@ -74,9 +67,7 @@ export class Fold {
   #worker: Worker;
   #pending: {
     id: number;
-    resolve(value: FoldResult | ContentPreparation): void;
-    expected?: ContentSnapshot;
-    noop?: boolean;
+    resolve(value: FoldResult): void;
     reject(error: Error): void;
     writers: Set<string>;
     commit: boolean;
@@ -95,63 +86,6 @@ export class Fold {
     worker.onerror = () => this.#close('Decoder unavailable: worker error');
     worker.onmessage = (event: MessageEvent<unknown>) => {
       try {
-        if (this.#pending?.expected) {
-          const value = event.data as ContentPreparation & { id: number; type: string };
-          exactKeys(value, [
-            'id',
-            'type',
-            'kind',
-            'projection',
-            ...(value.kind === 'updates' ? ['updates'] : []),
-          ]);
-          if (
-            value.id !== this.#pending.id ||
-            value.type !== 'prepared-content' ||
-            (value.kind !== 'updates' && value.kind !== 'noop')
-          )
-            throw new Error('Invalid content preparation');
-          exactKeys(value.projection, [
-            'source',
-            'title',
-            'own',
-            ...(Object.hasOwn(value.projection, 'icon') ? ['icon'] : []),
-            ...(Object.hasOwn(value.projection, 'publisherAgent') ? ['publisherAgent'] : []),
-            ...(Object.hasOwn(value.projection, 'originalAuthor') ? ['originalAuthor'] : []),
-            ...(Object.hasOwn(value.projection, 'layout') ? ['layout'] : []),
-            ...(Object.hasOwn(value.projection, 'layoutReason') ? ['layoutReason'] : []),
-            ...(Object.hasOwn(value.projection, 'creationRecipient') ? ['creationRecipient'] : []),
-            ...(Object.hasOwn(value.projection, 'creator') ? ['creator'] : []),
-            ...(Object.hasOwn(value.projection, 'questions') ? ['questions'] : []),
-            ...(Object.hasOwn(value.projection, 'template') ? ['template'] : []),
-            ...(Object.hasOwn(value.projection, 'fromTemplate') ? ['fromTemplate'] : []),
-            ...(Object.hasOwn(value.projection, 'convertedAt') ? ['convertedAt'] : []),
-            ...(Object.hasOwn(value.projection, 'legacyLayout') ? ['legacyLayout'] : []),
-            ...(Object.hasOwn(value.projection, 'attachments') ? ['attachments'] : []),
-            ...(Object.hasOwn(value.projection, 'work') ? ['work'] : []),
-            ...(Object.hasOwn(value.projection, 'pageState') ? ['pageState'] : []),
-            ...(Object.hasOwn(value.projection, 'resources') ? ['resources'] : []),
-            ...WORK_FIELD_KEYS.filter((key) => Object.hasOwn(value.projection, key)),
-          ]);
-          validateProjection(value.projection);
-          validateOwn(value.projection.own);
-          if (
-            !sameContent(value.projection, this.#pending.expected) ||
-            !withinStateBytes(value.projection)
-          )
-            throw new Error('Content preparation projection mismatch');
-          if (value.kind === 'updates') validateContentUpdates(value.updates);
-          if ((value.kind === 'noop') !== this.#pending.noop)
-            throw new Error('Invalid content preparation outcome');
-          const pending = this.#pending;
-          this.#pending = null;
-          clearTimeout(this.#timer);
-          pending.resolve(
-            value.kind === 'noop'
-              ? { kind: 'noop', projection: value.projection }
-              : { kind: 'updates', projection: value.projection, updates: value.updates },
-          );
-          return;
-        }
         exactKeys(event.data, [
           'id',
           'source',
@@ -295,56 +229,10 @@ export class Fold {
       }
     };
   }
-  run(command: FoldCommand, incremental = false): Promise<FoldResult> {
+  run(input: FoldCommand, incremental = false): Promise<FoldResult> {
     const base = incremental ? this.#blocks?.id : undefined;
-    return this.#run(
-      command.type === 'apply' && base !== undefined ? { ...command, blockBase: base } : command,
-    ) as Promise<FoldResult>;
-  }
-  /** Private preparation seam; never commits or publishes these deltas. */
-  prepareContent(
-    source: string,
-    base: ContentSnapshot,
-    attachments?: attachment.DocumentChange,
-  ): Promise<ContentPreparation> {
-    if (base.pageType !== undefined)
-      throw new Error('HTML source operations cannot replace a dashboard or a page of blocks');
-    exactKeys(base, [
-      'source',
-      'title',
-      'own',
-      ...(Object.hasOwn(base, 'icon') ? ['icon'] : []),
-      ...(Object.hasOwn(base, 'publisherAgent') ? ['publisherAgent'] : []),
-      ...(Object.hasOwn(base, 'originalAuthor') ? ['originalAuthor'] : []),
-      ...(Object.hasOwn(base, 'layout') ? ['layout'] : []),
-      ...(Object.hasOwn(base, 'layoutReason') ? ['layoutReason'] : []),
-      ...(Object.hasOwn(base, 'creationRecipient') ? ['creationRecipient'] : []),
-      ...(Object.hasOwn(base, 'creator') ? ['creator'] : []),
-      ...(Object.hasOwn(base, 'questions') ? ['questions'] : []),
-      ...(Object.hasOwn(base, 'template') ? ['template'] : []),
-      ...(Object.hasOwn(base, 'fromTemplate') ? ['fromTemplate'] : []),
-      ...(Object.hasOwn(base, 'convertedAt') ? ['convertedAt'] : []),
-      ...(Object.hasOwn(base, 'legacyLayout') ? ['legacyLayout'] : []),
-      ...(Object.hasOwn(base, 'attachments') ? ['attachments'] : []),
-      ...(Object.hasOwn(base, 'work') ? ['work'] : []),
-      ...(Object.hasOwn(base, 'pageState') ? ['pageState'] : []),
-      ...(Object.hasOwn(base, 'resources') ? ['resources'] : []),
-      ...WORK_FIELD_KEYS.filter((key) => Object.hasOwn(base, key)),
-    ]);
-    validateProjection(base);
-    validateProjection({ ...base, source });
-    validateOwn(base.own);
-    if (!withinStateBytes({ ...base, source })) throw new Error('Decoder input capacity');
-    return this.#run({
-      type: 'prepare-content',
-      source,
-      base: structuredClone(base),
-      ...(attachments === undefined
-        ? {}
-        : { attachments: attachment.documentChange(structuredClone(attachments)) }),
-    }) as Promise<ContentPreparation>;
-  }
-  #run(command: DecoderCommand): Promise<FoldResult | ContentPreparation> {
+    const command =
+      input.type === 'apply' && base !== undefined ? { ...input, blockBase: base } : input;
     if (this.#closed) return Promise.reject(new Error(this.#closedReason));
     if (this.#pending) return Promise.reject(new Error('Decoder unavailable: busy'));
     if (
@@ -387,12 +275,6 @@ export class Fold {
         id,
         resolve,
         reject,
-        ...(command.type === 'prepare-content'
-          ? {
-              expected: { ...command.base, source: command.source },
-              noop: command.source === command.base.source,
-            }
-          : {}),
         writers,
         ...(command.type === 'apply' && command.blockBase !== undefined
           ? { blockBase: command.blockBase }
@@ -401,8 +283,7 @@ export class Fold {
           command.type !== 'check' &&
           command.type !== 'prepare-own' &&
           command.type !== 'encode-own' &&
-          command.type !== 'own-conflict' &&
-          command.type !== 'prepare-content',
+          command.type !== 'own-conflict',
       };
       this.#timer = setTimeout(
         () => this.#close('Decoder unavailable: timeout'),

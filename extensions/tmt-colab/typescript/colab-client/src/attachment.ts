@@ -23,7 +23,6 @@ export const ATTACHMENT_PLAINTEXT_BYTES = 8 * 1024 * 1024;
 export const ATTACHMENT_PAYLOAD_BYTES = 12 * 1024 * 1024;
 export const MESSAGE_ATTACHMENTS = 16;
 export const DOCUMENT_ATTACHMENTS = 128;
-export const MANIFEST_BYTES = DOCUMENT_ATTACHMENTS * DESCRIPTOR_BYTES + 1024;
 export type AttachmentSource =
   | { kind: 'document'; sourceDigest: string }
   | { kind: 'message'; writerId: string; messageId: string; messageRevision: string };
@@ -321,68 +320,6 @@ export async function openAttachment(
   }
   return plain;
 }
-export interface AttachmentManifest {
-  version: 1;
-  space: string;
-  page: string;
-  snapshotId: string;
-  authorDevice: string;
-  membershipRevision: string;
-  sourceDigest: string;
-  attachments: AttachmentDescriptor[];
-}
-export function attachmentManifest(value: unknown): AttachmentManifest {
-  const keys = [
-    'version',
-    'space',
-    'page',
-    'snapshotId',
-    'authorDevice',
-    'membershipRevision',
-    'sourceDigest',
-    'attachments',
-  ];
-  exactKeys(value, keys);
-  const v = Object.fromEntries(
-    keys.map((key) => [key, value[key]]),
-  ) as unknown as AttachmentManifest;
-  requireValue(v.version === 1);
-  spaceId(v.space);
-  generatedId(v.page);
-  generatedId(v.authorDevice);
-  decimal(v.membershipRevision);
-  generatedId(v.snapshotId);
-  hashValue(v.sourceDigest);
-  v.attachments = attachmentList(v.attachments, DOCUMENT_ATTACHMENTS, v.space, v.page);
-  return v;
-}
-export function decodeAttachmentManifest(raw: Uint8Array): AttachmentManifest {
-  return attachmentManifest(strictJson(raw, MANIFEST_BYTES, true));
-}
-export function attachmentManifestInput(value: AttachmentManifest): Bytes {
-  const v = attachmentManifest(value),
-    count = new Uint8Array(4);
-  new DataView(count.buffer).setUint32(0, v.attachments.length);
-  const entries = frame(...v.attachments.map(attachmentInput)),
-    list = new Uint8Array(4 + entries.length);
-  list.set(count);
-  list.set(entries, 4);
-  return frame(
-    text('tmt-colab-attachment-manifest-v1'),
-    text('1'),
-    text(v.space),
-    text(v.page),
-    text(v.snapshotId),
-    text(v.authorDevice),
-    text(v.membershipRevision),
-    text(v.sourceDigest),
-    list,
-  );
-}
-export async function attachmentManifestHash(value: AttachmentManifest): Promise<Bytes> {
-  return digest(attachmentManifestInput(value));
-}
-
 export const REFERENCE_BYTES = 2048;
 /** Only the original creator's cut-admitted positive-sequence own stream can
  * make this inert record a creation witness. JSON fields alone never do. */

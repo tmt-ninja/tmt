@@ -12,12 +12,6 @@ function validPath(path: string): boolean {
     (path.startsWith('/short/') && validPagePrefix(path.slice(7)))
   );
 }
-export function readingSearch(search: Record<string, unknown>): { read?: string } {
-  return typeof search.read === 'string' && validReadingId(search.read)
-    ? { read: search.read }
-    : {};
-}
-
 /** A page opens at one cosmetic target: a reading or one exact element of a shell item. Never more
  * than one, and never anything else. It only picks what the page shows; it admits nothing. */
 export type PageHint = { read: string } | { anchor: string };

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, expect, it, vi } from 'vite-plus/test';
 import * as c from '@tmt/colab-client';
-import type { FoldCommand, FoldResult, DecoderCommand } from '../src/fold-protocol.js';
+import type { FoldCommand, FoldResult } from '../src/fold-protocol.js';
 import { Admission } from '../src/admission.js';
 import { Objects, type ObjectEntry } from '../src/objects.js';
 import type { Registration } from '../src/registration.js';
@@ -190,7 +190,7 @@ async function foldWorker() {
   vi.stubGlobal('self', host);
   await import('../src/fold.worker.js');
   let id = 0;
-  return async (command: DecoderCommand | FoldCommand) => {
+  return async (command: FoldCommand) => {
     await host.onmessage({ data: { id: ++id, command } });
     if (result.error) throw new Error(result.error);
     return result;

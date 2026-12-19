@@ -201,14 +201,6 @@ func (a *Authority) Citation() PublicationHead {
 	return a.PublicationHead()
 }
 
-func FoldLog(space, page string, owner [32]byte, member OwnerMember, log [][]byte) (*Authority, error) {
-	v, err := VerifyLog(space, owner, member, log)
-	if err != nil {
-		return nil, err
-	}
-	return v.Fold(page)
-}
-
 func (a *Authority) enroll(s VerifiedStatement) error {
 	if err := a.retainCut(s); err != nil {
 		return err

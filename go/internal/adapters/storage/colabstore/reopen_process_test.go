@@ -88,7 +88,7 @@ func runStorePeer(t *testing.T, root, operation string) {
 	case "read":
 		s, err = Read(ctx, root)
 	case "replay":
-		s, err = WriteExisting(ctx, root)
+		s, err = writeExisting(ctx, root)
 	default:
 		t.Fatalf("unexpected fixture operation %q", operation)
 	}

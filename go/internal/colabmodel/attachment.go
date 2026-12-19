@@ -17,7 +17,6 @@ const (
 	AttachmentPayloadBytes    = 12 * 1024 * 1024
 	DocumentAttachments       = 128
 	MessageAttachments        = 16
-	AttachmentManifestBytes   = DocumentAttachments*AttachmentDescriptorBytes + 1024
 	AttachmentReferenceBytes  = 2048
 )
 

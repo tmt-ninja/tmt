@@ -18,7 +18,8 @@ agent operation is allowed. A held operation waits for approval on the machine;
 do not bypass it or send a duplicate request.
 
 Do not change provider or TMT configuration to bypass a refusal. Give page
-links only to the requested recipient. Read-only sharing links contain a bearer
+links only to the requested recipient. “Only me” is private to the owner’s paired
+devices. Use a sharing link for other readers. Sharing links contain a bearer
 seed; never create or disclose them to bypass pairing.
 
 ## Make a board from blocks

@@ -38,7 +38,7 @@ const errors: Record<string, string> = {
     'Result unknown: the change may have gone through. Retry this same request before it expires.',
 };
 const audienceOptions: readonly ManagementOption<ManagementView['page']['sharing']>[] = [
-  { value: 'private', label: 'Named members only' },
+  { value: 'private', label: 'Only me' },
   { value: 'link', label: 'Anyone with the link' },
   { value: 'public', label: 'Anyone on this computer' },
 ];
@@ -86,9 +86,6 @@ export function ShareDialog({
   >('loading');
   const [error, setError] = useState(''),
     [unknown, setUnknown] = useState(false);
-  const [memberId, setMemberId] = useState(''),
-    [signKey, setSignKey] = useState(''),
-    [encKey, setEncKey] = useState('');
   const [role, setRole] = useState<payload.Role>('viewer');
   const reportModal = useNotificationModalPresence();
   function showView(next: ManagementView) {
@@ -446,7 +443,7 @@ export function ShareDialog({
               <p>
                 {view.page.history === 'shared'
                   ? 'New readers get recent history still on the page, including snapshots, comments, replies and any remaining deleted text. Cleanup can remove deleted blocks after 7 days. It cannot take back copies already received.'
-                  : 'A link reads everything since the last history start, including comments and replies. A new member starts from the page as it is now.'}
+                  : 'A link reads everything since the last history start, including comments and replies.'}
               </p>
               <button
                 onClick={() =>
@@ -462,104 +459,23 @@ export function ShareDialog({
               </button>
             </section>
             <section>
-              <h3>Members and links</h3>
+              <h3>Sharing links</h3>
               <p>
                 Editors can change what this page’s scripts do for everyone who opens it.{' '}
                 {text.frameLimit}
               </p>
-              {view.members.map((m) => (
-                <div className="recipient" key={m.id}>
-                  <span>
-                    {m.id}
-                    {m.id === view.ownerMember ? ' (owner)' : ''}
-                  </span>
-                  {m.id !== view.ownerMember && (
-                    <>
-                      <BrowserMenu
-                        label="What this member can do"
-                        items={roleOptions.map((option) => ({
-                          key: option.value,
-                          label: option.label,
-                          disabled: option.disabled,
-                          checked: option.value === m.role,
-                          role: 'menuitemradio' as const,
-                        }))}
-                        valueLabel={
-                          roleOptions.find((option) => option.value === m.role)?.label ?? m.role
-                        }
-                        onSelect={(role) => {
-                          if (role === m.role) return;
-                          review(
-                            {
-                              operation: 'member.role',
-                              value: {
-                                memberId: m.id,
-                                pages: m.pages,
-                                role,
-                              },
-                            },
-                            'Change member access',
-                            `Give this member ${roleOptions.find((option) => option.value === role)!.label.toLowerCase()} access on ${m.pages.join(', ')}. Content already received cannot be taken back.`,
-                          );
-                        }}
-                      />
-                      <button
-                        onClick={() =>
-                          review(
-                            {
-                              operation: 'member.remove',
-                              value: { memberId: m.id, pages: m.pages },
-                            },
-                            "Remove this member's access",
-                            `Stop this membership on ${m.pages.join(', ')} and keep future content for the remaining people. Earlier copies cannot be taken back, and a separate link they still hold can continue to grant access.`,
-                          )
-                        }
-                      >
-                        Remove this member’s access…
-                      </button>
-                    </>
-                  )}
-                </div>
-              ))}
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  review(
-                    {
-                      operation: 'member.add',
-                      value: { memberId, role, signKey, encKey, pages: [pageId] },
-                    },
-                    'Give this member access',
-                    `Give ${roleOptions.find((option) => option.value === role)!.label.toLowerCase()} access to this page with ${view.page.history === 'shared' ? 'recent history too' : 'the page as it is now'}. This gives page access, not access to send requests to your agents.`,
-                  );
-                }}
-              >
-                {(
-                  [
-                    ['Member ID', memberId, setMemberId],
-                    ['Signing public key', signKey, setSignKey],
-                    ['Encryption public key', encKey, setEncKey],
-                  ] as const
-                ).map(([label, value, change]) => (
-                  <label key={label}>
-                    {label}
-                    <input required value={value} onChange={(e) => change(e.target.value)} />
-                  </label>
-                ))}
-                <BrowserMenu<payload.Role>
-                  label="Permission for this new recipient"
-                  items={roleOptions.map((option) => ({
-                    key: option.value,
-                    label: option.label,
-                    disabled: option.disabled,
-                    checked: option.value === role,
-                    role: 'menuitemradio' as const,
-                  }))}
-                  valueLabel={roleOptions.find((option) => option.value === role)?.label ?? role}
-                  onSelect={setRole}
-                />
-                <button>Give this member access…</button>
-              </form>
+              <BrowserMenu<payload.Role>
+                label="Permission for this link"
+                items={roleOptions.map((option) => ({
+                  key: option.value,
+                  label: option.label,
+                  disabled: option.disabled,
+                  checked: option.value === role,
+                  role: 'menuitemradio' as const,
+                }))}
+                valueLabel={roleOptions.find((option) => option.value === role)?.label ?? role}
+                onSelect={setRole}
+              />
               <button
                 disabled={view.page.sharing === 'private'}
                 onClick={() =>

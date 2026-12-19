@@ -1,86 +1,11 @@
 package colabmodel
 
 import (
-	"crypto/sha256"
-	"encoding/binary"
 	"encoding/hex"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"slices"
 )
-
-type AttachmentManifest struct {
-	Version                                                                 uint8
-	Space, Page, SnapshotID, AuthorDevice, MembershipRevision, SourceDigest string
-	Attachments                                                             []AttachmentDescriptor
-}
-
-type attachmentManifestWire struct {
-	Version            uint8          `json:"version"`
-	Space              string         `json:"space"`
-	Page               string         `json:"page"`
-	SnapshotID         string         `json:"snapshotId"`
-	AuthorDevice       string         `json:"authorDevice"`
-	MembershipRevision string         `json:"membershipRevision"`
-	SourceDigest       string         `json:"sourceDigest"`
-	Attachments        jsontext.Value `json:"attachments"`
-}
-
-func ParseAttachmentManifest(raw []byte) (AttachmentManifest, error) {
-	var w attachmentManifestWire
-	if len(raw) > AttachmentManifestBytes || json.Unmarshal(raw, &w, json.RejectUnknownMembers(true)) != nil {
-		return AttachmentManifest{}, ErrInvalid
-	}
-	attachments, err := decodeBoundedList(w.Attachments, DocumentAttachments, decodeAttachmentDescriptor)
-	if err != nil {
-		return AttachmentManifest{}, err
-	}
-	m := AttachmentManifest{w.Version, w.Space, w.Page, w.SnapshotID, w.AuthorDevice, w.MembershipRevision,
-		w.SourceDigest, attachments}
-	if err := m.validate(); err != nil {
-		return AttachmentManifest{}, err
-	}
-	return m, nil
-}
-
-func (m AttachmentManifest) validate() error {
-	_, revErr := parseDecimal(m.MembershipRevision, false)
-	if m.Version != 1 || !ValidSpaceID(m.Space) || !ValidGeneratedID(m.Page) || !ValidGeneratedID(m.SnapshotID) ||
-		!ValidGeneratedID(m.AuthorDevice) || !ValidObjectID(m.SourceDigest) || revErr != nil {
-		return ErrInvalid
-	}
-	return validateAttachments(m.Attachments, DocumentAttachments, m.Space, m.Page)
-}
-
-func (m AttachmentManifest) Input() ([]byte, error) {
-	if err := m.validate(); err != nil {
-		return nil, err
-	}
-	entries := make([][]byte, 0, len(m.Attachments))
-	for _, descriptor := range m.Attachments {
-		entry, err := descriptor.Input()
-		if err != nil {
-			return nil, err
-		}
-		entries = append(entries, entry)
-	}
-	encoded, err := frame(entries...)
-	if err != nil {
-		return nil, err
-	}
-	list := binary.BigEndian.AppendUint32(nil, uint32(len(entries)))
-	list = append(list, encoded...)
-	return frame([]byte("tmt-colab-attachment-manifest-v1"), []byte("1"), []byte(m.Space), []byte(m.Page),
-		[]byte(m.SnapshotID), []byte(m.AuthorDevice), []byte(m.MembershipRevision), []byte(m.SourceDigest), list)
-}
-
-func (m AttachmentManifest) Hash() ([32]byte, error) {
-	input, err := m.Input()
-	if err != nil {
-		return [32]byte{}, err
-	}
-	return sha256.Sum256(input), nil
-}
 
 // DocumentAttachmentChange changes the immutable descriptors under meta.attachments.
 type DocumentAttachmentChange struct {

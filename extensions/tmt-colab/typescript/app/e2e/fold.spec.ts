@@ -203,30 +203,29 @@ test('Worker folds concurrent independent writers, reload reconstruction and Uni
       b = new Fold(),
       reloaded = new Fold();
     try {
-      const base = (r: { source: string; title: string; own: unknown }) => ({
-        source: r.source,
-        title: r.title,
-        own: r.own,
-      });
-      const one = await a.prepareContent('<p>😀 café</p>', { source: '', title: '', own: {} });
-      const baseA = await a.run({ type: 'apply', updates: one.updates });
-      const baseB = await b.run({ type: 'apply', updates: one.updates });
-      const two = await a.prepareContent('<p>😀 café A</p>', base(baseA));
-      const three = await b.prepareContent('<p>😀 café B</p>', base(baseB));
-      const all = [...two.updates, ...three.updates];
+      const fixtures = '/test/update-fixtures.ts';
+      const { pageUpdate } = await import(fixtures);
+      const seed = pageUpdate('<p>😀 café</p>');
+      const one = await a.run({ type: 'apply', updates: [seed] });
+      await b.run({ type: 'apply', updates: [seed] });
+      const offset = one.source.indexOf('</p>');
+      const left = pageUpdate(' A', seed, offset);
+      const right = pageUpdate(' B', seed, offset);
+      const two = await a.run({ type: 'check', updates: [left] });
+      const all = [left, right];
       const mergedA = await a.run({ type: 'apply', updates: all });
       const mergedB = await b.run({ type: 'apply', updates: all });
       const restored = await reloaded.run({
         type: 'apply',
-        updates: [...one.updates, ...all],
+        updates: [seed, ...all],
       });
       return {
-        one: one.projection.source,
-        two: two.projection.source,
+        one: one.source,
+        two: two.source,
         a: mergedA.source,
         b: mergedB.source,
         restored: restored.source,
-        updateBytes: two.updates.reduce((n: number, u: Uint8Array) => n + u.length, 0),
+        updateBytes: left.length,
       };
     } finally {
       a.close();
@@ -331,17 +330,12 @@ test('Worker rejects unknown, mixed and rich-text roots before publishing any pr
     const workerPath = '/src/fold.ts',
       fixturePath = '/test/update-fixtures.ts';
     const { Fold } = await import(workerPath),
-      { invalidUpdates } = await import(fixturePath);
+      { invalidUpdates, pageUpdate } = await import(fixturePath);
     let rejected = 0;
     for (const update of invalidUpdates()) {
       const fold = new Fold();
       try {
-        const previous = await fold.prepareContent('previous valid source', {
-          source: '',
-          title: '',
-          own: {},
-        });
-        await fold.run({ type: 'apply', updates: previous.updates });
+        await fold.run({ type: 'apply', updates: [pageUpdate('previous valid source')] });
         await fold.run({ type: 'apply', updates: [update] }).catch(() => rejected++);
       } finally {
         fold.close();
@@ -352,31 +346,25 @@ test('Worker rejects unknown, mixed and rich-text roots before publishing any pr
   expect(errors).toBe(4);
 });
 
-test('prepared edits never leak through a later committed projection', async ({ page }) => {
+test('checked edits never leak through a later committed projection', async ({ page }) => {
   await page.goto('/');
   const result = await page.evaluate(async () => {
     const path = '/src/fold.ts';
     const { Fold } = await import(path);
-    const a = new Fold(),
-      b = new Fold();
+    const a = new Fold();
     try {
-      const snapshot = (r: { source: string; title: string; own: unknown }) => ({
-        source: r.source,
-        title: r.title,
-        own: r.own,
-      });
-      const seed = await a.prepareContent('initial', { source: '', title: '', own: {} });
-      const baseA = await a.run({ type: 'apply', updates: seed.updates });
-      const baseB = await b.run({ type: 'apply', updates: seed.updates });
-      await a.prepareContent('unsaved draft', snapshot(baseA));
-      const remote = await b.prepareContent('initial saved', snapshot(baseB));
-      return (await a.run({ type: 'apply', updates: remote.updates })).source;
+      const fixtures = '/test/update-fixtures.ts';
+      const { pageUpdate } = await import(fixtures);
+      const seed = pageUpdate('initial');
+      await a.run({ type: 'apply', updates: [seed] });
+      const draft = await a.run({ type: 'check', updates: [pageUpdate('unsaved draft', seed)] });
+      const saved = await a.run({ type: 'apply', updates: [pageUpdate(' saved', seed, 7)] });
+      return [draft.source, saved.source];
     } finally {
       a.close();
-      b.close();
     }
   });
-  expect(result).toBe('initial saved');
+  expect(result).toEqual(['unsaved draft', 'initial saved']);
 });
 
 test('baseline vectors reset exact struct identities and reject digest, title and commitment mismatch', async ({
@@ -420,21 +408,13 @@ test('baseline vectors reset exact struct identities and reject digest, title an
           two.layoutReason !== v.layoutReason
         )
           throw new Error('Baseline vector projection');
-        const edit = await a.prepareContent(v.source + 'later', {
-          source: one.source,
-          title: one.title,
-          own: one.own,
-          ...(one.originalAuthor === undefined ? {} : { originalAuthor: one.originalAuthor }),
-          ...(one.publisherAgent === undefined ? {} : { publisherAgent: one.publisherAgent }),
-          ...(one.layout === undefined ? {} : { layout: one.layout }),
-          ...(one.layoutReason === undefined ? {} : { layoutReason: one.layoutReason }),
-          ...(one.creationRecipient === undefined
-            ? {}
-            : { creationRecipient: one.creationRecipient }),
-        });
-        const left = await a.run({ type: 'apply', updates: edit.updates }),
-          right = await b.run({ type: 'apply', updates: edit.updates });
+        const fixtures = '/test/update-fixtures.ts';
+        const { pageUpdate } = await import(fixtures);
+        const edit = pageUpdate('later', command.update, v.source.length);
+        const left = await a.run({ type: 'apply', updates: [edit] }),
+          right = await b.run({ type: 'apply', updates: [edit] });
         if (
+          left.source !== v.source + 'later' ||
           left.source !== right.source ||
           left.originalAuthor !== v.originalAuthor ||
           right.originalAuthor !== v.originalAuthor ||
@@ -577,23 +557,13 @@ test('real Worker preserves attributed registry metadata and the page icon throu
       const foldPath = '/src/fold.ts',
         fixturePath = '/test/update-fixtures.ts';
       const { Fold } = await import(foldPath),
-        { metadataUpdate } = await import(fixturePath);
+        { metadataUpdate, pageUpdate } = await import(fixturePath);
       const fold = new Fold();
       try {
-        const before = await fold.run({
-          type: 'apply',
-          // The page's icon (#6997) is admitted, carried into an edit and kept by it.
-          updates: [metadataUpdate({ creator, questions, icon: '🧭' })],
-        });
-        const edit = await fold.prepareContent('<p>Changed source</p>', {
-          source: before.source,
-          title: before.title,
-          icon: before.icon,
-          own: before.own,
-          creator: before.creator,
-          questions: before.questions,
-        });
-        const after = await fold.run({ type: 'apply', updates: edit.updates });
+        const seed = metadataUpdate({ creator, questions, icon: '🧭' });
+        const before = await fold.run({ type: 'apply', updates: [seed] });
+        const edit = pageUpdate('<p>Changed source</p>', seed);
+        const after = await fold.run({ type: 'apply', updates: [edit] });
         const invalid = new Fold();
         let rejected = false;
         try {
@@ -619,7 +589,7 @@ test('real Worker preserves attributed registry metadata and the page icon throu
         }
         return {
           icon: after.icon,
-          prepared: edit.projection.icon,
+          before: before.icon,
           creator: after.creator,
           questions: after.questions,
           source: after.source,
@@ -633,7 +603,7 @@ test('real Worker preserves attributed registry metadata and the page icon throu
   );
   expect(result).toEqual({
     icon: '🧭',
-    prepared: '🧭',
+    before: '🧭',
     creator,
     questions,
     source: '<p>Changed source</p>',

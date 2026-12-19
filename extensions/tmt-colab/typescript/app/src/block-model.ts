@@ -122,7 +122,6 @@ export function tableColumns(props: Readonly<Record<string, unknown>>): TableCol
 }
 
 /** The marks a block's text may carry: the fold's own list (`blocks.ts`). */
-export const TEXT_MARKS = MARKS;
 export type TextMark = (typeof MARKS)[number];
 
 /** A table's row and column actions, as the serve takes them (`blocks/ops.rs`, colab-v1 `table`).
@@ -171,9 +170,6 @@ export type TableColumnEdit = Extract<
 
 /** The table's row menu: a new row above or below, or this row removed. */
 export type TableRowAction = 'above' | 'below' | 'remove';
-
-/** The serve's refusal of an `after` that does not name a child of `parent`. */
-export const BAD_AFTER = 'COLAB_BLOCK_BAD_AFTER';
 
 /** One block operation, as the browser sends it in a `blocks.batch` and as `tmt colab block batch`
  * takes it. The caller makes new IDs; the serve computes `pos` from `after` (`null` is first in

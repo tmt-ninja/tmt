@@ -30,10 +30,6 @@ def descriptor_input(v):
     for key, value in list(v.items())[1:]:
         values.append(lp(*(x.encode() for x in fields)) if key == 'source' else value.encode())
     return lp(*values)
-def manifest_input(v):
-    entries = [descriptor_input(x) for x in v['attachments']]
-    return lp(b'tmt-colab-attachment-manifest-v1', b'1', *(v[k].encode() for k in ['space', 'page', 'snapshotId', 'authorDevice', 'membershipRevision', 'sourceDigest']), struct.pack('>I', len(entries)) + lp(*entries))
-
 def generate():
     seed = bytes.fromhex('9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60')
     signer = Ed25519PrivateKey.from_private_bytes(seed)
@@ -55,11 +51,8 @@ def generate():
         return d, payload, binary
     d, raw, document_binary = asset('content', '01' * 32)
     message, own_raw, message_binary = asset('own', '02' * 32)
-    manifest = dict(version=1, space=space, page=page, snapshotId=ident(80), authorDevice=author, membershipRevision='2', sourceDigest=source_digest, attachments=[d, message])
     cases = []
     def case(name, op, value, admit, **extra):
-        if op == 'manifest' and admit:
-            extra.update(inputBytes=b64(manifest_input(value)), hash=sha(manifest_input(value)).hex())
         cases.append(dict(name=name, operation=op, input=wire(value), admit=admit, **extra))
     for name, value, payload in [('document', d, raw), ('message', message, own_raw)]:
         case(name, 'descriptor', value, True, canonical=wire(value), inputBytes=b64(descriptor_input(value)), hash=sha(descriptor_input(value)).hex())
@@ -74,7 +67,6 @@ def generate():
     case('unknown-binary-version', 'open',
          dict(d, payloadBytes=str(len(future)), payloadSha256=sha(future).hex()),
          False, payload=b64(future))
-    case('snapshot-manifest', 'manifest', manifest, True, inputBytes=b64(manifest_input(manifest)), hash=sha(manifest_input(manifest)).hex())
     changes = dict(version=2, attachmentId=ident(65).upper().replace('4000', '3000'), space='a'*31, page=ident(2).replace('4000','3000'), epoch='01', namespace='other', objectId='AF'*32, authorDevice=ident(18).replace('4000','3000'), membershipRevision='0', source=dict(kind='document', sourceDigest='ab'*31), envelopeHash='ab'*31, signature='AA', payloadSha256='ab'*31, payloadBytes='12582913', plaintextBytes='8388609', filename='\U0001f408'*64, mediaType='image/PNG', unknown='extra')
     for key, replacement in changes.items():
         value = copy.deepcopy(d); value[key] = replacement
@@ -97,17 +89,11 @@ def generate():
     forged=json.loads(raw); forged['signature']=b64(bytes(64)); forged_raw=wire(forged).encode()
     value=copy.deepcopy(d); value['signature']=forged['signature']; value['payloadSha256']=sha(forged_raw).hex(); value['payloadBytes']=str(len(forged_raw)); value['envelopeHash']=sha(lp(b'tmt-colab-envelope-hash-v1',base64.urlsafe_b64decode(forged['header']+'=='),bytes(12),base64.urlsafe_b64decode(forged['ciphertext']+'=='),bytes(64))).hex()
     case('forged-signature-with-consistent-digests','open',value,False,payload=b64(forged_raw))
-    for key, replacement in [('page',ident(3)),('sourceDigest','ab'*31),('attachments',[d,d]),('unknown','extra')]:
-        value=copy.deepcopy(manifest); value[key]=replacement
-        case('manifest-'+key,'manifest',value,False)
     def descriptors(count):
         result=[]
         for i in range(count):
             value=copy.deepcopy(d); value['attachmentId']=ident(1000+i); result.append(value)
         return result
-    for count in [128,129]:
-        value=copy.deepcopy(manifest); value['attachments']=descriptors(count)
-        case('manifest-count-'+str(count),'manifest',value,count==128)
     for name, attachments, admit in [('document', [d], True),('duplicate',[d,d],False),('limit',descriptors(128),True),('overflow',descriptors(129),False),('null',None,False)]:
         case('projection-'+name,'document',dict(html='<p>original source</p>',meta=dict(title='Storage',attachments=attachments)),admit)
     comment=dict(version=1,kind='comment',spaceId=space,pageId=page,epoch='1',senderDevice=author,revision='1',deleted=False,deviceName='Fixture',at='0',messageId=ident(70),thread=dict(writer=author,id=author),body='',attachments=[message])

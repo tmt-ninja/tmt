@@ -9,69 +9,9 @@ import {
   time,
   type Bytes,
 } from './bytes.js';
-import { digest, hmac, strictVerify, validEdPoint } from './crypto.js';
-export interface SignIn {
-  codeId: string;
-  space: string;
-  device: string;
-  signingKey: Uint8Array;
-  encryptionKey: Uint8Array;
-  nonce: Uint8Array;
-}
-export function signinInput(v: SignIn): Bytes {
-  generatedId(v.codeId);
-  spaceId(v.space);
-  generatedId(v.device);
-  requireValue(validEdPoint(v.signingKey));
-  return frame(
-    text('tmt-colab-signin-v1'),
-    text('1'),
-    text(v.codeId),
-    text(v.space),
-    text(v.device),
-    copy(v.signingKey, 32),
-    copy(v.encryptionKey, 32),
-    copy(v.nonce, 16),
-  );
-}
-export function signinPossessionInput(v: SignIn): Bytes {
-  return frame(text('tmt-colab-signin-possession-v1'), text('1'), signinInput(v));
-}
-export async function signinProof(code: Uint8Array, v: SignIn): Promise<Bytes> {
-  return hmac(copy(code, 16), signinInput(v));
-}
-export async function verifySignin(
-  code: Uint8Array,
-  v: SignIn,
-  proof: Uint8Array,
-  signature: Uint8Array,
-): Promise<boolean> {
-  const input = signinInput(v),
-    key = copy(code, 16),
-    mac = copy(proof),
-    sig = copy(signature),
-    publicKey = copy(v.signingKey, 32);
-  if (mac.length !== 32) return false;
-  const native = await crypto.subtle.importKey(
-    'raw',
-    key,
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['verify'],
-  );
-  return (
-    (await crypto.subtle.verify('HMAC', native, mac, input)) &&
-    (await strictVerify(
-      publicKey,
-      sig,
-      frame(text('tmt-colab-signin-possession-v1'), text('1'), input),
-    ))
-  );
-}
+import { digest } from './crypto.js';
+const STATEMENT_ONLY = ['member.add', 'member.remove', 'member.role'];
 const OPERATIONS = [
-  'member.add',
-  'member.remove',
-  'member.role',
   'link.add',
   'link.remove',
   'device.revoke',
@@ -85,7 +25,7 @@ const OPERATIONS = [
   'page.delete',
 ];
 export function operation(value: string): void {
-  requireValue(OPERATIONS.includes(value));
+  requireValue(OPERATIONS.includes(value) || STATEMENT_ONLY.includes(value));
 }
 /** Display-only operations change owner-store state without a log statement; only management
  * requests name them (`page.pin` pins or unpins the page it names, #4356). `page.new` (#5076) is

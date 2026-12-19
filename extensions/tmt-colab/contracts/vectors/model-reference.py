@@ -31,13 +31,18 @@ def generate():
     plaintext = b'\x01\x00\xffYjs'
     ct = AESGCM(key).encrypt(bytes(12), plaintext, header)
     signature = signer.sign(lp(b'tmt-colab-signature-v1', header, bytes(12), digest(ct)))
-    code_id = b'00000000-0000-4000-8000-000000000040'
-    signin = lp(b'tmt-colab-signin-v1', b'1', code_id, space, device, public, bytes([7])*32, bytes(range(16)))
-    possession = lp(b'tmt-colab-signin-possession-v1', b'1', signin)
+    operation_id = b'00000000-0000-4000-8000-000000000040'
     cut = lp(b'tmt-colab-stream-cut-v1', b'1', device, b'content', bytes([8])*32, b'2', b'3', bytes([11])*32)
     payload = json.dumps(dict(pageId=page.decode(),mode="shared"),separators=(",", ":")).encode()
-    management = lp(b'tmt-colab-management-v1', b'1', space, page, b'1', code_id, b'page.history', digest(payload), device, b'1790860000000', b'1790860600000')
-    return {k:dump(v) for k,v in dict(seed=seed,public=public,master=master,header=header,key=key,plaintext=plaintext,ciphertext=ct,signature=signature,envelopeHash=digest(lp(b'tmt-colab-envelope-hash-v1',header,bytes(12),ct,signature)),code=bytes(range(16)),signin=signin,proof=mac(bytes(range(16)),signin),possession=possession,possessionSignature=signer.sign(possession),cut=cut,payload=payload,management=management).items()}
+    def request(target, revision, op, body):
+        return lp(b'tmt-colab-management-v1', b'1', space, target, revision, operation_id, op, digest(body), device, b'1790860000000', b'1790860600000')
+    management = request(page, b'1', b'page.history', payload)
+    projects = json.dumps(dict(pages=[dict(pageId=page.decode(), projects=["a b", "design"])]), separators=(",", ":")).encode()
+    rename = b'{"action":"rename","name":"design","to":"Design"}'
+    scope = b'00000000-0000-4000-8000-000000000000'
+    return {k:dump(v) for k,v in dict(seed=seed,public=public,master=master,header=header,key=key,plaintext=plaintext,ciphertext=ct,signature=signature,envelopeHash=digest(lp(b'tmt-colab-envelope-hash-v1',header,bytes(12),ct,signature)),cut=cut,payload=payload,management=management,
+        projectsPayload=projects, managementProjects=request(page, b'', b'page.projects', projects),
+        projectManagePayload=rename, managementProjectManage=request(scope, b'', b'project.manage', rename)).items()}
 
 if __name__ == '__main__':
     import argparse

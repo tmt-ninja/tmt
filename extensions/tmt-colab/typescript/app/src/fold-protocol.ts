@@ -7,7 +7,6 @@ import { validateNeedsYouAcknowledgement } from './needs-you-acknowledgement.js'
 import { validateDiscussionRecord } from './thread-records.js';
 import { validateShell, type Shell } from './shell.js';
 import { validateBlocks, type BlockEntry } from './blocks.js';
-import { canonical } from './closed.js';
 import { validateWork, type StoredWork } from './work.js';
 import {
   validateTemplateMark,
@@ -37,7 +36,6 @@ import {
 // BASELINE_UPDATE_BYTES, and limits.rs OWN_RECORDS. Read admission is wider; prepare/check still use
 // write limits.
 export const SOURCE_BYTES = 2 * 1024 * 1024;
-export const CONTENT_CHUNK_BYTES = 192 * 1024;
 export const UPDATE_BYTES = 256 * 1024;
 /** Records in one own update. */
 export const OWN_RECORDS = 32;
@@ -385,77 +383,4 @@ export function validateProjection(value: unknown): asserts value is Projection 
     text(title).length > UPDATE_BYTES
   )
     throw new Error('Invalid decoder projection');
-}
-
-/** Detached admitted snapshot. Batch preparation has no publication capability. */
-export interface ContentSnapshot extends Projection {
-  own: OwnState;
-}
-export interface PrepareContentCommand {
-  type: 'prepare-content';
-  source: string;
-  base: ContentSnapshot;
-  /** A typed change to `meta.attachments`, bound to `source`; absent keeps the list. */
-  attachments?: attachment.DocumentChange;
-}
-export type ContentPreparation =
-  | { kind: 'noop'; projection: ContentSnapshot }
-  | { kind: 'updates'; projection: ContentSnapshot; updates: Uint8Array[] };
-export type DecoderCommand = FoldCommand | PrepareContentCommand;
-
-/** A batch's envelope-sized deltas are bounded independently of read state. */
-export function validateContentUpdates(updates: unknown): asserts updates is Uint8Array[] {
-  requireValue(
-    Array.isArray(updates) && updates.length > 0 && updates.length <= WRITE_TAIL_UPDATES,
-  );
-  let bytes = 0;
-  for (const update of updates) {
-    requireValue(
-      update instanceof Uint8Array && update.length > 0 && update.length <= UPDATE_BYTES,
-    );
-    bytes += update.length;
-    requireValue(bytes <= WRITE_TAIL_BYTES);
-  }
-}
-export function sameContent(a: ContentSnapshot, b: ContentSnapshot): boolean {
-  return (
-    a.source === b.source &&
-    a.title === b.title &&
-    a.icon === b.icon &&
-    canonical(a.resources) === canonical(b.resources) &&
-    Object.hasOwn(a, 'pageState') === Object.hasOwn(b, 'pageState') &&
-    a.pageState === b.pageState &&
-    WORK_FIELD_KEYS.every(
-      (key) =>
-        Object.hasOwn(a, key) === Object.hasOwn(b, key) && canonical(a[key]) === canonical(b[key]),
-    ) &&
-    a.publisherAgent === b.publisherAgent &&
-    a.originalAuthor === b.originalAuthor &&
-    Object.hasOwn(a, 'creator') === Object.hasOwn(b, 'creator') &&
-    canonical(a.creator) === canonical(b.creator) &&
-    Object.hasOwn(a, 'questions') === Object.hasOwn(b, 'questions') &&
-    canonical(a.questions) === canonical(b.questions) &&
-    Object.hasOwn(a, 'template') === Object.hasOwn(b, 'template') &&
-    canonical(a.template) === canonical(b.template) &&
-    Object.hasOwn(a, 'fromTemplate') === Object.hasOwn(b, 'fromTemplate') &&
-    canonical(a.fromTemplate) === canonical(b.fromTemplate) &&
-    Object.hasOwn(a, 'convertedAt') === Object.hasOwn(b, 'convertedAt') &&
-    a.convertedAt === b.convertedAt &&
-    Object.hasOwn(a, 'legacyLayout') === Object.hasOwn(b, 'legacyLayout') &&
-    canonical(a.legacyLayout) === canonical(b.legacyLayout) &&
-    a.layout === b.layout &&
-    a.layoutReason === b.layoutReason &&
-    a.icon === b.icon &&
-    Object.hasOwn(a, 'creationRecipient') === Object.hasOwn(b, 'creationRecipient') &&
-    a.creationRecipient?.machineId === b.creationRecipient?.machineId &&
-    a.creationRecipient?.agentId === b.creationRecipient?.agentId &&
-    Object.hasOwn(a, 'work') === Object.hasOwn(b, 'work') &&
-    canonical(a.work) === canonical(b.work) &&
-    Object.hasOwn(a, 'blocks') === Object.hasOwn(b, 'blocks') &&
-    canonical(a.blocks) === canonical(b.blocks) &&
-    Object.hasOwn(a, 'attachments') === Object.hasOwn(b, 'attachments') &&
-    JSON.stringify(a.attachments?.map(attachment.attachmentDescriptor)) ===
-      JSON.stringify(b.attachments?.map(attachment.attachmentDescriptor)) &&
-    JSON.stringify(a.own) === JSON.stringify(b.own)
-  );
 }

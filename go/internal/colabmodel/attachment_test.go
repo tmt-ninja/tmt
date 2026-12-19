@@ -56,14 +56,6 @@ func checkAttachmentVector(t *testing.T, v attachmentVector, c attachmentCase) e
 		}
 		checkAttachmentWire(t, d.JSON, c.Canonical)
 		checkAttachmentHashInput(t, d.Input, d.Hash, c)
-	case "manifest":
-		m, err := ParseAttachmentManifest(raw)
-		if err != nil {
-			return err
-		}
-		if c.InputBytes != "" {
-			checkAttachmentHashInput(t, m.Input, m.Hash, c)
-		}
 	case "publication":
 		p, err := ParseAttachmentPublication(raw)
 		if err != nil {

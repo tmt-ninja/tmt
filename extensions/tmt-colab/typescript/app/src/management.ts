@@ -65,9 +65,6 @@ export type Selection =
   | { operation: 'epoch.advance'; value: { pageId: string } }
   | { operation: 'retention.set'; value: payload.Values['retention.set'] }
   | { operation: 'page.archive' | 'page.unarchive' | 'page.delete'; value: { pageId: string } }
-  | { operation: 'member.add'; value: payload.Values['member.add'] }
-  | { operation: 'member.remove'; value: { memberId: string; pages: string[] } }
-  | { operation: 'member.role'; value: { memberId: string; pages: string[]; role: payload.Role } }
   | { operation: 'link.add'; value: LinkSelection }
   | {
       operation: 'link.remove';
@@ -462,13 +459,11 @@ export function selectionBytes(view: ManagementView, selection: Selection): Uint
     'page.archive': ['pageId'],
     'page.unarchive': ['pageId'],
     'page.delete': ['pageId'],
-    'member.add': ['memberId', 'role', 'signKey', 'encKey', 'pages'],
-    'member.remove': ['memberId', 'pages'],
-    'member.role': ['memberId', 'pages', 'role'],
     'link.add': ['linkId', 'role', 'pages', 'seed'],
     'link.remove': ['linkId', 'pages', 'replacement'],
   };
   requireValue(!view.page.deleted);
+  requireValue(Object.hasOwn(keys, selection.operation));
   exactKeys(value, keys[selection.operation]);
   if ('pageId' in value) requireValue(value.pageId === page);
   if ('pages' in value) {
@@ -489,22 +484,6 @@ export function selectionBytes(view: ManagementView, selection: Selection): Uint
     case 'page.unarchive':
       requireValue(view.page.archived);
       break;
-    case 'member.add':
-      payload.decode(selection.operation, text(JSON.stringify(value)));
-      break;
-    case 'member.remove':
-    case 'member.role': {
-      const v = selection.value,
-        member = view.members.find((m) => m.id === v.memberId);
-      requireValue(
-        member !== undefined &&
-          member.id !== view.ownerMember &&
-          JSON.stringify(member.pages) === JSON.stringify(v.pages),
-      );
-      if (selection.operation === 'member.role')
-        requireValue(['viewer', 'commenter', 'editor'].includes(selection.value.role));
-      break;
-    }
     case 'link.add':
       validateLink(selection.value);
       break;

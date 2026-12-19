@@ -1,4 +1,4 @@
-# Attachment descriptors and manifests
+# Attachment descriptors
 
 This is the bounded Colab byte grammar introduced by #1853's grammar and admission slices.
 The model/client codecs verify syntax and exact asset cryptography; callers still
@@ -54,7 +54,7 @@ and descriptors remain valid as stored. A descriptor's digest and length cover
 its own representation, so transcoding the same signed envelope changes those
 commitments. Older JSON-only clients refuse binary attachments as invalid.
 
-## Containing projections and manifest
+## Containing projections
 
 Document `meta.attachments` is an optional ordered list of at most 128 descriptors.
 Chat and annotation comment records share optional `attachments`, at most 16;
@@ -63,20 +63,6 @@ within a list. An undeleted comment may have empty text when attachments exist;
 a deleted comment has empty text and no attachments. Absent fields retain the
 existing no-attachment grammar. Source edits, checkpoints and epoch baselines
 preserve admitted document descriptors without embedding any binary bodies.
-
-A strict snapshot manifest is
-`{version,space,page,snapshotId,authorDevice,membershipRevision,sourceDigest,attachments}`,
-with integer version 1, existing canonical scope/IDs/revision, lowercase source
-SHA-256 and at most 128 unique descriptors of the exact same space/page. Its JSON
-ceiling is `128 * 2048 + 1024` bytes. It retains original source bytes/digest and
-original descriptor provenance; no latest-content substitution is allowed.
-
-The manifest commitment is SHA-256 of u32-length framing of
-`"tmt-colab-attachment-manifest-v1","1",space,page,snapshotId,authorDevice,membershipRevision,sourceDigest,list`.
-`list` is a four-byte big-endian count followed by length-framed canonical
-**descriptor inputs**, in their exact manifest order. Snapshot/retained-reference persistence is deferred to #2299, which must bind
-this hash to its authenticated snapshot record; no snapshot store is added here. Parsing a
-manifest alone never creates a snapshot or permits a historical read.
 
 `vectors/attachment-reference.py` independently frames, encrypts and signs public
 fixtures, freezing `attachment-v1.json`. Native model/decoder and browser

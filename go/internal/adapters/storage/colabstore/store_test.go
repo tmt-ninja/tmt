@@ -137,6 +137,10 @@ func TestColabSchema30CommitFailureRollsBackLedgerAuditAndVersion(t *testing.T) 
 	readStoreShape(t, path, 30, 1, 1)
 }
 
+func writeExisting(ctx context.Context, root string) (*Store, error) {
+	return openExisting(ctx, root, true)
+}
+
 func TestColabNewerStoreNamesNewestOpenableCopy(t *testing.T) {
 	root, path := previousStore(t)
 	db, err := openColabSQLite(path, true)
@@ -152,7 +156,7 @@ func TestColabNewerStoreNamesNewestOpenableCopy(t *testing.T) {
 	for _, prior := range []uint32{3, 30, 31} {
 		makePriorBackup(t, path, prior)
 	}
-	for _, opener := range []func(context.Context, string) (*Store, error){Read, WriteExisting, func(ctx context.Context, root string) (*Store, error) {
+	for _, opener := range []func(context.Context, string) (*Store, error){Read, writeExisting, func(ctx context.Context, root string) (*Store, error) {
 		return Open(ctx, root, nil)
 	}} {
 		s, err := opener(t.Context(), root)

@@ -439,14 +439,6 @@ try {
               } else if (test.operation === 'selector') {
                 const selector = a.decodeAttachmentSelector(c.text(test.input));
                 if (test.admit) assert(JSON.stringify(selector) === test.canonical);
-              } else if (test.operation === 'manifest') {
-                const m = a.decodeAttachmentManifest(c.text(test.input));
-                if (test.inputBytes) {
-                  assert(
-                    c.equal(a.attachmentManifestInput(m), c.binary(test.inputBytes, 1024 * 1024)),
-                  );
-                  assert(same(await a.attachmentManifestHash(m), test.hash));
-                }
               } else {
                 const d = a.decodeAttachment(c.text(test.input));
                 if (test.operation === 'open') {
@@ -843,30 +835,12 @@ try {
           } catch {}
           assert(!low);
           progress('completed', 'recipient-nonextractability-and-low-order');
-          progress('started', 'signin-and-management');
-          const signin = {
-            codeId: c.decodeText(c.fields(hex(fixture.signin), 8)[2]),
-            space: original.space,
-            device: original.authorDevice,
-            signingKey: hex(fixture.public),
-            encryptionKey: new Uint8Array(32).fill(7),
-            nonce: Uint8Array.from({ length: 16 }, (_, i) => i),
-          };
-          assert(same(c.signinInput(signin), fixture.signin));
-          assert(same(await c.signinProof(hex(fixture.code), signin), fixture.proof));
-          assert(
-            await c.verifySignin(
-              hex(fixture.code),
-              signin,
-              hex(fixture.proof),
-              hex(fixture.possessionSignature),
-            ),
-          );
+          progress('started', 'management');
           const management = {
             space: original.space,
             page: original.page,
             expectedRevision: '1',
-            operationId: signin.codeId,
+            operationId: c.decodeText(c.fields(hex(fixture.management), 11)[5]),
             operation: 'page.history',
             payload: hex(fixture.payload),
             senderDevice: original.authorDevice,
@@ -874,12 +848,14 @@ try {
             expiresAt: 1790860600000,
           };
           assert(same(await c.managementInput(management), fixture.management));
-          let legacyAccepted = false;
-          try {
-            await c.managementInput({ ...management, operation: 'page.scripts' });
-            legacyAccepted = true;
-          } catch {}
-          assert(!legacyAccepted, 'legacy management operation accepted');
+          for (const operation of ['page.scripts', 'member.add', 'member.role', 'member.remove']) {
+            let accepted = false;
+            try {
+              await c.managementInput({ ...management, operation });
+              accepted = true;
+            } catch {}
+            assert(!accepted, `legacy management operation accepted: ${operation}`);
+          }
           // Display-only project requests sign an empty revision field; no log operation may.
           const projects = {
             ...management,
@@ -910,7 +886,7 @@ try {
             } catch {}
             assert(!accepted, 'management revision rule not enforced');
           }
-          progress('completed', 'signin-and-management');
+          progress('completed', 'management');
           return {
             capabilityMs,
             rows,
