@@ -433,6 +433,18 @@ func TestAGivenKeyIsOnlyRead(t *testing.T) {
 	if err = s.ChangeKey(t.Context()); err == nil {
 		t.Fatal("a given key was changed")
 	}
+	// Docker mounts a secret as root's own file that everyone can read.
+	for mode, accepted := range map[os.FileMode]bool{0o444: true, 0o400: true, 0o640: true, 0o620: false, 0o602: false} {
+		must(t, os.Chmod(file.Path, mode))
+		if _, err := file.read(""); (err == nil) != accepted || !accepted && !strings.Contains(reason(err), "only its owner can write") {
+			t.Errorf("mode %o: %v", mode, err)
+		}
+	}
+	link := KeyFile{Path: filepath.Join(filepath.Dir(file.Path), "link"), Given: true}
+	must(t, errors.Join(os.Chmod(file.Path, 0o444), os.Symlink(file.Path, link.Path)))
+	if _, err := link.read(""); err == nil {
+		t.Error("a link was followed")
+	}
 }
 
 // Messages name the file. The key and the check value stay out of them.

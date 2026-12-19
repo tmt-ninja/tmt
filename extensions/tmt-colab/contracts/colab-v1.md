@@ -2087,6 +2087,8 @@ The store's key is a file of 32 bytes outside the data folder:
 
 - A path that leads back into the data folder is refused, also through a link. The file is the user's own
   with mode 0600, in a folder with mode 0700, and is opened without following a link. Each open checks this.
+- A file that is handed in may belong to another user and be readable by all, as a container's secret
+  is. It is a regular file, not a link, and neither its group nor others can write it.
 - The key is on the disk before the first page is stored. `pages.db` holds a sealed check value, so a wrong
   key is noticed before anything is read.
 - **While there are pages, a missing or wrong key is refused and no new one is made.** Colab then goes on
