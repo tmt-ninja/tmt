@@ -41,7 +41,9 @@ func RequireBoardAPI(core *Core) *SquadError {
 // boardRefusal names the upgrade when Core refused a board operation
 // because it does not have it; any other failure stays as it was.
 func (c *Core) boardRefusal(operation string, err *SquadError) *SquadError {
-	if err == nil || err.Code != "API_INPUT_INVALID" || !strings.HasPrefix(operation, "board.") {
+	// A context hook has no place for interactive upgrade advice. Do not
+	// launch a version probe inside its shared deadline on older Core.
+	if !c.deadline.IsZero() || err == nil || err.Code != "API_INPUT_INVALID" || !strings.HasPrefix(operation, "board.") {
 		return err
 	}
 	if tooOld := RequireBoardAPI(c); tooOld != nil && tooOld.Code == "SQUAD_CORE_TOO_OLD" {

@@ -895,11 +895,24 @@ o = "run touch ${marker}"
             stdin: JSON.stringify({ version: 1, identityId }),
           }
         );
-        expect(result.status).toBe(0);
+        const diagnostic = `context signal=${result.signal}, stderr=${result.stderr}`;
+        expect(result.status, diagnostic).toBe(0);
+        expect(result.signal, diagnostic).toBeNull();
         expect(result.stderr).toBe('');
         return JSON.parse(result.stdout).summary as string | null;
       };
-      sandbox.env.TMT_EXECUTABLE = sandbox.cli.executable;
+      // Count actual Core starts, including the config and room checks, inside
+      // the hook's single 300 ms process-group budget.
+      const wrapper = path.join(sandbox.root, 'count-core');
+      const calls = path.join(sandbox.root, 'context-calls');
+      await readyContextFixture(
+        sandbox,
+        wrapper,
+        'printf "%s\\n" "$*" >> "$TMT_TEST_CONTEXT_CALLS"\nexec "$TMT_TEST_CONTEXT_CORE" "$@"'
+      );
+      sandbox.env.TMT_TEST_CONTEXT_CORE = sandbox.cli.executable;
+      sandbox.env.TMT_TEST_CONTEXT_CALLS = calls;
+      sandbox.env.TMT_EXECUTABLE = wrapper;
       expect(await context()).toBeNull(); // No observation: no core reads or notebook creation.
       expect((await squad(sandbox, ['ls'])).status).toBe(0);
       expect(await context()).toBeNull();
@@ -918,15 +931,18 @@ o = "run touch ${marker}"
       const before = readFileSync(file, 'utf8');
       expect(await context(member)).toBeNull();
       expect(readFileSync(file, 'utf8')).toBe(before);
+      expect(existsSync(calls)).toBe(false);
       const summary = await context();
+      expect(readFileSync(calls, 'utf8')).toBe('api --session\n');
       expect(summary).toContain('Squad product: stale lead notes');
       expect([...summary!].length).toBeLessThanOrEqual(240);
       expect(JSON.parse(readFileSync(file, 'utf8')).notes.claimed).toBe(true);
       expect(await context()).toBeNull();
+      expect(readFileSync(calls, 'utf8')).toBe('api --session\n');
       writeFileSync(notebook, 'Updated plan');
       expect((await squad(sandbox, ['ls'])).status).toBe(0);
       age();
-      await squad(sandbox, ['lead', 'Rin']);
+      expect((await squad(sandbox, ['lead', 'Rin'])).status).toBe(0);
       expect(await context(lead)).toBeNull();
       expect(JSON.parse(readFileSync(file, 'utf8')).notes.claimed).toBe(false);
     });
@@ -941,8 +957,9 @@ o = "run touch ${marker}"
         fake,
         [
           'root=${0%/*}',
-          'printf called > "$root/core-called"',
-          `printf '%s\\n' '{"error":{"code":"FIXTURE","message":"core invoked"}}'`,
+          'IFS= read -r request || exit 1',
+          'printf "%s" "$request" > "$root/core-called"',
+          `printf '%s\\n' '{"error":{"code":"API_INPUT_INVALID","message":"core invoked"}}'`,
           'exit 1',
           '',
         ].join('\n')
@@ -959,7 +976,11 @@ o = "run touch ${marker}"
       expect(invoked.status, invoked.stderr).toBe(0);
       expect(invoked.signal).toBeNull();
       expect(JSON.parse(invoked.stdout)).toEqual({ summary: null });
-      expect(readFileSync(path.join(sandbox.root, 'core-called'), 'utf8')).toBe('called');
+      expect(JSON.parse(readFileSync(path.join(sandbox.root, 'core-called'), 'utf8'))).toEqual({
+        version: 1,
+        operation: 'board.config',
+        input: {},
+      });
       expect(readFileSync(cacheFile(), 'utf8')).toBe(before);
     });
   }, 90_000);

@@ -142,11 +142,25 @@ func invocationError(err *invoke.Error) *SquadError {
 	return unavailable("Could not read tmt output; the outcome is unknown.")
 }
 
+func (c *Core) callDeadline(timeout time.Duration) time.Time {
+	if !c.deadline.IsZero() {
+		return c.deadline
+	}
+	return time.Now().Add(timeout)
+}
+
+// A failed exchange or close can leave a child in the hook's group.
+// Never disarm the group watchdog with an unsupervised child.
+func stopInheritedChild(err *invoke.Error) {
+	if err != nil && err.Cleanup == invoke.CleanupCallerOwned && sys.OwnsProcessGroup() {
+		_ = sys.KillChildGroup(os.Getpid())
+	}
+}
+
 func (c *Core) finish(argv []string, input []byte, timeout time.Duration, env invoke.Environment) (*finished, *SquadError) {
-	deadline := time.Now().Add(timeout)
+	deadline := c.callDeadline(timeout)
 	launch := invoke.LaunchOptions{Environment: env}
 	if !c.deadline.IsZero() {
-		deadline = c.deadline
 		launch.Group = invoke.InheritCallerGroup
 	}
 	output, err := invoke.Run(invoke.Request{
@@ -159,11 +173,7 @@ func (c *Core) finish(argv []string, input []byte, timeout time.Duration, env in
 		c.heard.exchange(nil, nil, false)
 	}
 	if err != nil {
-		// An inherited child can still be running after a pipe or output
-		// failure. Do not disarm the watchdog and leave it behind.
-		if err.Cleanup == invoke.CleanupCallerOwned && sys.OwnsProcessGroup() {
-			_ = sys.KillChildGroup(os.Getpid())
-		}
+		stopInheritedChild(err)
 		return nil, invocationError(err)
 	}
 	return &finished{success: output.Status.Success(), code: output.Status.Code, stdout: output.Stdout, stderr: output.Stderr}, nil
@@ -282,12 +292,16 @@ func (c *Core) JSONWithOperands(args, operands []string) (any, *SquadError) {
 	return coreDocument(f)
 }
 
+func configLookupEnvironment() invoke.Environment {
+	return invoke.Environment{Kind: invoke.InheritWith, Values: [][2]string{{configLookupEnv, "1"}}}
+}
+
 // ConfigShow is `tmt config show --json` with the reentry marker.
 func (c *Core) ConfigShow() (any, *SquadError) {
 	if _, set := invoke.LookupEnv(configLookupEnv); set {
 		return nil, unavailable("Core configuration lookup reentered Ops; select the Core tmt executable.")
 	}
-	env := invoke.Environment{Kind: invoke.InheritWith, Values: [][2]string{{configLookupEnv, "1"}}}
+	env := configLookupEnvironment()
 	f, err := c.finish([]string{"config", "show", "--json"}, nil, coreTimeout, env)
 	if err != nil {
 		return nil, err
@@ -315,7 +329,7 @@ func (c *Core) BoardReader() *Core { return &Core{executable: c.executable, read
 func (c *Core) CloseReader() *SquadError {
 	r := c.reader
 	if r.channel != nil {
-		_, err := r.channel.Close(time.Now().Add(coreTimeout), nil)
+		_, err := r.channel.Close(c.callDeadline(coreTimeout), nil)
 		r.channel = nil
 		r.checkCleanup(err)
 	}
@@ -323,13 +337,14 @@ func (c *Core) CloseReader() *SquadError {
 }
 
 func (r *boardAPIReader) checkCleanup(err *invoke.Error) {
+	stopInheritedChild(err)
 	if err != nil && err.Cleanup == invoke.CleanupUnconfirmed {
 		r.failure = unavailable("Could not confirm that the board API session stopped.")
 	}
 }
 
 func (c *Core) readFrame(request *Object, timeout time.Duration) (any, *SquadError) {
-	deadline := time.Now().Add(timeout)
+	deadline := c.callDeadline(timeout)
 	r := c.reader
 	if r.failure != nil {
 		return nil, r.failure

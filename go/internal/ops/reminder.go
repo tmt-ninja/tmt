@@ -148,24 +148,28 @@ func reminderCandidates(directory, lead string, now uint64, deadline time.Time, 
 func observeReminder(core *Core, configPath string, squad *Squad, settings Reminders, providers []*Provider, lead string) ([]*Member, *StaleReminder, *SquadError) {
 	observer := BeginStaleness(configPath, squad, settings)
 	defer observer.Close()
-	members, _, err := squad.RosterSnapshot(core, false)
+	if !observer.Active() {
+		return nil, nil, nil
+	}
+	members, roomInfo, err := squad.rosterSnapshot(core, roomName(squad.Name), false)
 	if err != nil {
 		return nil, nil, err
 	}
+	// A recreated room with the same name must not inherit an old claim.
+	if Path(roomInfo, "id") != squad.RoomID {
+		return nil, nil, nil
+	}
 	cached := LoadProviderCache(squad.Name)
 	var notes any
-	var room *Window
-	if observer.Active() {
-		for _, member := range members {
-			if member.IsLead() {
-				if read, err := core.API("notes.read", Obj("identityId", member.ID)); err == nil {
-					notes = read
-				}
-				break
+	for _, member := range members {
+		if member.IsLead() {
+			if read, err := core.API("notes.read", Obj("identityId", member.ID)); err == nil {
+				notes = read
 			}
+			break
 		}
-		room, _ = RoomWindow(core, squad)
 	}
+	room, _ := RoomWindow(core, squad)
 	_, reminder := observer.RecordForReminder(members, providers, cached, notes, room, nowMS(), lead)
 	return members, reminder, nil
 }
@@ -218,9 +222,16 @@ func reminderSummary(lead string, deadline time.Time, trace reminderTrace) strin
 		trace.gate("core-discovery", age, "unknown")
 		return ""
 	}
-	bounded := *core
+	if _, set := invoke.LookupEnv(configLookupEnv); set {
+		trace.gate("config-reentry", age, "not-attempted")
+		return ""
+	}
+	// One invocation-scoped Core process shares the hook budget across
+	// config, roster, notes and every history page, including shutdown.
+	bounded := core.BoardReader()
 	bounded.deadline = deadline
-	config, err := LoadConfig(&bounded)
+	defer bounded.CloseReader()
+	config, err := LoadBoardConfig(bounded.BoardAPI())
 	if err != nil {
 		trace.gate("config-load", age, "unknown")
 		return ""
@@ -245,23 +256,14 @@ func reminderSummary(lead string, deadline time.Time, trace reminderTrace) strin
 			trace.gate("disabled", age, "not-attempted")
 			continue
 		}
-		name := candidate.squad.Name
-		squad, err := ResolveSquad(&bounded, &name)
-		if err != nil {
-			trace.gate("squad-resolve", age, "unknown")
-			return ""
-		}
-		if squad.RoomID != candidate.squad.RoomID {
-			trace.gate("room-changed", age, "not-attempted")
-			continue
-		}
+		squad := &candidate.squad
 		providers, err := config.Providers(squad.Name)
 		if err != nil {
 			trace.gate("providers", age, "unknown")
 			return ""
 		}
 		trace.gate("observation-start", age, "not-attempted")
-		members, claim, err := observeReminder(&bounded, config.Path(), squad, settings, providers, lead)
+		members, claim, err := observeReminder(bounded, config.Path(), squad, settings, providers, lead)
 		if err != nil {
 			trace.gate("observation", age, "unknown")
 			return ""

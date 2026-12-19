@@ -234,3 +234,38 @@ func TestReminderLineRepresentsEveryClaimAndSanitizesNames(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestReminderRejectsRecreatedRoomBeforeReadingNotesOrPublishing(t *testing.T) {
+	f := newStaleFixture(t)
+	t.Setenv("XDG_CACHE_HOME", f.root)
+	log := filepath.Join(f.root, "calls")
+	t.Setenv("SESSION_LOG", log)
+	owner := fakeTMT(t, `[ "$*" = "api --session" ] || exit 1
+while IFS= read -r request; do
+  printf '%s\n' "$request" >> "$SESSION_LOG"
+  echo '{"room":{"id":"44444444-4444-4444-8444-444444444444","name":"squad-p"},"members":[]}'
+done`).BoardReader()
+	members, claim, failure := observeReminder(owner, f.config, &f.squad, f.settings, nil, staleLead)
+	if err := owner.CloseReader(); err != nil {
+		t.Fatal(err)
+	}
+	if failure != nil || members != nil || claim != nil {
+		t.Fatalf("replacement room: %+v %+v %v", members, claim, failure)
+	}
+	raw, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request, err := Decode(raw)
+	if err != nil || Path(request, "operation") != "rooms.roster" || Path(request, "input", "room") != "squad-p" {
+		t.Fatalf("expected only the exact-name roster read: %q %v", raw, err)
+	}
+	observer := BeginStaleness(f.config, &f.squad, f.settings)
+	defer observer.Close()
+	if !observer.Active() {
+		t.Fatal("reminder retained the cache lock")
+	}
+	if _, err := os.Stat(observer.path); !os.IsNotExist(err) {
+		t.Fatalf("replacement room published cache: %v", err)
+	}
+}
