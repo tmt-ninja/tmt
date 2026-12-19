@@ -1967,13 +1967,63 @@ machine and a power cut. This holds for every commit of `space.db` and of `pages
   crash that left typed text, `0.1.0-alpha.695` refuses a command that only reads, as `database is locked`.
   Its serve writes the text back when it starts, and then its commands work.
 
+### Backups (#8101)
+
+`tmt colab backup FOLDER` copies the space into a new folder. With a running serve or without one, nobody waits:
+each database is copied as it was at one moment.
+
+| In the folder                                    | What it is                                                                                        |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------- |
+| `colab/space.db`, `colab/pages.db`               | Both databases. Text that only `pages.db` had is written back in the copy, so `space.db` is whole |
+| `colab/owner.key`, `colab/settings.json`         | Copied as they are                                                                                |
+| `colab/objects/blobs`                            | The attachments, sealed as they are                                                               |
+| `remote/objects.db`, if there are attachments    | Remote's list of them, from `tmt remote backup objects`. Without it no attachment opens           |
+
+- **The backup is as secret as the data folder.** Files have mode 0600 and folders 0700. The command warns not to
+  sync it to cloud storage unencrypted.
+- **The page store's key is not in it.** The command names the key file. Without a key that opens the store there is no backup.
+- **Not in it:** paired browsers and anything else of Remote, files that Colab makes again, and copies from before migrations.
+- **Checked before it counts:** the copy is opened as a serve opens a space, and every page is read. Only then
+  `FOLDER.partial` becomes `FOLDER`. A failure is `COLAB_BACKUP_FAILED` with its cause, and removes what it wrote.
+  An existing folder, or one in the data folder, is refused.
+- `--json` is `{folder, spaceId, pages, attachments, files, bytes, keyFile?, warning}`.
+
+**Going back to a backup:** stop Colab and Remote. Move the `colab` folder of the data folder away, and put the
+backup's in its place. Put `remote/objects.db` in place too, and the key file where `tmt colab settings` names it. Then start Colab.
+
 ### The page store (#8101)
 
-**Off for everyone.** Only tests turn the page store on, until `tmt colab backup` exists and names its key.
-While it is off, nothing in this section happens but a `page-ready` that says so, and no file of it exists.
+**Off unless the owner [turns it on](#turning-it-on-and-off).** While it is off, nothing in this section
+happens but a `page-ready` that says so, and a space that never had it on has no file of it.
 
 The page store keeps each page of blocks as it is now, in `pages.db` beside `space.db`. One owner in the
 serve makes every change of a page there.
+
+#### Turning it on and off
+
+`tmt colab settings page-store on|off` writes `pageStore` in `settings.json`: the time in milliseconds since
+which it is on. The next start of Colab reads it. `on` first makes or checks the [key](#the-page-store-8101), and
+changes nothing if that fails. Turning it on while it is on and well changes nothing either.
+
+- **Only new pages come in.** The pages of the space that the store does not have at the first start after it was
+  turned on stay with `space.db`, for as long as it is on.
+- **Off:** the store is not opened. `space.db` has all content, written back at the last stop. Seven days after the
+  store was last in use, `pages.db` is removed, unless a page waits or differed. On again within that time, the
+  pages it has go on with their earlier texts. The key file is never removed.
+- **It stops by itself** when a page is not the same in both files, when a stored row does not open, or when typed
+  text cannot be written back because the page is full or would differ. From then on no new page comes in.
+  Every other page is compared once, right away. Pages that differ are answered from `space.db`, text that waits
+  from the page store, and both files keep what they have. The pages that are fine go on. This lasts
+  until the owner turns it on again.
+- **A full disk** stops nothing for good. A change that finds no room is refused and not shown to anyone. What was
+  confirmed stays, and typing goes on once there is room. Until then a command cannot read a page whose text
+  waits: it says that the disk is full, and never shows older text.
+- **It does not open:** Colab goes on with `space.db`, unless the key was [handed in](#the-page-store-8101) or text waits.
+
+`page-store.json` keeps what a serve found, without content: `usedMs`, `problem`, and `stopped` with `atMs`,
+`differs`, `waiting` and `compared`. `tmt colab settings` shows it as `pageStore`: `state` is `off`, `on`,
+`stopped` or `closed`, with `sinceMs`, `keyFile`, `stopped` and `problem`. While it is stopped or closed,
+`GET /api/serve-release` also has `pageStoreStopped:true`, and the app says so in its notice row.
 
 #### Two files, one of them ahead
 
@@ -6357,8 +6407,9 @@ no seam, so no offer exists.
 `tmt colab settings [open on|off] [--json]` shows or sets the open setting, stored as
 `{"open":true|false}` in `<dataRoot>/colab/settings.json` (default on; unknown keys ignored; a
 damaged file reads as the default with a warning). `agent-pages on|off` sets
-`{"agentPages":true|false}` the same way ([Agent pages](#agent-pages-7522), default on). JSON:
-`{open,source:"default"|"settings.json",pageExpiryDays,agentPages}`, `source` naming where `open`
+`{"agentPages":true|false}` the same way ([Agent pages](#agent-pages-7522), default on).
+`page-store on|off` turns the [page store](#turning-it-on-and-off) on for new pages (default off). JSON:
+`{open,source:"default"|"settings.json",pageExpiryDays,agentPages,pageStore}`, `source` naming where `open`
 came from.
 A change replaces the file whole under the shared document lock, so concurrent changes each
 survive and a reader never sees a half-written file; one that cannot get the lock within five

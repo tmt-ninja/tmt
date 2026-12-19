@@ -444,3 +444,30 @@ IDs are never reused. A removed case leaves a gap.
 - **Expected:** Manage offers link permissions without asking for a member ID or public keys.
   Cancelling keeps the link live. Confirming stops link access. The owner sees the edit and the old
   link cannot read it.
+
+## Page store and backup
+
+### QA-034 Two people type in one paragraph with the page store on
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. Run `tmt colab settings page-store on`, stop Colab and start it again. Make a new page.
+  2. Open it on two devices and type in the same paragraph at the same time, once with Chinese input.
+  3. Stop Colab while one device types on, and start it again.
+  4. Run `tmt colab settings page-store off`, start Colab again and open the page.
+- **Expected:** Each device shows the other's letters within a second. No letter is lost, doubled or
+  out of its word, and letters being composed are not disturbed. With the page store off again
+  the page has the same text. A page from before step 1 behaves as always.
+
+### QA-035 Make a backup and open it elsewhere
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. On a space with attachments, comments and answers, run `tmt colab backup FOLDER` while
+     somebody types on a page.
+  2. Put the folder on a machine without Colab data, as the contract's "Backups" says, with the key
+     file that the command named. Pair a browser there.
+- **Expected:** Typing does not stop during the backup. On the other machine every page, comment, answer
+  and attachment opens, with the text up to the moment of the backup.

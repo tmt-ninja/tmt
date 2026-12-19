@@ -553,12 +553,13 @@ group and socket after stop.
   `Keyring`; callers ask it to sign or seal.
 - Storage and ownership each have one place, so either can be replaced later: only `colabstore` and its
   `pagestore` use SQL, and only `openOwner` and `openPages` (`serve/server.go`) open them, after
-  `AcquireServeLock`. `go/internal/archtest` guards both, and the [contract](../../../../extensions/tmt-colab/contracts/colab-v1.md#one-owner-and-stored-changes-8101)
+  `AcquireServeLock`. `serve/page_switch.go` has the owner's switch and the stop rule, `serve/backup.go` the copy of a
+  space, and `sqliteopen.Hold` keeps a database at one moment while it is written. `go/internal/archtest` guards both, and the [contract](../../../../extensions/tmt-colab/contracts/colab-v1.md#one-owner-and-stored-changes-8101)
   states what a replacement must keep. There is no interface until a second store is built. A server
   database would take `colabstore`'s place and file storage the place of Remote's attachment files. Several
   serves on one database would need a lease with a number that grows with each owner, checked by the store
   inside every write transaction, so that a serve that lost the lease cannot write (#8232).
-- **The page store (#8101, stage 2) is off.** Its rules are in `colabschema` (`delta.go`, `page_change.go`,
+- **The page store (#8101, stage 3) is off until the owner turns it on, and then takes new pages.** Its rules are in `colabschema` (`delta.go`, `page_change.go`,
   `page_trash.go`), its owner in `pageowner`, its tables and key in `pagestore`; the
   [contract](../../../../extensions/tmt-colab/contracts/colab-v1.md#the-page-store-8101) has the behavior.
   `page.Owner.Read` lets `pageowner.Set` follow `space.db` and compare. `page/write_back.go` takes typed text
@@ -566,8 +567,8 @@ group and socket after stop.
   anything that reads or writes `space.db` content past `page.Owner` calls `pause` or `settleLocal` first.
   Tabs come in through `serve/page_sync.go`. In the browser `page-change.ts` has the rules,
   `page-channel.ts` the page across connections, and `block-text-sync.ts` the text being typed.
-  `pageowner.ForTests` is the only
-  switch, and `archtest` refuses a program that sets it. `go/test/colabpages` runs the `page`, `serve` and
+  `pageowner.ForTests` has every
+  page come in, and `archtest` refuses a program that sets it. `go/test/colabpages` runs the `page`, `serve` and
   `colabcmd` tests twice, off and on: a test there must hold for both, and a child process it starts gets
   `colabpages.Env()`.
 - `space.db` schemas are append-only (the store schema): 1 ciphertext (pages, streams,

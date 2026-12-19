@@ -61,14 +61,21 @@ func (f *typist) join() {
 // typed puts text at the start of the first block, from an open tab.
 func (f *typist) typed(text string) {
 	f.t.Helper()
+	check(f.t, f.tryTyped(text))
+}
+
+func (f *typist) tryTyped(text string) error {
+	f.t.Helper()
 	p, err := f.Pages.Open(f.t.Context(), id(typedPage), time.Now())
 	check(f.t, err)
-	f.number++
 	_, revision := p.View()
-	_, err = p.Change(f.t.Context(), f.sub, colabschema.PageChange{Number: f.number, Base: revision, Ops: []colabschema.PageOp{{ID: id(firstBlock), Text: colabschema.Delta{{Insert: text}}}}},
+	_, err = p.Change(f.t.Context(), f.sub, colabschema.PageChange{Number: f.number + 1, Base: revision, Ops: []colabschema.PageOp{{ID: id(firstBlock), Text: colabschema.Delta{{Insert: text}}}}},
 		Object{"writerId": id(2), "timeMs": json.Number(number(uint64(time.Now().UnixMilli())))})
-	check(f.t, err)
-	f.text = text + f.text
+	if err == nil {
+		f.number++
+		f.text = text + f.text
+	}
+	return err
 }
 
 func blockText(t *testing.T, v *View) string {
