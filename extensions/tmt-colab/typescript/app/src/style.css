@@ -2200,6 +2200,7 @@ p.question-history,
   align-items: center;
   gap: 0 var(--tmt-ui-space-xs);
   margin-top: var(--tmt-ui-space-xs);
+  padding-inline: var(--tmt-ui-space-m);
 }
 .question-undelivered .notice-line {
   margin: 0;

@@ -5284,7 +5284,9 @@ for (const [width, theme] of [
       '#structured-page-fixture [data-block-id="7a1c2e3f-4b5d-4e6f-8a9b-0c1d2e3f4a5b"]',
     );
     const failure = question.getByTestId('recipient-failure');
-    const answer = (choice: string) => `Answer to “先做哪個區塊？”: ${choice}\nPage: 區塊編輯器`;
+    // With a recipient, the recorded answer names it.
+    const answer = (choice: string) =>
+      `Answer to “先做哪個區塊？”: ${choice}\nPage: 區塊編輯器\n@tmt-gui-lead`;
     const recorded = () =>
       page.evaluate(() => window.answers()).then((all) => all.map(({ body }) => body));
     const send = async (choice: string) => {
