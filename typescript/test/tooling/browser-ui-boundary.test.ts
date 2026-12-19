@@ -65,7 +65,10 @@ const GRAPH_POLICIES: Record<string, { packages: string[]; graphs?: string[] }> 
   './chat': { packages: ['react', 'lucide-react'], graphs: ['./ui'] },
   // The rail's buttons and the panel's tabs are the root graph's icon action and tabs.
   './side-rail': { packages: ['react', 'lucide-react'], graphs: ['./react'] },
-  './emoji-picker': { packages: ['react', 'lucide-react'], graphs: ['./react', './ui'] },
+  './emoji-picker': {
+    packages: ['react', 'lucide-react'],
+    graphs: ['./react', './ui', './windowed-list'],
+  },
   // The thread cards are plain buttons with their own styles.
   './thread-list': { packages: ['react'] },
   // Row windowing for long lists: a hook and its range maths, no parts of its own.
