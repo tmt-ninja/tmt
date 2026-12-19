@@ -64,7 +64,15 @@ func tabStripLine(labels []string, keys []*string, selected int, area tui.Rect, 
 		if index < len(keys) {
 			key = keys[index]
 		}
-		line := keycapLabel(key, label, selected == index, look)
+		var line tui.Line
+		switch {
+		case label != "":
+			line = keycapLabel(key, label, selected == index, look)
+		case key != nil:
+			line = tui.LineFromSpans(keycapSpan(*key, selected == index, look))
+		default:
+			continue
+		}
 		width := line.Width() + 2*padding
 		painted := uint16(min(width, int(satSub16(area.Right(), x))))
 		if painted > 0 && int(painted) == width && area.Height > 0 {

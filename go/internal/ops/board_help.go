@@ -220,7 +220,7 @@ func (a *boardApp) helpModel() tui.KeyHelp {
 			{"/", "Find by name, recipient, ID, trigger or is:on / is:off. Enter jumps. Esc cancels."},
 			{"PgUp / PgDn", "Read details. The wheel scrolls under the pointer."},
 			{"[ ] / r", "Switch teams or refresh the current team."},
-			{"n / ⏎", "Create a reminder or edit the selected rule."},
+			{"n / ⏎ / e", "Create a reminder or edit the selected rule."},
 			{"Space / x", "Toggle a rule or review permanent deletion."},
 			{"Esc / d", "Park or resume a draft. Discard clears it."},
 			{"Tab / Shift-Tab", "Move between fields. Arrows change choices. The wheel scrolls short forms."},

@@ -522,7 +522,11 @@ func (a *boardApp) paintReminderList(b *tui.Buffer, area tui.Rect) {
 		}
 	}
 	if tree.Height >= 3 {
-		line(takeTop(&tree, 1), " NAME", "STATE", "TRIGGER", false, clistyle.RoleMuted)
+		name := " NAME"
+		if len(rows) >= int(tree.Height) {
+			name += "  " + itoa(selected+1) + "/" + itoa(len(p.rules))
+		}
+		line(takeTop(&tree, 1), name, "STATE", "TRIGGER", false, clistyle.RoleMuted)
 	}
 	if tree.Height > 0 {
 		start := max(0, cursor-int(tree.Height)+1)

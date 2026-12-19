@@ -158,12 +158,18 @@ func (a *boardApp) tabLine(area tui.Rect) (tui.Line, [][2]any) {
 	if line.Width() > int(area.Width) || scope != 0 && line.Width()+clistyle.DisplayWidth(" Scope "+strconv.Itoa(scope)+" × ") > int(area.Width) {
 		line, hits = tabStripLine(labels, keys, selected, area, a.look, true)
 	}
-	// Keep the active Reminders tab visible. Drop the unavailable
-	// Rankings control first, then reduce other labels to their keycaps.
-	if selected == 4 && line.Width() > int(area.Width) {
+	// Keep all four pages reachable. Drop unavailable Rankings first,
+	// then reduce inactive tabs to keycaps only when they have one.
+	if len(labels) == 5 && line.Width() > int(area.Width) && (selected == 4 || !a.instruments(a.screen)) {
 		labels[3], keys[3] = "", nil
 		line, hits = tabStripLine(labels, keys, selected, area, a.look, true)
-		for i := 2; i >= 0 && line.Width() > int(area.Width); i-- {
+		for _, i := range []int{2, 1, 0, 4} {
+			if line.Width() <= int(area.Width) {
+				break
+			}
+			if i == selected || keys[i] == nil {
+				continue
+			}
 			labels[i] = ""
 			line, hits = tabStripLine(labels, keys, selected, area, a.look, true)
 		}

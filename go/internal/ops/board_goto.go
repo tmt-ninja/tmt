@@ -90,7 +90,12 @@ func (a *boardApp) openGoTo() {
 			}
 		})
 	}
-	add("?", clistyle.RoleMuted, "Board    /  Help", "keyboard shortcuts settings", func(app *boardApp) { jump(app.tab, app); app.openHelp(false) })
+	add("?", clistyle.RoleMuted, "Board    /  Help", "keyboard shortcuts settings", func(app *boardApp) {
+		if app.reminders == nil {
+			jump(app.tab, app)
+		}
+		app.openHelp(false)
+	})
 	snap := a.snapshot()
 	rooms := map[string]string{}
 	for _, sq := range snap.Roster.Squads {
