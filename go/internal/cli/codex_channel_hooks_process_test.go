@@ -4,6 +4,7 @@ package cli
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"flag"
 	"fmt"
@@ -105,7 +106,8 @@ func (c *codexChannelWorld) exerciseDigest(mode, variant string) {
 		env["MOCK_LEGACY_HOOKS"] = "1"
 	}
 	var s codexSession
-	var definitions, session any
+	var definitions any
+	var session string
 	for _, resume := range []bool{false, true} {
 		source := "startup"
 		if resume {
@@ -124,8 +126,8 @@ func (c *codexChannelWorld) exerciseDigest(mode, variant string) {
 		if trace != nil {
 			trace.clear()
 		}
-		id := s.events(t, "digest-step-done")[0]["session"]
-		if id == nil || resume && id != session {
+		id, _ := s.events(t, "digest-step-done")[0]["session"].(string)
+		if id == "" || resume && id != session {
 			t.Fatalf("session %v -> %v", session, id)
 		}
 		session = id
@@ -135,7 +137,7 @@ func (c *codexChannelWorld) exerciseDigest(mode, variant string) {
 				t.Fatalf("%s handlers %v", step, s.handlers(t, step))
 			}
 		}
-		c.deliverHeldRequests(s, owner, variant, resume, trace)
+		c.deliverHeldRequests(s, owner, variant, session, resume, trace)
 		c.quitAndCheck(s)
 	}
 }
@@ -153,7 +155,41 @@ func (s codexSession) handlers(t *testing.T, step string) []map[string]any {
 	return slices.DeleteFunc(s.events(t, "digest-handler"), func(e map[string]any) bool { return e["step"] != step })
 }
 
-func (s codexSession) checkNotices(t *testing.T, wantLegacy bool) {
+// A successful legacy Stop can write nothing. Compare its one-shot claim
+// and launch diagnostic across the boundary without logging session IDs,
+// provider input, handler commands or checklist text.
+func (w *cliProcessWorld) codexNoticeState(id, session string) string {
+	hash := sha256.Sum256([]byte(session))
+	marker := "present"
+	if _, err := os.Lstat(filepath.Join(w.root, "hook-notices", fmt.Sprintf("codex-%x", hash[:16]))); os.IsNotExist(err) {
+		marker = "absent"
+	} else if err != nil {
+		marker = "unreadable"
+	}
+	db, err := sql.Open("sqlite", storagetest.ReadOnlyOracleDSN(w.database))
+	if err != nil {
+		return fmt.Sprintf("marker=%s open=%v", marker, err)
+	}
+	defer db.Close()
+	var state string
+	ctx, cancel := context.WithTimeout(w.ctx, 250*time.Millisecond)
+	defer cancel()
+	err = db.QueryRowContext(ctx, `SELECT json_object(
+   'runtime',b.runtime_state,'observedMatch',b.observed_provider_session_id=?1,
+   'rememberedMatch',p.remembered_harness='codex' AND p.provider_session_id=?1,
+   'launch',l.status,'step',l.step,'reason',l.reason,'detail',l.detail,
+   'providerMatch',l.provider_pid=b.runtime_pid AND l.provider_start=b.runtime_start_identity)
+ FROM bindings b LEFT JOIN identity_session_preferences p ON p.identity_id=b.identity_id
+ LEFT JOIN launch_observations l ON l.binding_id=b.id AND l.driver='codex'
+   AND l.owner_pid=b.launch_owner_pid AND l.owner_start=b.launch_owner_start_identity
+ WHERE b.identity_id=?2`, session, id).Scan(&state)
+	if err != nil {
+		return fmt.Sprintf("marker=%s launch read=%v", marker, err)
+	}
+	return fmt.Sprintf("marker=%s state=%s", marker, state)
+}
+
+func (s codexSession) checkNotices(t *testing.T, wantLegacy bool, onMismatch func()) {
 	t.Helper()
 	var notices []any
 	for _, e := range s.events(t, "digest-handler") {
@@ -168,12 +204,17 @@ func (s codexSession) checkNotices(t *testing.T, wantLegacy bool) {
 	if wantLegacy {
 		want = []any{map[string]any{"systemMessage": "tmt: This session was started by an older tmt. Restart it to use the current hooks."}}
 	}
-	if !reflect.DeepEqual(notices, want) || len(s.events(t, "digest-continuation")) != 0 {
-		t.Fatalf("notices %v, continuations %v", notices, s.events(t, "digest-continuation"))
+	continuations := s.events(t, "digest-continuation")
+	if !reflect.DeepEqual(notices, want) || len(continuations) != 0 {
+		t.Errorf("notices %v, continuations %v", notices, continuations)
+		if onMismatch != nil {
+			onMismatch()
+		}
+		t.FailNow()
 	}
 }
 
-func (c *codexChannelWorld) deliverHeldRequests(s codexSession, owner, variant string, resume bool, trace *tmuxTrace) {
+func (c *codexChannelWorld) deliverHeldRequests(s codexSession, owner, variant, session string, resume bool, trace *tmuxTrace) {
 	w, t := c.w, c.w.t
 	id := w.rows("SELECT id FROM identities WHERE name='FocusedCodex'")[0]["id"].(string)
 	// Like the Docker API client, keep the private tmux tool path for
@@ -223,7 +264,7 @@ func (c *codexChannelWorld) deliverHeldRequests(s codexSession, owner, variant s
 	if len(batch()) != before {
 		t.Fatal("unexpected checklist")
 	}
-	s.checkNotices(t, false)
+	s.checkNotices(t, false, nil)
 	s.digestStep(t, "working-again", map[string]any{"hookEvent": "UserPromptSubmit", "turn": "working-again"})
 	var bypass []string
 	for _, args := range [][]string{{"urgent bypass", "--urgent"}, {"owner bypass", "--identity", owner}} {
@@ -243,8 +284,30 @@ func (c *codexChannelWorld) deliverHeldRequests(s codexSession, owner, variant s
 	})
 	// A bypass can deliver a held request itself. Only flush work still
 	// outstanding after both bypasses settle and the boundary Stop runs.
+	wantLegacy := variant == "legacy" && !resume
+	var prior string
+	if wantLegacy {
+		prior = w.codexNoticeState(id, session)
+	}
+	started := time.Now()
 	s.digestStep(t, "boundary", map[string]any{"turn": "working-again"})
-	s.checkNotices(t, variant == "legacy" && !resume)
+	s.checkNotices(t, wantLegacy, func() {
+		t.Logf("boundary Stop channel=%t variant=%s resume=%t wantLegacy=%t elapsed=%s before=[%s] after=[%s]",
+			s.channel, variant, resume, wantLegacy, time.Since(started), prior, w.codexNoticeState(id, session))
+		for _, done := range s.events(t, "digest-step-done") {
+			if done["step"] == "boundary" {
+				t.Logf("boundary thread matches SessionStart=%t", done["session"] == session)
+			}
+		}
+		for _, handler := range s.events(t, "digest-handler") {
+			command, _ := handler["command"].(string)
+			stdout, _ := handler["stdout"].(string)
+			stderr, _ := handler["stderr"].(string)
+			t.Logf("handler step=%v legacy=%t ok=%v exit=%v signal=%v stdoutBytes=%d stderrBytes=%d",
+				handler["step"], strings.Contains(command, " __focus-hook "), handler["ok"], handler["exitCode"], handler["signal"], len(stdout), len(stderr))
+		}
+		t.Logf("checklists before=%d now=%v queue=%+v", before, batch(), pendingClaudeWrites(t, w.root))
+	})
 	api("checklist.dueNow", target)
 	for i, request := range requests {
 		captured := func() []map[string]any {
@@ -331,7 +394,7 @@ func (c *codexChannelWorld) deliverHeldRequests(s codexSession, owner, variant s
 		t.Fatalf("consumption %s", state)
 	}
 	s.digestStep(t, "empty", map[string]any{"turn": "held-1"})
-	s.checkNotices(t, variant == "legacy" && !resume)
+	s.checkNotices(t, variant == "legacy" && !resume, nil)
 	policy["expectedRevision"] = rev + 1
 	if r := api("policy.clear", policy); r["active"] != false {
 		t.Fatalf("clear %v", r)
