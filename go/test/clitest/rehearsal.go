@@ -13,8 +13,13 @@ import (
 	"slices"
 	"strings"
 	"sync"
+)
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
+// The record names are the release assets'; clitest cannot import the release
+// package, whose own tests import this one.
+const (
+	recordName  = "tmt-release-record.json"
+	sidecarName = recordName + ".sig"
 )
 
 // An archive install needs a signed release record beside the archive (#8127).
@@ -39,6 +44,7 @@ func rehearsalBuildFlags(pkg string, flags []string) []string {
 		return flags
 	}
 	out := slices.Clone(flags)
+	public, _ := rehearsalKey()
 	tagged := false
 	for i, flag := range out {
 		if tags, ok := strings.CutPrefix(flag, "-tags="); ok {
@@ -49,10 +55,21 @@ func rehearsalBuildFlags(pkg string, flags []string) []string {
 	if !tagged {
 		out = append(out, "-tags=nativecompat,releaserehearsal")
 	}
-	public, _ := rehearsalKey()
 	const pkgPath = "github.com/tmt-ninja/tmt/go/internal/adapters/release."
-	return append(out, fmt.Sprintf("-ldflags=-X %srehearsalIndexKey=%s -X %srehearsalPlainVersion=1",
-		pkgPath, base64.RawURLEncoding.EncodeToString(public), pkgPath))
+	extra := fmt.Sprintf("-X %srehearsalIndexKey=%s -X %srehearsalPlainVersion=1",
+		pkgPath, base64.RawURLEncoding.EncodeToString(public), pkgPath)
+	// An existing -ldflags (a version, say) keeps its value; the last of two flags would win.
+	for i, flag := range out {
+		if value, ok := strings.CutPrefix(flag, "-ldflags="); ok {
+			out[i] = "-ldflags=" + value + " " + extra
+			return out
+		}
+		if flag == "-ldflags" && i+1 < len(out) {
+			out[i+1] += " " + extra
+			return out
+		}
+	}
+	return append(out, "-ldflags="+extra)
 }
 
 type fixtureAsset struct {
@@ -76,6 +93,13 @@ func signArchiveRecord(args []string) {
 			manifest = args[i+1]
 		}
 	}
+	SignArchiveRecord(archive, manifest)
+}
+
+// SignArchiveRecord writes the signed record of an archive and its manifest beside the archive,
+// for a test that must have it in place before it snapshots the directory. Launching a command
+// that names the pair does the same, and rewrites nothing that is already identical.
+func SignArchiveRecord(archive, manifest string) {
 	if archive == "" || manifest == "" {
 		return
 	}
@@ -104,7 +128,10 @@ func signArchiveRecord(args []string) {
 		return fixtureAsset{Name: name, Size: len(body), SHA256: hex.EncodeToString(sum[:]),
 			URL: "https://github.com/tmt-ninja/tmt/releases/download/" + tag + "/" + name}
 	}
-	host, supported := release.NativeTarget(runtime.GOOS, runtime.GOARCH)
+	host, supported := map[string]string{
+		"darwin/arm64": "aarch64-apple-darwin", "linux/arm64": "aarch64-unknown-linux-musl",
+		"linux/amd64": "x86_64-unknown-linux-musl",
+	}[runtime.GOOS+"/"+runtime.GOARCH]
 	if !supported {
 		return
 	}
@@ -132,8 +159,15 @@ func signArchiveRecord(args []string) {
 	if err != nil {
 		return
 	}
+	// The key is fixed per process, so identical inputs give the same record; the signature
+	// is not deterministic only in theory (Ed25519 is), so an unchanged pair rewrites nothing.
 	dir := filepath.Dir(archive)
-	if os.WriteFile(filepath.Join(dir, release.LocalRecordName), record, 0o600) == nil {
-		_ = os.WriteFile(filepath.Join(dir, release.LocalSidecarName), sidecar, 0o600)
+	if old, err := os.ReadFile(filepath.Join(dir, recordName)); err == nil && string(old) == string(record) {
+		if oldSig, err := os.ReadFile(filepath.Join(dir, sidecarName)); err == nil && string(oldSig) == string(sidecar) {
+			return
+		}
+	}
+	if os.WriteFile(filepath.Join(dir, recordName), record, 0o600) == nil {
+		_ = os.WriteFile(filepath.Join(dir, sidecarName), sidecar, 0o600)
 	}
 }

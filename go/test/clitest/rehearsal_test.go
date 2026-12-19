@@ -22,6 +22,17 @@ func TestRehearsalBuildFlagsOnlyTouchTheCLI(t *testing.T) {
 	if !strings.Contains(got[len(got)-1], "rehearsalIndexKey="+want) || !strings.Contains(got[len(got)-1], "rehearsalPlainVersion=1") {
 		t.Fatalf("the process key is not injected: %q", got[len(got)-1])
 	}
+	// A caller's own -ldflags (a version) survives: two -ldflags flags would drop the first.
+	merged := rehearsalBuildFlags("../../cmd/tmt", []string{"-tags=nativecompat", "-ldflags=-X x.Version=1.2.3-alpha.4"})
+	var withVersion []string
+	for _, flag := range merged {
+		if strings.HasPrefix(flag, "-ldflags") {
+			withVersion = append(withVersion, flag)
+		}
+	}
+	if len(withVersion) != 1 || !strings.Contains(withVersion[0], "x.Version=1.2.3-alpha.4") || !strings.Contains(withVersion[0], "rehearsalIndexKey=") {
+		t.Fatalf("ldflags not merged: %q", merged)
+	}
 	for _, pkg := range []string{"../../cmd/tmt-ops", "./test/fixtures/runtime-caller-fixture", "../../cmd/tmt-driver-herdr"} {
 		if other := rehearsalBuildFlags(pkg, flags); !slices.Equal(other, flags) {
 			t.Fatalf("%s was rewritten: %q", pkg, other)
