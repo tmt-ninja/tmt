@@ -21,8 +21,7 @@ func (s *Storage) DigestCompaction(ctx context.Context, b core.Binding, driver c
 	}
 	var text strings.Builder
 	err := s.transact(ctx, false, func(r records) error {
-		present, err := digestTables(r, false)
-		if err != nil || !present {
+		if _, err := digestTables(r, true); err != nil {
 			return err
 		}
 		current, err := r.Bindings().FindByIdentity(b.IdentityID)
