@@ -296,6 +296,121 @@ func TestReminderSimilarRows(t *testing.T) {
 	}
 }
 
+func TestReminderFind(t *testing.T) {
+	a := reminderScene(t)
+	p := a.reminders
+	a.jobs = nil
+	a.workspace.Query = "unrelated"
+	find := func() { a.key(plainKey(tui.CharKey('/'))) }
+	find()
+	if a.menu != nil {
+		t.Fatal("finder opened during load")
+	}
+	p.reading = false
+	p.replace(nil, 1)
+	find()
+	if a.menu != nil || strings.Contains(drawReminders(a, 84, 24), "Find") {
+		t.Fatal("finder offered for an empty team")
+	}
+	p.replace([]reminderRule{
+		{id: "one", name: "Handoff is:off", target: "*", enabled: true, compact: true},
+		{id: "second", name: "Review", target: sceneMember, enabled: true, compact: true},
+		{id: "third", name: "Review", target: sceneMember, cron: "0 9 * * *", zone: "Asia/Taipei", prompt: "private", reason: "private"},
+	}, 1)
+	p.problem = "Refresh first"
+	find()
+	if a.menu != nil {
+		t.Fatal("finder opened on an error")
+	}
+	p.problem = ""
+	p.selectRule("second")
+	if got := drawReminders(a, 36, 15); !strings.Contains(got, "/ find") {
+		t.Fatal(got)
+	}
+	for _, q := range []string{"THIRD", "09:00", "is:off", "taipei"} {
+		find()
+		if a.menu == nil || a.menu.selected != 1 || len(a.menu.entries) != 3 ||
+			!strings.HasPrefix(a.menu.entries[1].label, "2. Review") || !strings.HasPrefix(a.menu.entries[2].label, "3. Review") {
+			t.Fatal("finder lost selection or duplicate identity")
+		}
+		a.paste(q)
+		if len(a.menu.entries) != 1 || a.menu.entries[0].id != "third" {
+			t.Fatalf("wrong results for %q", q)
+		}
+		pressKey(a, tui.KeyEsc, 0)
+		if a.menu != nil || p.selected != "second" {
+			t.Fatal("cancel changed selection")
+		}
+	}
+	find()
+	a.paste("private")
+	pressKey(a, tui.KeyEnter, 0)
+	if got := drawReminders(a, 36, 15); a.menu == nil || !strings.Contains(got, "No match") || !strings.Contains(got, "Esc back") || p.selected != "second" {
+		t.Fatal(got)
+	}
+	pressKey(a, tui.KeyEsc, 0)
+	find()
+	for _, ch := range "worker" {
+		a.key(plainKey(tui.CharKey(ch)))
+	}
+	if len(a.menu.entries) != 2 {
+		t.Fatal("expected both recipient matches")
+	}
+	pressKey(a, tui.KeyDown, 0)
+	pressKey(a, tui.KeyEnter, 0)
+	if a.menu != nil || p.selected != "third" || p.draft != nil || len(a.jobs) != 0 || a.workspace.Query != "unrelated" {
+		t.Fatal("jump should only select the result")
+	}
+	find()
+	a.paste("IS:ON")
+	if len(a.menu.entries) != 2 || a.menu.entries[0].id != "one" || a.menu.entries[1].id != "second" {
+		t.Fatal("enabled results did not retain the original order")
+	}
+	p.replace(p.rules[1:], 0)
+	pressKey(a, tui.KeyEnter, 0)
+	if p.selected != "third" || !strings.Contains(drawReminders(a, 84, 24), "Reopen Find") {
+		t.Fatal("jump to a removed rule changed the selection or failed silently")
+	}
+}
+
+func TestReminderFindPointer(t *testing.T) {
+	a := reminderScene(t)
+	p := a.reminders
+	a.jobs = nil
+	p.reading = false
+	p.replace([]reminderRule{
+		{id: "one", name: "Briefing", target: "*", compact: true, revision: 1},
+		{id: "two", name: strings.Repeat("Long ", 8) + "handover", target: sceneMember, compact: true, revision: 2},
+	}, 0)
+	pressKey(a, tui.KeyEnter, 0)
+	draft := p.draft
+	pressKey(a, tui.KeyEsc, 0)
+	frame := drawReminders(a, 84, 24)
+	for _, hit := range p.hits {
+		if hit.key == '/' {
+			clickAt(a, hit.area)
+			break
+		}
+	}
+	if a.menu == nil || !strings.Contains(frame, "Find") {
+		t.Fatal(frame)
+	}
+	drawReminders(a, 36, 15)
+	list := a.menu.surface.state.frame.List
+	a.mouse(tui.MouseEvent{Kind: tui.MouseScrollDown, Column: list.Viewport.X, Row: list.Viewport.Y})
+	if a.menu.selected != 1 || p.selected != "one" {
+		t.Fatal("wheel leaked through to the board")
+	}
+	a.paste("handover")
+	if got := drawReminders(a, 36, 15); !strings.Contains(got, "Off worker") || !strings.Contains(got, "1/2") {
+		t.Fatal(got)
+	}
+	clickAt(a, a.menu.surface.state.frame.List.Geometry[0].Visible)
+	if a.menu != nil || p.selected != "two" || draft == nil || p.draft != draft || p.editing() || draft.original.id != "one" {
+		t.Fatal("jump lost the original parked draft")
+	}
+}
+
 func TestReminderLongFeedbackKeepsActions(t *testing.T) {
 	a := reminderScene(t)
 	p := a.reminders
@@ -1083,7 +1198,7 @@ func TestReminderShellAndHelp(t *testing.T) {
 		t.Fatal("help did not open")
 	}
 	got := draw()
-	for _, part := range []string{"Home", "End", "Esc", "PgUp", "Ctrl+N"} {
+	for _, part := range []string{"Home", "End", "Esc", "PgUp", "Ctrl+N", "is:off"} {
 		if !strings.Contains(got, part) {
 			t.Errorf("help missing %s", part)
 		}

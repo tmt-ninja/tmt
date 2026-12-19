@@ -17,10 +17,11 @@ type menuFind struct {
 	editor tui.Editor
 	back   *boardMenu
 	search map[string]string
+	match  func(text, query string) bool
 }
 
 func (m *boardMenu) allowFilter(back *boardMenu) {
-	m.find = &menuFind{source: m.entries, back: back}
+	m.find = &menuFind{source: m.entries, back: back, match: matchesQuery}
 	m.filterRows()
 }
 
@@ -38,7 +39,7 @@ func (m *boardMenu) filterRows() {
 		if extra := f.search[row.id]; extra != "" {
 			text = extra
 		}
-		if q != "" && !matchesQuery(text, q) {
+		if q != "" && !f.match(text, q) {
 			continue
 		}
 		if row.id != "" && row.id == prior {

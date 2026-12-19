@@ -217,6 +217,7 @@ func (a *boardApp) helpModel() tui.KeyHelp {
 		return tui.KeyHelp{Sections: []tui.KeyHelpSection{helpSection("reminders", "Reminders", [][2]string{
 			{"↑↓ / j k", "Select a rule, or click or scroll in the list."},
 			{"Home / End", "Select the first or last rule."},
+			{"/", "Find by name, recipient, ID, trigger or is:on / is:off. Enter jumps. Esc cancels."},
 			{"PgUp / PgDn", "Read details. The wheel scrolls under the pointer."},
 			{"[ ] / r", "Switch teams or refresh the current team."},
 			{"n / ⏎", "Create a reminder or edit the selected rule."},

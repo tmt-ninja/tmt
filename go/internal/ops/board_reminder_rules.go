@@ -45,6 +45,13 @@ func (r reminderRule) title() string {
 	return capitalize(strings.Join(label, " "))
 }
 
+func (r reminderRule) state() string {
+	if r.enabled {
+		return "On"
+	}
+	return "Off"
+}
+
 func (r reminderRule) when() string {
 	if r.compact {
 		return "After compaction"
