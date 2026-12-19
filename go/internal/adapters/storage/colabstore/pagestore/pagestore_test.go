@@ -615,6 +615,13 @@ func TestSavesTogetherStandAlone(t *testing.T) {
 	}
 }
 
+// Other tables need another version, and a way there once a store is in use.
+func TestAVersionMeansItsTables(t *testing.T) {
+	if got := fmt.Sprintf("%d %x", schemaVersion, sha256.Sum256([]byte(schema))); got != "1 0d4d735ee01b5f60f7d349302f5f0be337dbc6f836366c47d50bbbb5503044f2" {
+		t.Fatal("the tables changed without a new version, or this line was not updated with it:", got)
+	}
+}
+
 func TestAnotherPageStoreIsNotTouched(t *testing.T) {
 	root := newRoot(t)
 	s := openAt(t, root)
