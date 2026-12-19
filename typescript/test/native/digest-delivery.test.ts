@@ -48,6 +48,7 @@ describe('native Digest held delivery and checklist seam', () => {
         'rules.history',
         'rules.set',
         'rules.revert',
+        'rules.delete',
         'rules.evaluate',
         'rules.dry-run',
         'rules.effect',

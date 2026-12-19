@@ -114,11 +114,29 @@ func TestReminderCompactEvidence(t *testing.T) {
 		}
 	}
 	const line = "Reminder: Review notes.\n"
+	// Re-rendering the same callback must neither inject twice nor replace
+	// the original outcome when the available space changes.
+	assertFirst := func(revision int, session string) {
+		t.Helper()
+		var count int
+		var outcome string
+		err := s.db.QueryRowContext(ctx, `SELECT count(*), min(outcome) FROM digest_rule_events
+ WHERE team_id=? AND rule_id='reset' AND revision=? AND seat_id=?
+ AND json_extract(evidence,'$.driver')='claude'
+ AND json_extract(evidence,'$.session')=?
+ AND json_extract(evidence,'$.hookEvent')='first'`, testRoomID, revision, bindingOwnerID, session).Scan(&count, &outcome)
+		if err != nil || count != 1 || outcome != "injected" {
+			t.Fatalf("revision %d session %s: count=%d outcome=%s err=%v", revision, session, count, outcome, err)
+		}
+	}
 	run("claude", "first", len(line), line)
 	run("claude", "first", len(line), "")
+	run("claude", "first", 0, "")
+	assertFirst(1, savedResumeSession)
 	run("claude", "second", 4096, line)
 	run("codex", "third", 4096, line)
 	run("codex", "short", len(line)-1, "")
+	run("codex", "short", 4096, "")
 	for _, driver := range []core.DriverName{"pi", "gemini", "agy"} {
 		run(driver, "unsupported", 4096, "")
 	}
@@ -128,6 +146,22 @@ func TestReminderCompactEvidence(t *testing.T) {
 			t.Fatalf("%s %d %v", outcome, n, err)
 		}
 	}
+	// The same callback key in another session or revision is independent.
+	const nextSession = "ae016800-844f-44d7-ab7f-bf04e8be11af"
+	editResumeFixture(t, s, "UPDATE bindings SET observed_provider_session_id=? WHERE id=?", nextSession, bindingID1)
+	b = resumeFixtureSnapshot(t, s, bindingOwnerID).PriorBinding
+	run("claude", "first", 4096, line)
+	assertFirst(1, nextSession)
+	rev++
+	q.Rule.Name = "Updated"
+	if _, err := s.DigestRules(ctx, "set", q, bindingOwnerID, 9900); err != nil {
+		t.Fatal(err)
+	}
+	run("claude", "first", 4096, line)
+	run("claude", "first", 4096, "")
+	assertFirst(2, nextSession)
+	assertFirst(1, nextSession)
+	assertFirst(1, savedResumeSession)
 	rev++
 	q.Rule = nil
 	if _, err := s.DigestRules(ctx, "delete", q, bindingOwnerID, 11000); err != nil {
