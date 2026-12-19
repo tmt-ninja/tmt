@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { slowFrame } from './slow-frame.js';
 
 /**
  * A large page settles (#4089): once it has opened, an idle page does no work, and scrolling it sends
@@ -50,15 +51,18 @@ async function open(page: Page, width: number) {
   await page.goto('/');
   await run(page, 'mount', {});
   await run(page, 'largePage', { paragraphs: 400, threads: 120 });
-  await expect(
-    page.frameLocator('#ask-page-fixture iframe').locator('[data-colab-thread]'),
-  ).toHaveCount(120);
+  const marks = page.frameLocator('#ask-page-fixture iframe').locator('[data-colab-thread]');
+  await expect(marks).toHaveCount(120);
   // The opening work finishes: the frame has measured and drawn everything it will.
   for (let i = 0; i < 40; i++) await nextFrame(page);
+  // A later pass must not have cleared the marks before the idle or scroll measurements.
+  expect(await marks.count()).toBe(120);
 }
 
 for (const width of [1440, 390]) {
   test(`an idle large page sends nothing and keeps one height at ${width}`, async ({ page }) => {
+    // Make the text walk span slices at both widths. The old 20 ms limit lost all 120 marks (#7787).
+    await slowFrame(page, 0.03);
     await open(page, width);
     const before = await sent(page);
     const heights = new Set([await frameHeight(page)]);
