@@ -119,15 +119,79 @@ func TestFullHubKeepsTabsInSyncAndReopeningCatchesUp(t *testing.T) {
 	defer stop()
 	for retry.Err() == nil {
 		if reopened := dial(retry); reopened != nil {
-			for _, entry := range f.hello(t, reopened, 5) {
-				if entry["envelopeHash"] == live["envelopeHash"] && entry["envelope"] == live["envelope"] {
-					return
-				}
-			}
-			t.Fatal("reopened tab missed the update broadcast at capacity")
+			requireCaughtUp(t, f.hello(t, reopened, 5), live)
+			return
 		}
 	}
 	t.Fatal("closing a tab did not release its slot")
+}
+
+func requireCaughtUp(t *testing.T, tail []object, live object) {
+	t.Helper()
+	for _, entry := range tail {
+		if entry["envelopeHash"] == live["envelopeHash"] && entry["envelope"] == live["envelope"] {
+			return
+		}
+	}
+	t.Fatalf("reopened tab missed broadcast %v", live["envelopeHash"])
+}
+
+func TestLiveQueueOverflowDisconnectsOnlyTheSlowTab(t *testing.T) {
+	f, slow := lanePage(t)
+	p := f.only(t)
+	f.register(t, 5)
+	writer := f.dial(t, 5)
+	f.hello(t, writer, 5)
+
+	// Consume the live window without returning credit. Feed small replies
+	// through the normal sender so the frame count, not the byte cap, binds.
+	for n := range frameWindow {
+		f.config(t, slow, 200+n)
+		answered(t, slow, 200+n, "no-object-channel")
+	}
+	sc := scope{f.Space(), id(1), "1"}
+	queueReply := func(n int) {
+		t.Helper()
+		must(t, p.send(sc, "object-result", object{"requestId": id(n), "result": object{"ok": object{}}}))
+	}
+	save := func(n int, from, to string) object {
+		t.Helper()
+		f.saveText(t, writer, n, from, to)
+		if got := receive(t, writer, "saveresult"); got["operationId"] != id(n) || got["state"] != "committed" {
+			t.Fatal(got)
+		}
+		live := receive(t, writer, "broadcast")
+		if live["envelope"] == nil || live["envelopeHash"] == nil {
+			t.Fatal("broadcast missing the saved update")
+		}
+		return live
+	}
+
+	// The first broadcast fills the last slot. The tab must still be able
+	// to return a credit at the limit and receive the oldest queued reply.
+	const limit = 1024
+	for n := range limit - 1 {
+		queueReply(300 + n)
+	}
+	queued := save(60, "first", "second")
+	f.ack(t, slow)
+	if got := receive(t, slow, "object-result"); got["requestId"] != id(300) {
+		t.Fatal("out of order after returning one credit", got)
+	}
+
+	// Replace that one reply. The next broadcast must close only this tab.
+	queueReply(300 + limit)
+	overflow := save(61, "second", "third")
+	ctx, cancel := context.WithTimeout(t.Context(), receiveWait)
+	defer cancel()
+	if _, _, err := slow.Read(ctx); err == nil || ctx.Err() != nil {
+		t.Fatalf("expected disconnect on overflow, got %v", err)
+	}
+	after := save(62, "third", "fourth")
+	tail := f.hello(t, f.dial(t, 4), 4)
+	for _, live := range []object{queued, overflow, after} {
+		requireCaughtUp(t, tail, live)
+	}
 }
 
 func TestDocumentRequestsDoNotWaitForAnObjectRequest(t *testing.T) {
