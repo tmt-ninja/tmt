@@ -6,17 +6,22 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	releases "github.com/tmt-ninja/tmt/go/internal/adapters/release"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
@@ -386,4 +391,159 @@ func TestTheReleasedBuildTakesOverTheLog(t *testing.T) {
 		}
 		next.halt(t)
 	}
+}
+
+// The rehearsal of going back (#8101): with the page store on, two people and
+// a command edit a new page, Colab is killed, the released build takes over,
+// repeats an operation and edits, and this build comes back. Every block,
+// comment and receipt is the same on each side.
+func TestGoingBackToTheReleasedBuildAndForward(t *testing.T) {
+	program := releasedBinary(t)
+	was := pageowner.ForTests
+	pageowner.ForTests = nil
+	t.Cleanup(func() { pageowner.ForTests = was })
+	exe, err := os.Executable()
+	must(t, err)
+	root, err := os.MkdirTemp("/tmp", "cs-")
+	must(t, err)
+	t.Cleanup(func() { must(t, colabpages.RemoveAll(root)) })
+	s, err := openOwner(t.Context(), root, exe, false)
+	must(t, err)
+	must(t, s.release())
+	_, err = PreparePageStore(root)
+	must(t, err)
+	must(t, os.WriteFile(filepath.Join(root, "colab", "settings.json"), fmt.Appendf(nil, `{"pageStore":%d}`, time.Now().UnixMilli()), 0o600))
+
+	edit := func(root, operation string, op object) *colabstore.Outcome {
+		t.Helper()
+		out, err := Edit(t.Context(), root, exe, id(1), operation, func(*page.View) (colabdecoder.ContentEdit, error) {
+			return colabdecoder.ContentEdit{Structured: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": []any{op}}}}, nil
+		})
+		must(t, err)
+		return out
+	}
+	// seen is what a command reads: each block's text, and what each comment is on.
+	seen := func(root string) map[string]string {
+		t.Helper()
+		out := map[string]string{}
+		must(t, ReadLocal(t.Context(), root, exe, func(o *page.Owner) error {
+			v, err := o.Read(t.Context(), id(1))
+			if err != nil {
+				return err
+			}
+			for id, b := range v.Content["blocks"].(object) {
+				if b.(object)["deleted"] == nil {
+					out[id] = b.(object)["text"].(object)["s"].(string)
+				}
+			}
+			for _, th := range v.Conversations().Threads {
+				out["comment "+th.Id] = string(wire(t, th.Anchor))
+			}
+			return nil
+		}))
+		return out
+	}
+
+	f := serveAt(t, root, exe, "")
+	f.register(t, 4)
+	f.register(t, 5)
+	must(t, f.owner.Create(t.Context(), id(1), f.local, object{"html": "", "meta": object{"title": "Typed", "pageType": "blocks"}, "blocks": object{}}))
+	edit(root, id(901), object{"op": "insert", "id": id(typedBlock), "type": "paragraph", "text": "Start."})
+	_, err = Publish(t.Context(), root, exe, id(1), func(o *page.Owner, v *page.View, w page.Writer) (*page.Publication, error) {
+		c := v.Conversations()
+		return o.PrepareOwn(t.Context(), v, w, id(902), []page.Record{{Root: "threads", Key: id(70) + ":1", Value: object{"version": 1, "kind": "thread", "spaceId": c.SpaceID, "pageId": c.PageID, "epoch": c.Epoch,
+			"senderDevice": w.ID, "revision": "1", "deleted": false, "deviceName": "Owner", "at": "1", "threadId": id(70), "anchor": object{"block": id(typedBlock)}, "resolved": false}}})
+	})
+	must(t, err)
+	var tabs []*openTab
+	for _, device := range []int{4, 5} {
+		tab := f.openTab(t, f.dial(t, device), id(device))
+		if joined := tab.join(colabmodel.NewGeneratedID(), true); !joined.Stored {
+			t.Fatal("the new page is not in the page store")
+		}
+		tabs = append(tabs, tab)
+	}
+	type typed struct {
+		tab  int
+		text string
+	}
+	for _, by := range []typed{{0, "One. "}, {1, "Two. "}} {
+		tabs[by.tab].send(typing(by.text))
+		for _, tab := range tabs {
+			tab.changed()
+		}
+	}
+	// A command that got no answer sends the same signed edit again.
+	var signed *page.Publication
+	command := func(root string) *colabstore.Outcome {
+		t.Helper()
+		out, err := Publish(t.Context(), root, exe, id(1), func(o *page.Owner, v *page.View, w page.Writer) (_ *page.Publication, err error) {
+			if signed == nil {
+				edit := colabdecoder.ContentEdit{Structured: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": []any{object{"op": "insert", "id": id(60), "type": "paragraph", "text": "From a command."}}}}}
+				attribute(edit.Structured, w.ID)
+				signed, err = o.PrepareContent(t.Context(), v, w, id(903), edit)
+			}
+			return signed, err
+		})
+		must(t, err)
+		return out
+	}
+	first := command(root)
+	for _, tab := range tabs {
+		tab.changed()
+	}
+	tabs[0].send(typing("Three. "))
+	tabs[0].changed()
+	crashed := f.crashed(t)
+	before := seen(root)
+	if len(before) != 3 || !strings.Contains(before[id(typedBlock)], "Three. ") || !strings.Contains(before[id(typedBlock)], "Two. ") {
+		t.Fatal(before)
+	}
+	same := func(root string, want map[string]string) {
+		t.Helper()
+		if got := seen(root); !maps.Equal(got, want) {
+			t.Fatalf("the page is\n %q\nand not\n %q", got, want)
+		}
+	}
+
+	if !writesBack(t, root, program) {
+		s, err := openOwner(t.Context(), crashed, exe, false)
+		must(t, err)
+		must(t, s.release())
+	}
+	_, stop := releasedServe(t, program, crashed)
+	same(crashed, before)
+	if again := command(crashed); !reflect.DeepEqual(again, first) {
+		t.Fatalf("the operation was answered %+v, and now %+v", first, again)
+	}
+	same(crashed, before)
+	raw := released(t, program, crashed, "block", "insert", id(1), "--type", "paragraph", "--text", "From the release.", "--json")
+	edit(crashed, id(904), object{"op": "delete", "id": id(60)})
+	after := seen(crashed)
+	if len(after) != 3 || after[id(60)] != "" || after[id(typedBlock)] != before[id(typedBlock)] || after["comment "+id(70)] != before["comment "+id(70)] {
+		t.Fatal(after, string(raw))
+	}
+	stop()
+
+	next := serveAt(t, crashed, exe, "")
+	same(crashed, after)
+	tab := next.openTab(t, next.dial(t, 4), id(4))
+	joined := tab.join(colabmodel.NewGeneratedID(), true)
+	if !joined.Stored || textOf(joined.Page) != after[id(typedBlock)] {
+		t.Fatalf("%+v", joined)
+	}
+	tab.send(typing("Back. "))
+	tab.changed()
+	after[id(typedBlock)] = "Back. " + after[id(typedBlock)]
+	same(crashed, after)
+	next.switched.compare.Store(true)
+	next.compareDue(t.Context())
+	if state := ReadPageStoreState(crashed); state.Stopped != nil || state.Problem != "" {
+		t.Fatalf("%+v %+v", state, state.Stopped)
+	}
+	next.halt(t)
+	// And once more after a normal stop.
+	_, stop = releasedServe(t, program, crashed)
+	same(crashed, after)
+	stop()
 }
