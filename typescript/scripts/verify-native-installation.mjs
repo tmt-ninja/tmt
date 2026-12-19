@@ -14,6 +14,7 @@ import {
   writePriorState,
 } from './migrated-state.mjs';
 import { runPackedCommand } from './packed-command.mjs';
+import { candidateVersion, expectRehearsalCandidate } from './rehearsal-label.mjs';
 import { assertMacOsArchitecture } from './native-runtime-proof.mjs';
 import {
   hasInstallerHandoff,
@@ -25,19 +26,24 @@ import {
 import { CLI_NAMESPACE, readCliLayout } from './native-install-layout.mjs';
 
 const { values } = parseArgs({
-  options: Object.fromEntries(
-    [
-      'archive',
-      'manifest',
-      'previous-archive',
-      'previous-manifest',
-      'target',
-      'skill',
-      'source-root',
-      'bootstrap',
-    ].map((name) => [name, { type: 'string' }])
-  ),
+  options: {
+    ...Object.fromEntries(
+      [
+        'archive',
+        'manifest',
+        'previous-archive',
+        'previous-manifest',
+        'target',
+        'skill',
+        'source-root',
+        'bootstrap',
+      ].map((name) => [name, { type: 'string' }])
+    ),
+    // The candidate is a rehearsal build with its signed record beside it (#8127).
+    rehearsal: { type: 'boolean', default: false },
+  },
 });
+expectRehearsalCandidate(values.rehearsal);
 for (const name of [
   'archive',
   'manifest',
@@ -111,7 +117,10 @@ await withNativeArtifact(values.archive, current, async (source) => {
           sourceRoot,
         });
       }
-      assert.equal(runPackedCommand(installer, ['--version'], options).trim(), current.version);
+      assert.equal(
+        runPackedCommand(installer, ['--version'], options).trim(),
+        candidateVersion(current.version)
+      );
       assert.equal(
         runPackedCommand(path.join(oldSource, 'tmt'), ['--version'], options).trim(),
         previous.version
@@ -186,7 +195,7 @@ await withNativeArtifact(values.archive, current, async (source) => {
       assertMacOsArchitecture(managed, values.target, inspectionOptions);
       assert.equal(upgraded.changed, true);
       assert.notEqual(upgradedLayout.executable, initialLayout.executable);
-      assert.equal(run(['--version']).trim(), current.version);
+      assert.equal(run(['--version']).trim(), candidateVersion(current.version));
       assert.equal(run(['learn', '--skill']), fs.readFileSync(values.skill, 'utf8'));
       assert.deepEqual(
         fs.readFileSync(readCoreDatabase(state)),
@@ -222,7 +231,7 @@ await withNativeArtifact(values.archive, current, async (source) => {
       );
       assert.match(downgrade.error.message, /downgrade/);
       assert.equal(fs.readlinkSync(readCliLayout(prefix).current), activePointer);
-      assert.equal(run(['--version']).trim(), current.version);
+      assert.equal(run(['--version']).trim(), candidateVersion(current.version));
       assert.equal(fs.readdirSync(path.join(readCliLayout(prefix).root, 'releases')).length, 2);
       console.log(
         `Managed native lifecycle verified: ${previous.version} -> ${current.version} (${values.target})`

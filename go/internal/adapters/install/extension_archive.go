@@ -65,6 +65,9 @@ func verifyLocalCLIArchive(manifest, archive, target string) (localCLIArchive, e
 	if err != nil {
 		return localCLIArchive{}, err
 	}
+	if err := VerifyLocalRelease("cli", version, target, archive, metadata, compressed); err != nil {
+		return localCLIArchive{}, err
+	}
 	files, executable, err := release.DecodeOfflineNativeCLIArchive(name, digest, metadata, compressed)
 	if err != nil {
 		return localCLIArchive{}, err
@@ -97,8 +100,18 @@ func verifyLocalExtensionArchive(product, manifest, archive, target string) (loc
 	if err != nil {
 		return result, err
 	}
+	if err := VerifyLocalRelease(product, version, target, archive, metadata, compressed); err != nil {
+		return result, err
+	}
 	return verifyExtensionArchivePayload(product, binary, name, target, version, digest, assets, compressed)
 }
+
+// VerifyLocalRelease is the one gate for an archive installed from a local
+// path: a signed release record next to the archive must name the archive and
+// its manifest (#8127). It is a variable only so tests of other behavior can
+// stand in for it; only _test.go files may assign it, which an architecture
+// test checks. There is no way to skip it in a built program.
+var VerifyLocalRelease = release.AuthenticateLocalRelease
 
 func validExtensionArchiveName(name string) bool {
 	root, ok := strings.CutSuffix(name, ".tar.gz")

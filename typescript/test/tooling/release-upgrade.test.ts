@@ -26,6 +26,7 @@ import {
   selectAssets,
   selectPrevious,
   selectSupportFloor,
+  stageRecord,
   stageRelease,
 } from '../../scripts/release-upgrade.mjs';
 import {
@@ -303,6 +304,105 @@ describe('archiveTargets', () => {
   });
 });
 
+describe('stageRecord: the signed record of a published release (#8127)', () => {
+  const withRecord = (
+    tag: string,
+    { sidecar = true }: { sidecar?: boolean } = {}
+  ): DraftRelease => {
+    const base = release(tag, { targets: TARGETS });
+    const asset = (name: string): DraftAsset => {
+      const id = nextId++;
+      const text = `${tag}:${name}`;
+      contents.set(id, text);
+      return { id, name, digest: digestOf(text) };
+    };
+    return {
+      ...base,
+      assets: [
+        ...(base.assets ?? []),
+        asset('tmt-release-record.json'),
+        ...(sidecar ? [asset('tmt-release-record.json.sig')] : []),
+      ],
+    };
+  };
+  const write = (asset: DraftAsset, file: string) =>
+    writeFileSync(file, contents.get(asset.id) ?? '');
+
+  it('stages the record and its release-asset sidecar beside the archive', () => {
+    const directory = mkdtempSync(path.join(root, 'record-'));
+    const digests = stageRecord({
+      download: write,
+      readSidecar: () => {
+        throw new Error('The index must not be read when the release has its own sidecar.');
+      },
+      release: withRecord('v5.0.0-alpha.8'),
+      directory,
+    });
+    expect(Object.keys(digests).sort()).toEqual([
+      'tmt-release-record.json',
+      'tmt-release-record.json.sig',
+    ]);
+    expect(readFileSync(path.join(directory, 'tmt-release-record.json.sig'), 'utf8')).toBe(
+      'v5.0.0-alpha.8:tmt-release-record.json.sig'
+    );
+  });
+
+  it('takes the index sidecar of a release published before signing', () => {
+    const directory = mkdtempSync(path.join(root, 'record-'));
+    const asked: string[] = [];
+    const digests = stageRecord({
+      download: write,
+      readSidecar: (tag: string) => {
+        asked.push(tag);
+        return Buffer.from('index sidecar');
+      },
+      release: withRecord('v5.0.0-alpha.8', { sidecar: false }),
+      directory,
+    });
+    expect(asked).toEqual(['v5.0.0-alpha.8']);
+    expect(readFileSync(path.join(directory, 'tmt-release-record.json.sig'), 'utf8')).toBe(
+      'index sidecar'
+    );
+    expect(digests['tmt-release-record.json.sig']).toBe(digestOf('index sidecar'));
+  });
+
+  it('stages no sidecar when neither the release nor the index has one, so an installer refuses', () => {
+    const directory = mkdtempSync(path.join(root, 'record-'));
+    const digests = stageRecord({
+      download: write,
+      readSidecar: () => null,
+      release: withRecord('v5.0.0-alpha.8', { sidecar: false }),
+      directory,
+    });
+    expect(Object.keys(digests)).toEqual(['tmt-release-record.json']);
+    expect(existsSync(path.join(directory, 'tmt-release-record.json.sig'))).toBe(false);
+  });
+
+  it('stages nothing for a release without a record', () => {
+    const directory = mkdtempSync(path.join(root, 'record-'));
+    expect(
+      stageRecord({
+        download: write,
+        readSidecar: () => Buffer.from('never'),
+        release: release('v5.0.0-alpha.7', { targets: TARGETS }),
+        directory,
+      })
+    ).toEqual({});
+    expect(existsSync(directory)).toBe(true);
+  });
+
+  it('refuses a record that does not match the digest GitHub recorded', () => {
+    const directory = mkdtempSync(path.join(root, 'record-'));
+    expect(() =>
+      stageRecord({
+        download: (_asset: DraftAsset, file: string) => writeFileSync(file, 'tampered'),
+        release: withRecord('v5.0.0-alpha.8'),
+        directory,
+      })
+    ).toThrow('does not match its recorded digest');
+  });
+});
+
 describe('fetchUpgrade and proveStaged', () => {
   const releases = [
     release('v5.0.0-alpha.7', { targets: TARGETS }),
@@ -369,6 +469,64 @@ describe('fetchUpgrade and proveStaged', () => {
       readFileSync(path.join(directory, TARGET, 'previous', `tmt-cli-${TARGET}.tar.gz`), 'utf8')
     ).toBe(`v5.0.0-alpha.8:tmt-cli-${TARGET}.tar.gz`);
     expect(JSON.parse(readFileSync(path.join(directory, 'plan.json'), 'utf8'))).toEqual(plan);
+  });
+
+  it('stages the signed record of the previous release, never the candidate, and records its digests', () => {
+    const previous = release('v5.0.0-alpha.8', { targets: TARGETS });
+    const asset = (name: string): DraftAsset => {
+      const id = nextId++;
+      contents.set(id, `v5.0.0-alpha.8:${name}`);
+      return { id, name, digest: digestOf(`v5.0.0-alpha.8:${name}`) };
+    };
+    const withRecords = {
+      ...previous,
+      assets: [
+        ...(previous.assets ?? []),
+        asset('tmt-release-record.json'),
+        asset('tmt-release-record.json.sig'),
+      ],
+    };
+    const directory = mkdtempSync(path.join(root, 'fetch-'));
+    const plan = fetchUpgrade({
+      releases: [release('v5.0.0-alpha.9', { draft: true, targets: TARGETS }), withRecords],
+      download,
+      product: 'cli',
+      tag: 'v5.0.0-alpha.9',
+      directory,
+    });
+    for (const target of TARGETS) {
+      for (const name of ['tmt-release-record.json', 'tmt-release-record.json.sig']) {
+        expect(plan.files[`${target}/previous/${name}`]).toBe(digestOf(`v5.0.0-alpha.8:${name}`));
+        expect(existsSync(path.join(directory, target, 'previous', name))).toBe(true);
+        expect(existsSync(path.join(directory, target, 'candidate', name))).toBe(false);
+      }
+    }
+  });
+
+  it('proves a rehearsal candidate with the rehearsal archive, manifest and installer in its place', () => {
+    const { directory } = fetchInto('cli', 'v5.0.0-alpha.9');
+    const { calls } = prove(directory, { product: 'cli', tag: 'v5.0.0-alpha.9', skill: 's.md' });
+    expect(calls[0].args).not.toContain('--rehearsal');
+    const rehearsal = {
+      candidate: { archive: '/rehearsal/a.tar.gz', manifest: '/rehearsal/m.json', bootstrap: null },
+    };
+    const rehearsed = (() => {
+      const recorded: { script: string; args: string[] }[] = [];
+      proveStaged({
+        directory,
+        target: TARGET,
+        product: 'cli',
+        tag: 'v5.0.0-alpha.9',
+        skill: 's.md',
+        rehearsal,
+        run: (name: string, args: string[]) => recorded.push({ script: name, args }),
+      });
+      return recorded;
+    })();
+    expect(value(rehearsed[0].args, '--archive')).toBe('/rehearsal/a.tar.gz');
+    expect(value(rehearsed[0].args, '--manifest')).toBe('/rehearsal/m.json');
+    expect(rehearsed[0].args).toContain('--rehearsal');
+    expect(value(rehearsed[0].args, '--previous-archive')).toContain(path.join(TARGET, 'previous'));
   });
 
   describe('a rehearsal candidate staged from the verified local bundle', () => {

@@ -50,7 +50,7 @@ func runNativeOfflineInstall(ctx context.Context, inv invocation, stdout, stderr
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			message, status = "Native installation interrupted before activation.", 130
 		}
-		return publish(stdout, stderr, bindingFailure("NATIVE_INSTALL_FAILED", message, status), inv.json)
+		return publish(stdout, stderr, bindingFailure(releaseFailureCode("NATIVE_INSTALL_FAILED", err), message, status), inv.json)
 	}
 	if inv.json {
 		err = output.EncodeJSON(stdout, report, "")

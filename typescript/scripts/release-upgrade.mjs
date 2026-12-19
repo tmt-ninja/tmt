@@ -105,6 +105,43 @@ export function selectAssets({ release, product, target }) {
 
 const sha256 = (file) => `sha256:${createHash('sha256').update(readFileSync(file)).digest('hex')}`;
 
+const RECORD = 'tmt-release-record.json';
+const RECORD_SIDECAR = `${RECORD}.sig`;
+
+/**
+ * A published release's signed record beside its archive (#8127): the install of a local archive
+ * needs both. The record is the release's asset; its sidecar is the release's asset or, for a release
+ * published before signing, the one on `release-index` that `readSidecar(tag)` returns (null when
+ * there is none). A release with no record stages nothing: an installer that needs one refuses.
+ * Returns the digest each staged file was checked against, as `stageRelease` does.
+ */
+export function stageRecord({ download, readSidecar, release, directory }) {
+  const digests = {};
+  const record = (release.assets ?? []).find(({ name }) => name === RECORD);
+  if (!record) return digests;
+  const fetchAsset = (asset) => {
+    const file = path.join(directory, asset.name);
+    download(asset, file);
+    if (DIGEST.test(asset.digest ?? '') && sha256(file) !== asset.digest)
+      throw new Error(`${asset.name} of ${release.tag_name} does not match its recorded digest.`);
+    digests[asset.name] = sha256(file);
+  };
+  mkdirSync(directory, { recursive: true });
+  fetchAsset(record);
+  const sidecar = (release.assets ?? []).find(({ name }) => name === RECORD_SIDECAR);
+  if (sidecar) {
+    fetchAsset(sidecar);
+    return digests;
+  }
+  const bytes = readSidecar?.(release.tag_name) ?? null;
+  if (bytes) {
+    const file = path.join(directory, RECORD_SIDECAR);
+    writeFileSync(file, bytes);
+    digests[RECORD_SIDECAR] = sha256(file);
+  }
+  return digests;
+}
+
 /**
  * Downloads a release's archive and manifest for the target, each checked against its digest.
  * `digests` maps each staged file, relative to `directory`, to the digest it was checked against.
@@ -168,7 +205,7 @@ export function localCandidate({ directory, product, tag }) {
  * `plan.json` with the tags and the digests. A product with no earlier published release stages
  * nothing: there is nothing to upgrade from.
  */
-export function fetchUpgrade({ releases, download, product, tag, directory, local }) {
+export function fetchUpgrade({ releases, download, readSidecar, product, tag, directory, local }) {
   const candidate = local ? local.release : releases.find((release) => release.tag_name === tag);
   if (!candidate) throw new Error(`There is no release ${tag}.`);
   if (local) {
@@ -212,6 +249,18 @@ export function fetchUpgrade({ releases, download, product, tag, directory, loca
           target,
           directory: path.join(directory, target, kind),
         });
+        // A published release's signed record goes beside its archive; a candidate has none yet.
+        if (release !== candidate) {
+          Object.assign(
+            digests,
+            stageRecord({
+              download: source,
+              readSidecar,
+              release,
+              directory: path.join(directory, target, kind),
+            })
+          );
+        }
         for (const [name, digest] of Object.entries(digests)) {
           plan.files[path.posix.join(target, kind, name)] = digest;
         }
@@ -293,13 +342,22 @@ function stagedUpgrade({ directory, product, tag, target }) {
 }
 
 /** Run the existing installer/migration verifier; return null for the first product release. */
-export function proveStaged({ directory, product, tag, target, run, skill, sourceRoot }) {
-  const { previous, now, before, driver, floor, bootstrap } = stagedUpgrade({
-    directory,
-    product,
-    tag,
-    target,
-  });
+export function proveStaged({
+  directory,
+  product,
+  tag,
+  target,
+  run,
+  skill,
+  sourceRoot,
+  rehearsal,
+}) {
+  const staged = stagedUpgrade({ directory, product, tag, target });
+  const { previous, before, floor } = staged;
+  // A rehearsal build stands in for the unpublished candidate, or for the CLI that drives it (#8127).
+  const now = rehearsal?.candidate ?? staged.now;
+  const driver = rehearsal?.driver ?? staged.driver;
+  const bootstrap = staged.bootstrap && (rehearsal?.candidate?.bootstrap ?? staged.bootstrap);
   if (!previous) return { previous: null };
   const common = [
     '--archive',
@@ -321,6 +379,7 @@ export function proveStaged({ directory, product, tag, target, run, skill, sourc
       skill,
       ...(sourceRoot ? ['--source-root', sourceRoot] : []),
       ...(bootstrap ? ['--bootstrap', bootstrap] : []),
+      ...(rehearsal?.candidate ? ['--rehearsal'] : []),
     ]);
     if (floor) {
       run('verify-native-installation.mjs', [
@@ -338,6 +397,7 @@ export function proveStaged({ directory, product, tag, target, run, skill, sourc
         skill,
         '--bootstrap',
         bootstrap,
+        ...(rehearsal?.candidate ? ['--rehearsal'] : []),
         ...(sourceRoot ? ['--source-root', sourceRoot] : []),
       ]);
     }
@@ -657,6 +717,29 @@ export function ghAssetDownloader({ repository, env = process.env, spawn = spawn
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
+/**
+ * The record sidecar that `release-index` holds for a release published before signing, or null when
+ * the index has none. Any other failure is an error: a missing sidecar must not hide an outage.
+ */
+export function ghIndexSidecarReader({ repository, env = process.env, spawn = spawnSync }) {
+  return (tag) => {
+    const result = spawn(
+      'gh',
+      [
+        'api',
+        '-H',
+        'Accept: application/vnd.github.raw+json',
+        `repos/${repository}/contents/records/${tag}.json.sig?ref=release-index`,
+      ],
+      { env, encoding: 'buffer', timeout: 60_000, maxBuffer: 4096 }
+    );
+    if (result.error) throw result.error;
+    if (result.status === 0) return result.stdout;
+    if (/HTTP 404|Not Found/.test(String(result.stderr))) return null;
+    throw new Error(`gh could not read the record sidecar of ${tag}: ${result.stderr}`);
+  };
+}
+
 class CliAncestryReadError extends Error {}
 
 /** REST-only tag/ancestry evidence: fetching draft-visible assets never executes release code. */
@@ -705,7 +788,7 @@ export function ghCliAncestry({ repository, env = process.env, spawn = spawnSync
   };
 }
 
-function main(argv, environment) {
+async function main(argv, environment) {
   const [command, ...rest] = argv;
   const { values } = parseArgs({
     args: rest,
@@ -744,13 +827,35 @@ function main(argv, environment) {
   if (command === 'prove') {
     // Offline by design: the release's own code runs here, so no token and no GitHub.
     required(['product', 'tag', 'target', 'directory']);
+    // A release whose source gates archive installs on a signed record cannot install its own
+    // unpublished candidate: the release key signs only after the gates. Its proof runs a rehearsal
+    // build instead, of the same source (#8127). Older sources have no gate and need none.
+    const sourceRoot = values['source-root'];
+    // Without --source-root the proof runs the release's own tooling, so its source is this checkout.
+    const source = path.resolve(sourceRoot ?? path.join(here, '../..'));
+    // Loaded here so that tooling copied without the rehearsal modules still imports this file.
+    const { rehearseStaged, sourceHasRecordGate } = await import('./release-rehearsal-build.mjs');
+    let rehearsal;
+    if (values.product !== 'driver-herdr' && sourceHasRecordGate(source)) {
+      const plan = JSON.parse(readFileSync(path.join(values.directory, PLAN), 'utf8'));
+      if (plan.previous)
+        rehearsal = await rehearseStaged({
+          directory: path.resolve(values.directory),
+          product: values.product,
+          tag: values.tag,
+          target: values.target,
+          sourceRoot: source,
+          driverTag: plan.driver,
+        });
+    }
     const { previous } = proveStaged({
       directory: values.directory,
       product: values.product,
       tag: values.tag,
       target: values.target,
       skill: values.skill,
-      sourceRoot: values['source-root'],
+      sourceRoot,
+      rehearsal,
       run: (script, args) => {
         const result = spawnSync('node', [path.join(here, script), ...args], { stdio: 'inherit' });
         if (result.error) throw result.error;
@@ -824,6 +929,7 @@ function main(argv, environment) {
     const plan = fetchUpgrade({
       releases,
       download: ghAssetDownloader({ repository }),
+      readSidecar: ghIndexSidecarReader({ repository }),
       product: values.product,
       tag: values.tag,
       directory: values.directory,
@@ -850,7 +956,7 @@ function main(argv, environment) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   try {
-    main(process.argv.slice(2), process.env);
+    await main(process.argv.slice(2), process.env);
   } catch (error) {
     process.stderr.write(`${error.message}\n`);
     process.exitCode = 1;

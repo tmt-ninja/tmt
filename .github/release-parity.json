@@ -360,7 +360,7 @@
           "name:Install verification dependencies",
           "name:Install release-cut proof dependencies",
           "name:Warm the macOS toolchain lookup",
-          "name:Set up Go for real-archive adapter acceptance",
+          "name:Set up Go for real-archive adapter acceptance and rehearsal builds",
           "name:Install Rust for version-only resolution and adapter acceptance",
           "name:Restore Rust dependencies for version-only resolution and adapter acceptance",
           "name:Inject the reviewed draft version for upgrade proof and #575 acceptance",
@@ -371,7 +371,7 @@
           "name:Recheck version-only source after runtime proof and adapter acceptance",
           "name:Keep the log of a failed proof"
         ],
-        "sha256": "57830696281f8c2345f26839931eed1885ffd781a156dde313d5d764b2ea5ce2",
+        "sha256": "fe9ebd952155c685d967e01237ac4ac5019db8944a83f92a1e33b00d2051f8a7",
         "mainPush": [
           {
             "workflow": "release-rehearsal.yml",

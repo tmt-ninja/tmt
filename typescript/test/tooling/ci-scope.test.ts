@@ -4815,7 +4815,9 @@ describe('required CI gate', () => {
     expect(native).not.toContain('-p tmt-driver-herdr ');
     expect(native).not.toContain('-p tmt-cli ');
     // The shipped CLI is the Go tmt in its Go-owned path (#6938).
-    expect(native).toContain('sh go/scripts/build-cli.sh go/bin/tmt');
+    expect(native).toContain(
+      'sh go/scripts/build-cli.sh --rehearsal go/bin/rehearsal.test-only-seed go/bin/tmt'
+    );
     expect(native).toContain(
       'TMT_TEST_CLI: \'{"executable":"${{ github.workspace }}/go/bin/tmt","args":[]}\''
     );

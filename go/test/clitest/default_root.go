@@ -87,6 +87,7 @@ func (w *DefaultRootWorld) RunInput(ctx context.Context, executable, dir string,
 			return ports.Bounded{}, fmt.Errorf("default-root world must not set %s", key)
 		}
 	}
+	signArchiveRecord(args)
 	return (process.Runner{}).Run(ctx, ports.ProcessSpec{Path: executable, Args: args, Dir: dir, Env: env,
 		Stdin: stdin, Timeout: 15 * time.Second, MaxOut: 1 << 20})
 }

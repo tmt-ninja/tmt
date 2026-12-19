@@ -28,3 +28,6 @@ go/scripts/__pycache__/
 *-firebase-adminsdk-*.json
 application_default_credentials.json
 go/bin/
+
+# Throwaway keys of test-only rehearsal CLIs (#8127); never committed.
+*.test-only-seed

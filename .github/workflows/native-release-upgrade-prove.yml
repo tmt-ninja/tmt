@@ -94,8 +94,10 @@ jobs:
       - name: Warm the macOS toolchain lookup
         if: runner.os == 'macOS'
         uses: ./.github/actions/warm-xcrun
-      - name: Set up Go for real-archive adapter acceptance
-        if: inputs.product == 'cli' && hashFiles('release-source/go/internal/adapters/release/upgrade_archive_test.go') != ''
+      # A source that gates archive installs on a signed record proves its candidate with a
+      # rehearsal build of itself, so every product's proof needs Go (#8127).
+      - name: Set up Go for real-archive adapter acceptance and rehearsal builds
+        if: hashFiles('release-source/go/internal/adapters/release/local_release.go') != '' || (inputs.product == 'cli' && hashFiles('release-source/go/internal/adapters/release/upgrade_archive_test.go') != '')
         uses: ./.github/actions/setup-go-toolchain
         with:
           go-mod: release-source/go/go.mod

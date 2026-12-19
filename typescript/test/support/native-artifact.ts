@@ -1,5 +1,5 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash, createPrivateKey, createPublicKey, sign as cryptoSign } from 'node:crypto';
 import path from 'node:path';
 import * as tar from 'tar';
 import { writeExecutable } from './executable-fixture.mjs';
@@ -16,6 +16,103 @@ const { runtimeFiles, companionFiles } = (await import(
     product?: 'cli' | 'ops' | 'digest' | 'remote' | 'colab' | 'driver-herdr'
   ) => string[];
 };
+
+// An archive install needs a signed release record beside the archive (#8127). Test CLIs are
+// rehearsal builds (`go/scripts/build-cli.sh --rehearsal`) that also trust the throwaway key of a
+// `*.test-only-seed` file; the fixtures sign with it. No seed means the CLI is not a rehearsal
+// build, so no record is written and an archive install refuses, as it should.
+const { releaseRecordBytes, indexSignatureBytes, indexSignatureMessage, RELEASE_TARGETS } =
+  (await import(new URL('../../scripts/release-index.mjs', import.meta.url).href)) as unknown as {
+    releaseRecordBytes: (record: object) => Buffer;
+    indexSignatureBytes: (input: { keyId: string; signature: Uint8Array }) => Buffer;
+    indexSignatureMessage: (kind: 'record', bytes: Uint8Array) => Buffer;
+    RELEASE_TARGETS: readonly string[];
+  };
+const { archivePrefix } = (await import(
+  new URL('../../scripts/native-release-policy.mjs', import.meta.url).href
+)) as unknown as { archivePrefix: (product: string) => string };
+
+export const REHEARSAL_SEED_ENV = 'TMT_TEST_REHEARSAL_SEED';
+
+function rehearsalSeedPath(): string {
+  return process.env[REHEARSAL_SEED_ENV] ?? path.resolve('../go/bin/rehearsal.test-only-seed');
+}
+
+/** The test CLI's throwaway signer, or null when the CLI under test is not a rehearsal build. */
+function rehearsalSigner(): { keyId: string; sign: (message: Uint8Array) => Buffer } | null {
+  const file = rehearsalSeedPath();
+  if (!existsSync(file)) return null;
+  const seed = Buffer.from(readFileSync(file, 'utf8').trim(), 'base64url');
+  if (seed.length !== 32) throw new Error('The rehearsal test seed is not 32 bytes.');
+  const privateKey = createPrivateKey({
+    key: Buffer.concat([Buffer.from('302e020100300506032b657004220420', 'hex'), seed]),
+    format: 'der',
+    type: 'pkcs8',
+  });
+  const raw = Buffer.from(
+    createPublicKey(privateKey).export({ format: 'jwk' }).x as string,
+    'base64url'
+  );
+  return {
+    keyId: createHash('sha256').update(raw).digest('hex').slice(0, 16),
+    sign: (message) => cryptoSign(null, message, privateKey),
+  };
+}
+
+/**
+ * Writes the signed record and sidecar for an artifact fixture beside its archive and manifest.
+ * The record names the fixture's real bytes under the release's canonical names; the targets the
+ * test never installs carry placeholder assets. A version a release record cannot carry gets none.
+ */
+function writeFixtureRecord(
+  directory: string,
+  product: string,
+  version: string,
+  target: string,
+  archive: string,
+  manifest: string
+): void {
+  const signer = rehearsalSigner();
+  if (signer === null) return;
+  const tag = product === 'cli' ? `v${version}` : `tmt-${product}-v${version}`;
+  const asset = (name: string, bytes: Uint8Array) => ({
+    name,
+    url: `https://github.com/tmt-ninja/tmt/releases/download/${tag}/${name}`,
+    size: bytes.length,
+    sha256: createHash('sha256').update(bytes).digest('hex'),
+  });
+  let record: Buffer;
+  try {
+    record = releaseRecordBytes({
+      schemaVersion: 1,
+      product,
+      version,
+      tag,
+      releaseId: 1,
+      sourceSha: 'a'.repeat(40),
+      manifest: asset('dist-manifest.json', readFileSync(manifest)),
+      archives: Object.fromEntries(
+        RELEASE_TARGETS.map((name) => {
+          const archiveName = `${archivePrefix(product)}-${name}.tar.gz`;
+          return [
+            name,
+            asset(archiveName, name === target ? readFileSync(archive) : Buffer.from(archiveName)),
+          ];
+        })
+      ),
+    });
+  } catch {
+    return;
+  }
+  writeFileSync(path.join(directory, 'tmt-release-record.json'), record);
+  writeFileSync(
+    path.join(directory, 'tmt-release-record.json.sig'),
+    indexSignatureBytes({
+      keyId: signer.keyId,
+      signature: signer.sign(indexSignatureMessage('record', record)),
+    })
+  );
+}
 
 export type ArtifactFixture = {
   readonly archive: string;
@@ -136,5 +233,8 @@ export async function createArtifact(
       ],
     })}\n`
   );
+  if (product !== 'driver-herdr') {
+    writeFixtureRecord(fixtureRoot, product, version, target, archive, manifest);
+  }
   return { archive, manifest, version, target };
 }

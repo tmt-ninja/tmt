@@ -6,7 +6,13 @@
 # Non-publishing: it writes only under <out-dir>. The isolated tmt-go build is
 # for development only and has no archive (Ben, 2026-12-11, #6938).
 #
-# Usage: go/scripts/go-native-artifact.sh [--ops|--digest|--remote|--colab|--driver-herdr] [--notices-only] <target> <version> <out-dir>
+# Usage: go/scripts/go-native-artifact.sh [--ops|--digest|--remote|--colab|--driver-herdr] [--notices-only] [--rehearsal-index-key <key>] <target> <version> <out-dir>
+#
+# --rehearsal-index-key builds the CLI as a rehearsal build (#8127): the one
+# release-index public key (base64url) it pins is the throwaway key of a
+# rehearsal job, never the release key, and every refusal and --version say
+# "rehearsal build". No script or workflow step that makes a published asset
+# passes it (go/internal/archtest checks); the CLI product alone accepts it.
 #
 # Needs the pinned Go toolchain. Notices cover the target-specific Go
 # modules linked into both executables and the Go distribution license.
@@ -26,8 +32,19 @@ if [ "${1:-}" = --notices-only ]; then
   notices_only=true
   shift
 fi
+rehearsal_key=
+if [ "${1:-}" = --rehearsal-index-key ]; then
+  [ "$#" -ge 2 ] || { echo '--rehearsal-index-key needs a public key.' >&2; exit 2; }
+  [ "$product" = cli ] || { echo 'Only the CLI is built as a rehearsal build.' >&2; exit 2; }
+  rehearsal_key=$2
+  printf '%s' "$rehearsal_key" | grep -Eq '^[A-Za-z0-9_-]{43}$' || {
+    echo 'A rehearsal index key is 32 bytes, base64url without padding.' >&2
+    exit 2
+  }
+  shift 2
+fi
 if [ "$#" -ne 3 ]; then
-  echo 'Usage: go/scripts/go-native-artifact.sh [--ops|--digest|--remote|--colab|--driver-herdr] [--notices-only] <target> <version> <out-dir>' >&2
+  echo 'Usage: go/scripts/go-native-artifact.sh [--ops|--digest|--remote|--colab|--driver-herdr] [--notices-only] [--rehearsal-index-key <key>] <target> <version> <out-dir>' >&2
   exit 2
 fi
 target=$1
@@ -47,6 +64,11 @@ repo=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd -P)
 mkdir -p "$out"
 out=$(CDPATH='' cd -- "$out" && pwd -P)
 name="tmt-cli-$target" binary=tmt tags=nativecompat doc=NATIVE-INSTALL.md
+rehearsal_flags=
+if [ -n "$rehearsal_key" ]; then
+  tags="$tags,releaserehearsal"
+  rehearsal_flags=" -X github.com/tmt-ninja/tmt/go/internal/adapters/release.rehearsalIndexKey=$rehearsal_key"
+fi
 if [ "$product" != cli ]; then
   name="tmt-$product-$target" binary="tmt-$product"
   set -- "./cmd/$binary"
@@ -133,7 +155,7 @@ fi
     go build -trimpath -tags "$tags" -ldflags "-s -w -X github.com/tmt-ninja/tmt/go/internal/$package.Version=$version" -o "$stage/$binary" "./cmd/$binary"
   else
     go build -trimpath -tags "$tags" \
-      -ldflags "-s -w -X github.com/tmt-ninja/tmt/go/internal/cli.Version=$version" \
+      -ldflags "-s -w -X github.com/tmt-ninja/tmt/go/internal/cli.Version=$version$rehearsal_flags" \
       -o "$stage/$binary" ./cmd/tmt
     go build -trimpath -tags "$tags" -ldflags '-s -w' \
       -o "$stage/tmt-driver-herdr" ./cmd/tmt-driver-herdr

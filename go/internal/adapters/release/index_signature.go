@@ -33,6 +33,9 @@ const (
 	CodeReleaseSignatureInvalid = "RELEASE_SIGNATURE_INVALID"
 	CodeReleaseKeyUntrusted     = "RELEASE_KEY_UNTRUSTED"
 	CodeReleaseIndexRollback    = "RELEASE_INDEX_ROLLBACK"
+	// CodeReleaseRecordMismatch refuses an offline archive or manifest that an
+	// authentic signed record does not name (#8127).
+	CodeReleaseRecordMismatch = "RELEASE_RECORD_MISMATCH"
 )
 
 // IndexRefusalCode returns the refusal code when err refuses a release-index
@@ -54,7 +57,10 @@ type IndexAuthenticationError struct {
 }
 
 func (e *IndexAuthenticationError) Error() string {
-	return fmt.Sprintf("The release index for %s could not be authenticated: %s. Nothing was installed.", e.Subject, e.detail)
+	if e.Code == CodeReleaseRecordMismatch {
+		return fmt.Sprintf("%s does not match its signed release record: %s. Use the archive and manifest of that release. Nothing was installed.%s", e.Subject, e.detail, buildLabel)
+	}
+	return fmt.Sprintf("The release index for %s could not be authenticated: %s. Nothing was installed.%s", e.Subject, e.detail, buildLabel)
 }
 
 type indexSignature struct {

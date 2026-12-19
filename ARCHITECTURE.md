@@ -162,6 +162,7 @@ regression together.
 
 ## Release boundary
 
+A local archive install needs the release's signed record beside it ([contract](contracts/release-index-v1.md#signature-format-and-verification)); unpublished candidates are proved with a never-shipped rehearsal build.
 Release tooling verifies runtime and linkage for the Go CLI, Ops, Remote, Digest, Colab and
 Herdr driver archives. It also checks installers, upgrades and public smoke. Generated extension minima cover product
 registration and declaration support; cut metadata freezes the published CLI.

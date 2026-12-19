@@ -90,6 +90,11 @@ async function createFixture(
       releases: [{ app_name: 'tmt-cli', app_version: version, artifacts: [name] }],
     })}\n`
   );
+  // The release's signed record and its sidecar: the installer downloads both
+  // next to the archive and the installed binary verifies them (#8127). The
+  // stub tmt below checks they arrive; the signature itself is Go's to verify.
+  writeFileSync(path.join(fixtureRoot, 'tmt-release-record.json'), '{"fixture":"record"}\n');
+  writeFileSync(path.join(fixtureRoot, 'tmt-release-record.json.sig'), '{"fixture":"sidecar"}\n');
   return { archive, manifest, version, target };
 }
 
@@ -109,13 +114,22 @@ if [ "\${TMT_BOOTSTRAP_AUDIT_ENV-}" = 1 ]; then
 fi
 shift || true
 prefix=
+archive=
+previous=
 for argument do
   printf 'arg=%s\\n' "$argument" >> "$log"
   if [ "$argument" = --prefix ]; then prefix=\${2:?}; fi
+  if [ "$previous" = --archive ]; then archive=$argument; fi
+  previous=$argument
   shift
 done
 case "$command" in
   __native-install)
+    # The installer must have put the signed record and its sidecar beside the archive.
+    [ -s "$(dirname "$archive")/tmt-release-record.json" ] && [ -s "$(dirname "$archive")/tmt-release-record.json.sig" ] || {
+      printf '%s\\n' 'no signed release record next to the archive' >&2
+      exit 65
+    }
     if [ "\${TMT_BOOTSTRAP_NATIVE_FAILURE-}" = 1 ]; then
       printf '%s' 'native failure detail'
       printf '%s\\n' 'native stderr detail' >&2
@@ -173,6 +187,12 @@ case "$url" in
   https://api.github.com/*) printf 'normal bootstrap requested API\\n' >&2; exit 97 ;;
 esac
 case "$url" in
+  *tmt-release-record.json.sig|*tmt-release-record.json)
+    [ "\${TMT_BOOTSTRAP_NO_RECORD-}" != 1 ] || exit 22
+    case "$url" in
+      *.sig) source=\${TMT_BOOTSTRAP_ARCHIVE:?}; source=$(dirname "$source")/tmt-release-record.json.sig ;;
+      *) source=\${TMT_BOOTSTRAP_ARCHIVE:?}; source=$(dirname "$source")/tmt-release-record.json ;;
+    esac ;;
   *dist-manifest.json) source=\${TMT_BOOTSTRAP_MANIFEST:?} ;;
   *.tar.gz) source=\${TMT_BOOTSTRAP_ARCHIVE:?} ;;
   *) exit 22 ;;
@@ -215,6 +235,8 @@ async function runBootstrap(
     readonly curlFailure?: boolean;
     readonly interrupted?: boolean;
     readonly shortDownload?: boolean;
+    /** The release serves no signed record or sidecar. */
+    readonly noRecord?: boolean;
     readonly skillFailure?: boolean;
     readonly setupFailure?: boolean;
     readonly noColor?: string;
@@ -281,6 +303,7 @@ async function runBootstrap(
         ...(options.curlFailure ? { TMT_BOOTSTRAP_CURL_FAILURE: '1' } : {}),
         ...(options.interrupted ? { TMT_BOOTSTRAP_INTERRUPT: '1' } : {}),
         ...(options.shortDownload ? { TMT_BOOTSTRAP_SHORT: '1' } : {}),
+        ...(options.noRecord ? { TMT_BOOTSTRAP_NO_RECORD: '1' } : {}),
         ...(options.skillFailure ? { TMT_BOOTSTRAP_SKILL_FAILURE: '1' } : {}),
         ...(options.setupFailure ? { TMT_BOOTSTRAP_SETUP_FAILURE: '1' } : {}),
         ...(options.nativeFailure ? { TMT_BOOTSTRAP_NATIVE_FAILURE: '1' } : {}),
@@ -411,9 +434,9 @@ describe('native curl bootstrap', () => {
         mode.progress ? 1 : 0
       );
       expect(run.curlArgs.split('\n').filter((arg) => arg === '--silent')).toHaveLength(
-        mode.progress ? 1 : 2
+        mode.progress ? 3 : 4
       );
-      expect(readFileSync(run.curlLog, 'utf8').trim().split('\n')).toHaveLength(2);
+      expect(readFileSync(run.curlLog, 'utf8').trim().split('\n')).toHaveLength(4);
       expect(output.includes('\x1b[')).toBe(mode.color);
       const plain = output.replace(/\x1b\[[0-9;]*m/g, '').replaceAll('\r', '');
       expect(plain).toContain(`Install tmt ${fixture.version} (`);
@@ -477,7 +500,7 @@ describe('native curl bootstrap', () => {
         });
         expect(run.result.status).toBe(0);
         expect(run.result.stdout).toMatch(/Downloading tmt .* \((macOS|Linux) (arm64|x64)\)/);
-        expect(readFileSync(run.curlLog, 'utf8').trim().split('\n')).toHaveLength(2);
+        expect(readFileSync(run.curlLog, 'utf8').trim().split('\n')).toHaveLength(4);
         expectCleanStage(run.stage);
       });
     }
@@ -716,6 +739,11 @@ describe('native curl bootstrap', () => {
         combined.releases[0].artifacts.push(path.basename(fixture.archive));
         const archive = path.join(directory, path.basename(fixture.archive));
         copyFileSync(fixture.archive, archive);
+        for (const record of ['tmt-release-record.json', 'tmt-release-record.json.sig'])
+          copyFileSync(
+            path.join(path.dirname(fixture.archive), record),
+            path.join(directory, record)
+          );
         if (target === nativeTarget()) host = { ...fixture, archive };
         else foreignArchive = archive;
       }
@@ -765,10 +793,12 @@ describe('native curl bootstrap', () => {
         const run = await runBootstrap(sandbox, script, fixture, ['--no-skill']);
         expect(run.result.status).toBe(0);
         const urls = readFileSync(run.curlLog, 'utf8').trim().split('\n');
-        expect(urls.map((url) => new URL(url).hostname)).toEqual(['github.com', 'github.com']);
+        expect(urls.map((url) => new URL(url).hostname)).toEqual(Array(4).fill('github.com'));
         expect(urls).toEqual([
           `https://github.com/tmt-ninja/tmt/releases/download/v${version}/dist-manifest.json`,
           `https://github.com/tmt-ninja/tmt/releases/download/v${version}/${path.basename(fixture.archive)}`,
+          `https://github.com/tmt-ninja/tmt/releases/download/v${version}/tmt-release-record.json`,
+          `https://github.com/tmt-ninja/tmt/releases/download/v${version}/tmt-release-record.json.sig`,
         ]);
         expectCleanStage(run.stage);
       });
@@ -955,6 +985,25 @@ describe('native curl bootstrap', () => {
       });
     }
   );
+
+  it('refuses to install a release that has no signed record to download', async () => {
+    await withSandbox(async (sandbox) => {
+      const fixture = await createFixture(sandbox);
+      const script = await generateNativeBootstrap(fixture.manifest, path.dirname(fixture.archive));
+      const run = await runBootstrap(sandbox, script, fixture, [], { noRecord: true });
+      expect(run.result.status).toBe(1);
+      expect(run.result.stderr).toContain('no signed release record to download');
+      expect(run.log, 'the downloaded executable must not run').toBe('');
+      expect(existsSync(path.join(run.prefix, 'bin', 'tmt'))).toBe(false);
+      const base = `https://github.com/tmt-ninja/tmt/releases/download/v${fixture.version}`;
+      expect(readFileSync(run.curlLog, 'utf8').trim().split('\n')).toEqual([
+        `${base}/dist-manifest.json`,
+        `${base}/${path.basename(fixture.archive)}`,
+        `${base}/tmt-release-record.json`,
+      ]);
+      expectCleanStage(run.stage);
+    });
+  });
 
   it('propagates a curl failure without invoking the downloaded executable', async () => {
     await withSandbox(async (sandbox) => {
