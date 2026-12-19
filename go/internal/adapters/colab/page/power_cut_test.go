@@ -122,7 +122,7 @@ func TestPowerCutReplay(t *testing.T) {
 	check(t, err)
 	defer log.Close()
 
-	confirmed, cuts, changed, failed := -1, 0, true, 0
+	confirmed, cuts, changed, failed, ended := -1, 0, true, 0, false
 	cut := func(entry int) {
 		if confirmed < 0 || !changed {
 			return // the space is not made yet, or the disk is as at the last cut
@@ -141,6 +141,11 @@ func TestPowerCutReplay(t *testing.T) {
 		}
 	}
 	check(t, replayWrites(log, func(entry int, w loggedWrite) error {
+		if w.mark == "dm-log-writes-end" { // the device is gone, after the unmount
+			ended = true
+			cut(entry)
+			return nil
+		}
 		if w.mark != "" {
 			step, err := strconv.Atoi(w.mark)
 			// What is in the log by now is on the disk, so the step has to be.
@@ -163,7 +168,7 @@ func TestPowerCutReplay(t *testing.T) {
 		}
 		return nil
 	}))
-	if confirmed != len(texts)-1 || cuts < len(texts) {
+	if !ended || confirmed != len(texts)-1 || cuts < len(texts) {
 		t.Fatalf("%d cuts up to step %d of %d: the log is not complete", cuts, confirmed, len(texts)-1)
 	}
 	t.Logf("%d power cuts over %d steps", cuts, len(texts)-1)
