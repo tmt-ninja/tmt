@@ -26,6 +26,10 @@ env -u TMUX -u TMUX_PANE go test ./internal/adapters/colab/serve -run '^$' \
   -bench 'PageGrowth' -benchtime 10x
 ```
 
+`BenchmarkPageStore` (`-bench PageStore -benchtime 150x`) measures the page store, which is off, on the same
+pages: `load`, `type`, `rewrite` and `delete-and-restore`. Compare them with `restart` and `edit` above. Unlike
+those, a save there ends only when the disk has it, about 4 ms on a Mac.
+
 Building its pages takes two to four minutes, once with the variable set. The points differ in how much
 tail is not combined yet, so compare the same point before and after. Use a fresh fixture directory
 for each revision when measuring a change to how the history itself is collected.

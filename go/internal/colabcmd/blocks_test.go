@@ -10,6 +10,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
+	"github.com/tmt-ninja/tmt/go/test/colabpages"
 	"os"
 	"path/filepath"
 	"slices"
@@ -21,7 +22,7 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == "__decoder" {
 		os.Exit(Run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr, nil))
 	}
-	os.Exit(clitest.RunGuarded(m, false))
+	os.Exit(colabpages.Twice(func() int { return clitest.RunGuarded(m, false) }))
 }
 func TestPageSourceAndRetainedTailLimits(t *testing.T) {
 	exe, err := os.Executable()
@@ -164,7 +165,7 @@ func TestStructuredPageOfflineAndServing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer os.RemoveAll(root)
+	defer colabpages.RemoveAll(root)
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -383,7 +384,7 @@ func testLocalCommand(t *testing.T) (*command, func(...string) object) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { os.RemoveAll(root) })
+	t.Cleanup(func() { colabpages.RemoveAll(root) })
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -518,7 +519,7 @@ func TestPageCreationRecordsObservedCallerAndMachine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer os.RemoveAll(root)
+	defer colabpages.RemoveAll(root)
 	core := filepath.Join(root, "core")
 	const agent = "10000000-0000-4000-8000-000000000001"
 	const machine = "40000000-0000-4000-8000-000000000001"

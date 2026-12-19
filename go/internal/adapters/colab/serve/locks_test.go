@@ -15,6 +15,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
+	"github.com/tmt-ninja/tmt/go/test/colabpages"
 )
 
 // watchLockOrder makes every test of this package fail on a lock taken out of
@@ -111,7 +112,7 @@ func startHeld(t *testing.T) *heldServe {
 	t.Helper()
 	root, err := os.MkdirTemp("/tmp", "cs-")
 	must(t, err)
-	t.Cleanup(func() { must(t, os.RemoveAll(root)) })
+	t.Cleanup(func() { must(t, colabpages.RemoveAll(root)) })
 	exe, err := os.Executable()
 	must(t, err)
 	program := filepath.Join(t.TempDir(), "colab")

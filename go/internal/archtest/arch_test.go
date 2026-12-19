@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -211,7 +212,10 @@ func TestOpsSQLiteBoundary(t *testing.T) {
 	}
 }
 
-const colabStore = "internal/adapters/storage/colabstore"
+const (
+	colabStore     = "internal/adapters/storage/colabstore"
+	colabPageStore = colabStore + "/pagestore"
+)
 
 func importsSQL(f file) bool {
 	return slices.ContainsFunc(f.imports, func(imp string) bool {
@@ -249,8 +253,8 @@ func TestOnlyTheColabStoreUsesSQL(t *testing.T) {
 	}
 }
 
-// opensColabStore names the functions of a file that refer to the store's Open.
-func opensColabStore(t *testing.T, source []byte) (openers []string) {
+// opensColabStore names the functions of a file that refer to a store's Open.
+func opensColabStore(t *testing.T, source []byte, store string) (openers []string) {
 	t.Helper()
 	tree, err := parser.ParseFile(token.NewFileSet(), "", source, parser.SkipObjectResolution)
 	if err != nil {
@@ -258,8 +262,8 @@ func opensColabStore(t *testing.T, source []byte) (openers []string) {
 	}
 	name := ""
 	for _, spec := range tree.Imports {
-		if spec.Path.Value == strconv.Quote(module+"/"+colabStore) {
-			name = "colabstore"
+		if spec.Path.Value == strconv.Quote(module+"/"+store) {
+			name = path.Base(store)
 			if spec.Name != nil {
 				name = spec.Name.Name
 			}
@@ -286,31 +290,81 @@ func opensColabStore(t *testing.T, source []byte) (openers []string) {
 
 // openOwner takes the serve lock first, so a store opened there has one owner.
 func TestTheColabStoreIsOpenedInOnePlace(t *testing.T) {
-	var found []string
-	for _, f := range load(t) {
-		if f.test || !slices.Contains(f.imports, module+"/"+colabStore) {
-			continue
+	for store, want := range map[string]string{colabStore: "openOwner", colabPageStore: "openPages"} {
+		var found []string
+		for _, f := range load(t) {
+			if f.test || under(f.pkg, "test") || !slices.Contains(f.imports, module+"/"+store) {
+				continue
+			}
+			source, err := os.ReadFile(f.path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, in := range opensColabStore(t, source, store) {
+				found = append(found, f.pkg+"/"+filepath.Base(f.path)+" "+in)
+			}
 		}
-		source, err := os.ReadFile(f.path)
-		if err != nil {
-			t.Fatal(err)
+		if !slices.Equal(found, []string{"internal/adapters/colab/serve/server.go " + want}) {
+			t.Errorf("%s is opened in %v", store, found)
 		}
-		for _, in := range opensColabStore(t, source) {
-			found = append(found, f.pkg+"/"+filepath.Base(f.path)+" "+in)
-		}
-	}
-	if !slices.Equal(found, []string{"internal/adapters/colab/serve/server.go openOwner"}) {
-		t.Error("the Colab store is opened in", found)
 	}
 	for source, want := range map[string][]string{
 		"import \"%s\"\nfunc a() { colabstore.Open() }":        {"a"},
 		"import s \"%s\"\nvar open = s.Open":                   {"a declaration"},
 		"import \"%s\"\nfunc a() { colabstore.OpenKeyring() }": nil,
 	} {
-		if got := opensColabStore(t, []byte("package p\n"+strings.Replace(source, "%s", module+"/"+colabStore, 1))); !slices.Equal(got, want) {
+		if got := opensColabStore(t, []byte("package p\n"+strings.Replace(source, "%s", module+"/"+colabStore, 1)), colabStore); !slices.Equal(got, want) {
 			t.Errorf("%s: %v", source, got)
 		}
 	}
+}
+
+// Colab's page store is off until a backup can name its key (#8101). Only
+// tests turn it on, so no file of a program may set one of its switches.
+func TestOnlyTestsTurnTheColabPageStoreOn(t *testing.T) {
+	switches := map[string]bool{"internal/adapters/colab/pageowner ForTests": false, colabPageStore + " FastForTests": false}
+	for _, f := range load(t) {
+		if f.test || under(f.pkg, "test") {
+			continue
+		}
+		tree, err := parser.ParseFile(token.NewFileSet(), f.path, nil, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for node := range ast.Preorder(tree) {
+			switch n := node.(type) {
+			case *ast.ValueSpec:
+				for _, name := range n.Names {
+					if _, known := switches[f.pkg+" "+name.Name]; known {
+						switches[f.pkg+" "+name.Name] = n.Values == nil
+					}
+				}
+			case *ast.AssignStmt:
+				for _, to := range n.Lhs {
+					if setsColabSwitch(to) {
+						t.Errorf("%s turns the Colab page store on", f.path)
+					}
+				}
+			case *ast.UnaryExpr:
+				if n.Op == token.AND && setsColabSwitch(n.X) {
+					t.Errorf("%s takes the address of a Colab page store switch", f.path)
+				}
+			}
+		}
+	}
+	for name, off := range switches {
+		if !off {
+			t.Error("not declared, or not off at first:", name)
+		}
+	}
+}
+
+func setsColabSwitch(e ast.Expr) bool {
+	name := identifier(e)
+	if sel, ok := e.(*ast.SelectorExpr); ok {
+		name = sel.Sel.Name
+	}
+	return name == "ForTests" || name == "FastForTests"
 }
 
 func TestLayerRules(t *testing.T) {

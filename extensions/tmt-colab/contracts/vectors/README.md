@@ -47,6 +47,12 @@ merge (`blocks::merge`) and `textMerge` in `@tmt/colab-client` run both; the nat
 the second file and fails when it differs (`TMT_BLESS_VECTORS=1 cargo test -p tmt-colab
 merge_generated` rewrites it).
 
+`page-change-v1.json` holds the rules of [ordered changes](../colab-v1.md#a-change) (#8101): `over` moves two
+changes of one text over each other, `pages` makes changes of one page in their stored order, with composed
+input, emoji, two tabs of one device, table cells and the trash. The inputs are written by hand. The Go rules
+fill in the results (`TMT_BLESS_VECTORS=1 go test ./internal/colabschema -run WriteExpected`), which are
+reviewed by reading them. A TypeScript client must give the same results and reach `result` from `applied`.
+
 `template-marks-v1.json` contains the two template marks of a page's content metadata
 (`template` and `fromTemplate`, #5066) with their expected verdicts, shared by the native
 validator and the browser fold validator. The cases pin the name grammar and its 40-character

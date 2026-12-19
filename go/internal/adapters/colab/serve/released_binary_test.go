@@ -21,6 +21,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
+	"github.com/tmt-ninja/tmt/go/test/colabpages"
 )
 
 // releasedBinary is the tmt-colab that users run today. A space goes back and
@@ -189,7 +190,7 @@ func TestTheReleasedBuildAnswersForCoveredUpdates(t *testing.T) {
 	}
 	copied, err := os.MkdirTemp("/tmp", "cs-")
 	must(t, err)
-	t.Cleanup(func() { must(t, os.RemoveAll(copied)) })
+	t.Cleanup(func() { must(t, colabpages.RemoveAll(copied)) })
 	copyRoot(t, f.root, copied)
 	old, stop := releasedServe(t, program, f.root)
 	fromRelease := answers(t, old)

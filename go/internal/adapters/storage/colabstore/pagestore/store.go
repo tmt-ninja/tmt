@@ -1,0 +1,360 @@
+// Package pagestore keeps Colab's pages of blocks as they are now, beside
+// space.db: one sealed row for each part of a page, its last changes, and for
+// seven days what left it. The key lies outside the data folder.
+package pagestore
+
+import (
+	"context"
+	"database/sql"
+	_ "embed"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+
+	"github.com/tmt-ninja/tmt/go/internal/extstate"
+	"github.com/tmt-ninja/tmt/go/internal/sqliteopen"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
+)
+
+// DatabaseName is the store's file in the space's folder.
+const DatabaseName = "pages.db"
+
+const schemaVersion = 1
+
+// FastForTests leaves out waiting for the disk. Only tests set it.
+var FastForTests bool
+
+//go:embed schema.sql
+var schema string
+
+var (
+	ErrNotOwner = errors.New("another process owns the page")
+	ErrDenied   = errors.New("this device may not change the page")
+	ErrNoPage   = errors.New("the page store does not have this page")
+)
+
+// Store is the open page store of one space. Its process holds the space's
+// serve lock.
+type Store struct {
+	db    *sql.DB
+	path  string
+	space string
+	file  KeyFile
+	keys  *keys
+	saves Together[save]
+}
+
+// Open opens the space's page store, or makes it with a new key. While there
+// are pages, a key that is missing or wrong is refused and never replaced.
+func Open(ctx context.Context, root, space string, file KeyFile) (_ *Store, err error) {
+	files := []string{DatabaseName, DatabaseName + "-wal", DatabaseName + "-shm"}
+	layout, err := extstate.OpenLayout(root, "colab", files)
+	if err != nil {
+		return nil, err
+	}
+	dir, err := os.Open(layout.Directory)
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	for i, name := range files {
+		info, err := os.Lstat(filepath.Join(layout.Directory, name))
+		if errors.Is(err, os.ErrNotExist) {
+			if i > 0 {
+				continue
+			}
+			made, err := sys.OpenEntryNoFollow(dir, name, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+			if err != nil {
+				return nil, err
+			}
+			if err = errors.Join(made.Sync(), made.Close(), dir.Sync()); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if !privateFile(info) {
+			return nil, fmt.Errorf("%s must be a regular file of yours with mode 0600", name)
+		}
+	}
+	s := &Store{path: filepath.Join(layout.Directory, DatabaseName), space: space, file: file}
+	if s.db, err = openPageStore(s.path); err != nil {
+		return nil, err
+	}
+	if err = s.migrate(ctx); err == nil {
+		err = s.unlock(ctx)
+	}
+	if err != nil {
+		return nil, errors.Join(err, s.db.Close())
+	}
+	return s, nil
+}
+
+// openPageStore keeps one connection. A commit returns once the disk has it,
+// also on a Mac, where that takes fullfsync. Deleted rows are overwritten.
+func openPageStore(path string) (*sql.DB, error) {
+	pragmas := []string{"busy_timeout(5000)", "journal_mode(WAL)", "secure_delete(ON)", "synchronous(FULL)", "fullfsync(ON)", "checkpoint_fullfsync(ON)"}
+	if FastForTests {
+		pragmas = append(pragmas, "synchronous(OFF)")
+	}
+	query := url.Values{"mode": {"rw"}, "_txlock": {"immediate"}, "_pragma": pragmas}
+	dsn, err := sqliteopen.ConfigureDSN(url.URL{Scheme: "file", Path: path, RawQuery: query.Encode()}, sqliteopen.Options{NoFollow: true})
+	if err != nil {
+		return nil, err
+	}
+	db, err := sql.Open("sqlite", dsn)
+	if err == nil {
+		db.SetMaxOpenConns(1)
+		db.SetMaxIdleConns(1)
+	}
+	return db, err
+}
+
+func (s *Store) migrate(ctx context.Context) error {
+	return s.alone(ctx, func(tx *sql.Tx) error {
+		var version int
+		if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version == schemaVersion {
+			return err
+		}
+		if version != 0 {
+			return errors.New("the Colab page store was saved by a newer Colab; run tmt upgrade to open it")
+		}
+		_, err := tx.ExecContext(ctx, schema+"PRAGMA user_version="+strconv.Itoa(schemaVersion))
+		return err
+	})
+}
+
+func (s *Store) Close() error { return s.db.Close() }
+
+// KeyPath names the key's file, for people. Nothing else of it is ever shown.
+func (s *Store) KeyPath() string { return s.file.Path }
+
+const proofText = "this key opens the store"
+
+// unlock finds the store's key and checks it against the store.
+func (s *Store) unlock(ctx context.Context) error {
+	var sealed []byte
+	var pages bool
+	if err := s.db.QueryRowContext(ctx, "SELECT (SELECT sealed FROM store),EXISTS(SELECT 1 FROM pages)").Scan(&sealed, &pages); err != nil {
+		return err
+	}
+	key, err := s.file.read("")
+	if errors.Is(err, os.ErrNotExist) && !s.file.Given && !pages {
+		key, sealed = newKey(), nil
+		err = s.file.write("", key)
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return &KeyError{Path: s.file.Path, Reason: "is missing", Err: err}
+	}
+	if err != nil {
+		return err
+	}
+	if s.keys, err = newKeys(key); err != nil {
+		return err
+	}
+	if sealed == nil || s.opens(s.keys, sealed) {
+		if sealed == nil {
+			_, err = s.db.ExecContext(ctx, "INSERT INTO store VALUES(1,?,0) ON CONFLICT DO UPDATE SET sealed=excluded.sealed", s.proof(s.keys))
+		}
+		return errors.Join(err, s.dropNext())
+	}
+	// A change of the key that stopped before its last step.
+	if next, err := s.file.read(nextKey); err == nil {
+		if s.keys, err = newKeys(next); err == nil && s.opens(s.keys, sealed) {
+			return s.file.adopt()
+		}
+	}
+	if !pages && !s.file.Given {
+		s.keys, _ = newKeys(key)
+		_, err = s.db.ExecContext(ctx, "UPDATE store SET sealed=?", s.proof(s.keys))
+		return err
+	}
+	return &KeyError{Path: s.file.Path, Reason: "belongs to another store", Err: ErrSealed}
+}
+
+func (s *Store) proof(k *keys) []byte { return k.seal([]byte(proofText), "store", s.space) }
+func (s *Store) opens(k *keys, sealed []byte) bool {
+	_, err := k.open(sealed, "store", s.space)
+	return err == nil
+}
+
+// dropNext removes a prepared key that was never used.
+func (s *Store) dropNext() error {
+	if s.file.Given {
+		return nil
+	}
+	dir, err := s.file.folder()
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	if err = sys.UnlinkEntry(dir, filepath.Base(s.file.Path)+nextKey, false); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+// ChangeKey seals the page keys with a new key. The old file goes only after
+// the store has changed, so a crash leaves one key that works.
+func (s *Store) ChangeKey(ctx context.Context) error {
+	if s.file.Given {
+		return &KeyError{Path: s.file.Path, Reason: "is handed in, so it is changed where it comes from"}
+	}
+	key := newKey()
+	next, err := newKeys(key)
+	if err != nil {
+		return err
+	}
+	if err = errors.Join(s.dropNext(), s.file.write(nextKey, key)); err != nil {
+		return err
+	}
+	if err = s.alone(ctx, func(tx *sql.Tx) error { return s.reseal(ctx, tx, next) }); err != nil {
+		return err
+	}
+	s.keys = next
+	return s.file.adopt()
+}
+
+func (s *Store) reseal(ctx context.Context, tx *sql.Tx, next *keys) error {
+	sealed := map[string][]byte{}
+	err := each(ctx, tx, func(rows *sql.Rows) error {
+		var page string
+		var key []byte
+		err := rows.Scan(&page, &key)
+		if err == nil {
+			key, err = s.keys.open(key, "key", page)
+		}
+		if err == nil {
+			sealed[page] = next.seal(key, "key", page)
+		}
+		return err
+	}, "SELECT page,key FROM pages")
+	if err != nil {
+		return err
+	}
+	for page, key := range sealed {
+		if _, err = tx.ExecContext(ctx, "UPDATE pages SET key=? WHERE page=?", key, page); err != nil {
+			return err
+		}
+	}
+	_, err = tx.ExecContext(ctx, "UPDATE store SET sealed=?", s.proof(next))
+	return err
+}
+
+// Backup writes a whole copy to a new file while the store is in use, and
+// names the key file that opens it. Without that key a copy is worth nothing,
+// so none is made.
+func (s *Store) Backup(ctx context.Context, path string) (key string, err error) {
+	held, err := s.file.read("")
+	if err != nil {
+		return "", &KeyError{Path: s.file.Path, Reason: "cannot be read, so a backup would not be complete", Err: err}
+	}
+	k, err := newKeys(held)
+	if err != nil {
+		return "", err
+	}
+	var sealed []byte
+	if err = s.db.QueryRowContext(ctx, "SELECT sealed FROM store").Scan(&sealed); err != nil {
+		return "", err
+	}
+	if !s.opens(k, sealed) {
+		return "", &KeyError{Path: s.file.Path, Reason: "does not open this store, so a backup would not be complete", Err: ErrSealed}
+	}
+	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+	if _, err = s.db.ExecContext(ctx, "VACUUM INTO ?", path); err == nil {
+		err = file.Sync()
+	}
+	if err != nil {
+		return "", errors.Join(err, os.Remove(path))
+	}
+	return s.file.Path, nil
+}
+
+// save is one piece of work that waits for the disk.
+type save struct {
+	do  func(*sql.Tx) error
+	err error
+}
+
+// alone runs work in its own transaction.
+func (s *Store) alone(ctx context.Context, do func(*sql.Tx) error) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err = do(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// write runs work in a transaction and returns once the disk has it. Pages
+// that save at the same time share one transaction, and one wait.
+func (s *Store) write(ctx context.Context, do func(context.Context, *sql.Tx) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	ctx = context.WithoutCancel(ctx) // others may share it, and half a save is none
+	work := &save{do: func(tx *sql.Tx) error { return do(ctx, tx) }}
+	s.saves.Do(work, func(all []*save) {
+		if len(all) == 1 {
+			work.err = s.alone(ctx, work.do)
+			return
+		}
+		err := s.alone(ctx, func(tx *sql.Tx) error {
+			for _, w := range all {
+				if _, err := tx.ExecContext(ctx, "SAVEPOINT one"); err != nil {
+					return err
+				}
+				end := "RELEASE one"
+				if w.err = w.do(tx); w.err != nil {
+					end = "ROLLBACK TO one; RELEASE one"
+				}
+				if _, err := tx.ExecContext(ctx, end); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		for _, w := range all {
+			if err != nil && w.err == nil {
+				w.err = err
+			}
+		}
+	})
+	return work.err
+}
+
+func each(ctx context.Context, tx *sql.Tx, row func(*sql.Rows) error, query string, args ...any) error {
+	rows, err := tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		if err = row(rows); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}
+
+func one(result sql.Result, err, otherwise error) error {
+	if err != nil {
+		return err
+	}
+	if n, err := result.RowsAffected(); err != nil || n != 1 {
+		return errors.Join(otherwise, err)
+	}
+	return nil
+}

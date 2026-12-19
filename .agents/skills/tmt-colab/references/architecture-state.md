@@ -40,6 +40,7 @@ persistence remain proposals in the [storage design](../../../../extensions/tmt-
 | `go/internal/colabmodel` and `go/internal/colabschema`                            | Pure codecs, crypto, schema and shared vector checks.                        |
 | `go/internal/colabcmd` and `go/internal/adapters/colab/serve`                     | CLI, app assets, owner-only socket, sync and owner transitions.              |
 | `go/internal/adapters/storage/colabstore` and `go/internal/adapters/colabdecoder` | SQLite store and isolated Yjs operations.                                    |
+| `go/internal/adapters/colab/pageowner` and `colabstore/pagestore`                 | The owner of each page and its sealed store. Off; only tests turn it on.     |
 | `extensions/tmt-colab/typescript/colab-client`                                    | WebCrypto primitives tested against the shared vectors.                      |
 | `extensions/tmt-colab/typescript/app`                                             | Trusted parent chrome, renderer, fold Worker, writer, Ask and browser tests. |
 
@@ -550,13 +551,20 @@ group and socket after stop.
   seconds (`store::BUSY`) for another connection. `Keyring` publishes the owner seed create-only; an existing wrong-length key
   fails closed (`COLAB_KEY_INVALID`) and is never replaced. The seed never leaves
   `Keyring`; callers ask it to sign or seal.
-- Storage and ownership each have one place, so either can be replaced later: only `colabstore` uses
-  SQL, and only `openOwner` (`serve/server.go`) opens it, after `AcquireServeLock`. `go/internal/archtest`
-  guards both, and the [contract](../../../../extensions/tmt-colab/contracts/colab-v1.md#one-owner-and-stored-changes-8101)
+- Storage and ownership each have one place, so either can be replaced later: only `colabstore` and its
+  `pagestore` use SQL, and only `openOwner` and `openPages` (`serve/server.go`) open them, after
+  `AcquireServeLock`. `go/internal/archtest` guards both, and the [contract](../../../../extensions/tmt-colab/contracts/colab-v1.md#one-owner-and-stored-changes-8101)
   states what a replacement must keep. There is no interface until a second store is built. A server
   database would take `colabstore`'s place and file storage the place of Remote's attachment files. Several
   serves on one database would need a lease with a number that grows with each owner, checked by the store
   inside every write transaction, so that a serve that lost the lease cannot write (#8232).
+- **The page store (#8101, stage 1) is off.** Its rules are in `colabschema` (`delta.go`, `page_change.go`,
+  `page_trash.go`), its owner in `pageowner`, its tables and key in `pagestore`; the
+  [contract](../../../../extensions/tmt-colab/contracts/colab-v1.md#the-page-store-8101) has the behavior.
+  `page.Owner.Read` lets `pageowner.Set` follow `space.db` and compare. `pageowner.ForTests` is the only
+  switch, and `archtest` refuses a program that sets it. `go/test/colabpages` runs the `page`, `serve` and
+  `colabcmd` tests twice, off and on: a test there must hold for both, and a child process it starts gets
+  `colabpages.Env()`.
 - `space.db` schemas are append-only (the store schema): 1 ciphertext (pages, streams,
   receipts, checkpoints), 2 owner authority (membership log, recipients, devices, epoch
   secrets, wraps, `owner_operations`), 3 `device_registrations`, 4 `baselines`,

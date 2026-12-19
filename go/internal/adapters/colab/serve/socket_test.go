@@ -28,6 +28,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	objects "github.com/tmt-ninja/tmt/go/internal/extobjects"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
+	"github.com/tmt-ninja/tmt/go/test/colabpages"
 )
 
 func TestMain(m *testing.M) {
@@ -35,10 +36,10 @@ func TestMain(m *testing.M) {
 		os.Exit(runDecoder())
 	}
 	if len(os.Args) == 3 && os.Args[1] == "__serve" {
-		os.Exit(serveUntilKilled(os.Args[2]))
+		os.Exit(colabpages.Run(func() int { return serveUntilKilled(os.Args[2]) }))
 	}
 	watchLockOrder()
-	os.Exit(clitest.RunGuarded(m, false))
+	os.Exit(colabpages.Twice(func() int { return clitest.RunGuarded(m, false) }))
 }
 
 func id(n int) string { return fmt.Sprintf("00000000-0000-4000-8000-%012x", n) }
@@ -63,7 +64,7 @@ func startWithCore(t testing.TB, core string) *fixture {
 	t.Helper()
 	root, err := os.MkdirTemp("/tmp", "cs-")
 	must(t, err)
-	t.Cleanup(func() { must(t, os.RemoveAll(root)) })
+	t.Cleanup(func() { must(t, colabpages.RemoveAll(root)) })
 	exe, err := os.Executable()
 	must(t, err)
 	return serveAt(t, root, exe, core)

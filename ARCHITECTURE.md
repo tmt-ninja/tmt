@@ -237,7 +237,7 @@ for the socket, registration, sync and Remote lifecycle. The [single-user contai
 keeps one serve per volume, its owner socket and Remote's loopback binding.
 One writer commits the capacity-triggered cut, edit and bounded recovery receipt together.
 The Go `internal/adapters/storage/colabstore` uses the same extension-owned
-`space.db`, migration versions, private layout and pre-upgrade backup names.
+`space.db`, migrations, private layout and backup names. Its `pagestore` (`pages.db`, off) keeps its key outside the data folder.
 Go `internal/adapters/colab/page` verifies the signed fold, prepares page and discussion
 edits through the isolated decoder and rechecks the snapshot in the write transaction.
 Exports keep canonical content separate from renderer-supplied HTML.

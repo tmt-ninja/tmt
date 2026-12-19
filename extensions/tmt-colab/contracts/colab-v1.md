@@ -1988,6 +1988,98 @@ one. Any other store or lock MUST keep all of this.
 The lock is a file lock. A data folder therefore belongs on a local disk, for one serve at a time. Network
 file systems are untested and not supported.
 
+### The page store (#8101)
+
+**Off for everyone.** Only tests turn the page store on, until `tmt colab backup` exists and names its key.
+While it is off, nothing in this section happens and no file of it exists.
+
+The page store keeps each page of blocks as it is now, in `pages.db` beside `space.db`. One owner in the
+serve makes every change of a page. In this first stage `space.db` stays the truth: before each read of a
+page the owner makes the same change in `pages.db`, reads it back, compares both and answers from
+`pages.db`. A read that is no longer the newest is not followed. When the two differ, or the page store
+fails, the answer comes from `space.db`, the page is not followed again in that process, and the
+difference is reported without any content.
+
+#### A change
+
+A change has a writer, a number, the revision it was made on and its operations. An operation edits the
+text of one block or table cell, sets a mark on a range, makes a structured edit (the same as today's),
+or brings back an earlier version of a block. Positions count Unicode scalar values.
+[`page-change-v1.json`](vectors/page-change-v1.json) holds the rules as cases for Go and TypeScript.
+
+- **A writer is one tab**, with a random ID that the owner ties to its device. Numbers count from 1.
+- **Order.** The owner moves a change over everything stored since its base, makes it, checks it, stores
+  it and only then tells everyone. The stored order decides, and everyone follows it.
+- **Two insertions at one place:** the writer with the smaller ID comes first. Letters typed into a range
+  that another change deletes stay. New letters have no marks; a change that wants some sets them.
+- **All or nothing.** If one operation is refused, nothing of the change is stored. An operation whose
+  place another change deleted is no error and does nothing.
+- **Sent twice:** the same number with the same content gets the first answer. With other content it is
+  refused. A number may not be left out.
+- **Coming back** closes the writer's former connection, so the owner's "stored up to number N" is final.
+  A tab gets what it missed, or the whole page when that is no longer kept.
+- **Who may write** is checked in the transaction that stores the change, for the device and for the owner
+  itself: a process that lost the page cannot save to it.
+- **Stored** means on the disk: a write-ahead log with `synchronous=FULL`, `fullfsync=ON` and
+  `checkpoint_fullfsync=ON`. Changes that wait at the same time share one wait, and no answer goes out
+  before it.
+
+The owner keeps the last 200 changes, and up to 1 MiB of those younger than a day. None stays longer than
+seven days. A writer is forgotten 30 days after its last change.
+
+#### The trash
+
+A deleted block and everything under it leaves the page in the same transaction, into sealed rows of their
+own. Opening and editing a page do not read them. They are read for `restore`, for a change that names a
+deleted block, and where only they can tell a limit, an earlier topic code or the card of a kept to-do.
+
+|            | Deleted block                  | Replaced text                                                                               |
+| ---------- | ------------------------------ | ------------------------------------------------------------------------------------------- |
+| Kept       | The block and what is under it | The block before the change, when the change took away text, a mark, a property or the type |
+| How often  | Every time                     | Every structured edit. For typing, one for each person and block in ten minutes             |
+| Until      | Seven days after the delete    | Seven days, or until a page's versions pass 8 MiB, the oldest first                         |
+| Comes back | With `restore`, as it was      | As an ordinary change, which can be undone the same way                                     |
+
+- Text typed into a deleted block goes into it and comes back with it. Readers are told only the length
+  of such text.
+- A deleted block's ID cannot be used again while it is kept. Deleted blocks count in the page's limits.
+- A to-do made from an Ask and the blocks it is under have no end, as [tombstones](#tombstones) do.
+- What is past its time cannot come back, also if it was not removed yet.
+- **Removal** happens when the serve starts and then every hour. It deletes the rows, writes the file anew
+  and empties the log, because SQLite leaves copies of rows behind when it only deletes them. Afterwards
+  no file of the store holds them, readable or sealed. Copies made before still do.
+- Deleting a page removes its rows, its trash and its key the same way.
+
+#### Sealing and the key
+
+Every stored value is sealed with AES-256-GCM and a fresh random nonce. Page, table, block and revision
+are bound into it, and for what ends also its time, so a row does not open in another place or with a
+later end. Each page has its own key, sealed with the store's key. A writer's last change is stored as an
+HMAC with the page's key. A copied `pages.db` still shows how many pages and blocks there are, their
+sizes, times and IDs, which blocks were deleted together, and device IDs. It shows no text, title or name.
+An older copy of a whole row, put back in its place, is not noticed.
+
+The store's key is a file of 32 bytes outside the data folder:
+
+| Where                              | The key file                                                                                                                                                           |
+| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The user's own data folder         | `$XDG_STATE_HOME/tmt/colab-keys/<space>.key`, else `~/.local/state/tmt/colab-keys/<space>.key`                                                                         |
+| Any other data folder, as in tests | `<data folder>.keys/<space>.key`                                                                                                                                       |
+| `TMT_COLAB_KEY_FILE` is set        | That file, which is only read. The serve does not start without it, or when it lies in the data folder or in the folder that holds it, which is the container's volume |
+
+- A path that leads back into the data folder is refused, also through a link. The file is the user's own
+  with mode 0600, in a folder with mode 0700, and is opened without following a link. Each open checks this.
+- The key is on the disk before the first page is stored. `pages.db` holds a sealed check value, so a wrong
+  key is noticed before anything is read.
+- **While there are pages, a missing or wrong key is refused and no new one is made.** Colab then goes on
+  with `space.db` and reports it.
+- Changing the key seals the page keys again in one transaction. The old file is replaced only afterwards,
+  so a crash at any point leaves a key that works.
+- A copy of the store is made only while its key can be read, and names the key's file.
+- Messages may name the file. They never hold the key or the check value.
+
+`space.db` keeps its own copy of every page with its keys beside it (#8228) until a later stage.
+
 ## Decoder isolation, compaction and limits
 
 The separate local-byte accounting and conservative cleanup estimate do not replace write admission

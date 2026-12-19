@@ -111,22 +111,9 @@ func (r *BlockReceipt) note(id string, op fieldsMap) {
 // landed, so a writer's Markdown and bare URLs convert only there.
 func editText(value, op fieldsMap, id string, receipt *BlockReceipt) (fieldsMap, [][2]int, error) {
 	current := stringOf(value["s"])
-	text := []rune(current)
-	attrs := make([][]string, len(marks))
-	list, _ := value["marks"].([]any)
-	for _, raw := range list {
-		m := obj(raw)
-		i := slices.Index(marks, stringOf(m["mark"]))
-		from, _ := jsonUint(m["from"])
-		to, _ := jsonUint(m["to"])
-		if attrs[i] == nil {
-			attrs[i] = make([]string, len(text))
-		}
-		for j := from; j < to; j++ {
-			attrs[i][j] = cmp.Or(stringOf(m["value"]), "true")
-		}
-	}
 	if has(op, "format") {
+		text := []rune(current)
+		attrs := markAttrs(value, len(text))
 		format := obj(op["format"])
 		if len(format) != 4 || !hasAll(format, "from", "to", "mark", "value") || hasAny(op, "replace", "set", "base", "overlap") {
 			return nil, nil, ErrInvalid
@@ -196,6 +183,33 @@ func editText(value, op fieldsMap, id string, receipt *BlockReceipt) (fieldsMap,
 		written = append(written, [2]int{h.From + shift, h.From + shift + n})
 		shift += n - (h.To - h.From)
 	}
+	return spliceText(value, hunks), written, nil
+}
+
+// markAttrs is each mark's value at every character, nil for a mark the text
+// does not have.
+func markAttrs(value fieldsMap, length int) [][]string {
+	attrs := make([][]string, len(marks))
+	list, _ := value["marks"].([]any)
+	for _, raw := range list {
+		m := obj(raw)
+		i := slices.Index(marks, stringOf(m["mark"]))
+		from, _ := jsonUint(m["from"])
+		to, _ := jsonUint(m["to"])
+		if attrs[i] == nil {
+			attrs[i] = make([]string, length)
+		}
+		for j := from; j < to; j++ {
+			attrs[i][j] = cmp.Or(stringOf(m["value"]), "true")
+		}
+	}
+	return attrs
+}
+
+// spliceText replaces ranges of a text. What it writes has no marks.
+func spliceText(value fieldsMap, hunks []Hunk) fieldsMap {
+	text := []rune(stringOf(value["s"]))
+	attrs := markAttrs(value, len(text))
 	for _, h := range slices.Backward(hunks) {
 		piece := []rune(h.Text)
 		text = slices.Replace(text, h.From, h.To, piece...)
@@ -205,9 +219,34 @@ func editText(value, op fieldsMap, id string, receipt *BlockReceipt) (fieldsMap,
 			}
 		}
 	}
-	return markedText(string(text), attrs), written, nil
+	return markedText(string(text), attrs)
 }
 func applyBlocks(base, body, meta, attr fieldsMap, receipt *BlockReceipt) (fieldsMap, error) {
+	blocks, err := changeBlocks(base, body, attr, receipt)
+	if err != nil {
+		return nil, err
+	}
+	if len(blocks) > maxBlocks {
+		return nil, tooManyBlocks(len(blocks))
+	}
+	if ValidateBlocks(blocks) != nil {
+		return nil, errBlockLimit
+	}
+	if err := checkDiagramChanges(base, blocks, body["ops"].([]any)); err != nil {
+		return nil, err
+	}
+	return blocks, registerQuestions(base, blocks, meta, attr)
+}
+
+func tooManyBlocks(n int) error {
+	return &BlockRefused{Code: "COLAB_CAPACITY", Reason: fmt.Sprintf("the page would hold %d blocks, deleted ones included; the limit is %d", n, maxBlocks)}
+}
+
+var errBlockLimit = &BlockRefused{Code: "COLAB_INPUT_INVALID", Reason: "the page's blocks would be over a limit: 4 MiB in all or 512 rows in a table"}
+
+// changeBlocks applies a batch of block operations. Each changed block is
+// checked in its place; the limits of the whole page are the caller's.
+func changeBlocks(base, body, attr fieldsMap, receipt *BlockReceipt) (fieldsMap, error) {
 	ops, ok := body["ops"].([]any)
 	if !ok || !shape(body, "ops", "attachments") || len(ops) == 0 && len(obj(body["attachments"])) == 0 || len(ops) > 256 || !projectionWithinBytes(body, 1<<20) || !validProjectionMillis(attr["timeMs"]) {
 		return nil, ErrInvalid
@@ -224,16 +263,7 @@ func applyBlocks(base, body, meta, attr fieldsMap, receipt *BlockReceipt) (field
 		}
 	}
 	persistTopicCodes(blocks)
-	if len(blocks) > maxBlocks {
-		return nil, &BlockRefused{Code: "COLAB_CAPACITY", Reason: fmt.Sprintf("the page would hold %d blocks, deleted ones included; the limit is %d", len(blocks), maxBlocks)}
-	}
-	if ValidateBlocks(blocks) != nil {
-		return nil, &BlockRefused{Code: "COLAB_INPUT_INVALID", Reason: "the page's blocks would be over a limit: 4 MiB in all or 512 rows in a table"}
-	}
-	if err := checkDiagramChanges(base, blocks, ops); err != nil {
-		return nil, err
-	}
-	return blocks, registerQuestions(base, blocks, meta, attr)
+	return blocks, nil
 }
 
 // applyBlockOp applies one operation of a batch to blocks in place.
@@ -469,6 +499,12 @@ func applyBlockOp(blocks, op, attr fieldsMap, receipt *BlockReceipt) error {
 		return refuse(fmt.Sprintf("%q is not a block operation", stringOf(op["op"])))
 	}
 	receipt.note(id, op)
+	return putBlock(blocks, id, block, title)
+}
+
+// putBlock stores a changed block if it is valid in its place. title is the
+// length of the question title it had.
+func putBlock(blocks fieldsMap, id string, block fieldsMap, title int) error {
 	blocks[id] = block
 	if !validBlock(id, block, blocks) {
 		return refuse(fmt.Sprintf("the %s block would not be valid: check its parent, props and text against tmt colab block types", stringOf(block["type"])))

@@ -17,6 +17,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/test/colabpages"
 )
 
 func TestTemplateDefaultAndRemoval(t *testing.T) {
@@ -24,7 +25,7 @@ func TestTemplateDefaultAndRemoval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer os.RemoveAll(root)
+	defer colabpages.RemoveAll(root)
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
