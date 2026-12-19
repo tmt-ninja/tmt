@@ -10,9 +10,11 @@ const active = new Set<AcceptanceWorld>();
 export async function withWorld<T>(
   scenario: (world: AcceptanceWorld) => Promise<T>,
   beforeStart?: (world: AcceptanceWorld) => void,
+  options: { pageStore?: boolean } = {},
 ): Promise<T> {
   const info = test.info();
   const world = new AcceptanceWorld(undefined, {
+    ...options,
     caseIdentity: { case: info.title, worker: info.workerIndex },
   });
   active.add(world);

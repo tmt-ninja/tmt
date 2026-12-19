@@ -31,6 +31,15 @@ func RemoveAll(root string) error {
 	return errors.Join(os.RemoveAll(root), os.RemoveAll(root+".keys"))
 }
 
+// On turns the page store on in an executable for browser tests, which ends as
+// soon as anything goes wrong in it.
+func On() {
+	pageowner.ForTests = func(err error) {
+		fmt.Fprintf(os.Stderr, "FAIL: page store: %v\n%s", err, debug.Stack())
+		os.Exit(1)
+	}
+}
+
 var failed atomic.Bool
 
 // Run turns the page store on where the process runs with it. Anything that
