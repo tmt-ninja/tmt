@@ -25,12 +25,13 @@ const hookDigestHandoffLimit = claude.StopDigestLimit*6 + 4096
 // hookDigestHandoff is private output from a worker. It cannot be published
 // until the supervisor independently proves the launch and the active attempt.
 type hookDigestHandoff struct {
-	Launch       core.HookCaptureLaunch   `json:"launch"`
-	ChecklistID  core.DigestChecklistID   `json:"checklist_id"`
-	AttemptToken core.DigestAttemptToken  `json:"attempt_token"`
-	Digest       string                   `json:"digest"`
-	Runtime      *core.ProcessIncarnation `json:"runtime,omitempty"`
-	Session      string                   `json:"session,omitempty"`
+	Launch         core.HookCaptureLaunch   `json:"launch"`
+	ChecklistID    core.DigestChecklistID   `json:"checklist_id"`
+	AttemptToken   core.DigestAttemptToken  `json:"attempt_token"`
+	Digest         string                   `json:"digest"`
+	ReminderResult string                   `json:"reminder_result,omitempty"`
+	Runtime        *core.ProcessIncarnation `json:"runtime,omitempty"`
+	Session        string                   `json:"session,omitempty"`
 }
 
 func validDigestHookLaunch(launch core.HookCaptureLaunch) bool {
@@ -41,6 +42,7 @@ func validDigestHookLaunch(launch core.HookCaptureLaunch) bool {
 func (h hookDigestHandoff) valid(launch *core.HookCaptureLaunch) bool {
 	return validDigestHookLaunch(h.Launch) && (launch == nil || h.Launch == *launch) &&
 		core.ValidUUID(string(h.ChecklistID)) && core.ValidUUID(string(h.AttemptToken)) &&
+		(h.ReminderResult == "" || h.ReminderResult == "attached" || h.ReminderResult == "no_space") &&
 		len(h.Digest) > 0 && len(h.Digest) <= claude.StopDigestLimit
 }
 

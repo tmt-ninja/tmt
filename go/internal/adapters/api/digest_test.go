@@ -95,6 +95,15 @@ func TestDigestSessionPersistsPolicyAndPreservesRevisionFault(t *testing.T) {
 	}
 }
 
+func TestDisciplineHistoryOnly(t *testing.T) {
+	d := &core.DisciplineHistory{Selected: "team/a", Result: "no_space", Skipped: []string{"team/b"}}
+	page := core.DigestHistoryPage{Checklists: []core.DigestHistoryRecord{{Discipline: d}, {}}}
+	wire, err := json.Marshal(historyDocument("seat", page))
+	if err != nil || strings.Count(string(wire), `"discipline"`) != 1 || !strings.Contains(string(wire), `"discipline":{"selected":"team/a","result":"no_space","skipped":["team/b"]}`) {
+		t.Fatalf("history=%s %v", wire, err)
+	}
+}
+
 func TestDigestChecklistReadKeepsSummaryCountsOnly(t *testing.T) {
 	const id = core.IdentityID("633631ab-fe10-45b3-832b-c76c9d0a97d6")
 	checklist := core.DigestChecklistID("772ea84a-0238-4e82-935c-be14058d0729")

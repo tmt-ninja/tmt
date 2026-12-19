@@ -239,7 +239,10 @@ function expectNativeSchema(
         'detail',
       ],
     ],
-    ['digest_counters', ['identity_id', 'due_through_sequence', 'delivered_digests']],
+    [
+      'digest_counters',
+      ['identity_id', 'due_through_sequence', 'delivered_digests', 'settled_messages'],
+    ],
     [
       'exchange_flow',
       ['sender_identity_id', 'recipient_identity_id', 'kind', 'bucket_start_ms', 'count', 'bytes'],
@@ -311,6 +314,9 @@ function expectNativeSchema(
       (column) => column.name === 'orchestration_context'
     )
   ).toMatchObject({ name: 'orchestration_context', type: 'TEXT', notnull: 0, dflt_value: null });
+  expect(
+    table(migrated, 'focus_checklists').columns.find((column) => column.name === 'discipline')
+  ).toMatchObject({ type: 'TEXT', notnull: 0, dflt_value: null });
   expect(retained.foreignKeys).toEqual([
     {
       id: 0,

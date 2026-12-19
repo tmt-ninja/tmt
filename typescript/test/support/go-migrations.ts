@@ -133,6 +133,7 @@ export const AFTER_SCHEMA_8 = [
   { version: 104, name: 'retain explicitly kept sent messages independently of request expiry' },
   { version: 105, name: 'retain Remote device attribution separately from request text' },
   { version: 106, name: 'remember which provider sessions a usage ledger has sampled' },
+  { version: 107, name: 'count settled checklist messages and retain discipline decisions' },
 ];
 
 export const EXPECTED_GO_SCHEMA_VERSION = 8 + AFTER_SCHEMA_8.length;

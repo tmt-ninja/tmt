@@ -107,6 +107,15 @@ tmt digest rules effect ci --team core --revision 1 --window 1h --json
 tmt digest usage report --since 1h --json
 ```
 
+Use `trigger = { kind = "discipline", mode = "passive", n = 5 }` with
+`check = { kind = "none" }` and a short, single-line `output.prompt` for
+a reminder on every fifth settled checklist message. Observe records the
+crossing. Enforce adds one line only when it fits. Direct typing does not
+count. Summaries count but keep their exact text. Read `settledMessages`
+with `tmt digest rules show ID --team core --seat NAME --json`.
+For a scheduled reminder use `mode = "active"` with cron and zone instead
+of n. It uses the timer runner.
+
 For observe-only polling counts, use `trigger = { kind = "hook", tool = "shell", matcher = "polling" }`
 with `enabled = true`, no pattern and no output. Polling defaults off and rejects
 enforcement. Read `wouldBlock` with `tmt digest rules show ID --team core --json`.

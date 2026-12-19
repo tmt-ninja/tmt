@@ -96,7 +96,16 @@ type DigestHistoryPage struct {
 	RetainedFromSequence, NextAfter                                     *uint64
 	Checklists                                                          []DigestHistoryRecord
 }
+
+// DisciplineHistory contains team-qualified rule IDs, never the prompt.
+type DisciplineHistory struct {
+	Selected string   `json:"selected,omitempty"`
+	Result   string   `json:"result,omitempty"`
+	Skipped  []string `json:"skipped,omitempty"`
+	Observed []string `json:"observed,omitempty"`
+}
 type DigestHistoryRecord struct {
+	Discipline                                     *DisciplineHistory
 	ChecklistID                                    DigestChecklistID
 	SettlementSequence, ClaimedAtMs, RetainedCount uint64
 	SettledAtMs, SealedCount, NextItemAfter        *uint64
@@ -106,6 +115,9 @@ type DigestHistoryRecord struct {
 	Items                                          []DigestItemEvidence
 }
 type DigestChecklist struct {
+	// Only the claim owner receives the reminder. It cannot change the sealed prefix.
+	Reminder                     string `json:"-"`
+	ReminderResult               string `json:"-"`
 	ID                           DigestChecklistID
 	AttemptToken                 DigestAttemptToken
 	IdentityID                   IdentityID
@@ -131,6 +143,7 @@ type DigestLaunchFence struct {
 	ProviderSession string
 }
 type DigestSettlement struct {
+	ReminderResult string
 	IdentityID     IdentityID
 	ChecklistID    DigestChecklistID
 	AttemptToken   DigestAttemptToken

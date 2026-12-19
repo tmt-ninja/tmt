@@ -95,13 +95,14 @@ func TestOpenCurrentSchema(t *testing.T) {
 		{"PRAGMA synchronous", "1"},
 		{"PRAGMA busy_timeout", "5000"},
 		{"PRAGMA journal_size_limit", "4194304"},
-		{"SELECT COUNT(*) FROM _migrations", "106"},
+		{"SELECT COUNT(*) FROM _migrations", "107"},
 		{"SELECT name FROM _migrations WHERE version = 101", "mark confirmation-only replies quiet"},
 		{"SELECT name FROM _migrations WHERE version = 102", "record capture-only replies by their typed text"},
 		{"SELECT name FROM _migrations WHERE version = 103", "hold lines agents ask to type into another member's terminal"},
 		{"SELECT name FROM _migrations WHERE version = 104", "retain explicitly kept sent messages independently of request expiry"},
 		{"SELECT name FROM _migrations WHERE version = 105", "retain Remote device attribution separately from request text"},
 		{"SELECT name FROM _migrations WHERE version = 106", "remember which provider sessions a usage ledger has sampled"},
+		{"SELECT name FROM _migrations WHERE version = 107", "count settled checklist messages and retain discipline decisions"},
 		{"SELECT COUNT(*) FROM pragma_foreign_key_check", "0"},
 	} {
 		var got string
@@ -144,12 +145,43 @@ func TestOpenCurrentSchema(t *testing.T) {
 	}
 }
 
-// revertSessionLedgerMigration undoes migration 106 only.
-func revertSessionLedgerMigration() string {
-	return `DROP TABLE consumption_sessions; DELETE FROM _migrations WHERE version=106;`
+func previousSchemaRoot(t *testing.T) home.Root {
+	t.Helper()
+	root := testRoot(t)
+	// Migrations also create a hook queue. Snapshot just the old Core DB
+	// into a clean root so strict opener tests can detect provisioning.
+	conn := predecessor(t, 106)
+	if err := secureDirectory(root.Dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.ExecContext(t.Context(), "VACUUM INTO ?", root.Database); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(root.Database, 0600); err != nil {
+		t.Fatal(err)
+	}
+	return root
 }
 
-func TestHookFlusherRequiresSchema106(t *testing.T) {
+func TestDisciplineMigration(t *testing.T) {
+	ctx := t.Context()
+	conn := predecessor(t, 106)
+	execMigrationTest(t, conn, `INSERT INTO identities(id,name,canonical_name,lifetime,created_at,updated_at) VALUES('seat','member','member','saved','1','1')`)
+	execMigrationTest(t, conn, `INSERT INTO digest_counters(identity_id,delivered_digests) VALUES('seat',17)`)
+	if err := migrateThrough(ctx, conn, 107); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := conn.QueryRowContext(ctx, "SELECT settled_messages FROM digest_counters WHERE identity_id='seat' AND delivered_digests=17").Scan(&n); err != nil || n != 0 {
+		t.Fatal(n, err)
+	}
+	execMigrationTest(t, conn, "DELETE FROM identities WHERE id='seat'")
+	if err := conn.QueryRowContext(ctx, "SELECT COUNT(*) FROM digest_counters").Scan(&n); err != nil || n != 0 {
+		t.Fatal(n, err)
+	}
+}
+
+func TestHookFlusherRequiresSchema107(t *testing.T) {
 	parallelStorageFixture(t)
 	ctx := t.Context()
 	root := testRoot(t)
@@ -163,19 +195,12 @@ func TestHookFlusherRequiresSchema106(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Reconstruct schema 104 in this empty private fixture by reversing the
-	// single column addition. The native strict hook opener also refuses it.
-	// The stock fixture checkpoints the reversal before we snapshot bytes.
-	db := openFootprintFixture(t, root.Database)
-	_, err = db.ExecContext(ctx, revertSessionLedgerMigration())
-	if err := errors.Join(err, db.Close()); err != nil {
-		t.Fatal(err)
-	}
+	root = previousSchemaRoot(t)
 	before, err := os.ReadFile(root.Database)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if flusher, err := OpenHookFlusher(ctx, root); flusher != nil || err == nil || !strings.Contains(err.Error(), "requires schema version 106, found 105") {
+	if flusher, err := OpenHookFlusher(ctx, root); flusher != nil || err == nil || !strings.Contains(err.Error(), "requires schema version 107, found 106") {
 		if flusher != nil {
 			_ = flusher.Close()
 		}

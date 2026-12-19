@@ -2740,6 +2740,14 @@ Summary rows additionally carry optional
 `projection:{kind:"incoming_summary",incomingCount:N,urgentCount:K}` metadata;
 counts are frozen at claim and do not assert that member bodies were delivered.
 
+A settled checklist can also carry optional `discipline` evidence for
+[reminder thresholds](../extensions/tmt-digest/contracts/digest-v1.md#discipline-reminders).
+`observed` and `skipped` are arrays of team-qualified rule IDs. `selected`
+is the first eligible enforced ID. Its `result` is `attached`, `no_space`
+or `unknown` when rendering evidence is unavailable. Empty fields are
+omitted. Attachment describes the rendered attempt, never confirmed receipt.
+No rule prompt or checklist text appears in this evidence.
+
 Input is a canonical active `identityId`, optional canonical `checklistId`,
 `after` (default 0, nonnegative JS-safe integer) and `limit` (default 32, 1–128).
 Envelope identity/originator and unknown fields are refused. No name resolution

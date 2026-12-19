@@ -216,6 +216,17 @@ func (s *Storage) DigestRules(ctx context.Context, op string, q core.DigestRuleI
 		switch op {
 		case "show":
 			view := h.view(seat)
+			if h.Document.Rule.Trigger.Kind == "discipline" && h.Document.Rule.Trigger.Mode == "passive" {
+				view["countScope"] = "seat_checklist_messages"
+				view["countsDirectTyping"] = false
+				if seat != "" {
+					n, err := settledMessages(r, seat)
+					if err != nil {
+						return err
+					}
+					view["settledMessages"] = n
+				}
+			}
 			if h.Document.Rule.Trigger.Kind == "hook" && h.Document.Rule.Check.Kind == "none" {
 				if err := s.hookRuleStatus(r, team.ID, h, seat, view); err != nil {
 					return err

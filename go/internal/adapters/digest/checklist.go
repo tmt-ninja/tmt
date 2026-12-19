@@ -179,6 +179,9 @@ func finishChecklistClaim(ctx context.Context, store ports.DigestStore, batch *c
 		return nil, ChecklistClaim, err
 	}
 	claim, err := renderClaim(ctx, store, *batch, input, wakeLine)
+	if err == nil && claim != nil {
+		claim.Text = withReminder(&claim.Batch, claim.Text, wakeLine)
+	}
 	return claim, ChecklistRender, err
 }
 
@@ -451,8 +454,25 @@ func settleClaim(ctx context.Context, settle func(context.Context, core.DigestSe
 	finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), settlementBudget)
 	defer cancel()
 	_, err := settle(finish, core.DigestSettlement{IdentityID: batch.IdentityID, ChecklistID: batch.ID,
-		AttemptToken: batch.AttemptToken, Outcome: state, MessageStarted: started && state == core.DigestStateDelivered, NowMs: now})
+		AttemptToken: batch.AttemptToken, ReminderResult: batch.ReminderResult, Outcome: state, MessageStarted: started && state == core.DigestStateDelivered, NowMs: now})
 	return err
+}
+
+// The checklist has already been fitted. A canonical wake token has no
+// spare text field. Never change its grammar or displace a message.
+func withReminder(batch *core.DigestChecklist, text string, wakeLine bool) string {
+	if batch.Reminder == "" {
+		return text
+	}
+	batch.ReminderResult = "no_space"
+	const prefix = "\nReminder: "
+	if wakeLine || len(batch.Reminder) > 512 || strings.IndexFunc(batch.Reminder, func(r rune) bool {
+		return unicode.IsControl(r) || unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r)
+	}) >= 0 || len(text)+len(prefix)+len(batch.Reminder) > checklistLimit {
+		return text
+	}
+	batch.ReminderResult = "attached"
+	return text + prefix + batch.Reminder
 }
 
 func summaryText(counts core.DigestSummaryCounts) string {

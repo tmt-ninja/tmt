@@ -24,7 +24,8 @@ func (s *Storage) DigestTimers(ctx context.Context, now uint64) ([]DigestTimer, 
 			return err
 		}
 		rows, err := scanRows(r, `SELECT `+ruleColumns+`,team_id FROM digest_rule_revisions h
- WHERE `+currentRuleHead+` AND json_extract(document,'$.rule.trigger.kind')='timer'
+ WHERE `+currentRuleHead+` AND (json_extract(document,'$.rule.trigger.kind')='timer'
+ OR (json_extract(document,'$.rule.trigger.kind')='discipline' AND json_extract(document,'$.rule.trigger.mode')='active'))
  AND json_extract(document,'$.rule.check.kind') IN ('none','script')
  AND EXISTS(SELECT 1 FROM office_meeting_rooms t WHERE t.room_id=h.team_id AND t.retired=0)
  ORDER BY team_id,rule_id LIMIT 257`, scanTeamHead)
@@ -88,7 +89,7 @@ func (s *RequestService) SendDigestTimer(ctx context.Context, t DigestTimer, day
 			return err
 		}
 		v, _ := h.Document.effective(t.Seat)
-		if h.Revision != t.revision || v.Trigger.Kind != "timer" || v.Mode != "enforce" || v.Enabled == nil || !*v.Enabled || !v.Applies(t.Seat) || v.Check.Kind != "none" && v.Check.Kind != "script" {
+		if h.Revision != t.revision || !v.Trigger.Scheduled() || v.Mode != "enforce" || v.Enabled == nil || !*v.Enabled || !v.Applies(t.Seat) || v.Check.Kind != "none" && v.Check.Kind != "script" {
 			return ruleDenied()
 		}
 		intent := dispatchIntent{operationID: core.DispatchOperationID(id), recipients: []core.IdentityID{t.Seat}, roomID: &t.Team,

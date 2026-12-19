@@ -197,9 +197,11 @@ func insertDigestClaim(r records, q core.DigestClaim, through, count uint64, urg
 	if inUse {
 		return nil, digestFailure("DIGEST_ATTEMPT_MISMATCH", 5)
 	}
+	prompt, decisions := disciplineAtClaim(r, c.IdentityID, count, c.Projection == core.DigestProjectionIncomingSummary)
+	c.Reminder = prompt
 	_, err := r.exec(`INSERT INTO focus_checklists(id,identity_id,attempt_token,through_sequence,state,created_at_ms,
-		opportunity,sealed_count,projection,summary_urgent_count) VALUES(?,?,?,?,'claimed',?,?,?,?,?)`,
-		c.ID, c.IdentityID, c.AttemptToken, through, c.CreatedAtMs, q.Opportunity, count, c.Projection, urgent)
+		opportunity,sealed_count,projection,summary_urgent_count,discipline) VALUES(?,?,?,?,'claimed',?,?,?,?,?,?)`,
+		c.ID, c.IdentityID, c.AttemptToken, through, c.CreatedAtMs, q.Opportunity, count, c.Projection, urgent, decisions)
 	return c, err
 }
 
@@ -323,6 +325,7 @@ func (s *Storage) settleDigest(ctx context.Context, q core.DigestSettlement, wak
 		if current.State != core.DigestStateClaimed {
 			return digestFailure("DIGEST_STATE_INVALID", 5)
 		}
+		current.ReminderResult = q.ReminderResult
 		if err := settleDigestRows(r, current, q.Outcome, q.NowMs, q.MessageStarted, wakeLine); err != nil {
 			return err
 		}
@@ -343,9 +346,12 @@ func settleDigestRows(r records, c *digestChecklistRow, outcome core.DigestState
 		}
 	}
 	result, err := r.exec(`UPDATE focus_checklists SET state=?1,settled_at_ms=?2,
+		discipline=CASE WHEN ?1='definitely_unsent' THEN NULL
+			WHEN ?6 IN ('attached','no_space') AND json_extract(discipline,'$.selected') IS NOT NULL
+			THEN json_set(discipline,'$.result',?6) ELSE discipline END,
 		confirmed_at_ms=CASE WHEN projection='incoming_summary' THEN ?2 ELSE confirmed_at_ms END,
 		settlement_sequence=(SELECT value+1 FROM change_cursor WHERE id=1)
-		WHERE id=?3 AND identity_id=?4 AND attempt_token=?5 AND state='claimed'`, outcome, now, c.ID, c.IdentityID, c.AttemptToken)
+		WHERE id=?3 AND identity_id=?4 AND attempt_token=?5 AND state='claimed'`, outcome, now, c.ID, c.IdentityID, c.AttemptToken, c.ReminderResult)
 	if err := checkDigestMembers(result, err, 1); err != nil {
 		return err
 	}

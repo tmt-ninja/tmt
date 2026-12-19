@@ -893,6 +893,39 @@ is null. Zero means no recorded matches and cannot establish coverage.
 `relaunchSeats` conservatively flags applicable launches before the current
 polling revision, even when a previous rule already installed the hook.
 
+### Discipline reminders
+
+Active discipline uses the [timer runner](#timer-rules), including its
+minute claim, scope checks, simulation, default-deny script approval and
+delivery gates. It adds no scheduler. Example trigger for a daily reminder
+at 09:00 UTC: `{ kind = "discipline", mode = "active", cron = "0 9 * * *", zone = "UTC" }`.
+
+For passive reminders set `trigger = { kind = "discipline", mode = "passive", n = 5 }`,
+`check = { kind = "none" }` and `output = { prompt = "Check the issue before acting." }`.
+Other checks remain inactive for passive delivery. The seat-wide counter
+starts at zero on migration, with no backfill or reset on edits. It counts
+sealed messages across teams, including incoming summaries. Only the first
+delivered or uncertain settlement advances it, including stale recovery.
+Definitely unsent attempts, reads and direct typing add nothing.
+`rules show` reports `countScope="seat_checklist_messages"`,
+`countsDirectTyping=false` and, with a seat, `settledMessages`.
+
+After fitting the original batch, claim compares the count before and after
+adding its sealed size. Crossing one or more multiples of the effective n
+qualifies once. For example, 4 plus 3 crosses 5. Selection considers up to
+256 passive no-check definitions in active teams in team ID then rule ID
+order, honoring membership, scope and seat overrides. Observe records the
+crossing. The first qualifying enforced rule gets the only reminder slot.
+The remaining qualifying enforced rules are skipped.
+
+The renderer appends a single `Reminder:` line only if the complete checklist
+still fits in 32 KiB. The prompt must fit in 512 UTF-8 bytes without control
+characters or line separators. Counts-only summaries and exact wake tokens
+have no spare line. The original delivery always takes priority. A reminder
+never splits a batch, starts another wake, extends a deadline or carries over.
+[Checklist history](../../../contracts/extension-api.md#digest-checklist-history)
+alone reports `no_space` and `skipped`. A missing result cannot prove delivery.
+
 ### Timer rules
 
 With Digest installed and enabled, the leased Core clock checks the current

@@ -132,7 +132,7 @@ func (app application) runDigestHook(ctx context.Context, root home.Root, inv in
 		return 0
 	}
 	claim := digest.ClaimedChecklist{
-		Batch: core.DigestChecklist{IdentityID: handoff.Launch.IdentityID, ID: handoff.ChecklistID, AttemptToken: handoff.AttemptToken},
+		Batch: core.DigestChecklist{IdentityID: handoff.Launch.IdentityID, ID: handoff.ChecklistID, AttemptToken: handoff.AttemptToken, ReminderResult: handoff.ReminderResult},
 		Text:  handoff.Digest,
 	}
 	write := func(ctx context.Context, body []byte) (int, error) {
@@ -214,7 +214,7 @@ func (app application) prepareClaudeDigestFromStore(ctx context.Context, root ho
 	handoff := hookDigestHandoff{
 		Launch: core.HookCaptureLaunch{IdentityID: capture.Identity.ID, BindingID: capture.Binding.ID,
 			OwnerPID: capture.Owner.PID, OwnerStart: capture.Owner.StartIdentity, StartupInput: capture.StartupInput},
-		ChecklistID: claim.Batch.ID, AttemptToken: claim.Batch.AttemptToken, Digest: claim.Text,
+		ChecklistID: claim.Batch.ID, AttemptToken: claim.Batch.AttemptToken, Digest: claim.Text, ReminderResult: claim.Batch.ReminderResult,
 	}
 	return writeDigestWorkerHandoff(ctx, out, closeStore, handoff)
 }

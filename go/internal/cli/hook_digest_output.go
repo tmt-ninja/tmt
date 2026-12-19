@@ -35,7 +35,7 @@ func publishProviderStopDigest(ctx context.Context, store ports.DigestStore, cla
 	settle := func(outcome core.DigestState) error {
 		settlement := core.DigestSettlement{
 			IdentityID: batch.IdentityID, ChecklistID: batch.ID, AttemptToken: batch.AttemptToken,
-			Outcome: outcome, NowMs: now(),
+			Outcome: outcome, NowMs: now(), ReminderResult: batch.ReminderResult,
 		}
 		if outcome == core.DigestStateDelivered {
 			return settleDeliveredStopDigest(ctx, store, settlement)

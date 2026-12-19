@@ -252,6 +252,7 @@ func TestDigestClaimSealsExactPrefixAndSettlesOnce(t *testing.T) {
 	if changed, err := store.Settle(ctx, settle); err != nil || changed {
 		t.Fatalf("settlement replay: %t %v", changed, err)
 	}
+	assertDisciplineCount(t, store, 1)
 	settle.Outcome = core.DigestStateUncertain
 	_, err = store.Settle(ctx, settle)
 	requireRequestFailure(t, err, "DIGEST_STATE_INVALID", 5)
@@ -289,7 +290,7 @@ func TestDigestClaimSealsExactPrefixAndSettlesOnce(t *testing.T) {
 func TestDigestReceivingSummaryFreezeAndWakeAdmission(t *testing.T) {
 	parallelStorageFixture(t)
 	ctx := t.Context()
-	store := bindingFixture(t)
+	store, _, _ := DisciplineFixture(t, true)
 	first, _ := seedDigestRequest(t, store, 1, false)
 	seedDigestRequest(t, store, 2, true)
 	receiving := core.DigestReceivingWrite{Enabled: true, Default: core.OrchReceiving{Mode: core.OrchReceivingAuto},
@@ -316,6 +317,9 @@ func TestDigestReceivingSummaryFreezeAndWakeAdmission(t *testing.T) {
 	if err != nil || got == nil || got.Summary == nil || got.Summary.IncomingCount != 2 || got.Summary.UrgentCount != 1 {
 		t.Fatalf("summary freeze: %+v %v", got, err)
 	}
+	if got.Reminder != "" {
+		t.Fatal("summary cannot carry a reminder")
+	}
 	if next, err := store.WakeAdmissionMs(ctx); err != nil || next != 13000 {
 		t.Fatalf("admission clock: %d %v", next, err)
 	}
@@ -331,6 +335,7 @@ func TestDigestReceivingSummaryFreezeAndWakeAdmission(t *testing.T) {
 	if changed, err := store.Settle(ctx, settle); err != nil || !changed {
 		t.Fatalf("release summary: %v %v", changed, err)
 	}
+	assertDisciplineCount(t, store, 0)
 	q.ChecklistID, q.AttemptToken, q.NowMs = digestTestNext, digestTestNextToken, 12999
 	if got, err := store.Claim(ctx, q); err != nil || got != nil {
 		t.Fatalf("global wake clock bypassed: %+v %v", got, err)
@@ -347,10 +352,14 @@ func TestDigestReceivingSummaryFreezeAndWakeAdmission(t *testing.T) {
 	if changed, err := store.Settle(ctx, settle); err != nil || !changed {
 		t.Fatalf("settle summary uncertain: %v %v", changed, err)
 	}
+	assertDisciplineCount(t, store, 2)
 	h, err := store.ReadHistory(ctx, core.DigestChecklistQuery{IdentityID: bindingOwnerID, ChecklistID: &q.ChecklistID, NowMs: 14000, Limit: 1})
 	if err != nil || len(h.Checklists) != 1 || h.Checklists[0].Summary == nil || h.Checklists[0].Summary.UrgentCount != 1 ||
 		h.Checklists[0].RetainedCount != 2 || h.Checklists[0].NextItemAfter == nil || h.DeliveredDigests != 0 {
 		t.Fatalf("frozen summary history: %+v %v", h, err)
+	}
+	if d := h.Checklists[0].Discipline; d == nil || d.Result != "no_space" {
+		t.Fatalf("summary history %+v", d)
 	}
 	if err := store.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM orchestration_pending_wakes").Scan(&count); err != nil || count != 0 {
 		t.Fatalf("uncertain summary was reoffered: %d %v", count, err)
@@ -599,6 +608,7 @@ func TestDigestLaunchRechecksAndReapsStrandedTurn(t *testing.T) {
 	if err != nil || got == nil || got.ID != digestTestNext || got.ThroughSequence != preview.Items[0].Sequence {
 		t.Fatalf("stranded prefix: %+v %v", got, err)
 	}
+	assertDisciplineCount(t, store, 1)
 	h, err := store.ReadHistory(ctx, core.DigestChecklistQuery{IdentityID: bindingOwnerID, NowMs: q.NowMs, Limit: 10})
 	if err != nil || len(h.Checklists) != 1 || h.Checklists[0].Outcome != core.DigestStateUncertain || h.Checklists[0].RetainedCount != 0 {
 		t.Fatalf("stranded settlement: %+v %v", h, err)
@@ -744,6 +754,19 @@ func TestStopDigestLaunchClaimElectsSummaryBeforeFittedFull(t *testing.T) {
 				if err != failure || conflict != nil || totalWrites() != before {
 					t.Fatalf("plain attempt conflict = %+v, %T %v, or wrote state", conflict, err, err)
 				}
+				if got.Projection == core.DigestProjectionIncomingSummary {
+					q.ChecklistID = digestTestNext
+					q.NowMs += 10000
+					if _, err := store.Claim(ctx, q); err != nil {
+						t.Fatal(err)
+					}
+					assertDisciplineCount(t, store, 1)
+					changed, err := store.Settle(ctx, core.DigestSettlement{IdentityID: got.IdentityID, ChecklistID: got.ID, AttemptToken: got.AttemptToken, Outcome: core.DigestStateUncertain, NowMs: q.NowMs + 1})
+					if err != nil || changed {
+						t.Fatal("stale summary settled twice", changed, err)
+					}
+					assertDisciplineCount(t, store, 1)
+				}
 			}
 		})
 	}
@@ -785,6 +808,7 @@ func TestDigestWakeHandoffIsExactAndSurvivesPasteSettlement(t *testing.T) {
 	}); err != nil || !changed {
 		t.Fatalf("settle wake = %t, %v", changed, err)
 	}
+	assertDisciplineCount(t, store, 1)
 	var confirmed uint64
 	if err := store.db.QueryRowContext(ctx, "SELECT confirmed_at_ms FROM focus_checklists WHERE id=?", batch.ID).
 		Scan(&confirmed); err != nil || confirmed != 11100 {

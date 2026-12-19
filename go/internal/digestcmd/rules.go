@@ -134,8 +134,8 @@ func (c coreClient) rules(ctx context.Context, o options) ([]byte, *operationErr
 		if json.Unmarshal(data, &view) != nil || view.ID != q.Id || view.Enabled == nil || view.Applicable == nil {
 			return nil, invalidCoreDocument()
 		}
-		if view.Trigger.Kind != "timer" {
-			return nil, &operationError{"DIGEST_RULE_INVALID", "Choose a timer rule."}
+		if !view.Trigger.Scheduled() {
+			return nil, &operationError{"DIGEST_RULE_INVALID", "Choose a timer or active discipline rule."}
 		}
 		result := core.TimerResult{RuleID: q.Id, TriggerID: "simulation", Check: view.Check.Kind, Reason: "inactive"}
 		if *view.Enabled && *view.Applicable {

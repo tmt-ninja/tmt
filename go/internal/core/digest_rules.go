@@ -174,7 +174,11 @@ func (r *DigestRule) Normalize() bool {
 	if t.Zone == "" {
 		t.Zone = "UTC"
 	}
-	return (t.Kind == "timer" && t.Mode == "" || t.Kind == "discipline" && t.Mode == "active") && t.N == 0 && len(strings.Fields(t.Cron)) == 5
+	return t.Scheduled() && t.N == 0 && len(strings.Fields(t.Cron)) == 5
+}
+
+func (t DigestRuleTrigger) Scheduled() bool {
+	return t.Kind == "timer" && t.Mode == "" || t.Kind == "discipline" && t.Mode == "active"
 }
 
 func (r DigestRule) Matches(e DigestRuleEvent) bool {
