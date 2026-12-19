@@ -36,6 +36,8 @@ func TestVerifiedProviderTurn(t *testing.T) {
 			changes := []string{"model", "clear", "resume", "compact", "rebind", "crash-restart"}
 			if driver == "agy" {
 				changes = append(changes, "zero-tools")
+			} else {
+				changes = append(changes, "quiet-only")
 			}
 			for _, change := range changes {
 				t.Run(change, func(t *testing.T) { verifiedProviderTurn(t, bin, driver, change) })
@@ -247,13 +249,45 @@ func verifiedProviderTurn(t *testing.T, bin, driver, change string) {
 		write(path, `{"type":"user"}`+"\n"+data+"\n")
 		stop["transcript_path"] = path
 	}
+	if change == "quiet-only" {
+		var recipient core.IdentityID = "11111111-1111-4111-8111-111111111111"
+		now := hookNowMs()
+		if err := store.Write(ctx, func(tx ports.StoreTx) error {
+			return tx.Identities().Insert(core.Identity{ID: recipient, Name: "Reader", CanonicalName: "reader", Lifetime: core.LifetimeSaved}, now)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		service := storage.NewRequestService(store, wallClock{})
+		in := core.PrepareRequest{
+			RequestID: "req_22222222-2222-4222-8222-222222222222", AttemptID: "33333333-3333-4333-8333-333333333333", Kind: core.RequestKindRequest,
+			Origin: core.RequestOriginPerson, Originator: core.Originator{Kind: core.OriginatorExplicit, IdentityID: &id},
+			Route: core.RequestRoute{Kind: core.RequestRouteInbox, Recipient: &recipient}, Recipient: &recipient,
+			Message: "Confirm", ExpiresAtMs: now + 60000, RetentionDays: 1,
+		}
+		queued, err := service.EnqueueWithNotifications(ctx, in, core.NotificationPolicy{DeadlineMs: now + 1000, TimeoutMs: 1000})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := service.SubmitQuietResponseWithHint(ctx, core.SubmitResponse{RequestID: in.RequestID, Receipt: queued.Receipt, Body: "Done"}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
 	stage("stop", stop)
+	if change == "quiet-only" {
+		stage("digest-stop", stop)
+	}
 	check("idle")
 	db, err := sql.Open("sqlite", root.Database)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
+	if change == "quiet-only" {
+		var held, claims int
+		if err := db.QueryRowContext(ctx, `SELECT count(*),(SELECT count(*) FROM focus_checklists WHERE identity_id=?1) FROM focus_items i JOIN quiet_responses USING(request_id) WHERE i.identity_id=?1 AND i.checklist_id IS NULL`, id).Scan(&held, &claims); err != nil || held != 1 || claims != 0 {
+			t.Fatalf("quiet Stop held=%d claims=%d: %v", held, claims, err)
+		}
+	}
 	if driver == "agy" {
 		// Agy records the first read as a baseline in consumption_sources.
 		var locator string

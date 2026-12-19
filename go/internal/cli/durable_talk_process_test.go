@@ -42,6 +42,21 @@ func requireTimeout(t *testing.T, code int, doc map[string]any) {
 // Ported: TMT-39 durable talk contract (durable-talk.e2e).
 func TestDurableTalkProcess(t *testing.T) {
 	t.Parallel()
+	t.Run("quiet confirmation reaches a waiting talk", func(t *testing.T) {
+		forEachCLIRuntime(t, func(t *testing.T, w *cliProcessWorld) {
+			caller, agent := talkWorld(t, w, map[string]string{"MOCK_MODE": "silent"})
+			run := caller.startCLI("--json", "talk", agent.pane, "Confirm", "--no-preamble", "--timeout", "8")
+			id := agent.requestFor("Confirm")
+			agent.waitEvent("silent", id)
+			requireSubset(t, w.talkAttempts()[0], map[string]any{"wait_active": int64(1)})
+			reply := caller.outside().jsonCommand("reply", id, "--receipt", agent.requireReceipt(id), "--quiet", "--message", "Done")
+			code, got := run.wait()
+			if code != 0 {
+				t.Fatalf("talk: %d %v", code, got)
+			}
+			requireSubset(t, got, map[string]any{"requestId": id, "response": "Done", "submittedAtMs": reply["submittedAtMs"]})
+		})
+	})
 	// Ported: returns the exact empty, whitespace and structured Unicode
 	// response body.
 	for _, c := range []struct{ name, body string }{
@@ -316,7 +331,7 @@ func TestDurableTalkProcess(t *testing.T) {
 				t.Fatalf("talk exit %d %v", code, doc)
 			}
 			agent.waitEvent("submitted", id)
-			const guidance = "Reply with the command above; chat output does not answer it."
+			const guidance = "Reply with the command above (add --quiet if you only confirm); chat output does not answer it."
 			waitForPrivateFake(t, w.ctx, func() (bool, error) { return agent.file(id+".guidance") != "", nil })
 			if got := agent.file(id + ".guidance"); got != guidance || agent.count("submitted", id) != 1 {
 				t.Fatalf("guidance %q events %q", got, agent.events())

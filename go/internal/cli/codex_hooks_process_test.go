@@ -571,7 +571,7 @@ func TestCodexHooksProcessRuntimeReapedAfterReport(t *testing.T) {
 		if data, _ := os.ReadFile(log); strings.Contains(string(data), "exit ") {
 			t.Fatalf("held runtime exited after its report: %s", data)
 		}
-		scenario.server.Run("send-keys", "-t", pane, "-l", "Reply with the command above; chat output does not answer it.")
+		scenario.server.Run("send-keys", "-t", pane, "-l", "Reply with the command above (add --quiet if you only confirm); chat output does not answer it.")
 		scenario.server.Run("send-keys", "-t", pane, "Enter")
 		if status := scenario.exitStatus(log); status != "0" {
 			t.Fatalf("runtime exit %s", status)

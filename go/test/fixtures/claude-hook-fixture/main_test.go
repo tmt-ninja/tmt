@@ -21,7 +21,7 @@ func TestScriptedFixtureKeepsScenarioArguments(t *testing.T) {
 }
 
 func TestDeliveryReceiptEndsOnTheClosingLine(t *testing.T) {
-	input := strings.NewReader("first\r\nAnswer each request with its own reply command above; chat output does not answer it.\nignored\n")
+	input := strings.NewReader("first\r\nAnswer each request with its own reply command above (add --quiet if you only confirm); chat output does not answer it.\nignored\n")
 	lines, err := receiveDelivery(input)
 	if err != nil || len(lines) != 2 || lines[0] != "first" {
 		t.Fatalf("delivery lines = %q, %v", lines, err)

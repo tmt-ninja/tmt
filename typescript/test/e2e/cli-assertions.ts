@@ -89,7 +89,8 @@ export const unknownActivity = {
   providers: {},
 };
 
-const CLOSING = 'Reply with the command above; chat output does not answer it.';
+const CLOSING =
+  'Reply with the command above (add --quiet if you only confirm); chat output does not answer it.';
 const inputLines = (fixture: E2EFixture) =>
   fixture
     .events()
