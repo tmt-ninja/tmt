@@ -280,8 +280,7 @@ function planningFixture() {
         .join('\n');
     if (args[0] === 'tag') return '';
     if (args[0] === 'rev-parse') return sha(0);
-    if (args[0] === 'log') return `${sha(1)}\0feat: feature\n\0\n`;
-    if (args[0] === 'show') return `${sha(0)} ${sha(8)}`;
+    if (args[0] === 'log') return `${sha(1)}\0${sha(0)} ${sha(8)}\0feat: feature\n\0\n`;
     if (args[0] === 'diff') return 'rust/file.rs\0';
     throw new Error(`Unexpected git ${args}`);
   });
@@ -399,7 +398,7 @@ describe('immutable plans and independent cuts', () => {
     const original = fixture.git.getMockImplementation()!;
     fixture.git.mockImplementation((args) =>
       args[0] === 'log'
-        ? `${sha(1)}\0Keep Remote door origins stable (#1605)\n\0\n`
+        ? `${sha(1)}\0${sha(0)}\0Keep Remote door origins stable (#1605)\n\0\n`
         : args[0] === 'diff'
           ? 'extensions/ops/door.rs\0'
           : original(args)
@@ -416,7 +415,7 @@ describe('immutable plans and independent cuts', () => {
     expect(result.components[1].notes).toContain('Other changes');
     fixture.git.mockImplementation((args) =>
       args[0] === 'log'
-        ? `${sha(1)}\0docs: explain door\n\0\n`
+        ? `${sha(1)}\0${sha(0)}\0docs: explain door\n\0\n`
         : args[0] === 'diff'
           ? 'extensions/ops/door.md\0'
           : original(args)
@@ -466,8 +465,8 @@ describe('immutable plans and independent cuts', () => {
         throw new Error('not ancestor', { cause: { status: 1 } });
       if (args[0] === 'log')
         return args.at(-1) === `${sha(1)}..${sha(2)}`
-          ? `${sha(2)}\0fix: later component work\n\0\n`
-          : `${sha(1)}\0feat!: held contract change\n\0${sha(2)}\0fix: later component work\n\0\n`;
+          ? `${sha(2)}\0${sha(1)}\0fix: later component work\n\0\n`
+          : `${sha(1)}\0${sha(0)}\0feat!: held contract change\n\0${sha(2)}\0${sha(1)}\0fix: later component work\n\0\n`;
       return original(args);
     });
     expect((await planReleaseCuts(fixture)).components[0]).toMatchObject({
@@ -746,11 +745,41 @@ describe('immutable plans and independent cuts', () => {
     });
     await expect(planReleaseCuts(fixture)).rejects.toThrow('Not on main');
   });
+  it('reads merge and root parents with the message, preserving first-parent file attribution', () => {
+    const git = vi.fn((args: string[]) => {
+      if (args[0] === 'merge-base') return '';
+      if (args[0] === 'log')
+        return `${sha(2)}\0${sha(1)} ${sha(9)}\0merge\n\nbody\n\0\n${sha(1)}\0\0root\n\0`;
+      if (args[0] === 'diff') return 'path\nwith newline\0';
+      if (args[0] === 'diff-tree') return 'initial\0';
+      throw new Error(args.join(' '));
+    });
+    expect(readCutRange(git, sha(9), sha(2))).toEqual([
+      { sha: sha(2), message: 'merge\n\nbody\n', files: ['path\nwith newline'] },
+      { sha: sha(1), message: 'root\n', files: ['initial'] },
+    ]);
+    expect(git).toHaveBeenCalledWith(['diff', '--name-only', '--no-renames', '-z', sha(1), sha(2)]);
+    expect(git).toHaveBeenCalledWith([
+      'diff-tree',
+      '--root',
+      '--no-commit-id',
+      '-r',
+      '--name-only',
+      '--no-renames',
+      '-z',
+      sha(1),
+    ]);
+  });
+  it('rejects malformed parent IDs before reading a diff', () => {
+    expect(() => readCutRange(() => `${sha(2)}\0${sha(1)} bad\0message\0`, sha(0), sha(2))).toThrow(
+      'Invalid cut history parent'
+    );
+  });
   it('rejects incomplete/oversized local history rather than dropping commits', () => {
     expect(() => readCutRange(() => 'broken', sha(0), sha(2))).toThrow('Incomplete');
     expect(() =>
       readCutRange(
-        (args) => (args[0] === 'log' ? `${sha(1)}\0fix: x\0`.repeat(501) : ''),
+        (args) => (args[0] === 'log' ? `${sha(1)}\0${sha(0)}\0fix: x\0`.repeat(501) : ''),
         sha(0),
         sha(2)
       )

@@ -114,8 +114,7 @@ function historyGit(releases: NonNullable<CutMetadata['releases']>, tags: string
       if (args[3] === 'refs/remotes/origin/main' || args[2] <= args[3]) return '';
       throw new Error('not an ancestor', { cause: { status: 1 } });
     }
-    if (args[0] === 'log') return `${sha(4)}\0feat: successor feature\n\0\n`;
-    if (args[0] === 'show') return sha(3);
+    if (args[0] === 'log') return `${sha(4)}\0${sha(3)}\0feat: successor feature\n\0\n`;
     if (args[0] === 'diff') return 'fixture/new/feature.rs\0';
     throw new Error(`Unexpected Git call ${args}`);
   };
