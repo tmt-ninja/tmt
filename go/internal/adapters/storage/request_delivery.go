@@ -56,7 +56,17 @@ func (p *deliveryProjector) project(attempt core.RequestAttempt) (core.DeliveryV
 		return core.DeliveryView{}, err
 	}
 	if attempt.Recipient != nil {
-		if err := p.addRecipientFacts(&facts, *attempt.Recipient); err != nil {
+		facts.Hold, facts.HeldAtMs, err = readDeliveryHold(p.r, *attempt.Recipient, attempt.RequestID)
+		if err != nil {
+			return core.DeliveryView{}, err
+		}
+	}
+	return p.projectFacts(facts)
+}
+
+func (p *deliveryProjector) projectFacts(facts core.DeliveryFacts) (core.DeliveryView, error) {
+	if facts.Answer == core.DeliveryNoAnswer && facts.Attempt.Recipient != nil {
+		if err := p.addRecipientFacts(&facts, *facts.Attempt.Recipient); err != nil {
 			return core.DeliveryView{}, err
 		}
 	}
@@ -75,11 +85,7 @@ func (p *deliveryProjector) readTurn(facts *core.DeliveryFacts) error {
 }
 
 func (p *deliveryProjector) addRecipientFacts(facts *core.DeliveryFacts, id core.IdentityID) error {
-	hold, since, err := readDeliveryHold(p.r, id, facts.Attempt.RequestID)
-	if err != nil {
-		return err
-	}
-	facts.Hold, facts.HeldAtMs = hold, since
+	var err error
 	recipient, found := p.recipients[id]
 	if !found {
 		recipient, err = readDeliveryRecipient(p.r, id, p.now)
@@ -88,7 +94,7 @@ func (p *deliveryProjector) addRecipientFacts(facts *core.DeliveryFacts, id core
 		}
 	}
 	var senderPerson bool
-	if hold == core.DeliveryHoldOpen && !recipient.person {
+	if facts.Hold == core.DeliveryHoldOpen && !recipient.person {
 		if facts.Attempt.Originator.IdentityID != nil {
 			senderPerson, err = digestIsUser(p.r, *facts.Attempt.Originator.IdentityID)
 			if err != nil {
@@ -108,7 +114,7 @@ func (p *deliveryProjector) addRecipientFacts(facts *core.DeliveryFacts, id core
 	if recipient.identity != nil {
 		facts.RecipientName = string(recipient.identity.Name)
 	}
-	if hold == core.DeliveryHoldOpen {
+	if facts.Hold == core.DeliveryHoldOpen {
 		facts.OldestHeldAtMs, facts.MaxHoldMs = recipient.oldestHeld, recipient.maxHold
 		if senderPerson {
 			facts.MaxHoldMs = recipient.legacyMaxHold
@@ -250,6 +256,10 @@ func readDeliveryAnswer(r records, attempt core.RequestAttempt, now uint64) (cor
 	if err != nil {
 		return core.DeliveryNoAnswer, err
 	}
+	return deliveryAnswer(state, delivered, bound, folded, refusal, now)
+}
+
+func deliveryAnswer(state string, delivered uint64, bound *uint64, folded bool, refusal *string, now uint64) (core.DeliveryAnswer, error) {
 	switch state {
 	case "answered":
 		if refusal != nil {
@@ -292,6 +302,10 @@ func readDeliveryHold(r records, recipient core.IdentityID, id core.RequestID) (
 	if err != nil {
 		return core.DeliveryHoldNone, 0, err
 	}
+	return deliveryHold(since, state, opportunity, confirmed)
+}
+
+func deliveryHold(since uint64, state *core.DigestState, opportunity *core.DigestOpportunity, confirmed *uint64) (core.DeliveryHold, uint64, error) {
 	switch {
 	case state == nil || *state == core.DigestStateDefinitelyUnsent:
 		return core.DeliveryHoldOpen, since, nil

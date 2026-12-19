@@ -753,7 +753,7 @@ func TestListingReconcilesOnlyExactBindingEvidence(t *testing.T) {
 			}
 			prior := bindingEntry{identity: &member, binding: &previous}
 			probe := core.EndpointProbe{State: tc.probe, Server: server, Panes: []core.PaneObservation{observation}}
-			snapshot, err := listBoardSnapshot.listedBinding(tx, prior, probe, now)
+			snapshot, err := listBoardSnapshot.listedBinding(tx, prior, bindingEntry{identity: &member, binding: &current}, probe, now)
 			if err != nil || len(actions) != 0 || (snapshot.entry.identity == nil) != (tc.action == "retire") ||
 				(snapshot.entry.binding == nil) != (tc.action == "retire" || tc.action == "detach") ||
 				(snapshot.state == core.BindingActive) != (tc.action == "touch") {
