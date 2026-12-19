@@ -1991,7 +1991,7 @@ file systems are untested and not supported.
 ### The page store (#8101)
 
 **Off for everyone.** Only tests turn the page store on, until `tmt colab backup` exists and names its key.
-While it is off, nothing in this section happens and no file of it exists.
+While it is off, nothing in this section happens but a `page-ready` that says so, and no file of it exists.
 
 The page store keeps each page of blocks as it is now, in `pages.db` beside `space.db`. One owner in the
 serve makes every change of a page there.
@@ -2032,14 +2032,14 @@ never selected. Everything goes over the page's one connection, and the signed u
 comments, files and the proof of who wrote come from them. Only the title, the properties and the blocks
 that the tab shows come from the page store.
 
-| Message        | From  | Holds                                                                                                                           |
-| -------------- | ----- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `page-ready`   | Serve | Nothing. The tab is subscribed and may join, also again after a page was converted to blocks                                    |
-| `page-join`    | Tab   | `writer`, `fresh` if the writer was never here, and `from`, the revision the tab has, or 0. A link reader has an empty `writer` |
-| `page-joined`  | Serve | `stored`. If true also `revision`, `last` (the writer's last stored number), `known`, and `missed` changes or the whole `page`  |
-| `page-change`  | Tab   | One `change`. The next goes out after the answer                                                                                |
-| `page-changed` | Serve | One stored change. Every tab gets each of them in order, and for the sender it is the answer                                    |
-| `page-refused` | Serve | `number`, `code` and for blocks `message`. Nothing was stored, and the number is free again                                     |
+| Message        | From  | Holds                                                                                                                                                       |
+| -------------- | ----- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `page-ready`   | Serve | `on`. The tab is subscribed and may join if it is true, also again after a page was converted to blocks. A serve without the page store sends it with false |
+| `page-join`    | Tab   | `writer`, `fresh` if the writer was never here, and `from`, the revision the tab has, or 0. A link reader has an empty `writer`                             |
+| `page-joined`  | Serve | `stored`. If true also `revision`, `last` (the writer's last stored number), `known`, and `missed` changes or the whole `page`                              |
+| `page-change`  | Tab   | One `change`. The next goes out after the answer                                                                                                            |
+| `page-changed` | Serve | One stored change. Every tab gets each of them in order, and for the sender it is the answer                                                                |
+| `page-refused` | Serve | `number`, `code` and for blocks `message`. Nothing was stored, and the number is free again                                                                 |
 
 `page-joined` and `page-changed` are JSON cut into frames with `index`, `count` and `bytes`, at most 32 KiB
 each. A tab ends the connection on a change that does not follow the last one, and comes back.
@@ -2049,6 +2049,8 @@ each. A tab ends the connection on a change that does not follow the last one, a
   merged from whole texts. Letters that are still being composed are not redrawn. Any other edit of blocks goes out as the same batch as before.
 - **The connection ends:** the tab keeps the page and the change on its way. Back again, `last` says
   whether that was stored, and if not it goes out again from the revision the tab has by then.
+  Until it has joined again the tab goes on showing what it had, so signed and typed content change
+  together. A change without an answer for 30 seconds ends the connection.
 - **The serve forgot the tab,** or no longer has the changes between: the tab gets the whole page. What
   was typed and is not in it is merged once, as a [block's text](#structured-pages-6004) is.
 - **Who may join:** a device that may write the page, checked again whenever a change is stored. Removing
@@ -2103,7 +2105,8 @@ deleted block, and where only they can tell a limit, an earlier topic code or th
 - **Removal** happens when the serve starts and then every hour. It deletes the rows, writes the file anew
   and empties the log, because SQLite leaves copies of rows behind when it only deletes them. Afterwards
   no file of the store holds them, readable or sealed. Copies made before still do.
-- Deleting a page removes its rows, its trash and its key the same way.
+- Deleting a page removes its rows, its trash and its key the same way. An archived page keeps
+  them.
 
 #### Sealing and the key
 

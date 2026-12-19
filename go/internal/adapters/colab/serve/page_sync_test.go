@@ -414,3 +414,41 @@ func TestWhatACrashLeftIsWrittenBackByWhoeverComesNext(t *testing.T) {
 		}
 	})
 }
+
+// A number of an edit stays as it was written, as in a batch of today's path.
+func TestATabTurnsTextIntoAHeading(t *testing.T) {
+	f := typedFixture(t)
+	tab := f.openTab(t, f.dial(t, 4, pageStoreProtocol), id(4))
+	if ready := tab.next("page-ready"); ready["on"] != true {
+		t.Fatal(ready)
+	}
+	tab.join(colabmodel.NewGeneratedID(), true)
+	tab.send(colabschema.PageOp{Edit: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": []any{object{"op": "retype", "id": id(typedBlock), "type": "heading", "level": 2}}}}})
+	if b := tab.changed().Ops[0].Put.(object); b["type"] != "heading" || b["props"].(object)["level"] != 2.0 {
+		t.Fatal(b)
+	}
+}
+
+// Archiving is no deletion: the page comes back with its trash, and the tabs
+// with their names.
+func TestAnArchivedPageKeepsItsTrash(t *testing.T) {
+	f := typedFixture(t)
+	tab := f.openTab(t, f.dial(t, 4), id(4))
+	tab.join(colabmodel.NewGeneratedID(), true)
+	tab.send(colabschema.PageOp{Edit: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": []any{object{"op": "delete", "id": id(typedBlock)}}}}})
+	tab.changed()
+	f.reads(t, f.root)
+	f.manage(t, "page.archive", object{"pageId": id(1)})
+	f.tendPages(t.Context(), time.Now().Add(2*time.Hour))
+	f.manage(t, "page.unarchive", object{"pageId": id(1)})
+	back := f.openTab(t, f.dial(t, 4), id(4))
+	back.revision = tab.revision
+	if joined := back.join(tab.writer, false); !joined.Known || joined.Page != nil {
+		t.Fatalf("%s", wire(t, joined))
+	}
+	back.number = tab.number
+	back.send(colabschema.PageOp{Edit: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": []any{object{"op": "restore", "id": id(typedBlock)}}}}})
+	if c := back.changed(); c.Ops[0].Put == nil {
+		t.Fatalf("%s", wire(t, c))
+	}
+}

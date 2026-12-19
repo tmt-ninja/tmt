@@ -502,6 +502,7 @@ export class Connection {
   }
   #emit(projection: PageView) {
     this.#projection = { ...projection, state: stateOf(projection) };
+    if (this.page?.waits) return;
     this.publish({
       ...this.#projection,
       ...this.page?.over(projection),
@@ -787,13 +788,18 @@ export class Connection {
       clearTimeout(pending.timer);
       pending.resolve(value);
     } else if (frame.type === 'page-ready' && this.page) {
-      exactKeys(frame, ['version', 'type', 'space', 'page', 'epoch']);
-      this.page.connect({
-        send: (type, fields) => this.send(type, fields),
-        shown: () => {
-          if (!this.#stopped) this.#emit(this.#projection);
+      exactKeys(frame, ['version', 'type', 'space', 'page', 'epoch', 'on']);
+      requireValue(typeof frame.on === 'boolean');
+      this.page.connect(
+        {
+          send: (type, fields) => this.send(type, fields),
+          shown: () => {
+            if (!this.#stopped) this.#emit(this.#projection);
+          },
+          lost: () => this.close(new Error(REPLY_TIMED_OUT)),
         },
-      });
+        frame.on,
+      );
     } else if (String(frame.type).startsWith('page-') && this.page) this.page.receive(frame);
     else throw new Error('Unexpected sync message');
   }

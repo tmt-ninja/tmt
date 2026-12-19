@@ -1280,7 +1280,7 @@ it('shows a page of the page store instead of the signed content, and sends its 
   const channel = new PageChannel();
   const first = await open(false, undefined, undefined, false, channel);
   expect(first.socket.offered).toContain('colab-page-store-v1');
-  first.socket.receive({ ...scope, type: 'page-ready' });
+  first.socket.receive({ ...scope, type: 'page-ready', on: true });
   await vi.waitFor(() => expect(sentFrames(first.socket, 'page-join')).toHaveLength(1));
   const [join] = sentFrames(first.socket, 'page-join');
   expect(join).toMatchObject({ ...scope, fresh: true, from: '0' });
@@ -1309,8 +1309,9 @@ it('shows a page of the page store instead of the signed content, and sends its 
   // the serve already has the change.
   first.connection.close(new Error(SYNC_DISCONNECTED));
   const second = await open(false, undefined, undefined, false, channel);
-  expect(second.publish).toHaveBeenLastCalledWith(expect.objectContaining({ title: 'Stored' }));
-  second.socket.receive({ ...scope, type: 'page-ready' });
+  // What is signed may be newer than the page this tab still has, so nothing is drawn in between.
+  expect(second.publish).not.toHaveBeenCalled();
+  second.socket.receive({ ...scope, type: 'page-ready', on: true });
   await vi.waitFor(() => expect(sentFrames(second.socket, 'page-join')).toHaveLength(1));
   expect(sentFrames(second.socket, 'page-join')[0]).toMatchObject({
     writer: join.writer,
@@ -1328,6 +1329,12 @@ it('shows a page of the page store instead of the signed content, and sends its 
     }),
   );
   await landed;
+  expect(second.publish).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      title: 'Stored',
+      blocks: { [block]: expect.objectContaining({ text: { s: 'one!', marks: [] } }) },
+    }),
+  );
   expect(sentFrames(second.socket, 'page-change')).toEqual([]);
   expect(channel.text(block)).toBe('one!');
   second.connection.close();
@@ -1336,18 +1343,63 @@ it('shows a page of the page store instead of the signed content, and sends its 
 it('goes back to the signed content when the page leaves the page store', async () => {
   const channel = new PageChannel();
   const { connection, socket, publish } = await open(false, undefined, undefined, false, channel);
-  socket.receive({ ...scope, type: 'page-ready' });
+  socket.receive({ ...scope, type: 'page-ready', on: true });
   socket.receive(
     pageFrame('page-joined', { stored: true, revision: 1, known: true, page: stored('one') }),
   );
   await vi.waitFor(() => expect(channel.page).toBeDefined());
-  socket.receive({ ...scope, type: 'page-ready' });
+  socket.receive({ ...scope, type: 'page-ready', on: true });
   socket.receive(pageFrame('page-joined', { stored: false }));
   await vi.waitFor(() => expect(channel.page).toBeUndefined());
   const last = publish.mock.lastCall![0];
   expect([last.title, last.source, last.blocks]).toEqual(['Title', 'initial', undefined]);
   await expect(channel.change([])).rejects.toBeInstanceOf(SaveNotApplied);
   connection.close();
+});
+
+it('goes back to the signed content when a new serve has no page store', async () => {
+  const channel = new PageChannel();
+  const first = await open(false, undefined, undefined, false, channel);
+  first.socket.receive({ ...scope, type: 'page-ready', on: true });
+  first.socket.receive(
+    pageFrame('page-joined', { stored: true, revision: 1, known: true, page: stored('one') }),
+  );
+  await vi.waitFor(() => expect(channel.page).toBeDefined());
+  first.connection.close(new Error(SYNC_DISCONNECTED));
+  const second = await open(false, undefined, undefined, false, channel);
+  second.socket.receive({ ...scope, type: 'page-ready', on: false });
+  await vi.waitFor(() =>
+    expect(second.publish).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ title: 'Title', source: 'initial' }),
+    ),
+  );
+  expect(sentFrames(second.socket, 'page-join')).toEqual([]);
+  second.connection.close();
+});
+
+it('ends a connection on which a change gets no answer', async () => {
+  const channel = new PageChannel();
+  const { socket, failed } = await open(false, undefined, undefined, false, channel);
+  socket.receive({ ...scope, type: 'page-ready', on: true });
+  socket.receive(
+    pageFrame('page-joined', { stored: true, revision: 1, known: true, page: stored('one') }),
+  );
+  await vi.waitFor(() => expect(channel.page).toBeDefined());
+  vi.useFakeTimers();
+  let settled = false;
+  const change = channel
+    .change([{ op: 'text', id: block, set: 'two', base: 'one' }])
+    .finally(() => {
+      settled = true;
+    });
+  await vi.advanceTimersByTimeAsync(29_999);
+  expect(failed).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(failed).toHaveBeenCalledOnce();
+  // Whether it was stored is for the next connection to say.
+  expect(settled).toBe(false);
+  channel.close();
+  await expect(change).rejects.toThrow();
 });
 
 it.each([
@@ -1360,7 +1412,7 @@ it.each([
 ])('ends the connection on %s', async (_, type, value) => {
   const channel = new PageChannel();
   const { socket, failed } = await open(false, undefined, undefined, false, channel);
-  socket.receive({ ...scope, type: 'page-ready' });
+  socket.receive({ ...scope, type: 'page-ready', on: true });
   if (type === 'page-changed')
     socket.receive(
       pageFrame('page-joined', { stored: true, revision: 1, known: true, page: stored('one') }),

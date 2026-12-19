@@ -73,7 +73,12 @@ export interface PageLine {
   send(type: string, fields: Record<string, unknown>): void;
   /** The page's content moved. */
   shown(): void;
+  /** The answer to a change did not come: this connection ends, and the next one tells. */
+  lost(): void;
 }
+
+/** How long the answer to a change may take, as for a save. */
+const ANSWER_MS = 30_000;
 
 /** A tab offers this to the serve if it can join a page of the page store. */
 export const PAGE_STORE_PROTOCOL = 'colab-page-store-v1';
@@ -92,6 +97,7 @@ export class PageChannel implements OrderedTexts {
   #parts: { kind: string; list: Uint8Array[]; count: number } | undefined;
   #watched?: { id: string; watcher: TextWatcher };
   #closed = false;
+  #answer?: ReturnType<typeof setTimeout>;
   /** The serve no longer knew this tab, so it cannot tell which of the changes were its own. */
   #forgotten = false;
 
@@ -128,9 +134,16 @@ export class PageChannel implements OrderedTexts {
     return this.#over.view;
   }
 
-  /** A connection caught up: join the page on it. */
-  connect(line: PageLine): void {
+  /** A new connection did not join yet. What is signed is newer there than the page that this
+   * tab still has: the two are shown together once both are. */
+  get waits(): boolean {
+    return this.#page !== undefined && this.#line === undefined;
+  }
+
+  /** A connection caught up: join the page on it, if the serve has the page store on. */
+  connect(line: PageLine, on = true): void {
     this.disconnect();
+    if (!on) return this.#leave(line);
     line.send('page-join', {
       writer: this.reader ? '' : this.#writer,
       fresh: this.#fresh,
@@ -139,6 +152,7 @@ export class PageChannel implements OrderedTexts {
     this.#joining = line;
   }
   disconnect(): void {
+    clearTimeout(this.#answer);
     this.#line = this.#joining = this.#parts = undefined;
   }
 
@@ -179,16 +193,20 @@ export class PageChannel implements OrderedTexts {
     return JSON.parse(decodeText(concat(...parts.list)));
   }
 
+  /** The page is not in the page store, or no longer: its signed updates show it. */
+  #leave(line: PageLine) {
+    const had = this.#page;
+    this.#page = this.#watched = undefined;
+    this.#fail(new SaveNotApplied(''));
+    if (had) line.shown();
+  }
+
   #joined(joined: Record<string, unknown>) {
     requireValue(this.#joining !== undefined);
     const line = this.#joining;
     this.#joining = undefined;
     if (joined.stored !== true) {
-      // The page is not in the page store, or no longer: its signed updates show it.
-      const had = this.#page;
-      this.#page = this.#watched = undefined;
-      this.#fail(new SaveNotApplied(''));
-      if (had) line.shown();
+      this.#leave(line);
       return;
     }
     if (!this.reader && joined.known !== true) {
@@ -252,6 +270,7 @@ export class PageChannel implements OrderedTexts {
   }
 
   #settle() {
+    clearTimeout(this.#answer);
     const sent = this.#sent!;
     this.#sent = undefined;
     this.#number = Math.max(this.#number, sent.number ?? 0);
@@ -262,6 +281,7 @@ export class PageChannel implements OrderedTexts {
   #refused(frame: Record<string, unknown>) {
     const sent = this.#sent;
     requireValue(sent?.number !== undefined && frame.number === String(sent.number));
+    clearTimeout(this.#answer);
     this.#sent = undefined;
     this.#drop(sent, new SaveRefused(String(frame.code), String(frame.message ?? '')));
     this.#next();
@@ -287,6 +307,8 @@ export class PageChannel implements OrderedTexts {
     const sent = this.#sent;
     if (!sent || sent.number !== undefined) return;
     sent.number = this.#number + 1;
+    const line = this.#line;
+    this.#answer = setTimeout(() => line.lost(), ANSWER_MS);
     this.#line.send('page-change', {
       change: { number: sent.number, base: this.#revision, ops: sent.ops },
     });

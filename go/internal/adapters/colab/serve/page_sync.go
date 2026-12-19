@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -22,11 +23,12 @@ import (
 const pageStoreProtocol = "colab-page-store-v1"
 
 // offerPage asks a tab to join its page, once it has what was signed so far.
+// A tab that has the page from a former serve also hears that there is none.
 func (p *peer) offerPage(sc scope) error {
-	if !p.pageStore || p.server.owner.Pages == nil {
+	if !p.pageStore {
 		return nil
 	}
-	return p.send(sc, "page-ready", object{})
+	return p.send(sc, "page-ready", object{"on": p.server.owner.Pages != nil})
 }
 
 // pageJoined answers a join. A page without a store of its own has only Stored
@@ -113,8 +115,13 @@ func (p *peer) changePage(ctx context.Context, f frame) error {
 		return colabstore.ErrDenied
 	}
 	defer p.server.admitted.Done()
+	// As structuredEdit does: parseFrame rejected duplicate keys, and the schema
+	// takes a number only as it was written.
 	var c colabschema.PageChange
-	if strict(f.Change, &c) != nil || c.Number == 0 {
+	d := json.NewDecoder(bytes.NewReader(f.Change))
+	d.DisallowUnknownFields()
+	d.UseNumber()
+	if d.Decode(&c) != nil || c.Number == 0 {
 		return colabstore.ErrInvalid
 	}
 	_, err := p.joined.page.Change(ctx, p.joined.sub, c, object{"writerId": p.server.local.ID, "timeMs": json.Number(strconv.FormatInt(time.Now().UnixMilli(), 10))})

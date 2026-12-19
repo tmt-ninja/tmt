@@ -165,8 +165,10 @@ for (const { step, at, landed, batch = false } of lostReceipts)
         ws.onMessage((message) => {
           const frame = typeof message === 'string' ? JSON.parse(message) : undefined;
           if (frame?.type === 'hello' && lost) replaced = true;
-          if (frame?.type === (batch ? 'blocks' : 'append') && ++writes === at) {
-            withheld = batch ? frame.operationId : frame.seq;
+          // A page of the page store (#8101) sends its batches as changes.
+          const kinds = batch ? ['blocks', 'page-change'] : ['append'];
+          if (kinds.includes(frame?.type) && ++writes === at) {
+            withheld = batch ? (frame.operationId ?? 'change') : frame.seq;
             lost = true;
             if (!landed) return;
           }
@@ -177,6 +179,7 @@ for (const { step, at, landed, batch = false } of lostReceipts)
           // The status answer on the next connection has its own type, so it passes.
           if (frame?.type === 'receipt' && frame.seq === withheld) return;
           if (frame?.type === 'blocksresult' && frame.operationId === withheld) return;
+          if (frame?.type === 'page-changed' && withheld === 'change') return;
           ws.send(message);
         });
       });

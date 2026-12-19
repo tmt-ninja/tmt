@@ -110,6 +110,9 @@ class Tab {
         const sync = this.sync;
         if (sync) this.show(sync.remote(this.channel.text(ID)!, this.caret));
       },
+      lost: () => {
+        throw new Error('A change had no answer');
+      },
     });
   }
   drop() {
