@@ -311,8 +311,8 @@ func writesBack(t *testing.T, root, program string) bool {
 }
 
 // A space goes back to the released build after a normal stop. After a crash
-// a release that knows the page store writes the newest text back itself. One
-// from before refuses the space until a newer build has done that.
+// the serve of a release that knows the page store writes the newest text back
+// itself. One from before refuses the space until a newer build has done that.
 func TestTheReleasedBuildNeverShowsOlderText(t *testing.T) {
 	program := releasedBinary(t)
 	f := typedFixture(t)
@@ -329,7 +329,14 @@ func TestTheReleasedBuildNeverShowsOlderText(t *testing.T) {
 	crashed := f.crashed(t)
 	out, err := list(crashed)
 	if writesBack(t, f.root, program) {
-		if err != nil || !strings.Contains(out, "Typed. Start.") {
+		// alpha.695 cannot end the write-ahead log of space.db while its command
+		// reads the file. The command then says that the file is in use.
+		if err == nil != strings.Contains(out, "Typed. Start.") || err != nil && !strings.Contains(out, "database is locked") {
+			t.Fatal(out, err)
+		}
+		_, stop := releasedServe(t, program, crashed)
+		stop()
+		if out, err = list(crashed); err != nil || !strings.Contains(out, "Typed. Start.") {
 			t.Fatal(out, err)
 		}
 	} else if err == nil || !strings.Contains(out, "saved by a newer Colab") || strings.Contains(out, "Start.") {

@@ -1963,7 +1963,9 @@ machine and a power cut. This holds for every commit of `space.db` and of `pages
 - SQLite moves the log into `space.db` every 1,000 pages, and the log keeps at most 4 MiB of its size afterwards. A clean stop
   moves everything and sets the rollback journal again, so one file is left. If somebody still reads just then,
   the log stays and the next start uses it.
-- A release from before the log sets the rollback journal itself when it opens the space to write.
+- A release from before the log sets the rollback journal itself when it opens the space to write. After a
+  crash that left typed text, `0.1.0-alpha.695` refuses a command that only reads, as `database is locked`.
+  Its serve writes the text back when it starts, and then its commands work.
 
 ### The page store (#8101)
 
