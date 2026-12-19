@@ -276,14 +276,20 @@ const failedDraft = (release) =>
 /** All drafts/tags reserve numbers; non-failed allocated ancestors delimit work, published ancestors delimit notes. */
 function ownCutHistory({ releases, product, cut, git, excludeTag = '' }) {
   const { tagPrefix } = releasePolicy(product);
-  const tags = git(['tag', '--list', `${tagPrefix}*`])
-    .trim()
-    .split('\n')
-    .filter(Boolean);
+  // Snapshot each product again on revalidation. Direct commit tags need no
+  // per-release process. Other objects still require Git's exact ^{commit} peel.
+  const tags = git([
+    'tag',
+    '--list',
+    `${tagPrefix}*`,
+    '--format=%(refname:strip=2)%09%(objecttype)%09%(objectname)',
+  ]);
   const allocated = new Map();
-  for (const tag of tags) {
+  for (const row of tags.split('\n').filter(Boolean)) {
+    const [tag, type, object] = row.split('\t');
+    if (!type || !SHA.test(object ?? '')) throw new Error('Invalid product tag evidence.');
     if (productOfTag(tag) === product && tag !== excludeTag)
-      allocated.set(tag, { tag, tagged: true });
+      allocated.set(tag, { tag, tagged: true, commit: type === 'commit' ? object : undefined });
   }
   for (const release of releases) {
     if (productOfTag(release.tag_name) !== product || release.tag_name === excludeTag) continue;
@@ -291,6 +297,7 @@ function ownCutHistory({ releases, product, cut, git, excludeTag = '' }) {
     allocated.set(release.tag_name, {
       tag: release.tag_name,
       tagged: existing?.tagged || !release.draft,
+      commit: existing?.commit,
       sha: release.target_commitish,
       published: !release.draft,
       failed: failedDraft(release),
@@ -325,7 +332,7 @@ function ownCutHistory({ releases, product, cut, git, excludeTag = '' }) {
     // Orphan tags reserve a number but do not establish an allocated release cut.
     if (entry.published === undefined || entry.failed) continue;
     const sha = entry.tagged
-      ? git(['rev-parse', '--verify', `refs/tags/${entry.tag}^{commit}`]).trim()
+      ? (entry.commit ?? git(['rev-parse', '--verify', `refs/tags/${entry.tag}^{commit}`]).trim())
       : entry.sha;
     // Old symbolic-target drafts reserve their numbers without inventing a source boundary.
     if (!SHA.test(sha ?? '')) {

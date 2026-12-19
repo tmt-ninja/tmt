@@ -204,7 +204,10 @@ consistent complete catalogue once, export the tracked tree, fetch its locked Go
 modules, then read the map and Go import closure at that cut. The workflow's single-flight `release-cut` concurrency group serializes
 allocators. One full initial plan is followed by current-product revalidation against
 the captured view plus returned draft creations; the original proposal must match
-exactly. No per-row catalogue read occurs. An exact-ID read still verifies each created draft's
+exactly. Each history check reads tag names, object types and IDs together from Git.
+Direct commit tags supply their own boundary SHA. Annotated tags and other objects
+still require a verified commit peel, as do published tags absent from the listing.
+No per-row catalogue read occurs. An exact-ID read still verifies each created draft's
 persisted identity, target and body before dispatch. Incomplete metadata or history
 fails closed. First releases need a map-owned reviewed bootstrap boundary and seed. Cut, injection and Project evidence share native policy's component-to-product mapping. Notes link exactly the releasable first-parent commits in the published
 ancestor range through the shared component attribution (a non-conventional subject on a
