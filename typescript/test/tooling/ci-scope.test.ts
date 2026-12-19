@@ -4748,7 +4748,7 @@ describe('required CI gate', () => {
     expect(report).toContain('issues: write');
   });
 
-  it('shares the Go CI cache but permits only the main push race job to save', () => {
+  it('shares the Go test cache but permits only the main push race job to save it', () => {
     const ci = readFileSync(new URL('../../../.github/workflows/ci.yml', import.meta.url), 'utf8');
     const go = readFileSync(new URL('../../../.github/workflows/go.yml', import.meta.url), 'utf8');
     for (const workflow of [ci, go]) {
@@ -4775,6 +4775,36 @@ describe('required CI gate', () => {
     expect(writer).toContain(key);
     expect(ci.split(key)).toHaveLength(2);
     expect(go).not.toContain(key);
+  });
+
+  it('shares trimpath packages only between native Linux x64 builds and saves only on main push', () => {
+    const ci = readFileSync(new URL('../../../.github/workflows/ci.yml', import.meta.url), 'utf8');
+    const job = (id: string) => ci.split(`\n  ${id}:\n`)[1]!.split(/\n  [\w-]+:\n/)[0]!;
+    const producer = job('native-process-build');
+    const restore = producer.split(' - &go-native-cache-restore\n')[1]!.split('\n      - ')[0]!;
+    expect(restore).toContain("if: runner.os == 'Linux' && runner.arch == 'X64'");
+    expect(restore).toContain('uses: actions/cache/restore@v4');
+    expect(restore).toContain(
+      "key: go-native-ci-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go/go.mod', 'go/go.sum') }}"
+    );
+    expect(restore).not.toContain('restore-keys');
+    const save = producer.split(' - name: Save Go modules and trimpath build cache\n')[1]!;
+    expect(save).toContain(
+      "if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.go-native-cache.outputs.cache-primary-key != '' && steps.go-native-cache.outputs.cache-hit != 'true'\n        uses: actions/cache/save@v4"
+    );
+    const paths = ['~/go/pkg/mod', '~/.cache/go-build'];
+    for (const step of [restore, save]) {
+      expect(step.split('path: |\n')[1]!.split('\n          key:')[0]!.trim().split(/\s+/)).toEqual(
+        paths
+      );
+    }
+    const key = 'key: ${{ steps.go-native-cache.outputs.cache-primary-key }}';
+    expect(save).toContain(key);
+    expect(ci.split(key)).toHaveLength(2);
+    expect(job('native-runtime-build')).toContain(' - *go-native-cache-restore');
+    expect(ci.split(' - *go-native-cache-restore')).toHaveLength(2);
+    for (const id of ['go-checks', 'go-tests', 'go-race'])
+      expect(job(id)).toContain('go-cache-restore');
   });
 
   it('keeps exact unit consumer selection, source discovery and report verification behind one required context', () => {

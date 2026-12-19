@@ -560,10 +560,12 @@ jobs:
         uses: ./.github/actions/setup-go-toolchain
         with:
           go-mod: go/go.mod
-      - &go-cache-restore
-        name: Restore Go modules and build cache
-        id: go-cache
-        if: runner.os == 'Linux'
+      # The process and runtime builds use -trimpath. The race/test cache
+      # cannot supply their compiled packages, even on an exact hit.
+      - &go-native-cache-restore
+        name: Restore Go modules and trimpath build cache
+        id: go-native-cache
+        if: runner.os == 'Linux' && runner.arch == 'X64'
         uses: actions/cache/restore@v4
         continue-on-error: true
         env:
@@ -572,7 +574,7 @@ jobs:
           path: |
             ~/go/pkg/mod
             ~/.cache/go-build
-          key: go-ci-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go/go.mod', 'go/go.sum') }}
+          key: go-native-ci-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go/go.mod', 'go/go.sum') }}
       - name: Set up Node.js and pnpm test tooling
         uses: ./.github/actions/setup-tooling
       - name: Install test dependencies
@@ -683,6 +685,15 @@ jobs:
           compression-level: 0
           if-no-files-found: error
           retention-days: 1
+      - name: Save Go modules and trimpath build cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.go-native-cache.outputs.cache-primary-key != '' && steps.go-native-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: ${{ steps.go-native-cache.outputs.cache-primary-key }}
 
   native-process-shard-1:
     name: Native process shard 1/3
@@ -924,7 +935,19 @@ jobs:
       - uses: ./.github/actions/setup-go-toolchain
         with:
           go-mod: go/go.mod
-      - *go-cache-restore
+      - &go-cache-restore
+        name: Restore Go modules and build cache
+        id: go-cache
+        if: runner.os == 'Linux'
+        uses: actions/cache/restore@v4
+        continue-on-error: true
+        env:
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: '2'
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-ci-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go/go.mod', 'go/go.sum') }}
       - name: Format, vet every flavour and build
         run: |
           test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
@@ -1288,7 +1311,7 @@ jobs:
         uses: ./.github/actions/setup-go-toolchain
         with:
           go-mod: go/go.mod
-      - *go-cache-restore
+      - *go-native-cache-restore
       - name: Build the reviewed native runtime
         env:
           MACOSX_DEPLOYMENT_TARGET: '11.0'
