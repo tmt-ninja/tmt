@@ -176,11 +176,45 @@ func TestWorkingStatusLineBetweenTools(t *testing.T) {
 	}
 }
 
+func TestWorkingReadPaintsOnlyWithUpdates(t *testing.T) {
+	for _, tc := range []struct {
+		name, script string
+		paint, stop  bool
+	}{
+		{"malformed", `printf '{"name":"Owner"}'`, false, false},
+		{"empty", `printf '{"identities":[]}'`, false, false},
+		{"unsupported", `printf '{"error":{"code":"WORKING_SESSION_ONLY","message":"session required"}}'; exit 1`, false, true},
+		{"update", `printf '%s' '` + Encode(workingAnswer(sceneMember, true, nil, workingEntry("new", "", "New item."))) + `'`, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, board := workingScene(t, nil)
+			job, ok := a.workingReadJob(time.Now())
+			if !ok {
+				t.Fatal("no working read")
+			}
+			event := job.RunRemembered(fakeTMT(t, tc.script), NewReadMemo(), nil)
+			if painted := board.Apply(event); painted != tc.paint {
+				t.Errorf("painted = %t, want %t", painted, tc.paint)
+			}
+			if a.working.reading || a.working.next.IsZero() || a.working.unsupported != tc.stop {
+				t.Fatalf("working read did not finish correctly: %+v", a.working)
+			}
+			want := "w1"
+			if tc.paint {
+				want = "new"
+			}
+			if items := a.working.views[sceneMember].items; len(items) != 1 || items[0].id != want {
+				t.Fatalf("held items = %+v, want %s", items, want)
+			}
+		})
+	}
+}
+
 func TestWorkingReadJobPacesAndStops(t *testing.T) {
 	a, _ := workingScene(t, nil)
 	now := time.Now()
 	job, ok := a.workingReadJob(now)
-	if !ok || job.work == nil {
+	if !ok || job.result == nil {
 		t.Fatal("no read for the open conversation")
 	}
 	if _, again := a.workingReadJob(now); again {

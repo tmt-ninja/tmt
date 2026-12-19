@@ -419,9 +419,12 @@ func (a *boardApp) workingReadJob(now time.Time) (LaneJob, bool) {
 		}
 	}
 	w.reading = true
-	return LaneJob{work: func(core *Core) func(*boardApp) {
+	return LaneJob{result: func(core *Core) BoardEvent {
 		value, err := core.APIWithin("working.read", Obj("identityIds", list, "since", since), 2*time.Second)
-		return func(a *boardApp) {
+		updates := parseWorkingRead(value)
+		// The first chat can start this read just before a burst of
+		// selections. A late reply with no updates only resets the pace.
+		return BoardEvent{unchanged: err != nil || len(updates) == 0, apply: func(a *boardApp) {
 			w := &a.working
 			w.reading, w.next = false, time.Now().Add(workingReadEvery)
 			if err != nil {
@@ -429,8 +432,7 @@ func (a *boardApp) workingReadJob(now time.Time) (LaneJob, bool) {
 				w.unsupported = err.Code == "WORKING_SESSION_ONLY" || err.Code == "API_INPUT_INVALID"
 				return
 			}
-			updates := parseWorkingRead(value)
-			if updates == nil {
+			if len(updates) == 0 {
 				return
 			}
 			if w.views == nil {
@@ -445,7 +447,7 @@ func (a *boardApp) workingReadJob(now time.Time) (LaneJob, bool) {
 				changed := view.merge(update)
 				a.workingChanged(id, view, changed)
 			}
-		}
+		}}
 	}}, true
 }
 
