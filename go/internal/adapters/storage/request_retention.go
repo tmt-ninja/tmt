@@ -40,28 +40,40 @@ func pruneRequests(r records, now uint64) error {
 		return err
 	}
 	const flowHorizon = core.ExchangeFlowMaxWindowMs + core.ExchangeFlowBucketMs
-	if now >= flowHorizon {
-		if _, err := r.exec(`DELETE FROM exchange_flow WHERE rowid IN (
-			SELECT rowid FROM exchange_flow WHERE bucket_start_ms <= ?
-			ORDER BY bucket_start_ms, rowid LIMIT ?)`, now-flowHorizon, cleanupBatchSize); err != nil {
-			return err
-		}
-	}
+	flowCutoff := now - min(now, flowHorizon)
 	settledCutoff := now - min(now, core.MetadataSettlementFloorMs)
+	// Preparing an empty UPDATE or DELETE still compiles its triggers and
+	// foreign-key actions. Probe each deadline index in this writer first.
+	// These are necessary conditions only: the mutations below still own
+	// eligibility, pinning, ordering and the per-table batch limits.
+	var flow, prompts, responses, attempts, checklists bool
+	if err := r.one(`SELECT
+		EXISTS(SELECT 1 FROM exchange_flow WHERE bucket_start_ms <= ?1),
+		EXISTS(SELECT 1 FROM request_attempts WHERE message_text IS NOT NULL AND message_expires_at_ms <= ?2),
+		EXISTS(SELECT 1 FROM request_responses WHERE response_expires_at_ms <= ?2),
+		EXISTS(SELECT 1 FROM request_attempts WHERE retention_expires_at_ms <= ?2),
+		EXISTS(SELECT 1 FROM focus_checklists WHERE state IN ('delivered', 'definitely_unsent') AND created_at_ms <= ?3)`,
+		flowCutoff, now, settledCutoff).Scan(&flow, &prompts, &responses, &attempts, &checklists); err != nil {
+		return err
+	}
 	statements := [...]struct {
+		due   bool
 		query string
 		args  []any
 	}{
-		{`UPDATE request_attempts SET message_text = NULL, message_bytes = NULL
+		{flow && now >= flowHorizon, `DELETE FROM exchange_flow WHERE rowid IN (
+			SELECT rowid FROM exchange_flow WHERE bucket_start_ms <= ?
+			ORDER BY bucket_start_ms, rowid LIMIT ?)`, []any{flowCutoff, cleanupBatchSize}},
+		{prompts, `UPDATE request_attempts SET message_text = NULL, message_bytes = NULL
 			WHERE attempt_id IN (SELECT attempt_id FROM request_attempts
 				WHERE message_text IS NOT NULL AND message_expires_at_ms <= ?
 				ORDER BY message_expires_at_ms, attempt_id LIMIT ?)`, []any{now, cleanupBatchSize}},
-		{`DELETE FROM request_responses WHERE request_id IN (
+		{responses, `DELETE FROM request_responses WHERE request_id IN (
 				SELECT request_id FROM request_responses WHERE response_expires_at_ms <= ?
 					AND NOT EXISTS (SELECT 1 FROM request_attempts a
 						WHERE a.request_id = request_responses.request_id AND a.keep_reply = 1 AND a.keep_removed = 0)
 				ORDER BY response_expires_at_ms, request_id LIMIT ?)`, []any{now, cleanupBatchSize}},
-		{`DELETE FROM request_attempts WHERE attempt_id IN (
+		{attempts, `DELETE FROM request_attempts WHERE attempt_id IN (
 				SELECT attempt_id FROM request_attempts WHERE wait_active = 0
 					AND status IN ('sent', 'queued', 'uncertain', 'definitely_failed')
 					AND settled_at_ms <= ?1 AND retention_expires_at_ms <= ?2
@@ -72,13 +84,16 @@ func pruneRequests(r records, now uint64) error {
 					AND NOT (keep_reply = 1 AND keep_removed = 0 AND kept_capture_sequence IS NOT NULL)
 				ORDER BY retention_expires_at_ms, attempt_id LIMIT ?3)`,
 			[]any{settledCutoff, now, cleanupBatchSize}},
-		{`DELETE FROM focus_checklists WHERE id IN (
+		{checklists, `DELETE FROM focus_checklists WHERE id IN (
 			SELECT id FROM focus_checklists INDEXED BY focus_checklists_settled_cleanup
 			WHERE state IN ('delivered', 'definitely_unsent') AND created_at_ms <= ?
 				AND NOT EXISTS (SELECT 1 FROM focus_items WHERE checklist_id = focus_checklists.id)
 			ORDER BY created_at_ms, id LIMIT ?)`, []any{settledCutoff, cleanupBatchSize}},
 	}
 	for _, step := range statements {
+		if !step.due {
+			continue
+		}
 		if _, err := r.exec(step.query, step.args...); err != nil {
 			return err
 		}

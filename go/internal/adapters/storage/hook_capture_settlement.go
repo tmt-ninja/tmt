@@ -14,21 +14,26 @@ const capturePinned = `(recent_responses.kept_owner_identity_id IS NOT NULL OR E
 // removing expired links, then drops old batches only after their last link.
 func pruneCaptureTimeline(r records, id core.IdentityID, now uint64) error {
 	cutoff := now - min(now, responseTimelineRetentionMs)
-	queries := [...]string{
-		`INSERT INTO capture_floor(identity_id,through_sequence)
-			SELECT identity_id,MAX(sequence) FROM capture_entries
-			WHERE identity_id=?1 AND created_ms<=?2 GROUP BY identity_id
-			ON CONFLICT(identity_id) DO UPDATE SET through_sequence=MAX(through_sequence,excluded.through_sequence)`,
-		`DELETE FROM capture_entries WHERE identity_id=?1 AND created_ms<=?2`,
-		`DELETE FROM capture_batches WHERE identity_id=?1 AND created_ms<=?2
-			AND NOT EXISTS(SELECT 1 FROM capture_entries WHERE batch_id=capture_batches.id)`,
+	// Read the floor from the expiry index before preparing either write.
+	// Old empty batches can still be due even when there are no old entries.
+	var through int64
+	err := r.one(`SELECT MAX(sequence) FROM capture_entries INDEXED BY capture_entries_expiry
+		WHERE identity_id=?1 AND created_ms<=?2 GROUP BY identity_id`, id, cutoff).Scan(&through)
+	if err != nil && !isNoRows(err) {
+		return err
 	}
-	for _, query := range queries {
-		if _, err := r.exec(query, id, cutoff); err != nil {
+	if err == nil {
+		if _, err := r.exec(`INSERT INTO capture_floor(identity_id,through_sequence) VALUES(?,?)
+			ON CONFLICT(identity_id) DO UPDATE SET through_sequence=MAX(through_sequence,excluded.through_sequence)`, id, through); err != nil {
+			return err
+		}
+		if _, err := r.exec("DELETE FROM capture_entries WHERE identity_id=? AND created_ms<=?", id, cutoff); err != nil {
 			return err
 		}
 	}
-	return nil
+	_, err = r.exec(`DELETE FROM capture_batches WHERE identity_id=?1 AND created_ms<=?2
+		AND NOT EXISTS(SELECT 1 FROM capture_entries WHERE batch_id=capture_batches.id)`, id, cutoff)
+	return err
 }
 
 func pruneHookResponses(r records, id core.IdentityID, now uint64) error {
