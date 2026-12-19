@@ -1,6 +1,6 @@
 // Standalone Linux CI check. Only Docker's fresh, disposable volume is ever mounted.
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { basename, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
@@ -82,12 +82,38 @@ function crashRemote() {
     `
   );
   assert.equal(cli('remote', 'status').running, false);
-  // Docker's last health result may predate the crash. Probe the live owner now.
+  probeOwner();
+}
+
+// Docker's last health result may predate the failure. Probe the live owner now.
+function probeOwner() {
   const [kind, ...probe] = JSON.parse(
     docker('inspect', '--format', '{{json .Config.Healthcheck.Test}}', container)
   );
   assert.equal(kind, 'CMD');
   docker('exec', container, ...probe);
+}
+
+function rejectSecondOwner() {
+  const owner = state();
+  const contender = docker('create', '--network', 'none', '--mount', mount(), image);
+  try {
+    docker('start', contender);
+    // Check the container's exit code independently of the Docker client's.
+    assert.equal(docker('wait', contender), '1');
+    const logs = spawnSync('docker', ['logs', contender], { encoding: 'utf8', timeout: 60_000 });
+    if (logs.error) throw logs.error;
+    assert.equal(logs.status, 0);
+    assert(!logs.stdout, 'Second owner emitted unexpected stdout');
+    assert.equal(JSON.parse(logs.stderr).code, 'COLAB_ALREADY_SERVING');
+  } finally {
+    removeContainer(contender);
+  }
+  const current = state();
+  assert.equal(current.Running, true);
+  assert.equal(current.Pid, owner.Pid);
+  assert.equal(current.StartedAt, owner.StartedAt);
+  probeOwner();
 }
 
 function stop() {
@@ -96,10 +122,10 @@ function stop() {
   removeContainer();
 }
 
-function removeContainer() {
-  docker('rm', '-f', container);
-  assert.equal(docker('ps', '-aq', '--filter', `id=${container}`), '');
-  container = undefined;
+function removeContainer(id = container) {
+  docker('rm', '-f', id);
+  assert.equal(docker('ps', '-aq', '--filter', `id=${id}`), '');
+  if (id === container) container = undefined;
 }
 
 function crash() {
@@ -161,42 +187,43 @@ try {
     assert.match(page.revision, /^v1:/);
     return { revision: page.revision, blocks: page.blocks };
   };
-  function append(text) {
+  function append(text, previous) {
     const edit = colab('block', 'insert', pageId, '--type', 'paragraph', '--text', text);
     assert.equal(edit.changed, true);
     const page = read();
     assert.equal(page.revision, edit.revision);
     assert.equal(page.blocks[edit.blockIds[0]].text.s, text);
+    if (previous) {
+      assert.notEqual(page.revision, previous.revision);
+      for (const [id, block] of Object.entries(previous.blocks)) {
+        assert.deepEqual(page.blocks[id], block);
+      }
+    }
     return page;
   }
 
-  const first = append('Before crash');
+  const before = append('Before contention');
+  rejectSecondOwner();
+  assert.deepEqual(read(), before);
+  const first = append('Before crash', before);
   crash();
   await start();
   assert.deepEqual(read(), first);
-  const second = append('After restart');
-  assert.notEqual(second.revision, first.revision);
-  for (const id of Object.keys(first.blocks)) {
-    assert.equal(second.blocks[id].text?.s, first.blocks[id].text?.s);
-  }
+  const second = append('After restart', first);
   crash();
   evictView(pageId);
   const machine = await start();
   assert.deepEqual(read(), second);
-  const replayed = append('After replay');
+  const replayed = append('After replay', second);
 
   crashRemote();
   assert.deepEqual(read(), replayed);
-  const offline = append('While Remote was down');
-  assert.notEqual(offline.revision, replayed.revision);
-  for (const [id, block] of Object.entries(replayed.blocks)) {
-    assert.deepEqual(offline.blocks[id], block);
-  }
+  const offline = append('While Remote was down', replayed);
   assert.equal(cli('remote', 'status').running, false);
   stop();
   assert.equal(await start(), machine);
   assert.deepEqual(read(), offline);
-  append('After Remote recovery');
+  append('After Remote recovery', offline);
   stop();
 } finally {
   if (container) removeContainer();
@@ -207,4 +234,5 @@ try {
   if (imageIds()) docker('image', 'rm', image);
   assert.equal(imageIds(), '');
 }
+console.log('Colab refused a second owner and retained edits on the original volume.');
 console.log('Colab recovered after replacement, cold replay and a Remote-only crash.');
