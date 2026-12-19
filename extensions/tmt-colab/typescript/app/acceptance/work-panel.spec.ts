@@ -550,6 +550,12 @@ test('CLI work fields and to-do numbers appear on the owner page', async () => {
     await expect(page.getByRole('banner').locator('.tmt-ui-shell-pill-ticket')).toHaveCount(0);
     // Scrolled under the bar, the heading hands the bar its number; the heading keeps it. This page
     // is short, so a wide window 200px tall makes it scroll.
+    // The blocks and the related pages arrive after the heading. Until both are there, the end of
+    // the page is too near the top for the heading to leave the window (#8189).
+    await expect(
+      page.locator('[data-block-id]').filter({ hasText: 'Publish the release' }),
+    ).toBeVisible();
+    await expect(page.locator('.related-pages')).toBeVisible();
     const size = page.viewportSize()!;
     await page.setViewportSize({ width: size.width, height: 200 });
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
