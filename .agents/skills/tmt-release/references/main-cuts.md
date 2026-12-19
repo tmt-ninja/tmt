@@ -366,6 +366,8 @@ A live cut with proposed products dispatches one shared Linux browser run on mai
 before drafting. It reads back the returned run ID and refuses a changed SHA.
 The gate matches the release input in the run title, workflow, event, main branch
 and exact draft SHA. Push and ordinary manual runs cannot satisfy it.
+Early and dry migration checks load the release-cut parser from the frozen workspace.
+Decide runs `colab` and `finish` with pinned Node and checked-in scripts alone.
 Upgrade proof overlaps the browser run. Decide always reads the Colab verdict, even
 after a long upgrade. Only pending waits are bounded to 30 minutes from early-gate
 completion. Missing, mismatched, failed or still-pending evidence at that decision

@@ -57,6 +57,16 @@ export function attributeCutCommits(
   product: string,
   workspace?: ReleaseWorkspace
 ): CutCommit[];
+export function releaseCommits(
+  input: {
+    from: string;
+    to: string;
+    product: string;
+    map: ComponentMap;
+    workspace?: ReleaseWorkspace;
+  },
+  readGit: (args: string[]) => string
+): { sha: string; subject: string; body: string; breaking: boolean }[];
 export function nextAlphaVersion(version: string): string;
 export function renderCutNotes(input: {
   commits: CutCommit[];

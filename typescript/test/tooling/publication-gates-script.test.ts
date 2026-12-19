@@ -31,12 +31,17 @@ const PRICING_SOURCE = 'extensions/tmt-digest/pricing/pricing-v2.json';
 
 let root: string;
 let predecessorScript: string;
+let decisionScript: string;
 const publishedRepositories = new Map<string, { root: string; previous: string }>();
 beforeAll(() => {
   root = mkdtempSync(path.join(os.tmpdir(), 'publication-gates-'));
   // The executable is immutable; each scenario still owns its state and call log.
   writeExecutable(path.join(root, 'gh'), FAKE_GH, 0o755);
   writeExecutable(path.join(root, 'go'), FIXTURE_GO);
+  // Decide has no workspace install. Exercise its commands from an isolated script tree.
+  const decision = path.join(root, 'decision/typescript/scripts');
+  cpSync(path.join(repositoryRoot, 'typescript/scripts'), decision, { recursive: true });
+  decisionScript = realpathSync(path.join(decision, 'publication-gates.mjs'));
   // Real gate code; only private registry data is synthetic, as in release-predecessor.test.ts.
   const tooling = path.join(root, 'synthetic/typescript');
   cpSync(path.join(repositoryRoot, 'typescript/scripts'), path.join(tooling, 'scripts'), {
@@ -417,7 +422,10 @@ function scenario(options: Scenario = {}) {
   writeFileSync(output, '');
   writeFileSync(summary, '');
   const run = (args: string[], environment: NodeJS.ProcessEnv = process.env) => {
-    const entry = digestScript ?? (options.predecessor ? predecessorScript : script);
+    const entry =
+      args[0] === 'colab' || args[0] === 'finish'
+        ? decisionScript
+        : (digestScript ?? (options.predecessor ? predecessorScript : script));
     const evidence = args[0] === 'finish' && !args.includes('--sha') ? ['--sha', candidate] : [];
     const result = spawnSync(process.execPath, [entry, ...args, ...evidence], {
       cwd: repo,

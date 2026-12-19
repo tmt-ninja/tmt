@@ -762,6 +762,9 @@ describe('the Colab alpha gate (#6938 CI step 1)', () => {
     const timeout = Number(/^ {4}timeout-minutes: (\d+)$/m.exec(finish)?.[1]);
     expect(timeout * 60_000).toBeGreaterThanOrEqual(COLAB_WAIT_MS + 10 * 60_000);
     expect(finish).toContain('needs: [gates, upgrade]');
+    expect(finish).toContain('uses: ./.github/actions/setup-node-toolchain');
+    expect(finish).toContain('node-version: 26.15.1');
+    expect(finish).not.toMatch(/setup-tooling|pnpm install/);
     expect(finish).toContain("needs.gates.outputs.held == ''");
     expect(finish).toContain('      actions: read\n');
     expect(finish).not.toContain('actions: write');

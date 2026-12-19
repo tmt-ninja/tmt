@@ -42,12 +42,6 @@ import {
 import { readReleaseSourceAtRef } from './release-source-at-ref.mjs';
 import { componentOfProduct, productOfTag } from './native-release-policy.mjs';
 import { reconcilePublishedTags } from './release-tag-refs.mjs';
-import {
-  attributeCutCommits,
-  parseReleaseCommits,
-  readCutRange,
-  releaseCutHistory,
-} from './release-cut.mjs';
 import { BUNDLE_ASSET, FAILURE_ASSET, HOLD_ASSET } from './plan-release-builds.mjs';
 import { clearHold, ghApi, readHold, recordHold } from './release-draft-assets.mjs';
 import {
@@ -417,19 +411,9 @@ function fileCount(sha, file, historical) {
   return result.status === 0 ? countMigrations(result.stdout) : 0;
 }
 
-/** Publication sees the same cut range, additive consumers and nested breaks as the notes. */
-export function releaseCommits({ from, to, product, map, workspace }, readGit = git) {
-  return attributeCutCommits(readCutRange(readGit, from, to), map, product, workspace).map(
-    (commit) => ({
-      sha: commit.sha,
-      subject: commit.message.split('\n')[0],
-      body: commit.message,
-      breaking: parseReleaseCommits([commit]).some((parsed) => parsed.notes.length > 0),
-    })
-  );
-}
-
-function earlyChecks({ product, tag, release, releases, repository }) {
+async function earlyChecks({ product, tag, release, releases, repository }) {
+  // Only early and dry gates need the conventional commit parser and cut history.
+  const { releaseCommits, releaseCutHistory } = await import('./release-cut.mjs');
   // Freeze metadata once, then import only its missing published refs before
   // declaration ancestry caches or migration history can observe stale tags.
   reconcilePublishedTags(
@@ -511,13 +495,16 @@ function earlyChecks({ product, tag, release, releases, repository }) {
         files: component.migrations,
         counts: count(sha),
         previous: { tag: previousCut.tag, counts: count(previousSha) },
-        commits: releaseCommits({
-          from: previousSha,
-          to: sha,
-          product,
-          map,
-          workspace,
-        }),
+        commits: releaseCommits(
+          {
+            from: previousSha,
+            to: sha,
+            product,
+            map,
+            workspace,
+          },
+          git
+        ),
         alpha,
       });
     },
@@ -551,7 +538,7 @@ function report(environment, text) {
   if (environment.GITHUB_STEP_SUMMARY) appendFileSync(environment.GITHUB_STEP_SUMMARY, text);
 }
 
-function main(argv, environment) {
+async function main(argv, environment) {
   const [command, ...rest] = argv;
   const { values } = parseArgs({
     args: rest,
@@ -583,7 +570,7 @@ function main(argv, environment) {
     if (values.product === 'digest') ghApi({ repository }).readPricing(values.sha);
     const { held, results } = runGates({
       order: values['on-main'] ? EARLY_GATES : EARLY_GATES.filter((gate) => gate !== 'commit'),
-      checks: earlyChecks({
+      checks: await earlyChecks({
         product: values.product,
         tag: values.tag,
         release: { target_commitish: values.sha },
@@ -684,7 +671,7 @@ function main(argv, environment) {
     }
     const { held, results } = runGates({
       order: EARLY_GATES,
-      checks: earlyChecks({
+      checks: await earlyChecks({
         product: values.product,
         tag: values.tag,
         release,
@@ -738,7 +725,7 @@ function main(argv, environment) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   try {
-    main(process.argv.slice(2), process.env);
+    await main(process.argv.slice(2), process.env);
   } catch (error) {
     process.stderr.write(`${error.message}\n`);
     process.exitCode = 1;
