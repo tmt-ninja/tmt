@@ -10,6 +10,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
@@ -21,6 +22,7 @@ func registerUninstallEntryGrammar() {
 }
 
 func (app application) runUninstall(ctx context.Context, inv invocation, root home.Root, userHome string, stdout, stderr io.Writer) int {
+	invoke.PinCore()
 	fail := func(code, message, suggestion string) int {
 		return publish(stdout, stderr, &output.Failure{Code: code, Message: message, Suggestion: suggestion, Status: 1}, inv.json)
 	}

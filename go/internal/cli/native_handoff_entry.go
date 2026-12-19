@@ -13,6 +13,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
@@ -56,6 +57,7 @@ type nativeHandoffResult struct {
 }
 
 func (app application) runNativeHandoff(ctx context.Context, inv invocation, stdout, stderr io.Writer) int {
+	invoke.PinCore()
 	if flavor.Trial {
 		return publish(stdout, stderr, bindingFailure("NATIVE_INSTALL_TRIAL_REFUSED", install.ErrTrialInstallation.Error(), 1), inv.json)
 	}

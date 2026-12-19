@@ -23,9 +23,9 @@ type Observers struct {
 	consents []Consent
 }
 
-// ReadObservers enables observation only outside a hook invocation. Failure
+// readObservers enables observation only outside a hook invocation. Failure
 // to read consent leaves the command's work and output unaffected.
-func ReadObservers(root home.Root, coreExecutable string) Observers {
+func readObservers(root home.Root, resolveCore func() (string, error)) Observers {
 	if _, nested := invoke.LookupEnv(deliveryMarker); nested {
 		return Observers{}
 	}
@@ -36,6 +36,13 @@ func ReadObservers(root home.Root, coreExecutable string) Observers {
 	consents = slices.DeleteFunc(consents, func(consent Consent) bool {
 		return !slices.Contains(consent.Capabilities, LifecycleCapability)
 	})
+	if len(consents) == 0 {
+		return Observers{}
+	}
+	coreExecutable, err := resolveCore()
+	if err != nil {
+		return Observers{}
+	}
 	return Observers{root: root, core: coreExecutable, consents: consents}
 }
 
