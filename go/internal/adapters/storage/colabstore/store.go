@@ -80,13 +80,11 @@ func openStore(ctx context.Context, path string, write, upgrade bool, warn func(
 		return nil, err
 	}
 	if upgrade {
-		if err := forceDeleteJournal(ctx, db); err != nil {
-			return nil, err
-		}
 		if err := migrate(ctx, db, path); err != nil {
 			return nil, err
 		}
 		// All are optional: without them the space works, only slower or larger.
+		// The log comes last, so a refused migration leaves the file as it was.
 		if err := addPageViews(ctx, db); err != nil && warn != nil {
 			warn(err)
 		}
@@ -96,11 +94,14 @@ func openStore(ctx context.Context, path string, write, upgrade bool, warn func(
 		if err := enableIncremental(ctx, db); err != nil && warn != nil {
 			warn(err)
 		}
+		if err := useLog(ctx, db); err != nil && warn != nil {
+			warn(err)
+		}
 	} else if write && version < SchemaVersion {
 		return nil, &SchemaError{Version: version}
 	}
 	success = true
-	return &Store{db: db, path: path, now: time.Now}, nil
+	return &Store{db: db, path: path, writes: write, now: time.Now}, nil
 }
 
 // existingDatabase only inspects the path. Opening an extra raw descriptor

@@ -73,3 +73,4 @@ run TestPowerCutReplay 9m > "$work/replay.txt" 2>&1 || {
   exit 1
 }
 grep 'power cuts over' "$work/replay.txt"
+run TestCommandTime 2m

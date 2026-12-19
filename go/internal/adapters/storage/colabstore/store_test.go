@@ -252,7 +252,8 @@ func TestLegacyConversionReclaimsSpaceWithoutSchemaBackup(t *testing.T) {
 		t.Fatal(err)
 	}
 	openAndClose(t, root)
-	if !bytes.Equal(after, storeBytes(t, path)) || len(schemaBackups(path)) != 0 {
+	// Turning the log on and off again counts in SQLite's header of 100 bytes.
+	if !bytes.Equal(after[100:], storeBytes(t, path)[100:]) || len(schemaBackups(path)) != 0 {
 		t.Fatal("reopening current store changed bytes or created backup")
 	}
 }

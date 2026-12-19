@@ -348,3 +348,35 @@ func TestTheReleasedBuildNeverShowsOlderText(t *testing.T) {
 		t.Fatal(out, err)
 	}
 }
+
+// The released build has no write-ahead log for space.db. It opens the file
+// while that log is in use, and after a crash it takes over what the log has.
+func TestTheReleasedBuildTakesOverTheLog(t *testing.T) {
+	program := releasedBinary(t)
+	f := typedFixture(t)
+	crashed := f.crashed(t)
+	if info, err := os.Stat(filepath.Join(crashed, "colab", "space.db-wal")); err != nil || info.Size() == 0 {
+		t.Fatal("the page is not only in the log", err)
+	}
+	insert := func(root string) {
+		t.Helper()
+		released(t, program, root, "block", "insert", id(1), "--type", "paragraph", "--text", "from the release", "--json")
+	}
+	insert(crashed)
+	f.halt(t)
+	insert(f.root)
+	for _, root := range []string{crashed, f.root} {
+		if files, err := filepath.Glob(filepath.Join(root, "colab", "space.db*")); err != nil || len(files) != 1 {
+			t.Error(files, err)
+		}
+		exe, err := os.Executable()
+		must(t, err)
+		next := serveAt(t, root, exe, "")
+		v, err := next.owner.Read(t.Context(), id(1))
+		must(t, err)
+		if blocks := v.Content["blocks"].(object); len(blocks) != 2 {
+			t.Errorf("%d blocks after the release added one to one", len(blocks))
+		}
+		next.halt(t)
+	}
+}

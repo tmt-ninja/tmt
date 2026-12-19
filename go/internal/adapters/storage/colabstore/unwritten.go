@@ -24,41 +24,22 @@ var ErrBehind = errors.New("the page has newer content in space.db")
 // MarkUnwritten says that the page store is about to take a change that is not
 // here. content is the content revision that it followed last.
 func (s *Store) MarkUnwritten(ctx context.Context, key *Keyring, page, content string) error {
-	return s.onDisk(ctx, func(tx *sql.Tx) error {
-		a, err := writablePage(ctx, tx, key, page)
-		if err != nil {
-			return err
-		}
-		if now, err := contentRevision(ctx, tx, a); err != nil || now != content {
-			return errors.Join(err, ErrBehind)
-		}
-		if _, err = tx.ExecContext(ctx, unwrittenSQL); err != nil {
-			return err
-		}
-		return setUnwritten(ctx, tx, page, true)
-	})
-}
-
-// onDisk returns once the disk has the transaction. Other commits here may be
-// undone by a power cut: the folder is not flushed after the journal left it,
-// and a Mac's disk may still hold them in its cache. The text that a mark
-// announces survives one, so a mark that did not would let older text win.
-func (s *Store) onDisk(ctx context.Context, do func(*sql.Tx) error) error {
-	conn, err := s.db.Conn(ctx)
-	if err != nil {
-		return err
-	}
-	defer conn.Close()
-	if _, err = conn.ExecContext(ctx, "PRAGMA synchronous=EXTRA; PRAGMA fullfsync=ON"); err != nil {
-		return err
-	}
-	defer conn.ExecContext(context.WithoutCancel(ctx), "PRAGMA synchronous=FULL; PRAGMA fullfsync=OFF")
-	tx, err := conn.BeginTx(ctx, nil)
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if err = do(tx); err != nil {
+	a, err := writablePage(ctx, tx, key, page)
+	if err != nil {
+		return err
+	}
+	if now, err := contentRevision(ctx, tx, a); err != nil || now != content {
+		return errors.Join(err, ErrBehind)
+	}
+	if _, err = tx.ExecContext(ctx, unwrittenSQL); err != nil {
+		return err
+	}
+	if err = setUnwritten(ctx, tx, page, true); err != nil {
 		return err
 	}
 	return tx.Commit()

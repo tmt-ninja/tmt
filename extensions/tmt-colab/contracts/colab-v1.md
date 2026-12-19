@@ -793,8 +793,9 @@ on process exit. Check Remote separately with `docker exec colab tmt remote stat
 
 **The volume holds the keys beside the store** (#8228). Colab keeps its existing sealing,
 but a volume copy includes the keys needed to read the data. Encrypt the host storage and
-backups. Mount the whole volume, including `data/colab/owner.key`, `space.db`, its journal
-files and Remote state. Back up the stopped volume with ownership and permissions intact.
+backups. Mount the whole volume, including `data/colab/owner.key`, `space.db` with `space.db-wal` and
+`space.db-shm`, and Remote state. Back up the stopped volume with ownership and permissions intact.
+[Those files belong together](#what-is-on-the-disk).
 To replace the container, run `docker stop -t 90 colab` and `docker rm colab`, then repeat
 the run command with the same named volume. A fresh volume creates a different space.
 
@@ -1947,6 +1948,22 @@ one. Any other store or lock MUST keep all of this.
 The lock is a file lock. A data folder therefore belongs on a local disk, for one serve at a time. Network
 file systems are untested and not supported.
 
+#### What is on the disk
+
+**Stored** means that the disk has it: what Colab answered as saved survives a crash of the process, of the
+machine and a power cut. This holds for every commit of `space.db` and of `pages.db`.
+
+- While a serve or a command writes, `space.db` has a write-ahead log, with `synchronous=EXTRA` (which is
+  `FULL` for a log), `fullfsync=ON` and `checkpoint_fullfsync=ON`. If the log cannot be turned on, the rollback
+  journal keeps the same promise with the same settings, only slower.
+- **`space.db-wal` and `space.db-shm` are then part of the store.** The log can hold the newest changes, so a
+  copy of `space.db` alone can miss them, and a log beside another `space.db` damages it. A copy MUST use
+  SQLite's online backup, as the one before a migration does, or be made of the whole folder while Colab is stopped.
+- SQLite moves the log into `space.db` every 1,000 pages, and the log keeps at most 4 MiB of its size afterwards. A clean stop
+  moves everything and sets the rollback journal again, so one file is left. If somebody still reads just then,
+  the log stays and the next start uses it.
+- A release from before the log sets the rollback journal itself when it opens the space to write.
+
 ### The page store (#8101)
 
 **Off for everyone.** Only tests turn the page store on, until `tmt colab backup` exists and names its key.
@@ -1971,8 +1988,7 @@ followed again in that process, and the difference is reported without any conte
 - **The mark.** Before the first such change of a page is stored, `space.db` gets a row for the page in
   `unwritten_pages` and its version becomes 31, one above the schema's. Writing back removes the row in
   the same transaction, and the last one makes the version 30 again. A row therefore may stand without
-  text behind it, but text never without a row: this one transaction waits until the disk has it, as each
-  change of a page does (`synchronous=EXTRA`, `fullfsync=ON`).
+  text behind it, but text never without a row.
 - **An older release** refuses `space.db` at version 31, so it never shows or overwrites older text. After
   a serve stopped, or once the newer release has started again, the older one opens the space as before.
 - **A content write** to a marked page that did not write back first is refused in its own transaction
@@ -7042,8 +7058,8 @@ Nothing was changed.", with the hint "Free disk space or fix the permissions of 
 A copy is store data (it holds epoch secrets) and stays in the private data root. Recovery is manual:
 when a store is newer than this build, the `COLAB_STORE_NEWER` refusal names the newest copy at a schema
 this build supports, "This space was saved by a newer Colab. Run tmt upgrade to open it. To stay on
-this version instead, stop Colab and replace space.db with the backup from before that update
-(<path>); changes made since then are lost.", and is unchanged when there is none. No command restores a copy.
+this version instead, stop Colab, delete space.db-wal and space.db-shm if they exist, and replace space.db with the backup
+from before that update (<path>); changes made since then are lost.", and is unchanged when there is none. No command restores a copy.
 
 After schema migrations commit, `Store::open` separately converts a store to SQLite
 `auto_vacuum=INCREMENTAL` with `VACUUM` outside any transaction. This physical conversion

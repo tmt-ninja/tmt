@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
@@ -45,9 +46,8 @@ func powerCutPath(t *testing.T, name string) string {
 }
 
 // TestPowerCutWrites types, writes back, edits from commands and removes old
-// trash. After what the page store confirmed it marks the device's log: from
-// there on that may not be lost. An edit from a command has no mark of its own.
-// It is a commit of space.db alone, which the disk keeps with the next change.
+// trash. After each step it marks the device's log: from there on the step may
+// not be lost, whichever of the two stores has it.
 func TestPowerCutWrites(t *testing.T) {
 	root := filepath.Join(powerCutPath(t, "MOUNT"), "data")
 	check(t, os.Mkdir(root, 0o700))
@@ -63,14 +63,12 @@ func TestPowerCutWrites(t *testing.T) {
 	confirm := func() {
 		check(t, tool(home, "dmsetup", "message", powerCutPath(t, "DEVICE"), "0", "mark", strconv.Itoa(len(texts)-1)))
 	}
+	confirm()
 	tidy := time.Now()
 	for n := range powerCutSteps {
 		switch {
 		case n%10 == 4:
 			check(t, f.WriteBack(t.Context(), id(typedPage)))
-			texts = append(texts, f.text)
-			confirm()
-			continue
 		case n%20 == 9: // a command, which reads the page first
 			v, err := f.Read(t.Context(), id(typedPage))
 			check(t, err)
@@ -94,11 +92,9 @@ func TestPowerCutWrites(t *testing.T) {
 			f.join() // a writer is forgotten after thirty days
 		default:
 			f.typed(fmt.Sprintf("%d ", n))
-			texts = append(texts, f.text)
-			confirm()
-			continue
 		}
 		texts = append(texts, f.text)
+		confirm()
 	}
 	raw, err := json.Marshal(texts)
 	check(t, err)
@@ -130,8 +126,7 @@ func TestPowerCutReplay(t *testing.T) {
 		cuts++
 		if !t.Run(fmt.Sprintf("entry %d after step %d", entry, confirmed), func(t *testing.T) {
 			got := afterPowerCut(t, disk)
-			// At most one step without a mark lies before the next one.
-			if !slices.Contains(texts[confirmed:min(confirmed+3, len(texts))], got) {
+			if !slices.Contains(texts[confirmed:min(confirmed+2, len(texts))], got) {
 				t.Errorf("the page reads %.200q, confirmed was %.200q", got, texts[confirmed])
 			}
 		}) {
@@ -276,4 +271,24 @@ func replayWrites(log io.ReaderAt, each func(int, loggedWrite) error) error {
 		}
 	}
 	return nil
+}
+
+// TestCommandTime says what one command waits for, on the runner's own disk.
+func TestCommandTime(t *testing.T) {
+	f := newTypist(t)
+	var took []time.Duration
+	for n := range 120 {
+		v, err := f.Read(t.Context(), id(typedPage))
+		check(t, err)
+		p, err := f.PrepareContent(t.Context(), v, f.local, colabmodel.NewGeneratedID(), colabdecoder.ContentEdit{Structured: Object{"kind": "blocks", "action": "block.batch",
+			"body":        Object{"ops": []any{Object{"op": "text", "id": id(firstBlock), "set": fmt.Sprint("Edit ", n), "base": blockText(t, v)}}},
+			"attribution": Object{"writerId": f.local.ID, "timeMs": json.Number("1")}}})
+		check(t, err)
+		start := time.Now()
+		_, _, err = f.Commit(t.Context(), p)
+		took = append(took, time.Since(start))
+		check(t, err)
+	}
+	slices.Sort(took)
+	t.Logf("one command's commit: median %v, p95 %v, most %v", took[60], took[114], took[119])
 }
