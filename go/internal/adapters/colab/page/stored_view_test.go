@@ -274,19 +274,33 @@ func TestABaselineShowsTheTextAndTitleItNames(t *testing.T) {
 }
 
 // Another build of the program may decode the same bytes differently.
+// Two releases can have the same size, and a restored file its old time.
 func TestACopyMadeByAnotherProgramIsNotUsed(t *testing.T) {
 	f := setup(t)
-	f.restarted(t).read(t)
 	exe, err := os.Executable()
 	check(t, err)
-	link := filepath.Join(t.TempDir(), "colab")
-	raw, err := os.ReadFile(exe)
-	check(t, err)
-	check(t, os.WriteFile(link, raw, 0o700))
-	check(t, os.Chtimes(link, time.Unix(1, 0), time.Unix(1, 0)))
-	other := f.restarted(t)
-	other.Decoder, err = colabdecoder.NewOwner(link)
-	check(t, err)
+	dir := t.TempDir()
+	program := func(name, build string) string {
+		path := filepath.Join(dir, name)
+		check(t, os.WriteFile(path, []byte("#!/bin/sh\nexec '"+exe+"' \"$@\" # "+build+"\n"), 0o700))
+		check(t, os.Chtimes(path, time.Unix(1, 0), time.Unix(1, 0)))
+		return path
+	}
+	started := func(path string) *fixture {
+		other := f.restarted(t)
+		other.Decoder, err = colabdecoder.NewOwner(path)
+		check(t, err)
+		return other
+	}
+	one, two := program("one", "681"), program("two", "682")
+	started(one).read(t)
+	if !started(one).answersWithoutAChild(t) {
+		t.Fatal("the same program did not use its copy")
+	}
+	if !started(program("moved", "681")).answersWithoutAChild(t) {
+		t.Error("the same program at another place did not use its copy")
+	}
+	other := started(two)
 	if other.answersWithoutAChild(t) {
 		t.Error("another program's copy was used")
 	}

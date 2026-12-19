@@ -49,17 +49,19 @@ func BenchmarkPagePath(b *testing.B) {
 	for _, spec := range benchPages {
 		b.Run(spec.name, func(b *testing.B) {
 			fixture := benchFixture(b, spec)
-			for _, op := range []struct {
-				name string
-				run  func(*testing.B, *benchServe)
-			}{
-				{"size", benchSize}, {"fold", benchFold}, {"restart", benchRestart}, {"read", benchRead}, {"open", benchOpen}, {"edit", benchEdit},
-				{"answer", benchAnswer}, {"images", benchImageChecks},
-			} {
+			for _, op := range benchOperations {
 				b.Run(op.name, func(b *testing.B) { op.run(b, openBench(b, fixture)) })
 			}
 		})
 	}
+}
+
+var benchOperations = []struct {
+	name string
+	run  func(*testing.B, *benchServe)
+}{
+	{"size", benchSize}, {"fold", benchFold}, {"restart", benchRestart}, {"read", benchRead}, {"open", benchOpen}, {"edit", benchEdit},
+	{"answer", benchAnswer}, {"images", benchImageChecks},
 }
 
 // benchServe is one private serve over a copy of the fixture.
@@ -254,9 +256,15 @@ func benchSize(b *testing.B, s *benchServe) {
 	must(b, err)
 	file, _, err := s.owner.Store.DatabaseBytes(b.Context())
 	must(b, err)
+	db, err := sql.Open("sqlite", filepath.Join(s.root, "colab", "space.db"))
+	must(b, err)
+	defer db.Close()
+	var records int
+	must(b, db.QueryRowContext(b.Context(), "SELECT count(*) FROM receipts WHERE page=?", id(1)).Scan(&records))
 	for b.Loop() {
 	}
 	b.ReportMetric(0, "ns/op")
+	b.ReportMetric(float64(records), "records")
 	b.ReportMetric(float64(usage.StateBytes), "stored-B")
 	b.ReportMetric(float64(len(raw)), "live-B")
 	b.ReportMetric(float64(usage.StateBytes)/float64(len(raw)), "stored/live")
@@ -388,19 +396,30 @@ func benchFixture(b *testing.B, spec benchPage) string {
 	work, err := os.MkdirTemp("/tmp", "cb-")
 	must(b, err)
 	defer os.RemoveAll(work)
+	buildBench(b, work, func(b *testing.B, s *benchServe) {
+		s.manage(b, "page.create", object{"pageId": id(1), "title": "Path", "pageType": "blocks", "source": ""})
+		s.fill(b, spec)
+	})
+	copyRoot(b, work, root)
+	return root
+}
+
+// buildBench fills a new space in a sub-benchmark of its own, which closes the
+// serve. A -bench pattern that leaves out "build" would keep an empty page.
+func buildBench(b *testing.B, work string, fill func(*testing.B, *benchServe)) {
+	b.Helper()
+	built := false
 	b.Run("build", func(b *testing.B) {
 		s := serveBench(b, work)
 		s.register(b, 4)
-		s.manage(b, "page.create", object{"pageId": id(1), "title": "Path", "pageType": "blocks", "source": ""})
-		s.fill(b, spec)
+		fill(b, s)
+		built = true
 		for b.Loop() {
 		}
 	})
-	if b.Failed() {
-		b.FailNow()
+	if !built {
+		b.Fatal("the pages are not built: include build in the -bench pattern")
 	}
-	copyRoot(b, work, root)
-	return root
 }
 
 // copyRoot copies a closed serve's private files, not its sockets.
