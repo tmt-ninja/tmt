@@ -403,7 +403,7 @@ export function ShareDialog({
                         ? 'Stop access through existing links?'
                         : 'Allow access by link?',
                     mode === 'public'
-                      ? `This shares ${view.page.history === 'shared' ? 'recent history too, including deleted text, snapshots, comments and replies' : 'the page as it is now and everything added from now, including comments, replies and attachments'}. Content made public cannot be taken back.`
+                      ? `This shares ${view.page.history === 'shared' ? 'the recent history still on the page, including snapshots, comments, replies and any remaining deleted text' : 'the page as it is now and everything added from now, including comments, replies and attachments'}. Content made public cannot be taken back.`
                       : narrowing
                         ? `Existing links stop working on these pages: ${[...new Set([pageId, ...view.links.flatMap((link) => link.pages)])].sort().join(', ')}; new content is shared only with the remaining audience. Copies already made and content previously made public cannot be taken back; create a new link to share by link again.`
                         : 'Existing links are not reopened. Create a new sharing link for the people you want to invite.',
@@ -437,7 +437,7 @@ export function ShareDialog({
                     },
                     'Change history',
                     mode === 'shared'
-                      ? 'People who join later will also get recent history, including deleted text, snapshots and comments. Access already given stays.'
+                      ? 'People who join later will also get the recent history still on the page, including any remaining deleted text. Access already given stays.'
                       : 'People who join later will get the page as it is now, without earlier history. Access already given stays.',
                   );
                 }}
@@ -445,7 +445,7 @@ export function ShareDialog({
               <p>Applies to people who join later. Access already given stays.</p>
               <p>
                 {view.page.history === 'shared'
-                  ? 'New readers also get recent history, including deleted text, snapshots and comments. Very old history is not included. Nothing already shared is taken back.'
+                  ? 'New readers get recent history still on the page, including snapshots, comments, replies and any remaining deleted text. Cleanup can remove deleted blocks after 7 days. It cannot take back copies already received.'
                   : 'A link reads everything since the last history start, including comments and replies. A new member starts from the page as it is now.'}
               </p>
               <button

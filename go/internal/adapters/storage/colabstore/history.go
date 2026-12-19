@@ -34,8 +34,8 @@ func (s *Store) DiscardHistory(ctx context.Context, key *Keyring, base *PageSnap
 	if !current.same(base) {
 		return ErrConflict
 	}
-	if kept, err := historyKept(ctx, tx, current); err != nil || kept {
-		return cmpErr(err, ErrDenied)
+	if err := fenceCollection(ctx, tx, current, base); err != nil {
+		return err
 	}
 	// The anchor adds a few bytes to a page that may be at its limit; the
 	// checkpoint below frees far more before the commit is checked.

@@ -741,7 +741,7 @@ test('trusted sharing confirms narrowing, retries frozen bytes and exposes a new
   await expect(revision).toBeVisible();
   await dialog.getByText('Details', { exact: true }).click();
   await expect(dialog).toContainText(
-    'New readers also get recent history, including deleted text, snapshots and comments. Very old history is not included. Nothing already shared is taken back.',
+    'New readers get recent history still on the page, including snapshots, comments, replies and any remaining deleted text. Cleanup can remove deleted blocks after 7 days. It cannot take back copies already received.',
   );
   const technicalHistory = dialog.getByText(
     'Later joins receive the current key and up to 63 earlier keys.',

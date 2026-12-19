@@ -35,8 +35,8 @@ func BenchmarkPageGrowth(b *testing.B) {
 var growthCurve = []struct{ times, edits int }{{1, 0}, {4, 180}, {16, 900}, {32, 1860}}
 
 // growthFixtures makes one page and keeps a copy of its space at every point of
-// the curve. A private page drops replaced text when its tail is combined and a
-// shared one keeps it. In "deleted" every second edit adds a paragraph of 800 B
+// the curve. Both private and link-shared pages drop replaced text when their
+// tails are combined. In "deleted" every second edit adds a paragraph of 800 B
 // and deletes the one before, which stays restorable for seven days.
 func growthFixtures(b *testing.B, kind string) map[int]string {
 	b.Helper()

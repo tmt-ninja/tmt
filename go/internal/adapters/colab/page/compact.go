@@ -14,18 +14,18 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 )
 
-// onlyMine reports whether deleted content may leave the stored page: no one
-// but the owner can read it, and this writer wrote all of it, so every content
-// change passes this machine's checks and none can arrive late.
-func (o *Owner) onlyMine(ctx context.Context, v *View, w Writer) (bool, error) {
-	if !v.onlyFrom(w) {
+// canCollect requires one owner writer for the entire content stream.
+// Readers and writers of discussion alone introduce no content dependencies.
+func (o *Owner) canCollect(ctx context.Context, v *View, w Writer) (bool, error) {
+	if !v.ownerDevice(w.ID) || !v.onlyFrom(w) {
 		return false, nil
 	}
-	return o.Store.SoleAccess(ctx, v.snapshot)
+	kept, err := o.Store.HistoryKept(ctx, v.snapshot)
+	return !kept, err
 }
 
 // PurgeDeleted prepares and commits a purge. It returns nil when nothing is
-// due or the page is not onlyMine.
+// due or the page cannot be collected.
 func (o *Owner) PurgeDeleted(ctx context.Context, v *View, w Writer, op string, now uint64) (*Publication, error) {
 	p, err := o.PreparePurge(ctx, v, w, op, now)
 	if err != nil || p == nil {
@@ -42,7 +42,7 @@ func (o *Owner) PreparePurge(ctx context.Context, v *View, w Writer, op string, 
 	if len(colabschema.PurgeBlocks(blocks, now, false)) == len(blocks) {
 		return nil, nil
 	}
-	if mine, err := o.onlyMine(ctx, v, w); err != nil || !mine {
+	if ok, err := o.canCollect(ctx, v, w); err != nil || !ok {
 		return nil, err
 	}
 	p, err := o.PrepareContent(ctx, v, w, op, colabdecoder.ContentEdit{Structured: Object{
@@ -77,7 +77,7 @@ func (o *Owner) CleanupDue(ctx context.Context, v *View, w Writer, now uint64) (
 	if v.TailDue(w) {
 		return true, 0
 	}
-	if mine, err := o.onlyMine(ctx, v, w); err != nil || !mine {
+	if ok, err := o.canCollect(ctx, v, w); err != nil || !ok {
 		return false, 0
 	}
 	blocks := object(v.Content["blocks"])
@@ -126,27 +126,42 @@ func (o *Owner) CommitCompact(ctx context.Context, c *Compaction) error {
 	return o.Store.CheckpointPair(ctx, o.Key, c.base, c.pair, c.signer)
 }
 
-// PrepareCompact combines one writer's updates. On a page that is onlyMine its
-// content also drops what was deleted or replaced. Anywhere else foreign
-// content can depend on absent structs, so it only merges.
+// PrepareCompact combines one writer's updates. For eligible content it
+// also drops purged blocks and replaced text. Foreign content can depend
+// on absent structs, so it only merges.
 func (o *Owner) PrepareCompact(ctx context.Context, v *View, w Writer, stream string) (*Compaction, error) {
-	p := v.snapshot
-	a := p.Authority
-	st := p.Streams[stream]
+	var candidate []byte
+	st := v.snapshot.Streams[stream]
 	if st == nil || len(st.Updates) == 0 {
 		return &Compaction{}, nil
 	}
+	if stream == w.ID && len(v.streams[stream][colabstore.Content]) > 0 {
+		ok, err := o.canCollect(ctx, v, w)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			// The child rejects changes to the projection or client clocks.
+			rebuilt, err := o.Decoder.RebuildContent(v.streams[stream][colabstore.Content], stopped(ctx))
+			if err == nil && rebuilt.Projection == nil && len(rebuilt.Merged) <= colabmodel.MaxPlaintext {
+				candidate = rebuilt.Merged
+			}
+		}
+	}
+	return o.preparePair(ctx, v, w, stream, candidate)
+}
+
+// preparePair checks even a successful rebuild against the admitted view.
+// If it differs, retry with an ordinary merge of the original parts.
+func (o *Owner) preparePair(ctx context.Context, v *View, w Writer, stream string, candidate []byte) (*Compaction, error) {
+	p := v.snapshot
+	a := p.Authority
+	st := p.Streams[stream]
 	var signer *string
 	if stream != w.ID {
 		signer = &w.ID
 	}
 	collect := false
-	if stream == w.ID && len(v.streams[stream][colabstore.Content]) > 0 {
-		var err error
-		if collect, err = o.onlyMine(ctx, v, w); err != nil {
-			return nil, err
-		}
-	}
 	var pair [2]colabstore.Envelope
 	count := 0
 	for i, ns := range []colabstore.Namespace{colabstore.Content, colabstore.Own} {
@@ -166,45 +181,16 @@ func (o *Owner) PrepareCompact(ctx context.Context, v *View, w Writer, stream st
 			count += len(parts)
 		}
 		if len(parts) > 0 {
-			merged = nil
-			if collect && ns == colabstore.Content {
-				// A rebuild that does not settle on the same page is no
-				// failure: the merge below still combines the tail.
-				rebuilt, err := o.Decoder.RebuildContent(parts, stopped(ctx))
-				if err == nil && rebuilt.Projection == nil && len(rebuilt.Merged) <= colabmodel.MaxPlaintext {
-					merged = rebuilt.Merged
-				}
-			}
-			if merged == nil {
-				collect = collect && ns != colabstore.Content
+			if ns == colabstore.Content && candidate != nil && o.checkReplacement(ctx, v, stream, ns, candidate) == nil {
+				merged, collect = candidate, true
+			} else {
 				merged, err = o.Decoder.Merge(string(ns), parts, stopped(ctx))
 				if err != nil {
 					return nil, err
 				}
-			}
-			// A stream's content may depend on another writer. Check its
-			// replacement against the entire page before installing either cut.
-			batch := colabdecoder.Batch{Namespace: string(ns)}
-			expected := v.Own[stream]
-			if ns == colabstore.Content {
-				batch.Baseline = v.batch.Baseline
-				expected = v.Content
-				for _, id := range slices.Sorted(maps.Keys(v.streams)) {
-					if id == stream {
-						batch.Updates = append(batch.Updates, merged)
-					} else {
-						batch.Updates = append(batch.Updates, v.streams[id][ns]...)
-					}
+				if err := o.checkReplacement(ctx, v, stream, ns, merged); err != nil {
+					return nil, err
 				}
-			} else {
-				batch.Updates = [][]byte{merged}
-			}
-			check, err := o.Decoder.Decode(batch, stopped(ctx))
-			if err != nil {
-				return nil, err
-			}
-			if !reflect.DeepEqual(expected, check.Projection) {
-				return nil, ErrInvalid
 			}
 		}
 		c := writerContext(a, w, string(ns))
@@ -227,6 +213,34 @@ func (o *Owner) PrepareCompact(ctx context.Context, v *View, w Writer, stream st
 		}
 	}
 	return &Compaction{count, p, pair, signer, collect}, nil
+}
+
+func (o *Owner) checkReplacement(ctx context.Context, v *View, stream string, ns colabstore.Namespace, merged []byte) error {
+	// A stream's content may depend on another writer. Check its
+	// replacement against the entire page before installing either cut.
+	batch := colabdecoder.Batch{Namespace: string(ns)}
+	expected := v.Own[stream]
+	if ns == colabstore.Content {
+		batch.Baseline = v.batch.Baseline
+		expected = v.Content
+		for _, id := range slices.Sorted(maps.Keys(v.streams)) {
+			if id == stream {
+				batch.Updates = append(batch.Updates, merged)
+			} else {
+				batch.Updates = append(batch.Updates, v.streams[id][ns]...)
+			}
+		}
+	} else {
+		batch.Updates = [][]byte{merged}
+	}
+	check, err := o.Decoder.Decode(batch, stopped(ctx))
+	if err != nil {
+		return err
+	}
+	if !reflect.DeepEqual(expected, check.Projection) {
+		return ErrInvalid
+	}
+	return nil
 }
 
 // Combining a writer's own tail starts past these, as the native owner does.

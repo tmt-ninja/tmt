@@ -162,6 +162,7 @@ func TestPageReclaimPreview(t *testing.T) {
 	c.stdin = strings.NewReader("<p>Keep this.</p>")
 	id := run("page", "create", "--html", "--reason", "Preview", "--layout", "column", "--title", "Preview", "--file", "-", "--no-open")["pageId"].(string)
 	run("page", "title", id, "Retained")
+	run("share", "mode", id, "link", "--yes")
 	before := run("page", "read", id)
 	usage := run("storage")["pages"]
 	db := filepath.Join(c.root, "colab", "space.db")
@@ -171,7 +172,7 @@ func TestPageReclaimPreview(t *testing.T) {
 	}
 	preview := run("page", "reclaim", id, "--dry-run")
 	p := preview["historyPreview"].(object)
-	if preview["dryRun"] != true || p["blocked"] != nil || p["writeFits"] != nil || p["changesHistoryPolicy"] != true || p["estimatedWholeRewrites"] == nil || p["discard"].(object)["updates"].(float64) < 1 {
+	if preview["dryRun"] != true || p["blocked"] != nil || p["writeFits"] != nil || p["changesHistoryPolicy"] != false || p["affectedRecipients"] != float64(0) || p["estimatedWholeRewrites"] == nil || p["discard"].(object)["updates"].(float64) < 1 {
 		t.Fatal(preview)
 	}
 	c.stdin = strings.NewReader("<p>Proposed rewrite.</p>")

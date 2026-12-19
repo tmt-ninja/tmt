@@ -147,12 +147,12 @@ func (s *Store) PublishBatch(ctx context.Context, ring *Keyring, base *PageSnaps
 }
 
 // PublishPurge is Publish for a removal of deleted content: it refuses with
-// ErrConflict unless the page still has SoleAccess as it commits.
+// ErrConflict unless the page still qualifies for collection.
 func (s *Store) PublishPurge(ctx context.Context, ring *Keyring, base *PageSnapshot, job colabmodel.SignedJob, packet []byte) ([]byte, Accepted, error) {
 	return s.publish(ctx, ring, base, job, packet, true, nil)
 }
 
-func (s *Store) publish(ctx context.Context, ring *Keyring, base *PageSnapshot, job colabmodel.SignedJob, packet []byte, sole bool, batch *Batch) ([]byte, Accepted, error) {
+func (s *Store) publish(ctx context.Context, ring *Keyring, base *PageSnapshot, job colabmodel.SignedJob, packet []byte, collect bool, batch *Batch) ([]byte, Accepted, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, 0, err
@@ -174,8 +174,8 @@ func (s *Store) publish(ctx context.Context, ring *Keyring, base *PageSnapshot, 
 	if saved != nil {
 		return saved, Replay, nil
 	}
-	if sole {
-		if err = fenceSole(ctx, tx, current, base); err != nil {
+	if collect {
+		if err = fenceCollection(ctx, tx, current, base); err != nil {
 			return nil, 0, err
 		}
 	}
