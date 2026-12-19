@@ -55,17 +55,27 @@ func entered(t *testing.T, listener net.Listener, operation string) func() {
 	if err != nil {
 		t.Fatalf("Core observation did not reach its barrier: %s: %v", operation, err)
 	}
-	conn.SetDeadline(time.Now().Add(5 * time.Second))
+	conn.SetReadDeadline(time.Now().Add(5 * time.Second))
 	marker := make([]byte, 1)
 	if _, err := io.ReadFull(conn, marker); err != nil || marker[0] != 'r' {
+		conn.Close()
 		t.Fatalf("barrier marker %q: %v", marker, err)
 	}
 	released := false
 	release := func() {
 		if !released {
 			released = true
-			conn.Write([]byte("x"))
-			conn.Close()
+			defer conn.Close()
+			// The post-read authority check can mask a failed Core call.
+			// Require proof that Core was still waiting for our release.
+			conn.SetDeadline(time.Now().Add(5 * time.Second))
+			if _, err := conn.Write([]byte("x")); err != nil {
+				t.Errorf("%s: release Core observation: %v", operation, err)
+				return
+			}
+			if n, err := io.ReadFull(conn, marker); err != nil || marker[0] != 'a' {
+				t.Errorf("%s: Core did not acknowledge release: %q (%v)", operation, marker[:n], err)
+			}
 		}
 	}
 	// Release on failure so Core is reaped before the private root goes.
@@ -143,26 +153,19 @@ func overlap(t *testing.T, operation string, change during) {
 			t.Fatalf("%s: owner session must stay current while Core observation is held (%v): %v", operation, current, reply)
 		}
 	} else {
-		changed := make(chan error, 1)
-		go func() {
-			if change == duringClose {
-				door.sessions.EndDevice(context.Background(), door.grant.ClientID)
-				changed <- nil
-				return
-			}
+		// Only the observation needs a goroutine. Finish the change on
+		// this side of the barrier before allowing Core to answer.
+		var err error
+		if change == duringClose {
+			door.sessions.EndDevice(t.Context(), door.grant.ClientID)
+		} else {
 			// An independent connection detects a retained observation transaction.
-			revoker, err := sql.Open("sqlite", "file:"+filepath.Join(door.root, "remote", "remote.db")+"?_txlock=immediate&_pragma=busy_timeout(5000)")
+			var revoker *sql.DB
+			revoker, err = sql.Open("sqlite", "file:"+filepath.Join(door.root, "remote", "remote.db")+"?_txlock=immediate&_pragma=busy_timeout(5000)")
 			if err == nil {
 				err = independentRevoke(t.Context(), revoker, door.grant.ClientID)
 				revoker.Close()
 			}
-			changed <- err
-		}()
-		var err error
-		select {
-		case err = <-changed:
-		case <-time.After(time.Second):
-			t.Fatalf("%s: authority change must complete before Core is released", operation)
 		}
 		release()
 		reply := verified()

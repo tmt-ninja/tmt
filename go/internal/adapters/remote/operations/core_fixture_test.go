@@ -155,6 +155,9 @@ func fakeCore(root string, args []string) int {
 		if _, err := io.ReadFull(conn, reply); err != nil || reply[0] != 'x' {
 			panic("observation gate not released")
 		}
+		if _, err := conn.Write([]byte("a")); err != nil {
+			panic(err)
+		}
 	}
 	if len(args) == 1 && args[0] == "api" && exists("api-fixtures") {
 		return seededAPI(root, record)
