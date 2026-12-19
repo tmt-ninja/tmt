@@ -12,7 +12,14 @@ func readProcessStarts(ctx context.Context, pids []int) ([]ProcessStart, bool) {
 
 func readProcessStart(pid int) (ProcessStart, bool) {
 	info, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
-	if err != nil || int(info.Proc.P_pid) != pid || info.Proc.P_starttime.Sec <= 0 {
+	if err != nil {
+		return ProcessStart{}, false
+	}
+	return darwinProcessStart(pid, info)
+}
+
+func darwinProcessStart(pid int, info *unix.KinfoProc) (ProcessStart, bool) {
+	if int(info.Proc.P_pid) != pid || info.Proc.P_starttime.Sec <= 0 {
 		return ProcessStart{}, false
 	}
 	var state byte

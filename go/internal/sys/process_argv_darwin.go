@@ -2,6 +2,7 @@ package sys
 
 import (
 	"errors"
+	"os"
 
 	"golang.org/x/sys/unix"
 )
@@ -18,18 +19,23 @@ func readProcessArgv(pid int) ([]string, ArgsStatus) {
 	raw, err := unix.SysctlRaw("kern.procargs2", pid)
 	if err != nil {
 		// macOS answers EINVAL both for a zombie and for another user's
-		// process; a signal probe tells another user's live process (EPERM)
-		// from one that is gone.
+		// process; a signal probe alone cannot distinguish a setuid
+		// parent from an unreadable process owned by the caller.
 		if errors.Is(err, unix.ESRCH) {
 			return nil, ArgsGone
 		}
 		if errors.Is(err, unix.EINVAL) || errors.Is(err, unix.EPERM) || errors.Is(err, unix.EACCES) {
 			switch probe := unix.Kill(pid, 0); {
 			case probe == nil:
-				if start, ok := readProcessStart(pid); ok && start.State == 'Z' {
-					return nil, ArgsGone
+				info, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+				if err != nil {
+					return nil, ArgsUnreadable
 				}
-				return nil, ArgsUnreadable
+				start, ok := darwinProcessStart(pid, info)
+				if !ok {
+					return nil, ArgsUnreadable
+				}
+				return nil, procargs2Failure(start.State, info.Eproc.Pcred.P_ruid, info.Eproc.Ucred.Uid, uint32(os.Geteuid()))
 			case errors.Is(probe, unix.EPERM):
 				return nil, ArgsDenied
 			case errors.Is(probe, unix.ESRCH):

@@ -97,3 +97,16 @@ func parseCmdline(raw []byte) ([]string, bool) {
 	}
 	return argv, true
 }
+
+// A setuid login parent keeps the caller's real UID, so signal 0 succeeds
+// even though macOS withholds its arguments. Only a verified live link
+// with that credential split can take the denied-name path here.
+func procargs2Failure(state byte, realUID, effectiveUID, callerUID uint32) ArgsStatus {
+	if state == 'Z' {
+		return ArgsGone
+	}
+	if realUID == callerUID && effectiveUID == 0 && callerUID != 0 {
+		return ArgsDenied
+	}
+	return ArgsUnreadable
+}

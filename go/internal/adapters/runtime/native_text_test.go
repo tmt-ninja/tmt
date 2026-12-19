@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
@@ -180,5 +181,49 @@ func TestProbeLaunchCommandReadsCommAndArgvNatively(t *testing.T) {
 	runner.denied = []int{20}
 	if ok, err := observer.ProbeLaunchCommand(t.Context(), launch.Incarnation, func(string, string) bool { return true }); ok || err != nil {
 		t.Fatalf("denied probe = %v, %v", ok, err)
+	}
+}
+
+func TestIdentifyCallerRexShells(t *testing.T) {
+	// The default shell has a setuid login parent. Its name is denied,
+	// but both its link and the rest of the chain must still be verified.
+	loginShell := func() *namedRunner {
+		return &namedRunner{
+			nativeLinkRunner: newNativeLinkRunner(t, map[int]sys.ProcessStart{
+				40: liveLink(30, 4, 0), 30: liveLink(20, 3, 0),
+				20: liveLink(10, 2, 0), 10: liveLink(1, 1, 0),
+			}),
+			names:  map[int]string{40: "tmt", 30: "-zsh", 10: "rex"},
+			denied: []int{20},
+		}
+	}
+	identify := func(r *namedRunner) (RecognizedCaller, bool, error) {
+		return (Observer{Process: r}).IdentifyCaller(t.Context(), 40, CallerMarkers{})
+	}
+	explicit := loginShell()
+	explicit.tree[30] = liveLink(10, 3, 0)
+	explicit.names[30] = "/bin/sh"
+	for _, r := range []*namedRunner{loginShell(), explicit} {
+		if got, found, err := identify(r); err != nil || found || got != (RecognizedCaller{}) || r.reads[10] != 2 {
+			t.Fatalf("independent shell: %+v, %t, %v, reads %v", got, found, err, r.reads)
+		}
+	}
+	unreadable := loginShell()
+	unreadable.denied = nil
+	changed := loginShell()
+	changed.then(20, nil)
+	for _, r := range []*namedRunner{unreadable, changed} {
+		if _, found, err := identify(r); found || !errors.Is(err, ErrCallerAncestryUnavailable) {
+			t.Fatalf("unverified ancestry: found %t, error %v", found, err)
+		}
+	}
+	shared := loginShell()
+	shared.tree[10] = liveLink(5, 1, 0)
+	shared.tree[5] = liveLink(1, 0, 0)
+	shared.names[5] = "codex"
+	shared.argv = map[int][]string{5: {"codex", "app-server"}}
+	want := RecognizedCaller{Driver: core.DriverCodex, Host: core.HostAmbiguous}
+	if got, found, err := identify(shared); err != nil || !found || got != want {
+		t.Fatalf("shared ancestor: %+v, %t, %v", got, found, err)
 	}
 }

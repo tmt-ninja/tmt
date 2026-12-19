@@ -123,3 +123,22 @@ func TestProcessArgvDeniesAnotherUsersProcess(t *testing.T) {
 		t.Fatalf("PID 1 argv status = %v", status)
 	}
 }
+
+func TestProcargs2FailureAfterSuccessfulSignalProbe(t *testing.T) {
+	for _, tc := range []struct {
+		name                    string
+		state                   byte
+		real, effective, caller uint32
+		want                    ArgsStatus
+	}{
+		{"setuid login", 'S', 501, 0, 501, ArgsDenied},
+		{"same user", 'S', 501, 501, 501, ArgsUnreadable},
+		{"different real user", 'R', 502, 0, 501, ArgsUnreadable},
+		{"root caller", 'R', 0, 0, 0, ArgsUnreadable},
+		{"zombie", 'Z', 501, 0, 501, ArgsGone},
+	} {
+		if got := procargs2Failure(tc.state, tc.real, tc.effective, tc.caller); got != tc.want {
+			t.Errorf("%s: status = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
