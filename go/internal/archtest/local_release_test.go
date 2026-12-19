@@ -71,6 +71,9 @@ func TestRehearsalBuildsAreNeverShipped(t *testing.T) {
 		"typescript/test/e2e/Dockerfile":                     true,
 		".github/workflows/go.yml":                           true,
 		".github/workflows/native-release-upgrade-prove.yml": true,
+		// The unsigned bundle's installer check, run by every cut and rehearsal: it has no
+		// signing key or release Environment (checked below) and uploads nothing of it.
+		".github/workflows/native-release-prepare.yml": true,
 	}
 	needles := []string{"releaserehearsal", "--rehearsal-index-key", "release-rehearsal-build", "rehearsal.test-only-seed"}
 	for _, dir := range []string{".github/workflows", ".github/actions", "scripts", "go/scripts", "typescript/scripts", "typescript/test/e2e"} {
@@ -90,6 +93,13 @@ func TestRehearsalBuildsAreNeverShipped(t *testing.T) {
 			for _, needle := range needles {
 				if strings.Contains(text, needle) && !allowed[filepath.ToSlash(rel)] {
 					t.Errorf("%s mentions %q; only the rehearsal orchestrator and proof steps may", rel, needle)
+				}
+			}
+			if strings.HasSuffix(rel, ".yml") && strings.Contains(text, "release-rehearsal-build") {
+				for _, secret := range []string{"TMT_RELEASE_SIGNING_KEY", "environment:"} {
+					if strings.Contains(text, secret) {
+						t.Errorf("%s runs a rehearsal build and names %q; a workflow with the signing key or the release Environment must not", rel, secret)
+					}
 				}
 			}
 			if strings.HasSuffix(rel, ".yml") {
