@@ -171,7 +171,7 @@ func claudePeer(t *testing.T) {
 					record("hook-recorded", map[string]any{"stdout": string(output)})
 					if jsonObject(t, string(data))["hook_event_name"] == "Stop" {
 						record("stop-hook-exited", nil)
-						waitWithin(t, 5*time.Second, "queued Stop flushed", func() bool { return pendingClaudeWrites(t, os.Getenv(flavor.EnvHome)) == 0 })
+						waitForQueuedFlush(t, 5*time.Second, os.Getenv(flavor.EnvHome))
 						record("turn-recorded", nil)
 					}
 				}
