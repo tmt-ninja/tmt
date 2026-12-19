@@ -987,15 +987,17 @@ func independentHookEffect(ctx context.Context, database string) string {
 		return "store=" + err.Error()
 	}
 	defer db.Close()
-	var activity string
+	var activity, transitions string
 	var open int
 	if err := db.QueryRowContext(ctx, `SELECT
 		COALESCE((SELECT group_concat(state) FROM (SELECT COALESCE(json_extract(driver_state,'$.activity.state'),'none') AS state
 			FROM identity_session_preferences ORDER BY identity_id)),'no-session'),
-		(SELECT count(*) FROM capture_batches WHERE closed_ms IS NULL)`).Scan(&activity, &open); err != nil {
+		COALESCE((SELECT group_concat(state) FROM (SELECT runtime_state || '/' || COALESCE(last_transition,'none') ||
+			'/' || COALESCE(json_extract(runtime_start_refusal,'$.reason'),'none') AS state FROM bindings ORDER BY identity_id)),'unbound'),
+		(SELECT count(*) FROM capture_batches WHERE closed_ms IS NULL)`).Scan(&activity, &transitions, &open); err != nil {
 		return "store=" + err.Error()
 	}
-	return fmt.Sprintf("activity=%s open-batches=%d", activity, open)
+	return fmt.Sprintf("activity=%s open-batches=%d state/transition/refusal=%s", activity, open, transitions)
 }
 
 func checkIndependentPrompt(t *testing.T, ctx context.Context, fake, launcher, provider, stopMode string, note func(string)) string {

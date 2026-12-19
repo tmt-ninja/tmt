@@ -28,13 +28,12 @@ import (
 // Native run_command closes launch storage once the program is admitted, so a
 // terminal Ctrl-Z never freezes a run that still holds the database: after
 // admission the run and its program hold no descriptor on the store, and a
-// suspended run still holds none. Both arms run the same scenario in a
-// private tmux server, under a job-control shell as TypeScript's pane is:
+// suspended run still holds none. Use a private tmux server under a
+// job-control shell as TypeScript's pane does:
 // without one the run's process group is orphaned and the terminal's
-// SIGTSTP is discarded. Each arm must really stop both the launcher and its
+// SIGTSTP is discarded. The test must really stop both the launcher and its
 // direct child (/proc state T) before reading descriptors. This catches a
-// launcher that leaves SIGTSTP caught after storage closes. The pair compares
-// durable state between arms.
+// launcher that leaves SIGTSTP caught after storage closes.
 func TestRunSuspendedHoldsNoStorageMatchesNative(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
 	defer cancel()
@@ -64,8 +63,15 @@ func runSuspendedStorageOutcome(t *testing.T, ctx context.Context, executable, r
 	server := tmuxtest.Start(t)
 	world := t.TempDir()
 	root := storagetest.Seed(t, filepath.Join(world, "state"))
-	const pidReceipt = "printf '%s\\n' \"$$\" > \"$1.child\"\n"
-	trapper := strings.Replace(plainTrapper, ": > \"$1.ready\"", pidReceipt+": > \"$1.ready\"", 1)
+	// Leave the direct child in a terminal read. A shell forking sleep in
+	// a loop can be waiting for a stopped grandchild when Ctrl-Z arrives.
+	const trapper = `#!/bin/sh
+printf '%s\n' "$PPID" > "$1.run"
+printf '%s\n' "$$" > "$1.child"
+: > "$1.ready"
+IFS= read -r line && [ "$line" = finish ] || exit 97
+exit 3
+`
 	if err := os.WriteFile(filepath.Join(world, "trapper"), []byte(trapper), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +94,7 @@ func runSuspendedStorageOutcome(t *testing.T, ctx context.Context, executable, r
 PATH="$3"; export PATH
 "$1" run Worker "$4/trapper" "$2.p" 2> "$2.err"
 printf '%s\n' "$?" > "$2.tmp" && /bin/mv "$2.tmp" "$2.stop"
-until [ -e "$2.cont" ]; do /bin/sleep 0.05; done
+IFS= read -r action && [ "$action" = continue ] || exit 98
 fg > /dev/null 2>&1
 printf '%s\n' "$?" > "$2.tmp" && /bin/mv "$2.tmp" "$2.out"
 IFS= read -r keep
@@ -137,15 +143,24 @@ IFS= read -r keep
 	if fields := procStat(child); len(fields) < 2 || fields[1] != strconv.Itoa(owner) {
 		t.Fatalf("recorded process %d is not a direct child of launcher %d: %v", child, owner, fields)
 	}
-	admitted := "none"
-	if poll(10*time.Second, func() bool { return strings.HasPrefix(plainSessionRow(t, ctx, root), "running/") }) {
-		admitted = "running"
+	if !poll(10*time.Second, func() bool { return strings.HasPrefix(plainSessionRow(t, ctx, root), "running/") }) {
+		fatal("the foreground child was never admitted")
 	}
 	// Running is committed before the store's final close; wait for that
 	// close as TypeScript does, then suspend from the terminal.
 	released := func() bool { return !processTreeHoldsFile(owner, root) }
 	if !poll(5*time.Second, released) {
 		fatal("the admitted run still holds its store: " + processTreeStoreHolders(owner, root))
+	}
+	// /proc/stat after the command name starts with state, ppid, pgrp,
+	// session, tty_nr and tpgid. A foreground shell blocked in read has
+	// no fork or filesystem work left before the terminal stops it.
+	reading := func() bool {
+		fields := procStat(child)
+		return len(fields) >= 6 && fields[0] == "S" && fields[2] == fields[5]
+	}
+	if !poll(10*time.Second, reading) {
+		fatal("child never blocked in the foreground before Ctrl-Z")
 	}
 	server.Run("send-keys", "-t", pane.PaneID, "C-z")
 	// A stopped child by itself does not prove the launcher preserved Ctrl-Z.
@@ -158,22 +173,25 @@ IFS= read -r keep
 	if !released() {
 		fatal("the suspended run holds its store: " + processTreeStoreHolders(owner, root))
 	}
-	// tmt's own durable state and the shell's status for the stopped job
-	// are compared between the arms.
 	suspended := strings.SplitN(plainSessionRow(t, ctx, root), "/", 2)[0]
+	if suspended != "running" || plainRuntimePID(t, ctx, root) != child {
+		fatal("suspension lost the admitted foreground child")
+	}
 	stop, _ := os.ReadFile(steps + ".stop")
-	// Let the program finish, then continue the stopped job.
-	if err := os.WriteFile(program+".go", nil, 0o600); err != nil {
-		t.Fatal(err)
+	// Wait for fg to return the terminal to the resumed job before input.
+	server.Run("send-keys", "-t", pane.PaneID, "continue", "Enter")
+	if !poll(10*time.Second, reading) {
+		fatal("child did not regain the foreground after fg")
 	}
-	if err := os.WriteFile(steps+".cont", nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	server.Run("send-keys", "-t", pane.PaneID, "finish", "Enter")
 	if !poll(30*time.Second, func() bool { return exists(steps + ".out") }) {
 		fatal("run never exited after continue")
 	}
 	exit, _ := os.ReadFile(steps + ".out")
-	return "admitted=" + admitted + " os=T store=released durable=" + suspended +
+	if strings.TrimSpace(string(exit)) != "3" {
+		fatal("resumed child did not consume finish: " + string(exit))
+	}
+	return "admitted=running os=T store=released durable=" + suspended +
 		" stop=" + strings.TrimSpace(string(stop)) + " exit=" + strings.TrimSpace(string(exit))
 }
 

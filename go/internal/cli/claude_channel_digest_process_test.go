@@ -307,17 +307,24 @@ func TestClaudeChannelDigestProcess(t *testing.T) {
 const renameSession = "88888888-8888-4888-8888-888888888888"
 const usageRecords = "testdata/runtime/claude-usage-sequence.jsonl"
 
-func pendingClaudeWrites(t *testing.T, root string) int {
+type claudeQueueState struct {
+	pending, committed, oldestMs int64
+}
+
+func pendingClaudeWrites(t *testing.T, root string) claudeQueueState {
+	t.Helper()
 	db, err := sql.Open("sqlite", storagetest.ReadOnlyOracleDSN(filepath.Join(root, "hook-writes.db")))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	var n int
-	if err := db.QueryRow("SELECT COUNT(*) FROM hook_writes").Scan(&n); err != nil {
+	// Distinguish ingestion from cleanup without logging provider input.
+	var state claudeQueueState
+	if err := db.QueryRow(`SELECT count(*),coalesce(sum(committed),0),coalesce(min(enqueued_ms),0) FROM hook_writes`).
+		Scan(&state.pending, &state.committed, &state.oldestMs); err != nil {
 		t.Fatal(err)
 	}
-	return n
+	return state
 }
 
 // waitForQueuedFlush waits for the detached flusher to drain the hook queue.
@@ -327,7 +334,11 @@ func pendingClaudeWrites(t *testing.T, root string) int {
 func waitForQueuedFlush(t *testing.T, bound time.Duration, root string) {
 	t.Helper()
 	deadline := time.Now().Add(bound)
-	for pendingClaudeWrites(t, root) != 0 {
+	for {
+		state := pendingClaudeWrites(t, root)
+		if state.pending == 0 {
+			return
+		}
 		if time.Now().After(deadline) {
 			logs, _ := filepath.Glob(filepath.Join(root, "hook-flush-*.log"))
 			var seen []string
@@ -335,7 +346,7 @@ func waitForQueuedFlush(t *testing.T, bound time.Duration, root string) {
 				data, _ := os.ReadFile(path)
 				seen = append(seen, filepath.Base(path)+": "+strings.TrimSpace(string(data)))
 			}
-			t.Fatalf("queued Stop not flushed within %s: pending=%d flusher logs=%q", bound, pendingClaudeWrites(t, root), seen)
+			t.Fatalf("queued Stop not flushed within %s: queue=%+v now_ms=%d flusher logs=%q", bound, state, time.Now().UnixMilli(), seen)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -398,11 +409,12 @@ func TestClaudeChannelUsageProcess(t *testing.T) {
 					}()
 					s.emit("Stop", "")
 					s.wait("stop-hook-exited")
-					if pendingClaudeWrites(t, c.root) < 1 {
+					if pendingClaudeWrites(t, c.root).pending < 1 {
 						t.Fatal("Stop did not queue")
 					}
 					s.none("turn-recorded")
 				}()
+				t.Logf("released Stop writer at %d ms", time.Now().UnixMilli())
 				s.wait("turn-recorded")
 				observed := listed()
 				requireSubset(t, observed, map[string]any{"name": renamed, "session.activity.state": "idle", "resume.session": renameSession, "resume.usage.tokens": float64(365396), "resume.consumption.inputTokens": float64(5415987), "resume.consumption.outputTokens": float64(5609), "resume.consumption.cachedInputTokens": float64(5405674), "resume.consumption.complete": true, "resume.consumption.gap": false})
