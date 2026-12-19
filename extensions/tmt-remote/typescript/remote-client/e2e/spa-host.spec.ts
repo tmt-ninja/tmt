@@ -926,6 +926,70 @@ test.describe('the app in a browser', () => {
     await page.close();
   });
 
+  test('the overview reserves the status line until the shell answers (#8168)', async () => {
+    for (const width of [1440, 390]) {
+      for (const colorScheme of ['light', 'dark'] as const) {
+        let release!: () => void;
+        const held = new Promise<void>((resolve) => (release = resolve));
+        // A fresh unpaired Remote route makes no shell request. Start it on Home, then
+        // navigate within that shell while its description is still in flight.
+        const { page } = await openApp('/', async (page) => {
+          await page.setViewportSize({ width, height: 900 });
+          await page.emulateMedia({ colorScheme });
+          await page.addInitScript(
+            (theme) => localStorage.setItem('tmt-ui-theme', theme),
+            colorScheme,
+          );
+          await page.route('**/sdk/mount', (route) =>
+            route.fulfill({ json: { address: `${origin}${PREFIX}` } }),
+          );
+          await page.route(`**${PREFIX}/x/-/shell`, async (route) => {
+            await held;
+            await route.fulfill({
+              json: {
+                version: 1,
+                modules: [
+                  {
+                    extension: 'remote',
+                    rail: {
+                      label: 'Remote',
+                      icon: 'monitor-smartphone',
+                      path: '/remote/',
+                      order: 200,
+                    },
+                    menu: [],
+                    settings: [],
+                    needsYou: 0,
+                  },
+                ],
+              },
+            });
+          });
+        });
+        try {
+          await page.evaluate(() => {
+            history.pushState(null, '', '/remote/overview');
+            window.dispatchEvent(new PopStateEvent('popstate'));
+          });
+          const status = page.locator('#remote-needs-you');
+          const notice = page.locator('#notice');
+          await expect(notice).toBeVisible();
+          await expect(status).toBeHidden();
+          await page.evaluate(() => document.fonts.ready);
+          const top = () => notice.evaluate((node) => node.getBoundingClientRect().top);
+          const before = await top();
+          release();
+          await expect(status).toHaveText('Nothing needs you.');
+          await expect(status).toBeVisible();
+          expect.soft(await top(), `${width} ${colorScheme}`).toBe(before);
+        } finally {
+          release();
+          await page.close();
+        }
+      }
+    }
+  });
+
   test("draws a Remote route's head row before the settings sheet arrives (#7343)", async () => {
     // The connection check paints at once; the settings sheet loads after it. Until then the
     // overview's head row starts below the pill, with the notice beneath the head.

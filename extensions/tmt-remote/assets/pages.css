@@ -301,6 +301,13 @@ body:not(:has(.tmt-ui-shell)) {
 [data-remote-view='overview'] .remote-context {
   padding-inline: 0;
 }
+/* Keep the overview's status line in the flow while the shell description is pending (#8168).
+   The real paragraph stays hidden until it has a count. */
+[data-remote-view='overview'] .remote-context:has(> #remote-needs-you[hidden])::after {
+  content: '';
+  display: block;
+  block-size: 1lh;
+}
 /* A settings view (People, My devices, Settings, My Remotes) takes its places from settings.css:
    until that sheet has loaded or failed (remote-app.ts marks it), it draws nothing rather than
    draw in the wrong place, and the shell's busy mark holds the place meanwhile (#7343). */
