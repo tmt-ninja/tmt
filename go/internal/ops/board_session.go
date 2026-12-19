@@ -459,10 +459,16 @@ func (b *BoardSession) Reload() (LaneJob, bool) {
 			if s := a.snapshot(); s != nil && prior != nil && s.Preferences.LiveWindow != *prior {
 				view.home.workspace.Preferences.LiveWindow = s.Preferences.LiveWindow
 			}
+			priorRoster := a.rosterGen
 			if prior := a.snapshot(); a.rosterGen == 0 || prior == nil || !reflect.DeepEqual(prior.Roster, view.home.workspace.Roster) {
 				a.rosterGen++
 			}
 			a.err, a.view = nil, view
+			// A failed team lookup cannot fetch Digest rules until the
+			// workspace has published a roster with that team.
+			if p := a.reminders; p != nil && p.team.room == "" && !p.editing() && priorRoster != a.rosterGen {
+				a.loadReminders("", 0)
+			}
 			a.syncChartRange()
 			// A sample that read nothing keeps the held standings.
 			if view.limits != nil {

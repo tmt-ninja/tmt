@@ -539,12 +539,7 @@ func (a *boardApp) workspaceKey(key tui.KeyEvent) {
 		return
 	}
 	if name == "i" && a.tab == TabAgents && a.driverKeys != nil {
-		anchor := tui.NewRect(satSub16(a.screen.Right(), 1), a.screen.Y, 1, 1)
-		if a.driverChipArea != nil {
-			anchor = *a.driverChipArea
-		}
-		a.openDriverKeys(anchor)
-		a.readDriverKeys()
+		a.showDriverKeys()
 		return
 	}
 	// ^L opens the checklist everywhere (#7256): on a squad, its room's.

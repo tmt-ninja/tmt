@@ -408,6 +408,9 @@ func (a *boardApp) reminderEvent(ev tui.Event) {
 		case in.Index == 1:
 			p.draft = nil
 			a.reminderDraft = nil
+			if p.problem != "" {
+				a.loadReminders(p.team.room, 0)
+			}
 		default:
 			a.reviewReminder(d)
 		}

@@ -68,6 +68,15 @@ func (a *boardApp) terminalKeysOpen() bool {
 	return a.terminalKeys != nil || a.settings != nil && a.settings.host != nil || a.menu != nil && a.menu.title == "Terminal keys"
 }
 
+func (a *boardApp) showDriverKeys() {
+	anchor := tui.NewRect(satSub16(a.screen.Right(), 1), a.screen.Y, 1, 1)
+	if a.driverChipArea != nil {
+		anchor = *a.driverChipArea
+	}
+	a.openDriverKeys(anchor)
+	a.readDriverKeys()
+}
+
 // openDriverKeys opens the keys menu under the chip.
 func (a *boardApp) openDriverKeys(anchor tui.Rect) {
 	keys := a.driverKeys

@@ -626,3 +626,365 @@ func TestReminderOneRowForm(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestReminderReadStates(t *testing.T) {
+	a := reminderScene(t)
+	p := a.reminders
+	draw := func() string { return drawReminders(a, 36, 15) }
+	if got := draw(); !strings.Contains(got, "Loading reminders") || len(p.hits) != 0 || strings.Contains(got, "refresh") {
+		t.Fatal(got)
+	}
+	reminderRun(t, a, fakeTMT(t, `echo '{"items":[{"id":"cli-only"}]}'`))
+	if got := draw(); !strings.Contains(got, "No reminders") || !strings.Contains(got, "CLI") || !strings.Contains(got, "+ New") || strings.Contains(got, "Team ›") {
+		t.Fatal(got)
+	}
+	p.notice = "Saved an earlier change"
+	press := func(k rune) { a.key(plainKey(tui.CharKey(k))) }
+	press('r')
+	reminderRun(t, a, fakeTMT(t, `echo '{"error":{"code":"UNAVAILABLE","message":"Could not read the reminder list. The team is unavailable."}}'; exit 1`))
+	got := draw()
+	if !strings.Contains(got, "unavailable.") || !strings.Contains(got, "Refresh") || strings.Contains(got, "+ New") || strings.Contains(got, "Saved") {
+		t.Fatal(got)
+	}
+	press('n')
+	if p.editing() || len(a.jobs) != 0 {
+		t.Fatal("edit admitted on read failure")
+	}
+	for _, hit := range p.hits {
+		if hit.key == 'r' {
+			a.mouse(tui.MouseEvent{Kind: tui.MouseDown, Button: tui.MouseLeft, Column: hit.area.X, Row: hit.area.Y})
+		}
+	}
+	reminderRun(t, a, fakeTMT(t, `echo '{"items":[]}'`))
+	if got := draw(); !strings.Contains(got, "No reminders") || !strings.Contains(got, "+ New") || strings.Contains(got, "unavailable") || strings.Contains(got, "CLI") {
+		t.Fatal(got)
+	}
+	a.snapshot().Roster.Squads = nil
+	press('r')
+	if got := draw(); !strings.Contains(got, "No available squad") || strings.Contains(got, "+ New") || strings.Contains(got, "Team ›") {
+		t.Fatal(got)
+	}
+}
+
+func TestReminderPointerBounds(t *testing.T) {
+	a := reminderScene(t)
+	p := a.reminders
+	p.reading = false
+	a.jobs = nil
+	p.replace([]reminderRule{
+		{id: "a", name: "Alpha", target: "*", compact: true, prompt: "Check"},
+		{id: "b", name: "Beta", target: "*", compact: true, prompt: "Check"},
+	}, 0)
+	got := drawReminders(a, 36, 18)
+	if strings.Contains(got, "STATE   T") || strings.Contains(got, "Off     A") {
+		t.Errorf("partial trigger column\n%s", got)
+	}
+	for _, row := range []uint16{0, 1, 2, 16, 17} {
+		a.mouse(tui.MouseEvent{Kind: tui.MouseScrollDown, Row: row, Column: 4})
+		if p.selected != "a" {
+			t.Fatalf("wheel at row %d moved selection", row)
+		}
+	}
+	var target tui.Rect
+	for _, h := range p.hits {
+		if h.id == "b" {
+			target = h.area
+		}
+	}
+	if target.IsEmpty() {
+		t.Fatal(got)
+	}
+	mouse := func(kind tui.MouseEventKind) {
+		a.mouse(tui.MouseEvent{Kind: kind, Button: tui.MouseLeft, Column: target.X, Row: target.Y})
+	}
+	mouse(tui.MouseMoved)
+	if a.pointerCue != target || p.selected != "a" {
+		t.Fatal("hover should only highlight the row")
+	}
+	mouse(tui.MouseScrollDown)
+	if p.selected != "b" {
+		t.Fatal("wheel inside list did not move")
+	}
+	mouse(tui.MouseScrollUp)
+	mouse(tui.MouseDown)
+	if p.selected != "b" || p.editing() {
+		t.Fatal("row click must only select")
+	}
+	a.reminderAction('r')
+	mouse(tui.MouseScrollUp)
+	if p.selected != "b" {
+		t.Fatal("loading retained list geometry")
+	}
+}
+
+func TestReminderShellAndHelp(t *testing.T) {
+	a := reminderScene(t)
+	reminderRun(t, a, fakeTMT(t, `echo '{"items":[]}'`))
+	p := a.reminders
+	draw := func() string { return drawReminders(a, 132, 32) }
+	draw()
+	a.key(plainKey(tui.CharKey('?')))
+	if a.help == nil {
+		t.Fatal("help did not open")
+	}
+	got := draw()
+	for _, part := range []string{"Home", "End", "Esc", "PgUp", "Ctrl+N"} {
+		if !strings.Contains(got, part) {
+			t.Errorf("help missing %s", part)
+		}
+	}
+	for _, s := range a.helpModel().Sections {
+		if s.ID == "bindings" {
+			t.Error("underlying tab bindings advertised inside Reminders")
+		}
+	}
+	a.key(plainKey(tui.CharKey('n')))
+	if p.editing() {
+		t.Fatal("help leaked n")
+	}
+	pressKey(a, tui.KeyEsc, 0)
+	core := fakeTMT(t, `test "$*" = 'remote open --open' || exit 1; echo "opened web"`)
+	for _, mouse := range []bool{false, true} {
+		draw()
+		if mouse {
+			if a.webArea == nil {
+				t.Fatal("missing web hit")
+			}
+			a.mouse(tui.MouseEvent{Kind: tui.MouseDown, Button: tui.MouseLeft, Column: a.webArea.X, Row: a.webArea.Y})
+		} else {
+			a.key(plainKey(tui.CharKey('g')))
+		}
+		reminderRun(t, a, core)
+		if got := draw(); !strings.Contains(got, "opened web") || a.reminders != p {
+			t.Fatal(got)
+		}
+	}
+	a.key(plainKey(tui.CharKey('w')))
+	if a.recovery == nil || !a.recovery.active || len(a.jobs) != 1 {
+		t.Fatal("snapshot shortcut unavailable")
+	}
+}
+
+func TestReminderCompactNavigation(t *testing.T) {
+	a := reminderScene(t)
+	p := a.reminders
+	a.jobs = nil
+	p.reading = false
+	p.replace([]reminderRule{
+		{id: "one", name: "Alpha", target: "*", enabled: true, compact: true},
+		{id: "two", name: "Beta", target: "*", enabled: true, compact: true},
+		{id: "three", name: "Gamma", target: "*", enabled: true, compact: true},
+		{id: "four", name: "Fourth", target: sceneMember, enabled: true, compact: true},
+		{id: "five", name: "Last", target: sceneMember, enabled: true, compact: true, prompt: strings.Repeat("Check\n", 12)},
+	}, 0)
+	pressKey(a, tui.KeyEnd, 0)
+	for _, size := range [][2]uint16{{36, 15}, {26, 12}, {54, 18}} {
+		got := drawReminders(a, size[0], size[1])
+		parts := strings.Split(got, "\n")
+		if !strings.Contains(parts[1], "Reminders") || !strings.Contains(got, "PgUp") || !strings.Contains(got, "▌  Last") || !strings.Contains(got, "▾ worker") {
+			t.Fatal(got)
+		}
+		if size[0] == 36 && strings.Contains(got, "Whole team") {
+			t.Fatal("empty heading above worker group", got)
+		}
+	}
+	drawReminders(a, 36, 15)
+	for _, hit := range a.tabHits {
+		if hit.tab == 1 {
+			a.mouse(tui.MouseEvent{Kind: tui.MouseDown, Button: tui.MouseLeft, Column: hit.area.X, Row: hit.area.Y})
+		}
+	}
+	if a.reminders != nil || a.tab != TabActivity {
+		t.Fatal("compact strip lost Activity target")
+	}
+}
+
+func TestReminderMissingDraftTeam(t *testing.T) {
+	a := reminderScene(t)
+	core := fakeTMT(t, `echo '{"items":[]}'`)
+	reminderRun(t, a, core)
+	p := a.reminders
+	squads := a.snapshot().Roster.Squads
+	other := squads[0]
+	other.RoomID = "another"
+	other.Name = "Another squad"
+	a.reminderAction('n')
+	d := p.draft
+	drawReminders(a, 84, 24)
+	a.paste("Team review")
+	pressKey(a, tui.KeyEsc, 0)
+	a.snapshot().Roster.Squads = []OpsSquad{other}
+	a.reminderAction('r')
+	got := drawReminders(a, 40, 14)
+	if !strings.Contains(got, "Original squad unavailable") || p.team.room != "" || len(a.jobs) != 0 || !strings.Contains(got, "Resume draft") {
+		t.Fatal(got)
+	}
+	a.reminderAction('d')
+	drawReminders(a, 60, 18)
+	if d.editors[0].String() != "Team review" || !d.shown {
+		t.Fatal("missing squad lost draft")
+	}
+	pressKey(a, tui.KeyEsc, 0)
+	a.snapshot().Roster.Squads = append(a.snapshot().Roster.Squads, squads...)
+	a.reminderAction('r')
+	reminderRun(t, a, core)
+	if p.team.room != d.room || !p.multiple || p.draft != d || p.problem != "" {
+		t.Fatal("draft did not recover on its own team")
+	}
+	a.reminderAction(']')
+	if len(a.jobs) != 0 || p.team.room != d.room {
+		t.Fatal("team switch admitted with parked draft")
+	}
+	a.reminderAction('d')
+	drawReminders(a, 60, 18)
+	pressKey(a, tui.KeyBackTab, 0)
+	pressKey(a, tui.KeyEnter, 0)
+	if p.draft != nil {
+		t.Fatal("discard did not release draft")
+	}
+	drawReminders(a, 100, 24)
+	for _, h := range p.hits {
+		if h.key == ']' {
+			a.mouse(tui.MouseEvent{Kind: tui.MouseDown, Button: tui.MouseLeft, Column: h.area.X, Row: h.area.Y})
+		}
+	}
+	reminderRun(t, a, core)
+	if p.team.room != other.RoomID {
+		t.Fatal("team button did not switch rooms")
+	}
+}
+
+func TestReminderLongError(t *testing.T) {
+	a := reminderScene(t)
+	reminderRun(t, a, fakeTMT(t, `echo '{"items":[]}'`))
+	p := a.reminders
+	p.problem = strings.Repeat("Read failed. ", 35) + "Try again."
+	draw := func() string { return drawReminders(a, 32, 12) }
+	if got := draw(); !strings.Contains(got, "PgUp/PgDn") || !strings.Contains(got, "Refresh") || strings.Contains(got, "+ New") {
+		t.Fatal(got)
+	}
+	pressKey(a, tui.KeyPageDown, 0)
+	if p.detail.Offset() == 0 {
+		t.Fatal("error did not scroll")
+	}
+	for range 6 {
+		a.mouse(tui.MouseEvent{Kind: tui.MouseScrollDown, Row: 4, Column: 2})
+	}
+	if got := draw(); !strings.Contains(got, "Try again.") {
+		t.Fatal(got)
+	}
+	a.reminderAction('r')
+	reminderRun(t, a, fakeTMT(t, `echo '{"items":[]}'`))
+	if got := draw(); p.detail.Offset() != 0 || !strings.Contains(got, "No reminders") || strings.Contains(got, "Try again.") {
+		t.Fatal(got)
+	}
+}
+
+func TestReminderShellTargets(t *testing.T) {
+	for _, target := range []string{"snapshots", "driver", "setup key", "go to", "rebound web"} {
+		t.Run(target, func(t *testing.T) {
+			a := reminderScene(t)
+			reminderRun(t, a, fakeTMT(t, `echo '{"items":[]}'`))
+			p := a.reminders
+			a.driverKeys = &KeyObservation{Driver: KeyTmux}
+			if target == "rebound web" {
+				config, err := configAt(t, sceneConfig+"[bind]\nV = 'open-web'\n")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := a.snapshot().configure(config); err != nil {
+					t.Fatal(err)
+				}
+				a.snapshot().Preferences.LiveBoardOff = false
+			}
+			drawReminders(a, 160, 32)
+			click := func(area tui.Rect) {
+				t.Helper()
+				if area.IsEmpty() {
+					t.Fatal("control not painted")
+				}
+				a.mouse(tui.MouseEvent{Kind: tui.MouseMoved, Column: area.X, Row: area.Y})
+				if a.pointerCue != area || len(a.jobs) != 0 {
+					t.Fatal("hover missed control or started work")
+				}
+				clickAt(a, area)
+			}
+			switch target {
+			case "snapshots":
+				click(p.snapshots)
+				if a.recovery == nil || !a.recovery.active {
+					t.Fatal("missing snapshot picker")
+				}
+			case "driver", "setup key":
+				if target == "driver" {
+					if a.driverChipArea == nil {
+						t.Fatal("missing driver")
+					}
+					click(*a.driverChipArea)
+				} else {
+					a.key(plainKey(tui.CharKey('i')))
+				}
+				if a.terminalKeys == nil {
+					t.Fatal("driver setup did not open")
+				}
+			case "go to":
+				click(a.goToHit)
+				if a.menu == nil || !strings.Contains(a.menu.title, "Go to") {
+					t.Fatal("missing Go to")
+				}
+			case "rebound web":
+				a.key(plainKey(tui.CharKey('V')))
+				reminderRun(t, a, fakeTMT(t, `test "$*" = 'remote open --open' || exit 1; echo "rebound web"`))
+				if a.notice == nil || a.notice.text != "rebound web" {
+					t.Fatal("custom shell binding ignored")
+				}
+			}
+			if a.reminders != p || p.editing() {
+				t.Fatal("shell action changed tab or draft")
+			}
+		})
+	}
+}
+
+func TestReminderRosterRecovery(t *testing.T) {
+	a := reminderScene(t)
+	reminderRun(t, a, fakeTMT(t, `echo '{"items":[]}'`))
+	a.snapshot().Roster.Squads = nil
+	a.reminderAction('r')
+	board := &BoardSession{app: a}
+	if !board.WantsReload() {
+		t.Fatal("refresh only checked the old roster")
+	}
+	job, ok := board.Reload()
+	if !ok {
+		t.Fatal("roster reload not scheduled")
+	}
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	a.Apply(job.Run(homeTMT(t)))
+	if a.err != nil || a.reminders.team.room != sceneRoom || !a.reminders.reading {
+		t.Fatalf("squad did not recover: %+v", a.reminders)
+	}
+	reminderRun(t, a, fakeTMT(t, `echo '{"items":[]}'`))
+	if got := drawReminders(a, 40, 16); !strings.Contains(got, "No reminders") || !strings.Contains(got, "+ New") {
+		t.Fatal(got)
+	}
+}
+
+func TestReminderDiscardMissingTeam(t *testing.T) {
+	a := reminderScene(t)
+	core := fakeTMT(t, `echo '{"items":[]}'`)
+	reminderRun(t, a, core)
+	a.reminderAction('n')
+	drawReminders(a, 60, 16)
+	pressKey(a, tui.KeyEsc, 0)
+	a.snapshot().Roster.Squads[0].RoomID = "replacement"
+	a.reminderAction('r')
+	a.reminderAction('d')
+	drawReminders(a, 60, 16)
+	pressKey(a, tui.KeyBackTab, 0)
+	pressKey(a, tui.KeyEnter, 0)
+	reminderRun(t, a, core)
+	if got := drawReminders(a, 60, 16); a.reminders.team.room != "replacement" || a.reminderDraft != nil || !strings.Contains(got, "No reminders") || strings.Contains(got, "Draft kept") {
+		t.Fatal(got)
+	}
+}
