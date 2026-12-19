@@ -13,7 +13,7 @@ import (
 
 type reminderDraft struct {
 	room                            string
-	original, pending               reminderRule
+	original, pending, reviewed     reminderRule
 	deleting                        bool
 	timer                           [2]tui.Editor
 	toggle, shown, review, checking bool
@@ -159,16 +159,76 @@ func (d *reminderDraft) choice(team reminderTeam, i, step int) {
 	}
 }
 
+// Carry only the user's edits onto the latest rule for explicit review.
+// Keep the editor and its original revision intact when the user goes back.
+func (d *reminderDraft) proposal(current reminderRule) reminderRule {
+	r, old := d.pending, d.original
+	if d.deleting {
+		return current
+	}
+	if r.name == old.name {
+		r.name = current.name
+	}
+	if r.prompt == old.prompt {
+		r.prompt = current.prompt
+	}
+	if r.target == old.target {
+		r.target = current.target
+	}
+	if r.enabled == old.enabled {
+		r.enabled = current.enabled
+	}
+	if r.compact == old.compact && r.cron == old.cron && r.zone == old.zone {
+		r.compact, r.cron, r.zone = current.compact, current.cron, current.zone
+	} else if !r.compact && !old.compact && !current.compact {
+		if r.cron == old.cron {
+			r.cron = current.cron
+		}
+		if r.zone == old.zone {
+			r.zone = current.zone
+		}
+	}
+	r.revision = current.revision
+	return r
+}
+
 func (a *boardApp) reviewReminder(d *reminderDraft) {
 	if d.problem = d.validate(); d.problem != "" {
 		return
 	}
 	p := a.reminders
-	if p.problem != "" || d.room != p.team.room {
+	if p.problem != "" {
+		d.problem = "Esc to close, then r to refresh before reviewing."
+		return
+	}
+	if d.room != p.team.room {
 		d.problem = "Original team unavailable. Refresh before editing."
 		return
 	}
 	r := d.pending
+	var comparison string
+	if d.original.revision > 0 {
+		current, found := p.currentRule(d.original.id)
+		if !found {
+			d.problem = "Rule unavailable. Draft kept. Refresh or discard."
+			return
+		}
+		if current.revision != d.original.revision {
+			if d.toggle && current.enabled == r.enabled {
+				d.problem = "Already changed. Discard this draft."
+				return
+			}
+			r = d.proposal(current)
+			comparison = fmt.Sprintf("Changed elsewhere · revision %d → %d\n", d.original.revision, current.revision)
+			if !d.deleting {
+				state := "Off"
+				if current.enabled {
+					state = "On"
+				}
+				comparison += fmt.Sprintf("Current  %s · %s · %s\n         %s\n%s\n\nProposed change\n", current.title(), p.team.label(current.target), state, current.when(), sanitize(current.prompt))
+			}
+		}
+	}
 	d.checking = true
 	a.submit("", func(core *Core) func(*boardApp) {
 		next, problem := "Permanent · history retained. Re-create to restore.", ""
@@ -194,18 +254,17 @@ func (a *boardApp) reviewReminder(d *reminderDraft) {
 			}
 			d.review = true
 			d.pending.id = r.id
-			action := "Save"
-			if d.deleting {
-				action = "Delete"
-			}
+			d.reviewed = r
 			name := r.title()
 			if r.revision != 0 {
 				name += fmt.Sprintf("  ·  revision %d", r.revision)
 			}
-			d.summary = fmt.Sprintf("Team     %s\nSend to  %s\nRule     %s\nTrigger  %s\n%s\n\n%s\n\nReason   %s", singleLine(p.team.name), p.team.label(r.target), name, r.when(), next, sanitize(r.prompt), d.reason())
-			title := "Review reminder"
+			d.summary = comparison + fmt.Sprintf("Team     %s\nSend to  %s\nRule     %s\nTrigger  %s\n%s\n\n%s\n\nReason   %s", singleLine(p.team.name), p.team.label(r.target), name, r.when(), next, sanitize(r.prompt), d.reason())
+			title, action := "Review reminder", "Save"
 			if d.deleting {
-				title = "Delete reminder?"
+				title, action = "Delete reminder?", "Delete"
+			} else if comparison != "" {
+				title, action = "Review updated reminder", "Apply draft"
 			}
 			d.dialog = tui.Dialog{Kind: tui.DialogConfirm, Title: title, Placement: tui.PlacementCenter, Buttons: []tui.Button{tui.PrimaryButton("Back"), tui.SecondaryButton(action)}, Hints: "←→ choose · Enter confirm"}
 			d.scroll = tui.ScrollState{}
@@ -258,13 +317,16 @@ func (a *boardApp) reminderEvent(ev tui.Event) {
 			d.scroll.Input(ev)
 			return
 		}
+		if !d.review && f.Kind == tui.FocusField && d.labels[f.Index] == "Message" && d.messageKey(f.Index, ev.Key) {
+			return
+		}
 		in = agentDialogKey(&d.state, d.dialog.Kind, ev.Key, fields, d.dialog.Buttons, -1)
 		if !d.review && f.Kind == tui.FocusField && fields[f.Index] == tui.FieldText && ev.Key.Modifiers.Intersects(tui.KeyModAlt|tui.KeyModControl) {
 			in = tui.DialogInput{Kind: tui.DialogInputField, Index: f.Index, Key: ev.Key}
 		}
 	case tui.EventPaste:
 		if !d.review && f.Kind == tui.FocusField && fields[f.Index] == tui.FieldText {
-			value := ev.Paste
+			value := lineBreaks(ev.Paste)
 			if d.labels[f.Index] != "Message" {
 				value = singleLine(value)
 			}
@@ -342,6 +404,31 @@ func (a *boardApp) reminderEvent(ev tui.Event) {
 	}
 }
 
+// Match the Talk composer's newline keys. Keep vertical movement inside
+// wrapped messages until the cursor reaches the first or last visual line.
+func (d *reminderDraft) messageKey(i int, key tui.KeyEvent) bool {
+	if key.Kind == tui.KeyRelease {
+		return false
+	}
+	e := &d.editors[i]
+	switch {
+	case key.Code.Kind == tui.KeyEnter && key.Modifiers.Intersects(tui.KeyModShift|tui.KeyModAlt),
+		key.Modifiers == tui.KeyModControl && (key.Code == tui.CharKey('j') || key.Code == tui.CharKey('n')):
+		d.problem = ""
+		if !e.Insert("\n", d.limit(i)) {
+			d.problem = "Message exceeds 4,096 bytes."
+		}
+		return true
+	case (key.Code.Kind == tui.KeyUp || key.Code.Kind == tui.KeyDown) && i < len(d.hits.Fields):
+		width := max(1, d.hits.Fields[i].Width)
+		layout := e.Layout(width)
+		if key.Code.Kind == tui.KeyUp && layout.Cursor[0] > 0 || key.Code.Kind == tui.KeyDown && layout.Cursor[0]+1 < len(*layout.Lines) {
+			return e.Key(key, width, d.limit(i))
+		}
+	}
+	return false
+}
+
 func (d *reminderDraft) limit(i int) int {
 	switch d.labels[i] {
 	case "Name":
@@ -358,15 +445,21 @@ func (a *boardApp) paintReminderDraft(b *tui.Buffer, body tui.Rect) {
 	d := p.draft
 	height := uint16(len(d.fields) + 9)
 	if d.review {
-		height = 19
+		height = body.Height
 	}
 	areas := d.dialog.Areas(body, [2]uint16{min(body.Width, 80), min(body.Height, height)}, true)
+	var lines []string
+	if d.review {
+		lines = reminderLines(d.summary, areas.Content.Width)
+		if spare := int(areas.Content.Height) - len(lines); spare > 0 {
+			areas = d.dialog.Areas(body, [2]uint16{areas.Outer.Width, areas.Outer.Height - uint16(spare)}, true)
+		}
+	}
 	d.hits = d.dialog.Paint(areas, &d.state, b, tui.DialogLook{Theme: a.look.Theme, Depth: a.look.Depth, Active: true, Hovered: &a.pointerCue})
 	a.frameDialogCard(b, areas, d.deleting)
 	area := areas.Content
 	hint := "← → change a choice"
 	if d.review {
-		lines := noteWrap(d.summary, int(area.Width))
 		d.scroll.Update(area, len(lines), nil)
 		for _, line := range lines[d.scroll.Offset():] {
 			if area.IsEmpty() {
@@ -374,7 +467,10 @@ func (a *boardApp) paintReminderDraft(b *tui.Buffer, body tui.Rect) {
 			}
 			tui.PaintLeft(b, takeTop(&area, 1), tui.StyledLine(line, a.role(clistyle.RoleText)))
 		}
-		hint = d.scroll.Position()
+		hint = "Check the details before confirming."
+		if position, ok := d.scroll.OverflowPosition(); ok {
+			hint = "PgUp/PgDn · " + position
+		}
 	} else if area.Width <= 13 || int(area.Height) < len(d.fields) {
 		d.hits.Buttons = nil
 		hint = "Enlarge the terminal to edit."
@@ -428,7 +524,7 @@ func (a *boardApp) paintReminderDraft(b *tui.Buffer, body tui.Rect) {
 				case "Name":
 					hint = "Example: Morning review"
 				case "Message":
-					hint = "The reminder sent to each selected agent."
+					hint = "Ctrl+N new line · ↑↓ move in message"
 				}
 			}
 		}
