@@ -65,14 +65,21 @@ func (j LaneJob) RunRemembered(core *Core, memo *ReadMemo, emit func(BoardEvent)
 	// A slot's job is never compared: the lane drops a superseded one's
 	// result unapplied, so "heard this before" no longer means "the screen
 	// already shows it".
-	if memo == nil || j.stream != nil || j.work == nil || j.slot != "" {
+	if memo == nil || j.stream != nil || j.slot != "" {
 		return j.RunEmitting(core, emit)
+	}
+	work := reflect.ValueOf(j.work)
+	if j.result != nil {
+		work = reflect.ValueOf(j.result)
+	}
+	if work.IsNil() {
+		return BoardEvent{}
 	}
 	echo := newReadEcho()
 	heard := *core
 	heard.heard = echo
-	event := BoardEvent{apply: j.work(&heard)}
-	key := reflect.ValueOf(j.work).Pointer()
+	event := j.RunEmitting(&heard, emit)
+	key := work.Pointer()
 	if echo.failed {
 		delete(memo.last, key)
 		return event
@@ -81,6 +88,6 @@ func (j LaneJob) RunRemembered(core *Core, memo *ReadMemo, emit func(BoardEvent)
 	copy(sum[:], echo.sum.Sum(nil))
 	previous, seen := memo.last[key]
 	memo.last[key] = sum
-	event.unchanged = j.unseen || seen && previous == sum
+	event.unchanged = event.unchanged || seen && previous == sum
 	return event
 }

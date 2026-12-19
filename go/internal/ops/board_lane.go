@@ -18,9 +18,9 @@ type LaneJob struct {
 	work     func(core *Core) func(a *boardApp)
 	// stream is work that hands the loop updates while it runs.
 	stream func(core *Core, emit func(func(a *boardApp))) func(a *boardApp)
-	// unseen: the result only keeps the job's own books (a view-state
-	// save); applying it changes nothing on screen.
-	unseen bool
+	// result is work that decides whether its completion needs a frame.
+	// Even a bookkeeping-only completion must apply on the loop.
+	result func(core *Core) BoardEvent
 	// slot names selection-driven work where only the latest counts: a
 	// newer job of the same slot replaces a queued one and stops a running
 	// one, whose result is never applied (#7784).
@@ -44,14 +44,16 @@ func (j LaneJob) RunEmitting(core *Core, emit func(BoardEvent)) BoardEvent {
 	switch {
 	case j.stream != nil:
 		return BoardEvent{apply: j.stream(core, func(apply func(*boardApp)) { emit(BoardEvent{apply: apply}) })}
+	case j.result != nil:
+		return j.result(core)
 	case j.work == nil:
 		return BoardEvent{}
 	}
-	return BoardEvent{apply: j.work(core), unchanged: j.unseen}
+	return BoardEvent{apply: j.work(core)}
 }
 
-// BoardEvent is a finished job's result for the loop. unchanged: a read
-// that heard exactly what it heard last time.
+// BoardEvent is a finished job's result for the loop. An unchanged event
+// still applies but needs no frame.
 type BoardEvent struct {
 	apply     func(a *boardApp)
 	unchanged bool

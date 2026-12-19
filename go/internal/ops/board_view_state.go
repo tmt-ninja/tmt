@@ -554,7 +554,7 @@ func (s *viewSession) tick(a *boardApp, now time.Time) (LaneJob, bool) {
 	}
 	s.queued, s.attempted = true, now
 	state, path := current, s.path
-	return LaneJob{unseen: true, work: func(*Core) func(a *boardApp) {
+	return LaneJob{result: func(*Core) BoardEvent {
 		bytes := state.bytes()
 		var err error
 		if bytes == nil {
@@ -562,13 +562,13 @@ func (s *viewSession) tick(a *boardApp, now time.Time) (LaneJob, bool) {
 		} else {
 			err = cacheReplace(path, bytes)
 		}
-		return func(*boardApp) {
+		return BoardEvent{unchanged: true, apply: func(*boardApp) {
 			s.queued = false
 			// A failure keeps the latest for a later bounded tick.
 			if err == nil {
 				s.saved = state
 			}
-		}
+		}}
 	}}, true
 }
 

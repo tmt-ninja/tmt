@@ -114,27 +114,32 @@ func TestSwitchingTenChatsFastEndsOnTheLastWithoutDrainingTheOthers(t *testing.T
 			return nil
 		},
 		apply: board.Input,
-		afterIdle: func() bool {
-			if step == len(steps) {
-				return false
-			}
-			// Type once the startup reads have landed, so every frame after
-			// the last key comes from the selection, not from a late load.
-			if step == 0 && !reads.idle() {
-				time.Sleep(10 * time.Millisecond)
-				return true
-			}
-			if step == len(steps)-1 {
-				mu.Lock()
-				lastKey, afterLastKey = time.Now(), len(frames)
-				mu.Unlock()
-			}
-			input <- steps[step]
-			step++
-			return true
-		},
 	}
 	loop.events[2] = reads.Events()
+	loop.afterIdle = func() bool {
+		// Let startup reads land before typing (#7875).
+		if step == 0 && !reads.idle() {
+			time.Sleep(10 * time.Millisecond)
+			return true
+		}
+		// Leave the worker running, but defer delivery from the first
+		// chat until the last key has painted. This forces the late
+		// working.read reply that used to repaint the selection (#8310).
+		switch step {
+		case len(steps) - chatCount:
+			loop.events[2] = nil
+		case len(steps) - 1:
+			mu.Lock()
+			lastKey, afterLastKey = time.Now(), len(frames)
+			mu.Unlock()
+		case len(steps):
+			loop.events[2] = reads.Events()
+			return false
+		}
+		input <- steps[step]
+		step++
+		return true
+	}
 	last := fmt.Sprintf("chat-%02d", chatCount-1)
 	shown := func(text string) bool {
 		return strings.Contains(text, last+"  COMMON POOL") && !strings.Contains(text, "Loading conversation")
@@ -170,12 +175,19 @@ func TestSwitchingTenChatsFastEndsOnTheLastWithoutDrainingTheOthers(t *testing.T
 	}
 	// Which chats' conversation reads reached Core, request by request.
 	started := map[string]int{}
+	workingRead := false
 	data, err := os.ReadFile(log)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, line := range strings.Split(string(data), "\n") {
-		if !strings.HasPrefix(line, "start ") || !strings.Contains(line, `"recipientId"`) {
+		if !strings.HasPrefix(line, "start ") {
+			continue
+		}
+		if strings.Contains(line, `"working.read"`) && len(started) == 0 {
+			workingRead = true
+		}
+		if !strings.Contains(line, `"recipientId"`) {
 			continue
 		}
 		for i := 0; i < chatCount; i++ {
@@ -186,6 +198,9 @@ func TestSwitchingTenChatsFastEndsOnTheLastWithoutDrainingTheOthers(t *testing.T
 	}
 	t.Logf("input to final frame %v (read %d s per request); frames after the last key %d; Core requests per chat %v",
 		frames[final].at.Sub(lastKey).Round(time.Millisecond), readSeconds, final-afterLastKey+1, started)
+	if !workingRead {
+		t.Error("the first working.read must precede the conversation requests")
+	}
 	// One chat's full read is two requests. Only the chat whose read was
 	// already in flight may have started one, and it stopped there.
 	for chat, requests := range started {
@@ -202,8 +217,9 @@ func TestSwitchingTenChatsFastEndsOnTheLastWithoutDrainingTheOthers(t *testing.T
 	// Superseded results apply nothing and paint nothing: after the last
 	// key the board paints its selection and then the last chat's read.
 	if painted := final - afterLastKey + 1; painted > 2 {
-		for _, f := range frames[afterLastKey : final+1] {
-			t.Logf("frame at +%v", f.at.Sub(lastKey).Round(time.Millisecond))
+		for i, f := range frames[afterLastKey : final+1] {
+			same := i > 0 && f.text == frames[afterLastKey+i-1].text
+			t.Logf("frame at +%v, identical to previous: %t", f.at.Sub(lastKey).Round(time.Microsecond), same)
 		}
 		t.Errorf("%d frames after the last key, want the selection and its read", painted)
 	}
