@@ -81,8 +81,9 @@ func TestReminderEditorAndWrite(t *testing.T) {
 	if len(a.jobs) != 0 || p.draft.problem == "" {
 		t.Fatal("missing reason accepted")
 	}
-	key(tui.KeyTab)
-	key(tui.KeyTab)
+	if p.draft.state.Focus != (tui.Focus{Kind: tui.FocusField, Index: 7}) {
+		t.Fatal("missing reason must focus the reason field")
+	}
 	a.paste("Team policy")
 	key(tui.KeyEsc)
 	if p.editing() {
@@ -495,5 +496,133 @@ func TestReminderRefreshActions(t *testing.T) {
 		if d.review || len(a.jobs) != 0 {
 			t.Fatal("delete must default to Back")
 		}
+	}
+}
+
+func TestReminderShortForm(t *testing.T) {
+	a := reminderScene(t)
+	reminderRun(t, a, fakeTMT(t, `echo '{"items":[]}'`))
+	a.reminderAction('n')
+	d := a.reminders.draft
+	draw := func() string { return drawReminders(a, 60, 14) }
+	check := func(i int) {
+		t.Helper()
+		got := draw()
+		if d.state.Focus != (tui.Focus{Kind: tui.FocusField, Index: i}) || len(d.hits.Fields) != len(d.fields) || d.hits.Fields[i].IsEmpty() || !strings.Contains(got, d.labels[i]) {
+			t.Fatalf("missing field %d at %+v\n%s", i, d.state.Focus, got)
+		}
+	}
+	check(0)
+	if got := draw(); !strings.Contains(got, "of 8") {
+		t.Fatal(got)
+	}
+	a.paste("Daily handoff")
+	pressKey(a, tui.KeyEnter, 0)
+	check(5)
+	if d.problem != "Message is required." || len(a.jobs) != 0 {
+		t.Fatal(d.problem)
+	}
+	a.paste("Review\nOpen questions")
+	if got := draw(); !strings.Contains(got, "↑ Open questions") {
+		t.Fatal(got)
+	}
+	pressKey(a, tui.KeyUp, 0)
+	if got := draw(); !strings.Contains(got, "↓ Review") {
+		t.Fatal(got)
+	}
+	pressKey(a, tui.KeyEnter, 0)
+	check(7)
+	if !d.hits.Fields[0].IsEmpty() || !strings.Contains(draw(), "Reason is required.") {
+		t.Fatal(draw())
+	}
+	a.paste("Daily check")
+	pressKey(a, tui.KeyBackTab, 0)
+	check(6)
+	mouse := func(kind tui.MouseEventKind, i int) {
+		t.Helper()
+		r := d.hits.Fields[i]
+		a.mouse(tui.MouseEvent{Kind: kind, Button: tui.MouseLeft, Column: r.X + 2, Row: r.Y})
+	}
+	mouse(tui.MouseDown, 6)
+	if d.pending.enabled {
+		t.Fatal("click on scrolled Enabled field missed")
+	}
+	mouse(tui.MouseScrollUp, 6)
+	check(5)
+	for range 3 {
+		pressKey(a, tui.KeyBackTab, 0)
+	}
+	check(2)
+	pressKey(a, tui.KeyRight, 0)
+	check(2)
+	if got := draw(); !strings.Contains(got, "After compaction") || strings.Contains(got, "Schedule") {
+		t.Fatal(got)
+	}
+	pressKey(a, tui.KeyLeft, 0)
+	check(2)
+	if got := drawReminders(a, 92, 30); !strings.Contains(got, "Weekdays 09:00") || !strings.Contains(got, "Open questions") || strings.Contains(got, "of 8") {
+		t.Fatal(got)
+	}
+	check(2)
+	pressKey(a, tui.KeyEnter, 0)
+	reminderRun(t, a, fakeTMT(t, "exit 2"))
+	if got := draw(); !d.review || !strings.Contains(got, "Review reminder") || !strings.Contains(got, "PgUp") {
+		t.Fatal(got)
+	}
+	pressKey(a, tui.KeyRight, 0)
+	drawReminders(a, 15, 12)
+	pressKey(a, tui.KeyEnter, 0)
+	if !d.review || len(a.jobs) != 0 {
+		t.Fatal("hidden review submitted")
+	}
+	pressKey(a, tui.KeyEsc, 0)
+	check(2)
+	if d.review || d.reason() != "Daily check" || d.editors[5].String() != "Review\nOpen questions" || d.pending.enabled {
+		t.Fatal("Back lost edits")
+	}
+}
+
+func TestReminderUnusableForm(t *testing.T) {
+	a := reminderScene(t)
+	reminderRun(t, a, fakeTMT(t, `echo '{"items":[]}'`))
+	a.reminderAction('n')
+	d := a.reminders.draft
+	drawReminders(a, 84, 24)
+	a.paste("Keep")
+	pressKey(a, tui.KeyEsc, 0)
+	drawReminders(a, 15, 14)
+	a.reminderAction('d')
+	a.paste("hidden before first draw")
+	for _, size := range [][2]uint16{{15, 14}, {60, 8}, {1, 1}} {
+		drawReminders(a, size[0], size[1])
+		a.paste("hidden")
+		a.key(plainKey(tui.CharKey('x')))
+		pressKey(a, tui.KeyEnter, 0)
+		if d.editors[0].String() != "Keep" || len(a.jobs) != 0 || d.problem != "" {
+			t.Fatalf("invisible edit at %v: %s", size, d.editors[0].String())
+		}
+	}
+	pressKey(a, tui.KeyEsc, 0)
+	if d.shown || a.reminderDraft != d {
+		t.Fatal("Esc did not park draft")
+	}
+}
+
+func TestReminderOneRowForm(t *testing.T) {
+	a := reminderScene(t)
+	reminderRun(t, a, fakeTMT(t, `echo '{"items":[]}'`))
+	a.reminderAction('n')
+	d := a.reminders.draft
+	for i, label := range d.labels {
+		got := drawReminders(a, 60, 9)
+		if d.state.Focus.Index != i || !strings.Contains(got, label) || len(d.hits.Fields) != len(d.fields) || d.hits.Fields[i].Height != 1 {
+			t.Fatalf("missing %s\n%s", label, got)
+		}
+		pressKey(a, tui.KeyTab, 0)
+	}
+	drawReminders(a, 60, 9)
+	pressKey(a, tui.KeyEnter, 0)
+	if got := drawReminders(a, 60, 9); !strings.Contains(got, "Name is required.") || d.hits.Fields[0].IsEmpty() || len(a.jobs) != 0 {
+		t.Fatal(got)
 	}
 }

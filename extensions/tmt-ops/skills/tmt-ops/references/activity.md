@@ -147,7 +147,10 @@ for the whole team or one agent. Use Tab to move and arrows to change choices.
 Select a rule with the arrows. Use Page Up and Page Down or the wheel over
 the details to read a long message. Enter edits, Space toggles and `x`
 permanently deletes the rule. In the message field, Ctrl+N inserts a line
-and Tab moves to the next field. Give a reason and review before confirming.
+and Tab moves to the next field. On short screens, Tab and Shift+Tab
+keep the active field visible. The wheel scrolls through fields. Arrows
+beside a label show more text above or below. Review takes you to the
+first missing field. Give a reason and review before confirming.
 
 Esc keeps the draft during this board session. If the rule changed elsewhere,
 press Esc, `r` to refresh, then `d` to resume. Review compares the latest
