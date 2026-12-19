@@ -1055,8 +1055,8 @@ func TestCatchupCreditRequiresAnAdmittedAck(t *testing.T) {
 	if got := receive(t, c, "error"); got["code"] != "INVALID" {
 		t.Fatal(got)
 	}
-	// A tab withholding ACKs must not block a concurrent write. Its
-	// incomplete snapshot must never transition straight to live delivery.
+	// A tab withholding ACKs must not block a concurrent write. It gets the
+	// rest of its snapshot first, and then what was written meanwhile (#8348).
 	stalled := f.dial(t, 4)
 	f.send(t, stalled, "hello", object{"device": id(4), "membershipRevision": "0", "cursors": []any{}})
 	for range 8 {
@@ -1067,13 +1067,34 @@ func TestCatchupCreditRequiresAnAdmittedAck(t *testing.T) {
 	if result := receive(t, writer, "workresult"); result["state"] != "committed" {
 		t.Fatal(result)
 	}
-	f.send(t, stalled, "ack", object{"cursors": []any{}})
-	if got := receive(t, stalled, "error"); got["code"] != "RESYNC_REQUIRED" {
-		t.Fatal(got)
+	got := 0
+	for more := true; more; {
+		f.send(t, stalled, "ack", object{"cursors": []any{}})
+		out := receive(t, stalled, "catchup")
+		more = out["more"] == true
+		got++
 	}
+	for range 7 {
+		f.send(t, stalled, "ack", object{"cursors": []any{}})
+	}
+	written := receive(t, stalled, "broadcast")
 	reopened := f.dial(t, 4)
-	if got := f.hello(t, reopened, 4); len(got) != 10 {
-		t.Fatal("incomplete catchup", len(got))
+	all := f.hello(t, reopened, 4)
+	if len(all) != 10 || all[9]["envelopeHash"] != written["envelopeHash"] {
+		t.Fatal("incomplete catchup", got, len(all), written["envelopeHash"])
+	}
+}
+
+// What a tab may miss while it catches up is bounded: one that never answers
+// starts over instead of filling the serve's memory.
+func TestATabThatFallsTooFarBehindStartsOver(t *testing.T) {
+	p := &peer{server: &Server{}, scope: scope{"s", "p", "1"}, catching: true}
+	p.server.peers = map[*peer]bool{p: true}
+	for range lateTells + 5 {
+		p.server.toPage(t.Context(), p.scope, 1, func(context.Context, *peer) { t.Error("told before it caught up") })
+	}
+	if !p.tooLate() || len(p.late.tell) != 0 {
+		t.Fatal(len(p.late.tell))
 	}
 }
 

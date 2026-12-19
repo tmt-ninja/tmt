@@ -606,17 +606,15 @@ func (s *Server) announceCheckpoint(ctx context.Context, sc scope, stream string
 // A subscriber learns the contents through verified catch-up.
 func (s *Server) notifyCheckpoint(ctx context.Context, cp colabstore.Envelope) {
 	sc := scope{s.Space(), cp.Stream.Page, number(cp.Stream.Epoch)}
-	for q := range s.peers {
-		if q.scope == sc && q.subscribed {
-			if q.device.MemberID != "" && q.admit(ctx, sc) != nil {
-				q.end()
-				continue
-			}
-			if err := q.send(sc, "checkpoint", object{"streamId": cp.Stream.ID, "namespace": string(cp.Namespace), "seq": number(cp.Sequence), "envelopeHash": encode(cp.Hash[:])}); err != nil {
-				q.conn.CloseNow()
-			}
+	s.toPage(ctx, sc, 0, func(ctx context.Context, q *peer) {
+		if q.device.MemberID != "" && q.admit(ctx, sc) != nil {
+			q.end()
+			return
 		}
-	}
+		if q.send(sc, "checkpoint", object{"streamId": cp.Stream.ID, "namespace": string(cp.Namespace), "seq": number(cp.Sequence), "envelopeHash": encode(cp.Hash[:])}) != nil {
+			q.conn.CloseNow()
+		}
+	})
 }
 
 // announceCheckpoints names one writer's stored checkpoints to every
