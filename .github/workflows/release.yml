@@ -102,7 +102,7 @@ jobs:
       - name: Install reviewed release parsing and rendering dependencies
         if: steps.mode.outputs.live == 'true' || steps.mode.outputs.dry == 'true'
         working-directory: typescript
-        run: pnpm install --frozen-lockfile --ignore-scripts
+        run: pnpm install --frozen-lockfile --ignore-scripts --filter tmt --fail-if-no-match
       - name: Set up Go for the CLI release closure
         # readReleaseSourceAtRef reads the CLI's Go tmt closure (go list) at the cut (#6938).
         if: steps.mode.outputs.live == 'true' || steps.mode.outputs.dry == 'true'

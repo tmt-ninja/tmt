@@ -85,11 +85,11 @@ jobs:
         uses: ./.github/actions/setup-tooling
       - name: Install verification dependencies
         working-directory: typescript
-        run: pnpm install --frozen-lockfile --ignore-scripts
+        run: pnpm install --frozen-lockfile --ignore-scripts --filter tmt --fail-if-no-match
       - name: Install release-cut proof dependencies
         if: ${{ !inputs.current-tooling }}
         working-directory: release-source/typescript
-        run: pnpm install --frozen-lockfile --ignore-scripts
+        run: pnpm install --frozen-lockfile --ignore-scripts ${{ inputs.sha == github.sha && '--filter tmt --fail-if-no-match' || '' }}
       - name: Warm the macOS toolchain lookup
         if: runner.os == 'macOS'
         uses: ./.github/actions/warm-xcrun

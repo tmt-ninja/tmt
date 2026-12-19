@@ -205,7 +205,7 @@ jobs:
       - uses: ./.github/actions/setup-tooling
       - name: Install reviewed publication-gate dependencies
         working-directory: typescript
-        run: pnpm install --frozen-lockfile --ignore-scripts
+        run: pnpm install --frozen-lockfile --ignore-scripts --filter tmt --fail-if-no-match
       - name: Read the release commit's toolchain
         id: cut
         env:

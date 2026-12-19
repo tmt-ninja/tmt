@@ -225,7 +225,7 @@ jobs:
           fi
       - name: Install verification dependencies
         working-directory: release-source/typescript
-        run: pnpm install --frozen-lockfile --ignore-scripts
+        run: pnpm install --frozen-lockfile --ignore-scripts ${{ (inputs.sha == '' || inputs.sha == github.sha) && '--filter tmt --fail-if-no-match' || '' }}
       - name: Stage target archives from the build checkout
         env:
           PRODUCT: ${{ inputs.product }}
@@ -370,7 +370,7 @@ jobs:
         uses: ./.github/actions/setup-tooling
       - name: Install verification dependencies
         working-directory: release-source/typescript
-        run: pnpm install --frozen-lockfile --ignore-scripts
+        run: pnpm install --frozen-lockfile --ignore-scripts ${{ inputs.product != 'colab' && (inputs.sha == '' || inputs.sha == github.sha) && '--filter tmt --fail-if-no-match' || '' }}
       - name: Install trusted CLI verification dependencies
         if: inputs.product == 'cli'
         working-directory: typescript
@@ -669,7 +669,7 @@ jobs:
       - uses: ./.github/actions/setup-tooling
       - name: Install reviewed publication-gate dependencies
         working-directory: typescript
-        run: pnpm install --frozen-lockfile --ignore-scripts
+        run: pnpm install --frozen-lockfile --ignore-scripts --filter tmt --fail-if-no-match
       - name: Read the release commit's toolchain
         id: cut
         env:
