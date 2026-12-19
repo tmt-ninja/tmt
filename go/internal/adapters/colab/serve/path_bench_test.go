@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"math/rand"
 	"os"
 	"path/filepath"
@@ -75,20 +76,27 @@ type benchServe struct {
 // storeProbe watches the store's one connection. SQLite reads a large value
 // past its page cache, so its own counters miss most of a page load; count
 // the loads themselves by the one column only a load selects.
+//
+// Both are taken inside the connection's own statements. Asking it from another
+// goroutine while the serve uses it corrupts the driver's stack.
 type storeProbe struct {
-	loads  atomic.Int64
-	status sqlite.DBStatus
+	loads, written atomic.Int64
 }
 
 var lastStore atomic.Pointer[storeProbe]
 
 var watchStores = sync.OnceFunc(func() {
 	sqlite.RegisterConnectionHook(func(conn sqlite.ExecQuerierContext, _ string) error {
-		probe := &storeProbe{status: conn.(sqlite.DBStatus)}
+		probe := &storeProbe{}
 		lastStore.Store(probe)
 		return conn.(sqlite.AuthorizerRegisterer).RegisterAuthorizer(func(action sqlite.AuthorizerActionCode, table, column, _, _ string) sqlite.AuthorizerReturnCode {
 			if action == sqlite.AuthRead && table == "baselines" && column == "descriptor" {
 				probe.loads.Add(1)
+			}
+			if action == sqlite.AuthSelect {
+				if pages, _, err := conn.(sqlite.DBStatus).Status(sqlite.DBStatusCacheWrite, false); err == nil {
+					probe.written.Store(int64(pages) * 4096)
+				}
 			}
 			return sqlite.AuthorizerOK
 		})
@@ -167,9 +175,10 @@ func (s *benchServe) cost(b *testing.B) pathCost {
 	s.hub.Lock()
 	defer s.hub.Unlock()
 	var c pathCost
-	pages, _, err := s.store.status.Status(sqlite.DBStatusCacheWrite, false)
+	// Any query brings the probe up to date.
+	_, _, err := s.owner.Store.DatabaseBytes(b.Context())
 	must(b, err)
-	c.loads, c.written = int(s.store.loads.Load()), pages*4096
+	c.loads, c.written = int(s.store.loads.Load()), int(s.store.written.Load())
 	raw, err := os.ReadFile(s.decodes)
 	must(b, err)
 	for line := range bytes.Lines(raw) {
@@ -339,18 +348,21 @@ func benchEdit(b *testing.B, s *benchServe) {
 	})
 }
 
-// benchAnswer appends a reader's own record and sends one small request
-// behind it, as the next answer would wait.
+// benchAnswer is an owner tab's answer to a question as the serve sees it: the
+// append, then one small request behind it, which waits for the answer's work.
 func benchAnswer(b *testing.B, s *benchServe) {
 	c := s.dial(b, 4)
 	snap, err := s.owner.Store.Snapshot(b.Context(), s.owner.Key, id(1))
 	must(b, err)
+	answers := s.answers(b)
 	var previous [32]byte
 	var receipts time.Duration
 	seq := 0
 	s.measure(b, func() {
+		// Past the prepared ones an answer is one the page already has.
+		body := answers[seq%len(answers)]
 		seq++
-		obj, err := colabmodel.SealObject(colabmodel.ObjectContext{Space: s.Space(), Page: id(1), Epoch: "1", Kind: "update", Namespace: "own", AuthorDevice: id(4), MembershipRevision: number(snap.Authority.Head.Revision), StreamSeq: fmt.Sprint(seq), PrevHash: previous}, snap.Secret, [32]byte{4}, []byte{0, 0})
+		obj, err := colabmodel.SealObject(colabmodel.ObjectContext{Space: s.Space(), Page: id(1), Epoch: "1", Kind: "update", Namespace: "own", AuthorDevice: id(4), MembershipRevision: number(snap.Authority.Head.Revision), StreamSeq: fmt.Sprint(seq), PrevHash: previous}, snap.Secret, [32]byte{4}, body)
 		must(b, err)
 		previous, err = obj.Hash()
 		must(b, err)
@@ -362,6 +374,32 @@ func benchAnswer(b *testing.B, s *benchServe) {
 		receive(b, c, "saveresult")
 	})
 	b.ReportMetric(receipts.Seconds()*1000/float64(b.N), "receipt-ms/op")
+	states, err := s.owner.QuestionStates(b.Context(), s.view(b), false)
+	must(b, err)
+	if raw := wire(b, states); !bytes.Contains(raw, []byte(`"answered"`)) {
+		b.Fatalf("no answer is recorded: %.400s", raw)
+	}
+}
+
+// answers encodes what a tab sends for a few answers, one after the other.
+func (s *benchServe) answers(b *testing.B) [][]byte {
+	b.Helper()
+	var updates [][]byte
+	for n := range 14 {
+		record := func(kind string, fields object) object {
+			value := object{"version": 1, "kind": kind, "spaceId": s.Space(), "pageId": id(1), "epoch": "1", "senderDevice": id(4), "revision": "1", "deleted": false, "deviceName": "Laptop", "at": fmt.Sprint(n + 2)}
+			maps.Copy(value, fields)
+			return value
+		}
+		raw := wire(b, []page.Record{
+			{Root: "threads", Key: id(41000+n) + ":1", Value: record("thread", object{"threadId": id(41000 + n), "anchor": nil, "resolved": false})},
+			{Root: "messages", Key: id(40000+n) + ":1", Value: record("comment", object{"messageId": id(40000 + n), "thread": object{"writer": id(4), "id": id(41000 + n)}, "questionId": id(20000 + n%benchQuestions), "body": fmt.Sprint("answer ", n)})},
+		})
+		decoded, err := s.owner.Decoder.Decode(colabdecoder.Batch{Namespace: "own", Updates: updates, Records: raw}, nil)
+		must(b, err)
+		updates = append(updates, decoded.Merged)
+	}
+	return updates
 }
 
 // benchImageChecks is the serve's part of minting every image once, as one
@@ -427,7 +465,7 @@ func buildBench(b *testing.B, work string, fill func(*testing.B, *benchServe)) {
 }
 
 // copyRoot copies a closed serve's private files, not its sockets.
-func copyRoot(b *testing.B, from, to string) {
+func copyRoot(b testing.TB, from, to string) {
 	b.Helper()
 	must(b, os.MkdirAll(filepath.Join(to, "colab"), 0o700))
 	entries, err := os.ReadDir(filepath.Join(from, "colab"))

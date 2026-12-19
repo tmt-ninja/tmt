@@ -396,7 +396,7 @@ func (s *Store) applyTransition(ctx context.Context, tx *sql.Tx, key *Keyring, c
 	if err != nil {
 		return nil, err
 	}
-	if err = capacity(ctx, tx, page, 0, 0); err != nil {
+	if err = s.capacity(ctx, tx, page, 0, 0); err != nil {
 		return nil, err
 	}
 	outcome, err := json.Marshal(map[string]any{"statements": statements, "wrapLists": wrapLists})

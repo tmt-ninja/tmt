@@ -63,7 +63,7 @@ func (s *Store) DiscardHistory(ctx context.Context, key *Keyring, base *PageSnap
 	if _, err := tx.ExecContext(ctx, "UPDATE pages SET history_reclaimed_at_ms=? WHERE page=?", at, stream.Page); err != nil {
 		return err
 	}
-	if err := capacity(ctx, tx, stream.Page, 0, 0); err != nil {
+	if err := s.capacity(ctx, tx, stream.Page, 0, 0); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {

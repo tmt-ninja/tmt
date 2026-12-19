@@ -190,7 +190,7 @@ func (s *Store) publish(ctx context.Context, ring *Keyring, base *PageSnapshot, 
 	case !current.same(base) || current.Revision != m.BaseRevision || current.Authority.Citation() != m.Head || strconv.FormatUint(current.Authority.Policy.Epoch, 10) != m.Epoch:
 		out.Code = "COLAB_STALE_BASE"
 	default:
-		err = capacity(ctx, tx, m.PageID, charge+65536+len(packet), len(objects)+1)
+		err = s.capacity(ctx, tx, m.PageID, charge+65536+len(packet), len(objects)+1)
 		for _, e := range updates {
 			if err != nil {
 				break
@@ -227,7 +227,7 @@ func (s *Store) publish(ctx context.Context, ring *Keyring, base *PageSnapshot, 
 	if err != nil {
 		return nil, 0, err
 	}
-	if err = capacity(ctx, tx, m.PageID, charge+len(raw), 1); err != nil {
+	if err = s.capacity(ctx, tx, m.PageID, charge+len(raw), 1); err != nil {
 		return nil, 0, err
 	}
 	digest, _ := colabmodel.Binary(key.JobDigest, 32)

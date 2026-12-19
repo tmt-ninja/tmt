@@ -104,6 +104,7 @@ func (s *Server) cleanIdle(ctx context.Context, id string, now time.Time, idle t
 		return now.Add(idleLocked)
 	}
 	o := &page.Owner{Store: s.owner.Store, Key: s.owner.Key, Decoder: decoder}
+	_ = s.owner.Store.Recount(ctx, id)
 	v, err := o.Read(ctx, id)
 	if err != nil {
 		return now.Add(idleLocked)

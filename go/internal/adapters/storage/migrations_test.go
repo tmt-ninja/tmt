@@ -675,6 +675,9 @@ var separateSQLiteStores = map[string]string{
 	"go/internal/extstate/store.go":                         "an extension state store's own tables; extstate.TestStoreMigratesWritesAndReadsLikeTheNativeStore",
 	"go/internal/ops/state.go":                              "tmt-ops ops.db; ops.TestStateMigrationSQLMatchesNative",
 
+	"go/internal/adapters/storage/colabstore/page_usage.go":  "Colab space.db, optional derived table; colabstore.TestCountersFollowEveryRow",
+	"go/internal/adapters/storage/colabstore/page_usage.sql": "Colab space.db, optional derived table; colabstore.TestCountersFollowEveryRow",
+
 	"go/internal/adapters/storage/remotestore/migrations.go": "Remote remote.db; remotestore.TestRemoteMigrationSQLMatchesNative",
 	"go/internal/adapters/remote/objects/ledger.go":          "Remote objects.db; objects.TestRustWrittenReopen",
 }
