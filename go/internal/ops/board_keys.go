@@ -389,7 +389,7 @@ func (a *boardApp) key(key tui.KeyEvent) {
 		a.quit = true
 		return
 	}
-	if a.reminders != nil && a.reminders.editing() {
+	if a.reminderFormFocused() {
 		a.reminderKey(key)
 		return
 	}

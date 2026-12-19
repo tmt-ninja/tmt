@@ -300,7 +300,11 @@ func (a *boardApp) paintReminders(b *tui.Buffer, body, footer tui.Rect) {
 	p.hits = nil
 	p.list = tui.Rect{}
 	if p.editing() {
-		a.paintReminderDraft(b, body)
+		if a.menu != nil {
+			a.renderMenu(b, body)
+		} else {
+			a.paintReminderDraft(b, body)
+		}
 		return
 	}
 	area := body

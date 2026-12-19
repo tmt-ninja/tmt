@@ -901,6 +901,135 @@ func TestReminderChoiceTargets(t *testing.T) {
 	}
 }
 
+func TestReminderRecipientSearch(t *testing.T) {
+	a := reminderScene(t)
+	p := a.reminders
+	a.jobs = nil
+	p.reading = false
+	const alternate = "33333333-3333-4333-8333-333333333333"
+	name := "Release reviewers for the second shift"
+	p.team.members = []ManagementActor{{sceneMember, name}, {alternate, name}}
+	a.reminderAction('n')
+	d := p.draft
+	draw := func() string { return drawReminders(a, 84, 24) }
+	draw()
+	a.paste("Notes")
+	a.key(plainKey(tui.CharKey('/')))
+	pressKey(a, tui.KeyTab, 0)
+	pressKey(a, tui.KeyRight, 0)
+	open := func() {
+		t.Helper()
+		a.key(plainKey(tui.CharKey('/')))
+		if a.menu == nil || a.menu.find == nil {
+			t.Fatal("Send to did not open the recipient picker")
+		}
+	}
+	open()
+	if got := draw(); a.menu.selected != 1 || !strings.Contains(got, "Whole team") || !strings.Contains(got, alternate) || !strings.Contains(got, sceneMember) {
+		t.Fatal(got)
+	}
+	a.paste("second shift")
+	if len(a.menu.entries) != 2 {
+		t.Fatal("the full name must match both agents")
+	}
+	pressKey(a, tui.KeyDown, 0)
+	pressKey(a, tui.KeyEsc, 0)
+	if a.menu != nil || !p.editing() || d.pending.target != sceneMember || d.state.Focus != (tui.Focus{Kind: tui.FocusField, Index: 1}) {
+		t.Fatal("cancel changed the recipient or left the draft")
+	}
+	open()
+	a.paste("no such person")
+	pressKey(a, tui.KeyEnter, 0)
+	if got := drawReminders(a, 36, 15); a.menu == nil || !strings.Contains(got, "No match") {
+		t.Fatal(got)
+	}
+	pressKey(a, tui.KeyEsc, 0)
+	open()
+	a.paste(alternate)
+	pressKey(a, tui.KeyEnter, 0)
+	if a.menu != nil || d.pending.target != alternate || d.editors[0].String() != "Notes/" || d.editors[3].String() != "Weekdays 09:00" || len(a.jobs) != 0 {
+		t.Fatal("selection should change only the recipient")
+	}
+	draw()
+	for range 4 {
+		pressKey(a, tui.KeyTab, 0)
+	}
+	a.paste("Read notes")
+	pressKey(a, tui.KeyTab, 0)
+	pressKey(a, tui.KeyTab, 0)
+	a.paste("Policy")
+	pressKey(a, tui.KeyEnter, 0)
+	reminderRun(t, a, fakeTMT(t, "exit 2"))
+	if !d.review || d.reviewed.target != alternate || !strings.Contains(d.summary, name) || !strings.Contains(d.summary, alternate) {
+		t.Fatal(d.summary)
+	}
+}
+
+func TestReminderRecipientMouse(t *testing.T) {
+	a := reminderScene(t)
+	a.jobs = nil
+	p := a.reminders
+	p.reading = false
+	a.reminderAction('n')
+	d := p.draft
+	var oldArrow tui.Rect
+	open := func() {
+		t.Helper()
+		drawReminders(a, 36, 15)
+		r := d.hits.Fields[1]
+		oldArrow = tui.NewRect(r.Right()-1, r.Y, 1, 1)
+		clickAt(a, tui.NewRect(r.X+2, r.Y, 1, 1))
+		if a.menu == nil || d.state.Focus.Index != 1 {
+			t.Fatal("click on the recipient label must open the picker")
+		}
+		drawReminders(a, 36, 15)
+	}
+	open()
+	clickAt(a, tui.NewRect(0, 0, 1, 1))
+	if a.menu != nil || !p.editing() || d.pending.target != "*" {
+		t.Fatal("outside press leaked to the draft")
+	}
+	clickAt(a, oldArrow)
+	if d.pending.target != "*" {
+		t.Fatal("hidden arrow stayed live before the form repainted")
+	}
+	open()
+	members := p.team.members
+	p.team.members = nil
+	pressKey(a, tui.KeyDown, 0)
+	pressKey(a, tui.KeyEnter, 0)
+	if d.pending.target != "*" || !strings.Contains(d.problem, "unavailable") {
+		t.Fatal("stale picker accepted a removed recipient")
+	}
+	p.team.members = members
+	open()
+	a.paste("worker")
+	if got := drawReminders(a, 36, 15); !strings.Contains(got, "22222222") {
+		t.Error(got)
+	}
+	clickAt(a, a.menu.surface.state.frame.List.Geometry[0].Visible)
+	if a.menu != nil || d.pending.target != sceneMember {
+		t.Fatal("filtered click missed the agent")
+	}
+	p.team.members = nil
+	open()
+	if got := drawReminders(a, 36, 15); !strings.Contains(got, "› Unavailable") || strings.Contains(got, "› Whole team") {
+		t.Fatal(got)
+	}
+	pressKey(a, tui.KeyEnter, 0)
+	if d.pending.target != sceneMember || a.menu == nil {
+		t.Fatal("missing agent silently became a whole-team selection")
+	}
+	if got := drawReminders(a, 36, 15); !strings.Contains(got, "Choose another recipient") {
+		t.Fatal(got)
+	}
+	pressKey(a, tui.KeyDown, 0)
+	pressKey(a, tui.KeyEnter, 0)
+	if a.menu != nil || d.pending.target != "*" || !p.editing() {
+		t.Fatal("could not explicitly choose the whole team")
+	}
+}
+
 func TestReminderNarrowDetail(t *testing.T) {
 	// A wide grapheme on the boundary wraps as one display unit.
 	lines := reminderLines("1234\U0001F469\u200D\U0001F4BB\n\nNext", 5)
