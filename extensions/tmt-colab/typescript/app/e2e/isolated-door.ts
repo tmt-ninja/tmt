@@ -1,9 +1,9 @@
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import { chmod, copyFile, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+import { chmod, copyFile, rm, writeFile } from 'node:fs/promises';
+import { existsSync, mkdtempSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import type { Page } from '@playwright/test';
+import { alive, OwnedProcess } from '../acceptance/harness/process.js';
 
 /**
  * A private door for the one-TMT-app conditions: the real `tmt-remote serve` and the real
@@ -37,36 +37,49 @@ export interface IsolatedDoor {
   pair(page: Page, name?: string): Promise<void>;
   /** Stops and starts the Remote serve again at the same origin: its sessions end, pairings stay. */
   restartRemote(): Promise<void>;
-  stop(): Promise<void>;
 }
 
-function firstLine(child: ChildProcessWithoutNullStreams): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('No descriptor within 30 s.')), 30000);
-    createInterface({ input: child.stdout }).once('line', (line) => {
-      clearTimeout(timer);
-      resolve(line);
-    });
-    child.once('exit', (code) => reject(new Error(`Exited with ${code} before its descriptor.`)));
-  });
-}
-const exited = (child: ChildProcessWithoutNullStreams) =>
-  child.exitCode !== null || child.signalCode !== null
-    ? Promise.resolve()
-    : new Promise((resolve) => child.once('exit', resolve));
-
-export async function startIsolatedDoor(): Promise<IsolatedDoor> {
-  // Short root: Unix socket paths are limited to about 100 bytes.
-  const root = await mkdtemp('/tmp/tmt-spa-door-');
-  const children: ChildProcessWithoutNullStreams[] = [];
-  const stop = async () => {
-    for (const child of children.reverse()) {
-      if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
+// Give afterAll ownership before waiting for either descriptor. A timed-out
+// beforeAll can otherwise leave a running Remote with no door to stop.
+export function startIsolatedDoor() {
+  const root = mkdtempSync('/tmp/tmt-spa-door-');
+  const children = new Set<OwnedProcess>();
+  let stopping: Promise<void> | undefined;
+  // Each serve has its own group. If the worker exits without afterAll,
+  // make a last attempt to stop the children that it still owns.
+  const onExit = () => {
+    for (const child of children) {
+      if (child.child.exitCode === null && child.child.signalCode === null) child.signal('SIGKILL');
     }
-    await Promise.all(children.map(exited));
-    await rm(root, { recursive: true, force: true });
   };
-  try {
+  process.once('exit', onExit);
+  const stop = () => (stopping ??= cleanup());
+  async function cleanup() {
+    const owned = [...children].reverse();
+    // OwnedProcess escalates after five seconds. Bound even a missing close event.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`Unconfirmed door cleanup in ${root}`)), 10_000);
+    });
+    const results = await Promise.race([
+      Promise.allSettled(owned.map((child) => child.stop())),
+      deadline,
+    ]).finally(() => clearTimeout(timer));
+    const errors = results.flatMap((result) =>
+      result.status === 'rejected' ? [result.reason] : [],
+    );
+    const survivors = owned.filter((child) => alive(-child.pid));
+    if (survivors.length)
+      errors.push(
+        new Error(`Unconfirmed cleanup in ${root}: ${survivors.map((child) => child.label)}`),
+      );
+    else {
+      process.off('exit', onExit);
+      await rm(root, { recursive: true, force: true });
+    }
+    if (errors.length) throw new AggregateError(errors, 'Isolated door shutdown failed');
+  }
+  async function open(): Promise<IsolatedDoor> {
     const core = `${root}/core.mjs`;
     await copyFile(coreFixture, core);
     await chmod(core, 0o700);
@@ -79,16 +92,33 @@ export async function startIsolatedDoor(): Promise<IsolatedDoor> {
       TMT_EXECUTABLE: core,
       TMT_FIXTURE_ROOT: root,
     };
+    const start = (label: string, binary: string, args: string[]) => {
+      if (stopping) throw new Error('Isolated door is stopping');
+      const child = new OwnedProcess(label, binary, args, {
+        env,
+        cwd: root,
+        stderrPath: `${root}/${label}.stderr`,
+      });
+      if (child.pid <= 1) throw new Error(`Could not start ${label}`);
+      children.add(child);
+      void child.exited.then(() => {
+        if (!alive(-child.pid)) children.delete(child);
+      });
+      return child;
+    };
+    const checkExit = async (child: OwnedProcess, operation: string) => {
+      const { code, signal } = await child.exited;
+      if (code !== 0) throw new Error(`${operation} failed (${signal ?? `exit ${code}`})`);
+    };
     const serveRemote = async () => {
-      const child = spawn(remoteBinary, ['serve', '--json'], { env, cwd: root });
-      children.push(child);
-      const { address } = JSON.parse(await firstLine(child)) as { address: string };
+      const child = start('remote', remoteBinary, ['serve', '--json']);
+      const { address } = await child.event((line) => typeof line.address === 'string', 30_000);
+      if (typeof address !== 'string') throw new Error('Missing Remote address');
       return { child, address };
     };
     let { child: remote, address } = await serveRemote();
-    const colab = spawn(colabBinary, ['serve', '--json'], { env, cwd: root });
-    children.push(colab);
-    await firstLine(colab);
+    const colab = start('colab', colabBinary, ['serve', '--json']);
+    await colab.event((line) => line.state === 'mounted', 30_000);
     return {
       origin: new URL(address).origin,
       address,
@@ -97,52 +127,40 @@ export async function startIsolatedDoor(): Promise<IsolatedDoor> {
       async createPage(title, html) {
         const file = `${root}/${title.replaceAll(/\W+/g, '-')}.html`;
         await writeFile(file, html);
-        const created = spawn(
-          colabBinary,
-          [
-            'page',
-            'create',
-            '--html',
-            '--reason',
-            'Exercise the HTML source path',
-            '--title',
-            title,
-            '--layout',
-            'column',
-            '--file',
-            file,
-            '--json',
-          ],
-          { env, cwd: root },
-        );
-        children.push(created);
-        let out = '';
-        created.stdout.on('data', (chunk: Buffer) => (out += chunk));
-        let err = '';
-        created.stderr.on('data', (chunk: Buffer) => (err += chunk));
-        await exited(created);
-        if (created.exitCode !== 0) throw new Error(`page create failed: ${err || out}`);
-        const result = JSON.parse(out) as { id?: string; pageId?: string };
+        const created = start('create', colabBinary, [
+          'page',
+          'create',
+          '--html',
+          '--reason',
+          'Exercise the HTML source path',
+          '--title',
+          title,
+          '--layout',
+          'column',
+          '--file',
+          file,
+          '--json',
+        ]);
+        await checkExit(created, 'page create');
+        const result = JSON.parse(created.lines.join('\n')) as { id?: string; pageId?: string };
         return (result.id ?? result.pageId)!;
       },
       async patchPage(id, find, replace) {
-        const patched = spawn(
-          colabBinary,
-          ['page', 'patch', id, '--find', find, '--replace', replace, '--json'],
-          { env, cwd: root },
-        );
-        children.push(patched);
-        let err = '';
-        patched.stderr.on('data', (chunk: Buffer) => (err += chunk));
-        let out = '';
-        patched.stdout.on('data', (chunk: Buffer) => (out += chunk));
-        await exited(patched);
-        if (patched.exitCode !== 0) throw new Error(`page patch failed: ${err || out}`);
+        const patched = start('patch', colabBinary, [
+          'page',
+          'patch',
+          id,
+          '--find',
+          find,
+          '--replace',
+          replace,
+          '--json',
+        ]);
+        await checkExit(patched, 'page patch');
       },
       async pair(page, name = 'Isolated browser') {
-        const pairing = spawn(remoteBinary, ['pair', '--json'], { env, cwd: root });
-        children.push(pairing);
-        const lines = createInterface({ input: pairing.stdout })[Symbol.asyncIterator]();
+        const pairing = start('pair', remoteBinary, ['pair', '--json']);
+        const lines = createInterface({ input: pairing.child.stdout })[Symbol.asyncIterator]();
         const next = async () => JSON.parse((await lines.next()).value as string);
         const offer = await next();
         await page.goto(offer.link as string);
@@ -150,23 +168,27 @@ export async function startIsolatedDoor(): Promise<IsolatedDoor> {
         await page.click('button[type="submit"]');
         await page.locator('#words').waitFor();
         await next(); // the candidate whose words the page shows
-        pairing.stdin.write('confirm\n');
+        pairing.child.stdin.write('confirm\n');
         await next(); // paired
         await page.locator('#mark').filter({ hasText: '✓' }).waitFor();
-        await exited(pairing);
+        await checkExit(pairing, 'pairing');
       },
       async restartRemote() {
-        remote.kill('SIGTERM');
-        await exited(remote);
+        await remote.stop();
         const next = await serveRemote();
         if (next.address !== address)
           throw new Error(`Remote came back at ${next.address}, not ${address}.`);
         remote = next.child;
       },
-      stop,
     };
-  } catch (error) {
-    await stop();
-    throw error;
   }
+  const ready = open().catch(async (error: unknown) => {
+    try {
+      await stop();
+    } catch (cleanupError) {
+      throw new AggregateError([error, cleanupError], 'Isolated door startup and cleanup failed');
+    }
+    throw error;
+  });
+  return { ready, stop };
 }

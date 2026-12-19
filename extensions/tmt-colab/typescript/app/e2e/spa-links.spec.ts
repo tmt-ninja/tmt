@@ -230,6 +230,7 @@ test('a page that opts in to the runtime renders in the shell with the runtime f
 test.describe.configure({ mode: 'default' });
 
 test.describe('the door serving the TMT app', () => {
+  let opening: ReturnType<typeof startIsolatedDoor> | undefined;
   let door: IsolatedDoor | undefined;
   let origin: string;
   test.beforeAll(async () => {
@@ -240,11 +241,12 @@ test.describe('the door serving the TMT app', () => {
       return;
     }
     if (!binariesBuilt()) return;
-    door = await startIsolatedDoor();
+    opening = startIsolatedDoor();
+    door = await opening.ready;
     origin = door.origin;
   });
   test.afterAll(async () => {
-    await door?.stop();
+    await opening?.stop();
   });
   test.beforeEach(() => {
     test.skip(
