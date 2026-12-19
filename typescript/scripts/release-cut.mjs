@@ -241,18 +241,19 @@ export function readCutRange(git, previous, cut) {
     'log',
     '--first-parent',
     '--max-count=501',
-    '--format=%H%x00%B%x00',
+    '--format=%H%x00%P%x00%B%x00',
     `${previous}..${cut}`,
   ]);
   if (!raw) return [];
   const fields = raw.split('\0');
-  if (fields.length % 2 !== 1 || fields.at(-1).trim() || (fields.length - 1) / 2 > 500)
+  if (fields.length % 3 !== 1 || fields.at(-1).trim() || (fields.length - 1) / 3 > 500)
     throw new Error('Incomplete or oversized cut history.');
   const commits = [];
-  for (let i = 0; i + 1 < fields.length; i += 2) {
+  for (let i = 0; i + 2 < fields.length; i += 3) {
     const sha = fields[i].trim();
     if (!SHA.test(sha)) throw new Error('Invalid cut history SHA.');
-    const parents = git(['show', '-s', '--format=%P', sha]).trim().split(' ').filter(Boolean);
+    const parents = fields[i + 1] === '' ? [] : fields[i + 1].split(' ');
+    if (parents.some((parent) => !SHA.test(parent))) throw new Error('Invalid cut history parent.');
     const files = parents.length
       ? git(['diff', '--name-only', '--no-renames', '-z', parents[0], sha])
       : git([
@@ -265,7 +266,7 @@ export function readCutRange(git, previous, cut) {
           '-z',
           sha,
         ]);
-    commits.push({ sha, message: fields[i + 1], files: files.split('\0').filter(Boolean) });
+    commits.push({ sha, message: fields[i + 2], files: files.split('\0').filter(Boolean) });
   }
   return commits;
 }
