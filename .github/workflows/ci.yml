@@ -483,6 +483,7 @@ jobs:
       - name: Save frozen socket build outputs on main
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.socket-cache.outputs.cache-primary-key != '' && steps.socket-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
+        continue-on-error: true
         with:
           path: chrome-reference/rust/target
           key: ${{ steps.socket-cache.outputs.cache-primary-key }}

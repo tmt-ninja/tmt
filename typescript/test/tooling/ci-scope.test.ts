@@ -1237,7 +1237,7 @@ describe('native dependency notices selection', () => {
     expect(cache).not.toContain('restore-keys');
     expect(chrome.slice(build, proof)).not.toContain('socket-cache');
     expect(chrome.slice(save)).toContain(
-      "if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.socket-cache.outputs.cache-primary-key != '' && steps.socket-cache.outputs.cache-hit != 'true'\n        uses: actions/cache/save@v4"
+      "if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.socket-cache.outputs.cache-primary-key != '' && steps.socket-cache.outputs.cache-hit != 'true'\n        uses: actions/cache/save@v4\n        continue-on-error: true"
     );
     expect(chrome.slice(save)).toContain(
       'path: chrome-reference/rust/target\n          key: ${{ steps.socket-cache.outputs.cache-primary-key }}'
@@ -1270,8 +1270,8 @@ describe('native dependency notices selection', () => {
     );
     expect(chrome).toContain('e2e/chrome.spec.ts --list --reporter=json');
     expect(chrome).toContain('e2e/chrome.spec.ts --workers=1 --reporter=list,json');
-    // Only the optional socket restore can fail without failing the job.
-    expect(chrome.match(/continue-on-error/g)).toHaveLength(1);
+    // Only the socket cache restore and save can fail without failing the job.
+    expect(chrome.match(/continue-on-error/g)).toHaveLength(2);
     expect(chrome).not.toMatch(/--retries|sleep /);
     expect(chrome.indexOf('sh scripts/install-ci-rust.sh ')).toBeLessThan(
       chrome.indexOf('cargo test --locked --manifest-path chrome-reference/rust/Cargo.toml')
