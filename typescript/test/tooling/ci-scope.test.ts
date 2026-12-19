@@ -6302,9 +6302,9 @@ describe('browser UI gallery gate', () => {
     expect(browser).toContain('runs-on: ubuntu-24.04');
     expect(browser).toContain('timeout-minutes: 15');
     expect(browser).toContain('SHARD: ${{ matrix.shard }}');
-    expect(browser).toContain("sweep='docs previews keep to their cells at'");
-    expect(browser).toContain('1|2) selection=(--grep-invert "$sweep" --shard="$SHARD/2") ;;');
-    expect(browser).toContain('3) selection=(--grep "$sweep") ;;');
+    expect(browser).toContain("previews='docs-previews[.]spec[.]ts'");
+    expect(browser).toContain('1|2) selection=(--grep-invert "$previews" --shard="$SHARD/2") ;;');
+    expect(browser).toContain('3) selection=(--grep "$previews" --fully-parallel) ;;');
     expect(browser).toContain('test:browser --workers=2 "${selection[@]}"');
     // Three gallery shards and one TUI docs entry; every entry runs under the same gate result.
     for (const shard of [1, 2, 3])

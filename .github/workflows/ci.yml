@@ -516,11 +516,11 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
         run: |
-          # Each width sweep visits a whole section of the docs. Keep them off the test-count split.
-          sweep='docs previews keep to their cells at'
+          # Keep the expensive docs sweeps together. Split that single spec across both workers.
+          previews='docs-previews[.]spec[.]ts'
           case "$SHARD" in
-            1|2) selection=(--grep-invert "$sweep" --shard="$SHARD/2") ;;
-            3) selection=(--grep "$sweep") ;;
+            1|2) selection=(--grep-invert "$previews" --shard="$SHARD/2") ;;
+            3) selection=(--grep "$previews" --fully-parallel) ;;
             *) exit 1 ;;
           esac
           pnpm --filter @tmt/browser-ui --fail-if-no-match test:browser --workers=2 "${selection[@]}"
