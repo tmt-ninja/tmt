@@ -325,9 +325,11 @@ export async function pairBrowser(
   await expect(page.locator('#words')).toHaveText((candidate.words as string[]).join(' '));
   pair.child.stdin.write('confirm\n');
   const paired = await pair.event((value) => value.reason === 'paired');
-  await expect(page.locator('#status')).toHaveText(
-    'This browser is paired. You can close this page.',
-  );
+  // The CLI can finish before the browser saves its key and opens the session (#7623).
+  // Wait for either outcome so a refusal fails immediately.
+  const status = page.locator('#status:is([data-state="paired"], [data-state="blocked"])');
+  expect(await status.getAttribute('data-state')).toBe('paired');
+  await expect(status).toHaveText('This browser is paired. You can close this page.');
   await pair.exited;
   if (!options.talk) {
     const machine = pairedMachines(world).find((item) => item.clientId === paired.clientId);
