@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { writeExecutable } from '../support/executable-fixture.mjs';
 import Database from 'better-sqlite3';
 import { execFileSync } from 'node:child_process';
@@ -57,6 +57,30 @@ async function suspendAfterLaunchStorageCloses(
     'launcher to close launch storage before suspension'
   );
   fixture.tmux(['send-keys', '-t', pane, 'C-z']);
+}
+
+// Sample while the provider runs. By the time its report is available the
+// conflicting process may have exited. Never collect command lines or input.
+function sampleMoveWriters(fixture: E2EFixture, writers: Set<string>): void {
+  try {
+    const shm = statSync(path.join(fixture.globalDir, 'tmt.db-shm'), {
+      bigint: true,
+      throwIfNoEntry: false,
+    });
+    if (!shm) return;
+    for (const line of readFileSync('/proc/locks', 'utf8').split('\n')) {
+      const [, kind, , mode, pid, file, start, end] = line.split(/\s+/);
+      if (kind !== 'POSIX' || mode !== 'WRITE' || !file.endsWith(`:${shm.ino}`)) continue;
+      const key = `pid=${pid} shm=${start}-${end}`;
+      try {
+        writers.add(`${key} comm=${readFileSync(`/proc/${pid}/comm`, 'utf8').trim()}`);
+      } catch {
+        writers.add(key);
+      }
+    }
+  } catch {
+    writers.add('WAL lock sampling unavailable');
+  }
 }
 
 function preferences(fixture: E2EFixture): Record<string, unknown>[] {
@@ -176,11 +200,19 @@ exec /opt/tmt-tests/claude "$@"
       expect(preferences(fixture)).toEqual(beforePreferences);
       expect(existsSync(launchProof)).toBe(false);
       expect(existsSync(newReady)).toBe(false);
-      submit(fixture, target, ['resume', '--move', '--no-channel', 'Mover'], newStatus);
+      const writers = new Set<string>();
+      submit(fixture, target, ['resume', '--move', '--no-channel', 'Mover'], newStatus, {
+        TMT_HOOK_DEBUG: '1',
+      });
       try {
-        await waitForFileContent(newReady, {
-          description: 'moved provider admitted the same session',
-        });
+        await fixture.waitFor(
+          () => {
+            sampleMoveWriters(fixture, writers);
+            return existsSync(newReady) && readFileSync(newReady, 'utf8') === 'ready';
+          },
+          5000,
+          'moved provider admitted the same session'
+        );
       } catch (error) {
         // Failure-only evidence: a missing readiness file must not hide a
         // concrete CLI refusal behind the wait's timeout.
@@ -194,6 +226,8 @@ exec /opt/tmt-tests/claude "$@"
         throw new Error(
           JSON.stringify({
             error: String(error),
+            walWriters: [...writers],
+            oldLauncher: original.launch_owner_pid,
             oldStatus: observed(() => readFileSync(oldStatus, 'utf8')),
             newStatus: observed(() => readFileSync(newStatus, 'utf8')),
             source: observed(() => fixture.capture(100, source)),
@@ -243,7 +277,15 @@ exec /opt/tmt-tests/claude "$@"
         stderr: string;
         stdout: string;
       }>;
-      expect(report.map((step) => [step.code, step.stderr])).toEqual([
+      const lockEvidence = {
+        walWriters: [...writers],
+        oldLauncher: original.launch_owner_pid,
+        newLauncher: after.bindings[0].launch_owner_pid,
+      };
+      expect(
+        report.map((step) => [step.code, step.stderr]),
+        JSON.stringify(lockEvidence)
+      ).toEqual([
         [0, ''],
         [0, ''],
       ]);

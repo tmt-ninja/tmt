@@ -556,9 +556,8 @@ IFS= read -r keep
 	execSQL(`CREATE TRIGGER deny_fixture_claude_start BEFORE UPDATE OF driver_state ON identity_session_preferences
 		WHEN json_extract(NEW.driver_state,'$.model')='after-model'
 		BEGIN SELECT RAISE(ABORT, 'private fixture denial'); END`)
-	run := func(stage string) (stdout, stderr string) {
+	readResult := func(stage string) (stdout, stderr string) {
 		t.Helper()
-		send(stage)
 		var result struct {
 			Status         int
 			Stdout, Stderr string
@@ -567,6 +566,11 @@ IFS= read -r keep
 			t.Fatalf("%s result = %+v (%v)", stage, result, err)
 		}
 		return result.Stdout, result.Stderr
+	}
+	run := func(stage string) (stdout, stderr string) {
+		t.Helper()
+		send(stage)
+		return readResult(stage)
 	}
 	warning := filepath.Base(executable) + ": lifecycle context unavailable; continuing without context.\n"
 	const packet = "tmt: hook storage failure session-start-transaction - unknown 1811 unspent\n"
@@ -604,6 +608,47 @@ IFS= read -r keep
 	}
 	if binding, preference := snapshot(); binding != beforeBinding || !strings.Contains(preference, "after-model") {
 		t.Fatalf("successful retry did not update only the model: %s %s", binding, preference)
+	}
+
+	// A WAL reader can see the admitted session while a flusher owns the
+	// writer. Start measuring contention only once the hook holds a read
+	// lock. F_GETLK ignores our own locks and never acquires a lock.
+	file, err := os.Open(root.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	execSQL("BEGIN IMMEDIATE")
+	const stage = "compact-contended"
+	send(stage)
+	var reading time.Time
+	var reader int
+	waitForPrivateFake(t, ctx, func() (bool, error) {
+		if result, err := os.ReadFile(filepath.Join(fixture, stage)); err == nil {
+			t.Fatalf("compaction returned under the writer lock: %s", result)
+		} else if !os.IsNotExist(err) {
+			return false, err
+		}
+		pid, err := process.OtherReaderPID(file)
+		if err != nil {
+			return false, err
+		}
+		if pid != reader {
+			reader, reading = pid, time.Now()
+		}
+		// Cross the ordinary 500 ms writer cap inside the hook work budget.
+		return reader > 0 && time.Since(reading) >= 650*time.Millisecond, nil
+	})
+	execSQL("ROLLBACK")
+	stdout, stderr := readResult(stage)
+	if stderr != "" {
+		t.Fatalf("contended compaction stderr = %q", stderr)
+	}
+	if text := hookContext(t, stdout); !strings.Contains(text, identity) || !strings.Contains(text, "Context was compacted.") {
+		t.Fatalf("contended compaction context = %q", text)
+	}
+	if binding, _ := snapshot(); !strings.Contains(binding, `"compacted"`) {
+		t.Fatalf("compaction did not commit: %s", binding)
 	}
 }
 

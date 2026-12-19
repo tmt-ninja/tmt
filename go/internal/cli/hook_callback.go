@@ -492,11 +492,16 @@ func (app application) dispatchHook(ctx context.Context, root home.Root, inv inv
 		return hookReport{}
 	}
 	var diagnosticCtx context.Context
-	if debug, _ := app.caller.lookup("TMT_HOOK_DEBUG"); debug == "1" {
-		capture.AdmittedWriteContext = func(ctx context.Context) context.Context {
+	debug, _ := app.caller.lookup("TMT_HOOK_DEBUG")
+	capture.AdmittedWriteContext = func(ctx context.Context) context.Context {
+		// A flusher can still own the WAL writer after a successful read.
+		// Spend only the remaining work budget on this verified admission.
+		ctx = storage.WithHookWriterReserve(ctx, hookCommitReserve)
+		if debug == "1" {
 			diagnosticCtx = storage.WithHookWritePhase(ctx)
 			return diagnosticCtx
 		}
+		return ctx
 	}
 	committed, err := claude.AdmitStartup(ctx, body, capture, observer, store)
 	if err != nil {

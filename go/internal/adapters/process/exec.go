@@ -27,6 +27,9 @@ func ReplaceWithExecutable(path string, args, env []string) error {
 // NativeFileErrorText displays a Unix I/O error as Rust's std::io::Error does.
 func NativeFileErrorText(err error) string { return sys.NativeFileErrorText(err) }
 
+// OtherReaderPID identifies a concurrent reader without changing its record lock.
+func OtherReaderPID(file *os.File) (int, error) { return sys.OtherReaderPID(file) }
+
 // OwnProcessGroup configures a child to lead a new group in the same session.
 func OwnProcessGroup(cmd *exec.Cmd) {
 	sys.OwnProcessGroup(cmd)
