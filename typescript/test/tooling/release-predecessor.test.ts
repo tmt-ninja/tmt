@@ -100,7 +100,10 @@ function historyGit(releases: NonNullable<CutMetadata['releases']>, tags: string
   return (args: string[]) => {
     if (args[0] === 'rev-list') return args.at(-1)!;
     if (args[0] === 'tag')
-      return tags.filter((tag) => tag.startsWith(args[2].slice(0, -1))).join('\n');
+      return tags
+        .filter((tag) => tag.startsWith(args[2].slice(0, -1)))
+        .map((tag) => `${tag}\tcommit\t${sha(1)}`)
+        .join('\n');
     if (args[0] === 'rev-parse') {
       const tag = args[2].slice('refs/tags/'.length, -'^{commit}'.length);
       const release = releases.find((r) => r.tag_name === tag);

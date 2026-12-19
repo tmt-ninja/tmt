@@ -29,7 +29,12 @@ import {
   type CutClient,
   type DraftRelease,
 } from '../../scripts/release-cut-live.mjs';
-import { planReleaseCuts, releaseCommits, type CutMetadata } from '../../scripts/release-cut.mjs';
+import {
+  planReleaseCuts,
+  releaseCutHistory,
+  releaseCommits,
+  type CutMetadata,
+} from '../../scripts/release-cut.mjs';
 import { DECLARATION_SUPPORT } from '../../scripts/release-declaration.mjs';
 import { parseComponentMap } from '../../scripts/ci-scope.mjs';
 import { checkMigration } from '../../scripts/publication-gates.mjs';
@@ -956,6 +961,41 @@ describe('#4098 bounded cut and dispatch uncertainty', () => {
 });
 
 describe('live release cut lifecycle', () => {
+  it('peels annotated releases and refuses missing or non-commit published tags', () => {
+    const f = fixture();
+    const tag = 'v5.0.0-alpha.999';
+    const git = vi.fn(f.command);
+    const history = () =>
+      releaseCutHistory({
+        product: 'cli',
+        releases: [{ tag_name: tag, draft: false, target_commitish: f.cut }],
+        cut: f.cut,
+        git,
+      });
+    const peel = ['rev-parse', '--verify', `refs/tags/${tag}^{commit}`];
+    expect(history).toThrow();
+    expect(git).toHaveBeenLastCalledWith(peel);
+    f.command([
+      '-c',
+      'user.name=Release fixture',
+      '-c',
+      'user.email=fixture@example.test',
+      'tag',
+      '-a',
+      '--no-sign',
+      '-m',
+      'release',
+      tag,
+      f.previous,
+    ]);
+    git.mockClear();
+    expect(history().previous).toEqual({ tag, sha: f.previous });
+    expect(git).toHaveBeenCalledWith(peel);
+    f.command(['update-ref', `refs/tags/${tag}`, 'HEAD^{tree}']);
+    expect(history).toThrow();
+    expect(git).toHaveBeenLastCalledWith(peel);
+  });
+
   it.each([695, 3000])(
     'uses one P+2 catalogue with %i records for four proposed products',
     async (count) => {

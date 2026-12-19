@@ -444,7 +444,7 @@ describe('immutable plans and independent cuts', () => {
     const fixture = planningFixture();
     const original = fixture.git.getMockImplementation()!;
     fixture.git.mockImplementation((args) =>
-      args[0] === 'tag' ? 'v5.0.0-alpha.49' : original(args)
+      args[0] === 'tag' ? `v5.0.0-alpha.49\tcommit\t${sha(0)}` : original(args)
     );
     const result = await planReleaseCuts(fixture);
     expect(result.components[0]).toMatchObject({
@@ -478,6 +478,39 @@ describe('immutable plans and independent cuts', () => {
       commits: [sha(1), sha(2)],
     });
   });
+  it('resolves lightweight tags in one fresh listing per plan, independent of catalogue targets', () => {
+    const releases = Array.from({ length: 500 }, (_, index) => ({
+      tag_name: `v5.0.0-alpha.${index + 1}`,
+      draft: false,
+      target_commitish: sha(0),
+    }));
+    for (const commit of [sha(1), sha(2)]) {
+      const git = vi.fn((args: string[]) => {
+        if (args[0] === 'tag')
+          return releases.map(({ tag_name }) => `${tag_name}\tcommit\t${commit}`).join('\n');
+        if (args[0] === 'rev-list') return [sha(3), commit].join('\n');
+        throw new Error(args.join(' '));
+      });
+      const boundary = { tag: 'v5.0.0-alpha.500', sha: commit };
+      expect(releaseCutHistory({ releases, product: 'cli', cut: sha(3), git })).toMatchObject({
+        previous: boundary,
+        previousAllocated: boundary,
+      });
+      expect(git.mock.calls.map(([args]) => args[0])).toEqual(['tag', 'rev-list']);
+    }
+  });
+
+  it('rejects incomplete object evidence from Git', () => {
+    expect(() =>
+      releaseCutHistory({
+        releases: [],
+        product: 'cli',
+        cut: sha(3),
+        git: () => 'v5.0.0-alpha.1\tcommit\ttruncated',
+      })
+    ).toThrow('Invalid product tag evidence');
+  });
+
   it('chooses a published ancestor rather than a later published descendant, without ignoring history errors', () => {
     const fixture = planningFixture();
     const releases = [
@@ -581,7 +614,7 @@ describe('immutable plans and independent cuts', () => {
       },
     ];
     const git = (args: string[]) => {
-      if (args[0] === 'tag') return 'v5.0.0-alpha.51';
+      if (args[0] === 'tag') return `v5.0.0-alpha.51\tcommit\t${sha(2)}`;
       if (args[0] === 'rev-parse') return args[2].includes('alpha.51') ? sha(2) : sha(0);
       if (args[0] === 'merge-base' && args[2] > args[3])
         throw new Error('not ancestor', { cause: { status: 1 } });
