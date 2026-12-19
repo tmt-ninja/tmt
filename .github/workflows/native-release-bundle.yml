@@ -278,10 +278,11 @@ jobs:
     outputs:
       cleared: ${{ steps.finish.outcome == 'success' && steps.finish.outputs.held == '' }}
     steps:
+      # Early gates read cut history. Decide uses their SHA and fresh API evidence.
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 0
+          fetch-depth: 1
       - uses: ./.github/actions/setup-tooling
       - name: Install reviewed publication-gate dependencies
         working-directory: typescript
