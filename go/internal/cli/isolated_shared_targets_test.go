@@ -71,6 +71,8 @@ func TestIsolatedInstallAndSetupLeaveSharedTargets(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// The signed record is an input, so it exists before the state is snapshotted.
+	clitest.SignArchiveRecord(archivePath, manifestPath)
 	var child []string
 	for key, value := range env {
 		child = append(child, key+"="+value)
