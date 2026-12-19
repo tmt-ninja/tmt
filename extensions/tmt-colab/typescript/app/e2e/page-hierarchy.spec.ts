@@ -599,7 +599,34 @@ test('the title row carries the ticket chip, the page icon and the meta line', a
       .getByRole('button', { name: /^🚀 rocket$/i }),
   ).toBeVisible();
   await picker.getByRole('button', { name: 'Flags', exact: true }).click();
-  await expect(picker.getByRole('grid', { name: 'Flags', exact: true })).toBeVisible();
+  const flags = picker.getByRole('grid', { name: 'Flags', exact: true });
+  await expect(flags).toBeVisible();
+  const flagRow = (row: number) => flags.locator(`[aria-rowindex="${row}"]`);
+  const last = Number(await flags.getAttribute('aria-rowcount'));
+  expect(last).toBeGreaterThan(20);
+  await expect(flagRow(1)).toBeInViewport();
+  await expect(flagRow(last)).toHaveCount(0);
+  await search.press('ArrowDown');
+  await expect(flagRow(1).getByRole('button').first()).toBeFocused();
+  const scroller = picker.locator('.tmt-emoji-picker-scroll');
+  const height = await scroller.evaluate((node) => {
+    node.scrollTop = node.scrollHeight;
+    return node.scrollHeight;
+  });
+  await expect(flagRow(last)).toBeInViewport();
+  await expect(flagRow(2)).toHaveCount(0);
+  await expect(flagRow(1).getByRole('button').first()).toBeFocused();
+  expect(await picker.getByRole('row').count()).toBeLessThan(24);
+  // The focused row is kept, but its neighbour must be mounted before focus can move.
+  await page.keyboard.press('ArrowDown');
+  await expect(flagRow(2).getByRole('button').first()).toBeFocused();
+  await expect(flagRow(2)).toBeInViewport();
+  await page.keyboard.press('End');
+  await expect(flagRow(2).getByRole('button').nth(7)).toBeFocused();
+  await page.keyboard.press('Home');
+  await page.keyboard.press('ArrowUp');
+  await expect(flagRow(1).getByRole('button').first()).toBeFocused();
+  expect(await scroller.evaluate((node) => node.scrollHeight)).toBe(height);
   await search.fill('waving hand');
   await picker.getByRole('combobox', { name: /^Skin tone:/ }).click();
   await page.getByRole('option', { name: /Medium-dark/ }).click();
@@ -694,6 +721,10 @@ for (const width of [1440, 390])
       await expect(search).toBeFocused();
       await expect(picker.getByRole('button', { name: 'Recent', exact: true })).toHaveCount(0);
       await expect(picker.getByRole('region', { name: 'Recent', exact: true })).toHaveCount(0);
+      const flagsGrid = picker.getByRole('grid', { name: 'Flags', exact: true });
+      await expect(flagsGrid).toBeAttached();
+      await expect(flagsGrid.getByRole('row')).toHaveCount(0);
+      expect(await picker.getByRole('row').count()).toBeLessThan(24);
       await expect(
         picker
           .getByRole('grid', { name: 'Suggested' })
@@ -737,6 +768,8 @@ for (const width of [1440, 390])
           .getByRole('region', { name: 'Flags', exact: true })
           .locator('.tmt-emoji-picker-heading'),
       ).toBeInViewport();
+      await expect(flagsGrid.getByRole('row').first()).toBeInViewport();
+      await expect(flagsGrid.getByRole('row').nth(5)).toBeInViewport();
       await capture('category');
       await picker.getByRole('button', { name: 'Suggested', exact: true }).click();
       await picker

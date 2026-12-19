@@ -117,6 +117,19 @@ describe('nextRange', () => {
   // A 50px view at the top draws rows 0-4 and 12 below.
   const first = windowRange(heights, 0, 50, 12);
 
+  it('clips whole sections above and below a shared viewport, keeping the keyboard row', () => {
+    const empty = nextRange(first, heights, -50, 50, 4, true);
+    expect(empty).toEqual({ start: 0, end: 0, before: 0, after: 1000 });
+    expect(nextRange(empty, heights, 1000, 50, 4, true)).toBe(empty);
+    expect(windowParts(heights, empty, 95)).toEqual([
+      { kind: 'space', height: 950 },
+      { kind: 'row', index: 95 },
+      { kind: 'space', height: 40 },
+    ]);
+    expect(nextRange(empty, heights, -49, 50, 4, true)).toMatchObject({ start: 0, end: 5 });
+    expect(nextRange(empty, heights, 999, 50, 4, true)).toMatchObject({ start: 95, end: 100 });
+  });
+
   it('keeps the drawn rows while they cover the view with a margin, so a scroll step changes no DOM', () => {
     expect(first).toMatchObject({ start: 0, end: 17 });
     expect(nextRange(first, heights, 60, 50, 12)).toBe(first);
