@@ -6,6 +6,14 @@ import { readCoreDatabase } from './native-database-layout.mjs';
 import { bootstrapTools } from './native-bootstrap-proof.mjs';
 import { runPackedCommand } from './packed-command.mjs';
 import { candidateVersion } from './rehearsal-label.mjs';
+import { readBoundedFile } from './native-artifact-policy.mjs';
+import {
+  parseIndexSignature,
+  RELEASE_RECORD,
+  SIGNATURE_LIMIT,
+  signaturePath,
+} from './release-index.mjs';
+import { compareVersions } from './release-versions.mjs';
 import { assertMacOsArchitecture } from './native-runtime-proof.mjs';
 import { checkMigratedState, snapshotState, writePriorState } from './migrated-state.mjs';
 import { CLI_NAMESPACE, readCliLayout } from './native-install-layout.mjs';
@@ -115,6 +123,22 @@ export function requireLegacyInventoryError(result) {
   assert.equal(result.error.message, 'Unexpected native archive asset inventory.');
 }
 
+// Alpha.872 was the first published CLI with the offline record gate (#8127).
+// The published source must reject the rehearsal key. Only the candidate can
+// authenticate that same record, which its bootstrap must do after the refusal.
+export function rehearsalSourceRefusal(version, rehearsal, archive) {
+  if (!rehearsal || compareVersions(version, '5.0.0-alpha.872') < 0) return null;
+  const name = path.basename(archive);
+  const sidecar = path.join(path.dirname(archive), signaturePath(RELEASE_RECORD));
+  const { keyId } = parseIndexSignature(readBoundedFile(sidecar, SIGNATURE_LIMIT));
+  return {
+    error: {
+      code: 'RELEASE_KEY_UNTRUSTED',
+      message: `The release index for ${name} could not be authenticated: it is signed by key ${keyId}, which this version of tmt does not trust (the record next to ${name}). Nothing was installed.`,
+    },
+  };
+}
+
 /** Real source executable and receipt, then real candidate bootstrap; no public upgrade or delegation claim. */
 export function proveSourceBootstrap({
   root,
@@ -126,6 +150,7 @@ export function proveSourceBootstrap({
   manifest,
   previousArchive,
   previousManifest,
+  rehearsal,
   sourceRoot,
   expectedMigrations,
   report = console.log,
@@ -201,8 +226,11 @@ export function proveSourceBootstrap({
   const inventoryChanged = (current.companions ?? []).some(
     (name) => !(previous.companions ?? []).includes(name)
   );
-  if (inventoryChanged) {
-    requireLegacyInventoryError(sourceInstall(archive, manifest, 1));
+  const refusal = rehearsalSourceRefusal(previous.version, rehearsal, archive);
+  if (refusal || inventoryChanged) {
+    const result = sourceInstall(archive, manifest, 1);
+    if (refusal) assert.deepEqual(result, refusal);
+    else requireLegacyInventoryError(result);
     assert.equal(fs.readlinkSync(pointer), priorPointer);
     assert(
       fs.readFileSync(installed).equals(priorBytes),
@@ -215,7 +243,7 @@ export function proveSourceBootstrap({
       'Rejected installation left partial files or changed permissions'
     );
     report(
-      `Source offline inventory rejection verified: ${previous.version}; ${protocol} source (not self-upgrade).`
+      `Source offline ${refusal ? 'rehearsal key' : 'inventory'} rejection verified: ${previous.version}; ${protocol} source (not self-upgrade).`
     );
   } else {
     assert.equal(sourceInstall(archive, manifest).changed, true);
@@ -244,10 +272,7 @@ export function proveSourceBootstrap({
         TMT_FIXTURE_NAME: current.name,
         TMT_FIXTURE_MANIFEST: path.resolve(manifest),
         TMT_FIXTURE_ARCHIVE: path.resolve(archive),
-        TMT_FIXTURE_RECORD: path.join(
-          path.dirname(path.resolve(archive)),
-          'tmt-release-record.json'
-        ),
+        TMT_FIXTURE_RECORD: path.join(path.dirname(path.resolve(archive)), RELEASE_RECORD),
       },
     }
   );

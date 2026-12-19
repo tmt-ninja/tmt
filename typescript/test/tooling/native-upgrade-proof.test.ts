@@ -7,6 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vite-plus/test';
 import { readCoreDatabase } from '../../scripts/native-database-layout.mjs';
 import { snapshotState } from '../../scripts/migrated-state.mjs';
+import { rehearsalKey } from '../../scripts/release-rehearsal-build.mjs';
 
 const {
   HANDOFF_PROBE,
@@ -16,6 +17,7 @@ const {
   requireInstallerProtocol,
   requireMovedInstallerProtocol,
   requireLegacyInventoryError,
+  rehearsalSourceRefusal,
 } = await import('../../scripts/native-upgrade-proof.mjs');
 const options = { cwd: '/fixture', env: {} };
 const legacy = () => {
@@ -218,6 +220,34 @@ describe('native installer protocol and legacy recovery controls', () => {
         throw error;
       })
     ).toThrow();
+  });
+
+  it('requires the published source to reject only the rehearsal sidecar key from alpha.872', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'source-record-'));
+    try {
+      const name = 'tmt-cli-x86_64-unknown-linux-musl.tar.gz';
+      const archive = path.join(root, name);
+      const sidecar = path.join(root, 'tmt-release-record.json.sig');
+      const first = '5.0.0-alpha.872';
+      for (const version of ['5.0.0-alpha.150', '5.0.0-alpha.870'])
+        expect(rehearsalSourceRefusal(version, true, archive)).toBeNull();
+      expect(rehearsalSourceRefusal(first, false, archive)).toBeNull();
+      expect(() => rehearsalSourceRefusal(first, true, archive)).toThrow(/ENOENT/);
+      fs.writeFileSync(sidecar, '{}');
+      expect(() => rehearsalSourceRefusal(first, true, archive)).toThrow(/unsupported shape/);
+      for (const version of [first, '5.0.0-alpha.1000', '5.0.0']) {
+        const key = rehearsalKey();
+        fs.writeFileSync(sidecar, key.signRecord(Buffer.from('fixture')));
+        expect(rehearsalSourceRefusal(version, true, archive)).toEqual({
+          error: {
+            code: 'RELEASE_KEY_UNTRUSTED',
+            message: `The release index for ${name} could not be authenticated: it is signed by key ${key.keyId}, which this version of tmt does not trust (the record next to ${name}). Nothing was installed.`,
+          },
+        });
+      }
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it('requires the actual historical error, not any failed install', () => {

@@ -106,6 +106,7 @@ await withNativeArtifact(values.archive, current, async (source) => {
         proveSourceBootstrap({
           root: path.join(root, 'source proof'),
           source: path.join(oldSource, 'tmt'),
+          rehearsal: values.rehearsal,
           current,
           previous,
           bootstrap: values.bootstrap,
