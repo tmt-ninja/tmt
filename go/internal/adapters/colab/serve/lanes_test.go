@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -68,6 +69,65 @@ func lanePage(t *testing.T) (*fixture, *websocket.Conn) {
 	receive(t, c, "saveresult")
 	f.ack(t, c)
 	return f, c
+}
+
+func TestFullHubKeepsTabsInSyncAndReopeningCatchesUp(t *testing.T) {
+	f, reader := lanePage(t)
+	f.register(t, 5)
+	writer := f.dial(t, 5)
+	f.hello(t, writer, 5)
+	var spare *websocket.Conn
+	for range 14 {
+		spare = f.dial(t, 5)
+		f.hello(t, spare, 5)
+	}
+
+	// A refused upgrade must be a capacity response, not a dropped connection.
+	dial := func(ctx context.Context) *websocket.Conn {
+		t.Helper()
+		c, resp, err := websocket.Dial(ctx, "ws://localhost/sync", &websocket.DialOptions{
+			HTTPClient: f.client, HTTPHeader: device(t, 5), Subprotocols: []string{protocol},
+		})
+		if err == nil {
+			t.Cleanup(func() { c.CloseNow() })
+			return c
+		}
+		if resp == nil || resp.StatusCode != http.StatusServiceUnavailable {
+			t.Fatalf("expected HTTP 503, got %v", err)
+		}
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if dial(ctx) != nil {
+		t.Fatal("accepted a seventeenth tab")
+	}
+
+	f.saveText(t, writer, 60, "first", "second")
+	if got := receive(t, writer, "saveresult"); got["operationId"] != id(60) || got["state"] != "committed" {
+		t.Fatal(got)
+	}
+	live := receive(t, reader, "broadcast")
+	if live["envelope"] == nil || live["envelopeHash"] == nil {
+		t.Fatal("broadcast missing the saved update")
+	}
+
+	// CloseNow can return before the server has removed the peer. Retry
+	// only a capacity refusal, with one deadline for the whole reconnect.
+	must(t, spare.CloseNow())
+	retry, stop := context.WithTimeout(t.Context(), 5*time.Second)
+	defer stop()
+	for retry.Err() == nil {
+		if reopened := dial(retry); reopened != nil {
+			for _, entry := range f.hello(t, reopened, 5) {
+				if entry["envelopeHash"] == live["envelopeHash"] && entry["envelope"] == live["envelope"] {
+					return
+				}
+			}
+			t.Fatal("reopened tab missed the update broadcast at capacity")
+		}
+	}
+	t.Fatal("closing a tab did not release its slot")
 }
 
 func TestDocumentRequestsDoNotWaitForAnObjectRequest(t *testing.T) {
