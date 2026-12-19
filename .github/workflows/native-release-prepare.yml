@@ -39,43 +39,17 @@ permissions:
   contents: read
 
 jobs:
-  declaration:
-    name: Capture ${{ inputs.product }} minimum CLI
-    if: inputs.product != 'cli' && inputs.product != 'driver-herdr'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    outputs:
-      declaration: ${{ steps.capture.outputs.declaration }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-          ref: ${{ github.sha }}
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 26.15.1
-      - name: Resolve once from captured source and published CLI ancestry
-        id: capture
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PRODUCT: ${{ inputs.product }}
-          CUT_SHA: ${{ inputs.sha || github.sha }}
-          TMT_RELEASE_DECLARATION: ${{ inputs.declaration }}
-        run: node typescript/scripts/release-declaration.mjs "$PRODUCT" "$CUT_SHA"
-
   # Every target from one Linux host (#8028): all products are pure Go (CGO_ENABLED=0), so
   # GOOS/GOARCH builds them with the same flags and one tar implementation archives them. Steps
   # that execute a target binary run in `verify` on that target's own host; the CLI schema is
   # captured here from the linux x64 binary, which this host can run, and every target's export
   # is checked against it there.
   assemble:
-    needs: declaration
-    if: ${{ !cancelled() && (needs.declaration.result == 'success' || needs.declaration.result == 'skipped') }}
     name: Build and assemble ${{ inputs.product }} for every target
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
+      declaration: ${{ steps.capture.outputs.declaration }}
       tag: ${{ steps.version.outputs.tag }}
       go-remote: ${{ steps.plan.outputs.go-remote }}
     env:
@@ -101,8 +75,22 @@ jobs:
           persist-credentials: false
           ref: ${{ inputs.sha || github.sha }}
           path: release-source
+          # Tagless extensions select from local ancestry. Frozen cuts read the exact
+          # commit here and recheck the named publications and ancestry through the API.
+          fetch-depth: ${{ (inputs.product == 'cli' || inputs.product == 'driver-herdr' || inputs.declaration != '') && 1 || 0 }}
       - name: Set up Node.js and pnpm
         uses: ./.github/actions/setup-tooling
+      - name: Resolve once from captured source and published CLI ancestry
+        id: capture
+        if: inputs.product != 'cli' && inputs.product != 'driver-herdr'
+        timeout-minutes: 5
+        working-directory: release-source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRODUCT: ${{ inputs.product }}
+          CUT_SHA: ${{ inputs.sha || github.sha }}
+          TMT_RELEASE_DECLARATION: ${{ inputs.declaration }}
+        run: node "$GITHUB_WORKSPACE/typescript/scripts/release-declaration.mjs" "$PRODUCT" "$CUT_SHA"
       - name: Set up Go for Go archives
         uses: ./.github/actions/setup-go-toolchain
         with:
@@ -114,7 +102,7 @@ jobs:
           product: ${{ inputs.product }}
           tag: ${{ inputs.tag }}
           source-root: build-source
-          declaration: ${{ needs.declaration.outputs.declaration || 'null' }}
+          declaration: ${{ steps.capture.outputs.declaration || 'null' }}
       - name: Build the Colab app for the Go archive
         if: inputs.product == 'colab'
         working-directory: build-source/typescript
@@ -186,7 +174,7 @@ jobs:
           product: ${{ inputs.product }}
           tag: ${{ inputs.tag }}
           source-root: build-source
-          declaration: ${{ needs.declaration.outputs.declaration || 'null' }}
+          declaration: ${{ steps.capture.outputs.declaration || 'null' }}
           phase: verify
       - uses: actions/upload-artifact@v4
         with:
@@ -210,7 +198,7 @@ jobs:
           product: ${{ inputs.product }}
           tag: ${{ inputs.tag }}
           source-root: release-source
-          declaration: ${{ needs.declaration.outputs.declaration || 'null' }}
+          declaration: ${{ steps.capture.outputs.declaration || 'null' }}
       - name: Restore required packaging tools
         if: hashFiles('release-source/rust/Cargo.toml') != '' && (inputs.product != 'cli')
         id: tools-restore
@@ -330,7 +318,7 @@ jobs:
           product: ${{ inputs.product }}
           tag: ${{ inputs.tag }}
           source-root: release-source
-          declaration: ${{ needs.declaration.outputs.declaration || 'null' }}
+          declaration: ${{ steps.capture.outputs.declaration || 'null' }}
           phase: verify
       - uses: actions/upload-artifact@v4
         with:
@@ -350,7 +338,7 @@ jobs:
 
   verify:
     name: Verify final ${{ inputs.product }} bundle (${{ matrix.target }})
-    needs: [assemble, declaration]
+    needs: assemble
     if: ${{ !cancelled() && needs.assemble.result == 'success' }}
     strategy:
       fail-fast: false
@@ -400,7 +388,7 @@ jobs:
           product: ${{ inputs.product }}
           tag: ${{ inputs.tag }}
           source-root: release-source
-          declaration: ${{ needs.declaration.outputs.declaration || 'null' }}
+          declaration: ${{ needs.assemble.outputs.declaration || 'null' }}
       # #5743: one bounded retry; a second download failure remains visible.
       - uses: ./.github/actions/download-artifact-retry
         timeout-minutes: 10
@@ -569,7 +557,7 @@ jobs:
           product: ${{ inputs.product }}
           tag: ${{ inputs.tag }}
           source-root: release-source
-          declaration: ${{ needs.declaration.outputs.declaration || 'null' }}
+          declaration: ${{ needs.assemble.outputs.declaration || 'null' }}
           phase: verify
 
       - name: Capture the final CLI preparation report

@@ -159,7 +159,7 @@ it('selects the wire contract checks for their inputs and CI wiring only', () =>
   );
 });
 
-it('keeps rehearsal proofs runnable after a skipped declaration without bypassing direct dependencies', () => {
+it('requires successful assembly including any extension declaration before rehearsal proofs', () => {
   const prepare = readFileSync(
     new URL('../../../.github/workflows/native-release-prepare.yml', import.meta.url),
     'utf8'

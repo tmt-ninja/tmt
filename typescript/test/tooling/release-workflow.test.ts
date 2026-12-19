@@ -1007,12 +1007,43 @@ describe('release bundle pipeline (native-release-bundle.yml)', () => {
     );
     expect(call).toContain('needs: check');
     expect(call).toContain('uses: ./.github/workflows/native-release-prepare.yml');
-    expect(job(prepare, 'declaration')).toContain(
-      "if: inputs.product != 'cli' && inputs.product != 'driver-herdr'"
+    expect(job(prepare, 'verify')).toContain('needs: assemble');
+  });
+
+  it('rechecks the frozen CLI before either injection and passes one result to all hosts', () => {
+    const assemble = job(prepare, 'assemble');
+    const verify = job(prepare, 'verify');
+    const steps = assemble.split('\n      - ').slice(1);
+    const capture = steps.find((step) => step.includes('id: capture\n'))!;
+    expect(capture).toContain('working-directory: release-source');
+    expect(capture).toContain('CUT_SHA: ${{ inputs.sha || github.sha }}');
+    expect(capture).toContain('TMT_RELEASE_DECLARATION: ${{ inputs.declaration }}');
+    expect(capture).toContain(
+      'node "$GITHUB_WORKSPACE/typescript/scripts/release-declaration.mjs" "$PRODUCT" "$CUT_SHA"'
     );
-    expect(job(prepare, 'assemble')).toContain('needs: declaration');
-    expect(job(prepare, 'assemble')).toContain("needs.declaration.result == 'skipped'");
-    expect(job(prepare, 'verify')).toContain('needs: [assemble, declaration]');
+    expect(capture).not.toContain('continue-on-error');
+    expect(assemble.indexOf('uses: ./.github/actions/setup-tooling')).toBeLessThan(
+      assemble.indexOf(capture)
+    );
+    expect(assemble.indexOf(capture)).toBeLessThan(assemble.indexOf('id: build-version'));
+    expect(assemble).toContain('declaration: ${{ steps.capture.outputs.declaration }}');
+    expect(
+      assemble.split("declaration: ${{ steps.capture.outputs.declaration || 'null' }}")
+    ).toHaveLength(5);
+    expect(verify).toContain("if: ${{ !cancelled() && needs.assemble.result == 'success' }}");
+    expect(
+      verify.split("declaration: ${{ needs.assemble.outputs.declaration || 'null' }}")
+    ).toHaveLength(3);
+    const checkout = steps.find((step) => step.includes('path: release-source\n'))!;
+    expect(checkout).toContain('ref: ${{ inputs.sha || github.sha }}');
+    const depth = /fetch-depth: \$\{\{ (.+) \}\}/.exec(checkout)![1];
+    const condition = /^ +if: (.+)$/m.exec(capture)![1];
+    const evaluate = new Function('inputs', `return [${condition}, ${depth}]`);
+    for (const product of ['cli', 'driver-herdr', 'ops', 'digest', 'remote', 'colab']) {
+      const extension = product !== 'cli' && product !== 'driver-herdr';
+      expect(evaluate({ product, declaration: '' })).toEqual([extension, extension ? 0 : 1]);
+      expect(evaluate({ product, declaration: 'frozen' })).toEqual([extension, 1]);
+    }
   });
 
   it('rechecks the build before injecting a separate assembly checkout of the same cut', () => {
@@ -1376,7 +1407,6 @@ describe('shared prepare pipeline and release rehearsal', () => {
       /secrets\.|environment:|gh release|release-publish|release-draft-assets/
     );
     expect([...jobs(prepare).keys()]).toEqual([
-      'declaration',
       'assemble',
       'verify',
       'upgrade-fetch',

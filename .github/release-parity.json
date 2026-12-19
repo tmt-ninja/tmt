@@ -143,6 +143,7 @@
           "uses:actions/checkout@v4#2",
           "uses:actions/checkout@v4#3",
           "name:Set up Node.js and pnpm",
+          "id:capture",
           "name:Set up Go for Go archives",
           "id:build-version",
           "name:Build the Colab app for the Go archive",
@@ -161,7 +162,7 @@
           "name:Recheck version-only source after this stage",
           "uses:actions/upload-artifact@v4#2"
         ],
-        "sha256": "d6cfbcdfbc717300c75b5d5fd26faec1c85397598bc745293db809ec1acb6efe",
+        "sha256": "7d0461fa8f86eca9e05a8494565e33145b9bceaa0a48c646d46b3c903d654446",
         "mainPush": [
           {
             "workflow": "release-rehearsal.yml",
@@ -199,7 +200,7 @@
           "name:Capture the final CLI preparation report",
           "name:Retain the matching-host verification report"
         ],
-        "sha256": "e80f725971b8bbe90ab35bde733454a0d0cf7f65200fa088e913d10ae9f774ba",
+        "sha256": "f7901f18e6c4edf74b08f7fb9c5b8e9e8d01edc415f8a9d3be5f30be183aff26",
         "mainPush": [
           {
             "workflow": "release-rehearsal.yml",
@@ -281,23 +282,6 @@
             "coverage": "runtime"
           }
         ]
-      },
-      "declaration": {
-        "mainPush": [
-          {
-            "workflow": "release-rehearsal.yml",
-            "job": "prepare",
-            "selection": {
-              "kind": "ci-scope",
-              "output": "release_rehearsal",
-              "value": "true",
-              "source": "typescript/scripts/release-rehearsal.mjs"
-            },
-            "coverage": "runtime"
-          }
-        ],
-        "steps": ["uses:actions/checkout@v4", "uses:actions/setup-node@v4", "id:capture"],
-        "sha256": "59a41d80fc2ac92d9101e5e6501f0f03880f38619bc2ff8edd3058c0e50385ac"
       }
     },
     "native-release-upgrade.yml": {

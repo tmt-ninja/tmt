@@ -144,7 +144,10 @@ cut as `minimum-cli-unpublished`, before draft creation or dispatch. A feature's
 
 The selection's CLI tag, version and resolved commit are frozen in the existing draft
 cut metadata (`tmt-release-cli` body marker), then carried in the existing version-injection
-snapshot. Tagless preparation filters fetched Git tags by both ancestry floors, then checks
+snapshot. Assemble runs the trusted resolver against the cut checkout before injection.
+It rechecks frozen publications and ancestry through the API and sends the same record to
+the build, assembly and each matching-host verifier. Tagless extension preparation fetches
+full history, filters Git tags by the ancestry floors, then checks
 exact release identities oldest-version first until a published CLI is found; bare
 tags and drafts do not supply it. It resolves once for the whole host matrix. Later publication
 of another CLI does not rewrite a captured cut. Preparation writes only ignored
