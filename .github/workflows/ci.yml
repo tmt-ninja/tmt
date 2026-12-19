@@ -43,6 +43,8 @@ jobs:
       native: ${{ steps.mainfull.outputs.native || steps.scope.outputs.native || steps.queue.outputs.native || steps.seed.outputs.native }}
       native_scope: ${{ steps.mainfull.outputs.native_scope || steps.scope.outputs.native_scope || steps.queue.outputs.native_scope || steps.seed.outputs.native_scope }}
       go_tests: ${{ steps.mainfull.outputs.go_tests || steps.scope.outputs.go_tests || steps.queue.outputs.go_tests }}
+      colab_tag: ${{ steps.released-colab.outputs.tag }}
+      colab_manifest_sha256: ${{ steps.released-colab.outputs.manifest_sha256 }}
       native_notices: ${{ steps.mainfull.outputs.native_notices || steps.scope.outputs.native_notices || steps.queue.outputs.native_notices || steps.seed.outputs.native_notices }}
       wire_contracts: ${{ steps.mainfull.outputs.wire_contracts || steps.scope.outputs.wire_contracts || steps.queue.outputs.wire_contracts || 'false' }}
       remote_runtime_proof: ${{ steps.mainfull.outputs.remote_runtime_proof || steps.scope.outputs.remote_runtime_proof || steps.queue.outputs.remote_runtime_proof || 'false' }}
@@ -116,6 +118,29 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: node typescript/scripts/ci-scope.mjs "$BASE_SHA" "$HEAD_SHA" >> "$GITHUB_OUTPUT"
+      - name: Resolve one published Colab alpha for the Go shards
+        id: released-colab
+        if: >-
+          steps.scope.outputs.go_tests == 'true' || steps.queue.outputs.go_tests == 'true' ||
+          (steps.mainfull.outputs.go_tests == 'true' && !contains(steps.main.outputs.reused, '|go-tests-nativecompat|'))
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          page_file="$RUNNER_TEMP/colab-releases.json"
+          for page in {1..10}; do
+            # Truncate on each attempt. Retry transport alone, never selection or validation.
+            sh scripts/retry-command.sh 3 5 sh -c 'timeout 15s gh api "$1" > "$2"' sh \
+              "repos/tmt-ninja/tmt/releases?per_page=100&page=$page" "$page_file"
+            selected=$(node typescript/scripts/ci-colab-release.mjs resolve "$page_file")
+            if [ -n "$selected" ]; then
+              echo "$selected" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+          echo '::error::No published Colab alpha in 1000 releases'
+          exit 1
 
   code-quality:
     name: Code quality
@@ -976,6 +1001,43 @@ jobs:
           # GOFLAGS.
           version=$(cat go/VERSION)
           printf 'ORDINARY_TAGS=nativecompat\nGOFLAGS=-ldflags=-X=github.com/tmt-ninja/tmt/go/internal/cli.Version=%s\n' "$version" >> "$GITHUB_ENV"
+      - name: Fetch the released Colab checksum manifest
+        if: &released-colab matrix.flavour == 'nativecompat' && startsWith(matrix.shard, 'ordinary-rest-')
+        uses: ./.github/actions/fetch-pinned-archive
+        with:
+          name: ${{ needs.changes.outputs.colab_tag }}-manifest
+          url: https://github.com/tmt-ninja/tmt/releases/download/${{ needs.changes.outputs.colab_tag }}/dist-manifest.json
+          sha256: ${{ needs.changes.outputs.colab_manifest_sha256 }}
+          path: ${{ runner.temp }}/released-colab/dist-manifest.json
+      - name: Read the Linux x64 Colab archive checksum
+        if: *released-colab
+        id: colab-checksum
+        working-directory: .
+        env:
+          TAG: ${{ needs.changes.outputs.colab_tag }}
+        run: |
+          printf 'Released Colab binary: %s\n' "$TAG" >> "$GITHUB_STEP_SUMMARY"
+          node typescript/scripts/ci-colab-release.mjs checksum "$RUNNER_TEMP/released-colab/dist-manifest.json" "$TAG" >> "$GITHUB_OUTPUT"
+      - name: Fetch and verify the released Colab archive
+        if: *released-colab
+        uses: ./.github/actions/fetch-pinned-archive
+        with:
+          name: ${{ needs.changes.outputs.colab_tag }}-x86_64-unknown-linux-musl
+          url: https://github.com/tmt-ninja/tmt/releases/download/${{ needs.changes.outputs.colab_tag }}/tmt-colab-x86_64-unknown-linux-musl.tar.gz
+          sha256: ${{ steps.colab-checksum.outputs.sha256 }}
+          path: ${{ runner.temp }}/released-colab/tmt-colab-x86_64-unknown-linux-musl.tar.gz
+      - name: Provide the released Colab binary to the shard
+        if: *released-colab
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/released-colab"
+          root=tmt-colab-x86_64-unknown-linux-musl
+          tar -xzf "$root.tar.gz" --strip-components=1 "$root/tmt-colab"
+          if [[ ! -f tmt-colab || ! -s tmt-colab || ! -x tmt-colab || -L tmt-colab ]]; then
+            echo '::error::Expected an executable regular file in the Colab archive'
+            exit 1
+          fi
+          printf 'TMT_COLAB_RELEASED_BINARY=%s/tmt-colab\n' "$PWD" >> "$GITHUB_ENV"
       - name: Test the shard
         env:
           SHARD: ${{ matrix.shard }}
