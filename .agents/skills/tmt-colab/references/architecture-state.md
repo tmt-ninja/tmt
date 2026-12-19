@@ -90,6 +90,10 @@ edit's child already replayed the page with the edit, so the read after its comm
 appended answer decodes only its own stream. Each caller gets its own projection. The owner runs one
 child at a time, and an attachment read does not take the serve's writer.
 
+The decoder writes an edit or a record as one update that holds only what that change added and deleted
+(`changeUpdate`, `colabdecoder/canonical.go`). The library's own difference repeats the deletions of the
+whole document, which made every small edit grow with the page's past.
+
 After a start the first read of a page uses its stored copy (`page_views`, `colabstore/page_view.go`):
 the same projections, each under the digest of its input, sealed with the page's epoch secret under the
 name of its exact content input and the hash of the decoder program. The copy is derived and never grants access.
