@@ -29,6 +29,7 @@ class PartitionTest(unittest.TestCase):
         self.assertEqual({pkg: len(names) for pkg, names in suite["TARGETS"].items()}, {
             suite["CLI"]: 4, suite["STORAGE"]: 6,
             "internal/adapters/remote/session": 2, "internal/adapters/remote/objects": 1,
+            "internal/adapters/colab/serve": 4, "internal/adapters/colabdecoder": 2,
         })
         with patch.dict(os.environ):
             os.environ.pop("WORKSPACE_BUDGET_TESTS", None)

@@ -24,18 +24,24 @@ var (
 	ErrCleanupBlocked = errors.New("Colab decoder cleanup is unconfirmed")
 )
 
-// Owner runs one decoder child at a time for one page owner; concurrent
-// callers wait their turn. A child that may have survived its invocation
-// blocks every later one.
-type Owner struct {
-	program string
-	memo    memo
-	build   build
-	reading sync.Mutex // one plain read decodes at a time, then its waiters look again
+// Children is how many decoder children one page owner runs at a time, so that
+// a large page leaves room for another one. Each has its own deadline and
+// memory limit, so together they may use twice one child's.
+const Children = 2
 
-	child    sync.Mutex // held for one child, and for the fields below
+// Owner runs decoder children for one page owner; callers beyond Children wait
+// their turn. A child that may have survived its invocation blocks every later
+// one.
+type Owner struct {
+	program  string
+	memo     memo
+	build    build
+	children chan struct{}
+
+	mu       sync.Mutex
 	deadline time.Duration
 	blocked  bool
+	reading  map[[32]byte]chan struct{} // plain reads being decoded, closed when done
 }
 
 // NewOwner owns the decoder child at an absolute program path.
@@ -43,7 +49,10 @@ func NewOwner(program string) (*Owner, error) {
 	if !filepath.IsAbs(program) {
 		return nil, ErrInvalidInput
 	}
-	return &Owner{program: program, deadline: Deadline}, nil
+	return &Owner{
+		program: program, deadline: Deadline,
+		children: make(chan struct{}, Children), reading: map[[32]byte]chan struct{}{},
+	}, nil
 }
 
 // SetDeadline changes the next invocation's budget, not the cleanup fence.
@@ -51,8 +60,8 @@ func (o *Owner) SetDeadline(deadline time.Duration) error {
 	if deadline <= 0 {
 		return ErrInvalidInput
 	}
-	o.child.Lock()
-	defer o.child.Unlock()
+	o.mu.Lock()
+	defer o.mu.Unlock()
 	o.deadline = deadline
 	return nil
 }
@@ -86,12 +95,30 @@ func (o *Owner) Decode(batch Batch, stop func() bool) (Decoded, error) {
 
 // read answers a plain read from memory or a child. key is batch's digest.
 func (o *Owner) read(batch Batch, key [32]byte, stop func() bool) (Decoded, error) {
-	if decoded, ok := o.memo.get(key); ok {
-		return decoded, nil
+	// Callers that want the same input share one child: whoever waited looks
+	// again, and decodes itself if that child failed.
+	for {
+		if decoded, ok := o.memo.get(key); ok {
+			return decoded, nil
+		}
+		o.mu.Lock()
+		other := o.reading[key]
+		if other == nil {
+			break
+		}
+		o.mu.Unlock()
+		<-other
 	}
-	o.reading.Lock()
-	defer o.reading.Unlock()
-	// Another caller may have decoded it while this one waited.
+	done := make(chan struct{})
+	o.reading[key] = done
+	o.mu.Unlock()
+	defer func() {
+		o.mu.Lock()
+		delete(o.reading, key)
+		o.mu.Unlock()
+		close(done)
+	}()
+	// It may have been decoded just before this claim.
 	if decoded, ok := o.memo.get(key); ok {
 		return decoded, nil
 	}
@@ -121,8 +148,6 @@ func (o *Owner) request(batch Batch, mergeOnly, rebuild bool, stop func() bool) 
 		batch.Namespace != "content" && batch.Namespace != "own" {
 		return Decoded{}, ErrInvalidInput
 	}
-	o.child.Lock()
-	defer o.child.Unlock()
 	input := wireBatch(batch, mergeOnly, rebuild)
 	stdout, err := o.run(input, stop)
 	if err != nil {
@@ -131,9 +156,13 @@ func (o *Owner) request(batch Batch, mergeOnly, rebuild bool, stop func() bool) 
 	return admitReply(stdout, batch, sha256.Sum256(input), mergeOnly, rebuild)
 }
 
-// run requires the child lock.
 func (o *Owner) run(input []byte, stop func() bool, command ...string) ([]byte, error) {
-	if o.blocked {
+	o.children <- struct{}{}
+	defer func() { <-o.children }()
+	o.mu.Lock()
+	blocked, deadline := o.blocked, o.deadline
+	o.mu.Unlock()
+	if blocked {
 		return nil, ErrCleanupBlocked
 	}
 	if len(input) > MaxFrameBytes {
@@ -141,11 +170,15 @@ func (o *Owner) run(input []byte, stop func() bool, command ...string) ([]byte, 
 	}
 	output, failure := invoke.Run(invoke.Request{
 		Program: o.program, Args: append([]string{"__decoder"}, command...), Input: input,
-		Deadline: time.Now().Add(o.deadline), MaxStreamBytes: MaxFrameBytes,
+		Deadline: time.Now().Add(deadline), MaxStreamBytes: MaxFrameBytes,
 		Launch: invoke.LaunchOptions{Environment: invoke.Environment{Kind: invoke.ClearAllowlist}},
 	}, stop)
 	if failure != nil {
-		o.blocked = failure.Cleanup != invoke.CleanupNotStarted && failure.Cleanup != invoke.CleanupConfirmed
+		if failure.Cleanup != invoke.CleanupNotStarted && failure.Cleanup != invoke.CleanupConfirmed {
+			o.mu.Lock()
+			o.blocked = true
+			o.mu.Unlock()
+		}
 		return nil, failure
 	}
 	if !output.Status.Success() {

@@ -141,12 +141,61 @@ func (p *peer) publish(ctx context.Context, f frame, edit colabdecoder.ContentEd
 		s.gate.Unlock()
 		s.admitted.Done()
 	}()
+	if concernsOnePage(f) {
+		return p.publishPage(ctx, f, edit, reply)
+	}
 	s.writer.Lock()
 	defer s.writer.Unlock()
 	if f.Type == "work" && (f.Action == "subpage.createBatch" || f.Action == "subpage.create") {
 		return p.createSubpages(ctx, f, edit.Structured["body"].(object), reply)
 	}
 	return p.publishLocked(ctx, f, edit, reply)
+}
+
+// concernsOnePage names the edits that neither read nor change anything but
+// their own page. page.set looks for its team on every page, template.clear
+// changes the settings, and the sub-page actions follow the links.
+func concernsOnePage(f frame) bool {
+	switch f.Type {
+	case "save", "blocks":
+		return true
+	case "metadata":
+		return f.Action != "page.set" && f.Action != "template.clear"
+	case "work":
+		return f.Action == "summary.set" || f.Action == "summary.clear"
+	}
+	return false
+}
+
+// publishPage prepares an edit of one page while other pages are written, and
+// takes the write lock to commit it. If anything else changed the page in
+// between, the edit is prepared once more, now under the write lock.
+func (p *peer) publishPage(ctx context.Context, f frame, edit colabdecoder.ContentEdit, reply func(object) error) error {
+	s := p.server
+	defer s.edits.lock(f.Page)()
+	e, err := p.prepareEdit(ctx, f, edit, reply)
+	if e == nil {
+		return err
+	}
+	s.writer.Lock()
+	defer s.writer.Unlock()
+	s.hub.Lock()
+	if revision, err := s.owner.Store.PageRevision(ctx, s.owner.Key, f.Page); err != nil || revision != e.view.Revision {
+		s.hub.Unlock()
+		return p.publishLocked(ctx, f, edit, reply)
+	}
+	defer s.hub.Unlock()
+	return p.commitEdit(ctx, f, e, reply)
+}
+
+// preparedEdit is a signed edit of the page as view shows it.
+type preparedEdit struct {
+	edit      colabdecoder.ContentEdit
+	view      *page.View
+	pub       *page.Publication
+	merged    bool
+	removed   TemplateRow // the template mark this edit clears
+	committed bool
 }
 
 // contentCode names why the owner refused a page's content.
@@ -162,31 +211,55 @@ func contentCode(err error) string {
 	return "COLAB_UNAVAILABLE"
 }
 
+// publishLocked requires the write lock.
 func (p *peer) publishLocked(ctx context.Context, f frame, edit colabdecoder.ContentEdit, reply func(object) error) error {
+	e, err := p.prepareEdit(ctx, f, edit, reply)
+	if e == nil {
+		return err
+	}
 	s := p.server
-	reject := func(code string) error {
-		return reply(object{"operationId": f.Operation, "state": "rejected", "code": code})
+	if e.removed.ID != "" {
+		// Apply the settings change after releasing the broadcast lock. A
+		// failure leaves a gone default and cannot undo a durable commit.
+		defer func() {
+			if e.committed {
+				_, _ = SetDefaultTemplate(ctx, s.root, e.removed, true)
+			}
+		}()
+	}
+	s.hub.Lock()
+	defer s.hub.Unlock()
+	return p.commitEdit(ctx, f, e, reply)
+}
+
+// prepareEdit signs the edit against the page as it is now. Without one it has
+// answered the request already, or failed.
+func (p *peer) prepareEdit(ctx context.Context, f frame, edit colabdecoder.ContentEdit, reply func(object) error) (*preparedEdit, error) {
+	s := p.server
+	answer := func(result object) (*preparedEdit, error) { return nil, reply(result) }
+	reject := func(code string) (*preparedEdit, error) {
+		return answer(object{"operationId": f.Operation, "state": "rejected", "code": code})
 	}
 	epoch, _ := colabmodel.Decimal(f.Epoch, false)
 	if err := s.owner.Store.AdmitDevice(ctx, s.owner.Key, p.device, f.Page, epoch); err != nil {
-		return err
+		return nil, err
 	}
 	old, err := s.owner.Store.Recorded(ctx, f.Space, f.Page, f.Epoch, s.local.ID, f.Operation)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if old != nil {
-		return reply(p.saveResult(f, old))
+		return answer(p.saveResult(f, old))
 	}
 	view, err := s.owner.Read(ctx, f.Page)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if f.Type == "work" && f.Action == "subpage.attach" {
 		child, _ := edit.Structured["body"].(object)["pageId"].(string)
 		graph, err := s.workGraph(ctx)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if !graph.canAttach(f.Page, child, false) {
 			return reject("COLAB_INVALID")
@@ -204,7 +277,7 @@ func (p *peer) publishLocked(ctx context.Context, f frame, edit colabdecoder.Con
 			}
 			next, conflicts := mergeHunks(source, f.Hunks)
 			if len(conflicts) > 0 {
-				return reply(object{"operationId": f.Operation, "state": "rejected", "code": "COLAB_PATCH_CONFLICT", "conflicts": conflicts})
+				return answer(object{"operationId": f.Operation, "state": "rejected", "code": "COLAB_PATCH_CONFLICT", "conflicts": conflicts})
 			}
 			if len(next) > 2<<20 {
 				return reject("COLAB_INVALID")
@@ -258,29 +331,25 @@ func (p *peer) publishLocked(ctx context.Context, f frame, edit colabdecoder.Con
 		if edit.Receipt != nil {
 			result["receipt"] = edit.Receipt
 		}
-		return reply(result)
+		return answer(result)
 	}
-	committed := false
-	if removed.ID != "" {
-		// Apply the settings change after releasing the broadcast lock. A
-		// failure leaves a gone default and cannot undo a durable commit.
-		defer func() {
-			if committed {
-				_, _ = SetDefaultTemplate(ctx, s.root, removed, true)
-			}
-		}()
-	}
-	s.hub.Lock()
-	defer s.hub.Unlock()
-	if err = s.owner.Store.AdmitDevice(ctx, s.owner.Key, p.device, f.Page, epoch); err != nil {
+	return &preparedEdit{edit: edit, view: view, pub: pub, merged: merged, removed: removed}, nil
+}
+
+// commitEdit requires the write and broadcast locks.
+func (p *peer) commitEdit(ctx context.Context, f frame, e *preparedEdit, reply func(object) error) error {
+	s := p.server
+	epoch, _ := colabmodel.Decimal(f.Epoch, false)
+	if err := s.owner.Store.AdmitDevice(ctx, s.owner.Key, p.device, f.Page, epoch); err != nil {
 		return err
 	}
 	var data []byte
 	var accepted colabstore.Accepted
+	var err error
 	if f.batch != nil {
-		data, accepted, err = s.owner.CommitBatch(ctx, pub, *f.batch)
+		data, accepted, err = s.owner.CommitBatch(ctx, e.pub, *f.batch)
 	} else {
-		data, accepted, err = s.owner.Commit(ctx, pub)
+		data, accepted, err = s.owner.Commit(ctx, e.pub)
 	}
 	if err != nil {
 		return err
@@ -290,23 +359,23 @@ func (p *peer) publishLocked(ctx context.Context, f frame, edit colabdecoder.Con
 		return colabstore.ErrInvalid
 	}
 	result := p.saveResult(f, &out)
-	if merged && out.Status == "committed" {
-		result["merged"], result["sourceSha256"] = true, digest([]byte(edit.Source))
+	if e.merged && out.Status == "committed" {
+		result["merged"], result["sourceSha256"] = true, digest([]byte(e.edit.Source))
 	}
-	if edit.Receipt != nil && out.Status == "committed" {
-		result["receipt"] = edit.Receipt
+	if e.edit.Receipt != nil && out.Status == "committed" {
+		result["receipt"] = e.edit.Receipt
 	}
 	if accepted != colabstore.New || out.Status != "committed" {
 		return reply(result)
 	}
-	committed = true
+	e.committed = true
 	// The next CLI edit can start as soon as the browser sees the receipt.
 	combined := func() {}
 	if f.Type == "save" {
 		combined = s.combineLocal(ctx, f.Page)
 	}
 	err = reply(result)
-	s.announce(ctx, pub)
+	s.announce(ctx, e.pub)
 	combined()
 	return err
 }

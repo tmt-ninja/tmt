@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -31,9 +32,9 @@ func (f *fixture) managePage(t testing.TB, pageID, operation string, payload obj
 	return out
 }
 
-var testIDs = 100
+var testIDs atomic.Int64
 
-func newTestID(t testing.TB) string { testIDs++; return id(testIDs) }
+func newTestID(t testing.TB) string { return id(100 + int(testIDs.Add(1))) }
 
 type linkReader struct {
 	chain []byte

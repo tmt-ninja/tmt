@@ -33,6 +33,7 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == "__decoder" {
 		os.Exit(runDecoder())
 	}
+	watchLockOrder()
 	os.Exit(clitest.RunGuarded(m, false))
 }
 
@@ -243,7 +244,11 @@ func (f *fixture) dial(t testing.TB, n int, offers ...string) *websocket.Conn {
 }
 func (f *fixture) send(t testing.TB, c *websocket.Conn, kind string, fields object) {
 	t.Helper()
-	fields["version"], fields["space"], fields["page"], fields["epoch"], fields["type"] = 1, f.Space(), id(1), "1", kind
+	f.sendPage(t, c, id(1), kind, fields)
+}
+func (f *fixture) sendPage(t testing.TB, c *websocket.Conn, page, kind string, fields object) {
+	t.Helper()
+	fields["version"], fields["space"], fields["page"], fields["epoch"], fields["type"] = 1, f.Space(), page, "1", kind
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
 	defer cancel()
 	must(t, c.Write(ctx, websocket.MessageText, wire(t, fields)))
