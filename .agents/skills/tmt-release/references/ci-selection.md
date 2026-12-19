@@ -115,12 +115,19 @@ them against real archives. PRs and merge groups test the shipped
 nativecompat flavour. Main also tests standalone. For each flavour,
 [`race-shards.py`](../../../../go/scripts/race-shards.py) assigns the full
 goroutine owners from `concurrentPackages` and targeted CLI, storage, Remote and Colab
-tests to one `Go race` job with CGO enabled. The three `Go tests` shards run the
-complement with CGO disabled, including `internal/archtest`. The rest shard
+tests to one `Go race` job with CGO enabled. Four CLI and two remaining-package
+shards run the complement with CGO disabled, including `internal/archtest`. The last shard
 isolates the workspace budget tests at `-p 1`. The required Unit tests
 gate checks both modes on full scope and on any change under `go/`, including
 Ops and TUI changes that keep the narrow native inventory. Narrow non-Go changes
 skip both modes.
+
+For nativecompat, selection resolves the newest published, unheld Colab alpha
+once per run (up to ten REST pages of 100). Both Linux x64 `ordinary-rest-*` shards
+use that tag for `TMT_COLAB_RELEASED_BINARY`. The pinned fetch action checks
+`dist-manifest.json` against its release digest, then the musl archive against
+the manifest, including on tag-and-digest cache hits. Only main saves entries.
+An unavailable or incomplete release fails CI without falling back to an older alpha.
 
 Linux `go.yml` dispatches use the same split with nativecompat coverage for
 standalone skips and tag-only tests.

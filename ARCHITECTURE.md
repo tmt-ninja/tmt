@@ -84,7 +84,7 @@ Selected missing, failed, cancelled or unexpectedly skipped work and empty disco
 cannot satisfy required gates. Publication reuses the native aggregate's scope-skip
 proof with check-suite provenance, never recomputed selection or bare skips.
 
-Core, Colab and Remote store tests run Go only.
+Core, Colab and Remote store tests run Go only. [Nativecompat CI](.agents/skills/tmt-release/references/ci-selection.md#core-workflow) supplies the published Colab alpha for compatibility tests.
 
 ## Runtime layers
 
