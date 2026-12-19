@@ -176,7 +176,7 @@ func baselineCommand(req object) (object, error) {
 // A page's state is megabytes beside a small edit, so a prepare frame carries
 // it as raw bytes: a four-byte header length, the JSON header, then the
 // baseline and every update in order, whose sizes the header names.
-func prepareFrame(batch Batch, req object) ([]byte, object, error) {
+func prepareFrame(batch Batch, req object) ([]byte, error) {
 	sizes := make([]int, 0, len(batch.Updates)+1)
 	sizes = append(sizes, len(batch.Baseline))
 	for _, update := range batch.Updates {
@@ -185,11 +185,10 @@ func prepareFrame(batch Batch, req object) ([]byte, object, error) {
 	req["sizes"] = sizes
 	header, err := json.Marshal(req)
 	if err != nil {
-		return nil, nil, ErrInvalidInput
+		return nil, ErrInvalidInput
 	}
-	parsed, err := parseFrame(header)
-	if err != nil {
-		return nil, nil, err
+	if _, err = parseFrame(header); err != nil {
+		return nil, err
 	}
 	frame := make([]byte, 0, 4+len(header)+batch.size())
 	frame = binary.BigEndian.AppendUint32(frame, uint32(len(header)))
@@ -198,7 +197,7 @@ func prepareFrame(batch Batch, req object) ([]byte, object, error) {
 	for _, update := range batch.Updates {
 		frame = append(frame, update...)
 	}
-	return frame, parsed, nil
+	return frame, nil
 }
 
 // readPrepareFrame returns the header and the page's inputs, the baseline

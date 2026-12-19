@@ -235,12 +235,29 @@ func pack(ops []mutation, limit int) []mutation {
 	return groups
 }
 
-// Replay every emitted delta in a second fresh document before release.
-// An edit of blocks is one update, so a reader never shows half of it. With
-// no inputs the document is new and nobody reads its steps: a page of blocks
-// over one update is written in several.
+// changeContent replays every emitted delta in a second fresh document before
+// release.
 func changeContent(d *crdt.Doc, inputs [][]byte, before, next object, chunk int) ([][]byte, error) {
-	if colabschema.ValidateContent(next) != nil || chunk < 1024 || chunk > updateBytes-1024 {
+	if colabschema.ValidateContent(next) != nil {
+		return nil, ErrInvalidInput
+	}
+	updates, err := contentUpdates(d, len(inputs) == 0, before, next, chunk)
+	if err != nil {
+		return nil, err
+	}
+	_, view, err := contentDoc(append(slices.Clone(inputs), updates...))
+	if err != nil || !reflect.DeepEqual(view, next) {
+		return nil, ErrRejected
+	}
+	return updates, nil
+}
+
+// contentUpdates makes the change from before to next, a checked view, in d,
+// which shows before, and returns it as updates. An edit of blocks is one update, so a reader never shows half of it. Nobody
+// reads the steps of a fresh document: a page of blocks over one update is
+// written in several.
+func contentUpdates(d *crdt.Doc, fresh bool, before, next object, chunk int) ([][]byte, error) {
+	if chunk < 1024 || chunk > updateBytes-1024 {
 		return nil, ErrInvalidInput
 	}
 	var ops []mutation
@@ -258,10 +275,10 @@ func changeContent(d *crdt.Doc, inputs [][]byte, before, next object, chunk int)
 		ops = append(ops, changeHTML(d.GetText("html"), old, source, chunk)...)
 	}
 	limit := 4 << 20
-	if len(inputs) == 0 {
+	if fresh {
 		limit = MaxStateBytes // the one baseline update, not a recent tail
 	}
-	if len(inputs) == 0 && next["blocks"] != nil {
+	if fresh && next["blocks"] != nil {
 		// Half the cap leaves room for what the estimate misses.
 		ops = pack(ops, chunk/2)
 	} else if len(next["html"].(string)) <= chunk {
@@ -276,10 +293,6 @@ func changeContent(d *crdt.Doc, inputs [][]byte, before, next object, chunk int)
 			return nil, ErrRejected
 		}
 		updates = append(updates, raw)
-	}
-	_, view, err := contentDoc(append(slices.Clone(inputs), updates...))
-	if err != nil || !reflect.DeepEqual(view, next) {
-		return nil, ErrRejected
 	}
 	return updates, nil
 }

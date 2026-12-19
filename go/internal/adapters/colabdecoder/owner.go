@@ -36,6 +36,7 @@ type Owner struct {
 	program  string
 	memo     memo
 	build    build
+	open     openPages
 	children chan struct{}
 
 	mu       sync.Mutex
@@ -72,6 +73,9 @@ type Batch struct {
 	Baseline  []byte
 	Updates   [][]byte
 	Records   json.RawMessage
+	// Mine says that this owner's own writer signed every byte of it, so it
+	// holds nothing a child has to contain.
+	Mine bool
 }
 
 // Decoded is an admitted reply: the projection the owner checked again, and

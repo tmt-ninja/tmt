@@ -408,7 +408,7 @@ func TestPrepareFrameAdmitsOnlyItsOwnBytesAndBase(t *testing.T) {
 	}
 	frame := func(batch Batch, change object) []byte {
 		t.Helper()
-		raw, _, err := prepareFrame(batch, header(change))
+		raw, err := prepareFrame(batch, header(change))
 		if err != nil {
 			t.Fatal(err)
 		}
