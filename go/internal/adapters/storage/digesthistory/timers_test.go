@@ -2,6 +2,7 @@ package digesthistory
 
 import (
 	"database/sql"
+	"strconv"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -50,6 +51,38 @@ func TestTimerCrashAfterClaim(t *testing.T) {
 	var count int
 	if err := s.db.QueryRow("SELECT count(*) FROM timer_runs").Scan(&count); err != nil || count != 0 {
 		t.Fatalf("expired rows %d err %v", count, err)
+	}
+}
+
+func TestTimerClaimKey(t *testing.T) {
+	ctx := t.Context()
+	s, err := Open(ctx, t.TempDir(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for _, tc := range []struct {
+		seat, team, rule string
+		minute           uint64
+		wantRun          bool
+	}{
+		{"a", "core", "report", 60000, true},
+		{"a", "core", "report", 60000, false},
+		{"b", "core", "report", 60000, true},
+		{"a", "ops", "report", 60000, true},
+		{"a", "core", "other", 60000, true},
+		{"a", "core", "report", 120000, true},
+	} {
+		ran := false
+		result := core.TimerResult{RuleID: tc.rule, TriggerID: strconv.FormatUint(tc.minute, 10), Check: "none"}
+		err := s.RunTimer(ctx, tc.seat, tc.team, tc.minute, result, func() (core.TimerResult, error) {
+			ran = true
+			result.Reason = "observe"
+			return result, nil
+		})
+		if err != nil || ran != tc.wantRun {
+			t.Fatalf("claim %+v ran=%t err=%v", tc, ran, err)
+		}
 	}
 }
 
