@@ -3,7 +3,7 @@ import { expect, test, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pairBrowser, startDoor } from '../acceptance/harness/browser.js';
-import { patchArgs, createPage, freePort, openPage, run } from '../acceptance/harness/ask.js';
+import { patchArgs, createPage, openPage, run } from '../acceptance/harness/ask.js';
 import { disposeActiveWorlds, withWorld } from '../acceptance/harness/with-world.js';
 
 // #1627 slice B: the CLI combines its own tail into a checkpoint, so a page takes far more than
@@ -229,7 +229,7 @@ test.afterEach(disposeActiveWorlds);
 test('260 CLI changes with a browser edit in the middle read back exact in the CLI and the browser', async () => {
   test.setTimeout(600_000);
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const a = await pairBrowser(world, 'compact-author');
     const colab = world.binaries.colab;
     const read = (id: string) =>
@@ -277,7 +277,7 @@ test('260 CLI changes with a browser edit in the middle read back exact in the C
 test('a history-heavy page keeps its main thread free while it takes writes', async () => {
   test.setTimeout(900_000);
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const browser = await pairBrowser(world, 'history-owner');
     const colab = world.binaries.colab;
     const body = (n: number) =>
@@ -333,7 +333,7 @@ for (const [kind, top] of [
   test(`a 2 MiB page${kind} keeps its main thread free while it takes live writes`, async () => {
     test.setTimeout(900_000);
     await withWorld(async (world) => {
-      const door = await startDoor(world, await freePort());
+      const door = await startDoor(world);
       const browser = await pairBrowser(world, 'large-owner');
       const colab = world.binaries.colab;
       const body = top + paragraphs(2 * MIB - 16 * 1024);

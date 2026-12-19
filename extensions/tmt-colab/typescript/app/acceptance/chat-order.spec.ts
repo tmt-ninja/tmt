@@ -3,15 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { pairBrowser, startDoor } from './harness/browser.js';
-import {
-  composeChat,
-  createPage,
-  freePort,
-  openChat,
-  openPage,
-  run,
-  sendChat,
-} from './harness/ask.js';
+import { composeChat, createPage, openChat, openPage, run, sendChat } from './harness/ask.js';
 import { until } from './harness/process.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 
@@ -26,7 +18,7 @@ const messageOrder = (page: Page) =>
 test.afterEach(disposeActiveWorlds);
 test('Chat comments keep one causal order live, after reload, on another device and in the export', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const agent = await world.startAgent('chat-order-agent');
     const author = await pairBrowser(world, 'order-author', { talk: true });
     const viewer = await pairBrowser(world, 'order-viewer', { talk: true });

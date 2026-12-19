@@ -55,6 +55,11 @@ export function listAcceptanceFiles(directory = ACCEPTANCE_DIRECTORY) {
   return listSpecFiles(directory, ACCEPTANCE_PATTERN);
 }
 
+export function longestFirst(files, weights) {
+  const seconds = (file) => weights.files[file] ?? weights.defaultSeconds;
+  return [...files].sort((a, b) => seconds(b) - seconds(a) || (a < b ? -1 : 1));
+}
+
 /**
  * Splits whole spec files over `count` shards, largest first onto the currently lightest shard
  * (ties go to the lowest index), so the result is deterministic. Playwright's own `--shard` cuts
@@ -67,8 +72,7 @@ export function splitSpecFiles(files, count, weights) {
     throw new Error('The shard count must be a positive integer.');
   const seconds = (file) => weights.files[file] ?? weights.defaultSeconds;
   const shards = Array.from({ length: count }, () => ({ load: 0, files: [] }));
-  const ordered = [...files].sort((a, b) => seconds(b) - seconds(a) || (a < b ? -1 : 1));
-  for (const file of ordered) {
+  for (const file of longestFirst(files, weights)) {
     const lightest = shards.reduce((best, shard) => (shard.load < best.load ? shard : best));
     lightest.files.push(file);
     lightest.load += seconds(file);

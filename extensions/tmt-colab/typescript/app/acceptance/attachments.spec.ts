@@ -12,7 +12,6 @@ import {
   annotationInput,
   revokeMachine,
   createPage,
-  freePort,
   openChat,
   openPage,
   run,
@@ -35,7 +34,7 @@ const sha = (value: Buffer) => createHash('sha256').update(value).digest('hex');
 
 test('committed page deletion removes file data while retaining fixed namespace accounting', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const author = await pairBrowser(world, 'delete-files-author');
     const created = createPage(world, 'Delete files', '<h1>Delete files</h1>');
     const page = await openPage(door, author, created);
@@ -123,7 +122,7 @@ test('committed page deletion removes file data while retaining fixed namespace 
 
 test('files attached in Chat reach a second paired device, preview and download exactly, and survive reload', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const author = await pairBrowser(world, 'attach-author');
     const viewer = await pairBrowser(world, 'attach-viewer');
     const messageMints = new Set<string>();
@@ -266,7 +265,7 @@ test('files attached in Chat reach a second paired device, preview and download 
 
 test('native attach lists a file for every device, reads back byte-equal, and refuses what it must', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const author = await pairBrowser(world, 'native-author');
     const viewer = await pairBrowser(world, 'native-viewer');
     const created = createPage(world, 'Native attach', '<h1>Native attach</h1>');
@@ -462,7 +461,7 @@ async function openFiles(page: Page) {
 
 test('files added to the page reach another device and a read-only link byte-identically, and removal follows', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const author = await pairBrowser(world, 'files-author');
     const viewer = await pairBrowser(world, 'files-viewer');
     const created = createPage(world, 'Page files', '<h1>Page files</h1>');
@@ -590,7 +589,7 @@ test('files added to the page reach another device and a read-only link byte-ide
 
 test('a foreign write during an upload leaves a message attachment valid; a membership change does not', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const author = await pairBrowser(world, 'fence-author');
     const viewer = await pairBrowser(world, 'fence-viewer');
     const created = createPage(world, 'Fence', '<h1>Fence</h1>');
@@ -678,7 +677,7 @@ test('a foreign write during an upload leaves a message attachment valid; a memb
 
 test('export and attachment read return the same bytes as the browser, and say why they cannot', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const author = await pairBrowser(world, 'export-files-author');
     const created = createPage(world, 'Export files', '<h1>Export files</h1>');
     const first = await openPage(door, author, created);
@@ -838,7 +837,7 @@ test('export and attachment read return the same bytes as the browser, and say w
 test('revoking a device rekeys a native document attachment with one complete swap and exact browser and CLI bytes', async () => {
   test.setTimeout(240_000);
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const author = await pairBrowser(world, 'rekey-author');
     const viewer = await pairBrowser(world, 'rekey-viewer');
     const created = createPage(world, 'Rekey', '<h1>Rekey</h1>');
@@ -1044,7 +1043,7 @@ test('revoking a device rekeys a native document attachment with one complete sw
 for (const surface of ['chat', 'thread'] as const)
   test(`pending row and panel drops stay local on the served ${surface}`, async () => {
     await withWorld(async (world) => {
-      const door = await startDoor(world, await freePort());
+      const door = await startDoor(world);
       const author = await pairBrowser(world, `pending-${surface}`);
       const created = createPage(
         world,

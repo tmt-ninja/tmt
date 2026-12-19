@@ -4,7 +4,7 @@ import path from 'node:path';
 import { expect, test } from '@playwright/test';
 import { pageAction } from '../test/page-actions.js';
 import { pairBrowser, startDoor } from './harness/browser.js';
-import { createPage, freePort, openChat, run } from './harness/ask.js';
+import { createPage, openChat, run } from './harness/ask.js';
 import { pageTest } from './harness/page-journey.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 import { until } from './harness/process.js';
@@ -18,7 +18,7 @@ test.afterEach(disposeActiveWorlds);
 
 test('copied block deep link scrolls to and highlights the admitted block', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const browser = await pairBrowser(world, 'block-deep-link-owner');
     const cli = (args: string[]) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
@@ -109,7 +109,7 @@ test('copied block deep link scrolls to and highlights the admitted block', asyn
 
 test('the mounted page bar uses the shell padding and the collapsed outline shows progress', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const browser = await pairBrowser(world, 'shell-polish-owner');
     const cli = (args: string[]) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
@@ -258,7 +258,7 @@ test('the mounted page bar uses the shell padding and the collapsed outline show
 test('Structured page chrome keeps the live count and title readable at desktop and phone widths', async () => {
   await withWorld(async (world) => {
     const author = await world.startAgent('release-board-author');
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const browser = await pairBrowser(world, 'structured-chrome-owner');
     const cli = (args: string[], input?: string) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json'], input));
@@ -467,7 +467,7 @@ test('Structured page chrome keeps the live count and title readable at desktop 
 
 test('the collapsed desktop board uses one centered column for all block types and its heading', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const browser = await pairBrowser(world, 'desktop-column-owner');
     const cli = (args: string[], input?: string) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json'], input));
@@ -726,7 +726,7 @@ test('the collapsed desktop board uses one centered column for all block types a
 for (const media of ['image', 'mockup'] as const) {
   test(`a 390px ${media} keeps its native preview width in the desktop column`, async () => {
     await withWorld(async (world) => {
-      const door = await startDoor(world, await freePort());
+      const door = await startDoor(world);
       const browser = await pairBrowser(world, 'natural-size-preview-owner');
       const cli = (args: string[]) =>
         JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
@@ -829,7 +829,7 @@ for (const media of ['image', 'mockup'] as const) {
 
 test('the closed menu leaves Colab columns the whole width on wide routes and on a phone', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const owner = await pairBrowser(world, 'collapsed-route-owner');
     const html = createPage(world, 'HTML reading column', '<h1>Column marker</h1>');
     const page = await owner.context.newPage();
@@ -901,7 +901,7 @@ test('the closed menu leaves Colab columns the whole width on wide routes and on
 
 test('a phone block image viewer fits the viewport and its controls can be clicked', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const browser = await pairBrowser(world, 'phone-image-owner');
     const cli = (args: string[]) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
@@ -977,7 +977,7 @@ test('a phone block image viewer fits the viewport and its controls can be click
 for (const width of [1440, 390])
   test(`a block image viewer paints above the open side panel at ${width} (#7193)`, async () => {
     await withWorld(async (world) => {
-      const door = await startDoor(world, await freePort());
+      const door = await startDoor(world);
       const browser = await pairBrowser(world, `viewer-layer-${width}`);
       const cli = (args: string[]) =>
         JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
@@ -1026,7 +1026,7 @@ for (const width of [1440, 390])
 // rail's last control.
 test('an HTML page in a project has a bare bar, no project crumb and More on the rail', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const browser = await pairBrowser(world, 'bare-bar-owner');
     const created = JSON.parse(
       run(
@@ -1126,7 +1126,7 @@ test('an HTML page in a project has a bare bar, no project crumb and More on the
 
 test('the floating menu leaves the outline strip and the page in place', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const browser = await pairBrowser(world, 'live-outline-owner');
     const cli = (args: string[], input?: string) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json'], input));
@@ -1177,7 +1177,7 @@ test('the floating menu leaves the outline strip and the page in place', async (
 
 test('Enter opens table column actions and renames the column after escaping a cell edit', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const browser = await pairBrowser(world, 'table-menu-owner');
     const cli = (args: string[], input?: string) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json'], input));
@@ -1230,7 +1230,7 @@ test('Enter opens table column actions and renames the column after escaping a c
 
 test('keyboard activation stays on selected mockup controls', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const browser = await pairBrowser(world, 'mockup-keyboard-owner');
     const cli = (args: string[]) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
@@ -1267,7 +1267,7 @@ test('keyboard activation stays on selected mockup controls', async () => {
 
 test('keyboard activation of a selected block mention opens its destination', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const browser = await pairBrowser(world, 'mention-keyboard-owner');
     const cli = (args: string[], input?: string) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json'], input));
@@ -1324,7 +1324,7 @@ const rgb = (hex: string) =>
 
 test('an agent writes inline Markdown and spans with the CLI; the page and its export draw the marks from tokens (#7218)', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const browser = await pairBrowser(world, 'inline-marks-owner');
     const cli = (args: string[]) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
@@ -1439,7 +1439,7 @@ test('an agent writes inline Markdown and spans with the CLI; the page and its e
 
 test('CLI quote and divider markers and an explicit Toggle draw in the page and its export (#7104)', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const owner = await pairBrowser(world, 'document-blocks-owner');
     const cli = (args: string[]) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
@@ -1521,7 +1521,7 @@ test('CLI quote and divider markers and an explicit Toggle draw in the page and 
 
 test('keyboard activation of a selected to-do preserves checkbox behavior', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const browser = await pairBrowser(world, 'todo-keyboard-owner');
     const cli = (args: string[]) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
@@ -1549,7 +1549,7 @@ pageTest(
   'keyboard entry and line breaks still work in a selected code block',
   async ({ runPage }) => {
     await runPage(async (world, sharedDoor) => {
-      const door = sharedDoor ?? (await startDoor(world, await freePort()));
+      const door = sharedDoor ?? (await startDoor(world));
       const browser = await pairBrowser(world, 'code-keyboard-owner');
       const cli = (args: string[]) =>
         JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
@@ -1577,7 +1577,7 @@ pageTest(
 
 test('open --block scrolls the loopback door to the exact heading and to-do', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const browser = await pairBrowser(world, 'block-link-reader');
     const colab = world.binaries.colab;
     world.linkExtensions();
@@ -1625,7 +1625,7 @@ test('open --block scrolls the loopback door to the exact heading and to-do', as
 // the binary serves.
 test('the served app draws the five kinds from its slimmed Mermaid and refuses the rest', async () => {
   await withWorld(async (world) => {
-    await startDoor(world, await freePort());
+    await startDoor(world);
     const browser = await pairBrowser(world, 'diagram-reader');
     const colab = world.binaries.colab;
     world.linkExtensions();
@@ -1770,7 +1770,7 @@ test('the served app draws the five kinds from its slimmed Mermaid and refuses t
 
 test('a diagram report shows the recipient and waits for a trusted Send (#7025)', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const creator = await world.startAgent('diagram-creator');
     const other = await world.startAgent('diagram-other');
     const browser = await pairBrowser(world, 'diagram-report-owner', { talk: true });

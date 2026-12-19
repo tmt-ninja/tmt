@@ -474,19 +474,6 @@ export const askEntry = (page: Page, operationId: string): Locator =>
 export const askState = (page: Page, operationId: string): Locator =>
   askEntry(page, operationId).getByTestId('ask-state');
 
-/** A free loopback port, so Remote can restart on the same origin. */
-export async function freePort(): Promise<number> {
-  const { createServer } = await import('node:net');
-  return new Promise((resolve, reject) => {
-    const server = createServer();
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => {
-      const { port } = server.address() as { port: number };
-      server.close(() => resolve(port));
-    });
-  });
-}
-
 /** Opt-in evidence only: ordinary acceptance remains independent of specialized manifests. */
 function composerEvidence(label: string) {
   const directory = process.env.COLAB_1817_NATIVE_TRACE_DIR;

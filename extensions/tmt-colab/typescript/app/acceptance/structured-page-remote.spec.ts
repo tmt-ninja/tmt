@@ -1,6 +1,6 @@
 import { expect, test, type Locator } from '@playwright/test';
 import { pairBrowser, startDoor } from './harness/browser.js';
-import { freePort, openChat, run } from './harness/ask.js';
+import { openChat, run } from './harness/ask.js';
 import type { AcceptanceWorld } from './harness/world.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 import { until } from './harness/process.js';
@@ -15,7 +15,7 @@ test.afterEach(disposeActiveWorlds);
 // to-do's progress, and checking the to-do through the CLI is what makes it done.
 test('a comment that asks an agent becomes a to-do the agent checks', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const agent = await world.startAgent('todo-agent');
     const browser = await pairBrowser(world, 'todo-asker', { talk: true });
     world.linkExtensions();
@@ -149,7 +149,7 @@ async function tabTo(
 for (const task of ['heading actions', 'annotation'] as const)
   test(`keyboard-only structured page: ${task}`, async () => {
     await withWorld(async (world) => {
-      const door = await startDoor(world, await freePort());
+      const door = await startDoor(world);
       const browser = await pairBrowser(world, 'block-keyboard');
       world.linkExtensions();
       const cli = (args: string[]) =>
@@ -449,7 +449,7 @@ for (const width of [1440, 390]) {
 
 test('remote deletion preserves typing until the person keeps or discards the draft', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const { page } = await pairBrowser(world, 'concurrent-editor');
     const cli = (...args: string[]) => run(world, world.binaries.colab, [...args, '--json']);
     const created = JSON.parse(
@@ -522,7 +522,7 @@ test('remote deletion preserves typing until the person keeps or discards the dr
 test('past a combine every batch lands at once', async () => {
   test.setTimeout(240_000);
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const { page } = await pairBrowser(world, 'combine-author');
     const colab = world.binaries.colab;
     const cli = (...args: string[]) => JSON.parse(run(world, colab, [...args, '--json']));
@@ -564,7 +564,7 @@ test('past a combine every batch lands at once', async () => {
 
 test('typing at a block or cell byte limit keeps the last allowed key after reload', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const browser = await pairBrowser(world, 'limited-author');
     world.linkExtensions();
     const cli = (args: string[], input?: string) => run(world, world.binaries.colab, args, input);
@@ -722,7 +722,7 @@ test('typing at a block or cell byte limit keeps the last allowed key after relo
 // page list, changed by the owner's picker, and read back by the CLI with the page's to-dos.
 test('a page icon reaches the page, the bar and the list, and the owner changes it', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const browser = await pairBrowser(world, 'icon-owner');
     const cli = (args: string[]) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json']));

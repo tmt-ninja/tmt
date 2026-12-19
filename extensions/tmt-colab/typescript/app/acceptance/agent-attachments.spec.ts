@@ -10,7 +10,6 @@ import {
   createPage,
   deliveryDiagnostic,
   expectAsks,
-  freePort,
   openChat,
   openPage,
   run,
@@ -30,7 +29,7 @@ const notes = Buffer.from(Uint8Array.from({ length: 40 * 1024 }, (_, i) => (i * 
 test('finished native uploads leave room for forty attach and detach cycles', async () => {
   test.setTimeout(120_000);
   await withWorld(async (world) => {
-    await startDoor(world, await freePort());
+    await startDoor(world);
     const colab = (args: string[]) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
     const { pageId } = colab([
@@ -65,7 +64,7 @@ test('finished native uploads leave room for forty attach and detach cycles', as
 
 test('PDF and UTF-8 attachments earn byte-derived CLI extensions despite misleading labels', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const agent = await world.startAgent('typed-files-agent');
     const author = await pairBrowser(world, 'typed-files-author', { talk: true });
     const created = createPage(world, 'Typed files', '<h1>Typed files</h1>');
@@ -166,7 +165,7 @@ async function give(
 // agent's received request lists both, and one documented command writes byte-identical files.
 test('an agent sees the files of a Chat message in its request and reads them by the listed IDs', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const agent = await world.startAgent('files-agent', { gated: true });
     // This plain recipient has no managed provider activity hooks. Pin the actual
     // Core telemetry rather than assuming Remote omits the optional field.

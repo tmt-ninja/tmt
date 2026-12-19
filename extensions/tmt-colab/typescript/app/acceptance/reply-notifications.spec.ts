@@ -4,7 +4,7 @@ import path from 'node:path';
 import { backToComments, commentsClose, commentsRegion } from '../test/comments-region.js';
 import { pageAction, selectDiscussion } from '../test/page-actions.js';
 import { pairBrowser, startDoor } from './harness/browser.js';
-import { createPage, freePort, openPage, selectInRenderer } from './harness/ask.js';
+import { createPage, openPage, selectInRenderer } from './harness/ask.js';
 import { until } from './harness/process.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 import { captureResponsive } from './harness/captures.js';
@@ -13,7 +13,7 @@ test.afterEach(disposeActiveWorlds);
 
 test('an authenticated participant comment notifies the thread author and opens the canonical quote', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const author = await pairBrowser(world, 'thread-notification-author', { talk: true });
     const writer = await pairBrowser(world, 'thread-notification-writer', { talk: true });
     const created = createPage(world, 'Thread notifications', '<p id="quote">Canonical quote.</p>');
@@ -77,7 +77,7 @@ test('an authenticated participant comment notifies the thread author and opens 
 
 test('own admitted Answer follow-up reveals and focuses its block across the served Remote boundary', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const agent = await world.startAgent('block-notification-agent', { gated: true });
     const author = await pairBrowser(world, 'block-notification-author', { talk: true });
     const viewer = await pairBrowser(world, 'block-notification-viewer');

@@ -8,6 +8,7 @@ import {
   acceptanceShardFiles,
   listAcceptanceFiles,
   loadShardWeights,
+  longestFirst,
   splitAcceptanceFiles,
 } from '../../scripts/colab-acceptance-shards.mjs';
 
@@ -54,6 +55,13 @@ describe('Colab acceptance shards', () => {
     const once = splitAcceptanceFiles(files, 2, weights);
     expect(splitAcceptanceFiles([...files].reverse(), 2, weights)).toEqual(once);
     for (const shard of once) expect(shard.files).toEqual(sorted(shard.files));
+  });
+
+  it('queues the heaviest files first with deterministic ties and a default for new files', () => {
+    const names = ['small', 'new', 'heavy', 'equal'];
+    const model = { defaultSeconds: 4, files: { small: 1, heavy: 10, equal: 4 } };
+    expect(longestFirst(names, model)).toEqual(['heavy', 'equal', 'new', 'small']);
+    expect(names).toEqual(['small', 'new', 'heavy', 'equal']);
   });
 
   it('balances the measured weights, which Playwright by-count sharding did not', () => {

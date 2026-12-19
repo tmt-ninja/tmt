@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { pairBrowser, startDoor } from '../acceptance/harness/browser.js';
-import { createPage, freePort } from '../acceptance/harness/ask.js';
+import { createPage } from '../acceptance/harness/ask.js';
 import { disposeActiveWorlds, withWorld } from '../acceptance/harness/with-world.js';
 
 // The remote door tears down a mounted tunnel that moves no bytes for 120 s, and a browser cannot
@@ -13,7 +13,7 @@ test.describe('idle tab keeps its sync tunnel (#2170)', () => {
   test('a live tab idle past the door tunnel limit never reconnects', async () => {
     test.setTimeout(300_000);
     await withWorld(async (world) => {
-      const door = await startDoor(world, await freePort());
+      const door = await startDoor(world);
       const browser = await pairBrowser(world, 'idle-browser');
       const created = createPage(world, 'Idle tab', '<h1>Idle tab</h1>');
       const page = await browser.context.newPage();

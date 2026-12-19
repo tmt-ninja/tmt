@@ -3,7 +3,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { pairBrowser, startDoor } from './harness/browser.js';
-import { createPage, freePort, openPage, run } from './harness/ask.js';
+import { createPage, openPage, run } from './harness/ask.js';
 import { pageTest } from './harness/page-journey.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 import { pageAction, selectDiscussion } from '../test/page-actions.js';
@@ -31,7 +31,7 @@ pageTest('the mounted owner creates a structured sub-page', async ({ runPage }) 
     const parent = createPage(world, 'Parent', '<h1>Parent</h1>');
     const colab = (args: string[]) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
-    const door = sharedDoor ?? (await startDoor(world, await freePort()));
+    const door = sharedDoor ?? (await startDoor(world));
     const browser = await pairBrowser(world, 'structured-subpage-owner');
     const page = await openPage(door, browser, parent);
     await page.getByRole('button', { name: 'More', exact: true }).click();
@@ -59,7 +59,7 @@ pageTest('the mounted owner creates a structured sub-page', async ({ runPage }) 
 pageTest('an HTML source save survives creation of another page', async ({ runPage }) => {
   await runPage(async (world, sharedDoor) => {
     const original = createPage(world, 'HTML original', '<h1>Original</h1>');
-    const door = sharedDoor ?? (await startDoor(world, await freePort()));
+    const door = sharedDoor ?? (await startDoor(world));
     const browser = await pairBrowser(world, 'html-cross-page');
     const page = await openPage(door, browser, original);
     await expect(
@@ -87,7 +87,7 @@ pageTest(
       const original = createPage(world, 'Concurrent conversion', '<h1>Original</h1>');
       const colab = (args: string[]) =>
         JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
-      const door = sharedDoor ?? (await startDoor(world, await freePort()));
+      const door = sharedDoor ?? (await startDoor(world));
       const browser = await pairBrowser(world, 'conversion-concurrent');
       const page = await openPage(door, browser, original);
       await expect(
@@ -111,7 +111,7 @@ pageTest(
 test('revert waits for the just-typed first block before showing its count', async () => {
   await withWorld(async (world) => {
     const original = createPage(world, 'Typing before revert', '<h1>Original</h1>');
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const browser = await pairBrowser(world, 'conversion-pending');
     const page = await openPage(door, browser, original);
     await expect(
@@ -131,7 +131,7 @@ test('revert waits for the just-typed first block before showing its count', asy
 test('a page converts in place and restores retained HTML after counted confirmation', async () => {
   test.setTimeout(240_000);
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const browser = await pairBrowser(world, 'conversion-owner');
     const source = '<h1>Legacy example</h1><p>Keep this source.</p>';
     const created = createPage(world, 'Legacy example', source);

@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import { expect, test } from '@playwright/test';
-import { createPage, freePort, run } from './harness/ask.js';
+import { createPage, run } from './harness/ask.js';
 import { freshBrowser, startDoor } from './harness/browser.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 
@@ -16,7 +16,7 @@ function takeLaunches(file: string): string[] {
 test.afterEach(disposeActiveWorlds);
 test('tmt colab open connects an unpaired browser through Remote and prints only the short link', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const created = createPage(world, 'Launch proof', '<h1 id="proof">Launch route content</h1>');
     const shown = JSON.parse(
       run(world, world.binaries.colab, ['show', created.pageId, '--json']),
@@ -53,7 +53,7 @@ test('tmt colab open connects an unpaired browser through Remote and prints only
 
 test('page create opens the committed page through Remote with the same short-only output', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     world.linkExtensions();
     const created = JSON.parse(
       run(

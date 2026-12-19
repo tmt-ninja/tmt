@@ -4,7 +4,6 @@ import {
   patchArgs,
   composeChat,
   createPage,
-  freePort,
   openChat,
   openPage,
   run,
@@ -20,7 +19,7 @@ test.afterEach(disposeActiveWorlds);
 test('an open owner page survives an epoch advance: it stays live, reads and sends without a reload', async () => {
   test.setTimeout(240_000);
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const agent = await world.startAgent('readmit-agent');
     const browser = await pairBrowser(world, 'readmit-owner', { talk: true });
     const created = createPage(world, 'Epoch advance', '<h1 id="h">Before</h1>', agent.pane);
@@ -80,7 +79,7 @@ test('an open owner page survives an epoch advance: it stays live, reads and sen
 test('a page of blocks over one update renders after its epoch advances', async () => {
   test.setTimeout(240_000);
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const browser = await pairBrowser(world, 'large-epoch-owner');
     const colab = (args: string[], input?: string) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json'], input)) as Record<
@@ -139,7 +138,7 @@ test('a page of blocks over one update renders after its epoch advances', async 
 test('an open page shows edits on the same connection while other pages are created', async () => {
   test.setTimeout(240_000);
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const browser = await pairBrowser(world, 'other-pages-owner');
     const colab = (args: string[]) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json'])) as Record<string, unknown>;

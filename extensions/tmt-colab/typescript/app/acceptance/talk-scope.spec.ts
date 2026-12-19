@@ -6,7 +6,6 @@ import {
   pairedMachine,
   composeChat,
   createPage,
-  freePort,
   openChat,
   openPage,
   sendChat,
@@ -19,7 +18,7 @@ import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 test.afterEach(disposeActiveWorlds);
 test('a device paired without sending reads the page, is refused with the sending notice, keeps that refusal across reload and wakes nothing; a sending device does', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const agent = await world.startAgent('talk-scope-agent');
     const created = createPage(
       world,

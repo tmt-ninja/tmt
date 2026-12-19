@@ -23,7 +23,6 @@ import {
   revokeMachine,
   composeChat,
   createPage,
-  freePort,
   openPage,
   run,
   sendChat,
@@ -50,7 +49,7 @@ async function owner(
   world: AcceptanceWorld,
   configure?: (context: BrowserContext) => Promise<void>,
 ): Promise<OpenOwner> {
-  const door = await startDoor(world, await freePort());
+  const door = await startDoor(world);
   const agent = await world.startAgent('soak-agent');
   const browser = await pairBrowser(world, 'soak-owner', { talk: true });
   await configure?.(browser.context);

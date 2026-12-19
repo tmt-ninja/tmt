@@ -3,21 +3,14 @@
 // works on the same page.
 import { expect, test, type WebSocket } from '@playwright/test';
 import { pairBrowser, startDoor } from './harness/browser.js';
-import {
-  annotationInput,
-  composeChat,
-  createPage,
-  freePort,
-  run,
-  sendChat,
-} from './harness/ask.js';
+import { annotationInput, composeChat, createPage, run, sendChat } from './harness/ask.js';
 import { awaitCreation } from './harness/design-system.js';
 import { withWorld } from './harness/with-world.js';
 
 test('an @agent comment on a design-system example becomes a live patch of that example', async () => {
   test.setTimeout(360_000);
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const agent = await world.startAgent('sample-1');
     const browser = await pairBrowser(world, 'sample-lead', { talk: true });
     // A serve without `page.new` makes a new system's root under an existing page and detaches it.

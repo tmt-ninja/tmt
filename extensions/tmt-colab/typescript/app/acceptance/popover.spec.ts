@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { pairBrowser, startDoor } from './harness/browser.js';
-import { createPage, freePort, openPage, run, selectInRenderer } from './harness/ask.js';
+import { createPage, openPage, run, selectInRenderer } from './harness/ask.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 import {
   backToComments,
@@ -39,7 +39,7 @@ const clearSelection = (page: Page) =>
 test.afterEach(disposeActiveWorlds);
 test('the annotation window closes by Cancel, Escape anywhere in it, an outside press or a cleared selection, and keeps a typed draft', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const agent = await world.startAgent('popover-agent');
     const browser = await pairBrowser(world, 'popover-reader', { talk: true });
     const html =
@@ -242,7 +242,7 @@ for (const [width, theme] of [
 ] as const)
   test(`@ uses the existing Chat on a bare-paired device without probing talk or sending ${width}`, async () => {
     await withWorld(async (world) => {
-      const door = await startDoor(world, await freePort());
+      const door = await startDoor(world);
       const agent = await world.startAgent('shortcut-agent');
       const browser = await pairBrowser(world, 'shortcut-reader');
       const page = await openPage(
@@ -294,7 +294,7 @@ for (const ending of [
 ] as const)
   test(`a served selection clears and recovers after ${ending}`, async () => {
     await withWorld(async (world) => {
-      const door = await startDoor(world, await freePort());
+      const door = await startDoor(world);
       const browser = await pairBrowser(world, 'selection-reader');
       const created = createPage(
         world,
@@ -365,7 +365,7 @@ for (const ending of [
 // the selection is, its thread opens there with the quote and nothing floats over the page.
 test('a selection at the right end of a wide line opens its thread in Comments with the quote', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const agent = await world.startAgent('edge-agent');
     const browser = await pairBrowser(world, 'edge-reader', { talk: true });
     const html =

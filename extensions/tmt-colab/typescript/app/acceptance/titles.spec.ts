@@ -2,7 +2,7 @@ import { backToPageList, homeList, workLanding, showAllPages } from '../test/hom
 import { pageAction } from '../test/page-actions.js';
 import { expect, test, type Page, type TestInfo } from '@playwright/test';
 import { openColab, pairBrowser, startDoor } from './harness/browser.js';
-import { createPage, freePort } from './harness/ask.js';
+import { createPage } from './harness/ask.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 
 async function captureHeader(page: Page, testInfo: TestInfo, screen: 'page' | 'home') {
@@ -59,7 +59,7 @@ test.afterEach(disposeActiveWorlds);
 test('native page titles fill missing visible home labels without opening the page', async () => {
   const testInfo = test.info();
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const title = 'Planning & <notes>';
     const created = createPage(world, title, '<p>Title acceptance.</p>');
     const browser = await pairBrowser(world, 'title-browser');

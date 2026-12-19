@@ -12,10 +12,11 @@ import { fileURLToPath } from 'node:url';
  * names. Only a recorded world's own asserted socket is ever stopped, never a PID or a host server.
  */
 const checkout = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-export const registryPath = path.join(
-  fs.realpathSync(os.tmpdir()),
-  `tmt-acceptance-worlds-${createHash('sha256').update(checkout).digest('hex').slice(0, 16)}.jsonl`,
-);
+const directory = fs.realpathSync(os.tmpdir());
+const prefix = `tmt-acceptance-worlds-${createHash('sha256').update(checkout).digest('hex').slice(0, 16)}`;
+// A worker's sweep test must never stop another worker's active server or erase its records.
+// PIDs distinguish nested Playwright runs too. Only the coordinator sweeps across processes.
+const registryPath = path.join(directory, `${prefix}-${process.pid}.jsonl`);
 
 export interface RecordedWorld {
   root: string;
@@ -27,7 +28,7 @@ export function recordWorld(world: RecordedWorld): void {
   fs.appendFileSync(registryPath, `${JSON.stringify(world)}\n`, { mode: 0o600 });
 }
 
-function recorded(): RecordedWorld[] {
+function recorded(registryPath: string): RecordedWorld[] {
   if (!fs.existsSync(registryPath)) return [];
   return fs
     .readFileSync(registryPath, 'utf8')
@@ -58,9 +59,27 @@ function listening(socket: string): Promise<boolean> {
  * root (unless TMT_ACCEPTANCE_KEEP=1), forget them all, and say which ones were still running.
  * `stop` is the world's own asserted stopper.
  */
-export async function sweepWorlds(stop: (root: string, socket: string) => void): Promise<string[]> {
+export async function sweepWorlds(
+  stop: (root: string, socket: string) => void,
+  scope: 'process' | 'checkout',
+): Promise<string[]> {
+  if (scope === 'process') return sweepRegistry(registryPath, stop);
+  // Include the original unsuffixed registry left by interrupted runs before parallelism.
+  const filename = new RegExp(`^${prefix}(?:-[0-9]+)?[.]jsonl$`);
   const leaked: string[] = [];
-  for (const world of recorded()) {
+  for (const name of fs.readdirSync(directory)) {
+    if (filename.test(name))
+      leaked.push(...(await sweepRegistry(path.join(directory, name), stop)));
+  }
+  return leaked;
+}
+
+async function sweepRegistry(
+  registryPath: string,
+  stop: (root: string, socket: string) => void,
+): Promise<string[]> {
+  const leaked: string[] = [];
+  for (const world of recorded(registryPath)) {
     if (!fs.existsSync(world.socket) || !(await listening(world.socket))) continue;
     leaked.push(world.root);
     stop(world.root, world.socket);

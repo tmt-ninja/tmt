@@ -4,7 +4,7 @@ import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { backToPageList, workLanding, showAllPages, workTabs } from '../test/home-list.js';
 import { openShellMenu } from '../test/shell-menu.js';
-import { createPage, freePort, openPage, run, selectInRenderer } from './harness/ask.js';
+import { createPage, openPage, run, selectInRenderer } from './harness/ask.js';
 import {
   openReaderLink,
   pairBrowser,
@@ -17,7 +17,7 @@ import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 test.afterEach(disposeActiveWorlds);
 test('real Colab keeps public short entries across admission, reload and history', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const created = createPage(
       world,
       'Short routing proof',
@@ -168,7 +168,7 @@ async function captureRecovery(page: Page, route: string) {
 
 test('an open Colab tab recovers its page and home list after Colab restarts', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const created = createPage(world, 'Restart recovery', '<h1 id="proof">Recovered page</h1>');
     const browser = await pairBrowser(world, 'restart-owner');
     const page = await openPage(door, browser, created);

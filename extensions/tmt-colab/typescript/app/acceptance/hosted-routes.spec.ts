@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { capturePath } from '../e2e/captures.js';
 import { pairBrowser, startDoor } from './harness/browser.js';
-import { freePort, run } from './harness/ask.js';
+import { run } from './harness/ask.js';
 import { awaitCreation } from './harness/design-system.js';
 import { withWorld } from './harness/with-world.js';
 import type { AcceptanceWorld } from './harness/world.js';
@@ -110,7 +110,7 @@ async function expectContentStart(
 test('a short Colab page and a new Design system start below the hosted pill (#7220, #7113)', async () => {
   test.setTimeout(240_000);
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const owner = await pairBrowser(world, 'design-content-alignment');
     const colab = JSON.parse(
       run(world, world.binaries.colab, [
@@ -179,7 +179,7 @@ test('a short Colab page and a new Design system start below the hosted pill (#7
 test('every remaining hosted route starts below the pill, and a centred notice keeps its offset (#7305)', async () => {
   test.setTimeout(240_000);
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const owner = await pairBrowser(world, 'head-row-routes');
     const create = (title: string, extra: string[] = []) =>
       JSON.parse(
@@ -438,7 +438,7 @@ function seedWorkScrollCatalog(world: AcceptanceWorld): number {
 test('hosted routes start below the pill and scroll behind it without clipping or blocking content (#7220, #7113, #7242)', async () => {
   test.setTimeout(240_000);
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const owner = await pairBrowser(world, 'shared-shell-scroll');
     const colab = createStructuredScrollPage(
       world,
@@ -742,7 +742,7 @@ test('hosted routes start below the pill and scroll behind it without clipping o
 test('Work tabs scroll from the keyboard and restore their exact position on browser Back', async () => {
   test.setTimeout(180_000);
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const owner = await pairBrowser(world, 'work-keyboard-scroll');
     seedWorkScrollCatalog(world);
     const page = await owner.context.newPage();

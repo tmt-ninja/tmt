@@ -6,7 +6,6 @@ import {
   revokeMachine,
   composeChat,
   createPage,
-  freePort,
   openChat,
   openPage,
   run,
@@ -22,7 +21,7 @@ test.afterEach(disposeActiveWorlds);
 test('an open owner page survives a Remote restart without a click or a reload', async () => {
   test.setTimeout(240_000);
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const agent = await world.startAgent('reconnect-agent');
     const browser = await pairBrowser(world, 'reconnect-owner', { talk: true });
     const source =
@@ -113,7 +112,7 @@ test('an open owner page survives a Remote restart without a click or a reload',
 test('a device revoked while its page is open ends with the access card and Pair again', async () => {
   test.setTimeout(240_000);
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const browser = await pairBrowser(world, 'revoked-owner');
     const created = createPage(world, 'Revoked while open', '<h1 id="h">Revoked</h1>');
     const page = await openPage(door, browser, created);
@@ -137,7 +136,7 @@ test('a device revoked while its Chat drawer is open shows the ended notice in t
   expect(browserName).toBe('chromium');
   test.setTimeout(240_000);
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const browser = await pairBrowser(world, 'revoked-drawer');
     const created = createPage(world, 'Revoked with Chat open', '<h1 id="h">Revoked</h1>');
     const page = await openPage(door, browser, created);

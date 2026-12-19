@@ -22,7 +22,7 @@ import path from 'node:path';
 import { expect, test } from '@playwright/test';
 import { openReaderLink, pairBrowser, startDoor } from './harness/browser.js';
 import { text as copy } from '../src/strings.js';
-import { patchArgs, createPage, freePort, run } from './harness/ask.js';
+import { patchArgs, createPage, run } from './harness/ask.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 import type { AcceptanceWorld } from './harness/world.js';
 
@@ -60,7 +60,7 @@ const seedOf = (readerPath: string) => new URLSearchParams(readerPath.split('#')
 
 test('an unpaired reader draws the shipped design system like the owner', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const created = createPage(
       world,
       'Release review',
@@ -123,7 +123,7 @@ test('an unpaired reader draws the shipped design system like the owner', async 
 
 test('reader link: opens unpaired, shows live edits read-only, and ends on Reset', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const longBody = Array.from(
       { length: 48 },
       (_, index) =>
@@ -581,7 +581,7 @@ async function publicRead(
 
 test('editor link: the reader offers the Source drawer, its edit request changes the owner page, and a viewer or commenter link has none', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const created = createPage(world, 'Editor link acceptance', '<h1 id="text">First text</h1>');
     colab(world, ['share', 'mode', created.pageId, 'link', '--yes']);
     const added = colab(world, [
@@ -678,7 +678,7 @@ const frozenStreams = (world: AcceptanceWorld) =>
 
 test('two sessions of one editor link race for its stream: the loser is told, sends again, and nothing freezes', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const lines = [
       '<h1 id="a">Alpha</h1>',
       ...[2, 3, 4, 5, 6, 7, 8].map((n) => `<p>line ${n}</p>`),
@@ -763,7 +763,7 @@ test('two sessions of one editor link race for its stream: the loser is told, se
 
 test('public transport is read-only and both narrowing paths revoke two-page links after scoped Reset', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const source = '<h1 id="public">Authenticated public baseline</h1>';
     const first = createPage(world, 'Public first', source);
     const second = createPage(world, 'Public second', source);
@@ -938,7 +938,7 @@ test('editor metadata: owner applies creator and handled/reopen requests, refuse
   await withWorld(async (world) => {
     const first = await world.startAgent('metadata-first');
     const next = await world.startAgent('metadata-next');
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const question = randomUUID();
     const created = createPage(
       world,
@@ -1031,7 +1031,7 @@ test('editor metadata: owner applies creator and handled/reopen requests, refuse
 
 test('a structured share link renders admitted blocks and follows owner edits', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const created = colab(world, [
       'page',
       'create',

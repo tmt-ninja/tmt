@@ -11,7 +11,6 @@ import {
   composerTrace,
   composerAssets,
   createPage,
-  freePort,
   openChat,
   openPage,
   run,
@@ -27,7 +26,7 @@ test('page-visible device Chat threads send exact bytes once, preserve drafts, k
     const captureDirectory =
       process.env.COLAB_1817_CAPTURE_DIR ?? path.join(world.root, 'captures');
     fs.mkdirSync(captureDirectory, { recursive: true });
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const agent = await world.startAgent('chat-agent', { gated: true });
     // This plain recipient has no managed provider activity hooks. Pin the actual
     // Core telemetry rather than assuming Remote omits the optional field.
@@ -329,7 +328,7 @@ test('page-visible device Chat threads send exact bytes once, preserve drafts, k
 
 test('Tidy opens the To-dos tab, and only its trusted Send sends the fixed Chat message to the page creator', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const creator = await world.startAgent('board-agent', { gated: true });
     const other = await world.startAgent('other-agent', { gated: true });
     const browser = await pairBrowser(world, 'checklist-editor', { talk: true });
@@ -489,7 +488,7 @@ test('topic codes pick locally and copied references cite the admitted topic fro
       'T-ABCD2',
     ]);
     expect(cli(['block', 'get', ownerPage.pageId, 'T-ABCD2']).block.id).toBe(second);
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const owner = await pairBrowser(world, 'topic-reference-owner');
     await owner.context.grantPermissions(['clipboard-read', 'clipboard-write']);
     const page = await openPage(door, owner, ownerPage);
@@ -539,7 +538,7 @@ test('topic codes pick locally and copied references cite the admitted topic fro
 
 test('human and agent Chat and annotation citations follow a block through delete and restore', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const agent = await world.startAgent('citation-agent', { gated: true });
     const browser = await pairBrowser(world, 'citation-author', { talk: true });
     const cli = (args: string[], callerPane?: string) =>

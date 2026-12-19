@@ -13,7 +13,6 @@ import {
   revokeMachine,
   composeChat,
   createPage,
-  freePort,
   openChat,
   openPage,
   run,
@@ -28,7 +27,7 @@ test.afterEach(disposeActiveWorlds);
 
 test('confirmed history recovery keeps a dirty source draft on the old connection', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const device = await pairBrowser(world, 'history-recovery-owner');
     const colab = world.binaries.colab;
     const created = createPage(world, 'History recovery', distinct(48_000, 'old source'));
@@ -156,7 +155,7 @@ function fillAndRecover(
 test('capacity recovery shows the owner its dated audit and the page remains editable', async () => {
   test.setTimeout(300_000);
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const colab = world.binaries.colab;
     const created = createPage(world, 'Capacity recovery audit', '<p>First source.</p>');
     let source = '';
@@ -188,7 +187,7 @@ test('capacity recovery shows the owner its dated audit and the page remains edi
 test('block capacity recovery preserves the document and the next browser edit', async () => {
   test.setTimeout(300_000);
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const cli = (args: string[], input?: string) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json'], input));
     const created = cli(['page', 'create', '--title', 'Block recovery audit', '--no-open']);

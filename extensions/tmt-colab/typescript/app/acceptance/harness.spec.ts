@@ -710,16 +710,16 @@ test('harness: the run sweep stops a world its killed worker never tore down (#5
   const world = new AcceptanceWorld();
   await world.start();
   // A killed worker runs no dispose: only the registry still names the world.
-  const leaked = await sweepWorlds(AcceptanceWorld.stopServer);
+  const leaked = await sweepWorlds(AcceptanceWorld.stopServer, 'process');
   expect(leaked).toContain(world.root);
   expect(fs.existsSync(world.root)).toBe(false);
   expect(world.survivors()).toEqual([]);
   // Forgotten once swept; a disposed world is never named.
-  expect(await sweepWorlds(AcceptanceWorld.stopServer)).toEqual([]);
+  expect(await sweepWorlds(AcceptanceWorld.stopServer, 'process')).toEqual([]);
   const clean = new AcceptanceWorld();
   await clean.start();
   expect(await clean.dispose()).toEqual([]);
-  expect(await sweepWorlds(AcceptanceWorld.stopServer)).toEqual([]);
+  expect(await sweepWorlds(AcceptanceWorld.stopServer, 'process')).toEqual([]);
 });
 
 test('harness: emergency cleanup leaves an unrecorded look-alike process alive', async () => {

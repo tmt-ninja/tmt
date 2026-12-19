@@ -4,7 +4,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { pairBrowser, startDoor } from './harness/browser.js';
-import { createPage, freePort, openChat, openPage, selectInRenderer } from './harness/ask.js';
+import { createPage, openChat, openPage, selectInRenderer } from './harness/ask.js';
 import { until } from './harness/process.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 
@@ -29,7 +29,7 @@ async function captures(page: Page, panel: Locator, surface: string, phase: stri
 for (const surface of ['chat', 'thread'])
   test(`${surface}: a pre-adoption network failure can ask only that recipient again on its durable original comment`, async () => {
     await withWorld(async (world) => {
-      const door = await startDoor(world, await freePort());
+      const door = await startDoor(world);
       const alpha = await world.startAgent('again-alpha', { gated: true });
       const beta = await world.startAgent('again-beta', { gated: true });
       const created = createPage(

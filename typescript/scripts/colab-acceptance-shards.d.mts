@@ -16,6 +16,7 @@ export interface SpecSuite {
 }
 
 export function listSpecFiles(directory: URL, specPattern: string): string[];
+export function longestFirst(files: readonly string[], weights: ShardWeights): string[];
 export function splitSpecFiles(
   files: readonly string[],
   count: number,

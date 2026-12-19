@@ -1,14 +1,14 @@
 import { expect, test } from '@playwright/test';
 import { backToPageList, showAllPages } from '../test/home-list.js';
 import { pairBrowser, startDoor } from './harness/browser.js';
-import { createPage, expectLive, freePort, openPage } from './harness/ask.js';
+import { createPage, expectLive, openPage } from './harness/ask.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 
 test.afterEach(disposeActiveWorlds);
 
 test('a page entered again in the same tab is live and writable, also on a slow machine', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const agent = await world.startAgent('reentry-agent');
     const author = await pairBrowser(world, 'reentry-author', { talk: true });
     const reading = '10000000-0000-4000-8000-000000000601';

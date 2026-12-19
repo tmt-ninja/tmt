@@ -5,7 +5,6 @@ import {
   askEntry,
   composeChat,
   createPage,
-  freePort,
   openChat,
   openPage,
   run,
@@ -26,7 +25,7 @@ test("the owner browser combines its own stream's changes into one checkpoint an
       'https://github.com/pj-tmt/tmt/issues/4275: own checkpoint append conflicts after compaction',
   });
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const agent = await world.startAgent('own-compact-agent', { gated: true });
     const owner = await pairBrowser(world, 'own-compact-owner', { talk: true });
     const colab = world.binaries.colab;

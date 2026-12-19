@@ -16,7 +16,6 @@ import { pairBrowser, startDoor } from './harness/browser.js';
 import {
   composerText,
   createPage,
-  freePort,
   openChat,
   openPage,
   run,
@@ -66,7 +65,7 @@ async function reopenSelected(page: Page) {
 test.afterEach(disposeActiveWorlds);
 test('thread status reaches the other device and the CLI, and an agent resolution stays unseen until opened', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const agent = await world.startAgent('status-agent');
     const author = await pairBrowser(world, 'status-author');
     const viewer = await pairBrowser(world, 'status-viewer');
@@ -155,7 +154,7 @@ test('status states captured for the UX look', async () => {
   const captureDir = process.env.COLAB_STATUS_CAPTURE_DIR ?? test.info().outputPath('captures');
   mkdirSync(captureDir, { recursive: true });
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const agent = await world.startAgent('status-agent');
     const author = await pairBrowser(world, 'status-author');
     const viewer = await pairBrowser(world, 'status-viewer');
@@ -245,7 +244,7 @@ test('status states captured for the UX look', async () => {
 
 test('Resolve all commits two native statuses and notifies each agent once in the retained window', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const alpha = await world.startAgent('batch-alpha');
     const beta = await world.startAgent('batch-beta');
     const author = await pairBrowser(world, 'batch-author', { talk: true });
@@ -298,7 +297,7 @@ test('Resolve all commits two native statuses and notifies each agent once in th
 
 test('a held annotation closes; a second one opens, keeps its text and sends, and Resolve all works meanwhile (#5816)', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const alpha = await world.startAgent('held-alpha');
     const beta = await world.startAgent('held-beta');
     const author = await pairBrowser(world, 'held-author', { talk: true });
@@ -381,7 +380,7 @@ test('a held annotation closes; a second one opens, keeps its text and sends, an
 test('Resolve all writes the fewest own updates that fit: 1, 10 and 50 open comments (#5871)', async () => {
   test.setTimeout(1_500_000);
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const author = await pairBrowser(world, 'scale-author');
     const measured: { threads: number; ownUpdates: number; ms: number }[] = [];
     for (const count of [1, 10, 50]) {
@@ -470,7 +469,7 @@ test('Resolve all writes the fewest own updates that fit: 1, 10 and 50 open comm
 // address widens the filter, as a marker does, rather than falling back to the cards.
 test('an address naming a resolved thread opens that thread', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const author = await pairBrowser(world, 'link-author');
     const created = createPage(
       world,
@@ -515,7 +514,7 @@ test('an address naming a resolved thread opens that thread', async () => {
 // focus and send the next typed keys elsewhere. Only the address a page opens with is a deep link.
 test('a thread change after a thread was opened leaves Chat open and focused (#6266)', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const author = await pairBrowser(world, 'focus-author');
     const created = createPage(
       world,

@@ -4,15 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { pairBrowser, startDoor } from './harness/browser.js';
-import {
-  patchArgs,
-  composeChat,
-  createPage,
-  freePort,
-  openPage,
-  run,
-  sendChat,
-} from './harness/ask.js';
+import { patchArgs, composeChat, createPage, openPage, run, sendChat } from './harness/ask.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 import { text } from '../src/strings.js';
 
@@ -72,7 +64,7 @@ function watchCheckpointAdmission(page: Page) {
 test('a document file still downloads and previews after the serve combined its stream under an open browser', async () => {
   test.setTimeout(300_000);
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const author = await pairBrowser(world, 'revision-parity');
     const colab = world.binaries.colab;
     const json = (args: string[]) => JSON.parse(run(world, colab, args)) as Record<string, any>;
@@ -114,7 +106,7 @@ test('a document file still downloads and previews after the serve combined its 
 test('a document file still downloads and previews after another browser combined its own stream', async () => {
   test.setTimeout(300_000);
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const agent = await world.startAgent('revision-parity-agent', { gated: true });
     const first = await pairBrowser(world, 'revision-parity-first');
     const second = await pairBrowser(world, 'revision-parity-second', { talk: true });

@@ -4,14 +4,7 @@ import path from 'node:path';
 import { expect, test } from '@playwright/test';
 import { pairBrowser, restartColab, startDoor } from './harness/browser.js';
 import { recordBlocksResults } from './harness/blocks-results.js';
-import {
-  expectReconnecting,
-  freePort,
-  openChat,
-  pairedMachine,
-  revokeMachine,
-  run,
-} from './harness/ask.js';
+import { expectReconnecting, openChat, pairedMachine, revokeMachine, run } from './harness/ask.js';
 import { pageTest } from './harness/page-journey.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 import { text } from '../src/strings.js';
@@ -25,7 +18,7 @@ test.afterEach(disposeActiveWorlds);
 test('a replacement owner pairing offers the old device’s kept typing without sending it', async () => {
   test.setTimeout(240_000);
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const original = await pairBrowser(world, 'draft-original');
     const oldId = pairedMachine(world, original.name).clientId;
     const colab = world.binaries.colab;
@@ -176,7 +169,7 @@ test('a replacement owner pairing offers the old device’s kept typing without 
 test('a structured page draws CLI blocks and keeps typing and an agent edit of the same block', async () => {
   test.setTimeout(360_000);
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const browser = await pairBrowser(world, 'structured-author');
     const colab = world.binaries.colab;
     world.linkExtensions();
@@ -393,7 +386,7 @@ test('a structured page draws CLI blocks and keeps typing and an agent edit of t
 for (const departure of ['reload', 'navigate'] as const) {
   test(`#6741 block typing survives immediate ${departure}`, async () => {
     await withWorld(async (world) => {
-      const door = await startDoor(world, await freePort());
+      const door = await startDoor(world);
       const browser = await pairBrowser(world, `block-recovery-${departure}`);
       const colab = world.binaries.colab;
       const created = JSON.parse(
@@ -587,7 +580,7 @@ for (const departure of ['reload', 'navigate'] as const) {
 test('a reload after a landed join offers no stale draft, and still offers one newer than the page', async () => {
   test.setTimeout(240_000);
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const browser = await pairBrowser(world, 'structured-join');
     const colab = world.binaries.colab;
     world.linkExtensions();
@@ -726,7 +719,7 @@ test('a reload after a landed join offers no stale draft, and still offers one n
 test('a page of blocks keeps typing while Colab is stopped, says so, and sends it once on reconnect (#6795)', async () => {
   test.setTimeout(240_000);
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const browser = await pairBrowser(world, 'structured-held');
     const colab = world.binaries.colab;
     world.linkExtensions();
@@ -836,7 +829,7 @@ test('a page of blocks keeps typing while Colab is stopped, says so, and sends i
 test('typing kept while Colab is stopped survives the page being archived meanwhile, and lands once when it is restored (#6795, #6820)', async () => {
   test.setTimeout(240_000);
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const browser = await pairBrowser(world, 'structured-held-archived');
     const colab = world.binaries.colab;
     world.linkExtensions();
@@ -936,7 +929,7 @@ test('typing kept while Colab is stopped survives the page being archived meanwh
 test('typing whose block is deleted while the page is archived is offered once it is restored, and stays until chosen (#6820)', async () => {
   test.setTimeout(240_000);
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const browser = await pairBrowser(world, 'structured-held-archived-gone');
     const colab = world.binaries.colab;
     world.linkExtensions();
@@ -1039,7 +1032,7 @@ test('typing whose block is deleted while the page is archived is offered once i
 
 test('#6741 warns before leaving while a draft write is pending', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const browser = await pairBrowser(world, 'block-draft-guard');
     const colab = world.binaries.colab;
     const created = JSON.parse(
@@ -1147,7 +1140,7 @@ test('#6741 warns before leaving while a draft write is pending', async () => {
 // offers Annotate as on an HTML page. Comment on block can annotate a block without text.
 pageTest('a comment on a structured block survives reopening', async ({ runPage }) => {
   await runPage(async (world, sharedDoor) => {
-    const door = sharedDoor ?? (await startDoor(world, await freePort()));
+    const door = sharedDoor ?? (await startDoor(world));
     const browser = await pairBrowser(world, 'block-comment');
     world.linkExtensions();
     const colab = world.binaries.colab;
@@ -1374,7 +1367,7 @@ pageTest('a comment on a structured block survives reopening', async ({ runPage 
 for (const width of [1440, 1280]) {
   test(`the Comment gutter accepts a real pointer crossing at ${width} beside the collapsed rail`, async () => {
     await withWorld(async (world) => {
-      const door = await startDoor(world, await freePort());
+      const door = await startDoor(world);
       const cli = (args: string[], input?: string) =>
         JSON.parse(run(world, world.binaries.colab, [...args, '--json'], input));
       const created = cli([
@@ -1539,7 +1532,7 @@ for (const width of [1440, 1280]) {
 
 test('whole-block comments open from the gutter and grip without selecting text', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const browser = await pairBrowser(world, 'whole-block-comment');
     world.linkExtensions();
     const cli = (args: string[], input?: string) =>
@@ -1789,7 +1782,7 @@ test('whole-block comments open from the gutter and grip without selecting text'
 // block selected on the page before they moved there.
 test('an agent edit keeps focus in Chat and never moves it into the page', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const browser = await pairBrowser(world, 'chat-focus', { talk: true });
     world.linkExtensions();
     const colab = world.binaries.colab;
@@ -1881,7 +1874,7 @@ test('an agent edit keeps focus in Chat and never moves it into the page', async
 test('a person writes, rearranges and edits a table while an agent edits the same page', async () => {
   test.setTimeout(240_000);
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const browser = await pairBrowser(world, 'structured-together');
     const colab = world.binaries.colab;
     world.linkExtensions();
@@ -2076,7 +2069,7 @@ test('a person writes, rearranges and edits a table while an agent edits the sam
 test('an attached image draws on a page of blocks and comes back on undo', async () => {
   test.setTimeout(240_000);
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const browser = await pairBrowser(world, 'structured-image');
     const colab = world.binaries.colab;
     world.linkExtensions();
@@ -2206,7 +2199,7 @@ test('an attached image draws on a page of blocks and comes back on undo', async
 test('a dropped image and a pasted file upload, list and come back on undo', async () => {
   test.setTimeout(240_000);
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const browser = await pairBrowser(world, 'structured-files');
     const colab = world.binaries.colab;
     world.linkExtensions();
@@ -2405,7 +2398,7 @@ test('a dropped image and a pasted file upload, list and come back on undo', asy
 test('@ marks a block on another page and opens it in the viewport', async () => {
   test.setTimeout(240_000);
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const browser = await pairBrowser(world, 'structured-at-pages');
     const colab = world.binaries.colab;
     world.linkExtensions();

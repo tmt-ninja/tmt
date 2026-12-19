@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Locator } from '@playwright/test';
 import { pairBrowser, startDoor } from './harness/browser.js';
-import { freePort, run } from './harness/ask.js';
+import { run } from './harness/ask.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 import { until } from './harness/process.js';
 import { text } from '../src/strings.js';
@@ -15,7 +15,7 @@ test.afterEach(disposeActiveWorlds);
 test('a question written in the browser is registered and its answer reaches the page creator', async () => {
   test.setTimeout(240_000);
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const agent = await world.startAgent('answer-agent', { gated: true });
     const browser = await pairBrowser(world, 'structured-question', { talk: true });
     const colab = world.binaries.colab;
@@ -130,7 +130,7 @@ for (const { step, at, landed, batch = false } of lostReceipts)
   test(`an answer whose receipt is lost is recorded and asked once on the replacement connection (${step})`, async () => {
     test.setTimeout(240_000);
     await withWorld(async (world) => {
-      const door = await startDoor(world, await freePort());
+      const door = await startDoor(world);
       const agent = await world.startAgent('answer-agent');
       const browser = await pairBrowser(world, 'lost-receipt', { talk: true });
       world.linkExtensions();
@@ -225,7 +225,7 @@ for (const { step, at, landed, batch = false } of lostReceipts)
 test('an answer stays answered, asked once, when its form read fails and the CLI edits its to-do (#7418)', async () => {
   test.setTimeout(240_000);
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const agent = await world.startAgent('answer-agent');
     const browser = await pairBrowser(world, 'stale-bindings', { talk: true });
     world.linkExtensions();
@@ -305,7 +305,7 @@ test('an answer stays answered, asked once, when its form read fails and the CLI
 
 test('short question answer keys cannot change the blocks on the page', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const agent = await world.startAgent('short-answer-agent');
     const browser = await pairBrowser(world, 'short-answer-owner', { talk: true });
     world.linkExtensions();
@@ -376,7 +376,7 @@ test('short question answer keys cannot change the blocks on the page', async ()
 
 test('built-in Other reaches the agent and survives every question read', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const agent = await world.startAgent('other-answer-agent');
     const browser = await pairBrowser(world, 'other-answer-owner', { talk: true });
     world.linkExtensions();
@@ -490,7 +490,7 @@ test('built-in Other reaches the agent and survives every question read', async 
 test('a changed answer keeps what was given: a choice added after a reload, a short answer edited', async () => {
   test.setTimeout(240_000);
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     // The agent replies at once, so each answer reaches it in turn.
     const agent = await world.startAgent('answer-agent');
     const browser = await pairBrowser(world, 'structured-change', { talk: true });
@@ -612,7 +612,7 @@ test('a changed answer keeps what was given: a choice added after a reload, a sh
 test('the agent picked in the question editor receives the answer, and the creator again after a clear', async () => {
   test.setTimeout(300_000);
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const creator = await world.startAgent('question-creator', { gated: true });
     const chosen = await world.startAgent('question-chosen', { gated: true });
     const browser = await pairBrowser(world, 'structured-recipient', { talk: true });

@@ -5,7 +5,7 @@ import { generateKeyPairSync, randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { openReaderLink, pairBrowser, startDoor } from './harness/browser.js';
-import { createPage, freePort, openPage, composeChat, run } from './harness/ask.js';
+import { createPage, openPage, composeChat, run } from './harness/ask.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 
 /** Every mutation below traverses paired Remote admission and the real Colab engine. */
@@ -50,7 +50,7 @@ test.afterEach(disposeActiveWorlds);
 test('native sharing and lifecycle verification preserve Ask, page recovery and last-page uncertainty', async () => {
   const testInfo = test.info();
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const recipient = await world.startAgent('management-recipient');
     const device = await pairBrowser(world, 'management-browser');
     const first = createPage(world, 'Managed page', '<p id="quote">Management selection.</p>');
@@ -258,7 +258,7 @@ test('native sharing and lifecycle verification preserve Ask, page recovery and 
 // L6: browser intent is checked against the real owner's verified CLI projection.
 test('member roles, shared/current joins and epoch advance admit the same owner policy', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const device = await pairBrowser(world, 'member-policy-browser');
     const created = createPage(
       world,
@@ -329,7 +329,7 @@ test('member roles, shared/current joins and epoch advance admit the same owner 
 
 test('a lost management reply permits only an explicit byte-identical retry of the original operation', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const device = await pairBrowser(world, 'management-retry-browser');
     const created = createPage(world, 'Frozen management retry', '<p>No agent work.</p>');
     const page = await openPage(door, device, created);
@@ -379,7 +379,7 @@ test('a lost management reply permits only an explicit byte-identical retry of t
 
 test('a newly paired owner opens an archived block page on its first visit', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     world.linkExtensions();
     const cli = (args: string[]) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
@@ -415,7 +415,7 @@ test('a newly paired owner opens an archived block page on its first visit', asy
 test('archive commit reopens paired tabs read-only while retaining unsent Chat drafts', async () => {
   const info = test.info();
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const recipient = await world.startAgent('archive-recipient');
     const device = await pairBrowser(world, 'archive-browser');
     const created = createPage(
@@ -497,7 +497,7 @@ test('archive commit reopens paired tabs read-only while retaining unsent Chat d
 
 test('sidebar shortcuts reorder and delete survive a real served-page reload', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const device = await pairBrowser(world, 'shortcut-sidebar');
     const created = createPage(world, 'Shortcut source', '<p>Shortcut source.</p>');
     const page = await openPage(door, device, created);
@@ -554,7 +554,7 @@ test('sidebar shortcuts reorder and delete survive a real served-page reload', a
 
 test('a page-list Pin is confirmed by the real owner and survives a reload', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const device = await pairBrowser(world, 'page-list-pin');
     const created = createPage(world, 'Pin target', '<p>Pin target.</p>');
     const page = await openPage(door, device, created);

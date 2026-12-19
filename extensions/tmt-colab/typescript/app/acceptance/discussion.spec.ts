@@ -25,7 +25,6 @@ import {
   composerTrace,
   composerAssets,
   createPage,
-  freePort,
   openPage,
   openChat,
   run,
@@ -113,7 +112,7 @@ async function captureStates(page: Page, name: string) {
 
 test('a same-request annotation reply recovers from a visible transient read failure without another send', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const agent = await world.startAgent('late-annotation-agent', { gated: true });
     const browser = await pairBrowser(world, 'late-annotation-author', { talk: true });
     const created = createPage(
@@ -233,7 +232,7 @@ test('paired writers retain anchored annotation conversations, direct exact send
   const captureDir = process.env.COLAB_DISCUSSION_CAPTURE_DIR ?? test.info().outputPath('captures');
   mkdirSync(captureDir, { recursive: true });
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const agent = await world.startAgent('discussion-agent');
     const a = await pairBrowser(world, 'discussion-author', { talk: true });
     const b = await pairBrowser(world, 'discussion-replier', { talk: true });
@@ -692,7 +691,7 @@ test('paired writers retain anchored annotation conversations, direct exact send
 
 test('composer records plain annotations and replies without a recipient, then sends one explicit mention Ask', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const agent = await world.startAgent('composer-agent', { gated: true });
     const browser = await pairBrowser(world, 'composer-author', { talk: true });
     await composerTrace(world, browser, door.address, 'composer-owner');
@@ -915,7 +914,7 @@ test('composer records plain annotations and replies without a recipient, then s
 
 test('answer blocks publish verified normal annotations and keep changes and agent replies in one thread', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const agent = await world.startAgent('answer-agent', { gated: true });
     const browser = await pairBrowser(world, 'answer-reader', { talk: true });
     const created = createPage(
@@ -1058,7 +1057,7 @@ test('answer blocks publish verified normal annotations and keep changes and age
 
 test('paired comment-only selection creates one durable comment without any Ask dispatch', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const browser = await pairBrowser(world, 'selection-comment-only');
     const created = createPage(
       world,
@@ -1098,7 +1097,7 @@ test('paired comment-only selection creates one durable comment without any Ask 
 
 test('changing a block answer records a second comment and updates the registry', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const agent = await world.startAgent('question-author', { gated: true });
     const { page } = await pairBrowser(world, 'question-owner', { talk: true });
     const cli = (...args: string[]) =>
@@ -1148,7 +1147,7 @@ test('changing a block answer records a second comment and updates the registry'
 
 test('answer Send names start with visible text through the served question group', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const browser = await pairBrowser(world, 'answer-names', { talk: true });
     const created = createPage(
       world,
@@ -1193,7 +1192,7 @@ test('answer Send names start with visible text through the served question grou
 
 test('a served question group records three answers and asks each recipient once, with one canonical reply and ordinary Change answer', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const alpha = await world.startAgent('batch-alpha', { gated: true });
     const beta = await world.startAgent('batch-beta', { gated: true });
     const browser = await pairBrowser(world, 'batch-reader', { talk: true });
@@ -1332,7 +1331,7 @@ test('a served question group records three answers and asks each recipient once
 
 test('served question controls follow closed details and retain an unsent draft', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const agent = await world.startAgent('details-answer-agent', { gated: true });
     const browser = await pairBrowser(world, 'details-answer-reader', { talk: true });
     const id = '10000000-0000-4000-8000-000000000096';
@@ -1372,7 +1371,7 @@ test('served question controls follow closed details and retain an unsent draft'
 
 test('served non-compact slots hide through nested details without losing drafts or publishing', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const agent = await world.startAgent('details-slots-agent', { gated: true });
     const browser = await pairBrowser(world, 'details-slots-reader', { talk: true });
     const created = createPage(world, 'Slots in details', '<h1>Release review</h1>', agent.pane);
@@ -1428,7 +1427,7 @@ test('served non-compact slots hide through nested details without losing drafts
 
 test('interrupted Chat send remains visible after reload', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const author = await pairBrowser(world, 'reload-chat');
     let armed = false;
     let held = 0;
@@ -1521,7 +1520,7 @@ test('interrupted Chat send remains visible after reload', async () => {
 
 test('interrupted anchored comment remains visible after reload', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const author = await pairBrowser(world, 'reload-comment');
     let armed = false;
     let held = 0;
@@ -1594,7 +1593,7 @@ test('interrupted anchored comment remains visible after reload', async () => {
 
 test('an interrupted reply returns to its original thread without sending', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const author = await pairBrowser(world, 'reload-reply');
     let armed = false;
     let held = 0;
@@ -1652,7 +1651,7 @@ test('an interrupted reply returns to its original thread without sending', asyn
 
 test('a lost receipt does not publish another Chat copy after reload', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const author = await pairBrowser(world, 'reload-receipt');
     let armed = false;
     let appends = 0;

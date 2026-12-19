@@ -1,14 +1,14 @@
 import { expect, test } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { pairBrowser, startDoor } from './harness/browser.js';
-import { createPage, freePort, openChat, openPage, recipientLine, run } from './harness/ask.js';
+import { createPage, openChat, openPage, recipientLine, run } from './harness/ask.js';
 import { until } from './harness/process.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 
 test.afterEach(disposeActiveWorlds);
 test('visible mentions fan out one recorded Chat turn to live and offline saved agents without replay', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const alpha = await world.startAgent('mention-alpha');
     const beta = await world.startAgent('mention-beta');
     const offline = await world.startAgent('mention-offline');

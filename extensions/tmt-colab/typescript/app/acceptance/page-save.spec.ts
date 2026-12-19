@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { text } from '../src/strings.js';
 import { pairBrowser, startDoor } from './harness/browser.js';
-import { patchArgs, createPage, freePort, openPage, run } from './harness/ask.js';
+import { patchArgs, createPage, openPage, run } from './harness/ask.js';
 import { distinct, openSource, save } from './harness/page-source.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 
@@ -31,7 +31,7 @@ test.afterEach(disposeActiveWorlds);
 test('wide CLI and browser batches keep the original live socket and exact source through a following edit', async () => {
   test.setTimeout(300_000);
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const browser = await pairBrowser(world, 'batch-live-author');
     const colab = world.binaries.colab;
     const original = '<h1>Before batch</h1>';
@@ -105,7 +105,7 @@ test('wide CLI and browser batches keep the original live socket and exact sourc
 test('a source over the page limit is refused with both sizes and changes nothing', async () => {
   test.setTimeout(300_000);
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const browser = await pairBrowser(world, 'save-limit');
     const colab = world.binaries.colab;
     // When the first frame of a save and its last chunk leave the page: the upload window.
@@ -162,7 +162,7 @@ test('a source over the page limit is refused with both sizes and changes nothin
 test('a lost reply is settled by one status request and the save lands exactly once', async () => {
   test.setTimeout(300_000);
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const browser = await pairBrowser(world, 'save-lost');
     const colab = world.binaries.colab;
     const sent: string[] = [];
@@ -210,7 +210,7 @@ test('a lost reply is settled by one status request and the save lands exactly o
 test('a save that overlaps a newer change is refused naming it and the newer version stays', async () => {
   test.setTimeout(300_000);
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const browser = await pairBrowser(world, 'save-stale');
     const colab = world.binaries.colab;
     let hold = false;
@@ -252,7 +252,7 @@ test('a save that overlaps a newer change is refused naming it and the newer ver
 test('an unconfirmed save names its operation, keeps the typed text and never resends', async () => {
   test.setTimeout(300_000);
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const browser = await pairBrowser(world, 'save-unknown');
     const colab = world.binaries.colab;
     const sent: string[] = [];
@@ -338,7 +338,7 @@ test('near-cap CLI and browser whole replacements keep taking edits and refuse o
         `FINAL_CAP ${JSON.stringify({ step, bytes: Buffer.byteLength(expected), sha256: hash(expected), revision: actual.revision, elapsedMs: Date.now() - started })}`,
       );
     };
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const browser = await pairBrowser(world, 'final-cap-author');
     // A whole replacement from a small source, not an append to a large baseline.
     const a = distinct(LIMIT - 4096, '1627-cli-a');
@@ -412,7 +412,7 @@ test('near-cap CLI and browser whole replacements keep taking edits and refuse o
 test('a browser Save merges with a concurrent CLI patch and refuses an overlapping one, keeping the draft', async () => {
   test.setTimeout(300_000);
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const browser = await pairBrowser(world, 'save-merge');
     const colab = world.binaries.colab;
     const rows = (changes: Record<number, string> = {}) =>

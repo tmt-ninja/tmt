@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
 import { pairBrowser, startDoor } from './harness/browser.js';
-import { patchArgs, createPage, freePort, openPage, run } from './harness/ask.js';
+import { patchArgs, createPage, openPage, run } from './harness/ask.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 
 test.afterEach(disposeActiveWorlds);
@@ -18,7 +18,7 @@ const PNG = Buffer.from(
 // page is published instead of rendering as a placeholder.
 test('references resolve against the page’s current document attachments', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const author = await pairBrowser(world, 'page-check-author');
     const created = createPage(world, 'References', '<h1>References</h1>');
     const page = await openPage(door, author, created);

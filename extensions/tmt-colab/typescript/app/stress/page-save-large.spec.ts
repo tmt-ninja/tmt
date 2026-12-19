@@ -1,7 +1,7 @@
 import { expect, test, type Locator } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { pairBrowser, startDoor } from '../acceptance/harness/browser.js';
-import { patchArgs, createPage, freePort, openPage, run } from '../acceptance/harness/ask.js';
+import { patchArgs, createPage, openPage, run } from '../acceptance/harness/ask.js';
 import { distinct, openSource, save } from '../acceptance/harness/page-source.js';
 import { disposeActiveWorlds, withWorld } from '../acceptance/harness/with-world.js';
 
@@ -29,7 +29,7 @@ const expectFieldText = (field: Locator, text: string, timeout = 5_000) =>
 test('a 1.5 MiB page takes a browser save, a CLI write and 80 small browser edits, byte for byte', async () => {
   test.setTimeout(900_000);
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const browser = await pairBrowser(world, 'save-author');
     const colab = world.binaries.colab;
     const read = (id: string) =>

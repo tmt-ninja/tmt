@@ -5805,7 +5805,11 @@ describe('required CI gate', () => {
       '(cd go/bin/real-binaries && sha256sum tmt tmt-remote tmt-colab examples/provider-script-fixture) >'
     );
     expect(acceptance).toContain('test:acceptance --workers=1 --reporter=list,json');
-    // Eight shards run the one single-worker suite (#2827): each builds its own world from the
+    expect(acceptance).toContain(
+      'TMT_ACCEPTANCE_LONGEST_FIRST=1 node scripts/colab-acceptance-run.mjs'
+    );
+    expect(acceptance).toContain('test:acceptance --workers=2 --reporter=list,json');
+    // Eight shards run the suite (#2827): each builds its own world from the
     // once-built executables, keeps its own concurrency group and evidence, and none cancels another.
     expect(acceptance).toContain('fail-fast: false');
     expect(acceptance).toContain('shard: [1, 2, 3, 4, 5, 6, 7, 8]');

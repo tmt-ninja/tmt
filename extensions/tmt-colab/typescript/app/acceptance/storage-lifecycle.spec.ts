@@ -13,7 +13,6 @@ import {
   annotationInput,
   revokeMachine,
   createPage,
-  freePort,
   openChat,
   openPage,
   run,
@@ -52,7 +51,7 @@ const CLIP = Buffer.concat([
 
 test('annotation attachments: PNG, JPEG and WebP preview, video is download-only, and the CSP stays fixed', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const author = await pairBrowser(world, 'life-annotation-author');
     const viewer = await pairBrowser(world, 'life-annotation-viewer');
     const created = createPage(
@@ -177,7 +176,7 @@ async function downloaded(page: Page, row: ReturnType<Page['locator']>, name: st
 
 test('principals: owner, a second paired device and a read-only link read; a revoked device and a removed link cannot', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const owner = await pairBrowser(world, 'life-principal-owner');
     const peer = await pairBrowser(world, 'life-principal-peer');
     const created = createPage(world, 'Principals', '<h1>Principals</h1>');
@@ -279,7 +278,7 @@ test('principals: owner, a second paired device and a read-only link read; a rev
 
 test('cross-resource refusal and deletion: another page, a forged hash and a deleted page disclose nothing and leave no temporary files', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const author = await pairBrowser(world, 'life-delete-author');
     const mine = createPage(world, 'Mine', '<h1>Mine</h1>');
     const other = createPage(world, 'Other', '<h1>Other</h1>');

@@ -3,14 +3,7 @@ import { capturePath } from '../e2e/captures.js';
 import { expectOutsideLinkPlacement, longOutsidePath } from '../e2e/outside-link.js';
 import { text } from '../src/strings.js';
 import { commentsRegion } from '../test/comments-region.js';
-import {
-  annotationInput,
-  createPage,
-  freePort,
-  openChat,
-  run,
-  selectInRenderer,
-} from './harness/ask.js';
+import { annotationInput, createPage, openChat, run, selectInRenderer } from './harness/ask.js';
 import { pairBrowser, startDoor } from './harness/browser.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 
@@ -70,7 +63,7 @@ async function resourceAction(page: Page, title: string, action: string) {
 
 test('Resources indexes admitted messages and retains owner removals across devices and epoch change', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const agent = await world.startAgent('resource-agent');
     const desktop = (await pairBrowser(world, 'resources-desktop')).page;
     const phone = (await pairBrowser(world, 'resources-phone')).page;

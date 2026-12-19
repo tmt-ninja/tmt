@@ -1,15 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { openNeedsYou, pendingDot as pending } from '../test/page-actions.js';
 import { pairBrowser, startDoor } from './harness/browser.js';
-import {
-  createPage,
-  freePort,
-  openPage,
-  openChat,
-  annotationInput,
-  run,
-  patchArgs,
-} from './harness/ask.js';
+import { createPage, openPage, openChat, annotationInput, run, patchArgs } from './harness/ask.js';
 import { captureResponsive } from './harness/captures.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 
@@ -17,7 +9,7 @@ test.afterEach(disposeActiveWorlds);
 
 test('a section confirmed in the browser is a resolved thread to the CLI, and an agent resolve never closes one', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const agent = await world.startAgent('review-agent');
     const author = await pairBrowser(world, 'review-author', { talk: true });
     const viewer = await pairBrowser(world, 'review-viewer', { talk: true });
@@ -151,7 +143,7 @@ test('a section confirmed in the browser is a resolved thread to the CLI, and an
 
 test('recommended reading records one person read and notification, survives reload, and links only scroll', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const agent = await world.startAgent('reading-agent');
     const author = await pairBrowser(world, 'reading-author', { talk: true });
     const viewer = await pairBrowser(world, 'reading-viewer', { talk: true });
@@ -240,7 +232,7 @@ test('recommended reading records one person read and notification, survives rel
 
 test('Clear all persists exact viewer acknowledgements without answering or deciding domain items', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const agent = await world.startAgent('attention-agent');
     const author = await pairBrowser(world, 'attention-author', { talk: true });
     const peer = await pairBrowser(world, 'attention-peer', { talk: true });

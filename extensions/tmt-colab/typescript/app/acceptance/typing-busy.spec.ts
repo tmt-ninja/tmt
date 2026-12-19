@@ -7,7 +7,7 @@ import { backToComments, discussionThread, commentsRegion } from '../test/commen
 import { pageAction, commentsAction } from '../test/page-actions.js';
 import { expect, test, type Page } from '@playwright/test';
 import { pairBrowser, startDoor } from './harness/browser.js';
-import { createPage, freePort, openChat, openPage, selectInRenderer } from './harness/ask.js';
+import { createPage, openChat, openPage, selectInRenderer } from './harness/ask.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 
 test.afterEach(disposeActiveWorlds);
@@ -123,7 +123,7 @@ for (const [size, rows] of [
   test(`typing in Chat keeps every key and stays responsive during background writes (${size} page)`, async () => {
     test.setTimeout(600_000);
     await withWorld(async (world) => {
-      const door = await startDoor(world, await freePort());
+      const door = await startDoor(world);
       await world.startAgent('busy-agent');
       const author = await pairBrowser(world, 'busy-author', { talk: true });
       await author.context.addInitScript(install);

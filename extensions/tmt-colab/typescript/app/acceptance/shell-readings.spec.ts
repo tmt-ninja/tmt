@@ -1,14 +1,14 @@
 import { expect, test, type Page } from '@playwright/test';
 import { text } from '../src/strings.js';
 import { pairBrowser, startDoor } from './harness/browser.js';
-import { createPage, freePort, run } from './harness/ask.js';
+import { createPage, run } from './harness/ask.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 
 test.afterEach(disposeActiveWorlds);
 
 test('a dashboard reading waits until the page itself marks it read; opening it marks nothing', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const agent = await world.startAgent('shell-reading-agent');
     const author = await pairBrowser(world, 'shell-reading-author', { talk: true });
     const reading = '10000000-0000-4000-8000-000000000501';

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { pairBrowser, startDoor } from './harness/browser.js';
-import { freePort, run } from './harness/ask.js';
+import { run } from './harness/ask.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 
 /**
@@ -63,7 +63,7 @@ function drawnBy(page: Page, inView: boolean) {
 for (const count of [1, 5])
   test(`a page of ${count} mockup${count > 1 ? 's' : ''}: open, open again and full screen`, async () => {
     await withWorld(async (world) => {
-      const door = await startDoor(world, await freePort());
+      const door = await startDoor(world);
       const browser = await pairBrowser(world, `mockup-load-${count}`);
       const cli = (args: string[]) =>
         JSON.parse(run(world, world.binaries.colab, [...args, '--json']));

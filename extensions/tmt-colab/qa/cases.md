@@ -345,3 +345,27 @@ IDs are never reused. A removed case leaves a gap.
   2. Decline one request, let another expire and check the result on a second owner device.
 - **Expected:** Only the owner sees the sender, exact line, destination and remaining time.
   Each request settles once. Expired requests show their outcome without answer buttons.
+
+## Devices and open pages
+
+### QA-026 Revoke a device with several tabs open
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. Pair a second browser. Open one page in two tabs and a different page in a third tab.
+  2. Change the first page in one tab and annotate a different passage on each page.
+  3. Revoke the second browser from the owner device, then revisit all three tabs.
+- **Expected:** Both copies show the edit. Each comment stays with its own page and passage.
+  All three revoked tabs hide the content and offer pairing again. The owner still has access.
+
+### QA-027 Return to a page after reaching the device session limit
+
+- **Kind:** functional
+- **Severity:** medium
+- **Steps:**
+  1. Set a known session limit on a test machine and open enough tabs on one paired device to fill it.
+  2. Open one more page. Check the message and switch between the earlier tabs.
+  3. Close one earlier tab and try the extra page again.
+- **Expected:** The extra page explains the limit and links to Remote settings. The earlier tabs
+  keep working. Once a slot is free, the extra page opens without pairing again.

@@ -3,11 +3,57 @@ import { createRequire } from 'node:module';
 import type { Suite } from '@playwright/test/reporter';
 import { expect, it, vi } from 'vite-plus/test';
 import CoreGate from '../acceptance/harness/core-gate.js';
+import {
+  listAcceptanceFiles,
+  loadShardWeights,
+  longestFirst,
+} from '../../../../../typescript/scripts/colab-acceptance-shards.mjs';
 
 type Listing = {
+  file?: string;
   suites?: Listing[];
   specs?: { title: string; tests: { projectName: string }[] }[];
 };
+
+it('queues whole acceptance files longest first without changing any case', () => {
+  const cli = createRequire(import.meta.url).resolve('@playwright/test/cli');
+  function discover(ordered: boolean): Listing[] {
+    const output = execFileSync(
+      process.execPath,
+      [
+        cli,
+        'test',
+        '--config',
+        'playwright.acceptance.config.ts',
+        '--project=acceptance',
+        '--list',
+        '--reporter=json',
+        ordered ? '--workers=2' : '--workers=1',
+      ],
+      {
+        cwd: new URL('../', import.meta.url),
+        encoding: 'utf8',
+        timeout: 12_000,
+        env: {
+          ...process.env,
+          TMT_ACCEPTANCE_LONGEST_FIRST: ordered ? '1' : '',
+          PLAYWRIGHT_JSON_OUTPUT_FILE: '',
+          PLAYWRIGHT_JSON_OUTPUT_NAME: '',
+        },
+      },
+    );
+    return JSON.parse(output).suites;
+  }
+  const ordered = discover(true);
+  expect(ordered.map((suite) => suite.file)).toEqual(
+    longestFirst(listAcceptanceFiles(), loadShardWeights()).map((file) => `acceptance/${file}`),
+  );
+  const inventory = (suites: Listing[]) =>
+    suites
+      .map((suite) => [suite.file, journeys(suite)])
+      .sort(([a], [b]) => String(a).localeCompare(String(b)));
+  expect(inventory(ordered)).toEqual(inventory(discover(false)));
+}, 30_000);
 
 function journeys(suite: Listing): { title: string; project: string }[] {
   return [

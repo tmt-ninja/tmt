@@ -5,14 +5,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pairBrowser, startDoor } from './harness/browser.js';
-import {
-  annotationInput,
-  createPage,
-  freePort,
-  openPage,
-  run,
-  selectInRenderer,
-} from './harness/ask.js';
+import { annotationInput, createPage, openPage, run, selectInRenderer } from './harness/ask.js';
 import { until } from './harness/process.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 
@@ -52,7 +45,7 @@ async function browserExport(page: Page): Promise<Record<string, Buffer>> {
 test.afterEach(disposeActiveWorlds);
 test('browser and CLI export the same two-writer discussion and Ask conversation', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const agent = await world.startAgent('export-agent');
     const a = await pairBrowser(world, 'export-author', { talk: true });
     const b = await pairBrowser(world, 'export-replier', { talk: true });

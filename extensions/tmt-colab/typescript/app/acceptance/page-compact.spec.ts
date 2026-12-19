@@ -1,7 +1,7 @@
 import { pageAction } from '../test/page-actions.js';
 import { expect, test } from '@playwright/test';
 import { pairBrowser, startDoor } from './harness/browser.js';
-import { patchArgs, createPage, freePort, openPage, run } from './harness/ask.js';
+import { patchArgs, createPage, openPage, run } from './harness/ask.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 
 // #2846: the owner browser asks the serve how full a page is and to combine this device's own
@@ -10,7 +10,7 @@ test.afterEach(disposeActiveWorlds);
 test('the owner browser shows the page size the CLI reports and compacts it without changing the page', async () => {
   test.setTimeout(300_000);
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const a = await pairBrowser(world, 'page-size-owner');
     const colab = world.binaries.colab;
     const json = (args: string[]) => JSON.parse(run(world, colab, args)) as Record<string, any>;

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Page, type Response } from '@playwright/test';
 import { openReaderLink, pairBrowser, startDoor } from './harness/browser.js';
-import { patchArgs, createPage, revokeMachine, freePort, openPage, run } from './harness/ask.js';
+import { patchArgs, createPage, revokeMachine, openPage, run } from './harness/ask.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 
 test.afterEach(disposeActiveWorlds);
@@ -58,7 +58,7 @@ const PNG = Buffer.from(
 
 test('document image references disclose verified page files to paired and reader views, and end with the ticket', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const author = await pairBrowser(world, 'document-images');
     const created = createPage(world, 'Document images', '<h1>Document images</h1>');
     const foreign = createPage(world, 'Other page', '<h1>Other page</h1>');
@@ -122,7 +122,7 @@ test('document image references disclose verified page files to paired and reade
 
 test('mounted block images use exact private ciphertext GETs and close with reader authority', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const owner = await pairBrowser(world, 'object-http-owner');
     const colab = (args: string[], input?: string) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json'], input));
@@ -248,7 +248,7 @@ test('mounted block images use exact private ciphertext GETs and close with read
 
 test('visible block images share a negotiated mint with one ciphertext GET each', async () => {
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const owner = await pairBrowser(world, 'object-batch-owner');
     const colab = (args: string[], input?: string) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json'], input));
@@ -318,7 +318,7 @@ test('visible block images share a negotiated mint with one ciphertext GET each'
 test('page images keep their attachment references after a key change and the second Save', async () => {
   test.setTimeout(180_000);
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const author = await pairBrowser(world, 'image-rekey-author');
     const viewer = await pairBrowser(world, 'image-rekey-viewer');
     const created = createPage(world, 'Rekey images', '<h1>Rekey images</h1>');

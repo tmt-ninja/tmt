@@ -12,7 +12,6 @@ import {
   askState,
   revokeMachine,
   createPage,
-  freePort,
   openPage,
   composeChat,
   expectLive,
@@ -89,7 +88,7 @@ async function scenario(
   world: AcceptanceWorld,
   options: { gated?: boolean; holdDirectory?: boolean } = {},
 ) {
-  const door = await startDoor(world, await freePort());
+  const door = await startDoor(world);
   const recipient = await world.startAgent('ask-recipient', options);
   const asker = await pairBrowser(world, 'asker-browser', { talk: true });
   if (options.holdDirectory) await holdableDirectory(asker.context);
@@ -112,7 +111,7 @@ test.describe('Ask agent real-binary acceptance (#1110)', () => {
   for (const driver of ['claude', 'codex', undefined] as const) {
     test(`verified driver crosses the served Remote boundary without changing the reply look: ${driver ?? 'absent'}`, async () => {
       await withWorld(async (world) => {
-        const door = await startDoor(world, await freePort());
+        const door = await startDoor(world);
         const recipient = await world.startAgent(
           driver ? `${driver}-recipient` : 'claude-codex-content',
           { driver },
@@ -645,7 +644,7 @@ test.describe('Ask agent real-binary acceptance (#1110)', () => {
   // neither's send, write or reply can wake the other's reads.
   test('a reply stays prompt during the active observation window: Chat after idle, and an annotation after a write', async () => {
     await withWorld(async (world) => {
-      const door = await startDoor(world, await freePort());
+      const door = await startDoor(world);
       const asker = await pairBrowser(world, askerName, { talk: true });
       const open = async (name: string, title: string) => {
         const recipient = await world.startAgent(name, { gated: true });

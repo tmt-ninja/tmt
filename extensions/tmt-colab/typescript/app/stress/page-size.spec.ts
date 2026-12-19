@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pairBrowser, startDoor } from '../acceptance/harness/browser.js';
-import { patchArgs, createPage, freePort, openPage, run } from '../acceptance/harness/ask.js';
+import { patchArgs, createPage, openPage, run } from '../acceptance/harness/ask.js';
 import { disposeActiveWorlds, withWorld } from '../acceptance/harness/with-world.js';
 
 // #1627: browser saves and native CLI compaction allow more than 200 subsequent
@@ -15,7 +15,7 @@ test.afterEach(disposeActiveWorlds);
 test('native compaction keeps 260 CLI appends after browser edits readable everywhere', async () => {
   test.setTimeout(300_000);
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const a = await pairBrowser(world, 'size-author');
     const other = createPage(world, 'Neighbour', '<p>unaffected</p>');
     const created = createPage(world, 'Big page', '<p>start</p>');

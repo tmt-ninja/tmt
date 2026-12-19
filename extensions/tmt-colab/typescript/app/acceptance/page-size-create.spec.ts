@@ -1,7 +1,7 @@
 import { pageAction } from '../test/page-actions.js';
 import { expect, test } from '@playwright/test';
 import { pairBrowser, startDoor } from './harness/browser.js';
-import { patchArgs, createPage, freePort, openPage, run } from './harness/ask.js';
+import { patchArgs, createPage, openPage, run } from './harness/ask.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 
 // #1627: a page created at 1.5 MiB (and up to the 2 MiB source limit) must create, read, open and
@@ -20,7 +20,7 @@ test.afterEach(disposeActiveWorlds);
 test('a 1.5 MiB page creates, opens in the browser and takes edits from both sides', async () => {
   test.setTimeout(300_000);
   await withWorld(async (world) => {
-    const door = await startDoor(world, await freePort());
+    const door = await startDoor(world);
     const a = await pairBrowser(world, 'size-author');
     const colab = world.binaries.colab;
     const read = (id: string) =>
