@@ -348,6 +348,11 @@ func (p *peer) prepareEdit(ctx context.Context, f frame, edit colabdecoder.Conte
 // commitEdit requires the write and broadcast locks.
 func (p *peer) commitEdit(ctx context.Context, f frame, e *preparedEdit, reply func(object) error) error {
 	s := p.server
+	if p.device.MemberID != "" {
+		if err := p.admitFrame(ctx, f); err != nil {
+			return err
+		}
+	}
 	epoch, _ := colabmodel.Decimal(f.Epoch, false)
 	if err := s.owner.Store.AdmitDevice(ctx, s.owner.Key, p.device, f.Page, epoch); err != nil {
 		return err

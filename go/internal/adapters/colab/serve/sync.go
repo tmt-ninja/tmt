@@ -151,6 +151,7 @@ type peer struct {
 	server         *Server
 	conn           *websocket.Conn
 	device         colabstore.DeviceContext
+	pageRole       colabstore.PageRole
 	scope          scope
 	subscribed     bool
 	waitingForAck  bool // under hub, cleared on a concurrent publication
@@ -162,15 +163,76 @@ type peer struct {
 	reader         string // a reader session's principal; such a peer only reads
 }
 
-// admit checks the peer's current authority for one page scope: an owner
-// device's grant, or a reader session against the live owner log.
+// admit rechecks the current grant before a read or a live delivery.
 func (p *peer) admit(ctx context.Context, sc scope) error {
 	if p.reader != "" {
 		_, err := p.server.checkReader(ctx, p.reader, sc)
 		return err
 	}
+	if p.device.MemberID != "" {
+		return p.admitMember(ctx, sc, colabstore.MemberRead)
+	}
 	epoch, _ := colabmodel.Decimal(sc.Epoch, false)
 	return p.server.owner.Store.AdmitDevice(ctx, p.server.owner.Key, p.device, sc.Page, epoch)
+}
+
+func (p *peer) admitMember(ctx context.Context, sc scope, op colabstore.MemberOperation) error {
+	s := p.server
+	epoch, ok := colabmodel.Decimal(sc.Epoch, false)
+	if !ok || sc.Space != s.Space() || p.lanes.closed.Load() {
+		return colabstore.ErrDenied
+	}
+	return s.owner.Store.AdmitMember(ctx, s.owner.Key, p.device, sc.Page, epoch, op, p.pageRole)
+}
+
+// endMemberPeers runs under the writer and hub locks when a page grant
+// changes. Include idle and catching-up sockets even if read access remains.
+func (s *Server) endMemberPeers(memberID, pageID string) {
+	for p := range s.peers {
+		if memberID != "" && p.reader == "" && p.device.MemberID == memberID && p.scope.Page == pageID {
+			p.end()
+		}
+	}
+}
+
+// Neither the socket's opening role nor a previous frame grants access.
+// Only single-page edits are eligible. Management and cross-page actions
+// stay on the owner path. An append's actual namespace is checked at commit.
+func (p *peer) admitFrame(ctx context.Context, f frame) error {
+	if p.device.MemberID == "" {
+		return p.admit(ctx, f.scope)
+	}
+	switch f.Type {
+	case "hello", "subscribe", "ack", "awareness":
+		return p.admit(ctx, f.scope)
+	case "chunk":
+		if p.partial == nil || p.partial.start.scope != f.scope {
+			return colabstore.ErrDenied
+		}
+		f = p.partial.start
+	}
+	if f.Type == "append" {
+		if p.device.Kind == "cli" {
+			return p.admitMember(ctx, f.scope, colabstore.MemberEdit)
+		}
+		return p.admitMember(ctx, f.scope, colabstore.MemberDiscuss)
+	}
+	if f.Type == "savestatus" || concernsOnePage(f) {
+		return p.admitMember(ctx, f.scope, colabstore.MemberEdit)
+	}
+	return colabstore.ErrDenied
+}
+
+// The signed envelope, not an upload's first frame, identifies the stream.
+func (p *peer) admitAppend(ctx context.Context, sc scope, ns colabstore.Namespace) error {
+	switch ns {
+	case colabstore.Content:
+		return p.admitMember(ctx, sc, colabstore.MemberEdit)
+	case colabstore.Own:
+		return p.admitMember(ctx, sc, colabstore.MemberDiscuss)
+	default:
+		return colabstore.ErrDenied
+	}
 }
 
 func (s *Server) upgrade(w http.ResponseWriter, r *http.Request, device colabstore.DeviceContext) {
@@ -383,7 +445,7 @@ func (p *peer) handle(ctx context.Context, f frame) error {
 		}
 		return colabstore.ErrDenied
 	}
-	if err := p.admit(ctx, f.scope); err != nil {
+	if err := p.admitFrame(ctx, f); err != nil {
 		return err
 	}
 	switch {
@@ -411,7 +473,7 @@ func (p *peer) handle(ctx context.Context, f frame) error {
 				fields["usage"], err = v.Usage(s.local.ID)
 			} else {
 				s.hub.Lock()
-				fields["report"], err = s.owner.CompactPage(ctx, v, s.local, s.notifyCheckpoint)
+				fields["report"], err = s.owner.CompactPage(ctx, v, s.local, func(cp colabstore.Envelope) { s.notifyCheckpoint(ctx, cp) })
 				s.hub.Unlock()
 			}
 		}
@@ -465,7 +527,7 @@ func (p *peer) handle(ctx context.Context, f frame) error {
 		}
 		s.hub.Lock()
 		defer s.hub.Unlock()
-		if !p.subscribed || p.scope != f.scope {
+		if p.lanes.closed.Load() || !p.subscribed || p.scope != f.scope {
 			return colabstore.ErrDenied
 		}
 		for q := range s.peers {
@@ -585,6 +647,12 @@ func (p *peer) apply(ctx context.Context, f frame, raw []byte) error {
 		chain = session.chain
 		accepted, err = s.owner.Store.AppendLink(ctx, s.owner.Key, session.chain, e, readerNow())
 	} else {
+		if p.device.MemberID != "" {
+			if err := p.admitAppend(ctx, f.scope, e.Namespace); err != nil {
+				s.hub.Unlock()
+				return err
+			}
+		}
 		accepted, chain, err = s.owner.Store.AppendDevice(ctx, s.owner.Key, p.device, e, checkpoint)
 	}
 	if err != nil {

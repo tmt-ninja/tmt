@@ -6,27 +6,119 @@ import (
 	"encoding/json"
 	"errors"
 	"strconv"
+	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/remoteprotocol"
 )
 
 // DeviceContext is supplied only by the Remote door over the private socket.
 type DeviceContext struct {
-	ID        string `json:"deviceId"`
-	Kind      string `json:"kind"`
-	Origin    string `json:"origin"`
-	Name      string `json:"name"`
-	PublicKey string `json:"publicKey"`
-	Owner     bool   `json:"owner"`
-	Revision  uint64 `json:"grantRevision"`
+	ID         string `json:"deviceId"`
+	Kind       string `json:"kind"`
+	Origin     string `json:"origin"`
+	Name       string `json:"name"`
+	PublicKey  string `json:"publicKey"`
+	Owner      bool   `json:"owner"`
+	Revision   uint64 `json:"grantRevision"`
+	MemberID   string `json:"memberId,omitzero"`
+	MemberRole string `json:"memberRole,omitzero"`
+	MemberKind string `json:"memberKind,omitzero"`
 }
 
 func (c DeviceContext) Key() ([32]byte, error) {
 	raw, ok := colabmodel.Binary(c.PublicKey, 32)
+	if c.MemberID != "" || c.MemberRole != "" || c.MemberKind != "" || strings.HasPrefix(c.Origin, "https://") {
+		// Registration and owner-device operations require the local owner.
+		return [32]byte{}, ErrDenied
+	}
 	if !c.Owner || c.Revision == 0 || !colabmodel.ValidGeneratedID(c.ID) || !ok || !colabmodel.ValidSigningKey(raw) || c.Kind != "browser" && c.Kind != "addon" && c.Kind != "cli" {
 		return [32]byte{}, ErrDenied
 	}
 	return [32]byte(raw), nil
+}
+
+// A network identity is separate from the local owner even when Remote
+// calls it an owner. Remote authenticates the context on the private socket.
+func (c DeviceContext) validMember() bool {
+	if !colabmodel.ValidGeneratedID(c.MemberID) || !colabmodel.ValidGeneratedID(c.ID) ||
+		c.Revision == 0 || !remoteprotocol.NetworkOrigin(c.Origin) {
+		return false
+	}
+	key, ok := colabmodel.Binary(c.PublicKey, 32)
+	if !ok || !colabmodel.ValidSigningKey(key) {
+		return false
+	}
+	switch c.MemberKind {
+	case "person":
+		return c.Kind == "browser" && (c.Owner && c.MemberRole == "owner" || !c.Owner && c.MemberRole == "user")
+	case "agent":
+		return c.Kind == "cli" && !c.Owner && c.MemberRole == "user"
+	}
+	return false
+}
+
+// PageRole resolves an authenticated member's current grant on one page.
+// A missing grant has no role. No resolver is installed by the local serve.
+type PageRole func(ctx context.Context, memberID, pageID string) (string, error)
+
+// MemberOperation describes the permission required by one page operation.
+type MemberOperation uint8
+
+const (
+	MemberRead MemberOperation = iota + 1
+	MemberEdit
+	MemberDiscuss // Human comments and answers in the own stream.
+)
+
+// AdmitMember checks page policy for an authenticated Remote principal. This
+// does not issue a device certificate, return keys, or authorize owner APIs.
+func (s *Store) AdmitMember(ctx context.Context, key *Keyring, c DeviceContext, page string, epoch uint64, op MemberOperation, lookup PageRole) error {
+	if lookup == nil || !c.validMember() || !colabmodel.ValidGeneratedID(page) || page == colabmodel.SpaceScopePage {
+		return ErrDenied
+	}
+	// Resolve before opening the snapshot so the provider can use its own
+	// store. Grant changes and writes serialize under the serve's writer lock.
+	role, err := lookup(ctx, c.MemberID, page)
+	if err != nil {
+		return err
+	}
+	switch op {
+	case MemberRead:
+		if role != "viewer" && role != "commenter" && role != "editor" {
+			return ErrDenied
+		}
+	case MemberEdit:
+		if role != "editor" {
+			return ErrDenied
+		}
+	case MemberDiscuss:
+		if c.Kind != "browser" || role != "commenter" && role != "editor" {
+			return ErrDenied
+		}
+	default:
+		return ErrDenied
+	}
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	a, err := readLog(ctx, tx, key, page)
+	if err != nil {
+		return err
+	}
+	if c.MemberID == a.Head.OwnerMember.ID || a.Policy.Deleted || a.RevokedDevice(c.ID) ||
+		op != MemberRead && !a.Policy.Writable() {
+		return ErrDenied
+	}
+	if a.Policy.Epoch != epoch {
+		return ErrStaleEpoch
+	}
+	if err = current(ctx, tx, Stream{Page: page, Epoch: epoch}); err != nil {
+		return err
+	}
+	return refuseRevoked(ctx, tx, c.ID)
 }
 
 var ErrDenied = errors.New("Colab device access denied")
@@ -102,14 +194,19 @@ func (s *Store) RefuseRevoked(ctx context.Context, id string) error {
 		return err
 	}
 	defer tx.Rollback()
+	return refuseRevoked(ctx, tx, id)
+}
+
+func refuseRevoked(ctx context.Context, tx *sql.Tx, id string) error {
 	var revoked bool
-	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM device_registrations WHERE device_id=? AND revoked)", id).Scan(&revoked); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM device_registrations WHERE device_id=? AND revoked)", id).Scan(&revoked); err != nil {
 		return err
 	}
 	if revoked {
 		return ErrDenied
 	}
-	if _, err = deviceChain(ctx, tx, id); errors.Is(err, sql.ErrNoRows) {
+	_, err := deviceChain(ctx, tx, id)
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
 	return err
