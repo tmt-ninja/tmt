@@ -120,6 +120,8 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
+  contain: layout paint;
+  overflow-anchor: none;
 }
 
 /* The last heading can still jump to the top when there are only a few results. */

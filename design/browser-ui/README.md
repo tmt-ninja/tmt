@@ -13,7 +13,9 @@ release readiness are separate consumer work.
 The emoji chooser is available from `@tmt/browser-ui/emoji-picker`. The host owns
 its overlay and save flow and passes `loadEmojiCatalogue` from
 `@tmt/browser-ui/emoji-picker/catalogue` to load the data on mount. The picker
-stores recents and tone on the current browser. The [generator](scripts/generate-emoji-data.py) pins the source URLs
+stores recents and tone on the current browser. Each category keeps its heading and scroll height.
+The grids draw rows near the shared viewport and keep the active row mounted for keyboard focus.
+Row counts and indices describe the complete filtered grid. The [generator](scripts/generate-emoji-data.py) pins the source URLs
 and checksums. The [Unicode licence](src/emoji-picker/LICENSE.unicode) ships
 with its data.
 

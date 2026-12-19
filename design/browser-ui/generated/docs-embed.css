@@ -3995,6 +3995,8 @@ svg.tmt-ui-tree-chevron {
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
+  contain: layout paint;
+  overflow-anchor: none;
 }
 
 

@@ -30,6 +30,8 @@ export interface WindowedRowsOptions {
   list: RefObject<HTMLElement | null>;
   /** A row to keep drawn, such as the one holding focus. */
   kept?: number;
+  /** Several lists share a scroller. Leave offscreen lists empty until they enter it. */
+  clipToViewport?: boolean;
 }
 
 function scrollerOf(node: HTMLElement): HTMLElement | null {
@@ -65,7 +67,12 @@ export function nextRange(
   top: number,
   height: number,
   overscan: number,
+  clipToViewport = false,
 ): WindowRange {
+  if (clipToViewport && (top >= heights.offset(heights.count) || top + height <= 0)) {
+    const empty = windowRange(heights, 0, 0, 0);
+    return same(current, empty) ? current : empty;
+  }
   const visible = windowRange(heights, top, height, 0);
   const margin = Math.max(1, overscan >> 2);
   const covered =
@@ -97,6 +104,7 @@ export function useWindowedRows({
   overscan = 24,
   list,
   kept,
+  clipToViewport = false,
 }: WindowedRowsOptions): WindowedRows {
   const [heights] = useState(() => new RowHeights(count, estimate));
   heights.resize(count);
@@ -105,9 +113,9 @@ export function useWindowedRows({
   // overscan, which keeps scrolling from drawing rows every few frames, applies once it scrolls.
   const scrolled = useRef(false);
   const ahead = () => (scrolled.current ? overscan : Math.min(overscan, OPENING_OVERSCAN));
-  // Before the first layout, the rows a tall window would show.
+  // In a shared viewport, wait for layout to identify the visible lists before first paint.
   const [range, setRange] = useState<WindowRange>(() =>
-    windowRange(heights, 0, globalThis.innerHeight || 900, ahead()),
+    windowRange(heights, 0, clipToViewport ? 0 : globalThis.innerHeight || 900, ahead()),
   );
 
   // The list's scroller, found once: reading every ancestor's style on each render and frame forced
@@ -119,7 +127,7 @@ export function useWindowedRows({
   };
   const place = (node: HTMLElement) => {
     const { top, height } = viewport(node, scrollerFor(node));
-    setRange((current) => nextRange(current, heights, top, height, ahead()));
+    setRange((current) => nextRange(current, heights, top, height, ahead(), clipToViewport));
   };
   // The scroll and size listeners place with this render's settings.
   const placing = useRef(place);

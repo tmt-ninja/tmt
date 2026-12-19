@@ -1,4 +1,15 @@
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type Ref } from 'react';
+import {
+  memo,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+  type Ref,
+} from 'react';
 import {
   Apple,
   Smile,
@@ -14,6 +25,7 @@ import {
   X,
 } from 'lucide-react';
 import { BrowserAction } from '../action.js';
+import { useWindowedRows } from '../windowed-list/use-windowed-rows.js';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select.js';
 import { EMOJI_CATEGORIES, searchEmoji, withEmojiTone, type EmojiEntry } from './model.js';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/tooltip.js';
@@ -39,6 +51,74 @@ const CATEGORY_ICON = {
 };
 type Group = keyof typeof CATEGORY_ICON;
 type GridGroup = Group | 'Emoji results';
+
+// Scrolling only changes which rows are present. Reuse the cells in overlapping rows.
+const EmojiRow = memo(function EmojiRow({
+  index,
+  measure,
+  render,
+}: {
+  index: number;
+  measure: Ref<HTMLDivElement>;
+  render(row: number): ReactNode;
+}) {
+  return (
+    <div ref={measure} className="tmt-emoji-picker-row" role="row" aria-rowindex={index + 1}>
+      {render(index)}
+    </div>
+  );
+});
+
+// Keep each heading and the full grid height in the scroller so category jumps
+// work even before a section has drawn its first row.
+function EmojiGrid({
+  label,
+  count,
+  active,
+  children,
+}: {
+  label: string;
+  count: number;
+  active: number | undefined;
+  children(row: number): ReactNode;
+}) {
+  const list = useRef<HTMLDivElement>(null);
+  const rows = useWindowedRows({
+    list,
+    count,
+    estimate: 36,
+    overscan: 4,
+    clipToViewport: true,
+    kept: active === undefined ? undefined : Math.floor(active / COLUMNS),
+  });
+  return (
+    <div
+      ref={list}
+      role="grid"
+      aria-labelledby={label}
+      aria-rowcount={count}
+      aria-colcount={COLUMNS}
+    >
+      {rows.parts.map((part, at) =>
+        part.kind === 'space' ? (
+          <div
+            key={at === 0 ? 'before' : at === rows.parts.length - 1 ? 'after' : 'between'}
+            aria-hidden="true"
+            style={{ height: part.height }}
+          />
+        ) : (
+          <EmojiRow
+            key={part.index}
+            index={part.index}
+            measure={rows.measure(part.index)}
+            render={children}
+          />
+        ),
+      )}
+    </div>
+  );
+}
+
 const TONE_NAMES = ['Default', 'Light', 'Medium-light', 'Medium', 'Medium-dark', 'Dark'];
 
 function readPreferences(): Preferences {
@@ -94,6 +174,7 @@ export function BrowserEmojiPicker({
   const id = useId();
   const scroll = useRef<HTMLDivElement>(null);
   const queuedJump = useRef<Group | null>(null);
+  const queuedFocus = useRef<string | null>(null);
   const [groups, setGroups] = useState<EmojiEntry[][]>();
   const [loadError, setLoadError] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -162,11 +243,17 @@ export function BrowserEmojiPicker({
         section.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
     }
   };
-  useEffect(() => {
+  useLayoutEffect(() => {
     const pending = queuedJump.current;
     if (searching || pending === null) return;
     queuedJump.current = null;
     applyJump(pending);
+  });
+  useLayoutEffect(() => {
+    const target = queuedFocus.current;
+    if (target === null) return;
+    queuedFocus.current = null;
+    scroll.current?.ownerDocument.getElementById(target)?.focus();
   });
   const jump = (group: Group) => {
     setCategory(group);
@@ -184,8 +271,12 @@ export function BrowserEmojiPicker({
   };
   const scrollToChoice = (group: GridGroup, index: number, size: number, owner: Document) => {
     if (index < 0 || index >= size || busy) return;
+    const target = `${sectionId(group)}-${index}`;
+    const button = owner.getElementById(target);
+    // Moving past the window mounts the destination as the next kept row.
+    if (button) button.focus();
+    else queuedFocus.current = target;
     setActive(index);
-    owner.getElementById(`${sectionId(group)}-${index}`)?.focus();
   };
   const browse = (
     event: KeyboardEvent<HTMLButtonElement>,
@@ -339,42 +430,44 @@ export function BrowserEmojiPicker({
               <p role="status">No emoji found.</p>
             )}
             {visible.length > 0 && (
-              <div role="grid" aria-labelledby={`${sectionId(group)}-label`}>
-                {Array.from({ length: Math.ceil(visible.length / COLUMNS) }, (_, row) => (
-                  <div className="tmt-emoji-picker-row" role="row" key={row}>
-                    {visible
-                      .slice(row * COLUMNS, (row + 1) * COLUMNS)
-                      .map(({ emoji, name }, column) => {
-                        const index = row * COLUMNS + column;
-                        return (
-                          <div role="gridcell" key={emoji} aria-selected={emoji === value}>
-                            <button
-                              id={`${sectionId(group)}-${index}`}
-                              type="button"
-                              title={name}
-                              aria-label={name === emoji ? emoji : `${emoji} ${name}`}
-                              disabled={busy}
-                              tabIndex={
-                                group === activeGroup &&
-                                index === Math.min(active, visible.length - 1)
-                                  ? 0
-                                  : -1
-                              }
-                              onFocus={() => {
-                                if (group !== 'Emoji results') setCategory(group);
-                                setActive(index);
-                              }}
-                              onKeyDown={(event) => browse(event, group, index, visible.length)}
-                              onClick={() => void choose(emoji)}
-                            >
-                              {emoji}
-                            </button>
-                          </div>
-                        );
-                      })}
-                  </div>
-                ))}
-              </div>
+              <EmojiGrid
+                label={`${sectionId(group)}-label`}
+                count={Math.ceil(visible.length / COLUMNS)}
+                active={group === activeGroup ? Math.min(active, visible.length - 1) : undefined}
+              >
+                {(row) =>
+                  visible
+                    .slice(row * COLUMNS, (row + 1) * COLUMNS)
+                    .map(({ emoji, name }, column) => {
+                      const index = row * COLUMNS + column;
+                      return (
+                        <div role="gridcell" key={emoji} aria-selected={emoji === value}>
+                          <button
+                            id={`${sectionId(group)}-${index}`}
+                            type="button"
+                            title={name}
+                            aria-label={name === emoji ? emoji : `${emoji} ${name}`}
+                            disabled={busy}
+                            tabIndex={
+                              group === activeGroup &&
+                              index === Math.min(active, visible.length - 1)
+                                ? 0
+                                : -1
+                            }
+                            onFocus={() => {
+                              if (group !== 'Emoji results') setCategory(group);
+                              setActive(index);
+                            }}
+                            onKeyDown={(event) => browse(event, group, index, visible.length)}
+                            onClick={() => void choose(emoji)}
+                          >
+                            {emoji}
+                          </button>
+                        </div>
+                      );
+                    })
+                }
+              </EmojiGrid>
             )}
           </section>
         ))}
