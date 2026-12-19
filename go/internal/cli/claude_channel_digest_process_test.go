@@ -320,6 +320,27 @@ func pendingClaudeWrites(t *testing.T, root string) int {
 	return n
 }
 
+// waitForQueuedFlush waits for the detached flusher to drain the hook queue.
+// A flusher that died leaves its log behind with the reason, and one still
+// running leaves no log result yet, so a miss reports which of the two it was
+// instead of only that the bound passed.
+func waitForQueuedFlush(t *testing.T, bound time.Duration, root string) {
+	t.Helper()
+	deadline := time.Now().Add(bound)
+	for pendingClaudeWrites(t, root) != 0 {
+		if time.Now().After(deadline) {
+			logs, _ := filepath.Glob(filepath.Join(root, "hook-flush-*.log"))
+			var seen []string
+			for _, path := range logs {
+				data, _ := os.ReadFile(path)
+				seen = append(seen, filepath.Base(path)+": "+strings.TrimSpace(string(data)))
+			}
+			t.Fatalf("queued Stop not flushed within %s: pending=%d flusher logs=%q", bound, pendingClaudeWrites(t, root), seen)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 func TestClaudeChannelUsageProcess(t *testing.T) {
 	if flavor.Trial {
 		t.Skip("channels unavailable in trial")
