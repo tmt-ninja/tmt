@@ -5267,29 +5267,13 @@ describe('required CI gate', () => {
       const raw = steps(workflow, '      ').filter((step) =>
         step.body.includes('uses: actions/download-artifact@')
       );
-      expect(raw.length, file).toBe(file === 'native-release-prepare.yml' ? 2 : 0);
+      expect(raw, file).toHaveLength(0);
       const bounded = steps(workflow, '      ').filter((step) =>
         step.body.includes('uses: ./.github/actions/download-artifact-retry')
       );
       expect(bounded.length, file).toBeGreaterThan(0);
       for (const step of bounded) expect(step.body).toContain('timeout-minutes: 10');
     }
-
-    const prepare = read('.github/workflows/native-release-prepare.yml');
-    const assemble = steps(prepare.split('\n  assemble:\n')[1].split('\n  verify:\n')[0], '      ');
-    const download = assemble.findIndex((step) => step.body.includes('id: archives-download'));
-    expect(download).toBeGreaterThan(0);
-    const [manifestFirst, manifestWait, manifestRetry] = assemble
-      .slice(download, download + 3)
-      .map((step) => step.body);
-    expect(manifestFirst).toMatch(/\n\s+continue-on-error: true\n\s+timeout-minutes: 5\n/);
-    expect(manifestWait).toMatch(
-      /\n\s+if: steps\.archives-download\.outcome == 'failure'\n\s+run: sleep 45/
-    );
-    expect(manifestRetry).toMatch(/\n\s+if: steps\.archives-download\.outcome == 'failure'\n/);
-    expect(manifestRetry).not.toContain('continue-on-error');
-    expect(inputs(manifestRetry)).toBe(inputs(manifestFirst));
-    expect(manifestRetry).toContain('uses: actions/download-artifact@v4');
   });
 
   it('gives every native step and job an explicit scope, and gates on exactly those results', () => {

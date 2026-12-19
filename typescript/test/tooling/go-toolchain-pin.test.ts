@@ -67,9 +67,11 @@ describe('Go toolchain pin (#8028)', () => {
         const goMod = step.match(/^\s+go-mod: (.+)$/m)?.[1];
         expect(goMod, `${file}: go-mod input`).toMatch(/(?:^|\/)go\.mod$/);
         expect(step, `${file}: no other inputs`).not.toMatch(/go-version|cache:|check-latest/);
-        // A release source or tooling root is another checkout; the action checks its line at run time.
-        if (goMod!.includes('${{') || goMod!.startsWith('release-source/')) continue;
-        expect(read(goMod!), `${goMod} toolchain line`).toMatch(EXACT_TOOLCHAIN);
+        // Check the repository counterpart of each cut checkout. The action checks
+        // the actual cut's toolchain at runtime, including historical versions.
+        if (goMod!.includes('${{')) continue;
+        const modulePath = goMod!.replace(/^(?:build|release)-source\//, '');
+        expect(read(modulePath), `${goMod} toolchain line`).toMatch(EXACT_TOOLCHAIN);
       }
     }
     expect(uses).toBeGreaterThanOrEqual(25);

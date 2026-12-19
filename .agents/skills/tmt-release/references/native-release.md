@@ -110,8 +110,11 @@ The CLI comes from `go/cmd/tmt` with `nativecompat` and the cut version injected
 The matching-host pipeline is `.github/workflows/native-release-bundle.yml`; exact-tag
 dispatch, failed-draft recovery, publication gates and manual readback are owned by
 [main-cuts.md](main-cuts.md). For every current product, `go/scripts/go-dist-plan.py` describes the
-complete target set and `go/scripts/go-dist-manifest.py` assembles the downloaded
-Go archives against it. Never hand-merge artifact JSON. Pass the complete CLI plan
+complete target set and `go/scripts/go-dist-manifest.py` assembles the Go archives against it.
+The Linux job builds in `build-source`, rechecks version-only changes and retains the target
+artifact. Assembly uses a separate `release-source` checkout of the same cut with its own
+injection and recheck. It stages archives, checksums, target manifests, notices and the CLI
+schema locally. The matching hosts still download and verify the final bundle. Never hand-merge artifact JSON. Pass the complete CLI plan
 to bootstrap `--plan` so a missing matrix target cannot shrink the release.
 Only historical cuts with a Rust producer use the cached cargo-dist global build.
 
