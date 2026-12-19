@@ -1,4 +1,5 @@
 /** A private in-memory space exercising the real Design APIs, router, header and renderer. */
+import { libraryProposals, lookupDesignLibrary } from './design-library-fixture.js';
 import { createRoot } from 'react-dom/client';
 import { RouterProvider } from '@tanstack/react-router';
 import { startShellHost } from '@tmt/browser-ui/shell-host';
@@ -242,22 +243,7 @@ export async function mountDesign(
     ...(owner &&
       options.libraryIntake && {
         intakeDesignLibrary: () => Promise.reject(new Error('Fixture download is disabled.')),
-        // Registry answers for the autocomplete (#7826); a description stays text.
-        lookupDesignLibrary: async (request: { search?: string; package?: string; all?: true }) =>
-          request.search !== undefined
-            ? {
-                packages: [
-                  {
-                    name: '@mui/material',
-                    version: '7.3.4',
-                    description: '<i>React</i> components that implement Material Design.',
-                  },
-                  { name: 'mui-datatables', version: '4.3.0' },
-                ],
-              }
-            : request.all
-              ? { versions: ['7.3.4', '7.3.3', '7.3.2', '6.5.0'] }
-              : { tags: { latest: '7.3.4', next: '8.0.0-beta.1' } },
+        lookupDesignLibrary,
       }),
     page: async (id: string) => ({ ...snapshot(id), binding: binding(id) }),
     watchPages: (changed: (revisions: ReadonlyMap<string, string>) => void) => {
@@ -294,23 +280,10 @@ export async function mountDesign(
   if (options.libraryProposals) {
     const root = pages.get(initial)!;
     const config = readBlock<Record<string, unknown>>(root.source, 'design-system')!;
-    const proposal = (id: string, pkg: string, proposer: string, alias?: string) => ({
-      id,
-      package: pkg,
-      version: '1.3.3',
-      ...(alias && { alias }),
-      proposer,
-      proposedAt: '2026-12-18T00:00:00Z',
-      state: 'pending',
-    });
     root.source = writeBlock(root.source, 'design-system', {
       ...config,
       runtime: '5',
-      libraryProposals: [
-        // A label is shown as text, never as markup.
-        proposal('p1', '@radix-ui/react-checkbox', '<b>gui-1</b>', 'checkbox'),
-        proposal('p2', 'clsx', 'gui-2'),
-      ],
+      libraryProposals,
     });
   }
   if (options.holdHome) homeHeld = new Promise<void>((resolve) => (controls.releaseHome = resolve));

@@ -1,3 +1,4 @@
+import type { Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -16,3 +17,8 @@ export function capturePath(name: string) {
 /** CI collects failure traces but discards the temporary design-review directory. Keep local
  * captures and explicit review runs. Never gate pixel assertions or report attachments. */
 export const captureForReview = !process.env.CI || !!process.env.COLAB_CAPTURE_DIR;
+
+/** Temporary review images only. Keep assertion inputs and attachments at the call site. */
+export async function reviewScreenshot(page: Page, name: string) {
+  if (captureForReview) await page.screenshot({ path: capturePath(name) });
+}

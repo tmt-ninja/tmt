@@ -123,6 +123,12 @@ export async function mountPageIndex(
     </Profiler>
   );
   root.render(size === 'missing' ? <StrictMode>{content}</StrictMode> : content);
+  const mounted = root;
+  return () => {
+    mounted.unmount();
+    router.history.destroy();
+    if (root === mounted) root = undefined;
+  };
 }
 
 const missingTitleReads: { id: string; visible: boolean }[] = [];

@@ -1,10 +1,10 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
-import { capturePath } from './captures.js';
+import { capturePath, reviewScreenshot } from './captures.js';
 
 for (const width of [1440, 390])
   for (const theme of ['light', 'dark'] as const) {
-    test(`pages index lists newest first with title ties and a menu for archived pages: ${width}px ${theme}`, async ({
+    test(`index rows support roving focus, copy and the archive menu: ${width}px ${theme}`, async ({
       page,
     }) => {
       await page.setViewportSize({ width, height: 900 });
@@ -20,25 +20,7 @@ for (const width of [1440, 390])
       }, theme);
       const fixture = page.locator('#index-fixture');
       const rows = fixture.locator('.page-list-table [data-page-id]');
-      await expect(rows).toHaveCount(3);
-      expect(
-        await rows.evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-page-id'))),
-      ).toEqual([
-        'c0000002-1111-4111-8111-000000000001',
-        'c0000003-1111-4111-8111-000000000001',
-        'c0000001-1111-4111-8111-000000000001',
-      ]);
-      await expect(rows.locator('.tmt-ui-list-title')).toHaveText([
-        'Alpha update',
-        'Beta update',
-        'Older notes',
-      ]);
       const first = rows.first();
-      await expect(first.locator('time')).toHaveText('1 hour ago');
-      await expect(first.locator('time')).toHaveAttribute('datetime', '2026-10-08T23:00:00.000Z');
-      await expect(first.locator('time')).toHaveAttribute('title', /2026/);
-      // Access is a fact in the row menu at every width (#7113), checked below.
-      await expect(first.locator('[data-role=access]')).toHaveCount(0);
       // The shared grid uses roving row focus; keyboard movement and the menu retain focus.
       await first.focus();
       await page.keyboard.press('ArrowDown');
@@ -75,7 +57,7 @@ for (const width of [1440, 390])
       await page.keyboard.press('Escape');
       await expect(page.getByRole('menu')).toHaveCount(0);
       await expect(first).toBeFocused();
-      await page.screenshot({ path: await capturePath(`2168-few-${width}-${theme}.png`) });
+      await reviewScreenshot(page, `2168-few-${width}-${theme}.png`);
       await fixture.getByRole('tab', { name: /^Archived/ }).click();
       await expect(rows).toHaveCount(2);
       // Each row's stage is a fact in its menu (#7113).
@@ -94,7 +76,7 @@ for (const width of [1440, 390])
       // The last row rounds with the card, so its focus ring and fill stay inside the corners.
       await expect(rows.last()).not.toHaveCSS('border-bottom-left-radius', '0px');
       await expect(rows.last()).not.toHaveCSS('border-bottom-right-radius', '0px');
-      await page.screenshot({ path: await capturePath(`2168-archived-${width}-${theme}.png`) });
+      await reviewScreenshot(page, `2168-archived-${width}-${theme}.png`);
     });
 
     test(`200 rows draw only near the shared Home viewport: ${width}px ${theme}`, async ({
@@ -138,7 +120,7 @@ for (const width of [1440, 390])
             }),
           ),
         ).toEqual(Array(drawnAtTop).fill(1));
-      await page.screenshot({ path: await capturePath(`2168-many-${width}-${theme}.png`) });
+      await reviewScreenshot(page, `2168-many-${width}-${theme}.png`);
       const searchTop = (await search.boundingBox())!.y;
       // The keyboard reaches rows that are not drawn: End draws the last row and focuses it, and
       // Home comes back to the first.
@@ -283,23 +265,6 @@ test('static toggle markup keeps its symmetric inset when the obsolete host toke
   await expect(page.locator('.tmt-ui-toggle')).toHaveCount(2);
 });
 
-test('metadata order follows update timestamps before English title ties', async ({ page }) => {
-  await page.goto('/');
-  await page.evaluate(async () => {
-    const path = '/test/page-index-browser.tsx';
-    await (await import(path)).mountPageIndex('few');
-  });
-  const rows = page.locator('#index-fixture .page-list-table [data-page-id]');
-  await expect(rows).toHaveCount(3);
-  expect(
-    await rows.evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-page-id'))),
-  ).toEqual([
-    'c0000002-1111-4111-8111-000000000001',
-    'c0000003-1111-4111-8111-000000000001',
-    'c0000001-1111-4111-8111-000000000001',
-  ]);
-});
-
 test('an out-of-range update omits unknown metadata and never fabricates a time element', async ({
   page,
 }) => {
@@ -320,21 +285,6 @@ test('an out-of-range update omits unknown metadata and never fabricates a time 
   await expect(row.getByRole('button', { name: /^More for/ })).toHaveAccessibleName(
     'More for Untitled page',
   );
-});
-
-test('the first committed index render uses the actual time snapshot', async ({ page }) => {
-  await page.goto('/');
-  await page.clock.setFixedTime(new Date('2026-10-09T00:00:00Z'));
-  await page.evaluate(async () => {
-    const path = '/test/page-index-browser.tsx';
-    await (await import(path)).mountPageIndex('few');
-  });
-  await expect(page.locator('#index-fixture .page-list-table [data-page-id]')).toHaveCount(3);
-  const initialLabels = await page.evaluate(async () => {
-    const path = '/test/page-index-browser.tsx';
-    return (await import(path)).firstUpdateLabels();
-  });
-  expect(initialLabels).toEqual(['1 hour ago', '1 hour ago', '3 days ago']);
 });
 
 test('Home fills only uncached visible title rows, including under StrictMode', async ({

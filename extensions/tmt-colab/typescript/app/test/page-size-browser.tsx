@@ -58,16 +58,7 @@ export function reportOf(
   };
 }
 
-export function mountPageSize(first: Partial<PageSizeScript> = {}) {
-  root?.unmount();
-  document.getElementById('root')!.style.display = 'none';
-  let host = document.getElementById('page-size-fixture');
-  if (!host) {
-    host = document.createElement('div');
-    host.id = 'page-size-fixture';
-    document.body.append(host);
-  }
-  root = createRoot(host);
+export function pageSizeBinding(first: Partial<PageSizeScript>) {
   const script: PageSizeScript = {
     usage: usageOf(),
     report: reportOf(),
@@ -76,7 +67,6 @@ export function mountPageSize(first: Partial<PageSizeScript> = {}) {
     calls: { usage: 0, compact: 0, edit: 0, exported: 0 },
     ...first,
   };
-  window.__pageSize = script;
   const binding: PageBinding = {
     subscribe(publish) {
       publish({ title: 'Release notes', source: '<h1>Full page</h1>' });
@@ -108,6 +98,21 @@ export function mountPageSize(first: Partial<PageSizeScript> = {}) {
           },
         }),
   };
+  return { script, binding };
+}
+
+export function mountPageSize(first: Partial<PageSizeScript> = {}) {
+  root?.unmount();
+  document.getElementById('root')!.style.display = 'none';
+  let host = document.getElementById('page-size-fixture');
+  if (!host) {
+    host = document.createElement('div');
+    host.id = 'page-size-fixture';
+    document.body.append(host);
+  }
+  root = createRoot(host);
+  const { script, binding } = pageSizeBinding(first);
+  window.__pageSize = script;
   const transport = localTransport('Review space', [
     {
       id: 'notes',

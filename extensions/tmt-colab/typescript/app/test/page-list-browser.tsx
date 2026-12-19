@@ -100,6 +100,12 @@ export function fixtureTemplates(): TemplateEntry[] {
 export const pageListSpace = 'a0000000-0000-4000-8000-000000000001';
 let root: Root | undefined;
 let shell: ShellHost | undefined;
+export function unmountPageList() {
+  root?.unmount();
+  root = undefined;
+  shell?.dispose();
+  shell = undefined;
+}
 const id = (n: number) => `c${String(n).padStart(7, '0')}-1111-4111-8111-000000000001`;
 function page(n: number, title: string, projects: string[], changes: Partial<PageSummary> = {}) {
   return {
@@ -495,10 +501,7 @@ export async function mountPageList(
     host.id = 'list-fixture';
     document.body.append(host);
   }
-  root?.unmount();
-  root = undefined;
-  shell?.dispose();
-  shell = undefined;
+  unmountPageList();
   host.classList.toggle('tmt-ui-shell', hosted);
   window.__projectRequests = [];
   window.__activityReads = 0;

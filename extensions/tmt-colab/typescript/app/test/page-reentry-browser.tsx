@@ -206,5 +206,11 @@ export async function mount(draft?: {
   });
   location.hash = '/work/list';
   root.render(<RouterProvider router={router} />);
+  const mounted = root;
+  return () => {
+    mounted.unmount();
+    router.history.destroy();
+    if (root === mounted) root = undefined;
+  };
 }
 export { ID };

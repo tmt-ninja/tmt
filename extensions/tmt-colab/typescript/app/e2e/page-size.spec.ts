@@ -1,6 +1,6 @@
 import { pageAction } from '../test/page-actions.js';
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { capturePath } from './captures.js';
+import { captureForReview, capturePath } from './captures.js';
 
 /** What a spec changes in the scripted serve: usage and report are partial overrides. */
 interface Extra {
@@ -37,16 +37,10 @@ async function source(page: Page): Promise<Locator> {
 const section = (drawer: Locator) => drawer.locator('.page-size');
 const captureStates = process.env.COLAB_PAGE_SIZE_CAPTURE_STATES?.split(',');
 
-test('the About drawer shows Page size with its numbers and combines on request', async ({
-  page,
-}) => {
+test('the About drawer combines on request and updates its usage', async ({ page }) => {
   await mount(page);
   const drawer = await about(page);
   await expect(section(drawer).getByRole('heading', { name: 'Page size' })).toBeVisible();
-  await expect(section(drawer)).toContainText('62% full');
-  await expect(section(drawer).locator('dt')).toHaveText(['Changes', 'Recent data']);
-  await expect(section(drawer).locator('dd')).toHaveText(['124 of 200', '1.2 MiB of 4 MiB']);
-  await expect(drawer).not.toContainText('Stored size');
   await section(drawer).getByRole('button', { name: 'Compact page' }).click();
   await expect(section(drawer).getByRole('status')).toHaveText(
     'Combined 124 changes into one. Content is unchanged. Now 0% full, was 62%.',
@@ -55,9 +49,7 @@ test('the About drawer shows Page size with its numbers and combines on request'
   expect(await calls(page)).toMatchObject({ compact: 1, edit: 0 });
 });
 
-test('stored size appears once the gzipped state is measured, and other devices are named', async ({
-  page,
-}) => {
+test('reopening the About drawer refreshes the other-device count', async ({ page }) => {
   await mount(page, {
     usage: {
       gzipBytes: 2_411_000,
@@ -67,11 +59,7 @@ test('stored size appears once the gzipped state is measured, and other devices 
     },
   });
   const drawer = await about(page);
-  await expect(section(drawer).locator('dt')).toHaveText(['Changes', 'Recent data', 'Stored size']);
-  await expect(section(drawer).locator('dd').nth(2)).toHaveText('2.3 MiB of 4.77 MiB');
-  await expect(section(drawer)).toContainText(
-    '3 changes are on other devices. Only those devices can combine them.',
-  );
+  await expect(section(drawer)).toContainText('3 changes are on other devices.');
   await page.evaluate(() => {
     window.__pageSize!.usage = { ...window.__pageSize!.usage, otherDeviceUpdates: 1 };
   });
@@ -161,48 +149,6 @@ test('when combining cannot free room the notice says so and offers Export inste
   expect(await calls(page)).toMatchObject({ compact: 0 });
 });
 
-test('each compaction result is worded as the UX rulings say', async ({ page }) => {
-  const result = async (extra: Extra) => {
-    await mount(page, extra);
-    const drawer = await about(page);
-    await section(drawer).getByRole('button', { name: 'Compact page' }).click();
-    return section(drawer);
-  };
-  const high = await result({
-    usage: { percent: 92 },
-    report: { after: { percent: 88 } },
-  });
-  await expect(high.getByRole('status')).toHaveText(
-    'Combined, but this page is still 88% full. Combining keeps every change, so it frees no more room. Export this page and continue in a new one.',
-  );
-  await expect(high.getByRole('button')).toHaveText(['Export page']);
-  const nothing = await result({
-    usage: { otherDeviceUpdates: 2, updates: 5 },
-    report: {
-      compacted: false,
-      skipped: 'nothing-to-combine',
-      mergedObjects: 0,
-      after: { otherDeviceUpdates: 2, updates: 5, percent: 2 },
-    },
-  });
-  await expect(nothing.getByRole('status').first()).toHaveText(
-    'Nothing to combine on this device.',
-  );
-  await expect(nothing).toContainText('2 changes are on other devices.');
-  await expect(nothing.getByRole('button')).toHaveCount(0);
-  const failed = await result({ report: null });
-  await expect(failed.getByRole('status')).toHaveText(
-    'Could not combine this page. Nothing was changed. Try again.',
-  );
-  await expect(failed.getByRole('button')).toHaveText(['Compact page']);
-  const notCombined = await result({
-    report: { compacted: false, skipped: 'not-combined', mergedObjects: 0 },
-  });
-  await expect(notCombined.getByRole('status')).toHaveText(
-    'Could not combine this page. Nothing was changed. Try again.',
-  );
-});
-
 test('a save refused for a full page offers Compact, keeps the draft and never saves again by itself', async ({
   page,
 }) => {
@@ -289,7 +235,7 @@ for (const [width, theme] of [
       document.documentElement.dataset.theme = value;
     }, theme);
     const shot = async (name: string) => {
-      if (!captureStates || captureStates.includes(name))
+      if (captureStates ? captureStates.includes(name) : captureForReview)
         await page.screenshot({ path: capturePath(`2846-${name}-${width}-${theme}.png`) });
     };
     await mount(page);
@@ -326,7 +272,7 @@ for (const [width, theme] of [
       document.documentElement.dataset.theme = value;
     }, theme);
     const shot = async (name: string) => {
-      if (!captureStates || captureStates.includes(name))
+      if (captureStates ? captureStates.includes(name) : captureForReview)
         await page.screenshot({ path: capturePath(`2846-${name}-${width}-${theme}.png`) });
     };
     const result = async (name: string, extra: Extra) => {

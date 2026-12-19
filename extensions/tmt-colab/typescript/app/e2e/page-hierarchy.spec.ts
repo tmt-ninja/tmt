@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { moreAction } from '../test/page-actions.js';
-import { capturePath } from './captures.js';
+import { capturePath, reviewScreenshot } from './captures.js';
 
 /** The fixture's page IDs (`test/work-page-browser.tsx`): this page sits under Remote launch,
  * beside Remote copy deck, and has four sub-pages. */
@@ -77,12 +77,12 @@ test('Work owner assignment and clear under the title at each width and theme', 
         await expect(search).toBeInViewport({ ratio: 1 });
         await expect(done).toBeInViewport({ ratio: 1 });
         if (process.env.COLAB_CAPTURE_DIR)
-          await page.screenshot({ path: capturePath(`meta-owner-${width}-${theme}.png`) });
+          await reviewScreenshot(page, `meta-owner-${width}-${theme}.png`);
         await done.click();
         await expect(owner).toHaveText('Owner gui-agy');
         await expect(owner).toBeFocused();
         if (process.env.COLAB_CAPTURE_DIR)
-          await page.screenshot({ path: capturePath(`meta-done-${width}-${theme}.png`) });
+          await reviewScreenshot(page, `meta-done-${width}-${theme}.png`);
         await owner.click();
         await panel.getByRole('button', { name: 'Unassigned' }).click();
         await done.click();
@@ -330,7 +330,7 @@ for (const width of [390, 320])
     await expect(page.getByRole('menuitemcheckbox', { name: 'Core' })).toBeVisible();
     await page.keyboard.press('Escape');
     if (!(await page.locator('.page-status-details:visible').count())) await openDetails(page);
-    await page.screenshot({ path: capturePath(`shared-long-title-sheet-${width}.png`) });
+    await reviewScreenshot(page, `shared-long-title-sheet-${width}.png`);
     await page.keyboard.press('Escape');
     await page.evaluate(() => window.scrollTo(0, 600));
     const title = bar.locator('.tmt-ui-shell-pill-title');
@@ -342,7 +342,7 @@ for (const width of [390, 320])
     await moreAction(page).click();
     await expect(page.getByRole('menuitem', { name: /^(Pin to top|Unpin)$/ })).toBeVisible();
     await page.keyboard.press('Escape');
-    await page.screenshot({ path: capturePath(`shared-long-title-bar-${width}.png`) });
+    await reviewScreenshot(page, `shared-long-title-bar-${width}.png`);
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
     const joined = bar.locator('.tmt-ui-shell-pill-title');
     await expect(joined).toBeVisible();
@@ -389,7 +389,7 @@ for (const width of [1440, 390])
       );
       if (width === 390)
         await expect(details.locator('.page-status-projects')).toContainText('Colab');
-      await page.screenshot({ path: capturePath(`work-fields-${width}-${theme}.png`) });
+      await reviewScreenshot(page, `work-fields-${width}-${theme}.png`);
     });
 
 for (const width of [1440, 390])
@@ -398,15 +398,15 @@ for (const width of [1440, 390])
       await page.setViewportSize({ width, height: 900 });
       await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
       await mount(page);
-      await page.screenshot({ path: capturePath(`top-bar-p1-${width}-${theme}.png`) });
+      await reviewScreenshot(page, `top-bar-p1-${width}-${theme}.png`);
       if (width === 390) await moreAction(page).click();
       else await (await openDetails(page)).locator('.page-hierarchy-parent').click();
-      await page.screenshot({ path: capturePath(`top-bar-parent-menu-${width}-${theme}.png`) });
+      await reviewScreenshot(page, `top-bar-parent-menu-${width}-${theme}.png`);
       await page.keyboard.press('Escape');
       if (width === 390 || !(await page.locator('.page-status-details:visible').count()))
         await openDetails(page);
       await page.locator('.page-status-details:visible .work-toggle').click();
-      await page.screenshot({ path: capturePath(`top-bar-subpages-menu-${width}-${theme}.png`) });
+      await reviewScreenshot(page, `top-bar-subpages-menu-${width}-${theme}.png`);
     });
 
 // Filled states: long titles, a parent two levels below the top, and an archived sub-page, which
@@ -421,12 +421,10 @@ for (const width of [1440, 390])
       const title = page.locator('.page-mobile-title:visible h1');
       expect(await title.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
       expect((await bar.boundingBox())!.height).toBeLessThan(80);
-      await page.screenshot({ path: capturePath(`top-bar-filled-${width}-${theme}.png`) });
+      await reviewScreenshot(page, `top-bar-filled-${width}-${theme}.png`);
       if (width === 390) await moreAction(page).click();
       else await (await openDetails(page)).locator('.page-hierarchy-parent').click();
-      await page.screenshot({
-        path: capturePath(`top-bar-filled-parent-menu-${width}-${theme}.png`),
-      });
+      await reviewScreenshot(page, `top-bar-filled-parent-menu-${width}-${theme}.png`);
       await page.keyboard.press('Escape');
       if (!(await page.locator('.page-status-details:visible').count())) await openDetails(page);
       const subpages = page.locator('.page-status-details:visible .work-toggle');
@@ -435,9 +433,7 @@ for (const width of [1440, 390])
       const menu = page.locator('.work-body');
       await expect(menu.locator('.work-row-line')).toHaveCount(3);
       await expect(menu).not.toContainText('Release notes draft');
-      await page.screenshot({
-        path: capturePath(`top-bar-filled-subpages-menu-${width}-${theme}.png`),
-      });
+      await reviewScreenshot(page, `top-bar-filled-subpages-menu-${width}-${theme}.png`);
     });
 
 for (const width of [1440, 390])
@@ -499,18 +495,14 @@ for (const width of [1440, 390])
       // Focus brings a heading scrolled under the bar back into view; the copy then moves nothing.
       const focused = await title.boundingBox();
       if (process.env.COLAB_CAPTURE_DIR)
-        await page.screenshot({
-          path: await capturePath(`work-number-focus-${width}-${theme}.png`),
-        });
+        await reviewScreenshot(page, `work-number-focus-${width}-${theme}.png`);
       await page.keyboard.press('Enter');
       await expect(title.getByRole('status')).toHaveText('Copied');
       await expect(feedback).toHaveText('Copied');
       expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('COLAB-128');
       expect(await title.boundingBox()).toEqual(focused);
       if (process.env.COLAB_CAPTURE_DIR)
-        await page.screenshot({
-          path: await capturePath(`work-number-copied-${width}-${theme}.png`),
-        });
+        await reviewScreenshot(page, `work-number-copied-${width}-${theme}.png`);
     });
 
 // Ben's C1 and D3 (#6997): the ticket chip above the title, the page icon as a 64px tile beside both
@@ -693,9 +685,7 @@ for (const width of [1440, 390])
       await expect(
         page.getByText('Review the release and confirm the remaining work.', { exact: true }),
       ).toBeVisible();
-      await page.screenshot({
-        path: await capturePath(`7065-page-icon-${width}-${colorScheme}.png`),
-      });
+      await reviewScreenshot(page, `7065-page-icon-${width}-${colorScheme}.png`);
       const rail = page.locator('#work-page-fixture .tmt-side-rail');
       if (width === 390) await expect(rail).toBeVisible();
       await tile.click();
@@ -773,9 +763,7 @@ for (const width of [1440, 390])
         await expect(changedTile).toHaveCSS('height', size);
         await expect(changedTile).toHaveCSS('font-size', '28px');
         await expect.poll(gap).toBeCloseTo(16, 0);
-        await page.screenshot({
-          path: await capturePath(`7065-page-icon-filled-${width}-${colorScheme}.png`),
-        });
+        await reviewScreenshot(page, `7065-page-icon-filled-${width}-${colorScheme}.png`);
       }
     });
 
@@ -1000,7 +988,7 @@ test('#7570 Related keeps its ordered full list and keyboard navigation at each 
       for (const theme of ['light', 'dark'] as const) {
         await page.emulateMedia({ colorScheme: theme });
         await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
-        await page.screenshot({ path: capturePath(`7570-bar-${width}-${theme}.png`) });
+        await reviewScreenshot(page, `7570-bar-${width}-${theme}.png`);
         await more.focus();
         await page.keyboard.press('Enter');
         await expect(menu.locator('.page-hierarchy-title')).toHaveText(titles);
@@ -1018,7 +1006,7 @@ test('#7570 Related keeps its ordered full list and keyboard navigation at each 
               node.getBoundingClientRect().left >= 0,
           ),
         ).toBe(true);
-        await page.screenshot({ path: capturePath(`7570-list-${width}-${theme}.png`) });
+        await reviewScreenshot(page, `7570-list-${width}-${theme}.png`);
         await page.keyboard.press('Escape');
         await expect(more).toBeFocused();
       }
@@ -1047,11 +1035,11 @@ test('#7570 Related truncates long titles, skips archived pages and leaves no em
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 900 });
     expect(await bar.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
-    await page.screenshot({ path: capturePath(`7570-long-${width}.png`) });
+    await reviewScreenshot(page, `7570-long-${width}.png`);
   }
   await mount(page, 'empty');
   await expect(bar.getByRole('link')).toHaveAccessibleName('Remote launch Parent');
   await page.evaluate((id) => window.__workPage!.setArchived!(id, true), PAGE.launch);
   await expect(bar).toHaveCount(0);
-  await page.screenshot({ path: capturePath('7570-empty.png') });
+  await reviewScreenshot(page, '7570-empty.png');
 });
