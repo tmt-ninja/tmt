@@ -816,7 +816,7 @@ test('trusted sharing confirms narrowing, retries frozen bytes and exposes a new
 test('trusted home manages retention, archive and verified or awaiting deletion', async ({
   page,
 }, testInfo) => {
-  // Drive automatic list refreshes only in the last-page race below. Otherwise the missing
+  // Drive automatic list refreshes only in the two delete races below. Otherwise the missing
   // summaries can start a list read that uses the same surviving page as delete verification.
   const start = Date.UTC(2026, 9, 4, 12, 34, 56, 789);
   await page.clock.install({ time: start - 60_000 });
@@ -1058,6 +1058,17 @@ test('trusted home manages retention, archive and verified or awaiting deletion'
   expect(requests).toBe(3);
   const contextsBeforeDelete = contexts.length;
   await dialog.getByRole('button', { name: 'Delete page…', exact: true }).click();
+  // Hold the list's summary refresh across the POST. Verification reads its own catalog.
+  let failRefresh: (() => Promise<void>) | undefined;
+  await page.route(
+    `**${mount}api/pages`,
+    (route) => {
+      failRefresh = () => route.abort();
+    },
+    { times: 1 },
+  );
+  await page.clock.runFor(2000);
+  await expect.poll(() => !!failRefresh).toBe(true);
   await dialog.getByRole('button', { name: 'Delete page', exact: true }).click();
   await expect(dialog.getByRole('alert')).toContainText(
     'Your machine accepted the deletion, but it is not confirmed yet',
@@ -1065,6 +1076,16 @@ test('trusted home manages retention, archive and verified or awaiting deletion'
   await expect(dialog).not.toContainText('This device is not allowed to manage this page');
   expect(management.find((request) => request.operation === 'page.delete')?.pageId).toBe(pageId);
   expect(contexts.slice(contextsBeforeDelete)).toContain(other);
+  // The next successful refresh removes the archived row. Neither read may lose the acknowledgment.
+  const failed = page.waitForEvent('requestfailed', (r) => r.url().endsWith('/api/pages'));
+  await failRefresh!();
+  await failed;
+  await page.clock.runFor(2000);
+  await expect(row(pageId)).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath('manage-after-refresh.png') });
+  await expect(dialog.getByRole('alert')).toContainText(
+    'Your machine accepted the deletion, but it is not confirmed yet',
+  );
   await dialog.getByRole('button', { name: 'Check again' }).click();
   await expect(dialog.getByRole('status')).toContainText('Done.');
   await expect(dialog.getByRole('alert')).toHaveCount(0);

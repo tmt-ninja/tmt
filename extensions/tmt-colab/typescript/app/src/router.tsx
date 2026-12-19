@@ -732,6 +732,8 @@ type AppContext = {
   space?: string;
   // The short-URL history resolves a prefix against the catalog the loaders last saw.
   rememberPages?: (pages: KnownPages) => void;
+  // The displayed catalog only while this router's list owns an open Manage page dialog.
+  managedList: { current?: SpaceHome & { readAt: number } };
 };
 const pageOpenFailureTitle = (failure: { kind: 'retry' | 'large' }) =>
   failure.kind === 'retry' ? text.openFailed : text.openTooLarge;
@@ -1004,21 +1006,27 @@ const root = createRootRouteWithContext<AppContext>()({
     </>
   ),
 });
-async function loadSpaceHome({ context }: { context: AppContext }) {
+async function loadSpaceHome(context: AppContext, refreshingList: boolean) {
   // Design-system pages belong to the Design tab, not the Colab list (#5866).
   let loaded;
   try {
     loaded = await context.transport.spaceHome();
   } catch (error) {
-    if (isOrdinaryListReadFailure(error)) throw new HomeReadFailure(error);
-    throw error;
+    if (!isOrdinaryListReadFailure(error)) throw error;
+    // Replacing the list with the retry view would discard the dialog's pending acknowledgment.
+    if (refreshingList && context.managedList.current) return context.managedList.current;
+    throw new HomeReadFailure(error);
   }
   const home = withoutDesignSystems(loaded);
   context.rememberPages?.(knownPagesOf(home));
   // A quick switcher opened later shows this list at once and refreshes it. Home reads the list as
   // remembered, so a page the owner is refolding keeps its last summary there too (#7314).
   rememberPages(context.transport, context.space, home.pages);
-  return { ...home, pages: rememberedPages(context.transport, context.space) ?? home.pages };
+  return {
+    ...home,
+    pages: rememberedPages(context.transport, context.space) ?? home.pages,
+    readAt: Date.now(),
+  };
 }
 function HomePending() {
   const workView = useRouterState({
@@ -1050,7 +1058,8 @@ const work = createRoute({
   getParentRoute: () => root,
   id: '_work',
   // The same owner catalog supplies the overview, views, list and tab count.
-  loader: async (options) => ({ ...(await loadSpaceHome(options)), readAt: Date.now() }),
+  loader: ({ context, cause, location }) =>
+    loadSpaceHome(context, cause === 'stay' && isListPath(location.pathname)),
   component: WorkFrame,
   pendingComponent: HomePending,
   pendingMs: 150,
@@ -5580,7 +5589,7 @@ export function createAppRouter(
     // In the TMT app the router's paths sit under /colab/, or at the root when the shell mounted
     // this module for Design at /design/ (#5873), where its /design routes match as they are.
     ...(inShell() ? { basepath: designBase() === '/design' ? '/' : '/colab' } : {}),
-    context: { transport, space, rememberPages: (pages) => (knownPages = pages) },
+    context: { transport, space, managedList: {}, rememberPages: (pages) => (knownPages = pages) },
   });
   router.subscribe('onResolved', () => void buildWatch.check());
   return router;
