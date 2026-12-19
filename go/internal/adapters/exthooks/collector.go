@@ -19,12 +19,7 @@ type Collector struct {
 }
 
 func NewCollector(root home.Root, runner ports.Process) *Collector {
-	// Native extension_hooks.rs deliver_pending: core_executable::selected.
-	executable, err := invoke.CoreExecutable()
-	if err != nil {
-		return &Collector{}
-	}
-	return &Collector{observers: ReadObservers(root, executable), runner: runner}
+	return &Collector{observers: readObservers(root, invoke.CoreExecutable), runner: runner}
 }
 
 func (c *Collector) Context(ctx context.Context) context.Context {

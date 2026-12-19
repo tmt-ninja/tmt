@@ -59,6 +59,7 @@ func publishedReleaseSource() *release.NativeSource {
 }
 
 func (app application) runUpgrade(ctx context.Context, invocation invocation, stdout, stderr io.Writer) int {
+	invoke.PinCore()
 	if flavor.Trial {
 		return publish(stdout, stderr, bindingFailure("NATIVE_UPGRADE_TRIAL_REFUSED", install.ErrTrialInstallation.Error(), 1), invocation.json)
 	}

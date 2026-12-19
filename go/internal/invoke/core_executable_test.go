@@ -21,9 +21,33 @@ func TestCoreExecutableSelectsLikeNative(t *testing.T) {
 			t.Fatalf("inherited %q: core = %q (%v), want %q", inherited, got, err, current)
 		}
 	}
-	DeclareCore("/opt/bin/tmux-team")
-	DeclareCore("/later/tmt")
-	if got, err := CoreExecutable(); err != nil || got != "/opt/bin/tmux-team" {
-		t.Fatalf("declared core = %q (%v)", got, err)
+	calls := 0
+	active := "/opt/bin/tmux-team"
+	DeclareCore(func() string {
+		calls++
+		return active
+	})
+	DeclareCore(func() string { return "/later/tmt" })
+	if calls != 0 {
+		t.Fatal("declaration inspected the installation without a callback")
+	}
+	if got, err := CoreExecutable(); err != nil || got != active || calls != 1 {
+		t.Fatalf("first callback = %q (%v), inspections = %d", got, err, calls)
+	}
+	active = "/replacement/tmt"
+	if got, err := CoreExecutable(); err != nil || got != "/opt/bin/tmux-team" || calls != 1 {
+		t.Fatalf("declared core = %q (%v), inspections = %d", got, err, calls)
+	}
+}
+
+func TestPinCoreBeforeActivation(t *testing.T) {
+	t.Cleanup(func() { declaredCore.Store(nil) })
+	declaredCore.Store(nil)
+	active := "/opt/bin/tmt"
+	DeclareCore(func() string { return active })
+	PinCore()
+	active = "/old/release/tmt"
+	if got, err := CoreExecutable(); err != nil || got != "/opt/bin/tmt" {
+		t.Fatalf("callback after activation = %q (%v)", got, err)
 	}
 }

@@ -86,11 +86,15 @@ func (i NativeInstallation) Launcher() string {
 // active managed release's companions call its stable launcher, which
 // follows activation; an unmanaged or uncertain executable keeps its path.
 // The launcher is intentionally not resolved into a release directory.
-func CallbackExecutable(executable string) string {
-	if managed, err := InspectNativeInstallation(executable); err == nil {
-		return managed.Launcher()
+// Capture the invoking path now. The full release inspection is only needed
+// when selecting a callback, or before replacing the active release.
+func CallbackExecutable(executable string) func() string {
+	return func() string {
+		if managed, err := InspectNativeInstallation(executable); err == nil {
+			return managed.Launcher()
+		}
+		return executable
 	}
-	return executable
 }
 
 // Prefix returns the exact prefix verified by installation inspection.

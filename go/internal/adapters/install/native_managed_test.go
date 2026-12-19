@@ -245,7 +245,8 @@ func testFormerNativeLayoutInspection(t *testing.T, original nativeInstallReceip
 			if accepted {
 				want = filepath.Join(bin, "tmt")
 			}
-			if got := CallbackExecutable(executable); got != want {
+			resolve := CallbackExecutable(executable)
+			if got := resolve(); got != want {
 				t.Fatalf("callback executable = %q, want %q", got, want)
 			}
 			path, digest, err := ReadActiveNativeCompanion(executable, "tmt-driver-herdr")

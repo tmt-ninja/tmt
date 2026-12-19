@@ -15,6 +15,14 @@ import (
 func TestObserversFenceUnchangedExecutableAndShareNativeBudget(t *testing.T) {
 	root, probe, bin := updateFixture(t)
 	core := filepath.Join(bin, "core")
+	resolutions := 0
+	resolve := func() (string, error) {
+		resolutions++
+		return core, nil
+	}
+	if readObservers(root, resolve).Enabled() || resolutions != 0 {
+		t.Fatal("resolved a callback without lifecycle consent")
+	}
 	for _, name := range []string{"a", "b", "c", "d"} {
 		file := filepath.Join(bin, "tmt-"+name)
 		if err := os.WriteFile(file, []byte("fixture"), 0700); err != nil {
@@ -24,8 +32,8 @@ func TestObserversFenceUnchangedExecutableAndShareNativeBudget(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	observers := ReadObservers(root, core)
-	if !observers.Enabled() {
+	observers := readObservers(root, resolve)
+	if !observers.Enabled() || resolutions != 1 {
 		t.Fatal("lifecycle observation disabled")
 	}
 	if err := os.Chmod(filepath.Join(bin, "tmt-a"), 0777); err != nil {
@@ -64,8 +72,8 @@ func TestObserversFenceUnchangedExecutableAndShareNativeBudget(t *testing.T) {
 		t.Fatalf("observers ran %q", called)
 	}
 	t.Setenv(deliveryMarker, "")
-	nested := ReadObservers(root, core)
-	if nested.Enabled() {
+	nested := readObservers(root, resolve)
+	if nested.Enabled() || resolutions != 1 {
 		t.Fatal("present delivery marker with empty value allowed recursive observation")
 	}
 	nested.Deliver(t.Context(), probeRunner(func(context.Context, ports.ProcessSpec) (ports.Bounded, error) {

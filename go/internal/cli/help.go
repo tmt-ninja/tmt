@@ -4,7 +4,8 @@ import (
 	"cmp"
 	"context"
 	_ "embed"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
 	"io"
 	"maps"
@@ -30,8 +31,7 @@ import (
 //go:embed help_native.json
 var nativeHelpJSON []byte
 
-// helpPages decodes the embedded native help once, on first use: a command
-// that renders no help (--version, whoami, api) never pays for it.
+// Help rendering and subcommand validation share the embedded usage text.
 var helpPages = sync.OnceValue(loadHelpPages)
 
 var helpStyleCodes = strings.NewReplacer("\x1b[0m", "", "\x1b[1m", "", "\x1b[2m", "")
@@ -41,6 +41,10 @@ func loadHelpPages() map[string]string {
 	var pages map[string]string
 	if err := json.Unmarshal(nativeHelpJSON, &pages); err != nil {
 		panic(err)
+	}
+	// The shipped CLI already has the name captured in every page.
+	if grammar.name == "tmt" {
+		return pages
 	}
 	for path, page := range pages {
 		var text strings.Builder
@@ -63,8 +67,11 @@ func loadHelpPages() map[string]string {
 // helpTopicPaths are the help pages' command paths, sorted. Completing the
 // grammar needs only these, not the pages' rewritten text.
 func helpTopicPaths() []string {
-	var pages map[string]json.RawMessage
-	if err := json.Unmarshal(nativeHelpJSON, &pages); err != nil {
+	var pages map[string]struct{}
+	skipPage := json.UnmarshalFromFunc(func(dec *jsontext.Decoder, _ *struct{}) error {
+		return dec.SkipValue()
+	})
+	if err := json.Unmarshal(nativeHelpJSON, &pages, json.WithUnmarshalers(skipPage)); err != nil {
 		panic(err)
 	}
 	return slices.Sorted(maps.Keys(pages))

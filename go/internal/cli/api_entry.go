@@ -126,6 +126,7 @@ func (app application) runAPI(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "error: api --session requires redirected stdout")
 			return 1
 		}
+		invoke.PinCore()
 		status, err = server.ServeSession(app.stdin, file)
 	} else {
 		status, err = server.ServeOnce(app.stdin, stdout)
