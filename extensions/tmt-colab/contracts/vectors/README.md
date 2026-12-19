@@ -55,7 +55,7 @@ trimmed-line rule (white space and the byte order mark at either end), control c
 exact member sets, and the page revision token (version prefix, 64 lowercase hex digits). Uniqueness of a name in a space
 is not a property of one value and appears in none.
 
-`attachment-reference.py` independently frames descriptors/manifests, freezes
+`attachment-reference.py` independently frames descriptors, freezes
 strict selectors/creation-publication records and seals asset envelopes with
 Python cryptography over public RFC8032 fixture keys. Namespace and page-revision
 known answers include empty, own-only and paired-checkpoint/tail positions; these
@@ -86,7 +86,7 @@ records provenance and bounded conclusions.
 `model-reference.py` independently implements RFC5869 and LP framing with Python
 stdlib; Python cryptography supplies AES-GCM and Ed25519. It imports no Rust or
 browser implementation. `model-v1.json` freezes the new namespace header and cut,
-sign-in proof/possession, management digest, ciphertext and envelope hash. Python
+management digest, ciphertext and envelope hash. Python
 is needed only for deliberate regeneration/checking; ordinary Rust tests need no
 Python dependency. A different Python/OpenSSL crypto implementation provides
 independent known answers, not proof of universal curve/renderer behavior.

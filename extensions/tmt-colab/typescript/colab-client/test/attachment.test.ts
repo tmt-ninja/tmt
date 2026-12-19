@@ -7,7 +7,7 @@ const corpus = JSON.parse(
 const bytes = (value: string) => binary(value, 1024 * 1024);
 const hex = (value: Uint8Array) =>
   Array.from(value, (b) => b.toString(16).padStart(2, '0')).join('');
-it('admits the same independent descriptor/manifest/asset corpus as Rust', async () => {
+it('admits the same independent descriptor/asset corpus as Go', async () => {
   for (const c of corpus.cases) {
     if (c.operation === 'document' || c.operation === 'comment') continue;
     let accepted = false;
@@ -20,12 +20,6 @@ it('admits the same independent descriptor/manifest/asset corpus as Rust', async
       } else if (c.operation === 'selector') {
         const selector = a.decodeAttachmentSelector(text(c.input));
         if (c.admit) expect(JSON.stringify(selector)).toBe(c.canonical);
-      } else if (c.operation === 'manifest') {
-        const manifest = a.decodeAttachmentManifest(text(c.input));
-        if (c.inputBytes) {
-          expect(equal(a.attachmentManifestInput(manifest), bytes(c.inputBytes))).toBe(true);
-          expect(hex(await a.attachmentManifestHash(manifest))).toBe(c.hash);
-        }
       } else {
         const d = a.decodeAttachment(text(c.input));
         if (c.operation === 'open') {

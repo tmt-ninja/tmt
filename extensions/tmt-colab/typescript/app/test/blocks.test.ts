@@ -7,7 +7,7 @@ import { autolinks, richFromRuns, validateBlocks, type Mark } from '../src/block
 import { inlineMarkdown } from '../src/block-markdown.js';
 import { mockupScreens, mockupThemed } from '../src/block-parts.js';
 import type { BlockRecord } from '../src/block-model.js';
-import { validateProjection, type DecoderCommand } from '../src/fold-protocol.js';
+import { validateProjection, type FoldCommand } from '../src/fold-protocol.js';
 
 const page = (blocks: unknown) => ({
   source: '',
@@ -97,7 +97,7 @@ it('the actual Worker accepts and refuses the metadata of a page of blocks as th
     vi.resetModules();
     const surface = {
       onmessage: null as unknown as (event: {
-        data: { id: number; command: DecoderCommand };
+        data: { id: number; command: FoldCommand };
       }) => Promise<void>,
       postMessage: vi.fn(),
     };
@@ -173,14 +173,14 @@ it('the actual Worker projects a page of blocks from nested Yjs types and refuse
     vi.resetModules();
     const surface = {
       onmessage: null as unknown as (event: {
-        data: { id: number; command: DecoderCommand };
+        data: { id: number; command: FoldCommand };
       }) => Promise<void>,
       postMessage: vi.fn(),
     };
     vi.stubGlobal('self', surface);
     await import('../src/fold.worker.js');
     let request = 0;
-    return async (command: DecoderCommand) => {
+    return async (command: FoldCommand) => {
       surface.postMessage.mockClear();
       await surface.onmessage({ data: { id: ++request, command } });
       return surface.postMessage.mock.calls[0][0];

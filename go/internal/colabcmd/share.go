@@ -32,7 +32,7 @@ func (c *command) share(ctx context.Context, args []string) error {
 		}
 		key, value, joined := strings.Cut(arg, "=")
 		switch key {
-		case "--operation-id", "--expected-revision", "--sign-key", "--enc-key", "--role", "--link-id", "--seed-file":
+		case "--operation-id", "--expected-revision", "--role", "--link-id", "--seed-file":
 		default:
 			return errInputInvalid
 		}
@@ -52,15 +52,6 @@ func (c *command) share(ctx context.Context, args []string) error {
 		return errInputInvalid
 	}
 	args = words
-	if len(args) > 0 && args[0] == "member" {
-		if flags["--role"] != "" || flags["--seed-file"] != "" || flags["--link-id"] != "" {
-			return errInputInvalid
-		}
-		return c.shareMember(ctx, args, flags, yes >= 0)
-	}
-	if flags["--sign-key"] != "" || flags["--enc-key"] != "" {
-		return errInputInvalid
-	}
 	if len(args) > 0 && args[0] == "link" {
 		return c.shareLink(ctx, args[1:], flags, yes >= 0)
 	}
@@ -143,8 +134,8 @@ func (c *command) submitTransition(ctx context.Context, m serve.Management, desc
 	hash, ok := colabmodel.Binary(ack.MembershipHead.StatementHash, 32)
 	before, valid := colabmodel.Decimal(m.Revision, false)
 	after, next := colabmodel.Decimal(ack.MembershipHead.Revision, false)
-	// Member changes and audience reductions can also advance page epochs.
-	rotates := m.Operation == "page.share" || m.Operation == "member.add" || m.Operation == "member.remove"
+	// A sharing change can also advance page epochs.
+	rotates := m.Operation == "page.share"
 	if !ok || len(hash) != 32 || !valid || !next || after <= before || !rotates && after != before+1 {
 		return errors.New("COLAB_OUTCOME_UNKNOWN")
 	}
@@ -450,94 +441,6 @@ var storageMessages = map[string]string{
 	"pending":     "… File data will be freed when Remote reconnects.",
 	"unsupported": "! File data not freed.",
 	"unknown":     "! File data not confirmed freed. Colab checks again when Remote reconnects.",
-}
-
-// shareMember uses the complete signed assignment for an existing member.
-// The page operand selects the grant, never a subset of the affected pages.
-func (c *command) shareMember(ctx context.Context, words []string, flags map[string]string, yes bool) error {
-	if len(words) < 4 || words[0] != "member" {
-		return errInputInvalid
-	}
-	action, selector, member := words[1], words[2], words[3]
-	op, revision := flags["--operation-id"], flags["--expected-revision"]
-	if !colabmodel.ValidGeneratedID(member) {
-		return errInputInvalid
-	}
-	if op == "" {
-		op = newID()
-	}
-	var role string
-	switch action {
-	case "role", "add":
-		if len(words) != 5 || colabstore.MemberRoleRank(words[4]) == 0 {
-			return errInputInvalid
-		}
-		role = words[4]
-	case "remove":
-		if len(words) != 4 {
-			return errInputInvalid
-		}
-	default:
-		return errInputInvalid
-	}
-	if action != "add" && (flags["--enc-key"] != "" || flags["--sign-key"] != "") {
-		return errInputInvalid
-	}
-	var m serve.Management
-	err := serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
-		cat, err := o.Store.Catalog(ctx, o.Key)
-		if err != nil {
-			return err
-		}
-		id, err := resolvePage(cat, selector)
-		if err != nil {
-			return err
-		}
-		if revision == "" {
-			revision = cat.Revision
-		}
-		payload := object{"memberId": member}
-		if role != "" {
-			payload["role"] = role
-		}
-		confirm := action == "add"
-		if action == "add" {
-			payload["signKey"], payload["encKey"], payload["pages"] = flags["--sign-key"], flags["--enc-key"], []string{id}
-		} else {
-			snap, err := o.Store.Snapshot(ctx, o.Key, id)
-			if err != nil {
-				return err
-			}
-			if snap.Authority.PublicationHead().Revision != cat.Revision {
-				return colabstore.ErrConflict
-			}
-			grant, ok := snap.Authority.Principal("member", member)
-			if !ok || !slices.Contains(grant.Pages, id) {
-				return errors.New("COLAB_PAGE_NOT_FOUND")
-			}
-			payload["pages"] = grant.Pages
-			confirm = colabstore.MemberRoleRank(role) > colabstore.MemberRoleRank(grant.Role)
-		}
-		raw, err := json.Marshal(payload)
-		if err != nil {
-			return err
-		}
-		if action == "add" {
-			enc, ok := colabmodel.Binary(flags["--enc-key"], 32)
-			if _, err := colabmodel.DecodeStatementPayload("member.add", raw); err != nil || !ok || len(enc) != 32 || [32]byte(enc) == [32]byte{} {
-				return errInputInvalid
-			}
-		}
-		if confirm && !yes {
-			return errors.New("COLAB_CONFIRMATION_REQUIRED")
-		}
-		m = serve.Management{Space: cat.Space, Page: id, Operation: "member." + action, ID: op, Revision: revision, Payload: base64.RawURLEncoding.EncodeToString(raw)}
-		return nil
-	})
-	if err != nil {
-		return err
-	}
-	return c.submitTransition(ctx, m, strings.TrimSpace("member "+action+" "+member+" "+role))
 }
 
 // linkSeed accepts only a canonical 32-byte value.

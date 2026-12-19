@@ -63,7 +63,7 @@ The [renderer contract](../../../../extensions/tmt-colab/contracts/colab-v1.md#r
 owns direct internal activation versus confirmed external/fallback behavior. ReaderApp reuses the
 confirmation owner without receiving same-space app-navigation authority.
 
-Attachment descriptor/manifest/selector/publication syntax and asset verification
+Attachment descriptor/selector/publication syntax and asset verification
 live in the native model and client `attachment.ts`, reusing existing crypto.
 [attachment-v1](../../../../extensions/tmt-colab/contracts/attachment-v1.md) owns the bytes.
 The app's `FilesSurface` (`files-panel.tsx`) owns the Files drawer and its sibling
@@ -672,7 +672,7 @@ group and socket after stop.
   (`Engine::set_projects` / `manage_project` -> `Store::project_transaction`, no head change, no
   receipt, last writer wins, all-or-none per request), and `page_list()` serves them as `projects`
   per entry and at the top level of `/api/pages` and the CLI catalog. They are never a log
-  statement, so a project change never contends with sharing or member changes. `delete_page_data`
+  statement, so a project change never contends with sharing changes. `delete_page_data`
   removes a page's assignments (the project stays); an open page is one that still has its epoch
   secrets.
 - Page summaries (comment count, pending-item count, the creator, the page's own
@@ -778,7 +778,7 @@ group and socket after stop.
 - The serve management handler holds strict DTOs and device-signature admission and adapts to the
   engine; it never writes authority tables or chooses baselines, cuts, wraps or epoch
   keys. The Go CLI is root-local:
-  `ls`, `show`, `open`, `share mode/link/member/history`, `retention`, `archive`, `delete` and
+  `ls`, `show`, `open`, `share mode/link/history`, `retention`, `archive`, `delete` and
   `project`; `ls --project` filters the owner catalog.
 
 ## The page list (space home)
@@ -969,7 +969,7 @@ missing/deleted prefixes refuse without changing state. Other ID operands stay s
 only for title misses. It omits layout fields; `show` retains full title/content/layout inspection.
 Its work/parent display uses only current `work_index::cached` entries, without a second fold or
 index write; work admission and explicit work reads retain their existing scan path.
-Member removal/role changes capture complete verified assignments, and deletion requires `--yes`.
+Link removal and Reset capture complete verified assignments. Deletion requires `--yes`.
 Explicit frozen delete retries bypass only the missing catalog view so the engine
 can replay the retained receipt. Retention reads use verified policy without a decoder.
 It uses the private socket IPC when `serve`
@@ -1150,8 +1150,11 @@ controls, and the shared readers keep `ShellNotice`.
   current registration. Views and prepared requests retain their originating client;
   session replacement refuses old mutations, while acknowledgment verification is
   read-only under the new registration. It never opens another Remote session.
-- `share-dialog.tsx` supplies the trusted modal for share/member/link/history and
-  retention/archive/delete controls. Unexpected failures retain a bounded, redacted
+- `share-dialog.tsx` supplies the trusted modal for share/link/history and
+  retention/archive/delete controls. Private access is “Only me”. The owner pairs
+  devices through Remote and shares with others by link. Keep signed member statements
+  readable for owner bootstrap and historical grants, roles and revocations.
+  Unexpected failures retain a bounded, redacted
   name/message cause and report it once without changing the displayed error code.
   `router.tsx` supplies active/archived home
   filtering and refresh after changes. Archive commits end only that page's sync peers

@@ -429,3 +429,18 @@ IDs are never reused. A removed case leaves a gap.
      each trace from the first key to the last.
 - **Expected:** Every draft matches the sentence exactly. Focus stays in Chat as the comments
   settle. Each typing interval has at most two long tasks over 50 ms.
+
+## Sharing
+
+### QA-033 Narrow a shared page to Only me
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. As the paired owner, open Manage on a private page at desktop and phone widths.
+  2. Allow link access, create a Read link and open it in a separate browser profile.
+  3. Choose Only me, cancel the confirmation and check the reader. Then confirm the change.
+  4. Edit the page and reload both profiles.
+- **Expected:** Manage offers link permissions without asking for a member ID or public keys.
+  Cancelling keeps the link live. Confirming stops link access. The owner sees the edit and the old
+  link cannot read it.

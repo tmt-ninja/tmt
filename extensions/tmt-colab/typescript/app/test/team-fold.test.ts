@@ -1,6 +1,6 @@
 import * as Y from 'yjs';
 import { afterEach, expect, it, vi } from 'vite-plus/test';
-import type { DecoderCommand } from '../src/fold-protocol.js';
+import type { FoldCommand } from '../src/fold-protocol.js';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -20,7 +20,7 @@ it('the actual Worker reads a Work page team, and refuses one that is not a team
     vi.resetModules();
     const surface = {
       onmessage: null as unknown as (event: {
-        data: { id: number; command: DecoderCommand };
+        data: { id: number; command: FoldCommand };
       }) => Promise<void>,
       postMessage: vi.fn(),
     };
@@ -53,7 +53,7 @@ it('the actual Worker reads the agent an agent page is bound to, and refuses a m
     vi.resetModules();
     const surface = {
       onmessage: null as unknown as (event: {
-        data: { id: number; command: DecoderCommand };
+        data: { id: number; command: FoldCommand };
       }) => Promise<void>,
       postMessage: vi.fn(),
     };

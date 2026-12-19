@@ -1,8 +1,6 @@
 package page
 
 import (
-	"crypto/ecdh"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -65,13 +63,6 @@ func TestEveryRotationCarriesABlockPageOverOneUpdate(t *testing.T) {
 		}
 		return n
 	}
-	member := func(t *testing.T, f *fixture) {
-		t.Helper()
-		enc, err := ecdh.X25519().GenerateKey(rand.Reader)
-		check(t, err)
-		_, err = f.ChangeMember(t.Context(), id(200), revision(t, f), colabstore.MemberChange{Operation: "member.add", ID: id(70), Role: "viewer", Sign: colabmodel.SigningPublicKey([32]byte{70}), Enc: [32]byte(enc.PublicKey().Bytes()), Pages: []string{id(1)}}, rotatedAt)
-		check(t, err)
-	}
 	link := func(t *testing.T, f *fixture) {
 		t.Helper()
 		_, err := f.Transition(t.Context(), f.read(t), id(201), "page.share", Object{"mode": "link"}, nil)
@@ -100,10 +91,6 @@ func TestEveryRotationCarriesABlockPageOverOneUpdate(t *testing.T) {
 		}, false},
 		{"link removed", link, func(t *testing.T, f *fixture, _ *View) error {
 			_, err := f.ChangeLink(t.Context(), id(210), revision(t, f), id(71), nil, rotatedAt)
-			return err
-		}, false},
-		{"member removed", member, func(t *testing.T, f *fixture, _ *View) error {
-			_, err := f.ChangeMember(t.Context(), id(210), revision(t, f), colabstore.MemberChange{Operation: "member.remove", ID: id(70), Pages: []string{id(1)}}, rotatedAt)
 			return err
 		}, false},
 		{"device revoked", nil, func(t *testing.T, f *fixture, _ *View) error {

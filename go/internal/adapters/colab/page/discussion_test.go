@@ -295,7 +295,9 @@ func TestAuthenticatedFoldVectors(t *testing.T) {
 			check(t, err)
 			genesis, err := first.VerifyNext(v.SpaceID, owner, nil)
 			check(t, err)
-			a, err := colabmodel.FoldLog(v.SpaceID, v.PageID, owner, genesis.Head.OwnerMember, log)
+			verified, err := colabmodel.VerifyLog(v.SpaceID, owner, genesis.Head.OwnerMember, log)
+			check(t, err)
+			a, err := verified.Fold(v.PageID)
 			check(t, err)
 			a.Policy.Epoch = integer(v.Epoch)
 			p := &colabstore.PageSnapshot{Authority: a, Devices: devices, Secret: [32]byte(decode(v.EpochSecret)), Streams: map[string]*colabstore.PageStream{}}

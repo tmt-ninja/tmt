@@ -3,15 +3,8 @@ import { afterEach, expect, it, vi } from 'vite-plus/test';
 import * as Y from 'yjs';
 import { binary, digest, frame, text } from '@tmt/colab-client';
 import { UPDATE_BYTES } from '../src/fold-protocol.js';
-import type {
-  FoldCommand,
-  FoldResult,
-  DecoderCommand,
-  PrepareContentCommand,
-  ContentPreparation,
-  ContentSnapshot,
-} from '../src/fold-protocol.js';
-import { contentBase, updatesOf } from './content-base.js';
+import type { FoldCommand, FoldResult } from '../src/fold-protocol.js';
+import { pageUpdate } from './update-fixtures.js';
 const v = JSON.parse(
   readFileSync(new URL('../../../contracts/vectors/own-v1.json', import.meta.url), 'utf8'),
 );
@@ -84,7 +77,7 @@ it('uses the shared metadata grammar and refuses replacement or removal of termi
 afterEach(() => vi.unstubAllGlobals());
 async function worker() {
   vi.resetModules();
-  let result: (FoldResult | ContentPreparation) & { error?: string };
+  let result: FoldResult & { error?: string };
   const host = {
     onmessage: null as unknown as (event: unknown) => Promise<void>,
     postMessage(value: typeof result) {
@@ -94,13 +87,10 @@ async function worker() {
   vi.stubGlobal('self', host);
   await import('../src/fold.worker.js');
   let id = 0;
-  return (async (command: DecoderCommand) => {
+  return async (command: FoldCommand) => {
     await host.onmessage({ data: { id: ++id, command } });
     if (result.error) throw new Error(result.error);
     return result;
-  }) as {
-    (command: FoldCommand): Promise<FoldResult>;
-    (command: PrepareContentCommand): Promise<ContentPreparation>;
   };
 }
 it('matches native raw own projections and isolates colliding keys and client IDs by writer', async () => {
@@ -121,12 +111,7 @@ it('matches native raw own projections and isolates colliding keys and client ID
   expect(final.own[a]).toEqual(v.expected);
   expect(final.own[b]).toEqual(v.expectedPrefix);
   expect(final.source).toBe('');
-  const edit = await run({
-    type: 'prepare-content',
-    source: 'content only',
-    base: contentBase(final),
-  });
-  const content = await run({ type: 'apply', updates: updatesOf(edit) });
+  const content = await run({ type: 'apply', updates: [pageUpdate('content only')] });
   expect(content.source).toBe('content only');
   expect(content.own).toEqual(final.own);
 });
@@ -135,15 +120,10 @@ it('checks do not commit own drafts and failed combined candidates change no com
   await run({ type: 'check', updates: [], own: [{ writer: a, update: bytes(v.checkpoint) }] });
   const unchanged = await run({ type: 'apply', updates: [] });
   expect(unchanged.own).toEqual({});
-  const edit = await run({
-    type: 'prepare-content',
-    source: 'must not commit',
-    base: contentBase(unchanged),
-  });
   await expect(
     run({
       type: 'apply',
-      updates: updatesOf(edit),
+      updates: [pageUpdate('must not commit')],
       own: [{ writer: a, update: bytes(v.negative[0].update) }],
     }),
   ).rejects.toThrow();
@@ -440,139 +420,11 @@ it('flags an update that sets an own key already holding a different value, whic
   }
 });
 
-function snapshot(value: FoldResult): ContentSnapshot {
-  const { source, title, publisherAgent, creationRecipient, own } = value;
-  return {
-    source,
-    title,
-    ...(publisherAgent === undefined ? {} : { publisherAgent }),
-    ...(Object.hasOwn(value, 'creationRecipient') ? { creationRecipient } : {}),
-    own,
-  };
-}
-it('prepares a full 1.5 MiB causal replacement, preserves foreign structs and never commits the draft', async () => {
-  const run = await worker();
-  const author = new Y.Doc({ guid: 'author' });
-  author.clientID = 123;
-  author.getText('html').insert(0, 'A'.repeat(1.5 * 1024 * 1024));
-  author.getMap('meta').set('title', 'Keep title');
-  author.getMap('meta').set('publisherAgent', 'Keep publisher');
-  const baseline = Y.encodeStateAsUpdate(author);
-  const foreign = new Y.Doc();
-  foreign.clientID = 456;
-  Y.applyUpdate(foreign, baseline);
-  const vector = Y.encodeStateVector(foreign);
-  foreign.getText('html').insert(foreign.getText('html').length, '<p>foreign</p>');
-  const admitted = Y.encodeStateAsUpdate(foreign, vector);
-  const before = snapshot(
-    await run({
-      type: 'apply',
-      updates: [baseline, admitted],
-      own: [{ writer: a, update: bytes(v.checkpoint) }],
-    }),
-  );
-  const next = 'B'.repeat(1.5 * 1024 * 1024);
-  const prepared = await run({ type: 'prepare-content', source: next, base: before });
-  expect(prepared.kind).toBe('updates');
-  if (prepared.kind !== 'updates') throw new Error('Expected full replacement');
-  expect(prepared.updates.length).toBeGreaterThan(1);
-  expect(prepared.updates.every((u) => u.length <= 256 * 1024)).toBe(true);
-  expect(prepared.updates.reduce((n, u) => n + u.length, 0)).toBeLessThanOrEqual(4 * 1024 * 1024);
-  const replay = new Y.Doc();
-  Y.applyUpdate(replay, baseline);
-  Y.applyUpdate(replay, admitted);
-  const foreignClock = Y.decodeStateVector(Y.encodeStateVector(replay)).get(456);
-  for (const update of prepared.updates) {
-    Y.applyUpdate(replay, update);
-    expect(replay.store.pendingStructs).toBeNull();
-    expect(replay.store.pendingDs).toBeNull();
-  }
-  expect(replay.getText('html').toString()).toBe(next);
-  expect(replay.getMap('meta').toJSON()).toEqual({
-    title: 'Keep title',
-    publisherAgent: 'Keep publisher',
-  });
-  expect(Y.decodeStateVector(Y.encodeStateVector(replay)).get(456)).toBe(foreignClock);
-  expect(snapshot(await run({ type: 'apply', updates: [] }))).toEqual(before);
-  const laterVector = Y.encodeStateVector(foreign);
-  foreign.getText('html').insert(foreign.getText('html').length, '<p>later foreign</p>');
-  const later = await run({
-    type: 'apply',
-    updates: [Y.encodeStateAsUpdate(foreign, laterVector)],
-  });
-  expect(later.source).toBe(before.source + '<p>later foreign</p>');
-  expect(later.source).not.toContain('BBBB');
-  author.destroy();
-  foreign.destroy();
-  replay.destroy();
-});
-it('prepares Unicode boundary changes, pure deletion, empty and explicit no-op without publishing', async () => {
-  for (const [old, source] of [
-    ['start 😀 middle 🐈 end', 'START 😀 middle 🐈 end'],
-    ['start 😀 middle 🐈 end', 'start 😀 MIDDLE 🐈 end'],
-    ['start 😀 middle 🐈 end', 'start 😀 middle 🐈 END'],
-    ['x😀end', 'x😁end'],
-    ['old', 'é'.repeat(96 * 1024 - 1) + '🌍漢字' + '界'.repeat(80_000)],
-    ['delete me', ''],
-    ['', ''],
-    ['same 🐈', 'same 🐈'],
-  ]) {
-    const run = await worker();
-    const doc = new Y.Doc();
-    doc.getText('html').insert(0, old);
-    doc.getMap('meta').set('title', 'T');
-    const baseline = Y.encodeStateAsUpdate(doc);
-    const before = snapshot(await run({ type: 'apply', updates: [baseline] }));
-    const made = await run({ type: 'prepare-content', source, base: before });
-    expect(made.kind).toBe(source === old ? 'noop' : 'updates');
-    if (made.kind === 'updates') {
-      for (const update of made.updates) Y.applyUpdate(doc, update);
-      expect(doc.getText('html').toString()).toBe(source);
-      expect(doc.store.pendingStructs).toBeNull();
-      expect(doc.store.pendingDs).toBeNull();
-    }
-    expect(made.projection).toEqual({ ...before, source });
-    expect(snapshot(await run({ type: 'apply', updates: [] }))).toEqual(before);
-    await expect(
-      run({ type: 'prepare-content', source: 'bad', base: { ...before, title: 'wrong' } }),
-    ).rejects.toThrow();
-    expect(snapshot(await run({ type: 'apply', updates: [] }))).toEqual(before);
-    doc.destroy();
-  }
-});
-
-it('Worker replay rejects unordered, unresolved and incomplete causal deltas with a positive control', async () => {
-  await worker();
-  const { replayContent } = await import('../src/fold.worker.js');
-  const base = new Y.Doc();
-  base.clientID = 123;
-  base.getText('html').insert(0, 'old');
-  base.getMap('meta').set('title', 'T');
-  const candidate = new Y.Doc();
-  candidate.clientID = 456;
-  Y.applyUpdate(candidate, Y.encodeStateAsUpdate(base));
-  const updates: Uint8Array[] = [];
-  candidate.on('update', (bytes: Uint8Array) => updates.push(bytes));
-  candidate.transact(() => {
-    candidate.getText('html').delete(0, 3);
-    candidate.getText('html').insert(0, 'A');
-  });
-  candidate.getText('html').insert(1, 'B');
-  const expected = { source: 'AB', title: 'T' };
-  expect(() => replayContent(base, updates, expected)).not.toThrow();
-  expect(() => replayContent(base, [...updates].reverse(), expected)).toThrow();
-  expect(() => replayContent(base, [updates[1]], expected)).toThrow();
-  expect(() => replayContent(base, [updates[0]], expected)).toThrow();
-  expect(base.getText('html').toString()).toBe('old');
-  base.destroy();
-  candidate.destroy();
-});
-
 const creationPreference = {
   machineId: '40000000-0000-4000-8000-000000000001',
   agentId: '50000000-0000-1000-8000-000000000001',
 };
-it('causal Worker preparation preserves creation preference or true absence without committing', async () => {
+it('Worker check preserves creation preference or true absence without committing', async () => {
   for (const preference of [undefined, creationPreference]) {
     const run = await worker();
     const doc = new Y.Doc();
@@ -580,106 +432,24 @@ it('causal Worker preparation preserves creation preference or true absence with
       doc.getText('html').insert(0, 'old');
       doc.getMap('meta').set('title', 'T');
       if (preference) doc.getMap('meta').set('creationRecipient', preference);
-      const admitted = await run({ type: 'apply', updates: [Y.encodeStateAsUpdate(doc)] });
-      const before = snapshot(admitted);
-      for (const source of ['old', 'new']) {
-        const made = await run({ type: 'prepare-content', source, base: before });
-        expect(made.projection).toEqual({ ...before, source });
-        expect(Object.hasOwn(made.projection, 'creationRecipient')).toBe(!!preference);
-        if (made.kind === 'updates') {
-          const replay = new Y.Doc();
-          try {
-            Y.applyUpdate(replay, Y.encodeStateAsUpdate(doc));
-            for (const bytes of made.updates) Y.applyUpdate(replay, bytes);
-            expect(replay.getText('html').toString()).toBe('new');
-            expect(replay.getMap('meta').has('creationRecipient')).toBe(!!preference);
-            expect(replay.getMap('meta').get('creationRecipient')).toEqual(preference);
-          } finally {
-            replay.destroy();
-          }
-        }
-        const unchanged = snapshot(await run({ type: 'apply', updates: [] }));
-        expect(unchanged).toEqual(before);
-      }
+      const seed = Y.encodeStateAsUpdate(doc);
+      const admitted = await run({ type: 'apply', updates: [seed] });
+      const checked = await run({ type: 'check', updates: [pageUpdate('new', seed)] });
+      expect(checked.source).toBe('new');
+      expect(checked.creationRecipient).toEqual(preference);
+      expect(Object.hasOwn(checked, 'creationRecipient')).toBe(!!preference);
+      const committed = await run({ type: 'apply', updates: [] });
+      expect(committed.source).toBe(admitted.source);
+      expect(committed.title).toBe(admitted.title);
+      expect(committed.own).toEqual(admitted.own);
+      expect(committed.creationRecipient).toEqual(admitted.creationRecipient);
+      expect(Object.hasOwn(committed, 'creationRecipient')).toBe(!!preference);
     } finally {
       doc.destroy();
     }
   }
 });
-it('Worker preparation rejects missing or mismatched admitted creation preference members', async () => {
-  const run = await worker();
-  const doc = new Y.Doc();
-  try {
-    doc.getText('html').insert(0, 'old');
-    doc.getMap('meta').set('creationRecipient', creationPreference);
-    const before = snapshot(await run({ type: 'apply', updates: [Y.encodeStateAsUpdate(doc)] }));
-    const { creationRecipient: _preference, ...absent } = before;
-    for (const base of [
-      absent,
-      {
-        ...before,
-        creationRecipient: {
-          ...creationPreference,
-          machineId: '40000000-0000-4000-8000-000000000002',
-        },
-      },
-      {
-        ...before,
-        creationRecipient: {
-          ...creationPreference,
-          agentId: '50000000-0000-1000-8000-000000000002',
-        },
-      },
-      { ...before, creationRecipient: undefined },
-    ]) {
-      await expect(run({ type: 'prepare-content', source: 'new', base })).rejects.toThrow();
-    }
-    const unchanged = snapshot(await run({ type: 'apply', updates: [] }));
-    expect(unchanged).toEqual(before);
-  } finally {
-    doc.destroy();
-  }
-});
-it('Worker causal replay compares creation preference presence and both members', async () => {
-  await worker();
-  const { replayContent } = await import('../src/fold.worker.js');
-  const doc = new Y.Doc();
-  const candidate = new Y.Doc();
-  try {
-    doc.getText('html').insert(0, 'old');
-    doc.getMap('meta').set('creationRecipient', creationPreference);
-    Y.applyUpdate(candidate, Y.encodeStateAsUpdate(doc));
-    const vector = Y.encodeStateVector(candidate);
-    candidate.getText('html').insert(0, 'new ');
-    const updates = [Y.encodeStateAsUpdate(candidate, vector)];
-    const expected = { source: 'new old', title: '', creationRecipient: creationPreference };
-    expect(() => replayContent(doc, updates, expected)).not.toThrow();
-    for (const projection of [
-      { source: 'new old', title: '' },
-      {
-        ...expected,
-        creationRecipient: {
-          ...creationPreference,
-          machineId: '40000000-0000-4000-8000-000000000002',
-        },
-      },
-      {
-        ...expected,
-        creationRecipient: {
-          ...creationPreference,
-          agentId: '50000000-0000-1000-8000-000000000002',
-        },
-      },
-      { ...expected, creationRecipient: undefined },
-    ])
-      expect(() => replayContent(doc, updates, projection)).toThrow();
-    expect(doc.getText('html').toString()).toBe('old');
-  } finally {
-    doc.destroy();
-    candidate.destroy();
-  }
-});
-it('preserves attachment descriptors through source preparation and checkpoints without binaries', async () => {
+it('preserves attachment descriptors through source changes and checkpoints without binaries', async () => {
   const corpus = JSON.parse(
     readFileSync(new URL('../../../contracts/vectors/attachment-v1.json', import.meta.url), 'utf8'),
   );
@@ -691,15 +461,11 @@ it('preserves attachment descriptors through source preparation and checkpoints 
   const run = await worker();
   const initial = await run({ type: 'apply', updates: [Y.encodeStateAsUpdate(doc)] });
   expect(initial.attachments).toEqual(projection.meta.attachments);
-  const base = contentBase(initial);
-  const changed = await run({ type: 'prepare-content', base, source: 'changed source' });
-  expect(changed.projection.attachments).toEqual(initial.attachments);
-  await expect(
-    run({ type: 'prepare-content', base: { ...base, attachments: [] }, source: 'changed source' }),
-  ).rejects.toThrow();
-  const committed = await run({ type: 'apply', updates: updatesOf(changed) });
+  const changed = pageUpdate('changed source', Y.encodeStateAsUpdate(doc));
+  const committed = await run({ type: 'apply', updates: [changed] });
+  expect(committed.source).toBe('changed source');
   expect(committed.attachments).toEqual(initial.attachments);
-  for (const update of updatesOf(changed)) Y.applyUpdate(doc, update);
+  Y.applyUpdate(doc, changed);
   const checkpoint = Y.encodeStateAsUpdate(doc);
   const restored = await (await worker())({ type: 'checkpoint', update: checkpoint });
   expect(restored.attachments).toEqual(initial.attachments);

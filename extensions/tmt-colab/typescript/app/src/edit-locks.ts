@@ -9,7 +9,6 @@ import {
 } from '@tmt/colab-client';
 import { validateSelector, type DiscussionScope, type QuoteSelector } from './thread-records.js';
 import type { OwnState } from './fold-protocol.js';
-export const EDIT_LOCKS_PER_WRITER = 8;
 export const EDIT_LOCK_HOLDERS_PER_WRITER = 1000;
 export type EditLockTarget = { whole: true } | QuoteSelector;
 export type LockPresence = 'active' | 'offline' | 'ended' | 'unknown';

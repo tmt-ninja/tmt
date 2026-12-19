@@ -718,7 +718,7 @@ test('trusted sharing confirms narrowing, retries frozen bytes and exposes a new
   await menu.press('ArrowUp');
   await expect(menu.getByRole('menuitemradio', { name: 'Anyone with the link' })).toBeFocused();
   await menu.press('Home');
-  await expect(menu.getByRole('menuitemradio', { name: 'Named members only' })).toBeFocused();
+  await expect(menu.getByRole('menuitemradio', { name: 'Only me' })).toBeFocused();
   await menu.press('Escape');
   await expect(menu).toBeHidden();
   await audience.click();
@@ -729,11 +729,13 @@ test('trusted sharing confirms narrowing, retries frozen bytes and exposes a new
   await history.click();
   await expect(dialog.getByRole('menu', { name: 'What people who join later see' })).toBeVisible();
   await dialog.getByRole('menu', { name: 'What people who join later see' }).press('Escape');
-  const memberRole = dialog.getByRole('button', { name: /^Permission for this new recipient/ });
-  await choose(dialog, 'Permission for this new recipient', 'Edit');
-  await expect(memberRole).toContainText('Edit');
+  await expect(dialog.getByLabel('Member ID', { exact: true })).toHaveCount(0);
+  await expect(dialog.getByLabel(/^(Signing|Encryption) public key$/)).toHaveCount(0);
+  const linkRole = dialog.getByRole('button', { name: /^Permission for this link/ });
+  await choose(dialog, 'Permission for this link', 'Edit');
+  await expect(linkRole).toContainText('Edit');
   await captureListbox(page, 'selected');
-  await choose(dialog, 'Permission for this new recipient', 'Read');
+  await choose(dialog, 'Permission for this link', 'Read');
   await expect(dialog.getByText('Active', { exact: true })).toBeVisible();
   const revision = dialog.getByText(/^Last edit:/);
   await expect(revision).toBeHidden();
@@ -801,7 +803,7 @@ test('trusted sharing confirms narrowing, retries frozen bytes and exposes a new
   await expect(dialog.getByLabel('Link seed')).toHaveCount(0);
   await expect(dialog).toContainText('People with this link can read this page.');
   await dialog.getByRole('button', { name: 'Manage another change' }).click();
-  await choose(dialog, 'Who can open this page', 'Named members only');
+  await choose(dialog, 'Who can open this page', 'Only me');
   await expect(dialog).toContainText('Existing links stop working on these pages');
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
   await page.setViewportSize({ width: 390, height: 844 });

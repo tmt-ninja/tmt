@@ -28,6 +28,9 @@ func validStatementOperation(op string) bool {
 
 func validManagementScope(op, revision, page string) bool {
 	switch op {
+	case "member.add", "member.remove", "member.role":
+		// Genesis and earlier signed logs still use these statement types.
+		return false
 	case "project.manage", "page.new", "template.default":
 		return page == SpaceScopePage && revision == ""
 	case "page.projects", "page.pin":

@@ -1,7 +1,6 @@
 import { backToPageList, homeList, openMountedList, workTabs } from '../test/home-list.js';
 import { pageAction, commentsAction } from '../test/page-actions.js';
 import { openShellMenu } from '../test/shell-menu.js';
-import { generateKeyPairSync, randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { openReaderLink, pairBrowser, startDoor } from './harness/browser.js';
@@ -191,7 +190,7 @@ test('native sharing and lifecycle verification preserve Ask, page recovery and 
       copiedReader.page.getByRole('heading', { name: 'Access ended', level: 2 }),
     ).toBeVisible();
     await dialog.getByRole('button', { name: 'Manage another change' }).click();
-    await choose(dialog, 'Who can open this page', 'Named members only');
+    await choose(dialog, 'Who can open this page', 'Only me');
     await expect(dialog).toContainText('Existing links stop working on these pages');
     await dialog.getByRole('button', { name: 'Stop access through existing links' }).click();
     await expect(managementStatus(dialog)).toContainText('Done.');
@@ -256,69 +255,31 @@ test('native sharing and lifecycle verification preserve Ask, page recovery and 
 });
 
 // L6: browser intent is checked against the real owner's verified CLI projection.
-test('member roles, shared/current joins and epoch advance admit the same owner policy', async () => {
+test('history changes and epoch advance admit the same owner policy', async () => {
   await withWorld(async (world) => {
     const door = await startDoor(world, await freePort());
-    const device = await pairBrowser(world, 'member-policy-browser');
+    const device = await pairBrowser(world, 'history-policy-browser');
     const created = createPage(
       world,
-      'Member policy',
+      'History policy',
       '<p>Current baseline survives policy changes.</p>',
     );
     const page = await openPage(door, device, created);
     const detail = () =>
       JSON.parse(run(world, world.binaries.colab, ['show', created.pageId, '--json']));
-    let dialog = await manage(page);
-    const initialEpoch = BigInt(detail().page.epoch);
-    const add = async () => {
-      const id = randomUUID();
-      const key = (type: 'ed25519' | 'x25519') =>
-        (type === 'ed25519'
-          ? generateKeyPairSync('ed25519')
-          : generateKeyPairSync('x25519')
-        ).publicKey
-          .export({ type: 'spki', format: 'der' })
-          .subarray(-32)
-          .toString('base64url');
-      await dialog.getByLabel('Member ID', { exact: true }).fill(id);
-      await dialog.getByLabel('Signing public key').fill(key('ed25519'));
-      await dialog.getByLabel('Encryption public key').fill(key('x25519'));
-      await dialog.getByRole('button', { name: 'Give this member access…', exact: true }).click();
-      await dialog.getByRole('button', { name: 'Give this member access', exact: true }).click();
-      await expect(managementStatus(dialog)).toContainText('Done.');
-      expect(detail().members.find((m: { id: string }) => m.id === id)).toMatchObject({
-        role: 'viewer',
-        pages: [created.pageId],
-        revoked: false,
-      });
-      await dialog.getByRole('button', { name: 'Manage another change' }).click();
-      return id;
-    };
-    const shared = await add();
-    expect(BigInt(detail().page.epoch)).toBe(initialEpoch);
-    await choose(dialog, 'What this member can do', 'Edit');
-    await dialog.getByRole('button', { name: 'Change member access', exact: true }).click();
-    await expect(managementStatus(dialog)).toContainText('Done.');
-    expect(detail().members.find((m: { id: string }) => m.id === shared).role).toBe('editor');
-    await dialog.getByRole('button', { name: 'Manage another change' }).click();
-    await dialog.getByRole('button', { name: 'Remove this member’s access…', exact: true }).click();
-    await dialog.getByRole('button', { name: "Remove this member's access", exact: true }).click();
-    await expect(managementStatus(dialog)).toContainText('Done.');
-    expect(detail().members.find((m: { id: string }) => m.id === shared).revoked).toBe(true);
-    await dialog.getByRole('button', { name: 'Manage another change' }).click();
+    const dialog = await manage(page);
+    expect(detail().page.history).toBe('shared');
     await choose(dialog, 'What people who join later see', 'Current page only');
     await dialog.getByRole('button', { name: 'Change history', exact: true }).click();
     await expect(managementStatus(dialog)).toContainText('Done.');
     expect(detail().page.history).toBe('current');
     const beforeCurrent = BigInt(detail().page.epoch);
     await dialog.getByRole('button', { name: 'Manage another change' }).click();
-    await add();
-    expect(BigInt(detail().page.epoch)).toBe(beforeCurrent + 1n);
     await dialog.getByRole('button', { name: 'Start new history…', exact: true }).click();
     await dialog.getByRole('button', { name: 'Start new history' }).click();
     await expect(managementStatus(dialog)).toContainText('Done.');
-    expect(BigInt(detail().page.epoch)).toBe(beforeCurrent + 2n);
-    await dialog.getByRole('button', { name: 'Close Member policy', exact: true }).click();
+    expect(BigInt(detail().page.epoch)).toBe(beforeCurrent + 1n);
+    await dialog.getByRole('button', { name: 'Close History policy', exact: true }).click();
     await page.reload();
     await expect(
       page.frameLocator('iframe').getByText('Current baseline survives policy changes.'),

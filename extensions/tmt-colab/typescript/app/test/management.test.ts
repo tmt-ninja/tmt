@@ -152,7 +152,7 @@ it('freezes user selections, seed, operation ID and signed bytes across an expli
   expect(fetcher).toHaveBeenCalledTimes(2);
   expect([...records.values()].some((x) => JSON.stringify(x).includes(original.seed))).toBe(false);
 });
-it('rejects computed fields, wrong page, incomplete assignment and owner-member removal', async () => {
+it('rejects computed fields, wrong page and retired member changes', async () => {
   const { view } = await fixture();
   const member = {
     id: crypto.randomUUID(),
@@ -163,21 +163,19 @@ it('rejects computed fields, wrong page, incomplete assignment and owner-member 
   const selections = [
     { operation: 'page.share', value: { pageId: v.page, mode: 'public', publishedKeys: [] } },
     { operation: 'epoch.advance', value: { pageId: member.id } },
-    { operation: 'member.remove', value: { memberId: member.id, pages: [v.page] } },
+    {
+      operation: 'member.add',
+      value: { memberId: member.id, pages: member.pages, role: member.role },
+    },
+    {
+      operation: 'member.role',
+      value: { memberId: member.id, pages: member.pages, role: 'viewer' },
+    },
+    { operation: 'member.remove', value: { memberId: member.id, pages: member.pages } },
     { operation: 'member.remove', value: { memberId: view.ownerMember, pages: [v.page] } },
     { operation: 'link.add', value: { ...newLink('viewer', [v.page]), seed: 'invalid' } },
   ];
   for (const s of selections) expect(() => selectionBytes(view, s as Selection)).toThrow();
-  expect(
-    JSON.parse(
-      c.decodeText(
-        selectionBytes(view, {
-          operation: 'member.role',
-          value: { memberId: member.id, role: 'viewer', pages: member.pages },
-        }),
-      ),
-    ),
-  ).toEqual({ memberId: member.id, role: 'viewer', pages: member.pages });
 });
 it.each([
   ['INVALID', 400],

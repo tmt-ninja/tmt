@@ -43,13 +43,13 @@ describe('engine failure evidence', () => {
   });
   it('retains successful completion and ignores unrelated or malformed console output', () => {
     run(`
-      progress('completed', 'signin-and-management');
+      progress('completed', 'management');
       for (const text of ['ordinary console', PROGRESS_PREFIX + 'not-json', PROGRESS_PREFIX + '{}',
         PROGRESS_PREFIX + JSON.stringify(['completed', 'x'.repeat(201)]),
         PROGRESS_PREFIX + JSON.stringify(['unknown', 'capabilities'])])
         page.emit('console', { text: () => text });
       await d.close(browser);
-      assert.deepEqual(d.evidence.progress, { completed: 'signin-and-management' });
+      assert.deepEqual(d.evidence.progress, { completed: 'management' });
       assert.equal(d.evidence.errorStack, undefined);
       assert.equal(d.evidence.cleanup, 'closed');
     `);

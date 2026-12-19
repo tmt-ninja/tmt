@@ -81,7 +81,7 @@ func TestColabIndependentWrapChainAndLinkKnownAnswers(t *testing.T) {
 	}
 	if keys.SigningPublic() != [32]byte(vectorHex(t, v.LinkSigningPublic)) ||
 		keys.Recipient().PublicKey() != [32]byte(vectorHex(t, v.LinkEncryptionPublic)) ||
-		keys.JoinProof() != [32]byte(vectorHex(t, v.JoinProof)) || keys.RulesToken() != v.LinkRulesToken {
+		keys.joinProof != [32]byte(vectorHex(t, v.JoinProof)) || keys.RulesToken() != v.LinkRulesToken {
 		t.Fatal("derived link keys do not match the frozen answers")
 	}
 	door, hosted := v.LinkDevice, v.LinkHostedDevice

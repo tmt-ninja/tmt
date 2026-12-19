@@ -5,11 +5,9 @@ import {
   WRITE_TAIL_BYTES,
   STATE_BYTES,
   validateProjection,
-  sameContent,
-  type DecoderCommand,
   type FoldCommand,
 } from '../src/fold-protocol.js';
-import { contentBase } from './content-base.js';
+import { pageUpdate } from './update-fixtures.js';
 import shellVectors from '../../../contracts/vectors/shell-v1.json';
 import workVectors from '../../../contracts/vectors/work-v2.json';
 import * as Y from 'yjs';
@@ -63,11 +61,6 @@ it('validates structured shell projections with the shared corpus and refuses HT
     { ...base, shell: undefined },
   ])
     expect(() => validateProjection(bad)).toThrow();
-  const worker = { postMessage: vi.fn(), terminate: vi.fn(), onerror: null, onmessage: null };
-  const fold = new Fold(worker as unknown as Worker);
-  expect(() => fold.prepareContent('erase', base)).toThrow('cannot replace a dashboard');
-  expect(worker.postMessage).not.toHaveBeenCalled();
-  fold.close();
 });
 
 it('validates work on an ordinary page with the shared corpus and never beside the shell page type', () => {
@@ -86,60 +79,28 @@ it('validates work on an ordinary page with the shared corpus and never beside t
   expect(() => validateProjection({ ...shell, work: { version: 2, order: [] } })).toThrow();
 });
 
-it('carries admitted work through the parent and rejects a preparation that drops or changes it', async () => {
+it('carries admitted work through the parent', async () => {
   const work = { version: 2 as const, order: ['20000000-0000-4000-8000-000000000002'] };
-  const open = async () => {
-    const worker = {
-      postMessage: vi.fn(),
-      terminate: vi.fn(),
-      onerror: null,
-      onmessage: null as unknown as (event: unknown) => void,
-    };
-    const fold = new Fold(worker as unknown as Worker);
-    const pending = fold.run({ type: 'apply', updates: [] });
-    worker.onmessage({
-      data: {
-        id: 1,
-        source: '<p>page</p>',
-        title: 'Page',
-        work,
-        own: {},
-        update: new Uint8Array([0, 0]),
-      },
-    });
-    const initial = await pending;
-    return { worker, fold, initial, base: contentBase(initial) };
+  const worker = {
+    postMessage: vi.fn(),
+    terminate: vi.fn(),
+    onerror: null,
+    onmessage: null as unknown as (event: unknown) => void,
   };
-  const reply = (worker: { onmessage: (event: unknown) => void }, projection: object) =>
-    worker.onmessage({
-      data: {
-        id: 2,
-        type: 'prepared-content',
-        kind: 'updates',
-        projection,
-        updates: [new Uint8Array([0, 0])],
-      },
-    });
-  const kept = await open();
-  expect(kept.initial.work).toEqual(work);
-  const prepared = kept.fold.prepareContent('<p>changed</p>', kept.base);
-  reply(kept.worker, { ...kept.base, source: '<p>changed</p>' });
-  expect((await prepared).projection.work).toEqual(work);
-  expect(kept.worker.terminate).not.toHaveBeenCalled();
-  for (const tampered of [
-    // The reply drops the work, or changes it, or invents it on a page that has none.
-    (base: object) => {
-      const { work: _dropped, ...rest } = base as { work: unknown };
-      return rest;
+  const fold = new Fold(worker as unknown as Worker);
+  const pending = fold.run({ type: 'apply', updates: [] });
+  worker.onmessage({
+    data: {
+      id: 1,
+      source: '<p>page</p>',
+      title: 'Page',
+      work,
+      own: {},
+      update: new Uint8Array([0, 0]),
     },
-    (base: object) => ({ ...base, work: { ...work, order: [] } }),
-  ]) {
-    const { worker, fold, base } = await open();
-    const rejected = expect(fold.prepareContent('<p>changed</p>', base)).rejects.toThrow();
-    reply(worker, { ...tampered(base), source: '<p>changed</p>' });
-    await rejected;
-    expect(worker.terminate).toHaveBeenCalledOnce();
-  }
+  });
+  expect((await pending).work).toEqual(work);
+  fold.close();
 });
 
 it('the actual Worker reads work from the document and keeps it through a source edit', async () => {
@@ -163,13 +124,13 @@ it('the actual Worker reads work from the document and keeps it through a source
     vi.resetModules();
     const surface = {
       onmessage: null as unknown as (event: {
-        data: { id: number; command: DecoderCommand };
+        data: { id: number; command: FoldCommand };
       }) => Promise<void>,
       postMessage: vi.fn(),
     };
     vi.stubGlobal('self', surface);
     await import('../src/fold.worker.js');
-    return async (command: DecoderCommand) => {
+    return async (command: FoldCommand) => {
       surface.postMessage.mockClear();
       await surface.onmessage({ data: { id: 1, command } });
       return surface.postMessage.mock.calls[0][0];
@@ -177,19 +138,12 @@ it('the actual Worker reads work from the document and keeps it through a source
   };
   try {
     const send = await open();
-    const applied = await send({ type: 'apply', updates: [contentUpdate(work)] });
+    const seed = contentUpdate(work);
+    const applied = await send({ type: 'apply', updates: [seed] });
     expect(applied.error).toBeUndefined();
     expect(applied.work).toEqual(work);
     expect(applied.pageState).toBe('in-progress');
-    const edit = await send({
-      type: 'prepare-content',
-      source: '<p>Later source</p>',
-      base: contentBase(applied),
-    });
-    expect(edit.error).toBeUndefined();
-    expect(edit.projection.work).toEqual(work);
-    expect(edit.projection.pageState).toBe('in-progress');
-    const later = await send({ type: 'apply', updates: edit.updates });
+    const later = await send({ type: 'apply', updates: [pageUpdate('<p>Later source</p>', seed)] });
     expect(later.source).toBe('<p>Later source</p>');
     expect(later.work).toEqual(work);
     expect(later.pageState).toBe('in-progress');
@@ -215,9 +169,7 @@ it('terminates a stalled decoder and rejects further use without publishing outp
   const fold = new Fold(worker as unknown as Worker);
   const pending = fold.run({ type: 'apply', updates: [] });
   const rejection = expect(pending).rejects.toThrow('time budget');
-  await expect(fold.prepareContent('second', { source: '', title: '', own: {} })).rejects.toThrow(
-    'unavailable',
-  );
+  await expect(fold.run({ type: 'check', updates: [] })).rejects.toThrow('unavailable');
   await vi.advanceTimersByTimeAsync(2000);
   await rejection;
   expect(worker.terminate).toHaveBeenCalledOnce();
@@ -454,14 +406,14 @@ it('the actual Worker preserves both independent baseline encodings through sour
       vi.resetModules();
       const surface = {
         onmessage: null as unknown as (event: {
-          data: { id: number; command: DecoderCommand };
+          data: { id: number; command: FoldCommand };
         }) => Promise<void>,
         postMessage: vi.fn(),
       };
       vi.stubGlobal('self', surface);
       try {
         await import('../src/fold.worker.js');
-        const send = async (command: DecoderCommand) => {
+        const send = async (command: FoldCommand) => {
           surface.postMessage.mockClear();
           await surface.onmessage({ data: { id: 1, command } });
           return surface.postMessage.mock.calls[0][0];
@@ -487,16 +439,11 @@ it('the actual Worker preserves both independent baseline encodings through sour
         expect(baseline.creationRecipient).toEqual(vector.creationRecipient);
         expect(baseline.layout).toBe(vector.layout);
         expect(baseline.layoutReason).toBe(vector.layoutReason);
-        const edit = await send({
-          type: 'prepare-content',
-          source: '<p>Later source</p>',
-          base: contentBase(baseline),
-        });
-        expect(edit.error).toBeUndefined();
-        expect(edit.projection.creationRecipient).toEqual(vector.creationRecipient);
-        expect(edit.projection.layout).toBe(vector.layout);
-        expect(edit.projection.layoutReason).toBe(vector.layoutReason);
-        const applied = await send({ type: 'apply', updates: edit.updates });
+        const edit = pageUpdate(
+          '<p>Later source</p>',
+          decode(alternate ? vector.alternateUpdate : vector.update),
+        );
+        const applied = await send({ type: 'apply', updates: [edit] });
         expect(applied.source).toBe('<p>Later source</p>');
         expect(applied.creationRecipient).toEqual(vector.creationRecipient);
         expect(applied.layout).toBe(vector.layout);
@@ -506,7 +453,7 @@ it('the actual Worker preserves both independent baseline encodings through sour
         // folds it the same way: the title changes and nothing else does.
         const doc = new Y.Doc();
         Y.applyUpdate(doc, decode(alternate ? vector.alternateUpdate : vector.update));
-        for (const update of edit.updates) Y.applyUpdate(doc, update);
+        Y.applyUpdate(doc, edit);
         const seen = Y.encodeStateVector(doc);
         doc.getMap('meta').set('title', 'Launch plan 🚀');
         const renamed = await send({ type: 'apply', updates: [Y.encodeStateAsUpdate(doc, seen)] });
@@ -596,182 +543,7 @@ it('closes the parent fold for a successful reply with a present undefined creat
   await expect(fold.run({ type: 'apply', updates: [] })).rejects.toThrow('unavailable');
 });
 
-it('admits only correlated bounded content batches with the exact expected projection', async () => {
-  const base = { source: 'old', title: 'T', publisherAgent: 'P', own: {} };
-  const valid = {
-    id: 1,
-    type: 'prepared-content',
-    kind: 'updates',
-    projection: { ...base, source: 'new' },
-    updates: [new Uint8Array([1])],
-  };
-  const mutations = [
-    { id: 2 },
-    { type: 'prepare' },
-    { extra: true },
-    { kind: 'invalid' },
-    { projection: { ...valid.projection, source: 'wrong' } },
-    { projection: { ...valid.projection, title: 'wrong' } },
-    { projection: { ...valid.projection, publisherAgent: 'wrong' } },
-    { projection: { ...valid.projection, extra: true } },
-    { projection: { ...valid.projection, own: [] } },
-    {
-      projection: {
-        ...valid.projection,
-        own: {
-          '00000000-0000-4000-8000-000000000002': {
-            threads: {},
-            messages: {},
-            intents: {},
-            replies: {},
-          },
-        },
-      },
-    },
-    { updates: [] },
-    { updates: ['bad'] },
-    { updates: [new Uint8Array()] },
-    { updates: [new Uint8Array(256 * 1024 + 1)] },
-    { updates: Array.from({ length: 201 }, () => new Uint8Array([1])) },
-    { updates: Array.from({ length: 17 }, () => new Uint8Array(256 * 1024)) },
-    { kind: 'noop', updates: undefined },
-  ];
-  for (const mutation of mutations) {
-    const worker = {
-      postMessage: vi.fn(),
-      terminate: vi.fn(),
-      onerror: null,
-      onmessage: null as unknown as (event: MessageEvent<unknown>) => void,
-    };
-    const fold = new Fold(worker as unknown as Worker);
-    const pending = fold.prepareContent('new', base);
-    const rejection = expect(pending).rejects.toThrow('failed');
-    worker.onmessage({ data: { ...valid, ...mutation } } as MessageEvent<unknown>);
-    await rejection;
-    expect(worker.terminate).toHaveBeenCalledOnce();
-  }
-  const worker = {
-    postMessage: vi.fn(),
-    terminate: vi.fn(),
-    onerror: null,
-    onmessage: null as unknown as (event: MessageEvent<unknown>) => void,
-  };
-  const fold = new Fold(worker as unknown as Worker);
-  const pending = fold.prepareContent('new', base);
-  worker.onmessage({ data: valid } as MessageEvent<unknown>);
-  expect((await pending).kind).toBe('updates');
-  const noop = fold.prepareContent('old', base);
-  worker.onmessage({
-    data: { id: 2, type: 'prepared-content', kind: 'noop', projection: base },
-  } as MessageEvent<unknown>);
-  expect((await noop).kind).toBe('noop');
-  fold.close();
-});
-it('keeps the batch preparation deadline and rejects unsupported source before worker dispatch', async () => {
-  vi.useFakeTimers();
-  const worker = { postMessage: vi.fn(), terminate: vi.fn(), onerror: null, onmessage: null };
-  const fold = new Fold(worker as unknown as Worker);
-  const base = { source: '', title: '', own: {} };
-  expect(() => fold.prepareContent('x'.repeat(2 * 1024 * 1024 + 1), base)).toThrow();
-  expect(worker.postMessage).not.toHaveBeenCalled();
-  const pending = fold.prepareContent('new', base);
-  const rejection = expect(pending).rejects.toThrow('time budget');
-  await expect(fold.prepareContent('second', { source: '', title: '', own: {} })).rejects.toThrow(
-    'unavailable',
-  );
-  await vi.advanceTimersByTimeAsync(2000);
-  await rejection;
-  expect(worker.terminate).toHaveBeenCalledOnce();
-  vi.useRealTimers();
-});
-
-it('preserves admitted creation preferences in parent preparation and rejects changed replies', async () => {
-  const base = { source: 'old', title: 'T', own: {}, creationRecipient: recipient };
-  for (const replacement of [
-    'valid',
-    'absent',
-    undefined,
-    { ...recipient, machineId: '40000000-0000-4000-8000-000000000002' },
-    { ...recipient, agentId: '50000000-0000-1000-8000-000000000002' },
-  ]) {
-    const worker = {
-      postMessage: vi.fn(),
-      terminate: vi.fn(),
-      onerror: null,
-      onmessage: null as unknown as (event: unknown) => void,
-    };
-    const fold = new Fold(worker as unknown as Worker);
-    const pending = fold.prepareContent('new', base);
-    const outcome = replacement === 'valid' ? pending : expect(pending).rejects.toThrow();
-    const projection =
-      replacement === 'absent'
-        ? { source: 'new', title: 'T', own: {} }
-        : {
-            ...base,
-            source: 'new',
-            creationRecipient: replacement === 'valid' ? recipient : replacement,
-          };
-    worker.onmessage({
-      data: {
-        id: 1,
-        type: 'prepared-content',
-        kind: 'updates',
-        projection,
-        updates: [new Uint8Array([1])],
-      },
-    });
-    if (replacement === 'valid') {
-      expect((await pending).projection.creationRecipient).toEqual(recipient);
-      const noop = fold.prepareContent('old', base);
-      worker.onmessage({
-        data: { id: 2, type: 'prepared-content', kind: 'noop', projection: base },
-      });
-      expect((await noop).projection.creationRecipient).toEqual(recipient);
-      fold.close();
-    } else {
-      await outcome;
-      expect(worker.terminate).toHaveBeenCalledOnce();
-    }
-  }
-});
-it('preserves the original author in parent preparation and rejects changed or dropped replies', async () => {
-  const base = { source: 'old', title: 'T', own: {}, originalAuthor: 'Creator' };
-  for (const replacement of ['same', 'dropped', 'changed']) {
-    const worker = {
-      postMessage: vi.fn(),
-      terminate: vi.fn(),
-      onerror: null,
-      onmessage: null as unknown as (event: unknown) => void,
-    };
-    const fold = new Fold(worker as unknown as Worker);
-    const pending = fold.prepareContent('new', base);
-    const outcome = replacement === 'same' ? pending : expect(pending).rejects.toThrow();
-    worker.onmessage({
-      data: {
-        id: 1,
-        type: 'prepared-content',
-        kind: 'updates',
-        projection: {
-          source: 'new',
-          title: 'T',
-          own: {},
-          ...(replacement === 'dropped'
-            ? {}
-            : { originalAuthor: replacement === 'same' ? 'Creator' : 'Someone else' }),
-        },
-        updates: [new Uint8Array([1])],
-      },
-    });
-    if (replacement === 'same') {
-      expect((await pending).projection.originalAuthor).toBe('Creator');
-      fold.close();
-    } else {
-      await outcome;
-      expect(worker.terminate).toHaveBeenCalledOnce();
-    }
-  }
-});
-it('carries admitted attachments through the parent and rejects a preparation that drops them', async () => {
+it('carries admitted attachments through the parent', async () => {
   const corpus = JSON.parse(
     readFileSync(new URL('../../../contracts/vectors/attachment-v1.json', import.meta.url), 'utf8'),
   );
@@ -798,31 +570,7 @@ it('carries admitted attachments through the parent and rejects a preparation th
   });
   const initial = await pending;
   expect(initial.attachments).toEqual(projection.meta.attachments);
-  const base = contentBase(initial);
-  const prepared = fold.prepareContent('changed source', base);
-  worker.onmessage({
-    data: {
-      id: 2,
-      type: 'prepared-content',
-      kind: 'updates',
-      projection: { ...base, source: 'changed source' },
-      updates: [new Uint8Array([0, 0])],
-    },
-  });
-  expect((await prepared).projection.attachments).toEqual(initial.attachments);
-  const dropped = fold.prepareContent('changed source', base);
-  const rejected = expect(dropped).rejects.toThrow();
-  worker.onmessage({
-    data: {
-      id: 3,
-      type: 'prepared-content',
-      kind: 'updates',
-      projection: { ...base, source: 'changed source', attachments: [] },
-      updates: [new Uint8Array([0, 0])],
-    },
-  });
-  await rejected;
-  expect(worker.terminate).toHaveBeenCalledOnce();
+  fold.close();
 });
 
 it('keeps creator and question metadata on ordinary pages', () => {
@@ -847,7 +595,7 @@ it('keeps creator and question metadata on ordinary pages', () => {
   }
 });
 
-it('validates and preserves the manual page state in content snapshots', () => {
+it('validates the manual page state in content projections', () => {
   const page = { source: '<p>page</p>', title: 'Page' };
   for (const pageState of ['todo', 'in-progress', 'done'])
     expect(() => validateProjection({ ...page, pageState })).not.toThrow();
@@ -860,10 +608,6 @@ it('validates and preserves the manual page state in content snapshots', () => {
     shell: { version: 1 as const, items: {}, order: [] },
   };
   expect(() => validateProjection({ ...shell, pageState: 'done' })).toThrow();
-  const admitted = { ...page, pageState: 'done' as const, own: {} };
-  expect(sameContent(admitted, { ...admitted })).toBe(true);
-  expect(sameContent(admitted, { ...page, own: {} })).toBe(false);
-  expect(sameContent(admitted, { ...admitted, pageState: 'todo' })).toBe(false);
 });
 
 it('reports fixed reasons for a busy or closed decoder without copying worker errors', async () => {

@@ -135,8 +135,6 @@ function pinnedSource(block: BlockRecord, markup: string): string {
   const pin = pinContent(block.props.system ?? 'tmt-gui', block.props.lock);
   return pin ? writePin(markup, pin) : markup;
 }
-export const mockupSource = (block: BlockRecord): string =>
-  pinnedSource(block, text(block.props.markup) ?? '');
 
 /** The height a mockup's markup declares for its stage (#7449): the first design-system scope's
  * `height` in pixels (`<div data-tmt-ds-scope style="width:390px;height:844px">`), which the stage
