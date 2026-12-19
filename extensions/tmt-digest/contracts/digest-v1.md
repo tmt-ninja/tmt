@@ -923,12 +923,20 @@ never wake a seat. Storage failure leaves the normal context intact.
 A later startup cannot reuse a previous compact transition.
 
 Core records `injected` or `no_space` once per rule revision, seat, driver,
-provider session and admitted callback. Neither driver supplies a unique
-compaction ID. Render retries share a callback key and a new callback is
-a separate event. Show names agy, Gemini and Pi in `unsupportedDrivers`.
-A verified unsupported start records `skipped_unsupported`. A driver with
-no start callback produces no synthetic event. Evaluate and replay cannot
-substitute for the verified callback.
+provider session and compaction boundary. After verification, the driver
+can use the end offset of the latest complete Claude `compact_boundary`
+or Codex `compacted` record in the bounded tail of the named session's
+transcript. This uses the existing usage consent and path restrictions.
+Only the position enters the evidence. Unrelated trailing records do not
+advance the boundary. A new hook process seeing the same boundary cannot
+inject again or replace the first outcome.
+
+Without a visible boundary, the key uses the last verified provider
+activity preserved across compact starts, or the initial session state
+when no activity exists. Compactions with indistinguishable evidence
+coalesce until that evidence advances. Show lists agy, Gemini and Pi in
+`unsupportedDrivers`. Their hooks do no reminder reads or writes.
+Evaluate and replay cannot substitute for a verified compact start.
 
 ### Discipline reminders
 

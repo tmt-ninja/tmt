@@ -8,15 +8,11 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/core"
 )
 
-// DigestCompaction consumes an already admitted hook. The event key belongs
-// to the callback, not the session (a session can compact repeatedly).
+// DigestCompaction consumes a verified compact start. A provider boundary
+// survives hook process retries and advances within the same session.
 func (s *Storage) DigestCompaction(ctx context.Context, b core.Binding, driver core.DriverName, event string, remaining int, now uint64) (string, error) {
 	session := b.Session.ProviderSessionID
-	if session == nil || *session == "" || event == "" {
-		return "", ruleDenied()
-	}
-	supported := driver == core.DriverClaude || driver == core.DriverCodex
-	if !supported && driver != "pi" && driver != core.DriverAgy && driver != core.DriverGemini {
+	if session == nil || *session == "" || driver != core.DriverClaude && driver != core.DriverCodex {
 		return "", ruleDenied()
 	}
 	var text strings.Builder
@@ -43,6 +39,21 @@ func (s *Storage) DigestCompaction(ctx context.Context, b core.Binding, driver c
 		if len(rows) > 256 {
 			return ruleInvalid("Too many compaction reminders.")
 		}
+		if len(rows) != 0 && event == "" {
+			// A transcript may be absent or unconsented. Compact starts preserve
+			// the last provider activity. Collapse indistinguishable retries
+			// until there is evidence of another turn or tool activity.
+			snapshot, err := (bindingRows{r}).readResumeSelection(core.Identity{ID: b.IdentityID})
+			if err != nil {
+				return err
+			}
+			event = "initial"
+			if selected := snapshot.Selected; selected != nil && selected.Driver == driver && selected.ProviderSession == *session {
+				if state := readDriverState(selected.State); state != nil && state.activity != nil && state.activity.Session == *session {
+					event = "activity:" + ruleFingerprint(state.activity)
+				}
+			}
+		}
 		for _, row := range rows {
 			h := row.head
 			v, _ := h.Document.effective(b.IdentityID)
@@ -51,9 +62,7 @@ func (s *Storage) DigestCompaction(ctx context.Context, b core.Binding, driver c
 			}
 			line := "Reminder: " + v.Output.Prompt + "\n"
 			outcome := "injected"
-			if !supported {
-				outcome = "skipped_unsupported"
-			} else if len(line) > remaining-text.Len() {
+			if len(line) > remaining-text.Len() {
 				outcome = "no_space"
 			}
 			id := "compact:" + ruleFingerprint([]any{h.Revision, driver, *session, event})

@@ -216,6 +216,30 @@ func OpenDir(root *os.Root, relative string) (*os.File, error) {
 	return dir, nil
 }
 
+// LatestRecordEnd returns the absolute end of the last matching complete
+// JSONL record in the bounded tail. Appending unrelated records leaves it
+// unchanged. The driver checks consent and session before calling.
+func LatestRecordEnd(ctx context.Context, dir, path string, matches func([]byte) bool) uint64 {
+	locator := RelativeLocator(dir, &path)
+	if locator == nil {
+		return 0
+	}
+	source, err := ReadScopedSource(ctx, dir, *locator)
+	if err != nil || source == nil {
+		return 0
+	}
+	tail := source.Tail
+	base := source.Cursor.Offset - uint64(len(tail))
+	for end := bytes.LastIndexByte(tail, '\n'); end >= 0 && ctx.Err() == nil; {
+		start := bytes.LastIndexByte(tail[:end], '\n') + 1
+		if matches(tail[start:end]) {
+			return base + uint64(end+1)
+		}
+		end = start - 1
+	}
+	return 0
+}
+
 // ReadScopedSource retains the verified root until the source is captured.
 func ReadScopedSource(ctx context.Context, path, locator string) (*Source, error) {
 	return ReadScopedSourceFrom(ctx, path, locator, nil, nil)

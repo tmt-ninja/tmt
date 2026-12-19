@@ -218,6 +218,7 @@ func (app application) observeHook(ctx context.Context, root home.Root, inv invo
 			}
 			launch, ok = app.learnHookSession(ctx, root, provider, body, session, start, launch, ok)
 		}
+		budget.payload = body
 		report = app.dispatchHook(ctx, root, inv, provider, body, err, launch, ok)
 	}
 	run := hookRun{report: report, workspace: budget.workspace, failed: budget.failed || hookReportFailed(report),

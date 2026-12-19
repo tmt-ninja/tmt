@@ -122,3 +122,32 @@ type claudeUsageTestRunner func(context.Context, ports.ProcessSpec) (ports.Bound
 func (f claudeUsageTestRunner) Run(ctx context.Context, spec ports.ProcessSpec) (ports.Bounded, error) {
 	return f(ctx, spec)
 }
+
+func TestClaudeCompactBoundary(t *testing.T) {
+	root, config := home.Root{Dir: t.TempDir()}, t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", config)
+	const session = "11111111-1111-4111-8111-111111111111"
+	dir := filepath.Join(config, "projects", "fixture")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, session+".jsonl")
+	const marker = `{"type":"system","subtype":"compact_boundary"}` + "\n"
+	const side = `{"type":"system","subtype":"compact_boundary","isSidechain":true}` + "\n"
+	if err := os.WriteFile(path, []byte(marker+side+marker[:len(marker)-1]), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if CompactBoundary(t.Context(), root, session, path) != 0 {
+		t.Fatal("read without consent")
+	}
+	observer := fmt.Sprintf(`{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"'/fixture/%s' __hook claude","timeout":3}]}]}}`, flavor.Binary)
+	if err := os.WriteFile(filepath.Join(config, "settings.json"), []byte(observer), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := CompactBoundary(t.Context(), root, session, path); got != uint64(len(marker)) {
+		t.Fatalf("main boundary end %d", got)
+	}
+	if CompactBoundary(t.Context(), root, "other", path) != 0 {
+		t.Fatal("accepted a different session")
+	}
+}

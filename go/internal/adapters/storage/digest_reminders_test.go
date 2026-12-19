@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -137,15 +138,32 @@ func TestReminderCompactEvidence(t *testing.T) {
 	run("codex", "third", 4096, line)
 	run("codex", "short", len(line)-1, "")
 	run("codex", "short", 4096, "")
-	for _, driver := range []core.DriverName{"pi", "gemini", "agy"} {
-		run(driver, "unsupported", 4096, "")
+	view, err := s.DigestRules(ctx, "show", core.DigestRuleInput{Team: "core", Id: "reset"}, bindingOwnerID, 10000)
+	if err != nil || !slices.Equal(view.(map[string]any)["unsupportedDrivers"].([]string), []string{"agy", "gemini", "pi"}) {
+		t.Fatalf("unsupported coverage %v, %v", view, err)
 	}
-	for outcome, want := range map[string]int{"injected": 3, "no_space": 1, "skipped_unsupported": 3} {
+	for _, driver := range []core.DriverName{"pi", "gemini", "agy"} {
+		if got, err := s.DigestCompaction(ctx, *b, driver, "unsupported", 4096, 10000); err == nil || got != "" {
+			t.Fatalf("unsupported driver %s admitted", driver)
+		}
+	}
+	for outcome, want := range map[string]int{"injected": 3, "no_space": 1, "skipped_unsupported": 0} {
 		var n int
 		if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM digest_rule_events WHERE outcome=? AND revision=1 AND seat_id=? AND json_extract(evidence,'$.session')=?", outcome, bindingOwnerID, savedResumeSession).Scan(&n); err != nil || n != want {
 			t.Fatalf("%s %d %v", outcome, n, err)
 		}
 	}
+	// A provider without a readable boundary retains activity across
+	// compact callbacks. Only a later turn should unlock another reminder.
+	const activity = `{"activity":{"session":"` + savedResumeSession + `","pid":20,"start":"start","state":"working","turn":"turn1","sinceMs":100,"lastActivityMs":100}}`
+	editResumeFixture(t, s, `INSERT INTO identity_session_preferences(identity_id,preferred_harness,remembered_harness,
+		runtime_mode,provider_session_id,driver_state_version,driver_state) VALUES (?,'claude','claude','default',?,3,?)`,
+		bindingOwnerID, savedResumeSession, activity)
+	run("claude", "", 4096, line)
+	run("claude", "", 4096, "")
+	editResumeFixture(t, s, `UPDATE identity_session_preferences SET driver_state=json_set(driver_state,'$.activity.turn','turn2') WHERE identity_id=?`, bindingOwnerID)
+	run("claude", "", 4096, line)
+	run("claude", "", 4096, "")
 	// The same callback key in another session or revision is independent.
 	const nextSession = "ae016800-844f-44d7-ab7f-bf04e8be11af"
 	editResumeFixture(t, s, "UPDATE bindings SET observed_provider_session_id=? WHERE id=?", nextSession, bindingID1)

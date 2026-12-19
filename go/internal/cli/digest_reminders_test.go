@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -85,14 +86,43 @@ func TestReminderCompactProcess(t *testing.T) {
 					m["measure"] = true
 					return m
 				}
+				sandbox, err := filepath.EvalSymlinks(w.sandbox)
+				if err != nil {
+					t.Fatal(err)
+				}
+				dir := filepath.Join(sandbox, "home")
+				installTurnEndHook(t, w, provider, dir)
+				path := filepath.Join(dir, ".claude", "projects", "-workspace", session+".jsonl")
+				marker := `{"type":"system","subtype":"compact_boundary"}`
+				if provider == "codex" {
+					path = filepath.Join(dir, ".codex", "sessions", "rollout-test-"+session+".jsonl")
+					marker = `{"type":"compacted","payload":{}}`
+				}
 				const n = 20
-				steps := []map[string]any{step("startup")}
-				for range n {
-					steps = append(steps, step("compact"))
+				// No path is a valid hook too. It must survive a process retry.
+				steps := []map[string]any{step("startup"), step("compact"), step("compact")}
+				checkpoints := map[string]func(){}
+				var transcript string
+				// Replay identical stdin in a fresh hook process after unrelated
+				// transcript growth, then compact again in the same session.
+				for i := range 2 * n {
+					m := step("compact")
+					m["input"].(map[string]any)["transcript_path"] = path
+					checkpoint := filepath.Join(sandbox, fmt.Sprintf("boundary-%d", i))
+					m["checkpoint"] = checkpoint
+					checkpoints[checkpoint] = func() {
+						if i%2 == 0 {
+							transcript += marker + "\n"
+						} else {
+							transcript += `{"type":"progress","payload":{"type":"compacted","subtype":"compact_boundary"}}` + "\n"
+						}
+						writeFixture(t, path, transcript)
+					}
+					steps = append(steps, m)
 				}
 				steps = append(steps, step("startup"))
 				scenario, report := p.writeScenario("compact", steps)
-				results := p.launch(filepath.Join(w.sandbox, "home"), report, nil, w.executable, "run", "--no-channel", "--save", "Rule Reader", p.runtime[provider], w.executable, scenario, report)
+				results := p.launch(dir, report, checkpoints, w.executable, "run", "--no-channel", "--save", "Rule Reader", p.runtime[provider], w.executable, scenario, report)
 				requireCleanResults(t, results, len(steps))
 				if status := p.exitStatus(strings.TrimSuffix(report, ".json") + ".log"); status != "0" {
 					t.Fatal(status)
@@ -101,16 +131,24 @@ func TestReminderCompactProcess(t *testing.T) {
 				for i, r := range results {
 					text := hookContext(t, r.Stdout)
 					const line = "Reminder: Check the inbox."
-					if i == 0 || i == n+1 {
+					if i == 0 || i == len(steps)-1 {
 						if strings.Contains(text, line) {
 							t.Fatal("startup injected")
+						}
+						continue
+					}
+					if i%2 == 0 {
+						if strings.Contains(text, line) || !strings.Contains(text, "Context was compacted.") {
+							t.Fatalf("retry %d duplicated reminder or lost notes", i)
 						}
 						continue
 					}
 					if len(text) > hookContextLimit || strings.Contains(text, "XXXX") || strings.Count(text, line) != 1 || strings.Index(text, "Context was compacted.") < 0 || strings.Index(text, line) < strings.Index(text, "Context was compacted.") || r.ElapsedMs == nil {
 						t.Fatalf("step %d context %q", i, text)
 					}
-					samples = append(samples, *r.ElapsedMs)
+					if i > 2 {
+						samples = append(samples, *r.ElapsedMs)
+					}
 				}
 				slices.Sort(samples)
 				p95 := samples[n*95/100-1]
@@ -118,8 +156,11 @@ func TestReminderCompactProcess(t *testing.T) {
 				if p95 >= float64((hookBudget - hookParentReserve).Milliseconds()) {
 					t.Fatal("hook budget exceeded")
 				}
+				if got := len(w.rows("SELECT DISTINCT json_extract(evidence,'$.hookEvent') FROM digest_rule_events WHERE json_extract(evidence,'$.hookEvent') LIKE 'boundary:%'")); got != n {
+					t.Fatalf("got %d distinct transcript boundaries, want %d", got, n)
+				}
 				for _, outcome := range []string{"injected", "no_space"} {
-					if got := len(w.rows("SELECT event_id FROM digest_rule_events WHERE outcome='" + outcome + "'")); got != n {
+					if got := len(w.rows("SELECT event_id FROM digest_rule_events WHERE outcome='" + outcome + "'")); got != n+1 {
 						t.Fatalf("%s count %d", outcome, got)
 					}
 				}

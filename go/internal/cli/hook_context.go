@@ -16,6 +16,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/api"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/digest"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/exthooks"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
@@ -938,34 +939,39 @@ func verifiedContextText(ctx context.Context, root home.Root, snapshot core.Call
 	}
 }
 
-// The driver decoders admit compact starts only for Claude and Codex.
-// Neither supplies a distinct event ID. Share a nonce across render attempts
-// within one callback. Unsupported starts can record coverage but add no text.
+// Only an admitted compact start can consult transcript evidence or open
+// the reminder store. Unsupported coverage is static in rules show.
 func compactReminders(ctx context.Context, root home.Root, b core.Binding, compacted bool, remaining int) string {
 	state, ok := ctx.Value(hookBudgetKey{}).(*hookBudgetState)
-	if !ok || b.Session.ProviderSessionID == nil || !commitWindowOpen(ctx, time.Now()) {
+	if !compacted || !ok || b.Session.ProviderSessionID == nil || !commitWindowOpen(ctx, time.Now()) {
 		return ""
 	}
+	var boundary func(context.Context, home.Root, string, string) uint64
 	switch state.provider {
-	case core.DriverCodex, core.DriverClaude:
-		if !compacted {
-			return ""
-		}
-	case "pi", core.DriverAgy, core.DriverGemini:
+	case core.DriverClaude:
+		boundary = claude.CompactBoundary
+	case core.DriverCodex:
+		boundary = codex.CompactBoundary
 	default:
 		return ""
 	}
 	work, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
 	defer cancel()
+	var start struct {
+		Path string `json:"transcript_path"`
+	}
+	var event string
+	if json.Unmarshal(state.payload, &start) == nil && start.Path != "" {
+		if end := boundary(work, root, *b.Session.ProviderSessionID, start.Path); end != 0 {
+			event = "boundary:" + strconv.FormatUint(end, 10)
+		}
+	}
 	store, err := storage.OpenExistingCapture(work, root, 0)
 	if err != nil || store == nil {
 		return ""
 	}
 	defer store.Close()
-	if state.reminderEvent == "" {
-		state.reminderEvent = talkUUID()
-	}
-	extra, err := store.DigestCompaction(work, b, state.provider, state.reminderEvent, remaining, hookNowMs())
+	extra, err := store.DigestCompaction(work, b, state.provider, event, remaining, hookNowMs())
 	if err != nil {
 		return ""
 	}
