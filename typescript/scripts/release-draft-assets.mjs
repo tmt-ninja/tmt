@@ -94,12 +94,6 @@ function requireDraft(release, tag) {
   return release;
 }
 
-const findDraft = (releases, tag) =>
-  requireDraft(
-    releases.find((release) => release.tag_name === tag),
-    tag
-  );
-
 const assetsOf = (release) => release.assets ?? [];
 const hasAsset = (release, name) => assetsOf(release).some((asset) => asset.name === name);
 
@@ -141,7 +135,7 @@ export function attachBundle({ api, product, tag, directory, sleep = () => {} })
   if (productOfTag(tag) !== product) {
     throw new Error(`Tag ${tag} is not a ${product} tag.`);
   }
-  const release = findDraft(api.listReleases(), tag);
+  const release = requireDraft(api.readRelease(tag), tag);
   if (hasAsset(release, BUNDLE_ASSET)) throw new Error(`Draft ${tag} already carries a bundle.`);
 
   const manifest = JSON.parse(readFileSync(path.join(directory, MANIFEST), 'utf8'));
@@ -179,7 +173,7 @@ export function attachBundle({ api, product, tag, directory, sleep = () => {} })
 
   const storedAssets = (selectedNames) => {
     for (let attempt = 1; attempt <= DIGEST_ATTEMPTS; attempt += 1) {
-      const current = findDraft(api.listReleases(), tag);
+      const current = requireDraft(api.readRelease(tag), tag);
       if (current.id !== release.id || current.target_commitish !== release.target_commitish)
         throw new Error(`Draft ${tag} identity changed during upload.`);
       const selected = selectedNames.map((name) => {
@@ -231,7 +225,7 @@ export const RECORD_SIGNATURE = signaturePath(RELEASE_RECORD);
  */
 export function signDraftRecord({ api, product, tag, directory, signer, sleep = () => {} }) {
   if (productOfTag(tag) !== product) throw new Error(`Tag ${tag} is not a ${product} tag.`);
-  const release = findDraft(api.listReleases(), tag);
+  const release = requireDraft(api.readRelease(tag), tag);
   if (!hasAsset(release, BUNDLE_ASSET)) throw new Error(`Draft ${tag} has no complete bundle.`);
   const only = (name) => {
     const matches = assetsOf(release).filter((asset) => asset.name === name);
@@ -267,7 +261,7 @@ export function signDraftRecord({ api, product, tag, directory, signer, sleep = 
   writeFileSync(file, signature);
   api.upload(release, RECORD_SIGNATURE, file);
   for (let attempt = 1; attempt <= DIGEST_ATTEMPTS; attempt += 1) {
-    const current = findDraft(api.listReleases(), tag);
+    const current = requireDraft(api.readRelease(tag), tag);
     if (current.id !== release.id || current.target_commitish !== release.target_commitish)
       throw new Error(`Draft ${tag} identity changed during signing.`);
     const uploaded = assetsOf(current).filter(({ name }) => name === RECORD_SIGNATURE);
@@ -292,7 +286,7 @@ export function signDraftRecord({ api, product, tag, directory, signer, sleep = 
 
 /** Parks the draft: uploads which run failed and on what, unless the draft is already complete. */
 export function recordFailure({ api, tag, runUrl, sha, jobs, now = new Date() }) {
-  const release = findDraft(api.listReleases(), tag);
+  const release = requireDraft(api.readRelease(tag), tag);
   if (hasAsset(release, BUNDLE_ASSET)) return { recorded: false };
   return writeFailure({ api, release, tag, runUrl, sha, jobs, now });
 }
@@ -339,7 +333,7 @@ function recordPlanFailure({ api, tag, runUrl }) {
  * gets the new one in its place (the gate that failed last is the one to release).
  */
 export function recordHold({ api, tag, hold, now = new Date() }) {
-  const release = findDraft(api.listReleases(), tag);
+  const release = requireDraft(api.readRelease(tag), tag);
   if (!hasAsset(release, BUNDLE_ASSET)) throw new Error(`Draft ${tag} has no bundle to hold.`);
   const directory = mkdtempSync(path.join(os.tmpdir(), 'release-hold-'));
   try {
@@ -359,7 +353,7 @@ export function recordHold({ api, tag, hold, now = new Date() }) {
 
 /** Removes the hold marker of a draft, if it has one. Returns whether there was one. */
 export function clearHold({ api, tag }) {
-  const release = findDraft(api.listReleases(), tag);
+  const release = requireDraft(api.readRelease(tag), tag);
   const markers = assetsOf(release).filter(({ name }) => name === HOLD_ASSET);
   for (const marker of markers) api.deleteAsset(marker.id);
   return markers.length > 0;
@@ -367,7 +361,7 @@ export function clearHold({ api, tag }) {
 
 /** The hold marker of a draft (its gate and reason), or null. `download` returns an asset's text. */
 export function readHold({ api, tag, download }) {
-  const marker = assetsOf(findDraft(api.listReleases(), tag)).find(
+  const marker = assetsOf(requireDraft(api.readRelease(tag), tag)).find(
     ({ name }) => name === HOLD_ASSET
   );
   return marker ? JSON.parse(download(marker)) : null;
