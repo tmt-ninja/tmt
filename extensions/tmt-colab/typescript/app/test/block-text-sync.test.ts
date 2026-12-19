@@ -29,6 +29,33 @@ describe('a focused block while the page changes', () => {
     const merged = textRedraw(settled.texts, settled.shown, typed, 'SHIP the stack.XY');
     expect(merged.shown).toBe('SHIP the stack.XY');
   });
+  it('keeps Y on every redraw when the agent edit arrives with only X (#7714)', () => {
+    const sync = new BlockTextSync('p', 'Ship the stack.');
+    const sent = 'Ship the stack.X';
+    sync.typed(sent);
+    expect(sync.flush()).toMatchObject({ set: sent });
+
+    // The agent edits the prefix, then the page shows our X and the batch settles.
+    // All three redraws are prepared before the editor takes Y and draws any of them.
+    const agent = sync.remote('SHIP the stack.', sent.length);
+    const committed = sync.remote('SHIP the stack.X', sent.length);
+    const settled = sync.settled(true, sent.length);
+    const typed = sent + 'Y';
+    const first = textRedraw(new Set([sent, typed]), typed, agent.from, agent.text);
+    const second = textRedraw(first.texts, first.shown, committed.from, committed.text);
+    const last = textRedraw(second.texts, second.shown, settled.from, settled.text);
+    expect([first.shown, second.shown, last.shown]).toEqual([typed, typed, 'SHIP the stack.XY']);
+
+    // The merged editor text goes back as typing against the committed revision.
+    sync.typed(last.shown);
+    expect(sync.flush()).toEqual({
+      op: 'text',
+      id: 'p',
+      base: 'SHIP the stack.X',
+      set: 'SHIP the stack.XY',
+      overlap: 'both',
+    });
+  });
   it('sends typing as one whole-text op with the text it started from', () => {
     const sync = new BlockTextSync('b', 'Ship the stack');
     sync.typed('Ship the stack today');
