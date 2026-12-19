@@ -237,7 +237,7 @@ const endedCauses = Object.entries(text.failureReference);
  * reads the parent's status label, reference label and product notices only, never authored frame
  * text. Undefined when the page cannot be read: a missing diagnostic never replaces a failure.
  */
-async function attachLiveState(page: Page) {
+export async function attachLiveState(page: Page) {
   try {
     // #3083: name only the renderer notice shown, not the cause of its failure.
     // An ended connection can also stop the preview without either renderer notice.

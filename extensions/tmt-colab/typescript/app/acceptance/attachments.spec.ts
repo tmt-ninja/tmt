@@ -5,9 +5,10 @@ import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { expect, test, type Page, type Response } from '@playwright/test';
+import { expect, test, type Locator, type Page, type Response } from '@playwright/test';
 import { openReaderLink, pairBrowser, startDoor } from './harness/browser.js';
 import {
+  attachLiveState,
   patchArgs,
   annotationInput,
   revokeMachine,
@@ -32,6 +33,10 @@ const PNG = Buffer.from(
 const bytes = (size: number, seed: number) =>
   Buffer.from(Uint8Array.from({ length: size }, (_, i) => (i * 131 + seed) & 0xff));
 const sha = (value: Buffer) => createHash('sha256').update(value).digest('hex');
+
+// A local echo has the same tiles, even if the upload fails before publication (#8156).
+const recordedAttachments = (panel: Locator) =>
+  panel.getByTestId('comment-entry').getByTestId('message-attachment');
 
 test('committed page deletion removes file data while retaining fixed namespace accounting', async () => {
   await withWorld(async (world) => {
@@ -163,6 +168,9 @@ test('files attached in Chat reach a second paired device, preview and download 
     const created = createPage(world, 'Attachments', '<h1>Attachments</h1>');
     const first = await openPage(door, author, created);
     const second = await openPage(door, viewer, created);
+    world.onFailure(async () => {
+      await attachLiveState(second);
+    });
     await expect(
       first.frameLocator('iframe').getByRole('heading', { name: 'Attachments', exact: true }),
     ).toBeVisible();
@@ -195,7 +203,7 @@ test('files attached in Chat reach a second paired device, preview and download 
     await panel
       .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
       .click();
-    await expect(panel.getByTestId('message-attachment')).toHaveCount(3, { timeout: 30_000 });
+    await expect(recordedAttachments(panel)).toHaveCount(3, { timeout: 30_000 });
     await expect(panel.getByTestId('attachment-chip')).toHaveCount(0);
 
     const there = second.getByTestId('chat-panel');
@@ -645,6 +653,11 @@ test('a foreign write during an upload leaves a message attachment valid; a memb
     // sends with its attachment and no "page changed" notice appears.
     try {
       await sendBig('Big one');
+      // The old sender check passes here, while the first part is still held.
+      await expect(mine.getByTestId('message-attachment')).toHaveCount(1);
+      await expect(mine.getByTestId('attachment-chip')).toHaveCount(0);
+      await expect(recordedAttachments(mine)).toHaveCount(0);
+      await expect(theirs.getByTestId('message-attachment')).toHaveCount(0);
       colab(
         patchArgs(world, created.pageId, ['--file', '-']),
         '<h1>Fence, moved by another writer</h1>',
@@ -652,10 +665,7 @@ test('a foreign write during an upload leaves a message attachment valid; a memb
     } finally {
       heldPart?.release();
     }
-    await expect(mine.getByTestId('comment-entry').getByTestId('message-attachment')).toHaveCount(
-      1,
-      { timeout: 120_000 },
-    );
+    await expect(recordedAttachments(mine)).toHaveCount(1, { timeout: 120_000 });
     await expect(first.getByText(text.attachAgainPageChanged)).toHaveCount(0);
     await expect(theirs.getByTestId('message-attachment')).toHaveCount(1, { timeout: 30_000 });
 
@@ -669,9 +679,8 @@ test('a foreign write during an upload leaves a message attachment valid; a memb
     const failed = mine.locator('[data-testid=comment-echo][data-echo=failed]');
     await expect(failed.getByRole('alert')).toContainText(text.messageUnsent, { timeout: 120_000 });
     await expect(failed).toContainText('Second one');
-    await expect(mine.getByTestId('comment-entry').getByTestId('message-attachment')).toHaveCount(
-      1,
-    );
+    await expect(failed.getByTestId('message-attachment')).toHaveCount(1);
+    await expect(recordedAttachments(mine)).toHaveCount(1);
     await expect(theirs.getByTestId('message-attachment')).toHaveCount(1);
   });
 });
