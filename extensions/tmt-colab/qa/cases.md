@@ -229,10 +229,8 @@ IDs are never reused. A removed case leaves a gap.
 - **Steps:**
   1. Open a page while disconnected, restore the connection and retry.
   2. Compare with a page whose access has ended and one over the read limit.
-  3. In another tab, reach the Remote session limit. Free a session and reload.
 - **Expected:** A temporary interruption offers Retry and shows the technical detail separately.
   A refusal explains the access change. An oversized page offers export guidance. Both omit Retry.
-  The session notice names the limit before explaining how to close a tab or raise it.
 
 ### QA-017 Check About and compact a page
 
@@ -350,24 +348,28 @@ IDs are never reused. A removed case leaves a gap.
 
 ## Devices and open pages
 
-### QA-028 Revoke a device with several tabs open
-
-- **Kind:** functional
-- **Severity:** high
-- **Steps:**
-  1. Pair a second browser. Open one page in two tabs and a different page in a third tab.
-  2. Change the first page in one tab and annotate a different passage on each page.
-  3. Revoke the second browser from the owner device, then revisit all three tabs.
-- **Expected:** Both copies show the edit. Each comment stays with its own page and passage.
-  All three revoked tabs hide the content and offer pairing again. The owner still has access.
-
 ### QA-027 Return to a page after reaching the device session limit
 
 - **Kind:** functional
 - **Severity:** medium
 - **Steps:**
-  1. Set a known session limit on a test machine and open enough tabs on one paired device to fill it.
-  2. Open one more page. Check the message and switch between the earlier tabs.
-  3. Close one earlier tab and try the extra page again.
-- **Expected:** The extra page explains the limit and links to Remote settings. The earlier tabs
-  keep working. Once a slot is free, the extra page opens without pairing again.
+  1. On a test machine, note the current limit with `tmt remote settings`. Run
+     `tmt remote settings sessions-per-device 2`.
+  2. Open the same page twice on one paired device, then try a third tab for that page.
+     Make an edit in the first tab.
+  3. Close the second tab and reload the third. Restore the original limit after the check.
+- **Expected:** The third tab names the limit of two, explains how to close a tab or raise
+  the limit, and links to Remote settings. Both earlier tabs stay usable. Reloading the third
+  tab opens the page without pairing again and the edit is still there.
+
+### QA-028 Revoke a device with several tabs open
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. Pair a second browser with no session limit. Open one page there in two tabs and a
+     different page in a third tab.
+  2. Change the first page in one tab and annotate a different passage on each page.
+  3. Revoke the second browser from the owner device, then revisit all three tabs.
+- **Expected:** Both copies show the edit. Each comment stays with its own page and passage.
+  All three revoked tabs hide the content and offer pairing again. The owner still has access.
