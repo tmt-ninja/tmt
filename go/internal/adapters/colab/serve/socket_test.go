@@ -33,6 +33,9 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == "__decoder" {
 		os.Exit(runDecoder())
 	}
+	if len(os.Args) == 3 && os.Args[1] == "__serve" {
+		os.Exit(serveUntilKilled(os.Args[2]))
+	}
 	watchLockOrder()
 	os.Exit(clitest.RunGuarded(m, false))
 }
@@ -65,13 +68,17 @@ func startWithCore(t testing.TB, core string) *fixture {
 	return serveAt(t, root, exe, core)
 }
 
-func serveAt(t testing.TB, root, exe, core string) *fixture {
-	t.Helper()
-	app, err := ReadApp(fstest.MapFS{
+func testApp() (*App, error) {
+	return ReadApp(fstest.MapFS{
 		"index.html":    {Data: []byte(`<head></head><script src="./assets/owner.js"></script>`)},
 		"renderer.html": {Data: []byte("opaque")}, "mockup-renderer.html": {Data: []byte("opaque-mockup")}, "reader.html": {Data: []byte("<head></head>")},
 		"assets/owner.js": {Data: []byte("owner")}, "assets/recovery.js": {Data: []byte("reconnect")}, "assets/app.css": {Data: []byte("body{}")},
 	})
+}
+
+func serveAt(t testing.TB, root, exe, core string) *fixture {
+	t.Helper()
+	app, err := testApp()
 	must(t, err)
 	s, err := Bind(t.Context(), root, exe, app)
 	must(t, err)
