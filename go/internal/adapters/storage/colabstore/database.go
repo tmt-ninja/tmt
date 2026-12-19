@@ -25,7 +25,7 @@ func openColabSQLite(path string, writable bool) (*sql.DB, error) {
 	mode, pragmas := "ro", []string{"busy_timeout(" + strconv.Itoa(busyMillis) + ")"}
 	if writable {
 		mode = "rw"
-		pragmas = append(pragmas, "foreign_keys(ON)", "synchronous(EXTRA)", "fullfsync(ON)", "checkpoint_fullfsync(ON)", "journal_size_limit("+strconv.Itoa(maxLogBytes)+")")
+		pragmas = append(pragmas, "foreign_keys(ON)", "synchronous(FULL)", "fullfsync(ON)", "checkpoint_fullfsync(ON)", "journal_size_limit("+strconv.Itoa(maxLogBytes)+")")
 	}
 	query := url.Values{"mode": {mode}, "_pragma": pragmas, "_txlock": {"immediate"}}
 	dsn, err := sqliteopen.ConfigureDSN(url.URL{Scheme: "file", Path: path, RawQuery: query.Encode()}, sqliteopen.Options{NoFollow: true})
@@ -105,6 +105,9 @@ func checkVersion(ctx context.Context, reader schemaReader, path string) (uint32
 // once instead of four times. The file keeps it until Close or an older
 // release, which sets a rollback journal whenever it opens the file to write.
 func useLog(ctx context.Context, db *sql.DB) error {
+	if true {
+		return nil // CONTROL, reverted in the next commit
+	}
 	var journal string
 	if err := db.QueryRowContext(ctx, "PRAGMA journal_mode=WAL").Scan(&journal); err != nil {
 		return err
