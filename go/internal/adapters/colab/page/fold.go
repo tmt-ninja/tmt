@@ -3,6 +3,7 @@
 package page
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/sha256"
@@ -41,6 +42,7 @@ type View struct {
 	snapshot *colabstore.PageSnapshot
 	batch    colabdecoder.Batch
 	streams  map[string]map[colabstore.Namespace][][]byte
+	content  map[string]bool // whose streams and signatures the content has
 }
 type baselineBody struct {
 	Source string `json:"source"`
@@ -106,18 +108,20 @@ func (b *openedBaseline) matches(view Object) bool {
 	return view["html"] == b.source && object(view["meta"])["title"] == b.title
 }
 
-func openEntry(p *colabstore.PageSnapshot, e colabstore.Envelope, checkpoint bool) ([]byte, error) {
+// openEntry opens one verified object and names the device that signed it: the
+// stream's own, or the owner's device that folded it.
+func openEntry(p *colabstore.PageSnapshot, e colabstore.Envelope, checkpoint bool) (raw []byte, signer string, err error) {
 	obj, err := colabmodel.ParseObjectBytes(e.Bytes)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	h, err := obj.Header()
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	hash, err := obj.Hash()
 	if err != nil || hash != e.Hash {
-		return nil, ErrInvalid
+		return nil, "", ErrInvalid
 	}
 	a := p.Authority
 	expected := colabmodel.ObjectContext{Space: a.Space, Page: a.Page, Epoch: number(a.Policy.Epoch), Kind: "update", Namespace: string(e.Namespace), AuthorDevice: e.Stream.ID, MembershipRevision: h.Context.MembershipRevision, StreamSeq: number(e.Sequence), PrevHash: e.Previous}
@@ -127,28 +131,30 @@ func openEntry(p *colabstore.PageSnapshot, e colabstore.Envelope, checkpoint boo
 	rev, _ := colabmodel.Decimal(expected.MembershipRevision, false)
 	cert, err := a.Writer(p.Devices[e.Stream.ID], e.Stream.ID, expected.Namespace, rev, nil)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if !a.AdmitsPrefix(cert, h, e.Hash, rev) {
-		return nil, ErrInvalid
+		return nil, "", ErrInvalid
 	}
 	if h.CoveredDevice == nil {
-		return obj.OpenObject(expected, p.Secret, cert.SigningKey)
+		raw, err = obj.OpenObject(expected, p.Secret, cert.SigningKey)
+		return raw, e.Stream.ID, err
 	}
 	if !checkpoint || *h.CoveredDevice != e.Stream.ID {
-		return nil, ErrInvalid
+		return nil, "", ErrInvalid
 	}
 	expected.Kind = "fold"
 	expected.AuthorDevice = h.Context.AuthorDevice
-	signer, err := a.Writer(p.Devices[expected.AuthorDevice], expected.AuthorDevice, expected.Namespace, rev, nil)
-	if err != nil || signer.IssuerKind != "member" || cert.IssuerKind != "member" || signer.IssuerID != a.Head.OwnerMember.ID || cert.IssuerID != signer.IssuerID || !a.AdmitFold(expected.AuthorDevice, hash) {
-		return nil, ErrInvalid
+	folder, err := a.Writer(p.Devices[expected.AuthorDevice], expected.AuthorDevice, expected.Namespace, rev, nil)
+	if err != nil || folder.IssuerKind != "member" || cert.IssuerKind != "member" || folder.IssuerID != a.Head.OwnerMember.ID || cert.IssuerID != folder.IssuerID || !a.AdmitFold(expected.AuthorDevice, hash) {
+		return nil, "", ErrInvalid
 	}
 	anchor, err := colabmodel.ParseObjectBytes(p.Streams[e.Stream.ID].Anchors[e.Sequence].Bytes)
 	if err != nil || colabmodel.CheckFoldAnchor(h, anchor, cert.SigningKey) != nil {
-		return nil, ErrInvalid
+		return nil, "", ErrInvalid
 	}
-	return obj.OpenFold(expected, e.Stream.ID, p.Secret, signer.SigningKey)
+	raw, err = obj.OpenFold(expected, e.Stream.ID, p.Secret, folder.SigningKey)
+	return raw, expected.AuthorDevice, err
 }
 
 // Read folds the page as the store holds it now. The decoder remembers what it
@@ -176,7 +182,7 @@ func (o *Owner) fold(ctx context.Context, p *colabstore.PageSnapshot, stored col
 	if err != nil {
 		return nil, err
 	}
-	v := &View{snapshot: p, Revision: p.Revision, Own: map[string]Object{}, batch: colabdecoder.Batch{Namespace: "content"}, streams: map[string]map[colabstore.Namespace][][]byte{}}
+	v := &View{snapshot: p, Revision: p.Revision, Own: map[string]Object{}, batch: colabdecoder.Batch{Namespace: "content"}, streams: map[string]map[colabstore.Namespace][][]byte{}, content: map[string]bool{}}
 	threads := 0
 	var writers []string
 	var batches []colabdecoder.Batch
@@ -189,17 +195,19 @@ func (o *Owner) fold(ctx context.Context, p *colabstore.PageSnapshot, stored col
 		parts := map[colabstore.Namespace][][]byte{}
 		v.streams[id] = parts
 		for ns, cp := range stream.Checkpoints {
-			raw, err := openEntry(p, cp, true)
+			raw, signer, err := openEntry(p, cp, true)
 			if err != nil {
 				return nil, err
 			}
+			v.wrote(ns, id, signer, raw)
 			parts[ns] = append(parts[ns], raw)
 		}
 		for _, e := range stream.Updates {
-			raw, err := openEntry(p, e, false)
+			raw, signer, err := openEntry(p, e, false)
 			if err != nil {
 				return nil, err
 			}
+			v.wrote(e.Namespace, id, signer, raw)
 			parts[e.Namespace] = append(parts[e.Namespace], raw)
 		}
 		v.batch.Updates = append(v.batch.Updates, parts[colabstore.Content]...)
@@ -232,6 +240,25 @@ func (o *Owner) fold(ctx context.Context, p *colabstore.PageSnapshot, stored col
 		v.Own[id] = own
 	}
 	return v, nil
+}
+
+// wrote notes whose content a page holds. An empty one changes nothing: a
+// namespace with no change holds an empty checkpoint.
+func (v *View) wrote(ns colabstore.Namespace, stream, signer string, raw []byte) {
+	if ns == colabstore.Content && !bytes.Equal(raw, []byte{0, 0}) {
+		v.content[stream], v.content[signer] = true, true
+	}
+}
+
+// onlyFrom reports whether this writer wrote and signed all of the content.
+// What an epoch began with is the owner's own encoding of a checked page.
+func (v *View) onlyFrom(w Writer) bool {
+	for id := range v.content {
+		if id != w.ID {
+			return false
+		}
+	}
+	return true
 }
 
 // pageCopy keeps a page's decoded inputs in the store, for a snapshot already

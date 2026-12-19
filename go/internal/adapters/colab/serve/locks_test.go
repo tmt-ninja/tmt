@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 )
 
@@ -118,10 +119,14 @@ func startHeld(t *testing.T) *heldServe {
 	h := &heldServe{fixture: serveAt(t, root, program, ""), program: program}
 	must(t, h.owner.Decoder.SetDeadline(colabdecoder.RaceScale*10*time.Second))
 	for n := 1; n <= 2; n++ {
-		must(t, h.owner.Create(t.Context(), id(n), h.local, object{"meta": object{"title": "P", "layout": "column"}, "html": firstText}))
+		must(t, h.owner.Create(t.Context(), id(n), h.local, object{"meta": object{"title": "P", "layout": "column"}, "html": "<p>zero</p>"}))
 	}
 	h.register(t, 4)
 	h.register(t, 5)
+	// Another device wrote some of the content, so a child makes the edits.
+	for n := 1; n <= 2; n++ {
+		h.edit(t, page.Writer{ID: id(4), Seed: [32]byte{4}}, id(n), 50+n, firstText)
+	}
 	h.a, h.b = h.dial(t, 4), h.dial(t, 5)
 	return h
 }
@@ -248,11 +253,16 @@ func TestAnEditOfAPageThatMovedIsPreparedAgain(t *testing.T) {
 
 func moveText(t *testing.T, h *heldServe) {
 	t.Helper()
+	h.edit(t, h.local, id(1), 60, strings.Replace(firstText, "three", "moved", 1))
+}
+
+func (h *heldServe) edit(t *testing.T, w page.Writer, to string, op int, source string) {
+	t.Helper()
 	h.writer.Lock()
 	defer h.writer.Unlock()
-	view, err := h.owner.Read(t.Context(), id(1))
+	view, err := h.owner.Read(t.Context(), to)
 	must(t, err)
-	pub, err := h.owner.PrepareContent(t.Context(), view, h.local, id(60), colabdecoder.ContentEdit{Source: strings.Replace(firstText, "three", "moved", 1)})
+	pub, err := h.owner.PrepareContent(t.Context(), view, w, id(op), colabdecoder.ContentEdit{Source: source})
 	must(t, err)
 	_, _, err = h.owner.Commit(t.Context(), pub)
 	must(t, err)

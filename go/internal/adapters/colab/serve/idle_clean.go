@@ -44,6 +44,7 @@ func (s *Server) idleLoop(ctx context.Context) func() {
 			case <-s.closed:
 				return
 			case <-ticker.C:
+				s.owner.Decoder.CloseIdle(time.Now().Add(-idleAfter))
 				s.idlePass(ctx, pages, time.Now())
 			}
 		}

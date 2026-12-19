@@ -169,11 +169,7 @@ func (o *Owner) PrepareContent(batch Batch, base object, edit ContentEdit, stop 
 		len(edit.Source) > sourceLimit {
 		return nil, nil, ErrInvalidInput
 	}
-	baseDigest, err := viewDigest(base)
-	if err != nil {
-		return nil, nil, err
-	}
-	req := object{"version": 1, "source": edit.Source, "base_digest": baseDigest, "publisher_agent": nil}
+	req := object{"version": 1, "source": edit.Source, "publisher_agent": nil}
 	if edit.PublisherAgent != nil {
 		req["publisher_agent"] = *edit.PublisherAgent
 	}
@@ -186,15 +182,35 @@ func (o *Owner) PrepareContent(batch Batch, base object, edit ContentEdit, stop 
 	if edit.Structured != nil {
 		req["structured"] = edit.Structured
 	}
-	frame, req, err := prepareFrame(batch, req)
+	// The edit as JSON reads it, which is what a child would get.
+	header, err := json.Marshal(req)
 	if err != nil {
+		return nil, nil, ErrInvalidInput
+	}
+	if req, err = parseFrame(header); err != nil {
 		return nil, nil, err
 	}
 	expected, err := editedView(base, req, edit.Receipt)
 	if err != nil {
 		return nil, nil, err
 	}
+	if batch.OwnPage != "" {
+		if reflect.DeepEqual(expected, base) {
+			return nil, base, nil
+		}
+		if updates := o.open.edit(batch, base, expected, o.budget(), stop); updates != nil {
+			o.rememberEdit(batch, updates, expected)
+			return updates, expected, nil
+		}
+	}
+	if req["base_digest"], err = viewDigest(base); err != nil {
+		return nil, nil, err
+	}
 	digest, err := viewDigest(expected)
+	if err != nil {
+		return nil, nil, err
+	}
+	frame, err := prepareFrame(batch, req)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -223,11 +239,15 @@ func (o *Owner) PrepareContent(batch Batch, base object, edit ContentEdit, stop 
 			return nil, nil, ErrInvalidOutput
 		}
 	}
-	// The child replayed the page with these updates and showed this view, so
-	// the read after their commit needs no decode.
-	after := Batch{Namespace: batch.Namespace, Baseline: batch.Baseline, Updates: append(slices.Clip(batch.Updates), updates...)}
-	if len(after.Updates) <= MaxUpdates && after.size() <= MaxStateBytes {
-		o.memo.put(after.digest(), after.size(), Decoded{Projection: expected, MemoryLimit: MemoryLimit()})
-	}
+	o.rememberEdit(batch, updates, expected)
 	return updates, expected, nil
+}
+
+// rememberEdit keeps the view of a page after a prepared edit. The edit was
+// replayed and showed this view, so the read after its commit needs no decode.
+func (o *Owner) rememberEdit(batch Batch, updates [][]byte, view object) {
+	after := batch.with(updates)
+	if len(after.Updates) <= MaxUpdates && after.size() <= MaxStateBytes {
+		o.memo.put(after.digest(), after.size(), Decoded{Projection: view, MemoryLimit: MemoryLimit()})
+	}
 }

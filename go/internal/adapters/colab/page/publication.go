@@ -190,7 +190,11 @@ func (o *Owner) PrepareContent(ctx context.Context, v *View, w Writer, op string
 			return nil, ErrInvalid
 		}
 	}
-	updates, projected, err := o.Decoder.PrepareContent(v.batch, v.Content, edit, stopped(ctx))
+	batch := v.batch
+	if v.onlyFrom(w) {
+		batch.OwnPage = v.snapshot.Authority.Page
+	}
+	updates, projected, err := o.Decoder.PrepareContent(batch, v.Content, edit, stopped(ctx))
 	if err != nil || len(updates) == 0 {
 		return nil, err
 	}

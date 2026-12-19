@@ -18,13 +18,8 @@ import (
 // but the owner can read it, and this writer wrote all of it, so every content
 // change passes this machine's checks and none can arrive late.
 func (o *Owner) onlyMine(ctx context.Context, v *View, w Writer) (bool, error) {
-	for id, parts := range v.streams {
-		for _, part := range parts[colabstore.Content] {
-			// A namespace with no change holds an empty checkpoint.
-			if id != w.ID && !bytes.Equal(part, []byte{0, 0}) {
-				return false, nil
-			}
-		}
+	if !v.onlyFrom(w) {
+		return false, nil
 	}
 	return o.Store.SoleAccess(ctx, v.snapshot)
 }

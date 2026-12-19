@@ -86,8 +86,10 @@ beside its document frames (`serve/lanes.go`), so an answer's receipt does not w
 Decoding depends only on its input bytes, so `colabdecoder.Owner` remembers its last projections by
 the digest of their exact input (`memo.go`, at most 64 inputs and 32 MiB of input, in memory only). Every read still loads,
 verifies and decrypts the page's current snapshot; a remembered input saves only the child. A content
-edit's child already replayed the page with the edit, so the read after its commit starts none, and an
-appended answer decodes only its own stream. Each caller gets its own projection. The owner runs at
+edit was already replayed on the page, so the read after its commit starts no child, and an
+appended answer decodes only its own stream. A page's edit lock and its open documents
+([Isolated decoder](architecture-sync-decoder.md#isolated-decoder)) are together the page's one owner:
+its edits are made in order, on the page as it is. Each caller gets its own projection. The owner runs at
 most two children at a time (`Children`), and an attachment read does not take the serve's writer.
 
 The serve has three locks, taken only in this order (`serve/locks.go`): a page's edit lock, the write

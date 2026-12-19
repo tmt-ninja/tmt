@@ -22,8 +22,12 @@ implementation lives under `extensions/tmt-colab/typescript/app/src`.
 ## Isolated decoder
 
 `go/internal/adapters/colabdecoder` owns the bounded native child and its typed
-request and projection validation. The parent does not parse Yjs. Preparation
-returns an explicit no-op or a bounded batch, checked against the supplied base.
+request and projection validation. The parent parses no Yjs but content its own
+writer signed: `openPages` (`open.go`) makes those edits and keeps the page's
+documents for the next one, under the
+[contract's conditions](../../../../extensions/tmt-colab/contracts/colab-v1.md#own-content-in-process-8101).
+`page.View.onlyFrom` decides whose streams and signatures a page's content has.
+Preparation returns an explicit no-op or a bounded batch, checked against the supplied base.
 Preparation grants no publication authority. Run the child-process, malformed
 input, budget and canonical-output checks with a decoder change.
 

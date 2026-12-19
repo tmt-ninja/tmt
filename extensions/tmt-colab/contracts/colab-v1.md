@@ -1943,8 +1943,8 @@ The separate local-byte accounting and conservative cleanup estimate do not repl
 limits; see [Local storage and reclaim](#local-storage-and-reclaim-5283).
 
 No process holding authority (local server, bridge or CLI parent) may decode or
-merge foreign-writer Yjs updates in-process. Servers never decode Yjs at all:
-they store opaque ciphertext. The #830 hostile-update smoke with yrs 0.28 on
+merge foreign-writer Yjs updates in-process. The one thing it may decode itself is
+[content its own writer signed](#own-content-in-process-8101). The #830 hostile-update smoke with yrs 0.28 on
 rustc 1.95 produced five caught panics and one timeout in 261 cases. Catching
 panics is insufficient. Isolation is crash/resource containment for malformed
 data, not a sandbox against decoder code execution.
@@ -1963,6 +1963,26 @@ budget that grows with the input it reads (the limits table), terminated on over
 inputs, never keys, signing handles or bridge capabilities. A same-origin Worker
 can access IndexedDB/network; this is not key isolation against hostile decoder
 code. Its output is untrusted.
+
+#### Own content in process (#8101)
+
+The process that holds a writer's key may make an edit of a page itself, without a child, when that
+writer wrote and signed every content update of the page. What an epoch began with counts as its own:
+the owner's encoding of a checked page. One byte from another stream or signer sends the whole page to
+the child, and so does every comment, answer and other `own` record. The signed log stays the stored
+truth. Every edit still loads and verifies the page's current snapshot first.
+
+The input limits of a child hold here too. The edit is replayed on a second document, as a reader
+does, and its view must equal the expected one before anything is signed. If it does not, or a decode
+panics, a child makes the edit. A decode in this process cannot be stopped: one that takes longer than
+a child may is the page's last one here until the process starts again, and is logged.
+
+The two documents of up to 8 pages (8 MiB of input together) stay open for the next edit, until five
+minutes without one. Each is found by the digest of the exact bytes it was made from. After a cleanup,
+a new epoch, another writer's change, an edit that was not stored or a restart nothing has that digest,
+and the page is decoded again from what is stored.
+
+#### Output of a child or Worker
 
 Validate child/Worker output against namespace roots, types, role and size limits
 before atomic application. Panic, timeout, invalid output or cleanup failure
