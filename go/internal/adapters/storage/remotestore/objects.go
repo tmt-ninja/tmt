@@ -60,6 +60,18 @@ func (s *Store) OpenObjectLedger(ctx context.Context) (*ObjectLedger, error) {
 	if err := errors.Join(heldErr, statErr, lock.Close()); err != nil || !os.SameFile(held, current) {
 		return nil, errors.Join(ErrUnsafeObjects, err)
 	}
+	if err := checkObjectFiles(dir); err != nil {
+		return nil, err
+	}
+	db, err := openPrivateDatabase(ctx, dir, s.directory, "objects.db")
+	if err != nil {
+		return nil, err
+	}
+	s.objects = &ObjectLedger{owner: s.serving, db: db}
+	return s.objects, nil
+}
+
+func checkObjectFiles(dir *os.File) error {
 	// Reject WAL state before SQLite can inspect it. Only a private, unaliased
 	// rollback journal is eligible for recovery.
 	for _, suffix := range []string{"-wal", "-shm", "-journal", ""} {
@@ -68,19 +80,14 @@ func (s *Store) OpenObjectLedger(ctx context.Context) (*ObjectLedger, error) {
 			continue
 		}
 		if err != nil {
-			return nil, errors.Join(ErrUnsafeObjects, err)
+			return errors.Join(ErrUnsafeObjects, err)
 		}
 		links, _, err := sys.FileAllocation(file)
 		if err = errors.Join(err, file.Close()); err != nil || links != 1 || suffix == "-wal" || suffix == "-shm" {
-			return nil, errors.Join(ErrUnsafeObjects, err)
+			return errors.Join(ErrUnsafeObjects, err)
 		}
 	}
-	db, err := openPrivateDatabase(ctx, dir, s.directory, "objects.db")
-	if err != nil {
-		return nil, err
-	}
-	s.objects = &ObjectLedger{owner: s.serving, db: db}
-	return s.objects, nil
+	return nil
 }
 
 // Use lends the database and its own data root only for the operation.

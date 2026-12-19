@@ -1367,6 +1367,35 @@ request. Details contains the short machine ID, viewer-local checked time, proto
 trust pin and pairing-versus-administration note. Owner pairing retains fragment erasure,
 fingerprint comparison and terminal confirmation.
 
+#### Local object ledger backup
+
+`tmt remote backup objects --output FILE --json` writes a consistent SQLite copy of the
+existing `remote/objects.db`. It uses local Core storage discovery and requires no network
+or pairing. The command reads through SQLite online backup in bounded page batches without
+stopping a serving door or taking its writer connection. When stopped it holds the existing
+serve lease. It never initializes or migrates the source. A missing or unsafe ledger is an error.
+
+The copy contains the complete attachment ledger, including upload and retention records.
+It excludes payload files, Remote pairings, grants and machine keys. The caller backs up the
+extension's payload tree separately. The snapshot covers only this database.
+
+Use a fresh file in an owned 0700 directory. Missing parent directories are created privately.
+The command reserves `FILE.part` at 0600, checks SQLite integrity, reads the schema version
+and count from the copy, syncs it, publishes without replacement and syncs the directory.
+An existing destination or partial file is refused. On failure the command removes its own
+partial file. A failure syncing the directory after publication can leave the complete file.
+
+Success writes exactly one JSON object and exits 0. For example,
+
+```json
+{"path":"/private/backup/remote/objects.db","bytes":32768,"objects":2,"schemaVersion":1}
+```
+
+`path` is absolute, `bytes` is the file length, `objects` counts committed objects in open
+namespaces across extensions, and `schemaVersion` is SQLite's `user_version`. A backup
+failure exits nonzero with `{"error":{"code":"REMOTE_BACKUP_FAILED","message":"…"}}`.
+Discovery retains its existing errors. Diagnostics omit object contents.
+
 #### Local CLI discovery
 
 Local extensions such as Colab discover or supervise Remote through these public CLI JSON

@@ -2,7 +2,7 @@ package remotecmd
 
 import "github.com/tmt-ninja/tmt/go/internal/clistyle"
 
-var commandOrder = []string{"open", "members", "agents", "login", "rotate", "serve", "diagnostics", "stop", "restart", "status", "pair", "settings", "approve", "cancel"}
+var commandOrder = []string{"open", "members", "agents", "login", "rotate", "serve", "diagnostics", "backup", "stop", "restart", "status", "pair", "settings", "approve", "cancel"}
 
 var helpOption = clistyle.HelpOption{Short: 'h', Long: "help", Description: "Print help"}
 var jsonOption = clistyle.HelpOption{Long: "json", Description: "Print JSON"}
@@ -27,6 +27,10 @@ func remoteHelp(name, usage, summary, details, example, note string, opts ...cli
 }
 
 var commandHelp = map[string]clistyle.HelpSpec{
+	"backup": remoteHelp("backup", "objects --output <FILE> --json", "Back up the Remote attachment ledger",
+		"Copies only the object list, including while the door is running. Use a new file in a private directory. Back up attachment payloads separately.",
+		"backup objects --output backup/remote/objects.db --json", "Check and publish a consistent SQLite copy",
+		clistyle.HelpOption{Long: "output", Value: "<FILE>", Description: "New file in an owned 0700 directory"}),
 	"agents": remoteHelp("agents", "create <name> [--owner <member-id>] [--confirm]", "Invite an agent owned by a person", "The sole active network owner is the default. Share the one-time fragment privately.", "agents create helper", "Create a CLI invitation"),
 	"login":  remoteHelp("login", "<https-join-address>", "Enrol a CLI device", "Supply only the fragment on stdin or in TMT_REMOTE_INVITE. Never put the fragment in the command line.", "login https://door.example/r/abcdefghijklmnop/join", "Read the invitation from stdin"),
 	"rotate": remoteHelp("rotate", "", "Replace this device key", "Retry after a lost response to recover the staged device.", "rotate", "Rotate this device"),

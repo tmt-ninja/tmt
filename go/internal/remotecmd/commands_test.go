@@ -8,7 +8,9 @@ import (
 
 func TestInvalidOptionsNeverDiscoverCore(t *testing.T) {
 	for _, line := range []string{
-		"launch", "launch / --json", "open / /", "open --json --json", "restart --open",
+		"backup", "backup objects", "backup objects --json", "backup objects --output file",
+		"backup other --output file --json", "backup objects --output= --json", "backup objects --output a --output b --json",
+		"backup objects --output a --json extra", "open --output a", "launch", "launch / --json", "open / /", "open --json --json", "restart --open",
 		"diagnostics --since 0s", "diagnostics --since 25h", "diagnostics --since 18446744073709551615m",
 		"settings open", "settings unknown on", "members rename alice", "members machines", "members remove-machine", "members revoke alice --grant-revision 1",
 		"pair --hold", "pair --agents id", "pair --talk --agents", "pair --open --no-open", "approve", "cancel id id",
