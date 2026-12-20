@@ -32,6 +32,13 @@ test('the Templates page filters by source and starts a page (#5077)', async ({ 
     .getByRole('radio', { name: /^This space/ })
     .click();
   await expect(cards).toHaveCount(2);
+  const space = app(page).getByRole('radio', { name: /^This space/ });
+  await space.press('ArrowLeft');
+  await expect(app(page).getByRole('radio', { name: /^TMT/ })).toBeFocused();
+  await expect(cards).toHaveCount(6);
+  await page.keyboard.press('ArrowRight');
+  await expect(space).toBeChecked();
+  await expect(cards).toHaveCount(2);
   // Use opens New page with that template chosen; Escape returns to Use.
   const use = app(page).getByRole('button', { name: 'Use weekly-review' });
   await use.click();
@@ -49,6 +56,26 @@ test('the Templates page filters by source and starts a page (#5077)', async ({ 
     .toContain('/pages/d0000002-1111-4111-8111-000000000001');
 });
 
+test('the empty space filter keeps built-in templates available without a write', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await page.evaluate(async () => {
+    const path = '/test/page-list-browser.tsx';
+    await (await import(path)).mountPageList('none', '/templates');
+  });
+  const catalog = app(page).locator('.templates-page');
+  await catalog.getByRole('radio', { name: /^This space/ }).click();
+  await expect(catalog.getByRole('status')).toContainText('No templates saved in this space');
+  await expect(catalog.getByRole('article')).toHaveCount(0);
+  await catalog.getByRole('radio', { name: /^TMT/ }).click();
+  await expect(catalog.getByRole('article')).toHaveCount(6);
+  expect(await page.evaluate(() => [window.__templateDefaults, window.__newPages])).toEqual([
+    [],
+    [],
+  ]);
+});
+
 test('Work settings › Templates sets the default and confirms it (#5077)', async ({ page }) => {
   await list(page, '/settings');
   await app(page).getByRole('tab', { name: 'Templates' }).click();
@@ -60,13 +87,47 @@ test('Work settings › Templates sets the default and confirms it (#5077)', asy
     'Default template: weekly-review',
   );
   await expect(app(page).getByRole('radio', { name: 'Default: weekly-review' })).toBeChecked();
+  const weekly = app(page).getByRole('radio', { name: 'Default: weekly-review' });
+  await expect(weekly).toBeFocused();
+  await weekly.press('ArrowUp');
+  const proposal = app(page).getByRole('radio', { name: 'Default: design-proposal' });
+  await expect(proposal).toBeChecked();
+  await expect(proposal).toBeFocused();
   await starter.click();
   await expect(starter).toBeChecked();
   // The page sends the template's page for a template of this space, and nothing for starter.
   expect(await page.evaluate(() => window.__templateDefaults)).toEqual([
     'd0000002-1111-4111-8111-000000000001',
+    'd0000001-1111-4111-8111-000000000001',
     null,
   ]);
+});
+
+test('Work settings previews the chosen template and returns focus without a write', async ({
+  page,
+}) => {
+  await list(page, '/settings', 390);
+  await app(page).getByRole('tab', { name: 'Templates' }).click();
+  const preview = app(page).getByRole('button', { name: 'Preview report' });
+  await preview.click();
+  const dialog = page.getByRole('dialog', { name: 'New page' });
+  await expect(dialog.getByRole('option', { selected: true })).toContainText('report');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(preview).toBeFocused();
+  await expect(app(page).getByRole('radio', { name: 'Default: starter' })).toBeChecked();
+  expect(await page.evaluate(() => [window.__templateDefaults, window.__newPages])).toEqual([
+    [],
+    [],
+  ]);
+  await app(page).getByRole('button', { name: 'Open weekly-review' }).click();
+  await expect(page).toHaveURL(/pages\/d0000002-1111-4111-8111-000000000001/);
+  await page.goBack();
+  await expect(app(page).getByRole('tab', { name: 'Templates' })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await expect(app(page).getByRole('button', { name: 'Open weekly-review' })).toBeVisible();
 });
 
 const metadata = '/test/metadata-browser.html?owner=templates';

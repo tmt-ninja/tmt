@@ -6347,13 +6347,27 @@ as a search key, before anything else reads the location:
 
 ### Browser settings reference (#4710)
 
-The Colab settings route has no browser read or write of the machine's settings yet.
-It names `tmt colab settings` as the terminal handoff and labels its two schema examples
-**Reference defaults**, with a **CLI managed** badge and the explicit statement that they
-are not the reader's live settings. One exported frontend constant supplies these examples;
-its test pins the browser-open and expiry values to their native definitions.
-An injected successful settings read keeps its own values and is never replaced by examples.
-Copying the command changes only the clipboard; it does not execute a command or change settings.
+General lists browser opening, expiry, agent pages and the [page store](#turning-it-on-and-off)
+as **CLI managed**. The browser cannot read or write the settings file. It offers
+`tmt colab settings` on the serving machine and shows the existing serve-release
+stop indication when reported. Absence of the flag implies no particular state.
+The product never substitutes examples or defaults for missing observations.
+A supplied settings read shows its own values. The page store row omits key paths,
+raw diagnostics and page IDs. A failed read offers retry. Copying the command
+changes only the clipboard.
+
+Settings uses `?tab=templates` for the Templates tab. Switching tabs replaces the
+current history entry so Back from a template returns to the selected tab.
+Templates lists the owner catalog in its original order and changes the
+[serving machine’s default template](#templates-in-the-browser-5076-5077) through
+`template.default`. It appears immediately after Blank page in the unfiltered
+New page picker. A blank page still starts without a template.
+Preview opens New page on the chosen built-in template. Open
+navigates to the selected space template. Neither action changes the default.
+An in-flight choice survives a tab switch. If the reply is lost, Refresh templates
+reads the owner catalog without submitting another change. If the configured
+template is gone, the owner can explicitly choose starter to clear the stale
+setting even though the fallback is already selected.
 
 ### Short owner-page aliases (#1688)
 
@@ -7753,7 +7767,7 @@ is no command that returns a page to freeform.
 `tmt colab page create --html --reason <text> --title <title> [--template <name|id>] [--json]` starts from a template
 instead of a layout choice and a file: `--template` conflicts with `--layout` and
 `--file`, because the template brings its own layout and source. A create that names none of
-`--template`, `--layout` and `--file` on an HTML create starts from the space default template (below);
+`--template`, `--layout` and `--file` on an HTML create starts from the machine’s default template (below);
 one with `--layout` or `--file` and no template keeps its meaning and its refusals.
 
 A template is a compiled one or a page of the space marked with `meta.template` (#5066).
@@ -7787,9 +7801,10 @@ a changed mark or mismatched copied source refuses with `COLAB_TEMPLATE_CHANGED`
 page listing and new-page registry publication unchanged. Retrying is a deliberate new create,
 not an automatic replay against a different template.
 
-The space default is one setting per space (`defaultTemplate` in `settings.json`, kept on the
-machine that creates pages; no per-project default): a user template's page ID, a compiled name, or
-absent for `starter`. A create resolves `--template`, then the default, then `starter`. A default
+The machine keeps one default for its local space (`defaultTemplate` in `settings.json`). It is
+independent of the project and does not sync between machines. The value is a user template’s
+page ID or a compiled name. It is absent for `starter`. When creating from a template, the CLI
+resolves `--template`, then the default, then `starter`. A default
 whose template is gone (its mark removed, its page deleted) is not a failure: the create starts from
 `starter` and prints `warning:` naming the setting. `template remove` and the CLI `delete` of a
 default template page return the setting to `starter` themselves and report it (`delete` adds

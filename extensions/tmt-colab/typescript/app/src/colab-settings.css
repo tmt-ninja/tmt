@@ -1,168 +1,124 @@
-/* Settings owns layout; shared Alert and Command keep their leaf presentation. */
-/* Settings sits in the catalog column with Templates and All pages (#7305). */
+/* Reuse the catalog head and gutters. Settings owns the rows below the tabs. */
 .home.colab-settings {
-  padding-block: var(--tmt-ui-space-l) 32px;
+  padding-block: var(--tmt-ui-space-l) var(--tmt-ui-space-2xl);
 }
-.colab-settings-hero {
-  margin-bottom: 24px;
-}
-/* In the shell, its head row is the pill's row: no lead above it. */
 .tmt-ui-shell[data-hosted-topbar] .home.colab-settings {
   padding-block-start: 0;
 }
-.colab-settings-warning {
-  color: var(--tmt-ui-color-waiting);
+.colab-settings-hero {
+  margin-bottom: var(--tmt-ui-space-xl);
 }
-.colab-settings-handoff {
-  width: 100%;
+.colab-settings-general {
+  display: grid;
+  gap: var(--tmt-ui-space-l);
   min-width: 0;
+  container-type: inline-size;
 }
-.colab-settings-handoff strong {
-  color: var(--tmt-ui-color-text);
-  font-size: 12px;
-}
-.colab-settings-handoff p {
-  margin: 6px 0 12px;
-  font-size: 11px;
-}
+.colab-settings-handoff,
 .colab-settings-card {
-  margin-top: 22px;
-  padding: 22px;
-  background: var(--tmt-ui-surface-sheet);
+  min-width: 0;
+  padding: var(--tmt-ui-space-l) var(--tmt-ui-space-xl);
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
   border-radius: var(--tmt-ui-radius-card);
+  background: var(--tmt-ui-surface-sheet);
 }
-.colab-settings-card-heading {
+.colab-settings-handoff,
+.colab-settings-failure {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: var(--tmt-ui-space-m);
 }
-.colab-settings-card-heading h2 {
-  margin: 0 0 6px;
-  font-size: 20px;
-  line-height: 1.3;
-}
-.colab-settings-card-heading p {
-  margin: 0;
-  color: var(--tmt-ui-color-secondary);
-  font-size: 12px;
-}
-.colab-settings-badge {
-  display: inline-flex;
+.colab-settings-heading,
+.colab-settings-handoff strong,
+.colab-settings-row dt {
+  display: flex;
+  gap: var(--tmt-ui-space-s);
   align-items: center;
-  flex: none;
-  gap: 5px;
-  padding: 4px 7px;
-  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius-card);
-  color: var(--tmt-ui-color-secondary);
-  font-size: 10px;
+  min-width: 0;
 }
-.colab-settings-badge svg {
-  width: 12px;
-  height: 12px;
+.colab-settings-handoff svg,
+.colab-settings-row svg {
+  width: 16px;
+  height: 16px;
   flex: none;
+}
+.colab-settings-row svg {
+  color: var(--tmt-ui-color-secondary);
+}
+.colab-settings-general p,
+.colab-settings-help {
+  display: block;
+  margin: var(--tmt-ui-space-xs) 0 0;
+  line-height: 1.5;
+  color: var(--tmt-ui-color-secondary);
+  font-size: var(--tmt-ui-caption-size);
+}
+.colab-settings-heading {
+  flex-wrap: wrap;
+}
+.colab-settings-card h2 {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.4;
 }
 .colab-settings-rows {
-  margin: 2px 0 0;
+  margin: var(--tmt-ui-space-m) 0 0;
 }
 .colab-settings-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 105px;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 20px;
-  padding: 16px 0;
-  border-bottom: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  column-gap: var(--tmt-ui-space-m);
+  padding-block: var(--tmt-ui-space-l);
+  border-top: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule-soft);
 }
 .colab-settings-row:last-child {
-  border-bottom: 0;
   padding-bottom: 0;
 }
-.colab-settings-row dt {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-  gap: 10px;
-  font-size: 12px;
+.colab-settings-row .colab-settings-help {
+  grid-column: 1;
+  margin-inline-start: calc(16px + var(--tmt-ui-space-s));
 }
-.colab-settings-help {
-  display: block;
-  margin-top: 3px;
-  color: var(--tmt-ui-color-secondary);
-  font-size: 11px;
-  line-height: 1.6;
-}
-.colab-settings-icon {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 38px;
-  height: 38px;
-  background: var(--tmt-ui-surface-paper);
-  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius-card);
-  color: var(--tmt-ui-color-accent);
-}
-.colab-settings-icon svg {
-  width: 18px;
-  height: 18px;
-}
-.colab-settings-row dd {
+.colab-settings-value {
+  grid-column: 2;
+  grid-row: 1 / span 2;
   margin: 0;
-  min-width: 0;
-  padding: 7px 9px;
-  border-radius: var(--tmt-ui-radius-card);
-  background: var(--tmt-ui-surface-paper);
-  font-size: 11px;
+  max-width: 14ch;
+  text-align: end;
   overflow-wrap: anywhere;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
-.colab-settings-footer {
-  margin: 17px 0 0;
-  padding-top: 16px;
-  border-top: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  color: var(--tmt-ui-color-secondary);
-  font-size: 11px;
+.colab-settings-commands {
+  display: grid;
+  gap: var(--tmt-ui-space-s);
+  margin: var(--tmt-ui-space-m) 0 0;
+  padding: 0;
+  list-style: none;
 }
-@media (max-width: 650px) {
-  .home.colab-settings {
-    padding: 24px 18px;
-  }
+.colab-settings-commands li {
+  display: grid;
+  grid-template-columns: 10em minmax(0, 1fr) minmax(10em, 1fr);
+  justify-items: start;
+  gap: var(--tmt-ui-space-xs);
+}
+.colab-settings-commands li span:last-child {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--tmt-ui-space-s);
+}
+@container (max-width: 640px) {
+  .colab-settings-handoff,
   .colab-settings-card {
-    padding: 18px;
+    padding: var(--tmt-ui-space-l);
   }
-  .colab-settings-card-heading {
-    gap: 12px;
-  }
-  .colab-settings-badge {
-    max-width: 75px;
-    font-size: 9px;
-  }
-  .colab-settings-card-heading h2 {
-    font-size: 20px;
-  }
-  .colab-settings-row {
-    grid-template-columns: minmax(0, 1fr) 80px;
-    gap: 10px;
-    padding: 20px 0;
-  }
-  .colab-settings-icon {
-    width: 32px;
-    height: 32px;
-  }
+  .colab-settings-row,
   .colab-settings-row dt {
-    align-items: flex-start;
+    align-items: start;
   }
-}
-@media (max-width: 360px) {
-  .colab-settings-card-heading {
-    align-items: flex-start;
-    flex-wrap: wrap;
-  }
-  .colab-settings-row {
-    grid-template-columns: minmax(0, 1fr) 64px;
-  }
-  .colab-settings-row dd {
-    padding: 7px 8px;
+  .colab-settings-commands li {
+    grid-template-columns: minmax(0, 1fr);
   }
 }

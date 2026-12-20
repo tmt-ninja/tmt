@@ -3,7 +3,7 @@ import 'virtual:tokens.css';
 import '@tmt/browser-ui/static.css';
 import '../src/style.css';
 import { createRoot, type Root } from 'react-dom/client';
-import { ColabSettings } from '../src/colab-settings.js';
+import { GeneralSettings } from '../src/colab-settings.js';
 import type { ColabSettingsView } from '../src/colab-settings-source.js';
 
 let root: Root | undefined;
@@ -18,7 +18,7 @@ export function mount(view: ColabSettingsView) {
   root?.unmount();
   root = createRoot(host);
   root.render(
-    <ColabSettings
+    <GeneralSettings
       source={{
         async read() {
           return view;

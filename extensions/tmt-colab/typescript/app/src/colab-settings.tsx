@@ -1,18 +1,24 @@
-import { useEffect, useState, useSyncExternalStore } from 'react';
-import { Alert, AlertDescription, UiTheme } from '@tmt/browser-ui/ui';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { getRouteApi } from '@tanstack/react-router';
+import { Badge, UiTheme } from '@tmt/browser-ui/ui';
 import '@tmt/browser-ui/ui.css';
 import { getTheme, subscribeTheme } from './theme.js';
-import { ArrowUpRight, Clock3, Terminal, TriangleAlert } from 'lucide-react';
+import { ArrowUpRight, Bot, Clock3, Database, Terminal } from 'lucide-react';
+import { browserUiClasses as ui } from '@tmt/browser-ui/static';
 import {
-  colabSettingsReferenceDefaults,
   colabSettingsSource,
   type ColabSettingsSource,
   type ColabSettingsUnavailable,
   type ColabSettingsView,
 } from './colab-settings-source.js';
+import { usePageStoreStopped } from './app-build.js';
 import { CopyCommand } from './copy-command.js';
-import { BrowserTabs, type BrowserTab } from '@tmt/browser-ui/react';
-import type { ManagementPort } from './management.js';
+import {
+  BrowserAction,
+  BrowserDisclosure,
+  BrowserTabs,
+  type BrowserTab,
+} from '@tmt/browser-ui/react';
 import { TemplateSettings } from './template-settings.js';
 import { text } from './strings.js';
 import './colab-settings.css';
@@ -21,18 +27,12 @@ import './colab-settings.css';
  * Colab settings: General (the CLI-managed values, read only) and Templates (#5077), the one
  * setting the browser changes, through the owner.
  */
-export function ColabSettings({
-  source = colabSettingsSource,
-  management,
-}: {
-  source?: ColabSettingsSource;
-  management?: ManagementPort;
-}) {
-  const [tab, setTab] = useState<'general' | 'templates'>(() =>
-    new URLSearchParams(window.location.search).get('tab') === 'templates'
-      ? 'templates'
-      : 'general',
-  );
+export function ColabSettings() {
+  const route = getRouteApi('/settings');
+  const { tab = 'general' } = route.useSearch();
+  const navigate = route.useNavigate();
+  // Read on first visit, then keep the panel mounted while a save is pending or has a result.
+  const [visitedTemplates, setVisitedTemplates] = useState(tab === 'templates');
   const t = text.colabSettings;
   const tabs: BrowserTab[] = [
     {
@@ -64,14 +64,21 @@ export function ColabSettings({
         label={t.title}
         tabs={tabs}
         selected={tab}
-        onSelect={(id) => setTab(id === 'templates' ? 'templates' : 'general')}
+        onSelect={(id) => {
+          if (id === tab) return;
+          if (id === 'templates') setVisitedTemplates(true);
+          void navigate({
+            search: id === 'templates' ? { tab: 'templates' } : {},
+            replace: true,
+            resetScroll: false,
+          });
+        }}
       >
         {(current) =>
           current.id === 'templates' ? (
-            // Read only once the tab is open: the panel stays mounted, its read does not.
-            tab === 'templates' && <TemplateSettings management={management} />
+            (visitedTemplates || tab === 'templates') && <TemplateSettings />
           ) : (
-            <GeneralSettings source={source} />
+            <GeneralSettings source={colabSettingsSource} />
           )
         }
       </BrowserTabs>
@@ -79,85 +86,184 @@ export function ColabSettings({
   );
 }
 
-/** The reference schema and a real injected read are distinct; no browser settings write exists. */
-function GeneralSettings({ source }: { source: ColabSettingsSource }) {
-  const [view, setView] = useState<ColabSettingsView | ColabSettingsUnavailable>();
+function pageStoreRow(store: ColabSettingsView['pageStore']) {
+  const t = text.colabSettings;
+  switch (store?.state) {
+    case 'on': {
+      const date = new Date(store.sinceMs ?? NaN);
+      return {
+        value: Number.isFinite(date.getTime())
+          ? t.pageStoreSince(
+              date.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' }),
+            )
+          : t.on,
+        help: t.pageStoreHelp,
+      };
+    }
+    case 'stopped': {
+      if (
+        store.stopped?.atMs !== undefined &&
+        store.sinceMs !== undefined &&
+        store.stopped.atMs < store.sinceMs
+      )
+        return { value: t.storePending, help: t.pageStoreHelp };
+      const reason = [
+        store.stopped?.differs?.length ? t.storeDiffers(store.stopped.differs.length) : '',
+        store.stopped?.waiting?.length ? t.storeWaiting(store.stopped.waiting.length) : '',
+      ]
+        .filter(Boolean)
+        .join(' ');
+      return { value: t.storeStopped, help: reason || t.storeCheck };
+    }
+    case 'closed':
+      return { value: t.storeClosed, help: t.storeCannotOpen };
+    case 'off':
+      return { value: t.off, help: t.pageStoreHelp };
+    default:
+      return { value: undefined, help: t.pageStoreHelp };
+  }
+}
+
+/** The release flag reports a stop only. Its absence gives no information about configuration. */
+export function GeneralSettings({ source }: { source: ColabSettingsSource }) {
+  const [view, setView] = useState<ColabSettingsView | ColabSettingsUnavailable | 'failed'>();
+  const [attempt, setAttempt] = useState(0);
+  const retryFocused = useRef(false);
+  const result = useRef<HTMLDivElement>(null);
+  const stopped = usePageStoreStopped();
+  const theme = useSyncExternalStore(subscribeTheme, getTheme);
   useEffect(() => {
     let live = true;
     setView(undefined);
-    void source.read().then((next) => live && setView(next));
+    void source.read().then(
+      (next) => live && setView(next),
+      () => live && setView('failed'),
+    );
     return () => {
       live = false;
     };
-  }, [source]);
-  const theme = useSyncExternalStore(subscribeTheme, getTheme);
+  }, [source, attempt]);
+  // Retry leaves the tree during the read. Prefer its replacement or the terminal handoff.
+  useEffect(() => {
+    if (!retryFocused.current || !view) return;
+    retryFocused.current = false;
+    if (document.activeElement === document.body && !result.current?.closest('[hidden]'))
+      result.current?.querySelector<HTMLElement>('button, h2')?.focus();
+  }, [view]);
   const t = text.colabSettings;
-  const unavailable = view && 'unavailable' in view ? view : undefined;
-  const values = view && ('unavailable' in view ? colabSettingsReferenceDefaults : view);
-  const reference = values?.sample === true;
-  const heading = reference ? t.reference : t.current;
-  const rows = values
-    ? [
-        { icon: ArrowUpRight, title: t.open, help: t.openHelp, value: values.open ? t.on : t.off },
-        {
-          icon: Clock3,
-          title: t.expiry,
-          help: t.expiryHelp,
-          value: values.pageExpiryDays === null ? t.never : t.days(values.pageExpiryDays),
-        },
-      ]
-    : [];
+  if (view === undefined) return <p role="status">{t.loading}</p>;
+  if (view === 'failed')
+    return (
+      <div ref={result} className="colab-settings-failure" role="alert">
+        {t.readFailed}
+        <BrowserAction
+          type="button"
+          variant="secondary"
+          label={t.retry}
+          onActivate={(event) => {
+            retryFocused.current = document.activeElement === event.currentTarget;
+            setAttempt((n) => n + 1);
+          }}
+        />
+      </div>
+    );
+  const unavailable = 'unavailable' in view ? view : undefined;
+  const values = 'unavailable' in view ? undefined : view;
+  const toggle = (on: boolean) => (on ? t.on : t.off);
+  const rows = [
+    {
+      icon: ArrowUpRight,
+      title: t.open,
+      help: t.openHelp,
+      value: values && toggle(values.open),
+      key: 'open',
+      options: ['on', 'off'],
+    },
+    {
+      icon: Clock3,
+      title: t.expiry,
+      help: t.expiryHelp,
+      value: values && (values.pageExpiryDays === null ? t.never : t.days(values.pageExpiryDays)),
+      key: 'page-expiry',
+      options: ['DAYS', 'off', 'default'],
+    },
+    {
+      icon: Bot,
+      title: t.agentPages,
+      help: t.agentPagesHelp,
+      value: values?.agentPages === undefined ? undefined : toggle(values.agentPages),
+      key: 'agent-pages',
+      options: ['on', 'off'],
+    },
+    {
+      icon: Database,
+      title: t.pageStore,
+      ...pageStoreRow(values?.pageStore ?? (stopped ? { state: 'stopped' } : undefined)),
+      key: 'page-store',
+      options: ['on', 'off'],
+    },
+  ];
   return (
-    <div className="colab-settings-general">
+    <div ref={result} className="colab-settings-general">
       {unavailable && (
-        <UiTheme theme={theme}>
-          <Alert role="note">
-            <TriangleAlert aria-hidden className="colab-settings-warning" />
-            <AlertDescription>
-              <div className="colab-settings-handoff">
-                <strong>{unavailable.unavailable}</strong>
-                <p>{t.terminalHelp}</p>
-                {unavailable.command && <CopyCommand command={unavailable.command} enabled />}
-              </div>
-            </AlertDescription>
-          </Alert>
-        </UiTheme>
-      )}
-      {values && (
-        <section className="colab-settings-card" aria-labelledby="colab-settings-values">
-          <div className="colab-settings-card-heading">
-            <div>
-              <h2 id="colab-settings-values">{heading}</h2>
-              <p>{reference ? t.referenceHelp : t.readOnly}</p>
-            </div>
-            <span className="colab-settings-badge">
+        <aside className="colab-settings-handoff" role="note">
+          <div>
+            <strong>
               <Terminal aria-hidden />
-              {t.cliManaged}
-            </span>
+              {unavailable.unavailable}
+            </strong>
+            {unavailable.command && <p>{t.terminalHelp}</p>}
           </div>
-          <dl className="colab-settings-rows">
-            {rows.map(({ icon: Icon, title, help, value }) => (
-              <div className="colab-settings-row" key={title}>
-                <dt>
-                  <span className="colab-settings-icon">
-                    <Icon aria-hidden />
-                  </span>
-                  <span>
-                    <strong>{title}</strong>
-                    <span className="colab-settings-help">{help}</span>
-                  </span>
-                </dt>
-                <dd>{value}</dd>
-              </div>
-            ))}
-          </dl>
-        </section>
+          {unavailable.command && <CopyCommand command={unavailable.command} enabled />}
+        </aside>
       )}
-      {values && (
-        <p className="colab-settings-footer">
-          {heading} · {t.readOnlyLabel}
+      <section className="colab-settings-card" aria-labelledby="colab-settings-values">
+        <header>
+          <div className="colab-settings-heading">
+            <h2 id="colab-settings-values" tabIndex={-1}>
+              {values ? t.current : t.machine}
+            </h2>
+            <UiTheme theme={theme}>
+              <Badge variant="secondary">{t.cliManaged}</Badge>
+            </UiTheme>
+          </div>
+          {values && <p>{t.readOnly}</p>}
+        </header>
+        <dl className="colab-settings-rows">
+          {rows.map(({ icon: Icon, title, key, help, value }) => (
+            <div className="colab-settings-row" key={key}>
+              <dt>
+                <Icon aria-hidden />
+                <strong>{title}</strong>
+              </dt>
+              <dd className="colab-settings-help">{help}</dd>
+              {value !== undefined && <dd className="colab-settings-value">{value}</dd>}
+            </div>
+          ))}
+        </dl>
+      </section>
+      <BrowserDisclosure summary={t.commands}>
+        <p>{t.commandHelp}</p>
+        <ul className="colab-settings-commands">
+          {rows.map(({ title, key, options }) => (
+            <li key={key}>
+              <span>{title}</span>
+              <code className={ui.code}>tmt colab settings {key}</code>
+              <span>
+                {options.map((option) => (
+                  <code key={option} className={ui.code}>
+                    {option}
+                  </code>
+                ))}
+              </span>
+            </li>
+          ))}
+        </ul>
+        <p>
+          {t.storeRestart} <code className={ui.code}>tmt colab stop</code> {t.restartThen}{' '}
+          <code className={ui.code}>tmt colab serve</code>.
         </p>
-      )}
+      </BrowserDisclosure>
     </div>
   );
 }

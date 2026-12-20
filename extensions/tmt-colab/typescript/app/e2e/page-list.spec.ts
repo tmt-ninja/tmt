@@ -1181,13 +1181,18 @@ test('the module menu opens Work settings read-only and selects only its row', a
   await moduleMenu(page).getByRole('link', { name: 'Work settings', exact: true }).click();
   await expect(page).toHaveURL(/#\/settings$/);
   const settings = page.getByRole('region', { name: 'Work settings' }).first();
-  // The native read is still unavailable; examples are explicitly reference-only.
-  await expect(settings).toContainText('Work settings are not in the browser yet.');
+  // Only the CLI can supply current machine values.
+  await expect(settings).toContainText('View current settings in the terminal');
   await expect(settings.locator('.tmt-ui-command code')).toHaveText('tmt colab settings');
-  await expect(
-    settings.getByRole('region', { name: 'Reference defaults', exact: true }),
-  ).toContainText('An illustration of the current schema, not your live settings.');
-  await expect(settings.locator('dd')).toHaveText(['On', '180 days']);
+  const machine = settings.getByRole('region', { name: 'Machine settings', exact: true });
+  await expect(machine).toContainText('CLI managed');
+  await expect(machine.locator('dt')).toHaveText([
+    'Open in browser',
+    'Page expiry',
+    'Agent pages',
+    'Page store',
+  ]);
+  await expect(machine.locator('.colab-settings-value')).toHaveCount(0);
   // The pick closed the floated menu; open it again to read its selection.
   await openModuleNavigation(page);
   await expect(

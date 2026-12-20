@@ -14,6 +14,7 @@
   color: var(--tmt-ui-color-secondary);
 }
 .templates-gone {
+  overflow-wrap: anywhere;
   padding: var(--tmt-ui-space-s) var(--tmt-ui-space-m);
   border-radius: var(--tmt-ui-radius-card);
   background: var(--tmt-ui-surface-waiting-soft);
@@ -33,6 +34,7 @@
   gap: var(--tmt-ui-space-xs);
 }
 .templates-filter {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -46,19 +48,27 @@
   font-size: var(--tmt-ui-caption-size);
   cursor: pointer;
 }
-.templates-filter[aria-checked='true'] {
+.templates-filter input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.templates-filter:has(input:checked) {
   border-color: var(--tmt-ui-color-accent-fill);
   background: var(--tmt-ui-color-accent-fill);
   color: var(--tmt-ui-color-on-accent);
 }
-.templates-filter[aria-checked='true'] .templates-filter-count {
+.templates-filter:has(input:checked) .templates-filter-count {
   color: inherit;
 }
-.templates-filter:focus-visible {
+.templates-filter:has(input:focus-visible) {
   border-color: var(--tmt-ui-color-focus);
-  outline: 0;
 }
-.templates-filter[aria-checked='true']:focus-visible {
+.templates-filter:has(input:checked:focus-visible) {
   border-color: var(--tmt-ui-color-on-accent);
 }
 .templates-filter-count {

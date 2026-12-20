@@ -59,6 +59,11 @@ declare global {
     __agentsUnavailable?: boolean;
     /** Every `template.default` request (#5077), in order. */
     __templateDefaults: (string | null)[];
+    /** Commit the next choice and lose its reply. */
+    __loseTemplateReply?: boolean;
+    __holdTemplateRead?: Promise<void>;
+    __holdTemplateWrite?: Promise<void>;
+    __missingDefault?: string;
   }
 }
 /** The templates of the fixture space, as the owner lists them (#5077): TMT's six and two of the
@@ -510,6 +515,10 @@ export async function mountPageList(
   window.__newPages = [];
   window.__agentsUnavailable = undefined;
   window.__templateDefaults = [];
+  window.__holdTemplateRead = undefined;
+  window.__holdTemplateWrite = undefined;
+  window.__missingDefault = undefined;
+  window.__loseTemplateReply = undefined;
   window.__pinRefusal = undefined;
   window.__pageOperations = [];
   window.__operationMode = undefined;
@@ -895,7 +904,8 @@ export async function mountPageList(
     };
   });
   const transport = localTransport('Studio pages', snapshots);
-  let templates = fixtureTemplates();
+  // An empty space still has the built-in catalog but no saved template pages.
+  let templates = fixtureTemplates().filter((tpl) => size !== 'none' || tpl.source === 'builtIn');
   const readOrder = (): { revision: number; items: string[] } =>
     JSON.parse(
       sessionStorage.getItem('fixture-order') ??
@@ -925,12 +935,18 @@ export async function mountPageList(
     },
     setDefaultTemplate: async (template) => {
       window.__templateDefaults.push(template);
+      await window.__holdTemplateWrite;
       // The owner answers the default's name, whether the request named it or its page.
       const name =
         template === null
           ? 'starter'
           : (templates.find((t) => t.id === template || t.name === template)?.name ?? template);
       templates = templates.map((t) => ({ ...t, default: t.name === name }));
+      window.__missingDefault = undefined;
+      if (window.__loseTemplateReply) {
+        window.__loseTemplateReply = undefined;
+        throw new ManagementError('UNKNOWN');
+      }
       return name;
     },
     agents: async () => {
@@ -940,10 +956,14 @@ export async function mountPageList(
         { id: 'agent-gui-4', name: 'gui-4' },
       ];
     },
-    readTemplates: async () => ({
-      default: templates.find((t) => t.default)!.name,
-      templates,
-    }),
+    readTemplates: async () => {
+      await window.__holdTemplateRead;
+      return {
+        default: templates.find((t) => t.default)!.name,
+        ...(window.__missingDefault ? { defaultGone: window.__missingDefault } : {}),
+        templates,
+      };
+    },
     // The list's archive and delete run the real four steps; the fixture answers each in memory.
     read: async (pageId) => ({ page: { pageId } }) as never,
     prepare: async (_view, selection) => ({ selection }) as never,
