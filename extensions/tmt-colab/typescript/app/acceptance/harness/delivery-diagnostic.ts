@@ -49,3 +49,46 @@ export function deliveryDiagnostic(
     agentReceived: agentCount > 0,
   };
 }
+
+/** Keep request and grant IDs local. The viewer's WebSocket and HTTP events may arrive out of order. */
+export type MessageMint = {
+  reloaded: boolean;
+  id?: string | null; // undefined until the reply, null if the reply granted no read
+};
+
+export type ObjectRead = {
+  id: string;
+  failed?: boolean;
+  status?: number;
+  fromServiceWorker?: boolean;
+};
+
+export function attachmentReadReport(mints: MessageMint[], reads: ObjectRead[]) {
+  const ids = new Set<string>();
+  const byId = new Map<string, ObjectRead | null>();
+  for (const read of reads) byId.set(read.id, byId.has(read.id) ? null : read);
+  const rows = mints.map(({ reloaded, id }) => {
+    const load = reloaded ? 'reload' : 'first';
+    if (id === undefined) return { load, state: 'awaiting-reply' };
+    if (id === null) return { load, state: 'no-grant' };
+    if (ids.has(id)) return { load, state: 'repeated-grant' };
+    ids.add(id);
+    const read = byId.get(id);
+    if (read === undefined) return { load, state: 'unused' };
+    if (read === null) return { load, state: 'multiple-requests' };
+    if (read.failed) return { load, state: 'failed' };
+    if (read.status === undefined) return { load, state: 'pending' };
+    return {
+      load,
+      state: 'response',
+      status: read.status,
+      fromServiceWorker: read.fromServiceWorker,
+    };
+  });
+  const unmatched = reads.filter((read) => !ids.has(read.id)).length;
+  return {
+    complete: mints.length > 0 && unmatched === 0 && rows.every((row) => row.state === 'response'),
+    unmatched,
+    rows: rows.slice(0, 32),
+  };
+}

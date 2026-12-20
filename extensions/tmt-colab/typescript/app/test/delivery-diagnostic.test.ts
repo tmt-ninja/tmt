@@ -1,6 +1,10 @@
 // @vitest-environment jsdom
 import { test, expect } from 'vite-plus/test';
-import { deliveryDiagnostic, deliveryStatus } from '../acceptance/harness/delivery-diagnostic.js';
+import {
+  attachmentReadReport,
+  deliveryDiagnostic,
+  deliveryStatus,
+} from '../acceptance/harness/delivery-diagnostic.js';
 
 test('delivery diagnostic keeps only bounded known states and timestamps', () => {
   expect(
@@ -40,4 +44,48 @@ test('pending and failed uploads differ from a saved comment with a dispatch ref
   expect(deliveryStatus([panel])).toEqual({ echo: null, reference: 'S13', states: [] });
   panel.innerHTML = '<div data-send-refusal="private">private (ref secret)</div>';
   expect(deliveryStatus([panel]).reference).toBeNull();
+});
+
+test('attachment reads match individual grants across reload and wait for the last response', () => {
+  expect(attachmentReadReport([], []).complete).toBe(false);
+  const first = { reloaded: false, id: 'private-a' };
+  const second = { reloaded: true, id: 'private-b' };
+  const mints = [first, second];
+  const before = { id: first.id, status: 200, fromServiceWorker: false };
+  const pending = { id: second.id };
+  const late = attachmentReadReport(mints, [pending, before]);
+  expect(late.complete).toBe(false);
+  expect(late.rows.map(({ load, state }) => [load, state])).toEqual([
+    ['first', 'response'],
+    ['reload', 'pending'],
+  ]);
+  const done = attachmentReadReport(mints, [
+    { ...pending, status: 200, fromServiceWorker: true },
+    before,
+  ]);
+  expect(done.complete).toBe(true);
+  expect(done.rows[1]).toMatchObject({ status: 200, fromServiceWorker: true });
+  expect(JSON.stringify(done)).not.toContain('private');
+});
+
+test('equal totals cannot hide a repeated, failed or unrelated attachment read', () => {
+  const mints = [
+    { reloaded: false, id: 'a' },
+    { reloaded: true, id: 'b' },
+  ];
+  const a = { id: 'a', status: 200 };
+  const duplicate = attachmentReadReport(mints, [a, a]);
+  expect(duplicate.complete).toBe(false);
+  expect(duplicate.rows.map((row) => row.state)).toEqual(['multiple-requests', 'unused']);
+  expect(attachmentReadReport(mints, [a, { id: 'c', status: 200 }])).toMatchObject({
+    complete: false,
+    unmatched: 1,
+  });
+  expect(attachmentReadReport(mints, [a, { id: 'b', failed: true }]).rows[1].state).toBe('failed');
+  expect(attachmentReadReport([mints[0], mints[0]], [a]).complete).toBe(false);
+  expect(
+    attachmentReadReport([{ reloaded: false }, { reloaded: true, id: null }], []).rows.map(
+      (row) => row.state,
+    ),
+  ).toEqual(['awaiting-reply', 'no-grant']);
 });
