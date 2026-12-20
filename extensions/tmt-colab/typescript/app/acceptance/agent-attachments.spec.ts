@@ -8,13 +8,15 @@ import { pairBrowser, startDoor } from './harness/browser.js';
 import {
   composeChat,
   createPage,
-  deliveryDiagnostic,
+  recordedAttachments,
   expectAsks,
   freePort,
   openChat,
   openPage,
   run,
 } from './harness/ask.js';
+import { deliveryDiagnostic, deliveryStatus } from './harness/delivery-diagnostic.js';
+import type { AcceptanceWorld, Agent } from './harness/world.js';
 import { until } from './harness/process.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 
@@ -106,12 +108,7 @@ test('PDF and UTF-8 attachments earn byte-derived CLI extensions despite mislead
         await give(compose, 'drop', file.name, file.declared, file.bytes.toString('base64'));
       await expect(panel.getByTestId('attachment-chip')).toHaveCount(2);
       await expect(panel.getByTestId('attachment-chip').locator('img')).toHaveCount(0);
-      await expectAsks(panel, agent.name);
-      await panel
-        .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
-        .click();
-      await expect(panel.getByTestId('message-attachment')).toHaveCount(2, { timeout: 30_000 });
-      await until(() => agent.received().length === 1, 'typed files reached the agent');
+      await sendFilePair(panel, agent, world);
       await expect(panel.getByTestId('ask-entry')).toHaveAttribute('data-ledger-state', 'accepted');
       await expect(panel.getByTestId('ask-state')).toHaveCount(0);
       const view = colab(['threads', created.pageId]);
@@ -162,6 +159,41 @@ async function give(
   );
 }
 
+async function sendFilePair(panel: Locator, agent: Agent, world: AcceptanceWorld) {
+  const started = Date.now();
+  const marks: {
+    event: 'send_clicked' | 'attachments_recorded' | 'agent_received';
+    atMs: number;
+  }[] = [];
+  try {
+    await expectAsks(panel, agent.name);
+    await panel.getByRole('button', { name: 'Send', exact: true }).click();
+    marks.push({ event: 'send_clicked', atMs: Date.now() });
+    await expect(recordedAttachments(panel)).toHaveCount(2, { timeout: 30_000 });
+    marks.push({ event: 'attachments_recorded', atMs: Date.now() });
+    await until(() => agent.received().length === 1, 'the turn reached the agent');
+    marks.push({ event: 'agent_received', atMs: Date.now() });
+  } catch (error) {
+    try {
+      const status = await panel.evaluateAll(deliveryStatus);
+      const diagnostic = deliveryDiagnostic(
+        started,
+        Date.now(),
+        world.coreCalls(),
+        status,
+        marks,
+        agent.received().length,
+      );
+      const body = JSON.stringify(diagnostic);
+      console.log(`colab-agent-delivery ${body}`);
+      await test.info().attach('colab-agent-delivery', { body, contentType: 'application/json' });
+    } catch {
+      // Missing evidence must not replace the test failure.
+    }
+    throw error;
+  }
+}
+
 // #2464: a person drops one file and pastes one image into a Chat message for an agent; the
 // agent's received request lists both, and one documented command writes byte-identical files.
 test('an agent sees the files of a Chat message in its request and reads them by the listed IDs', async () => {
@@ -193,46 +225,7 @@ test('an agent sees the files of a Chat message in its request and reads them by
       await give(compose, 'drop', 'notes "v2".txt', 'text/plain', notes.toString('base64'));
       await give(compose, 'paste', 'dot.png', 'image/png', PNG.toString('base64'));
       await expect(panel.getByTestId('attachment-chip')).toHaveCount(2);
-      const started = Date.now();
-      const marks: {
-        event: 'send_clicked' | 'attachments_visible' | 'agent_received';
-        atMs: number;
-      }[] = [];
-      try {
-        await expectAsks(panel, agent.name);
-        await panel
-          .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
-          .click();
-        marks.push({ event: 'send_clicked', atMs: Date.now() });
-        await expect(panel.getByTestId('message-attachment')).toHaveCount(2, { timeout: 30_000 });
-        marks.push({ event: 'attachments_visible', atMs: Date.now() });
-        await until(() => agent.received().length === 1, 'the turn reached the agent');
-        marks.push({ event: 'agent_received', atMs: Date.now() });
-      } catch (error) {
-        try {
-          const states = await panel
-            .getByTestId('ask-entry')
-            .evaluateAll((nodes) =>
-              nodes.slice(0, 8).map((node) => node.getAttribute('data-ledger-state') ?? ''),
-            );
-          const diagnostic = deliveryDiagnostic(
-            started,
-            Date.now(),
-            world.coreCalls(),
-            states,
-            marks,
-            agent.received().length,
-          );
-          const body = JSON.stringify(diagnostic);
-          console.log(`colab-agent-delivery ${body}`);
-          await test
-            .info()
-            .attach('colab-agent-delivery', { body, contentType: 'application/json' });
-        } catch {
-          // Missing evidence must not replace the test failure.
-        }
-        throw error;
-      }
+      await sendFilePair(panel, agent, world);
       const request = composed.delivered();
 
       // The request lists both files by metadata only, in order, saying they came with this Chat

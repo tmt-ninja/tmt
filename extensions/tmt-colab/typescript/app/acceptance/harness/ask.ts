@@ -9,7 +9,9 @@ import type { Door, PairedBrowser } from './browser.js';
 import { until } from './process.js';
 import type { AcceptanceWorld, Agent } from './world.js';
 
-export { deliveryDiagnostic } from './delivery-diagnostic.js';
+// A pending or failed Chat echo has the same tiles as the recorded comment (#8156, #7613).
+export const recordedAttachments = (panel: Locator) =>
+  panel.getByTestId('comment-entry').getByTestId('message-attachment');
 
 /** Run a real binary with the world's environment; fails with its output. */
 export function run(
