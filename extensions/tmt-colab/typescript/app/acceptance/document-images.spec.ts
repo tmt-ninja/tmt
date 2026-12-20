@@ -3,7 +3,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Page, type Response } from '@playwright/test';
 import { openReaderLink, pairBrowser, startDoor } from './harness/browser.js';
-import { patchArgs, createPage, revokeMachine, freePort, openPage, run } from './harness/ask.js';
+import {
+  attachLiveState,
+  patchArgs,
+  createPage,
+  revokeMachine,
+  freePort,
+  openPage,
+  run,
+} from './harness/ask.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 
 test.afterEach(disposeActiveWorlds);
@@ -315,6 +323,23 @@ test('visible block images share a negotiated mint with one ciphertext GET each'
   });
 });
 
+// The PNG is identical across the key change. Remember which reference each image had
+// when the renderer removed its src to show a placeholder, including in replacement frames.
+async function observeImageReferences(page: Page) {
+  await page.addInitScript(() => {
+    if (window === window.top) return;
+    new MutationObserver((records) => {
+      for (const { target, oldValue } of records) {
+        if (target instanceof HTMLImageElement && oldValue?.startsWith('colab-attachment:'))
+          Object.defineProperty(target, 'testImageReference', {
+            value: oldValue,
+            configurable: true,
+          });
+      }
+    }).observe(document, { subtree: true, attributeFilter: ['src'], attributeOldValue: true });
+  });
+}
+
 test('page images keep their attachment references after a key change and the second Save', async () => {
   test.setTimeout(180_000);
   await withWorld(async (world) => {
@@ -326,7 +351,12 @@ test('page images keep their attachment references after a key change and the se
     await expect(
       authorPage.frameLocator('iframe').getByRole('heading', { name: 'Rekey images' }),
     ).toBeVisible();
-    const page = await openPage(door, viewer, created);
+    const page = await openPage(door, viewer, created, observeImageReferences);
+    const navigation = { page: 0, frame: 0, detached: 0 };
+    world.onFailure(async () => {
+      console.log(`colab-image-rekey-navigation ${JSON.stringify(navigation)}`);
+      await Promise.all([attachLiveState(page), reportFrame(page)]);
+    });
     await expect(
       page.frameLocator('iframe').getByRole('heading', { name: 'Rekey images' }),
     ).toBeVisible();
@@ -339,24 +369,35 @@ test('page images keep their attachment references after a key change and the se
     const html = (id: string, short: string) =>
       `<h1>Rekey images</h1>é<img id="full" src="colab-attachment:${id}" alt="Full"><img id="short" src="colab-attachment:${short}" alt="Short">🦀`;
     colab(patchArgs(world, created.pageId, ['--file', '-']), html(old, old.slice(0, 8)));
-    const check = async () => {
-      for (const id of ['full', 'short']) {
+    const check = async (full: string, short: string) => {
+      for (const [id, reference] of [
+        ['full', full],
+        ['short', short],
+      ] as const) {
         const image = page.frameLocator('iframe').locator(`#${id}`);
-        await expect(image)
-          .toHaveAttribute('src', /^data:image\/png;base64,/, { timeout: 30_000 })
-          .catch(async (error: unknown) => {
-            // Missing evidence must not replace the test failure.
-            await reportFrame(page).catch(() => {});
-            throw error;
-          });
+        await expect(image).toHaveJSProperty(
+          'testImageReference',
+          `colab-attachment:${reference}`,
+          {
+            timeout: 30_000,
+          },
+        );
         const url = (await image.getAttribute('src'))!;
+        expect(url).toMatch(/^data:image\/png;base64,/);
         expect(Buffer.from(url.slice(url.indexOf(',') + 1), 'base64')).toEqual(PNG);
         await expect
           .poll(() => image.evaluate((node: HTMLImageElement) => node.naturalWidth))
           .toBe(1);
       }
     };
-    await check();
+    await check(old, old.slice(0, 8));
+    // Only count navigation during the key change. The reader stays open, but it can replace
+    // its renderer. Record counts without logging the viewer or frame URLs.
+    page.on('framenavigated', (frame) => {
+      if (frame === page.mainFrame()) navigation.page++;
+      else if (frame.parentFrame() === page.mainFrame()) navigation.frame++;
+    });
+    page.on('framedetached', () => navigation.detached++);
     revokeMachine(world, author);
     let current = old;
     await expect
@@ -370,7 +411,8 @@ test('page images keep their attachment references after a key change and the se
         { timeout: 120_000 },
       )
       .toBe(true);
-    await check();
+    await check(current, current);
+    expect(navigation.page).toBe(0);
     expect(colab(['page', 'read', created.pageId]).source).toBe(html(current, current));
   });
 });
