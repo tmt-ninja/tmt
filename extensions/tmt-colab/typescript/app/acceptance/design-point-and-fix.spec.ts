@@ -2,16 +2,21 @@
 // agent patches that example through the CLI, and the open Design page re-renders it live; Chat
 // works on the same page.
 import { expect, test, type WebSocket } from '@playwright/test';
+import { createHash } from 'node:crypto';
+import { text } from '../src/strings.js';
+import { discussionThread } from '../test/comments-region.js';
+import { pageAction, selectDiscussion } from '../test/page-actions.js';
 import { pairBrowser, startDoor } from './harness/browser.js';
 import {
   annotationInput,
+  askEntry,
   composeChat,
   createPage,
   freePort,
   run,
   sendChat,
 } from './harness/ask.js';
-import { awaitCreation } from './harness/design-system.js';
+import { awaitCreation, watchResults } from './harness/design-system.js';
 import { withWorld } from './harness/with-world.js';
 
 test('an @agent comment on a design-system example becomes a live patch of that example', async () => {
@@ -175,6 +180,8 @@ test('an @agent comment on a design-system example becomes a live patch of that 
     await expect(popover).toContainText('button:secondary');
     const input = await annotationInput(popover, agent.name);
     await input.fill(`@${agent.name} Make this the outline variant.`);
+    const reads = watchResults(page);
+    world.onFailure(async () => console.log(`Design result reads: ${reads.summary()}`));
     await input.press('Enter');
     await expect.poll(() => agent.received().length).toBe(1);
     const asked = String(agent.received()[0]!.message);
@@ -225,8 +232,26 @@ test('an @agent comment on a design-system example becomes a live patch of that 
     // Chat with @agent on the same Design page.
     await page.keyboard.press('Escape');
     const composed = await composeChat(page, agent, 'Which examples use the outline variant?');
-    await sendChat(page, composed);
+    // At this point only the annotation can have an observation failure (#8094).
+    // Leave the ordering intact. Changing the source and composing Chat must not lose its reply.
+    const warning = page.getByTestId('chat-panel').getByText(text.askObservationUnavailable);
+    if (await warning.isVisible())
+      console.log(`Design annotation warning. Result reads: ${reads.summary()}`);
+    const sent = await sendChat(page, composed);
+    await expect.poll(() => agent.received().length).toBe(2);
     expect(composed.delivered()).toContain('Which examples use the outline variant?');
+    const reply = (message: string) =>
+      'ask-reply:' + createHash('sha256').update(message).digest('hex').slice(0, 16);
+    await expect(askEntry(page, sent.operationId).getByTestId('ask-reply')).toHaveText(
+      reply(composed.delivered()),
+    );
+    await expect(warning).toHaveCount(0);
+    await (await pageAction(page, 'Comments')).click();
+    await selectDiscussion(page, 'Make this the outline variant.');
+    await expect(discussionThread(page).getByTestId('ask-reply')).toHaveText(reply(asked));
+    expect(agent.received()).toHaveLength(2);
+    reads.stop();
+    console.log(`Design result reads: ${reads.summary()}`);
 
     // Five tabs follow the draft. Browsers allow six HTTP/1.1 connections per host across tabs, so
     // one tab holds the list read for the whole browser and the others hear it (#6162).
