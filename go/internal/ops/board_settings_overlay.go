@@ -488,6 +488,12 @@ func (a *boardApp) renderSettings(buffer *tui.Buffer, body tui.Rect) {
 			}
 		case *Object:
 			structured = true
+			if o.fromMenu && entry.Key == "rows" {
+				// The CLI owns the complete grid. A clipped JSON prefix never reaches its titles.
+				if columns, ok := typed.Get("columns").([]any); ok {
+					value = fmt.Sprintf("%d %s", len(columns), plural(len(columns), "column", "columns"))
+				}
+			}
 		case string:
 			if strings.HasPrefix(entry.Key, "keys.") {
 				value = shortKeys(typed)
@@ -509,8 +515,13 @@ func (a *boardApp) renderSettings(buffer *tui.Buffer, body tui.Rect) {
 		rebound := o.rebound[entry.Key]
 		overridden := rebound || o.overrides[entry.Key]
 		source := entry.Source
-		if o.fromMenu && source == "workspace default" {
-			source = "Default"
+		if o.fromMenu {
+			switch {
+			case source == "workspace default" || strings.HasPrefix(source, "default:"):
+				source = "Default"
+			case strings.HasPrefix(source, "preset:"):
+				source = strings.TrimPrefix(source, "preset:") + " preset"
+			}
 		}
 		switch {
 		case rebound:
@@ -599,6 +610,9 @@ func (a *boardApp) renderSettings(buffer *tui.Buffer, body tui.Rect) {
 			label = o.settingDestination(entry.Key)
 		}
 		status = label + " · " + entry.Key
+		if entry.Key == "rows" && !entry.Editable && o.settings.Context != nil {
+			status = "Read only · tmt ops squad config show --squad " + safe(*o.settings.Context)
+		}
 		if o.editing != nil && o.editKept {
 			status += " · Draft restored"
 		}

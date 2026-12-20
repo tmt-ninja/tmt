@@ -242,10 +242,13 @@ is inferred. Form/worker ownership is in [the board reference](board.md).
 Comma opens workspace Settings. Tab switches between Settings and Help.
 `workspaceSettingEntries` owns availability and stable row IDs. Layout and Range
 open choice menus. Squad settings binds the room, shows each edit destination
-and uses the existing Find menu to jump without editing. The inline field
-requires a valid preview before saving. Bindings reuses the Settings list, editor and
-Config CAS writer for every admitted event, including unassigned keys; z presets
-share that editor. Find in the full binding list indexes key and preset names only.
+and uses the existing Find menu to jump without editing. The grid row shows the
+column count and points to `tmt ops squad config show --squad <name>` for the
+full definition. Sources identify defaults and presets without repeating values.
+The inline field requires a valid preview before saving. Bindings reuses the
+Settings list, editor and Config CAS writer for every admitted event, including
+unassigned keys. The z presets share that editor.
+Find in the full binding list indexes key and preset names only.
 Typed global/host/exact-section locations carry a literal event
 separately, so punctuation keys never pass through a split display label. The command
 uses the shared Editor for caret movement; ↓ reaches its separate Scope row, where

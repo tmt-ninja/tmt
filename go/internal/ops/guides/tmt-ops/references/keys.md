@@ -18,7 +18,8 @@ the end opens Settings. ↑ on Layout returns to Help.
 - **Actions** uses the current selection. Select a squad or its member for
   **Squad settings**. Press `/` to find a setting by name or description,
   then Enter to jump to it. Check the destination before editing. An asterisk
-  marks read-only values. Space toggles a switch, Enter edits a value and
+  marks read-only values. Select the grid row to see the command for its
+  full column definitions. Space toggles a switch, Enter edits a value and
   `r` resets an override. Esc keeps a changed draft while the sheet stays open.
 
 Layout, pins and hidden squads are shared per-user Ops preferences. Interactive

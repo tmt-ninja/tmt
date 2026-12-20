@@ -250,6 +250,10 @@ func TestSquadSettingsFindAndScope(t *testing.T) {
 	if b := paint(); !bufferContains(b, "/ find") || !bufferContains(b, "Squad product · idle_alert.enabled") || !bufferContains(b, "Esc close") {
 		t.Fatal("missing scope or navigation")
 	}
+	o.ui.list.Select("rows")
+	if b := paint(); bufferContains(b, "{\"columns\"") || !bufferContains(b, "8 columns") || !bufferContains(b, "team preset") || bufferContains(b, "default:") || !bufferContains(b, "config show --squad product") {
+		t.Fatal("squad list should summarize the grid and show the source without duplicating its value")
+	}
 	typeText(a, "/idle alert after")
 	if b := paint(); !bufferContains(b, "Find setting") || bufferContains(b, "/ find") || a.menu == nil || len(a.menu.entries) != 1 || a.menu.entries[0].id != "idle_alert.after" {
 		t.Fatal("find did not narrow by name")
