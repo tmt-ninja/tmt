@@ -165,11 +165,13 @@ it('refuses empty, oversized and surplus files as notices without reading or add
 });
 
 it('prepare uploads in order under one message id and returns the stored originals', async () => {
-  const { value, uploads } = binding();
+  const settle = vi.fn();
+  const { value, uploads } = binding({ settle });
   const draft = new AttachmentDraft(() => value);
   await draft.add([file('one'), file('two')]);
   const messageId = draft.getSnapshot().messageId;
   const result = await draft.prepare();
+  expect(settle).not.toHaveBeenCalled();
   expect(uploads).toEqual([
     { messageId, filename: 'one' },
     { messageId, filename: 'two' },
@@ -282,17 +284,66 @@ it('removing or leaving the composer releases what was stored; sending keeps it'
   expect(sent.getSnapshot().chips).toHaveLength(0);
 });
 
-it('uploads to the target given at upload time, not the draft message id', async () => {
-  const { value, uploads } = binding();
-  let source = 'one';
+it('one Add waits for verification and uploads all picked files against the settled document', async () => {
+  let release!: () => void;
+  const verified = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const settle = vi.fn(() => verified);
+  const { value, uploads } = binding({ settle });
+  let source = 'opening';
   const draft = new AttachmentDraft(
     () => value,
     () => ({ kind: 'document', source }),
   );
-  await draft.add([file('a.txt')]);
-  source = 'two';
-  await draft.prepare();
-  expect(uploads).toEqual([{ messageId: 'document:two', filename: 'a.txt' }]);
+  const names = ['notes.txt', 'clip.mp4', 'dot.png'];
+  await draft.add(names.map((name) => file(name)));
+  expect(settle).not.toHaveBeenCalled();
+  const pending = draft.prepare();
+  expect(settle).toHaveBeenCalledOnce();
+  expect(uploads).toEqual([]);
+  source = 'verified';
+  release();
+  const result = await pending;
+  expect(settle).toHaveBeenCalledOnce();
+  expect(result.ok && result.attach?.stored.map((item) => item.filename)).toEqual(names);
+  expect(uploads).toEqual(names.map((filename) => ({ messageId: 'document:verified', filename })));
+});
+
+it('failed document verification keeps the local chips for an explicit Add', async () => {
+  const settle = vi.fn().mockRejectedValueOnce(new Error('closed')).mockResolvedValue(undefined);
+  const { value, uploads } = binding({ settle });
+  const draft = new AttachmentDraft(
+    () => value,
+    () => ({ kind: 'document', source: 'page' }),
+  );
+  await draft.add([file('picked.txt')]);
+  expect(await draft.prepare()).toEqual({ ok: false, why: 'failed' });
+  expect(uploads).toEqual([]);
+  expect(states(draft)).toEqual(['ready']);
+  expect((await draft.prepare()).ok).toBe(true);
+  expect(uploads).toEqual([{ messageId: 'document:page', filename: 'picked.txt' }]);
+});
+
+it('an old verification cannot start uploads on a replacement page binding', async () => {
+  const replacement = binding();
+  const first = binding({
+    async settle() {
+      current = replacement.value;
+    },
+  });
+  let current = first.value;
+  const draft = new AttachmentDraft(
+    () => current,
+    () => ({ kind: 'document', source: 'page' }),
+  );
+  await draft.add([file('picked.txt')]);
+  expect(await draft.prepare()).toEqual({ ok: false, why: 'failed' });
+  expect(first.uploads).toEqual([]);
+  expect(replacement.uploads).toEqual([]);
+  expect(states(draft)).toEqual(['ready']);
+  expect((await draft.prepare()).ok).toBe(true);
+  expect(replacement.uploads).toEqual([{ messageId: 'document:page', filename: 'picked.txt' }]);
 });
 
 it('ignores a file read completing after disposal or publication replaces its message', async () => {
