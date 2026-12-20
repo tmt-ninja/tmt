@@ -3,7 +3,6 @@ package colabstore
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -299,8 +298,7 @@ func (st *PageStream) load(ctx context.Context, tx *sql.Tx, scope Stream) error 
 			return err
 		}
 		n, err := strconv.ParseUint(seq, 10, 64)
-		sum := sha256.Sum256(payload)
-		if err != nil || len(hash) != 32 || len(head) != 32 || !bytes.Equal(digest, sum[:]) {
+		if err != nil || len(hash) != 32 || len(head) != 32 || !intact(payload, hash, digest) {
 			return ErrInvalid
 		}
 		cp := Envelope{scope, ns, n, [32]byte(hash), [32]byte(head), payload}
@@ -359,8 +357,7 @@ func (st *PageStream) load(ctx context.Context, tx *sql.Tx, scope Stream) error 
 			}
 		}
 		if n > st.Checkpoints[ns].Sequence || anchors[n] {
-			sum := sha256.Sum256(payload)
-			if !e.valid() || !bytes.Equal(digest, sum[:]) {
+			if !e.valid() || !intact(payload, hash, digest) {
 				return ErrInvalid
 			}
 			if anchors[n] {

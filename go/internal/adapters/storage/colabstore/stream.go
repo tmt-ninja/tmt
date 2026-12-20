@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"sync"
 	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 )
 
 const (
@@ -92,6 +94,22 @@ func (e Envelope) valid() bool {
 	return validID(e.Stream.Page) && validID(e.Stream.ID) &&
 		e.Stream.Epoch > 0 && e.Sequence > 0 && len(e.Bytes) > 0 && len(e.Bytes) <= objectBytes &&
 		(e.Namespace == Content || e.Namespace == Own)
+}
+
+// intact reports whether a stored object still is what was stored. The Rust
+// step to schema 22 wrote the objects in a shorter form and kept the digest of
+// the old one, so for those the envelope hash decides. It covers every field
+// of the object, and the signed chain is made of it (#8424).
+func intact(raw, hash, digest []byte) bool {
+	if bytes.Equal(digestOf(raw), digest) {
+		return true
+	}
+	object, err := colabmodel.ParseObjectBytes(raw)
+	if err != nil {
+		return false
+	}
+	sum, err := object.Hash()
+	return err == nil && bytes.Equal(sum[:], hash)
 }
 
 func sequence(n uint64) string { return fmt.Sprintf("%020d", n) }

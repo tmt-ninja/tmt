@@ -64,7 +64,8 @@ func migrate(ctx context.Context, db *sql.DB, path string) error {
 
 // convertObjectsV2 leaves malformed or misnamed originals untouched so the
 // corresponding page continues to refuse them. Valid conversions preserve the
-// signature, ciphertext and canonical hash.
+// signature, ciphertext and canonical hash. The digest is that of the new bytes;
+// the last Rust releases left the old one, see intact.
 func convertObjectsV2(ctx context.Context, tx *sql.Tx) error {
 	for _, column := range []struct{ table, payload, hash string }{
 		{"receipts", "payload", "hash"},
@@ -109,9 +110,12 @@ func convertObjectsV2(ctx context.Context, tx *sql.Tx) error {
 		if err := rows.Err(); err != nil {
 			return err
 		}
-		updateSQL := fmt.Sprintf("UPDATE %s SET %s=? WHERE rowid=?", column.table, column.payload)
 		for _, value := range replacements {
-			if _, err := tx.ExecContext(ctx, updateSQL, value.raw, value.row); err != nil {
+			set, args := column.payload+"=?", []any{value.raw, value.row}
+			if column.hash != "NULL" {
+				set, args = set+",digest=?", []any{value.raw, digestOf(value.raw), value.row}
+			}
+			if _, err := tx.ExecContext(ctx, fmt.Sprintf("UPDATE %s SET %s WHERE rowid=?", column.table, set), args...); err != nil {
 				return err
 			}
 		}
