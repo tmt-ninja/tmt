@@ -333,22 +333,32 @@ func (s *Store) Trash(ctx context.Context, p *Page, now uint64) (map[string]*Tra
 // Versions reads the earlier versions of a block that can still come back, the
 // newest first.
 func (s *Store) Versions(ctx context.Context, p *Page, id string, now uint64) (list []Version, err error) {
+	return s.versions(ctx, p, now, " AND id=? ORDER BY revision DESC", id)
+}
+
+// AllVersions also checks versions of blocks no longer on the page. The
+// migration reads one page at a time, in stable order for its verification.
+func (s *Store) AllVersions(ctx context.Context, p *Page, now uint64) ([]Version, error) {
+	return s.versions(ctx, p, now, " ORDER BY id,revision")
+}
+
+func (s *Store) versions(ctx context.Context, p *Page, now uint64, suffix string, args ...any) (list []Version, err error) {
 	return list, s.alone(ctx, func(tx *sql.Tx) error {
 		return each(ctx, tx, func(rows *sql.Rows) error {
-			v := Version{ID: id}
+			var v Version
 			var who []byte
-			err := rows.Scan(&v.Revision, &v.At, &v.Person, &v.Value, &who)
+			err := rows.Scan(&v.ID, &v.Revision, &v.At, &v.Person, &v.Value, &who)
 			if err != nil {
 				return err
 			}
-			if v.Value, err = p.keys.open(v.Value, "version", p.ID, id, int64(v.Revision), int64(v.At), v.Person); err != nil {
+			if v.Value, err = p.keys.open(v.Value, "version", p.ID, v.ID, int64(v.Revision), int64(v.At), v.Person); err != nil {
 				return err
 			}
-			if v.Who, err = p.keys.openWho(who, "version", p.ID, id, int64(v.Revision)); err == nil && now <= v.At+KeptFor {
+			if v.Who, err = p.keys.openWho(who, "version", p.ID, v.ID, int64(v.Revision)); err == nil && now <= v.At+KeptFor {
 				list = append(list, v)
 			}
 			return err
-		}, "SELECT revision,at,person,value,who FROM versions WHERE page=? AND id=? ORDER BY revision DESC", p.ID, id)
+		}, "SELECT id,revision,at,person,value,who FROM versions WHERE page=?"+suffix, append([]any{p.ID}, args...)...)
 	})
 }
 

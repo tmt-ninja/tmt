@@ -162,6 +162,10 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, app fs.FS) in
 		}
 		if c.json {
 			failure := object{"code": code, "message": msg}
+			var check *serve.PageCheckError
+			if errors.As(err, &check) {
+				failure["check"] = check.Report
+			}
 			if cleanup != nil {
 				failure["lockRelease"] = cleanup.report
 			}

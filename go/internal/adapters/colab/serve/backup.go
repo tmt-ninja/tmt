@@ -35,9 +35,10 @@ var ErrBackup = errors.New("no backup was made")
 
 // BackupReport says what a backup holds.
 type BackupReport struct {
-	Folder string `json:"folder"`
-	Space  string `json:"spaceId"`
-	Pages  int    `json:"pages"`
+	checked *PageCheck
+	Folder  string `json:"folder"`
+	Space   string `json:"spaceId"`
+	Pages   int    `json:"pages"`
 	// Attachments counts what Remote lists, also what is no longer in use.
 	Attachments int   `json:"attachments"`
 	Files       int   `json:"files"`
@@ -69,6 +70,14 @@ func Backup(ctx context.Context, root, exe, core, to string) (_ *BackupReport, e
 		return nil, fmt.Errorf("%s lies in the data folder that it would copy", to)
 	}
 	to = filepath.Join(parent, filepath.Base(to))
+	return writeBackup(ctx, from, exe, core, to, func(ctx context.Context, folder string) (*pagestore.KeyFile, error) {
+		return copyStores(ctx, root, exe, folder)
+	}, false, nil)
+}
+
+// At startup the owner already holds the serve lock and has no listening
+// socket yet. Take its snapshot directly, with the same checks as a CLI backup.
+func writeBackup(ctx context.Context, from, exe, core, to string, snapshot func(context.Context, string) (*pagestore.KeyFile, error), automatic bool, progress func(int)) (_ *BackupReport, err error) {
 	if _, err = os.Lstat(to); !errors.Is(err, os.ErrNotExist) {
 		return nil, errors.Join(fmt.Errorf("%s exists already; name a new folder", to), err)
 	}
@@ -80,10 +89,22 @@ func Backup(ctx context.Context, root, exe, core, to string) (_ *BackupReport, e
 		return nil, err
 	}
 	defer func() {
-		if err != nil {
+		if err != nil && automatic {
+			err = errors.Join(err, clearBackup(work))
+		} else if err != nil {
 			err = errors.Join(err, os.RemoveAll(work))
 		}
 	}()
+	if automatic {
+		// Mark the private directory before copying anything sensitive.
+		// The mark survives publication with the rest of the directory.
+		if err = os.WriteFile(filepath.Join(work, backupMark), nil, 0600); err != nil {
+			return nil, err
+		}
+		if err = syncFolder(work); err != nil {
+			return nil, err
+		}
+	}
 	source, folder := filepath.Join(from, "colab"), filepath.Join(work, "colab")
 	if err = os.Mkdir(folder, 0o700); err != nil {
 		return nil, err
@@ -93,7 +114,7 @@ func Backup(ctx context.Context, root, exe, core, to string) (_ *BackupReport, e
 	if err = copyAttachments(ctx, source, folder); err != nil {
 		return nil, err
 	}
-	key, err := copyStores(ctx, root, exe, folder)
+	key, err := snapshot(ctx, folder)
 	if err != nil {
 		return nil, err
 	}
@@ -110,6 +131,9 @@ func Backup(ctx context.Context, root, exe, core, to string) (_ *BackupReport, e
 		if err = copyFile(filepath.Join(source, name), filepath.Join(folder, name)); err != nil && (needed || !errors.Is(err, os.ErrNotExist)) {
 			return nil, err
 		}
+	}
+	if progress != nil {
+		progress(-3)
 	}
 	report, err := checkBackup(ctx, work, exe, key)
 	if err != nil {
@@ -128,7 +152,7 @@ func Backup(ctx context.Context, root, exe, core, to string) (_ *BackupReport, e
 		return nil, err
 	}
 	report.Folder = to
-	return report, syncFolder(parent)
+	return report, syncFolder(filepath.Dir(to))
 }
 
 type storeCopy struct {
@@ -206,21 +230,19 @@ func (s *Server) copyStores(ctx context.Context, folder string) (_ *pagestore.Ke
 
 // checkBackup opens the copy as a serve does, and reads every page.
 func checkBackup(ctx context.Context, work, exe string, key *pagestore.KeyFile) (_ *BackupReport, err error) {
-	s, err := openOwner(ctx, work, exe, false, copied{key})
+	s, err := openOwner(ctx, work, exe, false, opening{key: key})
 	if err != nil {
 		return nil, err
 	}
 	defer func() { err = errors.Join(err, s.release()) }()
-	catalog, err := s.Catalog(ctx)
+	checked, err := inspectPages(ctx, s.owner, nil, nil)
 	if err != nil {
 		return nil, err
 	}
-	for _, p := range catalog.Pages {
-		if _, err = s.owner.Read(ctx, p.ID); err != nil {
-			return nil, fmt.Errorf("page %s cannot be read in the copy: %w", p.ID, err)
-		}
+	if !checked.Ready {
+		return nil, &PageCheckError{checked}
 	}
-	report := &BackupReport{Space: catalog.Space, Pages: len(catalog.Pages)}
+	report := &BackupReport{Space: s.Space(), Pages: checked.Pages, checked: checked}
 	if key != nil {
 		report.KeyFile = key.Path
 	}

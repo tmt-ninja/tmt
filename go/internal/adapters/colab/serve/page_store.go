@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"sync"
 	"time"
@@ -37,25 +40,52 @@ type typedPages struct {
 // startPages opens the page store if it is on, and also when a former serve
 // left text only there. Then it has to open: going on with space.db would hide
 // that something is missing.
-func (s *Server) startPages(ctx context.Context, root string, copy ...copied) error {
-	if len(copy) > 0 {
+func (s *Server) startPages(ctx context.Context, root string, copy ...opening) error {
+	if len(copy) > 0 && !copy[0].move {
 		return s.startCopy(ctx, root, copy[0])
+	}
+	// The exclusive serve lock means no automatic backup is in progress.
+	if err := expireMoveBackups(root, time.Now()); err != nil {
+		log.Printf("colab: could not clean up page-store backups: %v", err)
+	}
+	if len(copy) > 0 {
+		return nil
 	}
 	unwritten, err := s.owner.Store.Unwritten(ctx)
 	if err != nil {
 		return err
 	}
+	s.switched.root = root
 	since, report := uint64(0), pageowner.ForTests
 	if report == nil {
-		since, report = pageStoreSince(root), s.pageProblem
+		settings, err := readSwitch(root)
+		if err != nil {
+			// Default to the signed store. A broken setting is not the
+			// owner's consent to expire the other database.
+			log.Printf("colab: cannot read settings, using defaults: %v", err)
+			s.switched.root = ""
+			settings = switchSettings{}
+		}
+		s.switched.moved = settings.Move != nil && settings.Move.On && settings.Move.AtMS == settings.PageStore
+		s.switched.keep = settings.needsRecoveryCopy()
+		since, report = settings.PageStore, s.pageProblem
 	}
-	s.switched.root, s.switched.since = root, since
+	s.switched.since = since
 	on := pageowner.ForTests != nil || since > 0
 	if !on && len(unwritten) == 0 {
 		s.endPageStore(ctx, time.Now())
 		return nil
 	}
-	store, key, err := openPages(ctx, root, s.Space())
+	var store *pagestore.Store
+	var key pagestore.KeyFile
+	if s.switched.moved || len(unwritten) > 0 {
+		// Open can create a fresh store. It must never stand in for the
+		// verified one or for the only copy of acknowledged typing.
+		_, err = os.Lstat(filepath.Join(root, "colab", pagestore.DatabaseName))
+	}
+	if err == nil {
+		store, key, err = openPages(ctx, root, s.Space())
+	}
 	switch {
 	case err == nil:
 	case len(unwritten) > 0:
@@ -85,8 +115,10 @@ func (s *Server) startPages(ctx context.Context, root string, copy ...copied) er
 		}
 	}
 	if !on {
-		if left, err := s.owner.Store.Unwritten(ctx); err != nil || len(left) > 0 {
+		if left, err := s.owner.Store.Unwritten(ctx); err != nil {
 			return err
+		} else if len(left) > 0 {
+			return fmt.Errorf("%d pages still need write-back", len(left))
 		}
 		return s.closePages()
 	}
@@ -95,7 +127,7 @@ func (s *Server) startPages(ctx context.Context, root string, copy ...copied) er
 
 // startCopy opens the page store of a copied space, where nothing may go wrong.
 // With the store closed again, every page is read from space.db.
-func (s *Server) startCopy(ctx context.Context, root string, c copied) error {
+func (s *Server) startCopy(ctx context.Context, root string, c opening) error {
 	unwritten, err := s.owner.Store.Unwritten(ctx)
 	if err != nil {
 		return err

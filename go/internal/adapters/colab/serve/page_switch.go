@@ -20,7 +20,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
 )
 
-// The owner turns the page store on for pages made from then on. It stops
+// The owner turns the page store on for all block pages. It stops
 // taking new ones by itself as soon as a page differs between the two files.
 // See "Turning it on and off" in colab-v1.md.
 
@@ -53,13 +53,16 @@ type PageStoreState struct {
 }
 
 type pageSwitch struct {
-	root    string
-	since   uint64
-	compare atomic.Bool
-	mu      sync.Mutex
-	used    time.Time
-	stopped bool // by itself
-	closed  bool // it is on and did not open
+	moved          bool
+	keep           bool // a failed signed read left a recovery copy in pages.db
+	checkedBackups time.Time
+	root           string
+	since          uint64
+	compare        atomic.Bool
+	mu             sync.Mutex
+	used           time.Time
+	stopped        bool // by itself
+	closed         bool // it is on and did not open
 }
 
 // pageStoreStopped tells open tabs that the owner has something to look at.
@@ -100,20 +103,26 @@ func (s *Server) noteState(ctx context.Context, change func(*PageStoreState)) {
 	}
 }
 
-// pageStoreSince is when the owner turned the page store on, or 0.
-func pageStoreSince(root string) uint64 {
+type switchSettings struct {
+	PageStore uint64    `json:"pageStore"`
+	Move      *PageMove `json:"pageMove"`
+}
+
+func (s switchSettings) needsRecoveryCopy() bool {
+	return s.Move != nil && !s.Move.On && (s.Move.Check == nil || !s.Move.Check.Ready)
+}
+
+func readSwitch(root string) (switchSettings, error) {
+	var settings switchSettings
 	doc, err := extstate.New(root, filepath.Join(root, "colab", "settings.json"), 4096, pageStateHint)
 	if err != nil {
-		return 0
+		return settings, err
 	}
 	raw, err := doc.Read()
-	var settings struct {
-		PageStore uint64 `json:"pageStore"`
+	if err == nil && len(raw) > 0 {
+		err = json.Unmarshal(raw, &settings)
 	}
-	if err != nil || len(raw) == 0 || json.Unmarshal(raw, &settings) != nil {
-		return 0
-	}
-	return settings.PageStore
+	return settings, err
 }
 
 // PageStoreKey names the key file of the space's page store.
@@ -147,19 +156,23 @@ func PreparePageStore(root string) (pagestore.KeyFile, error) {
 	return key, key.Prepare(err == nil)
 }
 
-// limitPages keeps out what the space had before, and what was stopped.
+// limitPages preserves the previous release's trial until its owner runs
+// the checked switch. A completed move has no outside list.
 func (s *Server) limitPages(ctx context.Context, store *pagestore.Store, set *pageowner.Set, since uint64) error {
-	catalog, err := s.Catalog(ctx)
-	if err != nil {
-		return err
-	}
-	var space []string
-	for _, p := range catalog.Pages {
-		space = append(space, p.ID)
-	}
-	outside, err := store.Begin(ctx, since, space)
-	if err != nil {
-		return err
+	var outside map[string]bool
+	if !s.switched.moved {
+		catalog, err := s.Catalog(ctx)
+		if err != nil {
+			return err
+		}
+		var space []string
+		for _, p := range catalog.Pages {
+			space = append(space, p.ID)
+		}
+		outside, err = store.Begin(ctx, since, space)
+		if err != nil {
+			return err
+		}
 	}
 	state := ReadPageStoreState(s.switched.root)
 	if state.Problem != "" {
@@ -249,7 +262,7 @@ func (s *Server) noteUse(ctx context.Context, now time.Time) {
 // endPageStore removes the file of a page store that has been off for a while.
 // space.db has all of its content. What differed is kept for the owner to see.
 func (s *Server) endPageStore(ctx context.Context, now time.Time) {
-	if s.switched.root == "" || s.switched.since > 0 {
+	if s.switched.root == "" || s.switched.since > 0 || s.switched.keep {
 		return
 	}
 	path := filepath.Join(s.switched.root, "colab", pagestore.DatabaseName)

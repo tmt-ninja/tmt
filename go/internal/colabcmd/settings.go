@@ -3,9 +3,7 @@ package colabcmd
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -17,12 +15,20 @@ import (
 
 func (c *command) settings(ctx context.Context, args []string) error {
 	args = withoutJSON(args)
-	invalid := fmt.Errorf("%w: expected settings [open on|off | agent-pages on|off | page-expiry DAYS|off|default | page-store on|off]", errInputInvalid)
+	if len(args) == 2 && args[0] == "page-store" && args[1] == "dry-run" {
+		report, err := serve.CheckPages(ctx, c.root, c.exe)
+		if err != nil {
+			return err
+		}
+		return c.print(report)
+	}
+	invalid := fmt.Errorf("%w: expected settings [open on|off | agent-pages on|off | page-expiry DAYS|off|default | page-store on|off|dry-run|remove-backup]", errInputInvalid)
 	if len(args) == 1 && args[0] == "page-expiry" {
 		args = nil
 	}
 	var key string
 	var value any
+	var rollback *serve.RollbackReport
 	if len(args) != 0 {
 		if len(args) != 2 {
 			return invalid
@@ -38,25 +44,14 @@ func (c *command) settings(ctx context.Context, args []string) error {
 			}
 			value = args[1] == "on"
 		case "page-store":
-			if args[1] != "on" && args[1] != "off" {
+			if args[1] != "on" && args[1] != "off" && args[1] != "remove-backup" {
 				return invalid
 			}
-			key = "pageStore"
-			if args[1] == "off" {
-				break
+			var err error
+			rollback, err = serve.SwitchPages(ctx, c.root, c.exe, c.core, args[1])
+			if err != nil {
+				return err
 			}
-			if _, err := os.Lstat(filepath.Join(c.root, "colab", "owner.key")); errors.Is(err, os.ErrNotExist) {
-				return errors.New("the page store stays off: there are no Colab pages here yet; run tmt colab serve once, then turn it on")
-			}
-			if _, err := serve.PreparePageStore(c.root); err != nil {
-				return fmt.Errorf("the page store stays off: %w", err)
-			}
-			now := uint64(time.Now().UnixMilli())
-			// Already on and working: the pages made since then stay in.
-			if since, stopped := c.pageStore(); since > 0 && !stopped {
-				now = since
-			}
-			value = now
 		case "page-expiry":
 			key = "pageExpiry"
 			switch args[1] {
@@ -128,7 +123,21 @@ func (c *command) settings(ctx context.Context, args []string) error {
 		return err
 	}
 	if len(args) == 2 && args[0] == "page-store" {
-		out["next"] = "A running Colab reads this when it starts again: tmt colab stop, then tmt colab serve."
+		out["next"] = "Start Colab with tmt colab serve."
+		if rollback != nil {
+			warning := "Some pages failed verification in space.db."
+			if len(rollback.RecoveryPages) > 0 {
+				out["recoveryPages"] = rollback.RecoveryPages
+				warning += " For pages listed in recoveryPages, the only readable block copies are in pages.db. Keep pages.db and its key for recovery."
+			}
+			if len(rollback.UnreadablePages) > 0 {
+				out["unreadablePages"] = rollback.UnreadablePages
+				warning += " The pages listed in unreadablePages have no copy in pages.db and remain unchanged in space.db."
+			}
+			out["warning"] = warning + " Automatic removal of pages.db is disabled."
+		} else if args[1] == "off" {
+			out["warning"] = "Earlier texts and removed blocks cannot be restored if pages.db or its key is unavailable."
+		}
 	}
 	return c.print(out)
 }
@@ -146,13 +155,29 @@ func (c *command) pageStore() (since uint64, stopped bool) {
 
 // describePageStore says whether the page store takes new pages, and if not why.
 func (c *command) describePageStore(out object) error {
-	since, _ := c.pageStore()
+	since, stopped := c.pageStore()
 	state := serve.ReadPageStoreState(c.root)
-	if since == 0 && state == (serve.PageStoreState{}) {
+	if !stopped {
+		state.Stopped = nil
+	}
+	var receipt struct {
+		Move *serve.PageMove `json:"pageMove"`
+	}
+	if err := json.Unmarshal(readSettings(c.root), &receipt); err != nil && since > 0 {
+		return err
+	}
+	if since == 0 && state == (serve.PageStoreState{}) && receipt.Move == nil {
 		out["pageStore"] = object{"state": "off"}
 		return nil
 	}
 	store := object{"state": "on"}
+	if m := receipt.Move; m != nil {
+		store["move"] = m
+		if folder, expires := m.Backup(c.root); folder != "" {
+			store["backup"] = folder
+			store["removeBackupAt"] = expires.Format(time.RFC3339)
+		}
+	}
 	switch {
 	case since == 0:
 		store["state"] = "off"

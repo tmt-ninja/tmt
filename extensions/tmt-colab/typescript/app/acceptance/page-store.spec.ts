@@ -310,10 +310,6 @@ test('a person brings back what an agent replaced and deleted', async () => {
   test.setTimeout(120_000);
   await withWorld(async (world) => {
     const door = await startDoor(world, await freePort());
-    run(world, world.binaries.colab, ['settings', 'page-store', 'on', '--json']);
-    await restartColab(world, door);
-    const browser = await pairBrowser(world, 'earlier');
-    const agent = await world.startAgent('rewriter');
     const json = (args: string[]) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json'])) as never;
     const { pageId, path } = json(['page', 'create', '--title', 'Earlier', '--no-open']) as {
@@ -328,6 +324,18 @@ test('a person brings back what an agent replaced and deleted', async () => {
       ).blockIds[0]!;
     const kept = insert('Try it on two pages, then open it for all.');
     const lost = insert('Ask about the third page.');
+    // Start with an existing page. Switch while the real serve lock is free.
+    const settings = (action: string): unknown => json(['settings', 'page-store', action]);
+    await restartColab(world, door, async () => {
+      const dry = settings('dry-run') as { ready: boolean; contentHash: string };
+      expect(dry.ready).toBe(true);
+      expect(dry.contentHash).toMatch(/^[0-9a-f]{64}$/);
+      expect(settings('on')).toMatchObject({
+        pageStore: { state: 'on', move: { check: { contentHash: dry.contentHash } } },
+      });
+    });
+    const browser = await pairBrowser(world, 'earlier');
+    const agent = await world.startAgent('rewriter');
     const stored = () =>
       (json(['block', 'ls', pageId]) as { blocks: { text?: { s: string } }[] }).blocks.map(
         (block) => block.text?.s,
@@ -388,5 +396,12 @@ test('a person brings back what an agent replaced and deleted', async () => {
     await reader.page.getByRole('button', { name: 'More', exact: true }).click();
     await expect(reader.page.getByRole('menuitem').first()).toBeVisible();
     await expect(reader.page.getByRole('menuitem', { name: 'Removed blocks…' })).toHaveCount(0);
+    await restartColab(world, door, async () => {
+      settings('remove-backup');
+      expect(settings('off')).toMatchObject({
+        pageStore: { state: 'off', move: { on: false, check: { ready: true } } },
+      });
+    });
+    expect(stored()).toEqual(['Open it for all.']);
   });
 });

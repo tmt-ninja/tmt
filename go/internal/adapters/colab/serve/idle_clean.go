@@ -2,6 +2,7 @@ package serve
 
 import (
 	"context"
+	"log"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
@@ -58,6 +59,12 @@ func (s *Server) idleLoop(ctx context.Context) func() {
 // tendPages removes what is past its time from the page store. An archived page
 // is still a page: it comes back with its trash.
 func (s *Server) tendPages(ctx context.Context, now time.Time) {
+	if s.switched.root != "" && now.Sub(s.switched.checkedBackups) >= useEvery {
+		s.switched.checkedBackups = now
+		if err := expireMoveBackups(s.switched.root, now); err != nil {
+			log.Printf("colab: %v", err)
+		}
+	}
 	if s.owner.Pages == nil {
 		s.endPageStore(ctx, now)
 		return

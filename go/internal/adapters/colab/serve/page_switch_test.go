@@ -32,21 +32,27 @@ func newSwitchSpace(t *testing.T) *switchSpace {
 	w := &switchSpace{t: t}
 	w.root, w.exe = privateRoot(t)
 	w.restart()
-	t.Cleanup(func() { must(t, w.s.release()) })
+	t.Cleanup(w.stop)
 	return w
+}
+
+func (w *switchSpace) stop() {
+	w.t.Helper()
+	if w.s != nil {
+		must(w.t, w.s.release())
+		w.s = nil
+	}
 }
 
 func (w *switchSpace) restart() {
 	w.t.Helper()
-	if w.s != nil {
-		must(w.t, w.s.release())
-	}
+	w.stop()
 	var err error
 	w.s, err = openOwner(w.t.Context(), w.root, w.exe, false)
 	must(w.t, err)
 }
 
-// turn writes the setting as tmt colab settings page-store does.
+// turn reproduces the previous release's new-pages-only setting.
 func (w *switchSpace) turn(on bool) {
 	w.t.Helper()
 	settings := []byte(`{}`)
@@ -91,7 +97,39 @@ func (w *switchSpace) file(name string) bool {
 	return !errors.Is(err, os.ErrNotExist)
 }
 
-func TestTheSwitchTakesOnlyNewPages(t *testing.T) {
+func TestDryRunClassifiesEveryPageWithoutWritingOrPrintingContent(t *testing.T) {
+	w := newSwitchSpace(t)
+	w.page(1)
+	w.page(2)
+	must(t, w.s.owner.Create(t.Context(), id(3), w.s.local, object{"html": "secret body", "meta": object{"title": "Private title"}}))
+	check := func() *PageCheck {
+		t.Helper()
+		r, err := CheckPages(t.Context(), w.root, w.exe)
+		must(t, err)
+		if w.file("pages.db") || w.file("settings.json") || w.file(pageStateName) || r.Pages != 3 {
+			t.Fatal("dry run changed state or missed a page", r)
+		}
+		for _, word := range []string{"Words", "secret body", "Private title", id(1), id(2), id(3)} {
+			if strings.Contains(string(wire(t, r)), word) {
+				t.Fatal("private page details in report")
+			}
+		}
+		return r
+	}
+	if r := check(); !r.Ready || r.Kinds["blocks"].Active != 2 || r.Kinds["html"].Active != 1 || len(r.ContentHash) != 64 {
+		t.Fatal(r)
+	}
+	db, err := sql.Open("sqlite", filepath.Join(w.root, "colab", "space.db")+"?mode=rw")
+	must(t, err)
+	defer db.Close()
+	_, err = db.ExecContext(t.Context(), "UPDATE receipts SET payload=zeroblob(length(payload)) WHERE page=? AND payload IS NOT NULL", id(1))
+	must(t, err)
+	if r := check(); r.Ready || r.Kinds["unknown"].Active != 1 || r.Kinds["blocks"].Active != 1 || r.Kinds["html"].Active != 1 || r.Failures["invalid-store-value"].Active != 1 || r.ContentHash != "" {
+		t.Fatal(r)
+	}
+}
+
+func TestAnExistingTrialStaysLimitedUntilTheOwnerOptsIn(t *testing.T) {
 	w := newSwitchSpace(t)
 	w.page(1)
 	w.turn(true)

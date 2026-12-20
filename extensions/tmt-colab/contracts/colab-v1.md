@@ -2001,15 +2001,40 @@ serve makes every change of a page there.
 
 #### Turning it on and off
 
-`tmt colab settings page-store on|off` writes `pageStore` in `settings.json`: the time in milliseconds since
-which it is on. The next start of Colab reads it, and `next` in the answer says so. `on` first makes or checks the [key](#the-page-store-8101), and
-changes nothing if that fails. Turning it on while it is on and well changes nothing either.
+`tmt colab settings page-store dry-run` reads the signed history of every page, including archived pages.
+It reports active and archived counts by kind and by failure, without identifiers or content. A page whose
+kind cannot be read counts as unknown. Pending typing also prevents a clean report. The check writes nothing.
 
-- **Only new pages come in.** The pages of the space that the store does not have at the first start after it was
-  turned on stay with `space.db`, for as long as it is on.
-- **Off:** the store is not opened. `space.db` has all content, written back at the last stop. Seven days after the
-  store was last in use, `pages.db` is removed, unless a page waits or differed. On again within that time, the
-  pages it has go on with their earlier texts. The key file is never removed.
+Stop Colab first for `on`, `off` or `remove-backup`. Each holds the exclusive serve lock. Start Colab
+again after the command returns.
+
+- **On** makes a checked backup, drains any acknowledged typing, checks the whole space against the backup,
+  then imports every block page. It checks the [key](#the-page-store-8101), rereads the saved blocks and
+  earlier texts and verifies page content, revisions, threads and attachments before publishing the switch.
+  Earlier texts start at import. HTML and shell pages, discussions, Chat, answers, labels, work and attachment
+  records stay in the writable `space.db`. A previous new-pages-only trial keeps its scope until this command.
+- **Off** checks `unwritten_pages` and drains outstanding edits before verifying the signed pages in
+  `space.db`, including pages created since the switch. It refuses if pending edits cannot be written back.
+  With no pending edits and a complete signed source it needs neither the backup, `pages.db` nor its key.
+  If a signed read fails and `pages.db` holds that page, rollback must open the saved block copy or refuse
+  and name the page. The local answer lists pages whose only readable blocks are in `pages.db` under
+  `recoveryPages`. A failed read with no stored row (including HTML pages or a missing `pages.db`) goes
+  in `unreadablePages` and does not block rollback. Those pages stay unchanged in `space.db`.
+  Neither list bypasses signed reads. Any failed read leaves the receipt with `ready:false`, no content hash
+  and no page IDs. Colab keeps `pages.db` while that receipt is incomplete.
+  Earlier texts and removed blocks require a readable page store. Seven days after its last use, Colab
+  removes `pages.db` unless a page waits, differed or the receipt is incomplete. Switching on within that time
+  refreshes the retained pages from the signed source and keeps their earlier texts. The key file stays.
+- **Publication** replaces `settings.json` once, with `pageStore` set to the activation time in milliseconds
+  or absent when off. The same write records `pageMove`, including the page count and, for a complete
+  check, the SHA-256 content hash.
+  Before that write a failure or crash leaves the previous route in effect. A failed page check names the
+  page locally. Retrying reuses completed pages. Repeating a completed, healthy switch changes nothing.
+- **Recovery copy** lives in a private folder under `colab`. Settings show its path and removal date.
+  Cleanup removes it after seven days from verification. `remove-backup` removes it earlier.
+  The switch marks its temporary folder before copying any keys. Removal returns the folder to its
+  partial name and deletes the mark last. Startup and hourly cleanup retry marked partial backups under
+  the exclusive serve lock. Cleanup failures are logged and do not prevent startup.
 - **It stops by itself** when a page is not the same in both files, when a stored row does not open, or when typed
   text cannot be written back because the page is full or would differ. From then on no new page comes in.
   Every other page is compared once, right away. Pages that differ are answered from `space.db`, text that waits
@@ -2018,7 +2043,10 @@ changes nothing if that fails. Turning it on while it is on and well changes not
 - **A full disk** stops nothing for good. A change that finds no room is refused and not shown to anyone. What was
   confirmed stays, and typing goes on once there is room. Until then a command cannot read a page whose text
   waits: it says that the disk is full, and never shows older text.
-- **It does not open:** Colab goes on with `space.db`, unless the key was [handed in](#the-page-store-8101) or text waits.
+- **It does not open:** with no pending edits a missing verified database is reported as closed.
+  Colab continues with `space.db` without creating a replacement. A configured external key that
+  cannot open an existing database still causes startup to fail. Damaged settings use the default
+  with a warning and do not authorize removal of the page store.
 
 `page-store.json` keeps what a serve found, without content: `usedMs`, `problem`, and `stopped` with `atMs`,
 `differs`, `waiting` and `compared`. `tmt colab settings` shows it as `pageStore`: `state` is `off`, `on`,
@@ -6443,7 +6471,7 @@ no seam, so no offer exists.
 `{"open":true|false}` in `<dataRoot>/colab/settings.json` (default on; unknown keys ignored; a
 damaged file reads as the default with a warning). `agent-pages on|off` sets
 `{"agentPages":true|false}` the same way ([Agent pages](#agent-pages-7522), default on).
-`page-store on|off` turns the [page store](#turning-it-on-and-off) on for new pages (default off). JSON:
+`page-store on|off|dry-run|remove-backup` manages the [page store](#turning-it-on-and-off) for block pages (default off). JSON:
 `{open,source:"default"|"settings.json",pageExpiryDays,agentPages,pageStore}`, `source` naming where `open`
 came from.
 A change replaces the file whole under the shared document lock, so concurrent changes each

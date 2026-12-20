@@ -236,8 +236,8 @@ reads the frozen wire vectors. `go/cmd/tmt-colab` uses `internal/adapters/colab/
 for the socket, registration, sync and Remote lifecycle. The [single-user container](extensions/tmt-colab/contracts/colab-v1.md#single-user-container)
 keeps one serve per volume, its owner socket and Remote's loopback binding.
 One writer commits the capacity-triggered cut, edit and bounded recovery receipt together.
-The Go `internal/adapters/storage/colabstore` uses the same extension-owned
-`space.db`, migrations, private layout and backup names. Its `pagestore` (`pages.db`, off) keeps its key outside the data folder.
+Go `internal/adapters/storage/colabstore` uses the extension's `space.db` and migrations. Under the serve lock,
+Colab checks each page before switching stores. The `pages.db` key stays outside the data folder.
 Go `internal/adapters/colab/page` verifies the signed fold, prepares page and discussion
 edits through the isolated decoder and rechecks the snapshot in the write transaction.
 Exports keep canonical content separate from renderer-supplied HTML.

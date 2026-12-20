@@ -464,13 +464,14 @@ IDs are never reused. A removed case leaves a gap.
 - **Kind:** functional
 - **Severity:** high
 - **Steps:**
-  1. Run `tmt colab settings page-store on`, stop Colab and start it again. Make a new page.
+  1. Make a block page. Stop Colab, run `tmt colab settings page-store dry-run`, then
+     `tmt colab settings page-store on`. Check that both report the same hash and start Colab.
   2. Open it on two devices and type in the same paragraph at the same time, once with Chinese input.
   3. Stop Colab while one device types on, and start it again.
-  4. Run `tmt colab settings page-store off`, start Colab again and open the page.
+  4. Make another block page. Stop Colab, run `tmt colab settings page-store off`, start Colab and open both pages.
 - **Expected:** Each device shows the other's letters within a second. No letter is lost, doubled or
   out of its word, and letters being composed are not disturbed. With the page store off again
-  the page has the same text. A page from before step 1 behaves as always.
+  both pages have the same text as before step 4's stop.
 
 ### QA-035 Make a backup and open it elsewhere
 

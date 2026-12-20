@@ -2071,7 +2071,7 @@ export const text = {
     agentPagesHelp: 'Create missing Work pages for saved agents automatically.',
     pageStore: 'Page store',
     pageStoreHelp:
-      'When on, the store takes new pages after Colab restarts. Existing pages stay as they are.',
+      'Stop Colab before switching. Turning it on backs up and verifies all block pages.',
     pageStoreSince: (date: string) => `On since ${date}`,
     storeClosed: 'Closed',
     storeStopped: 'Stopped',
@@ -2082,8 +2082,8 @@ export const text = {
     storeWaiting: (n: number) =>
       `Text on ${n} ${n === 1 ? 'page' : 'pages'} could not be written back yet.`,
     storeCheck: 'Stopped taking new pages. Run tmt colab settings to see why.',
-    storeRestart: 'After changing the page store, restart Colab with',
-    restartThen: 'then',
+    storeRestart: 'Before changing the page store, run',
+    restartThen: 'and after the change run',
     open: 'Open in browser',
     openHelp: 'Open a browser when you start Work or create a page from the terminal.',
     expiry: 'Page expiry',
