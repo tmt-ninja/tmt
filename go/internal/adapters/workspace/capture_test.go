@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/home"
@@ -15,6 +16,12 @@ import (
 )
 
 func TestWorkspaceCaptureRecordedCoalescesFailuresAndFencesPublishedServer(t *testing.T) {
+	// Keep filesystem and scheduler delays off the acquisition clock. The
+	// coordination stamp still uses the explicit millisecond values below.
+	synctest.Test(t, checkRecordedCapture)
+}
+
+func checkRecordedCapture(t *testing.T) {
 	root, socket, store := namedFixture(t)
 	before := snapshotFixture(t, socket, 1, 1)
 	latest := filepath.Join(store, "latest.json")
@@ -27,8 +34,9 @@ func TestWorkspaceCaptureRecordedCoalescesFailuresAndFencesPublishedServer(t *te
 	}
 	count := 0
 	capture := func(ctx context.Context, server SnapshotServer) (Snapshot, error) {
-		if _, bounded := ctx.Deadline(); !bounded || !sameSnapshotServer(server, previous.Server) {
-			t.Fatalf("uncorrelated capture: %+v, deadline %t", server, bounded)
+		deadline, bounded := ctx.Deadline()
+		if !bounded || time.Until(deadline) != 200*time.Millisecond || !sameSnapshotServer(server, previous.Server) {
+			t.Fatalf("uncorrelated capture: %+v, deadline %t, remaining %v", server, bounded, time.Until(deadline))
 		}
 		count++
 		switch count {
@@ -39,14 +47,17 @@ func TestWorkspaceCaptureRecordedCoalescesFailuresAndFencesPublishedServer(t *te
 			moved.Server.Process.PID++
 			return moved, nil
 		case 3:
+			// Let the real context expire in virtual time. The same changed
+			// topology must only publish on the final, timely observation.
+			<-ctx.Done()
+		case 4:
 			return previous, nil
-		default:
-			changed := previous
-			changed.CapturedAtMs = 11
-			changed.Windows = append([]SnapshotWindow(nil), previous.Windows...)
-			changed.Windows[0].Name = "new topology"
-			return changed, nil
 		}
+		changed := previous
+		changed.CapturedAtMs = 11
+		changed.Windows = append([]SnapshotWindow(nil), previous.Windows...)
+		changed.Windows[0].Name = "new topology"
+		return changed, nil
 	}
 	for _, step := range []struct {
 		now  uint64
@@ -55,6 +66,8 @@ func TestWorkspaceCaptureRecordedCoalescesFailuresAndFencesPublishedServer(t *te
 		{100, CaptureReport{Attempted: 1, Reasons: map[string]int{"server_not_current": 1}}},
 		{101, CaptureReport{Skipped: 1, Reasons: map[string]int{"not_due": 1}}},
 		{30_100, CaptureReport{Attempted: 1, Reasons: map[string]int{"server_changed": 1}}},
+		{60_100, CaptureReport{Attempted: 1, Reasons: map[string]int{"deadline": 1}}},
+		{60_101, CaptureReport{Skipped: 1, Reasons: map[string]int{"not_due": 1}}},
 		{1, CaptureReport{Attempted: 1, Reasons: map[string]int{"unchanged": 1}}},
 		{30_001, CaptureReport{Attempted: 1, Published: 1}},
 	} {
@@ -67,6 +80,10 @@ func TestWorkspaceCaptureRecordedCoalescesFailuresAndFencesPublishedServer(t *te
 				t.Fatalf("time %d: refused capture changed previous bytes: %v", step.now, err)
 			}
 		}
+	}
+	published, err := Acquire(root, socket, "", "")
+	if err != nil || published.Snapshot.CapturedAtMs != 11 || len(published.Snapshot.Windows) != 1 || published.Snapshot.Windows[0].Name != "new topology" {
+		t.Fatalf("latest capture = %+v, %v", published.Snapshot, err)
 	}
 }
 
