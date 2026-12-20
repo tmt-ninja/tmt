@@ -62,6 +62,11 @@ func ListTemplates(ctx context.Context, root, exe string) (TemplateListing, erro
 	return templateCatalog(ctx, root, exe, defaultTemplate(root), true)
 }
 
+var (
+	errTemplateUnknown   = errors.New("COLAB_TEMPLATE_UNKNOWN")
+	errTemplateAmbiguous = errors.New("COLAB_TEMPLATE_AMBIGUOUS")
+)
+
 // Explicit selections can repair a missing or ambiguous configured default.
 func FindTemplate(ctx context.Context, root, exe, selector string) (TemplateRow, error) {
 	list, err := templateCatalog(ctx, root, exe, selector, false)
@@ -142,7 +147,7 @@ func (l *TemplateListing) selectDefault(selector string, fallback bool) error {
 	}
 	if selected < 0 {
 		if !fallback {
-			return errors.New("COLAB_TEMPLATE_UNKNOWN")
+			return errTemplateUnknown
 		}
 		selected = 0
 		l.Gone = selector
@@ -159,7 +164,7 @@ func (l TemplateListing) Lookup(selector string) (TemplateRow, error) {
 		return TemplateRow{}, err
 	}
 	if index < 0 {
-		return TemplateRow{}, errors.New("COLAB_TEMPLATE_UNKNOWN")
+		return TemplateRow{}, errTemplateUnknown
 	}
 	return l.Templates[index], nil
 }
@@ -168,7 +173,7 @@ func (l TemplateListing) index(selector string) (int, error) {
 	for i, row := range l.Templates {
 		if row.Name == selector {
 			if selected >= 0 {
-				return -1, errors.New("COLAB_TEMPLATE_AMBIGUOUS")
+				return -1, errTemplateAmbiguous
 			}
 			selected = i
 		}
@@ -183,17 +188,44 @@ func (l TemplateListing) index(selector string) (int, error) {
 		for i, row := range l.Templates {
 			if strings.HasPrefix(row.ID, selector) {
 				if selected >= 0 {
-					return -1, errors.New("COLAB_TEMPLATE_AMBIGUOUS")
+					return -1, errTemplateAmbiguous
 				}
 				selected = i
 			}
 		}
 		if selected < 0 && matches > 1 {
-			return -1, errors.New("COLAB_TEMPLATE_AMBIGUOUS")
+			return -1, errTemplateAmbiguous
 		}
 	}
 
 	return selected, nil
+}
+
+func (s *Server) setTemplateDefault(ctx context.Context, operation string, payload []byte) (object, error) {
+	// An explicit null selects starter. A missing key must never clear the setting.
+	var fields map[string]*string
+	if strict(payload, &fields) != nil || len(fields) != 1 {
+		return nil, colabstore.ErrInvalid
+	}
+	value, present := fields["template"]
+	if !present || value != nil && !colabschema.TemplateSelector(*value) {
+		return nil, colabstore.ErrInvalid
+	}
+	selector := "starter"
+	if value != nil {
+		selector = *value
+	}
+	row, err := FindTemplate(ctx, s.root, s.exe, selector)
+	if errors.Is(err, errTemplateUnknown) || errors.Is(err, errTemplateAmbiguous) {
+		return nil, colabstore.ErrInvalid
+	}
+	if err != nil {
+		return nil, err
+	}
+	if _, err := SetDefaultTemplate(ctx, s.root, row, false); err != nil {
+		return nil, err
+	}
+	return object{"operationId": operation, "default": row.Name}, nil
 }
 
 // A user default follows the page across renames. When clearing a removed

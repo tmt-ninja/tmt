@@ -61,10 +61,17 @@ func (s *Server) browserManage(ctx context.Context, w http.ResponseWriter, devic
 		if now := uint64(time.Now().UnixMilli()); now < r.IssuedAt || now >= r.ExpiresAt {
 			return nil, errExpired
 		}
-		// A lost reply to a revision-fenced request is answered again only
-		// for the byte-identical request. A new page and display-only
-		// requests replay through their own state.
-		if r.ExpectedRevision == "" {
+		// A late retry of an earlier default must not overwrite a newer choice.
+		// Bound the catalog scan and keep the slot through replay and recording.
+		if r.Operation == "template.default" {
+			select {
+			case s.templateSlot <- struct{}{}:
+				defer func() { <-s.templateSlot }()
+			default:
+				return nil, colabstore.ErrCapacity
+			}
+		} else if r.ExpectedRevision == "" {
+			// New pages and display-only requests replay through their own state.
 			return s.applyManagement(ctx, r, payload)
 		}
 		transport := sha256.Sum256(body)
@@ -93,6 +100,11 @@ func (s *Server) applyManagement(ctx context.Context, r colabmodel.ManagementReq
 				return nil, colabstore.ErrInvalid
 			}
 			return s.applyDisplay(ctx, r.OperationID, r.Operation, r.Page, payload)
+		case "template.default":
+			if r.ExpectedRevision != "" || r.Page != colabmodel.SpaceScopePage {
+				return nil, colabstore.ErrInvalid
+			}
+			return s.setTemplateDefault(ctx, r.OperationID, payload)
 		case "page.new":
 			if r.ExpectedRevision != "" || r.Page != colabmodel.SpaceScopePage {
 				return nil, colabstore.ErrInvalid
