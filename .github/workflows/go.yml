@@ -2,7 +2,7 @@
 #
 # Runner budget (shared Team cap with main/PR CI): every push gets exactly one
 # ubuntu job (check + build + test, about 1 min). dist runs only for the newest
-# head. Linux dispatches split ordinary and concurrent packages as in ci.yml.
+# head. Linux dispatches default to the split in ci.yml.
 # Nightly main runs only full race and its nativecompat complement.
 # Parity jobs run only on workflow_dispatch. The
 # macOS test job shares the macOS pool with main's gate (#3283), so a dispatch
@@ -24,6 +24,11 @@ on:
       - '.github/workflows/go.yml'
   workflow_dispatch:
     inputs:
+      race:
+        description: Race coverage (full reproduces the nine nightly shards)
+        type: choice
+        options: [concurrent, full]
+        default: concurrent
       macos:
         description: Also run the test job on macOS (integration heads only)
         type: boolean
@@ -63,7 +68,6 @@ defaults:
 # unchanged. One exact-name list drives both -skip and -run, and the guard
 # fails if any name no longer matches a test.
 env:
-  GO_FULL_RACE: ${{ github.event_name == 'schedule' }}
   WORKSPACE_BUDGET_TESTS: '^(TestWorkspaceCapturesAnUnchanged32PaneWorkspaceWithOneTopologyReadAndNoRecoveryRewrite|TestWorkspaceRestoreLayoutOnTheLiveEncodingWithEachPanesGeometryAndCwd|TestWorkspaceRestoreAddsTheSavedWindowsToTheFreshDefaultSessionAfterItsOwnWindowThenRecognisesTheRepeat|TestWorkspaceRestoreBesideASessionInUseLeavesItUntouchedAndRestoresTwoMissingSessionsSharingOneSinglePaneWindow|TestWorkspaceRestoreRetainsTheBootstrapAndLeavesExistingPanesUntouched|TestWorkspaceNamedSelectionPreservesNamedBytesAcrossCaptureRefusesChangedLatestBeforeEffectsAndRestoresFrozenInputAfterReplacement|TestWorkspaceRestoreStartsAFreshServerOutsideTmuxAndRestoresGeometryCwdLinksSelectionAndZoomWithoutRevival|TestWorkspaceRestoreKeepsAnUnprovenBootstrapWithItsNativeReason|TestWorkspaceRestoreNeverTakesALiveOrUnprovenSocketAsStale|TestWorkspaceRestoreStartsExactResumeAndLiteralBoardArgvLeavesMissingStaleChangedIdentitiesAsShellsAndSkipsExistingSessionsOnRerun|TestWorkspaceCaptureRetainsThePreCrashGenerationAfterRestartAndRestoresThatProtectedLayoutByDefault|TestWorkspaceCapturePreviewsCurrentDurableResumeStateWithoutChangingLayoutSnapshotOrIdentityData|TestWorkspaceCaptureUnicodeTopologyUnderCAndPreservesRecoveryStateOnMultilineRefusal|TestWorkspaceCaptureLinkedLayoutsAndExactIdentitiesThenReflectsCommittedUnbind|TestWorkspaceCaptureKeepsBytesWhileDisabledAndCapturesEventsEvenWithIntervalZero|TestWorkspaceCaptureRecordsArbitraryForegroundExtensionsWithLiteralArgsAndExcludesAnEndedOwner|TestWorkspaceCaptureClearsTheExactExternalMarkerAfterFailedExecAndPreservesTheBoundIdentity|TestWorkspaceRefreshCapturesAManualLayoutEditOnlyAfterTheConfiguredIntervalWithZeroRetainingEventOnlyMode|TestWorkspaceRefreshDoesNotTrustInheritedPaneCoordinatesFromAProcessOutsideItsNativeAncestry|TestWorkspaceRestoreRefusesStartupAfterItsCreatedShellIsReplacedAndPreservesThatLiveProcess|TestWorkspaceCaptureRefusesAValueThatBreaksTheRawTopologyRow|TestWorkspaceRestoreWaitsForARestoredPaneDirectoryAndRefusesOneThatNeverSettles|TestWorkspaceCaptureAdmittedLaunchResumeAndProviderHookObservations|TestWorkspaceBuiltinRevivesPrivateSavedMember|TestRunRefreshesBoundWorkspaceBeforeForeground)$'
   WORKSPACE_BUDGET_COUNT: '25'
   WORKSPACE_BUDGET_PACKAGES: ./internal/adapters/workspace ./internal/cli
@@ -204,10 +208,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(github.event_name == 'schedule' && '["cli-0","cli-1","cli-2","cli-3","api-0","api-1","storage","remainder","workspace"]' || '["concurrent"]') }}
+        shard: ${{ fromJSON((github.event_name == 'schedule' || inputs.race == 'full') && '["cli-0","cli-1","cli-2","cli-3","api-0","api-1","storage","remainder","workspace"]' || '["concurrent"]') }}
     timeout-minutes: 30
     env:
       CGO_ENABLED: '1'
+      # Keep the separate CGO-disabled dispatch job on its ordinary package partition.
+      GO_FULL_RACE: &full-race ${{ github.event_name == 'schedule' || inputs.race == 'full' }}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-go-toolchain
@@ -253,6 +259,7 @@ jobs:
     timeout-minutes: 30
     env:
       CGO_ENABLED: '1'
+      GO_FULL_RACE: *full-race
     steps:
       - uses: actions/checkout@v4
         with:
@@ -286,6 +293,8 @@ jobs:
       !cancelled() && ((github.event_name == 'schedule' && github.ref == 'refs/heads/main') ||
       (github.event_name == 'workflow_dispatch' && !inputs.release_prepare))
     needs: [race-shard, race-nativecompat, test]
+    env:
+      GO_FULL_RACE: *full-race
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -300,7 +309,7 @@ jobs:
         with:
           pattern: go-race-*
           path: ${{ runner.temp }}/go-race
-      # Replay at the tested checkout. For nightly receipts export GO_FULL_RACE=true.
+      # Replay at the tested checkout. For nightly and full dispatch receipts export GO_FULL_RACE=true.
       # python3 go/scripts/race-shards.py verify <receipt-dir>
       - name: Verify disjoint Go coverage and nativecompat complement
         if: always()
