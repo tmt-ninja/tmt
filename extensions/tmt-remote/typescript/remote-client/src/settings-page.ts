@@ -35,7 +35,7 @@ export async function settingsPage(
   const first = element<HTMLButtonElement>('first');
   const rows = new Map<string, HTMLElement>();
   type Values = NonNullable<ManagementPage['settings']>['settings'];
-  let previous: Values | undefined;
+  let previous: { value: Values; outcome: ManagementPage['outcome'] } | undefined;
   let choices: (() => void)[] | undefined;
   type Device = NonNullable<ManagementPage['devices']>['devices'][number];
   let confirmation: { button: HTMLButtonElement; clientId: string; signature: string } | undefined;
@@ -366,11 +366,22 @@ export async function settingsPage(
       const warning = element('warning');
       warning.textContent = value.warning ?? '';
       warning.hidden = value.warning === null;
-      // Refresh untouched controls only. Each draft belongs to its own setting.
-      if (previous !== value) {
-        if (!previous || !openingChanged(previous)) opening.value = value.open ? 'on' : 'off';
-        if (!previous || !limitChanged(previous)) restoreLimit(value);
-        previous = value;
+      if (previous?.value !== value) {
+        // On the first read after a save, compare that field with the committed value.
+        // A user can already have changed it back to the earlier value while waiting.
+        const { intent, outcome } = page;
+        const saved =
+          outcome?.state === 'committed' &&
+          outcome !== previous?.outcome &&
+          'settings' in outcome.result &&
+          intent?.kind === 'setting'
+            ? { field: intent.input.setting, value: outcome.result.settings }
+            : undefined;
+        const openingBase = saved?.field === 'open' ? saved.value : previous?.value;
+        const limitBase = saved?.field === 'sessions-per-device' ? saved.value : previous?.value;
+        if (!openingBase || !openingChanged(openingBase)) opening.value = value.open ? 'on' : 'off';
+        if (!limitBase || !limitChanged(limitBase)) restoreLimit(value);
+        previous = { value, outcome };
       }
     }
     custom.required = mode.value === 'custom';

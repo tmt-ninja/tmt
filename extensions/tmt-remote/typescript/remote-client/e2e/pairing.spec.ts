@@ -2941,10 +2941,35 @@ test('settings draft preserves authority, exact values, drafts and unknown self-
     'settings-explicit-custom',
     'Explicit custom8 differs from default source',
   );
+  // While Off is in flight, the user can start the next draft, even if it matches the prior On.
+  const openingWrite = routeBarrier();
+  const holdOpening = async (route: import('@playwright/test').Route) => {
+    if (route.request().postDataJSON().operation === 'remote.settings.set') {
+      openingWrite.arrive();
+      await openingWrite.held;
+    }
+    await route.continue();
+  };
+  await page.route('**/append', holdOpening);
   await chooseSetting(page, 'opening', 'off');
   await page.click('#opening-form button[type=submit]');
+  await openingWrite.reached;
+  try {
+    await chooseSetting(page, 'opening', 'on');
+    await expect(page.locator('#opening-form button[type=submit]')).toBeDisabled();
+  } finally {
+    openingWrite.release();
+  }
   await expect(page.locator('#outcome')).toHaveAttribute('data-state', 'committed');
   await expect(page.locator('#opening-value')).toHaveText('Off · settings.json');
+  await page.unroute('**/append', holdOpening);
+  await expect(page.locator('#opening')).toHaveJSProperty('value', 'on');
+  await expect(page.locator('#opening-form button[type=submit]')).toBeEnabled();
+  await page.locator('#opening-discard').click();
+  await expect(page.locator('#opening')).toHaveJSProperty('value', 'off');
+  expect(
+    JSON.parse(execFileSync(BINARY, ['settings', '--json'], { env, encoding: 'utf8' })).open,
+  ).toBe(false);
   await chooseSetting(page, 'limit-mode', 'custom');
   await page.fill('#limit-custom', '18446744073709551615');
   await page.click('#limit-form button[type=submit]');

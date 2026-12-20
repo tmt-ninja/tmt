@@ -3717,10 +3717,20 @@ async function settingsPage(shell, registry, initial) {
 			const warning = element("warning");
 			warning.textContent = value.warning ?? "";
 			warning.hidden = value.warning === null;
-			if (previous !== value) {
-				if (!previous || !openingChanged(previous)) opening.value = value.open ? "on" : "off";
-				if (!previous || !limitChanged(previous)) restoreLimit(value);
-				previous = value;
+			if (previous?.value !== value) {
+				const { intent, outcome } = page;
+				const saved = outcome?.state === "committed" && outcome !== previous?.outcome && "settings" in outcome.result && intent?.kind === "setting" ? {
+					field: intent.input.setting,
+					value: outcome.result.settings
+				} : void 0;
+				const openingBase = saved?.field === "open" ? saved.value : previous?.value;
+				const limitBase = saved?.field === "sessions-per-device" ? saved.value : previous?.value;
+				if (!openingBase || !openingChanged(openingBase)) opening.value = value.open ? "on" : "off";
+				if (!limitBase || !limitChanged(limitBase)) restoreLimit(value);
+				previous = {
+					value,
+					outcome
+				};
 			}
 		}
 		custom.required = mode.value === "custom";
