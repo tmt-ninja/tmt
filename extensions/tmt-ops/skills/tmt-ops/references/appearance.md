@@ -461,7 +461,7 @@ fails remains visible in Common pool with its repair command.
 published command, Ops override uses your saved command and Copy only gives
 you commands to run. Enter opens the JSON argument list. Tab moves to Save
 template, while Enter from the text moves to Back. Esc keeps the draft.
-Ctrl-R immediately removes that host's override and restores its published behavior.
+`ctrl-r` immediately removes that host's override and restores its published behavior.
 `{session}` and `{command}` occupy whole argv words. Other host-script braces stay
 literal. The command slot is one shell-quoted command string consumed once by the
 host. Overrides live in `[launch.<host>].argv` and save with Config's normal conflict

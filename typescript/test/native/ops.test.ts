@@ -6329,20 +6329,25 @@ describe('large board responsiveness', () => {
         // Give the Settings and Actions lists room to show the rows we click.
         tmux(['resize-window', '-t', pane, '-y', '44']);
         tmux(['send-keys', '-t', pane, ',']);
-        await vi.waitFor(() => expect(screen()).toContain('Actions'), {
-          timeout: 5_000,
-          interval: 25,
-        });
+        await vi.waitFor(
+          () => {
+            const frame = screen();
+            expect(frame).toContain('Tab help');
+            expect(frame).toContain('Actions');
+          },
+          { timeout: 5_000, interval: 25 }
+        );
+        // A click opens the chosen action list directly. Only the child owns the keys.
         click('Actions');
-        await vi.waitFor(() => expect(screen()).toContain('› Actions'), {
-          timeout: 5_000,
-          interval: 25,
-        });
-        tmux(['send-keys', '-t', pane, 'Enter']);
-        await vi.waitFor(() => expect(screen()).toContain('╭ Actions '), {
-          timeout: 5_000,
-          interval: 25,
-        });
+        await vi.waitFor(
+          () => {
+            const frame = screen();
+            expect(frame).toContain('╭ Actions ');
+            expect(frame).toContain('Enter runs · Esc closes');
+            expect(frame).not.toContain('Tab help');
+          },
+          { timeout: 5_000, interval: 25 }
+        );
         const selectedAction = (frame: string) => {
           const rows = frame.split('\n');
           const top = rows.findIndex((row) => row.includes('╭ Actions '));
