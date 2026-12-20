@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"encoding/json"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
 func TestBrowserManagementRequiresTheDeviceSignatureAndAnswersTheHead(t *testing.T) {
@@ -128,16 +130,27 @@ func (f *fixture) signedSpaceRequest(t *testing.T, operation, op string, payload
 func TestBrowserTemplateDefaultUsesMachineSettings(t *testing.T) {
 	f := start(t)
 	f.register(t, 2)
-	f.writer.Lock()
-	err := f.owner.Create(t.Context(), id(1), f.local, object{"html": "plan", "meta": object{"title": "Planning", "template": object{"name": "weekly", "description": "Brief"}}})
-	f.writer.Unlock()
+	// Start both owners with the same user template and stale default.
+	cli := start(t)
+	program, err := clitest.CachedBuild(t.Context(), "../../../../cmd/tmt-colab")
 	must(t, err)
+	for _, space := range []*fixture{f, cli} {
+		space.writer.Lock()
+		err := space.owner.Create(t.Context(), id(1), space.local, object{"html": "plan", "meta": object{"title": "Planning", "template": object{"name": "weekly", "description": "Brief"}}})
+		space.writer.Unlock()
+		must(t, err)
+		must(t, os.WriteFile(space.root+"/colab/settings.json", wire(t, object{"open": false, "defaultTemplate": "gone"}), 0600))
+	}
 	path := f.root + "/colab/settings.json"
-	must(t, os.WriteFile(path, wire(t, object{"open": false, "defaultTemplate": "gone"}), 0600))
 	check := func(name, value string) {
 		t.Helper()
 		raw, err := os.ReadFile(path)
 		must(t, err)
+		want, err := os.ReadFile(cli.root + "/colab/settings.json")
+		must(t, err)
+		if !bytes.Equal(raw, want) {
+			t.Fatalf("browser settings %s differ from CLI %s", raw, want)
+		}
 		var fields object
 		must(t, strict(raw, &fields))
 		stored, present := fields["defaultTemplate"]
@@ -162,6 +175,12 @@ func TestBrowserTemplateDefaultUsesMachineSettings(t *testing.T) {
 		if len(got) != 2 || got["operationId"] != id(n) || got["default"] != name {
 			t.Fatal(got)
 		}
+		arg, ok := selector.(string)
+		if !ok {
+			arg = "--reset"
+		}
+		// Run this checkout's CLI with the isolated root used by the release tests.
+		released(t, program, cli.root, "template", "default", arg, "--json")
 		return body
 	}
 	save(60, nil, "starter")
