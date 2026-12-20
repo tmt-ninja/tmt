@@ -164,12 +164,12 @@ export class Live implements PageBinding {
   #discussionVerified = false;
   #processingViews = false;
   #pendingView: { value: PageView; admission: Admission; open: LiveOpen } | null = null;
-  /** The local, per-binding order of the page content this binding received (`PageView.seq`).
-   * It orders views only within this binding and is never sent anywhere. */
+  /** The local order of the page content this binding received (`PageView.seq`), which goes on in
+   * a binding that takes its place. It is never sent anywhere. */
   #contentSeq = 0;
   #admitted: PageView = { source: '', title: '' };
   /** The page's content where the page store has it. */
-  readonly texts = new PageChannel();
+  readonly texts: PageChannel;
   #connection: Connection | null = null;
   #current: Promise<Connection>;
   #writer: Writer;
@@ -210,7 +210,11 @@ export class Live implements PageBinding {
     readonly signal?: AbortSignal,
     remote: RemoteClient | null = null,
     private sessionOwner?: LiveSessionOwner,
+    before?: Pick<Live, 'texts' | 'seq'>,
   ) {
+    // What is typed in this tab goes on where it was, and so does the order of what it shows.
+    this.texts = (before?.texts ?? new PageChannel()).hold();
+    this.#contentSeq = before?.seq ?? 0;
     this.#diagnostics = !!(sessionOwner && registration.remoteSession && registration.issuer);
     if (sessionOwner && registration.remoteSession && registration.issuer) {
       this.blockDrafts = ownerBlockDraftStore(bootstrap.space, registration.deviceId, () => {
@@ -1484,6 +1488,10 @@ export class Live implements PageBinding {
     }
   }
 
+  /** The order of the content that the page shows. */
+  get seq() {
+    return this.#contentSeq;
+  }
   get earlier() {
     return this.texts.earlier;
   }

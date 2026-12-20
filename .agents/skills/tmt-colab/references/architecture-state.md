@@ -400,7 +400,9 @@ then every 15 s with 20% jitter, paused while the tab is hidden (`ConnectionOwne
 connects or the failure is no longer recoverable. A series that gives up, or a binding with no
 `reconnect`, ends the connection with the failure it stopped on: nothing else drives
 `reconnecting`. An epoch advance stops that loop and reopens the page (`PageReopener`, at most
-three reopens a minute), then hands the new binding over. HTTP admission refusals retain their
+three reopens a minute), then hands the new binding over. The
+binding that takes over goes on with the page channel and the view order of the one before, so typing in
+an open editor stays in place. HTTP admission refusals retain their
 bounded body and code (`AdmissionRefusedError`): named endings stay terminal; a bare 404,
 502, 503 or 504 is the door's mount answering for an extension that is restarting or upgrading
 (#2929), which says nothing about the device, so it is `retry` and `Live` waits in the silent

@@ -138,6 +138,26 @@ func TestTypedTextIsWrittenBackBeforeAnyoneReadsThePage(t *testing.T) {
 	}
 }
 
+// A command asks for it while the serve's own timer is at it (#8368).
+func TestTwoWriteBacksAtOnceBothSucceed(t *testing.T) {
+	f := newTypist(t)
+	for round := range 4 {
+		f.typed(string(rune('a' + round)))
+		errs := make(chan error, 4)
+		for range cap(errs) {
+			go func() { errs <- f.WriteBack(t.Context(), id(typedPage)) }()
+		}
+		for range cap(errs) {
+			if err := <-errs; err != nil {
+				t.Error(err)
+			}
+		}
+		if f.stored() != f.text {
+			t.Fatal(f.stored(), f.text)
+		}
+	}
+}
+
 func TestNobodyElseWritesAPageThatIsNotWrittenBack(t *testing.T) {
 	f := newTypist(t)
 	before, err := f.Read(t.Context(), id(typedPage))

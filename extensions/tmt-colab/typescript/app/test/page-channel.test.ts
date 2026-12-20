@@ -11,7 +11,7 @@ import {
   type PageContent,
   type PageOp,
 } from '../src/page-change.js';
-import { PageChannel } from '../src/page-channel.js';
+import { PageChannel, type PageLine } from '../src/page-channel.js';
 import { SaveNotApplied, SaveRefused } from '../src/save.js';
 
 const ID = '10000000-0000-4000-8000-000000000001';
@@ -91,7 +91,8 @@ class Owner {
  * draws a little later than it is told. Both directions of its connection have a delay. */
 class Tab {
   writer = '';
-  channel = new PageChannel();
+  channel = new PageChannel().hold();
+  line?: PageLine;
   up: Record<string, unknown>[] = [];
   down: Record<string, unknown>[] = [];
   connected = false;
@@ -105,7 +106,7 @@ class Tab {
   constructor(readonly owner: Owner) {}
   connect() {
     this.connected = true;
-    this.channel.connect({
+    this.line = {
       send: (type, fields) => this.up.push(JSON.parse(JSON.stringify({ type, ...fields }))),
       shown: () => {
         this.views++;
@@ -116,7 +117,19 @@ class Tab {
       lost: () => {
         throw new Error('A change had no answer');
       },
-    });
+    };
+    this.channel.connect(this.line);
+  }
+  /** The page is opened again: the new one joins before the old one closes. */
+  reopen() {
+    const before = this.line;
+    this.owner.tabs.delete(this);
+    this.up = [];
+    this.down = [];
+    this.channel.hold();
+    this.connect();
+    this.channel.disconnect(before);
+    this.channel.close();
   }
   drop() {
     this.connected = false;
@@ -377,6 +390,48 @@ describe('a page of the page store in a tab', () => {
     expect(tab!.channel.earlier).toBeUndefined();
   });
 
+  it('keeps the name of the tab when the page is opened again, and closes with the last', async () => {
+    const owner = new Owner('text');
+    const [tab] = await open(owner, 1);
+    const { writer } = tab!;
+    tab!.type(4, 0, '!');
+    tab!.flush();
+    await turn();
+    // The serve takes the change, and its answer does not come any more.
+    tab!.step(true);
+    tab!.reopen();
+    await settle([tab!]);
+    expect(tab!.writer).toBe(writer);
+    expect(owner.page.blocks[ID]!.text!.s).toBe('text!');
+    expect([tab!.drawn, tab!.sync!.pending]).toEqual(['text!', false]);
+    tab!.channel.close();
+    await expect(tab!.channel.change([])).rejects.toThrow();
+  });
+
+  it('sends a text whole that the editor left, and what was typed after the op on its way', async () => {
+    const owner = new Owner('text');
+    const [tab, other] = await open(owner, 2);
+    const left = tab!.sync!;
+    tab!.type(4, 0, '!');
+    tab!.flush();
+    tab!.type(5, 0, '?');
+    left.left = true;
+    tab!.sync = undefined;
+    expect(left.rest).toMatchObject({ set: 'text!?', base: 'text!' });
+    // Another block is open now, and somebody types in this one.
+    const next = new BlockTextSync(OTHER, 'other', undefined, tab!.channel);
+    other!.type(0, 0, 'A ');
+    other!.flush();
+    await settle([other!, tab!]);
+    expect(left.ordered).toBe(false);
+    expect(next.ordered).toBe(true);
+    left.settled(true, 0);
+    void tab!.send([left.flush()!]);
+    expect(next.ordered).toBe(true);
+    await settle([other!, tab!]);
+    expect(owner.page.blocks[ID]!.text!.s).toBe('A text!?');
+  });
+
   it('never loses or repeats a letter, whatever the order of events', async () => {
     let seed = 11;
     const next = (below: number) => {
@@ -412,7 +467,7 @@ describe('a page of the page store in a tab', () => {
           void tab.send([sync.operation(sync.text, base)], sync);
         } else if (what < 12) tab.draw();
         else if (what < 18) tab.step(next(2) === 0);
-        else if (what === 18 && tab.connected) tab.drop();
+        else if (what === 18 && tab.connected) tab[next(2) ? 'drop' : 'reopen']();
         else if (!tab.connected) tab.connect();
         if (next(3) === 0) await turn();
       }
