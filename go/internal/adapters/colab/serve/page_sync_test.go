@@ -421,25 +421,36 @@ func TestWhatACrashLeftIsWrittenBackByWhoeverComesNext(t *testing.T) {
 	tab.changed()
 	exe, err := os.Executable()
 	must(t, err)
-	root := f.crashed(t)
-	if formatOf(t, root) != colabstore.SchemaVersion+1 {
-		t.Fatal("the copy has nothing to write back")
+	// Freeze the crash once. The live serve can finish its idle write-back
+	// while earlier cases run (#8428). Force that ordering without a timer.
+	frozen := &fixture{root: f.crashed(t)}
+	must(t, f.settle(t.Context(), ""))
+	if formatOf(t, f.root) != colabstore.SchemaVersion {
+		t.Fatal("live write-back did not finish")
+	}
+	copyCrash := func(t *testing.T) string {
+		t.Helper()
+		root := frozen.crashed(t)
+		if formatOf(t, root) != colabstore.SchemaVersion+1 {
+			t.Fatal("the copy has nothing to write back")
+		}
+		return root
 	}
 	t.Run("a reading command", func(t *testing.T) {
-		root := f.crashed(t)
+		root := copyCrash(t)
 		if got := f.reads(t, root); got != "Typed. Start." || formatOf(t, root) != colabstore.SchemaVersion {
 			t.Fatal(got)
 		}
 	})
 	t.Run("a writing command", func(t *testing.T) {
-		root := f.crashed(t)
+		root := copyCrash(t)
 		(&fixture{root: root}).command(t, object{"op": "text", "id": id(typedBlock), "base": "Typed. Start.", "set": "Typed. Start. End."})
 		if got := f.reads(t, root); got != "Typed. Start. End." {
 			t.Fatal(got)
 		}
 	})
 	t.Run("a command whose own edit fails", func(t *testing.T) {
-		root := f.crashed(t)
+		root := copyCrash(t)
 		_, err := Edit(t.Context(), root, exe, id(1), colabmodel.NewGeneratedID(), func(v *page.View) (colabdecoder.ContentEdit, error) {
 			if v.Content["meta"].(object)["publisherAgent"] != nil {
 				t.Error("the recovered text got an author")
@@ -454,7 +465,7 @@ func TestWhatACrashLeftIsWrittenBackByWhoeverComesNext(t *testing.T) {
 		}
 	})
 	t.Run("without the key", func(t *testing.T) {
-		root := f.crashed(t)
+		root := copyCrash(t)
 		must(t, colabpages.RemoveAll(filepath.Join(root+".keys")))
 		before := formatOf(t, root)
 		_, err := openOwner(t.Context(), root, exe, false)
@@ -463,7 +474,7 @@ func TestWhatACrashLeftIsWrittenBackByWhoeverComesNext(t *testing.T) {
 		}
 	})
 	t.Run("the next serve, also with the store off", func(t *testing.T) {
-		root := f.crashed(t)
+		root := copyCrash(t)
 		s, err := openOwner(t.Context(), root, exe, false)
 		must(t, err)
 		must(t, s.release())
@@ -472,12 +483,15 @@ func TestWhatACrashLeftIsWrittenBackByWhoeverComesNext(t *testing.T) {
 		}
 	})
 	t.Run("while another process has the space", func(t *testing.T) {
-		root := f.crashed(t)
+		root := copyCrash(t)
 		lock, err := colabstore.AcquireServeLock(root)
 		must(t, err)
 		defer lock.Close()
 		if err = ReadLocal(t.Context(), root, exe, func(*page.Owner) error { return nil }); !errors.Is(err, ErrUnavailable) {
 			t.Fatal(err)
+		}
+		if formatOf(t, root) != colabstore.SchemaVersion+1 {
+			t.Fatal("blocked read cleared the pending write")
 		}
 	})
 }
