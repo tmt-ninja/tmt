@@ -61,6 +61,13 @@ func isNode(comm string) bool {
 func (shim *NpmLauncher) ProveForeground(ctx context.Context, observer runtime.Observer,
 	identity core.Identity, binding core.Binding, probe core.EndpointProbe, owner, launcher core.ProcessIncarnation,
 ) (runtime.BoundProvider, error) {
+	return shim.proveForeground(ctx, observer, identity, binding, probe, owner, launcher, sys.ProcessExecutable)
+}
+
+func (shim *NpmLauncher) proveForeground(ctx context.Context, observer runtime.Observer,
+	identity core.Identity, binding core.Binding, probe core.EndpointProbe, owner, launcher core.ProcessIncarnation,
+	executable func(int) string,
+) (runtime.BoundProvider, error) {
 	if shim == nil || ctx.Err() != nil || owner.PID > math.MaxInt32 || launcher.PID > math.MaxInt32 {
 		return runtime.BoundProvider{}, ctx.Err()
 	}
@@ -92,15 +99,15 @@ func (shim *NpmLauncher) ProveForeground(ctx context.Context, observer runtime.O
 			evidence.comm = "other"
 			return runtime.BoundProvider{}, evidence.refuse(ctx, "comm_mismatch")
 		}
-		pending, step := shim.observeInterpreter(ctx, observer, expected, sameLauncher, &evidence)
+		pending, step := shim.observeInterpreter(ctx, observer, expected, sameLauncher, executable, &evidence)
 		switch {
 		case step != "":
 			return runtime.BoundProvider{}, evidence.refuse(ctx, step)
 		case pending:
 			return runtime.BoundProvider{}, nil
 		}
-		// comm saw the interpreter but argv already saw Node: only fresh
-		// Node evidence may continue.
+		// comm saw the interpreter but the image or argv already saw Node.
+		// Only fresh Node evidence may continue.
 		if comm, ok := observer.LaunchField(ctx, expected.PID, "comm="); !ok || !isNode(comm) {
 			return runtime.BoundProvider{}, evidence.refuse(ctx, "node_comm_recheck")
 		}
@@ -144,23 +151,33 @@ func (shim *NpmLauncher) ProveForeground(ctx context.Context, observer runtime.O
 // "/usr/bin/env node <selected script>" (pending) or already Node's own argv
 // (recheck Node). Anything else is a refusal step.
 func (shim *NpmLauncher) observeInterpreter(ctx context.Context, observer runtime.Observer, launcher runtime.Incarnation,
-	sameLauncher func() bool, evidence *npmEvidence,
+	sameLauncher func() bool, executable func(int) string, evidence *npmEvidence,
 ) (pending bool, step string) {
 	if !sameLauncher() {
 		return false, "interpreter_incarnation"
 	}
-	path := sys.ProcessExecutable(launcher.PID)
+	path := executable(launcher.PID)
 	if path == "" {
 		evidence.exe = "unavailable"
 		return false, "interpreter_executable"
 	}
 	actual, actualErr := filepath.EvalSymlinks(path)
 	interpreter, interpreterErr := filepath.EvalSymlinks(envInterpreter)
-	if actualErr != nil || interpreterErr != nil || actual != interpreter {
+	if actualErr != nil || interpreterErr != nil {
 		evidence.exe = "other"
 		return false, "interpreter_executable"
 	}
-	evidence.exe = "env"
+	// exec preserves the PID and start time. It can replace env between
+	// the comm and executable reads, just as it can before the argv read.
+	switch {
+	case actual == interpreter:
+		evidence.exe = "env"
+	case filepath.Base(actual) == "node" || filepath.Base(actual) == "nodejs":
+		evidence.exe = "node"
+	default:
+		evidence.exe = "other"
+		return false, "interpreter_executable"
+	}
 	args, ok := observer.LaunchField(ctx, launcher.PID, "args=")
 	if !ok {
 		evidence.argv = "unavailable"
@@ -168,7 +185,7 @@ func (shim *NpmLauncher) observeInterpreter(ctx context.Context, observer runtim
 	}
 	words := strings.Fields(args)
 	switch {
-	case len(words) >= 3 && words[0] == envInterpreter && words[1] == "node" && shim.isScript(words[2]):
+	case actual == interpreter && len(words) >= 3 && words[0] == envInterpreter && words[1] == "node" && shim.isScript(words[2]):
 		evidence.argv = "env_shim"
 		pending = true
 	case shim.matchesArguments(args):
