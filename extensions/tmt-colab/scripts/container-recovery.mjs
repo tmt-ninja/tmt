@@ -29,6 +29,12 @@ const cli = (...args) => JSON.parse(docker('exec', container, 'tmt', ...args, '-
 const colab = (...args) => cli('colab', ...args);
 const state = () => JSON.parse(docker('inspect', '--format', '{{json .State}}', container));
 
+function checkCatalog(ownPage, otherPage) {
+  const ids = colab('ls', '--archived').pages.map((page) => page.pageId);
+  assert(ids.includes(ownPage), 'Volume lost its own page');
+  assert(!ids.includes(otherPage), 'Volume inherited a page from another space');
+}
+
 async function start() {
   container = docker(
     'create',
@@ -209,8 +215,9 @@ try {
     stdio: 'inherit',
     timeout: 600_000,
   });
-  volume = createVolume();
-  await start();
+  const original = createVolume();
+  volume = original;
+  const machine = await start();
   const { pageId, spaceId } = colab('page', 'create', '--title', 'Recovery');
   assert(pageId && spaceId);
   const read = () => {
@@ -241,12 +248,12 @@ try {
   assert.deepEqual(read(), before);
   const first = append('Before crash', before);
   crash();
-  await start();
+  assert.equal(await start(), machine);
   assert.deepEqual(read(), first);
   const second = append('After restart', first);
   crash();
   evictView(pageId);
-  const machine = await start();
+  assert.equal(await start(), machine);
   assert.deepEqual(read(), second);
   const replayed = append('After replay', second);
 
@@ -265,6 +272,22 @@ try {
   assert.deepEqual(read(), recovered);
   append('On the restored volume', recovered);
   stop();
+
+  // The same image on an empty volume must start a separate machine and space.
+  volume = createVolume();
+  assert.notEqual(await start(), machine);
+  const fresh = colab('page', 'create', '--title', 'Independent');
+  assert(fresh.pageId && fresh.spaceId);
+  assert.notEqual(fresh.spaceId, spaceId);
+  checkCatalog(fresh.pageId, pageId);
+  stop();
+
+  // Neither the edit on the copy nor the page on the fresh volume belongs here.
+  volume = original;
+  assert.equal(await start(), machine);
+  assert.deepEqual(read(), recovered);
+  checkCatalog(pageId, fresh.pageId);
+  stop();
 } finally {
   if (container) removeContainer();
   for (const id of volumes) {
@@ -279,3 +302,4 @@ console.log('Colab recovered after replacement, cold replay and a Remote-only cr
 console.log(
   'A stopped volume copy preserved Remote identity and Colab edits and accepted a write.'
 );
+console.log('A fresh volume had its own machine, space and page. The original stayed intact.');
