@@ -1263,36 +1263,40 @@ test('a served question group records three answers and asks each recipient once
     ]);
     for (const thread of before) expect(thread.comments).toHaveLength(1);
     await expect(group.getByTestId('ask-reply')).toHaveCount(2);
-    // A zero count below only means something once Q3's focused card exists (#6881). A failure
-    // here says focus or the card left Q3; one at the shared-ask line says its Ask record did.
-    await expect(current()).toHaveCount(1);
-    await expect(current().getByTestId('ask-reply')).toHaveCount(0);
-    // Admitted Ask projection does not promise recipient ordering. Pin both identities
-    // and the shared count without treating their arrival order as a UI contract.
-    await expect(current().locator('.question-shared-ask'))
-      .toHaveText(/^Asked (?:batch-alpha, batch-beta|batch-beta, batch-alpha) with 3 answers\.$/)
-      .catch(async (error: Error) => {
-        // Says whether the line is missing or Q3 lost focus, and whether its layer was hidden (#6881).
-        const state = await page.evaluate(() => {
-          const focused = document.activeElement;
-          return {
-            focus: `${focused?.tagName} ${focused?.className}`,
-            layers: [...document.querySelectorAll<HTMLElement>('.question-inline')].map(
-              (layer) => ({
-                detached: layer.hasAttribute('data-detached'),
-                expanded: [...layer.querySelectorAll('.question-line')].map((line) =>
-                  line.getAttribute('aria-expanded'),
-                ),
-                sharedAsk: layer.querySelectorAll('.question-shared-ask').length,
-              }),
+    // Read Q3 by its question. Focus can change between assertions and must never
+    // redirect the zero-reply check or the shared Ask to a different row (#6881).
+    const third = group.getByRole('region', { name: 'Any tradeoffs?', exact: true });
+    try {
+      await expect(current().and(third)).toHaveCount(1);
+      await expect(third.getByTestId('ask-reply')).toHaveCount(0);
+      // Both identities and the shared count matter. Either agent may arrive first.
+      await expect(third.locator('.question-shared-ask')).toHaveText(
+        /^Asked (?:batch-alpha, batch-beta|batch-beta, batch-alpha) with 3 answers\.$/,
+      );
+      await expect(current().and(third)).toHaveCount(1);
+    } catch (error) {
+      // Says whether the line is missing or Q3 lost focus, and whether its layer was hidden (#6881).
+      const state = await page.evaluate(() => {
+        const focused = document.activeElement;
+        return {
+          focus: `${focused?.tagName} ${focused?.className}`,
+          layers: [...document.querySelectorAll<HTMLElement>('.question-inline')].map((layer) => ({
+            detached: layer.hasAttribute('data-detached'),
+            expanded: [...layer.querySelectorAll('.question-line')].map((line) =>
+              line.getAttribute('aria-expanded'),
             ),
-          };
-        });
-        throw new Error(`${error.message}\nThe page was: ${JSON.stringify(state)}`);
+            sharedAsk: layer.querySelectorAll('.question-shared-ask').length,
+          })),
+        };
       });
-    await current().getByRole('button', { name: 'Open reply · Q1', exact: true }).click();
-    await expect(current().getByTestId('ask-entry').first()).toBeFocused();
-    await expect(current().getByTestId('ask-reply')).toHaveCount(2);
+      throw new Error(`${error}\nThe page was: ${JSON.stringify(state)}`, { cause: error });
+    }
+    await third.getByRole('button', { name: 'Open reply · Q1', exact: true }).click();
+    const first = current().and(
+      group.getByRole('region', { name: 'Keep the heading?', exact: true }),
+    );
+    await expect(first.getByTestId('ask-entry').first()).toBeFocused();
+    await expect(first.getByTestId('ask-reply')).toHaveCount(2);
     await page.reload();
     await expect(group.getByTestId('ask-reply')).toHaveCount(2);
     expect(alpha.received()).toHaveLength(1);
