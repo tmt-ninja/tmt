@@ -1,6 +1,8 @@
 package ops
 
 import (
+	"fmt"
+
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
@@ -94,17 +96,18 @@ func (a *boardApp) paintDigestOver(buffer *tui.Buffer) {
 		return
 	}
 	areas := m.dialog.Areas(body, [2]uint16{min(body.Width, 60), min(body.Height, 7)}, true)
-	m.hits = m.dialog.Paint(areas, &m.state, buffer, tui.DialogLook{Theme: a.look.Theme, Depth: a.look.Depth, Active: true})
+	m.hits = m.dialog.Paint(areas, &m.state, buffer, tui.DialogLook{Theme: a.look.Theme, Depth: a.look.Depth, Active: true, Hovered: &a.pointerCue})
+	a.frameDialogCard(buffer, areas, false)
 	field := areas.Content
-	if field.IsEmpty() {
-		return
+	if field.Height > 1 {
+		tui.PaintLeft(buffer, takeTop(&field, 1), tui.StyledLine("Duration · 20s, 10m or 1h", a.look.role(clistyle.RoleMuted)))
 	}
-	m.hits.Fields = []tui.Rect{field}
-	layout := m.custom.Layout(field.Width)
-	cursor := layout.Paint(buffer, field, layout.Reveal(0, field.Height), m.custom.Selection(), a.look.role(clistyle.RoleText), a.look.selection())
-	if m.state.Focus.Kind == tui.FocusField && cursor != nil {
-		buffer.SetStyle(tui.NewRect(cursor.X, cursor.Y, 1, 1), a.look.selection())
+	hint, role := "Empty restores default", clistyle.RoleMuted
+	if !m.dialog.Buttons[0].IsEnabled() {
+		hint, role = fmt.Sprintf("Limit %d bytes · Edit to retry", digestCustomLimit), clistyle.RoleBlocked
 	}
+	tui.PaintLeft(buffer, areas.Status, tui.StyledLine(hint, a.look.role(role)))
+	a.paintPromptField(buffer, field, m.custom, m.state.Focus, &m.hits)
 }
 
 // The chart needs two summary rows plus five bar rows. The optional

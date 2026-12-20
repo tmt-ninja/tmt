@@ -75,13 +75,14 @@ type boardMenu struct {
 }
 
 type menuSurface struct {
-	template     *tui.SurfaceTemplate[struct{}]
-	rows         []tui.ListRow
-	state        *pickerState
-	footer       *string
-	heading      int
-	link         bool
-	leadingChips bool
+	template      *tui.SurfaceTemplate[struct{}]
+	rows          []tui.ListRow
+	state         *pickerState
+	footer        *string
+	compactFooter string
+	heading       int
+	link          bool
+	leadingChips  bool
 }
 
 func menuRowID(index int) string { return "entry-" + strconv.Itoa(index) }
@@ -124,15 +125,19 @@ func buildMenuSurface(title string, entries []boardMenuEntry, anchored, filtered
 		surface.footer = &footer
 	} else if filtered && !strings.HasPrefix(title, "Targets  /") {
 		footer := "Type to filter · ↑↓ choose · Enter · Esc back"
+		surface.compactFooter = "↑↓ choose · Enter · Esc back"
 		surface.footer = &footer
 	} else if strings.HasPrefix(title, "Targets  /") {
 		footer := "Type to filter · ↑↓ · Enter toggle · Esc done"
+		surface.compactFooter = "↑↓ · Enter toggle · Esc done"
 		surface.footer = &footer
 	} else if strings.HasPrefix(title, "Hours  /") || strings.HasPrefix(title, "Delivery  /") || strings.HasPrefix(title, "New rule  /") {
 		footer := "↑↓ move · Enter choose · Esc back"
+		surface.compactFooter = "↑↓ · Enter choose · Esc back"
 		surface.footer = &footer
 	} else if strings.HasPrefix(title, "Status label") {
 		footer := "↑↓ choose · Enter apply · Esc close"
+		surface.compactFooter = "↑↓ · Enter apply · Esc close"
 		surface.footer = &footer
 	} else if title == "Terminal keys" {
 		footer := "Enter changes a key · Esc closes"
@@ -221,6 +226,9 @@ func (s *menuSurface) render(entries []boardMenuEntry, selected int, buffer *tui
 	footer := menuFooter
 	if s.footer != nil {
 		footer = *s.footer
+	}
+	if s.compactFooter != "" && clistyle.DisplayWidth(footer) > int(satSub16(body.Width, 4)) {
+		footer = s.compactFooter
 	}
 	value := map[string]any{"rows": rows, "query": "", "footer": footer, "status": "", "notes": []any{}}
 	if s.heading == 1 {

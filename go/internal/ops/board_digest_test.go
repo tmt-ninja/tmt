@@ -156,6 +156,102 @@ func TestBoardDigestKeyboard(t *testing.T) {
 	}
 }
 
+func openCustomDigest(t *testing.T) *boardApp {
+	t.Helper()
+	a := sceneBoard(t, boardLooks()[0].look)
+	a.showDigestMenu(digestChoiceFixture(), ManagementActor{cronLead, "Sol"})
+	drawSized(a, 36, 15)
+	pressKey(a, tui.KeyDown, 0)
+	drawSized(a, 36, 15)
+	pressKey(a, tui.KeyEnter, 0)
+	drawSized(a, 36, 15)
+	if a.digest.menu == nil || a.digest.menu.custom == nil {
+		t.Fatal("Custom did not open")
+	}
+	return a
+}
+
+func TestBoardDigestRejectedInputCannotSubmitDefaultOrPreviousValue(t *testing.T) {
+	for _, prior := range []string{"", "10m", strings.Repeat("1", 128)} {
+		t.Run(fmt.Sprint(len(prior)), func(t *testing.T) {
+			a := openCustomDigest(t)
+			m := a.digest.menu
+			a.paste(prior)
+			if len(prior) == 128 {
+				a.key(plainKey(tui.CharKey('s')))
+			} else {
+				a.paste(strings.Repeat("x", 129))
+			}
+			screen := screenOf(a, 36, 15)
+			pressKey(a, tui.KeyEnter, 0)
+			if len(a.jobs) != 0 || a.digest.menu != m {
+				t.Fatalf("rejected input submitted %q or closed the draft: %d jobs\n%s", prior, len(a.jobs), screen)
+			}
+			if !strings.Contains(screen, "128 bytes") || m.custom.String() != prior {
+				t.Fatalf("expected the limit and the preserved value\n%s", screen)
+			}
+			if set := m.hits.Buttons[0]; set != nil {
+				a.mouse(tui.MouseEvent{Kind: tui.MouseDown, Button: tui.MouseLeft, Column: set.X, Row: set.Y})
+			}
+			pressKey(a, tui.KeyHome, 0)
+			pressKey(a, tui.KeyEnd, 0)
+			pressKey(a, tui.KeyEnter, 0)
+			if len(a.jobs) != 0 || a.digest.menu != m {
+				t.Fatal("mouse or navigation bypassed the rejection")
+			}
+			a.key(tui.NewKeyEvent(tui.CharKey('u'), tui.KeyModControl))
+			a.paste("20s")
+			if screen := screenOf(a, 36, 15); strings.Contains(screen, "128 bytes") || m.custom.String() != "20s" {
+				t.Fatalf("retry did not replace the duration\n%s", screen)
+			}
+			pressKey(a, tui.KeyEnter, 0)
+			if len(a.jobs) != 1 || a.digest.menu != nil {
+				t.Fatal("corrected duration did not submit once")
+			}
+		})
+	}
+}
+
+func TestBoardDigestCustomShowsResetAndRespectsFocus(t *testing.T) {
+	a := openCustomDigest(t)
+	for _, width := range []uint16{36, 48, 80} {
+		screen := screenOf(a, width, 15)
+		if !strings.Contains(screen, "20s, 10m or 1h") || !strings.Contains(screen, "Empty restores default") {
+			t.Fatalf("missing Custom instructions at %d\n%s", width, screen)
+		}
+	}
+	a.paste("20s")
+	pressKey(a, tui.KeyBackTab, 0)
+	a.paste("1h")
+	m := a.digest.menu
+	if m.custom.String() != "20s" || m.state.Focus != (tui.Focus{Kind: tui.FocusButtons, Index: 1}) {
+		t.Fatal("Cancel should own input")
+	}
+	pressKey(a, tui.KeyEnter, 0)
+	if a.modalOpen() || len(a.jobs) != 0 {
+		t.Fatal("Cancel submitted a change")
+	}
+}
+
+func TestBoardDigestCustomPointerEditsThePaintedValue(t *testing.T) {
+	a := openCustomDigest(t)
+	a.paste("10m")
+	drawSized(a, 36, 15)
+	m := a.digest.menu
+	field := m.hits.Fields[0]
+	a.mouse(tui.MouseEvent{Kind: tui.MouseDown, Button: tui.MouseLeft, Column: field.X + 1, Row: field.Y})
+	pressKey(a, tui.KeyBackspace, 0)
+	a.key(plainKey(tui.CharKey('2')))
+	drawSized(a, 36, 15)
+	if m.custom.String() != "20m" || a.inputCaret == nil || *a.inputCaret != (tui.Position{X: field.X + 1, Y: field.Y}) {
+		t.Fatalf("edit %q caret %v field %v", m.custom.String(), a.inputCaret, field)
+	}
+	pressKey(a, tui.KeyTab, 0)
+	if screen := screenOf(a, 36, 15); !strings.Contains(screen, "›Set") || a.inputCaret != nil {
+		t.Fatalf("focus did not move to Set\n%s", screen)
+	}
+}
+
 func TestBoardDigestCustomChangeStaysWithTheSelectedIdentity(t *testing.T) {
 	a := sceneBoard(t, boardLooks()[0].look)
 	f := newCronFixture(t)
@@ -199,5 +295,18 @@ func TestBoardDigestCustomChangeStaysWithTheSelectedIdentity(t *testing.T) {
 	calls := Encode(f.model().Get("calls"))
 	if !strings.Contains(calls, `["digest","`+sceneMember+`","10m"]`) || strings.Count(calls, `"command":["digest"`) != 1 || a.modalOpen() || a.notice == nil || a.notice.failed {
 		t.Fatalf("expected one exact custom setting, got %+v %s", a.notice, calls)
+	}
+
+	key(tui.CharKey('D'))
+	run()
+	key(tui.KeyCode{Kind: tui.KeyDown})
+	key(tui.KeyCode{Kind: tui.KeyEnter})
+	a.paste("10m")
+	a.key(tui.NewKeyEvent(tui.CharKey('u'), tui.KeyModControl))
+	key(tui.KeyCode{Kind: tui.KeyEnter})
+	run()
+	calls = Encode(f.model().Get("calls"))
+	if !strings.Contains(calls, `["digest","`+sceneMember+`","default"]`) || strings.Count(calls, `"command":["digest"`) != 2 || a.modalOpen() || a.notice == nil || a.notice.failed {
+		t.Fatalf("clearing Custom should restore the same member's default once, got %+v %s", a.notice, calls)
 	}
 }

@@ -27,18 +27,32 @@ func (a *boardApp) renderNamePrompt(buffer *tui.Buffer, body tui.Rect) {
 	areas := m.dialog.Areas(body, [2]uint16{min(body.Width, 60), min(body.Height, 7)}, true)
 	m.hits = m.dialog.Paint(areas, &m.state, buffer, tui.DialogLook{Theme: a.look.Theme, Depth: a.look.Depth, Active: true, Hovered: &a.pointerCue})
 	a.frameDialogCard(buffer, areas, false)
-	field := areas.Content
+	a.paintPromptField(buffer, areas.Content, &m.custom, m.state.Focus, &m.hits)
+}
+
+func (a *boardApp) paintPromptField(buffer *tui.Buffer, field tui.Rect, editor *tui.Editor, focus tui.Focus, hits *tui.DialogHits) {
 	if field.IsEmpty() {
 		return
 	}
-	m.hits.Fields = []tui.Rect{field}
-	layout := m.custom.Layout(field.Width)
-	cursor := layout.Paint(buffer, field, layout.Reveal(0, field.Height), m.custom.Selection(), a.look.role(clistyle.RoleText), a.look.selection())
-	if m.state.Focus.Kind == tui.FocusField && cursor != nil {
+	hits.Fields = []tui.Rect{field}
+	layout := editor.Layout(field.Width)
+	cursor := layout.Paint(buffer, field, layout.Reveal(0, field.Height), editor.Selection(), a.look.role(clistyle.RoleText), a.look.selection())
+	if focus.Kind == tui.FocusField && cursor != nil {
 		a.inputCaret = cursor
 		a.formFocus(buffer, field, field)
-	} else if m.state.Focus.Kind == tui.FocusButtons {
-		a.focusButton(buffer, m.hits, m.state.Focus.Index, clistyle.RoleAccent)
+	} else if focus.Kind == tui.FocusButtons {
+		a.focusButton(buffer, *hits, focus.Index, clistyle.RoleAccent)
+	}
+}
+
+func placePromptCursor(event tui.MouseEvent, hits tui.DialogHits, editor *tui.Editor) {
+	if len(hits.Fields) == 0 || !left(event, tui.MouseDown) && !left(event, tui.MouseDrag) {
+		return
+	}
+	r := hits.Fields[0]
+	if r.Contains(tui.Position{X: event.Column, Y: event.Row}) {
+		row := editor.Layout(r.Width).Reveal(0, r.Height) + int(event.Row-r.Y)
+		editor.Place(r.Width, row, int(event.Column-r.X), event.Kind == tui.MouseDrag)
 	}
 }
 
@@ -50,12 +64,7 @@ func (a *boardApp) nameEvent(ev tui.Event) {
 		in = agentDialogKey(&m.state, m.dialog.Kind, ev.Key, []tui.FieldKind{tui.FieldText}, m.dialog.Buttons, -1)
 	case tui.EventMouse:
 		in = m.state.Mouse(ev.Mouse, m.hits, m.dialog.Buttons)
-		if len(m.hits.Fields) > 0 && (left(ev.Mouse, tui.MouseDown) || left(ev.Mouse, tui.MouseDrag)) {
-			r := m.hits.Fields[0]
-			if r.Contains(tui.Position{X: ev.Mouse.Column, Y: ev.Mouse.Row}) {
-				m.custom.Place(r.Width, m.custom.Layout(r.Width).Reveal(0, r.Height)+int(ev.Mouse.Row-r.Y), int(ev.Mouse.Column-r.X), ev.Mouse.Kind == tui.MouseDrag)
-			}
-		}
+		placePromptCursor(ev.Mouse, m.hits, &m.custom)
 	case tui.EventPaste:
 		m.custom.Insert(singleLine(ev.Paste), 1024)
 		return
