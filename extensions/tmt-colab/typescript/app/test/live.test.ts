@@ -2081,6 +2081,28 @@ it('already-replacing ready rejection offers explicit recovery without an old-se
   }
 });
 
+it('a serve that asks for a fresh catch-up while the tab reconnects never ends the page (#8348)', async () => {
+  const h = heldResync();
+  try {
+    await h.live.snapshot();
+    connectionPlans.push({ ready: h.ready, constructed: h.constructed, closed: () => {} });
+    connections.at(-1)!.failed(new Error('Fresh membership catchup required'));
+    await h.created;
+    const asked = new Error('RESYNC_REQUIRED');
+    h.reject(asked);
+    connections.at(-1)!.failed(asked);
+    await expect(h.live.snapshot()).rejects.toBe(asked);
+    expect(h.failed).toHaveBeenCalledOnce();
+    expect(h.failed.mock.calls[0][0]).toBeInstanceOf(RecoveryRequiredError);
+    expect(h.failed.mock.calls[0][0].cause).toBe(asked);
+    expect(await h.live.reconnect()).toBe(true);
+    expect((await h.live.snapshot()).source).toBe('verified');
+    expectNoRecoveryMutations(h.remote);
+  } finally {
+    h.live.close();
+  }
+});
+
 it('explicit in-place recovery coalesces clicks, keeps failed retries read-only and restores one writer', async () => {
   const h = heldResync();
   const network = new TypeError('Failed to fetch');

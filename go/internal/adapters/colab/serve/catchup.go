@@ -38,7 +38,7 @@ func (p *peer) catchup(ctx context.Context, f frame, epoch uint64) error {
 	}
 	p.catching = true
 	defer func() {
-		p.catching = false
+		p.catching, p.late = false, late{}
 		for len(p.acks) > 0 {
 			<-p.acks
 		}
@@ -104,6 +104,9 @@ func (p *peer) catchup(ctx context.Context, f frame, epoch uint64) error {
 	w.outstanding = frameWindow - credit
 	w.Unlock()
 	p.subscribed = true
+	for _, tell := range p.late.tell {
+		tell(ctx, p)
+	}
 	return nil
 }
 
@@ -320,11 +323,10 @@ func (p *peer) catchupAck(f frame) bool {
 	return true
 }
 
-// Only a matching ACK can advance this snapshot. A write during the unlocked
-// wait requires fresh catchup.
+// Only a matching ACK can advance this snapshot. Writes go on during the
+// unlocked wait, and toPage keeps them for the peer.
 func (p *peer) awaitCatchupAck(ctx context.Context, sc scope, epoch uint64) error {
 	s := p.server
-	p.waitingForAck = true
 	s.hub.Unlock()
 	var ack frame
 	var err error
@@ -336,8 +338,6 @@ func (p *peer) awaitCatchupAck(ctx context.Context, sc scope, epoch uint64) erro
 		err = colabstore.ErrInvalid
 	}
 	s.hub.Lock()
-	missed := !p.waitingForAck
-	p.waitingForAck = false
 	if err != nil {
 		return err
 	}
@@ -347,7 +347,7 @@ func (p *peer) awaitCatchupAck(ctx context.Context, sc scope, epoch uint64) erro
 	if err := p.admit(ctx, sc); err != nil {
 		return err
 	}
-	if missed {
+	if p.tooLate() {
 		return colabstore.ErrResync
 	}
 	_, err = p.cursors(ctx, ack, epoch)

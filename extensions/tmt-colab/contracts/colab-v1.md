@@ -2167,6 +2167,10 @@ The store's key is a file of 32 bytes outside the data folder:
 - A copy of the store is made only while its key can be read, and names the key's file.
 - Messages may name the file. They never hold the key or the check value.
 
+**Changes to the tables:** every change of the tables in `pages.db` needs a new
+version and a migration from the version before. A version that a build does not know is refused, and the file is
+left as it is.
+
 `space.db` keeps its own copy of every page with its keys beside it (#8228) until a later stage.
 
 ## Decoder isolation, compaction and limits
@@ -5653,8 +5657,12 @@ Hello/subscribe catchup additionally requires the matching payload; a retained r
 alone cannot resume catchup after pruning. Unknown, wrong-namespace and hash-substituted
 cursors return `RESYNC_REQUIRED`. A client restarts with zero/omitted cursors to receive
 the latest paired prefix checkpoint and retained tail.
+What is written to the page while the serve waits for a tab's ACK does not stop the catchup (#8348): the
+tab gets the rest of its snapshot, and then those updates and checkpoint notices, in order. Past 1,024 of
+them or 12 MiB the catchup stops with `RESYNC_REQUIRED`.
 If compaction invalidates a cursor during catchup, catchup stops with
-`RESYNC_REQUIRED` instead of silently skipping data. Store preserves the durable
+`RESYNC_REQUIRED` instead of silently skipping data. A tab that gets this while it reconnects keeps what was
+typed and reconnects again with growing delays, as after a lost tunnel. It never ends the page. Store preserves the durable
 receipt ledger, so pruning never permits accepting a sequence again.
 An owner tab reconnecting to the same local Colab page MAY send the existing
 nonzero `hello.cursors` with the last verified membership revision. It MAY do so

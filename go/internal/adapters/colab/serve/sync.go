@@ -159,8 +159,8 @@ type peer struct {
 	pageRole       colabstore.PageRole
 	scope          scope
 	subscribed     bool
-	waitingForAck  bool // under hub, cleared on a concurrent publication
 	catching       bool // under hub, acks belong to the running catchup
+	late           late // under hub, while catching
 	acks           chan frame
 	gone           <-chan struct{} // the read loop ended
 	partial        *transfer
@@ -706,17 +706,10 @@ func (p *peer) apply(ctx context.Context, f frame, raw []byte) error {
 }
 
 func (s *Server) broadcast(ctx context.Context, sc scope, e colabstore.Envelope, chains []object) {
-	for q := range s.peers {
-		if q.scope != sc {
-			continue
-		}
-		if !q.subscribed {
-			q.waitingForAck = false
-			continue
-		}
+	s.toPage(ctx, sc, len(e.Bytes), func(ctx context.Context, q *peer) {
 		if q.admit(ctx, sc) != nil {
 			q.conn.CloseNow()
-			continue
+			return
 		}
 		data := object{"streamId": e.Stream.ID, "seq": number(e.Sequence), "envelopeHash": encode(e.Hash[:])}
 		if len(chains) > 0 {
@@ -727,6 +720,38 @@ func (s *Server) broadcast(ctx context.Context, sc scope, e colabstore.Envelope,
 		q.series.Unlock()
 		if err != nil {
 			q.conn.CloseNow()
+		}
+	})
+}
+
+// A peer that falls behind by more than this while it catches up starts over.
+const (
+	lateTells = 1024
+	lateBytes = 12 << 20
+)
+
+// late is what happened to a page while a peer caught up with it.
+type late struct {
+	tell         []func(context.Context, *peer)
+	count, bytes int
+}
+
+func (p *peer) tooLate() bool { return p.late.count > lateTells || p.late.bytes > lateBytes }
+
+// toPage tells every peer of a page. One that is still catching up gets a
+// snapshot from before this, so it is told right after that. The caller holds
+// the hub.
+func (s *Server) toPage(ctx context.Context, sc scope, size int, tell func(context.Context, *peer)) {
+	for q := range s.peers {
+		switch {
+		case q.scope != sc:
+		case q.subscribed:
+			tell(ctx, q)
+		case q.catching:
+			q.late.count, q.late.bytes = q.late.count+1, q.late.bytes+size
+			if q.late.tell = append(q.late.tell, tell); q.tooLate() {
+				q.late.tell = nil
+			}
 		}
 	}
 }

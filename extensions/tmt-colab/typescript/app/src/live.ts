@@ -1044,10 +1044,10 @@ export class Live implements PageBinding {
       globalThis.navigator?.onLine === false;
     if (!(cause instanceof Error && cause.message === SYNC_DISCONNECTED) && !offlineUnreachable)
       this.#discardFold();
-    // Connection's single socket.onerror/onclose handler owns this opaque
-    // message; keep its normalization here while the sync socket owner evolves.
+    // A lost tunnel, or a serve that asks for a fresh catch-up, says nothing against this tab:
+    // it keeps what was typed and comes back (#8348).
     if (
-      error.message === SYNC_DISCONNECTED ||
+      classify(error).recovery === 'resync' ||
       (error instanceof SessionEndedError &&
         this.#recovering &&
         this.#opening?.pending &&
