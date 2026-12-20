@@ -207,7 +207,7 @@ func TestSquadSettingsFindAndScope(t *testing.T) {
 		t.Fatal("missing scope or navigation")
 	}
 	typeText(a, "/idle alert after")
-	if b := paint(); !bufferContains(b, "Find setting") || a.menu == nil || len(a.menu.entries) != 1 || a.menu.entries[0].id != "idle_alert.after" {
+	if b := paint(); !bufferContains(b, "Find setting") || bufferContains(b, "/ find") || a.menu == nil || len(a.menu.entries) != 1 || a.menu.entries[0].id != "idle_alert.after" {
 		t.Fatal("find did not narrow by name")
 	}
 	pressKey(a, tui.KeyEnter, 0)

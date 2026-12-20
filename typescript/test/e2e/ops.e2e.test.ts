@@ -52,18 +52,9 @@ async function selectRow(
   throw failure();
 }
 
-/** The action menu overlays the settings list; each retains its own marker. */
-function menuSelection(side: 'left' | 'right'): (screen: string) => string | undefined {
-  return (screen) => {
-    const rows = screen.split('\n').flatMap((line) =>
-      [...line.matchAll(/›([^│]*)/g)].map((match) => ({
-        index: match.index ?? 0,
-        text: match[1].trim(),
-      }))
-    );
-    rows.sort((a, b) => (side === 'left' ? a.index - b.index : b.index - a.index));
-    return rows[0]?.text;
-  };
+/** The active menu owns the only selection marker inside a bordered row. */
+function menuSelection(screen: string): string | undefined {
+  return /│[^│\n]*›([^│\n]+)│/.exec(screen)?.[1]?.trim();
 }
 
 function opsCli<T = Record<string, unknown>>(fixture: E2EFixture, args: string[]) {
@@ -1502,25 +1493,24 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
           (screen) => screen.includes('Tab help') && screen.includes('Actions'),
           shell.pane
         );
-        const focused = menuSelection('left');
         fixture.tmux(['send-keys', '-t', shell.pane, 'End']);
-        const last = focused(
+        const last = menuSelection(
           await fixture.waitForCapture(
-            (screen) => /^(Actions|Squad settings +product)$/.test(focused(screen) ?? ''),
+            (screen) => /^(Actions|Squad settings +product)$/.test(menuSelection(screen) ?? ''),
             shell.pane
           )
         );
         if (last !== 'Actions') {
           fixture.tmux(['send-keys', '-t', shell.pane, 'Up']);
-          await fixture.waitForCapture((screen) => focused(screen) === 'Actions', shell.pane);
+          await fixture.waitForCapture((screen) => menuSelection(screen) === 'Actions', shell.pane);
         }
         fixture.tmux(['send-keys', '-t', shell.pane, 'Enter']);
-        // The Actions menu opens as a layer over workspace settings.
+        // Only the active menu shows its keys and selection.
         await fixture.waitForCapture(
-          (screen) => screen.includes('Enter runs · Esc closes'),
+          (screen) => screen.includes('Enter runs · Esc closes') && !screen.includes('Tab help'),
           shell.pane
         );
-        await selectRow(fixture, shell.pane, 'Checklist', menuSelection('right'));
+        await selectRow(fixture, shell.pane, 'Checklist', menuSelection);
         fixture.tmux(['send-keys', '-t', shell.pane, 'Enter']);
         try {
           await fixture.waitForCapture((screen) => screen.includes('No checklist yet'), shell.pane);

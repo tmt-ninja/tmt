@@ -379,6 +379,10 @@ func (a *boardApp) renderHelp(buffer *tui.Buffer, body tui.Rect) {
 		return
 	}
 	if h.settings {
+		// Keep the calling row, but give the active dialog the only cursor and footer.
+		if a.menu != nil || a.settings != nil || a.roomChecklistShown() || a.newMember != nil && a.newMember.shown {
+			return
+		}
 		a.renderWorkspaceSettings(buffer, body)
 		return
 	}

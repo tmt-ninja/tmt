@@ -91,7 +91,7 @@ func TestWorkspaceSettingsPreviewAndSetupReturn(t *testing.T) {
 				t.Fatal("terminal setup did not open above settings")
 			}
 		case "bindings":
-			if a.settings == nil || a.settings.host == nil || !bufferContains(paint(), "Bindings") {
+			if b := paint(); a.settings == nil || a.settings.host == nil || !bufferContains(b, "Bindings") || bufferContains(b, "Tab help") {
 				t.Fatal("bindings did not open")
 			}
 		}
@@ -177,6 +177,11 @@ func TestWorkspaceSettingsWalk(t *testing.T) {
 		pressKey(app, tui.KeyEnter, 0)
 		if app.menu == nil || app.menu.title != "Layout" || len(app.menu.entries) != 3 {
 			t.Fatal("missing layout choices")
+		}
+		b := tui.EmptyBuffer(tui.NewRect(0, 0, width, 36))
+		app.renderFrame(b)
+		if !bufferContains(b, "Fit the terminal") || bufferContains(b, "Tab help") {
+			t.Fatalf("%d: layout choices must own the only settings footer", width)
 		}
 		pressKey(app, tui.KeyEsc, 0)
 		paint(36)
