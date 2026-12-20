@@ -28,46 +28,53 @@ import (
 const herdrFixtureDriver = `#!/bin/sh
 set -eu
 for op do :; done
-d=$(dirname "$0")
-request=$(cat)
+d=${0%/*}
+IFS= read -r request || :
 printf '%s\n' "$op" >> "$d/calls"
 case "$op" in
 snapshot)
-  sed "s|__MARKER__|$(cat "$d/marker")|" "$d/snapshot"
+  IFS= read -r marker < "$d/marker" || :
+  sed "s|__MARKER__|$marker|" "$d/snapshot"
   exit ;;
 publish)
+  # Extract the complete flat fixture marker before touching the live one.
+  marker=$(printf '%s' "$request" | sed -n 's/.*"marker":\({[^}]*}\).*/\1/p')
+  case "$marker" in *'"bindingId":"'*'"'*) ;; *) exit 94 ;; esac
   if [ -f "$d/legacy" ]; then
     # CLI-29b1: a driver without conditionalPublish takes no expected
     # binding and publishes unconditionally (native session.rs:675).
     case "$request" in
       *'"expectedBindingId"'*) printf '%s\n' '{"error":{"code":"invalid_request","message":"legacy fixture got an expected binding"}}'; exit ;;
     esac
-    printf '%s' "$request" | sed -n 's/.*"marker":\({[^}]*}\).*/\1/p' > "$d/marker"
-    test -s "$d/marker"
-    printf '%s\n' '{"ok":{}}'
-    exit
+  else
+    case "$request" in
+      *'"expectedBindingId":""'*) ;;
+      *) printf '%s\n' '{"error":{"code":"refused","message":"fixture publishes only to an unbound pane"}}'; exit ;;
+    esac
+    IFS= read -r current < "$d/marker" || :
+    if [ "$current" != null ]; then
+      current=${current#*'"bindingId":"'}
+      wanted=${marker#*'"bindingId":"'}
+      if [ "${current%%'"'*}" != "${wanted%%'"'*}" ]; then
+        printf '%s\n' '{"error":{"code":"refused","message":"fixture pane is bound"}}'
+        exit
+      fi
+    fi
   fi
-  case "$request" in
-    *'"expectedBindingId":""'*) ;;
-    *) printf '%s\n' '{"error":{"code":"refused","message":"fixture publishes only to an unbound pane"}}'; exit ;;
-  esac
-  current=$(sed -n 's/.*"bindingId":"\([^"]*\)".*/\1/p' "$d/marker")
-  wanted=$(printf '%s' "$request" | sed -n 's/.*"marker":{[^}]*"bindingId":"\([^"]*\)".*/\1/p')
-  if [ -n "$current" ] && [ "$current" != "$wanted" ]; then
-    printf '%s\n' '{"error":{"code":"refused","message":"fixture pane is bound"}}'
-    exit
-  fi
-  printf '%s' "$request" | sed -n 's/.*"marker":\({[^}]*}\).*/\1/p' > "$d/marker"
-  test -s "$d/marker"
+  stage="$d/marker.$$"
   if [ -f "$d/stale-first-publish" ]; then
     rm "$d/stale-first-publish"
-    sed 's/"name":"Member"/"name":"Stale"/; s/"canonicalName":"member"/"canonicalName":"stale"/' "$d/marker" > "$d/stale"
-    mv "$d/stale" "$d/marker"
+    printf '%s' "$marker" | sed 's/"name":"Member"/"name":"Stale"/; s/"canonicalName":"member"/"canonicalName":"stale"/' > "$stage"
+  else
+    printf '%s' "$marker" > "$stage"
   fi
+  test -s "$stage"
+  mv "$stage" "$d/marker"
   printf '%s\n' '{"ok":{}}'
   exit ;;
 clear)
-  printf null > "$d/marker"
+  printf null > "$d/marker.$$"
+  mv "$d/marker.$$" "$d/marker"
   printf '%s\n' '{"ok":{"cleared":true}}'
   exit ;;
 name-agent)
@@ -77,6 +84,23 @@ name-agent)
 esac
 cat "$d/$op"
 `
+
+func TestHerdrFixtureKeepsMarkerOnIncompleteRefresh(t *testing.T) {
+	world := t.TempDir()
+	path := filepath.Join(world, "marker")
+	const stale = `{"bindingId":"owned","name":"Stale"}`
+	writeFixture(t, path, stale)
+	// The binding ID is complete, but marker extraction has no closing brace.
+	result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
+		Path: "/bin/sh", Args: []string{"-c", herdrFixtureDriver, filepath.Join(world, "driver"), "publish"},
+		Dir: world, Env: []string{"HOME=" + world, flavor.EnvHome + "=" + filepath.Join(world, "state")},
+		Stdin:   []byte(`{"expectedBindingId":"","marker":{"bindingId":"owned","name":"Member"`),
+		Timeout: time.Second, MaxOut: 4096,
+	})
+	if err != nil || result.ExitCode != 94 || len(result.Stdout) != 0 || string(mustRead(t, path)) != stale {
+		t.Fatalf("incomplete refresh: %+v, %v, marker %q", result, err, mustRead(t, path))
+	}
+}
 
 // TestRunInHerdrPaneMatchesNative pins native run_observed for a caller in
 // an approved herdr pane (CLI-25 slice 2): run --host herdr binds the

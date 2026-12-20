@@ -75,13 +75,13 @@ func isDirectory(path string) bool {
 	return err == nil && info.IsDir()
 }
 
-// piHookCallRecorder goes before native's fake Pi, which stays verbatim. The
+// piHookCallRecorder goes before the gated Pi fixture. The
 // TMT extension runs '__hook pi' through spawnSync with stdout and stderr
 // ignored, so a session that is never admitted does not say whether the
 // hook ran, ran out of its time or refused (#7400). This records each call's
 // status, signal, error, duration and stderr in hook-calls.jsonl, which the
 // timeout dump prints; only the hook's stderr changes, from ignored to piped.
-const piHookCallRecorder = `// Test-only #7400 diagnostic, not part of native's fake below: the TMT
+const piHookCallRecorder = `// Test-only #7400 diagnostic: the TMT
 // extension runs '__hook pi' through spawnSync with its output ignored, so
 // record each such call's status, signal, error, time and stderr.
 {

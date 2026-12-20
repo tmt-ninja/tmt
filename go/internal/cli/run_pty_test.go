@@ -1652,13 +1652,19 @@ func verifyPTYReentry(t *testing.T, launch string) {
 		t.Fatalf("pty server ID %s, registry %s", entry.binding.Server.ID, id)
 	}
 	if launch == "pi-channel" {
+		// The single session_start must read the committed launch. An earlier
+		// binding snapshot becomes stale when foreground admission commits.
+		if entry.binding.Session.LaunchOwner == nil || entry.binding.Session.ProviderSessionID != nil {
+			t.Fatalf("expected a managed Pi runtime awaiting startup: %+v", entry.binding.Session)
+		}
+		publishFixtureFile(t, filepath.Join(world, "pi-admitted"), []byte(fmt.Sprint(entry.binding.Session.Runtime.PID)))
 		entry = awaitPrivatePiSession(t, ctx, store, root, world, cmd, &diagnostic)
 	}
 	boundSession := entry.binding.Session.ProviderSessionID
 	switch launch {
 	case "pi-channel":
-		if boundSession == nil {
-			t.Fatal("the Pi channel launch admitted no provider session")
+		if boundSession == nil || *boundSession != "ace3e386-fa75-4420-a4fd-e377545441c7" {
+			t.Fatalf("unexpected Pi channel session: %+v", entry.binding.Session)
 		}
 	case "resume", "resume detached":
 		if boundSession == nil || *boundSession != session {

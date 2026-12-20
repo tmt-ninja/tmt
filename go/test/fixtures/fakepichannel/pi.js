@@ -1,5 +1,5 @@
 // Native tmt-cli tests/pi_paste_delivery.rs enrolled_pi_delivers_original_request_and_fences_a_replaced_session
-// fake Pi, verbatim. The test prepends a shebang to a private copy of node named pi,
+// fake Pi with a gate before session_start. The test prepends a shebang to a private copy of node named pi,
 // so the foreground and socket peer is a real process named pi.
 (async()=>{
   const fs = require('node:fs'), path = require('node:path');
@@ -27,6 +27,22 @@
     }};
   for(let i=2;i<process.argv.length;i++) if(process.argv[i]==='--extension')
     (await import(require('node:url').pathToFileURL(process.argv[++i]))).default(pi);
+  // Subscribe before checking so admission can finish on either side of startup.
+  await new Promise((resolve, reject) => {
+    const admitted = path.join(root, 'pi-admitted');
+    const watcher = fs.watch(root, check);
+    watcher.once('error', reject);
+    function check() {
+      if (!fs.existsSync(admitted)) return;
+      watcher.close();
+      if (fs.readFileSync(admitted, 'utf8') !== String(process.pid)) {
+        reject(new Error('Pi foreground PID mismatch'));
+        return;
+      }
+      resolve();
+    }
+    check();
+  });
   emit('session_start',{reason:'startup'});
   fs.writeFileSync(path.join(root,'ready'),'1');
   process.stdin.on('data',bytes=>{
