@@ -621,7 +621,7 @@ for (const width of [1440, 390]) {
       ]);
       await mountRenderer(
         host,
-        `<meta name="tmt-ds" content="tmt-gui@0.1.0#${release.hash}"><tmt-ui-mockup-block><tmt-ui-image-block images='${images}'></tmt-ui-image-block><button id="inside">Inside</button></tmt-ui-mockup-block><button id="outside">Outside</button>`,
+        `<meta name="tmt-ds" content="tmt-gui@0.1.0#${release.hash}"><tmt-ui-mockup-block><div style="height:600px"><tmt-ui-image-block images='${images}'></tmt-ui-image-block><button id="inside">Inside</button></div></tmt-ui-mockup-block><button id="outside">Outside</button>`,
         {
           signal: new AbortController().signal,
           onState: () => {},
@@ -727,6 +727,10 @@ for (const width of [1440, 390]) {
     // pixels. Compare against the same PNG opened directly through the shipped viewer.
     await expect(frame.locator('#another-attachment')).toHaveCSS('max-width', '100%');
     await expect(open.locator('img')).toHaveCSS('max-width', '100%');
+    // The mockup's content is 600px tall. Its viewer must stay within that same stage
+    // even when the original is taller and wider than the canvas.
+    const stage = frame.locator('.tmt-block-mockup-stage');
+    await expect(stage).toHaveCSS('height', '600px');
     const direct = await open.locator('img').getAttribute('src');
     for (const source of ['attachment', 'direct']) {
       if (source === 'direct') {
@@ -750,9 +754,11 @@ for (const width of [1440, 390]) {
         };
         await expect(picture).toBeVisible();
         await capture('fit');
+        await expect(stage).toHaveCSS('height', '600px');
         await dialog.getByRole('button', { name: 'Actual size' }).click();
         await expect.poll(async () => (await picture.boundingBox())?.width).toBeCloseTo(1800, 0);
         await capture('actual');
+        await expect(stage).toHaveCSS('height', '600px');
         await page.keyboard.press('Escape');
         await expect(dialog).toHaveCount(0);
       }

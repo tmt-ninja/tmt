@@ -984,9 +984,13 @@ function overlayHeight(stage: HTMLElement) {
       continue;
     const rect = overlay.getBoundingClientRect();
     let capped = 0;
-    // A cap can reach 0 in a stage shorter than the overlay's margins: its content still counts.
+    // A short stage can cap a control at zero. The image canvas deliberately clips the
+    // original for panning, so its overflow must never grow the stage (#6969).
     for (const inner of [overlay, ...overlay.querySelectorAll<HTMLElement>('*')])
-      if (inner.scrollHeight > inner.clientHeight + 1)
+      if (
+        inner.scrollHeight > inner.clientHeight + 1 &&
+        !inner.classList.contains('tmt-block-image-viewer-canvas')
+      )
         capped = Math.max(capped, inner.scrollHeight - inner.clientHeight);
     open = true;
     const outside = Math.max(0, box.top - rect.top) + Math.max(0, rect.bottom - box.bottom);

@@ -311,9 +311,13 @@
                 continue;
               const rect = node.getBoundingClientRect();
               let capped = 0;
-              // A cap can reach 0 in a frame shorter than the overlay's margins: its content counts.
+              // Count even controls capped at zero, but not the image canvas: its overflow
+              // is for panning and must never grow the frame (#6969).
               for (const inner of [node, ...node.querySelectorAll('*')])
-                if (inner.scrollHeight > inner.clientHeight + 1)
+                if (
+                  inner.scrollHeight > inner.clientHeight + 1 &&
+                  !inner.classList.contains('tmt-block-image-viewer-canvas')
+                )
                   capped = Math.max(capped, inner.scrollHeight - inner.clientHeight);
               open = true;
               clip = Math.max(
