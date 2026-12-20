@@ -142,13 +142,12 @@ type smallOwner struct {
 	trash    map[string]any
 	hidden   map[string]HiddenBlock
 	changes  []AppliedChange
-	versions map[string]map[uint64]map[string]any
 	revision uint64
 	whole    bool // always reads the whole trash
 }
 
 func newSmallOwner(p PageState) *smallOwner {
-	return &smallOwner{page: p, trash: map[string]any{}, hidden: map[string]HiddenBlock{}, versions: map[string]map[uint64]map[string]any{}, revision: 1}
+	return &smallOwner{page: p, trash: map[string]any{}, hidden: map[string]HiddenBlock{}, revision: 1}
 }
 
 func (p *smallOwner) change(writer string, c PageChange, attribution map[string]any) (AppliedChange, error) {
@@ -167,17 +166,7 @@ func (p *smallOwner) change(writer string, c PageChange, attribution map[string]
 	if whole {
 		trash = p.trash
 	}
-	var versions []map[string]any
-	for _, op := range ops {
-		if op.Version > 0 {
-			old := p.versions[op.ID][op.Version]
-			if old == nil {
-				return AppliedChange{}, errors.New("no such version")
-			}
-			versions = append(versions, old)
-		}
-	}
-	r, err := ApplyChange(p.page, trash, ops, attribution, versions)
+	r, err := ApplyChange(p.page, trash, ops, attribution)
 	if err != nil {
 		return AppliedChange{}, err
 	}
@@ -187,12 +176,6 @@ func (p *smallOwner) change(writer string, c PageChange, attribution map[string]
 	}
 	maps.Copy(p.trash, r.Off)
 	maps.Copy(p.hidden, r.Hidden)
-	for id, old := range r.Replaced {
-		if p.versions[id] == nil {
-			p.versions[id] = map[uint64]map[string]any{}
-		}
-		p.versions[id][p.revision] = obj(old)
-	}
 	p.page = r.Page
 	applied := AppliedChange{Revision: p.revision, Writer: writer, Number: c.Number, Ops: r.Ops}
 	p.changes = append(p.changes, applied)

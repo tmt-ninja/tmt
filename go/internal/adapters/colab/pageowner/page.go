@@ -29,7 +29,6 @@ var (
 	ErrOther   = errors.New("another change already has this number")
 	ErrUnknown = errors.New("this writer is no longer known")
 	ErrClosed  = errors.New("this connection was replaced")
-	ErrGone    = errors.New("this version can no longer come back")
 	ErrStopped = errors.New("the page store does not hold this page")
 )
 
@@ -301,7 +300,7 @@ func (p *Page) prepare(s state, w *waiting, save func()) (state, *pagestore.Step
 		// Changes before this one are not stored yet. If they or this one touch
 		// what is off the page, that comes first.
 		names, whole := colabschema.DeletedFor(s.PageState, ops, p.page.Left.Blocks+1, true)
-		if s.trashed || whole || len(names) > 0 || slices.ContainsFunc(ops, func(op colabschema.PageOp) bool { return op.Version > 0 }) {
+		if s.trashed || whole || len(names) > 0 {
 			save()
 			return s, nil, errSavedFirst
 		}
@@ -319,15 +318,11 @@ func (p *Page) prepare(s state, w *waiting, save func()) (state, *pagestore.Step
 			return s, nil, err
 		}
 	}
-	earlier, err := p.earlier(w, ops)
-	if err != nil {
-		return s, nil, err
-	}
 	blocks, err := trashed(trash)
 	if err != nil {
 		return s, nil, err
 	}
-	result, err := colabschema.ApplyChange(s.PageState, blocks, ops, w.attribution, earlier)
+	result, err := colabschema.ApplyChange(s.PageState, blocks, ops, w.attribution)
 	if err != nil {
 		return s, nil, err
 	}
@@ -352,29 +347,6 @@ func (p *Page) prepare(s state, w *waiting, save func()) (state, *pagestore.Step
 	after.writers = maps.Clone(s.writers)
 	after.writers[name] = step.From
 	return after, step, nil
-}
-
-// earlier reads the versions that a change brings back.
-func (p *Page) earlier(w *waiting, ops []colabschema.PageOp) (blocks []object, err error) {
-	for _, op := range ops {
-		if op.Version == 0 {
-			continue
-		}
-		list, err := p.store.Versions(w.ctx, p.page, op.ID, w.at)
-		if err != nil {
-			return nil, err
-		}
-		i := slices.IndexFunc(list, func(v pagestore.Version) bool { return v.Revision == op.Version })
-		if i < 0 {
-			return nil, ErrGone
-		}
-		var block object
-		if err = decode(list[i].Value, &block); err != nil {
-			return nil, err
-		}
-		blocks = append(blocks, block)
-	}
-	return blocks, nil
 }
 
 func trashed(rows map[string]*pagestore.Trashed) (object, error) {

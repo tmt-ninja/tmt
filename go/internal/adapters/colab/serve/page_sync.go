@@ -139,8 +139,6 @@ func (p *peer) changePage(ctx context.Context, f frame) error {
 		return nil
 	case errors.Is(err, colabstore.ErrDenied), errors.Is(err, pageowner.ErrDenied):
 		return colabstore.ErrDenied
-	case errors.Is(err, pageowner.ErrGone):
-		refusal["code"] = "COLAB_VERSION_GONE"
 	case errors.Is(err, colabschema.ErrInvalid), errors.Is(err, colabschema.ErrDelta), errors.Is(err, pageowner.ErrOther):
 		refusal["code"] = "COLAB_INVALID"
 	case errors.Is(err, colabstore.ErrCapacity):
