@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from 'vite-plus/test';
 import type { Connection } from '../src/connection.js';
 import type { Admission } from '../src/admission.js';
 import type { OwnState } from '../src/fold-protocol.js';
+import { DirectoryStore } from '../src/agent-directory.js';
 import { decodeAsk } from '../src/ask-records.js';
 import type { CommentContext } from '../src/thread-store.js';
 import { LiveAsk, pageAsks, type LiveAskOptions } from '../src/live-ask.js';
@@ -387,6 +388,43 @@ it('unavailable recipients and rejected status admission never enter the Remote 
   expect(superseded.own).toEqual({});
   superseded.ask.close();
 });
+it('Chat joining a pending page presence read becomes ready on that one directory response', async () => {
+  const f = await fixture();
+  const rows = await f.remote.listAgents();
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const list = vi.spyOn(f.remote, 'listAgents').mockImplementation(async () => {
+    await held;
+    return rows;
+  });
+  const presence = f.ask.observeDestinations();
+  await vi.waitFor(() => expect(list).toHaveBeenCalledOnce());
+  const chat = new DirectoryStore(f.ask);
+  const changed = vi.fn();
+  const stop = chat.subscribe(changed);
+  try {
+    chat.mounted();
+    chat.mounted();
+    expect(chat.snapshot()).toEqual({ state: 'loading' });
+    expect(changed).not.toHaveBeenCalled();
+    release();
+    const observed = await presence;
+    if (observed.kind !== 'ready') throw new Error('Expected admitted directory');
+    await vi.waitFor(() => expect(changed).toHaveBeenCalledOnce());
+    expect(chat.snapshot()).toEqual({ state: 'ready', agents: observed.destinations });
+    expect(observed.destinations[0].agent).toBe(id(6));
+    expect(list).toHaveBeenCalledOnce();
+    expect(f.remote.sends).toEqual([]);
+    expect(f.own).toEqual({});
+  } finally {
+    release();
+    stop();
+    f.ask.close();
+  }
+});
+
 it('status observes admitted presence without admitting an Ask preview or publishing', async () => {
   const f = await fixture();
   vi.spyOn(f.remote, 'listAgents').mockResolvedValue([

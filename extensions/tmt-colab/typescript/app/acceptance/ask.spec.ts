@@ -2,9 +2,17 @@ import { text } from '../src/strings.js';
 import { discussionThread } from '../test/comments-region.js';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
-import { expect, test, type BrowserContext, type Page, type Response } from '@playwright/test';
+import {
+  expect,
+  test,
+  type BrowserContext,
+  type Page,
+  type Request,
+  type Response,
+} from '@playwright/test';
 import { pairBrowser, restartColab, restartRemote, startDoor } from './harness/browser.js';
 import {
+  attachLiveState,
   patchArgs,
   annotationInput,
   selectInRenderer,
@@ -68,6 +76,54 @@ function restartRecovery(page: Page) {
   };
 }
 
+// #8358: a page presence read can already be in progress when Chat mounts. Observe
+// from navigation through composition, without routing requests or retaining any payload.
+function driverDirectory() {
+  type Step = 'session' | 'mount' | 'agents';
+  const reads: Record<Step, { started: number; state: string }[]> = {
+    session: [],
+    mount: [],
+    agents: [],
+  };
+  const watch = async (request: Request) => {
+    const path = new URL(request.url()).pathname;
+    let step: Step;
+    if (path.endsWith('/api/session')) step = 'session';
+    else if (path === '/sdk/mount') step = 'mount';
+    else {
+      if (
+        request.method() !== 'POST' ||
+        !path.endsWith('/append') ||
+        !request.headers()['content-type']?.includes('application/json')
+      )
+        return;
+      try {
+        if (request.postDataJSON()?.operation !== 'agents.list') return;
+      } catch {
+        return;
+      }
+      step = 'agents';
+    }
+    const read = { started: performance.now(), state: 'pending' };
+    if (reads[step].length === 4) reads[step].shift();
+    reads[step].push(read);
+    try {
+      const response = await request.response();
+      if (!response || (await response.finished())) read.state = 'failed';
+      else read.state = `HTTP ${response.status()}`;
+    } catch {
+      read.state = 'failed';
+    }
+  };
+  const summary = () => {
+    const now = performance.now();
+    return JSON.stringify(reads, (key, value) =>
+      key === 'started' ? `${Math.round(now - value)} ms ago` : value,
+    );
+  };
+  return { reads, watch, summary };
+}
+
 /** Parks only the browser's fresh SDK `listAgents` read while `__holdFreshDirectory` is set, so a
  * test can observe the composer between Reconnect and the directory answer. Production binaries,
  * transport and dispatch are untouched. */
@@ -127,9 +183,25 @@ test.describe('Ask agent real-binary acceptance (#1110)', () => {
         else expect(row).not.toHaveProperty('runningDriver');
         const browser = await pairBrowser(world, 'driver-viewer', { talk: true });
         const created = createPage(world, 'Verified driver', '<h1>Verified driver</h1>');
-        const page = await openPage(door, browser, created);
+        const { reads, watch, summary } = driverDirectory();
+        const page = await openPage(door, browser, created, (page) => {
+          page.on('request', watch);
+        });
         // Production mounted app and SDK, without interception or directory/store seams.
-        const draft = await composeChat(page, recipient, 'claude codex data-running-driver=codex');
+        let draft: Awaited<ReturnType<typeof composeChat>>;
+        try {
+          draft = await composeChat(page, recipient, 'claude codex data-running-driver=codex');
+        } catch (error) {
+          // Snapshot at the failed assertion, before collecting the page's connection state.
+          const traffic = summary();
+          const shown = await attachLiveState(page);
+          if (error instanceof Error)
+            error.message += ` · page ${shown?.state ?? 'unknown'} · directory HTTP ${traffic}`;
+          throw error;
+        } finally {
+          page.off('request', watch);
+        }
+        expect(reads.agents.length).toBeGreaterThan(0);
         const ask = await sendChat(page, draft);
         await until(() => recipient.received().length === 1, 'one real recipient delivery');
         const entry = askEntry(page, ask.operationId);
