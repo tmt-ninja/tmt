@@ -47,7 +47,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$GITHUB_REF" == refs/heads/main && "$CUT" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$GITHUB_REF" == refs/heads/main && "$CUT" =~ ^[0-9a-f]{40}$ ]] || exit 1
           # Only a commit already on main may supply code to these jobs.
           if [[ "$CUT" != "$GITHUB_SHA" ]]; then
             base=$(gh api "repos/$GITHUB_REPOSITORY/compare/$CUT...$GITHUB_SHA" --jq '.merge_base_commit.sha')

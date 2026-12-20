@@ -5707,7 +5707,7 @@ describe('required CI gate', () => {
     // the proof and a moving branch cannot substitute a newer SHA.
     expect(workflow).toContain("format('Colab pinned release cut {0}', inputs.release_cut)");
     expect(workflow).toContain(
-      '[[ "$GITHUB_REF" == refs/heads/main && "$CUT" =~ ^[0-9a-f]{40}$ ]]'
+      '[[ "$GITHUB_REF" == refs/heads/main && "$CUT" =~ ^[0-9a-f]{40}$ ]] || exit 1'
     );
     expect(workflow).toContain('compare/$CUT...$GITHUB_SHA');
     expect(workflow).toContain('test "$base" = "$CUT"');
@@ -5717,15 +5717,16 @@ describe('required CI gate', () => {
       )![1];
     const captured = 'a'.repeat(40);
     const moved = 'b'.repeat(40);
-    for (const [cut, main, base, expected] of [
+    for (const [cut, main, base, expected, ref = 'refs/heads/main'] of [
       [captured, captured, '', 0],
       [captured, moved, captured, 0],
       [captured, moved, moved, 1],
       ['main', moved, 'main', 1],
+      [captured, captured, '', 1, 'refs/heads/other'],
     ] as const) {
       const result = spawnSync('bash', ['-c', 'gh() { echo "$BASE"; }\n' + cutAdmission], {
         env: {
-          GITHUB_REF: 'refs/heads/main',
+          GITHUB_REF: ref,
           GITHUB_REPOSITORY: 'test/repo',
           CUT: cut,
           GITHUB_SHA: main,
