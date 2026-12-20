@@ -5,12 +5,13 @@ import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { expect, test, type Locator, type Page, type Response } from '@playwright/test';
+import { expect, test, type Page, type Response } from '@playwright/test';
 import { openReaderLink, pairBrowser, startDoor } from './harness/browser.js';
 import {
   attachLiveState,
   patchArgs,
   annotationInput,
+  recordedAttachments,
   revokeMachine,
   createPage,
   freePort,
@@ -33,10 +34,6 @@ const PNG = Buffer.from(
 const bytes = (size: number, seed: number) =>
   Buffer.from(Uint8Array.from({ length: size }, (_, i) => (i * 131 + seed) & 0xff));
 const sha = (value: Buffer) => createHash('sha256').update(value).digest('hex');
-
-// A local echo has the same tiles, even if the upload fails before publication (#8156).
-const recordedAttachments = (panel: Locator) =>
-  panel.getByTestId('comment-entry').getByTestId('message-attachment');
 
 test('committed page deletion removes file data while retaining fixed namespace accounting', async () => {
   await withWorld(async (world) => {
