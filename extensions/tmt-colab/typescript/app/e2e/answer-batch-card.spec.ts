@@ -152,11 +152,13 @@ test('three comments make one Ask per distinct recipient; only the canonical que
       if (value) events.push(value);
     }).observe(region, { childList: true, characterData: true, subtree: true });
   });
+  const third = group.getByRole('region', { name: 'What should section 3 explain?', exact: true });
+  await expect(card(page).and(third)).toHaveCount(1);
   await run(page, 'questionBatchAsk', 'replied');
   await expect(
-    card(page).getByText('Asked Agent 1, Agent 2 with 3 answers.', { exact: true }),
+    third.getByText('Asked Agent 1, Agent 2 with 3 answers.', { exact: true }),
   ).toBeVisible();
-  await expect(card(page).getByTestId('ask-reply')).toHaveCount(0);
+  await expect(third.getByTestId('ask-reply')).toHaveCount(0);
   // One reply per recipient is present in the canonical panel, never once per answer.
   await expect(group.getByTestId('ask-reply')).toHaveCount(2);
   await expect(notifications).toHaveCount(2);
@@ -170,7 +172,8 @@ test('three comments make one Ask per distinct recipient; only the canonical que
     ).toHaveLength(1);
   // The same admitted batch replies cannot enter the shared queue twice.
   await run(page, 'releaseQuestionView');
-  await card(page).getByRole('button', { name: 'Open reply · Q1', exact: true }).click();
+  await expect(card(page).and(third)).toHaveCount(1);
+  await third.getByRole('button', { name: 'Open reply · Q1', exact: true }).click();
   await expect(group.locator('.question-line').nth(0)).toHaveAttribute('aria-expanded', 'true');
   await expect(card(page).getByTestId('ask-entry').first()).toBeFocused();
   await expect(card(page).getByTestId('ask-reply')).toHaveCount(2);

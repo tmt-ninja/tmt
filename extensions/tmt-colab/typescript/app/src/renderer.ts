@@ -1495,6 +1495,8 @@ export async function mountRenderer(
       // A disappeared slot is detached even after the convergence budget is used.
       if (next.length === 0) {
         lastSlots = [];
+        // A slot may return at its old coordinates within the same request (#8379).
+        slotPositions = '';
         options.onSlots?.([]);
         return;
       }

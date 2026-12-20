@@ -2093,6 +2093,11 @@ test('chip-form slots admit only the closed chip request and response', async ({
     emit({ ...placement, slots: [{ id: group, hidden: true }] });
     const hidden = geometry();
     emit({ ...placement, slots: [slot] });
+    const placed = geometry();
+    // The same request can lose its spacer and then measure it in the same place (#8379).
+    emit({ ...placement, slots: [] });
+    const detached = geometry();
+    emit({ ...placement, slots: [slot] });
     return {
       refused,
       blockRequest,
@@ -2101,7 +2106,9 @@ test('chip-form slots admit only the closed chip request and response', async ({
       slots: request.slots,
       rejected,
       hidden,
-      placed: geometry(),
+      placed,
+      detached,
+      restored: geometry(),
     };
   });
   expect(result.refused).toBe(true);
@@ -2134,6 +2141,8 @@ test('chip-form slots admit only the closed chip request and response', async ({
   expect(JSON.parse(result.hidden!)).toEqual([
     { id: '80000000-0000-4000-8000-000000000012', top: 0, hidden: true },
   ]);
+  expect(result.detached).toBe('[]');
+  expect(result.restored).toBe(result.placed);
   expect(JSON.parse(result.placed!)).toEqual([
     {
       id: '80000000-0000-4000-8000-000000000012',
@@ -2326,12 +2335,16 @@ test('inline slots admit only bounded current unique geometry and cap convergenc
     for (const top of [10, 20, 30, 40]) emit({ ...current, slots: [{ id, top }] });
     const stopped = read();
     emit({ ...current, slots: [] });
-    return { rejected, clamped, stopped, detached: read() };
+    const detached = read();
+    // Forgetting the former placement must not buy the frame another round.
+    emit({ ...current, slots: [{ id, top: 30 }] });
+    return { rejected, clamped, stopped, detached, afterLimit: read() };
   });
   expect(result.rejected).toEqual(Array(9).fill('[]'));
   expect(result.clamped).toBe(1000000);
   expect(JSON.parse(result.stopped!)[0].top).toBe(30);
   expect(result.detached).toBe('[]');
+  expect(result.afterLimit).toBe('[]');
 });
 
 test('selection mode outlines one target, captures text-bearing clicks and refuses textless targets', async ({
