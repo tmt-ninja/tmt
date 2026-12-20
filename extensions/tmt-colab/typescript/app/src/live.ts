@@ -1791,15 +1791,25 @@ export class Live implements PageBinding {
     revision?: string,
   ) {
     const deadline = Date.now() + SAVE_REOPEN_MS;
-    const shown = async () =>
+    const admitted = async (view: PageView) =>
       mergedDigest !== undefined
-        ? encodeBinary(await digest(bytesOf(this.#admitted.source))) === mergedDigest
-        : (this.#admitted.source === source &&
-            (attachments === undefined ||
-              sameDescriptors(this.#admitted.attachments ?? [], attachments))) ||
+        ? encodeBinary(await digest(bytesOf(view.source))) === mergedDigest
+        : (view.source === source &&
+            (attachments === undefined || sameDescriptors(view.attachments ?? [], attachments))) ||
           (revision !== undefined &&
             (await this.#connection?.objects.revision().catch(() => null)) === revision);
-    while (!(await shown()) && !this.#closed && !this.#error) {
+    let saved: PageView | undefined;
+    while (!this.#closed && !this.#error) {
+      const view = this.#admitted;
+      if (!saved && (await admitted(view))) saved = view;
+      // The editor takes its next base from the published view. Verification may still be
+      // pending, or a newer view may replace the saved one before it is published.
+      if (
+        saved &&
+        (this.#projection.source === saved.source ||
+          (saved.seq !== undefined && (this.#projection.seq ?? 0) >= saved.seq))
+      )
+        return;
       if (Date.now() >= deadline) return;
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
