@@ -1800,13 +1800,18 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
 
       dropRequest();
       await fixture.waitFor(() => reports() === '000', 2_000, 'request dropped');
-      fixture.tmux(['resize-window', '-t', shell.pane, '-x', '90', '-y', '24']);
+      // Use the final roster height here. A second resize can reach the board
+      // after the probe room is visible and race the idle reset below (#8122).
+      fixture.tmux(['resize-window', '-t', shell.pane, '-x', '90', '-y', '38']);
       await fixture.waitFor(() => reports() === '110', 5_000, 'mouse asked again after resize');
 
       dropRequest();
       await fixture.waitFor(() => reports() === '000', 2_000, 'request dropped again');
       fixture.tmux(['send-keys', '-t', shell.pane, '?']);
-      await fixture.waitForCapture((screen) => screen.includes('help'), shell.pane);
+      await fixture.waitForCapture(
+        (screen) => screen.includes('effective scoped bindings'),
+        shell.pane
+      );
       expect(reports(), 'an open overlay does not ask').toBe('000');
       fixture.tmux(['send-keys', '-t', shell.pane, 'Escape']);
       await fixture.waitFor(() => reports() === '110', 5_000, 'mouse asked again after overlay');
@@ -1814,7 +1819,6 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
       // Keep periodic repair out of the resize and overlay checks. Now enable
       // the shortest supported refresh and wait for its snapshot to reach the
       // board. The new room is the visible evidence that this refresh applied.
-      fixture.tmux(['resize-window', '-t', shell.pane, '-y', '38']);
       fs.writeFileSync(
         config,
         fs.readFileSync(config, 'utf8').replace('refresh = "off"', 'refresh = "1s"')
