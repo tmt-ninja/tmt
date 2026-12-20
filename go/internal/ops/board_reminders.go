@@ -10,6 +10,7 @@ import (
 )
 
 type reminderBoard struct {
+	other                     otherRules
 	team                      reminderTeam
 	rules                     []reminderRule
 	selected, problem, notice string
@@ -129,17 +130,21 @@ func (a *boardApp) reminderKey(k tui.KeyEvent) {
 	}
 	switch k.Code.Kind {
 	case tui.KeyEsc:
+		if p.other.open {
+			a.reminderAction('o')
+			return
+		}
 		a.reminders = nil
 	case tui.KeyUp:
-		p.move(-1)
+		a.reminderAction('k')
 	case tui.KeyDown:
-		p.move(1)
+		a.reminderAction('j')
 	case tui.KeyPageUp, tui.KeyPageDown:
-		p.detail.Input(tui.Event{Kind: tui.EventKey, Key: k})
+		p.activeDetail().Input(tui.Event{Kind: tui.EventKey, Key: k})
 	case tui.KeyHome:
-		p.move(-len(p.rules))
+		p.moveActive(-max(len(p.rules), len(p.other.rows)))
 	case tui.KeyEnd:
-		p.move(len(p.rules))
+		p.moveActive(max(len(p.rules), len(p.other.rows)))
 	case tui.KeyEnter:
 		a.reminderAction('e')
 	case tui.KeyChar:
@@ -152,6 +157,11 @@ func (p *reminderBoard) editing() bool { return p != nil && p.draft != nil && p.
 func (a *boardApp) reminderAction(key rune) {
 	p := a.reminders
 	switch key {
+	case 'o':
+		if p.other.open || p.ready() && len(p.other.rows) > 0 {
+			p.other.open = !p.other.open
+			p.list, p.hits = tui.Rect{}, nil
+		}
 	case '1', '2', '3':
 		a.reminders = nil
 		if key == '3' {
@@ -163,17 +173,19 @@ func (a *boardApp) reminderAction(key rune) {
 		a.quit = true
 	case '?':
 		a.openHelp(false)
-	case '/':
-		a.findReminder()
 	case 'j':
-		p.move(1)
+		p.moveActive(1)
 	case 'k':
-		p.move(-1)
+		p.moveActive(-1)
 	case '[', ']', 'r':
 		if p.reading || p.saving {
 			return
 		}
 		if p.draft != nil && key != 'r' {
+			if p.other.open {
+				a.say("Draft kept · Esc then d")
+				return
+			}
 			p.notice = "Resume or discard your draft before switching teams."
 			return
 		}
@@ -191,6 +203,18 @@ func (a *boardApp) reminderAction(key rune) {
 		if p.team.room == "" {
 			a.refreshWanted = true
 		}
+	default:
+		if !p.other.open {
+			a.reminderEditAction(key)
+		}
+	}
+}
+
+func (a *boardApp) reminderEditAction(key rune) {
+	p := a.reminders
+	switch key {
+	case '/':
+		a.findReminder()
 	case 'n', 'e', ' ', 'x':
 		if !p.ready() {
 			return
@@ -260,17 +284,17 @@ func (a *boardApp) reminderMouse(m tui.MouseEvent) {
 		a.reminderEvent(tui.Event{Kind: tui.EventMouse, Mouse: m})
 		return
 	}
-	if p.detail.Input(tui.Event{Kind: tui.EventMouse, Mouse: m}) {
+	if p.activeDetail().Input(tui.Event{Kind: tui.EventMouse, Mouse: m}) {
 		return
 	}
 	at := tui.Position{X: m.Column, Y: m.Row}
 	if p.list.Contains(at) {
 		switch m.Kind {
 		case tui.MouseScrollUp:
-			p.move(-1)
+			p.moveActive(-1)
 			return
 		case tui.MouseScrollDown:
-			p.move(1)
+			p.moveActive(1)
 			return
 		}
 	}
@@ -283,6 +307,10 @@ func (a *boardApp) reminderMouse(m tui.MouseEvent) {
 		}
 		if left(m, tui.MouseDown) {
 			if h.id != "" {
+				if p.other.open {
+					p.other.selectID(h.id)
+					return
+				}
 				if slices.ContainsFunc(p.rules, func(r reminderRule) bool { return r.id == h.id }) {
 					p.notice = ""
 					p.selectRule(h.id)
@@ -309,6 +337,9 @@ func (a *boardApp) paintReminders(b *tui.Buffer, body, footer tui.Rect) {
 	}
 	area := body
 	title := "Reminders"
+	if p.other.open {
+		title = "Other rules"
+	}
 	if p.team.name != "" {
 		title += "  /  " + singleLine(p.team.name)
 	}
@@ -320,7 +351,10 @@ func (a *boardApp) paintReminders(b *tui.Buffer, body, footer tui.Rect) {
 	}
 	note := itoa(on) + " on · " + itoa(len(p.rules)-on) + " off"
 	if p.hidden > 0 {
-		note += " · " + itoa(p.hidden) + " other rules"
+		note += " · " + itoa(p.hidden) + " CLI only"
+	}
+	if p.other.open {
+		note = "Read only"
 	}
 	if p.problem != "" || p.reading {
 		note = ""
@@ -328,14 +362,19 @@ func (a *boardApp) paintReminders(b *tui.Buffer, body, footer tui.Rect) {
 	paintSectionRule(b, takeTop(&area, 1), title, tui.StyledLine(note, a.role(clistyle.RoleMuted)), !a.modalOpen(), a.look)
 	busy := p.reading || p.saving
 	ready := p.ready()
+	if ready && !p.other.open && len(p.other.rows) > 0 {
+		a.paintOtherEntry(b, takeTop(&area, 1))
+	}
 	list := takeTop(&area, satSub16(area.Height, 1))
-	if ready && p.index() >= 0 {
+	if ready && p.other.open {
+		a.paintOtherRules(b, list)
+	} else if ready && p.index() >= 0 {
 		a.paintReminderList(b, list)
 	} else {
 		a.paintReminderStatus(b, list)
 	}
 	if !busy && !area.IsEmpty() {
-		if !a.paintReminderButtons(b, area, ready) && !a.modalOpen() && a.notice == nil {
+		if !a.paintReminderButtons(b, area, ready) && !p.other.open && !a.modalOpen() && a.notice == nil {
 			// Keep the row actions available even when the result needs
 			// the footer's notice chip on a narrow terminal.
 			footer = (&boardNotice{text: p.notice, wide: true}).paint(b, footer, a.look)
@@ -354,7 +393,18 @@ func (a *boardApp) paintReminderFooter(b *tui.Buffer, footer tui.Rect, ready boo
 		footer = a.notice.paint(b, footer, a.look)
 	}
 	var hints []keyHint
-	if !p.reading && !p.saving {
+	if p.other.open && !p.reading && !p.saving {
+		if ready && len(p.other.rows) > 0 {
+			hints = append(hints, keyHint{"↑↓", "rule"})
+		}
+		hints = append(hints, keyHint{"r", "refresh"})
+		if p.multiple && p.draft == nil {
+			hints = append(hints, keyHint{"[ ]", "team"})
+		}
+		if _, ok := p.activeDetail().OverflowPosition(); ok {
+			hints = append(hints, keyHint{"PgUp/PgDn", "details"})
+		}
+	} else if !p.reading && !p.saving {
 		selected := ready && p.index() >= 0
 		if p.draft != nil {
 			hints = append(hints, keyHint{"d", "resume draft"})
@@ -434,7 +484,9 @@ func (a *boardApp) paintReminderButtons(b *tui.Buffer, area tui.Rect, ready bool
 		p.hits = append(p.hits, reminderHit{r, k, ""})
 		takeLeft(&area, 1)
 	}
-	if p.draft != nil {
+	if p.other.open {
+		add("‹ Reminders", 'o')
+	} else if p.draft != nil {
 		add("d Resume draft", 'd')
 	} else if ready {
 		add("+ New", 'n')
@@ -457,7 +509,11 @@ func (a *boardApp) paintReminderButtons(b *tui.Buffer, area tui.Rect, ready bool
 		add(prev, '[')
 		add(next, ']')
 	}
-	noticeWidth := clistyle.DisplayWidth(p.notice)
+	notice := p.notice
+	if p.other.open {
+		notice = ""
+	}
+	noticeWidth := clistyle.DisplayWidth(notice)
 	inline := noticeWidth <= int(area.Width)
 	if !inline {
 		noticeWidth = 0
@@ -468,11 +524,11 @@ func (a *boardApp) paintReminderButtons(b *tui.Buffer, area tui.Rect, ready bool
 	if ready && room("Refresh") {
 		add("Refresh", 'r')
 	}
-	if ready && len(p.rules) > 0 && room("Find") {
+	if ready && !p.other.open && len(p.rules) > 0 && room("Find") {
 		add("Find", '/')
 	}
 	if inline {
-		tui.PaintLeft(b, area, tui.StyledLine(p.notice, a.role(clistyle.RoleMuted)))
+		tui.PaintLeft(b, area, tui.StyledLine(notice, a.role(clistyle.RoleMuted)))
 	}
 	return inline
 }

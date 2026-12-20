@@ -2896,3 +2896,22 @@ Go Core exposes `digest.rules.list|show|history|set|revert|delete|evaluate|dry-r
 The rule actor comes from the verified caller, never an input identity.
 See [rule definitions](../extensions/tmt-digest/contracts/digest-v1.md#team-rules)
 and [rhythm counts](../extensions/tmt-digest/contracts/usage-v1.md#rhythm).
+
+### Digest rule counts
+
+`digest.rules.counts` is a local-only v1 read. Its input requires exactly
+`team` (room name or UUID) and `teamId` (matching active room UUID). It uses
+the verified rule-list reader with no binding reconciliation. A verified local
+recorded user or a verified member of that room may read. No explicit identity,
+seat, rule filter, caller time or window is accepted. No Remote grant, network
+member or `ext.use` scope authorizes this operation.
+
+The response contains `teamId`, `fromMs`, `throughMs` and `items`. Core sets
+`throughMs` from its clock and `fromMs` to 24 hours earlier. Both bounds are
+inclusive Unix milliseconds. The current list limit of 256 definitions applies.
+Each current polling hook or timer has one item with `id`, `revision`, `kind`
+(`hook` or `timer`) and six nullable integers, `matches`, `matchingSeats`,
+`run`, `queued`, `skipped` and `lastRunMs`. Join to the same team, ID, kind
+and revision in `digest.rules.list`. No payload, individual seat, event or
+polling timestamp is returned. Unknown, suppressed and inapplicable fields are
+null. See [measurement rules](../extensions/tmt-digest/contracts/digest-v1.md#rule-counts).

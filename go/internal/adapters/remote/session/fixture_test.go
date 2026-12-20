@@ -343,6 +343,14 @@ var (
 
 func TestNetworkGrantDeniesEveryLocalOperation(t *testing.T) {
 	g := remoteprotocol.Grant{Origin: "https://door.example", Scopes: []string{"ext.use"}}
+	// Local extension operations must stay outside the Remote registry too.
+	const counts = "digest.rules.counts"
+	if _, ok := remoteprotocol.LookupOperation(counts); ok {
+		t.Fatal("Digest counts became remotely callable")
+	}
+	if code, _ := messagePolicy(Append, g, remoteprotocol.Envelope{Kind: "request", Operation: counts}); code != "REMOTE_SCOPE_DENIED" {
+		t.Fatalf("network member with ext.use: %s", code)
+	}
 	for _, op := range remoteprotocol.Operations {
 		e := remoteprotocol.Envelope{Kind: "request", Operation: op.Name}
 		if code, _ := messagePolicy(Append, g, e); code != "REMOTE_SCOPE_DENIED" {

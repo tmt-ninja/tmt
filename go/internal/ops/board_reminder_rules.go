@@ -116,24 +116,27 @@ func readReminder(item any) (reminderRule, bool) {
 	return r, true
 }
 
-func reminderList(doc any) ([]reminderRule, int, *SquadError) {
+func reminderList(doc any) ([]reminderRule, []otherRule, int, *SquadError) {
 	items, ok := Arr(Path(doc, "items"))
 	if !ok || len(items) > 256 || Path(doc, "more") == true {
-		return nil, 0, unavailable("Incomplete Digest rules. Refresh before editing.")
+		return nil, nil, 0, unavailable("Incomplete Digest rules. Refresh before editing.")
 	}
 	var rules []reminderRule
+	var others []otherRule
 	seen := map[string]bool{}
 	for _, item := range items {
 		id, _ := Str(Path(item, "id"))
 		if id == "" || seen[id] {
-			return nil, 0, unavailable("Invalid Digest rule list.")
+			return nil, nil, 0, unavailable("Invalid Digest rule list.")
 		}
 		seen[id] = true
 		if r, ok := readReminder(item); ok {
 			rules = append(rules, r)
+		} else if other, ok := readOtherRule(item); ok {
+			others = append(others, other)
 		}
 	}
-	return rules, len(items) - len(rules), nil
+	return rules, others, len(items) - len(rules) - len(others), nil
 }
 
 type reminderTeam struct {
@@ -205,6 +208,8 @@ func (a *boardApp) loadReminders(room string, step int) {
 	p.hits = nil
 	p.list = tui.Rect{}
 	p.detail = tui.ScrollState{}
+	p.other.detail = tui.ScrollState{}
+	p.other.rows = nil
 	i := slices.IndexFunc(teams, func(t reminderTeam) bool { return t.room == room })
 	if len(teams) == 0 || p.draft != nil && i < 0 {
 		p.problem = "No available squad. Add a squad in Agents, then refresh."
@@ -216,6 +221,7 @@ func (a *boardApp) loadReminders(room string, step int) {
 	}
 	team := teams[(max(i, 0)+step+len(teams))%len(teams)]
 	if p.team.room != team.room {
+		p.other.selected = ""
 		p.selected = ""
 		p.rules = nil
 		p.hidden = 0
@@ -225,14 +231,21 @@ func (a *boardApp) loadReminders(room string, step int) {
 	p.reading = true
 	p.problem = ""
 	a.submit("", func(core *Core) func(*boardApp) {
-		doc, err := core.API("digest.rules.list", Obj("team", team.room, "teamId", team.room))
+		pin := Obj("team", team.room, "teamId", team.room)
+		doc, err := core.API("digest.rules.list", pin)
 		var rows []reminderRule
+		var others []otherRule
+		var missing bool
 		var hidden int
 		if err == nil {
-			rows, hidden, err = reminderList(doc)
+			rows, others, hidden, err = reminderList(doc)
+			if len(others) > 0 {
+				counts, failure := core.API("digest.rules.counts", pin)
+				missing = failure != nil || !joinOtherCounts(others, team.room, counts)
+			}
 		}
 		return func(a *boardApp) {
-			if a.reminders != p {
+			if a.reminders != p || p.team.room != team.room {
 				return
 			}
 			p.reading = false
@@ -246,6 +259,8 @@ func (a *boardApp) loadReminders(room string, step int) {
 				return
 			}
 			p.replace(rows, hidden)
+			p.other.rows, p.other.missing = others, missing
+			p.other.move(0)
 		}
 	})
 }

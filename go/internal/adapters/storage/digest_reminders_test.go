@@ -32,6 +32,19 @@ func TestReminderHumanManagement(t *testing.T) {
 	bound := publishBindingFixture(t, s, reservationFixture(bindingID1, bindingOwnerID, "%1"))
 	key := bound.EndpointKey()
 	actor.Endpoint = &key
+	pin := core.DigestRuleInput{Team: "core", TeamId: string(testRoomID)}
+	counts := func(who RuleActor, input core.DigestRuleInput, allow bool) {
+		t.Helper()
+		if _, err := s.DigestRulesAs(ctx, "counts", input, who, 120000); (err == nil) != allow {
+			t.Fatalf("counts allow=%v err=%v", allow, err)
+		}
+	}
+	counts(actor, pin, false)
+	counts(RuleActor{}, pin, false)
+	counts(RuleActor{ID: bindingOtherID}, pin, false)
+	counts(RuleActor{ID: bindingOwnerID, Endpoint: &key}, pin, true)
+	counts(RuleActor{ID: bindingOtherID, LocalHuman: true}, pin, true)
+	counts(RuleActor{ID: bindingOwnerID}, core.DigestRuleInput{Team: "core", TeamId: "wrong"}, false)
 	call("list", false)
 	actor.Endpoint = nil
 	actor.LocalHuman = false

@@ -213,6 +213,18 @@ func parameterInventory(p TemplateParameters) []string {
 
 // helpModel is the panel's key help.
 func (a *boardApp) helpModel() tui.KeyHelp {
+	if a.reminders != nil && a.reminders.other.open {
+		return tui.KeyHelp{Sections: []tui.KeyHelpSection{helpSection("others", "Other rules · Read only", [][2]string{
+			{"↑↓ / j k", "Select a rule, or click or scroll in the list."},
+			{"Home / End", "Select the first or last rule."},
+			{"PgUp / PgDn", "Read details. The wheel scrolls under the pointer."},
+			{"[ ] / r", "Switch teams or refresh. A parked draft keeps its team."},
+			{"Matches", "Observed polling matches in 24 hours. Fewer than two matching seats hides both counts."},
+			{"Queued", "Accepted for delivery. Last run uses the scheduled UTC minute."},
+			{"—", "No measurement available or too few matching seats."},
+			{"Esc / o", "Return to Reminders."},
+		})}}
+	}
 	if a.reminders != nil {
 		return tui.KeyHelp{Sections: []tui.KeyHelpSection{helpSection("reminders", "Reminders", [][2]string{
 			{"↑↓ / j k", "Select a rule, or click or scroll in the list."},
@@ -220,6 +232,7 @@ func (a *boardApp) helpModel() tui.KeyHelp {
 			{"/", "Find by name, recipient, ID, trigger or is:on / is:off. Enter jumps. Esc cancels."},
 			{"PgUp / PgDn", "Read details. The wheel scrolls under the pointer."},
 			{"[ ] / r", "Switch teams or refresh the current team."},
+			{"o", "View Other rules when this team has polling hooks or timers."},
 			{"n / ⏎ / e", "Create a reminder or edit the selected rule."},
 			{"Space / x", "Toggle a rule or review permanent deletion."},
 			{"Esc / d", "Park or resume a draft. Discard clears it."},
