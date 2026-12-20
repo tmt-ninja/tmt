@@ -253,6 +253,7 @@ export function tmtSettingsPage(shell: RemoteShell, source: SettingsSource = set
   head.append(sections);
   main.replaceChildren(head);
   let appearance: HTMLElement | undefined;
+  let modules: ReturnType<typeof modulesView> | undefined;
   function sectionContent(section: Section): HTMLElement[] {
     if (!settings) return [pageLoading()];
     if (section === 'general') {
@@ -260,7 +261,11 @@ export function tmtSettingsPage(shell: RemoteShell, source: SettingsSource = set
       return generalView(settings, appearance);
     }
     if (section === 'identities') return identitiesView(settings);
-    if (section === 'modules') return modulesView(settings, links);
+    if (section === 'modules') {
+      modules = modulesView(settings);
+      modules.update(links);
+      return modules.nodes;
+    }
     return driversView(settings);
   }
   let content: HTMLElement[] = [];
@@ -301,14 +306,18 @@ export function tmtSettingsPage(shell: RemoteShell, source: SettingsSource = set
       if (id === section) link.setAttribute('aria-current', 'page');
       else link.removeAttribute('aria-current');
     }
+    modules = undefined;
     for (const node of content) main.removeChild(node);
     content = sectionContent(section);
     main.append(...content);
   };
   window.addEventListener('hashchange', paint, { signal: shell.signal });
   shell.described((answer) => {
+    if (!live()) return;
     links = moduleLinks(answer);
-    if (settings && current() === 'modules') paint();
+    if (!settings || current() !== 'modules') return;
+    if (modules) modules.update(links);
+    else paint();
   });
   paint();
   void source

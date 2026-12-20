@@ -9984,10 +9984,11 @@ function moduleRecord(row, link) {
 		...row.installed && link?.href ? { action: settingsAction("Settings", link.href) } : {}
 	});
 }
-function modulesView(settings, links) {
+/** Keep the command and live feedback mounted when the shell supplies its links. */
+function modulesView(settings) {
 	const rows = settings.modules.rows;
 	const unavailable = settings.modules.unavailable;
-	const out = [settingsHead("Open module settings or check the installed versions.")];
+	const head = settingsHead("Open module settings or check the installed versions.");
 	if (unavailable || !rows.length) {
 		const notice = settingsNotice(unavailable ? "Module inventory is not available to this browser yet." : "No modules to show.", "Read installed modules in your terminal.");
 		if (unavailable && unavailable !== notInBrowser("TMT settings", "tmt config show")) {
@@ -9996,38 +9997,56 @@ function modulesView(settings, links) {
 			notice.append(reason);
 		}
 		notice.append(commandCopy("tmt extension ls"));
-		const routes = element$1("nav", "tmt-settings-shortcuts");
-		routes.setAttribute("aria-labelledby", "tmt-settings-shortcuts-title");
-		for (const [name, link] of links) if (link.href && !rows.some((row) => row.name === name && !row.installed)) routes.append(settingsAction(`${link.label} settings`, link.href));
-		if (routes.children.length) {
-			const card = settingsCard("Module settings", "tmt-settings-shortcuts-title");
-			card.append(routes);
-			out.push(card);
-		}
-		out.push(notice);
-		return out;
+		const slot = element$1("div");
+		const update = (links) => {
+			const routes = element$1("nav", "tmt-settings-shortcuts");
+			routes.setAttribute("aria-labelledby", "tmt-settings-shortcuts-title");
+			for (const [name, link] of links) if (link.href && !rows.some((row) => row.name === name && !row.installed)) routes.append(settingsAction(`${link.label} settings`, link.href));
+			if (routes.children.length) {
+				const card = settingsCard("Module settings", "tmt-settings-shortcuts-title");
+				card.append(routes);
+				slot.replaceChildren(card);
+			} else slot.replaceChildren();
+		};
+		return {
+			nodes: [
+				head,
+				slot,
+				notice
+			],
+			update
+		};
 	}
 	const notice = settingsNotice(settings.sample ? "Sample data" : "Read-only module records", settings.sample ? "These sample records are not this machine. Use tmt extension ls in your terminal to read modules." : "Manage modules in your terminal. Use tmt extension ls to inspect the current records.", "neutral");
 	notice.append(commandCopy("tmt extension ls"));
 	const card = settingsCard(settings.sample ? "Sample installed modules" : "Installed modules", "tmt-settings-modules-title");
 	card.append(settingsReadOnly());
 	const list = settingsRecords("Modules");
-	list.append(...rows.map((row) => moduleRecord(row, links.get(row.name))));
 	card.append(list);
 	const grid = element$1("div", "tmt-settings-grid");
-	grid.append(card);
-	const remote = links.get("remote");
-	if (rows.some((row) => row.name === "remote" && row.installed) && remote?.href) {
-		const aside = element$1("aside", `${browserUiClasses.card} tmt-settings-card`);
-		const tile = element$1("span", browserUiClasses.glyphTile);
-		tile.append(createIcon("monitor-smartphone"));
-		const link = element$1("a", "tmt-settings-link", "Open Remote settings →");
-		link.href = remote.href;
-		aside.append(tile, element$1("h2", browserUiClasses.cardTitle, "Remote"), element$1("p", "tmt-settings-help", "Pair browsers with this machine and manage their access. Each device keeps its own pairing and permissions."), element$1("hr", "tmt-settings-rule"), link, element$1("hr", "tmt-settings-rule"), element$1("p", "tmt-settings-help", "Source · Local CLI"), commandCopy("tmt extension ls"));
-		grid.append(aside);
-	}
-	out.push(notice, grid, element$1("p", "tmt-settings-foot", settings.sample ? "Sample inventory · No install or update actions" : "Read only · No install or update actions"));
-	return out;
+	const update = (links) => {
+		list.replaceChildren(...rows.map((row) => moduleRecord(row, links.get(row.name))));
+		grid.replaceChildren(card);
+		const remote = links.get("remote");
+		if (rows.some((row) => row.name === "remote" && row.installed) && remote?.href) {
+			const aside = element$1("aside", `${browserUiClasses.card} tmt-settings-card`);
+			const tile = element$1("span", browserUiClasses.glyphTile);
+			tile.append(createIcon("monitor-smartphone"));
+			const link = element$1("a", "tmt-settings-link", "Open Remote settings →");
+			link.href = remote.href;
+			aside.append(tile, element$1("h2", browserUiClasses.cardTitle, "Remote"), element$1("p", "tmt-settings-help", "Pair browsers with this machine and manage their access. Each device keeps its own pairing and permissions."), element$1("hr", "tmt-settings-rule"), link, element$1("hr", "tmt-settings-rule"), element$1("p", "tmt-settings-help", "Source · Local CLI"), commandCopy("tmt extension ls"));
+			grid.append(aside);
+		}
+	};
+	return {
+		nodes: [
+			head,
+			notice,
+			grid,
+			element$1("p", "tmt-settings-foot", settings.sample ? "Sample inventory · No install or update actions" : "Read only · No install or update actions")
+		],
+		update
+	};
 }
 //#endregion
 //#region src/settings-source.ts
@@ -10266,6 +10285,7 @@ function tmtSettingsPage(shell, source = settingsSource) {
 	head.append(sections);
 	main.replaceChildren(head);
 	let appearance;
+	let modules;
 	function sectionContent(section) {
 		if (!settings) return [pageLoading()];
 		if (section === "general") {
@@ -10273,7 +10293,11 @@ function tmtSettingsPage(shell, source = settingsSource) {
 			return generalView(settings, appearance);
 		}
 		if (section === "identities") return identitiesView(settings);
-		if (section === "modules") return modulesView(settings, links);
+		if (section === "modules") {
+			modules = modulesView(settings);
+			modules.update(links);
+			return modules.nodes;
+		}
 		return driversView(settings);
 	}
 	let content = [];
@@ -10303,14 +10327,18 @@ function tmtSettingsPage(shell, source = settingsSource) {
 		});
 		for (const { id, link } of tabs) if (id === section) link.setAttribute("aria-current", "page");
 		else link.removeAttribute("aria-current");
+		modules = void 0;
 		for (const node of content) main.removeChild(node);
 		content = sectionContent(section);
 		main.append(...content);
 	};
 	window.addEventListener("hashchange", paint, { signal: shell.signal });
 	shell.described((answer) => {
+		if (!live()) return;
 		links = moduleLinks(answer);
-		if (settings && current() === "modules") paint();
+		if (!settings || current() !== "modules") return;
+		if (modules) modules.update(links);
+		else paint();
 	});
 	paint();
 	source.read().catch(() => unavailableSettings("Settings could not be read.")).then((next) => {

@@ -142,7 +142,20 @@ test('the actions follow the shell description when it arrives late', async ({ p
   await open(page, 'late');
   await expect(page.locator('.tmt-settings-record')).toHaveCount(5);
   await expect(page.locator('.tmt-settings-record a')).toHaveCount(0);
+  const copy = page.getByRole('button', { name: 'Copy tmt extension ls' }).first();
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: () => Promise.reject(new Error('denied')) },
+      configurable: true,
+    });
+  });
+  await copy.press('Enter');
+  const feedback = page.locator('.tmt-ui-command-feedback').first();
+  await expect(feedback).toContainText('Copy failed.');
+  await page.evaluate(() => window.dispatchEvent(new Event('describe-modules')));
   await expect(page.locator('.tmt-settings-record a')).toHaveCount(3);
+  await expect(copy).toBeFocused();
+  await expect(feedback).toContainText('Copy failed.');
   expect(await reads(page)).toBe(1);
 });
 

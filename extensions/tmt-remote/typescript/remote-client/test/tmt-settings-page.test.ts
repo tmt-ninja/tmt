@@ -301,6 +301,30 @@ it('keeps described settings separate from unavailable inventory, even on a late
   expect(shortcuts()).toEqual([]);
 });
 
+for (const inventory of ['unavailable', 'sample'])
+  it(`keeps the ${inventory} module Copy control and its feedback through a late shell answer`, async () => {
+    hash = '#modules';
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    tmtSettingsPage(shell(), inventory === 'sample' ? mockSettingsSource : undefined);
+    await settle();
+    const copy = () =>
+      section().all((node) => node.attributes.get('aria-label') === 'Copy tmt extension ls')[0]!;
+    const original = copy();
+    original.focus();
+    original.fire('click');
+    described!(colabAnswer);
+    await settle();
+    expect(writeText).toHaveBeenCalledExactlyOnceWith('tmt extension ls');
+    expect(copy()).toBe(original);
+    expect(section().textContent).toContain('Copied.');
+    expect(section().all((node) => node.href === '/colab/settings')).toHaveLength(1);
+    described!(undefined);
+    expect(copy()).toBe(original);
+    expect(section().textContent).toContain('Copied.');
+    expect(section().all((node) => node.href === '/colab/settings')).toHaveLength(0);
+  });
+
 it('labels sample module records as sample data, and a real read as read only', async () => {
   hash = '#modules';
   tmtSettingsPage(shell(), { read: async () => ({ ...sample, sample: true }) });
