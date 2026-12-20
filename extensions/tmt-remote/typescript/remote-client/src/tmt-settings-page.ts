@@ -140,6 +140,8 @@ function appearanceCard(signal: AbortSignal): HTMLElement {
   for (const button of buttons) {
     button.addEventListener('click', () => choose(button.dataset.choice as ThemeChoice));
     button.addEventListener('keydown', (event) => {
+      if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
+        return;
       const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
       if (!step && event.key !== 'Home' && event.key !== 'End') return;
       event.preventDefault();

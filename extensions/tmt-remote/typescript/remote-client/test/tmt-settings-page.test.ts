@@ -445,6 +445,27 @@ it('keeps the active theme in sync with the shell without replacing the focused 
   expect(themeChanged).toBeUndefined();
 });
 
+it('leaves browser shortcuts and composing keys alone on the theme choices', async () => {
+  tmtSettingsPage(shell());
+  await settle();
+  const tabs = section().all((node) => node.attributes.get('role') === 'tab');
+  tabs[1]!.fire('click');
+  const preventDefault = vi.fn();
+  for (const event of [
+    { key: 'ArrowLeft', altKey: true },
+    { key: 'ArrowRight', metaKey: true },
+    { key: 'Home', ctrlKey: true },
+    { key: 'End', shiftKey: true },
+    { key: 'ArrowRight', isComposing: true },
+  ]) {
+    tabs[1]!.fire('keydown', { ...event, preventDefault });
+    expect(stored.get('tmt-ui-theme')).toBe('light');
+    expect(root.attributes.get('data-theme')).toBe('light');
+    expect(tabs[1]!.attributes.get('aria-selected')).toBe('true');
+  }
+  expect(preventDefault).not.toHaveBeenCalled();
+});
+
 it('explains an applied theme that the browser could not remember', async () => {
   tmtSettingsPage(shell());
   await settle();
