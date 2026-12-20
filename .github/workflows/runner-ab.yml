@@ -1,10 +1,62 @@
 name: Public runner study 8028
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      control:
+        description: Run the isolated selector and collector study
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
+  control:
+    if: github.ref == 'refs/heads/infra-codex/8028-free-study' && inputs.control
+    name: control / ${{ matrix.host }} / ${{ matrix.round }}
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        round: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        host: [ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: b87887ed50b6efd79e1595710371d37d24ea35f8
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: ./.github/actions/setup-node-toolchain
+        with:
+          node-version: 26.15.1
+      - name: Select the same diff as a PR and as a merge group
+        env:
+          GIT_NO_LAZY_FETCH: '1'
+        run: |
+          set -euo pipefail
+          base=$(git rev-parse HEAD^)
+          head=$(git rev-parse HEAD)
+          test "$base" = 834f77dfd9603500077e2c5a35df55a560c9ff1a
+          git update-ref refs/remotes/origin/main "$base"
+          node typescript/scripts/ci-scope.mjs "$base" "$head" > "$RUNNER_TEMP/pr"
+          node typescript/scripts/ci-scope.mjs merge-group "$head" > "$RUNNER_TEMP/mg"
+          for file in "$RUNNER_TEMP/pr" "$RUNNER_TEMP/mg"; do
+            grep -Fx native_scope=full "$file"
+            grep -Fx go_tests=true "$file"
+            grep -Fx docker_e2e=true "$file"
+            sha256sum "$file"
+          done
+      - name: Exercise collector commands on synthetic results
+        run: |
+          set -euo pipefail
+          script=typescript/scripts/ci-scope.mjs
+          node "$script" gate-process full success success success success
+          node "$script" gate-native false full true success success success success success success success skipped skipped
+          node "$script" gate-e2e full true success success success
+          for _ in {1..5}; do node "$script" gate true success; done
+          if node "$script" gate true failure 2>"$RUNNER_TEMP/refusal"; then exit 1; fi
   sample:
-    if: github.ref == 'refs/heads/infra-codex/8028-free-study'
+    if: github.ref == 'refs/heads/infra-codex/8028-free-study' && !inputs.control
     name: ${{ matrix.work }} / ${{ matrix.host }} / ${{ matrix.round }}
     runs-on: ${{ matrix.host }}
     timeout-minutes: 15
