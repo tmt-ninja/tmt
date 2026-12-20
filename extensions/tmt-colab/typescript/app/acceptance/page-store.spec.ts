@@ -3,7 +3,7 @@ import { openReaderLink, pairBrowser, restartColab, startDoor } from './harness/
 import { expectReconnecting, freePort, run } from './harness/ask.js';
 import type { AcceptanceWorld } from './harness/world.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
-import { textEnd } from './harness/structured-page.js';
+import { selectBlockByFocus, textEnd } from './harness/structured-page.js';
 
 test.afterEach(disposeActiveWorlds);
 
@@ -27,6 +27,56 @@ function sent(world: AcceptanceWorld, page: Page, name: string) {
   page.on('pageerror', (error) => kinds.push(`error: ${error.message}`));
   world.onFailure(async () => console.log(`${name}: ${kinds.slice(-80).join(' ')}`));
   return (type: string) => frames.filter((frame) => frame.type === type);
+}
+
+/** What a tab's editor saw: each letter, where the focus was, and when the editor came or went. With
+ * it, a lost letter tells whether it never reached the editor or left it again. */
+async function watchTyping(page: Page) {
+  await page.addInitScript(() => {
+    const seen: string[] = [];
+    Object.assign(window, { typingSeen: seen });
+    const note = (what: string) => seen.push(`${Math.round(performance.now())} ${what}`);
+    const at = (node: EventTarget | null) =>
+      node instanceof Element
+        ? (node.closest('[data-block-id]')?.getAttribute('data-block-id')?.slice(0, 4) ??
+          node.tagName)
+        : 'nothing';
+    for (const type of ['beforeinput', 'input'] as const)
+      document.addEventListener(
+        type,
+        (event) => {
+          const { data, inputType } = event as InputEvent;
+          const text = (event.target as Element).textContent ?? '';
+          note(`${type} ${data ?? inputType} in ${at(event.target)}: ${text.slice(-60)}`);
+        },
+        true,
+      );
+    for (const type of ['focusin', 'focusout'] as const)
+      document.addEventListener(type, (event) => note(`${type} ${at(event.target)}`), true);
+    const editors = (nodes: NodeList, what: string) => {
+      for (const node of nodes)
+        if (
+          node instanceof Element &&
+          (node.matches('[contenteditable=true]') || node.querySelector('[contenteditable=true]'))
+        )
+          note(`editor ${what}, focus in ${at(document.activeElement)}`);
+    };
+    new MutationObserver((list) => {
+      for (const { addedNodes, removedNodes } of list) {
+        editors(removedNodes, 'left');
+        editors(addedNodes, 'came');
+      }
+    }).observe(document, { childList: true, subtree: true });
+  });
+  return async (lost: string, before: string) => {
+    const seen = await page.evaluate(
+      () => (window as unknown as { typingSeen: string[] }).typingSeen,
+    );
+    const find = (letter: string) => seen.findIndex((line) => line.includes(`input ${letter} in`));
+    const from = find(lost) >= 0 ? find(lost) : find(before);
+    console.log(`Lost ${lost}, typed after ${before}:`);
+    for (const line of seen.slice(Math.max(0, from - 12), from + 24)) console.log(`  ${line}`);
+  };
 }
 
 /** The executable ends when anything goes wrong in the page store, and says what. */
@@ -181,6 +231,7 @@ test('random typing in two browsers loses and doubles nothing, also when one can
         browsers.map(async (browser, n) => {
           const page = await browser.context.newPage();
           const frames = sent(world, page, browser.name);
+          const tell = await watchTyping(page);
           await page.goto(new URL(path, `${door.address}/`).href);
           await expect(page.locator('[data-block-id]').filter({ hasText: start })).toBeVisible();
           await expect.poll(() => frames('page-join').length).toBeGreaterThan(0);
@@ -190,7 +241,7 @@ test('random typing in two browsers loses and doubles nothing, also when one can
             state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
             return Math.floor((state / 2 ** 32) * below);
           };
-          return { page, frames, random, next: 0x4e00 + n * 0x1000, typed: '' };
+          return { page, frames, tell, random, next: 0x4e00 + n * 0x1000, typed: '' };
         }),
       );
       await tabs[1]!.page.evaluate(() => {
@@ -228,6 +279,14 @@ test('random typing in two browsers loses and doubles nothing, also when one can
 
       const letters = (text: string) => [...text].filter((letter) => letter !== '\n').sort();
       const all = letters(start + tabs[0]!.typed + tabs[1]!.typed);
+      world.onFailure(async () => {
+        const kept = stored();
+        for (const { typed, tell } of tabs) {
+          const list = [...typed];
+          const at = list.findIndex((letter) => !kept.includes(letter));
+          if (at >= 0) await tell(list[at]!, list[at - 1] ?? '');
+        }
+      });
       await expect.poll(() => letters(stored()), { timeout: 30_000 }).toEqual(all);
       const text = stored();
       for (const { page, frames } of tabs) {
@@ -243,4 +302,91 @@ test('random typing in two browsers loses and doubles nothing, also when one can
     undefined,
     { pageStore: true },
   );
+});
+
+// What an agent took away comes back (#8101): the words it replaced, named after it, and a block it
+// deleted. Both are ordinary edits that this tab can undo, and a link reader is offered neither.
+test('a person brings back what an agent replaced and deleted', async () => {
+  test.setTimeout(120_000);
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    run(world, world.binaries.colab, ['settings', 'page-store', 'on', '--json']);
+    await restartColab(world, door);
+    const browser = await pairBrowser(world, 'earlier');
+    const agent = await world.startAgent('rewriter');
+    const json = (args: string[]) =>
+      JSON.parse(run(world, world.binaries.colab, [...args, '--json'])) as never;
+    const { pageId, path } = json(['page', 'create', '--title', 'Earlier', '--no-open']) as {
+      pageId: string;
+      path: string;
+    };
+    const insert = (text: string) =>
+      (
+        json(['block', 'insert', pageId, '--type', 'paragraph', '--text', text]) as {
+          blockIds: string[];
+        }
+      ).blockIds[0]!;
+    const kept = insert('Try it on two pages, then open it for all.');
+    const lost = insert('Ask about the third page.');
+    const stored = () =>
+      (json(['block', 'ls', pageId]) as { blocks: { text?: { s: string } }[] }).blocks.map(
+        (block) => block.text?.s,
+      );
+    const page = await browser.context.newPage();
+    const frames = sent(world, page, 'earlier');
+    await page.goto(new URL(path, `${door.address}/`).href);
+    const block = page.locator(`[data-block-id="${kept}"]`);
+    await expect(block).toContainText('Try it');
+    await expect.poll(() => frames('page-join').length).toBeGreaterThan(0);
+
+    const edit = (...args: string[]) =>
+      run(world, world.binaries.colab, ['block', ...args, '--json'], undefined, agent.pane);
+    edit('text', pageId, kept, '--find', 'Try it on two pages, then open', '--replace', 'Open');
+    edit('delete', pageId, lost);
+    await expect(block).toHaveText('Open it for all.');
+    await expect(page.locator(`[data-block-id="${lost}"]`)).toHaveCount(0);
+
+    await selectBlockByFocus(block);
+    await page.keyboard.press('Shift+F10');
+    await page.getByRole('menuitem', { name: 'Earlier text…' }).click();
+    const texts = page.getByRole('dialog', { name: 'Earlier text' });
+    await expect(texts.getByRole('list', { name: 'Versions' }).getByRole('button')).toHaveText([
+      /Today \d\d:\d\drewriter/,
+    ]);
+    await texts.getByRole('button', { name: 'Put this text back' }).click();
+    const first = 'Try it on two pages, then open it for all.';
+    await expect(block).toHaveText(first);
+    await expect.poll(stored).toEqual([first]);
+
+    await page.getByRole('button', { name: 'More', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Removed blocks…' }).click();
+    const removed = page.getByRole('dialog', { name: 'Removed blocks' });
+    await expect(removed.getByRole('listitem')).toContainText(['removed by rewriter']);
+    await removed.getByRole('button', { name: 'Put back: Ask about the third page.' }).click();
+    await expect(removed.getByRole('status')).toHaveText('The block is back.');
+    await page.keyboard.press('Escape');
+    await expect(page.locator(`[data-block-id="${lost}"]`)).toBeVisible();
+    await expect.poll(stored).toEqual([first, 'Ask about the third page.']);
+
+    // One undo for each of the two.
+    const undo = process.platform === 'darwin' ? 'Meta+z' : 'Control+z';
+    await selectBlockByFocus(block);
+    await page.keyboard.press(undo);
+    await expect(page.locator(`[data-block-id="${lost}"]`)).toHaveCount(0);
+    await page.keyboard.press(undo);
+    await expect(block).toHaveText('Open it for all.');
+    await expect.poll(stored).toEqual(['Open it for all.']);
+
+    json(['share', 'mode', pageId, 'link', '--yes']);
+    const { readerPath } = json(['share', 'link', 'add', pageId, '--yes']) as {
+      readerPath: string;
+    };
+    const reader = await openReaderLink(world, door, readerPath, 'earlier-reader');
+    await expect(
+      reader.page.frameLocator('main iframe').getByText('Open it for all.', { exact: true }),
+    ).toBeVisible({ timeout: 30_000 });
+    await reader.page.getByRole('button', { name: 'More', exact: true }).click();
+    await expect(reader.page.getByRole('menuitem').first()).toBeVisible();
+    await expect(reader.page.getByRole('menuitem', { name: 'Removed blocks…' })).toHaveCount(0);
+  });
 });

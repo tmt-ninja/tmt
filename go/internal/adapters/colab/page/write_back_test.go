@@ -54,7 +54,7 @@ func (f *typist) join() {
 	check(f.t, err)
 	check(f.t, p.Admit(f.t.Context(), id(2)))
 	f.number = 0
-	f.sub, _, err = p.Join(f.t.Context(), id(2), colabmodel.NewGeneratedID(), true, 0, uint64(time.Now().UnixMilli()))
+	f.sub, _, err = p.Join(f.t.Context(), id(2), "", colabmodel.NewGeneratedID(), true, 0, uint64(time.Now().UnixMilli()))
 	check(f.t, err)
 }
 

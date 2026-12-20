@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/extstate"
 	"github.com/tmt-ninja/tmt/go/internal/sqliteopen"
@@ -22,7 +23,14 @@ import (
 // DatabaseName is the store's file in the space's folder.
 const DatabaseName = "pages.db"
 
-const schemaVersion = 1
+const schemaVersion = 2
+
+// migrations bring a store from a version, counted from 1, to the next. The
+// tables come out as schema.sql makes them.
+var migrations = []string{
+	// 2: who deleted a block or replaced a text.
+	"ALTER TABLE trash ADD COLUMN who BLOB;ALTER TABLE versions ADD COLUMN who BLOB;",
+}
 
 // FastForTests leaves out waiting for the disk. Only tests set it.
 var FastForTests bool
@@ -121,10 +129,14 @@ func (s *Store) migrate(ctx context.Context) error {
 		if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version == schemaVersion {
 			return err
 		}
-		if version != 0 {
+		change := schema
+		switch {
+		case version < 0 || version > schemaVersion:
 			return errors.New("the Colab page store was saved by a newer Colab; run tmt upgrade to open it")
+		case version > 0:
+			change = strings.Join(migrations[version-1:], "")
 		}
-		_, err := tx.ExecContext(ctx, schema+"PRAGMA user_version="+strconv.Itoa(schemaVersion))
+		_, err := tx.ExecContext(ctx, change+"PRAGMA user_version="+strconv.Itoa(schemaVersion))
 		return err
 	})
 }

@@ -18,6 +18,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
@@ -366,8 +367,9 @@ func (s *Server) publish(ctx context.Context, raw []byte) (any, error) {
 		Job     json.RawMessage `json:"signedJob"`
 		Packet  string          `json:"packet"`
 		Chain   string          `json:"chain"`
+		Agent   string          `json:"agent"`
 	}
-	if strict(raw, &req) != nil || req.Version != 2 || req.Action != "write" {
+	if strict(raw, &req) != nil || req.Version != 2 || req.Action != "write" || req.Agent != "" && !colabschema.ValidMetaValue("publisherAgent", req.Agent) {
 		return nil, colabstore.ErrInvalid
 	}
 	job, err := colabmodel.ParseJob(req.Job)
@@ -388,6 +390,13 @@ func (s *Server) publish(ctx context.Context, raw []byte) (any, error) {
 	defer s.writer.Unlock()
 	s.hub.Lock()
 	defer s.hub.Unlock()
+	named := req.Agent != "" && s.owner.Pages != nil
+	if named {
+		// The page store takes what came before on its own, without this name.
+		if _, err = s.owner.Read(ctx, m.PageID); err != nil {
+			return nil, err
+		}
+	}
 	base, err := s.owner.Store.Snapshot(ctx, s.owner.Key, m.PageID)
 	if err != nil {
 		return nil, err
@@ -412,10 +421,29 @@ func (s *Server) publish(ctx context.Context, raw []byte) (any, error) {
 		return nil, err
 	}
 	if accepted == colabstore.New && out.Status == "committed" {
+		if named {
+			s.nameEdit(ctx, base, req.Agent)
+		}
 		s.announceUpdates(ctx, m, updates, base.Devices[s.local.ID])
 		s.combineOwnTail(ctx, m.PageID)
 	}
 	return object{"outcome": json.RawMessage(data), "revision": out.Revision}, nil
+}
+
+// nameEdit tells the page store whose edit it follows next. Without a name it
+// follows just the same.
+func (s *Server) nameEdit(ctx context.Context, base *colabstore.PageSnapshot, agent string) {
+	from, err := base.ContentRevision()
+	if err != nil {
+		return
+	}
+	now, err := s.owner.Store.Snapshot(ctx, s.owner.Key, base.Authority.Page)
+	if err != nil {
+		return
+	}
+	if to, err := now.ContentRevision(); err == nil {
+		s.owner.Pages.Edited(base.Authority.Page, from, to, pagestore.Who{Name: agent, Agent: true})
+	}
 }
 
 var ErrUnavailable = errors.New("Colab serve is unavailable")

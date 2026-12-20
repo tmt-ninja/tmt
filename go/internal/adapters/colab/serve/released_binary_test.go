@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"database/sql"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -22,8 +23,8 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
-	releases "github.com/tmt-ninja/tmt/go/internal/adapters/release"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
@@ -301,23 +302,47 @@ func (f *fixture) halt(t *testing.T) {
 	}
 }
 
-// firstWriteBack is the first release that has the page store (#8296).
-const firstWriteBack = "0.1.0-alpha.695"
-
-// writesBack tells by a build's version whether it knows the page store.
-func writesBack(t *testing.T, root, program string) bool {
+// writesBack tells whether a build can write back text that only this build's
+// page store has: one of its own has the same tables.
+func writesBack(t *testing.T, program string) bool {
 	t.Helper()
-	version := strings.TrimSpace(strings.TrimPrefix(string(released(t, program, root, "--version")), "colab "))
-	build, err := releases.ParseSemanticVersion(version)
+	root, err := os.MkdirTemp("/tmp", "cs-")
 	must(t, err)
-	first, err := releases.ParseSemanticVersion(firstWriteBack)
+	t.Cleanup(func() { must(t, colabpages.RemoveAll(root)) })
+	_, stop := releasedServe(t, program, root) // it makes the space
+	stop()
+	cmd := exec.CommandContext(t.Context(), program, "settings", "page-store", "on", "--json")
+	cmd.Env = releasedEnvironment(t, root)
+	if _, err = clitest.CombinedOutput(cmd); err != nil {
+		return false // it cannot be turned on there
+	}
+	_, stop = releasedServe(t, program, root)
+	stop()
+	own := t.TempDir()
+	for _, name := range []string{"colab", "keys"} {
+		must(t, os.Mkdir(filepath.Join(own, name), 0o700))
+	}
+	store, err := pagestore.Open(t.Context(), own, "space", pagestore.KeyFile{Path: filepath.Join(own, "keys", "own.key")})
 	must(t, err)
-	return build.Compare(first) >= 0
+	must(t, store.Close())
+	return tablesOf(t, root) == tablesOf(t, own)
+}
+
+// tablesOf is the version of a page store, from the head of its file.
+func tablesOf(t *testing.T, root string) uint32 {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(root, "colab", pagestore.DatabaseName))
+	must(t, err)
+	if version := binary.BigEndian.Uint32(raw[60:]); version > 0 {
+		return version
+	}
+	t.Fatal("the page store has no version yet")
+	return 0
 }
 
 // A space goes back to the released build after a normal stop. After a crash
-// the serve of a release that knows the page store writes the newest text back
-// itself. One from before refuses the space until a newer build has done that.
+// the serve of a release with the same page store writes the newest text back
+// itself. Any other refuses the space until a newer build has done that.
 func TestTheReleasedBuildNeverShowsOlderText(t *testing.T) {
 	program := releasedBinary(t)
 	f := typedFixture(t)
@@ -333,7 +358,7 @@ func TestTheReleasedBuildNeverShowsOlderText(t *testing.T) {
 	}
 	crashed := f.crashed(t)
 	out, err := list(crashed)
-	if writesBack(t, f.root, program) {
+	if writesBack(t, program) {
 		// alpha.695 cannot end the write-ahead log of space.db while its command
 		// reads the file. The command then says that the file is in use.
 		if err == nil != strings.Contains(out, "Typed. Start.") || err != nil && !strings.Contains(out, "database is locked") {
@@ -344,7 +369,7 @@ func TestTheReleasedBuildNeverShowsOlderText(t *testing.T) {
 		if out, err = list(crashed); err != nil || !strings.Contains(out, "Typed. Start.") {
 			t.Fatal(out, err)
 		}
-	} else if err == nil || !strings.Contains(out, "saved by a newer Colab") || strings.Contains(out, "Start.") {
+	} else if err == nil || !strings.Contains(out, "saved by a newer Colab") && !strings.Contains(out, "database is locked") || strings.Contains(out, "Start.") {
 		t.Fatal(out, err)
 	}
 	exe, err := os.Executable()
@@ -506,7 +531,7 @@ func TestGoingBackToTheReleasedBuildAndForward(t *testing.T) {
 		}
 	}
 
-	if !writesBack(t, root, program) {
+	if !writesBack(t, program) {
 		s, err := openOwner(t.Context(), crashed, exe, false)
 		must(t, err)
 		must(t, s.release())

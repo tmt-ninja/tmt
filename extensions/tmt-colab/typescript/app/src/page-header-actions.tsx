@@ -22,6 +22,7 @@ import {
   CircleDot,
   ListTree,
   PencilLine,
+  Trash2,
 } from 'lucide-react';
 import { getThemeChoice, setThemeChoice, subscribeTheme, type ThemeChoice } from './theme.js';
 import { text } from './strings.js';
@@ -84,6 +85,7 @@ export function PageHeaderActions({
   subpageCount,
   onConvert,
   onRevert,
+  onRemovedBlocks,
   showSource = true,
   pin,
   creatorLabel,
@@ -111,6 +113,8 @@ export function PageHeaderActions({
   subpageCount?: number;
   onConvert?(): void;
   onRevert?(): void;
+  /** The page keeps its deleted blocks for a while (#8101). */
+  onRemovedBlocks?(): void;
   showSource?: boolean;
   pin?: PagePinState;
   creatorLabel?: string;
@@ -182,6 +186,7 @@ export function PageHeaderActions({
     ...(showSource ? [{ key: 'source', label: text.source }] : []),
     ...(onConvert ? [{ key: 'convert', label: text.convertStructured }] : []),
     ...(onRevert ? [{ key: 'revert', label: text.revertStructured }] : []),
+    ...(onRemovedBlocks ? [{ key: 'removed-blocks', label: text.removedBlocks }] : []),
     ...(!readOnly ? [{ key: 'export', label: text.export, disabled: !canExport }] : []),
     { key: 'manage', label: text.managePage, disabled: !canManage, separated: true },
     ...(canArchive ? [{ key: 'archive', label: text.pageList.archiveItem, separated: true }] : []),
@@ -286,6 +291,9 @@ export function PageHeaderActions({
         ...(onRevert
           ? [{ key: 'revert', label: text.revertStructured, leadingIcon: <Code2 /> }]
           : []),
+        ...(onRemovedBlocks
+          ? [{ key: 'removed-blocks', label: text.removedBlocks, leadingIcon: <Trash2 /> }]
+          : []),
         ...(!readOnly
           ? [{ key: 'export', label: text.export, leadingIcon: <Download />, disabled: !canExport }]
           : []),
@@ -322,6 +330,7 @@ export function PageHeaderActions({
       else if (key === 'share') onSelect('manage');
       else if (key === 'convert') onConvert?.();
       else if (key === 'revert') onRevert?.();
+      else if (key === 'removed-blocks') onRemovedBlocks?.();
       else if (key === 'projects') onSelect('projects');
       else if (key === 'pin') onSelect('pin');
       else if (

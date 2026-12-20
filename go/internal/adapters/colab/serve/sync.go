@@ -69,6 +69,8 @@ type frame struct {
 	Fresh      bool            `json:"fresh"`
 	From       string          `json:"from"`
 	Change     json.RawMessage `json:"change"`
+	Number     string          `json:"number"`
+	Block      string          `json:"block"`
 	// batch is the admitted request of a subpage.createBatch, never read from a frame.
 	batch *colabstore.Batch
 }
@@ -81,7 +83,7 @@ var required = map[string]string{
 	"hello":    "device membershipRevision cursors", "subscribe": "cursors", "ack": "cursors",
 	"append": "streamId seq envelopeHash envelope", "chunk": "objectId envelopeHash index count bytes",
 	"save": "operationId baseSha256 sourceSha256 source", "savestatus": "operationId", "awareness": "device data",
-	"page-join": "writer fresh from", "page-change": "change",
+	"page-join": "writer fresh from", "page-change": "change", "page-earlier": "number block",
 }
 
 func parseFrame(raw []byte) (frame, error) {
@@ -531,6 +533,8 @@ func (p *peer) handle(ctx context.Context, f frame) error {
 		return p.joinPage(ctx, f)
 	case "page-change":
 		return p.changePage(ctx, f)
+	case "page-earlier":
+		return p.earlierContent(ctx, f)
 	case "metadata", "blocks", "work":
 		edit, err := structuredEdit(f)
 		if err != nil {

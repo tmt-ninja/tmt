@@ -17,8 +17,8 @@ import (
 )
 
 // ForTests turns the page store on and gets everything that goes wrong in it.
-// Only tests set it, and archtest holds that. It becomes an owner's setting
-// once a backup can name the store's key.
+// Only tests set it, and archtest holds that. An owner turns it on in the
+// settings.
 var ForTests func(error)
 
 // ErrDiffers reports a page that the two stores do not hold alike.
@@ -232,7 +232,7 @@ var errAhead = errors.New("the page store is ahead")
 func create(ctx context.Context, store *pagestore.Store, id string, page colabschema.PageState, now uint64) error {
 	empty := state{sizes: map[string]int{}}
 	result := colabschema.ReplaceContent(empty.PageState, nil, page)
-	_, step, err := empty.step(colabschema.AppliedChange{Revision: 1}, result, nil, nil, "", now)
+	_, step, err := empty.step(colabschema.AppliedChange{Revision: 1}, result, nil, nil, maker{}, now)
 	if err != nil {
 		return err
 	}
@@ -261,7 +261,7 @@ func (p *Page) follow(ctx context.Context, want colabschema.PageState, revision 
 	result := colabschema.ReplaceContent(p.now.PageState, blocks, want)
 	applied := colabschema.AppliedChange{Revision: p.now.revision + 1, Ops: result.Ops}
 	// space.db does not say who typed, so each earlier text is kept.
-	next, step, err := p.now.step(applied, result, rows, blocks, "", now)
+	next, step, err := p.now.step(applied, result, rows, blocks, maker{who: p.edited.by(p.content, revision)}, now)
 	if err != nil {
 		return want, err
 	}
@@ -326,6 +326,33 @@ func (s *Set) Unwritten(ctx context.Context, id string, now time.Time) (*colabsc
 		return nil, 0, err
 	}
 	return &have, p.now.revision, nil
+}
+
+// edited is the last edit of space.db whose maker is known.
+type edited struct {
+	from, to string
+	who      pagestore.Who
+}
+
+func (e edited) by(from, to string) pagestore.Who {
+	if from == "" || e.from != from || e.to != to {
+		return pagestore.Who{}
+	}
+	return e.who
+}
+
+// Edited says who took a page in space.db from one content to the next, before
+// the set follows it.
+func (s *Set) Edited(id, from, to string, who pagestore.Who) {
+	s.mu.Lock()
+	p := s.pages[id]
+	s.mu.Unlock()
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.edited = edited{from, to, who}
 }
 
 // IsUnwritten reports whether this store is ahead on a page.

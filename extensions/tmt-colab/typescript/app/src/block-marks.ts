@@ -1,6 +1,6 @@
 import { textMerge } from '@tmt/colab-client';
 import type { BlockOp, TextMark } from './block-model.js';
-import { autolinks, type Mark, richFromRuns } from './blocks.js';
+import { autolinks, isFlag, type Mark, richFromRuns } from './blocks.js';
 import { inlineMarkdown, moved } from './block-markdown.js';
 
 /** One character's marks: a flag mark as `true`, a valued mark as its value. */
@@ -130,6 +130,28 @@ export function typedMarks(
       ops.push({ op: 'text', id, format: { from, to: from + added, mark, value } });
   }
   return ops;
+}
+
+/** What gives block `id` another text with its marks: `to` in place of `from`. */
+export function replaceText(
+  id: string,
+  from: { readonly text: string; readonly marks?: readonly Mark[] },
+  to: { readonly text: string; readonly marks?: readonly Mark[] },
+): BlockOp[] {
+  const end = [...to.text].length;
+  // The letters that stay keep their marks, which the other text may not have.
+  const gone = end ? new Set((from.marks ?? []).map(({ mark }) => mark)) : [];
+  return [
+    ...(from.text === to.text
+      ? []
+      : [{ op: 'text', id, set: to.text, base: from.text, overlap: 'both' } as const]),
+    ...Array.from(gone, (mark): BlockOp => ({
+      op: 'text',
+      id,
+      format: { from: 0, to: end, mark, value: isFlag(mark) ? false : null },
+    })),
+    ...markOps(id, to.marks, 0, end, 0),
+  ];
 }
 
 /** `format` ops that set `marks` on `id`, each clipped to `from..to` and moved by `by`: the marks

@@ -179,6 +179,12 @@ var ErrLinkRefused = errors.New("COLAB_LINK_REFUSED")
 
 // Edit signs an admitted content edit in the caller through Publish.
 func Edit(ctx context.Context, root, exe, id, operation string, change func(*page.View) (colabdecoder.ContentEdit, error)) (*colabstore.Outcome, error) {
+	return EditAs(ctx, root, exe, id, operation, func() string { return "" }, change)
+}
+
+// EditAs also names the agent that makes the edit. agent is called once the
+// edit is ready.
+func EditAs(ctx context.Context, root, exe, id, operation string, agent func() string, change func(*page.View) (colabdecoder.ContentEdit, error)) (*colabstore.Outcome, error) {
 	return Publish(ctx, root, exe, id, func(o *page.Owner, v *page.View, w page.Writer) (*page.Publication, error) {
 		edit, e := change(v)
 		if e != nil {
@@ -198,7 +204,11 @@ func Edit(ctx context.Context, root, exe, id, operation string, change func(*pag
 			}
 			attribute(edit.Structured, w.ID)
 		}
-		return o.PrepareContent(ctx, v, w, operation, edit)
+		p, e := o.PrepareContent(ctx, v, w, operation, edit)
+		if p != nil {
+			p.Agent = agent()
+		}
+		return p, e
 	})
 }
 
@@ -279,6 +289,13 @@ func Publish(ctx context.Context, root, exe, id string, freeze func(*page.Owner,
 			return nil, e
 		}
 		code, reply, e := Post(ctx, root, local+"page-publish", raw)
+		if e == nil && code == 400 && publication.Agent != "" {
+			// A serve from before the name refuses it, and has done nothing.
+			publication.Agent = ""
+			if raw, e = publication.LocalWrite(); e == nil {
+				code, reply, e = Post(ctx, root, local+"page-publish", raw)
+			}
+		}
 		if e != nil {
 			return nil, e
 		}

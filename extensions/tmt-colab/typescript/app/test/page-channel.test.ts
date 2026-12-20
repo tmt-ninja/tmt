@@ -330,6 +330,53 @@ describe('a page of the page store in a tab', () => {
     expect(a!.channel.page!.blocks[OTHER]).toBeUndefined();
   });
 
+  it('asks for what left the page, while a serve answers that', async () => {
+    const owner = new Owner('some text');
+    const [tab] = await open(owner, 1);
+    // This serve did not offer it.
+    expect(tab!.channel.earlier).toBeUndefined();
+    tab!.drop();
+    tab!.connected = true;
+    tab!.connect();
+    const join = tab!.up.shift()!;
+    tab!.writer = join.writer as string;
+    tab!.hear('page-joined', {
+      stored: true,
+      revision: owner.revision,
+      last: 0,
+      known: true,
+      missed: [],
+      earlier: true,
+    });
+    while (tab!.step(false));
+    const { earlier } = tab!.channel;
+    const texts = earlier!.texts(ID);
+    const removed = earlier!.removed();
+    expect(tab!.up.splice(0)).toEqual([
+      { type: 'page-earlier', number: '1', block: ID },
+      { type: 'page-earlier', number: '2', block: '' },
+    ]);
+    const gone = {
+      id: OTHER,
+      at: 5,
+      who: { name: 'Ann' },
+      block: paragraph('gone', 'W'),
+      under: 0,
+    };
+    const was = { revision: 3, at: 4, text: { s: 'was', marks: [] } };
+    tab!.hear('page-earlier', { number: '2', removed: [gone] });
+    tab!.hear('page-earlier', { number: '1', texts: [was] });
+    while (tab!.step(false));
+    expect(await removed).toEqual([gone]);
+    expect(await texts).toEqual([was]);
+    // Nobody waits for an answer that cannot come any more.
+    const late = earlier!.removed();
+    tab!.drop();
+    await expect(late).rejects.toThrow('ended');
+    await expect(earlier!.texts(ID)).rejects.toThrow('ended');
+    expect(tab!.channel.earlier).toBeUndefined();
+  });
+
   it('never loses or repeats a letter, whatever the order of events', async () => {
     let seed = 11;
     const next = (below: number) => {

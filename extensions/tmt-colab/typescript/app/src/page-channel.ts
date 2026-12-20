@@ -1,6 +1,6 @@
 import { binary, concat, decodeText, exactKeys, requireValue } from '@tmt/colab-client';
 import type { BlockOp } from './block-model.js';
-import type { BlockEntry } from './blocks.js';
+import type { BlockEntry, RichText } from './blocks.js';
 import {
   admitPage,
   applyChange,
@@ -44,6 +44,32 @@ export interface OrderedTexts {
   /** One text is edited at a time: this ends the watch before it. */
   watch(id: string, watcher: TextWatcher): void;
   watches(watcher: TextWatcher): boolean;
+}
+
+/** Who took something away, as the serve shows it. */
+export interface Who {
+  readonly name: string;
+  readonly agent?: boolean;
+}
+/** A text that a block had until `at`, when `who` changed it. */
+export interface EarlierText {
+  readonly revision: number;
+  readonly at: number;
+  readonly who?: Who;
+  readonly text: RichText;
+}
+/** A deleted block that can come back, with the `under` blocks under it. */
+export interface RemovedBlock {
+  readonly id: string;
+  readonly at: number;
+  readonly who?: Who;
+  readonly block: BlockEntry;
+  readonly under: number;
+}
+/** What left the page and can still come back, for a tab that may edit it. */
+export interface EarlierContent {
+  texts(block: string): Promise<readonly EarlierText[]>;
+  removed(): Promise<readonly RemovedBlock[]>;
 }
 
 /** What was typed into a text, exactly. */
@@ -167,7 +193,54 @@ export class PageChannel implements OrderedTexts {
   }
   #offline() {
     clearTimeout(this.#answer);
-    this.#line = this.#joining = this.#parts = undefined;
+    this.#line = this.#joining = this.#parts = this.#earlier = undefined;
+    for (const { reject } of this.#asked.values()) reject(new Error('Page connection ended'));
+    this.#asked.clear();
+  }
+
+  #asks = 0;
+  readonly #asked = new Map<
+    string,
+    { resolve(answer: Record<string, unknown>): void; reject(error: Error): void }
+  >();
+  #earlier?: EarlierContent;
+  /** Nothing for a link reader, or while a serve from before this answers. */
+  get earlier(): EarlierContent | undefined {
+    return this.#earlier;
+  }
+  #ask(block: string): Promise<Record<string, unknown>> {
+    return new Promise((resolve, reject) => {
+      const number = String(++this.#asks);
+      this.#asked.set(number, { resolve, reject });
+      this.#line!.send('page-earlier', { number, block });
+    });
+  }
+  #offerEarlier(): EarlierContent {
+    const line = this.#line;
+    const ask = async (block: string, key: string) => {
+      if (this.#line !== line) throw new Error('Page connection ended');
+      const list = (await this.#ask(block))[key];
+      requireValue(Array.isArray(list));
+      for (const { at, who } of list as { at: unknown; who?: Who }[])
+        requireValue(
+          Number.isSafeInteger(at) && (who === undefined || typeof who.name === 'string'),
+        );
+      return list as unknown[];
+    };
+    return {
+      texts: async (block) => {
+        const list = (await ask(block, 'texts')) as EarlierText[];
+        for (const { text } of list)
+          requireValue(typeof text?.s === 'string' && Array.isArray(text.marks));
+        return list;
+      },
+      removed: async () => {
+        const list = (await ask('', 'removed')) as RemovedBlock[];
+        for (const { id, block } of list)
+          requireValue(typeof id === 'string' && typeof block?.type === 'string');
+        return list;
+      },
+    };
   }
 
   /** One of this channel's messages. */
@@ -181,6 +254,14 @@ export class PageChannel implements OrderedTexts {
     exactKeys(frame, [...envelope, 'index', 'count', 'bytes']);
     const whole = this.#whole(frame);
     if (!whole) return;
+    if (frame.type === 'page-earlier') {
+      const answer = whole as Record<string, unknown>;
+      const asked = this.#asked.get(answer.number as string);
+      requireValue(asked !== undefined);
+      this.#asked.delete(answer.number as string);
+      asked.resolve(answer);
+      return;
+    }
     if (frame.type === 'page-joined') this.#joined(whole as Record<string, unknown>);
     else {
       this.#take(whole as AppliedChange);
@@ -236,6 +317,7 @@ export class PageChannel implements OrderedTexts {
       return;
     }
     this.#line = line;
+    if (joined.earlier === true) this.#earlier = this.#offerEarlier();
     this.#fresh = false;
     const last = (joined.last as number | undefined) ?? 0;
     const sent = this.#sent;

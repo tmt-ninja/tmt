@@ -1484,6 +1484,10 @@ export class Live implements PageBinding {
     }
   }
 
+  get earlier() {
+    return this.texts.earlier;
+  }
+
   blocksFit(ops: readonly BlockOp[]) {
     return blockFrameFits(
       { space: this.bootstrap.space, page: this.page.pageId, epoch: this.page.epoch },

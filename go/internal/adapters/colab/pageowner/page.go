@@ -1,6 +1,6 @@
 // Package pageowner holds each page of blocks in one place, which alone
 // changes it: in order, stored before anyone hears of it. See "The page store"
-// in colab-v1.md. Only tests turn it on so far (#8101).
+// in colab-v1.md.
 package pageowner
 
 import (
@@ -56,6 +56,7 @@ type Page struct {
 	unwritten   bool
 	content     string
 	first, last time.Time // the unwritten changes
+	edited      edited
 }
 
 // Space is space.db as a page's owner needs it.
@@ -85,11 +86,11 @@ type kept struct {
 }
 
 // Sub is a tab's connection. It gets every change after the revision it joined
-// at. Out closes when the connection ends.
+// at. Out closes when the connection ends. Name is the device's, to show.
 type Sub struct {
-	Device, Writer string
-	Out            chan colabschema.AppliedChange
-	left           bool
+	Device, Name, Writer string
+	Out                  chan colabschema.AppliedChange
+	left                 bool
 }
 
 // Joined is what a tab gets at one moment: what it missed, or the whole page
@@ -331,7 +332,7 @@ func (p *Page) prepare(s state, w *waiting, save func()) (state, *pagestore.Step
 		return s, nil, err
 	}
 	w.out = colabschema.AppliedChange{Revision: s.revision + 1, Writer: name, Number: c.Number, Ops: result.Ops}
-	after, step, err := s.step(w.out, result, trash, blocks, w.from.Device, w.at)
+	after, step, err := s.step(w.out, result, trash, blocks, maker{w.from.Device, pagestore.Who{Name: w.from.Name}}, w.at)
 	if err != nil {
 		return s, nil, err
 	}
@@ -388,9 +389,15 @@ func trashed(rows map[string]*pagestore.Trashed) (object, error) {
 	return blocks, nil
 }
 
+// maker made a change: a device that typed it, if that is known, and its name.
+type maker struct {
+	device string
+	who    pagestore.Who
+}
+
 // step is what a result stores, and the state after it. The result was made
 // with the rows in trash, which off has as blocks.
-func (s state) step(applied colabschema.AppliedChange, r colabschema.PageResult, trash map[string]*pagestore.Trashed, off object, person string, at uint64) (state, *pagestore.Step, error) {
+func (s state) step(applied colabschema.AppliedChange, r colabschema.PageResult, trash map[string]*pagestore.Trashed, off object, by maker, at uint64) (state, *pagestore.Step, error) {
 	next := s
 	next.revision, next.PageState, next.sizes = applied.Revision, r.Page, maps.Clone(s.sizes)
 	step := &pagestore.Step{Parts: map[string][]byte{}, Trash: map[string]*pagestore.Trashed{}}
@@ -429,14 +436,18 @@ func (s state) step(applied colabschema.AppliedChange, r colabschema.PageResult,
 		}
 		raw, e := json.Marshal(r.Off[id])
 		err = errors.Join(err, e)
-		step.Trash[id] = &pagestore.Trashed{HiddenBlock: h, Value: raw}
+		t := &pagestore.Trashed{HiddenBlock: h, Value: raw, Who: by.who}
+		if old := trash[id]; old != nil && old.HiddenBlock == h { // only its text changed
+			t.Who = old.Who
+		}
+		step.Trash[id] = t
 	}
 	for _, id := range slices.Sorted(maps.Keys(r.Replaced)) {
 		raw, e := json.Marshal(r.Replaced[id])
 		err = errors.Join(err, e)
-		v := pagestore.Version{ID: id, Value: raw}
+		v := pagestore.Version{ID: id, Value: raw, Who: by.who}
 		if r.Typed[id] {
-			v.Person = person
+			v.Person = by.device
 		}
 		step.Versions = append(step.Versions, v)
 	}
@@ -521,7 +532,7 @@ func (p *Page) Watch(from uint64) (*Sub, Joined) {
 // Join opens a writer's connection at a revision it has, or 0, and ends its
 // former one. fresh says that the writer was never here: any other unknown one
 // was forgotten, and has to go on under a new name.
-func (p *Page) Join(ctx context.Context, device, writer string, fresh bool, from, now uint64) (*Sub, Joined, error) {
+func (p *Page) Join(ctx context.Context, device, name, writer string, fresh bool, from, now uint64) (*Sub, Joined, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	last, known := p.now.writers[writer]
@@ -542,7 +553,7 @@ func (p *Page) Join(ctx context.Context, device, writer string, fresh bool, from
 			p.drop(s)
 		}
 	}
-	s, j := p.enter(&Sub{Device: device, Writer: writer}, from)
+	s, j := p.enter(&Sub{Device: device, Name: name, Writer: writer}, from)
 	j.Last, j.Known = last.Number, known
 	return s, j, nil
 }

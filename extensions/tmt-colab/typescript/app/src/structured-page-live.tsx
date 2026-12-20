@@ -24,6 +24,7 @@ import { resendStale, SaveHeld, SaveKept } from './save.js';
 import type { PageBinding } from './transport.js';
 import { heldText, useBlockEditing } from './use-block-editing.js';
 import { useAgentDirectory } from './agent-directory.js';
+import { EarlierTextDialog, RemovedBlocksDialog } from './earlier-content.js';
 import { topicCodes } from './topics.js';
 import type { MentionPages } from './mention-pages.js';
 
@@ -86,6 +87,8 @@ export function LiveStructuredPage({
   annotations,
   onOpenAnnotation,
   onDrawn,
+  removedOpen = false,
+  onCloseRemoved,
 }: {
   pageId?: string;
   blockDrafts?: BlockDraftStore;
@@ -130,6 +133,9 @@ export function LiveStructuredPage({
   /** The page as this tab draws it, its own changes on their way included (#6687): what the page
    * counts its sections from, so a checked to-do shows in the outline at once. */
   onDrawn?(blocks: readonly BlockRecord[] | undefined): void;
+  /** The page menu opened its deleted blocks (#8101). */
+  removedOpen?: boolean;
+  onCloseRemoved?(): void;
 }) {
   const hash = useRouterState({ select: (state) => state.location.hash });
   // A link from another page names its block as the route's anchor (#6749); one on this page, as
@@ -153,6 +159,7 @@ export function LiveStructuredPage({
   const write: BlockWrite | undefined = useMemo(() => binding?.blocks?.bind(binding), [binding]);
   const pageFiles = write ? binding?.files : undefined;
   const editable = !!write || held;
+  const earlier = write ? binding?.earlier : undefined;
   // One draft session per page, across a reconnect and an archive (#6795, #6820): what was typed
   // stays one draft until the page admits it or the person chooses, so a restore never offers the
   // same text twice. It is used only while the page takes edits.
@@ -312,6 +319,9 @@ export function LiveStructuredPage({
     turnedIntoQuestion,
     topicAsk,
     answerTopic,
+    earlierOf,
+    closeEarlier,
+    restoreBlock,
     questionEdit,
     typed,
     flush,
@@ -360,6 +370,7 @@ export function LiveStructuredPage({
     !!onAnnotateBlock,
     onCopyBlockLink,
     binding?.texts,
+    !!earlier,
   );
   settled.current = settle;
   useBlocker({
@@ -484,7 +495,8 @@ export function LiveStructuredPage({
     onSettle?.(settle);
     return () => onSettle?.(undefined);
   }, [onSettle, settle]);
-  return (
+  const earlierBlock = earlierOf === undefined ? undefined : tree.get(earlierOf);
+  const page = (
     <StructuredPage
       anchorBlock={anchor.startsWith('block-') ? anchor.slice(6) : anchor}
       tree={tree}
@@ -580,10 +592,26 @@ export function LiveStructuredPage({
       onDownloadFile={onDownloadFile}
       blockPageHref={blockPageHref}
       canCopyBlockLink={canCopyBlockLink}
+      hasEarlier={!!earlier}
       mention={mention}
       onPickMention={pickMention}
       onHoverMention={hoverMention}
       readonly={!editable}
     />
+  );
+  return (
+    <>
+      {page}
+      {earlier && earlierBlock && (
+        <EarlierTextDialog block={earlierBlock} source={earlier} onClose={closeEarlier} />
+      )}
+      {earlier && removedOpen && (
+        <RemovedBlocksDialog
+          source={earlier}
+          onRestore={restoreBlock}
+          onClose={() => onCloseRemoved?.()}
+        />
+      )}
+    </>
   );
 }

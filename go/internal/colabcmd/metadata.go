@@ -43,7 +43,7 @@ func (c *command) structured(ctx context.Context, id, revision, kind, action str
 const saveRetries = 3
 
 func (c *command) structuredOnce(ctx context.Context, id, operation, revision, kind, action string, body object, blocksReceipt **colabschema.BlockReceipt) (*colabstore.Outcome, error) {
-	return serve.Edit(ctx, c.root, c.exe, id, operation, func(v *page.View) (colabdecoder.ContentEdit, error) {
+	return serve.EditAs(ctx, c.root, c.exe, id, operation, func() string { return c.editor(kind) }, func(v *page.View) (colabdecoder.ContentEdit, error) {
 		if revision != "" && v.Revision != revision {
 			return colabdecoder.ContentEdit{}, colabstore.ErrConflict
 		}
@@ -56,6 +56,18 @@ func (c *command) structuredOnce(ctx context.Context, id, operation, revision, k
 		}
 		return colabdecoder.ContentEdit{Structured: object{"kind": kind, "action": action, "body": body}, Receipt: *blocksReceipt}, nil
 	})
+}
+
+// editor names the agent that runs a block command, for the page store. Nobody
+// else asks, and looking it up takes a process.
+func (c *command) editor(kind string) string {
+	if since, _ := c.pageStore(); kind != "blocks" || since == 0 {
+		return ""
+	}
+	if name := serve.PublisherLabel(c.core, c.stop.Load); name != nil {
+		return *name
+	}
+	return ""
 }
 
 func (c *command) structuredReceipt(id, operation string, out *colabstore.Outcome, blocksReceipt *colabschema.BlockReceipt, receipt object) error {

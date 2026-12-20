@@ -151,7 +151,7 @@ func newWorld(t testing.TB, seed int64, tabs int) *world {
 }
 
 func (w *world) join(e *tabEnd) {
-	sub, joined, err := w.page.Join(context.Background(), e.device, e.Writer, !e.Met, e.Revision, w.at)
+	sub, joined, err := w.page.Join(context.Background(), e.device, "", e.Writer, !e.Met, e.Revision, w.at)
 	must(w.t, err)
 	e.sub = sub
 	if joined.Page != nil && e.Revision > 0 {
@@ -475,7 +475,7 @@ func fewChanges(t *testing.T, n int) {
 
 func joinTab(t *testing.T, p *Page, device string, b *tab) *Sub {
 	t.Helper()
-	sub, joined, err := p.Join(t.Context(), device, b.Writer, !b.Met, b.Revision, start)
+	sub, joined, err := p.Join(t.Context(), device, "", b.Writer, !b.Met, b.Revision, start)
 	must(t, err)
 	must(t, b.rejoin(joined, b.Writer+"'"))
 	if !b.Met {
@@ -524,7 +524,7 @@ func TestTwoTabsOfOneDeviceBothKeepTheirFirstChange(t *testing.T) {
 	if _, err := page.Change(t.Context(), subA, other, attribution(start)); !errors.Is(err, ErrOther) {
 		t.Fatal(err)
 	}
-	if _, _, err := page.Join(t.Context(), "phone", "a", false, 1, start); !errors.Is(err, ErrDenied) {
+	if _, _, err := page.Join(t.Context(), "phone", "", "a", false, 1, start); !errors.Is(err, ErrDenied) {
 		t.Fatal("a writer moved to another device", err)
 	}
 }
@@ -655,7 +655,7 @@ func TestARemovedDeviceIsCutOff(t *testing.T) {
 		if _, err := page.Change(t.Context(), sub, c, attribution(start)); !errors.Is(err, ErrClosed) {
 			t.Fatal("a removed device wrote", err)
 		}
-		if _, _, err := page.Join(t.Context(), "b", "b", false, 1, start); !errors.Is(err, ErrDenied) {
+		if _, _, err := page.Join(t.Context(), "b", "", "b", false, 1, start); !errors.Is(err, ErrDenied) {
 			t.Fatal("a removed device came back", err)
 		}
 		page = reopen(t, store)
@@ -670,7 +670,7 @@ func TestWaitingChangesShareOneSave(t *testing.T) {
 	results := make(chan error, people)
 	var subs []*Sub
 	for n := range people {
-		sub, _, err := page.Join(t.Context(), "a", fmt.Sprint("w", n), true, 0, start)
+		sub, _, err := page.Join(t.Context(), "a", "", fmt.Sprint("w", n), true, 0, start)
 		must(t, err)
 		subs = append(subs, sub)
 	}
@@ -735,7 +735,7 @@ func TestDeletedAndReplacedTextComesBackForSevenDays(t *testing.T) {
 	blocks[blockID(11)] = paragraph("V", "Inside")
 	blocks[blockID(11)].(object)["parent"] = blockID(10)
 	store, page := newPage(t, blocks, "a")
-	sub, _, err := page.Join(t.Context(), "a", "a", true, 0, start)
+	sub, _, err := page.Join(t.Context(), "a", "", "a", true, 0, start)
 	must(t, err)
 	before, _ := page.View()
 
@@ -746,7 +746,7 @@ func TestDeletedAndReplacedTextComesBackForSevenDays(t *testing.T) {
 		t.Fatal("the card and its block did not leave", len(view.Blocks), page.page.Left)
 	}
 	page = reopen(t, store)
-	if sub, _, err = page.Join(t.Context(), "a", "a", false, 0, start); err != nil {
+	if sub, _, err = page.Join(t.Context(), "a", "", "a", false, 0, start); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = change(t, page, sub, start+7*day+1, edit(object{"op": "restore", "id": blockID(10)})); err == nil {
@@ -788,7 +788,7 @@ func TestDeletedBlocksCountInTheLimits(t *testing.T) {
 		blocks[blockID(n)] = b
 	}
 	_, page := newPage(t, blocks, "a")
-	sub, _, err := page.Join(t.Context(), "a", "a", true, 0, start)
+	sub, _, err := page.Join(t.Context(), "a", "", "a", true, 0, start)
 	must(t, err)
 	insert := func(n int, text string) error {
 		_, err := change(t, page, sub, start, edit(object{"op": "insert", "id": blockID(n), "type": "paragraph", "text": text}))
@@ -824,7 +824,7 @@ func TestWaitingChangesCountInTheLimits(t *testing.T) {
 	}
 	var all []*waiting
 	for n, ops := range [][]op{{edit(object{"op": "delete", "id": blockID(0)})}, grow(1, 11), grow(11, 51)} {
-		sub, _, err := page.Join(t.Context(), "a", fmt.Sprint(n), true, 0, start)
+		sub, _, err := page.Join(t.Context(), "a", "", fmt.Sprint(n), true, 0, start)
 		must(t, err)
 		all = append(all, &waiting{ctx: t.Context(), from: sub, change: colabschema.PageChange{Number: 1, Base: 1, Ops: ops}, attribution: attribution(start), at: start})
 	}
@@ -838,9 +838,9 @@ func TestWaitingChangesCountInTheLimits(t *testing.T) {
 func TestAChangeThatIsTooOldIsRefused(t *testing.T) {
 	fewChanges(t, 2)
 	_, page := newPage(t, fourBlocks(), "a", "b")
-	a, _, err := page.Join(t.Context(), "a", "a", true, 0, start)
+	a, _, err := page.Join(t.Context(), "a", "", "a", true, 0, start)
 	must(t, err)
-	b, _, err := page.Join(t.Context(), "b", "b", true, 0, start)
+	b, _, err := page.Join(t.Context(), "b", "", "b", true, 0, start)
 	must(t, err)
 	for range 3 {
 		_, err = change(t, page, b, start, typed(blockID(0), step{Insert: "b"}))
@@ -888,7 +888,7 @@ func typists(root, round string) {
 	die(err)
 	var out sync.Mutex
 	for person := range 4 {
-		sub, j, err := page.Join(ctx, "a", fmt.Sprint(round, "-", person), true, 0, start)
+		sub, j, err := page.Join(ctx, "a", "", fmt.Sprint(round, "-", person), true, 0, start)
 		die(err)
 		go func() {
 			for range sub.Out {

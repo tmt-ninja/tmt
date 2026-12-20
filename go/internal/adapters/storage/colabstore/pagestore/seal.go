@@ -59,3 +59,25 @@ func (k *keys) hash(plain []byte) []byte {
 	h.Write(plain)
 	return h.Sum(nil)
 }
+
+// sealWho seals a name for its row, or stores none.
+func (k *keys) sealWho(w Who, at ...any) any {
+	if w.Name == "" {
+		return nil
+	}
+	raw, err := json.Marshal(w)
+	if err != nil {
+		panic(err) // a string and a bool
+	}
+	return k.seal(raw, append([]any{"who"}, at...)...)
+}
+
+func (k *keys) openWho(raw []byte, at ...any) (w Who, err error) {
+	if raw == nil {
+		return w, nil
+	}
+	if raw, err = k.open(raw, append([]any{"who"}, at...)...); err == nil {
+		err = json.Unmarshal(raw, &w)
+	}
+	return w, err
+}

@@ -82,7 +82,7 @@ opens the Manage dialog), Remote (the submenu above), Projects… (when the view
 projects; opens the picker below), Pin to top / Unpin (below 640px, once the owner list confirms a
 non-archived page the viewer can write), Agent status (writers only; the read-only presence
 observations return focus to More on close), Files (count; while the page holds a file or the viewer can add
-one), Source, Export page, a rule, then Manage page, Theme: Light/Dark/System and About this page.
+one), Source, Removed blocks… (a page of the page store, for who can write it), Export page, a rule, then Manage page, Theme: Light/Dark/System and About this page.
 Every Colab page route (an open page, its opening frame, a shell page) uses the
 [shared flat bar surface](../../../../design/browser-ui/README.md#shared-top-bar), at rest and
 scrolled; Work and section routes keep the standard bar. On a page route the bar reserves no background and no rule, content passes under the bare

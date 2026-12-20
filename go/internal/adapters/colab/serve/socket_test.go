@@ -1067,12 +1067,12 @@ func TestCatchupCreditRequiresAnAdmittedAck(t *testing.T) {
 	if result := receive(t, writer, "workresult"); result["state"] != "committed" {
 		t.Fatal(result)
 	}
-	got := 0
+	var snapshot []byte
 	for more := true; more; {
 		f.send(t, stalled, "ack", object{"cursors": []any{}})
 		out := receive(t, stalled, "catchup")
 		more = out["more"] == true
-		got++
+		snapshot = append(snapshot, wire(t, out)...)
 	}
 	for range 7 {
 		f.send(t, stalled, "ack", object{"cursors": []any{}})
@@ -1081,7 +1081,15 @@ func TestCatchupCreditRequiresAnAdmittedAck(t *testing.T) {
 	reopened := f.dial(t, 4)
 	all := f.hello(t, reopened, 4)
 	if len(all) != 10 || all[9]["envelopeHash"] != written["envelopeHash"] {
-		t.Fatal("incomplete catchup", got, len(all), written["envelopeHash"])
+		t.Fatal("incomplete catchup", len(all), written["envelopeHash"])
+	}
+	// It comes once: not in the snapshot too, and not again before the next write.
+	if strings.Contains(string(snapshot), written["envelopeHash"].(string)) {
+		t.Fatal("the snapshot has what was written after it")
+	}
+	f.send(t, writer, "work", object{"operationId": id(88), "action": "summary.set", "body": object{"line1": "Done", "line2": "Review"}})
+	if next := receive(t, stalled, "broadcast"); next["envelopeHash"] == written["envelopeHash"] {
+		t.Fatal("told twice")
 	}
 }
 

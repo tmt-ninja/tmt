@@ -185,6 +185,8 @@ export interface PageBinding {
   blocksFit?(ops: readonly BlockOp[]): boolean;
   /** The exact text of the blocks, on a page of the page store (#8101). */
   readonly texts?: import('./page-channel.js').OrderedTexts;
+  /** What left a page of the page store and can come back (#8101), while this tab may ask. */
+  readonly earlier?: import('./page-channel.js').EarlierContent;
   blocks?(ops: readonly BlockOp[], attachments?: attachment.DocumentChange): Promise<BlocksOutcome>;
   /** Metadata writes belong only to the authenticated owner device, independently of Work. */
   canMetadata?(): boolean;
