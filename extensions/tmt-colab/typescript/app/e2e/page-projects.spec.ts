@@ -354,7 +354,10 @@ for (const width of [1440, 390])
       const title = app.locator('.page-mobile-title:visible');
       const height = () => title.evaluate((node) => node.getBoundingClientRect().height);
       await page.evaluate(() => document.fonts.ready.then(() => undefined));
+      const body = app.locator('iframe');
+      const bodyTop = () => body.evaluate((node) => node.getBoundingClientRect().top);
       const before = await height();
+      const top = await bodyTop();
       expect(before).toBeGreaterThan(0);
       if (process.env.COLAB_CAPTURE_DIR)
         await page.screenshot({ path: capturePath(`title-${width}-${theme}-pending.png`) });
@@ -363,6 +366,20 @@ for (const width of [1440, 390])
       if (process.env.COLAB_CAPTURE_DIR)
         await page.screenshot({ path: capturePath(`title-${width}-${theme}-ready.png`) });
       expect(await height()).toBe(before);
+      expect(await bodyTop()).toBe(top);
+
+      // The row clips its leading separator. A button can have a full bounding box but lose
+      // its left border and inset focus ring to that clip (#7757).
+      await add.focus();
+      await expect(add).toHaveCSS('outline-style', 'solid');
+      if (process.env.COLAB_CAPTURE_DIR)
+        await page.screenshot({ path: capturePath(`title-${width}-${theme}-focus.png`) });
+      expect(
+        await add.evaluate((button) => {
+          const { left, top, height } = button.getBoundingClientRect();
+          return button.contains(document.elementFromPoint(left + 0.5, top + height / 2));
+        }),
+      ).toBe(true);
     });
 
 test('leaving a page while its list read waits cancels that read', async ({ page }) => {

@@ -441,6 +441,11 @@ a.work-row-title:hover {
 .page-meta-tags {
   align-items: center;
 }
+/* Labels have no separator. When they lead the line, reserve its space outside the button
+   so the clip clears both the dashed border and the focus ring (#7757). */
+.page-meta-tags:first-child {
+  padding-inline-start: var(--page-meta-lead);
+}
 /* Constrain the picker's theme wrapper and trigger so long chips can ellipsize. */
 .page-meta-tags > [data-tmt-ui],
 .page-meta-labels {
