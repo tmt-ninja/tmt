@@ -91,7 +91,11 @@ function driverDirectory() {
     if (path.endsWith('/api/session')) step = 'session';
     else if (path === '/sdk/mount') step = 'mount';
     else {
-      if (path !== '/append' || !request.headers()['content-type']?.includes('application/json'))
+      if (
+        request.method() !== 'POST' ||
+        !path.endsWith('/append') ||
+        !request.headers()['content-type']?.includes('application/json')
+      )
         return;
       try {
         if (request.postDataJSON()?.operation !== 'agents.list') return;
