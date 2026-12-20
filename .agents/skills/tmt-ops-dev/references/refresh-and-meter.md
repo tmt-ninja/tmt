@@ -481,13 +481,9 @@ cost or text volume. `board::rate` owns evidence, `board::meter` presentation an
   alone is not measured zero. Without usable interval evidence, the meter retains its active
   window label and `–`, plus one dim `no usage reported yet` line; member cells
   also show `–`. Built-in all/leads tabs omit the named-squad summary meter.
-- Window selection: comma settings > Token window cycles configured windows;
-  `token-window` remains bindable with no default key. Both paths post the label in
-  the existing board notice, including without data or when the summary cannot fit. Whole hours use
-  `h`, so 60m displays as 1h. These paths and clicks on the painted meter group
-  persist the shared `board.token_rate.window` through the existing Config writer.
-  Explicit squad overrides still win; failed writes leave the displayed window
-  unchanged. Reload/reopen resolves config rather than a session precedence flag.
+- Settings → Range and the bindable `token-window` action (no default key) open
+  the same global picker for `board.live_window`. The summary configuration
+  `board.token_rate.window` is separate and preserves explicit squad overrides.
 - Pointer presentation: the existing frame hit collection includes the meter group
   and individual bars. Moved events repaint only on target changes; leaving,
   keyboard operation, resize and modal input clear hover. The whole group uses

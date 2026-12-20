@@ -158,7 +158,7 @@ fields, ←→ changes the value, Enter applies Auto/Off/Use default or opens an
 chooser, and Esc discards an unsubmitted edit. Auto caps use public max-hold/max-messages
 writes; Use default removes the override. A clipped focused field cannot submit. Settings
 run on the existing action lane; errors stay visible and a requested setting is never
-reported as observed. Workspace switches remain in `?` settings. No TOML is edited directly.
+reported as observed. Press `,` for workspace settings. No TOML is edited directly.
 
 The Measure view shows `Exchanges · <range>` under the tiles: the same matrix as Digest
 over the shared range, for the selected squad (or every visible agent), the busiest
@@ -465,7 +465,7 @@ check. A host with no template stays copy-only: Create becomes Copy commands and
 and, for Saved in a squad, a separately labelled add command to run after creation.
 Temporary copies only the launch line. Copy never creates an identity or membership.
 
-The `?` panel's **Bindings · z presets** row lists every admitted key, including unassigned
+The **Bindings** row in Settings (`,`) lists every admitted key, including unassigned
 keys, its effective command and winning global/host/section source. Enter edits the
 command; ←→ move the caret in the command field. ↓ reaches the Scope row below it,
 where ←→ choose the write scope; ↑ returns to the command (Tab does nothing). A masked lower-scope edit names the
@@ -506,10 +506,10 @@ host overrides, then section overrides. Compatible explicit bindings keep their
 meaning, including an explicit `f5 = "refresh"` binding. `C = "unbound"` removes the default
 binding of `C` (in `[bind]` it applies to every scope; in a host table, to that host); the footer,
 help and keycaps then show nothing for it. A key no scope binds by default gets a notice instead.
-The squad Settings sheet (the `?` panel's `Squad settings` row) lists each action's key under
+The **Squad settings** sheet (`,`, then **Squad settings**) lists each action's key under
 `keys` and changes it for you (Enter edits, `r` restores the default). In any Settings or
 Bindings edit, Esc closes the prompt and keeps its changed text for that setting: Enter on the
-same setting reopens it, its footer starts with `kept text`, and Ctrl-U clears it. Saving
+same setting reopens the draft, and Ctrl-U clears it. Saving
 drops the kept text. Saving a new key writes `[bind] NEW = "<action>"` and, when OLD was a default key, `OLD = "unbound"` (an authored OLD entry is removed); `tmt ops sq config set keys.<action> NEW` does the same.
 Whole optional hints drop when space is short; help remains available.
 Menus, completion and editors own their keys and consume close without replay.

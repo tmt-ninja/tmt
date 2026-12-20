@@ -332,8 +332,8 @@ state only, no squad data or durable preference policy.
   document and the tree paints the saved order or the lift's draft.
   Footer fitting follows `view::footer::hints` below.
   Opaque modals hide the base hints;
-  notices/error precedence remains with the existing frame owner. Theme and Token
-  window actions reuse their existing Config writers, while Auto/Side/Stack writes
+  notices/error precedence remains with the existing frame owner. Theme and Range
+  reuse their existing Config writers, while Auto/Side/Stack writes
   only workspace preferences. Reading, preview or cancelling sends nothing.
 
 ## Composition, folds and scrolling
@@ -351,8 +351,8 @@ performance measurements use the actual App/render/buffer-diff path.
 The former factory-pane composition/cache is removed with its frame route;
 CLI factory-value tests do not invoke interactive geometry.
 The factory-view picker, worker opening/save effects and overlay state are also
-removed. Workspace Settings offers Auto/Side/Stack, Theme and Token window;
-closing its menu restores the same selected target and Reader focus. Independent
+removed. Workspace Settings offers Layout, Theme and Range.
+Closing its menu restores the same selected target and Reader focus. Independent
 Config setting admission/save/reset does not expose a factory-view picker.
 Pane title-fold hit maps and per-tab fold overrides are removed; current clipped
 workspace controls and response viewport owners alone publish pointer authority.
@@ -780,7 +780,7 @@ use the shell or foreground program names only when Core supplies them.
 
 `App::context_menu` owns the context action menu for configured Menu bindings and
 `,` → Workspace settings → Actions. It adds Checklist before
-member-row admission; no selected member exposes only context actions. Workspace settings exposes Actions after layout/Theme/Token window choices. Closing that menu returns directly to the board.
+member-row admission; no selected member exposes only context actions. Closing the action menu returns to its caller, either Settings or the board.
 
 `checklist::{controller,forms,surface,load}` owns one centered square modal and its
 room chooser, independent filters, item selection, authored fields and exact

@@ -239,9 +239,11 @@ is inferred. Form/worker ownership is in [the board reference](board.md).
 
 ## Settings inspection and editing
 
-The `?` panel settings rows offer workspace layout, Motion, Live board, Range, Bindings (with z presets),
-Theme, Token window and Actions. It does not expose the former general
-configuration-inspection overlay. Bindings reuses the Settings list, editor and
+Comma opens workspace Settings. Tab switches between Settings and Help.
+`workspaceSettingEntries` owns availability and stable row IDs. Layout and Range
+open choice menus. Squad settings binds the room, shows each edit destination
+and uses the existing Find menu to jump without editing. The inline field
+requires a valid preview before saving. Bindings reuses the Settings list, editor and
 Config CAS writer for every admitted event, including unassigned keys; z presets
 share that editor. Typed global/host/exact-section locations carry a literal event
 separately, so punctuation keys never pass through a split display label. The command
@@ -277,8 +279,8 @@ file bytes, validate before publication and preserve comments/unrelated keys.
 Theme picker preview remains disposable across refresh, names masking squad
 settings and offers explicit board/squad scope. Enter saves once; failure retains
 the draft and error without retry; Esc restores saved appearance. Global choices
-never silently remove a squad override. Token window keeps the shared writer and
-scoped override semantics; CLI configuration remains available for explicit edits.
+never silently remove a squad override. Range writes the shared live window.
+The token-rate window keeps its separate scoped CLI configuration.
 
 - `config::edit` owns the shared edit policy and a disposable validated Config draft.
   `sq config set KEY VALUE` accepts layout preset, flat split panes/direction/sizes,

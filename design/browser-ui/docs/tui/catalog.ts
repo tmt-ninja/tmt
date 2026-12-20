@@ -264,18 +264,19 @@ const recordedExamples: Omit<RecordedComponent, 'source'>[] = [
     title: 'Overlay / menu',
     lead: 'Places a focused menu or reference layer above the current workspace.',
     section: 'overlays',
-    anatomy: sample('settings-menu', [7, 35]),
+    anatomy: sample('settings-menu', [11, 27]),
     parts: [
-      { name: 'Section title', row: 8, text: 'settings' },
-      { name: 'Selected choice', row: 10, text: 'Auto layout (current)' },
-      { name: 'Scroll position', row: 33, text: '1–22 of 22' },
-      { name: 'Layer keys', row: 34, text: 'Esc close' },
+      { name: 'Section title', row: 12, text: 'Settings' },
+      { name: 'Selected choice', row: 13, text: 'Layout' },
+      { name: 'Current value', row: 13, text: 'Auto' },
+      { name: 'Selection hint', row: 25, text: 'Place Talk' },
+      { name: 'Layer keys', row: 26, text: 'Esc close' },
     ],
     states: [
       {
         kind: 'focused',
         label: 'Selected settings choice',
-        sample: sample('settings-menu', [7, 35]),
+        sample: sample('settings-menu', [11, 27]),
       },
       {
         kind: 'disabled',
@@ -285,7 +286,7 @@ const recordedExamples: Omit<RecordedComponent, 'source'>[] = [
       { kind: 'narrow', label: 'Narrow settings layer', sample: narrow('settings-menu') },
       { kind: 'focused', label: 'Confirmed command actions', sample: sample('command-popover') },
     ],
-    keys: ['↑↓', 'Enter', 'Esc'],
+    keys: ['↑↓', 'Enter', 'Space', 'Tab', 'Esc'],
     roles: ['text', 'muted', 'dim', 'selection', 'accent'],
   },
   {
@@ -343,9 +344,9 @@ const recordedExamples: Omit<RecordedComponent, 'source'>[] = [
     anatomy: sample('help', [3, 35]),
     parts: [
       { name: 'Layer title', row: 4, text: 'help' },
-      { name: 'Bindings heading', row: 5, text: 'effective scoped bindings' },
-      { name: 'Effective key', row: 16, text: 'ctrl-r' },
-      { name: 'Scroll position', row: 33, text: '1–28 of 175' },
+      { name: 'Bindings heading', row: 8, text: 'effective scoped bindings' },
+      { name: 'Effective key', row: 22, text: '^R' },
+      { name: 'Scroll position', row: 33, text: '1–28 of 198' },
       { name: 'Reference navigation', row: 34, text: 'PgUp/PgDn' },
     ],
     states: [
@@ -469,7 +470,7 @@ const recordedParts: RecordedComponent[] = [
     ],
     states: [
       { kind: 'normal', label: 'End of a long list', sample: sample('dense', [9, 16]) },
-      { kind: 'focused', label: 'Menu range', sample: sample('settings-menu', [32, 35]) },
+      { kind: 'focused', label: 'Help range', sample: sample('help', [32, 35]) },
     ],
     keys: ['↑↓', 'PgUp/PgDn', 'Home/End'],
   }),
@@ -574,7 +575,7 @@ const recordedParts: RecordedComponent[] = [
   component('overlay', {
     slug: 'overlay',
     title: 'Menu and overlay',
-    source: [widget('modal'), widget('picker'), board('menu')],
+    source: [widget('modal'), widget('picker'), board('settings_entries')],
   }),
   component('text-input', {
     slug: 'text-input',

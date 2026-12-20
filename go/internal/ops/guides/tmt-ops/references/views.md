@@ -166,8 +166,8 @@ existing listing behavior is unchanged.
 
 ## Choose a board view
 
-The settings rows of the `?` panel offer Auto, Side and Stack for the workspace/conversation
-placement, alongside Actions, Theme and Token window. These per-user Ops
+Press `,` and choose **Layout** to place Talk beside the agent list (Side),
+below it (Stack) or according to terminal size (Auto). These per-user Ops
 preferences persist through Config's compare-and-set writer; stale-file refusal
 keeps current state and preserves comments and unrelated values. They change
 presentation only, not workflow state, membership, provider or sampling policy.
