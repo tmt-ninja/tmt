@@ -25,9 +25,11 @@ async function panelTheme(page: Page, chip: Locator, theme: string) {
 
 /** The page's details open from the bar's status chip (#6652): a popover, or a sheet on a phone. */
 async function openDetails(page: Page) {
-  await page
-    .locator('.tmt-ui-topbar:visible .page-bar-status, .page-mobile-title:visible .page-meta-state')
-    .click();
+  const trigger = page.locator(
+    '.tmt-ui-topbar:visible button.page-bar-status, .page-mobile-title:visible button.page-meta-state',
+  );
+  await trigger.click();
+  await expect(trigger).toHaveAttribute('aria-expanded', 'true');
   const details = page.locator('.page-status-details:visible');
   await expect(details).toBeVisible();
   return details;
@@ -733,8 +735,7 @@ test('CLI work fields and to-do numbers appear on the owner page', async () => {
       await page.evaluate(() => localStorage.removeItem('tmt:colab:outline-pin'));
       await page.setViewportSize(rest);
     });
-    for (const press of [false, true]) {
-      const action = press ? 'press' : 'aim';
+    for (const action of ['aim', 'press', 'open']) {
       await test.step(`${action} across projects and Work facts`, async () => {
         const factsPath = /\/api\/work-facts$/;
         const pagesPath = /\/api\/pages$/;
@@ -764,37 +765,58 @@ test('CLI work fields and to-do numbers appear on the owner page', async () => {
           const trigger = meta.locator('button.page-meta-state');
           await expect(trigger).toHaveAttribute('data-state', 'unknown');
           await expect(meta.locator('button.page-meta-add:disabled')).toHaveCount(1);
-          await trigger.evaluate(() => document.fonts.ready.then(() => undefined));
-          await trigger.click({ trial: true });
-          const box = (await trigger.boundingBox())!;
-          const x = box.x + box.width / 2;
-          const y = box.y + box.height / 2;
-          await page.mouse.move(x, y);
-          if (press) await page.mouse.down();
-          try {
+          const showProjects = async () => {
             releaseProjects();
             await expect(meta.locator('.page-meta-label')).toHaveText('#Colab');
-            expect(await trigger.boundingBox()).toEqual(box);
+          };
+          const showFacts = async () => {
             releaseFacts();
             await expect(trigger).toHaveAttribute('data-state', 'discussing');
             await expect(meta.getByText(/^Updated /)).toBeVisible();
-            const settled = (await trigger.boundingBox())!;
-            // New status text can change the width. The leading edge and row stay fixed.
-            expect({ x: settled.x, y: settled.y, height: settled.height }).toEqual({
-              x: box.x,
-              y: box.y,
-              height: box.height,
-            });
-            expect(
-              await trigger.evaluate(
-                (button, point) => button.contains(document.elementFromPoint(point.x, point.y)),
-                { x, y },
-              ),
-            ).toBe(true);
-          } finally {
-            if (press) await page.mouse.up();
+          };
+          if (action === 'open') {
+            // #7208: finish the click before either response. Check expansion, the body
+            // layer and the refreshed headline separately for the hosted failure report.
+            await openDetails(page);
+            const layer = page.locator('body > [data-tmt-ui-layers] .page-status-details');
+            const headline = layer.locator('.page-status-headline strong');
+            await expect(layer).toBeVisible();
+            await expect(headline).toHaveText('Status unknown');
+            await showProjects();
+            await expect(layer).toBeVisible();
+            await showFacts();
+            await expect(headline).toHaveText('Discussing');
+          } else {
+            const press = action === 'press';
+            await trigger.evaluate(() => document.fonts.ready.then(() => undefined));
+            await trigger.click({ trial: true });
+            const box = (await trigger.boundingBox())!;
+            const x = box.x + box.width / 2;
+            const y = box.y + box.height / 2;
+            await page.mouse.move(x, y);
+            if (press) await page.mouse.down();
+            try {
+              await showProjects();
+              expect(await trigger.boundingBox()).toEqual(box);
+              await showFacts();
+              const settled = (await trigger.boundingBox())!;
+              // New status text can change the width. The leading edge and row stay fixed.
+              expect({ x: settled.x, y: settled.y, height: settled.height }).toEqual({
+                x: box.x,
+                y: box.y,
+                height: box.height,
+              });
+              expect(
+                await trigger.evaluate(
+                  (button, point) => button.contains(document.elementFromPoint(point.x, point.y)),
+                  { x, y },
+                ),
+              ).toBe(true);
+            } finally {
+              if (press) await page.mouse.up();
+            }
+            if (!press) await page.mouse.click(x, y);
           }
-          if (!press) await page.mouse.click(x, y);
           const cleared = page.locator('.page-status-details:visible');
           await expect(cleared).toBeVisible();
           await expect(field(cleared, 'Priority')).toHaveText('Low');
