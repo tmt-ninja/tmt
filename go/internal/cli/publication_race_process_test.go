@@ -9,21 +9,46 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
 )
 
-func (w *cliProcessWorld) durableCounts() map[string]int64 {
-	w.t.Helper()
-	counts := map[string]int64{}
-	for key, table := range map[string]string{"identities": "identities", "bindings": "bindings", "profiles": "role_profiles"} {
-		counts[key] = w.rows("SELECT COUNT(*) AS n FROM " + table)[0]["n"].(int64)
-	}
-	return counts
+// The metadata barrier stops a command inside the three-second publication
+// context. Reopening SQLite for every count repeatedly loads the schema under
+// -race while that clock runs. Reuse connections, never a read transaction.
+type publicationObserver struct {
+	*cliProcessWorld
+	reader, writer *sql.DB
 }
 
-func (w *cliProcessWorld) pendingReservations(canonical string) int64 {
+func (w *cliProcessWorld) publicationObserver() publicationObserver {
 	w.t.Helper()
-	return w.rows(`SELECT COUNT(*) AS n FROM binding_reservations r JOIN identities i ON i.id = r.identity_id
-		WHERE i.canonical_name = '` + canonical + `'`)[0]["n"].(int64)
+	open := func(dsn string) *sql.DB {
+		db, err := sql.Open("sqlite", dsn)
+		if err != nil {
+			w.t.Fatal(err)
+		}
+		w.t.Cleanup(func() {
+			if err := db.Close(); err != nil {
+				w.t.Error(err)
+			}
+		})
+		return db
+	}
+	return publicationObserver{
+		cliProcessWorld: w,
+		reader:          open(storagetest.ReadOnlyOracleDSN(w.database)),
+		writer:          open(w.database + "?_pragma=busy_timeout(0)"),
+	}
+}
+
+func (w publicationObserver) pendingReservations(canonical string) int64 {
+	w.t.Helper()
+	var n int64
+	if err := w.reader.QueryRowContext(w.ctx, `SELECT COUNT(*) FROM binding_reservations r
+		JOIN identities i ON i.id = r.identity_id WHERE i.canonical_name = ?`, canonical).Scan(&n); err != nil {
+		w.t.Fatal(err)
+	}
+	return n
 }
 
 func (w *cliProcessWorld) identityRowNamed(canonical string) map[string]any {
@@ -41,14 +66,9 @@ func (w *cliProcessWorld) profileRow(id string) []map[string]any {
 }
 
 // writerIsLocked reports whether another process holds the write lock.
-func (w *cliProcessWorld) writerIsLocked() bool {
+func (w publicationObserver) writerIsLocked() bool {
 	w.t.Helper()
-	db, err := sql.Open("sqlite", w.database+"?_pragma=busy_timeout(0)")
-	if err != nil {
-		w.t.Fatal(err)
-	}
-	defer db.Close()
-	conn, err := db.Conn(w.ctx)
+	conn, err := w.writer.Conn(w.ctx)
 	if err != nil {
 		w.t.Fatal(err)
 	}
@@ -65,12 +85,15 @@ func (w *cliProcessWorld) writerIsLocked() bool {
 	return false
 }
 
-func requireCounts(t *testing.T, w *cliProcessWorld, want map[string]int64) {
-	t.Helper()
-	got := w.durableCounts()
+func (w publicationObserver) requireCounts(want map[string]int64) {
+	w.t.Helper()
+	got := storagetest.QueryRows(w.t, w.ctx, w.reader, `SELECT
+		(SELECT COUNT(*) FROM identities) AS identities,
+		(SELECT COUNT(*) FROM bindings) AS bindings,
+		(SELECT COUNT(*) FROM role_profiles) AS profiles`)[0]
 	for key, value := range want {
 		if got[key] != value {
-			t.Fatalf("counts %v, want %v", got, want)
+			w.t.Fatalf("counts %v, want %v", got, want)
 		}
 	}
 }
@@ -116,13 +139,14 @@ func TestPublicationRaceProcess(t *testing.T) {
 	t.Run("unpublished binding stays offline", func(t *testing.T) {
 		t.Parallel()
 		forEachCLIRuntime(t, func(t *testing.T, w *cliProcessWorld) {
+			observer := w.publicationObserver()
 			caller, self, _ := w.agentWorld(nil)
 			traced, _ := traceTmux(t, caller)
 			barrier := newMetadataBarrier(t, traced)
 			binder := traced.startHeldCLI("--json", "name", "Published")
 			barrier.entered()
-			requireCounts(t, w, map[string]int64{"identities": 1, "bindings": 0, "profiles": 0})
-			if w.pendingReservations("published") != 1 || w.writerIsLocked() {
+			observer.requireCounts(map[string]int64{"identities": 1, "bindings": 0, "profiles": 0})
+			if observer.pendingReservations("published") != 1 || observer.writerIsLocked() {
 				t.Fatal("reservation missing or writer locked during publication")
 			}
 			listed := false
@@ -130,16 +154,16 @@ func TestPublicationRaceProcess(t *testing.T) {
 				item := row.(map[string]any)
 				listed = listed || (item["name"] == "Published" && item["presence"] == "offline" && item["pane"] == nil)
 			}
-			if !listed || w.writerIsLocked() {
+			if !listed || observer.writerIsLocked() {
 				t.Fatal("unpublished identity not listed offline, or writer locked")
 			}
-			requireCounts(t, w, map[string]int64{"bindings": 0})
+			observer.requireCounts(map[string]int64{"bindings": 0})
 			barrier.release()
 			succeeded(t, binder)
-			if w.pendingReservations("published") != 0 {
+			if observer.pendingReservations("published") != 0 {
 				t.Fatal("reservation kept after publication")
 			}
-			requireCounts(t, w, map[string]int64{"identities": 1, "bindings": 1})
+			observer.requireCounts(map[string]int64{"identities": 1, "bindings": 1})
 			assertPublished(t, caller, self, "Published")
 		})
 	})
@@ -161,13 +185,14 @@ func TestPublicationRaceProcess(t *testing.T) {
 		t.Run("serializes "+step.label, func(t *testing.T) {
 			t.Parallel()
 			forEachCLIRuntime(t, func(t *testing.T, w *cliProcessWorld) {
+				observer := w.publicationObserver()
 				caller, self, base := w.agentWorld(nil)
 				peer := w.mockAgent(base, self.server, nil)
 				traced, _ := traceTmux(t, caller)
 				barrier := newMetadataBarrier(t, traced)
 				binder := traced.startHeldCLI("--json", "name", "Anchor")
 				barrier.entered()
-				if w.writerIsLocked() {
+				if observer.writerIsLocked() {
 					t.Fatal("writer locked during publication")
 				}
 				var contender *runningCLI
@@ -177,7 +202,7 @@ func TestPublicationRaceProcess(t *testing.T) {
 					if code != step.exit || field(doc, "error.code") != step.code {
 						t.Fatalf("contender exit %d %v", code, doc)
 					}
-					if w.writerIsLocked() {
+					if observer.writerIsLocked() {
 						t.Fatal("writer locked after contender refusal")
 					}
 				} else {
@@ -185,13 +210,13 @@ func TestPublicationRaceProcess(t *testing.T) {
 					// A reader can see the reservation before BEGIN IMMEDIATE
 					// succeeds. Never retry a lost anchor while waiting for both.
 					waitForPrivateFake(t, t.Context(), func() (bool, error) {
-						if n := w.pendingReservations("anchor"); n != 1 {
+						if n := observer.pendingReservations("anchor"); n != 1 {
 							t.Fatalf("anchor reservations while waiting for challenger = %d, want 1", n)
 						}
-						return w.pendingReservations("challenger") == 1 && !w.writerIsLocked(), nil
+						return observer.pendingReservations("challenger") == 1 && !observer.writerIsLocked(), nil
 					})
 				}
-				if n := w.pendingReservations("anchor"); n != 1 {
+				if n := observer.pendingReservations("anchor"); n != 1 {
 					t.Fatalf("anchor reservations before publication = %d, want 1", n)
 				}
 				barrier.release()
@@ -199,7 +224,7 @@ func TestPublicationRaceProcess(t *testing.T) {
 				if step.code == "" {
 					succeeded(t, contender)
 				}
-				requireCounts(t, w, map[string]int64{"identities": step.ids, "bindings": step.bindings})
+				observer.requireCounts(map[string]int64{"identities": step.ids, "bindings": step.bindings})
 				if w.identityRowNamed("anchor")["id"] != winner["id"] {
 					t.Fatal("the winner's identity was replaced")
 				}
@@ -217,6 +242,7 @@ func TestPublicationRaceProcess(t *testing.T) {
 	t.Run("killed post-metadata publication", func(t *testing.T) {
 		t.Parallel()
 		forEachCLIRuntime(t, func(t *testing.T, w *cliProcessWorld) {
+			observer := w.publicationObserver()
 			caller, self, _ := w.agentWorld(nil)
 			caller.jsonCommand("name", "Preserved", "-s")
 			caller.jsonCommand("role", "set", "Keep this profile")
@@ -227,7 +253,7 @@ func TestPublicationRaceProcess(t *testing.T) {
 			if len(profile) != 1 || profile[0]["content"] != "Keep this profile" {
 				t.Fatalf("profile %v", profile)
 			}
-			requireCounts(t, w, map[string]int64{"identities": 1, "bindings": 0, "profiles": 1})
+			observer.requireCounts(map[string]int64{"identities": 1, "bindings": 0, "profiles": 1})
 			traced, _ := traceTmux(t, caller)
 			barrier := newMetadataBarrierFor(t, traced, "after", "publish")
 			killed := traced.startHeldCLI("--json", "name", "Preserved")
@@ -235,7 +261,7 @@ func TestPublicationRaceProcess(t *testing.T) {
 			if !strings.Contains(w.paneMarker(self.server, self.pane), "Preserved") {
 				t.Fatal("marker not applied")
 			}
-			requireCounts(t, w, map[string]int64{"identities": 1, "bindings": 0, "profiles": 1})
+			observer.requireCounts(map[string]int64{"identities": 1, "bindings": 0, "profiles": 1})
 			if err := killed.cmd.Process.Kill(); err != nil {
 				t.Fatal(err)
 			}
@@ -248,7 +274,7 @@ func TestPublicationRaceProcess(t *testing.T) {
 			requireJSONEqual(t, "whoami", map[string]any{"code": code, "doc": doc}, map[string]any{"code": 0, "doc": map[string]any{
 				"bound": false, "pane": self.pane, "interfaceKind": "container", "sessionState": "unknown"}})
 			requireJSONEqual(t, "list", listedIdentities(t, caller), []map[string]any{offlineRow(id, "Preserved", "saved")})
-			requireCounts(t, w, map[string]int64{"identities": 1, "bindings": 0, "profiles": 1})
+			observer.requireCounts(map[string]int64{"identities": 1, "bindings": 0, "profiles": 1})
 			requireJSONEqual(t, "identity", w.identityRowNamed("preserved"), identity)
 			requireJSONEqual(t, "profile", w.profileRow(id), profile)
 			caller.jsonCommand("name", "Preserved")
@@ -257,7 +283,7 @@ func TestPublicationRaceProcess(t *testing.T) {
 			}
 			requireJSONEqual(t, "identity after rebind", w.identityRowNamed("preserved"), identity)
 			requireJSONEqual(t, "profile after rebind", w.profileRow(id), profile)
-			requireCounts(t, w, map[string]int64{"identities": 1, "bindings": 1, "profiles": 1})
+			observer.requireCounts(map[string]int64{"identities": 1, "bindings": 1, "profiles": 1})
 		})
 	})
 
@@ -265,6 +291,7 @@ func TestPublicationRaceProcess(t *testing.T) {
 	t.Run("replacement survives a resumed clear", func(t *testing.T) {
 		t.Parallel()
 		forEachCLIRuntime(t, func(t *testing.T, w *cliProcessWorld) {
+			observer := w.publicationObserver()
 			caller, self, _ := w.agentWorld(nil)
 			caller.jsonCommand("name", "OldIdentity")
 			caller.jsonCommand("role", "set", "Retain during replacement")
@@ -274,12 +301,12 @@ func TestPublicationRaceProcess(t *testing.T) {
 			barrier := newMetadataBarrierFor(t, traced, "before", "clear")
 			unbinder := traced.startHeldCLI("--json", "unbind")
 			barrier.entered()
-			if !strings.Contains(w.paneMarker(self.server, self.pane), "OldIdentity") || w.writerIsLocked() {
+			if !strings.Contains(w.paneMarker(self.server, self.pane), "OldIdentity") || observer.writerIsLocked() {
 				t.Fatal("marker cleared early or writer locked")
 			}
-			requireCounts(t, w, map[string]int64{"bindings": 0, "profiles": 1})
+			observer.requireCounts(map[string]int64{"bindings": 0, "profiles": 1})
 			succeeded(t, caller.startCLI("--json", "name", "NewIdentity"))
-			requireCounts(t, w, map[string]int64{"bindings": 1, "profiles": 1})
+			observer.requireCounts(map[string]int64{"bindings": 1, "profiles": 1})
 			if !strings.Contains(w.paneMarker(self.server, self.pane), "NewIdentity") {
 				t.Fatal("replacement marker missing")
 			}
@@ -288,7 +315,7 @@ func TestPublicationRaceProcess(t *testing.T) {
 			if !strings.Contains(w.paneMarker(self.server, self.pane), "NewIdentity") {
 				t.Fatal("the resumed clear removed the replacement marker")
 			}
-			requireCounts(t, w, map[string]int64{"bindings": 1, "profiles": 1})
+			observer.requireCounts(map[string]int64{"bindings": 1, "profiles": 1})
 			rows := listedIdentities(t, caller)
 			if len(rows) != 1 || rows[0]["name"] != "NewIdentity" || rows[0]["pane"] != self.pane {
 				t.Fatalf("list %v", rows)
