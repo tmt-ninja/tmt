@@ -85,6 +85,42 @@ test('Templates lists the default first and attributes the space templates', asy
   expect(cards[7].textContent).toContain('by ben');
 });
 
+test('a space without saved templates explains the empty filter and keeps the built-ins reachable', async () => {
+  const app = await mountList('none', '/templates');
+  const filters = app.querySelector('[role="radiogroup"]')!;
+  const cards = () => app.querySelectorAll('.templates-grid article');
+  expect(cards()).toHaveLength(6);
+  const space = filters.querySelector<HTMLInputElement>('input[value="space"]')!;
+  const builtIn = filters.querySelector<HTMLInputElement>('input[value="builtIn"]')!;
+  expect(space).toBeTruthy();
+  space.focus();
+  await act(async () => space.click());
+  expect(space.checked).toBe(true);
+  expect(document.activeElement).toBe(space);
+  expect(cards()).toHaveLength(0);
+  const message = app.querySelector('.templates-page [role="status"]')!;
+  expect(message.textContent).toContain('No templates saved in this space');
+  expect(message.textContent).toContain('TMT');
+  expect(app.querySelector('.templates-page [role="alert"]')).toBeNull();
+  await act(async () => builtIn.click());
+  expect(builtIn.checked).toBe(true);
+  expect(message.isConnected).toBe(false);
+  expect(cards()).toHaveLength(6);
+  expect(cards()[0].textContent).toContain('Default');
+  expect(window.__templateDefaults).toEqual([]);
+  expect(window.__newPages).toEqual([]);
+});
+
+test('a direct catalog visit without owner access gives the same handoff as settings', async () => {
+  const app = await mountList('unmanaged', '/templates');
+  const catalog = app.querySelector('.templates-page')!;
+  expect(catalog.querySelector('[role="note"]')?.textContent).toContain(
+    'machine hosting this space',
+  );
+  expect(catalog.querySelector('button, input, [role="alert"], [role="status"]')).toBeNull();
+  expect(window.__templateDefaults).toEqual([]);
+});
+
 test('the settings route restores Templates and uses one history entry for tab changes', async () => {
   const app = await mountList('few', '/settings?tab=templates');
   const tab = (id: string) => app.querySelector<HTMLButtonElement>(`#colab-settings-tab-${id}`)!;

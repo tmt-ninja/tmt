@@ -32,6 +32,13 @@ test('the Templates page filters by source and starts a page (#5077)', async ({ 
     .getByRole('radio', { name: /^This space/ })
     .click();
   await expect(cards).toHaveCount(2);
+  const space = app(page).getByRole('radio', { name: /^This space/ });
+  await space.press('ArrowLeft');
+  await expect(app(page).getByRole('radio', { name: /^TMT/ })).toBeFocused();
+  await expect(cards).toHaveCount(6);
+  await page.keyboard.press('ArrowRight');
+  await expect(space).toBeChecked();
+  await expect(cards).toHaveCount(2);
   // Use opens New page with that template chosen; Escape returns to Use.
   const use = app(page).getByRole('button', { name: 'Use weekly-review' });
   await use.click();
@@ -47,6 +54,26 @@ test('the Templates page filters by source and starts a page (#5077)', async ({ 
   await expect
     .poll(() => new URL(page.url()).hash)
     .toContain('/pages/d0000002-1111-4111-8111-000000000001');
+});
+
+test('the empty space filter keeps built-in templates available without a write', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await page.evaluate(async () => {
+    const path = '/test/page-list-browser.tsx';
+    await (await import(path)).mountPageList('none', '/templates');
+  });
+  const catalog = app(page).locator('.templates-page');
+  await catalog.getByRole('radio', { name: /^This space/ }).click();
+  await expect(catalog.getByRole('status')).toContainText('No templates saved in this space');
+  await expect(catalog.getByRole('article')).toHaveCount(0);
+  await catalog.getByRole('radio', { name: /^TMT/ }).click();
+  await expect(catalog.getByRole('article')).toHaveCount(6);
+  expect(await page.evaluate(() => [window.__templateDefaults, window.__newPages])).toEqual([
+    [],
+    [],
+  ]);
 });
 
 test('Work settings › Templates sets the default and confirms it (#5077)', async ({ page }) => {

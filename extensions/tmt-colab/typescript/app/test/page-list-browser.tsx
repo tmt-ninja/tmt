@@ -904,7 +904,8 @@ export async function mountPageList(
     };
   });
   const transport = localTransport('Studio pages', snapshots);
-  let templates = fixtureTemplates();
+  // An empty space still has the built-in catalog but no saved template pages.
+  let templates = fixtureTemplates().filter((tpl) => size !== 'none' || tpl.source === 'builtIn');
   const readOrder = (): { revision: number; items: string[] } =>
     JSON.parse(
       sessionStorage.getItem('fixture-order') ??

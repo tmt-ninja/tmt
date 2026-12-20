@@ -23,7 +23,7 @@ export function useTemplateListing(management: ManagementPort | undefined) {
   const [listing, setListing] = useState<TemplateListing | 'failed'>();
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
-    if (!management) return setListing('failed');
+    if (!management) return;
     const abort = new AbortController();
     setListing(undefined);
     management.readTemplates(abort.signal).then(
@@ -93,7 +93,9 @@ export function TemplatesPage() {
       <header className="colab-catalog-head" data-shell-head-row>
         <div>
           <h1 className="colab-catalog-title">{t.title}</h1>
-          <p className="colab-catalog-subtitle">{t.intro}</p>
+          <p className="colab-catalog-subtitle" role={management ? undefined : 'note'}>
+            {management ? t.intro : t.ownerOnly}
+          </p>
         </div>
         {management && (
           <BrowserAction
@@ -105,12 +107,12 @@ export function TemplatesPage() {
           />
         )}
       </header>
-      {listing && listing !== 'failed' && listing.defaultGone && (
+      {management && listing && listing !== 'failed' && listing.defaultGone && (
         <p className="templates-gone" role="note">
           {t.defaultGone(listing.defaultGone)}
         </p>
       )}
-      {listing === undefined ? (
+      {!management ? null : listing === undefined ? (
         <p className="templates-note" role="status">
           {t.loading}
         </p>
@@ -125,48 +127,53 @@ export function TemplatesPage() {
         <>
           <div className="templates-filters" role="radiogroup" aria-label={t.filterLabel}>
             {(['all', 'builtIn', 'space'] as const).map((key) => (
-              <button
-                key={key}
-                type="button"
-                role="radio"
-                aria-checked={source === key}
-                className="templates-filter"
-                onClick={() => setSource(key)}
-              >
+              <label key={key} className="templates-filter">
+                <input
+                  type="radio"
+                  name="template-source"
+                  value={key}
+                  checked={source === key}
+                  onChange={() => setSource(key)}
+                />
                 {key === 'all' ? t.all : key === 'builtIn' ? t.tmt : t.thisSpace}
                 <span className="templates-filter-count">{counts[key]}</span>
-              </button>
+              </label>
             ))}
           </div>
-          <div className="templates-grid">
-            {shown.map((tpl) => (
-              <TemplateCard
-                key={tpl.name}
-                template={tpl}
-                actions={
-                  <>
-                    <BrowserAction
-                      type="button"
-                      variant="primary"
-                      presentation="compact"
-                      label={`${t.use} ${tpl.name}`}
-                      visibleLabel={t.use}
-                      disabled={!management}
-                      onActivate={(event) => create(tpl, event.currentTarget)}
-                    />
-                    <BrowserAction
-                      type="button"
-                      variant="secondary"
-                      presentation="compact"
-                      label={`${tpl.id ? t.open : t.preview} ${tpl.name}`}
-                      visibleLabel={tpl.id ? t.open : t.preview}
-                      onActivate={(event) => open(tpl, event.currentTarget)}
-                    />
-                  </>
-                }
-              />
-            ))}
-          </div>
+          {shown.length === 0 ? (
+            <p className="templates-note" role="status">
+              {source === 'space' ? t.emptySpace : t.none}
+            </p>
+          ) : (
+            <div className="templates-grid">
+              {shown.map((tpl) => (
+                <TemplateCard
+                  key={tpl.name}
+                  template={tpl}
+                  actions={
+                    <>
+                      <BrowserAction
+                        type="button"
+                        variant="primary"
+                        presentation="compact"
+                        label={`${t.use} ${tpl.name}`}
+                        visibleLabel={t.use}
+                        onActivate={(event) => create(tpl, event.currentTarget)}
+                      />
+                      <BrowserAction
+                        type="button"
+                        variant="secondary"
+                        presentation="compact"
+                        label={`${tpl.id ? t.open : t.preview} ${tpl.name}`}
+                        visibleLabel={tpl.id ? t.open : t.preview}
+                        onActivate={(event) => open(tpl, event.currentTarget)}
+                      />
+                    </>
+                  }
+                />
+              ))}
+            </div>
+          )}
         </>
       )}
       {dialog}

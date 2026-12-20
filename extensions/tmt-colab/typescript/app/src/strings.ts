@@ -1948,7 +1948,7 @@ export const text = {
   templates: {
     /** The Colab menu row and the route's title. */
     title: 'Templates',
-    intro: 'Start a page from a template. The default appears first after Blank page in New page.',
+    intro: 'Start a page from a template. New page lists the default just after Blank page.',
     all: 'All',
     tmt: 'TMT',
     thisSpace: 'This space',
@@ -1969,6 +1969,7 @@ export const text = {
     loadFailed: 'Templates could not be read.',
     retry: 'Retry',
     none: 'No templates match.',
+    emptySpace: 'No templates saved in this space yet. Choose TMT to see built-in templates.',
     defaultGone: (name: string) =>
       `The default template ${name} is unavailable. Work uses starter as the fallback.`,
     // New page (screen 3)
