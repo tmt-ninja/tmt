@@ -99,6 +99,45 @@ func TestWholeSpaceSwitch(t *testing.T) {
 	}
 }
 
+func TestSwitchBackOnRefreshesAPageEditedWhileOff(t *testing.T) {
+	w := newSwitchSpace(t)
+	space := w.s.Space()
+	pageID := w.page(1)
+	block := id(501)
+	w.switchTo("on")
+	off := w.switchTo("off")
+	(&fixture{root: w.root}).command(t, object{"op": "text", "id": block, "base": "Words 1", "set": "Edited while off"})
+	current, err := CheckPages(t.Context(), w.root, w.exe)
+	must(t, err)
+	if !current.Ready || current.ContentHash == off.Check.ContentHash {
+		t.Fatal("the edit did not change the signed source")
+	}
+	// Read pages.db directly. A normal serve read can refresh it and hide
+	// a switch that left the stale copy in place.
+	stored := func(want string) {
+		t.Helper()
+		store, _, err := openPages(t.Context(), w.root, space)
+		must(t, err)
+		p, err := store.Load(t.Context(), pageID)
+		must(t, errors.Join(err, store.Close()))
+		var saved object
+		must(t, strict(p.Parts[block], &saved))
+		if got := saved["text"].(object)["s"]; got != want {
+			t.Fatalf("stored text %v, want %q", got, want)
+		}
+	}
+	stored("Words 1")
+	again := w.switchTo("on")
+	if again.Check.ContentHash != current.ContentHash || again.Check.Versions != 1 {
+		t.Fatal(again.Check)
+	}
+	stored("Edited while off")
+	w.restart()
+	if !strings.Contains(words(t, w.s.owner, pageID), "Edited while off") {
+		t.Fatal("lost the edit after restart")
+	}
+}
+
 func TestMissingVerifiedStoreIsNotRecreated(t *testing.T) {
 	w := newSwitchSpace(t)
 	w.page(1)
