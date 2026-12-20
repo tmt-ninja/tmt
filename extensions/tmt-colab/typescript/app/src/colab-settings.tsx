@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { getRouteApi } from '@tanstack/react-router';
 import { Badge, UiTheme } from '@tmt/browser-ui/ui';
 import '@tmt/browser-ui/ui.css';
@@ -128,6 +128,8 @@ function pageStoreRow(store: ColabSettingsView['pageStore']) {
 export function GeneralSettings({ source }: { source: ColabSettingsSource }) {
   const [view, setView] = useState<ColabSettingsView | ColabSettingsUnavailable | 'failed'>();
   const [attempt, setAttempt] = useState(0);
+  const retryFocused = useRef(false);
+  const result = useRef<HTMLDivElement>(null);
   const stopped = usePageStoreStopped();
   const theme = useSyncExternalStore(subscribeTheme, getTheme);
   useEffect(() => {
@@ -141,17 +143,27 @@ export function GeneralSettings({ source }: { source: ColabSettingsSource }) {
       live = false;
     };
   }, [source, attempt]);
+  // Retry leaves the tree during the read. Prefer its replacement or the terminal handoff.
+  useEffect(() => {
+    if (!retryFocused.current || !view) return;
+    retryFocused.current = false;
+    if (document.activeElement === document.body && !result.current?.closest('[hidden]'))
+      result.current?.querySelector<HTMLElement>('button, h2')?.focus();
+  }, [view]);
   const t = text.colabSettings;
   if (view === undefined) return <p role="status">{t.loading}</p>;
   if (view === 'failed')
     return (
-      <div className="colab-settings-failure" role="alert">
+      <div ref={result} className="colab-settings-failure" role="alert">
         {t.readFailed}
         <BrowserAction
           type="button"
           variant="secondary"
           label={t.retry}
-          onActivate={() => setAttempt((n) => n + 1)}
+          onActivate={(event) => {
+            retryFocused.current = document.activeElement === event.currentTarget;
+            setAttempt((n) => n + 1);
+          }}
         />
       </div>
     );
@@ -192,7 +204,7 @@ export function GeneralSettings({ source }: { source: ColabSettingsSource }) {
     },
   ];
   return (
-    <div className="colab-settings-general">
+    <div ref={result} className="colab-settings-general">
       {unavailable && (
         <aside className="colab-settings-handoff" role="note">
           <div>
@@ -208,7 +220,9 @@ export function GeneralSettings({ source }: { source: ColabSettingsSource }) {
       <section className="colab-settings-card" aria-labelledby="colab-settings-values">
         <header>
           <div className="colab-settings-heading">
-            <h2 id="colab-settings-values">{values ? t.current : t.machine}</h2>
+            <h2 id="colab-settings-values" tabIndex={-1}>
+              {values ? t.current : t.machine}
+            </h2>
             <UiTheme theme={theme}>
               <Badge variant="secondary">{t.cliManaged}</Badge>
             </UiTheme>

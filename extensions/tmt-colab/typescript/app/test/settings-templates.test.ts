@@ -9,6 +9,14 @@ import { GeneralSettings } from '../src/colab-settings.js';
 
 vi.mock('../src/design-system.js', () => ({}));
 
+function generalHost() {
+  setupPage();
+  const host = document.getElementById('root')!;
+  const root = createRoot(host);
+  onTestFinished(() => act(() => root.unmount()));
+  return { host, root };
+}
+
 const values = (panel: Element) =>
   Array.from(panel.querySelectorAll('.colab-settings-value'), (node) => node.textContent);
 
@@ -49,10 +57,7 @@ test('the serve-release stop signal adds only the reported stop and hands off fo
 });
 
 test('an injected source shows the current settings instead of reference values', async () => {
-  setupPage();
-  const host = document.getElementById('root')!;
-  const root = createRoot(host);
-  onTestFinished(() => act(() => root.unmount()));
+  const { host, root } = generalHost();
   await act(async () =>
     root.render(
       createElement(GeneralSettings, {
@@ -116,10 +121,7 @@ test('Preview keeps the selected built-in template without changing the default'
 });
 
 test('a failed settings read can recover without presenting defaults as current', async () => {
-  setupPage();
-  const host = document.getElementById('root')!;
-  const root = createRoot(host);
-  onTestFinished(() => act(() => root.unmount()));
+  const { host, root } = generalHost();
   const read = vi.fn().mockRejectedValueOnce(new Error('unavailable')).mockResolvedValueOnce({
     open: true,
     pageExpiryDays: 1,
@@ -129,18 +131,55 @@ test('a failed settings read can recover without presenting defaults as current'
   const alert = host.querySelector('[role="alert"]')!;
   expect(alert.textContent).toContain('Could not read Work settings');
   expect(values(host)).toEqual([]);
-  await act(async () => alert.querySelector('button')!.click());
+  const retry = alert.querySelector('button')!;
+  retry.focus();
+  await act(async () => retry.click());
+  expect(document.activeElement).toBe(host.querySelector('#colab-settings-values'));
   expect(host.textContent).toContain('Current settings');
   expect(values(host)).toEqual(['On', '1 day', 'Off']);
   expect(host.textContent).not.toContain('Reference defaults');
   expect(read).toHaveBeenCalledTimes(2);
 });
 
+test('another failed retry keeps the action reachable and a late read respects moved focus', async () => {
+  const { host, root } = generalHost();
+  const later = Promise.withResolvers<{ open: boolean; pageExpiryDays: null }>();
+  const read = vi
+    .fn()
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockReturnValueOnce(later.promise);
+  await act(async () => root.render(createElement(GeneralSettings, { source: { read } })));
+  const retry = () => host.querySelector<HTMLButtonElement>('[role="alert"] button')!;
+  retry().focus();
+  await act(async () => retry().click());
+  expect(document.activeElement).toBe(retry());
+  await act(async () => retry().click());
+  const elsewhere = document.createElement('button');
+  document.body.append(elsewhere);
+  onTestFinished(() => elsewhere.remove());
+  elsewhere.focus();
+  await act(async () => later.resolve({ open: false, pageExpiryDays: null }));
+  expect(values(host)).toEqual(['Off', 'Never']);
+  expect(document.activeElement).toBe(elsewhere);
+});
+
+test('a retry returning a terminal handoff lands on Copy without claiming a value', async () => {
+  const { host, root } = generalHost();
+  const read = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({
+    unavailable: 'View in terminal',
+    command: 'tmt colab settings',
+  });
+  await act(async () => root.render(createElement(GeneralSettings, { source: { read } })));
+  const retry = host.querySelector<HTMLButtonElement>('[role="alert"] button')!;
+  retry.focus();
+  await act(async () => retry.click());
+  expect(document.activeElement).toBe(host.querySelector('.colab-settings-handoff button'));
+  expect(values(host)).toEqual([]);
+});
+
 test('the page store uses reported dates and reasons without exposing file or page identifiers', async () => {
-  setupPage();
-  const host = document.getElementById('root')!;
-  const root = createRoot(host);
-  onTestFinished(() => act(() => root.unmount()));
+  const { host, root } = generalHost();
   const sinceMs = new Date(2026, 11, 20, 12).getTime();
   const render = async (state: 'on' | 'off' | 'closed' | 'stopped', atMs = sinceMs) => {
     const pageStore = {
@@ -225,7 +264,10 @@ test('switching tabs during a save preserves one pending choice and its result',
     await select('general');
     await select('templates');
     expect(report().getAttribute('aria-disabled')).toBe('true');
+    const starter = app.querySelector<HTMLInputElement>('input[aria-label="Default: starter"]')!;
     await act(async () => report().click());
+    expect(starter.checked).toBe(true);
+    expect(report().checked).toBe(false);
     expect(window.__templateDefaults).toEqual(['report']);
   } finally {
     await act(async () => release());
