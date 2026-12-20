@@ -3,6 +3,7 @@ package serve
 import (
 	"crypto/ed25519"
 	"encoding/json"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -112,21 +113,113 @@ func TestBrowserManagementRequiresTheDeviceSignatureAndAnswersTheHead(t *testing
 
 }
 
+func (f *fixture) signedSpaceRequest(t *testing.T, operation, op string, payload object) []byte {
+	t.Helper()
+	seed := [32]byte{2}
+	sign := ed25519.NewKeyFromSeed(seed[:])
+	raw := wire(t, payload)
+	now := uint64(time.Now().UnixMilli())
+	r := colabmodel.ManagementRequest{Space: f.Space(), Page: colabmodel.SpaceScopePage, OperationID: op, Operation: operation, Payload: raw, SenderDevice: id(2), IssuedAt: now, ExpiresAt: now + 60_000}
+	input, err := r.Encode()
+	must(t, err)
+	return wire(t, object{"request": encode(input), "payload": encode(raw), "signature": encode(ed25519.Sign(sign, input))})
+}
+
+func TestBrowserTemplateDefaultUsesMachineSettings(t *testing.T) {
+	f := start(t)
+	f.register(t, 2)
+	f.writer.Lock()
+	err := f.owner.Create(t.Context(), id(1), f.local, object{"html": "plan", "meta": object{"title": "Planning", "template": object{"name": "weekly", "description": "Brief"}}})
+	f.writer.Unlock()
+	must(t, err)
+	path := f.root + "/colab/settings.json"
+	must(t, os.WriteFile(path, wire(t, object{"open": false, "defaultTemplate": "gone"}), 0600))
+	check := func(name, value string) {
+		t.Helper()
+		raw, err := os.ReadFile(path)
+		must(t, err)
+		var fields object
+		must(t, strict(raw, &fields))
+		stored, present := fields["defaultTemplate"]
+		if fields["open"] != false || present != (value != "") || present && stored != value {
+			t.Fatalf("stored settings: %s", raw)
+		}
+		var list TemplateListing
+		must(t, strict(f.request(t, "GET", "/api/templates", nil, device(t, 2), 200), &list))
+		if list.Default != name || list.Gone != "" || list.Selected().Name != name {
+			t.Fatalf("fresh template listing: %+v", list)
+		}
+	}
+	request := func(n int, payload object) []byte {
+		t.Helper()
+		return f.signedSpaceRequest(t, "template.default", id(n), payload)
+	}
+	save := func(n int, selector any, name string) []byte {
+		t.Helper()
+		body := request(n, object{"template": selector})
+		var got object
+		must(t, strict(f.request(t, "POST", BrowserManagementPath, body, device(t, 2), 200), &got))
+		if len(got) != 2 || got["operationId"] != id(n) || got["default"] != name {
+			t.Fatal(got)
+		}
+		return body
+	}
+	save(60, nil, "starter")
+	check("starter", "")
+	// A busy catalog must refuse the write without recording a success.
+	f.templateSlot <- struct{}{}
+	busy := f.request(t, "POST", BrowserManagementPath, request(61, object{"template": "board"}), device(t, 2), 503)
+	<-f.templateSlot
+	var refusal object
+	must(t, strict(busy, &refusal))
+	if refusal["code"] != "CAPACITY" {
+		t.Fatal(refusal)
+	}
+	check("starter", "")
+	board := save(61, "board", "board")
+	check("board", "board")
+	save(62, id(1), "weekly")
+	check("weekly", id(1))
+	save(63, "weekly", "weekly")
+	check("weekly", id(1))
+	// A delayed copy of an earlier request must not replace the newer choice.
+	var replay object
+	must(t, strict(f.request(t, "POST", BrowserManagementPath, board, device(t, 2), 200), &replay))
+	if replay["operationId"] != id(61) || replay["default"] != "board" {
+		t.Fatal(replay)
+	}
+	f.request(t, "POST", BrowserManagementPath, request(61, object{"template": nil}), device(t, 2), 409)
+	f.request(t, "POST", BrowserManagementPath, request(64, object{"template": nil}), device(t, 3), 403)
+	check("weekly", id(1))
+	for i, payload := range []object{{}, {"other": nil}, {"template": nil, "other": 1}, {"template": false}, {"template": ""}, {"template": "missing"}} {
+		var got object
+		must(t, strict(f.request(t, "POST", BrowserManagementPath, request(70+i, payload), device(t, 2), 400), &got))
+		if got["code"] != "INVALID" {
+			t.Fatal(got)
+		}
+	}
+	check("weekly", id(1))
+	save(80, "starter", "starter")
+	check("starter", "")
+	// A damaged settings document is never replaced with a new one.
+	must(t, os.WriteFile(path, []byte("{"), 0600))
+	f.request(t, "POST", BrowserManagementPath, request(81, object{"template": "board"}), device(t, 2), 503)
+	raw, err := os.ReadFile(path)
+	must(t, err)
+	if string(raw) != "{" {
+		t.Fatal("damaged settings overwritten")
+	}
+}
+
 func TestBrowserPageNewCreatesOnceAndAttachesUnderItsParent(t *testing.T) {
 	f := start(t)
 	f.register(t, 2)
 	f.create(t)
-	seed := [32]byte{2}
-	sign := ed25519.NewKeyFromSeed(seed[:])
 	post := func(op string, payload object, status int) map[string]any {
 		t.Helper()
-		raw := wire(t, payload)
-		now := uint64(time.Now().UnixMilli())
-		r := colabmodel.ManagementRequest{Space: f.Space(), Page: colabmodel.SpaceScopePage, OperationID: op, Operation: "page.new", Payload: raw, SenderDevice: id(2), IssuedAt: now, ExpiresAt: now + 60_000}
-		input, err := r.Encode()
-		must(t, err)
+		body := f.signedSpaceRequest(t, "page.new", op, payload)
 		var out map[string]any
-		must(t, json.Unmarshal(f.request(t, "POST", BrowserManagementPath, wire(t, object{"request": encode(input), "payload": encode(raw), "signature": encode(ed25519.Sign(sign, input))}), device(t, 2), status), &out))
+		must(t, json.Unmarshal(f.request(t, "POST", BrowserManagementPath, body, device(t, 2), status), &out))
 		return out
 	}
 	// Only a team's Work page takes a new page under it.
