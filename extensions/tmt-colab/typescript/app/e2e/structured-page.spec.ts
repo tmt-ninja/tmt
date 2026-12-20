@@ -2235,6 +2235,35 @@ test('Enter is refused at once while the page reconnects with a save on its way 
   await expect(host.locator('[data-block-id]')).toHaveCount(4);
 });
 
+test('after Enter the next block has the focus before another key can come (#8368)', async ({
+  page,
+}) => {
+  const host = await mountFixture(page);
+  const block = host.locator('[data-block-id="p"]');
+  await block.click();
+  await page.keyboard.press(textEnd);
+  // Asked as the editor loses the focus, a message arrives before anything that the render leaves
+  // for later, and so does a key.
+  const next = page.evaluate(
+    () =>
+      new Promise<string | undefined>((resolve) => {
+        const { port1, port2 } = new MessageChannel();
+        port1.onmessage = () => {
+          const active = document.activeElement;
+          resolve(
+            active?.matches('[contenteditable="true"]')
+              ? active.closest<HTMLElement>('[data-block-id]')!.dataset.blockId
+              : active?.tagName,
+          );
+        };
+        document.addEventListener('focusout', () => port2.postMessage(undefined), { once: true });
+      }),
+  );
+  await page.keyboard.press('Enter');
+  const id = await next;
+  await expect(host.locator('[data-block-id]').nth(2)).toHaveAttribute('data-block-id', id!);
+});
+
 test('a refused Enter gives the text back with the keys typed since (#8368)', async ({ page }) => {
   const host = await mountFixture(page);
   const block = host.locator('[data-block-id="p"]');

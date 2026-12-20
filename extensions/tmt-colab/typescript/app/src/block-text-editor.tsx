@@ -1,5 +1,5 @@
 import { ticketLinks, type TicketLinks } from './ticket-links.js';
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { LexicalExtensionComposer } from '@lexical/react/LexicalExtensionComposer';
 import { ReactExtension } from '@lexical/react/ReactExtension';
 import { ContentEditable } from '@lexical/react/LexicalContentEditable';
@@ -369,10 +369,13 @@ function Editor({
   const shownTexts = useRef<{ editor?: LexicalEditor; texts: Set<string> }>({ texts: new Set() });
   const admission = useRef({ marks: displayMarks, maxBytes, onFull, textFits });
   admission.current = { marks: displayMarks, maxBytes, onFull, textFits };
+  // All of this happens with the render that shows the editor. An editor that takes the place of
+  // another one has the text and the focus before the next key can come (#8368).
+  //
   // Validate the pending tree before Lexical commits it. A native input can have
   // already changed the DOM; replacing the paragraph gives reconciliation fresh
   // nodes for both the displayed text and its selection.
-  useEffect(
+  useLayoutEffect(
     () =>
       editor.registerNodeTransform(RootNode, () => {
         const { marks, maxBytes, onFull, textFits } = admission.current;
@@ -391,7 +394,7 @@ function Editor({
       }),
     [editor],
   );
-  useEffect(
+  useLayoutEffect(
     () =>
       editor.registerUpdateListener(
         ({ tags, dirtyElements, dirtyLeaves, editorState, prevEditorState }) => {
@@ -420,7 +423,7 @@ function Editor({
   // is missed by waiting.
   const [composed, setComposed] = useState(0);
   const waits = useRef(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
     // After Lexical's own handling of the same event.
     const ended = () => setTimeout(() => waits.current && setComposed((now) => now + 1));
     return editor.registerRootListener((root, before) => {
@@ -428,7 +431,7 @@ function Editor({
       root?.addEventListener('compositionend', ended);
     });
   }, [editor]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     waits.current = !!draw && editor.isComposing();
     if (waits.current) return;
     const [now, at] = editor.getEditorState().read(() => [$text(), $caret()]);
@@ -454,7 +457,7 @@ function Editor({
   }, [editor, version, composed]);
   // New marks on the text the editor shows (a format key, another writer's) redraw it where the
   // selection is; marks for a text the editor no longer shows wait for that text.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (editor.isComposing()) return;
     const [now, drawn] = editor.getEditorState().read(() => [$text(), $looks()]);
     if (now !== text || drawn === looksOf(text, displayMarks)) return;
@@ -473,7 +476,7 @@ function Editor({
       { tag: pageUpdateTags(editor) },
     );
   }, [editor, displayMarks, text]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const root = editor.getRootElement();
     if (!root) return;
     const beforeInput = (event: InputEvent) => {
@@ -492,7 +495,7 @@ function Editor({
     root.addEventListener('beforeinput', beforeInput, true);
     return () => root.removeEventListener('beforeinput', beforeInput, true);
   }, [editor, maxBytes, onFull, textFits]);
-  useEffect(() => editor.focus(), [editor]);
+  useLayoutEffect(() => editor.focus(), [editor]);
   /** The range ⌘K opened the link popover on, with the text it was opened in (#7218). */
   const [link, setLink] = useState<LinkTarget & { text: string }>();
   /** Close the popover; with `refocus`, the text takes the focus back with the range selected
