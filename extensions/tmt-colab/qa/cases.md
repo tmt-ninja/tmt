@@ -507,3 +507,12 @@ IDs are never reused. A removed case leaves a gap.
      Start the serve again.
 - **Expected:** Every letter stays on the page and is there after a reload. Enter while the page reconnects is
   refused at once with a notice, and the caret stays where the person types.
+
+### QA-038 Open a page from before November 2026
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. In a space used since October 2026, open a page that nobody has edited since then. Change a word.
+  2. Run `tmt colab page read PAGE --json` for it, and `tmt colab backup FOLDER`.
+- **Expected:** The page opens with its content and takes the edit. Both commands succeed.

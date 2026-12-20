@@ -2,8 +2,10 @@ package colabcmd
 
 import (
 	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -95,6 +97,51 @@ func TestBackupAndPageStoreCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := setting(); got["state"] != "off" {
+		t.Fatal(got)
+	}
+}
+
+// A space that people used before November 2026 can be backed up and edited (#8424).
+func TestBackupOfAnOldSpace(t *testing.T) {
+	c, run := testLocalCommand(t)
+	recorded := filepath.Join("..", "adapters", "colab", "page", "testdata", "october-store")
+	file, err := os.Open(filepath.Join(recorded, "space-30.db.gz"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	reader, err := gzip.NewReader(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	space, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := os.ReadFile(filepath.Join(recorded, "owner.test-key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(c.root, "colab"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, data := range map[string][]byte{"space.db": space, "owner.key": key} {
+		if err := os.WriteFile(filepath.Join(c.root, "colab", name), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out := c.out.(*bytes.Buffer)
+	out.Reset()
+	if err := c.backup(t.Context(), []string{filepath.Join(t.TempDir(), "saved")}); err != nil {
+		t.Fatal(err)
+	}
+	if report := decoded(t, out.Bytes()); report["pages"] != 2.0 {
+		t.Fatal(report)
+	}
+	const page = "36d3cbb2-38af-4081-8bd6-34ceda57300b"
+	run("page", "patch", page, "--find", "Written in October", "--replace", "Edited in December")
+	run("page", "compact", page)
+	if got := run("page", "read", page); !strings.Contains(got["source"].(string), "Edited in December") {
 		t.Fatal(got)
 	}
 }

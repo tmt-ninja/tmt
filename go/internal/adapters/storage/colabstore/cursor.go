@@ -2,7 +2,6 @@ package colabstore
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	"errors"
 	"strconv"
@@ -113,7 +112,7 @@ func (s *Store) NamespaceNext(ctx context.Context, stream Stream, ns Namespace, 
 	if err = tx.QueryRowContext(ctx, query, append(args, seq)...).Scan(&item.Bytes); err != nil {
 		return nil, err
 	}
-	if sha256.Sum256(item.Bytes) != [32]byte(digest) {
+	if !intact(item.Bytes, hash, digest) {
 		return nil, ErrInvalid
 	}
 	return &item, nil
