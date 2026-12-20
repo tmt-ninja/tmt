@@ -1,12 +1,14 @@
 import { text } from '../src/strings.js';
-import { expect, test } from '@playwright/test';
-import { pairBrowser, restartRemote, startDoor } from './harness/browser.js';
+import { expect, test, type Request } from '@playwright/test';
+import { pairBrowser, restartColab, restartRemote, startDoor } from './harness/browser.js';
 import {
   askEntry,
   patchArgs,
   revokeMachine,
   composeChat,
   createPage,
+  expectLive,
+  expectReconnecting,
   freePort,
   openChat,
   openPage,
@@ -112,6 +114,61 @@ test('an open owner page survives a Remote restart without a click or a reload',
     const dispatches = world.coreCalls().filter((call) => call.operation === 'dispatch.create');
     expect(dispatches.map((call) => call.operationId)).toEqual([sent.operationId]);
     expect(navigations).toEqual([]);
+  });
+});
+
+// #8174: Remote can take longer to explain the closed tunnel than the page can stay Live.
+test('a stopped Colab shows Reconnecting while Remote is silent and resumes without reload', async () => {
+  await withWorld(async (world) => {
+    const door = await startDoor(world);
+    const browser = await pairBrowser(world, 'slow-diagnosis');
+    const created = createPage(world, 'Slow diagnosis', '<h1>Before</h1>');
+    const page = await openPage(door, browser, created);
+    const heading = page.frameLocator('iframe').getByRole('heading');
+    await expectLive(page);
+    await expect(heading).toHaveText('Before');
+    let navigations = 0;
+    page.on('framenavigated', (frame) => {
+      if (frame === page.mainFrame()) navigations++;
+    });
+
+    // Hold only the old session's directory probe. Let the real tunnel close and retry.
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let probe: Request | undefined;
+    await page.route('**/append', async (route) => {
+      const request = route.request();
+      if (
+        request.method() === 'POST' &&
+        request.headers()['content-type']?.includes('application/json') &&
+        request.postDataJSON()?.operation === 'agents.list'
+      ) {
+        probe ??= request;
+        await held;
+      }
+      await route.continue();
+    });
+    try {
+      await restartColab(world, door, async () => {
+        await expectReconnecting(page);
+        expect(probe, 'the disconnect diagnosis reached Remote’s request barrier').toBeDefined();
+        await expect(heading).toHaveText('Before');
+      });
+    } finally {
+      release();
+      await page.unrouteAll({ behavior: 'wait' });
+    }
+    // A cancelled probe would not exercise a real late reply.
+    expect((await probe!.response())?.status()).toBe(200);
+    await expectLive(page, 30_000);
+    run(
+      world,
+      world.binaries.colab,
+      patchArgs(world, created.pageId, ['--file', '-', '--json']),
+      '<h1>After</h1>',
+    );
+    await expect(heading).toHaveText('After', { timeout: 30_000 });
+    expect(navigations).toBe(0);
   });
 });
 
