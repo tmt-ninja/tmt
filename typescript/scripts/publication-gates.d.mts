@@ -70,11 +70,10 @@ export interface ColabRun {
   readonly html_url: string;
 }
 export type ColabOutcome = GateOutcome & { readonly pending?: boolean };
-export function isColabCutDispatch(run: unknown, sha: string): boolean;
 export function isColabCutRun(run: unknown, sha: string): boolean;
 export function checkColabRun(input: { runs: readonly ColabRun[]; sha: string }): ColabOutcome;
 export function waitForColabRun(input: {
-  read: (sha: string) => readonly ColabRun[];
+  read: () => readonly ColabRun[];
   sha: string;
   deadline: number;
   now?: () => number;

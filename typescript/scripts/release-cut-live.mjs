@@ -6,7 +6,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readReleaseSourceAtRef } from './release-source-at-ref.mjs';
 import { componentOfProduct, releasePolicy } from './native-release-policy.mjs';
-import { isColabCutDispatch, isColabCutRun } from './publication-gates.mjs';
+import { isColabCutRun } from './publication-gates.mjs';
 import { retryReleaseRead } from './release-read-retry.mjs';
 import { planReleaseCuts } from './release-cut.mjs';
 import { readCutMetadata } from './release-cut-read.mjs';
@@ -92,13 +92,9 @@ export function createCutClient(
     return sha;
   };
   const isPush = Number.isSafeInteger(pushRunId) && pushRunId > 0;
-  const supersedingPush = (head, timeoutMs = 10_000) => {
+  const supersedingPush = (head) => {
     const page = api(
-      `actions/workflows/release.yml/runs?event=push&branch=main&head_sha=${head}&per_page=1`,
-      'GET',
-      [],
-      false,
-      timeoutMs
+      `actions/workflows/release.yml/runs?event=push&branch=main&head_sha=${head}&per_page=1`
     );
     const push = page?.workflow_runs?.[0];
     if (!isNewerReleasePush(push, head, pushRunId))
@@ -145,7 +141,7 @@ export function createCutClient(
         const head = main();
         if (head !== cut) return supersedingPush(head);
       }
-      // Main can still advance between the ref read and the dispatch POST.
+      // Main supplies the workflow. The release_cut input pins every browser checkout.
       const id = api('actions/workflows/colab-browser.yml/dispatches', 'POST', [
         '-f',
         'ref=main',
@@ -167,18 +163,6 @@ export function createCutClient(
           const run = api(`actions/runs/${id}`, 'GET', [], false, Math.min(10_000, remaining));
           if (Date.now() >= end) throw new Error(`Colab run ${id} readback deadline exceeded.`);
           if (run?.id === id && isColabCutRun(run, cut)) return id;
-          // Never accept a moved dispatch as publication evidence.
-          if (
-            run?.id === id &&
-            isColabCutDispatch(run, cut) &&
-            typeof run.head_sha === 'string' &&
-            SHA.test(run.head_sha) &&
-            isPush
-          ) {
-            const push = supersedingPush(run.head_sha, Math.min(10_000, end - Date.now()));
-            if (Date.now() >= end) throw new Error(`Colab run ${id} readback deadline exceeded.`);
-            return { ...push, colabRunId: id };
-          }
           throw new Error(`Colab run ${id} does not match main cut ${cut}.`);
         },
         {
@@ -517,7 +501,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     if (process.env.GITHUB_STEP_SUMMARY) {
       const newer = result.supersededBy;
       const summary = newer
-        ? `Superseded by main push ${newer.pushRunId} at ${newer.head} (${newer.colabRunId ? `Colab run ${newer.colabRunId}` : 'Colab dispatch skipped'}). No drafts created.`
+        ? `Superseded by main push ${newer.pushRunId} at ${newer.head} (Colab dispatch skipped). No drafts created.`
         : result.colabRunId
           ? `Colab dispatch: ${result.colabRunId}`
           : '';

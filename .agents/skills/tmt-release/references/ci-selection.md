@@ -418,11 +418,11 @@ sources read outside the extension. The selector's own `changes` job is not coun
 If the diff selects acceptance, adding the label does not duplicate it. Otherwise
 adding `colab-acceptance` starts the wave, including for a PR opened with the label.
 New PR heads can cancel superseded work. Label edits never interrupt acceptance.
-Each release dispatch isolates evidence by run ID and checks the exact main SHA. Served and acceptance
+Release dispatches isolate evidence by run ID and pin the captured cut. Served and acceptance
 restore the same versioned Chromium cache as component specs. Eight shards
 use `fail-fast: false`, separate concurrency/artifacts and whole-file duration
 weights (`colab-acceptance-shards.mjs`, `acceptance/shard-weights.json`), exactly once
-per direct file. Each tests the default merge ref and records head/merge SHAs in
+per direct file. PRs test the default merge ref. Each shard records source SHAs in
 `tested-head.txt`, builds the app then all three executables once, and runs Ubuntu
 x64 Chromium with one worker in 30 minutes. Seven-day
 evidence retains only source/build hashes/outcomes with bounded assertion

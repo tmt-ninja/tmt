@@ -251,8 +251,9 @@ export const COLAB_MAX_ATTEMPT = 2;
 /** How long the gate waits for a Colab run still going; the window starts when early gates finish. */
 export const COLAB_WAIT_MS = 30 * 60_000;
 
-// The title binds the workflow_dispatch input, excluding ordinary manual runs.
-export function isColabCutDispatch(run, sha) {
+// The pinned title identifies the input checked against HEAD in every release job.
+// head_sha identifies the workflow definition on main, which can advance after capture.
+export function isColabCutRun(run, sha) {
   return (
     /^[a-f0-9]{40}$/.test(sha) &&
     Number.isSafeInteger(run?.id) &&
@@ -260,12 +261,10 @@ export function isColabCutDispatch(run, sha) {
     run.event === 'workflow_dispatch' &&
     run.head_branch === 'main' &&
     run.path === COLAB_WORKFLOW &&
-    run.display_title === `Colab release cut ${sha}`
+    typeof run.head_sha === 'string' &&
+    /^[a-f0-9]{40}$/.test(run.head_sha) &&
+    run.display_title === `Colab pinned release cut ${sha}`
   );
-}
-
-export function isColabCutRun(run, sha) {
-  return isColabCutDispatch(run, sha) && run.head_sha === sha;
 }
 
 /**
@@ -298,7 +297,7 @@ export function waitForColabRun({
   for (;;) {
     let outcome;
     try {
-      outcome = checkColabRun({ runs: read(sha), sha });
+      outcome = checkColabRun({ runs: read(), sha });
     } catch (error) {
       outcome = { ok: false, pending: true, reason: `the run lookup failed: ${error.message}` };
     }
@@ -316,10 +315,10 @@ export function checkColab({ result, reason = '' }) {
   return fail('the Colab browser gate did not run');
 }
 
-const readColabRuns = (repository) => (sha) =>
+const readColabRuns = (repository) =>
   ghJson([
     'api',
-    `repos/${repository}/actions/workflows/colab-browser.yml/runs?head_sha=${sha}&event=workflow_dispatch&per_page=20`,
+    `repos/${repository}/actions/workflows/colab-browser.yml/runs?branch=main&event=workflow_dispatch&per_page=100`,
   ]).workflow_runs;
 const sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 const oneLine = (text) => text.replace(/[\r\n]+/g, ' ').slice(0, 900);
@@ -582,7 +581,7 @@ async function main(argv, environment) {
     // A rehearsal's candidate has no release dispatch of its own: report the lookup, never hold on it.
     let colab;
     try {
-      colab = checkColabRun({ runs: readColabRuns(repository)(values.sha), sha: values.sha });
+      colab = checkColabRun({ runs: readColabRuns(repository), sha: values.sha });
     } catch (error) {
       colab = fail(`the run lookup failed: ${error.message}`);
     }
@@ -606,7 +605,7 @@ async function main(argv, environment) {
       started > Date.now()
         ? fail('missing or invalid early Colab gate evidence')
         : waitForColabRun({
-            read: readColabRuns(repository),
+            read: () => readColabRuns(repository),
             sha,
             deadline: started + COLAB_WAIT_MS,
             sleep: sleepSync,

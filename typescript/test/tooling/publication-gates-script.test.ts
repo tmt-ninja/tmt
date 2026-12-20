@@ -140,7 +140,7 @@ if (method === 'POST') {
     base_commit: { sha: base }, merge_base_commit: { sha: ancestor } });
 } else if (joined.includes('/actions/workflows/colab-browser.yml/runs?')) {
   const query = new URL('https://api.github.com/' + args[1]).searchParams;
-  out({ workflow_runs: state.colabRuns.filter((run) => run.head_sha === query.get('head_sha') && run.event === query.get('event')) });
+  out({ workflow_runs: state.colabRuns.filter((run) => run.head_branch === query.get('branch') && !query.has('head_sha') && run.event === query.get('event')) });
 } else if (args[1] === 'graphql') {
   const row = state.releases.find((r) => args.includes('tag=' + r.tag_name));
   out({data:{repository:{release:row ? {databaseId:row.id,tagName:row.tag_name} : null}}});
@@ -354,10 +354,10 @@ function scenario(options: Scenario = {}) {
     // The candidate's release-dispatched Colab browser runs, oldest first.
     colabRuns: (options.colab ?? [{}]).map((run, index) => ({
       id: 9000 + index,
-      head_sha: candidate,
+      head_sha: 'b'.repeat(40), // main advanced after capture
       head_branch: 'main',
       event: 'workflow_dispatch',
-      display_title: `Colab release cut ${candidate}`,
+      display_title: `Colab pinned release cut ${candidate}`,
       path: '.github/workflows/colab-browser.yml',
       status: run.status ?? 'completed',
       conclusion: run.conclusion === undefined ? 'success' : run.conclusion,
