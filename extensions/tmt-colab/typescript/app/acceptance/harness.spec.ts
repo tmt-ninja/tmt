@@ -863,6 +863,7 @@ test('harness: child timeouts join teardown and leave no worlds', async () => {
             tests: Array<{
               results: Array<{
                 status: string;
+                stdout: Array<{ text?: string }>;
                 attachments: Array<{ name: string; contentType: string; body?: string }>;
               }>;
             }>;
@@ -874,7 +875,21 @@ test('harness: child timeouts join teardown and leave no worlds', async () => {
         'timedOut',
       ]);
       for (const spec of report.suites[0].specs) {
-        const diagnostics = spec.tests[0].results[0].attachments.filter(
+        const result = spec.tests[0].results[0];
+        const rows = result.stdout
+          .map(({ text }) => text?.match(/^colab-tab-states (.+)/)?.[1])
+          .filter((row) => row !== undefined);
+        expect(rows).toHaveLength(1);
+        expect(JSON.parse(rows[0]!)).toEqual([
+          {
+            state: 'opening',
+            frame: false,
+            visibility: expect.stringMatching(/^(visible|hidden)$/),
+            ended: 'none',
+            stop: 'none',
+          },
+        ]);
+        const diagnostics = result.attachments.filter(
           (attachment) => attachment.name === 'colab-own-publication',
         );
         expect(diagnostics).toHaveLength(1);

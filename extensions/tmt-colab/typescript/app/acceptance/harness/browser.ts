@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { OwnedProcess } from './process.js';
 import type { AcceptanceWorld } from './world.js';
-import { pairedMachine, run } from './ask.js';
+import { attachLiveState, pairedMachine, run } from './ask.js';
 import { publicationDiagnostic } from '../../src/own-publication.js';
 
 export interface Door {
@@ -142,6 +142,17 @@ async function closeContext(context: BrowserContext, stage: (name: string) => vo
   }
   stage('closing the browser context');
   await context.close();
+}
+
+/** A header wait can outlive the test. Sample before teardown, including on timeout (#8171).
+ * Keep the tabs in opening order even when the second tab responds first. */
+export function observeTabStates(world: AcceptanceWorld, ...tabs: Page[]) {
+  world.onFailure(async () => {
+    const states = await Promise.all(
+      tabs.map(async (tab) => (await attachLiveState(tab)) ?? 'unavailable'),
+    );
+    console.log(`colab-tab-states ${JSON.stringify(states)}`);
+  });
 }
 
 /** Only the parent's typed failure attribute is evidence; authored iframe text is never read. */
