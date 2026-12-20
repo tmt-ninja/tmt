@@ -507,8 +507,24 @@ test('files added to the page reach another device and a read-only link byte-ide
     // Choosing stored and wrote nothing: the other device still shows no files.
     await expect(await pageAction(second, 'Files')).toHaveAccessibleName('Files 0');
 
+    const savedFiles = () => {
+      const { meta } = colab(['page', 'read', created.pageId]) as {
+        meta: { attachments?: { filename: string }[] };
+      };
+      return (meta.attachments ?? []).map((item) => item.filename).sort();
+    };
     await panel.getByRole('button', { name: text.filesAdd, exact: true }).click();
-    await expect(panel.getByTestId('file-row')).toHaveCount(3, { timeout: 30_000 });
+    try {
+      await expect(panel.getByTestId('file-row')).toHaveCount(3, { timeout: 30_000 });
+    } catch (cause) {
+      // #8370: keep distinct failure locations even in the sanitized hosted report.
+      const visible = await panel.isVisible();
+      const saved = savedFiles().length;
+      if (!visible) throw new Error(`Files panel closed with ${saved} files saved`, { cause });
+      if (saved !== 3) throw new Error(`Only ${saved} of three files saved`, { cause });
+      throw new Error('All three files saved but missing in the open Files panel', { cause });
+    }
+    expect(savedFiles()).toEqual(all.map((file) => file.name).sort());
     await expect(await pageAction(first, 'Files')).toHaveAccessibleName('Files 3');
     await expect(await pageAction(second, 'Files')).toHaveAccessibleName('Files 3', {
       timeout: 30_000,

@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, expect, it, vi } from 'vite-plus/test';
+import { AttachmentDraft } from '../src/attachment-draft.js';
 import { uploadBlockFile } from '../src/block-uploads.js';
 import type { Bootstrap, PageInfo } from '../src/bootstrap.js';
 import type { LiveAskOptions } from '../src/live-ask.js';
@@ -972,7 +973,7 @@ it('slow Ask verification keeps one latest view while source export reads the co
   }
 });
 
-it('the first snapshot shows the document at once; threads, asks and block uploads wait for verification', async () => {
+it('the first snapshot shows the document at once; threads, asks and page uploads wait for verification', async () => {
   asks.project.mockClear();
   let release!: () => void;
   asks.project.mockImplementationOnce(
@@ -1021,6 +1022,13 @@ it('the first snapshot shows the document at once; threads, asks and block uploa
       .spyOn(live.files.attachments, 'upload')
       .mockRejectedValue(new Error('refused'));
     const input = { filename: 'notes.txt', mediaType: 'text/plain', bytes: Uint8Array.of(65) };
+    // Files can already be open on the first document (#8370).
+    const draft = new AttachmentDraft(
+      () => live.files.attachments,
+      () => live.files.target(),
+    );
+    await draft.add([new File(['B'], 'picked.txt')]);
+    const picked = draft.prepare();
     const dropped = expect(uploadBlockFile(live.files, input)).rejects.toThrow('refused');
     // Before any object request, the document read is rejected by the availability fence.
     const earlyRead = await live.discussion.attachments
@@ -1031,7 +1039,7 @@ it('the first snapshot shows the document at once; threads, asks and block uploa
     expect((earlyRead as Error).message).not.toBe('reached the snapshot');
     await vi.advanceTimersByTimeAsync(0);
     expect(attachmentSettled).toBe(false);
-    expect(upload).not.toHaveBeenCalled();
+    const uploadsBeforeVerification = upload.mock.calls.length;
     const seen: PageView[] = [];
     live.subscribe(
       (value) => seen.push(value),
@@ -1043,8 +1051,12 @@ it('the first snapshot shows the document at once; threads, asks and block uploa
     await settling;
     expect(attachmentSettled).toBe(true);
     await dropped;
-    expect(upload).toHaveBeenCalledExactlyOnceWith(
-      input,
+    expect(await picked).toEqual({ ok: false, why: 'failed' });
+    expect(uploadsBeforeVerification).toBe(0);
+    expect(upload).toHaveBeenCalledTimes(2);
+    expect(upload).toHaveBeenCalledWith(input, live.files.target(), expect.any(Function));
+    expect(upload).toHaveBeenCalledWith(
+      expect.objectContaining({ filename: 'picked.txt', bytes: Uint8Array.of(66) }),
       live.files.target(),
       expect.any(Function),
     );

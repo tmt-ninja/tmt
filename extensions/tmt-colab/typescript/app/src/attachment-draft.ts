@@ -193,6 +193,17 @@ export class AttachmentDraft {
   async prepare(): Promise<PrepareResult> {
     if (this.#chips.some((c) => c.state.kind === 'unknown')) return { ok: false, why: 'unknown' };
     if (this.#chips.some((c) => c.state.kind === 'refused')) return { ok: false, why: 'refused' };
+    // Files can open on the first document before its attachment channel is verified.
+    // Settle once for the batch before reading the document target or starting any upload.
+    if (this.target && this.#chips.length) {
+      try {
+        const binding = this.binding;
+        await binding.settle?.();
+        if (this.binding !== binding) return { ok: false, why: 'failed' };
+      } catch {
+        return { ok: false, why: 'failed' };
+      }
+    }
     for (const chip of this.#chips) {
       if (chip.state.kind !== 'ready' && chip.state.kind !== 'again') continue;
       const old = chip.state.kind === 'again' ? chip.state.old : undefined;
