@@ -661,8 +661,10 @@ export class AcceptanceWorld {
     const attempt = async (what: string, action: () => Promise<void> | void) => {
       try {
         await action();
+        return true;
       } catch (error) {
         leaks.push(`${what}: ${error instanceof Error ? error.message : String(error)}`);
+        return false;
       }
     };
     leaks.push(...(await this.closeResources()));
@@ -708,13 +710,16 @@ export class AcceptanceWorld {
     }
     this.lifecycle('processes');
     for (const owned of this.processes) await attempt(owned.label, () => owned.stop());
-    for (const pid of this.servePids) {
-      await attempt('private Colab serve lock owner', async () => {
+    const serveStopped = await attempt(
+      `Private serve cleanup failed, retained ${this.root}`,
+      async () => {
         const lock = path.join(this.dataRoot, 'colab', 'serve.lock');
-        if (!signalServeLockOwner(lock, pid, 'SIGTERM')) return;
-        await until(() => !alive(pid), 'private Colab serve exit', 5_000);
-      });
-    }
+        for (const pid of this.servePids) {
+          if (signalServeLockOwner(lock, pid, 'SIGTERM'))
+            await until(() => !alive(pid), 'private Colab serve exit', 5_000);
+        }
+      },
+    );
     // A start that failed after tmux began, before its PID was read, still leaves a server: stop
     // whatever accepts on the world's socket (#5892).
     if (this.serverPid || (await listening(this.socketPath))) {
@@ -731,7 +736,7 @@ export class AcceptanceWorld {
     for (const survivor of this.survivors()) leaks.push(`process remains: ${survivor}`);
     for (const socket of this.sockets()) leaks.push(`socket remains: ${socket}`);
     // TMT_ACCEPTANCE_KEEP=1 keeps the root (logs, stderr, counters) for diagnosis.
-    if (process.env.TMT_ACCEPTANCE_KEEP !== '1')
+    if (serveStopped && process.env.TMT_ACCEPTANCE_KEEP !== '1')
       fs.rmSync(this.root, { recursive: true, force: true });
     this.lifecycle('complete', leaks.length);
     return leaks;

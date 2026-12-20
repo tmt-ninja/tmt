@@ -380,6 +380,46 @@ test('harness: two paired browsers, a counted recipient and a clean teardown', a
   });
 });
 
+test('harness: cleanup refuses to signal the recorded serve PID with a second opener', async () => {
+  const { AcceptanceWorld } = await import('./harness/world.js');
+  const { OwnedProcess, alive } = await import('./harness/process.js');
+  const world = new AcceptanceWorld();
+  const directory = `${world.dataRoot}/colab`;
+  fs.mkdirSync(directory, { recursive: true });
+  // Own this child separately so it is still holding the file when world teardown checks it.
+  const holder = new OwnedProcess(
+    'private lock holder',
+    process.execPath,
+    [
+      '-e',
+      `
+      require('node:fs').openSync('serve.lock', 'wx', 0o600);
+      process.stdin.resume();
+      console.log(JSON.stringify({ ready: true }));
+    `,
+    ],
+    { cwd: directory, env: world.env(), stderrPath: `${world.root}/holder.stderr` },
+  );
+  try {
+    await holder.event((event) => event.ready === true);
+    await world.recordColabServe();
+    const other = fs.openSync(`${directory}/serve.lock`, 'r');
+    try {
+      const report = (await world.dispose()).join('\n');
+      expect(report).toContain('Private Colab serve lock has 2 holders');
+      expect(report).toContain(`retained ${world.root}`);
+      expect(alive(holder.pid)).toBe(true);
+      expect(fs.existsSync(`${directory}/serve.lock`)).toBe(true);
+    } finally {
+      fs.closeSync(other);
+    }
+  } finally {
+    await holder.stop();
+    await world.dispose();
+    fs.rmSync(world.root, { recursive: true, force: true });
+  }
+});
+
 // Sensitivity of the teardown guard: an untracked survivor naming the world's
 // root must be reported, so a green cleanup cannot come from a blind check.
 test('harness: the leak report detects a process the world did not stop', async () => {
@@ -722,6 +762,7 @@ async function cleanupChildWorlds(records: WorldLifecycle[]): Promise<void> {
   const { AcceptanceWorld } = await import('./harness/world.js');
   const { alive, until } = await import('./harness/process.js');
   const { signalServeLockOwner } = await import('./harness/serve-lock.js');
+  const failures: unknown[] = [];
   for (const root of new Set(records.map((record) => record.root))) {
     // A teardown snapshot or a look-alike executable is never authority to kill.
     const groups = new Set(
@@ -738,17 +779,25 @@ async function cleanupChildWorlds(records: WorldLifecycle[]): Promise<void> {
         .filter((record) => record.root === root && record.stage === 'serve-owned')
         .flatMap((record) => record.servePids),
     );
-    for (const pid of serves) {
-      if (signalServeLockOwner(`${root}/state/colab/serve.lock`, pid, 'SIGKILL'))
-        await until(() => !alive(pid), 'recorded private serve exit', 3_000);
-    }
-    const started = records.find((record) => record.root === root && record.stage === 'started');
-    if (started && alive(started.tmuxPid)) {
-      AcceptanceWorld.stopServer(root, started.tmuxSocket);
-      await until(() => !alive(started.tmuxPid), 'recorded private tmux server exit', 3_000);
+    // A refused signal must leave that root intact without stranding the other child worlds.
+    try {
+      for (const pid of serves) {
+        if (signalServeLockOwner(`${root}/state/colab/serve.lock`, pid, 'SIGKILL'))
+          await until(() => !alive(pid), 'recorded private serve exit', 3_000);
+      }
+    } catch (cause) {
+      failures.push(new Error(`Private serve cleanup failed, retained ${root}`, { cause }));
+      continue;
+    } finally {
+      const started = records.find((record) => record.root === root && record.stage === 'started');
+      if (started && alive(started.tmuxPid)) {
+        AcceptanceWorld.stopServer(root, started.tmuxSocket);
+        await until(() => !alive(started.tmuxPid), 'recorded private tmux server exit', 3_000);
+      }
     }
     fs.rmSync(root, { recursive: true, force: true });
   }
+  if (failures.length) throw new AggregateError(failures, 'Child serve cleanup failed');
 }
 
 test('harness: the run sweep stops a world its killed worker never tore down (#5892)', async () => {
