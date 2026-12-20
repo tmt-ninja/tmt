@@ -3,7 +3,14 @@ import { defineConfig } from '@playwright/test';
 // and tmt-colab itself, so unlike playwright.config.ts it starts no preview server.
 export default defineConfig({
   projects: [
-    { name: 'acceptance', testDir: './acceptance' },
+    // #7711 CI proof only. The shard's normal file filters still apply to both projects.
+    { name: 'acceptance', testDir: './acceptance', testIgnore: '**/page-size.spec.ts' },
+    {
+      name: 'acceptance',
+      testDir: './acceptance',
+      testMatch: '**/page-size.spec.ts',
+      repeatEach: 2,
+    },
     { name: 'stress', testDir: './stress' },
   ],
   testMatch: '**/*.spec.ts',
