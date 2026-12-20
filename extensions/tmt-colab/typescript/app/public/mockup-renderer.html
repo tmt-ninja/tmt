@@ -140,7 +140,10 @@
               if (url) {
                 item.image.src = url;
                 item.resolvedUrl = url;
-                item.image.style.maxWidth = '100%';
+                // The viewer clips and pans an original-size image. Cap only page images
+                // and thumbnails, or 1:1 still draws at the canvas width (#6969).
+                if (!item.placeholder.closest('.tmt-block-image-viewer-canvas'))
+                  item.image.style.maxWidth = '100%';
                 item.placeholder.replaceWith(item.image);
                 item.placeholder = null;
               } else imagePlaceholder(item, reason);

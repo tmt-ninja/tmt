@@ -592,6 +592,23 @@ for (const width of [1440, 390]) {
       const { mountRenderer } = await import(path);
       const host = document.createElement('div');
       document.body.prepend(host);
+      // A wide test card makes any distortion from the frame's attachment sizing visible.
+      const canvas = document.createElement('canvas');
+      canvas.width = 1800;
+      canvas.height = 900;
+      const ctx = canvas.getContext('2d')!;
+      ctx.fillStyle = '#e0edea';
+      ctx.fillRect(0, 0, 1800, 900);
+      ctx.strokeStyle = '#17665f';
+      ctx.lineWidth = 4;
+      for (let x = 100; x < 1800; x += 100) {
+        ctx.beginPath();
+        ctx.arc(x, 450, 36, 0, 2 * Math.PI);
+        ctx.stroke();
+      }
+      const bytes = Uint8Array.from(atob(canvas.toDataURL().split(',')[1]!), (c) =>
+        c.charCodeAt(0),
+      );
       const images = JSON.stringify([
         {
           src: 'colab-attachment:11111111',
@@ -613,18 +630,12 @@ for (const width of [1440, 390]) {
               {
                 attachmentId: '11111111-1111-4111-8111-111111111111',
                 mediaType: 'image/png',
-                plaintextBytes: '68',
+                plaintextBytes: String(bytes.length),
               },
             ],
             binding: {
               scope: () => 'admitted',
-              open: async () =>
-                Uint8Array.from(
-                  atob(
-                    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==',
-                  ),
-                  (c) => c.charCodeAt(0),
-                ),
+              open: async () => bytes.slice(),
             },
           },
           onAttachmentDownload: (id: string) => {
@@ -712,6 +723,40 @@ for (const width of [1440, 390]) {
       ),
     );
     await expect(open.locator('img')).toHaveAttribute('src', /^data:image\/png;base64,/);
+    // #6969: the document and tile stay bounded, but the clipped viewer can show original
+    // pixels. Compare against the same PNG opened directly through the shipped viewer.
+    await expect(frame.locator('#another-attachment')).toHaveCSS('max-width', '100%');
+    await expect(open.locator('img')).toHaveCSS('max-width', '100%');
+    const direct = await open.locator('img').getAttribute('src');
+    for (const source of ['attachment', 'direct']) {
+      if (source === 'direct') {
+        await block.evaluate(
+          (node, src) => node.setAttribute('images', JSON.stringify([{ src, alt: 'First' }])),
+          direct,
+        );
+      }
+      for (const theme of ['light', 'dark']) {
+        await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
+        await expect(frame.locator('html')).toHaveAttribute('data-theme', theme);
+        await open.click();
+        const picture = dialog.getByAltText('First');
+        await expect(picture).toHaveJSProperty('naturalWidth', 1800);
+        const capture = async (state: string) => {
+          await page.mouse.move(0, 0);
+          await test.info().attach(`viewer-${source}-${width}-${theme}-${state}.png`, {
+            body: await dialog.screenshot({ animations: 'disabled' }),
+            contentType: 'image/png',
+          });
+        };
+        await expect(picture).toBeVisible();
+        await capture('fit');
+        await dialog.getByRole('button', { name: 'Actual size' }).click();
+        await expect.poll(async () => (await picture.boundingBox())?.width).toBeCloseTo(1800, 0);
+        await capture('actual');
+        await page.keyboard.press('Escape');
+        await expect(dialog).toHaveCount(0);
+      }
+    }
   });
 }
 
