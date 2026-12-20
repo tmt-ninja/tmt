@@ -169,11 +169,6 @@ func claudePeer(t *testing.T) {
 					record("hook-error", map[string]any{"stderr": diag.String(), "err": fmt.Sprint(err), "elapsed": time.Since(started).String()})
 				} else {
 					record("hook-recorded", map[string]any{"stdout": string(output)})
-					if jsonObject(t, string(data))["hook_event_name"] == "Stop" {
-						record("stop-hook-exited", nil)
-						waitForQueuedFlush(t, 5*time.Second, os.Getenv(flavor.EnvHome))
-						record("turn-recorded", nil)
-					}
 				}
 			}
 			if _, err := os.Stat(log + ".quit"); err == nil {
@@ -316,12 +311,17 @@ func (s *claudeSeat) events(event string) []map[string]any {
 	return (codexSession{log: s.log}).events(s.t, event)
 }
 
+func (s *claudeSeat) requireRunning() {
+	s.t.Helper()
+	if code, ended := s.step.ended(); ended {
+		s.t.Fatalf("launch exited %s: %s", code, s.capture())
+	}
+}
+
 func (s *claudeSeat) wait(event string) map[string]any {
 	s.t.Helper()
 	waitWithin(s.t, 15*time.Second, event, func() bool {
-		if code, ended := s.step.ended(); ended {
-			s.t.Fatalf("launch exited %s: %s", code, s.capture())
-		}
+		s.requireRunning()
 		return len(s.events(event)) > 0
 	})
 	return s.events(event)[0]
