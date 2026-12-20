@@ -13,8 +13,10 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pageowner"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 	"github.com/tmt-ninja/tmt/go/test/colabpages"
@@ -146,6 +148,21 @@ func textOf(page *colabschema.PageState) string {
 	return page.Blocks[id(typedBlock)].(object)["text"].(object)["s"].(string)
 }
 
+// asks for what left the page: the texts of a block, or with none the deleted blocks.
+func (tab *openTab) asks(block string) (out struct {
+	Number  string
+	Texts   []pageowner.EarlierText
+	Removed []pageowner.Removed
+}) {
+	tab.t.Helper()
+	tab.put("page-earlier", object{"number": "7", "block": block})
+	tab.whole("page-earlier", &out)
+	if out.Number != "7" {
+		tab.t.Fatal(out)
+	}
+	return out
+}
+
 // local is the first block as a command beside the serve reads it.
 func (f *fixture) reads(t *testing.T, root string) (text string) {
 	t.Helper()
@@ -249,6 +266,56 @@ func TestAReaderGetsThePageAndChangesNothing(t *testing.T) {
 	}
 }
 
+// What people and agents took away can be read in a tab that may edit the page,
+// with the name of who did it.
+func TestATabReadsWhatLeftThePage(t *testing.T) {
+	f := typedFixture(t)
+	tab := f.openTab(t, f.dial(t, 4), id(4))
+	if joined := tab.join(colabmodel.NewGeneratedID(), true); !joined.Earlier {
+		t.Fatal(joined)
+	}
+	exe, err := os.Executable()
+	must(t, err)
+	_, err = EditAs(t.Context(), f.root, exe, id(1), colabmodel.NewGeneratedID(), func() string { return "builder" }, func(*page.View) (colabdecoder.ContentEdit, error) {
+		return colabdecoder.ContentEdit{Structured: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": []any{
+			object{"op": "text", "id": id(typedBlock), "replace": object{"find": "Start.", "with": "Built."}},
+		}}}}, nil
+	})
+	must(t, err)
+	tab.changed()
+	tab.send(colabschema.PageOp{ID: id(typedBlock), Text: colabschema.Delta{{Delete: 6}, {Insert: "Typed."}}})
+	tab.changed()
+	tab.send(colabschema.PageOp{Edit: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": []any{object{"op": "insert", "id": id(77), "type": "paragraph", "text": "Second."}, object{"op": "delete", "id": id(77)}}}}})
+	tab.changed()
+
+	texts := tab.asks(id(typedBlock)).Texts
+	if got := string(wire(t, texts)); len(texts) != 2 || !strings.Contains(got, `"Built."`) || texts[0].Who.Agent || texts[0].Who.Name == "" ||
+		texts[1].Who != (pagestore.Who{Name: "builder", Agent: true}) {
+		t.Fatal(got)
+	}
+	removed := tab.asks("").Removed
+	if got := string(wire(t, removed)); len(removed) != 1 || removed[0].ID != id(77) || removed[0].Who.Name == "" || !strings.Contains(got, `"Second."`) {
+		t.Fatal(got)
+	}
+	tab.send(colabschema.PageOp{Edit: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": []any{object{"op": "restore", "id": id(77)}}}}})
+	tab.changed()
+	if removed = tab.asks("").Removed; len(removed) != 0 {
+		t.Fatal(removed)
+	}
+
+	link := f.addLink(t, id(50), [32]byte{5})
+	f.manage(t, "page.share", object{"pageId": id(1), "mode": "link"})
+	granted := f.session(t, link, 200)
+	reader := f.openTab(t, f.dialReader(t, granted["token"].(string)), granted["principal"].(string))
+	if joined := reader.join("", false); !joined.Stored || joined.Earlier {
+		t.Fatal(joined)
+	}
+	reader.put("page-earlier", object{"number": "1", "block": ""})
+	if refused := receive(t, reader.c, "error"); refused["code"] != "DENIED" {
+		t.Fatal(refused)
+	}
+}
+
 func TestATabComesBackUnderItsName(t *testing.T) {
 	f := typedFixture(t)
 	c := f.dial(t, 4)
@@ -296,7 +363,7 @@ func TestARemovedDeviceIsCutOffWhileItTypes(t *testing.T) {
 	}
 	p, err := f.owner.Pages.Open(t.Context(), id(1), time.Now())
 	must(t, err)
-	if _, _, err = p.Join(t.Context(), id(6), tab.writer, false, 0, 1); err == nil {
+	if _, _, err = p.Join(t.Context(), id(6), "", tab.writer, false, 0, 1); err == nil {
 		t.Fatal("a removed device joined")
 	}
 	if got := f.reads(t, f.root); got != "Before. Start." {

@@ -60,20 +60,28 @@ type Writer struct {
 	Hash     []byte
 }
 
-// Trashed is a deleted block.
+// Who made a change, to show it. It proves nothing. Without a name nobody knows.
+type Who struct {
+	Name  string `json:"name"`
+	Agent bool   `json:"agent,omitempty"`
+}
+
+// Trashed is a deleted block, and who deleted it.
 type Trashed struct {
 	colabschema.HiddenBlock
 	Value []byte
+	Who   Who
 }
 
-// Version is a block as it was before the change of Revision. Typing names the
-// person, so that only one is kept for a while of it.
+// Version is a block as it was before the change of Revision, which Who made.
+// Typing names the person, so that only one is kept for a while of it.
 type Version struct {
 	ID       string
 	Revision uint64
 	At       uint64
 	Person   string
 	Value    []byte
+	Who      Who
 }
 
 // Step is everything that one change stores. A nil value removes the row.
@@ -258,16 +266,16 @@ func (p *Page) rows(ctx context.Context, tx *sql.Tx, step *Step) error {
 			if t.Until > 0 {
 				until = int64(t.Until)
 			}
-			err = run("INSERT OR REPLACE INTO trash VALUES(?,?,?,?,?,?,?)", p.ID, id, t.Root, until, revision, colabschema.PartBytes(id, len(t.Value)),
-				p.keys.seal(t.Value, "trash", p.ID, id, t.Root, int64(t.Until), revision))
+			err = run("INSERT OR REPLACE INTO trash(page,id,root,until,revision,size,value,who) VALUES(?,?,?,?,?,?,?,?)", p.ID, id, t.Root, until, revision, colabschema.PartBytes(id, len(t.Value)),
+				p.keys.seal(t.Value, "trash", p.ID, id, t.Root, int64(t.Until), revision), p.keys.sealWho(t.Who, "trash", p.ID, id, revision))
 		}
 		if err != nil {
 			return err
 		}
 	}
 	for _, v := range step.Versions {
-		err := run(`INSERT INTO versions SELECT ?1,?2,?3,?4,?5,?6,?7 WHERE ?5='' OR NOT EXISTS(SELECT 1 FROM versions WHERE page=?1 AND id=?2 AND person=?5 AND at>?4-?8)`,
-			p.ID, v.ID, revision, at, v.Person, len(v.Value), p.keys.seal(v.Value, "version", p.ID, v.ID, revision, at, v.Person), TypingVersion)
+		err := run(`INSERT INTO versions(page,id,revision,at,person,size,value,who) SELECT ?1,?2,?3,?4,?5,?6,?7,?9 WHERE ?5='' OR NOT EXISTS(SELECT 1 FROM versions WHERE page=?1 AND id=?2 AND person=?5 AND at>?4-?8)`,
+			p.ID, v.ID, revision, at, v.Person, len(v.Value), p.keys.seal(v.Value, "version", p.ID, v.ID, revision, at, v.Person), TypingVersion, p.keys.sealWho(v.Who, "version", p.ID, v.ID, revision))
 		if err != nil {
 			return err
 		}
@@ -306,15 +314,19 @@ func (s *Store) Trash(ctx context.Context, p *Page, now uint64) (map[string]*Tra
 			var id string
 			var t Trashed
 			var revision int64
-			err := rows.Scan(&id, &t.Root, &t.Until, &revision, &t.Value)
+			var who []byte
+			err := rows.Scan(&id, &t.Root, &t.Until, &revision, &t.Value, &who)
 			if err != nil {
 				return err
 			}
-			if t.Value, err = p.keys.open(t.Value, "trash", p.ID, id, t.Root, int64(t.Until), revision); err == nil && (t.Until == 0 || now <= t.Until) {
+			if t.Value, err = p.keys.open(t.Value, "trash", p.ID, id, t.Root, int64(t.Until), revision); err != nil {
+				return err
+			}
+			if t.Who, err = p.keys.openWho(who, "trash", p.ID, id, revision); err == nil && (t.Until == 0 || now <= t.Until) {
 				out[id] = &t
 			}
 			return err
-		}, "SELECT id,root,coalesce(until,0),revision,value FROM trash WHERE page=?", p.ID)
+		}, "SELECT id,root,coalesce(until,0),revision,value,who FROM trash WHERE page=?", p.ID)
 	})
 }
 
@@ -324,15 +336,19 @@ func (s *Store) Versions(ctx context.Context, p *Page, id string, now uint64) (l
 	return list, s.alone(ctx, func(tx *sql.Tx) error {
 		return each(ctx, tx, func(rows *sql.Rows) error {
 			v := Version{ID: id}
-			err := rows.Scan(&v.Revision, &v.At, &v.Person, &v.Value)
+			var who []byte
+			err := rows.Scan(&v.Revision, &v.At, &v.Person, &v.Value, &who)
 			if err != nil {
 				return err
 			}
-			if v.Value, err = p.keys.open(v.Value, "version", p.ID, id, int64(v.Revision), int64(v.At), v.Person); err == nil && now <= v.At+KeptFor {
+			if v.Value, err = p.keys.open(v.Value, "version", p.ID, id, int64(v.Revision), int64(v.At), v.Person); err != nil {
+				return err
+			}
+			if v.Who, err = p.keys.openWho(who, "version", p.ID, id, int64(v.Revision)); err == nil && now <= v.At+KeptFor {
 				list = append(list, v)
 			}
 			return err
-		}, "SELECT revision,at,person,value FROM versions WHERE page=? AND id=? ORDER BY revision DESC", p.ID, id)
+		}, "SELECT revision,at,person,value,who FROM versions WHERE page=? AND id=? ORDER BY revision DESC", p.ID, id)
 	})
 }
 

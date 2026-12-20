@@ -47,7 +47,7 @@ import {
   TEXT_MAX_WAIT_MS,
 } from './block-text-sync.js';
 import type { OrderedTexts } from './page-channel.js';
-import { marked, typedMarks } from './block-marks.js';
+import { marked, replaceText, typedMarks } from './block-marks.js';
 import {
   indentBlock,
   indentOf,
@@ -66,6 +66,7 @@ import {
   BLOCK_CELL_BYTES,
   BLOCK_TEXT_BYTES,
   RETYPE_TYPES,
+  type RichText,
   autolinkBefore,
   isFlag,
   richType,
@@ -176,6 +177,7 @@ export type BlockMenuAction =
   | 'copy-link'
   | 'comment'
   | 'turn-into'
+  | 'earlier-text'
   | 'turn-back'
   | `turn-${TurnInto}`;
 /** What a text block is now, as Turn into names it. */
@@ -189,6 +191,7 @@ export function blockMenuActions(
   list?: 'turn-into',
   canComment = false,
   canCopy = false,
+  hasEarlier = false,
 ): readonly BlockMenuAction[] {
   const retype = Boolean(block && (RETYPE_TYPES as readonly string[]).includes(block.type));
   if (list === 'turn-into' && block && retype)
@@ -204,7 +207,14 @@ export function blockMenuActions(
     block?.type === 'question'
       ? ['move-up', 'move-down', 'duplicate', 'edit-question', 'delete']
       : retype
-        ? ['move-up', 'move-down', 'duplicate', 'turn-into', 'delete']
+        ? [
+            'move-up',
+            'move-down',
+            'duplicate',
+            'turn-into',
+            ...(hasEarlier ? (['earlier-text'] as const) : []),
+            'delete',
+          ]
         : BLOCK_MENU_ACTIONS;
   const actions: readonly BlockMenuAction[] = [
     ...(canComment ? (['comment'] as const) : []),
@@ -490,6 +500,8 @@ export function useBlockEditing(
   copyBlockLink?: (id: string) => void,
   /** The exact text of the blocks, on a page of the page store (#8101). */
   texts?: OrderedTexts,
+  /** The block menu offers what a text block said before (#8101). */
+  hasEarlier = false,
 ) {
   /** This tab's batches on their way: the page draws them at once and drops each when the page's
    * view shows it (`shownAt`: the view order of its commit), or when it was refused (#6249). A
@@ -594,6 +606,8 @@ export function useBlockEditing(
   const [turning, setTurning] = useState<string>();
   /** The H2 whose topic mark waits on the confirm dialog (#7243). */
   const [topicAsk, setTopicAsk] = useState<string>();
+  /** The text block whose earlier texts are open (#8101). */
+  const [earlierOf, setEarlierOf] = useState<string>();
   const menuRef = useRef(menuAt);
   menuRef.current = menuAt;
   /** The @ the caret is in (#6203): its scalar offset in the block's text, what follows it, and the
@@ -2273,6 +2287,34 @@ export function useBlockEditing(
     },
     [out, questionRefused],
   );
+  /** Earlier texts close: with a text, that one comes back as one gesture. */
+  const closeEarlier = useCallback(
+    (text?: RichText) => {
+      setEarlierOf(undefined);
+      const block = earlierOf === undefined ? undefined : treeRef.current.get(earlierOf);
+      if (!block) return;
+      setSelection(selectBlock(block.id));
+      if (!text) return;
+      const now = { text: block.text ?? '', marks: block.marks };
+      const then = { text: text.s, marks: richType(block.type) ? text.marks : [] };
+      const ops = replaceText(block.id, now, then);
+      if (!ops.length) return;
+      history.current.record(treeRef.current, ops, replaceText(block.id, then, now));
+      void out(undefined, ops);
+    },
+    [earlierOf, out],
+  );
+  /** A deleted block comes back with what is under it: one gesture. Resolves `false` if not. */
+  const restoreBlock = useCallback(
+    (id: string) => {
+      const ops: BlockOp[] = [{ op: 'restore', id }];
+      return out(undefined, ops, undefined, () => {}).then((back) => {
+        if (back) history.current.record(treeRef.current, ops);
+        return back;
+      });
+    },
+    [out],
+  );
   /** A to-do's checkbox: one gesture, recorded for ⌘Z. */
   const check = useCallback(
     (id: string, checked: boolean) =>
@@ -2390,6 +2432,10 @@ export function useBlockEditing(
         return;
       }
       if (action === 'comment') return;
+      if (action === 'earlier-text') {
+        setEarlierOf(id);
+        return;
+      }
       if (action === 'copy-link') {
         if (canCopyBlockLink(id)) copyBlockLink?.(id);
         return;
@@ -2531,6 +2577,7 @@ export function useBlockEditing(
                 menuOn.list,
                 canComment,
                 canCopyBlockLink(menuOn.id),
+                hasEarlier,
               ),
               menuOn.active,
               event.key,
@@ -2648,6 +2695,7 @@ export function useBlockEditing(
       openBlockMenu,
       canComment,
       canCopyBlockLink,
+      hasEarlier,
       gesture,
     ],
   );
@@ -2728,6 +2776,9 @@ export function useBlockEditing(
     turning,
     turnedIntoQuestion,
     topicAsk,
+    earlierOf,
+    closeEarlier,
+    restoreBlock,
     /** The confirm dialog's answer: mark the asked H2 as a topic, or leave it as it is. */
     answerTopic: (mark: boolean) => {
       const id = topicAsk;

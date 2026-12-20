@@ -118,9 +118,9 @@ func TestNothingReadableIsStored(t *testing.T) {
 	s := openAt(t, root)
 	must(t, s.Create(t.Context(), page, now, parts("Visible words"), map[string]*Trashed{"gone": trash("gone", now+KeptFor, "Deleted words")}))
 	p := load(t, s, page)
-	store(t, s, p, now, Step{Change: Change{Value: []byte(`{"ops":"Changed words"}`)}, Versions: []Version{{ID: "block-0", Value: block("Earlier words")}}})
+	store(t, s, p, now, Step{Change: Change{Value: []byte(`{"ops":"Changed words"}`)}, Versions: []Version{{ID: "block-0", Value: block("Earlier words"), Who: Who{Name: "Somebody"}}}})
 	raw := files(t, root)
-	for _, word := range []string{"words", "Visible", "Deleted", "Changed", "Earlier", "Secret", "title", "paragraph"} {
+	for _, word := range []string{"words", "Somebody", "Visible", "Deleted", "Changed", "Earlier", "Secret", "title", "paragraph"} {
 		if bytes.Contains(raw, []byte(word)) {
 			t.Errorf("%q is readable in the files", word)
 		}
@@ -166,6 +166,8 @@ func TestARowOpensOnlyInItsPlace(t *testing.T) {
 		"another root in the trash":  "UPDATE trash SET root='block-0'",
 		"a version's time":           "UPDATE versions SET at=at+1",
 		"a version of another block": "UPDATE versions SET id='block-1'",
+		"another name in the trash":  "UPDATE trash SET who=(SELECT who FROM versions)",
+		"the name of a version":      "UPDATE versions SET who=(SELECT who FROM trash)",
 		"a trash row on the page":    "UPDATE parts SET value=(SELECT value FROM trash) WHERE id='block-0'",
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -173,7 +175,7 @@ func TestARowOpensOnlyInItsPlace(t *testing.T) {
 			for _, id := range []string{page, other} {
 				must(t, s.Create(t.Context(), id, now, parts("One", "Two"), nil))
 			}
-			store(t, s, load(t, s, page), now, Step{Change: Change{Value: []byte(`{}`)}, Trash: map[string]*Trashed{"gone": trash("gone", now+10, "Gone")}, Versions: []Version{{ID: "block-0", Value: block("Old")}}})
+			store(t, s, load(t, s, page), now, Step{Change: Change{Value: []byte(`{}`)}, Trash: map[string]*Trashed{"gone": {HiddenBlock: colabschema.HiddenBlock{Root: "gone", Until: now + 10}, Value: block("Gone"), Who: Who{Name: "One"}}}, Versions: []Version{{ID: "block-0", Value: block("Old"), Who: Who{Name: "Two"}}}})
 			everything := func() error {
 				p, err := s.Load(t.Context(), page)
 				if err != nil {
@@ -632,15 +634,45 @@ func TestSavesTogetherStandAlone(t *testing.T) {
 
 // Other tables need another version, and a way there once a store is in use.
 func TestAVersionMeansItsTables(t *testing.T) {
-	if got := fmt.Sprintf("%d %x", schemaVersion, sha256.Sum256([]byte(schema))); got != "1 765c85ff3f67b7794be49cb18b3a534415d43468de4c14ea58a5823fc3e8ec11" {
+	if got := fmt.Sprintf("%d %x", schemaVersion, sha256.Sum256([]byte(schema))); got != "2 4364322949b1a047efa225cc878a3ed4a366e8177f3f734ca2ebf6db2606a6ff" {
 		t.Fatal("the tables changed without a new version, or this line was not updated with it:", got)
+	}
+}
+
+// A store of version 1 had no names. It opens with what it kept, and has the
+// same tables as a new one.
+func TestAStoreFromBeforeTheNamesGoesOn(t *testing.T) {
+	root := newRoot(t)
+	s := openAt(t, root)
+	must(t, s.Create(t.Context(), page, now, parts("One"), map[string]*Trashed{"gone": trash("gone", now+10, "Gone")}))
+	store(t, s, load(t, s, page), now, Step{Versions: []Version{{ID: "block-0", Value: block("Old")}}})
+	tables := func() (sql string) {
+		must(t, s.db.QueryRowContext(t.Context(), "SELECT group_concat(sql,char(10)) FROM (SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY name)").Scan(&sql))
+		return sql
+	}
+	want := tables()
+	_, err := s.db.ExecContext(t.Context(), "ALTER TABLE trash DROP COLUMN who;ALTER TABLE versions DROP COLUMN who;PRAGMA user_version=1")
+	must(t, err)
+	must(t, s.Close())
+	s = openAt(t, root)
+	if got := tables(); got != want || pragma(t, s, "user_version") != fmt.Sprint(schemaVersion) {
+		t.Fatal(got)
+	}
+	p := load(t, s, page)
+	store(t, s, p, now, Step{Versions: []Version{{ID: "block-0", Value: block("Newer"), Who: Who{Name: "One", Agent: true}}}})
+	gone, err := s.Trash(t.Context(), p, now)
+	must(t, err)
+	list, err := s.Versions(t.Context(), p, "block-0", now)
+	must(t, err)
+	if len(gone) != 1 || gone["gone"].Who != (Who{}) || len(list) != 2 || list[0].Who != (Who{Name: "One", Agent: true}) || list[1].Who != (Who{}) {
+		t.Fatal(gone, list)
 	}
 }
 
 func TestAnotherPageStoreIsNotTouched(t *testing.T) {
 	root := newRoot(t)
 	s := openAt(t, root)
-	_, err := s.db.ExecContext(t.Context(), "PRAGMA user_version=2")
+	_, err := s.db.ExecContext(t.Context(), fmt.Sprint("PRAGMA user_version=", schemaVersion+1))
 	must(t, err)
 	must(t, s.Close())
 	if _, err = Open(t.Context(), root, space, keyFile(t, root)); err == nil || !strings.Contains(err.Error(), "newer Colab") {

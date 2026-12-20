@@ -40,6 +40,7 @@ type pageJoined struct {
 	Known    bool                        `json:"known,omitempty"`
 	Page     *colabschema.PageState      `json:"page,omitempty"`
 	Missed   []colabschema.AppliedChange `json:"missed,omitempty"`
+	Earlier  bool                        `json:"earlier,omitempty"` // it may ask for what left the page
 }
 
 type joinedPage struct {
@@ -84,12 +85,12 @@ func (p *peer) joinPage(ctx context.Context, f frame) error {
 		if err = owner.Admit(ctx, p.device.ID); err != nil {
 			return err
 		}
-		if p.joined.sub, joined, err = owner.Join(ctx, p.device.ID, f.Writer, f.Fresh, from, uint64(now.UnixMilli())); err != nil {
+		if p.joined.sub, joined, err = owner.Join(ctx, p.device.ID, p.device.Name, f.Writer, f.Fresh, from, uint64(now.UnixMilli())); err != nil {
 			return err
 		}
 	}
 	p.joined.page = owner
-	if err = p.sendWhole(f.scope, "page-joined", pageJoined{true, joined.Revision, joined.Last, joined.Known, joined.Page, joined.Missed}); err != nil {
+	if err = p.sendWhole(f.scope, "page-joined", pageJoined{true, joined.Revision, joined.Last, joined.Known, joined.Page, joined.Missed, p.reader == ""}); err != nil {
 		return err
 	}
 	sub := p.joined.sub
@@ -148,6 +149,40 @@ func (p *peer) changePage(ctx context.Context, f frame) error {
 		p.server.owner.Pages.Report(err)
 	}
 	return p.send(f.scope, "page-refused", refusal)
+}
+
+type earlierAnswer struct {
+	Number  string                  `json:"number"`
+	Texts   []pageowner.EarlierText `json:"texts,omitzero"`
+	Removed []pageowner.Removed     `json:"removed,omitzero"`
+}
+
+// earlierContent answers what a block said before, or which blocks were
+// deleted. The number only tells the tab which question this answers.
+func (p *peer) earlierContent(ctx context.Context, f frame) error {
+	if _, ok := colabmodel.Decimal(f.Number, false); !ok || f.Block != "" && !colabmodel.ValidGeneratedID(f.Block) {
+		return colabstore.ErrInvalid
+	}
+	if p.joined.sub == nil || p.scope != f.scope {
+		return colabstore.ErrDenied
+	}
+	var err error
+	answer, now := earlierAnswer{Number: f.Number}, uint64(time.Now().UnixMilli())
+	if f.Block == "" {
+		answer.Removed, err = p.joined.page.RemovedBlocks(ctx, p.joined.sub, now)
+	} else {
+		answer.Texts, err = p.joined.page.EarlierTexts(ctx, p.joined.sub, f.Block, now)
+	}
+	switch {
+	case errors.Is(err, pageowner.ErrClosed):
+		p.end() // it comes back and asks again
+		return nil
+	case errors.Is(err, pageowner.ErrDenied):
+		return colabstore.ErrDenied
+	case err != nil:
+		p.server.owner.Pages.Report(err)
+	}
+	return p.sendWhole(f.scope, "page-earlier", answer)
 }
 
 // sendWhole sends one value in as many frames as it needs.

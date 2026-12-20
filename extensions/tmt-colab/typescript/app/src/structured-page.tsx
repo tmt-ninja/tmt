@@ -340,6 +340,8 @@ export interface StructuredPageProps {
   /** Where a mark naming a block on another page points (#6208); it opens through `onLink`. */
   blockPageHref?(page: string, block: string): string;
   canCopyBlockLink?(id: string): boolean;
+  /** The block menu offers what a text block said before (#8101). */
+  hasEarlier?: boolean;
   topicCodes?: ReadonlyMap<string, string>;
   onCopyTopicReference?(id: string): void;
   anchorBlock?: string;
@@ -1101,6 +1103,7 @@ function Blocks({
           list={rest.blockMenu.list}
           canComment={!!rest.onAnnotateBlock}
           canCopy={!!rest.canCopyBlockLink?.(block.id)}
+          hasEarlier={rest.hasEarlier}
           onAction={rest.onAction}
           onHoverAction={rest.onHoverAction}
           onClose={rest.onCloseBlockMenu}
@@ -1271,6 +1274,7 @@ function ActionsPopover({
   list,
   canComment,
   canCopy,
+  hasEarlier,
   onAction,
   onHoverAction,
   onClose,
@@ -1281,6 +1285,7 @@ function ActionsPopover({
   list?: 'turn-into';
   canComment: boolean;
   canCopy: boolean;
+  hasEarlier?: boolean;
   onAction?(action: BlockMenuAction, id: string): void;
   onHoverAction?(action: string): void;
   onClose?(): void;
@@ -1355,7 +1360,7 @@ function ActionsPopover({
             );
           })}
         {!list &&
-          blockMenuActions(block, undefined, canComment, canCopy)
+          blockMenuActions(block, undefined, canComment, canCopy, hasEarlier)
             .filter((id) => !id.startsWith('progress-') && !id.startsWith('topic-'))
             .map((id) => {
               // Turn into (#6742) opens its list in this menu; the rest are the catalog's actions.
@@ -1364,12 +1369,14 @@ function ActionsPopover({
                 id === 'comment' ||
                 id === 'copy-link' ||
                 id === 'edit-question' ||
-                id === 'turn-into'
+                id === 'turn-into' ||
+                id === 'earlier-text'
                   ? {
                       comment: strings.blockActions.comment,
                       'copy-link': strings.blockActions.copyLink,
                       'edit-question': strings.blockActions.editQuestion,
                       'turn-into': strings.blockActions.turnInto,
+                      'earlier-text': strings.blockActions.earlierText,
                     }[id]
                   : action?.label;
               if (!label) return null;

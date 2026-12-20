@@ -2966,6 +2966,7 @@ function OpenPage({
   // serve, which reads its source.
   // The editor's drawn page includes this tab's changes still on their way to the serve.
   const [drawnBlocks, setDrawnBlocks] = useState<readonly BlockRecord[]>();
+  const [removedOpen, setRemovedOpen] = useState(false);
   // The page's own status (its bar chip, details and band): on a page of blocks, the outline marks
   // the waiting questions, so the status names the rest of the work (#6997).
   const ownFacts = useMemo(
@@ -4383,6 +4384,8 @@ function OpenPage({
                       pageId={snapshot.id}
                       blockDrafts={snapshot.binding?.blockDrafts ?? transport.blockDrafts}
                       onDrawn={setDrawnBlocks}
+                      removedOpen={removedOpen}
+                      onCloseRemoved={() => setRemovedOpen(false)}
                       onSettle={setBlockSettler}
                       blocks={view.blocks}
                       todoNumbers={view.todoNumbers}
@@ -4636,6 +4639,11 @@ function OpenPage({
                 view.pageType === 'blocks' &&
                 view.convertedAt !== undefined
                   ? () => void openConversion('revert')
+                  : undefined
+              }
+              onRemovedBlocks={
+                snapshot.binding?.earlier && view.pageType === 'blocks' && !archived && !liveError
+                  ? () => setRemovedOpen(true)
                   : undefined
               }
               onSelect={(action) => {

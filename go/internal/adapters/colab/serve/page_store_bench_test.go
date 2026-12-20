@@ -67,7 +67,7 @@ func benchPageStore(b *testing.B, s *benchServe) {
 	p, err = fresh().Open(b.Context(), id(1), at) // the last to load it is its owner
 	must(b, err)
 	must(b, p.Admit(b.Context(), "laptop"))
-	sub, _, err := p.Join(b.Context(), "laptop", "tab", true, 0, uint64(at.UnixMilli()))
+	sub, _, err := p.Join(b.Context(), "laptop", "", "tab", true, 0, uint64(at.UnixMilli()))
 	must(b, err)
 	var block string
 	for _, k := range slices.Sorted(maps.Keys(view.Blocks)) {

@@ -98,6 +98,8 @@ type Publication struct {
 	base   *colabstore.PageSnapshot
 	job    colabmodel.SignedJob
 	packet []byte
+	// Agent names who makes a command's edit, for a page's earlier texts.
+	Agent string
 }
 
 func (p *Publication) Manifest() colabmodel.Manifest {
@@ -285,7 +287,7 @@ func prepare(v *View, w Writer, op, ns string, updates [][]byte, source string) 
 	if err != nil {
 		return nil, err
 	}
-	return &Publication{p, job, packet}, nil
+	return &Publication{base: p, job: job, packet: packet}, nil
 }
 func (v *View) admit(updates [][]byte) error {
 	u := v.tally("")
@@ -346,7 +348,11 @@ func (p *Publication) LocalWrite() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return json.Marshal(Object{"version": 2, "action": "write", "signedJob": p.job, "chain": binary(chain), "packet": binary(p.packet)})
+	write := Object{"version": 2, "action": "write", "signedJob": p.job, "chain": binary(chain), "packet": binary(p.packet)}
+	if p.Agent != "" {
+		write["agent"] = p.Agent
+	}
+	return json.Marshal(write)
 }
 
 // NativeAttachment is what a root-local attach reads from one verified view:
