@@ -92,6 +92,24 @@ func TestColabWorkBindsPageOwnersAndOnlyUniqueExactTodoNames(t *testing.T) {
 	}
 }
 
+func TestColabRecoveryOnNarrowBoard(t *testing.T) {
+	for script, command := range map[string]string{
+		`echo '{"error":{"code":"EXTENSION_NOT_INSTALLED","message":"missing"}}'; exit 3`: "tmt extension install colab",
+		`echo '{"pageId":"` + workPage + `","running":false}'`:                            "tmt colab serve",
+		`echo '{"pageId":"` + workPage + `","running":true,"link":null}'`:                 "tmt remote status",
+	} {
+		a := agentsWorkCase(t, boardLooks()[0].look)
+		drawSized(a, 36, 15)
+		a.opener = []string{"/usr/bin/false", "{url}"}
+		a.openMemberLink(linkHit{target: linkTarget{kind: linkWork, value: "colab://block/" + workPage + "/h3"}})
+		pressKey(a, tui.KeyEnter, 0)
+		runJobs(t, a, fakeTMT(t, script))
+		if got := screenOf(a, 36, 15); !strings.Contains(got, "✕ ") || !strings.Contains(got, command) {
+			t.Errorf("expected %q in footer:\n%s", command, got)
+		}
+	}
+}
+
 func TestWorkReadsOncePerMinuteUntilColabNeedsAnUpdate(t *testing.T) {
 	var w workState
 	now := time.Unix(1_800_000_000, 0)

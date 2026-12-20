@@ -6,15 +6,30 @@ import (
 	"strings"
 )
 
+// Keep setup commands readable even when the normal half-width chip
+// would hide the last argument. The extension still owns the action.
+func (a *boardApp) submitBrowser(progress string, open func(*Core) (string, *SquadError)) {
+	a.submit(progress, func(core *Core) func(*boardApp) {
+		message, err := open(core)
+		return func(a *boardApp) {
+			if err != nil {
+				message = err.Message
+			}
+			a.say(message)
+			a.notice.failed, a.notice.wide = err != nil, true
+		}
+	})
+}
+
 // Remote owns browser launch and reports its URL in human mode.
 func openWeb(core *Core) (string, *SquadError) {
 	text, err := core.Text("remote", "open", "--open")
 	if err != nil {
 		switch {
 		case strings.Contains(err.Message, "official extension") && strings.Contains(err.Message, "not installed"):
-			return "", newError(err.Code, "The web UI needs Remote: run tmt extension install remote.")
-		case strings.Contains(err.Message, "Remote is not running") && !strings.Contains(err.Message, "tmt remote serve"):
-			return "", newError(err.Code, "Remote is not running: run tmt remote serve.")
+			return "", newError(err.Code, "Run tmt extension install remote")
+		case strings.Contains(err.Message, "Remote is not running"):
+			return "", newError(err.Code, "Stopped · tmt remote serve")
 		}
 		return "", err
 	}

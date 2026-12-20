@@ -204,7 +204,7 @@ func TestReminderTriggerAndDraft(t *testing.T) {
 	if !Equal(Path(def, "trigger"), Obj("kind", "discipline", "mode", "compact")) {
 		t.Fatal("timer fields leaked")
 	}
-	d.choice(a.reminders.team, 2, 1)
+	a.changeReminderChoice(2, 1)
 	if d.validate() != "" || d.pending.cron != "0 9 * * 1-5" || d.pending.schedule() != "Weekdays 09:00" || d.pending.prompt != "Read the checklist" {
 		t.Fatal(d.pending)
 	}
@@ -1143,6 +1143,41 @@ func TestReminderRecipientMouse(t *testing.T) {
 	pressKey(a, tui.KeyEnter, 0)
 	if a.menu != nil || d.pending.target != "*" || !p.editing() {
 		t.Fatal("could not explicitly choose the whole team")
+	}
+}
+
+func TestReminderUnavailableRecipientArrows(t *testing.T) {
+	for _, mouse := range []bool{false, true} {
+		for _, key := range []tui.KeyCodeKind{tui.KeyLeft, tui.KeyRight} {
+			a := reminderScene(t)
+			reminderRun(t, a, fakeTMT(t, `echo '{"items":[]}'`))
+			a.reminderAction('n')
+			d := a.reminders.draft
+			d.pending.target = sceneMember
+			d.state.Focus = tui.Focus{Kind: tui.FocusField, Index: 1}
+			a.reminders.team.members = nil
+			if got := drawReminders(a, 36, 15); !strings.Contains(got, "Unavailable") {
+				t.Errorf("missing recipient looks live:\n%s", got)
+			}
+			if mouse {
+				r := d.hits.Fields[1]
+				x := r.X
+				if key == tui.KeyRight {
+					x = r.Right() - 1
+				}
+				clickAt(a, tui.NewRect(x, r.Y, 1, 1))
+			} else {
+				pressKey(a, key, 0)
+			}
+			if a.menu == nil || a.menu.entries[a.menu.selected].id != sceneMember || d.pending.target != sceneMember {
+				t.Errorf("mouse %v, arrow %v changed missing recipient to %q", mouse, key, d.pending.target)
+				continue
+			}
+			pressKey(a, tui.KeyEsc, 0)
+			if a.menu != nil || d.pending.target != sceneMember || !a.reminders.editing() || len(a.jobs) != 0 {
+				t.Fatal("leaving the picker changed the draft or submitted work")
+			}
+		}
 	}
 }
 

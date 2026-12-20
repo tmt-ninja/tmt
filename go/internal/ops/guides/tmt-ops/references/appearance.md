@@ -395,8 +395,8 @@ which opens the web UI of the running local Remote in your own browser and shows
 Remote's result line. That browser gets
 Remote's one-time read-only connection offer, which is Remote's behaviour of the
 command, not a pairing Ops starts. When Remote is missing or stopped, the status line
-names the command to run (`tmt extension install remote`, or the one Remote
-suggests); Ops never installs, starts or pairs anything itself. `T` returns to Talk.
+shows `tmt extension install remote` or `tmt remote serve`. Ops never
+installs, starts or pairs anything itself. `T` returns to Talk.
 An authored `overview`, `overview-view` or `overview-filter` binding gets a
 located retirement notice and is not applied.
 Default `z` jumps through the observed tmux binding only from a tmux invoker; on a

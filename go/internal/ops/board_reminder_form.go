@@ -169,7 +169,7 @@ func (a *boardApp) pickReminderRecipient() {
 	// until the user chooses an available recipient.
 	if id := d.pending.target; id != "*" && p.team.memberIndex(id) < 0 {
 		menu.entries = append(menu.entries, boardMenuEntry{
-			id: id, label: "Unavailable · " + singleLine(id), kind: choiceAction,
+			id: id, label: p.team.recipientLabel(id), kind: choiceAction,
 			discover: func(app *boardApp) {
 				menu.title = "Choose another recipient"
 				menu.surface = nil
@@ -194,7 +194,8 @@ func (a *boardApp) pickReminderRecipient() {
 	a.menu = menu
 }
 
-func (d *reminderDraft) choice(team reminderTeam, i, step int) {
+func (a *boardApp) changeReminderChoice(i, step int) {
+	d, team := a.reminders.draft, a.reminders.team
 	d.problem = ""
 	switch d.labels[i] {
 	case "Trigger":
@@ -217,6 +218,12 @@ func (d *reminderDraft) choice(team reminderTeam, i, step int) {
 	case "Send to":
 		n := len(team.members) + 1
 		scope := team.memberIndex(d.pending.target) + 1
+		if scope == 0 && d.pending.target != "*" {
+			// An unavailable identity has no position in the cycle.
+			// Require an explicit selection just as the search picker does.
+			a.pickReminderRecipient()
+			return
+		}
 		scope = (scope + step + n) % n
 		d.pending.target = "*"
 		if scope > 0 {
@@ -260,9 +267,16 @@ func (d *reminderDraft) proposal(current reminderRule) reminderRule {
 	return r
 }
 
+func (t reminderTeam) recipientLabel(id string) string {
+	if id != "*" && t.memberIndex(id) < 0 {
+		return "Unavailable · " + singleLine(id)
+	}
+	return t.label(id)
+}
+
 func (t reminderTeam) reviewRecipient(id string) string {
-	label := t.label(id)
-	if id == "*" || label == singleLine(id) {
+	label := t.recipientLabel(id)
+	if id == "*" || t.memberIndex(id) < 0 || label == singleLine(id) {
 		return label
 	}
 	return label + "  ·  " + singleLine(id)
@@ -456,15 +470,8 @@ func (a *boardApp) reminderEvent(ev tui.Event) {
 		in = d.state.Mouse(ev.Mouse, d.hits, d.dialog.Buttons)
 		if d.review {
 			d.scroll.Input(ev)
-		} else if d.scroll.Limit() > 0 && d.scroll.Input(ev) {
-			// Wheel navigation keeps the caret in the visible field window.
-			first := d.scroll.Offset()
-			last := first + int(d.hits.Content.Height) - 1
-			i := first
-			if f.Kind == tui.FocusField {
-				i = min(max(first, f.Index), last)
-			}
-			d.state.Focus = tui.Focus{Kind: tui.FocusField, Index: i}
+		} else if scrollFields(ev, &d.scroll, d.hits, &d.state) {
+			return
 		} else if left(ev.Mouse, tui.MouseDown) {
 			for i, r := range d.hits.Fields {
 				if r.Contains(tui.Position{X: ev.Mouse.Column, Y: ev.Mouse.Row}) {
@@ -477,7 +484,7 @@ func (a *boardApp) reminderEvent(ev tui.Event) {
 						if ev.Mouse.Column == r.X {
 							step = -1
 						}
-						d.choice(p.team, i, step)
+						a.changeReminderChoice(i, step)
 					} else {
 						_, offset := d.textLayout(i, r, f.Kind == tui.FocusField && f.Index == i)
 						d.editors[i].Place(r.Width, offset+int(ev.Mouse.Row-r.Y), int(ev.Mouse.Column-r.X), false)
@@ -522,7 +529,7 @@ func (a *boardApp) reminderEvent(ev tui.Event) {
 			if in.Key.Code.Kind == tui.KeyLeft {
 				step = -1
 			}
-			d.choice(p.team, i, step)
+			a.changeReminderChoice(i, step)
 		} else if in.Key.Code.Kind == tui.KeyChar && in.Key.Modifiers&^tui.KeyModShift == 0 && !isControl(in.Key.Code.Char) {
 			d.insert(i, string(in.Key.Code.Char))
 		} else {
@@ -543,16 +550,7 @@ func (d *reminderDraft) textLayout(i int, r tui.Rect, active bool) (tui.EditorLa
 	if active && d.labels[i] == "Message" {
 		return layout, layout.Reveal(0, r.Height)
 	}
-	// A wrap added for the caret starts at the previous row's end.
-	// A real trailing newline consumes bytes and stays visible.
-	lines := *layout.Lines
-	if last := len(lines) - 1; last > 0 && len(lines[last].Cells) == 0 && lines[last].Start == lines[last-1].End {
-		lines = lines[:last]
-		layout.Lines = &lines
-		if layout.Cursor[0] == last {
-			layout.Cursor = [2]int{last - 1, int(r.Width)}
-		}
-	}
+	layout = trimCaretWrap(layout, r.Width)
 	if !active {
 		return layout, 0
 	}
@@ -608,20 +606,7 @@ func (d *reminderDraft) areas(body tui.Rect) tui.ModalAreas {
 		rows = strings.Count(d.summary, "\n") + 1
 		height = body.Height
 	}
-	areas := d.dialog.Areas(body, [2]uint16{min(body.Width, 80), min(body.Height, height)}, true)
-	// Spend the vertical margins on fields before scrolling. Keep the
-	// normal dialog width, even on a wide, short board.
-	dialog := d.dialog
-	if int(areas.Content.Height) < rows {
-		dialog.Placement = tui.PlacementBody
-		body.X, body.Width = areas.Outer.X, areas.Outer.Width
-		areas = dialog.Areas(body, [2]uint16{}, true)
-	}
-	dialog.Hints = ""
-	if areas.Content.IsEmpty() || areas.Footer.Width < dialog.FooterWidth() {
-		return tui.ModalAreas{}
-	}
-	return areas
+	return fieldDialogAreas(d.dialog, body, [2]uint16{min(body.Width, 80), min(body.Height, height)}, rows)
 }
 
 func (a *boardApp) paintReminderDraft(b *tui.Buffer, body tui.Rect) {
@@ -654,7 +639,7 @@ func (a *boardApp) paintReminderDraft(b *tui.Buffer, body tui.Rect) {
 		}
 		hint = "←→ pick · Enter"
 		if position, ok := d.scroll.OverflowPosition(); ok {
-			hint = reminderPosition("PgUp/PgDn · ", position, areas.Status.Width)
+			hint = formPosition("PgUp/PgDn · ", position, areas.Status.Width)
 		} else if areas.Footer.Width >= d.dialog.FooterWidth() {
 			hint = "Check the details before confirming."
 		}
@@ -675,16 +660,6 @@ func (a *boardApp) paintReminderDraft(b *tui.Buffer, body tui.Rect) {
 	tui.PaintLeft(b, areas.Status, tui.StyledLine(fit(hint, int(areas.Status.Width)), a.role(role)))
 }
 
-func reminderPosition(prefix, position string, width uint16) string {
-	if clistyle.DisplayWidth(prefix+position) > int(width) {
-		position, _, _ = strings.Cut(position, " · ")
-	}
-	if clistyle.DisplayWidth(prefix+position) > int(width) {
-		return position
-	}
-	return prefix + position
-}
-
 func (a *boardApp) paintReminderFields(b *tui.Buffer, areas tui.ModalAreas) string {
 	p := a.reminders
 	d := p.draft
@@ -693,7 +668,7 @@ func (a *boardApp) paintReminderFields(b *tui.Buffer, areas tui.ModalAreas) stri
 		// The reason is the only editable field. Keep it visible even
 		// when the terminal cannot fit the read-only context above it.
 		for _, pair := range [][2]string{
-			{"Send to", p.team.label(d.original.target)},
+			{"Send to", p.team.recipientLabel(d.original.target)},
 			{"Rule ID", singleLine(d.original.id)},
 			{"Trigger", d.original.when()},
 		} {
@@ -706,18 +681,10 @@ func (a *boardApp) paintReminderFields(b *tui.Buffer, areas tui.ModalAreas) stri
 		}
 	}
 	hint := "←→ pick · Enter"
-	var selected *tui.LineRange
-	if f := d.state.Focus; f.Kind == tui.FocusField {
-		selected = &tui.LineRange{Start: f.Index, End: f.Index + 1}
-	}
-	d.scroll.Update(area, len(d.fields), selected)
-	if position, ok := d.scroll.OverflowPosition(); ok {
-		note := reminderPosition("Fields ", position, areas.Position.Width)
-		tui.PaintLeft(b, areas.Position, tui.StyledLine(note+" ", a.role(clistyle.RoleMuted)))
-	}
+	first := a.fieldWindow(b, area, areas.Position, &d.scroll, d.state.Focus, len(d.fields))
 	// Preserve logical indices for focus, clicks and cursor movement.
 	d.hits.Fields = make([]tui.Rect, len(d.fields))
-	for i := d.scroll.Offset(); i < len(d.fields) && !area.IsEmpty(); i++ {
+	for i := first; i < len(d.fields) && !area.IsEmpty(); i++ {
 		label := d.labels[i]
 		h := uint16(1)
 		if label == "Message" && d.scroll.Limit() == 0 {
@@ -733,14 +700,16 @@ func (a *boardApp) paintReminderFields(b *tui.Buffer, areas tui.ModalAreas) stri
 			a.formFocus(b, row, value)
 		}
 		if d.fields[i] == tui.FieldChoice {
-			text := p.team.label(d.pending.target)
-			if label == "Trigger" {
+			var text string
+			switch label {
+			case "Send to":
+				text = p.team.recipientLabel(d.pending.target)
+			case "Trigger":
 				text = "Timer"
 				if d.pending.compact {
 					text = "After compaction"
 				}
-			}
-			if label == "Enabled" {
+			case "Enabled":
 				text = d.pending.state()
 			}
 			text = "‹ " + strings.TrimRight(fit(text, max(0, int(value.Width)-4)), " ") + " ›"
@@ -779,6 +748,9 @@ func (a *boardApp) paintReminderFields(b *tui.Buffer, areas tui.ModalAreas) stri
 			case "Send to":
 				hint = "← → change · / or click name to find an agent"
 				compact = "← → change · / find"
+				if id := d.pending.target; id != "*" && p.team.memberIndex(id) < 0 {
+					hint, compact = "/ choose another recipient", "/ choose"
+				}
 			case "Schedule":
 				hint = "Daily 09:00 · Weekdays 09:00 · or five cron fields"
 				compact = "Daily 09:00 or cron"

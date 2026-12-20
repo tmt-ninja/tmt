@@ -46,6 +46,7 @@ type orchPlanForm struct {
 	values   []tui.Editor
 	state    tui.DialogState
 	hits     tui.DialogHits
+	scroll   tui.ScrollState
 	shown    bool
 	waiting  bool
 	names    map[string]string // displayed name -> identity in the draft's observation
@@ -152,7 +153,11 @@ func (f *orchPlanForm) dialog() tui.Dialog {
 	if f.waiting {
 		title += "  /  Reading impact…"
 	}
-	return tui.Dialog{Title: title, Kind: tui.DialogForm, Placement: tui.PlacementCenter, Buttons: buttons, Hints: "↑↓ move · Enter review · Esc keep draft"}
+	return tui.Dialog{Title: title, Kind: tui.DialogForm, Placement: tui.PlacementCenter, Buttons: buttons, Hints: "↑↓ move · Enter preview · Esc keep draft"}
+}
+
+func (f *orchPlanForm) areas(body tui.Rect) tui.ModalAreas {
+	return fieldDialogAreas(f.dialog(), body, [2]uint16{84, uint16(len(planLabels) + 5)}, len(planLabels))
 }
 
 func (f *orchPlanForm) paint(buffer *tui.Buffer, a *boardApp, body tui.Rect) {
@@ -167,10 +172,17 @@ func (f *orchPlanForm) paint(buffer *tui.Buffer, a *boardApp, body tui.Rect) {
 	if snap := a.orch.snapshot(); snap != nil && body.Width >= 52 {
 		dialog.Title += "   /   " + singleLine(snap.document.timeZone)
 	}
-	areas := dialog.Areas(body, [2]uint16{84, uint16(len(planLabels) + 6)}, false)
+	areas := f.areas(body)
+	f.valuesAt = [10]tui.Rect{}
+	f.picks = [2]tui.Rect{}
+	a.inputCaret = nil
+	if areas.Content.IsEmpty() {
+		f.hits = tui.DialogHits{}
+		tui.PaintLeft(buffer, takeTop(&body, 1), tui.StyledLine("Resize to edit · Esc to go back", a.role(clistyle.RoleMuted)))
+		return
+	}
 	hits := dialog.Paint(areas, &f.state, buffer, tui.DialogLook{Theme: look.Theme, Depth: look.Depth, Active: true, Hovered: &a.pointerCue})
 	a.frameDialogCard(buffer, areas, false)
-	a.inputCaret = nil
 	focused := -1
 	if f.state.Focus.Kind == tui.FocusField {
 		focused = f.state.Focus.Index
@@ -178,22 +190,34 @@ func (f *orchPlanForm) paint(buffer *tui.Buffer, a *boardApp, body tui.Rect) {
 		a.focusButton(buffer, hits, f.state.Focus.Index, clistyle.RoleAccent)
 	}
 	inner := hits.Content
-	tips := []string{"Name this rule so others can identify it.", "Use @name, @UUID, glob:prefix* or all. Separate with commas.", "Ctrl+T presets · e custom days & hours · or type daily 22:00 08:00", "Higher numbers take priority when fields overlap.", "← →   Set how available the recipient is.", "← →   When messages reach the recipient.", "Used when Receiving is set to batch.", "← →   Who this agent may send to.", "← →   Run or hold scheduled work.", "Talks per hour, unlimited, or inherit."}
+	tips := [...]string{
+		"Name this rule for your team.",
+		"Ctrl+P people · @name, @UUID, glob:prefix* or all · comma-separated",
+		"Ctrl+T hours · e for custom days and hours in the picker",
+		"Higher numbers take priority.",
+		"← → change availability",
+		"← → change message delivery",
+		"1–1440 minutes · batch only",
+		"← → who this agent can message",
+		"← → run or hold scheduled work",
+		"Per hour · unlimited or inherit",
+	}
 	tip, role := "Preview shows the impact. Cancel discards this draft.", clistyle.RoleMuted
 	if focused >= 0 {
 		tip = tips[focused]
+		if focused == 1 && clistyle.DisplayWidth(tip) > int(inner.Width) {
+			tip = "Ctrl+P people · @name or all"
+		}
+		if focused == 2 && clistyle.DisplayWidth(tip) > int(inner.Width) {
+			tip = "Ctrl+T hours · e for custom"
+		}
 	}
 	if f.issue != "" {
 		tip, role = f.issue, clistyle.RoleBlocked
 	}
-	if inner.Height >= 4 {
-		inner.Height--
-		tui.PaintLeft(buffer, tui.NewRect(inner.X, inner.Bottom(), inner.Width, 1), tui.StyledLine(deckCell(tip, int(inner.Width)), look.role(role)))
-	}
-	first := max(0, focused+1-int(inner.Height))
+	tui.PaintLeft(buffer, areas.Status, tui.StyledLine(deckCell(tip, int(areas.Status.Width)), look.role(role)))
+	first := a.fieldWindow(buffer, inner, areas.Position, &f.scroll, f.state.Focus, len(planLabels))
 	hits.Fields = make([]tui.Rect, len(planLabels))
-	f.valuesAt = [10]tui.Rect{}
-	f.picks = [2]tui.Rect{}
 	for index := first; index < len(planLabels) && index-first < int(inner.Height); index++ {
 		line := deckLine(inner, inner.Y+uint16(index-first))
 		hits.Fields[index] = line
@@ -214,7 +238,11 @@ func (f *orchPlanForm) paint(buffer *tui.Buffer, a *boardApp, body tui.Rect) {
 		if line.Width < 60 {
 			w = min(15, line.Width)
 		}
-		tui.PaintLeft(buffer, tui.NewRect(line.X, line.Y, w, 1), tui.StyledLine(deckCell("  "+planLabels[index], int(w)), label))
+		name := planLabels[index]
+		if index == 6 && w < 16 {
+			name = "Batch (min)"
+		}
+		tui.PaintLeft(buffer, tui.NewRect(line.X, line.Y, w, 1), tui.StyledLine(deckCell("  "+name, int(w)), label))
 		valueArea := tui.NewRect(line.X+w, line.Y, line.Width-w, 1)
 		if valueArea.IsEmpty() {
 			continue
@@ -249,8 +277,18 @@ func (f *orchPlanForm) paint(buffer *tui.Buffer, a *boardApp, body tui.Rect) {
 		} else if index == 1 && !hot && value.String() == "" {
 			tui.PaintLeft(buffer, valueArea, tui.StyledLine("Choose recipients…", look.role(clistyle.RoleWaiting)))
 		} else if hot {
-			layout := value.Layout(valueArea.Width)
-			caret := layout.Paint(buffer, valueArea, layout.Reveal(0, 1), value.Selection(), text, text.WithModifier(tui.ModifierReversed))
+			layout := trimCaretWrap(value.Layout(valueArea.Width), valueArea.Width)
+			offset := layout.Reveal(0, 1)
+			if offset > 0 {
+				buffer.SetString(valueArea.X-1, line.Y, "‹", label)
+			}
+			if offset+1 < len(*layout.Lines) {
+				buffer.SetString(valueArea.Right(), line.Y, "›", label)
+			}
+			if layout.Cursor[1] == int(valueArea.Width) {
+				valueArea.Width++
+			}
+			caret := layout.Paint(buffer, valueArea, offset, value.Selection(), text, look.selection())
 			if a.confirm == nil && a.menu == nil && !f.waiting {
 				a.inputCaret = caret
 			}
@@ -263,6 +301,13 @@ func (f *orchPlanForm) paint(buffer *tui.Buffer, a *boardApp, body tui.Rect) {
 		}
 	}
 	f.hits = hits
+}
+
+func (f *orchPlanForm) insert(i int, text string) {
+	f.issue = ""
+	if !f.values[i].Insert(text, planMaxField) {
+		f.issue = fmt.Sprintf("%s limit · %d bytes", planLabels[i], planMaxField)
+	}
 }
 
 func (f *orchPlanForm) input(event tui.Event) tui.DialogInput {
@@ -278,9 +323,17 @@ func (f *orchPlanForm) input(event tui.Event) tui.DialogInput {
 		if key.Code.Kind == tui.KeyEnter && key.Kind != tui.KeyRelease && key.Modifiers == 0 && f.state.Focus.Kind == tui.FocusField {
 			return tui.DialogInput{Kind: tui.DialogInputChoose, Index: 0}
 		}
-		action = agentDialogKey(&f.state, dialog.Kind, key, planFieldKinds, dialog.Buttons, -1)
+		focus := f.state.Focus
+		if focus.Kind == tui.FocusField && planFieldKinds[focus.Index] == tui.FieldText && key.Modifiers.Intersects(tui.KeyModControl|tui.KeyModAlt) {
+			action = tui.DialogInput{Kind: tui.DialogInputField, Index: focus.Index, Key: key}
+		} else {
+			action = agentDialogKey(&f.state, dialog.Kind, key, planFieldKinds, dialog.Buttons, -1)
+		}
 	case tui.EventMouse:
 		ev := event.Mouse
+		if scrollFields(event, &f.scroll, f.hits, &f.state) {
+			return ignored
+		}
 		if left(ev, tui.MouseDown) || left(ev, tui.MouseDrag) {
 			for _, c := range f.options {
 				if c.area.Contains(tui.Position{X: ev.Column, Y: ev.Row}) {
@@ -296,10 +349,16 @@ func (f *orchPlanForm) input(event tui.Event) tui.DialogInput {
 				if !r.Contains(tui.Position{X: ev.Column, Y: ev.Row}) {
 					continue
 				}
-				f.state.Focus = tui.Focus{Kind: tui.FocusField, Index: i}
+				focus := tui.Focus{Kind: tui.FocusField, Index: i}
+				active := f.state.Focus == focus
+				f.state.Focus = focus
 				if planFieldKinds[i] == tui.FieldText {
 					editor := &f.values[i]
-					editor.Place(r.Width, editor.Layout(r.Width).Reveal(0, 1), int(ev.Column-r.X), ev.Kind == tui.MouseDrag)
+					offset := 0
+					if active {
+						offset = trimCaretWrap(editor.Layout(r.Width), r.Width).Reveal(0, 1)
+					}
+					editor.Place(r.Width, offset, int(ev.Column-r.X), ev.Kind == tui.MouseDrag)
 					return ignored
 				}
 				if ev.Kind == tui.MouseDrag || slices.ContainsFunc(f.options, func(c planChip) bool { return c.field == i }) {
@@ -318,8 +377,7 @@ func (f *orchPlanForm) input(event tui.Event) tui.DialogInput {
 		}
 	case tui.EventPaste:
 		if f.state.Focus.Kind == tui.FocusField && planFieldKinds[f.state.Focus.Index] == tui.FieldText {
-			f.issue = ""
-			f.values[f.state.Focus.Index].Insert(singleLine(event.Paste), planMaxField)
+			f.insert(f.state.Focus.Index, singleLine(event.Paste))
 		}
 		return ignored
 	default:
@@ -329,7 +387,13 @@ func (f *orchPlanForm) input(event tui.Event) tui.DialogInput {
 		f.issue = ""
 		index := action.Index
 		if values := planOptions(index); values == nil {
-			f.values[index].Key(action.Key, max(1, f.valuesAt[index].Width), planMaxField)
+			key := action.Key
+			if key.Code.Kind == tui.KeyChar && key.Modifiers&^tui.KeyModShift == 0 && !isControl(key.Code.Char) {
+				f.insert(index, string(key.Code.Char))
+			} else {
+				// Home, End and deletion act on the entire single-line value.
+				f.values[index].Key(key, ^uint16(0), planMaxField)
+			}
 		} else {
 			at := max(slices.Index(values, f.values[index].String()), 0)
 			step := 1
@@ -350,14 +414,18 @@ func (f *orchPlanForm) mutation(remove bool, members []orchMember) (*Object, str
 		}
 		return Obj("kind", "plan.rm", "plan", *id), ""
 	}
+	invalid := func(index int, problem string) (*Object, string) {
+		f.state.Focus = tui.Focus{Kind: tui.FocusField, Index: index}
+		return nil, problem
+	}
 	field := func(index int) string { return strings.TrimSpace(f.values[index].String()) }
 	if field(0) == "" {
-		return nil, "Enter a rule name."
+		return invalid(0, "Enter a rule name.")
 	}
 	candidate := f.original.Clone()
 	candidate.Set("name", field(0))
 	if field(1) == "" {
-		return nil, "Choose recipients with Ctrl+P."
+		return invalid(1, "Choose recipients with Ctrl+P.")
 	}
 	var targets []any
 	for _, target := range strings.Split(field(1), ",") {
@@ -374,34 +442,34 @@ func (f *orchPlanForm) mutation(remove bool, members []orchMember) (*Object, str
 						continue
 					}
 					if current != "" {
-						return nil, "More than one agent has this name. Use @UUID."
+						return invalid(1, "More than one agent has this name. Use @UUID.")
 					}
 					current = member.identityID
 				}
 				if intended, seen := f.names[who]; seen && (intended == "" || current != intended) {
-					return nil, "Recipient changed. Check the target name before previewing."
+					return invalid(1, "Recipient changed. Check the target name before previewing.")
 				}
 				who = current
 			}
 			if !uuidLike(who) {
-				return nil, "Targets use all, @member, @UUID or glob:PATTERN."
+				return invalid(1, "Targets use all, @member, @UUID or glob:PATTERN.")
 			}
 			targets = append(targets, Obj("kind", "identity", "id", who))
 		case strings.HasPrefix(target, "glob:") && len(target) > len("glob:"):
 			targets = append(targets, Obj("kind", "pattern", "pattern", strings.TrimPrefix(target, "glob:")))
 		default:
-			return nil, "Targets use all, @member, @UUID or glob:PATTERN."
+			return invalid(1, "Targets use all, @member, @UUID or glob:PATTERN.")
 		}
 	}
 	candidate.Set("targets", targets)
 	schedule, problem := planSchedule(field(2))
 	if problem != "" {
-		return nil, problem
+		return invalid(2, problem)
 	}
 	candidate.Set("schedule", schedule)
 	priority, err := strconv.ParseInt(field(3), 10, 32)
 	if err != nil {
-		return nil, "Priority must be an integer."
+		return invalid(3, "Priority must be an integer.")
 	}
 	candidate.Set("priority", Num(priority))
 	fields := Obj()
@@ -410,15 +478,17 @@ func (f *orchPlanForm) mutation(remove bool, members []orchMember) (*Object, str
 		key   string
 	}{{4, "state"}, {7, "sending"}, {8, "routine"}, {9, "talkLimit"}} {
 		if problem := setPlanField(fields, entry.key, field(entry.index)); problem != "" {
-			return nil, problem
+			return invalid(entry.index, problem)
 		}
 	}
+	receivingIndex := 5
 	receiving := field(5)
 	if receiving == "batch" {
+		receivingIndex = 6
 		receiving = "batch:" + field(6)
 	}
 	if problem := setPlanField(fields, "receiving", receiving); problem != "" {
-		return nil, problem
+		return invalid(receivingIndex, problem)
 	}
 	candidate.Set("fields", fields)
 	if id != nil {
@@ -558,12 +628,25 @@ func (a *boardApp) planFormShown() bool { return a.orch.form != nil && a.orch.fo
 
 func (a *boardApp) activityPlanEvent(event tui.Event) {
 	form := a.orch.form
-	if form == nil {
+	if form == nil || a.menu != nil {
 		return
 	}
+	escape := event.Kind == tui.EventKey && event.Key.Code.Kind == tui.KeyEsc
 	if form.hours != nil {
+		if form.hours.hits.Content.IsEmpty() && !escape {
+			_, _, body, _ := workspaceBands(a.screen)
+			if form.hours.areas(body).Content.IsEmpty() {
+				return
+			}
+		}
 		form.hours.event(form, event)
 		return
+	}
+	if form.hits.Content.IsEmpty() && !escape {
+		_, _, body, _ := workspaceBands(a.screen)
+		if form.areas(body).Content.IsEmpty() {
+			return
+		}
 	}
 	if !form.waiting {
 		for i, r := range form.picks {
@@ -594,9 +677,9 @@ func (a *boardApp) activityPlanEvent(event tui.Event) {
 	mutation, problem := form.mutation(remove, snapshot.document.members)
 	if problem != "" {
 		form.issue = problem
-		a.say(problem)
 		return
 	}
+	form.issue = ""
 	form.waiting = true
 	title := "Review rule changes"
 	if remove {

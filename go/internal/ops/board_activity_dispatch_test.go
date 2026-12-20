@@ -81,6 +81,81 @@ func TestDispatchRecipientRoutesAndSchedule(t *testing.T) {
 	}
 }
 
+func TestRuleFieldEditing(t *testing.T) {
+	a := dispatchScene(t, boardLooks()[0].look)
+	a.recipientRule("batch")
+	f := a.orch.form
+	f.state.Focus = tui.Focus{Kind: tui.FocusField, Index: 1}
+	screenOf(a, 36, 15)
+	width := int(f.valuesAt[1].Width)
+	targets := "@" + strings.Repeat("x", 2*width-1)
+	f.values[1] = tui.NewEditor(targets)
+	if got := screenOf(a, 36, 15); !strings.Contains(got, strings.Repeat("x", width)) || a.inputCaret == nil {
+		t.Errorf("exact fit hid the target:\n%s", got)
+	}
+	pressKey(a, tui.KeyTab, 0)
+	drawSized(a, 36, 15)
+	r := f.valuesAt[1]
+	clickAt(a, tui.NewRect(r.X, r.Y, 1, 1))
+	if f.values[1].Cursor() != 0 {
+		t.Error("click at start of visible preview landed in the hidden tail")
+	}
+	pressKey(a, tui.KeyEnd, 0)
+	pressKey(a, tui.KeyHome, 0)
+	a.paste("glob:*, ")
+	if got := f.values[1].String(); got != "glob:*, "+targets {
+		t.Errorf("Home pasted in a wrapped fragment: %q", got)
+	}
+	pressKey(a, tui.KeyEnd, 0)
+	a.key(tui.NewKeyEvent(tui.CharKey('u'), tui.KeyModControl))
+	if got := f.values[1].String(); got != "" {
+		t.Errorf("Ctrl+U left hidden targets: %q", got)
+	}
+	f.values[1] = tui.NewEditor("@night-1")
+	a.paste(strings.Repeat("x", planMaxField))
+	if got := screenOf(a, 36, 15); !strings.Contains(got, "1024 bytes") || f.values[1].String() != "@night-1" {
+		t.Errorf("paste rejection:\n%s", got)
+	}
+	f.values[1] = tui.NewEditor(strings.Repeat("x", planMaxField-1))
+	a.key(plainKey(tui.CharKey('界')))
+	if !strings.Contains(f.issue, "1024 bytes") || len(f.values[1].String()) != planMaxField-1 {
+		t.Error("typing must report the same byte limit without truncating the draft")
+	}
+	a.key(plainKey(tui.CharKey('y')))
+	if f.issue != "" || !strings.HasSuffix(f.values[1].String(), "y") {
+		t.Error("edit at the byte limit did not recover")
+	}
+}
+
+func TestRulePreviewRevealsProblem(t *testing.T) {
+	for _, tc := range []struct {
+		field int
+		bad   string
+	}{{0, ""}, {1, "@missing"}, {2, "weekly"}, {3, "x"}, {6, "1441"}, {9, "lots"}} {
+		a := dispatchScene(t, boardLooks()[0].look)
+		a.recipientRule("batch")
+		f := a.orch.form
+		valid := f.values[tc.field].String()
+		f.values[tc.field] = tui.NewEditor(tc.bad)
+		f.state.Focus = tui.Focus{Kind: tui.FocusButtons, Index: 0}
+		drawSized(a, 36, 15)
+		pressKey(a, tui.KeyEnter, 0)
+		got := screenOf(a, 36, 15)
+		if f.issue == "" || f.state.Focus != (tui.Focus{Kind: tui.FocusField, Index: tc.field}) || f.valuesAt[tc.field].IsEmpty() || f.values[tc.field].String() != tc.bad || len(a.jobs) != 0 {
+			t.Errorf("failed to reveal %s without submitting:\n%s", planLabels[tc.field], got)
+			continue
+		}
+		if tc.field == 6 && (!strings.Contains(got, "1–1440") || !strings.Contains(got, "Batch (min)  1441") || a.notice != nil) {
+			t.Error(got)
+		}
+		f.values[tc.field] = tui.NewEditor(valid)
+		pressKey(a, tui.KeyEnter, 0)
+		if !f.waiting || len(a.jobs) != 1 || f.issue != "" {
+			t.Error("corrected rule must preview once without the previous error")
+		}
+	}
+}
+
 func TestDispatchDraftBeforeWrite(t *testing.T) {
 	for _, test := range []struct{ preset, mode string }{{"quiet", "urgent"}, {"batch", "batch"}} {
 		a := dispatchScene(t, boardLooks()[0].look)
@@ -1126,6 +1201,74 @@ func TestDispatchSuggestionButtons(t *testing.T) {
 				t.Fatalf("button did not open preview: %s", got)
 			}
 		}
+	}
+}
+
+func TestRuleFieldWindow(t *testing.T) {
+	a := dispatchScene(t, boardLooks()[0].look)
+	a.recipientRule("batch")
+	f := a.orch.form
+	f.state.Focus.Index = 0
+	if got := screenOf(a, 36, 15); !strings.Contains(got, "Fields 1–7 of 10") {
+		t.Fatal(got)
+	}
+	r := f.hits.Content
+	a.mouse(tui.MouseEvent{Kind: tui.MouseScrollDown, Column: r.X, Row: r.Y})
+	if got := screenOf(a, 36, 15); !strings.Contains(got, "Talk limit") || f.state.Focus.Index != f.scroll.Offset() {
+		t.Fatal(got)
+	}
+	clickAt(a, f.valuesAt[9])
+	pressKey(a, tui.KeyTab, 0)
+	if got := screenOf(a, 36, 15); f.state.Focus.Kind != tui.FocusButtons || !strings.Contains(got, "Talk limit") {
+		t.Fatal(got)
+	}
+	pressKey(a, tui.KeyUp, 0)
+	if got := screenOf(a, 60, 18); !strings.Contains(got, "Name") || !strings.Contains(got, "Talk limit") || strings.Contains(got, "Fields ") {
+		t.Fatal(got)
+	}
+	if got := screenOf(a, 18, 8); !strings.Contains(got, "Resize") {
+		t.Fatal(got)
+	}
+	a.paste("9")
+	pressKey(a, tui.KeyEnter, 0)
+	pressKey(a, tui.KeyEsc, 0)
+	if f.shown || f.values[9].String() != "inherit" || len(a.jobs) > 0 {
+		t.Fatal("tiny board edited or submitted an invisible field")
+	}
+}
+
+func TestRuleCompactHours(t *testing.T) {
+	a := dispatchScene(t, boardLooks()[0].look)
+	a.recipientRule("quiet")
+	f := a.orch.form
+	original := f.values[2].String()
+	drawSized(a, 36, 15)
+	a.key(tui.NewKeyEvent(tui.CharKey('t'), tui.KeyModControl))
+	drawSized(a, 36, 15)
+	a.paste("hidden")
+	a.key(plainKey(tui.CharKey('e')))
+	if f.hours == nil || f.values[2].String() != original {
+		t.Fatal("Hours menu let paste reach the schedule")
+	}
+	if got := screenOf(a, 36, 15); !strings.Contains(got, "next day") {
+		t.Fatal(got)
+	}
+	for _, key := range "1234567" {
+		a.key(plainKey(tui.CharKey(key)))
+	}
+	pressKey(a, tui.KeyEnter, 0)
+	if got := screenOf(a, 36, 15); !strings.Contains(got, "Pick at least one start day") || f.values[2].String() != original {
+		t.Fatal(got)
+	}
+	a.key(plainKey(tui.CharKey('1')))
+	f.hours.minutes[1] = f.hours.minutes[0]
+	pressKey(a, tui.KeyEnter, 0)
+	if got := screenOf(a, 36, 15); !strings.Contains(got, "different times") || len(a.jobs) != 0 {
+		t.Fatal(got)
+	}
+	pressKey(a, tui.KeyEsc, 0)
+	if f.hours != nil || f.values[2].String() != original {
+		t.Fatal("custom edits escaped into the draft")
 	}
 }
 

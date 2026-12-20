@@ -34,6 +34,21 @@ printf '\n  opened web  \nsecond\n'`)
 	}
 }
 
+func TestWebRecoveryOnNarrowBoard(t *testing.T) {
+	for message, command := range map[string]string{
+		`tmt remote needs the official extension "remote", which is not installed.`: "tmt extension install remote",
+		"Remote is not running; start it with tmt remote serve.":                    "tmt remote serve",
+	} {
+		a := sceneBoard(t, boardLooks()[0].look)
+		drawSized(a, 36, 15)
+		a.key(plainKey(tui.CharKey('g')))
+		runJobs(t, a, fakeTMT(t, "echo 'error: "+message+"' >&2; exit 1"))
+		if got := screenOf(a, 36, 15); !strings.Contains(got, "✕ ") || !strings.Contains(got, command) {
+			t.Errorf("expected %q in footer:\n%s", command, got)
+		}
+	}
+}
+
 func TestWorkspaceActionsRangeAndSort(t *testing.T) {
 	a := sceneBoard(t, boardLooks()[0].look)
 	config, err := configAt(t, sceneConfig+"[bind]\nV = 'reverse-sort'\nU = 'cycle-tok-range'\n")
