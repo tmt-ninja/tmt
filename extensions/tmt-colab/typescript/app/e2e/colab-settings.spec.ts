@@ -72,12 +72,34 @@ for (const theme of ['light', 'dark'] as const)
         window.__loseTemplateReply = true;
       });
       const app = page.locator('#list-fixture');
+      // Hold the owner's first catalog read so the pending and retry states are observable.
+      const failRead = await page.evaluateHandle(() => {
+        let refuse!: () => void;
+        window.__holdTemplateRead = new Promise<void>((_, reject) => {
+          refuse = () => reject(new Error('Templates unavailable'));
+        });
+        return () => {
+          window.__holdTemplateRead = undefined;
+          refuse();
+        };
+      });
       const templates = app.getByRole('tab', { name: 'Templates' });
       await app.getByRole('tab', { name: 'General' }).press('ArrowRight');
       await expect(templates).toBeFocused();
       await expect(templates).toHaveAttribute('aria-selected', 'true');
+      const panel = app.locator('#colab-settings-templates');
+      await expect(panel.getByRole('status')).toContainText('Reading templates');
+      await reviewScreenshot(page, `settings-loading-${width}-${theme}.png`);
+      await failRead.evaluate((reject) => reject());
+      await failRead.dispose();
+      const retry = panel.getByRole('button', { name: 'Retry', exact: true });
+      await expect(retry).toBeVisible();
+      await retry.focus();
+      await reviewScreenshot(page, `settings-retry-${width}-${theme}.png`);
+      await retry.press('Enter');
       const warning = app.locator('.template-settings-gone');
       await expect(warning).toContainText('x'.repeat(40));
+      await expect(app.getByRole('radio', { name: 'Default: starter' })).toBeFocused();
       const report = app.getByRole('radio', { name: 'Default: report' });
       await report.focus();
       await report.hover();

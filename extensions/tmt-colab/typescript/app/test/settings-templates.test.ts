@@ -257,6 +257,29 @@ test('refresh after a lost default reply reads the saved choice without resubmit
   expect(window.__templateDefaults).toEqual(['report']);
 });
 
+test('a failed owner read retries from the keyboard without a default write', async () => {
+  const app = await mountList('few', '/settings');
+  let refuse!: () => void;
+  window.__holdTemplateRead = new Promise<void>((_, reject) => {
+    refuse = () => reject(new Error('Unavailable'));
+  });
+  await act(async () =>
+    app.querySelector<HTMLButtonElement>('#colab-settings-tab-templates')!.click(),
+  );
+  const panel = app.querySelector('#colab-settings-templates')!;
+  expect(panel.textContent).toContain('Reading templates');
+  expect(panel.querySelector('input')).toBeNull();
+  window.__holdTemplateRead = undefined;
+  await act(async () => refuse());
+  const retry = panel.querySelector<HTMLButtonElement>('[role="alert"] button')!;
+  expect(retry.textContent).toContain('Retry');
+  retry.focus();
+  await act(async () => retry.click());
+  expect(document.activeElement).toBe(panel.querySelector('input:checked'));
+  expect(panel.querySelector('input:checked')?.getAttribute('aria-label')).toBe('Default: starter');
+  expect(window.__templateDefaults).toEqual([]);
+});
+
 test('a late refresh does not pull focus away from another tab', async () => {
   const app = await mountList('few', '/settings?tab=templates');
   window.__loseTemplateReply = true;
