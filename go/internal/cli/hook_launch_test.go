@@ -513,6 +513,37 @@ func TestExactResumeExitCarriesOwnedEvidenceBeforeAdmission(t *testing.T) {
 	}
 }
 
+func TestExactCodexResumeSurvivesWrapperExitWithLiveOrStoppedChild(t *testing.T) {
+	wrapper := core.ProcessIncarnation{PID: 53, StartIdentity: hookStart}
+	child := core.ProcessIncarnation{PID: 54, StartIdentity: hookStart}
+	intent := hookLaunchIntent{Driver: core.DriverCodex, Resume: &core.ResumeExpectation{
+		Driver: core.DriverCodex, ProviderSession: "thread", PendingAtMs: new(uint64(100)),
+	}}
+	admitted := &core.Binding{Session: core.BindingSessionState{RuntimeState: "running",
+		Runtime: &child, ProviderSessionID: &intent.Resume.ProviderSession}}
+	for _, state := range []runtime.State{runtime.Alive, runtime.Suspended, runtime.Gone} {
+		var probed, settled bool
+		store := &fakeHookLaunchStore{repo: fakeHookLaunchRepo{settle: func(exit ports.ResumeLaunchExit) (bool, error) {
+			if !probed || exit.BeforeAdmission || exit.Runtime != child || exit.ExitStatus != 23 {
+				t.Fatalf("unexpected resume settlement: %+v", exit)
+			}
+			settled = true
+			return true, nil
+		}}}
+		observe := func(_ context.Context, pid int) (runtime.Observation, error) {
+			if pid != int(child.PID) {
+				t.Fatalf("probed PID %d instead of the native child", pid)
+			}
+			probed = true
+			return runtime.Observation{State: state, Incarnation: runtime.Incarnation{PID: pid, Start: child.StartIdentity}}, nil
+		}
+		stale, err := settleExactResume(t.Context(), store, intent, admitted, wrapper, int(wrapper.PID), 23, true, nil, observe)
+		if err != nil || !probed || settled != (state == runtime.Gone) || stale != settled {
+			t.Fatalf("native state %v: probed=%t settled=%t stale=%t err=%v", state, probed, settled, stale, err)
+		}
+	}
+}
+
 func isResumeDrift(err error) bool {
 	var failure *core.RequestFailure
 	return errors.As(err, &failure) && failure.Code == "RUNTIME_CONFLICT" && failure.Status == 5 && failure.Reason == "resume_drift"
