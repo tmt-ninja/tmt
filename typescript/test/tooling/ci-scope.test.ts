@@ -5705,10 +5705,36 @@ describe('required CI gate', () => {
     expect(workflow).not.toContain('continue-on-error');
     // Only the cut dispatch supplies release evidence. Its run ID isolates
     // the proof and a moving branch cannot substitute a newer SHA.
-    expect(workflow).toContain("format('Colab release cut {0}', inputs.release_cut)");
+    expect(workflow).toContain("format('Colab pinned release cut {0}', inputs.release_cut)");
     expect(workflow).toContain(
-      'test "$GITHUB_REF" = refs/heads/main && test "$CUT" = "$GITHUB_SHA"'
+      '[[ "$GITHUB_REF" == refs/heads/main && "$CUT" =~ ^[0-9a-f]{40}$ ]] || exit 1'
     );
+    expect(workflow).toContain('compare/$CUT...$GITHUB_SHA');
+    expect(workflow).toContain('test "$base" = "$CUT"');
+    const cutAdmission =
+      /Verify the dispatched release commit[\s\S]*?run: \|\n([\s\S]*?\n          fi)/.exec(
+        workflow
+      )![1];
+    const captured = 'a'.repeat(40);
+    const moved = 'b'.repeat(40);
+    for (const [cut, main, base, expected, ref = 'refs/heads/main'] of [
+      [captured, captured, '', 0],
+      [captured, moved, captured, 0],
+      [captured, moved, moved, 1],
+      ['main', moved, 'main', 1],
+      [captured, captured, '', 1, 'refs/heads/other'],
+    ] as const) {
+      const result = spawnSync('bash', ['-c', 'gh() { echo "$BASE"; }\n' + cutAdmission], {
+        env: {
+          GITHUB_REF: ref,
+          GITHUB_REPOSITORY: 'test/repo',
+          CUT: cut,
+          GITHUB_SHA: main,
+          BASE: base,
+        },
+      });
+      expect(result.status, result.stderr.toString()).toBe(expected);
+    }
     expect(workflow.match(/format\('-cut-\{0\}', github.run_id\)/g)).toHaveLength(5);
     expect(workflow).not.toMatch(/^  push:|github\.event_name == 'push'/m);
     expect(workflow).toContain('\n  pull_request:\n');
@@ -5722,6 +5748,28 @@ describe('required CI gate', () => {
       const next = workflow.slice(start + 1).search(/\n {2}[a-z0-9-]+:\n/);
       return workflow.slice(start, next < 0 ? undefined : start + 1 + next);
     };
+    for (const name of [
+      'colab-browser',
+      'colab-app',
+      'colab-binaries',
+      'colab-served',
+      'colab-acceptance',
+    ]) {
+      const body = job(name);
+      expect(body, name).toContain(
+        'uses: actions/checkout@v4\n        with:\n          ref: ${{ inputs.release_cut }}\n          persist-credentials: false\n      - ' +
+          (name === 'colab-browser' ? '&' : '*') +
+          'verify-release-cut'
+      );
+    }
+    const guard = /- &verify-release-cut[\s\S]*?run: (.+)/.exec(job('colab-browser'))!;
+    expect(guard[0]).toContain('CUT: ${{ inputs.release_cut }}');
+    const head = spawnSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
+    expect(head).toMatch(/^[0-9a-f]{40}$/);
+    for (const cut of [head, 'b'.repeat(40)]) {
+      const result = spawnSync('bash', ['-c', guard[1]], { env: { ...process.env, CUT: cut } });
+      expect(result.status).toBe(cut === head ? 0 : 1);
+    }
     for (const name of ['changes', 'colab-browser']) {
       const body = job(name);
       expect(body).toMatch(/^ {4}concurrency:\n {6}group: colab-browser-/m);
@@ -5865,7 +5913,9 @@ describe('required CI gate', () => {
     // One job builds what the served and acceptance jobs run (#6938 CI step 1); they never build.
     const binaries = job('colab-binaries');
     expect(binaries).toContain('needs: changes');
-    expect(binaries).toMatch(/^ {4}if: >-\n {6}!cancelled\(\) && \(\n/m);
+    expect(binaries).toContain(
+      "!cancelled() && (!inputs.release_cut || needs.changes.result == 'success') && ("
+    );
     expect(binaries).toContain(
       "(github.event.action != 'labeled' && needs.changes.outputs.colab_served == 'true') ||"
     );
@@ -6022,8 +6072,8 @@ describe('required CI gate', () => {
     );
     expect(acceptance).not.toContain('actions/cache/save');
     // A stale PR head may lack helpers added on main, including the always-run report step.
-    // Default checkout tests the merge ref, where those workflow inputs are integrated.
-    expect(acceptance).not.toMatch(/^\s*ref:/m);
+    // PRs have no release_cut input, so checkout still defaults to the merge ref.
+    expect(acceptance.match(/^ +ref:.*$/gm)).toEqual(['          ref: ${{ inputs.release_cut }}']);
     expect(acceptance).toContain('PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}');
     expect(acceptance).toContain(
       'printf \'pr-head: %s\\ntested-merge: %s\\n\' "$PR_HEAD_SHA" "$(git rev-parse HEAD)" > "$RUNNER_TEMP/colab-acceptance-results/tested-head.txt"'

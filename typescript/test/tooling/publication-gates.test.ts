@@ -612,7 +612,7 @@ describe('the Colab alpha gate (#6938 CI step 1)', () => {
     head_sha: sha,
     head_branch: 'main',
     event: 'workflow_dispatch',
-    display_title: `Colab release cut ${sha}`,
+    display_title: `Colab pinned release cut ${sha}`,
     path: '.github/workflows/colab-browser.yml',
     status: 'completed',
     conclusion: 'success',
@@ -623,15 +623,17 @@ describe('the Colab alpha gate (#6938 CI step 1)', () => {
 
   it('passes only a release-dispatched colab-browser.yml run of the release commit on attempt 1 or 2', () => {
     expect(COLAB_MAX_ATTEMPT).toBe(2);
+    expect(checkColabRun({ runs: [run({ head_sha: 'b'.repeat(40) })], sha }).ok).toBe(true);
     expect(checkColabRun({ runs: [run()], sha }).ok).toBe(true);
     expect(checkColabRun({ runs: [run({ run_attempt: 2 })], sha }).ok).toBe(true);
     expect(checkColabRun({ runs: [run({ run_attempt: 3 })], sha })).toMatchObject({ ok: false });
     for (const other of [
-      { head_sha: 'b'.repeat(40) },
+      { head_sha: '' },
+      { display_title: `Colab release cut ${sha}` },
       { event: 'pull_request' },
       { event: 'push' },
       { display_title: 'Manual browser verification' },
-      { display_title: `Colab release cut ${'b'.repeat(40)}` },
+      { display_title: `Colab pinned release cut ${'b'.repeat(40)}` },
       { id: 0 },
       { head_branch: 'feature' },
       { path: '.github/workflows/ci.yml' },
@@ -717,7 +719,12 @@ describe('the Colab alpha gate (#6938 CI step 1)', () => {
     [[run({ conclusion: 'failure' })], false, 'concluded failure'],
     [[run({ status: 'in_progress', conclusion: null })], false, '30-minute deadline'],
     [[], false, 'no release-dispatched Colab browser run'],
-    [[run({ head_sha: 'b'.repeat(40) })], false, 'no release-dispatched Colab browser run'],
+    [[run({ head_sha: 'b'.repeat(40) })], true, 'attempt 1) passed'],
+    [
+      [run({ display_title: `Colab pinned release cut ${'b'.repeat(40)}` })],
+      false,
+      'no release-dispatched Colab browser run',
+    ],
   ] as const)('after a 40-minute upgrade, reads %j once without waiting', (runs, ok, reason) => {
     let reads = 0;
     const outcome = waitForColabRun({

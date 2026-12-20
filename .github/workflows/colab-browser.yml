@@ -1,5 +1,5 @@
 name: Colab browser verification
-run-name: ${{ inputs.release_cut && format('Colab release cut {0}', inputs.release_cut) || '' }}
+run-name: ${{ inputs.release_cut && format('Colab pinned release cut {0}', inputs.release_cut) || '' }}
 
 # Advisory evidence for L1 acceptance and the app component specs; never part of the required CI aggregates.
 # Release cuts dispatch the Linux suite for the exact cut SHA, isolated by run ID.
@@ -43,7 +43,16 @@ jobs:
         if: inputs.release_cut != ''
         env:
           CUT: ${{ inputs.release_cut }}
-        run: test "$GITHUB_REF" = refs/heads/main && test "$CUT" = "$GITHUB_SHA"
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == refs/heads/main && "$CUT" =~ ^[0-9a-f]{40}$ ]] || exit 1
+          # Only a commit already on main may supply code to these jobs.
+          if [[ "$CUT" != "$GITHUB_SHA" ]]; then
+            base=$(gh api "repos/$GITHUB_REPOSITORY/compare/$CUT...$GITHUB_SHA" --jq '.merge_base_commit.sha')
+            test "$base" = "$CUT"
+          fi
       - if: github.event_name == 'pull_request'
         uses: actions/checkout@v4
         with:
@@ -94,7 +103,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.release_cut }}
           persist-credentials: false
+      - &verify-release-cut
+        name: Verify checked out release cut
+        if: inputs.release_cut != ''
+        env:
+          CUT: ${{ inputs.release_cut }}
+        run: test "$(git rev-parse HEAD)" = "$CUT"
       - uses: ./.github/actions/setup-tooling
       - name: Prepare browser evidence and binary paths
         run: |
@@ -277,7 +293,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.release_cut }}
           persist-credentials: false
+      - *verify-release-cut
       - uses: ./.github/actions/setup-tooling
       - name: Prepare evidence and browser directories
         run: |
@@ -333,7 +351,7 @@ jobs:
     name: Colab real executables (built once)
     needs: changes
     if: >-
-      !cancelled() && (
+      !cancelled() && (!inputs.release_cut || needs.changes.result == 'success') && (
       (github.event.action != 'labeled' && needs.changes.outputs.colab_served == 'true') ||
       github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'pull_request' && github.event.action != 'labeled' && github.event.action != 'unlabeled' &&
@@ -348,7 +366,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.release_cut }}
           persist-credentials: false
+      - *verify-release-cut
       - uses: ./.github/actions/setup-tooling
       - name: Install frozen app tooling
         working-directory: typescript
@@ -410,7 +430,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.release_cut }}
           persist-credentials: false
+      - *verify-release-cut
       - uses: ./.github/actions/setup-tooling
       - uses: ./.github/actions/apt-install
         with:
@@ -516,7 +538,9 @@ jobs:
         run: echo "TMT_ACCEPTANCE_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.release_cut }}
           persist-credentials: false
+      - *verify-release-cut
       - uses: ./.github/actions/setup-tooling
       - uses: ./.github/actions/apt-install
         with:

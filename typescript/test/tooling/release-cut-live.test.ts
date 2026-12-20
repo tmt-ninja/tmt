@@ -570,7 +570,7 @@ function colabResponse(path: string, args: string[], cut: string) {
       id: 902,
       head_branch: 'main',
       head_sha: cut,
-      display_title: `Colab release cut ${cut}`,
+      display_title: `Colab pinned release cut ${cut}`,
       event: 'workflow_dispatch',
       path: '.github/workflows/colab-browser.yml',
     });
@@ -1462,9 +1462,32 @@ describe('live release cut lifecycle', () => {
       now.mockRestore();
     }
   });
+  it.each([undefined, 900])(
+    'pins the cut when main moves during dispatch (push %s)',
+    async (pushRunId) => {
+      const f = fixture();
+      const execute = vi.fn((_command: string, args: string[]) => {
+        const route = args[1].replace('repos/tmt-ninja/tmt/', '');
+        if (route === 'git/ref/heads/main') return JSON.stringify({ object: { sha: f.cut } });
+        const result = colabResponse(route, args, f.cut);
+        if (!result) throw new Error(`unexpected request ${route}`);
+        if (route.endsWith('/dispatches')) return result;
+        return JSON.stringify({ ...JSON.parse(result), head_sha: 'b'.repeat(40) });
+      });
+      f.client.dispatchColab = createCutClient(
+        { repository: 'tmt-ninja/tmt', token: 'fixture-token', ref: 'refs/heads/main', pushRunId },
+        execute
+      ).dispatchColab;
+      const result = await runReleaseCuts({ ...f, live: true });
+      expect(result.colabRunId).toBe(902);
+      expect(f.client.draft).toHaveBeenCalledWith(expect.objectContaining({ cut: f.cut }));
+      expect(execute.mock.calls.filter(([, args]) => args.includes('POST'))).toHaveLength(1);
+      expect(
+        execute.mock.calls.filter(([, args]) => args[1].endsWith('/actions/runs/902'))
+      ).toHaveLength(1);
+    }
+  );
   it.each([
-    'before-post',
-    'before-post-no-push',
     'queued',
     'success',
     'no-push',
@@ -1474,17 +1497,15 @@ describe('live release cut lifecycle', () => {
     'other-workflow',
     'other-branch',
     'cancelled',
-    'wrong-title',
     'stale-main',
     'unrelated',
   ])(
-    'requires a newer release push on a descendant main head to supersede a Colab mismatch (%s)',
+    'requires a newer release push on a descendant main head to supersede before dispatch (%s)',
     async (scenario) => {
       const f = fixture();
       writeFileSync(join(f.root, 'next'), 'newer main');
       if (scenario === 'unrelated') f.command(['checkout', '--detach', f.previous]);
       const head = f.commit('feat: next push');
-      const beforePost = scenario.startsWith('before-post');
       const push = {
         id: scenario === 'older-run' ? 899 : 901,
         event: scenario === 'other-event' ? 'schedule' : 'push',
@@ -1500,23 +1521,17 @@ describe('live release cut lifecycle', () => {
       const execute = vi.fn((_command: string, args: string[]) => {
         const route = args[1].replace('repos/tmt-ninja/tmt/', '');
         if (route === 'git/ref/heads/main') {
-          if (beforePost) f.command(['update-ref', 'refs/remotes/origin/main', head]);
-          return JSON.stringify({ object: { sha: beforePost ? head : f.cut } });
+          if (scenario !== 'stale-main')
+            f.command(['update-ref', 'refs/remotes/origin/main', head]);
+          return JSON.stringify({ object: { sha: head } });
         }
         if (
           route ===
           `actions/workflows/release.yml/runs?event=push&branch=main&head_sha=${head}&per_page=1`
         ) {
-          return JSON.stringify({ workflow_runs: scenario.endsWith('no-push') ? [] : [push] });
+          return JSON.stringify({ workflow_runs: scenario === 'no-push' ? [] : [push] });
         }
-        const result = colabResponse(route, args, f.cut);
-        if (!result) throw new Error(`unexpected request ${route}`);
-        if (route.endsWith('/dispatches')) return result;
-        const run = JSON.parse(result);
-        run.head_sha = head;
-        if (scenario === 'wrong-title') run.display_title = 'Colab browser';
-        if (scenario !== 'stale-main') f.command(['update-ref', 'refs/remotes/origin/main', head]);
-        return JSON.stringify(run);
+        throw new Error(`unexpected request ${route}`);
       });
       f.client.dispatchColab = createCutClient(
         {
@@ -1531,9 +1546,9 @@ describe('live release cut lifecycle', () => {
       const wait = vi.spyOn(Atomics, 'wait').mockReturnValue('timed-out');
       try {
         const result = runReleaseCuts({ ...f, live: true, observe });
-        if (scenario === 'before-post' || scenario === 'queued' || scenario === 'success') {
+        if (scenario === 'queued' || scenario === 'success') {
           const outcome = await result;
-          const evidence = { head, pushRunId: 901, ...(beforePost ? {} : { colabRunId: 902 }) };
+          const evidence = { head, pushRunId: 901 };
           expect(outcome).toMatchObject({
             mode: 'superseded',
             cut: f.cut,
@@ -1552,9 +1567,7 @@ describe('live release cut lifecycle', () => {
       } finally {
         wait.mockRestore();
       }
-      expect(execute.mock.calls.filter(([, args]) => args.includes('POST'))).toHaveLength(
-        beforePost ? 0 : 1
-      );
+      expect(execute.mock.calls.filter(([, args]) => args.includes('POST'))).toHaveLength(0);
       expect(f.client.draft).not.toHaveBeenCalled();
       expect(f.client.dispatch).not.toHaveBeenCalled();
     }
@@ -1569,7 +1582,7 @@ describe('live release cut lifecycle', () => {
         if (!result) throw new Error(`unexpected request ${route}`);
         if (route.endsWith('/dispatches')) return bad === 'no-id' ? '' : result;
         const run = JSON.parse(result);
-        if (bad === 'wrong-sha') run.head_sha = 'b'.repeat(40);
+        if (bad === 'wrong-sha') run.display_title = `Colab pinned release cut ${'b'.repeat(40)}`;
         if (bad === 'wrong-event') run.event = 'push';
         if (bad === 'wrong-id') run.id = 901;
         if (bad === 'wrong-title') run.display_title = 'Colab browser';

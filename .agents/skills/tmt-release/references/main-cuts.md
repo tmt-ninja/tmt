@@ -231,14 +231,13 @@ These are sizing inputs, not measured planner time or a demonstrated speedup.
 Structured stderr lines report command/phase durations and every row outcome; no
 wall-time saving is claimed until a real cut emits those timings. Create and
 dispatch are never retried inside the cut. A push rechecks main immediately
-before Colab dispatch and skips the POST if main has moved. The Colab dispatch
-allows up to three GETs of its returned run ID within 15 seconds for the title
-and other identity fields to settle. Only an exact match to the captured main
-cut proceeds. A push cut exits as `superseded` without drafts if the preflight
-head differs or only the dispatch head differs, that head is still main and descends from the cut,
-and a newer main push of `release.yml` is pending or successful for that
-exact head. During readback the push lookup shares its deadline. Other mismatches
-fail closed. A native dispatch transport timeout or HTTP
+before Colab dispatch. If main moved, it skips the POST and exits as
+`superseded` without drafts only when the new head is still main, descends
+from the cut and has a newer pending or successful main push of `release.yml`.
+Otherwise it fails closed. After POST, up to eight GETs of the returned run ID
+within 15 seconds allow the title and other identity fields to settle. The
+[Colab gate](#publication-gates-and-recovery) binds the captured cut even if
+main advances during dispatch. A native dispatch transport timeout or HTTP
 5xx remains uncertain: bounded GETs must prove the unchanged exact draft and
 exactly one native workflow-dispatch run on main for that tag created between
 the POST start floored to the second and the run read; creation may finish after
@@ -366,9 +365,12 @@ or two) and
 `upgrade` (three-host installation and real-archive acceptance, including CLI adapter
 state migration under #575; the first release of a product has nothing to upgrade from).
 A live cut with proposed products dispatches one shared Linux browser run on main
-before drafting. It reads back the returned run ID and refuses a changed SHA.
-The gate matches the release input in the run title, workflow, event, main branch
-and exact draft SHA. Push and ordinary manual runs cannot satisfy it.
+before drafting. Both returned-ID readback and publication require the exact
+`Colab pinned release cut <draft SHA>` title, workflow path, dispatch event and main
+branch. The run's `head_sha` identifies the workflow revision. When it differs,
+the workflow verifies that the cut is its ancestor. Every release build and test
+checks out `release_cut` and verifies HEAD before using it. Publication searches
+the latest 100 main dispatches and fails closed without matching evidence.
 Early and dry migration checks load the release-cut parser from the frozen workspace.
 Decide runs `colab` and `finish` with pinned Node and checked-in scripts alone.
 Upgrade proof overlaps the browser run. Decide always reads the Colab verdict, even
