@@ -483,3 +483,15 @@ IDs are never reused. A removed case leaves a gap.
   4. Do step 2 on a phone. Open the page with a Read link.
 - **Expected:** Each version has its time and who replaced it, and what the text does not have now is highlighted.
   Both come back for everyone at once, as one undo step each. The reader has neither entry.
+
+### QA-037 Type on while a page saves slowly or reconnects
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. Through a slow tunnel, type a sentence in a paragraph and click another block before it is saved.
+     Click back at once and type on.
+  2. Type, stop `tmt colab serve`, press Enter in the middle of the text, and type on at its end.
+     Start the serve again.
+- **Expected:** Every letter stays on the page and is there after a reload. Enter while the page reconnects is
+  refused at once with a notice, and the caret stays where the person types.

@@ -1,5 +1,5 @@
 import { fixturePage } from './ask-fixture.js';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { servePageRuntime } from './page-runtime.js';
 import { captureForReview, capturePath } from './captures.js';
 import { text } from '../src/strings.js';
@@ -2154,6 +2154,131 @@ test('keys typed right after Enter, while the text before is in flight, stay in 
   // them, so a reload offers nothing back once it all landed (#6795).
   await page.keyboard.press('Escape');
   await expect.poll(() => page.evaluate(() => window.blockDrafts())).toEqual([]);
+});
+
+for (const [how, leave] of [
+  ['clicking another block', (page: Page) => page.locator('[data-block-id="h"]').click()],
+  ['Escape', (page: Page) => page.keyboard.press('Escape')],
+] as const)
+  test(`what is typed while a save is on its way goes out after ${how} (#8368)`, async ({
+    page,
+  }) => {
+    const host = await mountFixture(page);
+    const block = host.locator('[data-block-id="p"]');
+    await block.click();
+    await page.keyboard.press(textEnd);
+    await page.evaluate(() => window.holdServe(true));
+    await page.keyboard.type(' Now');
+    await expect.poll(() => page.evaluate(() => window.heldCommits())).toBe(1);
+    await page.keyboard.type(' and then');
+    await leave(page);
+    // It is still drawn, and the editor is gone.
+    await expect(block.locator('[contenteditable="true"]')).toHaveCount(0);
+    await expect(block).toHaveText('Ship the stack. Now and then');
+    await page.evaluate(() => window.holdServe(false));
+    await expect
+      .poll(() => page.evaluate(() => window.serveText('p')))
+      .toBe('Ship the stack. Now and then');
+    await expect(block).toHaveText('Ship the stack. Now and then');
+    await expect.poll(() => page.evaluate(() => window.blockDrafts())).toEqual([]);
+  });
+
+test('the editor comes back to a text that is not all sent, and types on (#8368)', async ({
+  page,
+}) => {
+  const host = await mountFixture(page);
+  const block = host.locator('[data-block-id="p"]');
+  await block.click();
+  await page.keyboard.press(textEnd);
+  await page.evaluate(() => window.holdServe(true));
+  await page.keyboard.type(' Now');
+  await expect.poll(() => page.evaluate(() => window.heldCommits())).toBe(1);
+  await page.keyboard.type(' and then');
+  await host.locator('[data-block-id="h"]').click();
+  await block.click();
+  await page.keyboard.press(textEnd);
+  await page.keyboard.type(' again');
+  await page.evaluate(() => window.holdServe(false));
+  await expect
+    .poll(() => page.evaluate(() => window.serveText('p')))
+    .toBe('Ship the stack. Now and then again');
+  await expect(block).toHaveText('Ship the stack. Now and then again');
+});
+
+test('Enter is refused at once while the page reconnects with a save on its way (#8368)', async ({
+  page,
+}) => {
+  const host = await mountFixture(page);
+  const block = host.locator('[data-block-id="p"]');
+  await block.click();
+  await page.keyboard.press(textEnd);
+  await page.evaluate(() => window.holdServe(true));
+  await page.keyboard.type(' Now');
+  await expect.poll(() => page.evaluate(() => window.heldCommits())).toBe(1);
+  // Enter waits for that save when the connection drops.
+  await page.keyboard.press('Home');
+  await page.keyboard.press('Enter');
+  await page.evaluate(() => window.reconnect(true));
+  await expect(host.locator('[data-slot="block-toast"]')).toContainText('The page is reconnecting');
+  await page.keyboard.press(textEnd);
+  await page.keyboard.type(' then');
+  // The save lands and the page is back: nothing happens where Enter was.
+  await page.evaluate(() => {
+    window.holdServe(false);
+    window.reconnect(false);
+  });
+  await page.keyboard.type(' on');
+  await expect
+    .poll(() => page.evaluate(() => window.serveText('p')))
+    .toBe('Ship the stack. Now then on');
+  await expect(block).toHaveText('Ship the stack. Now then on');
+  await expect(host.locator('[data-block-id]')).toHaveCount(4);
+});
+
+test('after Enter the next block has the focus before another key can come (#8368)', async ({
+  page,
+}) => {
+  const host = await mountFixture(page);
+  const block = host.locator('[data-block-id="p"]');
+  await block.click();
+  await page.keyboard.press(textEnd);
+  // Asked as the editor loses the focus, a message arrives before anything that the render leaves
+  // for later, and so does a key.
+  const next = page.evaluate(
+    () =>
+      new Promise<string | undefined>((resolve) => {
+        const { port1, port2 } = new MessageChannel();
+        port1.onmessage = () => {
+          const active = document.activeElement;
+          resolve(
+            active?.matches('[contenteditable="true"]')
+              ? active.closest<HTMLElement>('[data-block-id]')!.dataset.blockId
+              : active?.tagName,
+          );
+        };
+        document.addEventListener('focusout', () => port2.postMessage(undefined), { once: true });
+      }),
+  );
+  await page.keyboard.press('Enter');
+  const id = await next;
+  await expect(host.locator('[data-block-id]').nth(2)).toHaveAttribute('data-block-id', id!);
+});
+
+test('a refused Enter gives the text back with the keys typed since (#8368)', async ({ page }) => {
+  const host = await mountFixture(page);
+  const block = host.locator('[data-block-id="p"]');
+  await block.click();
+  await page.keyboard.press(textEnd);
+  await page.evaluate(() => window.refuseBatch('missing'));
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('More');
+  await expect(host.locator('[data-slot="block-toast"]')).toBeVisible();
+  await expect(block.locator('[contenteditable="true"]')).toBeFocused();
+  await page.keyboard.type(' text');
+  await expect(block).toHaveText('Ship the stack.More text');
+  await expect
+    .poll(() => page.evaluate(() => window.serveText('p')))
+    .toBe('Ship the stack.More text');
 });
 
 test('a gesture shows at once, before the serve commits it', async ({ page }) => {

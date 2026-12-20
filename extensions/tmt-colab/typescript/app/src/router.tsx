@@ -1871,7 +1871,7 @@ function OpenPage({
   const { state: connection, controller: connectionOwner } = useConnection({
     loaded,
     binding: () => snapshot.binding,
-    reopen: (signal) => transport.page(loaded.id, signal),
+    reopen: (signal) => transport.page(loaded.id, signal, snapshot.binding),
     // A reopened binding replaces the loaded snapshot until the route loads a newer one.
     opened: (next) => setReopened({ from: loaded, next }),
     failed: () => void buildWatch.check(),

@@ -91,6 +91,9 @@ export class BlockTextSync {
   /** The first view order that shows the last applied op: a view below it predates the commit,
    * however many of them arrive late. */
   #after = -Infinity;
+  /** Its editor closed or went to another block, and what is typed here still goes out. It does not
+   * follow the page any more: another text may. */
+  left = false;
 
   constructor(
     readonly id: string,
@@ -114,7 +117,13 @@ export class BlockTextSync {
    * serve still converts what a cell's typing wrote, so a cell is sent as a whole. */
   #order(): boolean {
     if (this.ordered) return true;
-    if (!this.page || this.cell || this.#inflight || this.page.text(this.id) !== this.#base)
+    if (
+      this.left ||
+      !this.page ||
+      this.cell ||
+      this.#inflight ||
+      this.page.text(this.id) !== this.#base
+    )
       return false;
     this.page.watch(this.id, this.#watcher);
     this.#typing = typedChange(this.#base, this.#local);
@@ -282,6 +291,13 @@ export class BlockTextSync {
     this.#typing = [];
     if (typed) typedChanges.set(op, typed);
     return op;
+  }
+
+  /** What was typed after the op on its way, which goes out next. */
+  get rest(): BlockOp | undefined {
+    return this.#inflight && this.#local !== this.#inflight.set
+      ? this.operation(this.#local)
+      : undefined;
   }
 
   operation(value: string, base = this.#inflight?.set ?? this.#base): BlockOp {

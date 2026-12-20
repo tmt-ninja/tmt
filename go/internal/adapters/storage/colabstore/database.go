@@ -86,8 +86,13 @@ func checkVersion(ctx context.Context, reader schemaReader, path string) (uint32
 		return version, nil
 	}
 	if version == unwrittenVersion {
+		// In one statement: a serve can write the last page back between two.
 		var pages int
-		if err := reader.QueryRowContext(ctx, "SELECT count(*) FROM unwritten_pages").Scan(&pages); err == nil && pages > 0 {
+		err := reader.QueryRowContext(ctx, "SELECT user_version, (SELECT count(*) FROM unwritten_pages) FROM pragma_user_version").Scan(&version, &pages)
+		if err == nil && version <= SchemaVersion {
+			return version, nil
+		}
+		if err == nil && version == unwrittenVersion && pages > 0 {
 			return SchemaVersion, nil
 		}
 	}

@@ -26,6 +26,10 @@ type Pages struct {
 	// Shortened hears of a page whose signed history was discarded for room.
 	Shortened func(page string)
 
+	// writing lets one write-back go on at a time. All are signed as one stream, so
+	// of two at once the second was refused, and with it the command that waited.
+	writing sync.Mutex
+
 	mu    sync.Mutex
 	moves map[string][]string
 }
@@ -70,6 +74,8 @@ var ErrNotWrittenBack = errors.New("the page's newest text could not be written 
 // WriteBack brings to space.db what so far only the page store has, as one
 // ordinary edit of this device. It does nothing for any other page.
 func (o *Owner) WriteBack(ctx context.Context, page string) error {
+	o.Pages.writing.Lock()
+	defer o.Pages.writing.Unlock()
 	roomy := false
 	for try := 0; ; try++ {
 		err := o.writeBack(ctx, page)

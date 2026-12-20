@@ -124,6 +124,7 @@ export class PageChannel implements OrderedTexts {
   #joining?: PageLine;
   #parts: { kind: string; list: Uint8Array[]; count: number } | undefined;
   #watched?: { id: string; watcher: TextWatcher };
+  #holders = 0;
   #closed = false;
   #answer?: ReturnType<typeof setTimeout>;
   /** The serve no longer knew this tab, so it cannot tell which of the changes were its own. */
@@ -187,8 +188,9 @@ export class PageChannel implements OrderedTexts {
     });
     this.#joining = line;
   }
-  disconnect(): void {
-    this.#offline();
+  /** The end of the connection with this line. The page can be on another one already. */
+  disconnect(line = this.#line ?? this.#joining): void {
+    if (line === (this.#line ?? this.#joining)) this.#offline();
     this.#online();
   }
   #offline() {
@@ -420,7 +422,10 @@ export class PageChannel implements OrderedTexts {
     const list: PageOp[] = [];
     let batch: BlockOp[] | undefined;
     for (const op of ops) {
-      const known = typedChanges.get(op) ?? this.#watched?.watcher.sending(op);
+      // Nobody told a text that is not watched here what changed since: it goes out whole.
+      const typedIn = typedChanges.get(op);
+      const known =
+        typedIn && this.watches(typedIn.watcher) ? typedIn : this.#watched?.watcher.sending(op);
       const text = op.op === 'text' ? op : undefined;
       if (known || (text && 'format' in text)) batch = undefined;
       if (known && text) {
@@ -457,7 +462,14 @@ export class PageChannel implements OrderedTexts {
     return this.#watched?.watcher === watcher;
   }
 
+  /** A page that is opened again goes on with the channel of the one before, so that the serve
+   * knows the tab and what it stored of it (#8368). It closes with the last of them. */
+  hold(): this {
+    this.#holders++;
+    return this;
+  }
   close(): void {
+    if (--this.#holders > 0) return;
     this.#closed = true;
     this.disconnect();
     this.#fail(new Error('Page closed'));

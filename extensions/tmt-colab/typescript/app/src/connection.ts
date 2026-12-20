@@ -24,7 +24,7 @@ import { Catchup } from './catchup.js';
 import { Fold } from './fold.js';
 import type { AdmittedUpdate, JsonValue, OwnRecord, Projection } from './fold-protocol.js';
 import type { PageView } from './transport.js';
-import { PAGE_STORE_PROTOCOL, type PageChannel } from './page-channel.js';
+import { PAGE_STORE_PROTOCOL, type PageChannel, type PageLine } from './page-channel.js';
 import { Frames } from './frames.js';
 import {
   RECEIPT_TIMED_OUT,
@@ -236,6 +236,7 @@ export class Connection {
   #complete = false;
   #projection: PageView = { source: '', title: '' };
   #stopped = false;
+  #line?: PageLine;
   #drop: ReturnType<typeof recoveryDiagnostics.drop> | undefined;
   #intentionalClose = false;
   #ownPublications = new Set<{
@@ -790,24 +791,22 @@ export class Connection {
     } else if (frame.type === 'page-ready' && this.page) {
       exactKeys(frame, ['version', 'type', 'space', 'page', 'epoch', 'on']);
       requireValue(typeof frame.on === 'boolean');
-      this.page.connect(
-        {
-          send: (type, fields) => this.send(type, fields),
-          shown: () => {
-            if (!this.#stopped) this.#emit(this.#projection);
-          },
-          writable: () => {
-            try {
-              this.admission.validatePage(this.sharing);
-              return true;
-            } catch {
-              return false;
-            }
-          },
-          lost: () => this.close(new Error(REPLY_TIMED_OUT)),
+      this.#line = {
+        send: (type, fields) => this.send(type, fields),
+        shown: () => {
+          if (!this.#stopped) this.#emit(this.#projection);
         },
-        frame.on,
-      );
+        writable: () => {
+          try {
+            this.admission.validatePage(this.sharing);
+            return true;
+          } catch {
+            return false;
+          }
+        },
+        lost: () => this.close(new Error(REPLY_TIMED_OUT)),
+      };
+      this.page.connect(this.#line, frame.on);
     } else if (String(frame.type).startsWith('page-') && this.page) this.page.receive(frame);
     else throw new Error('Unexpected sync message');
   }
@@ -1113,7 +1112,7 @@ export class Connection {
     this.#intentionalClose = error === undefined && !this.#drop;
     error ??= new Error('Page closed');
     this.#stopped = true;
-    this.page?.disconnect();
+    this.page?.disconnect(this.#line);
     this.#objectFetch.abort();
     this.#frames.close();
     this.#catchup.close();

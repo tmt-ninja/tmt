@@ -677,7 +677,7 @@ export async function mountedTransport(
         );
         return request;
       },
-      async page(id, signal) {
+      async page(id, signal, before) {
         const pageSignal = scopedSignal(signal);
         let bound = current;
         const read = () =>
@@ -720,6 +720,7 @@ export async function mountedTransport(
           pageSignal,
           bound.remote,
           owner,
+          before instanceof Live ? before : undefined,
         );
         try {
           return await live.snapshot();

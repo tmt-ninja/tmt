@@ -459,6 +459,13 @@ function sentTexts(ops: readonly BlockOp[]): SentText[] {
   );
 }
 
+/** A promise that somebody else resolves. */
+function signal() {
+  let resolve = () => {};
+  const promise = new Promise<void>((done) => (resolve = done));
+  return { promise, resolve };
+}
+
 /** Typed text only (a block's or a cell's): what waits while the page reconnects (#6795). */
 export function heldText(ops: readonly BlockOp[]): boolean {
   return (
@@ -569,12 +576,21 @@ export function useBlockEditing(
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   /** The send on its way; a structural gesture waits for it. */
   const inflight = useRef<Promise<void>>(Promise.resolve());
+  /** Texts whose editor closed or moved on before all that was typed could go out, each with the
+   * batch that draws the rest until then. */
+  const leaving = useRef(new Map<BlockTextSync, number>());
   /** A block this tab inserted and focused before the page shows it. */
   const arriving = useRef<string | undefined>(undefined);
   const sendRef = useRef(send);
   sendRef.current = send;
   const heldRef = useRef(held);
   heldRef.current = held;
+  /** Resolves when the page starts to reconnect. */
+  const dropped = useRef(signal());
+  useEffect(() => {
+    if (held) dropped.current.resolve();
+    else dropped.current = signal();
+  }, [held]);
   /** This tab's own gestures, for ⌘Z and Undo (`BlockHistory`). */
   const history = useRef(new BlockHistory());
   /** A pause in typing ends the run: the next typing is a step of its own (#6742). */
@@ -717,7 +733,7 @@ export function useBlockEditing(
     [],
   );
   const open = useCallback(
-    (next: BlockTextSync, at: number) => {
+    (next: BlockTextSync, at: number, from?: string) => {
       handoff.current = undefined;
       sync.current = next;
       caret.current = at;
@@ -727,12 +743,24 @@ export function useBlockEditing(
         text: next.text,
         caret: at,
         version: ++version.current,
+        from,
         draw: drawOf(next),
       });
     },
     [drawOf],
   );
 
+  /** What a text that is left still has to send, drawn on the page until it goes out. */
+  const drawRest = useCallback((current: BlockTextSync, ops?: BlockOp[]) => {
+    const key = leaving.current.get(current);
+    leaving.current.delete(current);
+    if (key !== undefined) setPending((now) => now.filter((batch) => batch.key !== key));
+    if (!ops) return;
+    const next = ++batchKey.current;
+    leaving.current.set(current, next);
+    setPending((now) => [...now, { key: next, ops }]);
+  }, []);
+  const restRef = useRef<(current: BlockTextSync) => void>(() => {});
   // `flush` and `show` call each other; `flush` reaches `show` through a ref, so both stay stable.
   const showRef = useRef<(current: BlockTextSync, shown: Shown) => void>(() => {});
   /** Send `ops`, with `current`'s text op among them, and show its settle in the editor. Resolves
@@ -796,14 +824,26 @@ export function useBlockEditing(
         (at) => {
           for (const draft of captured) if (draft) void recovery?.admitted(draft);
           for (const id of deleted) void recovery?.forget(id, undefined);
-          if (current)
-            showRef.current(
-              current,
-              current.settled(true, caret.current, typeof at === 'number' ? at : undefined),
-            );
+          if (!current) return;
+          const shown = current.settled(
+            true,
+            caret.current,
+            typeof at === 'number' ? at : undefined,
+          );
+          if (current.left) restRef.current(current);
+          else showRef.current(current, shown);
         },
-        () => {
-          if (current) showRef.current(current, current.settled(false, caret.current));
+        (error: unknown) => {
+          if (!current) return;
+          const shown = current.settled(false, caret.current);
+          if (!current.left) return showRef.current(current, shown);
+          drawRest(current);
+          // No editor holds the text any more, so the status line offers it.
+          if (current.pending && !report && drawnText(treeRef.current, current) !== undefined)
+            setRefusals((now) => [
+              ...now,
+              refusalOf(key, [current.operation(current.text, current.base)], error),
+            ]);
         },
       );
       const settled = sent.then(
@@ -825,7 +865,7 @@ export function useBlockEditing(
       lastBatch.current = settled;
       return settled;
     },
-    [recovery],
+    [recovery, drawRest],
   );
   /** The typing not sent yet, with the marks its new characters take from the text they were
    * typed into (as the editor draws them). It joins this tab's history as a typing run (#6742),
@@ -865,12 +905,57 @@ export function useBlockEditing(
     firstUnsent.current = undefined;
     void out(current, ops, undefined, false);
   }, [out, typedOps]);
+  /** The text that is left goes out as it was typed, one op after the other. */
+  const rest = useCallback(
+    (current: BlockTextSync) => {
+      drawRest(current);
+      const ops = typedOps(current);
+      if (ops.length) void out(current, ops, undefined, false);
+    },
+    [drawRest, out, typedOps],
+  );
+  restRef.current = rest;
+  /** The editor closes or goes to another block. What is typed goes out; while an op is on its way,
+   * the rest follows it (#8368). */
+  const leave = useCallback(() => {
+    flush();
+    const current = sync.current;
+    if (!current) return;
+    current.left = true;
+    if (current.rest) drawRest(current, [current.rest]);
+  }, [flush, drawRest]);
+  /** The text with more to send that the editor comes back to. */
+  const returning = useCallback(
+    (id: string, column?: string) => {
+      for (const current of leaving.current.keys())
+        if (current.id === id && current.cell?.column === column) {
+          drawRest(current);
+          current.left = false;
+          return current;
+        }
+      return undefined;
+    },
+    [drawRest],
+  );
+  /** A gesture waits for the save before it, to start from the page's text. While the page
+   * reconnects it is refused, and at once: not when the page is back and the person has typed on
+   * (#8368). */
+  const ready = useCallback(async () => {
+    clearTimeout(timer.current);
+    if (!heldRef.current) await Promise.race([inflight.current, dropped.current.promise]);
+    if (!heldRef.current) return true;
+    noticeRef.current(strings.blockEdit.held);
+    if (sync.current?.pending) timer.current = setTimeout(flush, TEXT_FLUSH_MS);
+    return false;
+  }, [flush]);
   /** Flush the active editor and wait until its latest batch is admitted or refused. */
   const settle = useCallback(async () => {
+    let last;
     do {
       flush();
-      await lastBatch.current;
-    } while (sync.current?.pending);
+      last = lastBatch.current;
+      await last;
+    } while (sync.current?.pending || lastBatch.current !== last);
   }, [flush]);
   const show = useCallback(
     (current: BlockTextSync, shown: Shown) => {
@@ -1085,11 +1170,12 @@ export function useBlockEditing(
       if (!block || block.text === undefined) return;
       setSelection(undefined);
       if (sync.current?.id === id && !sync.current.cell) return;
-      flush();
-      const end = [...block.text].length;
-      open(edit(id, block.text), at === undefined ? end : Math.min(at, end));
+      leave();
+      const next = returning(id) ?? edit(id, block.text);
+      const end = [...next.text].length;
+      open(next, at === undefined ? end : Math.min(at, end));
     },
-    [edit, tree, flush, open],
+    [edit, tree, open, returning, leave],
   );
   const typed = useCallback(
     (id: string, text: string, at: number) => {
@@ -1157,21 +1243,22 @@ export function useBlockEditing(
       setSelection(undefined);
       const current = sync.current;
       if (current?.id === row && current.cell?.column === column) return;
-      flush();
+      leave();
       const text = drawnText(treeRef.current, { id: row, cell: { table, column } });
       if (text === undefined) return;
-      open(edit(row, text, { table, column }), [...text].length);
+      const next = returning(row, column) ?? edit(row, text, { table, column });
+      open(next, [...next.text].length);
     },
-    [edit, flush, open],
+    [edit, open, returning, leave],
   );
   /** A new empty row after `after` (last when absent), its first cell focused: one gesture. */
   const addRowTo = useCallback(
     async (table: string, after?: string | null) => {
       const first = tableColumns(treeRef.current.get(table)?.props ?? {})[0];
       if (!first) return;
-      clearTimeout(timer.current);
       flush();
-      await inflight.current;
+      if (!(await ready())) return;
+      leave();
       const row = crypto.randomUUID();
       const ops = [addRow(table, row, after)];
       history.current.record(treeRef.current, ops);
@@ -1186,7 +1273,7 @@ export function useBlockEditing(
         }
       }
     },
-    [edit, flush, open, out],
+    [edit, flush, open, out, ready, leave],
   );
   /** A key in the focused cell; true when the cell took it. Tab and Shift+Tab move along the
    * table's cells, and Tab in the last cell adds a row; Esc selects the table. A cell is plain
@@ -1209,7 +1296,7 @@ export function useBlockEditing(
       if (event.altKey || event.metaKey || event.ctrlKey) return false;
       current.typed(text);
       if (event.key === 'Escape') {
-        flush();
+        leave();
         sync.current = undefined;
         setEditing(undefined);
         setSelection(selectBlock(table));
@@ -1227,16 +1314,14 @@ export function useBlockEditing(
       // Tab never leaves the table, even at its first cell.
       return true;
     },
-    [flush, focusCell, addRowTo, settle],
+    [focusCell, addRowTo, settle, leave],
   );
 
   /** Enter at scalar `at`: the rest of the text starts a new block, focused at its start. */
   const split = useCallback(
     async (current: BlockTextSync, at: number) => {
-      clearTimeout(timer.current);
       const length = [...current.text].length;
-      await inflight.current;
-      if (sync.current !== current) return;
+      if (!(await ready()) || sync.current !== current) return;
       const before = treeRef.current;
       const newId = crypto.randomUUID();
       const text = current.text;
@@ -1264,25 +1349,26 @@ export function useBlockEditing(
       const landed = await out(undefined, ops);
       if (landed && ahead) void recovery?.admitted(ahead);
       if (!landed) {
-        // Refused: nothing changed on the page. The person's text goes back where it was.
-        if (sync.current?.id === newId) {
+        // Refused: nothing changed on the page. The person's text goes back where it was, with
+        // the keys typed since. The editor may never have left this block, so it merges with them.
+        if (sync.current === into) {
           arriving.current = undefined;
-          const back = edit(current.id, before.get(current.id)?.text ?? '');
-          back.typed(text);
-          open(back, at);
+          const whole = [...text].slice(0, at).join('') + into.text;
+          current.typed(textMerge.merge(text, current.text, whole, 'both').text);
+          recovery?.remember(current.id, undefined, current.base, current.text);
+          open(current, at + caret.current, current.text);
           timer.current = setTimeout(flush, TEXT_FLUSH_MS);
         }
       }
     },
-    [edit, open, out, flush, fits, recovery],
+    [edit, open, out, flush, fits, recovery, ready],
   );
 
   /** Backspace at the start: the text joins the end of the text block before it, focused at the
    * join, and this block is deleted. */
   const join = useCallback(
     async (current: BlockTextSync) => {
-      clearTimeout(timer.current);
-      await inflight.current;
+      if (!(await ready())) return;
       // Esc may close the editor while the batch before is still out: the Backspace still joins,
       // with the joined block selected rather than typed in (#6749). Another block's editor means
       // the person moved on.
@@ -1310,7 +1396,7 @@ export function useBlockEditing(
       open(into, [...previous.text!].length);
       await out(into, ops);
     },
-    [edit, flush, open, out],
+    [edit, flush, open, out, ready],
   );
 
   /** A format key or a pasted link on `range` of the focused block: the mark goes on, or off when
@@ -1323,9 +1409,7 @@ export function useBlockEditing(
       value: unknown = true,
       toggle = true,
     ) => {
-      clearTimeout(timer.current);
-      await inflight.current;
-      if (sync.current !== current || range.from >= range.to) return;
+      if (!(await ready()) || sync.current !== current || range.from >= range.to) return;
       const block = treeRef.current.get(current.id);
       if (!block) return;
       const ops = typedOps(current);
@@ -1352,15 +1436,13 @@ export function useBlockEditing(
       history.current.record(new BlockTree([local]), [op]);
       await out(current, [...ops, op]);
     },
-    [out, typedOps],
+    [out, typedOps, ready],
   );
   /** A space or Enter typed after a bare URL links it (#7202). The typing goes out first and the
    * link is a step of its own, so ⌘Z takes the link back before the text. */
   const linkTyped = useCallback(
     async (current: BlockTextSync, at: number) => {
-      clearTimeout(timer.current);
-      await inflight.current;
-      if (sync.current !== current) return;
+      if (!(await ready()) || sync.current !== current) return;
       const block = treeRef.current.get(current.id);
       if (!block) return;
       const ops = typedOps(current);
@@ -1387,7 +1469,7 @@ export function useBlockEditing(
       history.current.record(new BlockTree([local]), [op]);
       await out(current, [...ops, op]);
     },
-    [out, typedOps],
+    [out, typedOps, ready],
   );
   /** Where a typed Markdown conversion left the caret, in the text it made (#7218): typing right
    * there starts plain text instead of taking the closed construct's marks. */
@@ -1398,9 +1480,7 @@ export function useBlockEditing(
    * characters back before it takes the typing. */
   const markdownTyped = useCallback(
     async (current: BlockTextSync, at: number, typed: string) => {
-      clearTimeout(timer.current);
-      await inflight.current;
-      if (sync.current !== current) return;
+      if (!(await ready()) || sync.current !== current) return;
       const block = treeRef.current.get(current.id);
       const literal = current.text;
       // Keys typed while an op was on its way (another closer's conversion included) moved the
@@ -1474,14 +1554,12 @@ export function useBlockEditing(
       });
       await out(current, ops);
     },
-    [flush, out, typedOps],
+    [flush, out, typedOps, ready],
   );
   /** Tab or Shift+Tab in a list item or to-do: its indent moves, with the typing not sent yet. */
   const indent = useCallback(
     async (current: BlockTextSync, by: 1 | -1) => {
-      clearTimeout(timer.current);
-      await inflight.current;
-      if (sync.current !== current) return;
+      if (!(await ready()) || sync.current !== current) return;
       const ops = indentBlock(treeRef.current, current.id, by);
       if (!ops.length) {
         if (current.pending) timer.current = setTimeout(flush, TEXT_FLUSH_MS);
@@ -1490,7 +1568,7 @@ export function useBlockEditing(
       history.current.record(treeRef.current, ops);
       await out(current, [...typedOps(current), ...ops]);
     },
-    [flush, out, typedOps],
+    [flush, out, typedOps, ready],
   );
   /** Turns the focused paragraph into another text type in place, showing `text` with the caret at
    * `at`. Refused, it shows `lead` and what it held by then, as a paragraph again. */
@@ -1528,9 +1606,7 @@ export function useBlockEditing(
    * even if the typing had not reached the page. */
   const convertStart = useCallback(
     async (current: BlockTextSync, marker: string, entry: string) => {
-      clearTimeout(timer.current);
-      await inflight.current;
-      if (sync.current !== current) return;
+      if (!(await ready()) || sync.current !== current) return;
       const block = treeRef.current.get(current.id);
       const literal = current.text;
       if (block?.type !== 'paragraph' || !literal.startsWith(marker)) {
@@ -1581,7 +1657,7 @@ export function useBlockEditing(
       history.current.record(new BlockTree([before]), [current.operation(text, literal), retype]);
       await turnFocused(current, retype, text, { lead: marker });
     },
-    [edit, flush, open, out, turnFocused, typedOps],
+    [edit, flush, open, out, turnFocused, typedOps, ready],
   );
   /** A URL pasted over a selected range links the range. */
   const pasteUrl = useCallback(
@@ -1616,9 +1692,7 @@ export function useBlockEditing(
    * goes into the focused block as typing does; more splits it, focused at the end of the paste. */
   const pasteInto = useCallback(
     async (current: BlockTextSync, range: TextRange, blocks: readonly PastedBlock[]) => {
-      clearTimeout(timer.current);
-      await inflight.current;
-      if (sync.current !== current) return;
+      if (!(await ready()) || sync.current !== current) return;
       const before = treeRef.current;
       const block = before.get(current.id);
       if (!block) return;
@@ -1689,7 +1763,7 @@ export function useBlockEditing(
         }
       }
     },
-    [edit, open, out, flush, turnFocused, typedOps],
+    [edit, open, out, flush, turnFocused, typedOps, ready],
   );
   /** Text or HTML pasted into the focused block: blocks when it holds structure, else the editor's
    * own paste. A paste too large to make blocks of goes in as plain text, with a notice. */
@@ -1772,9 +1846,7 @@ export function useBlockEditing(
         if (entry === 'file') setChoosing((now) => ({ after: current.id, id: (now?.id ?? 0) + 1 }));
         return;
       }
-      clearTimeout(timer.current);
-      await inflight.current;
-      if (sync.current !== current) return;
+      if (!(await ready()) || sync.current !== current) return;
       const block = treeRef.current.get(current.id);
       if (block?.type === 'paragraph' && (RETYPE_TYPES as readonly string[]).includes(type)) {
         const props = insertProps(entry, type);
@@ -1809,7 +1881,7 @@ export function useBlockEditing(
       }
       if (!(await out(undefined, ops)) && arriving.current === focus) arriving.current = undefined;
     },
-    [edit, open, out, flush, turnFocused],
+    [edit, open, out, flush, turnFocused, ready],
   );
 
   /** A notice in the status line, in place of a delete's. */
@@ -2081,7 +2153,7 @@ export function useBlockEditing(
         }
       } else if (event.key === 'Escape') {
         // Typing turns into selecting this block; the typing goes out as it would on blur.
-        flush();
+        leave();
         sync.current = undefined;
         setEditing(undefined);
         setSelection(selectBlock(id));
@@ -2177,7 +2249,7 @@ export function useBlockEditing(
       split,
       join,
       pick,
-      flush,
+      leave,
       settle,
       format,
       indent,
@@ -2362,28 +2434,26 @@ export function useBlockEditing(
       }
       // A cell open in the removed row closes with it; its typing is sent first.
       if (sync.current?.cell?.table === table && sync.current.id === row) {
-        clearTimeout(timer.current);
-        flush();
+        leave();
         sync.current = undefined;
         setEditing(undefined);
       }
       gesture([{ op: 'table', id: table, action: 'remove-row', row }]);
     },
-    [addRowTo, flush, gesture],
+    [addRowTo, gesture, leave],
   );
   /** The column menu: add, rename, move or remove a column, one gesture each. */
   const columnAction = useCallback(
     (table: string, edit: TableColumnEdit) => {
       const open = sync.current?.cell;
       if (edit.action === 'remove-column' && open?.table === table && open.column === edit.column) {
-        clearTimeout(timer.current);
-        flush();
+        leave();
         sync.current = undefined;
         setEditing(undefined);
       }
       gesture([{ op: 'table', id: table, ...edit }]);
     },
-    [flush, gesture],
+    [gesture, leave],
   );
   /** Delete these blocks: they go at once, and the status line offers Undo. */
   const deleteIds = useCallback(
@@ -2496,13 +2566,13 @@ export function useBlockEditing(
   /** Leave editing before the focused block starts taking selection and menu keys. */
   const selectForKeyboard = useCallback(
     (id: string) => {
-      flush();
+      leave();
       sync.current = undefined;
       setEditing(undefined);
       setMenuAt(undefined);
       setSelection(selectBlock(id));
     },
-    [flush],
+    [leave],
   );
   const openBlockMenu = useCallback(
     (id: string) => {
@@ -2518,7 +2588,7 @@ export function useBlockEditing(
       if (after === undefined) setFailedFirstText(undefined);
       const newId = crypto.randomUUID();
       const ops = [insertBlock(treeRef.current, { id: newId, type: 'paragraph', after, text })];
-      flush();
+      leave();
       setSelection(undefined);
       setBlockMenu(undefined);
       arriving.current = newId;
@@ -2537,19 +2607,19 @@ export function useBlockEditing(
       });
       return sent;
     },
-    [edit, flush, open, out],
+    [edit, open, out, leave],
   );
   /** Add opens the picker without creating a block until a type is chosen. */
   const insertAfter = useCallback(
     (id?: string) => {
-      flush();
+      leave();
       sync.current = undefined;
       setEditing(undefined);
       setMenuAt(undefined);
       setBlockMenu(undefined);
       setInsertAt({ after: id });
     },
-    [flush],
+    [leave],
   );
 
   /** A key on the page outside a block's editor; true when taken. */
