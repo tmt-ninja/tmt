@@ -2981,6 +2981,10 @@ test('settings draft preserves authority, exact values, drafts and unknown self-
   await chooseSetting(page, 'limit-mode', 'off');
   await page.click('#limit-form button[type=submit]');
   await expect(page.locator('#limit-value')).toHaveText('Off (unlimited) · settings.json');
+  const storedLimit = () =>
+    JSON.parse(execFileSync(BINARY, ['settings', '--json'], { env, encoding: 'utf8' }))
+      .sessionsPerDevice;
+  expect(storedLimit()).toBe(null);
   // A fresh read updates the untouched limit without overwriting a separate draft.
   await chooseSetting(page, 'opening', 'on');
   execFileSync(BINARY, ['settings', 'sessions-per-device', '12', '--json'], { env });
@@ -2991,6 +2995,7 @@ test('settings draft preserves authority, exact values, drafts and unknown self-
   await expect(page.locator('#opening')).toHaveJSProperty('value', 'on');
   await page.locator('#opening-discard').click();
   await expect(page.locator('#opening')).toHaveJSProperty('value', 'off');
+  expect(storedLimit()).toBe(12);
   // Role removal fences stale admitted capabilities and keeps unsent text.
   await chooseSetting(page, 'limit-mode', 'custom');
   await page.fill('#limit-custom', '19');
@@ -3094,10 +3099,8 @@ test('settings draft preserves authority, exact values, drafts and unknown self-
       settled: roleRefreshSettled,
     },
   );
-  expect(
-    JSON.parse(execFileSync(BINARY, ['settings', '--json'], { env, encoding: 'utf8' }))
-      .sessionsPerDevice,
-  ).toBe(null);
+  // The refused draft of 19 must leave the most recent CLI value untouched.
+  expect(storedLimit()).toBe(12);
   execFileSync(BINARY, ['members', 'designate', clientId, '--json'], { env });
   await page.click('#refresh');
   await expect(page.locator('#read-only')).toBeHidden();
@@ -3236,6 +3239,16 @@ test('settings draft preserves authority, exact values, drafts and unknown self-
     'settings-rename-recovered',
     'Fresh live Session reads committed original; next-name draft retained',
   );
+  const restore = page.getByRole('button', {
+    name: 'Restore name for Renamed browser',
+    exact: true,
+  });
+  await restore.click();
+  await expect(name).toHaveValue('Renamed browser');
+  await expect(name).toBeFocused();
+  await expect(restore).toBeHidden();
+  expect(renameCalls).toBe(1);
+  await name.fill('Unsent next name');
   await managementTab(page, 'my-devices');
   // Lost self-revoke acknowledgement: one fresh read-only admission, accurate access loss + unknown.
   const revoke = page.getByRole('button', { name: 'Remove Renamed browser', exact: true });
@@ -3381,7 +3394,12 @@ test('settings pagination retains later-page drafts across refresh and guards na
   await expect(name).toBeFocused();
   await expect(page.locator('.device')).toHaveCount(25);
   // Explicit restoration permits bounded navigation; return still uses server metadata.
-  await name.fill('Device 26');
+  const restore = page.getByRole('button', { name: 'Restore name for Device 26', exact: true });
+  await restore.click();
+  await expect(name).toHaveValue('Device 26');
+  await expect(name).toBeFocused();
+  await expect(restore).toBeHidden();
+  await expect(page.locator('#outcome')).not.toContainText('Save or restore');
   await page.click('#first');
   await expect(page.locator('#name-00000000-0000-4000-8000-000000000001')).toBeVisible();
   await page.click('#more');

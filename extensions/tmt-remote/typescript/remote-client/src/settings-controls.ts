@@ -1,3 +1,15 @@
+/** Keep the last admitted name separate from the draft. A rename may finish after
+ * the user has already started typing a different name, even the old one. */
+export function syncDeviceName(
+  field: Pick<HTMLInputElement, 'value' | 'defaultValue'>,
+  admitted: string,
+  submitted?: string,
+): void {
+  if (field.value === (submitted ?? field.defaultValue) && field.value !== admitted)
+    field.value = admitted;
+  if (field.defaultValue !== admitted) field.defaultValue = admitted;
+}
+
 /** Keep decimal text exact beyond Number.MAX_SAFE_INTEGER. The door admits positive uint64s. */
 export function sessionLimitError(value: string): string {
   if (!/^[1-9][0-9]*$/.test(value))

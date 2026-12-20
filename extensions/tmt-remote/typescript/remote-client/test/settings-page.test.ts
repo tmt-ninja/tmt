@@ -9,6 +9,24 @@ vi.mock('../src/remote-registry-page.js', () => ({
 }));
 vi.mock('../src/settings-controls.js', () => ({ settingsChoice: () => () => {} }));
 
+test('device name reads update untouched fields and keep newer edits across a rename', async () => {
+  const { syncDeviceName } = await vi.importActual<typeof import('../src/settings-controls.js')>(
+    '../src/settings-controls.js',
+  );
+  const field = { value: 'First', defaultValue: 'First' };
+  syncDeviceName(field, 'Second');
+  assert.deepEqual(field, { value: 'Second', defaultValue: 'Second' });
+  field.value = 'Draft';
+  syncDeviceName(field, 'Third');
+  assert.deepEqual(field, { value: 'Draft', defaultValue: 'Third' });
+  field.value = 'Third';
+  syncDeviceName(field, 'Sent', 'Sent');
+  assert.deepEqual(field, { value: 'Third', defaultValue: 'Sent' });
+  field.value = 'Sent';
+  syncDeviceName(field, 'Changed elsewhere', 'Sent');
+  assert.deepEqual(field, { value: 'Changed elsewhere', defaultValue: 'Changed elsewhere' });
+});
+
 test('custom session limits reject invalid drafts without rounding the native upper bound', async () => {
   const { sessionLimitError } = await vi.importActual<typeof import('../src/settings-controls.js')>(
     '../src/settings-controls.js',

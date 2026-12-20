@@ -1,6 +1,6 @@
 import { remoteItem } from './remote-routes.js';
 import { managementRole } from './remote-state.js';
-import { sessionLimitError, settingsChoice } from './settings-controls.js';
+import { sessionLimitError, settingsChoice, syncDeviceName } from './settings-controls.js';
 import { remoteRegistryPage, type RemoteRegistryPage } from './remote-registry-page.js';
 import type { RemoteShell } from './remote-shell.js';
 import { management, members, reopenSession, RefusalError } from 'remote-browser-sdk';
@@ -91,19 +91,21 @@ export async function settingsPage(
       : people?.outcome?.state === 'unknown'
         ? 'A People change is unconfirmed. Check its original outcome first.'
         : '';
+  const draftNotice = 'Save or restore the unsent device name before changing pages.';
+  function unsentName(): HTMLInputElement | undefined {
+    for (const device of page.devices?.devices ?? []) {
+      const name = rows.get(device.clientId)?.querySelector<HTMLInputElement>('input');
+      if (name && name.value !== device.name) return name;
+    }
+    return undefined;
+  }
   registryState.blockedBy(() => {
     if (!page) return '';
     if (page.busy) return 'A request is in progress. Wait for its outcome.';
     if (page.outcome?.state === 'unknown')
       return 'Another change is still unconfirmed. Check the saved value first.';
     const peopleReason = peopleView?.heldBy();
-    if (peopleReason) return peopleReason;
-    for (const device of page.devices?.devices ?? []) {
-      const name = rows.get(device.clientId)?.querySelector<HTMLInputElement>('input');
-      if (name && name.value !== device.name)
-        return 'Save or restore the unsent device name before changing pages.';
-    }
-    return '';
+    return peopleReason || (unsentName() ? draftNotice : '');
   });
 
   /** Format fixed CLI hints as literal text, never interpret notice content as HTML. */
@@ -217,7 +219,7 @@ export async function settingsPage(
     feedback.append(status, original, recover);
     return feedback;
   }
-  function renderOutcome(): void {
+  function renderOutcome(message = page.notice): void {
     const origin =
       page.intent?.kind === 'setting'
         ? page.intent.input.setting
@@ -248,7 +250,7 @@ export async function settingsPage(
       original.id = selected ? 'original' : '';
       recover.id = selected ? 'recover' : '';
       // Avoid clearing/rewriting the populated slot on unrelated renders: no repeat announcement.
-      const text = selected ? page.notice : '';
+      const text = selected ? message : '';
       if (status.textContent !== text) commandNotice(status, text);
       status.dataset.state = selected ? (page.outcome?.state ?? 'pending') : '';
       slot.dataset.tone = page.busy
@@ -361,6 +363,7 @@ export async function settingsPage(
       'aria-describedby',
       editable ? 'limit-help' : 'limit-help read-only',
     );
+    let renamed: { clientId: string; name: string } | undefined;
     if (page.settings) {
       const value = page.settings.settings;
       element('opening-value').textContent = `${value.open ? 'On' : 'Off'} · ${value.source}`;
@@ -373,6 +376,12 @@ export async function settingsPage(
         // On the first read after a save, compare that field with the committed value.
         // A user can already have changed it back to the earlier value while waiting.
         const { outcome } = page;
+        if (
+          outcome !== previous?.outcome &&
+          outcome?.state === 'committed' &&
+          page.intent?.kind === 'rename'
+        )
+          renamed = page.intent.input;
         const saved = outcome !== previous?.outcome ? page.committedSetting : undefined;
         const openingBase = saved?.field === 'open' ? saved.value : previous?.value;
         const limitBase = saved?.field === 'sessions-per-device' ? saved.value : previous?.value;
@@ -456,7 +465,7 @@ export async function settingsPage(
           label.id = `${name.id}-label`;
           label.className = 'tmt-ui-field-label';
           name.setAttribute('aria-labelledby', label.id);
-          name.value = device.name;
+          name.defaultValue = device.name;
           name.required = true;
           name.maxLength = 64;
           label.htmlFor = name.id;
@@ -468,6 +477,25 @@ export async function settingsPage(
           saveLabel.className = 'tmt-ui-action-label';
           saveLabel.textContent = 'Rename';
           save.append(saveLabel);
+          const restore = document.createElement('button');
+          restore.type = 'button';
+          restore.className = 'tmt-ui-action';
+          restore.dataset.restoreName = '';
+          const restoreLabel = document.createElement('span');
+          restoreLabel.className = 'tmt-ui-action-label';
+          restoreLabel.textContent = 'Restore name';
+          restore.append(restoreLabel);
+          name.addEventListener('input', () => {
+            restore.hidden = !page.writableWhenIdle || name.value === name.defaultValue;
+            if (restore.hidden) renderOutcome();
+          });
+          restore.addEventListener('click', () => {
+            if (!page.writable || otherHold() || name.disabled) return;
+            name.value = name.defaultValue;
+            restore.hidden = true;
+            renderOutcome();
+            name.focus({ preventScroll: true });
+          });
           const revoke = document.createElement('button');
           revoke.type = 'button';
           revoke.dataset.action = 'revoke';
@@ -533,7 +561,7 @@ export async function settingsPage(
               talk,
             );
           });
-          form.append(field, save, talk, revoke);
+          form.append(field, save, restore, talk, revoke);
           const panel = document.createElement('div');
           panel.className = browserUiClasses.notice;
           panel.dataset.confirmation = '';
@@ -583,6 +611,14 @@ export async function settingsPage(
         const form = row.querySelector('form')!;
         form.setAttribute('aria-label', `Device ${device.name}`);
         const name = row.querySelector<HTMLInputElement>('input')!;
+        syncDeviceName(
+          name,
+          device.name,
+          renamed?.clientId === device.clientId ? renamed.name : undefined,
+        );
+        const restore = form.querySelector<HTMLButtonElement>('[data-restore-name]')!;
+        restore.hidden = !page.writableWhenIdle || device.revoked || name.value === device.name;
+        restore.setAttribute('aria-label', `Restore name for ${device.name}`);
         name.removeAttribute('aria-labelledby');
         name.setAttribute('aria-label', `Device name for ${device.name}`);
         // The target name comes from the admitted summary, never its unsent draft.
@@ -749,17 +785,15 @@ export async function settingsPage(
   });
   // Navigation never discards an unsent name. Keep only this bounded page's forms,
   // rather than accumulating drafts or cursor history across the whole inventory.
+  function deviceDraftBlocks(): boolean {
+    const name = unsentName();
+    if (!name) return false;
+    renderOutcome(draftNotice);
+    name.focus();
+    return true;
+  }
   function navigate(cursor: string | null, owner: HTMLElement): void {
-    if (page.busy) return;
-    for (const device of page.devices?.devices ?? []) {
-      const name = rows.get(device.clientId)?.querySelector<HTMLInputElement>('input');
-      if (name && name.value !== device.name) {
-        page.notice = 'Save or restore the unsent device name before changing pages.';
-        render();
-        name.focus();
-        return;
-      }
-    }
+    if (page.busy || deviceDraftBlocks()) return;
     void run(() => refreshView(cursor), owner);
   }
   element('copy-designation').addEventListener('click', () => {
@@ -776,15 +810,7 @@ export async function settingsPage(
   });
   element('remove-others').addEventListener('click', (event) => {
     if ((event as MouseEvent).detail > 1 || !page.writable) return;
-    for (const device of page.devices?.devices ?? []) {
-      const draft = rows.get(device.clientId)?.querySelector<HTMLInputElement>('input');
-      if (draft && draft.value !== device.name) {
-        page.notice = 'Save or restore the unsent device name before changing pages.';
-        render();
-        draft.focus();
-        return;
-      }
-    }
+    if (deviceDraftBlocks()) return;
     if (page.removalPreview && page.removalPreview.count > 0) {
       const fingerprint = page.removalPreview.fingerprint;
       page.removalPreview = undefined;

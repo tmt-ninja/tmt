@@ -156,6 +156,12 @@ function currentRemote(entry, address, pageUrl) {
 }
 //#endregion
 //#region src/settings-controls.ts
+/** Keep the last admitted name separate from the draft. A rename may finish after
+* the user has already started typing a different name, even the old one. */
+function syncDeviceName(field, admitted, submitted) {
+	if (field.value === (submitted ?? field.defaultValue) && field.value !== admitted) field.value = admitted;
+	if (field.defaultValue !== admitted) field.defaultValue = admitted;
+}
 /** Keep decimal text exact beyond Number.MAX_SAFE_INTEGER. The door admits positive uint64s. */
 function sessionLimitError(value) {
 	if (!/^[1-9][0-9]*$/.test(value)) return "Enter a whole number of 1 or more with no leading zeros.";
@@ -3558,17 +3564,18 @@ async function settingsPage(shell, registry, initial) {
 	let peopleView;
 	const registryState = registry ?? remoteRegistryPage(void 0, shell);
 	const otherHold = () => people?.busy ? "A People request is in progress." : people?.outcome?.state === "unknown" ? "A People change is unconfirmed. Check its original outcome first." : "";
+	const draftNotice = "Save or restore the unsent device name before changing pages.";
+	function unsentName() {
+		for (const device of page.devices?.devices ?? []) {
+			const name = rows.get(device.clientId)?.querySelector("input");
+			if (name && name.value !== device.name) return name;
+		}
+	}
 	registryState.blockedBy(() => {
 		if (!page) return "";
 		if (page.busy) return "A request is in progress. Wait for its outcome.";
 		if (page.outcome?.state === "unknown") return "Another change is still unconfirmed. Check the saved value first.";
-		const peopleReason = peopleView?.heldBy();
-		if (peopleReason) return peopleReason;
-		for (const device of page.devices?.devices ?? []) {
-			const name = rows.get(device.clientId)?.querySelector("input");
-			if (name && name.value !== device.name) return "Save or restore the unsent device name before changing pages.";
-		}
-		return "";
+		return peopleView?.heldBy() || (unsentName() ? draftNotice : "");
 	});
 	/** Format fixed CLI hints as literal text, never interpret notice content as HTML. */
 	function commandNotice(target, text) {
@@ -3662,7 +3669,7 @@ async function settingsPage(shell, registry, initial) {
 		feedback.append(status, original, recover);
 		return feedback;
 	}
-	function renderOutcome() {
+	function renderOutcome(message = page.notice) {
 		const origin = page.intent?.kind === "setting" ? page.intent.input.setting : page.intent?.kind === "remove-others" ? void 0 : page.intent?.input.clientId;
 		const active = origin && [...document.querySelectorAll("[data-feedback]")].find((slot) => slot.dataset.feedback === origin) || document.querySelector("[data-feedback=\"shared\"]");
 		for (const slot of document.querySelectorAll("[data-feedback]")) if (slot !== active) {
@@ -3677,7 +3684,7 @@ async function settingsPage(shell, registry, initial) {
 			status.id = selected ? "outcome" : "";
 			original.id = selected ? "original" : "";
 			recover.id = selected ? "recover" : "";
-			const text = selected ? page.notice : "";
+			const text = selected ? message : "";
 			if (status.textContent !== text) commandNotice(status, text);
 			status.dataset.state = selected ? page.outcome?.state ?? "pending" : "";
 			slot.dataset.tone = page.busy ? "waiting" : page.outcome?.state === "committed" ? "working" : "blocked";
@@ -3732,6 +3739,7 @@ async function settingsPage(shell, registry, initial) {
 		if (editable) openingForm.removeAttribute("aria-describedby");
 		else openingForm.setAttribute("aria-describedby", "read-only");
 		element("limit-form").setAttribute("aria-describedby", editable ? "limit-help" : "limit-help read-only");
+		let renamed;
 		if (page.settings) {
 			const value = page.settings.settings;
 			element("opening-value").textContent = `${value.open ? "On" : "Off"} · ${value.source}`;
@@ -3741,6 +3749,7 @@ async function settingsPage(shell, registry, initial) {
 			warning.hidden = value.warning === null;
 			if (previous?.value !== value) {
 				const { outcome } = page;
+				if (outcome !== previous?.outcome && outcome?.state === "committed" && page.intent?.kind === "rename") renamed = page.intent.input;
 				const saved = outcome !== previous?.outcome ? page.committedSetting : void 0;
 				const openingBase = saved?.field === "open" ? saved.value : previous?.value;
 				const limitBase = saved?.field === "sessions-per-device" ? saved.value : previous?.value;
@@ -3812,7 +3821,7 @@ async function settingsPage(shell, registry, initial) {
 					label.id = `${name.id}-label`;
 					label.className = "tmt-ui-field-label";
 					name.setAttribute("aria-labelledby", label.id);
-					name.value = device.name;
+					name.defaultValue = device.name;
 					name.required = true;
 					name.maxLength = 64;
 					label.htmlFor = name.id;
@@ -3824,6 +3833,25 @@ async function settingsPage(shell, registry, initial) {
 					saveLabel.className = "tmt-ui-action-label";
 					saveLabel.textContent = "Rename";
 					save.append(saveLabel);
+					const restore = document.createElement("button");
+					restore.type = "button";
+					restore.className = "tmt-ui-action";
+					restore.dataset.restoreName = "";
+					const restoreLabel = document.createElement("span");
+					restoreLabel.className = "tmt-ui-action-label";
+					restoreLabel.textContent = "Restore name";
+					restore.append(restoreLabel);
+					name.addEventListener("input", () => {
+						restore.hidden = !page.writableWhenIdle || name.value === name.defaultValue;
+						if (restore.hidden) renderOutcome();
+					});
+					restore.addEventListener("click", () => {
+						if (!page.writable || otherHold() || name.disabled) return;
+						name.value = name.defaultValue;
+						restore.hidden = true;
+						renderOutcome();
+						name.focus({ preventScroll: true });
+					});
 					const revoke = document.createElement("button");
 					revoke.type = "button";
 					revoke.dataset.action = "revoke";
@@ -3882,7 +3910,7 @@ async function settingsPage(shell, registry, initial) {
 							}
 						}, talk);
 					});
-					form.append(field, save, talk, revoke);
+					form.append(field, save, restore, talk, revoke);
 					const panel = document.createElement("div");
 					panel.className = browserUiClasses.notice;
 					panel.dataset.confirmation = "";
@@ -3926,8 +3954,13 @@ async function settingsPage(shell, registry, initial) {
 				}
 				row.querySelector(".device-summary").textContent = `${device.name}${device.thisBrowser ? " · This device" : ""} · ${device.kind} · ${device.revoked ? "Revoked" : `Paired · Sending ${device.talkEnabled ? "on" : "off"}`} · ${device.liveSessionCount} live ${device.liveSessionCount === 1 ? "session" : "sessions"} · Last used ${device.lastUsedAtMs === null ? "Not recorded" : new Date(device.lastUsedAtMs).toLocaleString()}`;
 				row.querySelector("[data-action=\"talk\"] .tmt-ui-action-label").textContent = device.talkEnabled ? "Disable sending" : "Enable sending";
-				row.querySelector("form").setAttribute("aria-label", `Device ${device.name}`);
+				const form = row.querySelector("form");
+				form.setAttribute("aria-label", `Device ${device.name}`);
 				const name = row.querySelector("input");
+				syncDeviceName(name, device.name, renamed?.clientId === device.clientId ? renamed.name : void 0);
+				const restore = form.querySelector("[data-restore-name]");
+				restore.hidden = !page.writableWhenIdle || device.revoked || name.value === device.name;
+				restore.setAttribute("aria-label", `Restore name for ${device.name}`);
 				name.removeAttribute("aria-labelledby");
 				name.setAttribute("aria-label", `Device name for ${device.name}`);
 				row.querySelector("button[type=submit]").setAttribute("aria-label", device.thisBrowser ? `Rename this device (${device.name})` : `Rename ${device.name}`);
@@ -4061,17 +4094,15 @@ async function settingsPage(shell, registry, initial) {
 			if (ownedFocus && !moved && refresh.isConnected && !refresh.disabled && (document.activeElement === document.body || document.activeElement === refresh)) refresh.focus({ preventScroll: true });
 		});
 	});
+	function deviceDraftBlocks() {
+		const name = unsentName();
+		if (!name) return false;
+		renderOutcome(draftNotice);
+		name.focus();
+		return true;
+	}
 	function navigate(cursor, owner) {
-		if (page.busy) return;
-		for (const device of page.devices?.devices ?? []) {
-			const name = rows.get(device.clientId)?.querySelector("input");
-			if (name && name.value !== device.name) {
-				page.notice = "Save or restore the unsent device name before changing pages.";
-				render();
-				name.focus();
-				return;
-			}
-		}
+		if (page.busy || deviceDraftBlocks()) return;
 		run(() => refreshView(cursor), owner);
 	}
 	element("copy-designation").addEventListener("click", () => {
@@ -4084,15 +4115,7 @@ async function settingsPage(shell, registry, initial) {
 	});
 	element("remove-others").addEventListener("click", (event) => {
 		if (event.detail > 1 || !page.writable) return;
-		for (const device of page.devices?.devices ?? []) {
-			const draft = rows.get(device.clientId)?.querySelector("input");
-			if (draft && draft.value !== device.name) {
-				page.notice = "Save or restore the unsent device name before changing pages.";
-				render();
-				draft.focus();
-				return;
-			}
-		}
+		if (deviceDraftBlocks()) return;
 		if (page.removalPreview && page.removalPreview.count > 0) {
 			const fingerprint = page.removalPreview.fingerprint;
 			page.removalPreview = void 0;

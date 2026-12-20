@@ -175,9 +175,10 @@ no operation ID exists before a deliberate confirmation against the admitted tar
 The existing page and CSP owners remain unchanged. Remote's `management-page` owns admitted values,
 frozen intent/outcome and separate current-access state; `settings-controls` owns the two static
 listboxes, while `settings-page` binds forms and inline consequences without
-resetting unsent text during async failure/read refresh. Refresh retains the current device
-page; navigation focuses and refuses to leave an unsent device name until saved or restored,
-so only one bounded page of forms is retained. The separately generated
+resetting unsent text after a failure or refresh. Refresh retains the current device page
+and updates untouched names. **Restore name** replaces a draft with the latest name read
+for that device, returns focus to the field and sends no rename. An unsent name blocks
+pagination and receives focus until saved or restored. Only the current page of forms is retained. The separately generated
 `settings-v1.js` imports the single served public SDK, without another key/channel owner.
 Generated modules must pass rebuild byte equality. The owning
 [management protocol](../../../../contracts/remote-channel-v1.md#remote-settings-page)
