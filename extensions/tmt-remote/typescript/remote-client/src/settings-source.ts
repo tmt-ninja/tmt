@@ -1,7 +1,7 @@
 /**
  * What the TMT settings page (`/settings`) reads: this machine's identities, installed modules,
  * host drivers, agent hooks and a few general settings. The page depends only on `SettingsSource`.
- * The source below is a MOCK until Core exposes a read API; the dev preview swaps in reads of the
+ * Production reports an unavailable inventory. Fixtures can supply samples and the dev preview uses the
  * read-only CLI JSON (`tmt ls`, `tmt extension ls`, `tmt driver ls`, `tmt setup --status`,
  * `tmt config show`), which hold the same facts on the terminal side.
  */
@@ -97,18 +97,21 @@ export const mockSettingsSource: SettingsSource = {
   },
 };
 
-/** The source the page reads by default. */
-// Needs a Core read of this machine's settings served to the owner's browser.
+/** An absent inventory cannot supply machine values. Browser preferences remain usable. */
+export function unavailableSettings(reason: string): TmtSettings {
+  const none = { rows: [], unavailable: reason };
+  return {
+    general: none,
+    identities: none,
+    modules: none,
+    drivers: none,
+    hooks: none,
+    sample: false,
+  };
+}
+
 export const settingsSource: SettingsSource = {
   async read() {
-    const none = { rows: [], unavailable: notInBrowser('TMT settings', 'tmt config show') };
-    return {
-      general: none,
-      identities: none,
-      modules: none,
-      drivers: none,
-      hooks: none,
-      sample: false,
-    };
+    return unavailableSettings(notInBrowser('TMT settings', 'tmt config show'));
   },
 };

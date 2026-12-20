@@ -1,5 +1,31 @@
+/** Keep the last admitted name separate from the draft. A rename may finish after
+ * the user has already started typing a different name, even the old one. */
+export function syncDeviceName(
+  field: Pick<HTMLInputElement, 'value' | 'defaultValue'>,
+  admitted: string,
+  submitted?: string,
+): void {
+  if (field.value === (submitted ?? field.defaultValue) && field.value !== admitted)
+    field.value = admitted;
+  if (field.defaultValue !== admitted) field.defaultValue = admitted;
+}
+
+/** Keep decimal text exact beyond Number.MAX_SAFE_INTEGER. The door admits positive uint64s. */
+export function sessionLimitError(value: string): string {
+  if (!/^[1-9][0-9]*$/.test(value))
+    return 'Enter a whole number of 1 or more with no leading zeros.';
+  const maximum = '18446744073709551615';
+  if (value.length > maximum.length || (value.length === maximum.length && value > maximum))
+    return `Enter ${maximum} or less.`;
+  return '';
+}
+
 /** Static settings choices; values are drafts, never management authority. */
-export function settingsChoice(trigger: HTMLButtonElement, surface: HTMLElement): () => void {
+export function settingsChoice(
+  trigger: HTMLButtonElement,
+  surface: HTMLElement,
+  signal?: AbortSignal,
+): () => void {
   const options = [...surface.querySelectorAll<HTMLButtonElement>('[role=option]')];
   const enabled = () => options.filter((option) => !option.disabled);
   const opened = () => surface.matches(':popover-open');
@@ -97,10 +123,10 @@ export function settingsChoice(trigger: HTMLButtonElement, surface: HTMLElement)
   const reposition = () => {
     if (opened()) place();
   };
-  window.addEventListener('resize', reposition);
-  window.addEventListener('scroll', reposition, true);
-  window.visualViewport?.addEventListener('resize', reposition);
-  window.visualViewport?.addEventListener('scroll', reposition);
+  window.addEventListener('resize', reposition, { signal });
+  window.addEventListener('scroll', reposition, { capture: true, signal });
+  window.visualViewport?.addEventListener('resize', reposition, { signal });
+  window.visualViewport?.addEventListener('scroll', reposition, { signal });
   return () => {
     for (const option of options) {
       option.disabled = trigger.disabled || option.dataset.value === 'default';

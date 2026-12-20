@@ -54,7 +54,6 @@
   margin: 0;
   font-weight: 550;
 }
-.tmt-settings-intro,
 .tmt-settings-help {
   color: var(--tmt-ui-color-secondary);
   font-size: var(--tmt-ui-header-action-size);
@@ -190,9 +189,16 @@
   margin-top: var(--tmt-ui-space-l);
   padding-top: var(--tmt-ui-space-l);
 }
-.tmt-settings-card > h3 {
-  font-size: var(--tmt-ui-header-action-size);
-  font-weight: 550;
+.tmt-settings-shortcuts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--tmt-ui-space-m);
+  margin-top: var(--tmt-ui-space-l);
+}
+.tmt-settings-shortcuts > a.tmt-settings-action {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 :where(.tmt-page) a.tmt-settings-link {
   color: var(--tmt-ui-color-text-action);

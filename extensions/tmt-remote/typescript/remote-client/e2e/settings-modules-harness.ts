@@ -44,7 +44,11 @@ tmtSettingsPage(
     // The shell answers late in `late`, so the actions are proved to follow the description.
     described(listener) {
       if (mode === 'undescribed') listener(undefined);
-      else if (mode === 'late') setTimeout(() => listener(describedModules), 500);
+      else if (mode === 'late')
+        window.addEventListener('describe-modules', () => listener(describedModules), {
+          once: true,
+          signal: controller.signal,
+        });
       else listener(describedModules);
     },
   } as RemoteShell,

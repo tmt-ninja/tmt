@@ -5027,7 +5027,7 @@ var home_default = "<!doctype html>\n<html lang=\"en\" data-tmt-page=\"home\">\n
 var landing_default = "<!doctype html>\n<html lang=\"en\" data-tmt-page=\"landing\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIGNsYXNzPSJ0bXQtYnJhbmQtbWFyayIgdmlld0JveD0iMCAwIDk2IDk2IiBhcmlhLWhpZGRlbj0idHJ1ZSIgd2lkdGg9Ijk2IiBoZWlnaHQ9Ijk2Ij48cmVjdCBjbGFzcz0idG10LWJyYW5kLW1hcmstdGlsZSIgd2lkdGg9Ijk2IiBoZWlnaHQ9Ijk2IiByeD0iMjUuNiIgZmlsbD0iIzBhMGEwYSIvPjxzdmcgeD0iMTEuNSIgeT0iMTEuNSIgdmlld0JveD0iMCAwIDcyMCA3NjAiIHdpZHRoPSI3MyIgaGVpZ2h0PSI3MyI+PHBhdGggZmlsbD0iI2YyZWZlOSIgZmlsbC1ydWxlPSJldmVub2RkIiBkPSJNIDEwIDM1MSBDIDMzIDI0NSA4MiAxNDMgMTYwIDg5IEMgMjEzIDUyIDI3NSAxMiAzMTkgMTEgQyA0MDMgOSA1MzYgNzggNjIyIDIwNyBMIDQ1OSAxNDQgQyA1MTggMjE3IDU0OCAyODIgNTU4IDMyNSBDIDU3OCA0MTAgNTA0IDQ0MCAzOTYgNDc2IEMgMzAxIDUwNyAxODkgNTQzIDExOSA1NzMgQyAyMTcgNTcwIDMxNyA1MzEgNDE0IDQ5NyBDIDUwNSA0NjUgNjE2IDQyNSA3MTYgNDE2IEwgNjM5IDU1MiBDIDU1MCA1NTAgNDY4IDU3NCA0MTQgNjEyIEMgNTE4IDU4NSA2NDYgNjMxIDcxMSA3NDYgQyA2MTEgNjk0IDUwNiA2ODAgNDA0IDY5MCBDIDMwMCA3MDEgMTk4IDcxMyAxMTcgNjk3IEMgMzUgNjgyIDAgNjM4IDIwIDU3NiBDIDI3IDU0OSAzOCA1MjkgNjAgNTA2IEMgMTcgNDc4IC0xIDQ0NSA1IDQwNyBDIDYgMzg5IDggMzcwIDEwIDM1MSBaIE0gMTAwIDM0NSBDIDEwMCAyNzMgMTg2IDIzNCAyOTAgMjM0IEMgMzk0IDIzNCA0ODAgMjczIDQ4MCAzNDUgQyA0ODAgNDE3IDM5NCA0NTYgMjkwIDQ1NiBDIDE4NiA0NTYgMTAwIDQxNyAxMDAgMzQ1IFoiLz48cGF0aCBkPSJNIDIxOSAzMTIgTCAyODMgMzUzIEwgMjE5IDM5NCBNIDMxNCAzOTIgSCAzODIiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2YyZWZlOSIgc3Ryb2tlLXdpZHRoPSIyNyIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+PC9zdmc+PC9zdmc+Cg==\" />\n    <title>Remote connection · TMT</title>\n    <link rel=\"stylesheet\" href=\"/sdk/pages.css\" />\n    <script type=\"module\" src=\"/sdk/landing.js\"><\/script>\n  </head>\n  <body>\n    <div class=\"tmt-ui-shell\">\n    <div class=\"tmt-ui-shell-content\">\n    <div class=\"tmt-ui-shell-bar\">\n    <header class=\"header tmt-ui-header\" aria-label=\"Remote · Remote connection\">\n      <h1 class=\"header-title tmt-ui-title\">Remote connection</h1>\n    </header>\n    </div>\n    <div class=\"tmt-ui-shell-main\">\n    <main class=\"tmt-page remote-overview-page\" data-shell-content-column>\n      <section\n        id=\"notice\"\n        class=\"sheet tmt-ui-notice\"\n        data-tone=\"waiting\"\n        data-view=\"overview\"\n        aria-labelledby=\"heading\"\n      >\n        <div class=\"sheet-body tmt-ui-notice-body\">\n          <div class=\"tmt-ui-notice-mark\">\n            <span id=\"mark\" class=\"state-mark\" aria-hidden=\"true\">◌</span\n            ><span id=\"state-label\">Checking</span>\n          </div>\n          <h2 id=\"heading\" class=\"tmt-ui-notice-heading\">Checking the connection…</h2>\n          <p id=\"status\" role=\"status\">Reading this browser's pairing.</p>\n          <button id=\"check\" class=\"tmt-ui-action\" type=\"button\" aria-describedby=\"status\" disabled>\n            Check again\n          </button>\n          <details class=\"tmt-ui-disclosure\" data-divided>\n            <summary>Details</summary>\n            <dl class=\"entry-status\">\n              <dt>Machine ID</dt>\n              <dd id=\"machine-id\">Not available</dd>\n              <dt>Last checked</dt>\n              <dd id=\"checked-time\">Not checked</dd>\n              <dt>Address</dt>\n              <dd id=\"protocol-address\">Not available</dd>\n              <dt>Fingerprint</dt>\n              <dd id=\"trust-pin\">Not available</dd>\n            </dl>\n            <p class=\"entry-note\">\n              Pairing gives this browser its own access. It does not make this browser a\n              settings administrator.\n            </p>\n          </details>\n        </div>\n      </section>\n      <div data-view=\"overview\"><section id=\"remote-guidance\" class=\"sheet tmt-ui-notice\" data-tone=\"neutral\" hidden>\n        <div class=\"sheet-body tmt-ui-notice-body\">\n          <h2 id=\"remote-guidance-heading\" class=\"tmt-ui-notice-heading\">Connect a browser</h2>\n          <p>Run commands on the machine that runs this Remote.</p>\n          <p id=\"remote-guide-members\" hidden>Check the saved member before changing access:\n            <span class=\"entry-command tmt-ui-command\"><code class=\"tmt-ui-command-text\">tmt remote members</code><button id=\"copy-guide-members\" class=\"tmt-ui-command-copy\" type=\"button\" aria-label=\"Copy tmt remote members\">Copy</button><span id=\"copy-feedback-guide-members\" class=\"tmt-ui-command-feedback\" role=\"status\"></span></span>\n          </p>\n          <p id=\"remote-guide-status\" hidden>Check whether Remote is running:\n            <span class=\"entry-command tmt-ui-command\"><code class=\"tmt-ui-command-text\">tmt remote status</code><button id=\"copy-guide-status\" class=\"tmt-ui-command-copy\" type=\"button\" aria-label=\"Copy tmt remote status\">Copy</button><span id=\"copy-feedback-guide-status\" class=\"tmt-ui-command-feedback\" role=\"status\"></span></span>\n          </p>\n          <div id=\"remote-guide-pair\" hidden>\n            <ol class=\"entry-steps\">\n              <li>Run <span class=\"entry-command tmt-ui-command\"><code class=\"tmt-ui-command-text\">tmt remote pair</code><button id=\"copy-guide-pair\" class=\"tmt-ui-command-copy\" type=\"button\" aria-label=\"Copy tmt remote pair\">Copy</button><span id=\"copy-feedback-guide-pair\" class=\"tmt-ui-command-feedback\" role=\"status\"></span></span></li>\n              <li>Open the link it prints in the browser you want to connect.</li>\n              <li>Name the browser and check the four words.</li><li>Confirm in the terminal.</li>\n            </ol>\n            <p id=\"pairing-note\" class=\"entry-note\">Pair links are private and work once.</p><p class=\"entry-note\">Pairing does not make a browser an admin.</p>\n          </div>\n        </div>\n      </section></div>\n    </main>\n    </div>\n    </div>\n    </div>\n  </body>\n</html>\n";
 //#endregion
 //#region ../../assets/settings.html?raw
-var settings_default = "<!doctype html>\n<html lang=\"en\" data-tmt-page=\"settings\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n    <link\n      rel=\"icon\"\n      type=\"image/svg+xml\"\n      href=\"data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIGNsYXNzPSJ0bXQtYnJhbmQtbWFyayIgdmlld0JveD0iMCAwIDk2IDk2IiBhcmlhLWhpZGRlbj0idHJ1ZSIgd2lkdGg9Ijk2IiBoZWlnaHQ9Ijk2Ij48cmVjdCBjbGFzcz0idG10LWJyYW5kLW1hcmstdGlsZSIgd2lkdGg9Ijk2IiBoZWlnaHQ9Ijk2IiByeD0iMjUuNiIgZmlsbD0iIzBhMGEwYSIvPjxzdmcgeD0iMTEuNSIgeT0iMTEuNSIgdmlld0JveD0iMCAwIDcyMCA3NjAiIHdpZHRoPSI3MyIgaGVpZ2h0PSI3MyI+PHBhdGggZmlsbD0iI2YyZWZlOSIgZmlsbC1ydWxlPSJldmVub2RkIiBkPSJNIDEwIDM1MSBDIDMzIDI0NSA4MiAxNDMgMTYwIDg5IEMgMjEzIDUyIDI3NSAxMiAzMTkgMTEgQyA0MDMgOSA1MzYgNzggNjIyIDIwNyBMIDQ1OSAxNDQgQyA1MTggMjE3IDU0OCAyODIgNTU4IDMyNSBDIDU3OCA0MTAgNTA0IDQ0MCAzOTYgNDc2IEMgMzAxIDUwNyAxODkgNTQzIDExOSA1NzMgQyAyMTcgNTcwIDMxNyA1MzEgNDE0IDQ5NyBDIDUwNSA0NjUgNjE2IDQyNSA3MTYgNDE2IEwgNjM5IDU1MiBDIDU1MCA1NTAgNDY4IDU3NCA0MTQgNjEyIEMgNTE4IDU4NSA2NDYgNjMxIDcxMSA3NDYgQyA2MTEgNjk0IDUwNiA2ODAgNDA0IDY5MCBDIDMwMCA3MDEgMTk4IDcxMyAxMTcgNjk3IEMgMzUgNjgyIDAgNjM4IDIwIDU3NiBDIDI3IDU0OSAzOCA1MjkgNjAgNTA2IEMgMTcgNDc4IC0xIDQ0NSA1IDQwNyBDIDYgMzg5IDggMzcwIDEwIDM1MSBaIE0gMTAwIDM0NSBDIDEwMCAyNzMgMTg2IDIzNCAyOTAgMjM0IEMgMzk0IDIzNCA0ODAgMjczIDQ4MCAzNDUgQyA0ODAgNDE3IDM5NCA0NTYgMjkwIDQ1NiBDIDE4NiA0NTYgMTAwIDQxNyAxMDAgMzQ1IFoiLz48cGF0aCBkPSJNIDIxOSAzMTIgTCAyODMgMzUzIEwgMjE5IDM5NCBNIDMxNCAzOTIgSCAzODIiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2YyZWZlOSIgc3Ryb2tlLXdpZHRoPSIyNyIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+PC9zdmc+PC9zdmc+Cg==\"\n    />\n    <title>My Remotes · TMT</title>\n    <link rel=\"stylesheet\" href=\"/sdk/pages.css\" />\n    <link rel=\"stylesheet\" href=\"/sdk/settings.css\" />\n    <script type=\"module\" src=\"/sdk/settings-v1.js\"><\/script>\n  </head>\n  <body>\n    <div class=\"tmt-ui-shell\">\n    <div class=\"tmt-ui-shell-content\">\n    <div class=\"tmt-ui-shell-bar\">\n    <header class=\"header tmt-ui-header\" aria-label=\"Remote · My Remotes\">\n      <h1 class=\"header-title tmt-ui-title\">My Remotes</h1>\n    </header>\n    </div>\n    <div class=\"tmt-ui-shell-main\">\n    <main class=\"tmt-page settings-page\" data-shell-content-column=\"padded\">\n      <div id=\"remote-head\" class=\"remote-head\" data-view=\"remotes\">\n        <div class=\"remote-head-copy\">\n          <h2 class=\"settings-title\">My Remotes</h2>\n          <p class=\"settings-intro\">Names and addresses stay in this browser. Forgetting a row leaves access unchanged.</p>\n        </div>\n        <div class=\"remote-head-actions\">\n        </div>\n      </div>\n      <section id=\"people\" class=\"tmt-ui-section\" data-view=\"members\" aria-label=\"People\">\n        <div id=\"people-content\">Checking people…</div>\n      </section>\n      <section\n        id=\"access-notice\"\n        class=\"tmt-ui-notice\"\n        data-tone=\"waiting\"\n        data-view=\"members my-devices settings\"\n        aria-labelledby=\"access\"\n      >\n        <p class=\"eyebrow tmt-ui-notice-eyebrow\">Settings access</p>\n        <div class=\"tmt-ui-notice-mark\">\n          <span aria-hidden=\"true\">◆</span>\n          <p id=\"access\">Checking current access…</p>\n          <p\n            id=\"access-announcement\"\n            class=\"tmt-ui-visually-hidden\"\n            role=\"status\"\n            aria-live=\"polite\"\n            aria-atomic=\"true\"\n          ></p>\n        </div>\n        <p id=\"read-only\">\n          Read-only in this browser. To remove devices here, run this on the machine:\n        </p>\n        <div id=\"designation-command\" class=\"tmt-ui-command\" hidden>\n          <code id=\"designation-code\" class=\"tmt-ui-code\"></code\n          ><button\n            id=\"copy-designation\"\n            class=\"tmt-ui-command-copy\"\n            type=\"button\"\n            aria-label=\"Copy command\"\n          >\n            Copy\n          </button>\n        </div>\n        <p id=\"designation-copy-feedback\" role=\"status\"></p>\n        <p class=\"settings-cli\">\n          <code class=\"tmt-ui-code\">tmt remote settings</code> ·\n          <code class=\"tmt-ui-code\">tmt remote members</code>\n        </p>\n        <p id=\"warning\" class=\"tmt-ui-field-error\" role=\"alert\" hidden></p>\n        <p id=\"controls-reason\">Checking current access before changes are available.</p>\n        <button\n          class=\"tmt-ui-action\"\n          aria-describedby=\"controls-reason\"\n          id=\"refresh\"\n          type=\"button\"\n          disabled\n        >\n          <span class=\"tmt-ui-action-label\">Refresh values</span>\n        </button>\n      </section>\n      <div class=\"change-feedback\" data-feedback=\"shared\" data-view=\"members my-devices settings remotes\">\n        <p id=\"outcome\" data-outcome-slot role=\"status\" aria-live=\"polite\" aria-atomic=\"true\"></p>\n        <p data-original hidden></p>\n        <button class=\"tmt-ui-action\" data-recover type=\"button\" hidden>\n          <span class=\"tmt-ui-action-label\">Check the saved value</span>\n        </button>\n      </div>\n      <section id=\"remote-local-name\" class=\"tmt-ui-section\" data-divided data-view=\"settings\" aria-labelledby=\"local-name-heading\">\n        <div class=\"settings-section-body\"><div class=\"settings-summary\">\n          <h2 id=\"local-name-heading\" class=\"tmt-ui-section-heading\" data-variant=\"title\">Name in this browser</h2>\n          <p id=\"remote-local-name-value\">This machine</p><p>This name stays in this browser. It does not rename the Remote for anyone else.</p>\n        </div><div class=\"settings-fields\"><button id=\"remote-local-rename\" class=\"tmt-ui-action\" type=\"button\"><span class=\"tmt-ui-action-label\">Remember this Remote</span></button></div></div>\n      </section>\n      <section class=\"tmt-ui-section\" data-divided data-view=\"settings\" aria-labelledby=\"browser-name-heading\">\n        <div class=\"settings-summary\"><h2 id=\"browser-name-heading\" class=\"tmt-ui-section-heading\" data-variant=\"title\">This browser's device name</h2>\n          <p>This is the paired browser/device name, not a person's display name.</p></div>\n        <p id=\"current-browser-name-missing\">This browser is not reported on the current device page. Open My devices to check its paired devices.</p>\n        <div id=\"current-browser-name\"></div>\n      </section>\n      <section class=\"tmt-ui-section\" data-divided data-view=\"settings\" aria-labelledby=\"opening-title\">\n        <div class=\"settings-section-body\">\n          <div class=\"settings-summary\">\n            <h2 id=\"opening-title\" class=\"tmt-ui-section-heading\" data-variant=\"title\">\n              Browser opening\n            </h2>\n            <p id=\"opening-value\">Loading…</p>\n          </div>\n          <form class=\"settings-fields\" id=\"opening-form\" aria-describedby=\"read-only\">\n            <label id=\"opening-label\" class=\"tmt-ui-field-label\" for=\"opening\"\n              >Open a browser when pairing</label\n            >\n            <button\n              id=\"opening\"\n              class=\"tmt-ui-menu-trigger\" data-variant=\"select\"\n              type=\"button\"\n              aria-haspopup=\"listbox\"\n              aria-controls=\"opening-options\"\n              aria-expanded=\"false\"\n              aria-labelledby=\"opening-label opening-choice-value\"\n              value=\"on\"\n              disabled\n            >\n              <span id=\"opening-choice-value\" data-choice-value>Loading…</span\n              >\n            </button>\n            <div\n              id=\"opening-options\"\n              class=\"tmt-ui-menu-surface\"\n              popover=\"auto\"\n              role=\"listbox\"\n              aria-labelledby=\"opening-label\"\n            >\n              <button\n                class=\"tmt-ui-menu-item\"\n                type=\"button\"\n                role=\"option\"\n                data-value=\"on\"\n                aria-label=\"On\"\n                aria-selected=\"false\"\n                tabindex=\"-1\"\n                disabled\n              >\n                On\n              </button>\n              <button\n                class=\"tmt-ui-menu-item\"\n                type=\"button\"\n                role=\"option\"\n                data-value=\"off\"\n                aria-label=\"Off\"\n                aria-selected=\"false\"\n                tabindex=\"-1\"\n                disabled\n              >\n                Off\n              </button>\n            </div>\n            <div class=\"settings-actions\">\n              <button\n                class=\"tmt-ui-action\"\n                aria-describedby=\"controls-reason\"\n                type=\"submit\"\n                disabled\n              >\n                <span class=\"tmt-ui-action-label\">Save browser opening</span>\n              </button>\n\n              <p id=\"opening-unchanged\" class=\"tmt-ui-field-description\" hidden>\n                No changes to save.\n              </p>\n              <div class=\"change-feedback\" data-feedback=\"open\">\n                <p data-outcome-slot role=\"status\" aria-live=\"polite\" aria-atomic=\"true\"></p>\n                <p data-original hidden></p>\n                <button class=\"tmt-ui-action\" data-recover type=\"button\" hidden>\n                  <span class=\"tmt-ui-action-label\">Check the saved value</span>\n                </button>\n              </div>\n            </div>\n          </form>\n        </div>\n      </section>\n      <section class=\"tmt-ui-section\" data-divided data-view=\"settings\" aria-labelledby=\"limit-title\">\n        <div class=\"settings-section-body\">\n          <div class=\"settings-summary\">\n            <h2 id=\"limit-title\" class=\"tmt-ui-section-heading\" data-variant=\"title\">\n              Session limit per device\n            </h2>\n            <p id=\"limit-value\">Loading…</p>\n            <p id=\"limit-help\">\n              No limit by default. A limit can stop another tab from connecting; it does not remove\n              the browser's pairing.\n            </p>\n          </div>\n          <form class=\"settings-fields\" id=\"limit-form\" aria-describedby=\"limit-help read-only\">\n            <label id=\"limit-mode-label\" class=\"tmt-ui-field-label\" for=\"limit-mode\"\n              >Session limit</label\n            >\n            <button\n              id=\"limit-mode\"\n              class=\"tmt-ui-menu-trigger\" data-variant=\"select\"\n              type=\"button\"\n              aria-haspopup=\"listbox\"\n              aria-controls=\"limit-mode-options\"\n              aria-expanded=\"false\"\n              aria-labelledby=\"limit-mode-label limit-mode-choice-value\"\n              value=\"default\"\n              disabled\n            >\n              <span id=\"limit-mode-choice-value\" data-choice-value>Loading…</span\n              >\n            </button>\n            <div\n              id=\"limit-mode-options\"\n              class=\"tmt-ui-menu-surface\"\n              popover=\"auto\"\n              role=\"listbox\"\n              aria-labelledby=\"limit-mode-label\"\n            >\n              <button\n                class=\"tmt-ui-menu-item\"\n                type=\"button\"\n                role=\"option\"\n                data-value=\"default\"\n                aria-label=\"Default (off, not configured)\"\n                aria-selected=\"false\"\n                tabindex=\"-1\"\n                disabled\n              >\n                Default (off, not configured)\n              </button>\n              <button\n                class=\"tmt-ui-menu-item\"\n                type=\"button\"\n                role=\"option\"\n                data-value=\"off\"\n                aria-label=\"Off (unlimited)\"\n                aria-selected=\"false\"\n                tabindex=\"-1\"\n                disabled\n              >\n                Off (unlimited)\n              </button>\n              <button\n                class=\"tmt-ui-menu-item\"\n                type=\"button\"\n                role=\"option\"\n                data-value=\"custom\"\n                aria-label=\"Custom\"\n                aria-selected=\"false\"\n                tabindex=\"-1\"\n                disabled\n              >\n                Custom\n              </button>\n            </div>\n            <div class=\"tmt-ui-field\">\n              <label id=\"limit-custom-label\" class=\"tmt-ui-field-label\" for=\"limit-custom\"\n                >Positive integer</label\n              >\n              <input\n                id=\"limit-custom\"\n                class=\"tmt-ui-field-control\"\n                aria-labelledby=\"limit-custom-label\"\n                type=\"text\"\n                inputmode=\"numeric\"\n                pattern=\"[1-9][0-9]*\"\n                autocomplete=\"off\"\n                disabled\n              />\n            </div>\n            <div class=\"settings-actions\">\n              <button\n                class=\"tmt-ui-action\"\n                aria-describedby=\"controls-reason\"\n                type=\"submit\"\n                disabled\n              >\n                <span class=\"tmt-ui-action-label\">Save session limit</span>\n              </button>\n\n              <p id=\"limit-unchanged\" class=\"tmt-ui-field-description\" hidden>\n                No changes to save.\n              </p>\n              <div class=\"change-feedback\" data-feedback=\"sessions-per-device\">\n                <p data-outcome-slot role=\"status\" aria-live=\"polite\" aria-atomic=\"true\"></p>\n                <p data-original hidden></p>\n                <button class=\"tmt-ui-action\" data-recover type=\"button\" hidden>\n                  <span class=\"tmt-ui-action-label\">Check the saved value</span>\n                </button>\n              </div>\n            </div>\n          </form>\n        </div>\n      </section>\n      <section class=\"tmt-ui-section\" data-divided data-view=\"my-devices\" aria-labelledby=\"devices-title\">\n        <div class=\"settings-section-body\">\n          <h2 id=\"devices-title\" class=\"tmt-ui-section-heading\" data-variant=\"title\">Paired devices</h2>\n          <p>“This device” marks the pairing this browser uses. It does not give access to settings.</p>\n          <button\n            id=\"remove-others\"\n            class=\"tmt-ui-action\"\n            data-variant=\"destructive\"\n            type=\"button\"\n            disabled\n            aria-expanded=\"false\"\n            aria-controls=\"remove-others-confirmation\"\n          >\n            <span class=\"tmt-ui-action-label\">Remove the others</span>\n          </button>\n          <div id=\"remove-others-confirmation\" class=\"tmt-ui-notice\" hidden>\n            <p id=\"remove-others-consequence\" class=\"tmt-ui-notice-body\" role=\"status\"></p>\n            <div class=\"tmt-ui-notice-actions\">\n              <button id=\"cancel-remove-others\" class=\"tmt-ui-action\" type=\"button\">\n                <span class=\"tmt-ui-action-label\">Cancel</span>\n              </button>\n            </div>\n          </div>\n          <div id=\"devices\" class=\"tmt-ui-list\"></div>\n          <button\n            class=\"tmt-ui-action\"\n            aria-describedby=\"controls-reason\"\n            id=\"first\"\n            type=\"button\"\n            hidden\n          >\n            <span class=\"tmt-ui-action-label\">First devices</span>\n          </button>\n          <button\n            class=\"tmt-ui-action\"\n            aria-describedby=\"controls-reason\"\n            id=\"more\"\n            type=\"button\"\n            hidden\n          >\n            <span class=\"tmt-ui-action-label\">Next devices</span>\n          </button>\n        </div>\n      </section>\n      <section id=\"remotes\" class=\"tmt-ui-section\" data-view=\"remotes\" aria-labelledby=\"remote-heading\">\n        <h2 id=\"remote-heading\" class=\"tmt-ui-visually-hidden\">Remote list</h2>\n        <ul id=\"remote-list\" class=\"tmt-ui-list\"></ul>\n        <p id=\"remote-status\" role=\"status\"></p>\n      </section>\n    </main>\n    </div>\n    </div>\n    </div>\n  </body>\n</html>\n";
+var settings_default = "<!doctype html>\n<html lang=\"en\" data-tmt-page=\"settings\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n    <link\n      rel=\"icon\"\n      type=\"image/svg+xml\"\n      href=\"data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIGNsYXNzPSJ0bXQtYnJhbmQtbWFyayIgdmlld0JveD0iMCAwIDk2IDk2IiBhcmlhLWhpZGRlbj0idHJ1ZSIgd2lkdGg9Ijk2IiBoZWlnaHQ9Ijk2Ij48cmVjdCBjbGFzcz0idG10LWJyYW5kLW1hcmstdGlsZSIgd2lkdGg9Ijk2IiBoZWlnaHQ9Ijk2IiByeD0iMjUuNiIgZmlsbD0iIzBhMGEwYSIvPjxzdmcgeD0iMTEuNSIgeT0iMTEuNSIgdmlld0JveD0iMCAwIDcyMCA3NjAiIHdpZHRoPSI3MyIgaGVpZ2h0PSI3MyI+PHBhdGggZmlsbD0iI2YyZWZlOSIgZmlsbC1ydWxlPSJldmVub2RkIiBkPSJNIDEwIDM1MSBDIDMzIDI0NSA4MiAxNDMgMTYwIDg5IEMgMjEzIDUyIDI3NSAxMiAzMTkgMTEgQyA0MDMgOSA1MzYgNzggNjIyIDIwNyBMIDQ1OSAxNDQgQyA1MTggMjE3IDU0OCAyODIgNTU4IDMyNSBDIDU3OCA0MTAgNTA0IDQ0MCAzOTYgNDc2IEMgMzAxIDUwNyAxODkgNTQzIDExOSA1NzMgQyAyMTcgNTcwIDMxNyA1MzEgNDE0IDQ5NyBDIDUwNSA0NjUgNjE2IDQyNSA3MTYgNDE2IEwgNjM5IDU1MiBDIDU1MCA1NTAgNDY4IDU3NCA0MTQgNjEyIEMgNTE4IDU4NSA2NDYgNjMxIDcxMSA3NDYgQyA2MTEgNjk0IDUwNiA2ODAgNDA0IDY5MCBDIDMwMCA3MDEgMTk4IDcxMyAxMTcgNjk3IEMgMzUgNjgyIDAgNjM4IDIwIDU3NiBDIDI3IDU0OSAzOCA1MjkgNjAgNTA2IEMgMTcgNDc4IC0xIDQ0NSA1IDQwNyBDIDYgMzg5IDggMzcwIDEwIDM1MSBaIE0gMTAwIDM0NSBDIDEwMCAyNzMgMTg2IDIzNCAyOTAgMjM0IEMgMzk0IDIzNCA0ODAgMjczIDQ4MCAzNDUgQyA0ODAgNDE3IDM5NCA0NTYgMjkwIDQ1NiBDIDE4NiA0NTYgMTAwIDQxNyAxMDAgMzQ1IFoiLz48cGF0aCBkPSJNIDIxOSAzMTIgTCAyODMgMzUzIEwgMjE5IDM5NCBNIDMxNCAzOTIgSCAzODIiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2YyZWZlOSIgc3Ryb2tlLXdpZHRoPSIyNyIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+PC9zdmc+PC9zdmc+Cg==\"\n    />\n    <title>My Remotes · TMT</title>\n    <link rel=\"stylesheet\" href=\"/sdk/pages.css\" />\n    <link rel=\"stylesheet\" href=\"/sdk/settings.css\" />\n    <script type=\"module\" src=\"/sdk/settings-v1.js\"><\/script>\n  </head>\n  <body>\n    <div class=\"tmt-ui-shell\">\n    <div class=\"tmt-ui-shell-content\">\n    <div class=\"tmt-ui-shell-bar\">\n    <header class=\"header tmt-ui-header\" aria-label=\"Remote · My Remotes\">\n      <h1 class=\"header-title tmt-ui-title\">My Remotes</h1>\n    </header>\n    </div>\n    <div class=\"tmt-ui-shell-main\">\n    <main class=\"tmt-page settings-page\" data-shell-content-column=\"padded\">\n      <div id=\"remote-head\" class=\"remote-head\" data-view=\"remotes\">\n        <div class=\"remote-head-copy\">\n          <h2 class=\"settings-title\">My Remotes</h2>\n          <p class=\"settings-intro\">Names and addresses stay in this browser. Forgetting a row leaves access unchanged.</p>\n        </div>\n        <div class=\"remote-head-actions\">\n        </div>\n      </div>\n      <section id=\"people\" class=\"tmt-ui-section\" data-view=\"members\" aria-label=\"People\">\n        <div id=\"people-content\">Checking people…</div>\n      </section>\n      <section\n        id=\"access-notice\"\n        class=\"tmt-ui-notice\"\n        data-tone=\"waiting\"\n        data-view=\"members my-devices settings\"\n        aria-labelledby=\"access\"\n      >\n        <p class=\"eyebrow tmt-ui-notice-eyebrow\">Settings access</p>\n        <div class=\"tmt-ui-notice-mark\">\n          <span aria-hidden=\"true\">◆</span>\n          <p id=\"access\">Checking current access…</p>\n          <p\n            id=\"access-announcement\"\n            class=\"tmt-ui-visually-hidden\"\n            role=\"status\"\n            aria-live=\"polite\"\n            aria-atomic=\"true\"\n          ></p>\n        </div>\n        <p id=\"read-only\">\n          Read-only in this browser. To edit Remote settings and manage devices, run this command on the machine.\n        </p>\n        <div id=\"designation-command\" class=\"tmt-ui-command\" hidden>\n          <code id=\"designation-code\" class=\"tmt-ui-code\"></code\n          ><button\n            id=\"copy-designation\"\n            class=\"tmt-ui-command-copy\"\n            type=\"button\"\n            aria-label=\"Copy command\"\n          >\n            Copy\n          </button>\n        </div>\n        <p id=\"designation-copy-feedback\" role=\"status\"></p>\n        <p class=\"settings-cli\">\n          <code class=\"tmt-ui-code\">tmt remote settings</code> ·\n          <code class=\"tmt-ui-code\">tmt remote members</code>\n        </p>\n        <p id=\"warning\" class=\"tmt-ui-field-error\" role=\"alert\" hidden></p>\n        <p id=\"controls-reason\">Checking current access before changes are available.</p>\n        <button\n          class=\"tmt-ui-action\"\n          aria-describedby=\"controls-reason\"\n          id=\"refresh\"\n          type=\"button\"\n          disabled\n        >\n          <span class=\"tmt-ui-action-label\">Refresh values</span>\n        </button>\n      </section>\n      <div class=\"change-feedback\" data-feedback=\"shared\" data-view=\"members my-devices settings remotes\">\n        <p id=\"outcome\" data-outcome-slot role=\"status\" aria-live=\"polite\" aria-atomic=\"true\"></p>\n        <p data-original hidden></p>\n        <button class=\"tmt-ui-action\" data-recover type=\"button\" hidden>\n          <span class=\"tmt-ui-action-label\">Check the saved value</span>\n        </button>\n      </div>\n      <section id=\"remote-local-name\" class=\"tmt-ui-section\" data-divided data-view=\"settings\" aria-labelledby=\"local-name-heading\">\n        <div class=\"settings-section-body\"><div class=\"settings-summary\">\n          <h2 id=\"local-name-heading\" class=\"tmt-ui-section-heading\" data-variant=\"title\">Name in this browser</h2>\n          <p id=\"remote-local-name-value\">This machine</p><p>This label is saved only in this browser.</p>\n        </div><div class=\"settings-fields\"><button id=\"remote-local-rename\" class=\"tmt-ui-action\" type=\"button\"><span class=\"tmt-ui-action-label\">Remember this Remote</span></button></div></div>\n      </section>\n      <section class=\"tmt-ui-section\" data-divided data-view=\"settings\" aria-labelledby=\"browser-name-heading\">\n        <div class=\"settings-summary\"><h2 id=\"browser-name-heading\" class=\"tmt-ui-section-heading\" data-variant=\"title\">This browser's device name</h2>\n          <p>This name identifies the paired browser in the device list.</p></div>\n        <p id=\"current-browser-name-missing\">This browser is not reported on the current device page. Open My devices to check its paired devices.</p>\n        <div id=\"current-browser-name\"></div>\n      </section>\n      <section class=\"tmt-ui-section\" data-divided data-view=\"settings\" aria-labelledby=\"opening-title\">\n        <div class=\"settings-section-body\">\n          <div class=\"settings-summary\">\n            <h2 id=\"opening-title\" class=\"tmt-ui-section-heading\" data-variant=\"title\">\n              Browser opening\n            </h2>\n            <p>Current value · <span id=\"opening-value\">Loading…</span></p>\n          </div>\n          <form class=\"settings-fields\" id=\"opening-form\" aria-describedby=\"read-only\">\n            <label id=\"opening-label\" class=\"tmt-ui-field-label\" for=\"opening\"\n              >Open a browser when pairing</label\n            >\n            <button\n              id=\"opening\"\n              class=\"tmt-ui-menu-trigger\" data-variant=\"select\"\n              type=\"button\"\n              aria-haspopup=\"listbox\"\n              aria-controls=\"opening-options\"\n              aria-expanded=\"false\"\n              aria-labelledby=\"opening-label opening-choice-value\"\n              value=\"on\"\n              disabled\n            >\n              <span id=\"opening-choice-value\" data-choice-value>Loading…</span\n              >\n            </button>\n            <div\n              id=\"opening-options\"\n              class=\"tmt-ui-menu-surface\"\n              popover=\"auto\"\n              role=\"listbox\"\n              aria-labelledby=\"opening-label\"\n            >\n              <button\n                class=\"tmt-ui-menu-item\"\n                type=\"button\"\n                role=\"option\"\n                data-value=\"on\"\n                aria-label=\"On\"\n                aria-selected=\"false\"\n                tabindex=\"-1\"\n                disabled\n              >\n                On\n              </button>\n              <button\n                class=\"tmt-ui-menu-item\"\n                type=\"button\"\n                role=\"option\"\n                data-value=\"off\"\n                aria-label=\"Off\"\n                aria-selected=\"false\"\n                tabindex=\"-1\"\n                disabled\n              >\n                Off\n              </button>\n            </div>\n            <div class=\"settings-actions\">\n              <button\n                class=\"tmt-ui-action\"\n                aria-describedby=\"controls-reason\"\n                type=\"submit\"\n                disabled\n              >\n                <span class=\"tmt-ui-action-label\">Save browser opening</span>\n              </button>\n\n              <button id=\"opening-discard\" type=\"button\" class=\"tmt-ui-action\" aria-label=\"Discard browser opening changes\" hidden disabled>\n                <span class=\"tmt-ui-action-label\">Discard</span>\n              </button>\n              <p id=\"opening-unchanged\" class=\"tmt-ui-field-description\" hidden>\n                No changes to save.\n              </p>\n              <div class=\"change-feedback\" data-feedback=\"open\">\n                <p data-outcome-slot role=\"status\" aria-live=\"polite\" aria-atomic=\"true\"></p>\n                <p data-original hidden></p>\n                <button class=\"tmt-ui-action\" data-recover type=\"button\" hidden>\n                  <span class=\"tmt-ui-action-label\">Check the saved value</span>\n                </button>\n              </div>\n            </div>\n          </form>\n        </div>\n      </section>\n      <section class=\"tmt-ui-section\" data-divided data-view=\"settings\" aria-labelledby=\"limit-title\">\n        <div class=\"settings-section-body\">\n          <div class=\"settings-summary\">\n            <h2 id=\"limit-title\" class=\"tmt-ui-section-heading\" data-variant=\"title\">\n              Session limit per device\n            </h2>\n            <p>Current value · <span id=\"limit-value\">Loading…</span></p>\n            <p id=\"limit-help\">\n              Unlimited by default. To make room for a new session, Remote closes disconnected sessions, least recently used first. If connected sessions fill the limit, close other tabs. Pairing stays active.\n            </p>\n          </div>\n          <form class=\"settings-fields\" id=\"limit-form\" aria-describedby=\"limit-help read-only\">\n            <label id=\"limit-mode-label\" class=\"tmt-ui-field-label\" for=\"limit-mode\"\n              >Session limit</label\n            >\n            <button\n              id=\"limit-mode\"\n              class=\"tmt-ui-menu-trigger\" data-variant=\"select\"\n              type=\"button\"\n              aria-haspopup=\"listbox\"\n              aria-controls=\"limit-mode-options\"\n              aria-expanded=\"false\"\n              aria-labelledby=\"limit-mode-label limit-mode-choice-value\"\n              value=\"default\"\n              disabled\n            >\n              <span id=\"limit-mode-choice-value\" data-choice-value>Loading…</span\n              >\n            </button>\n            <div\n              id=\"limit-mode-options\"\n              class=\"tmt-ui-menu-surface\"\n              popover=\"auto\"\n              role=\"listbox\"\n              aria-labelledby=\"limit-mode-label\"\n            >\n              <button\n                class=\"tmt-ui-menu-item\"\n                type=\"button\"\n                role=\"option\"\n                data-value=\"default\"\n                aria-label=\"Default (off, not configured)\"\n                aria-selected=\"false\"\n                tabindex=\"-1\"\n                disabled\n              >\n                Default (off, not configured)\n              </button>\n              <button\n                class=\"tmt-ui-menu-item\"\n                type=\"button\"\n                role=\"option\"\n                data-value=\"off\"\n                aria-label=\"Off (unlimited)\"\n                aria-selected=\"false\"\n                tabindex=\"-1\"\n                disabled\n              >\n                Off (unlimited)\n              </button>\n              <button\n                class=\"tmt-ui-menu-item\"\n                type=\"button\"\n                role=\"option\"\n                data-value=\"custom\"\n                aria-label=\"Custom\"\n                aria-selected=\"false\"\n                tabindex=\"-1\"\n                disabled\n              >\n                Custom\n              </button>\n            </div>\n            <div class=\"tmt-ui-field\" id=\"limit-custom-field\" hidden>\n              <label id=\"limit-custom-label\" class=\"tmt-ui-field-label\" for=\"limit-custom\"\n                >Sessions per device</label\n              >\n              <input\n                id=\"limit-custom\"\n                class=\"tmt-ui-field-control\"\n                aria-labelledby=\"limit-custom-label\"\n                type=\"text\"\n                inputmode=\"numeric\"\n                pattern=\"[1-9][0-9]*\"\n                aria-describedby=\"limit-format\"\n                autocomplete=\"off\"\n                disabled\n              />\n              <p class=\"tmt-ui-field-description\" id=\"limit-format\">Enter 1 or more with no leading zeros.</p>\n            </div>\n            <div class=\"settings-actions\">\n              <button\n                class=\"tmt-ui-action\"\n                aria-describedby=\"controls-reason\"\n                type=\"submit\"\n                disabled\n              >\n                <span class=\"tmt-ui-action-label\">Save session limit</span>\n              </button>\n\n              <button id=\"limit-discard\" type=\"button\" class=\"tmt-ui-action\" aria-label=\"Discard session limit changes\" hidden disabled>\n                <span class=\"tmt-ui-action-label\">Discard</span>\n              </button>\n              <p id=\"limit-unchanged\" class=\"tmt-ui-field-description\" hidden>\n                No changes to save.\n              </p>\n              <div class=\"change-feedback\" data-feedback=\"sessions-per-device\">\n                <p data-outcome-slot role=\"status\" aria-live=\"polite\" aria-atomic=\"true\"></p>\n                <p data-original hidden></p>\n                <button class=\"tmt-ui-action\" data-recover type=\"button\" hidden>\n                  <span class=\"tmt-ui-action-label\">Check the saved value</span>\n                </button>\n              </div>\n            </div>\n          </form>\n        </div>\n      </section>\n      <section class=\"tmt-ui-section\" data-divided data-view=\"my-devices\" aria-labelledby=\"devices-title\">\n        <div class=\"settings-section-body\">\n          <h2 id=\"devices-title\" class=\"tmt-ui-section-heading\" data-variant=\"title\">Paired devices</h2>\n          <p>“This device” marks the pairing this browser uses. It does not give access to settings.</p>\n          <button\n            id=\"remove-others\"\n            class=\"tmt-ui-action\"\n            data-variant=\"destructive\"\n            type=\"button\"\n            disabled\n            aria-expanded=\"false\"\n            aria-controls=\"remove-others-confirmation\"\n          >\n            <span class=\"tmt-ui-action-label\">Remove the others</span>\n          </button>\n          <div id=\"remove-others-confirmation\" class=\"tmt-ui-notice\" hidden>\n            <p id=\"remove-others-consequence\" class=\"tmt-ui-notice-body\" role=\"status\"></p>\n            <div class=\"tmt-ui-notice-actions\">\n              <button id=\"cancel-remove-others\" class=\"tmt-ui-action\" type=\"button\">\n                <span class=\"tmt-ui-action-label\">Cancel</span>\n              </button>\n            </div>\n          </div>\n          <div id=\"devices\" class=\"tmt-ui-list\"></div>\n          <button\n            class=\"tmt-ui-action\"\n            aria-describedby=\"controls-reason\"\n            id=\"first\"\n            type=\"button\"\n            hidden\n          >\n            <span class=\"tmt-ui-action-label\">First devices</span>\n          </button>\n          <button\n            class=\"tmt-ui-action\"\n            aria-describedby=\"controls-reason\"\n            id=\"more\"\n            type=\"button\"\n            hidden\n          >\n            <span class=\"tmt-ui-action-label\">Next devices</span>\n          </button>\n        </div>\n      </section>\n      <section id=\"remotes\" class=\"tmt-ui-section\" data-view=\"remotes\" aria-labelledby=\"remote-heading\">\n        <h2 id=\"remote-heading\" class=\"tmt-ui-visually-hidden\">Remote list</h2>\n        <ul id=\"remote-list\" class=\"tmt-ui-list\"></ul>\n        <p id=\"remote-status\" role=\"status\"></p>\n      </section>\n    </main>\n    </div>\n    </div>\n    </div>\n  </body>\n</html>\n";
 //#endregion
 //#region ../../assets/tmt-settings.html?raw
 var tmt_settings_default = "<!doctype html>\n<html lang=\"en\" data-tmt-page=\"tmt-settings\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n    <link rel=\"icon\" type=\"image/svg+xml\" href=\"data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIGNsYXNzPSJ0bXQtYnJhbmQtbWFyayIgdmlld0JveD0iMCAwIDk2IDk2IiBhcmlhLWhpZGRlbj0idHJ1ZSIgd2lkdGg9Ijk2IiBoZWlnaHQ9Ijk2Ij48cmVjdCBjbGFzcz0idG10LWJyYW5kLW1hcmstdGlsZSIgd2lkdGg9Ijk2IiBoZWlnaHQ9Ijk2IiByeD0iMjUuNiIgZmlsbD0iIzBhMGEwYSIvPjxzdmcgeD0iMTEuNSIgeT0iMTEuNSIgdmlld0JveD0iMCAwIDcyMCA3NjAiIHdpZHRoPSI3MyIgaGVpZ2h0PSI3MyI+PHBhdGggZmlsbD0iI2YyZWZlOSIgZmlsbC1ydWxlPSJldmVub2RkIiBkPSJNIDEwIDM1MSBDIDMzIDI0NSA4MiAxNDMgMTYwIDg5IEMgMjEzIDUyIDI3NSAxMiAzMTkgMTEgQyA0MDMgOSA1MzYgNzggNjIyIDIwNyBMIDQ1OSAxNDQgQyA1MTggMjE3IDU0OCAyODIgNTU4IDMyNSBDIDU3OCA0MTAgNTA0IDQ0MCAzOTYgNDc2IEMgMzAxIDUwNyAxODkgNTQzIDExOSA1NzMgQyAyMTcgNTcwIDMxNyA1MzEgNDE0IDQ5NyBDIDUwNSA0NjUgNjE2IDQyNSA3MTYgNDE2IEwgNjM5IDU1MiBDIDU1MCA1NTAgNDY4IDU3NCA0MTQgNjEyIEMgNTE4IDU4NSA2NDYgNjMxIDcxMSA3NDYgQyA2MTEgNjk0IDUwNiA2ODAgNDA0IDY5MCBDIDMwMCA3MDEgMTk4IDcxMyAxMTcgNjk3IEMgMzUgNjgyIDAgNjM4IDIwIDU3NiBDIDI3IDU0OSAzOCA1MjkgNjAgNTA2IEMgMTcgNDc4IC0xIDQ0NSA1IDQwNyBDIDYgMzg5IDggMzcwIDEwIDM1MSBaIE0gMTAwIDM0NSBDIDEwMCAyNzMgMTg2IDIzNCAyOTAgMjM0IEMgMzk0IDIzNCA0ODAgMjczIDQ4MCAzNDUgQyA0ODAgNDE3IDM5NCA0NTYgMjkwIDQ1NiBDIDE4NiA0NTYgMTAwIDQxNyAxMDAgMzQ1IFoiLz48cGF0aCBkPSJNIDIxOSAzMTIgTCAyODMgMzUzIEwgMjE5IDM5NCBNIDMxNCAzOTIgSCAzODIiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2YyZWZlOSIgc3Ryb2tlLXdpZHRoPSIyNyIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+PC9zdmc+PC9zdmc+Cg==\" />\n    <title>TMT settings · TMT</title>\n    <link rel=\"stylesheet\" href=\"/sdk/pages.css\" />\n    <script type=\"module\" src=\"/sdk/shell.js\"><\/script>\n  </head>\n  <body>\n    <div class=\"tmt-ui-shell\">\n    <div class=\"tmt-ui-shell-content\">\n    <div class=\"tmt-ui-shell-main\">\n    <main id=\"tmt-settings-page\" class=\"tmt-page tmt-settings\" data-shell-content-column=\"padded\">\n      <p id=\"tmt-settings-note\" class=\"usage-note\" role=\"note\" hidden></p>\n      <section id=\"tmt-settings-section\" class=\"tmt-settings-section tmt-ui-section\" aria-live=\"polite\"></section>\n    </main>\n    </div>\n    </div>\n    </div>\n  </body>\n</html>\n";
@@ -9984,10 +9984,11 @@ function moduleRecord(row, link) {
 		...row.installed && link?.href ? { action: settingsAction("Settings", link.href) } : {}
 	});
 }
-function modulesView(settings, links) {
+/** Keep the command and live feedback mounted when the shell supplies its links. */
+function modulesView(settings) {
 	const rows = settings.modules.rows;
 	const unavailable = settings.modules.unavailable;
-	const out = [settingsHead("A few focused tools. One connected workspace.")];
+	const head = settingsHead("Open module settings or check the installed versions.");
 	if (unavailable || !rows.length) {
 		const notice = settingsNotice(unavailable ? "Module inventory is not available to this browser yet." : "No modules to show.", "Read installed modules in your terminal.");
 		if (unavailable && unavailable !== notInBrowser("TMT settings", "tmt config show")) {
@@ -9996,45 +9997,71 @@ function modulesView(settings, links) {
 			notice.append(reason);
 		}
 		notice.append(commandCopy("tmt extension ls"));
-		out.push(notice, element$1("p", "tmt-settings-foot", "Read only · Current records require a machine read"));
-		return out;
+		const slot = element$1("div");
+		const update = (links) => {
+			const routes = element$1("nav", "tmt-settings-shortcuts");
+			routes.setAttribute("aria-labelledby", "tmt-settings-shortcuts-title");
+			for (const [name, link] of links) if (link.href && !rows.some((row) => row.name === name && !row.installed)) routes.append(settingsAction(`${link.label} settings`, link.href));
+			if (routes.children.length) {
+				const card = settingsCard("Module settings", "tmt-settings-shortcuts-title");
+				card.append(routes);
+				slot.replaceChildren(card);
+			} else slot.replaceChildren();
+		};
+		return {
+			nodes: [
+				head,
+				slot,
+				notice
+			],
+			update
+		};
 	}
 	const notice = settingsNotice(settings.sample ? "Sample data" : "Read-only module records", settings.sample ? "These sample records are not this machine. Use tmt extension ls in your terminal to read modules." : "Manage modules in your terminal. Use tmt extension ls to inspect the current records.", "neutral");
 	notice.append(commandCopy("tmt extension ls"));
 	const card = settingsCard(settings.sample ? "Sample installed modules" : "Installed modules", "tmt-settings-modules-title");
 	card.append(settingsReadOnly());
 	const list = settingsRecords("Modules");
-	list.append(...rows.map((row) => moduleRecord(row, links.get(row.name))));
 	card.append(list);
 	const grid = element$1("div", "tmt-settings-grid");
-	grid.append(card);
-	const remote = links.get("remote");
-	if (rows.some((row) => row.name === "remote" && row.installed) && remote?.href) {
-		const aside = element$1("aside", `${browserUiClasses.card} tmt-settings-card`);
-		const tile = element$1("span", browserUiClasses.glyphTile);
-		tile.append(createIcon("monitor-smartphone"));
-		const link = element$1("a", "tmt-settings-link", "Open Remote settings →");
-		link.href = remote.href;
-		aside.append(tile, element$1("h2", browserUiClasses.cardTitle, "Remote"), element$1("p", "tmt-settings-help", "Pair browsers with this machine and manage their access. Each device keeps its own pairing and permissions."), element$1("hr", "tmt-settings-rule"), link, element$1("hr", "tmt-settings-rule"), element$1("p", "tmt-settings-help", "Source · Local CLI"), commandCopy("tmt extension ls"));
-		grid.append(aside);
-	}
-	out.push(notice, grid, element$1("p", "tmt-settings-foot", settings.sample ? "Sample inventory · No install or update actions" : "Read only · No install or update actions"));
-	return out;
+	const update = (links) => {
+		list.replaceChildren(...rows.map((row) => moduleRecord(row, links.get(row.name))));
+		grid.replaceChildren(card);
+		const remote = links.get("remote");
+		if (rows.some((row) => row.name === "remote" && row.installed) && remote?.href) {
+			const aside = element$1("aside", `${browserUiClasses.card} tmt-settings-card`);
+			const tile = element$1("span", browserUiClasses.glyphTile);
+			tile.append(createIcon("monitor-smartphone"));
+			const link = element$1("a", "tmt-settings-link", "Open Remote settings →");
+			link.href = remote.href;
+			aside.append(tile, element$1("h2", browserUiClasses.cardTitle, "Remote"), element$1("p", "tmt-settings-help", "Pair browsers with this machine and manage their access. Each device keeps its own pairing and permissions."), element$1("hr", "tmt-settings-rule"), link, element$1("hr", "tmt-settings-rule"), element$1("p", "tmt-settings-help", "Source · Local CLI"), commandCopy("tmt extension ls"));
+			grid.append(aside);
+		}
+	};
+	return {
+		nodes: [
+			head,
+			notice,
+			grid,
+			element$1("p", "tmt-settings-foot", settings.sample ? "Sample inventory · No install or update actions" : "Read only · No install or update actions")
+		],
+		update
+	};
 }
 //#endregion
 //#region src/settings-source.ts
 /**
 * What the TMT settings page (`/settings`) reads: this machine's identities, installed modules,
 * host drivers, agent hooks and a few general settings. The page depends only on `SettingsSource`.
-* The source below is a MOCK until Core exposes a read API; the dev preview swaps in reads of the
+* Production reports an unavailable inventory. Fixtures can supply samples and the dev preview uses the
 * read-only CLI JSON (`tmt ls`, `tmt extension ls`, `tmt driver ls`, `tmt setup --status`,
 * `tmt config show`), which hold the same facts on the terminal side.
 */
-/** The source the page reads by default. */
-var settingsSource = { async read() {
+/** An absent inventory cannot supply machine values. Browser preferences remain usable. */
+function unavailableSettings(reason) {
 	const none = {
 		rows: [],
-		unavailable: notInBrowser("TMT settings", "tmt config show")
+		unavailable: reason
 	};
 	return {
 		general: none,
@@ -10044,6 +10071,9 @@ var settingsSource = { async read() {
 		hooks: none,
 		sample: false
 	};
+}
+var settingsSource = { async read() {
+	return unavailableSettings(notInBrowser("TMT settings", "tmt config show"));
 } };
 //#endregion
 //#region src/tmt-settings-page.ts
@@ -10118,12 +10148,18 @@ function row(item) {
 	return node;
 }
 /** The theme choice: one tab per theme; picking one stores it for this browser and applies it. */
-function themeChoice() {
+function appearanceCard(signal) {
+	const appearance = settingsCard("Appearance", "tmt-settings-appearance-title");
+	const help = element$1("p", "tmt-settings-help");
+	help.setAttribute("role", "status");
 	const group = document.createElement("div");
 	group.className = "tmt-settings-themes";
 	group.setAttribute("role", "tablist");
 	group.setAttribute("aria-label", "Theme");
-	let current = storedTheme();
+	const active = () => {
+		const theme = document.documentElement.getAttribute("data-theme");
+		return theme === "dark" || theme === "light" ? theme : "system";
+	};
 	const buttons = THEMES.map((theme) => {
 		const button = document.createElement("button");
 		button.type = "button";
@@ -10137,8 +10173,10 @@ function themeChoice() {
 		button.append(themePreview(theme), label);
 		return button;
 	});
-	const show = (theme) => {
-		current = theme;
+	const show = () => {
+		const theme = active();
+		const message = storedTheme() === theme ? "Saved in this browser only. System follows this device." : "Theme applied to this page. This browser could not save the choice.";
+		if (message !== help.textContent) help.textContent = message;
 		for (const button of buttons) {
 			const selected = button.dataset.choice === theme;
 			button.setAttribute("aria-selected", String(selected));
@@ -10147,22 +10185,30 @@ function themeChoice() {
 	};
 	const choose = (theme) => {
 		setStoredTheme(theme);
-		show(theme);
+		show();
 	};
 	for (const button of buttons) {
 		button.addEventListener("click", () => choose(button.dataset.choice));
 		button.addEventListener("keydown", (event) => {
+			if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
 			const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
-			if (!step) return;
+			if (!step && event.key !== "Home" && event.key !== "End") return;
 			event.preventDefault();
-			const next = THEMES[(THEMES.indexOf(current) + step + THEMES.length) % THEMES.length];
-			choose(next);
-			buttons[THEMES.indexOf(next)].focus();
+			const index = event.key === "Home" ? 0 : event.key === "End" ? THEMES.length - 1 : (THEMES.indexOf(active()) + step + THEMES.length) % THEMES.length;
+			choose(THEMES[index]);
+			buttons[index].focus();
 		});
 	}
-	show(current);
+	show();
+	const observer = new MutationObserver(show);
+	observer.observe(document.documentElement, {
+		attributes: true,
+		attributeFilter: ["data-theme"]
+	});
+	signal.addEventListener("abort", () => observer.disconnect(), { once: true });
 	group.append(...buttons);
-	return group;
+	appearance.append(group, help);
+	return appearance;
 }
 function themePreview(theme) {
 	const preview = element$1("span", "tmt-settings-theme-preview");
@@ -10181,10 +10227,7 @@ function themePreview(theme) {
 	}
 	return preview;
 }
-function generalView(settings) {
-	const head = settingsHead("A familiar space, with just the right amount of you.");
-	const appearance = settingsCard("Appearance", "tmt-settings-appearance-title");
-	appearance.append(element$1("p", "tmt-settings-intro", "Choose how TMT looks in this browser."), themeChoice(), element$1("p", "tmt-settings-help", "Saved in this browser only. System follows this device."));
+function generalView(settings, appearance) {
 	const core = settingsCard("Core configuration", "tmt-settings-core-title");
 	core.append(settingsReadOnly());
 	const rows = generalRows(settings);
@@ -10206,45 +10249,59 @@ function generalView(settings) {
 	} else core.append(commandCopy("tmt config show"));
 	const primary = element$1("div", "tmt-settings-stack");
 	primary.append(appearance, core);
-	const machine = settingsCard("Your machine.", "tmt-settings-machine-title");
-	machine.firstElementChild.append(element$1("br"), element$1("span", void 0, "Your configuration."));
+	const modules = settingsCard("Module settings", "tmt-settings-modules-title");
 	const tile = element$1("span", browserUiClasses.glyphTile);
-	tile.append(createIcon("terminal"));
-	machine.prepend(tile);
-	const machineText = element$1("p", "tmt-settings-help");
-	machineText.append(element$1("span", void 0, "Core settings live on your machine. Use "), element$1("code", void 0, "tmt config show"), element$1("span", void 0, " to read the current values."));
+	tile.append(createIcon("box"));
+	modules.prepend(tile);
 	const link = element$1("a", "tmt-settings-link", "Browse modules →");
 	link.href = `${location.pathname}#modules`;
-	machine.append(machineText, element$1("hr", "tmt-settings-rule"), element$1("h3", void 0, "Looking for a module?"), element$1("p", "tmt-settings-help", "Find each module’s own settings, together in one place."), link);
-	const browser = settingsCard("Browser appearance", "tmt-settings-browser-title");
-	browser.append(element$1("p", "tmt-settings-help", "Appearance stays local to this browser. Machine configuration is managed with the existing terminal commands."));
-	const side = element$1("aside", "tmt-settings-stack");
-	side.append(machine, browser);
+	modules.append(element$1("p", "tmt-settings-help", "Open module settings or find the terminal command to list installed modules."), link);
 	const grid = element$1("div", "tmt-settings-grid");
-	grid.append(primary, side);
-	return [
-		head,
-		grid,
-		element$1("p", "tmt-settings-foot", "Browser appearance · Machine configuration stays in the terminal")
-	];
-}
-/** The section's content. */
-function settingsSection(section, settings, links) {
-	if (section === "general") return generalView(settings);
-	if (section === "identities") return identitiesView(settings);
-	if (section === "modules") return modulesView(settings, links ?? /* @__PURE__ */ new Map());
-	return driversView(settings);
+	grid.append(primary, modules);
+	return [grid];
 }
 /** The page in its route; everything it starts ends on the route's `shell.signal`. */
 function tmtSettingsPage(shell, source = settingsSource) {
 	const main = document.getElementById("tmt-settings-section");
 	const note = document.getElementById("tmt-settings-note");
-	if (!main || !note) return;
+	if (!main || !note || shell.signal.aborted) return;
 	const href = (id) => `${location.pathname}#${id}`;
 	const current = () => SECTIONS.find((section) => `#${section.id}` === location.hash)?.id ?? "general";
 	let settings;
 	let links = /* @__PURE__ */ new Map();
 	const live = () => !shell.signal.aborted;
+	const sections = element$1("nav", "tmt-ui-tab-list tmt-settings-sections");
+	sections.setAttribute("aria-label", "TMT settings");
+	const tabs = SECTIONS.map(({ id, label }) => {
+		const link = element$1("a", "tmt-ui-tab", label);
+		link.href = href(id);
+		sections.append(link);
+		return {
+			id,
+			link
+		};
+	});
+	const head = element$1("div", "tmt-settings-head");
+	head.setAttribute("data-shell-head-row", "");
+	head.append(sections);
+	main.replaceChildren(head);
+	let appearance;
+	let modules;
+	function sectionContent(section) {
+		if (!settings) return [pageLoading()];
+		if (section === "general") {
+			appearance ??= appearanceCard(shell.signal);
+			return generalView(settings, appearance);
+		}
+		if (section === "identities") return identitiesView(settings);
+		if (section === "modules") {
+			modules = modulesView(settings);
+			modules.update(links);
+			return modules.nodes;
+		}
+		return driversView(settings);
+	}
+	let content = [];
 	const paint = () => {
 		if (!live()) return;
 		const section = current();
@@ -10269,38 +10326,26 @@ function tmtSettingsPage(shell, source = settingsSource) {
 				current: item.id === section
 			})) }]
 		});
-		const sections = document.createElement("nav");
-		sections.className = "tmt-ui-tab-list tmt-settings-sections";
-		sections.setAttribute("aria-label", "TMT settings");
-		for (const item of SECTIONS) {
-			const link = document.createElement("a");
-			link.className = "tmt-ui-tab";
-			link.href = href(item.id);
-			link.textContent = item.label;
-			if (item.id === section) link.setAttribute("aria-current", "page");
-			sections.append(link);
-		}
-		const head = document.createElement("div");
-		head.className = "tmt-settings-head";
-		head.setAttribute("data-shell-head-row", "");
-		head.append(sections);
-		main.replaceChildren(head, ...settings ? settingsSection(section, settings, links) : [pageLoading()]);
+		for (const { id, link } of tabs) if (id === section) link.setAttribute("aria-current", "page");
+		else link.removeAttribute("aria-current");
+		modules = void 0;
+		for (const node of content) main.removeChild(node);
+		content = sectionContent(section);
+		main.append(...content);
 	};
 	window.addEventListener("hashchange", paint, { signal: shell.signal });
 	shell.described((answer) => {
+		if (!live()) return;
 		links = moduleLinks(answer);
-		paint();
+		if (!settings || current() !== "modules") return;
+		if (modules) modules.update(links);
+		else paint();
 	});
 	paint();
-	source.read().then((next) => {
+	source.read().catch(() => unavailableSettings("Settings could not be read.")).then((next) => {
 		if (!live()) return;
 		settings = next;
 		paint();
-	}, () => {
-		if (!live()) return;
-		main.replaceChildren();
-		note.textContent = "Settings could not be read.";
-		note.hidden = false;
 	});
 }
 //#endregion

@@ -2723,9 +2723,10 @@ test('settings draft preserves authority, exact values, drafts and unknown self-
     await expect(page.locator('.device-summary').first()).toContainText(
       ' · This device · browser · Paired · ',
     );
-    const guidance = 'Read-only in this browser. To remove devices here, run this on the machine:';
+    const guidance =
+      'Read-only in this browser. To edit Remote settings and manage devices, run this command on the machine.';
     const help =
-      "No limit by default. A limit can stop another tab from connecting; it does not remove the browser's pairing.";
+      'Unlimited by default. To make room for a new session, Remote closes disconnected sessions, least recently used first. If connected sessions fill the limit, close other tabs. Pairing stays active.';
     await expect(page.locator(`#name-${clientId}`)).toHaveAccessibleDescription(
       editable ? '' : guidance,
     );
@@ -2940,10 +2941,36 @@ test('settings draft preserves authority, exact values, drafts and unknown self-
     'settings-explicit-custom',
     'Explicit custom8 differs from default source',
   );
+  // While Off is in flight, the user can start the next draft, even if it matches the prior On.
+  const openingWrite = routeBarrier();
+  const holdOpening = async (route: import('@playwright/test').Route) => {
+    if (route.request().postDataJSON().operation === 'remote.settings.set') {
+      openingWrite.arrive();
+      await openingWrite.held;
+    }
+    await route.continue();
+  };
+  await page.route('**/append', holdOpening);
   await chooseSetting(page, 'opening', 'off');
   await page.click('#opening-form button[type=submit]');
+  await openingWrite.reached;
+  try {
+    await chooseSetting(page, 'opening', 'on');
+    await expect(page.locator('#opening-form button[type=submit]')).toBeDisabled();
+  } finally {
+    openingWrite.release();
+  }
   await expect(page.locator('#outcome')).toHaveAttribute('data-state', 'committed');
   await expect(page.locator('#opening-value')).toHaveText('Off · settings.json');
+  await page.unroute('**/append', holdOpening);
+  await expect(page.locator('#outcome')).toHaveText('Saved browser opening as Off.');
+  await expect(page.locator('#opening')).toHaveJSProperty('value', 'on');
+  await expect(page.locator('#opening-form button[type=submit]')).toBeEnabled();
+  await page.locator('#opening-discard').click();
+  await expect(page.locator('#opening')).toHaveJSProperty('value', 'off');
+  expect(
+    JSON.parse(execFileSync(BINARY, ['settings', '--json'], { env, encoding: 'utf8' })).open,
+  ).toBe(false);
   await chooseSetting(page, 'limit-mode', 'custom');
   await page.fill('#limit-custom', '18446744073709551615');
   await page.click('#limit-form button[type=submit]');
@@ -2954,6 +2981,21 @@ test('settings draft preserves authority, exact values, drafts and unknown self-
   await chooseSetting(page, 'limit-mode', 'off');
   await page.click('#limit-form button[type=submit]');
   await expect(page.locator('#limit-value')).toHaveText('Off (unlimited) · settings.json');
+  const storedLimit = () =>
+    JSON.parse(execFileSync(BINARY, ['settings', '--json'], { env, encoding: 'utf8' }))
+      .sessionsPerDevice;
+  expect(storedLimit()).toBe(null);
+  // A fresh read updates the untouched limit without overwriting a separate draft.
+  await chooseSetting(page, 'opening', 'on');
+  execFileSync(BINARY, ['settings', 'sessions-per-device', '12', '--json'], { env });
+  await page.click('#refresh');
+  await expect(page.locator('#limit-value')).toHaveText('12 · settings.json');
+  await expect(page.locator('#limit-custom')).toHaveValue('12');
+  await expect(page.locator('#limit-form button[type=submit]')).toBeDisabled();
+  await expect(page.locator('#opening')).toHaveJSProperty('value', 'on');
+  await page.locator('#opening-discard').click();
+  await expect(page.locator('#opening')).toHaveJSProperty('value', 'off');
+  expect(storedLimit()).toBe(12);
   // Role removal fences stale admitted capabilities and keeps unsent text.
   await chooseSetting(page, 'limit-mode', 'custom');
   await page.fill('#limit-custom', '19');
@@ -3057,10 +3099,8 @@ test('settings draft preserves authority, exact values, drafts and unknown self-
       settled: roleRefreshSettled,
     },
   );
-  expect(
-    JSON.parse(execFileSync(BINARY, ['settings', '--json'], { env, encoding: 'utf8' }))
-      .sessionsPerDevice,
-  ).toBe(null);
+  // The refused draft of 19 must leave the most recent CLI value untouched.
+  expect(storedLimit()).toBe(12);
   execFileSync(BINARY, ['members', 'designate', clientId, '--json'], { env });
   await page.click('#refresh');
   await expect(page.locator('#read-only')).toBeHidden();
@@ -3227,6 +3267,18 @@ test('settings draft preserves authority, exact values, drafts and unknown self-
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(revoke).toBeFocused();
   expect(revokeCalls).toBe(0);
+  // Keep the original draft and caret through recovery and cancellation before restoring.
+  expect(await name.evaluate((input) => (input as HTMLInputElement).selectionStart)).toBe(2);
+  const restore = page.getByRole('button', {
+    name: 'Restore name for Renamed browser',
+    exact: true,
+  });
+  await restore.click();
+  await expect(name).toHaveValue('Renamed browser');
+  await expect(name).toBeFocused();
+  await expect(restore).toBeHidden();
+  expect(renameCalls).toBe(1);
+  await name.fill('Unsent next name');
   await revoke.click();
   await revoke.click();
   await expect(page.locator('#outcome')).toHaveAttribute('data-state', 'unknown');
@@ -3344,7 +3396,12 @@ test('settings pagination retains later-page drafts across refresh and guards na
   await expect(name).toBeFocused();
   await expect(page.locator('.device')).toHaveCount(25);
   // Explicit restoration permits bounded navigation; return still uses server metadata.
-  await name.fill('Device 26');
+  const restore = page.getByRole('button', { name: 'Restore name for Device 26', exact: true });
+  await restore.click();
+  await expect(name).toHaveValue('Device 26');
+  await expect(name).toBeFocused();
+  await expect(restore).toBeHidden();
+  await expect(page.locator('#outcome')).not.toContainText('Save or restore');
   await page.click('#first');
   await expect(page.locator('#name-00000000-0000-4000-8000-000000000001')).toBeVisible();
   await page.click('#more');
@@ -3752,12 +3809,33 @@ for (const [width, theme] of [
     await chooseSetting(page, 'limit-mode', 'custom');
     await page.fill('#limit-custom', '');
     await expect(limitSave).toBeDisabled();
-    await page.fill('#limit-custom', '8');
+    const custom = page.locator('#limit-custom');
+    for (const value of ['0', '01', '18446744073709551616', '9'.repeat(21)]) {
+      await custom.fill(value);
+      await expect(custom).toHaveAttribute('aria-invalid', 'true');
+      await expect(custom).toHaveAccessibleDescription(
+        value.length >= 20 ? /18446744073709551615/ : /whole number/,
+      );
+      await expect(limitSave).toBeDisabled();
+      await page
+        .locator('#limit-form')
+        .evaluate((form) => (form as HTMLFormElement).requestSubmit());
+      await expect(custom).toHaveValue(value);
+    }
+    await custom.fill('8');
+    await expect(custom).not.toHaveAttribute('aria-invalid', 'true');
+    await expect(custom).toHaveAccessibleDescription('Enter 1 or more with no leading zeros.');
     await expect(limitSave).toBeEnabled(); // Explicit 8 differs from admitted default provenance.
-    await page.locator('#limit-mode').evaluate((choice) => {
-      (choice as HTMLButtonElement).value = 'default';
-      choice.dispatchEvent(new Event('change', { bubbles: true }));
-    });
+    await chooseSetting(page, 'opening', 'off');
+    await page.locator('#limit-discard').click();
+    await expect(page.locator('#limit-mode')).toBeFocused();
+    await expect(page.locator('#limit-mode')).toHaveJSProperty('value', 'default');
+    await expect(page.locator('#limit-custom')).toBeHidden();
+    await expect(page.locator('#limit-discard')).toBeHidden();
+    await expect(openingSave).toBeEnabled();
+    await page.locator('#opening-discard').click();
+    await expect(page.locator('#opening')).toBeFocused();
+    await expect(openingSave).toBeDisabled();
     await expect(limitSave).toBeDisabled();
     expect(writes).toHaveLength(0);
     expect(
@@ -5243,7 +5321,7 @@ test('permanent pairing short-circuits manual offers and atomically removes the 
     `tmt remote members designate ${keeper}`,
   );
   await expect(page.locator('#read-only')).toHaveText(
-    'Read-only in this browser. To remove devices here, run this on the machine:',
+    'Read-only in this browser. To edit Remote settings and manage devices, run this command on the machine.',
   );
   await expect(page.locator('#remove-others')).toBeDisabled();
   await expect(page.locator('#limit-value')).toHaveText('Off (unlimited) · default');

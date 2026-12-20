@@ -9,6 +9,68 @@ vi.mock('../src/remote-registry-page.js', () => ({
 }));
 vi.mock('../src/settings-controls.js', () => ({ settingsChoice: () => () => {} }));
 
+test('device name reads update untouched fields and keep newer edits across a rename', async () => {
+  const { syncDeviceName } = await vi.importActual<typeof import('../src/settings-controls.js')>(
+    '../src/settings-controls.js',
+  );
+  const field = { value: 'First', defaultValue: 'First' };
+  syncDeviceName(field, 'Second');
+  assert.deepEqual(field, { value: 'Second', defaultValue: 'Second' });
+  field.value = 'Draft';
+  syncDeviceName(field, 'Third');
+  assert.deepEqual(field, { value: 'Draft', defaultValue: 'Third' });
+  field.value = 'Third';
+  syncDeviceName(field, 'Sent', 'Sent');
+  assert.deepEqual(field, { value: 'Third', defaultValue: 'Sent' });
+  field.value = 'Sent';
+  syncDeviceName(field, 'Changed elsewhere', 'Sent');
+  assert.deepEqual(field, { value: 'Changed elsewhere', defaultValue: 'Changed elsewhere' });
+});
+
+test('custom session limits reject invalid drafts without rounding the native upper bound', async () => {
+  const { sessionLimitError } = await vi.importActual<typeof import('../src/settings-controls.js')>(
+    '../src/settings-controls.js',
+  );
+  for (const value of ['1', '9', '9007199254740993', '18446744073709551615'])
+    assert.equal(sessionLimitError(value), '');
+  for (const value of ['0', '01', '-1', '1.5', '1e2', ' 1'])
+    assert.match(sessionLimitError(value), /whole number/);
+  for (const value of ['18446744073709551616', '9'.repeat(5000)])
+    assert.match(sessionLimitError(value), /18446744073709551615/);
+});
+
+test('leaving Remote releases both viewport listeners for each settings menu', async () => {
+  const { settingsChoice } = await vi.importActual<typeof import('../src/settings-controls.js')>(
+    '../src/settings-controls.js',
+  );
+  const route = new AbortController();
+  const viewport = new EventTarget();
+  const host = Object.assign(new EventTarget(), { visualViewport: viewport });
+  const matches = vi.fn(() => false);
+  const surface = Object.assign(new EventTarget(), { querySelectorAll: () => [], matches });
+  vi.stubGlobal('window', host);
+  try {
+    settingsChoice(
+      new EventTarget() as HTMLButtonElement,
+      surface as unknown as HTMLElement,
+      route.signal,
+    );
+    function reposition() {
+      matches.mockClear();
+      for (const target of [host, viewport]) {
+        target.dispatchEvent(new Event('resize'));
+        target.dispatchEvent(new Event('scroll'));
+      }
+      return matches.mock.calls.length;
+    }
+    assert.equal(reposition(), 4);
+    route.abort();
+    assert.equal(reposition(), 0);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 for (const code of [
   'REMOTE_CLOSED',
   'REMOTE_GRANT_CHANGED',
@@ -93,25 +155,7 @@ for (const code of [
   });
 }
 
-test('settings refresh uses bounded admission and renders its verified capacity action', async () => {
-  vi.resetModules();
-  const sdk = await import('../src/browser.js');
-  const cause = new sdk.RefusalError('REMOTE_SESSION_LIMIT', undefined, 8);
-  const options: unknown[] = [];
-  vi.doMock('remote-browser-sdk', () => ({
-    ...sdk,
-    reopenSession: async (_previous: unknown, policy: unknown) => {
-      options.push(policy);
-      if (options.length === 2)
-        throw new sdk.ReopenSessionError('capacity', 'admission-refused', cause);
-      return {};
-    },
-    management: () => ({
-      settings: async () => {
-        throw new sdk.RefusalError('REMOTE_SESSION_ENDED');
-      },
-    }),
-  }));
+function stubManagementDocument() {
   function node() {
     let text = '';
     const children = new Map<
@@ -160,6 +204,7 @@ test('settings refresh uses bounded admission and renders its verified capacity 
   vi.stubGlobal('document', {
     addEventListener() {},
     getElementById: (id: string) => {
+      if (id === 'people-content') return null;
       if (!nodes.has(id)) nodes.set(id, node());
       return nodes.get(id);
     },
@@ -168,6 +213,88 @@ test('settings refresh uses bounded admission and renders its verified capacity 
     createElement: node,
     createTextNode: (textContent: string) => ({ textContent }),
   });
+  return nodes;
+}
+
+test('a late settings read cannot overwrite the next visit after a route change', async () => {
+  vi.resetModules();
+  const sdk = await import('../src/browser.js');
+  let release!: () => void;
+  let arrive!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const started = new Promise<void>((resolve) => {
+    arrive = resolve;
+  });
+  vi.doMock('remote-browser-sdk', () => ({
+    ...sdk,
+    management: () => ({
+      settings: async () => {
+        arrive();
+        await held;
+        return {
+          settings: {
+            open: true,
+            source: 'settings.json',
+            sessionsPerDevice: null,
+            sessionsPerDeviceSource: 'default',
+            warning: null,
+          },
+          capabilities: { settingsWrite: true },
+        };
+      },
+      devices: async () => ({ devices: [], nextCursor: null }),
+    }),
+  }));
+  const route = new AbortController();
+  vi.stubGlobal('window', new EventTarget());
+  vi.stubGlobal('location', { pathname: '/remote/settings' });
+  const nodes = stubManagementDocument();
+  try {
+    const { settingsPage } = await import('../src/settings-page.js');
+    const pending = settingsPage(
+      { signal: route.signal } as import('../src/remote-shell.js').RemoteShell,
+      undefined,
+      {} as import('../src/device.js').Session,
+    );
+    await started;
+    assert.equal(nodes.get('access')?.textContent, 'Checking current access…');
+    route.abort();
+    const next = stubManagementDocument();
+    document.getElementById('opening-value')!.textContent = 'Off · settings.json';
+    release();
+    await pending;
+    assert.equal(next.get('opening-value')?.textContent, 'Off · settings.json');
+    assert.equal(next.has('access'), false);
+  } finally {
+    release();
+    vi.doUnmock('remote-browser-sdk');
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  }
+});
+
+test('settings refresh uses bounded admission and renders its verified capacity action', async () => {
+  vi.resetModules();
+  const sdk = await import('../src/browser.js');
+  const cause = new sdk.RefusalError('REMOTE_SESSION_LIMIT', undefined, 8);
+  const options: unknown[] = [];
+  vi.doMock('remote-browser-sdk', () => ({
+    ...sdk,
+    reopenSession: async (_previous: unknown, policy: unknown) => {
+      options.push(policy);
+      if (options.length === 2)
+        throw new sdk.ReopenSessionError('capacity', 'admission-refused', cause);
+      return {};
+    },
+    management: () => ({
+      settings: async () => {
+        throw new sdk.RefusalError('REMOTE_SESSION_ENDED');
+      },
+    }),
+  }));
+  const nodes = stubManagementDocument();
   try {
     await (await import('../src/settings-page.js')).settingsPage();
     assert.deepEqual(options, [undefined, { retry: 'bounded' }]);

@@ -156,8 +156,21 @@ function currentRemote(entry, address, pageUrl) {
 }
 //#endregion
 //#region src/settings-controls.ts
+/** Keep the last admitted name separate from the draft. A rename may finish after
+* the user has already started typing a different name, even the old one. */
+function syncDeviceName(field, admitted, submitted) {
+	if (field.value === (submitted ?? field.defaultValue) && field.value !== admitted) field.value = admitted;
+	if (field.defaultValue !== admitted) field.defaultValue = admitted;
+}
+/** Keep decimal text exact beyond Number.MAX_SAFE_INTEGER. The door admits positive uint64s. */
+function sessionLimitError(value) {
+	if (!/^[1-9][0-9]*$/.test(value)) return "Enter a whole number of 1 or more with no leading zeros.";
+	const maximum = "18446744073709551615";
+	if (value.length > 20 || value.length === 20 && value > maximum) return `Enter ${maximum} or less.`;
+	return "";
+}
 /** Static settings choices; values are drafts, never management authority. */
-function settingsChoice(trigger, surface) {
+function settingsChoice(trigger, surface, signal) {
 	const options = [...surface.querySelectorAll("[role=option]")];
 	const enabled = () => options.filter((option) => !option.disabled);
 	const opened = () => surface.matches(":popover-open");
@@ -249,10 +262,13 @@ function settingsChoice(trigger, surface) {
 	const reposition = () => {
 		if (opened()) place();
 	};
-	window.addEventListener("resize", reposition);
-	window.addEventListener("scroll", reposition, true);
-	window.visualViewport?.addEventListener("resize", reposition);
-	window.visualViewport?.addEventListener("scroll", reposition);
+	window.addEventListener("resize", reposition, { signal });
+	window.addEventListener("scroll", reposition, {
+		capture: true,
+		signal
+	});
+	window.visualViewport?.addEventListener("resize", reposition, { signal });
+	window.visualViewport?.addEventListener("scroll", reposition, { signal });
 	return () => {
 		for (const option of options) {
 			option.disabled = trigger.disabled || option.dataset.value === "default";
@@ -2572,6 +2588,15 @@ var ManagementPage = class {
 		this.client = client;
 		this.reopen = reopen;
 	}
+	/** An original receipt can differ from both the latest read and a newer draft. */
+	get committedSetting() {
+		const { intent, outcome } = this;
+		if (intent?.kind !== "setting" || outcome?.state !== "committed" || !("settings" in outcome.result)) return void 0;
+		return {
+			field: intent.input.setting,
+			value: outcome.result.settings
+		};
+	}
 	get writable() {
 		return this.writableWhenIdle && !this.busy;
 	}
@@ -2689,10 +2714,17 @@ var ManagementPage = class {
 	get canRecover() {
 		return !!this.intent && !this.busy && !this.freshAttempted && (this.outcome?.state === "unknown" || this.access !== "live");
 	}
+	settingConfirmation() {
+		const saved = this.committedSetting;
+		if (!saved) return "Setting saved.";
+		if (saved.field === "open") return `Saved browser opening as ${saved.value.open ? "On" : "Off"}.`;
+		const limit = saved.value.sessionsPerDevice;
+		return limit === null ? "Removed the limit for new sessions." : `Saved a limit of ${limit} per device for new sessions.`;
+	}
 	describeOutcome() {
 		if (this.outcome?.state === "committed") {
 			const intent = this.intent;
-			this.notice = intent?.kind === "setting" ? intent.input.setting === "open" ? "Browser opening saved." : "Session limit saved. Applies to new sessions." : intent?.kind === "rename" ? "Device renamed." : intent?.kind === "talk" ? intent.input.enabled ? "Sending enabled for this device." : "Sending disabled for this device." : intent?.kind === "remove-others" ? "The other devices were removed. This browser stays connected." : "Device removed.";
+			this.notice = intent?.kind === "setting" ? this.settingConfirmation() : intent?.kind === "rename" ? "Device renamed." : intent?.kind === "talk" ? intent.input.enabled ? "Sending enabled for this device." : "Sending disabled for this device." : intent?.kind === "remove-others" ? "The other devices were removed. This browser stays connected." : "Device removed.";
 			if (this.outcome.sessionEnded) this.notice += " This session ended. Use the local CLI to continue.";
 		} else if (this.outcome?.state === "unknown") this.notice = this.intent?.kind === "revoke" || this.intent?.kind === "remove-others" ? "Could not confirm the removal. Check its result before trying again." : this.freshAttempted ? "The saved value is still unconfirmed. Check with tmt remote settings or tmt remote members." : "This change could not be confirmed. Check the saved value before making another change.";
 		else if (this.outcome?.state === "refused") this.notice = this.outcome.reason === "REMOTE_DEVICE_LIST_CHANGED" ? "The device list changed. Review it, then confirm again." : this.outcome.reason === "REMOTE_MANAGEMENT_CAPACITY" ? "Browser change limit reached. Use the local CLI; do not retry or reset storage." : this.outcome.reason === "REMOTE_MANAGEMENT_READ_ONLY" ? "This browser is read-only. Use the local CLI to make changes." : "Change refused. Check the current values or use the local CLI.";
@@ -3466,6 +3498,8 @@ function createBusyMarkGate(onChange) {
 * their markup. This bundle is loaded apart from the SDK, so the app hands it its part of the
 * shell and the route's one remotes controller. */
 async function settingsPage(shell, registry, initial) {
+	const signal = shell?.signal;
+	if (signal?.aborted) return () => {};
 	function element(id) {
 		const found = document.getElementById(id);
 		if (!found) throw new Error(`Settings page lacks #${id}.`);
@@ -3474,13 +3508,15 @@ async function settingsPage(shell, registry, initial) {
 	const opening = element("opening");
 	const mode = element("limit-mode");
 	const custom = element("limit-custom");
+	const format = element("limit-format");
+	const limitHint = format.textContent;
 	const devices = element("devices");
 	const refresh = element("refresh");
 	const removeOthers = element("remove-others");
 	const more = element("more");
 	const first = element("first");
 	const rows = /* @__PURE__ */ new Map();
-	let initialized = false;
+	let previous;
 	let choices;
 	let confirmation;
 	function targetSignature(target) {
@@ -3528,17 +3564,18 @@ async function settingsPage(shell, registry, initial) {
 	let peopleView;
 	const registryState = registry ?? remoteRegistryPage(void 0, shell);
 	const otherHold = () => people?.busy ? "A People request is in progress." : people?.outcome?.state === "unknown" ? "A People change is unconfirmed. Check its original outcome first." : "";
+	const draftNotice = "Save or restore the unsent device name before changing pages.";
+	function unsentName() {
+		for (const device of page.devices?.devices ?? []) {
+			const name = rows.get(device.clientId)?.querySelector("input");
+			if (name && name.value !== device.name) return name;
+		}
+	}
 	registryState.blockedBy(() => {
 		if (!page) return "";
 		if (page.busy) return "A request is in progress. Wait for its outcome.";
 		if (page.outcome?.state === "unknown") return "Another change is still unconfirmed. Check the saved value first.";
-		const peopleReason = peopleView?.heldBy();
-		if (peopleReason) return peopleReason;
-		for (const device of page.devices?.devices ?? []) {
-			const name = rows.get(device.clientId)?.querySelector("input");
-			if (name && name.value !== device.name) return "Save or restore the unsent device name before changing pages.";
-		}
-		return "";
+		return peopleView?.heldBy() || (unsentName() ? draftNotice : "");
 	});
 	/** Format fixed CLI hints as literal text, never interpret notice content as HTML. */
 	function commandNotice(target, text) {
@@ -3553,14 +3590,19 @@ async function settingsPage(shell, registry, initial) {
 	function capacityCopy(refusal) {
 		return refusal?.code === "REMOTE_SESSION_LIMIT" ? "This browser has reached your machine's connection limit. Close another tab, or change the limit on your machine. Your pairing is unchanged." : void 0;
 	}
-	function openingChanged() {
-		return !!page.settings && opening.value === "on" !== page.settings.settings.open;
+	function openingChanged(value = page.settings?.settings) {
+		return !!value && opening.value === "on" !== value.open;
 	}
-	function limitChanged() {
-		if (!page.settings || mode.value === "default") return false;
-		const admitted = page.settings.settings;
-		const value = mode.value === "off" ? null : custom.value;
-		return admitted.sessionsPerDeviceSource !== "settings.json" || value !== admitted.sessionsPerDevice;
+	function savedMode(value) {
+		if (value.sessionsPerDeviceSource === "default") return "default";
+		return value.sessionsPerDevice === null ? "off" : "custom";
+	}
+	function limitChanged(value = page.settings?.settings) {
+		return !!value && (mode.value !== savedMode(value) || mode.value === "custom" && custom.value !== value.sessionsPerDevice);
+	}
+	function restoreLimit(value) {
+		mode.value = savedMode(value);
+		custom.value = value.sessionsPerDevice ?? "";
 	}
 	/** Busy is not disabled: only an unavailable control is disabled. A busy one keeps its look and
 	* focus and is fenced by aria-disabled; every activation handler already refuses while busy. */
@@ -3627,7 +3669,7 @@ async function settingsPage(shell, registry, initial) {
 		feedback.append(status, original, recover);
 		return feedback;
 	}
-	function renderOutcome() {
+	function renderOutcome(message = page.notice) {
 		const origin = page.intent?.kind === "setting" ? page.intent.input.setting : page.intent?.kind === "remove-others" ? void 0 : page.intent?.input.clientId;
 		const active = origin && [...document.querySelectorAll("[data-feedback]")].find((slot) => slot.dataset.feedback === origin) || document.querySelector("[data-feedback=\"shared\"]");
 		for (const slot of document.querySelectorAll("[data-feedback]")) if (slot !== active) {
@@ -3642,7 +3684,7 @@ async function settingsPage(shell, registry, initial) {
 			status.id = selected ? "outcome" : "";
 			original.id = selected ? "original" : "";
 			recover.id = selected ? "recover" : "";
-			const text = selected ? page.notice : "";
+			const text = selected ? message : "";
 			if (status.textContent !== text) commandNotice(status, text);
 			status.dataset.state = selected ? page.outcome?.state ?? "pending" : "";
 			slot.dataset.tone = page.busy ? "waiting" : page.outcome?.state === "committed" ? "working" : "blocked";
@@ -3654,6 +3696,7 @@ async function settingsPage(shell, registry, initial) {
 		}
 	}
 	function render() {
+		if (signal?.aborted) return;
 		if (people && page.access === "lost" && people.access !== "lost") people.invalidateAccess(true);
 		else if (people && page.access !== "live" && ["checking", "live"].includes(people.access)) people.invalidateAccess();
 		peopleView?.render();
@@ -3696,6 +3739,7 @@ async function settingsPage(shell, registry, initial) {
 		if (editable) openingForm.removeAttribute("aria-describedby");
 		else openingForm.setAttribute("aria-describedby", "read-only");
 		element("limit-form").setAttribute("aria-describedby", editable ? "limit-help" : "limit-help read-only");
+		let renamed;
 		if (page.settings) {
 			const value = page.settings.settings;
 			element("opening-value").textContent = `${value.open ? "On" : "Off"} · ${value.source}`;
@@ -3703,14 +3747,30 @@ async function settingsPage(shell, registry, initial) {
 			const warning = element("warning");
 			warning.textContent = value.warning ?? "";
 			warning.hidden = value.warning === null;
-			if (!initialized) {
-				opening.value = value.open ? "on" : "off";
-				mode.value = value.sessionsPerDeviceSource === "default" ? "default" : value.sessionsPerDevice === null ? "off" : "custom";
-				custom.value = value.sessionsPerDevice ?? "";
-				initialized = true;
+			if (previous?.value !== value) {
+				const { outcome } = page;
+				if (outcome !== previous?.outcome && outcome?.state === "committed" && page.intent?.kind === "rename") renamed = page.intent.input;
+				const saved = outcome !== previous?.outcome ? page.committedSetting : void 0;
+				const openingBase = saved?.field === "open" ? saved.value : previous?.value;
+				const limitBase = saved?.field === "sessions-per-device" ? saved.value : previous?.value;
+				if (!openingBase || !openingChanged(openingBase)) opening.value = value.open ? "on" : "off";
+				if (!limitBase || !limitChanged(limitBase)) restoreLimit(value);
+				previous = {
+					value,
+					outcome
+				};
 			}
 		}
 		custom.required = mode.value === "custom";
+		element("limit-custom-field").hidden = !custom.required;
+		if (custom.required) {
+			const error = custom.value ? sessionLimitError(custom.value) : "";
+			custom.setCustomValidity(error);
+			custom.setAttribute("aria-invalid", String(!!error));
+			format.className = error ? browserUiClasses.fieldError : browserUiClasses.fieldDescription;
+			const message = error || limitHint;
+			if (format.textContent !== message) format.textContent = message;
+		}
 		for (const field of [
 			opening,
 			mode,
@@ -3718,9 +3778,11 @@ async function settingsPage(shell, registry, initial) {
 		]) field.disabled = !editable || field === custom && mode.value !== "custom";
 		for (const button of document.querySelectorAll("form button:not(.tmt-ui-menu-trigger):not([role=\"option\"])")) fence(button, !page.writableWhenIdle);
 		if (page.settings) {
-			choices ??= [settingsChoice(opening, element("opening-options")), settingsChoice(mode, element("limit-mode-options"))];
+			choices ??= [settingsChoice(opening, element("opening-options"), signal), settingsChoice(mode, element("limit-mode-options"), signal)];
 			for (const update of choices) update();
 		}
+		element("opening-discard").hidden = !page.writableWhenIdle || !openingChanged();
+		element("limit-discard").hidden = !page.writableWhenIdle || !limitChanged();
 		saveState("opening-form", "opening-unchanged", openingChanged(), opening.checkValidity());
 		saveState("limit-form", "limit-unchanged", limitChanged(), mode.value !== "custom" || custom.checkValidity());
 		removeOthers.hidden = page.removalPreview?.count === 0 || page.onFirstPage && page.devices?.nextCursor === null && page.devices.devices.every((device) => device.clientId === page.clientId);
@@ -3759,7 +3821,7 @@ async function settingsPage(shell, registry, initial) {
 					label.id = `${name.id}-label`;
 					label.className = "tmt-ui-field-label";
 					name.setAttribute("aria-labelledby", label.id);
-					name.value = device.name;
+					name.defaultValue = device.name;
 					name.required = true;
 					name.maxLength = 64;
 					label.htmlFor = name.id;
@@ -3771,6 +3833,25 @@ async function settingsPage(shell, registry, initial) {
 					saveLabel.className = "tmt-ui-action-label";
 					saveLabel.textContent = "Rename";
 					save.append(saveLabel);
+					const restore = document.createElement("button");
+					restore.type = "button";
+					restore.className = "tmt-ui-action";
+					restore.dataset.restoreName = "";
+					const restoreLabel = document.createElement("span");
+					restoreLabel.className = "tmt-ui-action-label";
+					restoreLabel.textContent = "Restore name";
+					restore.append(restoreLabel);
+					name.addEventListener("input", () => {
+						restore.hidden = !page.writableWhenIdle || name.value === name.defaultValue;
+						if (restore.hidden) renderOutcome();
+					});
+					restore.addEventListener("click", () => {
+						if (!page.writable || otherHold() || name.disabled) return;
+						name.value = name.defaultValue;
+						restore.hidden = true;
+						renderOutcome();
+						name.focus({ preventScroll: true });
+					});
 					const revoke = document.createElement("button");
 					revoke.type = "button";
 					revoke.dataset.action = "revoke";
@@ -3829,7 +3910,7 @@ async function settingsPage(shell, registry, initial) {
 							}
 						}, talk);
 					});
-					form.append(field, save, talk, revoke);
+					form.append(field, save, restore, talk, revoke);
 					const panel = document.createElement("div");
 					panel.className = browserUiClasses.notice;
 					panel.dataset.confirmation = "";
@@ -3873,8 +3954,13 @@ async function settingsPage(shell, registry, initial) {
 				}
 				row.querySelector(".device-summary").textContent = `${device.name}${device.thisBrowser ? " · This device" : ""} · ${device.kind} · ${device.revoked ? "Revoked" : `Paired · Sending ${device.talkEnabled ? "on" : "off"}`} · ${device.liveSessionCount} live ${device.liveSessionCount === 1 ? "session" : "sessions"} · Last used ${device.lastUsedAtMs === null ? "Not recorded" : new Date(device.lastUsedAtMs).toLocaleString()}`;
 				row.querySelector("[data-action=\"talk\"] .tmt-ui-action-label").textContent = device.talkEnabled ? "Disable sending" : "Enable sending";
-				row.querySelector("form").setAttribute("aria-label", `Device ${device.name}`);
+				const form = row.querySelector("form");
+				form.setAttribute("aria-label", `Device ${device.name}`);
 				const name = row.querySelector("input");
+				syncDeviceName(name, device.name, renamed?.clientId === device.clientId ? renamed.name : void 0);
+				const restore = form.querySelector("[data-restore-name]");
+				restore.hidden = !page.writableWhenIdle || device.revoked || name.value === device.name;
+				restore.setAttribute("aria-label", `Restore name for ${device.name}`);
 				name.removeAttribute("aria-labelledby");
 				name.setAttribute("aria-label", `Device name for ${device.name}`);
 				row.querySelector("button[type=submit]").setAttribute("aria-label", device.thisBrowser ? `Rename this device (${device.name})` : `Rename ${device.name}`);
@@ -3911,7 +3997,7 @@ async function settingsPage(shell, registry, initial) {
 		syncBusyMark();
 	}
 	async function run(action, owner = refresh) {
-		if (otherHold()) return;
+		if (signal?.aborted || otherHold()) return;
 		cancelConfirmation();
 		if (!busyMark.shown()) markOwner = owner;
 		const pending = action();
@@ -3936,6 +4022,18 @@ async function settingsPage(shell, registry, initial) {
 	function submitButton(form) {
 		return form.querySelector("button[type=submit]");
 	}
+	element("opening-discard").addEventListener("click", () => {
+		if (!page.writable || !page.settings || otherHold()) return;
+		opening.value = page.settings.settings.open ? "on" : "off";
+		render();
+		opening.focus();
+	});
+	element("limit-discard").addEventListener("click", () => {
+		if (!page.writable || !page.settings || otherHold()) return;
+		restoreLimit(page.settings.settings);
+		render();
+		mode.focus();
+	});
 	element("opening-form").addEventListener("submit", (event) => {
 		event.preventDefault();
 		if (!page.writable) return;
@@ -3955,7 +4053,7 @@ async function settingsPage(shell, registry, initial) {
 	element("limit-form").addEventListener("submit", (event) => {
 		event.preventDefault();
 		if (!page.writable) return;
-		if (!limitChanged()) {
+		if (mode.value === "default" || !limitChanged()) {
 			render();
 			return;
 		}
@@ -3988,25 +4086,23 @@ async function settingsPage(shell, registry, initial) {
 		const trackPointer = (event) => {
 			if (!refresh.contains(event.target)) moved = true;
 		};
-		document.addEventListener("focusin", trackFocus);
-		document.addEventListener("pointerdown", trackPointer);
+		document.addEventListener("focusin", trackFocus, { signal });
+		document.addEventListener("pointerdown", trackPointer, { signal });
 		run(() => refreshView()).finally(() => {
 			document.removeEventListener("focusin", trackFocus);
 			document.removeEventListener("pointerdown", trackPointer);
 			if (ownedFocus && !moved && refresh.isConnected && !refresh.disabled && (document.activeElement === document.body || document.activeElement === refresh)) refresh.focus({ preventScroll: true });
 		});
 	});
+	function deviceDraftBlocks() {
+		const name = unsentName();
+		if (!name) return false;
+		renderOutcome(draftNotice);
+		name.focus();
+		return true;
+	}
 	function navigate(cursor, owner) {
-		if (page.busy) return;
-		for (const device of page.devices?.devices ?? []) {
-			const name = rows.get(device.clientId)?.querySelector("input");
-			if (name && name.value !== device.name) {
-				page.notice = "Save or restore the unsent device name before changing pages.";
-				render();
-				name.focus();
-				return;
-			}
-		}
+		if (page.busy || deviceDraftBlocks()) return;
 		run(() => refreshView(cursor), owner);
 	}
 	element("copy-designation").addEventListener("click", () => {
@@ -4019,15 +4115,7 @@ async function settingsPage(shell, registry, initial) {
 	});
 	element("remove-others").addEventListener("click", (event) => {
 		if (event.detail > 1 || !page.writable) return;
-		for (const device of page.devices?.devices ?? []) {
-			const draft = rows.get(device.clientId)?.querySelector("input");
-			if (draft && draft.value !== device.name) {
-				page.notice = "Save or restore the unsent device name before changing pages.";
-				render();
-				draft.focus();
-				return;
-			}
-		}
+		if (deviceDraftBlocks()) return;
 		if (page.removalPreview && page.removalPreview.count > 0) {
 			const fingerprint = page.removalPreview.fingerprint;
 			page.removalPreview = void 0;
@@ -4063,12 +4151,14 @@ async function settingsPage(shell, registry, initial) {
 		if (!page) return;
 		render();
 		if (remoteItem(location.pathname)?.id === "members" && page.access === "live" && peopleView && !people?.roster && !people?.busy) peopleView.refresh();
-	}, { signal: shell?.signal });
+	}, { signal });
 	async function initialize(session) {
 		if (page) return;
 		shell?.observedSession?.(session);
 		const reopen = async () => {
+			signal?.throwIfAborted();
 			const next = await reopenSession(session, { retry: "bounded" });
+			signal?.throwIfAborted();
 			if (management(next).clientId !== page.clientId) throw new Error("The paired browser changed.");
 			session = next;
 			shell?.observedSession?.(session);
@@ -4087,11 +4177,12 @@ async function settingsPage(shell, registry, initial) {
 			});
 		}
 		await run(() => refreshView());
-		if (page.access === "live") {
+		if (!signal?.aborted && page.access === "live") {
 			if (remoteItem(location.pathname)?.id === "members") await peopleView?.refresh();
 		}
 	}
 	function unavailable(error, report = true) {
+		if (signal?.aborted) return;
 		const capacity = capacityCopy(error instanceof RefusalError ? error : void 0);
 		const ended = error instanceof RefusalError && [
 			"REMOTE_DEVICE_REVOKED",
@@ -4114,7 +4205,7 @@ async function settingsPage(shell, registry, initial) {
 		unavailable(error);
 	}
 	return (session) => {
-		if (shell?.signal.aborted) return;
+		if (signal?.aborted) return;
 		if (page && management(session).clientId !== page.clientId) {
 			registryState("Unconfirmed", void 0, null);
 			return;
