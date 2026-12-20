@@ -351,6 +351,15 @@ jobs:
         working-directory: typescript
         run: pnpm install --frozen-lockfile
       - uses: ./.github/actions/setup-docker-mirror
+      - name: Pull the pinned Colab offline verification image
+        shell: bash
+        run: |
+          image=$(sed -nE "/^function runOffline\(/,/^}/s/^[[:space:]]*'(node:[^']+)',$/\1/p" extensions/tmt-colab/scripts/container-recovery.mjs)
+          if [[ ! "$image" =~ ^node:[a-zA-Z0-9._-]+@sha256:[a-f0-9]{64}$ ]]; then
+            echo "::error::Expected one pinned Node image in runOffline" >&2
+            exit 1
+          fi
+          sh scripts/retry-command.sh 3 5 docker pull "$image"
       - name: Recover Colab after replacing its container
         run: node extensions/tmt-colab/scripts/container-recovery.mjs
 

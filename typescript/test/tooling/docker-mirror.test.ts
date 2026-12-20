@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vite-plus/test';
@@ -114,6 +114,47 @@ docker() {
     expect(result.status).toBe(0);
     expect(result.config).toBe('not json');
     expect(result.calls).toBe('');
+  });
+
+  it('retries only the pull of the exact image used by Colab offline recovery', () => {
+    const ci = readFileSync(path.join(root, '.github/workflows/ci.yml'), 'utf8');
+    const job = ci.split('\n  colab-container:\n')[1].split(/\n  [a-z0-9-]+:\n/)[0];
+    const file = 'extensions/tmt-colab/scripts/container-recovery.mjs';
+    const source = readFileSync(path.join(root, file), 'utf8');
+    const pin = source.match(
+      /\.\.\.options,\s*'(node:[^']+@sha256:[a-f0-9]{64})',\s*\.\.\.command/
+    )![1];
+    const pull = job
+      .split('uses: ./.github/actions/setup-docker-mirror\n')[1]
+      .split('run: |\n')[1]
+      .split('\n      - name:')[0];
+    expect(job).not.toMatch(/@sha256:[a-f0-9]{64}/);
+    expect(job.match(/retry-command\.sh/g)).toHaveLength(1);
+    expect(job.split(pull)[1].split('\n\n')[0].trim()).toBe(
+      `- name: Recover Colab after replacing its container\n        run: node ${file}`
+    );
+    const cwd = mkdtempSync(path.join(tmpdir(), 'tmt-recovery-pull-'));
+    try {
+      mkdirSync(path.dirname(path.join(cwd, file)), { recursive: true });
+      function run(input: string) {
+        writeFileSync(path.join(cwd, file), input);
+        return spawnSync('/bin/bash', ['-ec', `sh() { echo "$@"; return 42; }\n${pull}`], {
+          cwd,
+          encoding: 'utf8',
+          env: { PATH: '/usr/bin:/bin' },
+        });
+      }
+      const result = run(source);
+      expect(result.stdout).toBe(`scripts/retry-command.sh 3 5 docker pull ${pin}\n`);
+      expect(result.status).toBe(42);
+      for (const invalid of [source.replace(pin, 'node:latest'), source + source]) {
+        const rejected = run(invalid);
+        expect(rejected.status).toBe(1);
+        expect(rejected.stdout).toBe('');
+      }
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
   });
 
   it('wires all hosted daemon consumers before their image builds', () => {
