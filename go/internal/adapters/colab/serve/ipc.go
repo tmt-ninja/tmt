@@ -24,22 +24,19 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
-// Post performs one private IPC operation, with no redirect or retry after
-// an uncertain write. Both ends of the dial must name the same owned socket.
-// ErrNotServing reports no serve listening on the root's private socket.
+// ErrNotServing is only reported before sending any request bytes.
 var ErrNotServing = errors.New("COLAB_UNAVAILABLE")
 
-// Post sends one private local request to the running serve; with none
-// listening it reports ErrNotServing.
-func Post(ctx context.Context, root, path string, body []byte) (int, []byte, error) {
-	code, raw, err := post(ctx, root, path, body)
+func listenerError(err error) error {
 	if errors.Is(err, fs.ErrNotExist) || sys.SocketConnectionRefused(err) {
-		err = fmt.Errorf("%w: Colab is not serving; run tmt colab serve (%w)", ErrNotServing, err)
+		return fmt.Errorf("%w: Colab is not serving; run tmt colab serve (%w)", ErrNotServing, err)
 	}
-	return code, raw, err
+	return err
 }
 
-func post(ctx context.Context, root, path string, body []byte) (int, []byte, error) {
+// Post performs one private IPC operation, with no redirect or retry after
+// an uncertain write. Both ends of the dial must name the same owned socket.
+func Post(ctx context.Context, root, path string, body []byte) (int, []byte, error) {
 	dir := filepath.Join(root, "colab")
 	name := filepath.Join(dir, "door.sock")
 	check := func() (os.FileInfo, error) {
@@ -61,14 +58,14 @@ func post(ctx context.Context, root, path string, body []byte) (int, []byte, err
 	}
 	first, err := check()
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, listenerError(err)
 	}
 	ctx, cancel := context.WithTimeout(ctx, 65*time.Second)
 	defer cancel()
 	tr := &http.Transport{DisableKeepAlives: true, DisableCompression: true, MaxResponseHeaderBytes: 8192, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		conn, err := (&net.Dialer{Timeout: 2 * time.Second}).DialContext(ctx, "unix", name)
 		if err != nil {
-			return nil, err
+			return nil, listenerError(err)
 		}
 		now, err := check()
 		if err != nil || !os.SameFile(first, now) {
@@ -96,6 +93,30 @@ func post(ctx context.Context, root, path string, body []byte) (int, []byte, err
 		return 0, nil, io.ErrUnexpectedEOF
 	}
 	return resp.StatusCode, raw, nil
+}
+
+// CleanupConfirmed checks the private diagnostic while the caller holds the released
+// serve lock, before a new server can clear it. Older servers may leave no record.
+func CleanupConfirmed(root string) bool {
+	f, err := sys.OpenReadOnlyNoFollow(filepath.Join(root, "colab", "serve-error.json"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return true
+	}
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || !sys.FileOwnedByEffectiveUser(info) {
+		return false
+	}
+	const limit = 16384
+	raw, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil || len(raw) > limit {
+		return false
+	}
+	var record struct{ Phase string }
+	return len(raw) == 0 || json.Unmarshal(raw, &record) == nil && record.Phase == "serve"
 }
 
 // ipcReplyBytes bounds one local reply; it holds a base64 attachment read.
