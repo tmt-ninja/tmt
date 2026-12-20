@@ -17,6 +17,7 @@ import {
   type Registration,
 } from '../src/registration.js';
 import { Live, sameDescriptors } from '../src/live.js';
+import { SourceDraft } from '../src/use-page-editor.js';
 import { ResumeRejected, SYNC_DISCONNECTED } from '../src/connection-state.js';
 import type { Connection, RetainedFold } from '../src/connection.js';
 import * as discussionRecords from '../src/thread-records.js';
@@ -2514,6 +2515,61 @@ it('a save resolves once the page shows the saved source, with one operation ID 
     live.close();
   }
 });
+
+it.each(['saved', 'superseded'])(
+  'a second whole-source save uses the published base after a delayed %s view',
+  async (kind) => {
+    const live = openLive();
+    let release: (() => void) | undefined;
+    try {
+      await live.discussion.attachments.settle();
+      const page = await live.snapshot();
+      const draft = new SourceDraft(page);
+      let latest = page.source;
+      live.subscribe(
+        (value) => {
+          latest = value.source;
+          draft.adoptUpdate(latest);
+        },
+        () => {},
+      );
+      saves.save.mockImplementation(async (connection, operationId, _base, source) => {
+        connection.publish(shows(source));
+        return committed(operationId);
+      });
+      // Hold the first commit between decoder admission and publication to the editor.
+      asks.project.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            release = () => resolve([]);
+          }),
+      );
+      const save = async (source: string) => {
+        draft.type(source);
+        await live.edit(draft.read().text, draft.base);
+        draft.landed(latest);
+        return draft.base;
+      };
+      const first = 'a'.repeat(60 * 1024);
+      const second = 'b'.repeat(100 * 1024);
+      const saving = save(first);
+      await vi.waitFor(() => expect(release).toBeDefined());
+      expect(latest).toBe(page.source);
+      const expected = kind === 'saved' ? first : first + ' later edit';
+      if (kind === 'superseded') connections.at(-1)!.publish(shows(expected));
+      release!();
+      const base = await saving;
+      expect(base === expected).toBe(true);
+      await save(second);
+      expect(saves.save.mock.calls[1][2] === expected).toBe(true);
+      expect(draft.read().text === second).toBe(true);
+      expect(draft.read().changed).toBe(false);
+    } finally {
+      release?.();
+      live.close();
+    }
+  },
+);
 
 const lines = (count: number, mark = '') =>
   Array.from({ length: count }, (_, i) => `line ${i + 1}${mark}\n`).join('');
