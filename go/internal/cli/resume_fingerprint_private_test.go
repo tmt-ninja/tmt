@@ -5,6 +5,7 @@ package cli
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -302,6 +303,40 @@ IFS= read -r keep
 	return "during: " + during + " | status=" + strings.TrimSpace(string(status)) + " | after: " + read()
 }
 
+// The fake publishes its PID and its launcher's PID before reading commands.
+// Use a read-only snapshot here. Opening a writable store to observe admission
+// would also run its setup and closing checkpoint alongside the launcher.
+func claudeResumeGate(t *testing.T, ctx context.Context, database, dir string, resume bool) func() bool {
+	t.Helper()
+	ready, err := os.ReadFile(filepath.Join(dir, "ready"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var child, owner int
+	if _, err := fmt.Sscan(string(ready), &child, &owner); err != nil || child <= 1 || owner <= 1 {
+		t.Fatalf("invalid Claude ready record %q: %v", ready, err)
+	}
+	return func() bool {
+		db, err := sql.Open("sqlite", storagetest.ReadOnlyOracleDSN(database))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		var admitted bool
+		err = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM bindings b
+			JOIN identities i ON i.id=b.identity_id
+			LEFT JOIN identity_session_preferences p ON p.identity_id=i.id
+			WHERE i.canonical_name='worker' AND b.runtime_state='running'
+			AND b.runtime_pid=? AND b.launch_owner_pid=?
+			AND (b.observed_provider_session_id IS NOT NULL)=?
+			AND (p.resume_pending_at_ms IS NOT NULL)=?)`, child, owner, resume, resume).Scan(&admitted)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return admitted
+	}
+}
+
 // The startup hook recomputes the launch preferences fingerprint and compares
 // it with the stored one, so each launch row, fresh and resumed, must be
 // confirmed by the hook of the same binary.
@@ -340,7 +375,7 @@ func claudeLaunchRowsOutcome(t *testing.T, ctx context.Context, launcher, bin, c
 		t.Fatal(err)
 	}
 	env := append(tmuxtest.GuardEnv(), "HOME="+world, "TMT_HOME="+root.Dir, flavor.EnvHome+"="+root.Dir,
-		"PATH="+bin+":"+clitest.ToolPath, "TMT_EXECUTABLE="+launcher,
+		"PATH="+bin+":"+clitest.ToolPath, "TMT_EXECUTABLE="+launcher, "TMT_HOOK_DEBUG=1",
 		"CLAUDE_CONFIG_DIR="+filepath.Join(world, "claude-config"), "TMT_FAKE_CLAUDE="+claudeDir)
 	panePath, err := providerblock.Guard(bin + ":" + clitest.ToolPath)
 	if err != nil {
@@ -371,7 +406,8 @@ IFS= read -r keep
 			t.Log(server.Run("capture-pane", "-p", "-t", pane.PaneID))
 		}
 	})
-	t.Cleanup(func() { waitPrivateLaunchSettled(t, steps+".settled", root) })
+	exitProof := steps + ".run"
+	t.Cleanup(func() { waitPrivateLaunchSettled(t, exitProof, root) })
 	poll := func(what string, ready func() bool) {
 		t.Helper()
 		for !ready() {
@@ -391,6 +427,7 @@ IFS= read -r keep
 		server.Run("send-keys", "-t", pane.PaneID, "Enter")
 	}
 	read := func() string {
+		t.Helper()
 		db, err := sql.Open("sqlite", piSnapshotDSN(root))
 		if err != nil {
 			t.Fatal(err)
@@ -398,47 +435,46 @@ IFS= read -r keep
 		defer db.Close()
 		var remembered, bound, state sql.NullString
 		var pending sql.NullInt64
-		_ = db.QueryRowContext(ctx, `SELECT p.provider_session_id, p.resume_pending_at_ms FROM identity_session_preferences p
-			JOIN identities i ON i.id = p.identity_id WHERE i.canonical_name = 'worker'`).Scan(&remembered, &pending)
-		_ = db.QueryRowContext(ctx, `SELECT b.observed_provider_session_id, b.runtime_state FROM bindings b
-			JOIN identities i ON i.id = b.identity_id WHERE i.canonical_name = 'worker'`).Scan(&bound, &state)
+		// The fake publishes startup after the synchronous hook exits. No
+		// later operation can confirm this launch while the fake waits.
+		err = db.QueryRowContext(ctx, `SELECT p.provider_session_id, p.resume_pending_at_ms,
+			b.observed_provider_session_id, b.runtime_state FROM bindings b
+			JOIN identities i ON i.id=b.identity_id
+			LEFT JOIN identity_session_preferences p ON p.identity_id=i.id
+			WHERE i.canonical_name='worker'`).Scan(&remembered, &pending, &bound, &state)
+		if err != nil || !remembered.Valid || !bound.Valid || pending.Valid {
+			output, readErr := os.ReadFile(filepath.Join(claudeDir, "startup"))
+			t.Errorf("startup did not confirm Worker: remembered=%v pending=%v bound=%v state=%v (%v), hook=%q (%v)",
+				remembered, pending, bound, state, err, output, readErr)
+		}
 		return "remembered=" + remembered.String + " bound=" + bound.String + " state=" + state.String +
 			" pending=" + map[bool]string{true: "set", false: "clear"}[pending.Valid]
 	}
-	confirmed := func() bool {
-		db, err := sql.Open("sqlite", piSnapshotDSN(root))
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer db.Close()
-		var learned bool
-		_ = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM bindings b JOIN identities i ON i.id = b.identity_id
-			JOIN identity_session_preferences p ON p.identity_id = i.id
-			WHERE i.canonical_name = 'worker' AND b.observed_provider_session_id IS NOT NULL
-			AND p.resume_pending_at_ms IS NULL)`).Scan(&learned)
-		return learned
-	}
 	// Fresh: the launcher's row is confirmed by the startup hook.
 	poll("claude ready", exists(filepath.Join(claudeDir, "ready")))
-	poll("claude admitted", func() bool { return claudeWorkerRunning(t, ctx, root) })
+	poll("claude admitted", claudeResumeGate(t, ctx, root.Database, claudeDir, false))
 	send("startup")
 	poll("fresh startup", exists(filepath.Join(claudeDir, "startup")))
-	poll("fresh confirmed", confirmed)
 	fresh := read()
 	send("exit")
 	poll("run exit", exists(steps+".run"))
+	if t.Failed() {
+		t.FailNow()
+	}
 	for _, name := range []string{"ready", "argv", "startup"} {
-		_ = os.Remove(filepath.Join(claudeDir, name))
+		if err := os.Remove(filepath.Join(claudeDir, name)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	// Resume: the pending resume row is confirmed the same way.
 	if err := os.WriteFile(steps+".go-resume", nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	exitProof = steps + ".settled"
 	poll("resumed ready", exists(filepath.Join(claudeDir, "ready")))
-	poll("resumed admitted", func() bool { return resumedWorkerRunning(t, ctx, root) })
+	poll("resumed admitted", claudeResumeGate(t, ctx, root.Database, claudeDir, true))
 	send("startup")
 	poll("resumed startup", exists(filepath.Join(claudeDir, "startup")))
-	poll("resume confirmed", confirmed)
 	resumed := read()
 	send("exit")
 	poll("resume exit", exists(steps+".final"))
