@@ -117,7 +117,7 @@ func (a *boardApp) newMemberPaste(text string) {
 		return
 	}
 	switch {
-	case c.stage == memberStageTemplate:
+	case c.stage == memberStageTemplate && c.focus == 0:
 		c.template.Insert(text, 16384)
 	case c.list != nil:
 		c.list.filter.Insert(text, 1024)

@@ -450,15 +450,19 @@ copies while program mouse mode is off. While a program asks for the mouse, Ops 
 drag (only the wheel reaches the program); use your terminal's selection bypass (often Shift,
 Option in iTerm2) to select. A failed or uncertain launch keeps the draft; never retry before checking public
 state. Esc, Cancel or a click outside hides the form or its template editor with what you
-typed; `n` reopens it with Discard between Cancel and Create (Back · Discard · Save on the
-template) to drop it. Back steps from the template to the form. Esc during a launch or template
-save hides the form: the launch goes on, the status
-line says it is running and then shows its result, and `n` reopens the form on that result. A created member whose squad add fails remains visible in Common pool with
-its repair command.
+typed. Press `n` to reopen it and choose Discard to drop the draft. Back steps from
+the template to the form. Esc during a launch or template save hides the form while
+the operation continues. The status line reports progress and then the result.
+Press `n` to reopen the form on that result. A created member whose squad add
+fails remains visible in Common pool with its repair command.
 
 `e` on Host or a button opens its launch template, also available from Comma Settings
-→ **Launch templates…**. Edit JSON argv; `ctrl-r` resets only the host override.
-`{session}` and `{command}` occupy whole argv words; other host-script braces stay
+→ **Launch templates**. Click a host or use ↑↓ to select it. Core default uses the
+published command, Ops override uses your saved command and Copy only gives
+you commands to run. Enter opens the JSON argument list. Tab moves to Save
+template, while Enter from the text moves to Back. Esc keeps the draft.
+Ctrl-R immediately removes that host's override and restores its published behavior.
+`{session}` and `{command}` occupy whole argv words. Other host-script braces stay
 literal. The command slot is one shell-quoted command string consumed once by the
 host. Overrides live in `[launch.<host>].argv` and save with Config's normal conflict
 check. A host with no template stays copy-only: Create becomes Copy commands and gives the foreground launch

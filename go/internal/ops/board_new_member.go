@@ -1,7 +1,6 @@
 package ops
 
 import (
-	"encoding/json"
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
@@ -93,7 +92,7 @@ type newMemberForm struct {
 // memberHit is one painted field: a slot, the More line, a Keep choice or
 // an open list's row.
 type memberHit struct {
-	kind  string // slot, more, keep, choice
+	kind  string // slot, more, keep, choice, host, template
 	slot  memberSlot
 	saved bool
 	row   int
@@ -112,11 +111,11 @@ func (c *newMemberForm) discards() bool {
 }
 
 func (c *newMemberForm) templateControls() []memberControl {
-	controls := []memberControl{controlFirst}
+	controls := []memberControl{controlApply, controlFirst}
 	if c.discards() {
 		controls = append(controls, controlDiscard)
 	}
-	return append(controls, controlApply)
+	return controls
 }
 
 // rowsShown: the shown fields, the rarely changed ones folded into one More
@@ -183,28 +182,41 @@ func (c *newMemberForm) openList(slot memberSlot) {
 	c.list = &memberList{slot: slot, row: row}
 }
 
+// Use the same held observation for the host list and the draft. A copy-only
+// host may already have a working Ops override.
+func (c *newMemberForm) launchTemplate(host LaunchHost) ([]string, string) {
+	argv, err := c.loaded.config.LaunchOverride(host.Name)
+	switch {
+	case err != nil:
+		return host.Argv, "Invalid override"
+	case argv != nil:
+		return argv, "Ops override"
+	case host.Argv != nil:
+		return host.Argv, "Core default"
+	default:
+		return nil, "Copy only"
+	}
+}
+
+func (c *newMemberForm) selectedTemplate() ([]string, string) {
+	for _, host := range c.loaded.hosts {
+		if host.Name == c.draft.text(slotHost) {
+			return c.launchTemplate(host)
+		}
+	}
+	return nil, "No host"
+}
+
 func (c *newMemberForm) beginTemplate() {
 	if c.loaded == nil {
 		return
 	}
-	host := c.draft.text(slotHost)
-	argv, err := c.loaded.config.LaunchOverride(host)
-	if err != nil {
-		argv = nil
+	if c.draft.text(slotHost) == "" {
+		return
 	}
-	if argv == nil {
-		for _, h := range c.loaded.hosts {
-			if h.Name == host {
-				argv = h.Argv
-				break
-			}
-		}
-	}
-	if argv == nil {
-		argv = []string{}
-	}
-	encoded, _ := json.Marshal(argv)
-	c.template, c.stage, c.focus, c.notice = tui.NewEditor(string(encoded)), memberStageTemplate, 0, nil
+	argv, _ := c.selectedTemplate()
+	// A terminal editor needs literal shell operators, not HTML escapes.
+	c.template, c.stage, c.focus, c.notice = tui.NewEditor(Encode(argv)), memberStageTemplate, 0, nil
 }
 
 // openNewMember opens the form, or shows the kept one again.
@@ -251,7 +263,7 @@ func (a *boardApp) openMemberForm(destination memberDestination) bool {
 func (a *boardApp) loadMemberForm() {
 	owner := a.newMember
 	id := owner.editID()
-	a.submit("Preparing or creating member…", func(core *Core) func(a *boardApp) {
+	a.submit("Loading host templates…", func(core *Core) func(a *boardApp) {
 		loaded, err := readLaunch(core)
 		var preset *launchPreset
 		problem := ""
@@ -322,6 +334,9 @@ func (a *boardApp) newMemberClose() {
 }
 
 func (a *boardApp) newMemberReopenHint() string {
+	if c := a.newMember; c != nil && c.destination == destinationSettings {
+		return "Reopen Launch templates in Settings."
+	}
 	return a.reopenHint("NewMember", "n", "this new member", "New member on the Agents tab")
 }
 
@@ -332,6 +347,9 @@ const memberLabel = 10
 func (c *newMemberForm) bodyLines() []string {
 	switch c.stage {
 	case memberStageSaving:
+		if c.destination == destinationSettings {
+			return []string{"Updating launch template…"}
+		}
 		return []string{"Saving launch template…", "Member draft kept."}
 	case memberStageLaunching:
 		if r := c.review; r != nil {
@@ -467,8 +485,10 @@ func (c *newMemberForm) hint(unavailable bool) string {
 		return "↑↓ choose · ⏎ pick · Esc back"
 	case c.stage == memberStageForm:
 		return "Tab / ↑↓ move · ←→ change · Esc cancel"
+	case c.stage == memberStageHosts:
+		return "↑↓ host · Enter edit · Esc close"
 	case c.stage == memberStageTemplate:
-		return "Ctrl-R reset · Esc close"
+		return "Tab buttons · Ctrl-R reset · Esc close · draft kept"
 	}
 	return "Esc close"
 }
@@ -495,8 +515,8 @@ func (a *boardApp) renderNewMember(buffer *tui.Buffer, body tui.Rect) {
 	c.readable = false
 	title := "+ New agent"
 	switch c.stage {
-	case memberStageTemplate:
-		title = "Launch template"
+	case memberStageTemplate, memberStageSaving:
+		title = "Launch template · " + safe(hostLabel(c.draft.text(slotHost)))
 	case memberStageHosts:
 		title = "Launch templates"
 	}
@@ -581,6 +601,14 @@ func (a *boardApp) renderNewMember(buffer *tui.Buffer, body tui.Rect) {
 		kind = tui.DialogList
 	}
 	dialog := tui.Dialog{Title: title, Kind: kind, Placement: tui.PlacementCenter, Hints: c.hint(unavailable), Buttons: buttons}
+	if !unavailable && dialog.FooterWidth() > areas.Footer.Width {
+		switch c.stage {
+		case memberStageHosts:
+			dialog.Hints = "↑↓ host · Enter edit · Esc"
+		case memberStageTemplate:
+			dialog.Hints = "Tab · ^R reset · Esc"
+		}
+	}
 	painted := dialog.Paint(areas, &state, buffer, tui.DialogLook{Theme: look.Theme, Depth: look.Depth, Active: true, Hovered: &a.pointerCue})
 	a.frameDialogCard(buffer, areas, false)
 	if index < len(buttons) && buttons[index].IsEnabled() {
@@ -616,23 +644,30 @@ func (a *boardApp) renderNewMember(buffer *tui.Buffer, body tui.Rect) {
 	case c.stage == memberStageHosts && c.loaded == nil:
 		paint(loadingText, 0, clistyle.RoleMuted)
 	case c.stage == memberStageHosts:
-		paint("Host templates · Enter edit · Ctrl-R in the editor resets", 0, clistyle.RoleMuted)
+		paint("Choose a host to edit its launch command.", 0, clistyle.RoleMuted)
 		for index, host := range c.loaded.hosts {
 			selected := host.Name == c.draft.text(slotHost)
-			cursor, role, copyNote := " ", clistyle.RoleText, ""
+			cursor, role := " ", clistyle.RoleText
 			if selected {
 				cursor, role = "›", clistyle.RoleAccent
 			}
-			if host.Argv == nil {
-				copyNote = " · copy only"
+			source := host.State
+			if host.State == "builtin" || host.State == "ok" {
+				_, source = c.launchTemplate(host)
+				if index+2 < int(content.Height) {
+					c.hits.fields = append(c.hits.fields, memberHit{kind: "host", row: index, area: tui.NewRect(content.X, content.Y+uint16(index+2), content.Width, 1)})
+				}
 			}
-			paint(cursor+" "+hostLabel(host.Name)+" · "+host.State+copyNote, index+2, role)
+			paint(cursor+" "+hostLabel(host.Name)+" · "+source, index+2, role)
 		}
 	case c.stage == memberStageTemplate:
-		paint(hostLabel(c.draft.text(slotHost))+" · JSON argv; whole {session} / {command} slots", 0, clistyle.RoleMuted)
+		_, source := c.selectedTemplate()
+		paint(source+" · JSON argv · whole {session} and {command}", 0, clistyle.RoleMuted)
 		area := tui.NewRect(content.X, content.Y+2, content.Width, satSub16(content.Height, 2))
 		layout := c.template.Layout(area.Width)
-		pos := layout.Paint(buffer, area, layout.Reveal(0, area.Height), c.template.Selection(), look.role(clistyle.RoleText), look.selection())
+		offset := layout.Reveal(0, area.Height)
+		c.hits.fields = append(c.hits.fields, memberHit{kind: "template", area: area, row: offset})
+		pos := layout.Paint(buffer, area, offset, c.template.Selection(), look.role(clistyle.RoleText), look.selection())
 		if c.focus == 0 {
 			a.inputCaret = pos
 		}
