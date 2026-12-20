@@ -2579,6 +2579,15 @@ var ManagementPage = class {
 		this.client = client;
 		this.reopen = reopen;
 	}
+	/** An original receipt can differ from both the latest read and a newer draft. */
+	get committedSetting() {
+		const { intent, outcome } = this;
+		if (intent?.kind !== "setting" || outcome?.state !== "committed" || !("settings" in outcome.result)) return void 0;
+		return {
+			field: intent.input.setting,
+			value: outcome.result.settings
+		};
+	}
 	get writable() {
 		return this.writableWhenIdle && !this.busy;
 	}
@@ -2696,10 +2705,17 @@ var ManagementPage = class {
 	get canRecover() {
 		return !!this.intent && !this.busy && !this.freshAttempted && (this.outcome?.state === "unknown" || this.access !== "live");
 	}
+	settingConfirmation() {
+		const saved = this.committedSetting;
+		if (!saved) return "Setting saved.";
+		if (saved.field === "open") return `Saved browser opening as ${saved.value.open ? "On" : "Off"}.`;
+		const limit = saved.value.sessionsPerDevice;
+		return limit === null ? "Removed the limit for new sessions." : `Saved a limit of ${limit} per device for new sessions.`;
+	}
 	describeOutcome() {
 		if (this.outcome?.state === "committed") {
 			const intent = this.intent;
-			this.notice = intent?.kind === "setting" ? intent.input.setting === "open" ? "Browser opening saved." : "Session limit saved. Applies to new sessions." : intent?.kind === "rename" ? "Device renamed." : intent?.kind === "talk" ? intent.input.enabled ? "Sending enabled for this device." : "Sending disabled for this device." : intent?.kind === "remove-others" ? "The other devices were removed. This browser stays connected." : "Device removed.";
+			this.notice = intent?.kind === "setting" ? this.settingConfirmation() : intent?.kind === "rename" ? "Device renamed." : intent?.kind === "talk" ? intent.input.enabled ? "Sending enabled for this device." : "Sending disabled for this device." : intent?.kind === "remove-others" ? "The other devices were removed. This browser stays connected." : "Device removed.";
 			if (this.outcome.sessionEnded) this.notice += " This session ended. Use the local CLI to continue.";
 		} else if (this.outcome?.state === "unknown") this.notice = this.intent?.kind === "revoke" || this.intent?.kind === "remove-others" ? "Could not confirm the removal. Check its result before trying again." : this.freshAttempted ? "The saved value is still unconfirmed. Check with tmt remote settings or tmt remote members." : "This change could not be confirmed. Check the saved value before making another change.";
 		else if (this.outcome?.state === "refused") this.notice = this.outcome.reason === "REMOTE_DEVICE_LIST_CHANGED" ? "The device list changed. Review it, then confirm again." : this.outcome.reason === "REMOTE_MANAGEMENT_CAPACITY" ? "Browser change limit reached. Use the local CLI; do not retry or reset storage." : this.outcome.reason === "REMOTE_MANAGEMENT_READ_ONLY" ? "This browser is read-only. Use the local CLI to make changes." : "Change refused. Check the current values or use the local CLI.";
@@ -3718,11 +3734,8 @@ async function settingsPage(shell, registry, initial) {
 			warning.textContent = value.warning ?? "";
 			warning.hidden = value.warning === null;
 			if (previous?.value !== value) {
-				const { intent, outcome } = page;
-				const saved = outcome?.state === "committed" && outcome !== previous?.outcome && "settings" in outcome.result && intent?.kind === "setting" ? {
-					field: intent.input.setting,
-					value: outcome.result.settings
-				} : void 0;
+				const { outcome } = page;
+				const saved = outcome !== previous?.outcome ? page.committedSetting : void 0;
 				const openingBase = saved?.field === "open" ? saved.value : previous?.value;
 				const limitBase = saved?.field === "sessions-per-device" ? saved.value : previous?.value;
 				if (!openingBase || !openingChanged(openingBase)) opening.value = value.open ? "on" : "off";

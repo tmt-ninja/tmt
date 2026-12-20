@@ -227,7 +227,7 @@ for (const state of ['unknown', 'committed'] as const) {
           f.page.notice,
           state === 'unknown'
             ? 'This change could not be confirmed. Check the saved value before making another change.'
-            : 'Session limit saved. Applies to new sessions. This session ended. Use the local CLI to continue.',
+            : 'Saved a limit of 18446744073709551615 per device for new sessions. This session ended. Use the local CLI to continue.',
         );
         assert.deepEqual(f.counts(), {
           effectCalls: 1,
@@ -334,14 +334,25 @@ test('unknown sending toggle keeps its frozen boolean and recovers only the orig
 for (const [intent, expected] of [
   [
     { kind: 'setting', input: { operationId: 'original', setting: 'open', value: false } },
-    'Browser opening saved.',
+    'Saved browser opening as Off.',
+  ],
+  [
+    { kind: 'setting', input: { operationId: 'original', setting: 'open', value: true } },
+    'Saved browser opening as On.',
+  ],
+  [
+    {
+      kind: 'setting',
+      input: { operationId: 'original', setting: 'sessions-per-device', value: null },
+    },
+    'Removed the limit for new sessions.',
   ],
   [
     {
       kind: 'setting',
       input: { operationId: 'original', setting: 'sessions-per-device', value: '9' },
     },
-    'Session limit saved. Applies to new sessions.',
+    'Saved a limit of 9 per device for new sessions.',
   ],
   [
     { kind: 'rename', input: { operationId: 'original', clientId: 'device', name: 'Renamed' } },
@@ -361,10 +372,17 @@ for (const [intent, expected] of [
     for (const sessionEnded of [false, true]) {
       const f = fixture();
       await f.page.refresh();
+      const settings = { ...f.page.settings!.settings };
+      if (intent.kind === 'setting') {
+        if (intent.input.setting === 'open') {
+          settings.open = intent.input.value;
+          settings.source = 'settings.json';
+        } else settings.sessionsPerDevice = intent.input.value;
+      }
       f.setResult({
         operationId: intent.input.operationId,
         state: 'committed',
-        result: { settings: f.page.settings!.settings },
+        result: { settings },
         sessionEnded,
       });
       await f.page.submit(intent);
@@ -373,6 +391,11 @@ for (const [intent, expected] of [
         expected + (sessionEnded ? ' This session ended. Use the local CLI to continue.' : ''),
       );
       assert.equal(f.page.access, sessionEnded ? 'unconfirmed' : 'live');
+      if (!sessionEnded && intent.kind === 'setting') {
+        // A later read can differ. The original confirmation still names what this save committed.
+        await f.page.refresh();
+        assert.equal(f.page.notice, expected);
+      }
     }
   });
 }

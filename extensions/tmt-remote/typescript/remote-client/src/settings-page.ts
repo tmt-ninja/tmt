@@ -369,14 +369,8 @@ export async function settingsPage(
       if (previous?.value !== value) {
         // On the first read after a save, compare that field with the committed value.
         // A user can already have changed it back to the earlier value while waiting.
-        const { intent, outcome } = page;
-        const saved =
-          outcome?.state === 'committed' &&
-          outcome !== previous?.outcome &&
-          'settings' in outcome.result &&
-          intent?.kind === 'setting'
-            ? { field: intent.input.setting, value: outcome.result.settings }
-            : undefined;
+        const { outcome } = page;
+        const saved = outcome !== previous?.outcome ? page.committedSetting : undefined;
         const openingBase = saved?.field === 'open' ? saved.value : previous?.value;
         const limitBase = saved?.field === 'sessions-per-device' ? saved.value : previous?.value;
         if (!openingBase || !openingChanged(openingBase)) opening.value = value.open ? 'on' : 'off';

@@ -37,6 +37,17 @@ export class ManagementPage {
     private client: RemoteManagement,
     private readonly reopen: () => Promise<RemoteManagement>,
   ) {}
+  /** An original receipt can differ from both the latest read and a newer draft. */
+  get committedSetting() {
+    const { intent, outcome } = this;
+    if (
+      intent?.kind !== 'setting' ||
+      outcome?.state !== 'committed' ||
+      !('settings' in outcome.result)
+    )
+      return undefined;
+    return { field: intent.input.setting, value: outcome.result.settings };
+  }
   get writable(): boolean {
     return this.writableWhenIdle && !this.busy;
   }
@@ -185,14 +196,22 @@ export class ManagementPage {
       (this.outcome?.state === 'unknown' || this.access !== 'live')
     );
   }
+  private settingConfirmation(): string {
+    const saved = this.committedSetting;
+    if (!saved) return 'Setting saved.';
+    if (saved.field === 'open')
+      return `Saved browser opening as ${saved.value.open ? 'On' : 'Off'}.`;
+    const limit = saved.value.sessionsPerDevice;
+    return limit === null
+      ? 'Removed the limit for new sessions.'
+      : `Saved a limit of ${limit} per device for new sessions.`;
+  }
   private describeOutcome(): void {
     if (this.outcome?.state === 'committed') {
       const intent = this.intent;
       this.notice =
         intent?.kind === 'setting'
-          ? intent.input.setting === 'open'
-            ? 'Browser opening saved.'
-            : 'Session limit saved. Applies to new sessions.'
+          ? this.settingConfirmation()
           : intent?.kind === 'rename'
             ? 'Device renamed.'
             : intent?.kind === 'talk'

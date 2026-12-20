@@ -2963,6 +2963,7 @@ test('settings draft preserves authority, exact values, drafts and unknown self-
   await expect(page.locator('#outcome')).toHaveAttribute('data-state', 'committed');
   await expect(page.locator('#opening-value')).toHaveText('Off · settings.json');
   await page.unroute('**/append', holdOpening);
+  await expect(page.locator('#outcome')).toHaveText('Saved browser opening as Off.');
   await expect(page.locator('#opening')).toHaveJSProperty('value', 'on');
   await expect(page.locator('#opening-form button[type=submit]')).toBeEnabled();
   await page.locator('#opening-discard').click();

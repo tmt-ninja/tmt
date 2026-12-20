@@ -165,7 +165,8 @@ Save action; loading triggers show no invented default value.
 Button-triggered, named listboxes use native top-layer popovers with shared static menu CSS:
 arrow/Home/End/typeahead navigation, Enter/Space choice, Escape/Tab dismissal and trigger focus
 return. Choice changes stay local until Save. Discard restores the latest read for one setting,
-including an unset limit, without writing. Refresh updates untouched choices and preserves drafts.
+including an unset limit, without writing. Refresh updates untouched choices and preserves drafts, including edits made while a save is in flight.
+A save confirmation names the value in the original receipt, even if the draft or the latest read differs.
 The display-only unset Default stays disabled. The number field appears only for Custom.
 It compares decimal text without rounding and explains invalid or oversized values inline before Save.
 The [settings-page contract](../../../../contracts/remote-channel-v1.md#remote-settings-page) owns second-press
