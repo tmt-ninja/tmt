@@ -29,6 +29,56 @@ function sent(world: AcceptanceWorld, page: Page, name: string) {
   return (type: string) => frames.filter((frame) => frame.type === type);
 }
 
+/** What a tab's editor saw: each letter, where the focus was, and when the editor came or went. With
+ * it, a lost letter tells whether it never reached the editor or left it again. */
+async function watchTyping(page: Page) {
+  await page.addInitScript(() => {
+    const seen: string[] = [];
+    Object.assign(window, { typingSeen: seen });
+    const note = (what: string) => seen.push(`${Math.round(performance.now())} ${what}`);
+    const at = (node: EventTarget | null) =>
+      node instanceof Element
+        ? (node.closest('[data-block-id]')?.getAttribute('data-block-id')?.slice(0, 4) ??
+          node.tagName)
+        : 'nothing';
+    for (const type of ['beforeinput', 'input'] as const)
+      document.addEventListener(
+        type,
+        (event) => {
+          const { data, inputType } = event as InputEvent;
+          const text = (event.target as Element).textContent ?? '';
+          note(`${type} ${data ?? inputType} in ${at(event.target)}: ${text.slice(-60)}`);
+        },
+        true,
+      );
+    for (const type of ['focusin', 'focusout'] as const)
+      document.addEventListener(type, (event) => note(`${type} ${at(event.target)}`), true);
+    const editors = (nodes: NodeList, what: string) => {
+      for (const node of nodes)
+        if (
+          node instanceof Element &&
+          (node.matches('[contenteditable=true]') || node.querySelector('[contenteditable=true]'))
+        )
+          note(`editor ${what}, focus in ${at(document.activeElement)}`);
+    };
+    new MutationObserver((list) => {
+      for (const { addedNodes, removedNodes } of list) {
+        editors(removedNodes, 'left');
+        editors(addedNodes, 'came');
+      }
+    }).observe(document, { childList: true, subtree: true });
+  });
+  return async (lost: string, before: string) => {
+    const seen = await page.evaluate(
+      () => (window as unknown as { typingSeen: string[] }).typingSeen,
+    );
+    const find = (letter: string) => seen.findIndex((line) => line.includes(`input ${letter} in`));
+    const from = find(lost) >= 0 ? find(lost) : find(before);
+    console.log(`Lost ${lost}, typed after ${before}:`);
+    for (const line of seen.slice(Math.max(0, from - 12), from + 24)) console.log(`  ${line}`);
+  };
+}
+
 /** The executable ends when anything goes wrong in the page store, and says what. */
 function tellPageStoreFailures(door: Awaited<ReturnType<typeof startDoor>>) {
   door.colab.child.stderr.on('data', (chunk: Buffer) => {
@@ -181,6 +231,7 @@ test('random typing in two browsers loses and doubles nothing, also when one can
         browsers.map(async (browser, n) => {
           const page = await browser.context.newPage();
           const frames = sent(world, page, browser.name);
+          const tell = await watchTyping(page);
           await page.goto(new URL(path, `${door.address}/`).href);
           await expect(page.locator('[data-block-id]').filter({ hasText: start })).toBeVisible();
           await expect.poll(() => frames('page-join').length).toBeGreaterThan(0);
@@ -190,7 +241,7 @@ test('random typing in two browsers loses and doubles nothing, also when one can
             state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
             return Math.floor((state / 2 ** 32) * below);
           };
-          return { page, frames, random, next: 0x4e00 + n * 0x1000, typed: '' };
+          return { page, frames, tell, random, next: 0x4e00 + n * 0x1000, typed: '' };
         }),
       );
       await tabs[1]!.page.evaluate(() => {
@@ -228,6 +279,14 @@ test('random typing in two browsers loses and doubles nothing, also when one can
 
       const letters = (text: string) => [...text].filter((letter) => letter !== '\n').sort();
       const all = letters(start + tabs[0]!.typed + tabs[1]!.typed);
+      world.onFailure(async () => {
+        const kept = stored();
+        for (const { typed, tell } of tabs) {
+          const list = [...typed];
+          const at = list.findIndex((letter) => !kept.includes(letter));
+          if (at >= 0) await tell(list[at]!, list[at - 1] ?? '');
+        }
+      });
       await expect.poll(() => letters(stored()), { timeout: 30_000 }).toEqual(all);
       const text = stored();
       for (const { page, frames } of tabs) {
