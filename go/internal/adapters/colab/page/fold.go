@@ -192,6 +192,23 @@ func (o *Owner) readStored(ctx context.Context, page string) (*View, error) {
 	return o.fold(ctx, p, pageCopy{ctx, o, p})
 }
 
+// Check reads the signed history independently of the optional decoded copy.
+// It never follows or writes back a page, including during a dry run.
+func (o *Owner) Check(ctx context.Context, id string) (*View, string, error) {
+	p, err := o.Store.Snapshot(ctx, o.Key, id)
+	if err != nil {
+		return nil, "snapshot", err
+	}
+	v, err := o.foldSnapshot(ctx, p)
+	if err != nil {
+		return nil, "signed-history", err
+	}
+	if _, err = o.QuestionStates(ctx, v, false); err != nil {
+		return v, "answer-form", err
+	}
+	return v, "", nil
+}
+
 // foldSnapshot decodes a snapshot inside the store transaction that read it.
 // It uses no stored copy: the store has one connection, and that holds it.
 func (o *Owner) foldSnapshot(ctx context.Context, p *colabstore.PageSnapshot) (*View, error) {

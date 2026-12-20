@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"sync"
 	"time"
@@ -37,8 +39,11 @@ type typedPages struct {
 // startPages opens the page store if it is on, and also when a former serve
 // left text only there. Then it has to open: going on with space.db would hide
 // that something is missing.
-func (s *Server) startPages(ctx context.Context, root string, copy ...copied) error {
+func (s *Server) startPages(ctx context.Context, root string, copy ...opening) error {
 	if len(copy) > 0 {
+		if copy[0].move {
+			return nil
+		}
 		return s.startCopy(ctx, root, copy[0])
 	}
 	unwritten, err := s.owner.Store.Unwritten(ctx)
@@ -47,13 +52,25 @@ func (s *Server) startPages(ctx context.Context, root string, copy ...copied) er
 	}
 	since, report := uint64(0), pageowner.ForTests
 	if report == nil {
-		since, report = pageStoreSince(root), s.pageProblem
+		settings, err := readSwitch(root)
+		if err != nil {
+			return err
+		}
+		s.switched.moved = settings.Move != nil && settings.Move.On && settings.Move.AtMS == settings.PageStore
+		since, report = settings.PageStore, s.pageProblem
 	}
 	s.switched.root, s.switched.since = root, since
 	on := pageowner.ForTests != nil || since > 0
 	if !on && len(unwritten) == 0 {
 		s.endPageStore(ctx, time.Now())
 		return nil
+	}
+	if s.switched.moved || len(unwritten) > 0 {
+		// Open can create a fresh store. It must never stand in for the
+		// verified one or for the only copy of acknowledged typing.
+		if _, err := os.Lstat(filepath.Join(root, "colab", pagestore.DatabaseName)); err != nil {
+			return fmt.Errorf("cannot open the existing page store: %w", err)
+		}
 	}
 	store, key, err := openPages(ctx, root, s.Space())
 	switch {
@@ -95,7 +112,7 @@ func (s *Server) startPages(ctx context.Context, root string, copy ...copied) er
 
 // startCopy opens the page store of a copied space, where nothing may go wrong.
 // With the store closed again, every page is read from space.db.
-func (s *Server) startCopy(ctx context.Context, root string, c copied) error {
+func (s *Server) startCopy(ctx context.Context, root string, c opening) error {
 	unwritten, err := s.owner.Store.Unwritten(ctx)
 	if err != nil {
 		return err

@@ -39,12 +39,27 @@ func TestBackupAndPageStoreCommands(t *testing.T) {
 	if err := c.settings(t.Context(), []string{"page-store", "on"}); err == nil || !strings.Contains(err.Error(), "run tmt colab serve once") {
 		t.Fatal(err)
 	}
-	run("page", "create", "--title", "Before", "--no-open")
+	before := run("page", "create", "--title", "Before", "--no-open")["pageId"].(string)
+	run("block", "insert", before, "--type", "question", "--text", "Which day?", "--props", `{"kind":"short","description":"For the meeting."}`)
+	run("archive", before, "--yes")
+	dashboard := run("dashboard", "create", "--title", "Reading list")["pageId"].(string)
+	out.Reset()
+	if err := c.settings(t.Context(), []string{"page-store", "dry-run"}); err != nil {
+		t.Fatal(err)
+	}
+	dry := decoded(t, out.Bytes())
+	kinds := dry["kinds"].(object)
+	if dry["ready"] != true || kinds["blocks"].(object)["archived"] != 1.0 || kinds["shell"].(object)["active"] != 1.0 {
+		t.Fatal(dry)
+	}
 	if got := setting(); len(got) != 1 || got["state"] != "off" {
 		t.Fatal(got)
 	}
 	on := setting("page-store", "on")
-	if !strings.Contains(out.String(), "tmt colab stop, then tmt colab serve") {
+	if on["move"].(object)["check"].(object)["contentHash"] != dry["contentHash"] || on["backup"] == nil || on["removeBackupAt"] == nil {
+		t.Fatal(on)
+	}
+	if !strings.Contains(out.String(), "Start Colab with tmt colab serve") {
 		t.Fatal(out)
 	}
 	key, _ := on["keyFile"].(string)
@@ -55,7 +70,7 @@ func TestBackupAndPageStoreCommands(t *testing.T) {
 		t.Fatal(info, err)
 	}
 	if again := setting("page-store", "on"); again["sinceMs"] != on["sinceMs"] {
-		t.Fatal("turning it on again leaves out the pages made since", again)
+		t.Fatal("turning it on again replaced a verified switch", again)
 	}
 	run("page", "create", "--title", "After", "--no-open")
 
@@ -70,7 +85,7 @@ func TestBackupAndPageStoreCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	report := decoded(t, out.Bytes())
-	if filepath.Base(report["folder"].(string)) != "saved" || report["pages"] != 2.0 || report["keyFile"] != key || !strings.Contains(report["warning"].(string), "as secret as") {
+	if filepath.Base(report["folder"].(string)) != "saved" || report["pages"] != 3.0 || report["keyFile"] != key || !strings.Contains(report["warning"].(string), "as secret as") {
 		t.Fatal(report)
 	}
 	c.json = false
@@ -83,8 +98,12 @@ func TestBackupAndPageStoreCommands(t *testing.T) {
 			t.Errorf("%q is not in:\n%s", want, out)
 		}
 	}
+	c.json = true
 	if off := setting("page-store", "off"); off["state"] != "off" {
 		t.Fatal(off)
+	}
+	if run("dashboard", "read", dashboard)["title"] != "Reading list" || len(run("page", "read", before)["questionStates"].([]any)) != 1 {
+		t.Fatal("shell or archived question lost")
 	}
 	if err := c.settings(t.Context(), []string{"page-store", "maybe"}); !errors.Is(err, errInputInvalid) {
 		t.Fatal(err)

@@ -75,11 +75,14 @@ func (s *Server) Catalog(ctx context.Context) (*colabstore.Catalog, error) {
 	return s.owner.Store.Catalog(ctx, s.owner.Key)
 }
 
-// copied is a space that was just copied. key opens its page store, if it has
-// one, and lies beside the original.
-type copied struct{ key *pagestore.KeyFile }
+// A checked copy uses the original's key. A move opens the stores itself
+// under the same lock, before applying either setting.
+type opening struct {
+	key  *pagestore.KeyFile
+	move bool
+}
 
-func openOwner(ctx context.Context, root, exe string, inherit bool, copy ...copied) (*Server, error) {
+func openOwner(ctx context.Context, root, exe string, inherit bool, copy ...opening) (*Server, error) {
 	acquire := colabstore.AcquireServeLock
 	if inherit {
 		acquire = colabstore.AdoptServeLock
@@ -119,7 +122,7 @@ func openOwner(ctx context.Context, root, exe string, inherit bool, copy ...copi
 }
 
 // openPages opens the page store.
-func openPages(ctx context.Context, root, space string, copy ...copied) (*pagestore.Store, pagestore.KeyFile, error) {
+func openPages(ctx context.Context, root, space string, copy ...opening) (*pagestore.Store, pagestore.KeyFile, error) {
 	var key pagestore.KeyFile
 	var err error
 	if len(copy) > 0 {

@@ -149,6 +149,38 @@ func (s *Set) Follow(ctx context.Context, id string, c Content, now time.Time) o
 	return c.Page
 }
 
+// Import runs before any clients can connect. Unlike Follow, it must never
+// answer from the input on an error. follow rereads and compares the saved
+// parts and trash. Check earlier texts too, then release this page so the
+// whole space need not fit in memory.
+func (s *Set) Import(ctx context.Context, id string, c Content, at time.Time) (object, int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	defer s.close(id)
+	if s.recovered[id] || s.stopped[id] {
+		return nil, 0, ErrStopped
+	}
+	got, err := s.follow(ctx, id, c, at)
+	if err != nil {
+		return nil, 0, err
+	}
+	p := s.pages[id]
+	if p == nil || p.content != c.Revision {
+		return nil, 0, ErrDiffers
+	}
+	versions, err := s.store.AllVersions(ctx, p.page, uint64(at.UnixMilli()))
+	if err != nil {
+		return nil, 0, err
+	}
+	for _, v := range versions {
+		var block object
+		if err = decode(v.Value, &block); err != nil || block == nil {
+			return nil, 0, ErrInvalid
+		}
+	}
+	return got, len(versions), nil
+}
+
 // stop leaves a page to space.db until the next start.
 func (s *Set) stop(id string, err error) {
 	s.stopped[id] = true

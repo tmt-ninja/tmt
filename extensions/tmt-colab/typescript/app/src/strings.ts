@@ -2071,7 +2071,7 @@ export const text = {
     agentPagesHelp: 'Create missing Work pages for saved agents automatically.',
     pageStore: 'Page store',
     pageStoreHelp:
-      'When on, the store takes new pages after Colab restarts. Existing pages stay as they are.',
+      'Stop Colab before switching. Turning it on backs up and verifies all block pages.',
     pageStoreSince: (date: string) => `On since ${date}`,
     storeClosed: 'Closed',
     storeStopped: 'Stopped',

@@ -32,6 +32,9 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	if len(os.Args) == 5 && os.Args[1] == "__move" {
+		os.Exit(moveUntilKilled(os.Args[2], os.Args[3], os.Args[4]))
+	}
 	if len(os.Args) > 1 && os.Args[1] == "__decoder" {
 		os.Exit(runDecoder())
 	}

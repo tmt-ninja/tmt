@@ -1,10 +1,12 @@
 package pageowner
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"maps"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -46,6 +48,42 @@ func sameJSON(t *testing.T, a, b any) bool {
 	y, err := json.Marshal(b)
 	must(t, err)
 	return string(x) == string(y)
+}
+
+func TestImportRereadsWithoutDuplicatingVersionsOrFallingBack(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "data")
+	f := &follower{Set: NewSet(openStore(t, root), alone{}, nil, func(err error) { t.Error(err) }), t: t, at: time.UnixMilli(int64(start))}
+	blocks := fourBlocks()
+	f.follow(content(blocks))
+	blocks[blockID(1)] = paragraph("b", "Edited.")
+	want := Content{Page: content(blocks), Revision: "edited"}
+	var first uint64
+	for attempt := range 2 {
+		got, versions, err := f.Import(t.Context(), pageID, want, f.at)
+		must(t, err)
+		if !sameJSON(t, got, want.Page) || versions != 1 || len(f.pages) != 0 {
+			t.Fatalf("attempt %d: %d earlier texts, %d pages resident, got %v", attempt, versions, len(f.pages), got)
+		}
+		saved, err := f.store.Load(t.Context(), pageID)
+		must(t, err)
+		if attempt == 0 {
+			first = saved.Revision
+		} else if first != saved.Revision {
+			t.Fatal("retry made a second change")
+		}
+	}
+	f.Admit(func(string) bool { return false }, nil)
+	if _, _, err := f.Import(t.Context(), blockID(99), want, f.at); !errors.Is(err, ErrDiffers) {
+		t.Fatalf("input accepted without a stored page: %v", err)
+	}
+	db, err := sql.Open("sqlite", filepath.Join(root, "colab", pagestore.DatabaseName)+"?mode=rw")
+	must(t, err)
+	defer db.Close()
+	_, err = db.ExecContext(t.Context(), "UPDATE versions SET value=zeroblob(32)")
+	must(t, err)
+	if _, _, err := f.Import(t.Context(), pageID, want, f.at); err == nil {
+		t.Fatal("accepted a damaged earlier text")
+	}
 }
 
 func TestTheSetFollowsAPage(t *testing.T) {
