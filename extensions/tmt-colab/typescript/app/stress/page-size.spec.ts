@@ -1,5 +1,6 @@
 import { pageAction } from '../test/page-actions.js';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
+import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -10,6 +11,29 @@ import { disposeActiveWorlds, withWorld } from '../acceptance/harness/with-world
 // #1627: browser saves and native CLI compaction allow more than 200 subsequent
 // appends. Every reader retains the exact source and the neighbouring page.
 const text = (n: number, tag: string) => `<p>${tag.repeat(Math.max(0, n - 7))}</p>`;
+const hash = (source: string) => createHash('sha256').update(source).digest('base64url');
+
+// Correlate only this page's Save request and reply. Keep frame contents out of failure reports.
+type ObservedSave = { id: string; base: string; state: string; revision?: string };
+function watchSaves(page: Page, saves: ObservedSave[]) {
+  page.on('websocket', (socket) => {
+    if (!new URL(socket.url()).pathname.endsWith('/sync')) return;
+    socket.on('framesent', ({ payload }) => {
+      if (!payload.includes('"type":"save"')) return;
+      const frame = JSON.parse(String(payload));
+      saves.push({ id: frame.operationId, base: frame.baseSha256, state: 'pending' });
+    });
+    socket.on('framereceived', ({ payload }) => {
+      if (!payload.includes('"type":"saveresult"')) return;
+      const frame = JSON.parse(String(payload));
+      const save = saves.find((request) => request.id === frame.operationId);
+      if (save) {
+        save.state = frame.state;
+        save.revision = frame.revision;
+      }
+    });
+  });
+}
 
 test.afterEach(disposeActiveWorlds);
 test('native compaction keeps 260 CLI appends after browser edits readable everywhere', async () => {
@@ -19,7 +43,8 @@ test('native compaction keeps 260 CLI appends after browser edits readable every
     const a = await pairBrowser(world, 'size-author');
     const other = createPage(world, 'Neighbour', '<p>unaffected</p>');
     const created = createPage(world, 'Big page', '<p>start</p>');
-    const page = await openPage(door, a, created);
+    const saves: ObservedSave[] = [];
+    const page = await openPage(door, a, created, (tab) => watchSaves(tab, saves));
     const colab = world.binaries.colab;
     const read = () =>
       JSON.parse(run(world, colab, ['page', 'read', created.pageId, '--json'])) as {
@@ -29,16 +54,53 @@ test('native compaction keeps 260 CLI appends after browser edits readable every
 
     // Two browser whole-source saves, 60 KiB then 100 KiB.
     await (await pageAction(page, 'Source')).click();
+    const box = page.getByRole('textbox', { name: 'Page source', exact: true });
+    const save = page.getByRole('button', { name: 'Save source', exact: true });
+    const draft = page.getByTestId('source-draft-status');
+    let previous = read();
     for (const [kb, tag] of [
       [60, 'a'],
       [100, 'b'],
     ] as const) {
-      await page
-        .getByRole('textbox', { name: 'Page source', exact: true })
-        .fill(text(kb * 1024, tag));
-      await page.getByRole('button', { name: 'Save source', exact: true }).click();
+      const source = text(kb * 1024, tag);
+      const index = saves.length;
+      const base = hash(previous.source);
+      await box.fill(source);
+      await expect(draft).toHaveAttribute('data-changed', '');
+      await save.click();
+      // One five-second budget from the click, including the exact CLI readback (#7711).
+      await expect
+        .poll(
+          async () => {
+            const persisted = read();
+            const request = saves[index];
+            return {
+              state: request?.state ?? 'unsent',
+              baseMatches: request?.base === base,
+              newRevision: persisted.revision !== previous.revision,
+              acknowledgedRevision: request?.revision === persisted.revision,
+              persistedSource: persisted.source === source,
+              pending: (await save.getAttribute('aria-busy')) === 'true',
+              dirty: (await draft.getAttribute('data-changed')) !== null,
+              editorSource: (await box.inputValue()) === source,
+            };
+          },
+          { message: `${kb} KiB browser save`, timeout: 5000 },
+        )
+        .toEqual({
+          state: 'committed',
+          baseMatches: true,
+          newRevision: true,
+          acknowledgedRevision: true,
+          persistedSource: true,
+          pending: false,
+          dirty: false,
+          editorSource: true,
+        });
       await expect(page.getByRole('alert')).toHaveCount(0);
-      await expect.poll(() => read().source).toBe(text(kb * 1024, tag));
+      expect(saves.length).toBe(index + 1);
+      previous = read();
+      expect(previous.source).toBe(source);
     }
     expect(read().source).toBe(text(100 * 1024, 'b'));
 
