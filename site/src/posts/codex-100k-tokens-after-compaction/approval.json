@@ -1,0 +1,11 @@
+{
+  "decision": "approved",
+  "method": "owner-instruction",
+  "approvedBy": "Ben Hsieh",
+  "instruction": "可以發出去 (direct chat with tmt-mkt-lead, 2026-12-20T16:46+09:00, after reviewing the interim previews and choosing hero 1)",
+  "pageId": "f9b93a74-879e-4e44-99cd-413a7fc8a7d8",
+  "pageRevision": "v1:68b096218b6078c7a08c0cb172056fc3389917913509980e21ed4d8c19e60d9a",
+  "sourceSha256": "55766cf308a3220be5a39bd9484a24ebb996440bd7c90d13e3ede1ffb6bfb350",
+  "approvedAt": "2026-12-20T07:54:48.001Z",
+  "artifactSha256": "321f124a615a7f8c08627f8f955ab140227be362edb4cd9dbfaed8fe61d7be94"
+}

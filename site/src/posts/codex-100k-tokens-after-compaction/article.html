@@ -1,0 +1,236 @@
+<article id="blog-article"><style>
+.post-shell{width:100%;max-width:1160px;padding:0;margin:auto}
+.post-heading{display:none}
+.post-shell .back-link{margin-top:20px}
+#blog-article{overflow-wrap:normal}
+#blog-article h2{font-weight:bold}
+#blog-article figcaption{margin-top:0}
+#blog-article :not(pre)>code{padding:0;background:transparent;font-family:monospace;font-size:revert}
+#blog-article{
+  color-scheme:dark;--paper:#0a0a0a;--ink:#f2efe9;--body:#c9c5bd;--rule:#33312e;
+  --muted:#aba69e;--red:#e2452c;--hot:#ff7258;--mono:Menlo,ui-monospace,monospace;
+  background:var(--paper);color:var(--body);font:17px/1.61 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif
+}
+#blog-article *{box-sizing:border-box}
+#blog-article p,#blog-article h1,#blog-article h2,#blog-article figure{margin:0}
+#blog-article .pair{display:flex;align-items:center;justify-content:space-between;gap:12px}
+#blog-article small,#blog-article .label,#blog-article figcaption,#blog-article .caption,#blog-article .pair,#blog-article .period,#blog-article .bar,#blog-article .release a,#blog-article table{font:13px/1.5 var(--mono);font-variant-numeric:tabular-nums}
+#blog-article small,#blog-article .caption,#blog-article .note{color:var(--muted)}
+#blog-article small{text-align:right}
+#blog-article{max-width:1160px;margin:auto;padding:0 32px 60px}
+#blog-article .hero,#blog-article .spread{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.13fr);gap:6%;align-items:center}
+#blog-article .hero{padding:55px 0 40px}
+#blog-article .hero-art{container-type:inline-size}
+#blog-article .hero-art figcaption,#blog-article .window-label span{text-transform:uppercase;letter-spacing:.035em}
+#blog-article .window-label,#blog-article .window-key{display:flex;align-items:baseline;justify-content:space-between;gap:6px;flex-wrap:wrap;font:13px/1.4 var(--mono)}
+#blog-article .window-label{margin:22px 0 8px}
+#blog-article .window-label b{font:700 clamp(17px,4.6cqw,25px)/1.15 -apple-system,BlinkMacSystemFont,sans-serif;letter-spacing:-.035em}
+#blog-article .window{position:relative;display:flex;height:clamp(52px,12cqw,76px);background:#242424}
+#blog-article .window:after{content:"";position:absolute;inset:auto 0 -8px;height:6px;background:repeating-linear-gradient(to right,#706d67 0 1px,transparent 1px 10%);border-right:1px solid #706d67}
+#blog-article .window strong{background:var(--red);color:var(--paper);display:grid;place-items:center;text-align:center;font-size:clamp(12px,3.4cqw,16px);line-height:1.12;text-wrap:balance}
+#blog-article .window i{background:var(--ink)}
+#blog-article .window-key{margin-top:24px;justify-content:start;gap:22px}
+#blog-article .hero-art .caption{margin-top:8px;color:var(--ink)}
+
+@container(max-width:340px){#blog-article .window-label{margin-top:18px}
+#blog-article .window-label span{font-size:12px}
+#blog-article .window-label b{font-size:16px}
+}
+#blog-article .label{color:var(--hot);text-transform:uppercase;letter-spacing:.09em;font-size:12px;margin-bottom:22px}
+#blog-article h1,#blog-article h2,#blog-article b,#blog-article strong,#blog-article a{color:var(--ink)}
+#blog-article h1,#blog-article h2{letter-spacing:-.04em;text-wrap:balance;line-height:1.1;margin-bottom:20px}
+#blog-article h1{font-size:clamp(44px,4.35vw,63px);font-weight:800}
+#blog-article em{font-style:normal;color:var(--red)}
+#blog-article h1 em{display:block}
+#blog-article h2{font-size:clamp(25px,2.2vw,31px);line-height:1.16}
+#blog-article p{max-width:67ch;text-wrap:pretty}
+#blog-article p+p{margin-top:15px}
+#blog-article .finding{padding:24px 0 24px 22px;border-left:4px solid var(--red);font-size:20px;line-height:1.5;max-width:86ch;margin-bottom:40px}
+#blog-article .spread,#blog-article .prose,#blog-article footer{padding:42px 0;border-top:1px solid var(--rule)}
+#blog-article .prose,#blog-article footer{padding-inline:13%}
+#blog-article .note{max-width:none;margin:-12px 0 36px;font-size:16px}
+#blog-article a{text-decoration-color:var(--red);text-underline-offset:4px}
+#blog-article figcaption{padding-bottom:12px;margin-bottom:16px;border-bottom:1px solid var(--rule);color:var(--ink)}
+#blog-article .caption{margin-top:14px}
+#blog-article .stack,#blog-article .rail{display:flex;height:18px;background:#232220}
+#blog-article .stack i:first-child{width:31.576%;background:var(--red)}
+#blog-article .stack i:nth-child(2){width:39.16%;background:var(--ink)}
+#blog-article .stack i:last-child{flex:1;background:#716f69}
+#blog-article .chip{display:inline-block;width:10px;height:10px;background:var(--ink);margin-right:8px}
+#blog-article .chip.ci{background:var(--red)}
+#blog-article .chip.rest{background:#716f69}
+#blog-article table{width:100%;border-collapse:collapse;text-align:right;margin-top:14px}
+#blog-article th,#blog-article td{padding:10px 0 10px 10px;border-bottom:1px solid var(--rule);font-weight:400}
+#blog-article th:first-child{text-align:left;padding-left:0}
+#blog-article th[scope=col]{color:var(--muted);vertical-align:bottom}
+#blog-article th[scope=col]:last-child{max-width:14ch}
+#blog-article td{white-space:nowrap;color:var(--ink)}
+#blog-article .cost tr:nth-child(2) td:last-child,#blog-article .rates tr:nth-child(3) td:last-child{color:var(--hot);font-weight:bold}
+#blog-article .flow{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+#blog-article .flow>div{display:grid;grid-template-rows:auto 1fr auto auto;gap:12px;font-size:16px}
+#blog-article .flow small{text-align:left}
+#blog-article .flow strong{border-top:2px solid var(--muted);padding-top:10px}
+#blog-article .flow div:last-child strong{border-color:var(--red);color:var(--hot)}
+#blog-article .rail i{width:100%;background:var(--ink)}
+#blog-article .pair{margin:14px 0 6px}
+#blog-article .pair b{font-size:17px;letter-spacing:-.04em}
+#blog-article .pair+.rail+.pair+.rail i,#blog-article .bar+.bar i{background:var(--red)}
+#blog-article .projection figcaption b{background:var(--red);color:#090909;text-transform:uppercase;padding:3px 6px;font-weight:800}
+#blog-article .period{margin:20px 0 8px;color:var(--ink)}
+#blog-article .bar{display:grid;grid-template-columns:5ch 1fr 6ch;align-items:center;gap:12px;margin-top:7px}
+#blog-article .bar b{text-align:right}
+#blog-article .bar .rail{height:14px}
+#blog-article .pending{margin-top:18px;border-top:1px solid var(--rule);padding-top:14px}
+#blog-article .pending strong{color:var(--hot)}
+#blog-article .release{display:grid;grid-template-columns:16ch 1fr;gap:12px;padding:13px 0;border-bottom:1px solid var(--rule);font-size:16px}
+#blog-article .release a{line-height:1.9}
+
+@media(max-width:899px){#blog-article{padding:0 20px 36px;max-width:680px}
+#blog-article .hero,#blog-article .spread{grid-template-columns:minmax(0,1fr);gap:24px}
+#blog-article .hero,#blog-article .spread,#blog-article .prose,#blog-article footer{padding:28px 0}
+#blog-article .label{margin-bottom:14px}
+#blog-article h1{font-size:clamp(32px,9.3vw,52px);margin-bottom:16px}
+#blog-article .finding{font-size:17px;margin-bottom:28px;padding:6px 0 6px 15px}
+#blog-article .release{grid-template-columns:1fr;gap:5px}
+#blog-article .note{margin:-6px 0 24px}
+
+}
+
+@media(max-width:365px){#blog-article{padding-inline:14px}
+#blog-article table,#blog-article .bar{font-size:12px}
+#blog-article th,#blog-article td{padding-left:5px}
+#blog-article th{overflow-wrap:anywhere}
+#blog-article .flow>div{font-size:15px}
+
+}
+
+</style>
+  <section class="hero">
+    <div>
+      <div class="label">TMT Journal / Codex Astra<span style="display:block;text-transform:none;letter-spacing:normal">interim, as of Dec 20 07:02 JST</span></div>
+      <h1><em>100K tokens</em> after compaction?!</h1>
+      <p>We checked the request right after Codex compacted our Terminal UI session. <strong>102,189 input tokens.</strong> We went back one compaction. That one started at 101,556.</p>
+      <p>Then we went looking for the biggest thing Codex had kept. We found hundreds of little things we’d sent it ourselves.</p>
+    </div>
+    <figure class="hero-art">
+      <figcaption>Codex · 258,400-token window</figcaption>
+      <div class="window-label"><span>Before · 18-day session</span><b>102,189 tokens</b></div><div class="window" role="img" aria-label="54,601 tokens of TMT text in 102,189 input tokens"><strong style="width:21.130418%">our own notices</strong><i style="width:18.416409%"></i></div><div class="window-label"><span>After · 35-hour session</span><b>27,552 tokens</b></div><div class="window" role="img" aria-label="1,711 tokens of TMT text in 27,552 input tokens"><strong style="width:0.662152%"></strong><i style="width:10.000387%"></i></div>
+      <div class="window-key"><span><i class="chip ci"></i>TMT text</span><span><i class="chip"></i>Other input</span></div>
+      <p class="caption">Two sessions at different ages</p>
+    </figure>
+  </section>
+  <div class="finding">At the same session age, the median first request was <strong>34% smaller</strong> after the change. The compaction rate barely moved. Input plus compaction cost fell <strong>1.73%</strong> per step. Include ordinary output and the cost rose <strong>0.43%</strong>.</div>
+  <section class="spread">
+    <div>
+      <h2>The build had finished. Its notification was still there.</h2>
+      <p>We <a href="https://github.com/tmt-ninja/tmt/issues/8088">read the rollout log</a> on either side of the compaction. In the history Codex carried forward, we counted 539 user messages totaling 72,284 tokens.</p>
+      <p>“User” included our automation. TMT had been typing CI results into the terminal to wake the agent. Some asked for a reply, so TMT sent another notice when the agent answered. We counted 225 CI messages that way.</p>
+    </div>
+    <figure>
+      <figcaption>Inside the 102,189-token request · Dec 18</figcaption>
+      <div class="stack"><i></i><i></i><i></i></div>
+      <table><tbody>
+        <tr><th><i class="chip ci"></i>CI wakes and related notices</th><td>32,267</td></tr>
+        <tr><th><i class="chip"></i>Other inbound text</th><td>40,017</td></tr>
+        <tr><th><i class="chip rest"></i>Rest of request</th><td>29,905</td></tr>
+      </tbody></table>
+      <p class="caption">We subtracted the text we could count from the provider’s input total to get the remainder.</p>
+    </figure>
+  </section>
+  <section class="spread">
+    <div>
+      <h2>We still had to wake Codex</h2>
+      <p>A background build can finish without starting a Codex turn. Dropping the notification altogether would leave the agent sitting there.</p>
+      <p>So we kept one short line. When Codex reads it, a prompt hook supplies the full Digest checklist as developer context. We put timeout and result notices there too. CI updates no longer ask for a reply.</p>
+    </div>
+    <figure>
+      <figcaption>One checklist through compaction</figcaption>
+      <div class="flow">
+        <div><b>Typed delivery</b><span>Full checklist</span><small>After compaction ↓</small><strong>Full checklist</strong></div>
+        <div><b>With the hook</b><span>Wake line + checklist in context</span><small>After compaction ↓</small><strong>Wake line</strong></div>
+      </div>
+      <p class="caption">Codex can still summarize the work. The checklist costs input tokens when it arrives.</p>
+    </figure>
+  </section>
+  <section class="prose">
+    <h2>A wake line can arrive on its own</h2>
+    <p>That was the awkward case. If the hook failed, TMT could have recorded the agent’s answer to a request it had never seen.</p>
+    <p>Now we wait for the hook to confirm delivery before we tie a reply to that request. On a miss, TMT offers the work again and goes back to typing the text until the hook confirms a handoff. Unanswered requests stay in <code>tmt inbox</code>.</p>
+    <p>That’s where we draw the line for our own integrations. We keep a person’s instructions in user text. A build notice can go in the hook because we can fetch it again.</p>
+  </section>
+  <section class="spread">
+    <div>
+      <h2>How much of the checklist came back</h2>
+      <p>We took the last qualifying compaction from each of six sessions and matched 137 wake lines to the checklists the hook supplied. We couldn’t find a single full checklist in the retained history.</p>
+      <p>We counted the tokens again, this time substituting the full checklist for each line. That’s where the <strong>76.6%</strong> estimate comes from.</p>
+      <p>This sample includes younger sessions and different effort settings. All the replacements fit within the retention budget.</p>
+    </div>
+    <figure class="projection">
+      <figcaption><b>Modeled</b> Retained TMT text over time</figcaption>
+      <p class="caption">Assume 200 steps a day in one session.</p>
+      <div class="period">Week 1 · 1,400 steps</div><div class="bar"><span>Typed</span><div class="rail"><i style="width:49.56%"></i></div><b>24,780</b></div><div class="bar"><span>Hook</span><div class="rail"><i style="width:10.08%"></i></div><b>5,040</b></div><div class="period">Week 2 · 2,800 steps</div><div class="bar"><span>Typed</span><div class="rail"><i style="width:99.12%"></i></div><b>49,560</b></div><div class="bar"><span>Hook</span><div class="rail"><i style="width:20.16%"></i></div><b>10,080</b></div>
+      <p class="caption">Tokens accumulated from zero. The scale is the same for both weeks. Once older messages start dropping out, these straight-line estimates stop applying.</p>
+    </figure>
+  </section>
+  <p class="note">For the projection we went back to one 305-step Terminal UI sample. It retained 3.6 TMT tokens per step, including typed CI notices. Substituting the full checklists gives 17.7. We held those rounded rates fixed for the chart. We haven’t observed two weeks of hook traffic.</p>
+  <section class="spread">
+    <div>
+      <h2>The 100K session was nearly 18 days old</h2>
+      <p>We left it out of the before-and-after calculation. We needed sessions of the same age, so we cut the logs at hours 24 and 36. That left us with Core and Terminal UI before the change, and just Infra afterward.</p>
+      <p>We call the input size of the first request after compaction the <strong>floor</strong>. Subtracting the median floor from the 258,400-token window gave us 6.09% more room.</p>
+      <p>With a fixed ceiling and identical growth per step, we’d expect about 5.74% fewer compactions. We measured a drop of less than 1%.</p>
+    </div>
+    <figure class="rates">
+      <figcaption>Median floor · Hours 24–36 · Astra medium</figcaption>
+      <div class="pair"><span>Before</span><b>39,072.5</b></div><div class="rail"><i></i></div>
+      <div class="pair"><span>After</span><b>25,721.5</b></div><div class="rail"><i style="width:65.83%"></i></div>
+      <table><thead><tr><th scope="col">Measure</th><th scope="col">Before</th><th scope="col">After</th></tr></thead><tbody><tr><th scope="row">Steps</th><td>1,420</td><td>717</td></tr><tr><th scope="row">Compactions</th><td>8</td><td>4</td></tr><tr><th scope="row">Per 100 steps</th><td>0.5634</td><td>0.5579</td></tr><tr><th scope="row">Steps between</th><td>183.5</td><td>192</td></tr><tr><th scope="row">Room left</th><td>219,327.5</td><td>232,678.5</td></tr></tbody></table>
+      <p class="caption">One step per provider request, including compaction calls. We measured the median gap using only complete intervals inside each session’s 12-hour slice.</p>
+    </figure>
+  </section>
+  <section class="spread">
+    <div>
+      <h2>The extra output cost more than we saved on input</h2>
+      <p>We matched the compaction calls by response ID. They cost about $1.40 per 1,000 steps in both groups.</p>
+      <p>We’d already counted the input on those calls, so we added just the summary output. That gave us the 1.73% decrease. Infra generated more ordinary output per step, enough to erase the difference.</p>
+      <p>These are API equivalents. We can’t infer a change in our subscription bill.</p>
+    </div>
+    <figure class="cost">
+      <figcaption>US dollars per 1,000 steps · Hours 24–36</figcaption>
+      <table><thead><tr><th scope="col">API equivalent</th><th scope="col">Before</th><th scope="col">After</th></tr></thead><tbody><tr><th scope="row">All input</th><td>$66.21</td><td>$65.05</td></tr><tr><th scope="row">Input + compaction output</th><td>$67.05</td><td>$65.88</td></tr><tr><th scope="row">All input + all output</th><td>$76.02</td><td>$76.35</td></tr></tbody></table>
+      <p class="caption">Each row starts with all fresh and cached input. The last row counts all output once.</p>
+    </figure>
+  </section>
+  <section class="spread">
+    <div>
+      <h2>Changing the comparison flipped the sign</h2>
+      <p>Infra’s floor was smaller against either team. Its compaction rate landed between them.</p>
+      <p>We tried keeping the team fixed. Core had logs on both sides for the first eight hours. We found three compactions in 578 steps before the change and three in 575 afterward. Extend the cut to 12 hours and the rate looks quite different.</p>
+      <p>We wouldn’t credit the hook for the rate or cost differences on this evidence. No team had a 36-hour session on both sides.</p>
+    </div>
+    <figure>
+      <figcaption>Change in compaction rate and cost per step</figcaption>
+      <table><thead><tr><th scope="col">Earlier → later</th><th scope="col">Rate</th><th scope="col">Input + compaction</th></tr></thead><tbody><tr><th scope="row">Core → Infra</th><td>-6.42%</td><td>-0.58%</td></tr><tr><th scope="row">Terminal UI → Infra</th><td>+4.46%</td><td>-2.75%</td></tr><tr><th scope="row">Core → Core · 8h</th><td>+0.52%</td><td>+0.84%</td></tr><tr><th scope="row">Core → Core · 12h</th><td>-14.58%</td><td>-1.09%</td></tr></tbody></table>
+      <p class="caption">Infra went 16.1 hours between requests at one point. Terminal UI changed effort before the comparison window. We included idle time in session age.</p>
+      <div class="pair pending">48-hour result <strong>Pending</strong></div>
+    </figure>
+  </section>
+  <section class="spread">
+    <div>
+      <h2>Versions in the logs</h2>
+      <p>Core started on Codex CLI 0.177.3 before the change and 0.177.4 afterward. Terminal UI and Infra recorded 0.177.4 in the day-two comparison. The wider hook sample also included 0.179.0. The original 100K session started on 0.171.0.</p>
+      <p>The logs give us startup versions. A resume can use a different binary. Codex controls retention and hook support. We haven’t checked other versions.</p>
+    </div>
+    <figure>
+      <figcaption>First TMT release tags containing each change</figcaption>
+      <div class="release"><a href="https://github.com/tmt-ninja/tmt/pull/8096">v5.0.0-alpha.860</a><span>Restored Codex checklist delivery through the prompt hook.</span></div>
+      <div class="release"><a href="https://github.com/tmt-ninja/tmt/pull/8097">v5.0.0-alpha.861</a><span>Added no-reply delivery and hook notices. Open requests resurface.</span></div>
+      <div class="release"><a href="https://github.com/tmt-ninja/tmt/pull/8129">v5.0.0-alpha.863</a><span>First tag with all three changes. CI needs the updated wake script in the checkout.</span></div>
+    </figure>
+  </section>
+  <footer>
+    <h2>Counting the calls</h2>
+    <p>We pooled distinct GPT-6.3 Astra requests from hour 24 up to, but excluding, hour 36. We skipped automatic reviews. For each compaction we read the next request’s input count, then took the median across events. We used <code>o200k_base</code> for message text.</p>
+    <p>We used <a href="https://developers.openai.com/api/docs/models/gpt-6.3-astra">Standard API prices</a> per million tokens of $8 for fresh input, $0.40 for cached input and $40 for output. No counted request exceeded 272,000 input tokens. We calculated changes before rounding.</p>
+  </footer>
+</article>
