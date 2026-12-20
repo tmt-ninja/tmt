@@ -104,6 +104,39 @@ test('an unpaired reader draws the shipped design system like the owner', async 
         expect(styles[1]).toEqual(styles[0]);
       }
     }
+    // #6969: open a desktop capture through the shipped HTML image block in the phone reader.
+    await test.step('the unpaired reader fits a wide image and can inspect its original pixels', async () => {
+      await reader.page.setViewportSize({ width: 390, height: 844 });
+      const png = path.join(world.root, 'release-review.png');
+      await owner.page.setViewportSize({ width: 1440, height: 900 });
+      await owner.page.screenshot({ path: png, scale: 'css', animations: 'disabled' });
+      const { attachment } = colab(world, ['attachment', 'attach', created.pageId, png]) as {
+        attachment: { attachmentId: string };
+      };
+      const images = JSON.stringify([
+        { src: `colab-attachment:${attachment.attachmentId}`, alt: 'Desktop review' },
+      ]);
+      colab(
+        world,
+        patchArgs(world, created.pageId, ['--file', '-']),
+        `<meta name="tmt-ds" content="tmt-gui"><tmt-ui-image-block images='${images}'></tmt-ui-image-block>`,
+      );
+      const frame = reader.page.frameLocator('iframe');
+      const open = frame.getByRole('button', { name: 'Image 1: open viewer' });
+      await expect(open.locator('img')).toHaveJSProperty('naturalWidth', 1440);
+      await open.click();
+      const viewer = frame.getByRole('dialog', { name: 'Desktop review' });
+      const image = viewer.getByAltText('Desktop review');
+      await expect(image).toBeInViewport({ ratio: 0.99 });
+      await expect(image).toHaveJSProperty('naturalWidth', 1440);
+      const drawnWidth = async () => (await image.boundingBox())?.width;
+      await expect.poll(drawnWidth).toBeLessThanOrEqual(390);
+      await viewer.getByRole('button', { name: 'Actual size' }).click();
+      await expect.poll(drawnWidth).toBeCloseTo(1440, 0);
+      await reader.page.keyboard.press('Escape');
+      await expect(viewer).toHaveCount(0);
+      await expect(open).toBeFocused();
+    });
     const read = colab(world, ['page', 'read', created.pageId]);
     colab(
       world,
