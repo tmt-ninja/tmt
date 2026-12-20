@@ -70,6 +70,17 @@ func startWithCore(t testing.TB, core string) *fixture {
 	t.Cleanup(func() { must(t, colabpages.RemoveAll(root)) })
 	exe, err := os.Executable()
 	must(t, err)
+	if colabdecoder.RaceScale > 1 {
+		// The decoder runs this race-instrumented test binary. Go's default
+		// one-second exit sleep alone exceeds a list fold's 500 ms and
+		// consumes ReadStorage's entire one-second socket budget (#8428).
+		// invoke clears the child environment, so set only this option at
+		// exec. Keep the detector, exit status and parent budgets intact.
+		program := filepath.Join(t.TempDir(), "decoder")
+		must(t, os.Symlink(exe, program+".test"))
+		must(t, clitest.LinkScript(program, "#!/bin/sh\nGORACE=atexit_sleep_ms=0 exec \"$0.test\" \"$@\"\n"))
+		exe = program
+	}
 	return serveAt(t, root, exe, core)
 }
 
