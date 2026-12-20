@@ -423,8 +423,9 @@ func (a *boardApp) paintReminderStatus(b *tui.Buffer, area tui.Rect) {
 // paintReminderButtons reports whether the notice fit alongside the controls.
 func (a *boardApp) paintReminderButtons(b *tui.Buffer, area tui.Rect, ready bool) bool {
 	p := a.reminders
+	buttonWidth := func(label string) int { return clistyle.DisplayWidth(label) + 2 }
 	add := func(label string, k rune) {
-		w := clistyle.DisplayWidth(label) + 2
+		w := buttonWidth(label)
 		if int(area.Width) < w {
 			return
 		}
@@ -447,26 +448,22 @@ func (a *boardApp) paintReminderButtons(b *tui.Buffer, area tui.Rect, ready bool
 			}
 		}
 	}
-	// Reserve space for inline feedback only if it fits. A long notice
-	// moves to the footer and leaves the button row available.
+	// Keep retry and team navigation independent of the last rule's name.
+	if !ready {
+		add("Refresh", 'r')
+	}
+	const prev, next = "‹ Team", "Team ›"
+	if p.multiple && p.draft == nil && int(area.Width) >= buttonWidth(prev)+1+buttonWidth(next) {
+		add(prev, '[')
+		add(next, ']')
+	}
 	noticeWidth := clistyle.DisplayWidth(p.notice)
 	inline := noticeWidth <= int(area.Width)
 	if !inline {
 		noticeWidth = 0
 	}
-	room := func(labels ...string) bool {
-		needed := noticeWidth
-		for _, label := range labels {
-			needed += clistyle.DisplayWidth(label) + 3
-		}
-		return int(area.Width) >= needed
-	}
-	if !ready && room("Refresh") {
-		add("Refresh", 'r')
-	}
-	if p.multiple && p.draft == nil && room("‹ Team", "Team ›") {
-		add("‹ Team", '[')
-		add("Team ›", ']')
+	room := func(label string) bool {
+		return int(area.Width) >= buttonWidth(label)+1+noticeWidth
 	}
 	if ready && room("Refresh") {
 		add("Refresh", 'r')
