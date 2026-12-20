@@ -99,7 +99,7 @@ func resumeFreshOutcome(t *testing.T, ctx context.Context, executable, rootKey, 
 		t.Fatal(err)
 	}
 	env := append(tmuxtest.GuardEnv(), "HOME="+world, rootKey+"="+root.Dir, flavor.EnvHome+"="+root.Dir,
-		"PATH="+bin+":"+clitest.ToolPath, "TMT_EXECUTABLE="+executable,
+		"PATH="+bin+":"+clitest.ToolPath, "TMT_EXECUTABLE="+executable, "TMT_HOOK_DEBUG=1",
 		"CLAUDE_CONFIG_DIR="+filepath.Join(world, "claude-config"), "TMT_FAKE_CLAUDE="+claudeDir)
 	panePath, err := providerblock.Guard(bin + ":" + clitest.ToolPath)
 	if err != nil {
@@ -178,10 +178,15 @@ IFS= read -r keep
 	}
 	// Worker's Claude in pane A: admitted, started, its session remembered.
 	poll("claude ready", exists(filepath.Join(claudeDir, "ready")))
-	poll("claude admitted", func() bool { return claudeWorkerRunning(t, ctx, root) })
+	poll("claude admitted", claudeResumeGate(t, ctx, root.Database, claudeDir, false))
 	send(paneA.PaneID, "startup")
 	poll("claude startup", exists(filepath.Join(claudeDir, "startup")))
-	poll("claude remembered", func() bool { return rememberedDriverSession(t, ctx, root, "claude") })
+	if !rememberedDriverSession(t, ctx, root, "claude") {
+		output, readErr := os.ReadFile(filepath.Join(claudeDir, "startup"))
+		send(paneA.PaneID, "exit")
+		poll("failed launch exit", exists(steps+".a"))
+		t.Fatalf("Claude startup exited without remembering Worker: hook=%q (%v)", output, readErr)
+	}
 	for _, name := range []string{"ready", "argv", "startup"} {
 		if err := os.Remove(filepath.Join(claudeDir, name)); err != nil {
 			t.Fatal(err)

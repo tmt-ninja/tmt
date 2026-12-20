@@ -1440,7 +1440,20 @@ PATH="$READER_PATH" exec tmux "$@"
 		reader.env["READER_GATE"] = dir
 		reader.env["PATH"] = dir + ":" + reader.env["PATH"]
 		proc := reader.startHeldCLI("whoami", "--json")
-		waitWithin(t, 5*time.Second, "whoami snapshot", func() bool { _, err := os.Stat(filepath.Join(dir, "entered")); return err == nil })
+		// The peer's started event precedes foreground admission. An early
+		// hook can stage the key but cannot render context from it yet.
+		// Keep whoami held across the one hook that names this runtime.
+		foreground := int64(s.events("started")[0]["parent"].(float64))
+		waitWithin(t, 5*time.Second, "held whoami and admitted Claude foreground", func() bool {
+			s.requireRunning()
+			if _, err := os.Stat(filepath.Join(dir, "entered")); err != nil {
+				return false
+			}
+			rows := c.rows(`SELECT runtime_pid FROM bindings JOIN identities ON identities.id=bindings.identity_id
+				WHERE name='ConcurrentResume' AND runtime_state='running' AND launch_owner_pid IS NOT NULL
+				AND observed_provider_session_id IS NULL`)
+			return len(rows) == 1 && rows[0]["runtime_pid"] == foreground
+		})
 		output := s.hook(map[string]any{"hook_event_name": "SessionStart", "session_id": session, "source": "resume", "model": "model-a"})
 		select {
 		case <-proc.done:

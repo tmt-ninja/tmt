@@ -56,10 +56,18 @@ observe)
   [ "$TMT_HOOK_DELIVERY" = 1 ]
   [ -s "$PROOF/outer.stdout" ]
   printf 'observe\n' >> "$PROOF/hook.calls"
-  /bin/cat > "$PROOF/event.json"
+  # Preserve the full batch, including a final line without LF, without
+  # scheduling helper processes inside the shared delivery deadline.
+  {
+    while IFS= read -r line; do printf '%s\n' "$line"; done
+    printf '%s' "$line"
+  } > "$PROOF/event.json"
   if [ -n "${ROOM_ID:-}" ]; then
-    /bin/cat "$PROOF/outer.stdout" > "$PROOF/observer-response"
-    "$TMT_EXECUTABLE" room show "$ROOM_ID" --json > "$PROOF/committed.json"
+    IFS= read -r frame < "$PROOF/outer.stdout"
+    printf '%s\n' "$frame" > "$PROOF/observer-response"
+    status=0
+    "$TMT_EXECUTABLE" room show "$ROOM_ID" --json > "$PROOF/committed.json" 2> "$PROOF/room.stderr" || status=$?
+    printf '%s\n' "$status" > "$PROOF/room.status"
   else
     "$TMT_EXECUTABLE" identity show Outer --json > "$PROOF/committed.json"
     "$TMT_EXECUTABLE" identity create Nested --json > "$PROOF/nested.json"
@@ -183,6 +191,11 @@ func verifyFramedRoomObservation(t *testing.T, world, roomID, name string) {
 		t.Fatalf("observer saw %q before the complete response %q", seen, response)
 	}
 	var committed struct{ Room roomDocument }
+	status, statusErr := os.ReadFile(filepath.Join(world, "room.status"))
+	stderr, stderrErr := os.ReadFile(filepath.Join(world, "room.stderr"))
+	if statusErr != nil || string(status) != "0\n" || stderrErr != nil || len(stderr) != 0 {
+		t.Fatalf("nested room show: status=%q (%v), stderr=%q (%v)", status, statusErr, stderr, stderrErr)
+	}
 	body := read("committed.json")
 	if err := json.Unmarshal(body, &committed); err != nil || committed.Room.ID != room.ID ||
 		committed.Room.Name != room.Name || committed.Room.Revision != room.Revision || committed.Room.Retired {
