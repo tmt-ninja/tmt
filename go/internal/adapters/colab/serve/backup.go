@@ -89,7 +89,9 @@ func writeBackup(ctx context.Context, from, exe, core, to string, snapshot func(
 		return nil, err
 	}
 	defer func() {
-		if err != nil {
+		if err != nil && automatic {
+			err = errors.Join(err, clearBackup(work))
+		} else if err != nil {
 			err = errors.Join(err, os.RemoveAll(work))
 		}
 	}()

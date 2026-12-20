@@ -57,6 +57,7 @@ func expireMoveBackups(root string, now time.Time) error {
 	if err != nil {
 		return err
 	}
+	var failures error
 	for _, item := range entries {
 		if !item.IsDir() || !strings.HasPrefix(item.Name(), beforeMove) {
 			continue
@@ -69,16 +70,15 @@ func expireMoveBackups(root string, now time.Time) error {
 		folder := filepath.Join(dir, item.Name())
 		expires, err := backupExpiry(folder)
 		if err != nil {
-			return err
+			failures = errors.Join(failures, err)
+			continue
 		}
 		if expires.IsZero() || !partial && expires.After(now) {
 			continue
 		}
-		if err = removeMoveBackup(folder); err != nil {
-			return err
-		}
+		failures = errors.Join(failures, removeMoveBackup(folder))
 	}
-	return nil
+	return failures
 }
 
 // An unmarked directory is never ours, even if it has the expected name.
@@ -110,37 +110,82 @@ func removeMoveBackup(folder string) error {
 	if expires, err := backupExpiry(folder); err != nil || expires.IsZero() {
 		return err
 	}
-	if err := os.RemoveAll(folder); err != nil {
+	// Withdraw the published copy before touching its contents. This also
+	// makes an interrupted early removal eligible on the very next start.
+	if !strings.HasSuffix(folder, ".partial") {
+		if err := os.Rename(folder, folder+".partial"); err != nil {
+			return err
+		}
+		folder += ".partial"
+		if err := syncFolder(filepath.Dir(folder)); err != nil {
+			return err
+		}
+	}
+	return clearBackup(folder)
+}
+
+// The marker is our permission to finish on a later pass. Keep it until
+// every other entry (including colab/owner.key) is durably gone.
+func clearBackup(folder string) error {
+	entries, err := os.ReadDir(folder)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if entry.Name() != backupMark {
+			if err := os.RemoveAll(filepath.Join(folder, entry.Name())); err != nil {
+				return err
+			}
+		}
+	}
+	if err := syncFolder(folder); err != nil {
+		return err
+	}
+	if err := os.Remove(filepath.Join(folder, backupMark)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := os.Remove(folder); err != nil {
 		return err
 	}
 	return syncFolder(filepath.Dir(folder))
 }
 
 // SwitchPages is an offline operation. Until the final settings publication,
-// the previous route stays authoritative even if the process dies.
-func SwitchPages(ctx context.Context, root, exe, core, action string) error {
+// the previous route stays authoritative even if the process dies. Only the
+// local caller receives the IDs of pages that need the retained block copy.
+func SwitchPages(ctx context.Context, root, exe, core, action string) ([]string, error) {
 	return switchPages(ctx, root, exe, core, action, nil)
 }
 
-func switchPages(ctx context.Context, root, exe, core, action string, progress func(int)) (err error) {
+func switchPages(ctx context.Context, root, exe, core, action string, progress func(int)) (_ []string, err error) {
 	if _, err = os.Lstat(filepath.Join(root, "colab", "owner.key")); errors.Is(err, os.ErrNotExist) {
-		return errors.New("there are no Colab pages here yet; run tmt colab serve once, then turn it on")
+		return nil, errors.New("there are no Colab pages here yet; run tmt colab serve once, then turn it on")
 	} else if err != nil {
-		return err
+		return nil, err
 	}
 	s, err := openOwner(ctx, root, exe, false, opening{move: true})
 	if errors.Is(err, colabstore.ErrAlreadyServing) {
-		return fmt.Errorf("stop Colab with tmt colab stop before changing the page store: %w", err)
+		return nil, fmt.Errorf("stop Colab with tmt colab stop before changing the page store: %w", err)
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer func() { err = errors.Join(err, s.lock.Close()) }()
 	move, err := s.prepareMove(ctx, root, exe, core, action, progress)
 	// No pending writes or fallible store close may straddle the marker.
 	if err = errors.Join(err, s.cleanup()); err != nil || move == nil {
-		return err
+		return nil, err
 	}
+	if err = move.publish(ctx, root, progress); err != nil {
+		return nil, err
+	}
+	return move.Check.failed, nil
+}
+
+func (move *PageMove) publish(ctx context.Context, root string, progress func(int)) error {
 	doc, err := extstate.New(root, filepath.Join(root, "colab", "settings.json"), 4096, pageStateHint)
 	if err != nil {
 		return err
@@ -198,7 +243,13 @@ func (s *Server) prepareMove(ctx context.Context, root, exe, core, action string
 		if move.BackupMS == 0 {
 			return nil, errors.New("no page-store backup to remove")
 		}
-		return nil, removeMoveBackup(backupFolder(root, move.BackupMS))
+		folder := backupFolder(root, move.BackupMS)
+		// An explicit retry must report a still-blocked partial removal,
+		// even though automatic cleanup only logged that failure.
+		if err := removeMoveBackup(folder + ".partial"); err != nil {
+			return nil, err
+		}
+		return nil, removeMoveBackup(folder)
 	}
 	if action != "off" && !move.On {
 		return nil, errors.New("unknown page-store action")
@@ -211,8 +262,15 @@ func (s *Server) prepareMove(ctx context.Context, root, exe, core, action string
 		return nil, nil
 	}
 
-	// Rollback depends on pages.db only for acknowledged text still waiting
-	// there. Never create a replacement to satisfy a write-back.
+	retainedError := func(err error) error {
+		var keyErr *pagestore.KeyError
+		if prev.PageStore != 0 || len(pending) > 0 || prev.needsRecoveryCopy() || errors.As(err, &keyErr) {
+			return err
+		}
+		return fmt.Errorf("%w. If pages.db is damaged, with Colab stopped and the page store off, move pages.db and its -wal and -shm files together to a private folder, then retry page-store on", err)
+	}
+	// Never create a replacement to satisfy a write-back. When no text is
+	// pending, off checks the signed pages before opening any recovery copy.
 	exists := false
 	if move.On || len(pending) > 0 {
 		_, err = os.Lstat(filepath.Join(root, "colab", pagestore.DatabaseName))
@@ -225,7 +283,7 @@ func (s *Server) prepareMove(ctx context.Context, root, exe, core, action string
 		}
 		if exists {
 			if err = s.openForMove(ctx, root, pending); err != nil {
-				return nil, err
+				return nil, retainedError(err)
 			}
 		}
 	}
@@ -238,8 +296,8 @@ func (s *Server) prepareMove(ctx context.Context, root, exe, core, action string
 		move.BackupMS = uint64(time.Now().UnixMilli())
 		folder := backupFolder(root, move.BackupMS)
 		if backup, err = writeBackup(ctx, root, exe, core, folder, s.copyStores, true, progress); err != nil {
-			if exists && prev.PageStore == 0 && len(pending) == 0 && (errors.Is(err, pagestore.ErrSealed) || errors.Is(err, pageowner.ErrDiffers)) {
-				return nil, fmt.Errorf("%w: %w. With Colab stopped and the page store off, move the damaged pages.db and its -wal and -shm files together to a private folder, then retry page-store on", ErrBackup, err)
+			if exists && (errors.Is(err, pagestore.ErrSealed) || errors.Is(err, pageowner.ErrDiffers)) {
+				err = retainedError(err)
 			}
 			return nil, fmt.Errorf("%w: %w", ErrBackup, err)
 		}
@@ -257,7 +315,9 @@ func (s *Server) prepareMove(ctx context.Context, root, exe, core, action string
 			return nil, err
 		}
 		if !move.Check.Ready {
-			return nil, &PageCheckError{move.Check}
+			if err := s.checkRecoveryCopies(ctx, root, move.Check); err != nil {
+				return nil, err
+			}
 		}
 		return move, nil
 	}
@@ -290,6 +350,32 @@ func (s *Server) prepareMove(ctx context.Context, root, exe, core, action string
 		return nil, errors.New("the space changed during verification")
 	}
 	return move, nil
+}
+
+// Never turn a missing signed page into a successful verification. Keep the
+// block store for recovery, but only after proving each affected copy opens.
+func (s *Server) checkRecoveryCopies(ctx context.Context, root string, check *PageCheck) error {
+	left, err := s.owner.Store.Unwritten(ctx)
+	if err != nil {
+		return err
+	}
+	if len(left) != 0 || len(check.failed) == 0 {
+		return &PageCheckError{check}
+	}
+	if s.owner.Pages == nil {
+		if _, err = os.Lstat(filepath.Join(root, "colab", pagestore.DatabaseName)); err == nil {
+			err = s.openForMove(ctx, root, nil)
+		}
+		if err != nil {
+			return fmt.Errorf("page %s cannot be read from either store: %w", check.failed[0], err)
+		}
+	}
+	for _, id := range check.failed {
+		if err := s.owner.Pages.CheckCopy(ctx, id); err != nil {
+			return fmt.Errorf("page %s cannot be read from either store: %w", id, err)
+		}
+	}
+	return nil
 }
 
 func (s *Server) openForMove(ctx context.Context, root string, pending []string) error {

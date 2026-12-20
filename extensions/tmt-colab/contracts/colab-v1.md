@@ -2014,19 +2014,23 @@ again after the command returns.
   Earlier texts start at import. HTML and shell pages, discussions, Chat, answers, labels, work and attachment
   records stay in the writable `space.db`. A previous new-pages-only trial keeps its scope until this command.
 - **Off** checks `unwritten_pages` and drains outstanding edits before verifying the signed pages in
-  `space.db`, including pages created since the switch. Without pending edits it needs neither the backup,
-  `pages.db` nor its key. With pending edits it refuses if the only copy cannot be read or written back.
+  `space.db`, including pages created since the switch. It refuses if pending edits cannot be written back.
+  With no pending edits and a complete signed source it needs neither the backup, `pages.db` nor its key.
+  For each failed signed read, it must open the saved block page in `pages.db` or refuse and name that page.
+  The local answer lists these recovery copies in `recoveryPages`. They do not repair signed data or bypass
+  normal read checks. The receipt has `ready:false`, no content hash and no page IDs in this case.
   Earlier texts and removed blocks require a readable page store. Seven days after its last use, Colab
-  removes `pages.db` unless a page waits or differed. Switching on within that time refreshes the retained
-  pages from the signed source and keeps their earlier texts. The key file is never removed.
+  removes `pages.db` unless a page waits, differed or needs a recovery copy. Switching on within that time
+  refreshes the retained pages from the signed source and keeps their earlier texts. The key file stays.
 - **Publication** replaces `settings.json` once, with `pageStore` set to the activation time in milliseconds
   or absent when off. The same write records `pageMove`, including the page count and SHA-256 content hash.
   Before that write a failure or crash leaves the previous route in effect. A failed page check names the
   page locally. Retrying reuses completed pages. Repeating a completed, healthy switch changes nothing.
 - **Recovery copy** lives in a private folder under `colab`. Settings show its path and removal date.
   Cleanup removes it after seven days from verification. `remove-backup` removes it earlier.
-  The switch marks its temporary folder before copying any keys. After interruption the next start
-  or switch removes marked partial backups under the exclusive serve lock.
+  The switch marks its temporary folder before copying any keys. Removal returns the folder to its
+  partial name and deletes the mark last. Startup and hourly cleanup retry marked partial backups under
+  the exclusive serve lock. Cleanup failures are logged and do not prevent startup.
 - **It stops by itself** when a page is not the same in both files, when a stored row does not open, or when typed
   text cannot be written back because the page is full or would differ. From then on no new page comes in.
   Every other page is compared once, right away. Pages that differ are answered from `space.db`, text that waits

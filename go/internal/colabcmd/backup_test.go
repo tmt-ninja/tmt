@@ -3,6 +3,7 @@ package colabcmd
 import (
 	"bytes"
 	"compress/gzip"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
@@ -20,6 +21,41 @@ func decoded(t *testing.T, raw []byte) (out object) {
 		t.Fatalf("%v: %s", err, raw)
 	}
 	return out
+}
+
+func TestOffReportsRecoveryPagesOnlyToTheLocalCaller(t *testing.T) {
+	was := pageowner.ForTests
+	pageowner.ForTests = nil
+	t.Cleanup(func() { pageowner.ForTests = was })
+	c, run := testLocalCommand(t)
+	id := run("page", "create", "--title", "Keep this page", "--no-open")["pageId"].(string)
+	run("block", "insert", id, "--type", "paragraph", "--text", "Keep these words")
+	out := c.out.(*bytes.Buffer)
+	set := func(action string) object {
+		t.Helper()
+		out.Reset()
+		if err := c.settings(t.Context(), []string{"page-store", action}); err != nil {
+			t.Fatal(err)
+		}
+		return decoded(t, out.Bytes())
+	}
+	set("on")
+	db, err := sql.Open("sqlite", filepath.Join(c.root, "colab", "space.db")+"?mode=rw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.ExecContext(t.Context(), "UPDATE receipts SET payload=zeroblob(length(payload)) WHERE page=? AND payload IS NOT NULL", id)
+	if err = errors.Join(err, db.Close()); err != nil {
+		t.Fatal(err)
+	}
+	off := set("off")
+	ids, _ := off["recoveryPages"].([]any)
+	if len(ids) != 1 || ids[0] != id || off["pageStore"].(object)["state"] != "off" || !strings.Contains(off["warning"].(string), "Keep pages.db") {
+		t.Fatal(off)
+	}
+	if dry := set("dry-run"); dry["ready"] != false || strings.Contains(out.String(), id) || bytes.Contains(readSettings(c.root), []byte(id)) {
+		t.Fatal("expected an incomplete check without page IDs", dry)
+	}
 }
 
 func TestBackupAndPageStoreCommands(t *testing.T) {

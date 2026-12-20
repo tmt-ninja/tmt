@@ -28,6 +28,7 @@ func (c *command) settings(ctx context.Context, args []string) error {
 	}
 	var key string
 	var value any
+	var retained []string
 	if len(args) != 0 {
 		if len(args) != 2 {
 			return invalid
@@ -46,7 +47,9 @@ func (c *command) settings(ctx context.Context, args []string) error {
 			if args[1] != "on" && args[1] != "off" && args[1] != "remove-backup" {
 				return invalid
 			}
-			if err := serve.SwitchPages(ctx, c.root, c.exe, c.core, args[1]); err != nil {
+			var err error
+			retained, err = serve.SwitchPages(ctx, c.root, c.exe, c.core, args[1])
+			if err != nil {
 				return err
 			}
 		case "page-expiry":
@@ -121,7 +124,10 @@ func (c *command) settings(ctx context.Context, args []string) error {
 	}
 	if len(args) == 2 && args[0] == "page-store" {
 		out["next"] = "Start Colab with tmt colab serve."
-		if args[1] == "off" {
+		if len(retained) > 0 {
+			out["recoveryPages"] = retained
+			out["warning"] = "These pages failed verification in space.db. Keep pages.db and its key for recovery. Automatic removal of pages.db is disabled."
+		} else if args[1] == "off" {
 			out["warning"] = "Earlier texts and removed blocks cannot be restored if pages.db or its key is unavailable."
 		}
 	}

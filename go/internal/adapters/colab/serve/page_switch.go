@@ -54,6 +54,7 @@ type PageStoreState struct {
 
 type pageSwitch struct {
 	moved          bool
+	keep           bool // a failed signed read left a recovery copy in pages.db
 	checkedBackups time.Time
 	root           string
 	since          uint64
@@ -105,6 +106,10 @@ func (s *Server) noteState(ctx context.Context, change func(*PageStoreState)) {
 type switchSettings struct {
 	PageStore uint64    `json:"pageStore"`
 	Move      *PageMove `json:"pageMove"`
+}
+
+func (s switchSettings) needsRecoveryCopy() bool {
+	return s.Move != nil && !s.Move.On && (s.Move.Check == nil || !s.Move.Check.Ready)
 }
 
 func readSwitch(root string) (switchSettings, error) {
@@ -257,7 +262,7 @@ func (s *Server) noteUse(ctx context.Context, now time.Time) {
 // endPageStore removes the file of a page store that has been off for a while.
 // space.db has all of its content. What differed is kept for the owner to see.
 func (s *Server) endPageStore(ctx context.Context, now time.Time) {
-	if s.switched.root == "" || s.switched.since > 0 {
+	if s.switched.root == "" || s.switched.since > 0 || s.switched.keep {
 		return
 	}
 	path := filepath.Join(s.switched.root, "colab", pagestore.DatabaseName)

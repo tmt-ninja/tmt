@@ -32,7 +32,7 @@ func countPage(counts map[string]pageCounts, kind string, archived bool) {
 
 // PageCheck is safe to share. No titles, paths, IDs, raw errors or page data.
 type PageCheck struct {
-	first       string
+	failed      []string
 	revisions   string
 	Pages       int                   `json:"pages"`
 	Kinds       map[string]pageCounts `json:"kinds"`
@@ -53,7 +53,10 @@ func (r *PageCheck) sameContent(other *PageCheck) bool {
 type PageCheckError struct{ Report *PageCheck }
 
 func (e *PageCheckError) Error() string {
-	return fmt.Sprintf("page %s cannot be verified: %v", e.Report.first, e.Report.Failures)
+	if len(e.Report.failed) == 0 {
+		return "the space still has pending write-back"
+	}
+	return fmt.Sprintf("page %s cannot be verified: %v", e.Report.failed[0], e.Report.Failures)
 }
 
 // CheckPages never calls ReadLocal, which may settle pending typing by
@@ -136,9 +139,7 @@ func inspectPages(ctx context.Context, o *page.Owner, destination *pageowner.Set
 			reason = "pending-write-back"
 		}
 		if reason != "" {
-			if report.first == "" {
-				report.first = p.ID
-			}
+			report.failed = append(report.failed, p.ID)
 			if destination != nil {
 				return nil, fmt.Errorf("page %s failed verification (%s)", p.ID, reason)
 			}

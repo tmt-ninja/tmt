@@ -181,6 +181,21 @@ func (s *Set) Import(ctx context.Context, id string, c Content, at time.Time) (o
 	return got, len(versions), nil
 }
 
+// CheckCopy opens a retained block page during offline rollback without
+// following, repairing or creating it from a failed signed read.
+func (s *Set) CheckCopy(ctx context.Context, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, err := open(ctx, s.store, s.space, s.gateOf(id), id)
+	if err != nil {
+		return err
+	}
+	if p.now.Meta["pageType"] != "blocks" {
+		return ErrInvalid
+	}
+	return nil
+}
+
 // stop leaves a page to space.db until the next start.
 func (s *Set) stop(id string, err error) {
 	s.stopped[id] = true

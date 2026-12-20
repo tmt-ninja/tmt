@@ -1,10 +1,12 @@
 package serve
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
+	"log"
 	"math/rand/v2"
 	"os"
 	"os/exec"
@@ -24,7 +26,8 @@ import (
 func (w *switchSpace) switchTo(action string) *PageMove {
 	w.t.Helper()
 	w.stop()
-	must(w.t, SwitchPages(w.t.Context(), w.root, w.exe, "/nonexistent", action))
+	_, err := SwitchPages(w.t.Context(), w.root, w.exe, "/nonexistent", action)
+	must(w.t, err)
 	settings, err := readSwitch(w.root)
 	must(w.t, err)
 	if settings.Move == nil || !settings.Move.Check.Ready || settings.Move.On != (settings.PageStore > 0) {
@@ -47,7 +50,7 @@ func TestWholeSpaceSwitch(t *testing.T) {
 	_, _, err = w.s.owner.Commit(t.Context(), pub)
 	must(t, err)
 	must(t, w.s.owner.Create(t.Context(), id(3), w.s.local, object{"html": "legacy", "meta": object{"title": "Old"}}))
-	if err := SwitchPages(t.Context(), w.root, w.exe, "", "on"); !errors.Is(err, colabstore.ErrAlreadyServing) {
+	if _, err := SwitchPages(t.Context(), w.root, w.exe, "", "on"); !errors.Is(err, colabstore.ErrAlreadyServing) {
 		t.Fatal("switched under another owner", err)
 	}
 	first := w.switchTo("on")
@@ -177,9 +180,9 @@ func TestOffWithCompleteSpaceDoesNotNeedThePageStore(t *testing.T) {
 			if w.s.owner.Pages != nil || damage == "missing" && w.file("pages.db") {
 				t.Fatal("rollback reopened or replaced pages.db")
 			}
-			if damage == "row" {
+			if damage == "row" || damage == "database" {
 				w.stop()
-				err := SwitchPages(t.Context(), w.root, w.exe, "", "on")
+				_, err := SwitchPages(t.Context(), w.root, w.exe, "", "on")
 				if err == nil || !strings.Contains(err.Error(), "private folder") {
 					t.Fatal("missing recovery instructions for a damaged retained copy", err)
 				}
@@ -228,7 +231,7 @@ func TestOffDrainsAcknowledgedTypingWithoutABackup(t *testing.T) {
 	must(t, err)
 	for _, file := range []string{filepath.Join(root, "colab", "pages.db"), key.Path} {
 		must(t, os.Rename(file, file+".away"))
-		if err := SwitchPages(t.Context(), root, exe, "", "off"); err == nil {
+		if _, err := SwitchPages(t.Context(), root, exe, "", "off"); err == nil {
 			t.Fatal("rolled back without the only copy of acknowledged typing")
 		}
 		if s, err := openOwner(t.Context(), root, exe, false); err == nil {
@@ -242,9 +245,68 @@ func TestOffDrainsAcknowledgedTypingWithoutABackup(t *testing.T) {
 		}
 		must(t, os.Rename(file+".away", file))
 	}
-	must(t, SwitchPages(t.Context(), root, exe, "", "off"))
+	_, err = SwitchPages(t.Context(), root, exe, "", "off")
+	must(t, err)
 	if formatOf(t, root) != colabstore.SchemaVersion || f.reads(t, root) != "Keep this. Start." {
 		t.Fatal("lost acknowledged text")
+	}
+}
+
+func TestOffKeepsTheReadableCopyOfEachFailedPage(t *testing.T) {
+	for _, both := range []bool{false, true} {
+		t.Run(fmt.Sprintf("bothDamaged=%t", both), func(t *testing.T) {
+			w := newSwitchSpace(t)
+			space := w.s.Space()
+			w.page(1)
+			w.page(2)
+			w.page(3)
+			on := w.switchTo("on")
+			damage := func(file, query string, n int) {
+				t.Helper()
+				db, err := sql.Open("sqlite", filepath.Join(w.root, "colab", file)+"?mode=rw")
+				must(t, err)
+				_, err = db.ExecContext(t.Context(), query, id(n))
+				must(t, errors.Join(err, db.Close()))
+			}
+			for _, n := range []int{2, 3} {
+				damage("space.db", "UPDATE receipts SET payload=zeroblob(length(payload)) WHERE page=? AND payload IS NOT NULL", n)
+			}
+			if both {
+				damage("pages.db", "UPDATE parts SET value=zeroblob(32) WHERE page=?", 3)
+			}
+			ids, moveErr := SwitchPages(t.Context(), w.root, w.exe, "", "off")
+			state, err := readSwitch(w.root)
+			must(t, err)
+			if both {
+				if moveErr == nil || !strings.Contains(moveErr.Error(), id(3)) || state.PageStore != on.AtMS {
+					t.Fatal("missing copy did not block rollback at the right page", state, moveErr)
+				}
+				return
+			}
+			must(t, moveErr)
+			if len(ids) != 2 || ids[0] != id(2) || ids[1] != id(3) || state.PageStore != 0 || state.Move.Check.Ready || state.Move.Check.ContentHash != "" {
+				t.Fatal("missing recovery IDs or false verification", ids, state.Move.Check)
+			}
+			if strings.Contains(string(wire(t, state.Move)), id(2)) {
+				t.Fatal("local recovery IDs leaked to settings")
+			}
+			w.restart()
+			w.read(1)
+			w.s.tendPages(t.Context(), time.Now().Add(2*keptAfterOff))
+			w.restart()
+			w.s.tendPages(t.Context(), time.Now().Add(4*keptAfterOff))
+			w.stop()
+			store, _, err := openPages(t.Context(), w.root, space)
+			must(t, err)
+			defer store.Close()
+			for _, n := range []int{2, 3} {
+				saved, err := store.Load(t.Context(), id(n))
+				must(t, err)
+				if !bytes.Contains(saved.Parts[id(500+n)], []byte(fmt.Sprint("Words ", n))) {
+					t.Fatal("lost the only readable block copy", n)
+				}
+			}
+		})
 	}
 }
 
@@ -257,7 +319,7 @@ func TestMoveRefusesCorruptSource(t *testing.T) {
 	must(t, err)
 	_, err = db.ExecContext(t.Context(), "UPDATE receipts SET payload=zeroblob(length(payload)) WHERE page=? AND payload IS NOT NULL", id(2))
 	must(t, errors.Join(err, db.Close()))
-	err = SwitchPages(t.Context(), w.root, w.exe, "", "on")
+	_, err = SwitchPages(t.Context(), w.root, w.exe, "", "on")
 	var failed *PageCheckError
 	if !errors.As(err, &failed) || failed.Report.Ready || !strings.Contains(err.Error(), id(2)) || w.file("pages.db") || w.file("settings.json") {
 		t.Fatal("a failed backup must name the page and leave the switch off", err)
@@ -271,7 +333,7 @@ func TestMoveRefusesCorruptSource(t *testing.T) {
 func moveUntilKilled(root, action, point string) int {
 	exe, err := os.Executable()
 	if err == nil {
-		err = switchPages(context.Background(), root, exe, "", action, func(n int) {
+		_, err = switchPages(context.Background(), root, exe, "", action, func(n int) {
 			if strconv.Itoa(n) == point {
 				fmt.Print("!")
 				var b [1]byte
@@ -305,6 +367,54 @@ func (w *switchSpace) killMove(action string, point int) {
 	if n != 1 || signal[0] != '!' || readErr != nil || killed != nil || waited == nil || ctx.Err() != nil {
 		t.Fatalf("move %s at %d: %v %v %v", action, point, readErr, killed, waited)
 	}
+}
+
+func TestBackupRemovalResumesAfterAnErrorWithoutBlockingStartup(t *testing.T) {
+	w := newSwitchSpace(t)
+	w.page(1)
+	move := w.switchTo("on")
+	folder, _ := move.Backup(w.root)
+	if folder == "" {
+		t.Fatal("no backup")
+	}
+	// Interrupt removal after the first entry, while owner.key still exists.
+	must(t, os.WriteFile(filepath.Join(folder, "a"), nil, 0600))
+	must(t, os.Chmod(filepath.Join(folder, "colab"), 0500))
+	if _, err := SwitchPages(t.Context(), w.root, w.exe, "", "remove-backup"); !errors.Is(err, os.ErrPermission) {
+		t.Fatal("explicit removal should report the failure", err)
+	}
+	if path, _ := move.Backup(w.root); path != "" {
+		t.Fatal("still advertising an incomplete backup")
+	}
+	if _, err := SwitchPages(t.Context(), w.root, w.exe, "", "remove-backup"); !errors.Is(err, os.ErrPermission) {
+		t.Fatal("retry lost the error for the partial copy", err)
+	}
+	folder += ".partial"
+	contents := filepath.Join(folder, "colab")
+	defer os.Chmod(contents, 0700)
+	var warning bytes.Buffer
+	func() {
+		defer log.SetOutput(log.Writer())
+		log.SetOutput(&warning)
+		w.restart()
+	}()
+	w.read(1)
+	if !strings.Contains(warning.String(), "could not clean up page-store backups") {
+		t.Fatalf("missing cleanup warning: %s", warning.String())
+	}
+	if _, err := os.Stat(filepath.Join(folder, "a")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("did not exercise a partial removal", err)
+	}
+	for _, file := range []string{filepath.Join(folder, backupMark), filepath.Join(contents, "owner.key")} {
+		_, err := os.Stat(file)
+		must(t, err)
+	}
+	must(t, os.Chmod(contents, 0700))
+	w.restart()
+	if _, err := os.Stat(folder); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("did not finish removing the backup", err)
+	}
+	w.read(1)
 }
 
 func TestMoveRecoversAPartialBackupWithAKey(t *testing.T) {

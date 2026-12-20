@@ -46,7 +46,7 @@ func (s *Server) startPages(ctx context.Context, root string, copy ...opening) e
 	}
 	// The exclusive serve lock means no automatic backup is in progress.
 	if err := expireMoveBackups(root, time.Now()); err != nil {
-		return fmt.Errorf("clean up page-store backups: %w", err)
+		log.Printf("colab: could not clean up page-store backups: %v", err)
 	}
 	if len(copy) > 0 {
 		return nil
@@ -67,6 +67,7 @@ func (s *Server) startPages(ctx context.Context, root string, copy ...opening) e
 			settings = switchSettings{}
 		}
 		s.switched.moved = settings.Move != nil && settings.Move.On && settings.Move.AtMS == settings.PageStore
+		s.switched.keep = settings.needsRecoveryCopy()
 		since, report = settings.PageStore, s.pageProblem
 	}
 	s.switched.since = since
