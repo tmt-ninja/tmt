@@ -21,6 +21,7 @@ import (
 // PageMove is the verification receipt published with the setting. The
 // backup's name is derived locally, never taken from a caller or a report.
 type PageMove struct {
+	rollback *RollbackReport
 	On       bool       `json:"on"`
 	AtMS     uint64     `json:"atMs"`
 	BackupMS uint64     `json:"backupMs,omitempty"`
@@ -153,14 +154,20 @@ func clearBackup(folder string) error {
 	return syncFolder(filepath.Dir(folder))
 }
 
+// RollbackReport names failed signed reads only for the local owner. A page
+// absent from the block store has no recovery copy to verify there.
+type RollbackReport struct {
+	RecoveryPages   []string
+	UnreadablePages []string
+}
+
 // SwitchPages is an offline operation. Until the final settings publication,
-// the previous route stays authoritative even if the process dies. Only the
-// local caller receives the IDs of pages that need the retained block copy.
-func SwitchPages(ctx context.Context, root, exe, core, action string) ([]string, error) {
+// the previous route stays authoritative even if the process dies.
+func SwitchPages(ctx context.Context, root, exe, core, action string) (*RollbackReport, error) {
 	return switchPages(ctx, root, exe, core, action, nil)
 }
 
-func switchPages(ctx context.Context, root, exe, core, action string, progress func(int)) (_ []string, err error) {
+func switchPages(ctx context.Context, root, exe, core, action string, progress func(int)) (_ *RollbackReport, err error) {
 	if _, err = os.Lstat(filepath.Join(root, "colab", "owner.key")); errors.Is(err, os.ErrNotExist) {
 		return nil, errors.New("there are no Colab pages here yet; run tmt colab serve once, then turn it on")
 	} else if err != nil {
@@ -182,7 +189,7 @@ func switchPages(ctx context.Context, root, exe, core, action string, progress f
 	if err = move.publish(ctx, root, progress); err != nil {
 		return nil, err
 	}
-	return move.Check.failed, nil
+	return move.rollback, nil
 }
 
 func (move *PageMove) publish(ctx context.Context, root string, progress func(int)) error {
@@ -315,7 +322,7 @@ func (s *Server) prepareMove(ctx context.Context, root, exe, core, action string
 			return nil, err
 		}
 		if !move.Check.Ready {
-			if err := s.checkRecoveryCopies(ctx, root, move.Check); err != nil {
+			if move.rollback, err = s.checkRecoveryCopies(ctx, root, move.Check); err != nil {
 				return nil, err
 			}
 		}
@@ -352,30 +359,41 @@ func (s *Server) prepareMove(ctx context.Context, root, exe, core, action string
 	return move, nil
 }
 
-// Never turn a missing signed page into a successful verification. Keep the
-// block store for recovery, but only after proving each affected copy opens.
-func (s *Server) checkRecoveryCopies(ctx context.Context, root string, check *PageCheck) error {
+// Only a page held by pages.db needs a readable copy there to roll back.
+// Absence is distinct from a damaged row or a database we cannot open.
+func (s *Server) checkRecoveryCopies(ctx context.Context, root string, check *PageCheck) (*RollbackReport, error) {
 	left, err := s.owner.Store.Unwritten(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if len(left) != 0 || len(check.failed) == 0 {
-		return &PageCheckError{check}
+		return nil, &PageCheckError{check}
 	}
 	if s.owner.Pages == nil {
-		if _, err = os.Lstat(filepath.Join(root, "colab", pagestore.DatabaseName)); err == nil {
+		_, err = os.Lstat(filepath.Join(root, "colab", pagestore.DatabaseName))
+		if errors.Is(err, os.ErrNotExist) {
+			return &RollbackReport{UnreadablePages: check.failed}, nil
+		}
+		if err == nil {
 			err = s.openForMove(ctx, root, nil)
 		}
 		if err != nil {
-			return fmt.Errorf("page %s cannot be read from either store: %w", check.failed[0], err)
+			return nil, fmt.Errorf("cannot check pages.db for page %s: %w", check.failed[0], err)
 		}
 	}
+	report := &RollbackReport{}
 	for _, id := range check.failed {
-		if err := s.owner.Pages.CheckCopy(ctx, id); err != nil {
-			return fmt.Errorf("page %s cannot be read from either store: %w", id, err)
+		err := s.owner.Pages.CheckCopy(ctx, id)
+		switch {
+		case errors.Is(err, pagestore.ErrNoPage):
+			report.UnreadablePages = append(report.UnreadablePages, id)
+		case err != nil:
+			return nil, fmt.Errorf("page %s cannot be read from either store: %w", id, err)
+		default:
+			report.RecoveryPages = append(report.RecoveryPages, id)
 		}
 	}
-	return nil
+	return report, nil
 }
 
 func (s *Server) openForMove(ctx context.Context, root string, pending []string) error {

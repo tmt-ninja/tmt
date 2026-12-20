@@ -28,7 +28,7 @@ func (c *command) settings(ctx context.Context, args []string) error {
 	}
 	var key string
 	var value any
-	var retained []string
+	var rollback *serve.RollbackReport
 	if len(args) != 0 {
 		if len(args) != 2 {
 			return invalid
@@ -48,7 +48,7 @@ func (c *command) settings(ctx context.Context, args []string) error {
 				return invalid
 			}
 			var err error
-			retained, err = serve.SwitchPages(ctx, c.root, c.exe, c.core, args[1])
+			rollback, err = serve.SwitchPages(ctx, c.root, c.exe, c.core, args[1])
 			if err != nil {
 				return err
 			}
@@ -124,9 +124,17 @@ func (c *command) settings(ctx context.Context, args []string) error {
 	}
 	if len(args) == 2 && args[0] == "page-store" {
 		out["next"] = "Start Colab with tmt colab serve."
-		if len(retained) > 0 {
-			out["recoveryPages"] = retained
-			out["warning"] = "These pages failed verification in space.db. Keep pages.db and its key for recovery. Automatic removal of pages.db is disabled."
+		if rollback != nil {
+			warning := "Some pages failed verification in space.db."
+			if len(rollback.RecoveryPages) > 0 {
+				out["recoveryPages"] = rollback.RecoveryPages
+				warning += " For pages listed in recoveryPages, the only readable block copies are in pages.db. Keep pages.db and its key for recovery."
+			}
+			if len(rollback.UnreadablePages) > 0 {
+				out["unreadablePages"] = rollback.UnreadablePages
+				warning += " The pages listed in unreadablePages have no copy in pages.db and remain unchanged in space.db."
+			}
+			out["warning"] = warning + " Automatic removal of pages.db is disabled."
 		} else if args[1] == "off" {
 			out["warning"] = "Earlier texts and removed blocks cannot be restored if pages.db or its key is unavailable."
 		}

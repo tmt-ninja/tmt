@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -252,6 +253,48 @@ func TestOffDrainsAcknowledgedTypingWithoutABackup(t *testing.T) {
 	}
 }
 
+func TestOffReportsUnreadablePagesOutsideTheStore(t *testing.T) {
+	for _, scenario := range []string{"HTML", "missing database"} {
+		t.Run(scenario, func(t *testing.T) {
+			w := newSwitchSpace(t)
+			w.page(1)
+			if scenario == "HTML" {
+				must(t, w.s.owner.Create(t.Context(), id(2), w.s.local, object{"html": "legacy", "meta": object{"title": "Old"}}))
+			} else {
+				w.page(2)
+			}
+			w.switchTo("on")
+			if scenario == "missing database" {
+				file := filepath.Join(w.root, "colab", "pages.db")
+				must(t, os.Rename(file, file+".away"))
+			}
+			db, err := sql.Open("sqlite", filepath.Join(w.root, "colab", "space.db")+"?mode=rw")
+			must(t, err)
+			_, err = db.ExecContext(t.Context(), "UPDATE receipts SET payload=zeroblob(length(payload)) WHERE page=? AND payload IS NOT NULL", id(2))
+			must(t, errors.Join(err, db.Close()))
+
+			report, err := SwitchPages(t.Context(), w.root, w.exe, "", "off")
+			must(t, err)
+			if report == nil || len(report.RecoveryPages) != 0 || !slices.Equal(report.UnreadablePages, []string{id(2)}) {
+				t.Fatal("wrong local report", report)
+			}
+			state, err := readSwitch(w.root)
+			must(t, err)
+			if state.PageStore != 0 || !state.needsRecoveryCopy() || state.Move.Check.Ready || state.Move.Check.ContentHash != "" || strings.Contains(string(wire(t, state.Move)), id(2)) {
+				t.Fatal("incorrect rollback receipt", state.Move)
+			}
+			w.restart()
+			w.read(1)
+			if _, err = w.s.owner.Read(t.Context(), id(2)); !errors.Is(err, colabstore.ErrInvalid) {
+				t.Fatal("rollback changed an unreadable page", err)
+			}
+			if w.s.owner.Pages != nil || w.file("pages.db") != (scenario == "HTML") {
+				t.Fatal("rollback reopened, removed or created the store")
+			}
+		})
+	}
+}
+
 func TestOffKeepsTheReadableCopyOfEachFailedPage(t *testing.T) {
 	for _, both := range []bool{false, true} {
 		t.Run(fmt.Sprintf("bothDamaged=%t", both), func(t *testing.T) {
@@ -274,7 +317,7 @@ func TestOffKeepsTheReadableCopyOfEachFailedPage(t *testing.T) {
 			if both {
 				damage("pages.db", "UPDATE parts SET value=zeroblob(32) WHERE page=?", 3)
 			}
-			ids, moveErr := SwitchPages(t.Context(), w.root, w.exe, "", "off")
+			report, moveErr := SwitchPages(t.Context(), w.root, w.exe, "", "off")
 			state, err := readSwitch(w.root)
 			must(t, err)
 			if both {
@@ -284,8 +327,11 @@ func TestOffKeepsTheReadableCopyOfEachFailedPage(t *testing.T) {
 				return
 			}
 			must(t, moveErr)
-			if len(ids) != 2 || ids[0] != id(2) || ids[1] != id(3) || state.PageStore != 0 || state.Move.Check.Ready || state.Move.Check.ContentHash != "" {
-				t.Fatal("missing recovery IDs or false verification", ids, state.Move.Check)
+			if report == nil || len(report.UnreadablePages) != 0 || !slices.Equal(report.RecoveryPages, []string{id(2), id(3)}) {
+				t.Fatal("wrong recovery IDs", report)
+			}
+			if state.PageStore != 0 || state.Move.Check.Ready || state.Move.Check.ContentHash != "" {
+				t.Fatal("false verification", state.Move.Check)
 			}
 			if strings.Contains(string(wire(t, state.Move)), id(2)) {
 				t.Fatal("local recovery IDs leaked to settings")

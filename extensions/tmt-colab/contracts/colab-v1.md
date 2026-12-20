@@ -2016,14 +2016,18 @@ again after the command returns.
 - **Off** checks `unwritten_pages` and drains outstanding edits before verifying the signed pages in
   `space.db`, including pages created since the switch. It refuses if pending edits cannot be written back.
   With no pending edits and a complete signed source it needs neither the backup, `pages.db` nor its key.
-  For each failed signed read, it must open the saved block page in `pages.db` or refuse and name that page.
-  The local answer lists these recovery copies in `recoveryPages`. They do not repair signed data or bypass
-  normal read checks. The receipt has `ready:false`, no content hash and no page IDs in this case.
+  If a signed read fails and `pages.db` holds that page, rollback must open the saved block copy or refuse
+  and name the page. The local answer lists pages whose only readable blocks are in `pages.db` under
+  `recoveryPages`. A failed read with no stored row (including HTML pages or a missing `pages.db`) goes
+  in `unreadablePages` and does not block rollback. Those pages stay unchanged in `space.db`.
+  Neither list bypasses signed reads. Any failed read leaves the receipt with `ready:false`, no content hash
+  and no page IDs. Colab keeps `pages.db` while that receipt is incomplete.
   Earlier texts and removed blocks require a readable page store. Seven days after its last use, Colab
-  removes `pages.db` unless a page waits, differed or needs a recovery copy. Switching on within that time
+  removes `pages.db` unless a page waits, differed or the receipt is incomplete. Switching on within that time
   refreshes the retained pages from the signed source and keeps their earlier texts. The key file stays.
 - **Publication** replaces `settings.json` once, with `pageStore` set to the activation time in milliseconds
-  or absent when off. The same write records `pageMove`, including the page count and SHA-256 content hash.
+  or absent when off. The same write records `pageMove`, including the page count and, for a complete
+  check, the SHA-256 content hash.
   Before that write a failure or crash leaves the previous route in effect. A failed page check names the
   page locally. Retrying reuses completed pages. Repeating a completed, healthy switch changes nothing.
 - **Recovery copy** lives in a private folder under `colab`. Settings show its path and removal date.

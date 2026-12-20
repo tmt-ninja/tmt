@@ -30,6 +30,7 @@ func TestOffReportsRecoveryPagesOnlyToTheLocalCaller(t *testing.T) {
 	c, run := testLocalCommand(t)
 	id := run("page", "create", "--title", "Keep this page", "--no-open")["pageId"].(string)
 	run("block", "insert", id, "--type", "paragraph", "--text", "Keep these words")
+	dashboard := run("dashboard", "create", "--title", "Never moved")["pageId"].(string)
 	out := c.out.(*bytes.Buffer)
 	set := func(action string) object {
 		t.Helper()
@@ -44,17 +45,25 @@ func TestOffReportsRecoveryPagesOnlyToTheLocalCaller(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = db.ExecContext(t.Context(), "UPDATE receipts SET payload=zeroblob(length(payload)) WHERE page=? AND payload IS NOT NULL", id)
+	_, err = db.ExecContext(t.Context(), "UPDATE receipts SET payload=zeroblob(length(payload)) WHERE page IN (?,?) AND payload IS NOT NULL", id, dashboard)
 	if err = errors.Join(err, db.Close()); err != nil {
 		t.Fatal(err)
 	}
 	off := set("off")
 	ids, _ := off["recoveryPages"].([]any)
-	if len(ids) != 1 || ids[0] != id || off["pageStore"].(object)["state"] != "off" || !strings.Contains(off["warning"].(string), "Keep pages.db") {
+	unreadable, _ := off["unreadablePages"].([]any)
+	if len(ids) != 1 || ids[0] != id || len(unreadable) != 1 || unreadable[0] != dashboard || off["pageStore"].(object)["state"] != "off" {
 		t.Fatal(off)
 	}
-	if dry := set("dry-run"); dry["ready"] != false || strings.Contains(out.String(), id) || bytes.Contains(readSettings(c.root), []byte(id)) {
-		t.Fatal("expected an incomplete check without page IDs", dry)
+	warning := off["warning"].(string)
+	if !strings.Contains(warning, "only readable block copies") || !strings.Contains(warning, "Keep pages.db") || !strings.Contains(warning, "no copy in pages.db") {
+		t.Fatal(warning)
+	}
+	dry := set("dry-run")
+	for _, page := range []string{id, dashboard} {
+		if dry["ready"] != false || strings.Contains(out.String(), page) || bytes.Contains(readSettings(c.root), []byte(page)) {
+			t.Fatal("expected an incomplete check without page IDs", dry)
+		}
 	}
 }
 
