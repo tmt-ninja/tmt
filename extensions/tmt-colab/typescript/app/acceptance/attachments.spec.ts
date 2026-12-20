@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { expect, test, type Page, type Response } from '@playwright/test';
+import { expect, test, type Page, type Request, type Response } from '@playwright/test';
 import { observeTabStates, openReaderLink, pairBrowser, startDoor } from './harness/browser.js';
 import {
   attachLiveState,
@@ -20,6 +20,11 @@ import {
   run,
   selectInRenderer,
 } from './harness/ask.js';
+import {
+  attachmentReadReport,
+  type MessageMint,
+  type ObjectRead,
+} from './harness/delivery-diagnostic.js';
 import { captureResponsive } from './harness/captures.js';
 import { until } from './harness/process.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
@@ -128,7 +133,10 @@ test('files attached in Chat reach a second paired device, preview and download 
     const door = await startDoor(world, await freePort());
     const author = await pairBrowser(world, 'attach-author');
     const viewer = await pairBrowser(world, 'attach-viewer');
-    const messageMints = new Set<string>();
+    const messageMints = new Map<string, MessageMint>();
+    const reads = new Map<Request, ObjectRead>();
+    const report = () => attachmentReadReport([...messageMints.values()], [...reads.values()]);
+    let reloading = false;
     let rangeReads = 0;
     let mintBytes = 0;
     let mintReplies = 0;
@@ -140,6 +148,7 @@ test('files attached in Chat reach a second paired device, preview and download 
     const objectResponses: Response[] = [];
     viewer.context.on('page', (page) =>
       page.on('websocket', (socket) => {
+        const reloaded = reloading;
         socket.on('framesent', ({ payload }) => {
           if (typeof payload !== 'string' || !payload.includes('"requestId"')) return;
           const frame = JSON.parse(payload);
@@ -147,25 +156,44 @@ test('files attached in Chat reach a second paired device, preview and download 
           if (frame.request.method === 'read') rangeReads++;
           if (frame.request.method === 'httpread') {
             expect(frame.request.selector.kind).toBe('message');
-            messageMints.add(frame.requestId);
+            messageMints.set(frame.requestId, { reloaded });
             mintBytes += frameBytes(payload, true);
           }
         });
         socket.on('framereceived', ({ payload }) => {
           if (typeof payload !== 'string' || !payload.includes('"object-result"')) return;
-          if (!messageMints.has(JSON.parse(payload).requestId)) return;
+          const frame = JSON.parse(payload);
+          const mint = messageMints.get(frame.requestId);
+          if (!mint) return;
+          const ok = frame.result?.ok;
+          mint.id = ok?.result === 'minted-read' && typeof ok.id === 'string' ? ok.id : null;
           mintReplies++;
           mintBytes += frameBytes(payload, false);
         });
       }),
     );
+    viewer.context.on('request', (request) => {
+      const id = new URL(request.url()).pathname.split('/objects/read/')[1];
+      if (id) reads.set(request, { id });
+    });
+    viewer.context.on('requestfailed', (request) => {
+      const read = reads.get(request);
+      if (read) read.failed = true;
+    });
     viewer.context.on('response', (response) => {
-      if (response.url().includes('/objects/read/')) objectResponses.push(response);
+      if (!response.url().includes('/objects/read/')) return;
+      objectResponses.push(response);
+      const read = reads.get(response.request());
+      if (read) {
+        read.status = response.status();
+        read.fromServiceWorker = response.fromServiceWorker();
+      }
     });
     const created = createPage(world, 'Attachments', '<h1>Attachments</h1>');
     const first = await openPage(door, author, created);
     const second = await openPage(door, viewer, created);
     world.onFailure(async () => {
+      console.log(`colab-attachment-reads ${JSON.stringify(report())}`);
       await attachLiveState(second);
     });
     await expect(
@@ -207,6 +235,7 @@ test('files attached in Chat reach a second paired device, preview and download 
     await expect(there.getByTestId('message-attachment')).toHaveCount(3, { timeout: 30_000 });
     for (const reloaded of [false, true]) {
       if (reloaded) {
+        reloading = true;
         await second.reload();
         await openChat(second);
         await expect(there.getByTestId('message-attachment')).toHaveCount(3, { timeout: 30_000 });
@@ -247,6 +276,14 @@ test('files attached in Chat reach a second paired device, preview and download 
         if (file === picture) await second.keyboard.press('Escape');
       }
     }
+    // Include late response events in the byte checks, even when download bytes arrived first.
+    const afterDownloads = report();
+    if (!afterDownloads.complete) {
+      console.log(`colab-attachment-reads after downloads ${JSON.stringify(afterDownloads)}`);
+      await expect
+        .poll(() => report().complete, { message: 'one HTTP response per grant' })
+        .toBe(true);
+    }
     let objectBytes = 0;
     let httpHeaders = 0;
     for (const response of objectResponses) {
@@ -261,7 +298,8 @@ test('files attached in Chat reach a second paired device, preview and download 
     }
     expect(messageMints.size).toBeGreaterThanOrEqual(6);
     expect(mintReplies).toBe(messageMints.size);
-    expect(objectResponses).toHaveLength(messageMints.size);
+    expect(objectResponses.length).toBe(messageMints.size);
+    expect(report().complete).toBe(true);
     expect(rangeReads).toBe(0);
     expect(objectBytes).toBeGreaterThan(2 * (notes.buffer.length + clip.buffer.length));
     // Even after mint control and HTTP headers, the total is below the base64 body alone.
