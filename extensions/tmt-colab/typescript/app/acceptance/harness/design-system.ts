@@ -1,4 +1,38 @@
-import { expect, type Locator, type WebSocket } from '@playwright/test';
+import { expect, type Locator, type Page, type Request, type WebSocket } from '@playwright/test';
+
+// Diagnostic only. The SDK verifies the response. Keep a bounded set of categories
+// so CI can distinguish a refused result read from a reply that never reached the page.
+export function watchResults(page: Page) {
+  const reads: string[] = [];
+  const watch = async (request: Request) => {
+    if (request.method() !== 'POST' || !request.url().endsWith('/append')) return;
+    if (reads.length >= 12) return;
+    const index = reads.length;
+    try {
+      if (request.postDataJSON().operation !== 'result') return;
+      reads.push('reading');
+      const response = await request.response();
+      if (!response || response.status() !== 200) {
+        reads[index] = response ? `HTTP ${response.status()}` : 'transport failure';
+        return;
+      }
+      const { payload } = await response.json();
+      const { state, error } = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+      reads[index] = error
+        ? (['REMOTE_RATE_LIMITED', 'REMOTE_CORE_UNAVAILABLE', 'REMOTE_STATE_UNAVAILABLE'].find(
+            (code) => code === error.code,
+          ) ?? 'refused')
+        : (['pending', 'replied', 'unavailable'].find((value) => value === state) ?? 'unknown');
+    } catch {
+      if (index < reads.length) reads[index] = 'unreadable';
+    }
+  };
+  page.on('request', watch);
+  return {
+    summary: () => reads.join(', ') || 'none',
+    stop: () => page.off('request', watch),
+  };
+}
 
 const median = (values: number[]) =>
   values.length ? Math.round(values.sort((a, b) => a - b)[values.length >> 1]!) : 0;

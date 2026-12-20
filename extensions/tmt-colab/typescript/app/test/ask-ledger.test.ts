@@ -59,7 +59,7 @@ const vector = JSON.parse(
 );
 const hex = (s: string) => Uint8Array.from(s.match(/../g) ?? [], (v) => parseInt(v, 16));
 async function setup(
-  onPublish?: (root: string) => void,
+  onPublish?: (root: string, key: string) => void,
   options: Partial<AskControllerOptions> = {},
 ) {
   draft.clear();
@@ -79,7 +79,7 @@ async function setup(
     publicKey: hex(vector.publicKey),
     readOwn: () => own,
     publish: async (root, key, value) => {
-      onPublish?.(root);
+      onPublish?.(root, key);
       own[id(4)][root][key] = structuredClone(value);
     },
   });
@@ -1171,8 +1171,17 @@ it.each(['send', 'operation'] as const)(
   },
 );
 
-it('one aggregate failure per observer cycle clears after a same-request recovery without redispatch', async () => {
-  const { store, remote, key } = await setup();
+it.each(['read', 'publish'])('a failed %s recovers without redispatch', async (failure) => {
+  let unavailable = true;
+  const { store, remote, key } = await setup((root, record) => {
+    if (
+      failure === 'publish' &&
+      root === 'replies' &&
+      record === first.view.operationId &&
+      unavailable
+    )
+      throw new Error('Transient publication failure');
+  });
   const health: boolean[] = [];
   let firstCycle!: () => void;
   const failedCycle = new Promise<void>((resolve) => {
@@ -1199,9 +1208,9 @@ it('one aggregate failure per observer cycle clears after a same-request recover
   const accepted = await controller.send(first);
   await controller.send(second);
   const before = await store.view(first.view.operationId);
-  let unavailable = true;
   const result = vi.fn(async (requestId: string) => {
-    if (requestId === accepted.requestId && unavailable) throw new Error('Transient read failure');
+    if (failure === 'read' && requestId === accepted.requestId && unavailable)
+      throw new Error('Transient read failure');
     return {
       state: 'replied' as const,
       requestId,
@@ -1214,6 +1223,9 @@ it('one aggregate failure per observer cycle clears after a same-request recover
   try {
     const observing = controller.observe(stop.signal);
     await failedCycle;
+    // The directory can offer the same recipient while the page warns about the first ask (#8094).
+    const directory = await controller.destinations();
+    expect(directory.machines[0]!.agents).toMatchObject([{ id: destination().agent }]);
     expect(health).toEqual([true]);
     expect(await store.view(first.view.operationId)).toEqual(before);
     expect((await store.view(second.view.operationId)).reply?.body).toBe('');
