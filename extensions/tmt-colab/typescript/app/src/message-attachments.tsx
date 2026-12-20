@@ -135,10 +135,16 @@ function ImageTile({
   read.current = load;
   useEffect(() => {
     if (!read.current) return;
-    const observer = new IntersectionObserver((entries) => {
-      visible.current = entries.some((entry) => entry.isIntersecting);
-      if (visible.current) read.current?.(() => visible.current && visibleElement(tile.current));
-    });
+    // A tile touching the clip edge already intersects. Request a second notification
+    // when it gains visible area, since the read's geometry check rejects edge contact.
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const latest = entries.at(-1);
+        visible.current = !!latest?.isIntersecting && latest.intersectionRatio > 0;
+        if (visible.current) read.current?.(() => visible.current && visibleElement(tile.current));
+      },
+      { threshold: Number.EPSILON },
+    );
     observer.observe(tile.current!);
     return () => observer.disconnect();
   }, []);
