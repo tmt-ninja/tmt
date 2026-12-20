@@ -42,11 +42,23 @@ pinned pnpm lockfile, not another package manager. `better-sqlite3` is a
 development-only independent SQLite oracle, never a reason to reopen native
 schema state through Node.
 
-Never install the product globally while testing. Keep application state,
-provider directories, prefixes, sockets and child processes inside a task-owned
-temporary root.
+Never install the product globally while testing. Isolate application state,
+provider directories, prefixes, sockets and child processes in a task-owned
+temporary root. Register cleanup when creating it (`t.TempDir()`, `finally` or
+a shell exit trap). On success or failure, stop and reap children before removing
+the root. Follow [sandbox disposal](#native-process-and-shared-tests) if exit is uncertain.
 
 ## Keep local development from filling the disk
+
+**Use one dedicated worktree for the life of a PR.** Before adding one, check
+whether you already have the branch checked out. Resume edits, checks and review
+fixes there after checking `git status --short --branch`. Preserve local changes.
+Never reuse another seat's checkout. Only repurpose your own idle worktree if
+it is clean and its previous branch is pushed or merged.
+
+Do not recreate or rewrite the whole tree between steps. Inspect other revisions
+with `git show <rev>:<path>` or `git diff`. Rebase in place when integrating a
+changed base before review. Rerunning a check alone needs no checkout or rebase.
 
 Docker's build cache and image tags, and one Cargo `target` per worktree, are the
 largest waste. Before a Docker suite run the read-only check; it prints free
@@ -73,11 +85,11 @@ and never restart Docker Desktop.
 - **Do not schedule Docker build-cache pruning.** No `docker ... prune` is
   part of this development workflow; follow the disk threshold above.
 
-- **Keep product binaries in the worktree or its private fixture directory.**
-  Extension and Herdr Cargo outputs stay in that worktree's `rust/target`. Never point
-  `CARGO_TARGET_DIR` at `/tmp` or elsewhere. Reuse a clean worktree instead of
-  adding one: `git status --short` empty and the branch pushed or merged, then
-  `git fetch origin` and `git switch -c <new-branch> origin/main`.
+- **Reuse build caches across checks.** Keep the configured Go build cache.
+  Do not clear it or set a fresh `GOCACHE` per step. Build before setting a
+  private test `HOME` so the default Go cache stays warm. Keep product binaries
+  in the worktree or its private fixture directory. Extension and Herdr Cargo
+  outputs stay in that worktree's `rust/target`. Never redirect `CARGO_TARGET_DIR`.
 - **Remove a worktree when its PR merges**, in the same turn, following
   [AGENTS' delivery lifecycle](../../../../AGENTS.md#delivery-lifecycle) and
   [`scripts/dev-worktree-remove.sh`](../../../../scripts/dev-worktree-remove.sh):
@@ -96,9 +108,14 @@ Build the shipped flavor by name into a task-owned directory. It uses the same
 data paths as the installed CLI, so use a private HOME and `TMT_HOME` for tests.
 
 ```bash
-build_dir=$(mktemp -d)
-(cd go && go build -tags nativecompat -o "$build_dir/tmt" ./cmd/tmt)
-"$build_dir/tmt" --version
+(
+  set -eu
+  build_dir=$(mktemp -d)
+  trap 'rm -rf -- "$build_dir"' EXIT
+  (cd go && go build -tags nativecompat -o "$build_dir/tmt" ./cmd/tmt)
+  mkdir "$build_dir/home"
+  HOME="$build_dir/home" TMT_HOME="$build_dir/state" "$build_dir/tmt" --version
+)
 ```
 
 The untagged build is the isolated `tmt-go` development and test flavor. Native
