@@ -66,8 +66,10 @@
   color: inherit;
 }
 .templates-filter:has(input:focus-visible) {
-  outline: 2px solid var(--tmt-ui-color-focus);
-  outline-offset: 2px;
+  border-color: var(--tmt-ui-color-focus);
+}
+.templates-filter:has(input:checked:focus-visible) {
+  border-color: var(--tmt-ui-color-on-accent);
 }
 .templates-filter-count {
   color: var(--tmt-ui-color-secondary);
