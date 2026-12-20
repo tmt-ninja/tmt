@@ -21,7 +21,7 @@ export function TemplateSettings() {
   const panel = useRef<HTMLDivElement>(null);
   const returnToChoice = useRef(false);
   const [error, setError] = useState<string>();
-  const [toast, show] = useToast();
+  const [toast, setToast] = useToast();
   // Refresh unmounts the button that started it. Restore keyboard focus only if it was lost.
   function refresh(from: HTMLButtonElement) {
     returnToChoice.current = document.activeElement === from;
@@ -63,6 +63,7 @@ export function TemplateSettings() {
     );
   async function choose(name: string, selector: string | null, restore?: HTMLButtonElement) {
     if (busy || !management || listing === undefined || listing === 'failed') return;
+    setToast(undefined);
     setSaving(name);
     setError(undefined);
     try {
@@ -78,7 +79,7 @@ export function TemplateSettings() {
         templates: listing.templates.map((tpl) => ({ ...tpl, default: tpl.name === now })),
       });
       if (restore && document.activeElement === restore) returnToChoice.current = true;
-      show(t.defaultSet(now));
+      setToast(t.defaultSet(now));
     } catch {
       setError(t.defaultFailed);
     } finally {
@@ -171,7 +172,7 @@ export function TemplateSettings() {
         </tbody>
       </table>
       {dialog}
-      <Toast message={busy || error ? undefined : toast} />
+      <Toast message={toast} />
     </div>
   );
 }

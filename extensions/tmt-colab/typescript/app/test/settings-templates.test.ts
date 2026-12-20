@@ -257,6 +257,21 @@ test('refresh after a lost default reply reads the saved choice without resubmit
   expect(window.__templateDefaults).toEqual(['report']);
 });
 
+test('a second save with a lost reply cannot revive the first confirmation on refresh', async () => {
+  const app = await mountList('few', '/settings?tab=templates');
+  const radio = (name: string) =>
+    app.querySelector<HTMLInputElement>(`input[aria-label="Default: ${name}"]`)!;
+  await act(async () => radio('report').click());
+  expect(app.querySelector('.template-toast-message')?.textContent).toContain('report');
+  window.__loseTemplateReply = true;
+  await act(async () => radio('board').click());
+  const refresh = app.querySelector<HTMLButtonElement>('.template-settings-error button')!;
+  await act(async () => refresh.click());
+  expect(radio('board').checked).toBe(true);
+  expect(app.querySelector('.template-toast-message')).toBeNull();
+  expect(window.__templateDefaults).toEqual(['report', 'board']);
+});
+
 test('a failed owner read retries from the keyboard without a default write', async () => {
   const app = await mountList('few', '/settings');
   let refuse!: () => void;
