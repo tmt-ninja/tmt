@@ -118,18 +118,21 @@ fail Config reading with their setting path, including hidden views.
   The sources are read when the board starts; restart it after changing them.
 - A label may offer a choice; its chip ends with `▾`, such as `digest Auto ▾`. Click the
   chip, press `D` (`digest`, rebindable) on a member row, or choose Digest in its
-  action menu, to open that member's choices (for the digest extension: Auto, 1 minute up to
-  1 hour, and `Custom…`), the current one marked `(current)`. Enter or a click runs a choice; the wheel and Up/Down move the
-  highlight; Esc closes. The click and the wheel work in every action menu; a click
-  outside its entries does nothing. `Custom…` asks for a duration such as `20s`, `10m` or `1h`;
-  empty text goes back to the default. Only the user and the squad's lead may
-  change a digest, as with `tmt ops digest`; anyone else is told so and nothing runs,
-  and the check is made again when the choice is applied. A member without an offered
-  choice, or no extension at all, says so on `D` and has no Digest menu entry. The
-  extension, not the board, decides what is offered and what runs: the board starts
-  `tmt` with the extension's own arguments, the chosen text as one argument, never
-  through a shell, and shows the extension's refusal as is. The chip updates at once
-  after a change.
+  action menu to open that member's choices. The board marks the current value
+  with `(current)`. The extension supplies presets such as Auto and Every 5m.
+  Enter or a click applies a preset. The wheel and Up/Down move the highlight.
+  Esc closes the menu. A click outside the entries does nothing.
+  In `Custom…`, enter a duration such as `20s`, `10m` or `1h`. Submitting an empty
+  field restores the default. Tab moves between the field, Set and Cancel. If an
+  edit would exceed 128 bytes, the field keeps its previous text and Set stays
+  disabled until you edit again. Esc cancels without applying a change.
+  As with `tmt ops digest`, only the user and the squad's lead may change delivery.
+  Ops checks access when opening the menu and again when applying the change.
+  If the extension offers no choices for a member, the action menu omits Digest
+  and `D` explains why. The board uses the extension's command arguments and
+  passes the chosen text to `tmt` as a single argument without invoking a shell.
+  Check the refreshed chip after a change. If the outcome is
+  uncertain, check the current setting before trying again.
 - In Agents, hover a HELD count for the oldest hold and the next scheduled batch.
   Click the count or press `h` on the selected agent to read the held messages.
   Press `s` for the selected message, `S` to offer a normal Digest batch now,

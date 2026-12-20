@@ -46,6 +46,42 @@ func TestTheKeysMenuMovesOverItsRowsAndOpensTheChosenKeyForm(t *testing.T) {
 	}
 }
 
+func TestSettingsPickerHintsFitAfterResize(t *testing.T) {
+	a := dispatchScene(t, boardLooks()[0].look)
+	check := func(narrow string, wide string) {
+		t.Helper()
+		for _, width := range []uint16{80, 36, 48, 80} {
+			want := narrow
+			if width == 80 {
+				want = wide
+			}
+			if screen := screenOf(a, width, 15); !strings.Contains(screen, want) {
+				t.Fatalf("missing %q at width %d\n%s", want, width, screen)
+			}
+		}
+	}
+	drawSized(a, 36, 15)
+	a.openWorkspaceLayout()
+	check("Enter apply · Esc back", "Enter apply · Esc back")
+	pressKey(a, tui.KeyEsc, 0)
+	a.recipientMenu()
+	check("Enter choose · Esc back", "↑↓ move · Enter choose · Esc back")
+	screen := screenOf(a, 36, 15)
+	for _, label := range []string{"22:00–08:00 urgent only", "every 15 min", "Routes · Who can send"} {
+		if !strings.Contains(screen, label) {
+			t.Fatalf("missing delivery detail %q\n%s", label, screen)
+		}
+	}
+	pressKey(a, tui.KeyEsc, 0)
+	a.recipientRule("batch")
+	drawSized(a, 36, 15)
+	a.key(tui.NewKeyEvent(tui.CharKey('p'), tui.KeyModControl))
+	check("Enter toggle · Esc done", "Type to filter · ↑↓ · Enter toggle · Esc done")
+	pressKey(a, tui.KeyEsc, 0)
+	a.key(tui.NewKeyEvent(tui.CharKey('t'), tui.KeyModControl))
+	check("Enter choose · Esc back", "↑↓ move · Enter choose · Esc back")
+}
+
 func TestTheLabelMenuAssignsAndClearsTheSelectedAgentsLabel(t *testing.T) {
 	app := sceneBoard(t, boardLooks()[0].look)
 	core := keysTMT(t, app)

@@ -204,8 +204,18 @@ func (a *boardApp) digestMenuEvent(ev tui.Event) {
 		}
 		editor := tui.NewEditor("")
 		m.custom = &editor
-		m.dialog = tui.Dialog{Kind: tui.DialogForm, Placement: tui.PlacementCenter, Title: menu.title, Buttons: []tui.Button{tui.PrimaryButton("Set"), tui.SecondaryButton("Cancel")}, Hints: "20s, 10m or 1h · empty restores default"}
+		m.dialog = tui.Dialog{Kind: tui.DialogForm, Placement: tui.PlacementCenter, Title: menu.title, Buttons: []tui.Button{tui.PrimaryButton("Set"), tui.SecondaryButton("Cancel")}, Hints: "Esc cancel"}
 		m.state = tui.NewDialogState([]tui.FieldKind{tui.FieldText}, m.dialog.Buttons)
+	}
+}
+
+const digestCustomLimit = 128
+
+// Empty means restore the default. After a rejected edit, neither that reset
+// nor an old duration should run until the user edits the field again.
+func (m *digestMenu) insertDuration(text string) {
+	if text != "" {
+		m.dialog.Buttons[0] = m.dialog.Buttons[0].WithEnabled(m.custom.Insert(text, digestCustomLimit))
 	}
 }
 
@@ -214,20 +224,32 @@ func (a *boardApp) digestCustomEvent(ev tui.Event) {
 	var in tui.DialogInput
 	switch ev.Kind {
 	case tui.EventKey:
-		in = m.state.Key(m.dialog.Kind, ev.Key, []tui.FieldKind{tui.FieldText}, m.dialog.Buttons)
+		if m.state.Focus.Kind == tui.FocusField && ev.Key.Modifiers.Intersects(tui.KeyModControl|tui.KeyModAlt) {
+			in = tui.DialogInput{Kind: tui.DialogInputField, Key: ev.Key}
+		} else {
+			in = agentDialogKey(&m.state, m.dialog.Kind, ev.Key, []tui.FieldKind{tui.FieldText}, m.dialog.Buttons, -1)
+		}
 	case tui.EventMouse:
 		in = m.state.Mouse(ev.Mouse, m.hits, m.dialog.Buttons)
+		placePromptCursor(ev.Mouse, m.hits, m.custom)
 	case tui.EventPaste:
-		m.custom.Insert(ev.Paste, 128)
+		if m.state.Focus.Kind == tui.FocusField {
+			m.insertDuration(ev.Paste)
+		}
 		return
 	}
 	switch in.Kind {
 	case tui.DialogInputField:
-		width := uint16(1)
-		if len(m.hits.Fields) > 0 {
-			width = m.hits.Fields[0].Width
+		key := in.Key
+		if key.Code.Kind == tui.KeyChar && key.Modifiers&^tui.KeyModShift == 0 && !isControl(key.Code.Char) {
+			m.insertDuration(string(key.Code.Char))
+			return
 		}
-		m.custom.Key(in.Key, width, 128)
+		before := m.custom.String()
+		m.custom.Key(key, ^uint16(0), digestCustomLimit)
+		if m.custom.String() != before {
+			m.dialog.Buttons[0] = m.dialog.Buttons[0].WithEnabled(true)
+		}
 	case tui.DialogInputChoose:
 		if in.Index != 0 {
 			a.closeDigestMenu()

@@ -121,7 +121,7 @@ func (a *boardApp) renderWorkspaceSettings(buffer *tui.Buffer, body tui.Rect) {
 }
 
 func (a *boardApp) openWorkspaceLayout() {
-	menu := &boardMenu{title: "Layout", selected: int(a.snapshot().Preferences.Layout), choiceHint: "↑↓ choose · Enter apply · Esc back"}
+	menu := &boardMenu{title: "Layout", selected: int(a.snapshot().Preferences.Layout), choiceHint: "↑↓ · Enter apply · Esc back"}
 	for layout, name := range workspaceLayouts {
 		label := name + "    " + [...]string{"Fit the terminal", "Talk beside the list", "Talk below the list"}[layout]
 		if menu.selected == layout {

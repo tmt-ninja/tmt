@@ -317,7 +317,7 @@ func (a *boardApp) recipientMenu() {
 		}})
 	}
 	if a.digestPanels().SideShown() && saved.HasRoom {
-		add("Incoming routes  ·  who can send", "Routes")
+		add("Routes · Who can send", "Routes")
 	}
 	add("Why this delivery?", "Why")
 	if a.liveRules() {
@@ -325,8 +325,8 @@ func (a *boardApp) recipientMenu() {
 			reviewedPlan = *m.effective.receiving.source.planID
 			add("Edit current rule  ·  "+a.orch.snapshot().document.planName(reviewedPlan), "edit-delivery")
 		}
-		add("Quiet hours  ·  urgent only  22:00–08:00", "quiet")
-		add("Batch messages  ·  every 15 min", "batch")
+		add("Quiet 22:00–08:00 urgent only", "quiet")
+		add("Batch messages · every 15 min", "batch")
 		add("New rule for this agent", "new")
 	}
 	if saved.HasRoom && a.orch.followNow {
