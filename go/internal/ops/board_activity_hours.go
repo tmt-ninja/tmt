@@ -152,7 +152,7 @@ func (h *planHours) schedule() (string, string) {
 	span := "all-day"
 	if !h.allDay {
 		if h.minutes[0] == h.minutes[1] {
-			return "", "Choose different times or use All day."
+			return "", "Use different times or All day."
 		}
 		span = hoursClock(h.minutes[0]) + " " + hoursClock(h.minutes[1])
 	}
@@ -178,7 +178,6 @@ func (h *planHours) fields() []tui.FieldKind {
 }
 
 func (h *planHours) change(field, value int) {
-
 	h.state.Focus = tui.Focus{Kind: tui.FocusField, Index: field}
 	switch field {
 	case hoursDays:
@@ -274,7 +273,6 @@ func (h *planHours) event(f *orchPlanForm, event tui.Event) {
 	case response.Kind == tui.DialogInputChoose:
 		value, msg := h.schedule()
 		if msg != "" {
-
 			return
 		}
 		f.values[2] = tui.NewEditor(value)
@@ -283,17 +281,26 @@ func (h *planHours) event(f *orchPlanForm, event tui.Event) {
 	}
 }
 
+func (h *planHours) areas(body tui.Rect) tui.ModalAreas {
+	areas := fieldDialogAreas(h.dialog(), body, [2]uint16{78, 19}, 5)
+	if areas.Content.Width < 28 || areas.Content.Height < 5 {
+		return tui.ModalAreas{}
+	}
+	return areas
+}
+
 func (h *planHours) paint(b *tui.Buffer, a *boardApp, body tui.Rect) {
 	d := h.dialog()
-	areas := d.Areas(body, [2]uint16{78, 19}, false)
-	h.hits = d.Paint(areas, &h.state, b, tui.DialogLook{Theme: a.look.Theme, Depth: a.look.Depth, Active: true, Hovered: &a.pointerCue})
-	a.frameDialogCard(b, areas, false)
+	areas := h.areas(body)
 	h.targets = h.targets[:0]
-	r := h.hits.Content
-	if r.Width < 28 || r.Height < 5 {
-		a.deckText(b, r, "Enlarge to edit hours.", clistyle.RoleMuted)
+	if areas.Content.IsEmpty() {
+		h.hits = tui.DialogHits{}
+		a.deckText(b, takeTop(&body, 1), "Resize to edit · Esc to go back", clistyle.RoleMuted)
 		return
 	}
+	h.hits = d.Paint(areas, &h.state, b, tui.DialogLook{Theme: a.look.Theme, Depth: a.look.Depth, Active: true, Hovered: &a.pointerCue})
+	a.frameDialogCard(b, areas, false)
+	r := h.hits.Content
 	focus := -1
 	if h.state.Focus.Kind == tui.FocusField {
 		focus = h.state.Focus.Index
@@ -416,7 +423,7 @@ func (h *planHours) paint(b *tui.Buffer, a *boardApp, body tui.Rect) {
 				}
 				chip(&row, i+hoursStart, delta, word, delta == 0, delta == 0 && focus == i+hoursStart)
 			}
-			if i == 1 && h.minutes[0] > h.minutes[1] {
+			if i == 1 && h.minutes[0] > h.minutes[1] && row.Width >= 7 {
 				a.deckText(b, row, " +1 day", clistyle.RoleWaiting)
 			}
 		}
@@ -427,33 +434,33 @@ func (h *planHours) paint(b *tui.Buffer, a *boardApp, body tui.Rect) {
 	if r.Height >= 4 {
 		h.paintBand(a, b, takeTop(&r, 2))
 	}
-	if r.Height == 0 {
-		return
-	}
 	daysOn := 0
 	for _, on := range h.days {
 		if on {
 			daysOn++
 		}
 	}
-	summary := fmt.Sprintf("  %s   ·   All day", orchPlural(daysOn, "day"))
+	summary := fmt.Sprintf("%s · All day", orchPlural(daysOn, "day"))
 	if !h.allDay {
 		duration := (1440 + h.minutes[1] - h.minutes[0]) % 1440
-		summary = fmt.Sprintf("  %s   ·   %dh %02dm", orchPlural(daysOn, "day"), duration/60, duration%60)
+		summary = fmt.Sprintf("%s · %dh %02dm", orchPlural(daysOn, "day"), duration/60, duration%60)
 		if h.minutes[1] < h.minutes[0] {
-			summary += "   ·   ends next day"
+			summary += " · next day"
 		}
 	}
 	ink := clistyle.RoleWorking
 	if _, problem := h.schedule(); problem != "" {
-		summary = "  " + problem
+		summary = problem
 		ink = clistyle.RoleWaiting
 	}
-	a.deckText(b, takeTop(&r, 1), summary, ink)
+	a.deckText(b, areas.Status, summary, ink)
 	if r.Height > 0 {
-		tip := "  Enter updates the draft. Esc discards these edits."
+		tip := "Enter updates draft · Esc back"
+		if focus == hoursDays && r.Width < 48 {
+			tip = "1–7 toggle days · Space select"
+		}
 		if focus == hoursStart || focus == hoursEnd {
-			tip = "  ← →  15 min   ·   Shift + ← →  1 hour"
+			tip = "← → 15 min · Shift + ← → 1 hour"
 		}
 		a.deckText(b, takeTop(&r, 1), tip, clistyle.RoleMuted)
 	}

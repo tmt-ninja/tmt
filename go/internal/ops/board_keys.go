@@ -242,6 +242,21 @@ func agentDialogKey(state *tui.DialogState, kind tui.DialogKind, key tui.KeyEven
 	return tui.DialogInput{Kind: tui.DialogInputIgnored}
 }
 
+// Wheel navigation keeps the caret in the visible field window.
+func scrollFields(event tui.Event, scroll *tui.ScrollState, hits tui.DialogHits, state *tui.DialogState) bool {
+	if hits.Content.IsEmpty() || scroll.Limit() == 0 || !scroll.Input(event) {
+		return false
+	}
+	first := scroll.Offset()
+	last := first + int(hits.Content.Height) - 1
+	i := first
+	if f := state.Focus; f.Kind == tui.FocusField {
+		i = min(max(first, f.Index), last)
+	}
+	state.Focus = tui.Focus{Kind: tui.FocusField, Index: i}
+	return true
+}
+
 // overlayKey is a key for the shown overlay, if one owns it.
 func (a *boardApp) overlayKey(key tui.KeyEvent) bool {
 	if a.rowTool != nil {
@@ -655,7 +670,7 @@ func (a *boardApp) workspaceAction(name string) {
 			a.terminal.openFrame(row.id)
 		}
 	case "OpenWeb":
-		a.submitAct("Opening the web UI…", openWeb)
+		a.submitBrowser("Opening the web UI…", openWeb)
 	case "Manage":
 		a.manageSquad()
 	case "HideSquad", "ShowSquad":

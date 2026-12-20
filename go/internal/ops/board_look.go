@@ -58,6 +58,60 @@ func (l Look) fillCanvas(buffer *tui.Buffer) {
 	}
 }
 
+func fieldDialogAreas(dialog tui.Dialog, body tui.Rect, demand [2]uint16, rows int) tui.ModalAreas {
+	areas := dialog.Areas(body, demand, true)
+	// Spend the vertical margins on fields before scrolling. Keep the
+	// normal dialog width, even on a wide, short board.
+	if int(areas.Content.Height) < rows {
+		dialog.Placement = tui.PlacementBody
+		body.X, body.Width = areas.Outer.X, areas.Outer.Width
+		areas = dialog.Areas(body, [2]uint16{}, true)
+	}
+	dialog.Hints = ""
+	if areas.Content.IsEmpty() || areas.Footer.Width < dialog.FooterWidth() {
+		return tui.ModalAreas{}
+	}
+	return areas
+}
+
+func formPosition(prefix, position string, width uint16) string {
+	if clistyle.DisplayWidth(prefix+position) > int(width) {
+		position, _, _ = strings.Cut(position, " · ")
+	}
+	if clistyle.DisplayWidth(prefix+position) > int(width) {
+		return position
+	}
+	return prefix + position
+}
+
+func (a *boardApp) fieldWindow(b *tui.Buffer, content, position tui.Rect, scroll *tui.ScrollState, focus tui.Focus, count int) int {
+	var selected *tui.LineRange
+	if focus.Kind == tui.FocusField {
+		selected = &tui.LineRange{Start: focus.Index, End: focus.Index + 1}
+	}
+	scroll.Update(content, count, selected)
+	if span, ok := scroll.OverflowPosition(); ok {
+		note := formPosition("Fields ", span, position.Width)
+		tui.PaintLeft(b, position, tui.StyledLine(note+" ", a.role(clistyle.RoleMuted)))
+	}
+	return scroll.Offset()
+}
+
+// trimCaretWrap keeps the last full row visible in a single-line field.
+// A wrap added for the caret starts at the previous row's end. A real
+// trailing newline consumes bytes and stays visible.
+func trimCaretWrap(layout tui.EditorLayout, width uint16) tui.EditorLayout {
+	lines := *layout.Lines
+	if last := len(lines) - 1; last > 0 && len(lines[last].Cells) == 0 && lines[last].Start == lines[last-1].End {
+		lines = lines[:last]
+		layout.Lines = &lines
+		if layout.Cursor[0] == last {
+			layout.Cursor = [2]int{last - 1, int(width)}
+		}
+	}
+	return layout
+}
+
 // selection keeps the row's foreground under the selection background; a
 // terminal without background colors reverses instead.
 func (l Look) selection() tui.Style {

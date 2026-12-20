@@ -143,9 +143,10 @@ team or one agent. Use Tab to move and arrows to change choices.
 
 In **Send to**, press `/` or click the name between the arrows to search
 by agent name or identity ID. Press Enter or click a result to choose it.
-Esc returns to the form without changing the recipient. The arrows still
-cycle through agents and **Whole team**. Check the agent ID in the review
-before saving.
+Esc returns to the form without changing the recipient. The arrows cycle
+through agents and **Whole team**. If a saved draft shows **Unavailable**,
+either arrow opens the picker and leaves the old recipient selected until
+you choose a replacement. Check the agent ID in the review before saving.
 
 - **Timer** accepts `Daily 09:00`, `Weekdays 09:00` or a five-field cron
   expression. Choose a time zone and review the next scheduled time.
@@ -253,9 +254,16 @@ a held pair. When routes are unavailable, `r` retries the read.
 **Rules** shows
 one line per rule: its mark, name, who, when and what it sets. Ended one-off rules
 fold into an "N ended ▸" row. `n` creates a rule, Enter edits it and Space toggles
-it. The editor can preview Save or Delete. The board applies only the exact Core
-preview you confirm, and a conflict keeps the draft so you can reload and preview
-again. Jobs uses the existing cron actions: Enter shows the selected job's message,
+it. Press Ctrl+P for recipients or Ctrl+T for hours. In the hours menu, press
+`e` to set custom days and times. **Use hours** updates the draft.
+
+Use Tab, the arrows or the wheel to reach fields on a short board. Home and
+End move across the whole value. Ctrl+U clears back to its start. Each text
+field accepts up to 1024 bytes. Preview returns to a field that needs fixing.
+The board applies only the exact Core preview you confirm. A conflict keeps
+the draft so you can reload and preview again.
+
+Jobs uses the existing cron actions. Enter shows the selected job's message,
 `p` pauses or resumes it, `x` runs it once and `e` edits an Ops job. A job managed
 by `tmt orch job` stays read-only on the board.
 

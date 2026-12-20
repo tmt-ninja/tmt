@@ -391,7 +391,7 @@ func (a *boardApp) openWorkPage(target workReference) {
 		a.say("No browser here: copy the reference")
 		return
 	}
-	a.submitAct("Opening Colab…", func(core *Core) (string, *SquadError) {
+	a.submitBrowser("Opening Colab…", func(core *Core) (string, *SquadError) {
 		link, notice, err := target.openLink(core)
 		if err != nil {
 			return "", newError(err.Code, singleLine(err.Message))
@@ -456,20 +456,23 @@ func (r workReference) openLink(core *Core) (string, string, *SquadError) {
 		}
 	}
 	if err != nil {
+		if err.Code == "EXTENSION_NOT_INSTALLED" {
+			return "", "", newError(err.Code, "Run tmt extension install colab")
+		}
 		return "", "", err
 	}
 	if Path(value, "pageId") != r.page {
 		return refuse("Colab did not confirm the selected page.")
 	}
 	if Path(value, "running") != true {
-		return refuse("Colab is stopped · run tmt colab serve to open pages.")
+		return refuse("Colab stopped · tmt colab serve")
 	}
 	link, ok := Str(Path(value, "link"))
 	if !ok {
 		link, ok = Str(Path(value, "shortLink"))
 	}
 	if !ok {
-		return refuse("No Colab link · check serve and pairing.")
+		return refuse("No Colab link  tmt remote status")
 	}
 	if _, err := webLink(link); err != nil {
 		return refuse("Colab did not return a valid web link.")
