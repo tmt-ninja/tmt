@@ -43,6 +43,7 @@ describe('native Digest held delivery and checklist seam', () => {
         'stats.show',
         'wakeTurns',
         'rhythm',
+        'rules.counts',
         'rules.list',
         'rules.show',
         'rules.history',
