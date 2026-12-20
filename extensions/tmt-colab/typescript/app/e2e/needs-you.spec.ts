@@ -4,6 +4,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { rgb, tokens } from './tokens.js';
 import { expectAnswered } from './question-line.js';
 import { chooseTheme } from '../test/shell-menu.js';
+import { slowFrame } from './slow-frame.js';
 
 const fixture = '/test/ask-page-browser.tsx';
 async function run(page: Page, method: string, argument?: unknown) {
@@ -366,6 +367,8 @@ for (const width of [1440, 390])
     }) => {
       await page.setViewportSize({ width, height: 900 });
       await page.emulateMedia({ colorScheme: theme });
+      // The frame used to discard all three groups when one text walk ran long (#7771).
+      if (width === 1440 && theme === 'light') await slowFrame(page, 0.1);
       await page.goto('/');
       await run(page, 'mount');
       await run(page, 'change', waitingPage(50, 50, 20));
@@ -383,6 +386,12 @@ for (const width of [1440, 390])
         true,
       );
       await capture(page, `needs-you-120-${width}-${theme}`);
+      await row.click();
+      await expect(page.getByRole('menu').locator('.needs-you-header-group')).toHaveText([
+        'Please read · 50',
+        'Please answer · 20',
+        'Please confirm · 50',
+      ]);
     });
 
 test('a row without an agent keeps its title in line with the rows that have one', async ({
