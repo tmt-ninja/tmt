@@ -1,0 +1,63 @@
+name: Public runner study 8028
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  sample:
+    if: github.ref == 'refs/heads/infra-codex/8028-free-study'
+    name: ${{ matrix.work }} / ${{ matrix.host }} / ${{ matrix.round }}
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        round: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        work: [checks, native, archive]
+        host: [ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-go-toolchain
+        with:
+          go-mod: go/go.mod
+      - name: Record runner
+        run: |
+          uname -m
+          nproc
+          go version
+          git rev-parse HEAD
+      - name: Format, vet every flavour and build
+        if: matrix.work == 'checks'
+        working-directory: go
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+          go vet ./...
+          go vet -tags nativecompat ./...
+          go vet -tags nativecompat,trial ./...
+          go test -count=1 -run '^TestTrialSchemaPinsMatchNativeSources$' ./internal/adapters/storage
+          go build ./...
+          go build -tags nativecompat ./...
+      - name: Build the shipped Go CLI and its process fixtures
+        if: matrix.work == 'native'
+        run: |
+          set -euo pipefail
+          sh go/scripts/build-cli.sh --rehearsal go/bin/rehearsal.test-only-seed go/bin/tmt
+          cd go
+          export CGO_ENABLED=0
+          go build -trimpath -tags nativecompat -o bin/tmt-ops ./cmd/tmt-ops
+          go build -trimpath -tags nativecompat -o bin/tmt-remote ./cmd/tmt-remote
+          go build -trimpath -tags nativecompat -o bin/tmt-driver-herdr ./cmd/tmt-driver-herdr
+          go build -trimpath -tags nativecompat,storageprobe -o bin/storage-probe ./test/storageprobe
+          go build -trimpath -tags nativecompat -o bin/fixtures/ ./test/fixtures/runtime-caller-fixture ./test/fixtures/recording-cli-fixture
+      - name: Build three CLI archives
+        if: matrix.work == 'archive'
+        run: |
+          set -euo pipefail
+          for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl aarch64-apple-darwin; do
+            go/scripts/go-native-artifact.sh "$target" "$(cat go/VERSION)" "$RUNNER_TEMP/dist"
+            (cd "$RUNNER_TEMP/dist" && sha256sum -c "tmt-cli-$target.tar.gz.sha256")
+          done
