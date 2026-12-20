@@ -2,12 +2,11 @@ import { backToComments, commentsRegion, openCard } from '../test/comments-regio
 import { pageAction, commentsAction } from '../test/page-actions.js';
 import { text } from '../src/strings.js';
 import { expect, test, type Page } from '@playwright/test';
-import { pairBrowser, startDoor } from './harness/browser.js';
+import { observeTabStates, pairBrowser, startDoor } from './harness/browser.js';
 import {
   annotationInput,
   revokeMachine,
   createPage,
-  expectLive,
   openPage,
   run,
   selectInRenderer,
@@ -119,18 +118,15 @@ test('three tabs on two pages sync edits and annotations, then all lose a revoke
     const a = await openPage(door, browser, first);
     const b = await openPage(door, browser, first);
     const c = await openPage(door, browser, second);
-    for (const [tab, name] of [
-      [a, 'First page'],
-      [b, 'First page'],
-      [c, 'Second page'],
-    ] as const)
-      try {
-        await expect(tab.frameLocator('iframe').getByRole('heading', { name })).toBeVisible();
-      } catch (error) {
-        // Rarely, one of the three is not drawn in time: say where its opening stands.
-        await expectLive(tab, 1_000);
-        throw error;
-      }
+    const tabs = [a, b, c];
+    observeTabStates(world, ...tabs);
+    for (const [index, tab] of tabs.entries()) {
+      const name = tab === c ? 'Second page' : 'First page';
+      await expect(
+        tab.frameLocator('iframe').getByRole('heading', { name }),
+        `Tab ${index + 1} shows ${name}`,
+      ).toBeVisible();
+    }
 
     await (await pageAction(a, 'Source')).click();
     await a.getByRole('textbox').fill('<h1>Edited in A</h1><p id="quote">Quote A.</p>');

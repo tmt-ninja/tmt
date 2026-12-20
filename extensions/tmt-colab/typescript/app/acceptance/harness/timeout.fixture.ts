@@ -1,6 +1,6 @@
 // Selected only by the child runner in harness.spec.ts, never the normal spec glob.
 import { test } from '@playwright/test';
-import { openColab, pairBrowser, startDoor } from './browser.js';
+import { observeTabStates, openColab, pairBrowser, startDoor } from './browser.js';
 import { disposeActiveWorlds, withWorld } from './with-world.js';
 
 test.afterEach(disposeActiveWorlds);
@@ -13,7 +13,10 @@ for (const racing of [false, true]) {
       const browser = await pairBrowser(world, 'timeout-viewer');
       await openColab(door, browser);
       // A safe parent diagnostic is captured before either timeout path closes the context.
-      await browser.page.setContent('<code data-own-publication></code>');
+      await browser.page.setContent(
+        '<code data-own-publication></code><span class="page-connection"><span class="status-label">Opening page…</span></span>',
+      );
+      observeTabStates(world, browser.page);
       await browser.page.locator('code').evaluate((node) => {
         node.setAttribute(
           'data-own-publication',

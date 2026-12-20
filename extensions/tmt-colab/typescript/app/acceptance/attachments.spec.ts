@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { expect, test, type Page, type Response } from '@playwright/test';
-import { openReaderLink, pairBrowser, startDoor } from './harness/browser.js';
+import { observeTabStates, openReaderLink, pairBrowser, startDoor } from './harness/browser.js';
 import {
   attachLiveState,
   patchArgs,
@@ -277,6 +277,7 @@ test('native attach lists a file for every device, reads back byte-equal, and re
     const created = createPage(world, 'Native attach', '<h1>Native attach</h1>');
     const first = await openPage(door, author, created);
     const second = await openPage(door, viewer, created);
+    observeTabStates(world, first, second);
     const colab = (args: string[]) =>
       JSON.parse(run(world, world.binaries.colab, [...args, '--json'])) as Record<string, any>;
     const refused = (args: string[], code: RegExp) =>
