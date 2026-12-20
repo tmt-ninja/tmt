@@ -43,14 +43,19 @@ export function serveLockOwners(lock: string, evidence?: (rows: string) => void)
   return found;
 }
 
-/** A recorded PID is historical evidence; only current lock ownership permits a signal. */
+/** A recorded PID must still be the only process holding the world's lock, as at setup. */
 export function signalServeLockOwner(
   lock: string,
   pid: number,
   signal: NodeJS.Signals,
   probe = serveLockOwners,
 ): boolean {
-  if (!probe(lock).has(pid)) return false;
+  const holders = probe(lock);
+  if (holders.size > 1)
+    throw new Error(
+      `Private Colab serve lock has ${holders.size} holders: ${[...holders].join(', ')}`,
+    );
+  if (!holders.has(pid)) return false;
   try {
     process.kill(pid, signal);
     return true;
