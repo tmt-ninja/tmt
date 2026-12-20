@@ -276,6 +276,10 @@ func (a *boardApp) paintOtherDetail(b *tui.Buffer, area tui.Rect, nameWidth, sel
 		field("Skipped", r.skipped)
 	}
 	field("Last run", r.last)
+	if r.kind == "timer" {
+		// Queue acceptance provides no evidence that a seat woke.
+		field("Woke", "—")
+	}
 	if clistyle.DisplayWidth(r.title)+2 > nameWidth {
 		field("Name", r.title)
 	}

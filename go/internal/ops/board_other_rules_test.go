@@ -62,7 +62,7 @@ func TestOtherRulesReadOnly(t *testing.T) {
 	if p.other.selected != "timer" {
 		t.Fatal("wheel did not select timer")
 	}
-	if s := drawReminders(a, 36, 15); !strings.Contains(s, "5 run   0 queued   4 skipped") || !strings.Contains(s, "00:02 UTC") {
+	if s := drawReminders(a, 36, 15); !strings.Contains(s, "5 run   0 queued   4 skipped") || !strings.Contains(s, "00:02 UTC") || !strings.Contains(s, "Woke       —") {
 		t.Fatal(s)
 	}
 	p.other.rows[1].title = "Daily review " + strings.Repeat("handoff ", 8) + "final"

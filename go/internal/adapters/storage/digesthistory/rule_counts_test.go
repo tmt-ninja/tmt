@@ -1,6 +1,7 @@
 package digesthistory
 
 import (
+	"context"
 	"encoding/json/v2"
 	"os"
 	"path/filepath"
@@ -43,6 +44,11 @@ func TestTeamRuleCounts(t *testing.T) {
 		t.Fatal("singleton exposed")
 	}
 	record("a", "private-two", "third", now)
+	expired, cancel := context.WithCancel(ctx)
+	cancel()
+	if partial, err := ReadRuleCounts(expired, root, "a", []RuleCounts{{ID: "poll", Kind: "hook"}}, now); err == nil || len(partial.Items) != 0 || strings.Contains(err.Error(), root) {
+		t.Fatalf("cancelled read leaked results or store path: %+v %v", partial, err)
+	}
 	s, err := Open(ctx, root, true)
 	if err != nil {
 		t.Fatal(err)
