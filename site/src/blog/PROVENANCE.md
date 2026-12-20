@@ -74,6 +74,12 @@ Verified original Colab source commit: `2981a7ba178cc60c35a8c42445f11377e1e4b205
   Ben approved the red and black card and article previews on 19 December
   2026 before import from Colab page `ff9ec14b` (W-424).
   SHA-256: `885952bdbc15d8464d6ef1d24e1c80ffd4008d52fd4de522f2da13a07b253366`.
+  `codex-100k-tokens-after-compaction.png` shows the first request after
+  compaction in two Codex sessions of different ages (102,189 input tokens at
+  18 days and 27,552 at 35 hours). Ben chose the window bars and approved
+  the interim post on 20 December 2026 before import from Colab page
+  `f9b93a74` (W-426).
+  SHA-256: `bb7f94ddb82ab51f9c0edb3733f994546e6a6382055a0299fbf1cc3d97420469`.
 
 The owner-approved blog home mock (1 November 2026, #5908) supplies the shared
 sticky header/footer, index questions, statistics and date/article/key-number rows.
