@@ -94,7 +94,7 @@ export async function readTemplates(mount: URL, signal?: AbortSignal): Promise<T
   return value;
 }
 
-/** The Templates page and settings order: the default first, then TMT's, then this space's. */
+/** The Templates catalog order: the default first, then TMT's, then this space's. */
 export function catalogOrder(templates: readonly TemplateEntry[]): TemplateEntry[] {
   const rank = (t: TemplateEntry) => (t.default ? 0 : t.source === 'builtIn' ? 1 : 2);
   return [...templates].sort((a, b) => rank(a) - rank(b));
@@ -115,7 +115,7 @@ export function pickerOrder(
   return [...first, ...used, ...rest];
 }
 
-/** The terminal command that makes the same page; the default needs no `--template`. */
+/** The terminal command for this choice names even the default template. */
 export function createCommand(
   title: string,
   template: TemplateEntry | undefined,

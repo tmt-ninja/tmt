@@ -43,7 +43,7 @@ for (const width of [1440, 390])
     const work = rail
       .getByRole('link', { name: 'Work', exact: true })
       .and(rail.locator('a.tmt-ui-rail-item[data-id="colab"]'));
-    await expect(app.getByRole('region', { name: 'Reference defaults' })).toBeVisible();
+    await expect(app.getByRole('region', { name: 'Machine settings' })).toBeVisible();
     await page.evaluate(() => {
       const samples: Sample[] = [];
       Object.defineProperty(window, 'samples', { value: samples });
@@ -57,7 +57,7 @@ for (const width of [1440, 390])
             .filter((node) => (node as HTMLElement).getClientRects().length > 0)
             .map((node) => node.textContent?.trim() ?? '')
             .filter(Boolean),
-          settings: root.querySelector('[aria-label="Reference defaults"]') !== null,
+          settings: root.querySelector('[aria-labelledby="colab-settings-values"]') !== null,
           list: root.querySelector('[data-page-list], .page-list, table') !== null,
         });
         requestAnimationFrame(tick);
@@ -70,12 +70,12 @@ for (const width of [1440, 390])
     await work.click();
     await page.waitForTimeout(400);
     await expect(app.getByLabel('Loading pages')).toBeVisible();
-    await expect(app.getByRole('region', { name: 'Reference defaults' })).toHaveCount(0);
+    await expect(app.getByRole('region', { name: 'Machine settings' })).toHaveCount(0);
     await fixture(page, 'releaseHome');
     await expect(app.getByRole('navigation', { name: 'Work views', exact: true })).toBeVisible();
     await backToPageList(page);
     await expect(app.locator('[data-page-list]')).toBeVisible();
-    await expect(app.getByRole('region', { name: 'Reference defaults' })).toHaveCount(0);
+    await expect(app.getByRole('region', { name: 'Machine settings' })).toHaveCount(0);
     await page.waitForTimeout(300);
     const samples = await page.evaluate(() => (window as unknown as { samples: Sample[] }).samples);
     expect(samples.length).toBeGreaterThan(10);

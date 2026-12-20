@@ -1286,10 +1286,9 @@ const designPage = createRoute({
 const colabSettings = createRoute({
   getParentRoute: () => root,
   path: '/settings',
-  component: function ColabSettingsRoute() {
-    const { transport } = root.useRouteContext();
-    return <ColabSettings management={transport.management} />;
-  },
+  validateSearch: (search: Record<string, unknown>): { tab?: 'templates' } =>
+    search.tab === 'templates' ? { tab: 'templates' } : {},
+  component: ColabSettings,
 });
 const templates = createRoute({
   getParentRoute: () => root,

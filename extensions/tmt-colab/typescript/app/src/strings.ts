@@ -1948,7 +1948,7 @@ export const text = {
   templates: {
     /** The Colab menu row and the route's title. */
     title: 'Templates',
-    intro: 'Start a page from any of these. The default is used when you do not pick one.',
+    intro: 'Start a page from a template. The default appears first after Blank page in New page.',
     all: 'All',
     tmt: 'TMT',
     thisSpace: 'This space',
@@ -1960,7 +1960,7 @@ export const text = {
     open: 'Open',
     preview: 'Preview',
     by: (author: string) => `by ${author}`,
-    usedBy: (n: number) => (n === 0 ? '—' : n === 1 ? '1 page' : `${n} pages`),
+    usedBy: (n: number) => (n === 1 ? '1 page' : `${n} pages`),
     layouts: { column: 'column', full: 'full', canvas: 'canvas', freeform: 'freeform' } as Record<
       string,
       string
@@ -1970,7 +1970,7 @@ export const text = {
     retry: 'Retry',
     none: 'No templates match.',
     defaultGone: (name: string) =>
-      `The default template ${name} no longer exists, so new pages start from starter.`,
+      `The default template ${name} is unavailable. Work uses starter as the fallback.`,
     // New page (screen 3)
     newPageTitle: 'New page',
     titleLabel: 'Title',
@@ -2036,39 +2036,61 @@ export const text = {
             : 'The template could not be saved. Try again.',
     // Colab settings › Templates (screen 4)
     settingsHelp:
-      'The default is used when a page is created without --template. TMT templates update with TMT and cannot be edited.',
+      'New page lists the default just after Blank page. Changes save immediately on the machine hosting Work. Preview opens a draft.',
     columns: {
       default: 'Default',
       template: 'Template',
-      layout: 'Layout',
-      source: 'Source',
-      usedBy: 'Used by',
     },
     defaultSet: (name: string) => `Default template: ${name}`,
-    defaultFailed: 'The default could not be changed. Try again.',
+    savingDefault: (name: string) => `Saving ${name} as the default…`,
+    defaultFailed: 'Could not confirm the new default. Refresh to check the current choice.',
+    refreshDefault: 'Refresh templates',
+    useStarter: 'Set starter as default',
+    ownerOnly: 'Open Work on the machine hosting this space to view templates and set a default.',
     general: 'General',
   },
   colabSettings: {
     title: 'Work settings',
     /** The settings route's heading, in its head row (#7305). */
     section: 'Settings',
-    subtitle: 'Reference defaults and a clear path to your terminal.',
+    subtitle: 'Review machine settings and choose the default template.',
     shells: 'Dashboards',
-    reference: 'Reference defaults',
-    referenceHelp: 'An illustration of the current schema, not your live settings.',
-    current: 'Current settings',
+    machine: 'Machine settings',
     cliManaged: 'CLI managed',
-    terminalHelp: 'Use the command below on your machine to view or change them.',
-    readOnly: 'Read-only here. Change these with tmt colab settings.',
-    readOnlyLabel: 'Read only',
+    current: 'Current settings',
+    loading: 'Reading Work settings…',
+    readFailed: 'Could not read Work settings.',
+    retry: 'Try again',
+    terminalHelp: 'Run this command on the machine hosting Work.',
+    readOnly: 'To change a value, run the corresponding command on the machine hosting Work.',
+    commands: 'How to change these settings',
+    commandHelp:
+      'Add one value to a command before running it. Use 1 to 3,650 days for expiry, off to disable it, or default to restore the original period.',
+    agentPages: 'Agent pages',
+    agentPagesHelp: 'Create missing Work pages for saved agents automatically.',
+    pageStore: 'Page store',
+    pageStoreHelp:
+      'When on, the store takes new pages after Colab restarts. Existing pages stay as they are.',
+    pageStoreSince: (date: string) => `On since ${date}`,
+    storeClosed: 'Closed',
+    storeStopped: 'Stopped',
+    storePending: 'On after restart',
+    storeCannotOpen: 'Colab could not open the page store.',
+    storeDiffers: (n: number) =>
+      `${n} ${n === 1 ? 'page' : 'pages'} did not match or could not be read.`,
+    storeWaiting: (n: number) =>
+      `Text on ${n} ${n === 1 ? 'page' : 'pages'} could not be written back yet.`,
+    storeCheck: 'Stopped taking new pages. Run tmt colab settings to see why.',
+    storeRestart: 'After changing the page store, restart Colab with',
+    restartThen: 'then',
     open: 'Open in browser',
-    openHelp: 'Serve and page create open a browser.',
+    openHelp: 'Open a browser when you start Work or create a page from the terminal.',
     expiry: 'Page expiry',
-    expiryHelp: 'Days without an edit, comment or reply before archive.',
+    expiryHelp: 'Set the inactivity period used to calculate an archive date.',
     on: 'On',
     off: 'Off',
     never: 'Never',
-    days: (days: number) => `${days} days`,
+    days: (days: number) => (days === 1 ? '1 day' : `${days} days`),
   },
   pageLayout: {
     heading: 'Layout',

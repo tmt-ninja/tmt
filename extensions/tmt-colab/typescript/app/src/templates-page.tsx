@@ -39,19 +39,44 @@ export function useTemplateListing(management: ManagementPort | undefined) {
   return { listing, retry: () => setAttempt((n) => n + 1), set: setListing };
 }
 
+/** Keep the chosen template and the button to focus on return, in either catalog or settings. */
+export function useTemplateActions() {
+  const { transport } = rootRoute.useRouteContext();
+  const management = transport.management;
+  const router = useRouter();
+  const [creating, setCreating] = useState<{ template?: string } | null>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  const create = (tpl: TemplateEntry | undefined, from: HTMLElement) => {
+    opener.current = from;
+    setCreating({ template: tpl?.id ?? tpl?.name });
+  };
+  function open(tpl: TemplateEntry, from: HTMLElement) {
+    if (tpl.id) void router.navigate({ to: '/pages/$pageId', params: { pageId: tpl.id } });
+    else create(tpl, from);
+  }
+  const dialog = (
+    <NewPageDialog
+      transport={transport}
+      open={creating !== null}
+      onClose={() => setCreating(null)}
+      focusFallback={() => opener.current}
+      management={management}
+      initialTemplate={creating?.template}
+      onCreated={(pageId) => void router.navigate({ to: '/pages/$pageId', params: { pageId } })}
+    />
+  );
+  return { management, create, open, dialog };
+}
+
 /**
  * Templates (#5077, screen 0): every template the owner lists, the default first, then TMT's, then
  * this space's; filters by source; Use opens New page with it chosen, and Open or Preview opens the
  * template's page (a TMT template has no page: Preview opens New page on it).
  */
 export function TemplatesPage() {
-  const { transport } = rootRoute.useRouteContext();
-  const management = transport.management;
-  const router = useRouter();
+  const { management, create, open, dialog } = useTemplateActions();
   const { listing, retry } = useTemplateListing(management);
   const [source, setSource] = useState<Source>('all');
-  const [creating, setCreating] = useState<{ template?: string } | null>(null);
-  const opener = useRef<HTMLElement | null>(null);
   const templates = listing && listing !== 'failed' ? catalogOrder(listing.templates) : [];
   const counts = {
     all: templates.length,
@@ -59,10 +84,6 @@ export function TemplatesPage() {
     space: templates.filter((tpl) => tpl.source === 'space').length,
   };
   const shown = templates.filter((tpl) => source === 'all' || tpl.source === source);
-  const use = (tpl: TemplateEntry | undefined, from: HTMLElement) => {
-    opener.current = from;
-    setCreating({ template: tpl?.id ?? tpl?.name });
-  };
   return (
     <section
       className="home templates-page colab-catalog-column"
@@ -80,7 +101,7 @@ export function TemplatesPage() {
             variant="primary"
             label={text.pageList.newPage}
             leadingIcon={<Plus aria-hidden="true" />}
-            onActivate={(event) => use(undefined, event.currentTarget)}
+            onActivate={(event) => create(undefined, event.currentTarget)}
           />
         )}
       </header>
@@ -131,7 +152,7 @@ export function TemplatesPage() {
                       label={`${t.use} ${tpl.name}`}
                       visibleLabel={t.use}
                       disabled={!management}
-                      onActivate={(event) => use(tpl, event.currentTarget)}
+                      onActivate={(event) => create(tpl, event.currentTarget)}
                     />
                     <BrowserAction
                       type="button"
@@ -139,14 +160,7 @@ export function TemplatesPage() {
                       presentation="compact"
                       label={`${tpl.id ? t.open : t.preview} ${tpl.name}`}
                       visibleLabel={tpl.id ? t.open : t.preview}
-                      onActivate={(event) => {
-                        if (tpl.id)
-                          void router.navigate({
-                            to: '/pages/$pageId',
-                            params: { pageId: tpl.id },
-                          });
-                        else use(tpl, event.currentTarget);
-                      }}
+                      onActivate={(event) => open(tpl, event.currentTarget)}
                     />
                   </>
                 }
@@ -155,15 +169,7 @@ export function TemplatesPage() {
           </div>
         </>
       )}
-      <NewPageDialog
-        transport={transport}
-        open={creating !== null}
-        onClose={() => setCreating(null)}
-        focusFallback={() => opener.current}
-        management={management}
-        initialTemplate={creating?.template}
-        onCreated={(pageId) => void router.navigate({ to: '/pages/$pageId', params: { pageId } })}
-      />
+      {dialog}
     </section>
   );
 }

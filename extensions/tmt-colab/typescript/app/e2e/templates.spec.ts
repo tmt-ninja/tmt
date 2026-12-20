@@ -60,13 +60,47 @@ test('Work settings › Templates sets the default and confirms it (#5077)', asy
     'Default template: weekly-review',
   );
   await expect(app(page).getByRole('radio', { name: 'Default: weekly-review' })).toBeChecked();
+  const weekly = app(page).getByRole('radio', { name: 'Default: weekly-review' });
+  await expect(weekly).toBeFocused();
+  await weekly.press('ArrowUp');
+  const proposal = app(page).getByRole('radio', { name: 'Default: design-proposal' });
+  await expect(proposal).toBeChecked();
+  await expect(proposal).toBeFocused();
   await starter.click();
   await expect(starter).toBeChecked();
   // The page sends the template's page for a template of this space, and nothing for starter.
   expect(await page.evaluate(() => window.__templateDefaults)).toEqual([
     'd0000002-1111-4111-8111-000000000001',
+    'd0000001-1111-4111-8111-000000000001',
     null,
   ]);
+});
+
+test('Work settings previews the chosen template and returns focus without a write', async ({
+  page,
+}) => {
+  await list(page, '/settings', 390);
+  await app(page).getByRole('tab', { name: 'Templates' }).click();
+  const preview = app(page).getByRole('button', { name: 'Preview report' });
+  await preview.click();
+  const dialog = page.getByRole('dialog', { name: 'New page' });
+  await expect(dialog.getByRole('option', { selected: true })).toContainText('report');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(preview).toBeFocused();
+  await expect(app(page).getByRole('radio', { name: 'Default: starter' })).toBeChecked();
+  expect(await page.evaluate(() => [window.__templateDefaults, window.__newPages])).toEqual([
+    [],
+    [],
+  ]);
+  await app(page).getByRole('button', { name: 'Open weekly-review' }).click();
+  await expect(page).toHaveURL(/pages\/d0000002-1111-4111-8111-000000000001/);
+  await page.goBack();
+  await expect(app(page).getByRole('tab', { name: 'Templates' })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await expect(app(page).getByRole('button', { name: 'Open weekly-review' })).toBeVisible();
 });
 
 const metadata = '/test/metadata-browser.html?owner=templates';
