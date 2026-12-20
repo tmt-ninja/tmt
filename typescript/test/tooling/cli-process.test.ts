@@ -1,6 +1,7 @@
 import childProcess from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { PassThrough } from 'node:stream';
+import { DatabaseSync } from 'node:sqlite';
 import { writeExecutable } from '../support/executable-fixture.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -510,6 +511,82 @@ it('relays a selected CLI signal rather than converting it to an exit code', asy
     expect(result).toEqual({ status: null, signal: 'SIGTERM', stdout: '', stderr: '' });
   });
 });
+
+it.each(['direct', 'nested'])(
+  'captures a blocked %s native migration at the deadline without exposing command data',
+  async (mode) => {
+    const reports = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await withSandbox(async (sandbox) => {
+        fs.mkdirSync(sandbox.globalDir, { recursive: true, mode: 0o700 });
+        const writer = new DatabaseSync(sandbox.database);
+        const secret = 'private-deadline-probe';
+        const args = ['identity', 'create', secret, '--json'];
+        try {
+          if (mode === 'nested') {
+            // The extension swallows stderr. Linux also exercises a separate
+            // group like Ops, beyond the launcher group's SIGQUIT.
+            writeExecutable(
+              path.join(sandbox.root, 'tmt-example'),
+              '#!/bin/bash\n' +
+                (process.platform === 'linux' ? 'set -m\n' : '') +
+                '"$TMT_EXECUTABLE" "$@" >/dev/null 2>&1 &\nwait\n',
+              0o700
+            );
+            sandbox.env.PATH = sandbox.root + path.delimiter + sandbox.env.PATH;
+          }
+          writer.exec('PRAGMA journal_mode=WAL; BEGIN IMMEDIATE');
+          await expect(
+            runCli(sandbox, mode === 'nested' ? ['example', ...args] : args, { deadlineMs: 1000 })
+          ).rejects.toThrow('exceeded the 1000 millisecond test bound');
+          const report = JSON.parse(String(reports.mock.calls[0][1]));
+          expect(report.events).toContainEqual(expect.objectContaining({ phase: 'quit-sent' }));
+          expect(report.cleanup).toEqual({
+            closeObserved: true,
+            remainingGroups: [],
+            failed: false,
+          });
+          expect(report.traceback.processes).toEqual([
+            expect.objectContaining({
+              phase: expect.stringMatching(/^migrate \d+\/\d+$/),
+              frames: expect.arrayContaining([expect.stringContaining('storage.migrationWriter')]),
+            }),
+          ]);
+          if (mode === 'direct') {
+            expect(report.traceback.stderr).toContainEqual(
+              expect.stringContaining('storage.migrationWriter')
+            );
+          } else {
+            expect(report.traceback.stderr).toEqual([]);
+            const pid = report.traceback.processes[0].pid;
+            expect(pid).toMatch(/^\d+$/);
+            if (process.platform === 'linux') {
+              expect(pid).not.toBe(String(report.preTermination.cliPid));
+              expect(report.preTermination.processes).toContainEqual(
+                expect.objectContaining({ pid: Number(pid), pgid: pid })
+              );
+            }
+          }
+          expect(JSON.stringify(report)).not.toContain(secret);
+          expect(JSON.stringify(report.traceback)).not.toContain('0x');
+          expect(writer.prepare('SELECT count(*) AS n FROM sqlite_schema').get()).toMatchObject({
+            n: 0,
+          });
+        } finally {
+          writer.close();
+        }
+        const result = await runCli(sandbox, args);
+        expect(result).toMatchObject({ status: 0, stderr: '' });
+        expect(JSON.parse(result.stdout)).toMatchObject({
+          created: true,
+          identity: { name: secret },
+        });
+      });
+    } finally {
+      reports.mockRestore();
+    }
+  }
+);
 
 it('deadline termination stops the supervisor, CLI and descendants before disposal', async () => {
   const f = fixture('hold');

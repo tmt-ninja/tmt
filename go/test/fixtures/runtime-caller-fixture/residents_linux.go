@@ -17,7 +17,7 @@ var errCleanupInput = errors.New("Invalid cleanup request.")
 // Pin every process before validating the launch session, start token, UID
 // and sandbox root. Refuse the entire set before sending any signal if a
 // living process fails proof. A pidfd prevents signaling a recycled PID.
-func stopResidents(args []string) error {
+func signalResidents(args []string, dumpExecutable string) error {
 	if len(args) < 3 || !filepath.IsAbs(args[0]) {
 		return errCleanupInput
 	}
@@ -26,6 +26,13 @@ func stopResidents(args []string) error {
 		return errCleanupInput
 	}
 	deadline := time.Now().Add(time.Duration(budget) * time.Millisecond)
+	var selected os.FileInfo
+	if dumpExecutable != "" {
+		selected, err = os.Stat(dumpExecutable)
+		if err != nil {
+			return err
+		}
+	}
 	var targets []*process.PinnedProcess
 	defer func() {
 		for _, target := range targets {
@@ -56,7 +63,23 @@ func stopResidents(args []string) error {
 			}
 			return err
 		}
+		if selected != nil {
+			// Only the selected Core binary, never arbitrary extension peers.
+			image, err := os.Stat(filepath.Join("/proc", pidText, "exe"))
+			if err != nil || !os.SameFile(selected, image) {
+				_ = target.Close()
+				continue
+			}
+		}
 		targets = append(targets, target)
+	}
+	if selected != nil {
+		for _, target := range targets {
+			if err := target.Quit(); err != nil {
+				return err
+			}
+		}
+		return nil // A dump is never cleanup evidence.
 	}
 	for _, target := range targets {
 		if err := target.Kill(); err != nil {

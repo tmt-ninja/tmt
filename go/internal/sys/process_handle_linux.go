@@ -32,7 +32,16 @@ func (p *PinnedProcess) Close() error {
 
 // Kill stops the pinned incarnation. It never falls back to a numeric PID.
 func (p *PinnedProcess) Kill() error {
-	err := unix.PidfdSendSignal(p.fd, unix.SIGKILL, nil, 0)
+	return p.signal(unix.SIGKILL)
+}
+
+// Quit requests a Go traceback from this incarnation only.
+func (p *PinnedProcess) Quit() error {
+	return p.signal(unix.SIGQUIT)
+}
+
+func (p *PinnedProcess) signal(sig unix.Signal) error {
+	err := unix.PidfdSendSignal(p.fd, sig, nil, 0)
 	if errors.Is(err, unix.ESRCH) {
 		return nil
 	}

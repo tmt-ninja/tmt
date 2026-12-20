@@ -17,7 +17,7 @@ import {
 } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createServer, type Socket } from 'node:net';
+import { createServer, Server, type Socket } from 'node:net';
 import type { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { resolveCliExecutables, type CliExecutable } from './cli-executable.mjs';
@@ -49,6 +49,7 @@ type CliDiagnostic = {
   }[];
   omittedEvents: number;
   preTermination?: object;
+  traceback?: object;
   cleanup?: { closeObserved: boolean; remainingGroups: number[]; failed: boolean };
   partialOutput?: { stdout: DiagnosticArgument; stderr: DiagnosticArgument; observedBytes: number };
 };
@@ -134,6 +135,7 @@ interface ActiveRun {
 
 export interface Sandbox {
   readonly [lifecycleKey]: {
+    readonly coreExecutable: string;
     closing: boolean;
     runs: Set<ActiveRun>;
     nextCallId: number;
@@ -214,6 +216,7 @@ export function createSandbox(executableEnv: NodeJS.ProcessEnv = process.env): S
     }
     return {
       [lifecycleKey]: {
+        coreExecutable: cli.executable,
         closing: false,
         runs: new Set<ActiveRun>(),
         nextCallId: 0,
@@ -253,6 +256,79 @@ export function runCli(
   // A callback can fail before it awaits the run; disposal still owns cleanup.
   void run.result.catch(() => {});
   return run.result;
+}
+
+const traceLimit = 128 * 1024;
+
+// Keep symbols and goroutine numbers only. Arguments, registers, source paths
+// and arbitrary stderr must never reach the diagnostic report.
+function goFrames(text: string, limit: number): string[] {
+  const frames: string[] = [];
+  const runtime: string[] = [];
+  let goroutine = '';
+  const start = text.indexOf('SIGQUIT:');
+  if (start < 0) return [];
+  for (const line of text.slice(start).split('\n')) {
+    const header = /^goroutine (\d{1,10})\b/.exec(line);
+    if (header) goroutine = header[1];
+    if (!goroutine) continue;
+    const frame =
+      /^(?:github\.com\/tmt-ninja\/tmt\/go\/internal\/)?((?:adapters\/storage|cli|invoke|modernc\.org\/(?:sqlite(?:\/lib)?|libc)|database\/sql|syscall|golang\.org\/x\/sys\/unix|internal\/poll|os|runtime)\.(?:\(\*?\w+\)\.)?[\w.]{1,80})\(/.exec(
+        line
+      );
+    if (frame && frame[1].length <= 88) {
+      // The signal can land on an idle runtime thread before the worker.
+      const target = frame[1].startsWith('runtime.') ? runtime : frames;
+      if (target.length < limit) target.push(`g${goroutine} ${frame[1]}`);
+    }
+    if (frames.length === limit) break;
+  }
+  return frames.concat(runtime).slice(0, limit);
+}
+
+// Separate from launcher control and CLI output. A nested Core's stderr may
+// belong to Ops. Its runtime duplicates the dump on this per-process stream.
+function storageTrace(socketPath: string) {
+  const streams = new Map<Socket, string>();
+  let dumping = false;
+  const server = new Server((socket) => {
+    socket.on('error', () => socket.destroy());
+    if (streams.size >= 8) return socket.destroy();
+    streams.set(socket, '');
+    socket.setEncoding('utf8');
+    socket.on('data', (chunk: string) => {
+      const previous = streams.get(socket) ?? '';
+      if (previous.length < traceLimit)
+        streams.set(socket, previous + chunk.slice(0, traceLimit - previous.length));
+    });
+    socket.on('close', () => {
+      if (!dumping) streams.delete(socket);
+    });
+  });
+  server.on('error', () => {}); // Optional diagnostics never gate launch or cleanup.
+  server.listen(socketPath);
+  return {
+    deadline() {
+      dumping = true;
+    },
+    finish(stderr: string) {
+      if (server.listening) server.close();
+      for (const socket of streams.keys()) socket.destroy();
+      if (!dumping) return;
+      // Share one frame budget so several nested dumps cannot crowd out the
+      // existing process observations and cleanup proof in the 16 KiB report.
+      const limit = Math.floor(64 / (streams.size + 1));
+      const processes = [...streams.values()].map((text) => {
+        const last = [
+          ...text.matchAll(
+            /^(\d{1,10}) (open|wal|history|migrate \d{1,4}\/\d{1,4}|migration-commit|hook-queue|hook-dir-sync|hook-validate|secure|write|commit|write-end|checkpoint|close|closed)$/gm
+          ),
+        ].at(-1);
+        return { pid: last?.[1], phase: last?.[2], frames: goFrames(text, limit) };
+      });
+      return { processes, stderr: goFrames(stderr, limit) };
+    },
+  };
 }
 
 function startRun(sandbox: Sandbox, args: readonly string[], options: CliRunOptions): ActiveRun {
@@ -313,6 +389,11 @@ function startRun(sandbox: Sandbox, args: readonly string[], options: CliRunOpti
       return;
     }
     const socketPath = path.join(socketRoot, 'control');
+    const tracePath = path.join(socketRoot, 'storage');
+    const trace = /^(?:tmt|tmt-go|tmt-ops)$/.test(path.basename(sandbox.cli.executable))
+      ? storageTrace(tracePath)
+      : undefined;
+    let stderrAtDeadline = 0;
     let child: ReturnType<typeof spawn> | undefined;
     // Decode at the stream boundary so a multibyte UTF-8 character split
     // across OS chunks cannot be corrupted by per-buffer toString() calls.
@@ -466,6 +547,9 @@ function startRun(sandbox: Sandbox, args: readonly string[], options: CliRunOpti
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      diagnostic.traceback = trace?.finish(
+        stderr.slice(stderrAtDeadline, stderrAtDeadline + traceLimit)
+      );
       if (error) {
         child?.unref();
         stdoutStream?.destroy();
@@ -516,14 +600,17 @@ function startRun(sandbox: Sandbox, args: readonly string[], options: CliRunOpti
       if (server.listening) server.close(complete);
       else complete();
     };
-    const stopNested = (): boolean => {
+    const signalNested = (dump: boolean): boolean => {
       if (!failure || process.platform !== 'linux' || child?.pid === undefined) return true;
       if (nestedCleanupError || nestedCleanupPending) return false;
       const root = realpathSync(sandbox.root);
       const session = child.pid;
       const residents = sessionResidents(root, session).filter(({ group }) => !groups.has(group));
       if (!residents.length) return true;
-      const remaining = Math.floor(cleanupDeadline - performance.now());
+      const remaining = Math.min(
+        dump ? 100 : 1000,
+        Math.floor(cleanupDeadline - performance.now())
+      );
       if (remaining <= 0) return false;
       // The native fixture pins each PID before validating and signalling it.
       // A process from another launch can share this sandbox but not this session.
@@ -531,15 +618,21 @@ function startRun(sandbox: Sandbox, args: readonly string[], options: CliRunOpti
       execFile(
         neutralParent,
         [
-          'neutral-stop-residents',
+          ...(dump
+            ? ['neutral-dump-residents', lifetime.coreExecutable]
+            : ['neutral-stop-residents']),
           root,
           String(session),
           String(remaining),
-          ...residents.slice(0, 64).map(({ pid, start }) => `${pid}:${start}`),
+          ...residents.slice(0, dump ? 8 : 64).map(({ pid, start }) => `${pid}:${start}`),
         ],
         { timeout: remaining, killSignal: 'SIGKILL', maxBuffer: 4096 },
         (error) => {
           nestedCleanupPending = false;
+          if (dump) {
+            if (error) record('nested-quit-unavailable');
+            return;
+          }
           if (error)
             nestedCleanupError = new Error('Could not stop nested CLI processes.', {
               cause: error,
@@ -555,7 +648,7 @@ function startRun(sandbox: Sandbox, args: readonly string[], options: CliRunOpti
         for (const group of groups) groupExists(group);
         if (groups.size === 0 || !nestedInspected) {
           nestedInspected = true;
-          nestedAbsent = stopNested();
+          nestedAbsent = signalNested(false);
         }
       } catch (error) {
         // A transient probe failure is not proof of exit. Keep polling until
@@ -593,16 +686,40 @@ function startRun(sandbox: Sandbox, args: readonly string[], options: CliRunOpti
         }
       }
     };
-    const beginCleanup = (): void => {
+    const beginCleanup = (deadline = false): void => {
       if (finishing || settled) return;
       finishing = true;
       clearTimeout(timer);
       cleanupDeadline = performance.now() + 1000;
       record('cleanup-start');
-      input?.destroy();
-      if (!child) closed = { status: null, signal: null };
-      for (const group of groups) stopGroup(group);
-      pollCleanup();
+      const terminate = () => {
+        input?.destroy();
+        if (!child) closed = { status: null, signal: null };
+        for (const group of groups) stopGroup(group);
+        pollCleanup();
+      };
+      if (deadline && trace && cliGroup !== undefined && groups.has(cliGroup)) {
+        trace.deadline();
+        stderrAtDeadline = stderr.length;
+        try {
+          process.kill(-cliGroup, 'SIGQUIT');
+          record('quit-sent', { pid: cliGroup });
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === 'ESRCH') groups.delete(cliGroup);
+          record('quit-unavailable');
+        }
+        // Keep reading stderr inside the existing cleanup budget. Nested Core
+        // commands may lead their own groups in this launch session on Linux.
+        try {
+          signalNested(true);
+        } catch {
+          nestedCleanupPending = false;
+          record('nested-quit-unavailable');
+        }
+        setTimeout(terminate, Math.min(150, cleanupDeadline - performance.now()));
+        return;
+      }
+      terminate();
     };
     const timer = setTimeout(() => {
       record('deadline');
@@ -616,7 +733,7 @@ function startRun(sandbox: Sandbox, args: readonly string[], options: CliRunOpti
           stall ? ` CLI disk stall, inconclusive (${stall}).` : ''
         }`
       );
-      beginCleanup();
+      beginCleanup(true);
     }, deadlineMs);
     record('deadline-armed');
     stop = () => {
@@ -668,7 +785,9 @@ function startRun(sandbox: Sandbox, args: readonly string[], options: CliRunOpti
           ],
           {
             cwd: sandbox.cwd,
-            env: sandbox.env,
+            env: trace
+              ? { ...sandbox.env, GOTRACEBACK: 'all', TMT_TEST_STORAGE_TRACE: tracePath }
+              : sandbox.env,
             detached: true,
             stdio: ['ignore', 'pipe', 'pipe'],
             windowsHide: true,

@@ -28,9 +28,17 @@ func run(args []string) int {
 	}
 
 	switch args[0] {
-	case "neutral-stop-residents":
-		if err := stopResidents(args[1:]); err != nil {
-			fmt.Fprintln(os.Stderr, "Nested CLI process cleanup:", err)
+	case "neutral-stop-residents", "neutral-dump-residents":
+		var executable string
+		residents := args[1:]
+		if args[0] == "neutral-dump-residents" {
+			if len(residents) == 0 || residents[0] == "" {
+				return 1
+			}
+			executable, residents = residents[0], residents[1:]
+		}
+		if err := signalResidents(residents, executable); err != nil {
+			fmt.Fprintln(os.Stderr, "Signal nested CLI processes:", err)
 			return 1
 		}
 		return 0

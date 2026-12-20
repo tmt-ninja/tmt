@@ -61,6 +61,7 @@ func missingHookQueue(path string) (bool, error) {
 }
 
 func provisionHookQueue(ctx context.Context, mainPath string) error {
+	storagePhase("hook-queue")
 	path, err := hookQueuePath(mainPath)
 	if err != nil {
 		return err
@@ -97,9 +98,11 @@ func provisionHookQueue(ctx context.Context, mainPath string) error {
 		return err
 	}
 	defer dir.Close()
+	storagePhase("hook-dir-sync")
 	if err := dir.Sync(); err != nil {
 		return fmt.Errorf("sync hook queue directory: %w", err)
 	}
+	storagePhase("hook-validate")
 	return validateHookSchema(ctx, conn)
 }
 

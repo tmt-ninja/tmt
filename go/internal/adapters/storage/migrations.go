@@ -190,6 +190,9 @@ func migrationSQL(version int) (string, error) {
 }
 
 func migrationWrite(ctx context.Context, conn *sql.Conn, needed int, write func(*sql.Tx) error) error {
+	if emit := debugStorage(); emit != nil {
+		emit(fmt.Sprintf("migrate %d/%d", needed, SchemaVersion))
+	}
 	tx, err := migrationWriter(ctx, conn, needed)
 	if tx == nil || err != nil {
 		return err
@@ -198,6 +201,7 @@ func migrationWrite(ctx context.Context, conn *sql.Conn, needed int, write func(
 	if err := write(tx); err != nil {
 		return err
 	}
+	storagePhase("migration-commit")
 	return tx.Commit()
 }
 
