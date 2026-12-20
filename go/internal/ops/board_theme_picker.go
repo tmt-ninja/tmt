@@ -133,7 +133,7 @@ func newThemePicker(config *Config, squad string, opening Look) (*themePicker, *
 // openPicker shows the picker over a preview of the live board.
 func (a *boardApp) openPicker(picker *themePicker) {
 	theme, _ := picker.preview()
-	a.themePicker, a.help = picker, nil
+	a.themePicker = picker
 	a.look.Theme = theme
 }
 

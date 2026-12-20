@@ -221,7 +221,8 @@ type boardApp struct {
 	// versions are the CLI and Ops versions once read.
 	versions *boardVersions
 	// help is the open `?` panel.
-	help *boardHelp
+	help        *boardHelp
+	lastSetting string
 	// settings is the open Settings overlay.
 	settings *settingsOverlay
 	// work is the Colab owner-list read behind ticket chips and # references.

@@ -21,6 +21,10 @@ func (a *boardApp) paste(text string) {
 		}
 		return
 	}
+	if a.settings != nil && a.menu == nil {
+		a.settings.paste(text)
+		return
+	}
 	if a.keptBrowserActive() {
 		if f := a.kept.filter; f != nil && f.editing && !hasControl(text, "") && f.editor.Insert(sanitize(text), 128) {
 			a.kept.matchExcerpts()

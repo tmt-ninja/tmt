@@ -847,21 +847,25 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
         (screen) => screen.includes('room product  ·  1 member'),
         shell.pane
       );
-      // `,` opens the ? panel on its settings rows, below the keys.
+      // The workspace menu shows the selected squad as a separate value.
       fixture.tmux(['send-keys', '-t', shell.pane, ',']);
       await fixture.waitForCapture(
-        (screen) => screen.includes('Squad settings: product'),
+        (screen) => /Squad settings +product\b/.test(screen),
         shell.pane
       );
       // End goes to the last enabled row. Enter still waits for its painted focus.
       fixture.tmux(['send-keys', '-t', shell.pane, 'End']);
       await fixture.waitForCapture(
-        (screen) => /›\s*Squad settings: product\b/.test(screen),
+        (screen) => /›\s*Squad settings +product\b/.test(screen),
         shell.pane
       );
       fixture.tmux(['send-keys', '-t', shell.pane, 'Enter']);
       // The overlay opens with the idle alert switch selected, so Space is offered at once.
-      await fixture.waitForCapture((screen) => screen.includes('Space on/off'), shell.pane);
+      await fixture.waitForCapture(
+        (screen) =>
+          screen.includes('Squad product · idle_alert.enabled') && screen.includes('Space toggle'),
+        shell.pane
+      );
       const config = path.join(fixture.globalDir, 'ops.toml');
       fixture.tmux(['send-keys', '-t', shell.pane, 'Space']);
       await fixture.waitFor(
@@ -881,16 +885,15 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
       expect(read.json!.entries.find((entry) => entry.key === 'idle_alert.enabled')?.value).toBe(
         true
       );
-      // Esc on the sheet shows the ? panel again on its settings rows.
+      // Esc returns to the squad row in the workspace menu.
       fixture.tmux(['send-keys', '-t', shell.pane, 'Escape']);
       await fixture.waitForCapture(
-        (screen) =>
-          screen.includes('Squad settings: product') && screen.includes('Enter apply or open'),
+        (screen) => /›\s*Squad settings +product\b/.test(screen) && screen.includes('Tab help'),
         shell.pane
       );
       // Leave the board before the fixture removes the state it still writes.
       fixture.tmux(['send-keys', '-t', shell.pane, 'Escape']);
-      await fixture.waitForCapture((screen) => !screen.includes('Enter apply or open'), shell.pane);
+      await fixture.waitForCapture((screen) => !screen.includes('Tab help'), shell.pane);
       fixture.tmux(['send-keys', '-t', shell.pane, 'q']);
       await fixture.waitForCapture((screen) => screen.includes('IDLE_BOARD_EXIT=0'), shell.pane);
     });
@@ -1496,28 +1499,23 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
         await fixture.waitForCapture(emptyProductRoom, shell.pane);
         fixture.tmux(['send-keys', '-t', shell.pane, ',']);
         await fixture.waitForCapture(
-          (screen) => screen.includes('Enter apply or open') && screen.includes('Actions'),
+          (screen) => screen.includes('Tab help') && screen.includes('Actions'),
           shell.pane
         );
         const focused = menuSelection('left');
         fixture.tmux(['send-keys', '-t', shell.pane, 'End']);
         const last = focused(
           await fixture.waitForCapture(
-            (screen) => /^(Actions|Panels|Squad settings: product)$/.test(focused(screen) ?? ''),
+            (screen) => /^(Actions|Squad settings +product)$/.test(focused(screen) ?? ''),
             shell.pane
           )
         );
         if (last !== 'Actions') {
-          fixture.tmux([
-            'send-keys',
-            '-t',
-            shell.pane,
-            ...Array(last === 'Panels' ? 1 : 2).fill('Up'),
-          ]);
+          fixture.tmux(['send-keys', '-t', shell.pane, 'Up']);
           await fixture.waitForCapture((screen) => focused(screen) === 'Actions', shell.pane);
         }
         fixture.tmux(['send-keys', '-t', shell.pane, 'Enter']);
-        // The Actions menu opens as a layer over the ? panel.
+        // The Actions menu opens as a layer over workspace settings.
         await fixture.waitForCapture(
           (screen) => screen.includes('Enter runs · Esc closes'),
           shell.pane
@@ -1601,19 +1599,19 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
             !screen.includes('○ Native board item'),
           shell.pane
         );
-        // Esc closes only the Checklist; the ? panel it was opened from shows again on Actions.
+        // Esc closes only the Checklist; workspace settings returns to Actions.
         fixture.tmux(['send-keys', '-t', shell.pane, 'Escape']);
         await fixture.waitForCapture(
           (screen) =>
             !screen.includes('┌ Checklist') &&
-            screen.includes('Enter apply or open') &&
+            screen.includes('Tab help') &&
             /›\s*Actions\b/.test(screen),
           shell.pane
         );
         fixture.tmux(['send-keys', '-t', shell.pane, 'Escape']);
         await fixture.waitForCapture(
           (screen) =>
-            !screen.includes('Enter apply or open') &&
+            !screen.includes('Tab help') &&
             screen.includes('Checklist · 0 todo') &&
             emptyProductRoom(screen),
           shell.pane
@@ -2537,8 +2535,7 @@ exec ${quote(peer)} ${quote(fixture.executables.cli.executable)} ${quote(scenari
         shell.pane
       );
 
-      // Reading keys scroll Help only. Enter would run a settings row and q, ? and Esc
-      // close Help (help.rs), so none of them is a probe here.
+      // Reading keys scroll Help without editing the kept draft.
       for (const key of ['Down', 'j', 'k']) {
         const before = range(shown);
         fixture.tmux(['send-keys', '-t', shell.pane, key]);

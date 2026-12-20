@@ -324,7 +324,7 @@ func (o *settingsOverlay) entry(key string) *BoardSetting {
 	return nil
 }
 
-func settingsTemplate(keyWidth, sourceWidth int, role string, hostTitle, squadTitle *string, quick bool) *tui.SurfaceTemplate[struct{}] {
+func settingsTemplate(keyWidth, sourceWidth int, role string, hostTitle, squadTitle *string, quick, editing bool) *tui.SurfaceTemplate[struct{}] {
 	title := "settings · Enter edit · * read-only"
 	if squadTitle != nil {
 		title = strings.NewReplacer("&", "&amp;", "<", "&lt;", `"`, "&quot;").Replace(*squadTitle)
@@ -339,9 +339,13 @@ func settingsTemplate(keyWidth, sourceWidth int, role string, hostTitle, squadTi
 	if quick {
 		reference, saved = "", ""
 	}
+	field := ""
+	if editing {
+		field = `<tmt-text slot="query" bind="$.input" token="text"/>`
+	}
 	grid := fmt.Sprintf("grid grid-cols-[1_1_%d_1fr_%d] gap-x-1 shrink-0", keyWidth, sourceWidth)
 	list := `<tmt-row class="flex-col"><tmt-repeat each="row.lines" as="line"><tmt-row id-bind="line.id" class="` + grid + `"><tmt-text bind="line.cursor"/><tmt-text id="mark" bind="line.mark"/><tmt-text id="name" bind="line.name" token="accent" class="truncate-middle"/><tmt-text id="value" bind="line.value" token="text" wrap="true"/><tmt-text bind="line.source" token="dim" class="truncate-middle"/></tmt-row></tmt-repeat><tmt-repeat each="row.provider_lines" as="line"><tmt-row id-bind="line.id" class="grid grid-cols-[11_1fr_8] gap-x-1 shrink-0"><tmt-text id="name" bind="line.name" token="accent"/><tmt-text id="value" bind="line.value" token="text" wrap="true"/><tmt-text bind="line.source" token="dim"/></tmt-row></tmt-repeat><tmt-repeat each="row.description" as="description"><tmt-row class="` + grid + `"><tmt-text/><tmt-text/><tmt-text/><tmt-text bind="description.text" token="muted" wrap="true" class="col-span-2"/></tmt-row></tmt-repeat><tmt-repeat each="row.heading" as="heading"><tmt-text bind="heading.text" token="dim" class="shrink-0"/></tmt-repeat></tmt-row>`
-	markup := `<tmt-view version="1"><tmt-modal id="settings" title="` + title + `" placement="body"><tmt-scroll id="body">` + query + `<tmt-repeat each="$.overrides" as="override"><tmt-text bind="override.text" token="muted" class="truncate"/></tmt-repeat>` + reference + `<tmt-repeat each="$.notes" as="note"><tmt-text bind="note.text" token="waiting" wrap="true"/></tmt-repeat><tmt-list id="choices" bind="$.rows" empty="(no settings)">` + list + `</tmt-list>` + saved + `</tmt-scroll><tmt-text slot="status" bind="$.status" token="` + role + `" wrap="true"/><tmt-text slot="footer" bind="$.footer" token="muted"/></tmt-modal></tmt-view>`
+	markup := `<tmt-view version="1"><tmt-modal id="settings" title="` + title + `" placement="body"><tmt-scroll id="body">` + query + `<tmt-repeat each="$.overrides" as="override"><tmt-text bind="override.text" token="muted" class="truncate"/></tmt-repeat>` + reference + `<tmt-repeat each="$.notes" as="note"><tmt-text bind="note.text" token="waiting" wrap="true"/></tmt-repeat><tmt-list id="choices" bind="$.rows" empty="(no settings)">` + list + `</tmt-list>` + saved + `</tmt-scroll>` + field + `<tmt-text slot="status" bind="$.status" token="` + role + `" wrap="true"/><tmt-text slot="footer" bind="$.footer" token="muted"/></tmt-modal></tmt-view>`
 	scalarRows := func(fields ...string) tui.Schema {
 		row := map[string]tui.Schema{}
 		for _, field := range fields {
@@ -352,7 +356,7 @@ func settingsTemplate(keyWidth, sourceWidth int, role string, hostTitle, squadTi
 		}
 		return tui.CollectionSchema(tui.ObjectSchema(row))
 	}
-	schema := pickerSchema(nil, nil)
+	schema := pickerSchema(nil, []string{"input"})
 	schema.Fields["overrides"] = scalarRows("text")
 	schema.Fields["saved_path"] = tui.ScalarSchema()
 	schema.Fields["rows"] = tui.CollectionSchema(tui.ObjectSchema(map[string]tui.Schema{
@@ -397,10 +401,6 @@ func (a *boardApp) renderSettings(buffer *tui.Buffer, body tui.Rect) {
 	}
 	if o.editing != nil && o.host != nil {
 		a.renderHostPreview(buffer, body)
-		return
-	}
-	if o.editing != nil {
-		a.renderSettingsPrompt(buffer, body)
 		return
 	}
 	width := int(satSub16(body.Width, 4))
@@ -453,6 +453,12 @@ func (a *boardApp) renderSettings(buffer *tui.Buffer, body tui.Rect) {
 	for index, entry := range entries {
 		group, short := settingName(entry.Key)
 		heading := group
+		if o.fromMenu {
+			heading = strings.ReplaceAll(group, "_", " ")
+			if group == "board" || group == "reminders" || group == "idle_alert" {
+				short = strings.ReplaceAll(short, "_", " ")
+			}
+		}
 		if o.host != nil {
 			heading = "Bindings"
 		}
@@ -468,6 +474,13 @@ func (a *boardApp) renderSettings(buffer *tui.Buffer, body tui.Rect) {
 			if o.host != nil {
 				value = "unassigned"
 			}
+		case bool:
+			if o.fromMenu {
+				value = "○ Off"
+				if typed {
+					value = "✓ On"
+				}
+			}
 		case []any:
 			structured = true
 			if len(typed) == 0 {
@@ -478,20 +491,32 @@ func (a *boardApp) renderSettings(buffer *tui.Buffer, body tui.Rect) {
 		case string:
 			if strings.HasPrefix(entry.Key, "keys.") {
 				value = shortKeys(typed)
+			} else if o.fromMenu && (entry.Key == "idle_alert.after" || entry.Key == "reminders.stale_after") {
+				if duration, ok := configDuration(typed, "smh"); ok {
+					value = idleThreshold(duration)
+				}
 			}
 		}
 		name := short
 		if !entry.Editable {
 			name += "*"
 		}
+		if o.fromMenu && clistyle.DisplayWidth(name) > keyWidth {
+			if dot := strings.LastIndexByte(name, '.'); dot >= 0 {
+				name = name[dot+1:]
+			}
+		}
 		rebound := o.rebound[entry.Key]
 		overridden := rebound || o.overrides[entry.Key]
 		source := entry.Source
+		if o.fromMenu && source == "workspace default" {
+			source = "Default"
+		}
 		switch {
 		case rebound:
 			source = entry.Source + " · r reset"
 		case overridden && o.host == nil:
-			source = "this squad · r reset"
+			source = "This squad"
 		}
 		var lines []any
 		for lineIndex, text := range valueLines(clistyle.Escape(value), valueWidth, structured) {
@@ -519,7 +544,7 @@ func (a *boardApp) renderSettings(buffer *tui.Buffer, body tui.Rect) {
 		if o.settings.Context != nil {
 			context = *o.settings.Context
 		}
-		squadTitle = ptr("Squad settings: " + safe(context))
+		squadTitle = ptr("Squad settings · " + safe(context) + " · * read-only")
 	}
 	var hostTitle *string
 	if o.host != nil {
@@ -532,45 +557,22 @@ func (a *boardApp) renderSettings(buffer *tui.Buffer, body tui.Rect) {
 	if o.notice != nil {
 		role = noticeRole(o.notice.mark)
 	}
-	key := fmt.Sprintf("%d|%d|%s|%v|%v", keyWidth, sourceWidth, role, squadTitle, hostTitle)
+	key := fmt.Sprintf("%d|%d|%s|%t|%t", keyWidth, sourceWidth, role, quick, o.editing != nil)
 	if squadTitle != nil {
-		key += *squadTitle
+		key += "|squad|" + *squadTitle
 	}
 	if hostTitle != nil {
-		key += "|" + *hostTitle
+		key += "|host|" + *hostTitle
 	}
 	if o.template == nil || o.templateKey != key {
-		o.template, o.templateKey = settingsTemplate(keyWidth, sourceWidth, role, hostTitle, squadTitle, quick), key
+		o.template, o.templateKey = settingsTemplate(keyWidth, sourceWidth, role, hostTitle, squadTitle, quick, o.editing != nil), key
 	}
 	context := "board defaults"
 	if o.settings.Context != nil {
 		context = *o.settings.Context
 	}
 	query := context + " " + o.settings.Host + " · " + o.displayPath
-	selectedKey := pickKey(strings.TrimPrefix(selected, "pick:"))
-	if selectedKey == "" {
-		selectedKey = selected
-	}
-	space, reset := "", ""
-	if entry := o.entry(selected); entry != nil {
-		if _, ok := entry.Value.(bool); ok && entry.Editable {
-			space = "Space on/off · "
-		}
-	}
-	if o.overrides[selectedKey] || o.rebound[selectedKey] {
-		reset = "r reset · "
-	}
-	footer := "↑↓ select · " + space + "Enter edit · " + reset + "PgUp/PgDn page · Esc close"
-	switch {
-	case quick:
-		footer = "↑↓ choose · Enter preview · Esc close"
-	case o.host != nil && reset != "":
-		footer = "↑↓ choose · Enter edit · r reset · Esc close"
-	case o.host != nil:
-		footer = "↑↓ choose · Enter edit · Esc close"
-	case strings.HasPrefix(selected, "provider:"):
-		footer = "↑↓ select · PgUp/PgDn page · Esc close"
-	}
+	footer := o.settingsFooter(width, quick)
 	overrides := empty
 	if count := len(o.overrides); count > 0 && !quick {
 		differ := "settings differ"
@@ -591,10 +593,24 @@ func (a *boardApp) renderSettings(buffer *tui.Buffer, body tui.Rect) {
 		rows = empty
 	}
 	status := ""
+	if entry := o.selectedEntry(); o.fromMenu && entry != nil {
+		label := "Read only"
+		if entry.Editable {
+			label = o.settingDestination(entry.Key)
+		}
+		status = label + " · " + entry.Key
+		if o.editing != nil && o.editKept {
+			status += " · Draft restored"
+		}
+	}
 	if o.notice != nil {
 		status = o.notice.display(uint16(width), o.settings.Path)
 	}
-	value := map[string]any{"rows": rows, "overrides": overrides, "query": query, "notes": notes, "status": status,
+	input := ""
+	if o.editing != nil {
+		input = o.editing.name
+	}
+	value := map[string]any{"rows": rows, "input": input, "overrides": overrides, "query": query, "notes": notes, "status": status,
 		"saved_path": "Saved to " + o.displayPath, "footer": footer}
 	o.ui.render(settingsFile, o.template, value, buffer, a.look, body)
 	// Opened from the Workspace menu: show the idle alert rows and their hint whole.
@@ -608,6 +624,10 @@ func (a *boardApp) renderSettings(buffer *tui.Buffer, body tui.Rect) {
 	}
 	if o.ui.frame == nil {
 		return
+	}
+	if edit := o.editing; edit != nil {
+		editor := edit.editor()
+		paintSearchField(buffer, o.ui.frame.Query, edit.text, &editor, edit.name, a.look, nil)
 	}
 	for _, hit := range o.ui.frame.Hits {
 		if hit.RowID == nil || len(hit.ID) == 0 {
@@ -642,24 +662,52 @@ func isEmptyArray(value any) bool {
 	return ok && len(array) == 0
 }
 
-// renderSettingsPrompt is the docked preview under an edited value. Raw
-// text stays with the editor; the markup owns fitting and key hints.
-func (a *boardApp) renderSettingsPrompt(buffer *tui.Buffer, body tui.Rect) {
-	o := a.settings
-	width := tui.Modal{Placement: tui.PlacementDocked}.Areas(body, [2]uint16{body.Width, body.Height}, true, true).Content.Width
-	status := clistyle.MarkDone.Symbol() + " valid"
-	height := min(len(tui.TextLines(status, width, tui.WrapFlow()))+5, 65535)
-	markup := fmt.Sprintf(`<tmt-view version="1"><tmt-modal id="settings-edit" title="settings · preview" placement="docked" class="w-%d h-%d"><tmt-scroll id="body"/><tmt-text slot="query" bind="$.query" token="text" class="truncate-middle"/><tmt-text slot="status" bind="$.status" token="dim" wrap="true"/><tmt-text slot="footer" bind="$.footer" token="muted"/></tmt-modal></tmt-view>`, body.Width, height)
-	key := "prompt|" + strconv.Itoa(int(body.Width)) + "|" + strconv.Itoa(height)
-	if o.prompt == nil {
-		o.prompt = newPickerState(nil)
+func (o *settingsOverlay) settingDestination(name string) string {
+	if squad := o.editScope(name); squad != nil {
+		return "Squad " + safe(*squad)
 	}
-	if o.templateKey != key {
-		o.template, o.templateKey = compilePicker(settingsFile, markup, pickerSchema([]string{"name"}, nil)), key
+	return "All boards"
+}
+
+func (o *settingsOverlay) settingsFooter(width int, quick bool) string {
+	if quick {
+		return "↑↓ choose · Enter preview · Esc close"
 	}
-	edit := o.editing
-	o.prompt.renderModal(settingsFile, o.template, map[string]any{"rows": []any{}, "query": edit.name + ": " + edit.text[:edit.cursor] + "▏" + edit.text[edit.cursor:],
-		"status": status, "footer": "Enter save · Esc keep · Ctrl-U clear", "notes": []any{}}, buffer, a.look, body)
+	reset := o.selectedOverride()
+	if o.host != nil {
+		if reset {
+			return "↑↓ choose · Enter edit · r reset · Esc close"
+		}
+		return "↑↓ choose · Enter edit · Esc close"
+	}
+	if o.editing != nil {
+		var hints []keyHint
+		if o.draft != nil {
+			hints = append(hints, keyHint{"Enter", "save"})
+		}
+		hints = append(hints, keyHint{"Ctrl-U", "clear"})
+		return hintText(fitHints(hints, []keyHint{{"Esc", "keep draft"}}, width))
+	}
+	if !o.fromMenu && o.providerSelected() {
+		return "↑↓ select · PgUp/PgDn page · Esc close"
+	}
+	var hints []keyHint
+	if entry := o.selectedEntry(); entry != nil && entry.Editable {
+		if _, ok := entry.Value.(bool); ok {
+			hints = append(hints, keyHint{"Space", "toggle"})
+		}
+		hints = append(hints, keyHint{"Enter", "edit"})
+	} else if o.selectedPick() != nil {
+		hints = append(hints, keyHint{"Enter", "open"})
+	}
+	if reset {
+		hints = append(hints, keyHint{"r", "reset"})
+	}
+	if o.fromMenu {
+		hints = append(hints, keyHint{"/", "find"})
+	}
+	hints = append(hints, keyHint{"↑↓", "move"}, keyHint{"PgUp/PgDn", "page"})
+	return hintText(fitHints(hints, []keyHint{{"Esc", "close"}}, width))
 }
 
 // newSettingsOverlay is Overlay::new: the projection alone, no picks.

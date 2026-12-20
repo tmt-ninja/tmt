@@ -84,7 +84,7 @@ func (o *settingsOverlay) providerSelected() bool {
 
 // editScope is the squad an edit writes under; global keys write at the top.
 func (o *settingsOverlay) editScope(key string) *string {
-	if o.config != nil && o.config.CanEditSetting(key, nil) {
+	if strings.HasPrefix(key, keysPrefix) || o.config != nil && o.config.CanEditSetting(key, nil) {
 		return nil
 	}
 	return o.scope()
@@ -177,6 +177,10 @@ func (o *settingsOverlay) save() bool {
 	scope := o.editScope(name)
 	if _, err := o.config.SetSetting(scope, name, text); err != nil {
 		o.notice = settingsError(err.Message)
+		if err.Code == "SQUAD_CONFIG_CHANGED" {
+			o.draft = nil
+			o.notice = settingsError("ops.toml changed. Reopen settings before saving.")
+		}
 		return false
 	}
 	delete(o.kept, name)
@@ -236,12 +240,32 @@ func (o *settingsOverlay) beginEdit(name, text string) {
 	o.editing = &settingsEdit{name: name, text: text, cursor: len(text)}
 }
 
+func (edit *settingsEdit) editor() tui.Editor {
+	editor := tui.NewEditor(edit.text)
+	if edit.cursor < len(edit.text) {
+		editor.Place(65535, 0, clistyle.DisplayWidth(edit.text[:edit.cursor]), false)
+	}
+	return editor
+}
+
+// paste only edits the focused, single-line value. Saving still requires Enter.
+func (o *settingsOverlay) paste(text string) {
+	edit := o.editing
+	if edit == nil || hasControl(text, "") || o.host != nil && (o.bindingScope || o.bindingReadonly() || o.host.footerFocus != 0) {
+		return
+	}
+	editor := edit.editor()
+	if !editor.Insert(text, inputLimit) {
+		o.notice = settingsError("Paste exceeds " + strconv.Itoa(inputLimit) + " bytes. Draft unchanged.")
+		return
+	}
+	edit.text, edit.cursor = editor.String(), editor.Cursor()
+	o.preview()
+}
+
 // editKey applies one key to the open edit's text.
 func (o *settingsOverlay) editKey(key tui.KeyEvent) bool {
-	editor := tui.NewEditor(o.editing.text)
-	if o.editing.cursor < len(o.editing.text) {
-		editor.Place(65535, 0, len([]rune(o.editing.text[:o.editing.cursor])), false)
-	}
+	editor := o.editing.editor()
 	if !editor.Key(key, 65535, 1<<30) {
 		return false
 	}
@@ -349,9 +373,7 @@ func (o *settingsOverlay) key(key tui.KeyEvent) settingsInput {
 				delete(o.kept, edit.name)
 			}
 			o.editing, o.editStart, o.editKept, o.draft = nil, nil, false, nil
-			if o.host != nil {
-				o.notice = nil
-			}
+			o.notice = nil
 			return preview
 		case key.Code.Kind == tui.KeyEnter:
 			if o.draft != nil {
@@ -388,6 +410,8 @@ func (o *settingsOverlay) key(key tui.KeyEvent) settingsInput {
 		return settingsInput{kind: settingsChoose, pick: o.selectedPick().id}
 	case code == tui.CharKey(' ') && o.config != nil:
 		if name, on, ok := o.selectedToggle(); ok {
+			start := strconv.FormatBool(on)
+			o.editStart, o.editKept = &start, false
 			o.beginEdit(name, strconv.FormatBool(!on))
 			o.preview()
 			if o.draft != nil {
@@ -532,6 +556,41 @@ func (a *boardApp) readProviders() {
 	})
 }
 
+// Find jumps to a projected row without opening the editor or running a binding.
+// Search names and descriptions, never program values or provider data.
+func (a *boardApp) findSetting(o *settingsOverlay) {
+	menu := &boardMenu{title: "Find setting"}
+	search := map[string]string{}
+	selected, _ := o.ui.list.Selected()
+	words := strings.NewReplacer("_", " ", ".", " ", "-", " ")
+	add := func(id, label, description string) {
+		if id == selected {
+			menu.selected = len(menu.entries)
+		}
+		search[id] = label + " " + words.Replace(label) + " " + description
+		menu.entries = append(menu.entries, boardMenuEntry{id: id, label: label, kind: choiceAction, discover: func(app *boardApp) {
+			if app.settings == o {
+				o.ui.list.Select(id)
+				o.ui.frame = nil
+				o.revealIdle = false
+			}
+		}})
+	}
+	for _, p := range o.picks {
+		add("pick:"+p.id, p.name, "")
+	}
+	for _, entry := range o.settings.Entries {
+		description := entry.Description
+		if strings.HasPrefix(entry.Key, "bind.") {
+			description = ""
+		}
+		add(entry.Key, entry.Key, description)
+	}
+	menu.allowFilter(nil)
+	menu.find.search = search
+	a.menu = menu
+}
+
 // settingsEvent routes a key or press to the open overlay.
 func (a *boardApp) settingsEvent(event tui.Event) {
 	o := a.settings
@@ -557,23 +616,22 @@ func (a *boardApp) settingsEvent(event tui.Event) {
 				return
 			}
 		}
-		if o.host != nil && o.editing == nil && left(event.Mouse, tui.MouseDown) && o.ui.frame != nil && o.ui.frame.List != nil {
+		if o.editing == nil && left(event.Mouse, tui.MouseDown) {
 			at := tui.Position{X: event.Mouse.Column, Y: event.Mouse.Row}
-			for _, row := range o.ui.frame.List.Geometry {
-				if row.Visible.Contains(at) && strings.HasPrefix(row.ID, "pick:") {
-					o.ui.list.Select(row.ID)
-					if id, ok := o.ui.list.Selected(); !ok || id != row.ID {
-						return
-					}
-					a.settingsEvent(tui.Event{Kind: tui.EventKey, Key: plainKey(tui.KeyCode{Kind: tui.KeyEnter})})
-					return
-				}
+			if id := o.ui.press(at); id != "" && (o.host == nil || strings.HasPrefix(id, "pick:")) {
+				a.settingsEvent(tui.Event{Kind: tui.EventKey, Key: plainKey(tui.KeyCode{Kind: tui.KeyEnter})})
 			}
+			return
 		}
 		o.mouse(event.Mouse)
 		return
 	}
 	if event.Kind != tui.EventKey {
+		return
+	}
+	if o.fromMenu && o.editing == nil && event.Key.Code == tui.CharKey('/') && event.Key.Modifiers == 0 {
+		o.notice = nil
+		a.findSetting(o)
 		return
 	}
 	input := o.key(event.Key)
@@ -592,7 +650,7 @@ func (a *boardApp) settingsEvent(event tui.Event) {
 		a.settings = nil
 		switch input.pick {
 		case "actions":
-			a.openRowActions()
+			a.showRowActions()
 		case "launch-templates":
 			if a.openMemberForm(destinationSettings) {
 				a.loadMemberForm()

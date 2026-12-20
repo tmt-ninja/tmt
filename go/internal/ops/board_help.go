@@ -10,34 +10,28 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
 
-// The `?` panel (board/help.rs): the effective keys and reference sections,
-// then the workspace settings rows. Keys, scrolling and choosing a row
-// join with the input port; this keeps the panel's scroll and focus.
-
+// Help and Settings share navigation but keep independent scroll positions.
 const (
-	helpFile           = "squad.help.xml"
-	helpMarkup         = `<tmt-view version="1"><tmt-modal id="help" title="help" placement="body"><tmt-scroll id="help-body"><tmt-key-help id="help-keys" bind="$.help" heading-token="text" heading-bold="true" section-gap="1"/><tmt-list id="choices" bind="$.rows" empty=""><tmt-row class="flex-row gap-1"><tmt-text bind="row.cursor" class="w-1 shrink-0"/><tmt-text bind="row.label" token="text"/></tmt-row></tmt-list></tmt-scroll><tmt-text slot="footer" token="muted" bind="$.footer"/></tmt-modal></tmt-view>`
-	helpFooter         = "↑↓ scroll · PgUp/PgDn page · Esc close"
-	helpReadingFooter  = "↑↓ scroll · PgUp/PgDn page · ↓ at the end: settings · Esc close"
-	helpSettingsFooter = "↑↓ choose · Enter apply or open · ↑ on the first: keys · Esc close"
+	helpFile          = "squad.help.xml"
+	helpMarkup        = `<tmt-view version="1"><tmt-modal id="help" title="help" placement="body"><tmt-scroll id="help-body"><tmt-key-help id="help-keys" bind="$.help" heading-token="text" heading-bold="true" section-gap="1"/></tmt-scroll><tmt-text slot="footer" token="muted" bind="$.footer"/></tmt-modal></tmt-view>`
+	helpFooter        = "↑↓ scroll · PgUp/PgDn page · Esc close"
+	helpReadingFooter = "↑↓ scroll · PgUp/PgDn page · Tab settings · Esc close"
 )
 
 var helpTemplate = sync.OnceValue(func() *tui.SurfaceTemplate[struct{}] {
-	schema := pickerSchema([]string{"cursor", "label"}, nil)
+	schema := pickerSchema(nil, nil)
 	schema.Fields["help"] = tui.KeyHelpSchema()
 	return compilePicker(helpFile, helpMarkup, schema)
 })
 
 // boardHelp is the open panel: reading the keys, or choosing a settings row.
 type boardHelp struct {
-	ui       *pickerState
-	settings bool
+	ui, choices *pickerState
+	settings    bool
 }
 
 func newBoardHelp(settings bool) *boardHelp {
-	help := &boardHelp{ui: newPickerState(nil), settings: settings}
-	help.ui.listFocus = settings
-	return help
+	return &boardHelp{ui: newPickerState(nil), choices: newPickerState(nil), settings: settings}
 }
 
 // shortKeys prints a list of keys as Help does: control chords short.
@@ -364,8 +358,8 @@ func (a *boardApp) helpModel() tui.KeyHelp {
 	if a.versions != nil {
 		sections = append(sections, helpSection("versions", "versions", [][2]string{{"tmt", a.versions.cli}, {"ops", a.versions.ops}}))
 	}
-	if a.workspaceSettingEntries() != nil {
-		sections = append(sections, helpSection("settings", "settings", [][2]string{{"↓", "past the last key: the workspace settings below"}}))
+	if a.snapshot() != nil {
+		sections = append(sections, helpSection("settings", "settings", [][2]string{{"Tab", "open workspace settings"}}))
 	}
 	return tui.KeyHelp{Sections: sections}
 }
@@ -379,71 +373,22 @@ func uiSpecByAction(action string) uiSpec {
 	return uiSpec{}
 }
 
-// helpSettings are the settings rows under the keys, dividers disabled.
-func (a *boardApp) helpSettings() []menuRow {
-	var rows []menuRow
-	for _, entry := range a.workspaceSettingEntries() {
-		rows = append(rows, menuRow{label: entry.label, divider: entry.divider})
-	}
-	return rows
-}
-
-type menuRow struct {
-	label   string
-	divider bool
-}
-
-// renderHelp paints the open panel over the body.
 func (a *boardApp) renderHelp(buffer *tui.Buffer, body tui.Rect) {
 	h := a.help
-	if h == nil {
+	if h == nil || a.themePicker != nil || a.terminalKeys != nil {
 		return
 	}
-	settings := a.helpSettings()
-	focus := h.settings
-	var listRows []tui.ListRow
-	for index, row := range settings {
-		listRows = append(listRows, tui.ListRow{ID: "setting-" + strconv.Itoa(index), Disabled: row.divider || !focus})
+	if h.settings {
+		a.renderWorkspaceSettings(buffer, body)
+		return
 	}
-	h.ui.reconcile(listRows)
-	selected, _ := h.ui.list.Selected()
-	rows := []any{}
-	for index, row := range settings {
-		id := "setting-" + strconv.Itoa(index)
-		cursor := ""
-		if focus && selected == id {
-			cursor = "›"
-		}
-		rows = append(rows, map[string]any{"id": id, "disabled": row.divider || !focus, "label": row.label, "cursor": cursor})
+	footer := helpFooter
+	if a.snapshot() != nil {
+		footer = helpReadingFooter
 	}
-	footer := helpReadingFooter
-	switch {
-	case focus:
-		footer = helpSettingsFooter
-	case len(settings) == 0:
-		footer = helpFooter
-	}
-	if a.reminders != nil && int(body.Width) < clistyle.DisplayWidth(footer)+4 {
-		footer = "↑↓ scroll · Esc close"
-		if focus {
-			footer = "↑↓ choose · Enter apply"
-		}
-	}
-	value := map[string]any{"help": a.helpModel().Value(), "rows": rows, "query": "", "status": "", "notes": []any{}, "footer": footer}
-	h.ui.render(helpFile, helpTemplate(), value, buffer, a.look, body)
-	// Settings focus keeps the chosen row and the rows after it in view.
-	if focus && selected != "" {
-		after := 0
-		if index, err := strconv.Atoi(strings.TrimPrefix(selected, "setting-")); err == nil {
-			after = max(len(settings)-index-1, 0)
-		}
-		if moved, _ := h.ui.revealGroup(selected, selected, after); moved {
-			h.ui.render(helpFile, helpTemplate(), value, buffer, a.look, body)
-		}
-	}
-	if !focus && h.ui.frame != nil {
-		if position, ok := h.ui.list.Scroll.OverflowPosition(); ok {
-			tui.PaintLeft(buffer, h.ui.frame.Areas.Position, tui.StyledLine(position, a.role(clistyle.RoleMuted)))
-		}
+	value := map[string]any{"help": a.helpModel().Value(), "rows": []any{}, "query": "", "status": "", "notes": []any{}, "footer": footer}
+	h.ui.renderModal(helpFile, helpTemplate(), value, buffer, a.look, body)
+	if position, ok := h.ui.list.Scroll.OverflowPosition(); ok {
+		tui.PaintLeft(buffer, h.ui.frame.Areas.Position, tui.StyledLine(position, a.role(clistyle.RoleMuted)))
 	}
 }

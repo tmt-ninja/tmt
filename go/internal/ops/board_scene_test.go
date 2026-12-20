@@ -487,8 +487,10 @@ func sceneCaseAt(t *testing.T, scene string, look Look, size [2]uint16) *boardAp
 		}
 		if scene == "squad-settings-key-edit" {
 			// Enter on the key: its editor starts with the bound key.
-			text := settingDisplay(overlay.entry("keys.member-checklist").Value)
-			overlay.editing = &settingsEdit{name: "keys.member-checklist", text: text, cursor: len(text)}
+			overlay.key(plainKey(tui.KeyCode{Kind: tui.KeyEnter}))
+			if overlay.editing == nil || overlay.draft == nil {
+				t.Fatalf("key preview: %+v", overlay.notice)
+			}
 		}
 	case "settings-menu-pool":
 		pool := poolTarget()

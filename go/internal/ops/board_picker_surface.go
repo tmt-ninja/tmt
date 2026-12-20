@@ -3,6 +3,7 @@ package ops
 import (
 	"errors"
 	"reflect"
+	"slices"
 
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/tui"
@@ -151,6 +152,27 @@ func (s *pickerState) renderModal(file string, template *tui.SurfaceTemplate[str
 		panic("admitted modal surface: " + err.Error())
 	}
 	s.frame = &frame
+}
+
+// A left press activates even the already-selected row. Ignore stale geometry.
+func (ui *pickerState) press(at tui.Position) string {
+	if ui.frame == nil || ui.frame.List == nil {
+		return ""
+	}
+	list := ui.frame.List
+	if !list.Viewport.Contains(at) || list.Viewport != ui.list.Scroll.Viewport() || list.Offset != ui.list.Scroll.Offset() || !slices.Equal(list.Rows, ui.list.Rows()) {
+		return ""
+	}
+	for _, hit := range list.Geometry {
+		if hit.Visible.Contains(at) {
+			ui.list.Select(hit.ID)
+			if selected, ok := ui.list.Selected(); ok && selected == hit.ID {
+				return selected
+			}
+			break
+		}
+	}
+	return ""
 }
 
 // input routes an event to the list (PickerUi::input). Before the first
