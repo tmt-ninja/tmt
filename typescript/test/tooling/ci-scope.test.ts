@@ -4866,7 +4866,15 @@ describe('required CI gate', () => {
     }
     expect(ci).not.toContain('GO_FULL_RACE');
     expect(go).toContain("schedule:\n    - cron: '37 2 * * *'");
-    expect(go).toContain("GO_FULL_RACE: ${{ github.event_name == 'schedule' }}");
+    const fullRace = "github.event_name == 'schedule' || inputs.race == 'full'";
+    expect(go).toMatch(
+      /workflow_dispatch:\n    inputs:\n      race:\n        description: .+\n        type: choice\n        options: \[concurrent, full\]\n        default: concurrent\n/
+    );
+    expect(go.split('\njobs:\n')[0]).not.toContain('GO_FULL_RACE');
+    expect(job(go, 'test')).not.toContain('GO_FULL_RACE');
+    expect(job(go, 'race-shard')).toContain('GO_FULL_RACE: &full-race ${{ ' + fullRace + ' }}');
+    for (const id of ['race-nativecompat', 'race'])
+      expect(job(go, id)).toContain('GO_FULL_RACE: *full-race');
     for (const id of ['race-shard', 'race-nativecompat', 'race']) {
       expect(job(go, id)).toContain(
         "github.event_name == 'schedule' && github.ref == 'refs/heads/main'"
@@ -4874,15 +4882,18 @@ describe('required CI gate', () => {
       if (id !== 'race') {
         expect(job(go, id)).toContain("CGO_ENABLED: '1'");
         if (id === 'race-shard') {
-          expect(job(go, id)).toContain(`|| '["concurrent"]'`);
-          expect(job(go, id)).toContain('"storage","remainder","workspace"');
+          expect(job(go, id)).toContain(
+            `shard: \${{ fromJSON((${fullRace}) && '["cli-0","cli-1","cli-2","cli-3","api-0","api-1","storage","remainder","workspace"]' || '["concurrent"]') }}`
+          );
         }
       }
     }
     for (const id of ['test', 'dist'])
       expect(job(go, id)).toContain("github.event_name != 'schedule'");
     const report = job(go, 'report-nightly');
-    expect(report).toContain("failure() && github.event_name == 'schedule'");
+    expect(report).toContain(
+      "if: failure() && github.event_name == 'schedule' && github.ref == 'refs/heads/main'\n"
+    );
     const reporter = readFileSync(
       new URL('../../../.github/workflows/report-scheduled-failure.yml', import.meta.url),
       'utf8'

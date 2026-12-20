@@ -129,8 +129,11 @@ use that tag for `TMT_COLAB_RELEASED_BINARY`. The pinned fetch action checks
 the manifest, including on tag-and-digest cache hits. Only main saves entries.
 An unavailable or incomplete release fails CI without falling back to an older alpha.
 
-Linux `go.yml` dispatches use the same split with nativecompat coverage for
-standalone skips and tag-only tests.
+Linux `go.yml` dispatches default to `race: concurrent` with the same split and
+nativecompat coverage for standalone skips and tag-only tests. To reproduce the
+nightly race matrix from a pushed fix branch, run
+`gh workflow run go.yml --ref "$(git branch --show-current)" -f race=full`.
+This keeps ordinary dispatch checks and never files a scheduled failure report.
 At 02:37 UTC on main, nine shards run the full race inventory, including the
 workspace budget pass. The nightly collector verifies their exact union and
 nativecompat complement. A failed nightly run opens or updates one issue.
