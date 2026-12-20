@@ -42,14 +42,11 @@ func (m *PageMove) Backup(root string) (string, time.Time) {
 		return "", time.Time{}
 	}
 	dir := backupFolder(root, m.BackupMS)
-	if info, e := os.Lstat(dir); e != nil || !info.IsDir() {
+	expires, err := backupExpiry(dir)
+	if err != nil || expires.IsZero() {
 		return "", time.Time{}
 	}
-	mark, err := os.Lstat(filepath.Join(dir, backupMark))
-	if err != nil || !mark.Mode().IsRegular() || mark.Size() != 0 {
-		return "", time.Time{}
-	}
-	return dir, mark.ModTime().Add(keptAfterOff).UTC()
+	return dir, expires
 }
 
 // Only private snapshots made by the switch are eligible. A manual backup
@@ -64,44 +61,56 @@ func expireMoveBackups(root string, now time.Time) error {
 		if !item.IsDir() || !strings.HasPrefix(item.Name(), beforeMove) {
 			continue
 		}
-		suffix := strings.TrimPrefix(item.Name(), beforeMove)
+		suffix, partial := strings.CutSuffix(strings.TrimPrefix(item.Name(), beforeMove), ".partial")
 		at, err := strconv.ParseUint(suffix, 10, 63)
 		if err != nil || at == 0 || strconv.FormatUint(at, 10) != suffix {
 			continue
 		}
-		if folder, expires := (&PageMove{BackupMS: at}).Backup(root); folder == "" || expires.After(now) {
+		folder := filepath.Join(dir, item.Name())
+		expires, err := backupExpiry(folder)
+		if err != nil {
+			return err
+		}
+		if expires.IsZero() || !partial && expires.After(now) {
 			continue
 		}
-		if err = removeMoveBackup(root, at); err != nil {
+		if err = removeMoveBackup(folder); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func removeMoveBackup(root string, at uint64) error {
-	folder := backupFolder(root, at)
+// An unmarked directory is never ours, even if it has the expected name.
+func backupExpiry(folder string) (time.Time, error) {
 	info, err := os.Lstat(folder)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil
+		return time.Time{}, nil
 	}
 	if err != nil {
-		return err
+		return time.Time{}, err
 	}
-	if !info.IsDir() || info.Mode().Perm() != 0700 {
-		return os.ErrPermission
+	if !info.IsDir() {
+		return time.Time{}, nil
 	}
 	mark, err := os.Lstat(filepath.Join(folder, backupMark))
 	if errors.Is(err, os.ErrNotExist) {
-		return nil
+		return time.Time{}, nil
 	}
 	if err != nil {
+		return time.Time{}, err
+	}
+	if info.Mode().Perm() != 0700 || !mark.Mode().IsRegular() || mark.Size() != 0 {
+		return time.Time{}, nil
+	}
+	return mark.ModTime().Add(keptAfterOff).UTC(), nil
+}
+
+func removeMoveBackup(folder string) error {
+	if expires, err := backupExpiry(folder); err != nil || expires.IsZero() {
 		return err
 	}
-	if !mark.Mode().IsRegular() || mark.Size() != 0 {
-		return os.ErrPermission
-	}
-	if err = os.RemoveAll(folder); err != nil {
+	if err := os.RemoveAll(folder); err != nil {
 		return err
 	}
 	return syncFolder(filepath.Dir(folder))
@@ -189,32 +198,35 @@ func (s *Server) prepareMove(ctx context.Context, root, exe, core, action string
 		if move.BackupMS == 0 {
 			return nil, errors.New("no page-store backup to remove")
 		}
-		return nil, removeMoveBackup(root, move.BackupMS)
+		return nil, removeMoveBackup(backupFolder(root, move.BackupMS))
 	}
 	if action != "off" && !move.On {
 		return nil, errors.New("unknown page-store action")
-	}
-	if !move.On && prev.PageStore == 0 {
-		return nil, nil
-	}
-
-	// Open an existing page store before copying, including any acknowledged
-	// typing left there by a crash. Never create a replacement during rollback.
-	_, err = os.Lstat(filepath.Join(root, "colab", pagestore.DatabaseName))
-	exists := err == nil
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, err
 	}
 	pending, err := s.owner.Store.Unwritten(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if !exists && (!move.On || len(pending) > 0 || prev.PageStore != 0 && prev.Move != nil && prev.Move.On) {
-		return nil, errors.New("pages.db is missing, cannot verify the move")
+	if !move.On && len(pending) == 0 && prev.PageStore == 0 {
+		return nil, nil
 	}
-	if exists {
-		if err = s.openForMove(ctx, root, pending); err != nil {
+
+	// Rollback depends on pages.db only for acknowledged text still waiting
+	// there. Never create a replacement to satisfy a write-back.
+	exists := false
+	if move.On || len(pending) > 0 {
+		_, err = os.Lstat(filepath.Join(root, "colab", pagestore.DatabaseName))
+		exists = err == nil
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return nil, err
+		}
+		if !exists && (len(pending) > 0 || prev.PageStore != 0 && prev.Move != nil && prev.Move.On) {
+			return nil, errors.New("pages.db is missing, cannot verify the move")
+		}
+		if exists {
+			if err = s.openForMove(ctx, root, pending); err != nil {
+				return nil, err
+			}
 		}
 	}
 	var backup *BackupReport
@@ -225,20 +237,29 @@ func (s *Server) prepareMove(ctx context.Context, root, exe, core, action string
 		}
 		move.BackupMS = uint64(time.Now().UnixMilli())
 		folder := backupFolder(root, move.BackupMS)
-		if backup, err = writeBackup(ctx, root, exe, core, folder, s.copyStores); err != nil {
+		if backup, err = writeBackup(ctx, root, exe, core, folder, s.copyStores, true, progress); err != nil {
+			if exists && prev.PageStore == 0 && len(pending) == 0 && (errors.Is(err, pagestore.ErrSealed) || errors.Is(err, pageowner.ErrDiffers)) {
+				return nil, fmt.Errorf("%w: %w. With Colab stopped and the page store off, move the damaged pages.db and its -wal and -shm files together to a private folder, then retry page-store on", ErrBackup, err)
+			}
 			return nil, fmt.Errorf("%w: %w", ErrBackup, err)
-		}
-		if err = os.WriteFile(filepath.Join(folder, backupMark), nil, 0600); err != nil {
-			return nil, err
-		}
-		if err = syncFolder(folder); err != nil {
-			return nil, err
 		}
 	}
 	for _, id := range pending {
 		if err = s.owner.WriteBack(ctx, id); err != nil {
 			return nil, err
 		}
+	}
+	if !move.On {
+		// WriteBack verifies the content before clearing each pending mark.
+		// Reread the signed source without relying on the store being left.
+		move.Check, err = inspectPages(ctx, s.owner, nil, progress)
+		if err != nil {
+			return nil, err
+		}
+		if !move.Check.Ready {
+			return nil, &PageCheckError{move.Check}
+		}
+		return move, nil
 	}
 	before, err := inspectPages(ctx, s.owner, nil, nil)
 	if err != nil {
@@ -249,7 +270,7 @@ func (s *Server) prepareMove(ctx context.Context, root, exe, core, action string
 	}
 	// A recovered edit is signed independently inside the backup and can
 	// have a different revision. Both copies still have to agree on content.
-	if backup != nil && (backup.Space != s.Space() || !before.sameContent(backup.checked)) {
+	if backup.Space != s.Space() || !before.sameContent(backup.checked) {
 		return nil, errors.New("the checked backup differs from the space")
 	}
 	if !exists {

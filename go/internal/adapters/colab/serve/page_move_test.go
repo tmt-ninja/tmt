@@ -138,25 +138,68 @@ func TestSwitchBackOnRefreshesAPageEditedWhileOff(t *testing.T) {
 	}
 }
 
-func TestMissingVerifiedStoreIsNotRecreated(t *testing.T) {
+func TestOffWithCompleteSpaceDoesNotNeedThePageStore(t *testing.T) {
+	for _, damage := range []string{"missing", "key", "database", "row"} {
+		t.Run(damage, func(t *testing.T) {
+			w := newSwitchSpace(t)
+			w.page(1)
+			on := w.switchTo("on")
+			file := filepath.Join(w.root, "colab", "pages.db")
+			switch damage {
+			case "missing":
+				must(t, os.Rename(file, file+".away"))
+			case "key":
+				key, err := PageStoreKey(w.root)
+				must(t, err)
+				must(t, os.Rename(key.Path, key.Path+".away"))
+			case "database":
+				must(t, os.WriteFile(file, []byte("broken database"), 0600))
+			case "row":
+				db, err := sql.Open("sqlite", file+"?mode=rw")
+				must(t, err)
+				_, err = db.ExecContext(t.Context(), "UPDATE parts SET value=zeroblob(32) WHERE page=?", id(1))
+				must(t, errors.Join(err, db.Close()))
+			}
+			w.restart()
+			w.read(1)
+			if !w.s.pageStoreStopped() {
+				t.Fatal("no warning for damaged store")
+			}
+			if damage == "missing" && (w.file("pages.db") || w.s.owner.Pages != nil || ReadPageStoreState(w.root).Problem == "") {
+				t.Fatal("missing store was replaced or not reported as closed")
+			}
+			off := w.switchTo("off")
+			if off.On || off.Check.ContentHash != on.Check.ContentHash {
+				t.Fatal(off)
+			}
+			w.restart()
+			w.read(1)
+			if w.s.owner.Pages != nil || damage == "missing" && w.file("pages.db") {
+				t.Fatal("rollback reopened or replaced pages.db")
+			}
+			if damage == "row" {
+				w.stop()
+				err := SwitchPages(t.Context(), w.root, w.exe, "", "on")
+				if err == nil || !strings.Contains(err.Error(), "private folder") {
+					t.Fatal("missing recovery instructions for a damaged retained copy", err)
+				}
+			}
+		})
+	}
+}
+
+func TestDamagedSettingsDoNotAuthorizeExpiry(t *testing.T) {
 	w := newSwitchSpace(t)
 	w.page(1)
-	on := w.switchTo("on")
-	file := filepath.Join(w.root, "colab", "pages.db")
-	must(t, os.Rename(file, file+".away"))
-	if s, err := openOwner(t.Context(), w.root, w.exe, false); err == nil {
-		s.release()
-		t.Fatal("started with a replacement database")
+	w.switchTo("on")
+	must(t, os.WriteFile(filepath.Join(w.root, "colab", "settings.json"), []byte("{"), 0600))
+	w.restart()
+	w.read(1)
+	for _, at := range []time.Time{time.Now(), time.Now().Add(2 * keptAfterOff)} {
+		w.s.tendPages(t.Context(), at)
 	}
-	for _, action := range []string{"on", "off"} {
-		if err := SwitchPages(t.Context(), w.root, w.exe, "", action); err == nil {
-			t.Fatal("accepted missing database", action)
-		}
-	}
-	state, err := readSwitch(w.root)
-	must(t, err)
-	if state.PageStore != on.AtMS || w.file("pages.db") {
-		t.Fatal("changed marker or created empty database")
+	if w.s.owner.Pages != nil || !w.file("pages.db") {
+		t.Fatal("damaged settings activated or discarded pages.db")
 	}
 }
 
@@ -181,48 +224,46 @@ func TestOffDrainsAcknowledgedTypingWithoutABackup(t *testing.T) {
 	if report.Ready || report.Failures["pending-write-back"].Active != 1 || formatOf(t, root) != colabstore.SchemaVersion+1 {
 		t.Fatal(report)
 	}
+	key, err := PageStoreKey(root)
+	must(t, err)
+	for _, file := range []string{filepath.Join(root, "colab", "pages.db"), key.Path} {
+		must(t, os.Rename(file, file+".away"))
+		if err := SwitchPages(t.Context(), root, exe, "", "off"); err == nil {
+			t.Fatal("rolled back without the only copy of acknowledged typing")
+		}
+		if s, err := openOwner(t.Context(), root, exe, false); err == nil {
+			s.release()
+			t.Fatal("started without the only copy of acknowledged typing")
+		}
+		settings, err := readSwitch(root)
+		must(t, err)
+		if settings.PageStore != 1 || formatOf(t, root) != colabstore.SchemaVersion+1 {
+			t.Fatal("lost the switch or the pending mark")
+		}
+		must(t, os.Rename(file+".away", file))
+	}
 	must(t, SwitchPages(t.Context(), root, exe, "", "off"))
 	if formatOf(t, root) != colabstore.SchemaVersion || f.reads(t, root) != "Keep this. Start." {
 		t.Fatal("lost acknowledged text")
 	}
 }
 
-func TestMoveRefusesCorruptionInEitherDirection(t *testing.T) {
-	for _, action := range []string{"on", "off"} {
-		t.Run(action, func(t *testing.T) {
-			w := newSwitchSpace(t)
-			w.page(1)
-			w.page(2)
-			w.stop()
-			file, query := "space.db", "UPDATE receipts SET payload=zeroblob(length(payload)) WHERE page=? AND payload IS NOT NULL"
-			if action == "off" {
-				w.switchTo("on")
-				file, query = "pages.db", "UPDATE parts SET value=zeroblob(32) WHERE page=?"
-			}
-			db, err := sql.Open("sqlite", filepath.Join(w.root, "colab", file)+"?mode=rw")
-			must(t, err)
-			_, err = db.ExecContext(t.Context(), query, id(2))
-			must(t, err)
-			must(t, db.Close())
-			err = SwitchPages(t.Context(), w.root, w.exe, "", action)
-			if action == "on" {
-				var failed *PageCheckError
-				if !errors.As(err, &failed) || failed.Report.Ready || w.file("pages.db") || w.file("settings.json") {
-					t.Fatal("a failed backup must not switch the space", err)
-				}
-			}
-			if err == nil || !strings.Contains(err.Error(), id(2)) {
-				t.Fatalf("bad page not identified: %v", err)
-			}
-			state, err := readSwitch(w.root)
-			must(t, err)
-			if (state.PageStore == 0) != (action == "on") {
-				t.Fatal("marker changed on failure")
-			}
-			w.restart()
-			w.read(1)
-		})
+func TestMoveRefusesCorruptSource(t *testing.T) {
+	w := newSwitchSpace(t)
+	w.page(1)
+	w.page(2)
+	w.stop()
+	db, err := sql.Open("sqlite", filepath.Join(w.root, "colab", "space.db")+"?mode=rw")
+	must(t, err)
+	_, err = db.ExecContext(t.Context(), "UPDATE receipts SET payload=zeroblob(length(payload)) WHERE page=? AND payload IS NOT NULL", id(2))
+	must(t, errors.Join(err, db.Close()))
+	err = SwitchPages(t.Context(), w.root, w.exe, "", "on")
+	var failed *PageCheckError
+	if !errors.As(err, &failed) || failed.Report.Ready || !strings.Contains(err.Error(), id(2)) || w.file("pages.db") || w.file("settings.json") {
+		t.Fatal("a failed backup must name the page and leave the switch off", err)
 	}
+	w.restart()
+	w.read(1)
 }
 
 // Only a test process has this command. Stop at the chosen durable page
@@ -263,6 +304,47 @@ func (w *switchSpace) killMove(action string, point int) {
 	waited := cmd.Wait()
 	if n != 1 || signal[0] != '!' || readErr != nil || killed != nil || waited == nil || ctx.Err() != nil {
 		t.Fatalf("move %s at %d: %v %v %v", action, point, readErr, killed, waited)
+	}
+}
+
+func TestMoveRecoversAPartialBackupWithAKey(t *testing.T) {
+	for _, recovery := range []string{"start", "retry"} {
+		t.Run(recovery, func(t *testing.T) {
+			w := newSwitchSpace(t)
+			w.page(1)
+			w.killMove("on", -3)
+			partial, err := filepath.Glob(filepath.Join(w.root, "colab", beforeMove+"*.partial"))
+			must(t, err)
+			if len(partial) != 1 || w.file("settings.json") {
+				t.Fatal("expected one interrupted backup before publication", partial)
+			}
+			info, err := os.Stat(filepath.Join(partial[0], "colab", "owner.key"))
+			must(t, err)
+			if info.Size() == 0 {
+				t.Fatal("did not reach the key copy")
+			}
+			other := backupFolder(w.root, 1) + ".partial"
+			must(t, os.Mkdir(other, 0755))
+			link := backupFolder(w.root, 2) + ".partial"
+			must(t, os.Symlink(other, link))
+			if recovery == "retry" {
+				w.switchTo("on")
+			}
+			if recovery == "start" {
+				w.restart()
+			}
+			if _, err := os.Stat(partial[0]); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("the interrupted backup survived", err)
+			}
+			if _, err := os.Stat(other); err != nil {
+				t.Fatal("removed an unmarked directory", err)
+			}
+			if _, err := os.Lstat(link); err != nil {
+				t.Fatal("removed a link", err)
+			}
+			w.restart()
+			w.read(1)
+		})
 	}
 }
 

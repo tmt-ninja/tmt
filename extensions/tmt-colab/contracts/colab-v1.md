@@ -2013,17 +2013,20 @@ again after the command returns.
   earlier texts and verifies page content, revisions, threads and attachments before publishing the switch.
   Earlier texts start at import. HTML and shell pages, discussions, Chat, answers, labels, work and attachment
   records stay in the writable `space.db`. A previous new-pages-only trial keeps its scope until this command.
-- **Off** writes back any outstanding edits and verifies the pages again before switching back. This includes
-  pages created after the switch and works even after the backup is gone. On the next start the page store
-  stays closed. Seven days after the store was last in use, `pages.db` is removed, unless a page waits or
-  differed. On again within that time, the
-  pages it has go on with their earlier texts. The key file is never removed.
+- **Off** checks `unwritten_pages` and drains outstanding edits before verifying the signed pages in
+  `space.db`, including pages created since the switch. Without pending edits it needs neither the backup,
+  `pages.db` nor its key. With pending edits it refuses if the only copy cannot be read or written back.
+  Earlier texts and removed blocks require a readable page store. Seven days after its last use, Colab
+  removes `pages.db` unless a page waits or differed. Switching on within that time refreshes the retained
+  pages from the signed source and keeps their earlier texts. The key file is never removed.
 - **Publication** replaces `settings.json` once, with `pageStore` set to the activation time in milliseconds
   or absent when off. The same write records `pageMove`, including the page count and SHA-256 content hash.
   Before that write a failure or crash leaves the previous route in effect. A failed page check names the
   page locally. Retrying reuses completed pages. Repeating a completed, healthy switch changes nothing.
 - **Recovery copy** lives in a private folder under `colab`. Settings show its path and removal date.
   Cleanup removes it after seven days from verification. `remove-backup` removes it earlier.
+  The switch marks its temporary folder before copying any keys. After interruption the next start
+  or switch removes marked partial backups under the exclusive serve lock.
 - **It stops by itself** when a page is not the same in both files, when a stored row does not open, or when typed
   text cannot be written back because the page is full or would differ. From then on no new page comes in.
   Every other page is compared once, right away. Pages that differ are answered from `space.db`, text that waits
@@ -2032,8 +2035,10 @@ again after the command returns.
 - **A full disk** stops nothing for good. A change that finds no room is refused and not shown to anyone. What was
   confirmed stays, and typing goes on once there is room. Until then a command cannot read a page whose text
   waits: it says that the disk is full, and never shows older text.
-- **It does not open:** Colab goes on with `space.db`, unless the verified database is missing,
-  the key was [handed in](#the-page-store-8101) or text waits.
+- **It does not open:** with no pending edits a missing verified database is reported as closed.
+  Colab continues with `space.db` without creating a replacement. A configured external key that
+  cannot open an existing database still causes startup to fail. Damaged settings use the default
+  with a warning and do not authorize removal of the page store.
 
 `page-store.json` keeps what a serve found, without content: `usedMs`, `problem`, and `stopped` with `atMs`,
 `differs`, `waiting` and `compared`. `tmt colab settings` shows it as `pageStore`: `state` is `off`, `on`,

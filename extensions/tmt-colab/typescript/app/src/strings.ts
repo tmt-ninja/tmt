@@ -2082,8 +2082,8 @@ export const text = {
     storeWaiting: (n: number) =>
       `Text on ${n} ${n === 1 ? 'page' : 'pages'} could not be written back yet.`,
     storeCheck: 'Stopped taking new pages. Run tmt colab settings to see why.',
-    storeRestart: 'After changing the page store, restart Colab with',
-    restartThen: 'then',
+    storeRestart: 'Before changing the page store, run',
+    restartThen: 'and after the change run',
     open: 'Open in browser',
     openHelp: 'Open a browser when you start Work or create a page from the terminal.',
     expiry: 'Page expiry',

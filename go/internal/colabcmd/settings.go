@@ -121,6 +121,9 @@ func (c *command) settings(ctx context.Context, args []string) error {
 	}
 	if len(args) == 2 && args[0] == "page-store" {
 		out["next"] = "Start Colab with tmt colab serve."
+		if args[1] == "off" {
+			out["warning"] = "Earlier texts and removed blocks cannot be restored if pages.db or its key is unavailable."
+		}
 	}
 	return c.print(out)
 }

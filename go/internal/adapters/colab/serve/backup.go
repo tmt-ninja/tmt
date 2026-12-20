@@ -72,12 +72,12 @@ func Backup(ctx context.Context, root, exe, core, to string) (_ *BackupReport, e
 	to = filepath.Join(parent, filepath.Base(to))
 	return writeBackup(ctx, from, exe, core, to, func(ctx context.Context, folder string) (*pagestore.KeyFile, error) {
 		return copyStores(ctx, root, exe, folder)
-	})
+	}, false, nil)
 }
 
 // At startup the owner already holds the serve lock and has no listening
 // socket yet. Take its snapshot directly, with the same checks as a CLI backup.
-func writeBackup(ctx context.Context, from, exe, core, to string, snapshot func(context.Context, string) (*pagestore.KeyFile, error)) (_ *BackupReport, err error) {
+func writeBackup(ctx context.Context, from, exe, core, to string, snapshot func(context.Context, string) (*pagestore.KeyFile, error), automatic bool, progress func(int)) (_ *BackupReport, err error) {
 	if _, err = os.Lstat(to); !errors.Is(err, os.ErrNotExist) {
 		return nil, errors.Join(fmt.Errorf("%s exists already; name a new folder", to), err)
 	}
@@ -93,6 +93,16 @@ func writeBackup(ctx context.Context, from, exe, core, to string, snapshot func(
 			err = errors.Join(err, os.RemoveAll(work))
 		}
 	}()
+	if automatic {
+		// Mark the private directory before copying anything sensitive.
+		// The mark survives publication with the rest of the directory.
+		if err = os.WriteFile(filepath.Join(work, backupMark), nil, 0600); err != nil {
+			return nil, err
+		}
+		if err = syncFolder(work); err != nil {
+			return nil, err
+		}
+	}
 	source, folder := filepath.Join(from, "colab"), filepath.Join(work, "colab")
 	if err = os.Mkdir(folder, 0o700); err != nil {
 		return nil, err
@@ -119,6 +129,9 @@ func writeBackup(ctx context.Context, from, exe, core, to string, snapshot func(
 		if err = copyFile(filepath.Join(source, name), filepath.Join(folder, name)); err != nil && (needed || !errors.Is(err, os.ErrNotExist)) {
 			return nil, err
 		}
+	}
+	if progress != nil {
+		progress(-3)
 	}
 	report, err := checkBackup(ctx, work, exe, key)
 	if err != nil {

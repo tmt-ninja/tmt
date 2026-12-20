@@ -99,7 +99,7 @@ func TestBackupAndPageStoreCommands(t *testing.T) {
 		}
 	}
 	c.json = true
-	if off := setting("page-store", "off"); off["state"] != "off" {
+	if off := setting("page-store", "off"); off["state"] != "off" || !strings.Contains(out.String(), "Earlier texts and removed blocks") {
 		t.Fatal(off)
 	}
 	if run("dashboard", "read", dashboard)["title"] != "Reading list" || len(run("page", "read", before)["questionStates"].([]any)) != 1 {
