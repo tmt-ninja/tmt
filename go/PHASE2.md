@@ -237,10 +237,9 @@ and records per-stage timings. Next come race shards, then TypeScript
 and Colab parallelism, then same-run reuse of parity preparation.
 [Cache decision](https://github.com/tmt-ninja/tmt/issues/6938#issuecomment-7476713591)
 
-The nine standalone race shards run every identity in an independently
-discovered inventory exactly once. The gate compares their top-level
-skips with the ordinary Ubuntu and workspace-budget results from the
-same run. The detector instruments in-process Go code. Executables
+The full standalone race matrix assigns every identity in an independently
+discovered inventory exactly once, including the workspace budget tests.
+The detector instruments in-process Go code. Executables
 built by child fixtures use their normal build without the detector.
 The merged `nativecompat` race job derives its selection from the
 standalone runtime skips in the same run. It races the discovered
@@ -249,12 +248,12 @@ The gate reports identities absent from the merged build and prints
 residual runtime skips with any diagnostic emitted by the test.
 Neither category counts as executed coverage.
 
-Download the run's `go-race-*` artifacts into one directory, keeping
+Download the full race run's `go-race-*` artifacts into one directory, keeping
 the per-artifact folders, and check out the tested revision. Replay the
 gate without tmux from the repository root:
 
 ```sh
-python3 go/scripts/race-shards.py verify <receipt-dir>
+GO_FULL_RACE=true python3 go/scripts/race-shards.py verify <receipt-dir>
 ```
 
 If it fails, inspect the named package and test in the ordinary and

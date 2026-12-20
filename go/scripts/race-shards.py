@@ -18,8 +18,13 @@ PACKAGE_SHARDS = {
     CLI: ("cli-0", "cli-1", "cli-2", "cli-3"),
     API: ("api-0", "api-1"),
     STORAGE: ("storage",),
+    # These packages run each selected test with the page store both off and on.
+    "internal/adapters/colab/page": ("page-0", "page-1"),
+    "internal/adapters/colab/serve": ("serve-0", "serve-1"),
+    "internal/colabcmd": ("colabcmd-0", "colabcmd-1"),
 }
-SHARDS = (*PACKAGE_SHARDS[CLI], *PACKAGE_SHARDS[API], *PACKAGE_SHARDS[STORAGE], "remainder", "workspace")
+SHARD_PACKAGE = {shard: pkg for pkg, group in PACKAGE_SHARDS.items() for shard in group}
+SHARDS = (*SHARD_PACKAGE, "remainder", "workspace")
 # Ordinary (no -race) shards for CI's Go tests job and the macOS test job:
 # internal/cli split by measured test duration, and every other package split
 # by its source test count (#7096). The workspace budget tests run in their own
@@ -181,7 +186,8 @@ def select(inventory, shard, module, weights):
         excluded = {f"{module}/{package}" for package in PACKAGE_SHARDS}
         return {key for key in ordinary if key[0] not in excluded}
 
-    package, shards = next((pkg, group) for pkg, group in PACKAGE_SHARDS.items() if shard in group)
+    package = SHARD_PACKAGE[shard]
+    shards = PACKAGE_SHARDS[package]
     candidates = {key for key in ordinary if key[0] == f"{module}/{package}"}
     if len(shards) == 1:
         return candidates
@@ -331,7 +337,7 @@ def run(shard, output):
         inventory = list_tests([f"./{STORAGE}"])
         args = ["-skip", budget, f"./{STORAGE}"]
     else:
-        package = CLI if shard in PACKAGE_SHARDS[CLI] else API
+        package = SHARD_PACKAGE[shard]
         start = time.monotonic()
         inventory = list_tests([f"./{package}"])
         names = sorted(name for _, name in select(inventory, shard, module, weights))
