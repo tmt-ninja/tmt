@@ -30,7 +30,7 @@ test('a replacement owner pairing offers the old device’s kept typing without 
   await withWorld(async (world) => {
     const door = await startDoor(world, await freePort());
     const original = await pairBrowser(world, 'draft-original');
-    const oldId = pairedMachine(world, original.name).clientId;
+    const oldId = pairedMachine(world, original).clientId;
     const colab = world.binaries.colab;
     world.linkExtensions();
     const create = JSON.parse(
@@ -79,10 +79,10 @@ test('a replacement owner pairing offers the old device’s kept typing without 
       await page.keyboard.insertText(' kept through pairing');
       await expect(page.locator('html')).toHaveAttribute('data-test-draft-kept', 'true');
       await page.close();
-      revokeMachine(world, original.name);
+      revokeMachine(world, original);
     });
     const fresh = await pairBrowser(world, 'draft-replacement', { reuse: original });
-    expect(pairedMachine(world, fresh.name).clientId).not.toBe(oldId);
+    expect(pairedMachine(world, fresh).clientId).not.toBe(oldId);
     const reopened = await fresh.context.newPage();
     await reopened.goto(address);
     const notice = reopened.getByRole('status').filter({ hasText: text.blockEdit.restored });
@@ -2200,7 +2200,7 @@ test('an attached image draws on a page of blocks and comes back on undo', async
       await page.getByRole('button', { name: 'Undo' }).click();
       await expect(drawn).toHaveAttribute('src', url, { timeout: 30_000 });
       await expect.poll(() => listed()?.deleted, { timeout: 30_000 }).toBeUndefined();
-      revokeMachine(world, 'structured-image');
+      revokeMachine(world, browser);
       await expect(page.locator('.tmt-ui-notice')).toContainText(text.failurePairingRemoved, {
         timeout: 90_000,
       });

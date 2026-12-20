@@ -306,7 +306,7 @@ test('object channel: upload original recovers, commits and publishes through re
       // Establish a current creator connection so the refusal below cannot be
       // satisfied by the earlier sharing rotation's already-closed connection.
       await call('connect', `${door.mounts}colab/`, created.pageId);
-      revokeMachine(world, browser.name);
+      revokeMachine(world, browser);
       await expect(call('read')).rejects.toThrow();
       // Device revocation rotates affected pages too. The surviving owner must
       // establish the new epoch before reading the exact historical reference.

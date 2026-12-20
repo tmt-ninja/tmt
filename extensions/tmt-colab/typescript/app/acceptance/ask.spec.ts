@@ -624,7 +624,7 @@ test.describe('Ask agent real-binary acceptance (#1110)', () => {
         'accepted',
       );
       await until(() => s.recipient.received().length === 1, 'recipient received the ask');
-      revokeMachine(world, askerName);
+      revokeMachine(world, s.asker);
       const before = dispatches(world).length;
       await s.askerPage.reload();
       await expect(s.askerPage.getByTestId('ask-send')).toHaveCount(0);

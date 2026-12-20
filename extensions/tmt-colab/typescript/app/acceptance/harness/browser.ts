@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { OwnedProcess } from './process.js';
 import type { AcceptanceWorld } from './world.js';
-import { pairedMachines, run } from './ask.js';
+import { pairedMachine, run } from './ask.js';
 import { publicationDiagnostic } from '../../src/own-publication.js';
 
 export interface Door {
@@ -127,6 +127,7 @@ export async function doorAnswers(origin: string): Promise<boolean> {
 }
 
 export interface PairedBrowser {
+  clientId: string;
   name: string;
   context: BrowserContext;
   page: Page;
@@ -322,6 +323,7 @@ export async function pairBrowser(
   await page.locator('form#pair').getByRole('button', { name: 'Pair', exact: true }).click();
   await expect(page.locator('#words')).toBeVisible();
   const candidate = await pair.event((value) => value.event === 'candidate');
+  expect(candidate.name).toBe(name);
   await expect(page.locator('#words')).toHaveText((candidate.words as string[]).join(' '));
   pair.child.stdin.write('confirm\n');
   const paired = await pair.event((value) => value.reason === 'paired');
@@ -331,13 +333,17 @@ export async function pairBrowser(
   expect(await status.getAttribute('data-state')).toBe('paired');
   await expect(status).toHaveText('This browser is paired. You can close this page.');
   await pair.exited;
+  expect(paired.name).toBe(name);
+  const { clientId } = paired;
+  if (typeof clientId !== 'string' || !clientId) throw new Error('Pairing omitted its client ID');
+  const browser = { clientId, name, context, page, profile };
   if (!options.talk) {
-    const machine = pairedMachines(world).find((item) => item.clientId === paired.clientId);
-    expect(machine).toBeDefined();
-    expect(machine!.sendingScope).toBe(false);
+    const machine = pairedMachine(world, browser);
+    expect(machine.name).toBe(name);
+    expect(machine.sendingScope).toBe(false);
   }
   if (name === 'attach-viewer') context.once('page', (viewer) => observePreview(world, viewer));
-  return { name, context, page, profile };
+  return browser;
 }
 
 /** Open the mounted Colab app as this paired device. */

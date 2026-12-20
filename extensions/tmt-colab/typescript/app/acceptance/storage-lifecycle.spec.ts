@@ -232,7 +232,7 @@ test('principals: owner, a second paired device and a read-only link read; a rev
     expect(originalAttachmentId).toMatch(/^[a-f0-9-]{36}$/);
 
     // A revoked paired device reads nothing after it reloads.
-    revokeMachine(world, 'life-principal-peer');
+    revokeMachine(world, peer);
     await second.reload();
     await expect(second.getByRole('link', { name: 'Pair this browser', exact: true })).toBeVisible({
       timeout: 30_000,

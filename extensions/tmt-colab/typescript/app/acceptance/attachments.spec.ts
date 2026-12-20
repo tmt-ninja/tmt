@@ -938,7 +938,7 @@ test('revoking a device rekeys a native document attachment with one complete sw
 
       // Revoke an actually registered device through the real Remote door, rather than a
       // sharing-mode toggle. Its callback narrows this page before the serve rekeys the file.
-      revokeMachine(world, author.name);
+      revokeMachine(world, author);
 
       // Wait on the published reference, not on a staging record or a fixed delay. Every
       // sampled snapshot must contain one complete old or new reference, never neither/both.
