@@ -92,3 +92,64 @@ export function attachmentReadReport(mints: MessageMint[], reads: ObjectRead[]) 
     rows: rows.slice(0, 32),
   };
 }
+
+/** Join streamed grants and later single mints to HTTP responses, even if Playwright
+ * reports the two transports out of order. Keep URL tokens and proofs out of reports. */
+export function blockImageMints(ids: string[]) {
+  const batches: string[][] = [];
+  const requests = new Map<string, { batch: boolean; selectors: string[] }>();
+  const grants = new Map<string, { index: number | null; image: number; proof: string }>();
+  return {
+    batches,
+    frame(payload: string | Buffer, direction: 'sent' | 'received') {
+      if (typeof payload !== 'string' || !payload.includes('"requestId"')) return;
+      let frame;
+      try {
+        frame = JSON.parse(payload);
+      } catch {
+        return;
+      }
+      if (typeof frame?.requestId !== 'string') return;
+      const { requestId, request } = frame;
+      if (direction === 'sent' && frame.type === 'object') {
+        const batch = request?.method === 'httpreadbatch';
+        if (!batch && request?.method !== 'httpread') return;
+        const items = batch ? request.selectors : [request.selector];
+        if (!Array.isArray(items)) return;
+        const selectors = items.map((item) => item?.attachmentId);
+        if (batch) batches.push(selectors);
+        requests.set(requestId, { batch, selectors });
+        return;
+      }
+      const mint = requests.get(requestId);
+      const ok = frame.result?.ok;
+      if (
+        direction !== 'received' ||
+        frame.type !== 'object-result' ||
+        !mint ||
+        ok?.result !== 'minted-read'
+      )
+        return;
+      const index = mint.batch ? frame.index : 0;
+      if (!Number.isSafeInteger(index) || index < 0 || index >= mint.selectors.length) return;
+      if (typeof ok.id !== 'string' || typeof ok.proof !== 'string') return;
+      grants.set(ok.id, {
+        index: mint.batch ? index : null,
+        image: ids.indexOf(mint.selectors[index]) + 1,
+        proof: ok.proof,
+      });
+    },
+    match(url: string, proof: string | undefined, status: number) {
+      const id = new URL(url).pathname.split('/objects/read/')[1];
+      const grant = grants.get(id);
+      if (!grant) return { status, source: 'unmatched' };
+      return {
+        status,
+        source: grant.index === null ? 'single' : 'batch',
+        index: grant.index,
+        image: grant.image,
+        proofMatches: proof === grant.proof,
+      };
+    },
+  };
+}

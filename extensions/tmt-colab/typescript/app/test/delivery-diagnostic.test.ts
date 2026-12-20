@@ -2,6 +2,7 @@
 import { test, expect } from 'vite-plus/test';
 import {
   attachmentReadReport,
+  blockImageMints,
   deliveryDiagnostic,
   deliveryStatus,
 } from '../acceptance/harness/delivery-diagnostic.js';
@@ -88,4 +89,41 @@ test('equal totals cannot hide a repeated, failed or unrelated attachment read',
       (row) => row.state,
     ),
   ).toEqual(['awaiting-reply', 'no-grant']);
+});
+
+test('a fresh single grant cannot conceal a refused batch read or expose its proof', () => {
+  const observer = blockImageMints(['private-first', 'private-second']);
+  const send = (requestId: string, request: unknown) =>
+    observer.frame(JSON.stringify({ type: 'object', requestId, request }), 'sent');
+  const grant = (requestId: string, id: string, index?: number) =>
+    observer.frame(
+      JSON.stringify({
+        type: 'object-result',
+        requestId,
+        index,
+        result: { ok: { result: 'minted-read', id, proof: 'private-' + id } },
+      }),
+      'received',
+    );
+  const selectors = [{ attachmentId: 'private-second' }, { attachmentId: 'private-first' }];
+  send('private-batch', { method: 'httpreadbatch', selectors });
+  const read = (id: string, status: number, proof = 'private-' + id) =>
+    observer.match('https://private.invalid/objects/read/' + id, proof, status);
+  expect(read('a', 404)).toEqual({ status: 404, source: 'unmatched' });
+  grant('private-unrelated', 'a', 0);
+  grant('private-batch', 'a', 2);
+  expect(read('a', 404)).toEqual({ status: 404, source: 'unmatched' });
+  grant('private-batch', 'a', 0);
+  grant('private-batch', 'b', 1);
+  send('private-single', { method: 'httpread', selector: selectors[0] });
+  grant('private-single', 'c');
+  expect(observer.batches).toEqual([['private-second', 'private-first']]);
+  const rows = [read('a', 404), read('b', 200), read('c', 200)];
+  expect(rows).toEqual([
+    { status: 404, source: 'batch', index: 0, image: 2, proofMatches: true },
+    { status: 200, source: 'batch', index: 1, image: 1, proofMatches: true },
+    { status: 200, source: 'single', index: null, image: 2, proofMatches: true },
+  ]);
+  expect(JSON.stringify(rows)).not.toContain('private');
+  expect(read('a', 404, 'private-b')).toMatchObject({ proofMatches: false });
 });

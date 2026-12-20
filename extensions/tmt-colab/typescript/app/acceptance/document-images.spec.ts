@@ -12,6 +12,7 @@ import {
   openPage,
   run,
 } from './harness/ask.js';
+import { blockImageMints } from './harness/delivery-diagnostic.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 
 test.afterEach(disposeActiveWorlds);
@@ -290,22 +291,34 @@ test('visible block images share a negotiated mint with one ciphertext GET each'
         },
       ]),
     );
-    const minted: string[][] = [];
+    const mints = blockImageMints(ids);
+    const minted = mints.batches;
     const requests: string[] = [];
     const reads: Response[] = [];
+    const report = () =>
+      reads.map((read) => {
+        const request = read.request();
+        const { requestStart, responseStart } = request.timing();
+        return {
+          ...mints.match(read.url(), request.headers()['tmt-object-proof'], read.status()),
+          fromServiceWorker: read.fromServiceWorker(),
+          waitMs:
+            requestStart >= 0 && responseStart >= requestStart
+              ? Math.round(responseStart - requestStart)
+              : null,
+        };
+      });
+    world.onFailure(async () => {
+      console.log(`colab-block-image-reads ${JSON.stringify(report().slice(0, 16))}`);
+    });
     const page = await openPage(door, owner, created, (tab) => {
       observeReads(tab, reads);
       tab.on('request', (request) => {
         if (request.url().includes('/objects/read/')) requests.push(request.url());
       });
       tab.on('websocket', (socket) => {
-        socket.on('framesent', ({ payload }) => {
-          if (typeof payload !== 'string' || !payload.includes('"httpreadbatch"')) return;
-          const request = JSON.parse(payload).request;
-          minted.push(
-            request.selectors.map((selector: { attachmentId: string }) => selector.attachmentId),
-          );
-        });
+        socket.on('framesent', ({ payload }) => mints.frame(payload, 'sent'));
+        socket.on('framereceived', ({ payload }) => mints.frame(payload, 'received'));
       });
     });
     // Both descriptors must reach the negotiated batch. Its indexed replies
@@ -318,7 +331,13 @@ test('visible block images share a negotiated mint with one ciphertext GET each'
     }
     expect(minted).toHaveLength(1);
     expect(new Set(requests).size).toBe(2);
-    expect(requests).toHaveLength(2);
+    expect(requests.length).toBe(2);
+    // A second, single grant must never stand in for an unused batch reply.
+    expect(
+      report()
+        .map((row) => row.proofMatches && row.index)
+        .sort(),
+    ).toEqual([0, 1]);
     expect(reads.map((read) => read.request().method())).toEqual(['GET', 'GET']);
   });
 });
