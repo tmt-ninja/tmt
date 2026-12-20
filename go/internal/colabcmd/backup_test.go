@@ -34,6 +34,9 @@ func TestBackupAndPageStoreCommands(t *testing.T) {
 		}
 		return decoded(t, out.Bytes())["pageStore"].(object)
 	}
+	if err := c.settings(t.Context(), []string{"page-store", "on"}); err == nil || !strings.Contains(err.Error(), "run tmt colab serve once") {
+		t.Fatal(err)
+	}
 	run("page", "create", "--title", "Before", "--no-open")
 	if got := setting(); len(got) != 1 || got["state"] != "off" {
 		t.Fatal(got)

@@ -471,3 +471,15 @@ IDs are never reused. A removed case leaves a gap.
      file that the command named. Pair a browser there.
 - **Expected:** Typing does not stop during the backup. On the other machine every page, comment, answer
   and attachment opens, with the text up to the moment of the backup.
+
+### QA-036 Bring back a text and a deleted block
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. With the page store on, have an agent replace a sentence of a paragraph and delete another block.
+  2. Open the paragraph's block menu, choose Earlier text…, look at two versions and put one back. Undo it.
+  3. Choose Removed blocks… in the page menu and put the block back. Undo it.
+  4. Do step 2 on a phone. Open the page with a Read link.
+- **Expected:** Each version has its time and who replaced it, and what the text does not have now is highlighted.
+  Both come back for everyone at once, as one undo step each. The reader has neither entry.

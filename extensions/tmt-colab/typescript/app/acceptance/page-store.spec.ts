@@ -3,7 +3,7 @@ import { openReaderLink, pairBrowser, restartColab, startDoor } from './harness/
 import { expectReconnecting, freePort, run } from './harness/ask.js';
 import type { AcceptanceWorld } from './harness/world.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
-import { textEnd } from './harness/structured-page.js';
+import { selectBlockByFocus, textEnd } from './harness/structured-page.js';
 
 test.afterEach(disposeActiveWorlds);
 
@@ -243,4 +243,91 @@ test('random typing in two browsers loses and doubles nothing, also when one can
     undefined,
     { pageStore: true },
   );
+});
+
+// What an agent took away comes back (#8101): the words it replaced, named after it, and a block it
+// deleted. Both are ordinary edits that this tab can undo, and a link reader is offered neither.
+test('a person brings back what an agent replaced and deleted', async () => {
+  test.setTimeout(120_000);
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    run(world, world.binaries.colab, ['settings', 'page-store', 'on', '--json']);
+    await restartColab(world, door);
+    const browser = await pairBrowser(world, 'earlier');
+    const agent = await world.startAgent('rewriter');
+    const json = (args: string[]) =>
+      JSON.parse(run(world, world.binaries.colab, [...args, '--json'])) as never;
+    const { pageId, path } = json(['page', 'create', '--title', 'Earlier', '--no-open']) as {
+      pageId: string;
+      path: string;
+    };
+    const insert = (text: string) =>
+      (
+        json(['block', 'insert', pageId, '--type', 'paragraph', '--text', text]) as {
+          blockIds: string[];
+        }
+      ).blockIds[0]!;
+    const kept = insert('Try it on two pages, then open it for all.');
+    const lost = insert('Ask about the third page.');
+    const stored = () =>
+      (json(['block', 'ls', pageId]) as { blocks: { text?: { s: string } }[] }).blocks.map(
+        (block) => block.text?.s,
+      );
+    const page = await browser.context.newPage();
+    const frames = sent(world, page, 'earlier');
+    await page.goto(new URL(path, `${door.address}/`).href);
+    const block = page.locator(`[data-block-id="${kept}"]`);
+    await expect(block).toContainText('Try it');
+    await expect.poll(() => frames('page-join').length).toBeGreaterThan(0);
+
+    const edit = (...args: string[]) =>
+      run(world, world.binaries.colab, ['block', ...args, '--json'], undefined, agent.pane);
+    edit('text', pageId, kept, '--find', 'Try it on two pages, then open', '--replace', 'Open');
+    edit('delete', pageId, lost);
+    await expect(block).toHaveText('Open it for all.');
+    await expect(page.locator(`[data-block-id="${lost}"]`)).toHaveCount(0);
+
+    await selectBlockByFocus(block);
+    await page.keyboard.press('Shift+F10');
+    await page.getByRole('menuitem', { name: 'Earlier text…' }).click();
+    const texts = page.getByRole('dialog', { name: 'Earlier text' });
+    await expect(texts.getByRole('list', { name: 'Versions' }).getByRole('button')).toHaveText([
+      /Today \d\d:\d\drewriter/,
+    ]);
+    await texts.getByRole('button', { name: 'Put this text back' }).click();
+    const first = 'Try it on two pages, then open it for all.';
+    await expect(block).toHaveText(first);
+    await expect.poll(stored).toEqual([first]);
+
+    await page.getByRole('button', { name: 'More', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Removed blocks…' }).click();
+    const removed = page.getByRole('dialog', { name: 'Removed blocks' });
+    await expect(removed.getByRole('listitem')).toContainText(['removed by rewriter']);
+    await removed.getByRole('button', { name: 'Put back: Ask about the third page.' }).click();
+    await expect(removed.getByRole('status')).toHaveText('The block is back.');
+    await page.keyboard.press('Escape');
+    await expect(page.locator(`[data-block-id="${lost}"]`)).toBeVisible();
+    await expect.poll(stored).toEqual([first, 'Ask about the third page.']);
+
+    // One undo for each of the two.
+    const undo = process.platform === 'darwin' ? 'Meta+z' : 'Control+z';
+    await selectBlockByFocus(block);
+    await page.keyboard.press(undo);
+    await expect(page.locator(`[data-block-id="${lost}"]`)).toHaveCount(0);
+    await page.keyboard.press(undo);
+    await expect(block).toHaveText('Open it for all.');
+    await expect.poll(stored).toEqual(['Open it for all.']);
+
+    json(['share', 'mode', pageId, 'link', '--yes']);
+    const { readerPath } = json(['share', 'link', 'add', pageId, '--yes']) as {
+      readerPath: string;
+    };
+    const reader = await openReaderLink(world, door, readerPath, 'earlier-reader');
+    await expect(
+      reader.page.frameLocator('main iframe').getByText('Open it for all.', { exact: true }),
+    ).toBeVisible({ timeout: 30_000 });
+    await reader.page.getByRole('button', { name: 'More', exact: true }).click();
+    await expect(reader.page.getByRole('menuitem').first()).toBeVisible();
+    await expect(reader.page.getByRole('menuitem', { name: 'Removed blocks…' })).toHaveCount(0);
+  });
 });

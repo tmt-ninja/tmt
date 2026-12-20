@@ -1964,8 +1964,8 @@ machine and a power cut. This holds for every commit of `space.db` and of `pages
   moves everything and sets the rollback journal again, so one file is left. If somebody still reads just then,
   the log stays and the next start uses it.
 - A release from before the log sets the rollback journal itself when it opens the space to write. After a
-  crash that left typed text, `0.1.0-alpha.695` refuses a command that only reads, as `database is locked`.
-  Its serve writes the text back when it starts, and then its commands work.
+  crash that left typed text, the commands of `0.1.0-alpha.695` can say `database is locked` instead of that a
+  newer release is needed.
 
 ### Backups (#8101)
 
@@ -2042,8 +2042,10 @@ followed again in that process, and the difference is reported without any conte
   `unwritten_pages` and its version becomes 31, one above the schema's. Writing back removes the row in
   the same transaction, and the last one makes the version 30 again. A row therefore may stand without
   text behind it, but text never without a row.
-- **An older release** refuses `space.db` at version 31, so it never shows or overwrites older text. After
-  a serve stopped, or once the newer release has started again, the older one opens the space as before.
+- **An older release** never shows or overwrites older text. One without the page store refuses `space.db` at
+  version 31. One whose `pages.db` has an earlier version does not start while a page waits, and says that the
+  newer release is needed. After a serve stopped, or once the newer release has started again, the older one
+  opens the space as before.
 - **A content write** to a marked page that did not write back first is refused in its own transaction
   (`COLAB_STALE_BASE`). Commands and buttons do not meet this: the serve writes back for them. What a
   button changes does not count as out of date only because people typed meanwhile.
@@ -2068,9 +2070,11 @@ that the tab shows come from the page store.
 | `page-joined`  | Serve | `stored`. If true also `revision`, `last` (the writer's last stored number), `known`, and `missed` changes or the whole `page`                              |
 | `page-change`  | Tab   | One `change`. The next goes out after the answer                                                                                                            |
 | `page-changed` | Serve | One stored change. Every tab gets each of them in order, and for the sender it is the answer                                                                |
+| `page-earlier` | Tab   | A `number` and a `block`, or an empty one. It asks what [left the page](#the-trash): the block's earlier texts, or the deleted blocks                       |
+| `page-earlier` | Serve | The same `number`, with `texts` or `removed`                                                                                                                |
 | `page-refused` | Serve | `number`, `code` and for blocks `message`. Nothing was stored, and the number is free again                                                                 |
 
-`page-joined` and `page-changed` are JSON cut into frames with `index`, `count` and `bytes`, at most 32 KiB
+The `page-earlier` answer, `page-joined` and `page-changed` are JSON cut into frames with `index`, `count` and `bytes`, at most 32 KiB
 each. A tab ends the connection on a change that does not follow the last one, and comes back.
 
 - **Typing** shows at once. After 300 ms without a key, or one second of typing, it goes out as exactly
@@ -2085,6 +2089,8 @@ each. A tab ends the connection on a change that does not follow the last one, a
 - **Who may join:** a device that may write the page, checked again whenever a change is stored. Removing
   a device ends its connections and refuses a change on its way. A link reader gets the page and sends
   nothing.
+- **Asking what left the page** takes the same right as changing it. `page-joined` has `earlier:true` where a
+  tab may ask; a serve from before this does not say so.
 
 #### A change
 
@@ -2126,6 +2132,12 @@ deleted block, and where only they can tell a limit, an earlier topic code or th
 | Until      | Seven days after the delete    | Seven days, or until a page's versions pass 8 MiB, the oldest first                         |
 | Comes back | With `restore`, as it was      | As an ordinary change, which can be undone the same way                                     |
 
+- **Who** took it away is kept with it: the device's name for what a tab did, and the agent's for a `block` command. It is
+  shown and proves nothing. What an older command or one without a running serve did has no name.
+- **In the app** a text block's menu has **Earlier text…**: the texts it had, with the time each was replaced. One that differs
+  only in a mark, a property or the type is not listed. An answer holds at most 2 MiB, the newest first. **Put this
+  text back** changes the text and its marks, nothing else of the block.
+- The page menu has **Removed blocks…**. A block that was deleted before the one it is in is listed once that one is back.
 - Text typed into a deleted block goes into it and comes back with it. Readers are told only the length
   of such text.
 - A deleted block's ID cannot be used again while it is kept. Deleted blocks count in the page's limits.
@@ -2143,7 +2155,8 @@ Every stored value is sealed with AES-256-GCM and a fresh random nonce. Page, ta
 are bound into it, and for what ends also its time, so a row does not open in another place or with a
 later end. Each page has its own key, sealed with the store's key. A writer's last change is stored as an
 HMAC with the page's key. A copied `pages.db` still shows how many pages and blocks there are, their
-sizes, times and IDs, which blocks were deleted together, and device IDs. It shows no text, title or name.
+sizes, times and IDs, which blocks were deleted together, and device IDs. It shows no text, title or name; who
+deleted a block or replaced a text is sealed like a value.
 An older copy of a whole row, put back in its place, is not noticed.
 
 The store's key is a file of 32 bytes outside the data folder:
@@ -8035,7 +8048,9 @@ Ordinary writes omit this field. Offline, the native writer runs the same prepar
 transaction under the lifecycle lock. Running serve owns and serializes the live path.
 
 Serving writes use POST `/.tmt/colab/local/page-publish` with the version-2 write DTO
-`{version:2,action:"write",signedJob,packet,chain}` (publication section below). The
+`{version:2,action:"write",signedJob,packet,chain}` (publication section below), with an optional `agent`: the
+name that the [page store](#the-trash) keeps with what the edit took away. A serve from before it answers 400 without any
+effect, and the command sends the write again without the name. The
 server verifies the job and every envelope against its own local writer key, never a
 request-selected one, prepares one broadcast per entry before the transaction, commits
 through `commit_publication` and replies 200 with `{outcome,revision}`: the exact retained

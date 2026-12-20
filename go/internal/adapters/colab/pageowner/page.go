@@ -1,6 +1,6 @@
 // Package pageowner holds each page of blocks in one place, which alone
 // changes it: in order, stored before anyone hears of it. See "The page store"
-// in colab-v1.md. Only tests turn it on so far (#8101).
+// in colab-v1.md.
 package pageowner
 
 import (

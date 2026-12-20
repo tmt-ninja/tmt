@@ -3,7 +3,9 @@ package colabcmd
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -42,6 +44,9 @@ func (c *command) settings(ctx context.Context, args []string) error {
 			key = "pageStore"
 			if args[1] == "off" {
 				break
+			}
+			if _, err := os.Lstat(filepath.Join(c.root, "colab", "owner.key")); errors.Is(err, os.ErrNotExist) {
+				return errors.New("the page store stays off: there are no Colab pages here yet; run tmt colab serve once, then turn it on")
 			}
 			if _, err := serve.PreparePageStore(c.root); err != nil {
 				return fmt.Errorf("the page store stays off: %w", err)

@@ -64,7 +64,7 @@ export function EarlierTextDialog({
   const [copied, setCopied] = useState<'done' | 'failed'>();
   const shown = list?.find(({ revision }) => revision === chosen) ?? list?.[0];
   const runs = shown ? missingRuns(shown.text.s, block.text ?? '') : [];
-  const now = Date.now();
+  const [now] = useState(() => Date.now());
   return (
     <BrowserDialog open title={t.title} size="wide" onDismiss={() => onClose()}>
       {!shown ? (
@@ -158,7 +158,7 @@ export function RemovedBlocksDialog({
   const [busy, setBusy] = useState<string>();
   const [said, setSaid] = useState<string>();
   const status = useRef<HTMLParagraphElement>(null);
-  const now = Date.now();
+  const [now] = useState(() => Date.now());
   const restore = async (id: string) => {
     setBusy(id);
     const back = await onRestore(id);

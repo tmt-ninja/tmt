@@ -664,6 +664,8 @@ export function mount(
     /** The page can ask agents, and this many Asks fail before anything is sent (#8111). */
     failAsks?: number;
     copyBlockLink?: boolean;
+    /** The block menu offers earlier texts (#8101). */
+    earlier?: boolean;
   } = {},
 ) {
   document.getElementById('root')?.setAttribute('hidden', '');
@@ -1402,12 +1404,15 @@ export function mount(
             void navigator.clipboard.writeText(`https://colab.example/p/page#anchor=block-${id}`);
           }
         : undefined,
+      undefined,
+      options.earlier,
     );
     return (
       <section ref={subscribe}>
         <StructuredPage
           tree={tree}
           admittedBlocks={view.records}
+          hasEarlier={options.earlier}
           editing={editing}
           onFocus={focus}
           onTyped={typed}

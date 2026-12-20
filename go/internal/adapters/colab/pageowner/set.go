@@ -17,8 +17,8 @@ import (
 )
 
 // ForTests turns the page store on and gets everything that goes wrong in it.
-// Only tests set it, and archtest holds that. It becomes an owner's setting
-// once a backup can name the store's key.
+// Only tests set it, and archtest holds that. An owner turns it on in the
+// settings.
 var ForTests func(error)
 
 // ErrDiffers reports a page that the two stores do not hold alike.
