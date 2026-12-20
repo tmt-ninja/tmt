@@ -3239,16 +3239,6 @@ test('settings draft preserves authority, exact values, drafts and unknown self-
     'settings-rename-recovered',
     'Fresh live Session reads committed original; next-name draft retained',
   );
-  const restore = page.getByRole('button', {
-    name: 'Restore name for Renamed browser',
-    exact: true,
-  });
-  await restore.click();
-  await expect(name).toHaveValue('Renamed browser');
-  await expect(name).toBeFocused();
-  await expect(restore).toBeHidden();
-  expect(renameCalls).toBe(1);
-  await name.fill('Unsent next name');
   await managementTab(page, 'my-devices');
   // Lost self-revoke acknowledgement: one fresh read-only admission, accurate access loss + unknown.
   const revoke = page.getByRole('button', { name: 'Remove Renamed browser', exact: true });
@@ -3277,6 +3267,18 @@ test('settings draft preserves authority, exact values, drafts and unknown self-
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(revoke).toBeFocused();
   expect(revokeCalls).toBe(0);
+  // Keep the original draft and caret through recovery and cancellation before restoring.
+  expect(await name.evaluate((input) => (input as HTMLInputElement).selectionStart)).toBe(2);
+  const restore = page.getByRole('button', {
+    name: 'Restore name for Renamed browser',
+    exact: true,
+  });
+  await restore.click();
+  await expect(name).toHaveValue('Renamed browser');
+  await expect(name).toBeFocused();
+  await expect(restore).toBeHidden();
+  expect(renameCalls).toBe(1);
+  await name.fill('Unsent next name');
   await revoke.click();
   await revoke.click();
   await expect(page.locator('#outcome')).toHaveAttribute('data-state', 'unknown');
