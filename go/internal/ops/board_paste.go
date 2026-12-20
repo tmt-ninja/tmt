@@ -21,6 +21,10 @@ func (a *boardApp) paste(text string) {
 		}
 		return
 	}
+	if a.settings != nil && a.menu == nil {
+		a.settings.paste(text)
+		return
+	}
 	if a.keptBrowserActive() {
 		if f := a.kept.filter; f != nil && f.editing && !hasControl(text, "") && f.editor.Insert(sanitize(text), 128) {
 			a.kept.matchExcerpts()
@@ -113,7 +117,7 @@ func (a *boardApp) newMemberPaste(text string) {
 		return
 	}
 	switch {
-	case c.stage == memberStageTemplate:
+	case c.stage == memberStageTemplate && c.focus == 0:
 		c.template.Insert(text, 16384)
 	case c.list != nil:
 		c.list.filter.Insert(text, 1024)

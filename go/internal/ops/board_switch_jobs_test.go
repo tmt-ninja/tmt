@@ -71,6 +71,50 @@ func TestSwitchingAToolLaunchesTheReviewedCommandAndWatchesForIt(t *testing.T) {
 	}
 }
 
+func TestSettingsLaunchTemplateSaveAndResetNeverLaunch(t *testing.T) {
+	app := sceneBoard(t, boardLooks()[0].look)
+	core, marker := switchTMT(t)
+	app.openHelp(true)
+	app.chooseSetting("launch")
+	if progress := runJobs(t, app, core); len(progress) != 1 || progress[0] != "Loading host templates…" {
+		t.Fatal(progress)
+	}
+	c := app.newMember
+	c.beginTemplate()
+	c.template = tui.NewEditor(`["example","{session}","{command}"]`)
+	screenOf(app, 80, 37)
+	pressKey(app, tui.KeyTab, 0)
+	pressKey(app, tui.KeyEnter, 0)
+	pressKey(app, tui.KeyEsc, 0)
+	if progress := runJobs(t, app, core); len(progress) != 1 || progress[0] != "Saving launch template…" {
+		t.Fatal(progress)
+	}
+	if c.shown || app.notice == nil || !strings.Contains(app.notice.text, "Launch template saved.") || strings.Contains(app.notice.text, "Member draft") {
+		t.Fatalf("hidden save: %+v", app.notice)
+	}
+	app.chooseSetting("launch")
+	if !strings.Contains(screenOf(app, 80, 37), "Ops override") {
+		t.Fatal("missing override after save")
+	}
+	c.beginTemplate()
+	if c.template.String() != `["example","{session}","{command}"]` {
+		t.Fatal("override did not survive reload")
+	}
+	app.key(tui.KeyEvent{Code: tui.CharKey('r'), Modifiers: tui.KeyModControl})
+	if progress := runJobs(t, app, core); len(progress) != 1 || progress[0] != "Resetting launch template…" {
+		t.Fatal(progress)
+	}
+	if c.stage != memberStageHosts || c.notice == nil || *c.notice != "Launch template reset to Core default." {
+		t.Fatalf("reset stage %v, notice %v", c.stage, c.notice)
+	}
+	if argv, err := c.loaded.config.LaunchOverride("tmux"); argv != nil || err != nil {
+		t.Fatal(argv, err)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("launch marker: %v", err)
+	}
+}
+
 func TestNewMemberReadsTheHostTemplatesOnTheLane(t *testing.T) {
 	app := sceneBoard(t, boardLooks()[0].look)
 	core, _ := switchTMT(t)
@@ -78,7 +122,7 @@ func TestNewMemberReadsTheHostTemplatesOnTheLane(t *testing.T) {
 	if app.newMember == nil || app.newMember.loaded != nil {
 		t.Fatal("the form opens loading")
 	}
-	if progress := runJobs(t, app, core); len(progress) != 1 || progress[0] != "Preparing or creating member…" {
+	if progress := runJobs(t, app, core); len(progress) != 1 || progress[0] != "Loading host templates…" {
 		t.Fatalf("jobs = %q", progress)
 	}
 	if c := app.newMember; c.loaded == nil || c.stage != memberStageForm || len(c.loaded.hosts) != 1 {

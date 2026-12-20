@@ -2,6 +2,7 @@ package ops
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/tui"
@@ -238,11 +239,13 @@ func (a *boardApp) newMemberKey(key tui.KeyEvent) {
 		template := c.stage == memberStageTemplate
 		buttons := c.templateControls()
 		switch code := key.Code.Kind; {
+		case template && dialogTab(key):
+			c.focus = nextStop(c.focus, 1+len(buttons), backTab(key))
 		case code == tui.KeyDown && template && c.focus == 0 && func() bool {
 			layout := c.template.Layout(width)
 			return layout.Cursor[0]+1 >= len(*layout.Lines)
 		}():
-			c.focus = 1
+			c.focus = 1 + slices.Index(buttons, controlFirst)
 		case code == tui.KeyUp && template && c.focus > 0:
 			c.focus = 0
 		case (code == tui.KeyLeft || code == tui.KeyRight) && template && c.focus > 0:
@@ -254,7 +257,8 @@ func (a *boardApp) newMemberKey(key tui.KeyEvent) {
 		case code == tui.KeyEnter:
 			switch {
 			case template && c.focus == 0:
-				c.focus = 1
+				// Enter twice must not save a draft. Start at Back, as before.
+				c.focus = 1 + slices.Index(buttons, controlFirst)
 			case template:
 				if c.focus-1 < len(buttons) {
 					press(buttons[c.focus-1])

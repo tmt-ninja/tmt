@@ -166,7 +166,7 @@ func TestSettingsActionsOpensSelectedRoomChecklist(t *testing.T) {
 	app.workspace.Selected = ptr(squadTarget(sceneRoom))
 	drawSized(app, 160, 50)
 	typeText(app, ",")
-	for _, kind := range []tui.KeyCodeKind{tui.KeyEnd, tui.KeyUp, tui.KeyUp, tui.KeyEnter} {
+	for _, kind := range []tui.KeyCodeKind{tui.KeyEnd, tui.KeyUp, tui.KeyEnter} {
 		drawSized(app, 160, 50)
 		pressKey(app, kind, 0)
 	}

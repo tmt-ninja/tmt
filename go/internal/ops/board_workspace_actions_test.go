@@ -351,13 +351,13 @@ func TestWorkspaceNavigationRange(t *testing.T) {
 	a.key(plainKey(tui.CharKey(',')))
 	for _, entry := range a.workspaceSettingEntries() {
 		a.renderFrame(tui.EmptyBuffer(tui.NewRect(0, 0, 160, 48)))
-		if entry.label == "Token window" {
+		if entry.label == "Range" && entry.value == a.liveWindowLabel() {
 			pressKey(a, tui.KeyEnter, 0)
 			break
 		}
 		pressKey(a, tui.KeyDown, 0)
 	}
-	if a.help != nil || a.menu == nil || a.menu.title != liveWindowMenu {
+	if a.help == nil || !a.help.settings || a.menu == nil || a.menu.title != liveWindowMenu {
 		t.Fatal("Settings missed global Range")
 	}
 	for i := a.menu.selected; i > 0; i-- {
@@ -379,6 +379,10 @@ printf '%s\n' '{"paths":{"global":"`+strings.TrimSuffix(path, "ops.toml")+`confi
 	if problem != nil || prefs.LiveWindow.liveLabel() != "60s" {
 		t.Fatalf("saved %s error %v", prefs.LiveWindow.liveLabel(), problem)
 	}
+	if id, _ := a.help.choices.list.Selected(); id != "range" || a.menu != nil {
+		t.Fatal("applying the range did not return to its row")
+	}
+	pressKey(a, tui.KeyEsc, 0)
 	a.selectTab(TabActivity)
 	if a.liveWindowLabel() != "60s" {
 		t.Fatal("Activity lost the saved range")

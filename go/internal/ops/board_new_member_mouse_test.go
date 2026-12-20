@@ -30,6 +30,63 @@ func TestPaintedModalMouse(t *testing.T) {
 	}
 }
 
+func TestSettingsLaunchTemplatesKeepCommandsReadableAndTargetTheFocusedField(t *testing.T) {
+	a := sceneCase(t, "new-member-settings", boardLooks()[0].look)
+	c := a.newMember
+	c.loaded.config.document = mustParseTOML(t, `[launch.herdr]
+argv = ["app", "x && y > /dev/null", "{session}", "{command}"]`)
+	screen := screenOf(a, 80, 37)
+	if !strings.Contains(screen, "Herdr · Ops override") || !strings.Contains(screen, "tmux · Core default") || strings.Contains(screen, "copy only") {
+		t.Fatalf("missing effective launch sources:\n%s", screen)
+	}
+	if !strings.Contains(screenOf(a, 60, 37), "↑↓ host · Enter edit") {
+		t.Fatal("host shortcuts disappeared at 60 columns")
+	}
+	if len(c.hits.fields) != 3 {
+		t.Fatalf("host hits: %v", c.hits.fields)
+	}
+	clickAt(a, c.hits.fields[0].area)
+	if c.draft.text(slotHost) != "herdr" || c.stage != memberStageHosts {
+		t.Fatal("select the host without saving")
+	}
+	pressKey(a, tui.KeyEnter, 0)
+	screen = screenOf(a, 80, 37)
+	const argv = `["app","x && y > /dev/null","{session}","{command}"]`
+	if c.template.String() != argv || !strings.Contains(screen, "x && y > /dev/null") || !strings.Contains(screen, "Ops override") {
+		t.Fatal(screen)
+	}
+	if !strings.Contains(screenOf(a, 60, 37), "Tab · ^R reset · Esc") {
+		t.Fatal("editor shortcuts disappeared at 60 columns")
+	}
+	pressKey(a, tui.KeyTab, 0)
+	if c.focus == 0 || c.templateControls()[c.focus-1] != controlApply {
+		t.Fatal("Tab should focus Save template")
+	}
+	a.paste("wrong field")
+	if c.template.String() != argv {
+		t.Fatal("paste changed a draft with a button focused")
+	}
+	pressKey(a, tui.KeyBackTab, 0)
+	if c.focus != 0 {
+		t.Fatal("Shift Tab should return to the editor")
+	}
+	screenOf(a, 80, 37)
+	field := c.hits.fields[0].area
+	field.X += 3
+	clickAt(a, field)
+	if c.template.Cursor() != 3 {
+		t.Fatal("click should place the caret in the draft")
+	}
+	pressKey(a, tui.KeyEnter, 0)
+	if c.focus == 0 || c.templateControls()[c.focus-1] != controlFirst {
+		t.Fatal("Enter from text should keep Back as the safe first choice")
+	}
+	pressKey(a, tui.KeyEnter, 0)
+	if c.stage != memberStageHosts {
+		t.Fatal("Back should return to hosts")
+	}
+}
+
 func TestPaintedWorkspaceEditor(t *testing.T) {
 	a := sceneCase(t, "crud-rename-fields", boardLooks()[0].look)
 	a.input.text = tui.NewEditor("alpha")

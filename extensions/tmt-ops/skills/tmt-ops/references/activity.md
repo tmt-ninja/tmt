@@ -295,10 +295,10 @@ one hour and continues from its included counter watermark. It stores no separat
 usage history and computes no money estimate.
 
 Team enables observation; crew, pr-queue and minimal keep it off by default.
-Common pool omits this named-squad meter. The `?` panel's Token window settings row cycles the summary's windows, as does
-the bindable `token-window` action (no default key), or clicking any part of the meter.
-All three paths save the next window to the shared layer; a squad override remains
-in effect until reset in settings. Selected squad usage detail can disclose each configured window.
+Common pool omits this named-squad meter. Choose **Range** in Settings or use
+the bindable `token-window` action (no default key) to open the global live
+range picker. It writes `board.live_window`. The named-squad summary uses
+`board.token_rate.window` separately. A squad override wins over the shared value.
 The live label names the configured window and the live number is a token total. Configure exactly three distinct ascending whole `m`/`h`
 durations, from 1m through 24h:
 

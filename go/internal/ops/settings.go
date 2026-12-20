@@ -489,7 +489,7 @@ func (c *Config) notebookSettings(key string, out *BoardSettings) *SquadError {
 	}
 	out.push("idle_alert.enabled", idle.Enabled, c.configSource([]string{"squad", key, "idle_alert", "enabled"}, "default:off"))
 	// Presentation only: the first idle row carries the hint for both.
-	out.describe("Tells the lead once when a member stays idle longer than after. Not sent while a member waits on you or rests (hold).")
+	out.describe("Alert the lead once after this much idle time. Skip members on hold or waiting for you.")
 	out.push("idle_alert.after", seconds(idle.After), c.configSource([]string{"squad", key, "idle_alert", "after"}, "default:30m"))
 	providers, err := c.Providers(key)
 	if err != nil {

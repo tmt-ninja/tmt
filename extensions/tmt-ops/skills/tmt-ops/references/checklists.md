@@ -87,13 +87,11 @@ remains unknown. No operation ledger is introduced.
 
 ## Use the board checklist
 
-Press `,`, choose the **Actions** settings row after the layout/Theme/Token window rows, then
-**Checklist**. A configured
-`menu` binding opens the same action menu. A visible selected squad or its member
+Press `,`, choose **Actions**, then **Checklist**. A configured `menu` binding opens the same action menu. A visible selected squad or its member
 in Agents or Activity uses its exact room; Common pool and hidden/missing targets
 ask you to choose a room explicitly. Opening
-Checklist does not select or assign a member. Esc from the action menu returns
-directly to the board. Esc during an update hides Checklist; the update goes on and the
+Checklist does not select or assign a member. Esc returns to Settings when opened there, or to the board
+when opened with the binding. Esc during an update hides Checklist; the update goes on and the
 status line shows its result.
 
 The checklist starts with Open items, Squad-wide assignment scope and archived

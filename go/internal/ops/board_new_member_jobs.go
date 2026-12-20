@@ -48,7 +48,11 @@ func (a *boardApp) saveLaunchTemplate(argv []string) {
 	held := *c.loaded.config
 	c.stage = memberStageSaving
 	owner := c
-	a.submit("Preparing or creating member…", func(core *Core) func(a *boardApp) {
+	progress := "Saving launch template…"
+	if argv == nil {
+		progress = "Resetting launch template…"
+	}
+	a.submit(progress, func(core *Core) func(a *boardApp) {
 		err := held.setLaunch(host, argv)
 		var loaded *launchLoaded
 		if err == nil {
@@ -60,14 +64,19 @@ func (a *boardApp) saveLaunchTemplate(argv []string) {
 			}
 			if err != nil {
 				owner.notice, owner.stage = &err.Message, memberStageTemplate
+				a.hiddenMemberNotice()
 				return
 			}
 			a.finishedNewMemberLoad(loaded, nil)
-			text := "Launch template saved. Member draft kept."
+			text := "Launch template saved."
 			if argv == nil {
-				text = "Launch template reset to Core default. Member draft kept."
+				text = "Launch template reset to Core default."
+			}
+			if owner.destination == destinationMember {
+				text += " Member draft kept."
 			}
 			owner.notice = &text
+			a.hiddenMemberNotice()
 		}
 	})
 }

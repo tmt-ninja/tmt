@@ -1,23 +1,31 @@
 # Keys and settings
 
-Read when you need the terminal's return key, scrolling back in a member's terminal, the tmux wheel, or the board's `?` and `,` settings panel.
+Read when you need the terminal's return key, scrolling back in a member's terminal, the tmux wheel, or the board’s Help and Settings.
 
 ## Inspect board settings
 
-`?` shows the keys with the workspace settings rows below them, and `,` opens the same
-panel on the first settings row: Auto/Side/Stack, Motion, Live board, Range, Bindings,
-Launch templates, Theme, Token window, Actions, Panels and, with a squad selected,
-`Squad settings: <squad>`. On the keys, ↑↓ and PgUp/PgDn read and ↓ past the end reaches
-the rows; on the rows, ↑↓ choose and ↑ on the first one reads again. Enter on a value row
-(layout, Range) applies it and the panel stays open with `(current)`
-moved, so several can be set in a row. Enter on a row that opens a dialog (Theme, Panels,
-Bindings, Launch templates, Actions, Squad settings) opens it above the panel; its Esc or
-an outside press closes just that dialog and shows the panel again on the same row. Esc,
-`q` or `?` close the panel and write nothing; `,` reopens on the last row used. Layout, pins and hidden squads are shared per-user Ops preferences; interactive
-sort belongs to the current view layer. Config saves compare the opening values
-and file bytes, preserving comments and unrelated keys; a conflict keeps the
-current effective choice. Theme can use all-boards or selected-squad scope;
-Common pool has only the shared scope.
+`,` opens Settings on the last row used in this session. `?` shows the keys.
+Tab or Shift-Tab switches between the two. Use ↑↓ to move and Enter or a click
+to open a choice. Esc backs out one layer. In Help, PgUp/PgDn scroll and ↓ past
+the end opens Settings. ↑ on Layout returns to Help.
+
+- **Layout** offers Auto, Side and Stack. **Range** sets the [live board range](activity.md#live-board).
+  Choose with ↑↓ and Enter, or press Esc to leave the value unchanged.
+- Space or Enter toggles **Motion** and **Live board**. **Panels** previews
+  visibility on the current dashboard. **Theme** previews a shared or squad look.
+- **Terminal keys** appears when the host reports its shortcuts. **Bindings**
+  includes the `z` presets. **Launch templates** edits the command for new members.
+- **Actions** uses the current selection. Select a squad or its member for
+  **Squad settings**. Press `/` to find a setting by name or description,
+  then Enter to jump to it. Check the destination before editing. An asterisk
+  marks read-only values. Select the grid row to see the command for its
+  full column definitions. Space toggles a switch, Enter edits a value and
+  `r` resets an override. Esc keeps a changed draft while the sheet stays open.
+
+Layout, pins and hidden squads are shared per-user Ops preferences. Interactive
+sort belongs to the current view. Saves check the opening values and file bytes
+and preserve comments and unrelated keys. If the file changes, reopen Settings
+to read the new values.
 
 Choose **Live board** with ↑↓ and press Enter to toggle Providers, Flow and Reminders.
 The global option defaults to on. To keep the live layout without animation,

@@ -352,11 +352,11 @@ func (a *boardApp) overlayKey(key tui.KeyEvent) bool {
 	case a.themePicker != nil:
 		a.themePickerEvent(tui.Event{Kind: tui.EventKey, Key: key})
 		return true
-	case a.settings != nil:
+	case a.settings != nil && a.menu == nil:
 		a.settingsEvent(tui.Event{Kind: tui.EventKey, Key: key})
 		return true
 	case a.menu != nil:
-		// A menu opened from Help's rows takes the keys until it closes.
+		// Menus opened from Help or Settings take the keys until they close.
 		a.menuKey(key)
 		return true
 	case a.input != nil && a.labelDraft != nil && a.labelDraft.field != "":

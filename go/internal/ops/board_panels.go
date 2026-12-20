@@ -92,28 +92,6 @@ func (p *panelsPicker) render(b *tui.Buffer, look Look, body tui.Rect) {
 	p.ui.render(panelsFile, panelsTemplate(), map[string]any{"rows": rows, "query": "", "status": p.notice, "footer": footer, "notes": []any{}}, b, look, body)
 }
 
-// A left press activates even the already-selected row. Ignore stale geometry.
-func (p *panelsPicker) press(at tui.Position) string {
-	ui := p.ui
-	if ui.frame == nil || ui.frame.List == nil {
-		return ""
-	}
-	list := ui.frame.List
-	if !list.Viewport.Contains(at) || list.Viewport != ui.list.Scroll.Viewport() || list.Offset != ui.list.Scroll.Offset() || !slices.Equal(list.Rows, ui.list.Rows()) {
-		return ""
-	}
-	for _, hit := range list.Geometry {
-		if hit.Visible.Contains(at) {
-			ui.list.Select(hit.ID)
-			if selected, ok := ui.list.Selected(); ok && selected == hit.ID {
-				return selected
-			}
-			break
-		}
-	}
-	return ""
-}
-
 func (a *boardApp) panelsEvent(event tui.Event) {
 	p := a.panels
 	var id string
@@ -124,7 +102,7 @@ func (a *boardApp) panelsEvent(event tui.Event) {
 			a.panels, a.help = nil, p.parent
 			return
 		}
-		id = p.press(at)
+		id = p.ui.press(at)
 	case event.Kind == tui.EventKey && event.Key.Code.Kind == tui.KeyEsc:
 		a.panels, a.help = nil, p.parent
 		return

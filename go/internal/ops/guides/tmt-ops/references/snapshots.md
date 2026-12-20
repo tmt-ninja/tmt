@@ -94,8 +94,8 @@ tmt ops sq theme rm --squad product            # remove only its base override
 ```
 
 Set and remove keep token overrides and the rest of the user's TOML. They
-refuse if the file changed since it was read. On the board, the `?` panel's
-Theme settings row opens the theme picker (`theme` is also a bindable action, with no default key). Arrow keys or j/k preview in
+refuse if the file changed since it was read. On the board, press `,` and choose
+**Theme** to open the picker (`theme` is also a bindable action, with no default key). Arrow keys or j/k preview in
 memory; ←→ switch all-boards/this-squad scope, Enter saves, and Esc cancels and restores the
 saved look (nothing is kept for a reopen; Tab does nothing).
 Common pool offers all-boards scope only. A squad's own base still wins

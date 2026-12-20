@@ -49,9 +49,12 @@ board-only home/meter/`usage.*` data.
   errors, including masked values that no current view would use.
 
 `[launch.<host>].argv` is an optional Ops-owned host launch override. Settings
-→ Launch templates and the new-member form's `e` share the editor. Validation and
-save/reset use Config's existing byte CAS; reset removes only that host's override
-and reveals Core's current template. Core stores none of these overrides. The
+→ Launch templates and the new-member form's `e` share the editor. Both show
+the source from the held Config and public host templates. Tab moves through the
+painted buttons. Enter from the editor starts on Back. Only the focused editor
+accepts paste. The editor uses Ops JSON encoding to keep shell operators readable.
+Validation, save and reset use Config's existing byte CAS. Reset removes only that
+host's override and reveals Core's current template. Core stores none of these overrides. The
 [public host template contract](../../../../contracts/driver-protocol-v1.md#launch-templates)
 owns slot syntax and bounds; display/copy and execution use the same frozen argv.
 
@@ -239,14 +242,20 @@ is inferred. Form/worker ownership is in [the board reference](board.md).
 
 ## Settings inspection and editing
 
-The `?` panel settings rows offer workspace layout, Motion, Live board, Range, Bindings (with z presets),
-Theme, Token window and Actions. It does not expose the former general
-configuration-inspection overlay. Bindings reuses the Settings list, editor and
-Config CAS writer for every admitted event, including unassigned keys; z presets
-share that editor. Typed global/host/exact-section locations carry a literal event
+Comma opens workspace Settings. Tab switches between Settings and Help.
+`workspaceSettingEntries` owns availability and stable row IDs. Layout and Range
+open choice menus. Squad settings binds the room, shows each edit destination
+and uses the existing Find menu to jump without editing. The grid row shows the
+column count and points to `tmt ops squad config show --squad <name>` for the
+full definition. Sources identify defaults and presets without repeating values.
+The inline field requires a valid preview before saving. Bindings reuses the
+Settings list, editor and Config CAS writer for every admitted event, including
+unassigned keys. The z presets share that editor.
+Find in the full binding list indexes key and preset names only.
+Typed global/host/exact-section locations carry a literal event
 separately, so punctuation keys never pass through a split display label. The command
 uses the shared Editor for caret movement; ↓ reaches its separate Scope row, where
-←→ choose the destination, and ↑ returns to the command. Tab does nothing. Masked
+←→ choose the destination, and ↑ returns to the command. Tab switches fields. Masked
 writes name the winner, and reset removes only
 the authored override. A valid unavailable preview may save with a warning; the
 execution resolver still refuses missing values. `workspace_keys` supplies the effective action; Config's shared provenance
@@ -277,8 +286,8 @@ file bytes, validate before publication and preserve comments/unrelated keys.
 Theme picker preview remains disposable across refresh, names masking squad
 settings and offers explicit board/squad scope. Enter saves once; failure retains
 the draft and error without retry; Esc restores saved appearance. Global choices
-never silently remove a squad override. Token window keeps the shared writer and
-scoped override semantics; CLI configuration remains available for explicit edits.
+never silently remove a squad override. Range writes the shared live window.
+The token-rate window keeps its separate scoped CLI configuration.
 
 - `config::edit` owns the shared edit policy and a disposable validated Config draft.
   `sq config set KEY VALUE` accepts layout preset, flat split panes/direction/sizes,

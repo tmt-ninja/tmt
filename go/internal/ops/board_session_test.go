@@ -229,14 +229,16 @@ func TestScopedWorkspaceOpensSettingsAndCreateThroughBindings(t *testing.T) {
 	board.Apply(job.Run(core))
 	board.Draw(170, 50)
 	board.Input(tui.KeyInputEvent(tui.CharKey(','), 0))
-	if !board.OverlayOpen() || !bufferContains(board.Draw(170, 50), "Squad settings: product") {
+	frame := board.Draw(170, 50)
+	if !board.OverlayOpen() || !bufferContains(frame, "Squad settings      product") {
 		t.Fatal("comma must open the settings rows for the selected squad")
 	}
 	pressKey(board.app, tui.KeyEnd, 0)
 	board.Draw(170, 50)
 	pressKey(board.app, tui.KeyEnter, 0)
 	runJobs(t, board.app, core)
-	if !bufferContains(board.Draw(170, 50), "Space on/off") {
+	frame = board.Draw(170, 50)
+	if !bufferContains(frame, "Space toggle") || !bufferContains(frame, "Squad product · idle_alert.enabled") {
 		t.Fatal("squad settings did not open on the idle alert")
 	}
 	typeText(board.app, " ")
@@ -245,7 +247,8 @@ func TestScopedWorkspaceOpensSettingsAndCreateThroughBindings(t *testing.T) {
 		t.Fatalf("toggle %s, %v", raw, readErr)
 	}
 	pressKey(board.app, tui.KeyEsc, 0)
-	if board.app.settings != nil || !bufferContains(board.Draw(170, 50), "Enter apply or open") {
+	frame = board.Draw(170, 50)
+	if board.app.settings != nil || !bufferContains(frame, "Tab help") || !bufferContains(frame, "› Squad settings") {
 		t.Fatal("Esc did not return to workspace settings")
 	}
 	board.Input(tui.KeyInputEvent(tui.KeyCode{Kind: tui.KeyEsc}, 0))

@@ -158,7 +158,7 @@ fields, ←→ changes the value, Enter applies Auto/Off/Use default or opens an
 chooser, and Esc discards an unsubmitted edit. Auto caps use public max-hold/max-messages
 writes; Use default removes the override. A clipped focused field cannot submit. Settings
 run on the existing action lane; errors stay visible and a requested setting is never
-reported as observed. Workspace switches remain in `?` settings. No TOML is edited directly.
+reported as observed. Press `,` for workspace settings. No TOML is edited directly.
 
 The Measure view shows `Exchanges · <range>` under the tiles: the same matrix as Digest
 over the shared range, for the selected squad (or every visible agent), the busiest
@@ -450,26 +450,31 @@ copies while program mouse mode is off. While a program asks for the mouse, Ops 
 drag (only the wheel reaches the program); use your terminal's selection bypass (often Shift,
 Option in iTerm2) to select. A failed or uncertain launch keeps the draft; never retry before checking public
 state. Esc, Cancel or a click outside hides the form or its template editor with what you
-typed; `n` reopens it with Discard between Cancel and Create (Back · Discard · Save on the
-template) to drop it. Back steps from the template to the form. Esc during a launch or template
-save hides the form: the launch goes on, the status
-line says it is running and then shows its result, and `n` reopens the form on that result. A created member whose squad add fails remains visible in Common pool with
-its repair command.
+typed. Press `n` to reopen it and choose Discard to drop the draft. Back steps from
+the template to the form. Esc during a launch or template save hides the form while
+the operation continues. The status line reports progress and then the result.
+Press `n` to reopen the form on that result. A created member whose squad add
+fails remains visible in Common pool with its repair command.
 
 `e` on Host or a button opens its launch template, also available from Comma Settings
-→ **Launch templates…**. Edit JSON argv; `ctrl-r` resets only the host override.
-`{session}` and `{command}` occupy whole argv words; other host-script braces stay
+→ **Launch templates**. Click a host or use ↑↓ to select it. Core default uses the
+published command, Ops override uses your saved command and Copy only gives
+you commands to run. Enter opens the JSON argument list. Tab moves to Save
+template, while Enter from the text moves to Back. Esc keeps the draft.
+`ctrl-r` immediately removes that host's override and restores its published behavior.
+`{session}` and `{command}` occupy whole argv words. Other host-script braces stay
 literal. The command slot is one shell-quoted command string consumed once by the
 host. Overrides live in `[launch.<host>].argv` and save with Config's normal conflict
 check. A host with no template stays copy-only: Create becomes Copy commands and gives the foreground launch
 and, for Saved in a squad, a separately labelled add command to run after creation.
 Temporary copies only the launch line. Copy never creates an identity or membership.
 
-The `?` panel's **Bindings · z presets** row lists every admitted key, including unassigned
-keys, its effective command and winning global/host/section source. Enter edits the
-command; ←→ move the caret in the command field. ↓ reaches the Scope row below it,
-where ←→ choose the write scope; ↑ returns to the command (Tab does nothing). A masked lower-scope edit names the
-binding that still wins. Save publishes through Config; Esc keeps the file unchanged;
+The **Bindings** row in Settings (`,`) lists every admitted key, including unassigned
+keys, its effective command and winning global/host/section source. Press `/` and type
+a key or preset name, then Enter to jump. Enter on a key edits the command.
+←→ move the caret. ↓ reaches Scope, where ←→ choose the destination. ↑ returns to
+the command. Tab switches between the two fields. A masked lower-scope edit names
+the binding that still wins. Save publishes through Config. Esc keeps the file unchanged.
 `r` removes only the selected authored override and reveals inheritance. The `z`
 presets offer Focus agent, directional Swap beside board, or Custom command. A swap keeps the board focused and exchanges the
 neighbour into the selected agent's old slot; select the displaced agent to
@@ -506,10 +511,10 @@ host overrides, then section overrides. Compatible explicit bindings keep their
 meaning, including an explicit `f5 = "refresh"` binding. `C = "unbound"` removes the default
 binding of `C` (in `[bind]` it applies to every scope; in a host table, to that host); the footer,
 help and keycaps then show nothing for it. A key no scope binds by default gets a notice instead.
-The squad Settings sheet (the `?` panel's `Squad settings` row) lists each action's key under
+The **Squad settings** sheet (`,`, then **Squad settings**) lists each action's key under
 `keys` and changes it for you (Enter edits, `r` restores the default). In any Settings or
 Bindings edit, Esc closes the prompt and keeps its changed text for that setting: Enter on the
-same setting reopens it, its footer starts with `kept text`, and Ctrl-U clears it. Saving
+same setting reopens the draft, and Ctrl-U clears it. Saving
 drops the kept text. Saving a new key writes `[bind] NEW = "<action>"` and, when OLD was a default key, `OLD = "unbound"` (an authored OLD entry is removed); `tmt ops sq config set keys.<action> NEW` does the same.
 Whole optional hints drop when space is short; help remains available.
 Menus, completion and editors own their keys and consume close without replay.

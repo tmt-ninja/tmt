@@ -24,6 +24,15 @@ func (a *boardApp) newMemberMouse(event tui.MouseEvent) {
 			continue
 		}
 		switch field.kind {
+		case "host":
+			if c.stage == memberStageHosts && c.loaded != nil && field.row < len(c.loaded.hosts) {
+				c.draft.set(slotHost, c.loaded.hosts[field.row].Name)
+			}
+		case "template":
+			if c.stage == memberStageTemplate {
+				c.focus = 0
+				c.template.Place(field.area.Width, field.row+int(event.Row-field.area.Y), int(event.Column-field.area.X), false)
+			}
 		case "slot":
 			c.at = focusSlot(field.slot)
 			if field.slot.listed() {
