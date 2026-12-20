@@ -18,6 +18,8 @@ export async function settingsPage(
   registry?: RemoteRegistryPage,
   initial?: Session,
 ): Promise<(session: Session) => void> {
+  const signal = shell?.signal;
+  if (signal?.aborted) return () => {};
   function element<T extends HTMLElement>(id: string): T {
     const found = document.getElementById(id);
     if (!found) throw new Error(`Settings page lacks #${id}.`);
@@ -268,6 +270,7 @@ export async function settingsPage(
   }
 
   function render(): void {
+    if (signal?.aborted) return;
     if (people && page.access === 'lost' && people.access !== 'lost') people.invalidateAccess(true);
     else if (people && page.access !== 'live' && ['checking', 'live'].includes(people.access))
       people.invalidateAccess();
@@ -397,8 +400,8 @@ export async function settingsPage(
       fence(button, !page.writableWhenIdle);
     if (page.settings) {
       choices ??= [
-        settingsChoice(opening, element('opening-options')),
-        settingsChoice(mode, element('limit-mode-options')),
+        settingsChoice(opening, element('opening-options'), signal),
+        settingsChoice(mode, element('limit-mode-options'), signal),
       ];
       for (const update of choices) update();
     }
@@ -642,7 +645,7 @@ export async function settingsPage(
     syncBusyMark();
   }
   async function run(action: () => Promise<void>, owner: HTMLElement = refresh): Promise<void> {
-    if (otherHold()) return;
+    if (signal?.aborted || otherHold()) return;
     cancelConfirmation();
     // A mark already showing stays on its action until it hides.
     if (!busyMark.shown()) markOwner = owner;
@@ -729,8 +732,8 @@ export async function settingsPage(
     const trackPointer = (event: Event) => {
       if (!refresh.contains(event.target as Node)) moved = true;
     };
-    document.addEventListener('focusin', trackFocus);
-    document.addEventListener('pointerdown', trackPointer);
+    document.addEventListener('focusin', trackFocus, { signal });
+    document.addEventListener('pointerdown', trackPointer, { signal });
     void run(() => refreshView()).finally(() => {
       document.removeEventListener('focusin', trackFocus);
       document.removeEventListener('pointerdown', trackPointer);
@@ -830,13 +833,15 @@ export async function settingsPage(
         )
           void peopleView.refresh();
       },
-      { signal: shell?.signal },
+      { signal },
     );
   async function initialize(session: Session): Promise<void> {
     if (page) return;
     shell?.observedSession?.(session);
     const reopen = async (): Promise<Session> => {
+      signal?.throwIfAborted();
       const next = await reopenSession(session, { retry: 'bounded' });
+      signal?.throwIfAborted();
       if (management(next).clientId !== page.clientId)
         throw new Error('The paired browser changed.');
       session = next;
@@ -867,11 +872,12 @@ export async function settingsPage(
       );
     }
     await run(() => refreshView());
-    if (page.access === 'live') {
+    if (!signal?.aborted && page.access === 'live') {
       if (remoteItem(location.pathname)?.id === 'members') await peopleView?.refresh();
     }
   }
   function unavailable(error: unknown, report = true): void {
+    if (signal?.aborted) return;
     const capacity = capacityCopy(error instanceof RefusalError ? error : undefined);
     const ended =
       error instanceof RefusalError &&
@@ -906,7 +912,7 @@ export async function settingsPage(
     unavailable(error);
   }
   return (session: Session): void => {
-    if (shell?.signal.aborted) return;
+    if (signal?.aborted) return;
     // Never retarget retained drafts or original outcomes to another paired client.
     if (page && management(session).clientId !== page.clientId) {
       registryState('Unconfirmed', undefined, null);

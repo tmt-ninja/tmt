@@ -164,7 +164,7 @@ function sessionLimitError(value) {
 	return "";
 }
 /** Static settings choices; values are drafts, never management authority. */
-function settingsChoice(trigger, surface) {
+function settingsChoice(trigger, surface, signal) {
 	const options = [...surface.querySelectorAll("[role=option]")];
 	const enabled = () => options.filter((option) => !option.disabled);
 	const opened = () => surface.matches(":popover-open");
@@ -256,10 +256,13 @@ function settingsChoice(trigger, surface) {
 	const reposition = () => {
 		if (opened()) place();
 	};
-	window.addEventListener("resize", reposition);
-	window.addEventListener("scroll", reposition, true);
-	window.visualViewport?.addEventListener("resize", reposition);
-	window.visualViewport?.addEventListener("scroll", reposition);
+	window.addEventListener("resize", reposition, { signal });
+	window.addEventListener("scroll", reposition, {
+		capture: true,
+		signal
+	});
+	window.visualViewport?.addEventListener("resize", reposition, { signal });
+	window.visualViewport?.addEventListener("scroll", reposition, { signal });
 	return () => {
 		for (const option of options) {
 			option.disabled = trigger.disabled || option.dataset.value === "default";
@@ -3489,6 +3492,8 @@ function createBusyMarkGate(onChange) {
 * their markup. This bundle is loaded apart from the SDK, so the app hands it its part of the
 * shell and the route's one remotes controller. */
 async function settingsPage(shell, registry, initial) {
+	const signal = shell?.signal;
+	if (signal?.aborted) return () => {};
 	function element(id) {
 		const found = document.getElementById(id);
 		if (!found) throw new Error(`Settings page lacks #${id}.`);
@@ -3684,6 +3689,7 @@ async function settingsPage(shell, registry, initial) {
 		}
 	}
 	function render() {
+		if (signal?.aborted) return;
 		if (people && page.access === "lost" && people.access !== "lost") people.invalidateAccess(true);
 		else if (people && page.access !== "live" && ["checking", "live"].includes(people.access)) people.invalidateAccess();
 		peopleView?.render();
@@ -3763,7 +3769,7 @@ async function settingsPage(shell, registry, initial) {
 		]) field.disabled = !editable || field === custom && mode.value !== "custom";
 		for (const button of document.querySelectorAll("form button:not(.tmt-ui-menu-trigger):not([role=\"option\"])")) fence(button, !page.writableWhenIdle);
 		if (page.settings) {
-			choices ??= [settingsChoice(opening, element("opening-options")), settingsChoice(mode, element("limit-mode-options"))];
+			choices ??= [settingsChoice(opening, element("opening-options"), signal), settingsChoice(mode, element("limit-mode-options"), signal)];
 			for (const update of choices) update();
 		}
 		element("opening-discard").hidden = !page.writableWhenIdle || !openingChanged();
@@ -3958,7 +3964,7 @@ async function settingsPage(shell, registry, initial) {
 		syncBusyMark();
 	}
 	async function run(action, owner = refresh) {
-		if (otherHold()) return;
+		if (signal?.aborted || otherHold()) return;
 		cancelConfirmation();
 		if (!busyMark.shown()) markOwner = owner;
 		const pending = action();
@@ -4047,8 +4053,8 @@ async function settingsPage(shell, registry, initial) {
 		const trackPointer = (event) => {
 			if (!refresh.contains(event.target)) moved = true;
 		};
-		document.addEventListener("focusin", trackFocus);
-		document.addEventListener("pointerdown", trackPointer);
+		document.addEventListener("focusin", trackFocus, { signal });
+		document.addEventListener("pointerdown", trackPointer, { signal });
 		run(() => refreshView()).finally(() => {
 			document.removeEventListener("focusin", trackFocus);
 			document.removeEventListener("pointerdown", trackPointer);
@@ -4122,12 +4128,14 @@ async function settingsPage(shell, registry, initial) {
 		if (!page) return;
 		render();
 		if (remoteItem(location.pathname)?.id === "members" && page.access === "live" && peopleView && !people?.roster && !people?.busy) peopleView.refresh();
-	}, { signal: shell?.signal });
+	}, { signal });
 	async function initialize(session) {
 		if (page) return;
 		shell?.observedSession?.(session);
 		const reopen = async () => {
+			signal?.throwIfAborted();
 			const next = await reopenSession(session, { retry: "bounded" });
+			signal?.throwIfAborted();
 			if (management(next).clientId !== page.clientId) throw new Error("The paired browser changed.");
 			session = next;
 			shell?.observedSession?.(session);
@@ -4146,11 +4154,12 @@ async function settingsPage(shell, registry, initial) {
 			});
 		}
 		await run(() => refreshView());
-		if (page.access === "live") {
+		if (!signal?.aborted && page.access === "live") {
 			if (remoteItem(location.pathname)?.id === "members") await peopleView?.refresh();
 		}
 	}
 	function unavailable(error, report = true) {
+		if (signal?.aborted) return;
 		const capacity = capacityCopy(error instanceof RefusalError ? error : void 0);
 		const ended = error instanceof RefusalError && [
 			"REMOTE_DEVICE_REVOKED",
@@ -4173,7 +4182,7 @@ async function settingsPage(shell, registry, initial) {
 		unavailable(error);
 	}
 	return (session) => {
-		if (shell?.signal.aborted) return;
+		if (signal?.aborted) return;
 		if (page && management(session).clientId !== page.clientId) {
 			registryState("Unconfirmed", void 0, null);
 			return;

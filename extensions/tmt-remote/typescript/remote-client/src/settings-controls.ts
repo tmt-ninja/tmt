@@ -9,7 +9,11 @@ export function sessionLimitError(value: string): string {
 }
 
 /** Static settings choices; values are drafts, never management authority. */
-export function settingsChoice(trigger: HTMLButtonElement, surface: HTMLElement): () => void {
+export function settingsChoice(
+  trigger: HTMLButtonElement,
+  surface: HTMLElement,
+  signal?: AbortSignal,
+): () => void {
   const options = [...surface.querySelectorAll<HTMLButtonElement>('[role=option]')];
   const enabled = () => options.filter((option) => !option.disabled);
   const opened = () => surface.matches(':popover-open');
@@ -107,10 +111,10 @@ export function settingsChoice(trigger: HTMLButtonElement, surface: HTMLElement)
   const reposition = () => {
     if (opened()) place();
   };
-  window.addEventListener('resize', reposition);
-  window.addEventListener('scroll', reposition, true);
-  window.visualViewport?.addEventListener('resize', reposition);
-  window.visualViewport?.addEventListener('scroll', reposition);
+  window.addEventListener('resize', reposition, { signal });
+  window.addEventListener('scroll', reposition, { capture: true, signal });
+  window.visualViewport?.addEventListener('resize', reposition, { signal });
+  window.visualViewport?.addEventListener('scroll', reposition, { signal });
   return () => {
     for (const option of options) {
       option.disabled = trigger.disabled || option.dataset.value === 'default';
