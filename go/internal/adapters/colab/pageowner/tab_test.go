@@ -65,7 +65,7 @@ func attribution(at uint64) object {
 
 // make applies operations as anyone who shows the page does.
 func makeOps(blocks object, ops ...op) object {
-	r, err := colabschema.ApplyChange(colabschema.PageState{Blocks: blocks}, nil, ops, attribution(0), nil)
+	r, err := colabschema.ApplyChange(colabschema.PageState{Blocks: blocks}, nil, ops, attribution(0))
 	if err != nil {
 		panic(err)
 	}

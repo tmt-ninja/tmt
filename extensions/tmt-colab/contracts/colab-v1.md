@@ -2095,8 +2095,8 @@ each. A tab ends the connection on a change that does not follow the last one, a
 #### A change
 
 A change has a writer, a number, the revision it was made on and its operations. An operation edits the
-text of one block or table cell, sets a mark on a range, makes a structured edit (the same as today's),
-or brings back an earlier version of a block. Positions count Unicode scalar values.
+text of one block or table cell, sets a mark on a range, or makes a structured edit (the same as today's).
+Positions count Unicode scalar values.
 [`page-change-v1.json`](vectors/page-change-v1.json) holds the rules as cases for Go and TypeScript.
 
 - **A writer is one tab**, with a random ID that the owner ties to its device. Numbers count from 1.

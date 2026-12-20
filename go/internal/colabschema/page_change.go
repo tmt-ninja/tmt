@@ -18,17 +18,15 @@ type PageState struct {
 
 // PageOp is one operation of a change, on exactly one of these:
 //   - Text or Format: the text of a block, or of one cell of a table row;
-//   - Version: a block's content as it was before that revision's change;
 //   - Edit: any other edit, as EditContent takes it.
 //
 // One with only an ID is the rest of a change whose place is gone.
 type PageOp struct {
-	ID      string         `json:"id,omitempty"`
-	Cell    string         `json:"cell,omitempty"`
-	Text    Delta          `json:"text,omitempty"`
-	Format  *TextFormat    `json:"format,omitempty"`
-	Version uint64         `json:"version,omitempty"`
-	Edit    map[string]any `json:"edit,omitempty"`
+	ID     string         `json:"id,omitempty"`
+	Cell   string         `json:"cell,omitempty"`
+	Text   Delta          `json:"text,omitempty"`
+	Format *TextFormat    `json:"format,omitempty"`
+	Edit   map[string]any `json:"edit,omitempty"`
 }
 
 // TextFormat sets one mark on a range, or clears it.
@@ -144,10 +142,8 @@ type PageResult struct {
 }
 
 // ApplyChange makes a change on a page: all of it, or nothing. trash is the
-// page's deleted blocks if the change needs them, see DeletedFor, and versions
-// are the earlier blocks its Version operations bring back, in their order.
-// The limits of the whole page are the caller's.
-func ApplyChange(p PageState, trash map[string]any, ops []PageOp, attribution map[string]any, versions []map[string]any) (PageResult, error) {
+// page's deleted blocks if the change needs them, see DeletedFor. The limits of the whole page are the caller's.
+func ApplyChange(p PageState, trash map[string]any, ops []PageOp, attribution map[string]any) (PageResult, error) {
 	if len(ops) == 0 || len(ops) > 256 || !validProjectionAttribution(attribution) {
 		return PageResult{}, ErrInvalid
 	}
@@ -162,9 +158,6 @@ func ApplyChange(p PageState, trash map[string]any, ops []PageOp, attribution ma
 		switch {
 		case op.Edit != nil:
 			now, err = editPage(now, op.Edit, attribution)
-		case op.Version > 0 && len(versions) > 0:
-			now.Blocks, err = withBlock(now.Blocks, op.ID, func(b fieldsMap) error { return bringBack(b, versions[0]) })
-			versions = versions[1:]
 		case op.Text != nil || op.Format != nil:
 			now.Blocks, err = withBlock(now.Blocks, op.ID, func(b fieldsMap) error { return changeText(now.Blocks, b, op) })
 			if err != nil {
@@ -175,7 +168,7 @@ func ApplyChange(p PageState, trash map[string]any, ops []PageOp, attribution ma
 				done = append(done, AppliedOp{ID: op.ID, Cell: op.Cell, Text: op.Text, Format: op.Format})
 			}
 			continue
-		case op.ID != "" && op.Version == 0:
+		case op.ID != "":
 			continue // others left nothing of it on its way here
 		default:
 			err = ErrInvalid
@@ -307,25 +300,6 @@ func changeText(blocks, block fieldsMap, op PageOp) error {
 		target[field] = spliceText(value, hunks)
 	}
 	return err
-}
-
-// keptProps belong to a block, not to one version of it: a topic's code, and
-// the rounds of a question that people answered.
-var keptProps = []string{"code", "round", "rounds"}
-
-// bringBack gives a block its earlier type, properties and text.
-func bringBack(block, old fieldsMap) error {
-	if (block["type"] == "card") != (old["type"] == "card") || (block["type"] == "table") != (old["type"] == "table") {
-		return ErrInvalid // it has blocks under it
-	}
-	props := maps.Clone(obj(old["props"]))
-	for _, key := range keptProps {
-		put(props, key, obj(block["props"])[key])
-	}
-	block["type"], block["props"] = old["type"], props
-	put(block, "text", old["text"])
-	put(block, "cells", old["cells"])
-	return nil
 }
 
 // editPage makes a structured edit. Only changed blocks are checked again.

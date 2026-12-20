@@ -757,24 +757,6 @@ func TestDeletedAndReplacedTextComesBackForSevenDays(t *testing.T) {
 	if view, _ = page.View(); !reflect.DeepEqual(view.Blocks, before.Blocks) || page.page.Left.Blocks != 0 {
 		t.Fatal("the card came back differently")
 	}
-
-	// An agent replaces a text. The earlier one comes back, and so does the new one.
-	at := start + 8*day
-	out, err := change(t, page, sub, at, edit(object{"op": "text", "id": blockID(0), "replace": object{"find": "Start.", "with": "Other."}}))
-	must(t, err)
-	back, err := change(t, page, sub, at+day, op{ID: blockID(0), Version: out.Revision})
-	must(t, err)
-	if got := pageText(page); got != "Start." {
-		t.Fatal(got)
-	}
-	if _, err = change(t, page, sub, at+7*day+1, op{ID: blockID(0), Version: out.Revision}); !errors.Is(err, ErrGone) {
-		t.Fatal("an old text came back after its time", err)
-	}
-	_, err = change(t, page, sub, at+7*day+1, op{ID: blockID(0), Version: back.Revision})
-	must(t, err)
-	if got := pageText(page); got != "Other." {
-		t.Fatal(got)
-	}
 }
 
 // A page counts its deleted blocks in its limits, as it does today.

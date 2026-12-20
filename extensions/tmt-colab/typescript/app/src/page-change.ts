@@ -28,7 +28,6 @@ export interface PageOp {
   readonly cell?: string;
   readonly text?: Delta;
   readonly format?: TextFormat;
-  readonly version?: number;
   readonly edit?: Record<string, unknown>;
 }
 /** One operation as the page's owner made it: a text change, a whole part, or a block that left. */
