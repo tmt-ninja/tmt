@@ -20,7 +20,16 @@ import { runInNewContext } from 'node:vm';
 import { imports } from '../support/source-imports.js';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it, vi } from 'vite-plus/test';
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vite-plus/test';
 import { listE2eFiles } from '../../scripts/e2e-shards.mjs';
 import { COMPONENT_SHARDS } from '../../scripts/colab-acceptance-shards.mjs';
 import { UNIT_CONSUMER_NAMES } from '../../scripts/unit-test-consumers.mjs';
@@ -3854,10 +3863,20 @@ describe('CI diff and command integration', () => {
     ).toBe(false);
   });
 
-  it('completes a one-commit checkout with the history and files selection compares', () => {
-    const root = mkdtempSync(path.join(tmpdir(), 'tmt-ci-history-'));
-    const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' };
-    const origin = path.join(root, 'origin');
+  describe('selection history from a one-commit checkout', () => {
+    let root: string;
+    let origin: string;
+    let fork: string;
+    let base: string;
+    let head: string;
+    let lockHead: string;
+    let unrelated: string;
+    const gitConfig = {
+      GIT_CONFIG_GLOBAL: '/dev/null',
+      GIT_CONFIG_SYSTEM: '/dev/null',
+      GIT_ALLOW_PROTOCOL: 'file',
+    };
+    const env = { ...process.env, ...gitConfig };
     const git = (cwd: string, ...args: string[]) =>
       runPackedCommand('git', args, { cwd, env }).trim();
     const commit = (files: Record<string, string>) => {
@@ -3889,71 +3908,84 @@ describe('CI diff and command integration', () => {
     };
     const ci = '.github/workflows/ci.yml';
     const lock = 'typescript/pnpm-lock.yaml';
-    const workflow = readFileSync(new URL(`../../../${ci}`, import.meta.url), 'utf8');
-    vi.stubEnv('GIT_CONFIG_GLOBAL', '/dev/null');
-    vi.stubEnv('GIT_CONFIG_SYSTEM', '/dev/null');
-    try {
+    // Only the gallery and selector jobs participate in this comparison. Keep the
+    // changing bytes in a third job, independent of the real workflow's size.
+    const workflow =
+      'on: push\njobs:\n  changes:\n    steps: []\n  browser-ui:\n    steps: []\n  other:\n    name: ';
+    // Build the six-commit local remote once. Each scenario fetches into its own shallow repo.
+    beforeAll(() => {
+      root = mkdtempSync(path.join(tmpdir(), 'tmt-ci-history-'));
+      origin = path.join(root, 'origin');
       git(root, 'init', '--quiet', '--initial-branch=main', origin);
       git(origin, 'config', 'user.name', 'TMT Test');
       git(origin, 'config', 'user.email', 'test@example.invalid');
       git(origin, 'config', 'uploadpack.allowFilter', 'true');
       git(origin, 'config', 'uploadpack.allowAnySHA1InWant', 'true');
-      const fork = commit({
-        [ci]: `${workflow}# fork\n`,
+      fork = commit({
+        [ci]: `${workflow}fork\n`,
         [lock]: lockFixture('1.0.0'),
         'old.txt': 'old fork\n',
       });
-      const base = commit({
-        [ci]: `${workflow}# base\n`,
+      base = commit({
+        [ci]: `${workflow}base\n`,
         [lock]: lockFixture('1.1.0'),
         'old.txt': 'old base\n',
       });
       git(origin, 'checkout', '--quiet', '-b', 'topic', fork);
-      commit({ [ci]: `${workflow}# topic\n`, 'old.txt': 'old topic\n' });
-      const head = commit({ 'README.md': 'head\n' });
+      commit({ [ci]: `${workflow}topic\n`, 'old.txt': 'old topic\n' });
+      head = commit({ 'README.md': 'head\n' });
       git(origin, 'checkout', '--quiet', '-b', 'lockfile', fork);
-      const lockHead = commit({ [lock]: lockFixture('2.0.0') });
+      lockHead = commit({ [lock]: lockFixture('2.0.0') });
       git(origin, 'checkout', '--quiet', '-b', 'unrelated', fork);
-      const unrelated = commit({ 'unrelated.txt': 'unrelated\n' });
+      unrelated = commit({ 'unrelated.txt': 'unrelated\n' });
       git(origin, 'tag', 'unrelated-tag');
 
-      const reads = (clone: string, object: string) =>
-        spawnSync('git', ['cat-file', '-e', object], {
-          cwd: clone,
-          env: { ...env, GIT_NO_LAZY_FETCH: '1' },
-        }).status === 0;
       git(origin, 'update-ref', 'refs/remotes/origin/main', base);
-      for (const args of [
-        [base, head],
-        ['merge-group', head],
-      ]) {
-        const clone = checkout(`clone-${args[0]}`, origin, head);
-        expect(run(['fetch-history', ...args], clone)).toEqual({ output: '', evidence: '' });
-        expect(git(clone, 'rev-parse', '--is-shallow-repository')).toBe('false');
-        expect(git(clone, 'rev-parse', 'refs/remotes/origin/main')).toBe(base);
-        expect(git(clone, 'merge-base', '--all', base, head)).toBe(fork);
-        for (const rev of [fork, base, head]) {
-          expect(reads(clone, `${rev}:${ci}`)).toBe(true);
-          expect(reads(clone, `${rev}:${lock}`)).toBe(true);
-        }
-        // Nothing else comes along: no older contents, branch or tag.
-        expect(reads(clone, `${fork}:old.txt`)).toBe(false);
-        expect(reads(clone, unrelated)).toBe(false);
-        expect(git(clone, 'tag')).toBe('');
-        // With lazy fetches off, selection equals the one that reads the complete repository.
-        vi.stubEnv('GIT_NO_LAZY_FETCH', '1');
-        expect(run(args, clone)).toEqual(run(args, origin));
-        expect(run(args, clone).output).toContain('browser_ui=false\n');
-        vi.stubEnv('GIT_NO_LAZY_FETCH', undefined);
-      }
+    });
+    afterAll(() => rmSync(root, { recursive: true, force: true }));
+    beforeEach(() => {
+      for (const [key, value] of Object.entries(gitConfig)) vi.stubEnv(key, value);
+      vi.stubEnv('GIT_NO_LAZY_FETCH', undefined);
+    });
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
 
-      // An old file that cannot be read fails the fetch, and a repeated run completes it. Selection
-      // itself never reads such a file as unchanged: it selects the suite that it otherwise skips.
-      for (const [name, tip, rev, file, output] of [
-        ['base-lock', lockHead, base, lock, 'colab_app'],
-        ['fork-lock', lockHead, fork, lock, 'colab_app'],
-        ['fork-ci', head, fork, ci, 'browser_ui'],
-      ]) {
+    it.each(['pull-request', 'merge-group'])('hydrates only the compared files for %s', (mode) => {
+      const args = [mode === 'merge-group' ? mode : base, head];
+      const clone = checkout(mode, origin, head);
+      expect(run(['fetch-history', ...args], clone)).toEqual({ output: '', evidence: '' });
+      expect(git(clone, 'rev-parse', '--is-shallow-repository')).toBe('false');
+      expect(git(clone, 'rev-parse', 'refs/remotes/origin/main')).toBe(base);
+      expect(git(clone, 'merge-base', '--all', base, head)).toBe(fork);
+      // Inspect all objects in one Git process without fetching any missing blobs.
+      const compared = [fork, base, head].flatMap((rev) => [rev + ':' + ci, rev + ':' + lock]);
+      const missing = [fork + ':old.txt', unrelated];
+      const types = runPackedCommand('git', ['cat-file', '--batch-check=%(objecttype)'], {
+        cwd: clone,
+        env: { ...env, GIT_NO_LAZY_FETCH: '1' },
+        input: [...compared, ...missing].join('\n') + '\n',
+      });
+      expect(types.trim().split('\n')).toEqual([
+        ...compared.map(() => 'blob'),
+        ...missing.map((object) => object + ' missing'),
+      ]);
+      expect(git(clone, 'tag')).toBe('');
+      // With lazy fetches off, selection equals the one that reads the complete repository.
+      vi.stubEnv('GIT_NO_LAZY_FETCH', '1');
+      const selection = run(args, clone);
+      expect(selection).toEqual(run(args, origin));
+      expect(selection.output).toContain('browser_ui=false\n');
+    });
+
+    // An old file that cannot be read fails the fetch, and a repeated run completes it. Selection
+    // itself never reads such a file as unchanged: it selects the suite that it otherwise skips.
+    it.each(['base-lock', 'fork-lock', 'fork-ci'])(
+      'fails closed then recovers a missing %s blob',
+      (name) => {
+        const tip = name === 'fork-ci' ? head : lockHead;
+        const rev = name === 'base-lock' ? base : fork;
+        const [file, output] = name === 'fork-ci' ? [ci, 'browser_ui'] : [lock, 'colab_app'];
         const blob = git(origin, 'rev-parse', `${rev}:${file}`);
         const object = path.join(origin, '.git/objects', blob.slice(0, 2), blob.slice(2));
         const clone = checkout(name, origin, tip);
@@ -3964,41 +3996,46 @@ describe('CI diff and command integration', () => {
           return text;
         };
         renameSync(object, `${object}.gone`);
-        expect(() => run(['fetch-history', base, tip], clone)).toThrow(`${rev}:${file}`);
-        expect(selected()).toContain(`${output}=true\n`);
-        renameSync(`${object}.gone`, object);
+        try {
+          expect(() => run(['fetch-history', base, tip], clone)).toThrow(`${rev}:${file}`);
+          expect(selected()).toContain(`${output}=true\n`);
+        } finally {
+          renameSync(`${object}.gone`, object);
+        }
         run(['fetch-history', base, tip], clone);
         expect(selected()).toContain(`${output}=false\n`);
       }
+    );
 
-      // A file the old commit never had is not a failure; selection counts it as changed.
+    it('selects a file absent at the old commit', () => {
       git(origin, 'checkout', '--quiet', '--orphan', 'bare', fork);
       git(origin, 'rm', '--quiet', '-r', '-f', '.');
       const bare = commit({ 'README.md': 'bare\n' });
-      const added = commit({ [ci]: workflow });
+      const added = commit({ [ci]: workflow + 'added\n' });
       const addition = checkout('addition', origin, added);
       run(['fetch-history', bare, added], addition);
       vi.stubEnv('GIT_NO_LAZY_FETCH', '1');
       expect(run([bare, added], addition).output).toContain('browser_ui=true\n');
-      vi.stubEnv('GIT_NO_LAZY_FETCH', undefined);
+    });
 
-      // A fetch that fails, or leaves the history cut, never reaches selection.
+    it('rejects a missing commit before selection', () => {
       const absent = '0'.repeat(40);
       expect(() => run(['fetch-history', base, absent], checkout('absent', origin, head))).toThrow(
         'Selection history fetch failed'
       );
+    });
+    it('rejects a still shallow history before selection', () => {
       const cut = path.join(root, 'cut');
       git(root, 'clone', '--quiet', '--depth=1', `file://${origin}`, cut, '--branch=main');
       git(cut, 'config', 'uploadpack.allowFilter', 'true');
       expect(() =>
         run(['fetch-history', 'merge-group', base], checkout('from-cut', cut, base))
       ).toThrow('still shallow');
+    });
+    it('requires exact commit arguments', () => {
       for (const args of [[], [base], ['merge-group'], [base, 'main'], [base, head, head]])
         expect(() => run(['fetch-history', ...args], origin)).toThrow('Expected exact commit SHAs');
-    } finally {
-      vi.unstubAllEnvs();
-      rmSync(root, { recursive: true, force: true });
-    }
+    });
   });
 
   it.each(['ci.yml', 'colab-browser.yml'])(

@@ -1820,23 +1820,24 @@ describe('one-pass hourly PR volume through the real CLI', () => {
     // Immutable programs are shared; every case keeps its cursor, clock and response data.
     writeFileSync(
       path.join(volumeTools, 'gh-fixture.cjs'),
-      `const args=process.argv.slice(2), mode=process.env.VOLUME_MODE, count=Number(process.env.VOLUME_COUNT);
+      `const mode=process.env.VOLUME_MODE, count=Number(process.env.VOLUME_COUNT);
 const {sha,until,failedCount,runs}=JSON.parse(require('node:fs').readFileSync(require('node:path').join(process.env.VOLUME_FIXTURE_ROOT,'fixture.json'),'utf8'));
+function reply(args) {
 const endpoint=args.find(arg=>arg.startsWith('repos/'));
 const run=id=>runs[id-1];
 const files=pr=>Array.from({length:mode==='overflow'||(mode==='pagination'&&pr===1)?101:1},(_,i)=>({filename:'.github/file-'+i+'.yml'}));
 const comment=pr=>({id:pr,body:'Observed '+sha+'\\nAgent: tmt-lead codex-sol-high',html_url:'https://github.com/pj-tmt/tmt/pull/'+pr+'#issuecomment-'+pr});
 if(args[1]==='graphql'){
  const query=args[args.indexOf('-f')+1];
- if(query.includes('InfraTickQueue'))console.log(JSON.stringify({data:{repository:{mergeQueue:{entries:{totalCount:0,pageInfo:{hasNextPage:false},nodes:[]}}}}}));
+ if(query.includes('InfraTickQueue'))return JSON.stringify({data:{repository:{mergeQueue:{entries:{totalCount:0,pageInfo:{hasNextPage:false},nodes:[]}}}}});
  else {
   if(!query.includes('InfraTickReviews'))throw Error('Unknown query');
   const ids=args.filter(arg=>arg.startsWith('ids[]=')).map(arg=>arg.slice(6));
   const nodes=ids.map(id=>{const number=Number(id.slice(3)), paths=files(number);return {__typename:'PullRequest',id,number,repository:{nameWithOwner:'pj-tmt/tmt'},headRefOid:mode==='changed-head'&&number===1?'b'.repeat(40):sha,changedFiles:paths.length,files:{totalCount:paths.length,pageInfo:{hasNextPage:paths.length>100},nodes:mode==='truncated'&&number===1?[]:paths.slice(0,100).map(file=>({path:file.filename}))},comments:{totalCount:1,pageInfo:{hasPreviousPage:false,hasNextPage:false},nodes:[{id:'IC_'+number,body:comment(number).body,url:comment(number).html_url}]}};});
-  console.log(JSON.stringify({data:{rateLimit:{cost:mode==='cost'?21:1},nodes},...(mode==='unavailable'?{errors:[{message:'fixture unavailable'}]}:{})}));
+  return JSON.stringify({data:{rateLimit:{cost:mode==='cost'?21:1},nodes},...(mode==='unavailable'?{errors:[{message:'fixture unavailable'}]}:{})});
  }
-} else if(endpoint==='repos/pj-tmt/tmt')console.log('{"permissions":{"push":true}}');
-else if(endpoint.includes('/releases?'))process.stdout.write('HTTP/2 200 OK\\r\\n\\r\\n[]');
+} else if(endpoint==='repos/pj-tmt/tmt')return '{"permissions":{"push":true}}';
+else if(endpoint.includes('/releases?'))return 'HTTP/2 200 OK\\r\\n\\r\\n[]';
 else if(endpoint.includes('/actions/runs?')){
  const q=new URL('https://api.github.com/'+endpoint).searchParams,status=q.get('status');
  const paged=/^live-pages-(count|duplicate)-(transient|persistent)$/.exec(mode);
@@ -1846,44 +1847,55 @@ else if(endpoint.includes('/actions/runs?')){
   const page=Number(q.get('page')), racing=paged[2]==='persistent'||reads<2;
   const rows=runs.map(row=>({...row,status,conclusion:null}));
   const batch=page===1?rows.slice(0,100):racing&&paged[1]==='duplicate'?[rows[99]]:rows.slice(100);
-  console.log(JSON.stringify({total_count:racing&&page===2&&paged[1]==='count'?102:101,workflow_runs:batch}));
-  process.exit(0);
+  return JSON.stringify({total_count:racing&&page===2&&paged[1]==='count'?102:101,workflow_runs:batch});
  }
  if(mode==='live-backoff-deadline'&&status==='queued'){
   require('node:fs').writeFileSync(process.env.CLOCK_FILE,'118000');
-  console.log(JSON.stringify({total_count:1,workflow_runs:[]}));process.exit(0);
+  return JSON.stringify({total_count:1,workflow_runs:[]});
  }
  const live=/^live-count-(transient|persistent)-(queued|in_progress)$/.exec(mode);
  if(live&&status===live[2]){
   const fs=require('node:fs'), reads=Number(fs.readFileSync(process.env.LIVE_READ_FILE,'utf8'));
   fs.writeFileSync(process.env.LIVE_READ_FILE,String(reads+1));
   const rows=Array.from({length:6},(_,i)=>({...run(i+1),status,conclusion:null}));
-  console.log(JSON.stringify({total_count:6,workflow_runs:live[1]==='persistent'||reads===0?rows.slice(0,5):rows}));
-  process.exit(0);
+  return JSON.stringify({total_count:6,workflow_runs:live[1]==='persistent'||reads===0?rows.slice(0,5):rows});
  }
  if(mode==='clock-budget'&&status==='failure')require('node:fs').writeFileSync(process.env.CLOCK_FILE,'120000');
  let rows=Array.from({length:failedCount||32},(_,i)=>run(i+1));
  if(status)rows=status==='failure'&&failedCount?rows:[];
  if(q.get('created')){const [from,to]=q.get('created').split('..').map(Date.parse);rows=rows.filter(r=>Date.parse(r.created_at)>=from&&Date.parse(r.created_at)<=to);}
  const size=Number(q.get('per_page')),page=Number(q.get('page'));
- console.log(JSON.stringify({total_count:rows.length,workflow_runs:rows.slice((page-1)*size,page*size)}));
+ return JSON.stringify({total_count:rows.length,workflow_runs:rows.slice((page-1)*size,page*size)});
 } else if(endpoint.includes('/attempts/')&&endpoint.includes('/jobs?')){
  const id=Number(endpoint.split('/')[5]),n=mode==='sampled-logs'?3:1;
  const jobs=Array.from({length:n+1},(_,i)=>({id:id*100+10+i,run_id:id,run_attempt:1,head_sha:sha,name:i?'Partition '+i:'Docker E2E',status:'completed',conclusion:'failure',completed_at:until,html_url:'https://github.com/pj-tmt/tmt/actions/runs/'+id+'/job/'+(id*100+10+i),steps:[{name:'Run tests',conclusion:'failure'}]}));
- console.log(JSON.stringify({total_count:jobs.length,jobs}));
-} else if(endpoint.includes('/actions/jobs/')&&endpoint.endsWith('/logs'))console.log('test sampled_failure ... FAILED');
-else if(endpoint.includes('/issues?state=closed'))console.log(JSON.stringify(mode==='hydration-budget'?Array.from({length:30},(_,i)=>({id:1000+i,number:1000+i,node_id:'PR_'+(1000+i),updated_at:until,pull_request:{url:'https://api.github.com/repos/pj-tmt/tmt/pulls/'+(1000+i)}})):[]));
+ return JSON.stringify({total_count:jobs.length,jobs});
+} else if(endpoint.includes('/actions/jobs/')&&endpoint.endsWith('/logs'))return 'test sampled_failure ... FAILED';
+else if(endpoint.includes('/issues?state=closed'))return JSON.stringify(mode==='hydration-budget'?Array.from({length:30},(_,i)=>({id:1000+i,number:1000+i,node_id:'PR_'+(1000+i),updated_at:until,pull_request:{url:'https://api.github.com/repos/pj-tmt/tmt/pulls/'+(1000+i)}})):[]);
 else if(endpoint.includes('/pulls?')){
  const q=new URL('https://api.github.com/'+endpoint).searchParams, page=Number(q.get('page'));
  const rows=q.get('state')==='open'?Array.from({length:count},(_,i)=>({id:i+1,number:i+1,node_id:'PR_'+(i+1),updated_at:until,head:{sha}})):[];
- console.log(JSON.stringify(rows.slice((page-1)*100,page*100)));
+ return JSON.stringify(rows.slice((page-1)*100,page*100));
 } else if(mode==='pagination'||mode==='overflow'){
  const number=Number(endpoint.split('/')[4]);
  const page=Number(new URL('https://api.github.com/'+endpoint).searchParams.get('page'));
- if(endpoint.includes('/files?'))console.log(JSON.stringify(files(number).slice((page-1)*100,page*100)));
- else if(endpoint.includes('/comments?'))console.log(JSON.stringify([comment(number)]));
- else console.log(JSON.stringify({number,head:{sha},changed_files:files(number).length}));
+ if(endpoint.includes('/files?'))return JSON.stringify(files(number).slice((page-1)*100,page*100));
+ else if(endpoint.includes('/comments?'))return JSON.stringify([comment(number)]);
+ else return JSON.stringify({number,head:{sha},changed_files:files(number).length});
 } else throw Error('Unexpected REST review read: '+endpoint);
+}
+if (require.main === module) {
+  process.stdout.write(reply(process.argv.slice(2)));
+} else {
+  // The budget cases exercise the real CLI and all 80 requests. Serve the same
+  // fixture at its process boundary without starting a shell or Node per page.
+  const child = require('node:child_process');
+  child.spawnSync = (program, args) => {
+    if (program !== 'gh' || args[0] !== 'api') throw Error('Unexpected fixture command: ' + program);
+    return { status: 0, signal: null, stdout: reply(args), stderr: '' };
+  };
+  require('node:module').syncBuiltinESMExports();
+}
 `
     );
     writeExecutable(
@@ -1957,10 +1969,8 @@ exec "$TICK_FIXTURE_NODE" "$VOLUME_FIXTURE_TOOLS/gh-fixture.cjs" "$@"
       clockHook,
       `import {readFileSync,writeFileSync} from 'node:fs'; Date.now=()=>${Date.parse(options.until)}+Number(readFileSync(process.env.CLOCK_FILE,'utf8')); Atomics.wait=(_array,_index,_value,ms)=>{writeFileSync(process.env.CLOCK_FILE,String(Number(readFileSync(process.env.CLOCK_FILE,'utf8'))+ms));return 'timed-out';};\n`
     );
-    // Run details are immutable in this fixture. Serialize them once instead of starting
-    // Node for each of the 32 tracked-run reads; dynamic listings still use the fake API.
-    const failedCount =
-      mode === 'sampled-logs' ? 10 : ['failed-job-budget', 'split-budget'].includes(mode) ? 90 : 0;
+    const jobBudget = mode === 'failed-job-budget' || mode === 'split-budget';
+    const failedCount = mode === 'sampled-logs' ? 10 : jobBudget ? 90 : 0;
     const runs = Array.from(
       { length: mode.startsWith('live-pages-') ? 101 : failedCount || 32 },
       (_, i) => ({
@@ -1978,26 +1988,29 @@ exec "$TICK_FIXTURE_NODE" "$VOLUME_FIXTURE_TOOLS/gh-fixture.cjs" "$@"
         pull_requests: [{ number: i + 1 }],
       })
     );
-    for (const row of runs)
-      writeFileSync(path.join(directory, `run-${row.id}.json`), `${JSON.stringify(row)}\n`);
-    for (const row of runs) {
-      // Static job pages exercise the real budget/cache without a Node startup per GET.
-      const jobs = Array.from({ length: mode === 'sampled-logs' ? 4 : 2 }, (_, i) => ({
-        id: row.id * 100 + 10 + i,
-        run_id: row.id,
-        run_attempt: 1,
-        head_sha: SHA,
-        name: i ? 'Partition ' + i : 'Docker E2E',
-        status: 'completed',
-        conclusion: 'failure',
-        completed_at: targetUntil,
-        html_url: `https://github.com/${options.repository}/actions/runs/${row.id}/job/${row.id * 100 + 10 + i}`,
-        steps: [{ name: 'Run tests', conclusion: 'failure' }],
-      }));
-      writeFileSync(
-        path.join(directory, `jobs-${row.id}.json`),
-        JSON.stringify({ total_count: jobs.length, jobs })
-      );
+    // The external fake CLI reads static pages from disk. Budget cases serve them in memory.
+    if (!jobBudget) {
+      for (const row of runs)
+        writeFileSync(path.join(directory, `run-${row.id}.json`), `${JSON.stringify(row)}\n`);
+      for (const row of runs) {
+        // Static job pages exercise the real budget/cache without a Node startup per GET.
+        const jobs = Array.from({ length: mode === 'sampled-logs' ? 4 : 2 }, (_, i) => ({
+          id: row.id * 100 + 10 + i,
+          run_id: row.id,
+          run_attempt: 1,
+          head_sha: SHA,
+          name: i ? 'Partition ' + i : 'Docker E2E',
+          status: 'completed',
+          conclusion: 'failure',
+          completed_at: targetUntil,
+          html_url: `https://github.com/${options.repository}/actions/runs/${row.id}/job/${row.id * 100 + 10 + i}`,
+          steps: [{ name: 'Run tests', conclusion: 'failure' }],
+        }));
+        writeFileSync(
+          path.join(directory, `jobs-${row.id}.json`),
+          JSON.stringify({ total_count: jobs.length, jobs })
+        );
+      }
     }
     writeFileSync(
       path.join(directory, 'fixture.json'),
@@ -2011,6 +2024,7 @@ exec "$TICK_FIXTURE_NODE" "$VOLUME_FIXTURE_TOOLS/gh-fixture.cjs" "$@"
         spawnSync(
           process.execPath,
           [
+            ...(jobBudget ? ['--require', path.join(volumeTools, 'gh-fixture.cjs')] : []),
             ...(mode === 'clock-budget' || mode.startsWith('live-') ? ['--import', clockHook] : []),
             fileURLToPath(new URL('../../scripts/infra-tick-summary.mjs', import.meta.url)),
             '--repo',
@@ -2240,6 +2254,12 @@ exec "$TICK_FIXTURE_NODE" "$VOLUME_FIXTURE_TOOLS/gh-fixture.cjs" "$@"
           mode === 'clock-budget' ? 'time budget exhausted' : 'API call budget exhausted'
         );
         expect(test.calls().some((row) => (row.endpoint ?? '').endsWith('/logs'))).toBe(false);
+        if (mode === 'failed-job-budget') {
+          expect(test.report().evidence.requests).toBe(80);
+          const calls = test.calls().filter((row) => Number.isSafeInteger(row.request));
+          expect(calls).toHaveLength(80);
+          expect(calls.at(-1).endpoint).toContain('/attempts/1/jobs?');
+        }
         const split = test.report().windowSplit;
         expect(split.prefix.since).toBe(options.since);
         expect(split.remaining.since).toBe(split.prefix.until);
