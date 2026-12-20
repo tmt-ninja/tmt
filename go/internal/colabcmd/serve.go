@@ -191,47 +191,88 @@ func (c *command) present(value object) error {
 	return err
 }
 
-func (c *command) stopServe(ctx context.Context) error {
+// An empty door with no error means no request was sent. A lost or invalid
+// reply cannot be retried, even if the listener subsequently disappears.
+func requestStop(ctx context.Context, root string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	code, raw, err := serve.Post(ctx, c.root, serve.StopPath, nil)
-	var result struct {
+	code, raw, err := serve.Post(ctx, root, serve.StopPath, nil)
+	if errors.Is(err, serve.ErrNotServing) {
+		return "", nil
+	}
+	var reply struct {
 		Stopping bool
 		Door     string
 	}
+	if err == nil && code == 200 && json.Unmarshal(raw, &reply) == nil && reply.Stopping {
+		switch reply.Door {
+		case "attached", "started", "unavailable":
+			return reply.Door, nil
+		}
+	}
+	return "", errors.New("COLAB_UNAVAILABLE")
+}
+
+func (c *command) stopServe(ctx context.Context) error {
 	state := "not-running"
-	var door any
-	if !errors.Is(err, os.ErrNotExist) {
-		if err != nil {
+	var door *string
+	deadline := time.Now().Add(5 * time.Second)
+	ticker := time.NewTicker(50 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if code != 200 || json.Unmarshal(raw, &result) != nil || !result.Stopping {
-			return errors.New("Colab stop was not acknowledged")
+		// During exec the replacement inherits the lock before it can listen.
+		// After an acknowledgement only wait for cleanup, never post again.
+		if door == nil && time.Now().Before(deadline) {
+			value, err := requestStop(ctx, c.root)
+			if err != nil {
+				return err
+			}
+			if value != "" {
+				state, door = "stopped", &value
+				deadline = time.Now().Add(10 * time.Second)
+			}
 		}
-		state, door = "stopped", result.Door
-		ticker := time.NewTicker(50 * time.Millisecond)
-		defer ticker.Stop()
-		for {
-			lock, e := colabstore.AcquireServeLock(c.root)
-			if e == nil {
-				if err = lock.Close(); err != nil {
-					return err
-				}
+		if state == "not-running" {
+			// AcquireServeLock would create state on an empty installation.
+			if _, err := os.Lstat(filepath.Join(c.root, "colab", "serve.lock")); errors.Is(err, os.ErrNotExist) {
 				break
+			} else if err != nil {
+				return err
 			}
-			if !errors.Is(e, colabstore.ErrAlreadyServing) {
-				return e
+		}
+		lock, err := colabstore.AcquireServeLock(c.root)
+		if err == nil {
+			confirmed := state == "not-running" || serve.CleanupConfirmed(c.root)
+			if err := lock.Close(); err != nil {
+				return err
 			}
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-ticker.C:
+			if !confirmed {
+				return extserve.NewStartupError("COLAB_OUTCOME_UNKNOWN", "Colab cleanup could not be confirmed. Check tmt remote status --json.")
 			}
+			break
+		}
+		if !errors.Is(err, colabstore.ErrAlreadyServing) {
+			return err
+		}
+		state = "stopped"
+		if !time.Now().Before(deadline) {
+			if door == nil {
+				return fmt.Errorf("%w: Colab serve replacement is still in progress", serve.ErrNotServing)
+			}
+			return errors.New("COLAB_OUTCOME_UNKNOWN")
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
 		}
 	}
 	if c.json {
 		return c.print(object{"state": state, "door": door})
 	}
-	_, err = fmt.Fprintln(c.out, "Colab", state)
+	_, err := fmt.Fprintln(c.out, "Colab", state)
 	return err
 }
