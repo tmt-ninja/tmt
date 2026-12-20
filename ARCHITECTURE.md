@@ -137,7 +137,7 @@ The tmt-core-runtime references own each area's module rules:
 [storage, requests and configuration](.agents/skills/tmt-core-runtime/references/requests-storage.md#ownership-overview),
 [hosts, drivers and channels](.agents/skills/tmt-core-runtime/references/hosts-drivers.md#ownership-overview)
 and [managed skills and native installation](.agents/skills/tmt-core-runtime/references/install-architecture.md#ownership-overview).
-Test evidence boundaries are in the [E2E reference](.agents/skills/tmt-e2e/references/test-boundaries.md#evidence-boundaries).
+The [E2E reference](.agents/skills/tmt-e2e/references/test-boundaries.md#evidence-boundaries) defines test evidence. The native harness owns deadline diagnostics. Storage phases and Go stacks grant no process authority.
 
 ## Ops extension
 

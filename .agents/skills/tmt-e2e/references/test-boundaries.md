@@ -180,6 +180,13 @@ group. Disposal cancels outstanding runs first; failure retains fixture paths
 and reports callback and cleanup failures together.
 
 Linux deadline diagnostics optionally observe the registered CLI and at most eight admitted sandbox residents before termination, with bounded identity-checked facts and explicit unavailability that never supplies signalling or cleanup authority.
+At a native deadline the harness requests a Go dump with SIGQUIT before forced
+cleanup, within the same one-second cleanup budget. Separate Linux groups require
+the fixture's pinned session and sandbox checks plus the selected Core executable
+for a dump. The private per-run trace socket carries bounded storage markers and a
+copy of fatal output from Core even when an extension captures stderr. Report only
+phase names, numeric IDs and bounded Go symbols. Never use the trace for ownership,
+retry eligibility or proof of exit.
 A deadline where that observation shows the CLI in D state with zero CPU ticks and no output is a runner disk stall, not a result: `test/support/disk-stall.ts` prints one line naming the test and the evidence, and the native and e2e configs rerun that test once. A second stall, and every other deadline, fails. Deadlines and assertions are unchanged.
 
 After callback cleanup, Linux's cwd guard checks inspectable same-user processes

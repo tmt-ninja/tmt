@@ -2,6 +2,6 @@ package main
 
 import "errors"
 
-func stopResidents([]string) error {
-	return errors.New("neutral-stop-residents is Linux-only")
+func signalResidents([]string, string) error {
+	return errors.New("signalling nested processes is Linux-only")
 }

@@ -7,10 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -50,7 +53,47 @@ func (e *BusyError) Error() string   { return "storage is busy" }
 func (e *BusyError) Unwrap() error   { return e.cause }
 func (e *BusyError) Retryable() bool { return true }
 
+// Native deadline diagnostics use a private, per-run Unix socket. The runtime
+// also copies its fatal dump there because an extension can capture Core's
+// stderr. Never send SQL, paths or command data in a phase marker.
+var debugStorage = sync.OnceValue(func() func(string) {
+	path := os.Getenv("TMT_TEST_STORAGE_TRACE")
+	if path == "" || os.Getenv("TMT_TEST_ROOT") == "" {
+		return nil
+	}
+	dir, err := os.Lstat(filepath.Dir(path))
+	if err != nil || !dir.IsDir() || dir.Mode().Perm() != 0o700 || !sys.FileOwnedByEffectiveUser(dir) {
+		return nil
+	}
+	socket, err := os.Lstat(path)
+	if err != nil || socket.Mode()&os.ModeSocket == 0 || !sys.FileOwnedByEffectiveUser(socket) {
+		return nil
+	}
+	conn, err := net.DialTimeout("unix", path, 10*time.Millisecond)
+	if err != nil {
+		return nil
+	}
+	if file, err := conn.(*net.UnixConn).File(); err == nil {
+		_ = debug.SetCrashOutput(file, debug.CrashOptions{})
+		_ = file.Close()
+	}
+	var count atomic.Uint32
+	return func(phase string) {
+		if count.Add(1) <= 256 {
+			_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Millisecond))
+			_, _ = fmt.Fprintf(conn, "%d %s\n", os.Getpid(), phase)
+		}
+	}
+})
+
+func storagePhase(phase string) {
+	if emit := debugStorage(); emit != nil {
+		emit(phase)
+	}
+}
+
 func Open(ctx context.Context, root home.Root) (*Storage, error) {
+	storagePhase("open")
 	if !filepath.IsAbs(root.Dir) || !home.IsDatabaseOf(root.Dir, root.Database) {
 		return nil, errors.New("invalid tmt-go database path")
 	}
@@ -149,18 +192,21 @@ func prepareStorage(ctx context.Context, db *sql.DB, path string) error {
 		return fmt.Errorf("open storage connection: %w", err)
 	}
 	defer conn.Close()
+	storagePhase("wal")
 	if err := configureWAL(ctx, conn); err != nil {
 		return err
 	}
 	if err := checkFTS5(ctx, conn); err != nil {
 		return fmt.Errorf("SQLite runtime does not provide FTS5: %w", err)
 	}
+	storagePhase("history")
 	if err := migrateThrough(ctx, conn, SchemaVersion); err != nil {
 		return err
 	}
 	if err := provisionMissingHookQueue(ctx, conn, path); err != nil {
 		return err
 	}
+	storagePhase("secure")
 	return secureDatabaseFiles(path)
 }
 
@@ -276,9 +322,12 @@ func IsNotWritable(err error) bool {
 func (s *Storage) Close() error {
 	s.closeOnce.Do(func() {
 		if !s.skipCheckpoint && s.trial.checkpointAllowed() {
+			storagePhase("checkpoint")
 			s.closeErr = s.checkpoint()
 		}
+		storagePhase("close")
 		s.closeErr = errors.Join(s.closeErr, s.db.Close())
+		storagePhase("closed")
 	})
 	return s.closeErr
 }

@@ -205,6 +205,10 @@ func (s *Storage) beginOn(conn *sql.Conn) func(context.Context, *sql.TxOptions) 
 }
 
 func transactOn(ctx context.Context, begin func(context.Context, *sql.TxOptions) (*sql.Tx, error), readOnly bool, fn func(records) error) error {
+	if !readOnly {
+		storagePhase("write")
+		defer storagePhase("write-end")
+	}
 	// modernc uses plain BEGIN for ReadOnly even with _txlock=immediate.
 	failed := func(phase string, err error) error {
 		if err != nil && !readOnly && ctx.Value(hookWritePhaseKey{}) == true {
@@ -219,6 +223,9 @@ func transactOn(ctx context.Context, begin func(context.Context, *sql.TxOptions)
 	defer tx.Rollback()
 	if err := fn(records{ctx: ctx, tx: tx, readOnly: readOnly}); err != nil {
 		return failed("-", err)
+	}
+	if !readOnly {
+		storagePhase("commit")
 	}
 	return failed("commit", tx.Commit())
 }
