@@ -245,10 +245,11 @@ open choice menus. Squad settings binds the room, shows each edit destination
 and uses the existing Find menu to jump without editing. The inline field
 requires a valid preview before saving. Bindings reuses the Settings list, editor and
 Config CAS writer for every admitted event, including unassigned keys; z presets
-share that editor. Typed global/host/exact-section locations carry a literal event
+share that editor. Find in the full binding list indexes key and preset names only.
+Typed global/host/exact-section locations carry a literal event
 separately, so punctuation keys never pass through a split display label. The command
 uses the shared Editor for caret movement; ↓ reaches its separate Scope row, where
-←→ choose the destination, and ↑ returns to the command. Tab does nothing. Masked
+←→ choose the destination, and ↑ returns to the command. Tab switches fields. Masked
 writes name the winner, and reset removes only
 the authored override. A valid unavailable preview may save with a warning; the
 execution resolver still refuses missing values. `workspace_keys` supplies the effective action; Config's shared provenance

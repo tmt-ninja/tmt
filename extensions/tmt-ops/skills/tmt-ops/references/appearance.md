@@ -466,10 +466,11 @@ and, for Saved in a squad, a separately labelled add command to run after creati
 Temporary copies only the launch line. Copy never creates an identity or membership.
 
 The **Bindings** row in Settings (`,`) lists every admitted key, including unassigned
-keys, its effective command and winning global/host/section source. Enter edits the
-command; ←→ move the caret in the command field. ↓ reaches the Scope row below it,
-where ←→ choose the write scope; ↑ returns to the command (Tab does nothing). A masked lower-scope edit names the
-binding that still wins. Save publishes through Config; Esc keeps the file unchanged;
+keys, its effective command and winning global/host/section source. Press `/` and type
+a key or preset name, then Enter to jump. Enter on a key edits the command.
+←→ move the caret. ↓ reaches Scope, where ←→ choose the destination. ↑ returns to
+the command. Tab switches between the two fields. A masked lower-scope edit names
+the binding that still wins. Save publishes through Config. Esc keeps the file unchanged.
 `r` removes only the selected authored override and reveals inheritance. The `z`
 presets offer Focus agent, directional Swap beside board, or Custom command. A swap keeps the board focused and exchanges the
 neighbour into the selected agent's old slot; select the displaced agent to

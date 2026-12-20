@@ -676,9 +676,9 @@ func (o *settingsOverlay) settingsFooter(width int, quick bool) string {
 	reset := o.selectedOverride()
 	if o.host != nil {
 		if reset {
-			return "↑↓ choose · Enter edit · r reset · Esc close"
+			return "↑↓ choose · Enter edit · / find · r reset · Esc close"
 		}
-		return "↑↓ choose · Enter edit · Esc close"
+		return "↑↓ choose · Enter edit · / find · Esc close"
 	}
 	if o.editing != nil {
 		var hints []keyHint

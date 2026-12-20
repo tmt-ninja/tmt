@@ -77,6 +77,50 @@ func TestSquadSettingsEditsSavesTogglesAndResetsAnOverride(t *testing.T) {
 	}
 }
 
+func TestBindingsFindOnlyNamesAndPresets(t *testing.T) {
+	a := sceneBoard(t, boardLooks()[0].look)
+	core := keysTMT(t, a)
+	a.driver = "tmux"
+	a.openSettingsJob(nil, true)
+	runJobs(t, a, core)
+	o := a.settings
+	if o == nil || o.host == nil || o.host.quick {
+		t.Fatal("missing full binding list")
+	}
+	paint := func() *tui.Buffer {
+		b := tui.EmptyBuffer(tui.NewRect(0, 0, 60, 24))
+		a.renderFrame(b)
+		return b
+	}
+	if !bufferContains(paint(), "/ find") {
+		t.Fatal("missing binding search shortcut")
+	}
+	o.entry("bind.z").Description = "private-preview"
+	typeText(a, "/private-preview")
+	if a.menu == nil || len(a.menu.entries) != 1 || a.menu.entries[0].kind != choiceInfo || !bufferContains(paint(), "No match") {
+		t.Fatal("binding search included preview data")
+	}
+	pressKey(a, tui.KeyEsc, 0)
+	typeText(a, "/bind.z")
+	if !bufferContains(paint(), "Find binding") {
+		t.Fatal("missing search heading")
+	}
+	pressKey(a, tui.KeyEnter, 0)
+	if a.menu != nil || o.selectedKey() != "bind.z" || o.editing != nil || len(a.jobs) > 0 {
+		t.Fatal("search should select the key without opening or running it")
+	}
+	typeText(a, "/custom command")
+	pressKey(a, tui.KeyEnter, 0)
+	if pick := o.selectedPick(); pick == nil || pick.id != "host-custom" {
+		t.Fatal("preset search missed custom command")
+	}
+	pressKey(a, tui.KeyEnter, 0)
+	typeText(a, "/")
+	if a.menu != nil || o.editing == nil || !strings.Contains(o.editing.text, "/") {
+		t.Fatal("search intercepted ordinary input")
+	}
+}
+
 func TestBindingPasteOnlyEditsFocusedCommand(t *testing.T) {
 	a := sceneBoard(t, boardLooks()[0].look)
 	core := keysTMT(t, a)

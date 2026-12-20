@@ -560,6 +560,9 @@ func (a *boardApp) readProviders() {
 // Search names and descriptions, never program values or provider data.
 func (a *boardApp) findSetting(o *settingsOverlay) {
 	menu := &boardMenu{title: "Find setting"}
+	if o.host != nil {
+		menu.title = "Find binding"
+	}
 	search := map[string]string{}
 	selected, _ := o.ui.list.Selected()
 	words := strings.NewReplacer("_", " ", ".", " ", "-", " ")
@@ -629,7 +632,7 @@ func (a *boardApp) settingsEvent(event tui.Event) {
 	if event.Kind != tui.EventKey {
 		return
 	}
-	if o.fromMenu && o.editing == nil && event.Key.Code == tui.CharKey('/') && event.Key.Modifiers == 0 {
+	if (o.fromMenu || o.host != nil && !o.host.quick) && o.editing == nil && event.Key.Code == tui.CharKey('/') && event.Key.Modifiers == 0 {
 		o.notice = nil
 		a.findSetting(o)
 		return
