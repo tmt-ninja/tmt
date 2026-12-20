@@ -105,8 +105,12 @@ for (const state of ['unavailable', 'empty', 'refused', 'failed', 'observed'])
   test(`driver source state ${state} stays truthful`, async ({ page }) => {
     await open(page, state);
     if (state === 'failed') {
-      await expect(page.locator('#tmt-settings-note')).toHaveText('Settings could not be read.');
-      await expect(page.locator('#tmt-settings-section')).toBeEmpty();
+      await expect(page.locator('#tmt-settings-section')).toContainText(
+        'Settings could not be read.',
+      );
+      await expect(page.locator('.tmt-settings-record')).toHaveCount(0);
+      await expect(page.getByRole('button', { name: 'Copy tmt driver ls' })).toBeVisible();
+      await expect(page.locator('.tmt-settings-sections')).toBeVisible();
       await expect(
         page.getByRole('heading', {
           level: 1,

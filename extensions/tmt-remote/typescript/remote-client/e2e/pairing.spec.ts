@@ -2723,9 +2723,10 @@ test('settings draft preserves authority, exact values, drafts and unknown self-
     await expect(page.locator('.device-summary').first()).toContainText(
       ' · This device · browser · Paired · ',
     );
-    const guidance = 'Read-only in this browser. To remove devices here, run this on the machine:';
+    const guidance =
+      'Read-only in this browser. To edit Remote settings and manage devices, run this command on the machine.';
     const help =
-      "No limit by default. A limit can stop another tab from connecting; it does not remove the browser's pairing.";
+      'Unlimited by default. When a new session opens at the limit, Remote closes the most idle disconnected session. If all sessions are connected, close another tab first. Pairing stays active.';
     await expect(page.locator(`#name-${clientId}`)).toHaveAccessibleDescription(
       editable ? '' : guidance,
     );
@@ -2954,6 +2955,16 @@ test('settings draft preserves authority, exact values, drafts and unknown self-
   await chooseSetting(page, 'limit-mode', 'off');
   await page.click('#limit-form button[type=submit]');
   await expect(page.locator('#limit-value')).toHaveText('Off (unlimited) · settings.json');
+  // A fresh read updates the untouched limit without overwriting a separate draft.
+  await chooseSetting(page, 'opening', 'on');
+  execFileSync(BINARY, ['settings', 'sessions-per-device', '12', '--json'], { env });
+  await page.click('#refresh');
+  await expect(page.locator('#limit-value')).toHaveText('12 · settings.json');
+  await expect(page.locator('#limit-custom')).toHaveValue('12');
+  await expect(page.locator('#limit-form button[type=submit]')).toBeDisabled();
+  await expect(page.locator('#opening')).toHaveJSProperty('value', 'on');
+  await page.locator('#opening-discard').click();
+  await expect(page.locator('#opening')).toHaveJSProperty('value', 'off');
   // Role removal fences stale admitted capabilities and keeps unsent text.
   await chooseSetting(page, 'limit-mode', 'custom');
   await page.fill('#limit-custom', '19');
@@ -3752,12 +3763,33 @@ for (const [width, theme] of [
     await chooseSetting(page, 'limit-mode', 'custom');
     await page.fill('#limit-custom', '');
     await expect(limitSave).toBeDisabled();
-    await page.fill('#limit-custom', '8');
+    const custom = page.locator('#limit-custom');
+    for (const value of ['0', '01', '18446744073709551616', '9'.repeat(21)]) {
+      await custom.fill(value);
+      await expect(custom).toHaveAttribute('aria-invalid', 'true');
+      await expect(custom).toHaveAccessibleDescription(
+        value.length >= 20 ? /18446744073709551615/ : /whole number/,
+      );
+      await expect(limitSave).toBeDisabled();
+      await page
+        .locator('#limit-form')
+        .evaluate((form) => (form as HTMLFormElement).requestSubmit());
+      await expect(custom).toHaveValue(value);
+    }
+    await custom.fill('8');
+    await expect(custom).not.toHaveAttribute('aria-invalid', 'true');
+    await expect(custom).toHaveAccessibleDescription('Enter 1 or more with no leading zeros.');
     await expect(limitSave).toBeEnabled(); // Explicit 8 differs from admitted default provenance.
-    await page.locator('#limit-mode').evaluate((choice) => {
-      (choice as HTMLButtonElement).value = 'default';
-      choice.dispatchEvent(new Event('change', { bubbles: true }));
-    });
+    await chooseSetting(page, 'opening', 'off');
+    await page.locator('#limit-discard').click();
+    await expect(page.locator('#limit-mode')).toBeFocused();
+    await expect(page.locator('#limit-mode')).toHaveJSProperty('value', 'default');
+    await expect(page.locator('#limit-custom')).toBeHidden();
+    await expect(page.locator('#limit-discard')).toBeHidden();
+    await expect(openingSave).toBeEnabled();
+    await page.locator('#opening-discard').click();
+    await expect(page.locator('#opening')).toBeFocused();
+    await expect(openingSave).toBeDisabled();
     await expect(limitSave).toBeDisabled();
     expect(writes).toHaveLength(0);
     expect(
@@ -5243,7 +5275,7 @@ test('permanent pairing short-circuits manual offers and atomically removes the 
     `tmt remote members designate ${keeper}`,
   );
   await expect(page.locator('#read-only')).toHaveText(
-    'Read-only in this browser. To remove devices here, run this on the machine:',
+    'Read-only in this browser. To edit Remote settings and manage devices, run this command on the machine.',
   );
   await expect(page.locator('#remove-others')).toBeDisabled();
   await expect(page.locator('#limit-value')).toHaveText('Off (unlimited) · default');

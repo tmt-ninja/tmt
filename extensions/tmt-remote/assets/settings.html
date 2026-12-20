@@ -54,7 +54,7 @@
           ></p>
         </div>
         <p id="read-only">
-          Read-only in this browser. To remove devices here, run this on the machine:
+          Read-only in this browser. To edit Remote settings and manage devices, run this command on the machine.
         </p>
         <div id="designation-command" class="tmt-ui-command" hidden>
           <code id="designation-code" class="tmt-ui-code"></code
@@ -94,12 +94,12 @@
       <section id="remote-local-name" class="tmt-ui-section" data-divided data-view="settings" aria-labelledby="local-name-heading">
         <div class="settings-section-body"><div class="settings-summary">
           <h2 id="local-name-heading" class="tmt-ui-section-heading" data-variant="title">Name in this browser</h2>
-          <p id="remote-local-name-value">This machine</p><p>This name stays in this browser. It does not rename the Remote for anyone else.</p>
+          <p id="remote-local-name-value">This machine</p><p>This label is saved only in this browser.</p>
         </div><div class="settings-fields"><button id="remote-local-rename" class="tmt-ui-action" type="button"><span class="tmt-ui-action-label">Remember this Remote</span></button></div></div>
       </section>
       <section class="tmt-ui-section" data-divided data-view="settings" aria-labelledby="browser-name-heading">
         <div class="settings-summary"><h2 id="browser-name-heading" class="tmt-ui-section-heading" data-variant="title">This browser's device name</h2>
-          <p>This is the paired browser/device name, not a person's display name.</p></div>
+          <p>This name identifies the paired browser in the device list.</p></div>
         <p id="current-browser-name-missing">This browser is not reported on the current device page. Open My devices to check its paired devices.</p>
         <div id="current-browser-name"></div>
       </section>
@@ -109,7 +109,7 @@
             <h2 id="opening-title" class="tmt-ui-section-heading" data-variant="title">
               Browser opening
             </h2>
-            <p id="opening-value">Loading…</p>
+            <p>Current value · <span id="opening-value">Loading…</span></p>
           </div>
           <form class="settings-fields" id="opening-form" aria-describedby="read-only">
             <label id="opening-label" class="tmt-ui-field-label" for="opening"
@@ -171,6 +171,9 @@
                 <span class="tmt-ui-action-label">Save browser opening</span>
               </button>
 
+              <button id="opening-discard" type="button" class="tmt-ui-action" aria-label="Discard browser opening changes" hidden disabled>
+                <span class="tmt-ui-action-label">Discard</span>
+              </button>
               <p id="opening-unchanged" class="tmt-ui-field-description" hidden>
                 No changes to save.
               </p>
@@ -191,10 +194,9 @@
             <h2 id="limit-title" class="tmt-ui-section-heading" data-variant="title">
               Session limit per device
             </h2>
-            <p id="limit-value">Loading…</p>
+            <p>Current value · <span id="limit-value">Loading…</span></p>
             <p id="limit-help">
-              No limit by default. A limit can stop another tab from connecting; it does not remove
-              the browser's pairing.
+              Unlimited by default. When a new session opens at the limit, Remote closes the most idle disconnected session. If all sessions are connected, close another tab first. Pairing stays active.
             </p>
           </div>
           <form class="settings-fields" id="limit-form" aria-describedby="limit-help read-only">
@@ -259,9 +261,9 @@
                 Custom
               </button>
             </div>
-            <div class="tmt-ui-field">
+            <div class="tmt-ui-field" id="limit-custom-field" hidden>
               <label id="limit-custom-label" class="tmt-ui-field-label" for="limit-custom"
-                >Positive integer</label
+                >Sessions per device</label
               >
               <input
                 id="limit-custom"
@@ -270,9 +272,11 @@
                 type="text"
                 inputmode="numeric"
                 pattern="[1-9][0-9]*"
+                aria-describedby="limit-format"
                 autocomplete="off"
                 disabled
               />
+              <p class="tmt-ui-field-description" id="limit-format">Enter 1 or more with no leading zeros.</p>
             </div>
             <div class="settings-actions">
               <button
@@ -284,6 +288,9 @@
                 <span class="tmt-ui-action-label">Save session limit</span>
               </button>
 
+              <button id="limit-discard" type="button" class="tmt-ui-action" aria-label="Discard session limit changes" hidden disabled>
+                <span class="tmt-ui-action-label">Discard</span>
+              </button>
               <p id="limit-unchanged" class="tmt-ui-field-description" hidden>
                 No changes to save.
               </p>

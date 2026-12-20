@@ -157,8 +157,12 @@ for (const state of ['unavailable', 'empty', 'refused', 'failed', 'observed'])
   test(`module source state ${state} stays truthful`, async ({ page }) => {
     await open(page, state);
     if (state === 'failed') {
-      await expect(page.locator('#tmt-settings-note')).toHaveText('Settings could not be read.');
-      await expect(page.locator('#tmt-settings-section')).toBeEmpty();
+      await expect(page.locator('#tmt-settings-section')).toContainText(
+        'Settings could not be read.',
+      );
+      await expect(page.locator('.tmt-settings-record')).toHaveCount(0);
+      await expect(page.getByRole('button', { name: 'Copy tmt extension ls' })).toBeVisible();
+      await expect(page.locator('.tmt-settings-sections')).toBeVisible();
       await expect(
         page.getByRole('heading', { level: 1, name: 'Modules', exact: true }),
       ).toBeVisible();
@@ -174,6 +178,16 @@ for (const state of ['unavailable', 'empty', 'refused', 'failed', 'observed'])
     } else {
       // No record, version or channel is inferred when the browser has no read.
       await expect(page.locator('.tmt-settings-record')).toHaveCount(0);
+      const routes = page.getByRole('navigation', { name: 'Module settings', exact: true });
+      await expect(routes.getByRole('link')).toHaveText([
+        'Colab settings',
+        'Remote settings',
+        'Digest settings',
+      ]);
+      await expect(routes.getByRole('link', { name: 'Remote settings' })).toHaveAttribute(
+        'href',
+        '/remote/settings/',
+      );
       await expect(page.locator('.tmt-settings-warning')).toHaveAttribute('data-tone', 'waiting');
       await expect(page.locator('#tmt-settings-section')).toContainText(
         state === 'empty'

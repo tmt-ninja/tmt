@@ -9,6 +9,18 @@ vi.mock('../src/remote-registry-page.js', () => ({
 }));
 vi.mock('../src/settings-controls.js', () => ({ settingsChoice: () => () => {} }));
 
+test('custom session limits reject invalid drafts without rounding the native upper bound', async () => {
+  const { sessionLimitError } = await vi.importActual<typeof import('../src/settings-controls.js')>(
+    '../src/settings-controls.js',
+  );
+  for (const value of ['1', '9', '9007199254740993', '18446744073709551615'])
+    assert.equal(sessionLimitError(value), '');
+  for (const value of ['0', '01', '-1', '1.5', '1e2', ' 1'])
+    assert.match(sessionLimitError(value), /whole number/);
+  for (const value of ['18446744073709551616', '9'.repeat(5000)])
+    assert.match(sessionLimitError(value), /18446744073709551615/);
+});
+
 for (const code of [
   'REMOTE_CLOSED',
   'REMOTE_GRANT_CHANGED',

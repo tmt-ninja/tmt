@@ -48,8 +48,17 @@ class Node {
     this.children = [];
     this.append(...nodes);
   }
+  removeChild(node: Node) {
+    const index = this.children.indexOf(node);
+    if (index < 0) throw new Error('Not a child');
+    this.children.splice(index, 1);
+    return node;
+  }
   setAttribute(name: string, value: string) {
     this.attributes.set(name, value);
+  }
+  getAttribute(name: string) {
+    return this.attributes.get(name) ?? null;
   }
   removeAttribute(name: string) {
     this.attributes.delete(name);
@@ -78,6 +87,7 @@ let menus: ShellMenu[] = [];
 let titles: string[][] = [];
 let described: ((answer: ShellAnswer | undefined) => void) | undefined;
 
+let themeChanged: (() => void) | undefined;
 let route: AbortController;
 const shell = () =>
   ({
@@ -107,6 +117,21 @@ beforeEach(() => {
   stored = new Map();
   hashchange = undefined;
   root = new Node('html');
+  themeChanged = undefined;
+  vi.stubGlobal(
+    'MutationObserver',
+    class {
+      constructor(private notify: () => void) {}
+      observe(target: Node, options: MutationObserverInit) {
+        expect(target).toBe(root);
+        expect(options.attributeFilter).toEqual(['data-theme']);
+        themeChanged = this.notify;
+      }
+      disconnect() {
+        themeChanged = undefined;
+      }
+    },
+  );
   for (const id of ['tmt-settings-section', 'tmt-settings-note', 'tmt-settings-page'])
     ids.set(id, new Node('div'));
   vi.stubGlobal('document', {
@@ -261,6 +286,21 @@ it('shows only the notice and the command when the browser has no module read', 
   expect(section().textContent).not.toContain('0.1.0');
 });
 
+it('keeps described settings separate from unavailable inventory, even on a late answer', async () => {
+  hash = '#modules';
+  tmtSettingsPage(shell());
+  await settle();
+  const shortcuts = () =>
+    section().all((node) => node.tag === 'a' && node.href === '/colab/settings');
+  expect(shortcuts()).toEqual([]);
+  described!(colabAnswer);
+  expect(shortcuts().map((node) => node.textContent)).toEqual(['Colab settings']);
+  expect(records()).toEqual([]);
+  expect(section().textContent).not.toMatch(/Installed|alpha|0\.1\.0/);
+  described!(undefined);
+  expect(shortcuts()).toEqual([]);
+});
+
 it('labels sample module records as sample data, and a real read as read only', async () => {
   hash = '#modules';
   tmtSettingsPage(shell(), { read: async () => ({ ...sample, sample: true }) });
@@ -353,6 +393,51 @@ it('labels sample driver records as sample data, and a real read as read only', 
   expect(section().textContent).toContain('Read-only driver and hook records');
 });
 
+it('keeps the active theme in sync with the shell without replacing the focused choice', async () => {
+  tmtSettingsPage(shell());
+  await settle();
+  const choices = () => section().all((node) => node.attributes.get('role') === 'tab');
+  const dark = choices()[2]!;
+  dark.focus();
+  stored.set('tmt-ui-theme', 'dark');
+  root.setAttribute('data-theme', 'dark');
+  themeChanged?.();
+  expect(choices()[2]).toBe(dark);
+  expect(dark.focused).toBe(true);
+  expect(dark.attributes.get('aria-selected')).toBe('true');
+  expect(dark.tabIndex).toBe(0);
+  expect(choices()[0]!.tabIndex).toBe(-1);
+  hash = '#modules';
+  hashchange!();
+  root.removeAttribute('data-theme');
+  stored.delete('tmt-ui-theme');
+  themeChanged?.();
+  hash = '#general';
+  hashchange!();
+  expect(choices()[2]).toBe(dark);
+  expect(choices()[0]!.attributes.get('aria-selected')).toBe('true');
+  expect(themeChanged).toBeDefined();
+  route.abort();
+  expect(themeChanged).toBeUndefined();
+});
+
+it('explains an applied theme that the browser could not remember', async () => {
+  tmtSettingsPage(shell());
+  await settle();
+  const tabs = section().all((node) => node.attributes.get('role') === 'tab');
+  vi.spyOn(localStorage, 'setItem').mockImplementationOnce(() => {
+    throw new Error('blocked');
+  });
+  tabs[2]!.fire('click');
+  expect(root.attributes.get('data-theme')).toBe('dark');
+  expect(stored.has('tmt-ui-theme')).toBe(false);
+  expect(section().textContent).toContain('could not save');
+  expect(section().textContent).not.toContain('Saved in this browser');
+  tabs[1]!.fire('click');
+  expect(stored.get('tmt-ui-theme')).toBe('light');
+  expect(section().textContent).not.toContain('could not save');
+});
+
 it('renders General with the theme choice, stores a pick and applies it to the root', async () => {
   tmtSettingsPage(shell(), { read: async () => sample });
   await settle();
@@ -383,6 +468,10 @@ it('renders General with the theme choice, stores a pick and applies it to the r
   expect(root.attributes.has('data-theme')).toBe(false);
   expect(stored.has('tmt-ui-theme')).toBe(false);
   expect(tabs[0]!.focused).toBe(true);
+  tabs[0]!.fire('keydown', { key: 'End', preventDefault: prevent });
+  expect(stored.get('tmt-ui-theme')).toBe('dark');
+  tabs[2]!.fire('keydown', { key: 'Home', preventDefault: prevent });
+  expect(stored.has('tmt-ui-theme')).toBe(false);
   expect(rowTitles()).toEqual(['Upgrade channel']);
   // The description sits under the label and the value in the state cell.
   const detail = section().all((node) => node.className === 'tmt-ui-list-description');
@@ -466,6 +555,25 @@ it('says why a section is empty, and marks sample data', async () => {
   expect(section().textContent).toContain('These sample records are not this machine.');
 });
 
+it('keeps the same section links while data arrives and keyboard users change sections', async () => {
+  let release!: (settings: TmtSettings) => void;
+  tmtSettingsPage(shell(), { read: () => new Promise((resolve) => (release = resolve)) });
+  const tab = () => section().all((node) => node.href === '/settings#modules')[0]!;
+  const original = tab();
+  expect(original).toBeTruthy();
+  original.focus();
+  release(sample);
+  await settle();
+  expect(tab()).toBe(original);
+  hash = '#modules';
+  hashchange!();
+  expect(tab()).toBe(original);
+  expect(original.attributes.get('aria-current')).toBe('page');
+  described!(colabAnswer);
+  expect(tab()).toBe(original);
+  expect(records().map(recordText)).toEqual(['Colab', 'Office']);
+});
+
 it('reports a failed read and stops painting once cleaned up', async () => {
   let release!: (settings: TmtSettings) => void;
   tmtSettingsPage(shell(), { read: () => new Promise((resolve) => (release = resolve)) });
@@ -492,10 +600,15 @@ it('reports a failed read and stops painting once cleaned up', async () => {
   route = new AbortController();
   tmtSettingsPage(shell(), { read: () => Promise.reject(new Error('no read')) });
   await settle();
-  expect(note().textContent).toBe('Settings could not be read.');
-  expect(note().hidden).toBe(false);
-  // A failed read ends the wait; the shell retains the identifying route title.
-  expect(section().children.map((child) => child.className)).toEqual([]);
+  expect(section().textContent).toContain('Settings could not be read.');
+  expect(section().all((node) => node.className === 'tmt-page-loading')).toEqual([]);
+  expect(rowTitles()).toEqual([]);
+  const choices = section().all((node) => node.attributes.get('role') === 'tab');
+  choices[2]!.fire('click');
+  described!(colabAnswer);
+  expect(stored.get('tmt-ui-theme')).toBe('dark');
+  expect(section().all((node) => node.attributes.get('role') === 'tab')[2]).toBe(choices[2]);
+  // A failed read leaves local choices and navigation intact.
   expect(section().all((node) => node.tag === 'h1')).toEqual([]);
   expect(titles.at(-1)).toEqual(['', 'TMT settings', 'General']);
   expect(menus.at(-1)?.groups[0]?.items.find((item) => item.current)?.label).toBe('General');
@@ -514,7 +627,13 @@ it('General follows the approved appearance and terminal-card hierarchy without 
   expect(section().textContent).toContain('Core configuration');
   expect(section().textContent).toContain('This browser cannot read Core settings yet.');
   expect(section().textContent).toContain('View machine configuration in your terminal.');
-  expect(section().textContent).toContain('Browser appearance');
+  expect(section().textContent).toContain('Saved in this browser only.');
+  expect(section().textContent.match(/tmt config show/g)).toHaveLength(1);
+  expect(
+    section().all(
+      (node) => node.href === '/settings#modules' && node.textContent === 'Browse modules →',
+    ),
+  ).toHaveLength(1);
   expect(section().textContent).not.toContain('Reference defaults');
   expect(section().textContent).not.toContain('5000');
   expect(section().textContent).not.toContain('2000');

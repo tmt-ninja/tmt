@@ -1,3 +1,13 @@
+/** Keep decimal text exact beyond Number.MAX_SAFE_INTEGER. The door admits positive uint64s. */
+export function sessionLimitError(value: string): string {
+  if (!/^[1-9][0-9]*$/.test(value))
+    return 'Enter a whole number of 1 or more with no leading zeros.';
+  const maximum = '18446744073709551615';
+  if (value.length > maximum.length || (value.length === maximum.length && value > maximum))
+    return `Enter ${maximum} or less.`;
+  return '';
+}
+
 /** Static settings choices; values are drafts, never management authority. */
 export function settingsChoice(trigger: HTMLButtonElement, surface: HTMLElement): () => void {
   const options = [...surface.querySelectorAll<HTMLButtonElement>('[role=option]')];

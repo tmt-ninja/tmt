@@ -1,6 +1,6 @@
 import { remoteItem } from './remote-routes.js';
 import { managementRole } from './remote-state.js';
-import { settingsChoice } from './settings-controls.js';
+import { sessionLimitError, settingsChoice } from './settings-controls.js';
 import { remoteRegistryPage, type RemoteRegistryPage } from './remote-registry-page.js';
 import type { RemoteShell } from './remote-shell.js';
 import { management, members, reopenSession, RefusalError } from 'remote-browser-sdk';
@@ -26,13 +26,16 @@ export async function settingsPage(
   const opening = element<HTMLButtonElement>('opening');
   const mode = element<HTMLButtonElement>('limit-mode');
   const custom = element<HTMLInputElement>('limit-custom');
+  const format = element('limit-format');
+  const limitHint = format.textContent;
   const devices = element<HTMLDivElement>('devices');
   const refresh = element<HTMLButtonElement>('refresh');
   const removeOthers = element<HTMLButtonElement>('remove-others');
   const more = element<HTMLButtonElement>('more');
   const first = element<HTMLButtonElement>('first');
   const rows = new Map<string, HTMLElement>();
-  let initialized = false;
+  type Values = NonNullable<ManagementPage['settings']>['settings'];
+  let previous: Values | undefined;
   let choices: (() => void)[] | undefined;
   type Device = NonNullable<ManagementPage['devices']>['devices'][number];
   let confirmation: { button: HTMLButtonElement; clientId: string; signature: string } | undefined;
@@ -120,16 +123,23 @@ export async function settingsPage(
       : undefined;
   }
 
-  function openingChanged(): boolean {
-    return !!page.settings && (opening.value === 'on') !== page.settings.settings.open;
+  function openingChanged(value = page.settings?.settings): boolean {
+    return !!value && (opening.value === 'on') !== value.open;
   }
-  function limitChanged(): boolean {
-    if (!page.settings || mode.value === 'default') return false;
-    const admitted = page.settings.settings;
-    const value = mode.value === 'off' ? null : custom.value;
+  function savedMode(value: Values): string {
+    if (value.sessionsPerDeviceSource === 'default') return 'default';
+    return value.sessionsPerDevice === null ? 'off' : 'custom';
+  }
+  function limitChanged(value = page.settings?.settings): boolean {
     return (
-      admitted.sessionsPerDeviceSource !== 'settings.json' || value !== admitted.sessionsPerDevice
+      !!value &&
+      (mode.value !== savedMode(value) ||
+        (mode.value === 'custom' && custom.value !== value.sessionsPerDevice))
     );
+  }
+  function restoreLimit(value: Values): void {
+    mode.value = savedMode(value);
+    custom.value = value.sessionsPerDevice ?? '';
   }
   /** Busy is not disabled: only an unavailable control is disabled. A busy one keeps its look and
    * focus and is fenced by aria-disabled; every activation handler already refuses while busy. */
@@ -356,19 +366,24 @@ export async function settingsPage(
       const warning = element('warning');
       warning.textContent = value.warning ?? '';
       warning.hidden = value.warning === null;
-      if (!initialized) {
-        opening.value = value.open ? 'on' : 'off';
-        mode.value =
-          value.sessionsPerDeviceSource === 'default'
-            ? 'default'
-            : value.sessionsPerDevice === null
-              ? 'off'
-              : 'custom';
-        custom.value = value.sessionsPerDevice ?? '';
-        initialized = true;
+      // Refresh untouched controls only. Each draft belongs to its own setting.
+      if (previous !== value) {
+        if (!previous || !openingChanged(previous)) opening.value = value.open ? 'on' : 'off';
+        if (!previous || !limitChanged(previous)) restoreLimit(value);
+        previous = value;
       }
     }
     custom.required = mode.value === 'custom';
+    element('limit-custom-field').hidden = !custom.required;
+    if (custom.required) {
+      // The required field handles an empty draft. Explain malformed or oversized input in place.
+      const error = custom.value ? sessionLimitError(custom.value) : '';
+      custom.setCustomValidity(error);
+      custom.setAttribute('aria-invalid', String(!!error));
+      format.className = error ? browserUiClasses.fieldError : browserUiClasses.fieldDescription;
+      const message = error || limitHint;
+      if (format.textContent !== message) format.textContent = message;
+    }
     for (const field of [opening, mode, custom])
       field.disabled = !editable || (field === custom && mode.value !== 'custom');
     for (const button of document.querySelectorAll<HTMLButtonElement>(
@@ -382,6 +397,8 @@ export async function settingsPage(
       ];
       for (const update of choices) update();
     }
+    element('opening-discard').hidden = !page.writableWhenIdle || !openingChanged();
+    element('limit-discard').hidden = !page.writableWhenIdle || !limitChanged();
     saveState('opening-form', 'opening-unchanged', openingChanged(), opening.checkValidity());
     saveState(
       'limit-form',
@@ -647,6 +664,19 @@ export async function settingsPage(
   function submitButton(form: HTMLFormElement): HTMLButtonElement {
     return form.querySelector<HTMLButtonElement>('button[type=submit]')!;
   }
+  // Discard restores the latest read, including an unset limit. It never sends a change.
+  element('opening-discard').addEventListener('click', () => {
+    if (!page.writable || !page.settings || otherHold()) return;
+    opening.value = page.settings.settings.open ? 'on' : 'off';
+    render();
+    opening.focus();
+  });
+  element('limit-discard').addEventListener('click', () => {
+    if (!page.writable || !page.settings || otherHold()) return;
+    restoreLimit(page.settings.settings);
+    render();
+    mode.focus();
+  });
   element<HTMLFormElement>('opening-form').addEventListener('submit', (event) => {
     event.preventDefault();
     if (!page.writable) return;
@@ -666,7 +696,7 @@ export async function settingsPage(
     event.preventDefault();
     if (!page.writable) return;
     // Keep the no-op/provenance guard before generating an ID or contacting the door.
-    if (!limitChanged()) {
+    if (mode.value === 'default' || !limitChanged()) {
       render();
       return;
     }

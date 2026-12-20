@@ -5,13 +5,7 @@
 import { driversView } from './tmt-settings-drivers.js';
 import { identitiesView } from './tmt-settings-identities.js';
 import { modulesView } from './tmt-settings-modules.js';
-import {
-  element,
-  settingsCard,
-  settingsHead,
-  settingsNotice,
-  settingsReadOnly,
-} from './tmt-settings-parts.js';
+import { element, settingsCard, settingsNotice, settingsReadOnly } from './tmt-settings-parts.js';
 import { commandCopy } from './command-copy.js';
 import { pageLoading } from './page-loading.js';
 import { notAvailable, notInBrowser } from './not-available.js';
@@ -20,7 +14,12 @@ import { browserUiClasses } from '@tmt/browser-ui/static';
 import type { ShellAnswer } from '@tmt/browser-ui/shell';
 import { THEMES, setStoredTheme, storedTheme, type ThemeChoice } from '@tmt/browser-ui/theme';
 import type { RemoteShell } from './remote-shell.js';
-import { settingsSource, type SettingsSource, type TmtSettings } from './settings-source.js';
+import {
+  settingsSource,
+  unavailableSettings,
+  type SettingsSource,
+  type TmtSettings,
+} from './settings-source.js';
 
 export const SECTIONS = [
   { id: 'general', label: 'General' },
@@ -96,12 +95,18 @@ function row(item: SettingsRow): HTMLLIElement {
 }
 
 /** The theme choice: one tab per theme; picking one stores it for this browser and applies it. */
-function themeChoice(): HTMLElement {
+function appearanceCard(signal: AbortSignal): HTMLElement {
+  const appearance = settingsCard('Appearance', 'tmt-settings-appearance-title');
+  const help = element('p', 'tmt-settings-help');
+  help.setAttribute('role', 'status');
   const group = document.createElement('div');
   group.className = 'tmt-settings-themes';
   group.setAttribute('role', 'tablist');
   group.setAttribute('aria-label', 'Theme');
-  let current = storedTheme();
+  const active = (): ThemeChoice => {
+    const theme = document.documentElement.getAttribute('data-theme');
+    return theme === 'dark' || theme === 'light' ? theme : 'system';
+  };
   const buttons = THEMES.map((theme) => {
     const button = document.createElement('button');
     button.type = 'button';
@@ -115,8 +120,13 @@ function themeChoice(): HTMLElement {
     button.append(themePreview(theme), label);
     return button;
   });
-  const show = (theme: ThemeChoice) => {
-    current = theme;
+  const show = () => {
+    const theme = active();
+    const message =
+      storedTheme() === theme
+        ? 'Saved in this browser only. System follows this device.'
+        : 'Theme applied to this page. This browser could not save the choice.';
+    if (message !== help.textContent) help.textContent = message;
     for (const button of buttons) {
       const selected = button.dataset.choice === theme;
       button.setAttribute('aria-selected', String(selected));
@@ -125,22 +135,32 @@ function themeChoice(): HTMLElement {
   };
   const choose = (theme: ThemeChoice) => {
     setStoredTheme(theme);
-    show(theme);
+    show();
   };
   for (const button of buttons) {
     button.addEventListener('click', () => choose(button.dataset.choice as ThemeChoice));
     button.addEventListener('keydown', (event) => {
       const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
-      if (!step) return;
+      if (!step && event.key !== 'Home' && event.key !== 'End') return;
       event.preventDefault();
-      const next = THEMES[(THEMES.indexOf(current) + step + THEMES.length) % THEMES.length]!;
-      choose(next);
-      buttons[THEMES.indexOf(next)]!.focus();
+      const index =
+        event.key === 'Home'
+          ? 0
+          : event.key === 'End'
+            ? THEMES.length - 1
+            : (THEMES.indexOf(active()) + step + THEMES.length) % THEMES.length;
+      choose(THEMES[index]!);
+      buttons[index]!.focus();
     });
   }
-  show(current);
+  show();
+  // The shell menu can change the same preference while General is open.
+  const observer = new MutationObserver(show);
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+  signal.addEventListener('abort', () => observer.disconnect(), { once: true });
   group.append(...buttons);
-  return group;
+  appearance.append(group, help);
+  return appearance;
 }
 
 function themePreview(theme: ThemeChoice): HTMLElement {
@@ -161,14 +181,7 @@ function themePreview(theme: ThemeChoice): HTMLElement {
   return preview;
 }
 
-function generalView(settings: TmtSettings): HTMLElement[] {
-  const head = settingsHead('A familiar space, with just the right amount of you.');
-  const appearance = settingsCard('Appearance', 'tmt-settings-appearance-title');
-  appearance.append(
-    element('p', 'tmt-settings-intro', 'Choose how TMT looks in this browser.'),
-    themeChoice(),
-    element('p', 'tmt-settings-help', 'Saved in this browser only. System follows this device.'),
-  );
+function generalView(settings: TmtSettings, appearance: HTMLElement): HTMLElement[] {
   const core = settingsCard('Core configuration', 'tmt-settings-core-title');
   core.append(settingsReadOnly());
   const rows = generalRows(settings);
@@ -195,75 +208,62 @@ function generalView(settings: TmtSettings): HTMLElement[] {
   } else core.append(commandCopy('tmt config show'));
   const primary = element('div', 'tmt-settings-stack');
   primary.append(appearance, core);
-  const machine = settingsCard('Your machine.', 'tmt-settings-machine-title');
-  machine.firstElementChild!.append(
-    element('br'),
-    element('span', undefined, 'Your configuration.'),
-  );
+  const modules = settingsCard('Module settings', 'tmt-settings-modules-title');
   const tile = element('span', browserUiClasses.glyphTile);
-  tile.append(createIcon('terminal'));
-  machine.prepend(tile);
-  const machineText = element('p', 'tmt-settings-help');
-  machineText.append(
-    element('span', undefined, 'Core settings live on your machine. Use '),
-    element('code', undefined, 'tmt config show'),
-    element('span', undefined, ' to read the current values.'),
-  );
+  tile.append(createIcon('box'));
+  modules.prepend(tile);
   const link = element('a', 'tmt-settings-link', 'Browse modules →');
   link.href = `${location.pathname}#modules`;
-  machine.append(
-    machineText,
-    element('hr', 'tmt-settings-rule'),
-    element('h3', undefined, 'Looking for a module?'),
-    element('p', 'tmt-settings-help', 'Find each module’s own settings, together in one place.'),
-    link,
-  );
-  const browser = settingsCard('Browser appearance', 'tmt-settings-browser-title');
-  browser.append(
+  modules.append(
     element(
       'p',
       'tmt-settings-help',
-      'Appearance stays local to this browser. Machine configuration is managed with the existing terminal commands.',
+      'Open module settings or find the terminal command to list installed modules.',
     ),
+    link,
   );
-  const side = element('aside', 'tmt-settings-stack');
-  side.append(machine, browser);
   const grid = element('div', 'tmt-settings-grid');
-  grid.append(primary, side);
-  return [
-    head,
-    grid,
-    element(
-      'p',
-      'tmt-settings-foot',
-      'Browser appearance · Machine configuration stays in the terminal',
-    ),
-  ];
-}
-
-/** The section's content. */
-export function settingsSection(
-  section: Section,
-  settings: TmtSettings,
-  links?: ReadonlyMap<string, ModuleLink>,
-): HTMLElement[] {
-  if (section === 'general') return generalView(settings);
-  if (section === 'identities') return identitiesView(settings);
-  if (section === 'modules') return modulesView(settings, links ?? new Map());
-  return driversView(settings);
+  grid.append(primary, modules);
+  return [grid];
 }
 
 /** The page in its route; everything it starts ends on the route's `shell.signal`. */
 export function tmtSettingsPage(shell: RemoteShell, source: SettingsSource = settingsSource): void {
   const main = document.getElementById('tmt-settings-section');
   const note = document.getElementById('tmt-settings-note');
-  if (!main || !note) return;
+  if (!main || !note || shell.signal.aborted) return;
   const href = (id: Section) => `${location.pathname}#${id}`;
   const current = (): Section =>
     SECTIONS.find((section) => `#${section.id}` === location.hash)?.id ?? 'general';
   let settings: TmtSettings | undefined;
   let links: Map<string, ModuleLink> = new Map();
   const live = () => !shell.signal.aborted;
+  // Keep the section strip in the shell's pill row (#7305). Replacing a focused link on a
+  // hash change or a late read would drop focus and reset a narrow strip's scroll position.
+  const sections = element('nav', 'tmt-ui-tab-list tmt-settings-sections');
+  sections.setAttribute('aria-label', 'TMT settings');
+  const tabs = SECTIONS.map(({ id, label }) => {
+    const link = element('a', 'tmt-ui-tab', label);
+    link.href = href(id);
+    sections.append(link);
+    return { id, link };
+  });
+  const head = element('div', 'tmt-settings-head');
+  head.setAttribute('data-shell-head-row', '');
+  head.append(sections);
+  main.replaceChildren(head);
+  let appearance: HTMLElement | undefined;
+  function sectionContent(section: Section): HTMLElement[] {
+    if (!settings) return [pageLoading()];
+    if (section === 'general') {
+      appearance ??= appearanceCard(shell.signal);
+      return generalView(settings, appearance);
+    }
+    if (section === 'identities') return identitiesView(settings);
+    if (section === 'modules') return modulesView(settings, links);
+    return driversView(settings);
+  }
+  let content: HTMLElement[] = [];
   const paint = () => {
     if (!live()) return;
     const section = current();
@@ -297,45 +297,26 @@ export function tmtSettingsPage(shell: RemoteShell, source: SettingsSource = set
         },
       ],
     });
-    const sections = document.createElement('nav');
-    sections.className = 'tmt-ui-tab-list tmt-settings-sections';
-    sections.setAttribute('aria-label', 'TMT settings');
-    for (const item of SECTIONS) {
-      const link = document.createElement('a');
-      link.className = 'tmt-ui-tab';
-      link.href = href(item.id);
-      link.textContent = item.label;
-      if (item.id === section) link.setAttribute('aria-current', 'page');
-      sections.append(link);
+    for (const { id, link } of tabs) {
+      if (id === section) link.setAttribute('aria-current', 'page');
+      else link.removeAttribute('aria-current');
     }
-    // The section strip is the page's head row, the shell's pill row (#7305). The row wraps it, so
-    // the strip keeps its own inset when the row clears the pill.
-    const head = document.createElement('div');
-    head.className = 'tmt-settings-head';
-    head.setAttribute('data-shell-head-row', '');
-    head.append(sections);
-    main.replaceChildren(
-      head,
-      ...(settings ? settingsSection(section, settings, links) : [pageLoading()]),
-    );
+    for (const node of content) main.removeChild(node);
+    content = sectionContent(section);
+    main.append(...content);
   };
   window.addEventListener('hashchange', paint, { signal: shell.signal });
   shell.described((answer) => {
     links = moduleLinks(answer);
-    paint();
+    if (settings && current() === 'modules') paint();
   });
   paint();
-  void source.read().then(
-    (next) => {
+  void source
+    .read()
+    .catch(() => unavailableSettings('Settings could not be read.'))
+    .then((next) => {
       if (!live()) return;
       settings = next;
       paint();
-    },
-    () => {
-      if (!live()) return;
-      main.replaceChildren();
-      note.textContent = 'Settings could not be read.';
-      note.hidden = false;
-    },
-  );
+    });
 }

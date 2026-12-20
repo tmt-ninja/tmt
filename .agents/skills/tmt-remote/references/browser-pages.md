@@ -164,7 +164,10 @@ narrow layout. Each setting keeps its unchanged hint and original-result feedbac
 Save action; loading triggers show no invented default value.
 Button-triggered, named listboxes use native top-layer popovers with shared static menu CSS:
 arrow/Home/End/typeahead navigation, Enter/Space choice, Escape/Tab dismissal and trigger focus
-return. Choice changes stay local until Save; the display-only unset Default stays disabled.
+return. Choice changes stay local until Save. Discard restores the latest read for one setting,
+including an unset limit, without writing. Refresh updates untouched choices and preserves drafts.
+The display-only unset Default stays disabled. The number field appears only for Custom.
+It compares decimal text without rounding and explains invalid or oversized values inline before Save.
 The [settings-page contract](../../../../contracts/remote-channel-v1.md#remote-settings-page) owns second-press
 consequences, draft retention and navigation guards. `settings-controls` supplies presentation;
 no operation ID exists before a deliberate confirmation against the admitted target.
@@ -212,12 +215,15 @@ General uses `commandCopy(text)` to show a terminal reference, a Copy button and
 success or manual-copy feedback. It never executes the command.
 
 General uses the shared shell module menu and page inset. Its appearance previews keep the existing
-browser-only System/Light/Dark theme owner and keyboard choice. Core configuration remains read-only:
+browser-only System/Light/Dark theme owner and keyboard choice. General follows the active root theme
+when the shell menu changes it. A choice that applied but could not be stored has a page-only notice.
+Core configuration remains read-only:
 observed source rows are shown as supplied; without a browser read, the amber card names
 `tmt config show` and its Copy control reports success or manual-copy guidance. Copy never executes
 commands. No reference defaults or sample records are substituted for machine values. Specific source
 refusals remain visible, and sample injection stays labelled. The route signal still fences late reads.
-The machine-guidance card links to the existing Modules section; it does not introduce a source read.
+The module card links to Modules without a source read. A rejected source read keeps browser
+appearance, navigation and terminal guidance usable, with a read failure and no machine values.
 
 ## TMT Settings Identities
 
@@ -243,7 +249,8 @@ one static map of copy for the product's own modules (`tmt-settings-copy.ts`); a
 no line. An installed module gets a Settings action only from the composed shell's description of it,
 which can arrive after the read and repaints the card; an uninstalled one never has an action. The
 Remote card and its link appear only for an installed, described Remote. Without a browser read the
-page shows the amber notice and the command and no record, version or channel; sample injection stays
+page shows the amber notice and the command and no record, version or channel. A separate navigation
+area links only to settings routes described by the shell, without inferring installation. Sample injection stays
 labelled "Sample installed modules". No install, update or read is added by this page.
 
 ## TMT Settings Drivers & hooks

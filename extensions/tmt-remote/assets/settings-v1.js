@@ -156,6 +156,13 @@ function currentRemote(entry, address, pageUrl) {
 }
 //#endregion
 //#region src/settings-controls.ts
+/** Keep decimal text exact beyond Number.MAX_SAFE_INTEGER. The door admits positive uint64s. */
+function sessionLimitError(value) {
+	if (!/^[1-9][0-9]*$/.test(value)) return "Enter a whole number of 1 or more with no leading zeros.";
+	const maximum = "18446744073709551615";
+	if (value.length > 20 || value.length === 20 && value > maximum) return `Enter ${maximum} or less.`;
+	return "";
+}
 /** Static settings choices; values are drafts, never management authority. */
 function settingsChoice(trigger, surface) {
 	const options = [...surface.querySelectorAll("[role=option]")];
@@ -3474,13 +3481,15 @@ async function settingsPage(shell, registry, initial) {
 	const opening = element("opening");
 	const mode = element("limit-mode");
 	const custom = element("limit-custom");
+	const format = element("limit-format");
+	const limitHint = format.textContent;
 	const devices = element("devices");
 	const refresh = element("refresh");
 	const removeOthers = element("remove-others");
 	const more = element("more");
 	const first = element("first");
 	const rows = /* @__PURE__ */ new Map();
-	let initialized = false;
+	let previous;
 	let choices;
 	let confirmation;
 	function targetSignature(target) {
@@ -3553,14 +3562,19 @@ async function settingsPage(shell, registry, initial) {
 	function capacityCopy(refusal) {
 		return refusal?.code === "REMOTE_SESSION_LIMIT" ? "This browser has reached your machine's connection limit. Close another tab, or change the limit on your machine. Your pairing is unchanged." : void 0;
 	}
-	function openingChanged() {
-		return !!page.settings && opening.value === "on" !== page.settings.settings.open;
+	function openingChanged(value = page.settings?.settings) {
+		return !!value && opening.value === "on" !== value.open;
 	}
-	function limitChanged() {
-		if (!page.settings || mode.value === "default") return false;
-		const admitted = page.settings.settings;
-		const value = mode.value === "off" ? null : custom.value;
-		return admitted.sessionsPerDeviceSource !== "settings.json" || value !== admitted.sessionsPerDevice;
+	function savedMode(value) {
+		if (value.sessionsPerDeviceSource === "default") return "default";
+		return value.sessionsPerDevice === null ? "off" : "custom";
+	}
+	function limitChanged(value = page.settings?.settings) {
+		return !!value && (mode.value !== savedMode(value) || mode.value === "custom" && custom.value !== value.sessionsPerDevice);
+	}
+	function restoreLimit(value) {
+		mode.value = savedMode(value);
+		custom.value = value.sessionsPerDevice ?? "";
 	}
 	/** Busy is not disabled: only an unavailable control is disabled. A busy one keeps its look and
 	* focus and is fenced by aria-disabled; every activation handler already refuses while busy. */
@@ -3703,14 +3717,22 @@ async function settingsPage(shell, registry, initial) {
 			const warning = element("warning");
 			warning.textContent = value.warning ?? "";
 			warning.hidden = value.warning === null;
-			if (!initialized) {
-				opening.value = value.open ? "on" : "off";
-				mode.value = value.sessionsPerDeviceSource === "default" ? "default" : value.sessionsPerDevice === null ? "off" : "custom";
-				custom.value = value.sessionsPerDevice ?? "";
-				initialized = true;
+			if (previous !== value) {
+				if (!previous || !openingChanged(previous)) opening.value = value.open ? "on" : "off";
+				if (!previous || !limitChanged(previous)) restoreLimit(value);
+				previous = value;
 			}
 		}
 		custom.required = mode.value === "custom";
+		element("limit-custom-field").hidden = !custom.required;
+		if (custom.required) {
+			const error = custom.value ? sessionLimitError(custom.value) : "";
+			custom.setCustomValidity(error);
+			custom.setAttribute("aria-invalid", String(!!error));
+			format.className = error ? browserUiClasses.fieldError : browserUiClasses.fieldDescription;
+			const message = error || limitHint;
+			if (format.textContent !== message) format.textContent = message;
+		}
 		for (const field of [
 			opening,
 			mode,
@@ -3721,6 +3743,8 @@ async function settingsPage(shell, registry, initial) {
 			choices ??= [settingsChoice(opening, element("opening-options")), settingsChoice(mode, element("limit-mode-options"))];
 			for (const update of choices) update();
 		}
+		element("opening-discard").hidden = !page.writableWhenIdle || !openingChanged();
+		element("limit-discard").hidden = !page.writableWhenIdle || !limitChanged();
 		saveState("opening-form", "opening-unchanged", openingChanged(), opening.checkValidity());
 		saveState("limit-form", "limit-unchanged", limitChanged(), mode.value !== "custom" || custom.checkValidity());
 		removeOthers.hidden = page.removalPreview?.count === 0 || page.onFirstPage && page.devices?.nextCursor === null && page.devices.devices.every((device) => device.clientId === page.clientId);
@@ -3936,6 +3960,18 @@ async function settingsPage(shell, registry, initial) {
 	function submitButton(form) {
 		return form.querySelector("button[type=submit]");
 	}
+	element("opening-discard").addEventListener("click", () => {
+		if (!page.writable || !page.settings || otherHold()) return;
+		opening.value = page.settings.settings.open ? "on" : "off";
+		render();
+		opening.focus();
+	});
+	element("limit-discard").addEventListener("click", () => {
+		if (!page.writable || !page.settings || otherHold()) return;
+		restoreLimit(page.settings.settings);
+		render();
+		mode.focus();
+	});
 	element("opening-form").addEventListener("submit", (event) => {
 		event.preventDefault();
 		if (!page.writable) return;
@@ -3955,7 +3991,7 @@ async function settingsPage(shell, registry, initial) {
 	element("limit-form").addEventListener("submit", (event) => {
 		event.preventDefault();
 		if (!page.writable) return;
-		if (!limitChanged()) {
+		if (mode.value === "default" || !limitChanged()) {
 			render();
 			return;
 		}

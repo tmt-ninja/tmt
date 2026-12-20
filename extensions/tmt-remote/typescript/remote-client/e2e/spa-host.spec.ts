@@ -1742,13 +1742,13 @@ test.describe('Settings General website presentation', () => {
           await expect(link).toHaveCSS('text-decoration-line', 'none');
           await expect(general).toHaveCSS('padding-left', width === 390 ? '18px' : '36px');
           const cards = general.locator('.tmt-settings-card');
-          await expect(cards).toHaveCount(4);
+          await expect(cards).toHaveCount(3);
           await expect(cards.first()).toHaveCSS('border-radius', '14px');
-          const foot = general.locator('.tmt-settings-foot');
+          await expect(general.locator('code')).toHaveText(['tmt config show']);
           const gridBox = await general.locator('.tmt-settings-grid').boundingBox();
-          const footBox = await foot.boundingBox();
-          expect(footBox!.x).toBeCloseTo(gridBox!.x, 0);
-          expect(footBox!.width).toBeCloseTo(gridBox!.width, 0);
+          const moduleBox = await cards.last().boundingBox();
+          expect(moduleBox!.x + moduleBox!.width).toBeCloseTo(gridBox!.x + gridBox!.width, 0);
+          if (width === 390) expect(moduleBox!.width).toBeCloseTo(gridBox!.width, 0);
           await expect(page.locator('html')).toHaveJSProperty('scrollWidth', width);
           if (process.env.TMT_SETTINGS_CAPTURE_DIR) {
             await page.evaluate(() => document.fonts.ready);
@@ -1763,8 +1763,18 @@ test.describe('Settings General website presentation', () => {
             'aria-current',
             'page',
           );
+          // Choosing from the shell also updates General in place.
+          const next = theme === 'light' ? 'Dark' : 'Light';
+          await page
+            .locator('.tmt-ui-rail-theme:visible')
+            .getByRole('button', { name: next, exact: true })
+            .click();
           await page.keyboard.press('Escape');
           const tabs = general.getByRole('tablist', { name: 'Theme' });
+          await expect(tabs.getByRole('tab', { name: next, exact: true })).toHaveAttribute(
+            'aria-selected',
+            'true',
+          );
           await tabs.getByRole('tab', { name: 'Dark', exact: true }).click();
           await expect(tabs.getByRole('tab', { name: 'Dark', exact: true })).toHaveAttribute(
             'aria-selected',
@@ -1790,6 +1800,14 @@ test.describe('Settings General website presentation', () => {
           await expect(general).toHaveClass(/tmt-ui-page/);
           await expect(page.getByRole('heading', { name: 'Modules', exact: true })).toBeVisible();
           await expect(general).not.toContainText('Make TMT feel like yours.');
+          const sections = general.getByRole('navigation', { name: 'TMT settings', exact: true });
+          const identities = sections.getByRole('link', { name: 'Identities' });
+          await identities.focus();
+          await identities.press('Enter');
+          await expect(identities).toHaveAttribute('aria-current', 'page');
+          await expect(identities).toBeFocused();
+          await page.keyboard.press('Tab');
+          await expect(sections.getByRole('link', { name: 'Modules' })).toBeFocused();
           await openModulePages(page);
           await menu.getByRole('link', { name: 'Drivers & hooks', exact: true }).click();
           await expect(general).toHaveClass(/tmt-ui-page/);

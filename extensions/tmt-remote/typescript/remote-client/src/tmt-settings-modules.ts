@@ -49,7 +49,7 @@ export function modulesView(
 ): HTMLElement[] {
   const rows = settings.modules.rows;
   const unavailable = settings.modules.unavailable;
-  const head = settingsHead('A few focused tools. One connected workspace.');
+  const head = settingsHead('Open module settings or check the installed versions.');
   const out: HTMLElement[] = [head];
   if (unavailable || !rows.length) {
     const notice = settingsNotice(
@@ -64,10 +64,19 @@ export function modulesView(
       notice.append(reason);
     }
     notice.append(commandCopy('tmt extension ls'));
-    out.push(
-      notice,
-      element('p', 'tmt-settings-foot', 'Read only · Current records require a machine read'),
-    );
+    // A shell route is navigation only. It says nothing about the installed version.
+    const routes = element('nav', 'tmt-settings-shortcuts');
+    routes.setAttribute('aria-labelledby', 'tmt-settings-shortcuts-title');
+    for (const [name, link] of links) {
+      if (link.href && !rows.some((row) => row.name === name && !row.installed))
+        routes.append(settingsAction(`${link.label} settings`, link.href));
+    }
+    if (routes.children.length) {
+      const card = settingsCard('Module settings', 'tmt-settings-shortcuts-title');
+      card.append(routes);
+      out.push(card);
+    }
+    out.push(notice);
     return out;
   }
   const notice = settingsNotice(
