@@ -38,8 +38,7 @@ func TestClaudeDirectNoticeProcess(t *testing.T) {
 		})
 		s.none("paste")
 
-		s.emit("Stop", "")
-		s.wait("turn-recorded")
+		s.stop()
 		c.jsonCommand("check", name)
 		var lines []string
 		waitWithin(t, 5*time.Second, "one wake line", func() bool {
@@ -66,7 +65,7 @@ func TestClaudeDirectNoticeProcess(t *testing.T) {
 		}
 
 		// An idle seat is woken by the message itself.
-		s.emit("Stop", "")
+		s.stop()
 		c.jsonCommand("talk", name, "second update", "--no-reply", "--identity", member)
 		waitWithin(t, 10*time.Second, "a second wake line", func() bool {
 			lines = s.texts("paste", "line")

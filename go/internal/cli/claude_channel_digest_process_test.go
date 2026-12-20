@@ -196,8 +196,7 @@ func TestClaudeChannelDigestProcess(t *testing.T) {
 					state = "unavailable"
 				}
 				if !busy {
-					s.emit("Stop", "")
-					s.wait("turn-recorded")
+					s.stop()
 					s.none("channel", "paste")
 					for _, args := range [][]string{{name, "--capture-only"}, {id, "--capture-only"}, {id, "--capture-only", "--expect-name", name}} {
 						if captured := c.jsonCommand(append([]string{"check"}, args...)...); !slices.Equal(keys, slices.Sorted(maps.Keys(captured))) {
@@ -309,6 +308,7 @@ const usageRecords = "testdata/runtime/claude-usage-sequence.jsonl"
 
 type claudeQueueState struct {
 	pending, committed, oldestMs int64
+	eventID                      string // Only used when exactly one write is pending.
 }
 
 func pendingClaudeWrites(t *testing.T, root string) claudeQueueState {
@@ -320,21 +320,29 @@ func pendingClaudeWrites(t *testing.T, root string) claudeQueueState {
 	defer db.Close()
 	// Distinguish ingestion from cleanup without logging provider input.
 	var state claudeQueueState
-	if err := db.QueryRow(`SELECT count(*),coalesce(sum(committed),0),coalesce(min(enqueued_ms),0) FROM hook_writes`).
-		Scan(&state.pending, &state.committed, &state.oldestMs); err != nil {
+	if err := db.QueryRow(`SELECT count(*),coalesce(sum(committed),0),coalesce(min(enqueued_ms),0),
+ coalesce(min(event_id),'') FROM hook_writes`).
+		Scan(&state.pending, &state.committed, &state.oldestMs, &state.eventID); err != nil {
 		t.Fatal(err)
 	}
 	return state
 }
 
-// waitForQueuedFlush waits for the detached flusher to drain the hook queue.
-// A flusher that died leaves its log behind with the reason, and one still
-// running leaves no log result yet, so a miss reports which of the two it was
-// instead of only that the bound passed.
-func waitForQueuedFlush(t *testing.T, bound time.Duration, root string) {
+func (s *claudeTurn) stop() {
+	s.t.Helper()
+	s.emit("Stop", "")
+	s.waitForQueuedFlush()
+}
+
+// emit waits for the peer to report the hook's exit. Only the parent knows
+// when it has also released any writer blocking the detached flusher.
+func (s *claudeTurn) waitForQueuedFlush() {
+	t, root := s.t, s.root
 	t.Helper()
+	const bound = 5 * time.Second
 	deadline := time.Now().Add(bound)
 	for {
+		s.requireRunning()
 		state := pendingClaudeWrites(t, root)
 		if state.pending == 0 {
 			return
@@ -388,7 +396,7 @@ func TestClaudeChannelUsageProcess(t *testing.T) {
 				if closeErr := file.Close(); err != nil || closeErr != nil {
 					t.Fatal(err, closeErr)
 				}
-				func() {
+				eventID := func() string {
 					db, err := sql.Open("sqlite", c.database)
 					if err != nil {
 						t.Fatal(err)
@@ -404,18 +412,22 @@ func TestClaudeChannelUsageProcess(t *testing.T) {
 					}
 					defer func() {
 						if _, err := conn.ExecContext(c.ctx, "ROLLBACK"); err != nil {
-							t.Error(err)
+							t.Fatal(err)
 						}
 					}()
 					s.emit("Stop", "")
-					s.wait("stop-hook-exited")
-					if pendingClaudeWrites(t, c.root).pending < 1 {
-						t.Fatal("Stop did not queue")
+					state := pendingClaudeWrites(t, c.root)
+					if state.pending != 1 || state.committed != 0 {
+						t.Fatalf("expected one uncommitted Stop under writer lock: %+v", state)
 					}
-					s.none("turn-recorded")
+					return state.eventID
 				}()
 				t.Logf("released Stop writer at %d ms", time.Now().UnixMilli())
-				s.wait("turn-recorded")
+				s.waitForQueuedFlush()
+				receipts := c.rows("SELECT identity_id,outcome FROM hook_capture_receipts WHERE event_id=" + sqlText(eventID))
+				if len(receipts) != 1 || receipts[0]["identity_id"] != id || receipts[0]["outcome"] != "committed" {
+					t.Fatalf("Stop %s for %s: receipts %v", eventID, id, receipts)
+				}
 				observed := listed()
 				requireSubset(t, observed, map[string]any{"name": renamed, "session.activity.state": "idle", "resume.session": renameSession, "resume.usage.tokens": float64(365396), "resume.consumption.inputTokens": float64(5415987), "resume.consumption.outputTokens": float64(5609), "resume.consumption.cachedInputTokens": float64(5405674), "resume.consumption.complete": true, "resume.consumption.gap": false})
 				stamp := int64(field(observed, "resume.consumption.observedAtMs").(float64))
