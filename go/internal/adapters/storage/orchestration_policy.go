@@ -11,7 +11,20 @@ import (
 )
 
 func readOrchPolicy(r records, owners map[core.IdentityID]core.Name) (core.OrchPolicySnapshot, error) {
-	policy := core.OrchPolicySnapshot{Identities: owners, BaseReceiving: make(map[core.IdentityID]core.OrchReceiving)}
+	ids := make([]core.IdentityID, 0, len(owners))
+	for id := range owners {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	policy, err := readOrchPolicyRows(r, ids, ids)
+	policy.Identities = owners
+	return policy, err
+}
+
+// Digest can project the shared receiving document for a batch while
+// reading personal focus only for the member currently being resolved.
+func readOrchPolicyRows(r records, focusIDs, receivingIDs []core.IdentityID) (core.OrchPolicySnapshot, error) {
+	policy := core.OrchPolicySnapshot{BaseReceiving: make(map[core.IdentityID]core.OrchReceiving, len(receivingIDs))}
 	err := r.one("SELECT revision,time_zone FROM orchestration_settings WHERE id=1").Scan(&policy.Revision, &policy.TimeZone)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return policy, err
@@ -20,21 +33,7 @@ func readOrchPolicy(r records, owners map[core.IdentityID]core.Name) (core.OrchP
 	if err != nil {
 		return policy, err
 	}
-	ids := make([]core.IdentityID, 0, len(owners))
-	for id := range owners {
-		ids = append(ids, id)
-	}
-	slices.Sort(ids)
-	encoded, err := json.Marshal(ids)
-	if err != nil {
-		return policy, err
-	}
-	policy.Focus, err = scanRows(r, `SELECT identity_id,revision,start_ms,end_ms FROM orchestration_focus
-		WHERE identity_id IN (SELECT value FROM json_each(?)) ORDER BY identity_id LIMIT 257`, func(row scanner) (core.OrchFocus, error) {
-		var focus core.OrchFocus
-		err := row.Scan(&focus.IdentityID, &focus.Revision, &focus.StartMs, &focus.EndMs)
-		return focus, err
-	}, string(encoded))
+	policy.Focus, err = readOrchFocus(r, focusIDs)
 	if err != nil {
 		return policy, err
 	}
@@ -54,8 +53,21 @@ func readOrchPolicy(r records, owners map[core.IdentityID]core.Name) (core.OrchP
 	if err != nil {
 		return policy, err
 	}
-	err = readDigestOrchPolicy(r, &policy)
+	err = readDigestOrchPolicy(r, receivingIDs, &policy)
 	return policy, err
+}
+
+func readOrchFocus(r records, ids []core.IdentityID) ([]core.OrchFocus, error) {
+	encoded, err := json.Marshal(ids)
+	if err != nil {
+		return nil, err
+	}
+	return scanRows(r, `SELECT identity_id,revision,start_ms,end_ms FROM orchestration_focus
+		WHERE identity_id IN (SELECT value FROM json_each(?)) ORDER BY identity_id LIMIT 257`, func(row scanner) (core.OrchFocus, error) {
+		var focus core.OrchFocus
+		err := row.Scan(&focus.IdentityID, &focus.Revision, &focus.StartMs, &focus.EndMs)
+		return focus, err
+	}, string(encoded))
 }
 
 const orchPlanLimit = 128
@@ -185,7 +197,7 @@ func decodeOrchFields(encoded []byte) (core.OrchPolicyFields, error) {
 	return f, nil
 }
 
-func readDigestOrchPolicy(r records, policy *core.OrchPolicySnapshot) error {
+func readDigestOrchPolicy(r records, ids []core.IdentityID, policy *core.OrchPolicySnapshot) error {
 	revision, document, err := readDigestReceiving(r)
 	if err != nil || revision == 0 {
 		return err
@@ -195,7 +207,7 @@ func readDigestOrchPolicy(r records, policy *core.OrchPolicySnapshot) error {
 	for _, member := range document.Members {
 		members[member.IdentityID] = member.Receiving
 	}
-	for id := range policy.Identities {
+	for _, id := range ids {
 		receiving, ok := members[id]
 		if !ok {
 			receiving = document.DefaultReceiving

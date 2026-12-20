@@ -817,13 +817,36 @@ func TestDigestWakeHandoffIsExactAndSurvivesPasteSettlement(t *testing.T) {
 	assertOpen(bindingOwnerID, false)
 }
 
+func seedDigestHoldPlan(t testing.TB, s *Storage, pattern string) {
+	t.Helper()
+	if _, err := s.db.ExecContext(t.Context(), `INSERT INTO orchestration_plans(id,name,revision,priority,enabled,schedule,fields)
+		VALUES (?,'Hold by name',1,1,1,'{"kind":"always"}','{"receiving":{"mode":"hold"}}')`, orchPlanID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(t.Context(), `INSERT INTO orchestration_plan_targets(plan_id,position,target)
+		VALUES (?,0,json_object('kind','pattern','pattern',?))`, orchPlanID, pattern); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // BenchmarkDigestTickReads measures the two ordered batch reads in a steady
 // Digest observation, with a published auto policy and no messages due.
 func BenchmarkDigestTickReads(b *testing.B) {
-	for _, size := range []int{1, 32, 256} {
-		b.Run(fmt.Sprintf("members=%d", size), func(b *testing.B) {
+	for _, tc := range []struct {
+		size int
+		plan bool
+	}{{1, false}, {32, false}, {256, false}, {32, true}} {
+		size := tc.size
+		name := fmt.Sprintf("members=%d", size)
+		if tc.plan {
+			name += "/plan"
+		}
+		b.Run(name, func(b *testing.B) {
 			ctx := b.Context()
 			s := testStorage(b)
+			if tc.plan {
+				seedDigestHoldPlan(b, s, "agent-1*")
+			}
 			q := core.DigestIdentityQuery{NowMs: 60000}
 			err := s.transact(ctx, false, func(r records) error {
 				for n := range size {
@@ -899,4 +922,68 @@ func TestDigestStatsRechecksSchemaAndKeepsMemberCountersSeparate(t *testing.T) {
 	editResumeFixture(t, s, "DROP INDEX digest_rule_events_window")
 	_, err := s.ReadStats(ctx, q)
 	requireRequestFailure(t, err, "DIGEST_STORAGE_INCOMPATIBLE", 1)
+}
+
+func TestDigestStatsResolvesEachMemberInTheCurrentSnapshot(t *testing.T) {
+	parallelStorageFixture(t)
+	ctx := t.Context()
+	s := bindingFixture(t)
+	seedDigestRequest(t, s, 1, false)
+	q := core.DigestIdentityQuery{IdentityIDs: []core.IdentityID{bindingOtherID, bindingOwnerID, bindingOwnerID}, NowMs: 11000}
+	for _, id := range q.IdentityIDs[:2] {
+		if _, err := s.WritePolicy(ctx, core.DigestPolicyWrite{IdentityID: id, OwnerID: id, SetterID: id, UntilMs: 30000, NowMs: q.NowMs}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	settings := core.DigestReceivingWrite{
+		Enabled: true, Default: core.OrchReceiving{Mode: core.OrchReceivingAuto},
+		Members: []core.DigestReceivingMember{{IdentityID: bindingOwnerID, Receiving: core.OrchReceiving{Mode: core.OrchReceivingDirect}}},
+	}
+	if _, err := s.SyncReceiving(ctx, settings); err != nil {
+		t.Fatal(err)
+	}
+	check := func(due, next uint64) {
+		t.Helper()
+		rows, err := s.ReadStats(ctx, q)
+		if err != nil || len(rows) != 3 || rows[0].IdentityID != bindingOtherID || rows[0].HeldCount != 0 ||
+			rows[1].IdentityID != bindingOwnerID || rows[1].HeldCount != 1 || rows[1].DueCount != due ||
+			rows[1].NextEligibleAtMs == nil || *rows[1].NextEligibleAtMs != next || !reflect.DeepEqual(rows[1], rows[2]) {
+			t.Fatalf("want owner due %d at %d, got %+v, %v", due, next, rows, err)
+		}
+	}
+	check(1, q.NowMs)
+	editResumeFixture(t, s, "INSERT INTO orchestration_focus VALUES (?,1,10000,13000)", bindingOwnerID)
+	check(0, 13000)
+	q.NowMs = 13000
+	check(1, q.NowMs)
+	seedDigestHoldPlan(t, s, "Ali*")
+	check(0, 30000)
+	settings.Enabled, settings.ExpectedRevision = false, 1
+	if _, err := s.SyncReceiving(ctx, settings); err != nil {
+		t.Fatal(err)
+	}
+	check(1, q.NowMs)
+}
+
+func TestDigestStatsOnlyReadsFocusForActivePolicies(t *testing.T) {
+	parallelStorageFixture(t)
+	ctx := t.Context()
+	s := bindingFixture(t)
+	q := core.DigestIdentityQuery{IdentityIDs: []core.IdentityID{bindingOwnerID, bindingOtherID}, NowMs: 11000}
+	activate := func(id core.IdentityID) {
+		t.Helper()
+		if _, err := s.WritePolicy(ctx, core.DigestPolicyWrite{IdentityID: id, OwnerID: id, SetterID: id, UntilMs: 30000, NowMs: q.NowMs}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	activate(bindingOwnerID)
+	editResumeFixture(t, s, "PRAGMA ignore_check_constraints=ON")
+	editResumeFixture(t, s, "INSERT INTO orchestration_focus VALUES (?,1,10000,-1)", bindingOtherID)
+	if rows, err := s.ReadStats(ctx, q); err != nil || len(rows) != 2 {
+		t.Fatalf("unrelated focus affected stats: %+v, %v", rows, err)
+	}
+	activate(bindingOtherID)
+	if rows, err := s.ReadStats(ctx, q); err == nil || rows != nil {
+		t.Fatalf("invalid active focus was ignored: %+v, %v", rows, err)
+	}
 }

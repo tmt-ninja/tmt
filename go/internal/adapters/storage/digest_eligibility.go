@@ -39,6 +39,8 @@ func digestEligibilityFor(r records, identity *core.Identity, policy *core.Diges
 // A single claim or preview gets its own reader.
 type digestEligibilityReader struct {
 	priorities *bool
+	members    []core.IdentityID
+	policy     *core.OrchPolicySnapshot
 }
 
 func (read *digestEligibilityReader) eligibility(r records, identity *core.Identity, policy *core.DigestPolicy, cal digestCalendar, op core.DigestOpportunity, now uint64, dueThrough *uint64) (digestEligibility, error) {
@@ -69,7 +71,7 @@ func (read *digestEligibilityReader) eligibility(r records, identity *core.Ident
 		e.pending += " AND NOT EXISTS(SELECT 1 FROM digest_priorities dp WHERE dp.request_id=i.request_id AND ((dp.effective='low' AND dp.eligible_ms>?3) OR (" + batched + " AND i.created_at_ms-i.created_at_ms%600000+600000>?3)))"
 	}
 	if active {
-		e.receiving, err = resolveDigestReceiving(r, identity, cal, now)
+		e.receiving, err = read.receiving(r, identity, cal, now)
 		if err != nil {
 			return e, err
 		}
@@ -153,7 +155,7 @@ func (s *Storage) ReadStats(ctx context.Context, q core.DigestIdentityQuery) ([]
 	if err != nil {
 		return nil, err
 	}
-	var read digestEligibilityReader
+	read := digestEligibilityReader{members: q.IdentityIDs}
 	return digestBatch(s, ctx, q, func(r records, i *core.Identity) (core.DigestStats, error) {
 		return read.stats(r, i, cal, q.NowMs)
 	})

@@ -119,10 +119,38 @@ type digestReceiving struct {
 }
 
 func resolveDigestReceiving(r records, identity *core.Identity, cal digestCalendar, now uint64) (digestReceiving, error) {
-	policy, err := readOrchPolicy(r, map[core.IdentityID]core.Name{identity.ID: identity.Name})
+	var read digestEligibilityReader
+	return read.receiving(r, identity, cal, now)
+}
+
+// Only plans and configuration are shared within a stats read. A member
+// with no active policy must never cause a personal focus lookup.
+func (read *digestEligibilityReader) memberPolicy(r records, id core.IdentityID) (core.OrchPolicySnapshot, error) {
+	member := []core.IdentityID{id}
+	if read.policy != nil {
+		policy := *read.policy
+		focus, err := readOrchFocus(r, member)
+		policy.Focus = focus
+		return policy, err
+	}
+	if len(read.members) <= 1 {
+		return readOrchPolicyRows(r, member, member)
+	}
+	policy, err := readOrchPolicyRows(r, member, read.members)
+	if err == nil {
+		shared := policy
+		shared.Focus = nil
+		read.policy = &shared
+	}
+	return policy, err
+}
+
+func (read *digestEligibilityReader) receiving(r records, identity *core.Identity, cal digestCalendar, now uint64) (digestReceiving, error) {
+	policy, err := read.memberPolicy(r, identity.ID)
 	if err != nil || policy.DigestRevision == 0 {
 		return digestReceiving{}, err
 	}
+	policy.Identities = map[core.IdentityID]core.Name{identity.ID: identity.Name}
 	if !equalOptionalText(policy.TimeZone, cal.configured) {
 		return digestReceiving{}, errors.New("receiving calendar selection changed; retry the operation")
 	}
