@@ -2,6 +2,7 @@ import { text } from '../src/strings.js';
 import { expect, test } from '@playwright/test';
 import { pairBrowser, restartRemote, startDoor } from './harness/browser.js';
 import {
+  askEntry,
   patchArgs,
   revokeMachine,
   composeChat,
@@ -90,7 +91,7 @@ test('an open owner page survives a Remote restart without a click or a reload',
 
     // It talks: the composer reaches the agent with the exact text.
     const composed = await composeChat(page, agent, 'Back after the restart?');
-    await sendChat(page, composed);
+    const sent = await sendChat(page, composed);
     await expect
       .poll(
         () => {
@@ -103,6 +104,13 @@ test('an open owner page survives a Remote restart without a click or a reload',
         { timeout: 60_000 },
       )
       .toContain('Back after the restart?');
+    // Count after the answer so the first receipt alone cannot satisfy the restart check (#7668).
+    const entry = askEntry(page, sent.operationId);
+    await expect(entry.getByTestId('ask-reply')).toBeVisible();
+    await expect(entry).toHaveAttribute('data-ledger-state', 'accepted');
+    expect(agent.received()).toHaveLength(1);
+    const dispatches = world.coreCalls().filter((call) => call.operation === 'dispatch.create');
+    expect(dispatches.map((call) => call.operationId)).toEqual([sent.operationId]);
     expect(navigations).toEqual([]);
   });
 });

@@ -9,7 +9,7 @@ import {
   revokeMachine,
   run,
 } from './harness/ask.js';
-import { openColab, pairBrowser, startDoor } from './harness/browser.js';
+import { openColab, pairBrowser, restartRemote, startDoor } from './harness/browser.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 
 test.afterEach(disposeActiveWorlds);
@@ -473,17 +473,34 @@ test('harness: the leak report names a host browser opener call', async () => {
 // An assertion failing mid-scenario must still stop every child, the tmux server
 // and the browsers, and must surface the scenario's own error, not a cleanup one.
 test('harness: an injected scenario failure still tears the world down', async () => {
-  const { withWorld } = await import('./harness/with-world.js');
-  const { openColab, pairBrowser, startDoor } = await import('./harness/browser.js');
+  const { alive } = await import('./harness/process.js');
+  const path = await import('node:path');
+  const failure = new Error('injected scenario failure');
   let root = '';
+  let restartedPid = 0;
+  let control = '';
+  // A shutdown error or leftover socket before root removal would produce an AggregateError.
   await expect(
     withWorld(async (world) => {
       root = world.root;
       const door = await startDoor(world);
       await openColab(door, await pairBrowser(world, 'viewer-failing'));
-      throw new Error('injected scenario failure');
+      // #7668: prove the replacement owns a live control socket before failing the scenario.
+      const original = door.remote;
+      await restartRemote(world, door);
+      expect(door.remote).not.toBe(original);
+      restartedPid = door.remote.pid;
+      control = path.join(world.dataRoot, 'remote', 'control.sock');
+      expect(alive(restartedPid)).toBe(true);
+      expect(fs.lstatSync(control).isSocket()).toBe(true);
+      const status = JSON.parse(run(world, world.binaries.remote, ['status', '--json']));
+      expect(status.running).toBe(true);
+      expect(status.origin).toBe(door.origin);
+      throw failure;
     }),
-  ).rejects.toThrow('injected scenario failure');
+  ).rejects.toBe(failure);
+  expect(alive(restartedPid)).toBe(false);
+  expect(fs.existsSync(control)).toBe(false);
   expect(fs.existsSync(root)).toBe(false);
   const { execFileSync } = await import('node:child_process');
   expect(execFileSync('/bin/ps', ['-axo', 'command='], { encoding: 'utf8' })).not.toContain(root);
