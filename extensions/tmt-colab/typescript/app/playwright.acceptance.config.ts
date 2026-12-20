@@ -9,6 +9,8 @@ export default defineConfig({
   testMatch: '**/*.spec.ts',
   workers: 1,
   retries: 0,
+  grep: /random typing in two browsers/,
+  repeatEach: 10,
   timeout: 120000,
   reporter: 'list',
   // Worlds a killed or interrupted worker could not tear down are stopped here (#5892).

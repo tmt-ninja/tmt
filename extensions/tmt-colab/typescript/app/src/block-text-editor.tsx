@@ -237,6 +237,10 @@ function looks(parts: { text: string; format: number; styled: string }[]): strin
   }
   return JSON.stringify(runs);
 }
+const note = (what: string) =>
+  (window as unknown as { typingSeen?: string[] }).typingSeen?.push(
+    `${Math.round(performance.now())} ${what}`,
+  );
 const FORMAT_BITS = { bold: 1, italic: 2, strike: 4, underline: 8, code: 16 } as const;
 const looksOf = (text: string, marks: readonly Mark[] | undefined) =>
   looks(
@@ -384,6 +388,7 @@ function Editor({
         if (value === before || (byteLength(value) <= maxBytes && textFits?.(value) !== false))
           return;
         const { anchor, focus } = previous.read($selected);
+        note(`refused: ${value.slice(-60)}`);
         $addUpdateTag('tmt-block-refused-input');
         $replace(before, marks, anchor, focus);
         if (!refused.current) onFull?.();
@@ -410,6 +415,7 @@ function Editor({
             // Lexical can commit a keystroke in the same update as a redraw from the page: the tag
             // alone would hide that typing, so only the exact text the page set is not reported.
             if (tags.has(PAGE_TAG) && now === pageText.current) return;
+            note(`typed: ${now.slice(-60)} at ${$caret()}`);
             typed.current(now, $caret());
           });
         },
@@ -440,6 +446,7 @@ function Editor({
       ? { late: false, shown: latest.text, texts: new Set([latest.text]) }
       : textRedraw(seen, now, from, text);
     shownTexts.current = { editor, texts };
+    note(`draw v${version} initial=${initial} same=${now === shown}: ${now.slice(-60)} -> ${shown.slice(-60)}`);
     if (now === shown) return;
     pageText.current = latest ? shown : text;
     editor.update(
@@ -458,6 +465,7 @@ function Editor({
     if (editor.isComposing()) return;
     const [now, drawn] = editor.getEditorState().read(() => [$text(), $looks()]);
     if (now !== text || drawn === looksOf(text, displayMarks)) return;
+    note(`marks redraw: ${text.slice(-60)}`);
     // The selection from the DOM: Lexical takes a caret move on the next `selectionchange`, so
     // its own selection can still be an earlier one, and the redraw would put the caret back.
     const root = editor.getRootElement();
