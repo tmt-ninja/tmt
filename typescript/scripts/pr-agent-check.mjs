@@ -3,6 +3,7 @@ import { appendFileSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { pendingQueueSubjects } from './pr-title-check.mjs';
 import { runPackedCommand } from './packed-command.mjs';
+import { retryReleaseRead } from './release-read-retry.mjs';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 export const AGENT_PRESETS = Object.freeze([
@@ -68,11 +69,26 @@ export function parseAgentLines(body) {
   return { agents, findings };
 }
 
+// Only failed gh reads carry transport evidence. Never classify PR content or stdout.
+function transientRead(error) {
+  const { status, stderr } = error?.cause ?? {};
+  if (status !== 1 || typeof stderr !== 'string') return false;
+  const statuses = [...stderr.matchAll(/\bHTTP(?:\/[\d.]+)?\s+(\d{3})\b/gi)];
+  if (statuses.length) return statuses.every((match) => match[1].startsWith('5'));
+  return /error connecting to |connection (?:reset by peer|refused|timed out)|i\/o timeout|TLS handshake timeout|ECONNRESET|ETIMEDOUT/i.test(
+    stderr
+  );
+}
+
 function currentPull(number, reader, repository) {
   if (!Number.isSafeInteger(number) || number <= 0) throw new Error('Missing PR number.');
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository ?? ''))
     throw new Error('Missing repository identity.');
-  const pull = JSON.parse(reader.rest(`repos/${repository}/pulls/${number}`));
+  const response = retryReleaseRead(() => reader.rest(`repos/${repository}/pulls/${number}`), {
+    label: `PR #${number} Agent evidence`,
+    retryIf: transientRead,
+  });
+  const pull = JSON.parse(response);
   if (
     pull?.number !== number ||
     typeof pull.title !== 'string' ||

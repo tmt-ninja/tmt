@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vite-plus/test';
+import { describe, expect, it, vi } from 'vite-plus/test';
 import { AGENT_PRESETS, checkPrAgents, parseAgentLines } from '../../scripts/pr-agent-check.mjs';
 import { writeExecutable } from '../support/executable-fixture.mjs';
 
@@ -180,6 +180,64 @@ describe('current PR and cumulative queue evidence', () => {
       }).findings
     ).toEqual([]);
   });
+  it('bounds transient REST reads and keeps the final response authoritative', () => {
+    const wait = vi.spyOn(Atomics, 'wait').mockReturnValue('timed-out');
+    try {
+      const failure = (stderr: string) => new Error(stderr, { cause: { status: 1, stderr } });
+      const rest = vi
+        .fn()
+        .mockImplementationOnce(() => {
+          throw failure('gh: HTTP 503');
+        })
+        .mockImplementationOnce(() => {
+          throw failure('read tcp: connection reset by peer');
+        })
+        .mockReturnValue(JSON.stringify(pull(1)));
+      const check = () =>
+        checkPrAgents({
+          eventName: 'pull_request',
+          event: prEvent,
+          repository,
+          reader: { ...reader({}), rest },
+        });
+      expect(check().findings).toEqual([]);
+      expect(rest.mock.calls).toEqual(Array(3).fill([`repos/${repository}/pulls/1`]));
+      expect(wait.mock.calls.map((args) => args[3])).toEqual([1000, 2000]);
+      rest.mockReset().mockImplementation(() => {
+        throw failure('gh: Bad Gateway (HTTP 502)');
+      });
+      expect(check).toThrow('HTTP 502');
+      expect(rest).toHaveBeenCalledTimes(3);
+    } finally {
+      wait.mockRestore();
+    }
+  });
+
+  it('never retries client errors, unexpected diagnostics, or invalid PR evidence', () => {
+    for (const cause of [
+      { status: 1, stderr: 'gh: connection refused (HTTP 403)', stdout: 'HTTP 503' },
+      { status: 1, stderr: 'gh: HTTP 503 upstream (HTTP 404)' },
+      { status: 1, stderr: 'gh: rate limit (HTTP 429)' },
+      { status: 0, stderr: 'gh: HTTP 503' },
+      { status: 1, stderr: 'authentication required', stdout: 'connection reset by peer' },
+      null,
+    ]) {
+      const rest = vi.fn(() => {
+        if (cause) throw new Error('gh failed', { cause });
+        return 'HTTP 503';
+      });
+      expect(() =>
+        checkPrAgents({
+          eventName: 'pull_request',
+          event: prEvent,
+          repository,
+          reader: { ...reader({}), rest },
+        })
+      ).toThrow();
+      expect(rest).toHaveBeenCalledTimes(1);
+    }
+  });
+
   it('fails closed on malformed, missing or unavailable current evidence', () => {
     for (const evidence of [
       null,
