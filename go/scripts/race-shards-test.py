@@ -139,6 +139,10 @@ class PartitionTest(unittest.TestCase):
     def test_exact_disjoint_receipts(self):
         self.assertEqual(suite["verify"](self.directory), 0)
 
+    def test_full_matrix_matches_the_workflow(self):
+        matrix = re.search(r"shard: .*inputs\.race == 'full'\) && '(\[.*?\])'", suite["WORKFLOW"].read_text())
+        self.assertEqual(json.loads(matrix[1]), list(suite["SHARDS"]))
+
     def test_nightly_covers_every_package_without_ordinary_receipts(self):
         with patch.dict(os.environ, GO_FULL_RACE="true", WORKSPACE_BUDGET_TESTS="^(TestRaceBudget|TestOrdinaryBudget)$", WORKSPACE_BUDGET_COUNT="2"):
             self.skipped = ("m/internal/ops", "TestSkip")
@@ -147,16 +151,42 @@ class PartitionTest(unittest.TestCase):
                          absent=[], skipNotes=[])
             for path in self.directory.glob("go-race-ordinary/*.json"):
                 path.unlink()
-            packages = self.normal + ["m/" + p for p in suite["RACE_PACKAGES"]]
-            self.assertEqual(suite["partition"]("m", packages), (set(packages), set()))
             inventory = {("m/" + pkg, f"Test{i}") for pkg in suite["PACKAGE_SHARDS"] for i in range(5)}
             inventory.update([self.skipped, ("m/internal/cli", "TestRaceBudget")])
             inventory.update([(self.ordinary, "TestOrdinary"), (self.ordinary, "TestOrdinaryBudget")])
-            for shard in suite["SHARDS"]:
-                keys = suite["select"](inventory, shard, "m", {})
-                self.receipt(shard, "race-" + shard, keys, assigned=sorted(keys),
-                             inventory=sorted(inventory), allPackages=packages, packages=sorted(packages))
+            packages = sorted(set(self.normal) | {"m/" + p for p in suite["RACE_PACKAGES"]}
+                              | {pkg for pkg, _ in inventory})
+            self.assertEqual(suite["partition"]("m", packages), (set(packages), set()))
+
+            def discover(paths):
+                owners = {path.replace("./", "m/") for path in paths}
+                return {key for key in inventory if key[0] in owners}
+
+            def record(command, timeout, args):
+                self.assertEqual(command, suite["GO_RACE"])
+                self.assertEqual(timeout, "25m")
+                flag, expr, *paths = args[2:] if args[:2] == ["-p", "1"] else args
+                keys = {key for key in discover(paths) if bool(re.search(expr, key[1])) == (flag == "-run")}
+                return 0, keys, {key: ("skip" if key == self.skipped else "pass", 1) for key in keys}
+
+            runner = suite["run"]
+            with patch.dict(os.environ, WORKSPACE_BUDGET_PACKAGES="./internal/cli ./test/e2e"), \
+                    patch.object(subprocess, "check_output", return_value="m"), patch.object(subprocess, "run"), \
+                    patch.dict(runner.__globals__, package_list=lambda: packages, list_tests=discover,
+                               record_tests=record, duration_weights=lambda: {}):
+                for shard in suite["SHARDS"]:
+                    path = self.directory / f"go-race-{shard}" / f"race-{shard}.json"
+                    self.assertEqual(runner(shard, path), 0)
             self.assertEqual(suite["verify"](self.directory), 0)
+            path = self.directory / "go-race-colabcmd-0/race-colabcmd-0.json"
+            original = path.read_text()
+            record = json.loads(original)
+            starts = record["started"]
+            for invalid in (starts[1:], starts + starts[:1]):
+                path.write_text(json.dumps({**record, "started": invalid}))
+                with self.assertRaisesRegex(ValueError, "colabcmd-0"):
+                    suite["verify"](self.directory)
+            path.write_text(original)
             with patch.dict(os.environ, WORKSPACE_BUDGET_COUNT="3"), self.assertRaises(ValueError):
                 suite["verify"](self.directory)
         with self.assertRaises(ValueError):
