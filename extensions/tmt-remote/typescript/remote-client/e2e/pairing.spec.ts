@@ -2726,7 +2726,7 @@ test('settings draft preserves authority, exact values, drafts and unknown self-
     const guidance =
       'Read-only in this browser. To edit Remote settings and manage devices, run this command on the machine.';
     const help =
-      'Unlimited by default. When a new session opens at the limit, Remote closes the most idle disconnected session. If all sessions are connected, close another tab first. Pairing stays active.';
+      'Unlimited by default. To make room for a new session, Remote closes disconnected sessions, least recently used first. If connected sessions fill the limit, close other tabs. Pairing stays active.';
     await expect(page.locator(`#name-${clientId}`)).toHaveAccessibleDescription(
       editable ? '' : guidance,
     );
