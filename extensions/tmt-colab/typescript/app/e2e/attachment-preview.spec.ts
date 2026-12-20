@@ -48,6 +48,40 @@ for (const count of [1, 2, 6, 7])
     await page.locator('.attachment-images').scrollIntoViewIfNeeded();
     expect((await proof(page)).reads).toHaveLength(expected);
   });
+
+// #7160, #8156: move directly from edge contact into view, without an intervening exit.
+test('a Chat image first touching the viewport reads once when one pixel enters', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await page.addStyleTag({
+    content: '#attachment-fixture { position: fixed; top: 100vh; left: 0; }',
+  });
+  await page.evaluate(async (path) => (await import(path)).mount({ count: 1 }), fixture);
+  const tile = page.locator('.attachment-thumbnail');
+  const edge = await tile.evaluate(async (node) => {
+    await document.fonts.ready;
+    const host = document.getElementById('attachment-fixture')!;
+    const offset = node.getBoundingClientRect().top - host.getBoundingClientRect().top;
+    host.style.top = `${innerHeight - offset}px`;
+    return new Promise((resolve) => {
+      const observer = new IntersectionObserver(([entry]) => {
+        observer.disconnect();
+        resolve({ intersects: entry.isIntersecting, ratio: entry.intersectionRatio });
+      });
+      observer.observe(node);
+    });
+  });
+  expect(edge).toEqual({ intersects: true, ratio: 0 });
+  expect((await proof(page)).reads).toEqual([]);
+  await page.locator('#attachment-fixture').evaluate((host) => {
+    host.style.top = `${host.getBoundingClientRect().top - 1}px`;
+  });
+  expect(await tile.evaluate((node) => innerHeight - node.getBoundingClientRect().top)).toBe(1);
+  await expect(tile.locator('img')).toHaveAttribute('src', /^data:image\/png;base64,/);
+  expect((await proof(page)).reads).toEqual(['image-1.png:1']);
+});
+
 test('overflow opens image six, navigates all images, and Escape restores the original tile', async ({
   page,
 }) => {

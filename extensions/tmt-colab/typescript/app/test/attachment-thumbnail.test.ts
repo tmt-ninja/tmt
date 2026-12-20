@@ -34,23 +34,40 @@ const message = (messageId: string, count: number) =>
 /** Image tiles, in view at once or on `reveal`. Reads run one at a time and wait for `finishAll`. */
 async function mount(messageId: string, { images: count = 2, inView = true } = {}) {
   const comment = message(messageId, count);
-  const observed = new Set<() => void>();
+  const observed = new Set<(ratio: number) => void>();
   vi.stubGlobal(
     'IntersectionObserver',
     class {
-      constructor(private report: (entries: { isIntersecting: boolean }[]) => void) {}
-      // A browser reports only when the answer changes.
-      private show = () => this.report([{ isIntersecting: true }]);
+      constructor(
+        private report: (
+          entries: Pick<IntersectionObserverEntry, 'isIntersecting' | 'intersectionRatio'>[],
+        ) => void,
+        private options?: IntersectionObserverInit,
+      ) {}
+      // Touching the edge and moving inside both intersect. Only a threshold crossing reports again.
+      private ratio?: number;
+      private show = (ratio: number) => {
+        const previous = this.ratio;
+        this.ratio = ratio;
+        if (
+          previous !== undefined &&
+          ![this.options?.threshold ?? 0].flat().some((t) => previous < t && t <= ratio)
+        )
+          return;
+        this.report([{ isIntersecting: true, intersectionRatio: ratio }]);
+      };
       observe() {
         observed.add(this.show);
-        if (inView) queueMicrotask(this.show);
+        if (inView) queueMicrotask(() => this.show(1));
       }
       disconnect() {
         observed.delete(this.show);
       }
     },
   );
-  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 10, 10));
+  const bounds = vi
+    .spyOn(Element.prototype, 'getBoundingClientRect')
+    .mockReturnValue(new DOMRect(0, 0, 10, 10));
   const state = {
     scope: 'head:1',
     reads: [] as string[],
@@ -82,9 +99,10 @@ async function mount(messageId: string, { images: count = 2, inView = true } = {
   return {
     state,
     host,
-    async reveal() {
-      inView = true;
-      observed.forEach((show) => show());
+    async reveal(ratio = 1) {
+      inView = ratio > 0;
+      bounds.mockReturnValue(new DOMRect(0, innerHeight - 10 * ratio, 10, 10));
+      observed.forEach((show) => show(ratio));
       await settle();
     },
     images: () => host.querySelectorAll('img[src^="data:image/png;base64,"]').length,
@@ -102,6 +120,16 @@ test('every tile in view is read and shown', async () => {
   await finishAll();
   expect(images()).toBe(2);
   expect(state.reads).toEqual(['image-10.png head:1', 'image-11.png head:1']);
+});
+
+test('a tile touching the viewport reads exactly once when part of it comes into view', async () => {
+  const { state, images, finishAll, reveal } = await mount(id(9), { images: 1, inView: false });
+  await reveal(0);
+  expect(state.reads).toEqual([]);
+  await reveal(0.1);
+  await finishAll();
+  expect(state.reads).toEqual(['image-10.png head:1']);
+  expect(images()).toBe(1);
 });
 
 // The page reconnects under a newer membership log, and nothing else draws the message again (#8156).
