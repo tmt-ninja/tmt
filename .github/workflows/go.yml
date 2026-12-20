@@ -590,6 +590,8 @@ jobs:
               # write access to this report file via the runner's group.
               report_file.touch(exist_ok=False)
               report_file.chmod(0o660)
+              # The same group reads the disposable signing seed on the read-only /parity-bin mount.
+              (root / "bin" / "rehearsal.test-only-seed").chmod(0o640)
               # Root owns the disposable fixture trees, but must obey
               # their chmod denials.
               native_options = [
