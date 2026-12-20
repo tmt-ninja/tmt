@@ -40,6 +40,7 @@ async function open(
   width: number,
   theme: 'light' | 'dark',
   replyText = reply,
+  message?: string,
 ) {
   await page.setViewportSize({ width, height: 900 });
   await page.emulateMedia({ colorScheme: theme });
@@ -64,7 +65,7 @@ async function open(
     });
   }
   await run(page, 'mount');
-  await run(page, 'conversation', { surface, state: 'replied', reply: replyText });
+  await run(page, 'conversation', { surface, state: 'replied', reply: replyText, message });
   const host = page.locator('#ask-page-fixture');
   await expect(host.locator('.status')).toContainText('Live');
   if (surface === 'thread') {
@@ -217,7 +218,9 @@ const mixedBlocks = [
 ].join('\n');
 
 async function mixedBlocksInChat(page: Page, width: number, theme: 'light' | 'dark') {
-  const chat = await open(page, 'chat', width, theme, mixedBlocks);
+  const message =
+    'First line\nSupported:\n1. Desktop\n2. Mobile\n\nAlso supported:\n\n1. Light\n2. Dark';
+  const chat = await open(page, 'chat', width, theme, mixedBlocks, message);
   const body = chat.locator('[data-turn-role="agent"]').getByTestId('ask-reply');
   const unordered = body.locator(':scope > ul');
   const ordered = body.locator(':scope > ol');
@@ -303,6 +306,28 @@ async function mixedBlocksInChat(page: Page, width: number, theme: 'light' | 'da
       return Math.floor(lastCharacter.getBoundingClientRect().right) <= Math.floor(clip);
     }),
   ).toBe(true);
+
+  // A person's Chat bubble keeps interior newlines but uses one block gap before either list (#7829).
+  const bubble = chat.locator('.tmt-chat-bubble[data-side="own"]');
+  const own = bubble.locator('.markdown-body');
+  await expect(own.locator('ol')).toHaveCount(2);
+  if (process.env.COLAB_CAPTURE_DIR)
+    await bubble.screenshot({ path: capturePath(`markdown-lists-${width}-${theme}.png`) });
+  const spacing = await own.evaluate((node) => {
+    const first = node.querySelector('p')!;
+    const style = getComputedStyle(first);
+    return {
+      gap: parseFloat(style.getPropertyValue('--tmt-ui-space-s')),
+      lines: first.getBoundingClientRect().height / parseFloat(style.lineHeight),
+      gaps: [...node.querySelectorAll('ol')].map(
+        (list) =>
+          list.getBoundingClientRect().top -
+          list.previousElementSibling!.getBoundingClientRect().bottom,
+      ),
+    };
+  });
+  expect(spacing.lines).toBe(2);
+  expect(spacing.gaps).toEqual([spacing.gap, spacing.gap]);
 }
 
 async function outsideLinkInChat(

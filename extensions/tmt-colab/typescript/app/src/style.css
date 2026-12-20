@@ -1050,11 +1050,6 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   width: var(--tmt-ui-host-icon-action-size, 34px);
   height: var(--tmt-ui-host-icon-action-size, 34px);
 }
-.comment-body {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  unicode-bidi: plaintext;
-}
 .comment-status {
   color: var(--tmt-ui-color-secondary);
   font-size: 12px;
