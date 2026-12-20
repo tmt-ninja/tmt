@@ -445,6 +445,18 @@ IDs are never reused. A removed case leaves a gap.
   Cancelling keeps the link live. Confirming stops link access. The owner sees the edit and the old
   link cannot read it.
 
+### QA-038 Inspect a wide image through a Read link
+
+- **Kind:** functional
+- **Severity:** medium
+- **Steps:**
+  1. On an HTML page, use the built-in design system's image block to show a desktop screenshot.
+  2. Open a Read link on a phone in a browser that has never paired with the machine.
+  3. Open the screenshot, choose 1:1, pan to the far edge and close the viewer.
+  4. On a computer, open the same link. Focus the image, press Enter and then Escape.
+- **Expected:** The whole screenshot fits when opened. Actual size shows the original pixels and
+  the far edge is reachable. Closing returns focus to the image without leaving the shared page.
+
 ## Page store and backup
 
 ### QA-034 Two people type in one paragraph with the page store on
