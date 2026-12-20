@@ -63,20 +63,35 @@ const removed = (
   under,
 });
 
-export function mount(kind: 'text' | 'removed' | 'empty') {
+/** Many versions, with a long name, long text and a word that has no place to break. */
+const longName = { name: 'a-reviewer-with-a-name-that-is-longer-than-its-column', agent: true };
+const manyTexts = Array.from({ length: 14 }, (_, n) =>
+  said(
+    50 - n,
+    ago(Math.floor(n / 3), 20 - n, n),
+    `${n} ${'先完成備份，再試用兩頁。Then it opens for everyone. '.repeat(9)}${'unbroken'.repeat(12)}`,
+    longName,
+  ),
+);
+
+export function mount(kind: 'text' | 'removed' | 'empty' | 'long' | 'long-removed') {
   let gone: readonly RemovedBlock[] = [
     removed('a', ago(0, 11, 5), 'paragraph', '舊的時程表，先不要用這版', ben),
     removed('b', ago(1, 17, 40), 'todo', '要先問 PM 的三件事', lead),
     removed('c', ago(3, 8, 0), 'card', undefined, undefined, 3),
   ];
+  if (kind === 'long-removed')
+    gone = manyTexts.map(({ revision, at, text }) =>
+      removed(String(revision), at, 'paragraph', text.s, longName),
+    );
   const source: EarlierContent = {
-    texts: async () => (kind === 'empty' ? [] : texts),
+    texts: async () => (kind === 'empty' ? [] : kind === 'long' ? manyTexts : texts),
     removed: async () => gone,
   };
   function Fixture() {
     const [result, setResult] = useState<string>();
     if (result !== undefined) return <output data-testid="result">{result}</output>;
-    if (kind === 'removed')
+    if (kind.endsWith('removed'))
       return (
         <RemovedBlocksDialog
           source={source}

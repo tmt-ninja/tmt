@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 
-async function mount(page: Page, kind: 'text' | 'removed' | 'empty') {
+type Kind = 'text' | 'removed' | 'empty' | 'long' | 'long-removed';
+async function mount(page: Page, kind: Kind) {
   // Load the app styles without starting a router on the root that the fixture replaces.
   await page.goto('/test/ask-page-browser.html');
   await page.evaluate(async (kind) => {
@@ -45,7 +46,7 @@ test('removed blocks come back one by one', async ({ page }) => {
   const rows = dialog.getByRole('listitem');
   await expect(rows).toHaveCount(3);
   await expect(rows.nth(0)).toContainText('Paragraph · removed by Ben · today 11:05');
-  await expect(rows.nth(2)).toContainText('Card · with 3 blocks in it · removed ');
+  await expect(rows.nth(2)).toContainText('Cardwith 3 blocks in it · removed ');
   await rows.nth(0).getByRole('button').click();
   await expect(rows).toHaveCount(2);
   await expect(dialog.getByRole('status')).toHaveText('The block is back.');
@@ -54,4 +55,21 @@ test('removed blocks come back one by one', async ({ page }) => {
   await dialog.getByRole('button', { name: 'Put back: 要先問 PM 的三件事' }).click();
   await expect(dialog.getByRole('status')).toHaveText('The block could not be put back.');
   await expect(rows).toHaveCount(2);
+});
+
+test('long texts and names stay inside both dialogs', async ({ page }) => {
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: 800 });
+    for (const kind of ['long', 'long-removed'] as const) {
+      await mount(page, kind);
+      const dialog = page.getByRole('dialog');
+      await expect(dialog.getByRole('listitem')).toHaveCount(14);
+      const wider = await dialog.evaluate((node) =>
+        [node, ...node.querySelectorAll('.earlier-text, .earlier-shown, .earlier-removed')]
+          .filter((part) => part.scrollWidth > part.clientWidth)
+          .map((part) => part.className),
+      );
+      expect(wider, `${kind} at ${width}`).toEqual([]);
+    }
+  }
 });

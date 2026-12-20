@@ -141,7 +141,12 @@ function removedWords({ block, under }: RemovedBlock) {
   const title = block.props?.title;
   const opening = (block.text?.s ?? (typeof title === 'string' ? title : '')).trim();
   const kind = t.kinds[block.type as keyof typeof t.kinds] ?? block.type;
-  return { opening: opening || kind, kind, under: under > 0 ? t.under(under) : undefined };
+  // Without words of its own it is named by its kind, once.
+  return {
+    opening: opening || kind,
+    kind: opening ? kind : undefined,
+    under: under > 0 ? t.under(under) : undefined,
+  };
 }
 
 export function RemovedBlocksDialog({
@@ -156,18 +161,20 @@ export function RemovedBlocksDialog({
   const [reads, setReads] = useState(0);
   const { list, failed } = useList<RemovedBlock>(() => source.removed(), reads);
   const [busy, setBusy] = useState<string>();
-  const [said, setSaid] = useState<string>();
+  const [said, setSaid] = useState<{ words: string }>();
   const status = useRef<HTMLParagraphElement>(null);
   const [now] = useState(() => Date.now());
   const restore = async (id: string) => {
     setBusy(id);
     const back = await onRestore(id);
     setBusy(undefined);
-    setSaid(back ? t.isBack : t.notBack);
-    // Its button goes with its row, so the line that says so takes the focus.
-    status.current?.focus();
+    setSaid({ words: back ? t.isBack : t.notBack });
     if (back) setReads((count) => count + 1);
   };
+  // The button of a block goes with its row, so the line that says how it went takes the focus.
+  useEffect(() => {
+    if (said) status.current?.focus();
+  }, [said]);
   return (
     <BrowserDialog open title={t.removedTitle} onDismiss={onClose}>
       <p
@@ -177,7 +184,7 @@ export function RemovedBlocksDialog({
         className="earlier-note"
         hidden={!said && !!list?.length}
       >
-        {said ??
+        {said?.words ??
           (failed ? t.removedFailed : list ? (list.length ? '' : t.nothingRemoved) : t.reading)}
       </p>
       {!!list?.length && (

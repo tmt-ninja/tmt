@@ -52,9 +52,11 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.earlier-versions button:hover,
+.earlier-versions button:hover {
+  background: var(--tmt-ui-surface-hover);
+}
 .earlier-versions button[aria-current] {
-  background: var(--tmt-ui-color-edge);
+  background: var(--tmt-ui-surface-selection);
 }
 .earlier-versions button:focus-visible {
   outline: var(--tmt-ui-focus-width) solid var(--tmt-ui-color-focus);
@@ -76,7 +78,6 @@
   overflow-wrap: anywhere;
 }
 .earlier-words mark {
-  border-radius: 3px;
   background: var(--tmt-ui-surface-highlight-yellow);
   color: inherit;
 }
@@ -98,7 +99,11 @@
   align-items: center;
   justify-content: space-between;
   padding: 10px 0;
-  border-bottom: var(--tmt-ui-rule-width) solid var(--tmt-ui-color-edge);
+  border-bottom: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+}
+.earlier-removed li > button {
+  flex: none;
+  white-space: nowrap;
 }
 .earlier-removed li > span {
   display: grid;

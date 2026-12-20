@@ -23,7 +23,7 @@ for (const width of [1440, 390])
       await page.emulateMedia({ colorScheme: theme });
       const tint = () =>
         page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
-      for (const kind of ['text', 'removed', 'empty']) {
+      for (const kind of ['text', 'removed', 'empty', 'long', 'long-removed']) {
         await page.goto('/test/ask-page-browser.html');
         await tint();
         await page.evaluate(async (kind) => {
@@ -32,6 +32,7 @@ for (const width of [1440, 390])
         }, kind);
         await expect(page.getByRole('dialog')).toBeVisible();
         if (kind === 'text') await page.getByRole('button', { name: /Today 13:50/ }).click();
+        await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
         await page.waitForTimeout(400);
         await page.screenshot({ path: info.outputPath(`built-${kind}.png`) });
       }
@@ -56,6 +57,7 @@ for (const width of [1440, 390])
             const { mountRenderer } = await import(path);
             const host = document.createElement('div');
             host.style.width = '100%';
+            host.style.height = '860px';
             document.body.replaceChildren(host);
             await mountRenderer(
               host,
@@ -73,6 +75,9 @@ for (const width of [1440, 390])
           },
           [bundle, markup] as const,
         );
+        await page.addStyleTag({
+          content: 'iframe { width: 100% !important; height: 860px !important; border: 0; }',
+        });
         await page.waitForTimeout(1500);
         await page.screenshot({ path: info.outputPath(`mockup-${index + 1}.png`) });
       }
