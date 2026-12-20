@@ -916,6 +916,30 @@ is null. Zero means no recorded matches and cannot establish coverage.
 `relaunchSeats` conservatively flags applicable launches before the current
 polling revision, even when a previous rule already installed the hook.
 
+### Rule counts
+
+The local [team counts read](../../../contracts/extension-api.md#digest-rule-counts)
+uses retained evidence across revisions of each team-qualified rule ID. The
+revision identifies the current definition, not the source of every observation.
+Disabled rules keep their observations. Deleted rules, pattern hooks and
+discipline reminders are excluded. Reads never create or upgrade history.
+
+- Polling hooks count recorded `would_block` matches and distinct matching seats
+  in the server's last 24 hours. Fewer than two matching seats suppresses both
+  values. Misses are not recorded, so last run is unknown. A match is an
+  observation, never proof of a block or of hook coverage.
+- Timers count settled evaluations per seat and scheduled UTC minute in that
+  window. `queued` counts `sent=true` with queued acceptance. It establishes
+  no wake. `skipped` counts only `observe`, `script_unapproved` and
+  `empty_stdout`. Settled failures contribute to `run` alone. Interrupted
+  claims and malformed results contribute to no measurement. `lastRunMs` is
+  the latest settled scheduled minute within the retained 30 days, even when
+  outside the count window.
+
+Absent evidence gives null, including a missing history or optional table.
+With settled runs, zero queued or skipped is meaningful. The board uses a dash
+for null and offers refresh on unavailable reads.
+
 ### After compaction
 
 An enforced discipline rule with trigger mode `compact` takes a prompt and

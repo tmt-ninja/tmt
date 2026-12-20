@@ -10,7 +10,7 @@ import (
 // pinned Rust CLI. Keep this expectation independent of the API dispatcher.
 func DigestOperations() []string {
 	return []string{
-		"digest.rhythm", "digest.rules.list", "digest.rules.show", "digest.rules.history",
+		"digest.rhythm", "digest.rules.counts", "digest.rules.list", "digest.rules.show", "digest.rules.history",
 		"digest.rules.set", "digest.rules.revert", "digest.rules.delete", "digest.rules.evaluate", "digest.rules.dry-run", "digest.rules.effect",
 	}
 }

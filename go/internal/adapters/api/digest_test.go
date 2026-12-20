@@ -171,7 +171,7 @@ func TestDigestRulesAcrossAPISessions(t *testing.T) {
 		preview = readOnly
 		return storage.RuleActor{ID: owner}
 	}}
-	call := func(op, input, want string) {
+	call := func(op, input, want string) string {
 		t.Helper()
 		in, _ := sessionFiles(t, []byte(fmt.Sprintf(`{"version":1,"operation":"digest.rules.%s","input":%s}`, op, input)))
 		var buf bytes.Buffer
@@ -179,9 +179,47 @@ func TestDigestRulesAcrossAPISessions(t *testing.T) {
 		if err != nil || status != 0 || !strings.Contains(buf.String(), want) {
 			t.Fatalf("%s: %d %v %s", op, status, err, buf.String())
 		}
+		return buf.String()
 	}
 	call("set", `{"id":"poll","team":"core","ifRevision":0,"reason":"Measure","rule":{"trigger":{"kind":"hook","tool":"shell","matcher":"polling"}}}`, `"enabled":false`)
 	call("show", `{"id":"poll","team":"core"}`, `"unsupportedDrivers":["agy"]`)
+	pinned := `{"team":"core","teamId":"` + team + `"}`
+	before := time.Now().UnixMilli()
+	wire := call("counts", pinned, `"matches":null`)
+	var projection struct {
+		Team    string           `json:"teamId"`
+		From    int64            `json:"fromMs"`
+		Through int64            `json:"throughMs"`
+		Items   []map[string]any `json:"items"`
+	}
+	decoder := json.NewDecoder(strings.NewReader(wire))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&projection); err != nil || projection.Team != team || projection.Through < before || projection.Through > time.Now().UnixMilli() || projection.Through-projection.From != 86400000 || len(projection.Items) != 1 {
+		t.Fatalf("unexpected server window or team %s: %v", wire, err)
+	}
+	item := projection.Items[0]
+	if len(item) != 9 || item["id"] != "poll" || item["kind"] != "hook" || item["revision"] != float64(1) {
+		t.Fatal(wire)
+	}
+	for _, k := range []string{"matches", "matchingSeats", "run", "queued", "skipped", "lastRunMs"} {
+		if value, ok := item[k]; !ok || value != nil {
+			t.Fatal(wire)
+		}
+	}
+	if !preview {
+		t.Fatal("counts must not reconcile the binding")
+	}
+	prefix := strings.TrimSuffix(pinned, "}")
+	for _, input := range []string{
+		`{"team":"core"}`, `{"teamId":"` + team + `"}`, prefix + `,"seat":"owner"}`,
+		prefix + `,"windowMs":1}`, prefix + `,"sinceMs":0}`, prefix + `,"id":"poll"}`, prefix + `,"throughMs":1}`,
+	} {
+		in, _ := sessionFiles(t, []byte(`{"version":1,"operation":"digest.rules.counts","input":`+input+`}`))
+		var buf bytes.Buffer
+		if status, err := server.ServeOnce(in, &buf); err != nil || status == 0 || !strings.Contains(buf.String(), "API_INPUT_INVALID") {
+			t.Fatalf("counts %s: %d %v %s", input, status, err, buf.String())
+		}
+	}
 	call("set", `{"id":"ping","team":"core","ifRevision":0,"reason":"Check reminders","rule":{"trigger":{"kind":"discipline","mode":"passive"},"output":{"prompt":"Use notifications."}}}`, `"revision":1`)
 	call("set", `{"id":"ping","team":"core","seat":"owner","ifRevision":1,"reason":"Fewer reminders","rule":{"trigger":{"n":10}}}`, `"trigger.n":"seat"`)
 	call("evaluate", `{"id":"ping","team":"core","ifRevision":2,"event":{"kind":"discipline","id":"m10","count":10}}`, `"wouldAct":"deliver"`)
@@ -194,4 +232,6 @@ func TestDigestRulesAcrossAPISessions(t *testing.T) {
 	if !preview {
 		t.Fatal("preview reconciles caller")
 	}
+	call("delete", `{"team":"core","id":"poll","reason":"Retired","ifRevision":1}`, `"operation":"delete"`)
+	call("counts", pinned, `"items":[]`)
 }

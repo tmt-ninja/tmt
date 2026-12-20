@@ -334,15 +334,28 @@ func (s *requestSession) respondContext(ctx context.Context, body []byte) (Sessi
 			return encodeFault(operationFault(err))
 		}
 		value = data
-	case "digest.rules.list", "digest.rules.show", "digest.rules.history", "digest.rules.set", "digest.rules.revert", "digest.rules.delete", "digest.rules.evaluate", "digest.rules.dry-run", "digest.rules.effect":
+	case "digest.rules.counts", "digest.rules.list", "digest.rules.show", "digest.rules.history", "digest.rules.set", "digest.rules.revert", "digest.rules.delete", "digest.rules.evaluate", "digest.rules.dry-run", "digest.rules.effect":
 		var input core.DigestRuleInput
-		if !decodeObject(request.Input, &input) || input.Team == "" || s.ruleActor == nil {
+		counts := request.Operation == "digest.rules.counts"
+		if counts {
+			var pin struct {
+				Team string `json:"team"`
+				ID   string `json:"teamId"`
+			}
+			if !decodeObject(request.Input, &pin) || !core.ValidUUID(pin.ID) {
+				return encodeFault(invalid())
+			}
+			input.Team, input.TeamId = pin.Team, pin.ID
+		} else if !decodeObject(request.Input, &input) {
+			return encodeFault(invalid())
+		}
+		if input.Team == "" || s.ruleActor == nil {
 			return encodeFault(invalid())
 		}
 		if fault := s.open(ctx); fault != nil {
 			return encodeFault(fault)
 		}
-		preview := request.Operation == "digest.rules.show" && input.DryRun
+		preview := counts || request.Operation == "digest.rules.show" && input.DryRun
 		result, err := s.store.DigestRulesAs(ctx, strings.TrimPrefix(request.Operation, "digest.rules."), input, s.ruleActor(ctx, s.store, preview), now)
 		if err != nil {
 			return encodeFault(operationFault(err))
@@ -832,7 +845,7 @@ func encodeFault(fault *Fault) (SessionResponse, error) {
 // capabilities answer advertises it.
 var nativeOperationOrder = []string{
 	"digest.rhythm",
-	"digest.rules.list", "digest.rules.show", "digest.rules.history", "digest.rules.set", "digest.rules.revert", "digest.rules.delete", "digest.rules.evaluate", "digest.rules.dry-run", "digest.rules.effect",
+	"digest.rules.counts", "digest.rules.list", "digest.rules.show", "digest.rules.history", "digest.rules.set", "digest.rules.revert", "digest.rules.delete", "digest.rules.evaluate", "digest.rules.dry-run", "digest.rules.effect",
 	"orchestration.read", "orchestration.write", "orchestration.job.run", "tick.status",
 	"digest.receiving.sync", "digest.wake.step", "digest.policy.set", "digest.policy.clear",
 	"digest.policy.show", "digest.checklist.dueNow", "digest.checklist.flush", "digest.stats.show",

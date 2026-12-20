@@ -3,10 +3,12 @@ package storage
 import (
 	"context"
 	"encoding/json/v2"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/digesthistory"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/jobcalendar"
 )
@@ -141,10 +143,14 @@ func (s *Storage) DigestRulesAs(ctx context.Context, op string, q core.DigestRul
 	if q.All && op != "list" && op != "show" {
 		return nil, ruleInvalid("Only list and show accept all.")
 	}
-	if principal.LocalHuman && (q.Seat != "" || (!write && op != "list" && op != "show" && op != "history")) {
+	if op == "counts" && (q.Seat != "" || q.TeamId == "") {
+		return nil, ruleDenied()
+	}
+	if principal.LocalHuman && (q.Seat != "" || (!write && op != "list" && op != "counts" && op != "show" && op != "history")) {
 		return nil, ruleDenied()
 	}
 	var result any
+	var counts []digesthistory.RuleCounts
 	err := s.transact(ctx, !write && op != "evaluate", func(r records) error {
 		if actor == "" {
 			return ruleDenied()
@@ -194,7 +200,7 @@ func (s *Storage) DigestRulesAs(ctx context.Context, op string, q core.DigestRul
 		if _, err := digestTables(r, true); err != nil {
 			return err
 		}
-		if op == "list" {
+		if op == "list" || op == "counts" {
 			head := currentRuleHead
 			if q.All {
 				head = latestRuleHead
@@ -208,6 +214,13 @@ func (s *Storage) DigestRulesAs(ctx context.Context, op string, q core.DigestRul
 			}
 			items := []any{}
 			for _, h := range rows {
+				if op == "counts" {
+					tr := h.Document.Rule.Trigger
+					if tr.Kind == "timer" || tr.Kind == "hook" && tr.Matcher == "polling" {
+						counts = append(counts, digesthistory.RuleCounts{ID: h.ID, Kind: tr.Kind, Revision: h.Revision})
+					}
+					continue
+				}
 				items = append(items, h.view(seat))
 			}
 			result = map[string]any{"items": items}
@@ -323,6 +336,10 @@ func (s *Storage) DigestRulesAs(ctx context.Context, op string, q core.DigestRul
 		_, err = r.exec("INSERT INTO digest_rule_revisions(team_id,"+ruleColumns+") VALUES(?,?,?,?,?,?,?,?,?)", team.ID, h.ID, h.Revision, actor, now, q.Reason, op, seat, string(raw))
 		return err
 	})
+	// Release the Core transaction before opening the private history store.
+	if err == nil && op == "counts" {
+		return digesthistory.ReadRuleCounts(ctx, filepath.Dir(s.path), q.TeamId, counts, now)
+	}
 	return result, err
 }
 

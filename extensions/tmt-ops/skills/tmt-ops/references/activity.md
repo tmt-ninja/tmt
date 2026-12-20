@@ -192,10 +192,20 @@ press Esc, `r` to refresh, then `d` to resume. Review compares the latest
 rule with the proposed result. **Apply draft** keeps the latest values for
 fields you left alone and uses your edits where both versions changed.
 A missing rule cannot be saved. If a draft’s squad becomes unavailable,
-refresh when it returns or discard the draft to switch teams. Other Digest
-rule types stay in the CLI.
+refresh when it returns or discard the draft to switch teams.
 Use a personal terminal as the recorded user or a verified member pane with
 orchestration lead authority to edit.
+
+When the team has polling hooks or timers, press `o` or click **Other rules**
+to inspect them. This view is read-only. Use the arrows to select, Page Up
+and Page Down to read details, and `r` to refresh. Esc returns to your
+reminders. Manage these rules and other advanced definitions in the CLI.
+
+Counts cover the last 24 hours. Polling shows observed matches and the
+number of matching seats only when at least two seats matched. Timers show
+runs, queued requests and skips. Queuing does not prove a wake. Last run
+shows the latest recorded timer evaluation by scheduled UTC minute.
+A dash means no measurement is available or the count is private.
 
 ## Activity tab
 
