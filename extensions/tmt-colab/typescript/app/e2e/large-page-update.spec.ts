@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
-import { commentsRegion } from '../test/comments-region.js';
+import { commentsRegion, discussionThread } from '../test/comments-region.js';
 import { text } from '../src/strings.js';
-import { chooseThreadFilter, pageAction } from '../test/page-actions.js';
+import { chooseThreadFilter, pageAction, selectDiscussion } from '../test/page-actions.js';
 import { slowFrame } from './slow-frame.js';
 
 /**
@@ -65,6 +65,53 @@ test('a large page draws every thread mark when matching takes many slices', asy
   await run(page, 'largePage', { paragraphs: 400, threads: 120 });
   await expect(frame(page).locator('[data-colab-thread]')).toHaveCount(120);
 });
+
+// The paired-writers page has 40 sections and a script. Cover the same restore on a
+// plain page too, where the original frame receives the edit (#7929, #8005).
+for (const scripted of [false, true]) {
+  const mode = scripted ? 'in a replacement frame' : 'in place';
+  test(`restoring a quote after an agent reply ${mode}`, async ({ page }) => {
+    await slowFrame(page, 0.3);
+    await page.goto('/');
+    await run(page, 'mount', { statusAgents: true });
+    const context = '<section><h2>Context</h2><p>Details for review.</p></section>'.repeat(40);
+    const quote = 'Exact <em>selected</em> text';
+    const source = `<p id="quote">${quote}</p>${context}${scripted ? '<script></script>' : ''}`;
+    await run(page, 'change', source.replace(quote, 'The source was updated.'));
+    const passage = frame(page).locator('#quote');
+    await expect(passage).toHaveText('The source was updated.');
+    await run(page, 'conversation', {
+      surface: 'thread',
+      state: 'waiting',
+      message: 'Explain this.',
+    });
+    await (await pageAction(page, 'Comments')).click();
+    await selectDiscussion(page, 'Explain this.');
+    const thread = discussionThread(page);
+    const warning = thread.getByText(text.commentQuoteChanged);
+    await expect(thread).toHaveAttribute('data-anchor', 'detached');
+    await expect(warning).toBeVisible();
+    await run(page, 'advanceChatOperation', 'replied');
+    const reply = thread.getByTestId('ask-reply');
+    await expect(reply).toHaveText('Reply to the first message.');
+
+    const renderer = page.locator('#ask-page-fixture iframe');
+    const before = await renderer.getAttribute('data-render-id');
+    await run(page, 'change', source);
+    await expect(passage).toHaveText('Exact selected text');
+    if (scripted) await expect(renderer).not.toHaveAttribute('data-render-id', before!);
+    else await expect(renderer).toHaveAttribute('data-render-id', before!);
+    await expect(thread).toHaveAttribute('data-anchor', 'attached');
+    await expect(warning).toHaveCount(0);
+    await expect(frame(page).locator('[data-colab-thread]')).toHaveCount(1);
+
+    // Check again after Live republishes the same discussion with a new reply.
+    await run(page, 'updateWindowReply');
+    await expect(reply).toHaveText('Updated associated agent reply.');
+    await expect(thread).toHaveAttribute('data-anchor', 'attached');
+    await expect(warning).toHaveCount(0);
+  });
+}
 
 test('a comment whose text the page could not get to says so, and not that it changed', async ({
   page,
