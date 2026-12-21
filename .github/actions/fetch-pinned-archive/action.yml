@@ -33,9 +33,11 @@ runs:
       with:
         path: ${{ inputs.path }}
         key: pinned-archive-${{ inputs.name }}-${{ inputs.sha256 }}
-    # Release-asset downloads have timed out for hours while githubstatus stayed green (#6212).
-    # Each attempt is cut at 60 s and no new attempt starts after 150 s, so a failing step ends
-    # within about 190 s (three attempts plus two 5 s delays).
+    # Release-asset downloads have timed out for hours while githubstatus stayed green (#6212)
+    # and hit short-lived HTTP 403 refusals (#8554). The helper keeps each attempt cut at 60 s,
+    # keeps legacy bounds (4 attempts, 5 s delay, 150 s cap) for non-403/429 errors, fails at
+    # once on a plain auth/permission 403, and retries github.com release-CDN 429 and transient
+    # 403 responses up to 6 attempts / 210 s total (honouring Retry-After within the cap).
     - name: Download the pinned archive
       if: steps.cache.outputs.cache-hit != 'true'
       shell: bash
@@ -44,8 +46,7 @@ runs:
         URL: ${{ inputs.url }}
       run: |
         set -euo pipefail
-        mkdir -p "$(dirname "$ARCHIVE")"
-        curl --fail --location --silent --show-error --connect-timeout 10 --max-time 60 --retry 3 --retry-all-errors --retry-delay 5 --retry-max-time 150 "$URL" --output "$ARCHIVE"
+        node "$GITHUB_ACTION_PATH/../../../typescript/scripts/fetch-pinned-archive.mjs" "$URL" "$ARCHIVE"
     - name: Check the pinned digest
       shell: bash
       env:

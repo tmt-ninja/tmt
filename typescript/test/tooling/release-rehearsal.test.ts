@@ -96,6 +96,7 @@ describe('release rehearsal selection', () => {
     'typescript/scripts/verify-native-extension-upgrade.mjs',
     'typescript/scripts/native-artifact-policy.mjs',
     'typescript/scripts/native-runtime-proof.mjs',
+    'typescript/scripts/fetch-pinned-archive.mjs',
   ])('rehearses every active product for the shared release input %s', (changed) => {
     expect(select(changed)).toEqual(all);
   });

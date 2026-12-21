@@ -41,18 +41,11 @@ describe('fetch-pinned-archive', () => {
     expect(restore).toContain("if: inputs.cache == 'true'");
 
     expect(download).toContain("if: steps.cache.outputs.cache-hit != 'true'");
-    for (const flag of [
-      '--fail',
-      '--location',
-      '--connect-timeout 10',
-      '--max-time 60',
-      '--retry 3',
-      '--retry-all-errors',
-      '--retry-delay 5',
-      '--retry-max-time 150',
-    ]) {
-      expect(download, flag).toContain(flag);
-    }
+    expect(download).toContain(
+      'node "$GITHUB_ACTION_PATH/../../../typescript/scripts/fetch-pinned-archive.mjs" "$URL" "$ARCHIVE"'
+    );
+    expect(download).not.toContain('curl ');
+    expect(download).not.toContain('--retry-all-errors');
 
     expect(save).toContain(
       "if: inputs.cache == 'true' && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'"

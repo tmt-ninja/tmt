@@ -45,7 +45,7 @@ const SHARED_PATTERNS = [
   /^go\/cmd\/release-version\//,
   /^\.github\/actions\/(?:checkout-release-source|inject-release-version|setup-tooling|setup-go-toolchain|setup-node-toolchain|fill-tool-cache|fetch-pinned-archive|apt-install|warm-xcrun)\//,
   /^scripts\/(?:build-native-artifact|native-cargo|native-bootstrap|run-native-verification|retry-command)\.sh$/,
-  /^typescript\/scripts\/(?:release-index|release-rehearsal|native-application-schema|native-artifact-policy|native-runtime-proof|native-bootstrap|native-release-policy|generate-native-bootstrap|release-policy|release-version-injection|release-declaration|release-versions|verify-native-(?:artifact|bootstrap|notices|installation|extension-upgrade|driver-upgrade)|release-upgrade|publication-gates|verify-colab-app-entries|packed-command|cargo-workspace)\.mjs$/,
+  /^typescript\/scripts\/(?:release-index|release-rehearsal|native-application-schema|native-artifact-policy|native-runtime-proof|native-bootstrap|native-release-policy|generate-native-bootstrap|release-policy|release-version-injection|release-declaration|release-versions|verify-native-(?:artifact|bootstrap|notices|installation|extension-upgrade|driver-upgrade)|release-upgrade|publication-gates|verify-colab-app-entries|packed-command|cargo-workspace|fetch-pinned-archive)\.mjs$/,
 ];
 // These code and test owners exercise the real-archive CLI upgrade/skill-refresh proof.
 // Trailing slashes select module descendants; file entries select only the named owner.
