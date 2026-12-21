@@ -81,6 +81,17 @@ describe('a tab that types while others do', () => {
     return typedChange(text, [...from.slice(0, at), put, ...from.slice(at + gone)].join(''));
   };
 
+  it('keeps the letters between two places that changed, so none comes twice (#8592)', () => {
+    const page = 'one two';
+    // Each tab typed at two places; the letters between them stayed.
+    const mine = typedChange(page, '1one two2');
+    const theirs = typedChange(page, 'oXne twYo');
+    expect(mine).toEqual([{ i: '1' }, { k: 7 }, { i: '2' }]);
+    const first = applyText(applyText(page, mine), over(theirs, mine, false));
+    const second = applyText(applyText(page, theirs), over(mine, theirs, true));
+    expect([first, second]).toEqual(['1oXne twYo2', '1oXne twYo2']);
+  });
+
   it('ends with the same text in every order, and composes exactly', () => {
     const next = random(7);
     for (let run = 0; run < 3_000; run++) {

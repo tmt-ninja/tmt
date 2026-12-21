@@ -1,4 +1,4 @@
-import { requireValue } from '@tmt/colab-client';
+import { requireValue, textMerge } from '@tmt/colab-client';
 import { richFromRuns, type BlockEntry, type Mark, type RichText, type Run } from './blocks.js';
 import { validateProjection, type Projection } from './fold-protocol.js';
 
@@ -211,23 +211,18 @@ export function applyText(text: string, change: Delta): string {
   return out.join('');
 }
 
-/** The one change that typing made between two texts of an editor. */
+/** The change between two texts of an editor, letter by letter as the serve finds it
+ * (`deltaBetween`): what stayed is kept, never taken out and put back. Put back, it would come
+ * twice where another writer's change spans the same letters (#8592). */
 export function typedChange(from: string, to: string): Delta {
-  const a = [...from];
-  const b = [...to];
-  let start = 0;
-  while (start < a.length && start < b.length && a[start] === b[start]) start++;
-  let end = 0;
-  while (
-    end < a.length - start &&
-    end < b.length - start &&
-    a[a.length - end - 1] === b[b.length - end - 1]
-  )
-    end++;
   const out = new Steps();
-  out.add({ k: start });
-  out.add({ d: a.length - start - end });
-  out.add({ i: b.slice(start, b.length - end).join('') });
+  let at = 0;
+  for (const hunk of textMerge.hunks([...from], [...to])) {
+    out.add({ k: hunk.from - at });
+    out.add({ d: hunk.to - hunk.from });
+    out.add({ i: hunk.text });
+    at = hunk.to;
+  }
   return out.done();
 }
 

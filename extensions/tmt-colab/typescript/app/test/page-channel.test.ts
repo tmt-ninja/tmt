@@ -467,7 +467,12 @@ describe('a page of the page store in a tab', () => {
           void tab.send([sync.operation(sync.text, base)], sync);
         } else if (what < 12) tab.draw();
         else if (what < 18) tab.step(next(2) === 0);
-        else if (what === 18 && tab.connected) tab[next(2) ? 'drop' : 'reopen']();
+        else if (what === 18 && next(4) === 0) {
+          // The serve restarts, and every connection ends. Half the time the tabs were away so long
+          // that it no longer has the changes they missed: they get the page whole (#8592).
+          for (const one of tabs) if (one.connected) one.drop();
+          if (next(2)) owner.log = [];
+        } else if (what === 18 && tab.connected) tab[next(2) ? 'drop' : 'reopen']();
         else if (!tab.connected) tab.connect();
         if (next(3) === 0) await turn();
       }
