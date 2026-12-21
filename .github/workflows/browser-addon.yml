@@ -7,6 +7,7 @@ on:
       - '.github/workflows/browser-addon.yml'
       - '.github/actions/setup-tooling/**'
       - '.github/actions/fetch-pinned-archive/**'
+      - 'typescript/scripts/fetch-pinned-archive.mjs'
       - '.github/actions/fill-tool-cache/**'
       - '.github/actions/setup-node-toolchain/**'
       - '.github/actions/install-chromium-deps/**'

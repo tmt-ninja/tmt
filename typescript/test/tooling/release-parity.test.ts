@@ -361,6 +361,31 @@ describe('release gate parity inventory', () => {
     expect(() => checkReleaseParity(value, { read })).toThrow('release incidents: unmapped 8057');
   });
 
+  it('pins #8554: fill-tool-cache transport retries for GitHub CDN 403/429 are tested before merge', () => {
+    const value = manifest();
+    expect(value.incidents['8554']).toEqual({
+      release: {
+        workflow: 'native-release-bundle.yml',
+        job: 'gates',
+        step: 'uses:./.github/actions/setup-tooling',
+      },
+      preMerge: [
+        {
+          workflow: 'ci.yml',
+          job: 'unit-tooling',
+          selection: { kind: 'ci-scope', output: 'native_scope', value: 'full' },
+          coverage: 'policy',
+          tests: [
+            'typescript/test/tooling/pinned-archive.test.ts',
+            'typescript/test/tooling/fill-tool-cache.test.ts',
+          ],
+        },
+      ],
+    });
+    delete value.incidents['8554'];
+    expect(() => checkReleaseParity(value, { read })).toThrow('release incidents: unmapped 8554');
+  });
+
   it('compiles the release-only upgrade adapter before merge (#7998)', () => {
     const value = manifest();
     expect(value.incidents['7998']).toEqual({

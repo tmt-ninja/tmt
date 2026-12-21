@@ -31,7 +31,10 @@ the exact `toolchain` line of the named go.mod, which owns the version, on every
 
 The Go setup, `setup-tooling` and the direct Node.js setups in `ci.yml` first run
 [`fill-tool-cache`](../../../../.github/actions/fill-tool-cache/action.yml), which fetches the
-pinned release by digest within about 190 s, so the stock setup actions download nothing; their
+pinned release by digest through `fetch-pinned-archive` (`typescript/scripts/fetch-pinned-archive.mjs`),
+keeping standard errors within about 190 s and widening retryable GitHub release CDN 403/429
+responses to at most 6 attempts over a 180 s retry cap (worst-case wall time <= 240 s; plain
+auth/permission 403s fail at once, #8554), so the stock setup actions download nothing; their
 downloader can hang a step until the job limit (#8185). A version bump in a go.mod `toolchain`
 line or of the Node.js pin needs four new rows there (Linux and macOS, x64 and arm64), copied
 from `hashes.sha256` of the matching `actions/go-versions` or `actions/node-versions` release.

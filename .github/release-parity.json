@@ -1434,6 +1434,29 @@
           "coverage": "runtime"
         }
       ]
+    },
+    "8554": {
+      "release": {
+        "workflow": "native-release-bundle.yml",
+        "job": "gates",
+        "step": "uses:./.github/actions/setup-tooling"
+      },
+      "preMerge": [
+        {
+          "workflow": "ci.yml",
+          "job": "unit-tooling",
+          "selection": {
+            "kind": "ci-scope",
+            "output": "native_scope",
+            "value": "full"
+          },
+          "coverage": "policy",
+          "tests": [
+            "typescript/test/tooling/pinned-archive.test.ts",
+            "typescript/test/tooling/fill-tool-cache.test.ts"
+          ]
+        }
+      ]
     }
   }
 }
