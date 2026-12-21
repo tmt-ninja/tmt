@@ -4338,7 +4338,7 @@ func managedAgyIdleDigestCapture(t *testing.T, ctx context.Context, db *sql.DB, 
 	if out := callback("stop-final"); out != "{}" {
 		t.Fatalf("initial Agy Stop = %q", out)
 	}
-	waitPrivateHookCaptures(t, ctx, root)
+	waitPrivateHookFlush(t, ctx, root)
 	waitForPrivateFake(t, ctx, func() (bool, error) {
 		var phase string
 		err := db.QueryRowContext(ctx, `SELECT json_extract(driver_state,'$.activity.state')
@@ -4441,7 +4441,7 @@ func managedAgyCapturedRoute(t *testing.T, ctx context.Context, db *sql.DB, root
 	if out := callback("stop-final"); out != "{}" {
 		t.Fatalf("initial Agy Stop = %q", out)
 	}
-	waitPrivateHookCaptures(t, ctx, root)
+	waitPrivateHookFlush(t, ctx, root)
 	waitForPrivateFake(t, ctx, func() (bool, error) {
 		var phase string
 		err := db.QueryRowContext(ctx, `SELECT json_extract(driver_state,'$.activity.state')

@@ -2,15 +2,20 @@ package storage
 
 import (
 	"bytes"
+	"context"
+	"database/sql"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/internal/sqliteopen"
 )
 
 // Native context.rs contracts: exact endpoint, per-item and bulk attention,
@@ -157,6 +162,86 @@ func TestReadCallerContextDoesNotProvisionAnAbsentStore(t *testing.T) {
 	}
 	if _, err := os.Lstat(root.Dir); !os.IsNotExist(err) {
 		t.Fatalf("caller context provisioned a data root: %v", err)
+	}
+}
+
+func TestStorageReadAgyPromptContextReusesStoreWait(t *testing.T) {
+	parallelStorageFixture(t)
+	ctx := t.Context()
+	store := bindingFixture(t)
+	root := home.Root{Dir: filepath.Dir(store.path), Database: store.path}
+	binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+	seedResumeFixture(t, store)
+	editResumeFixture(t, store, `UPDATE identity_session_preferences SET preferred_harness='agy', remembered_harness='agy',
+		runtime_mode='default',provider_session_id=? WHERE identity_id=?`, savedResumeSession, bindingOwnerID)
+	// Close the fixture handle and confirm the standalone 100 ms reader fails
+	// when another connection holds an exclusive WAL lock, while the capture
+	// store's own ReadAgyPromptContext waits up to its 500 ms allowance.
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	dsn, err := sqliteopen.ConfigureDSN(url.URL{Scheme: "file", Path: root.Database}, sqliteopen.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	locker, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	locker.SetMaxOpenConns(1)
+	defer locker.Close()
+	conn, err := locker.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, "PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE; UPDATE change_cursor SET value=value WHERE id=1; COMMIT"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := ReadAgyPromptContext(ctx, root, binding.EndpointKey(), 10000); err == nil {
+		t.Fatal("standalone ReadAgyPromptContext succeeded while exclusive lock was held")
+	}
+	if err := conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := locker.Close(); err != nil {
+		t.Fatal(err)
+	}
+	locker, err = sql.Open("sqlite", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	locker.SetMaxOpenConns(1)
+	defer locker.Close()
+	conn, err = locker.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	// Use rollback journal so BEGIN EXCLUSIVE blocks an already open store's
+	// reader between transactions until the writer releases after 200 ms.
+	if _, err := conn.ExecContext(ctx, "PRAGMA journal_mode=DELETE"); err != nil {
+		t.Fatal(err)
+	}
+	opened, err := OpenExistingCapture(ctx, root, 500*time.Millisecond)
+	if err != nil || opened == nil {
+		t.Fatalf("open capture store: %v", err)
+	}
+	defer opened.Close()
+	if _, err := conn.ExecContext(ctx, "BEGIN EXCLUSIVE"); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	time.AfterFunc(200*time.Millisecond, func() {
+		_, err := conn.ExecContext(context.Background(), "ROLLBACK")
+		done <- err
+	})
+	snapshot, remembered, err := opened.ReadAgyPromptContext(ctx, binding.EndpointKey(), 10000)
+	if rollbackErr := <-done; rollbackErr != nil {
+		t.Fatal(rollbackErr)
+	}
+	if err != nil || snapshot == nil || snapshot.Binding.ID != binding.ID || remembered == nil || remembered.Driver != core.DriverAgy {
+		t.Fatalf("store.ReadAgyPromptContext under 200 ms exclusive lock = %+v, %+v, %v", snapshot, remembered, err)
 	}
 }
 
