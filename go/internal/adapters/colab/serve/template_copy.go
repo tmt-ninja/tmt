@@ -4,10 +4,10 @@ import (
 	"context"
 	"errors"
 	"io/fs"
-
 	"strings"
 	"unicode"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pagecheck"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
@@ -83,6 +83,41 @@ func (c Create) CreatorName() string {
 	return name
 }
 
+var errTemplateChanged = errors.New("COLAB_TEMPLATE_CHANGED")
+
+// CopyTemplate prepares the same HTML and layout for CLI and browser creates.
+// The catalog's source field identifies the origin, never the page contents.
+// ReadLocal can settle pending writes, so do this before taking the writer lock.
+func (c *Create) CopyTemplate(ctx context.Context, root, exe string, tree fs.FS, row TemplateRow) error {
+	c.Template, c.TemplatePage = row.Name, row.ID
+	c.Layout = object{"kind": row.Layout}
+	if row.ID == "" {
+		source, err := BuiltInSource(tree, row.Name, c.CreatorName(), colabmodel.NewGeneratedID, "")
+		c.Source = source
+		return err
+	}
+	return ReadLocal(ctx, root, exe, func(o *page.Owner) error {
+		v, err := o.Read(ctx, row.ID)
+		if err != nil {
+			return err
+		}
+		tpl, err := v.Template()
+		if err != nil || tpl.Name != row.Name {
+			return errTemplateChanged
+		}
+		meta, _ := v.Content["meta"].(object)
+		if meta["layout"] == nil {
+			return errors.New("COLAB_TEMPLATE_NEEDS_LAYOUT")
+		}
+		c.Layout["kind"] = meta["layout"]
+		if reason := meta["layoutReason"]; reason != nil {
+			c.Layout["reason"] = reason
+		}
+		c.Source, err = pagecheck.RewriteTemplateAgents(tpl.Source, c.CreatorName())
+		return err
+	})
+}
+
 // The caller supplies source for preflight. Derive the registry and provenance
 // from the owner's template under the writer lock, never from client metadata.
 func (s *Server) admitTemplate(ctx context.Context, c Create, meta object) error {
@@ -122,11 +157,11 @@ func (s *Server) admitTemplate(ctx context.Context, c Create, meta object) error
 		tpl, err := v.Template()
 		orig, _ := v.Content["meta"].(object)
 		if err != nil || tpl.Name != c.Template || orig["pageType"] != nil || orig["layout"] != meta["layout"] || orig["layoutReason"] != meta["layoutReason"] {
-			return errors.New("COLAB_TEMPLATE_CHANGED")
+			return errTemplateChanged
 		}
 		expected, err := pagecheck.RewriteTemplateAgents(tpl.Source, c.CreatorName())
 		if err != nil || expected != c.Source {
-			return errors.New("COLAB_TEMPLATE_CHANGED")
+			return errTemplateChanged
 		}
 		from["revision"] = tpl.Revision
 		entries, _ = orig["questions"].([]any)

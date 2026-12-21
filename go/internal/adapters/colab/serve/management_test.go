@@ -230,6 +230,29 @@ func TestBrowserTemplateDefaultUsesMachineSettings(t *testing.T) {
 	}
 }
 
+func TestBrowserPageNewCopiesTheSelectedTemplate(t *testing.T) {
+	f := start(t)
+	f.register(t, 2)
+	const source = "<h2>Monday review</h2><p>One action</p>"
+	must(t, f.owner.Create(t.Context(), id(1), f.local, object{"html": source, "meta": object{
+		"title": "Review", "layout": "column", "template": object{"name": "weekly", "description": "Brief"},
+	}}))
+	op := id(70)
+	child := newPageID(f.Space(), op)
+	body := f.signedSpaceRequest(t, "page.new", op, object{"pageId": child, "title": "Copy", "template": id(1)})
+	for range 2 {
+		f.request(t, "POST", BrowserManagementPath, body, device(t, 2), 200)
+		v, err := f.owner.Read(t.Context(), child)
+		must(t, err)
+		meta := v.Content["meta"].(object)
+		from, _ := meta["fromTemplate"].(object)
+		if v.Content["html"] != source || meta["layout"] != "column" || meta["template"] != nil ||
+			from["name"] != "weekly" || from["revision"] != page.TemplateRevision(source) {
+			t.Fatal("wrong template copy", v.Content)
+		}
+	}
+}
+
 func TestBrowserPageNewCreatesOnceAndAttachesUnderItsParent(t *testing.T) {
 	f := start(t)
 	f.register(t, 2)

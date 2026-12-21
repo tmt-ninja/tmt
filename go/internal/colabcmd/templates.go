@@ -11,7 +11,6 @@ import (
 	"unicode"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/pagecheck"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/serve"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
@@ -286,31 +285,5 @@ func (c *command) startTemplate(ctx context.Context, req *serve.Create, selector
 	if gone != "" && c.stderr != nil {
 		fmt.Fprintln(c.stderr, "Default template unavailable, using starter.")
 	}
-	req.Template, req.TemplatePage = row.Name, row.ID
-	req.Layout = object{"kind": row.Layout}
-	if row.ID == "" {
-		source, err := serve.BuiltInSource(c.app, row.Name, req.CreatorName(), newID, "")
-		req.Source = source
-		return err
-	}
-	return serve.ReadLocal(ctx, c.root, c.exe, func(o *page.Owner) error {
-		v, err := o.Read(ctx, row.ID)
-		if err != nil {
-			return err
-		}
-		tpl, err := v.Template()
-		if err != nil || tpl.Name != row.Name {
-			return errors.New("COLAB_TEMPLATE_CHANGED")
-		}
-		meta, _ := v.Content["meta"].(object)
-		if meta["layout"] == nil {
-			return errors.New("COLAB_TEMPLATE_NEEDS_LAYOUT")
-		}
-		req.Layout["kind"] = meta["layout"]
-		if reason := meta["layoutReason"]; reason != nil {
-			req.Layout["reason"] = reason
-		}
-		req.Source, err = pagecheck.RewriteTemplateAgents(tpl.Source, req.CreatorName())
-		return err
-	})
+	return req.CopyTemplate(ctx, c.root, c.exe, c.app, row)
 }

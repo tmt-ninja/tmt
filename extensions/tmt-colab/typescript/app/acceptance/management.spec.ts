@@ -43,9 +43,99 @@ async function expectMountedManagementWrite(
   ]);
   expect(write.url()).toBe(new URL('api/management', mount).href);
   expect(write.ok()).toBe(true);
+  return write;
 }
 
 test.afterEach(disposeActiveWorlds);
+
+for (const template of ['report', 'weekly'] as const) {
+  test(`Work creates a durable HTML page from the ${template} template (#8439)`, async () => {
+    await withWorld(async (world) => {
+      const door = await startDoor(world, await freePort());
+      const { page } = await pairBrowser(world, 'template-browser');
+      const mount = `${door.address}/x/colab/`;
+      const cli = (...args: string[]) =>
+        JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
+      const read = (id: string) => cli('page', 'read', id);
+      const builtIn = template === 'report';
+      const weekly = '<h2>Monday review</h2><p>One action</p>';
+      let original: string;
+      if (builtIn) {
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.goto(`${door.origin}/colab/settings?tab=templates`);
+        const report = page.getByRole('radio', { name: 'Default: report', exact: true });
+        await report.press('Space');
+        await expect(report).toBeChecked();
+        await page.reload();
+        await expect(report).toBeChecked();
+        original = cli(
+          'page',
+          'create',
+          '--title',
+          'CLI report',
+          '--html',
+          '--reason',
+          'Reference',
+          '--template',
+          'report',
+          '--no-open',
+        ).pageId;
+      } else {
+        await page.setViewportSize({ width: 1440, height: 900 });
+        original = createPage(world, 'Original', weekly).pageId;
+        cli('template', 'save', original, '--name', template);
+      }
+      const reference = read(original);
+      if (builtIn) {
+        expect(reference.source).toContain('First finding');
+        expect(reference.source).not.toContain('{{style}}');
+      } else {
+        expect(reference.source).toBe(weekly);
+      }
+      await page.goto(mount);
+      await page.getByRole('button', { name: 'New page', exact: true }).click();
+      const dialog = page.getByRole('dialog', { name: 'New page' });
+      const title = `Work copy of ${template}`;
+      await dialog.getByRole('textbox', { name: 'Title', exact: true }).fill(title);
+      await dialog.getByText('Choose a template', { exact: true }).click();
+      await dialog.locator(`[data-template="${template}"]`).click();
+      await expect(dialog.getByRole('radio', { name: 'HTML page', exact: true })).toBeChecked();
+      const write = await expectMountedManagementWrite(page, mount, () =>
+        dialog.getByRole('button', { name: 'Create page', exact: true }).click(),
+      );
+      const { pageId } = await write.json();
+      expect(pageId).not.toBe(original);
+      await expect(dialog).toBeHidden();
+      const checkPage = async () => {
+        const frame = page.frameLocator('iframe');
+        await expect(
+          frame.getByRole('heading', { name: builtIn ? 'Summary' : 'Monday review', exact: true }),
+        ).toBeVisible();
+        if (builtIn) {
+          await expect(frame.getByRole('table')).toContainText('First finding');
+          await expect(frame.getByRole('heading', { name: 'Next steps' })).toBeVisible();
+        } else {
+          await expect(frame.getByText('One action', { exact: true })).toBeVisible();
+        }
+        const copy = read(pageId);
+        expect(copy).toMatchObject({
+          title,
+          source: reference.source,
+          meta: { layout: 'column' },
+          fromTemplate: { name: template },
+        });
+        if (!builtIn)
+          expect(copy.fromTemplate.revision).toBe(cli('template', 'show', template).revision);
+        expect(copy.template).toBeUndefined();
+      };
+      await checkPage();
+      await page.reload();
+      await checkPage();
+      expect(read(original).source).toBe(reference.source);
+    });
+  });
+}
+
 test('native sharing and lifecycle verification preserve Ask, page recovery and last-page uncertainty', async () => {
   const testInfo = test.info();
   await withWorld(async (world) => {
