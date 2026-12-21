@@ -500,6 +500,36 @@ it('coalesces writes, skips clearing what was never saved, and retries after a f
   expect(apply.mock.calls.flatMap((call) => [...call[1].keys()])).not.toContain('c');
 });
 
+it('clears sent Chat drafts before the next typing delay and a quick reload (#8508)', async () => {
+  vi.useFakeTimers();
+  const drafts = new Map<string, ComposerEdit>();
+  const session = new DraftSession(
+    {
+      load: async () => drafts,
+      async apply(_page, changes) {
+        for (const [key, value] of changes) {
+          if (value) drafts.set(key, value);
+          else drafts.delete(key);
+        }
+        return true;
+      },
+    },
+    'page',
+    () => {},
+  );
+  session.set('chat', edit('First note'));
+  await vi.advanceTimersByTimeAsync(500);
+  expect(drafts.get('chat')).toEqual(edit('First note'));
+  session.set('chat', edit(''));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(drafts.has('chat')).toBe(false);
+  session.set('chat', edit('Second note'));
+  session.set('chat', edit(''));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(drafts.has('chat')).toBe(false);
+  await session.close();
+});
+
 it('learns what is already stored so clearing it is written', async () => {
   vi.useFakeTimers();
   const apply = vi.fn(async () => true);

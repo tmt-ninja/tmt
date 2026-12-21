@@ -313,8 +313,14 @@ export class DraftSession {
     if (edit !== null && persistable(edit)) {
       this.#present.add(target);
       this.#pending.set(target, structuredClone(edit));
-    } else if (this.#present.delete(target)) this.#pending.set(target, null);
-    else return;
+    } else {
+      if (!this.#present.delete(target)) return;
+      // A send can finish and the page reload before the typing delay expires.
+      // Queue removal now, serialized behind any write already in flight.
+      this.#pending.set(target, null);
+      void this.flush();
+      return;
+    }
     clearTimeout(this.#timer);
     this.#timer = setTimeout(() => void this.flush(), WRITE_DELAY_MS);
   }
