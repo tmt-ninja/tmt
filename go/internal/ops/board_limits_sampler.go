@@ -598,18 +598,7 @@ func (s *limitSampler) sampleAccounts(listed any, accounts []accountLimit, nowMS
 		s.store = loadLimits(s.directory)
 	}
 	store := s.store
-	reported := reportedLimits(listed)
-	for _, account := range accounts {
-		delete(reported, account.provider.key())
-		if reading := account.current.reading(); reading != nil {
-			reported[account.provider.key()] = reportedLimit{account.provider, *reading}
-		}
-	}
-	ordered := make([]reportedLimit, 0, len(reported))
-	for _, entry := range reported {
-		ordered = append(ordered, entry)
-	}
-	slices.SortFunc(ordered, func(a, b reportedLimit) int { return a.provider.compare(b.provider) })
+	ordered := orderedLimits(listed, accounts)
 	for _, entry := range ordered {
 		store.record(entry.provider, entry.reading)
 	}
@@ -624,6 +613,27 @@ func (s *limitSampler) sampleAccounts(listed any, accounts []accountLimit, nowMS
 		s.readFooter(found.provider, found.candidates, now, capture)
 	}
 	store.saveIfDue(nowMS)
+	return store.standings(listed, accounts, ordered)
+}
+
+func orderedLimits(listed any, accounts []accountLimit) []reportedLimit {
+	reported := reportedLimits(listed)
+	for _, account := range accounts {
+		delete(reported, account.provider.key())
+		if reading := account.current.reading(); reading != nil {
+			reported[account.provider.key()] = reportedLimit{account.provider, *reading}
+		}
+	}
+	ordered := make([]reportedLimit, 0, len(reported))
+	for _, entry := range reported {
+		ordered = append(ordered, entry)
+	}
+	slices.SortFunc(ordered, func(a, b reportedLimit) int { return a.provider.compare(b.provider) })
+	return ordered
+}
+
+// standings projects the cached provider labels and current account set without sampling panes or writing the cache.
+func (store *limitStore) standings(listed any, accounts []accountLimit, ordered []reportedLimit) []limitStanding {
 	present := presentLimits(listed)
 	for _, account := range accounts {
 		present.add(account.provider)

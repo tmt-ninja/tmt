@@ -441,7 +441,10 @@ func (a *boardApp) renderActivity(buffer *tui.Buffer, area tui.Rect) {
 
 // workspaceBody is the body rows of a screen-sized frame.
 func (a *boardApp) workspaceBody(screen tui.Rect) tui.Rect {
-	_, _, body, _ := workspaceBands(screen)
+	_, tabs, body, _ := workspaceBands(screen)
+	if a.showActivityTabs() && (body.Y == tabs.Bottom() || a.activityUsageOpen()) {
+		takeTop(&body, 1)
+	}
 	if a.instruments(screen) {
 		takeTop(&body, 5)
 	}

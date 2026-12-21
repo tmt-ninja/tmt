@@ -44,7 +44,7 @@ func (a *boardApp) workspaceSettingEntries() []workspaceSetting {
 	entries := []workspaceSetting{
 		{"layout", "Layout", workspaceLayouts[pref.Layout], "Place Talk beside or below the agent list"},
 		{"motion", "Motion", toggle(pref.MotionOff), "Animate the board without changing its layout"},
-		{"live", "Live board", toggle(pref.LiveBoardOff), "Show Providers, Flow and Reminders"},
+		{"live", "Live board", toggle(pref.LiveBoardOff), "Show usage, Flow, Rankings and Reminders"},
 		{"range", "Range", a.liveWindowLabel(), "Set the time span for Usage and Activity"},
 		{"theme", "Theme", themeBaseName(a.look.Theme), "Preview a theme for all boards or one squad"},
 	}

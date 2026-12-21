@@ -290,14 +290,14 @@ printf '%s\n' '{"paths":{"global":"`+strings.TrimSuffix(path, "ops.toml")+`confi
 				}
 				if width >= 100 {
 					check("AGENTS / "+label, "BURN / "+label)
-					a.key(plainKey(tui.CharKey('4')))
+					a.mouse(tui.MouseEvent{Kind: tui.MouseDown, Button: tui.MouseLeft, Column: a.leaderboard.area.X + 12, Row: a.leaderboard.area.Y})
 					if !a.leaderboard.agents {
-						t.Fatal("4 did not select Agents")
+						t.Fatal("click did not select Agents")
 					}
 					check("BURN / " + label)
-					a.key(plainKey(tui.CharKey('4')))
+					a.mouse(tui.MouseEvent{Kind: tui.MouseDown, Button: tui.MouseLeft, Column: a.leaderboard.area.X + 1, Row: a.leaderboard.area.Y})
 					if a.leaderboard.agents {
-						t.Fatal("4 did not return to Providers")
+						t.Fatal("click did not return to Providers")
 					}
 				}
 				a.key(plainKey(tui.CharKey('2')))

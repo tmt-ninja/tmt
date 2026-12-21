@@ -46,8 +46,8 @@ func TestHelpMatchesNativePages(t *testing.T) {
 			page.Stdout = strings.Replace(page.Stdout, old, revised, 1)
 			page.Color = strings.Replace(page.Color, old, revised, 1)
 		}
-		page.Stdout = cronPriorityCapture(page.Stdout, "", "")
-		page.Color = cronPriorityCapture(page.Color, "\x1b[1m", "\x1b[0m")
+		page.Stdout = cronPriorityCapture(rankingsCapture(page.Stdout, "", ""), "", "")
+		page.Color = cronPriorityCapture(rankingsCapture(page.Color, "\x1b[1m", "\x1b[0m"), "\x1b[1m", "\x1b[0m")
 		if got := c.Help(clistyle.Terminal{}); got != page.Stdout {
 			t.Errorf("%q plain:\n--- got\n%s\n--- want\n%s", path, got, page.Stdout)
 		}
@@ -55,6 +55,13 @@ func TestHelpMatchesNativePages(t *testing.T) {
 			t.Errorf("%q color:\n--- got\n%q\n--- want\n%q", path, got, page.Color)
 		}
 	}
+}
+
+// #8582 adds a read-only sibling without changing the released capture.
+func rankingsCapture(page, bold, reset string) string {
+	const help = "Rank providers and agents by token usage in the board window"
+	anchor := "  " + bold + "ls" + reset + "         List members or a board tab"
+	return strings.Replace(page, anchor, "  "+bold+"rankings"+reset+"   "+help+"\n"+anchor, 1)
 }
 
 // #8531 changes the released add/edit help and the required edit group

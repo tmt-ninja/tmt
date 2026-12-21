@@ -10,7 +10,6 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
 
-// Other rules never enter reminderDraft or its mutation paths.
 type otherRule struct {
 	id, title, kind, mode, state               string
 	revision                                   uint64

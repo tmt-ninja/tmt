@@ -78,6 +78,7 @@ func Grammar(version string) *Command {
 			&Arg{ID: "fields", Required: true, Many: true, Help: "field=value pairs"},
 			squadOption(),
 		),
+		command(specRankings),
 		command(specLs).alias("status", "list").args(
 			squadOption(),
 			&Arg{ID: "tab", Long: "tab", ValueName: "NAME", Conflicts: []string{"squad", "refresh-fields"}, Help: "List the same rows as a built-in or configured board tab"},

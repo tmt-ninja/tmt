@@ -27,6 +27,17 @@ func paintBurnBar(b *tui.Buffer, x, y, width uint16, n, peak uint64, hue, dim tu
 	b.SetString(x+uint16(used), y, strings.Repeat("╌", int(width)-used), dim)
 }
 
+func (g *liveProvider) label() string {
+	if g.limit != nil {
+		return g.limit.provider.label()
+	}
+	driver, _, _ := strings.Cut(g.id, ".")
+	if driver == "" {
+		return "Unknown"
+	}
+	return boardProviderNamed(driver).label()
+}
+
 func (a *boardApp) paintProviderPanel(b *tui.Buffer, r tui.Rect, u liveUsage, first int, tabs bool) {
 	muted, dim := a.role(clistyle.RoleMuted), a.role(clistyle.RoleDim)
 	w, x, y := r.Width, r.X, r.Y
@@ -74,14 +85,12 @@ func (a *boardApp) paintProviderPanel(b *tui.Buffer, r tui.Rect, u liveUsage, fi
 		row := y + 1 + uint16(i-first)
 		driver, _, _ := strings.Cut(g.id, ".")
 		hue := a.providerInk(driver)
-		title := boardProviderNamed(driver).label()
+		title := g.label()
 		if driver == "" {
-			title = "Unknown"
 			hue = a.role(clistyle.RoleText)
 		}
 		var week, five *limitWindow
 		if g.limit != nil {
-			title = g.limit.provider.label()
 			week = g.limit.window(quotaWeekly, a.nowMS)
 			five = g.limit.window(quotaShort, a.nowMS)
 		}

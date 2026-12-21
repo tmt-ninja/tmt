@@ -151,6 +151,9 @@ func Main(argv []string, streams Streams, clock Clock, ui UI) int {
 	if command == "layout" {
 		return a.runLayout(sub)
 	}
+	if command == "rankings" {
+		return a.runRankings()
+	}
 	if command == "ls" {
 		return a.runLs(sub, bare)
 	}

@@ -66,15 +66,20 @@ func (a *boardApp) activityReadJob(now time.Time) (LaneJob, bool) {
 			d.failed = !ok
 			if ok {
 				d.unavailable = missing
-				seeds := map[string]*rollupSeed{}
-				for id, points := range rows {
-					seeds[id] = &rollupSeed{request: rollupRequest{uint64(span) / uint64(len(points)), uint64(span)}, through: points[len(points)-1].toMS, buckets: points}
-				}
-				a.holdRollups(seeds, nowMS())
+				a.holdActivitySeries(rows, nowMS())
 				a.chart.observed = nil
 			}
 		}
 	}}, true
+}
+
+func (a *boardApp) holdActivitySeries(rows map[string][]historySlice, now uint64) {
+	span := a.liveWindow()
+	seeds := map[string]*rollupSeed{}
+	for id, points := range rows {
+		seeds[id] = &rollupSeed{request: rollupRequest{uint64(span) / uint64(len(points)), uint64(span)}, through: points[len(points)-1].toMS, buckets: points}
+	}
+	a.holdRollups(seeds, now)
 }
 
 func readActivitySeries(ids []string, w TokenWindow, read func(string, any, time.Duration) (any, *SquadError)) (map[string][]historySlice, map[string]bool, bool) {

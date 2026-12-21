@@ -11,10 +11,6 @@ import (
 // with their surfaces.
 
 func (a *boardApp) paste(text string) {
-	if a.reminderFormFocused() {
-		a.reminderEvent(tui.Event{Kind: tui.EventPaste, Paste: text})
-		return
-	}
 	if m := a.menu; m != nil && m.find != nil {
 		if !hasControl(text, "") && m.find.editor.Insert(sanitize(text), 128) {
 			m.filterRows()

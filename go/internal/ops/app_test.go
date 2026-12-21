@@ -63,8 +63,8 @@ func TestEntryMatchesNativeWithoutCore(t *testing.T) {
 			continue
 		}
 		compared++
-		want.Stdout = cronPriorityCapture(want.Stdout, "", "")
-		want.Stderr = cronPriorityCapture(want.Stderr, "", "")
+		want.Stdout = cronPriorityCapture(rankingsCapture(want.Stdout, "", ""), "", "")
+		want.Stderr = cronPriorityCapture(rankingsCapture(want.Stderr, "", ""), "", "")
 		status, stdout, stderr := run(t, argv...)
 		if status != want.Exit || stdout != want.Stdout || stderr != want.Stderr {
 			t.Errorf("%s:\n got %d %q %q\nwant %d %q %q", key, status, stdout, stderr, want.Exit, want.Stdout, want.Stderr)

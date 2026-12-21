@@ -45,7 +45,7 @@ func (a *boardApp) driverChip() *topBarDriver {
 	}
 	setup := keys.ReturnKey == nil
 	key := "Set up"
-	if action := a.bindings()["i"]; a.tab == TabAgents && (action == nil || action.Retired) {
+	if action := a.bindings()["i"]; (a.tab == TabAgents || a.activityViewOpen()) && (action == nil || action.Retired) {
 		key += "  i"
 	}
 	if setup {

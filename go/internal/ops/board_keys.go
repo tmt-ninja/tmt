@@ -404,10 +404,6 @@ func (a *boardApp) key(key tui.KeyEvent) {
 		a.quit = true
 		return
 	}
-	if a.reminderFormFocused() {
-		a.reminderKey(key)
-		return
-	}
 	if a.palette != nil {
 		a.paletteKey(key)
 		return
@@ -425,12 +421,18 @@ func (a *boardApp) key(key tui.KeyEvent) {
 	if a.overlayKey(key) {
 		return
 	}
-	if a.reminders != nil {
-		a.reminderKey(key)
-		return
+	if key.Modifiers == 0 && a.liveBoard() && a.input == nil && !a.modalOpen() && !a.searching && !a.keptBrowserActive() {
+		switch {
+		case key.Code == tui.CharKey('4') && a.bindings()["4"] == nil:
+			a.openRankings()
+			return
+		case key.Code == tui.CharKey('5') && a.bindings()["5"] == nil:
+			a.openReminders()
+			return
+		}
 	}
-	if key.Code == tui.CharKey('5') && key.Modifiers == 0 && a.liveBoard() && a.input == nil && !a.modalOpen() && !a.searching && a.bindings()["5"] == nil && !a.keptBrowserActive() {
-		a.openReminders()
+	if a.activityViewOpen() {
+		a.activityViewKey(key)
 		return
 	}
 	if a.keptBrowserKey(key) {
@@ -443,10 +445,6 @@ func (a *boardApp) key(key tui.KeyEvent) {
 	if key.Modifiers == tui.KeyModControl && key.Code == tui.CharKey('s') && a.conversation.sendNowHit != nil && !a.modalOpen() &&
 		(a.composerFocused() || a.input == nil && a.bindings()["ctrl-s"] == nil) {
 		a.pressSendNow()
-		return
-	}
-	if a.input == nil && !a.searching && !a.modalOpen() && a.liveBoard() && key.Modifiers == 0 && key.Code == tui.CharKey('4') && a.bindings()["4"] == nil && !a.leaderboard.area.IsEmpty() {
-		a.leaderboard.toggle()
 		return
 	}
 	if a.input == nil && !a.modalOpen() && !a.searching && key.Code == tui.CharKey('W') && !key.Modifiers.Intersects(tui.KeyModControl|tui.KeyModAlt) && a.bindings()["W"] == nil {

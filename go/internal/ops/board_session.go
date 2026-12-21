@@ -367,7 +367,7 @@ func (b *BoardSession) ReadJobs() []LaneJob {
 	var jobs []LaneJob
 	// The read lane is serial. Give the visible Activity table and matrix
 	// their data before background history, leads and saved terminals.
-	activity := b.app.tab == TabActivity && !b.app.flow.open
+	activity := b.app.tab == TabActivity && !b.app.flow.open && !b.app.activityViewOpen()
 	if job, ok := b.app.activityReadJob(time.Now()); ok {
 		jobs = append(jobs, job)
 	}
@@ -466,7 +466,7 @@ func (b *BoardSession) Reload() (LaneJob, bool) {
 			a.err, a.view = nil, view
 			// A failed team lookup cannot fetch Digest rules until the
 			// workspace has published a roster with that team.
-			if p := a.reminders; p != nil && p.team.room == "" && !p.editing() && priorRoster != a.rosterGen {
+			if p := a.reminders; p != nil && p.team.room == "" && priorRoster != a.rosterGen {
 				a.loadReminders("", 0)
 			}
 			a.syncChartRange()
