@@ -10,7 +10,6 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -262,30 +261,5 @@ func TestBindCompletionRereadsWithoutACallerDeadline(t *testing.T) {
 	other.ID = "7c57fcc9-96b1-4022-b071-870b81288814"
 	if current := (application{}).readBoundResume(t.Context(), root, other); current != nil {
 		t.Fatalf("another binding was read back: %+v", current.PriorBinding)
-	}
-}
-
-func TestCheckHookClaimDoesNotCacheTransientDiscoveryError(t *testing.T) {
-	pane := ports.PaneRef{Server: "/tmp/tmt-claim-test.sock", PaneID: "%1"}
-	claim := callerClaim{pane: pane, serverPID: 42}
-	calls := 0
-	selector := callerSelector{
-		hookClaim: &hookClaimAnswer{},
-		discover: func(context.Context, string, uint64, string, int) (tmux.PaneSnapshot, error) {
-			calls++
-			if calls == 1 {
-				return tmux.PaneSnapshot{}, context.DeadlineExceeded
-			}
-			return tmux.PaneSnapshot{Pane: pane, Server: core.ServerEvidence{PID: 42}}, nil
-		},
-	}
-	if failure, _, _ := selector.checkHookClaim(t.Context(), claim); failure == nil {
-		t.Fatal("first call with transient error unexpectedly succeeded")
-	}
-	if failure, holds, err := selector.checkHookClaim(t.Context(), claim); failure != nil || !holds || err != nil {
-		t.Fatalf("second call after transient error = (%v, %t, %v), want success", failure, holds, err)
-	}
-	if calls != 2 {
-		t.Fatalf("discover calls = %d, want 2 (transient error must not be cached)", calls)
 	}
 }

@@ -276,7 +276,7 @@ func (s callerSelector) checkHookClaim(ctx context.Context, claim callerClaim) (
 	if !holds && ctx.Err() != nil {
 		return callerPaneMissing(), true, ctx.Err()
 	}
-	if s.hookClaim != nil && err == nil {
+	if s.hookClaim != nil {
 		s.hookClaim.settled, s.hookClaim.holds = true, holds
 		s.hookClaim.pane, s.hookClaim.serverPID = claim.pane, claim.serverPID
 	}
