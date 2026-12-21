@@ -4539,7 +4539,7 @@ func managedAgyCapturedRoute(t *testing.T, ctx context.Context, db *sql.DB, root
 		}
 		run("", "send-now", string(request), "--identity", "Sender", "--json")
 	}
-	read("captured-request-prompt")
+	promptOutput := read("captured-request-prompt")
 	paste := read("captured-request-paste")
 	if !strings.HasPrefix(paste, message+"\n\n<tmt-request from=") || strings.Contains(paste, "tmt reply") && !strings.Contains(paste, "Do not run tmt reply.") ||
 		!strings.HasSuffix(paste, "Answer in this turn: your final message is recorded as the reply. Do not run tmt reply.</tmt-request>") {
@@ -4549,11 +4549,20 @@ func managedAgyCapturedRoute(t *testing.T, ctx context.Context, db *sql.DB, root
 	var recordsReply bool
 	if err := db.QueryRowContext(ctx, "SELECT state,prompt_text,records_reply FROM request_passthrough WHERE request_id=?", request).
 		Scan(&bound, &prompt, &recordsReply); err != nil || bound != "bound" || prompt != paste || !recordsReply {
-		var diagnostic string
+		var diagnostic, state string
 		if e := db.QueryRowContext(ctx, "SELECT json_array(step,reason,detail) FROM launch_observations").Scan(&diagnostic); e != nil {
 			t.Fatal(e)
 		}
-		t.Fatalf("%s reply capture = %q, %q, %v, %v, diagnostic %s", route, bound, prompt, recordsReply, err, diagnostic)
+		// #8574: name the layer that left the capture pending. A prompt hook
+		// that admitted the prompt printed its context; one refused earlier did not.
+		if e := db.QueryRowContext(ctx, `SELECT json_object(
+			'passthrough',json((SELECT json_array(state,delivered_at_ms,bound_session,bound_turn,bound_at_ms) FROM request_passthrough WHERE request_id=?1)),
+			'activity',json((SELECT json_extract(driver_state,'$.activity') FROM identity_session_preferences WHERE identity_id=?2)),
+			'binding',json((SELECT json_array(runtime_state,observed_provider_session_id) FROM bindings WHERE identity_id=?2)))`, request, member).Scan(&state); e != nil {
+			t.Fatal(e)
+		}
+		t.Fatalf("%s reply capture = %q, %q, %v, %v, diagnostic %s, prompt hook stdout %q stderr %q elapsed %s, state %s", route, bound, prompt, recordsReply, err, diagnostic,
+			promptOutput, read("captured-request-prompt-stderr"), read("captured-request-prompt-elapsed"), state)
 	}
 	if route == "zero-children" {
 		appData := filepath.Join(private, "agy-home")

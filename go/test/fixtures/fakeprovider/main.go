@@ -579,6 +579,11 @@ func runAgyDigestFixture(dir, executable string) error {
 			command.Stderr = &diagnostic
 			output, err = command.Output()
 		} else if strings.HasPrefix(kind, "bind-") || strings.HasPrefix(kind, "adopt-") || kind == "managed-forged" || os.Getenv("TMT_GO_AGY_MANAGED_SCOPE") != "" {
+			if kind == "captured-request-prompt" {
+				// #8574: keep the prompt hook's own diagnostics for a capture that did not bind.
+				splitOutput = true
+				command.Stderr = &diagnostic
+			}
 			output, err = command.Output()
 		} else {
 			output, err = command.CombinedOutput()

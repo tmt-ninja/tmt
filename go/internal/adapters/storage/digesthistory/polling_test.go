@@ -1,7 +1,10 @@
 package digesthistory
 
 import (
+	"bytes"
 	"database/sql"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -52,4 +55,33 @@ func TestPollingHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(0)
+}
+
+// A current store admits a writer without a schema transaction, so a
+// polling observation spends its hook budget on one commit, not two.
+func TestCurrentHistoryOpensWithoutWriting(t *testing.T) {
+	ctx, root := t.Context(), t.TempDir()
+	if err := RecordPolling(ctx, root, []string{"team/watch"}, "seat", "claude", "first", 1000); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "digest", "history", "history.sqlite")
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(ctx, root, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Bytes 24-27 hold SQLite's file change counter.
+	if !bytes.Equal(before, after) {
+		t.Fatalf("opening a current store wrote it: change counter %x -> %x", before[24:28], after[24:28])
+	}
 }

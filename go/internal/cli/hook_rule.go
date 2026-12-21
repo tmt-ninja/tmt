@@ -12,13 +12,16 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/home"
 )
 
+// ruleHookBudget bounds the whole callback, from input through both stores.
+const ruleHookBudget = 500 * time.Millisecond
+
 // observeRuleHook never learns a session or grants permission. Only an
 // already admitted managed process may contribute a rule observation.
 func (app application) observeRuleHook(ctx context.Context, root home.Root, inv invocation) {
 	if len(inv.operands) != 1 || app.caller.lookup == nil || app.stdin == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	ctx, cancel := context.WithTimeout(ctx, ruleHookBudget)
 	defer cancel()
 	raw, _ := app.caller.lookup(hookLaunchEnv)
 	launch, ok := decodeHookCoordinates(raw)

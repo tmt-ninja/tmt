@@ -1,8 +1,12 @@
 package cli
 
 import (
+	"crypto/hmac"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/binary"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -195,10 +199,80 @@ func TestDigestRuleHookProcess(t *testing.T) {
 					t.Fatal(err)
 				}
 				defer history.Close()
-				var total, verified int
-				if err := history.QueryRowContext(w.ctx, `SELECT count(*),sum(driver=? AND matcher='polling' AND decision='would_block' AND rule LIKE '%/poll' AND at_ms>0) FROM polling_events`, provider).Scan(&total, &verified); err != nil || total != n+4 || verified != total {
-					t.Fatalf("polling observations %d verified %d: %v", total, verified, err)
+				// digest-v1.md, Polling observations: "A busy store, crash or failed
+				// proof can lose an observation without affecting the call." The hook
+				// commits Core first, then spends what is left of ruleHookBudget on the
+				// private history. A callback that exited within that budget never hit
+				// its deadline, and nothing else writes the history here, so each of
+				// its observations must be recorded. A slower one may be lost.
+				var key []byte
+				if err := history.QueryRowContext(w.ctx, "SELECT secret FROM polling_key WHERE id=1").Scan(&key); err != nil {
+					t.Fatal(err)
 				}
+				rule := w.rows("SELECT team_id FROM digest_rule_revisions WHERE rule_id='poll' LIMIT 1")[0]["team_id"].(string) + "/poll"
+				seat := w.rows("SELECT id FROM identities WHERE name='Rule Reader'")[0]["id"].(string)
+				keyed := func(id string) int64 {
+					event := sha256.Sum256([]byte(provider + "\x00" + session + "\x00" + id))
+					mac := hmac.New(sha256.New, key)
+					mac.Write([]byte(rule + "\x00" + seat + "\x00" + provider + "\x00" + hex.EncodeToString(event[:])))
+					return int64(binary.BigEndian.Uint64(mac.Sum(nil)))
+				}
+				recorded := map[int64]bool{}
+				polled, err := history.QueryContext(w.ctx, "SELECT rowid,rule=? AND seat=? AND driver=? AND matcher='polling' AND decision='would_block' AND at_ms>0 FROM polling_events", rule, seat, provider)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for polled.Next() {
+					var id int64
+					var valid bool
+					if err := polled.Scan(&id, &valid); err != nil || !valid {
+						t.Fatalf("wrong polling observation %d: %v", id, err)
+					}
+					recorded[id] = true
+				}
+				if err := errors.Join(polled.Err(), polled.Close()); err != nil {
+					t.Fatal(err)
+				}
+				// Calls without a tool-use ID count independently under fresh keys.
+				required := map[int64]bool{}
+				var idless, idlessInBudget int
+				var lost []string
+				for i, r := range results[1:] {
+					input, _ := steps[i+1]["input"].(map[string]any)
+					if input == nil || input["session_id"] != session || input["tool_name"] != "Bash" {
+						continue
+					}
+					id := input["tool_use_id"].(string)
+					command := input["tool_input"].(map[string]any)["command"].(string)
+					inBudget := *r.ElapsedMs < float64(ruleHookBudget.Milliseconds())
+					switch {
+					case id == "" && strings.HasPrefix(command, "gh pr checks "):
+						idless++
+						if inBudget {
+							idlessInBudget++
+						}
+					case strings.HasPrefix(id, "watch-") || id == "loop" || id == "enabled":
+						required[keyed(id)] = required[keyed(id)] || inBudget
+					default:
+						continue
+					}
+					if !inBudget {
+						lost = append(lost, fmt.Sprintf("%s %.0fms", id, *r.ElapsedMs))
+					}
+				}
+				if len(required) != n+2 || idless != 2 {
+					t.Fatalf("expected %d keyed and 2 ID-less polling calls, got %d and %d", n+2, len(required), idless)
+				}
+				for id, inBudget := range required {
+					if inBudget && !recorded[id] {
+						t.Fatalf("polling observation %d within the %v budget was not recorded", id, ruleHookBudget)
+					}
+					delete(recorded, id)
+				}
+				if len(recorded) < idlessInBudget || len(recorded) > idless {
+					t.Fatalf("got %d ID-less polling observations, want %d to %d", len(recorded), idlessInBudget, idless)
+				}
+				t.Logf("%s polling callbacks over budget: %v", provider, lost)
 				for i, samples := range timings {
 					slices.Sort(samples)
 					t.Logf("%s %s/%s matched=%t n=%d p50=%.2fms p95=%.2fms", provider, runtime.GOOS, runtime.GOARCH, i == 1, n, samples[n/2-1], samples[n*95/100-1])

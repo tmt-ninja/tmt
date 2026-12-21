@@ -419,6 +419,9 @@ func (app application) presentBinding(ctx context.Context, root home.Root, stdou
 		}
 	}
 	status := publish(stdout, stderr, report, asJSON)
+	if status == 0 && completion != nil && completion.attempted != "" {
+		debugCallerSessionRefusal(stderr, completion.attempted)
+	}
 	if status == 0 && completion != nil && !asJSON {
 		completion.writeWarning(stderr)
 	}

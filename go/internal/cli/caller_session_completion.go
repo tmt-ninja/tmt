@@ -22,6 +22,8 @@ import (
 type bindCompletion struct {
 	unbound *bool
 	warning *bindCompletionWarning
+	// attempted is the bind's own refusal layer, "" once recorded.
+	attempted string
 }
 
 type bindCompletionWarning struct {
@@ -32,7 +34,7 @@ type bindCompletionWarning struct {
 // bind's own caller-session admission, then a reread of the same binding.
 func (app application) completeBinding(ctx context.Context, root home.Root, binding core.Binding) bindCompletion {
 	attempted := app.completeCallerBinding(ctx, root, binding)
-	var completion bindCompletion
+	completion := bindCompletion{attempted: attempted}
 	current := app.readBoundResume(ctx, root, binding)
 	if current == nil {
 		return completion

@@ -211,7 +211,7 @@ func (p *providerScenario) handBind(provider, home, command string) {
 		marker = "export CLAUDE_PID=$PPID CLAUDE_CODE_SESSION_ID=" + shellWord(session)
 	}
 	// The provider owns the session. Its tool calls both commands in order.
-	writeFixture(t, peer, "set -eu\n"+marker+"\n\"$CLI\" \"$@\" > \"$HOME/bound\"\n\"$CLI\" ls --json > \"$HOME/listed\"\n")
+	writeFixture(t, peer, "set -eu\n"+marker+"\nTMT_CALLER_SESSION_DEBUG=1 \"$CLI\" \"$@\" > \"$HOME/bound\" 2> \"$HOME/bound.err\"\n\"$CLI\" ls --json > \"$HOME/listed\"\n")
 	env["CLI"] = p.w.executable
 	// The CLI world sets a separate SQLite home. Point it at this rollout.
 	env["CODEX_SQLITE_HOME"] = env["CODEX_HOME"]
@@ -227,6 +227,10 @@ func (p *providerScenario) handBind(provider, home, command string) {
 		t.Fatal(string(mustRead(t, log)))
 	}
 	bound := jsonObject(t, string(mustRead(t, filepath.Join(home, "bound"))))
+	// #8574: the bind's refusal layer, if any, for a run that left the session unbound.
+	if diagnostic := mustRead(t, filepath.Join(home, "bound.err")); len(diagnostic) > 0 {
+		t.Logf("bind stderr: %s", diagnostic)
+	}
 	requireSubset(t, bound, map[string]any{"session.unbound": false})
 	listed := handRow(t, scenarioResult{Stdout: string(mustRead(t, filepath.Join(home, "listed")))})
 	requireSubset(t, listed, map[string]any{"id": bound["id"], "resume.session": session, "session.unbound": false})
