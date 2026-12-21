@@ -1517,6 +1517,9 @@ test('a refused create offers retry; an unknown outcome offers a status check', 
   // Resume sends the same page.new again: it finds that root and finishes it, never a second one.
   await dialog.getByRole('button', { name: 'Resume', exact: true }).click();
   await expect(dialog).toHaveCount(0);
+  // The dialog closes before the resumed overview's renderer has finished loading.
+  await expect(page.locator('.design-system-title')).toHaveText('My design system');
+  await expect(designFrame(page).getByRole('link', { name: 'Button', exact: true })).toBeVisible();
   expect(await roots()).toBe(beforeUnknown + 1);
 });
 
