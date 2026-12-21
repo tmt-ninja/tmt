@@ -283,3 +283,41 @@ func TestNoticeWorkerDiagnostics(t *testing.T) {
 		})
 	}
 }
+
+func TestPTYNoticeTargetAndEnrollmentSkipTmux(t *testing.T) {
+	dir := t.TempDir()
+	root := home.Root{Dir: dir}
+	identities, originator, _ := requestIdentitiesFixture()
+	makeApp := func(binding core.Binding) application {
+		return application{
+			store: callerTestStore{tx: callerTestTx{
+				identityTxFake: identityTxFake{records: identities.records},
+				bindings:       callerBindingRepo{row: binding},
+			}},
+		}
+	}
+	ptyBinding := core.Binding{
+		IdentityID: originator.ID, ID: "4322708e-2007-4010-bac4-3c0aeeba5851",
+		PaneID:  "pty_0123456789abcdef0123456789abcdef",
+		Server:  core.ServerEvidence{Host: "pty", Socket: filepath.Join(dir, "pty", "pty_0123456789abcdef0123456789abcdef.sock")},
+		Session: core.BindingSessionState{RuntimeState: "running"},
+	}
+	app := makeApp(ptyBinding)
+	target, err := app.noticeTarget(t.Context(), originator.ID, "")
+	if err != nil || target.Binding == nil || target.Binding.Server.Host != "pty" {
+		t.Fatalf("pty noticeTarget = %+v, %v", target, err)
+	}
+	if app.noticeChannelOrUnknown(t.Context(), root, target) {
+		t.Fatal("pty noticeChannelOrUnknown treated missing tmux as enrolled")
+	}
+	ended := ptyBinding
+	ended.Session.RuntimeState = "ended"
+	if got, err := makeApp(ended).noticeTarget(t.Context(), originator.ID, ""); err != nil || got.Binding != nil {
+		t.Fatalf("ended pty noticeTarget = %+v, %v", got, err)
+	}
+	external := ptyBinding
+	external.Server.Host = "herdr"
+	if got, err := makeApp(external).noticeTarget(t.Context(), originator.ID, ""); err != nil || got.Binding != nil {
+		t.Fatalf("external noticeTarget = %+v, %v", got, err)
+	}
+}
