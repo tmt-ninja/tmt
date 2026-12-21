@@ -98,6 +98,8 @@ export function useAnnotations({
   const [, setDraftKeys] = useState(0);
   function keepDraft(key: string, edit: ComposerEdit | null) {
     const had = drafts.current.has(key);
+    // An untouched initial composer must not shadow a stored draft still loading.
+    if (!had && edit?.edited === false) return;
     if (edit) drafts.current.set(key, edit);
     else drafts.current.delete(key);
     session.current?.set(key, edit);

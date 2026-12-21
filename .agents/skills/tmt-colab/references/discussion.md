@@ -112,8 +112,9 @@ owns record fields, limits, revision semantics and trust boundaries.
   `attachment-raster.ts` rechecks bounded raster bytes before data-URL conversion;
   `attachment-preview.tsx` owns the modal viewer and return focus. Message thumbnails
   retain display URLs only for their live binding/scope/reference; hidden overflow images
-  are read only when selected. Chat history stays mounted while page drafts load; only its
-  composer remounts to take the kept draft, so a visible image costs one read (#8450).
+  are read only when selected. Chat and Comments histories stay mounted while page drafts
+  load or an unconfirmed comment draft is restored; only the composer remounts to take the
+  kept draft, so a visible image costs one read (#8450, #8541).
   `ThreadStore.create/createChat/reply` take the preallocated message ID and committed
   originals and write the proofs with the message in one batch; edit refuses a message that
   has references. A message attachment is fenced by `messageFence` (page head, epoch,
