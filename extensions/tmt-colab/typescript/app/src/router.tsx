@@ -5156,7 +5156,10 @@ function OpenPage({
                               hideHeader
                               blockPage={blockPage}
                               numbers={numbers}
-                              key={`discussion:${snapshot.id}:${draftsReady}:${commentRecoveryRevision}`}
+                              key={`discussion:${snapshot.id}`}
+                              // Loading drafts, or restoring one into the open thread, remounts only
+                              // its composer to take the kept draft; the thread's images stay (#8541).
+                              composerKey={`${draftsReady ? 'ready' : 'loading'}:${commentRecoveryRevision}`}
                               threads={(view.threads ?? []).filter(
                                 (thread) => !isChatThread(thread),
                               )}

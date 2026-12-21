@@ -476,6 +476,8 @@ export type ThreadWindowProps = {
   observationUnavailable?: boolean;
   archived?: boolean;
   composer?: ReactNode;
+  /** The built-in composer remounts on a new key to take a new `initialEdit`; the thread stays. */
+  composerKey?: string;
   initialEdit?: ComposerEdit;
   onDraft?(edit: ComposerEdit): void;
   onBusy?(busy: boolean): void;
@@ -519,6 +521,7 @@ export function ThreadWindow({
   observationUnavailable,
   archived = false,
   composer,
+  composerKey,
   initialEdit,
   onDraft,
   onBusy,
@@ -763,6 +766,7 @@ export function ThreadWindow({
                   !thread.deleted &&
                   binding && (
                     <AnnotationInput
+                      key={composerKey}
                       connectionPresentation={connectionPresentation}
                       recoveryRequired={connectionPresentation?.phase === 'reconnecting'}
                       archived={archived}
@@ -896,6 +900,7 @@ export function ThreadPanel({
   concealed = false,
   close,
   draft,
+  composerKey,
   onDraft,
   presentations,
   onStatusChange,
@@ -928,6 +933,8 @@ export function ThreadPanel({
   concealed?: boolean;
   close(): void;
   draft?(ref: DiscussionRef): ComposerEdit | undefined;
+  /** A new key remounts only the open thread's composer, to take `draft` again (#8541). */
+  composerKey?: string;
   onDraft?(ref: DiscussionRef, edit: ComposerEdit): void;
   presentations?: readonly ThreadPresentation[];
   onStatusChange?(thread: ThreadView, resolved: boolean): Promise<ThreadStatusOutcome>;
@@ -1046,6 +1053,7 @@ export function ThreadPanel({
           title={title}
           close={close}
           blocked={blocked}
+          composerKey={composerKey}
           initialEdit={draft?.(thread.ref)}
           onDraft={(edit) => onDraft?.(thread.ref, edit)}
           onBusy={onBusy}

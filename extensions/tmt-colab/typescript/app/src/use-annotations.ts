@@ -140,9 +140,11 @@ export function useAnnotations({
     session.current = current;
     void current.load().then((saved) => {
       if (!live) return;
-      // Text typed before the read finished is newer than anything stored.
+      // Text typed before the read finished is newer than anything stored; a composer's untouched
+      // seed (#8541) is not typing and gives way to the stored draft.
       for (const [key, edit] of saved ?? [])
-        if (!drafts.current.has(key)) drafts.current.set(key, edit);
+        if (!drafts.current.has(key) || drafts.current.get(key)?.edited === false)
+          drafts.current.set(key, edit);
       setDraftKeys((n) => n + 1);
       setDraftsReady(true);
     });
