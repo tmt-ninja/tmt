@@ -319,6 +319,7 @@ function verifyPublishedAssets({
   const missingWithCommit = `${missing} (sha1:`;
   const missingAttestation = ({ output }) =>
     output === missing ||
+    output === `no attestations found for release ${tag} in ${api.repository}` ||
     (output.startsWith(missingWithCommit) &&
       /^[a-f0-9]{40}\)$/.test(output.slice(missingWithCommit.length)));
 
@@ -715,6 +716,7 @@ export function ghPublishApi({ repository, env = process.env, spawn = spawnSync,
   const outcome = (result) => ({ ok: result.status === 0, output: text(result) });
   return {
     ...ghApi({ repository, env, spawn, sleep }),
+    repository,
     setLatest: (tag) => {
       const release = readJson(`releases/tags/${tag}`);
       if (!Number.isSafeInteger(release.id) || release.draft || productOfTag(tag) !== 'cli')
