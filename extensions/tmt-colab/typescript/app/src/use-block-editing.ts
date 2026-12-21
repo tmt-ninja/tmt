@@ -584,13 +584,14 @@ export function useBlockEditing(
   const sendRef = useRef(send);
   sendRef.current = send;
   const heldRef = useRef(held);
-  heldRef.current = held;
-  /** Resolves when the page starts to reconnect. */
+  /** Resolves when the page starts to reconnect. It changes in the render that changes `held`, so
+   * that a gesture right after the page is back waits for the save on its way (#8594). */
   const dropped = useRef(signal());
-  useEffect(() => {
+  if (heldRef.current !== held) {
     if (held) dropped.current.resolve();
     else dropped.current = signal();
-  }, [held]);
+  }
+  heldRef.current = held;
   /** This tab's own gestures, for ⌘Z and Undo (`BlockHistory`). */
   const history = useRef(new BlockHistory());
   /** A pause in typing ends the run: the next typing is a step of its own (#6742). */

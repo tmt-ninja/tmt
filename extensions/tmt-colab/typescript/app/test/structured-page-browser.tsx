@@ -3,7 +3,7 @@ import type { attachment } from '@tmt/colab-client';
 import type { AttachmentBinding } from '../src/attachment-service.js';
 import type { DocumentImageInput } from '../src/document-images.js';
 import '../src/style.css';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   type BlockOp,
@@ -551,6 +551,9 @@ declare global {
     holdDraftSaves(hold: boolean): void;
     /** The connection drops (`true`) and comes back (`false`), as the live page's `held` (#6795). */
     reconnect(hold: boolean): void;
+    /** The connection comes back, and `key` arrives as soon as the page has drawn that, before any
+     * of its effects ran (#8594). */
+    reconnectWithKey(key: string): void;
     /** The page stops taking edits (`true`, archived) and takes them again (`false`) (#6820). */
     stopEdits(stop: boolean): void;
     releaseDraftSave(): void;
@@ -1252,6 +1255,14 @@ export function mount(
     for (const listener of heldListeners) listener(hold);
     if (!hold) for (const resume of reconnected.splice(0)) resume();
   };
+  const afterReconnect: (() => void)[] = [];
+  window.reconnectWithKey = (key) => {
+    afterReconnect.push(() => {
+      const init = { key, bubbles: true, cancelable: true };
+      document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', init));
+    });
+    window.reconnect(false);
+  };
   // As the page's own sender: a batch the serve refused as stale is sent again as a new one.
   const sendStale = async (ops: BlockOp[], stored?: readonly StoredAttachment[]) => {
     if (reconnecting) await new Promise<void>((resume) => reconnected.push(resume));
@@ -1306,6 +1317,10 @@ export function mount(
       heldListeners.add(setHeld);
       return () => void heldListeners.delete(setHeld);
     }, []);
+    // A layout effect runs as the page commits, before the effects of that render.
+    useLayoutEffect(() => {
+      if (!held) for (const key of afterReconnect.splice(0)) key();
+    }, [held]);
     const [blocked, setBlocked] = useState(false);
     useEffect(() => {
       blockedListeners.add(setBlocked);
