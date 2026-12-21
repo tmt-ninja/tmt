@@ -61,6 +61,7 @@ function ChatContents({
   archived = false,
   observationUnavailable,
   initialEdit,
+  draftsReady = true,
   activation,
   quickChatSend,
   onDraft,
@@ -95,6 +96,9 @@ function ChatContents({
   observationUnavailable?: boolean;
   /** A draft kept for this composer; read once when it mounts. */
   initialEdit?: ComposerEdit;
+  /** Whether device drafts have loaded. Only the composer mounts again when they do, to read its
+   * kept draft: history and its image reads stay mounted (#8450). */
+  draftsReady?: boolean;
   activation?: ComposerActivation;
   quickChatSend?: QuickChatSend;
   onDraft?(edit: ComposerEdit): void;
@@ -377,6 +381,7 @@ function ChatContents({
         composer={
           <MessageEchoContext value={echoHost}>
             <AnnotationInput
+              key={`composer:${draftsReady}`}
               connectionPresentation={connectionPresentation}
               archived={archived}
               onBusy={onBusy}

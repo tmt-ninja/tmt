@@ -4961,8 +4961,9 @@ function OpenPage({
                             connectionPresentation={connectionPresentation}
                             archived={archived}
                             creationRecipient={creatorTarget(view)}
-                            key={`chat:${snapshot.id}:${draftsReady}`}
+                            key={`chat:${snapshot.id}`}
                             initialEdit={drafts.current.get(CHAT_DRAFT)}
+                            draftsReady={draftsReady}
                             activation={
                               panel === 'chat' &&
                               draftsReady &&
