@@ -15,6 +15,7 @@ import {
   writeBlock,
   writePin,
 } from '../src/design-system-pages.js';
+import { ManagementError, type NewPageRequest } from '../src/management.js';
 import { SaveOutcomeUnknown, type SubpageBatchBody } from '../src/save.js';
 import type { PageBinding, PageTransport, PageView } from '../src/transport.js';
 import '@tmt/browser-ui/static.css';
@@ -262,6 +263,27 @@ export async function mountDesign(
       };
     },
     management: {
+      newPage: async (request: NewPageRequest) => {
+        if (controls.holdCreate) {
+          controls.holdCreate = false;
+          controls.createStarted = true;
+          await new Promise<void>((resolve) => {
+            controls.releaseCreate = resolve;
+          });
+        }
+        if (controls.refuseCreate) {
+          controls.refuseCreate = false;
+          throw new Error('Fixture creation refused');
+        }
+        if (controls.unknownCreate) {
+          throw new ManagementError('UNKNOWN');
+        }
+        if (request.kind !== 'html') throw new Error('Fixture design pages require HTML');
+        const created = make(request.title.trim());
+        pages.get(created)!.projects = request.project ? [request.project] : [];
+        listed();
+        return created;
+      },
       setProjects: async (changes: { pageId: string; projects: string[] }[]) => {
         // As the real client refuses: one request lists its pages in ID order.
         const order = changes.map((change) => change.pageId);

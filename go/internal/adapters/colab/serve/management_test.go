@@ -255,6 +255,48 @@ func TestBrowserPageNewUsesTheOpenOwnerForTemplateReads(t *testing.T) {
 	}
 }
 
+func TestBrowserPageNewCreatesDesignRootInEmptySpace(t *testing.T) {
+	f := start(t)
+	f.register(t, 2)
+	c, err := f.Catalog(t.Context())
+	must(t, err)
+	if len(c.Pages) != 0 {
+		t.Fatal("expected empty space", c.Pages)
+	}
+	op := id(72)
+	root := newPageID(f.Space(), op)
+	want := object{"pageId": root, "title": "Brio & Co", "kind": "html", "project": "tmt:design-system"}
+	post := func() map[string]any {
+		t.Helper()
+		body := f.signedSpaceRequest(t, "page.new", op, want)
+		var out map[string]any
+		must(t, json.Unmarshal(f.request(t, "POST", BrowserManagementPath, body, device(t, 2), 200), &out))
+		return out
+	}
+	first := post()
+	if first["operationId"] != op || first["pageId"] != root || first["membershipHead"] == nil {
+		t.Fatal(first)
+	}
+	if _, hasParent := first["parentAttached"]; hasParent {
+		t.Fatal("unexpected parentAttached", first)
+	}
+	again := post()
+	if again["pageId"] != root {
+		t.Fatal("replay", again)
+	}
+	v, err := f.owner.Read(t.Context(), root)
+	must(t, err)
+	meta := v.Content["meta"].(object)
+	if v.Content["html"] != "<h1>Brio &amp; Co</h1>\n" || meta["title"] != "Brio & Co" || meta["layout"] != "column" || meta["pageType"] != nil {
+		t.Fatal("wrong design root", v.Content)
+	}
+	c, err = f.Catalog(t.Context())
+	must(t, err)
+	if len(c.Pages) != 1 || c.Pages[0].ID != root || !slices.Equal(c.Pages[0].Projects, []string{"tmt:design-system"}) {
+		t.Fatal("wrong catalog", c.Pages)
+	}
+}
+
 func TestBrowserPageNewCopiesTheSelectedTemplate(t *testing.T) {
 	f := start(t)
 	f.register(t, 2)

@@ -25,7 +25,7 @@ test('an @agent comment on a design-system example becomes a live patch of that 
     const door = await startDoor(world, await freePort());
     const agent = await world.startAgent('sample-1');
     const browser = await pairBrowser(world, 'sample-lead', { talk: true });
-    // A serve without `page.new` makes a new system's root under an existing page and detaches it.
+    // An unrelated page alongside the new design system.
     createPage(world, 'sample-lead notes', '<h1>Notes</h1>');
     const page = await browser.context.newPage();
     // Open page connections (Colab sync sockets), as the door sees them.

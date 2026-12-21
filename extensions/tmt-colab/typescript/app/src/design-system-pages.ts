@@ -31,17 +31,15 @@ import type {
   PageSummary,
   PageTransport,
   SpaceHome,
-  WorkOutcome,
 } from './transport.js';
 import {
-  SaveNotApplied,
   SaveOutcomeUnknown,
   SaveRefused,
   SUBPAGE_BATCH_BYTES,
   SUBPAGE_BATCH_SOURCES,
   type SubpageBatchEntry,
-  type WorkAction,
 } from './save.js';
+import { ManagementError } from './management.js';
 import { DESIGN_SYSTEM_PROJECT } from './projects.js';
 import { subpages } from './work.js';
 import { PROJECT_REQUEST_PAGES } from './projects.js';
@@ -52,9 +50,9 @@ import { PROJECT_REQUEST_PAGES } from './projects.js';
  * `data-tmt-ds` names the page's kind; the page body is the docs. A release is an ordinary
  * attachment of the root page. Nothing here needs a new record kind or serve route.
  *
- * Each system is its own top-level page tree that the Design tab shows: its root is made under
- * another page and detached at once. Every page of it holds the reserved, never-shown owner-store
- * project `tmt:design-system` (colab-v1: Projects), which is how the Colab list, the Design tab and
+ * Each system is its own top-level page tree that the Design tab shows: its root is created as a
+ * top-level HTML page via `page.new` in the reserved, never-shown owner-store project
+ * `tmt:design-system` (colab-v1: Projects), which is how the Colab list, the Design tab and
  * `tmt colab design` all find design-system pages without reading sources.
  */
 
@@ -1060,23 +1058,15 @@ export interface DesignSystemCreation {
   run(progress?: (state: CreationProgress) => void): Promise<string>;
 }
 
-async function designRootParent(transport: PageTransport): Promise<string> {
-  const home = await transport.spaceHome();
-  const live = home.pages.filter((page) => !page.archived);
-  const parent = live.find(isDesignSystemPage) ?? live[0];
-  if (!parent) throw new Error('Make a page first: the space has none to start from.');
-  return parent.id;
-}
-
 /**
- * Make a system from the TMT template (#5866): a new top-level root; the tmt GUI docs as section
- * pages (Foundations, Components, Patterns) with a page each, every component the template carries
- * as a live component page in Components; the root's config with its own name and prefix; then the
- * first version, published so every page draws. Pages are made in ordered batches per parent, each
- * with its content (#8182). Only a section page is written afterwards, `CREATE_WRITES` at a time,
- * because it links to the pages made under it. If a write
- * fails no new one starts, the ones in flight finish, and the error names the page. The steps done
- * are kept, so a retry only does the rest. The template is loaded only here.
+ * Make a system from the TMT template (#5866): a new top-level root created via `page.new` in
+ * `tmt:design-system`; the tmt GUI docs as section pages (Foundations, Components, Patterns) with a
+ * page each, every component the template carries as a live component page in Components; the
+ * root's config with its own name and prefix; then the first version, published so every page
+ * draws. Pages are made in ordered batches per parent, each with its content (#8182). Only a
+ * section page is written afterwards, `CREATE_WRITES` at a time, because it links to the pages made
+ * under it. If a write fails no new one starts, the ones in flight finish, and the error names the
+ * page. The steps done are kept, so a retry only does the rest. The template is loaded only here.
  */
 export function designSystemCreation(
   transport: PageTransport,
@@ -1085,11 +1075,7 @@ export function designSystemCreation(
   const made = new Map<string, string>();
   const written = new Set<string>();
   let rootId: string | undefined;
-  let rootParentId: string | undefined;
-  const operations = new Map<
-    string,
-    { id: string; uncertain: boolean; childPage?: string; result?: WorkOutcome }
-  >();
+  let rootOperationId: string | undefined;
   const batches = new Map<string, { id: string; uncertain: boolean }>();
   /** The content revision of each page made with its source. */
   const revisions = new Map<string, string>();
@@ -1097,52 +1083,6 @@ export function designSystemCreation(
   let published = false;
   let running: Promise<string> | undefined;
   let reportCreated = () => {};
-  const work = async (
-    page: Snapshot,
-    key: string,
-    action: WorkAction,
-    body: Record<string, unknown>,
-  ): Promise<WorkOutcome> => {
-    const binding = page.binding;
-    if (!binding?.work) throw new Error('Pages cannot be made here.');
-    let operation = operations.get(key);
-    if (!operation) {
-      operation = { id: crypto.randomUUID(), uncertain: false };
-      operations.set(key, operation);
-    }
-    if (operation.result) return operation.result;
-    if (operation.childPage && action === 'subpage.create') {
-      await work(page, `${key}:attach`, 'subpage.attach', { pageId: operation.childPage });
-      operation.result = { childPage: operation.childPage };
-      return operation.result;
-    }
-    if (operation.uncertain) {
-      if (!binding.workStatus) throw new SaveOutcomeUnknown(operation.id);
-      try {
-        operation.result = await binding.workStatus(operation.id);
-        return operation.result;
-      } catch (error) {
-        if (error instanceof SaveRefused) {
-          if (error.childPage) operation.childPage = error.childPage;
-          else operations.delete(key);
-          throw error;
-        }
-        if (!(error instanceof SaveNotApplied)) throw error;
-        operation.uncertain = false;
-      }
-    }
-    try {
-      operation.result = await binding.work(action, body, operation.id);
-      return operation.result;
-    } catch (error) {
-      if (error instanceof SaveOutcomeUnknown) operation.uncertain = true;
-      if (error instanceof SaveRefused) {
-        if (error.childPage) operation.childPage = error.childPage;
-        else operations.delete(key);
-      }
-      throw error;
-    }
-  };
   const createChunk = async (
     parent: Snapshot,
     batchKey: string,
@@ -1237,16 +1177,17 @@ export function designSystemCreation(
     reportCreated = () => progress({ phase: 'creating', done: made.size, total: totalCreated });
     reportCreated();
     if (!rootId) {
-      rootParentId ??= await designRootParent(transport);
-      rootId = await withPage(transport, rootParentId, async (page) => {
-        const created = await work(page, 'root:create', 'subpage.create', {
-          title: name,
-          format: 'html',
-        });
-        if (!created.childPage) throw new Error('The design system page was not made.');
-        await work(page, 'root:detach', 'subpage.detach', { pageId: created.childPage });
-        return created.childPage;
-      });
+      rootOperationId ??= crypto.randomUUID();
+      try {
+        rootId = await newRoot(transport, name, rootOperationId);
+      } catch (error) {
+        if (
+          !(error instanceof SaveOutcomeUnknown) &&
+          !(error instanceof ManagementError && error.code === 'UNAVAILABLE')
+        )
+          rootOperationId = undefined;
+        throw error;
+      }
     }
     const root = rootId;
     const entries: DesignSystemConfig['components'] = [];
@@ -1380,17 +1321,26 @@ export function designSystemCreation(
   };
 }
 
-/** The root page of a new system, top level: made under an existing system (or the first page) and
- * detached from it at once. */
-export async function newRoot(transport: PageTransport, name: string): Promise<string> {
-  const parent = await designRootParent(transport);
-  return withPage(transport, parent, async (page) => {
-    if (!page.binding?.work) throw new Error('Pages cannot be made here.');
-    const created = await page.binding.work('subpage.create', { title: name, format: 'html' });
-    if (!created.childPage) throw new Error('The design system page was not made.');
-    await page.binding.work('subpage.detach', { pageId: created.childPage });
-    return created.childPage;
-  });
+/** The root page of a new system or built-in discussion, top level in `tmt:design-system`. */
+export async function newRoot(
+  transport: PageTransport,
+  name: string,
+  operationId: string = crypto.randomUUID(),
+): Promise<string> {
+  const management = transport.management;
+  if (!management) throw new Error('Only the owner can make a design system.');
+  try {
+    return await management.newPage({
+      operationId,
+      title: name,
+      kind: 'html',
+      project: DESIGN_PROJECT,
+    });
+  } catch (error) {
+    if (error instanceof ManagementError && error.code === 'UNKNOWN')
+      throw new SaveOutcomeUnknown(operationId);
+    throw error;
+  }
 }
 
 /** One page of a system's tree, as the Design tab's left nav lists it. */
