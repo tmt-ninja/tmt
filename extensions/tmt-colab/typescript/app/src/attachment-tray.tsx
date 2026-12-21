@@ -257,12 +257,11 @@ export function PendingAttachments({
 export function AttachmentChips({
   draft,
   disabled,
-  page = false,
+  restoreFocus,
 }: {
   draft: AttachmentDraft;
   disabled: boolean;
-  /** Chips of the page's Files panel: they upload when added, not when a message is sent. */
-  page?: boolean;
+  restoreFocus(): void;
 }) {
   const snapshot = useSyncExternalStore(draft.subscribe, draft.getSnapshot);
   const action = (label: string, run: () => void) => (
@@ -291,29 +290,28 @@ export function AttachmentChips({
               <span className="attachment-name">{chip.filename}</span>
               <span className="attachment-size">{text.attachmentSize(chip.size)}</span>
               <span className="attachment-state" role="status">
-                {stateText(chip, page)}
+                {stateText(chip, true)}
               </span>
               <span className="attachment-actions">
                 {chip.state.kind === 'unknown' &&
                   action(text.attachCheck, () => void draft.check(chip.id))}
                 {chip.state.kind === 'refused' &&
                   action(text.attachRetry, () => draft.retry(chip.id))}
-                {chip.state.kind !== 'uploading' &&
-                  (page ? (
-                    <BrowserIconAction
-                      type="button"
-                      variant="text"
-                      label={`Remove staged file ${chip.filename}`}
-                      tooltipLabel="Remove staged file"
-                      icon={<X />}
-                      disabled={disabled}
-                      onActivate={(event) => {
-                        if (event.isTrusted) draft.remove(chip.id);
-                      }}
-                    />
-                  ) : (
-                    action(text.attachRemove, () => draft.remove(chip.id))
-                  ))}
+                {chip.state.kind !== 'uploading' && (
+                  <BrowserIconAction
+                    type="button"
+                    variant="text"
+                    label={`Remove staged file ${chip.filename}`}
+                    tooltipLabel="Remove staged file"
+                    icon={<X />}
+                    disabled={disabled}
+                    onActivate={(event) => {
+                      if (!event.isTrusted) return;
+                      restoreFocus();
+                      draft.remove(chip.id);
+                    }}
+                  />
+                )}
               </span>
             </li>
           ))}
@@ -326,10 +324,13 @@ export function AttachmentChips({
           role="status"
           data-testid="attachment-notice"
         >
-          {page && notice.reason === 'too-many'
+          {notice.reason === 'too-many'
             ? text.filesTooMany(notice.filename)
             : text.attachNotice[notice.reason](notice.filename)}{' '}
-          {action(text.attachDismiss, () => draft.dismiss(notice.id))}
+          {action(text.attachDismiss, () => {
+            restoreFocus();
+            draft.dismiss(notice.id);
+          })}
         </p>
       ))}
     </div>

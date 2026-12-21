@@ -346,6 +346,7 @@ function FilesUpload({
   const staged = useSyncExternalStore(draft.subscribe, draft.getSnapshot);
   const [error, setError] = useState<string>();
   const heading = useRef<HTMLHeadingElement>(null);
+  const restoreFocus = () => heading.current?.focus({ preventScroll: true });
   const add = async (trigger: HTMLButtonElement) => {
     if (adding || disabled) return;
     setError(undefined);
@@ -364,7 +365,7 @@ function FilesUpload({
       }
       if (prepared.attach) await files.add(prepared.attach.stored);
       // Committing removes Add. Keep keyboard navigation in Files unless the user moved on.
-      if (document.activeElement === trigger) heading.current?.focus({ preventScroll: true });
+      if (document.activeElement === trigger) restoreFocus();
       draft.committed();
     } catch (failure) {
       if (failure instanceof AttachmentStaleError) {
@@ -403,7 +404,7 @@ function FilesUpload({
                 if (selected.length) void draft.add(selected);
               }}
             />
-            <AttachmentChips draft={draft} disabled={!attachable} page />
+            <AttachmentChips draft={draft} disabled={!attachable} restoreFocus={restoreFocus} />
             <p role="status" className="annotation-hint">
               {error}
             </p>

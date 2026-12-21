@@ -278,9 +278,10 @@ for (const [width, theme] of [
       // System mode has no data-theme attribute. Check the sheet that will be captured.
       await expect
         .poll(() =>
-          chat.evaluate((el) =>
-            getComputedStyle(el).getPropertyValue('--tmt-ui-surface-sheet').trim(),
-          ),
+          chat.evaluate((el) => {
+            const sheet = getComputedStyle(el).getPropertyValue('--tmt-ui-surface-sheet').trim();
+            return sheet.replace(/^#([\da-f])([\da-f])([\da-f])$/i, '#$1$1$2$2$3$3');
+          }),
         )
         .toBe(theme === 'dark' ? '#23221f' : '#ffffff');
       const capture = process.env.COLAB_CAPTURE_DIR;

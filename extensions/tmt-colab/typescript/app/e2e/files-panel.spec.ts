@@ -38,6 +38,38 @@ async function attach(panel: ReturnType<Page['getByTestId']>, page: Page, files:
 const add = (panel: ReturnType<Page['getByTestId']>) =>
   panel.getByRole('button', { name: text.filesAdd, exact: true });
 
+for (const width of [390, 1440])
+  for (const action of ['first', 'last', 'dismiss'] as const)
+    test(`Files keeps Escape after ${action} staged control at ${width} (#8458)`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 844 });
+      await mount(page);
+      const panel = await openFiles(page);
+      const dismiss = action === 'dismiss';
+      await attach(
+        panel,
+        page,
+        dismiss
+          ? [{ ...note('empty.txt'), buffer: Buffer.alloc(0) }]
+          : action === 'first'
+            ? [note('one.txt'), note('two.txt')]
+            : [note('one.txt')],
+      );
+      const button = panel.getByRole('button', {
+        name: dismiss ? text.attachDismiss : 'Remove staged file one.txt',
+        exact: true,
+      });
+      await button.press('Enter');
+      await expect(button).toHaveCount(0);
+      await expect(panel.getByTestId('attachment-chip')).toHaveCount(action === 'first' ? 1 : 0);
+      await expect(panel.getByTestId('attachment-notice')).toHaveCount(0);
+      await expect(panel.getByRole('heading', { name: text.filesChooseTitle })).toBeFocused();
+      await page.keyboard.press('Escape');
+      await expect(panel).toBeHidden();
+      expect(await actions(page)).toEqual([]);
+    });
+
 for (const activation of ['click', 'Enter'] as const)
   test(`Files keeps Escape after Add to page by ${activation} (#8458)`, async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });

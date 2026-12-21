@@ -1352,6 +1352,48 @@ test('Turn into Question… asks for the rest in the block, writes once on Done,
     .toEqual(['paragraph', marks]);
 });
 
+for (const scheme of ['light', 'dark'] as const)
+  test(`Turn into keeps every active row visible at 390 by 420 in ${scheme} (#8480)`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 420 });
+    await page.emulateMedia({ colorScheme: scheme });
+    const host = await mountFixture(page);
+    const block = host.locator('[data-block-id="p"]');
+    await block.hover();
+    await host.getByRole('button', { name: 'Block actions' }).click();
+    const menu = page.getByRole('menu', { name: 'Block actions' });
+    await menu.getByRole('menuitem', { name: 'Turn into' }).click();
+    await expect(menu.getByRole('menuitem')).toHaveCount(9);
+    const seen = new Set<string>();
+    for (let i = 0; i < 9; i++) {
+      if (i) await page.keyboard.press('ArrowDown');
+      const id = await menu.getAttribute('aria-activedescendant');
+      expect(id).toBeTruthy();
+      seen.add(id!);
+      await expect
+        .poll(() =>
+          menu.evaluate((list) => {
+            const row = document.getElementById(list.getAttribute('aria-activedescendant')!)!;
+            const rect = row.getBoundingClientRect();
+            const box = list.getBoundingClientRect();
+            return (
+              rect.top >= box.top &&
+              rect.bottom <= box.bottom &&
+              row.contains(
+                document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2),
+              )
+            );
+          }),
+        )
+        .toBe(true);
+    }
+    expect(seen.size).toBe(9);
+    await page.keyboard.press('Escape');
+    await expect(menu).toBeHidden();
+    await expect(block).toHaveText('Ship the stack.');
+  });
+
 test('Turn into changes a block in place, keeping its ID and text, and one ⌘Z turns it back', async ({
   page,
 }) => {
