@@ -34,7 +34,10 @@
   padding: 0;
   list-style: none;
 }
+/* A to-do is one element: its mark is the item's ::before and a checked one's tick its ::after
+   (#8486), so 500 to-dos stay under the open surface's element target. */
 .tidy-group li {
+  position: relative;
   display: flex;
   gap: var(--tmt-ui-space-s);
   align-items: flex-start;
@@ -42,24 +45,38 @@
   line-height: 1.5;
   color: var(--tmt-ui-color-text);
 }
-.tidy-group li[data-checked] .tidy-text {
-  color: var(--tmt-ui-color-secondary);
-  text-decoration: line-through;
-}
-.tidy-mark {
-  display: inline-flex;
+.tidy-group li::before {
   flex: none;
-  align-items: center;
-  justify-content: center;
+  box-sizing: border-box;
   width: 16px;
   height: 16px;
   margin-top: 2px;
+  content: '';
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
   border-radius: var(--tmt-ui-radius-field);
 }
-.tidy-mark > svg {
+/* Lucide's Check, drawn in the item's text colour as the icon was. */
+.tidy-group li[data-checked]::after {
+  position: absolute;
+  inset-block-start: 4px;
+  inset-inline-start: 2px;
   width: 12px;
   height: 12px;
+  content: '';
+  background-color: var(--tmt-ui-color-text);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+}
+/* Forced colours replace a background, which would hide the tick; draw it in the text colour. */
+@media (forced-colors: active) {
+  .tidy-group li[data-checked]::after {
+    forced-color-adjust: none;
+    background-color: CanvasText;
+  }
+}
+.tidy-group li[data-checked] {
+  color: var(--tmt-ui-color-secondary);
+  text-decoration: line-through;
 }
 .page-agent-send {
   display: grid;
