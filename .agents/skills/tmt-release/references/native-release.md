@@ -782,11 +782,13 @@ name a never-shipped product. Browser-addon publication remains deferred by the 
 platform, `readGoTmtSources` checks the mapped commands with
 `go list -deps -tags nativecompat`, including embedded inputs. A missing command
 or a project package reported outside the module fails the check.
+Colab lists the release input `go/scripts/build-colab.sh` in `go.files`
+and the command package `./cmd/tmt-colab` in `go.commands`.
 
 `neverShippedPaths` excludes only the declared roots from Project attribution.
 The map parser checks ownership and rejects overlapping roots. Other changed
 paths still count. These declarations do not change cuts, versions or CI
-selection. Colab declares `go/scripts/build-colab.sh` and `./cmd/tmt-colab`.
+selection.
 The parser still validates `generatedInputs` for historical maps. Update the
 map and its proofs together when packaging changes.
 
