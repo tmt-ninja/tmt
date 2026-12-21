@@ -217,6 +217,8 @@ func (p *providerScenario) handBind(provider, home, command string) {
 	env["CODEX_SQLITE_HOME"] = env["CODEX_HOME"]
 	env["TMT_TEST_CLAUDE_NODE"] = "/bin/sh"
 	env["TMT_TEST_CLAUDE_MOCK"] = peer
+	// Diagnostic only: logs caller-session refusal layer to tool.log (#8574).
+	env["TMT_CALLER_SESSION_DEBUG"] = "1"
 	args := []string{p.runtime[provider], command}
 	if command == "add" {
 		args = append(args, pane)
@@ -227,8 +229,13 @@ func (p *providerScenario) handBind(provider, home, command string) {
 		t.Fatal(string(mustRead(t, log)))
 	}
 	bound := jsonObject(t, string(mustRead(t, filepath.Join(home, "bound"))))
+	listedRaw := string(mustRead(t, filepath.Join(home, "listed")))
+	if got := field(bound, "session.unbound"); got != false {
+		t.Logf("bound=%v listed=%s tool.log=%s", bound, listedRaw, string(mustRead(t, log)))
+		t.Logf("bindings=%v", p.w.rows("SELECT b.id,b.runtime_state,b.runtime_pid,b.observed_provider_session_id,b.runtime_start_refusal,p.remembered_harness,p.provider_session_id FROM bindings b LEFT JOIN identity_session_preferences p ON p.identity_id=b.identity_id"))
+	}
 	requireSubset(t, bound, map[string]any{"session.unbound": false})
-	listed := handRow(t, scenarioResult{Stdout: string(mustRead(t, filepath.Join(home, "listed")))})
+	listed := handRow(t, scenarioResult{Stdout: listedRaw})
 	requireSubset(t, listed, map[string]any{"id": bound["id"], "resume.session": session, "session.unbound": false})
 }
 
