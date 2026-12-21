@@ -17,9 +17,12 @@ excluding fences, inline code and HTML comments; it does not fetch URLs or valid
 
 ## Core workflow
 
-[`go.yml`](../../../../.github/workflows/go.yml) is the Core gate. It builds,
-vets and tests Go packages, runs `go/internal/archtest` and checks exact shard
-coverage. Process and archive jobs select the nativecompat Go command explicitly.
+[`ci.yml`](../../../../.github/workflows/ci.yml) gates pull requests and merge groups.
+Its required Unit tests job enforces the selected Go checks, ordinary tests
+(including `go/internal/archtest`) and race coverage. Full scope includes build
+and vet. [`go.yml`](../../../../.github/workflows/go.yml) runs on manual dispatch,
+nightly and on pushes to `poc/go` that change `go/**` or that workflow.
+Process and archive jobs select the nativecompat Go command explicitly.
 Cargo remains for historical release fixtures and independent peers built from pinned source.
 Every workflow and composite action sets up Go through
 [`setup-go-toolchain`](../../../../.github/actions/setup-go-toolchain/action.yml). It installs

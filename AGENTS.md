@@ -2,9 +2,9 @@
 
 ## Required development context
 
-Read this file before every task. Read [ARCHITECTURE.md](ARCHITECTURE.md) for
-code or cross-squad work. Inspect the issue and source before planning, then load
-the relevant skills below.
+Read this file before every task and [ARCHITECTURE.md](ARCHITECTURE.md) for
+code or cross-squad work. Inspect the issue and source before planning.
+Load relevant skills.
 
 | Paths or work                                  | Skill or guide                   |
 | ---------------------------------------------- | -------------------------------- |
@@ -25,7 +25,7 @@ Locate relevant sections first, keep bulk evidence in artifacts, and hand off
 decisions, risks and paths. Resolve missing or contradictory guidance against code
 and its owner before relying on it; do not invent behavior.
 
-Core CI is `go.yml` (Go build, vet, tests and `go/internal/archtest`).
+See [Core CI](.agents/skills/tmt-release/references/ci-selection.md#core-workflow).
 
 ## Ownership and review
 

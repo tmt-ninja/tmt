@@ -39,7 +39,9 @@ with Colab; [tmt-colab](../tmt-colab/SKILL.md) links here for it.
 
 - Test with disposable HOME/XDG and short roots under `/tmp` (Unix socket paths are
   limited to about 100 bytes). No test uses a real model, account or core database.
-- Limits are named in `src/limits.rs`, not in guides. A new workspace path also needs the
+- Follow the [door limits](references/door-and-discovery.md#run-the-door) and
+  `go/internal/remoteprotocol` for wire bounds. Keep values in code.
+  A new workspace path also needs the
   [tmt-layout](../tmt-layout/SKILL.md) checks, generated release configuration and
   CI-scope checks.
 - Keep run evidence in the issue or PR, not in this skill.

@@ -4,8 +4,8 @@ Follow [tmt-dev](../../tmt-dev/SKILL.md), the
 [Remote architecture](architecture.md) and
 [channel contract](../../../../contracts/remote-channel-v1.md). The
 [SDK README](../../../../extensions/tmt-remote/typescript/remote-client/README.md)
-owns caller-facing usage.
-[driver paths](../../../../contracts/remote-channel-v1.md#host-driver-authentication); inspect SDK/Rust shapes together.
+owns caller-facing usage. Check SDK wire shapes against `go/internal/remoteprotocol`
+and the [driver contract](../../../../contracts/remote-channel-v1.md#host-driver-authentication).
 
 From `typescript/`, run the package gates with pinned pnpm:
 
@@ -44,9 +44,11 @@ Preserve pairing/certification/revocation and joined fixture cleanup; this does 
 prove real-core agent delivery. Use [tmt-layout](../../tmt-layout/SKILL.md) for
 added modules/fixtures.
 
-Byte and crypto conformance runs with the Rust tests. The shared vectors come from
-`extensions/tmt-remote/typescript/remote-client/test/reference.py` (which also checks the
-pinned BIP-39 list digest). Check the Rust-owned fixtures with:
+Run `go test ./internal/remoteprotocol` from `go/` for Go byte and crypto
+conformance. The [pinned Rust reference](architecture.md#module-owners)
+documents the cutover only. The SDK oracle in
+`extensions/tmt-remote/typescript/remote-client/test/reference.py` also checks
+the pinned BIP-39 list digest. Check the protocol fixtures from the repository root:
 
 ```bash
 python3 extensions/tmt-remote/tests/fixtures/mac-reference.py --check

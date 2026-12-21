@@ -24,9 +24,10 @@ gates every change shares; per-area procedures live in the skills below.
 
 ## Setup
 
-Use the Node/Corepack pins in `.github/actions/setup-tooling/action.yml`, pnpm from
-`typescript/package.json`, Go from `go/go.mod`, and the Rust toolchain/MSRV
-for extensions and Herdr from their committed manifests.
+Use the Node/Corepack pins in `.github/actions/setup-tooling/action.yml` and pnpm
+from `typescript/package.json`. The CLI, extensions and Herdr share the Go
+toolchain pinned in `go/go.mod`. For historical releases follow the pinned
+revision's toolchain and [release procedures](../../tmt-release/SKILL.md).
 Remote-client tests need `python3` for the independent byte-fixture
 oracle, shell completion needs Bash and Zsh, and runtime proof needs macOS
 developer tools or Linux `readelf`.
@@ -36,8 +37,7 @@ developer tools or Linux `readelf`.
 (cd go && go version)
 ```
 
-Run pnpm from `typescript/` and Core Go commands from `go/`. Extension
-and Herdr Cargo commands use the `rust/` workspace. Use the
+Run pnpm from `typescript/` and Go commands from `go/`. Use the
 pinned pnpm lockfile, not another package manager. `better-sqlite3` is a
 development-only independent SQLite oracle, never a reason to reopen native
 schema state through Node.
@@ -60,8 +60,7 @@ Do not recreate or rewrite the whole tree between steps. Inspect other revisions
 with `git show <rev>:<path>` or `git diff`. Rebase in place when integrating a
 changed base before review. Rerunning a check alone needs no checkout or rebase.
 
-Docker's build cache and image tags, and one Cargo `target` per worktree, are the
-largest waste. Before a Docker suite run the read-only check; it prints free
+Before a Docker suite, run the read-only disk check. It prints free
 space against `TMT_DISK_WARN_GB` (the script owns its default) and `docker system df`, and
 deletes nothing:
 
@@ -88,8 +87,7 @@ and never restart Docker Desktop.
 - **Reuse build caches across checks.** Keep the configured Go build cache.
   Do not clear it or set a fresh `GOCACHE` per step. Build before setting a
   private test `HOME` so the default Go cache stays warm. Keep product binaries
-  in the worktree or its private fixture directory. Extension and Herdr Cargo
-  outputs stay in that worktree's `rust/target`. Never redirect `CARGO_TARGET_DIR`.
+  in the worktree or its private fixture directory.
 - **Remove a worktree when its PR merges**, in the same turn, following
   [AGENTS' delivery lifecycle](../../../../AGENTS.md#delivery-lifecycle) and
   [`scripts/dev-worktree-remove.sh`](../../../../scripts/dev-worktree-remove.sh):
@@ -126,35 +124,31 @@ Interfaces: [extension API](../../../../contracts/extension-api.md) and
 
 ## Go checks
 
-Run from `go/` and follow the environment and host isolation in
-[`go.yml`](../../../../.github/workflows/go.yml).
+Run from `go/`. Follow [host tmux safety](../../../../AGENTS.md#host-tmux-safety)
+even with the caller variables removed. Use the shared `go/test/tmuxtest` harness
+for a private `-S` socket and verify it differs from the host default before
+any server command.
 
 ```bash
-go build ./...
-go vet ./...
-go test ./...
-go build -tags nativecompat ./...
-go vet -tags nativecompat ./...
-go test -tags nativecompat ./...
+env -u TMUX -u TMUX_PANE go build ./...
+env -u TMUX -u TMUX_PANE go vet ./...
+env -u TMUX -u TMUX_PANE go test ./...
+env -u TMUX -u TMUX_PANE go build -tags nativecompat ./...
+env -u TMUX -u TMUX_PANE go vet -tags nativecompat ./...
+env -u TMUX -u TMUX_PANE go test -tags nativecompat ./...
 ```
 
 Run hosted checks for cases requiring private tmux or native-process fixtures
-when the development host does not permit those tests. Follow the workflow for
-race and process parity evidence. Format changed Go code with `gofmt`.
+when the development host does not permit those tests. Follow
+[Core CI](../../tmt-release/references/ci-selection.md#core-workflow) for the
+required gates and supplemental runs. Format changed Go code with `gofmt`.
 
 ### Architecture guard
 
-Run `go test ./internal/archtest` from `go/`. These tests enforce import,
-effect and test execution boundaries. Exercise positive and negative fixtures
+Run `env -u TMUX -u TMUX_PANE go test ./internal/archtest` from `go/`.
+These tests enforce import, effect and test execution boundaries.
+Exercise positive and negative fixtures
 when editing a guard and restore the checkout exactly.
-
-## Rust checks
-
-For Rust extensions and Herdr, use the owning skill for Cargo fmt, Clippy, build and tests.
-Run from the `rust/` workspace with the shared host's approved concurrency.
-Build the selected products independently when proving shipped bytes. Combined
-Cargo builds can unify features. Keep Docker workspace inputs and extension
-fixtures consistent with the corresponding workflow.
 
 ## Native process and shared tests
 
@@ -163,7 +157,7 @@ JavaScript suites live under `typescript/test/{native,e2e,tooling,support}/`.
 Use [testing boundaries](../../tmt-e2e/references/test-boundaries.md#evidence-boundaries)
 for isolation. Fixtures inherit no caller, provider, recursion or color state.
 Set `TMT_AGENT=1` and `BROWSER` to a no-op; pass `--no-open` or `--json` where
-supported. Follow [`go.yml`](../../../../.github/workflows/go.yml) for the Core
+supported. Follow [`ci.yml`](../../../../.github/workflows/ci.yml) for the Core
 descriptor and selected peers, or the [installation fixture procedure](../../tmt-release/references/installation-fixtures.md#process-fixture-builds).
 
 **Rules.**

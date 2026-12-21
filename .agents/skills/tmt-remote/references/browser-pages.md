@@ -21,21 +21,23 @@ Its keyboard flow keeps the named comparison region, explicit word confirmation,
 non-stolen focus and Return to Remote behavior. Failed setup never enables enrollment. Existing
 manual/foreign-origin/expiry/proof controls remain.
 
-`Pages` embeds checked `design/browser-ui/generated/static.css` followed by
-Remote's `assets/pages.css` with compile-time `concat!(include_str!(...))`.
-Cargo and installed serving never run Node or a generator. The shared package owns
+`go/internal/adapters/remote/door/pages.go` embeds the door assets with
+`go:embed`. It joins the shared `static.css` and `shell-current-menu.css`
+with Remote's `pages.css` and `tmt-settings.css`, in that order.
+`pages_test.go` compares embedded bytes with the browser UI and Remote
+sources and checks served bytes, content types and policy. Neither the Go
+build nor installed serving runs Node or a generator. The shared package owns
 browser roles, fonts/header tokens and Header/Notice/Field/Action presentation;
 Remote defines host metrics, viewport layout, safe-area offsets and one window
 scrollbar. Regeneration and drift checks belong to the
 [shared package](../../../../design/browser-ui/README.md). Remote has no copied palette or shadow styling. Host pages use 14px body text,
 controls at least 36px on desktop and 44px on narrow/touch screens, with flat, unframed states. Static hosts use the shared ninja SVG on its dark tile from the
 leaf’s static-host contract, pinned by Remote-owned literal
-tests; Cargo does not read the leaf’s React source or fetch the mark at runtime.
+tests. The door neither reads the leaf’s React source nor fetches the mark at runtime.
 
 Static markup uses shared class/slot and native accessibility contracts.
 `browser.ts` supplies explicit notice tones and visible state words; decorative marks
-never establish access. Socket tests verify exact shared-plus-host CSS bytes and
-unchanged CSP/types. Browser cases compare computed presentation with current browser
+never establish access. Browser cases compare computed presentation with current browser
 tokens at 1440/390 light/dark and 320 fit, retaining keyboard focus and disabled/loading
 states. Standalone notice pages retain their identifying `h1` above the state `h2`. App routes instead put their single `h1` in the shared top bar; loading and unavailable states retain that route identity. Document titles and shell menu/back navigation remain with the shell owner.
 
