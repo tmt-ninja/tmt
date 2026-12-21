@@ -149,7 +149,7 @@ func inspectMember(ctx context.Context, root home.Root, binding core.Binding, ru
 		if err != nil {
 			return err
 		}
-		state = TerminalState{Paused: answer.Paused, Ended: answer.Ended, Shell: answer.Shell, Probe: probe}
+		state = TerminalState{Paused: answer.Paused, Ended: answer.Ended, Shell: answer.Shell, KeyIdleMs: answer.KeyIdleMs, Probe: probe}
 		return nil
 	}); err != nil {
 		// A reason of the host's own is kept; so is Go's bare refusal (a
