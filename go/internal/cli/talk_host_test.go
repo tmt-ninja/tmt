@@ -146,6 +146,28 @@ esac
 				!strings.Contains(request.Text, id) {
 				t.Fatalf("prompt request %q: %v", lines[0], err)
 			}
+
+			// No Digest policy or tick. Low must reach the same live driver
+			// without --detach, keep its receipt and leave no live waiter.
+			out, status = run("talk", "Worker", "routine check", "--priority", "low", "--identity", "Sender", "--json")
+			var low talkReport
+			if status != 0 || json.Unmarshal(out, &low) != nil || low.Status != "sent" || low.Pane != paneID ||
+				low.Priority != "low" || low.Digest || low.DigestUntilMs != nil || low.RequestID == "" {
+				t.Fatalf("low talk %d: %s", status, out)
+			}
+			written, err = os.ReadFile(trace)
+			lines = strings.Split(strings.TrimSpace(string(written)), "\n")
+			if err != nil || len(lines) != 2 || !strings.HasPrefix(lines[1], "prompt ") ||
+				!strings.Contains(lines[1], "routine check") || !strings.Contains(lines[1], string(low.RequestID)+" --receipt ") {
+				t.Fatalf("low prompt %q: %v", written, err)
+			}
+			var waiting, held bool
+			var wake string
+			err = db.QueryRowContext(ctx, `SELECT wait_active, wake_state, EXISTS(SELECT 1 FROM focus_items WHERE request_id=?1)
+				FROM request_attempts WHERE request_id=?1`, low.RequestID).Scan(&waiting, &wake, &held)
+			if err != nil || waiting || held || wake != "sent" {
+				t.Fatalf("low waiter=%t held=%t wake=%q: %v", waiting, held, wake, err)
+			}
 		})
 	}
 }

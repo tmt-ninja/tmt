@@ -48,18 +48,30 @@ func holdStorageFixture(t *testing.T) *Storage {
 	return store
 }
 
+func setLowTestPolicy(t *testing.T, store *Storage, until uint64) {
+	t.Helper()
+	if _, err := store.WritePolicy(t.Context(), core.DigestPolicyWrite{IdentityID: bindingOwnerID, OwnerID: bindingOtherID,
+		SetterID: bindingOtherID, NowMs: 9000, UntilMs: until}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestDigestScheduledLowWakeDeadline(t *testing.T) {
-	for _, path := range []string{"advisory", "released", "checklist"} {
+	for _, path := range []string{"no policy", "expired", "advisory", "released", "checklist"} {
 		t.Run(path, func(t *testing.T) {
 			parallelStorageFixture(t)
 			ctx := t.Context()
 			store := bindingFixture(t)
 			seedAdvisoryWakeActivity(t, store, "idle")
+			switch path {
+			case "no policy":
+			case "expired":
+				setLowTestPolicy(t, store, 60001)
+			default:
+				setLowTestPolicy(t, store, 200000)
+			}
 			if path == "released" {
 				if _, err := store.SyncReceiving(ctx, core.DigestReceivingWrite{Enabled: true, Default: core.OrchReceiving{Mode: core.OrchReceivingDirect}}); err != nil {
-					t.Fatal(err)
-				}
-				if _, err := store.WritePolicy(ctx, core.DigestPolicyWrite{IdentityID: bindingOwnerID, OwnerID: bindingOtherID, SetterID: bindingOtherID, NowMs: 50000, UntilMs: 200000}); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -74,6 +86,21 @@ func TestDigestScheduledLowWakeDeadline(t *testing.T) {
 				t.Fatalf("scheduled dispatch: %+v %v", run, err)
 			}
 			id := run.Acceptance.Receipt.Items[0].RequestID
+			if path == "no policy" || path == "expired" {
+				// The initial advisory offer is the only one. No tick or retry.
+				claim, err := svc.ClaimAdvisoryWake(ctx, id, bindingOwnerID)
+				if err != nil || claim.Proof == nil || claim.State != core.WakeClaimed {
+					t.Fatalf("immediate advisory: %+v %v", claim, err)
+				}
+				if err := svc.SettleAdvisoryWake(ctx, *claim.Proof, core.WakeSent); err != nil {
+					t.Fatal(err)
+				}
+				assertAdvisoryWakeState(t, store, id, core.WakeSent, nil)
+				if len(snapshotRequestTestTable(t, store.db, "focus_items")) != 0 {
+					t.Fatal("unheld job left a Digest item")
+				}
+				return
+			}
 			query := core.ReleasedWakeQuery{RequestID: id, RecipientID: bindingOwnerID}
 			const deadline = 91001
 			for _, at := range []int64{60001, deadline - 1} {
@@ -115,10 +142,55 @@ func TestDigestScheduledLowWakeDeadline(t *testing.T) {
 	}
 }
 
+func TestDigestLowHoldLapsesWithoutTick(t *testing.T) {
+	parallelStorageFixture(t)
+	store := bindingFixture(t)
+	setLowTestPolicy(t, store, 20000)
+	ctx := t.Context()
+	clock := &requestClock{ms: 10000}
+	svc := NewRequestService(store, clock)
+	in := optIntoRequestHold(holdRequest())
+	in.Wait = false
+	in.DeliveryPolicy.Priority, in.DeliveryPolicy.LowMaxWaitMs = "low", 60000
+	if p, err := svc.Enqueue(ctx, in); err != nil || p.DigestUntilMs == nil || *p.DigestUntilMs != 70000 {
+		t.Fatalf("initial hold: %+v %v", p, err)
+	}
+	for _, at := range []uint64{19999, 20000} {
+		if ready, err := store.DigestHeldWakes(ctx, core.DigestDueQuery{IdentityID: bindingOwnerID, NowMs: at}); err != nil || ready != (at == 20000) {
+			t.Fatalf("idle eligibility at %d: %t %v", at, ready, err)
+		}
+	}
+	clock.ms = 20000
+	requireClaim(t, svc, core.ReleasedWakeQuery{RequestID: in.RequestID, RecipientID: bindingOwnerID})
+}
+
+func TestDigestLowAnnouncementWithoutPolicyIsDueAtDirectHandoff(t *testing.T) {
+	parallelStorageFixture(t)
+	store := bindingFixture(t)
+	seedAdvisoryWakeActivity(t, store, "idle")
+	ctx := t.Context()
+	svc := NewRequestService(store, &requestClock{ms: 10000})
+	in := optIntoRequestHold(holdRequest())
+	in.Kind, in.Wait = core.RequestKindAnnouncement, false
+	in.DeliveryPolicy.Priority, in.DeliveryPolicy.LowMaxWaitMs = "low", core.DefaultLowMaxWaitMs
+	if p, err := svc.Enqueue(ctx, in); err != nil || p.DigestUntilMs != nil {
+		t.Fatalf("unheld announcement: %+v %v", p, err)
+	}
+	// A working prompt hook takes direct announcements through a due-now
+	// checklist, even without a policy. No tick will return to wake it.
+	if ok, err := svc.HoldDirectNotice(ctx, core.DirectNotice{RecipientID: bindingOwnerID, RequestID: in.RequestID}); err != nil || !ok {
+		t.Fatalf("direct notice: %t %v", ok, err)
+	}
+	if n := claimDirect(t, store, core.DigestOpportunityIdle, 10000); n != 1 {
+		t.Fatalf("immediate announcement claim got %d items", n)
+	}
+}
+
 func TestDigestLowAfterTalkResumeKeepsPreparedDeadline(t *testing.T) {
 	parallelStorageFixture(t)
 	ctx := t.Context()
 	store := bindingFixture(t)
+	setLowTestPolicy(t, store, 100000)
 	clock := &requestClock{ms: 10000}
 	svc := NewRequestService(store, clock)
 	editResumeFixture(t, store, "INSERT INTO orchestration_settings VALUES (1,9,'UTC')")

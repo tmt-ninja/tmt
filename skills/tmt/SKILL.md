@@ -209,8 +209,9 @@ completion. Completed talk adds the exact `response`, `bodyBytes` and
 
 Choose priority by how long the message can wait. Normal is the default.
 Reserve rate-limited urgent delivery for blockers and time-critical requests.
-Use low for routine checks and FYIs. They ride along with another delivery
-or the recipient's next turn, at the latest when their maximum wait expires.
+Use low for routine checks and FYIs. With Digest, they join the recipient's
+next delivery or turn, or become due at the maximum wait. Without Digest,
+low is delivered like normal.
 Low requests can still ask for a reply. Use `--no-reply` only for announcements.
 See `talk --help` for priorities and wait limits.
 

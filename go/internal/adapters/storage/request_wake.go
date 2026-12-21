@@ -207,7 +207,7 @@ func holdReleasedWake(r records, a core.RequestAttempt, p storedPolicy, cal dige
 	if err := recordIncomingDigestHold(r, input, *hold, now); err != nil {
 		return nil, err
 	}
-	if deadline != nil {
+	if deadline != nil && now >= *deadline {
 		return holdLowWake(r, a, cal, *deadline, now)
 	}
 	return &hold.until, nil
@@ -216,9 +216,6 @@ func holdReleasedWake(r records, a core.RequestAttempt, p storedPolicy, cal dige
 // The direct wake and Digest checklist compete in the same writer. A direct
 // wake may take only its own due, unsealed item under the idle receiving gates.
 func holdLowWake(r records, a core.RequestAttempt, cal digestCalendar, deadline, now uint64) (*uint64, error) {
-	if now < deadline {
-		return &deadline, nil
-	}
 	id := *a.Route.Recipient
 	identity, err := r.Identities().FindByID(id)
 	if err != nil || identity == nil {

@@ -56,8 +56,9 @@ the member itself is replaced once the settings record a setter, which the next
 tick writes. This policy attribution does not fill an unknown settings setter. Core separately lets a person, an identity marked with the reserved `user` metadata entry, through every hold whatever the owner.
 A revision conflict is an error, never permission to repeat the same write.
 
-Low incoming messages join a recipient turn or another eligible delivery.
-They do not advance ordinary interval, flush count or auto caps. When stats
+Only an active Digest policy can hold a low message. Without one, low
+follows normal delivery. Held low messages join a recipient turn or another
+eligible delivery. They do not advance ordinary interval, flush count or auto caps. When stats
 include `lowCount`, tick subtracts it from the held count and uses
 `oldestNonLowAtMs` for ordinary pacing. It also checks `lowDeadlineMs`, the
 earliest pending low deadline. A low deadline alone allows a flush without

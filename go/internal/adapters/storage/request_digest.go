@@ -64,8 +64,7 @@ func incomingDigestHold(r records, in core.PrepareRequest, cal digestCalendar, n
 		return nil, err
 	}
 	legacy, err := digestPolicy(r, identity.ID)
-	low := p.Priority == "low" && p.Mode == core.RequestDeliveryRequest
-	if err != nil || !low && (legacy == nil || legacy.UntilMs <= now) {
+	if err != nil || legacy == nil || legacy.UntilMs <= now {
 		return nil, err
 	}
 	person, err := digestIsUser(r, identity.ID)
@@ -82,9 +81,9 @@ func incomingDigestHold(r records, in core.PrepareRequest, cal digestCalendar, n
 	if err != nil || !recipient.canReportIdle() {
 		return nil, err
 	}
-	// A low message has its own deadline, independent of the ordinary
-	// lease, direct mode or owner bypass. Receiving is rechecked at claim.
-	if low {
+	// The policy's tick owns the deadline. Low uses its own wait even in
+	// direct mode or from the owner.
+	if p.Priority == "low" && p.Mode == core.RequestDeliveryRequest {
 		hold := digestArrival(recipient, now)
 		hold.until = now + p.LowMaxWaitMs
 		return &hold, nil

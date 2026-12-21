@@ -104,7 +104,8 @@ func (read *digestEligibilityReader) eligibility(r records, identity *core.Ident
 	}
 	// The ordinary due watermark is independent of a low message's deadline.
 	// Through remains a hard bound on the page the transport actually fitted.
-	if e.priorities && op == core.DigestOpportunityIdle && (e.selection == digestAll || e.selection == digestNoticesOrLow) && e.receiving.mode != core.OrchReceivingHold {
+	// Without a live policy, direct prompt-hook announcements are due now.
+	if active && e.priorities && op == core.DigestOpportunityIdle && (e.selection == digestAll || e.selection == digestNoticesOrLow) && e.receiving.mode != core.OrchReceivingHold {
 		e.idlePriority = true
 		if e.through < core.MaxJSSafeInteger {
 			e.pending += fmt.Sprintf(" AND (i.sequence<=%d OR (%s))", e.through, digestLow)

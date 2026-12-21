@@ -758,10 +758,8 @@ func (app application) talkWithInterrupt(ctx, interrupt context.Context, plan ta
 		return report.heldByDigest(*prepared.DigestUntilMs, recipient.ID, uint64(wallClock{}.NowMs()))
 	}
 	if plan.priority == "low" {
-		report.Status = "queued"
-		report.Notification = "not_attempted"
-		report.WaitingFor = "recipient_inbox_pull"
-		return report
+		// Unheld low uses normal delivery without waiting for a reply.
+		plan.detach = true
 	}
 	if binding != nil && !offline {
 		target := delivery.PasteTarget{
