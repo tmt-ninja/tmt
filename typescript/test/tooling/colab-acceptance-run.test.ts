@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vite-plus/test';
 
 const helper = new URL('../../scripts/colab-acceptance-run.mjs', import.meta.url).href;
 
-function runFixture(source: string, budgetMs = 3000, graceMs = 500) {
+async function runFixture(source: string, budgetMs = 3000, graceMs = 500) {
   const root = mkdtempSync(path.join(os.tmpdir(), 'tmt-acceptance-budget-'));
   try {
     const verdict = path.join(root, 'execution.json');
@@ -21,40 +21,49 @@ function runFixture(source: string, budgetMs = 3000, graceMs = 500) {
         verdictPath: ${JSON.stringify(verdict)}
       });
     `;
-    const child = spawnSync(process.execPath, ['--input-type=module', '-e', parent], {
-      encoding: 'utf8',
-      timeout: 15_000,
+    const child = spawn(process.execPath, ['--input-type=module', '-e', parent], {
+      stdio: ['ignore', 'pipe', 'pipe'],
     });
-    expect(child.error).toBeUndefined();
-    expect(child.signal).toBeNull();
+    let output = '';
+    child.stdout?.on('data', (chunk) => (output += String(chunk)));
+    child.stderr?.on('data', (chunk) => (output += String(chunk)));
+    const timer = setTimeout(() => child.kill('SIGKILL'), 15_000);
+    const [code, signal] = (await once(child, 'close').finally(() => clearTimeout(timer))) as [
+      number | null,
+      NodeJS.Signals | null,
+    ];
+    expect(signal).toBeNull();
     return {
-      code: child.status,
+      code,
       verdict: JSON.parse(readFileSync(verdict, 'utf8')),
       flushed: existsSync(flushed) ? readFileSync(flushed, 'utf8') : null,
-      output: child.stdout + child.stderr,
+      output,
     };
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 }
 
-describe('acceptance process owner', () => {
-  it('preserves normal success and ordinary failure without deadline attribution', () => {
-    expect(runFixture('process.exit(0)').verdict).toEqual({ state: 'completed', exitCode: 0 });
-    const failed = runFixture('process.exit(7)');
+describe.concurrent('acceptance process owner', () => {
+  it('preserves normal success and ordinary failure without deadline attribution', async () => {
+    expect((await runFixture('process.exit(0)')).verdict).toEqual({
+      state: 'completed',
+      exitCode: 0,
+    });
+    const failed = await runFixture('process.exit(7)');
     expect(failed.code).toBe(7);
     expect(failed.verdict).toEqual({ state: 'completed', exitCode: 7 });
   });
 
-  it('never launches a child after the absolute deadline', () => {
-    const result = runFixture("require('fs').writeFileSync(process.argv[1], 'launched')", -1);
+  it('never launches a child after the absolute deadline', async () => {
+    const result = await runFixture("require('fs').writeFileSync(process.argv[1], 'launched')", -1);
     expect(result.code).toBe(124);
     expect(result.flushed).toBeNull();
     expect(result.verdict).toEqual({ state: 'deadline', forced: false, launched: false });
   });
 
-  it('allows SIGINT to flush evidence but keeps a deadline failure even if the child exits zero', () => {
-    const result = runFixture(`
+  it('allows SIGINT to flush evidence but keeps a deadline failure even if the child exits zero', async () => {
+    const result = await runFixture(`
       process.on('SIGINT', () => {
         require('fs').writeFileSync(process.argv[1], 'flushed');
         process.exit(0);
@@ -66,8 +75,8 @@ describe('acceptance process owner', () => {
     expect(result.verdict).toEqual({ state: 'deadline', forced: false, launched: true });
   });
 
-  it('forwards a job signal through the same graceful path', () => {
-    const result = runFixture(`
+  it('forwards a job signal through the same graceful path', async () => {
+    const result = await runFixture(`
       process.on('SIGINT', () => {
         require('fs').writeFileSync(process.argv[1], 'signal-flushed');
         process.exit(0);
@@ -80,8 +89,8 @@ describe('acceptance process owner', () => {
     expect(result.verdict).toEqual({ state: 'interrupted', forced: false, launched: true });
   });
 
-  it('bounds a non-flushing child with SIGKILL of its owned group', () => {
-    const result = runFixture(`process.on('SIGINT', () => {}); setInterval(() => {}, 1000);`);
+  it('bounds a non-flushing child with SIGKILL of its owned group', async () => {
+    const result = await runFixture(`process.on('SIGINT', () => {}); setInterval(() => {}, 1000);`);
     expect(result.code).toBe(124);
     expect(result.verdict).toEqual({ state: 'deadline', forced: true, launched: true });
     expect(result.flushed).toBeNull();
@@ -93,7 +102,9 @@ describe('acceptance process owner', () => {
     });
     const exited = once(unrelated, 'exit');
     try {
-      const result = runFixture(`process.on('SIGINT', () => {}); setInterval(() => {}, 1000);`);
+      const result = await runFixture(
+        `process.on('SIGINT', () => {}); setInterval(() => {}, 1000);`
+      );
       expect(result.verdict.forced).toBe(true);
       expect(unrelated.pid).toBeDefined();
       expect(() => process.kill(unrelated.pid!, 0)).not.toThrow();
@@ -103,8 +114,8 @@ describe('acceptance process owner', () => {
     }
   });
 
-  it('keeps the grace bound when the group leader exits before its descendant', () => {
-    const result = runFixture(`
+  it('keeps the grace bound when the group leader exits before its descendant', async () => {
+    const result = await runFixture(`
       const child = require('child_process').spawn(process.execPath, ['-e',
         "process.on('SIGINT', () => {}); process.send('ready'); setInterval(() => {}, 1000);"
       ], { stdio: ['ignore', 'inherit', 'inherit', 'ipc'] });

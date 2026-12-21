@@ -1870,7 +1870,8 @@ else if(endpoint.includes('/actions/runs?')){
  const id=Number(endpoint.split('/')[5]),n=mode==='sampled-logs'?3:1;
  const jobs=Array.from({length:n+1},(_,i)=>({id:id*100+10+i,run_id:id,run_attempt:1,head_sha:sha,name:i?'Partition '+i:'Docker E2E',status:'completed',conclusion:'failure',completed_at:until,html_url:'https://github.com/pj-tmt/tmt/actions/runs/'+id+'/job/'+(id*100+10+i),steps:[{name:'Run tests',conclusion:'failure'}]}));
  return JSON.stringify({total_count:jobs.length,jobs});
-} else if(endpoint.includes('/actions/jobs/')&&endpoint.endsWith('/logs'))return 'test sampled_failure ... FAILED';
+} else if(/\\/actions\\/runs\\/\\d+$/.test(endpoint))return JSON.stringify(run(Number(endpoint.split('/').at(-1))));
+else if(endpoint.includes('/actions/jobs/')&&endpoint.endsWith('/logs'))return 'test sampled_failure ... FAILED';
 else if(endpoint.includes('/issues?state=closed'))return JSON.stringify(mode==='hydration-budget'?Array.from({length:30},(_,i)=>({id:1000+i,number:1000+i,node_id:'PR_'+(1000+i),updated_at:until,pull_request:{url:'https://api.github.com/repos/pj-tmt/tmt/pulls/'+(1000+i)}})):[]);
 else if(endpoint.includes('/pulls?')){
  const q=new URL('https://api.github.com/'+endpoint).searchParams, page=Number(q.get('page'));
@@ -1887,8 +1888,8 @@ else if(endpoint.includes('/pulls?')){
 if (require.main === module) {
   process.stdout.write(reply(process.argv.slice(2)));
 } else {
-  // The budget cases exercise the real CLI and all 80 requests. Serve the same
-  // fixture at its process boundary without starting a shell or Node per page.
+  // All volume cases exercise the real CLI and serve the same fixture at its
+  // process boundary without starting a shell or Node per page.
   const child = require('node:child_process');
   child.spawnSync = (program, args) => {
     if (program !== 'gh' || args[0] !== 'api') throw Error('Unexpected fixture command: ' + program);
@@ -1897,42 +1898,6 @@ if (require.main === module) {
   require('node:module').syncBuiltinESMExports();
 }
 `
-    );
-    writeExecutable(
-      path.join(volumeTools, 'gh'),
-      `#!/bin/sh
-fixture="\${VOLUME_FIXTURE_ROOT:?}"
-for arg do
-  case "$arg" in
-    */actions/runs/*/attempts/1/jobs?*)
-      id=\${arg#*/actions/runs/}
-      id=\${id%%/*}
-      if [ -f "$fixture/jobs-$id.json" ]; then exec cat "$fixture/jobs-$id.json"; fi
-      ;;
-    *InfraTickQueue*)
-      printf '%s\n' '{"data":{"repository":{"mergeQueue":{"entries":{"totalCount":0,"pageInfo":{"hasNextPage":false},"nodes":[]}}}}}'
-      exit 0 ;;
-    repos/${options.repository})
-      printf '%s\n' '{"permissions":{"push":true}}'
-      exit 0 ;;
-    repos/${options.repository}/releases\\?*)
-      printf 'HTTP/2 200 OK\r\n\r\n[]'
-      exit 0 ;;
-    */actions/jobs/*/logs)
-      printf '%s\n' 'test sampled_failure ... FAILED'
-      exit 0 ;;
-    repos/pj-tmt/tmt/actions/runs/*)
-      id=\${arg#repos/pj-tmt/tmt/actions/runs/}
-      case "$id" in
-        ''|*[!0-9]*) ;;
-        *) exec cat "$fixture/run-$id.json" ;;
-      esac
-      ;;
-  esac
-done
-exec "$TICK_FIXTURE_NODE" "$VOLUME_FIXTURE_TOOLS/gh-fixture.cjs" "$@"
-`,
-      0o700
     );
   });
   afterAll(() => rmSync(volumeTools, { recursive: true, force: true }));
@@ -1988,35 +1953,13 @@ exec "$TICK_FIXTURE_NODE" "$VOLUME_FIXTURE_TOOLS/gh-fixture.cjs" "$@"
         pull_requests: [{ number: i + 1 }],
       })
     );
-    // The external fake CLI reads static pages from disk. Budget cases serve them in memory.
-    if (!jobBudget) {
-      for (const row of runs)
-        writeFileSync(path.join(directory, `run-${row.id}.json`), `${JSON.stringify(row)}\n`);
-      for (const row of runs) {
-        // Static job pages exercise the real budget/cache without a Node startup per GET.
-        const jobs = Array.from({ length: mode === 'sampled-logs' ? 4 : 2 }, (_, i) => ({
-          id: row.id * 100 + 10 + i,
-          run_id: row.id,
-          run_attempt: 1,
-          head_sha: SHA,
-          name: i ? 'Partition ' + i : 'Docker E2E',
-          status: 'completed',
-          conclusion: 'failure',
-          completed_at: targetUntil,
-          html_url: `https://github.com/${options.repository}/actions/runs/${row.id}/job/${row.id * 100 + 10 + i}`,
-          steps: [{ name: 'Run tests', conclusion: 'failure' }],
-        }));
-        writeFileSync(
-          path.join(directory, `jobs-${row.id}.json`),
-          JSON.stringify({ total_count: jobs.length, jobs })
-        );
-      }
-    }
+    // All volume cases exercise the real CLI and serve the same fixture at its
+    // process boundary without starting a shell or Node per API page.
+    // The earlier 'Infra summary CLI artifacts and cursor' suite exercises the external gh binary.
     writeFileSync(
       path.join(directory, 'fixture.json'),
       JSON.stringify({ sha: SHA, until: targetUntil, failedCount, runs })
     );
-    symlinkSync(path.join(volumeTools, 'gh'), path.join(directory, 'gh'));
     return {
       directory,
       cursor,
@@ -2024,7 +1967,8 @@ exec "$TICK_FIXTURE_NODE" "$VOLUME_FIXTURE_TOOLS/gh-fixture.cjs" "$@"
         spawnSync(
           process.execPath,
           [
-            ...(jobBudget ? ['--require', path.join(volumeTools, 'gh-fixture.cjs')] : []),
+            '--require',
+            path.join(volumeTools, 'gh-fixture.cjs'),
             ...(mode === 'clock-budget' || mode.startsWith('live-') ? ['--import', clockHook] : []),
             fileURLToPath(new URL('../../scripts/infra-tick-summary.mjs', import.meta.url)),
             '--repo',

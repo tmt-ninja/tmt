@@ -30,10 +30,27 @@ let server: Server;
 let url: string;
 /** What the fake judge answers next, and what it received. */
 let answer: (request: IncomingMessage, response: ServerResponse) => void;
+const routes = new Map<string, (request: IncomingMessage, response: ServerResponse) => void>();
 let received: {
   headers: IncomingMessage['headers'];
   body: Record<string, unknown>;
 }[] = [];
+
+/** Bounded concurrency for independent hook-subprocess checks inside a single test. */
+async function runBatch<T>(
+  items: readonly T[],
+  fn: (item: T) => Promise<void>,
+  limit = 4
+): Promise<void> {
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const index = next++;
+      await fn(items[index]!);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+}
 
 beforeAll(async () => {
   root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'codex-wait-guard-')));
@@ -57,6 +74,11 @@ exit 1
     let text = '';
     request.on('data', (chunk) => (text += chunk));
     request.on('end', () => {
+      const route = request.url ? routes.get(request.url) : undefined;
+      if (route) {
+        route(request, response);
+        return;
+      }
       received.push({ headers: request.headers, body: JSON.parse(text) });
       answer(request, response);
     });
@@ -299,10 +321,10 @@ describe('scripts/hooks/codex-wait-guard.mjs', () => {
       bash("cat > notes.md <<'EOF'\nWaiting on CI: sleep 60 until green.\nEOF"),
       bash("cat <<'NOTES' >> state/notes.md\nline\nNOTES\n"),
     ];
-    for (const payload of allowed) {
+    await runBatch(allowed, async (payload) => {
       const result = await c.guard(payload);
       expect(result.stdout, JSON.stringify(payload)).toBe('');
-    }
+    });
     expect(received).toEqual([]);
     const lines = c.lines();
     expect(lines).toHaveLength(allowed.length);
@@ -329,7 +351,10 @@ describe('scripts/hooks/codex-wait-guard.mjs', () => {
       { tool_name: 'functions.wait', tool_input: { cell_id: '1' } },
       { tool_name: 'wait_agent', tool_input: { timeout_ms: 600000 } },
     ];
-    for (const payload of nearMisses) await c.guard(payload);
+    await runBatch(nearMisses.slice(0, -1), async (payload) => {
+      await c.guard(payload);
+    });
+    await c.guard(nearMisses.at(-1)!);
     expect(received).toHaveLength(nearMisses.length);
     // Another tool is judged by its input.
     expect(sent(nearMisses.length - 1)).toEqual({
@@ -339,7 +364,9 @@ describe('scripts/hooks/codex-wait-guard.mjs', () => {
     // Outside the allowlist, a command with no wait primitive still skips the model.
     received = [];
     const noWait = ['git log && gh pr checks 1', 'cat', 'git push', 'sed -i s/a/b/ file', 'gh api'];
-    for (const command of noWait) await c.guard(bash(command));
+    await runBatch(noWait, async (command) => {
+      await c.guard(bash(command));
+    });
     expect(received).toEqual([]);
     for (const line of c.lines().slice(-noWait.length)) {
       expect(line).toMatchObject({ verdict: 'skip', reason: 'no-wait' });
@@ -368,10 +395,10 @@ describe('scripts/hooks/codex-wait-guard.mjs', () => {
       'PATH=/opt/node/bin:$PATH scripts/ci-wake.sh 6512 --identity infra-1 --until merged --foreground',
       'PATH=/opt/node/bin:${PATH} sh scripts/ci-wake.sh 6028 --identity infra-1 --foreground',
     ];
-    for (const command of starts) {
+    await runBatch(starts, async (command) => {
       const result = await c.guard(bash(command));
       expect(result.stdout, command).toBe('');
-    }
+    });
     expect(received).toEqual([]);
     for (const line of c.lines()) {
       expect(line).toMatchObject({ verdict: 'skip', reason: 'ci-wake' });
@@ -391,7 +418,10 @@ describe('scripts/hooks/codex-wait-guard.mjs', () => {
       'PATH="/opt/node bin:$PATH" scripts/ci-wake.sh 6028 --identity infra-1',
       'BASH_ENV=/tmp/wait.sh sh scripts/ci-wake.sh 6028 --identity infra-1',
     ];
-    for (const command of judged) await c.guard(bash(command));
+    await c.guard(bash(judged[0]!));
+    await runBatch(judged.slice(1), async (command) => {
+      await c.guard(bash(command));
+    });
     expect(received).toHaveLength(judged.length);
     // The policy names the waker as the allowed way to wait.
     expect(received[0].body.system).toContain(
@@ -418,9 +448,12 @@ describe('scripts/hooks/codex-wait-guard.mjs', () => {
       'sh scripts/ci-wake.sh 6089 > "${HOME}/x.log"',
       'sh scripts/ci-wake.sh 6089 > "${HOME}/x.log" &',
     ];
-    for (const command of expanding) {
+    const beforeExpanding = c.lines().length;
+    await runBatch(expanding, async (command) => {
       await c.guard(bash(command));
-      expect(c.lines().at(-1).reason, command).not.toBe('ci-wake');
+    });
+    for (const line of c.lines().slice(beforeExpanding)) {
+      expect(line.reason).not.toBe('ci-wake');
     }
     expect(received).toHaveLength(judged.length + expanding.length);
   });
@@ -503,7 +536,9 @@ describe('scripts/hooks/codex-wait-guard.mjs', () => {
       "python3 - <<'PY'\nexec(\n'''import time\ntime.sleep(5)''')\nPY",
       'python3 - <<\'PY\'\nimport os\nos.system("echo #; sleep 5")\nPY',
     ];
-    for (const command of judged) await c.guard({ ...bash(command), cwd: repo }, {}, hook);
+    await runBatch(judged, async (command) => {
+      await c.guard({ ...bash(command), cwd: repo }, {}, hook);
+    });
     expect(received).toHaveLength(judged.length);
     // The judge writes its reason before its verdict, and the policy allows the waker beside
     // commands that do not wait.
@@ -534,10 +569,10 @@ describe('scripts/hooks/codex-wait-guard.mjs', () => {
       'cargo +stable test --offline --locked -p tmt-cli --test architecture',
       'node --test scripts/hooks/test.mjs',
     ];
-    for (const command of runs) {
+    await runBatch(runs, async (command) => {
       const result = await c.guard(bash(command));
       expect(result.stdout, command).toBe('');
-    }
+    });
     expect(received).toEqual([]);
     const lines = c.lines();
     expect(lines).toHaveLength(runs.length);
@@ -555,7 +590,9 @@ describe('scripts/hooks/codex-wait-guard.mjs', () => {
       'sleep 60 test',
       'pnpm test $(sleep 9)',
     ];
-    for (const command of judged) await c.guard(bash(command));
+    await runBatch(judged, async (command) => {
+      await c.guard(bash(command));
+    });
     expect(received).toHaveLength(judged.length);
     for (const line of c.lines().slice(runs.length)) expect(line.verdict).toBe('allow');
     received = [];
@@ -566,7 +603,9 @@ describe('scripts/hooks/codex-wait-guard.mjs', () => {
       'node scripts/test.mjs',
       'pnpm exec tsx sleep.ts test',
     ];
-    for (const command of noWait) await c.guard(bash(command));
+    await runBatch(noWait, async (command) => {
+      await c.guard(bash(command));
+    });
     expect(received).toEqual([]);
     for (const line of c.lines().slice(-noWait.length)) {
       expect(line).toMatchObject({ verdict: 'skip', reason: 'no-wait' });
@@ -833,30 +872,43 @@ describe('scripts/hooks/codex-wait-guard.mjs', () => {
       ['network', verdict('deny'), { TMT_WAIT_GUARD_URL: 'http://127.0.0.1:9/v1/messages' }],
       ['timeout', () => {}, {}],
     ];
-    for (const [reason, respond, environment] of cases) {
+    // Run the 3.5 s timeout case alongside the fast fail-open cases on isolated server routes.
+    const indexed = cases.map((entry, index) => ({ entry, index }));
+    const ordered = [indexed.at(-1)!, ...indexed.slice(0, -1)];
+    await runBatch(ordered, async ({ entry: [reason, respond, environment], index }) => {
       const c = newCase();
       if (environment.NO_TOKEN) rmSync(path.join(c.dir, 'ant-token'));
-      answer = respond;
-      const result = await c.guard(
-        bash('while true; do gh run view 1; sleep 30; done'),
-        environment
-      );
-      expect(result.stdout, reason).toBe('');
-      const [line] = c.lines();
-      expect(line, reason).toMatchObject({ verdict: 'fail_open', reason });
-      if (['max_tokens', 'refusal', 'bad verdict'].includes(reason)) {
-        expect(line, reason).toMatchObject({
-          inputTokens: 300,
-          outputTokens: 1024,
+      const routePath = `/fail-open-${index}/v1/messages`;
+      let hits = 0;
+      routes.set(routePath, (req, res) => {
+        hits += 1;
+        respond(req, res);
+      });
+      const routeUrl = url.replace('/v1/messages', routePath);
+      try {
+        const result = await c.guard(bash('while true; do gh run view 1; sleep 30; done'), {
+          TMT_WAIT_GUARD_URL: routeUrl,
+          ...environment,
         });
+        expect(result.stdout, reason).toBe('');
+        const [line] = c.lines();
+        expect(line, reason).toMatchObject({ verdict: 'fail_open', reason });
+        if (['max_tokens', 'refusal', 'bad verdict'].includes(reason)) {
+          expect(line, reason).toMatchObject({
+            inputTokens: 300,
+            outputTokens: 1024,
+          });
+        }
+        if (reason === 'no token') {
+          expect(hits).toBe(0);
+          expect(c.logText()).not.toContain('stderr-that-must-not-be-logged');
+        }
+        // The judge's budget is 3.5 s; the seat lookup runs alongside it.
+        expect(result.ms, reason).toBeLessThan(4_800);
+      } finally {
+        routes.delete(routePath);
       }
-      if (reason === 'no token') {
-        expect(received).toEqual([]);
-        expect(c.logText()).not.toContain('stderr-that-must-not-be-logged');
-      }
-      // The judge's budget is 3.5 s; the seat lookup runs alongside it.
-      expect(result.ms, reason).toBeLessThan(4_800);
-    }
+    });
   });
 
   it('never sends the token to a judge override off loopback', async () => {
