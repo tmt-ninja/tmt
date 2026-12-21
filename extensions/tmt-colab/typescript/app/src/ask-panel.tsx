@@ -140,7 +140,10 @@ export function AskPanel({
       active.current = false;
     };
   }, []);
+  // A new binding drops the old one's actions. Mounting has none to drop: resetting then drew every
+  // turn of a mounted batch twice (#8489).
   useEffect(() => {
+    if (currentBinding.current === binding) return;
     currentBinding.current = binding;
     busy.current.clear();
     setPending(new Set());
@@ -473,6 +476,97 @@ export function AskPanel({
   });
   // Ask again replaces the previous operation for its recipient (#5911).
   const current = turns.filter((turn) => latest.get(recipientKey(turn.record)) === turn.record);
+  // One list, so the person's message keeps its element (key `user`) when a record arrives.
+  const exchanges =
+    renderUser && turns.length === 0
+      ? [
+          // The same child positions as an exchange with records: day heading, message, reply.
+          <div className="conversation-exchange" key="user">
+            {null}
+            {renderUser(undefined, undefined)}
+            {null}
+          </div>,
+        ]
+      : turns.map(({ record, status, delivery, pendingActions, reply, chatPending }, index) => {
+          return (
+            <div
+              className="conversation-exchange"
+              data-testid="ask-entry"
+              data-operation-id={record.operationId}
+              data-ledger-state={record.state}
+              data-writer={record.writer}
+              tabIndex={-1}
+              key={renderUser && index === 0 ? 'user' : `${record.writer}:${record.operationId}`}
+              aria-label={`${text.ask} ${record.operationId}`}
+            >
+              {dayHeadings?.[index]}
+              {renderUser ? (
+                index === 0 &&
+                renderUser(
+                  current.some((turn) => turn.status) ? (
+                    <>
+                      {current.map((turn) =>
+                        turn.status ? (
+                          <span key={recipientKey(turn.record)}>{turn.status}</span>
+                        ) : null,
+                      )}
+                    </>
+                  ) : undefined,
+                  current.some((turn) => turn.delivery) ? (
+                    <>
+                      {current.map(
+                        (turn) =>
+                          turn.delivery && (
+                            <div key={recipientKey(turn.record)}>{turn.delivery}</div>
+                          ),
+                      )}
+                    </>
+                  ) : undefined,
+                  current.some((turn) => turn.pendingActions) ? (
+                    <>
+                      {current.map(
+                        (turn) =>
+                          turn.pendingActions && (
+                            <span key={recipientKey(turn.record)}>{turn.pendingActions}</span>
+                          ),
+                      )}
+                    </>
+                  ) : undefined,
+                )
+              ) : (
+                <ConversationTurn
+                  role="user"
+                  writer={record.writer}
+                  author={record.deviceName || text.commentDevice}
+                  at={record.issuedAt}
+                  authorTitle={record.writer}
+                  status={status}
+                  actions={pendingActions}
+                  delivery={delivery}
+                >
+                  <MarkdownText value={record.message} names={[record.agentName]} />
+                </ConversationTurn>
+              )}
+              {reply ||
+                (chatPending &&
+                  slots.has(conversationRecordKey('reply', record.writer, record.operationId)) && (
+                    <ChatAgentPlaceholder
+                      record={record}
+                      name={record.agentName}
+                      recipient={recipientId(record)}
+                      state={
+                        record.state === 'held' || record.state === 'dispatching'
+                          ? record.state
+                          : 'accepted'
+                      }
+                    />
+                  ))}
+            </div>
+          );
+        });
+  // A person's message is one exchange in its conversation, not a region of its own: Chat draws a
+  // thousand of them, and a wrapper per turn was an element and an "Asks" landmark each (#8489).
+  if (renderUser) return <>{exchanges}</>;
   return (
     <section className="ask-panel" aria-label={text.asks} data-testid="ask-panel">
       {!inline && (
@@ -482,95 +576,7 @@ export function AskPanel({
         </>
       )}
       {!inline && records.length === 0 && <p>{text.askEmpty}</p>}
-      {/* One list, so the person's message keeps its element (key `user`) when a record arrives. */}
-      {renderUser && turns.length === 0
-        ? [
-            // The same child positions as an exchange with records: day heading, message, reply.
-            <div className="conversation-exchange" key="user">
-              {null}
-              {renderUser(undefined, undefined)}
-              {null}
-            </div>,
-          ]
-        : turns.map(({ record, status, delivery, pendingActions, reply, chatPending }, index) => {
-            return (
-              <div
-                className="conversation-exchange"
-                data-testid="ask-entry"
-                data-operation-id={record.operationId}
-                data-ledger-state={record.state}
-                data-writer={record.writer}
-                tabIndex={-1}
-                key={renderUser && index === 0 ? 'user' : `${record.writer}:${record.operationId}`}
-                aria-label={`${text.ask} ${record.operationId}`}
-              >
-                {dayHeadings?.[index]}
-                {renderUser ? (
-                  index === 0 &&
-                  renderUser(
-                    current.some((turn) => turn.status) ? (
-                      <>
-                        {current.map((turn) =>
-                          turn.status ? (
-                            <span key={recipientKey(turn.record)}>{turn.status}</span>
-                          ) : null,
-                        )}
-                      </>
-                    ) : undefined,
-                    current.some((turn) => turn.delivery) ? (
-                      <>
-                        {current.map(
-                          (turn) =>
-                            turn.delivery && (
-                              <div key={recipientKey(turn.record)}>{turn.delivery}</div>
-                            ),
-                        )}
-                      </>
-                    ) : undefined,
-                    current.some((turn) => turn.pendingActions) ? (
-                      <>
-                        {current.map(
-                          (turn) =>
-                            turn.pendingActions && (
-                              <span key={recipientKey(turn.record)}>{turn.pendingActions}</span>
-                            ),
-                        )}
-                      </>
-                    ) : undefined,
-                  )
-                ) : (
-                  <ConversationTurn
-                    role="user"
-                    writer={record.writer}
-                    author={record.deviceName || text.commentDevice}
-                    at={record.issuedAt}
-                    authorTitle={record.writer}
-                    status={status}
-                    actions={pendingActions}
-                    delivery={delivery}
-                  >
-                    <MarkdownText value={record.message} names={[record.agentName]} />
-                  </ConversationTurn>
-                )}
-                {reply ||
-                  (chatPending &&
-                    slots.has(
-                      conversationRecordKey('reply', record.writer, record.operationId),
-                    ) && (
-                      <ChatAgentPlaceholder
-                        record={record}
-                        name={record.agentName}
-                        recipient={recipientId(record)}
-                        state={
-                          record.state === 'held' || record.state === 'dispatching'
-                            ? record.state
-                            : 'accepted'
-                        }
-                      />
-                    ))}
-              </div>
-            );
-          })}
+      {exchanges}
     </section>
   );
 }

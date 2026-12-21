@@ -47,8 +47,13 @@ export function ConversationTurn({
   const chat = useContext(ConversationPresentation) === 'chat';
   const ownWriter = useContext(ConversationOwnWriter);
   const own = role === 'user' && (!writer || !ownWriter || writer === ownWriter);
-  const [now, setNow] = useState(0);
-  useEffect(() => setNow(Date.now()), [at]);
+  // The clock is read as the turn mounts, so a mounted batch of older turns draws once rather than
+  // again after an effect (#8489). A turn whose time changes reads it again.
+  const [clock, setClock] = useState(() => ({ at, now: Date.now() }));
+  useEffect(() => {
+    if (clock.at !== at) setClock({ at, now: Date.now() });
+  }, [at, clock.at]);
+  const now = clock.now;
   const dateTime = new Date(at).toISOString();
   const time = compactRelativeTime(at, now);
   // Chat draws each turn as the shared chat bubble (#7026); the person's own turns carry their

@@ -259,10 +259,12 @@ Chat follows the same model with its one composer: the panel stays mounted while
 closes during a send (×, Escape or another panel) and the send keeps running. The composer
 reports whether it holds a failed row (`onUnsent`), and the page lists a closed Chat's failed
 send in the same alert row, whose Open reopens Chat on that row.
-Chat's history mounts its newest `CHAT_TURN_BATCH` (200) turns; `ConversationWindow`'s `earlier`
+Chat's history mounts its newest `CHAT_TURN_BATCH` (50) turns; `ConversationWindow`'s `earlier`
 mounts the next batch as the reader nears the top (or a notification names an unmounted reply) and
 keeps the distance to the end across that commit. Mounted turns stay; every turn's ID still counts,
-so a batch is never taken for new messages. Turns are fully laid out: `content-visibility: auto`
+so a batch is never taken for new messages. A batch draws only its own turns: a turn's element is
+made once per thread and comment and kept across batches, and the context every turn reads (reply
+slots) keeps its identity while unchanged. A turn draws no Asks region and no empty delivery row. Turns are fully laid out: `content-visibility: auto`
 changed their heights as they neared the view, which moved Chat off its end on open and the reader
 off their turn when a batch mounted.
 The 64-entry paint cap prioritizes failed then oldest windows without dropping any composer or

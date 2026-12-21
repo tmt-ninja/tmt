@@ -268,10 +268,13 @@ export function DiscussionComment({
       }
       status={status}
       delivery={
-        <>
-          {!busy && delivery}
-          {error && <p role="alert">{text.commentFailed}</p>}
-        </>
+        // A turn with nothing to say about its delivery draws no delivery row (#8489).
+        ((!busy && delivery) || error) && (
+          <>
+            {!busy && delivery}
+            {error && <p role="alert">{text.commentFailed}</p>}
+          </>
+        )
       }
     >
       {comment.deleted ? (
@@ -410,6 +413,12 @@ export function CommentExchange({
           },
         }
       : undefined;
+  // Only this device's own sends can fail here, so another writer's turn holds no failure slot.
+  const sendFailures = !readOnly &&
+    !comment.deleted &&
+    isOwnDiscussionWriter(comment.ref.writer, binding?.deviceId) && (
+      <ChatSendFailures message={comment.ref} binding={ask} blocked={blocked} />
+    );
   const user = (status?: ReactNode, delivery?: ReactNode, deliveryActions?: ReactNode) => (
     <DiscussionComment
       readOnly={readOnly}
@@ -422,12 +431,12 @@ export function CommentExchange({
       answerText={answerText}
       status={status}
       delivery={
-        <>
-          {delivery}
-          {!readOnly && !comment.deleted && (
-            <ChatSendFailures message={comment.ref} binding={ask} blocked={blocked} />
-          )}
-        </>
+        (delivery || sendFailures) && (
+          <>
+            {delivery}
+            {sendFailures}
+          </>
+        )
       }
       deliveryActions={deliveryActions}
     />

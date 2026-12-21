@@ -1329,7 +1329,8 @@ result:async()=>({state:'replied',requestId:'${requestId}',message:${JSON.string
   await expect(
     page.getByTestId('ask-entry').locator('[data-turn-role="agent"] .tmt-chat-bubble-meta'),
   ).toContainText('Wire agent');
-  await expect(page.getByTestId('ask-panel').locator('script')).toHaveCount(0);
+  // A Chat turn has no Asks region of its own (#8489): the whole Chat holds no script.
+  await expect(page.getByTestId('chat-panel').locator('script')).toHaveCount(0);
   await expect(heading).toHaveText('Live fixture');
   await f.settled();
   expect(f.entries.map((row) => row.seq)).toEqual(['1', '2', '3', '4', '5', '6']);
