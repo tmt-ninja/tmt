@@ -13,7 +13,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { describe, expect, it } from 'vite-plus/test';
+import { describe, expect, it, type ExpectStatic } from 'vite-plus/test';
 import * as tar from 'tar';
 import { runCli, withSandbox, type Sandbox } from '../support/cli-process.js';
 
@@ -338,15 +338,15 @@ async function runBootstrap(
   };
 }
 
-function expectCleanStage(stage: string): void {
+function expectCleanStage(expect: ExpectStatic, stage: string): void {
   expect(readdirSync(stage)).toEqual([]);
 }
 
-describe('native curl bootstrap', () => {
-  it.each(['path-missing', 'setup-failure'] as const)(
+describe.concurrent('native curl bootstrap', () => {
+  it.for(['path-missing', 'setup-failure'] as const)(
     'captures isolated terminal and piped %s output',
     { timeout: 30_000 },
-    async (scenario) => {
+    async (scenario, { expect }) => {
       for (const terminal of [false, true]) {
         await withSandbox(async (sandbox) => {
           const fixture = await createFixture(sandbox);
@@ -365,7 +365,7 @@ describe('native curl bootstrap', () => {
           });
           expect(run.result.status).toBe(scenario === 'setup-failure' && !terminal ? 1 : 0);
           expect(existsSync(path.join(prefix, 'bin', 'tmt'))).toBe(true);
-          expectCleanStage(run.stage);
+          expectCleanStage(expect, run.stage);
           const plain = (run.result.stdout + run.result.stderr)
             .replace(/\x1b\[[0-9;]*m/g, '')
             .replaceAll('\r', '');
@@ -403,7 +403,7 @@ describe('native curl bootstrap', () => {
     }
   );
 
-  it.each([
+  it.for([
     { name: 'piped', terminal: false, ci: '', noColor: undefined, progress: false, color: false },
     { name: 'terminal', terminal: true, ci: '', noColor: undefined, progress: true, color: true },
     {
@@ -416,48 +416,57 @@ describe('native curl bootstrap', () => {
     },
     { name: 'NO_COLOR', terminal: true, ci: '', noColor: '1', progress: true, color: false },
     { name: 'empty NO_COLOR', terminal: true, ci: '', noColor: '', progress: true, color: false },
-  ])('gates archive progress and colour for $name', { timeout: 20_000 }, async (mode) => {
-    await withSandbox(async (sandbox) => {
-      const fixture = await createFixture(sandbox);
-      const script = await generateNativeBootstrap(fixture.manifest, path.dirname(fixture.archive));
-      const run = await runBootstrap(sandbox, script, fixture, ['--no-skill'], {
-        ...mode,
-        systemPath:
-          mode.name === 'terminal'
-            ? `${path.join(sandbox.home, '.local', 'bin')}:/usr/bin:/bin:/usr/sbin:/sbin`
-            : undefined,
+  ])(
+    'gates archive progress and colour for $name',
+    { timeout: 20_000 },
+    async (mode, { expect }) => {
+      await withSandbox(async (sandbox) => {
+        const fixture = await createFixture(sandbox);
+        const script = await generateNativeBootstrap(
+          fixture.manifest,
+          path.dirname(fixture.archive)
+        );
+        const run = await runBootstrap(sandbox, script, fixture, ['--no-skill'], {
+          ...mode,
+          systemPath:
+            mode.name === 'terminal'
+              ? `${path.join(sandbox.home, '.local', 'bin')}:/usr/bin:/bin:/usr/sbin:/sbin`
+              : undefined,
+        });
+        expect(run.result.status).toBe(0);
+        const output = run.result.stdout + run.result.stderr;
+        expect(output.includes('Downloading tmt ')).toBe(mode.progress);
+        expect(run.curlArgs.split('\n').filter((arg) => arg === '--progress-bar')).toHaveLength(
+          mode.progress ? 1 : 0
+        );
+        expect(run.curlArgs.split('\n').filter((arg) => arg === '--silent')).toHaveLength(
+          mode.progress ? 3 : 4
+        );
+        expect(readFileSync(run.curlLog, 'utf8').trim().split('\n')).toHaveLength(4);
+        expect(output.includes('\x1b[')).toBe(mode.color);
+        const plain = output.replace(/\x1b\[[0-9;]*m/g, '').replaceAll('\r', '');
+        expect(plain).toContain(`Install tmt ${fixture.version} (`);
+        expect(plain).toContain('✓ Downloaded and verified archive');
+        expect(plain).toContain(`✓ Installed tmt ${fixture.version} at `);
+        expect(plain).not.toContain('{"installed":true}');
+        if (mode.name === 'terminal') {
+          expect(run.result.stdout).toContain('\x1b[2m');
+          expect(plain).not.toContain('! ');
+        }
+        expect(plain.split('Next:\n')[1].trim().split('\n').length).toBeLessThanOrEqual(3);
+        if (mode.progress)
+          expect(plain).toMatch(
+            /Downloading tmt .* \((macOS|Linux) (arm64|x64), [\d.]+ (B|kB|MB)\)/
+          );
+        expectCleanStage(expect, run.stage);
       });
-      expect(run.result.status).toBe(0);
-      const output = run.result.stdout + run.result.stderr;
-      expect(output.includes('Downloading tmt ')).toBe(mode.progress);
-      expect(run.curlArgs.split('\n').filter((arg) => arg === '--progress-bar')).toHaveLength(
-        mode.progress ? 1 : 0
-      );
-      expect(run.curlArgs.split('\n').filter((arg) => arg === '--silent')).toHaveLength(
-        mode.progress ? 3 : 4
-      );
-      expect(readFileSync(run.curlLog, 'utf8').trim().split('\n')).toHaveLength(4);
-      expect(output.includes('\x1b[')).toBe(mode.color);
-      const plain = output.replace(/\x1b\[[0-9;]*m/g, '').replaceAll('\r', '');
-      expect(plain).toContain(`Install tmt ${fixture.version} (`);
-      expect(plain).toContain('✓ Downloaded and verified archive');
-      expect(plain).toContain(`✓ Installed tmt ${fixture.version} at `);
-      expect(plain).not.toContain('{"installed":true}');
-      if (mode.name === 'terminal') {
-        expect(run.result.stdout).toContain('\x1b[2m');
-        expect(plain).not.toContain('! ');
-      }
-      expect(plain.split('Next:\n')[1].trim().split('\n').length).toBeLessThanOrEqual(3);
-      if (mode.progress)
-        expect(plain).toMatch(/Downloading tmt .* \((macOS|Linux) (arm64|x64), [\d.]+ (B|kB|MB)\)/);
-      expectCleanStage(run.stage);
-    });
-  });
+    }
+  );
 
-  it.each([true, false])(
+  it.for([true, false])(
     'tests stderr independently of stdout, with piped script stdin (stdout piped=%s)',
     { timeout: 20_000 },
-    async (pipeStdout) => {
+    async (pipeStdout, { expect }) => {
       await withSandbox(async (sandbox) => {
         const fixture = await createFixture(sandbox);
         const script = await generateNativeBootstrap(
@@ -479,7 +488,7 @@ describe('native curl bootstrap', () => {
           expect(run.terminalOutput).not.toContain('Downloading tmt ');
           expect(run.result.stderr).not.toContain('\x1b[');
         }
-        expectCleanStage(run.stage);
+        expectCleanStage(expect, run.stage);
       });
     }
   );
@@ -487,7 +496,7 @@ describe('native curl bootstrap', () => {
   it(
     'keeps the download label when display size is unavailable without probing another endpoint',
     { timeout: 20_000 },
-    async () => {
+    async ({ expect }) => {
       await withSandbox(async (sandbox) => {
         const fixture = await createFixture(sandbox);
         const original = await generateNativeBootstrap(
@@ -501,12 +510,14 @@ describe('native curl bootstrap', () => {
         expect(run.result.status).toBe(0);
         expect(run.result.stdout).toMatch(/Downloading tmt .* \((macOS|Linux) (arm64|x64)\)/);
         expect(readFileSync(run.curlLog, 'utf8').trim().split('\n')).toHaveLength(4);
-        expectCleanStage(run.stage);
+        expectCleanStage(expect, run.stage);
       });
     }
   );
 
-  it('quotes apostrophes and shell metacharacters in required Next commands, ahead of optional hints', async () => {
+  it('quotes apostrophes and shell metacharacters in required Next commands, ahead of optional hints', async ({
+    expect,
+  }) => {
     await withSandbox(async (sandbox) => {
       const fixture = await createFixture(sandbox);
       const script = await generateNativeBootstrap(fixture.manifest, path.dirname(fixture.archive));
@@ -530,11 +541,13 @@ describe('native curl bootstrap', () => {
       ]);
       expect(check.status).toBe(0);
       expect(check.stdout).toBe(`${prefix}/bin:${sandbox.env.PATH}`);
-      expectCleanStage(run.stage);
+      expectCleanStage(expect, run.stage);
     });
   });
 
-  it('reports the captured Installed outcome with version/path and no trailing period', async () => {
+  it('reports the captured Installed outcome with version/path and no trailing period', async ({
+    expect,
+  }) => {
     await withSandbox(async (sandbox) => {
       const fixture = await createFixture(sandbox);
       const script = await generateNativeBootstrap(fixture.manifest, path.dirname(fixture.archive));
@@ -544,11 +557,13 @@ describe('native curl bootstrap', () => {
         `✓ Installed tmt ${fixture.version} at ${run.prefix}/bin/tmt`
       );
       expect(run.result.stdout).not.toContain('already current');
-      expectCleanStage(run.stage);
+      expectCleanStage(expect, run.stage);
     });
   });
 
-  it('reports the captured Current outcome as already current with no trailing period', async () => {
+  it('reports the captured Current outcome as already current with no trailing period', async ({
+    expect,
+  }) => {
     await withSandbox(async (sandbox) => {
       const fixture = await createFixture(sandbox);
       const script = await generateNativeBootstrap(fixture.manifest, path.dirname(fixture.archive));
@@ -560,13 +575,13 @@ describe('native curl bootstrap', () => {
         `✓ tmt ${fixture.version} is already current at ${run.prefix}/bin/tmt`
       );
       expect(run.result.stdout).not.toContain('✓ Installed tmt');
-      expectCleanStage(run.stage);
+      expectCleanStage(expect, run.stage);
     });
   });
 
-  it.each(['installed', 'current'] as const)(
+  it.for(['installed', 'current'] as const)(
     'renders an ASCII-marked %s status under LANG=C',
-    async (outcome) => {
+    async (outcome, { expect }) => {
       await withSandbox(async (sandbox) => {
         const fixture = await createFixture(sandbox);
         const script = await generateNativeBootstrap(
@@ -587,14 +602,14 @@ describe('native curl bootstrap', () => {
         expect(run.result.status).toBe(0);
         expect(run.result.stdout.split('\n')).toContain(`✓ ${status}`);
         expect(run.result.stdout).not.toMatch(/^\+ (?:Installed|Current) tmt /m);
-        expectCleanStage(run.stage);
+        expectCleanStage(expect, run.stage);
       });
     }
   );
 
-  it.each([false, true])(
+  it.for([false, true])(
     'prints unknown native output unchanged without evaluation (multiline=%s)',
-    async (multiline) => {
+    async (multiline, { expect }) => {
       await withSandbox(async (sandbox) => {
         const fixture = await createFixture(sandbox);
         const script = await generateNativeBootstrap(
@@ -614,12 +629,14 @@ describe('native curl bootstrap', () => {
         expect(run.result.stdout).not.toContain('✓ Installed tmt');
         expect(run.result.stdout).not.toContain('already current');
         expect(existsSync(marker)).toBe(false);
-        expectCleanStage(run.stage);
+        expectCleanStage(expect, run.stage);
       });
     }
   );
 
-  it('uses bare Next commands when both published commands are already on PATH', async () => {
+  it('uses bare Next commands when both published commands are already on PATH', async ({
+    expect,
+  }) => {
     await withSandbox(async (sandbox) => {
       const fixture = await createFixture(sandbox);
       const script = await generateNativeBootstrap(fixture.manifest, path.dirname(fixture.archive));
@@ -636,11 +653,13 @@ describe('native curl bootstrap', () => {
           .split('\n')
           .map((line) => line.trim())
       ).toEqual(['tmt setup', 'tmt learn --skill', 'tmt upgrade']);
-      expectCleanStage(run.stage);
+      expectCleanStage(expect, run.stage);
     });
   });
 
-  it('retains successful skill reports, backups, warnings and picker guidance', async () => {
+  it('retains successful skill reports, backups, warnings and picker guidance', async ({
+    expect,
+  }) => {
     await withSandbox(async (sandbox) => {
       const fixture = await createFixture(sandbox);
       const script = await generateNativeBootstrap(fixture.manifest, path.dirname(fixture.archive));
@@ -653,11 +672,13 @@ describe('native curl bootstrap', () => {
         'Picker action: install the optional picker before choosing it.'
       );
       expect(run.log).toContain('command=install');
-      expectCleanStage(run.stage);
+      expectCleanStage(expect, run.stage);
     });
   });
 
-  it('preserves native failure status, both diagnostic streams and manager guidance', async () => {
+  it('preserves native failure status, both diagnostic streams and manager guidance', async ({
+    expect,
+  }) => {
     await withSandbox(async (sandbox) => {
       const fixture = await createFixture(sandbox);
       const script = await generateNativeBootstrap(fixture.manifest, path.dirname(fixture.archive));
@@ -673,14 +694,14 @@ describe('native curl bootstrap', () => {
       );
       expect(run.log).not.toContain('command=install');
       expect(existsSync(path.join(run.prefix, 'bin', 'tmt'))).toBe(false);
-      expectCleanStage(run.stage);
+      expectCleanStage(expect, run.stage);
     });
   });
 
   it(
     'removes inherited tokens from staged install, setup and skill children on success and failure',
     { timeout: 20_000 },
-    async () => {
+    async ({ expect }) => {
       await withSandbox(async (sandbox) => {
         const fixture = await createFixture(sandbox);
         const script = await generateNativeBootstrap(
@@ -691,14 +712,14 @@ describe('native curl bootstrap', () => {
         expect(skill.result.status).toBe(0);
         expect(skill.log).toContain('tokens:__native-install=,\n');
         expect(skill.log).toContain('tokens:install=,\n');
-        expectCleanStage(skill.stage);
+        expectCleanStage(expect, skill.stage);
         const setup = await runBootstrap(sandbox, script, fixture, [], {
           auditTokenEnv: true,
           terminal: true,
         });
         expect(setup.result.status).toBe(0);
         expect(setup.log).toContain('tokens:setup=,\n');
-        expectCleanStage(setup.stage);
+        expectCleanStage(expect, setup.stage);
         const failed = await runBootstrap(sandbox, script, fixture, [], {
           auditTokenEnv: true,
           skillFailure: true,
@@ -706,7 +727,7 @@ describe('native curl bootstrap', () => {
         expect(failed.result.status).toBe(1);
         expect(failed.log).toContain('tokens:install=,\n');
         expect(failed.result.stderr).toContain('skill setup failed');
-        expectCleanStage(failed.stage);
+        expectCleanStage(expect, failed.stage);
         for (const run of [skill, setup, failed]) {
           expect(run.log).not.toMatch(/tokens:[^=]+=x|tokens:[^=]+=[^,]*,x/);
           expect(run.log + run.result.stdout + run.result.stderr).not.toContain('gh-canary');
@@ -716,7 +737,9 @@ describe('native curl bootstrap', () => {
     }
   );
 
-  it('checks every archive in a multi-platform release before host selection', async () => {
+  it('checks every archive in a multi-platform release before host selection', async ({
+    expect,
+  }) => {
     await withSandbox(async (sandbox) => {
       const targets = [
         'aarch64-apple-darwin',
@@ -756,7 +779,7 @@ describe('native curl bootstrap', () => {
       const run = await runBootstrap(sandbox, script, { ...host!, manifest }, ['--no-skill']);
       expect(run.result.status).toBe(0);
       expect(readFileSync(run.curlLog, 'utf8')).toContain(path.basename(host!.archive));
-      expectCleanStage(run.stage);
+      expectCleanStage(expect, run.stage);
 
       const retired = await createFixture(sandbox, { target: 'x86_64-apple-darwin' });
       await expect(
@@ -781,9 +804,9 @@ describe('native curl bootstrap', () => {
     });
   });
 
-  it.each(['5.0.0', '5.0.0-alpha.1'])(
+  it.for(['5.0.0', '5.0.0-alpha.1'])(
     'install.sh downloads only from the public release host for %s',
-    async (version) => {
+    async (version, { expect }) => {
       await withSandbox(async (sandbox) => {
         const fixture = await createFixture(sandbox, { version });
         const script = await generateNativeBootstrap(
@@ -800,12 +823,14 @@ describe('native curl bootstrap', () => {
           `https://github.com/tmt-ninja/tmt/releases/download/v${version}/tmt-release-record.json`,
           `https://github.com/tmt-ninja/tmt/releases/download/v${version}/tmt-release-record.json.sig`,
         ]);
-        expectCleanStage(run.stage);
+        expectCleanStage(expect, run.stage);
       });
     }
   );
 
-  it('generates a release-specific script from verified cargo-dist artifacts', async () => {
+  it('generates a release-specific script from verified cargo-dist artifacts', async ({
+    expect,
+  }) => {
     await withSandbox(async (sandbox) => {
       const fixture = await createFixture(sandbox);
       const script = await generateNativeBootstrap(fixture.manifest, path.dirname(fixture.archive));
@@ -831,7 +856,7 @@ describe('native curl bootstrap', () => {
   const shellcheckRequired = Boolean(process.env.CI) && process.platform === 'linux';
   it.skipIf(!shellcheck && !shellcheckRequired)(
     'generates an installer the release ShellCheck gate accepts',
-    async () => {
+    async ({ expect }) => {
       expect(shellcheck, 'ShellCheck must be installed on hosted Linux runners').toBeTruthy();
       await withSandbox(async (sandbox) => {
         const fixture = await createFixture(sandbox);
@@ -854,7 +879,7 @@ describe('native curl bootstrap', () => {
   it(
     'publishes through __native-install, handles spaces and pinning, and skips skills on request',
     { timeout: 20_000 },
-    async () => {
+    async ({ expect }) => {
       await withSandbox(async (sandbox) => {
         const fixture = await createFixture(sandbox);
         const script = await generateNativeBootstrap(
@@ -890,7 +915,7 @@ describe('native curl bootstrap', () => {
         expect(curlArgs).not.toContain('--insecure');
         expect(readFileSync(path.join(prefix, 'bin', 'npm-owned'), 'utf8')).toBe('preserve me\n');
         expect(existsSync(path.join(prefix, 'bin', 'tmt'))).toBe(true);
-        expectCleanStage(run.stage);
+        expectCleanStage(expect, run.stage);
       });
     }
   );
@@ -898,7 +923,7 @@ describe('native curl bootstrap', () => {
   it(
     'runs skills through the absolute published command and preserves partial success',
     { timeout: 20_000 },
-    async () => {
+    async ({ expect }) => {
       await withSandbox(async (sandbox) => {
         const fixture = await createFixture(sandbox);
         const script = await generateNativeBootstrap(
@@ -913,14 +938,14 @@ describe('native curl bootstrap', () => {
         expect(run.log).toContain('command=install');
         expect(existsSync(path.join(run.prefix, 'bin', 'tmt'))).toBe(true);
         expect(existsSync(sandbox.database)).toBe(false);
-        expectCleanStage(run.stage);
+        expectCleanStage(expect, run.stage);
       });
     }
   );
 
-  it.each(['manifest', 'archive'] as const)(
+  it.for(['manifest', 'archive'] as const)(
     'does not execute an unverified %s',
-    async (corrupt) => {
+    async (corrupt, { expect }) => {
       await withSandbox(async (sandbox) => {
         const fixture = await createFixture(sandbox);
         const script = await generateNativeBootstrap(
@@ -942,7 +967,7 @@ describe('native curl bootstrap', () => {
           `${base}/dist-manifest.json`,
           ...(corrupt === 'archive' ? [`${base}/${path.basename(fixture.archive)}`] : []),
         ]);
-        expectCleanStage(run.stage);
+        expectCleanStage(expect, run.stage);
       });
     }
   );
@@ -950,7 +975,7 @@ describe('native curl bootstrap', () => {
   it(
     'continues into guided setup only on a terminal, otherwise installs skills',
     { timeout: 30_000 },
-    async () => {
+    async ({ expect }) => {
       await withSandbox(async (sandbox) => {
         const fixture = await createFixture(sandbox);
         const script = await generateNativeBootstrap(
@@ -986,7 +1011,7 @@ describe('native curl bootstrap', () => {
     }
   );
 
-  it('refuses to install a release that has no signed record to download', async () => {
+  it('refuses to install a release that has no signed record to download', async ({ expect }) => {
     await withSandbox(async (sandbox) => {
       const fixture = await createFixture(sandbox);
       const script = await generateNativeBootstrap(fixture.manifest, path.dirname(fixture.archive));
@@ -1001,11 +1026,11 @@ describe('native curl bootstrap', () => {
         `${base}/${path.basename(fixture.archive)}`,
         `${base}/tmt-release-record.json`,
       ]);
-      expectCleanStage(run.stage);
+      expectCleanStage(expect, run.stage);
     });
   });
 
-  it('propagates a curl failure without invoking the downloaded executable', async () => {
+  it('propagates a curl failure without invoking the downloaded executable', async ({ expect }) => {
     await withSandbox(async (sandbox) => {
       const fixture = await createFixture(sandbox);
       const script = await generateNativeBootstrap(fixture.manifest, path.dirname(fixture.archive));
@@ -1017,11 +1042,13 @@ describe('native curl bootstrap', () => {
       expect(readFileSync(run.curlLog, 'utf8').trim()).toBe(
         `https://github.com/tmt-ninja/tmt/releases/download/v${fixture.version}/dist-manifest.json`
       );
-      expectCleanStage(run.stage);
+      expectCleanStage(expect, run.stage);
     });
   });
 
-  it('rejects a short body and cleans a terminated partial download before publication', async () => {
+  it('rejects a short body and cleans a terminated partial download before publication', async ({
+    expect,
+  }) => {
     await withSandbox(async (sandbox) => {
       const fixture = await createFixture(sandbox);
       const script = await generateNativeBootstrap(fixture.manifest, path.dirname(fixture.archive));
@@ -1029,16 +1056,16 @@ describe('native curl bootstrap', () => {
       expect(short.result.status).toBe(1);
       expect(short.result.stderr).toContain('Downloaded asset size mismatch.');
       expect(short.log).toBe('');
-      expectCleanStage(short.stage);
+      expectCleanStage(expect, short.stage);
       const interrupted = await runBootstrap(sandbox, script, fixture, [], { interrupted: true });
       expect(interrupted.result.status).toBe(143);
       expect(interrupted.log).toBe('');
       expect(existsSync(path.join(interrupted.prefix, 'bin/tmt'))).toBe(false);
-      expectCleanStage(interrupted.stage);
+      expectCleanStage(expect, interrupted.stage);
     });
   });
 
-  it('rejects invalid options and unsupported hosts before downloading', async () => {
+  it('rejects invalid options and unsupported hosts before downloading', async ({ expect }) => {
     await withSandbox(async (sandbox) => {
       const fixture = await createFixture(sandbox);
       const script = await generateNativeBootstrap(fixture.manifest, path.dirname(fixture.archive));
@@ -1058,7 +1085,9 @@ describe('native curl bootstrap', () => {
     });
   });
 
-  it('does not install when the piped script is truncated at its final invocation', async () => {
+  it('does not install when the piped script is truncated at its final invocation', async ({
+    expect,
+  }) => {
     await withSandbox(async (sandbox) => {
       const fixture = await createFixture(sandbox);
       const script = await generateNativeBootstrap(fixture.manifest, path.dirname(fixture.archive));
@@ -1073,7 +1102,7 @@ describe('native curl bootstrap', () => {
     });
   });
 
-  it('rejects duplicate targets and unsafe versions during generation', async () => {
+  it('rejects duplicate targets and unsafe versions during generation', async ({ expect }) => {
     await withSandbox(async (sandbox) => {
       const first = await createFixture(sandbox);
       const second = await createFixture(sandbox, { version: '5.0.0-alpha.2' });

@@ -4,11 +4,15 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vite-plus/test';
+import { describe, it, type ExpectStatic } from 'vite-plus/test';
 
 const helper = new URL('../../scripts/colab-acceptance-run.mjs', import.meta.url).href;
 
-function runFixture(source: string, budgetMs = 3000, graceMs = 500) {
+/**
+ * Runs one owner in its own child. The deadline cases wait out their real budget and grace, so
+ * the child runs asynchronously and those cases overlap their waits; each has its own root.
+ */
+async function runFixture(expect: ExpectStatic, source: string, budgetMs = 3000, graceMs = 500) {
   const root = mkdtempSync(path.join(os.tmpdir(), 'tmt-acceptance-budget-'));
   try {
     const verdict = path.join(root, 'execution.json');
@@ -21,79 +25,111 @@ function runFixture(source: string, budgetMs = 3000, graceMs = 500) {
         verdictPath: ${JSON.stringify(verdict)}
       });
     `;
-    const child = spawnSync(process.execPath, ['--input-type=module', '-e', parent], {
-      encoding: 'utf8',
-      timeout: 15_000,
-    });
-    expect(child.error).toBeUndefined();
-    expect(child.signal).toBeNull();
+    const child = spawn(process.execPath, ['--input-type=module', '-e', parent]);
+    child.stdin.end();
+    let stdout = '';
+    let stderr = '';
+    child.stdout.setEncoding('utf8').on('data', (text: string) => (stdout += text));
+    child.stderr.setEncoding('utf8').on('data', (text: string) => (stderr += text));
+    // The same 15 s bound spawnSync applied: SIGTERM, which the signal assertion reports.
+    const timer = setTimeout(() => child.kill('SIGTERM'), 15_000);
+    const [status, signal] = (await once(child, 'close').finally(() => clearTimeout(timer))) as [
+      number | null,
+      NodeJS.Signals | null,
+    ];
+    expect(signal).toBeNull();
     return {
-      code: child.status,
+      code: status,
       verdict: JSON.parse(readFileSync(verdict, 'utf8')),
       flushed: existsSync(flushed) ? readFileSync(flushed, 'utf8') : null,
-      output: child.stdout + child.stderr,
+      output: stdout + stderr,
     };
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 }
 
-describe('acceptance process owner', () => {
-  it('preserves normal success and ordinary failure without deadline attribution', () => {
-    expect(runFixture('process.exit(0)').verdict).toEqual({ state: 'completed', exitCode: 0 });
-    const failed = runFixture('process.exit(7)');
+describe.concurrent('acceptance process owner', () => {
+  it('preserves normal success and ordinary failure without deadline attribution', async ({
+    expect,
+  }) => {
+    expect((await runFixture(expect, 'process.exit(0)')).verdict).toEqual({
+      state: 'completed',
+      exitCode: 0,
+    });
+    const failed = await runFixture(expect, 'process.exit(7)');
     expect(failed.code).toBe(7);
     expect(failed.verdict).toEqual({ state: 'completed', exitCode: 7 });
   });
 
-  it('never launches a child after the absolute deadline', () => {
-    const result = runFixture("require('fs').writeFileSync(process.argv[1], 'launched')", -1);
+  it('never launches a child after the absolute deadline', async ({ expect }) => {
+    const result = await runFixture(
+      expect,
+      "require('fs').writeFileSync(process.argv[1], 'launched')",
+      -1
+    );
     expect(result.code).toBe(124);
     expect(result.flushed).toBeNull();
     expect(result.verdict).toEqual({ state: 'deadline', forced: false, launched: false });
   });
 
-  it('allows SIGINT to flush evidence but keeps a deadline failure even if the child exits zero', () => {
-    const result = runFixture(`
+  it('allows SIGINT to flush evidence but keeps a deadline failure even if the child exits zero', async ({
+    expect,
+  }) => {
+    const result = await runFixture(
+      expect,
+      `
       process.on('SIGINT', () => {
         require('fs').writeFileSync(process.argv[1], 'flushed');
         process.exit(0);
       });
       setInterval(() => {}, 1000);
-    `);
+    `
+    );
     expect(result.code).toBe(124);
     expect(result.flushed).toBe('flushed');
     expect(result.verdict).toEqual({ state: 'deadline', forced: false, launched: true });
   });
 
-  it('forwards a job signal through the same graceful path', () => {
-    const result = runFixture(`
+  it('forwards a job signal through the same graceful path', async ({ expect }) => {
+    const result = await runFixture(
+      expect,
+      `
       process.on('SIGINT', () => {
         require('fs').writeFileSync(process.argv[1], 'signal-flushed');
         process.exit(0);
       });
       process.kill(process.ppid, 'SIGTERM');
       setInterval(() => {}, 1000);
-    `);
+    `
+    );
     expect(result.code).toBe(130);
     expect(result.flushed).toBe('signal-flushed');
     expect(result.verdict).toEqual({ state: 'interrupted', forced: false, launched: true });
   });
 
-  it('bounds a non-flushing child with SIGKILL of its owned group', () => {
-    const result = runFixture(`process.on('SIGINT', () => {}); setInterval(() => {}, 1000);`);
+  it('bounds a non-flushing child with SIGKILL of its owned group', async ({ expect }) => {
+    const result = await runFixture(
+      expect,
+      `process.on('SIGINT', () => {}); setInterval(() => {}, 1000);`
+    );
     expect(result.code).toBe(124);
     expect(result.verdict).toEqual({ state: 'deadline', forced: true, launched: true });
     expect(result.flushed).toBeNull();
   });
 
-  it('does not signal an unrelated process when its owned group is forced down', async () => {
+  it('does not signal an unrelated process when its owned group is forced down', async ({
+    expect,
+  }) => {
     const unrelated = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
       stdio: 'ignore',
     });
     const exited = once(unrelated, 'exit');
     try {
-      const result = runFixture(`process.on('SIGINT', () => {}); setInterval(() => {}, 1000);`);
+      const result = await runFixture(
+        expect,
+        `process.on('SIGINT', () => {}); setInterval(() => {}, 1000);`
+      );
       expect(result.verdict.forced).toBe(true);
       expect(unrelated.pid).toBeDefined();
       expect(() => process.kill(unrelated.pid!, 0)).not.toThrow();
@@ -103,8 +139,12 @@ describe('acceptance process owner', () => {
     }
   });
 
-  it('keeps the grace bound when the group leader exits before its descendant', () => {
-    const result = runFixture(`
+  it('keeps the grace bound when the group leader exits before its descendant', async ({
+    expect,
+  }) => {
+    const result = await runFixture(
+      expect,
+      `
       const child = require('child_process').spawn(process.execPath, ['-e',
         "process.on('SIGINT', () => {}); process.send('ready'); setInterval(() => {}, 1000);"
       ], { stdio: ['ignore', 'inherit', 'inherit', 'ipc'] });
@@ -112,12 +152,13 @@ describe('acceptance process owner', () => {
         process.on('SIGINT', () => process.exit(0));
       });
       setInterval(() => {}, 1000);
-    `);
+    `
+    );
     expect(result.code).toBe(124);
     expect(result.verdict).toEqual({ state: 'deadline', forced: true, launched: true });
   });
 
-  it('uses the job timestamp rather than granting a fresh budget after setup', () => {
+  it('uses the job timestamp rather than granting a fresh budget after setup', ({ expect }) => {
     const source = `import { acceptanceDeadline } from ${JSON.stringify(helper)};
       const refused = (shard) => { try { acceptanceDeadline(1000, shard); return false; } catch { return true; } };
       console.log(JSON.stringify([[1, 2, 3, 4, 5, 6, 7, 8].map((shard) => acceptanceDeadline(1000, shard)), refused(0), refused(9)]));`;
@@ -136,7 +177,9 @@ describe('acceptance process owner', () => {
     ]);
   });
 
-  it('publishes an incomplete verdict through the workflow CLI paths when no JSON flushed', () => {
+  it('publishes an incomplete verdict through the workflow CLI paths when no JSON flushed', ({
+    expect,
+  }) => {
     const root = mkdtempSync(path.join(os.tmpdir(), 'tmt-acceptance-cli-'));
     try {
       const env = {
@@ -178,7 +221,7 @@ describe('acceptance process owner', () => {
     }
   });
 
-  it('records startup refusal without publishing the error payload', () => {
+  it('records startup refusal without publishing the error payload', ({ expect }) => {
     const root = mkdtempSync(path.join(os.tmpdir(), 'tmt-acceptance-startup-'));
     try {
       const verdictPath = path.join(root, 'execution.json');
