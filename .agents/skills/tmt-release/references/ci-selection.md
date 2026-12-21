@@ -183,10 +183,12 @@ reference collector and name validation as the archive proof. These checks do no
 select additional packaging rehearsals or replace matching-host archive verification.
 
 `Docker E2E` gates shards from `typescript/scripts/e2e-shards.mjs` and committed
-`test/e2e/shard-weights.json`: full scope requires all three shards. CI disables the Rust
-adapter slice on all three, so it has no reserved time. Component scope requires shard 1 when its `scopedChecks.e2eFiles`
-names files and neither for an explicit empty list (the job skips on an empty file list, which
-the harness would read as every file), and no native selection requires neither.
+`test/e2e/shard-weights.json`: full scope requires all three shards. CI sets
+`TMT_E2E_ADAPTER_TESTS=0` on all three. The splitter reserves no time for
+the disabled Go adapter tests. Component scope requires shard 1 when
+`scopedChecks.e2eFiles` names files and none for
+an explicit empty list (the harness would read it as every file). Without
+native selection, no shards are required.
 A component scope applies only when every native path it changes matches a map rule; an
 unmapped path keeps full scope. Its required `scopedChecks.unitTests` keeps the Linux
 runtime builds and Unit tests when true; a missing or non-boolean value rejects the map.
@@ -197,16 +199,16 @@ mirror builder uses `cleanup: false` and job-VM disposal; fallback/persistent
 runners retain default cleanup.
 
 `Native package matrix` requires every selected native result. Its event-derived
-`macos` flag is false for pull requests and merge groups, where both macOS build/smoke
-results must be exactly skipped, so no required check waits on macOS (#2547). Linux
-stays required. Each Linux architecture checks its downloaded executable on both
-the host and Alpine in one job. macOS coverage moved after merge: the admitted main push and weekly
-schedule run both macOS runtime builds and packed installs; each main push also triggers
-`release-rehearsal.yml` for the products it selects, in its own workflow so main verification
-never waits on macOS, whose prepare stages build, verify and upgrade-prove both Darwin targets; `release-version-injection.yml` runs its macOS hosts on main push and
-daily (PRs run Linux only); and every release's `native-release-prepare.yml` assembles and
-proves all three targets before any publish. A macOS-only break is found after merge and
-fixed forward. The [runtime smoke matrix](../../tmt-e2e/references/runtime-smoke-matrix.md)
+`macos` flag is false for pull requests and merge groups, where the macOS build
+and packed install smoke results must both be skipped (#2547). Linux stays
+required. Each Linux architecture checks its executable on the host and Alpine
+in one job. On full native scope, main pushes, weekly runs and dispatches build
+and smoke-test one macOS target, `aarch64-apple-darwin`.
+Main pushes also trigger a separate `release-rehearsal.yml` for selected products.
+The rehearsal verifies upgrades on that Darwin target without blocking main verification.
+`release-version-injection.yml` adds it on main pushes and daily runs (Linux only
+on PRs). Release preparation proves all three targets before publication.
+Fix macOS-only failures forward after merge. The [runtime smoke matrix](../../tmt-e2e/references/runtime-smoke-matrix.md)
 owns installed-byte architecture admission.
 
 `Code quality` verifies the private browser leaf with frozen, lifecycle-script-free
@@ -397,8 +399,8 @@ and always install system dependencies. Dot/JSON reporters share the results art
 per-test durations); refits record source runs/method/variance and verify full
 test-ID equality before changing the split.
 
-The `colab-binaries` job builds Core, Remote, Colab and the provider fixture
-from Go. Colab uses the extension's own VERSION. All served and acceptance jobs use these same binaries.
+`colab-binaries` builds the app, Core, Remote, Colab and the provider fixture
+once, using Colab’s own VERSION. Served and acceptance jobs download the same artifact.
 
 `colab-served` runs `e2e/served.spec.ts` and the native suite of every spec importing
 `e2e/isolated-door.ts`. The CI scope test checks the importer inventory and the
@@ -410,8 +412,8 @@ serve/door/assets/reader-entry input or an input selected by `selectColabApp`. T
 listed case to pass exactly once with zero skips; component-only runs keep the named
 missing-native skip. On failure, each served job uploads its Playwright traces, JSON reports
 and captures as `colab-served-results-<implementation>` for seven days.
-Record the first three real timings on #3126; stop and report if the
-served step exceeds 90 seconds or the job 15 minutes.
+Stop and report if the served step exceeds 90 seconds or the job 15 minutes
+([rollout request](https://github.com/tmt-ninja/tmt/issues/3126#issuecomment-7899463861)).
 Real-binary acceptance runs on release cuts, weekly/manual runs and selected PRs.
 A PR selects it through the build closure of the Go programs the executables job builds and the
 acceptance roots in `ci-scope.mjs`. The closure comes from an offline `go list`; one that does not
@@ -428,8 +430,8 @@ restore the same versioned Chromium cache as component specs. Eight shards
 use `fail-fast: false`, separate concurrency/artifacts and whole-file duration
 weights (`colab-acceptance-shards.mjs`, `acceptance/shard-weights.json`), exactly once
 per direct file. PRs test the default merge ref. Each shard records source SHAs in
-`tested-head.txt`, builds the app then all three executables once, and runs Ubuntu
-x64 Chromium with one worker in 30 minutes. Seven-day
+`tested-head.txt` and hashes the downloaded binaries and assets. It runs Chromium
+on Ubuntu x64 with one worker and a 30-minute job limit. Seven-day
 evidence retains only source/build hashes/outcomes with bounded assertion
 locations/timeouts, never raw errors/private traces/profiles. Unexpected outcomes
 print the bounded private-JSON summary.
@@ -622,12 +624,10 @@ Quiet one-page acquisition costs `17 + min(P, 2) + H` calls (`P` release pages, 
 updated closed PR candidates, including unmerged closures), plus tracked/new failure
 details, extra list pages, one nonempty review query and per-PR REST fallbacks.
 `H` grows with merges/closed-PR updates; split a long window with `--until`.
-The timed fixture (P=7, H=0, one review batch, 0.5 s other calls, 1.8 s per
-single-page failed attempt) supports 60 uncached failed attempts: 80 calls/118 s;
-the 61st refuses. Extra pages, hydration, tracked runs or slow calls lower this
-ceiling. Twenty attempts plus the full 60 s log phase cost at most 106 s in
-that fixture; 10/30 workers across ten attempts cost at most 88 s. The shared
-80/120 limits always apply; mandatory exhaustion refuses with the cursor unchanged.
+The shared limits are 80 calls and 120 seconds. If mandatory reads
+exhaust either limit, the tick fails without advancing the cursor. See the
+[observer tests](../../../../typescript/test/tooling/infra-tick-summary.test.ts)
+and [timing examples](https://github.com/tmt-ninja/tmt/issues/3126#issuecomment-7899463861).
 Bootstrap has no historical detail reads. Explicit `--since` without a cursor opts
 into <=24-hour historical collection; terminal job/log cache can survive refusal,
 but unbounded/heavily paginated windows may not converge. Bootstrap starts a new
