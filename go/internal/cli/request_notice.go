@@ -13,6 +13,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/delivery"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
@@ -138,14 +139,38 @@ func (app application) notifyClaimedHint(ctx context.Context, root home.Root, hi
 	if err != nil || admitted != core.ReplyNoticeAdmitted {
 		return string(core.WakeUnavailable)
 	}
-	outcome := app.sendRegisteredNotice(work, root, target, registered)
 	var state core.WakeState
-	if outcome == channel.SendUnsupported {
+	if target.Binding.Server.Host == "pty" {
+		state = app.sendMemberNotice(work, root, target, registered, fallback)
+	} else if outcome := app.sendRegisteredNotice(work, root, target, registered); outcome == channel.SendUnsupported {
 		state = app.pasteNotice(work, root, target, fallback)
 	} else {
 		state = channelNoticeState(outcome)
 	}
 	return settleNoticeHint(work, notices, *hint, state)
+}
+
+// sendMemberNotice gives an originator on the built-in host its notice
+// through the channel and member input that send-now and talk use there.
+func (app application) sendMemberNotice(ctx context.Context, root home.Root, target delivery.PasteTarget, registered, fallback string) core.WakeState {
+	binding := *target.Binding
+	if !app.noticeTargetMatches(ctx, target) || sendNowMemberRefusal(ctx, root, target.Identity, binding) != "" {
+		return core.WakeUnavailable
+	}
+	sending, cancel := context.WithTimeout(ctx, 8500*time.Millisecond)
+	defer cancel()
+	outcome, handled, err := app.sendNowChannel(sending, root, process.Runner{}, target, registered, nil)
+	if !handled {
+		outcome, err = pty.DeliverMember(sending, root, target.Identity, binding, delivery.PaneInputText(fallback), 500*time.Millisecond)
+	}
+	switch {
+	case outcome == ports.DeliveryDelivered && err == nil:
+		return core.WakeSent
+	case outcome == ports.DeliveryNotStarted:
+		return core.WakeUnavailable
+	default:
+		return core.WakeUncertain
+	}
 }
 
 // holdDirectNotice gives a seat whose prompt hook works the notice as a
@@ -203,9 +228,11 @@ func (app application) identityIsPerson(ctx context.Context, id *core.IdentityID
 	return person, err
 }
 
+// noticeTarget is the originator's current binding on a host that types its
+// notices: tmux or the built-in host.
 func (app application) noticeTarget(ctx context.Context, id core.IdentityID, expected core.BindingID) (delivery.PasteTarget, error) {
 	identity, binding, err := app.sendNowRecipient(ctx, id)
-	if err != nil || identity == nil || binding == nil || binding.Server.Host != "tmux" ||
+	if err != nil || identity == nil || binding == nil || binding.Server.Host != "tmux" && binding.Server.Host != "pty" ||
 		binding.Session.RuntimeState == "ended" || binding.Session.PlainProgram != nil ||
 		expected != "" && expected != binding.ID {
 		return delivery.PasteTarget{}, err
@@ -215,8 +242,11 @@ func (app application) noticeTarget(ctx context.Context, id core.IdentityID, exp
 	}, nil
 }
 
+// noticeChannelOrUnknown keeps a reply notice out of the typing-quiet batch
+// unless a tmux pane is proved to have no notice channel: the batch waits on
+// that pane's input activity. Other hosts send the notice directly.
 func (app application) noticeChannelOrUnknown(ctx context.Context, root home.Root, target delivery.PasteTarget) bool {
-	if app.tmux == nil {
+	if app.tmux == nil || target.Binding.Server.Host != "tmux" {
 		return true
 	}
 	client, err := app.tmux()

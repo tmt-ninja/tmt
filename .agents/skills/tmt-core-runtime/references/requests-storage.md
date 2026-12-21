@@ -361,6 +361,7 @@ owns event cardinality, direction, window rounding, `--bucket` summing
   enrollment evidence, enqueue, binding-fenced delivery and one-shot settlement;
   `reply_notice_command` schedules finite detached workers that claim by process-incarnation CAS
   before waiting, seal batch membership and record per-frame attempt evidence before transport.
+  Only a tmux originator is batched; a built-in one is sent each notice directly.
 - `storage/direct_notice.go` owns the alternative to typing: for a seat whose hooks reported
   activity in this run it turns a claimed hint, a sealed batch or a `--no-reply` message into a
   `focus_items` row that is due now, and spends the claim in the same transaction. Callers flush

@@ -1,14 +1,11 @@
 package cli
 
 import (
-	"context"
 	"encoding/json"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 )
 
 // A fresh member on the built-in host sends before anyone has messaged it
@@ -31,21 +28,6 @@ func TestPTYFirstSend(t *testing.T) {
 func ptyMemberFirstSend(t *testing.T, w *cliProcessWorld, provider string) {
 	scenario := w.providerScenario()
 	owner := scenario.owner()
-	// The built-in host keeps the member's terminal after its program ends.
-	// Removing the identity closes it and awaits its supervisor, so nothing
-	// still writes under the state root when the test removes it.
-	t.Cleanup(func() {
-		if len(w.rows("SELECT id FROM identities WHERE name = 'Sender' AND retired_at_ms IS NULL")) == 0 {
-			return
-		}
-		removed := owner.run("rm", "--force", "--json", "Sender")
-		if removed.ExitCode != 0 {
-			t.Errorf("rm Sender: %d %s %s", removed.ExitCode, removed.Stdout, removed.Stderr)
-		}
-		if sockets, _ := filepath.Glob(filepath.Join(w.root, "pty", "*.sock")); len(sockets) != 0 {
-			t.Errorf("built-in terminals left open: %v", sockets)
-		}
-	})
 	recipient := field(owner.jsonCommand("identity", "create", "Recv"), "identity.id").(string)
 	lead := field(owner.jsonCommand("identity", "create", "Owner"), "identity.id").(string)
 	digest := func(id string) {
@@ -83,6 +65,7 @@ func ptyMemberFirstSend(t *testing.T, w *cliProcessWorld, provider string) {
 		)
 	}
 	path, report := scenario.writeScenario("pty-first-send-"+provider, steps)
+	retirePTYSender(t, w, owner, report, launched, replied, idle)
 	var sender, request string
 	checkpoints := map[string]func(){
 		launched: func() {
@@ -118,23 +101,7 @@ func ptyMemberFirstSend(t *testing.T, w *cliProcessWorld, provider string) {
 			if flushed.status != 0 || flushed.body["state"] != "delivered" {
 				t.Fatalf("idle built-in member's Digest flush = %d %v", flushed.status, flushed.body)
 			}
-			bound := w.rows("SELECT pane_id FROM bindings WHERE identity_id = " + sqlText(sender))
-			if len(bound) != 1 {
-				t.Fatalf("member binding = %v", bound)
-			}
-			pane := bound[0]["pane_id"].(string)
-			socket := filepath.Join(w.root, "pty", pane+".sock")
-			deadline := time.Now().Add(5 * time.Second)
-			for {
-				screen, err := pty.CapturePane(context.Background(), socket, pane, 0)
-				if err == nil && strings.Contains(screen, "the answer") {
-					break
-				}
-				if time.Now().After(deadline) {
-					t.Fatalf("delivered checklist is not on the member's screen: %v\n%s", err, screen)
-				}
-				time.Sleep(50 * time.Millisecond)
-			}
+			ptyMemberScreenShows(t, w, sender, "the answer")
 		},
 	}
 	if !agy {

@@ -202,6 +202,9 @@ func (s *requestSession) readFlushTarget(ctx context.Context, id core.IdentityID
 
 // prepareIdle serves claim and wake.step, which native runs with no delay.
 func (s *requestSession) prepareIdle(ctx context.Context, id core.IdentityID) (*digest.PreparedDelivery, error) {
+	if prepared, hosted, err := s.prepareHostIdle(ctx, id, 0); hosted {
+		return prepared, err
+	}
 	client, err := digestTmuxClient()
 	if err != nil || client == nil {
 		return nil, err
@@ -209,30 +212,39 @@ func (s *requestSession) prepareIdle(ctx context.Context, id core.IdentityID) (*
 	return digest.TmuxLaunchGuard(s.root, *client, s.store.DigestIdleBinding, 0).Prepare(ctx, id)
 }
 
-// A member on the built-in or an approved external host is proved idle and
-// sent its checklist through that host, as named check does.
 func (s *requestSession) prepareIdleFlush(ctx context.Context, id core.IdentityID, delay time.Duration) (*digest.PreparedDelivery, error) {
-	snapshot, err := s.readFlushTarget(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	if snapshot != nil && snapshot.PriorBinding != nil && snapshot.PriorBinding.Server.Host != "tmux" {
-		binding := *snapshot.PriorBinding
-		read := func(ctx context.Context, id core.IdentityID) (*core.DigestLaunchFence, error) {
-			launch, err := s.store.DigestIdleBinding(ctx, id)
-			if err != nil || launch == nil || !reflect.DeepEqual(launch.Expected, binding) {
-				return nil, err
-			}
-			return launch, nil
-		}
-		readTarget := func(ctx context.Context) (*core.ResumeSnapshot, error) { return s.readFlushTarget(ctx, id) }
-		return digest.NonTmuxLaunchGuard(s.root, snapshot.Identity, read, readTarget, "", delay).Prepare(ctx, id)
+	if prepared, hosted, err := s.prepareHostIdle(ctx, id, delay); hosted {
+		return prepared, err
 	}
 	client, err := digestTmuxClient()
 	if err != nil || client == nil {
 		return nil, err
 	}
 	return digest.TmuxIdleLaunchGuard(s.root, *client, s.store.DigestIdleBinding, s.readFlushTarget, delay).Prepare(ctx, id)
+}
+
+// prepareHostIdle proves a member on the built-in or an approved external
+// host idle, and sends to it, through that host, as named check does. It
+// answers hosted false for a member on tmux or with no binding.
+func (s *requestSession) prepareHostIdle(ctx context.Context, id core.IdentityID, delay time.Duration) (*digest.PreparedDelivery, bool, error) {
+	snapshot, err := s.readFlushTarget(ctx, id)
+	if err != nil {
+		return nil, true, err
+	}
+	if snapshot == nil || snapshot.PriorBinding == nil || snapshot.PriorBinding.Server.Host == "tmux" {
+		return nil, false, nil
+	}
+	binding := *snapshot.PriorBinding
+	read := func(ctx context.Context, id core.IdentityID) (*core.DigestLaunchFence, error) {
+		launch, err := s.store.DigestIdleBinding(ctx, id)
+		if err != nil || launch == nil || !reflect.DeepEqual(launch.Expected, binding) {
+			return nil, err
+		}
+		return launch, nil
+	}
+	readTarget := func(ctx context.Context) (*core.ResumeSnapshot, error) { return s.readFlushTarget(ctx, id) }
+	prepared, err := digest.NonTmuxLaunchGuard(s.root, snapshot.Identity, read, readTarget, "", delay).Prepare(ctx, id)
+	return prepared, true, err
 }
 
 func (s *requestSession) prepareLive(ctx context.Context, in flushInput, delay time.Duration) (*digest.PreparedDelivery, error) {
