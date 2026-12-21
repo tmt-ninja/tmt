@@ -1705,6 +1705,47 @@ test('End and Home in a block do what they do in a plain contenteditable at the 
   expect(await run(false)).toEqual(plain);
 });
 
+for (const [width, height] of [
+  [390, 420],
+  [390, 844],
+  [1440, 900],
+] as const)
+  test(`slash selection stays visible at ${width} by ${height} (#8480)`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    const host = await mountFixture(page);
+    const block = host.locator('[data-block-id="e"]');
+    await block.evaluate((el) =>
+      window.scrollBy(0, el.getBoundingClientRect().top - innerHeight + 62),
+    );
+    await block.click();
+    const editor = block.locator('[contenteditable="true"]');
+    await editor.press('/');
+    const menu = page.getByRole('listbox', { name: 'Insert a block' });
+    await expect(menu).toBeVisible();
+    const active = menu.getByRole('option', { selected: true });
+    const count = await menu.getByRole('option').count();
+    const seen = new Set<string>();
+    for (let i = 0; i <= count; i++) {
+      if (i) await page.keyboard.press('ArrowDown');
+      await expect(editor).toBeFocused();
+      await expect
+        .poll(() =>
+          active.evaluate((row) => {
+            const rect = row.getBoundingClientRect();
+            return row.contains(
+              document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2),
+            );
+          }),
+        )
+        .toBe(true);
+      seen.add(await active.evaluate((row) => row.id));
+    }
+    expect(count).toBeGreaterThan(1);
+    expect(seen.size).toBe(count);
+    await page.keyboard.press('ArrowUp');
+    await expect(active).toBeInViewport();
+  });
+
 for (const width of [1440, 390])
   test(`/To-do and Enter turn the slash paragraph into a to-do at ${width}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });

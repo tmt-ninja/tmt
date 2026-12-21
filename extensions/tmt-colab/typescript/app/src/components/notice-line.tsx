@@ -27,7 +27,18 @@ export function NoticeLine({
     <UiTheme theme={theme}>
       <TooltipProvider>
         <Tooltip>
-          <TooltipTrigger asChild>
+          <TooltipTrigger
+            asChild
+            onClick={(event) => {
+              // A tap focuses the notice, then synthesizes a click. Keep the
+              // focus tip open until blur or Escape instead of closing it immediately.
+              if (
+                event.nativeEvent instanceof PointerEvent &&
+                event.nativeEvent.pointerType === 'touch'
+              )
+                event.preventDefault();
+            }}
+          >
             <p {...attributes} ref={ref} tabIndex={0} className={`notice-line ${className}`}>
               {children}
             </p>

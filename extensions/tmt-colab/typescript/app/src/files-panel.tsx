@@ -336,7 +336,8 @@ function FilesUpload({
   useEffect(() => () => draft.dispose(), [draft]);
   const staged = useSyncExternalStore(draft.subscribe, draft.getSnapshot);
   const [error, setError] = useState<string>();
-  const add = async () => {
+  const heading = useRef<HTMLHeadingElement>(null);
+  const add = async (trigger: HTMLButtonElement) => {
     if (adding || disabled) return;
     setError(undefined);
     if (descriptors.length + staged.chips.length > PAGE_FILES) {
@@ -353,6 +354,8 @@ function FilesUpload({
         return;
       }
       if (prepared.attach) await files.add(prepared.attach.stored);
+      // Committing removes Add. Keep keyboard navigation in Files unless the user moved on.
+      if (document.activeElement === trigger) heading.current?.focus({ preventScroll: true });
       draft.committed();
     } catch (failure) {
       if (failure instanceof AttachmentStaleError) {
@@ -368,7 +371,9 @@ function FilesUpload({
     <section className="files-add">
       {!readOnly && (
         <>
-          <h3>{text.filesChooseTitle}</h3>
+          <h3 ref={heading} tabIndex={-1}>
+            {text.filesChooseTitle}
+          </h3>
           <p>{text.filesChooseHint}</p>
         </>
       )}
@@ -403,7 +408,7 @@ function FilesUpload({
                 busyMark={<BusyMark />}
                 disabled={disabled || (!adding && draft.uploading)}
                 onActivate={(event) => {
-                  if (event.isTrusted) void add();
+                  if (event.isTrusted) void add(event.currentTarget);
                 }}
               />
             )}

@@ -57,6 +57,26 @@ test('dismisses through page edit and handle, then Undo restores and reopens', a
   expect(proof.actions).toEqual(['question.handle', 'question.reopen']);
 });
 
+test('Undo remains operable while focused past the notice deadline (#8483)', async ({ page }) => {
+  await page.clock.install();
+  const card = await answered(page);
+  await card.getByRole('button', { name: 'Remove from page' }).press('Enter');
+  const undo = page.getByRole('button', { name: 'Undo', exact: true });
+  await expect(undo).toBeVisible();
+  await page.keyboard.press('Tab');
+  await expect(undo).toBeFocused();
+  await page.clock.fastForward(6100);
+  await expect(undo).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('Restored to page', { exact: true })).toBeVisible();
+  expect((await run(page, 'questionDismissProof')).actions).toEqual([
+    'question.handle',
+    'question.reopen',
+  ]);
+  await page.clock.fastForward(6100);
+  await expect(page.locator('.question-dismiss-notice')).toHaveCount(0);
+});
+
 test('success notices expire, while a failed handle retains Retry', async ({ page }) => {
   await page.clock.install();
   let card = await answered(page);
