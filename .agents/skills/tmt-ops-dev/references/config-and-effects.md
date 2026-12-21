@@ -210,18 +210,16 @@ membership target; unsupported legacy actions are reported rather than remapped.
 
 ## Themes
 
-- The `theme` module registers `theme ls` (hidden `list` alias), `set` and `rm`; bare
-  `theme` lists. Lists and the picker take names and descriptions from
-  `tmt-cli-style::Base`, never a Squad palette. The effective base is `default`, `cli`,
-  `board` or `squad`; token overrides resolve independently.
-- `Config` reads core's resolved appearance through public `config show`, then applies
-  `[board.theme]` and `[squad.<name>.theme]` through `look::board_theme`. Invalid core
-  appearance falls back to the built-in base with a notice; invalid Squad layers are
-  configuration errors, validated per layer including masked values.
-- `Config::set_theme_base`/`remove_theme_base` change only `base`. Squad never writes
-  `config.json`, and command and picker text say that CLI colors stay unchanged.
-- The bindable `theme` action, offered in Workspace settings, opens
-  `board::theme_picker`. The session reads its Config at opening and keeps that baseline
+- `themeGrammar` in `ops_grammar.go` defines `theme ls` (alias `list`), `set`
+  and `rm`. Bare `theme` lists themes. The list and `board_theme_picker.go`
+  share `themeBases` in `theme_command.go`. `Config.Theme` layers CLI, board
+  and squad settings through `clistyle.ParseTheme`. Invalid CLI appearance
+  produces a notice and leaves the Ops layers in effect. Invalid Ops layers
+  are configuration errors.
+- `Config.SetThemeBase` changes only `base`, removing it for an empty value.
+  Ops never writes `config.json`. CLI colors stay unchanged.
+- The bindable `theme` action opens the picker in `board_theme_picker.go`.
+  The session reads its Config at opening and keeps that baseline
   across refreshes. Preview applies the same in-memory edit as CLI set, cached by
   selection and scope, without writing; `App::look` supplies it to every pane and tab. Tab
   switches board/squad scope (Common pool has board scope only; a masking squad base is
@@ -324,7 +322,7 @@ The token-rate window keeps its separate scoped CLI configuration.
   the workspace defaults and overlays compatible global, host, then section bindings.
   Dispatch, help and footer consume that same table in the current list or Reader scope.
   The workspace has no factory `d`/`a`/`v` bindings; compatible authored actions
-  retain global/host/section precedence. `r` opens name-focused Edit and `x` on a
+  retain global/host/section precedence. `rename` opens name-focused Edit and `x` on a
   visible squad member offers Leave squad or Close and delete, and opens Close and delete
   in Common pool. Actions lists both, each opening its own review. The rename form freezes its UUID and literal current name for Core's
   `identity.rename` CAS, with explicit review and no automatic retry.
@@ -340,15 +338,14 @@ The token-rate window keeps its separate scoped CLI configuration.
   removes the key's default wherever `[bind]` is read: `workspace_keys` drops the key and its
   source (a notice when no scope binds it by default), the other readers use `drop_unbound`. One parser/dispatcher owns
   `toggle <pane>...`.
-- `config/rebind.rs` owns changing the key of one workspace action: `keys.<action>` settings
-  entries (value = the keys the action holds in any scope, source `workspace default`, `bind.K`
-  or `several`), editable only for an action with exactly one key that no scope shares with
-  another action. `preview_rebind` refuses a malformed, mouse, unchanged or taken key (any scope),
-  then drafts `[bind] NEW = "<action>"` and, for the old key, `unbound` when a scope binds it by
-  default or no entry when it was authored; `set_setting` writes it as one CAS write, so the page
-  and `config set keys.<action>` share it. `reset_rebind` (`r`) removes the action's authored
-  keys and any `unbound` of its defaults. Keys are global: the page keeps them out of the squad
-  override count.
+- `bindings.go` builds `keys.<action>` rows and rejects ambiguous changes
+  when an action has several keys or its key runs different actions across
+  scopes. `previewRebind` in `settings_edit.go` rejects malformed, mouse or
+  already-bound replacement keys. Previewing the current key is a no-op.
+  A change drafts the new global binding, removes the old authored binding
+  and masks an old default with `unbound`. Settings and `config set` share
+  `Config.SetSetting` and its compare-and-set write. `Config.ResetRebind`
+  in `config_reset.go` removes authored keys and unmasks the defaults.
 - `effects` holds the row actions behind plain `jump`, `open` and `copy` and the board.
   `template` fills `{field}` placeholders into one value and refuses empty values. Built-in
   names win over a squad field of the same name; `{host}`, `{session}` and `{window}` come
@@ -417,16 +414,14 @@ The token-rate window keeps its separate scoped CLI configuration.
 
 ## Playbooks
 
-Optional playbooks (`tmt ops playbook ls|show|install|rm`, first `tmux-squad`) live in
-`extensions/tmt-ops/playbooks/`, deliberately not under `skills/`: the release archive
-ships and the extension installer offers every skill under `skills/`, while a playbook is
-installed only on request, and a test pins that no playbook is in that tree. `playbook.rs`
-holds the one catalog of embedded sources and registers the subtree through `tmt-cli-style`.
-`show` prints the exact bytes; `install` asks (the same `consent` helper as `hotkeys`), then
-calls `skills.install` as owner `ops` (its `OWNER` constant); `rm` calls `skills.remove` with the playbook's name,
-so the lead skill and `tmt extension rm squad` are unaffected. Squad never writes a provider
-directory and never executes a playbook. The lead skill source is embedded only in the squad
-executable, never in the core skill bundle.
+Optional playbooks live under `extensions/tmt-ops/playbooks/`, outside the
+archive's automatically offered `skills/` tree. `skill.go` embeds the guidance
+from `guides/`. `ops_grammar.go` defines `tmt ops playbook ls|show|install|rm`
+and `playbook.go` handles the embedded `tmux-squad` playbook. Human `show`
+prints the embedded text. Install and removal share the hotkeys consent
+helper and call Core's `skills.install` and `skills.remove` as owner `ops`.
+Removal names the playbook so it leaves the lead skill in place. Ops never
+writes a provider directory or executes a playbook.
 
 ## Shared dispatch intents
 

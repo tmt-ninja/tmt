@@ -9,13 +9,13 @@ description: Build and verify the Ops extension (`tmt-ops`, the board, notebook,
 
 Ops is independently dispatched as `tmt ops`; its embedded lead skill owns the
 command inventory and JSON. Core's public host templates and verified stop/remove
-API own launch and close authority. `board/host_launch` prepares and rechecks
-frozen argv for New member and Switch tool; see [the board reference](references/board.md).
+API own launch and close authority. For host templates and the frozen argv
+checks before launch, see [the board reference](references/board.md).
 No launch observation authorizes uncertain-request replay.
 
-The [refresh worker](references/refresh-and-meter.md#refresh-worker) owns separate
-lazy background and interaction API sessions, retained projections, stamps and
-independent clocks. Paint and input perform no Core reads. The same reference
+The [refresh reference](references/refresh-and-meter.md#refresh-worker) covers
+the board's read lane, held projections and clocks.
+Paint and input perform no Core reads. The same reference
 owns supplier-estimated savings and usage, which are not provider history.
 [Workspace and discovery](references/board.md#workspace-and-retained-identity)
 own acquired projections, explicit review and bounded scan generations;
@@ -34,7 +34,8 @@ root architecture map.
 
 ## Board surface ownership
 
-The board lives in `go/internal/ops`. [board_view.go](../../../go/internal/ops/board_view.go)
+Go filenames in this guide and its references are relative to `go/internal/ops`
+unless a repository path is given. [board_view.go](../../../go/internal/ops/board_view.go)
 owns frame orchestration, the frame hit and scroll reset and the `OpsTab` inventory.
 `board_app.go` holds interactive state. `board_header.go` and `board_footer.go`
 paint the shell, `board_body.go` lays out the body and `board_workspace.go`
@@ -78,26 +79,19 @@ and injected-clock renderer checks alongside unchanged cron tests.
 
 ## Row labels
 
-`board_labels.go` owns what extensions supply for member rows: the status-document reader
-(contract: the supplier's own, `extensions/<name>/contracts`), its validation, and the
-background `Reader`. It names no extension; `[labels] sources` is data. `board_row_chips.go`
-is the only place that decides what a row's chips are (supplied labels, else the digest
-policy chip) and how many fit; every surface asks it for the room left after the member's
-name and whole state, and paints roles, never sources.
-A label's one possible action is a `choose` (`board_member_labels.go`): the source lists the
-options and the argv that applies one, with the namespace of the supplying source as
-`argv[0]` and exactly one whole `{value}` element. `Choose::argv` is the only place a
-value enters an argv; `Core::succeeds` spawns it with no shell. `run` actions have no
-consumer, so such a label stays display-only. `board_digest_actions.go` owns the change: `grant`
-(on the lane, never the board thread) resolves the person with `management::actor` and
-admits them for `management::DIGEST`; `apply` admits again, runs the argv and words the
-result, so a refused or failed change is never reported as saved. The menu and the
-composer are the existing `Menu` and `Compose`; the row menu lists `digest` only for a
-member whose labels offer a choice. `row_chips` ends that label's chip with `▾`
-(`row_chips::offers_choice` finds it again); each painter reports where the chip landed
-(`scene::Painted::spot` for the template painters, `RowPaint::choices` for the Rows pane)
-into `App::chip_hits`, which `App::mouse` reads before row hits.
-Details of the reader thread: [refresh-and-meter.md](references/refresh-and-meter.md#refresh-worker).
+`board_digest_read.go` schedules status reads for `[labels] sources`.
+`board_labels.go` validates the supplier's document (see its contract under
+`extensions/<name>/contracts`) and projects Digest status from the same read.
+`board_row_chips.go` builds supplied chips, marking choices with `▾`, and
+falls back to a digest policy chip when there are no supplied chips.
+
+`parseLabelChoose` requires the source namespace as `argv[0]`, one whole
+`{value}` argument and a current value among the offered options. `argvFor`
+substitutes the value without shell interpolation. `board_digest_actions.go`
+accepts only a fresh Digest choice targeting the selected identity. It
+checks management authority on the lane and checks it again before applying
+the choice through `Core.Succeeds`. A refusal or failure must never be
+reported as saved. See [refresh and stale labels](references/refresh-and-meter.md#refresh-worker).
 
 ## References
 
@@ -124,8 +118,8 @@ grammar or key tables into the references below.
 
 - Core reachability: public JSON output and `tmt api` only, through
   `TMT_EXECUTABLE` (or `tmt` on PATH). `resume --show` emits JSON itself and
-  rejects `--json`. `runner` maps read results and errors onto `tmt-invoke` for
-  bounded capture. An explicitly confirmed member-session handoff restores the
+  rejects `--json`. `core.go` uses `invoke.Run` (`go/internal/invoke/run.go`) for bounded one-shot
+  capture and maps invocation failures to `SquadError`. A confirmed handoff restores the
   terminal and stops workers before execing public `tmt resume` in this pane. Go architecture tests
   protect the public Core boundary. The command imports only `internal/ops`
   and `internal/ops/run` from the module.
@@ -143,13 +137,16 @@ grammar or key tables into the references below.
   format them again.
 - Paint and input perform no core reads; refresh, providers and notebook reads run
   on workers (see [refresh-and-meter.md](references/refresh-and-meter.md)).
-- Command grammar, help and human output go through `tmt-cli-style`
-  (`CommandSpec`, `Interaction`); `ui` runs only when `Interaction::view()` is
-  `Interactive`, decided once in `main`, otherwise it is `ls`. Bare `tmt ops squad` lists members and adds
-  `tmt ops ui opens the board`; bare squad `--json` is identical to squad `ls --json`. Bare Ops shows help; help and version have no JSON form (`JSON_UNSUPPORTED`, exit 1), and every usage error exits 1, a JSON one carrying clap's text. Consent for hotkeys and playbooks is a `Consent` decided in
-  `main` from `--yes` and `prompt()`.
+- `ops_grammar.go` defines commands, `parse.go` parses arguments and `help.go`
+  renders help with `internal/clistyle`. `app.go` routes bare Ops to help and
+  bare `squad` to `squad ls`. `ls.go` adds the board hint only to human output.
+  Help and version reject JSON with `JSON_UNSUPPORTED` and exit 1.
+  Syntax errors exit 1 and carry the parser's message as `USAGE_ERROR` in JSON.
+  `board_ui_command.go` checks `clistyle.DetectInteraction` for `ui`. Ordinary
+  noninteractive use lists members, respecting `--squad`. Hotkeys and playbooks
+  use `app.consent` in `ls.go` to combine `--yes` and prompt availability.
 - Verify the CLI independently of Ops with `(cd go && go build -tags nativecompat -o /dev/null ./cmd/tmt)`.
-- Squad is versioned and released independently (`tmt-ops-v<version>` tags). Its
+- Ops is versioned and released independently (`tmt-ops-v<version>` tags). Its
   archive also carries `skills/tmt-ops/`, the same source as the embedded lead
   skill; playbooks under `extensions/tmt-ops/playbooks/` are deliberately outside
   `skills/` (see [config-and-effects.md](references/config-and-effects.md#playbooks)).

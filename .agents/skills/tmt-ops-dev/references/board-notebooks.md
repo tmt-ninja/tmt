@@ -20,36 +20,30 @@ acquired-data conversion, including missing, no-lead, temporary-identity and
 failed-read distinctions; it creates no notebook. Incompatible notebook rendering/handler settings get
 located migration notices without rewriting authored values.
 
-`board::notes::sanitize` removes escapes, controls and hidden bidi/format
-characters, preserves newlines and script/emoji joiners, and expands tabs to four
-spaces. Shared Markdown renders headings, lists, underlined links,
+`sanitize` in `board_look.go` calls `ptyprotocol.SanitizeOutput` to strip escapes,
+controls and hidden formatting. It preserves newlines and script/emoji joiners
+and expands tabs to four spaces. Shared Markdown renders headings, lists, underlined links,
 filled code and quote gutters; tables use a boxed grid that shrinks the widest
 columns and wraps their cells to fit the pane (inside quotes and lists too), and
 fall back to source only when even two-cell columns cannot fit. Unsupported HTML, images and footnotes remain
 literal. Code lines wrap within the filled block, with a dim `↪` where it fits.
 Continuation rows keep their original source line and byte ranges for copy.
-Inline code adds no padding. The retained `NotesCursor` anchors response source lines and wrapped
-continuations; it reconciles nearest duplicates and clamps deleted lines.
-Conversation Scrolls owns the viewport, independently of that source anchor.
-Openable links (`effects::openable`: `http`, `https`, `mailto`) are recorded by the
-renderer as `member_links::Target::Url` cells beside the member mentions, for a label,
-an autolink and a bare address outside code. They share the hit table, hover, focus
-and Enter with mentions; a `Url` hit opens the popover of `member_links/popover.rs`
-(a `Menu`: the origin as an inert row, then Open, Copy, Show full). A local Colab page address is an ordinary link. A bare address is a
-word less its closing punctuation (`member_links::word_token`) that `is_bare_url` admits, or
-the `http(s)://` part of a word glued to non-ASCII prose (CJK `連結：http://…`), ending before
-full-width punctuation (`member_links::link_range`); after an ASCII letter or digit it stays text;
-plain rows (`paint_plain_hits`: notices, key/value fields, workspace rows, the squad
-focus) use the same rule from the row's complete source, cached with its member names,
-and keep only the painted part of a cut address as the hit, opening the whole one. `effects::open_argv`
-fills `{url}` as one argument; `detect_opener` picks the default per `OpenHost`.
-`board/hyperlinks.rs` also lets a supporting terminal click an `http(s)` label: `paint_hits`
-leaves the cells alone and `Hit`s of `Target::Url` become `Span`s (`State::web_spans`),
-which the draw closure hands to `hyperlinks::Links` and `terminal::Backend::draw` wraps
-around each changed run in OSC 8 (one writer, `hyperlinks::sequence`, http/https only,
-no control byte, percent-encoded non-ASCII, at most 2000 bytes). Support is decided once
-at start by `hyperlinks::supported` (`FORCE_HYPERLINK`, positive terminal signals, tmux
-3.4+ with the `hyperlinks` client feature); off, the backend's bytes are unchanged.
+Inline code adds no padding. `board_conversation.go` retains transcript
+source mappings across paints.
+`board_member_links.go` identifies links in text, including bare addresses.
+`effects.go` validates `http`, `https` and `mailto` in `openableLink` and
+fills the opener argv in `openArgv`. `board_link_hits.go` tracks visible
+fragments. `board_link_popover.go` shows the origin, Open, Copy and Show full.
+Open is disabled without an opener. Conversation links can also offer Add to
+checklist. A local Colab page address is an ordinary link.
+
+`BoardTerminalFeatures` in `effects.go` checks hyperlink support at startup,
+including `FORCE_HYPERLINK` and tmux 3.4+ with the client `hyperlinks` feature.
+`TerminalLinks` in `board_hyperlinks.go` maps painted conversation URL cells to
+OSC 8 sequences, excluding modal, search and selection states. It admits only
+validated HTTP(S) destinations, percent-encodes non-ASCII bytes and limits the
+encoded URI to 2,000 bytes. `run/board_output.go` writes the linked runs and
+repaints changed destinations even when the label text stays the same.
 
 Conversation Markdown preserves authored soft and hard line breaks. A continuation
 inside a quote carries only its list indent forward; the quote gutter is added
@@ -73,14 +67,17 @@ The file popover offers Copy full path and Show full only; it never opens a file
 probes the filesystem. Live pane output keeps its literal path presentation.
 
 Markdown keeps styled text, source-line mapping and typed member, URL and file hits.
-`member_links` resolves `#tmt:`, canonical `tmt/<name>` (not after `/`, `.` or `~`)
-and `@name`, and bare canonical names containing a dash, underscore or digit against
-the worker-held identity inventory. The composer picker (`mentions.rs`, agents only)
-accepts `@` or `tmt/` at a word start and inserts `tmt/<canonical>` as an expanded Editor fold labelled
-`tmt-mention:<identity>`; an edit inside drops the fold, and `quoted_message_with`
-writes the agent's current canonical name at send. Matching is case-sensitive, longest-first and word-bounded;
-simple bare words and unavailable or ambiguous identities stay literal. Source
-and annotation byte ranges never change. The recipient skills picker (`board/skills`) reads
+`resolveMentions` in `board_member_links.go` checks the acquired inventory for
+identity UUIDs, `tmt/terminal/<id>`, `tmt/<name>`, `@name` and `#tmt:<name>`.
+In the message composer, `board_mentions.go` offers agent and
+terminal candidates for `@` or `tmt/` and work references for `#` and `##`.
+An agent choice inserts `tmt/<canonical>` as an expanded Editor fold labelled
+`tmt-mention:<identity>`. Editing inside drops the fold. `board_send_flow.go`
+uses the current name for retained agent folds with known identities.
+Member matching is case-sensitive, longest-first and word-bounded.
+Bare names need a dash, underscore or digit. Ambiguous names stay literal.
+Source and annotation
+byte ranges never change. The recipient skills picker (`board_skills.go`) reads
 `skills.list` on the existing lane and caches by identity and stamp. At a token start `/`
 opens its grouped, filtered menu; a selected skill is an expanded Editor fold. Only retained
 skill folds convert to the reported recipient syntax when sent; editing a fold removes its
@@ -352,19 +349,15 @@ Submission rechecks the current roster membership, sender and recipient before
 producing an effect; a matching name cannot authorize a replacement UUID.
 Retained row text alone grants no authority after its membership disappears.
 
-`board::conversation::source` selects the already rendered conversation and task
-text in place. Both painters use `Look::selection()` for the selection style,
-including its reverse-video fallback when no selection background is available.
-Mouse-up copies the selected plain text through the configured
-clipboard worker; a failed copy does not prevent quoting. Read-focus Shift+arrows
-extend the selection, `y` copies, and Esc or an outside press clears it. A task
-field is frozen as the cells it displayed. The transcript changes and scrolls under
-the pointer, so its selection (`source/anchored.rs`) is anchored to transcript
-lines and cell columns instead: a progress tick, new output, a growing input band
-or a scroll keeps the highlight and the button, text out of view is clipped and
-comes back with its line, and a rebuilt transcript finds the line again by its
-displayed text: the same line, else the line it grew into while the agent streams,
-else the same line with only its tail changed (an age stamp). Pointer events use the
+`board_selection.go` handles keyboard and mouse selection in the conversation
+transcript. Mouse-up submits the selected passage to the clipboard worker.
+A failed copy does not prevent quoting. With the transcript focused,
+Shift+arrows extend the selection, `y` copies and Esc or an outside press
+clears it. `board_selection_anchored.go` anchors the endpoints to transcript
+lines and cell columns. A progress tick, new output, a growing input band
+or a scroll preserves the selection. Offscreen text reappears with its line.
+A rebuilt transcript first seeks the same displayed text, then a streamed
+extension or a line with a changed tail such as an age stamp. Pointer events use the
 last painted transcript until the next frame rebuilds it, so output that lands
 between a press, a drag and the release never drops a press, the drag or the copy.
 A drag reads the pointer against the transcript as it is now and, at the pane's
@@ -372,7 +365,7 @@ first or last row, scrolls one line per pointer event, so holding the pointer st
 at the edge does not keep scrolling. The selection ends on Esc, an outside press, a
 new drag, a conversation switch, or when it can no longer be shown: its lines are
 gone, an end's text changed before its end, or a resize re-wrapped the transcript.
-A selection opens the Selection menu (`conversation/source/menu.rs`): a bordered box with
+`placeSelectionMenu` in `board_selection.go` positions a bordered Selection menu with
 `q› Quote`, `y  Copy` and `n  Add to checklist` on their own lines and a dim `Esc clears`, directly below the
 selection end. It flips left of the end near the right edge and opens above the first
 selected row near the bottom, so it never covers selected text; it stays inside the
@@ -380,7 +373,7 @@ pane and falls back to the frame when the pane is too short (no room at all, no 
 keys still work). Keys and mouse run the same entries; a press on the border or the hint
 neither acts nor starts a selection.
 Copy and Quote carry the Markdown source of the selected messages
-(`conversation/copy.rs`; each displayed line keeps its message and source line). A selection
+(`board_copy_map.go` maps displayed rows to messages and source lines). A selection
 end inside any source line (list item, quote, heading, table row, code or paragraph) cuts
 there, so a few words are exactly those characters; painted-only glyphs (bullets, quote bars,
 borders) are skipped when aligning, and text that cannot be aligned copies what it shows.
