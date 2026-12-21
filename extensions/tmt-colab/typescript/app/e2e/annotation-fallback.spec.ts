@@ -84,6 +84,10 @@ for (const width of [1440, 390])
         };
       });
       expect(after).toEqual(before);
+      // Compare rendered pixels in this run. The author's computed text color
+      // alone cannot detect repeated translucent fills below the letters.
+      const quote = frame.locator('#quote strong');
+      const single = await quote.screenshot();
       mkdirSync(captureDirectory(), { recursive: true });
       await page.screenshot({
         path: `${captureDirectory()}/annotation-fallback-${width}-${theme}.png`,
@@ -103,6 +107,10 @@ for (const width of [1440, 390])
       const markers = frame.locator('.annotation-number');
       await expect(markers).toHaveCount(1);
       await expect(markers).toHaveText('+12');
+      await expect(host).toHaveAttribute(
+        'data-anchors',
+        JSON.stringify(Array.from({ length: 12 }, (_, index) => `collision-${index + 1}`)),
+      );
       // The marker is placed in a later frame than its text, and a layout pass can draw it again:
       // measure until the settled box shows the `+12` pill, 24 px tall and wider than it is tall.
       await expect
@@ -119,5 +127,20 @@ for (const width of [1440, 390])
       await page.screenshot({
         path: `${captureDirectory()}/annotation-collisions-${width}-${theme}.png`,
       });
+      expect((await quote.screenshot()).equals(single), 'one tint for all twelve notes').toBe(true);
+      // Selecting a thread other than the first still emphasizes the shared passage.
+      const select = (id: string | null) =>
+        page.evaluate((id) => {
+          const { fallbackHandle } = window as unknown as {
+            fallbackHandle: { select(id: string | null): void };
+          };
+          fallbackHandle.select(id);
+        }, id);
+      await select('collision-12');
+      await expect(markers).toHaveAttribute('data-colab-selected');
+      await expect.poll(async () => (await quote.screenshot()).equals(single)).toBe(false);
+      await select(null);
+      await expect(markers).not.toHaveAttribute('data-colab-selected');
+      expect((await quote.screenshot()).equals(single)).toBe(true);
     });
   }

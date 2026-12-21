@@ -1449,7 +1449,7 @@
           // The thread whose window is open on the page, which the parent selects (null: none).
           let selectedId = null;
           const anchorRanges = new Map();
-          // The thread ids each lane marker stands for, so the open thread's marker can wear its ring.
+          // A lane marker or fallback highlight can stand for more than one thread.
           const markerThreads = new WeakMap();
           let focusRestoredId = null;
           let readingRanges = new Map();
@@ -2039,7 +2039,8 @@
             const range = selectedId === null ? undefined : anchorRanges.get(selectedId)?.range;
             if (layer) {
               for (const mark of layer.children) {
-                const selected = range !== undefined && mark.dataset.thread === selectedId;
+                const selected =
+                  range !== undefined && markerThreads.get(mark)?.includes(selectedId);
                 mark.style.background = accentTint(selected ? 28 : 14);
                 mark.style.borderBottom = selected
                   ? `2px solid ${accent}`
@@ -2889,11 +2890,23 @@
                   'position:absolute;top:0;left:0;pointer-events:none;z-index:-1';
                 document.body.append(layer);
                 const origin = layer.getBoundingClientRect();
+                // Several threads can quote the same passage. Paint each line box once so its
+                // translucent tint does not compound. Hit testing still uses every anchor range.
+                const painted = new Map();
                 let rectangles = 0;
                 for (const [id, { range }] of anchorRanges)
                   for (const rect of range.getClientRects()) {
                     if (++rectangles > 2048) throw new Error('highlight budget');
+                    const box = [rect.left, rect.top, rect.width, rect.height].join(',');
+                    const threads = painted.get(box);
+                    if (threads) {
+                      threads.push(id);
+                      continue;
+                    }
                     const mark = document.createElement('div');
+                    const owners = [id];
+                    painted.set(box, owners);
+                    markerThreads.set(mark, owners);
                     mark.dataset.thread = id;
                     mark.style.cssText = `position:absolute;pointer-events:none;text-decoration-skip-ink:none;background:${accentTint(14)};border-bottom:1px solid ${accentTint(45)};left:${rect.left - origin.left - 2}px;top:${rect.top - origin.top}px;width:${rect.width + 4}px;height:${rect.height}px`;
                     layer.append(mark);
