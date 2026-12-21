@@ -86,8 +86,9 @@ without the key (an older Core, or ambiguous locators) it keeps the first eligib
 Core or locks Config. New member observes a new bound UUID before joining the frozen
 room; a failed join reports/selects that Pool member with a repair command.
 
-The Agents `r` (`rename`) action opens a member or squad Edit through `board_member_edit.go` on the
-same controller generation and ordered lane as New member. Shared `DialogState`
+In Agents, the `rename` action opens Edit for a member. The squad's `manage`
+menu offers Rename squad. Edit in `board_member_edit.go` shares the controller
+generation and ordered lane with New member. Shared `DialogState`
 and current `DialogHits` own field/button navigation and admission; the parent
 choice-list owner serves agent fields and After presets. Host and Session are
 fixed. A plan over held observations supplies both the changed-only Runs text
@@ -124,7 +125,7 @@ pane closure. Explicit authored switch-tool bindings retain their existing
 review; default member S is folded into Edit and squad S remains Show squad.
 
 Measure's Observed values control and named action reuse the existing full
-monitor projection and scroll reader; they add no metric acquisition. `r` opens the Edit form with Name focused and its caret at the end. Enter on Name submits through the same writer only for a name-only plan; with other kept changes it focuses Save for explicit review. The hint says Enter rename or Enter next, and Esc keeps the draft. Member session has no default key; it remains in Actions and Help, with authored bindings supported.
+monitor projection and scroll reader; they add no metric acquisition. The `rename` action opens the Edit form with Name focused and its caret at the end. Enter on Name submits through the same writer only for a name-only plan; with other kept changes it focuses Save for explicit review. The hint says Enter rename or Enter next, and Esc keeps the draft. Member session has no default key; it remains in Actions and Help, with authored bindings supported.
 
 `board/member_session` owns the selected member's public host/session projection and
 Session dialog. It reuses the global identity inventory and typed activity. The target
