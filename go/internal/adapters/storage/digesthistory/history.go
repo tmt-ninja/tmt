@@ -202,20 +202,40 @@ func (s *Store) admitCatalog(ctx context.Context) error {
 		}
 		return nil
 	}
-	if _, err := s.db.ExecContext(ctx, fmt.Sprintf("PRAGMA journal_mode=DELETE; PRAGMA page_size=4096; PRAGMA max_page_count=%d; PRAGMA synchronous=FULL", pageCount)); err != nil {
+	var mode string
+	if err := s.db.QueryRowContext(ctx, "PRAGMA journal_mode").Scan(&mode); err != nil {
 		return err
 	}
-	if err := s.write(ctx, func(conn *sql.Conn) error {
-		if err := conn.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+	if mode != "delete" {
+		if _, err := s.db.ExecContext(ctx, "PRAGMA journal_mode=DELETE"); err != nil {
 			return err
 		}
-		if version < 0 || version > 3 {
-			return invalid("Unsupported history schema")
+	}
+	if _, err := s.db.ExecContext(ctx, fmt.Sprintf("PRAGMA max_page_count=%d; PRAGMA synchronous=FULL", pageCount)); err != nil {
+		return err
+	}
+	needsMigration := version < 3
+	if !needsMigration {
+		// Older v3 stores predated polling tables; check before skipping DDL.
+		var tables int
+		if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('timer_runs','polling_key','polling_events')").Scan(&tables); err != nil {
+			return err
 		}
-		_, err := conn.ExecContext(ctx, schema+timerSchema+pollingSchema+"\nPRAGMA user_version=3")
-		return err
-	}); err != nil {
-		return err
+		needsMigration = tables != 3
+	}
+	if needsMigration {
+		if err := s.write(ctx, func(conn *sql.Conn) error {
+			if err := conn.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+				return err
+			}
+			if version < 0 || version > 3 {
+				return invalid("Unsupported history schema")
+			}
+			_, err := conn.ExecContext(ctx, schema+timerSchema+pollingSchema+"\nPRAGMA user_version=3")
+			return err
+		}); err != nil {
+			return err
+		}
 	}
 	var maximum int
 	if err := s.db.QueryRowContext(ctx, "PRAGMA max_page_count").Scan(&maximum); err != nil {

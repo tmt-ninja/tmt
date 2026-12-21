@@ -1561,3 +1561,88 @@ func TestAgyBeforeDigestCaptureRequiresSetupAndPreservesPreparedEvent(t *testing
 		})
 	}
 }
+
+func TestCommitAgyPromptWaitsWithinHookReserve(t *testing.T) {
+	ctx, cancel := context.WithDeadline(t.Context(), hookWorkDeadline(time.Now(), false))
+	defer cancel()
+	root, _ := hookFlushFixture(t)
+	store, err := openExistingHookStore(ctx, root)
+	if err != nil || store == nil {
+		t.Fatalf("open capture store: %v", err)
+	}
+	defer store.Close()
+
+	const (
+		identityID = core.IdentityID("44444444-4444-4444-8444-444444444444")
+		bindingID  = core.BindingID("77777777-7777-4777-8777-777777777777")
+		requestID  = core.RequestID("req_22222222-2222-4222-8222-222222222222")
+		session    = "agy-fixture-session"
+		token      = "ps-v1:Mon Jan  1 00:00:00 2026"
+		prompt     = "Captured request route"
+	)
+	now := hookNowMs()
+	owner := core.ProcessIncarnation{PID: 41, StartIdentity: token}
+	proc := core.ProcessIncarnation{PID: 42, StartIdentity: token}
+	db, err := sql.Open("sqlite", root.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetMaxOpenConns(1)
+	defer db.Close()
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := db.ExecContext(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO identities(id,name,canonical_name,lifetime,created_at,updated_at) VALUES(?,'Member','member','saved',?,?)`, identityID, now, now)
+	exec(`INSERT INTO bindings(id,identity_id,transport,pane_id,server_id,socket_path,server_pid,server_start_time,
+		pane_pid,pane_incarnation,bound_at,last_verified_at,runtime_state,runtime_pid,runtime_start_identity,
+		launch_owner_pid,launch_owner_start_identity,observed_provider_session_id,last_transition)
+		VALUES(?,?,'tmux','%1','11111111-1111-4111-8111-111111111111','/tmp/private',10,'s',11,?,?,'2100','running',?,?,?,?,?,'started')`,
+		bindingID, identityID, token, now, proc.PID, proc.StartIdentity, owner.PID, owner.StartIdentity, session)
+	exec(`INSERT INTO identity_session_preferences(identity_id,preferred_harness,remembered_harness,runtime_mode,provider_session_id,driver_state_version,driver_state)
+		VALUES(?,'agy','agy','default',?,4,?)`, identityID, session,
+		fmt.Sprintf(`{"activity":{"session":%q,"pid":%d,"start":%q,"state":"idle","sinceMs":%d,"lastActivityMs":%d}}`, session, proc.PID, proc.StartIdentity, now-10, now-10))
+	exec(`INSERT INTO request_attempts(attempt_id,request_id,route_kind,recipient_identity_id,wait_active,status,inject_preamble,cadence_reserved,
+		prepared_at_ms,expires_at_ms,retention_expires_at_ms,message_text,message_bytes,message_expires_at_ms,wake_state)
+		VALUES('55555555-5555-4555-8555-555555555555',?,'inbox',?,1,'queued',0,0,?,?,?,?,?,?,'sent')`,
+		requestID, identityID, now, now+60_000, now+60_000, prompt, len(prompt), now+60_000)
+	exec(`INSERT INTO request_passthrough(request_id,delivered_at_ms,state,prompt_text,records_reply) VALUES(?,?,'pending',?,1)`,
+		requestID, now, prompt)
+
+	target, _, err := readAgyHookTarget(ctx, store, core.EndpointKey{Host: "tmux", ServerID: "11111111-1111-4111-8111-111111111111", PaneID: "%1"})
+	if err != nil || target == nil {
+		t.Fatalf("read agy hook target: %+v, %v", target, err)
+	}
+
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	// Hold past openExistingHookStore's 500 ms wait while staying inside the
+	// 1.7 s hook commit window.
+	time.AfterFunc(650*time.Millisecond, func() {
+		_, err := conn.ExecContext(context.Background(), "ROLLBACK")
+		done <- err
+	})
+	promptText := prompt
+	admitted, err := commitAgyPrompt(ctx, root, store, *target, &owner, proc, agy.PreInvocation{
+		Session: session, Invocation: 1, Prompt: &promptText,
+	})
+	if rollbackErr := <-done; rollbackErr != nil {
+		t.Fatal(rollbackErr)
+	}
+	if err != nil || !admitted {
+		t.Fatalf("commitAgyPrompt under 650 ms writer lock = %t, %v", admitted, err)
+	}
+	var state string
+	if err := conn.QueryRowContext(ctx, "SELECT state FROM request_passthrough WHERE request_id=?", requestID).Scan(&state); err != nil || state != "bound" {
+		t.Fatalf("request_passthrough state = %q, %v", state, err)
+	}
+}

@@ -2,6 +2,9 @@ package digesthistory
 
 import (
 	"database/sql"
+	"encoding/binary"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -52,4 +55,51 @@ func TestPollingHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(0)
+}
+
+func TestOpenHistorySkipsRedundantDDLMigration(t *testing.T) {
+	ctx, root := t.Context(), t.TempDir()
+	if err := RecordPolling(ctx, root, []string{"team/watch"}, "seat", "claude", "first", 1000); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "digest", "history", "history.sqlite")
+	changeCounter := func() uint32 {
+		t.Helper()
+		header, err := os.ReadFile(path)
+		if err != nil || len(header) < 28 {
+			t.Fatalf("read history header: len=%d err=%v", len(header), err)
+		}
+		return binary.BigEndian.Uint32(header[24:28])
+	}
+	before := changeCounter()
+	for _, wait := range []time.Duration{writeWait, 0} {
+		s, err := openHistory(ctx, root, true, wait)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if after := changeCounter(); after != before {
+			t.Fatalf("openHistory(wait=%v) committed a redundant write: change counter %d -> %d", wait, before, after)
+		}
+	}
+	// An older v3 catalog missing polling tables must still migrate on open.
+	s, err := Open(ctx, root, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, "DROP TABLE polling_events; DROP TABLE polling_key"); err != nil {
+		_ = s.Close()
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := RecordPolling(ctx, root, []string{"team/watch"}, "seat", "codex", "after-upgrade", 2000); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := PollingCount(ctx, root, "team/watch", "seat"); err != nil || n != 1 {
+		t.Fatalf("polling count after v3 upgrade = %d, %v", n, err)
+	}
 }
