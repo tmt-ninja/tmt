@@ -128,10 +128,10 @@
   /* Scrolling the list must not carry the selected text or restore action
      out of the dialog. Long versions scroll in their own preview. */
   .earlier-versions {
-    max-height: 25dvh;
+    max-height: 22dvh;
   }
   .earlier-shown {
-    max-height: 38dvh;
+    max-height: 41dvh;
   }
   .earlier-actions {
     flex-wrap: wrap;
