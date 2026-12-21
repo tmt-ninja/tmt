@@ -1434,6 +1434,14 @@
           "coverage": "runtime"
         }
       ]
+    },
+    "8554": {
+      "release": {
+        "workflow": "native-release-bundle.yml",
+        "job": "gates",
+        "step": "uses:./.github/actions/setup-tooling"
+      },
+      "releaseOnly": "GitHub refused the pinned Node.js release-asset download with 403 for a short while. Every job that fills the tool cache can meet such a refusal, pull requests included, but none can bring one about. The injected-clock download.sh cases in pinned-archive.test.ts cover the bounded wait for 429 and rate-limited 403, Retry-After, and the immediate failure of any other 403."
     }
   }
 }
