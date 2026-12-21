@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
+import { backToComments, discussionThread, openCard } from '../test/comments-region.js';
 import { pageAction } from '../test/page-actions.js';
 import { pairBrowser, startDoor } from './harness/browser.js';
 import { createPage, freePort, openChat, run } from './harness/ask.js';
@@ -1862,6 +1863,17 @@ test('a diagram report shows the recipient and waits for a trusted Send (#7025)'
         identityId: recipient.id,
         message: expect.stringContaining('This diagram could not be drawn'),
       });
+      const thread = discussionThread(page);
+      await expect(thread).toContainText('ask-reply:');
+      const reply = thread.getByRole('combobox', { name: 'Message', exact: true });
+      await expect(reply).not.toContainText('This diagram could not be drawn');
+      if (!authored) {
+        await expect(reply).toHaveText('');
+        await expect(page.getByRole('option')).toHaveCount(0);
+        await backToComments(page).click();
+        await openCard(page);
+        await expect(reply).toHaveText('');
+      }
       await page.close();
     }
     expect(creator.received()).toHaveLength(1);

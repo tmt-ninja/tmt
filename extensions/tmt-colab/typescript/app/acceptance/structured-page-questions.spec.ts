@@ -10,6 +10,71 @@ import { expectNewWindow, selectBlockByFocus, textEnd } from './harness/structur
 
 test.afterEach(disposeActiveWorlds);
 
+for (const pageStore of [false, true]) {
+  test(`a creator-less question records a page-only answer (#8425), page store ${pageStore}`, async () => {
+    await withWorld(
+      async (world) => {
+        const door = await startDoor(world, await freePort());
+        const agent = await world.startAgent('uninvolved-agent');
+        const browser = await pairBrowser(world, 'page-answer', { talk: true });
+        const cli = (...args: string[]) =>
+          JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
+        const { pageId, path } = cli(
+          'page',
+          'create',
+          '--title',
+          'Review',
+          '--structured',
+          '--no-open',
+        );
+        const [id] = cli(
+          'block',
+          'insert',
+          pageId,
+          '--type',
+          'question',
+          '--text',
+          'Proceed with review?',
+          '--props',
+          JSON.stringify({
+            kind: 'single',
+            choices: ['Yes', 'No'],
+            description: 'Check the latest changes.',
+          }),
+        ).blockIds;
+        const page = await browser.context.newPage();
+        // An Ask would add its own intent and outcome appends after the answer.
+        let appends = 0;
+        page.on('websocket', (socket) => {
+          if (!new URL(socket.url()).pathname.endsWith('/sync')) return;
+          socket.on('framesent', ({ payload }) => {
+            if (typeof payload === 'string' && JSON.parse(payload).type === 'append') appends++;
+          });
+        });
+        await page.goto(new URL(path, door.address + '/').href);
+        const card = page.locator(`[data-block-id="${id}"]`);
+        await expect(card).toContainText(text.questionPageOnly);
+        await card.getByLabel('Yes', { exact: true }).check();
+        await card.getByRole('button', { name: 'Send', exact: true }).click();
+        await expect.poll(() => cli('question', 'ls', pageId).questions[0]?.answer).toBe('Yes');
+        await page.reload();
+        await expect(card.locator('.tmt-block-question-answered')).toHaveText(
+          '✓Proceed with review?Yes',
+        );
+        const comments = cli('threads', pageId).threads.flatMap(
+          (thread: { comments: { questionId?: string; body: string }[] }) => thread.comments,
+        );
+        expect(comments).toHaveLength(1);
+        expect(comments[0]).toMatchObject({ questionId: id, body: expect.stringContaining('Yes') });
+        expect(appends).toBe(1);
+        expect(agent.received()).toHaveLength(0);
+      },
+      undefined,
+      { pageStore },
+    );
+  });
+}
+
 // #6194: a person writes a question in the browser on a page an agent made; the serve registers
 // it, and the person's answer reaches that agent, the page's creator.
 test('a question written in the browser is registered and its answer reaches the page creator', async () => {

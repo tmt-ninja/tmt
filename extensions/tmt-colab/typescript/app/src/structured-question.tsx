@@ -95,6 +95,7 @@ export function StructuredQuestion({
     [question.id, question.title],
   );
   const creator = questionCreator(page, text.unknownAuthor);
+  const entry = page.questions?.find((value) => value.id === question.id);
   const states = verifiedQuestionStates(page, members);
   const answers = useQuestionAnswers({
     group,
@@ -110,7 +111,8 @@ export function StructuredQuestion({
     ask: page.ask,
     asks: page.asks ?? [],
     title: page.title,
-    blocked: page.blocked,
+    // A page-only answer needs a registered question to bind its comment to.
+    blocked: page.blocked || (!creator && !entry),
     readOnly: !page.discussion,
   });
   const row = answers.rows[0]!;
@@ -123,7 +125,6 @@ export function StructuredQuestion({
     setSendNext(false);
     void send();
   }, [sendNext, row.eligible, send]);
-  const entry = page.questions?.find((value) => value.id === question.id);
   const effective = states?.find((value) => value.id === question.id);
   const state = effective?.state;
   // While discussion is still verifying on page load, honor the block's own display-only
@@ -154,7 +155,7 @@ export function StructuredQuestion({
     ...(question.kind === 'short' || question.kind === 'long' ? { text: given.value } : {}),
   };
   // The answer goes to the registry's agent, else the page's creator (the serve registered the
-  // block with no agent of its own). With neither, nothing can be asked: an error, never a blank.
+  // block with no agent of its own). Without either, the answer stays on the page.
   const recipient = answers.recipients[0]?.agentName ?? entry?.agent?.name ?? creator?.name;
   const shown =
     state === 'handled' || pendingDisplayState === 'dismissed'
@@ -207,7 +208,7 @@ export function StructuredQuestion({
         onDescribe={question.description ? undefined : onDescribe}
         round={question.round}
         earlierRounds={earlierRounds}
-        agent={recipient ?? text.questionNoAgent}
+        agent={recipient ?? text.questionPageOnly}
         kind={question.kind === 'long' ? 'short' : question.kind}
         choices={choices}
         other={question.other}
@@ -216,14 +217,12 @@ export function StructuredQuestion({
         saved={saved}
         busy={answers.sending.includes(question.id) || answers.resolvingDefaults}
         error={
-          recipient === undefined
-            ? text.questionNoRecipient
-            : row.draft.failed
-              ? 'Could not confirm this answer. Your draft is kept for the next Send.'
-              : answers.error
+          row.draft.failed
+            ? 'Could not confirm this answer. Your draft is kept for the next Send.'
+            : answers.error
         }
         onSend={
-          recipient === undefined || answers.disabled || !answers.decision.allowed
+          answers.disabled || !answers.decision.allowed
             ? undefined
             : (answer) => {
                 sentFrom.current = document.activeElement?.closest('[data-block-id]') ?? null;
@@ -302,8 +301,7 @@ export function TurnIntoQuestion({
       description={draft.description}
       kind={draft.kind}
       choices={draft.choices}
-      recipient={recipient}
-      error={recipient === undefined ? text.questionNoRecipient : undefined}
+      recipient={recipient ?? 'this page'}
       maxChoices={QUESTION_CHOICES}
       maxTitle={QUESTION_TITLE_POINTS}
       maxDescriptionBytes={QUESTION_DESCRIPTION_BYTES}
@@ -345,7 +343,7 @@ export function QuestionEditor({
       description={question.description}
       kind={question.kind === 'long' ? 'short' : question.kind}
       choices={question.choices.map(({ label }) => label)}
-      recipient={recipient}
+      recipient={recipient ?? 'this page'}
       recipientControl={
         entry && recipients.enabled ? (
           <QuestionRecipientPicker
@@ -362,7 +360,6 @@ export function QuestionEditor({
           />
         ) : undefined
       }
-      error={recipient === undefined ? text.questionNoRecipient : undefined}
       maxChoices={QUESTION_CHOICES}
       maxTitle={QUESTION_TITLE_POINTS}
       maxDescriptionBytes={QUESTION_DESCRIPTION_BYTES}

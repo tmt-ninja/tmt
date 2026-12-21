@@ -140,6 +140,18 @@ test('an editor link tells an applied request, a changed page, a request still w
   await expect(page.getByText(text.saveUnconfirmed, { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: text.saveCopyDraft })).toBeVisible();
   await expect(area).toHaveValue('<main>two</main>');
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  const copyDraft = page.getByRole('button', { name: text.saveCopyDraft });
+  await copyDraft.click();
+  await expect(page.getByText(text.saveDraftCopied)).toBeVisible();
+  await area.fill('<main>two revised</main>');
+  await expect(page.getByText(text.saveDraftCopied)).toHaveCount(0);
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('<main>two</main>');
+  await copyDraft.click();
+  await expect(page.getByText(text.saveDraftCopied)).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+    '<main>two revised</main>',
+  );
   // Too large: nothing is sent, and the sizes are the edit's and a link's.
   await edit(page, 'large', '<main>three</main>');
   await expect(page.getByText(text.linkEditTooLarge(200 * 1024, 128 * 1024))).toBeVisible();

@@ -3896,7 +3896,9 @@ Two blocks have a side effect that the batch carries in the same publication:
 
 - A `question` block is registered as a `<tmt-question>` is: the batch that adds it also adds its
   entry to `meta.questions` (`{id: <block id>, state: "open", attribution}`, no `agent`, so it follows
-  the page's creator). A block batch may add live questions only if the resulting page has at most 50. `COLAB_CAPACITY` names the limit and the current and requested live counts. Questions under
+  the page's creator). Without a creator or assigned agent, a writable participant can still answer
+  an open registered block question. The answer is a question-bound comment attributed to the
+  answering device. It stays on the page and sends no Ask. A block batch may add live questions only if the resulting page has at most 50. `COLAB_CAPACITY` names the limit and the current and requested live counts. Questions under
   deleted cards or sections and deleted questions do not count. The registry keeps at most 50
   entries. To register live questions, it evicts inactive entries only when it needs room, oldest
   first. An evicted entry has no live question block: the block was deleted, is under a deleted

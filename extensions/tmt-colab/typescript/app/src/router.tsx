@@ -223,6 +223,7 @@ import {
 } from './frame-geometry.js';
 import type { ConnectionState, EndedAction } from './connection-model.js';
 import { useConnection } from './use-connection.js';
+import { RetentionHint } from './retention-hint.js';
 import { terminalFailure } from './terminal-failure.js';
 import { buildWatch } from './app-build.js';
 import { SessionEvictedError } from './ask-remote.js';
@@ -545,16 +546,18 @@ const managementChanged = 'Management changed. Reopen the page to load its lates
 /** A terminal refusal as a sentence; its raw code stays as a small reference. */
 function TerminalFailure({
   error,
+  accessEnded = false,
   reference: showReference = true,
 }: {
   error: Error;
+  accessEnded?: boolean;
   reference?: boolean;
 }) {
   if (error.message === managementChanged) return <p>{managementChanged}</p>;
   const { sentence, reference, referenceLabel } = terminalFailure(error);
   return (
     <>
-      <p>{sentence}</p>
+      <p>{accessEnded ? text.failureAccessRefused : sentence}</p>
       {showReference && reference && (
         <p>
           <small className="failure-reference">
@@ -911,6 +914,8 @@ const root = createRootRouteWithContext<AppContext>()({
       error instanceof Error && (opening || error.message === text.reconnectFailed)
         ? openFailure(error)
         : undefined;
+    const accessEnded =
+      failure?.kind === 'refused' && error instanceof Error && classify(error).cause === 'access';
     // The heading takes focus once it is drawn: in the shared bar it mounts after this view.
     const header = useCallback((node: HTMLElement | null) => {
       const title = node?.matches('h1') ? node : node?.querySelector('h1');
@@ -963,12 +968,14 @@ const root = createRootRouteWithContext<AppContext>()({
               title={text.error}
               actions={
                 <>
-                  <BrowserAction
-                    type="button"
-                    variant="text"
-                    label={text.crashRetry}
-                    onActivate={recovery.retry}
-                  />
+                  {!accessEnded && (
+                    <BrowserAction
+                      type="button"
+                      variant="text"
+                      label={text.crashRetry}
+                      onActivate={recovery.retry}
+                    />
+                  )}
                   <Link className={ui.action} data-variant="text" to="/">
                     {text.retry}
                   </Link>
@@ -977,7 +984,7 @@ const root = createRootRouteWithContext<AppContext>()({
               }
             >
               {failure ? (
-                <TerminalFailure error={error as Error} />
+                <TerminalFailure error={error as Error} accessEnded={accessEnded} />
               ) : (
                 <>
                   <RecoveryBody trying={recovery.trying} fallback={text.errorBody} />
@@ -4136,6 +4143,7 @@ function OpenPage({
             publisherAgent={view.publisherAgent}
           />
         </section>
+        <RetentionHint page={snapshot} />
         <PageLayoutSection layout={view.layout} reason={view.layoutReason} />
         {recoveryAudit && (
           <section aria-labelledby="about-content-history-heading">

@@ -283,6 +283,11 @@ for (const theme of ['light', 'dark'] as const)
         const card = name === 'refused' ? app(page).getByRole('alert') : failure(page);
         await expect(card).toBeVisible();
         await expect(app(page).getByRole('link', { name: 'Return to space' })).toBeVisible();
+        if (name === 'refused') {
+          await expect(card).toContainText('Your access to this page ended.');
+          await expect(card).not.toContainText('Open it again');
+          await expect(card.getByRole('button', { name: /retry|try again/i })).toHaveCount(0);
+        }
         if (name === 'retry') await expect(retry(page)).toBeVisible();
         if (name === 'retrying') {
           await page.evaluate(() => {

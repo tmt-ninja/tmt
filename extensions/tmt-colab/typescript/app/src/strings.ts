@@ -421,10 +421,7 @@ export const text = {
   brandIdentity: (connection: string) => `${text.product} · ${connection}`,
   byAuthor: (name: string) => `By ${name}`,
   unknownAuthor: 'Unknown author',
-  /** A question block whose registry entry names no agent, on a page with no creator. */
-  /** The meta line's name when no agent can be asked. */
-  questionNoAgent: 'No agent',
-  questionNoRecipient: 'No agent to answer: this page has no creator to ask.',
+  questionPageOnly: 'Page only',
   questionEarlierVersion: (answer: string) => `Answered an earlier version: ${answer}`,
   questionFormChanged:
     'This question changed. Review the current wording and choices before sending.',
@@ -2213,6 +2210,7 @@ export const text = {
   mountRetrying: 'Trying again…',
   mountRecoveryBody: 'Work isn’t answering right now. This view will come back on its own.',
   failureAccessEnded: 'Your access to this page ended. Open it again to continue.',
+  failureAccessRefused: 'Your access to this page ended.',
   failurePairingRemoved: "This browser's pairing was removed.",
   failurePairingExpired: "This browser's pairing expired.",
   failureUnpaired: 'This browser is not paired with Remote for this page.',

@@ -1103,6 +1103,7 @@ export class Live implements PageBinding {
       id: this.page.pageId,
       // Lay out Updated before history restores the scroll. Live work facts take precedence later.
       lastUpdateAtMs: this.page.lastUpdateAtMs,
+      retentionDays: this.page.retentionDays,
       historyReclaimedAtMs: this.page.historyReclaimedAtMs,
       workNumber: this.page.workNumber,
       ...(this.canMetadata() && this.page.ticketRepository
