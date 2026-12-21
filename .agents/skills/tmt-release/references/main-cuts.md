@@ -16,10 +16,9 @@ coverage gaps rather than requiring contexts that branch cannot produce.
 
 The CLI reads the version injected into the Go binary by the release workflow.
 Development builds read `go/VERSION`, the Go CLI's only version source, and a `cli`
-injection edits only that file. Until `rust/` is deleted its committed workspace
-version equals `go/VERSION`, and `workspace-version.test.ts` pins them equal. Keep metadata,
-packaged `tmt --version` and public guidance consistent;
-the embedded native skill has no separate plugin version. The nested v5 TypeScript
+injection edits only that file. Keep metadata, packaged `tmt --version` and
+public guidance consistent.
+The embedded native skill has no separate plugin version. The nested v5 TypeScript
 package is private tooling; npm publishing or a download wrapper needs a separately
 scoped distribution decision. Historical v4 publishing follows that branch's rules.
 
@@ -53,8 +52,8 @@ on main's history and uses the usual allocation path, including the no-change ex
 incomplete history fails closed.
 Schedule and owner dispatch keep their existing behavior and bypass push cadence.
 
-An admitted run captures main HEAD, complete
-draft/tag allocation metadata and the component map/Cargo graph at that cut. Inspect
+An admitted run captures main HEAD, complete draft/tag allocation metadata,
+the component map and Go dependencies at that cut. Inspect
 its summary and `release-cut-plan` artifact for proposed tag, notes, linked SHAs,
 cut and skip reason. Missing draft visibility, pagination or history is a
 blocked plan. Allocation is serialized; inspect each tag-specific native pipeline
@@ -88,20 +87,13 @@ through each caller's existing error path. Planning uses the shared Node pin.
 
 The persistent `release-version-injection.yml` check uses Linux on PRs and all three
 native hosts on main pushes and scheduled runs. Callers provide pinned Node through
-`setup-tooling`; the injection action uses that Node as provided. The proof reuses the
-action, fetches locked dependencies, captures the source/version contract, proves full locked
-metadata rejects a changed-version stale lock, updates only implied entries
-offline, then verifies the source, dist plan/build and extracted binary. Tagless
+`setup-tooling`; the injection action uses that Node as provided. The proof checks the
+source snapshot, archive plan, build manifest and extracted binary. Tagless
 preparation uses the shared synthetic version and retains the same gates.
-Already-versioned reruns require zero source/lock changes.
-`--no-deps` inheritance discovery cannot replace full offline locked verification.
-The helper reads stdin from a temporary file descriptor, never a pipe write: a macOS runner
-intermittently stalled a pipe transfer above 64 KiB (the full `Cargo.lock`) for the whole 60s bound
-(#1646); every call logs its input bytes and duration.
-For the CLI, the matching-host producer passes the exact selected version to
-the Go package as linker metadata and checks the packaged executable against the
-same plan and manifest. Cargo version injection below continues to serve Rust
-extension and Herdr builds and the retained release-planning metadata.
+The CLI producer injects the selected version as Go linker metadata.
+The TOML helper for historical cuts reads stdin through a temporary file
+descriptor and logs each call’s input bytes and duration
+([pipe-stall evidence](https://github.com/tmt-ninja/tmt/issues/1646#issuecomment-7899464189)).
 
 Review `release-injection-<product>-<target>` artifacts and job summaries. No release
 secrets or publication privileges enter PR jobs. The runtime producer transfers
@@ -119,25 +111,24 @@ immutable inputs from public REST releases and Git objects. They retain historic
 release PR parent cuts for CLI alpha.44→45/45→46 and Squad alpha.12→13; production
 never maps tags through those parents.
 
-For authorized local proof, follow the shared-host build/disk rules and use one
-Cargo target. Build the private Go helper first. Node reads `go/bin/release-version`
-from the reviewed tooling checkout, independently of the Cargo target.
-The TOML helper uses the module's 60-second process bound to allow cold process
-startup; timeout, signal and nonzero-exit failures still fail the source gate.
-Run
-`release-version-injection.mjs prepare <checkout> <snapshot-outside-checkout>
-<product> <tag>`; an empty tag selects the shared non-publishing preparation version. When
-versions differ, demonstrate stale-lock rejection with full `cargo metadata
---offline --locked`, then `cargo update --offline --workspace` and `verify
-<checkout> <snapshot>`. Do not rewrite an already-versioned lock. After assembly,
-`manifests <checkout> <snapshot> <plan.json> <build.json>` checks the metadata; after
+For authorized local proof, follow the shared-host build and disk rules.
+Only historical Cargo cuts need one Cargo target and the reviewed tooling
+checkout’s `go/bin/release-version` helper. Build it before preparation.
+Its 60-second timeout, signals and nonzero exits fail the source gate.
+
+Run `release-version-injection.mjs prepare <checkout> <snapshot-outside-checkout>
+<product> <tag>`. An empty tag selects the shared non-publishing preparation version.
+For a changed historical Cargo version,
+prove stale-lock rejection with full `cargo metadata --offline --locked` before
+`cargo update --offline --workspace`. Never rewrite an already-versioned lock.
+`--no-deps` is for discovery only. Run `verify <checkout> <snapshot>` for every
+product. After assembly, `manifests <checkout> <snapshot> <plan.json> <build.json>`
+checks the metadata. After
 archive extraction, `artifact <checkout> <snapshot> <plan.json> <build.json>
 <binary>` additionally checks the binary. Herdr reports its compiled version through
 `__tmt-driver 1 capabilities`; the other products retain their `--version` query.
 Both routes require exact tag/plan/build/binary equality. Recheck `verify` after each stage.
-The checkout stays at its captured cut and may differ only in the exact version
-field and implied local lock entries; a `cli` cut differs only in `go/VERSION`, with no
-Cargo, lock or TOML helper step. Never broaden an allowed diff after failure.
+Keep the checkout at its captured cut. Never broaden the allowed diff after failure.
 
 ## Remote and Colab products
 
@@ -270,23 +261,23 @@ so both steps can read the cut tree. Frozen CLI ancestry is verified through RES
 format-version-1 metadata acquisition, with no Git logic or handwritten manifest
 parser. It exposes resolved versions, manifest paths/directories, binary targets,
 dist metadata and normal/build/dev workspace edges with cycle-safe closure.
-Single-product publication checks for the Go CLI read only the cut's Go command
-closure and component ownership, including private-leaf consumers. Historical cuts
-with Cargo companions, extension checks and all-product reads still use Cargo.
-Its `--quiet` invocation suppresses informational package-cache lock waits;
-command failures and unexpected diagnostics still reject incomplete evidence.
+Only historical cuts with Cargo inputs need this reader. Its `--quiet` invocation
+suppresses informational package-cache lock waits.
+Command failures and unexpected diagnostics still reject incomplete evidence.
 The private Infra command `go/cmd/release-version` owns TOML parsing and
 format-preserving version edits with `go-toml/v2`. It is neither
 published nor distributed, and no product may depend on it in any dependency
 kind. Runtime fixture producers transfer it separately.
 
-`release-version-injection.mjs` captures every tracked hash, exact manifest bytes
-and, for extensions, the semantic lock entries. Only the selected local version
-declaration (`go/VERSION` for `cli`, the package's own Cargo version otherwise) and
-implied qualified dependency references may change. Build, assembly, archive and upgrade
-proofs each recheck this contract, including CLI adapter acceptance. Dist plan,
-build manifest and extracted binary must agree. Already-versioned reruns require
-byte-identical source and lock. Preparation uses the [fixture reference's non-publishing
+[`release-version-injection.mjs`](../../../../typescript/scripts/release-version-injection.mjs)
+captures tracked hashes. Only the selected Go version file may change. Use
+`go/VERSION` for CLI, `go/cmd/tmt-driver-herdr/VERSION` for Herdr and
+`go/internal/<package>/VERSION` for `ops`, `digestcmd`, `remotecmd` and `colabcmd`.
+Historical Cargo snapshots allow only the selected manifest version and implied
+local lock entries. Already-versioned reruns require byte-identical inputs.
+Build, assembly, archive and upgrade proofs recheck the contract, including CLI
+adapter acceptance. Plan, build manifest and extracted binary must agree.
+Preparation uses the [fixture reference's non-publishing
 synthetic version](installation-fixtures.md#synthetic-preparation-version) and keeps the same source/artifact/installation gates.
 
 ## Alpha release retention

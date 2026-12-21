@@ -16,7 +16,7 @@ Use this skill for the repository's Docker E2E test foundation. Keep E2E tests s
 - Run one focused Docker E2E selection for the changed scenarios. Run twice only
   when a lifecycle or transport change needs repeat evidence for leaks or
   non-idempotent teardown; retain the reason in the PR.
-- Docker selects its built Rust CLI by default; mock replies inherit that selection.
+- Docker defaults to `/workspace/go/bin/tmt`. Mock replies inherit the selection.
   Verify the default path as well as fail-closed invalid selectors. Host test
   selection defaults to the repository-built native executable and must never
   discover an installed host CLI or fall back to a retired runtime.

@@ -45,9 +45,8 @@ failure/cleanup observations; the basic badge case belongs to `pane-badge`.
 
 The harness builds its pinned image, then runs it with `--network none`, private
 tmux sockets and deterministic mock agents. The wrapper's `--init` is part of
-orphan-child cleanup evidence. The image places its binary at
-`rust/target/debug/tmt` and leaves the selector unset, so it exercises the
-developer default path.
+orphan-child cleanup evidence. The image leaves the selector unset to exercise the
+default Go CLI at `/workspace/go/bin/tmt`.
 
 Hosted Docker E2E and Packed install musl use a best-effort registry mirror for unchanged digest-pinned base images. Local `pnpm test:e2e` is unchanged.
 

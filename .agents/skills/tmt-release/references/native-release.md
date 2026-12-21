@@ -453,7 +453,11 @@ floor and newest published source below the candidate, deduplicating identical s
 `install.sh`; every archive, manifest and bootstrap must retain its recorded
 GitHub digest. Candidates at or below the floor keep their historical single-source proof.
 
-Candidate `native_install/handoff.rs::VERSION` owns probe applicability. Protocol-1
+[`native-upgrade-proof.mjs`](../../../../typescript/scripts/native-upgrade-proof.mjs)
+checks the candidate’s `go/internal/adapters/install/native_handoff.go` for
+legacy protocol 1 and `NativeHandoffVersion` (3), and `native_pr_handoff_parent.go`
+for PR version 4. Only candidates without `go/VERSION` use the historical
+`native_install/handoff.rs` lookup. Protocol-1
 sources require the exact successful candidate probe in
 [the handoff contract](../../../../contracts/native-install-handoff-v1.md); malformed,
 failed or unsupported probes cannot become legacy evidence. Each source creates
@@ -753,8 +757,8 @@ Verify with
 `project-release.mjs` owns delivery evidence separately from publication. Epic trackers
 retain their owning lead's acceptance/dogfood gate and appear as skipped in the summary.
 
-Each sweep executes trusted main tooling, exports current main once and reads its map and
-Cargo graph once. Full-history closing merges supply changed paths and containing-tag
+Each sweep executes trusted main tooling, exports current main once and reads its component
+map and Go command dependencies. Full-history closing merges supply changed paths and containing-tag
 ancestry, not historical attribution rules. Native release policy/version helpers own
 product identities; notes, commit types and recency windows are not release evidence.
 For unresolved issues, intersect the tags that contain every relevant closing merge for each
@@ -773,27 +777,20 @@ The map's `releaseStatus` is valid only with `release:false` (`never`: test supp
 in no release; `parked`: the private browser-addon demo). Private consumers cannot
 name a never-shipped product. Browser-addon publication remains deferred by the v1 freeze
 (#1056 / v1-later), with no release consumer. Released products require published containing tags;
-Style and invoke require their active consumers' containing tags; TUI is contained by Ops through its Cargo closure.
+[The component map](../../../../.github/components.json) assigns
+`go/internal/tui` and `go/internal/tuicomponents` to Ops. For each declared
+platform, `readGoTmtSources` checks the mapped commands with
+`go list -deps -tags nativecompat`, including embedded inputs. A missing command
+or a project package reported outside the module fails the check.
+Colab lists the release input `go/scripts/build-colab.sh` in `go.files`
+and the command package `./cmd/tmt-colab` in `go.commands`.
 
-For reviewed leaves inside a component, `neverShippedPaths` in the component map is a
-Project-only list of `{root, reason, testOnlyReferences?}`. Roots are normalized literal
-repository-relative paths owned by that component; undeclared and mixed shipping inputs
-retain containing-tag requirements. Each optional test-only reference names `{file, reason}`;
-the architecture guard requires its parent module declaration immediately after literal
-`#[cfg(test)]`. This field changes neither ownership, cuts, versions nor ordinary CI selection.
-CI runs the separate all-file, macro-token-aware Rust architecture guard for map changes,
-every declaring crate input and the release build script. It rejects shipping source,
-package/dist/skill-tree overlap, production references, missing/ambiguous inputs and unproved
-dynamic includes. References originating within a declared root are ignored; no cfg or
-module reachability is inferred. Admission is CI-only; the Node sweep executes no source.
-
-The optional single `generatedInputs` entry records `includeSite`, exact `expression`,
-`generator`, reviewed Git `generatorBlob`, `buildScript`, `variable`, `inputDirectory`, `packageRoot`, `releaseScript` and
-`reason`. The retained Rust Colab baseline's OUT_DIR include is admitted only with its reviewed build-script
-forwarding, generator and exact release app-directory pin; other dynamic inputs fail closed.
-Never-shipped roots cannot overlap its app package or generated directory. Local environment
-overrides are outside canonical release attribution. Update declarations and their proofs in
-the same reviewed change when packaging or embedding changes; do not add naming exemptions.
+`neverShippedPaths` excludes only the declared roots from Project attribution.
+The map parser checks ownership and rejects overlapping roots. Other changed
+paths still count. These declarations do not change cuts, versions or CI
+selection.
+The parser still validates `generatedInputs` for historical maps. Update the
+map and its proofs together when packaging changes.
 
 Leave open issues, PR items, other repositories and project membership unchanged.
 Recompute both owned fields for unresolved items, including stale status or malformed evidence. Complete
