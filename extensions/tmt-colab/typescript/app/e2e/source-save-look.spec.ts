@@ -31,6 +31,25 @@ async function openSource(page: Page) {
     .fill('<p id="selected">Exact selected text, edited</p>');
   return page.getByRole('button', { name: text.save, exact: true });
 }
+test('shortening the Source viewport keeps the focused line visible before the next keystroke', async ({
+  page,
+}) => {
+  await openSource(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const area = page.locator('#source-edit:visible');
+  const source = '<p>One line</p>\n'.repeat(90);
+  await area.fill(source);
+  await area.pressSequentially('draft');
+  const below = () => area.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
+  await expect.poll(below).toBeLessThanOrEqual(19);
+  await page.setViewportSize({ width: 390, height: 420 });
+  await expect.poll(below).toBeLessThanOrEqual(19);
+  await expect(area).toBeFocused();
+  await expect(area).toHaveValue(source + 'draft');
+  await area.press('x');
+  await expect(area).toHaveValue(source + 'draftx');
+});
+
 const look = (save: Locator) =>
   save.evaluate((node) => {
     const style = getComputedStyle(node);

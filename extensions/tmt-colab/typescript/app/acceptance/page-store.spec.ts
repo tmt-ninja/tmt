@@ -361,8 +361,11 @@ test('a person brings back what an agent replaced and deleted', async () => {
     await page.getByRole('menuitem', { name: 'Earlier text…' }).click();
     const texts = page.getByRole('dialog', { name: 'Earlier text' });
     const versions = texts.getByRole('list', { name: 'Versions' }).getByRole('button');
-    await expect(versions).toHaveText([/^v\d+ · Today \d\d:\d\drewriter/, /^v\d+ · Today \d\d:\d\drewriter/]);
-    const labels=await versions.allTextContents();
+    await expect(versions).toHaveText([
+      /^v\d+ · Today \d\d:\d\drewriter/,
+      /^v\d+ · Today \d\d:\d\drewriter/,
+    ]);
+    const labels = await versions.allTextContents();
     expect(labels[0]!.split(' ')[0]).not.toEqual(labels[1]!.split(' ')[0]);
     await versions.nth(1).click();
     await texts.getByRole('button', { name: 'Put this text back' }).click();

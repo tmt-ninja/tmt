@@ -1448,6 +1448,31 @@ for (const stage of ['progress', 'stalled'] as const) {
   });
 }
 
+test('a long Design name fits the overview and component workspace on a phone', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page);
+  await newSystem(page);
+  const dialog = page.getByRole('dialog', { name: 'New design system', exact: true });
+  const name = 'InternationalCommerceAccessibilityGuidelines';
+  await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill(name);
+  await dialog.getByRole('textbox', { name: 'Tag prefix', exact: true }).fill('brio');
+  await dialog.getByRole('button', { name: 'Create', exact: true }).click();
+  const fits = async () => {
+    await expect(page.locator('.design-system-title')).toHaveText(name);
+    expect(
+      await page.locator('.design-workspace').evaluate((el) => el.scrollWidth <= el.clientWidth),
+    ).toBe(true);
+  };
+  await fits();
+  await designFrame(page).getByRole('link', { name: 'Button', exact: true }).click();
+  await expect(
+    designFrame(page).getByRole('heading', { name: 'Button', exact: true }),
+  ).toBeVisible();
+  await fits();
+});
+
 test('a refused create offers retry; an unknown outcome offers a status check', async ({
   page,
 }) => {

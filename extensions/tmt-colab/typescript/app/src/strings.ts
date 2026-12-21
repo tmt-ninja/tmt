@@ -422,6 +422,7 @@ export const text = {
   byAuthor: (name: string) => `By ${name}`,
   unknownAuthor: 'Unknown author',
   questionPageOnly: 'Page only',
+  questionPageRecipient: 'this page',
   questionEarlierVersion: (answer: string) => `Answered an earlier version: ${answer}`,
   questionFormChanged:
     'This question changed. Review the current wording and choices before sending.',
@@ -708,7 +709,7 @@ export const text = {
   filesChooseHint: 'Stage files here, then add them to this page.',
   filesChooseNote:
     'Choosing files stages them locally. Add to page uploads them and saves their references.',
-  filePosition: (index: number,total: number) => `${index} of ${total} · `,
+  filePosition: (index: number, total: number) => `${index} of ${total} · `,
   filesRemoveTitle: (filename: string) => `Remove ${filename}?`,
   filesRemoveHint:
     'The file reference will be removed from this page. Files on your computer stay unchanged.',

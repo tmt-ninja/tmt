@@ -312,6 +312,14 @@ export function tmtSettingsPage(shell: RemoteShell, source: SettingsSource = set
     for (const node of content) main.removeChild(node);
     content = sectionContent(section);
     main.append(...content);
+    // Reveal the active link in the strip without scrolling the page or moving focus.
+    if (sections.scrollWidth > sections.clientWidth) {
+      const active = tabs.find(({ id }) => id === section)!.link;
+      const strip = sections.getBoundingClientRect();
+      const box = active.getBoundingClientRect();
+      if (box.left < strip.left) sections.scrollLeft += box.left - strip.left;
+      else if (box.right > strip.right) sections.scrollLeft += box.right - strip.right;
+    }
   };
   window.addEventListener('hashchange', paint, { signal: shell.signal });
   shell.described((answer) => {

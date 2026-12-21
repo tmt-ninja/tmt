@@ -790,10 +790,12 @@ for (const width of [390, 1440])
       const input = dialog.getByRole('combobox');
       const heading = dialog.getByRole('heading', { name: /Add a sub-page/ });
       await expect(heading).toBeVisible();
-      expect(await heading.evaluate(el => {
-        const box = el.getBoundingClientRect();
-        return el.contains(document.elementFromPoint(box.left + 4, box.top + box.height / 2));
-      })).toBe(true);
+      expect(
+        await heading.evaluate((el) => {
+          const box = el.getBoundingClientRect();
+          return el.contains(document.elementFromPoint(box.left + 4, box.top + box.height / 2));
+        }),
+      ).toBe(true);
       // The list's search field is itself the bordered area around its mark and chips.
       const wrapper = dialog.locator('.page-list-search-field');
       const list = dialog.locator('[data-slot="command-list"]');

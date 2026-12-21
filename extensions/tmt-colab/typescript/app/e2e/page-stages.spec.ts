@@ -56,19 +56,26 @@ test('the stage tabs switch the list and keep the address in sync', async ({ pag
   expect(hash(page)).not.toContain('archived');
 });
 
-test('selected stage counts stay clear of both phone fades', async ({page}) => {
-  await page.setViewportSize({width:390,height:900});
+test('selected stage counts stay clear of both phone fades', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 900 });
   await mount(page);
-  for(const name of ['In progress, 2','Done, 1','Archived, 1']) {
-    const target = tab(page,name);
+  for (const name of ['In progress, 2', 'Done, 1', 'Archived, 1']) {
+    const target = tab(page, name);
     await target.click();
-    await expect(target).toHaveAttribute('aria-selected','true');
-    await expect.poll(()=>target.evaluate(el=>{
-      const strip=el.closest('[data-slot="tabs-bar-scroller"]')!;
-      const edge=strip.getBoundingClientRect(), box=el.getBoundingClientRect();
-      return (!strip.hasAttribute('data-fade-start') || box.left >= edge.left+31)
-        && (!strip.hasAttribute('data-fade-end') || box.right <= edge.right-31);
-    })).toBe(true);
+    await expect(target).toHaveAttribute('aria-selected', 'true');
+    await expect
+      .poll(() =>
+        target.evaluate((el) => {
+          const strip = el.closest('[data-slot="tabs-bar-scroller"]')!;
+          const edge = strip.getBoundingClientRect(),
+            box = el.getBoundingClientRect();
+          return (
+            (!strip.hasAttribute('data-fade-start') || box.left >= edge.left + 31) &&
+            (!strip.hasAttribute('data-fade-end') || box.right <= edge.right - 31)
+          );
+        }),
+      )
+      .toBe(true);
   }
 });
 

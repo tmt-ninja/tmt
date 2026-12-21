@@ -1873,9 +1873,10 @@ function OpenPage({
   const connectionPresentation = composerConnection(connection);
   // Comments already has its own ended notice above the draft. Keep the composer
   // disconnected without announcing the same recovery action a second time.
-  const commentsConnection = connectionPresentation?.phase === 'ended'
-    ? { ...connectionPresentation, body: null }
-    : connectionPresentation;
+  const commentsConnection =
+    connectionPresentation?.phase === 'ended'
+      ? { ...connectionPresentation, body: null }
+      : connectionPresentation;
   const endedAction = connection.phase === 'ended' ? connection.action : 'none';
   const agents = useAgentPresentation(
     snapshot.binding?.ask,

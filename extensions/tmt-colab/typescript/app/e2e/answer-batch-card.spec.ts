@@ -639,8 +639,11 @@ for (const [width, theme] of [
       ).toBeVisible();
       await capture('noncanonical-replied');
       // Capture may move focus. Follow the same third row through the handoff to Q1.
-      await group.locator('.question-group-row').nth(2)
-        .getByRole('button', { name: 'Open reply · Q1', exact: true }).click();
+      await group
+        .locator('.question-group-row')
+        .nth(2)
+        .getByRole('button', { name: 'Open reply · Q1', exact: true })
+        .click();
       await expect(card(page).getByTestId('ask-entry').first()).toBeFocused();
       await capture('canonical-replied');
       await group.locator('.question-line').nth(1).click();

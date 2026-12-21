@@ -26,7 +26,22 @@ const capture = async (page: Page, name: string) => {
 for (const width of [1440, 390])
   for (const theme of ['light', 'dark'])
     test(`injected driver and hook records at ${width} ${theme}`, async ({ page }) => {
-      await open(page, 'injected', width, theme);
+      await openSettings(page, host, origin, {
+        section: 'general',
+        state: 'injected',
+        width,
+        theme,
+      });
+      const strip = page.getByRole('navigation', { name: 'TMT settings' });
+      await strip.getByRole('link', { name: 'General', exact: true }).focus();
+      for (const name of ['Identities', 'Modules', 'Drivers & hooks']) {
+        await page.keyboard.press('Tab');
+        const link = strip.getByRole('link', { name, exact: true });
+        await expect(link).toBeFocused();
+        await page.keyboard.press('Enter');
+        await expect(link).toHaveAttribute('aria-current', 'page');
+        await expect(link).toBeInViewport({ ratio: 0.99 });
+      }
       await expect(
         page.getByRole('heading', {
           name: 'Drivers & hooks',

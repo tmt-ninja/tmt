@@ -1,4 +1,10 @@
-import { useLayoutEffect, useRef, useState, type ComponentPropsWithRef, type ReactNode } from 'react';
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ComponentPropsWithRef,
+  type ReactNode,
+} from 'react';
 import { text } from './strings.js';
 import './source-editor.css';
 
@@ -38,25 +44,26 @@ export function SourceEditor({
   children?: ReactNode;
 }) {
   const host = useRef<HTMLDivElement>(null);
-  useLayoutEffect(()=>{
-    const area=host.current?.querySelector('textarea');
+  useLayoutEffect(() => {
+    const area = host.current?.querySelector('textarea');
     if (!area) return;
-    let height=area.clientHeight;
-    const observer=new ResizeObserver(()=>{
-      const previous=height;
-      height=area.clientHeight;
-      if(height>=previous || document.activeElement!==area) return;
+    let height = area.clientHeight;
+    const observer = new ResizeObserver(() => {
+      const previous = height;
+      height = area.clientHeight;
+      if (height >= previous || document.activeElement !== area) return;
       // Source uses white-space: pre. Count hard lines only, without resetting selection or undo.
-      const end=area.selectionDirection==='backward'?area.selectionStart:area.selectionEnd;
-      const style=getComputedStyle(area);
-      const line=parseFloat(style.lineHeight);
-      const bottom=parseFloat(style.paddingTop)+area.value.slice(0,end).split('\n').length*line;
-      if (bottom>area.scrollTop+height && bottom<=area.scrollTop+previous+1)
-        area.scrollTop=bottom-height+parseFloat(style.paddingBottom);
+      const end = area.selectionDirection === 'backward' ? area.selectionStart : area.selectionEnd;
+      const style = getComputedStyle(area);
+      const line = parseFloat(style.lineHeight);
+      const bottom =
+        parseFloat(style.paddingTop) + area.value.slice(0, end).split('\n').length * line;
+      if (bottom > area.scrollTop + height && bottom <= area.scrollTop + previous + 1)
+        area.scrollTop = bottom - height + parseFloat(style.paddingBottom);
     });
     observer.observe(area);
-    return ()=>observer.disconnect();
-  },[]);
+    return () => observer.disconnect();
+  }, []);
   return (
     <div className="source" ref={host}>
       <p className="source-explanation">{text.sourceExplanation}</p>

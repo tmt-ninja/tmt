@@ -1,6 +1,13 @@
 import { BrowserAction, BrowserCommand } from '@tmt/browser-ui/react';
 import { ConversationTurn } from './components/conversation-turn.js';
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import type { RemoteClient, TerminalSend } from './ask-remote.js';
 import { text } from './strings.js';
 import './terminal-send-card.css';
@@ -163,9 +170,15 @@ export function TerminalSendCard({
   }
   if (waiting) {
     const content = (
-      <div className="terminal-send" data-state="pending"
-        onFocus={()=>{hadFocus.current=true}}
-        onBlur={()=>{hadFocus.current=false}}
+      <div
+        className="terminal-send"
+        data-state="pending"
+        onFocus={() => {
+          hadFocus.current = true;
+        }}
+        onBlur={() => {
+          hadFocus.current = false;
+        }}
       >
         <span className="terminal-send-chip">
           <span aria-hidden="true">◆</span> {text.terminalSend.waiting}

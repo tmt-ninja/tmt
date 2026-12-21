@@ -993,7 +993,18 @@ test('trusted home manages retention, archive and verified or awaiting deletion'
     .click();
   await manage.click();
   await expect(dialog.getByLabel('Days without a page update before access expires')).toBeVisible();
-  await dialog.getByLabel('Days without a page update before access expires').fill('14');
+  const expiryDays = dialog.getByLabel('Days without a page update before access expires');
+  expect(
+    await expiryDays.evaluate((el) => {
+      const style = getComputedStyle(el);
+      return [
+        style.borderRadius === style.getPropertyValue('--tmt-ui-radius-field').trim(),
+        getComputedStyle(el.closest('label')!).gap ===
+          style.getPropertyValue('--tmt-ui-space-xs').trim(),
+      ];
+    }),
+  ).toEqual([true, true]);
+  await expiryDays.fill('14');
   await dialog.getByRole('button', { name: 'Set access expiry', exact: true }).click();
   await expect(dialog).toContainText(
     'After 14 days without a page update, the shared copy expires and links and grants stop working.',

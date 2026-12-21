@@ -143,7 +143,7 @@ export function FilesSurface({
                 const total = nameCounts.get(d.filename)!;
                 const index = (occurrences.get(d.filename) ?? 0) + 1;
                 occurrences.set(d.filename, index);
-                const position = total > 1 ? text.filePosition(index,total) : '';
+                const position = total > 1 ? text.filePosition(index, total) : '';
                 const Icon = raster ? ImageIcon : FileText;
                 const mark = (active: boolean) => (active ? <BusyMark /> : <span />);
                 return (

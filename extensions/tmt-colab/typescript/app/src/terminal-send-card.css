@@ -41,24 +41,24 @@
 .terminal-send:not([data-state='pending']) {
   margin-inline: var(--conversation-inset);
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: var(--tmt-ui-space-s);
+  gap: var(--tmt-ui-space-xs) var(--tmt-ui-space-s);
   min-width: 0;
 }
 
 .terminal-send:focus-visible {
   outline: var(--tmt-ui-focus-width) solid var(--tmt-ui-color-focus);
-  outline-offset: -2px;
+  outline-offset: var(--tmt-ui-focus-width);
 }
 
 .terminal-send-outcome,
-.terminal-send-when,
-.terminal-send-target {
-  white-space: nowrap;
+.terminal-send-when {
+  overflow-wrap: anywhere;
 }
 
 .terminal-send-summary {
-  flex: 1;
+  flex: 1 1 10em;
   min-width: 0;
   overflow-wrap: anywhere;
 }
