@@ -2,12 +2,15 @@ package cli
 
 import (
 	"crypto/rand"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
 )
 
 // Ported from typescript/test/native/api.test.ts: the public local extension
@@ -35,12 +38,21 @@ func (w *cliProcessWorld) api(operation string, input any, identity string) apiR
 }
 
 // everyTable reads every user table's rows without the implementation.
+// Reuse one read-only connection so -race does not re-open SQLite and
+// re-parse the whole schema once per table.
 func (w *cliProcessWorld) everyTable() map[string][]map[string]any {
 	w.t.Helper()
-	tables := map[string][]map[string]any{}
-	for _, row := range w.rows("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name") {
+	db, err := sql.Open("sqlite", storagetest.ReadOnlyOracleDSN(w.database))
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	names := storagetest.QueryRows(w.t, w.ctx, db, "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+	tables := make(map[string][]map[string]any, len(names))
+	for _, row := range names {
 		name := row["name"].(string)
-		tables[name] = w.rows(`SELECT * FROM "` + name + `"`)
+		tables[name] = storagetest.QueryRows(w.t, w.ctx, db, `SELECT * FROM "`+strings.ReplaceAll(name, `"`, `""`)+`"`)
 	}
 	return tables
 }
