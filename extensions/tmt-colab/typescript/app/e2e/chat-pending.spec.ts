@@ -91,6 +91,41 @@ test('a Chat send failing after Chat closed stays in Chat, counted on its button
   await expect(page.locator('.page-unsent')).toHaveCount(0);
 });
 
+test('a refused Chat send restores only the unconfirmed copy until Put back in message (#8508)', async ({
+  page,
+}) => {
+  const body = 'Check before sending again.';
+  const mount = async () => {
+    await run(page, 'mount', { drafts: 'session' });
+    await expect(host(page).locator('.status')).toContainText('Live');
+    await openChat(page);
+  };
+  await page.goto(fixturePage);
+  await mount();
+  await input(page).fill(body);
+  await run(page, 'holdReply');
+  await input(page).press('Enter');
+  await expect(echo(page)).toHaveAttribute('data-echo', 'pending');
+  await run(page, 'failNextReply');
+  await run(page, 'releaseReply');
+  await expect(echo(page)).toHaveAttribute('data-echo', 'failed');
+  expect(await chatComments(page)).toHaveLength(0);
+  // Flush the ordinary draft too, so an immediate reload cannot hide a second copy.
+  await page.evaluate(() => {
+    window.dispatchEvent(new PageTransitionEvent('pagehide'));
+  });
+  await page.reload();
+  await mount();
+  const notice = chat(page).getByTestId('saved-draft');
+  await expect(notice).toHaveCount(1);
+  await expect(notice).toContainText(body);
+  await expect(notice).toContainText('This message may have been sent');
+  await expect(input(page)).toHaveText('');
+  await notice.getByRole('button', { name: 'Put back in message' }).click();
+  await expect(input(page)).toHaveText(body);
+  expect(await chatComments(page)).toHaveLength(0);
+});
+
 // #7544 (Ben, colab 622): a Chat copy left unconfirmed by an earlier visit was said across the page
 // body under the title and over the outline strip. It belongs to Chat: counted on its button and
 // listed in Chat with its actions, never on the page.

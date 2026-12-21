@@ -402,6 +402,12 @@ export function heldByPage(draft: Pick<BlockDraft, 'base' | 'value'>, present: s
   );
 }
 
+/** If an earlier save of this insertion landed, only the rest is unsaved. Rebasing
+ * on anything else would overwrite independent edits instead of merging them. */
+export function recoveryBase(draft: Pick<BlockDraft, 'base' | 'value'>, present: string): string {
+  return heldByPage({ base: draft.base, value: present }, draft.value) ? present : draft.base;
+}
+
 /** The stored drafts a reload offers: none whose text this tab saw land. */
 export function restorable(page: string, drafts: readonly BlockDraft[]): BlockDraft[] {
   const landed = new Set(landedIn(page));

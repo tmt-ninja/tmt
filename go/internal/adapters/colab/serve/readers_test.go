@@ -316,8 +316,13 @@ func TestWideningAsksLiveOwnerToResyncBeforeAppending(t *testing.T) {
 	f := start(t)
 	f.create(t)
 	f.register(t, 4)
+	f.managePage(t, id(10), "page.create", object{"pageId": id(10), "title": "Other", "source": "other"})
 	c := f.dial(t, 4)
 	f.hello(t, c, 4)
+	// An unrelated widening must not interrupt this page.
+	f.managePage(t, id(10), "page.share", object{"pageId": id(10), "mode": "link"})
+	f.send(t, c, "usage", object{})
+	receive(t, c, "usageresult")
 	snap, err := f.owner.Store.Snapshot(t.Context(), f.owner.Key, id(1))
 	must(t, err)
 	header := colabmodel.ObjectContext{Space: f.Space(), Page: id(1), Epoch: "1", Kind: "update", Namespace: "own", AuthorDevice: id(4), MembershipRevision: number(snap.Authority.Head.Revision), StreamSeq: "1"}
@@ -326,6 +331,9 @@ func TestWideningAsksLiveOwnerToResyncBeforeAppending(t *testing.T) {
 	hash, err := update.Hash()
 	must(t, err)
 	f.manage(t, "page.share", object{"pageId": id(1), "mode": "link"})
+	if got := receive(t, c, "error"); got["code"] != "RESYNC_REQUIRED" {
+		t.Fatal("missing notice before append", got)
+	}
 	f.send(t, c, "append", object{"streamId": id(4), "seq": "1", "envelopeHash": encode(hash[:]), "envelope": encode(update.Bytes())})
 	if got := receive(t, c, "error"); got["code"] != "RESYNC_REQUIRED" {
 		t.Fatal(got)
@@ -348,7 +356,13 @@ func TestLinkRemovalDirectsLiveOwnerToReopen(t *testing.T) {
 	// The owner already has the private page open. Widening and adding
 	// a link leave its epoch intact, so this socket must survive both.
 	f.manage(t, "page.share", object{"pageId": id(1), "mode": "link"})
+	if got := receive(t, c, "error"); got["code"] != "RESYNC_REQUIRED" {
+		t.Fatal("missing share notice", got)
+	}
 	f.addLink(t, id(50), [32]byte{5})
+	if got := receive(t, c, "error"); got["code"] != "RESYNC_REQUIRED" {
+		t.Fatal("missing link notice", got)
+	}
 	f.send(t, c, "usage", object{})
 	receive(t, c, "usageresult")
 	f.manage(t, "link.remove", object{"linkId": id(50), "pages": []string{id(1)}, "replacement": nil})

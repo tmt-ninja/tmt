@@ -500,6 +500,36 @@ it('coalesces writes, skips clearing what was never saved, and retries after a f
   expect(apply.mock.calls.flatMap((call) => [...call[1].keys()])).not.toContain('c');
 });
 
+it('clears sent Chat drafts before the next typing delay and a quick reload (#8508)', async () => {
+  vi.useFakeTimers();
+  const drafts = new Map<string, ComposerEdit>();
+  const session = new DraftSession(
+    {
+      load: async () => drafts,
+      async apply(_page, changes) {
+        for (const [key, value] of changes) {
+          if (value) drafts.set(key, value);
+          else drafts.delete(key);
+        }
+        return true;
+      },
+    },
+    'page',
+    () => {},
+  );
+  session.set('chat', edit('First note'));
+  await vi.advanceTimersByTimeAsync(500);
+  expect(drafts.get('chat')).toEqual(edit('First note'));
+  session.set('chat', edit(''));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(drafts.has('chat')).toBe(false);
+  session.set('chat', edit('Second note'));
+  session.set('chat', edit(''));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(drafts.has('chat')).toBe(false);
+  await session.close();
+});
+
 it('learns what is already stored so clearing it is written', async () => {
   vi.useFakeTimers();
   const apply = vi.fn(async () => true);
@@ -815,6 +845,19 @@ it('a draft saved early in a run of typing that landed whole is held by the page
   );
   expect(heldByPage(draft('Ship it', 'Ship'), 'Ship it now')).toBe(false);
   expect(heldByPage(draft('ab', 'aXb'), 'abX')).toBe(false);
+});
+
+it('Keep sends only the missing suffix of an insertion already partly saved', async () => {
+  const { recoveryBase } = await import('../src/block-drafts.js');
+  for (const phrase of [' continuous', ' blue green']) {
+    const draft = { base: 'Plan', value: 'Plan' + phrase + ' ' };
+    expect(recoveryBase(draft, 'Plan' + phrase)).toBe('Plan' + phrase);
+    expect(recoveryBase(draft, 'Plan other')).toBe('Plan');
+  }
+  const middle = { base: 'ab', value: 'a🍏🍎b' };
+  expect(recoveryBase(middle, 'a🍏b')).toBe('a🍏b');
+  expect(recoveryBase(middle, 'ab🍏')).toBe('ab');
+  expect(recoveryBase({ base: 'Plan', value: 'Ship' }, 'Plane')).toBe('Plan');
 });
 
 it('a reload never offers text this tab saw land, though the store still holds an older copy (#6749)', async () => {

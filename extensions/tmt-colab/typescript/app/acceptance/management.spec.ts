@@ -4,7 +4,18 @@ import { openShellMenu } from '../test/shell-menu.js';
 import { mkdirSync } from 'node:fs';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { openReaderLink, pairBrowser, startDoor } from './harness/browser.js';
-import { createPage, freePort, openPage, composeChat, run } from './harness/ask.js';
+import { textEnd } from './harness/structured-page.js';
+import {
+  type CreatedPage,
+  annotationInput,
+  composerText,
+  openChat,
+  createPage,
+  freePort,
+  openPage,
+  composeChat,
+  run,
+} from './harness/ask.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 
 /** Every mutation below traverses paired Remote admission and the real Colab engine. */
@@ -100,10 +111,24 @@ for (const template of ['report', 'weekly'] as const) {
       await dialog.getByText('Choose a template', { exact: true }).click();
       await dialog.locator(`[data-template="${template}"]`).click();
       await expect(dialog.getByRole('radio', { name: 'HTML page', exact: true })).toBeChecked();
-      const write = await expectMountedManagementWrite(page, mount, () =>
+      // Creating a page navigates immediately. Read the real owner's reply before
+      // Chromium can discard its body with the previous document (#8516).
+      let pageId = '';
+      await page.route(
+        new URL('api/management', mount).href,
+        async (route) => {
+          expect(route.request().method()).toBe('POST');
+          const response = await route.fetch({ maxRedirects: 0 });
+          expect(response.ok()).toBe(true);
+          pageId = (await response.json()).pageId;
+          await route.fulfill({ response });
+        },
+        { times: 1 },
+      );
+      await expectMountedManagementWrite(page, mount, () =>
         dialog.getByRole('button', { name: 'Create page', exact: true }).click(),
       );
-      const { pageId } = await write.json();
+      expect(pageId).toBeTruthy();
       expect(pageId).not.toBe(original);
       await expect(dialog).toBeHidden();
       const checkPage = async () => {
@@ -132,6 +157,103 @@ for (const template of ['report', 'weekly'] as const) {
       await page.reload();
       await checkPage();
       expect(read(original).source).toBe(reference.source);
+    });
+  });
+}
+
+async function allowLinksInOtherTab(page: Page) {
+  const manager = await page.context().newPage();
+  await manager.goto(page.url());
+  await expect(manager.locator('.page-connection .status-label')).toHaveText('Live');
+  const dialog = await manage(manager);
+  await choose(dialog, 'Who can open this page', 'Anyone with the link');
+  await dialog.getByRole('button', { name: 'Allow access by link' }).click();
+  await expect(managementStatus(dialog)).toContainText('Done.');
+  await manager.close();
+  await page.bringToFront();
+}
+
+for (const action of ['manual state', 'source', 'Chat', 'block typing'] as const) {
+  test(`a link mode change in another owner tab preserves ${action}`, async () => {
+    await withWorld(async (world) => {
+      const door = await startDoor(world, await freePort());
+      const owner = await pairBrowser(world, 'sharing-owner');
+      world.linkExtensions();
+      const cli = (...args: string[]) =>
+        JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
+      const created: CreatedPage =
+        action === 'block typing'
+          ? cli('page', 'create', '--title', 'Notes', '--structured', '--no-open')
+          : createPage(world, 'Notes', '<h1>Plan</h1>');
+      const { pageId } = created;
+      const id =
+        action === 'block typing'
+          ? cli('block', 'insert', pageId, '--type', 'paragraph', '--text', 'Plan').blockIds[0]
+          : undefined;
+      const page = await openPage(door, owner, created);
+      const live = page.locator('.page-connection .status-label');
+      await expect(live).toHaveText('Live');
+      if (action === 'block typing') {
+        const block = page.locator(`[data-block-id="${id}"]`);
+        await expect(block).toHaveText('Plan');
+        await allowLinksInOtherTab(page);
+        await block.click();
+        const editor = block.locator('[contenteditable=true]');
+        await editor.press(textEnd);
+        await page.keyboard.type(' edits');
+        const stored = () => cli('block', 'get', pageId, id).block.base;
+        await expect.poll(stored).toBe('Plan edits');
+        await expect(editor).toBeFocused();
+        await page.keyboard.type(' continued');
+        await expect.poll(stored).toBe('Plan edits continued');
+        await expect(editor).toBeFocused();
+        await expect(live).toHaveText('Live');
+        await page.reload();
+        await expect(block).toHaveText('Plan edits continued');
+      } else if (action === 'manual state') {
+        await allowLinksInOtherTab(page);
+        await page.getByRole('button', { name: 'More', exact: true }).click();
+        await page.getByRole('menuitem', { name: 'Manual page state…' }).click();
+        const drawer = page.getByRole('dialog', { name: 'Page state' });
+        await drawer.getByRole('button', { name: /^Page state:/ }).click();
+        await page.getByRole('menuitemradio', { name: 'Done', exact: true }).click();
+        await expect.poll(() => cli('show', pageId).page.state).toBe('done');
+      } else if (action === 'source') {
+        await (await pageAction(page, 'Source')).click();
+        const box = page.getByRole('textbox', { name: 'Page source', exact: true });
+        const edited = (await box.inputValue()) + '<p>New note</p>';
+        await box.fill(edited);
+        await allowLinksInOtherTab(page);
+        await expect(box).toHaveValue(edited);
+        await page.getByRole('button', { name: 'Save source', exact: true }).click();
+        await expect.poll(() => cli('page', 'read', pageId).source).toBe(edited);
+        await expect(page.frameLocator('iframe').locator('p')).toHaveText('New note');
+      } else {
+        await openChat(page);
+        const chat = page.getByTestId('chat-panel');
+        const box = await annotationInput(chat);
+        const body = 'A note after sharing';
+        await box.fill(body);
+        await expect.poll(() => composerText(box)).toBe(body);
+        await allowLinksInOtherTab(page);
+        await box.press('Enter');
+        const entry = chat.getByTestId('comment-entry').filter({ hasText: body });
+        await expect(entry).toBeVisible();
+        const second = 'A note after creating a link';
+        await box.fill(second);
+        await expect.poll(() => composerText(box)).toBe(second);
+        cli('share', 'link', 'add', pageId, '--yes');
+        await box.press('Enter');
+        const later = chat.getByTestId('comment-entry').filter({ hasText: second });
+        await expect(later).toBeVisible();
+        await page.reload();
+        await openChat(page);
+        await expect(entry).toHaveCount(1);
+        await expect(later).toHaveCount(1);
+        await expect.poll(() => composerText(box)).toBe('');
+        await expect(chat.getByTestId('saved-draft')).toHaveCount(0);
+      }
+      await expect(live).toHaveText('Live');
     });
   });
 }
