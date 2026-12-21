@@ -75,34 +75,52 @@ it.each(['', '12', '0\n', '1\n', 'not-a-pid\n', '9007199254740993\n'])(
   }
 );
 
-it.each([
+// Each scenario owns its own temp root, HOME, private tmux socket and Vitest child.
+// Cap in-file concurrency at 3 so timer-bound cases overlap without saturating a 4-vCPU runner.
+let activeSignals = 0;
+const signalQueue: (() => void)[] = [];
+async function withSignalSlot<T>(fn: () => Promise<T>): Promise<T> {
+  if (activeSignals >= 3) {
+    await new Promise<void>((resolve) => signalQueue.push(resolve));
+  }
+  activeSignals += 1;
+  try {
+    return await fn();
+  } finally {
+    activeSignals -= 1;
+    signalQueue.shift()?.();
+  }
+}
+
+it.concurrent.each([
+  'stale lock SIGTERM',
+  'timeout',
+  'pre-ready hold',
   'normal',
   'readiness failure',
-  'pre-ready hold',
-  'timeout',
   'thrown exit',
   'thrown exit in allocation',
   'SIGINT',
   'SIGTERM',
   'foreground SIGINT',
   'foreground SIGTERM',
-  'stale lock SIGTERM',
 ] as const)(
   'cleans the owned fixture on %s',
-  async (scenario) => {
-    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'e2e-signal-test-'));
-    const home = path.join(directory, 'home');
-    fs.mkdirSync(home);
-    const proofFile = path.join(directory, 'proof.json');
-    const snapshotFile = path.join(directory, 'readiness-snapshot.json');
-    const config = path.join(directory, 'config.mjs');
-    fs.writeFileSync(
-      config,
-      `export default { root: ${JSON.stringify(directory)}, cacheDir: ${JSON.stringify(path.join(directory, 'cache'))}, test: { globals: true, pool: 'threads', include: ['signal.test.js'], globalSetup: [${JSON.stringify(lifecycle)}], testTimeout: ${scenario === 'timeout' ? 5_000 : 60_000}, hookTimeout: 5000 } };\n`
-    );
-    fs.writeFileSync(
-      path.join(directory, 'signal.test.js'),
-      `
+  async (scenario) =>
+    withSignalSlot(async () => {
+      const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'e2e-signal-test-'));
+      const home = path.join(directory, 'home');
+      fs.mkdirSync(home);
+      const proofFile = path.join(directory, 'proof.json');
+      const snapshotFile = path.join(directory, 'readiness-snapshot.json');
+      const config = path.join(directory, 'config.mjs');
+      fs.writeFileSync(
+        config,
+        `export default { root: ${JSON.stringify(directory)}, cacheDir: ${JSON.stringify(path.join(directory, 'cache'))}, test: { globals: true, pool: 'threads', include: ['signal.test.js'], globalSetup: [${JSON.stringify(lifecycle)}], testTimeout: ${scenario === 'timeout' ? 5_000 : 60_000}, hookTimeout: 5000 } };\n`
+      );
+      fs.writeFileSync(
+        path.join(directory, 'signal.test.js'),
+        `
       import fs from 'node:fs';
       import path from 'node:path';
       import { E2EFixture } from ${JSON.stringify(fixtureModule)};
@@ -193,154 +211,154 @@ it.each([
         await new Promise(() => {});
       });
     `
-    );
-    const env: NodeJS.ProcessEnv = {
-      ...process.env,
-      HOME: home,
-      XDG_CONFIG_HOME: home,
-      XDG_DATA_HOME: home,
-      XDG_STATE_HOME: home,
-      XDG_CACHE_HOME: home,
-      TMT_TEST_CLI: JSON.stringify({ executable: '/usr/bin/true', args: [] }),
-      NODE_DISABLE_COMPILE_CACHE: '1',
-    };
-    delete env.TMUX;
-    delete env.TMUX_PANE;
-    let child: ChildProcess | undefined;
-    let proof: Proof | undefined;
-    let ownedGroup: OwnedGroup | undefined;
-    let output = '';
-    try {
-      child = spawn(process.execPath, [vitest, 'run', '--config', config], {
-        cwd: directory,
-        env,
-        stdio: ['ignore', 'pipe', 'pipe'],
-      });
-      child.stdout?.on('data', (bytes) => (output += String(bytes)));
-      child.stderr?.on('data', (bytes) => (output += String(bytes)));
-      const closed = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(
-        (resolve) => {
-          child!.once('close', (code, stopped) => resolve({ code, signal: stopped }));
-        }
       );
-      await waitFor(
-        () => {
-          if (fs.existsSync(proofFile)) {
-            try {
-              if ((JSON.parse(fs.readFileSync(proofFile, 'utf8')) as Proof).pid > 0) return true;
-            } catch {}
-          }
-          if (child!.exitCode !== null || child!.signalCode !== null) {
-            throw new Error(`Vitest exited before fixture readiness: ${output}`);
-          }
-          return false;
-        },
-        20_000,
-        'owned fixture readiness'
-      );
-      proof = JSON.parse(fs.readFileSync(proofFile, 'utf8')) as Proof;
-      // Normal completion may already have removed its roots; every tmux call
-      // reasserts its private socket at the point of use below.
-      ownedGroup = { pid: proof.pid, started: proof.started };
-      expect(ownedGroup.started, 'the fixture pane must lead its own process group').not.toBe('');
-      if (scenario === 'foreground SIGINT' || scenario === 'foreground SIGTERM') {
-        expect(proof.pid).not.toBe(proof.panePid);
-        child.kill(scenario === 'foreground SIGINT' ? 'SIGINT' : 'SIGTERM');
-      } else if (scenario === 'stale lock SIGTERM') child.kill('SIGTERM');
-      else if (scenario === 'SIGINT' || scenario === 'SIGTERM') child.kill(scenario);
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const result = await Promise.race([
-        closed,
-        new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new Error('Vitest did not exit')), 20_000);
-        }),
-      ]).finally(() => clearTimeout(timer));
-      const expectedCode =
-        scenario === 'SIGINT' || scenario === 'foreground SIGINT'
-          ? 130
-          : scenario === 'SIGTERM' ||
-              scenario === 'foreground SIGTERM' ||
-              scenario === 'stale lock SIGTERM'
-            ? 143
-            : scenario === 'normal' || scenario === 'pre-ready hold'
-              ? 0
-              : 1;
-      expect(result, output).toEqual({ code: expectedCode, signal: null });
-      if (scenario === 'pre-ready hold') {
-        expect(fs.existsSync(snapshotFile), output).toBe(true);
-        const snapshot = JSON.parse(fs.readFileSync(snapshotFile, 'utf8')) as {
-          pid: number;
-          environmentKeys: string[];
-          pane: string;
-          processGroup: { rows: string };
-        };
-        expect(snapshot.pid).toBe(proof.pid);
-        expect(snapshot.environmentKeys).toContain('TMT_MOCK_LOG');
-        const row = snapshot.processGroup.rows
-          .split('\n')
-          .find((line) => Number(line.trim().split(/\s+/)[0]) === proof!.pid);
-        expect(row, snapshot.processGroup.rows).toBeDefined();
-        expect(row!.trim().split(/\s+/)[3]).toMatch(/[ST]/);
-        expect(snapshot.processGroup.rows).toContain('controlled-pre-ready.mjs');
-        expect(output).not.toContain('E2E fixture survived suite end');
-      }
-      if (scenario === 'readiness failure') {
-        expect(output).toContain('controlled fixture readiness failure');
-        expect(output).not.toContain('E2E fixture survived suite end');
-      }
-      if (scenario === 'stale lock SIGTERM')
-        expect(output).toContain('E2E registry stale lock recovered');
-      if (
-        scenario === 'timeout' ||
-        scenario === 'thrown exit' ||
-        scenario === 'thrown exit in allocation'
-      ) {
-        expect(output).toContain('E2E fixture survived suite end');
-      }
-      expect(fs.existsSync(proof.socket), output).toBe(false);
-      expect(fs.existsSync(proof.socketRoot), output).toBe(false);
-      expect(fs.existsSync(proof.root), output).toBe(false);
+      const env: NodeJS.ProcessEnv = {
+        ...process.env,
+        HOME: home,
+        XDG_CONFIG_HOME: home,
+        XDG_DATA_HOME: home,
+        XDG_STATE_HOME: home,
+        XDG_CACHE_HOME: home,
+        TMT_TEST_CLI: JSON.stringify({ executable: '/usr/bin/true', args: [] }),
+        NODE_DISABLE_COMPILE_CACHE: '1',
+      };
+      delete env.TMUX;
+      delete env.TMUX_PANE;
+      let child: ChildProcess | undefined;
+      let proof: Proof | undefined;
+      let ownedGroup: OwnedGroup | undefined;
+      let output = '';
       try {
-        process.kill(-proof.pid, 0);
-        throw new Error(`owned fixture group ${proof.pid} survived`);
-      } catch (error) {
-        expect(error).toMatchObject({ code: 'ESRCH' });
-      }
-    } finally {
-      if (child && child.exitCode === null && child.signalCode === null) {
-        child.kill('SIGKILL');
-        await new Promise<void>((resolve) => child!.once('close', () => resolve()));
-      }
-      if (!proof && fs.existsSync(proofFile)) {
+        child = spawn(process.execPath, [vitest, 'run', '--config', config], {
+          cwd: directory,
+          env,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        });
+        child.stdout?.on('data', (bytes) => (output += String(bytes)));
+        child.stderr?.on('data', (bytes) => (output += String(bytes)));
+        const closed = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(
+          (resolve) => {
+            child!.once('close', (code, stopped) => resolve({ code, signal: stopped }));
+          }
+        );
+        await waitFor(
+          () => {
+            if (fs.existsSync(proofFile)) {
+              try {
+                if ((JSON.parse(fs.readFileSync(proofFile, 'utf8')) as Proof).pid > 0) return true;
+              } catch {}
+            }
+            if (child!.exitCode !== null || child!.signalCode !== null) {
+              throw new Error(`Vitest exited before fixture readiness: ${output}`);
+            }
+            return false;
+          },
+          20_000,
+          'owned fixture readiness'
+        );
         proof = JSON.parse(fs.readFileSync(proofFile, 'utf8')) as Proof;
+        // Normal completion may already have removed its roots; every tmux call
+        // reasserts its private socket at the point of use below.
+        ownedGroup = { pid: proof.pid, started: proof.started };
+        expect(ownedGroup.started, 'the fixture pane must lead its own process group').not.toBe('');
+        if (scenario === 'foreground SIGINT' || scenario === 'foreground SIGTERM') {
+          expect(proof.pid).not.toBe(proof.panePid);
+          child.kill(scenario === 'foreground SIGINT' ? 'SIGINT' : 'SIGTERM');
+        } else if (scenario === 'stale lock SIGTERM') child.kill('SIGTERM');
+        else if (scenario === 'SIGINT' || scenario === 'SIGTERM') child.kill(scenario);
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const result = await Promise.race([
+          closed,
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error('Vitest did not exit')), 20_000);
+          }),
+        ]).finally(() => clearTimeout(timer));
+        const expectedCode =
+          scenario === 'SIGINT' || scenario === 'foreground SIGINT'
+            ? 130
+            : scenario === 'SIGTERM' ||
+                scenario === 'foreground SIGTERM' ||
+                scenario === 'stale lock SIGTERM'
+              ? 143
+              : scenario === 'normal' || scenario === 'pre-ready hold'
+                ? 0
+                : 1;
+        expect(result, output).toEqual({ code: expectedCode, signal: null });
+        if (scenario === 'pre-ready hold') {
+          expect(fs.existsSync(snapshotFile), output).toBe(true);
+          const snapshot = JSON.parse(fs.readFileSync(snapshotFile, 'utf8')) as {
+            pid: number;
+            environmentKeys: string[];
+            pane: string;
+            processGroup: { rows: string };
+          };
+          expect(snapshot.pid).toBe(proof.pid);
+          expect(snapshot.environmentKeys).toContain('TMT_MOCK_LOG');
+          const row = snapshot.processGroup.rows
+            .split('\n')
+            .find((line) => Number(line.trim().split(/\s+/)[0]) === proof!.pid);
+          expect(row, snapshot.processGroup.rows).toBeDefined();
+          expect(row!.trim().split(/\s+/)[3]).toMatch(/[ST]/);
+          expect(snapshot.processGroup.rows).toContain('controlled-pre-ready.mjs');
+          expect(output).not.toContain('E2E fixture survived suite end');
+        }
+        if (scenario === 'readiness failure') {
+          expect(output).toContain('controlled fixture readiness failure');
+          expect(output).not.toContain('E2E fixture survived suite end');
+        }
+        if (scenario === 'stale lock SIGTERM')
+          expect(output).toContain('E2E registry stale lock recovered');
         if (
-          proof.pidFile &&
-          proof.startFile &&
-          fs.existsSync(proof.pidFile) &&
-          fs.existsSync(proof.startFile)
+          scenario === 'timeout' ||
+          scenario === 'thrown exit' ||
+          scenario === 'thrown exit in allocation'
         ) {
-          const pid = Number(fs.readFileSync(proof.pidFile, 'utf8').trim());
-          const started = fs.readFileSync(proof.startFile, 'utf8').trim();
-          const leader = groupLeader(pid);
-          if (leader?.started === started) ownedGroup = leader;
+          expect(output).toContain('E2E fixture survived suite end');
         }
-      }
-      if (proof && fs.existsSync(proof.socketRoot)) {
-        assertPrivateSocket(proof.socket, proof.socketRoot, env);
-        if (fs.existsSync(proof.socket)) {
-          stopPrivateTmuxSocket(proof.socket, proof.socketRoot, proof.tmux, env);
+        expect(fs.existsSync(proof.socket), output).toBe(false);
+        expect(fs.existsSync(proof.socketRoot), output).toBe(false);
+        expect(fs.existsSync(proof.root), output).toBe(false);
+        try {
+          process.kill(-proof.pid, 0);
+          throw new Error(`owned fixture group ${proof.pid} survived`);
+        } catch (error) {
+          expect(error).toMatchObject({ code: 'ESRCH' });
         }
-        if (ownedGroup) stopOwnedGroups([ownedGroup]);
-        fs.rmSync(proof.socketRoot, { recursive: true, force: true });
-        fs.rmSync(proof.root, { recursive: true, force: true });
-      } else if (ownedGroup) {
-        stopOwnedGroups([ownedGroup]);
+      } finally {
+        if (child && child.exitCode === null && child.signalCode === null) {
+          child.kill('SIGKILL');
+          await new Promise<void>((resolve) => child!.once('close', () => resolve()));
+        }
+        if (!proof && fs.existsSync(proofFile)) {
+          proof = JSON.parse(fs.readFileSync(proofFile, 'utf8')) as Proof;
+          if (
+            proof.pidFile &&
+            proof.startFile &&
+            fs.existsSync(proof.pidFile) &&
+            fs.existsSync(proof.startFile)
+          ) {
+            const pid = Number(fs.readFileSync(proof.pidFile, 'utf8').trim());
+            const started = fs.readFileSync(proof.startFile, 'utf8').trim();
+            const leader = groupLeader(pid);
+            if (leader?.started === started) ownedGroup = leader;
+          }
+        }
+        if (proof && fs.existsSync(proof.socketRoot)) {
+          assertPrivateSocket(proof.socket, proof.socketRoot, env);
+          if (fs.existsSync(proof.socket)) {
+            stopPrivateTmuxSocket(proof.socket, proof.socketRoot, proof.tmux, env);
+          }
+          if (ownedGroup) stopOwnedGroups([ownedGroup]);
+          fs.rmSync(proof.socketRoot, { recursive: true, force: true });
+          fs.rmSync(proof.root, { recursive: true, force: true });
+        } else if (ownedGroup) {
+          stopOwnedGroups([ownedGroup]);
+        }
+        if (proof?.registry && fs.existsSync(proof.registry)) {
+          removeProbeRegistry(proof.registry);
+        }
+        fs.rmSync(directory, { recursive: true, force: true });
       }
-      if (proof?.registry && fs.existsSync(proof.registry)) {
-        removeProbeRegistry(proof.registry);
-      }
-      fs.rmSync(directory, { recursive: true, force: true });
-    }
-  },
+    }),
   45_000
 );

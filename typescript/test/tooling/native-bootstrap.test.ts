@@ -6,6 +6,7 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { writeExecutable } from '../support/executable-fixture.mjs';
@@ -13,7 +14,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { describe, expect, it } from 'vite-plus/test';
+import { afterAll, describe, expect, it } from 'vite-plus/test';
 import * as tar from 'tar';
 import { runCli, withSandbox, type Sandbox } from '../support/cli-process.js';
 
@@ -51,15 +52,31 @@ type Fixture = {
   readonly target: string;
 };
 
-async function createFixture(
-  sandbox: Sandbox,
-  options: { readonly version?: string; readonly target?: string } = {}
+const DEFAULT_VERSION = '5.0.0-alpha.1';
+const DEFAULT_TARGET = nativeTarget();
+let sharedDefaultFixtureRoot: string | undefined;
+let sharedDefaultFixturePromise: Promise<Fixture> | undefined;
+let sharedToolsRoot: string | undefined;
+
+afterAll(() => {
+  if (sharedDefaultFixtureRoot) {
+    rmSync(sharedDefaultFixtureRoot, { recursive: true, force: true });
+    sharedDefaultFixtureRoot = undefined;
+    sharedDefaultFixturePromise = undefined;
+  }
+  if (sharedToolsRoot) {
+    rmSync(sharedToolsRoot, { recursive: true, force: true });
+    sharedToolsRoot = undefined;
+  }
+});
+
+async function buildFixtureIn(
+  fixtureRoot: string,
+  version: string,
+  target: string
 ): Promise<Fixture> {
-  const version = options.version ?? '5.0.0-alpha.1';
-  const target = options.target ?? nativeTarget();
   const name = `tmux-team-${version}-${target}.tar.gz`;
   const rootName = name.slice(0, -'.tar.gz'.length);
-  const fixtureRoot = mkdtempSync(path.join(sandbox.root, 'bootstrap-fixture-'));
   const tree = path.join(fixtureRoot, 'tree');
   const root = path.join(tree, rootName);
   const archive = path.join(fixtureRoot, name);
@@ -96,6 +113,46 @@ async function createFixture(
   writeFileSync(path.join(fixtureRoot, 'tmt-release-record.json'), '{"fixture":"record"}\n');
   writeFileSync(path.join(fixtureRoot, 'tmt-release-record.json.sig'), '{"fixture":"sidecar"}\n');
   return { archive, manifest, version, target };
+}
+
+function getSharedDefaultFixture(): Promise<Fixture> {
+  if (!sharedDefaultFixturePromise) {
+    sharedDefaultFixtureRoot = mkdtempSync(path.join(tmpdir(), 'bootstrap-default-fixture-'));
+    sharedDefaultFixturePromise = buildFixtureIn(
+      sharedDefaultFixtureRoot,
+      DEFAULT_VERSION,
+      DEFAULT_TARGET
+    );
+  }
+  return sharedDefaultFixturePromise;
+}
+
+async function createFixture(
+  sandbox: Sandbox,
+  options: { readonly version?: string; readonly target?: string } = {}
+): Promise<Fixture> {
+  const version = options.version ?? DEFAULT_VERSION;
+  const target = options.target ?? DEFAULT_TARGET;
+  const fixtureRoot = mkdtempSync(path.join(sandbox.root, 'bootstrap-fixture-'));
+  if (version === DEFAULT_VERSION && target === DEFAULT_TARGET) {
+    const shared = await getSharedDefaultFixture();
+    const sharedDir = path.dirname(shared.archive);
+    const archiveName = path.basename(shared.archive);
+    const archive = path.join(fixtureRoot, archiveName);
+    const manifest = path.join(fixtureRoot, 'dist-manifest.json');
+    copyFileSync(shared.archive, archive);
+    copyFileSync(shared.manifest, manifest);
+    copyFileSync(
+      path.join(sharedDir, 'tmt-release-record.json'),
+      path.join(fixtureRoot, 'tmt-release-record.json')
+    );
+    copyFileSync(
+      path.join(sharedDir, 'tmt-release-record.json.sig'),
+      path.join(fixtureRoot, 'tmt-release-record.json.sig')
+    );
+    return { archive, manifest, version, target };
+  }
+  return buildFixtureIn(fixtureRoot, version, target);
 }
 
 const executableWriter = fileURLToPath(
@@ -224,6 +281,18 @@ function writeUnameFixture(directory: string): void {
   writeExecutable(target, '#!/bin/sh\nprintf "%s\\n" "Plan9"\n', 0o755);
 }
 
+function getSharedTools(): { curl: string; uname: string } {
+  if (!sharedToolsRoot) {
+    sharedToolsRoot = mkdtempSync(path.join(tmpdir(), 'bootstrap-shared-tools-'));
+    writeCurlFixture(sharedToolsRoot);
+    writeUnameFixture(sharedToolsRoot);
+  }
+  return {
+    curl: path.join(sharedToolsRoot, 'curl'),
+    uname: path.join(sharedToolsRoot, 'uname'),
+  };
+}
+
 async function runBootstrap(
   sandbox: Sandbox,
   script: string,
@@ -261,9 +330,11 @@ async function runBootstrap(
   const stage = mkdtempSync(path.join(sandbox.root, 'bootstrap-tmp-'));
   const fakeBin = mkdtempSync(path.join(sandbox.root, 'bootstrap-tools-'));
   const installer = path.join(sandbox.root, 'native-bootstrap.sh');
-  writeExecutable(installer, script, 0o700);
-  writeCurlFixture(fakeBin);
-  if (options.unsupportedPlatform) writeUnameFixture(fakeBin);
+  // The installer is always invoked as an argument to /bin/sh or /bin/cat, never directly via execve.
+  writeFileSync(installer, script, { mode: 0o700 });
+  const sharedTools = getSharedTools();
+  symlinkSync(sharedTools.curl, path.join(fakeBin, 'curl'));
+  if (options.unsupportedPlatform) symlinkSync(sharedTools.uname, path.join(fakeBin, 'uname'));
   const prefix = options.prefix ?? path.join(sandbox.home, '.local');
   const log = path.join(sandbox.root, 'stub.log');
   const curlLog = path.join(sandbox.root, 'curl.log');

@@ -2934,9 +2934,11 @@ describe('Colab real-binary acceptance selection', () => {
           git('commit', '-q', '--allow-empty', '-m', 'change');
           return git('rev-parse', 'HEAD');
         };
+        let lastHead = commit();
         const select = (...files: string[]) => {
-          const base = commit();
+          const base = lastHead;
           const head = commit(...files);
+          lastHead = head;
           let out = '';
           runCiScope([base, head], {
             cwd: root,
@@ -7062,7 +7064,9 @@ describe('Colab acceptance Go sources', () => {
   const offline = { Err: 'module lookup disabled by GOPROXY=off' };
   const notice = 'go: downloading golang.org/x/term v0.48.0\n';
   // The real import graph of the built executables, reported as a runner without Go modules does.
+  let cachedReached: string[] | undefined;
   const reached = () => {
+    if (cachedReached) return cachedReached;
     const found = new Set([
       'cmd/tmt',
       'cmd/tmt-remote',
@@ -7077,8 +7081,23 @@ describe('Colab acceptance Go sources', () => {
             'utf8'
           ).matchAll(/"github\.com\/tmt-ninja\/tmt\/go\/([^"\s]+)"/g))
             found.add(target!);
-    return [...found];
+    cachedReached = [...found];
+    return cachedReached;
   };
+  let gitRoot: string;
+  let gitBase: string;
+  beforeAll(() => {
+    gitRoot = mkdtempSync(path.join(tmpdir(), 'colab-go-sources-'));
+    const git = (...args: string[]) =>
+      runPackedCommand('git', args, { cwd: gitRoot, env: process.env }).trim();
+    git('init', '-q', '-b', 'main');
+    git('config', 'user.email', 'ci@example.invalid');
+    git('config', 'user.name', 'CI');
+    git('config', 'commit.gpgsign', 'false');
+    git('commit', '-q', '--allow-empty', '-m', 'base');
+    gitBase = git('rev-parse', 'HEAD');
+  });
+  afterAll(() => rmSync(gitRoot, { recursive: true, force: true }));
   const read = (dirs: string[], broken: object[] = []) =>
     readColabAcceptanceSources(repository, (_command, args) => {
       expect(args).toEqual(
@@ -7098,29 +7117,20 @@ describe('Colab acceptance Go sources', () => {
   const select = (file: string, sources: () => ReturnType<typeof read>) => {
     let out = '';
     let evidence = '';
-    const root = mkdtempSync(path.join(tmpdir(), 'colab-go-sources-'));
-    try {
-      const git = (...args: string[]) =>
-        runPackedCommand('git', args, { cwd: root, env: process.env }).trim();
-      git('init', '-q', '-b', 'main');
-      git('config', 'user.email', 'ci@example.invalid');
-      git('config', 'user.name', 'CI');
-      git('config', 'commit.gpgsign', 'false');
-      git('commit', '-q', '--allow-empty', '-m', 'base');
-      const base = git('rev-parse', 'HEAD');
-      mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
-      writeFileSync(path.join(root, file), 'changed\n');
-      git('add', '-A');
-      git('commit', '-q', '-m', 'change');
-      runCiScope([base, git('rev-parse', 'HEAD')], {
-        cwd: root,
-        stdout: { write: (text: string) => (out += text) },
-        stderr: { write: (text: string) => (evidence += text) },
-        readTmtSources: sources,
-      } as never);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    const git = (...args: string[]) =>
+      runPackedCommand('git', args, { cwd: gitRoot, env: process.env }).trim();
+    git('checkout', '-q', '--detach', gitBase);
+    git('clean', '-fdx', '-q');
+    mkdirSync(path.dirname(path.join(gitRoot, file)), { recursive: true });
+    writeFileSync(path.join(gitRoot, file), 'changed\n');
+    git('add', '-A');
+    git('commit', '-q', '-m', 'change');
+    runCiScope([gitBase, git('rev-parse', 'HEAD')], {
+      cwd: gitRoot,
+      stdout: { write: (text: string) => (out += text) },
+      stderr: { write: (text: string) => (evidence += text) },
+      readTmtSources: sources,
+    } as never);
     return { selected: /^colab_acceptance=(.+)$/m.exec(out)?.[1], evidence };
   };
 
