@@ -299,10 +299,10 @@ function OverviewCanvas({
     };
   }, [node, source, system, designSystems]);
   return (
-    <>
+    <div className="design-overview-stage">
       {!ready && <p role="status">Loading…</p>}
       <div ref={setNode} className="design-overview-canvas" aria-busy={!ready || undefined} />
-    </>
+    </div>
   );
 }
 

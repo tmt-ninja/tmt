@@ -142,6 +142,15 @@
   gap: var(--tmt-ui-space-s);
   margin-inline-start: auto;
 }
+/* On a phone, opening a newly created system replaces the built-in
+   version with a row of actions. Reserve that row for the version too. */
+@media (max-width: 500px) {
+  .design-user-system[data-overview] .design-system-head:has(.design-version-chip) {
+    display: grid;
+    justify-items: start;
+    grid-template-rows: auto minmax(35px, auto);
+  }
+}
 .design-system-main [role='tablist'] {
   margin-block: var(--tmt-ui-space-l);
 }
@@ -168,6 +177,13 @@
 }
 .design-overview-versions span {
   color: var(--tmt-ui-color-secondary);
+}
+.design-overview-stage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.design-overview-stage > * {
+  grid-area: 1 / 1;
 }
 .design-overview-canvas iframe {
   display: block;

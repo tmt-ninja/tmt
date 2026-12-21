@@ -1,5 +1,6 @@
 import { backToPageList, homeList, openMountedList, workTabs } from '../test/home-list.js';
 import { pageAction, commentsAction } from '../test/page-actions.js';
+import { expectStableLayout, layoutShift, watchLayout } from '../test/layout-shift.js';
 import { openShellMenu } from '../test/shell-menu.js';
 import { mkdirSync } from 'node:fs';
 import { expect, test, type Locator, type Page } from '@playwright/test';
@@ -596,17 +597,35 @@ test('archive commit reopens paired tabs read-only while retaining unsent Chat d
       'Archived readable page',
       '<p id="quote">Still readable after archive.</p>',
     );
-    const page = await openPage(door, device, created);
+    const page = await openPage(door, device, created, watchLayout);
     await composeChat(page, recipient, 'Keep this unsent archive draft');
     const chat = page.getByTestId('chat-panel');
     const expected = '@archive-recipient Keep this unsent archive draft';
     const second = await openPage(door, device, created);
-    // Commit through the actual management modal; the other tab receives the sync invalidation.
+    const reader = await openPage(door, device, created, async (tab) => {
+      await tab.setViewportSize({ width: 390, height: 844 });
+      await watchLayout(tab);
+    });
+    await expect(
+      reader.frameLocator('iframe').getByText('Still readable after archive.'),
+    ).toBeVisible();
+    await expect(reader.locator('.page-connection .status-label')).toHaveText('Live');
+    // Commit through the actual management modal. The other tabs receive the sync invalidation.
     const dialog = await manage(second);
     await dialog.getByRole('button', { name: 'Archive and stop edits…', exact: true }).click();
+    await Promise.all([layoutShift(reader), layoutShift(page)]);
+    const top = () =>
+      reader.locator('.canvas').evaluate((node) => node.getBoundingClientRect().top);
+    const before = await top();
     await dialog.getByRole('button', { name: 'Archive and stop edits', exact: true }).click();
     await expect(managementStatus(dialog)).toContainText('Done.');
     await dialog.getByRole('button', { name: 'Close Archived readable page', exact: true }).click();
+    for (const tab of [reader, page]) {
+      await expect(tab.getByRole('button', { name: 'Restore page', exact: true })).toBeVisible();
+      await expect(tab.locator('.page-meta-line')).toContainText('Updated');
+      await expectStableLayout(tab, tab === reader ? 'reading' : 'composing');
+    }
+    expect(await top()).toBe(before);
     for (const tab of [page, second]) {
       await expect(tab.locator('.status')).toContainText('Archived · Read only');
       await expect(tab.getByRole('button', { name: 'Agents', exact: true })).toHaveCount(0);

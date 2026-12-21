@@ -350,6 +350,38 @@ a.work-row-title:hover {
     letter-spacing: var(--tmt-ui-type-h2-tracking);
   }
 }
+/* Read-only attribution remains. The notice uses the room left by the pickers. */
+.page-mobile-title .page-meta-line:has(.page-lifecycle-notice) {
+  margin-block-end: 0;
+}
+.page-meta-line .page-lifecycle-notice {
+  flex: 1 1 26rem;
+  margin-inline-start: var(--page-meta-lead);
+  min-inline-size: 0;
+  padding: 0;
+  border: 0;
+}
+.page-mobile-title .page-lifecycle-notice > .tmt-ui-notice {
+  display: flex;
+  align-items: center;
+  gap: var(--tmt-ui-space-s);
+  padding: 0 var(--tmt-ui-space-s);
+}
+.page-mobile-title
+  .page-lifecycle-notice
+  :is(.tmt-ui-notice-mark, .tmt-ui-notice-body, .tmt-ui-notice-actions) {
+  margin: 0;
+  font-size: var(--tmt-ui-caption-size);
+}
+.page-mobile-title .page-lifecycle-notice .tmt-ui-notice-actions {
+  flex: none;
+  margin-inline-start: auto;
+}
+@media (max-width: 640px) {
+  .page-mobile-title .page-lifecycle-notice > .tmt-ui-notice {
+    padding-block: var(--tmt-ui-space-s);
+  }
+}
 /* Ben's C1 (#6997): the ticket number is a chip on its own line above the title; an icon is a
    64px tile beside both lines, its top at the chip's and its bottom at the title's first line. */
 .page-title-row {
@@ -440,6 +472,21 @@ a.work-row-title:hover {
 }
 .page-meta-tags {
   align-items: center;
+}
+/* Status unknown and the shorter resolved states share one wrap point. */
+.page-meta-state {
+  display: inline-block;
+  min-inline-size: 8.5em;
+}
+/* The picker already presents two chips and a remainder count. Keep that
+   group on the pending trigger's single line, using the chips' ellipsis. */
+.page-meta-tags .page-meta-labels {
+  flex-wrap: nowrap;
+  align-items: center;
+}
+.page-meta-labels .page-meta-add,
+.page-meta-labels .page-meta-label[aria-label] {
+  flex: none;
 }
 /* Labels have no separator. When they lead the line, reserve its space outside the button
    so the clip clears both the dashed border and the focus ring (#7757). */

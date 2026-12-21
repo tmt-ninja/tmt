@@ -1,4 +1,9 @@
 /* The Design header's New design system dialog (#5821, epic #5866). */
+/* The dialog stays in the top layer for its exit transition. Its header,
+   body and footer must remain a column even after [open] is removed. */
+.tmt-ui-dialog.design-create {
+  flex-direction: column;
+}
 .design-system-dialog {
   display: grid;
   gap: var(--tmt-ui-space-m);

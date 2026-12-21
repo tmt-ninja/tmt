@@ -16,6 +16,9 @@ import { AppHeader } from './app-header.js';
 import { useSpaceTitle } from './home-space.js';
 import { isListPath, WORK_HOME_PATH, WORK_LIST_PATH } from './list-history.js';
 import { NewPageDialog } from './new-page-dialog.js';
+import { ColdPageList } from './home-cold.js';
+import { PageListLoading } from '@tmt/browser-ui/data-table';
+import type { SpaceHome } from './transport.js';
 import { validateHomeSearch } from './page-list-filter.js';
 import { projectCounts } from './projects.js';
 import { useQuickSwitcher } from './quick-switcher-context.js';
@@ -39,15 +42,19 @@ export function useWorkFrame(): WorkFrameControls {
 }
 
 export function WorkFrame() {
-  const space = workFrameRoute.useLoaderData();
+  return <WorkSurface space={workFrameRoute.useLoaderData()} />;
+}
+
+/** Keep the same scroll-under header and navigation while the catalog is in flight. */
+export function WorkSurface({ space }: { space?: SpaceHome }) {
   const { transport } = workFrameRoute.useRouteContext();
   const router = useRouter();
   const location = useRouterState({ select: (state) => state.resolvedLocation ?? state.location });
   const list = isListPath(location.pathname);
   const workSearch = validateWorkSearch(location.search);
   const view = list ? 'list' : (workSearch.view ?? (workSearch.order ? 'pages' : undefined));
-  const pageCount = space.pages.filter((page) => !page.archived).length;
-  const projects = projectCounts(space.pages, space.projects).map(({ name }) => name);
+  const pageCount = space?.pages.filter((page) => !page.archived).length;
+  const projects = space ? projectCounts(space.pages, space.projects).map(({ name }) => name) : [];
   const listProjects = list
     ? validateHomeSearch(location.search).project?.filter((name) => projects.includes(name))
     : undefined;
@@ -60,14 +67,14 @@ export function WorkFrame() {
   // The capsule menu's New team page arrives with `create` (#7522): New page opens once, and the
   // address drops it so Back and a reload do not open it again.
   useEffect(() => {
-    if (!workSearch.create) return;
+    if (!space || !workSearch.create) return;
     setCreating({});
     void router.navigate({
       to: location.pathname,
       search: (previous: Record<string, unknown>) => ({ ...previous, create: undefined }),
       replace: true,
     });
-  }, [workSearch.create, location.pathname, router]);
+  }, [space, workSearch.create, location.pathname, router]);
   useEffect(() => {
     const frame = scroller.current;
     if (!frame) return;
@@ -95,7 +102,7 @@ export function WorkFrame() {
   useLayoutEffect(() => {
     setCompact(false);
   }, [view]);
-  useSpaceTitle(list ? space.title : text.workHome.title, text.product);
+  useSpaceTitle(list && space ? space.title : text.workHome.title, text.product);
 
   return (
     <section
@@ -118,6 +125,7 @@ export function WorkFrame() {
               type="button"
               variant="outline"
               className="work-landing-search"
+              disabled={!space}
               collapseLabel={text.quickSwitcher.title}
               aria-haspopup="dialog"
               aria-expanded={switcher?.open ?? false}
@@ -129,11 +137,12 @@ export function WorkFrame() {
             >
               <Search aria-hidden="true" />
             </Button>
-            {transport.management && pageCount > 0 && (
+            {!space || (transport.management && pageCount) ? (
               <span className="page-list-create" inert={list && compact}>
                 <Button
                   type="button"
                   collapseLabel={text.workHome.newPage}
+                  disabled={!space}
                   onClick={(event) => {
                     if (event.nativeEvent.isTrusted)
                       openNewPage(listProjects?.length === 1 ? listProjects[0] : undefined);
@@ -142,11 +151,11 @@ export function WorkFrame() {
                   <Plus aria-hidden="true" />
                 </Button>
               </span>
-            )}
+            ) : null}
           </div>
         </UiTheme>
       </header>
-      <nav className="work-frame-tabs" aria-label={text.workHome.views}>
+      <nav className="work-frame-tabs" aria-label={text.workHome.views} inert={!space}>
         <Link
           to={WORK_HOME_PATH}
           activeOptions={{ exact: true, includeSearch: true, explicitUndefined: true }}
@@ -161,7 +170,8 @@ export function WorkFrame() {
           data-selected={view === 'list' || view === 'pages' ? '' : undefined}
           aria-current={view === 'list' || view === 'pages' ? 'page' : false}
         >
-          {text.pageList.allPages} <span>{countText(pageCount)}</span>
+          {text.pageList.allPages}{' '}
+          <span>{pageCount === undefined ? '…' : countText(pageCount)}</span>
         </Link>
         <Link
           to={WORK_HOME_PATH}
@@ -182,27 +192,39 @@ export function WorkFrame() {
           {text.workHome.todosTab}
         </Link>
       </nav>
-      <WorkFrameContext value={{ scroller, compact, setCompact, openNewPage }}>
-        <Outlet />
-      </WorkFrameContext>
-      <NewPageDialog
-        transport={transport}
-        open={creating !== undefined}
-        onClose={() => setCreating(undefined)}
-        management={transport.management}
-        project={creating?.project}
-        projects={projects}
-        onCreated={(pageId) => void router.navigate({ to: '/pages/$pageId', params: { pageId } })}
-        onBrowse={() => {
-          setCreating(undefined);
-          void router.navigate({ to: '/templates' });
-        }}
-        focusFallback={() =>
-          scroller.current?.querySelector<HTMLElement>(
-            list && compact ? '.page-list-compact-create button' : '.page-list-create button',
-          ) ?? null
-        }
-      />
+      {!space ? (
+        <div className="page-stage-tabs">
+          <ColdPageList theme={theme} inFrame>
+            <PageListLoading />
+          </ColdPageList>
+        </div>
+      ) : (
+        <>
+          <WorkFrameContext value={{ scroller, compact, setCompact, openNewPage }}>
+            <Outlet />
+          </WorkFrameContext>
+          <NewPageDialog
+            transport={transport}
+            open={creating !== undefined}
+            onClose={() => setCreating(undefined)}
+            management={transport.management}
+            project={creating?.project}
+            projects={projects}
+            onCreated={(pageId) =>
+              void router.navigate({ to: '/pages/$pageId', params: { pageId } })
+            }
+            onBrowse={() => {
+              setCreating(undefined);
+              void router.navigate({ to: '/templates' });
+            }}
+            focusFallback={() =>
+              scroller.current?.querySelector<HTMLElement>(
+                list && compact ? '.page-list-compact-create button' : '.page-list-create button',
+              ) ?? null
+            }
+          />
+        </>
+      )}
     </section>
   );
 }

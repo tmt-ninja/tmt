@@ -1,0 +1,234 @@
+import { expect, test, type Page } from '@playwright/test';
+import { workLanding } from '../test/home-list.js';
+import { expectStableLayout, layoutShift, watchLayout } from '../test/layout-shift.js';
+import { createPage, freePort, run } from './harness/ask.js';
+import { pairBrowser, restartColab, startDoor } from './harness/browser.js';
+import { awaitCreation } from './harness/design-system.js';
+import { textEnd } from './harness/structured-page.js';
+import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
+
+test.afterEach(disposeActiveWorlds);
+
+const phone = { width: 390, height: 844 };
+const desktop = { width: 1440, height: 900 };
+const canvasTop = (page: Page) =>
+  page.locator('.canvas').evaluate((node) => node.getBoundingClientRect().top);
+
+test('late work status keeps the unassigned HTML page in place on a phone', async () => {
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const owner = await pairBrowser(world, 'reader');
+    const created = createPage(world, 'Review', '<p id="quote">First version</p>');
+    const page = await owner.context.newPage();
+    await page.setViewportSize(phone);
+    await watchLayout(page);
+    for (const width of [390, 387, 417, 418]) {
+      await page.setViewportSize({ width, height: phone.height });
+      await page.goto(new URL(created.path, door.origin).href);
+      await expect(page.frameLocator('iframe').locator('#quote')).toHaveText('First version');
+      await expect(page.locator('.page-meta-state')).toHaveText('Discussing');
+      await expectStableLayout(page, 'status at ' + width);
+    }
+  });
+});
+
+test('a structured page keeps the first block still through disconnect and recovery', async () => {
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const owner = await pairBrowser(world, 'writer');
+    world.linkExtensions();
+    const cli = (...args: string[]) =>
+      JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
+    const created = cli('page', 'create', '--title', 'Connection', '--structured', '--no-open');
+    const id = cli('block', 'insert', created.pageId, '--type', 'paragraph', '--text', 'One two')
+      .blockIds[0];
+    const page = await owner.context.newPage();
+    await page.setViewportSize(phone);
+    await watchLayout(page);
+    await page.goto(new URL(created.path, door.origin).href);
+    const label = page.locator('.page-connection .status-label');
+    const block = page.locator('[data-block-id="' + id + '"]');
+    await expect(block).toHaveText('One two');
+    await expect(label).toHaveText('Live');
+    await expect(page.locator('.page-meta-state')).toBeVisible();
+    await layoutShift(page);
+    const top = await canvasTop(page);
+    let navigations = 0;
+    page.on('framenavigated', (frame) => {
+      if (frame === page.mainFrame()) navigations++;
+    });
+    await restartColab(world, door, async () => {
+      await expect(page.locator('.page-attention[data-attention="reconnecting"]')).toContainText(
+        'what you type is kept',
+        { timeout: 15000 },
+      );
+      await expectStableLayout(page, 'disconnect');
+      expect(await canvasTop(page)).toBe(top);
+      await block.click();
+      const editor = block.locator('[contenteditable=true]');
+      await editor.press(textEnd);
+      await page.keyboard.type(' later');
+      await expect(editor).toContainText('later');
+    });
+    await expect(label).toHaveText('Live', { timeout: 15000 });
+    await expect
+      .poll(() => cli('block', 'get', created.pageId, id).block.base)
+      .toBe('One two later');
+    await expectStableLayout(page, 'recovery');
+    expect(await canvasTop(page)).toBe(top);
+    expect(navigations).toBe(0);
+  });
+});
+
+test('Work overview and list reserve their headers during a held catalog read', async () => {
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const owner = await pairBrowser(world, 'catalog');
+    const created = createPage(world, 'Release notes', '<p>Ready</p>');
+    for (const path of ['/colab/', '/colab/work/list']) {
+      const page = await owner.context.newPage();
+      await page.setViewportSize(phone);
+      await watchLayout(page);
+      let resolve!: () => void;
+      const promise = new Promise<void>((done) => {
+        resolve = done;
+      });
+      let reads = 0;
+      await page.route('**/x/colab/api/pages', async (route) => {
+        if (route.request().method() === 'GET' && ++reads > 1) await promise;
+        await route.continue();
+      });
+      const header = page.getByRole('heading', { name: 'Work', exact: true });
+      const top = () => header.evaluate((node) => node.getBoundingClientRect().top);
+      let before;
+      try {
+        await page.goto(door.origin + path, { waitUntil: 'domcontentloaded' });
+        await expect(page.getByLabel('Loading pages')).toBeVisible();
+        expect(reads).toBeGreaterThan(1);
+        await expect(header).toBeVisible();
+        await layoutShift(page);
+        before = await top();
+      } finally {
+        resolve();
+      }
+      await expect(
+        path.endsWith('list')
+          ? page.locator('.page-list-table [data-page-id="' + created.pageId + '"]')
+          : workLanding(page),
+      ).toBeVisible();
+      await expectStableLayout(page, path);
+      expect(await top()).toBe(before);
+      await page.close();
+    }
+  });
+});
+
+for (const viewport of [phone, desktop]) {
+  test(
+    'creating a design system keeps dialog and overview stable at ' + viewport.width,
+    async () => {
+      await withWorld(async (world) => {
+        const door = await startDoor(world, await freePort());
+        run(world, world.binaries.colab, [
+          'page',
+          'create',
+          '--title',
+          'Workspace',
+          '--structured',
+          '--no-open',
+          '--json',
+        ]);
+        const owner = await pairBrowser(world, 'design');
+        const page = await owner.context.newPage();
+        await page.setViewportSize(viewport);
+        await watchLayout(page);
+        await page.goto(door.origin + '/design/');
+        await expect(page.locator('.design-workspace')).toBeVisible();
+        await page.locator('.tmt-ui-shell-open:visible').click();
+        await page
+          .locator('.tmt-ui-rail-current-menu')
+          .getByRole('button', { name: 'New design system', exact: true })
+          .click();
+        const dialog = page.getByRole('dialog', { name: 'New design system', exact: true });
+        await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill('Brio');
+        await dialog.getByRole('textbox', { name: 'Tag prefix', exact: true }).fill('brio');
+        await layoutShift(page);
+        await dialog.getByRole('button', { name: 'Create', exact: true }).click();
+        await awaitCreation(dialog, 24000);
+        await expect(page).toHaveURL(/\/design\/systems\/[0-9a-f-]+$/);
+        const frame = page.locator('.design-workspace iframe').first().contentFrame();
+        const link = frame.getByRole('link', { name: 'Button', exact: true });
+        await expect(link).toBeVisible();
+        await expectStableLayout(page, 'creation');
+        await link.click();
+        await expect(
+          frame
+            .locator('[data-ds-example="button:secondary"]')
+            .getByRole('button', { name: 'Draft', exact: true }),
+        ).toBeVisible();
+      });
+    },
+  );
+
+  test('first open of thirty dual-theme previews at ' + viewport.width, async () => {
+    await withWorld(async (world) => {
+      const door = await startDoor(world, await freePort());
+      const owner = await pairBrowser(world, 'mockups');
+      const created = JSON.parse(
+        run(world, world.binaries.colab, [
+          'page',
+          'create',
+          '--title',
+          'Thirty mockups',
+          '--structured',
+          '--no-open',
+          '--json',
+        ]),
+      );
+      for (let n = 1; n <= 30; n++)
+        run(world, world.binaries.colab, [
+          'block',
+          'insert',
+          created.pageId,
+          '--type',
+          'mockup',
+          '--props',
+          JSON.stringify({
+            preset: n % 2 ? '390' : 'auto',
+            theme: 'both',
+            markup: `<main><h1>Mockup ${n}</h1><p>A stage with the system's parts.</p><tmt-ui-button>Action ${n}</tmt-ui-button></main>`,
+          }),
+          '--json',
+        ]);
+      const page = await owner.context.newPage();
+      await page.setViewportSize(viewport);
+      await watchLayout(page);
+      await page.goto(new URL(created.path, door.origin).href);
+      const slots = page.locator('.tmt-block-mockup-frame');
+      await expect(slots).toHaveCount(60);
+      await expect
+        .poll(() =>
+          slots.evaluateAll((nodes) => {
+            const visible = nodes.filter((node) => {
+              const box = node.closest('.tmt-block-mockup-viewport')!.getBoundingClientRect();
+              return box.bottom > 0 && box.top < innerHeight;
+            });
+            return (
+              visible.length >= 2 &&
+              visible.every(
+                (node) => !node.hasAttribute('aria-busy') && node.querySelector('iframe'),
+              )
+            );
+          }),
+        )
+        .toBe(true);
+      // The sandbox binds before its design-system elements have upgraded.
+      // Include the two rendered buttons, not just the initial iframe boxes.
+      for (const index of [0, 1]) {
+        const preview = slots.nth(index).frameLocator('iframe');
+        await expect(preview.getByRole('button', { name: 'Action 1', exact: true })).toBeVisible();
+      }
+      await expectStableLayout(page, 'first draw');
+    });
+  });
+}
