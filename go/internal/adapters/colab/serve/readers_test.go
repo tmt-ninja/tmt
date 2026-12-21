@@ -345,6 +345,56 @@ func TestWideningAsksLiveOwnerToResyncBeforeAppending(t *testing.T) {
 	}
 }
 
+// #8544: hold a replacement hello at a full window like a browser waiting
+// for the membership log lock. A link change must not become frame nine.
+func TestLinkChangeDuringCatchupRespectsFrameCredit(t *testing.T) {
+	f := start(t)
+	f.create(t)
+	f.register(t, 4)
+	writer := f.dial(t, 4)
+	for range frameWindow {
+		f.send(t, writer, "work", object{"operationId": newTestID(t), "action": "subpage.create", "body": object{"title": "Page"}})
+		if got := receive(t, writer, "workresult"); got["state"] != "committed" {
+			t.Fatal(got)
+		}
+	}
+	f.manage(t, "page.share", object{"pageId": id(1), "mode": "link"})
+	stall := func() *websocket.Conn {
+		c := f.dial(t, 4)
+		f.send(t, c, "hello", object{"device": id(4), "membershipRevision": "0", "cursors": []any{}})
+		for range frameWindow {
+			if receive(t, c, "catchup")["more"] != true {
+				t.Fatal("fixture did not fill the catchup window")
+			}
+		}
+		return c
+	}
+	same, rotated := stall(), stall()
+	f.addLink(t, id(50), [32]byte{5})
+	ack := func(c *websocket.Conn) { f.send(t, c, "ack", object{"cursors": []any{}}) }
+	// This tab drains its snapshot. The next credit pays for the notice.
+	for more := true; more; {
+		ack(same)
+		more = receive(t, same, "catchup")["more"] == true
+	}
+	ack(same)
+	if got := receive(t, same, "error"); got["code"] != "RESYNC_REQUIRED" {
+		t.Fatal(got)
+	}
+	// The other tab still owes its first ACK. Rotation supersedes the
+	// queued notice and must prevent any further old-epoch data.
+	f.manage(t, "link.remove", object{"linkId": id(50), "pages": []string{id(1)}, "replacement": nil})
+	ack(rotated)
+	if got := receive(t, rotated, "error"); got["code"] != "STALE_EPOCH" || got["epoch"] != "1" {
+		t.Fatal(got)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), receiveWait)
+	defer cancel()
+	if _, _, err := rotated.Read(ctx); err == nil || ctx.Err() != nil {
+		t.Fatal("stale catchup remained open or sent another frame", err)
+	}
+}
+
 func TestLinkRemovalDirectsLiveOwnerToReopen(t *testing.T) {
 	f := start(t)
 	f.create(t)

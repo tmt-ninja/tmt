@@ -333,6 +333,8 @@ func (p *peer) awaitCatchupAck(ctx context.Context, sc scope, epoch uint64) erro
 	select {
 	case ack = <-p.acks:
 	case <-ctx.Done():
+		// No credit returned, even for an error frame.
+		p.end()
 		err = ctx.Err()
 	case <-p.gone:
 		err = colabstore.ErrInvalid

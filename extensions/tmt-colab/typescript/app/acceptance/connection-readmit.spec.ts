@@ -118,15 +118,54 @@ test('a page of blocks over one update renders after its epoch advances', async 
     };
     const live = await open();
     await renders(live, label(99));
-    const epoch = () => (colab(['show', pageId]) as { page: { epoch: string } }).page.epoch;
-    const before = BigInt(epoch());
+    const show = () => colab(['show', pageId]) as { spaceId: string; page: { epoch: string } };
+    const before = show();
 
-    colab(['share', 'mode', pageId, 'link', '--yes']);
-    const link = colab(['share', 'link', 'add', pageId, '--yes']);
-    colab(['share', 'link', 'remove', pageId, link.linkId as string, '--yes']);
-    expect(BigInt(epoch())).toBeGreaterThan(before);
+    // #8544: hold the shared membership log as another tab can. After widening,
+    // the new hello fills its eight credits before it can commit the first
+    // membership frame and ACK it. Observe one socket, never a sum across tabs.
+    const lock = 'colab-log:' + before.spaceId;
+    const release = await live.evaluateHandle(
+      (name) =>
+        new Promise<() => void>((held) => {
+          void navigator.locks.request(name, () => new Promise<void>((unlock) => held(unlock)));
+        }),
+      lock,
+    );
+    let full = false;
+    live.on('websocket', (socket) => {
+      if (!new URL(socket.url()).pathname.endsWith('/sync')) return;
+      let frames = 0;
+      let pending = false;
+      socket.on('framesent', ({ payload }) => {
+        if (typeof payload !== 'string') return;
+        const frame = JSON.parse(payload) as { type: string; page: string };
+        pending = frame.type === 'hello' && frame.page === pageId;
+      });
+      socket.on('framereceived', () => {
+        if (pending && ++frames === 8) full = true;
+      });
+    });
+    try {
+      colab(['share', 'mode', pageId, 'link', '--yes']);
+      await expect.poll(() => full).toBe(true);
+      await expect
+        .poll(() =>
+          live.evaluate(
+            async (name) =>
+              (await navigator.locks.query()).pending?.some((request) => request.name === name),
+            lock,
+          ),
+        )
+        .toBe(true);
+      const link = colab(['share', 'link', 'add', pageId, '--yes']);
+      colab(['share', 'link', 'remove', pageId, link.linkId as string, '--yes']);
+      expect(BigInt(show().page.epoch)).toBeGreaterThan(BigInt(before.page.epoch));
 
-    colab(['block', 'insert', pageId, '--type', 'paragraph', '--text', 'After']);
+      colab(['block', 'insert', pageId, '--type', 'paragraph', '--text', 'After']);
+    } finally {
+      await release.evaluate((unlock) => unlock());
+    }
     await renders(live, 'After');
     await renders(await open(), 'After');
   });
