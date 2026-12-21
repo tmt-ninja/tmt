@@ -186,20 +186,33 @@ func TestCronMemberManagesOnlyOwnJobsAndNotifiesLead(t *testing.T) {
 	before := Encode(f.model().Get("jobs"))
 	denied := func(_ CronApplied, err *SquadError) {
 		t.Helper()
-		if err == nil || err.Code != cronRules.denied || !strings.Contains(err.Message, "Sol") {
+		if err == nil || err.Code != cronRules.denied || !strings.Contains(err.Message, "recorded user") || !strings.Contains(err.Message, "Sol") {
 			t.Fatal(err)
 		}
 	}
 	denied(f.add(worker, cronLead))
+	denied(f.mutate(worker, theirs, CronMutation{Kind: CronEdit, Message: ptr("no")}))
 	denied(f.mutate(worker, theirs, CronMutation{Kind: CronPauseJob}))
+	denied(f.mutate(worker, theirs, CronMutation{Kind: CronResume}))
 	denied(f.mutate(worker, theirs, CronMutation{Kind: CronRemove}))
 	denied(f.mutate(worker, theirs, CronMutation{Kind: CronReassign, OwnerID: cronWorker}))
 	denied(f.mutate(worker, own, CronMutation{Kind: CronReassign, OwnerID: cronLead}))
-	if _, _, _, err := RunCronManual(f.core, jobKeyOf(&own), worker, own.Revision, "manual"); err == nil || err.Code != cronRules.denied {
+	if _, _, _, err := RunCronManual(f.core, jobKeyOf(&own), worker, own.Revision, "manual"); err == nil || err.Code != cronRules.denied || !strings.Contains(err.Message, "recorded user") || !strings.Contains(err.Message, "lead") {
+		t.Fatal(err)
+	}
+	const otherRoomID = "55555555-5555-4555-8555-555555555555"
+	f.change(func(m *Object) {
+		m.Set("otherRooms", Obj(otherRoomID, Obj("id", otherRoomID, "name", "squad-other", "revision", Num(1), "retired", false, "memberIds", []any{cronUser, cronLead})))
+	})
+	otherSchedule, err := ParseCronSchedule(jobcalendar.Every("30m", nil), "UTC", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ApplyCron(f.core, worker, CronChange{Add: true, Squad: "other", RoomID: otherRoomID, OwnerID: cronWorker, Message: "elsewhere", Schedule: otherSchedule}, 0); err == nil || err.Code != cronRules.denied || !strings.Contains(err.Message, "recorded user") || !strings.Contains(err.Message, "lead") {
 		t.Fatal(err)
 	}
 	f.change(func(m *Object) { m.Set("rosterWithout", []any{cronWorker}) })
-	if _, err := f.mutate(worker, own, CronMutation{Kind: CronRemove}); err == nil || err.Code != cronRules.denied {
+	if _, err := f.mutate(worker, own, CronMutation{Kind: CronRemove}); err == nil || err.Code != cronRules.denied || !strings.Contains(err.Message, "recorded user") || !strings.Contains(err.Message, "lead") {
 		t.Fatal(err)
 	}
 	if after := Encode(f.model().Get("jobs")); after != before {

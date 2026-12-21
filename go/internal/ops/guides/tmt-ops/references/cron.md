@@ -66,9 +66,10 @@ Add accepts `--paused`; edit accepts the same schedule flags or
 Messages must be nonempty and are retained exactly, without substitution. Jobs
 live in Core's canonical job store, separate from `ops.toml`. IDs are never reused. Fixed local times skip daylight-saving gaps and use the first repeated
 time; intervals keep elapsed duration. Schedule edits retain the stored zone.
-Change notices are best-effort announcements to the owner; reassignment notifies
-old/new owners, and the actor's own notice is suppressed. A committed change can
-report notification warnings. Owner retirement pauses the job as no owner and
+Change notices are best-effort announcements to the owner and, for a member's
+own change, the squad lead; reassignment notifies old/new owners, and the
+actor's own notice is suppressed. A committed change can report notification
+warnings. Owner retirement pauses the job as no owner and
 notifies the lead; each management invocation handles at most 16 pending hooks.
 An open board offers an owned foreground Core clock independently of refresh.
 Outside a board, `tmt ops sq cron run` forwards to `tmt tick run` in the current pane;
