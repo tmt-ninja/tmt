@@ -124,7 +124,9 @@ export function useAttachmentOpener(
     automatic?: () => boolean | undefined,
     /** A message thumbnail may be read once more on its own; a click is never replayed. */
     quietRetry = false,
-  ) => {
+  ): Promise<void> => {
+    // The quiet read belongs to this request: it settles only after that read does.
+    let quiet: Promise<void> | undefined;
     const work = tail.current.then(async () => {
       if (!downloads.current) return;
       const visible = automatic?.();
@@ -155,7 +157,7 @@ export function useAttachmentOpener(
         if (!quietRetry || !passing || retried.has(d.attachmentId)) failure(d.attachmentId, reason);
         else {
           retried.add(d.attachmentId);
-          void run(d, use, undefined, true);
+          quiet = run(d, use, undefined, true);
         }
       };
       if (!active.binding || !selected || !current(active)) {
@@ -188,7 +190,7 @@ export function useAttachmentOpener(
       }
     });
     tail.current = work;
-    return work;
+    return work.then(() => quiet);
   };
   const preview = (d: attachment.AttachmentDescriptor, visible?: () => boolean) => {
     const held = cache.current;
