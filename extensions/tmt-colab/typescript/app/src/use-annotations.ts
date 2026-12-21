@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import type { ComposerEdit } from './components/message-composer-edit.js';
-import { DraftSession, type StoredDraft } from './draft-store.js';
+import { DraftSession, persistable, type StoredDraft } from './draft-store.js';
 import { usePageEnvironment } from './page-environment.js';
 import type { mountRenderer } from './renderer.js';
 import type { SelectionRect, UnsentHighlight } from './renderer.js';
@@ -141,8 +141,10 @@ export function useAnnotations({
     void current.load().then((saved) => {
       if (!live) return;
       // Text typed before the read finished is newer than anything stored.
-      for (const [key, edit] of saved ?? [])
-        if (!drafts.current.has(key)) drafts.current.set(key, edit);
+      for (const [key, edit] of saved ?? []) {
+        const existing = drafts.current.get(key);
+        if (!existing || !persistable(existing)) drafts.current.set(key, edit);
+      }
       setDraftKeys((n) => n + 1);
       setDraftsReady(true);
     });

@@ -229,6 +229,16 @@ let rekeyed = false;
 /** Reload-surviving stand-in for the encrypted device store (its crypto has unit tests). */
 let releaseDraftRead: (() => void) | undefined;
 let releaseDraftWrites: (() => void) | undefined;
+/** Unmount the current React root and let its draft-session close flush settle before clearing storage. */
+export async function unmount() {
+  finishDraftRead();
+  releaseDraftWrite();
+  root?.unmount();
+  root = undefined;
+  document.getElementById('ask-page-fixture')?.remove();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
 export function finishDraftRead() {
   releaseDraftRead?.();
   releaseDraftRead = undefined;

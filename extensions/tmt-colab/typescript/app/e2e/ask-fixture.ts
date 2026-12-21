@@ -19,6 +19,7 @@ export async function resetAskPage(page: Page) {
     return;
   }
   await page.mouse.move(0, 0);
+  await runAsk(page, 'unmount');
   await page.evaluate(async () => {
     localStorage.clear();
     sessionStorage.clear();

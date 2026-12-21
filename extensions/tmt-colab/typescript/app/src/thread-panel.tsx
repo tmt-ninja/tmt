@@ -476,6 +476,8 @@ export type ThreadWindowProps = {
   observationUnavailable?: boolean;
   archived?: boolean;
   composer?: ReactNode;
+  /** Changes when the composer should remount for newly loaded or recovered drafts without remounting history. */
+  composerKey?: string;
   initialEdit?: ComposerEdit;
   onDraft?(edit: ComposerEdit): void;
   onBusy?(busy: boolean): void;
@@ -519,6 +521,7 @@ export function ThreadWindow({
   observationUnavailable,
   archived = false,
   composer,
+  composerKey,
   initialEdit,
   onDraft,
   onBusy,
@@ -763,6 +766,7 @@ export function ThreadWindow({
                   !thread.deleted &&
                   binding && (
                     <AnnotationInput
+                      key={composerKey}
                       connectionPresentation={connectionPresentation}
                       recoveryRequired={connectionPresentation?.phase === 'reconnecting'}
                       archived={archived}
@@ -895,6 +899,7 @@ export function ThreadPanel({
   active,
   concealed = false,
   close,
+  composerKey,
   draft,
   onDraft,
   presentations,
@@ -927,6 +932,8 @@ export function ThreadPanel({
   /** A selection's window leads Comments: the selected thread stays mounted under it, hidden. */
   concealed?: boolean;
   close(): void;
+  /** Changes when the composer should remount for newly loaded or recovered drafts without remounting history. */
+  composerKey?: string;
   draft?(ref: DiscussionRef): ComposerEdit | undefined;
   onDraft?(ref: DiscussionRef, edit: ComposerEdit): void;
   presentations?: readonly ThreadPresentation[];
@@ -1046,6 +1053,7 @@ export function ThreadPanel({
           title={title}
           close={close}
           blocked={blocked}
+          composerKey={composerKey}
           initialEdit={draft?.(thread.ref)}
           onDraft={(edit) => onDraft?.(thread.ref, edit)}
           onBusy={onBusy}

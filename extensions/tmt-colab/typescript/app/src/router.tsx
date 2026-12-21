@@ -5156,7 +5156,8 @@ function OpenPage({
                               hideHeader
                               blockPage={blockPage}
                               numbers={numbers}
-                              key={`discussion:${snapshot.id}:${draftsReady}:${commentRecoveryRevision}`}
+                              key={`discussion:${snapshot.id}`}
+                              composerKey={`${draftsReady ? 'ready' : 'loading'}:${commentRecoveryRevision}`}
                               threads={(view.threads ?? []).filter(
                                 (thread) => !isChatThread(thread),
                               )}
