@@ -253,10 +253,12 @@ Other Core writes can also invalidate a cursor.
 
 ### Members and settings
 
-- `board.members` returns the `ls --json` identity projection, including
-  `presence`, `session`, `pane`, host `driver` and optional `runningDriver`
-  and `hue`. Core observes hosts without touching or detaching bindings or
-  retiring identities. The normal CLI remains responsible for reconciliation.
+- `board.members` returns the `ls --json` document: per identity the same
+  host and session evidence (`presence`, `pane`, `location`, `session`,
+  `resume`, `driverSupport`, `address`, host `driver` and optional
+  `runningDriver` and `hue`) for tmux, built-in and approved external hosts.
+  Core observes hosts without touching or detaching bindings or retiring
+  identities. The normal CLI remains responsible for reconciliation.
 - `board.config` reads the current `config show --json` fields `paths.global`,
   `resolved.theme`, `resolved.user.name`, `sources.user.name` and `themeError`
   (null or an object with `key` and `message`). Ops owns its separate settings.
