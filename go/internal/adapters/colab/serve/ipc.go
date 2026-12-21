@@ -381,10 +381,26 @@ func (s *Server) refreshPeers(ctx context.Context, revoked, resyncPage string, c
 			if !archive && (p.reader != "" || !slices.Contains(changed, p.scope.Page)) {
 				continue
 			}
+			// While catchup has released the hub it has no spare credit.
+			// Queue the new proof notice ahead of later broadcasts, never
+			// inside a chunked object or as a ninth outstanding frame.
+			if p.catching && !archive {
+				p.afterCatchup(0, func(_ context.Context, q *peer) {
+					if q.send(q.scope, "error", object{"code": "RESYNC_REQUIRED"}) != nil {
+						q.end()
+					}
+				})
+				continue
+			}
 			if err := p.send(p.scope, "error", object{"code": "RESYNC_REQUIRED"}); err == nil && !archive {
 				continue
 			}
 		} else if errors.Is(err, colabstore.ErrStaleEpoch) && p.reader == "" {
+			// awaitCatchupAck rechecks this epoch before the next byte.
+			// Its refusal uses the returned credit and discards late deliveries.
+			if p.catching {
+				continue
+			}
 			_ = p.send(p.scope, "error", object{"code": "STALE_EPOCH"})
 		}
 		p.conn.CloseNow()

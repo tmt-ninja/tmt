@@ -742,6 +742,18 @@ type late struct {
 
 func (p *peer) tooLate() bool { return p.late.count > lateTells || p.late.bytes > lateBytes }
 
+// The caller holds the hub. Catchup spends its own frame credit and
+// drains these deliveries through the live window once it is complete.
+func (p *peer) afterCatchup(size int, tell func(context.Context, *peer)) {
+	p.late.count++
+	p.late.bytes += size
+	if p.tooLate() {
+		p.late.tell = nil
+		return
+	}
+	p.late.tell = append(p.late.tell, tell)
+}
+
 // toPage tells every peer of a page. One that is still catching up gets a
 // snapshot from before this, so it is told right after that. The caller holds
 // the hub.
@@ -752,10 +764,7 @@ func (s *Server) toPage(ctx context.Context, sc scope, size int, tell func(conte
 		case q.subscribed:
 			tell(ctx, q)
 		case q.catching:
-			q.late.count, q.late.bytes = q.late.count+1, q.late.bytes+size
-			if q.late.tell = append(q.late.tell, tell); q.tooLate() {
-				q.late.tell = nil
-			}
+			q.afterCatchup(size, tell)
 		}
 	}
 }

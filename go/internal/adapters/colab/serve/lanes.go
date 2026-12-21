@@ -188,7 +188,8 @@ func (p *peer) run(f frame) (err error) {
 	case errors.Is(err, colabstore.ErrCapacity):
 		code = "CAPACITY"
 	}
-	if p.send(f.scope, "error", object{"code": code}) != nil || code == "DENIED" {
+	staleCatchup := code == "STALE_EPOCH" && (f.Type == "hello" || f.Type == "subscribe")
+	if p.send(f.scope, "error", object{"code": code}) != nil || code == "DENIED" || staleCatchup {
 		p.end()
 	}
 	return err
