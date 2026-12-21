@@ -2318,6 +2318,28 @@ test('Enter is refused at once while the page reconnects with a save on its way 
   await expect(host.locator('[data-block-id]')).toHaveCount(4);
 });
 
+test('Enter as the page comes back waits for the save on its way, and splits after it (#8594)', async ({
+  page,
+}) => {
+  const host = await mountFixture(page);
+  const block = host.locator('[data-block-id="p"]');
+  await block.click();
+  await page.keyboard.press('Home');
+  for (let n = 0; n < 4; n++) await page.keyboard.press('ArrowRight');
+  await page.evaluate(() => window.holdServe(true));
+  await page.keyboard.type('X');
+  await expect.poll(() => page.evaluate(() => window.heldCommits())).toBe(1);
+  await page.evaluate(() => window.reconnect(true));
+  // Enter comes in the frame that draws the page back, before that render's effects ran.
+  await page.evaluate(() => window.reconnectWithKey('Enter'));
+  await page.evaluate(() => window.holdServe(false));
+  const blocks = host.locator('[data-block-id]');
+  await expect(blocks).toHaveCount(5);
+  await expect.poll(() => page.evaluate(() => window.serveText('p'))).toBe('ShipX');
+  await expect(blocks.nth(1)).toHaveText('ShipX');
+  await expect(blocks.nth(2)).toHaveText(' the stack.');
+});
+
 test('after Enter the next block has the focus before another key can come (#8368)', async ({
   page,
 }) => {
