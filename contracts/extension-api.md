@@ -254,8 +254,9 @@ Other Core writes can also invalidate a cursor.
 ### Members and settings
 
 - `board.members` returns the `ls --json` identity projection, including
-  `presence`, `session`, `pane`, host `driver` and optional `runningDriver`
-  and `hue`. Core observes hosts without touching or detaching bindings or
+  `presence`, `session`, `pane`, host `driver`, `address`, and optional
+  `location`, `resume`, `driverSupport`, `plainProgram`, `runningDriver` and
+  `hue`. Core observes hosts without touching or detaching bindings or
   retiring identities. The normal CLI remains responsible for reconciliation.
 - `board.config` reads the current `config show --json` fields `paths.global`,
   `resolved.theme`, `resolved.user.name`, `sources.user.name` and `themeError`
