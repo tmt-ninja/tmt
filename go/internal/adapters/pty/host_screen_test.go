@@ -22,9 +22,10 @@ import (
 
 func TestReadMemberScreenRequiresExactPrivateBinding(t *testing.T) {
 	address := jobFixture(t, ports.ProcessSpec{Path: "/bin/sh", Args: []string{
-		"-c", "stty -echo; read ready; printf '\\033[31mvisible-pty\\033[0m\\n'; read hold",
+		"-c", "stty -echo; printf 'ready\\n'; read ready; printf '\\033[31mvisible-pty\\033[0m\\n'; read hold",
 	}}, 15*time.Second)
 	root, client, identity, binding := publishPrivateJobBinding(t, address)
+	waitMemberOutput(t, client, "ready")
 	sendMemberFrame(t, client, ptyprotocol.ClientMessage{Tag: ptyprotocol.ClientInput, Data: []byte("inspect\r")})
 	waitMemberOutput(t, client, "visible-pty")
 	evidence, text, err := ReadMemberScreen(t.Context(), root, identity, binding)
