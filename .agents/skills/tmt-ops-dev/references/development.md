@@ -38,8 +38,7 @@ installation, upgrade, removal and E2E suites. Ops scope also runs Unit tests.
   Retain matched source, hardware, toolchain, raw samples and outliers. Separate
   event, paint and ANSI output costs. Event plus draw p95 limits are 10, 50 and
   50 ms respectively. Whole-process peak RSS must stay within 70 MB including
-  startup and the populated Digest probe. The [Rust baseline](https://github.com/pj-tmt/tmt/issues/4324#issuecomment-6331627671)
-  is historical evidence only.
+  startup and the populated Digest probe.
 - Settings editor changes: cover live preview, focus and age-evidence restoration on cancel,
   invalid input, read-only command entries and stale-file refusal (native edits verify shared
   staleness after reload, including the disabled no-publication path); capture normal and
@@ -65,7 +64,7 @@ installation, upgrade, removal and E2E suites. Ops scope also runs Unit tests.
 
 ## Embedded skills
 
-The squad executable embeds the lead skill and the playbooks
+The Ops executable embeds the lead skill and the playbooks
 (`extensions/tmt-ops/playbooks/<name>/SKILL.md`), outside the core skill bundle.
 `TestEmbeddedGuidance` and the native tests pin the catalog to the source files; `ops.test.ts` covers
 install and removal against isolated provider roots and checks the documented
@@ -74,5 +73,5 @@ is executed once in a disposable tmux server and git repository before it is
 written down. A row JSON or SKILL.md row-doc change also runs the native
 `ops.test.ts`; give an optional row key its own bullet.
 
-Squad archive build and verification are in
+Ops archive build and verification are in
 [tmt-release](../../tmt-release/references/native-release.md#ops-archives).

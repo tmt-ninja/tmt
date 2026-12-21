@@ -2,81 +2,46 @@
 
 ## Refresh worker
 
-- One refresh thread loads snapshots off the input loop, collapsing queued requests, so keys act
-  on painted data. Results carry their generation and cannot replace a newer view. The worker
-  owns one never-reset stop flag per generation; preemption and shutdown set it while the
-  generation counter still fences events.
-- One UI shares two lazy `tmt api --session` children through `core::api_session`: one
-  serializes background reads and the other interactions, so an interaction never waits on
-  a background exchange. No transport I/O or waiting occurs on paint/input. Each lane
-  negotiates capabilities once; older Core keeps one-shot API calls. Ordinary API errors retain the channel. Cancelled queued
-  calls are discarded; an admitted exchange drains until its response or deadline, even if its
-  caller stops waiting. Stale schema, malformed responses, deadlines, shutdown and transport
-  failures close it; only later work reopens, never the submitted request. `tmt-invoke::LineChannel` owns bounded byte frames, stderr,
-  deadlines and child-group cleanup. Other public commands retain their existing runner.
-  Shutdown restores the terminal, drains admitted actions, cancels and joins readers, then
-  the last Core handle closes stdin and reaps both session children. Foreground and
-  reload handoffs release that handle before exec; a new board opens lazily.
-- Timer: the input loop requests a reload at the shown squad's `refresh` interval, which each
-  snapshot carries, so a squad that failed to load retries at the default. The timer always runs.
-- Change detection: between requests the worker checks `board::changes` every `CHECK_EVERY` (1 s)
-  using core's `changes.cursor` (public extension API method) and the invocation-selected config file's modification time (`ops.toml` after cutover)
-  and length. When either moved since the stamp taken just before the last load, it reloads that
-  squad early unless its `refresh` is off. The same request returns `usage`, the sampler's own
-  cursor (schema 74): it never wakes the board, and the history seed cache is keyed on
-  `cursor + usage` so new usage rows still invalidate it. A failed read is never a change, and
-  `API_INPUT_INVALID` (a core without the method) stops cursor reads for the session, leaving the
-  file check and the interval. A field-provider save moves the cache directory's stamp, which
-  `board::changes` also watches. Poll and pre-load checks share one cursor observation per
-  second; explicit generation changes force a fresh observation. Successful unchanged
-  cursors and config/provider stamps admit bounded `core::retained_reads` projections:
-  reference lookups, rosters without time-derived status, and empty request pages.
-  Selection and explicit refresh bypass reuse; failed reads and moved/unsupported cursors invalidate it.
-  Nonempty history, status expiry, digest countdowns, configuration, notebooks, Ops stores,
-  live presence and usage keep their independent reads. The action lane, selected reads
-  and cron clock have no retained-read handle; effect admission always runs fresh.
-- Provider forms: the workspace load asks Core `forms.list` once and retains its bounded
-  read-only projection with the view. A `changes.cursor` advance reloads it; failed,
-  unsupported or malformed reads retain the last observation as unavailable rather than
-  closing forms. A successful empty list closes them. Paint performs no form reads or answers.
-- Providers: the board hands each load's members to one fetcher thread that runs due provider
-  work off the paint path and again at the shortest `every`.
-- Startup: `board::run` consumes an ephemeral reload handoff and resolves cold launch
-  active scope names through `rooms.roster` before terminal admission
-  (`startup.launch_scope`); a valid handoff
-  skips the original argv lookup. It then enters the terminal and paints a
-  placeholder (`startup.placeholder`) before configuration and workspace acquisition.
-  It spawns the worker, so its setup reads
-  (`worker.caller`, `worker.Config::locate`) overlap the config read and the
-  background-colour query. The first tab is requested only after
-  `look::configure_background`, because loads build looks from that process-wide signal.
-  The query is bounded terminal I/O; the config read is one Core call. A startup error
-  drops the terminal guard, which restores the screen before the error is reported.
-- Input and render thread: `board::session` holds `runner::forbid_commands()`, so a
-  command started on it panics in debug builds and tests. Keys, clicks and frames never
-  wait on a command or a lock. A user action (send, jump, open, copy, tab order, cron
-  control) and the config read behind a picker go to the single `board::lane` thread as
-  a `Job`; the board shows `Sending…`-style progress at once and applies the returned
-  `Acted`, `Opened` or `TokenWindowSaved` event. Jobs run in order, and a composer
-  refuses a new send while one is in flight so no text is lost. Picker and overlay
-  saves are bounded local file writes through the compare-and-set config writer and stay
-  on the session thread; they start no command.
+- `run/session.go` starts separate lanes for actions, reads and runs after
+  [terminal admission](board.md#frame-and-terminal). `board_api.go` checks
+  the required board operations before configuration. A missing operation
+  yields `SQUAD_CORE_TOO_OLD` with upgrade guidance.
+- `run/lane.go` executes each lane's jobs in order. A newer job in the
+  same named slot replaces queued work, supersedes the running job between
+  Core calls and suppresses its result. `run/loop.go` applies events on the
+  board loop. Keep command execution out of paint and input.
+- `Core.BoardReader` in `core.go` gives the serial read lane a lazy
+  `tmt api --session` channel. `core_run_session.go` opens it through
+  `invoke.StartLineChannel`. `go/internal/invoke/line_channel.go` bounds
+  frames, stderr and deadlines and owns child cleanup. An exchange failure
+  closes the channel without replaying the request. An ordinary API error
+  retains it. Unconfirmed cleanup blocks further reads. Other Core handles
+  use one-shot API calls. Shutdown joins the lanes and closes the reader
+  before a foreground or reload handoff.
+- `run/loop.go` requests explicit reloads and honours the refresh interval
+  when enabled. `BoardSession.Reload` in `board_session.go` admits only one
+  workspace load at a time. `loadBoardView` samples `changes.cursor` before
+  loading the workspace. The applied view supplies the next interval and
+  the cursor for subsequent reads. A failed load reports its error.
+- `board_provider_forms.go` reads the forms with the workspace.
+  `applyProviderForms` in `board_provider_answer.go` retains the last
+  observation as stale if a read fails. Successful reads reconcile the
+  open form, including when the new list is empty.
 - Unread acknowledgments use the same ordered action lane, never the refresh or
   paint thread. It publishes one result for each bounded batch/page step and admits
   no second batch before the UI adopts it. Counts remain the held Core answers page;
   [the reply owner](board-notebooks.md#replies-and-verification) owns viewport admission,
   explicit Mark read and conflict/failure behavior.
-- Extension labels: a dedicated `labels::Reader` thread, started by the
-  board next to the refresh worker (never inside it, so a slow extension cannot hold up a
-  reload), asks each `[labels] sources` entry `tmt <name> status --json` through `Core` with
-  a 5 s limit, one read in flight, every 5 s. A document that is not version 1, has no
-  member list or has a malformed row leaves that source or row unavailable; unknown additive
-  fields are ignored; a label's `choose` action is checked by `labels/action.rs` and carried with the label. A failing source backs off to 60 s; its
-  last good rows stand in for 30 s, then drop. The same acquired snapshot carries
-  `labels::digest::Status`, the typed projection of published Digest status fields;
-  it never performs a second acquisition or reads Digest files. Its optional savings
-  projection validates the supplier's method/window and JS-safe evidence; missing,
-  malformed or stale estimates stay unavailable. `labels::digest::summarize_savings`
+- `digestReadJobs` in `board_digest_read.go` reads configured `[labels] sources`
+  on the read lane. The sources share a five-second deadline for
+  `tmt <name> status --json`. The job checks the window, config path, sources
+  and pending writes before applying results. `applyDigestLabels` may retain
+  a missing source's last good rows for up to 30 seconds in the same window.
+  Stale rows cannot authorize a member change.
+  `board_labels.go` validates version 1 and the member list, skips malformed
+  rows and checks choices in `parseLabelChoose`. The same document supplies
+  typed Digest status and optional savings. Missing, malformed or stale
+  estimates stay unavailable. `summarizeSavings`
   deduplicates the requested roster UUIDs and sums compatible supplied token estimates,
   retaining their independent collection starts and an explicit included/total count.
   Cost and percent are separate optional valuations of that figure: each failing
@@ -86,107 +51,52 @@
   table (with its `origin`: fetched, cached or built-in) is read-only metadata for the
   Digest Estimate basis; the board never opens its sources and never fetches prices itself.
   The selected Digest panel's Saved line uses the [decisions report](../../../../extensions/tmt-digest/contracts/digest-v1.md#delivery-report).
-  On the same bounded labels reader, the configured Digest source is asked for
-  settled counts only while the tab is visible. The reader keeps a separate
-  result and retry deadline per window (60 s after success, 120 s after failure).
+  `BoardSession.ReadJobs` schedules `settlementJob` in `board_digest_read.go`
+  on Activity with Flow closed, the Digest source configured and the Digest
+  chart shown. It keeps separate reports by window and
+  schedules the next ordinary report one minute after a result, including
+  a failed read.
   Member selection projects held counts by UUID and starts no read. Missing
   evidence is unavailable, partial coverage is marked, and a failed refresh
   marks the last good counts stale.
   Details observation times use the shared relative-age wording plus local `HH:MM`;
   absent, zero, future or invalid instants show `unknown`, never a fabricated age.
-  The Measure Digest table (`overview/summary.rs`) calls it over the visible roster, so
-  its `(N of M)` agrees with the line's agent counts; the held scene is keyed by
-  the Digest window and appends the shared `savings_caption` only when it fits whole.
+  `overviewSummary` in `board_summary.go` passes visible roster identities
+  to `digestSavings` in `board_savings.go`, keeping coverage aligned with
+  the summary's member counts.
   The global chart range selects the matching Digest supplier window when supported.
   Other sources keep their argv. Results for a different window cannot supply savings.
   Paint never computes savings from provider state or reconstructs a source window. Unsupported or
   malformed typed fields leave that projection unavailable without discarding valid
   generic labels. Null counts/timestamps remain null, and source observations are
   never replaced by retry time. A retained snapshot marks itself stale after a failed
-  read and clears that mark on recovery. The reader sends `BoardEvent::Labels` only
-  when the combined result changed, `App` replaces `labels` wholesale, and painters read
-  it through `board/row_chips.rs`. Supplied text never depends on the clock;
-  visible digest-policy countdowns use the frame clock registry owned by
-  [board.md](board.md#frame-and-terminal). A `Refresh` handle (`Reader::refresher`) makes the thread read at once and restart its wait;
-  the lane uses it after a successful digest change. Dropping the reader cancels the read in
-  flight and joins the thread.
+  read and clears that mark on recovery. `board_row_chips.go` projects
+  the held labels. Supplied text never depends on the clock. Visible
+  digest-policy countdowns use the [frame clock](board.md#frame-and-terminal).
+  `writeDigest` in `board_digest_actions.go` marks another read due when
+  the write returns.
 - TOK observations follow the [global chart range](#global-chart-range).
-- Squad enrichment: a squad tab publishes without its digest-policy read and reply-body
-  reads. It applies the digest rows and bodies this worker already read (`Known`), so a
-  reload never blinks them off. The first deferred job (`EnrichJob`) then makes one
-  `digest.policy.show` read and the missing `requests.show` reads, and sends `Enriched`.
-  `App::apply_enriched` sets digest exactly as read (a failed read removes it, as before)
-  and fills only replies still without a body. It acts only on the shown, settled squad.
-  A fully enriched view equals the former synchronous load; a body-read failure no
-  longer fails the view.
-- Tab attention: the refresh computes attention for the shown squad from its document and
-  publishes that view first. The same worker then computes every other squad's attention from a
-  roster-only document (one `rooms.roster` read each plus one `inbox` read shared by all, no `ls`).
-  Previous tab attention stays visible until that generation's update arrives, and a newer switch
-  preempts this lower-priority work. The cross-squad leads/all views read the rosters needed for
-  their own rows before publication.
-- HOME exchanges: after publishing HOME, `board::home_leads` reads one bounded
-  `requests.list` originator results page and one bounded recipient-history page per
-  distinct current lead UUID (50 items each). Shell tabs share the acquired
-  workspace; changing the shell tab starts no second exchange scan.
-  Inbox questions reuse the acquired `waitingOnYou` projection; acknowledged finals
-  remain results. Ordering uses submission time for replies and preparation time for
-  asks. The source projection orders questions first, oldest first; other exchanges
-  follow, newest first. This is not a retained HOME audience cursor or mark source.
-  Undated exchanges
-  follow dated ones within each group; both use stable lead UUID/squad ties.
-  Leads without any exchange follow both groups
-  in name/squad/UUID order. Read, reconcile and replacement share this ordering.
-  Truncated pages and read failures remain
-  explicit evidence; no room scan or unbounded pagination fills gaps. Observations
-  belong to the user's UUID and current lead occurrence, and share the refresh
-  generation's cancellation. Preview text is sanitized separately from retained bodies.
-  The same results page supplies workspace member reply metadata. Conversations
-  and the full-reply reader schedule `requests.show` on the selected-read lane, a second
-  worker thread with its own queue and cancellation generation. The shared API worker
-  serves them after the current exchange, ahead of a refresh's queued background reads.
-  Selection replacement cancels that lane between reads without cancelling or restarting
-  base acquisition; explicit base preemption and shutdown cancel both lanes. `board::selected_conversation` gathers the selected
-  conversation on this lane and publishes one projection. It acquires the public
-  committed timeline first. Timeline inputs and replies own their inline bodies,
-  including explicit unavailable observations; only independent incoming questions
-  need `requests.show`. One bounded finals list supplies reply times and request source
-  keys, joined to timeline replies by request ID; reply bodies remain the inline
-  timeline bodies, never list previews. A reply absent from that list retains its
-  inline body with an unknown age and no inferred source key. One bounded own-send metadata list retains held/queued sends,
-  their Core delivery state and preview before a committed input exists; it does not
-  hydrate prompt bodies or treat a preview as full text. A held timeline shares the existing page by `Arc` and compares
-  by pointer, so a failed refresh or a new question does not hydrate covered bodies again.
-  Older Core keeps bounded finals/sends lists and per-refresh request-document reuse,
-  so its prompt and reply for one request never cause two shows. There is no per-body publication
-  or growing-transcript render between reads; the existing Session keeps retained content
-  while the refresh runs. The live selected-lane demand belongs to App so painters can
-  show the shell spinner glyph on the conversation rule, only after `SPINNER_DELAY` and
-  only while a source read holds retained content (it turns on the shared tick when
-  `motion_allowed`, else holds `⠹`), without starting work or inventing a
-  second in-flight flag. A snapshot re-reads the conversation's requests only when Core's
-  change cursor moved or could not be read, or while a shown send is `batched` (its
-  countdown is time-derived); the per-refresh pane-output read never shows the spinner.
-  Older-answer demand shares this selected lane and its full-plan/cancellation fence;
-  paging and latest-anchor reconciliation belong to
-  [the conversation source owner](board-notebooks.md#replies-and-verification). With no prepared Session, one centred `Loading conversation…` mark
-  registers the viewport for acquisition; no body preview or per-item placeholder is
-  painted before the complete projection arrives. Retained source/render mappings stay
-  together during the read, and publication uses the existing scroll/selection owner.
-  Automatic snapshots retain the pending request until the next paint restores viewport
-  admission and the existing full-plan comparison runs: an unchanged plan continues,
-  while changed source, selection or sender starts a new revision. Explicit refresh clears
-  the pending demand before its snapshot, so even an unchanged plan restarts.
+- `board_home_leads.go` reads bounded `requests.list` results and answers
+  for the current originator. It keeps recipient-specific history and
+  exact message reads separate. A preview never substitutes for a full body.
+- `selectedJob` in `board_selected_conversation.go` uses a named slot on
+  the read lane. It checks both the selection revision and the current
+  conversation plan before applying the projection. `snapshotApplied`
+  keeps an outstanding request and marks pane output for refresh because
+  it can grow without moving the request cursor. The committed timeline
+  owns its input and reply bodies, including unavailable observations.
+  `observeCursor` in `board_row_detail.go` marks sent history stale if the
+  cursor moved, was unavailable or a displayed send is batched. See the
+  [conversation source owner](board-notebooks.md#replies-and-verification)
+  for viewport admission, paging and source identity.
   Compact details and frozen readers retain their individual
   source reads. The user/recipient/request/kind key and selection
   revision fence delivery; detail verifies both participants before displaying
-  the retained body. `board::row_detail` rejects late bodies whose exact request
+  the retained body. `board_row_detail.go` rejects late bodies whose exact request
   or target is no longer active. A pending reader closes when its reply or
   membership disappears; an acquired frozen source can remain readable while
   annotation revalidates current authority. Shared Cron expansions and cached
   bodies are pruned against their current targets and keys.
-- Priorities: full loads outrank deferred base and usage-only work; the selected
-  response/status lane remains independent.
 
 ## Workspace startup
 
@@ -242,49 +152,20 @@ closed to start a new log. Any other value names an append-only regular file
 without the default size cap. Trace files are created with mode 0600 and symlinks
 are refused. A sink failure disables that trace without failing the board. One
 failure line is reported on stderr after the board restores the terminal.
-Disabled tracing performs no timing clock reads, record formatting, sink operations
-or extra Core reads; the runtime opt-in requires one startup env check and branches.
 
-Names below are stable for baseline comparisons, including #2125. Version 1 fields
-are `version`, `pid`, `load_id`, `generation`, `tab`, `event`, `stage`, `duration_us`,
-`elapsed_us`, `status` and `deferred_pending`. Times are monotonic microseconds;
-`elapsed_us` starts at board entry before initial config/selection/terminal setup.
-`status` is `ok`, `error` or `partial`; no error bodies, requests, receipts, notes or
-row contents are recorded. `load_id` is process-local, increasing from 1;
-startup uses 0 and null generation. Generation is the existing refresh fence.
-A default-tab acquisition can have null `tab` on early stages; its total/milestone
-records identify the resolved tab. `deferred_pending` on the total/milestone records
-means existing enrichment, attention, history, cron or HOME exchanges remain scheduled.
+`board_trace.go` records version 1 events with the pid and elapsed
+microseconds since board entry. `run/session.go` records `startup.launch_scope`,
+`startup.placeholder`, `startup.board_api` and `startup.Config::load`.
+`BoardTrace.Reload` measures acquisition on the read lane and records `load`
+when the result is applied. It reports an error if the view did not change.
+For a nonzero load ID, `generation` equals that ID. `deferred_pending` is
+always false and cannot establish that all follow-up reads completed.
 
-| Event         | Stage names / boundary                                                                                             |
-| ------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `stage`       | `startup.launch_scope`: cold launch name resolution before terminal admission; a reload skips argv resolution      |
-| `stage`       | `startup.placeholder`: the placeholder frame, before configuration and workspace acquisition                       |
-| `stage`       | `startup.Config::load`: initial config in `board::run`                                                             |
-| `stage`       | `worker.caller`, `worker.Config::locate`: refresh-worker setup, overlapping terminal entry                         |
-| `stage`       | `Squad::list`, `Config::load`, `load`: `board::refresh::load` acquisition and total                                |
-| `stage`       | `observe::observe`, `observation.document`, `squad_view`: named squad acquisition (digest and bodies are deferred) |
-| `stage`       | `snapshot_publish`: fresh event send                                                                               |
-| `stage`       | `all_view`: complete HOME base acquisition/projection                                                              |
-| `stage`       | `exit.<step>`: one board-exit step after the terminal is restored, listed below                                    |
-| `first_frame` | `draw`: first successful terminal draw, including a loading screen                                                 |
-| `fresh_board` | `draw`: first successful draw after an accepted current-tab snapshot                                               |
-
-The exit steps run in this order: `exit.lane`, `exit.acknowledgments`, `exit.view_state`,
-`exit.labels`, `exit.usage_reader`, `exit.clock`, `exit.worker` and `exit.core`. The last
-one recorded before a slow exit names the step still running.
-
-Stage durations include their called work and stop before trace serialization;
-outer stages include enabled inner trace emission overhead. Failed Result stages
-emit `error` before returning the original error. Digest enrichment remains best
-effort, so its successful timing does not attest available digest evidence.
-HOME uses its own roster projection; named-squad stage records are not synthesized
-for it. Both milestones are emitted once per UI process, after the normal draw
-returns successfully. Failed, cancelled, wrong-tab and retained/cache-only views
-cannot produce `fresh_board`. A partial snapshot is explicitly labelled.
-Freshness describes the base board; existing deferred reads are excluded, and
-`deferred_pending` distinguishes it from a fully enriched view. These are UI-entry
-measurements, excluding the shell/core extension dispatch before board entry.
+`Drawn` records `first_frame` after the first draw and `fresh_board` once
+the view exists and loading has ended. These measurements exclude extension
+dispatch before board entry. The `loop` event separates full draws and pulses.
+On normal exit the lane and clock stages precede terminal restoration,
+then `exit.view_state` and `exit.acknowledgments` follow.
 
 Use one binary/profile, terminal size and starting data/cache per comparison, with
 three fresh UI processes on HOME and a representative squad. Record rows, all runs
@@ -302,10 +183,10 @@ Do not subtract unlike UI/list totals as an exact host-probe cost.
 
 The meter shows completed-request token totals for the visited squad. Input plus
 output counts cached input once. Mixed providers sum reported token units, not
-cost or text volume. `board::rate` owns evidence, `board::meter` presentation and
-`App` the effective configured window.
+cost or text volume. `board_rate.go` owns counter evidence. `board_meter.go`
+seeds and samples the meter and selects its window.
 
-- Acquisition: `board::rate::Input` captures roster UUIDs and public `resume`
+- Acquisition: `rateInput` in `board_rate.go` captures roster UUIDs and public `resume`
   values before section shaping. On named/HOME entry, the existing cancellable
   worker publishes the usable roster before acquiring history. It batches
   `consumption.history` for at most 32 UUIDs per call, requesting a longest
@@ -543,9 +424,9 @@ cost or text volume. `board::rate` owns evidence, `board::meter` presentation an
   so coverage transitions do not move member rows. The new unavailable-state
   text uses the admitted `tmt-tui` strip painter. Help explains completed-request
   window totals, best-effort/excluded/partial semantics, effective switch keys and
-  cycle order, and the global/per-squad `tok` setting. The normal cached renderer and ratatui
-  diff own output; meter-only ticks stay in the meter band. No parallel paint,
-  worker, core dependency, provider-file read or Squad persistence is introduced.
+  cycle order, and the global/per-squad `tok` setting. `run/board_output.go`
+  skips equal rows and calls `tui.AppendDiff` in `go/internal/tui/frame_writer.go`
+  for changed rows. Meter updates share the board's output path.
 
 ## Global chart range
 

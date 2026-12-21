@@ -13,59 +13,35 @@ configuration and effects belong to [config-and-effects.md](config-and-effects.m
 
 ## Frame and terminal
 
-`board::terminal` owns raw mode, mouse capture, bracketed paste, negotiated
-keyboard enhancement and the alternate screen through
-`Screen` and `Guard`. Partial entry is undone; restoration runs on return, error,
-panic and TERM/HUP. After panic restoration, a bounded private crash note replaces
-`$XDG_CACHE_HOME/tmt-ops/crashes/latest.txt` (the normal cache fallback applies),
-and its path is printed on the restored terminal. Reporting failure never prevents
-the original panic report. Keyboard support is queried after the placeholder and before
-input starts; only an owned enhancement push is popped. TSTP restores before
-stopping and re-enters on continuation with the same draft and observed capability,
-without querying the active reader. A multiplexer, nested client or emulator reset can drop the mouse request
-unseen, and tmux then sends the wheel to the surrounding pane (copy-mode under the
-default `WheelUpPane` binding before tmux 3.6, which keys on `mouse_any_flag` and
-not on the alternate screen). The session
-re-sends it (`reassert_mouse`, idempotent) at the end of the turn after a
-resize, regained focus (focus reporting is part of entry), a closed overlay or
-menu, and each periodic refresh (no frame, so an idle board repairs itself; with
-refresh off it relies on the other moments). A custom root `WheelUpPane` binding
-that tests neither `alternate_on` nor `mouse_any_flag` still sends wheel-up to
-copy-mode, which no re-send repairs: inside tmux, `board::wheel_hint` reads that
-binding once on its own thread (`effects::tmux_root_binding`, `list-keys` only on
-the invoker socket; a slow or failed read stays silent) and, while no other notice
-holds the line, names the tmt-ops skill's "tmux wheel" fix. `terminal::Backend` is ratatui's crossterm backend plus one rule: a frame that
-writes cells hides a visible caret first and shows it again once placed, so
-the input caret never hops over the changed rows. The reader's anchor cursor
-works on `notes::IndexedText` built with the rendered text, so a scroll
-step costs one source line, not the history. Worker shutdown follows terminal restoration. Cold launch
-scope names resolve active rooms through the existing `rooms.roster` snapshot port
-before terminal admission; a valid ephemeral reload handoff
-uses its carried UUID scope and does not resolve the original argv names again.
-Configuration and worker setup follow the admitted placeholder.
+`board_session.go` admits the launch scope before terminal entry. A valid
+reload handoff carries its scope across exec without resolving the original
+names again. `run/session.go` owns raw mode, the alternate screen, mouse and
+focus reporting, bracketed paste and deferred terminal restoration. It paints
+the placeholder before checking `RequireBoardAPI` and configuring the board.
+Outside tmux it queries keyboard support on entry. `run/keyboard.go` handles
+the negotiated mode. Suspension restores the terminal and re-enters with the
+same keyboard mode without querying the active input reader.
+
+`run/loop.go` renews mouse reporting on resize, resume, focus gain, overlay
+close and periodic refresh. A custom tmux root `WheelUpPane` binding can still
+send wheel-up to copy mode. `probeWheel` in `board_workspace_actions.go` reads
+the binding on the invoker socket and can suggest the shipped skill's “tmux
+wheel” fix when neither `alternate_on` nor `mouse_any_flag` guards copy mode.
+`run/board_output.go` writes changed cells and places or hides the caret.
 The admitted board shows its notices in the App footer rather than writing untracked
 stderr cells. CLI invocations retain their once-per-invocation warning stream.
 
-`board::view::render_frame` resets frame-local hits, input placement and scroll
-regions once. Current painted strip hits activate on either tab, behind the
-loading, search and overlay fences; there is no separate per-choice tab list.
-`view::panes` dispatches workspace snapshots to `workspace::render`
-before independent row/pane painters. `board/mod.rs` consumes input and worker
-publications on one FIFO channel. In the focused board editor or search field,
-it drains ready plain text key presses and Paste events before drawing, with a
-1,024-event cap per turn so a full queue still yields to paint. A wheel step
-can share its frame with up to 64 queued wheel steps and pointer moves in order.
-Other events wait behind a dirty frame and retain their place in the queue. Redraws
-follow state/input/resize changes and changed clock text/spinner frames. Each
-paint registers only visible dynamic label budgets and Usage-band quota rows;
-clock checks reuse those projections without roster traversal or source reads.
-Clipped countdown suffixes and hidden members do not wake the frame. Geometry
-invalidation clears this registry, and painting sets the next comparison base.
-`App::workspace_frame_rows` shares one immutable tree projection during paint;
-its scope restores nested paints and unwinding. That frame-local slot never
-crosses input or snapshot updates. Destination-owned retained facts follow their
-own invalidation rules below; changed membership/filtering resolves through the
-workspace reconciliation owner.
+`renderFrame` in `board_view.go` resets frame-local hits, input placement
+and clock observations before dispatching painters. `board_body.go` computes
+Agents geometry and `board_tree_paint.go` renders the workspace.
+`board_clock.go` tracks when the displayed time-dependent content needs
+another paint.
+
+`run/loop.go` selects between input batches, worker events, signals and
+clock wakes. It preserves input order while grouping plain text and paste
+in a focused editor or search field (up to 1,024 events per batch). A wheel
+burst can include pointer moves, up to 64 events total. The next incompatible
+input stays pending so the current frame can publish its hit areas.
 
 Workspace tree/detail and conversation chrome use shared Strip/Scrolls.
 `pane_chrome` projects App focus into a frame on all four sides: the focused pane has heavy lines
@@ -99,18 +75,18 @@ square shared modal. Incidental frame cells remain Dim; receiving focus and
 selection stay distinct. Frozen row/HOME provenance and decoded fixture approval
 are owned by the verification reference.
 
-`board/new_member` owns the Agents New member and Edit forms, plus the Settings launch-template editor.
-`board/host_launch` shares worker-side public templates/Config reads, effective
-slot preparation and frozen-argv rechecks with `board/switch_tool`; `crate::launch`
-remains the pure validation/quoting owner. `board/tool_choices` projects suggestions
-from observed tools/models; it is not a provider registry. New member also reads
-Core's `drivers.models` once on the worker load (empty on an older Core). Host starts on `templates`'
+`board_new_member.go` and `board_member_edit.go` handle New member and Edit.
+`board_host_launch.go` loads public templates and Config, prepares host argv
+and reads `drivers.models` for suggestions. `launch.go` validates and fills
+templates. `board_new_member_jobs.go` and `board_switch_jobs.go` each reload
+the inputs and recheck the executable and frozen argv before launch.
+Host selection starts on `templates`'
 `callerHost` when eligible (only `null` means the built-in host), else the first eligible host;
 without the key (an older Core, or ambiguous locators) it keeps the first eligible host. Input/paint never reads
 Core or locks Config. New member observes a new bound UUID before joining the frozen
 room; a failed join reports/selects that Pool member with a repair command.
 
-The Agents `r` (`rename`) action opens a member or squad Edit through `new_member/edit` on the
+The Agents `r` (`rename`) action opens a member or squad Edit through `board_member_edit.go` on the
 same controller generation and ordered lane as New member. Shared `DialogState`
 and current `DialogHits` own field/button navigation and admission; the parent
 choice-list owner serves agent fields and After presets. Host and Session are
@@ -166,7 +142,10 @@ Only the unbound dialog uses intrinsic height; the surface retains its position 
 Existing memory/read guards still apply. Host / Session drops whole before other Agents tracks.
 Resume/Move review freezes the UUID and observed session. A changed selection or
 observation invalidates it; confirmation requires fully painted review text and choices.
-The shared `crate::launch` owner quotes only shell-sensitive words for host command strings, display and copy; `board/command_line.rs` exposes board aliases. Session resolves a matching first `tmt` on PATH on its read worker; otherwise it retains the selected executable path. Copy uses that exact displayed foreground argv without leaving the board. A confirmed
+`ShellLine` in `launch.go` joins words using `ShellWord` for POSIX quoting.
+`board_member_session.go` uses it for the displayed command and copy.
+`DisplayExecutable` shortens the selected path to `tmt` only when the first
+executable `tmt` on PATH matches it. A confirmed
 handoff refuses named drafts or pending effects; the board restores its terminal and
 stops workers before execing the public CLI with inherited stdio in this pane. Core
 alone revalidates and owns launch/move/refusal; no detached Run or new pane is used.
@@ -187,38 +166,27 @@ pending work or retained Unknown report.
 
 ## Reload in place
 
-`board::reload::Watch` lets a running board adopt a new `tmt-ops` without losing its
-place. Once a second on the existing loop wake it compares the launcher fingerprint
-(canonical path, device, inode, mtime of the PATH-resolved `argv[0]`) with the one
-taken at start, and the `reload/request` marker under the Ops cache (written by
-`ui --reload-all`) with the board's start time; a replaced launcher wins over a
-request, and a missing or non-runnable launcher never triggers a reload. A due
-reload runs only when `App::reload_blocked` is false and the board has had no input
-for `Watch::idle` (1 s); `reload_waiting` makes the footer append a dim cue instead
-of replacing its prompt, notice or hints. `session` then returns `Ok(None)` with
-`App::restart` set. `run` restores the terminal, stops the worker, writes
-`board::resume::Resume` to `reload/resume-<pid>.json` (0600, version, pid and
-freshness checked, size-bounded, never through a symlink) and `exec`s the launcher,
-so the pid is kept; a failed `exec` discards the snapshot and returns
-`SQUAD_RELOAD_FAILED`. A failed `exec` also resets SIGPIPE to its default for the
-whole process, so tests drive `restart_with` with an injected failure, never a real `exec`. The new process takes the snapshot once at start and
-`App::carry` applies it on the first fresh workspace view (`carry.rs`): shell,
-tree expansion, exact UUID selection, Reader focus and scroll state, plus session
-scope and hidden-room reveal. Carried visibility overrides original launch argv,
-including a scope cleared before reload. Cold retained view hints cannot set
-visibility; reload triggers and admission remain unchanged. A missing
-workspace target remains explicit and grants no adjacent recipient authority;
-a failed view drops the pending handoff. Version 3 carries no named-tab picks or pane folds;
-old versions are consumed as normal-start misses. The snapshot holds session
-state only, no squad data or durable preference policy.
+`reloadWatch` in `board_reload.go` checks at most once a second for a replaced
+launcher or a `ui --reload-all` request newer than board startup. A missing
+or non-runnable launcher cannot trigger a restart. `BoardSession.ReloadDue`
+in `board_session.go` waits for a second of idle time and checks `reloadBlocked`
+before capturing session state.
+
+After worker shutdown and terminal restoration, `BoardSession.Restart` tries
+to save a private `reload/resume-<pid>.json` under the Ops cache and execs
+the launcher. A failed exec removes the snapshot and returns `SQUAD_RELOAD_FAILED`.
+`board_resume.go` checks the snapshot's size, version, pid and freshness
+on one-time admission. `restorePending` restores controls, shell tab, tree
+expansion, focus, follow mode and scroll offsets once the view is loaded.
+It restores the selected target only if the roster still contains it.
+The snapshot carries session state, never durable preferences.
 
 ## Source rows and workspace identity
 
-- `rows::Rows` owns authored positional coverage, including empty cells and
-  spans. Uncovered columns remain value sources and publish value-only metadata;
-  `Column::display` ignores their sizing. Independent text lists use the existing
-  `ListSizing` and `tmt-cli-style::grid` owners. Row metadata, source formatting and
-  hidden-column validation remain Config/CLI contracts, not workspace geometry.
+- `Rows.CoveredTracks` in `rows.go` accounts for authored positions, including
+  empty cells and spans. Uncovered columns remain value sources. For text
+  `ls`, `status.go` sizes tracks with `clistyle.SolveGrid` in
+  `go/internal/clistyle/grid.go`. Keep list sizing separate from workspace geometry.
 - Offline layout admission uses the registered source grammar. Its binding tests
   verify acquired source values, stable identity admission and refusal of missing
   members without retaining the retired row painter, Grid or projected scene
@@ -280,17 +248,11 @@ state only, no squad data or durable preference policy.
   `screen::neutral_ramp` supplies neutral endpoint interpolation, contrasting ink,
   ANSI greys and no-fill NO_COLOR. No new role or theme setting is introduced.
 
-- Selection words: `Look::selected_words` is the one owner of what a real selection
-  background (`tmt`, `tmt-light`) does to colors. `render_frame` runs it last, over the
-  finished buffer: on a cell with the selection background, `muted`, `dim`, `accent`, `link` and the
-  state colors (waiting, working, review, blocked) paint in `text` unless the cell is a
-  single mark glyph (`MARKS`; a dim or muted mark still becomes `text`). Surfaces name no
-  word/mark classes. Agents State rectangles are frame-local exclusions
-  supplied to that same pass while no blocking overlay is present; the state word
-  keeps its foreground under the selection background. Resize/model replacement
-  and each frame clear these rectangles. The reverse
-  fallback stays with `row_span`. The contrast test in `tmt-cli-style` pins text 4.5:1
-  and marks 3:1 on that background.
+- `Look.selectedWords` in `board_tree_row.go` adjusts selection ink when
+  a selection background exists. `renderFrame` passes the protected ink
+  rectangles unless a modal covers the board. Muted and dim words become
+  text-coloured, as do accent, link, unread and state colours except on
+  single glyphs in `selectionMarks`. Reversed cells keep their own styling.
 
 - `board::row_detail` owns the typed entity fields/reply projection and shared
   renderer used by Timers detail and the response reader. Labels/gutter, bounded
@@ -698,8 +660,9 @@ refusal do not. A viewer never sends `TakeSole`, sends `Resize` only for the win
 for (again after a reconnect), and never sends or reads Core's control frames. Member keys and
 paste require the first screen of the current connection attempt. The board shows a refusal
 while waiting, and the worker refuses input stamped for a different attempt. A failed write
-reports unconfirmed delivery. Input is never replayed. The screen model and key encoder are `tmt-tui`'s `components::terminal`; this
-module depends on `tmt-pty-protocol` for frames only.
+reports unconfirmed delivery. Input is never replayed. `run/terminal.go` uses
+`internal/ptyprotocol` for stream messages and `tui.TerminalScreen` for the
+screen model. `board_keys.go` encodes member keys with `tui.TerminalKeyBytes`.
 
 ### Member frame
 

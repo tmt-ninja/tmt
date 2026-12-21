@@ -394,25 +394,15 @@ selected UUID and consumes close before base dispatch. Shared ScrollState owns
 its current viewport, wheel/page scrolling and resize clamping. The old
 HOME display cache is not admitted as a new shell frame.
 
-One close rule (`board/peek.rs`): every overlay and menu records its painted sheet during paint
-(`PeekAreas`, cleared at the start of every paint, so a stale frame never closes anything), and a
-left press outside it closes it through `App::close_overlay`, one arm per overlay that does what
-Esc does on that overlay's first screen. A wheel or other button outside and a press inside leave
-it as it is.
+`overlayMouse` in `board_mouse.go` routes presses using the painted bounds of
+the active surface. An outside left press dismisses a menu and consumes the
+press so it cannot activate the row underneath. Settings, Unread, Recovery and
+both Checklists also consume outside dismissals. The conversation Checklist
+keeps its unsent form through `board_checklist_overlay.go`.
 
-- Peeks (`Overlay::peeks`: the Timers list, Help, the subscription and agent details, Estimate
-  basis, the paste preview) and the Actions and mention menus let the press go on to what is
-  under them. Under an open composer a peek takes the press unless it is on the composer
-  band, so it never lands on a row and drops the draft.
-- Every other overlay is a dialog and takes the press. That covers the forms, Settings, Timer review,
-  the theme and panels pickers, Recovery, both Checklists, the reply reader, Unread, Discovery,
-  Session, New agent, Edit, authored Switch tool, Idle alert and the Usage controls dropdown.
-- An outside press keeps what Esc keeps (the conversation Checklist's unsent form included).
-- A dialog whose operation is running (New agent launch or template save, Edit save, authored Switch tool, Idle alert
-  save, room Checklist update, a pending workspace form) hides instead of closing. The status line
-  says it is running, then names the result and the key that reopens it.
-- `home::tests::dialog_dismiss::assert_close_rule` is the shared test. `close_rule_test` names
-  where each `Overlay` runs it.
+Check each handler before changing dismissal. The standalone task page and
+provider answer can close and let the same press reach the underlying board.
+The theme picker restores the opening look when dismissed outside.
 
 ## Usage and verification
 

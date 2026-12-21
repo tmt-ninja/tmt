@@ -306,26 +306,26 @@ The board uses `checklist::Counts` for the open-todo rule.
   and store see only the UUID. Every admission re-resolves the member: unknown is
   `CHECKLIST_MEMBER_UNAVAILABLE`, retired is readable and refuses writes. Admission to the
   room and the actor's authority are those of the room list. No Core schema or contract changes.
-- The board's conversation Checklist (`board/conversation_checklist.rs`) projects a list, one per
-  `(room, member)`: a lane job runs `Service::for_conversation(..).preview()` for the member on
-  screen (never per frame; the first read, then one per five seconds, a failed one waits
-  thirty) and keeps the list for the chip and the overlay. A `reference` marks a link
+- `board_checklist.go` keys the conversation Checklist by room and member.
+  A lane job calls `ChecklistService.Preview` for the selected member,
+  with a five-second freshness interval and a thirty-second wait after
+  failure. Background jobs read counts for other lists. A `reference` marks a link
   independently of completion: open items also count as todo and completed items as done;
   archived items are neither counted nor listed. A Common-pool member has no room and no
-  list. Only the running board reads
-  (`State::reading`). The overlay (`N`, a click on the chip) lists links, then todos; a row
+  list. `notesState.offer` requires reading to be enabled and no outstanding
+  read. The overlay (`N` or a chip click) lists links, then todos. A row
   shows `who · age` from the item's `added` stamp (`you`, the room roster's name, or the
   start of an identity the roster no longer lists; no stamp, no author and no age) and a done
   todo `done <age>` from `last_changed`. Every write (`Add`, `Edit`, `Toggle`, `Delete`,
-  `Reorder`) is one lane job through `Service::apply` carrying the item and inventory
+  `Reorder`) is one lane job through `ChecklistService.Apply` carrying the item and inventory
   revisions the row was read at; one write is in flight per list, and a read begun before a
   write never replaces what the write answered. A refusal shows Core's words in one line
   (`CHECKLIST_MEMBER_UNAVAILABLE` for a retired member); a conflict also re-reads the list. An
   unsent form belongs to the conversation, not the overlay: Esc closes the overlay and keeps
   a changed form, a sent one is dropped on success and re-aimed at the item's new revision
   on a conflict.
-- The selected conversation's same checklist read also calls public `Service::events` after
-  its held cursor (at most two 500-event pages per turn). `conversation_checklist::activity`
+- `board_checklist_activity.go` calls `ChecklistService.Events` after the
+  selected list's held cursor (at most two 500-event pages per turn). It
   retains at most 1000 ID-ordered facts per room/member and copies only labels referenced by
   those events. Failed reads and stale write epochs never advance the cursor or erase held
   events. Preview and event failures are independent.
@@ -358,11 +358,12 @@ The board uses `checklist::Counts` for the open-todo rule.
   acknowledgement returns `CHECKLIST_OUTCOME_UNKNOWN`. Readback never proves which earlier
   uncertain operation committed; a new operation needs a freshly reviewed revision.
   Checklist errors and authorized conflict/deletion projections are typed locally;
-  `checklist_command` emits one JSON stdout document with success exit 0 and every error,
+  `checklist_command.go` emits one JSON stdout document with success exit 0 and every error,
   grammar errors included, exit 1. Only typed `Error.current` becomes optional
   `error.current`; refusal never invents a projection. Human failures use main's
-  existing stderr error/hint path and emit no success text. UUID/revision/text/order/
-  confirmation validity remains operation input validation rather than clap usage.
+  existing stderr error/hint path and emit no success text. After `parse.go`
+  checks syntax, `checklist_command.go` validates IDs, revisions, order and
+  confirmation values and calls the action validator.
   Unrelated Squad error JSON is unchanged. No dispatch, hooks, attention, request,
   metadata or configuration mutation, reference fetching or implicit opening occurs.
 
@@ -371,8 +372,8 @@ The board uses `checklist::Counts` for the open-todo rule.
 The shipped lead skill owns commands. Core's [jobs contract](../../../../contracts/orchestration-v1.md#jobs-read-projection)
 owns current definitions, admission, run evidence and the shared clock; Ops is a public-port adapter.
 
-- **Calendar.** `cron::schedule` projects through the neutral `tmt-job-calendar` leaf.
-  Jiff zones, interval anchors, gap/fold rules and five-field cron semantics have one owner.
+- **Calendar.** `cron_job.go` delegates schedule parsing to `go/internal/jobcalendar`.
+  That package owns time zones, interval anchors and cron semantics.
   Board schedule reviews remain local previews. A job row's first next slot comes from the
   Core read, including an explicit absence; additional dates are schedule previews.
 - **Service.** CLI, clock and board share `cron_service`. Existing `JobKey` selectors keep
@@ -396,12 +397,12 @@ owns current definitions, admission, run evidence and the shared clock; Ops is a
   Acceptance and actual outcome stay distinct; uncertain effects are never automatically
   resubmitted. Change/retirement announcements retain their existing targets, deterministic
   IDs and post-commit warning behavior; a notice failure cannot undo a job mutation.
-- **Clock.** Ops `tick` and `run` invoke finite `tmt tick` or one foreground `tick run`
-  child through `TMT_EXECUTABLE`. `cron_clock::core_clock` reads bounded unsolicited frames
-  through `tmt-invoke::LineChannel`, with the existing 90-second read ceiling. Shutdown
-  signals the owned supervisor, allows its existing 15-second component cleanup, drains and
-  joins it before confirming a successful stop; unconfirmed cleanup returns
-  `SQUAD_CRON_CLOCK_CLEANUP_UNCONFIRMED`, never a successful UI stop. Core
+- **Clock.** `run/feed.go` starts `tmt tick --json` or `tmt tick run --json`
+  through `invoke.StartLineChannel`. `go/internal/invoke/line_channel.go`
+  owns the bounded transport. The feed allows 90 seconds per receive and
+  15 seconds for cleanup. It closes and reaps a normally stopped supervisor
+  without signalling it. Cancellation or a failed read calls `Terminate`.
+  Unconfirmed cleanup returns `SQUAD_CRON_CLOCK_CLEANUP_UNCONFIRMED`. Core
   owns the stable kernel lock, advisory holder, sub-minute slots, one-minute Digest/capture
   composition and rollback gate. Ops neither renews that lock nor preempts another owner.
   Continuous UIs reoffer ownership on the next minute after a refusal or joined end,

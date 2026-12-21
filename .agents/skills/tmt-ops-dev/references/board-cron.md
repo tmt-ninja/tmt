@@ -72,13 +72,13 @@ Running/NoClock/Unknown projection. Core owns the shared kernel lock and the for
 Closing the board cancels and joins only its owned Core child. A competing clock leaves
 scheduling with that owner while the independent Ops idle-alert worker stays active.
 
-`tmt digest status` shows the last admitted tick (`tick.lastAtMs`), so a clock held by a UI that
-does not tick is visible. The Activity tab's summary strip turns it into a `waiting` part
-(`digest_dashboard::model::tick_notice`): `! No tick for N min` (`h`/`d` past an hour) once the
-status's `observedAtMs` is more than three minutes past `lastAtMs`, `! No tick yet` when it is null
-(none recorded, or an unsafe record). Nothing shows while the global switch is off or when the
-producer has no `tick`; a `tick` that is not `{lastAtMs}` with a safe integer or null makes the
-whole status unavailable (`labels/digest.rs`).
+`digestStatusFromSource` in `board_labels.go` reads the optional `tick` from
+`tmt digest status`. A present tick requires `lastAtMs` to be a nonnegative
+JavaScript-safe integer or null.
+Malformed tick data makes the typed status unavailable. In the held panel,
+`board_digest_held_paint.go` explains an unknown delivery with reason `no_tick`
+using elapsed minutes since that timestamp, or “no Digest tick recorded”
+when the timestamp is absent.
 
 ## Idle alert scan
 
