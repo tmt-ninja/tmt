@@ -111,10 +111,24 @@ for (const template of ['report', 'weekly'] as const) {
       await dialog.getByText('Choose a template', { exact: true }).click();
       await dialog.locator(`[data-template="${template}"]`).click();
       await expect(dialog.getByRole('radio', { name: 'HTML page', exact: true })).toBeChecked();
-      const write = await expectMountedManagementWrite(page, mount, () =>
+      // Creating a page navigates immediately. Read the real owner's reply before
+      // Chromium can discard its body with the previous document (#8516).
+      let pageId = '';
+      await page.route(
+        new URL('api/management', mount).href,
+        async (route) => {
+          expect(route.request().method()).toBe('POST');
+          const response = await route.fetch({ maxRedirects: 0 });
+          expect(response.ok()).toBe(true);
+          pageId = (await response.json()).pageId;
+          await route.fulfill({ response });
+        },
+        { times: 1 },
+      );
+      await expectMountedManagementWrite(page, mount, () =>
         dialog.getByRole('button', { name: 'Create page', exact: true }).click(),
       );
-      const { pageId } = await write.json();
+      expect(pageId).toBeTruthy();
       expect(pageId).not.toBe(original);
       await expect(dialog).toBeHidden();
       const checkPage = async () => {
