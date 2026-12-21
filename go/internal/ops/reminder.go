@@ -170,7 +170,16 @@ func observeReminder(core *Core, configPath string, squad *Squad, settings Remin
 		}
 	}
 	room, _ := RoomWindow(core, squad)
-	_, reminder := observer.RecordForReminder(members, providers, cached, notes, room, nowMS(), lead)
+	// Close the Core session before committing a claim so shutdown cannot
+	// expire or kill the hook after the generation is already marked claimed.
+	_, reminder := observer.recordForReminder(members, providers, cached, notes, room, nowMS(), lead, func() bool {
+		if core.reader != nil {
+			if err := core.CloseReader(); err != nil {
+				return false
+			}
+		}
+		return core.deadline.IsZero() || time.Now().Before(core.deadline)
+	})
 	return members, reminder, nil
 }
 
@@ -193,8 +202,9 @@ func ReminderContext(in io.Reader, out, diagnostics io.Writer, deadline time.Tim
 		summary = line
 	}
 	// A timed-out Core read can return before the group signal arrives.
-	// An expired hook must not publish a successful empty answer.
-	if !time.Now().Before(deadline) {
+	// An expired hook must not publish a successful empty answer, but must
+	// never drop a summary whose claim is already committed.
+	if summary == nil && !time.Now().Before(deadline) {
 		return 1
 	}
 	if _, err := io.WriteString(out, Encode(Obj("summary", summary))); err != nil {
@@ -269,13 +279,13 @@ func reminderSummary(lead string, deadline time.Time, trace reminderTrace) strin
 			return ""
 		}
 		if claim != nil {
-			// Never truncate a line after committing its claims.
-			if !time.Now().Before(deadline) {
-				trace.gate("after-claim-deadline", age, "committed")
-				return ""
-			}
+			// Never drop or truncate a line after committing its claims.
 			trace.gate("summary-ready", age, "committed")
 			return reminderLine(squad.Name, claim, members)
+		}
+		if !time.Now().Before(deadline) {
+			trace.gate("claim-deadline", age, "not-attempted")
+			return ""
 		}
 		trace.gate("no-claim", age, "none")
 	}

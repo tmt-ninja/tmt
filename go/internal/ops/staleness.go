@@ -171,7 +171,7 @@ func u64At(value any, keys ...string) (uint64, bool) { return U64(Path(value, ke
 
 // Record observes members and notes, updates the cache and closes the observer.
 func (o *StalenessObserver) Record(members []*Member, providers []*Provider, fields *ProviderCache, notes any, room *Window, now uint64) *StalenessSnapshot {
-	snapshot, _ := o.record(members, providers, fields, notes, room, now, false)
+	snapshot, _ := o.record(members, providers, fields, notes, room, now, false, nil)
 	return snapshot
 }
 
@@ -184,6 +184,10 @@ type StaleReminder struct {
 // RecordForReminder also claims stale generations for the hook reminder,
 // only when lead is the squad's single lead.
 func (o *StalenessObserver) RecordForReminder(members []*Member, providers []*Provider, fields *ProviderCache, notes any, room *Window, now uint64, lead string) (*StalenessSnapshot, *StaleReminder) {
+	return o.recordForReminder(members, providers, fields, notes, room, now, lead, nil)
+}
+
+func (o *StalenessObserver) recordForReminder(members []*Member, providers []*Provider, fields *ProviderCache, notes any, room *Window, now uint64, lead string, beforeClaim func() bool) (*StalenessSnapshot, *StaleReminder) {
 	var leads []*Member
 	for _, member := range members {
 		if member.IsLead() {
@@ -194,7 +198,7 @@ func (o *StalenessObserver) RecordForReminder(members []*Member, providers []*Pr
 		o.Close()
 		return unavailableSnapshot("unknown"), nil
 	}
-	return o.record(members, providers, fields, notes, room, now, true)
+	return o.record(members, providers, fields, notes, room, now, true, beforeClaim)
 }
 
 // claimGenerations marks stale, active members and stale notes as claimed.
@@ -225,7 +229,7 @@ func claimGenerations(document *Object, snapshot *StalenessSnapshot) *StaleRemin
 	return reminder
 }
 
-func (o *StalenessObserver) record(members []*Member, providers []*Provider, fields *ProviderCache, notes any, room *Window, now uint64, claim bool) (*StalenessSnapshot, *StaleReminder) {
+func (o *StalenessObserver) record(members []*Member, providers []*Provider, fields *ProviderCache, notes any, room *Window, now uint64, claim bool, beforeClaim func() bool) (*StalenessSnapshot, *StaleReminder) {
 	defer o.Close()
 	if !o.settings.Enabled {
 		return unavailableSnapshot("disabled"), nil
@@ -381,6 +385,9 @@ func (o *StalenessObserver) record(members []*Member, providers []*Provider, fie
 	watermarkDue := !hasPreviousAt || now >= previousAt && now-previousAt >= watermarkIntervalMS
 	if Equal(o.document, previous) && !watermarkDue && !rollback {
 		return snapshot, nil
+	}
+	if reminder != nil && beforeClaim != nil && !beforeClaim() {
+		return unavailableSnapshot("unknown"), nil
 	}
 	o.document.Set("observedAtMs", Num(int64(now)))
 	bytes := Encode(o.document)
