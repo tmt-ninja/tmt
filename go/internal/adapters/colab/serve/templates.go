@@ -85,7 +85,17 @@ func (l TemplateListing) Selected() TemplateRow {
 	return TemplateRow{}
 }
 
+// A CLI read owns a temporary reader for the callback. Browser creation
+// already has the live owner and must not settle edits through its own socket.
+type templateReader func(func(*page.Owner) error) error
+
 func templateCatalog(ctx context.Context, root, exe, selector string, fallback bool) (TemplateListing, error) {
+	return readTemplateCatalog(ctx, selector, fallback, func(f func(*page.Owner) error) error {
+		return ReadLocal(ctx, root, exe, f)
+	})
+}
+
+func readTemplateCatalog(ctx context.Context, selector string, fallback bool, read templateReader) (TemplateListing, error) {
 	var out TemplateListing
 	for _, b := range colabschema.BuiltInTemplates() {
 		out.Templates = append(out.Templates, TemplateRow{Name: b.Name, Layout: b.Layout, Summary: b.Summary, Source: "builtIn"})
@@ -93,7 +103,7 @@ func templateCatalog(ctx context.Context, root, exe, selector string, fallback b
 	builtin := len(out.Templates)
 	used := map[string]int{}
 	var pages []string
-	err := ReadLocal(ctx, root, exe, func(o *page.Owner) error {
+	err := read(func(o *page.Owner) error {
 		catalog, err := o.Store.Catalog(ctx, o.Key)
 		if err != nil {
 			return err

@@ -278,12 +278,13 @@ func (c *command) showTemplate(ctx context.Context, selector string) error {
 }
 
 func (c *command) startTemplate(ctx context.Context, req *serve.Create, selector string) error {
-	row, gone, err := serve.StartTemplate(ctx, c.root, c.exe, selector)
+	read := func(f func(*page.Owner) error) error { return serve.ReadLocal(ctx, c.root, c.exe, f) }
+	row, gone, err := serve.StartTemplate(ctx, c.root, selector, read)
 	if err != nil {
 		return err
 	}
 	if gone != "" && c.stderr != nil {
 		fmt.Fprintln(c.stderr, "Default template unavailable, using starter.")
 	}
-	return req.CopyTemplate(ctx, c.root, c.exe, c.app, row)
+	return req.CopyTemplate(ctx, c.app, row, read)
 }

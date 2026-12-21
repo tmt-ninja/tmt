@@ -294,7 +294,8 @@ func (s *Server) newPage(ctx context.Context, operation string, payload []byte) 
 	var template Create
 	switch {
 	case req.Template != nil:
-		row, err := FindTemplate(ctx, s.root, s.exe, *req.Template)
+		read := func(f func(*page.Owner) error) error { return f(s.owner) }
+		row, _, err := StartTemplate(ctx, s.root, *req.Template, read)
 		if err != nil {
 			return nil, colabstore.ErrInvalid
 		}
@@ -302,7 +303,7 @@ func (s *Server) newPage(ctx context.Context, operation string, payload []byte) 
 			return nil, ErrUnavailable
 		}
 		template.Creator = req.Creator
-		if err := template.CopyTemplate(ctx, s.root, s.exe, s.app.embedded, row); err != nil {
+		if err := template.CopyTemplate(ctx, s.app.embedded, row, read); err != nil {
 			return nil, err
 		}
 		content["html"], meta["layout"] = template.Source, template.Layout["kind"]

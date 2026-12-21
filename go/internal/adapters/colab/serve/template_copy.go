@@ -87,8 +87,8 @@ var errTemplateChanged = errors.New("COLAB_TEMPLATE_CHANGED")
 
 // CopyTemplate prepares the same HTML and layout for CLI and browser creates.
 // The catalog's source field identifies the origin, never the page contents.
-// ReadLocal can settle pending writes, so do this before taking the writer lock.
-func (c *Create) CopyTemplate(ctx context.Context, root, exe string, tree fs.FS, row TemplateRow) error {
+// The caller supplies the same reader it used to resolve the selector.
+func (c *Create) CopyTemplate(ctx context.Context, tree fs.FS, row TemplateRow, read templateReader) error {
 	c.Template, c.TemplatePage = row.Name, row.ID
 	c.Layout = object{"kind": row.Layout}
 	if row.ID == "" {
@@ -96,7 +96,7 @@ func (c *Create) CopyTemplate(ctx context.Context, root, exe string, tree fs.FS,
 		c.Source = source
 		return err
 	}
-	return ReadLocal(ctx, root, exe, func(o *page.Owner) error {
+	return read(func(o *page.Owner) error {
 		v, err := o.Read(ctx, row.ID)
 		if err != nil {
 			return err
@@ -199,7 +199,7 @@ func builtin(name string) (TemplateRow, bool) {
 
 // StartTemplate skips the full page catalog for packaged templates, including
 // the first create in a new space.
-func StartTemplate(ctx context.Context, root, exe, selector string) (TemplateRow, string, error) {
+func StartTemplate(ctx context.Context, root, selector string, read templateReader) (TemplateRow, string, error) {
 	fallback := selector == ""
 	if fallback {
 		selector = defaultTemplate(root)
@@ -210,6 +210,6 @@ func StartTemplate(ctx context.Context, root, exe, selector string) (TemplateRow
 	if row, ok := builtin(selector); ok {
 		return row, "", nil
 	}
-	list, err := templateCatalog(ctx, root, exe, selector, fallback)
+	list, err := readTemplateCatalog(ctx, selector, fallback, read)
 	return list.Selected(), list.Gone, err
 }

@@ -230,6 +230,31 @@ func TestBrowserTemplateDefaultUsesMachineSettings(t *testing.T) {
 	}
 }
 
+func TestBrowserPageNewUsesTheOpenOwnerForTemplateReads(t *testing.T) {
+	root, exe := privateRoot(t)
+	s, err := openOwner(t.Context(), root, exe, false)
+	must(t, err)
+	t.Cleanup(func() { must(t, s.release()) })
+	s.app, err = testApp()
+	must(t, err)
+	const source = "<p>Owner copy</p>"
+	must(t, s.owner.Create(t.Context(), id(1), s.local, object{"html": source, "meta": object{
+		"title": "Report", "layout": "column", "template": object{"name": "weekly", "description": "Brief"},
+	}}))
+	// The open owner has its decoder. Neither selector lookup nor copying
+	// may construct another one from the server's executable path.
+	s.exe = ""
+	op := id(71)
+	child := newPageID(s.Space(), op)
+	_, err = s.newPage(t.Context(), op, wire(t, object{"pageId": child, "title": "Copy", "template": "weekly"}))
+	must(t, err)
+	v, err := s.owner.Read(t.Context(), child)
+	must(t, err)
+	if v.Content["html"] != source {
+		t.Fatal("wrong template source", v.Content)
+	}
+}
+
 func TestBrowserPageNewCopiesTheSelectedTemplate(t *testing.T) {
 	f := start(t)
 	f.register(t, 2)
