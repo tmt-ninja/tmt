@@ -2,6 +2,8 @@ import { useWindowedRows } from '../windowed-list/use-windowed-rows.js';
 import {
   type CSSProperties,
   Fragment,
+  memo,
+  type RefObject,
   type KeyboardEvent,
   type ReactNode,
   useLayoutEffect,
@@ -231,6 +233,73 @@ export function tableColumns<Row>(
   };
 }
 
+type MeasureRow = (node: Element | null) => void;
+// Render facts and commands only inside the mounted portal, including its exit.
+function RowMenuContents({ children }: { children: () => ReactNode }) {
+  return children();
+}
+
+type DrawRow = (index: number, measure?: MeasureRow) => ReactNode;
+
+// A scroll changes only the window. Keep rows shared by consecutive windows,
+// but redraw on every table change (selection, actions, layout or new data).
+const WindowRow = memo(function WindowRow({
+  index,
+  measure,
+  draw,
+}: {
+  index: number;
+  measure: MeasureRow;
+  draw: DrawRow;
+}) {
+  return draw(index, measure);
+});
+
+function WindowBody({
+  body,
+  keys,
+  estimate,
+  overscan,
+  kept,
+  draw,
+}: {
+  body: RefObject<HTMLDivElement | null>;
+  keys: readonly string[];
+  estimate: number;
+  overscan?: number;
+  kept?: number;
+  draw: DrawRow;
+}) {
+  const { parts, measure } = useWindowedRows({
+    count: keys.length,
+    list: body,
+    estimate,
+    overscan,
+    kept,
+  });
+  return (
+    <div role="rowgroup" className="tmt-data-table-body" ref={body}>
+      {parts.map((part, at) =>
+        part.kind === 'space' ? (
+          <div
+            key={`space-${at}`}
+            aria-hidden="true"
+            className="tmt-data-table-space"
+            style={{ height: part.height }}
+          />
+        ) : (
+          <WindowRow
+            key={keys[part.index]}
+            index={part.index}
+            measure={measure(part.index)}
+            draw={draw}
+          />
+        ),
+      )}
+    </div>
+  );
+}
+
 /**
  * The dense data table (#5821 A6): declared columns with roles and widths, a reserved actions
  * column so hover actions never cover a cell, first-line alignment, sticky header with sort,
@@ -297,13 +366,6 @@ export function DataTable<Row>({
   const focusKey = active !== null && keys.includes(active) ? active : (keys[0] ?? null);
   // A long list draws the rows near the viewport; the focused row stays drawn wherever it is.
   const windowing = !!windowed && !rowGroup && state === 'ready';
-  const drawn = useWindowedRows({
-    count: windowing ? shown.length : 0,
-    estimate: (narrow ? windowed?.phoneEstimate : undefined) ?? windowed?.estimate ?? 44,
-    overscan: windowed?.overscan,
-    list: body,
-    kept: focusKey === null ? undefined : keys.indexOf(focusKey),
-  });
   const rowAt = (index: number) =>
     body.current?.querySelector<HTMLElement>(`[data-table-row][data-index="${index}"]`) ?? null;
   const eligible =
@@ -513,6 +575,168 @@ export function DataTable<Row>({
     </div>
   );
 
+  const drawRow: DrawRow = (index, measure) => {
+    const row = rows[index]!;
+    const key = rowKey(row);
+    const group = rowGroup?.(row);
+    const first = group && (index === 0 || rowGroup?.(rows[index - 1]!).id !== group.id);
+    // A windowed table has no groups: a drawn row's index is its place in `keys`.
+    const visibleIndex = windowing ? index : keys.indexOf(key);
+    const name = rowLabel(row);
+    const rowActions = actions?.(row) ?? [];
+    const menuColumns = facts;
+    return (
+      <Fragment key={key}>
+        {first && (
+          <div role="row" className="tmt-data-table-row" data-span="group">
+            <div role="gridcell" className="tmt-data-table-cell" data-role="span">
+              <button
+                type="button"
+                className="tmt-data-table-group-toggle"
+                aria-expanded={!collapsedGroups?.has(group.id)}
+                disabled={!onGroupToggle}
+                onClick={() => onGroupToggle?.(group.id)}
+              >
+                {group.label} <span>{groupCounts.get(group.id)}</span>
+              </button>
+            </div>
+          </div>
+        )}
+        {visibleIndex >= 0 && (
+          <div
+            ref={measure}
+            role="row"
+            aria-rowindex={rowGroup ? undefined : index + 2}
+            data-index={visibleIndex}
+            aria-selected={selectable ? selected.has(key) && canSelect?.(row) !== false : undefined}
+            className="tmt-data-table-row"
+            data-table-row=""
+            data-selected={(selected.has(key) && canSelect?.(row) !== false) || undefined}
+            tabIndex={key === focusKey ? 0 : -1}
+            onFocus={() => setActive(key)}
+            onKeyDown={(event) => onRowKey(event, row, visibleIndex)}
+            {...Object.fromEntries(
+              Object.entries(rowData?.(row) ?? {}).map(([name, value]) => [`data-${name}`, value]),
+            )}
+          >
+            {selectable && (
+              <div role="gridcell" className="tmt-data-table-cell" data-role="select">
+                <Checkbox
+                  tabIndex={-1}
+                  aria-label={`Select ${name}`}
+                  checked={selected.has(key) && canSelect?.(row) !== false}
+                  disabled={canSelect?.(row) === false}
+                  onCheckedChange={(on) => setRow(key, on === true)}
+                />
+              </div>
+            )}
+            {columns.map((column) => (
+              <div
+                key={column.id}
+                role="gridcell"
+                className="tmt-data-table-cell"
+                data-role={column.role}
+                data-align={column.align}
+                data-phone={column.phone}
+              >
+                {column.role === 'primary' ? (
+                  <>
+                    <span className="tmt-data-table-line">
+                      {column.lead && (
+                        <span className="tmt-data-table-lead">{column.lead(row)}</span>
+                      )}
+                      {cellFor(column, row)}
+                    </span>
+                    {column.sub && <span className="tmt-data-table-sub">{column.sub(row)}</span>}
+                  </>
+                ) : (
+                  cellFor(column, row)
+                )}
+              </div>
+            ))}
+            {trailing && (
+              <div role="gridcell" className="tmt-data-table-cell" data-role="actions">
+                <span className="tmt-data-table-actions">
+                  {rowActions.map((action) => {
+                    const button = (
+                      <Button
+                        key={action.id}
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        tabIndex={-1}
+                        aria-label={action.label}
+                        aria-haspopup={action.hasPopup}
+                        aria-pressed={action.pressed}
+                        onClick={(event) => {
+                          if (event.nativeEvent.isTrusted) action.onSelect();
+                        }}
+                      >
+                        {action.icon}
+                      </Button>
+                    );
+                    // The phone card hides this strip and exposes actions in More.
+                    // Keep the buttons, but skip mounting their floating layers.
+                    return narrow ? (
+                      button
+                    ) : (
+                      <Tooltip key={action.id}>
+                        <TooltipTrigger asChild>{button}</TooltipTrigger>
+                        <TooltipContent>{action.label}</TooltipContent>
+                      </Tooltip>
+                    );
+                  })}
+                </span>
+                <DropdownMenu
+                  open={menuFor === key}
+                  onOpenChange={(open) => setMenuFor(open ? key : null)}
+                >
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      tabIndex={-1}
+                      className="tmt-data-table-menu"
+                      aria-label={`More for ${name}`}
+                    >
+                      <MoreHorizontal aria-hidden="true" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" returnFocus={() => rowAt(visibleIndex)}>
+                    <RowMenuContents>
+                      {() => (
+                        <>
+                          {menuColumns.map((column) => (
+                            <DropdownMenuLabel key={column.id} className="tmt-data-table-menu-fact">
+                              {column.header}: {cellFor(column, row)}
+                            </DropdownMenuLabel>
+                          ))}
+                          {menuColumns.length > 0 && <DropdownMenuSeparator />}
+                          {includeActionsInMenu &&
+                            rowActions.map((action) => (
+                              <TrustedMenuItem key={action.id} onSelect={action.onSelect}>
+                                {action.icon}
+                                {action.label}
+                              </TrustedMenuItem>
+                            ))}
+                          {includeActionsInMenu && rowActions.length > 0 && menu && (
+                            <DropdownMenuSeparator />
+                          )}
+                          {menu?.(row)}
+                        </>
+                      )}
+                    </RowMenuContents>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </div>
+            )}
+          </div>
+        )}
+      </Fragment>
+    );
+  };
+
   return (
     <TooltipProvider>
       <div
@@ -532,236 +756,51 @@ export function DataTable<Row>({
           <div role="rowgroup" className="tmt-data-table-head" ref={head}>
             {bulkShown ? bulk : header}
           </div>
-          <div
-            role="rowgroup"
-            className="tmt-data-table-body"
-            ref={body}
-            aria-busy={state === 'loading' || undefined}
-          >
-            {state === 'loading'
-              ? Array.from({ length: loadingRows }, (_, index) => (
-                  <div key={index} role="row" className="tmt-data-table-row" data-loading="">
-                    {selectable && (
-                      <div role="gridcell" className="tmt-data-table-cell" data-role="select" />
-                    )}
-                    {columns.map((column) => (
-                      <div
-                        key={column.id}
-                        role="gridcell"
-                        className="tmt-data-table-cell"
-                        data-role={column.role}
-                        data-phone={column.phone}
-                      >
-                        <Skeleton className="tmt-data-table-skeleton" />
-                      </div>
-                    ))}
-                    {trailing && (
-                      <div role="gridcell" className="tmt-data-table-cell" data-role="actions" />
-                    )}
-                  </div>
-                ))
-              : state === 'empty'
-                ? spanRow(empty, 'empty')
-                : state === 'error'
-                  ? spanRow(error, 'error')
-                  : (windowing
-                      ? drawn.parts.map((part, at) =>
-                          part.kind === 'space'
-                            ? {
-                                node: (
-                                  <div
-                                    key={`space-${at}`}
-                                    aria-hidden="true"
-                                    className="tmt-data-table-space"
-                                    style={{ height: part.height }}
-                                  />
-                                ),
-                              }
-                            : { row: shown[part.index]!, index: part.index },
-                        )
-                      : rows.map((row, index) => ({ row, index }))
-                    ).map((entry) => {
-                      if ('node' in entry) return entry.node;
-                      const { row, index } = entry;
-                      const key = rowKey(row);
-                      const group = rowGroup?.(row);
-                      const first =
-                        group && (index === 0 || rowGroup?.(rows[index - 1]!).id !== group.id);
-                      // A windowed table has no groups: a drawn row's index is its place in `keys`.
-                      const visibleIndex = windowing ? index : keys.indexOf(key);
-                      const name = rowLabel(row);
-                      const rowActions = actions?.(row) ?? [];
-                      const menuColumns = facts;
-                      return (
-                        <Fragment key={key}>
-                          {first && (
-                            <div role="row" className="tmt-data-table-row" data-span="group">
-                              <div role="gridcell" className="tmt-data-table-cell" data-role="span">
-                                <button
-                                  type="button"
-                                  className="tmt-data-table-group-toggle"
-                                  aria-expanded={!collapsedGroups?.has(group.id)}
-                                  disabled={!onGroupToggle}
-                                  onClick={() => onGroupToggle?.(group.id)}
-                                >
-                                  {group.label} <span>{groupCounts.get(group.id)}</span>
-                                </button>
-                              </div>
-                            </div>
-                          )}
-                          {visibleIndex >= 0 && (
-                            <div
-                              ref={windowing ? drawn.measure(index) : undefined}
-                              role="row"
-                              aria-rowindex={rowGroup ? undefined : index + 2}
-                              data-index={visibleIndex}
-                              aria-selected={
-                                selectable
-                                  ? selected.has(key) && canSelect?.(row) !== false
-                                  : undefined
-                              }
-                              className="tmt-data-table-row"
-                              data-table-row=""
-                              data-selected={
-                                (selected.has(key) && canSelect?.(row) !== false) || undefined
-                              }
-                              tabIndex={key === focusKey ? 0 : -1}
-                              onFocus={() => setActive(key)}
-                              onKeyDown={(event) => onRowKey(event, row, visibleIndex)}
-                              {...Object.fromEntries(
-                                Object.entries(rowData?.(row) ?? {}).map(([name, value]) => [
-                                  `data-${name}`,
-                                  value,
-                                ]),
-                              )}
-                            >
-                              {selectable && (
-                                <div
-                                  role="gridcell"
-                                  className="tmt-data-table-cell"
-                                  data-role="select"
-                                >
-                                  <Checkbox
-                                    tabIndex={-1}
-                                    aria-label={`Select ${name}`}
-                                    checked={selected.has(key) && canSelect?.(row) !== false}
-                                    disabled={canSelect?.(row) === false}
-                                    onCheckedChange={(on) => setRow(key, on === true)}
-                                  />
-                                </div>
-                              )}
-                              {columns.map((column) => (
-                                <div
-                                  key={column.id}
-                                  role="gridcell"
-                                  className="tmt-data-table-cell"
-                                  data-role={column.role}
-                                  data-align={column.align}
-                                  data-phone={column.phone}
-                                >
-                                  {column.role === 'primary' ? (
-                                    <>
-                                      <span className="tmt-data-table-line">
-                                        {column.lead && (
-                                          <span className="tmt-data-table-lead">
-                                            {column.lead(row)}
-                                          </span>
-                                        )}
-                                        {cellFor(column, row)}
-                                      </span>
-                                      {column.sub && (
-                                        <span className="tmt-data-table-sub">
-                                          {column.sub(row)}
-                                        </span>
-                                      )}
-                                    </>
-                                  ) : (
-                                    cellFor(column, row)
-                                  )}
-                                </div>
-                              ))}
-                              {trailing && (
-                                <div
-                                  role="gridcell"
-                                  className="tmt-data-table-cell"
-                                  data-role="actions"
-                                >
-                                  <span className="tmt-data-table-actions">
-                                    {rowActions.map((action) => (
-                                      <Tooltip key={action.id}>
-                                        <TooltipTrigger asChild>
-                                          <Button
-                                            type="button"
-                                            variant="ghost"
-                                            size="icon-sm"
-                                            tabIndex={-1}
-                                            aria-label={action.label}
-                                            aria-haspopup={action.hasPopup}
-                                            aria-pressed={action.pressed}
-                                            onClick={(event) => {
-                                              if (event.nativeEvent.isTrusted) action.onSelect();
-                                            }}
-                                          >
-                                            {action.icon}
-                                          </Button>
-                                        </TooltipTrigger>
-                                        <TooltipContent>{action.label}</TooltipContent>
-                                      </Tooltip>
-                                    ))}
-                                  </span>
-                                  <DropdownMenu
-                                    open={menuFor === key}
-                                    onOpenChange={(open) => setMenuFor(open ? key : null)}
-                                  >
-                                    <DropdownMenuTrigger asChild>
-                                      <Button
-                                        type="button"
-                                        variant="ghost"
-                                        size="icon-sm"
-                                        tabIndex={-1}
-                                        className="tmt-data-table-menu"
-                                        aria-label={`More for ${name}`}
-                                      >
-                                        <MoreHorizontal aria-hidden="true" />
-                                      </Button>
-                                    </DropdownMenuTrigger>
-                                    <DropdownMenuContent
-                                      align="end"
-                                      returnFocus={() => rowAt(visibleIndex)}
-                                    >
-                                      {menuColumns.map((column) => (
-                                        <DropdownMenuLabel
-                                          key={column.id}
-                                          className="tmt-data-table-menu-fact"
-                                        >
-                                          {column.header}: {cellFor(column, row)}
-                                        </DropdownMenuLabel>
-                                      ))}
-                                      {menuColumns.length > 0 && <DropdownMenuSeparator />}
-                                      {includeActionsInMenu &&
-                                        rowActions.map((action) => (
-                                          <TrustedMenuItem
-                                            key={action.id}
-                                            onSelect={action.onSelect}
-                                          >
-                                            {action.icon}
-                                            {action.label}
-                                          </TrustedMenuItem>
-                                        ))}
-                                      {includeActionsInMenu && rowActions.length > 0 && menu && (
-                                        <DropdownMenuSeparator />
-                                      )}
-                                      {menu?.(row)}
-                                    </DropdownMenuContent>
-                                  </DropdownMenu>
-                                </div>
-                              )}
-                            </div>
-                          )}
-                        </Fragment>
-                      );
-                    })}
-          </div>
+          {windowing ? (
+            <WindowBody
+              body={body}
+              keys={keys}
+              estimate={(narrow ? windowed.phoneEstimate : undefined) ?? windowed.estimate}
+              overscan={windowed.overscan}
+              kept={focusKey === null ? undefined : keys.indexOf(focusKey)}
+              draw={drawRow}
+            />
+          ) : (
+            <div
+              role="rowgroup"
+              className="tmt-data-table-body"
+              ref={body}
+              aria-busy={state === 'loading' || undefined}
+            >
+              {state === 'loading'
+                ? Array.from({ length: loadingRows }, (_, index) => (
+                    <div key={index} role="row" className="tmt-data-table-row" data-loading="">
+                      {selectable && (
+                        <div role="gridcell" className="tmt-data-table-cell" data-role="select" />
+                      )}
+                      {columns.map((column) => (
+                        <div
+                          key={column.id}
+                          role="gridcell"
+                          className="tmt-data-table-cell"
+                          data-role={column.role}
+                          data-phone={column.phone}
+                        >
+                          <Skeleton className="tmt-data-table-skeleton" />
+                        </div>
+                      ))}
+                      {trailing && (
+                        <div role="gridcell" className="tmt-data-table-cell" data-role="actions" />
+                      )}
+                    </div>
+                  ))
+                : state === 'empty'
+                  ? spanRow(empty, 'empty')
+                  : state === 'error'
+                    ? spanRow(error, 'error')
+                    : rows.map((_, index) => drawRow(index))}
+            </div>
+          )}
         </div>
       </div>
     </TooltipProvider>
