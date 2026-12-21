@@ -41,9 +41,11 @@ test('shortening the Source viewport keeps the focused line visible before the n
   await area.fill(source);
   await area.pressSequentially('draft');
   const below = () => area.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
-  await expect.poll(below).toBeLessThanOrEqual(19);
+  const initial = await below();
+  expect(initial).toBeLessThan(2 * 19);
   await page.setViewportSize({ width: 390, height: 420 });
-  await expect.poll(below).toBeLessThanOrEqual(19);
+  await expect.poll(below).toBeLessThanOrEqual(initial);
+  await expect(area).toHaveJSProperty('selectionStart', source.length + 5);
   await expect(area).toBeFocused();
   await expect(area).toHaveValue(source + 'draft');
   await area.press('x');

@@ -56,10 +56,14 @@ export function SourceEditor({
       const end = area.selectionDirection === 'backward' ? area.selectionStart : area.selectionEnd;
       const style = getComputedStyle(area);
       const line = parseFloat(style.lineHeight);
-      const bottom =
-        parseFloat(style.paddingTop) + area.value.slice(0, end).split('\n').length * line;
-      if (bottom > area.scrollTop + height && bottom <= area.scrollTop + previous + 1)
-        area.scrollTop = bottom - height + parseFloat(style.paddingBottom);
+      const value = area.value;
+      let top = parseFloat(style.paddingTop);
+      for (let at = value.indexOf('\n'); at !== -1 && at < end; at = value.indexOf('\n', at + 1))
+        top += line;
+      // Native caret scrolling may leave the line's bottom leading outside the old viewport.
+      // An intentionally scrolled-away line, however, should not pull the user back.
+      if (top < area.scrollTop + previous && top + line > area.scrollTop + height)
+        area.scrollTop = top + line - height + parseFloat(style.paddingBottom);
     });
     observer.observe(area);
     return () => observer.disconnect();
