@@ -307,8 +307,8 @@ test('clean reload with Chat open keeps one tile element and issues one read whe
   await app.settle();
   await app.finishAll();
 
-  expect(app.tile()).toBe(firstTile);
   expect(app.state.reads).toEqual(['preview-dot.png head:1']);
+  expect(app.tile()).toBe(firstTile);
   expect(app.images()).toBe(1);
 });
 
