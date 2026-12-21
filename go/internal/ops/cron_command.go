@@ -76,6 +76,29 @@ func clockStatus(core *Core) *Object {
 	return Obj("state", "running", "pane", pane, "pid", Num(pid), "sinceMs", Num(since), "expiresMs", Num(expires))
 }
 
+func cronPriorityFlags(flags *Matches, p CronPriority) (CronPriority, *SquadError) {
+	if value := cronFlag(flags, "priority"); value != nil {
+		if *value == "" {
+			return p, newError("SQUAD_CRON_PRIORITY_INVALID", "Use normal, low or urgent.")
+		}
+		p.Priority = *value
+		if p.Priority != "low" {
+			p.LowMaxWaitMS = 0
+		}
+	}
+	if value := cronFlag(flags, "max-wait"); value != nil {
+		wait, err := digestDuration(*value)
+		if err != nil {
+			return p, newError("SQUAD_CRON_MAX_WAIT_INVALID", "Use a low priority max wait from 30s to 60m.")
+		}
+		p.LowMaxWaitMS = wait
+	}
+	if !p.valid() {
+		return p, newError("SQUAD_CRON_PRIORITY_INVALID", "Use normal, low or urgent. Only low accepts a max wait from 30s to 60m.")
+	}
+	return p, nil
+}
+
 func runCronCommand(core *Core, sub *Matches) (Outcome, *SquadError) {
 	flags := sub.Sub
 	action := flags.Command.Spec.Name
@@ -154,7 +177,11 @@ func runCronCommand(core *Core, sub *Matches) (Outcome, *SquadError) {
 			return Outcome{}, err
 		}
 		message, _ := flags.Value("message")
-		change = CronChange{Add: true, Squad: selected.Name, RoomID: selected.RoomID, OwnerID: owner, Message: message, Schedule: *schedule, Paused: flags.Flag("paused")}
+		priority, err := cronPriorityFlags(flags, CronPriority{})
+		if err != nil {
+			return Outcome{}, err
+		}
+		change = CronChange{Priority: priority, Add: true, Squad: selected.Name, RoomID: selected.RoomID, OwnerID: owner, Message: message, Schedule: *schedule, Paused: flags.Flag("paused")}
 	} else {
 		shown, err := ShowCronJob(core, key, now)
 		if err != nil {
@@ -168,7 +195,11 @@ func runCronCommand(core *Core, sub *Matches) (Outcome, *SquadError) {
 			if err != nil {
 				return Outcome{}, err
 			}
-			mutation = CronMutation{Kind: CronEdit, Message: cronFlag(flags, "message"), Schedule: schedule}
+			priority, err := cronPriorityFlags(flags, shown.Job.CronPriority)
+			if err != nil {
+				return Outcome{}, err
+			}
+			mutation = CronMutation{Kind: CronEdit, Priority: &priority, Message: cronFlag(flags, "message"), Schedule: schedule}
 		case "rm":
 			mutation.Kind = CronRemove
 		case "pause":
@@ -278,15 +309,20 @@ func cronText(document any, term clistyle.Terminal) string {
 		job := Path(document, "job")
 		object, _ := job.(*Object)
 		var fields []clistyle.DetailField
-		for _, key := range []string{"owner", "state", "scheduleText", "message", "revision", "pause"} {
+		for _, key := range []string{"owner", "state", "scheduleText", "message", "priority", "lowMaxWaitMs", "revision", "pause"} {
 			value := Path(job, key)
-			if key == "pause" && value == nil {
+			if (key == "pause" || key == "lowMaxWaitMs") && value == nil {
 				continue
 			}
 			if key == "state" && object != nil && object.Has("stateLabel") {
 				value = object.Get("stateLabel")
 			}
 			label := key
+			if key == "lowMaxWaitMs" {
+				label = "max wait"
+				ms, _ := U64(value)
+				value = (time.Duration(ms) * time.Millisecond).String()
+			}
 			if key == "scheduleText" {
 				label = "schedule"
 			}

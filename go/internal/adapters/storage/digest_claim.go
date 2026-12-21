@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"encoding/json/v2"
+	"fmt"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -10,7 +11,7 @@ import (
 
 func (s *Storage) Claim(ctx context.Context, q core.DigestClaim) (*core.DigestChecklist, error) {
 	if !safeTime(q.NowMs) || !q.Opportunity.Valid() || !q.Kind.Valid() || !core.ValidUUID(string(q.ChecklistID)) ||
-		!core.ValidUUID(string(q.AttemptToken)) || q.ThroughLimit != nil && !core.ValidJSSafeInteger(*q.ThroughLimit) {
+		!core.ValidUUID(string(q.AttemptToken)) || !core.ValidJSSafeInteger(q.FromSequence) || q.ThroughLimit != nil && !core.ValidJSSafeInteger(*q.ThroughLimit) {
 		return nil, digestInvalid()
 	}
 	cal, err := s.loadDigestCalendar(ctx)
@@ -155,6 +156,9 @@ func claimFullDigest(r records, identity *core.Identity, q core.DigestClaim, cal
 	if err != nil {
 		return nil, err
 	}
+	if q.Opportunity == core.DigestOpportunityIdle && q.FromSequence != 0 {
+		e.pending += fmt.Sprintf(" AND i.sequence>=%d", q.FromSequence)
+	}
 	if q.ThroughLimit != nil {
 		e.through = min(e.through, *q.ThroughLimit)
 	}
@@ -163,7 +167,7 @@ func claimFullDigest(r records, identity *core.Identity, q core.DigestClaim, cal
 			return nil, err
 		}
 	}
-	count, err := digestSelectedCount(r, identity.ID, e, q.NowMs, q.Opportunity == core.DigestOpportunityTurnBoundary)
+	count, err := digestSelectedCount(r, identity.ID, e, q.NowMs)
 	if err != nil || count.HeldCount == 0 {
 		return nil, err
 	}

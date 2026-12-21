@@ -10,11 +10,12 @@ import (
 )
 
 type digestEligibility struct {
-	priorities bool
-	through    uint64
-	selection  string
-	pending    string
-	receiving  digestReceiving
+	priorities   bool
+	idlePriority bool
+	through      uint64
+	selection    string
+	pending      string
+	receiving    digestReceiving
 }
 
 const digestAll = "1"
@@ -66,9 +67,9 @@ func (read *digestEligibilityReader) eligibility(r records, identity *core.Ident
 		batched = "i.source!='incoming' AND a.recipient_identity_id IS NOT (SELECT owner_identity_id FROM focus_policies WHERE identity_id=?1)"
 	}
 	if e.priorities && op == core.DigestOpportunityTurnBoundary {
-		e.pending += " AND NOT EXISTS(SELECT 1 FROM digest_priorities dp WHERE dp.request_id=i.request_id AND (dp.effective='low' OR " + batched + "))"
+		e.pending += " AND NOT EXISTS(SELECT 1 FROM digest_priorities dp WHERE dp.request_id=i.request_id AND (" + batched + "))"
 	} else if e.priorities && op == core.DigestOpportunityIdle {
-		e.pending += " AND NOT EXISTS(SELECT 1 FROM digest_priorities dp WHERE dp.request_id=i.request_id AND ((dp.effective='low' AND dp.eligible_ms>?3) OR (" + batched + " AND i.created_at_ms-i.created_at_ms%600000+600000>?3)))"
+		e.pending += " AND NOT EXISTS(SELECT 1 FROM digest_priorities dp WHERE dp.request_id=i.request_id AND (" + batched + " AND i.created_at_ms-i.created_at_ms%600000+600000>?3))"
 	}
 	if active {
 		e.receiving, err = read.receiving(r, identity, cal, now)
@@ -85,6 +86,9 @@ func (read *digestEligibilityReader) eligibility(r records, identity *core.Ident
 		e.selection = digestNone
 	case marker:
 		e.selection = digestNotices
+		if e.priorities {
+			e.selection = digestNoticesOrLow
+		}
 	case e.receiving.mode == core.OrchReceivingUrgent:
 		e.selection = digestUrgent
 	}
@@ -98,7 +102,27 @@ func (read *digestEligibilityReader) eligibility(r records, identity *core.Ident
 			e.through, _, err = digestCounters(r, identity.ID)
 		}
 	}
+	// The ordinary due watermark is independent of a low message's deadline.
+	// Through remains a hard bound on the page the transport actually fitted.
+	if e.priorities && op == core.DigestOpportunityIdle && (e.selection == digestAll || e.selection == digestNoticesOrLow) && e.receiving.mode != core.OrchReceivingHold {
+		e.idlePriority = true
+		if e.through < core.MaxJSSafeInteger {
+			e.pending += fmt.Sprintf(" AND (i.sequence<=%d OR (%s))", e.through, digestLow)
+			e.through = core.MaxJSSafeInteger
+		}
+	}
 	return e, err
+}
+
+const digestLow = digestIncoming + " AND EXISTS(SELECT 1 FROM digest_priorities dp WHERE dp.request_id=i.request_id AND dp.effective='low')"
+
+const digestNoticesOrLow = digestNotices + " OR (" + digestLow + ")"
+
+func (e digestEligibility) opener() string {
+	if e.idlePriority {
+		return digestOpens + " AND NOT (" + digestIncoming + " AND EXISTS(SELECT 1 FROM digest_priorities dp WHERE dp.request_id=i.request_id AND dp.effective='low' AND dp.eligible_ms>?3))"
+	}
+	return digestOpens
 }
 
 func (e digestEligibility) selectedFrom() string {
@@ -109,19 +133,16 @@ func (e digestEligibility) selectedFrom() string {
 // the selected prefix, after the opportunity, watermark and priority gates.
 const digestOpens = `NOT (i.source='result' AND EXISTS(SELECT 1 FROM quiet_responses q WHERE q.request_id=i.request_id))`
 
-func digestSelectedCount(r records, id core.IdentityID, e digestEligibility, now uint64, requireOpener bool) (core.DigestDue, error) {
+func digestSelectedCount(r records, id core.IdentityID, e digestEligibility, now uint64) (core.DigestDue, error) {
 	var count core.DigestDue
-	total := "COUNT(*)"
-	if requireOpener {
-		total = "CASE WHEN MAX(" + digestOpens + ") THEN COUNT(*) ELSE 0 END"
-	}
+	total := "CASE WHEN MAX(" + e.opener() + ") THEN COUNT(*) ELSE 0 END"
 	err := r.one("SELECT "+total+",COALESCE(MAX(i.sequence),0)"+e.selectedFrom(),
 		id, e.through, now).Scan(&count.HeldCount, &count.ThroughSequence)
 	return count, err
 }
 
 func digestWakeableCount(r records, id core.IdentityID, e digestEligibility, now uint64) (uint64, error) {
-	count, err := digestSelectedCount(r, id, e, now, true)
+	count, err := digestSelectedCount(r, id, e, now)
 	return count.HeldCount, err
 }
 
@@ -190,6 +211,22 @@ func (read *digestEligibilityReader) stats(r records, identity *core.Identity, c
 	if err != nil {
 		return stats, err
 	}
+	if eligible.priorities && stats.HeldCount > 0 {
+		// Keep the public inventory intact. Tick needs a separate ordinary
+		// backlog so low arrivals cannot advance an interval or a count cap.
+		err = r.one(`SELECT COUNT(dp.request_id), MIN(dp.eligible_ms),
+			MIN(CASE WHEN dp.request_id IS NULL THEN i.created_at_ms END)
+			FROM focus_items i JOIN request_attempts a USING(request_id)
+			LEFT JOIN digest_priorities dp ON dp.request_id=i.request_id AND i.source='incoming' AND dp.effective='low'
+			WHERE `+digestPendingRange().pending, id, core.MaxJSSafeInteger, now).
+			Scan(&stats.LowCount, &stats.LowDeadlineMs, &stats.OldestNonLowAtMs)
+		if err != nil {
+			return stats, err
+		}
+		if stats.LowCount == 0 {
+			stats.OldestNonLowAtMs = nil
+		}
+	}
 	stats.DueCount, err = digestWakeableCount(r, id, eligible, now)
 	if err != nil {
 		return stats, err
@@ -202,7 +239,7 @@ func (read *digestEligibilityReader) stats(r records, identity *core.Identity, c
 			var boundary *uint64
 			if err := r.one(`SELECT MIN(CASE WHEN i.source='incoming' THEN dp.eligible_ms ELSE i.created_at_ms-i.created_at_ms%600000+600000 END)
  FROM focus_items i JOIN digest_priorities dp USING(request_id) JOIN request_attempts a USING(request_id)
- WHERE i.identity_id=?1 AND i.checklist_id IS NULL AND a.retention_expires_at_ms>?2 AND (dp.effective='low' OR i.source!='incoming') AND `+digestOpens, id, now).Scan(&boundary); err != nil {
+ WHERE `+digestPendingRange().pending+` AND (dp.effective='low' OR i.source!='incoming') AND `+digestOpens, id, core.MaxJSSafeInteger, now).Scan(&boundary); err != nil {
 				return stats, err
 			}
 			if boundary != nil {
@@ -257,9 +294,22 @@ func (s *Storage) ClaimableItems(ctx context.Context, q core.DigestClaimableQuer
 		if active != nil {
 			page.ActiveChecklist = &active.DigestChecklist
 		}
+		if q.Opportunity == core.DigestOpportunityIdle {
+			// Do not hydrate a passenger-only page. If the prefix is too long,
+			// start at the first opener so a full queue of low items cannot stall it.
+			if err := r.one("SELECT COALESCE(MIN(i.sequence),0)"+e.selectedFrom()+" AND "+e.opener(), identity.ID, e.through, q.NowMs).Scan(&page.FirstIdleOpener); err != nil || page.FirstIdleOpener == 0 {
+				return err
+			}
+		}
 		selected, err := digestItems(r, e.pending+" AND ("+e.selection+") ORDER BY i.sequence LIMIT ?4", identity.ID, e.through, q.NowMs, q.Limit)
 		if err != nil {
 			return err
+		}
+		if len(selected) != 0 && selected[len(selected)-1].Sequence < page.FirstIdleOpener {
+			selected, err = digestItems(r, e.pending+" AND ("+e.selection+") AND i.sequence>=?5 ORDER BY i.sequence LIMIT ?4", identity.ID, e.through, q.NowMs, q.Limit, page.FirstIdleOpener)
+			if err != nil {
+				return err
+			}
 		}
 		if q.Opportunity == core.DigestOpportunityTurnBoundary && e.through > 0 {
 			reoffers, _, err := digestUnconfirmedItems(r, identity.ID, q.NowMs)
@@ -321,10 +371,10 @@ func digestItemSelected(r records, item digestItemRow, e digestEligibility) (boo
 	if item.Sequence > e.through {
 		return false, nil
 	}
-	// Only Stop reoffers unconfirmed idle deliveries. Keep low items on the idle path.
-	if e.priorities {
-		var low bool
-		if err := r.one("SELECT EXISTS(SELECT 1 FROM digest_priorities WHERE request_id=? AND (effective='low' OR ?!='incoming'))", item.RequestID, item.Source).Scan(&low); err != nil || low {
+	// Reoffer low incoming items on Stop. Replies keep their own batching rule.
+	if e.priorities && item.Source != core.DigestSourceIncoming {
+		var batched bool
+		if err := r.one("SELECT EXISTS(SELECT 1 FROM digest_priorities WHERE request_id=?)", item.RequestID).Scan(&batched); err != nil || batched {
 			return false, err
 		}
 	}
@@ -333,6 +383,13 @@ func digestItemSelected(r records, item digestItemRow, e digestEligibility) (boo
 		return true, nil
 	case digestNotices:
 		return item.Source != core.DigestSourceIncoming, nil
+	case digestNoticesOrLow:
+		if item.Source != core.DigestSourceIncoming {
+			return true, nil
+		}
+		var low bool
+		err := r.one("SELECT EXISTS(SELECT 1 FROM digest_priorities WHERE request_id=? AND effective='low')", item.RequestID).Scan(&low)
+		return low, err
 	case digestUrgent:
 		if item.Source != core.DigestSourceIncoming {
 			return false, nil

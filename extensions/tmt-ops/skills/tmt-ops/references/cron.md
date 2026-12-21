@@ -2,6 +2,10 @@
 
 Read when you list, schedule, pause, run or edit a recurring job, on the board or with `tmt ops sq cron`.
 
+Set routine checks to low so Digest can deliver them with other work. Jobs default
+to normal. Reserve urgent for time-sensitive work. A low job can override the
+recipient's Digest max wait (60 minutes by default). See `tmt ops sq cron add --help` and `edit --help`.
+
 ## Cron on the board
 
 The Agents section's Timers control opens all observed rooms without retargeting

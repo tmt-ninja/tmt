@@ -33,36 +33,61 @@ type receivingMode struct {
 }
 
 type tickObservation struct {
-	id            string
-	mode          receivingMode
-	heldCount     uint64
-	oldestHeldAt  *uint64
-	flushCount    uint64
-	autoMaxCount  uint64
-	autoMaxWaitMs uint64
+	lowCount, lowDeadline uint64
+	oldestNonLowAt        *uint64
+	id                    string
+	mode                  receivingMode
+	heldCount             uint64
+	oldestHeldAt          *uint64
+	flushCount            uint64
+	autoMaxCount          uint64
+	autoMaxWaitMs         uint64
+}
+
+func (row tickObservation) ordinary() (uint64, *uint64) {
+	if row.lowCount != 0 {
+		return row.heldCount - row.lowCount, row.oldestNonLowAt
+	}
+	return row.heldCount, row.oldestHeldAt
 }
 
 func (row tickObservation) deadline(now uint64) (uint64, bool) {
-	if row.heldCount == 0 || row.mode.kind != "batch" {
+	if row.mode.kind != "batch" {
 		return 0, false
 	}
-	if row.heldCount >= row.flushCount {
+	when, known := row.batchDeadline(now)
+	if row.lowCount > 0 && (!known || row.lowDeadline < when) {
+		return row.lowDeadline, true
+	}
+	return when, known
+}
+
+func (row tickObservation) batchDeadline(now uint64) (uint64, bool) {
+	count, oldest := row.ordinary()
+	if count == 0 {
+		return 0, false
+	}
+	if count >= row.flushCount {
 		return now, true
 	}
-	if row.oldestHeldAt == nil {
+	if oldest == nil {
 		return 0, false
 	}
-	return *row.oldestHeldAt + row.mode.intervalMs, true
+	return *oldest + row.mode.intervalMs, true
 }
 
 func (row tickObservation) rule(now uint64) string {
 	if row.heldCount == 0 {
 		return ""
 	}
+	count, oldest := row.ordinary()
 	switch row.mode.kind {
 	case "auto":
-		if row.heldCount >= row.autoMaxCount ||
-			row.oldestHeldAt != nil && subtract(now, *row.oldestHeldAt) >= row.autoMaxWaitMs {
+		if count == 0 && row.lowDeadline > now {
+			return ""
+		}
+		if count >= row.autoMaxCount ||
+			oldest != nil && subtract(now, *oldest) >= row.autoMaxWaitMs {
 			return "auto_cap"
 		}
 		return "auto_hold"
@@ -77,7 +102,7 @@ func (row tickObservation) rule(now uint64) string {
 			return ""
 		case when > now:
 			return "not_due"
-		case row.heldCount >= row.flushCount:
+		case count >= row.flushCount:
 			return "flush_count"
 		default:
 			return "interval_deadline"

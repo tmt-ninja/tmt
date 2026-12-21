@@ -32,11 +32,18 @@ func decodeDigest(operation string, input jsontext.Value, now uint64) digestActi
 				stats, err := store.ReadStats(ctx, query)
 				rows := make([]any, 0, len(stats))
 				for _, stat := range stats {
-					rows = append(rows, orderedObject{
+					row := orderedObject{
 						{"identityId", stat.IdentityID}, {"heldCount", stat.HeldCount}, {"oldestHeldAgeMs", stat.OldestHeldAgeMs},
 						{"deliveredDigests", stat.DeliveredDigests}, {"dueCount", stat.DueCount},
 						{"nextEligibleAtMs", stat.NextEligibleAtMs}, {"observedAtMs", stat.ObservedAtMs},
-					})
+					}
+					if stat.LowCount > 0 {
+						row = append(row, orderedObject{
+							{"lowCount", stat.LowCount}, {"lowDeadlineMs", stat.LowDeadlineMs},
+							{"oldestNonLowAtMs", stat.OldestNonLowAtMs},
+						}...)
+					}
+					rows = append(rows, row)
 				}
 				return map[string]any{"stats": rows}, err
 			}

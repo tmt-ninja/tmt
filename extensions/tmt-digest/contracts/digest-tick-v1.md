@@ -56,8 +56,15 @@ the member itself is replaced once the settings record a setter, which the next
 tick writes. This policy attribution does not fill an unknown settings setter. Core separately lets a person, an identity marked with the reserved `user` metadata entry, through every hold whatever the owner.
 A revision conflict is an error, never permission to repeat the same write.
 
-Interval delivery becomes due when the oldest held item has waited its configured
-interval or the held count reaches `flushCount`. Empty membership has no message
+Low incoming messages join a recipient turn or another eligible delivery.
+They do not advance ordinary interval, flush count or auto caps. When stats
+include `lowCount`, tick subtracts it from the held count and uses
+`oldestNonLowAtMs` for ordinary pacing. It also checks `lowDeadlineMs`, the
+earliest pending low deadline. A low deadline alone allows a flush without
+marking younger ordinary items due. Receiving restrictions still apply.
+
+Interval delivery becomes due when the oldest ordinary held item has waited its configured
+interval or the ordinary held count reaches `flushCount`. Empty membership has no message
 deadline. The extension reads batched public statistics, derives the oldest arrival
 from `observedAtMs - oldestHeldAgeMs`, and never treats Core's `nextEligibleAtMs`
 as the configured deadline. Settings and arrivals are refreshed at most one second
@@ -77,14 +84,14 @@ Three parties deliver them; only the cap has settings (`maxWait`, `maxCount`).
 - **Turn end: Core and the provider.** At an admitted turn boundary Core claims
   eligible held items and the provider hook delivers them once as one checklist. This
   path does not depend on the tick or on an active policy.
-- **Idle offer: the tick.** Idle delivery claims only the range marked due, so for
-  an `auto` member holding messages the tick calls `digest.checklist.dueNow` and
+- **Idle offer: the tick.** For an `auto` member holding ordinary messages, the tick calls `digest.checklist.dueNow` and
   then `digest.checklist.flush` when something new is held (a different held count
   or oldest arrival) and again once 15 seconds have passed with the same backlog.
+  Low alone waits for its deadline. Crossing that deadline allows a new offer.
   Core answers `not_idle` for a busy member, which stays held for its turn end, or
   `delivered`. A message that arrives while the agent is idle therefore waits for the
   next once-a-second look rather than for a turn end that will not come.
-- **Cap: the tick.** When the member's `maxCount` messages are held (default 5), or
+- **Cap: the tick.** When the member's `maxCount` ordinary messages are held (default 5), or
   the oldest has waited its `maxWait` (default 5 minutes), the same offer is made with `whenBusy: true`. Core then skips only its
   live-idle evidence ([flush](../../../contracts/extension-api.md#digest-policy-and-checklist));
   the verified live binding and session, approval and host checks, claim, seal and

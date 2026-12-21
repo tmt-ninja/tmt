@@ -287,6 +287,26 @@ func TestDigestClaimSealsExactPrefixAndSettlesOnce(t *testing.T) {
 	requireRequestFailure(t, err, "DIGEST_ATTEMPT_MISMATCH", 5)
 }
 
+func TestDigestStaleMarkerCannotWakeForEarlyLowRequest(t *testing.T) {
+	parallelStorageFixture(t)
+	store := holdStorageFixture(t)
+	request, _ := seedDigestRequest(t, store, 1, false)
+	editResumeFixture(t, store, "INSERT INTO digest_priorities VALUES (?,'low','low',60000)", request)
+	editResumeFixture(t, store, "INSERT INTO orchestration_pending_wakes(identity_id,released_classes,released_at_ms) VALUES (?,1,11000)", bindingOwnerID)
+	ctx := t.Context()
+	if wakes, err := store.DigestHeldWakes(ctx, core.DigestDueQuery{IdentityID: bindingOwnerID, NowMs: 21000}); err != nil || wakes {
+		t.Fatalf("stale marker woke a low request: %t %v", wakes, err)
+	}
+	q := core.DigestClaim{IdentityID: bindingOwnerID, ChecklistID: digestTestChecklist, AttemptToken: digestTestToken,
+		Opportunity: core.DigestOpportunityIdle, Kind: core.DigestProjectionIncomingSummary, NowMs: 21000}
+	if c, err := store.Claim(ctx, q); err != nil || c != nil {
+		t.Fatalf("stale summary: %+v %v", c, err)
+	}
+	if pending, err := store.WakePending(ctx, bindingOwnerID); err != nil || pending {
+		t.Fatalf("stale marker retained: %t %v", pending, err)
+	}
+}
+
 func TestDigestReceivingSummaryFreezeAndWakeAdmission(t *testing.T) {
 	parallelStorageFixture(t)
 	ctx := t.Context()

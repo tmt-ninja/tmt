@@ -204,6 +204,7 @@ const (
 )
 
 type CronMutation struct {
+	Priority *CronPriority
 	Kind     CronMutationKind
 	Message  *string
 	Schedule *CronSchedule
@@ -213,6 +214,7 @@ type CronMutation struct {
 // CronChange adds a job (Key empty) or changes an existing one.
 type CronChange struct {
 	// Add
+	Priority               CronPriority
 	Add                    bool
 	Squad, RoomID, OwnerID string
 	Message                string
@@ -297,6 +299,7 @@ func decodeCanonical(row any) (canonicalJob, *SquadError) {
 		state = "paused"
 	}
 	job, err := CronJobFromDocument(Obj("id", "c"+strconv.FormatUint(number, 10), "roomId", room, "ownerId", owner,
+		"priority", Path(definition, "priority"), "lowMaxWaitMs", Path(definition, "lowMaxWaitMs"),
 		"message", Path(definition, "message"), "schedule", Path(definition, "schedule"), "revision", Path(row, "revision"),
 		"pause", pause, "state", state))
 	if err != nil {
@@ -660,6 +663,9 @@ func (access managementAccess) cronChangedNotices(core *Core, actor ManagementAc
 			if !before.Schedule.Equal(job.Schedule) {
 				edits = append(edits, ScheduleText(before.Schedule)+" → "+ScheduleText(job.Schedule))
 			}
+			if before.CronPriority != job.CronPriority {
+				edits = append(edits, "priority or max wait changed")
+			}
 			if before.Message != job.Message {
 				edits = append(edits, "message changed")
 			}
@@ -698,7 +704,7 @@ func registerCronKey(core *Core, key JobKey, owner string) *SquadError {
 }
 
 func cronCandidate(job *CronJob) *Object {
-	return Obj("ownerIdentityId", optionalText(job.OwnerID), "squadRoomId", job.RoomID, "title", nil, "message", job.Message, "schedule", job.Schedule.Document())
+	return job.fields(Obj("ownerIdentityId", optionalText(job.OwnerID), "squadRoomId", job.RoomID, "title", nil, "message", job.Message, "schedule", job.Schedule.Document()))
 }
 
 // DrainRetired clears retired owners from their jobs, one hook page a call.
@@ -970,7 +976,7 @@ func ApplyCron(core *Core, actor ManagementActor, change CronChange, nowMS int64
 			return CronApplied{}, err
 		}
 		owner := change.OwnerID
-		after = CronJob{RoomID: change.RoomID, OwnerID: &owner, Message: change.Message, Schedule: change.Schedule, Revision: 1}
+		after = CronJob{CronPriority: change.Priority, RoomID: change.RoomID, OwnerID: &owner, Message: change.Message, Schedule: change.Schedule, Revision: 1}
 		var pausedBy any
 		if change.Paused {
 			after.Pause = &CronPause{actor.ID, nowMS}
@@ -992,6 +998,9 @@ func ApplyCron(core *Core, actor ManagementActor, change CronChange, nowMS int64
 		var kind string
 		switch m := change.Mutation; m.Kind {
 		case CronEdit:
+			if m.Priority != nil {
+				after.CronPriority = *m.Priority
+			}
 			if m.Message != nil {
 				if err := validCronMessage(*m.Message); err != nil {
 					return CronApplied{}, err

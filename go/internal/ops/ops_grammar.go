@@ -255,21 +255,28 @@ func cronSchedules(c *Command, required bool) *Command {
 	).group(Group{ID: "schedule", Args: []string{"every", "at", "expression"}, Required: required})
 }
 
+func cronMessageOptions(cmd *Command) *Command {
+	return cmd.args(
+		&Arg{ID: "priority", Long: "priority", Help: "Message priority: normal (default), low for routine checks, or urgent"},
+		&Arg{ID: "max-wait", Long: "max-wait", Help: "Low only: override Digest's max wait (30s to 60m, default 60m)"},
+	)
+}
+
 func cronGrammar() *Command {
 	return command(specCron).required().args(
 		&Arg{ID: "identity", Long: "identity", Global: true, Help: "Explicit actor; otherwise verified caller, then recorded user"},
 	).sub(
 		command(specCronLs).alias("list").args(&Arg{ID: "squad", Long: "squad", Help: "List one squad instead of all squads"}),
 		cronSelected(command(specCronShow)),
-		cronSchedules(command(specCronAdd), true).args(
+		cronMessageOptions(cronSchedules(command(specCronAdd), true)).args(
 			operand("squad", "Squad name"),
 			operand("member", "Member to own the job"),
 			operand("message", "Exact message to send"),
 			flag("paused", "Create the job paused"),
 		),
-		cronSchedules(cronSelected(command(specCronEdit)), false).args(
+		cronMessageOptions(cronSchedules(cronSelected(command(specCronEdit)), false)).args(
 			&Arg{ID: "message", Long: "message", Help: "Replace the exact message"},
-		).group(Group{ID: "edit", Args: []string{"message", "every", "at", "expression"}, Multiple: true, Required: true}),
+		).group(Group{ID: "edit", Args: []string{"message", "priority", "max-wait", "every", "at", "expression"}, Multiple: true, Required: true}),
 		cronSelected(command(specCronRm)),
 		cronSelected(command(specCronPause)),
 		cronSelected(command(specCronResume)),

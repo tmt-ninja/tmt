@@ -17,7 +17,7 @@ const reofferMs = 15_000
 
 type offeredBacklog struct {
 	count, oldest, elapsed uint64
-	hasOldest              bool
+	hasOldest, lowDue      bool
 }
 
 type tickObserver struct {
@@ -338,7 +338,21 @@ func digestObservation(id string, config settings.TickSettings, stats tickDocume
 		oldest = &at
 	}
 	caps := config.AutoCaps(id)
-	return tickObservation{id, mode, held, oldest, uint64(config.FlushCount), caps.Count, caps.WaitMs}, nil
+	row := tickObservation{id: id, mode: mode, heldCount: held, oldestHeldAt: oldest,
+		flushCount: uint64(config.FlushCount), autoMaxCount: caps.Count, autoMaxWaitMs: caps.WaitMs}
+	if _, present := stats["lowCount"]; present {
+		count, validCount := stats.number("lowCount")
+		deadline, validDeadline := stats.number("lowDeadlineMs")
+		at, validAt := stats.number("oldestNonLowAtMs")
+		if !validCount || count == 0 || count > held || !validDeadline || (!validAt && string(stats["oldestNonLowAtMs"]) != "null") {
+			return tickObservation{}, invalidObservation()
+		}
+		row.lowCount, row.lowDeadline = count, deadline
+		if validAt {
+			row.oldestNonLowAt = &at
+		}
+	}
+	return row, nil
 }
 
 func (p *tickObserver) fail(id string, failure *operationError) {
@@ -429,12 +443,12 @@ func (p *tickObserver) offer(ctx context.Context, row tickObservation) {
 	if p.failed[row.id] || !p.alive(ctx) {
 		return
 	}
-	offer := offeredBacklog{count: row.heldCount, elapsed: now.elapsed}
+	offer := offeredBacklog{count: row.heldCount, elapsed: now.elapsed, lowDue: row.lowCount > 0 && row.lowDeadline <= now.wall}
 	if row.oldestHeldAt != nil {
 		offer.oldest, offer.hasOldest = *row.oldestHeldAt, true
 	}
 	if prior, found := p.offers[row.id]; found && prior.count == offer.count && prior.oldest == offer.oldest &&
-		prior.hasOldest == offer.hasOldest && subtract(now.elapsed, prior.elapsed) < reofferMs {
+		prior.hasOldest == offer.hasOldest && prior.lowDue == offer.lowDue && subtract(now.elapsed, prior.elapsed) < reofferMs {
 		return
 	}
 	p.offers[row.id] = offer

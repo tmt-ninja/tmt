@@ -48,6 +48,34 @@ func holdStorageFixture(t *testing.T) *Storage {
 	return store
 }
 
+func TestDigestLowAdmissionPreservesExemptions(t *testing.T) {
+	for _, which := range []string{"person sender", "person recipient", "cannot report idle", "passthrough"} {
+		t.Run(which, func(t *testing.T) {
+			parallelStorageFixture(t)
+			store := holdStorageFixture(t)
+			input := optIntoRequestHold(holdRequest())
+			input.Wait, input.Kind = false, core.RequestKindAnnouncement
+			input.DeliveryPolicy.Priority, input.DeliveryPolicy.LowIntervalMs = "low", 60000
+			switch which {
+			case "person sender":
+				editResumeFixture(t, store, "INSERT INTO identity_metadata VALUES (?,'user','true')", bindingOtherID)
+			case "person recipient":
+				editResumeFixture(t, store, "INSERT INTO identity_metadata VALUES (?,'user','true')", bindingOwnerID)
+			case "cannot report idle":
+				publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
+			case "passthrough":
+				input = passthroughFixtureInput()
+				editResumeFixture(t, store, "INSERT INTO identity_metadata VALUES (?,'user','true')", bindingOtherID)
+			}
+			svc := NewRequestService(store, &requestClock{ms: 21000})
+			prepared, err := svc.Enqueue(t.Context(), input)
+			if err != nil || prepared.DigestUntilMs != nil || len(snapshotRequestTestTable(t, store.db, "focus_items")) != 0 {
+				t.Fatalf("unexpected hold: %+v %v", prepared, err)
+			}
+		})
+	}
+}
+
 func TestPrepareNilPolicyPreservesLegacyRows(t *testing.T) {
 	parallelStorageFixture(t)
 	modern, legacy := holdStorageFixture(t), holdStorageFixture(t)

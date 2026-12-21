@@ -125,6 +125,53 @@ func (f *cronFixture) must(applied CronApplied, err *SquadError) CronJob {
 	return applied.Job.Job
 }
 
+func TestCronPriorityThroughCanonicalEdits(t *testing.T) {
+	t.Parallel()
+	f := newCronFixture(t)
+	run := func(args ...string) *Object {
+		t.Helper()
+		m, parseErr := cronGrammar().Parse(args)
+		if parseErr != nil {
+			t.Fatal(parseErr)
+		}
+		result, err := runCronCommand(f.core, m)
+		if err != nil {
+			t.Fatalf("%v: %+v", args, err)
+		}
+		return result.Document.Get("job").(*Object)
+	}
+	check := func(job *Object, priority string, ms uint64) {
+		t.Helper()
+		wait, ok := U64(job.Get("lowMaxWaitMs"))
+		if job.Get("priority") != priority || ok != (ms != 0) || wait != ms {
+			t.Fatalf("want %s %d, got %s", priority, ms, Encode(job))
+		}
+	}
+	check(run("add", "product", "worker", "--every", "30m", "--priority", "low", "--max-wait", "1m30s", "Review"), "low", 90000)
+	check(run("edit", "product", "c1", "--message", "Revised"), "low", 90000)
+	check(run("edit", "product", "c1", "--max-wait", "30s"), "low", 30000)
+	check(run("show", "product", "c1"), "low", 30000)
+	check(run("edit", "product", "c1", "--priority", "urgent"), "urgent", 0)
+	check(run("edit", "product", "c1", "--priority", "low"), "low", 0)
+	check(run("add", "product", "worker", "--every", "1h", "Other"), "normal", 0)
+}
+
+func TestCronPriorityRejectsInvalidCombinations(t *testing.T) {
+	for _, args := range [][]string{
+		{"--priority", "later"}, {"--max-wait", "1m"}, {"--priority", "urgent", "--max-wait", "1m"},
+		{"--priority", "low", "--max-wait", "29s"}, {"--priority", "low", "--max-wait", "1h1s"},
+		{"--priority", "low", "--max-wait", "invalid"},
+	} {
+		m, err := cronGrammar().Parse(append([]string{"edit", "product", "c1"}, args...))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, failure := cronPriorityFlags(m.Sub, CronPriority{}); failure == nil {
+			t.Fatalf("accepted %v", args)
+		}
+	}
+}
+
 func TestCronMemberRecordedUserRequiresHumanVerdict(t *testing.T) {
 	f := newCronFixture(t)
 	t.Parallel()

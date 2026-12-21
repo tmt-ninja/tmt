@@ -413,7 +413,10 @@ func TestQuietReplyWaitsForEligibleCompanion(t *testing.T) {
 			t.Errorf("wake at %d: %t %v", tc.at, wakes, err)
 		}
 	}
-	requireQuietBoundary(t, store, bindingOwnerID, 599999)
+	page, err := store.ClaimableItems(ctx, core.DigestClaimableQuery{IdentityID: bindingOwnerID, Opportunity: core.DigestOpportunityTurnBoundary, Limit: 128, NowMs: 599999})
+	if err != nil || len(page.Items) != 2 || page.Items[0].RequestID != quiet.RequestID || page.Items[1].RequestID != low.RequestID {
+		t.Fatalf("recipient turn should release low with quiet reply: %+v %v", page, err)
+	}
 	// A marker alone cannot turn the low announcement into a released summary.
 	if _, err := store.db.ExecContext(ctx, "INSERT INTO orchestration_pending_wakes(identity_id,released_classes,released_at_ms) VALUES (?,1,?)", bindingOwnerID, 599999); err != nil {
 		t.Fatal(err)

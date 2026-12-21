@@ -99,8 +99,39 @@ type CronPause struct {
 	AtMS int64
 }
 
+type CronPriority struct {
+	Priority     string
+	LowMaxWaitMS uint64
+}
+
+func (p CronPriority) name() string {
+	if p.Priority == "" {
+		return "normal"
+	}
+	return p.Priority
+}
+
+func (p CronPriority) valid() bool {
+	switch p.name() {
+	case "normal", "urgent":
+		return p.LowMaxWaitMS == 0
+	case "low":
+		return p.LowMaxWaitMS == 0 || p.LowMaxWaitMS >= 30000 && p.LowMaxWaitMS <= 3600000
+	}
+	return false
+}
+
+func (p CronPriority) fields(doc *Object) *Object {
+	doc.Set("priority", p.name())
+	if p.LowMaxWaitMS != 0 {
+		doc.Set("lowMaxWaitMs", Num(p.LowMaxWaitMS))
+	}
+	return doc
+}
+
 // CronJob is one squad timer: c<N> within its room.
 type CronJob struct {
+	CronPriority
 	number   uint64
 	RoomID   string
 	OwnerID  *string
@@ -140,8 +171,8 @@ func (j *CronJob) Document() *Object {
 	if j.Pause != nil {
 		pause = Obj("by", j.Pause.By, "atMs", Num(j.Pause.AtMS))
 	}
-	return Obj("id", j.ID(), "roomId", j.RoomID, "ownerId", optionalText(j.OwnerID), "message", j.Message,
-		"schedule", j.Schedule.Document(), "revision", Num(j.Revision), "state", j.State(), "pause", pause)
+	return j.fields(Obj("id", j.ID(), "roomId", j.RoomID, "ownerId", optionalText(j.OwnerID), "message", j.Message,
+		"schedule", j.Schedule.Document(), "revision", Num(j.Revision), "state", j.State(), "pause", pause))
 }
 
 func cronString(value any, key string) (string, *SquadError) {
@@ -185,6 +216,19 @@ func CronJobFromDocument(value any) (CronJob, *SquadError) {
 		pause = &CronPause{by, at}
 	}
 	job := CronJob{number: number, Pause: pause}
+	if raw := Path(value, "priority"); raw != nil {
+		if job.Priority, ok = Str(raw); !ok || job.Priority == "" {
+			return CronJob{}, cronCorrupt("Invalid job priority.")
+		}
+	}
+	if raw := Path(value, "lowMaxWaitMs"); raw != nil {
+		if job.LowMaxWaitMS, ok = U64(raw); !ok || job.LowMaxWaitMS == 0 {
+			return CronJob{}, cronCorrupt("Invalid job max wait.")
+		}
+	}
+	if !job.CronPriority.valid() {
+		return CronJob{}, cronCorrupt("Invalid job priority or max wait.")
+	}
 	if job.RoomID, err = cronString(value, "roomId"); err != nil {
 		return CronJob{}, err
 	}
