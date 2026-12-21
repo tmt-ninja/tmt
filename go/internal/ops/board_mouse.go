@@ -106,27 +106,43 @@ func (a *boardApp) mouse(event tui.MouseEvent) {
 		return
 	}
 	atPointer := tui.Position{X: event.Column, Y: event.Row}
-	if a.reminders != nil {
-		if !a.reminderFormFocused() && a.overlayMouse(event) {
+	if !a.modalOpen() && !a.searching && a.input == nil && (left(event, tui.MouseDown) || event.Kind == tui.MouseMoved) {
+		if a.leaderboard.rankings.Contains(atPointer) {
+			if event.Kind == tui.MouseMoved {
+				a.pointerCue = a.leaderboard.rankings
+			} else {
+				a.openRankings()
+			}
 			return
 		}
-		if !a.modalOpen() && a.reminderShellMouse(event, atPointer) {
-			return
+		for _, hit := range a.activityHits {
+			if hit.area.Contains(atPointer) {
+				if event.Kind == tui.MouseMoved {
+					a.pointerCue = hit.area
+				} else {
+					switch hit.tab {
+					case 0:
+						a.openActivityOverview()
+					case 1:
+						a.openRankings()
+					case 2:
+						a.openReminders()
+					}
+				}
+				return
+			}
 		}
-		a.reminderMouse(event)
-		return
 	}
-	if !a.modalOpen() && !a.searching && a.input == nil && left(event, tui.MouseDown) {
-		for _, hit := range a.tabHits {
-			if hit.tab == 3 && hit.area.Contains(atPointer) && !a.leaderboard.area.IsEmpty() {
-				a.leaderboard.toggle()
-				return
-			}
-			if hit.tab == 4 && hit.area.Contains(atPointer) {
-				a.openReminders()
-				return
-			}
+	if a.activityViewOpen() {
+		if a.overlayMouse(event) || !a.modalOpen() && a.activityShellMouse(event, atPointer) {
+			return
 		}
+		if a.rankings != nil {
+			a.rankings.Input(tui.Event{Kind: tui.EventMouse, Mouse: event})
+		} else {
+			a.reminderMouse(event)
+		}
+		return
 	}
 	if event.Kind == tui.MouseMoved {
 		a.pointerCue = a.agentHover(atPointer)

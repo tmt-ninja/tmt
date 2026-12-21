@@ -46,7 +46,7 @@ func (a *boardApp) openGoTo() {
 		menu.entries = append(menu.entries, boardMenuEntry{kind: choiceAction, id: id, chip: &menuChip{glyph, ink}, label: name, discover: visit})
 	}
 	jump := func(tab OpsTab, app *boardApp) {
-		app.reminders = nil
+		app.closeActivityView()
 		app.flow.open = false
 		app.flow.echo = nil
 		app.flow.heat.hovered = flowRoute{}
@@ -71,13 +71,14 @@ func (a *boardApp) openGoTo() {
 		for i, title := range flowViewNames {
 			add("3", clistyle.RoleReview, "Flow     /  "+title, "network", func(app *boardApp) {
 				if app.liveBoard() {
-					app.reminders = nil
+					app.closeActivityView()
 					app.flow.chooseView(flowView(i))
 					app.flow.open = true
 				}
 			})
 		}
-		add("5", clistyle.RoleReview, "Reminders /  Team and agent rules", "digest discipline scheduled reminders timer compaction", (*boardApp).openReminders)
+		add("4", clistyle.RoleReview, "Activity /  Rankings", "providers agents tokens leaderboard", (*boardApp).openRankings)
+		add("5", clistyle.RoleReview, "Activity /  Reminders", "team agent rules digest discipline scheduled reminders timer compaction", (*boardApp).openReminders)
 		add("W", clistyle.RoleReview, "Board    /  Time window", "range charts", (*boardApp).openDigestWindow)
 	}
 	add("p", clistyle.RoleReview, "Board    /  Palette", "appearance themes colors", func(app *boardApp) { jump(TabAgents, app); app.openPalette() })
@@ -91,7 +92,7 @@ func (a *boardApp) openGoTo() {
 		})
 	}
 	add("?", clistyle.RoleMuted, "Board    /  Help", "keyboard shortcuts settings", func(app *boardApp) {
-		if app.reminders == nil {
+		if !app.activityViewOpen() {
 			jump(app.tab, app)
 		}
 		app.openHelp(false)
@@ -121,7 +122,7 @@ func (a *boardApp) openGoTo() {
 			action = "View"
 		}
 		add("@", clistyle.RoleAccent, action+"  "+name+"  /  "+room, "@"+name, func(app *boardApp) {
-			app.reminders = nil
+			app.closeActivityView()
 			if !app.focusAgent(target, name, !plain) {
 				app.say("Agent changed. Reopen Go to.")
 			}

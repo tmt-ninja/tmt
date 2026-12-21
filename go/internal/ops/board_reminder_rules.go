@@ -10,8 +10,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
 
-// A team definition scoped to one identity can carry its own schedule and
-// prompt. A seat override on a team rule cannot, so never send "seat" here.
+// A plain scheduled reminder can target a whole team or one identity.
 type reminderRule struct {
 	compact                        bool
 	name                           string
@@ -76,16 +75,7 @@ func (r reminderRule) schedule() string {
 	return r.cron
 }
 
-func (r reminderRule) request(room, reason string, toggle bool) *Object {
-	q := Obj("team", room, "teamId", room, "id", r.id, "ifRevision", Num(r.revision), "reason", strings.TrimSpace(reason))
-	if toggle {
-		return q.Set("enabled", r.enabled)
-	}
-	return q.Set("rule", r.definition())
-}
-
-// Only edit the plain scheduled reminders this form can represent. In
-// particular, never replace a script, an observe rule or a list of exclusions.
+// Show the plain scheduled reminders separately from other Digest rules.
 func readReminder(item any) (reminderRule, bool) {
 	var r reminderRule
 	r.name, _ = Str(Path(item, "name"))
@@ -119,7 +109,7 @@ func readReminder(item any) (reminderRule, bool) {
 func reminderList(doc any) ([]reminderRule, []otherRule, int, *SquadError) {
 	items, ok := Arr(Path(doc, "items"))
 	if !ok || len(items) > 256 || Path(doc, "more") == true {
-		return nil, nil, 0, unavailable("Incomplete Digest rules. Refresh before editing.")
+		return nil, nil, 0, unavailable("Incomplete Digest rules. Refresh and try again.")
 	}
 	var rules []reminderRule
 	var others []otherRule
@@ -185,23 +175,19 @@ func (a *boardApp) openReminders() {
 	if a.reminders != nil {
 		return
 	}
-	a.flow.open = false
-	a.flow.echo = nil
-	a.reminders = &reminderBoard{draft: a.reminderDraft}
 	room := ""
 	if t := a.workspace.Selected; t != nil {
 		room = t.Room
 	}
+	a.openActivityOverview()
+	a.reminders = &reminderBoard{}
 	a.loadReminders(room, 0)
 }
 
 func (a *boardApp) loadReminders(room string, step int) {
 	p := a.reminders
-	if p == nil || p.saving || p.reading {
+	if p == nil || p.reading {
 		return
-	}
-	if p.draft != nil {
-		room = p.draft.room
 	}
 	teams := a.reminderTeams()
 	p.multiple = len(teams) > 1
@@ -211,12 +197,9 @@ func (a *boardApp) loadReminders(room string, step int) {
 	p.other.detail = tui.ScrollState{}
 	p.other.rows = nil
 	i := slices.IndexFunc(teams, func(t reminderTeam) bool { return t.room == room })
-	if len(teams) == 0 || p.draft != nil && i < 0 {
+	if len(teams) == 0 {
 		p.problem = "No available squad. Add a squad in Agents, then refresh."
-		if p.draft != nil {
-			p.problem = "Original squad unavailable. Draft kept. Refresh or discard."
-		}
-		p.rules, p.team, p.selected, p.notice = nil, reminderTeam{}, "", ""
+		p.rules, p.team, p.selected = nil, reminderTeam{}, ""
 		return
 	}
 	team := teams[(max(i, 0)+step+len(teams))%len(teams)]
@@ -225,7 +208,6 @@ func (a *boardApp) loadReminders(room string, step int) {
 		p.selected = ""
 		p.rules = nil
 		p.hidden = 0
-		p.notice = ""
 	}
 	p.team = team
 	p.reading = true
@@ -254,7 +236,6 @@ func (a *boardApp) loadReminders(room string, step int) {
 				if strings.TrimSpace(p.problem) == "" {
 					p.problem = "Could not read reminders."
 				}
-				p.notice = ""
 				p.rules = nil
 				return
 			}
@@ -277,17 +258,7 @@ func (p *reminderBoard) replace(rows []reminderRule, hidden int) {
 	})
 	p.rules, p.hidden = rows, hidden
 	p.move(0)
-	if d := p.draft; d != nil && d.room == p.team.room && d.original.revision > 0 {
-		latest, found := p.currentRule(d.original.id)
-		switch {
-		case !found:
-			d.problem = "Rule unavailable. Draft kept. Refresh or discard."
-		case latest.revision != d.original.revision:
-			d.problem = fmt.Sprintf("Now revision %d. Review changes before saving.", latest.revision)
-		default:
-			d.problem = ""
-		}
-	}
+
 }
 
 // Equal titles for the same recipient are adjacent after replace sorts them.
@@ -308,69 +279,4 @@ func (p *reminderBoard) currentRule(id string) (reminderRule, bool) {
 		}
 	}
 	return reminderRule{}, false
-}
-
-func (a *boardApp) saveReminder(d *reminderDraft) {
-	p := a.reminders
-	if p == nil || p.saving || p.reading || p.draft != d || !d.review || p.team.room != d.room {
-		return
-	}
-	rule := d.reviewed
-	request := rule.request(d.room, d.reason(), d.toggle)
-	op := "digest.rules.set"
-	if d.deleting {
-		op = "digest.rules.delete"
-		request = Obj("team", d.room, "teamId", d.room, "id", rule.id, "ifRevision", Num(rule.revision), "reason", d.reason())
-	}
-	p.saving = true
-	a.submit("", func(core *Core) func(*boardApp) {
-		result, err := core.API(op, request)
-		got, valid := readReminder(result)
-		return func(a *boardApp) {
-			p.saving = false
-			if err != nil {
-				d.problem = singleLine(err.Message)
-				if err.Code == "DIGEST_RULE_CONFLICT" {
-					d.problem = "Changed elsewhere. Esc to close, then r to refresh."
-					p.problem = "Changed elsewhere. Press r to refresh, then d to resume."
-				}
-				d.review = false
-				d.form()
-				return
-			}
-			if !valid || (d.deleting && (Path(result, "operation") != "delete" || got.revision != rule.revision+1)) || got.id != rule.id || got.enabled != rule.enabled || !Equal(got.definition(), rule.definition()) ||
-				(got.revision != rule.revision+1 && !(got.revision == rule.revision && Path(result, "changed") == false)) {
-				d.problem = "Unconfirmed result. Refresh before retrying."
-				d.review = false
-				d.form()
-				return
-			}
-			p.draft = nil
-			a.reminderDraft = nil
-			p.selected = rule.id
-			p.notice = "Saved " + rule.title()
-			if d.deleting {
-				p.notice = "Deleted " + rule.title()
-				// Follow the next rule in this group, or its previous
-				// sibling at the end. Carry the ID through the reload.
-				if i := p.index(); i >= 0 && len(p.rules) > 1 {
-					if p.duplicateTitle(i) {
-						p.notice = "Deleted #" + singleLine(rule.id)
-					}
-					neighbor := i + 1
-					hasPrevious := i > 0 && p.rules[i-1].target == rule.target
-					if neighbor == len(p.rules) || hasPrevious && p.rules[neighbor].target != rule.target {
-						neighbor = i - 1
-					}
-					p.selected = p.rules[neighbor].id
-				}
-			}
-			if Path(result, "changed") == false {
-				p.notice = "No changes"
-			}
-			if a.reminders == p {
-				a.loadReminders(d.room, 0)
-			}
-		}
-	})
 }

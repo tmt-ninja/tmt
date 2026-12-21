@@ -184,7 +184,9 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 	a.composerActions = composerActionHits{}
 	a.searchHit, a.searchClear = tui.Rect{}, tui.Rect{}
 	a.composerUnreadHit = nil
-	a.leaderboard.area = tui.Rect{}
+	a.pulse.rail.area = tui.Rect{}
+	a.activityHits = nil
+	a.leaderboard.area, a.leaderboard.rankings = tui.Rect{}, tui.Rect{}
 	a.leaderboard.window = nil
 	area := buffer.Area
 	if area != a.screen || a.flow.open || !a.stripEnabled() {
@@ -219,8 +221,9 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 	// Never retain it across an input, a lane update or another paint.
 	a.paintKeys = a.bindings()
 	defer func() { a.paintKeys = nil }()
-	header, tabs, body, footer := workspaceBands(buffer.Area)
+	header, tabs, _, footer := workspaceBands(buffer.Area)
 	if !a.liveBoard() {
+		a.closeActivityView()
 		a.flow.open = false
 	}
 	if a.flow.open {
@@ -229,26 +232,39 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 		a.paintShell(buffer, header)
 	}
 	a.paintTabs(buffer, tabs)
+	body := a.workspaceBody(area)
+	divider := satSub16(body.Y, 1)
+	if a.showActivityTabs() {
+		// Usage keeps the shared panel and its animated divider in the same
+		// rows across tabs. Other Activity pages can use the header gap.
+		a.paintActivityTabs(buffer, tui.NewRect(area.X, divider, area.Width, 1))
+		if a.activityUsageOpen() {
+			divider = satSub16(divider, 1)
+		}
+	}
 	if a.reminders != nil {
 		a.paintReminders(buffer, body, footer)
 		return
 	}
 	var usage liveUsage
 	full := a.instruments(area)
-	if full || a.flow.open {
+	if full || a.flow.open || a.rankings != nil {
 		usage = a.liveUsageAt(a.nowMS)
 		a.clock.shown(usage.text(), func(at uint64) string { return a.liveUsageAt(at).text() })
 	}
+	if a.rankings != nil {
+		a.paintRankings(buffer, body, footer, usage)
+		return
+	}
 	if full {
-		body = a.workspaceBody(area)
 		a.paintInstruments(buffer, tui.NewRect(area.X, tabs.Bottom(), area.Width, 5), usage)
 	}
-	if a.pulse.rail.duration > 0 {
-		a.pulse.rail.area = tui.NewRect(area.X, body.Y-1, area.Width, 1)
+	if a.pulse.rail.duration > 0 && (!a.showActivityTabs() || a.activityUsageOpen()) {
+		a.pulse.rail.area = tui.NewRect(area.X, divider, area.Width, 1)
 	}
 	if a.flow.open {
 		if full {
-			a.paintObserved(buffer, body.Y-1)
+			a.paintObserved(buffer, divider)
 		} else if body.Height >= 6 {
 			a.paintCompactUsage(buffer, takeTop(&body, 1), usage)
 		}
@@ -267,7 +283,7 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 		}
 	}
 	if full {
-		a.paintObserved(buffer, body.Y-1)
+		a.paintObserved(buffer, divider)
 	}
 	if a.stripEnabled() {
 		a.resize.finish(buffer, a.look)

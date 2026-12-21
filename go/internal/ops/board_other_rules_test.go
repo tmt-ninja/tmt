@@ -87,10 +87,10 @@ func TestOtherRulesReadOnly(t *testing.T) {
 		a.key(plainKey(tui.CharKey(k)))
 	}
 	pressKey(a, tui.KeyEnter, 0)
-	if !p.other.open || p.draft != nil || a.menu != nil || len(a.jobs) != 0 {
+	if !p.other.open || a.menu != nil || len(a.jobs) != 0 {
 		t.Fatal("write or editable action admitted")
 	}
-	a.reminderAction('?')
+	a.key(plainKey(tui.CharKey('?')))
 	if frame := drawReminders(a, 100, 30); !strings.Contains(frame, "Other rules") || !strings.Contains(frame, "matching seats") {
 		t.Fatal(frame)
 	}
@@ -99,22 +99,7 @@ func TestOtherRulesReadOnly(t *testing.T) {
 	if p.selected != "alarm" || p.detail.Offset() != offset || offset == 0 || p.other.open {
 		t.Fatal("reminder context lost")
 	}
-	a.reminderAction('n')
-	drawReminders(a, 64, 20)
-	a.paste("Draft")
-	pressKey(a, tui.KeyEsc, 0)
-	draft := p.draft
-	a.reminderAction('o')
-	a.reminderAction('d')
-	a.reminderAction(']')
-	if draft == nil || p.draft != draft || p.editing() || len(a.jobs) != 0 {
-		t.Fatal("parked draft lost or opened")
-	}
-	a.reminderAction('o')
-	a.reminderAction('d')
-	if !p.editing() || draft.editors[0].String() != "Draft" {
-		t.Fatal("draft not restored")
-	}
+
 }
 
 func TestOtherRulesCountsFailClosed(t *testing.T) {

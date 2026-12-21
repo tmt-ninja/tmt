@@ -196,7 +196,9 @@ type boardApp struct {
 	activityData            activityData
 	flow                    liveFlow
 	reminders               *reminderBoard
-	reminderDraft           *reminderDraft
+	rankings                *tui.ScrollState
+	activityHits            []tabHit
+	snapshotHit             tui.Rect
 	hideFlowText            bool
 	cron                    cronState
 	digest                  boardDigest
@@ -560,6 +562,10 @@ func (a *boardApp) rowScope() OpsKeyScope {
 }
 
 func (a *boardApp) scope() OpsKeyScope {
+	// The read-only views have shell shortcuts and no orchestration row.
+	if a.activityViewOpen() {
+		return ScopePool
+	}
 	if a.tab == TabActivity {
 		return ScopeOrchestration
 	}

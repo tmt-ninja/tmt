@@ -314,7 +314,7 @@ func assertBoardState(t *testing.T, state, look string, width, height uint16, ap
 		t.Errorf("%s %s %dx%d actions: got %s want %s", state, look, width, height, got, want.Actions)
 	}
 	var tabs []string
-	for _, hit := range app.tabHits {
+	for _, hit := range slices.Concat(app.tabHits, app.activityHits) {
 		tabs = append(tabs, fmt.Sprintf("TabHit { y: %d, x: %d, width: %d, tab: %d }", hit.area.Y, hit.area.X, hit.area.Width, hit.tab))
 	}
 	if got := "[" + strings.Join(tabs, ", ") + "]"; want.Tabs != "" && got != want.Tabs {

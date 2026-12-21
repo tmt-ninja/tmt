@@ -10,8 +10,7 @@ by TOK or BURN. The same range applies across all tabs and named views.
 Choose 60s, 5m, 10m, 30m, 1h (default), 3h, 6h, 1d, 7d or 30d. Unbound
 `W` cycles the five short ranges through 1h. The board saves the choice
 in `board.live_window`. Older activity fades as it approaches the cutoff.
-Click **Rankings**, Providers or Agents or press `4` to switch rankings.
-Rankings is dimmed while the panel is hidden. Provider quota
+Click **Providers** or **Agents** to switch the panel. Provider quota
 and exhaustion estimates depend on available readings. A missing reading
 does not mean zero.
 
@@ -133,69 +132,33 @@ Core owns digest and held items; Squad stores no policy. The command passes thro
 Core errors, including when an older Core has no digest operation. Digest delays
 ordinary deliveries; owner and urgent messages can still interrupt.
 
+## Rankings
+
+Open **Activity** and click **Rankings**, or press `4` from the live board.
+The list works even when the usage panel is hidden. Scroll with the arrows,
+Page Up and Page Down or the wheel. Esc returns to Activity.
+
+`tmt ops squad rankings [--json]` reads the same provider and agent rankings
+for the saved board window. Coverage counts reporting agents across the board.
+Partial totals are lower bounds. A dash means no reading.
+
+JSON includes `window`, `coverage` (`reporting`, `expected`, `partial`) and
+`providers` and `agents` in descending token order. Each row has `id`, `name`
+and `tokens`. Providers with unknown usage have `tokens: null`. The agent list
+includes only agents with observed consumption.
+
 ## Reminders
 
-Open **Reminders** with `5` on the live board or choose it in **Go to**.
-Use `[` and `]` to switch between available teams and `r` to refresh.
-Press `?` or choose **Help** in **Go to** for this tab’s shortcuts.
-Press `n` to name a rule for the whole
-team or one agent. Use Tab to move and arrows to change choices.
+Open **Activity** and click **Reminders**, press `5` or use **Go to**.
+The board is read-only. Manage rules with
+`tmt digest rules list|show|set|delete --team <team>`. See each command’s
+`--help` for its arguments.
 
-In **Send to**, press `/` or click the name between the arrows to search
-by agent name or identity ID. Press Enter or click a result to choose it.
-Esc returns to the form without changing the recipient. The arrows cycle
-through agents and **Whole team**. If a saved draft shows **Unavailable**,
-either arrow opens the picker and leaves the old recipient selected until
-you choose a replacement. Check the agent ID in the review before saving.
-
-- **Timer** accepts `Daily 09:00`, `Weekdays 09:00` or a five-field cron
-  expression. Choose a time zone and review the next scheduled time.
-- **After compaction** adds the message after notes in verified Claude and
-  Codex compact starts when space permits. It does not wake the agent.
-
-Press `/` or click **Find** to search this team by name, recipient, rule ID
-or trigger. Type `is:on` or `is:off` to show only enabled or disabled rules.
-Use the arrows or wheel to choose a result, then press Enter or click it
-to jump to the rule. Esc cancels. A parked draft stays with its original
-rule.
-
-Click a rule or select it with the arrows, `j` or `k`. Home and End jump to
-the first and last rules. When the list scrolls, the **Name** heading
-shows the selected rule’s position and the total number of rules.
-A number beside a clipped or duplicate name
-shows its position in the current list. Use the rule ID in the details
-and review to identify the rule across edits. The wheel changes selection
-over the list and scrolls the message over the details. Page Up and
-Page Down also scroll details and long errors.
-
-Enter or `e` edits, Space toggles and `x` starts permanent deletion. Each asks
-for a reason before review. After deletion, the board selects a nearby
-rule for the same recipient when possible.
-
-The message preview starts at the beginning. Click a visible line to edit
-there. Returning to **Message** with Tab or Shift+Tab restores the caret.
-Ctrl+Home and Ctrl+End jump to the start and end. Ctrl+N inserts a line.
-
-On short screens, Tab and Shift+Tab keep the active field visible.
-The wheel scrolls through fields. Arrows beside a label show more text
-above or below. In single-line fields, Home and End move across the full
-value. If an edit exceeds the byte limit, the field keeps its text and
-selection.
-
-Give a reason and choose **Review**. The form returns to a missing
-field, invalid schedule or unknown time zone so you can correct it.
-Scroll a long review with the wheel, ↑ and ↓, `j` and `k`, or Page Up
-and Page Down. Home and End jump to the start and end. Back is selected
-by default. Press → to select the action, then Enter to confirm.
-
-Esc keeps the draft during this board session. If the rule changed elsewhere,
-press Esc, `r` to refresh, then `d` to resume. Review compares the latest
-rule with the proposed result. **Apply draft** keeps the latest values for
-fields you left alone and uses your edits where both versions changed.
-A missing rule cannot be saved. If a draft’s squad becomes unavailable,
-refresh when it returns or discard the draft to switch teams.
-Use a personal terminal as the recorded user or a verified member pane with
-orchestration lead authority to edit.
+Use `[` and `]` to switch teams and `r` to refresh. Press `/` or click
+**Find** to search by name, recipient, rule ID, trigger, `is:on` or `is:off`.
+Click a rule or use ↑↓, `j` or `k` to inspect it. Numbers distinguish clipped
+or duplicate names. Use the rule ID for commands. Scroll details with the
+wheel or Page Up and Page Down. Press `?` for help or Esc to return to Activity.
 
 When the team has polling hooks or timers, press `o` or click **Other rules**
 to inspect them. This view is read-only. Use the arrows to select, Page Up

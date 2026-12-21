@@ -12,8 +12,10 @@ live in a disposable Ops cache. `tmt ops squad` has the alias
 `tmt ops sq`. Bare `tmt ops` prints Ops help. Bare `tmt ops squad` prints the member list followed by
 `tmt ops ui opens the board`; `--json` prints only the same document as
 `tmt ops sq ls --json`. Run `tmt ops ui` to open the interactive board.
-On Unicode terminals the live board is on by default. See [Activity](references/activity.md)
-for Providers and Flow, or [Settings](references/keys.md) to switch back to the classic layout.
+On Unicode terminals the live board is on by default. Open [Activity](references/activity.md)
+for **Rankings** (`4`) and **Reminders** (`5`). Read usage with
+`tmt ops squad rankings --json` and manage reminders with `tmt digest rules`.
+See [Settings](references/keys.md) to switch back to the classic layout.
 
 ## Read the board
 
