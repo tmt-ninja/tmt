@@ -230,6 +230,54 @@ func TestBrowserTemplateDefaultUsesMachineSettings(t *testing.T) {
 	}
 }
 
+func TestBrowserPageNewUsesTheOpenOwnerForTemplateReads(t *testing.T) {
+	root, exe := privateRoot(t)
+	s, err := openOwner(t.Context(), root, exe, false)
+	must(t, err)
+	t.Cleanup(func() { must(t, s.release()) })
+	s.app, err = testApp()
+	must(t, err)
+	const source = "<p>Owner copy</p>"
+	must(t, s.owner.Create(t.Context(), id(1), s.local, object{"html": source, "meta": object{
+		"title": "Report", "layout": "column", "template": object{"name": "weekly", "description": "Brief"},
+	}}))
+	// The open owner has its decoder. Neither selector lookup nor copying
+	// may construct another one from the server's executable path.
+	s.exe = ""
+	op := id(71)
+	child := newPageID(s.Space(), op)
+	_, err = s.newPage(t.Context(), op, wire(t, object{"pageId": child, "title": "Copy", "template": "weekly"}))
+	must(t, err)
+	v, err := s.owner.Read(t.Context(), child)
+	must(t, err)
+	if v.Content["html"] != source {
+		t.Fatal("wrong template source", v.Content)
+	}
+}
+
+func TestBrowserPageNewCopiesTheSelectedTemplate(t *testing.T) {
+	f := start(t)
+	f.register(t, 2)
+	const source = "<h2>Monday review</h2><p>One action</p>"
+	must(t, f.owner.Create(t.Context(), id(1), f.local, object{"html": source, "meta": object{
+		"title": "Review", "layout": "column", "template": object{"name": "weekly", "description": "Brief"},
+	}}))
+	op := id(70)
+	child := newPageID(f.Space(), op)
+	body := f.signedSpaceRequest(t, "page.new", op, object{"pageId": child, "title": "Copy", "template": id(1)})
+	for range 2 {
+		f.request(t, "POST", BrowserManagementPath, body, device(t, 2), 200)
+		v, err := f.owner.Read(t.Context(), child)
+		must(t, err)
+		meta := v.Content["meta"].(object)
+		from, _ := meta["fromTemplate"].(object)
+		if v.Content["html"] != source || meta["layout"] != "column" || meta["template"] != nil ||
+			from["name"] != "weekly" || from["revision"] != page.TemplateRevision(source) {
+			t.Fatal("wrong template copy", v.Content)
+		}
+	}
+}
+
 func TestBrowserPageNewCreatesOnceAndAttachesUnderItsParent(t *testing.T) {
 	f := start(t)
 	f.register(t, 2)

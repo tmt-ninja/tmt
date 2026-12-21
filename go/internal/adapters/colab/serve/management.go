@@ -138,6 +138,8 @@ func (s *Server) manageFailed(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, errExpired):
 		status, code = 403, "EXPIRED"
+	case errors.Is(err, errTemplateChanged):
+		status, code = 409, "TEMPLATE_CHANGED"
 	case errors.Is(err, colabstore.ErrDenied):
 		status, code = 403, "DENIED"
 	case errors.Is(err, colabstore.ErrConflict):
@@ -289,13 +291,25 @@ func (s *Server) newPage(ctx context.Context, operation string, payload []byte) 
 	}
 	meta := object{"title": title}
 	content := object{"meta": meta, "html": ""}
+	var template Create
 	switch {
 	case req.Template != nil:
-		row, err := FindTemplate(ctx, s.root, s.exe, *req.Template)
+		read := func(f func(*page.Owner) error) error { return f(s.owner) }
+		row, _, err := StartTemplate(ctx, s.root, *req.Template, read)
 		if err != nil {
 			return nil, colabstore.ErrInvalid
 		}
-		content["html"], meta["layout"] = row.Source, row.Layout
+		if s.app == nil {
+			return nil, ErrUnavailable
+		}
+		template.Creator = req.Creator
+		if err := template.CopyTemplate(ctx, s.app.embedded, row, read); err != nil {
+			return nil, err
+		}
+		content["html"], meta["layout"] = template.Source, template.Layout["kind"]
+		if reason := template.Layout["reason"]; reason != nil {
+			meta["layoutReason"] = reason
+		}
 	case req.Kind == "html":
 		escaped := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;").Replace(title)
 		content["html"], meta["layout"] = "<h1>"+escaped+"</h1>\n", "column"
@@ -317,7 +331,17 @@ func (s *Server) newPage(ctx context.Context, operation string, payload []byte) 
 	if req.Project != nil {
 		project = *req.Project
 	}
-	if err := s.owner.CreateIn(ctx, req.Page, s.local, content, project); err != nil {
+	create := func() error {
+		if req.Template != nil {
+			s.writer.Lock()
+			defer s.writer.Unlock()
+			if err := s.admitTemplate(ctx, template, meta); err != nil {
+				return err
+			}
+		}
+		return s.owner.CreateIn(ctx, req.Page, s.local, content, project)
+	}
+	if err := create(); err != nil {
 		return nil, err
 	}
 	if req.Parent == "" {
