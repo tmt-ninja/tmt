@@ -3765,37 +3765,34 @@ for (const [width, theme] of [
   });
 }
 
-test('@ waits for restored drafts and cancels on close, closed early or not', async ({ page }) => {
-  test.setTimeout(2 * 30_000);
-  stepped.add(page);
-  for (const closeEarly of [false, true]) {
-    await test.step(`close early ${closeEarly}`, async () => {
-      await load(page);
-      await run(page, 'mount', { drafts: 'session', holdDraftRead: true });
-      await page.frameLocator('#ask-page-fixture iframe').locator('#selected').click();
-      await page.keyboard.press('Shift+@');
-      const chat = page.getByTestId('chat-panel');
-      const input = chat.getByRole('combobox', { name: 'Message' });
-      await expect(chat).toBeVisible();
+for (const closeEarly of [false, true])
+  test(`@ waits for restored drafts and cancels on close (close early ${closeEarly})`, async ({
+    page,
+  }) => {
+    await load(page);
+    await run(page, 'mount', { drafts: 'session', holdDraftRead: true });
+    await page.frameLocator('#ask-page-fixture iframe').locator('#selected').click();
+    await page.keyboard.press('Shift+@');
+    const chat = page.getByTestId('chat-panel');
+    const input = chat.getByRole('combobox', { name: 'Message' });
+    await expect(chat).toBeVisible();
+    await expect(input).toHaveText('');
+    if (closeEarly)
+      await page
+        .locator('.tmt-side-panel[aria-label="Page panel"]')
+        .getByRole('button', { name: 'Close (Esc)', exact: true })
+        .click();
+    await run(page, 'finishDraftRead');
+    if (closeEarly) {
+      await expect(chat).toBeHidden();
+      await (await pageAction(page, 'Chat')).click();
       await expect(input).toHaveText('');
-      if (closeEarly)
-        await page
-          .locator('.tmt-side-panel[aria-label="Page panel"]')
-          .getByRole('button', { name: 'Close (Esc)', exact: true })
-          .click();
-      await run(page, 'finishDraftRead');
-      if (closeEarly) {
-        await expect(chat).toBeHidden();
-        await (await pageAction(page, 'Chat')).click();
-        await expect(input).toHaveText('');
-      } else {
-        await expect(input).toBeFocused();
-        await expect(input).toHaveText('@');
-      }
-      expect((await run(page, 'proof')).sends).toEqual([]);
-    });
-  }
-});
+    } else {
+      await expect(input).toBeFocused();
+      await expect(input).toHaveText('@');
+    }
+    expect((await run(page, 'proof')).sends).toEqual([]);
+  });
 
 for (const width of [1440, 390])
   test(`@ refuses a live archived page ${width}`, async ({ page }) => {
