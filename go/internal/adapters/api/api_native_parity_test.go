@@ -156,8 +156,6 @@ func (w *apiWorld) requireOK(res ports.Bounded, label string) {
 	}
 }
 
-// everyTable is api.test.ts everyTable: every user table's rows, read
-// without the implementation.
 // readOnlyOracleDSN opens the state database read-only for test oracles.
 // The bounded busy_timeout lets SQLite's busy handler retry a transient
 // SQLITE_BUSY or SQLITE_BUSY_RECOVERY while a Core process holds the WAL
@@ -166,20 +164,11 @@ func readOnlyOracleDSN(path string) string {
 	return "file:" + path + "?mode=ro&_pragma=busy_timeout(5000)"
 }
 
+// everyTable is api.test.ts everyTable: every user table's rows, read
+// without the implementation.
 func (w *apiWorld) everyTable() map[string][]map[string]any {
 	w.t.Helper()
-	db, err := sql.Open("sqlite", readOnlyOracleDSN(w.database))
-	if err != nil {
-		w.t.Fatal(err)
-	}
-	defer db.Close()
-	tables := w.query(db, "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
-	out := make(map[string][]map[string]any, len(tables))
-	for _, table := range tables {
-		name := table["name"].(string)
-		out[name] = w.query(db, `SELECT * FROM "`+strings.ReplaceAll(name, `"`, `""`)+`"`)
-	}
-	return out
+	return storagetest.EveryTable(w.t, w.ctx, w.database)
 }
 
 func (w *apiWorld) query(db *sql.DB, statement string, args ...any) []map[string]any {

@@ -3,8 +3,30 @@ package storagetest
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"testing"
 )
+
+// EveryTable reads every table's rows from the database at path, read-only
+// and without the implementation. It holds one connection for the whole
+// read: opening SQLite parses the full schema, so a connection per table
+// costs one schema parse per table.
+func EveryTable(t *testing.T, ctx context.Context, path string) map[string][]map[string]any {
+	t.Helper()
+	db, err := sql.Open("sqlite", ReadOnlyOracleDSN(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	tables := QueryRows(t, ctx, db, "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+	out := make(map[string][]map[string]any, len(tables))
+	for _, table := range tables {
+		name := table["name"].(string)
+		out[name] = QueryRows(t, ctx, db, `SELECT * FROM "`+strings.ReplaceAll(name, `"`, `""`)+`"`)
+	}
+	return out
+}
 
 // QueryRows reads the committed values directly, without running a CLI
 // reconciliation. Order the query explicitly when comparing multiple rows.

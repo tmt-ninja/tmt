@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
 )
 
 // Ported from typescript/test/native/api.test.ts: the public local extension
@@ -37,12 +39,7 @@ func (w *cliProcessWorld) api(operation string, input any, identity string) apiR
 // everyTable reads every user table's rows without the implementation.
 func (w *cliProcessWorld) everyTable() map[string][]map[string]any {
 	w.t.Helper()
-	tables := map[string][]map[string]any{}
-	for _, row := range w.rows("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name") {
-		name := row["name"].(string)
-		tables[name] = w.rows(`SELECT * FROM "` + name + `"`)
-	}
-	return tables
+	return storagetest.EveryTable(w.t, w.ctx, w.database)
 }
 
 func newUUID() string {
