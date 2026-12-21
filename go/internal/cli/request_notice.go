@@ -12,7 +12,9 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/delivery"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tmux"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
@@ -205,7 +207,7 @@ func (app application) identityIsPerson(ctx context.Context, id *core.IdentityID
 
 func (app application) noticeTarget(ctx context.Context, id core.IdentityID, expected core.BindingID) (delivery.PasteTarget, error) {
 	identity, binding, err := app.sendNowRecipient(ctx, id)
-	if err != nil || identity == nil || binding == nil || binding.Server.Host != "tmux" ||
+	if err != nil || identity == nil || binding == nil || binding.Server.Host == "" ||
 		binding.Session.RuntimeState == "ended" || binding.Session.PlainProgram != nil ||
 		expected != "" && expected != binding.ID {
 		return delivery.PasteTarget{}, err
@@ -216,15 +218,19 @@ func (app application) noticeTarget(ctx context.Context, id core.IdentityID, exp
 }
 
 func (app application) noticeChannelOrUnknown(ctx context.Context, root home.Root, target delivery.PasteTarget) bool {
-	if app.tmux == nil {
-		return true
-	}
-	client, err := app.tmux()
-	if err != nil {
-		return true
+	var runner ports.Process = process.Runner{}
+	if target.Binding.Server.Host == "tmux" {
+		if app.tmux == nil {
+			return true
+		}
+		client, err := app.tmux()
+		if err != nil {
+			return true
+		}
+		runner = client.Process
 	}
 	binding := target.Binding
-	enrolled, err := channel.ReplyNoticeEnrollment(ctx, client.Process, root, channel.PaneAddress{
+	enrolled, err := channel.ReplyNoticeEnrollment(ctx, runner, root, channel.PaneAddress{
 		Server: binding.Server, PaneID: binding.PaneID, PanePID: binding.PanePID,
 	}, binding.ID)
 	return err != nil || enrolled
@@ -233,6 +239,9 @@ func (app application) noticeChannelOrUnknown(ctx context.Context, root home.Roo
 func (app application) sendRegisteredNotice(ctx context.Context, root home.Root, target delivery.PasteTarget, text string) channel.SendOutcome {
 	if !app.noticeTargetMatches(ctx, target) {
 		return channel.SendDenied
+	}
+	if target.Binding.Server.Host != "tmux" {
+		return app.sendNonTmuxRegisteredNotice(ctx, root, target, text)
 	}
 	for _, send := range []func(context.Context, home.Root, delivery.PasteTarget, string) channel.SendResult{
 		app.live.codexSend, app.live.claudeSend,
@@ -244,6 +253,45 @@ func (app application) sendRegisteredNotice(ctx context.Context, root home.Root,
 		}
 	}
 	return channel.SendUnsupported
+}
+
+func (app application) sendNonTmuxRegisteredNotice(ctx context.Context, root home.Root, target delivery.PasteTarget, text string) channel.SendOutcome {
+	binding := *target.Binding
+	enrolled, err := channel.EnrolledDriver(root, binding.ID)
+	if err != nil {
+		return channel.SendDenied
+	}
+	if enrolled != core.DriverClaude && enrolled != core.DriverCodex {
+		return channel.SendUnsupported
+	}
+	runner := process.Runner{}
+	var probe core.EndpointProbe
+	if binding.Server.Host == "pty" {
+		member, err := pty.ReadTerminalState(ctx, root, target.Identity, binding)
+		if err != nil || member.Paused || member.Ended != nil || member.Shell {
+			return channel.SendDenied
+		}
+		probe = member.Probe
+	} else {
+		probe = sendNowExternalProbe(ctx, root, runner, binding)
+	}
+	state, pane := core.EvaluateBinding(target.Identity, &binding, probe)
+	if state != core.BindingActive || pane.Incarnation == nil || binding.PaneIncarnation == nil ||
+		*pane.Incarnation != *binding.PaneIncarnation {
+		return channel.SendDenied
+	}
+	switch enrolled {
+	case core.DriverClaude:
+		return channel.SendClaude(ctx, runner, channel.ClaudeDelivery{
+			Root: root, Identity: target.Identity, Binding: binding, Probe: probe, Content: text,
+		}).Outcome
+	case core.DriverCodex:
+		return channel.SendCodex(ctx, runner, channel.CodexDelivery{
+			Root: root, Identity: target.Identity, Binding: binding, Probe: probe, Content: text, Build: Version,
+		}).Outcome
+	default:
+		return channel.SendUnsupported
+	}
 }
 
 func channelNoticeState(outcome channel.SendOutcome) core.WakeState {
@@ -258,11 +306,53 @@ func channelNoticeState(outcome channel.SendOutcome) core.WakeState {
 }
 
 func (app application) pasteNotice(ctx context.Context, root home.Root, target delivery.PasteTarget, text string) core.WakeState {
+	if target.Binding.Server.Host != "tmux" {
+		return app.pasteNonTmuxNotice(ctx, root, target, text)
+	}
 	return app.pasteNoticeVia(ctx, root, target, text, app.live.deliverOutcome)
 }
 
 func (app application) pasteBatchNotice(ctx context.Context, root home.Root, target delivery.PasteTarget, text string) core.WakeState {
+	if target.Binding.Server.Host != "tmux" {
+		return app.pasteNonTmuxNotice(ctx, root, target, text)
+	}
 	return app.pasteNoticeVia(ctx, root, target, text, app.deliverBatchNotice)
+}
+
+func (app application) pasteNonTmuxNotice(ctx context.Context, root home.Root, target delivery.PasteTarget, text string) core.WakeState {
+	if !app.noticeTargetMatches(ctx, target) {
+		return core.WakeUnavailable
+	}
+	runner := process.Runner{}
+	binding := *target.Binding
+	enrolled, err := channel.ReplyNoticeEnrollment(ctx, runner, root, channel.PaneAddress{
+		Server: binding.Server, PaneID: binding.PaneID, PanePID: binding.PanePID,
+	}, binding.ID)
+	if err != nil || enrolled {
+		return core.WakeUnavailable
+	}
+	sending, cancel := context.WithTimeout(ctx, 8500*time.Millisecond)
+	defer cancel()
+	var outcome ports.DeliveryOutcome
+	if binding.Server.Host == "pty" {
+		if sendNowMemberRefusal(sending, root, target.Identity, binding) != "" || !app.noticeTargetMatches(sending, target) {
+			return core.WakeUnavailable
+		}
+		outcome, err = pty.DeliverMember(sending, root, target.Identity, binding, delivery.PaneInputText(text), 500*time.Millisecond)
+	} else {
+		outcome, err = host.SendExternal(sending, root, runner, target.Identity, binding, delivery.PaneInputText(text), 500*time.Millisecond,
+			func(ctx context.Context) bool {
+				return app.noticeTargetMatches(ctx, target) && sendNowRuntimeReady(ctx, binding)
+			})
+	}
+	switch {
+	case outcome == ports.DeliveryDelivered && err == nil:
+		return core.WakeSent
+	case outcome == ports.DeliveryNotStarted:
+		return core.WakeUnavailable
+	default:
+		return core.WakeUncertain
+	}
 }
 
 func (app application) deliverBatchNotice(ctx context.Context, root home.Root, target delivery.PasteTarget, input ports.DeliveryInput) (ports.DeliveryOutcome, error) {

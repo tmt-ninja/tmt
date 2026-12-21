@@ -10,6 +10,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/channel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
@@ -214,7 +215,7 @@ func (app application) awaitReplyNoticeBatch(ctx context.Context, root home.Root
 			continue
 		}
 		if time.Now().Before(quietLimit) && batch.QuietMs != 0 {
-			elapsed, err := app.replyBatchInputActivity(ctx, batch)
+			elapsed, err := app.replyBatchInputActivity(ctx, root, batch)
 			if err != nil {
 				return err
 			}
@@ -258,16 +259,33 @@ func (app application) awaitReplyNoticeBatch(ctx context.Context, root home.Root
 	return ctx.Err()
 }
 
-func (app application) replyBatchInputActivity(ctx context.Context, batch core.ReplyNoticeBatch) (*uint64, error) {
+func (app application) replyBatchInputActivity(ctx context.Context, root home.Root, batch core.ReplyNoticeBatch) (*uint64, error) {
 	target, err := app.noticeTarget(ctx, batch.OriginatorID, batch.BindingID)
 	if err != nil || target.Binding == nil {
 		return nil, err
 	}
-	client, err := app.tmux()
-	if err != nil {
-		return nil, err
+	switch target.Binding.Server.Host {
+	case "tmux":
+		if app.tmux == nil {
+			return nil, nil
+		}
+		client, err := app.tmux()
+		if err != nil {
+			return nil, err
+		}
+		return client.ReplyNoticeInputActivity(ctx, target.Identity, *target.Binding)
+	case "pty":
+		state, err := pty.ReadTerminalState(ctx, root, target.Identity, *target.Binding)
+		if errors.Is(err, process.ErrChildCleanupUnconfirmed) {
+			return nil, err
+		}
+		if err != nil {
+			return nil, nil
+		}
+		return state.KeyIdleMs, nil
+	default:
+		return nil, nil
 	}
-	return client.ReplyNoticeInputActivity(ctx, target.Identity, *target.Binding)
 }
 
 func (app application) flushReplyNoticeBatch(ctx context.Context, root home.Root, batches ports.ReplyNoticeBatchStore,

@@ -18,9 +18,10 @@ import (
 
 // TerminalState is the supervisor's current job and foreground state.
 type TerminalState struct {
-	Paused bool
-	Ended  *ptyprotocol.Exit
-	Shell  bool
+	Paused    bool
+	Ended     *ptyprotocol.Exit
+	Shell     bool
+	KeyIdleMs *uint64
 	// Probe contains the authenticated marker and observed process starts.
 	// A kept ended or shell terminal has no live pane incarnation.
 	Probe core.EndpointProbe
