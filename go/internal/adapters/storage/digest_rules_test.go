@@ -143,7 +143,7 @@ func TestDigestLowRelease(t *testing.T) {
 				in := optIntoRequestHold(holdRequest())
 				in.Wait, in.Kind = false, core.RequestKindAnnouncement
 				if low {
-					in.DeliveryPolicy.Priority, in.DeliveryPolicy.LowIntervalMs = "low", 600000
+					in.DeliveryPolicy.Priority, in.DeliveryPolicy.LowMaxWaitMs = "low", 600000
 				} else {
 					in.RequestID, in.AttemptID = noticeTestID, core.AttemptID("a_"+string(noticeTestID))
 				}
