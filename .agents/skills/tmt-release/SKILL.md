@@ -11,7 +11,7 @@ Follow [AGENTS.md](../../../AGENTS.md) for development and review;
 [development procedures](../tmt-dev/references/development.md) owns shared checks and the
 [architecture](../../../ARCHITECTURE.md#main-release-cuts) owns the release model.
 
-Core CI is [`go.yml`](../../../.github/workflows/go.yml). The release pipeline
+See [Core CI](references/ci-selection.md#core-workflow) for Go gates. The release pipeline
 builds `go/cmd/tmt` with `-tags nativecompat` and injects the allocated version
 into the Go CLI. Use the existing CLI archive, manifest, installer and upgrade
 proofs. All six products use Go. The CLI archive includes Herdr. Cargo producers

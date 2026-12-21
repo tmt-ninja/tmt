@@ -2,8 +2,8 @@
 
 The CLI runtime is the Go module in `go/`. The shipped `tmt` is `./cmd/tmt` built
 from that module with `-tags nativecompat`. The isolated `tmt-go` flavor is for
-development and tests. The [Go workflow](.github/workflows/go.yml) runs Core build,
-vet, tests and the architecture guard. The `typescript/` pnpm workspace owns
+development and tests. [Core CI](.agents/skills/tmt-release/references/ci-selection.md#core-workflow)
+covers build, vet, tests and architecture checks. The `typescript/` pnpm workspace owns
 Vitest, fixtures and release verification. Source tests select a checkout-built
 or explicitly supplied CLI executable and fail if it is missing. No test, script, or installer may silently execute an
 installed host `tmt` or a retired TypeScript product implementation. Node may

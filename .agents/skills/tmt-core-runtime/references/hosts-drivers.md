@@ -63,10 +63,10 @@ contracts own behavior and limits.
 `go/internal/driverprotocol` owns host/runtime wire types and `go/internal/hostgrammar` owns host
 syntax; [driver-protocol-v1](../../../../contracts/driver-protocol-v1.md) owns the wire contract.
 `go/internal/adapters/host` owns explicit approval, automatic approval of the
-shipped driver (`driver_approval.go`) and bounded calls; `host::external`
-composes approved hosts. Core decides evidence; unavailable drivers
+shipped driver (`driver_approval.go`) and bounded calls to approved external
+drivers (`external_driver.go`). Core decides evidence. Unavailable drivers
 never prove loss. External runtime launch/setup/hooks remain unwired. Details:
-[hosts and drivers](#driver-protocol-crates).
+[driver protocol packages](#driver-protocol-packages).
 
 ## Process and tmux effects
 
@@ -302,35 +302,29 @@ never prove loss. External runtime launch/setup/hooks remain unwired. Details:
   `pane.focus` on Herdr's socket API at the socket core named, under one deadline
   (`focus.go`); a server whose API lacks it is `unsupported`.
 
-## Driver protocol crates
+## Driver protocol packages
 
-- `go/internal/hostgrammar` (leaf, no dependencies) defines host name, pane-ID prefix and target
-  template once. `go/internal/driverprotocol` adds wire types and limits in one `Op` set (a driver
-  answers `unsupported` to the other kind's operations), strict `decode`,
-  `serve`/`serve_runtime` and conformance checks, over `serde` and `serde_json` only.
-- A host's launch template (`LaunchTemplate` in `go/internal/hostgrammar`, the optional `launch`
-  capability) is data core publishes and never runs: Ops expands and runs it. The tmux
-  template is the constant in `go/internal/adapters/tmux`; `host::launch::launch_templates`
-  composes it with the built-in host's (`host::pty::launch_template`, which starts a background
-  member through `tmt run --host pty` and opens no pane) and each approved driver's (an `ok`
-  driver only) for `tmt host templates`. Its advisory `callerHost` is
-  `CallerEnvironment::advisory_host` (`host::launch`), mapped from `named_host` into
-  `AdvisoryHost` (a name, `null` for no locator, or no key when ambiguous).
-  The mark a template leaves is `openedByTmt` evidence; `tmt stop --close` is its reader. It
-  runs the verified stop first (`verified_stop`, shared with `resume --move`), then asks the
-  host to close that one pane (`HostDriver::{close_preflight, opened_by_tmt, close_pane}`,
-  policy in `host::driver::close_opened_pane`). The op is optional and capability-gated: tmux
-  closes through `Tmux::close_opened_pane` (one `kill-pane`, never a session's only pane),
-  an external driver through its `close` op, and the built-in pty host by sending `Close` to a
-  supervisor that keeps its terminal (it hangs up whatever still runs there, as `kill-pane`
-  does) and then waiting up to `CLOSE_WAIT` for that supervisor incarnation to end
-  (`PtyDriver::close_pane`). An older supervisor is sent nothing: it ends with its program,
-  and one whose program still runs is refused with the evidence. A host without any of these leaves the
-  pane open. An unmarked or unknown pane is never closed, a pane the host proves gone is
-  reported as already gone (`PaneClose::AlreadyGone`), and no close is retried.
-- A runtime driver's hook path is declarative (`RuntimeDeclaration` plus `decode_hook`, no
+- `go/internal/hostgrammar` defines host names, pane-ID prefixes and launch templates
+  using only the standard library. `go/internal/driverprotocol` depends only on that
+  grammar and the standard library. It owns wire types, operation limits, strict
+  decoding, host and runtime serving (`Serve`, `ServeRuntime`) and conformance
+  (`Check`, `CheckRuntime`). Both kinds share one `Op` set and answer `unsupported`
+  for the other kind's operations.
+- `go/internal/cli/host_list.go` publishes launch templates as data for Ops to
+  expand and run. Core never executes them. `tmt host templates` includes tmux
+  and pty plus validated templates from `ok` drivers with the optional `launch`
+  capability. The pty template starts a background member without opening a pane.
+  Advisory `callerHost` is a name, `null` without a locator or absent when ambiguous.
+- `tmt stop --close` in `go/internal/cli/stop.go` verifies the stop first and
+  rechecks the binding before closing a terminal. The tmux adapter checks the
+  launch mark and pane identity again in `CloseOwnedPane`. It must never close
+  the session's only pane. The pty adapter uses `CloseVerifiedMember` with the
+  authenticated supervisor. The driver protocol defines an optional `close`
+  operation, but the CLI leaves unsupported hosts open. Never close an unmarked
+  or unverified pane. Report a proven absent pane as gone. Never retry a close.
+- A runtime driver's hook path is declarative (`RuntimeDeclaration.DecodeHook`, no
   process); only `locations`, `resume` and `usage` run the driver. The client validates the
-  `locations` answer and calls `within(home)` before admitting write targets; approval alone
+  `locations` answer and calls `Within(home)` before admitting write targets. Approval alone
   writes no provider files. The external runtime protocol is defined, but core
   launch, provider hooks and setup do not consume it.
 

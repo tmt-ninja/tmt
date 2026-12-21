@@ -17,7 +17,7 @@ Read the relevant reference sections before running checks:
 - [Coding and verification patterns](references/coding-conventions.md): language
   conventions, command/effect patterns, transaction rules and detailed test techniques.
 - [Development procedures](references/development.md): setup, disk/worktrees,
-  Go CLI and Rust extension builds, tooling checks, Project tracking and CI-wake command usage.
+  Go builds for the CLI, extensions and Herdr, tooling checks, Project tracking and CI wake.
 - [Focused checks](references/focused-checks.md): driver/runtime, request-ID,
   caller lifecycle, output style and executable-fixture publication checks.
 - [tmt-layout](../tmt-layout/SKILL.md): additions, moves and the tracked-file guard.

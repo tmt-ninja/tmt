@@ -169,7 +169,8 @@ or optional `paneRenameHints` JSON array, never upgrade failure, retirement, re-
   captured installation and intent, then matches the acquired release identity before publication;
   a lagging ordinary pointer remains a no-op. Migration preview compares verified candidate schema
   with the existing read-only store observation and reports unknown for incomplete evidence.
-- `release_http::environment_token` selects nonempty `GH_TOKEN`, then `GITHUB_TOKEN`, with no
+- `nativeActionsToken` in `go/internal/adapters/release/native_http.go` selects
+  nonempty `GH_TOKEN`, then `GITHUB_TOKEN`, with no
   credential command or prompt. Only authenticated PR-mode API hops receive Authorization;
   normal raw/download hops and redirects never receive tokens or follow an API redirect. The
   existing API-only 403/429 bounded retry and absolute acquisition deadlines remain unchanged.
@@ -177,19 +178,21 @@ or optional `paneRenameHints` JSON array, never upgrade failure, retirement, re-
 - Publication runs the caller's release verifier on the written candidate before the receipt, so
   a rejection keeps the previous release current; a product whose row requires a verifier is
   refused without one before anything is written.
-- Modules: `artifact` (cargo-dist metadata and archive checks), `publication` (stage under an
-  invocation-owned prefix; receipt, current and links written atomically under the installer
-  lock; old owned releases kept until ownership and integrity permit cleanup), `receipt`,
-  `release`, `managed`, `upgrade`, `repair`, `skills_tree`, `active_companion`. A receipt's
-  repository must be `tmt-ninja/tmt`, the previous `pj-tmt/tmt` or, for release
-  receipts, the read-only historical `wkh237/tmt`; new receipts use `tmt-ninja/tmt`.
-  The release adapter's repository constant is the one source for every fetch URL and
-  message. `Product::accepts_prerelease_flag` mirrors
-  `native-release-policy.mjs`.
+- `go/internal/adapters/release` validates release metadata and archives.
+  `go/internal/adapters/install` owns managed installs, upgrades and repair.
+  Stage under the invocation-owned prefix and publish the receipt, current
+  release and links atomically under the installer lock. Keep old releases
+  until ownership and integrity checks permit cleanup.
+- `native_managed.go` accepts release receipts from `tmt-ninja/tmt`, the previous
+  `pj-tmt/tmt` and the read-only historical `wkh237/tmt`. PR receipts accept
+  only the first two. New receipts use `tmt-ninja/tmt`. Use the release adapter's
+  repository constant for fetch URLs and messages. Keep prerelease flag support
+  aligned with `native-release-policy.mjs`.
 - Receipts anchor to the installation prefix and current executable, not `ConfigPaths.global_dir`.
   Failed validation or cancellation keeps the previous release and receipt; a post-activation
   skill failure reports partial completion, not an atomic transaction.
-- `Product::post_upgrade_check` declares Remote's post-replacement lifecycle step. The CLI
+- `go/internal/adapters/install/extension_remote_status.go` handles Remote's
+  post-replacement lifecycle check. The CLI
   captures one read-only running observation through the verified existing executable before
   replacement and passes it through success/partial failure. Only an actual replacement of a
   previously observed running Remote calls the captured replacement's `restart --json --no-open`,

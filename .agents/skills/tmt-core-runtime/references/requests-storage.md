@@ -192,14 +192,15 @@ and keeps the `x show` pointer otherwise.
   `waiting_for_person` until a final makes it `answered`; stale holds and activity grant
   nothing. Legacy person references remain in history but checklist reads, claims and
   reoffers expose no items for delivery.
-- A message's state (`request::delivery::delivery_view`, pure) is derived at read time inside the
-  history, exchange, incoming and inbox read transactions from rows only: `storage/requests/delivery.rs::facts` reads the attempt's
+- `core.ProjectDelivery` in `go/internal/core/delivery.go` derives message state from
+  `DeliveryFacts` at read time. Within each history, exchange, incoming or inbox
+  snapshot, `go/internal/adapters/storage/request_delivery.go` reads the attempt's
   route and status, the wake state (an identified recipient's request stays `queued`; its paste is the
   wake), the `focus_items`/`focus_checklists` hold, `focus_policies.max_hold_ms` plus the oldest held
   arrival (the latest send time; read only for a message still held, by two index lookups that never
   scan the delivered backlog), the driver activity of the exact bound session and process (a
-  stored event, no host call), and what came back (`ReturnedAnswer`: a submitted final, or the
-  passthrough capture as `state_at` reads it, so a capture past its window already reads
+  stored event, no host call), and what came back (a submitted final or the
+  passthrough capture evaluated at read time, so a capture past its window already reads
   `no_answer`). A returned answer outranks every other fact: `answered` is terminal, and an ended capture
   without an answer is `unconfirmed`, never `working` (#4910). `working` of an inbox request ends with
   the turn that began after its hand-over: `request_turns` (schema 70, `requests::turns`) records that turn's
@@ -463,13 +464,11 @@ this first discovery slice. CLI fixtures suppress automatic browser opens.
   `auto`); the config adapter changes only `theme.base`, preserving opaque keys and token overrides.
   A malformed theme container refuses the write. Token writes remain file-only; `config rm` still
   clears local runtime overrides only.
-- The global `theme` object is presentation: `ConfigFiles::theme` checks only its shape (a wrong
-  one is a `ThemeProblem`, never a configuration error), `config show` reports `themeError` and
-  still succeeds because Ops reads it, and `tmt` configures the process theme once only when
-  stdout or stderr is a terminal and `theme.base` is set. `appearance::parse` rejects `auto`; the
-  shared parser accepts it for `ops.toml`. `tmt-cli-style::theme::background` is pure parsing over
-  injected read and clock functions; the executable owns terminal I/O. Only `go/internal/clistyle` names
-  colors, which the architecture test (`colors`) enforces for every production crate.
+- `go/internal/cli/config.go` validates the global `theme` object as presentation.
+  `config show` reports `themeError` and still succeeds so Ops can read the
+  remaining settings. Global configuration rejects the board-only `auto` base.
+  `go/internal/clistyle` owns color names, theme parsing and resolution. The
+  caller supplies the detected background and owns terminal I/O.
 
 ## Digest checklist delivery
 

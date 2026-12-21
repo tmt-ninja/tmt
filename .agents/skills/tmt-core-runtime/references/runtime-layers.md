@@ -22,18 +22,16 @@ policy refuse or hold during request preparation; canonical jobs share acceptanc
 
 - `go/internal/output` owns typed command results and errors; `go/internal/clistyle`
   owns human presentation and help.
-- `go/internal/home` owns root selection, `go/internal/invoke` owns subprocess
-  discovery and invocation, and `go/internal/sys` owns low-level OS effects.
+- `go/internal/home` owns root selection and `go/internal/sys` owns low-level OS effects.
+- `go/internal/invoke` owns executable discovery, bounded capture, child-only
+  environment overlays and ordered newline exchanges with one owned child.
+  Its only internal production dependency is `go/internal/sys`. Callers own
+  protocol, admission, presentation and browser launch decisions. Extensions
+  use public Core protocols.
 - `go/internal/edsig` is the one strict Ed25519 verifier. It requires canonical,
   non-small-order key and R encodings. Remote pairing and release-index
   authentication use it.
-- Rust extension executables use their own `tmt-invoke` leaf for executable
-  discovery, capture, stdio exchanges, child environment and browser launch.
-  Extensions use public Core protocols.
 - `go/internal/tuicomponents` measures and renders role-based cell grids without terminal I/O.
   `go/internal/tui` paints those grids and owns terminal layout and interaction.
   Applications own acquisition and effects. See the [TUI skill](../../tmt-tui/SKILL.md)
   for the component boundary and Colab parity checks.
-- `tmt-invoke` owns executable discovery, bounded capture and ordered newline exchanges
-  over one owned child, child-only environment overlays and browser launch. Callers own
-  protocols, admission and presentation; it has no TMT dependencies.

@@ -8,11 +8,11 @@ Use the [development skill](../SKILL.md) to apply them.
 ## Style and readability
 
 - Follow the [repository language policy](../../../../AGENTS.md#durable-guidance).
-  Use gofmt for Core, rustfmt for Rust extensions and Herdr, and the nested
+  Use gofmt for the CLI, extensions and Herdr, and the nested
   workspace-pinned Vite+ formatter and strict TypeScript configuration for developer
   tooling and extensions. Preserve each owner's explicit formatter configuration and
   file selection; run checks rather than restyling unrelated files.
-- Go tests use owner-local `*_test.go` files. Rust extensions use snake_case modules and owner-local tests. Node tooling uses
+- Go tests use owner-local `*_test.go` files. Node tooling uses
   kebab-case files, `<module>.test.ts` tests and `.e2e.test.ts` integration scenarios.
 - Use ESM with explicit `.js` extensions for local TypeScript modules and
   `import type` for type-only dependencies. Prefer `node:` for new built-in

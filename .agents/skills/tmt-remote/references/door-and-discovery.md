@@ -13,12 +13,14 @@ and end that same owner. `serve --foreground` keeps terminal ownership; exact ba
 also remains foreground for existing supervisors. Explicit `--background --json` detaches with
 the unchanged protocol descriptor. Direct invocation needs an absolute `TMT_EXECUTABLE` and never
 searches for another core. Stop preserves pairings/grants and cancels pending pairing/held work;
-launcher departure after accepted handoff does not stop it. Limits are named in `src/limits.rs`.
+launcher departure after accepted handoff does not stop it.
 
-`main` owns CLI grammar/dispatch; binary-private `serve` owns mode selection and one composition
-over existing core/state/Control/Approval/events/HTTP owners. The exact native self-exec worker, the
-private handoff (Ready -> Accept -> Accepted, the no-kill cutoff, bounded cleanup and reap, lost
-acknowledgment) and the failure-record writer are the shared `go/internal/adapters/extserve` package; the
+`go/internal/remotecmd` owns CLI dispatch. Its `serve.go` validates the input
+and output limits advertised by Core against the door and operations bounds.
+`go/internal/adapters/remote/door/http.go` bounds connections, headers and bodies.
+The shared `go/internal/adapters/extserve` package owns the native self-exec worker,
+private handoff (Ready -> Accept -> Accepted, the no-kill cutoff, bounded cleanup
+and reap, lost acknowledgment) and failure-record writer. The
 [extension-serve contract](../../../../contracts/extension-serve-v1.md) owns those semantics for
 Remote and Colab, so read it there. Remote supplies the Ready shape
 and validation, its error codes and hints, the limits and the serve-error phase mapping.
