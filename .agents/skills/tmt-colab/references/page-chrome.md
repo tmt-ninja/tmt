@@ -46,14 +46,13 @@ Remote submenu in More; its page header keeps no chip. Either mount shows `△ R
 and a word) in the page's status only while the count cannot be confirmed. No shared header
 API, presence stream, periodic polling or new Remote operation is introduced.
 
-Native pairing/app-unavailable guidance stays static. `chrome.rs` compile-time embeds the same checked
-CSS and Colab host/reader/notice layout styles; `/assets/chrome.css` serves those immutable
-bytes even without an app build. `socket.rs` uses shared static header/notice slots, escapes
-product text, and keeps the parent CSP free of inline style/script exemptions. Guidance
-loads the admitted build's recovery entry only when present; otherwise its details remain
-visible. Neither Cargo nor installed serving runs Node or fetches external assets.
-Signed-in app-unavailable guidance shows a waiting-colored Update needed state and
-asks the person to update Colab to open the page, preserving space/sign-in details and the user command.
+The [Colab build](../../../../go/scripts/build-colab.sh) combines the shared static CSS
+with the Colab header, reader and notice styles. Go embeds the resulting `chrome.css`
+and brand mark alongside the built app. The [asset handler](../../../../go/internal/adapters/colab/serve/assets.go)
+serves the embedded CSS at `/assets/chrome.css` and renders the static recovery shell
+without inline script or style exemptions in the parent CSP. The shell loads the
+admitted app's recovery script only when present. Otherwise the details stay visible.
+Embedding and serving these assets work offline without Node or external fetches.
 
 `router.tsx` retains one active Source, Comments, Chat, Agents, Files, Export, Manage or
 About overlay. Files owns its preview/removal subview locally in `FilesSurface`:
