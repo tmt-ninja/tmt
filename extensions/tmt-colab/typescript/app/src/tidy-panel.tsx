@@ -1,5 +1,5 @@
 import { BrowserAction } from '@tmt/browser-ui/react';
-import { Check, ListChecks } from 'lucide-react';
+import { ListChecks } from 'lucide-react';
 import { useId } from 'react';
 import type { TodoGroup } from './section-view.js';
 import { text } from './strings.js';
@@ -50,16 +50,13 @@ export function TidyTodos({
             {group.todos.length > 0 && (
               <ul>
                 {group.todos.map((todo) => (
+                  // One element a to-do, two when checked (#8486): the mark and its tick are the
+                  // item's own pseudo-elements, and only "Done:" for a reader needs a node.
                   <li key={todo.id} data-checked={todo.checked ? '' : undefined}>
-                    <span className="tidy-mark" aria-hidden="true">
-                      {todo.checked && <Check />}
-                    </span>
-                    <span className="tidy-text">
-                      {todo.checked && (
-                        <span className="tmt-ui-visually-hidden">{text.tidy.done} </span>
-                      )}
-                      {todo.text.trim() || text.tidy.emptyTodo}
-                    </span>
+                    {todo.checked && (
+                      <span className="tmt-ui-visually-hidden">{text.tidy.done} </span>
+                    )}
+                    {todo.text.trim() || text.tidy.emptyTodo}
                   </li>
                 ))}
               </ul>
