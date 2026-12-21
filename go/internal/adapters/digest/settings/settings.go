@@ -127,7 +127,7 @@ func validMode(mode string) *Failure {
 
 func validateCaps(row map[string]any) *Failure {
 	if _, ok := row["lowInterval"]; ok {
-		if n := lowBatch(row); n < 30000 || n > 3600000 {
+		if !core.ValidLowMaxWaitMs(storedLowMaxWait(row)) {
 			return invalid("lowInterval must be between 30s and 1h")
 		}
 	}

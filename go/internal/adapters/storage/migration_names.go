@@ -110,6 +110,7 @@ var migrationNames = [...]string{
 	"remember which provider sessions a usage ledger has sampled",
 	"count settled checklist messages and retain discipline decisions",
 	"adopt Digest priorities, rule revisions and rule events",
+	"store message priority and low maximum wait on orchestration jobs",
 }
 
 const SchemaVersion = len(migrationNames)

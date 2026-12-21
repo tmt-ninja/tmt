@@ -34,10 +34,9 @@ func recordPriority(r records, in core.PrepareRequest, now uint64) error {
 	if p.Priority == "" {
 		return nil
 	}
-	eligible := now
-	if p.Priority == "low" {
-		eligible = now - now%p.LowIntervalMs + p.LowIntervalMs
-	}
+	// Freeze the sender's deadline with the attempt. Other priorities have
+	// zero wait. prepareAttempt already checked the full one-hour horizon.
+	eligible := now + p.LowMaxWaitMs
 	_, err := r.exec("INSERT INTO digest_priorities(request_id,requested,effective,eligible_ms) VALUES(?,?,?,?)", in.RequestID, p.Priority, effectivePriority(*p), eligible)
 	return err
 }
@@ -100,7 +99,7 @@ func incomingDigestHold(r records, in core.PrepareRequest, cal digestCalendar, n
 		until = min(until, *resolved.nextChange)
 	}
 	if p.Priority == "low" {
-		until = now - now%p.LowIntervalMs + p.LowIntervalMs
+		until = now + p.LowMaxWaitMs
 	}
 	hold := digestArrival(recipient, now)
 	hold.until, hold.receiving = until, resolved.mode

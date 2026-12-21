@@ -177,6 +177,8 @@ func normalizeDispatchIntent(input core.DispatchInput, retentionDays uint64) (di
 }
 
 type dispatchIntent struct {
+	priority      string
+	lowMaxWaitMs  *uint64
 	remoteDevice  string
 	operationID   core.DispatchOperationID
 	recipients    []core.IdentityID
@@ -356,7 +358,13 @@ func dispatchDigest(in dispatchIntent) (string, error) {
 		KeepReply    bool                     `json:"keepReply,omitzero"`
 		RemoteDevice string                   `json:"remoteDevice,omitempty"`
 		Originator   *originator              `json:"originator,omitempty"`
+		Priority     string                   `json:"priority,omitempty"`
+		LowMaxWaitMs *uint64                  `json:"lowMaxWaitMs,omitzero"`
 	}{OperationID: in.operationID, RemoteDevice: in.remoteDevice, RecipientIDs: in.recipients, Message: in.message, Parent: in.parent, KeepReply: in.keepReply}
+	if in.priority != "normal" {
+		wire.Priority = in.priority
+	}
+	wire.LowMaxWaitMs = in.lowMaxWaitMs
 	if in.mode == core.RequestDeliveryPassthrough {
 		wire.Mode = in.mode
 	}
@@ -415,6 +423,18 @@ func composeDispatchRecipient(r records, intent dispatchIntent, recipient core.I
 		Route: core.RequestRoute{Kind: core.RequestRouteInbox, Recipient: &recipient}, Recipient: &recipient,
 		Message: intent.message, ExpiresAtMs: expires, RetentionDays: intent.retentionDays,
 		DeliveryPolicy: &core.RequestDeliveryPolicy{RemoteDevice: intent.remoteDevice, Automatic: true, Kind: core.DigestKindFyi, Mode: mode},
+	}
+	if intent.priority != "" {
+		in.DeliveryPolicy.Priority = intent.priority
+		if intent.lowMaxWaitMs != nil {
+			in.DeliveryPolicy.LowMaxWaitMs = *intent.lowMaxWaitMs
+		}
+		if err := validatePrepared(in, true); err != nil {
+			return core.DispatchItem{}, err
+		}
+		if err := admitPriority(r, in.DeliveryPolicy, in.Originator.IdentityID, now); err != nil {
+			return core.DispatchItem{}, err
+		}
 	}
 	if isPassthroughInput(in) {
 		if err := admitPassthroughInput(r, in); err != nil {

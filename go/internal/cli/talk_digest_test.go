@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -200,10 +201,42 @@ func TestUnboundTalkPersistsDigestHoldAndUrgentBypass(t *testing.T) {
 	if err != nil || len(view) != 1 || view[0].HeldCount != 1 {
 		t.Fatalf("durable Digest hold: %+v, %v", view, err)
 	}
-	low := talk("--priority", "low", "--kind", "fyi", "--json")
-	if !low.Digest || low.Priority != "low" || low.DigestUntilMs == nil || *low.DigestUntilMs%600000 != 0 {
-		t.Fatalf("low notice: %+v", low)
+	normal := talk("--priority", "normal")
+	if normal.Priority != "normal" || normal.DigestUntilMs == nil || *normal.DigestUntilMs != policy.UntilMs {
+		t.Fatalf("normal: %+v", normal)
 	}
+	checkLow := func(want uint64, kind core.RequestKind, args ...string) {
+		t.Helper()
+		low := talk(append([]string{"--priority", "low"}, args...)...)
+		if !low.Digest || low.Priority != "low" || low.DigestUntilMs == nil || low.LowMaxWaitMs != want {
+			t.Fatalf("low: %+v", low)
+		}
+		if err := store.Read(t.Context(), func(tx ports.StoreTx) error {
+			attempt, err := tx.Requests().FindByID(low.RequestID)
+			if err != nil || attempt == nil || attempt.Kind != kind || attempt.WaitActive || *low.DigestUntilMs != attempt.PreparedAtMs+want {
+				t.Fatalf("stored %s: %+v, %v", low.RequestID, attempt, err)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		wire, err := low.MarshalJSON()
+		var got struct{ LowMaxWaitMs uint64 }
+		if err != nil || json.Unmarshal(wire, &got) != nil || got.LowMaxWaitMs != want {
+			t.Fatalf("low JSON: %s, %v", wire, err)
+		}
+		var human bytes.Buffer
+		if err := low.Human(&human); err != nil || bytes.Contains(human.Bytes(), []byte("No reply requested")) != (kind == core.RequestKindAnnouncement) {
+			t.Fatalf("human output: %q, %v", human.String(), err)
+		}
+	}
+	checkLow(3_600_000, core.RequestKindRequest, "--timeout", "10")
+	if err := os.WriteFile(filepath.Join(root.Dir, "digest.toml"), []byte("lowInterval='2m'\n[members."+string(member.ID)+"]\nmode='auto'\nlowInterval='90s'\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	checkLow(90_000, core.RequestKindRequest, "--kind", "review", "--detach")
+	checkLow(30_000, core.RequestKindRequest, "--max-wait", "30s")
+	checkLow(3_600_000, core.RequestKindAnnouncement, "--no-reply", "--max-wait", "60m")
 	for range 2 {
 		grant := talk("--priority", "urgent", "--detach")
 		if grant.Priority != "urgent" || grant.Digest {
@@ -217,6 +250,36 @@ func TestUnboundTalkPersistsDigestHoldAndUrgentBypass(t *testing.T) {
 	}
 }
 
+func TestTalkLowMaxWaitAndHelp(t *testing.T) {
+	var help bytes.Buffer
+	if err := renderHelp(&help, []string{"talk"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{"--priority", "--max-wait", "next turn", "60m", "--no-reply"} {
+		if !bytes.Contains(help.Bytes(), []byte(text)) {
+			t.Errorf("missing %q in talk help", text)
+		}
+	}
+	for _, priority := range []string{"", "normal", "urgent"} {
+		args := []string{"talk", "worker", "message", "--max-wait", "1m"}
+		if priority != "" {
+			args = append(args, "--priority", priority)
+		}
+		if _, failure := parse(args); failure == nil {
+			t.Errorf("accepted %v", args)
+		}
+	}
+	for _, wait := range []string{"29999ms", "3600001ms", "0", "30.0001s", "later"} {
+		inv, failure := parse([]string{"talk", "worker", "message", "--priority", "low", "--max-wait", wait})
+		if failure != nil {
+			t.Fatal(failure)
+		}
+		if _, failure := prepareTalk(home.Root{Dir: t.TempDir()}, inv); failure == nil || failure.Code != "USAGE_ERROR" {
+			t.Errorf("invalid max wait %q: %v", wait, failure)
+		}
+	}
+}
+
 func TestTalkPriorityGrammar(t *testing.T) {
 	for _, p := range []string{"urgent", "normal", "low"} {
 		inv, fail := parse([]string{"talk", "worker", "hello", "--priority", p, "--kind", "review", "--json"})
@@ -224,7 +287,7 @@ func TestTalkPriorityGrammar(t *testing.T) {
 			t.Fatalf("%s: %v", p, fail)
 		}
 	}
-	for _, args := range [][]string{{"talk", "worker", "hello", "--priority", "high"}, {"talk", "worker", "hello", "--urgent", "--priority", "low"}, {"talk", "worker", "hello", "--priority", "low", "--timeout", "10"}} {
+	for _, args := range [][]string{{"talk", "worker", "hello", "--priority", "high"}, {"talk", "worker", "hello", "--urgent", "--priority", "low"}, {"talk", "worker", "hello", "--no-reply", "--priority", "low", "--timeout", "10"}} {
 		if _, fail := parse(args); fail == nil {
 			t.Fatalf("accepted %v", args)
 		}

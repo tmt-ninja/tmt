@@ -59,13 +59,27 @@ type OrchJobWrite struct {
 	Definition *OrchJobDefinition
 }
 
+// Jobs may omit the low wait. The message freezes the recipient default at dispatch.
+func ValidJobPriority(priority string, wait *uint64) bool {
+	switch priority {
+	case "", "normal", "urgent":
+		return wait == nil
+	case "low":
+		return wait == nil || ValidLowMaxWaitMs(*wait)
+	default:
+		return false
+	}
+}
+
 type OrchJobDefinition struct {
-	OwnerID  *IdentityID
-	RoomID   *RoomID
-	Title    *string
-	Message  string
-	Schedule OrchJobSchedule
-	Pause    *OrchJobPause
+	Priority     string
+	LowMaxWaitMs *uint64
+	OwnerID      *IdentityID
+	RoomID       *RoomID
+	Title        *string
+	Message      string
+	Schedule     OrchJobSchedule
+	Pause        *OrchJobPause
 }
 
 type OrchJobWriteResult struct {
@@ -75,6 +89,8 @@ type OrchJobWriteResult struct {
 }
 
 type OrchJob struct {
+	Priority       string
+	LowMaxWaitMs   *uint64
 	ID             string
 	Number         uint64
 	Revision       uint64

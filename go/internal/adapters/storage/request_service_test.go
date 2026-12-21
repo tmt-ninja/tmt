@@ -43,6 +43,41 @@ func inboxRequest(id core.RequestID) core.PrepareRequest {
 	}
 }
 
+func TestLowRequestRetainsDeadlineAndReply(t *testing.T) {
+	parallelStorageFixture(t)
+	ctx := t.Context()
+	store := holdStorageFixture(t)
+	service := NewRequestService(store, &requestClock{ms: 21_000})
+	in := optIntoRequestHold(holdRequest())
+	in.DeliveryPolicy.Priority = "low"
+	for _, invalid := range []uint64{0, 29_999, 3_600_001} {
+		in.DeliveryPolicy.LowMaxWaitMs = invalid
+		if _, err := service.Enqueue(ctx, in); err == nil {
+			t.Fatalf("accepted invalid wait %d", invalid)
+		}
+	}
+	in.DeliveryPolicy.LowMaxWaitMs = 30_001
+	for _, priority := range []string{"", "normal", "urgent"} {
+		in.DeliveryPolicy.Priority = priority
+		if _, err := service.Enqueue(ctx, in); err == nil {
+			t.Fatalf("accepted wait with priority %q", priority)
+		}
+	}
+	in.DeliveryPolicy.Priority = "low"
+	p, err := service.Enqueue(ctx, in)
+	if err != nil || p.Receipt == "" || p.DigestUntilMs == nil || *p.DigestUntilMs != 51_001 {
+		t.Fatalf("low preparation: %+v, %v", p, err)
+	}
+	var deadline uint64
+	if err := store.db.QueryRowContext(ctx, "SELECT eligible_ms FROM digest_priorities WHERE request_id=? AND effective='low'", in.RequestID).Scan(&deadline); err != nil || deadline != 51_001 {
+		t.Fatalf("stored deadline %d, %v", deadline, err)
+	}
+	reply, err := service.SubmitResponse(ctx, core.SubmitResponse{RequestID: in.RequestID, Receipt: p.Receipt, Body: "checked"})
+	if err != nil || reply.Body != "checked" {
+		t.Fatalf("reply: %+v, %v", reply, err)
+	}
+}
+
 func paneRequest(id core.RequestID) core.PrepareRequest {
 	in := inboxRequest(id)
 	in.Route = core.RequestRoute{Kind: core.RequestRoutePane, Pane: &core.RequestEndpoint{

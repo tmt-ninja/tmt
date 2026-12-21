@@ -92,14 +92,23 @@ func (m RequestDeliveryMode) Valid() bool {
 	return m == RequestDeliveryRequest || m == RequestDeliveryPassthrough
 }
 
+const (
+	maxLowWaitMs        = 3_600_000
+	DefaultLowMaxWaitMs = maxLowWaitMs
+)
+
+func ValidLowMaxWaitMs(ms uint64) bool {
+	return ms >= 30_000 && ms <= maxLowWaitMs
+}
+
 type RequestDeliveryPolicy struct {
-	RemoteDevice  string `json:"-"`
-	Priority      string
-	LowIntervalMs uint64
-	Urgent        bool
-	Kind          DigestKind
-	Automatic     bool
-	Mode          RequestDeliveryMode
+	RemoteDevice string `json:"-"`
+	Priority     string
+	LowMaxWaitMs uint64
+	Urgent       bool
+	Kind         DigestKind
+	Automatic    bool
+	Mode         RequestDeliveryMode
 }
 
 type PrepareRequest struct {

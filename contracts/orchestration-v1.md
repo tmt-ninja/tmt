@@ -421,6 +421,11 @@ Job mutations are `job.add` with `candidate`, `job.set` with `jobId`, `revision`
 and `candidate`, `job.pause` with `jobId`, `revision` and the display attribution
 `by`, and `job.resume` / `job.rm` with `jobId` and `revision`. A candidate contains
 `ownerIdentityId`, nullable `squadRoomId` and `title`, exact `message`, and `schedule`.
+The candidate also accepts `priority` (`urgent`, `normal` or `low`, default
+`normal`) and optional `lowMaxWaitMs` (integer milliseconds for low only).
+Both fields are siblings of `schedule`. Job rows and definitions expose the
+stored priority and omit an unset wait. Existing jobs read as normal.
+`job.set` replaces the candidate, so editors retain labels they did not change.
 The message retains the canonical 1 MiB text bound; JSON escaping fits the API's
 existing input bound. Plan mutations keep their smaller document bound.
 A null owner creates a paused definition; reassignment does not clear a manual
@@ -443,7 +448,11 @@ retirement consumers still compare the current owner before acting on a referenc
 
 `orchestration.job.run` takes `jobId`, exact definition `revision`, and the
 observed `slotMs`, each within the safe integer bounds. It loads the stored exact
-message and owner; callers cannot substitute them. The envelope names an
+message, owner and priority labels. Callers cannot substitute them.
+Dispatch passes the labels to the replyable request. [Talk priority](request-response-v1.md#talk-priority)
+owns bounds, defaults, admission and delivery. An omitted low wait resolves
+when the message is prepared. Replay preserves the original deadline.
+The envelope names an
 originator identity or `originator:"anonymous"`; the scheduler uses anonymous.
 A scheduled slot must be produced by the stored calendar within the preceding
 five-minute observation window, or equal the job's recorded held slot. Other

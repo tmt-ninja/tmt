@@ -97,7 +97,7 @@ func TestOpenCurrentSchema(t *testing.T) {
 		{"PRAGMA synchronous", "1"},
 		{"PRAGMA busy_timeout", "5000"},
 		{"PRAGMA journal_size_limit", "4194304"},
-		{"SELECT COUNT(*) FROM _migrations", "108"},
+		{"SELECT COUNT(*) FROM _migrations", "109"},
 		{"SELECT name FROM _migrations WHERE version = 101", "mark confirmation-only replies quiet"},
 		{"SELECT name FROM _migrations WHERE version = 102", "record capture-only replies by their typed text"},
 		{"SELECT name FROM _migrations WHERE version = 103", "hold lines agents ask to type into another member's terminal"},
@@ -106,6 +106,7 @@ func TestOpenCurrentSchema(t *testing.T) {
 		{"SELECT name FROM _migrations WHERE version = 106", "remember which provider sessions a usage ledger has sampled"},
 		{"SELECT name FROM _migrations WHERE version = 107", "count settled checklist messages and retain discipline decisions"},
 		{"SELECT name FROM _migrations WHERE version = 108", "adopt Digest priorities, rule revisions and rule events"},
+		{"SELECT name FROM _migrations WHERE version = 109", "store message priority and low maximum wait on orchestration jobs"},
 		{"SELECT COUNT(*) FROM pragma_foreign_key_check", "0"},
 	} {
 		var got string
@@ -153,7 +154,7 @@ func previousSchemaRoot(t *testing.T) home.Root {
 	root := testRoot(t)
 	// Migrations also create a hook queue. Snapshot just the old Core DB
 	// into a clean root so strict opener tests can detect provisioning.
-	conn := predecessor(t, 107)
+	conn := predecessor(t, 108)
 	if err := secureDirectory(root.Dir); err != nil {
 		t.Fatal(err)
 	}
@@ -164,6 +165,38 @@ func previousSchemaRoot(t *testing.T) home.Root {
 		t.Fatal(err)
 	}
 	return root
+}
+
+func TestJobPriorityMigration(t *testing.T) {
+	ctx := t.Context()
+	conn := predecessor(t, 108)
+	execMigrationTest(t, conn, `INSERT INTO orchestration_jobs(id,revision,message,schedule,pause_by,pause_ms)
+		VALUES('legacy',3,'check','{}','person',1)`)
+	if err := migrateThrough(ctx, conn, 109); err != nil {
+		t.Fatal(err)
+	}
+	var priority string
+	var wait *uint64
+	if err := conn.QueryRowContext(ctx, "SELECT priority,low_max_wait_ms FROM orchestration_jobs WHERE id='legacy' AND revision=3 AND message='check'").Scan(&priority, &wait); err != nil || priority != "normal" || wait != nil {
+		t.Fatalf("legacy job %q %v: %v", priority, wait, err)
+	}
+	cursor := func() int64 {
+		var n int64
+		if err := conn.QueryRowContext(ctx, "SELECT value FROM change_cursor WHERE id=1").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	before := cursor()
+	execMigrationTest(t, conn, "UPDATE orchestration_jobs SET priority='low'")
+	execMigrationTest(t, conn, "UPDATE orchestration_jobs SET low_max_wait_ms=30000")
+	execMigrationTest(t, conn, "UPDATE orchestration_jobs SET low_max_wait_ms=30000")
+	if got := cursor(); got != before+2 {
+		t.Fatalf("cursor advanced by %d", got-before)
+	}
+	if _, err := conn.ExecContext(ctx, "UPDATE orchestration_jobs SET priority='normal'"); err == nil {
+		t.Fatal("normal job accepted a low max wait")
+	}
 }
 
 func TestDisciplineMigration(t *testing.T) {
@@ -263,7 +296,7 @@ func TestDigestMigrationFrom103(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if version, err := s.SchemaVersion(ctx); err != nil || version != 108 {
+				if version, err := s.SchemaVersion(ctx); err != nil || version != uint64(SchemaVersion) {
 					t.Fatal(version, err)
 				}
 				if err := s.transact(ctx, true, func(r records) error { _, err := digestTables(r, true); return err }); err != nil {
@@ -366,7 +399,7 @@ func TestDigestMigrationRejectsIncompatibleStore(t *testing.T) {
 	}
 }
 
-func TestHookFlusherRequiresSchema108(t *testing.T) {
+func TestHookFlusherRequiresCurrentSchema(t *testing.T) {
 	parallelStorageFixture(t)
 	ctx := t.Context()
 	root := testRoot(t)
@@ -385,7 +418,7 @@ func TestHookFlusherRequiresSchema108(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if flusher, err := OpenHookFlusher(ctx, root); flusher != nil || err == nil || !strings.Contains(err.Error(), "requires schema version 108, found 107") {
+	if flusher, err := OpenHookFlusher(ctx, root); flusher != nil || err == nil || !strings.Contains(err.Error(), "requires schema version 109, found 108") {
 		if flusher != nil {
 			_ = flusher.Close()
 		}

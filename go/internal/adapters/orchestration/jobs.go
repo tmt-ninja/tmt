@@ -74,6 +74,8 @@ type JobDetailView struct {
 }
 
 type JobRow struct {
+	Priority       string                                     `json:"priority"`
+	LowMaxWaitMs   *uint64                                    `json:"lowMaxWaitMs,omitzero"`
 	JobID          string                                     `json:"jobId"`
 	DisplayID      string                                     `json:"displayId"`
 	Revision       uint64                                     `json:"revision"`
@@ -114,12 +116,8 @@ type jobSlot struct {
 }
 
 type jobDefinition struct {
-	OwnerID  *core.IdentityID `json:"ownerIdentityId"`
-	RoomID   *string          `json:"squadRoomId"`
-	Title    *string          `json:"title"`
-	Message  string           `json:"message"`
-	Schedule jobSchedule      `json:"schedule"`
-	Pause    *jobPause        `json:"pause"`
+	JobCandidate
+	Pause *jobPause `json:"pause"`
 }
 
 // Keep null from/on in the matching variant and omit fields from other variants.
@@ -264,8 +262,7 @@ func readJobRows(ctx context.Context, reader ports.OrchReader, query core.OrchJo
 		}
 		if query.FullMessage {
 			row.Definition = &jobDefinition{
-				OwnerID: job.OwnerID, RoomID: job.RoomID, Title: job.Title,
-				Message: *page.FullMessage, Schedule: row.Schedule, Pause: row.ManualPause,
+				JobCandidate: JobCandidateFor(job, *page.FullMessage), Pause: row.ManualPause,
 			}
 		}
 		rows = append(rows, row)
@@ -277,6 +274,7 @@ func jobRow(policy core.OrchPolicySnapshot, job core.OrchJob, runs []core.OrchJo
 	row := JobRow{
 		JobID: job.ID, DisplayID: "j" + strconv.FormatUint(job.Number, 10), Revision: job.Revision,
 		Title: job.Title, MessagePreview: job.MessagePreview, State: "no_owner",
+		Priority: job.Priority, LowMaxWaitMs: job.LowMaxWaitMs,
 		Target: jobTarget{RoomID: job.RoomID}, Schedule: scheduleForJob(job.Schedule),
 		RecentRuns: make([]jobRecentRun, 0, len(runs)),
 	}

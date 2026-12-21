@@ -51,7 +51,8 @@ func (p JobWritePreview) Approval() JobApplyConsent {
 }
 
 func JobCandidateFor(job core.OrchJob, message string) JobCandidate {
-	return JobCandidate{job.OwnerID, (*core.RoomID)(job.RoomID), job.Title, message, scheduleForJob(job.Schedule)}
+	return JobCandidate{OwnerID: job.OwnerID, RoomID: (*core.RoomID)(job.RoomID), Title: job.Title, Message: message,
+		Schedule: scheduleForJob(job.Schedule), Priority: job.Priority, LowMaxWaitMs: job.LowMaxWaitMs}
 }
 
 func jobDocument(job core.OrchJob, message string) *JobWriteDocument {
@@ -171,6 +172,7 @@ func prepareJobWrite(ctx context.Context, store ports.OrchJobWriter, mutation Jo
 		definition = &core.OrchJobDefinition{
 			OwnerID: candidate.OwnerID, RoomID: candidate.RoomID, Title: candidate.Title, Message: candidate.Message,
 			Schedule: candidate.Schedule.coreSchedule(), Pause: pause,
+			Priority: candidate.Priority, LowMaxWaitMs: candidate.LowMaxWaitMs,
 		}
 	}
 	preview.PreviewDigest, err = jobPreviewDigest(preview)

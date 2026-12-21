@@ -207,14 +207,12 @@ Detached success is `{status:"sent",requestId,target,pane,identity?}`, not task
 completion. Completed talk adds the exact `response`, `bodyBytes` and
 `submittedAtMs` to request/target/pane correlation. Preserve that request ID.
 
-Always specify `--priority normal` for ordinary requests, `--priority urgent`
-for a blocker or `--priority low` for a one-way update. Keep purpose separate.
-Use low for routine CI notices, results and acknowledgments. Low has no reply
-obligation and batches on a ten-minute grid by default.
-Add `--no-reply` to an update that needs no answer but should arrive soon. It returns
-at once, carries no receipt and sends no result notice back to you.
-Only three urgent grants per sender fit in a rolling hour. The next request
-uses normal pacing and reports `urgent_limit`. Omission defaults to normal.
+Choose priority by how long the message can wait. Normal is the default.
+Reserve rate-limited urgent delivery for blockers and time-critical requests.
+Use low for routine checks and FYIs. They ride along with another delivery
+or the recipient's next turn, at the latest when their maximum wait expires.
+Low requests can still ask for a reply. Use `--no-reply` only for announcements.
+See `talk --help` for priorities and wait limits.
 
 Digest holds non-owner, non-urgent automatic requests and result notices in a
 single durable checklist. Held talk returns queued immediately with remaining

@@ -164,7 +164,7 @@ func optionalOrchID[T ~string](s *T) bool { return s == nil || core.ValidUUID(st
 
 func orchJobs(r records, q core.OrchJobQuery) ([]core.OrchJob, error) {
 	rows, err := r.query(`SELECT j.id,j.number,j.revision,j.owner_id,
-		CASE WHEN i.retired_at_ms IS NULL THEN i.name END,j.room_id,j.title,substr(j.message,1,256),j.schedule,
+		CASE WHEN i.retired_at_ms IS NULL THEN i.name END,j.room_id,j.title,substr(j.message,1,256),j.schedule,j.priority,j.low_max_wait_ms,
 		j.pause_by,j.pause_ms,j.pending_revision,j.pending_ms,l.room_id,l.cron_id,i.retired_at_ms IS NOT NULL,
 		i.id IS NOT NULL AND i.retired_at_ms IS NULL AND (j.room_id IS NULL OR EXISTS(
 			SELECT 1 FROM office_meeting_rooms room JOIN office_meeting_members m ON room.room_id=m.room_id
@@ -196,13 +196,14 @@ func decodeOrchJob(row scanner) (core.OrchJob, error) {
 	var pauseMs, pendingMs *int64
 	var pendingRevision, legacyID *uint64
 	err := row.Scan(&job.ID, &job.Number, &job.Revision, &job.OwnerID, &job.OwnerName, &job.RoomID, &job.Title,
-		&job.MessagePreview, &schedule, &pauseBy, &pauseMs, &pendingRevision, &pendingMs, &legacyRoom, &legacyID,
+		&job.MessagePreview, &schedule, &job.Priority, &job.LowMaxWaitMs, &pauseBy, &pauseMs, &pendingRevision, &pendingMs, &legacyRoom, &legacyID,
 		&job.OwnerRetired, &job.OwnerAvailable)
 	if err != nil {
 		return job, err
 	}
 	if !core.ValidUUID(job.ID) || !optionalOrchID(job.RoomID) || !optionalOrchID(job.OwnerID) ||
 		!safeTime(job.Number) || !safeTime(job.Revision) ||
+		job.Priority == "" || !core.ValidJobPriority(job.Priority, job.LowMaxWaitMs) ||
 		(pauseBy == nil) != (pauseMs == nil) || (pendingRevision == nil) != (pendingMs == nil) || (legacyRoom == nil) != (legacyID == nil) {
 		return job, errInvalidOrchRow
 	}

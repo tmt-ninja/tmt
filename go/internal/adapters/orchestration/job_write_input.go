@@ -15,11 +15,13 @@ import (
 )
 
 type JobCandidate struct {
-	OwnerID  *core.IdentityID `json:"ownerIdentityId"`
-	RoomID   *core.RoomID     `json:"squadRoomId"`
-	Title    *string          `json:"title"`
-	Message  string           `json:"message"`
-	Schedule jobSchedule      `json:"schedule"`
+	OwnerID      *core.IdentityID `json:"ownerIdentityId"`
+	RoomID       *core.RoomID     `json:"squadRoomId"`
+	Title        *string          `json:"title"`
+	Message      string           `json:"message"`
+	Schedule     jobSchedule      `json:"schedule"`
+	Priority     string           `json:"priority,omitempty"`
+	LowMaxWaitMs *uint64          `json:"lowMaxWaitMs,omitzero"`
 }
 
 func ReadJobCandidateFile(path string, maximum int) (JobCandidate, *core.RequestFailure) {
@@ -36,17 +38,27 @@ func ReadJobCandidateFile(path string, maximum int) (JobCandidate, *core.Request
 
 func DecodeJobCandidate(data []byte) (JobCandidate, bool) {
 	var wire struct {
-		OwnerID  *core.IdentityID `json:"ownerIdentityId"`
-		RoomID   *core.RoomID     `json:"squadRoomId"`
-		Title    *string          `json:"title"`
-		Message  *string          `json:"message"`
-		Schedule jsontext.Value   `json:"schedule"`
+		OwnerID      *core.IdentityID `json:"ownerIdentityId"`
+		RoomID       *core.RoomID     `json:"squadRoomId"`
+		Title        *string          `json:"title"`
+		Message      *string          `json:"message"`
+		Schedule     jsontext.Value   `json:"schedule"`
+		Priority     jsontext.Value   `json:"priority"`
+		LowMaxWaitMs *uint64          `json:"lowMaxWaitMs"`
 	}
 	if !readStrict(data, &wire) || wire.Message == nil {
 		return JobCandidate{}, false
 	}
+	var priority string
+	if len(wire.Priority) != 0 && (!readStrict(wire.Priority, &priority) || priority == "") {
+		return JobCandidate{}, false
+	}
+	if !core.ValidJobPriority(priority, wire.LowMaxWaitMs) {
+		return JobCandidate{}, false
+	}
 	schedule, ok := decodeJobSchedule(wire.Schedule)
-	return JobCandidate{wire.OwnerID, wire.RoomID, wire.Title, *wire.Message, schedule}, ok
+	return JobCandidate{OwnerID: wire.OwnerID, RoomID: wire.RoomID, Title: wire.Title, Message: *wire.Message,
+		Schedule: schedule, Priority: priority, LowMaxWaitMs: wire.LowMaxWaitMs}, ok
 }
 
 func decodeJobSchedule(data jsontext.Value) (jobSchedule, bool) {
@@ -207,7 +219,7 @@ func (m JobMutation) validate() *core.RequestFailure {
 }
 
 func validateJobCandidate(c JobCandidate) *core.RequestFailure {
-	if (c.OwnerID != nil && !canonicalOrchID(string(*c.OwnerID))) ||
+	if !core.ValidJobPriority(c.Priority, c.LowMaxWaitMs) || (c.OwnerID != nil && !canonicalOrchID(string(*c.OwnerID))) ||
 		(c.RoomID != nil && !canonicalOrchID(string(*c.RoomID))) || !validOrchLabel(c.Title, 200) ||
 		strings.TrimSpace(c.Message) == "" || !core.ValidExchangeText(c.Message) || len(c.Schedule.Zone) > 128 {
 		return InvalidJob()

@@ -51,6 +51,7 @@ type talkPlan struct {
 	preamble      string
 	retention     uint64
 	priority      string
+	lowMaxWaitMs  uint64
 	digestKind    core.DigestKind
 	urgent        bool
 	// piRequest is the receipt window reserved for an enrolled Pi
@@ -82,7 +83,14 @@ func prepareTalk(root home.Root, inv invocation) (talkPlan, *output.Failure) {
 	if plan.urgent && !plan.passthrough {
 		plan.priority = "urgent"
 	}
-	plan.noReply = inv.has("no-reply") || plan.priority == "low"
+	if inv.has("max-wait") {
+		ms, ok := digestsettings.DurationMillis(inv.options["max-wait"])
+		if !ok || !core.ValidLowMaxWaitMs(ms) {
+			return plan, talkUsage("--max-wait must be a duration from 30s to 60m.")
+		}
+		plan.lowMaxWaitMs = ms
+	}
+	plan.noReply = inv.has("no-reply")
 	if plan.noReply {
 		plan.detach = true
 		plan.preambleEvery = 0
@@ -173,6 +181,7 @@ func talkConfigFailure() *output.Failure {
 
 type talkReport struct {
 	RequestedPriority, Priority string
+	LowMaxWaitMs                uint64
 	Status                      string                 `json:"status"`
 	RequestID                   core.RequestID         `json:"requestId"`
 	Target                      string                 `json:"target"`
@@ -220,6 +229,9 @@ func (r talkReport) MarshalJSON() ([]byte, error) {
 	document.put("target", r.Target)
 	setText("requestedPriority", r.RequestedPriority)
 	setText("priority", r.Priority)
+	if r.LowMaxWaitMs != 0 {
+		document.put("lowMaxWaitMs", r.LowMaxWaitMs)
+	}
 	if r.RequestedPriority == "urgent" && r.Priority == "normal" {
 		setText("reason", "urgent_limit")
 	}
@@ -273,9 +285,15 @@ func (r talkReport) ExitStatus() int            { return 0 }
 func (r talkReport) Human(w io.Writer) error {
 	target := r.Target
 	term := outputTerminal(w)
-	if r.Priority == "low" {
-		_, err := fmt.Fprintf(w, "Queued announcement %s for %s. No reply requested.\n", r.RequestID, clistyle.Escape(target))
-		return err
+	if r.Priority == "low" && r.Status == "queued" {
+		if r.noReply {
+			_, err := fmt.Fprintf(w, "Queued announcement %s for %s. No reply requested.\n", r.RequestID, clistyle.Escape(target))
+			return err
+		}
+		if _, err := fmt.Fprintf(w, "Queued low-priority request %s for %s.\n", r.RequestID, clistyle.Escape(target)); err != nil {
+			return err
+		}
+		return clistyle.WriteHint(w, term, fmt.Sprintf("retrieve it later with "+flavor.Binary+" result %s", r.RequestID))
 	}
 	if r.noReply && r.DigestUntilMs == nil && !r.boundOffline && r.DeliveryState != "uncertain" && r.Status != "held" {
 		verb, preposition := "Queued", "for"
@@ -643,11 +661,17 @@ func (app application) talkWithInterrupt(ctx, interrupt context.Context, plan ta
 			if recipient == nil {
 				return talkUsage("Low priority needs an identity inbox.")
 			}
-			cfg, fail := digestsettings.LoadForTick(filepath.Join(plan.root.Dir, "digest.toml"))
-			if fail != nil {
-				return talkConfigFailure()
+			// Both a Digest hold and inbox-only delivery return immediately.
+			// Keep the reply receipt and notifications, without a live waiter.
+			req.Wait = false
+			if plan.lowMaxWaitMs == 0 {
+				cfg, fail := digestsettings.LoadForTick(filepath.Join(plan.root.Dir, "digest.toml"))
+				if fail != nil {
+					return talkConfigFailure()
+				}
+				plan.lowMaxWaitMs = cfg.LowMaxWaitMs(string(recipient.ID))
 			}
-			req.DeliveryPolicy.LowIntervalMs = cfg.LowInterval(string(recipient.ID))
+			req.DeliveryPolicy.LowMaxWaitMs = plan.lowMaxWaitMs
 		}
 	} else if stream, ok := app.requestDiagnostics.(*os.File); ok && !plan.passthrough && plan.warnOverlap && clistyle.DetectInteraction(false, nil, nil, stream).Stderr {
 		_ = clistyle.WriteWarning(app.requestDiagnostics, outputTerminal(app.requestDiagnostics), "No --priority specified. Using normal.", "Use --priority urgent, normal or low.")
@@ -722,7 +746,8 @@ func (app application) talkWithInterrupt(ctx, interrupt context.Context, plan ta
 	app.warnTalkOverlap(plan, prepared)
 	report := talkReport{
 		RequestID: prepared.RequestID, Target: plan.target, RecipientIdentityID: recipient.ID, RequestedPriority: plan.priority, Priority: prepared.Priority, noReply: plan.noReply,
-		Identity: &output.TargetIdentity{Name: string(recipient.Name), CanonicalName: recipient.CanonicalName},
+		LowMaxWaitMs: plan.lowMaxWaitMs,
+		Identity:     &output.TargetIdentity{Name: string(recipient.Name), CanonicalName: recipient.CanonicalName},
 	}
 	if prepared.HeldForPerson {
 		report.Status, report.Notification, report.WaitingFor = "held", "held", "person"

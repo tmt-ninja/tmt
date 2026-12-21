@@ -400,7 +400,7 @@ func TestQuietReplyWaitsForEligibleCompanion(t *testing.T) {
 	low := optIntoRequestHold(holdRequest())
 	low.RequestID, low.AttemptID = noticeTestID, core.AttemptID("a_"+string(noticeTestID))
 	low.Wait, low.Kind = false, core.RequestKindAnnouncement
-	low.DeliveryPolicy.Priority, low.DeliveryPolicy.LowIntervalMs = "low", 600000
+	low.DeliveryPolicy.Priority, low.DeliveryPolicy.LowMaxWaitMs = "low", 600000-uint64(clock.ms)
 	if p, err := service.Enqueue(ctx, low); err != nil || p.DigestUntilMs == nil || *p.DigestUntilMs != 600000 {
 		t.Fatalf("low: %+v %v", p, err)
 	}
