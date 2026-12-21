@@ -68,15 +68,20 @@ func TestDigestRuleHookProcess(t *testing.T) {
 					steps = append(steps, step)
 					return step
 				}
+				var pollingSteps []int
 				const n = 20
 				for i := range n {
 					add(fmt.Sprintf("view-%d", i), "gh run view 123", session)
 					add(fmt.Sprintf("watch-%d", i), "gh run watch 123", session)
+					pollingSteps = append(pollingSteps, len(steps)-1)
 				}
 				add("watch-0", "gh run watch 123", session)
 				add("", "gh pr checks 123 --watch", session)
+				pollingSteps = append(pollingSteps, len(steps)-1)
 				add("", "gh pr checks 123 --watch", session)
+				pollingSteps = append(pollingSteps, len(steps)-1)
 				add("loop", "while true; do gh run view 42 --json status; sleep 10; done", session)
+				pollingSteps = append(pollingSteps, len(steps)-1)
 				add("wrong", "gh run watch 123", "another-session")
 				if provider == "codex" {
 					add("shared", "gh run watch 123", session)["sharedCodex"] = true
@@ -94,6 +99,7 @@ func TestDigestRuleHookProcess(t *testing.T) {
 				on := filepath.Join(w.sandbox, "enable")
 				add("disabled", "gh run watch 123", session)["checkpoint"] = off
 				add("enabled", "gh run watch 123", session)["checkpoint"] = on
+				pollingSteps = append(pollingSteps, len(steps)-1)
 				writer, err := sql.Open("sqlite", w.database)
 				if err != nil {
 					t.Fatal(err)
@@ -195,9 +201,20 @@ func TestDigestRuleHookProcess(t *testing.T) {
 					t.Fatal(err)
 				}
 				defer history.Close()
+				// Contract (extensions/tmt-digest/contracts/digest-v1.md, "Polling observations"):
+				// "A busy store, crash or failed proof can lose an observation without affecting the call."
+				// Every polling callback that completed inside observeRuleHook's 500 ms budget must be recorded;
+				// only callbacks that hit the 500 ms budget may drop an observation.
+				budgeted := 0
+				for _, idx := range pollingSteps {
+					if *results[idx].ElapsedMs >= 500 {
+						budgeted++
+					}
+				}
+				minExpected := len(pollingSteps) - budgeted
 				var total, verified int
-				if err := history.QueryRowContext(w.ctx, `SELECT count(*),sum(driver=? AND matcher='polling' AND decision='would_block' AND rule LIKE '%/poll' AND at_ms>0) FROM polling_events`, provider).Scan(&total, &verified); err != nil || total != n+4 || verified != total {
-					t.Fatalf("polling observations %d verified %d: %v", total, verified, err)
+				if err := history.QueryRowContext(w.ctx, `SELECT count(*),sum(driver=? AND matcher='polling' AND decision='would_block' AND rule LIKE '%/poll' AND at_ms>0) FROM polling_events`, provider).Scan(&total, &verified); err != nil || total < minExpected || total > len(pollingSteps) || verified != total {
+					t.Fatalf("polling observations %d verified %d (want %d..%d, budgeted=%d): %v", total, verified, minExpected, len(pollingSteps), budgeted, err)
 				}
 				for i, samples := range timings {
 					slices.Sort(samples)

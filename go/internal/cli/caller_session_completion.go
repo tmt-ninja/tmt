@@ -9,6 +9,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
@@ -47,10 +48,14 @@ func (app application) completeBinding(ctx context.Context, root home.Root, bind
 		driver  core.DriverName
 		process core.ProcessIncarnation
 	}
+	drivers := make([]core.DriverName, 0, len(callerSessionHarnesses))
+	for _, harness := range callerSessionHarnesses {
+		drivers = append(drivers, harness.name)
+	}
+	replacements, _ := observer.ObserveReplacements(readCtx, current.PriorBinding.PanePID, drivers)
 	var processes []observed
 	for _, harness := range callerSessionHarnesses {
-		replacement, err := observer.ObserveReplacement(readCtx, current.PriorBinding.PanePID, harness.name)
-		if err == nil && replacement.PID != 0 {
+		if replacement := replacements[harness.name]; replacement.PID != 0 {
 			processes = append(processes, observed{harness.name, replacement})
 		}
 	}
@@ -85,17 +90,16 @@ func (app application) readBoundResume(ctx context.Context, root home.Root, bind
 	if store == nil {
 		// Native complete rereads with Storage::context_by_identity
 		// (binding_command/session.rs:28-45), a plain read under no caller
-		// budget. The existing-store open needs a deadline, and a bind's own
-		// context has none, so the reread brings its own bound.
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), callerSessionBudget)
-		defer cancel()
-		opened, err := openExistingHookStore(ctx, root)
+		// budget. OpenExistingCapture bounds only SQLite busy wait without
+		// creating or migrating storage or aborting a slow read at 500 ms.
+		readCtx := context.WithoutCancel(ctx)
+		opened, err := storage.OpenExistingCapture(readCtx, root, callerSessionBudget)
 		if err != nil || opened == nil {
 			return nil
 		}
 		defer opened.Close()
 		store = opened
+		ctx = readCtx
 	}
 	var snapshot *core.ResumeSnapshot
 	_ = store.Read(ctx, func(tx ports.StoreTx) error {

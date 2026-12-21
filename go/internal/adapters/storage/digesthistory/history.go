@@ -205,17 +205,22 @@ func (s *Store) admitCatalog(ctx context.Context) error {
 	if _, err := s.db.ExecContext(ctx, fmt.Sprintf("PRAGMA journal_mode=DELETE; PRAGMA page_size=4096; PRAGMA max_page_count=%d; PRAGMA synchronous=FULL", pageCount)); err != nil {
 		return err
 	}
-	if err := s.write(ctx, func(conn *sql.Conn) error {
-		if err := conn.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+	if version < 3 {
+		if err := s.write(ctx, func(conn *sql.Conn) error {
+			if err := conn.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+				return err
+			}
+			if version < 0 || version > 3 {
+				return invalid("Unsupported history schema")
+			}
+			if version == 3 {
+				return nil
+			}
+			_, err := conn.ExecContext(ctx, schema+timerSchema+pollingSchema+"\nPRAGMA user_version=3")
+			return err
+		}); err != nil {
 			return err
 		}
-		if version < 0 || version > 3 {
-			return invalid("Unsupported history schema")
-		}
-		_, err := conn.ExecContext(ctx, schema+timerSchema+pollingSchema+"\nPRAGMA user_version=3")
-		return err
-	}); err != nil {
-		return err
 	}
 	var maximum int
 	if err := s.db.QueryRowContext(ctx, "PRAGMA max_page_count").Scan(&maximum); err != nil {

@@ -143,6 +143,12 @@ func TestReadAgyPromptContextSkipsSampledAccount(t *testing.T) {
 		remembered.ProviderSession != savedResumeSession {
 		t.Fatalf("Agy caller context = %+v, remembered %+v, error %v", snapshot, remembered, err)
 	}
+	directSnap, directRem, err := store.ReadAgyPromptContext(ctx, binding.EndpointKey(), 10000)
+	if err != nil || directSnap == nil || directSnap.Binding.ID != binding.ID || directSnap.Role == nil || *directSnap.Role != "Reviewer" ||
+		directRem == nil || directRem.Driver != core.DriverAgy || directRem.Mode != core.ResumeRuntimeDefault ||
+		directRem.ProviderSession != savedResumeSession {
+		t.Fatalf("open-store Agy caller context = %+v, remembered %+v, error %v", directSnap, directRem, err)
+	}
 	if after := roomFixtureCursor(t, store); after != before {
 		t.Fatalf("caller context advanced the cursor: %v -> %v", before, after)
 	}

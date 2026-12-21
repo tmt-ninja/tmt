@@ -1237,7 +1237,16 @@ func publishAgyPrompt(ctx context.Context, root home.Root, store ports.Store, ta
 		state.Runtime == nil || *state.Runtime != runtime || state.ProviderSessionID == nil || *state.ProviderSessionID != event.Session {
 		return hookReport{}
 	}
-	snapshot, remembered, err := storage.ReadAgyPromptContext(ctx, root, binding.EndpointKey(), hookNowMs())
+	var snapshot *core.CallerContextSnapshot
+	var remembered *core.ResumeSession
+	var err error
+	if reader, ok := store.(interface {
+		ReadAgyPromptContext(context.Context, core.EndpointKey, uint64) (*core.CallerContextSnapshot, *core.ResumeSession, error)
+	}); ok {
+		snapshot, remembered, err = reader.ReadAgyPromptContext(ctx, binding.EndpointKey(), hookNowMs())
+	} else {
+		snapshot, remembered, err = storage.ReadAgyPromptContext(ctx, root, binding.EndpointKey(), hookNowMs())
+	}
 	if err != nil || snapshot == nil || !reflect.DeepEqual(snapshot.Binding, binding) {
 		return hookReport{}
 	}

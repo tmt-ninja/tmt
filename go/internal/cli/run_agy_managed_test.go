@@ -4539,7 +4539,7 @@ func managedAgyCapturedRoute(t *testing.T, ctx context.Context, db *sql.DB, root
 		}
 		run("", "send-now", string(request), "--identity", "Sender", "--json")
 	}
-	read("captured-request-prompt")
+	promptOutput := read("captured-request-prompt")
 	paste := read("captured-request-paste")
 	if !strings.HasPrefix(paste, message+"\n\n<tmt-request from=") || strings.Contains(paste, "tmt reply") && !strings.Contains(paste, "Do not run tmt reply.") ||
 		!strings.HasSuffix(paste, "Answer in this turn: your final message is recorded as the reply. Do not run tmt reply.</tmt-request>") {
@@ -4553,7 +4553,10 @@ func managedAgyCapturedRoute(t *testing.T, ctx context.Context, db *sql.DB, root
 		if e := db.QueryRowContext(ctx, "SELECT json_array(step,reason,detail) FROM launch_observations").Scan(&diagnostic); e != nil {
 			t.Fatal(e)
 		}
-		t.Fatalf("%s reply capture = %q, %q, %v, %v, diagnostic %s", route, bound, prompt, recordsReply, err, diagnostic)
+		var driverState string
+		_ = db.QueryRowContext(ctx, "SELECT COALESCE(driver_state,'') FROM identity_session_preferences WHERE identity_id=?", worker).Scan(&driverState)
+		t.Fatalf("%s reply capture = %q, %q, %v, %v, diagnostic %s, promptOut %q, driverState %s",
+			route, bound, prompt, recordsReply, err, diagnostic, promptOutput, driverState)
 	}
 	if route == "zero-children" {
 		appData := filepath.Join(private, "agy-home")

@@ -18,30 +18,58 @@ import (
 // be its own independent host. Callers check that the incumbent is gone
 // (native delivery.rs recover) and fence their write.
 func (o Observer) ObserveReplacement(ctx context.Context, panePID uint64, driver core.DriverName) (core.ProcessIncarnation, error) {
-	if panePID == 0 || panePID > math.MaxInt32 || !driver.HasNativeResumeRuntime() {
-		return core.ProcessIncarnation{}, nil
+	found, err := o.ObserveReplacements(ctx, panePID, []core.DriverName{driver})
+	return found[driver], err
+}
+
+// ObserveReplacements evaluates several drivers against one bounded ps
+// snapshot so bind completion does not spawn a full process-table scan per
+// harness inside its 500 ms budget.
+func (o Observer) ObserveReplacements(ctx context.Context, panePID uint64, drivers []core.DriverName) (map[core.DriverName]core.ProcessIncarnation, error) {
+	if panePID == 0 || panePID > math.MaxInt32 {
+		return nil, nil
+	}
+	var eligible []core.DriverName
+	for _, driver := range drivers {
+		if driver.HasNativeResumeRuntime() {
+			eligible = append(eligible, driver)
+		}
+	}
+	if len(eligible) == 0 {
+		return nil, nil
 	}
 	snapshot, err := o.queryPS(ctx, ancestryLimit, "-A", "-o", "pid=,ppid=,comm=")
 	if err != nil || snapshot.ExitCode != 0 || snapshot.Truncated {
-		return core.ProcessIncarnation{}, err
+		return nil, err
 	}
-	pid := uniqueReplacement(parseProcessRows(snapshot.Stdout, false), int(panePID), string(driver))
-	if pid == 0 {
-		return core.ProcessIncarnation{}, nil
-	}
-	candidate, err := o.Observe(ctx, pid)
-	if err != nil || ctx.Err() != nil || candidate.State != Alive || !candidate.Incarnation.Valid() {
-		return core.ProcessIncarnation{}, err
-	}
-	if driver == core.DriverCodex {
-		// Native CodexCaller::observe_host bounds its own read at a fresh 3 s,
-		// whatever the caller's deadline.
-		host, err := o.ObserveCodexDigestHost(context.WithoutCancel(ctx), pid)
-		if err != nil || host.Kind != CodexDigestHostIndependent || host.PID != pid {
-			return core.ProcessIncarnation{}, nil
+	rows := parseProcessRows(snapshot.Stdout, false)
+	var found map[core.DriverName]core.ProcessIncarnation
+	for _, driver := range eligible {
+		pid := uniqueReplacement(rows, int(panePID), string(driver))
+		if pid == 0 {
+			continue
 		}
+		candidate, err := o.Observe(ctx, pid)
+		if err != nil || ctx.Err() != nil || candidate.State != Alive || !candidate.Incarnation.Valid() {
+			if len(eligible) == 1 {
+				return nil, err
+			}
+			continue
+		}
+		if driver == core.DriverCodex {
+			// Native CodexCaller::observe_host bounds its own read at a fresh 3 s,
+			// whatever the caller's deadline.
+			host, err := o.ObserveCodexDigestHost(context.WithoutCancel(ctx), pid)
+			if err != nil || host.Kind != CodexDigestHostIndependent || host.PID != pid {
+				continue
+			}
+		}
+		if found == nil {
+			found = make(map[core.DriverName]core.ProcessIncarnation, 1)
+		}
+		found[driver] = core.ProcessIncarnation{PID: uint64(pid), StartIdentity: candidate.Incarnation.Start}
 	}
-	return core.ProcessIncarnation{PID: uint64(pid), StartIdentity: candidate.Incarnation.Start}, nil
+	return found, nil
 }
 
 // uniqueReplacement is the candidate loop of native observe_replacement: every

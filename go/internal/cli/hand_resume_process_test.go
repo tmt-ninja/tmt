@@ -227,8 +227,10 @@ func (p *providerScenario) handBind(provider, home, command string) {
 		t.Fatal(string(mustRead(t, log)))
 	}
 	bound := jsonObject(t, string(mustRead(t, filepath.Join(home, "bound"))))
-	requireSubset(t, bound, map[string]any{"session.unbound": false})
 	listed := handRow(t, scenarioResult{Stdout: string(mustRead(t, filepath.Join(home, "listed")))})
+	if field(bound, "session.unbound") != false {
+		t.Fatalf("session.unbound = %v, want false in %v (listed: %v)", field(bound, "session.unbound"), bound, listed)
+	}
 	requireSubset(t, listed, map[string]any{"id": bound["id"], "resume.session": session, "session.unbound": false})
 }
 

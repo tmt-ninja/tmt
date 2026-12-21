@@ -134,3 +134,28 @@ func TestObserveReplacementReadsNothingWithoutANativeRuntimeOrPane(t *testing.T)
 		}
 	}
 }
+
+func TestObserveReplacementsUsesSingleSnapshot(t *testing.T) {
+	const snapshot = "1 0 init\n10 1 sh\n20 10 codex\n"
+	var calls []string
+	o := Observer{Process: replacementRunner(t, snapshot, "S", map[int]string{20: "codex --profile work"}, &calls)}
+	got, err := o.ObserveReplacements(t.Context(), 10, []core.DriverName{core.DriverClaude, core.DriverCodex, core.DriverAgy, "pi"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := core.ProcessIncarnation{PID: 20, StartIdentity: replacementStart}
+	if len(got) != 1 || got[core.DriverCodex] != want {
+		t.Fatalf("replacements = %+v, want only codex=%+v", got, want)
+	}
+	snapshots := 0
+	for _, call := range calls {
+		if call == "snapshot" {
+			snapshots++
+		}
+	}
+	// One shared ps snapshot scans all four drivers, plus one snapshot inside
+	// ObserveCodexDigestHost for the matched Codex candidate (2 total vs 5).
+	if snapshots != 2 {
+		t.Fatalf("ObserveReplacements took %d ps snapshots, want 2 (%v)", snapshots, calls)
+	}
+}

@@ -27,48 +27,73 @@ func ReadAgyPromptContext(ctx context.Context, root home.Root, endpoint core.End
 	return readCallerContext(ctx, root, endpoint, nowMs, true)
 }
 
+// ReadAgyPromptContext reads the caller's remembered selection and prompt
+// context on an already-open store, avoiding a separate SQLite open and short
+// read-only busy timeout during a hook callback.
+func (s *Storage) ReadAgyPromptContext(ctx context.Context, endpoint core.EndpointKey, nowMs uint64) (*core.CallerContextSnapshot, *core.ResumeSession, error) {
+	var snapshot *core.CallerContextSnapshot
+	var remembered *core.ResumeSession
+	err := s.transact(ctx, true, func(r records) error {
+		var err error
+		snapshot, remembered, err = readCallerContextRecords(r, endpoint, nowMs, true)
+		return err
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return snapshot, remembered, nil
+}
+
 func readCallerContext(ctx context.Context, root home.Root, endpoint core.EndpointKey, nowMs uint64,
 	includeSelection bool,
 ) (*core.CallerContextSnapshot, *core.ResumeSession, error) {
 	var snapshot *core.CallerContextSnapshot
 	var remembered *core.ResumeSession
 	err := withCurrentReadOnlyDatabase(ctx, root, "caller context", callerContextWaitMs, func(r records) error {
-		bindings, err := scanRows(r, "SELECT "+bindingColumns+activeBindings+
-			" AND b.transport=? AND b.server_id=? AND b.pane_id=? LIMIT 2", readBinding,
-			endpoint.Host, endpoint.ServerID, endpoint.PaneID)
-		if err != nil || len(bindings) != 1 {
-			return err
-		}
-		binding := bindings[0]
-		identity, err := r.Identities().FindByID(binding.IdentityID)
-		if err != nil || identity == nil {
-			return err
-		}
-		next := &core.CallerContextSnapshot{Identity: *identity, Binding: *binding}
-		next.Role, next.RoleTruncated, err = callerContextRole(r, identity.ID)
-		if err != nil {
-			return err
-		}
-		if err := callerContextCounts(r, identity.ID, nowMs, next); err != nil {
-			return err
-		}
-		if err := contextOpen(r, identity.ID, nowMs, next); err != nil {
-			return err
-		}
-		if includeSelection {
-			preferences, err := (bindingRows{r}).readResumeSelection(*identity)
-			if err != nil {
-				return err
-			}
-			remembered = preferences.Selected
-		}
-		snapshot = next
-		return nil
+		var err error
+		snapshot, remembered, err = readCallerContextRecords(r, endpoint, nowMs, includeSelection)
+		return err
 	})
 	if err != nil {
 		return nil, nil, err
 	}
 	return snapshot, remembered, nil
+}
+
+func readCallerContextRecords(r records, endpoint core.EndpointKey, nowMs uint64,
+	includeSelection bool,
+) (*core.CallerContextSnapshot, *core.ResumeSession, error) {
+	bindings, err := scanRows(r, "SELECT "+bindingColumns+activeBindings+
+		" AND b.transport=? AND b.server_id=? AND b.pane_id=? LIMIT 2", readBinding,
+		endpoint.Host, endpoint.ServerID, endpoint.PaneID)
+	if err != nil || len(bindings) != 1 {
+		return nil, nil, err
+	}
+	binding := bindings[0]
+	identity, err := r.Identities().FindByID(binding.IdentityID)
+	if err != nil || identity == nil {
+		return nil, nil, err
+	}
+	next := &core.CallerContextSnapshot{Identity: *identity, Binding: *binding}
+	next.Role, next.RoleTruncated, err = callerContextRole(r, identity.ID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := callerContextCounts(r, identity.ID, nowMs, next); err != nil {
+		return nil, nil, err
+	}
+	if err := contextOpen(r, identity.ID, nowMs, next); err != nil {
+		return nil, nil, err
+	}
+	var remembered *core.ResumeSession
+	if includeSelection {
+		preferences, err := (bindingRows{r}).readResumeSelection(*identity)
+		if err != nil {
+			return nil, nil, err
+		}
+		remembered = preferences.Selected
+	}
+	return next, remembered, nil
 }
 
 func callerContextRole(r records, identity core.IdentityID) (*string, bool, error) {
