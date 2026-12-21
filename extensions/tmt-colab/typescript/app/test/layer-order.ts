@@ -1,3 +1,9 @@
+/** Check the current position without Playwright scrolling the target into view. */
+export function receivesCenterHit(node: Element): boolean {
+  const box = node.getBoundingClientRect();
+  return node.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+}
+
 /**
  * What paints on top where a full-screen viewer's top-right meets the open side panel (#7193):
  * `viewer`, `side panel`, or the tag of whatever else is there. A modal turns pointer events off

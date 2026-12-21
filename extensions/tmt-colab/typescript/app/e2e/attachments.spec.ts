@@ -1,5 +1,6 @@
 import { mkdirSync } from 'node:fs';
 import { expect, test, type Locator } from '@playwright/test';
+import { receivesCenterHit } from '../test/layer-order.js';
 import { text } from '../src/strings.js';
 import {
   fixture,
@@ -459,6 +460,14 @@ for (const surface of ['chat', 'thread'] as const)
         await expect(chips.nth(2)).toContainText(text.attachRefused.capacity);
         expect((await actions(page)).filter((action) => action.startsWith('message:'))).toEqual([]);
         await chips.last().scrollIntoViewIfNeeded();
+        const filename = chips.last().locator('.attachment-name');
+        const reason = chips.last().locator('.attachment-state');
+        await expect(filename).toHaveText('refuse.bin');
+        for (const part of [filename, reason]) {
+          await expect(part).toBeInViewport({ ratio: 0.99 });
+          expect(await part.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+          expect(await part.evaluate(receivesCenterHit)).toBe(true);
+        }
         await shot('chips-refused');
         await panel.getByRole('button', { name: text.attachRemove }).last().click();
         await send(page).click();

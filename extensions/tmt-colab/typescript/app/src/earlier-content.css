@@ -125,10 +125,13 @@
     grid-template-columns: minmax(0, 1fr);
     gap: 16px;
   }
-  .earlier-versions,
+  /* Scrolling the list must not carry the selected text or restore action
+     out of the dialog. Long versions scroll in their own preview. */
+  .earlier-versions {
+    max-height: 25dvh;
+  }
   .earlier-shown {
-    max-height: none;
-    overflow: visible;
+    max-height: 38dvh;
   }
   .earlier-actions {
     flex-wrap: wrap;

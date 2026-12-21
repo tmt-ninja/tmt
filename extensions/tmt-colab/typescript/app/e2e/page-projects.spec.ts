@@ -370,6 +370,18 @@ for (const theme of ['light', 'dark'] as const)
       await expect(labels(page)).toHaveCSS('outline-style', 'solid');
       await page.keyboard.press('Enter');
       await expect(rows(page)).toHaveCount(3);
+      await page.keyboard.press('Escape');
+      await openMoreProjects(page);
+      const items = page.getByRole('menuitemcheckbox');
+      await expect(items).toHaveCount(3);
+      for (const [index, name] of all.entries()) {
+        const item = items.nth(index);
+        await expect(item).toContainText(name);
+        await expect(item).toHaveAttribute('aria-checked', String(index < 2));
+        expect(await item.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+      }
+      const menu = page.getByRole('menu').filter({ has: items.first() }).last();
+      expect(await menu.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
     },
   );
 

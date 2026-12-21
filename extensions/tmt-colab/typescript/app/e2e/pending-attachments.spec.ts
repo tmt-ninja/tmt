@@ -1,3 +1,4 @@
+import { receivesCenterHit } from '../test/layer-order.js';
 import { moreAction } from '../test/page-actions.js';
 import { expect, test } from '@playwright/test';
 import { mount, openChat, attach, send, actions } from '../test/attachment-page.js';
@@ -191,6 +192,44 @@ for (const width of [1440, 390])
       await expect(tray).toHaveCount(0);
       expect(await editorInset()).toEqual(empty);
     });
+
+test('a short phone keeps the draft and Send reachable with two rows of files', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  await mount(page);
+  const { panel, input } = await openChat(page);
+  await input.fill('Notes');
+  await attach(
+    page,
+    Array.from({ length: 4 }, (_, n) => ({
+      name: 'long-local-filename-4-' + n + '.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('Notes'),
+    })),
+  );
+  const row = panel.locator('.attachment-pending-row');
+  await expect(row.locator('li')).toHaveCount(4);
+  await input.focus();
+  await page.setViewportSize({ width: 390, height: 420 });
+  await page.keyboard.press('End');
+  await page.keyboard.type('!');
+  await expect(input).toContainText('Notes!');
+  for (const end of [false, true]) {
+    if (end) {
+      await row.hover();
+      await page.mouse.wheel(0, 800);
+      await expect
+        .poll(() => row.evaluate((node) => node.scrollHeight - node.scrollTop - node.clientHeight))
+        .toBeLessThanOrEqual(1);
+    }
+    for (const target of [input, send(page)]) {
+      await expect(target).toBeInViewport({ ratio: 0.99 });
+      expect(await target.evaluate(receivesCenterHit)).toBe(true);
+    }
+  }
+  expect(await row.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
+});
 
 test('many pending files wrap into rows that scroll inside the tray, never sideways', async ({
   page,

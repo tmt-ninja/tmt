@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { receivesCenterHit } from '../test/layer-order.js';
 import { commentsClose, commentsRegion } from '../test/comments-region.js';
 import { pageAction, showResolvedOn, selectDiscussion } from '../test/page-actions.js';
 import { capturePath } from './captures.js';
@@ -61,6 +62,23 @@ test('own replies notify once; foreign conversations and re-delivery do not noti
   await expect(cards(page)).toHaveCount(0);
   const proof = await run(page, 'proof');
   expect(proof.sends).toEqual([]);
+});
+
+test('a full reply queue leaves all five page tools reachable on a short phone', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 420 });
+  await mount(page);
+  for (const destination of ['Chat', 'Thread', 'Chat', 'Thread', 'Chat'])
+    await run(page, 'arrive', { destination });
+  await expect(cards(page)).toHaveCount(3);
+  await expect(page.locator('.tmt-ui-notification-waiting')).toHaveText('2 more waiting');
+  const tools = page.locator('.tmt-side-rail button:visible');
+  await expect(tools).toHaveCount(5);
+  for (const tool of await tools.all()) expect(await tool.evaluate(receivesCenterHit)).toBe(true);
+  await expect(cards(page)).toHaveCount(3);
+  await open(page, 'Comments');
+  await expect(page.getByRole('tab', { name: 'Comments', selected: true })).toBeVisible();
 });
 
 test('reply cards render inline Markdown at symmetric phone insets', async ({ page }) => {

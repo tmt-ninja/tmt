@@ -1,7 +1,9 @@
 import { expect, test, type Page } from '@playwright/test';
 import { workLanding } from '../test/home-list.js';
 import { expectStableLayout, layoutShift, watchLayout } from '../test/layout-shift.js';
-import { createPage, freePort, run } from './harness/ask.js';
+import { text } from '../src/strings.js';
+import { pageAction } from '../test/page-actions.js';
+import { createPage, freePort, openPage, run } from './harness/ask.js';
 import { pairBrowser, restartColab, startDoor } from './harness/browser.js';
 import { awaitCreation } from './harness/design-system.js';
 import { textEnd } from './harness/structured-page.js';
@@ -69,6 +71,16 @@ test('a structured page keeps the first block still through disconnect and recov
       await editor.press(textEnd);
       await page.keyboard.type(' later');
       await expect(editor).toContainText('later');
+      await editor.press('Home');
+      await editor.press('ArrowRight');
+      await editor.press('Enter');
+      const toast = page.locator('[data-slot="block-toast"]');
+      await expect(toast).toContainText('The page is reconnecting, so that change was not made.');
+      const rail = await page.locator('.tmt-side-rail').boundingBox();
+      await expect(toast).toBeInViewport({ ratio: 0.99 });
+      expect(await toast.evaluate((node) => node.getBoundingClientRect().bottom)).toBeLessThan(
+        rail!.y,
+      );
     });
     await expect(label).toHaveText('Live', { timeout: 15000 });
     await expect
@@ -77,6 +89,76 @@ test('a structured page keeps the first block still through disconnect and recov
     await expectStableLayout(page, 'recovery');
     expect(await canvasTop(page)).toBe(top);
     expect(navigations).toBe(0);
+  });
+});
+
+test('typing at the end of a long paragraph stays above the phone toolbar', async () => {
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const owner = await pairBrowser(world, 'typing');
+    const cli = (...args: string[]) =>
+      JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
+    const doc = cli('page', 'create', '--title', 'Notes', '--structured', '--no-open');
+    const start =
+      'Alpha ' + Array.from({ length: 215 }, (_, n) => 'Section ' + (n + 1) + ' reads.').join(' ');
+    const id = cli('block', 'insert', doc.pageId, '--type', 'paragraph', '--text', start)
+      .blockIds[0];
+    const page = await owner.context.newPage();
+    await page.setViewportSize(phone);
+    await page.goto(new URL(doc.path, door.origin).href);
+    await expect(page.locator('.page-connection .status-label')).toHaveText('Live');
+    const block = page.locator('[data-block-id="' + id + '"]');
+    await block.click();
+    await block.locator('[contenteditable=true]').press(textEnd);
+    const added =
+      ' The new paragraph is going to cover the meetings from this week. Follow up with the team on Friday. Confirm the changes to plans. End of the update.';
+    for (let n = 0; n < added.length; n += 36) {
+      await page.keyboard.type(added.slice(n, n + 36));
+      await expect
+        .poll(() =>
+          page.locator('.tmt-side-rail').evaluate((rail) => {
+            const caret = window.getSelection()!.getRangeAt(0).getBoundingClientRect();
+            return (
+              caret.height > 0 && caret.top > 0 && caret.bottom < rail.getBoundingClientRect().top
+            );
+          }),
+        )
+        .toBe(true);
+    }
+    await expect(block).toHaveText(start + added);
+    await expect.poll(() => cli('block', 'get', doc.pageId, id).block.base).toBe(start + added);
+  });
+});
+
+test('file removal shows the version and extension before confirmation', async () => {
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const owner = await pairBrowser(world, 'files');
+    const doc = createPage(world, 'Attachments', '<p>Review</p>');
+    const page = await openPage(door, owner, doc, (tab) => tab.setViewportSize(phone));
+    await (await pageAction(page, 'Files')).click();
+    const files = page.getByTestId('files-panel');
+    const choice = page.waitForEvent('filechooser');
+    await files.getByLabel(text.filesChoose, { exact: true }).click();
+    const name = 'review' + 'DesktopMockup'.repeat(7) + 'v1.txt';
+    await (
+      await choice
+    ).setFiles({ name, mimeType: 'text/plain', buffer: Buffer.from('Meeting notes') });
+    await files.getByRole('button', { name: text.filesAdd, exact: true }).click();
+    const row = files.getByTestId('file-row');
+    await expect(row).toContainText(name);
+    const remove = row.getByRole('button', { name: text.attachRemove, exact: true });
+    await remove.click();
+    const dialog = page.getByRole('dialog', { name: text.filesRemoveTitle(name), exact: true });
+    await expect(dialog).toBeVisible();
+    for (const size of [phone, desktop]) {
+      await page.setViewportSize(size);
+      expect(await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+      await expect(dialog.getByRole('heading')).toBeInViewport({ ratio: 0.99 });
+    }
+    await dialog.getByRole('button', { name: text.filesCancel, exact: true }).click();
+    await expect(remove).toBeFocused();
+    await expect(row).toContainText(name);
   });
 });
 
