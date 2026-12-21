@@ -256,7 +256,7 @@ for (const [width, theme] of [
         ),
       );
       await page.setViewportSize({ width, height: 900 });
-      await page.evaluate((theme) => (document.documentElement.dataset.theme = theme), theme);
+      await page.emulateMedia({ colorScheme: theme });
       await page.frameLocator('iframe').locator('#quote').click();
       await page.keyboard.press('Shift+@');
       const chat = page.getByTestId('chat-panel');
@@ -275,6 +275,15 @@ for (const [width, theme] of [
       await expect(input).toBeFocused();
       await expect(input).toHaveText('An unsent served draft');
       await expect(input).toHaveAttribute('data-editor-lifetime', 'retained');
+      // System mode has no data-theme attribute. Check the sheet that will be captured.
+      await expect
+        .poll(() =>
+          chat.evaluate((el) => {
+            const sheet = getComputedStyle(el).getPropertyValue('--tmt-ui-surface-sheet').trim();
+            return sheet.replace(/^#([\da-f])([\da-f])([\da-f])$/i, '#$1$1$2$2$3$3');
+          }),
+        )
+        .toBe(theme === 'dark' ? '#23221f' : '#ffffff');
       const capture = process.env.COLAB_CAPTURE_DIR;
       if (capture)
         await page.screenshot({ path: `${capture}/2722-served-chat-${width}-${theme}.png` });

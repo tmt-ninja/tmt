@@ -7221,10 +7221,10 @@ function summaryCards(report, groups) {
 	const doc = report.document;
 	const allowance = report.allowance;
 	const providers = summaryProviders(groups);
-	const unavailable = report.unavailable ?? "No usage observations in this range.";
+	const unavailable = report.unavailable ? "Unavailable" : void 0;
 	const allowanceCard = (view) => {
 		const label = view ? `${view.provider} allowance` : "Allowance";
-		if (!view || !allowance) return tile(label, report.unavailable ?? report.allowanceUnavailable ?? "No weekly allowance observations have been reported.", { numeric: false });
+		if (!view || !allowance) return tile(label, unavailable ?? report.allowanceUnavailable ?? "No weekly allowance observations have been reported.", { numeric: false });
 		const used = Math.round((100 - view.leftPercent) * 10) / 10;
 		const card = tile(label, `${used}% used`);
 		card.dataset.allowanceWindow = view.key;
@@ -7251,7 +7251,7 @@ function summaryCards(report, groups) {
 		totals.cached += seat.cached;
 	}
 	const knownTokens = Boolean(doc?.usage.seats.length);
-	const tokens = tile("Tokens", knownTokens ? `${compactCount(tokensOf(totals))} in ${report.range}` : unavailable, { numeric: knownTokens });
+	const tokens = tile("Tokens", knownTokens ? `${compactCount(tokensOf(totals))} in ${report.range}` : unavailable ?? "No usage observations in this range.", { numeric: knownTokens });
 	const cached = cachedRatio(totals);
 	if (knownTokens && doc) {
 		const seen = coverage(doc);
@@ -7259,7 +7259,7 @@ function summaryCards(report, groups) {
 		if (details.length) tokens.append(el("dd", browserUiClasses.cardMeta, details.join(" · ")));
 	}
 	const flow = doc ? exchange(doc) : null;
-	const conversations = tile("Conversations", flow ? `${flow.total.toLocaleString("en-GB")} in ${report.range}` : report.unavailable ?? "No message observations in this range.", { numeric: Boolean(flow) });
+	const conversations = tile("Conversations", flow ? `${flow.total.toLocaleString("en-GB")} in ${report.range}` : unavailable ?? "No message observations in this range.", { numeric: Boolean(flow) });
 	if (flow) conversations.append(el("dd", browserUiClasses.cardMeta, "Talk and reply between seats"));
 	group.append(allowanceCard(providers[0]), providers[1] ? allowanceCard(providers[1]) : tokens, conversations);
 	return group;
@@ -10332,6 +10332,14 @@ function tmtSettingsPage(shell, source = settingsSource) {
 		for (const node of content) main.removeChild(node);
 		content = sectionContent(section);
 		main.append(...content);
+		if (sections.scrollWidth > sections.clientWidth) {
+			const active = tabs.find(({ id }) => id === section).link;
+			const left = sections.getBoundingClientRect().left + sections.clientLeft;
+			const right = left + sections.clientWidth;
+			const box = active.getBoundingClientRect();
+			if (box.left < left) sections.scrollLeft -= Math.ceil(left - box.left);
+			else if (box.right > right) sections.scrollLeft += Math.ceil(box.right - right);
+		}
 	};
 	window.addEventListener("hashchange", paint, { signal: shell.signal });
 	shell.described((answer) => {

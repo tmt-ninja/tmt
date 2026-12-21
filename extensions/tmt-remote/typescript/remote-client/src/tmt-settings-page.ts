@@ -312,6 +312,17 @@ export function tmtSettingsPage(shell: RemoteShell, source: SettingsSource = set
     for (const node of content) main.removeChild(node);
     content = sectionContent(section);
     main.append(...content);
+    // Reveal the active link in the strip without scrolling the page or moving focus.
+    if (sections.scrollWidth > sections.clientWidth) {
+      const active = tabs.find(({ id }) => id === section)!.link;
+      // The border clips the first pixel on reverse navigation. Measure the
+      // scrollport inside it and round fractional movement toward the hidden edge.
+      const left = sections.getBoundingClientRect().left + sections.clientLeft;
+      const right = left + sections.clientWidth;
+      const box = active.getBoundingClientRect();
+      if (box.left < left) sections.scrollLeft -= Math.ceil(left - box.left);
+      else if (box.right > right) sections.scrollLeft += Math.ceil(box.right - right);
+    }
   };
   window.addEventListener('hashchange', paint, { signal: shell.signal });
   shell.described((answer) => {

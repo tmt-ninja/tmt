@@ -37,6 +37,40 @@ for (const theme of ['light', 'dark'] as const)
       await reviewScreenshot(page, `terminal-send-chat-${theme}-${width}.png`);
     });
 
+for (const state of ['denied', 'expired'] as const)
+  test(`a focused terminal request hands focus to its ${state} outcome (#8503, #8504)`, async ({
+    page,
+  }) => {
+    await page.clock.install();
+    await page.setViewportSize({ width: 390, height: 844 });
+    const { id, chat } = await open(page, true, { minutes: 1 });
+    await run(page, 'seedTerminalSend', { line: 'echo review-two' });
+    await page.clock.fastForward(4100);
+    await expect(card(chat)).toHaveCount(2);
+    await decline(chat).first().focus();
+    if (state === 'denied') await page.keyboard.press('Enter');
+    else await page.clock.fastForward(61000);
+    const outcome = card(chat).first();
+    await expect(outcome).toHaveAttribute('data-state', state);
+    await expect(outcome).toBeFocused();
+    const box = await outcome.boundingBox();
+    const pending = await card(chat).last().boundingBox();
+    expect(box!.x).toBeCloseTo(pending!.x, 0);
+    expect(box!.width).toBeCloseTo(pending!.width, 0);
+    const summary = outcome.locator('.terminal-send-summary');
+    expect(await summary.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    const when = await outcome.locator('.terminal-send-when').boundingBox();
+    const target = await outcome.locator('.terminal-send-target').boundingBox();
+    expect(target!.y + target!.height <= when!.y || target!.x + target!.width <= when!.x).toBe(
+      true,
+    );
+    await page.keyboard.press('Tab');
+    await expect(allow(chat)).toBeFocused();
+    expect((await run(page, 'terminalSendProof')).answers).toEqual(
+      state === 'denied' ? [[id, false]] : [],
+    );
+  });
+
 test('a double press answers once, and the card settles in Chat', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const { id, chat } = await open(page);

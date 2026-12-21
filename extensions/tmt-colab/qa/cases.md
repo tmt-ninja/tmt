@@ -108,7 +108,7 @@ IDs are never reused. A removed case leaves a gap.
 - **Severity:** medium
 - **Steps:**
   1. Open the Design tab and select New design system.
-  2. Enter a name and select Create. Note the time until the dialog closes.
+  2. Enter a long name without spaces and select Create. Note the time until the dialog closes.
   3. Open the Button page of the new system. Note the time until its examples are drawn.
   4. Start another system with the same options and a different name. Interrupt the connection
      during page creation. Reconnect and use Resume or Try again if offered. After reload,
@@ -116,7 +116,8 @@ IDs are never reused. A removed case leaves a gap.
 - **Expected:** The dialog counts the pages while it works and closes within 15 seconds. The Button
   page shows its examples within 3 seconds after it opens, and every page of the system has its
   content. Time the uninterrupted run only. The resumed system has the same pages in the same
-  order, each listed once with its content.
+  order, each listed once with its content. At 390 × 420 the full Resume explanation is visible
+  above the footer. A long unbroken name fits the overview and the Button page.
 
 ## Editing and conversation
 
@@ -308,10 +309,12 @@ IDs are never reused. A removed case leaves a gap.
 - **Steps:**
   1. Open search from Digest with Work pages available. Compare it with search inside Work.
   2. Have a provider add or withdraw results while search is open. Repeat with a custom prompt.
-  3. Move across groups with the keyboard, open a result and return.
+  3. Move across groups with the keyboard, open a result and return. On a short phone screen
+     move to the last match, then keep typing.
 - **Expected:** Navigation, Work and Digest follow their configured order. Unavailable groups
   disappear. The default prompt tracks providers and a custom prompt stays intact. Only one
-  result is active. Page search shows one icon per active page and hints for the keyboard.
+  result is active. The focused query stays visible as the results scroll. Page search shows
+  one icon per active page and hints for the keyboard.
 
 ### QA-021 Read team totals and restore saved project views
 
@@ -367,9 +370,12 @@ IDs are never reused. A removed case leaves a gap.
 - **Severity:** high
 - **Steps:**
   1. In a private test session, compare a waiting request on the owner's and a non-owner's device.
-  2. Decline one request, let another expire and check the result on a second owner device.
+  2. With two requests waiting, focus Decline. Press Enter, then Tab. Repeat with the button
+     focused until expiry. Check the results on a second owner device.
 - **Expected:** Only the owner sees the sender, exact line, destination and remaining time.
   Each request settles once. Expired requests show their outcome without answer buttons.
+  Focus moves to the result and Tab reaches the next request. On a phone the result lines up
+  with the waiting request and its destination stays clear of the timestamp.
 
 ## Devices and open pages
 
@@ -516,11 +522,12 @@ IDs are never reused. A removed case leaves a gap.
 - **Kind:** functional
 - **Severity:** high
 - **Steps:**
-  1. With the page store on, have an agent replace a sentence of a paragraph and delete another block.
+  1. With the page store on, have an agent edit one sentence twice in a minute and delete another block.
   2. Open the paragraph's block menu, choose Earlier text…, look at two versions and put one back. Undo it.
   3. Choose Removed blocks… in the page menu and put the block back. Undo it.
   4. Do step 2 on a phone. Open the page with a Read link.
-- **Expected:** Each version has its time and who replaced it, and what the text does not have now is highlighted.
+- **Expected:** A revision number distinguishes versions with the same time and author.
+  Each version shows the time and who replaced it. Missing text is highlighted.
   Both come back for everyone at once, as one undo step each. The reader has neither entry.
 
 ### QA-037 Type on while a page saves slowly or reconnects
@@ -536,6 +543,7 @@ IDs are never reused. A removed case leaves a gap.
      once and reload. Check the stored paragraph, including the last space.
 - **Expected:** The saved words appear once. Every letter stays on the page after reload. Enter while
   the page reconnects is refused at once with a notice, and the caret stays where the person types.
+  The reconnecting message tells people that their typing is kept, including on a phone.
 
 ### QA-038 Open a page from before November 2026
 

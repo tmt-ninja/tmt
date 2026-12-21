@@ -146,6 +146,8 @@ test('files attached in Chat reach a second paired device, preview and download 
       return size + (size < 126 ? 2 : size <= 65_535 ? 4 : 10) + (masked ? 4 : 0);
     };
     const objectResponses: Response[] = [];
+    let objectBytes = 0;
+    let httpHeaders = 0;
     viewer.context.on('page', (page) =>
       page.on('websocket', (socket) => {
         const reloaded = reloading;
@@ -233,6 +235,7 @@ test('files attached in Chat reach a second paired device, preview and download 
 
     const there = second.getByTestId('chat-panel');
     await expect(there.getByTestId('message-attachment')).toHaveCount(3, { timeout: 30_000 });
+    let checkedResponses = 0;
     for (const reloaded of [false, true]) {
       if (reloaded) {
         reloading = true;
@@ -275,26 +278,26 @@ test('files attached in Chat reach a second paired device, preview and download 
         expect(sha(fs.readFileSync((await saved.path())!))).toBe(sha(file.buffer));
         if (file === picture) await second.keyboard.press('Escape');
       }
-    }
-    // Include late response events in the byte checks, even when download bytes arrived first.
-    const afterDownloads = report();
-    if (!afterDownloads.complete) {
-      console.log(`colab-attachment-reads after downloads ${JSON.stringify(afterDownloads)}`);
-      await expect
-        .poll(() => report().complete, { message: 'one HTTP response per grant' })
-        .toBe(true);
-    }
-    let objectBytes = 0;
-    let httpHeaders = 0;
-    for (const response of objectResponses) {
-      expect(response.status()).toBe(200);
-      const body = await response.body();
-      expect(body.length).toBe(Number(response.headers()['content-length']));
-      expect(response.headers().etag).toBe(`"${sha(body)}"`);
-      objectBytes += body.length;
-      const sizes = await response.request().sizes();
-      expect(sizes.responseBodySize).toBe(body.length);
-      httpHeaders += sizes.requestHeadersSize + sizes.responseHeadersSize;
+      // Chromium can discard response bodies on navigation. Wait for late
+      // response events and verify each round while its document owns the bytes.
+      const afterDownloads = report();
+      if (!afterDownloads.complete) {
+        console.log(`colab-attachment-reads after downloads ${JSON.stringify(afterDownloads)}`);
+        await expect
+          .poll(() => report().complete, { message: 'one HTTP response per grant' })
+          .toBe(true);
+      }
+      for (; checkedResponses < objectResponses.length; checkedResponses++) {
+        const response = objectResponses[checkedResponses];
+        expect(response.status()).toBe(200);
+        const body = await response.body();
+        expect(body.length).toBe(Number(response.headers()['content-length']));
+        expect(response.headers().etag).toBe(`"${sha(body)}"`);
+        objectBytes += body.length;
+        const sizes = await response.request().sizes();
+        expect(sizes.responseBodySize).toBe(body.length);
+        httpHeaders += sizes.requestHeadersSize + sizes.responseHeadersSize;
+      }
     }
     expect(messageMints.size).toBeGreaterThanOrEqual(6);
     expect(mintReplies).toBe(messageMints.size);

@@ -380,13 +380,14 @@ function summaryCards(report: DigestReport, groups: readonly ProviderGroup[]): H
   const doc = report.document;
   const allowance = report.allowance;
   const providers = summaryProviders(groups);
-  const unavailable = report.unavailable ?? 'No usage observations in this range.';
+  // The note above the summary owns the recovery instruction, including its command.
+  const unavailable = report.unavailable ? 'Unavailable' : undefined;
   const allowanceCard = (view?: ProviderView) => {
     const label = view ? `${view.provider} allowance` : 'Allowance';
     if (!view || !allowance)
       return tile(
         label,
-        report.unavailable ??
+        unavailable ??
           report.allowanceUnavailable ??
           'No weekly allowance observations have been reported.',
         { numeric: false },
@@ -422,7 +423,9 @@ function summaryCards(report: DigestReport, groups: readonly ProviderGroup[]): H
   const knownTokens = Boolean(doc?.usage.seats.length);
   const tokens = tile(
     'Tokens',
-    knownTokens ? `${compactCount(tokensOf(totals))} in ${report.range}` : unavailable,
+    knownTokens
+      ? `${compactCount(tokensOf(totals))} in ${report.range}`
+      : (unavailable ?? 'No usage observations in this range.'),
     { numeric: knownTokens },
   );
   const cached = cachedRatio(totals);
@@ -439,7 +442,7 @@ function summaryCards(report: DigestReport, groups: readonly ProviderGroup[]): H
     'Conversations',
     flow
       ? `${flow.total.toLocaleString('en-GB')} in ${report.range}`
-      : (report.unavailable ?? 'No message observations in this range.'),
+      : (unavailable ?? 'No message observations in this range.'),
     { numeric: Boolean(flow) },
   );
   if (flow) conversations.append(el('dd', ui.cardMeta, 'Talk and reply between seats'));

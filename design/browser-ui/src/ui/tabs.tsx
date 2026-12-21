@@ -163,9 +163,12 @@ function TabsBar({
         const box = active.getBoundingClientRect();
         const left = box.left - node.getBoundingClientRect().left + node.scrollLeft;
         const right = left + box.width;
-        if (left < node.scrollLeft) node.scrollLeft = left;
-        else if (right > node.scrollLeft + node.clientWidth)
-          node.scrollLeft = right - node.clientWidth;
+        // Keep the whole selected label out of the 32px edge masks. Scrolling to either
+        // limit clears that mask. Leave room for the tab itself in a narrow strip.
+        const inset = Math.max(0, Math.min(32, (node.clientWidth - box.width) / 2));
+        if (left < node.scrollLeft + inset) node.scrollLeft = left - inset;
+        else if (right > node.scrollLeft + node.clientWidth - inset)
+          node.scrollLeft = right - node.clientWidth + inset;
       }
       measure();
     };

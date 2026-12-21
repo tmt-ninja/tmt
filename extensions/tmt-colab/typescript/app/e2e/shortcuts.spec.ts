@@ -176,6 +176,31 @@ test('side-menu empty and dashboards capture at each width and theme', async ({ 
       });
 });
 
+test('a long shortcut name stays within its button beside Edit and Delete', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mount(page);
+  await closeMenu(page);
+  const name = 'Planning-'.padEnd(80, 'W');
+  const bookmark = page.getByRole('button', { name: 'Save as shortcut', exact: true });
+  const row = page.locator('#list-fixture .page-list-table [data-page-id]').first();
+  await expect(row).toBeVisible();
+  const first = await row.boundingBox();
+  const button = await bookmark.boundingBox();
+  expect(first!.y - (button!.y + button!.height)).toBeGreaterThanOrEqual(8);
+  await bookmark.click();
+  const save = page.getByRole('dialog', { name: 'Save as shortcut' });
+  await save.getByRole('textbox', { name: 'Name' }).fill(name);
+  await save.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(save).toBeHidden();
+  await page.getByRole('button', { name: /^tmt · / }).click();
+  await manageShortcuts(page).click();
+  const item = page
+    .getByRole('dialog', { name: 'Manage shortcuts' })
+    .getByRole('button', { name, exact: true });
+  await expect(item).toBeVisible();
+  expect(await item.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+});
+
 test('shortcut actions live in Manage and the editor returns to its opener', async ({ page }) => {
   await mount(page);
   const opener = page.getByRole('button', { name: 'Save as shortcut', exact: true });

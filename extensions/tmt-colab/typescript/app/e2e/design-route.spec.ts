@@ -1448,6 +1448,31 @@ for (const stage of ['progress', 'stalled'] as const) {
   });
 }
 
+test('a long Design name fits the overview and component workspace on a phone', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page);
+  await newSystem(page);
+  const dialog = page.getByRole('dialog', { name: 'New design system', exact: true });
+  const name = 'InternationalCommerceAccessibilityGuidelines';
+  await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill(name);
+  await dialog.getByRole('textbox', { name: 'Tag prefix', exact: true }).fill('brio');
+  await dialog.getByRole('button', { name: 'Create', exact: true }).click();
+  const fits = async () => {
+    await expect(page.locator('.design-system-title')).toHaveText(name);
+    expect(
+      await page.locator('.design-workspace').evaluate((el) => el.scrollWidth <= el.clientWidth),
+    ).toBe(true);
+  };
+  await fits();
+  await designFrame(page).getByRole('link', { name: 'Button', exact: true }).click();
+  await expect(
+    designFrame(page).getByRole('heading', { name: 'Button', exact: true }),
+  ).toBeVisible();
+  await fits();
+});
+
 test('a refused create offers retry; an unknown outcome offers a status check', async ({
   page,
 }) => {
@@ -1469,6 +1494,7 @@ test('a refused create offers retry; an unknown outcome offers a status check', 
           (entry: any) => entry.title === 'My design system',
         ).length,
     );
+  await page.setViewportSize({ width: 390, height: 420 });
   const beforeUnknown = await roots();
   await page.evaluate(() => {
     (window as any).designFixture.controls.unknownCreate = true;
@@ -1482,6 +1508,7 @@ test('a refused create offers retry; an unknown outcome offers a status check', 
   await expect(dialog.getByRole('button', { name: 'Try again', exact: true })).toHaveCount(0);
   await expect(dialog.getByRole('button', { name: 'Resume', exact: true })).toBeEnabled();
   await expect(dialog.getByRole('button', { name: 'Close', exact: true })).toBeEnabled();
+  await expect(dialog.getByRole('alert')).toBeInViewport({ ratio: 0.99 });
   // The owner made the root before its acknowledgment was lost.
   expect(await roots()).toBe(beforeUnknown + 1);
   await dialog.getByRole('button', { name: 'Close', exact: true }).click();
@@ -1490,6 +1517,9 @@ test('a refused create offers retry; an unknown outcome offers a status check', 
   // Resume sends the same page.new again: it finds that root and finishes it, never a second one.
   await dialog.getByRole('button', { name: 'Resume', exact: true }).click();
   await expect(dialog).toHaveCount(0);
+  // The dialog closes before the resumed overview's renderer has finished loading.
+  await expect(page.locator('.design-system-title')).toHaveText('My design system');
+  await expect(designFrame(page).getByRole('link', { name: 'Button', exact: true })).toBeVisible();
   expect(await roots()).toBe(beforeUnknown + 1);
 });
 

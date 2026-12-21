@@ -20,13 +20,39 @@ const reads = (page: Page) => page.evaluate(() => window.driverSourceReads);
 const capture = async (page: Page, name: string) => {
   if (!process.env.TMT_SETTINGS_CAPTURE_DIR) return;
   await page.evaluate(() => document.fonts.ready);
-  await page.screenshot({ path: join(process.env.TMT_SETTINGS_CAPTURE_DIR, name), fullPage: true });
+  await page.screenshot({
+    path: join(process.env.TMT_SETTINGS_CAPTURE_DIR, name),
+    fullPage: true,
+    animations: 'disabled',
+  });
 };
 
 for (const width of [1440, 390])
   for (const theme of ['light', 'dark'])
     test(`injected driver and hook records at ${width} ${theme}`, async ({ page }) => {
-      await open(page, 'injected', width, theme);
+      await openSettings(page, host, origin, {
+        section: 'general',
+        state: 'injected',
+        width,
+        theme,
+      });
+      // The harness has consumed ?state=injected. Match the served URL so the first
+      // link changes only the hash and does not reload the document under focus.
+      await page.evaluate(() =>
+        history.replaceState(history.state, '', location.pathname + location.hash),
+      );
+      const strip = page.getByRole('navigation', { name: 'TMT settings' });
+      await strip.getByRole('link', { name: 'General', exact: true }).focus();
+      const activate = async (name: string, key: 'Tab' | 'Shift+Tab') => {
+        await page.keyboard.press(key);
+        const link = strip.getByRole('link', { name, exact: true });
+        await expect(link).toBeFocused();
+        await page.keyboard.press('Enter');
+        await expect(link).toHaveAttribute('aria-current', 'page');
+        await expect(link).toBeFocused();
+        await expect(link).toBeInViewport({ ratio: 0.99 });
+      };
+      for (const name of ['Identities', 'Modules', 'Drivers & hooks']) await activate(name, 'Tab');
       await expect(
         page.getByRole('heading', {
           name: 'Drivers & hooks',
@@ -80,6 +106,7 @@ for (const width of [1440, 390])
       else expect(second!.top).toBeGreaterThan(first!.bottom - 1);
       await capture(page, `drivers-injected-${width}-${theme}.png`);
       expect(await reads(page)).toBe(1);
+      for (const name of ['Modules', 'Identities', 'General']) await activate(name, 'Shift+Tab');
     });
 
 test('Copy puts the exact command on the clipboard, and says so when it cannot', async ({

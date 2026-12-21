@@ -853,6 +853,16 @@ test('a page of blocks keeps typing while Colab is stopped, says so, and sends i
     await restartColab(world, door, async () => {
       // The person is told, once to assistive technology, and keeps typing.
       await expect(status).toHaveText('◐Reconnecting… what you type is kept', { timeout: 30_000 });
+      await page.setViewportSize({ width: 390, height: 844 });
+      const phone = page.locator('.colab-topbar-phone-title');
+      await expect(phone).toContainText('Reconnecting… what you type is kept');
+      await expect(phone).toBeInViewport({ ratio: 0.99 });
+      expect(
+        await phone.evaluate(
+          (el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight,
+        ),
+      ).toBe(true);
+      await page.setViewportSize({ width: 1280, height: 800 });
       await expect(page.locator('.connection-announcement')).toHaveText(
         'Reconnecting… what you type is kept',
       );

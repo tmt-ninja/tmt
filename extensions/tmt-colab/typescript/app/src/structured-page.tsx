@@ -1266,6 +1266,20 @@ function movedOver(onHover: ((id: string) => void) | undefined, id: string) {
   };
 }
 
+// The editor keeps focus. Scroll only the active row's menu, rounding the
+// travel outwards because scrollTop snaps to pixels but row bounds can be fractional.
+function revealMenuRow(popup: HTMLElement | null) {
+  const menu = popup?.querySelector<HTMLElement>('[data-slot="block-menu"]');
+  const id = menu?.getAttribute('aria-activedescendant');
+  const row = id && document.getElementById(id);
+  if (!menu || !row || !menu.contains(row)) return;
+  const top = menu.getBoundingClientRect().top + menu.clientTop;
+  const bounds = row.getBoundingClientRect();
+  if (bounds.top < top) menu.scrollTop -= Math.ceil(top - bounds.top);
+  else if (bounds.bottom > top + menu.clientHeight)
+    menu.scrollTop += Math.ceil(bounds.bottom - top - menu.clientHeight);
+}
+
 /** The block menu from the handle's ⋯ or the menu key: the design system's block actions this
  * editor runs. A table is not duplicated here (its rows come with the table step). */
 function ActionsPopover({
@@ -1292,6 +1306,7 @@ function ActionsPopover({
 }) {
   const sheet = typeof matchMedia === 'function' && matchMedia(NARROW).matches;
   const popup = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => revealMenuRow(popup.current), [active, list]);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
   const dismiss = useCallback(() => {
@@ -1563,18 +1578,7 @@ function InsertPopover({
   const sheet = typeof matchMedia === 'function' && matchMedia(NARROW).matches;
   const element = useRef<HTMLDivElement>(null);
   const { side, room } = useMenuSide(element);
-  // aria-activedescendant leaves focus in the editor. Scroll only the list,
-  // so navigating a tall menu never moves the paragraph behind it.
-  useLayoutEffect(() => {
-    const list = element.current?.querySelector<HTMLElement>('[role="listbox"]');
-    const row = list?.querySelector<HTMLElement>('[aria-selected="true"]');
-    if (!list || !row) return;
-    const top = list.getBoundingClientRect().top + list.clientTop;
-    const bounds = row.getBoundingClientRect();
-    if (bounds.top < top) list.scrollTop += bounds.top - top;
-    else if (bounds.bottom > top + list.clientHeight)
-      list.scrollTop += bounds.bottom - top - list.clientHeight;
-  }, [menu.active, menu.entries, side, room]);
+  useLayoutEffect(() => revealMenuRow(element.current), [menu.active, menu.entries, side, room]);
   useEffect(() => {
     if (menu.direct) element.current?.querySelector<HTMLElement>('[role="listbox"]')?.focus();
   }, [menu.direct]);

@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
-import { mount, openChat, attach, send } from '../test/attachment-page.js';
+import { resetAskPage, runAsk } from './ask-fixture.js';
+import { openChat, attach, send } from '../test/attachment-page.js';
 const captures = process.env.COLAB_2554_CAPTURE_DIR;
 for (const width of [1440, 390])
   for (const scheme of ['light', 'dark'] as const)
@@ -26,8 +27,13 @@ for (const width of [1440, 390])
         }),
         'base64',
       );
+      async function mountAttachments() {
+        await resetAskPage(page);
+        await runAsk(page, 'mount', { attachments: true });
+        await expect(page.locator('#ask-page-fixture .status')).toContainText('Live');
+      }
       for (const count of [1, 2, 6, 7]) {
-        await mount(page);
+        await mountAttachments();
         const { panel, input } = await openChat(page);
         await input.fill('Images and files stay aligned with this message.');
         await attach(page, [
@@ -46,7 +52,7 @@ for (const width of [1440, 390])
         await expect(panel.locator('.attachment-thumbnail img')).toHaveCount(count > 6 ? 5 : count);
         const geometry = await panel.locator('.message-attachments').evaluate((node) => {
           const body = node
-            .closest('.conversation-body')!
+            .closest('.tmt-chat-bubble-body')!
             .querySelector('.comment-body')!
             .getBoundingClientRect();
           const thumbnail = node.querySelector('.attachment-thumbnail')!.getBoundingClientRect();
@@ -54,16 +60,26 @@ for (const width of [1440, 390])
           return {
             thumbnail: Math.abs(thumbnail.left - body.left),
             card: Math.abs(card.left - body.left),
+            available: node.getBoundingClientRect().width,
             width: thumbnail.width,
             height: thumbnail.height,
           };
         });
         expect(geometry.thumbnail).toBeLessThanOrEqual(1);
         expect(geometry.card).toBeLessThanOrEqual(1);
-        if (count === 1) {
-          expect(geometry.width).toBeLessThanOrEqual(200);
-          expect(geometry.height).toBeLessThanOrEqual(120);
-        } else expect(Math.abs(geometry.width - geometry.height)).toBeLessThanOrEqual(1);
+        // #5955 gives one image a contained 16:10 frame. Multiple images
+        // share the same available width across two 4:3 columns and a 6px gap.
+        const grid = Math.min(geometry.available, 320);
+        const tile = count === 1 ? grid : (grid - 6) / 2;
+        expect(tile).toBeGreaterThan(0);
+        expect(Math.abs(geometry.width - tile)).toBeLessThanOrEqual(1);
+        expect(
+          Math.abs(geometry.height - tile * (count === 1 ? 10 / 16 : 3 / 4)),
+        ).toBeLessThanOrEqual(1);
+        await expect(panel.locator('.attachment-thumbnail img').first()).toHaveCSS(
+          'object-fit',
+          count === 1 ? 'contain' : 'cover',
+        );
         await page.screenshot({
           path: `${captures}/2554-chat-${count}-mixed-alignment-${width}-${scheme}.png`,
         });
@@ -75,7 +91,7 @@ for (const width of [1440, 390])
           await expect(panel.getByRole('button', { name: 'Show 2 more images' })).toBeFocused();
         }
       }
-      await mount(page);
+      await mountAttachments();
       const quote = page.frameLocator('#ask-page-fixture iframe').locator('#selected');
       await quote.evaluate((node) => {
         const selection = getSelection()!;
@@ -119,13 +135,15 @@ for (const width of [1440, 390])
       const boxes = await thumbnails.evaluateAll((nodes) =>
         nodes.map((node) => node.getBoundingClientRect().toJSON()),
       );
-      expect(boxes[0].left).toBeLessThan(boxes[1].left);
-      expect(boxes[1].left).toBeLessThan(boxes[2].left);
-      expect(Math.abs(boxes[0].top - boxes[2].top)).toBeLessThanOrEqual(1);
-      expect(boxes[3].top).toBeGreaterThan(boxes[0].bottom);
-      for (const box of boxes) {
-        expect(Math.abs(box.width - box.height)).toBeLessThanOrEqual(1);
-        expect(box.width).toBeLessThanOrEqual(200);
+      expect(boxes[1].left - boxes[0].right).toBeCloseTo(6, 0);
+      for (const [index, box] of boxes.entries()) {
+        expect(Math.abs(box.left - boxes[index % 2].left)).toBeLessThanOrEqual(1);
+        expect(Math.abs(box.top - boxes[index - (index % 2)].top)).toBeLessThanOrEqual(1);
+        if (index >= 2) expect(box.top).toBeGreaterThan(boxes[index - 2].bottom);
+        expect(Math.abs(box.width - boxes[0].width)).toBeLessThanOrEqual(1);
+        expect(Math.abs((box.width * 3) / 4 - box.height)).toBeLessThanOrEqual(1);
+        expect(box.width).toBeGreaterThan(0);
+        expect(box.width).toBeLessThanOrEqual(157);
       }
       const alignment = await page
         .locator('.attachment-images')

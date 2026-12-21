@@ -280,10 +280,21 @@ test.beforeAll(async () => {
 });
 test.afterAll(async () => root && rm(root, { recursive: true, force: true }));
 
-async function open(page: Page, query = '', size = { width: 1280, height: 900 }) {
+async function open(
+  page: Page,
+  query = '',
+  size = { width: 1280, height: 900 },
+  readFailed = false,
+) {
   await page.setViewportSize(size);
   await page.route(`${origin}/**`, (route) => {
     const url = new URL(route.request().url());
+    if (readFailed && url.pathname === '/sdk/mount')
+      return route.fulfill({ json: { address: origin } });
+    if (readFailed && url.pathname.startsWith('/x/-/'))
+      return route.fulfill({
+        json: { version: 1, observedAtMs: 1, state: 'unavailable', reason: 'read_failed' },
+      });
     if (url.pathname === '/harness.js')
       return route.fulfill({ contentType: 'text/javascript', body: harness });
     if (url.pathname === '/shell-harness.js')
@@ -1075,14 +1086,40 @@ test('the product source reads the owner reads and, without an owner session, sa
   const summary = page.locator('#digest-summary');
   await expect(summary.locator('dt')).toHaveText(['Allowance', 'Tokens', 'Conversations']);
   await expect(summary.locator('.tmt-ui-status-tile-value')).toHaveText(
-    Array(3).fill(
-      'This browser has no owner session for your machine. Pair it from Remote to see your usage.',
-    ),
+    Array(3).fill('Unavailable'),
   );
   await expect(summary.getByRole('meter')).toHaveCount(0);
   await expect(page.locator('body')).not.toContainText('Sample data');
   expect(errors).toEqual([]);
 });
+
+for (const width of [390, 1440])
+  for (const theme of ['light', 'dark'] as const)
+    test(`one recovery command for unavailable usage at ${width} ${theme}`, async ({ page }) => {
+      await page.emulateMedia({ colorScheme: theme });
+      const errors = await open(page, '?product', { width, height: 900 }, true);
+      for (const range of ['7d', '30d', '24h']) {
+        const tab = page.getByRole('tab', { name: range, exact: true });
+        await tab.click();
+        await expect(tab).toHaveAttribute('aria-selected', 'true');
+        const note = page.locator('#usage-note');
+        await expect(note).toHaveText(
+          'Your machine could not read usage. Run tmt digest usage report in a terminal to see it.',
+        );
+        await expect(page.locator('#digest-summary dd')).toHaveText(Array(3).fill('Unavailable'));
+        expect(
+          (await page.locator('body').innerText()).split('tmt digest usage report'),
+        ).toHaveLength(2);
+        if (process.env.DIGEST_CAPTURE_DIR)
+          await page.screenshot({
+            path: path.join(
+              process.env.DIGEST_CAPTURE_DIR,
+              `digest-unavailable-${width}-${theme}-${range}.png`,
+            ),
+          });
+      }
+      expect(errors).toEqual([]);
+    });
 
 test('the report refreshes once a minute and repaints only when it changed', async ({ page }) => {
   await page.clock.install();

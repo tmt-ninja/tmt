@@ -91,6 +91,21 @@ for (const width of [1440, 390])
       expect((await proof(page)).reads).toBe(1);
     });
 
+test('the query stays in view while the last result scrolls into a short phone dialog', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 420 });
+  await mount(page);
+  await opener(page).click();
+  const query = input(page);
+  await expect(query).toBeFocused();
+  await query.press('End');
+  await expect(options(page).last()).toHaveAttribute('data-active', 'true');
+  await expect(options(page).last()).toBeInViewport({ ratio: 0.95 });
+  await expect(query).toBeInViewport({ ratio: 0.99 });
+  await expect(query).toBeFocused();
+});
+
 test('one active option crosses the group boundaries and a provider item opens its route', async ({
   page,
 }) => {

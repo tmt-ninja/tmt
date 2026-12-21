@@ -124,6 +124,31 @@ test('long filenames remain inside the phone file row and both dialog headers', 
   }
 });
 
+test('same-name files keep the row number in the removal prompt', async ({ page }) => {
+  const panel = await open(page);
+  await page.getByLabel('Choose files to stage', { exact: true }).setInputFiles(
+    [1, 2].map((n) => ({
+      name: 'report.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from(`Meeting ${n} notes.`),
+    })),
+  );
+  await panel.getByRole('button', { name: 'Add to page', exact: true }).click();
+  const rows = panel.getByTestId('file-row');
+  await expect(rows).toHaveCount(2);
+  for (const n of [1, 2]) {
+    const row = rows.nth(n - 1);
+    await expect(row).toContainText(`${n} of 2`);
+    await row.getByRole('button', { name: 'Remove', exact: true }).click();
+    const dialog = page.getByRole('dialog', {
+      name: `Remove ${n} of 2 · report.txt?`,
+      exact: true,
+    });
+    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  }
+  await expect(rows).toHaveCount(2);
+});
+
 test('untrusted confirmation and a descriptor removed while confirming write nothing', async ({
   page,
 }) => {

@@ -1106,7 +1106,7 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
 .management-dialog-body label {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--tmt-ui-space-xs);
   margin: 12px 0;
   color: var(--tmt-ui-color-secondary);
   font: 12px/1.4 var(--tmt-ui-font-body);
@@ -1119,7 +1119,7 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   color: var(--tmt-ui-color-text);
   background: var(--tmt-ui-surface-field);
   border: 1px solid var(--tmt-ui-color-edge);
-  border-radius: var(--tmt-ui-radius-card);
+  border-radius: var(--tmt-ui-radius-field);
 }
 .management-dialog-body button:not(.tmt-ui-command-copy) {
   margin: 4px 4px 4px 0;

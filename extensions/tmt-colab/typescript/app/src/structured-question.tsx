@@ -301,7 +301,7 @@ export function TurnIntoQuestion({
       description={draft.description}
       kind={draft.kind}
       choices={draft.choices}
-      recipient={recipient ?? 'this page'}
+      recipient={recipient ?? text.questionPageRecipient}
       maxChoices={QUESTION_CHOICES}
       maxTitle={QUESTION_TITLE_POINTS}
       maxDescriptionBytes={QUESTION_DESCRIPTION_BYTES}
@@ -343,7 +343,7 @@ export function QuestionEditor({
       description={question.description}
       kind={question.kind === 'long' ? 'short' : question.kind}
       choices={question.choices.map(({ label }) => label)}
-      recipient={recipient ?? 'this page'}
+      recipient={recipient ?? text.questionPageRecipient}
       recipientControl={
         entry && recipients.enabled ? (
           <QuestionRecipientPicker
