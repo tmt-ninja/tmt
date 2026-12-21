@@ -994671,12 +994671,12 @@
     {
       "lines": [
         26513,
-        32178,
+        31569,
         27497,
         27354,
         27355,
         27356,
-        27498,
+        32457,
         27509,
         27914,
         31572,
@@ -994709,7 +994709,7 @@
       ],
       "styles": [
         123032,
-        166889,
+        165228,
         153998,
         153999,
         153584,
@@ -994751,7 +994751,7 @@
       "height": 36,
       "hits": "[Hit { y: 12, x: 0, width: 75, row: 0 }, Hit { y: 13, x: 0, width: 75, row: 1 }, Hit { y: 14, x: 0, width: 75, row: 2 }]",
       "actions": "[(Rect { x: 142, y: 8, width: 15, height: 1 }, Member { room_id: Some(\"11111111-1111-4111-8111-111111111111\"), identity_id: \"22222222-2222-4222-8222-222222222222\" }, MemberNotes), (Rect { x: 94, y: 9, width: 5, height: 1 }, Member { room_id: Some(\"11111111-1111-4111-8111-111111111111\"), identity_id: \"22222222-2222-4222-8222-222222222222\" }, Action(Action { verb: Jump, args: [], text: \"jump\" })), (Rect { x: 102, y: 9, width: 4, height: 1 }, Member { room_id: Some(\"11111111-1111-4111-8111-111111111111\"), identity_id: \"22222222-2222-4222-8222-222222222222\" }, Action(Action { verb: Jump, args: [], text: \"jump\" }))]",
-      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }, TabHit { y: 1, x: 40, width: 14, tab: 3 }, TabHit { y: 1, x: 55, width: 15, tab: 4 }]",
+      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }]",
       "starts": [
         0,
         1,
@@ -994765,12 +994765,12 @@
     {
       "lines": [
         26515,
-        32179,
+        31573,
         27499,
         27359,
         27360,
         27361,
-        27500,
+        32458,
         27510,
         27916,
         28856,
@@ -994803,7 +994803,7 @@
       ],
       "styles": [
         123033,
-        166890,
+        165232,
         154000,
         154001,
         153590,
@@ -994845,7 +994845,7 @@
       "height": 36,
       "hits": "[Hit { y: 11, x: 0, width: 100, row: 0 }, Hit { y: 12, x: 0, width: 100, row: 1 }, Hit { y: 13, x: 0, width: 100, row: 2 }]",
       "actions": "[(Rect { x: 82, y: 16, width: 15, height: 1 }, Member { room_id: Some(\"11111111-1111-4111-8111-111111111111\"), identity_id: \"22222222-2222-4222-8222-222222222222\" }, MemberNotes), (Rect { x: 18, y: 17, width: 5, height: 1 }, Member { room_id: Some(\"11111111-1111-4111-8111-111111111111\"), identity_id: \"22222222-2222-4222-8222-222222222222\" }, Action(Action { verb: Jump, args: [], text: \"jump\" })), (Rect { x: 26, y: 17, width: 4, height: 1 }, Member { room_id: Some(\"11111111-1111-4111-8111-111111111111\"), identity_id: \"22222222-2222-4222-8222-222222222222\" }, Action(Action { verb: Jump, args: [], text: \"jump\" }))]",
-      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }, TabHit { y: 1, x: 40, width: 14, tab: 3 }, TabHit { y: 1, x: 55, width: 15, tab: 4 }]",
+      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }]",
       "starts": [
         0,
         1,
@@ -994859,7 +994859,7 @@
     {
       "lines": [
         26517,
-        32180,
+        31576,
         1,
         27533,
         908,
@@ -994897,7 +994897,7 @@
       ],
       "styles": [
         123035,
-        166891,
+        165235,
         65,
         67,
         114055,
@@ -994939,7 +994939,7 @@
       "height": 36,
       "hits": "[Hit { y: 5, x: 41, width: 3, target: Quota }, Hit { y: 5, x: 44, width: 15, target: Quota }, Hit { y: 6, x: 41, width: 3, target: Quota }, Hit { y: 6, x: 44, width: 15, target: Quota }, Hit { y: 13, x: 0, width: 60, row: 0 }, Hit { y: 14, x: 0, width: 60, row: 1 }, Hit { y: 15, x: 0, width: 60, row: 2 }]",
       "actions": "[]",
-      "tabs": "[TabHit { y: 1, x: 0, width: 10, tab: 0 }, TabHit { y: 1, x: 11, width: 12, tab: 1 }, TabHit { y: 1, x: 24, width: 8, tab: 2 }, TabHit { y: 1, x: 46, width: 13, tab: 4 }]",
+      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }]",
       "starts": [
         0,
         1,
@@ -994953,8 +994953,8 @@
     {
       "lines": [
         27363,
-        32181,
-        1,
+        31578,
+        32459,
         31586,
         1,
         1,
@@ -994991,8 +994991,8 @@
       ],
       "styles": [
         153594,
-        166892,
-        1,
+        165236,
+        167093,
         12954,
         12954,
         12954,
@@ -995033,7 +995033,7 @@
       "height": 36,
       "hits": "[Hit { y: 13, x: 0, width: 64, row: 0 }, Hit { y: 14, x: 0, width: 64, row: 1 }]",
       "actions": "[]",
-      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }, TabHit { y: 1, x: 55, width: 15, tab: 4 }]",
+      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }, TabHit { y: 2, x: 0, width: 8, tab: 0 }, TabHit { y: 2, x: 9, width: 12, tab: 1 }, TabHit { y: 2, x: 22, width: 13, tab: 2 }]",
       "starts": [
         0,
         1
@@ -995046,8 +995046,8 @@
     {
       "lines": [
         27369,
-        32181,
-        1,
+        31578,
+        32459,
         31586,
         1,
         1,
@@ -995084,8 +995084,8 @@
       ],
       "styles": [
         153598,
-        166893,
-        23,
+        165248,
+        167094,
         2531,
         2531,
         2531,
@@ -995126,7 +995126,7 @@
       "height": 36,
       "hits": "[Hit { y: 13, x: 0, width: 100, row: 0 }, Hit { y: 14, x: 0, width: 100, row: 1 }]",
       "actions": "[]",
-      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }, TabHit { y: 1, x: 55, width: 15, tab: 4 }]",
+      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }, TabHit { y: 2, x: 0, width: 8, tab: 0 }, TabHit { y: 2, x: 9, width: 12, tab: 1 }, TabHit { y: 2, x: 22, width: 13, tab: 2 }]",
       "starts": [
         0,
         1
@@ -995139,8 +995139,8 @@
     {
       "lines": [
         27374,
-        32180,
-        1,
+        31596,
+        32459,
         31597,
         31590,
         4949,
@@ -995177,8 +995177,8 @@
       ],
       "styles": [
         153602,
-        166894,
-        65,
+        165257,
+        167095,
         165259,
         165262,
         137687,
@@ -995219,7 +995219,7 @@
       "height": 36,
       "hits": "[Hit { y: 8, x: 0, width: 60, row: 0 }, Hit { y: 9, x: 0, width: 60, row: 1 }]",
       "actions": "[]",
-      "tabs": "[TabHit { y: 1, x: 0, width: 10, tab: 0 }, TabHit { y: 1, x: 11, width: 12, tab: 1 }, TabHit { y: 1, x: 24, width: 8, tab: 2 }, TabHit { y: 1, x: 46, width: 13, tab: 4 }]",
+      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }, TabHit { y: 2, x: 0, width: 8, tab: 0 }, TabHit { y: 2, x: 9, width: 12, tab: 1 }, TabHit { y: 2, x: 22, width: 13, tab: 2 }]",
       "starts": [
         0,
         1
@@ -995232,12 +995232,12 @@
     {
       "lines": [
         31603,
-        32181,
+        31578,
         27543,
         27378,
         27379,
         27380,
-        27498,
+        32457,
         27511,
         31606,
         1,
@@ -995270,7 +995270,7 @@
       ],
       "styles": [
         165267,
-        166895,
+        165268,
         154002,
         153999,
         153584,
@@ -995312,7 +995312,7 @@
       "height": 36,
       "hits": "[]",
       "actions": "[]",
-      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }, TabHit { y: 1, x: 40, width: 14, tab: 3 }, TabHit { y: 1, x: 55, width: 15, tab: 4 }]",
+      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }]",
       "starts": [],
       "selected": "Some(Member { room_id: Some(\"11111111-1111-4111-8111-111111111111\"), identity_id: \"22222222-2222-4222-8222-222222222222\" })",
       "selectionState": "Visible",
@@ -995322,12 +995322,12 @@
     {
       "lines": [
         31607,
-        32181,
+        31578,
         27548,
         27408,
         27409,
         27410,
-        27500,
+        32458,
         27510,
         31606,
         1,
@@ -995360,7 +995360,7 @@
       ],
       "styles": [
         165271,
-        166896,
+        165272,
         154003,
         154001,
         153590,
@@ -995402,7 +995402,7 @@
       "height": 36,
       "hits": "[]",
       "actions": "[]",
-      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }, TabHit { y: 1, x: 40, width: 14, tab: 3 }, TabHit { y: 1, x: 55, width: 15, tab: 4 }]",
+      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }]",
       "starts": [],
       "selected": "Some(Member { room_id: Some(\"11111111-1111-4111-8111-111111111111\"), identity_id: \"22222222-2222-4222-8222-222222222222\" })",
       "selectionState": "Visible",
@@ -995412,7 +995412,7 @@
     {
       "lines": [
         31610,
-        32180,
+        31596,
         1,
         27508,
         31612,
@@ -995450,7 +995450,7 @@
       ],
       "styles": [
         165275,
-        166897,
+        165276,
         65,
         154007,
         16338,
@@ -995492,7 +995492,7 @@
       "height": 36,
       "hits": "[]",
       "actions": "[]",
-      "tabs": "[TabHit { y: 1, x: 0, width: 10, tab: 0 }, TabHit { y: 1, x: 11, width: 12, tab: 1 }, TabHit { y: 1, x: 24, width: 8, tab: 2 }, TabHit { y: 1, x: 46, width: 13, tab: 4 }]",
+      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }]",
       "starts": [],
       "selected": "Some(Member { room_id: Some(\"11111111-1111-4111-8111-111111111111\"), identity_id: \"22222222-2222-4222-8222-222222222222\" })",
       "selectionState": "Visible",
@@ -995502,12 +995502,12 @@
     {
       "lines": [
         26513,
-        32178,
+        31569,
         27497,
         27354,
         27355,
         27356,
-        27498,
+        32457,
         27509,
         27914,
         31572,
@@ -995540,7 +995540,7 @@
       ],
       "styles": [
         123814,
-        166898,
+        165277,
         154008,
         154009,
         153686,
@@ -995582,7 +995582,7 @@
       "height": 36,
       "hits": "[Hit { y: 12, x: 0, width: 75, row: 0 }, Hit { y: 13, x: 0, width: 75, row: 1 }, Hit { y: 14, x: 0, width: 75, row: 2 }]",
       "actions": "[(Rect { x: 142, y: 8, width: 15, height: 1 }, Member { room_id: Some(\"11111111-1111-4111-8111-111111111111\"), identity_id: \"22222222-2222-4222-8222-222222222222\" }, MemberNotes), (Rect { x: 94, y: 9, width: 5, height: 1 }, Member { room_id: Some(\"11111111-1111-4111-8111-111111111111\"), identity_id: \"22222222-2222-4222-8222-222222222222\" }, Action(Action { verb: Jump, args: [], text: \"jump\" })), (Rect { x: 102, y: 9, width: 4, height: 1 }, Member { room_id: Some(\"11111111-1111-4111-8111-111111111111\"), identity_id: \"22222222-2222-4222-8222-222222222222\" }, Action(Action { verb: Jump, args: [], text: \"jump\" }))]",
-      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }, TabHit { y: 1, x: 40, width: 14, tab: 3 }, TabHit { y: 1, x: 55, width: 15, tab: 4 }]",
+      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }]",
       "starts": [
         0,
         1,
@@ -995596,12 +995596,12 @@
     {
       "lines": [
         26515,
-        32179,
+        31573,
         27499,
         27359,
         27360,
         27361,
-        27500,
+        32458,
         27510,
         27916,
         28856,
@@ -995634,7 +995634,7 @@
       ],
       "styles": [
         123819,
-        166899,
+        165281,
         154010,
         154011,
         153692,
@@ -995676,7 +995676,7 @@
       "height": 36,
       "hits": "[Hit { y: 11, x: 0, width: 100, row: 0 }, Hit { y: 12, x: 0, width: 100, row: 1 }, Hit { y: 13, x: 0, width: 100, row: 2 }]",
       "actions": "[(Rect { x: 82, y: 16, width: 15, height: 1 }, Member { room_id: Some(\"11111111-1111-4111-8111-111111111111\"), identity_id: \"22222222-2222-4222-8222-222222222222\" }, MemberNotes), (Rect { x: 18, y: 17, width: 5, height: 1 }, Member { room_id: Some(\"11111111-1111-4111-8111-111111111111\"), identity_id: \"22222222-2222-4222-8222-222222222222\" }, Action(Action { verb: Jump, args: [], text: \"jump\" })), (Rect { x: 26, y: 17, width: 4, height: 1 }, Member { room_id: Some(\"11111111-1111-4111-8111-111111111111\"), identity_id: \"22222222-2222-4222-8222-222222222222\" }, Action(Action { verb: Jump, args: [], text: \"jump\" }))]",
-      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }, TabHit { y: 1, x: 40, width: 14, tab: 3 }, TabHit { y: 1, x: 55, width: 15, tab: 4 }]",
+      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }]",
       "starts": [
         0,
         1,
@@ -995690,7 +995690,7 @@
     {
       "lines": [
         26517,
-        32180,
+        31576,
         1,
         27533,
         908,
@@ -995728,7 +995728,7 @@
       ],
       "styles": [
         123827,
-        166900,
+        165284,
         65,
         51570,
         123828,
@@ -995770,7 +995770,7 @@
       "height": 36,
       "hits": "[Hit { y: 5, x: 41, width: 3, target: Quota }, Hit { y: 5, x: 44, width: 15, target: Quota }, Hit { y: 6, x: 41, width: 3, target: Quota }, Hit { y: 6, x: 44, width: 15, target: Quota }, Hit { y: 13, x: 0, width: 60, row: 0 }, Hit { y: 14, x: 0, width: 60, row: 1 }, Hit { y: 15, x: 0, width: 60, row: 2 }]",
       "actions": "[]",
-      "tabs": "[TabHit { y: 1, x: 0, width: 10, tab: 0 }, TabHit { y: 1, x: 11, width: 12, tab: 1 }, TabHit { y: 1, x: 24, width: 8, tab: 2 }, TabHit { y: 1, x: 46, width: 13, tab: 4 }]",
+      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }]",
       "starts": [
         0,
         1,
@@ -995784,8 +995784,8 @@
     {
       "lines": [
         27363,
-        32181,
-        1,
+        31578,
+        32459,
         31586,
         1,
         1,
@@ -995822,8 +995822,8 @@
       ],
       "styles": [
         153696,
-        166901,
-        1,
+        165285,
+        167096,
         1247,
         1247,
         1247,
@@ -995864,7 +995864,7 @@
       "height": 36,
       "hits": "[Hit { y: 13, x: 0, width: 64, row: 0 }, Hit { y: 14, x: 0, width: 64, row: 1 }]",
       "actions": "[]",
-      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }, TabHit { y: 1, x: 55, width: 15, tab: 4 }]",
+      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }, TabHit { y: 2, x: 0, width: 8, tab: 0 }, TabHit { y: 2, x: 9, width: 12, tab: 1 }, TabHit { y: 2, x: 22, width: 13, tab: 2 }]",
       "starts": [
         0,
         1
@@ -995877,8 +995877,8 @@
     {
       "lines": [
         27369,
-        32181,
-        1,
+        31578,
+        32459,
         31586,
         1,
         1,
@@ -995915,8 +995915,8 @@
       ],
       "styles": [
         153700,
-        166902,
-        23,
+        165297,
+        167097,
         952,
         952,
         952,
@@ -995957,7 +995957,7 @@
       "height": 36,
       "hits": "[Hit { y: 13, x: 0, width: 100, row: 0 }, Hit { y: 14, x: 0, width: 100, row: 1 }]",
       "actions": "[]",
-      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }, TabHit { y: 1, x: 55, width: 15, tab: 4 }]",
+      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }, TabHit { y: 2, x: 0, width: 8, tab: 0 }, TabHit { y: 2, x: 9, width: 12, tab: 1 }, TabHit { y: 2, x: 22, width: 13, tab: 2 }]",
       "starts": [
         0,
         1
@@ -995970,8 +995970,8 @@
     {
       "lines": [
         27374,
-        32180,
-        1,
+        31596,
+        32459,
         31597,
         31590,
         4949,
@@ -996008,8 +996008,8 @@
       ],
       "styles": [
         153704,
-        166903,
-        65,
+        165306,
+        167098,
         165308,
         165311,
         16517,
@@ -996050,7 +996050,7 @@
       "height": 36,
       "hits": "[Hit { y: 8, x: 0, width: 60, row: 0 }, Hit { y: 9, x: 0, width: 60, row: 1 }]",
       "actions": "[]",
-      "tabs": "[TabHit { y: 1, x: 0, width: 10, tab: 0 }, TabHit { y: 1, x: 11, width: 12, tab: 1 }, TabHit { y: 1, x: 24, width: 8, tab: 2 }, TabHit { y: 1, x: 46, width: 13, tab: 4 }]",
+      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }, TabHit { y: 2, x: 0, width: 8, tab: 0 }, TabHit { y: 2, x: 9, width: 12, tab: 1 }, TabHit { y: 2, x: 22, width: 13, tab: 2 }]",
       "starts": [
         0,
         1
@@ -996063,12 +996063,12 @@
     {
       "lines": [
         31603,
-        32181,
+        31578,
         27543,
         27378,
         27379,
         27380,
-        27498,
+        32457,
         27511,
         31606,
         1,
@@ -996101,7 +996101,7 @@
       ],
       "styles": [
         165316,
-        166904,
+        165317,
         154012,
         154009,
         153686,
@@ -996143,7 +996143,7 @@
       "height": 36,
       "hits": "[]",
       "actions": "[]",
-      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }, TabHit { y: 1, x: 40, width: 14, tab: 3 }, TabHit { y: 1, x: 55, width: 15, tab: 4 }]",
+      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }]",
       "starts": [],
       "selected": "Some(Member { room_id: Some(\"11111111-1111-4111-8111-111111111111\"), identity_id: \"22222222-2222-4222-8222-222222222222\" })",
       "selectionState": "Visible",
@@ -996153,12 +996153,12 @@
     {
       "lines": [
         31607,
-        32181,
+        31578,
         27548,
         27408,
         27409,
         27410,
-        27500,
+        32458,
         27510,
         31606,
         1,
@@ -996191,7 +996191,7 @@
       ],
       "styles": [
         165320,
-        166905,
+        165321,
         154013,
         154011,
         153692,
@@ -996233,7 +996233,7 @@
       "height": 36,
       "hits": "[]",
       "actions": "[]",
-      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }, TabHit { y: 1, x: 40, width: 14, tab: 3 }, TabHit { y: 1, x: 55, width: 15, tab: 4 }]",
+      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }]",
       "starts": [],
       "selected": "Some(Member { room_id: Some(\"11111111-1111-4111-8111-111111111111\"), identity_id: \"22222222-2222-4222-8222-222222222222\" })",
       "selectionState": "Visible",
@@ -996243,7 +996243,7 @@
     {
       "lines": [
         31610,
-        32180,
+        31596,
         1,
         27508,
         31612,
@@ -996281,7 +996281,7 @@
       ],
       "styles": [
         165324,
-        166906,
+        165325,
         65,
         154017,
         27333,
@@ -996323,7 +996323,7 @@
       "height": 36,
       "hits": "[]",
       "actions": "[]",
-      "tabs": "[TabHit { y: 1, x: 0, width: 10, tab: 0 }, TabHit { y: 1, x: 11, width: 12, tab: 1 }, TabHit { y: 1, x: 24, width: 8, tab: 2 }, TabHit { y: 1, x: 46, width: 13, tab: 4 }]",
+      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }]",
       "starts": [],
       "selected": "Some(Member { room_id: Some(\"11111111-1111-4111-8111-111111111111\"), identity_id: \"22222222-2222-4222-8222-222222222222\" })",
       "selectionState": "Visible",
@@ -996333,12 +996333,12 @@
     {
       "lines": [
         26513,
-        32182,
+        31613,
         27497,
         27354,
         27355,
         27356,
-        27498,
+        32457,
         27509,
         27914,
         31572,
@@ -996371,7 +996371,7 @@
       ],
       "styles": [
         124338,
-        166907,
+        165326,
         154018,
         153981,
         153789,
@@ -996413,7 +996413,7 @@
       "height": 36,
       "hits": "[Hit { y: 12, x: 0, width: 75, row: 0 }, Hit { y: 13, x: 0, width: 75, row: 1 }, Hit { y: 14, x: 0, width: 75, row: 2 }]",
       "actions": "[(Rect { x: 142, y: 8, width: 15, height: 1 }, Member { room_id: Some(\"11111111-1111-4111-8111-111111111111\"), identity_id: \"22222222-2222-4222-8222-222222222222\" }, MemberNotes), (Rect { x: 94, y: 9, width: 5, height: 1 }, Member { room_id: Some(\"11111111-1111-4111-8111-111111111111\"), identity_id: \"22222222-2222-4222-8222-222222222222\" }, Action(Action { verb: Jump, args: [], text: \"jump\" })), (Rect { x: 102, y: 9, width: 4, height: 1 }, Member { room_id: Some(\"11111111-1111-4111-8111-111111111111\"), identity_id: \"22222222-2222-4222-8222-222222222222\" }, Action(Action { verb: Jump, args: [], text: \"jump\" }))]",
-      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }, TabHit { y: 1, x: 40, width: 14, tab: 3 }, TabHit { y: 1, x: 55, width: 15, tab: 4 }]",
+      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }]",
       "starts": [
         0,
         1,
@@ -996427,12 +996427,12 @@
     {
       "lines": [
         26515,
-        32183,
+        31614,
         27499,
         27359,
         27360,
         27361,
-        27500,
+        32458,
         27510,
         27916,
         28856,
@@ -996465,7 +996465,7 @@
       ],
       "styles": [
         124342,
-        166908,
+        165330,
         154019,
         153983,
         153795,
@@ -996507,7 +996507,7 @@
       "height": 36,
       "hits": "[Hit { y: 11, x: 0, width: 100, row: 0 }, Hit { y: 12, x: 0, width: 100, row: 1 }, Hit { y: 13, x: 0, width: 100, row: 2 }]",
       "actions": "[(Rect { x: 82, y: 16, width: 15, height: 1 }, Member { room_id: Some(\"11111111-1111-4111-8111-111111111111\"), identity_id: \"22222222-2222-4222-8222-222222222222\" }, MemberNotes), (Rect { x: 18, y: 17, width: 5, height: 1 }, Member { room_id: Some(\"11111111-1111-4111-8111-111111111111\"), identity_id: \"22222222-2222-4222-8222-222222222222\" }, Action(Action { verb: Jump, args: [], text: \"jump\" })), (Rect { x: 26, y: 17, width: 4, height: 1 }, Member { room_id: Some(\"11111111-1111-4111-8111-111111111111\"), identity_id: \"22222222-2222-4222-8222-222222222222\" }, Action(Action { verb: Jump, args: [], text: \"jump\" }))]",
-      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }, TabHit { y: 1, x: 40, width: 14, tab: 3 }, TabHit { y: 1, x: 55, width: 15, tab: 4 }]",
+      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }]",
       "starts": [
         0,
         1,
@@ -996521,7 +996521,7 @@
     {
       "lines": [
         26517,
-        32180,
+        31615,
         1,
         27533,
         908,
@@ -996559,7 +996559,7 @@
       ],
       "styles": [
         124348,
-        166909,
+        165333,
         65,
         52317,
         52707,
@@ -996601,7 +996601,7 @@
       "height": 36,
       "hits": "[Hit { y: 5, x: 41, width: 3, target: Quota }, Hit { y: 5, x: 44, width: 15, target: Quota }, Hit { y: 6, x: 41, width: 3, target: Quota }, Hit { y: 6, x: 44, width: 15, target: Quota }, Hit { y: 13, x: 0, width: 60, row: 0 }, Hit { y: 14, x: 0, width: 60, row: 1 }, Hit { y: 15, x: 0, width: 60, row: 2 }]",
       "actions": "[]",
-      "tabs": "[TabHit { y: 1, x: 0, width: 10, tab: 0 }, TabHit { y: 1, x: 11, width: 12, tab: 1 }, TabHit { y: 1, x: 24, width: 8, tab: 2 }, TabHit { y: 1, x: 46, width: 13, tab: 4 }]",
+      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }]",
       "starts": [
         0,
         1,
@@ -996615,8 +996615,8 @@
     {
       "lines": [
         27363,
-        32181,
-        1,
+        31578,
+        32459,
         31586,
         1,
         1,
@@ -996653,8 +996653,8 @@
       ],
       "styles": [
         153799,
-        166910,
-        1,
+        165334,
+        167099,
         61476,
         61476,
         61476,
@@ -996695,7 +996695,7 @@
       "height": 36,
       "hits": "[Hit { y: 13, x: 0, width: 64, row: 0 }, Hit { y: 14, x: 0, width: 64, row: 1 }]",
       "actions": "[]",
-      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }, TabHit { y: 1, x: 55, width: 15, tab: 4 }]",
+      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }, TabHit { y: 2, x: 0, width: 8, tab: 0 }, TabHit { y: 2, x: 9, width: 12, tab: 1 }, TabHit { y: 2, x: 22, width: 13, tab: 2 }]",
       "starts": [
         0,
         1
@@ -996708,8 +996708,8 @@
     {
       "lines": [
         27369,
-        32181,
-        1,
+        31578,
+        32459,
         31586,
         1,
         1,
@@ -996746,8 +996746,8 @@
       ],
       "styles": [
         153803,
-        166911,
-        23,
+        165345,
+        167100,
         52769,
         52769,
         52769,
@@ -996788,7 +996788,7 @@
       "height": 36,
       "hits": "[Hit { y: 13, x: 0, width: 100, row: 0 }, Hit { y: 14, x: 0, width: 100, row: 1 }]",
       "actions": "[]",
-      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }, TabHit { y: 1, x: 55, width: 15, tab: 4 }]",
+      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }, TabHit { y: 2, x: 0, width: 8, tab: 0 }, TabHit { y: 2, x: 9, width: 12, tab: 1 }, TabHit { y: 2, x: 22, width: 13, tab: 2 }]",
       "starts": [
         0,
         1
@@ -996801,8 +996801,8 @@
     {
       "lines": [
         27374,
-        32180,
-        1,
+        31596,
+        32459,
         31597,
         31590,
         4949,
@@ -996839,8 +996839,8 @@
       ],
       "styles": [
         153807,
-        166912,
-        65,
+        165353,
+        167101,
         165354,
         165356,
         107521,
@@ -996881,7 +996881,7 @@
       "height": 36,
       "hits": "[Hit { y: 8, x: 0, width: 60, row: 0 }, Hit { y: 9, x: 0, width: 60, row: 1 }]",
       "actions": "[]",
-      "tabs": "[TabHit { y: 1, x: 0, width: 10, tab: 0 }, TabHit { y: 1, x: 11, width: 12, tab: 1 }, TabHit { y: 1, x: 24, width: 8, tab: 2 }, TabHit { y: 1, x: 46, width: 13, tab: 4 }]",
+      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }, TabHit { y: 2, x: 0, width: 8, tab: 0 }, TabHit { y: 2, x: 9, width: 12, tab: 1 }, TabHit { y: 2, x: 22, width: 13, tab: 2 }]",
       "starts": [
         0,
         1
@@ -996894,12 +996894,12 @@
     {
       "lines": [
         31603,
-        32181,
+        31578,
         27543,
         27378,
         27379,
         27380,
-        27498,
+        32457,
         27511,
         31606,
         1,
@@ -996932,7 +996932,7 @@
       ],
       "styles": [
         165361,
-        166913,
+        165362,
         154020,
         153981,
         153789,
@@ -996974,7 +996974,7 @@
       "height": 36,
       "hits": "[]",
       "actions": "[]",
-      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }, TabHit { y: 1, x: 40, width: 14, tab: 3 }, TabHit { y: 1, x: 55, width: 15, tab: 4 }]",
+      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }]",
       "starts": [],
       "selected": "Some(Member { room_id: Some(\"11111111-1111-4111-8111-111111111111\"), identity_id: \"22222222-2222-4222-8222-222222222222\" })",
       "selectionState": "Visible",
@@ -996984,12 +996984,12 @@
     {
       "lines": [
         31607,
-        32181,
+        31578,
         27548,
         27408,
         27409,
         27410,
-        27500,
+        32458,
         27510,
         31606,
         1,
@@ -997022,7 +997022,7 @@
       ],
       "styles": [
         165365,
-        166914,
+        165366,
         154021,
         153983,
         153795,
@@ -997064,7 +997064,7 @@
       "height": 36,
       "hits": "[]",
       "actions": "[]",
-      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }, TabHit { y: 1, x: 40, width: 14, tab: 3 }, TabHit { y: 1, x: 55, width: 15, tab: 4 }]",
+      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }]",
       "starts": [],
       "selected": "Some(Member { room_id: Some(\"11111111-1111-4111-8111-111111111111\"), identity_id: \"22222222-2222-4222-8222-222222222222\" })",
       "selectionState": "Visible",
@@ -997074,7 +997074,7 @@
     {
       "lines": [
         31610,
-        32180,
+        31596,
         1,
         27508,
         31612,
@@ -997112,7 +997112,7 @@
       ],
       "styles": [
         165369,
-        166915,
+        165370,
         65,
         154025,
         52607,
@@ -997154,7 +997154,7 @@
       "height": 36,
       "hits": "[]",
       "actions": "[]",
-      "tabs": "[TabHit { y: 1, x: 0, width: 10, tab: 0 }, TabHit { y: 1, x: 11, width: 12, tab: 1 }, TabHit { y: 1, x: 24, width: 8, tab: 2 }, TabHit { y: 1, x: 46, width: 13, tab: 4 }]",
+      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }]",
       "starts": [],
       "selected": "Some(Member { room_id: Some(\"11111111-1111-4111-8111-111111111111\"), identity_id: \"22222222-2222-4222-8222-222222222222\" })",
       "selectionState": "Visible",
@@ -997164,12 +997164,12 @@
     {
       "lines": [
         26513,
-        32182,
+        31613,
         27497,
         27354,
         27355,
         27356,
-        27498,
+        32457,
         27509,
         27914,
         31572,
@@ -997202,7 +997202,7 @@
       ],
       "styles": [
         124528,
-        166916,
+        165371,
         153852,
         153853,
         153853,
@@ -997244,7 +997244,7 @@
       "height": 36,
       "hits": "[Hit { y: 12, x: 0, width: 75, row: 0 }, Hit { y: 13, x: 0, width: 75, row: 1 }, Hit { y: 14, x: 0, width: 75, row: 2 }]",
       "actions": "[(Rect { x: 142, y: 8, width: 15, height: 1 }, Member { room_id: Some(\"11111111-1111-4111-8111-111111111111\"), identity_id: \"22222222-2222-4222-8222-222222222222\" }, MemberNotes), (Rect { x: 94, y: 9, width: 5, height: 1 }, Member { room_id: Some(\"11111111-1111-4111-8111-111111111111\"), identity_id: \"22222222-2222-4222-8222-222222222222\" }, Action(Action { verb: Jump, args: [], text: \"jump\" })), (Rect { x: 102, y: 9, width: 4, height: 1 }, Member { room_id: Some(\"11111111-1111-4111-8111-111111111111\"), identity_id: \"22222222-2222-4222-8222-222222222222\" }, Action(Action { verb: Jump, args: [], text: \"jump\" }))]",
-      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }, TabHit { y: 1, x: 40, width: 14, tab: 3 }, TabHit { y: 1, x: 55, width: 15, tab: 4 }]",
+      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }]",
       "starts": [
         0,
         1,
@@ -997258,12 +997258,12 @@
     {
       "lines": [
         26515,
-        32183,
+        31614,
         27499,
         27359,
         27360,
         27361,
-        27500,
+        32458,
         27510,
         27916,
         28856,
@@ -997296,7 +997296,7 @@
       ],
       "styles": [
         124537,
-        166917,
+        165373,
         153855,
         153856,
         153856,
@@ -997338,7 +997338,7 @@
       "height": 36,
       "hits": "[Hit { y: 11, x: 0, width: 100, row: 0 }, Hit { y: 12, x: 0, width: 100, row: 1 }, Hit { y: 13, x: 0, width: 100, row: 2 }]",
       "actions": "[(Rect { x: 82, y: 16, width: 15, height: 1 }, Member { room_id: Some(\"11111111-1111-4111-8111-111111111111\"), identity_id: \"22222222-2222-4222-8222-222222222222\" }, MemberNotes), (Rect { x: 18, y: 17, width: 5, height: 1 }, Member { room_id: Some(\"11111111-1111-4111-8111-111111111111\"), identity_id: \"22222222-2222-4222-8222-222222222222\" }, Action(Action { verb: Jump, args: [], text: \"jump\" })), (Rect { x: 26, y: 17, width: 4, height: 1 }, Member { room_id: Some(\"11111111-1111-4111-8111-111111111111\"), identity_id: \"22222222-2222-4222-8222-222222222222\" }, Action(Action { verb: Jump, args: [], text: \"jump\" }))]",
-      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }, TabHit { y: 1, x: 40, width: 14, tab: 3 }, TabHit { y: 1, x: 55, width: 15, tab: 4 }]",
+      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }]",
       "starts": [
         0,
         1,
@@ -997352,7 +997352,7 @@
     {
       "lines": [
         26517,
-        32180,
+        31615,
         1,
         27533,
         908,
@@ -997390,7 +997390,7 @@
       ],
       "styles": [
         124633,
-        166918,
+        165374,
         65,
         65,
         53048,
@@ -997432,7 +997432,7 @@
       "height": 36,
       "hits": "[Hit { y: 5, x: 41, width: 3, target: Quota }, Hit { y: 5, x: 44, width: 15, target: Quota }, Hit { y: 6, x: 41, width: 3, target: Quota }, Hit { y: 6, x: 44, width: 15, target: Quota }, Hit { y: 13, x: 0, width: 60, row: 0 }, Hit { y: 14, x: 0, width: 60, row: 1 }, Hit { y: 15, x: 0, width: 60, row: 2 }]",
       "actions": "[]",
-      "tabs": "[TabHit { y: 1, x: 0, width: 10, tab: 0 }, TabHit { y: 1, x: 11, width: 12, tab: 1 }, TabHit { y: 1, x: 24, width: 8, tab: 2 }, TabHit { y: 1, x: 46, width: 13, tab: 4 }]",
+      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }]",
       "starts": [
         0,
         1,
@@ -997446,8 +997446,8 @@
     {
       "lines": [
         27363,
-        32181,
-        1,
+        31578,
+        32459,
         31586,
         1,
         1,
@@ -997484,8 +997484,8 @@
       ],
       "styles": [
         124556,
-        166919,
-        1,
+        153858,
+        167102,
         1,
         1,
         1,
@@ -997526,7 +997526,7 @@
       "height": 36,
       "hits": "[Hit { y: 13, x: 0, width: 64, row: 0 }, Hit { y: 14, x: 0, width: 64, row: 1 }]",
       "actions": "[]",
-      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }, TabHit { y: 1, x: 55, width: 15, tab: 4 }]",
+      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }, TabHit { y: 2, x: 0, width: 8, tab: 0 }, TabHit { y: 2, x: 9, width: 12, tab: 1 }, TabHit { y: 2, x: 22, width: 13, tab: 2 }]",
       "starts": [
         0,
         1
@@ -997539,8 +997539,8 @@
     {
       "lines": [
         27369,
-        32181,
-        1,
+        31578,
+        32459,
         31586,
         1,
         1,
@@ -997577,8 +997577,8 @@
       ],
       "styles": [
         124562,
-        166920,
-        23,
+        153860,
+        167103,
         23,
         23,
         23,
@@ -997619,7 +997619,7 @@
       "height": 36,
       "hits": "[Hit { y: 13, x: 0, width: 100, row: 0 }, Hit { y: 14, x: 0, width: 100, row: 1 }]",
       "actions": "[]",
-      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }, TabHit { y: 1, x: 55, width: 15, tab: 4 }]",
+      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }, TabHit { y: 2, x: 0, width: 8, tab: 0 }, TabHit { y: 2, x: 9, width: 12, tab: 1 }, TabHit { y: 2, x: 22, width: 13, tab: 2 }]",
       "starts": [
         0,
         1
@@ -997632,8 +997632,8 @@
     {
       "lines": [
         27374,
-        32180,
-        1,
+        31596,
+        32459,
         31597,
         31590,
         4949,
@@ -997670,8 +997670,8 @@
       ],
       "styles": [
         65,
-        166921,
-        65,
+        153862,
+        167104,
         165381,
         165383,
         65,
@@ -997712,7 +997712,7 @@
       "height": 36,
       "hits": "[Hit { y: 8, x: 0, width: 60, row: 0 }, Hit { y: 9, x: 0, width: 60, row: 1 }]",
       "actions": "[]",
-      "tabs": "[TabHit { y: 1, x: 0, width: 10, tab: 0 }, TabHit { y: 1, x: 11, width: 12, tab: 1 }, TabHit { y: 1, x: 24, width: 8, tab: 2 }, TabHit { y: 1, x: 46, width: 13, tab: 4 }]",
+      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }, TabHit { y: 2, x: 0, width: 8, tab: 0 }, TabHit { y: 2, x: 9, width: 12, tab: 1 }, TabHit { y: 2, x: 22, width: 13, tab: 2 }]",
       "starts": [
         0,
         1
@@ -997725,12 +997725,12 @@
     {
       "lines": [
         31603,
-        32181,
+        31578,
         27543,
         27378,
         27379,
         27380,
-        27498,
+        32457,
         27511,
         31606,
         1,
@@ -997763,7 +997763,7 @@
       ],
       "styles": [
         165385,
-        166922,
+        153863,
         153852,
         153853,
         153853,
@@ -997805,7 +997805,7 @@
       "height": 36,
       "hits": "[]",
       "actions": "[]",
-      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }, TabHit { y: 1, x: 40, width: 14, tab: 3 }, TabHit { y: 1, x: 55, width: 15, tab: 4 }]",
+      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }]",
       "starts": [],
       "selected": "Some(Member { room_id: Some(\"11111111-1111-4111-8111-111111111111\"), identity_id: \"22222222-2222-4222-8222-222222222222\" })",
       "selectionState": "Visible",
@@ -997815,12 +997815,12 @@
     {
       "lines": [
         31607,
-        32181,
+        31578,
         27548,
         27408,
         27409,
         27410,
-        27500,
+        32458,
         27510,
         31606,
         1,
@@ -997853,7 +997853,7 @@
       ],
       "styles": [
         165387,
-        166923,
+        153869,
         153855,
         153856,
         153856,
@@ -997895,7 +997895,7 @@
       "height": 36,
       "hits": "[]",
       "actions": "[]",
-      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }, TabHit { y: 1, x: 40, width: 14, tab: 3 }, TabHit { y: 1, x: 55, width: 15, tab: 4 }]",
+      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }]",
       "starts": [],
       "selected": "Some(Member { room_id: Some(\"11111111-1111-4111-8111-111111111111\"), identity_id: \"22222222-2222-4222-8222-222222222222\" })",
       "selectionState": "Visible",
@@ -997905,7 +997905,7 @@
     {
       "lines": [
         31610,
-        32180,
+        31596,
         1,
         27508,
         31612,
@@ -997943,7 +997943,7 @@
       ],
       "styles": [
         165389,
-        166924,
+        153874,
         65,
         65,
         165390,
@@ -997985,7 +997985,7 @@
       "height": 36,
       "hits": "[]",
       "actions": "[]",
-      "tabs": "[TabHit { y: 1, x: 0, width: 10, tab: 0 }, TabHit { y: 1, x: 11, width: 12, tab: 1 }, TabHit { y: 1, x: 24, width: 8, tab: 2 }, TabHit { y: 1, x: 46, width: 13, tab: 4 }]",
+      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }]",
       "starts": [],
       "selected": "Some(Member { room_id: Some(\"11111111-1111-4111-8111-111111111111\"), identity_id: \"22222222-2222-4222-8222-222222222222\" })",
       "selectionState": "Visible",
@@ -1040138,7 +1040138,10 @@
     "                         │ › tmux · Core default                                                                            │",
     "                         │   Built-in terminal (no tmux) · Core default                                                     │",
     "                         │ ›Edit template   Close                                          ↑↓ host · Enter edit · Esc close │",
-    " 3–3 / 3 rows            │  Edit template   Close                                          ↑↓ host · Enter edit · Esc close │       1 squad · 1 agent"
+    " 3–3 / 3 rows            │  Edit template   Close                                          ↑↓ host · Enter edit · Esc close │       1 squad · 1 agent",
+    "◆ Claude  ◆ Codex                                                                  BURN / 60s ▾ 1/1 reporting  ·  5h/7d left                          4 Rankings",
+    "◆ Claude  ◆ Codex                                       BURN / 60s ▾ 1/1 reporting        4 Rankings",
+    "Overview  4  Rankings  5  Reminders"
   ],
   "style_row_dictionary": [
     "0:9=s0 9:8=s1 17:93=s2 110:1=s1 111:3=s3 114:11=s1 125:2=s2 127:33=s1",
@@ -1207233,6 +1207236,18 @@
     "0:25=s2 25:1=s71 26:1=s2 27:41=s67 68:56=s2 124:1=s71 125:1=s87 126:17=s67 143:7=s2",
     "0:25=s2 25:1=s71 26:1=s2 27:21=s75 48:76=s2 124:1=s71 125:1=s109 126:17=s75 143:7=s2",
     "0:25=s2 25:1=s71 26:1=s2 27:15=s422 42:1=s2 43:7=s71 50:41=s2 91:32=s71 123:1=s2 124:2=s71 126:24=s2",
-    "0:1=s2 1:12=s71 13:12=s2 25:1=s71 26:1=s2 27:15=s71 42:1=s2 43:7=s71 50:41=s2 91:32=s71 123:1=s2 124:2=s71 126:6=s2 132:17=s67 149:1=s2"
+    "0:1=s2 1:12=s71 13:12=s2 25:1=s71 26:1=s2 27:15=s71 42:1=s2 43:7=s71 50:41=s2 91:32=s71 123:1=s2 124:2=s71 126:6=s2 132:17=s67 149:1=s2",
+    "0:8=s4 8:1=s2 9:3=s3 12:9=s1 21:1=s2 22:3=s3 25:10=s1 35:125=s2",
+    "0:8=s4 8:1=s2 9:3=s3 12:9=s1 21:1=s2 22:3=s3 25:10=s1 35:65=s2",
+    "0:8=s4 8:1=s2 9:3=s3 12:9=s1 21:1=s2 22:3=s3 25:10=s1 35:25=s2",
+    "0:8=s37 8:1=s2 9:3=s3 12:9=s36 21:1=s2 22:3=s3 25:10=s36 35:125=s2",
+    "0:8=s37 8:1=s2 9:3=s3 12:9=s36 21:1=s2 22:3=s3 25:10=s36 35:65=s2",
+    "0:8=s37 8:1=s2 9:3=s3 12:9=s36 21:1=s2 22:3=s3 25:10=s36 35:25=s2",
+    "0:8=s69 8:1=s2 9:3=s68 12:9=s67 21:1=s2 22:3=s68 25:10=s67 35:125=s2",
+    "0:8=s69 8:1=s2 9:3=s68 12:9=s67 21:1=s2 22:3=s68 25:10=s67 35:65=s2",
+    "0:8=s69 8:1=s2 9:3=s68 12:9=s67 21:1=s2 22:3=s68 25:10=s67 35:25=s2",
+    "0:8=s69 8:1=s2 9:3=s69 12:10=s2 22:3=s69 25:135=s2",
+    "0:8=s69 8:1=s2 9:3=s69 12:10=s2 22:3=s69 25:75=s2",
+    "0:8=s69 8:1=s2 9:3=s69 12:10=s2 22:3=s69 25:35=s2"
   ]
 }
