@@ -340,7 +340,11 @@ func (s *Server) commitManagement(ctx context.Context, raw []byte, device string
 		if m.Operation == "page.archive" || m.Operation == "page.unarchive" {
 			resyncPage = m.Page
 		}
-		s.refreshPeers(ctx, "", resyncPage)
+		var changed []string
+		if m.Operation == "page.share" {
+			changed = []string{m.Page}
+		}
+		s.refreshPeers(ctx, "", resyncPage, changed...)
 		switch m.Operation {
 		case "page.share":
 			// A narrowing also revokes links and advances epochs: the
@@ -356,7 +360,7 @@ func (s *Server) commitManagement(ctx context.Context, raw []byte, device string
 // refreshPeers runs under the hub lock after membership changes. A link
 // can rotate more pages than the request names. Tell remaining paired
 // owners to reopen on the new epoch instead of resuming their old cursors.
-func (s *Server) refreshPeers(ctx context.Context, revoked, resyncPage string) {
+func (s *Server) refreshPeers(ctx context.Context, revoked, resyncPage string, changed ...string) {
 	for p := range s.peers {
 		if p.lanes.closed.Load() {
 			continue
@@ -370,10 +374,16 @@ func (s *Server) refreshPeers(ctx context.Context, revoked, resyncPage string) {
 		}
 		err := p.admit(ctx, p.scope)
 		if err == nil {
-			if p.scope.Page != resyncPage {
+			// Widening and link creation change the signed proof without
+			// changing the epoch. Tell paired tabs before their next update.
+			// Only an archive transition also ends a still-admitted socket.
+			archive := p.scope.Page == resyncPage
+			if !archive && (p.reader != "" || !slices.Contains(changed, p.scope.Page)) {
 				continue
 			}
-			_ = p.send(p.scope, "error", object{"code": "RESYNC_REQUIRED"})
+			if err := p.send(p.scope, "error", object{"code": "RESYNC_REQUIRED"}); err == nil && !archive {
+				continue
+			}
 		} else if errors.Is(err, colabstore.ErrStaleEpoch) && p.reader == "" {
 			_ = p.send(p.scope, "error", object{"code": "STALE_EPOCH"})
 		}
@@ -558,7 +568,11 @@ func (s *Server) changeLink(ctx context.Context, m Management, payload []byte) (
 	if err != nil {
 		return nil, err
 	}
-	s.refreshPeers(ctx, "", "")
+	var changed []string
+	if add != nil {
+		changed = add.Pages
+	}
+	s.refreshPeers(ctx, "", "", changed...)
 	var receipt struct{ Statements []json.RawMessage }
 	if json.Unmarshal(data, &receipt) != nil || len(receipt.Statements) == 0 {
 		return nil, colabstore.ErrInvalid

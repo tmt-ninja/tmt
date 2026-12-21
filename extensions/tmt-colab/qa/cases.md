@@ -432,6 +432,20 @@ IDs are never reused. A removed case leaves a gap.
 
 ## Sharing
 
+### QA-039 Keep working when another owner tab enables a link
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. Open an Only me page in two owner tabs. In the first, edit Source without saving.
+     In the second, allow access by link. Save in the first tab and check the preview.
+  2. Repeat on fresh pages with a manual change to Done, a Chat draft and a paragraph of
+     continuous typing. Create a link from the second tab while drafting a second Chat note.
+  3. Reload after each save. If a send was unconfirmed, inspect Chat before sending again.
+- **Expected:** The first tab stays usable. Its preview matches the saved source, Done persists
+  and typing keeps focus through autosave. Each sent note appears once. An unconfirmed note
+  keeps its warning and returns to the composer only on an explicit recovery action.
+
 ### QA-033 Narrow a shared page to Only me
 
 - **Kind:** functional
@@ -506,8 +520,10 @@ IDs are never reused. A removed case leaves a gap.
      Click back at once and type on.
   2. Type, stop `tmt colab serve`, press Enter in the middle of the text, and type on at its end.
      Start the serve again.
-- **Expected:** Every letter stays on the page and is there after a reload. Enter while the page reconnects is
-  refused at once with a notice, and the caret stays where the person types.
+  3. Recover a draft whose first words already reached the page. Choose Keep and continue
+     once and reload. Check the stored paragraph, including the last space.
+- **Expected:** The saved words appear once. Every letter stays on the page after reload. Enter while
+  the page reconnects is refused at once with a notice, and the caret stays where the person types.
 
 ### QA-038 Open a page from before November 2026
 

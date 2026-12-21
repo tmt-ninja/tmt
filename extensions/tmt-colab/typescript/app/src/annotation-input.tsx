@@ -324,8 +324,9 @@ export function AnnotationInput({
     )?.focus();
   }, [directory.state, retrying]);
   useEffect(() => {
-    // A failed row's draft is this composer's draft, so closing or reloading keeps it.
-    const kept = unsent && !unsent.separate ? unsent.edit : edit;
+    // A retained Chat send already has its own unconfirmed record. Keep the
+    // actual composer (including any newer typing) separate on reload.
+    const kept = unsent && !unsent.separate && !(chat && unsent.retained) ? unsent.edit : edit;
     onDraft?.(kept.value, kept);
   }, [value, edit, unsent]); // eslint-disable-line react-hooks/exhaustive-deps
   // The host still sees a send in flight until its Asks are done, as before (#7489).
@@ -681,7 +682,7 @@ export function AnnotationInput({
         unsentRef.current = { edit: current, echo: failed, retained, separate };
         setUnsent(unsentRef.current);
         // Reported directly: a composer closed mid-send never runs the draft effect again.
-        if (!separate) onDraft?.(current.value, current);
+        if (!separate && !(chat && retained)) onDraft?.(current.value, current);
       }
     }
   }

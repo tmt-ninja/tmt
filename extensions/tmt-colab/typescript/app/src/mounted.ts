@@ -680,15 +680,15 @@ export async function mountedTransport(
       async page(id, signal, before) {
         const pageSignal = scopedSignal(signal);
         let bound = current;
-        const read = () =>
+        const read = (session = bound) =>
           owned(async () => {
             const boot = await discover(
               mount,
-              (space, owner) => verifyRegistration(bound.registration, space, owner),
+              (space, owner) => verifyRegistration(session.registration, space, owner),
               pageSignal,
               { locate },
             );
-            lastList = { boot, bound };
+            lastList = { boot, bound: session };
             return boot;
           });
         // The list a recent open verified still describes this page while the live list names
@@ -716,10 +716,23 @@ export async function mountedTransport(
           mount,
           boot,
           bound.registration,
-          page,
+          { ...page },
           pageSignal,
           bound.remote,
-          owner,
+          {
+            ...owner,
+            async refreshSharing(registration) {
+              const session = current;
+              requireValue(registration === session.registration);
+              const fresh = await read(session);
+              pageSignal.throwIfAborted();
+              requireValue(current === session);
+              const descriptor = fresh.pages.find((candidate) => candidate.pageId === id);
+              if (!descriptor) throw new Error('Page unavailable');
+              if (descriptor.epoch !== page.epoch) throw new Error('STALE_EPOCH');
+              return descriptor.sharing;
+            },
+          },
           before instanceof Live ? before : undefined,
         );
         try {

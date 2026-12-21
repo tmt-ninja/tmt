@@ -25,6 +25,66 @@ test.afterEach(disposeActiveWorlds);
 /** A case that found a mistake in the page store (#8101) also runs with it on. */
 const on = (pageStore: boolean) => (pageStore ? ' on the page store' : '');
 
+test('Keep and continue only adds the unsaved end of a partially landed insertion', async () => {
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const owner = await pairBrowser(world, 'partial-draft');
+    world.linkExtensions();
+    const cli = (...args: string[]) =>
+      JSON.parse(run(world, world.binaries.colab, [...args, '--json']));
+    const created = cli(
+      'page',
+      'create',
+      '--title',
+      'Partial save',
+      '--structured',
+      '--no-open',
+    ) as { pageId: string; path: string };
+    const id = (
+      cli('block', 'insert', created.pageId, '--type', 'paragraph', '--text', 'Plan') as {
+        blockIds: string[];
+      }
+    ).blockIds[0]!;
+    const stored = () =>
+      (cli('block', 'get', created.pageId, id) as { block: { base: string } }).block.base;
+    const url = new URL(created.path, door.address + '/').href;
+    const page = await owner.context.newPage();
+    await page.goto(url);
+    const selector = `[data-block-id="${id}"]`;
+    await expect(page.locator(selector)).toHaveText('Plan');
+    await restartColab(world, door, async () => {
+      await expectReconnecting(page);
+      await page.evaluate(() => {
+        window.addEventListener(
+          'colab:block-draft-durable',
+          () => {
+            document.documentElement.dataset.durable = 'true';
+          },
+          { once: true },
+        );
+      });
+      await page.locator(selector).click();
+      await page.locator(selector).locator('[contenteditable=true]').press(textEnd);
+      await page.keyboard.insertText(' blue green ');
+      await expect(page.locator('html')).toHaveAttribute('data-durable', 'true');
+      await page.close();
+    });
+    // Recreate the saved prefix independently of the timing of the autosave (#8510).
+    expect(stored()).toBe('Plan');
+    cli('block', 'text', created.pageId, id, '--find', 'Plan', '--replace', 'Plan blue green');
+    expect(stored()).toBe('Plan blue green');
+    const reopened = await owner.context.newPage();
+    await reopened.goto(url);
+    const keep = reopened.getByRole('button', { name: 'Keep and continue' });
+    await keep.click();
+    await expect.poll(stored).toBe('Plan blue green ');
+    await reopened.reload();
+    await expect(reopened.locator(selector)).toHaveText('Plan blue green');
+    await expect(keep).toHaveCount(0);
+    expect(stored()).toBe('Plan blue green ');
+  });
+});
+
 test('a replacement owner pairing offers the old device’s kept typing without sending it', async () => {
   test.setTimeout(240_000);
   await withWorld(async (world) => {

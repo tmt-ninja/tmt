@@ -106,6 +106,7 @@ export interface LiveSession {
   remote: RemoteClient | null;
 }
 export interface LiveSessionOwner {
+  refreshSharing?(registration: Registration): Promise<PageInfo['sharing']>;
   rememberTitle?(page: string, title: string, registration: Registration): Promise<void>;
   recover?(): Promise<boolean>;
   reconnect(previous: Registration): Promise<LiveSession>;
@@ -290,7 +291,9 @@ export class Live implements PageBinding {
       spaceId: bootstrap.space,
       pageId: page.pageId,
       epoch: page.epoch,
-      sharing: page.sharing,
+      get sharing() {
+        return page.sharing;
+      },
       deviceId: () => this.registration.deviceId,
       deviceName: () => this.registration.deviceName ?? '',
       blockAnchors: () => this.#admitted.pageType === 'blocks',
@@ -375,7 +378,9 @@ export class Live implements PageBinding {
             bootstrap.pageIds.map((page) => page.pageId),
             page.workNumber,
           ),
-          sharing: page.sharing,
+          get sharing() {
+            return page.sharing;
+          },
           deviceId: registration.deviceId,
           key: registration.keys.sign,
           publicKey: registration.keys.signPublic,
@@ -682,7 +687,7 @@ export class Live implements PageBinding {
       this.#remote === open.remote
     );
   }
-  #startOpen(replaceSession = false) {
+  #startOpen(replaceSession = false, refreshSharing = false) {
     this.#progressKey = undefined;
     const open: LiveOpen = {
       replaceSession,
@@ -693,7 +698,7 @@ export class Live implements PageBinding {
       started: performance.now(),
     };
     this.#opening = open;
-    const current = this.#open(open);
+    const current = this.#open(open, refreshSharing);
     void current.catch((error) => {
       // Connection.close rejects ready before its failure callback starts the
       // exact old-session diagnosis. That one read owns the pending outcome.
@@ -702,7 +707,7 @@ export class Live implements PageBinding {
     });
     return current;
   }
-  async #open(open: LiveOpen): Promise<Connection> {
+  async #open(open: LiveOpen, refreshSharing: boolean): Promise<Connection> {
     let ready = false;
     try {
       if (open.replaceSession) {
@@ -723,6 +728,13 @@ export class Live implements PageBinding {
         open.remote = session.remote;
         this.#replaceAsk(session.remote);
       }
+      // A resync can follow a same-epoch audience change. Verify the fresh
+      // descriptor against the signed log before publishing it to this binding.
+      const sharing =
+        refreshSharing && this.sessionOwner?.refreshSharing
+          ? await this.sessionOwner.refreshSharing(open.registration)
+          : this.page.sharing;
+      requireValue(this.#owns(open));
       const admission = async () => {
         const fresh = new Admission(
           this.bootstrap.space,
@@ -741,7 +753,7 @@ export class Live implements PageBinding {
         const c = new Connection(
           a,
           this.mount,
-          this.page.sharing,
+          sharing,
           (value) => {
             if (!this.#owns(open)) return;
             // Blocks are never changed in place, and what draws them can tell which ones moved.
@@ -823,6 +835,7 @@ export class Live implements PageBinding {
         await c.ready;
       }
       requireValue(this.#owns(open));
+      this.page.sharing = sharing;
       if (this.#diagnostics) recoveryDiagnostics.phase('sync', syncStarted);
       c.send('subscribe', { cursors: [] });
       // Editing goes on once the page shows what happened meanwhile, an archive among it.
@@ -1035,7 +1048,7 @@ export class Live implements PageBinding {
       // A tunnel resync retains the verified Session and Remote port. Only a
       // session fault may replace them and end other mounted tunnels.
       if (!sessionEnded) this.#replaceAsk(this.#remote);
-      this.#current = this.#startOpen(sessionEnded);
+      this.#current = this.#startOpen(sessionEnded, error.message === 'RESYNC_REQUIRED');
     } else this.#block(error);
   }
   #block(error: Error) {
@@ -1085,6 +1098,7 @@ export class Live implements PageBinding {
     if (this.#discussionVerified) await this.#views;
     await this.#progressReads.settled();
     this.signal?.throwIfAborted();
+    const { page } = this;
     return {
       id: this.page.pageId,
       // Lay out Updated before history restores the scroll. Live work facts take precedence later.
@@ -1094,7 +1108,9 @@ export class Live implements PageBinding {
       ...(this.canMetadata() && this.page.ticketRepository
         ? { ticketRepository: this.page.ticketRepository }
         : {}),
-      sharing: this.page.sharing,
+      get sharing() {
+        return page.sharing;
+      },
       ...this.#view(),
       title: this.#projection.title || text.unknownPageTitle,
       binding: this,

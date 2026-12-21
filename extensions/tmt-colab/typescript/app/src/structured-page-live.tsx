@@ -2,6 +2,7 @@ import { useBlocker, useRouterState } from '@tanstack/react-router';
 import {
   BlockDraftSession,
   heldByPage,
+  recoveryBase,
   restorable,
   type BlockDraftStore,
   type BlockDraft,
@@ -440,8 +441,9 @@ export function LiveStructuredPage({
       return;
     busy.current.add(draft.target);
     try {
-      if (present(draft) !== draft.value) {
-        if (present(draft) === undefined) {
+      const current = present(draft);
+      if (current === undefined || !heldByPage(draft, current)) {
+        if (current === undefined) {
           await send([
             {
               op: 'insert',
@@ -453,6 +455,7 @@ export function LiveStructuredPage({
             },
           ]);
         } else {
+          const base = recoveryBase(draft, current);
           await send([
             draft.cell
               ? {
@@ -461,11 +464,11 @@ export function LiveStructuredPage({
                   action: 'set-cell',
                   row: draft.id,
                   column: draft.cell.column,
-                  base: draft.base,
+                  base,
                   text: draft.value,
                   overlap: 'both',
                 }
-              : { op: 'text', id: draft.id, base: draft.base, set: draft.value, overlap: 'both' },
+              : { op: 'text', id: draft.id, base, set: draft.value, overlap: 'both' },
           ]);
         }
       }

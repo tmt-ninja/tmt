@@ -817,6 +817,19 @@ it('a draft saved early in a run of typing that landed whole is held by the page
   expect(heldByPage(draft('ab', 'aXb'), 'abX')).toBe(false);
 });
 
+it('Keep sends only the missing suffix of an insertion already partly saved', async () => {
+  const { recoveryBase } = await import('../src/block-drafts.js');
+  for (const phrase of [' continuous', ' blue green']) {
+    const draft = { base: 'Plan', value: 'Plan' + phrase + ' ' };
+    expect(recoveryBase(draft, 'Plan' + phrase)).toBe('Plan' + phrase);
+    expect(recoveryBase(draft, 'Plan other')).toBe('Plan');
+  }
+  const middle = { base: 'ab', value: 'a🍏🍎b' };
+  expect(recoveryBase(middle, 'a🍏b')).toBe('a🍏b');
+  expect(recoveryBase(middle, 'ab🍏')).toBe('ab');
+  expect(recoveryBase({ base: 'Plan', value: 'Ship' }, 'Plane')).toBe('Plan');
+});
+
 it('a reload never offers text this tab saw land, though the store still holds an older copy (#6749)', async () => {
   const values = new Map<string, string>();
   vi.stubGlobal('sessionStorage', {
