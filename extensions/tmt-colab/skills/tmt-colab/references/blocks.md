@@ -1,8 +1,9 @@
 # Structured pages (blocks)
 
-Run `tmt colab block types` first (or `tmt colab block types --json` for machine-readable prop
-schemas, defaults and minimal insert examples). That output is generated directly from the Rust
-admission schema and is the single source of truth for block types and props.
+Run `tmt colab block types` first. Use `tmt colab block types --json` as the source of truth
+for the installed version's prop schemas, defaults and minimal insert examples. The command
+reads the [Go block catalog](https://github.com/tmt-ninja/tmt/blob/main/go/internal/colabschema/blocks.go)
+used for admission.
 
 Create a block page with `page create`. Edit it with `tmt colab block`; HTML write and patch
 refuse it (`COLAB_STRUCTURED_PAGE`). Block commands refuse HTML (`COLAB_NOT_STRUCTURED`).
