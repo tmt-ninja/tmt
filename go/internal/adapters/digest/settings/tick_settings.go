@@ -3,6 +3,8 @@ package settings
 import (
 	"maps"
 	"slices"
+
+	"github.com/tmt-ninja/tmt/go/internal/core"
 )
 
 type AutoCaps struct {
@@ -18,11 +20,11 @@ type MemberMode struct {
 // TickSettings is one validated read of the extension configuration.
 type TickSettings struct {
 	Config
-	switchOff   bool
-	lowInterval uint64
-	setter      string
-	caps        AutoCaps
-	members     map[string]map[string]any
+	switchOff  bool
+	lowMaxWait uint64
+	setter     string
+	caps       AutoCaps
+	members    map[string]map[string]any
 }
 
 func LoadForTick(path string) (TickSettings, *Failure) {
@@ -40,7 +42,7 @@ func LoadForTick(path string) (TickSettings, *Failure) {
 	}
 	settings := TickSettings{Config: config, switchOff: document["enabled"] == false,
 		caps: storedCaps(document), members: map[string]map[string]any{}}
-	settings.lowInterval = lowBatch(document)
+	settings.lowMaxWait = storedLowMaxWait(document)
 	settings.setter, _ = document["defaultSetByIdentityId"].(string)
 	members, _ := document["members"].(map[string]any)
 	for id, row := range members {
@@ -123,17 +125,19 @@ func (s TickSettings) MemberSetting(id string) (mode string, setter *string, at 
 // OwnAutoCaps omits caps inherited from the global setting.
 func (s TickSettings) OwnAutoCaps(id string) AutoCaps { return storedCaps(s.members[id]) }
 
-func lowBatch(row map[string]any) uint64 {
+// Keep the existing digest.toml key as the fallback for each new message.
+func storedLowMaxWait(row map[string]any) uint64 {
 	text, _ := row["lowInterval"].(string)
 	ms, _ := DurationMillis(text)
 	return ms
 }
-func (s TickSettings) LowInterval(id string) uint64 {
-	if n := lowBatch(s.members[id]); n != 0 {
+
+func (s TickSettings) LowMaxWaitMs(id string) uint64 {
+	if n := storedLowMaxWait(s.members[id]); n != 0 {
 		return n
 	}
-	if s.lowInterval != 0 {
-		return s.lowInterval
+	if s.lowMaxWait != 0 {
+		return s.lowMaxWait
 	}
-	return 600000
+	return core.DefaultLowMaxWaitMs
 }

@@ -128,7 +128,7 @@ input may have reached a terminal, and uncertainty never authorizes replay.
 
 Digest (`go/cmd/tmt-digest`, `go/internal/digestcmd`) owns holds, history, pricing and valuation.
 It uses Digest hooks, Core's usage rollup and `tmt tick`, which claims [timers](extensions/tmt-digest/contracts/digest-v1.md#timer-rules) in Digest history before dispatch.
-Core owns delivery acceptance, identity state, priority admission, audited rule revisions, event evidence and [discipline counts](extensions/tmt-digest/contracts/digest-v1.md#discipline-reminders) at checklist settlement.
+Core owns delivery acceptance, identity state, [message priority](contracts/request-response-v1.md#talk-priority) admission, audited rule revisions, event evidence and [discipline counts](extensions/tmt-digest/contracts/digest-v1.md#discipline-reminders) at checklist settlement.
 Core appends [reminders](extensions/tmt-digest/contracts/digest-v1.md#after-compaction) on verified compact starts. Its launch-only `__rule-hook`
 verifies the managed caller before recording [shell observations](extensions/tmt-digest/contracts/digest-v1.md#team-rules). Core authorizes [team counts](contracts/extension-api.md#digest-rule-counts) from private Digest history.
 
@@ -143,7 +143,7 @@ The [E2E reference](.agents/skills/tmt-e2e/references/test-boundaries.md#evidenc
 
 Ops uses public JSON, the extension API, `tmt tick` and public host templates. It never
 reads private Core, host or provider state. Core and Ops share no private source dependencies.
-Core owns identity handoff, verified stop/remove, rooms and orchestration. Digest owns its
+Core owns identity handoff, verified stop/remove, rooms and orchestration. Jobs pass message labels to Core. Digest owns its
 delivery, locks and deadlines. Ops owns extension data and disposable caches, excluding
 Core storage and user configuration. New public APIs need Core review.
 

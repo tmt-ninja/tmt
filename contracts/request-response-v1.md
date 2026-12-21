@@ -1163,7 +1163,7 @@ This decision does not imply offline status.
 
 `talk --urgent` bypasses ordinary Digest Base holds; `urgent` remains visible in X
 and request history. A resolved sender UUID equal to the policy's owner bypasses
-those Base holds automatically; name reuse, anonymous sends and metadata do not
+those Base holds unless it chooses [low priority](#talk-priority); name reuse, anonymous sends and metadata do not
 establish owner authority. [Orchestration](orchestration-v1.md#receiving) applies
 Focus/Sleep restrictions at admission and every checklist opportunity: Focus admits
 urgent traffic without an owner/lead exemption, and Sleep holds urgent automatic
@@ -1293,20 +1293,36 @@ transport uses the ordinary fresh binding, channel-first and guarded host route.
 
 ## Talk priority
 
-`--priority urgent|normal|low` selects timing independently of `--kind`.
-The default is normal. Interactive omission can warn. Legacy `--urgent`
-selects urgent. A low announcement has no receipt or waiter. It stays available
-by inbox pull when automatic delivery is unavailable. With Digest enabled it
-becomes eligible on the next interval boundary and never extends Stop.
-Set `lowInterval = "10m"` in digest.toml globally or on an existing member
-(30 seconds to one hour). Normal keeps existing auto caps and receiving fences.
-Admission and the sender's rolling three-grant hourly quota share a transaction.
-Talk JSON reports `requestedPriority`, effective `priority` and, on downgrade,
-`reason: "urgent_limit"`. A legacy attempt keeps its original notice semantics.
+Priority belongs to the message, independently of sender, purpose (`--kind`)
+and reply obligation. People, agents, CI notices and [jobs](orchestration-v1.md#job-execution)
+share the same admission rules. Digest alone decides when to deliver.
+
+`--priority urgent|normal|low` defaults to normal. Interactive omission can warn.
+Normal keeps existing auto caps and receiving fences. Legacy `--urgent` selects
+urgent. Admission and the sender's rolling three-grant hourly quota share a
+transaction. Talk JSON reports `requestedPriority`, effective `priority` and,
+on downgrade, `reason: "urgent_limit"`. A legacy attempt keeps its original
+notice semantics.
+
+Low requires an identity inbox. A low request returns queued without a live
+waiter, retains its reply receipt and accepts a later result. Only `--no-reply`
+makes it an announcement. `--max-wait <duration>` is valid only with
+`--priority low`. It controls delivery independently of the reply observer's
+`--timeout`. The explicit value overrides the recipient's `lowInterval` in
+`digest.toml`, then the global `lowInterval`, then 60 minutes. Accept 30 seconds
+through 60 minutes inclusive, in whole milliseconds. Freeze the resolved
+`lowMaxWaitMs` on each new message and report it in talk JSON.
+
+For a held low message the deadline is preparation time plus `lowMaxWaitMs`.
+Digest delivers it with the next other delivery to that recipient or the
+recipient's next turn, whichever comes first, and by the deadline. It cannot
+wake the recipient on its own before then. The deadline never bypasses
+approval, receiving or transport safeguards. Inbox pull remains available
+when automatic delivery is unavailable.
 
 `talk --no-reply` stores an announcement at any priority. It has no receipt, starts no reply capture,
 timeout observer or waiter, and sends no result notice back. It needs a recipient identity and takes
 neither `--timeout` nor `--passthrough`. Digest, channel and approval rules are those of a request. A live
 seat that would get the message directly receives it as a Digest item due now when its prompt hook works,
 by the same rule as a [result notice](#reply-and-result-commands); otherwise the message is typed once,
-followed by `<tmt-message from="…">No reply is expected.</tmt-message>`. Low priority implies `--no-reply`.
+followed by `<tmt-message from="…">No reply is expected.</tmt-message>`.

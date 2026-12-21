@@ -1,6 +1,8 @@
 package storage
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"strconv"
 	"testing"
@@ -13,6 +15,56 @@ const manualJobOperation core.DispatchOperationID = "1396a8df-480c-43c2-b5bf-97b
 func jobRunFixture(t *testing.T, store *Storage, d core.OrchJobDefinition) *core.OrchJob {
 	t.Helper()
 	return applyJobWriteFixture(t, store, readJobWriteFixture(t, store, core.OrchJobWriteQuery{}), &d).Job
+}
+
+func TestJobMessagePriority(t *testing.T) {
+	parallelStorageFixture(t)
+	for _, tc := range []struct {
+		name, priority, want string
+		wait                 *uint64
+		wantMs               uint64
+	}{
+		{"legacy", "", "normal", nil, 0},
+		{"urgent", "urgent", "urgent", nil, 0},
+		{"low", "low", "low", new(uint64(31_000)), 31_000},
+		{"inherited", "low", "low", nil, 90_000},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			store := bindingFixture(t)
+			path := filepath.Join(filepath.Dir(store.path), "digest.toml")
+			if err := os.WriteFile(path, []byte("[members."+string(bindingOwnerID)+"]\nmode='auto'\nlowInterval='90s'\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			d := jobDefinitionFixture("check")
+			d.Priority, d.LowMaxWaitMs = tc.priority, tc.wait
+			job := jobRunFixture(t, store, d)
+			fence := readJobWriteFixture(t, store, core.OrchJobWriteQuery{JobID: &job.ID})
+			if fence.Job.Priority != tc.want || !reflect.DeepEqual(fence.Job.LowMaxWaitMs, tc.wait) {
+				t.Fatalf("stored job %+v", fence.Job)
+			}
+			in := core.OrchJobRunInput{JobID: job.ID, Revision: job.Revision, SlotMs: 60_000, RetentionDays: 1, Originator: core.Originator{Kind: core.OriginatorUnknown}}
+			service := NewRequestService(store, &requestClock{ms: 60_001})
+			result, err := service.RunJob(ctx, in)
+			if err != nil || result.Acceptance == nil || len(result.Acceptance.Receipt.Items) != 1 {
+				t.Fatalf("dispatch: %+v %v", result, err)
+			}
+			id := result.Acceptance.Receipt.Items[0].RequestID
+			var priority, effective string
+			var wait uint64
+			if err := store.db.QueryRowContext(ctx, `SELECT p.requested,p.effective,p.eligible_ms-a.prepared_at_ms
+				FROM digest_priorities p JOIN request_attempts a USING(request_id) WHERE p.request_id=?`, id).Scan(&priority, &effective, &wait); err != nil || priority != tc.want || effective != tc.want || wait != tc.wantMs {
+				t.Fatalf("dispatched %s/%s wait %d, %v", priority, effective, wait, err)
+			}
+			if err := os.WriteFile(path, []byte("lowInterval='invalid'\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			replay, err := service.RunJob(ctx, in)
+			if err != nil || replay.Acceptance == nil || replay.Acceptance.Created || !reflect.DeepEqual(result.Acceptance.Receipt, replay.Acceptance.Receipt) {
+				t.Fatalf("replay: %+v %v", replay, err)
+			}
+		})
+	}
 }
 
 func TestManualJobRunRecoversReceiptAndNeverWakesOnReplay(t *testing.T) {

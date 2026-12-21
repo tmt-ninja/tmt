@@ -208,6 +208,81 @@ func TestPlansAPIUsesNativeScheduleFields(t *testing.T) {
 	}
 }
 
+func TestSquadJobMessagePriority(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "store")
+	session := requestSession{root: home.Root{Dir: dir, Database: filepath.Join(dir, home.DatabaseName)}}
+	t.Cleanup(func() {
+		if err := session.close(); err != nil {
+			t.Error(err)
+		}
+	})
+	write := func(status int, input string) []byte {
+		t.Helper()
+		r, err := session.respond([]byte(`{"version":1,"operation":"orchestration.write","input":` + input + `}`))
+		if err != nil || r.Status != status {
+			t.Fatalf("job write %s: %d %s %v", input, r.Status, r.Body, err)
+		}
+		return r.Body
+	}
+	const candidate = `"candidate":{"squadRoomId":"11111111-1111-4111-8111-111111111111","message":"check","schedule":{"kind":"every","zone":"UTC","seconds":60,"anchorMs":0},`
+	const add = `{"kind":"job.addSquad","pausedBy":"person",` + candidate
+	for _, invalid := range []string{`"priority":"high"`, `"priority":""`, `"priority":"normal","lowMaxWaitMs":30000`, `"priority":"low","lowMaxWaitMs":29999`, `"priority":"low","lowMaxWaitMs":3600001`} {
+		write(1, `{"phase":"preview","mutation":`+add+invalid+`}}}`)
+	}
+	apply := func(mutation string) []byte {
+		t.Helper()
+		preview := write(0, `{"phase":"preview","mutation":`+mutation+`}`)
+		var p struct {
+			ConfigurationRevision, PreviewAtMs uint64
+			PreviewDigest                      string
+		}
+		if err := json.Unmarshal(preview, &p); err != nil {
+			t.Fatal(err)
+		}
+		body := fmt.Sprintf(`{"phase":"apply","mutation":%s,"expectedConfigurationRevision":%d,"previewAtMs":%d,"previewDigest":%q,"consent":true}`, mutation, p.ConfigurationRevision, p.PreviewAtMs, p.PreviewDigest)
+		if strings.Contains(mutation, `"lowMaxWaitMs":31000`) {
+			if got := write(1, strings.Replace(body, `"lowMaxWaitMs":31000`, `"lowMaxWaitMs":32000`, 1)); !bytes.Contains(got, []byte("ORCH_CONFLICT")) {
+				t.Fatalf("stale consent: %s", got)
+			}
+		}
+		return write(0, body)
+	}
+	added := apply(add + `"priority":"low","lowMaxWaitMs":31000}}`)
+	var doc struct {
+		Job struct {
+			ID         string
+			Revision   uint64
+			Definition struct {
+				Priority     string
+				LowMaxWaitMs *uint64
+			}
+		}
+	}
+	if err := json.Unmarshal(added, &doc); err != nil || doc.Job.Definition.Priority != "low" || doc.Job.Definition.LowMaxWaitMs == nil || *doc.Job.Definition.LowMaxWaitMs != 31000 {
+		t.Fatalf("added: %s %v", added, err)
+	}
+	shown, err := session.respond(orchRequest(fmt.Sprintf(`{"view":"job","jobId":%q}`, doc.Job.ID)))
+	var detail struct {
+		Job struct {
+			Definition struct {
+				Priority     string
+				LowMaxWaitMs uint64
+			}
+		}
+	}
+	if err != nil || shown.Status != 0 || json.Unmarshal(shown.Body, &detail) != nil || detail.Job.Definition.Priority != "low" || detail.Job.Definition.LowMaxWaitMs != 31000 {
+		t.Fatalf("job detail: %s %v", shown.Body, err)
+	}
+	updated := apply(fmt.Sprintf(`{"kind":"job.set","jobId":%q,"revision":%d,%s"priority":"urgent"}}`, doc.Job.ID, doc.Job.Revision, candidate))
+	if !bytes.Contains(updated, []byte(`"priority":"urgent"`)) {
+		t.Fatalf("set: %s", updated)
+	}
+	list, err := session.respond(orchRequest(`{"view":"jobs"}`))
+	if err != nil || list.Status != 0 || !bytes.Contains(list.Body, []byte(`"priority":"urgent"`)) || bytes.Contains(list.Body, []byte("lowMaxWaitMs")) {
+		t.Fatalf("jobs: %s %v", list.Body, err)
+	}
+}
+
 func TestJobWriteAPIRejectsUnapprovedAndStalePublication(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "store")
 	session := requestSession{root: home.Root{Dir: dir, Database: filepath.Join(dir, home.DatabaseName)}}

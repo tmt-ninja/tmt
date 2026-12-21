@@ -85,6 +85,11 @@ func (s *Storage) ApplyJobWrite(ctx context.Context, input core.OrchJobWrite) (c
 	}
 	var encode string
 	if definition != nil {
+		if definition.Priority == "" {
+			d := *definition
+			d.Priority = "normal"
+			definition = &d
+		}
 		if !validJobWriteDefinition(*definition) {
 			return core.OrchJobWriteResult{}, invalidJobWrite()
 		}
@@ -198,8 +203,9 @@ func putJobDefinition(r records, current core.OrchJobWriteFence, d core.OrchJobD
 	if current.Job != nil {
 		pauseBy, pauseAt := jobPauseFields(d.Pause)
 		changed, err := affectedOne(r.exec(`UPDATE orchestration_jobs SET revision=revision+1,owner_id=?2,room_id=?3,title=?4,message=?5,
-			schedule=?6,pause_by=?7,pause_ms=?8,pending_revision=NULL,pending_ms=NULL WHERE id=?1 AND revision=?9 AND removed=0`,
-			id, d.OwnerID, d.RoomID, d.Title, d.Message, schedule, pauseBy, pauseAt, current.Job.Revision))
+			schedule=?6,pause_by=?7,pause_ms=?8,priority=?9,low_max_wait_ms=?10,
+			pending_revision=NULL,pending_ms=NULL WHERE id=?1 AND revision=?11 AND removed=0`,
+			id, d.OwnerID, d.RoomID, d.Title, d.Message, schedule, pauseBy, pauseAt, d.Priority, d.LowMaxWaitMs, current.Job.Revision))
 		if err != nil {
 			return err
 		}
@@ -238,8 +244,9 @@ func jobPauseFields(pause *core.OrchJobPause) (*string, *int64) {
 func insertJobDefinition(r records, d core.OrchJobDefinition, id, schedule string, revision uint64, legacy *core.OrchJobLegacy) (uint64, error) {
 	var number uint64
 	pauseBy, pauseAt := jobPauseFields(d.Pause)
-	err := r.one(`INSERT INTO orchestration_jobs(id,revision,owner_id,room_id,title,message,schedule,pause_by,pause_ms)
-		VALUES (?,?,?,?,?,?,?,?,?) RETURNING number`, id, revision, d.OwnerID, d.RoomID, d.Title, d.Message, schedule, pauseBy, pauseAt).Scan(&number)
+	err := r.one(`INSERT INTO orchestration_jobs(id,revision,owner_id,room_id,title,message,schedule,pause_by,pause_ms,priority,low_max_wait_ms)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?) RETURNING number`, id, revision, d.OwnerID, d.RoomID, d.Title, d.Message, schedule, pauseBy, pauseAt,
+		d.Priority, d.LowMaxWaitMs).Scan(&number)
 	if err != nil || legacy == nil {
 		return number, err
 	}
@@ -261,7 +268,7 @@ func advanceJobConfiguration(r records) error {
 
 func jobWriteDefinition(job *core.OrchJob, message string) core.OrchJobDefinition {
 	return core.OrchJobDefinition{OwnerID: job.OwnerID, RoomID: (*core.RoomID)(job.RoomID), Title: job.Title,
-		Message: message, Schedule: job.Schedule, Pause: job.Pause}
+		Message: message, Schedule: job.Schedule, Pause: job.Pause, Priority: job.Priority, LowMaxWaitMs: job.LowMaxWaitMs}
 }
 
 func sameJobWriteEvidence(a, b *core.OrchJob) bool {
@@ -282,7 +289,7 @@ func validJobWriteID[T ~string](id *T) bool {
 }
 
 func validJobWriteDefinition(d core.OrchJobDefinition) bool {
-	return validJobWriteID(d.OwnerID) && validJobWriteID(d.RoomID) && (d.OwnerID != nil || d.Pause != nil) &&
+	return core.ValidJobPriority(d.Priority, d.LowMaxWaitMs) && validJobWriteID(d.OwnerID) && validJobWriteID(d.RoomID) && (d.OwnerID != nil || d.Pause != nil) &&
 		core.ValidExchangeText(d.Message) && strings.TrimSpace(d.Message) != "" &&
 		(d.Title == nil || validJobLabel(*d.Title, 200) && strings.TrimSpace(*d.Title) != "") &&
 		(d.Pause == nil || validJobLabel(d.Pause.By, 128) && jobWriteTime(d.Pause.AtMs)) &&

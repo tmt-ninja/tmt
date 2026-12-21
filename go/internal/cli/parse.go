@@ -571,9 +571,12 @@ func validateOperands(parsed invocation) string {
 			if !slices.Contains([]string{"urgent", "normal", "low"}, p) {
 				return "Use --priority urgent, normal or low."
 			}
-			if parsed.has("passthrough") || parsed.has("urgent") && p != "urgent" || p == "low" && parsed.has("timeout") {
+			if parsed.has("passthrough") || parsed.has("urgent") && p != "urgent" {
 				return "Conflicting priority and delivery options."
 			}
+		}
+		if parsed.has("max-wait") && parsed.options["priority"] != "low" {
+			return "--max-wait requires --priority low."
 		}
 		if parsed.has("no-reply") && (parsed.has("timeout") || parsed.has("passthrough")) {
 			return "--no-reply waits for nothing; it takes no --timeout or --passthrough."

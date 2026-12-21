@@ -144,7 +144,7 @@ func TestDigestPriorityQuotaAndLow(t *testing.T) {
 		if priority == "low" {
 			in.Wait = false
 			in.Kind = core.RequestKindAnnouncement
-			in.DeliveryPolicy.LowIntervalMs = 600000
+			in.DeliveryPolicy.LowMaxWaitMs = 600000 - uint64(clock.ms)
 		}
 		p, err := svc.Enqueue(ctx, in)
 		if err != nil {

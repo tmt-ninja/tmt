@@ -3,9 +3,11 @@ package storage
 import (
 	"context"
 	"encoding/json/v2"
+	"path/filepath"
 	"reflect"
 	"slices"
 
+	digestsettings "github.com/tmt-ninja/tmt/go/internal/adapters/digest/settings"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/jobcalendar"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
@@ -38,10 +40,17 @@ func (s *RequestService) RunJob(ctx context.Context, input core.OrchJobRunInput)
 			return core.OrchJobRunResult{}, err
 		}
 	}
+	// Resolve optional per-recipient defaults outside the writer. An invalid
+	// file only affects a new low message needing a default, never a replay.
+	cfg, failure := digestsettings.LoadForTick(filepath.Join(filepath.Dir(s.store.path), "digest.toml"))
+	var defaults *digestsettings.TickSettings
+	if failure == nil {
+		defaults = &cfg
+	}
 	var result core.OrchJobRunResult
 	err = s.store.transact(ctx, false, func(r records) error {
 		var err error
-		result, err = s.runJob(r, input, slot, calendar)
+		result, err = s.runJob(r, input, slot, calendar, defaults)
 		return err
 	})
 	if err != nil {
@@ -86,7 +95,7 @@ func (s *Storage) loadScheduledJobSlot(ctx context.Context, id string, slot int6
 	return observed, nil
 }
 
-func (s *RequestService) runJob(r records, in core.OrchJobRunInput, observed scheduledJobSlot, cal digestCalendar) (core.OrchJobRunResult, error) {
+func (s *RequestService) runJob(r records, in core.OrchJobRunInput, observed scheduledJobSlot, cal digestCalendar, defaults *digestsettings.TickSettings) (core.OrchJobRunResult, error) {
 	job, text, err := readJobWriteEvidence(r, in.JobID)
 	if err != nil {
 		return core.OrchJobRunResult{}, err
@@ -159,7 +168,7 @@ func (s *RequestService) runJob(r records, in core.OrchJobRunInput, observed sch
 		}
 		slot = job.Pending.SlotMs
 	}
-	return acceptJobRun(r, in, *job, *text, sender, slot, now, cal, event)
+	return acceptJobRun(r, in, *job, *text, sender, slot, now, cal, event, defaults)
 }
 
 func jobRunSender(r records, originator core.Originator) (string, error) {
@@ -184,7 +193,7 @@ func runDispatchIntent(in core.OrchJobRunInput, job core.OrchJob, text string, o
 	return dispatchIntent{
 		operationID: operation, recipients: []core.IdentityID{*job.OwnerID}, roomID: (*core.RoomID)(job.RoomID),
 		originator: in.Originator, origin: core.RequestOriginAutomation, kind: core.RequestKindRequest,
-		message: text, retentionDays: in.RetentionDays,
+		message: text, retentionDays: in.RetentionDays, priority: job.Priority, lowMaxWaitMs: job.LowMaxWaitMs,
 	}
 }
 
@@ -267,7 +276,7 @@ func admitHeldJobWake(r records, now uint64) (*uint64, error) {
 }
 
 func acceptJobRun(r records, in core.OrchJobRunInput, job core.OrchJob, text, sender string, slot int64, now uint64,
-	cal digestCalendar, event core.OrchJournalEntry) (core.OrchJobRunResult, error) {
+	cal digestCalendar, event core.OrchJournalEntry, defaults *digestsettings.TickSettings) (core.OrchJobRunResult, error) {
 	var result core.OrchJobRunResult
 	operation := core.OrchJobOperationID(job, slot)
 	if in.ManualOperationID != nil {
@@ -277,6 +286,14 @@ func acceptJobRun(r records, in core.OrchJobRunInput, job core.OrchJob, text, se
 	digest, err := dispatchDigest(intent)
 	if err != nil {
 		return result, err
+	}
+	// The operation identifies the job's explicit labels. Freeze any inherited
+	// value only on the outgoing message so a config change cannot break replay.
+	if intent.priority == "low" && intent.lowMaxWaitMs == nil {
+		if defaults == nil {
+			return result, requestFailure("CONFIG_ERROR", "Could not read low priority settings.", 1)
+		}
+		intent.lowMaxWaitMs = new(defaults.LowMaxWaitMs(string(*job.OwnerID)))
 	}
 	receipt, created, err := dispatchInTransaction(r, intent, digest, cal, func() (uint64, *roomSendingPolicy, error) {
 		// Native automation bypasses agent sending rules. Receiving still applies.
