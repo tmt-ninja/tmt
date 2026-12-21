@@ -125,16 +125,17 @@ function emit() {
   publish?.(current);
 }
 let readRefusal: ConstructorParameters<typeof ReadRefusedError>[0] | undefined;
-let sendNowGate: Promise<void> | undefined;
-let releaseSendNow: (() => void) | undefined;
-/** The next Send now stays in flight, as a slow Remote would hold it, until `finishSendNow`. */
-export function holdSendNow() {
-  sendNowGate = new Promise((resolve) => (releaseSendNow = resolve));
+let trackingGate: Promise<void> | undefined;
+let releaseTracking: (() => void) | undefined;
+/** The next Send now or Abandon stays in flight, as a slow Remote would hold it, until
+ * `finishTracking`. */
+export function holdTracking() {
+  trackingGate = new Promise((resolve) => (releaseTracking = resolve));
 }
-export function finishSendNow() {
-  releaseSendNow?.();
-  releaseSendNow = undefined;
-  sendNowGate = undefined;
+export function finishTracking() {
+  releaseTracking?.();
+  releaseTracking = undefined;
+  trackingGate = undefined;
 }
 let prepareRelease: (() => void) | undefined;
 let releaseChatIntent: (() => void) | undefined;
@@ -866,10 +867,11 @@ export async function mount(
     },
     async sendNow(operationId) {
       actions.push(`sendNow:${operationId}`);
-      await sendNowGate;
+      await trackingGate;
     },
     async abandon(operationId) {
       actions.push(`abandon:${operationId}`);
+      await trackingGate;
     },
   };
   const stored = new Map<string, Uint8Array>();

@@ -748,6 +748,29 @@ test('Check again has hover/focus detail and trusted keyboard activation below t
     });
 });
 
+test('Abandon on its way looks unavailable in Chat and in a thread (#8567)', async ({ page }) => {
+  await showResolvedOn(page);
+  for (const surface of ['chat', 'thread'] as const)
+    await test.step(surface, async () => {
+      await mount(page, surface, 'uncertain');
+      const window =
+        surface === 'chat' ? page.getByTestId('chat-panel') : page.getByTestId('comment-thread');
+      const abandon = window.getByRole('button', { name: text.askAbandon });
+      const look = () =>
+        abandon.evaluate((node) => {
+          const style = getComputedStyle(node);
+          return [style.opacity, style.cursor];
+        });
+      await expect(abandon).toBeEnabled();
+      expect(await look()).toEqual(['1', 'pointer']);
+      await run(page, 'holdTracking');
+      await abandon.click();
+      await expect(abandon).toBeDisabled();
+      expect(await look()).toEqual(['0.6', 'default']);
+      await run(page, 'finishTracking');
+    });
+});
+
 test('status copy preserves every ledger outcome and explicit trusted tracking actions', async ({
   page,
 }) => {
@@ -1611,7 +1634,7 @@ test('one press asks once and holds the button until it is over, on each surface
       await run(page, 'conversationMessageState', { state: asked('sendable') });
       const button = window.getByRole('button', { name: text.sendNow });
       await expect(button).toBeEnabled();
-      await run(page, 'holdSendNow');
+      await run(page, 'holdTracking');
       await button.click();
       await expect(button).toBeDisabled();
       // A second press while it is in flight asks nobody.
@@ -1619,7 +1642,7 @@ test('one press asks once and holds the button until it is over, on each surface
       await button.press('Enter', { noWaitAfter: true }).catch(() => {});
       let proof = (await run(page, 'proof')) as { actions: string[] };
       expect(proof.actions.filter((action) => action.startsWith('sendNow:'))).toHaveLength(1);
-      await run(page, 'finishSendNow');
+      await run(page, 'finishTracking');
       await expect(button).toBeEnabled();
       proof = (await run(page, 'proof')) as { actions: string[] };
       expect(proof.actions.filter((action) => action.startsWith('sendNow:'))).toHaveLength(1);

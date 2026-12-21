@@ -969,8 +969,10 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
 .ask-panel pre {
   font: 12px/1.65 var(--tmt-ui-font-mono);
 }
+/* A message in Chat or a thread has no `.ask-panel` around it, so its Abandon is named (#8567). */
 .ask-control button:disabled,
-.ask-panel button:disabled {
+.ask-panel button:disabled,
+.conversation-status .ask-status-action:disabled {
   cursor: default;
   opacity: 0.6;
   box-shadow: none;
