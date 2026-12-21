@@ -84,7 +84,9 @@ describe('fetch-pinned-archive', () => {
 });
 
 // download.sh runs against a fake clock: `date` reads it, `sleep` advances it, and `curl` plays
-// one scripted response per attempt (HTTP code, exit status, seconds taken), so no case waits.
+// one scripted response per attempt (HTTP code, exit status, seconds taken and an optional
+// response: `limit` for x-ratelimit-remaining: 0, `body` for a rate-limit body, `after=N` for
+// Retry-After: N, `dated` for an HTTP-date Retry-After), so no case waits.
 describe('fetch-pinned-archive download.sh', () => {
   const script = fileURLToPath(
     new URL('../../../.github/actions/fetch-pinned-archive/download.sh', import.meta.url)
@@ -110,8 +112,9 @@ describe('fetch-pinned-archive download.sh', () => {
       'curl',
       `echo "$(cat "$CASE/clock") $*" >> "$CASE/runs.log"
 out=
+dump=
 while [ "$#" -gt 0 ]; do
-  case $1 in --output) out=$2; shift ;; esac
+  case $1 in --output) out=$2; shift ;; --dump-header) dump=$2; shift ;; esac
   shift
 done
 attempt=$(wc -l < "$CASE/runs.log" | tr -d ' ')
@@ -119,7 +122,16 @@ line=$(sed -n "\${attempt}p" "$CASE/responses")
 [ -n "$line" ] || line=$(tail -n 1 "$CASE/responses")
 set -- $line
 echo $(($(cat "$CASE/clock") + $3)) > "$CASE/clock"
-if [ "$2" -eq 0 ]; then cat "$CASE/body" > "$out"; else echo "curl: ($2) HTTP $1" >&2; fi
+printf 'HTTP/2 %s\r\n' "$1" > "$dump"
+case \${4:-} in
+  limit) printf 'x-ratelimit-remaining: 0\r\n' >> "$dump" ;;
+  after=*) printf 'Retry-After: %s\r\n' "\${4#after=}" >> "$dump" ;;
+  dated) printf 'Retry-After: Mon, 21 Dec 2026 07:30:00 GMT\r\n' >> "$dump" ;;
+esac
+if [ "$2" -eq 0 ]; then cat "$CASE/body" > "$out"; else
+  if [ "\${4:-}" = body ]; then echo 'API rate limit exceeded' > "$out"; else echo 'Forbidden' > "$out"; fi
+  echo "curl: ($2) HTTP $1" >&2
+fi
 printf '%s' "$1"
 exit "$2"`
     );
@@ -147,6 +159,10 @@ exit "$2"`
       status: result.status,
       stderr: result.stderr,
       archive,
+      /** Files left in the case directory besides the fakes' own. */
+      left: readdirSync(dir).filter(
+        (name) => !['clock', 'responses', 'body', 'runs.log', 'sleeps.log'].includes(name)
+      ),
       /** Seconds after the first attempt at which each attempt started. */
       starts: runs.map((run) => Number(run.split(' ')[0]) - 1000),
       args: runs.map((run) => run.split(' ').slice(1).join(' ')),
@@ -171,18 +187,24 @@ exit "$2"`
     expect(result.status, result.stderr).toBe(0);
     expect(result.sleeps).toEqual([]);
     expect(result.args).toHaveLength(1);
-    for (const flag of ['--fail', '--location', '--connect-timeout 10', '--max-time 60'])
+    for (const flag of ['--fail-with-body', '--location', '--connect-timeout 10', '--max-time 60'])
       expect(result.args[0], flag).toContain(flag);
     expect(result.args[0]).not.toContain('--retry');
     expect(result.args[0]!.endsWith(RELEASE)).toBe(true);
     expect(readFileSync(result.archive, 'utf8')).toBe(BODY);
+    expect(result.left).toEqual(['archive.tar.gz']);
     expect(check(result.archive, sha256(BODY)).status).toBe(0);
   });
 
-  it.each(['403', '429'])(
-    'waits out a %s from a github.com release download with a widening backoff',
-    (code) => {
-      const result = download([`${code} 22 1`, `${code} 22 1`, `${code} 22 1`, '200 0 1']);
+  it.each([
+    ['429', ''],
+    ['403', 'limit'],
+    ['403', 'body'],
+  ])(
+    'waits out a %s %s refusal of a github.com release download with a widening backoff',
+    (code, evidence) => {
+      const refused = `${code} 22 1 ${evidence}`;
+      const result = download([refused, refused, refused, '200 0 1']);
       expect(result.status, result.stderr).toBe(0);
       expect(result.sleeps).toEqual([15, 30, 60]);
       expect(result.starts).toEqual([0, 16, 47, 108]);
@@ -192,8 +214,38 @@ exit "$2"`
     }
   );
 
+  it('fails a 403 without rate-limit evidence at once, leaving no file', () => {
+    const result = download(['403 22 1']);
+    expect(result.status).toBe(22);
+    expect(result.starts).toEqual([0]);
+    expect(result.sleeps).toEqual([]);
+    expect(result.stderr).toContain('shows no rate limit; not retried');
+    expect(result.left).toEqual([]);
+  });
+
+  it('honours Retry-After within the 180 s cap', () => {
+    const honoured = download(['429 22 1 after=7', '403 22 1 after=0', '200 0 1']);
+    expect(honoured.status, honoured.stderr).toBe(0);
+    expect(honoured.sleeps).toEqual([7, 1]);
+    const beyond = download(['429 22 1 after=3600']);
+    expect(beyond.status).toBe(22);
+    expect(beyond.sleeps).toEqual([]);
+    expect(beyond.stderr).toContain('no attempt starts after 180 s');
+    // An HTTP-date Retry-After keeps the backoff.
+    expect(download(['429 22 1 dated', '200 0 1']).sleeps).toEqual([15]);
+  });
+
+  it('retries at most five refusals', () => {
+    const result = download(['429 22 1 after=1']);
+    expect(result.status).toBe(22);
+    expect(result.starts).toHaveLength(6);
+    expect(result.sleeps).toEqual([1, 1, 1, 1, 1]);
+    expect(result.stderr).toContain('after five retried refusals');
+    expect(result.left).toEqual([]);
+  });
+
   it('gives up a lasting refusal once the next attempt would start after 180 s', () => {
-    const quick = download(['403 22 0']);
+    const quick = download(['403 22 0 limit']);
     expect(quick.status).toBe(22);
     expect(quick.sleeps).toEqual([15, 30, 60, 60]);
     expect(quick.starts).toEqual([0, 15, 45, 105, 165]);
@@ -209,7 +261,7 @@ exit "$2"`
   });
 
   it('does not spend the ordinary retries on refusals', () => {
-    const result = download(['403 22 1', '000 28 1', '403 22 1', '000 7 1', '200 0 1']);
+    const result = download(['403 22 1 limit', '000 28 1', '429 22 1', '000 7 1', '200 0 1']);
     expect(result.status, result.stderr).toBe(0);
     expect(result.sleeps).toEqual([15, 5, 30, 5]);
   });
@@ -226,6 +278,7 @@ exit "$2"`
     expect(result.sleeps).toEqual([5, 5, 5]);
     expect(result.starts).toEqual([0, 6, 12, 18]);
     expect(result.stderr).toContain('after four attempts');
+    expect(result.left).toEqual([]);
   });
 
   it('starts no ordinary retry after 150 s and fails within 210 s', () => {
@@ -239,7 +292,7 @@ exit "$2"`
   });
 
   it('still fails on a digest mismatch after a successful download', () => {
-    const result = download(['403 22 1', '200 0 1'], RELEASE, 'other bytes\n');
+    const result = download(['403 22 1 limit', '200 0 1'], RELEASE, 'other bytes\n');
     expect(result.status, result.stderr).toBe(0);
     const refused = check(result.archive, sha256(BODY));
     expect(refused.status).toBe(1);

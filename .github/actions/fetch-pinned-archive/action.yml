@@ -34,7 +34,8 @@ runs:
         path: ${{ inputs.path }}
         key: pinned-archive-${{ inputs.name }}-${{ inputs.sha256 }}
     # download.sh owns the retry bounds: 60 s per attempt and three retries, failing within 210 s,
-    # or within 4 minutes while GitHub refuses a release download with 403 or 429.
+    # or within 4 minutes and nine attempts while GitHub rate-limits a release download (429, or
+    # 403 with rate-limit evidence). Any other 403 fails at once.
     - name: Download the pinned archive
       if: steps.cache.outputs.cache-hit != 'true'
       shell: bash
