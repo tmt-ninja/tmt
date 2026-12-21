@@ -43,6 +43,10 @@
   text-overflow: ellipsis;
   white-space: pre;
 }
+.annotation-hint > .recipient-message[data-unknown] {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 /* Who is asked is a control inside the recipient line (m11, #7089): the names, then a chevron, in the
    line's own type; its list is the same agent list the pill opened. */
 .recipient-slot,

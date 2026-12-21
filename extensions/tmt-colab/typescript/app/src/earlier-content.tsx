@@ -91,7 +91,7 @@ export function EarlierTextDialog({
                     decorative
                   />
                   <span>
-                    <strong>{t.time(at, now)}</strong>
+                    <strong>{t.version(revision, t.time(at, now))}</strong>
                     <span className="earlier-note">{who?.name ?? t.unknown}</span>
                   </span>
                 </button>

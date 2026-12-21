@@ -39,6 +39,10 @@ export function DesignSystemDialog({
   const [stalled, setStalled] = useState(false);
   const [uncertain, setUncertain] = useState(false);
   const [opening, setOpening] = useState(false);
+  const alert = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (open && error) alert.current?.scrollIntoView({ block: 'nearest' });
+  }, [open,error]);
   const dismissed = useRef(false);
   useEffect(() => {
     if (open) dismissed.current = false;
@@ -174,7 +178,7 @@ export function DesignSystemDialog({
                       : 'Preparing the design system…'}
           </p>
         )}
-        {error && <p role="alert">{error}</p>}
+        {error && <p ref={alert} role="alert">{error}</p>}
       </div>
     </BrowserDialog>
   );

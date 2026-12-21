@@ -31,7 +31,11 @@ test('visible mentions fan out one recorded Chat turn to live and offline saved 
       mkdirSync(captures, { recursive: true });
       const chip = input.locator('.agent-chip');
       await expect(chip).toHaveAttribute('data-state', state);
-      await expect(chip.locator('.agent-chip-icon.lucide-bot')).toBeVisible();
+      // Presence alone is not working activity. Idle composer mentions show the name.
+      await expect(chip).not.toHaveAttribute('data-activity', 'working');
+      await expect(chip.locator('.agent-chip-icon')).toHaveCount(0);
+      await expect(chip.locator('.agent-chip-name')).toBeVisible();
+      await expect(chip).toHaveCSS('border-radius', '10px');
       await expect(chip).toHaveCSS('border-top-width', '1px');
       for (const width of [1440, 390]) {
         await page.setViewportSize({ width, height: 844 });

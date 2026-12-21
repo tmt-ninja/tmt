@@ -724,7 +724,7 @@ export function AnnotationInput({
                 ? text.diagram.chooseRecipient
                 : problem;
   const asking = lineMessage === undefined && !!audience;
-  const recipientHint = (
+  const recipientHint = connectionPresentation?.body === null ? null : (
     <div
       id={statusId}
       role="status"
@@ -741,7 +741,7 @@ export function AnnotationInput({
         <>
           {asking ? <span className="recipient-prefix">{`${text.messageSendTo} `}</span> : null}
           <span className="recipient-slot" ref={setRecipientSlot} />
-          <span className="recipient-message">
+          <span className="recipient-message" data-unknown={decision.unknown.length > 0 || undefined}>
             {lineMessage !== undefined
               ? ` · `
               : asking
@@ -990,7 +990,7 @@ export function AnnotationInput({
               )
             : undefined
         }
-        describedBy={statusId}
+        describedBy={recipientHint ? statusId : undefined}
         resetKey={resetKey}
         autoFocus
         disabled={inFlight || inert}

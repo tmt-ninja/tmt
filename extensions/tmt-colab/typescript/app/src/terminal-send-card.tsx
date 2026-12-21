@@ -1,6 +1,6 @@
 import { BrowserAction, BrowserCommand } from '@tmt/browser-ui/react';
 import { ConversationTurn } from './components/conversation-turn.js';
-import { useCallback, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { RemoteClient, TerminalSend } from './ask-remote.js';
 import { text } from './strings.js';
 import './terminal-send-card.css';
@@ -138,6 +138,12 @@ export function TerminalSendCard({
   const [failure, setFailure] = useState<string>();
   const sending = useRef(false);
   const waiting = waitingSend(send, now);
+  const hadFocus = useRef(false);
+  const outcome = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!waiting && hadFocus.current && document.activeElement === document.body)
+      outcome.current?.focus({ preventScroll: true });
+  }, [waiting]);
   async function choose(allow: boolean) {
     // A double press sends once; a refusal keeps the buttons and says why.
     if (sending.current) return;
@@ -157,7 +163,10 @@ export function TerminalSendCard({
   }
   if (waiting) {
     const content = (
-      <div className="terminal-send" data-state="pending">
+      <div className="terminal-send" data-state="pending"
+        onFocus={()=>{hadFocus.current=true}}
+        onBlur={()=>{hadFocus.current=false}}
+      >
         <span className="terminal-send-chip">
           <span aria-hidden="true">◆</span> {text.terminalSend.waiting}
         </span>
@@ -174,7 +183,7 @@ export function TerminalSendCard({
             type="button"
             variant="primary"
             label={text.terminalSend.allow}
-            disabled={busy}
+            busy={busy}
             onActivate={(event) => {
               if (event.isTrusted) void choose(true);
             }}
@@ -183,7 +192,7 @@ export function TerminalSendCard({
             type="button"
             variant="secondary"
             label={text.terminalSend.decline}
-            disabled={busy}
+            busy={busy}
             onActivate={(event) => {
               if (event.isTrusted) void choose(false);
             }}
@@ -203,7 +212,7 @@ export function TerminalSendCard({
   const state = send.state === 'pending' ? 'expired' : send.state;
   const when = send.settledAtMs ?? send.expiresAtMs;
   return (
-    <div className="terminal-send" data-state={state}>
+    <div className="terminal-send" data-state={state} tabIndex={-1} ref={outcome}>
       <span className="terminal-send-outcome">{text.terminalSend.outcome[state]}</span>
       <span className="terminal-send-summary">
         <span className="terminal-send-target">{target(send)}</span>

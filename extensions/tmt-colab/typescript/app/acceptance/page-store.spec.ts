@@ -349,7 +349,9 @@ test('a person brings back what an agent replaced and deleted', async () => {
 
     const edit = (...args: string[]) =>
       run(world, world.binaries.colab, ['block', ...args, '--json'], undefined, agent.pane);
-    edit('text', pageId, kept, '--find', 'Try it on two pages, then open', '--replace', 'Open');
+    edit('text', pageId, kept, '--find', 'Try it on two pages, then open', '--replace', 'Test');
+    await expect(block).toHaveText('Test it for all.');
+    edit('text', pageId, kept, '--find', 'Test', '--replace', 'Open');
     edit('delete', pageId, lost);
     await expect(block).toHaveText('Open it for all.');
     await expect(page.locator(`[data-block-id="${lost}"]`)).toHaveCount(0);
@@ -358,9 +360,11 @@ test('a person brings back what an agent replaced and deleted', async () => {
     await page.keyboard.press('Shift+F10');
     await page.getByRole('menuitem', { name: 'Earlier text…' }).click();
     const texts = page.getByRole('dialog', { name: 'Earlier text' });
-    await expect(texts.getByRole('list', { name: 'Versions' }).getByRole('button')).toHaveText([
-      /Today \d\d:\d\drewriter/,
-    ]);
+    const versions = texts.getByRole('list', { name: 'Versions' }).getByRole('button');
+    await expect(versions).toHaveText([/^v\d+ · Today \d\d:\d\drewriter/, /^v\d+ · Today \d\d:\d\drewriter/]);
+    const labels=await versions.allTextContents();
+    expect(labels[0]!.split(' ')[0]).not.toEqual(labels[1]!.split(' ')[0]);
+    await versions.nth(1).click();
     await texts.getByRole('button', { name: 'Put this text back' }).click();
     const first = 'Try it on two pages, then open it for all.';
     await expect(block).toHaveText(first);

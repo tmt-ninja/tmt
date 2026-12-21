@@ -39,10 +39,16 @@
 }
 
 .terminal-send:not([data-state='pending']) {
+  margin-inline: var(--conversation-inset);
   display: flex;
   align-items: baseline;
   gap: var(--tmt-ui-space-s);
   min-width: 0;
+}
+
+.terminal-send:focus-visible {
+  outline: var(--tmt-ui-focus-width) solid var(--tmt-ui-color-focus);
+  outline-offset: -2px;
 }
 
 .terminal-send-outcome,

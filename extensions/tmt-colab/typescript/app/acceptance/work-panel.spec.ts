@@ -7,20 +7,29 @@ import { createPage, openPage, run } from './harness/ask.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 
 /** Match the settled shared token, not an in-between light/dark transition frame. */
-async function panelTheme(page: Page, chip: Locator, theme: string) {
+async function panelTheme(page: Page, chip: Locator, theme: string, surface: 'owner' | 'reader') {
   await page.mouse.move(0, 0);
   await page.evaluate((value) => {
     document.documentElement.dataset.theme = value;
   }, theme);
-  const background = await page.evaluate(() => {
+  const colors = await page.evaluate(() => {
     const probe = document.createElement('span');
-    probe.style.backgroundColor = 'var(--tmt-ui-surface-command)';
+    probe.style.backgroundColor = 'var(--tmt-ui-surface-hover)';
+    probe.style.color = 'var(--tmt-ui-color-secondary)';
     document.body.append(probe);
-    const color = getComputedStyle(probe).backgroundColor;
+    const { color, backgroundColor } = getComputedStyle(probe);
     probe.remove();
-    return color;
+    return { color, backgroundColor };
   });
-  await expect(chip).toHaveCSS('background-color', background);
+  // The owner has a transparent action on the title meta line. Readers see the bar pill.
+  const meta = surface === 'owner';
+  await expect(chip).toBeVisible();
+  await expect(chip).toHaveCSS('color', colors.color);
+  await expect(chip).toHaveCSS(
+    'background-color',
+    meta ? 'rgba(0, 0, 0, 0)' : colors.backgroundColor,
+  );
+  await expect(chip).toHaveCSS('height', meta ? '24px' : '28px');
 }
 
 /** The page's details open from the bar's status chip (#6652): a popover, or a sheet on a phone. */
@@ -917,7 +926,7 @@ test('manual state persists, an empty page offers Add to the owner only, and sha
       for (const width of [390, 1440])
         for (const theme of ['light', 'dark']) {
           await page.setViewportSize({ width, height: 900 });
-          await panelTheme(page, status, theme);
+          await panelTheme(page, status, theme, 'owner');
           await page.screenshot({
             path: `${captures}/status-owner-empty-${width}-${theme}.png`,
           });
@@ -942,9 +951,10 @@ test('manual state persists, an empty page offers Add to the owner only, and sha
       for (const width of [390, 1440])
         for (const theme of ['light', 'dark']) {
           await reader.page.setViewportSize({ width, height: 900 });
-          await reader.page.evaluate((value) => {
-            document.documentElement.dataset.theme = value;
-          }, theme);
+          // The phone sheet hides the banner from the accessibility tree while open.
+          // Check the rendered pill without closing the details being captured.
+          await expect(shared).toBeVisible();
+          await panelTheme(reader.page, reader.page.locator('.page-bar-status'), theme, 'reader');
           await reader.page.screenshot({
             path: `${captures}/status-reader-null-${width}-${theme}.png`,
           });

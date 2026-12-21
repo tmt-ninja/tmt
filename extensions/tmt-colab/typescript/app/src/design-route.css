@@ -120,6 +120,8 @@
   margin-inline: var(--tmt-ui-space-l);
 }
 .design-system-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
   margin: 0;
   font: var(--tmt-ui-page-title-weight) var(--tmt-ui-page-title-size) /
     var(--tmt-ui-page-title-line-height) var(--tmt-ui-font-display);

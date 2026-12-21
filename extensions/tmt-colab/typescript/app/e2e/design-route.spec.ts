@@ -1469,6 +1469,7 @@ test('a refused create offers retry; an unknown outcome offers a status check', 
           (entry: any) => entry.title === 'My design system',
         ).length,
     );
+  await page.setViewportSize({ width: 390, height: 420 });
   const beforeUnknown = await roots();
   await page.evaluate(() => {
     (window as any).designFixture.controls.unknownCreate = true;
@@ -1482,6 +1483,7 @@ test('a refused create offers retry; an unknown outcome offers a status check', 
   await expect(dialog.getByRole('button', { name: 'Try again', exact: true })).toHaveCount(0);
   await expect(dialog.getByRole('button', { name: 'Resume', exact: true })).toBeEnabled();
   await expect(dialog.getByRole('button', { name: 'Close', exact: true })).toBeEnabled();
+  await expect(dialog.getByRole('alert')).toBeInViewport({ ratio: 0.99 });
   // The owner made the root before its acknowledgment was lost.
   expect(await roots()).toBe(beforeUnknown + 1);
   await dialog.getByRole('button', { name: 'Close', exact: true }).click();

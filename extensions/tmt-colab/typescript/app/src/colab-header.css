@@ -336,8 +336,8 @@ button.colab-work-number:focus-visible {
     gap: 4px;
     font: 400 12px/1.2 var(--tmt-ui-font-body);
     min-width: 0;
-    overflow: hidden;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
+    white-space: normal;
   }
   .colab-topbar-phone-title > [data-mark] {
     color: var(--tmt-ui-color-waiting);

@@ -334,6 +334,7 @@ for (const width of [1440, 390]) {
       // the page (#7026).
       const ended = commentsRegion(page).locator('.panel-notice');
       await expect(ended).toBeVisible();
+      await expect(commentsRegion(page).getByRole('link', {name: text.retry, exact: true})).toHaveCount(1);
       await expect
         .poll(async () => {
           const [card, said, draft] = await Promise.all([

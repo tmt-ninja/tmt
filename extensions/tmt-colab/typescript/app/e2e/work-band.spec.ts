@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { fixturePage } from './ask-fixture.js';
 import { capturePath, reviewScreenshot } from './captures.js';
 
 declare global {
@@ -43,7 +44,7 @@ async function mount(
       window.scrollTo(0, 0);
       delete document.documentElement.dataset.theme;
     });
-  } else await page.goto('/');
+  } else await page.goto(fixturePage);
   await page.evaluate(
     async ([owner, scenario, tall]) => {
       const path = '/test/work-page-browser.tsx';
@@ -787,6 +788,12 @@ for (const width of [390, 1440])
       await expand(band);
       const dialog = await openAdd(page, band);
       const input = dialog.getByRole('combobox');
+      const heading = dialog.getByRole('heading', { name: /Add a sub-page/ });
+      await expect(heading).toBeVisible();
+      expect(await heading.evaluate(el => {
+        const box = el.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(box.left + 4, box.top + box.height / 2));
+      })).toBe(true);
       // The list's search field is itself the bordered area around its mark and chips.
       const wrapper = dialog.locator('.page-list-search-field');
       const list = dialog.locator('[data-slot="command-list"]');

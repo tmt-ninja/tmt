@@ -79,3 +79,7 @@
 .shortcut-editor .shortcut-extra {
   margin: 0;
 }
+
+.shortcut-columns .tmt-ui-manage-name {
+  overflow-wrap: anywhere;
+}

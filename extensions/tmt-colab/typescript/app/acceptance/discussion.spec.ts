@@ -606,6 +606,7 @@ test('paired writers retain anchored annotation conversations, direct exact send
       });
       await commentsClose(first, 'discussion').click();
       await marker.click();
+      await expect(t1).toBeVisible();
     }
     await first.setViewportSize({ width: 1440, height: 900 });
     await comments(first);

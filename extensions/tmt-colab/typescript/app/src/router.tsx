@@ -1871,6 +1871,11 @@ function OpenPage({
   const endedPresentation = endedError ? terminalFailure(endedError) : undefined;
   const recoveryRequired = connection.phase === 'reconnecting';
   const connectionPresentation = composerConnection(connection);
+  // Comments already has its own ended notice above the draft. Keep the composer
+  // disconnected without announcing the same recovery action a second time.
+  const commentsConnection = connectionPresentation?.phase === 'ended'
+    ? { ...connectionPresentation, body: null }
+    : connectionPresentation;
   const endedAction = connection.phase === 'ended' ? connection.action : 'none';
   const agents = useAgentPresentation(
     snapshot.binding?.ask,
@@ -3859,7 +3864,7 @@ function OpenPage({
             recoveryRequired && !archived ? (
               <>
                 <span data-mark>◐</span>
-                {text.reconnecting}
+                {blockPage ? text.reconnectingKept : text.reconnecting}
               </>
             ) : undefined
           }
@@ -4744,7 +4749,7 @@ function OpenPage({
               }}
             >
               <ThreadWindow
-                connectionPresentation={connectionPresentation}
+                connectionPresentation={commentsConnection}
                 archived={archived}
                 anchor={item.selector ?? undefined}
                 wholeBlock={
@@ -4771,7 +4776,7 @@ function OpenPage({
                   <>
                     {draftsUnsaved && <p className="annotation-hint">{text.draftsNotSaved}</p>}
                     <AnnotationInput
-                      connectionPresentation={connectionPresentation}
+                      connectionPresentation={commentsConnection}
                       archived={archived}
                       creationRecipient={item.diagramReport ? diagramCreator : pageCreator}
                       binding={pageBinding.ask}
@@ -5150,7 +5155,7 @@ function OpenPage({
                           {agentResolutionNotice && <p role="status">{agentResolutionNotice}</p>}
                           <AskTodoContext.Provider value={askTodos}>
                             <ThreadPanel
-                              connectionPresentation={connectionPresentation}
+                              connectionPresentation={commentsConnection}
                               archived={archived}
                               creationRecipient={creatorTarget(view)}
                               hideHeader

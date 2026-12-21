@@ -256,8 +256,9 @@ for (const [width, theme] of [
         ),
       );
       await page.setViewportSize({ width, height: 900 });
-      await page.evaluate((theme) => (document.documentElement.dataset.theme = theme), theme);
+      await page.emulateMedia({ colorScheme: theme });
       await page.frameLocator('iframe').locator('#quote').click();
+      await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
       await page.keyboard.press('Shift+@');
       const chat = page.getByTestId('chat-panel');
       const input = chat.getByRole('combobox', { name: 'Message', exact: true });

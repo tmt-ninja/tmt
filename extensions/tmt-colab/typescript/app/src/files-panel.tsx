@@ -61,6 +61,10 @@ export function FilesSurface({
   const returnTo = useRef<HTMLElement | null>(null);
   const current = useRef({ files, disabled, readOnly, descriptors, afterSave });
   current.current = { files, disabled, readOnly, descriptors, afterSave };
+  const nameCounts = new Map<string, number>();
+  for (const { filename } of descriptors)
+    nameCounts.set(filename, (nameCounts.get(filename) ?? 0) + 1);
+  const occurrences = new Map<string, number>();
   const selected = overlay && descriptors.find((d) => d.attachmentId === overlay.id);
   const working = !!opener.busy || !!removing;
   const closeOverlay = () => {
@@ -136,6 +140,10 @@ export function FilesSurface({
               {descriptors.map((d) => {
                 const raster = isRaster(d),
                   opening = opener.busy === d.attachmentId;
+                const total = nameCounts.get(d.filename)!;
+                const index = (occurrences.get(d.filename) ?? 0) + 1;
+                occurrences.set(d.filename, index);
+                const position = total > 1 ? text.filePosition(index,total) : '';
                 const Icon = raster ? ImageIcon : FileText;
                 const mark = (active: boolean) => (active ? <BusyMark /> : <span />);
                 return (
@@ -149,7 +157,7 @@ export function FilesSurface({
                       </span>
                     }
                     title={<span className="attachment-name">{d.filename}</span>}
-                    metadata={text.attachmentSize(Number(d.plaintextBytes))}
+                    metadata={position + text.attachmentSize(Number(d.plaintextBytes))}
                     state={
                       opener.failed.has(d.attachmentId) ? (
                         <span role="alert">
@@ -212,7 +220,7 @@ export function FilesSurface({
                                 setOverlay({
                                   kind: 'remove',
                                   id: d.attachmentId,
-                                  filename: d.filename,
+                                  filename: position + d.filename,
                                   trigger: event.currentTarget,
                                 });
                             }}

@@ -79,6 +79,17 @@
 .quick-switcher-rule {
   border-top: 1px solid var(--tmt-ui-surface-rule);
 }
+/* On short screens let the results shrink and scroll inside the dialog,
+   keeping the query and filters above the scrolling rows. */
+.quick-switcher-dialog[data-global] .tmt-ui-dialog-body > div,
+.quick-switcher-dialog[data-global] .tmt-listbox-results {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.quick-switcher-dialog[data-global] .tmt-listbox-results > :not(.tmt-listbox-results-list) {
+  flex: none;
+}
 .quick-switcher-dialog .tmt-listbox-results-list {
   margin-top: var(--tmt-ui-space-l);
 }

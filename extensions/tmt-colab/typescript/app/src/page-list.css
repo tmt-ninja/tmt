@@ -896,6 +896,7 @@
   white-space: nowrap;
 }
 .page-list-actions {
+  margin-block-end: var(--tmt-ui-space-s);
   grid-column: 1 / -1;
   display: flex;
   flex: none;

@@ -120,10 +120,12 @@ test('one Send fans out once per UUID, including offline, with one recorded comm
 });
 test('unknown name stays text with a comment hint and Enter is allowed', async ({ page }) => {
   const input = await mount(page);
+  await page.setViewportSize({width:390, height:844});
   await input.pressSequentially('@missing note');
   await expect(page.locator('.annotation-hint[role="status"]')).toContainText(
     'No agent named @missing. This posts as a comment.',
   );
+  expect(await page.locator('.recipient-message').evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
   await input.press('Enter');
   await expect.poll(() => run(page, 'proof')).toMatchObject({ writes: 1, sends: [] });
 });
