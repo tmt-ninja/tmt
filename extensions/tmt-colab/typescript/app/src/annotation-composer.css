@@ -102,6 +102,11 @@
   font-size: var(--tmt-ui-caption-size);
   line-height: 1.5;
 }
+/* Reserve the second line before typing so explaining an unknown recipient
+   never moves the selection editor or its history. */
+.annotation-compose .annotation-helper > .annotation-hint:has(> .recipient-slot) {
+  min-height: 2lh;
+}
 .annotation-compose .annotation-helper > [data-agent-retry],
 .annotation-compose .annotation-helper > .tmt-ui-action {
   flex: none;

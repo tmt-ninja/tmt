@@ -20,7 +20,11 @@ const reads = (page: Page) => page.evaluate(() => window.driverSourceReads);
 const capture = async (page: Page, name: string) => {
   if (!process.env.TMT_SETTINGS_CAPTURE_DIR) return;
   await page.evaluate(() => document.fonts.ready);
-  await page.screenshot({ path: join(process.env.TMT_SETTINGS_CAPTURE_DIR, name), fullPage: true });
+  await page.screenshot({
+    path: join(process.env.TMT_SETTINGS_CAPTURE_DIR, name),
+    fullPage: true,
+    animations: 'disabled',
+  });
 };
 
 for (const width of [1440, 390])
@@ -32,6 +36,11 @@ for (const width of [1440, 390])
         width,
         theme,
       });
+      // The harness has consumed ?state=injected. Match the served URL so the first
+      // link changes only the hash and does not reload the document under focus.
+      await page.evaluate(() =>
+        history.replaceState(history.state, '', location.pathname + location.hash),
+      );
       const strip = page.getByRole('navigation', { name: 'TMT settings' });
       await strip.getByRole('link', { name: 'General', exact: true }).focus();
       for (const name of ['Identities', 'Modules', 'Drivers & hooks']) {
@@ -40,6 +49,7 @@ for (const width of [1440, 390])
         await expect(link).toBeFocused();
         await page.keyboard.press('Enter');
         await expect(link).toHaveAttribute('aria-current', 'page');
+        await expect(link).toBeFocused();
         await expect(link).toBeInViewport({ ratio: 0.99 });
       }
       await expect(

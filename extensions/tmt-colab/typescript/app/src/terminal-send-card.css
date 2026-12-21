@@ -49,7 +49,7 @@
 
 .terminal-send:focus-visible {
   outline: var(--tmt-ui-focus-width) solid var(--tmt-ui-color-focus);
-  outline-offset: var(--tmt-ui-focus-width);
+  outline-offset: calc(-1 * var(--tmt-ui-focus-width));
 }
 
 .terminal-send-outcome,

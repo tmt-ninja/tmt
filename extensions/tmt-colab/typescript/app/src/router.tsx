@@ -1871,10 +1871,10 @@ function OpenPage({
   const endedPresentation = endedError ? terminalFailure(endedError) : undefined;
   const recoveryRequired = connection.phase === 'reconnecting';
   const connectionPresentation = composerConnection(connection);
-  // Comments already has its own ended notice above the draft. Keep the composer
-  // disconnected without announcing the same recovery action a second time.
+  // Page loss has one Return to space notice above the draft. Pairing and session
+  // failures still need their command and recovery controls beside the disabled input.
   const commentsConnection =
-    connectionPresentation?.phase === 'ended'
+    connection.phase === 'ended' && connection.action === 'pages' && connectionPresentation
       ? { ...connectionPresentation, body: null }
       : connectionPresentation;
   const endedAction = connection.phase === 'ended' ? connection.action : 'none';
