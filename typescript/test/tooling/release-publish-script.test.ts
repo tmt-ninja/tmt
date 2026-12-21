@@ -38,97 +38,135 @@ beforeAll(() => {
   root = mkdtempSync(path.join(os.tmpdir(), 'release-publish-'));
   // Only executable bytes are shared; mutation remains in the scenario's state file.
   writeExecutable(path.join(root, 'gh'), FAKE_GH, 0o755);
+  writeFileSync(path.join(root, 'gh-shim.cjs'), FAKE_GH_SHIM);
 });
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-/** A fake `gh` that answers from a state file and records every call. */
-const FAKE_GH = `#!/usr/bin/env node
+/** Core fake `gh` request handler, shared by the executable and in-process shim. */
+const FAKE_GH_HANDLER = `
 const fs = require('node:fs');
 const path = require('node:path');
-const state = JSON.parse(fs.readFileSync(process.env.FAKE_GH_STATE, 'utf8'));
-const args = process.argv.slice(2);
-fs.appendFileSync(state.calls, JSON.stringify(args) + '\\n');
-// No child process may inherit the release signing key (#8009).
-if (process.env.TMT_RELEASE_SIGNING_KEY !== undefined) fs.appendFileSync(state.calls, JSON.stringify(['LEAKED-SIGNING-KEY']) + '\\n');
-const out = (value) => process.stdout.write(typeof value === 'string' ? value : JSON.stringify(value));
-const fail = (message) => { process.stderr.write(message); process.exit(1); };
-const [command, sub] = args;
-if (command === 'api') {
-  const url = args[1];
-  if (url.includes('/git/') || url.includes('/contents/')) {
-    const body = args.includes('--input') ? JSON.parse(fs.readFileSync(0, 'utf8')) : null;
-    const reply = (data, status=200) => out('HTTP/2.0 ' + status + ' Status\\ncontent-type: application/json\\n\\n' + JSON.stringify(data));
-    state.indexFiles ??= {}; state.indexBlobs ??= {};
-    const save = () => fs.writeFileSync(process.env.FAKE_GH_STATE, JSON.stringify(state));
-    if (url.endsWith('/git/ref/heads/release-index')) reply({object:{type:'commit',sha:'b'.repeat(40)}});
-    else if (url.includes('/git/commits/') && !body) reply({tree:{sha:'c'.repeat(40)}});
-    else if (url.includes('/contents/')) {
-      const file=url.split('/contents/')[1].split('?')[0]; const content=state.indexFiles[file];
-      if(content===undefined) {reply({message:'Not Found'},404); process.exitCode=1;}
-      else reply({type:'file',encoding:'base64',size:Buffer.from(content,'base64').length,content});
-    } else if (url.endsWith('/git/blobs')) {
-      const sha=require('node:crypto').createHash('sha1').update(body.content).digest('hex');
-      state.indexBlobs[sha]=body.content; save(); reply({sha},201);
-    } else if (url.endsWith('/git/trees')) {state.indexTree=body.tree; save(); reply({sha:'d'.repeat(40)},201);}
-    else if (url.endsWith('/git/commits')) reply({sha:'e'.repeat(40)},201);
-    else if (url.endsWith('/git/refs/heads/release-index')) {
-      if(state.indexRefusal) {reply({message:'Forbidden'},403); process.exitCode=1;}
-      else if(state.indexRefResponses?.length) {const response=state.indexRefResponses.shift(); save(); reply({message:response.message},response.status); process.exitCode=1;}
-      else {for(const entry of state.indexTree) state.indexFiles[entry.path]=state.indexBlobs[entry.sha]; save(); reply({sha:body.sha});}
-    } else fail('unexpected index call: ' + url);
+function handleGh(args, env, stdinText) {
+  const state = JSON.parse(fs.readFileSync(env.FAKE_GH_STATE, 'utf8'));
+  fs.appendFileSync(state.calls, JSON.stringify(args) + '\\n');
+  // No child process may inherit the release signing key (#8009).
+  if (env.TMT_RELEASE_SIGNING_KEY !== undefined) fs.appendFileSync(state.calls, JSON.stringify(['LEAKED-SIGNING-KEY']) + '\\n');
+  let stdout = '';
+  let stderr = '';
+  let status = 0;
+  const out = (value) => { stdout += typeof value === 'string' ? value : JSON.stringify(value); };
+  const fail = (message) => { stderr += message; status = 1; };
+  const [command, sub] = args;
+  if (command === 'api') {
+    const url = args[1];
+    if (url.includes('/git/') || url.includes('/contents/')) {
+      const body = args.includes('--input') ? JSON.parse(stdinText) : null;
+      const reply = (data, code=200) => out('HTTP/2.0 ' + code + ' Status\\ncontent-type: application/json\\n\\n' + JSON.stringify(data));
+      state.indexFiles ??= {}; state.indexBlobs ??= {};
+      const save = () => fs.writeFileSync(env.FAKE_GH_STATE, JSON.stringify(state));
+      if (url.endsWith('/git/ref/heads/release-index')) reply({object:{type:'commit',sha:'b'.repeat(40)}});
+      else if (url.includes('/git/commits/') && !body) reply({tree:{sha:'c'.repeat(40)}});
+      else if (url.includes('/contents/')) {
+        const file=url.split('/contents/')[1].split('?')[0]; const content=state.indexFiles[file];
+        if(content===undefined) {reply({message:'Not Found'},404); status=1;}
+        else reply({type:'file',encoding:'base64',size:Buffer.from(content,'base64').length,content});
+      } else if (url.endsWith('/git/blobs')) {
+        const sha=require('node:crypto').createHash('sha1').update(body.content).digest('hex');
+        state.indexBlobs[sha]=body.content; save(); reply({sha},201);
+      } else if (url.endsWith('/git/trees')) {state.indexTree=body.tree; save(); reply({sha:'d'.repeat(40)},201);}
+      else if (url.endsWith('/git/commits')) reply({sha:'e'.repeat(40)},201);
+      else if (url.endsWith('/git/refs/heads/release-index')) {
+        if(state.indexRefusal) {reply({message:'Forbidden'},403); status=1;}
+        else if(state.indexRefResponses?.length) {const response=state.indexRefResponses.shift(); save(); reply({message:response.message},response.status); status=1;}
+        else {for(const entry of state.indexTree) state.indexFiles[entry.path]=state.indexBlobs[entry.sha]; save(); reply({sha:body.sha});}
+      } else fail('unexpected index call: ' + url);
+    }
+    else if (url === 'graphql') {
+      if (state.listingFails) fail('HTTP 502: upstream unavailable');
+      else {
+        const tag = args.find((arg) => arg.startsWith('tag=')).slice(4);
+        const releases = state.releaseListings?.length ? state.releaseListings.shift() : state.drafts.length ? state.drafts : state.published ? [state.published] : [];
+        const release = releases.find((row) => row.tag_name === tag);
+        fs.writeFileSync(env.FAKE_GH_STATE, JSON.stringify(state));
+        out({data:{repository:{release:release ? {databaseId:release.id,tagName:tag} : null}}});
+      }
+    }
+    else if (new RegExp('/releases/[0-9]+$').test(url)) {
+      const id = Number(url.split('/').at(-1));
+      const releases = state.drafts.length ? state.drafts : state.published ? [state.published] : [];
+      const release = releases.find((row) => row.id === id);
+      release ? out(release) : fail('HTTP 404');
+    }
+    else if (args.includes('--paginate')) {
+      if (state.listingFails) fail('HTTP 502: upstream unavailable');
+      else {
+        const releases = state.releaseListings?.length ? state.releaseListings.shift() : state.drafts.length ? state.drafts : state.published ? [state.published] : [];
+        fs.writeFileSync(env.FAKE_GH_STATE, JSON.stringify(state)); out([releases]);
+      }
+    }
+    else if (url.includes('/releases/tags/')) state.published ? out(state.published) : fail('HTTP 404');
+    else if (url.includes('/releases/') && args.includes('PATCH')) { state.latest = state.published; fs.writeFileSync(env.FAKE_GH_STATE, JSON.stringify(state)); out(state.latest); }
+    else if (url.endsWith('/releases/latest')) state.latest ? out(state.latest) : fail('HTTP 404');
+    else if (url.includes('/compare/')) {
+      const floor = url.split('/compare/')[1].split('...')[0];
+      out({status: floor === state.tagCommit ? 'identical' : 'ahead', base_commit:{sha:floor}, merge_base_commit:{sha:floor}});
+    }
+    else if (url.includes('/commits/')) state.tagCommit ? out({ sha: state.tagCommit }) : fail('HTTP 404');
+    else if (url.includes('/issues?state=open')) out(state.openIssues ?? []);
+    else if (url.endsWith('/issues') && args.includes('POST')) {
+      if (state.issueFails) fail('HTTP 403');
+      else out({ number: 77 });
+    }
+    else if (url.endsWith('/comments') && args.includes('POST')) out({ id: 1 });
+    else fail('unexpected api call: ' + url);
+  } else if (command === 'release' && sub === 'edit') {
+    if (state.editFails) fail('HTTP 422');
+    else {
+      const tag = args[2];
+      state.drafts = state.drafts.map(release => release.tag_name === tag ? { ...release, draft: false } : release);
+      state.published = state.drafts.find(release => release.tag_name === tag);
+      fs.writeFileSync(env.FAKE_GH_STATE, JSON.stringify(state));
+    }
+  } else if (command === 'release' && sub === 'download') {
+    if (state.downloadFails) fail('HTTP 502');
+    else {
+      const directory = args[args.indexOf('--dir') + 1];
+      for (const name of state.assetNames) fs.writeFileSync(path.join(directory, name), state.assetBytes[name] ?? name);
+    }
+  } else if (command === 'release' && sub === 'verify') {
+    if (state.attestationFails) fail('attestation not found');
+  } else if (command === 'release' && sub === 'verify-asset') {
+    if ((state.badAssets ?? []).includes(path.basename(args[3]))) fail('does not contain subject');
+    else if ((state.missingAssets ?? []).includes(path.basename(args[3]))) fail('no attestations found for tag ' + args[2] + ' (sha1:' + state.tagCommit + ')');
+  } else {
+    fail('unexpected gh call: ' + args.join(' '));
   }
-  else if (url === 'graphql') {
-    if (state.listingFails) fail('HTTP 502: upstream unavailable');
-    const tag = args.find((arg) => arg.startsWith('tag=')).slice(4);
-    const releases = state.releaseListings?.length ? state.releaseListings.shift() : state.drafts.length ? state.drafts : state.published ? [state.published] : [];
-    const release = releases.find((row) => row.tag_name === tag);
-    fs.writeFileSync(process.env.FAKE_GH_STATE, JSON.stringify(state));
-    out({data:{repository:{release:release ? {databaseId:release.id,tagName:tag} : null}}});
-  }
-  else if (new RegExp('/releases/[0-9]+$').test(url)) {
-    const id = Number(url.split('/').at(-1));
-    const releases = state.drafts.length ? state.drafts : state.published ? [state.published] : [];
-    const release = releases.find((row) => row.id === id);
-    release ? out(release) : fail('HTTP 404');
-  }
-  else if (args.includes('--paginate')) {
-    if (state.listingFails) fail('HTTP 502: upstream unavailable');
-    const releases = state.releaseListings?.length ? state.releaseListings.shift() : state.drafts.length ? state.drafts : state.published ? [state.published] : [];
-    fs.writeFileSync(process.env.FAKE_GH_STATE, JSON.stringify(state)); out([releases]);
-  }
-  else if (url.includes('/releases/tags/')) state.published ? out(state.published) : fail('HTTP 404');
-  else if (url.includes('/releases/') && args.includes('PATCH')) { state.latest = state.published; fs.writeFileSync(process.env.FAKE_GH_STATE, JSON.stringify(state)); out(state.latest); }
-  else if (url.endsWith('/releases/latest')) state.latest ? out(state.latest) : fail('HTTP 404');
-  else if (url.includes('/compare/')) {
-    const floor = url.split('/compare/')[1].split('...')[0];
-    out({status: floor === state.tagCommit ? 'identical' : 'ahead', base_commit:{sha:floor}, merge_base_commit:{sha:floor}});
-  }
-  else if (url.includes('/commits/')) state.tagCommit ? out({ sha: state.tagCommit }) : fail('HTTP 404');
-  else if (url.includes('/issues?state=open')) out(state.openIssues ?? []);
-  else if (url.endsWith('/issues') && args.includes('POST')) {
-    if (state.issueFails) fail('HTTP 403');
-    out({ number: 77 });
-  }
-  else if (url.endsWith('/comments') && args.includes('POST')) out({ id: 1 });
-  else fail('unexpected api call: ' + url);
-} else if (command === 'release' && sub === 'edit') {
-  if (state.editFails) fail('HTTP 422');
-  const tag = args[2];
-  state.drafts = state.drafts.map(release => release.tag_name === tag ? { ...release, draft: false } : release);
-  state.published = state.drafts.find(release => release.tag_name === tag);
-  fs.writeFileSync(process.env.FAKE_GH_STATE, JSON.stringify(state));
-} else if (command === 'release' && sub === 'download') {
-  if (state.downloadFails) fail('HTTP 502');
-  const directory = args[args.indexOf('--dir') + 1];
-  for (const name of state.assetNames) fs.writeFileSync(path.join(directory, name), state.assetBytes[name] ?? name);
-} else if (command === 'release' && sub === 'verify') {
-  if (state.attestationFails) fail('attestation not found');
-} else if (command === 'release' && sub === 'verify-asset') {
-  if ((state.badAssets ?? []).includes(path.basename(args[3]))) fail('does not contain subject');
-  if ((state.missingAssets ?? []).includes(path.basename(args[3]))) fail('no attestations found for tag ' + args[2] + ' (sha1:' + state.tagCommit + ')');
-} else {
-  fail('unexpected gh call: ' + args.join(' '));
+  return { status, signal: null, stdout, stderr };
 }
+`;
+
+/** A fake `gh` that answers from a state file and records every call. */
+const FAKE_GH = `#!/usr/bin/env node
+${FAKE_GH_HANDLER}
+const args = process.argv.slice(2);
+const stdinText = args.includes('--input') ? fs.readFileSync(0, 'utf8') : '';
+const result = handleGh(args, process.env, stdinText);
+if (result.stdout) process.stdout.write(result.stdout);
+if (result.stderr) process.stderr.write(result.stderr);
+process.exit(result.status);
+`;
+
+const FAKE_GH_SHIM = `
+${FAKE_GH_HANDLER}
+const child = require('node:child_process');
+const realSpawnSync = child.spawnSync;
+child.spawnSync = (program, args, options) => {
+  if (program !== 'gh') return realSpawnSync(program, args, options);
+  const env = options?.env ?? process.env;
+  const input = options?.input === undefined ? '' : Buffer.isBuffer(options.input) ? options.input.toString('utf8') : String(options.input);
+  return handleGh(args ?? [], env, input);
+};
+require('node:module').syncBuiltinESMExports();
 `;
 
 const release = (overrides: Record<string, unknown> = {}) => ({
@@ -162,6 +200,8 @@ interface Scenario {
   indexRefResponses?: { status: number; message: string }[];
   /** Run without the signing key in the environment (the fail-closed path). */
   withoutSigningKey?: boolean;
+  /** Spawn the real fake `gh` executable instead of the in-process spawnSync shim. */
+  realGh?: boolean;
 }
 
 function scenario(options: Scenario = {}, retrySleepMs?: number) {
@@ -242,7 +282,8 @@ process.exit(result.status ?? 1);
                });`,
               ...args,
             ];
-      const result = spawnSync('node', entry, {
+      const shim = options.realGh ? [] : ['--require', path.join(root, 'gh-shim.cjs')];
+      const result = spawnSync('node', [...shim, ...entry], {
         encoding: 'utf8',
         env: {
           PATH: `${bin}${path.delimiter}${process.env.PATH}`,
@@ -284,7 +325,7 @@ describe('release-publish.mjs publish', () => {
   const publish = ['publish', '--product', 'cli', '--tag', TAG];
 
   it('publishes a complete draft with one gh release edit carrying the CLI policy', () => {
-    const { run, calls } = scenario({ drafts: [draft(TAG, ASSETS)] });
+    const { run, calls } = scenario({ drafts: [draft(TAG, ASSETS)], realGh: true });
     const result = run(publish);
     expect(result.status).toBe(0);
     expect(result.output).toBe('published=true\n');
@@ -740,7 +781,7 @@ describe('release-publish.mjs report', () => {
 
 describe('release-publish.mjs index entry', () => {
   it('signs the pointer, never hands the key to a child process, and fails closed without it', () => {
-    const fixture = scenario();
+    const fixture = scenario({ realGh: true });
     const args = [
       'index',
       '--product',

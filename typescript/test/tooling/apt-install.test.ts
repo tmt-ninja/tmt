@@ -38,11 +38,46 @@ const offlineScript = cached
   .replace(/^        /gm, '');
 let root: string;
 let bin: string;
+let keyTools: string;
+let packTools: string;
+let offlineTools: string;
 
 beforeAll(() => {
   root = mkdtempSync(path.join(os.tmpdir(), 'apt-install-'));
   bin = path.join(root, 'bin');
   mkdirSync(bin);
+  keyTools = path.join(root, 'key-tools');
+  mkdirSync(keyTools);
+  writeExecutable(path.join(keyTools, 'dpkg'), '#!/bin/sh\nprintf "%s\\n" "$ARCH"\n', 0o755);
+  packTools = path.join(root, 'pack-tools');
+  mkdirSync(packTools);
+  writeExecutable(path.join(packTools, 'stat'), '#!/bin/sh\ncat "$4"\n', 0o755);
+  offlineTools = path.join(root, 'offline-tools');
+  mkdirSync(offlineTools);
+  writeExecutable(
+    path.join(offlineTools, 'stat'),
+    `#!/bin/sh
+case "$SCENARIO:$4" in
+  oversize:*) echo 33554433 ;;
+  aggregate-*:*/zip_*) echo 33554432 ;;
+  aggregate-limit:*/zsh_*) echo 16777216 ;;
+  aggregate-over:*/zsh_*) echo 16777217 ;;
+  *) wc -c < "$4" ;;
+esac
+`,
+    0o755
+  );
+  writeExecutable(
+    path.join(offlineTools, 'sudo'),
+    `#!/bin/sh
+printf '%s\\n' "$*" >> "$APT_LOG"
+case " $* " in
+  *' --simulate '*) [ "$SCENARIO" != unresolved ];;
+  *) [ "$SCENARIO" = hit ] || [ "$SCENARIO" = aggregate-limit ];;
+esac
+`,
+    0o755
+  );
   const tool = (name: string, body: string) => {
     const target = path.join(bin, name);
     writeExecutable(target, `#!/bin/sh\n${body}\n`, 0o755);
@@ -281,15 +316,12 @@ describe.each(['chromium', 'shell'])('%s archive restore', (family) => {
     ['26.04', 'arm64', false],
   ] as const)('keys Ubuntu %s %s only when supported', (version, arch, supported) => {
     const temp = mkdtempSync(path.join(root, 'chromium-key-'));
-    const tools = path.join(temp, 'bin');
     const release = path.join(temp, 'os-release');
     const output = path.join(temp, 'outputs');
-    mkdirSync(tools);
-    writeExecutable(path.join(tools, 'dpkg'), '#!/bin/sh\nprintf "%s\\n" "$ARCH"\n', 0o755);
     writeFileSync(release, `ID=ubuntu\nVERSION_ID=${version}\n`);
     const result = spawnSync('/bin/bash', ['-e', '-o', 'pipefail', '-c', keyScript], {
       env: {
-        PATH: `${tools}:/usr/bin:/bin:/sbin`,
+        PATH: `${keyTools}:/usr/bin:/bin:/sbin`,
         ARCH: arch,
         OS_RELEASE: release,
         GITHUB_OUTPUT: output,
@@ -329,7 +361,6 @@ describe.each(['chromium', 'shell'])('%s archive restore', (family) => {
     writeFileSync(path.join(capture, '.complete'), '');
     writeFileSync(path.join(capture, 'a.deb'), String(first));
     writeFileSync(path.join(capture, 'b.deb'), String(second));
-    writeExecutable(path.join(temp, 'stat'), '#!/bin/sh\ncat "$4"\n', 0o755);
     const pack = cached
       .split('      id: pack\n')[1]
       .split('      run: |\n')[1]
@@ -337,7 +368,7 @@ describe.each(['chromium', 'shell'])('%s archive restore', (family) => {
       .replace(/^        /gm, '');
     const run = spawnSync('/bin/bash', ['-e', '-o', 'pipefail', '-c', pack], {
       env: {
-        PATH: `${temp}:/usr/bin:/bin:/sbin`,
+        PATH: `${packTools}:/usr/bin:/bin:/sbin`,
         FAMILY: family,
         CAPTURE: capture,
         RUNNER_TEMP: temp,
@@ -366,13 +397,11 @@ describe.each(['chromium', 'shell'])('%s archive restore', (family) => {
     ['unresolved', 'fallback (local package set does not resolve)', 1],
   ] as const)('handles a %s before choosing the install path', (scenario, message, calls) => {
     const temp = mkdtempSync(path.join(root, 'chromium-'));
-    const tools = path.join(temp, 'bin');
     const cache = path.join(temp, `tmt-${family}-debs`);
     const output = path.join(temp, 'outputs');
     const log = path.join(temp, 'apt');
     const archive = 'zsh_1_amd64.deb';
     const deb = 'deb bytes';
-    mkdirSync(tools);
     mkdirSync(cache);
     writeFileSync(path.join(cache, archive), deb);
     const digest = createHash('sha256')
@@ -387,33 +416,9 @@ describe.each(['chromium', 'shell'])('%s archive restore', (family) => {
     );
     writeFileSync(output, '');
     writeFileSync(log, '');
-    writeExecutable(
-      path.join(tools, 'stat'),
-      `#!/bin/sh
-case "$SCENARIO:$4" in
-  oversize:*) echo 33554433 ;;
-  aggregate-*:*/zip_*) echo 33554432 ;;
-  aggregate-limit:*/zsh_*) echo 16777216 ;;
-  aggregate-over:*/zsh_*) echo 16777217 ;;
-  *) wc -c < "$4" ;;
-esac
-`,
-      0o755
-    );
-    writeExecutable(
-      path.join(tools, 'sudo'),
-      `#!/bin/sh
-printf '%s\\n' "$*" >> "$APT_LOG"
-case " $* " in
-  *' --simulate '*) [ "$SCENARIO" != unresolved ];;
-  *) [ "$SCENARIO" = hit ] || [ "$SCENARIO" = aggregate-limit ];;
-esac
-`,
-      0o755
-    );
     const result = spawnSync('/bin/bash', ['-e', '-o', 'pipefail', '-c', offlineScript], {
       env: {
-        PATH: `${tools}:/usr/bin:/bin:/sbin`,
+        PATH: `${offlineTools}:/usr/bin:/bin:/sbin`,
         RUNNER_TEMP: temp,
         GITHUB_OUTPUT: output,
         APT_LOG: log,

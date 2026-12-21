@@ -6,6 +6,7 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { writeExecutable } from '../support/executable-fixture.mjs';
@@ -13,7 +14,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { describe, expect, it } from 'vite-plus/test';
+import { afterAll, beforeAll, describe, expect, it } from 'vite-plus/test';
 import * as tar from 'tar';
 import { runCli, withSandbox, type Sandbox } from '../support/cli-process.js';
 
@@ -51,15 +52,22 @@ type Fixture = {
   readonly target: string;
 };
 
-async function createFixture(
-  sandbox: Sandbox,
+let sharedRoot: string;
+let sharedFixture: Fixture;
+let sharedScript: string;
+let sharedInstaller: string;
+let sharedCurl: string;
+let sharedUname: string;
+
+async function buildFixture(
+  parentDir: string,
   options: { readonly version?: string; readonly target?: string } = {}
 ): Promise<Fixture> {
   const version = options.version ?? '5.0.0-alpha.1';
   const target = options.target ?? nativeTarget();
   const name = `tmux-team-${version}-${target}.tar.gz`;
   const rootName = name.slice(0, -'.tar.gz'.length);
-  const fixtureRoot = mkdtempSync(path.join(sandbox.root, 'bootstrap-fixture-'));
+  const fixtureRoot = mkdtempSync(path.join(parentDir, 'bootstrap-fixture-'));
   const tree = path.join(fixtureRoot, 'tree');
   const root = path.join(tree, rootName);
   const archive = path.join(fixtureRoot, name);
@@ -96,6 +104,37 @@ async function createFixture(
   writeFileSync(path.join(fixtureRoot, 'tmt-release-record.json'), '{"fixture":"record"}\n');
   writeFileSync(path.join(fixtureRoot, 'tmt-release-record.json.sig'), '{"fixture":"sidecar"}\n');
   return { archive, manifest, version, target };
+}
+
+beforeAll(async () => {
+  sharedRoot = mkdtempSync(path.join(tmpdir(), 'tmt-native-bootstrap-shared-'));
+  sharedFixture = await buildFixture(sharedRoot);
+  sharedScript = await generateNativeBootstrap(
+    sharedFixture.manifest,
+    path.dirname(sharedFixture.archive)
+  );
+  sharedInstaller = path.join(sharedRoot, 'native-bootstrap.sh');
+  writeExecutable(sharedInstaller, sharedScript, 0o700);
+  sharedCurl = path.join(sharedRoot, 'curl');
+  writeCurlFixture(sharedRoot);
+  sharedUname = path.join(sharedRoot, 'uname');
+  writeUnameFixture(sharedRoot);
+});
+
+afterAll(() => rmSync(sharedRoot, { recursive: true, force: true }));
+
+async function createFixture(
+  sandbox: Sandbox,
+  options: {
+    readonly version?: string;
+    readonly target?: string;
+    readonly fresh?: boolean;
+  } = {}
+): Promise<Fixture> {
+  if (!options.fresh && options.version === undefined && options.target === undefined) {
+    return sharedFixture;
+  }
+  return buildFixture(sandbox.root, options);
 }
 
 const executableWriter = fileURLToPath(
@@ -260,10 +299,13 @@ async function runBootstrap(
 ) {
   const stage = mkdtempSync(path.join(sandbox.root, 'bootstrap-tmp-'));
   const fakeBin = mkdtempSync(path.join(sandbox.root, 'bootstrap-tools-'));
-  const installer = path.join(sandbox.root, 'native-bootstrap.sh');
-  writeExecutable(installer, script, 0o700);
-  writeCurlFixture(fakeBin);
-  if (options.unsupportedPlatform) writeUnameFixture(fakeBin);
+  let installer = sharedInstaller;
+  if (script !== sharedScript) {
+    installer = path.join(sandbox.root, 'native-bootstrap.sh');
+    writeExecutable(installer, script, 0o700);
+  }
+  symlinkSync(sharedCurl, path.join(fakeBin, 'curl'));
+  if (options.unsupportedPlatform) symlinkSync(sharedUname, path.join(fakeBin, 'uname'));
   const prefix = options.prefix ?? path.join(sandbox.home, '.local');
   const log = path.join(sandbox.root, 'stub.log');
   const curlLog = path.join(sandbox.root, 'curl.log');
@@ -1075,7 +1117,7 @@ describe('native curl bootstrap', () => {
 
   it('rejects duplicate targets and unsafe versions during generation', async () => {
     await withSandbox(async (sandbox) => {
-      const first = await createFixture(sandbox);
+      const first = await createFixture(sandbox, { fresh: true });
       const second = await createFixture(sandbox, { version: '5.0.0-alpha.2' });
       const duplicate = JSON.parse(readFileSync(first.manifest, 'utf8')) as {
         artifacts: Record<string, unknown>;

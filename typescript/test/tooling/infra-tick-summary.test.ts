@@ -1568,17 +1568,29 @@ describe('Infra summary CLI artifacts and cursor', () => {
       writeFileSync(map, JSON.stringify(options.reviewMap));
       writeExecutable(
         path.join(directory, 'gh'),
-        `#!${process.execPath}
-const args=process.argv.slice(2);
-const endpoint=args.find(arg=>arg.startsWith('repos/'));
-if(process.env.FAIL_READ==='true'){process.stderr.write(process.env.GH_TOKEN);process.exit(1);}
-if(args[1]==='graphql'&&process.env.QUEUE_FAIL==='true'){process.stderr.write(process.env.GH_TOKEN);process.exit(1);}
-if(args[1]==='graphql')console.log(JSON.stringify({data:{repository:{mergeQueue:{entries:{totalCount:0,pageInfo:{hasNextPage:false},nodes:[]}}}}}));
-else if(endpoint==='repos/pj-tmt/tmt')console.log('{"id":42,"permissions":{"push":true}}');
-else if(endpoint.includes('/releases?'))process.stdout.write(process.env.RELEASE_FAIL==='true'?'HTTP/2 200 OK\\r\\nLink: <https://api.github.com/repositories/42/releases?per_page=100&page=7>; rel="last"\\r\\n\\r\\n[]':'HTTP/2 200 OK\\r\\n\\r\\n[]');
-else if(endpoint.includes('/actions/runs?'))console.log('{"total_count":0,"workflow_runs":[]}');
-else if(endpoint.includes('/pulls?')||endpoint.includes('/issues?state=closed'))console.log('[]');
-else throw Error('Unexpected endpoint');
+        `#!/bin/sh
+if [ "$FAIL_READ" = true ]; then printf '%s' "$GH_TOKEN" >&2; exit 1; fi
+if [ "$2" = graphql ]; then
+  if [ "$QUEUE_FAIL" = true ]; then printf '%s' "$GH_TOKEN" >&2; exit 1; fi
+  printf '%s\n' '{"data":{"repository":{"mergeQueue":{"entries":{"totalCount":0,"pageInfo":{"hasNextPage":false},"nodes":[]}}}}}'
+  exit 0
+fi
+endpoint=
+for arg do
+  case "$arg" in repos/*) endpoint=$arg; break ;; esac
+done
+case "$endpoint" in
+  repos/pj-tmt/tmt) printf '%s\n' '{"id":42,"permissions":{"push":true}}' ;;
+  */releases\\?*)
+    if [ "$RELEASE_FAIL" = true ]; then
+      printf 'HTTP/2 200 OK\r\nLink: <https://api.github.com/repositories/42/releases?per_page=100&page=7>; rel="last"\r\n\r\n[]'
+    else
+      printf 'HTTP/2 200 OK\r\n\r\n[]'
+    fi ;;
+  */actions/runs\\?*) printf '%s\n' '{"total_count":0,"workflow_runs":[]}' ;;
+  */pulls\\?*|*/issues\\?state=closed*) printf '%s\n' '[]' ;;
+  *) printf 'Unexpected endpoint: %s\n' "$endpoint" >&2; exit 1 ;;
+esac
 `,
         0o700
       );
@@ -1870,6 +1882,9 @@ else if(endpoint.includes('/actions/runs?')){
  const id=Number(endpoint.split('/')[5]),n=mode==='sampled-logs'?3:1;
  const jobs=Array.from({length:n+1},(_,i)=>({id:id*100+10+i,run_id:id,run_attempt:1,head_sha:sha,name:i?'Partition '+i:'Docker E2E',status:'completed',conclusion:'failure',completed_at:until,html_url:'https://github.com/pj-tmt/tmt/actions/runs/'+id+'/job/'+(id*100+10+i),steps:[{name:'Run tests',conclusion:'failure'}]}));
  return JSON.stringify({total_count:jobs.length,jobs});
+} else if(/^repos\\/pj-tmt\\/tmt\\/actions\\/runs\\/\\d+$/.test(endpoint)){
+ const id=Number(endpoint.split('/').at(-1));
+ return JSON.stringify(run(id));
 } else if(endpoint.includes('/actions/jobs/')&&endpoint.endsWith('/logs'))return 'test sampled_failure ... FAILED';
 else if(endpoint.includes('/issues?state=closed'))return JSON.stringify(mode==='hydration-budget'?Array.from({length:30},(_,i)=>({id:1000+i,number:1000+i,node_id:'PR_'+(1000+i),updated_at:until,pull_request:{url:'https://api.github.com/repos/pj-tmt/tmt/pulls/'+(1000+i)}})):[]);
 else if(endpoint.includes('/pulls?')){
@@ -1988,13 +2003,15 @@ exec "$TICK_FIXTURE_NODE" "$VOLUME_FIXTURE_TOOLS/gh-fixture.cjs" "$@"
         pull_requests: [{ number: i + 1 }],
       })
     );
-    // The external fake CLI reads static pages from disk. Budget cases serve them in memory.
-    if (!jobBudget) {
+    // Keep one normal volume case on the external gh executable; serve the rest
+    // at the spawnSync boundary without starting a shell or Node per page.
+    const inProcessGh = !(mode === 'normal' && count === 20);
+    if (!inProcessGh) {
       for (const row of runs)
         writeFileSync(path.join(directory, `run-${row.id}.json`), `${JSON.stringify(row)}\n`);
       for (const row of runs) {
         // Static job pages exercise the real budget/cache without a Node startup per GET.
-        const jobs = Array.from({ length: mode === 'sampled-logs' ? 4 : 2 }, (_, i) => ({
+        const jobs = Array.from({ length: 2 }, (_, i) => ({
           id: row.id * 100 + 10 + i,
           run_id: row.id,
           run_attempt: 1,
@@ -2024,7 +2041,7 @@ exec "$TICK_FIXTURE_NODE" "$VOLUME_FIXTURE_TOOLS/gh-fixture.cjs" "$@"
         spawnSync(
           process.execPath,
           [
-            ...(jobBudget ? ['--require', path.join(volumeTools, 'gh-fixture.cjs')] : []),
+            ...(inProcessGh ? ['--require', path.join(volumeTools, 'gh-fixture.cjs')] : []),
             ...(mode === 'clock-budget' || mode.startsWith('live-') ? ['--import', clockHook] : []),
             fileURLToPath(new URL('../../scripts/infra-tick-summary.mjs', import.meta.url)),
             '--repo',

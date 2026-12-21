@@ -8,15 +8,39 @@ import { describe, expect, it } from 'vite-plus/test';
 
 const helper = new URL('../../scripts/colab-acceptance-run.mjs', import.meta.url).href;
 
-function runFixture(source: string, budgetMs = 3000, graceMs = 500) {
+function runFixture(source: string, budgetMs = 3000, graceMs = 500, waitForReady = false) {
   const root = mkdtempSync(path.join(os.tmpdir(), 'tmt-acceptance-budget-'));
   try {
     const verdict = path.join(root, 'execution.json');
     const flushed = path.join(root, 'flushed');
+    const ready = path.join(root, 'ready');
+    const readyGate = waitForReady
+      ? `
+      import fs from 'node:fs';
+      const realSetTimeout = globalThis.setTimeout;
+      globalThis.setTimeout = (fn, delay, ...rest) => {
+        if (delay > ${graceMs}) {
+          const started = Date.now();
+          let handle;
+          const poll = () => {
+            if (fs.existsSync(${JSON.stringify(ready)}) || Date.now() - started >= delay) {
+              fn(...rest);
+              return;
+            }
+            handle = realSetTimeout(poll, 5);
+          };
+          handle = realSetTimeout(poll, 5);
+          return { [Symbol.toPrimitive]() { return Number(handle); }, ref() { return handle.ref(); }, unref() { return handle.unref(); } };
+        }
+        return realSetTimeout(fn, delay, ...rest);
+      };
+      `
+      : '';
     const parent = `
+      ${readyGate}
       import { runAcceptance } from ${JSON.stringify(helper)};
       process.exitCode = await runAcceptance({
-        command: process.execPath, args: ['-e', ${JSON.stringify(source)}, ${JSON.stringify(flushed)}],
+        command: process.execPath, args: ['-e', ${JSON.stringify(source)}, ${JSON.stringify(flushed)}, ${JSON.stringify(ready)}],
         deadlineMs: Date.now() + ${budgetMs}, graceMs: ${graceMs},
         verdictPath: ${JSON.stringify(verdict)}
       });
@@ -54,13 +78,19 @@ describe('acceptance process owner', () => {
   });
 
   it('allows SIGINT to flush evidence but keeps a deadline failure even if the child exits zero', () => {
-    const result = runFixture(`
+    const result = runFixture(
+      `
       process.on('SIGINT', () => {
         require('fs').writeFileSync(process.argv[1], 'flushed');
         process.exit(0);
       });
+      require('fs').writeFileSync(process.argv[2], 'ready');
       setInterval(() => {}, 1000);
-    `);
+    `,
+      3000,
+      500,
+      true
+    );
     expect(result.code).toBe(124);
     expect(result.flushed).toBe('flushed');
     expect(result.verdict).toEqual({ state: 'deadline', forced: false, launched: true });
@@ -81,7 +111,12 @@ describe('acceptance process owner', () => {
   });
 
   it('bounds a non-flushing child with SIGKILL of its owned group', () => {
-    const result = runFixture(`process.on('SIGINT', () => {}); setInterval(() => {}, 1000);`);
+    const result = runFixture(
+      `process.on('SIGINT', () => {}); require('fs').writeFileSync(process.argv[2], 'ready'); setInterval(() => {}, 1000);`,
+      3000,
+      500,
+      true
+    );
     expect(result.code).toBe(124);
     expect(result.verdict).toEqual({ state: 'deadline', forced: true, launched: true });
     expect(result.flushed).toBeNull();
@@ -93,7 +128,12 @@ describe('acceptance process owner', () => {
     });
     const exited = once(unrelated, 'exit');
     try {
-      const result = runFixture(`process.on('SIGINT', () => {}); setInterval(() => {}, 1000);`);
+      const result = runFixture(
+        `process.on('SIGINT', () => {}); require('fs').writeFileSync(process.argv[2], 'ready'); setInterval(() => {}, 1000);`,
+        3000,
+        500,
+        true
+      );
       expect(result.verdict.forced).toBe(true);
       expect(unrelated.pid).toBeDefined();
       expect(() => process.kill(unrelated.pid!, 0)).not.toThrow();
@@ -104,15 +144,21 @@ describe('acceptance process owner', () => {
   });
 
   it('keeps the grace bound when the group leader exits before its descendant', () => {
-    const result = runFixture(`
+    const result = runFixture(
+      `
       const child = require('child_process').spawn(process.execPath, ['-e',
         "process.on('SIGINT', () => {}); process.send('ready'); setInterval(() => {}, 1000);"
       ], { stdio: ['ignore', 'inherit', 'inherit', 'ipc'] });
       child.once('message', () => {
         process.on('SIGINT', () => process.exit(0));
+        require('fs').writeFileSync(process.argv[2], 'ready');
       });
       setInterval(() => {}, 1000);
-    `);
+    `,
+      3000,
+      500,
+      true
+    );
     expect(result.code).toBe(124);
     expect(result.verdict).toEqual({ state: 'deadline', forced: true, launched: true });
   });
