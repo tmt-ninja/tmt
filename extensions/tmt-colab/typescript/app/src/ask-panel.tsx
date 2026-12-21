@@ -143,8 +143,8 @@ export function AskPanel({
   useEffect(() => {
     currentBinding.current = binding;
     busy.current.clear();
-    setPending(new Set());
-    setErrors(new Map());
+    setPending((previous) => (previous.size === 0 ? previous : new Set()));
+    setErrors((previous) => (previous.size === 0 ? previous : new Map()));
   }, [binding]);
   // An action's error stays until its record changes state or leaves; a re-render with the same
   // records is no answer to it (#5911: it used to clear on every render).
@@ -473,8 +473,8 @@ export function AskPanel({
   });
   // Ask again replaces the previous operation for its recipient (#5911).
   const current = turns.filter((turn) => latest.get(recipientKey(turn.record)) === turn.record);
-  return (
-    <section className="ask-panel" aria-label={text.asks} data-testid="ask-panel">
+  const entries = (
+    <>
       {!inline && (
         <>
           <h2>{text.asks}</h2>
@@ -571,6 +571,13 @@ export function AskPanel({
               </div>
             );
           })}
+    </>
+  );
+  // Inline exchanges share the surrounding conversation's single `.ask-panel` container (#8489).
+  if (inline) return entries;
+  return (
+    <section className="ask-panel" aria-label={text.asks} data-testid="ask-panel">
+      {entries}
     </section>
   );
 }

@@ -1,4 +1,4 @@
-import { ChatSendFailures } from './comment-send-failures.js';
+import { CommentSendFailures, useChatSendFailures } from './comment-send-failures.js';
 import { askMountUrl } from './short-links.js';
 import { AskTodoLine } from './ask-todo-line.js';
 import { BrowserThreadList } from '@tmt/browser-ui/thread-list';
@@ -268,10 +268,12 @@ export function DiscussionComment({
       }
       status={status}
       delivery={
-        <>
-          {!busy && delivery}
-          {error && <p role="alert">{text.commentFailed}</p>}
-        </>
+        (!busy && delivery) || error ? (
+          <>
+            {!busy && delivery}
+            {error && <p role="alert">{text.commentFailed}</p>}
+          </>
+        ) : undefined
       }
     >
       {comment.deleted ? (
@@ -322,9 +324,9 @@ export function DiscussionComment({
               {answerText !== undefined ? (
                 <div className="question-answer">
                   <MarkdownText value={answerText} />
-                  {attachments && (
+                  {attachments && comment.attachments?.length ? (
                     <MessageAttachments comment={comment} binding={binding?.attachments} />
-                  )}
+                  ) : null}
                 </div>
               ) : (
                 <>
@@ -334,9 +336,9 @@ export function DiscussionComment({
                     tree={citations.tree}
                     names={mentionedNames}
                   />
-                  {attachments && (
+                  {attachments && comment.attachments?.length ? (
                     <MessageAttachments comment={comment} binding={binding?.attachments} />
-                  )}
+                  ) : null}
                 </>
               )}
             </>
@@ -410,6 +412,8 @@ export function CommentExchange({
           },
         }
       : undefined;
+  const { owner: failureOwner, failures } = useChatSendFailures(comment.ref);
+  const showFailures = !readOnly && !comment.deleted && !!failureOwner && failures.length > 0;
   const user = (status?: ReactNode, delivery?: ReactNode, deliveryActions?: ReactNode) => (
     <DiscussionComment
       readOnly={readOnly}
@@ -422,12 +426,22 @@ export function CommentExchange({
       answerText={answerText}
       status={status}
       delivery={
-        <>
-          {delivery}
-          {!readOnly && !comment.deleted && (
-            <ChatSendFailures message={comment.ref} binding={ask} blocked={blocked} />
-          )}
-        </>
+        delivery || showFailures ? (
+          <>
+            {delivery}
+            {showFailures && (
+              <div className="chat-send-failures">
+                <CommentSendFailures
+                  failures={failures}
+                  binding={ask}
+                  blocked={blocked}
+                  retry={failureOwner.retry}
+                  settled={failureOwner.settle}
+                />
+              </div>
+            )}
+          </>
+        ) : undefined
       }
       deliveryActions={deliveryActions}
     />
@@ -756,7 +770,7 @@ export function ThreadWindow({
           }
           messageIds={messageIds}
           ownWriter={binding?.deviceId}
-          historyClassName="thread-messages"
+          historyClassName="thread-messages ask-panel"
           composer={
             // One echo seam for the built-in composer and a parent's (the anchored dialog).
             <MessageEchoContext value={echoHost}>

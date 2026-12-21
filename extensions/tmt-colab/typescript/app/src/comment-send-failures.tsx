@@ -62,6 +62,20 @@ export function ThreadSendFailureProvider({ children }: { children: ReactNode })
   );
 }
 
+const EMPTY_FAILURES: readonly MessageSendFailure[] = [];
+
+/** Retained pre-adoption/uncertain failures for one Chat message. */
+export function useChatSendFailures(message: MessageSendFailure['input']['context']['message']) {
+  const owner = useContext(ThreadSendFailureContext);
+  const chat = useContext(ConversationPresentation) === 'chat';
+  if (!owner || !chat) return { owner: undefined, failures: EMPTY_FAILURES };
+  const failures = owner.entries.filter(
+    ({ input }) =>
+      input.context.message.writer === message.writer && input.context.message.id === message.id,
+  );
+  return { owner, failures };
+}
+
 /** Retained pre-adoption/uncertain outcomes use the same explicit retry as annotations. */
 export function ChatSendFailures({
   message,
@@ -72,14 +86,8 @@ export function ChatSendFailures({
   binding?: AskBinding;
   blocked: boolean;
 }) {
-  const owner = useContext(ThreadSendFailureContext);
-  const chat = useContext(ConversationPresentation) === 'chat';
-  if (!owner || !chat) return null;
-  const failures = owner.entries.filter(
-    ({ input }) =>
-      input.context.message.writer === message.writer && input.context.message.id === message.id,
-  );
-  if (!failures.length) return null;
+  const { owner, failures } = useChatSendFailures(message);
+  if (!owner || !failures.length) return null;
   return (
     <div className="chat-send-failures">
       <CommentSendFailures
