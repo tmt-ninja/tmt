@@ -329,6 +329,29 @@ export function PageListRowMenu({
   );
 }
 
+// Keep the per-project elements inside the portal. A closed picker on each
+// visible row only needs its trigger, even when the space has many projects.
+function ProjectChoices({
+  projects,
+  onProject,
+}: {
+  projects: readonly PageListProjectChoice[];
+  onProject(name: string, checked: boolean): void;
+}) {
+  return projects.map((project) => (
+    <TrustedMenuCheckboxItem
+      key={project.name}
+      checked={project.checked}
+      disabled={!!project.disabledReason}
+      title={project.disabledReason}
+      onSelect={(event) => event.preventDefault()}
+      onCheckedChange={(checked) => onProject(project.name, checked === true)}
+    >
+      {project.name}
+    </TrustedMenuCheckboxItem>
+  ));
+}
+
 /** The page's project chips open the same membership picker as its Projects menu item. */
 export function PageListProjectPicker({
   label,
@@ -381,18 +404,7 @@ export function PageListProjectPicker({
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start">
-        {projects.map((project) => (
-          <TrustedMenuCheckboxItem
-            key={project.name}
-            checked={project.checked}
-            disabled={!!project.disabledReason}
-            title={project.disabledReason}
-            onSelect={(event) => event.preventDefault()}
-            onCheckedChange={(checked) => onProject(project.name, checked === true)}
-          >
-            {project.name}
-          </TrustedMenuCheckboxItem>
-        ))}
+        <ProjectChoices projects={projects} onProject={onProject} />
         {projects.length > 0 && <DropdownMenuSeparator />}
         <TrustedMenuItem
           disabled={!!newDisabledReason}

@@ -117,6 +117,14 @@ import type { PageSummary } from './transport.js';
 import './page-list.css';
 
 const t = text.pageList;
+// The table counts actions for every matching page to reserve the column width.
+// Reuse the drawings even for rows that have yet to enter the viewport.
+const actionIcons = {
+  open: <ExternalLink />,
+  pin: <Pin />,
+  archive: <Archive />,
+  restore: <ArchiveRestore />,
+};
 const rootRoute = getRouteApi('__root__');
 export { validateHomeSearch, type HomeSearch } from './page-list-filter.js';
 import { pageListFilter, type HomeSearch } from './page-list-filter.js';
@@ -292,6 +300,7 @@ export function Home() {
   const [sortDirection, setSortDirection] = useState<'ascending' | 'descending'>('ascending');
   const filteredPages = filterPages(scoped, filter, sort);
   const pages = sortDirection === 'ascending' ? filteredPages : [...filteredPages].reverse();
+  const pageById = new Map(pages.map((page) => [page.id, page]));
   const { scroller: section, compact, setCompact, openNewPage } = useWorkFrame();
   const controlsBoundary = useRef<HTMLDivElement>(null);
   const compactFocus = useRef<string | undefined>(undefined);
@@ -945,7 +954,7 @@ export function Home() {
               className="page-list-table"
               // Only the rows near the viewport are drawn; the rest keep their height (gui-smooth).
               // A row is one line; a phone card is two (measured: 43px and 68 to 75px).
-              windowed={{ estimate: 44, phoneEstimate: 74 }}
+              windowed={{ estimate: 44, phoneEstimate: 74, overscan: 3 }}
               rows={pages.map((page) => {
                 const name = pageTitle(page);
                 const stage = pageStage(page);
@@ -953,58 +962,64 @@ export function Home() {
                 const status = page.summary?.status;
                 const updated = pageUpdate(page.lastUpdateAtMs, now);
                 const progress = listProgress(page);
-                const projectNamesForPage = new Set(page.projects ?? []);
                 return {
                   id: page.id,
                   name,
-                  title: (
-                    <span className="tmt-ui-list-title tmt-data-table-text">
-                      {page.summary?.icon && (
-                        <span className="page-list-icon" aria-hidden="true">
-                          {page.summary.icon}
-                        </span>
-                      )}
-                      {page.workNumber && (
-                        <span className="colab-work-number">{page.workNumber} </span>
-                      )}
-                      <HomeTitleLink page={page} hints={titleHints} />
-                    </span>
-                  ),
+                  get title() {
+                    return (
+                      <span className="tmt-ui-list-title tmt-data-table-text">
+                        {page.summary?.icon && (
+                          <span className="page-list-icon" aria-hidden="true">
+                            {page.summary.icon}
+                          </span>
+                        )}
+                        {page.workNumber && (
+                          <span className="colab-work-number">{page.workNumber} </span>
+                        )}
+                        <HomeTitleLink page={page} hints={titleHints} />
+                      </span>
+                    );
+                  },
                   projects: page.projects ?? [],
                   activeProjects: filter.projects,
                   onProjectFilter: !port
                     ? (project: string) => replaceDraft(toggleProject(edit, project))
                     : undefined,
-                  projectPicker: port ? (
-                    <PageListProjectPicker
-                      label={`${t.projectsFor(name)}${page.projects?.length ? `: ${page.projects.join(', ')}` : ''}`}
-                      selectedOrder={page.projects}
-                      projects={projectNames.map((project) => ({
-                        name: project,
-                        checked: projectNamesForPage.has(project),
-                        disabledReason:
-                          projectNamesForPage.size >= PAGE_LIMIT &&
-                          !projectNamesForPage.has(project)
-                            ? t.pageFull
-                            : undefined,
-                      }))}
-                      open={projectsRequest?.pageId === page.id}
-                      onOpenChange={(open) =>
-                        open ? openProjects(page.id) : setProjectsRequest(undefined)
-                      }
-                      onProject={(project, checked) => {
-                        if (projectNamesForPage.has(project) !== checked)
-                          void toggleOnPage(page, project);
-                      }}
-                      newDisabledReason={
-                        projectNamesForPage.size >= PAGE_LIMIT ? t.pageFull : undefined
-                      }
-                      onNewProject={() => {
-                        setProjectsRequest(undefined);
-                        setDialog({ kind: 'new', initial: [page.id] });
-                      }}
-                    />
-                  ) : undefined,
+                  // Only a drawn cell needs a choice for each project in the space.
+                  get projectPicker() {
+                    if (!port) return undefined;
+                    const projectNamesForPage = new Set(page.projects ?? []);
+                    return (
+                      <PageListProjectPicker
+                        label={`${t.projectsFor(name)}${page.projects?.length ? `: ${page.projects.join(', ')}` : ''}`}
+                        selectedOrder={page.projects}
+                        projects={projectNames.map((project) => ({
+                          name: project,
+                          checked: projectNamesForPage.has(project),
+                          disabledReason:
+                            projectNamesForPage.size >= PAGE_LIMIT &&
+                            !projectNamesForPage.has(project)
+                              ? t.pageFull
+                              : undefined,
+                        }))}
+                        open={projectsRequest?.pageId === page.id}
+                        onOpenChange={(open) =>
+                          open ? openProjects(page.id) : setProjectsRequest(undefined)
+                        }
+                        onProject={(project, checked) => {
+                          if (projectNamesForPage.has(project) !== checked)
+                            void toggleOnPage(page, project);
+                        }}
+                        newDisabledReason={
+                          projectNamesForPage.size >= PAGE_LIMIT ? t.pageFull : undefined
+                        }
+                        onNewProject={() => {
+                          setProjectsRequest(undefined);
+                          setDialog({ kind: 'new', initial: [page.id] });
+                        }}
+                      />
+                    );
+                  },
                   stage:
                     status && !page.archived
                       ? {
@@ -1023,23 +1038,29 @@ export function Home() {
                             ? { id: stage, label: t.stageNames[stage] }
                             : undefined,
                   // Sub-pages done, else to-dos done (#6997), as one bar in its column (#7113).
-                  progress: progress && (
-                    <span className="page-list-todos">
-                      <BrowserProgressBar
-                        size="s"
-                        share={progress.done / progress.total}
-                        label={(progress.kind === 'subpages' ? t.subpagesDone : t.todosDone)(
-                          progress.done,
-                          progress.total,
-                        )}
-                      />
-                      <span aria-hidden="true">
-                        {progress.done}/{progress.total} {t.progressCount[progress.kind]}
-                      </span>
-                    </span>
-                  ),
+                  get progress() {
+                    return (
+                      progress && (
+                        <span className="page-list-todos">
+                          <BrowserProgressBar
+                            size="s"
+                            share={progress.done / progress.total}
+                            label={(progress.kind === 'subpages' ? t.subpagesDone : t.todosDone)(
+                              progress.done,
+                              progress.total,
+                            )}
+                          />
+                          <span aria-hidden="true">
+                            {progress.done}/{progress.total} {t.progressCount[progress.kind]}
+                          </span>
+                        </span>
+                      )
+                    );
+                  },
                   waiting: page.summary?.needsYou,
-                  details: <WorkFieldDetails fields={page.summary?.fields} />,
+                  get details() {
+                    return <WorkFieldDetails fields={page.summary?.fields} />;
+                  },
                   updated: updated.label,
                   updatedDateTime: updated.dateTime,
                   updatedTitle: updated.absolute,
@@ -1056,7 +1077,7 @@ export function Home() {
               })}
               selected={selectedIds}
               onSelectedChange={setSelectedIds}
-              selectionKeys={port ? pages.map((page) => page.id) : []}
+              selectionKeys={port ? [...pageById.keys()] : []}
               sort={{ column: sort, direction: sortDirection }}
               onSortChange={(next) => {
                 setSortDirection(next.direction);
@@ -1069,12 +1090,12 @@ export function Home() {
                 })
               }
               actions={(row) => {
-                const page = pages.find((item) => item.id === row.id)!;
+                const page = pageById.get(row.id)!;
                 return [
                   {
                     id: 'open',
                     label: t.openInNewTab(row.name),
-                    icon: <ExternalLink />,
+                    icon: actionIcons.open,
                     onSelect: () => openInNewTab(row.id),
                   },
                   ...(!page.archived
@@ -1083,7 +1104,7 @@ export function Home() {
                           id: 'pin',
                           pressed: !!page.pinned,
                           label: page.pinned ? t.unpinPage(row.name) : t.pinPage(row.name),
-                          icon: <Pin />,
+                          icon: actionIcons.pin,
                           onSelect: () => void togglePin(page),
                         },
                       ]
@@ -1092,7 +1113,7 @@ export function Home() {
                     id: 'archive',
                     hasPopup: 'dialog' as const,
                     label: page.archived ? t.restorePage(row.name) : t.archivePage(row.name),
-                    icon: page.archived ? <ArchiveRestore /> : <Archive />,
+                    icon: page.archived ? actionIcons.restore : actionIcons.archive,
                     onSelect: () =>
                       setOperation({
                         kind: page.archived ? 'page.unarchive' : 'page.archive',
@@ -1102,7 +1123,7 @@ export function Home() {
                 ];
               }}
               menu={(row) => {
-                const page = pages.find((item) => item.id === row.id)!;
+                const page = pageById.get(row.id)!;
                 return (
                   <PageListRowMenu
                     archived={!!page.archived}

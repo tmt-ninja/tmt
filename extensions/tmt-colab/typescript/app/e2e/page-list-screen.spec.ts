@@ -92,6 +92,55 @@ const grid = (page: Page) => app(page).locator('.page-list-table [role="grid"]')
 const rowAt = (page: Page, rowIndex: number) =>
   app(page).locator(`.page-list-table [role="row"][aria-rowindex="${rowIndex}"]`);
 
+// The timing samples live in perf-baseline. Check the amount of work at the
+// same fixed distance here, independently of the speed of the machine.
+for (const width of [1440, 390])
+  test(`All pages keeps a small window during a 2,000-page scroll at ${width}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    await page.goto('/');
+    await page.evaluate(async () => {
+      const path = '/test/page-list-browser.tsx';
+      await (await import(path)).mountPageList('scale', '/work/list?stage=all');
+    });
+    await expect(grid(page)).toHaveAttribute('aria-rowcount', '2001');
+    await expect(rowAt(page, 2)).toBeVisible();
+    await reviewScreenshot(page, `scale-open-${width}.png`);
+    const list = app(page).locator('[data-page-list]');
+    await list.evaluate(async (node) => {
+      for (let step = 1; step <= 120; step++) {
+        node.scrollTop = step * 20;
+        await new Promise(requestAnimationFrame);
+      }
+    });
+    // Keep the viewport filled, with room for overscan and the kept focus row.
+    await reviewScreenshot(page, `scale-scrolled-${width}.png`);
+    await expect
+      .poll(() =>
+        list.evaluate((node) => {
+          const { top, bottom } = node.getBoundingClientRect();
+          const boxes = [...node.querySelectorAll('[data-page-id][data-table-row]')].map((row) =>
+            row.getBoundingClientRect(),
+          );
+          const visible = boxes.filter((box) => box.bottom > top && box.top < bottom);
+          return (
+            visible.length > 0 &&
+            visible[0]!.top <= top + 1 &&
+            visible.at(-1)!.bottom >= bottom - 1 &&
+            boxes.length - visible.length <= 9
+          );
+        }),
+      )
+      .toBe(true);
+    await list.evaluate((node) => (node.scrollTop = node.scrollHeight));
+    await expect(rowAt(page, 2001)).toBeInViewport();
+    await rowAt(page, 2001).focus();
+    await page.keyboard.press('Home');
+    await expect(rowAt(page, 2)).toBeFocused();
+    await expect(rowAt(page, 2)).toBeInViewport();
+  });
+
 test('one page viewport with a scrolling hero and lazy rows at each width and theme', async ({
   page,
 }) => {

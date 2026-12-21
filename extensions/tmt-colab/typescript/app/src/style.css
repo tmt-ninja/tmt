@@ -1659,6 +1659,13 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
 .inline-block-layer:not(.question-inline) {
   padding-inline-end: calc(24px + var(--colab-lane));
 }
+/* The iframe paints behind these app-themed bands. Give their ink its own
+   paper without painting over the page gutters or the annotation lane. */
+.reading-inline,
+.review-inline {
+  background-color: var(--tmt-ui-surface-paper);
+  background-clip: content-box;
+}
 /* On a framed page (#3913) a band sits on the column the render frame draws: the numbers are those
    of page-frame.css, which the frame applies to its top-level blocks inside the 28 px marker lane it
    reserves at the right edge. A question block takes its bounds from the frame's measurement of its

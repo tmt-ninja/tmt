@@ -1,5 +1,6 @@
 import { mkdirSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
+import { text as labels } from '../src/strings.js';
 import { rgb, tokens } from './tokens.js';
 
 /**
@@ -62,12 +63,13 @@ const measure = (page: Page, backdrop: string) =>
     };
     const page = rgba(backdrop);
     /** What is drawn behind an element: its ancestors' fills over the author's page. */
-    const behind = (element: Element) => {
+    const behind = (element: Element, root: Element) => {
       const layers: number[][] = [];
       for (let node: Element | null = element; node; node = node.parentElement) {
         const fill = rgba(getComputedStyle(node).backgroundColor);
         if (fill[3] > 0) layers.push(fill);
-        if (fill[3] === 1) break;
+        // The sibling iframe paints over the app paper below this overlay.
+        if (fill[3] === 1 || node === root) break;
       }
       return layers.reduceRight((below, layer) => over(layer, below), page as number[]);
     };
@@ -100,7 +102,7 @@ const measure = (page: Page, backdrop: string) =>
           .join(' ')
           .trim();
         if (own) {
-          const surface = behind(element);
+          const surface = behind(element, root);
           const ink = over(rgba(getComputedStyle(element).color), surface);
           text.push({
             text: own.slice(0, 40),
@@ -140,9 +142,10 @@ for (const width of [1440, 390])
         await page.setViewportSize({ width, height: 1100 });
         await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
         await page.goto('/');
+        const failures: Awaited<ReturnType<typeof measure>>['text'] = [];
         for (const [name, mount] of Object.entries(cases))
           await test.step(name, async () => {
-            await run(page, 'mount');
+            await run(page, 'mount', { statusAgents: name === 'reading' });
             await mount(page, options);
             await expect(
               page.locator('.inline-block-layer:not([data-detached])').first(),
@@ -151,7 +154,6 @@ for (const width of [1440, 390])
               page.frameLocator('#ask-page-fixture iframe').locator('html'),
             ).toHaveAttribute('data-theme', theme);
             // The frame reports what the page paints once it has loaded; a bare page paints white.
-            // A reading and a review band sit on the app's paper and keep the app's scheme.
             const cardsOnPage = name === 'question group' || name === 'question';
             const scheme = paint === 'dark' ? 'dark' : 'light';
             if (cardsOnPage)
@@ -162,7 +164,51 @@ for (const width of [1440, 390])
                   })
                   .first(),
               ).toHaveAttribute('data-theme', scheme);
+            const capture = async (state = '') => {
+              const captures = process.env.COLAB_CONTRAST_CAPTURE_DIR;
+              if (!captures) return;
+              mkdirSync(captures, { recursive: true });
+              await page.screenshot({
+                fullPage: true,
+                path: `${captures}/${name.replaceAll(' ', '-')}${state}-${paint}-${theme}-${width}.png`,
+              });
+            };
+            await capture();
             const { text, cards } = await measure(page, backdrop);
+            const inspect = async (selector: string) => {
+              const target = page.locator(selector);
+              await expect(target).toBeVisible();
+              const sample = await measure(page, backdrop);
+              const words = (await target.innerText()).trim().slice(0, 40);
+              expect(sample.text.map((entry) => entry.text)).toContain(words);
+              text.push(...sample.text);
+            };
+            if (name === 'reading') {
+              const band = page.locator('[data-inline-reading]');
+              await band.getByRole('button', { name: labels.readingMark, exact: true }).click();
+              await expect(band).toHaveAttribute('data-reading-state', 'read');
+              await run(page, 'readingDelivery', 'unavailable');
+              await band.getByRole('button', { name: labels.readingWhy, exact: true }).click();
+              await inspect('.reading-reason');
+              await capture('-why');
+            }
+            if (name === 'review') {
+              const card = page.locator('.review-card');
+              await expect(card.locator('.review-recipient')).toBeVisible();
+              await card
+                .getByRole('button', { name: labels.reviewNeedsChange, exact: true })
+                .click();
+              const request = 'Please shorten this paragraph.';
+              await card.getByLabel(labels.reviewChangeLabel, { exact: true }).fill(request);
+              await inspect('.review-field label');
+              await capture('-field');
+              await card
+                .getByRole('button', { name: labels.reviewChangeSend, exact: true })
+                .click();
+              await expect(card.locator('.review-note')).toHaveText(request);
+              await inspect('.review-note');
+              await capture('-sent');
+            }
             if (process.env.CONTRAST_DEBUG)
               console.log(
                 name,
@@ -175,7 +221,7 @@ for (const width of [1440, 390])
             // A measurement that is not a number would pass every bound below.
             expect(text.every((entry) => Number.isFinite(entry.ratio))).toBe(true);
             // Text requires 4.5:1; an aria-hidden status glyph is a non-text indicator (3:1).
-            expect(text.filter((entry) => entry.ratio < (entry.indicator ? 3 : 4.5))).toEqual([]);
+            failures.push(...text.filter((entry) => entry.ratio < (entry.indicator ? 3 : 4.5)));
             // Every card is the painted scheme's sheet with a 1px light rule and no dark edge; the 3:1 boundary
             // floor does not apply to it, by Ben's decision (#4068, as for floating panels in #4025).
             const sheet = rgb(tokens.browser.surface.sheet[scheme]);
@@ -188,15 +234,9 @@ for (const width of [1440, 390])
                   card.fill !== sheet || card.rule !== `1px solid ${rule}` || card.other !== 'none',
               ),
             ).toEqual([]);
-            const captures = process.env.COLAB_CONTRAST_CAPTURE_DIR;
-            if (captures) {
-              mkdirSync(captures, { recursive: true });
-              await page.screenshot({
-                fullPage: true,
-                path: `${captures}/${name.replaceAll(' ', '-')}-${paint}-${theme}-${width}.png`,
-              });
-            }
           });
+        // Report both bands even when the first one fails.
+        expect(failures).toEqual([]);
       });
 
 for (const [width, theme, painted] of [
