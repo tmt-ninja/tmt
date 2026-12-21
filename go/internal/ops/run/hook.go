@@ -25,7 +25,7 @@ func hook(args []string, in io.Reader, out, diagnostics io.Writer) int {
 		// Only Core's isolated hook group may be signalled. A direct
 		// invocation in another process's group must leave it alone.
 		if !sys.OwnsProcessGroup() {
-			return ops.ReminderContext(in, out, diagnostics, time.Time{})
+			return ops.ReminderContext(in, out, diagnostics, time.Time{}, nil)
 		}
 		deadline := time.Now().Add(300 * time.Millisecond)
 		// Cover blocking input, cache access and output as well as Core.
@@ -34,12 +34,19 @@ func hook(args []string, in io.Reader, out, diagnostics io.Writer) int {
 			defer close(done)
 			_ = sys.KillChildGroup(os.Getpid())
 		})
+		// Disarming is asked for only after Core's session has stopped, so
+		// no child of this group is left unsupervised.
+		disarmed := false
+		disarm := func() bool {
+			disarmed = timer.Stop()
+			return disarmed
+		}
 		defer func() {
-			if !time.Now().Before(deadline) || !timer.Stop() {
+			if !disarmed && (!time.Now().Before(deadline) || !timer.Stop()) {
 				<-done
 			}
 		}()
-		return ops.ReminderContext(in, out, diagnostics, deadline)
+		return ops.ReminderContext(in, out, diagnostics, deadline, disarm)
 	default:
 		return 2
 	}
