@@ -666,6 +666,7 @@ describe('verifyPublication', () => {
   function fakeApi(overrides: Partial<PublishedApi> = {}) {
     const calls: string[] = [];
     const api: PublishedApi = {
+      repository: 'tmt-ninja/tmt',
       listReleases: () => [published()],
       getRelease: (tag) => {
         calls.push(`get ${tag}`);
@@ -859,6 +860,34 @@ describe('verifyPublication', () => {
     expect(failures(results).attestation).toBe(
       `gh release verify failed: no attestations found for tag ${TAG}`
     );
+  });
+
+  it('waits for the exact release and repository reported by gh for both checks', () => {
+    const repository = 'example/repo.name';
+    const seen = new Set<string>();
+    const gh = ghPublishApi({
+      repository,
+      spawn: (_, args) => {
+        expect(args.slice(-2)).toEqual(['--repo', repository]);
+        const check = args[1]!;
+        if (seen.has(check)) return { status: 0, stdout: '', stderr: '' };
+        seen.add(check);
+        return {
+          status: 1,
+          stdout: '',
+          stderr: `no attestations found for release ${TAG} in ${repository}\n`,
+        };
+      },
+    });
+    const { api } = fakeApi({
+      repository: gh.repository,
+      verifyRelease: gh.verifyRelease,
+      verifyAsset: gh.verifyAsset,
+    });
+    const sleeps: number[] = [];
+    expect(failures(verify(api, sleeps))).toEqual({});
+    expect([...seen]).toEqual(['verify', 'verify-asset']);
+    expect(sleeps).toEqual([15_000, 15_000]);
   });
 
   it('retries the exact missing asset lookup and logs both admitted delays without changing results', () => {
@@ -1065,6 +1094,11 @@ describe('verifyPublication', () => {
     'invalid signature',
     'HTTP 503',
     'no attestation yet',
+    `no attestations found for release ${TAG} in other/tmt`,
+    `no attestations found for release ${TAG} in tmt-ninja/tmt-extra`,
+    `no attestations found for release ${TAG}0 in tmt-ninja/tmt`,
+    `prefix no attestations found for release ${TAG} in tmt-ninja/tmt`,
+    `no attestations found for release ${TAG} in tmt-ninja/tmt\ndigest mismatch`,
     'no attestations found for tag v5.0.0-alpha.8',
     `no attestations found for tag ${TAG} extra`,
     `prefix no attestations found for tag ${TAG}`,
@@ -1267,6 +1301,7 @@ describe('verified index and historical backfill', () => {
     writeRecordFixture(directory, 'cli', TAG, false, sign);
   function readApi(overrides: Partial<PublishedApi> = {}): PublishedApi {
     return {
+      repository: 'tmt-ninja/tmt',
       listReleases: () => [published()],
       getRelease: () => published(),
       latestRelease: () => published(),

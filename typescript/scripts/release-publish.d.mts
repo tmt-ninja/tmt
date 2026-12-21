@@ -25,6 +25,7 @@ export interface PublishedRelease {
 }
 
 export interface PublishedApi {
+  readonly repository: string;
   readPricing?(sha: string): Buffer;
   listReleases(): readonly { tag_name: string; draft: boolean }[];
   getRelease(tag: string): PublishedRelease | null;
