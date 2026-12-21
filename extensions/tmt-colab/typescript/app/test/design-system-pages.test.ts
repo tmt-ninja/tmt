@@ -10,7 +10,6 @@ import {
 import { elements as colabElements } from '../../../contracts/vectors/page-elements-v1.json';
 import type { Bundle } from '../../../../../design/systems/compiler.mjs';
 import {
-  SaveNotApplied,
   SaveOutcomeUnknown,
   SaveRefused,
   SUBPAGE_BATCH_BYTES,
@@ -46,6 +45,7 @@ import {
   writePin,
 } from '../src/design-system-pages.js';
 import type { PageBinding, PageTransport } from '../src/transport.js';
+import { ManagementError, type NewPageRequest } from '../src/management.js';
 import type { PageListChange } from '../src/bootstrap.js';
 import { PageListFeed } from '../src/page-list-feed.js';
 import templateSections from '../../../../../design/systems/tmt-gui/generated/pages.json';
@@ -66,6 +66,7 @@ function space({ summaries = false }: { summaries?: boolean } = {}) {
     }
   >();
   let next = 0;
+  const newPages = new Map<string, string>();
   // Live views the way a binding publishes them: every edit reaches the page's subscribers.
   const subscribers = new Map<string, Set<(view: { source: string }) => void>>();
   const open = { count: 0, edits: 0, total: 0 };
@@ -262,6 +263,16 @@ function space({ summaries = false }: { summaries?: boolean } = {}) {
         if (order.join() !== [...order].sort().join())
           throw new Error('Invalid colab-v1 value or proof');
         for (const change of changes) pages.get(change.pageId)!.projects = [...change.projects];
+      },
+      // `page.new` as the owner runs it: a top-level page, and the same operation again finds it.
+      newPage: async (request: NewPageRequest) => {
+        if (request.kind !== 'html' || request.parentPageId)
+          throw new Error('A design root is a top-level HTML page');
+        const known = newPages.get(request.operationId);
+        if (known) return known;
+        const id = make(request.title);
+        newPages.set(request.operationId, id);
+        return id;
       },
     },
   } as unknown as PageTransport;
@@ -613,6 +624,22 @@ describe('template, publish and the renderer source', () => {
     };
   };
 
+  it('starts the first system in a space with no page (#8436)', async () => {
+    const { pages, transport } = space();
+    const rootId = await designSystemCreation(transport, { name: 'Brio', prefix: 'brio' }).run();
+    const root = pages.get(rootId)!;
+    expect(root.title).toBe('Brio');
+    // The root is top level: no page lists it as a sub-page.
+    expect([...pages.values()].some((page) => page.order.includes(rootId))).toBe(false);
+    const config = readBlock<DesignSystemConfig>(root.source, 'design-system')!;
+    expect(config).toMatchObject({ id: rootId, name: 'Brio', prefix: 'brio', version: '0.1.0' });
+    expect(config.releases).toHaveLength(1);
+    expect(root.order.map((id) => pages.get(id)!.title)).toEqual(
+      (templateSections as { title: string }[]).map((section) => section.title),
+    );
+    expect(root.projects).toEqual([DESIGN_PROJECT]);
+  });
+
   it('makes the pages in template order with their content and writes only the section pages (#8182)', async () => {
     const { pages, make, transport, open } = space();
     make('Home');
@@ -833,113 +860,62 @@ describe('template, publish and the renderer source', () => {
     expect(failedPage.source).not.toBe(`<h1>${failed}</h1>`);
   });
 
-  it.each(['root', 'root-detach', 'child'])(
-    'resumes an unknown %s operation by its retained identity',
-    async (stage) => {
-      const { pages, make, transport } = space();
-      make('Home');
-      const sameName = make('Acme');
-      const outcomes = new Map<string, { childPage?: string }>();
-      const batchOutcomes = new Map<
-        string,
-        Awaited<ReturnType<NonNullable<PageBinding['subpageBatch']>>>
-      >();
-      let failed = false;
-      let pending = true;
-      const page = transport.page.bind(transport);
-      (transport as { page: PageTransport['page'] }).page = async (id, signal) => {
-        const snapshot = await page(id, signal);
-        const binding = snapshot.binding;
-        if (binding?.work) {
-          const original = binding.work.bind(binding);
-          binding.work = async (action, body, operationId) => {
-            const result = await original(action, body, operationId);
-            if (operationId) {
-              outcomes.set(operationId, result);
-              if (
-                !failed &&
-                ((stage === 'root' && action === 'subpage.create' && body.title === 'Acme') ||
-                  (stage === 'root-detach' && action === 'subpage.detach'))
-              ) {
-                failed = true;
-                throw new SaveOutcomeUnknown(operationId);
-              }
-            }
-            return result;
-          };
-          binding.workStatus = async (operationId) => {
-            if (pending) {
-              pending = false;
-              throw new SaveOutcomeUnknown(operationId);
-            }
-            return outcomes.get(operationId)!;
-          };
-        }
-        if (stage === 'child' && binding?.subpageBatch) {
-          const original = binding.subpageBatch.bind(binding);
-          binding.subpageBatch = async (operationId, body) => {
-            const result = await original(operationId, body);
-            batchOutcomes.set(operationId, result);
-            if (!failed && body.titles.includes('Foundations')) {
-              failed = true;
-              throw new SaveOutcomeUnknown(operationId);
-            }
-            return result;
-          };
-          binding.subpageBatchStatus = async (operationId) => {
-            if (pending) {
-              pending = false;
-              return { operationId, state: 'running', entries: [], nextIndex: 0 };
-            }
-            return batchOutcomes.get(operationId)!;
-          };
-        }
-        return snapshot;
-      };
-      const creation = designSystemCreation(transport, { name: 'Acme', prefix: 'acme' });
-      await expect(creation.run()).rejects.toBeInstanceOf(SaveOutcomeUnknown);
-      const count = pages.size;
-      await expect(creation.run()).rejects.toBeInstanceOf(SaveOutcomeUnknown);
-      expect(pages.size).toBe(count);
-      const root = await creation.run();
-      expect(root).not.toBe(sameName);
-      expect([...pages.values()].filter((value) => value.title === 'Acme')).toHaveLength(2);
-      expect([...pages.values()].filter((value) => value.title === 'Foundations')).toHaveLength(1);
-    },
-  );
-
-  it('resumes a partially made root with the same operation id', async () => {
+  it('resumes an unknown sub-page batch by its retained identity', async () => {
     const { pages, make, transport } = space();
-    make('Home');
-    const outcomes = new Map<string, { childPage?: string }>();
-    const sent: string[] = [];
-    let first = true;
+    const sameName = make('Acme');
+    const batchOutcomes = new Map<
+      string,
+      Awaited<ReturnType<NonNullable<PageBinding['subpageBatch']>>>
+    >();
+    let failed = false;
+    let pending = true;
     const page = transport.page.bind(transport);
     (transport as { page: PageTransport['page'] }).page = async (id, signal) => {
       const snapshot = await page(id, signal);
       const binding = snapshot.binding;
-      if (binding?.work) {
-        const original = binding.work.bind(binding);
-        binding.work = async (action, body, operationId) => {
-          if (action === 'subpage.create' && body.title === 'Acme' && operationId) {
-            sent.push(operationId);
-            const existing = outcomes.get(operationId);
-            if (existing) return existing;
-            const result = await original(action, body, operationId);
-            outcomes.set(operationId, result);
-            if (first) {
-              first = false;
-              throw new SaveOutcomeUnknown(operationId);
-            }
-            return result;
+      if (binding?.subpageBatch) {
+        const original = binding.subpageBatch.bind(binding);
+        binding.subpageBatch = async (operationId, body) => {
+          const result = await original(operationId, body);
+          batchOutcomes.set(operationId, result);
+          if (!failed && body.titles.includes('Foundations')) {
+            failed = true;
+            throw new SaveOutcomeUnknown(operationId);
           }
-          return original(action, body, operationId);
+          return result;
         };
-        binding.workStatus = async (operationId) => {
-          throw new SaveNotApplied(operationId, outcomes.get(operationId)?.childPage);
+        binding.subpageBatchStatus = async (operationId) => {
+          if (pending) {
+            pending = false;
+            return { operationId, state: 'running', entries: [], nextIndex: 0 };
+          }
+          return batchOutcomes.get(operationId)!;
         };
       }
       return snapshot;
+    };
+    const creation = designSystemCreation(transport, { name: 'Acme', prefix: 'acme' });
+    await expect(creation.run()).rejects.toBeInstanceOf(SaveOutcomeUnknown);
+    const count = pages.size;
+    await expect(creation.run()).rejects.toBeInstanceOf(SaveOutcomeUnknown);
+    expect(pages.size).toBe(count);
+    const root = await creation.run();
+    expect(root).not.toBe(sameName);
+    expect([...pages.values()].filter((value) => value.title === 'Acme')).toHaveLength(2);
+    expect([...pages.values()].filter((value) => value.title === 'Foundations')).toHaveLength(1);
+  });
+
+  it('resumes an unconfirmed root with the same page.new operation', async () => {
+    const { pages, transport } = space();
+    const management = transport.management!;
+    const newPage = management.newPage.bind(management);
+    const sent: string[] = [];
+    management.newPage = async (request) => {
+      sent.push(request.operationId);
+      const id = await newPage(request);
+      // The owner made the page; its acknowledgment was lost.
+      if (sent.length === 1) throw new ManagementError('UNKNOWN');
+      return id;
     };
     const creation = designSystemCreation(transport, { name: 'Acme', prefix: 'acme' });
     await expect(creation.run()).rejects.toBeInstanceOf(SaveOutcomeUnknown);
@@ -950,78 +926,35 @@ describe('template, publish and the renderer source', () => {
     expect(pages.has(root)).toBe(true);
   });
 
-  it('attaches a page made before a refused create when the user retries', async () => {
-    const { pages, make, transport } = space();
-    const home = make('Home');
+  it('shows a refused root as it is and makes one root when the user retries', async () => {
+    const { pages, transport } = space();
+    const management = transport.management!;
+    const newPage = management.newPage.bind(management);
     let refused = false;
-    let attaches = 0;
-    const page = transport.page.bind(transport);
-    (transport as { page: PageTransport['page'] }).page = async (id, signal) => {
-      const snapshot = await page(id, signal);
-      const binding = snapshot.binding;
-      if (binding?.work) {
-        const original = binding.work.bind(binding);
-        binding.work = async (action, body, operationId) => {
-          if (action === 'subpage.attach') {
-            attaches++;
-            pages.get(id)!.order.push(String(body.pageId));
-            return {};
-          }
-          const result = await original(action, body, operationId);
-          if (!refused && id === home && action === 'subpage.create') {
-            refused = true;
-            pages.get(id)!.order = pages
-              .get(id)!
-              .order.filter((child) => child !== result.childPage);
-            throw new SaveRefused('COLAB_STALE_BASE', 'Changed', undefined, result.childPage);
-          }
-          return result;
-        };
+    management.newPage = async (request) => {
+      if (!refused) {
+        refused = true;
+        throw new ManagementError('CAPACITY');
       }
-      return snapshot;
+      return newPage(request);
     };
     const creation = designSystemCreation(transport, { name: 'Acme', prefix: 'acme' });
-    await expect(creation.run()).rejects.toBeInstanceOf(SaveRefused);
-    expect(attaches).toBe(0);
+    const failure = await creation.run().catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(ManagementError);
+    expect((failure as ManagementError).code).toBe('CAPACITY');
+    expect(pages.size).toBe(0);
     const root = await creation.run();
-    expect(attaches).toBe(1);
-    expect([...pages.values()].filter((value) => value.title === 'Acme')).toHaveLength(1);
-    expect(pages.has(root)).toBe(true);
+    expect([...pages.values()].filter((value) => value.title === 'Acme')).toEqual([
+      pages.get(root),
+    ]);
   });
 
-  it('uses a fresh operation after a settled refusal that made no page', async () => {
-    const { make, transport } = space();
-    make('Home');
-    const sent: string[] = [];
-    const page = transport.page.bind(transport);
-    (transport as { page: PageTransport['page'] }).page = async (id, signal) => {
-      const snapshot = await page(id, signal);
-      const binding = snapshot.binding;
-      if (binding?.work) {
-        const original = binding.work.bind(binding);
-        binding.work = async (action, body, operationId) => {
-          if (action === 'subpage.create' && body.title === 'Acme' && operationId) {
-            sent.push(operationId);
-            if (sent.length === 1) throw new SaveRefused('COLAB_CAPACITY', 'Try again.');
-          }
-          return original(action, body, operationId);
-        };
-      }
-      return snapshot;
-    };
-    const creation = designSystemCreation(transport, { name: 'Acme', prefix: 'acme' });
-    await expect(creation.run()).rejects.toBeInstanceOf(SaveRefused);
-    await creation.run();
-    expect(sent).toHaveLength(2);
-    expect(sent[0]).not.toBe(sent[1]);
-  });
-
-  it('on an older serve makes a top-level system under a borrowed page, publishes, pins every page and serves the bundle', async () => {
+  it('makes a top-level system beside the pages a space has, publishes, pins every page and serves the bundle', async () => {
     const { pages, make, transport } = space();
     const home = make('Home');
     pages.get(home)!.projects = ['Notes'];
     const rootId = await createDesignSystem(transport, { name: 'Acme', prefix: 'acme' });
-    // The borrowed parent keeps no row: the system is its own tree.
+    // The system is its own tree: an existing page gains no row and keeps its projects.
     expect(pages.get(home)!.order).toEqual([]);
     expect(pages.get(home)!.projects).toEqual(['Notes']);
     const root = pages.get(rootId)!;

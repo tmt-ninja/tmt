@@ -15,7 +15,8 @@ import {
   writeBlock,
   writePin,
 } from '../src/design-system-pages.js';
-import { SaveOutcomeUnknown, type SubpageBatchBody } from '../src/save.js';
+import { ManagementError, type NewPageRequest } from '../src/management.js';
+import type { SubpageBatchBody } from '../src/save.js';
 import type { PageBinding, PageTransport, PageView } from '../src/transport.js';
 import '@tmt/browser-ui/static.css';
 import '../src/style.css';
@@ -55,6 +56,7 @@ export async function mountDesign(
   // Design shows its loading state.
   let homeHeld: Promise<void> | undefined;
   const pages = new Map<string, PageRecord>();
+  const newPages = new Map<string, string>();
   const batches = new Map<
     string,
     { operationId: string; state: 'committed'; childPage: string }[]
@@ -154,32 +156,9 @@ export async function mountDesign(
         notify(page);
         return { merged: false };
       },
-      work: async (action: string, body: Record<string, unknown>) => {
-        if (action === 'subpage.detach') {
-          page.order = page.order.filter((child) => child !== body.pageId);
-          notify(page);
-          return {};
-        }
-        if (action !== 'subpage.create') throw new Error(action);
-        if (controls.holdCreate) {
-          controls.holdCreate = false;
-          controls.createStarted = true;
-          await new Promise<void>((resolve) => {
-            controls.releaseCreate = resolve;
-          });
-        }
-        if (controls.refuseCreate) {
-          controls.refuseCreate = false;
-          throw new Error('Fixture creation refused');
-        }
-        if (controls.unknownCreate) {
-          controls.unknownCreate = false;
-          throw new SaveOutcomeUnknown('fixture-operation');
-        }
-        const child = make(String(body.title));
-        page.order.push(child);
-        notify(page);
-        return { childPage: child };
+      // Design makes its pages in batches and its root through `page.new`.
+      work: async (action: string) => {
+        throw new Error(action);
       },
       subpageBatch: async (operationId: string, body: SubpageBatchBody) => {
         const key = `${id}:${operationId}`;
@@ -268,6 +247,33 @@ export async function mountDesign(
         if (order.join() !== [...order].sort().join())
           throw new Error('Invalid colab-v1 value or proof');
         for (const change of changes) pages.get(change.pageId)!.projects = [...change.projects];
+      },
+      // `page.new` as the owner runs it: a top-level page, and the same operation finds it again.
+      newPage: async (request: NewPageRequest) => {
+        if (request.kind !== 'html' || request.parentPageId)
+          throw new Error('Fixture design roots are top-level HTML pages');
+        if (controls.holdCreate) {
+          controls.holdCreate = false;
+          controls.createStarted = true;
+          await new Promise<void>((resolve) => {
+            controls.releaseCreate = resolve;
+          });
+        }
+        if (controls.refuseCreate) {
+          controls.refuseCreate = false;
+          throw new Error('Fixture creation refused');
+        }
+        let id = newPages.get(request.operationId);
+        if (!id) {
+          id = make(request.title);
+          newPages.set(request.operationId, id);
+        }
+        // The owner made the page; its acknowledgment was lost.
+        if (controls.unknownCreate) {
+          controls.unknownCreate = false;
+          throw new ManagementError('UNKNOWN');
+        }
+        return id;
       },
     },
   } as unknown as PageTransport;

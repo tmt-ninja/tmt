@@ -339,6 +339,47 @@ func TestBrowserPageNewCreatesOnceAndAttachesUnderItsParent(t *testing.T) {
 	post(id(71), object{"pageId": child, "title": "Wrong ID"}, 400)
 }
 
+// A design system's root (#8436): in a space with no page yet, page.new
+// makes a top-level HTML page, the same page subpage.create would make, and
+// a resend of the operation finds it.
+func TestBrowserPageNewMakesATopLevelHTMLPageInAnEmptySpace(t *testing.T) {
+	f := start(t)
+	f.register(t, 2)
+	c, err := f.Catalog(t.Context())
+	must(t, err)
+	if len(c.Pages) != 0 {
+		t.Fatal("space not empty", c.Pages)
+	}
+	op := id(72)
+	root := newPageID(f.Space(), op)
+	body := f.signedSpaceRequest(t, "page.new", op, object{"pageId": root, "title": "Brio & co", "kind": "html"})
+	for range 2 {
+		var ack map[string]any
+		must(t, json.Unmarshal(f.request(t, "POST", BrowserManagementPath, body, device(t, 2), 200), &ack))
+		if _, attached := ack["parentAttached"]; ack["pageId"] != root || attached || ack["membershipHead"] == nil {
+			t.Fatal(ack)
+		}
+	}
+	v, err := f.owner.Read(t.Context(), root)
+	must(t, err)
+	meta := v.Content["meta"].(object)
+	if v.Content["html"] != "<h1>Brio &amp; co</h1>\n" || meta["title"] != "Brio & co" || meta["layout"] != "column" || meta["pageType"] != nil {
+		t.Fatal("not an HTML page", v.Content)
+	}
+	c, err = f.Catalog(t.Context())
+	must(t, err)
+	if len(c.Pages) != 1 || c.Pages[0].ID != root {
+		t.Fatal("not listed once", c.Pages)
+	}
+	graph, err := f.workGraph(t.Context())
+	must(t, err)
+	for parent, node := range graph {
+		if slices.Contains(node.children, any(root)) {
+			t.Fatal("root has a parent", parent)
+		}
+	}
+}
+
 func (f *fixture) setTeam(t *testing.T, target, team string) {
 	t.Helper()
 	_, err := Edit(t.Context(), f.root, f.Server.exe, target, id(90), func(v *page.View) (colabdecoder.ContentEdit, error) {
