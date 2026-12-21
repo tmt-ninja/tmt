@@ -96,8 +96,8 @@ func fakeBoardCore(t *testing.T) string {
 	script := "#!/bin/sh\ncase \"$1\" in\n" +
 		"config) printf '%s\\n' '" + config + "' ;;\n" +
 		"room) printf '%s\\n' '{\"rooms\":[" + roomDoc + "]}' ;;\n" +
-		"ls) printf '%s\\n' '{\"identities\":[" + identity + "]}' ;;\n" +
 		"api) while read -r request || [ -n \"$request\" ]; do case \"$request\" in\n" +
+		"  *board.members*) printf '%s\\n' '{\"identities\":[" + identity + "]}' ;;\n" +
 		"  *board.config*) printf '%s\\n' '" + config + "' ;;\n" +
 		"  *rooms.roster*) printf '%s\\n' '{\"room\":" + roomDoc + ",\"members\":[{\"id\":\"" + member + "\",\"name\":\"worker\",\"lifetime\":\"saved\",\"status\":null,\"metadata\":{}}]}' ;;\n" +
 		"  *) printf '%s\\n' '{\"identityId\":\"33333333-3333-4333-8333-333333333333\",\"name\":\"Owner\"}' ;;\n" +

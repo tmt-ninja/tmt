@@ -8,7 +8,7 @@ import (
 
 // boardOperations are the read-only board API operations Ops needs from
 // Core (#7789, #7821). An older Core refuses them as API_INPUT_INVALID.
-var boardOperations = []string{"board.config", "board.rooms", "board.inbox"}
+var boardOperations = []string{"board.config", "board.rooms", "board.inbox", "board.members"}
 
 // RequireBoardAPI fails when this Core lacks an operation Ops needs, naming
 // its version and the upgrade, so a board never opens on reads that cannot

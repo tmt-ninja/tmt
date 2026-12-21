@@ -8,10 +8,8 @@ import (
 	"testing"
 )
 
-// A reload reads the rooms, the config and the inbox through board API
-// requests; it starts no `tmt room list`, `tmt config show` or `tmt inbox`
-// process (#7784). The member listing stays `tmt ls` until board.members
-// carries the host and session evidence ls has (#7868).
+// The read lane reloads rooms, config, members and inbox through its
+// board API session without launching separate commands (#7784).
 func TestReloadReadsThroughTheBoardAPIWithoutStartingProcesses(t *testing.T) {
 	root := t.TempDir()
 	log := filepath.Join(root, "argv")
@@ -22,21 +20,31 @@ func TestReloadReadsThroughTheBoardAPIWithoutStartingProcesses(t *testing.T) {
 case "$1" in
 room) printf '%s\n' '{"rooms":[` + room + `]}' ;;
 config) printf '%s\n' '{"paths":{"global":"` + filepath.Join(root, "config.toml") + `"}}' ;;
-ls) printf '%s\n' '{"identities":[` + identity + `]}' ;;
-api) input=$(cat)
+api) while read -r input || [ -n "$input" ]; do
   case "$input" in
+  *board.members*) echo "members:$2" >> "` + log + `"; printf '%s\n' '{"identities":[` + identity + `]}' ;;
   *rooms.roster*) printf '%s\n' '{"room":` + room + `,"members":[{"id":"` + sceneMember + `","name":"worker","lifetime":"saved","status":null,"metadata":{}}]}' ;;
   *user.identity*) printf '%s\n' '{"identityId":"33333333-3333-4333-8333-333333333333","name":"Owner"}' ;;
   *board.config*) printf '%s\n' '{"paths":{"global":"` + filepath.Join(root, "config.toml") + `"}}' ;;
   *board.rooms*) printf '%s\n' '{"rooms":[` + room + `]}' ;;
   *board.inbox*) printf '%s\n' '{"identity":{"id":"33333333-3333-4333-8333-333333333333"},"items":[],"more":false}' ;;
   *) printf '%s\n' '{}' ;;
-  esac ;;
+  esac
+  done ;;
 *) exit 9 ;;
 esac
 `
 	writeRawExecutable(t, program, script)
-	core := &Core{executable: program}
+	reader := func(path string) *Core {
+		core := (&Core{executable: path}).BoardReader()
+		t.Cleanup(func() {
+			if err := core.CloseReader(); err != nil {
+				t.Error(err)
+			}
+		})
+		return core
+	}
+	core := reader(program)
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	board, err := OpenBoard(core, BoardOptions{})
 	if err != nil {
@@ -82,7 +90,7 @@ esac
 	}
 	changed := filepath.Join(root, "renamed-tmt")
 	writeRawExecutable(t, changed, strings.ReplaceAll(script, "worker", "renamed"))
-	core = &Core{executable: changed}
+	core = reader(changed)
 	reload()
 	if a.rosterGen == rosterGen || a.references.generation == namesGen || a.references.agents[sceneMember].name != "renamed" ||
 		!slices.ContainsFunc(a.rows(), func(row OpsTreeRow) bool { return row.Title == "renamed" }) {
@@ -90,7 +98,10 @@ esac
 	}
 	raw, _ := os.ReadFile(log)
 	started := strings.Fields(string(raw))
-	for _, forbidden := range []string{"room", "config", "inbox"} {
+	if strings.Count(string(raw), "members:--session\n") != 3 {
+		t.Fatalf("expected one board.members per reload on the read lane: %v", started)
+	}
+	for _, forbidden := range []string{"room", "config", "inbox", "ls"} {
 		if slices.Contains(started, forbidden) {
 			t.Fatalf("the reload started tmt %s (started %v)", forbidden, started)
 		}
@@ -128,7 +139,7 @@ func TestACoreWithoutTheBoardAPINamesItsVersionAndTheUpgrade(t *testing.T) {
 		}
 		what, hint := err.human()
 		if !strings.Contains(what, "tmt 5.0.0-alpha.821 is too old for Ops") ||
-			!strings.Contains(what, "board.config, board.rooms, board.inbox") || hint != "Run: tmt upgrade --channel alpha" {
+			!strings.Contains(what, "board.config, board.rooms, board.inbox, board.members") || hint != "Run: tmt upgrade --channel alpha" {
 			t.Fatalf("%s: %q / %q", name, what, hint)
 		}
 	}
@@ -139,7 +150,7 @@ func TestACoreWithTheBoardAPIKeepsItsOwnRefusals(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "tmt")
 	writeRawExecutable(t, path, `case "$1" in
 api) read -r request; case "$request" in
-  *capabilities*) printf '%s\n' '{"version":1,"operations":["board.config","board.rooms","board.inbox"]}' ;;
+  *capabilities*) printf '%s\n' '{"version":1,"operations":["board.config","board.rooms","board.inbox","board.members"]}' ;;
   *) printf '%s\n' '{"error":{"code":"API_INPUT_INVALID","message":"Invalid operation, fields or bounded input."}}'; exit 1 ;;
   esac ;;
 *) exit 9 ;;
