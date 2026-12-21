@@ -436,9 +436,12 @@ No provider or network runs in the hook. The host isolates the hook's process
 group, and nested public reads remain in it so timeout cleanup reaches them.
 Context calls require an isolated process group owned by the extension.
 
-One claim bit per content generation is atomically published before handoff.
-Concurrent calls share the nonblocking room lock. A lost handoff, crash or host
-cutoff after publication can lose a reminder; it is never blindly retried.
+One claim bit per content generation is atomically published before handoff,
+after the hook's Core session has stopped and its line is written, and only once
+its own budget can no longer cut that line; until then the room lock holds the
+claim and an unpublished claim is dropped. Concurrent calls share the nonblocking
+room lock. A lost handoff, crash or host cutoff after publication can lose a
+reminder; it is never blindly retried.
 At-most-once applies while the cache survives: loss/corruption restarts grace,
 and changed content starts a new generation. This is best-effort context, not a
 notification queue. Board reminder-setting controls are a separate slice.

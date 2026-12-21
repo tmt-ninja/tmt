@@ -75,6 +75,9 @@ type StalenessObserver struct {
 	path     string
 	lock     *os.File
 	document *Object
+	// claimed is a reminder's document, held back with the lock until
+	// CommitClaim, so a claim is never on disk before its line is published.
+	claimed []byte
 }
 
 // BeginStaleness locks <cache>/tmt-ops/staleness/<config digest>-<room>.json.
@@ -123,8 +126,9 @@ func beginStalenessIn(configPath string, squad *Squad, settings Reminders, direc
 // Active reports a held cache lock.
 func (o *StalenessObserver) Active() bool { return o.path != "" }
 
-// Close releases the lock.
+// Close releases the lock and drops a claim that was not committed.
 func (o *StalenessObserver) Close() {
+	o.claimed = nil
 	if o.lock != nil {
 		o.lock.Close()
 		o.lock = nil
@@ -175,14 +179,22 @@ func (o *StalenessObserver) Record(members []*Member, providers []*Provider, fie
 	return snapshot
 }
 
-// StaleReminder is exactly the generations committed as claimed.
+// CommitClaim writes the document RecordForReminder claimed and releases
+// the lock. It reports whether the claim is now on disk.
+func (o *StalenessObserver) CommitClaim() bool {
+	defer o.Close()
+	return o.claimed != nil && cacheReplace(o.path, o.claimed) == nil
+}
+
+// StaleReminder is exactly the generations CommitClaim commits as claimed.
 type StaleReminder struct {
 	Members []string
 	Notes   bool
 }
 
 // RecordForReminder also claims stale generations for the hook reminder,
-// only when lead is the squad's single lead.
+// only when lead is the squad's single lead. A returned reminder keeps the
+// observer locked until CommitClaim or Close.
 func (o *StalenessObserver) RecordForReminder(members []*Member, providers []*Provider, fields *ProviderCache, notes any, room *Window, now uint64, lead string) (*StalenessSnapshot, *StaleReminder) {
 	var leads []*Member
 	for _, member := range members {
@@ -226,7 +238,12 @@ func claimGenerations(document *Object, snapshot *StalenessSnapshot) *StaleRemin
 }
 
 func (o *StalenessObserver) record(members []*Member, providers []*Provider, fields *ProviderCache, notes any, room *Window, now uint64, claim bool) (*StalenessSnapshot, *StaleReminder) {
-	defer o.Close()
+	held := false
+	defer func() {
+		if !held {
+			o.Close()
+		}
+	}()
 	if !o.settings.Enabled {
 		return unavailableSnapshot("disabled"), nil
 	}
@@ -384,10 +401,17 @@ func (o *StalenessObserver) record(members []*Member, providers []*Provider, fie
 	}
 	o.document.Set("observedAtMs", Num(int64(now)))
 	bytes := Encode(o.document)
-	if len(bytes) > stalenessFileLimit || cacheReplace(o.path, []byte(bytes)) != nil {
+	if len(bytes) > stalenessFileLimit {
 		return unavailableSnapshot("unknown"), nil
 	}
-	return snapshot, reminder
+	if reminder != nil {
+		o.claimed, held = []byte(bytes), true
+		return snapshot, reminder
+	}
+	if cacheReplace(o.path, []byte(bytes)) != nil {
+		return unavailableSnapshot("unknown"), nil
+	}
+	return snapshot, nil
 }
 
 // stalenessLabel is "stale 42m" for a stale value.
