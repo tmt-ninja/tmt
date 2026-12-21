@@ -397,7 +397,9 @@ export function AnnotationInput({
   nextDraft.current = freshEdit;
   function clearDraft() {
     initialized.current = true;
-    const fresh = nextDraft.current();
+    // A diagram report seeds only the original annotation. Reapplying it on
+    // reset would hand the sent report to the thread as a new reply.
+    const fresh = diagramReport ? { value: '', edited: false } : nextDraft.current();
     latestEdit.current = fresh;
     setEdit(fresh);
     setResetKey((key) => key + 1);
@@ -862,7 +864,7 @@ export function AnnotationInput({
       {...fileHandlers}
     >
       <MessageComposer
-        activation={activation}
+        activation={diagramReport && resetKey > 0 ? undefined : activation}
         edit={edit}
         onChange={(next) => {
           initialized.current = true;

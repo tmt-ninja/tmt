@@ -166,6 +166,18 @@ IDs are never reused. A removed case leaves a gap.
   the next paragraph. Keyboard focus stays visible, and the paragraph returns to its original
   position when the answer closes.
 
+### QA-040 Answer a question without an agent
+
+- **Kind:** functional
+- **Severity:** medium
+- **Steps:**
+  1. Create a structured page without a creator and insert a single-choice question without
+     assigning an agent. Open it on two paired devices.
+  2. Choose an answer on the first device and send it. Reopen the page on the second device.
+  3. Check the recorded answer, its comment and the agent delivery history.
+- **Expected:** The form explains that the answer stays on the page. Both devices show the same
+  answer. One comment belongs to the question and names the answering device. No Ask is sent.
+
 ### QA-012 Confirm a fast answer without a busy flash
 
 - **Kind:** performance

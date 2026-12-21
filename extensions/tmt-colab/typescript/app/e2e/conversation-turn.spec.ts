@@ -1704,6 +1704,13 @@ test("what a Send now came to is drawn from Core's code, as text, on each surfac
       await expect(sendNowButton(window)).toHaveCount(0);
       await show({ phase: 'outcome', outcome: 'unconfirmed' });
       await expect(status).toContainText(text.sendNowUnconfirmed);
+      await expect(status).toBeInViewport();
+      expect(await status.evaluate((node) => node.getBoundingClientRect().width)).toBeGreaterThan(
+        1,
+      );
+      await expect(
+        status.locator('xpath=ancestor::*[contains(@class,"tmt-ui-visually-hidden")]'),
+      ).toHaveCount(0);
       await expect(sendNowButton(window)).toHaveCount(0);
       await expect(window.getByRole('button', { name: text.askRecheck })).toHaveCount(1);
       // Remote could not ask or answer: nothing typed, so it can be tried again.
@@ -1751,6 +1758,13 @@ for (const surface of ['chat', 'thread'] as const)
         ] as const) {
           await run(page, 'conversationMessageState', { state, sendNow: progress });
           await expect(status).toBeVisible();
+          if (name === 'maybe-sent') {
+            await expect(status).toContainText(text.sendNowUnconfirmed);
+            await expect(status).toBeInViewport();
+            expect(
+              await status.evaluate((node) => node.getBoundingClientRect().height),
+            ).toBeGreaterThan(1);
+          }
           await page.screenshot({
             path: `${captures}/send-now-${surface}-${width}-${theme}-${name}.png`,
           });

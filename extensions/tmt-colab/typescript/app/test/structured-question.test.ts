@@ -55,11 +55,11 @@ it('a question block names its recipient: the registry agent, else the page crea
   ).toContain('Waiting for your answer · page-creator');
 });
 
-it('with no agent to ask, the block is an error that cannot send, never a blank name', () => {
+it('an unassigned block without a creator explains page-only delivery and still requires a choice', () => {
   const markup = draw({ questions: [entry()] });
-  expect(markup).toContain(`Waiting for your answer · ${text.questionNoAgent}`);
-  expect(markup).toContain(text.questionNoRecipient);
-  expect(markup).toContain(`<div role="alert">${text.questionNoRecipient}`);
+  expect(markup).toContain(`Waiting for your answer · ${text.questionPageOnly}`);
+  expect(markup).not.toContain('role="alert"');
+  expect(markup).toContain('Page only');
   expect(markup).toMatch(/<button[^>]*disabled=""[^>]*>Send</);
 });
 

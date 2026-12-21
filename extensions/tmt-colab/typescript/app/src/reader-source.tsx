@@ -1,6 +1,6 @@
 import { BrowserAction, BrowserDrawer, BrowserNotice, BusyMark } from '@tmt/browser-ui/react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { SourceEditor } from './source-editor.js';
+import { SourceEditor, useDraftCopy } from './source-editor.js';
 import type { EditOutcome } from './link-edit.js';
 import { saveMessage } from './save.js';
 import { SaveNotice, type SaveProblem } from './save-notice.js';
@@ -67,8 +67,8 @@ export function ReaderSource({
   const [draft, setDraft] = useState(source),
     [saving, setSaving] = useState(false),
     [problem, setProblem] = useState<SaveProblem | null>(null),
-    [copied, setCopied] = useState<'copied' | 'failed' | null>(null),
     [request, setRequest] = useState<EditRequestOutcome | null>(null);
+  const { copied, resetCopy, copy } = useDraftCopy();
   const latestDraft = useRef(draft);
   latestDraft.current = draft;
   // The page moved elsewhere while nothing is being edited: show it, and edit from it.
@@ -82,7 +82,7 @@ export function ReaderSource({
     if (saving) return;
     setSaving(true);
     setProblem(null);
-    setCopied(null);
+    resetCopy();
     setRequest(null);
     try {
       const answer = await edit(draft, base.current, () =>
@@ -113,11 +113,7 @@ export function ReaderSource({
         label={text.saveCopyDraft}
         variant="text"
         onActivate={(event) => {
-          if (event.isTrusted)
-            void navigator.clipboard.writeText(draft).then(
-              () => setCopied('copied'),
-              () => setCopied('failed'),
-            );
+          if (event.isTrusted) void copy(draft);
         }}
       />
       {copied && (
@@ -158,6 +154,7 @@ export function ReaderSource({
           onChange: (event) => {
             dirty.current = true;
             setRequest(null);
+            resetCopy();
             setDraft(event.target.value);
           },
         }}

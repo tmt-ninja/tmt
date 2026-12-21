@@ -12,6 +12,7 @@ export function useQuestionDismissal(view: PageView, binding?: PageBinding) {
   const operation = useRef<QuestionDismissal | null>(null);
   const [revision, setRevision] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [focused, setFocused] = useState(false);
   const [hidden, setHidden] = useState(false);
   const [error, setError] = useState<string>();
   const refresh = () => setRevision((value) => value + 1);
@@ -54,6 +55,8 @@ export function useQuestionDismissal(view: PageView, binding?: PageBinding) {
   }
   async function act(action: 'undo' | 'retry') {
     if (busy || !operation.current) return;
+    // Removing the activated button need not dispatch blur to the notice.
+    setFocused(false);
     setBusy(true);
     setHidden(false);
     setError(undefined);
@@ -70,16 +73,21 @@ export function useQuestionDismissal(view: PageView, binding?: PageBinding) {
   const removed = state === 'removed' || state === 'handle-failed';
   const failed = state === 'handle-failed' || state === 'reopen-failed';
   useEffect(() => {
-    if (!state || state === 'idle' || failed || error || busy) return;
+    if (!state || state === 'idle' || failed || error || busy || focused) return;
     const timer = window.setTimeout(() => setHidden(true), 6000);
     return () => window.clearTimeout(timer);
-  }, [state, failed, error, busy, revision]);
+  }, [state, failed, error, busy, focused, revision]);
   return {
     canDismiss,
     dismiss,
     notice:
       !hidden && ((state && state !== 'idle') || error) ? (
-        <div className="question-dismiss-notice" role="status">
+        <div
+          className="question-dismiss-notice"
+          role="status"
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
+        >
           <span>
             {error ??
               (state === 'handle-failed'

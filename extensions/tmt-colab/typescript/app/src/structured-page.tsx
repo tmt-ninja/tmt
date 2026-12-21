@@ -1563,6 +1563,18 @@ function InsertPopover({
   const sheet = typeof matchMedia === 'function' && matchMedia(NARROW).matches;
   const element = useRef<HTMLDivElement>(null);
   const { side, room } = useMenuSide(element);
+  // aria-activedescendant leaves focus in the editor. Scroll only the list,
+  // so navigating a tall menu never moves the paragraph behind it.
+  useLayoutEffect(() => {
+    const list = element.current?.querySelector<HTMLElement>('[role="listbox"]');
+    const row = list?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (!list || !row) return;
+    const top = list.getBoundingClientRect().top + list.clientTop;
+    const bounds = row.getBoundingClientRect();
+    if (bounds.top < top) list.scrollTop += bounds.top - top;
+    else if (bounds.bottom > top + list.clientHeight)
+      list.scrollTop += bounds.bottom - top - list.clientHeight;
+  }, [menu.active, menu.entries, side, room]);
   useEffect(() => {
     if (menu.direct) element.current?.querySelector<HTMLElement>('[role="listbox"]')?.focus();
   }, [menu.direct]);

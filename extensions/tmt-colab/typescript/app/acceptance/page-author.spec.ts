@@ -6,6 +6,24 @@ import { patchArgs, createPage, openPage, run } from './harness/ask.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 
 test.afterEach(disposeActiveWorlds);
+
+test('About shows the configured retention period for each page (#8453)', async () => {
+  await withWorld(async (world) => {
+    const door = await startDoor(world);
+    const browser = await pairBrowser(world, 'about-owner');
+    for (const days of [30, null]) {
+      const created = createPage(world, 'Retention', '<p>Keep this</p>');
+      if (days === null)
+        run(world, world.binaries.colab, ['retention', created.pageId, 'forever', '--json']);
+      const page = await openPage(door, browser, created);
+      await (await pageAction(page, 'About this page')).click();
+      await expect(page.locator('.tmt-ui-drawer[data-panel="about"] .retention-hint')).toHaveText(
+        days === null ? 'kept forever' : '30-day retention',
+      );
+      await page.close();
+    }
+  });
+});
 test('the Work owner changes without redirecting the page creator or default recipient', async () => {
   await withWorld(async (world) => {
     const creator = await world.startAgent('page-creator');

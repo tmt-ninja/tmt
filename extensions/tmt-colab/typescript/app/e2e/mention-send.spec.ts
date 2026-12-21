@@ -761,6 +761,36 @@ test('send refusal reference S6 announces recipient admission refusal', async ({
   await expect(input).toHaveText('@alpha Kept draft.', { useInnerText: true });
   expect(await run(page, 'proof')).toMatchObject({ writes: 0, preparations: 0, sends: [] });
 });
+test.describe('touch disclosure (#8495)', () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+  for (const surface of ['chat', 'annotation'])
+    test(`${surface} keeps the full S6 refusal open after a tap`, async ({ page }) => {
+      const input = await mount(page, { surface, directory: 'park' });
+      // The notice floats above the field. Give it the production panel slot.
+      await page.locator('#annotation-fixture').evaluate(async (host, path) => {
+        (await import(path)).panelSlot(host);
+      }, fixture);
+      await input.fill('@alpha Kept draft.');
+      await input.press('Enter');
+      const notice = page.getByRole('alert');
+      const message = `✕ ${messageSendCopy('S6')} (ref S6)`;
+      await expect(notice).toHaveText(message);
+      await run(page, 'releaseDirectory', 'ok');
+      await expect(page.locator('.annotation-hint[role="status"]')).not.toContainText('Checking');
+      await expect(notice).toBeInViewport({ ratio: 1 });
+      await notice.tap();
+      await expect(notice).toBeFocused();
+      // A closing tip can remain visible until its exit animation finishes.
+      const tip = page.locator('.notice-line-tip');
+      await expect(tip).toBeVisible();
+      await expect(tip).toHaveAttribute('data-state', /^(instant|delayed)-open$/);
+      await expect(tip).toContainText(message);
+      await input.focus();
+      await expect(tip).toHaveCount(0);
+      await expect(input).toHaveText('@alpha Kept draft.', { useInnerText: true });
+      expect(await run(page, 'proof')).toMatchObject({ writes: 0, preparations: 0, sends: [] });
+    });
+});
 test('empty explicit submit keeps Send disabled without an alert', async ({ page }) => {
   const input = await mount(page);
   await input.press('Enter');

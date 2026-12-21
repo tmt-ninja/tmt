@@ -77,10 +77,10 @@ export function ChatAgentPlaceholder({
   const observed = record && activityAt(presentation.observation, record, presentation.now);
   const held = state === 'held';
   const elapsed = working === undefined || working === 0 ? '' : duration(working, true);
+  const unconfirmed =
+    shared?.sendNow?.phase === 'outcome' && shared.sendNow.outcome === 'unconfirmed';
   const remaining =
-    shared?.state === 'batched' &&
-    !sending &&
-    !(shared.sendNow?.phase === 'outcome' && shared.sendNow.outcome === 'unconfirmed')
+    shared?.state === 'batched' && !sending && !unconfirmed
       ? remainingAt(shared, presentation.now)
       : null;
   const activeStatus = (() => {
@@ -114,7 +114,7 @@ export function ChatAgentPlaceholder({
                 : text.agentWorking;
   return (
     <div
-      className={`conversation-turn${working === undefined && !held && remaining === null ? ' tmt-ui-visually-hidden' : ''}`}
+      className={`conversation-turn${working === undefined && !held && !unconfirmed && remaining === null ? ' tmt-ui-visually-hidden' : ''}`}
       data-typing={working !== undefined || undefined}
       data-turn-role="agent"
       data-testid="chat-agent-placeholder"

@@ -2388,6 +2388,8 @@ test('a Save whose anchor changed elsewhere is refused naming it, keeps the draf
   // One conflict reads in the singular, and an excerpt with markup, bidi and control characters is
   // inert, clipped text on one line.
   await page.getByRole('textbox').fill(rowsPage({ 10: '<p>my ten</p>' }));
+  await expect(page.getByText(copy.saveDraftCopied)).toHaveCount(0);
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(mine);
   await page.getByRole('button', { name: 'Save source' }).click();
   const clipped = `<p>${'Long '.repeat(20)}`.slice(0, 60);
   await expect(notice).toContainText(

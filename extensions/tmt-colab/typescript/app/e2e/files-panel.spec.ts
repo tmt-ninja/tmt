@@ -38,6 +38,22 @@ async function attach(panel: ReturnType<Page['getByTestId']>, page: Page, files:
 const add = (panel: ReturnType<Page['getByTestId']>) =>
   panel.getByRole('button', { name: text.filesAdd, exact: true });
 
+for (const activation of ['click', 'Enter'] as const)
+  test(`Files keeps Escape after Add to page by ${activation} (#8458)`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await mount(page);
+    const panel = await openFiles(page);
+    await attach(panel, page, ['one.txt', 'two.txt', 'three.txt'].map(note));
+    const button = add(panel);
+    if (activation === 'click') await button.click();
+    else await button.press('Enter');
+    await expect(panel.getByTestId('file-row')).toHaveCount(3);
+    await expect(button).toHaveCount(0);
+    await expect(panel.getByRole('heading', { name: text.filesChooseTitle })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(panel).toBeHidden();
+  });
+
 test('Files is a peer panel: empty for a writer, then rows with a count after Add to page', async ({
   page,
 }) => {

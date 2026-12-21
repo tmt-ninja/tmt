@@ -9,6 +9,7 @@ import { type PageSize } from './page-size.js';
 import { compactOffered } from './page-usage.js';
 import { SaveConflict, SaveOutcomeUnknown, SaveRefused, saveMessage } from './save.js';
 import type { SaveProblem } from './save-notice.js';
+import { useDraftCopy } from './source-editor.js';
 import { text } from './strings.js';
 import type { PageBinding, PageView } from './transport.js';
 
@@ -122,7 +123,7 @@ export function usePageEditor({
   /** The last Save merged the edit into a page that had changed; true until the next edit. */
   const [merged, setMerged] = useState(false);
   /** How the last Copy draft ended. */
-  const [copied, setCopied] = useState<'copied' | 'failed' | null>(null);
+  const { copied, resetCopy, copy } = useDraftCopy();
   const sourceArea = useRef<HTMLTextAreaElement>(null);
   /** Where the caret and scroll were when a merged Save replaced the text, to put them back. */
   const placement = useRef<{ start: number; end: number; top: number } | null>(null);
@@ -135,7 +136,7 @@ export function usePageEditor({
     setSaving(true);
     setError(null);
     setMerged(false);
-    setCopied(null);
+    resetCopy();
     const area = sourceArea.current;
     try {
       const outcome = await binding.edit(draft.read().text, draft.base);
@@ -191,10 +192,7 @@ export function usePageEditor({
   }, [current.text]);
   /** Copy the unsaved draft from a conflict, since a reload loses it. */
   function copyDraft() {
-    void navigator.clipboard.writeText(draft.read().text).then(
-      () => setCopied('copied'),
-      () => setCopied('failed'),
-    );
+    void copy(draft.read().text);
   }
   /** Compact from the save refusal: the draft stays, nothing is saved or resent; the person
    * presses Save again. */
@@ -213,6 +211,7 @@ export function usePageEditor({
   /** The person typed in the Source area. */
   function type(value: string) {
     setMerged(false);
+    resetCopy();
     draft.type(value);
   }
 
