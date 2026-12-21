@@ -224,8 +224,33 @@ func composeImplicitCaller(choice func(context.Context) (callerObservation, *out
 // read that could not be stopped. The function it returns observes the
 // caller in the host chosen here and selects nothing again, so a command
 // that takes the host first and observes the caller later (talk,
-// preparation.rs :21-25 and :145) reads the driver once.
+// preparation.rs :21-25 and :145) reads the driver once. The built-in host
+// comes first, as for the binding commands (selectPTYCaller): a member's
+// talk, x or inbox is its own, not an anonymous caller's.
 func (app application) selectImplicitCaller(root home.Root) func(context.Context) (callerObservation, *output.Failure) {
+	external := app.selectExternalImplicitCaller(root)
+	return func(ctx context.Context) (callerObservation, *output.Failure) {
+		if app.caller.lookup == nil || !namesPTYCaller(app.caller.lookup) {
+			return external(ctx)
+		}
+		lookup := app.caller.lookup
+		return func(ctx context.Context) (callerClaim, core.EndpointProbe, *output.Failure, bool) {
+			member, failure := selectPTYCaller(ctx, root, lookup)
+			if failure != nil {
+				return callerClaim{}, core.EndpointProbe{}, failure, true
+			}
+			pane, probe, failure := ptyCallerProbe(*member)
+			if failure != nil {
+				return callerClaim{}, core.EndpointProbe{}, failure, true
+			}
+			return callerClaim{pane: pane}, probe, nil, true
+		}, nil
+	}
+}
+
+// selectExternalImplicitCaller chooses an approved external host the
+// caller's locators name; no Caller leaves the observation to tmux.
+func (app application) selectExternalImplicitCaller(root home.Root) func(context.Context) (callerObservation, *output.Failure) {
 	choose := func(ctx context.Context) (host.ExternalFocusSelection, *output.Failure) {
 		if app.caller.lookup == nil {
 			return host.ExternalFocusSelection{}, nil

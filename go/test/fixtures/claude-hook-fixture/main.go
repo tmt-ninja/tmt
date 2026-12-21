@@ -91,6 +91,11 @@ func scriptedLaunchOptions(args []string, config *map[string]any) ([]string, err
 		if err := json.Unmarshal([]byte(value), config); err != nil || *config == nil {
 			return nil, errors.New("session settings must be an object")
 		}
+	case "--add-dir":
+		// A managed Antigravity launch appends its writable Core state root.
+		if !filepath.IsAbs(value) {
+			return nil, errors.New("managed Antigravity state root must be absolute")
+		}
 	case "-c":
 		if err := toml.Unmarshal([]byte(value), config); err != nil {
 			return nil, err

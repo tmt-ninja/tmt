@@ -209,7 +209,25 @@ func (s *requestSession) prepareIdle(ctx context.Context, id core.IdentityID) (*
 	return digest.TmuxLaunchGuard(s.root, *client, s.store.DigestIdleBinding, 0).Prepare(ctx, id)
 }
 
+// A member on the built-in or an approved external host is proved idle and
+// sent its checklist through that host, as named check does.
 func (s *requestSession) prepareIdleFlush(ctx context.Context, id core.IdentityID, delay time.Duration) (*digest.PreparedDelivery, error) {
+	snapshot, err := s.readFlushTarget(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if snapshot != nil && snapshot.PriorBinding != nil && snapshot.PriorBinding.Server.Host != "tmux" {
+		binding := *snapshot.PriorBinding
+		read := func(ctx context.Context, id core.IdentityID) (*core.DigestLaunchFence, error) {
+			launch, err := s.store.DigestIdleBinding(ctx, id)
+			if err != nil || launch == nil || !reflect.DeepEqual(launch.Expected, binding) {
+				return nil, err
+			}
+			return launch, nil
+		}
+		readTarget := func(ctx context.Context) (*core.ResumeSnapshot, error) { return s.readFlushTarget(ctx, id) }
+		return digest.NonTmuxLaunchGuard(s.root, snapshot.Identity, read, readTarget, "", delay).Prepare(ctx, id)
+	}
 	client, err := digestTmuxClient()
 	if err != nil || client == nil {
 		return nil, err

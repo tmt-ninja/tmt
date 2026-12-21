@@ -337,6 +337,10 @@ keeps the existing `External` shape for the reserved `pty` grammar. `Host::for_s
 reaches its in-process `host::pty` driver; no executable approval is involved.
 `tmt attach` and plain `focus` reach a built-in member; terminal views discover its
 stream through the public `terminal.stream` API rather than deriving socket paths.
+An implicit caller with a built-in locator and no tmux locator is that member for every
+caller-scoped command (talk, x, inbox as well as name, whoami and unbind), never an
+anonymous sender. Digest's idle flush proves and sends through a non-tmux member's own
+host, as named `check` does.
 
 - **One process per member, no daemon.** `tmt __pty-serve DIRECTORY ID COLS ROWS PROGRAM...`
   (hidden; `go/internal/adapters/pty`) leaves its session, takes the member's lock,

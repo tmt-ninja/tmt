@@ -160,18 +160,26 @@ func unbindExternalCaller(ctx context.Context, root home.Root, cli bindingCLI, s
 // built-in host, whose supervisor authenticates this process as its
 // program's descendant. It is nil when no such locator is set.
 func selectPTYCaller(ctx context.Context, root home.Root, lookup func(string) (string, bool)) (*pty.MemberCallerEvidence, *output.Failure) {
-	id, _ := lookup("TMT_PTY_PANE")
-	socket, _ := lookup("TMT_PTY_SOCKET")
-	tmuxSocket, _ := lookup("TMUX")
-	tmuxPane, _ := lookup("TMUX_PANE")
-	if id == "" && socket == "" || tmuxSocket != "" || tmuxPane != "" {
+	if !namesPTYCaller(lookup) {
 		return nil, nil
 	}
+	id, _ := lookup("TMT_PTY_PANE")
+	socket, _ := lookup("TMT_PTY_SOCKET")
 	member, err := pty.ObserveMemberCaller(ctx, root, id, socket, os.Getpid())
 	if err != nil || member == nil || member.Relaunching {
 		return nil, callerPaneMissing()
 	}
 	return member, nil
+}
+
+// namesPTYCaller reports whether the caller's locators select the built-in
+// host: TMT_PTY_PANE or TMT_PTY_SOCKET, and no tmux locator.
+func namesPTYCaller(lookup func(string) (string, bool)) bool {
+	id, _ := lookup("TMT_PTY_PANE")
+	socket, _ := lookup("TMT_PTY_SOCKET")
+	tmuxSocket, _ := lookup("TMUX")
+	tmuxPane, _ := lookup("TMUX_PANE")
+	return (id != "" || socket != "") && tmuxSocket == "" && tmuxPane == ""
 }
 
 // ptyCallerProbe is the pty host's observation of the caller's own pane:
