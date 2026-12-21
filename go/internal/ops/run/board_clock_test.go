@@ -47,7 +47,8 @@ func TestAnOpenBoardRunsTheClockAndAlertsTheLeadOfAnIdleMember(t *testing.T) {
 	// Every call is logged, so a failure shows what the board asked Core.
 	script := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"" + calls + "\"\ncase \"$1\" in\n" +
 		"config) printf '%s\\n' '{\"paths\":{\"global\":\"" + filepath.Join(root, "config.toml") + "\"}}' ;;\n" +
-		"ls) printf '%s\\n' '" + listed + "' ;;\n" +
+		// The idle scan still reads the individual room through Squad.Members.
+		"ls) [ \"$2\" = --room ] || exit 9; printf '%s\\n' '" + listed + "' ;;\n" +
 		// The clock's tick child runs until the board closes its stdin.
 		"tick) echo started >> \"" + ticks + "\"; trap 'echo ended >> \"" + ticks + "\"; exit 0' TERM; " +
 		// A background job's stdin is /dev/null before its own redirections
@@ -56,7 +57,8 @@ func TestAnOpenBoardRunsTheClockAndAlertsTheLeadOfAnIdleMember(t *testing.T) {
 		"api) while read -r request || [ -n \"$request\" ]; do printf '  %.120s\\n' \"$request\" >> \"" + calls + "\"; case \"$request\" in\n" +
 		"  *dispatch.create*) printf '%s\\n' \"$request\" >> \"" + dispatched + "\"; printf '%s\\n' '{}' ;;\n" +
 		"  *user.person*) printf '%s\\n' '{\"person\":null}' ;;\n" +
-		"  *capabilities*) printf '%s\\n' '{\"operations\":[\"board.config\",\"board.rooms\",\"board.inbox\"]}' ;;\n" +
+		"  *capabilities*) printf '%s\\n' '{\"operations\":[\"board.config\",\"board.rooms\",\"board.inbox\",\"board.members\"]}' ;;\n" +
+		"  *board.members*) printf '%s\\n' '" + listed + "' ;;\n" +
 		"  *board.config*) printf '%s\\n' '{\"paths\":{\"global\":\"" + filepath.Join(root, "config.toml") + "\"}}' ;;\n" +
 		"  *board.rooms*) printf '%s\\n' '{\"rooms\":[" + roomDoc + "]}' ;;\n" +
 		"  *rooms.roster*) printf '%s\\n' '" + roster + "' ;;\n" +

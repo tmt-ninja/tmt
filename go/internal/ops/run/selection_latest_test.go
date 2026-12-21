@@ -37,8 +37,8 @@ func slowChatsCore(t *testing.T, readDelay string) (log string) {
 	script := "#!/bin/sh\ncase \"$1\" in\n" +
 		"config) printf '%s\\n' '" + config + "' ;;\n" +
 		"room) printf '%s\\n' '{\"rooms\":[" + roomDoc + "]}' ;;\n" +
-		"ls) printf '%s\\n' '{\"identities\":[" + strings.Join(identities, ",") + "]}' ;;\n" +
 		"api) while read -r request || [ -n \"$request\" ]; do printf 'start %s\\n' \"$request\" >> '" + log + "'; case \"$request\" in\n" +
+		"  *board.members*) printf '%s\\n' '{\"identities\":[" + strings.Join(identities, ",") + "]}' ;;\n" +
 		"  *board.config*) printf '%s\\n' '" + config + "' ;;\n" +
 		"  *rooms.roster*) printf '%s\\n' '{\"room\":" + roomDoc + ",\"members\":[" + strings.Join(roster, ",") + "]}' ;;\n" +
 		"  *requests.list*recipientId*) sleep " + readDelay + "; printf '%s\\n' '{\"requests\":[]}' ;;\n" +

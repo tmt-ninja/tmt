@@ -523,8 +523,7 @@ func loadBoardView(core *Core, limits *limitSampler) (*boardView, *SquadError) {
 	if err != nil {
 		return nil, err
 	}
-	// board.members lacks the live host and session evidence ls has (#7868).
-	listed, listedErr := core.JSON("ls")
+	listed, listedErr := api.API("board.members", Obj())
 	me, _, err := ResolveYou(core)
 	if err != nil {
 		return nil, err

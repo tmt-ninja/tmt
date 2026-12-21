@@ -73,13 +73,15 @@ func fakeTMT(t *testing.T, script string) *Core {
 
 // boardReadsAsCommands lets a fake Core written for commands answer the
 // board API reads Core serves from the same documents (contracts/
-// extension-api.md): board.rooms is `room list --json` and board.inbox is
+// extension-api.md): board.members is `ls --json`, board.rooms is
+// `room list --json` and board.inbox is
 // `inbox --identity <id> --limit <n> --json`. Any other request reaches the
 // script unchanged. A fake that must see the request itself (to prove no
 // process starts) uses writeRawExecutable.
 const boardReadsAsCommands = `if [ "$1" = api ] && [ $# -eq 1 ] && [ -z "$TMT_FAKE_API" ]; then
   request=$(cat)
   case "$request" in
+  *'"operation":"board.members"'*) TMT_FAKE_API=1 exec "$0" ls --json ;;
   *'"operation":"board.rooms"'*) TMT_FAKE_API=1 exec "$0" room list --json ;;
   *'"operation":"board.inbox"'*)
     id=$(printf '%s' "$request" | sed -E 's/.*"identityId":"([^"]*)".*/\1/')

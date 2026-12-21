@@ -21,8 +21,10 @@
 - `run/loop.go` requests explicit reloads and honours the refresh interval
   when enabled. `BoardSession.Reload` in `board_session.go` admits only one
   workspace load at a time. `loadBoardView` samples `changes.cursor` before
-  loading the workspace. The applied view supplies the next interval and
-  the cursor for subsequent reads. A failed load reports its error.
+  loading the workspace. One `board.members` read supplies the roster,
+  member references, token rates and limits. The applied view supplies the
+  next interval and the cursor for subsequent reads. A failed load reports
+  its error.
 - `board_provider_forms.go` reads the forms with the workspace.
   `applyProviderForms` in `board_provider_answer.go` retains the last
   observation as stale if a read fails. Successful reads reconcile the
@@ -108,10 +110,10 @@ perform no I/O and loading data never grants recipient or action authority.
 
 ## Provider activity freshness
 
-Core's public `session.activity` reaches the board only through the worker's
-global `ls` read; room, usage and history reads never feed it. The workspace
-snapshot keeps `read_at`, the instant that read returned, beside the activity
-it carried. Two clocks stay separate: core's `sinceMs`/`lastActivityMs` say when
+The worker reads Core's public `session.activity` through `board.members`
+on the board API session. Room, usage and history reads never supply it.
+The workspace snapshot keeps `read_at`, the instant that read returned,
+beside the activity it carried. Two clocks stay separate: core's `sinceMs`/`lastActivityMs` say when
 core admitted a transition (not a heartbeat), and `read_at` says how old the
 board's copy is. A member's activity is stale when the roster observation is not
 complete (a failed reload marks it stale at once) or when the read is older than
@@ -212,7 +214,7 @@ seeds and samples the meter and selects its window.
   back to the previous name; ordinary same-generation reloads do not acquire it.
 - Publication: the same worker serializes roster, history and a fresh public
   usage observation. History never replays the opening snapshot's older counters.
-  One global `ls` supplies the post-history observation. Delivery checks
+  The member listing comes from `board.members`. Delivery checks
   cancellation, displayed owner, room UUID, settings and exact member UUIDs.
   Recent history survives a change to chart or quota demand. Each optional tier
   requires its own current demand. A failed
@@ -305,8 +307,8 @@ seeds and samples the meter and selects its window.
 - Provider limits: `board::limits` owns typed account evidence and sampled history;
   `home::limits` and the shared quota projections paint held data. The existing
   HOME usage receipt reads `consumption.limits` on its background API lane alongside
-  `ls`; account entries take precedence by driver and account key, including
-  short-only reports. Session-only accounts remain available through `ls`.
+  `board.members`. Account entries take precedence by driver and account key,
+  including short-only reports. Session-only accounts come from `board.members`.
   Only `API_INPUT_INVALID` latches the operation unsupported for this board lifetime
   and selects the legacy session/footer path. Other errors or malformed replies
   leave the prior held snapshot to age; the next receipt retries. Null accounts stay
@@ -387,10 +389,9 @@ seeds and samples the meter and selects its window.
   reorders those ranks; App applies it and invalidates the grid immediately on
   selection, even when usage values are unchanged. Model width follows content
   up to 8 cells; paint has no meter-specific fitting branch.
-- HOME: separate typed `View.home_rate` templates supply each squad roster. While
-  HOME is open and any squad enables observation, one global public `ls --json`
-  per sampling cycle is indexed once and joined into the same retained meters.
-  Other tabs never schedule that read. Switching cancels the existing generation
+- `loadHome` in `board_home_load.go` indexes the `board.members` response
+  by identity and builds a `rateView` for each squad. It counts a member
+  of multiple squads once in the live view. Switching cancels the existing generation
   and closes continuity. `App::home_usage` exposes the current lead model,
   configured windows, raw lead/squad readings and the lead's share of the longest
   window (normally 1h). Missing stays absent; zero stays zero; partial flags

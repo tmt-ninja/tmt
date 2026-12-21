@@ -2,6 +2,7 @@
 import json
 import os
 import pathlib
+import select
 import subprocess
 import sys
 import termios
@@ -31,6 +32,62 @@ def modes(fd):
     value = termios.tcgetattr(fd)
     value[-1] = [v.hex() if isinstance(v, bytes) else v for v in value[-1]]
     return value
+
+
+def member_evidence(value):
+    rows = [row for row in value["identities"] if row["id"] == spec["recipient"]]
+    if len(rows) != 1:
+        raise ValueError("expected one session recipient in member listing")
+    row = rows[0]
+    row.update(driverSupport="full", location={"host": spec.get("host", "tmux"), "session": "work", "window": "agents"},
+               resume={"driver": "codex", "session": "fixture-only", "staleAtMs": None})
+    if "unbound" in spec:
+        row["session"] = {**(row.get("session") or {}), "unbound": spec["unbound"]}
+    return json.dumps(value).encode() + b"\n"
+
+
+def frame(line):
+    if not line.endswith(b"\n"):
+        raise ValueError("missing or incomplete session frame")
+    value = json.loads(line)
+    if not isinstance(value, dict):
+        raise ValueError("expected a session object")
+    return value
+
+
+def relay_session():
+    # Core has no request IDs. The board sends one request at a time and
+    # never opts into progress. Raw reads leave extra frames visible to select.
+    with subprocess.Popen(spec["cli"] + args, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as child:
+        requests, replies = sys.stdin.buffer.raw, child.stdout.raw
+        while True:
+            ready, _, _ = select.select([requests, replies], [], [])
+            if replies in ready:
+                if replies.read(1):
+                    raise ValueError("unsolicited session reply")
+                child.stdin.close()
+                return child.wait() or 1
+            line = requests.readline()
+            if not line:
+                break
+            operation = frame(line)["operation"]
+            if not isinstance(operation, str) or not operation:
+                raise ValueError("missing session operation")
+            child.stdin.write(line)
+            child.stdin.flush()
+            reply = replies.readline()
+            if not reply:
+                child.stdin.close()
+                return child.wait() or 1
+            value = frame(reply)
+            if operation == "board.members":
+                reply = member_evidence(value)
+            sys.stdout.buffer.write(reply)
+            sys.stdout.buffer.flush()
+        child.stdin.close()
+        if replies.read(1):
+            raise ValueError("extra session reply")
+        return child.wait()
 
 
 if args and args[0] == "resume":
@@ -67,25 +124,17 @@ active = root / "active" / str(os.getpid())
 active.write_text("read")
 try:
     if args[:2] == ["api", "--session"]:
-        # The session owns stdin until board shutdown. Forward its pipes rather
-        # than waiting for EOF before starting the real Core process.
+        # Record the board's pipes, not the relay's pipes to Core.
         pipes = [[os.fstat(fd).st_dev, os.fstat(fd).st_ino] for fd in (0, 1)]
         marker = root / "sessions" / f"{os.getpid()}.json"
         staged = marker.with_suffix(".stage")
         staged.write_text(json.dumps({"pid": os.getpid(), "pipes": pipes}))
         staged.replace(marker)
-        sys.exit(subprocess.run(spec["cli"] + args).returncode)
+        sys.exit(relay_session())
     result = subprocess.run(spec["cli"] + args, input=sys.stdin.buffer.read(),
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15)
     if args and args[0] == "ls" and "--json" in args and result.returncode == 0:
-        value = json.loads(result.stdout)
-        for row in value["identities"]:
-            if row["id"] == spec["recipient"]:
-                row.update(driverSupport="full", location={"host": spec.get("host", "tmux"), "session": "work", "window": "agents"},
-                           resume={"driver": "codex", "session": "fixture-only", "staleAtMs": None})
-                if "unbound" in spec:
-                    row["session"] = {"unbound": spec["unbound"]}
-        sys.stdout.write(json.dumps(value))
+        sys.stdout.buffer.write(member_evidence(json.loads(result.stdout)))
     else:
         sys.stdout.buffer.write(result.stdout)
     sys.stderr.buffer.write(result.stderr)

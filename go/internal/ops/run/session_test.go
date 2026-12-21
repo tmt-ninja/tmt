@@ -170,11 +170,11 @@ func TestUIDrawsTheBoardOnItsTerminalAndQuitsOnQ(t *testing.T) {
 	script := "#!/bin/sh\ncase \"$1\" in\n" +
 		"config) grep -q startup.placeholder \"" + timing + "\" || exit 9; printf '%s\\n' '{\"paths\":{\"global\":\"" + filepath.Join(root, "config.toml") + "\"}}' ;;\n" +
 		"room) printf '%s\\n' '{\"rooms\":[]}' ;;\n" +
-		"ls) printf '%s\\n' '{\"identities\":[]}' ;;\n" +
 		// The board's clock: a continuous tick that runs until stdin ends.
 		"tick) cat >/dev/null ;;\n" +
 		"api) while read -r request || [ -n \"$request\" ]; do case \"$request\" in\n" +
-		"  *capabilities*) printf '%s\\n' '{\"operations\":[\"board.config\",\"board.rooms\",\"board.inbox\"]}' ;;\n" +
+		"  *capabilities*) printf '%s\\n' '{\"operations\":[\"board.config\",\"board.rooms\",\"board.inbox\",\"board.members\"]}' ;;\n" +
+		"  *board.members*) printf '%s\\n' '{\"identities\":[]}' ;;\n" +
 		"  *board.config*) grep -q startup.placeholder \"" + timing + "\" || exit 9; printf '%s\\n' '{\"paths\":{\"global\":\"" + filepath.Join(root, "config.toml") + "\"}}' ;;\n" +
 		"  *) printf '%s\\n' '{\"identityId\":\"33333333-3333-4333-8333-333333333333\",\"name\":\"Owner\"}' ;;\n" +
 		"  esac; done ;;\n" +
@@ -322,7 +322,7 @@ func TestUIRestoresTerminalBeforeReportingConfigurationFailure(t *testing.T) {
 	core := filepath.Join(root, "tmt")
 	// A Core with the board API whose configuration read fails.
 	script := "#!/bin/sh\ncase \"$1\" in\n" +
-		"api) printf '%s\\n' '{\"operations\":[\"board.config\",\"board.rooms\",\"board.inbox\"]}' ;;\n" +
+		"api) printf '%s\\n' '{\"operations\":[\"board.config\",\"board.rooms\",\"board.inbox\",\"board.members\"]}' ;;\n" +
 		"*) exit 9 ;;\nesac\n"
 	if err := os.WriteFile(core, []byte(script), 0700); err != nil {
 		t.Fatal(err)
