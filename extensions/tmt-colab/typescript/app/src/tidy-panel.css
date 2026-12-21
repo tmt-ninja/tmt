@@ -36,7 +36,8 @@
 }
 .tidy-group li {
   position: relative;
-  padding-inline-start: calc(16px + var(--tmt-ui-space-s));
+  /* The mark's 16px box plus its two rule edges, then the gap the flex row used to keep. */
+  padding-inline-start: calc(16px + 2 * var(--tmt-ui-rule-width) + var(--tmt-ui-space-s));
   font-size: 13px;
   line-height: 1.5;
   color: var(--tmt-ui-color-text);
@@ -47,7 +48,6 @@
   position: absolute;
   inset-inline-start: 0;
   top: 2px;
-  box-sizing: border-box;
   width: 16px;
   height: 16px;
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
@@ -60,11 +60,12 @@
 .tidy-group li[data-checked]::after {
   content: '';
   position: absolute;
-  inset-inline-start: 3px;
-  top: 5px;
+  inset-inline-start: calc(var(--tmt-ui-rule-width) + 3px);
+  top: calc(var(--tmt-ui-rule-width) + 5px);
   width: 10px;
   height: 10px;
-  background: currentColor;
+  /* The tick keeps the item's ink; only the text dims when checked. */
+  background: var(--tmt-ui-color-text);
   /* Matches the square-cornered tick in design/browser-ui/src/checkbox.css. */
   clip-path: polygon(0 52%, 14% 38%, 38% 62%, 86% 14%, 100% 28%, 38% 90%);
 }

@@ -128,10 +128,10 @@ test('500 to-dos (every third checked) stay within the 1,500-element tabpanel bu
 
   const items = Array.from(panel.querySelectorAll('li'));
   expect(items).toHaveLength(500);
+  expect(panel.querySelectorAll('*').length).toBeLessThanOrEqual(ELEMENT_BUDGET);
   // Every unchecked item is a single <li>; every checked item adds only the hidden "Done: " span.
   expect(panel.querySelectorAll('li > *')).toHaveLength(167);
   expect(panel.querySelectorAll('li svg')).toHaveLength(0);
-  expect(panel.querySelectorAll('*').length).toBeLessThanOrEqual(ELEMENT_BUDGET);
 
   // Every to-do remains in document order, findable in textContent, with its checked state intact.
   for (let n = 0; n < 500; n += 1) {
