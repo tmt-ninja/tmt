@@ -173,7 +173,10 @@ export function mockupScreens(block: BlockRecord): MockupScreenPart[] {
   return (listed.length ? listed : [block.props]).map((entry) => {
     const markup = text(entry.markup) ?? '';
     const label = text(entry.label);
-    const hint = declaredHeight(markup) ?? stored;
+    // Both themes can stack on the first draw, multiplying a single-stage
+    // estimate by two. Use the browser's intrinsic iframe height for each
+    // unmeasured preview. Authored and previously drawn sizes still win.
+    const hint = declaredHeight(markup) ?? stored ?? (entry.theme === 'both' ? 150 : undefined);
     return {
       source: pinnedSource(block, markup),
       ...(label !== undefined && { label }),

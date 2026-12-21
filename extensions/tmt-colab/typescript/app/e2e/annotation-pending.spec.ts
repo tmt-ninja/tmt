@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { receivesCenterHit } from '../test/layer-order.js';
 import { capturePath } from './captures.js';
 import { pageAction } from '../test/page-actions.js';
 import { text } from '../src/strings.js';
@@ -74,6 +75,39 @@ async function captureUnsent(page: Page, state: string) {
 }
 const send = (page: Page) =>
   dialog(page).getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/ });
+
+test('a long failed comment after Back leaves the phone discussion controls reachable', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/');
+  await run(page, 'mount');
+  const quote = 'Please confirm the updated shipping window before the meeting.';
+  await run(page, 'change', '<p id="selected">' + quote + '</p>');
+  await expect(page.frameLocator('#ask-page-fixture iframe').locator('#selected')).toHaveText(
+    quote,
+  );
+  const close = commentsClose(page, 'empty');
+  if (await close.isVisible()) await close.click();
+  await annotate(page, [0, quote.length], 'Check delivery.');
+  await run(page, 'holdReply');
+  await run(page, 'failNextReply');
+  await send(page).click();
+  await expect(dialog(page).getByTestId('comment-echo')).toBeVisible();
+  await backToComments(page).click();
+  await expect(dialog(page)).toHaveCount(0);
+  await run(page, 'releaseReply');
+  const open = page.locator('.page-unsent').getByRole('button', { name: 'Open', exact: true });
+  await expect(open).toBeVisible();
+  const tabs = page.locator('.tmt-side-panel [role=tab]:visible');
+  await expect(tabs).toHaveCount(2);
+  for (const control of [open, close, ...(await tabs.all())]) {
+    await expect.poll(() => control.evaluate(receivesCenterHit)).toBe(true);
+  }
+  await close.click();
+  await open.click();
+  await expect(dialog(page).getByTestId('comment-echo')).toContainText('Check delivery.');
+});
 
 for (const close of ['Back', 'Escape', 'outside'] as const)
   test(`a pending annotation closes by ${close}; a second one opens, keeps its text and sends`, async ({

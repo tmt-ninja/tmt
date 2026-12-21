@@ -124,6 +124,9 @@
   width: 100%;
   height: 100%;
 }
+.page-project-picker-anchor .tmt-ui-menu-item {
+  overflow-wrap: anywhere;
+}
 .page-project-picker-anchor .tmt-ui-icon-action-control {
   width: 100%;
   height: 100%;

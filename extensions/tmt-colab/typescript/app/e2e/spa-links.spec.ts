@@ -859,16 +859,19 @@ test.describe('the door serving the TMT app', () => {
       try {
         await (await openShellMenu(page)).locator('a[data-id="colab"]').click();
         await expect.poll(() => here(page)).toBe('/colab/');
-        await expect(page.locator('.colab-route [data-page-list]')).toBeVisible();
+        const work = page.locator('.colab-route [data-work-home]');
+        await expect(work.getByRole('tablist', { name: 'Page views' })).toBeVisible();
         const menu = await openShellMenu(page);
-        // The module has installed its own handler, but Work has not finished mounting.
+        // The module has installed its handler. Work reserves the tabs but cannot navigate yet.
         await expect(menu.locator('a[data-id="colab-settings"]')).toBeVisible();
-        await expect(workTabs(page)).toHaveCount(0);
+        await expect(work.locator('.work-frame-tabs[inert]')).toBeVisible();
+        await expect(workTabs(page).and(page.locator(':not([inert])'))).toHaveCount(0);
         await menu.locator('a[data-id="colab"]').click();
       } finally {
         release();
       }
       await expect(workTabs(page)).toBeVisible();
+      await expect(workTabs(page)).not.toHaveAttribute('inert');
       await page.goBack();
       await expect(digest).toBeVisible();
       await expect.poll(() => here(page)).toBe('/digest/');

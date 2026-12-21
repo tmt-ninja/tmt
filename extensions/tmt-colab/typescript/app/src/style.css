@@ -80,7 +80,7 @@ button:not(.tmt-ui-action):not(.tmt-ui-toggle):not(.tmt-ui-command-copy):not(
    an open sheet's scrim, which it never covers. */
 .tmt-block-toast-place {
   position: fixed;
-  inset: auto 0 calc(16px + env(safe-area-inset-bottom));
+  inset: auto 0 calc(16px + var(--tmt-ui-side-rail-bottom, 0px) + env(safe-area-inset-bottom));
   z-index: 15;
   display: flex;
   justify-content: center;
@@ -2018,6 +2018,15 @@ button.discussion-quote:focus-visible {
   min-width: 0;
   pointer-events: none;
 }
+@media (max-width: 760px) {
+  /* The stack already scrolls. End it above the page tools, even on a short screen. */
+  .page .tmt-ui-notifications {
+    max-block-size: calc(
+      100dvh - var(--tmt-ui-header-height) - 2 * var(--tmt-ui-space-s) -
+        var(--tmt-ui-side-rail-bottom, 0px) - env(safe-area-inset-bottom)
+    );
+  }
+}
 @media (max-width: 480px) {
   .page .tmt-ui-notifications {
     inset-inline: max(
@@ -2539,6 +2548,16 @@ p.question-history,
   font-size: var(--tmt-ui-caption-size);
 }
 
+@media (max-width: 760px) {
+  /* An unsent comment adds a measured row to the shell bar. Leave its Open
+     action and the discussion tabs reachable at the same time. */
+  .tmt-ui-shell:has(.page-unsent) .tmt-side-panel[data-above-rail] {
+    max-height: min(
+      85dvh,
+      100dvh - var(--tmt-side-panel-phone-bottom, 0px) - var(--tmt-ui-shell-bar-height)
+    );
+  }
+}
 .page-unsent {
   margin: 0;
   padding: var(--tmt-ui-space-xs) var(--tmt-ui-space-l);

@@ -31,6 +31,29 @@ import { byteLength } from './closed.js';
 /** The editor's update tag for text the page sent, so the change is not reported back as typing. */
 const PAGE_TAG = 'tmt-block-page-text';
 
+// Native caret scrolling stops at the viewport edge. A phone's floating page
+// tools occupy its last lines. Only follow typing in the still-focused editor.
+function revealTypedLine(root: HTMLElement | null) {
+  if (!root || !root.closest('.structured-page-stage') || !matchMedia('(max-width: 760px)').matches)
+    return;
+  requestAnimationFrame(() => {
+    const selection = window.getSelection();
+    if (
+      !root.contains(document.activeElement) ||
+      !selection?.isCollapsed ||
+      !selection.rangeCount ||
+      !root.contains(selection.focusNode)
+    )
+      return;
+    const rail = root.closest('.tmt-ui-shell')?.querySelector('.tmt-side-rail');
+    const bar = rail?.getBoundingClientRect();
+    if (!bar || bar.top <= innerHeight / 2) return;
+    const caret = selection.getRangeAt(0).getBoundingClientRect();
+    const delta = caret.bottom + 8 - bar.top;
+    if (delta > 0) window.scrollBy({ top: Math.ceil(delta), behavior: 'instant' });
+  });
+}
+
 // An editor remains mounted after focus moves to a composer. Keep its merged selection
 // in Lexical without moving the browser selection (and subsequent typing) back into it.
 function pageUpdateTags(editor: LexicalEditor, initial = false) {
@@ -415,6 +438,7 @@ function Editor({
             if (tags.has(PAGE_TAG) && now === pageText.current) return;
             typed.current(now, $caret());
           });
+          revealTypedLine(editor.getRootElement());
         },
       ),
     [editor],

@@ -82,6 +82,43 @@ for (const width of [1586, 390])
       await remove.getByRole('button', { name: 'Cancel', exact: true }).click();
     });
 
+test('the distinguishing suffix and the action both fit when managing long names', async ({
+  page,
+}) => {
+  await mount(page, 390);
+  const name = 'W'.repeat(31) + 'L';
+  const manager = app(page).getByRole('dialog', { name: 'Manage projects', exact: true });
+  await manager.getByRole('button', { name: 'Rename design', exact: true }).click();
+  const rename = app(page).getByRole('dialog', { name: 'Rename project', exact: true });
+  const field = rename.getByRole('textbox', { name: 'Project name' });
+  const ok = rename.getByRole('button', { name: 'Rename', exact: true });
+  await field.fill(name + 'X');
+  await expect(ok).toBeDisabled();
+  await field.fill(name);
+  await expect(ok).toBeEnabled();
+  const overflow = () =>
+    page
+      .locator('dialog:modal')
+      .evaluate((d) =>
+        [d, ...d.querySelectorAll('h2,p,.tmt-ui-dialog-body')]
+          .filter((e) => e.scrollWidth > e.clientWidth)
+          .map((e) => e.tagName),
+      );
+  expect(await overflow()).toEqual([]);
+  await expect(ok).toBeInViewport({ ratio: 1 });
+  await ok.click();
+  const remove = manager.getByRole('button', { name: 'Delete ' + name, exact: true });
+  await remove.click();
+  const confirm = app(page).getByRole('dialog', {
+    name: 'Delete project ' + name + '?',
+    exact: true,
+  });
+  await expect(confirm).toBeVisible();
+  expect(await overflow()).toEqual([]);
+  await confirm.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(remove).toBeFocused();
+});
+
 test('project confirmations replace the manager and return focus to its card action', async ({
   page,
 }) => {

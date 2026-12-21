@@ -57,6 +57,27 @@ test('removed blocks come back one by one', async ({ page }) => {
   await expect(rows).toHaveCount(2);
 });
 
+test('switching older versions keeps the preview, restore and selection in reach', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mount(page, 'long');
+  const dialog = page.getByRole('dialog');
+  const versions = dialog.getByRole('list', { name: 'Versions' }).getByRole('button');
+  const restore = dialog.getByRole('button', { name: 'Put this text back' });
+  for (const index of [13, 10, 7]) {
+    const version = versions.nth(index);
+    await version.click();
+    await expect(version).toBeFocused();
+    await expect(version).toHaveAttribute('aria-current', 'true');
+    await expect(dialog.locator('.earlier-words')).toHaveText(new RegExp('^' + index + ' '));
+    for (const target of [version, restore, dialog.locator('.earlier-words')])
+      await expect(target).toBeInViewport({ ratio: 0.99 });
+  }
+  await restore.click();
+  await expect(page.getByTestId('result')).toHaveText(/^7 /);
+});
+
 test('long texts and names stay inside both dialogs', async ({ page }) => {
   for (const width of [390, 1440]) {
     await page.setViewportSize({ width, height: 800 });

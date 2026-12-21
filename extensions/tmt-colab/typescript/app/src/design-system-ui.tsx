@@ -94,6 +94,7 @@ export function DesignSystemDialog({
   const started = creation.current !== undefined;
   return (
     <BrowserDialog
+      className="design-create"
       open={open}
       title="New design system"
       onDismiss={() => {

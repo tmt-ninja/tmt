@@ -202,11 +202,11 @@ import { useThreadFilter } from './use-thread-filter.js';
 import { anchorQuote, type QuoteSelector, type ThreadAnchor } from './thread-records.js';
 import { Home, validateHomeSearch } from './home.js';
 import { WorkHome } from './work-home.js';
-import { WorkFrame } from './work-frame.js';
+import { WorkFrame, WorkSurface } from './work-frame.js';
 import { validateWorkSearch } from './work-home-model.js';
 import { HomeReadFailure, isOrdinaryListReadFailure } from './home-load-error.js';
 import { ColdPageList } from './home-cold.js';
-import { PageListError, PageListLoading } from '@tmt/browser-ui/data-table';
+import { PageListError } from '@tmt/browser-ui/data-table';
 import '@tmt/browser-ui/ui.css';
 import { getTheme, subscribeTheme } from './theme.js';
 import { ManagePage } from './manage-page.js';
@@ -1036,29 +1036,12 @@ async function loadSpaceHome(context: AppContext, refreshingList: boolean) {
   };
 }
 function HomePending() {
-  const workView = useRouterState({
-    select: ({ location }) => (isListPath(location.pathname) ? 'list' : 'home'),
-  });
   const opening = useContext(OpeningFrame);
   useLayoutEffect(() => {
     opening(true);
     return () => opening(false);
   }, [opening]);
-  const theme = useSyncExternalStore(subscribeTheme, getTheme, () => 'light' as const);
-  return (
-    // A pending list has no head row yet: it keeps the bar's offset (#7305).
-    <section
-      className="home tmt-ui-page"
-      data-page-list
-      data-shell-content-column="padded"
-      data-shell-head-none
-    >
-      <AppHeader workView={workView} remote={{}} />
-      <ColdPageList theme={theme}>
-        <PageListLoading />
-      </ColdPageList>
-    </section>
-  );
+  return <WorkSurface />;
 }
 
 const work = createRoute({
@@ -3770,6 +3753,43 @@ function OpenPage({
     else if (panel === 'comments') toggle('comments');
     else showList();
   };
+  // On an open page the archive action takes the place of the withdrawn editing controls.
+  const inlineArchive = pageHead && archived;
+  const lifecycleNotice = ((archived && keptKnown) || pageOperationNotice) && (
+    <div className="page-lifecycle-notice">
+      <BrowserNotice
+        tone={pageOperationNotice?.failed ? 'blocked' : 'muted'}
+        announcement={pageOperationNotice?.failed ? 'alert' : 'status'}
+        stateLabel={
+          pageOperationNotice?.failed
+            ? text.pageList.operationFailed
+            : archived
+              ? text.pageList.archiveState
+              : text.pageList.operationState
+        }
+        mark={
+          pageOperationNotice?.failed ? <X aria-hidden="true" /> : <Archive aria-hidden="true" />
+        }
+        body={
+          pageOperationNotice?.text ??
+          (keptDrafts
+            ? `${text.archiveAnnouncement} ${text.archivedDraftsKept}`
+            : text.archiveAnnouncement)
+        }
+        actions={
+          archived && transport.management ? (
+            <BrowserAction
+              type="button"
+              variant="secondary"
+              presentation={inlineArchive ? 'compact' : undefined}
+              label={text.pageList.restoreButton}
+              onActivate={() => setPageOperation('page.unarchive')}
+            />
+          ) : undefined
+        }
+      />
+    </div>
+  );
   const content = (
     <section
       className="page"
@@ -4055,44 +4075,7 @@ function OpenPage({
         onConfirm={() => void runLifecycle()}
         onCancel={() => setPageOperation(undefined)}
       />
-      {((archived && keptKnown) || pageOperationNotice) && (
-        <div className="page-lifecycle-notice">
-          <BrowserNotice
-            tone={pageOperationNotice?.failed ? 'blocked' : 'muted'}
-            announcement={pageOperationNotice?.failed ? 'alert' : 'status'}
-            stateLabel={
-              pageOperationNotice?.failed
-                ? text.pageList.operationFailed
-                : archived
-                  ? text.pageList.archiveState
-                  : text.pageList.operationState
-            }
-            mark={
-              pageOperationNotice?.failed ? (
-                <X aria-hidden="true" />
-              ) : (
-                <Archive aria-hidden="true" />
-              )
-            }
-            body={
-              pageOperationNotice?.text ??
-              (keptDrafts
-                ? `${text.archiveAnnouncement} ${text.archivedDraftsKept}`
-                : text.archiveAnnouncement)
-            }
-            actions={
-              archived && transport.management ? (
-                <BrowserAction
-                  type="button"
-                  variant="secondary"
-                  label={text.pageList.restoreButton}
-                  onActivate={() => setPageOperation('page.unarchive')}
-                />
-              ) : undefined
-            }
-          />
-        </div>
-      )}
+      {!inlineArchive && lifecycleNotice}
       <p role="status" className="archive-announcement tmt-ui-visually-hidden">
         {archiveAnnouncement}
       </p>
@@ -4202,6 +4185,7 @@ function OpenPage({
               icon={view.icon}
               onIcon={canSetIcon ? setPageIcon : undefined}
               meta={{
+                archive: inlineArchive ? lifecycleNotice : undefined,
                 owner:
                   pageHead && canSetIcon && snapshot.binding && transport.management?.agents ? (
                     <PageMetaPicker

@@ -211,6 +211,7 @@ export interface PageMeta {
   updatedAtMs?: number | null;
   nowMs: number;
   summary?(attribution: ReactNode): ReactNode;
+  archive?: ReactNode;
 }
 
 const separator = (
@@ -219,7 +220,7 @@ const separator = (
   </span>
 );
 
-function PageMetaLine({ author, owner, updatedAtMs, nowMs, summary }: PageMeta) {
+function PageMetaLine({ author, owner, updatedAtMs, nowMs, summary, archive }: PageMeta) {
   const updated =
     updatedAtMs === undefined || updatedAtMs === null
       ? undefined
@@ -255,7 +256,12 @@ function PageMetaLine({ author, owner, updatedAtMs, nowMs, summary }: PageMeta) 
       )}
     </>
   );
-  return <div className="page-meta-line">{summary ? summary(attribution) : attribution}</div>;
+  return (
+    <div className="page-meta-line">
+      {summary ? summary(attribution) : attribution}
+      {archive}
+    </div>
+  );
 }
 
 /** The page title and work controls scroll together as one content block. */
@@ -287,11 +293,19 @@ export function MobileWorkTitle({
   children?: ReactNode;
 }) {
   const element = useRef<HTMLDivElement>(null);
+  // A binding can withdraw metadata before the archive or disconnect is announced.
+  // Remember only the editable row's size, never its controls or their authority.
+  const [editableHeight, setEditableHeight] = useState(0);
+  const reserved = !onIcon && editableHeight > 0;
   // Before the first paint: the page below opens at its place, not after the band measures.
   useLayoutEffect(() => {
     const node = element.current;
     if (!node) return;
-    const measure = () => onSize(node.getBoundingClientRect().height);
+    const measure = () => {
+      const height = node.getBoundingClientRect().height;
+      if (node.hasAttribute('data-editable') && height > 0) setEditableHeight(height);
+      onSize(height);
+    };
     const observer = new ResizeObserver(measure);
     observer.observe(node);
     measure();
@@ -301,14 +315,25 @@ export function MobileWorkTitle({
     };
   }, [onSize]);
   return (
-    <div className="page-mobile-title" ref={element}>
+    <div
+      className="page-mobile-title"
+      ref={element}
+      data-editable={onIcon ? '' : undefined}
+      style={reserved ? { minBlockSize: editableHeight } : undefined}
+    >
       <div
         className="page-title-row"
         data-shell-head-row={headRow ? '' : undefined}
-        data-icon={icon || onIcon ? '' : undefined}
+        data-icon={icon || onIcon || reserved ? '' : undefined}
         data-number={workNumber ? '' : undefined}
       >
-        <PageIconTile icon={icon} onChange={onIcon} />
+        {reserved && !icon ? (
+          <span className="page-icon-tile" aria-hidden="true">
+            <FileText />
+          </span>
+        ) : (
+          <PageIconTile icon={icon} onChange={onIcon} />
+        )}
         <TitleRow title={title} workNumber={workNumber} rename={rename} />
       </div>
       {meta && <PageMetaLine {...meta} />}

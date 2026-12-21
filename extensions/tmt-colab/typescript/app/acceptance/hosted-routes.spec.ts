@@ -351,10 +351,8 @@ test('every remaining hosted route starts below the pill, and a centred notice k
         expect(card.y).toBeGreaterThan(pill.y + pill.height);
       });
     }
-    await test.step('views with no head row keep the bar offset', async () => {
-      // A view with no head row of its own keeps the bar's offset: a Design system the space
-      // doesn't hold, and the
-      // Colab list while it loads. The paired space opens on its first page list read, so the
+    await test.step('pending Work has its final head row and missing Design keeps the bar offset', async () => {
+      // The paired space opens on its first page list read, so the
       // list's hold starts after it; it comes last, so no later step loads after a held read.
       const views: {
         name: string;
@@ -394,12 +392,13 @@ test('every remaining hosted route starts below the pill, and a centred notice k
         }
         await tab.goto(new URL(path, door.origin).href);
         await expect(state(tab), name).toBeVisible({ timeout: 15_000 });
-        await expect(tab.locator('[data-shell-head-row]:visible'), name).toHaveCount(0);
-        await expect(tab.locator('[data-shell-head-none]'), name).toHaveCount(1);
+        const list = name === 'list';
+        await expect(tab.locator('[data-shell-head-row]:visible'), name).toHaveCount(list ? 1 : 0);
+        await expect(tab.locator('[data-shell-head-none]'), name).toHaveCount(list ? 0 : 1);
         const bar = (await tab.locator('.tmt-ui-shell-bar:visible').boundingBox())!;
         await expect(tab.locator('.tmt-ui-shell-main'), name).toHaveCSS(
           'padding-block-start',
-          `${bar.height}px`,
+          list ? '71px' : `${bar.height}px`,
         );
         release();
         if (hold) await tab.unroute(hold);

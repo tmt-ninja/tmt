@@ -5430,6 +5430,74 @@ test('permanent pairing short-circuits manual offers and atomically removes the 
   await context.close();
 });
 
+test('member access, device details and People reserve their space on direct loads', async () => {
+  const page = await browser.newPage();
+  pair = spawn(BINARY, ['pair', '--json', '--talk'], { env });
+  const events = lines(pair);
+  const offer = await events.next();
+  await page.goto(offer.link as string);
+  await page.fill('#name', 'layout');
+  await page.click('button[type="submit"]');
+  const candidate = await events.next();
+  await expect(page.locator('#words')).toHaveText((candidate.words as string[]).join(' '));
+  pair.stdin.write('confirm\n');
+  expect((await events.next()).reason).toBe('paired');
+  await expect(page.locator('#status')).toContainText('This browser is paired.');
+
+  type DocumentWithLayout = typeof window & { readLayoutShift(): number };
+  await page.addInitScript(() => {
+    if (top !== window) return;
+    let peak = 0,
+      session = 0,
+      first = 0,
+      last = 0;
+    const record = (entries: PerformanceEntry[]) => {
+      for (const entry of entries) {
+        const shift = entry as PerformanceEntry & { hadRecentInput: boolean; value: number };
+        if (shift.hadRecentInput) continue;
+        if (!session || entry.startTime - last >= 1000 || entry.startTime - first >= 5000) {
+          session = 0;
+          first = entry.startTime;
+        }
+        last = entry.startTime;
+        session += shift.value;
+        peak = Math.max(peak, session);
+      }
+    };
+    const observer = new PerformanceObserver((list) => record(list.getEntries()));
+    observer.observe({ type: 'layout-shift', buffered: true });
+    (window as DocumentWithLayout).readLayoutShift = () => {
+      record(observer.takeRecords());
+      return peak;
+    };
+  });
+  for (const width of [390, 1440]) {
+    for (const view of ['settings', 'members', 'my-devices']) {
+      await page.setViewportSize({
+        width,
+        height: width === 390 && view !== 'settings' ? 844 : 900,
+      });
+      await page.goto(`${origin}/remote/${view}`);
+      await expect(page.locator('#access')).toHaveText('Current browser access confirmed.');
+      await expect(page.locator('#read-only')).toBeVisible();
+      if (view === 'members') {
+        await expect(page.locator('#people .people-person')).toHaveCount(1);
+        await expect(page.locator('#people .people-person')).toContainText('Sending on');
+      } else {
+        await expect(page.getByText(/Last used/).first()).toBeVisible();
+      }
+      const shift = await page.evaluate(async () => {
+        await document.fonts.ready;
+        await new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        );
+        return (window as DocumentWithLayout).readLayoutShift();
+      });
+      expect(shift, view + ' at ' + width).toBeLessThanOrEqual(0.05);
+    }
+  }
+});
+
 test('Remote tab frame keeps unknown, Member and designated Admin separate', async () => {
   await withRegistryWorld(async ({ page, pairAt, identity }) => {
     await pairAt(env, 'G2 browser');

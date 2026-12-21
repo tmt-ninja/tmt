@@ -3,6 +3,7 @@ import { text } from '../src/strings.js';
 import { capturePath } from './captures.js';
 import { backToPageList } from '../test/home-list.js';
 import { moreAction, pageAction } from '../test/page-actions.js';
+import { expectStableLayout, layoutShift, watchLayout } from '../test/layout-shift.js';
 
 /**
  * The page's own projects (#4116): since #6652 the top bar's labels are the one button that opens
@@ -47,9 +48,10 @@ async function open(
     slowRead?: boolean;
     strict?: boolean;
     pinFail?: string;
+    height?: number;
   } = {},
 ) {
-  await page.setViewportSize({ width, height: 900 });
+  await page.setViewportSize({ width, height: options.height ?? 900 });
   await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
   await page.goto('/');
   await run(page, 'mount', {
@@ -341,6 +343,47 @@ test('a page opened by a link in a strict tree still shows its labels, with no r
   expect(spaceHomeReads).toBeLessThanOrEqual(2);
   expect(spaceHomeRunning).toBe(0);
 });
+
+for (const theme of ['light', 'dark'] as const)
+  test(
+    'two delayed long project labels keep the phone reading position in ' + theme,
+    async ({ page }) => {
+      const all = [1, 2, 3].map((n) => 'W'.repeat(31) + n);
+      await watchLayout(page);
+      const app = await open(page, 390, theme, {
+        height: 720,
+        current: all.slice(0, 2),
+        all,
+        deepLink: true,
+        slowRead: true,
+      });
+      await expect.poll(async () => (await proof(page)).spaceHomeRunning).toBe(1);
+      const frame = app.locator('iframe');
+      const top = () => frame.evaluate((node) => node.getBoundingClientRect().top);
+      await layoutShift(page);
+      const before = await top();
+      await run(page, 'releaseProjectRead');
+      await expect(labelNames(page)).toHaveText(tags(all.slice(0, 2)));
+      await expectStableLayout(page, 'two long labels');
+      expect(await top()).toBe(before);
+      await labels(page).focus();
+      await expect(labels(page)).toHaveCSS('outline-style', 'solid');
+      await page.keyboard.press('Enter');
+      await expect(rows(page)).toHaveCount(3);
+      await page.keyboard.press('Escape');
+      await openMoreProjects(page);
+      const items = page.getByRole('menuitemcheckbox');
+      await expect(items).toHaveCount(3);
+      for (const [index, name] of all.entries()) {
+        const item = items.nth(index);
+        await expect(item).toContainText(name);
+        await expect(item).toHaveAttribute('aria-checked', String(index < 2));
+        expect(await item.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+      }
+      const menu = page.getByRole('menu').filter({ has: items.first() }).last();
+      expect(await menu.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+    },
+  );
 
 for (const width of [1440, 390])
   for (const theme of ['light', 'dark'] as const)

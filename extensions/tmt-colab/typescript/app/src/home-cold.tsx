@@ -11,10 +11,12 @@ import { NewPageDialog } from './new-page-dialog.js';
 export function ColdPageList({
   theme,
   canCreate = false,
+  inFrame = false,
   children,
 }: {
   theme: 'light' | 'dark';
   canCreate?: boolean;
+  inFrame?: boolean;
   children: ReactNode;
 }) {
   const t = text.pageList;
@@ -22,20 +24,22 @@ export function ColdPageList({
   const create = useRef<HTMLButtonElement>(null);
   return (
     <UiTheme theme={theme}>
-      <header className="colab-catalog-head">
-        <h2 className="colab-catalog-title">{t.allPages}</h2>
-        <Button
-          ref={create}
-          type="button"
-          collapseLabel={t.newPage}
-          disabled={!canCreate}
-          onClick={(event) => {
-            if (event.nativeEvent.isTrusted) setCreating(true);
-          }}
-        >
-          <Plus aria-hidden="true" />
-        </Button>
-      </header>
+      {!inFrame && (
+        <header className="colab-catalog-head">
+          <h2 className="colab-catalog-title">{t.allPages}</h2>
+          <Button
+            ref={create}
+            type="button"
+            collapseLabel={t.newPage}
+            disabled={!canCreate}
+            onClick={(event) => {
+              if (event.nativeEvent.isTrusted) setCreating(true);
+            }}
+          >
+            <Plus aria-hidden="true" />
+          </Button>
+        </header>
+      )}
       <PageListTabs
         label="Page views"
         value="all"

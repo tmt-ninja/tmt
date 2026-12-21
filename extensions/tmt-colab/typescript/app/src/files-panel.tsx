@@ -266,6 +266,7 @@ export function FilesSurface({
         />
       )}
       <BrowserDialog
+        className="files-remove"
         open={open && overlay?.kind === 'remove'}
         title={text.filesRemoveTitle(overlay?.filename ?? '')}
         restoreFocus={false}

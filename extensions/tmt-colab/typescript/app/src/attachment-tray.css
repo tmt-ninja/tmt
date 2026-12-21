@@ -1,3 +1,6 @@
+.files-remove {
+  overflow-wrap: anywhere;
+}
 .attachment-tray {
   display: flex;
   flex-wrap: wrap;
@@ -64,6 +67,16 @@
   overflow-y: auto;
   list-style: none;
 }
+/* The keyboard can leave less than two tile rows for the entire composer.
+   Scroll files inside the remaining space above the message and Send. */
+@media (max-height: 540px) {
+  .conversation-composer:has(.attachment-pending-row) {
+    padding-block: var(--tmt-ui-space-xs);
+  }
+  .conversation-composer .attachment-pending-row {
+    max-height: min(96px, 25dvh);
+  }
+}
 .attachment-pending-item {
   position: relative;
   box-sizing: border-box;
@@ -102,7 +115,12 @@
   object-fit: cover;
 }
 /* An image speaks for itself; its name and type stay for assistive technology and the tooltip. */
-.attachment-pending-item:has(.attachment-pending-preview) .attachment-label,
+.attachment-pending-item:has(.attachment-pending-preview):not(
+    [data-state='refused'],
+    [data-state='unknown'],
+    [data-state='again']
+  )
+  .attachment-label,
 .attachment-pending-item[data-state='ready'] .attachment-state,
 .attachment-pending-item[data-state='uploading'] .attachment-state,
 .attachment-pending-item[data-state='stored'] .attachment-state {
@@ -150,17 +168,39 @@
   padding: 2px 6px;
   font-size: 11px;
 }
-.attachment-pending-item[data-state='refused'] .attachment-pending-status,
-.attachment-pending-item[data-state='unknown'] .attachment-pending-status,
-.attachment-pending-item[data-state='again'] .attachment-pending-status {
-  background: var(--tmt-ui-surface-sheet);
-}
 .attachment-pending-status .attachment-state {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   font-size: 11px;
+}
+/* Recovery is a row in the tray. Keep both the target and the reason in flow. */
+.attachment-pending-item:is([data-state='refused'], [data-state='unknown'], [data-state='again']) {
+  width: 100%;
+  max-width: none;
+  height: auto;
+  gap: 4px;
+  padding-inline-end: 32px;
+  align-items: flex-start;
+  .attachment-pending-preview {
+    position: static;
+    width: 48px;
+    height: 48px;
+  }
+  .attachment-label {
+    height: auto;
+    max-width: 100%;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .attachment-name {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .attachment-pending-status {
+    position: static;
+    padding: 0;
+  }
 }
 .attachment-pending-ring {
   position: absolute;
