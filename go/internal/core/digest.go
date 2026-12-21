@@ -24,6 +24,8 @@ type DigestPolicyView struct {
 	HeldCount, ObservedAtMs uint64
 }
 type DigestStats struct {
+	LowCount                                            uint64
+	LowDeadlineMs, OldestNonLowAtMs                     *uint64
 	IdentityID                                          IdentityID
 	HeldCount, DeliveredDigests, DueCount, ObservedAtMs uint64
 	OldestHeldAgeMs, NextEligibleAtMs                   *uint64
@@ -44,6 +46,8 @@ type DigestClaimableQuery struct {
 	Limit, NowMs uint64
 }
 type DigestChecklistPage struct {
+	// FirstIdleOpener lets fitting skip passengers if the opener would be cut off.
+	FirstIdleOpener   uint64
 	ActiveChecklist   *DigestChecklist
 	SelectedChecklist *DigestChecklist
 	Total             uint64
@@ -134,6 +138,7 @@ type DigestClaim struct {
 	Opportunity  DigestOpportunity
 	Kind         DigestProjection
 	ThroughLimit *uint64
+	FromSequence uint64
 	Launch       *DigestLaunchFence
 	NowMs        uint64
 }

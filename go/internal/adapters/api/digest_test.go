@@ -95,6 +95,44 @@ func TestDigestSessionPersistsPolicyAndPreservesRevisionFault(t *testing.T) {
 	}
 }
 
+type lowStatsStore struct {
+	ports.DigestStore
+	rows []core.DigestStats
+}
+
+func (s lowStatsStore) ReadStats(context.Context, core.DigestIdentityQuery) ([]core.DigestStats, error) {
+	return s.rows, nil
+}
+
+func TestDigestStatsOptionalLowFields(t *testing.T) {
+	const id = "633631ab-fe10-45b3-832b-c76c9d0a97d6"
+	action := decodeDigest("digest.stats.show", []byte(`{"identities":["`+id+`"]}`), 1000)
+	for _, tc := range []struct {
+		stats core.DigestStats
+		extra string
+	}{
+		{core.DigestStats{}, ""},
+		{core.DigestStats{LowCount: 1, LowDeadlineMs: new(uint64(31000))}, `,"lowCount":1,"lowDeadlineMs":31000,"oldestNonLowAtMs":null`},
+		{core.DigestStats{LowCount: 2, LowDeadlineMs: new(uint64(31000)), OldestNonLowAtMs: new(uint64(900))}, `,"lowCount":2,"lowDeadlineMs":31000,"oldestNonLowAtMs":900`},
+	} {
+		row := tc.stats
+		row.IdentityID, row.ObservedAtMs = id, 1000
+		row.HeldCount = row.LowCount
+		if row.OldestNonLowAtMs != nil {
+			row.HeldCount++
+		}
+		doc, err := action(t.Context(), lowStatsStore{rows: []core.DigestStats{row}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		wire, err := json.Marshal(doc)
+		want := fmt.Sprintf(`{"stats":[{"identityId":%q,"heldCount":%d,"oldestHeldAgeMs":null,"deliveredDigests":0,"dueCount":0,"nextEligibleAtMs":null,"observedAtMs":1000%s}]}`, id, row.HeldCount, tc.extra)
+		if err != nil || string(wire) != want {
+			t.Fatalf("got %s, %v, want %s", wire, err, want)
+		}
+	}
+}
+
 func TestDisciplineHistoryOnly(t *testing.T) {
 	d := &core.DisciplineHistory{Selected: "team/a", Result: "no_space", Skipped: []string{"team/b"}}
 	page := core.DigestHistoryPage{Checklists: []core.DigestHistoryRecord{{Discipline: d}, {}}}

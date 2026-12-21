@@ -15,6 +15,7 @@ import (
 )
 
 type checklistFixture struct {
+	firstOpener uint64
 	ports.DigestStore
 	items       []core.DigestItem
 	claim       core.DigestClaim
@@ -37,7 +38,7 @@ func (f *checklistFixture) ReleaseMissedDigest(context.Context, core.IdentityID,
 }
 
 func (f *checklistFixture) ClaimableItems(context.Context, core.DigestClaimableQuery) (core.DigestChecklistPage, error) {
-	return core.DigestChecklistPage{Items: f.items}, nil
+	return core.DigestChecklistPage{Items: f.items, FirstIdleOpener: f.firstOpener}, nil
 }
 
 func (f *checklistFixture) Claim(_ context.Context, q core.DigestClaim) (*core.DigestChecklist, error) {
@@ -53,7 +54,11 @@ func (f *checklistFixture) ReadChecklist(_ context.Context, q core.DigestCheckli
 	if q.ChecklistID == nil || *q.ChecklistID != f.claim.ChecklistID {
 		return core.DigestChecklistPage{}, errors.New("read did not pin exact claim")
 	}
-	return core.DigestChecklistPage{Items: f.items[:f.readSize], Total: uint64(f.readSize)}, f.readErr
+	items := f.items
+	for len(items) > 0 && items[0].Sequence < f.claim.FromSequence {
+		items = items[1:]
+	}
+	return core.DigestChecklistPage{Items: items[:f.readSize], Total: uint64(f.readSize)}, f.readErr
 }
 
 func (f *checklistFixture) Settle(_ context.Context, q core.DigestSettlement) (bool, error) {
@@ -197,6 +202,18 @@ func (f *capturedChecklistFixture) ClaimableItems(context.Context, core.DigestCl
 func (f *capturedChecklistFixture) StartDigestReplyCapture(_ context.Context, request core.RequestID, prompt string, _ uint64) (bool, error) {
 	f.request, f.prompt = request, prompt
 	return f.startErr == nil, f.startErr
+}
+
+func TestIdleChecklistFitsOpenerAfterOversizedPassenger(t *testing.T) {
+	low := core.DigestItem{DigestItemEvidence: core.DigestItemEvidence{Sequence: 1}, Source: core.DigestSourceIncoming,
+		Kind: core.DigestKindFyi, Prompt: new(strings.Repeat("l", checklistLimit))}
+	ordinary := low
+	ordinary.Sequence, ordinary.Prompt = 2, new("ordinary")
+	f := &checklistFixture{items: []core.DigestItem{low, ordinary}, firstOpener: 2, readSize: 1}
+	claim, err := ClaimChecklist(t.Context(), f, ClaimInput{IdentityID: "member", Opportunity: core.DigestOpportunityIdle, NowMs: 5000})
+	if err != nil || claim == nil || f.claim.FromSequence != 2 || claim.Batch.ThroughSequence != 2 || !strings.Contains(claim.Text, "ordinary") {
+		t.Fatalf("fitted claim: %+v %v", claim, err)
+	}
 }
 
 func TestCodexBoundaryLeavesReplyableWorkForAPrompt(t *testing.T) {

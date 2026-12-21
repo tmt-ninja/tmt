@@ -165,7 +165,8 @@ func (p *tickObserver) deliverIfCurrent(ctx context.Context, id string) *operati
 	rule := "off"
 	switch mode.kind {
 	case "batch":
-		rule = row.rule(p.clock.now().wall)
+		now := p.clock.now().wall
+		rule = row.rule(now)
 		if rule == "not_due" {
 			p.record(ctx, row, rule, "")
 			return nil
@@ -173,8 +174,12 @@ func (p *tickObserver) deliverIfCurrent(ctx context.Context, id string) *operati
 		if rule == "" || !p.alive(ctx) {
 			return nil
 		}
-		if _, failure := p.api(ctx, "digest.checklist.dueNow", map[string]string{"identityId": id}); failure != nil {
-			return failure
+		// A low deadline is already eligible in storage. Advancing the
+		// ordinary watermark here would release younger messages early.
+		if when, known := row.batchDeadline(now); known && when <= now {
+			if _, failure := p.api(ctx, "digest.checklist.dueNow", map[string]string{"identityId": id}); failure != nil {
+				return failure
+			}
 		}
 	case "auto", "urgent":
 		p.offer(ctx, row)

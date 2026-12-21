@@ -211,7 +211,7 @@ var specDigestSuggestions = CommandSpec{
 var specCron = CommandSpec{
 	Name:    "cron",
 	Summary: "Manage time-based Squad jobs",
-	Details: "Members can add, edit, pause, resume and remove their own jobs in their own squad. Other members' jobs, reassignment, send now and other squads' jobs stay with the recorded user or that squad's lead; a refusal names them. The lead is notified of member changes when possible. Jobs are stored separately from ops.toml; no run results or catch-up.",
+	Details: "Jobs send normal messages by default. Set routine checks to low so Digest can deliver them with other work. Members can add, edit, pause, resume and remove their own jobs in their own squad. Other members' jobs, reassignment, send now and other squads' jobs stay with the recorded user or that squad's lead; a refusal names them. The lead is notified of member changes when possible. Jobs are stored separately from ops.toml; no run results or catch-up.",
 	Examples: []clistyle.Example{
 		{Command: "tmt ops squad cron ls", Note: "List jobs across every squad"},
 	},
@@ -240,7 +240,7 @@ var specCronAdd = CommandSpec{
 	Summary: "Create a time-based job for a squad member",
 	Details: "",
 	Examples: []clistyle.Example{
-		{Command: "tmt ops squad cron add product worker --every 30m 'Review the queue'", Note: "Send a reminder every thirty minutes"},
+		{Command: "tmt ops squad cron add product worker --every 30m --priority low 'Review the queue'", Note: "Schedule a routine check"},
 		{Command: "tmt ops squad cron add product worker --at 09:00 --on weekdays 'Review the queue'", Note: "Schedule a weekday reminder"},
 		{Command: "tmt ops squad cron add product worker --cron '0 */3 * * *' 'Review the queue'", Note: "Use five-field cron syntax"},
 	},
@@ -248,10 +248,10 @@ var specCronAdd = CommandSpec{
 
 var specCronEdit = CommandSpec{
 	Name:    "edit",
-	Summary: "Change a job's message or schedule",
+	Summary: "Change a job's message, priority or schedule",
 	Details: "",
 	Examples: []clistyle.Example{
-		{Command: "tmt ops squad cron edit product c1 --every 2h", Note: "Change the interval"},
+		{Command: "tmt ops squad cron edit product c1 --priority low --max-wait 15m", Note: "Limit the wait for a routine check"},
 	},
 }
 

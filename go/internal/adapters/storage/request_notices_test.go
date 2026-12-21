@@ -396,7 +396,14 @@ func TestQuietReplyWaitsForEligibleCompanion(t *testing.T) {
 	if err != nil || len(held) != 1 || held[0].HeldCount != 1 || held[0].DueCount != 0 || held[0].NextEligibleAtMs != nil {
 		t.Fatalf("quiet-only policy: %+v %v", held, err)
 	}
+	// Keep the policy active through the low deadline. With a lapsed
+	// policy the announcement would be eligible for direct delivery.
+	editResumeFixture(t, store, "UPDATE focus_policies SET until_ms=610000 WHERE identity_id=?", bindingOwnerID)
 	clock.ms = 21000
+	// The quiet reply can join a batch but cannot open it by itself.
+	if due, err := store.MarkDue(ctx, core.DigestDueQuery{IdentityID: bindingOwnerID, NowMs: 21000}); err != nil || due.HeldCount != 1 {
+		t.Fatalf("mark quiet reply due: %+v %v", due, err)
+	}
 	low := optIntoRequestHold(holdRequest())
 	low.RequestID, low.AttemptID = noticeTestID, core.AttemptID("a_"+string(noticeTestID))
 	low.Wait, low.Kind = false, core.RequestKindAnnouncement
@@ -413,7 +420,10 @@ func TestQuietReplyWaitsForEligibleCompanion(t *testing.T) {
 			t.Errorf("wake at %d: %t %v", tc.at, wakes, err)
 		}
 	}
-	requireQuietBoundary(t, store, bindingOwnerID, 599999)
+	page, err := store.ClaimableItems(ctx, core.DigestClaimableQuery{IdentityID: bindingOwnerID, Opportunity: core.DigestOpportunityTurnBoundary, Limit: 128, NowMs: 599999})
+	if err != nil || len(page.Items) != 2 || page.Items[0].RequestID != quiet.RequestID || page.Items[1].RequestID != low.RequestID {
+		t.Fatalf("recipient turn should release low with quiet reply: %+v %v", page, err)
+	}
 	// A marker alone cannot turn the low announcement into a released summary.
 	if _, err := store.db.ExecContext(ctx, "INSERT INTO orchestration_pending_wakes(identity_id,released_classes,released_at_ms) VALUES (?,1,?)", bindingOwnerID, 599999); err != nil {
 		t.Fatal(err)

@@ -129,6 +129,112 @@ func TestDigestRuleRevisionObserveReplay(t *testing.T) {
 	}
 }
 
+func TestDigestLowRelease(t *testing.T) {
+	parallelStorageFixture(t)
+	for _, scenario := range []string{"turn", "deadline", "low first", "low after watermark"} {
+		t.Run(scenario, func(t *testing.T) {
+			ctx := t.Context()
+			s := holdStorageFixture(t)
+			editResumeFixture(t, s, "UPDATE focus_policies SET until_ms=900000 WHERE identity_id=?", bindingOwnerID)
+			clock := &requestClock{ms: 21000}
+			svc := NewRequestService(s, clock)
+			send := func(low bool) core.PreparedRequest {
+				t.Helper()
+				in := optIntoRequestHold(holdRequest())
+				in.Wait, in.Kind = false, core.RequestKindAnnouncement
+				if low {
+					in.DeliveryPolicy.Priority, in.DeliveryPolicy.LowMaxWaitMs = "low", 600000
+				} else {
+					in.RequestID, in.AttemptID = noticeTestID, core.AttemptID("a_"+string(noticeTestID))
+				}
+				p, err := svc.Enqueue(ctx, in)
+				if err != nil || p.DigestUntilMs == nil {
+					t.Fatalf("enqueue: %+v %v", p, err)
+				}
+				clock.ms++
+				return p
+			}
+			mark := func() {
+				if _, err := s.MarkDue(ctx, core.DigestDueQuery{IdentityID: bindingOwnerID, NowMs: uint64(clock.ms)}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if scenario == "low after watermark" {
+				send(false)
+				mark()
+			}
+			low := send(true)
+			at := *low.DigestUntilMs - 1
+			preview := core.DigestClaimableQuery{IdentityID: bindingOwnerID, Opportunity: core.DigestOpportunityIdle, Limit: 20, NowMs: at}
+			q := core.DigestClaim{IdentityID: bindingOwnerID, Opportunity: preview.Opportunity, NowMs: at,
+				Kind: core.DigestProjectionFull, ChecklistID: digestTestChecklist, AttemptToken: digestTestToken}
+			if scenario != "low after watermark" {
+				if scenario == "turn" {
+					mark()
+				}
+				if page, err := s.ClaimableItems(ctx, preview); err != nil || len(page.Items) != 0 {
+					t.Fatalf("early preview: %+v %v", page, err)
+				}
+				if batch, err := s.Claim(ctx, q); err != nil || batch != nil {
+					t.Fatalf("early seal: %+v %v", batch, err)
+				}
+			}
+			want := 1
+			switch scenario {
+			case "turn":
+				preview.Opportunity = core.DigestOpportunityTurnBoundary
+			case "deadline":
+				send(false) // The younger ordinary item is not due.
+				preview.NowMs++
+			case "low first":
+				send(false)
+				mark()
+				want = 2
+			case "low after watermark":
+				want = 2
+			}
+			q.Opportunity, q.NowMs = preview.Opportunity, preview.NowMs
+			stats, err := s.ReadStats(ctx, core.DigestIdentityQuery{IdentityIDs: []core.IdentityID{bindingOwnerID}, NowMs: q.NowMs})
+			if err != nil || len(stats) != 1 || stats[0].LowCount != 1 || stats[0].LowDeadlineMs == nil || *stats[0].LowDeadlineMs != *low.DigestUntilMs {
+				t.Fatalf("low stats: %+v %v", stats, err)
+			}
+			if scenario == "turn" {
+				if stats[0].OldestNonLowAtMs != nil || stats[0].DueCount != 0 {
+					t.Fatalf("low alone opened a wake: %+v", stats)
+				}
+			} else if stats[0].DueCount != uint64(want) || stats[0].OldestNonLowAtMs == nil {
+				t.Fatalf("wrong idle selection: %+v", stats)
+			}
+			page, err := s.ClaimableItems(ctx, preview)
+			if err != nil || len(page.Items) != want {
+				t.Fatalf("preview: %+v %v", page, err)
+			}
+			if scenario == "low first" {
+				q.ThroughLimit = &page.Items[0].Sequence
+				if batch, err := s.Claim(ctx, q); err != nil || batch != nil {
+					t.Fatalf("cut off opener: %+v %v", batch, err)
+				}
+				q.ThroughLimit = nil
+				one := preview
+				one.Limit = 1
+				if short, err := s.ClaimableItems(ctx, one); err != nil || len(short.Items) != 1 || short.Items[0].RequestID != noticeTestID {
+					t.Fatalf("small page stalled opener: %+v %v", short, err)
+				}
+			}
+			batch, err := s.Claim(ctx, q)
+			if err != nil || batch == nil {
+				t.Fatalf("seal: %+v %v", batch, err)
+			}
+			sealed, err := s.ReadChecklist(ctx, core.DigestChecklistQuery{IdentityID: bindingOwnerID, ChecklistID: &batch.ID, Limit: 20, NowMs: q.NowMs})
+			if err != nil || len(sealed.Items) != want || sealed.Items[0].RequestID != page.Items[0].RequestID ||
+				(want == 1 && sealed.Items[0].RequestID != low.RequestID) ||
+				(want == 2 && (sealed.Items[1].RequestID != page.Items[1].RequestID || sealed.Items[1].RequestID == sealed.Items[0].RequestID)) {
+				t.Fatalf("sealed: %+v %v", sealed, err)
+			}
+		})
+	}
+}
+
 func TestDigestPriorityQuotaAndLow(t *testing.T) {
 	parallelStorageFixture(t)
 	ctx := t.Context()
@@ -170,10 +276,8 @@ func TestDigestPriorityQuotaAndLow(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, item := range page.Items {
-			if item.RequestID == low.RequestID {
-				t.Fatal("early low delivery")
-			}
+		if len(page.Items) < 2 || page.Items[0].RequestID != low.RequestID {
+			t.Fatalf("%s did not carry held low with downgraded urgent: %+v", op, page)
 		}
 	}
 	page, err := s.ClaimableItems(ctx, core.DigestClaimableQuery{IdentityID: bindingOwnerID, Opportunity: core.DigestOpportunityIdle, Limit: 20, NowMs: 600000})

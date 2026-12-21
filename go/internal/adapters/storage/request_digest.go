@@ -81,6 +81,13 @@ func incomingDigestHold(r records, in core.PrepareRequest, cal digestCalendar, n
 	if err != nil || !recipient.canReportIdle() {
 		return nil, err
 	}
+	// The policy's tick owns the deadline. Low uses its own wait even in
+	// direct mode or from the owner.
+	if p.Priority == "low" && p.Mode == core.RequestDeliveryRequest {
+		hold := digestArrival(recipient, now)
+		hold.until = now + p.LowMaxWaitMs
+		return &hold, nil
+	}
 	resolved, err := resolveDigestReceiving(r, identity, cal, now)
 	if err != nil {
 		return nil, err
@@ -90,16 +97,13 @@ func incomingDigestHold(r records, in core.PrepareRequest, cal digestCalendar, n
 	switch {
 	case resolved.mode == core.OrchReceivingDirect || p.Urgent && resolved.mode != core.OrchReceivingHold:
 		return nil, nil
-	case fromOwner && p.Priority != "low" && (resolved.mode == "" || resolved.source.Kind == core.OrchSourceBase &&
+	case fromOwner && (resolved.mode == "" || resolved.source.Kind == core.OrchSourceBase &&
 		(resolved.mode == core.OrchReceivingAuto || resolved.mode == core.OrchReceivingBatch)):
 		return nil, nil
 	}
 	until := legacy.UntilMs
 	if resolved.nextChange != nil {
 		until = min(until, *resolved.nextChange)
-	}
-	if p.Priority == "low" {
-		until = now + p.LowMaxWaitMs
 	}
 	hold := digestArrival(recipient, now)
 	hold.until, hold.receiving = until, resolved.mode

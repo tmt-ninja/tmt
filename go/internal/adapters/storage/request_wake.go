@@ -163,6 +163,23 @@ func holdReleasedWake(r records, a core.RequestAttempt, p storedPolicy, cal dige
 	if err != nil {
 		return nil, err
 	}
+	// Send-now elevates the stored policy explicitly. A normal release
+	// (including approval after preparation) keeps the original deadline.
+	var deadline *uint64
+	if !p.urgent && p.mode == string(core.RequestDeliveryRequest) {
+		present, err := digestTables(r, false)
+		if err != nil {
+			return nil, err
+		}
+		if present {
+			if err := r.one("SELECT (SELECT eligible_ms FROM digest_priorities WHERE request_id=? AND effective='low')", a.RequestID).Scan(&deadline); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if exists && deadline != nil {
+		return holdLowWake(r, a, cal, *deadline, now)
+	}
 	if exists {
 		policy, err := digestPolicy(r, *a.Route.Recipient)
 		if err != nil {
@@ -179,11 +196,45 @@ func holdReleasedWake(r records, a core.RequestAttempt, p storedPolicy, cal dige
 		DeliveryPolicy: &core.RequestDeliveryPolicy{Urgent: p.urgent, Kind: core.DigestKind(p.kind),
 			Automatic: p.automatic, Mode: core.RequestDeliveryMode(p.mode)},
 	}
+	if deadline != nil {
+		input.DeliveryPolicy.Priority = "low"
+		input.DeliveryPolicy.LowMaxWaitMs = subtractUsageMs(*deadline, now)
+	}
 	hold, err := incomingDigestHold(r, input, cal, now)
 	if err != nil || hold == nil {
 		return nil, err
 	}
-	return &hold.until, recordIncomingDigestHold(r, input, *hold, now)
+	if err := recordIncomingDigestHold(r, input, *hold, now); err != nil {
+		return nil, err
+	}
+	if deadline != nil && now >= *deadline {
+		return holdLowWake(r, a, cal, *deadline, now)
+	}
+	return &hold.until, nil
+}
+
+// The direct wake and Digest checklist compete in the same writer. A direct
+// wake may take only its own due, unsealed item under the idle receiving gates.
+func holdLowWake(r records, a core.RequestAttempt, cal digestCalendar, deadline, now uint64) (*uint64, error) {
+	id := *a.Route.Recipient
+	identity, err := r.Identities().FindByID(id)
+	if err != nil || identity == nil {
+		return &deadline, err
+	}
+	policy, err := digestPolicy(r, id)
+	if err != nil {
+		return nil, err
+	}
+	e, err := digestEligibilityFor(r, identity, policy, cal, core.DigestOpportunityIdle, now)
+	if err != nil {
+		return nil, err
+	}
+	taken, err := affectedOne(r.exec("DELETE FROM focus_items WHERE sequence IN (SELECT i.sequence"+e.selectedFrom()+
+		" AND i.request_id=?4 AND "+digestIncoming+" AND "+e.opener()+")", id, e.through, now, a.RequestID))
+	if err != nil || !taken {
+		return &deadline, err
+	}
+	return nil, nil
 }
 
 func activeWakeRecipient(r records, request core.RequestID, recipient core.IdentityID) (bool, error) {

@@ -2,9 +2,12 @@ package digestcmd
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/digest/settings"
 )
 
 type testTickObserver struct {
@@ -21,6 +24,34 @@ func (p *testTickObserver) deliverIfCurrent(_ context.Context, id string) *opera
 	return nil
 }
 func (p *testTickObserver) notDue(context.Context, tickObservation) { p.postponed++ }
+
+func TestDigestMinuteLowDoesNotAdvanceOrdinaryPacing(t *testing.T) {
+	var stats tickDocument
+	if err := json.Unmarshal([]byte(`{"observedAtMs":70000,"heldCount":2,"oldestHeldAgeMs":69000,
+		"lowCount":1,"lowDeadlineMs":80000,"oldestNonLowAtMs":50000}`), &stats); err != nil {
+		t.Fatal(err)
+	}
+	var config settings.TickSettings
+	config.FlushCount = 2
+	row, failure := digestObservation("worker", config, stats, receivingMode{kind: "batch", intervalMs: 60000})
+	if failure != nil {
+		t.Fatal(failure)
+	}
+	if when, ok := row.deadline(70000); !ok || when != 80000 || row.rule(70000) != "not_due" {
+		t.Fatalf("low advanced ordinary deadline: %d %t", when, ok)
+	}
+	if when, ok := row.batchDeadline(80000); !ok || when != 110000 || row.rule(80000) != "interval_deadline" {
+		t.Fatalf("low released ordinary batch: %d %t", when, ok)
+	}
+	row.mode.kind, row.autoMaxCount, row.autoMaxWaitMs = "auto", 2, 60000
+	if row.rule(70000) != "auto_hold" || row.rule(110000) != "auto_cap" {
+		t.Fatal("low changed the auto cap")
+	}
+	row.heldCount, row.oldestNonLowAt = 1, nil
+	if row.rule(79999) != "" || row.rule(80000) != "auto_hold" {
+		t.Fatal("lone low did not respect its deadline")
+	}
+}
 
 func TestDigestMinutePostsWhenDueAndStopsAtParentBoundary(t *testing.T) {
 	at := tickMoment{wall: 60_000}

@@ -1304,21 +1304,25 @@ transaction. Talk JSON reports `requestedPriority`, effective `priority` and,
 on downgrade, `reason: "urgent_limit"`. A legacy attempt keeps its original
 notice semantics.
 
-Low requires an identity inbox. A low request returns queued without a live
-waiter, retains its reply receipt and accepts a later result. Only `--no-reply`
-makes it an announcement. `--max-wait <duration>` is valid only with
-`--priority low`. It controls delivery independently of the reply observer's
+Low requires an identity inbox. A low request keeps its reply receipt and
+returns without waiting for a reply. Only `--no-reply` makes it an announcement.
+Without an active Digest policy for the recipient, low follows normal detached
+delivery, including live notification when available.
+
+`--max-wait <duration>` is valid only with `--priority low`. It controls
+Digest delivery independently of the reply observer's
 `--timeout`. The explicit value overrides the recipient's `lowInterval` in
 `digest.toml`, then the global `lowInterval`, then 60 minutes. Accept 30 seconds
 through 60 minutes inclusive, in whole milliseconds. Freeze the resolved
 `lowMaxWaitMs` on each new message and report it in talk JSON.
 
-For a held low message the deadline is preparation time plus `lowMaxWaitMs`.
-Digest delivers it with the next other delivery to that recipient or the
-recipient's next turn, whichever comes first, and by the deadline. It cannot
-wake the recipient on its own before then. The deadline never bypasses
-approval, receiving or transport safeguards. Inbox pull remains available
-when automatic delivery is unavailable.
+With an active policy, a low message held by Digest returns queued. It joins
+the recipient's next eligible delivery or turn. Otherwise the Digest tick
+offers delivery at the deadline (preparation time plus `lowMaxWaitMs`). Low
+alone cannot wake the recipient early while the policy is active. If the
+policy lapses, normal delivery resumes at the next opportunity. The deadline
+never bypasses approval, receiving or transport safeguards. Inbox pull remains
+available when automatic delivery is unavailable.
 
 `talk --no-reply` stores an announcement at any priority. It has no receipt, starts no reply capture,
 timeout observer or waiter, and sends no result notice back. It needs a recipient identity and takes

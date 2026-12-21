@@ -42,10 +42,12 @@ func TestHelpMatchesNativePages(t *testing.T) {
 		// intact and compare both complete pages with just that rule changed.
 		if path == "squad cron" {
 			const old = "Writes require the recorded user or the squad's lead. Change announcements are best effort."
-			const revised = "Members can add, edit, pause, resume and remove their own jobs in their own squad. Other members' jobs, reassignment, send now and other squads' jobs stay with the recorded user or that squad's lead; a refusal names them. The lead is notified of member changes when possible."
+			const revised = "Jobs send normal messages by default. Set routine checks to low so Digest can deliver them with other work. Members can add, edit, pause, resume and remove their own jobs in their own squad. Other members' jobs, reassignment, send now and other squads' jobs stay with the recorded user or that squad's lead; a refusal names them. The lead is notified of member changes when possible."
 			page.Stdout = strings.Replace(page.Stdout, old, revised, 1)
 			page.Color = strings.Replace(page.Color, old, revised, 1)
 		}
+		page.Stdout = cronPriorityCapture(page.Stdout, "", "")
+		page.Color = cronPriorityCapture(page.Color, "\x1b[1m", "\x1b[0m")
 		if got := c.Help(clistyle.Terminal{}); got != page.Stdout {
 			t.Errorf("%q plain:\n--- got\n%s\n--- want\n%s", path, got, page.Stdout)
 		}
@@ -53,6 +55,25 @@ func TestHelpMatchesNativePages(t *testing.T) {
 			t.Errorf("%q color:\n--- got\n%q\n--- want\n%q", path, got, page.Color)
 		}
 	}
+}
+
+// #8531 changes the released add/edit help and the required edit group
+// in both human and JSON errors. Keep comparing the complete captured output.
+func cronPriorityCapture(page, bold, reset string) string {
+	if !strings.Contains(page, "tmt ops squad cron") {
+		return page
+	}
+	return strings.NewReplacer(
+		"Change a job's message or schedule", "Change a job's message, priority or schedule",
+		"--message <message>|", "--message <message>|--priority <priority>|--max-wait <max-wait>|",
+		"Standard five-field cron expression", "Standard five-field cron expression\n"+
+			"      "+bold+"--priority"+reset+" <priority>  Message priority: normal (default), low for routine checks, or urgent\n"+
+			"      "+bold+"--max-wait"+reset+" <max-wait>  Low only: override Digest's max wait (30s to 60m, default 60m)",
+		"Send a reminder every thirty minutes", "Schedule a routine check",
+		"--every 30m 'Review the queue'", "--every 30m --priority low 'Review the queue'",
+		"Change the interval", "Limit the wait for a routine check",
+		"edit product c1 --every 2h", "edit product c1 --priority low --max-wait 15m",
+	).Replace(page)
 }
 
 // skill show admits exactly the authored references.

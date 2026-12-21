@@ -102,6 +102,27 @@ func ClaimChecklistWithStage(ctx context.Context, store ports.DigestStore, input
 		}
 	}
 	request.Kind = core.DigestProjectionFull
+	fit := func(measure func(string) int, limit int, pointer, capture bool) uint64 {
+		request.FromSequence = 0
+		through := checklistThrough(page.Items, measure, limit, pointer, capture)
+		if page.FirstIdleOpener == 0 {
+			return through
+		}
+		if page.Items[0].Sequence == page.FirstIdleOpener {
+			request.FromSequence = page.FirstIdleOpener
+		} else if through < page.FirstIdleOpener {
+			// A lone early low must not consume the wake. Fit the opener
+			// instead and leave the omitted prefix pending.
+			for i, item := range page.Items {
+				if item.Sequence == page.FirstIdleOpener {
+					request.FromSequence = item.Sequence
+					return checklistThrough(page.Items[i:], measure, limit, pointer, capture)
+				}
+			}
+			return 0
+		}
+		return through
+	}
 	claimThrough := func(through uint64, wakeLine bool) (*ClaimedChecklist, ChecklistStage, error) {
 		if through == 0 {
 			return nil, ChecklistFitting, nil
@@ -119,7 +140,7 @@ func ClaimChecklistWithStage(ctx context.Context, store ports.DigestStore, input
 		// An oversized first item is handed over as its header and read command.
 		pointer := validRequestID(page.Items[0].RequestID)
 		oneReply := input.PromptWake.CapturesReplies()
-		claim, stage, err := claimThrough(checklistThrough(page.Items, measure, limit, pointer, oneReply), true)
+		claim, stage, err := claimThrough(fit(measure, limit, pointer, oneReply), true)
 		if claim != nil {
 			claim.Text = WakeLine(claim.Batch.ID, len(claim.Page.Items))
 			claim.wakeLine = true
@@ -128,7 +149,7 @@ func ClaimChecklistWithStage(ctx context.Context, store ports.DigestStore, input
 			return claim, stage, err
 		}
 	}
-	return claimThrough(checklistThrough(page.Items, func(s string) int { return len(s) }, checklistLimit, !input.RequireFirstFit, input.capturesReplies), false)
+	return claimThrough(fit(func(s string) int { return len(s) }, checklistLimit, !input.RequireFirstFit, input.capturesReplies), false)
 }
 
 // useWakeLine types the checklist itself after a wake line or paste that no

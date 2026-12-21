@@ -2668,12 +2668,16 @@ contains `checklistId`, `identityId`, `attemptToken`, `throughSequence`, `state`
 or reply body, at most 32 KiB; [request-response](request-response-v1.md#digest-delivery-windows)
 owns the framing), and `page` lists exactly the sealed items. A claim seals only the
 ordered prefix that fits that cap, so `throughSequence` can be below the newest held
-item. A competing or empty claim returns no transport permission. The
-`idle` path verifies actual live idle evidence. While Digest is active it may claim
-only the range previously marked by `digest.checklist.dueNow`; that operation
+item. If the idle prefix would exclude the first item eligible to start delivery,
+fitting begins at that item and leaves the skipped items pending. A competing or empty claim returns no transport permission. The
+`idle` path verifies actual live idle evidence. While Digest is active, ordinary items must be
+in the range previously marked by `digest.checklist.dueNow`. That operation
 captures the current retained, unclaimed range atomically without changing policy
-revision/expiry. Later arrivals stay held on the idle path until another due-now
-call or policy expiry/clear. An empty call returns count/sequence 0. Duplicate calls
+revision/expiry. Later ordinary arrivals stay held on the idle path until another
+due-now call or policy expiry/clear. Low incoming items can join a delivery
+even outside that range. They cannot start idle delivery until their own
+[deadline](request-response-v1.md#talk-priority), even if marked due. A recipient
+turn can release them earlier. An empty call returns count/sequence 0. Duplicate calls
 with no new arrivals keep the same range; definitely-unsent membership remains
 eligible for a later independently admitted opportunity. `turn_boundary` retains
 its broader ordinary eligibility and relies on the admitted provider adapter.
@@ -2697,8 +2701,8 @@ readiness grant. The one option, `whenBusy` (a boolean, false by default; any ot
 type or an unknown field is refused), replaces only the live-idle evidence with the
 exact verified live binding and session, so an extension's cap can offer a held
 backlog to an agent that is busy or never reports its activity. The approval and
-host guards, the claim, the seal and settlement are unchanged, `nothing_due` still
-means no range was marked, and `not_idle` then means no live session. It delivers
+host guards, the claim, the seal and settlement are unchanged, `nothing_due`
+means no unclaimed range is eligible, and `not_idle` then means no live session. It delivers
 what an ordinary message already delivers to a busy agent, never more. The operation reads the configured paste-to-Enter delay, starts
 no timer and returns no message or captured pane text. `state` is `nothing_due`
 when no unclaimed range is mechanically eligible, `not_idle` when no idle claim
@@ -2715,9 +2719,12 @@ remains unavailable for automatic replay.
 Stats contain `identityId`, `heldCount` (including active claimed membership),
 `oldestHeldAgeMs` (null with no held references), `deliveredDigests`, `dueCount`,
 `nextEligibleAtMs` and `observedAtMs`. Ages use retained timestamps, never content.
+With pending low incoming items and no active claim, stats also include
+`lowCount`, `lowDeadlineMs` (earliest stored deadline), and `oldestNonLowAtMs`
+(oldest other pending arrival, null if none). These fields are absent otherwise.
 `dueCount` counts unclaimed mechanically eligible references and is 0 during an
 active claim. `nextEligibleAtMs` is observation time for a due range, the earlier
-known receiving boundary or policy expiry for held future eligibility, or null with no pending work/an active claim; it is
+known priority deadline, receiving boundary or policy expiry for held future eligibility, or null with no pending work/an active claim; it is
 neither a live-readiness guarantee nor the extension's configured send deadline.
 The delivered counter increments once on the first successful `delivered`
 settlement, never on claim, definitely-unsent or uncertain. It survives checklist

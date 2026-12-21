@@ -42,6 +42,7 @@ func TestParseErrorsMatchNative(t *testing.T) {
 			t.Errorf("%s: parsed; want %q", key, want.Stderr)
 			continue
 		}
+		want.Stderr = cronPriorityCapture(want.Stderr, "", "")
 		if perr.Text != want.Stderr {
 			t.Errorf("%s:\n--- got\n%s--- want\n%s", key, perr.Text, want.Stderr)
 		}

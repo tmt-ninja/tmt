@@ -64,11 +64,13 @@ func claimDigestSummary(r records, identity *core.Identity, q core.DigestClaim, 
 	if err != nil || receiving.mode == "" {
 		return nil, err
 	}
-	members, err := digestSummaryMembers(r, identity.ID, marker.classes, q.NowMs)
+	// Low requests do not create a wake marker. A marker whose original
+	// opener disappeared must not wake a seat for a passenger alone.
+	classes, err := eligibleDigestWakeClasses(r, identity.ID, marker.classes, q.NowMs)
 	if err != nil {
 		return nil, err
 	}
-	if len(members) == 0 {
+	if classes == 0 {
 		_, err = r.exec("DELETE FROM orchestration_pending_wakes WHERE identity_id=?", identity.ID)
 		return nil, err
 	}
@@ -77,6 +79,13 @@ func claimDigestSummary(r records, identity *core.Identity, q core.DigestClaim, 
 		return nil, err
 	}
 
+	if classes&released == 0 {
+		return nil, nil
+	}
+	members, err := digestSummaryMembers(r, identity.ID, marker.classes, q.NowMs)
+	if err != nil {
+		return nil, err
+	}
 	sequences := make([]uint64, 0, len(members))
 	var urgent uint64
 	for _, member := range members {
@@ -146,10 +155,18 @@ func settleDigestWakeMarker(r records, c *digestChecklistRow, now uint64) error 
 
 func eligibleDigestWakeClasses(r records, id core.IdentityID, classes uint8, now uint64) (uint8, error) {
 	var eligible uint8
+	scope := digestSummaryScope
+	priorities, err := digestTables(r, false)
+	if err != nil {
+		return 0, err
+	}
+	if priorities {
+		scope += " AND NOT EXISTS(SELECT 1 FROM digest_priorities dp WHERE dp.request_id=i.request_id AND dp.effective='low' AND dp.eligible_ms>?2)"
+	}
 	floor := int64(now) - int64(core.ResponseAcceptanceWindowMs)
-	err := r.one(`SELECT COALESCE(MAX(CASE WHEN p.urgent=0 THEN 1 ELSE 0 END),0)
+	err = r.one(`SELECT COALESCE(MAX(CASE WHEN p.urgent=0 THEN 1 ELSE 0 END),0)
 		| COALESCE(MAX(CASE WHEN p.urgent=1 THEN 2 ELSE 0 END),0)
 		FROM focus_items i JOIN request_attempts a USING(request_id) JOIN request_delivery_policies p USING(request_id)
-		WHERE `+digestSummaryScope, id, now, floor, classes).Scan(&eligible)
+		WHERE `+scope, id, now, floor, classes).Scan(&eligible)
 	return eligible, err
 }
