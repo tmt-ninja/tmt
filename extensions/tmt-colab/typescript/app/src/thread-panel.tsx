@@ -268,10 +268,12 @@ export function DiscussionComment({
       }
       status={status}
       delivery={
-        <>
-          {!busy && delivery}
-          {error && <p role="alert">{text.commentFailed}</p>}
-        </>
+        (!busy && delivery) || error ? (
+          <>
+            {!busy && delivery}
+            {error && <p role="alert">{text.commentFailed}</p>}
+          </>
+        ) : undefined
       }
     >
       {comment.deleted ? (
@@ -355,6 +357,8 @@ export function CommentExchange({
   ask,
   asks,
   threadAsks,
+  commentAsks,
+  hasSendFailures,
   blocked,
   allowEdit = true,
   readOnly = false,
@@ -371,6 +375,10 @@ export function CommentExchange({
   asks: readonly PageAsk[];
   /** `conversationAsks(thread, asks, true)`, when the caller already has it for every turn. */
   threadAsks?: readonly PageAsk[];
+  /** Pre-indexed Ask records for this comment, avoiding an O(asks) scan per turn. */
+  commentAsks?: readonly PageAsk[];
+  /** False when the host knows this comment has no retained send failures. */
+  hasSendFailures?: boolean;
   blocked: boolean;
   allowEdit?: boolean;
   readOnly?: boolean;
@@ -379,9 +387,40 @@ export function CommentExchange({
   title: string;
   retryInput?: AskRetryInput;
 }) {
-  const records = (threadAsks ?? conversationAsks(thread, asks, true)).filter((record) =>
-    record.messageIds?.includes(comment.messageId),
+  const records =
+    commentAsks ??
+    (threadAsks ?? conversationAsks(thread, asks, true)).filter((record) =>
+      record.messageIds?.includes(comment.messageId),
+    );
+  const showSendFailures = hasSendFailures !== false && !readOnly && !comment.deleted;
+  const user = (status?: ReactNode, delivery?: ReactNode, deliveryActions?: ReactNode) => (
+    <DiscussionComment
+      readOnly={readOnly}
+      comment={comment}
+      binding={binding}
+      blocked={blocked}
+      allowEdit={allowEdit}
+      attachments={attachments}
+      mentionedNames={records.length ? records.map((record) => record.agentName) : undefined}
+      answerText={answerText}
+      status={status}
+      delivery={
+        delivery || showSendFailures ? (
+          <>
+            {delivery}
+            {showSendFailures && (
+              <ChatSendFailures message={comment.ref} binding={ask} blocked={blocked} />
+            )}
+          </>
+        ) : undefined
+      }
+      deliveryActions={deliveryActions}
+    />
   );
+  // Plain Chat turns with no Ask records skip AskPanel's exchange wrapper and hooks (#8489).
+  // Echo handoff waits until both the comment and its Ask records land, so live Ask turns enter
+  // with records already present; annotation comments keep AskPanel so #5911 preserves their DOM.
+  if (!allowEdit && records.length === 0) return user();
   const ordinaryRetryInput =
     !thread.deleted &&
     !comment.deleted &&
@@ -410,28 +449,6 @@ export function CommentExchange({
           },
         }
       : undefined;
-  const user = (status?: ReactNode, delivery?: ReactNode, deliveryActions?: ReactNode) => (
-    <DiscussionComment
-      readOnly={readOnly}
-      comment={comment}
-      binding={binding}
-      blocked={blocked}
-      allowEdit={allowEdit}
-      attachments={attachments}
-      mentionedNames={records.map((record) => record.agentName)}
-      answerText={answerText}
-      status={status}
-      delivery={
-        <>
-          {delivery}
-          {!readOnly && !comment.deleted && (
-            <ChatSendFailures message={comment.ref} binding={ask} blocked={blocked} />
-          )}
-        </>
-      }
-      deliveryActions={deliveryActions}
-    />
-  );
   // One element for the message before and after its first Ask record (#5911).
   return (
     <AskPanel

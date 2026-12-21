@@ -1,12 +1,6 @@
 import { ConversationPresentation } from './conversation-presentation.js';
 import { ConversationOwnWriter } from './conversation-window.js';
-import {
-  useContext,
-  useEffect,
-  useState,
-  type ComponentPropsWithoutRef,
-  type ReactNode,
-} from 'react';
+import { useContext, useState, type ComponentPropsWithoutRef, type ReactNode } from 'react';
 import { BrowserAvatar } from '@tmt/browser-ui/react';
 import { BrowserChatBubble } from '@tmt/browser-ui/chat';
 import { text } from '../strings.js';
@@ -47,43 +41,52 @@ export function ConversationTurn({
   const chat = useContext(ConversationPresentation) === 'chat';
   const ownWriter = useContext(ConversationOwnWriter);
   const own = role === 'user' && (!writer || !ownWriter || writer === ownWriter);
-  const [now, setNow] = useState(0);
-  useEffect(() => setNow(Date.now()), [at]);
+  const [now] = useState(() => Date.now());
   const dateTime = new Date(at).toISOString();
   const time = compactRelativeTime(at, now);
   // Chat draws each turn as the shared chat bubble (#7026); the person's own turns carry their
   // name for assistive technology only, as the bubble's side already says who wrote them.
-  if (chat)
-    return (
-      <article {...attributes} className={`conversation-turn ${className}`} data-turn-role={role}>
-        {!own ? (
-          <BrowserChatBubble
-            side="agent"
-            name={author}
-            time={time}
-            dateTime={dateTime}
-            references={references}
-            status={status}
-            actions={actions}
-          >
-            {children}
-          </BrowserChatBubble>
-        ) : (
-          <BrowserChatBubble
-            side="own"
-            ownLabel={text.askYou}
-            time={time}
-            dateTime={dateTime}
-            references={references}
-            status={status}
-            actions={actions}
-          >
-            {children}
-          </BrowserChatBubble>
-        )}
-        {delivery && <div className="conversation-delivery">{delivery}</div>}
-      </article>
+  if (chat) {
+    const turnClassName = className ? `conversation-turn ${className}` : 'conversation-turn';
+    const deliveryNode = delivery ? (
+      <div className="conversation-delivery">{delivery}</div>
+    ) : undefined;
+    return !own ? (
+      <BrowserChatBubble
+        as="article"
+        {...attributes}
+        className={turnClassName}
+        data-turn-role={role}
+        side="agent"
+        name={author}
+        time={time}
+        dateTime={dateTime}
+        references={references}
+        status={status}
+        actions={actions}
+        delivery={deliveryNode}
+      >
+        {children}
+      </BrowserChatBubble>
+    ) : (
+      <BrowserChatBubble
+        as="article"
+        {...attributes}
+        className={turnClassName}
+        data-turn-role={role}
+        side="own"
+        ownLabel={text.askYou}
+        time={time}
+        dateTime={dateTime}
+        references={references}
+        status={status}
+        actions={actions}
+        delivery={deliveryNode}
+      >
+        {children}
+      </BrowserChatBubble>
     );
+  }
   return (
     <article {...attributes} className={`conversation-turn ${className}`} data-turn-role={role}>
       <div className="comment-main conversation-main">

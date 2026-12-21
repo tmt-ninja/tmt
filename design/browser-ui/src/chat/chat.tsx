@@ -1,9 +1,11 @@
-import { useId, type MouseEvent, type ReactNode } from 'react';
+import { useId, type ComponentPropsWithoutRef, type MouseEvent, type ReactNode } from 'react';
 import { ArrowUp } from 'lucide-react';
 import { Button } from '../ui/button.js';
 import './chat.css';
 
-export type BrowserChatBubbleProps = {
+export type BrowserChatBubbleProps = Omit<ComponentPropsWithoutRef<'div'>, 'children'> & {
+  /** Outer element tag; defaults to `'div'`. */
+  as?: 'div' | 'article';
   children: ReactNode;
   /** Host-owned block links or reference chips. */
   references?: ReactNode;
@@ -11,34 +13,58 @@ export type BrowserChatBubbleProps = {
   status?: ReactNode;
   /** Host-owned actions such as Ask again and Retry. */
   actions?: ReactNode;
+  /** Host-owned delivery notice below the bubble and footer. */
+  delivery?: ReactNode;
 } & (
-  | { side: 'own'; ownLabel: string; time?: string; dateTime?: string }
-  | { side: 'agent'; name: string; time: string; dateTime?: string }
-);
+    | { side: 'own'; ownLabel: string; time?: string; dateTime?: string }
+    | { side: 'agent'; name: string; time: string; dateTime?: string }
+  );
 
 export function BrowserChatBubble(props: BrowserChatBubbleProps) {
+  const {
+    as: Tag = 'div',
+    side,
+    children,
+    references,
+    status,
+    actions,
+    delivery,
+    className,
+    time,
+    dateTime,
+    ...rest
+  } = props;
+  const label = props.side === 'own' ? props.ownLabel : props.name;
+  const domProps = { ...rest } as Record<string, unknown>;
+  delete domProps.ownLabel;
+  delete domProps.name;
   return (
-    <div className="tmt-chat-message" data-side={props.side}>
-      <div className="tmt-chat-bubble" data-side={props.side}>
-        <div className={props.side === 'own' ? 'tmt-ui-visually-hidden' : 'tmt-chat-bubble-meta'}>
-          {props.side === 'own' ? props.ownLabel : props.name}
-          {props.time && (
+    <Tag
+      {...(domProps as ComponentPropsWithoutRef<'div'>)}
+      className={className ? `tmt-chat-message ${className}` : 'tmt-chat-message'}
+      data-side={side}
+    >
+      <div className="tmt-chat-bubble" data-side={side}>
+        <div className={side === 'own' ? 'tmt-ui-visually-hidden' : 'tmt-chat-bubble-meta'}>
+          {label}
+          {time && (
             <>
-              {' '}
-              <span aria-hidden="true">·</span> <time dateTime={props.dateTime}>{props.time}</time>
+              {' · '}
+              <time dateTime={dateTime}>{time}</time>
             </>
           )}
         </div>
-        <div className="tmt-chat-bubble-body">{props.children}</div>
-        {props.references && <div className="tmt-chat-bubble-references">{props.references}</div>}
+        <div className="tmt-chat-bubble-body">{children}</div>
+        {references && <div className="tmt-chat-bubble-references">{references}</div>}
       </div>
-      {(props.status || props.actions) && (
+      {(status || actions) && (
         <div className="tmt-chat-message-footer">
-          {props.status && <div className="tmt-chat-message-status">{props.status}</div>}
-          {props.actions && <div className="tmt-chat-message-actions">{props.actions}</div>}
+          {status && <div className="tmt-chat-message-status">{status}</div>}
+          {actions && <div className="tmt-chat-message-actions">{actions}</div>}
         </div>
       )}
-    </div>
+      {delivery}
+    </Tag>
   );
 }
 

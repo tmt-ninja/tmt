@@ -1,7 +1,8 @@
 import { ThreadSendFailureProvider } from './comment-send-failures.js';
+import { ThreadSendFailureContext } from './comment-send.js';
 import type { ComposerConnectionPresentation } from './router.js';
 import { ConversationPresentation } from './components/conversation-presentation.js';
-import { Fragment, useMemo, useState, type ReactNode } from 'react';
+import { Fragment, useContext, useMemo, useState, type ReactNode } from 'react';
 import { ConversationWindow } from './components/conversation-window.js';
 import { conversationRecordKey } from './conversation-record-key.js';
 import { text } from './strings.js';
@@ -36,6 +37,15 @@ import { TerminalSendCard, type TerminalSends } from './terminal-send-card.js';
 /** All chat history is page-visible; only this device's designated thread receives its next turn. */
 /** Chat turns mounted on open, and in each batch as the reader scrolls up. */
 export const CHAT_TURN_BATCH = 50;
+
+const EMPTY_SLOTS: ReadonlySet<string> = new Set();
+const EMPTY_ASKS: readonly PageAsk[] = [];
+const EMPTY_FAILED_MESSAGES: ReadonlySet<string> = new Set();
+const dayFormat = new Intl.DateTimeFormat(undefined, {
+  month: 'short',
+  day: 'numeric',
+  year: 'numeric',
+});
 
 /** A Chat turn's identity in history order, as its row's React key. */
 const turnKey = (comment: CommentView) => `${comment.ref.writer}:${comment.messageId}`;
@@ -124,6 +134,31 @@ function ChatContents({
     () => new Map(chats.map((thread) => [thread, conversationAsks(thread, asks, true)] as const)),
     [chats, asks],
   );
+  // Index each thread's Asks by message ID once so per-turn lookup is O(1) (#8489).
+  const asksByMessage = useMemo(() => {
+    const byThread = new Map<ThreadView, Map<string, PageAsk[]>>();
+    for (const [thread, records] of threadAsks) {
+      if (!records.length) continue;
+      const byMessage = new Map<string, PageAsk[]>();
+      for (const record of records) {
+        for (const id of record.messageIds ?? []) {
+          const list = byMessage.get(id);
+          if (list) list.push(record);
+          else byMessage.set(id, [record]);
+        }
+      }
+      byThread.set(thread, byMessage);
+    }
+    return byThread;
+  }, [threadAsks]);
+  const sendFailureOwner = useContext(ThreadSendFailureContext);
+  const failedMessages = useMemo(() => {
+    const entries = sendFailureOwner?.entries;
+    if (!entries?.length) return EMPTY_FAILED_MESSAGES;
+    return new Set(
+      entries.map(({ input }) => `${input.context.message.writer}:${input.context.message.id}`),
+    );
+  }, [sendFailureOwner?.entries]);
   const chatRecords = useMemo(
     () => [...chats.flatMap((thread) => threadAsks.get(thread)!), ...legacy],
     [chats, threadAsks, legacy],
@@ -182,12 +217,19 @@ function ChatContents({
   }
   // Keep transient approval/dispatch notices at the tail. Only an observed
   // working operation draws dots in the slot its own reply will replace.
-  const working = [...placeholders.values()].flatMap(({ record }) =>
-    record && agentWorking(presentation, record) !== undefined
-      ? [conversationRecordKey('reply', record.writer, record.operationId)]
-      : [],
+  // Stabilize the set identity by content so loading older batches never notifies ChatReplySlots
+  // consumers across already-mounted turns (#8489).
+  const workingKey = [...placeholders.values()]
+    .flatMap(({ record }) =>
+      record && agentWorking(presentation, record) !== undefined
+        ? [conversationRecordKey('reply', record.writer, record.operationId)]
+        : [],
+    )
+    .join('\n');
+  const slots = useMemo(
+    () => (workingKey ? new Set(workingKey.split('\n')) : EMPTY_SLOTS),
+    [workingKey],
   );
-  const slots = new Set(working);
   // A stable binding can advance disclosure: attachment readers must dispose and reread then.
   const attachmentScope = discussion?.attachments?.scope?.();
   const today = new Date().toDateString();
@@ -205,18 +247,16 @@ function ChatContents({
   const newest = Math.max(0, turns.length - CHAT_TURN_BATCH);
   if (at < 0 && turns.length > 0 && top !== turns[newest]) setTop(turns[newest]);
   const unmounted = at < 0 ? newest : at;
-  // A turn's element outlives echo and delivery updates: React keeps an identical element as it
-  // is, so a send redraws its own row and not every turn above it (#7489).
-  const exchanges = useMemo(() => {
+  // Cache each turn's element across `unmounted` changes so loading an older batch creates elements
+  // only for the newly revealed turns and React bails out on every already-mounted turn (#8489).
+  const exchangeFor = useMemo(() => {
     // Descendant attachment readers consult the binding themselves; invalidate their cached JSX.
     void attachmentScope;
-    const drawn = new Map<CommentView, ReactNode>();
-    let skip = unmounted;
-    for (const thread of chats) {
-      const comments = thread.comments.filter((comment) => !held(comment));
-      for (const comment of comments.slice(Math.min(skip, comments.length)))
-        drawn.set(
-          comment,
+    const cache = new Map<CommentView, ReactNode>();
+    return (thread: ThreadView, comment: CommentView) => {
+      let element = cache.get(comment);
+      if (element === undefined) {
+        element = (
           <CommentExchange
             readOnly={archived}
             key={turnKey(comment)}
@@ -225,38 +265,30 @@ function ChatContents({
             binding={discussion}
             ask={binding}
             asks={asks}
-            threadAsks={threadAsks.get(thread)}
+            commentAsks={asksByMessage.get(thread)?.get(comment.messageId) ?? EMPTY_ASKS}
+            hasSendFailures={failedMessages.has(turnKey(comment))}
             blocked={blocked || archived}
             allowEdit={false}
             title={title}
-          />,
+          />
         );
-      skip = Math.max(0, skip - comments.length);
-    }
-    return drawn;
+        cache.set(comment, element);
+      }
+      return element;
+    };
   }, [
-    chats,
-    held,
+    archived,
     discussion,
     binding,
     asks,
-    threadAsks,
+    asksByMessage,
+    failedMessages,
     blocked,
-    archived,
     title,
     attachmentScope,
-    unmounted,
   ]);
-  const { history, legacyDays, messageIds } = useMemo(() => {
-    // Called where the verified record will render, so it takes the same day heading.
-    const echoTurn = () =>
-      visibleEchoes.map((echo) => (
-        <Fragment key={echo.local}>
-          {dayHeading(echo.at)}
-          <MessageEchoTurn echo={echo} writer={discussion?.deviceId} />
-        </Fragment>
-      ));
-    const messageIds = [
+  const messageIds = useMemo(
+    () => [
       ...visibleEchoes.map((echo) => `echo:${echo.local}`),
       ...chats.flatMap((thread) => [
         ...thread.comments
@@ -275,7 +307,18 @@ function ChatContents({
           ? [conversationRecordKey('reply', record.writer, record.operationId)]
           : []),
       ]),
-    ];
+    ],
+    [visibleEchoes, chats, held, threadAsks, legacy],
+  );
+  const { history, legacyDays } = useMemo(() => {
+    // Called where the verified record will render, so it takes the same day heading.
+    const echoTurn = () =>
+      visibleEchoes.map((echo) => (
+        <Fragment key={echo.local}>
+          {dayHeading(echo.at)}
+          <MessageEchoTurn echo={echo} writer={discussion?.deviceId} />
+        </Fragment>
+      ));
     let previousDay: string | undefined;
     const dayHeading = (at: string | number) => {
       const date = new Date(Number(at));
@@ -285,13 +328,7 @@ function ChatContents({
       return (
         <p className="chat-day">
           <time dateTime={date.toISOString()}>
-            {day === today
-              ? text.chatToday
-              : date.toLocaleDateString(undefined, {
-                  month: 'short',
-                  day: 'numeric',
-                  year: 'numeric',
-                })}
+            {day === today ? text.chatToday : dayFormat.format(date)}
           </time>
         </p>
       );
@@ -317,7 +354,7 @@ function ChatContents({
             <Fragment key={turnKey(comment)}>
               {dayHeading(comment.at)}
               {saidOn?.(comment)}
-              {exchanges.get(comment)}
+              {exchangeFor(thread, comment)}
             </Fragment>
           ))}
           {thread === own && echoTurn()}
@@ -331,20 +368,12 @@ function ChatContents({
         </section>,
       );
     const legacyDays = legacy.map((record) => dayHeading(record.issuedAt));
-    return { history, legacyDays, messageIds };
-  }, [
-    chats,
-    own,
-    legacy,
-    visibleEchoes,
-    held,
-    discussion,
-    threadAsks,
-    exchanges,
-    today,
-    saidOn,
-    unmounted,
-  ]);
+    return { history, legacyDays };
+  }, [chats, own, legacy, visibleEchoes, held, discussion, exchangeFor, today, saidOn, unmounted]);
+  const earlier = useMemo(
+    () => (unmounted ? () => setTop(turns[Math.max(0, unmounted - CHAT_TURN_BATCH)]) : undefined),
+    [unmounted, turns],
+  );
   return (
     <ConversationPresentation value="chat">
       <ConversationWindow
@@ -357,9 +386,7 @@ function ChatContents({
         messageIds={messageIds}
         typing={slots}
         ownWriter={discussion?.deviceId}
-        earlier={
-          unmounted ? () => setTop(turns[Math.max(0, unmounted - CHAT_TURN_BATCH)]) : undefined
-        }
+        earlier={earlier}
         historyClassName="chat-messages"
         notice={
           <>
@@ -420,19 +447,23 @@ function ChatContents({
               )}
             </div>
           )}
-        <ChatReplySlots value={slots}>
-          {history}
-          {legacy.length > 0 && (
-            <AskPanel
-              readOnly={archived}
-              dayHeadings={legacyDays}
-              records={legacy}
-              binding={binding}
-              blocked={blocked}
-              inline
-            />
-          )}
-        </ChatReplySlots>
+        {(history.length > 0 || legacy.length > 0) && (
+          <ChatReplySlots value={slots}>
+            <div className="ask-panel" data-testid="ask-panel">
+              {history}
+              {legacy.length > 0 && (
+                <AskPanel
+                  readOnly={archived}
+                  dayHeadings={legacyDays}
+                  records={legacy}
+                  binding={binding}
+                  blocked={blocked}
+                  inline
+                />
+              )}
+            </div>
+          </ChatReplySlots>
+        )}
         {senderSends.map((send) => (
           <TerminalSendCard
             key={send.sendId}
