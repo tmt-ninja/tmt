@@ -31,10 +31,13 @@ the exact `toolchain` line of the named go.mod, which owns the version, on every
 
 The Go setup, `setup-tooling` and the direct Node.js setups in `ci.yml` first run
 [`fill-tool-cache`](../../../../.github/actions/fill-tool-cache/action.yml), which fetches the
-pinned release by digest within about 190 s, so the stock setup actions download nothing; their
-downloader can hang a step until the job limit (#8185). A version bump in a go.mod `toolchain`
-line or of the Node.js pin needs four new rows there (Linux and macOS, x64 and arm64), copied
-from `hashes.sha256` of the matching `actions/go-versions` or `actions/node-versions` release.
+pinned release by digest, so the stock setup actions download nothing; their downloader can hang
+a step until the job limit (#8185). A failing fetch ends within 210 s, or within 4 minutes while
+GitHub refuses a release download with 403 or 429 (#8554); `download.sh` beside
+[`fetch-pinned-archive`](../../../../.github/actions/fetch-pinned-archive/action.yml) owns these
+bounds. A version bump in a go.mod `toolchain` line or of the Node.js pin needs four new rows
+there (Linux and macOS, x64 and arm64), copied from `hashes.sha256` of the matching
+`actions/go-versions` or `actions/node-versions` release.
 `fill-tool-cache.test.ts` fails while a row is missing.
 
 ## Tooling workspace and component map

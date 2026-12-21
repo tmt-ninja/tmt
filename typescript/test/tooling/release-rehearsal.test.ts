@@ -85,6 +85,7 @@ describe('release rehearsal selection', () => {
     '.github/actions/setup-node-toolchain/action.yml',
     '.github/actions/fill-tool-cache/action.yml',
     '.github/actions/fetch-pinned-archive/action.yml',
+    '.github/actions/fetch-pinned-archive/download.sh',
     'scripts/build-native-artifact.sh',
     'scripts/run-native-verification.sh',
     'typescript/scripts/verify-native-notices.mjs',

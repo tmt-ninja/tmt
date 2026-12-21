@@ -361,6 +361,19 @@ describe('release gate parity inventory', () => {
     expect(() => checkReleaseParity(value, { read })).toThrow('release incidents: unmapped 8057');
   });
 
+  it('maps #8554 to the gates tool-cache fill and its injected-clock download cases', () => {
+    const value = manifest();
+    expect(value.incidents['8554'].release).toEqual({
+      workflow: 'native-release-bundle.yml',
+      job: 'gates',
+      step: 'uses:./.github/actions/setup-tooling',
+    });
+    expect(value.incidents['8554'].releaseOnly).toContain('pinned-archive.test.ts');
+    read('typescript/test/tooling/pinned-archive.test.ts');
+    delete value.incidents['8554'];
+    expect(() => checkReleaseParity(value, { read })).toThrow('release incidents: unmapped 8554');
+  });
+
   it('compiles the release-only upgrade adapter before merge (#7998)', () => {
     const value = manifest();
     expect(value.incidents['7998']).toEqual({

@@ -33,9 +33,8 @@ runs:
       with:
         path: ${{ inputs.path }}
         key: pinned-archive-${{ inputs.name }}-${{ inputs.sha256 }}
-    # Release-asset downloads have timed out for hours while githubstatus stayed green (#6212).
-    # Each attempt is cut at 60 s and no new attempt starts after 150 s, so a failing step ends
-    # within about 190 s (three attempts plus two 5 s delays).
+    # download.sh owns the retry bounds: 60 s per attempt and three retries, failing within 210 s,
+    # or within 4 minutes while GitHub refuses a release download with 403 or 429.
     - name: Download the pinned archive
       if: steps.cache.outputs.cache-hit != 'true'
       shell: bash
@@ -45,7 +44,7 @@ runs:
       run: |
         set -euo pipefail
         mkdir -p "$(dirname "$ARCHIVE")"
-        curl --fail --location --silent --show-error --connect-timeout 10 --max-time 60 --retry 3 --retry-all-errors --retry-delay 5 --retry-max-time 150 "$URL" --output "$ARCHIVE"
+        sh "$GITHUB_ACTION_PATH/download.sh" "$URL" "$ARCHIVE"
     - name: Check the pinned digest
       shell: bash
       env:
