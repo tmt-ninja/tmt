@@ -2,12 +2,15 @@ package cli
 
 import (
 	"crypto/rand"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
 )
 
 // Ported from typescript/test/native/api.test.ts: the public local extension
@@ -37,10 +40,17 @@ func (w *cliProcessWorld) api(operation string, input any, identity string) apiR
 // everyTable reads every user table's rows without the implementation.
 func (w *cliProcessWorld) everyTable() map[string][]map[string]any {
 	w.t.Helper()
-	tables := map[string][]map[string]any{}
-	for _, row := range w.rows("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name") {
+	db, err := sql.Open("sqlite", storagetest.ReadOnlyOracleDSN(w.database))
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	tableRows := storagetest.QueryRows(w.t, w.ctx, db, "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+	tables := make(map[string][]map[string]any, len(tableRows))
+	for _, row := range tableRows {
 		name := row["name"].(string)
-		tables[name] = w.rows(`SELECT * FROM "` + name + `"`)
+		tables[name] = storagetest.QueryRows(w.t, w.ctx, db, `SELECT * FROM "`+strings.ReplaceAll(name, `"`, `""`)+`"`)
 	}
 	return tables
 }
@@ -497,14 +507,17 @@ func TestAPICommandProcessOriginatorResults(t *testing.T) {
 		answer(send(outsider, recipients[0], "Other originator"), recipients[0], "Foreign final")
 		// Make submission order deterministic, including a late final on the oldest request.
 		now := time.Now().UnixMilli()
+		updates := make([]string, 0, len(ids)*2)
 		for i, id := range ids {
 			at := now - 1000 + int64(i)
 			if i == 0 {
 				at = now - 1000 + 11
 			}
-			w.mutate("UPDATE request_attempts SET response_submitted_at_ms = "+sqlInt(at)+" WHERE request_id = "+sqlText(id),
+			updates = append(updates,
+				"UPDATE request_attempts SET response_submitted_at_ms = "+sqlInt(at)+" WHERE request_id = "+sqlText(id),
 				"UPDATE request_responses SET submitted_at_ms = "+sqlInt(at)+" WHERE request_id = "+sqlText(id))
 		}
+		w.mutate(updates...)
 		w.jsonCommand("x", "ackall", "--identity", sender)
 		before := w.everyTable()
 		list := func(input map[string]any) apiReply {
