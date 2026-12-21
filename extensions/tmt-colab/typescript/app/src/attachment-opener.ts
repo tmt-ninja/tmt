@@ -124,7 +124,10 @@ export function useAttachmentOpener(
     automatic?: () => boolean | undefined,
     /** A message thumbnail may be read once more on its own; a click is never replayed. */
     quietRetry = false,
+    /** Called with the queued retry promise so pending deduplication spans the retry. */
+    onRetry?: (work: Promise<void>) => void,
   ) => {
+    let retrying = false;
     const work = tail.current.then(async () => {
       if (!downloads.current) return;
       const visible = automatic?.();
@@ -155,7 +158,10 @@ export function useAttachmentOpener(
         if (!quietRetry || !passing || retried.has(d.attachmentId)) failure(d.attachmentId, reason);
         else {
           retried.add(d.attachmentId);
-          void run(d, use, undefined, true);
+          retrying = true;
+          const retry = run(d, use, undefined, true);
+          if (onRetry) onRetry(retry.work);
+          else void retry.work;
         }
       };
       if (!active.binding || !selected || !current(active)) {
@@ -188,7 +194,7 @@ export function useAttachmentOpener(
       }
     });
     tail.current = work;
-    return work;
+    return { work, retried: () => retrying };
   };
   const preview = (d: attachment.AttachmentDescriptor, visible?: () => boolean) => {
     const held = cache.current;
@@ -208,7 +214,10 @@ export function useAttachmentOpener(
       return pending.work;
     }
     const request = { work: Promise.resolve(), visible };
-    const work = run(
+    const release = () => {
+      if (held.pending.get(d.attachmentId) === request) held.pending.delete(d.attachmentId);
+    };
+    const attempt = run(
       d,
       async (bytes, selected, active) => {
         const url = await rasterDataUrl(selected.mediaType, bytes);
@@ -231,7 +240,13 @@ export function useAttachmentOpener(
       },
       () => request.visible?.(),
       visible !== undefined,
-    ).finally(() => held.pending.delete(d.attachmentId));
+      (retry) => {
+        request.work = retry.finally(release);
+      },
+    );
+    const work = attempt.work.finally(() => {
+      if (!attempt.retried()) release();
+    });
     request.work = work;
     held.pending.set(d.attachmentId, request);
     return work;
@@ -258,7 +273,7 @@ export function useAttachmentOpener(
             new Blob([new Uint8Array(bytes)], { type: GENERIC_MEDIA_TYPE }),
             selected.filename,
           );
-      }),
+      }).work,
     hide: (id: string) => {
       cache.current.urls.delete(id);
       setState(({ shown, ...rest }) => {

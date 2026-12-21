@@ -60,6 +60,7 @@ function ChatContents({
   connectionPresentation,
   archived = false,
   observationUnavailable,
+  composerKey,
   initialEdit,
   activation,
   quickChatSend,
@@ -93,6 +94,8 @@ function ChatContents({
   connectionPresentation?: ComposerConnectionPresentation;
   archived?: boolean;
   observationUnavailable?: boolean;
+  /** Changes when the composer should remount for newly loaded drafts without remounting history. */
+  composerKey?: string;
   /** A draft kept for this composer; read once when it mounts. */
   initialEdit?: ComposerEdit;
   activation?: ComposerActivation;
@@ -377,6 +380,7 @@ function ChatContents({
         composer={
           <MessageEchoContext value={echoHost}>
             <AnnotationInput
+              key={composerKey}
               connectionPresentation={connectionPresentation}
               archived={archived}
               onBusy={onBusy}
