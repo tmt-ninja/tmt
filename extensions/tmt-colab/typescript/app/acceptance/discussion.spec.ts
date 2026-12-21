@@ -52,12 +52,12 @@ async function comments(page: Page) {
   if (await backToComments(page).isVisible()) await backToComments(page).click();
   // The rail's Comments action precedes verified threads after reload. Its count is absent until
   // that projection is ready; do not toggle before it and lose the action.
-  await expect(
-    page.locator('.tmt-side-rail').getByRole('button', { name: /^Comments \(\d+\)/ }),
-  ).toBeVisible();
-  const panel = commentsRegion(page);
-  if (!(await panel.isVisible())) await (await pageAction(page, 'Comments')).click();
-  await expect(panel).toBeVisible();
+  const rail = page.locator('.tmt-side-rail').getByRole('button', { name: /^Comments \(\d+\)/ });
+  await expect(rail).toBeVisible();
+  // A restored tab can be expanded before its thread list mounts. Toggling
+  // based on the list's visibility would close that tab (#8552).
+  if ((await rail.getAttribute('aria-expanded')) !== 'true') await rail.click();
+  await expect(commentsRegion(page)).toBeVisible();
 }
 
 test.afterEach(disposeActiveWorlds);
@@ -771,7 +771,13 @@ test('composer records plain annotations and replies without a recipient, then s
     await expect.poll(() => originalById.locator('.comment-body').textContent()).toBe(edited);
     const reply = thread.getByRole('combobox', { name: 'Message', exact: true });
     const plainReply = 'Plain reply without a recipient.\n  Retained bytes.  ';
+    // The thread owns a fresh composer after the edit. Check its directory
+    // result and exact multiline draft before sending the plain reply.
+    await expect(thread.locator('.annotation-hint[role="status"]')).toContainText(
+      text.messageAgentsUnavailable,
+    );
     await reply.fill(plainReply);
+    await expect.poll(() => composerText(reply)).toBe(plainReply);
     await thread
       .getByRole('button', { name: /^(?:Send(?: · to .+)?|Comment)$/, exact: true })
       .click();
@@ -879,6 +885,9 @@ test('composer records plain annotations and replies without a recipient, then s
       'reply for the original request',
     );
     await page.reload();
+    await expect(page.frameLocator('iframe').locator('#quote')).toHaveText(
+      'Frozen original quote.',
+    );
     await comments(page);
     await selectThread(page, threadId);
     const restored = page.locator(`[data-testid=comment-thread][data-thread-id="${threadId}"]`);

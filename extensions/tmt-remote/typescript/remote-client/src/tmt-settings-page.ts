@@ -315,10 +315,13 @@ export function tmtSettingsPage(shell: RemoteShell, source: SettingsSource = set
     // Reveal the active link in the strip without scrolling the page or moving focus.
     if (sections.scrollWidth > sections.clientWidth) {
       const active = tabs.find(({ id }) => id === section)!.link;
-      const strip = sections.getBoundingClientRect();
+      // The border clips the first pixel on reverse navigation. Measure the
+      // scrollport inside it and round fractional movement toward the hidden edge.
+      const left = sections.getBoundingClientRect().left + sections.clientLeft;
+      const right = left + sections.clientWidth;
       const box = active.getBoundingClientRect();
-      if (box.left < strip.left) sections.scrollLeft += box.left - strip.left;
-      else if (box.right > strip.right) sections.scrollLeft += box.right - strip.right;
+      if (box.left < left) sections.scrollLeft -= Math.ceil(left - box.left);
+      else if (box.right > right) sections.scrollLeft += Math.ceil(box.right - right);
     }
   };
   window.addEventListener('hashchange', paint, { signal: shell.signal });
