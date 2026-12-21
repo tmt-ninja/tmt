@@ -35,7 +35,7 @@ func hook(args []string, in io.Reader, out, diagnostics io.Writer) int {
 			_ = sys.KillChildGroup(os.Getpid())
 		})
 		defer func() {
-			if !time.Now().Before(deadline) || !timer.Stop() {
+			if !timer.Stop() {
 				<-done
 			}
 		}()

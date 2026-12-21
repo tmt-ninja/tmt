@@ -245,7 +245,7 @@ while IFS= read -r request; do
   printf '%s\n' "$request" >> "$SESSION_LOG"
   echo '{"room":{"id":"44444444-4444-4444-8444-444444444444","name":"squad-p"},"members":[]}'
 done`).BoardReader()
-	members, claim, failure := observeReminder(owner, f.config, &f.squad, f.settings, nil, staleLead)
+	members, claim, failure := observeReminder(owner, f.config, &f.squad, f.settings, nil, staleLead, nil)
 	if err := owner.CloseReader(); err != nil {
 		t.Fatal(err)
 	}
@@ -267,5 +267,127 @@ done`).BoardReader()
 	}
 	if _, err := os.Stat(observer.path); !os.IsNotExist(err) {
 		t.Fatalf("replacement room published cache: %v", err)
+	}
+}
+
+func TestReminderContextClosesCoreSessionBeforeCommittingClaim(t *testing.T) {
+	f := newStaleFixture(t)
+	f.writeConfig(t, "[squad.p.reminders]\nenabled = true\nstale_after = \"1m\"\n")
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(f.root, "xdg"))
+	t.Setenv("TMT_OPS_REMINDER_DEBUG", "1")
+
+	observer := BeginStaleness(f.config, &f.squad, f.settings)
+	cachePath := observer.path
+	observer.Record(staleMembers(), nil, &ProviderCache{document: Obj()}, staleNotes("Observed lead plan"), nil, nowMS()-125_000)
+
+	closedMarker := filepath.Join(f.root, "closed")
+	t.Setenv("CLOSED_MARKER", closedMarker)
+	core := fakeTMT(t, `[ "$*" = "api --session" ] || exit 1
+while IFS= read -r request; do
+  case "$request" in
+    *board.config*) printf '%s\n' '{"paths":{"global":"`+filepath.Join(f.root, "config.json")+`"}}' ;;
+    *rooms.roster*) printf '%s\n' '{"room":{"id":"`+f.squad.RoomID+`","name":"squad-p"},"members":[{"id":"`+staleLead+`","name":"Reminder Lead","lifetime":"saved","status":null,"metadata":{"squad.p.role":"lead"}}]}' ;;
+    *notes.read*) printf '%s\n' '{"identityId":"`+staleLead+`","content":"Observed lead plan"}' ;;
+    *requests.list*) printf '%s\n' '{"items":[],"more":false}' ;;
+    *) exit 2 ;;
+  esac
+done
+: > "$CLOSED_MARKER"`)
+	t.Setenv("TMT_EXECUTABLE", core.Executable())
+
+	const input = `{"version":1,"identityId":"` + staleLead + `"}`
+	const want = `{"summary":"Squad p: stale lead notes. Review notes/task/state."}`
+
+	// Advance the clock past the deadline as soon as the Core session closes,
+	// reproducing a CloseReader() shutdown that crosses the hook deadline.
+	origNow := reminderNow
+	t.Cleanup(func() { reminderNow = origNow })
+	deadline := time.Now().Add(5 * time.Second)
+	reminderNow = func() time.Time {
+		if _, err := os.Stat(closedMarker); err == nil {
+			return deadline.Add(time.Millisecond)
+		}
+		return deadline.Add(-time.Second)
+	}
+
+	var firstOut, firstDiag strings.Builder
+	firstStatus := ReminderContext(strings.NewReader(input), &firstOut, &firstDiag, deadline)
+	if firstStatus != 1 || firstOut.Len() != 0 {
+		t.Fatalf("expired close should fail without output: status=%d stdout=%q diag=%q",
+			firstStatus, firstOut.String(), firstDiag.String())
+	}
+	if Path(readStalenessCache(cachePath), "notes", "claimed") == true {
+		t.Fatalf("committed claim despite deadline expiring during CloseReader: diag=%q", firstDiag.String())
+	}
+	if !strings.Contains(firstDiag.String(), "gate=before-claim-deadline") {
+		t.Fatalf("expected before-claim-deadline trace, got %q", firstDiag.String())
+	}
+
+	// Next prompt with a live deadline claims and delivers the reminder once.
+	reminderNow = origNow
+	_ = os.Remove(closedMarker)
+	var secondOut, secondDiag strings.Builder
+	if status := ReminderContext(strings.NewReader(input), &secondOut, &secondDiag, time.Now().Add(5*time.Second)); status != 0 || secondOut.String() != want {
+		t.Fatalf("second call should deliver claimed reminder: status=%d stdout=%q diag=%q", status, secondOut.String(), secondDiag.String())
+	}
+	if Path(readStalenessCache(cachePath), "notes", "claimed") != true {
+		t.Fatalf("delivered reminder was not recorded as claimed")
+	}
+	if !strings.Contains(secondDiag.String(), "gate=summary-ready") {
+		t.Fatalf("expected summary-ready trace, got %q", secondDiag.String())
+	}
+
+	// Third prompt sees the committed claim and emits null.
+	var thirdOut, thirdDiag strings.Builder
+	if status := ReminderContext(strings.NewReader(input), &thirdOut, &thirdDiag, time.Now().Add(5*time.Second)); status != 0 || thirdOut.String() != `{"summary":null}` {
+		t.Fatalf("third call should be already claimed: status=%d stdout=%q", status, thirdOut.String())
+	}
+	if !strings.Contains(thirdDiag.String(), "claim=previously-claimed") {
+		t.Fatalf("expected previously-claimed trace, got %q", thirdDiag.String())
+	}
+}
+
+func TestReminderContextEmitsCommittedSummaryAfterDeadline(t *testing.T) {
+	f := newStaleFixture(t)
+	f.writeConfig(t, "[squad.p.reminders]\nenabled = true\nstale_after = \"1m\"\n")
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(f.root, "xdg"))
+	t.Setenv("TMT_OPS_REMINDER_DEBUG", "1")
+
+	observer := BeginStaleness(f.config, &f.squad, f.settings)
+	cachePath := observer.path
+	observer.Record(staleMembers(), nil, &ProviderCache{document: Obj()}, staleNotes("Observed lead plan"), nil, nowMS()-125_000)
+
+	core := fakeTMT(t, `[ "$*" = "api --session" ] || exit 1
+while IFS= read -r request; do
+  case "$request" in
+    *board.config*) printf '%s\n' '{"paths":{"global":"`+filepath.Join(f.root, "config.json")+`"}}' ;;
+    *rooms.roster*) printf '%s\n' '{"room":{"id":"`+f.squad.RoomID+`","name":"squad-p"},"members":[{"id":"`+staleLead+`","name":"Reminder Lead","lifetime":"saved","status":null,"metadata":{"squad.p.role":"lead"}}]}' ;;
+    *notes.read*) printf '%s\n' '{"identityId":"`+staleLead+`","content":"Observed lead plan"}' ;;
+    *requests.list*) printf '%s\n' '{"items":[],"more":false}' ;;
+    *) exit 2 ;;
+  esac
+done`)
+	t.Setenv("TMT_EXECUTABLE", core.Executable())
+
+	const input = `{"version":1,"identityId":"` + staleLead + `"}`
+	const want = `{"summary":"Squad p: stale lead notes. Review notes/task/state."}`
+
+	// Cross the deadline right after the claim is written to the cache file,
+	// before ReminderContext writes the summary to stdout.
+	origNow := reminderNow
+	t.Cleanup(func() { reminderNow = origNow })
+	deadline := time.Now().Add(5 * time.Second)
+	reminderNow = func() time.Time {
+		if Path(readStalenessCache(cachePath), "notes", "claimed") == true {
+			return deadline.Add(time.Millisecond)
+		}
+		return deadline.Add(-time.Second)
+	}
+
+	var out, diag strings.Builder
+	status := ReminderContext(strings.NewReader(input), &out, &diag, deadline)
+	if status != 0 || out.String() != want {
+		t.Fatalf("committed claim must reach stdout even if deadline ticks past after commit: status=%d stdout=%q diag=%q",
+			status, out.String(), diag.String())
 	}
 }

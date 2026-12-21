@@ -16,6 +16,10 @@ import (
 // The lead's stale-row reminder (reminder.rs, staleness/preflight.rs):
 // cached claims first, then one bounded observation that claims them.
 
+// reminderNow is the monotonic clock for reminder deadline checks; tests may
+// replace it to exercise exact boundary interleavings without sleeps.
+var reminderNow = time.Now
+
 // reminderTrace writes gate lines when TMT_OPS_REMINDER_DEBUG=1.
 type reminderTrace struct{ out io.Writer }
 
@@ -55,7 +59,7 @@ func reminderCandidates(directory, lead string, now uint64, deadline time.Time, 
 		return result
 	}
 	for _, entry := range entries[:min(len(entries), 128)] {
-		if !time.Now().Before(deadline) {
+		if !reminderNow().Before(deadline) {
 			trace.gate("cache-deadline", nil, "not-attempted")
 			break
 		}
@@ -92,7 +96,7 @@ func reminderCandidates(directory, lead string, now uint64, deadline time.Time, 
 			trace.gate("cache-file-scope", cacheAge, "not-attempted")
 			continue
 		}
-		if !time.Now().Before(deadline) {
+		if !reminderNow().Before(deadline) {
 			trace.gate("cache-deadline", cacheAge, "not-attempted")
 			break
 		}
@@ -145,7 +149,7 @@ func reminderCandidates(directory, lead string, now uint64, deadline time.Time, 
 }
 
 // observeReminder reads the roster, notes and room window and claims.
-func observeReminder(core *Core, configPath string, squad *Squad, settings Reminders, providers []*Provider, lead string) ([]*Member, *StaleReminder, *SquadError) {
+func observeReminder(core *Core, configPath string, squad *Squad, settings Reminders, providers []*Provider, lead string, beforeClaim func() bool) ([]*Member, *StaleReminder, *SquadError) {
 	observer := BeginStaleness(configPath, squad, settings)
 	defer observer.Close()
 	if !observer.Active() {
@@ -170,7 +174,7 @@ func observeReminder(core *Core, configPath string, squad *Squad, settings Remin
 		}
 	}
 	room, _ := RoomWindow(core, squad)
-	_, reminder := observer.RecordForReminder(members, providers, cached, notes, room, nowMS(), lead)
+	_, reminder := observer.recordForReminder(members, providers, cached, notes, room, nowMS(), lead, beforeClaim)
 	return members, reminder, nil
 }
 
@@ -193,8 +197,9 @@ func ReminderContext(in io.Reader, out, diagnostics io.Writer, deadline time.Tim
 		summary = line
 	}
 	// A timed-out Core read can return before the group signal arrives.
-	// An expired hook must not publish a successful empty answer.
-	if !time.Now().Before(deadline) {
+	// An expired hook must not publish a successful empty answer, but a
+	// summary whose claim was already committed must still be emitted.
+	if summary == nil && !reminderNow().Before(deadline) {
 		return 1
 	}
 	if _, err := io.WriteString(out, Encode(Obj("summary", summary))); err != nil {
@@ -208,7 +213,7 @@ func ReminderContext(in io.Reader, out, diagnostics io.Writer, deadline time.Tim
 // or the budget runs out. Every claimed item is named in the line.
 func reminderSummary(lead string, deadline time.Time, trace reminderTrace) string {
 	candidates := reminderCandidates(cacheDirectory("staleness"), lead, nowMS(), deadline, trace)
-	if !time.Now().Before(deadline) {
+	if !reminderNow().Before(deadline) {
 		trace.gate("after-cache-deadline", nil, "not-attempted")
 		return ""
 	}
@@ -239,7 +244,7 @@ func reminderSummary(lead string, deadline time.Time, trace reminderTrace) strin
 	for i := range candidates {
 		candidate := &candidates[i]
 		age := &candidate.cacheAgeMS
-		if !time.Now().Before(deadline) {
+		if !reminderNow().Before(deadline) {
 			trace.gate("candidate-deadline", age, "not-attempted")
 			return ""
 		}
@@ -263,17 +268,31 @@ func reminderSummary(lead string, deadline time.Time, trace reminderTrace) strin
 			return ""
 		}
 		trace.gate("observation-start", age, "not-attempted")
-		members, claim, err := observeReminder(bounded, config.Path(), squad, settings, providers, lead)
+		aborted := false
+		// Close and reap the shared Core session before publishing a claim so
+		// shutdown latency cannot push a committed claim past the deadline.
+		beforeClaim := func() bool {
+			if err := bounded.CloseReader(); err != nil {
+				trace.gate("before-claim-close", age, "not-attempted")
+				aborted = true
+				return false
+			}
+			if !reminderNow().Before(deadline) {
+				trace.gate("before-claim-deadline", age, "not-attempted")
+				aborted = true
+				return false
+			}
+			return true
+		}
+		members, claim, err := observeReminder(bounded, config.Path(), squad, settings, providers, lead, beforeClaim)
 		if err != nil {
 			trace.gate("observation", age, "unknown")
 			return ""
 		}
+		if aborted {
+			return ""
+		}
 		if claim != nil {
-			// Never truncate a line after committing its claims.
-			if !time.Now().Before(deadline) {
-				trace.gate("after-claim-deadline", age, "committed")
-				return ""
-			}
 			trace.gate("summary-ready", age, "committed")
 			return reminderLine(squad.Name, claim, members)
 		}
