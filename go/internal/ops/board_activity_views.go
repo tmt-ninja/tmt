@@ -82,21 +82,17 @@ func (a *boardApp) paintRankings(b *tui.Buffer, body, footer tui.Rect, u liveUsa
 			lines = append(lines, tui.StyledLine(" "+empty, a.role(clistyle.RoleMuted)))
 		}
 	}
-	add := func(index int, name string, tokens uint64) {
-		value := liveCompact(tokens)
-		if len(u.rows) == 0 {
-			value = "—"
-		}
+	add := func(index int, name, value string) {
 		label := fmt.Sprintf(" %d. %s", index+1, singleLine(name))
 		lines = append(lines, tui.StyledLine(fit(label, max(0, int(area.Width)-9))+clistyle.Fit(value, 8, clistyle.AlignRight, clistyle.TruncateEnd), a.role(clistyle.RoleText)))
 	}
 	group("Providers", len(u.providers))
 	for i, p := range u.providers {
-		add(i, p.label(), p.tokens)
+		add(i, p.label(), u.providerAmount(p))
 	}
 	group("Agents", len(u.leaders))
 	for i, id := range u.leaders {
-		add(i, a.snapshot().Roster.Members[id].Name, u.rows[id].tokens)
+		add(i, a.snapshot().Roster.Members[id].Name, rankedAmount(u.rows[id].tokens, u.rows[id].partial))
 	}
 	a.rankings.Update(area, len(lines), nil)
 	for _, line := range lines[a.rankings.Offset():] {

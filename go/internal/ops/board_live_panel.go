@@ -27,6 +27,26 @@ func paintBurnBar(b *tui.Buffer, x, y, width uint16, n, peak uint64, hue, dim tu
 	b.SetString(x+uint16(used), y, strings.Repeat("╌", int(width)-used), dim)
 }
 
+// Partial coverage proves a lower bound, but cannot establish zero usage.
+func (u liveUsage) providerMeasured(g *liveProvider) bool {
+	return len(u.rows) > 0 && (!u.partial || g.tokens > 0)
+}
+
+func (u liveUsage) providerAmount(g *liveProvider) string {
+	if !u.providerMeasured(g) {
+		return "—"
+	}
+	return rankedAmount(g.tokens, u.partial)
+}
+
+func rankedAmount(tokens uint64, partial bool) string {
+	label := liveCompact(tokens)
+	if partial {
+		return "~" + label
+	}
+	return label
+}
+
 func (g *liveProvider) label() string {
 	if g.limit != nil {
 		return g.limit.provider.label()
@@ -100,14 +120,7 @@ func (a *boardApp) paintProviderPanel(b *tui.Buffer, r tui.Rect, u liveUsage, fi
 		b.SetString(x, row, fit(title, int(name)-1), hue)
 		paintBurnBar(b, start, row, tok-start, g.tokens, u.providers[0].tokens, a.ageInk(hue, g.latest), dim)
 		a.addSweep(b, tui.NewRect(start, row, tok-start, 1), g.burn)
-		amount := "—"
-		if len(u.rows) > 0 && (!u.partial || g.tokens > 0) {
-			amount = liveCompact(g.tokens)
-			if u.partial {
-				amount = "~" + amount
-			}
-		}
-		b.SetString(tok, row, fmt.Sprintf("%9s", amount), hue)
+		b.SetString(tok, row, fmt.Sprintf("%9s", u.providerAmount(g)), hue)
 		if share > 0 && u.total > 0 {
 			b.SetString(tok+9, row, fmt.Sprintf("%8.1f%%", 100*float64(g.tokens)/float64(u.total)), hue)
 		}
@@ -217,10 +230,7 @@ func (a *boardApp) paintAgentPanel(b *tui.Buffer, r tui.Rect, u liveUsage, first
 		reading := u.rows[id]
 		paintBurnBar(b, left, row, tok-left, reading.tokens, u.peak, a.ageInk(hue, u.latest[id]), a.role(clistyle.RoleDim))
 		a.addSweep(b, tui.NewRect(left, row, tok-left, 1), a.burnTime(id))
-		label := liveCompact(reading.tokens)
-		if reading.partial {
-			label = "~" + label
-		}
+		label := rankedAmount(reading.tokens, reading.partial)
 		b.SetString(tok, row, fmt.Sprintf("%10s", label), hue)
 		if share > 0 {
 			b.SetString(tok+10, row, fmt.Sprintf("%7.1f%%", 100*float64(reading.tokens)/float64(u.total)), hue)

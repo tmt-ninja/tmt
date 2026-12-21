@@ -83,7 +83,7 @@ func (a *boardApp) rankingsDocument(u liveUsage) *Object {
 	providers, agents := []any{}, []any{}
 	for _, p := range u.providers {
 		var tokens any
-		if len(u.rows) > 0 {
+		if u.providerMeasured(p) {
 			tokens = Num(p.tokens)
 		}
 		providers = append(providers, Obj("id", p.id, "name", singleLine(p.label()), "tokens", tokens))

@@ -68,7 +68,11 @@ func TestRankingsPanelOrder(t *testing.T) {
 		t.Fatal(Encode(doc))
 	}
 	for i, p := range u.providers {
-		if Path(providers[i], "name") != p.label() || Path(providers[i], "tokens") != Num(p.tokens) {
+		var expected any = Num(p.tokens)
+		if u.partial && p.tokens == 0 {
+			expected = nil
+		}
+		if Path(providers[i], "name") != p.label() || Path(providers[i], "tokens") != expected {
 			t.Fatal(Encode(doc))
 		}
 	}
@@ -77,4 +81,24 @@ func TestRankingsPanelOrder(t *testing.T) {
 			t.Fatal(Encode(doc))
 		}
 	}
+}
+
+func TestRankingsPartialCoverage(t *testing.T) {
+	a := liveScene(t, "live-activity", boardLooks()[0].look)
+	provider := &liveProvider{id: "claude"}
+	u := liveUsage{rows: map[string]rateReading{sceneMember: {}}, providers: []*liveProvider{provider}, partial: true, expected: 2}
+	check := func(label string, tokens any) {
+		t.Helper()
+		rows, _ := Arr(a.rankingsDocument(u).Get("providers"))
+		if got := u.providerAmount(provider); got != label || len(rows) != 1 || !rows[0].(*Object).Has("tokens") || Path(rows[0], "tokens") != tokens {
+			t.Fatal(got, Encode(rows))
+		}
+	}
+	check("—", nil)
+	provider.tokens = 10
+	check("~10", Num(10))
+	provider.tokens = 0
+	u.partial = false
+	u.expected = 1
+	check("0", Num(0))
 }
