@@ -100,6 +100,28 @@ and never restart Docker Desktop.
   never remove by hand, with `--force`, or by deleting the branch. Only after it
   succeeds, remove that worktree's images (`docker image rm "<purpose>:$worktree"`).
 
+On the shared Mac, use [dev-cleanup.py](../../../../scripts/dev-cleanup.py)
+for disposable files outside worktrees. Run `python3 scripts/dev-cleanup.py new <seat> scratch`
+(or `evidence`) and keep the printed path. After merge and verified process cleanup,
+run `python3 scripts/dev-cleanup.py release <seat> <path>` only for your own
+finished directory. Keep durable evidence on GitHub. Released scratch waits at
+least 48 hours and evidence 72 hours, including time since the last write.
+Legacy paths and worktrees stay outside this sweep.
+
+After merge, check existing Ops jobs and register once. Ops delivers the
+instruction to the seat. The first local day is preview only for review.
+Later daily runs apply the guards automatically.
+
+```sh
+tmt ops sq cron add tmt-infra infra-codex --at 04:30 --priority low --identity infra-codex \
+  'Execute python3 scripts/dev-cleanup.py daily --apply from reviewed main now. Retain the JSONL manifest as evidence. Send the first preview to Infra for review and report errors or holds.'
+```
+
+The default sweep only reports. The Go build cache is disposable because Go
+rebuilds missing entries. Above 40 GB allocated, trim oldest mtime first, only
+after 24 hours untouched and with no Go build, test or vet running. Leave the
+cache above the soft cap when safe candidates run out. Never wipe it.
+
 ## Run the workspace CLI
 
 Build the shipped flavor by name into a task-owned directory. It uses the same
@@ -110,7 +132,7 @@ data paths as the installed CLI, so use a private HOME and `TMT_HOME` for tests.
   set -eu
   build_dir=$(mktemp -d)
   trap 'rm -rf -- "$build_dir"' EXIT
-  (cd go && go build -tags nativecompat -o "$build_dir/tmt" ./cmd/tmt)
+  (cd go && go build -trimpath -tags nativecompat -o "$build_dir/tmt" ./cmd/tmt)
   mkdir "$build_dir/home"
   HOME="$build_dir/home" TMT_HOME="$build_dir/state" "$build_dir/tmt" --version
 )
@@ -124,18 +146,20 @@ Interfaces: [extension API](../../../../contracts/extension-api.md) and
 
 ## Go checks
 
-Run from `go/`. Follow [host tmux safety](../../../../AGENTS.md#host-tmux-safety)
+Run from `go/`. Use `-trimpath` for local Go checks so unchanged packages
+share compiler output across worktrees. Keep tags, cgo and instrumentation
+as required. Do not set user-wide `GOFLAGS`. Follow [host tmux safety](../../../../AGENTS.md#host-tmux-safety)
 even with the caller variables removed. Use the shared `go/test/tmuxtest` harness
 for a private `-S` socket and verify it differs from the host default before
 any server command.
 
 ```bash
-env -u TMUX -u TMUX_PANE go build ./...
-env -u TMUX -u TMUX_PANE go vet ./...
-env -u TMUX -u TMUX_PANE go test ./...
-env -u TMUX -u TMUX_PANE go build -tags nativecompat ./...
-env -u TMUX -u TMUX_PANE go vet -tags nativecompat ./...
-env -u TMUX -u TMUX_PANE go test -tags nativecompat ./...
+env -u TMUX -u TMUX_PANE go build -trimpath ./...
+env -u TMUX -u TMUX_PANE go vet -trimpath ./...
+env -u TMUX -u TMUX_PANE go test -trimpath ./...
+env -u TMUX -u TMUX_PANE go build -trimpath -tags nativecompat ./...
+env -u TMUX -u TMUX_PANE go vet -trimpath -tags nativecompat ./...
+env -u TMUX -u TMUX_PANE go test -trimpath -tags nativecompat ./...
 ```
 
 Run hosted checks for cases requiring private tmux or native-process fixtures
@@ -145,7 +169,7 @@ required gates and supplemental runs. Format changed Go code with `gofmt`.
 
 ### Architecture guard
 
-Run `env -u TMUX -u TMUX_PANE go test ./internal/archtest` from `go/`.
+Run `env -u TMUX -u TMUX_PANE go test -trimpath ./internal/archtest` from `go/`.
 These tests enforce import, effect and test execution boundaries.
 Exercise positive and negative fixtures
 when editing a guard and restore the checkout exactly.

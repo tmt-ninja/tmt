@@ -44,7 +44,7 @@ flags="-X github.com/tmt-ninja/tmt/go/internal/cli.Version=$version"
 if [ -n "$rehearsal_seed" ]; then
   # An absolute path, because the key tool runs from go/.
   case "$rehearsal_seed" in /*) ;; *) rehearsal_seed=$PWD/$rehearsal_seed ;; esac
-  public=$(cd "$repo/go" && go run ./test/rehearsalkey "$rehearsal_seed")
+  public=$(cd "$repo/go" && go run -trimpath ./test/rehearsalkey "$rehearsal_seed")
   tags=nativecompat,releaserehearsal
   flags="$flags -X github.com/tmt-ninja/tmt/go/internal/adapters/release.rehearsalIndexKey=$public"
   # Fixtures read --version as the version; refusals still say "(rehearsal build)".

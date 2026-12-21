@@ -4912,6 +4912,27 @@ describe('required CI gate', () => {
     expect(report).toContain('issues: write');
   });
 
+  it('keeps trimpath across workflows and native version overrides', () => {
+    for (const [name, overrides] of [
+      ['ci', 2],
+      ['go', 1],
+      ['remote-pairing', 0],
+    ] as const) {
+      const workflow = readFileSync(
+        new URL(`../../../.github/workflows/${name}.yml`, import.meta.url),
+        'utf8'
+      );
+      expect(workflow).toMatch(/^env:\n  GOFLAGS: -trimpath$/m);
+      const assignments = workflow.match(/GOFLAGS=[^\n]+/g) ?? [];
+      expect(assignments).toHaveLength(overrides);
+      for (const assignment of assignments) {
+        expect(assignment).toContain(
+          '-trimpath -ldflags=-X=github.com/tmt-ninja/tmt/go/internal/cli.Version='
+        );
+      }
+    }
+  });
+
   it('shares the Go test cache but permits only the main push race job to save it', () => {
     const ci = readFileSync(new URL('../../../.github/workflows/ci.yml', import.meta.url), 'utf8');
     const go = readFileSync(new URL('../../../.github/workflows/go.yml', import.meta.url), 'utf8');
@@ -4919,7 +4940,7 @@ describe('required CI gate', () => {
       const restore = workflow.split(' - &go-cache-restore\n')[1]!.split('\n      - ')[0]!;
       expect(restore).toContain('uses: actions/cache/restore@v4');
       expect(restore).toContain(
-        "key: go-ci-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go/go.mod', 'go/go.sum') }}"
+        "key: go-ci-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go/go.mod', 'go/go.sum') }}"
       );
       expect(restore).not.toContain('restore-keys');
       expect(workflow).toContain('      - *go-cache-restore');
@@ -4941,7 +4962,7 @@ describe('required CI gate', () => {
     expect(go).not.toContain(key);
   });
 
-  it('shares trimpath packages only between native Linux x64 builds and saves only on main push', () => {
+  it('shares the native cache only between Linux x64 builds and saves only on main push', () => {
     const ci = readFileSync(new URL('../../../.github/workflows/ci.yml', import.meta.url), 'utf8');
     const job = (id: string) => ci.split(`\n  ${id}:\n`)[1]!.split(/\n  [\w-]+:\n/)[0]!;
     const producer = job('native-process-build');

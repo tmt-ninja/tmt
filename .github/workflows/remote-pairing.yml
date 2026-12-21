@@ -29,6 +29,8 @@ on:
       - 'typescript/pnpm-workspace.yaml'
       - 'typescript/pnpm-lock.yaml'
   workflow_dispatch:
+env:
+  GOFLAGS: -trimpath
 permissions:
   contents: read
 concurrency:
