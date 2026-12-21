@@ -4,7 +4,6 @@ package cli
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -93,8 +92,8 @@ func freshCodexArgv(t *testing.T, server *tmuxtest.Server, pane, private, execut
 	}
 	record := filepath.Join(private, "argv")
 	fake := filepath.Join(private, "codex")
-	if err := os.WriteFile(fake, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > "+shellWord(record)+".partial\nmv "+
-		shellWord(record)+".partial "+shellWord(record)+"\nexec sleep 30\n"), 0o700); err != nil {
+	// The fake records its argv and exits, so the launch ends on its own.
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > "+shellWord(record)+"\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	// No provider setup: the invocation override then carries every observer,
@@ -103,20 +102,26 @@ func freshCodexArgv(t *testing.T, server *tmuxtest.Server, pane, private, execut
 	args := append(append([]string{fake}, extra...), "/h/recipient.mjs", "/b/tmt", "/r/log", "-", "codex", "-")
 	launch := "exec env " + strings.Join(shellWords(env), " ") + " " + shellWord(tmt) + " run codex-recipient " +
 		strings.Join(shellWords(args), " ") + " >" + shellWord(filepath.Join(private, "launch.log")) + " 2>&1"
+	// While tmt run lives it keeps writing under private (exit records, a
+	// usage worker every few seconds), so the row returns only after it ended.
+	// The dead pane stays for the next row's respawn.
+	server.Run("set-option", "-w", "-t", pane, "remain-on-exit", "on")
 	server.Run("respawn-pane", "-k", "-t", pane, launch)
-	// Bounded readiness: the fake renames its record into place once written.
-	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(50 * time.Millisecond) {
-		argv, err := os.ReadFile(record)
-		if err == nil {
-			return strings.ReplaceAll(strings.ReplaceAll(string(argv), target, "<target>"), private, "<private>")
-		} else if !errors.Is(err, os.ErrNotExist) {
-			t.Fatal(err)
-		}
+	dead := func() bool {
+		return strings.TrimSpace(server.Run("display-message", "-p", "-t", pane, "#{pane_dead}")) == "1"
+	}
+	for deadline := time.Now().Add(20 * time.Second); !dead(); time.Sleep(50 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			log, _ := os.ReadFile(filepath.Join(private, "launch.log"))
-			t.Fatalf("launch never reached the provider: %s", log)
+			t.Fatalf("launch never ended: %s", log)
 		}
 	}
+	argv, err := os.ReadFile(record)
+	if err != nil {
+		log, _ := os.ReadFile(filepath.Join(private, "launch.log"))
+		t.Fatalf("launch never reached the provider: %v: %s", err, log)
+	}
+	return strings.ReplaceAll(strings.ReplaceAll(string(argv), target, "<target>"), private, "<private>")
 }
 
 func shellWord(value string) string { return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'" }
