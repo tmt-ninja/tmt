@@ -499,6 +499,7 @@ IDs are never reused. A removed case leaves a gap.
   1. Make a block page. Stop Colab, run `tmt colab settings page-store dry-run`, then
      `tmt colab settings page-store on`. Check that both report the same hash and start Colab.
   2. Open it on two devices and type in the same paragraph at the same time, once with Chinese input.
+     On each device, also jump back and forth between two places a few words apart while typing.
   3. Stop Colab while one device types on, and start it again.
   4. Make another block page. Stop Colab, run `tmt colab settings page-store off`, start Colab and open both pages.
 - **Expected:** Each device shows the other's letters within a second. No letter is lost, doubled or
