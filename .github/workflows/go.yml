@@ -68,6 +68,7 @@ defaults:
 # unchanged. One exact-name list drives both -skip and -run, and the guard
 # fails if any name no longer matches a test.
 env:
+  GOFLAGS: -trimpath
   WORKSPACE_BUDGET_TESTS: '^(TestWorkspaceCapturesAnUnchanged32PaneWorkspaceWithOneTopologyReadAndNoRecoveryRewrite|TestWorkspaceRestoreLayoutOnTheLiveEncodingWithEachPanesGeometryAndCwd|TestWorkspaceRestoreAddsTheSavedWindowsToTheFreshDefaultSessionAfterItsOwnWindowThenRecognisesTheRepeat|TestWorkspaceRestoreBesideASessionInUseLeavesItUntouchedAndRestoresTwoMissingSessionsSharingOneSinglePaneWindow|TestWorkspaceRestoreRetainsTheBootstrapAndLeavesExistingPanesUntouched|TestWorkspaceNamedSelectionPreservesNamedBytesAcrossCaptureRefusesChangedLatestBeforeEffectsAndRestoresFrozenInputAfterReplacement|TestWorkspaceRestoreStartsAFreshServerOutsideTmuxAndRestoresGeometryCwdLinksSelectionAndZoomWithoutRevival|TestWorkspaceRestoreKeepsAnUnprovenBootstrapWithItsNativeReason|TestWorkspaceRestoreNeverTakesALiveOrUnprovenSocketAsStale|TestWorkspaceRestoreStartsExactResumeAndLiteralBoardArgvLeavesMissingStaleChangedIdentitiesAsShellsAndSkipsExistingSessionsOnRerun|TestWorkspaceCaptureRetainsThePreCrashGenerationAfterRestartAndRestoresThatProtectedLayoutByDefault|TestWorkspaceCapturePreviewsCurrentDurableResumeStateWithoutChangingLayoutSnapshotOrIdentityData|TestWorkspaceCaptureUnicodeTopologyUnderCAndPreservesRecoveryStateOnMultilineRefusal|TestWorkspaceCaptureLinkedLayoutsAndExactIdentitiesThenReflectsCommittedUnbind|TestWorkspaceCaptureKeepsBytesWhileDisabledAndCapturesEventsEvenWithIntervalZero|TestWorkspaceCaptureRecordsArbitraryForegroundExtensionsWithLiteralArgsAndExcludesAnEndedOwner|TestWorkspaceCaptureClearsTheExactExternalMarkerAfterFailedExecAndPreservesTheBoundIdentity|TestWorkspaceRefreshCapturesAManualLayoutEditOnlyAfterTheConfiguredIntervalWithZeroRetainingEventOnlyMode|TestWorkspaceRefreshDoesNotTrustInheritedPaneCoordinatesFromAProcessOutsideItsNativeAncestry|TestWorkspaceRestoreRefusesStartupAfterItsCreatedShellIsReplacedAndPreservesThatLiveProcess|TestWorkspaceCaptureRefusesAValueThatBreaksTheRawTopologyRow|TestWorkspaceRestoreWaitsForARestoredPaneDirectoryAndRefusesOneThatNeverSettles|TestWorkspaceCaptureAdmittedLaunchResumeAndProviderHookObservations|TestWorkspaceBuiltinRevivesPrivateSavedMember|TestRunRefreshesBoundWorkspaceBeforeForeground)$'
   WORKSPACE_BUDGET_COUNT: '25'
   WORKSPACE_BUDGET_PACKAGES: ./internal/adapters/workspace ./internal/cli
@@ -106,7 +107,7 @@ jobs:
           path: |
             ~/go/pkg/mod
             ~/.cache/go-build
-          key: go-ci-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go/go.mod', 'go/go.sum') }}
+          key: go-ci-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go/go.mod', 'go/go.sum') }}
       - name: check
         if: runner.os == 'Linux'
         run: |
@@ -275,7 +276,7 @@ jobs:
           pattern: go-race-*
           path: ${{ runner.temp }}/go-race
       - name: Pin the nativecompat CLI version
-        run: echo "GOFLAGS=-ldflags=-X=github.com/tmt-ninja/tmt/go/internal/cli.Version=$(cat VERSION)" >> "$GITHUB_ENV"
+        run: echo "GOFLAGS=-trimpath -ldflags=-X=github.com/tmt-ninja/tmt/go/internal/cli.Version=$(cat VERSION)" >> "$GITHUB_ENV"
       - name: Run nativecompat skips and tag-only tests
         run: |
           env -u TMUX -u TMUX_PANE python3 scripts/race-shards.py nativecompat \

@@ -62,5 +62,5 @@ expected output from the implementation under test.
 ## Architecture guard
 
 `go/internal/archtest` checks imports, effect ownership, subprocess fixtures and
-other source boundaries. Run it from `go/` with `go test ./internal/archtest`.
+other source boundaries. Run it from `go/` with `go test -trimpath ./internal/archtest`.
 Review behavior and effects separately.

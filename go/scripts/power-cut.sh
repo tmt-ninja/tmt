@@ -48,7 +48,7 @@ finish() {
 }
 trap finish EXIT
 
-CGO_ENABLED=0 go test -c -tags powercut -o "$work/page.test" ./internal/adapters/colab/page
+CGO_ENABLED=0 go test -trimpath -c -tags powercut -o "$work/page.test" ./internal/adapters/colab/page
 mkdir "$work/mount" "$work/home" "$work/tmp"
 truncate -s 32M "$work/data.img"
 truncate -s 2G "$work/log.img"

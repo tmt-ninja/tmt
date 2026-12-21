@@ -33,7 +33,7 @@ ORDINARY_CLI_SHARDS = tuple(f"ordinary-cli-{index}" for index in range(4))
 ORDINARY_REST_SHARDS = ("ordinary-rest-0", "ordinary-rest-1")
 ORDINARY_SHARDS = (*ORDINARY_CLI_SHARDS, *ORDINARY_REST_SHARDS)
 TEST_FUNCTION = re.compile(r"^func (?:Test|Fuzz|Example)\w*\(", re.M)
-GO_TEST = ["go", "test", "-json"]
+GO_TEST = ["go", "test", "-trimpath", "-json"]
 GO_RACE = [*GO_TEST, "-race"]
 GO_NATIVE_RACE = [*GO_RACE, "-tags", "nativecompat"]
 TERMINAL = {"pass", "skip", "fail"}
@@ -322,7 +322,7 @@ def run(shard, output):
         excluded = {f"{module}/{package}" for package in PACKAGE_SHARDS}
         with tempfile.TemporaryDirectory(prefix="go-race-cli-") as tmp:
             start = time.monotonic()
-            subprocess.run(["go", "test", "-race", "-c", "-o", str(Path(tmp) / "cli.test"), f"./{CLI}"], check=True)
+            subprocess.run(["go", "test", "-trimpath", "-race", "-c", "-o", str(Path(tmp) / "cli.test"), f"./{CLI}"], check=True)
             report(f"Race remainder CLI test compile for independent inventory: {time.monotonic() - start:.2f}s.")
         start = time.monotonic()
         inventory = list_tests(sorted(packages))

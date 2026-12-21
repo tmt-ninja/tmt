@@ -13,6 +13,7 @@ on:
   workflow_dispatch:
 
 env:
+  GOFLAGS: -trimpath
   CARGO_PROFILE_DEV_DEBUG: 0
   CARGO_INCREMENTAL: 0
   # A throttled Actions cache restore (#5708) falls back to a miss after 2 minutes,
@@ -613,8 +614,8 @@ jobs:
         uses: ./.github/actions/setup-go-toolchain
         with:
           go-mod: go/go.mod
-      # The process and runtime builds use -trimpath. The race/test cache
-      # cannot supply their compiled packages, even on an exact hit.
+      # Keep the native process and runtime cache separate from the race/test
+      # cache. Its writer and consumers run only on Linux x64.
       - &go-native-cache-restore
         name: Restore Go modules and trimpath build cache
         id: go-native-cache
@@ -1001,7 +1002,7 @@ jobs:
           path: |
             ~/go/pkg/mod
             ~/.cache/go-build
-          key: go-ci-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go/go.mod', 'go/go.sum') }}
+          key: go-ci-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go/go.mod', 'go/go.sum') }}
       - name: Format, vet every flavour and build
         run: |
           test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
@@ -1105,7 +1106,7 @@ jobs:
           # Tags stay explicit (ORDINARY_TAGS): tests' own go builds inherit
           # GOFLAGS.
           version=$(cat go/VERSION)
-          printf 'ORDINARY_TAGS=nativecompat\nGOFLAGS=-ldflags=-X=github.com/tmt-ninja/tmt/go/internal/cli.Version=%s\n' "$version" >> "$GITHUB_ENV"
+          printf 'ORDINARY_TAGS=nativecompat\nGOFLAGS=-trimpath -ldflags=-X=github.com/tmt-ninja/tmt/go/internal/cli.Version=%s\n' "$version" >> "$GITHUB_ENV"
       - name: Fetch the released Colab checksum manifest
         if: &released-colab matrix.flavour == 'nativecompat' && startsWith(matrix.shard, 'ordinary-rest-')
         uses: ./.github/actions/fetch-pinned-archive
@@ -1190,7 +1191,7 @@ jobs:
       - name: Check shipped concurrency
         if: ${{ !contains(needs.changes.outputs.reused, '|go-race-nativecompat|') }}
         run: |
-          export GOFLAGS="-ldflags=-X=github.com/tmt-ninja/tmt/go/internal/cli.Version=$(cat VERSION)"
+          export GOFLAGS="-trimpath -ldflags=-X=github.com/tmt-ninja/tmt/go/internal/cli.Version=$(cat VERSION)"
           env -u TMUX -u TMUX_PANE ORDINARY_TAGS=nativecompat python3 scripts/race-shards.py concurrent "$RUNNER_TEMP/race-nativecompat.json"
       # This job compiles with cgo and -race; the test shards use neither. Compile what they need
       # without linking or running it, so the one saved cache serves them too (#7096).

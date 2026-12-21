@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
@@ -30,9 +31,22 @@ var compilerEnv = os.Environ() // Captured before TestMain replaces the runtime 
 // FixtureBuild builds a test executable with the original Go toolchain and
 // caches. Its callers launch the built binary with a separate guarded env.
 func FixtureBuild(ctx context.Context, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, "go", append([]string{"build"}, args...)...)
+	cmd := exec.CommandContext(ctx, "go", append([]string{"build", "-trimpath"}, args...)...)
 	cmd.Env = FixtureCompilerEnvironment()
 	return cmd
+}
+
+// RunFixtureBuild retains the archive fixture's process bounds. A trimmed
+// test binary need not embed GOROOT, so resolve Go just as FixtureBuild does.
+func RunFixtureBuild(ctx context.Context, dir string, args ...string) (ports.Bounded, error) {
+	cmd := FixtureBuild(ctx, args...)
+	if cmd.Err != nil {
+		return ports.Bounded{}, cmd.Err
+	}
+	return (process.Runner{}).Run(ctx, ports.ProcessSpec{
+		Path: cmd.Path, Args: cmd.Args[1:], Dir: dir, Env: cmd.Env,
+		Timeout: 50 * time.Second, MaxOut: 256 << 10,
+	})
 }
 
 // CachedBuild links a repository fixture once per package test process and

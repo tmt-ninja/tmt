@@ -16,11 +16,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
-	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
@@ -154,15 +151,12 @@ func TestNativeArchiveAdmitsOnlyTheMatchingGoFlavor(t *testing.T) {
 	build := func(native bool) []byte {
 		t.Helper()
 		target := filepath.Join(dir, fmt.Sprintf("fixture-%t", native))
-		args := []string{"build", "-o", target}
+		args := []string{"-o", target}
 		if native {
 			args = append(args, "-tags", "nativecompat")
 		}
 		args = append(args, "./cmd/tmt")
-		result, err := (process.Runner{}).Run(t.Context(), ports.ProcessSpec{
-			Path: filepath.Join(runtime.GOROOT(), "bin", "go"), Args: args, Dir: module, Env: clitest.FixtureCompilerEnvironment(),
-			Timeout: 50 * time.Second, MaxOut: 256 << 10,
-		})
+		result, err := clitest.RunFixtureBuild(t.Context(), module, args...)
 		if err != nil || result.ExitCode != 0 {
 			t.Fatalf("build archive fixture: %v status %d, %s %s", err, result.ExitCode, result.Stdout, result.Stderr)
 		}
