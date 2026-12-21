@@ -54,8 +54,9 @@ tmt ops sq cron reassign product c1 reviewer
 tmt ops sq cron rm product c1
 ```
 
-Members can add, edit, pause, resume and remove their own jobs. Only the user or
-squad lead can manage other members’ jobs, reassign jobs or send now. Ops
+Members can add, edit, pause, resume and remove their own jobs in their own
+squad. Other members’ jobs, reassignment, send now and other squads’ jobs stay
+with the recorded user or that squad’s lead; a refusal names them. Ops
 notifies the lead of member changes when possible. `--identity`
 selects an explicit actor. Otherwise Ops uses the verified caller. Only an
 unbound caller identified as human can use the recorded user by default.
@@ -66,7 +67,8 @@ Add accepts `--paused`; edit accepts the same schedule flags or
 Messages must be nonempty and are retained exactly, without substitution. Jobs
 live in Core's canonical job store, separate from `ops.toml`. IDs are never reused. Fixed local times skip daylight-saving gaps and use the first repeated
 time; intervals keep elapsed duration. Schedule edits retain the stored zone.
-Change notices are best-effort announcements to the owner; reassignment notifies
+Change notices are best-effort announcements to the owner and, for a member’s
+change, the lead; reassignment notifies
 old/new owners, and the actor's own notice is suppressed. A committed change can
 report notification warnings. Owner retirement pauses the job as no owner and
 notifies the lead; each management invocation handles at most 16 pending hooks.

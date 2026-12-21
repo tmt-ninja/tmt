@@ -211,7 +211,7 @@ var specDigestSuggestions = CommandSpec{
 var specCron = CommandSpec{
 	Name:    "cron",
 	Summary: "Manage time-based Squad jobs",
-	Details: "Members can add, edit, pause, resume and remove their own jobs. Only the recorded user or squad lead can manage other jobs, reassign jobs or send now. The lead is notified of member changes when possible. Jobs are stored separately from ops.toml; no run results or catch-up.",
+	Details: "Members can add, edit, pause, resume and remove their own jobs in their own squad. Other members' jobs, reassignment, send now and other squads' jobs stay with the recorded user or that squad's lead; a refusal names them. The lead is notified of member changes when possible. Jobs are stored separately from ops.toml; no run results or catch-up.",
 	Examples: []clistyle.Example{
 		{Command: "tmt ops squad cron ls", Note: "List jobs across every squad"},
 	},

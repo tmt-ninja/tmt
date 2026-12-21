@@ -42,7 +42,7 @@ func TestHelpMatchesNativePages(t *testing.T) {
 		// intact and compare both complete pages with just that rule changed.
 		if path == "squad cron" {
 			const old = "Writes require the recorded user or the squad's lead. Change announcements are best effort."
-			const revised = "Members can add, edit, pause, resume and remove their own jobs. Only the recorded user or squad lead can manage other jobs, reassign jobs or send now. The lead is notified of member changes when possible."
+			const revised = "Members can add, edit, pause, resume and remove their own jobs in their own squad. Other members' jobs, reassignment, send now and other squads' jobs stay with the recorded user or that squad's lead; a refusal names them. The lead is notified of member changes when possible."
 			page.Stdout = strings.Replace(page.Stdout, old, revised, 1)
 			page.Color = strings.Replace(page.Color, old, revised, 1)
 		}

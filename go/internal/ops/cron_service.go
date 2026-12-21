@@ -83,11 +83,12 @@ func managementActiveIdentity(core *Core, id string, rules managementRules) (str
 	return managementText(value, "name", rules)
 }
 
-// managementAccess admits active members and the recorded user. Only the
-// recorded user and current leads can manage somebody else's jobs.
+// managementAccess places an active actor: the recorded user and current
+// leads are managers, other roster entries are members and anyone else is an
+// outsider. Only managers can manage somebody else's jobs.
 type managementAccess struct {
-	roster  []*Member
-	manager bool
+	roster          []*Member
+	manager, member bool
 }
 
 func managementStanding(core *Core, selected *Squad, actor ManagementActor, rules managementRules) (managementAccess, *SquadError) {
@@ -103,14 +104,14 @@ func managementStanding(core *Core, selected *Squad, actor ManagementActor, rule
 		return managementAccess{}, err
 	}
 	if user != nil && user.ID == actor.ID {
-		return managementAccess{roster, true}, nil
+		return managementAccess{roster, true, false}, nil
 	}
 	for _, m := range roster {
 		if m.ID == actor.ID {
-			return managementAccess{roster, m.IsLead()}, nil
+			return managementAccess{roster, m.IsLead(), true}, nil
 		}
 	}
-	return managementAccess{}, newError(rules.denied, rules.denial)
+	return managementAccess{roster, false, false}, nil
 }
 
 // Digest and manual dispatch remain manager-only.
@@ -126,7 +127,7 @@ func managementAdmit(core *Core, selected *Squad, actor ManagementActor, rules m
 }
 
 func (access managementAccess) admitJob(actor ManagementActor, squad string, owner *string) *SquadError {
-	if access.manager || owner != nil && *owner == actor.ID {
+	if access.manager || access.member && owner != nil && *owner == actor.ID {
 		return nil
 	}
 	lead := "the squad lead"
@@ -135,6 +136,9 @@ func (access managementAccess) admitJob(actor ManagementActor, squad string, own
 			lead = "the lead " + m.Name
 			break
 		}
+	}
+	if !access.member {
+		return newError(cronRules.denied, actor.Name+" is not in "+squad+". The recorded user or "+lead+" can change its jobs.")
 	}
 	return newError(cronRules.denied, actor.Name+" can change only its own jobs in "+squad+". The recorded user or "+lead+" can change this one.")
 }

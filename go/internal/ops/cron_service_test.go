@@ -191,19 +191,69 @@ func TestCronMemberManagesOnlyOwnJobsAndNotifiesLead(t *testing.T) {
 		}
 	}
 	denied(f.add(worker, cronLead))
+	denied(f.mutate(worker, theirs, CronMutation{Kind: CronEdit, Message: ptr("theirs")}))
 	denied(f.mutate(worker, theirs, CronMutation{Kind: CronPauseJob}))
+	denied(f.mutate(worker, theirs, CronMutation{Kind: CronResume}))
 	denied(f.mutate(worker, theirs, CronMutation{Kind: CronRemove}))
 	denied(f.mutate(worker, theirs, CronMutation{Kind: CronReassign, OwnerID: cronWorker}))
 	denied(f.mutate(worker, own, CronMutation{Kind: CronReassign, OwnerID: cronLead}))
 	if _, _, _, err := RunCronManual(f.core, jobKeyOf(&own), worker, own.Revision, "manual"); err == nil || err.Code != cronRules.denied {
 		t.Fatal(err)
 	}
+	// Outside the squad, even a job it still owns stays with the user or lead.
 	f.change(func(m *Object) { m.Set("rosterWithout", []any{cronWorker}) })
-	if _, err := f.mutate(worker, own, CronMutation{Kind: CronRemove}); err == nil || err.Code != cronRules.denied {
-		t.Fatal(err)
+	outside := func(_ CronApplied, err *SquadError) {
+		t.Helper()
+		if err == nil || err.Code != cronRules.denied || err.Message != "worker is not in product. The recorded user or the lead Sol can change its jobs." {
+			t.Fatal(err)
+		}
 	}
+	outside(f.add(worker, cronWorker))
+	outside(f.mutate(worker, own, CronMutation{Kind: CronEdit, Message: ptr("outside")}))
+	outside(f.mutate(worker, own, CronMutation{Kind: CronRemove}))
 	if after := Encode(f.model().Get("jobs")); after != before {
 		t.Fatal("refused job changes reached storage", after)
+	}
+}
+
+func TestCronManagersStillManageMemberJobsWithoutALeadNotice(t *testing.T) {
+	f := newCronFixture(t)
+	t.Parallel()
+	for _, id := range []string{cronUser, cronLead} {
+		manager := f.actor(id)
+		job := f.must(f.add(manager, cronWorker))
+		job = f.must(f.mutate(manager, job, CronMutation{Kind: CronEdit, Message: ptr("edited")}))
+		job = f.must(f.mutate(manager, job, CronMutation{Kind: CronPauseJob}))
+		job = f.must(f.mutate(manager, job, CronMutation{Kind: CronResume}))
+		job = f.must(f.mutate(manager, job, CronMutation{Kind: CronReassign, OwnerID: cronLead}))
+		if job.OwnerID == nil || *job.OwnerID != cronLead {
+			t.Fatal(job)
+		}
+		if removed, err := f.mutate(manager, job, CronMutation{Kind: CronRemove}); err != nil || !removed.Changed {
+			t.Fatal(removed, err)
+		}
+	}
+	if len(f.currentJobs()) != 0 {
+		t.Fatal(f.currentJobs())
+	}
+	// Only the owners hear about a manager's change; the lead's own changes
+	// are never announced back to it.
+	notices, _ := Arr(f.model().Get("notices"))
+	var toWorker, toLead int
+	for _, notice := range notices {
+		switch Encode(Path(notice, "input", "recipientIds")) {
+		case `["` + cronWorker + `"]`:
+			toWorker++
+		case `["` + cronLead + `"]`:
+			toLead++
+		default:
+			t.Fatal(Encode(notice))
+		}
+	}
+	// Per manager the worker hears add, edit, pause, resume and reassign (5);
+	// only the user's reassign and remove reach the lead as the new owner.
+	if toWorker != 10 || toLead != 2 {
+		t.Fatal(toWorker, toLead, Encode(notices))
 	}
 }
 
