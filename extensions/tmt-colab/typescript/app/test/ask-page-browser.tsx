@@ -237,9 +237,15 @@ export function finishDraftRead() {
 export function releaseDraftWrite() {
   releaseDraftWrites?.();
 }
+/** Each mount is a new world (#8541): the mount it replaces closes its draft session as it unmounts,
+ * and that session's last flush lands after `resetAskPage` cleared storage. A retired mount's store
+ * writes nothing, so it cannot hand a draft to the next step. Reload scenarios navigate and keep
+ * their storage. */
+let draftWorld = 0;
 /** `split`: the first page's writes wait for `releaseDraftWrite` and then succeed; every other
  * page's writes fail. */
 function sessionDrafts(mode: 'session' | 'failing' | 'split', wait?: Promise<void>): DraftStore {
+  const world = draftWorld;
   const held =
     mode === 'split'
       ? new Promise<void>((resolve) => {
@@ -257,6 +263,7 @@ function sessionDrafts(mode: 'session' | 'failing' | 'split', wait?: Promise<voi
     async apply(page, changes) {
       if (mode === 'failing' || (mode === 'split' && page !== id(1))) return false;
       await held;
+      if (world !== draftWorld) return true;
       const drafts = read(page);
       for (const [key, edit] of changes) {
         drafts.delete(key);
@@ -421,6 +428,7 @@ export async function mount(
   resumeAttachmentUploads();
   finishStatusNotice();
   finishQuestionDirectory();
+  draftWorld += 1;
   root?.unmount();
   document.getElementById('ask-page-fixture')?.remove();
   document.getElementById('root')?.setAttribute('hidden', '');
