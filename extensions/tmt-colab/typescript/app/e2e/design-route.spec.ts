@@ -1462,6 +1462,14 @@ test('a refused create offers retry; an unknown outcome offers a status check', 
   await expect(dialog.getByRole('button', { name: 'Try again', exact: true })).toBeEnabled();
   await dialog.getByRole('button', { name: 'Try again', exact: true }).click();
   await expect(dialog).toHaveCount(0);
+  const roots = () =>
+    page.evaluate(
+      () =>
+        [...(window as any).designFixture.pages.values()].filter(
+          (entry: any) => entry.title === 'My design system',
+        ).length,
+    );
+  const beforeUnknown = await roots();
   await page.evaluate(() => {
     (window as any).designFixture.controls.unknownCreate = true;
   });
@@ -1474,15 +1482,15 @@ test('a refused create offers retry; an unknown outcome offers a status check', 
   await expect(dialog.getByRole('button', { name: 'Try again', exact: true })).toHaveCount(0);
   await expect(dialog.getByRole('button', { name: 'Resume', exact: true })).toBeEnabled();
   await expect(dialog.getByRole('button', { name: 'Close', exact: true })).toBeEnabled();
-  const beforeResume = await page.evaluate(() => (window as any).designFixture.pages.size);
+  // The owner made the root before its acknowledgment was lost.
+  expect(await roots()).toBe(beforeUnknown + 1);
   await dialog.getByRole('button', { name: 'Close', exact: true }).click();
   await newSystem(page);
   dialog = page.getByRole('dialog', { name: 'New design system', exact: true });
+  // Resume sends the same page.new again: it finds that root and finishes it, never a second one.
   await dialog.getByRole('button', { name: 'Resume', exact: true }).click();
-  await expect(dialog.getByRole('alert')).toHaveText(
-    'Could not confirm a page. Resume to check the result before continuing.',
-  );
-  expect(await page.evaluate(() => (window as any).designFixture.pages.size)).toBe(beforeResume);
+  await expect(dialog).toHaveCount(0);
+  expect(await roots()).toBe(beforeUnknown + 1);
 });
 
 for (const width of [1440, 390]) {
