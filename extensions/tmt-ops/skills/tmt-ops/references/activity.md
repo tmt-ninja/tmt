@@ -142,6 +142,11 @@ Page Up and Page Down or the wheel. Esc returns to Activity.
 for the saved board window. Coverage counts reporting agents across the board.
 Partial totals are lower bounds. A dash means no reading.
 
+JSON includes `window`, `coverage` (`reporting`, `expected`, `partial`) and
+`providers` and `agents` in descending token order. Each row has `id`, `name`
+and `tokens`. Providers with unknown usage have `tokens: null`. The agent list
+includes only agents with observed consumption.
+
 ## Reminders
 
 Open **Activity** and click **Reminders**, press `5` or use **Go to**.
