@@ -256,13 +256,14 @@ export function ConversationWindow({
     if (opened || own || (added.length && following.current)) latest();
     else if (added.some((id) => !landing || !mine(id))) setPending(true);
   }, [messageIds, ownWriter, latest, typing, sampleScroll]);
+  // A mounted batch is a new `earlier`: a reply the last look did not find is looked for again.
   useLayoutEffect(() => {
     requestReveal();
     return () => {
       if (revealFrame.current !== undefined) cancelAnimationFrame(revealFrame.current);
       revealFrame.current = undefined;
     };
-  }, [notification.reveal, messageIds, requestReveal]);
+  }, [notification.reveal, messageIds, earlier, requestReveal]);
   useLayoutEffect(() => {
     const observer = new ResizeObserver(() => {
       // Chat keeps its drawer mounted while closed. A hidden history has no
