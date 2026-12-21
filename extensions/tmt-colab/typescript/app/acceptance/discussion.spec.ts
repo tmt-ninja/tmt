@@ -60,6 +60,17 @@ async function comments(page: Page) {
   await expect(commentsRegion(page)).toBeVisible();
 }
 
+// The address still names the last thread even after Back to comments. On
+// reload the router opens it once the live projection arrives. Clicking the
+// rail during that handoff can close the panel it just opened (#8552).
+async function reloadThread(page: Page) {
+  const id = new URLSearchParams(new URL(page.url()).hash.slice(1)).get('t');
+  expect(id).toBeTruthy();
+  await page.reload();
+  await expect(discussionThread(page)).toHaveAttribute('data-thread-id', id!);
+  await expect(discussionThread(page)).toBeVisible();
+}
+
 test.afterEach(disposeActiveWorlds);
 
 /** Whether the page shows all of `target`, inside the frame: no bar, band or rail over any corner
@@ -203,7 +214,7 @@ test('a same-request annotation reply recovers from a visible transient read fai
       'late-annotation-author',
     );
     await expect(page.getByTestId('ask-state')).toHaveCount(0);
-    await page.reload();
+    await reloadThread(page);
     await comments(page);
     await selectDiscussion(page, 'Quoted passage.');
     await expect(page.getByTestId('ask-reply')).toHaveText(expected);
@@ -665,7 +676,7 @@ test('paired writers retain anchored annotation conversations, direct exact send
     await comments(first);
     // Comments opens to its cards (#7089): one per thread.
     await expect(cards(first)).toHaveCount(2);
-    await first.reload();
+    await reloadThread(first);
     await comments(first);
     await selectThread(first, threadId);
     await expect(first.getByTestId('comment-thread')).toHaveAttribute('data-thread-id', threadId);
@@ -884,7 +895,7 @@ test('composer records plain annotations and replies without a recipient, then s
       () => agent.rows().some((row) => row.event === 'replied' && row.requestId === requestId),
       'reply for the original request',
     );
-    await page.reload();
+    await reloadThread(page);
     await expect(page.frameLocator('iframe').locator('#quote')).toHaveText(
       'Frozen original quote.',
     );
@@ -1094,7 +1105,7 @@ test('paired comment-only selection creates one durable comment without any Ask 
     await expect(
       discussionThread(page).getByTestId('comment-entry').locator('.comment-body'),
     ).toHaveText('A durable selected comment');
-    await page.reload();
+    await reloadThread(page);
     await comments(page);
     await selectDiscussion(page, 'Comment without talk.');
     await expect(page.getByTestId('comment-entry').locator('.comment-body')).toHaveText(
