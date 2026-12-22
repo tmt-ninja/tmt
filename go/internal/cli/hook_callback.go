@@ -229,6 +229,8 @@ func (app application) observeHook(ctx context.Context, root home.Root, inv invo
 	if spent || budget.refused {
 		run.report, run.failed, run.workspace = app.hookFailed(provider, body, spent), true, nil
 	}
+	// The result is settled: nothing below may discard a recorded reminder.
+	run.report = budget.finishCompactStart(ctx, run.report, run.failed)
 	if run.failed && ok {
 		// Native execute (provider_hook_command.rs:150-162) runs learning.fail
 		// for every failed callback with a launch scope, within the diagnostic

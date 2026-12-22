@@ -919,8 +919,21 @@ An enforced discipline rule with trigger mode `compact` takes a prompt and
 no check, count, cron expression or zone. A verified Claude or Codex
 `SessionStart` with source `compact` appends complete reminders after notes
 in room and rule ID order. They use only the remaining context bytes and
-never wake a seat. Storage failure leaves the normal context intact.
-A later startup cannot reuse a previous compact transition.
+never wake a seat. A later startup cannot reuse a previous compact transition.
+
+Reminders are the callback's last step, after its context is settled. All their
+work shares 50 ms, including any wait for another writer. If that time runs
+out, or the store cannot be opened, the normal context is published without
+them. Nothing is recorded as given, so the next compact start of the same
+session gives them once. The same holds when the callback fails before it
+publishes its context. Only a process that dies between the record and its
+output can lose one.
+
+An omission prints nothing. Core appends one JSON line to
+`compact-reminder-omissions.jsonl` in its data root, on a best-effort basis:
+`at`, `identityId`, `driver`, `session`, `step` and `reason`. `step` is
+`context`, `window`, `transcript`, `open` or `record`; `reason` is `deadline`
+or the error of that step. The file starts over after 64 KiB.
 
 Core records `injected` or `no_space` once per rule revision, seat, driver,
 provider session and compaction boundary. After verification, the driver

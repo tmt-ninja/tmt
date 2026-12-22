@@ -144,7 +144,7 @@ func TestReminderCompactProcess(t *testing.T) {
 						continue
 					}
 					if len(text) > hookContextLimit || strings.Contains(text, "XXXX") || strings.Count(text, line) != 1 || strings.Index(text, "Context was compacted.") < 0 || strings.Index(text, line) < strings.Index(text, "Context was compacted.") || r.ElapsedMs == nil {
-						t.Fatalf("step %d context %q", i, text)
+						t.Fatalf("step %d context %q, omissions %+v", i, text, compactOmissions(t, home.Root{Dir: w.root}))
 					}
 					if i > 2 {
 						samples = append(samples, *r.ElapsedMs)
