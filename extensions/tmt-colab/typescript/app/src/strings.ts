@@ -1459,9 +1459,10 @@ export const text = {
   serveOlder: {
     lead: (installed: string, running: string) =>
       `Work ${installed} is installed, but ${running} is still running.`,
-    restart: 'Restart',
-    command: 'tmt colab serve',
-    tail: 'to update.',
+    restart: 'Run',
+    command: 'tmt colab stop',
+    between: ', then',
+    next: 'tmt colab serve --background',
   },
   pageStoreStopped: {
     lead: 'Colab stopped using the page store for new pages, because something in it was wrong.',

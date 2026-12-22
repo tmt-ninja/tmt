@@ -6,8 +6,8 @@ import './update-notice.css';
 
 /**
  * Non-blocking: it explains a stale tab and offers Reload, or a serve older than the installed
- * release and says to restart it (a Reload cannot help), or a page store that stopped by itself
- * (#8101). It never reloads or restarts anything.
+ * release and names the commands that restart it (a Reload cannot help), or a page store that
+ * stopped by itself (#8101). It never reloads or restarts anything.
  */
 export function UpdateNotice() {
   const tabStale = useStaleBuild();
@@ -32,8 +32,14 @@ export function UpdateNotice() {
     return (
       <div className="update-notice" role="status" data-update-notice data-serve-older>
         <span>
-          {words.lead} {words.restart} <code className="tmt-ui-code">{words.command}</code>{' '}
-          {words.tail}
+          {words.lead} {words.restart} <code className="tmt-ui-code">{words.command}</code>
+          {'next' in words ? (
+            <>
+              {words.between} <code className="tmt-ui-code">{words.next}</code>.
+            </>
+          ) : (
+            ` ${words.tail}`
+          )}
         </span>
       </div>
     );

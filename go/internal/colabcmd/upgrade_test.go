@@ -94,6 +94,11 @@ func (w *installation) install(version string) {
 	if err != nil {
 		w.t.Fatal(err)
 	}
+	w.installProgram(version, exe)
+}
+
+func (w *installation) installProgram(version, exe string) {
+	w.t.Helper()
 	dir := filepath.Join(w.prefix, "lib", "tmt-colab", "releases", version)
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		w.t.Fatal(err)
@@ -145,11 +150,16 @@ func (w *installation) command(args ...string) (stdout, stderr string) {
 
 func (w *installation) start() {
 	w.t.Helper()
+	first, err := filepath.EvalSymlinks(filepath.Join(w.prefix, "bin", "tmt-colab"))
+	if err != nil {
+		w.t.Fatal(err)
+	}
 	if _, stderr, err := w.run(w.serve, "serve", "--background", "--json"); err != nil {
 		w.t.Fatal(err, stderr)
 	}
 	w.t.Cleanup(func() {
-		cmd := exec.Command(filepath.Join(w.prefix, "bin", "tmt-colab"), "stop", "--json")
+		// Not the command link: the newest release may be one that cannot start.
+		cmd := exec.Command(first, "stop", "--json")
 		cmd.Env = []string{"HOME=" + w.home, "TMT_HOME=" + w.root, "TMT_EXECUTABLE=" + filepath.Join(w.prefix, "bin", "tmt"), "PATH=", "LANG=C"}
 		if out, err := clitest.CombinedOutput(cmd); err != nil || !strings.Contains(string(out), `"stopped"`) {
 			w.t.Errorf("the serve did not stop: %v %s", err, out)
@@ -247,4 +257,31 @@ func TestABackgroundServeMovesWithoutTheTmtThatStartedIt(t *testing.T) {
 		w.install(version)
 		w.until("the serve did not move to "+version, func() bool { running, _ := w.release(); return running == version })
 	}
+}
+
+// The command link leads to the newest release, also when that one cannot
+// start. The old serve must not take its decoder from there.
+func TestAReleaseThatCannotStartLeavesTheServeWorking(t *testing.T) {
+	t.Parallel()
+	w := newInstallation(t)
+	w.install("1.0.0")
+	w.start()
+	broken := filepath.Join(w.prefix, "broken")
+	if err := clitest.LinkScript(broken, "#!/bin/sh\nexit 1\n"); err != nil {
+		t.Fatal(err)
+	}
+	w.installProgram("2.0.0", broken)
+	w.until("the check did not fail", func() bool { _, failed := w.release(); return failed })
+	cmd := exec.CommandContext(t.Context(), filepath.Join(w.prefix, "lib", "tmt-colab", "releases", "1.0.0", "tmt-colab"),
+		"page", "create", "--title", "Still here", "--no-open", "--json")
+	cmd.Env = []string{"HOME=" + w.home, "TMT_HOME=" + w.root, "TMT_EXECUTABLE=" + w.serve, "PATH=", "LANG=C"}
+	if out, err := clitest.CombinedOutput(cmd); err != nil {
+		t.Fatalf("the old serve cannot create a page: %v %s", err, out)
+	}
+	if running, _ := w.release(); running != "1.0.0" {
+		t.Fatalf("%q serves although 2.0.0 cannot start", running)
+	}
+	// The next good release needs no help.
+	w.install("3.0.0")
+	w.until("the serve did not move", func() bool { running, _ := w.release(); return running == "3.0.0" })
 }
