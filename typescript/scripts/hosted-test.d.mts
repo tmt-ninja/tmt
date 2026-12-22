@@ -42,3 +42,4 @@ export function runGo(
   env: Record<string, string | undefined>,
   ports: { run: Run; root: string; print: (line: string) => void }
 ): number;
+export function readJobLog(run: Run, id: number): string;

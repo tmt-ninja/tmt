@@ -195,6 +195,14 @@ function api(run, args) {
 }
 const runsPath = (query) => `repos/{owner}/{repo}/actions/${query}`;
 
+/**
+ * Hosted logs carry terminal escape sequences, which gh refuses to print without the flag. An older
+ * gh without it fails here, so the call ends with no verdict. Only `clean` names are printed.
+ */
+export function readJobLog(run, id) {
+  return command(run, 'gh', ['api', '--allow-escape-sequences', runsPath(`jobs/${id}/logs`)]);
+}
+
 /** True while a merge group or PR CI run has a run or job with no runner yet. */
 export function runnersBusy(run) {
   const gating = (entry) => ['pull_request', 'merge_group'].includes(entry.event);
@@ -265,7 +273,7 @@ function judge(run, sleep, { sha, nonce, branch, selected }, print) {
   }
   const names = [];
   for (const job of picked.filter((entry) => entry?.conclusion === 'failure'))
-    names.push(...failedNames(command(run, 'gh', ['api', runsPath(`jobs/${job.id}/logs`)])));
+    names.push(...failedNames(readJobLog(run, job.id)));
   if (names.length === 0)
     throw new Stop(
       EXIT.unknown,
@@ -337,16 +345,22 @@ export function dispatch(args, { run, root, sleep, print, nonce = randomUUID() }
 
 const words = (value) => (value ?? '').split(' ').filter(Boolean);
 
+/** `go test -json` events; a line that is not JSON (a stray write to stdout) is skipped. */
+function goEvents(jsonLines) {
+  return jsonLines.split('\n').flatMap((line) => {
+    try {
+      const event = JSON.parse(line);
+      return event && typeof event === 'object' ? [event] : [];
+    } catch {
+      return [];
+    }
+  });
+}
+
 export function goFailures(jsonLines) {
   const tests = [];
   const packages = [];
-  for (const line of jsonLines.split('\n')) {
-    let event;
-    try {
-      event = JSON.parse(line);
-    } catch {
-      continue;
-    }
+  for (const event of goEvents(jsonLines)) {
     if (event.Action !== 'fail') continue;
     if (event.Test) tests.push({ package: event.Package, name: `${event.Package} ${event.Test}` });
     else packages.push(event.Package ?? event.ImportPath);
@@ -399,9 +413,7 @@ export function runGo(env, { run, root, print }) {
     const failed = goFailures(events);
     if (failed.length > 0) {
       // Keep the failed packages' own output in the job log.
-      for (const line of events.split('\n')) {
-        if (!line) continue;
-        const event = JSON.parse(line);
+      for (const event of goEvents(events)) {
         if (
           /^(?:output|build-output)$/.test(event.Action) &&
           failed.some((name) =>

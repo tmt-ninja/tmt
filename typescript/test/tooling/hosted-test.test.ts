@@ -36,6 +36,7 @@ interface World {
   run?: object;
   jobs?: object[];
   log?: string;
+  oldGh?: boolean;
   never?: boolean;
 }
 
@@ -70,7 +71,11 @@ function call(args: string[], world: World = {}) {
       return ok({ workflow_runs: world.never ? [] : [found] });
     }
     if (path.endsWith('runs/9/jobs?per_page=100')) return ok({ jobs: world.activeJobs ?? [] });
-    if (path.endsWith('/logs')) return ok(world.log ?? '');
+    if (path.endsWith('/logs')) {
+      if (world.oldGh) return { status: 1, stderr: 'unknown flag: --allow-escape-sequences' };
+      // gh 2.107 prints a body with escape sequences only when asked to.
+      return rest.includes('--allow-escape-sequences') ? ok(world.log ?? '') : { status: 1 };
+    }
     return ok({ jobs: world.jobs ?? [{ id: 1, name: JOBS.go, conclusion: 'success' }] });
   };
   const code = dispatch(args, {
@@ -102,6 +107,34 @@ describe('hosted test dispatch', () => {
     expect(result.code).toBe(EXIT.failed);
     expect(result.out).toContain('m/internal/a TestX');
     expect(result.out).not.toContain('  no');
+  });
+
+  it('reads a log with escape sequences and prints clean names', () => {
+    const result = call(['./internal/a'], {
+      run: { conclusion: 'failure' },
+      jobs: [{ id: 1, name: JOBS.go, conclusion: 'failure' }],
+      log: `2026-12-22T00:00:00.1Z \u001b[36;1mgo\u001b[0m\n2026-12-22T00:00:01.1Z ${FAIL_MARK}m/a Test\u001b[31mX\n`,
+    });
+    expect(result.code).toBe(EXIT.failed);
+    expect(result.out).toContain('m/a Test [31mX');
+    expect(result.out).not.toContain('\u001b');
+    expect(result.calls).toContainEqual([
+      'gh',
+      'api',
+      '--allow-escape-sequences',
+      'repos/{owner}/{repo}/actions/jobs/1/logs',
+    ]);
+  });
+
+  it('gives no verdict when gh cannot read the log', () => {
+    const result = call(['./internal/a'], {
+      run: { conclusion: 'failure' },
+      jobs: [{ id: 1, name: JOBS.go, conclusion: 'failure' }],
+      oldGh: true,
+    });
+    expect(result.code).toBe(EXIT.unknown);
+    expect(result.out).toContain('unknown flag: --allow-escape-sequences');
+    expect(result.out).not.toMatch(/^(?:PASS|FAIL)/m);
   });
 
   it.each([
@@ -210,7 +243,9 @@ describe('hosted test jobs', () => {
     const out: string[] = [];
     const run: Run = (_name, args, options) => {
       if (typeof options?.report === 'string') {
-        writeFileSync(options.report, events.map((event) => JSON.stringify(event)).join('\n'));
+        const lines = events.map((event) => JSON.stringify(event));
+        // A stray write between events must not hide the failure.
+        writeFileSync(options.report, ['not json', ...lines, 'null', ''].join('\n'));
         return { status: 1 };
       }
       return { status: 0, stdout: args.includes('./internal/cli') ? 'm/cli\n' : 'm/a\n' };
