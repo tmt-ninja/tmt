@@ -179,10 +179,12 @@ func (p conversationPlan) read(core *Core, texts *sentTexts) conversationProject
 			}
 		}
 		if p.sent {
-			// Held sends restore their Core state and preview, never prompt bodies.
-			projection.sent, projection.sentErr = sends.readWith(core, texts, func(string) (any, *SquadError) {
-				return nil, newError("SQUAD_RESPONSE_UNAVAILABLE", "The committed conversation owns full prompt bodies.")
-			})
+			// The stream holds only delivered prompts; a queued one is still read.
+			projection.sent, projection.sentErr = sends.readWith(core, texts, func(request string) bool {
+				return slices.ContainsFunc(timeline.entries, func(entry timelineEntry) bool {
+					return entry.kind == timelineInputKind && entry.input.request == request
+				})
+			}, func(request string) (any, *SquadError) { return showRequest(core, request) })
 			projection.sentRan = true
 		}
 		return projection
@@ -201,7 +203,7 @@ func (p conversationPlan) read(core *Core, texts *sentTexts) conversationProject
 		return value, err
 	}
 	if p.sent {
-		projection.sent, projection.sentErr = sends.readWith(core, texts, show)
+		projection.sent, projection.sentErr = sends.readWith(core, texts, func(string) bool { return false }, show)
 		projection.sentRan = true
 	}
 	messages := slices.Clone(p.messages)

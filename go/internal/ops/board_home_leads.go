@@ -3,6 +3,7 @@ package ops
 import (
 	"slices"
 	"sort"
+	"unicode/utf8"
 )
 
 // Latest exchanges, shared by conversation placements (board/home_leads.rs):
@@ -46,8 +47,11 @@ const (
 	// sentRestored own sends to one agent are restored, newest first.
 	sentRestored = 20
 	// sentShows full prompts are read per refresh, newest first.
-	sentShows      = 5
-	sentPage       = 50
+	sentShows = 5
+	sentPage  = 50
+	// sentPreview is where Core cuts a preview, in characters; a shorter
+	// preview is the whole prompt.
+	sentPreview    = 160
 	sentCacheItems = 256
 	sentCacheBytes = 2 * 1024 * 1024
 )
@@ -73,9 +77,11 @@ func (t *sentTexts) remember(request string, text *string) {
 type sentKey struct{ sender, agent string }
 
 // readWith is the newest own sends as {requestId, preparedAtMs, truncated,
-// text}, oldest first: one list, then at most sentShows full prompts the
-// cache lacks. A prompt not read keeps its preview, marked truncated.
-func (k sentKey) readWith(core *Core, texts *sentTexts, show func(string) (any, *SquadError)) ([]*Object, *SquadError) {
+// text}, oldest first: one list, then at most sentShows full prompts that
+// their preview cuts, the cache lacks and streamed does not hold. A cut
+// preview still waiting for its prompt ends in "…"; truncated is only for a
+// prompt Core no longer retains.
+func (k sentKey) readWith(core *Core, texts *sentTexts, streamed func(string) bool, show func(string) (any, *SquadError)) ([]*Object, *SquadError) {
 	document, err := core.API("requests.list", Obj("recipientId", k.agent, "limit", Num(sentPage)))
 	if err != nil {
 		return nil, err
@@ -100,7 +106,7 @@ func (k sentKey) readWith(core *Core, texts *sentTexts, show func(string) (any, 
 	budget := sentShows
 	for index := len(kept) - 1; index >= 0 && budget > 0; index-- {
 		request, _ := Str(kept[index].Get("requestId"))
-		if _, held := texts.known[request]; held {
+		if _, held := texts.known[request]; held || wholePreview(kept[index]) || streamed(request) {
 			continue
 		}
 		budget--
@@ -117,12 +123,15 @@ func (k sentKey) readWith(core *Core, texts *sentTexts, show func(string) (any, 
 	var sends []*Object
 	for _, item := range kept {
 		request, _ := Str(item.Get("requestId"))
-		full := texts.known[request]
-		text, _ := Str(item.Get("preview"))
-		if full != nil {
+		full, read := texts.known[request]
+		text, retained := Str(item.Get("preview"))
+		switch {
+		case full != nil:
 			text = *full
+		case retained && !wholePreview(item):
+			text += "…"
 		}
-		send := Obj("requestId", request, "preparedAtMs", item.Get("preparedAtMs"), "truncated", full == nil, "text", text)
+		send := Obj("requestId", request, "preparedAtMs", item.Get("preparedAtMs"), "truncated", full == nil && (read || !retained), "text", text)
 		if _, ok := item.Get("messageState").(*Object); ok {
 			send.Set("messageState", item.Get("messageState"))
 		}
@@ -133,6 +142,12 @@ func (k sentKey) readWith(core *Core, texts *sentTexts, show func(string) (any, 
 		sends = append(sends, send)
 	}
 	return sends, nil
+}
+
+// wholePreview: Core cut nothing from this item's prompt.
+func wholePreview(item *Object) bool {
+	preview, ok := Str(item.Get("preview"))
+	return ok && utf8.RuneCountInString(preview) < sentPreview
 }
 
 // messageKey anchors a body read to the viewer, the agent and the exchange.

@@ -1,6 +1,9 @@
 package tui
 
 import (
+	"slices"
+	"strings"
+
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 )
 
@@ -24,6 +27,24 @@ func Footer(hints []KeyHint, width uint16, separator string) string {
 		}
 	}
 	return result
+}
+
+// FitFooter shortens an authored footer to width by whole hints. The last ones
+// go first and the way back, the hint that names Esc, goes last.
+func FitFooter(text, separator string, width int) string {
+	hints := strings.Split(text, separator)
+	for clistyle.DisplayWidth(text) > width {
+		drop := len(hints) - 1
+		for drop >= 0 && strings.Contains(hints[drop], "Esc") {
+			drop--
+		}
+		if drop < 0 || len(hints) == 1 {
+			break
+		}
+		hints = slices.Delete(hints, drop, drop+1)
+		text = strings.Join(hints, separator)
+	}
+	return text
 }
 
 // KeyHelpEntry is one entry in a KeyHelpSection.

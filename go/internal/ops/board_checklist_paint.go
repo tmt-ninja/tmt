@@ -513,7 +513,7 @@ func (c *notesController) renderDialog(a *boardApp, b *tui.Buffer, body tui.Rect
 	}
 	c.renderPage(a, b, areas.Content)
 	if c.deleting == nil && !areas.Position.IsEmpty() {
-		tui.PaintLeft(b, areas.Position, paintHints(a.notesHints(c, int(areas.Position.Width)), a.look, clistyle.RoleMuted))
+		tui.PaintLeft(b, areas.Position, paintHints(a.notesHints(c, int(areas.Position.Width), c.hits.Buttons[len(c.buttons)-1] != nil), a.look, clistyle.RoleMuted))
 	}
 }
 

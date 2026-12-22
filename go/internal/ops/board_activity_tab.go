@@ -287,7 +287,7 @@ func (a *boardApp) activityFocusable() []activityPage {
 	}
 	add(sectionAgents, "People", "P")
 	add(sectionMatrix, "Routes", "M")
-	for _, d := range a.orch.deckPages() {
+	for _, d := range orchDeckOrder {
 		add(sectionDeck, d.title(), [...]string{deckRules: "R", deckJobs: "J", deckOwner: "O"}[d])
 	}
 	add(sectionChart, "Savings", "S")

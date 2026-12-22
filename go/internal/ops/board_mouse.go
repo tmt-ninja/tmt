@@ -453,6 +453,8 @@ func (a *boardApp) mouse(event tui.MouseEvent) {
 			if hit.area.Contains(at) {
 				a.focus = 0
 				if hit.tab == 2 {
+					// Flow has no filter: typing there must not change one.
+					a.searching = false
 					a.flow.open = true
 					return
 				}

@@ -51,6 +51,9 @@ The Agents tree rule carries the always-visible search field.
 move through filtered rows while typing; opening search moves focus to the list.
 Enter keeps the filter and returns list keys; Escape clears and closes from typing
 or applied state in one press; empty Backspace ends typing.
+Agents and Activity share the query. Where a frame draws no list field, the key line
+shows the same field while typing or while a query applies. Opening Flow, which has
+no filter, ends typing and keeps the query.
 The filled field keeps one 34-cell slot across idle, typing and applied states,
 clipped only by available width. Each query edit selects the first visible match;
 Up/Down then move among its matches. Clearing retains the current exact row and

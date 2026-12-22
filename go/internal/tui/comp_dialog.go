@@ -134,9 +134,10 @@ func (d Dialog) Paint(areas ModalAreas, state *DialogState, buffer *Buffer, look
 	if maxRight > areas.Footer.X {
 		used = maxRight - areas.Footer.X
 	}
-	hints := uint16(len([]rune(d.Hints)))
-	if hints > 0 && uint32(used)+2+uint32(hints) <= uint32(areas.Footer.Width) {
-		PaintRight(buffer, areas.Footer, StyledLine(d.Hints, ScreenStyle(look.Theme, clistyle.RoleDim, look.Depth)))
+	room := int(areas.Footer.Width) - int(used) - 2
+	hints := FitFooter(d.Hints, " · ", room)
+	if hints != "" && clistyle.DisplayWidth(hints) <= room {
+		PaintRight(buffer, areas.Footer, StyledLine(hints, ScreenStyle(look.Theme, clistyle.RoleDim, look.Depth)))
 	}
 	return DialogHits{
 		Outer:   areas.Outer,

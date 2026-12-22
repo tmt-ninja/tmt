@@ -459,7 +459,8 @@ See [member references and source](board-notebooks.md#inert-text-and-independent
   Snapshots; pointer tab choices can transfer pane focus independently of the key.
   `row_allows` rejects unavailable member
   actions; `hint_word` names compatible custom actions. Core hints drop from the
-  end, retaining the effective Help/quit tail or Help alone at narrow widths.
+  end, then the Help/quit tail; `Esc`, the way back, is the last hint any footer
+  gives up. Authored one-line footers follow the same rule through `tui.FitFooter`.
   The optional note hint stays beside Chat only when it fits without evicting a
   core hint; Help always lists the action.
   Active input and modals use their own legend; an idle persistent composer keeps

@@ -25,8 +25,9 @@ func hintText(hints []keyHint) string {
 	return strings.Join(parts, "  ")
 }
 
-// fitHints drops core hints from the end until the tail fits; the
-// optional note stays only when it evicts nothing.
+// fitHints drops core hints from the end until the tail fits, then the tail
+// from its end; the way back (Esc) is the last to go. The optional note stays
+// only when it evicts nothing.
 func fitHints(hints, tail []keyHint, width int) []keyHint {
 	hints = append([]keyHint(nil), hints...)
 	noteAt := -1
@@ -43,10 +44,17 @@ func fitHints(hints, tail []keyHint, width int) []keyHint {
 	}
 	for !fits(hints) {
 		if len(hints) == 0 {
-			if len(tail) > 0 && clistyle.DisplayWidth(hintText(tail[:1])) <= width {
-				return tail[:1]
+			if len(tail) == 0 {
+				return nil
 			}
-			return nil
+			drop := len(tail) - 1
+			for at, hint := range tail {
+				if hint.key != "Esc" {
+					drop = at
+				}
+			}
+			tail = slices.Delete(slices.Clone(tail), drop, drop+1)
+			continue
 		}
 		hints = hints[:len(hints)-1]
 	}
@@ -328,6 +336,7 @@ func (a *boardApp) paintFooter(buffer *tui.Buffer, footer tui.Rect) {
 		}
 		return
 	}
+	area = a.paintFilterFooter(buffer, area)
 	var line tui.Line
 	switch {
 	case a.composerFocused():
@@ -337,7 +346,7 @@ func (a *boardApp) paintFooter(buffer *tui.Buffer, footer tui.Rect) {
 		// the conversation's input band joins with the composer.
 		line = tui.Line{Spans: []tui.Span{tui.RawSpan(a.input.prompt + " › " + a.input.text.String() + "▏")}}
 	case a.searching:
-		line = tui.StyledLine("↑↓ move · ⏎ done · Esc clear", a.role(clistyle.RoleText))
+		line = tui.StyledLine(tui.FitFooter("↑↓ move · ⏎ done · Esc clear", " · ", int(area.Width)), a.role(clistyle.RoleText))
 	case a.err != nil:
 		line = tui.StyledLine(*a.err, a.role(clistyle.RoleBlocked))
 	case a.modalOpen():
@@ -353,7 +362,8 @@ func (a *boardApp) paintFooter(buffer *tui.Buffer, footer tui.Rect) {
 		line = legacyHintLine(a.memberLinkHint(), a.look, a.look.role(role))
 	case a.tab == TabAgents && a.renderedSelectionHint(int(satSub16(area.Width, 1))) != "":
 		// The focused Replies pane's guidance takes the key line; it names Esc back.
-		line = tui.LineFromSpans(tui.RawSpan(" "), tui.StyledSpan(a.renderedSelectionHint(int(satSub16(area.Width, 1))), a.role(clistyle.RoleMuted)))
+		width := int(satSub16(area.Width, 1))
+		line = tui.LineFromSpans(tui.RawSpan(" "), tui.StyledSpan(tui.FitFooter(a.renderedSelectionHint(width), " · ", width), a.role(clistyle.RoleMuted)))
 	default:
 		width := int(area.Width)
 		if a.tab == TabAgents {
@@ -562,7 +572,6 @@ func (a *boardApp) workspacePairs(width int) []keyHint {
 		tail = append(tail, keyHint{"Esc", "clear filter"})
 	}
 	seen := map[string]bool{}
-	var help *keyHint
 	quit := false
 	for _, e := range entries {
 		if seen[e.action.Text] {
@@ -571,10 +580,7 @@ func (a *boardApp) workspacePairs(width int) []keyHint {
 		seen[e.action.Text] = true
 		hint := keyHint{keyLabel(e.event), a.hintWord(e.action)}
 		switch {
-		case uiIs(e.action, "Help"):
-			help = &hint
-			tail = append(tail, hint)
-		case uiIs(e.action, "Quit"):
+		case uiIs(e.action, "Help", "Quit"):
 			tail = append(tail, hint)
 		default:
 			hints = append(hints, hint)
@@ -585,12 +591,6 @@ func (a *boardApp) workspacePairs(width int) []keyHint {
 	}
 	if !quit {
 		tail = append(tail, keyHint{"Ctrl-C", "quit"})
-	}
-	if clistyle.DisplayWidth(hintText(tail)) > width {
-		if help != nil && clistyle.DisplayWidth(hintText([]keyHint{*help})) <= width {
-			return []keyHint{*help}
-		}
-		return nil
 	}
 	return fitHints(hints, tail, width)
 }
@@ -616,8 +616,8 @@ func legacyHintLine(text string, look Look, keyStyle tui.Style) tui.Line {
 }
 
 // notesHints are the Checklist page's keys, as its surface lists them
-// (#7256).
-func (a *boardApp) notesHints(c *notesController, width int) []keyHint {
+// (#7256). closable is whether the page still shows its own way out.
+func (a *boardApp) notesHints(c *notesController, width int, closable bool) []keyHint {
 	if c.ownsTyping(&a.notes) {
 		hints := []keyHint{{"↑↓", "title/link"}}
 		if c.seededForm(&a.notes) {
@@ -634,5 +634,9 @@ func (a *boardApp) notesHints(c *notesController, width int) []keyHint {
 	if c.selectedCanReference(a) {
 		hints = append(hints, keyHint{"#", "reference"})
 	}
-	return fitHints(hints, nil, width)
+	var tail []keyHint
+	if !closable {
+		tail = []keyHint{{"Esc", "close"}}
+	}
+	return fitHints(hints, tail, width)
 }

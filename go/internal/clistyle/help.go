@@ -84,8 +84,10 @@ func WriteHelp(output io.Writer, term Terminal, spec HelpSpec) error {
 	b.WriteByte(' ')
 	b.WriteString(term.Paint(TokenLiteral, Escape(spec.Program)))
 	if spec.Usage != "" {
-		b.WriteByte(' ')
-		b.WriteString(Escape(spec.Usage))
+		// Alternative forms each take their own line, as authored.
+		for i, line := range strings.Split(spec.Usage, "\n") {
+			b.WriteString([]string{" ", "\n"}[min(i, 1)] + Escape(line))
+		}
 	}
 	b.WriteString("\n\n")
 	writeHelpEntries(&b, term, "Commands", spec.Commands, false, width)

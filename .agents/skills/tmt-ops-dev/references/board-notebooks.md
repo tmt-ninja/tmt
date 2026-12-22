@@ -130,11 +130,11 @@ that form leaves the windows as the only source. Once the finals are in, the sam
 conversation reads the user's own sends to that agent on activation and after
 an acquired workspace refresh
 (`SelectedRead::Sent`): one `requests.list` of the agent's recipient history filtered to this
-sender (newest 20 of core's newest-50 page), then `requests.show` for at most five full prompts the
-worker has not read yet, newest first; the worker caches texts (and gone prompts) by request ID, so
+sender (newest 20 of core's newest-50 page), then `requests.show` for at most five full prompts that
+their preview cuts, the timeline does not hold and the worker has not read yet, newest first; the worker caches texts (and gone prompts) by request ID, so
 a later read of the same agent fetches the next unseen ones and a settled selection costs one list.
-A prompt not read yet or no longer retained keeps its listed preview, marked truncated with
-`tmt x show <request>`. They are
+A cut preview whose prompt is not read yet ends in `…`; only a prompt core no longer retains is
+marked truncated with `tmt x show <request>`. They are
 `Detail.sent`; the legacy renderer places them among acquired exchanges by their
 public clocks, while a committed timeline owns its own order; a live session entry
 with the same request ID replaces its restored copy, so sends survive an Ops restart and are not

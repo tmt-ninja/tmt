@@ -42,6 +42,9 @@ const (
 	feedbackWorking
 	feedbackUnconfirmed
 	feedbackNotSent
+	// feedbackWaiting is Core's not_sent request that is kept and can still
+	// go: it waits, it has not failed.
+	feedbackWaiting
 )
 
 func readFeedbackState(value any) feedbackState {
@@ -54,7 +57,7 @@ func readFeedbackState(value any) feedbackState {
 func (s feedbackState) glyph(glyphs clistyle.Glyphs) string {
 	var mark clistyle.Mark
 	switch s {
-	case feedbackSent:
+	case feedbackSent, feedbackWaiting:
 		mark = clistyle.MarkOffline
 	case feedbackBatched:
 		mark = clistyle.MarkIdle
@@ -113,6 +116,9 @@ func messageState(item any) *deliveryFeedback {
 		return nil
 	}
 	feedback := &deliveryFeedback{state: readFeedbackState(Path(value, "state")), text: text}
+	if feedback.state == feedbackNotSent && canSendNow(item) {
+		feedback.state = feedbackWaiting
+	}
 	if remaining, ok := U64(Path(value, "remainingMs")); ok && feedback.state == feedbackBatched {
 		feedback.text += " · " + requestAge(remaining, 0)
 	}

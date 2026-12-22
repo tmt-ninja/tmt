@@ -182,19 +182,6 @@ func (s *orchState) addHit(area tui.Rect, control orchControl) {
 	s.hits = append(s.hits, orchHit{area, control})
 }
 
-// deckPages are the pages Core can fill: Jobs only when it lists jobs.
-func (s *orchState) deckPages() []orchDeckPage {
-	snapshot := s.snapshot()
-	// Keep Jobs in place while a time preview is loading. Do not use
-	// the prior observation to paint or authorize any job.
-	if snapshot == nil && s.report != nil {
-		snapshot = s.report.snapshot
-	}
-	return slices.DeleteFunc(slices.Clone(orchDeckOrder), func(page orchDeckPage) bool {
-		return page == deckJobs && (snapshot == nil || snapshot.jobs.unavailable)
-	})
-}
-
 func (s *orchState) onPage(page orchDeckPage) bool { return s.section == sectionDeck && s.deck == page }
 
 // ruleRows are live rules by priority, the "N ended" row, and the ended

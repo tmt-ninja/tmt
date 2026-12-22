@@ -990,7 +990,7 @@ expired unresumed (`talk_hold_expired`). A talk-limit hold (`held_at_talk_limit`
 | `reached_the_agent`         | `delivered`   | delivered                                                                                           |
 | `agent_working`             | `working`     | the agent has started on it                                                                         |
 | `handed_over`               | `unconfirmed` | handed to the agent, delivery unconfirmed, do not resend                                            |
-| `unreachable`               | `not_sent`    | not sent, the agent could not be reached                                                            |
+| `unreachable`               | `not_sent`    | queued, the agent could not be reached                                                              |
 | `refused`                   | `not_sent`    | not sent, nothing reached the agent                                                                 |
 | `answered_by_reply`         | `answered`    | answered                                                                                            |
 | `answered_by_turn`          | `answered`    | answered, the agent's turn ended with this reply                                                    |
