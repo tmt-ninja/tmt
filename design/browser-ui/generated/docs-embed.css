@@ -3253,12 +3253,8 @@ svg.tmt-ui-tree-chevron {
   height: 14px;
 }
 
-.tmt-ui-document-tabs .tmt-ui-avatar[data-size] {
-  width: 20px;
-  height: 20px;
-}
 .tmt-ui-document-tabs-list li > button:first-child > svg {
-  margin-inline: 3px;
+  margin-inline: 5px;
 }
 
 .tmt-ui-document-tabs-sheet {

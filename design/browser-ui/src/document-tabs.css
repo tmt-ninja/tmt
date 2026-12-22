@@ -249,7 +249,7 @@
 .tmt-ui-document-tabs-list li > button:first-child:hover {
   background: var(--tmt-ui-surface-hover);
 }
-/* The strip's class comes first here, so a host's own icon and avatar rules never win. */
+/* The strip's class comes first here, so a host's own icon rule never wins. */
 .tmt-ui-document-tabs .tmt-ui-document-tab-icon {
   flex: none;
   width: 14px;
@@ -262,13 +262,9 @@
   width: 14px;
   height: 14px;
 }
-/* An agent's mark and an icon take the same column, so the titles of a list start on one edge. */
-.tmt-ui-document-tabs .tmt-ui-avatar[data-size] {
-  width: 20px;
-  height: 20px;
-}
+/* An icon takes an agent mark's width, so the titles of a list start on one edge. */
 .tmt-ui-document-tabs-list li > button:first-child > svg {
-  margin-inline: 3px;
+  margin-inline: 5px;
 }
 /* A phone: one count button, and the open pages in a sheet from the bottom of the window. */
 .tmt-ui-document-tabs-sheet {
