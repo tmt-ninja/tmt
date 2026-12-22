@@ -17,21 +17,22 @@
     align-items: center;
     gap: 2px 8px;
   }
-  .panel-notice .drawer-recovery-state {
-    flex: 1 1 auto;
-  }
-  .panel-notice .drawer-recovery > .tmt-ui-action {
-    padding-inline: 0;
-  }
-  .panel-notice .drawer-recovery > :not(.drawer-recovery-state, .tmt-ui-action) {
+  .panel-notice > * > * {
     order: 1;
     flex: 1 1 100%;
   }
-  .panel-notice .drawer-recovery > p:has(+ .tmt-ui-command),
-  .panel-notice .drawer-recovery > .tmt-ui-command {
-    flex: 0 0 auto;
+  .panel-notice .drawer-recovery-state {
+    order: 0;
+    flex: 1;
   }
-  .panel-notice .drawer-recovery > .tmt-ui-command {
+  .panel-notice .tmt-ui-action {
+    order: 0;
+    flex: none;
+    padding-inline: 0;
+  }
+  .panel-notice p:has(+ .tmt-ui-command),
+  .panel-notice .tmt-ui-command {
+    flex: none;
     padding-block: 2px;
   }
 }
