@@ -34,6 +34,7 @@ type ResumeSession struct {
 
 // ResumeLaunchPreset is the validated, read-only preset projection.
 type ResumeLaunchPreset struct {
+	Profile    string // isolated provider profile, "" for none
 	Executable string
 	Model      *string
 	Effort     *string

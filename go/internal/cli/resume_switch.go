@@ -155,6 +155,10 @@ func (app application) prepareSwitchRelaunch(ctx context.Context, root home.Root
 			fresh.options[option] = value
 		}
 	}
+	// A seat that runs in a profile stays in it with its next driver.
+	if profile := choice.Profile(); profile != "" {
+		fresh.options["profile"] = profile
+	}
 	plan, failure := prepareRun(ctx, root, fresh, runCallerHosts{}, app.providers)
 	if failure != nil {
 		return runPlan{}, failure
@@ -184,8 +188,11 @@ func (app application) launchSwitch(ctx context.Context, root home.Root, store p
 	if choice.Selected != nil {
 		replay, sessionModel := choice.ReplayPreset, choice.ResumeModel
 		plan.rebound = func(binding core.BindingID, owner core.ProcessIncarnation) *ports.LaunchPresetCapture {
-			if replay == nil {
+			if replay == nil && plan.profile == "" {
 				return nil
+			}
+			if replay == nil {
+				replay = &core.ResumeLaunchPreset{Executable: string(driver), Profile: plan.profile}
 			}
 			return reboundPreset(*replay, binding, owner, sessionModel, request.model, request.effort, app.caller.lookup)
 		}

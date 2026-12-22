@@ -355,7 +355,7 @@ func parse(args []string) (invocation, *output.Failure) {
 	if parsed.json && command.name == "run" && parsed.has("resume") {
 		return fail("USAGE_ERROR", "Unknown option or argument 'json' for run.\nUsage: "+flavor.Binary+" run [OPTIONS] <AGENT [ARGS...] | NAME [COMMAND...]>...\nTry `"+flavor.Binary+" help run` for supported options.")
 	}
-	if parsed.json && command.humanOnly {
+	if parsed.json && command.humanOnly && !(command.name == "run" && parsed.has("dry-run")) {
 		return fail("JSON_UNSUPPORTED", "This command does not support --json.")
 	}
 	return parsed, nil
@@ -450,8 +450,9 @@ var clapConstraints = map[string]clapRules{
 		conflicts: map[string][]string{"topics": {"TOPIC"}},
 	},
 	"run": {
-		conflicts: map[string][]string{"model": {"resume"}, "effort": {"resume"}, "channel": {"no-channel"}},
-		values:    map[string][]string{"host": clapLaunchHost},
+		conflicts: map[string][]string{"model": {"resume"}, "effort": {"resume"}, "channel": {"no-channel"},
+			"isolated": {"profile", "resume", "channel"}, "profile": {"resume", "channel"}, "dry-run": {"resume"}},
+		values: map[string][]string{"host": clapLaunchHost},
 	},
 	"channel inspect": {conflicts: map[string][]string{"target": {"binding"}}, group: clapEnrollment},
 	"channel recover": {required: []string{"generation"}, conflicts: map[string][]string{"target": {"binding"}}, group: clapEnrollment},
@@ -616,6 +617,9 @@ func validateRunOperands(inv invocation) string {
 	name := inv.operands[0]
 	if !utf8.ValidString(name) {
 		return "Identity name must be valid UTF-8."
+	}
+	if problem := profileUsage(inv); problem != "" {
+		return problem
 	}
 	if len(inv.operands) == 1 {
 		return ""

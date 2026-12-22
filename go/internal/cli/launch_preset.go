@@ -114,11 +114,11 @@ func presetEnv(lookup func(string) (string, bool)) map[string]string {
 
 // capturePreset is native LaunchPreset::capture of a fresh launch: the
 // launcher as typed, its driver-parsed settings and allowlisted environment.
-func capturePreset(launcher string, args []string, binding core.BindingID, owner core.ProcessIncarnation,
+func capturePreset(launcher, profile string, args []string, binding core.BindingID, owner core.ProcessIncarnation,
 	lookup func(string) (string, bool),
 ) *ports.LaunchPresetCapture {
 	model, effort := presetLaunchSettings(args)
-	return &ports.LaunchPresetCapture{Executable: launcher, Model: model, Effort: effort, Env: presetEnv(lookup),
+	return &ports.LaunchPresetCapture{Executable: launcher, Profile: profile, Model: model, Effort: effort, Env: presetEnv(lookup),
 		Binding: binding, Owner: owner}
 }
 
@@ -130,7 +130,7 @@ func capturePreset(launcher string, args []string, binding core.BindingID, owner
 func reboundPreset(preset core.ResumeLaunchPreset, binding core.BindingID, owner core.ProcessIncarnation,
 	sessionModel, model, effort *string, lookup func(string) (string, bool),
 ) *ports.LaunchPresetCapture {
-	rebound := &ports.LaunchPresetCapture{Executable: preset.Executable, Model: preset.Model, Effort: preset.Effort,
+	rebound := &ports.LaunchPresetCapture{Executable: preset.Executable, Profile: preset.Profile, Model: preset.Model, Effort: preset.Effort,
 		Env: map[string]string{}, Binding: binding, Owner: owner}
 	if model != nil {
 		rebound.Model = model
@@ -161,7 +161,7 @@ func (app application) recordLaunchPreset(ctx context.Context, store ports.Store
 	case plan.rebound != nil:
 		preset = plan.rebound(binding.ID, owner)
 	case plan.resume == nil && plan.launcher != "" && !plan.fileSettings:
-		preset = capturePreset(plan.launcher, plan.command.Args, binding.ID, owner, app.caller.lookup)
+		preset = capturePreset(plan.launcher, plan.profile, plan.command.Args, binding.ID, owner, app.caller.lookup)
 	}
 	clear := plan.resume == nil || plan.rebound != nil
 	if preset == nil && !clear {

@@ -72,6 +72,9 @@ type runPlan struct {
 	// fileSettings: providers.toml supplied the command or child environment
 	// (native run.rs file_settings), so no launch preset is captured.
 	fileSettings bool
+	// profile is the isolated provider profile this launch uses, "" for none.
+	profile       string
+	profileReport *providerProfileReport
 }
 
 // runCallerHosts are run's lazy caller-host checks: herdr reports a
@@ -334,6 +337,22 @@ func prepareAgentRun(ctx context.Context, root home.Root, inv invocation, hosts 
 	// The child environment applies to both.
 	provider := filepath.Base(inv.operands[1])
 	command, args := inv.operands[1], inv.operands[2:]
+	selectedProfile, failure := launchProfile(inv)
+	if failure != nil {
+		return runPlan{}, failure
+	}
+	if selectedProfile != "" {
+		if failure := profileProviderAdmitted(provider); failure != nil {
+			return runPlan{}, failure
+		}
+		// The person's launch defaults are part of their setup, too.
+		providers = providerconfig.Config{}
+	}
+	defer func() {
+		if refused == nil {
+			prepared, refused = applyProfile(ctx, root, prepared, selectedProfile)
+		}
+	}()
 	fileCommand := false
 	if len(inv.path) == 0 || inv.path[0] != "resume" {
 		command, args, fileCommand = providers.ApplyCommand(provider, command, args)
@@ -441,6 +460,9 @@ func (app application) runProvider(ctx context.Context, root home.Root, inv invo
 	if inv.has("resume") {
 		return app.runResume(ctx, root, inv, stdout, stderr)
 	}
+	if inv.has("dry-run") {
+		return publish(stdout, stderr, profileDryRun(ctx, root, inv), inv.json)
+	}
 	// Native run_command.rs run_observed (:245) fences the implicit caller
 	// before anything can bind or execute the supplied child.
 	if len(inv.operands) > 0 {
@@ -464,6 +486,9 @@ func (app application) runProvider(ctx context.Context, root home.Root, inv invo
 			return publish(stdout, stderr, failure, false)
 		}
 		if member == nil {
+			if failure := announcePTYProfile(ctx, root, inv, stderr); failure != nil {
+				return publish(stdout, stderr, failure, false)
+			}
 			return app.startPTYLaunch(ctx, root, inv, false, inv.operands[0], stdout, stderr)
 		}
 	}
@@ -487,9 +512,15 @@ func (app application) runProvider(ctx context.Context, root home.Root, inv invo
 		return publish(stdout, stderr, failure, false)
 	}
 	if plan.builtin {
+		if failure := announcePTYProfile(ctx, root, inv, stderr); failure != nil {
+			return publish(stdout, stderr, failure, false)
+		}
 		return app.startPTYLaunch(ctx, root, inv, false, inv.operands[0], stdout, stderr)
 	}
 	plan.binding.autoNamed = autoNamed
+	if plan.profileReport != nil {
+		_ = plan.profileReport.Human(stderr)
+	}
 	if plan.channelNote != "" {
 		_ = warn(stderr, flavor.Binary+": "+plan.channelNote)
 	}

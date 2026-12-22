@@ -388,7 +388,8 @@ pane ([list detected panes](../../../../contracts/identity-status-v1.md#list-det
   name; a wrapper may set its own `CLAUDE_CONFIG_DIR` or `CODEX_HOME`, so its session is
   `Unknown`. A wrapper installed under the driver's own name (for example `~/bin/claude`) is
   still probed, so it needs `--retry` when its sessions live elsewhere. The preset's
-  environment keys cannot change the config root. The probe marks, forgets and launches nothing; `--retry`
+  environment keys cannot change the config root; its isolated profile name does, and the probe
+  then reads that profile. The probe marks, forgets and launches nothing; `--retry`
   skips it. The missing, unreadable and stale refusals name `tmt resume --new -- <name>`; `--new`
   skips the probe and the stale check. A stale refusal carries `error.reason: session_stale`. Read `error.reason` with
   `error.code`: a runtime refusal keeps its own reason vocabulary.
@@ -518,7 +519,7 @@ pane ([list detected panes](../../../../contracts/identity-status-v1.md#list-det
   select supplied argv verbatim; driver-owned session settings and final foreground policy compose afterward. Bare
   relaunch resolves the registered executable with no arguments. Exact resume instead uses
   the associated `resume.launch` metadata preset: exact executable, driver-extracted model
-  and effort, and only `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`/`CLAUDE_MINI_PCT`. It never stores
+  and effort, the isolated profile name, and only `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`/`CLAUDE_MINI_PCT`. It never stores
   full argv. A starting admitted hook associates the preset with its exact launch owner and
   provider session; unassociated presets cannot replace a driver executable. The resume
   model that a starting hook reported (`resume.model`, not `resume.observedModel`) wins over
@@ -836,6 +837,14 @@ or X acknowledgment. There is no Digest timer, polling worker or settings instal
 
 ## Foreground launch
 
+- `go/internal/adapters/profile` owns the isolated provider roots of `run --isolated` and
+  `--profile`. It needs no terminal, binding or store: `Prepare` and `Inspect` take a data
+  root, name and provider and return the root, child environment, argument additions and
+  sign-in state. `Inspect` creates nothing. The CLI applies the result last in
+  `prepareAgentRun`, so launch, resume and driver switch share one path. Codex's skill
+  exclusions are computed at each launch, and a launch without a profile drops inherited
+  profile roots. The contract is in
+  [Isolated provider profiles](../../../../contracts/extension-api.md#isolated-provider-profiles).
 - The Go run command owns the bound launch and completion, the resume command owns command
   selection and resume marks, and the move path owns explicit stop/move coordination. A first operand that is a registered bare runtime executable
   selects an auto-named launch only if no active identity holds that token; a collision refuses

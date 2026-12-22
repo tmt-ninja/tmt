@@ -1869,6 +1869,9 @@ fenced plain launch fallback if a channel would otherwise be selected. An explic
 `providers.toml` as the cause. A resume with a remembered required channel follows
 the same refusal. Command-only overrides still go through normal channel qualification.
 
+A launch with `--isolated` or `--profile` ignores this file; see
+[Isolated provider profiles](#isolated-provider-profiles).
+
 `tmt providers show --json` is a local, read-only CLI surface. It opens no database,
 starts no provider, and returns global defaults before per-invocation arguments:
 
@@ -1894,6 +1897,76 @@ with `PROVIDER_CONFIG_INVALID`. The error message includes the file path and a o
 line and column for parse or validation errors. Read errors without a source position
 include the path. The bad input is excluded from the error. Invalid input refuses a
 provider launch, including resume, before starting the member or provider.
+
+## Isolated provider profiles
+
+`tmt run --isolated <name> <agent>` and `tmt run --profile <profile> <name> <agent>` start
+`claude`, `codex` or `agy` with a provider root that TMT owns:
+`<data root>/profiles/<profile>/<provider>`. `--isolated` uses the identity's canonical
+name as the profile. A profile name has 1 to 64 lowercase ASCII letters, digits, `.`,
+`_` or `-`, and starts with a letter or digit. Another provider refuses with
+`PROFILE_UNSUPPORTED`, and an identity name that does not fit with
+`PROFILE_NAME_INVALID`. `--channel` refuses with `CHANNEL_UNSUPPORTED`.
+
+| Provider | Root selection                                | Also set for the child                                                                              |
+| -------- | --------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `claude` | `CLAUDE_CONFIG_DIR`                           | auto memory and account MCP servers off; `claudeMdExcludes` for `~/.claude` in the profile settings |
+| `codex`  | `CODEX_HOME` and `CODEX_SQLITE_HOME`          | `skills.config` entries that turn off each skill found in `~/.agents/skills` at that launch         |
+| `agy`    | `--gemini_dir`, with a private server process | `ANTIGRAVITY_APP_DATA_DIR`                                                                          |
+
+TMT publishes its `tmt` and `tmt-inbox` skills into the root. Claude and Codex receive
+TMT's hooks with each launch, and agy reads them from `config/hooks.json` in the root.
+Codex runs them only after the person approves them in that profile. TMT does not read,
+copy or write provider credentials; it runs the provider's own status command and
+prints the sign-in command for the person. An agy version without `--gemini_dir`
+refuses with `PROFILE_UNSUPPORTED` before anything is created.
+
+Start a profile seat from a folder inside a Git repository that is not rooted at the
+home directory. A launch refuses with `PROFILE_DIRECTORY_UNSUITABLE` where the provider would read the
+person's own folders in the home directory as project folders: in the home directory
+itself, in a repository rooted there and, for Claude, in a directory below it that is
+outside a repository.
+
+The profile name is stored in the launch preset, so exact resume, `resume --new` and a
+driver switch stay in it. Identity removal keeps the profile. An older TMT rejects a launch
+preset that has the `profile` field, so after a downgrade it resumes that seat in the
+person's normal setup without a notice. A launch without a
+profile drops provider roots inherited from one. Seats that share a profile share its
+sign-in, settings, hook approvals and conversation history.
+
+`--dry-run` starts nothing, creates no files in the data root and prints the report
+that a launch prints. With `--json` it returns:
+
+```json
+{
+  "profile": "reviewer",
+  "provider": "codex",
+  "root": "/Users/ann/.config/tmt/profiles/reviewer/codex",
+  "exists": true,
+  "skills": ["tmt", "tmt-inbox"],
+  "hooks": ["SessionStart", "SessionEnd", "UserPromptSubmit", "Interrupt", "Stop"],
+  "additions": [],
+  "history": { "path": "/Users/ann/.config/tmt/profiles/reviewer/codex/sessions", "empty": true },
+  "signIn": { "state": "none", "command": "CODEX_HOME='/Users/ann/…/codex' codex login" }
+}
+```
+
+`signIn.state` comes from the provider's status command:
+
+- `own`: stored for this profile.
+- `shared`: the person's normal sign-in. Only agy reports it, when its status names the
+  same account for the profile and for the normal root.
+- `other`: a sign-in that is neither, so it may bill another account. `source` names its
+  kind, such as `an Anthropic Console organization`, without account details.
+- `none`: no sign-in.
+- `unknown`: no clear answer, or the profile does not exist yet.
+
+A launch refuses with `PROFILE_SIGN_IN_REQUIRED` before the provider starts unless the
+state is `own` or `shared`, and prints `signIn.command`. No option overrides this.
+
+`skills` lists the skills in the profile, without the
+provider's built-in ones. `additions` names instruction files, hooks, plugins and MCP
+servers that someone added to the profile.
 
 ## Dispatch readiness and input safety
 

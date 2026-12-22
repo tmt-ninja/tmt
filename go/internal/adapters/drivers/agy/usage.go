@@ -184,9 +184,14 @@ func agyUsageRoot(root home.Root) (string, bool) {
 		return "", false
 	}
 	// Check the opened hook target as setup does, but look up consent
-	// under the configured path even when hooks.json is a link.
+	// under the configured path even when hooks.json is a link. A profile's
+	// hooks are TMT's own file, so the person's choice stays the consent.
 	settings := filepath.Join(homeDir, ".gemini", "config", "hooks.json")
-	if !hasSetupAgyObserverAt(settings, "Stop", 0o022) || !usage.SettingsAllowed(root, "agy", settings) {
+	observed := settings
+	if profile := profileRoot(); profile != "" {
+		observed = filepath.Join(profile, "config", "hooks.json")
+	}
+	if !hasSetupAgyObserverAt(observed, "Stop", 0o022) || !usage.SettingsAllowed(root, "agy", settings) {
 		return "", false
 	}
 	appData := invoke.Getenv("ANTIGRAVITY_APP_DATA_DIR")
@@ -244,12 +249,48 @@ func HasSetupStopObserver() bool {
 	return hasSetupAgyObserver("Stop")
 }
 
-// HasSetupStartObserver reports native start_hook_installed for Agy.
-func HasSetupStartObserver() bool {
+// LaunchHasStartObserver reports native start_hook_installed for the root
+// that this launch selects.
+func LaunchHasStartObserver(args []string) bool {
+	// A profile launch puts its root first.
+	if len(args) > 0 {
+		if root, selected := strings.CutPrefix(args[0], "--gemini_dir="); selected {
+			return hasSetupAgyObserverAt(filepath.Join(root, "config", "hooks.json"), "SessionStart", 0)
+		}
+	}
 	return hasSetupAgyObserver("SessionStart")
 }
 
+// SeatHasStopObserver reports the turn-end hook another seat runs with. Its
+// profile root is "" for the person's own setup, whatever the caller runs in.
+func SeatHasStopObserver(profile string) bool {
+	if profile != "" {
+		return hasSetupAgyObserverAt(filepath.Join(profile, "config", "hooks.json"), "Stop", 0)
+	}
+	return userHasSetupAgyObserver("Stop")
+}
+
+// profileRoot is the isolated profile this process was launched in, "" for
+// none: `run --profile` places agy's data at
+// <data root>/profiles/<name>/agy/antigravity-cli.
+func profileRoot() string {
+	root, leaf := filepath.Split(invoke.Getenv("ANTIGRAVITY_APP_DATA_DIR"))
+	root = filepath.Clean(root)
+	if leaf != "antigravity-cli" || !filepath.IsAbs(root) || filepath.Base(root) != "agy" ||
+		filepath.Base(filepath.Dir(filepath.Dir(root))) != home.ProfilesDirectory {
+		return ""
+	}
+	return root
+}
+
 func hasSetupAgyObserver(event string) bool {
+	if profile := profileRoot(); profile != "" {
+		return hasSetupAgyObserverAt(filepath.Join(profile, "config", "hooks.json"), event, 0)
+	}
+	return userHasSetupAgyObserver(event)
+}
+
+func userHasSetupAgyObserver(event string) bool {
 	homeDir, err := processHome()
 	if err != nil {
 		return false

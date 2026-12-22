@@ -29,7 +29,7 @@ func TestCompletionScriptsCarryClapRootCommands(t *testing.T) {
 	for _, shell := range []string{"bash", "zsh"} {
 		text := script(shell)
 		for _, flag := range []string{"--pane", "--remark", "--dry-run", "--cleanup"} {
-			if strings.Contains(text, flag) {
+			if strings.Contains(withoutRunDryRun(t, text), flag) {
 				t.Errorf("%s script offers retired %s", shell, flag)
 			}
 		}
@@ -58,4 +58,15 @@ func TestCompletionScriptsCarryClapRootCommands(t *testing.T) {
 			t.Errorf("%s root completion offers the retired migrate", shell)
 		}
 	}
+}
+
+// withoutRunDryRun removes the one current --dry-run, the option of run, so
+// that the retired flag of migrate stays refused everywhere else.
+func withoutRunDryRun(t *testing.T, script string) string {
+	t.Helper()
+	line := regexp.MustCompile(`(?m)^\s+'1:run'\) options=\([^)\n]*\) ;;$`)
+	if found := line.FindAllString(script, -1); len(found) != 1 || strings.Count(found[0], " --dry-run ") != 1 {
+		t.Fatalf("run completion lines = %q, want one with --dry-run", found)
+	}
+	return line.ReplaceAllStringFunc(script, func(found string) string { return strings.Replace(found, " --dry-run ", " ", 1) })
 }

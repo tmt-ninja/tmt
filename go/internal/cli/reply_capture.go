@@ -5,8 +5,10 @@ import (
 	"fmt"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/agy"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/profile"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
@@ -89,8 +91,12 @@ func (app application) talkReplyCapture(ctx context.Context, plan talkPlan, reci
 	if driver == "" {
 		return false, nil
 	}
-	if driver != core.DriverAgy || agy.HasSetupStopObserver() {
+	if driver != core.DriverAgy {
 		return true, nil
+	}
+	hooked, failure := app.agySeatHooked(ctx, plan.root, recipient.ID)
+	if failure != nil || hooked {
+		return hooked, failure
 	}
 	// correlation.error: the request and the target with its pane.
 	target := &output.TargetFailure{Target: plan.target, Pane: binding.PaneID,
@@ -99,4 +105,20 @@ func (app application) talkReplyCapture(ctx context.Context, plan talkPlan, reci
 		Message: fmt.Sprintf("%s runs %s, whose reply TMT records from its turn-end hook, and that hook is not installed. Nothing was sent.", plan.target, driver),
 		Request: request, Target: target,
 		Suggestion: fmt.Sprintf("Install it with `"+flavor.Binary+" setup %s`, then send again.", driver)}
+}
+
+// agySeatHooked checks the hooks file the recipient itself runs with, which
+// for an isolated seat is its profile's and not the person's.
+func (app application) agySeatHooked(ctx context.Context, root home.Root, recipient core.IdentityID) (bool, *output.Failure) {
+	profileRoot := ""
+	if app.store != nil {
+		snapshot, failure := readResumeSnapshot(ctx, app.store, identitySelection{explicit: new(string(recipient))}, false)
+		if failure != nil {
+			return false, failure
+		}
+		if preset := snapshot.LaunchPreset; preset != nil && preset.Profile != "" {
+			profileRoot = profile.Directory(root, preset.Profile, string(core.DriverAgy))
+		}
+	}
+	return agy.SeatHasStopObserver(profileRoot), nil
 }

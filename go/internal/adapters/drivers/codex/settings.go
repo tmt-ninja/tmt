@@ -203,12 +203,13 @@ func persistentSources(paths providerPaths, cwd string) ([]hookDocument, error) 
 			return nil, err
 		}
 	}
+	personal := personalRootOutsideProject(cwd)
 	for depth, root := 0, cwd; ; depth, root = depth+1, filepath.Dir(root) {
 		if depth >= 128 {
 			return nil, ErrHookSources
 		}
 		project := filepath.Join(root, ".codex")
-		if project != paths.home {
+		if project != paths.home && project != personal {
 			data, err := readSettings(project, "hooks.json")
 			if err != nil || data != nil {
 				return nil, ErrHookSources
@@ -221,6 +222,31 @@ func persistentSources(paths providerPaths, cwd string) ([]hookDocument, error) 
 			return sources, nil
 		}
 	}
+}
+
+// personalRootOutsideProject is ~/.codex when Codex would not read it as
+// project configuration: it reads the project root, marked by .git, down to
+// the working directory. Another CODEX_HOME then leaves ~/.codex unread.
+func personalRootOutsideProject(cwd string) string {
+	userHome, err := invoke.HomeDir()
+	if err != nil {
+		return ""
+	}
+	for dir := cwd; dir != userHome; dir = filepath.Dir(dir) {
+		if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
+			return filepath.Join(userHome, ".codex")
+		}
+		if dir == filepath.Dir(dir) {
+			return ""
+		}
+	}
+	if cwd == userHome {
+		return ""
+	}
+	if _, err := os.Lstat(filepath.Join(userHome, ".git")); err == nil {
+		return ""
+	}
+	return filepath.Join(userHome, ".codex")
 }
 
 func invocationSettings(args []string, cwd string) (orderedTable, string, error) {

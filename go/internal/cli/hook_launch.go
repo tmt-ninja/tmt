@@ -229,7 +229,7 @@ func (c hookLaunchCoordinator) prepare(ctx context.Context, root home.Root, bind
 			expectation.Channel != nil && *expectation.Channel) {
 			return hookLaunchPrep{}, errors.New("unsupported Antigravity launch coordinates")
 		}
-		hooksInstalled = expectation != nil && agy.HasSetupStartObserver()
+		hooksInstalled = expectation != nil && agy.LaunchHasStartObserver(command.Args)
 		data, err := json.Marshal(hookCoordinates{IdentityID: binding.IdentityID, BindingID: binding.ID, Owner: owner})
 		if err != nil {
 			return hookLaunchPrep{}, err

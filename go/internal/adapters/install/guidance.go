@@ -188,7 +188,16 @@ func guardPrivateGuidanceRoot(global string) error {
 	if err != nil {
 		return err
 	}
-	providers, shared := providerGuidanceTargets(userHome, cwd, invoke.Getenv)
+	// A command run inside a TMT profile inherits that profile's provider
+	// root. It is part of this data root, not a shared installation.
+	profiles := filepath.Join(global, home.ProfilesDirectory)
+	providers, shared := providerGuidanceTargets(userHome, cwd, func(name string) string {
+		value := invoke.Getenv(name)
+		if resolved, err := resolveExistingAncestors(value); value != "" && err == nil && containsPath(profiles, resolved) {
+			return ""
+		}
+		return value
+	})
 	protected := []string{
 		filepath.Join(userHome, ".local", "bin"), filepath.Join(userHome, ".local", "lib"),
 		filepath.Join(userHome, ".claude"), filepath.Join(userHome, ".codex"),
