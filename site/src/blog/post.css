@@ -1,3 +1,16 @@
+.steps td:first-child {
+  width: 3em;
+}
+.steps td:last-child {
+  text-align: left;
+}
+.spread:has(+ .end) {
+  clip-path: polygon(0 9px, 38% 0, 100% 4px, 100% 100%, 0 100%);
+}
+.spread + .end {
+  clip-path: none;
+  padding-top: 0;
+}
 a {
   display: inline-flex;
   align-items: center;
@@ -351,4 +364,604 @@ section:last-child {
 }
 .plain {
   padding-top: 30px;
+}
+/* Stories told in sections, with several exhibits. */
+article:where(.report) {
+  overflow-wrap: anywhere;
+}
+article:where(.report) .steps td:last-child {
+  text-align: left;
+}
+article:where(.report) .usage-timeline li[hidden] {
+  display: none;
+}
+article:where(.report) .hero-art .window strong:empty:after {
+  display: none;
+}
+article:where(.report) .chapter .point {
+  max-width: 500px;
+}
+:where(.report) .usage-key svg {
+  margin: 12px 0;
+}
+:where(.report) .usage-key > div {
+  min-width: 0;
+}
+:where(.report) .spread .pulse h3 {
+  margin-top: 20px;
+}
+:where(.report) .chapter .usage-chart > div[role="group"] > small {
+  display: inline-block;
+  margin: 10px 10px 0 0;
+}
+:where(.report) .steps td:last-child {
+  text-align: left;
+}
+:where(.report) .tl-list [hidden] {
+  display: none;
+}
+:where(.report) .chapter .roll td svg {
+  height: auto;
+  min-height: 11px;
+}
+:where(.report) .spread .pulse td {
+  vertical-align: middle;
+}
+:where(.report) .history .key span {
+  margin-bottom: 7px;
+}
+:where(.report) .history .key span b {
+  padding-right: 6px;
+}
+:where(.report) .history .key span:nth-child(2) {
+  color: #a92119;
+}
+:where(.report) .key .C {
+  text-align: right;
+}
+:where(.report) .history .key .B i {
+  display: block;
+  width: 75px;
+}
+:where(.report) .roll td {
+  vertical-align: middle;
+}
+:where(.report) .vs > div {
+  min-width: 0;
+}
+:where(.report) .spread > * {
+  min-width: 0;
+}
+:where(.report) .chapter figure + div.usage-legend {
+  margin: 15px auto 34px;
+  max-width: 900px;
+}
+:where(.report) .chapter > .usage-legend + figure {
+  margin-top: 35px;
+}
+article:where(.report) > footer {
+  display: block;
+  max-width: 760px;
+}
+article:where(.report) > footer p {
+  margin-top: 1em;
+}
+:where(.report) .history .hourly {
+  position: relative;
+}
+:where(.report) .history .hourly .axis {
+  transform: translateY(50%);
+}
+:where(.report) .history .hourly .hi {
+  bottom: 88.8889%;
+}
+:where(.report) .history .hourly .mid {
+  bottom: 44.4444%;
+}
+:where(.report) .axis.low {
+  bottom: 0;
+}
+:where(.report) .roll td:has(svg) {
+  background: #c2c8c8;
+}
+:where(.report) .roll td:has(svg) svg {
+  background: #32383a;
+}
+:where(.report) .roll svg path[fill="#505556"] {
+  fill: #fffef8;
+}
+article:where(.report) a {
+  display: inline;
+}
+article:where(.report) > section,
+article:where(.report) > .hero,
+article:where(.report) > .finding,
+article:where(.report) > .spread,
+article:where(.report) > .end {
+  width: 100%;
+  margin: 0;
+  padding: 54px max(5%, (100% - 1100px)/2);
+}
+article:where(.report) > :is(section, .spread, .end, .finding):nth-child(even) {
+  background: #f4f4ee;
+  clip-path: polygon(0 7px, 34% 0, 100% 7px, 100% calc(100% - 7px), 64% 100%, 0 calc(100% - 7px));
+}
+article:where(.report) > section:first-child,
+article:where(.report) > .hero {
+  background: transparent;
+  clip-path: none;
+  padding-top: 30px;
+}
+:where(.report) .chapter > *:not(figure, .usage-key, .usage-timeline, details),
+:where(.report) .prose > *,
+:where(.report) .end > *,
+:where(.report) .method > *,
+:where(.report) .terms > *,
+:where(.report) .test > *,
+:where(.report) .book > *,
+:where(.report) .pace > * {
+  margin-inline: auto;
+  max-width: 760px;
+}
+:where(.report) .chapter figure {
+  max-width: 900px;
+  margin: 32px auto;
+}
+:where(.report) .chapter h2 + figure {
+  margin-top: 26px;
+}
+:where(.report) .chapter figure + figure {
+  margin-top: 55px;
+}
+:where(.report) .chapter details {
+  max-width: 990px;
+  margin: 24px auto;
+}
+:where(.report) .chapter p + details {
+  margin-top: 25px;
+}
+:where(.report) .chapter .usage-key {
+  margin-block: 28px;
+}
+:where(.report) .chapter .usage-chart > div + div {
+  margin-top: 22px;
+}
+:where(.report) .usage-key,
+:where(.report) .vs,
+:where(.report) .flow,
+:where(.report) .pair,
+:where(.report) .notes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(216px, 100%), 1fr));
+  gap: 20px;
+}
+:where(.report) .usage-key > div,
+:where(.report) .flow > div,
+:where(.report) .callout,
+:where(.report) .finding p,
+:where(.report) .pair > div {
+  border-top: 2px solid;
+  padding: 14px 0;
+}
+:where(.report) .usage-key b,
+:where(.report) .seal strong,
+:where(.report) .vs .r {
+  display: block;
+  font:
+    500 28px/1.3 Futura,
+    sans-serif;
+}
+:where(.report) .seal {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  justify-content: center;
+}
+:where(.report) .seal strong {
+  font-size: 36px;
+}
+:where(.report) .label,
+:where(.report) .eyebrow,
+:where(.report) .caption,
+:where(.report) .small,
+:where(.report) figcaption,
+:where(.report) .usage-cite,
+:where(.report) .cite,
+:where(.report) .usage-legend {
+  font-size: 16px;
+}
+:where(.report) .label,
+:where(.report) .eyebrow {
+  margin-bottom: 14px;
+}
+:where(.report) .usage-legend,
+:where(.report) .window-key,
+:where(.report) .equation,
+:where(.report) .ticks,
+:where(.report) .window-label,
+:where(.report) .rates .pair {
+  display: flex;
+  gap: 10px 18px;
+  flex-wrap: wrap;
+  margin-block: 14px;
+}
+:where(.report) .window-label,
+:where(.report) .ticks,
+:where(.report) .rates .pair {
+  justify-content: space-between;
+}
+:where(.report) .usage-legend i,
+:where(.report) .chip {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  margin-right: 6px;
+  background: #505556;
+  outline: 1px solid #16191b;
+}
+:where(.report) .chip.ci,
+:where(.report) .fill.C,
+:where(.report) .fill.B {
+  background: #f23b24;
+}
+:where(.report) .chip.rest {
+  background: #969b9b;
+}
+:where(.report) .window {
+  display: flex;
+  background: #fffef8;
+  height: 28px;
+  margin-bottom: 24px;
+}
+:where(.report) .window strong {
+  background: #f23b24;
+  white-space: nowrap;
+  line-height: 28px;
+  text-indent: 5px;
+  font-size: 15px;
+  z-index: 1;
+}
+:where(.report) .window i,
+:where(.report) .fill,
+:where(.report) .rail i {
+  background: #505556;
+  display: block;
+  height: 100%;
+}
+:where(.report) .window strong:not(:empty) {
+  color: #16191b;
+  text-shadow: 0 0 1px white;
+}
+:where(.report) .flow span,
+:where(.report) .flow small,
+:where(.report) .flow strong,
+:where(.report) .release span,
+:where(.report) .fine span {
+  display: block;
+}
+:where(.report) .flow span {
+  margin-block: 18px;
+}
+:where(.report) .flow strong {
+  font-size: 18px;
+}
+:where(.report) .fine {
+  columns: 2;
+  font-size: 16px;
+}
+:where(.report) .release,
+:where(.report) .counts > div {
+  padding: 10px 0;
+  border-top: 1px solid;
+}
+:where(.report) .counts > div,
+:where(.report) .vs > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+:where(.report) .counts .label {
+  margin: 0;
+}
+:where(.report) .ledger section {
+  padding: 8px 0;
+  background: none;
+  clip-path: none;
+}
+:where(.report) .bar {
+  display: grid;
+  grid-template-columns: minmax(82px, 30%) 1fr auto;
+  gap: 10px;
+  align-items: center;
+  margin-block: 14px;
+}
+:where(.report) .track,
+:where(.report) .rail {
+  height: 18px;
+  background: #fffef8;
+}
+:where(.report) .rates .rail:first-of-type i {
+  background: #16191b;
+}
+:where(.report) .letter {
+  margin-right: 6px;
+}
+:where(.report) .period,
+:where(.report) .release,
+:where(.report) .means,
+:where(.report) .usage-chart,
+:where(.report) .vs,
+:where(.report) .flow,
+:where(.report) .callout,
+:where(.report) .pair,
+:where(.report) .history,
+:where(.report) .roll,
+:where(.report) .finding,
+:where(.report) .social {
+  margin-block: 22px;
+}
+:where(.report) .vs {
+  display: block;
+}
+:where(.report) .vs > div {
+  border-bottom: 1px solid;
+  padding: 10px 0;
+  flex-wrap: wrap;
+}
+:where(.report) .vs .m,
+:where(.report) .vs .d {
+  flex: 1;
+}
+:where(.report) .vs .r {
+  min-width: 92px;
+}
+:where(.report) .history {
+  position: relative;
+  margin-left: 37px;
+}
+:where(.report) .axis {
+  position: absolute;
+  right: 101%;
+  font-size: 14px;
+}
+:where(.report) .axis.low {
+  bottom: 0;
+}
+:where(.report) .axis.mid {
+  bottom: 39%;
+}
+:where(.report) .axis.hi {
+  bottom: 73%;
+}
+:where(.report) .history .key {
+  display: flex;
+  align-items: end;
+  font-size: 14px;
+}
+:where(.report) .key span {
+  border-left: 2px solid;
+  padding-left: 4px;
+}
+:where(.report) .key i {
+  display: block;
+}
+:where(.report) .history svg {
+  border-bottom: 2px solid;
+}
+:where(.report) .flow .caption,
+:where(.report) figcaption {
+  margin-bottom: 14px;
+}
+:where(.report) .hero-art .window strong {
+  font-size: 0;
+}
+:where(.report) .window strong:not(:empty)::after {
+  content: "our own notices";
+  font-size: 15px;
+  background: #fffef8;
+  padding: 2px 4px;
+  margin-left: 110%;
+}
+:where(.report) .hero-art .window strong:empty::after {
+  content: none;
+}
+:where(.report) blockquote {
+  border-left: 6px solid #f23b24;
+  padding-left: 18px;
+  margin: 22px 0;
+}
+:where(.report) blockquote p {
+  font-size: 22px;
+}
+:where(.report) .usage-timeline {
+  max-width: 820px;
+  margin: auto;
+}
+:where(.report) .tl-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+:where(.report) .tl-list {
+  list-style: none;
+  padding: 0;
+  max-height: 410px;
+  overflow-y: auto;
+}
+:where(.report) .tl-list li {
+  margin: 0;
+}
+:where(.report) button {
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  border: 0;
+  background: none;
+  min-height: 46px;
+  padding: 8px 12px;
+}
+:where(.report) .tl-list button {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 84px 1fr 96px;
+  text-align: left;
+  border-top: 1px solid;
+}
+:where(.report) .tl-filter button {
+  border: 2px solid;
+}
+:where(.report) .tl-list small {
+  display: none;
+}
+:where(.report) button.on,
+:where(.report) button[aria-expanded="true"] {
+  color: #fffef8;
+  background: #16191b;
+}
+:where(.report) button:focus-visible {
+  outline: 3px solid #f23b24;
+  outline-offset: -3px;
+}
+:where(.report) .tl-detail {
+  min-height: 5em;
+}
+:where(.report) .tl-detail strong {
+  display: block;
+}
+:where(.report) .long {
+  font-size: 15px;
+}
+:where(.report) .long td,
+:where(.report) .long th {
+  padding: 8px 3px;
+}
+:where(.report) .roll td:first-child {
+  width: 32%;
+}
+:where(.report) .roll td:last-child {
+  width: 32%;
+}
+:where(.report) .roll td:has(svg) {
+  width: auto;
+}
+:where(.report) .roll svg {
+  min-height: 15px;
+}
+:where(.report) .roll h3 {
+  font:
+    600 17px "Gill Sans",
+    sans-serif;
+}
+@media (max-width: 900px) {
+  article:where(.report) > section,
+  article:where(.report) > .hero,
+  article:where(.report) > .spread,
+  article:where(.report) > .end,
+  article:where(.report) > .finding {
+    padding-block: 36px;
+  }
+  :where(.report) .hero > figure {
+    margin-top: 20px;
+  }
+  :where(.report) .long tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    border-bottom: 2px solid;
+  }
+  :where(.report) .long td,
+  :where(.report) .long th {
+    text-align: left;
+  }
+  :where(.report) .long [data-col]:before {
+    content: attr(data-col);
+    display: block;
+    font-size: 13px;
+    color: #454a4b;
+  }
+  :where(.report) .long .keys {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(100%);
+  }
+  :where(.report) .long {
+    table-layout: fixed;
+  }
+  :where(.report) .tl-list button {
+    grid-template-columns: 70px 1fr;
+    font-size: 16px;
+  }
+  :where(.report) .tl-list em {
+    grid-column: 2;
+    font-size: 14px;
+  }
+  :where(.report) .usage-key {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  :where(.report) .usage-key b {
+    font-size: 22px;
+  }
+  :where(.report) .vs .d {
+    flex-basis: 100%;
+  }
+  :where(.report) .roll tr {
+    display: grid;
+    grid-template-columns: 1fr auto;
+  }
+  :where(.report) .roll td:first-child,
+  :where(.report) .roll td:last-child,
+  :where(.report) .roll td:has(svg) {
+    width: auto;
+  }
+  :where(.report) .roll td:has(svg) {
+    grid-column: 1/-1;
+    grid-row: 2;
+  }
+  :where(.report) .roll td {
+    border: 0;
+  }
+  :where(.report) .history .key i {
+    font-size: 12px;
+  }
+  :where(.report) .key span {
+    padding-left: 1px;
+  }
+  :where(.report) .history .key span:nth-child(2) i {
+    white-space: nowrap;
+  }
+  :where(.report) .history .key span:nth-child(3) {
+    text-align: right;
+  }
+  :where(.report) .axis.hi {
+    bottom: 60%;
+  }
+  :where(.report) .axis.mid {
+    bottom: 28%;
+  }
+  :where(.report) .chapter table {
+    font-size: 15px;
+  }
+  :where(.report) .counts .value {
+    font-size: 17px;
+  }
+  :where(.report) .flow {
+    grid-template-columns: 1fr 1fr;
+    font-size: 16px;
+  }
+  :where(.report) .hero-art .window strong:not(:empty)::after {
+    font-size: 13px;
+  }
+  :where(.report) .flow small {
+    font-size: 14px;
+  }
+  :where(.report) .fine {
+    columns: 1;
+  }
+}
+
+/* The last sheet of a story keeps its margin above the page foot. */
+article:where(.report) > :last-child {
+  padding-bottom: 54px;
 }
