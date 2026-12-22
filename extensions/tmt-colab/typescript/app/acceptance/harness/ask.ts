@@ -141,6 +141,12 @@ export interface CreatedPage {
   workNumber?: string;
 }
 
+/** The path the app shows for a created page: its work number's (#8075). */
+export function pageAddress(page: { pageId: string; workNumber?: string }): string {
+  if (!page.workNumber) throw new Error(`Page ${page.pageId} was created without a work number`);
+  return `/colab/p/${page.workNumber}`;
+}
+
 /** Create/register/write through the real CLI; fixture registration is explicit, never parsed here. */
 export function createPage(
   world: AcceptanceWorld,

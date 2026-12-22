@@ -164,6 +164,27 @@ it('#7570 ranks each page by its newest source and resolves only unambiguous liv
     [linked, 'link'],
   ]);
   expect(relatedPages(pages, page, undefined, [], new Set(['10000000']), [], context)).toEqual([]);
+  // A link that names a page by its work number, as the address bar does (#8075).
+  const numbered = pages.map((row) => (row.id === linked ? { ...row, workNumber: 'W-116' } : row));
+  const byNumber = documentLinks(
+    [
+      {
+        id: 'a',
+        parent: '',
+        pos: 'a',
+        props: {},
+        deleted: false,
+        type: 'paragraph',
+        text: `${origin}/colab/p/W-116`,
+        marks: [],
+      },
+    ],
+    '',
+    context,
+  );
+  expect(
+    relatedPages(numbered, page, undefined, [], byNumber, [], context).map(({ id }) => id),
+  ).toEqual([linked]);
 });
 
 it('#7570 reads live block marks, autolinks and cells without code, deleted or external links', () => {

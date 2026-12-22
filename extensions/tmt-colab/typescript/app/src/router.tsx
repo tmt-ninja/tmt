@@ -71,7 +71,13 @@ import {
 } from '@tmt/browser-ui/react';
 import { browserUiClasses as ui } from '@tmt/browser-ui/static';
 import { registeredDoors } from '@tmt/remote-client/registered-doors';
-import { pageHandle, pageSelector, shortLocation, workNumber } from './short-links.js';
+import {
+  pageHandle,
+  pageSelector,
+  shortLocation,
+  shortLocationPrefix,
+  workNumber,
+} from './short-links.js';
 import {
   hintFragment,
   hintSearch,
@@ -731,11 +737,20 @@ function knownPagesOf(home: SpaceHome): KnownPages {
     },
   );
 }
+/** The live page a work number names, in any letter case. */
+function numberedPage(pages: KnownPages, selector: string): string | undefined {
+  const number = workNumber(selector);
+  return number && pages.find((row) => row.workNumber === number && !row.deleted)?.pageId;
+}
 type AppContext = {
   transport: PageTransport;
   space?: string;
   // The short-URL history resolves a prefix against the catalog the loaders last saw.
   rememberPages?: (pages: KnownPages) => void;
+  // An opened page tells its own number: a page made after the last catalog read is not in it.
+  rememberPage?: (page: PageSnapshot) => void;
+  /** The live page a work number names in that catalog. */
+  numberedPage?: (selector: string) => string | undefined;
   // The displayed catalog only while this router's list owns an open Manage page dialog.
   managedList: { current?: SpaceHome & { readAt: number } };
 };
@@ -1142,8 +1157,11 @@ const page = createRoute({
     ...openSearch(search),
   }),
   beforeLoad: () => markOpen(openMarks.start),
-  loader: ({ context, params, abortController }) =>
-    context.transport.page(params.pageId, abortController.signal),
+  loader: async ({ context, params, abortController }) => {
+    const snapshot = await context.transport.page(params.pageId, abortController.signal);
+    context.rememberPage?.(snapshot);
+    return snapshot;
+  },
   // The router keeps the old screen until the load resolves; a slow one gets this frame instead.
   pendingComponent: PageFrame,
   pendingMs: 150,
@@ -1159,6 +1177,23 @@ const page = createRoute({
 });
 
 const THREAD_FRAGMENT = /^#?t=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** The mounted block positions the page. The route's top reset would undo that jump. */
+const resetsScroll = (anchor?: string) => (anchor?.startsWith('block-') ? false : undefined);
+/** The redirect from a short location to the page it names, with its hint. */
+const openShortPage = (pageId: string, location: { search: object; hash: string }) => {
+  const search = location.search as Record<string, unknown>;
+  const hint = pageSearch(search);
+  return redirect({
+    to: '/pages/$pageId',
+    params: { pageId },
+    search: { ...hint, ...openSearch(search) },
+    // Inside the app the address is real: a thread the short link names rides to the page.
+    ...(THREAD_FRAGMENT.test(location.hash) ? { hash: location.hash.replace(/^#/, '') } : {}),
+    replace: true,
+    // A redirect does not carry the option of the navigation it replaces.
+    resetScroll: resetsScroll(hint.anchor),
+  });
+};
 const shortPage = createRoute({
   getParentRoute: () => root,
   path: '/short/$prefix',
@@ -1167,6 +1202,11 @@ const shortPage = createRoute({
     ...pageSearch(search),
     ...openSearch(search),
   }),
+  // A number names one page for good, so a known one opens without reading the catalog again.
+  beforeLoad: ({ context, params, location }) => {
+    const pageId = context.numberedPage?.(params.prefix);
+    if (pageId) throw openShortPage(pageId, location);
+  },
   loader: async ({ context, params, location }) => {
     const selector = pageSelector(params.prefix);
     if (!selector) throw new Error('Page unavailable');
@@ -1189,15 +1229,7 @@ const shortPage = createRoute({
       archived: row.deleted ? false : home.pages.find((page) => page.id === row.pageId)?.archived,
     }));
     if (pages.length === 0) throw new Error('Page unavailable');
-    if (pages.length === 1 && !pages[0].deleted)
-      throw redirect({
-        to: '/pages/$pageId',
-        params: { pageId: pages[0].id },
-        search: { ...pageSearch(location.search), ...openSearch(location.search) },
-        // Inside the app the address is real: a thread the short link names rides to the page.
-        ...(THREAD_FRAGMENT.test(location.hash) ? { hash: location.hash.replace(/^#/, '') } : {}),
-        replace: true,
-      });
+    if (pages.length === 1 && !pages[0].deleted) throw openShortPage(pages[0].id, location);
     return { pages, prefix: params.prefix };
   },
   component: ShortPageChoice,
@@ -1393,8 +1425,7 @@ function routePageRouting(router: ReturnType<typeof useRouter>): PageRouting {
       void router.navigate({
         to: route,
         search: anchor ? { anchor } : {},
-        // The mounted block positions the page. The route's top reset would undo that jump.
-        resetScroll: anchor?.startsWith('block-') ? false : undefined,
+        resetScroll: resetsScroll(anchor),
       });
     },
     pageHref: (pageId, hint) =>
@@ -3087,7 +3118,7 @@ function OpenPage({
     (block: string) => {
       const anchor = `block-${block}`;
       const number = snapshot.workNumber && workNumber(snapshot.workNumber);
-      // Inside the app a numbered page's link names its number (#7677); the address bar keeps the ID.
+      // Inside the app a numbered page's link names its number (#7677), as the address bar does.
       const href =
         number && inShell()
           ? `${shortLocation(number, true)}?${new URLSearchParams({ anchor })}`
@@ -5397,17 +5428,41 @@ function OpenPage({
  * Colab's history inside the TMT web app. Another route's address (such as `/digest`) is never Colab's
  * location: the router keeps the last Colab one, so a module kept while another route shows never
  * loads, unloads or rewrites a page for that address (#5954).
+ *
+ * The router knows a page by its ID only. The address names a numbered page by its work number
+ * (`/colab/p/W-116`, #8075): `parseLocation` and `createHref` map one to the other over the known
+ * catalog. A number the catalog does not name yet is a short location, which reads it.
  */
-function shellHistory() {
+function shellHistory(pages: () => KnownPages) {
+  // Taken before the router wraps it: `settle` changes only what the address shows.
+  const replaceState = window.history.replaceState.bind(window.history);
+  const routed = (pathname: string) => {
+    const written = pathname.startsWith('/colab/p/') && shortLocationPrefix(pathname, true);
+    if (!written) return pathname;
+    const id = numberedPage(pages(), written);
+    return id ? `/colab/pages/${id}` : `/colab/short/${workNumber(written) ?? written}`;
+  };
+  const createHref = (path: string) =>
+    path
+      .replace(/^\/colab\/pages\/([^/?#]+)(?=[?#]|$)/, (route, id: string) => {
+        const number = pages().find((row) => row.pageId === id && !row.deleted)?.workNumber;
+        return number ? shortLocation(number, true) : route;
+      })
+      .replace(/^\/colab\/short\/([^/?#]+)(?=[?#]|$)/, (route, selector: string) => {
+        const number = workNumber(selector);
+        return number ? shortLocation(number, true) : route;
+      });
   let last: ReturnType<typeof createBrowserHistory>['location'] | undefined;
   const history = createBrowserHistory({
+    createHref,
     parseLocation: () => {
       const own = location.pathname === '/colab' || location.pathname.startsWith('/colab/');
       if (last && !own) return last;
       const state = window.history.state;
+      const pathname = routed(location.pathname);
       last = {
-        href: location.pathname + location.search + location.hash,
-        pathname: location.pathname,
+        href: pathname + location.search + location.hash,
+        pathname,
         search: location.search,
         hash: location.hash,
         state: { ...state, __TSR_index: state?.__TSR_index ?? 0 },
@@ -5420,7 +5475,17 @@ function shellHistory() {
   history.subscribe(({ location: next }) => {
     if (next.pathname === '/colab' || next.pathname.startsWith('/colab/')) last = next;
   });
-  return history;
+  /** Shows an open page by its number when it was opened by its ID, or its number was learned while
+   * it loaded. The entry, its state and the router's own location stay as they are. */
+  const settle = () => {
+    history.flush();
+    const { pathname } = history.location;
+    if (!pathname.startsWith('/colab/pages/') || routed(location.pathname) !== pathname) return;
+    const address = createHref(pathname);
+    if (address !== location.pathname)
+      replaceState(window.history.state, '', address + location.search + location.hash);
+  };
+  return { history, settle };
 }
 
 /** The `space` an owner link named, kept by `shellLocation` until the router knows its space. */
@@ -5442,8 +5507,10 @@ export function shellLocation() {
   if (hash.startsWith('/')) path = hash;
   else if (fragment.get('path')) path = fragment.get('path')!;
   else if (short) {
-    // The short link `/p/<id>` lands here; a thread (`#t=`) stays a fragment for the page.
-    path = `/short/${short}`;
+    // The short link `/p/<id>` lands here; a thread (`#t=`) stays a fragment for the page. A work
+    // number stays the address (`shellHistory` reads it); an ID prefix becomes its chooser's route.
+    const number = workNumber(short);
+    path = number ? `/p/${number}` : `/short/${short}`;
     if (fragment.has('t')) keep = location.hash;
   }
   if (!path) return;
@@ -5459,16 +5526,20 @@ export function shellLocation() {
     if (fragment.has(key)) keys.set(key, fragment.get(key)!);
   const search = keys.size ? `?${keys}` : '';
   if (
-    /^\/(?:all|work(?:\/list)?|settings|templates|pages\/[0-9a-f-]+|short\/[A-Za-z0-9_-]{3,64})?$/.test(
+    /^\/(?:all|work(?:\/list)?|settings|templates|pages\/[0-9a-f-]+|(?:p|short)\/[A-Za-z0-9_-]{3,64})?$/.test(
       path,
     )
-  )
-    history.replaceState(history.state, '', `/colab${path}${search}${keep}`);
+  ) {
+    const address = `/colab${path}${search}${keep}`;
+    // A module that comes back reads its own address again: nothing to change.
+    if (address !== location.pathname + location.search + location.hash)
+      history.replaceState(history.state, '', address);
+  }
 }
 export function createAppRouter(
   transport: PageTransport,
   space?: string,
-  pageIds: readonly { pageId: string; deleted: boolean }[] = [],
+  pageIds: KnownPages = [],
 ) {
   let knownPages: KnownPages = pageIds;
   // The pages a short location names: by work number, or by ID prefix.
@@ -5482,8 +5553,9 @@ export function createAppRouter(
   if (inShell() && space && linkSpace !== undefined && linkSpace !== space)
     window.history.replaceState(window.history.state, '', '/colab/blocked');
   linkSpace = undefined;
-  const history = inShell()
-    ? shellHistory()
+  const shell = inShell() ? shellHistory(() => knownPages) : undefined;
+  const history = shell
+    ? shell.history
     : space
       ? createBrowserHistory({
           parseLocation: () => {
@@ -5605,8 +5677,22 @@ export function createAppRouter(
     // In the TMT app the router's paths sit under /colab/, or at the root when the shell mounted
     // this module for Design at /design/ (#5873), where its /design routes match as they are.
     ...(inShell() ? { basepath: designBase() === '/design' ? '/' : '/colab' } : {}),
-    context: { transport, space, managedList: {}, rememberPages: (pages) => (knownPages = pages) },
+    context: {
+      transport,
+      space,
+      managedList: {},
+      rememberPages: (pages) => (knownPages = pages),
+      rememberPage: ({ id, workNumber }) => {
+        if (workNumber && !knownPages.some((row) => row.pageId === id && row.workNumber))
+          knownPages = [
+            ...knownPages.filter((row) => row.pageId !== id),
+            { pageId: id, deleted: false, workNumber },
+          ];
+      },
+      numberedPage: (selector) => numberedPage(knownPages, selector),
+    },
   });
+  if (shell) router.subscribe('onResolved', shell.settle);
   router.subscribe('onResolved', () => void buildWatch.check());
   return router;
 }

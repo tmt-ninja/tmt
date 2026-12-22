@@ -211,12 +211,17 @@ export async function mount(slot: ShellSlot): Promise<ShellMounted | (() => void
       </StrictMode>,
     );
   render(forward());
+  // The address of the router's location, which knows a numbered page by its ID.
+  const address = ({ history }: ReturnType<typeof createAppRouter>) =>
+    history.createHref(history.location.href);
   return {
     location() {
       const snapshot = runtime?.snapshot();
       return snapshot?.state === 'ready'
-        ? snapshot.router.history.location.href
-        : (preview?.history.location.href ?? window.location.href);
+        ? address(snapshot.router)
+        : preview
+          ? address(preview)
+          : window.location.href;
     },
     release() {
       setSuspended(false);

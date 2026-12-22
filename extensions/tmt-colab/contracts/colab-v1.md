@@ -6368,14 +6368,18 @@ new one on its next `open`. It returns `{ open(opener), dispose() }` like `mount
 
 Inside the app Colab's locations are paths: `/colab/` (Work), `/colab/pages/<pageId>`,
 `/colab/settings` and `/colab/p/<shortId>` (the printed short link, resolved like `/p/<shortId>`
-below). Every older link form keeps working and lands on the same route, its display hint carried
-as a search key, before anything else reads the location:
+below). A page with a work number shows `/colab/p/<number>`, such as `/colab/p/W-116`, in the address
+bar and in the app's own links, whichever form opened it (#8075); its search keys and `#t=` stay. A
+page without one shows `/colab/pages/<pageId>`. Both forms open the same page on a reload, Back and
+Forward. A number the owner's catalog does not name opens no page and stays in the address.
+Every older link form keeps working and lands on the same route, its display hint carried as a
+search key, before anything else reads the location:
 
 - `/p/<shortId>[?query][#fragment]`: the door answers 308 to `/colab/p/<shortId>` with the query;
   the browser keeps the fragment.
 - The mount root `<mount>` with an owner fragment (`#space=…&path=/pages/<id>&read=<id>` or
   `anchor=`/`open=`) or a preview fragment (`#/pages/<id>`): the mounted document moves to
-  `/colab/` with its fragment, which becomes `/colab/pages/<id>?read=<id>` (or `anchor`, `open`).
+  `/colab/` with its fragment, which becomes the page's address with `?read=<id>` (or `anchor`, `open`).
 - `#t=<threadId>` stays a fragment.
 
 **Document tabs (#7522).** `tabs=` on any of these paths holds the pages open in the window: page

@@ -328,7 +328,7 @@ for (const width of [390, 1440])
     await expect(rows).toHaveCount(3);
     await expect(page).toHaveURL(/status=working/);
     await home.getByRole('link', { name: 'Mockup toolbar has no spacing' }).click();
-    await expect(page).toHaveURL(/\/pages\//);
+    await expect(page).toHaveURL(/\/colab\/p\/COLAB-143$/);
     await page.goBack();
     await expect(rows).toHaveCount(3);
     await expect(home.getByRole('button', { name: '3 In progress' })).toHaveAttribute(

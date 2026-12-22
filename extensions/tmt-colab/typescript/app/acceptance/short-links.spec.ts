@@ -4,7 +4,14 @@ import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { backToPageList, workLanding, showAllPages, workTabs } from '../test/home-list.js';
 import { openShellMenu } from '../test/shell-menu.js';
-import { createPage, freePort, openPage, run, selectInRenderer } from './harness/ask.js';
+import {
+  createPage,
+  pageAddress,
+  freePort,
+  openPage,
+  run,
+  selectInRenderer,
+} from './harness/ask.js';
 import {
   openReaderLink,
   pairBrowser,
@@ -26,7 +33,7 @@ test('real Colab keeps public short entries across admission, reload and history
     const shown = JSON.parse(
       run(world, world.binaries.colab, ['show', created.pageId, '--json']),
     ) as { link: string; shortLink: string; path: string; spaceId: string };
-    const canonical = new URL(`/colab/pages/${created.pageId}`, door.origin).href;
+    const canonical = new URL(pageAddress(created), door.origin).href;
     expect(shown.link).toBe(shown.shortLink);
     expect(new URL(shown.link).pathname).toBe(created.path);
     expect(new URL(shown.link).hash).toBe('');
@@ -38,6 +45,10 @@ test('real Colab keeps public short entries across admission, reload and history
     await page.reload();
     await expect(proof()).toHaveText('Short route content');
     expect(page.url()).toBe(canonical);
+    // The page's ID route opens it too, and shows the same address (#8075).
+    await page.goto(new URL(`/colab/pages/${created.pageId}`, door.origin).href);
+    await expect(proof()).toHaveText('Short route content');
+    await expect(page).toHaveURL(canonical);
     await selectInRenderer(page, '#proof');
     await page.getByTestId('selection-ask').click();
     const compose = page.getByRole('dialog', { name: 'Annotate selection' });

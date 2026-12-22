@@ -2,6 +2,7 @@ import type { BlockRecord } from './block-model.js';
 import { autolinks, type Mark } from './blocks.js';
 import { classifyPageLink } from './page-link-request.js';
 import type { PageResource } from './page-resources.js';
+import { workNumber } from './short-links.js';
 import type { PageSummary } from './transport.js';
 
 export type RelatedKind = 'parent' | 'child' | 'chat' | 'comment' | 'link';
@@ -70,7 +71,10 @@ export function relatedPages(
   function resolve(key: string) {
     if (byId.has(key)) return key;
     if (!short.has(key)) {
-      const matches = pages.filter((page) => page.id.startsWith(key));
+      const number = workNumber(key);
+      const matches = pages.filter((page) =>
+        number ? page.workNumber === number : page.id.startsWith(key),
+      );
       short.set(key, matches.length === 1 ? matches[0]!.id : undefined);
     }
     return short.get(key);

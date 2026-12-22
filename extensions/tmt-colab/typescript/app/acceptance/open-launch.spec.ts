@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import { expect, test } from '@playwright/test';
-import { createPage, freePort, run } from './harness/ask.js';
+import { createPage, pageAddress, freePort, run } from './harness/ask.js';
 import { freshBrowser, startDoor } from './harness/browser.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 
@@ -46,7 +46,7 @@ test('tmt colab open connects an unpaired browser through Remote and prints only
     await expect(browser.page.frameLocator('iframe').locator('#proof')).toHaveText(
       'Launch route content',
     );
-    expect(browser.page.url()).toBe(new URL(`/colab/pages/${created.pageId}`, door.origin).href);
+    expect(browser.page.url()).toBe(new URL(pageAddress(created), door.origin).href);
     expect(door.address).toContain('/r/');
   });
 });
@@ -76,7 +76,7 @@ test('page create opens the committed page through Remote with the same short-on
         ],
         '<h1 id="proof">Created route content</h1>',
       ),
-    ) as { opened: boolean; shortLink: string; pageId: string };
+    ) as { opened: boolean; shortLink: string; pageId: string; workNumber: string };
     const launches = takeLaunches(world.openerLog);
     expect(created.opened).toBe(true);
     expect(created.shortLink).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/colab\/p\//);
@@ -88,6 +88,6 @@ test('page create opens the committed page through Remote with the same short-on
     await expect(browser.page.frameLocator('iframe').locator('#proof')).toHaveText(
       'Created route content',
     );
-    expect(browser.page.url()).toBe(new URL(`/colab/pages/${created.pageId}`, door.origin).href);
+    expect(browser.page.url()).toBe(new URL(pageAddress(created), door.origin).href);
   });
 });

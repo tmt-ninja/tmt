@@ -31,6 +31,8 @@ export interface IsolatedDoor {
   env: NodeJS.ProcessEnv;
   /** Creates a page in the door's private space through the real CLI; returns its id. */
   createPage(title: string, html: string): Promise<string>;
+  /** The path the app shows for a page `createPage` made: its work number's (#8075). */
+  pagePath(id: string): string;
   /** Replaces `find` with `replace` in a page through the real CLI, as an agent writes. */
   patchPage(id: string, find: string, replace: string): Promise<void>;
   /** Pairs the page's browser context with the door, as a person does with `tmt remote pair`. */
@@ -119,6 +121,7 @@ export function startIsolatedDoor() {
     let { child: remote, address } = await serveRemote();
     const colab = start('colab', colabBinary, ['serve', '--json']);
     await colab.event((line) => line.state === 'mounted', 30_000);
+    const numbers = new Map<string, string>();
     return {
       origin: new URL(address).origin,
       address,
@@ -142,8 +145,19 @@ export function startIsolatedDoor() {
           '--json',
         ]);
         await checkExit(created, 'page create');
-        const result = JSON.parse(created.lines.join('\n')) as { id?: string; pageId?: string };
-        return (result.id ?? result.pageId)!;
+        const result = JSON.parse(created.lines.join('\n')) as {
+          id?: string;
+          pageId?: string;
+          workNumber?: string;
+        };
+        const id = (result.id ?? result.pageId)!;
+        if (result.workNumber) numbers.set(id, result.workNumber);
+        return id;
+      },
+      pagePath(id) {
+        const number = numbers.get(id);
+        if (!number) throw new Error(`Page ${id} was created without a work number`);
+        return `/colab/p/${number}`;
       },
       async patchPage(id, find, replace) {
         const patched = start('patch', colabBinary, [

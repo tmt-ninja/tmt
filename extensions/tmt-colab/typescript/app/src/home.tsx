@@ -743,7 +743,7 @@ export function Home() {
   }
   function openInNewTab(pageId: string) {
     const location = router.buildLocation({ to: '/pages/$pageId', params: { pageId } });
-    window.open(router.history.createHref(location.href), '_blank', 'noopener');
+    window.open(router.history.createHref(location.publicHref), '_blank', 'noopener');
   }
   const [pinning, setPinning] = useState<string>();
   async function togglePin(page: PageSummary) {
