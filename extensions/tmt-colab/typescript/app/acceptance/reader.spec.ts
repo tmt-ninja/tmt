@@ -1272,7 +1272,7 @@ test('a structured share link opens its images full size and offers its files', 
               path: path.join(captures, `images-${name}-${width}-${theme}.png`),
             });
             await root.getByRole('button', { name: 'Image 1: open viewer' }).click();
-            await expect(root.getByRole('dialog', { name: 'Desktop header' })).toBeVisible();
+            await expect(root.getByRole('dialog', { name: 'Desktop', exact: true })).toBeVisible();
             await page.screenshot({
               path: path.join(captures, `viewer-${name}-${width}-${theme}.png`),
             });
@@ -1284,9 +1284,9 @@ test('a structured share link opens its images full size and offers its files', 
     }
 
     await test.step('the viewer fits, shows real pixels, pans, moves on and gives focus back', async () => {
-      // The loop above ends on a phone.
+      // The loop above ends on a phone. A viewer is named by its image's caption.
       await first.click();
-      const viewer = body.getByRole('dialog', { name: 'Desktop header' });
+      const viewer = body.getByRole('dialog', { name: 'Desktop', exact: true });
       const image = viewer.getByAltText('Desktop header');
       await expect(image).toBeInViewport({ ratio: 0.99 });
       const box = async () => (await image.boundingBox())!;
@@ -1302,7 +1302,7 @@ test('a structured share link opens its images full size and offers its files', 
       await viewer.getByRole('button', { name: 'Fit to window' }).click();
       await expect.poll(async () => (await box()).width).toBeLessThanOrEqual(390);
       await reader.page.keyboard.press('ArrowRight');
-      const second = body.getByRole('dialog', { name: 'Tablet header' });
+      const second = body.getByRole('dialog', { name: 'Tablet', exact: true });
       await expect(second.getByAltText('Tablet header')).toHaveJSProperty('naturalWidth', 900);
       await reader.page.keyboard.press('Escape');
       await expect(body.getByRole('dialog')).toHaveCount(0);
