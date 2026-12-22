@@ -31,7 +31,7 @@ func TestPTYFirstSend(t *testing.T) {
 func ptyMemberFirstSend(t *testing.T, w *cliProcessWorld, provider string) {
 	scenario := w.providerScenario()
 	owner := scenario.owner()
-	member := ownBuiltInMember(t, w, "Sender")
+	member := ownBuiltInMember(t, owner, "Sender")
 	recipient := field(owner.jsonCommand("identity", "create", "Recv"), "identity.id").(string)
 	lead := field(owner.jsonCommand("identity", "create", "Owner"), "identity.id").(string)
 	digest := func(id string) {

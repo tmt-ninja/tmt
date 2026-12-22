@@ -37,7 +37,7 @@ func TestPTYNotice(t *testing.T) {
 func ptyMemberReplyNotice(t *testing.T, w *cliProcessWorld, wantReplyState string) {
 	scenario := w.providerScenario()
 	owner := scenario.owner()
-	owned := ownBuiltInMember(t, w, "Sender")
+	owned := ownBuiltInMember(t, owner, "Sender")
 	recipient := field(owner.jsonCommand("identity", "create", "Recv"), "identity.id").(string)
 	const session = "66666666-6666-4666-8666-666666666666"
 	hook := func(input map[string]any) map[string]any {
@@ -123,7 +123,7 @@ func TestPTYDigest(t *testing.T) {
 func ptyMemberDigestClaimOrWake(t *testing.T, w *cliProcessWorld, wake bool) {
 	scenario := w.providerScenario()
 	owner := scenario.owner()
-	owned := ownBuiltInMember(t, w, "Member")
+	owned := ownBuiltInMember(t, owner, "Member")
 	lead := field(owner.jsonCommand("identity", "create", "Owner"), "identity.id").(string)
 	sender := field(owner.jsonCommand("identity", "create", "Caller"), "identity.id").(string)
 	const session = "77777777-7777-4777-8777-777777777777"

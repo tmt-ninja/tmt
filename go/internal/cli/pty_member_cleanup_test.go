@@ -3,6 +3,7 @@ package cli
 import (
 	"io"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -28,7 +29,8 @@ type builtInOwner struct {
 	pipe       io.WriteCloser
 }
 
-// ownBuiltInMember must be called before the member is launched. Call record
+// ownBuiltInMember takes a caller of the member's world and must be called
+// before the member is launched. Call record
 // from the scenario's first checkpoint, once the member is bound.
 func ownBuiltInMember(t *testing.T, w *cliProcessWorld, name string) *builtInOwner {
 	t.Helper()
@@ -73,7 +75,22 @@ func (o *builtInOwner) end(t *testing.T) {
 		_ = o.watchdog.Process.Kill()
 		_ = o.watchdog.Wait()
 	}()
+	// Nothing of the member's terminal may stay under the state root.
+	defer func() {
+		if sockets, _ := filepath.Glob(filepath.Join(o.w.root, "pty", "*.sock")); len(sockets) != 0 {
+			t.Errorf("built-in terminals left open: %v", sockets)
+		}
+	}()
 	o.record()
+	// Removing the member closes its terminal and removes its socket. It is
+	// refused while the agent runs, so stop that first; a member with no
+	// recorded session cannot be stopped and is removed as it is.
+	if len(o.w.rows("SELECT id FROM identities WHERE name = "+sqlText(o.name)+" AND retired_at_ms IS NULL")) != 0 {
+		stopped := o.w.run("stop", o.name)
+		if removed := o.w.run("rm", "--force", "--json", o.name); removed.ExitCode != 0 {
+			t.Errorf("rm %s: %d %s %s; stop: %d %s", o.name, removed.ExitCode, removed.Stdout, removed.Stderr, stopped.ExitCode, stopped.Stderr)
+		}
+	}
 	if o.supervisor == 0 || !o.w.processAlive(o.supervisor) {
 		return
 	}
