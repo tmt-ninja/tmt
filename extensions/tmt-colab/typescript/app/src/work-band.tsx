@@ -11,6 +11,7 @@ import {
   type CSSProperties,
   type ReactNode,
 } from 'react';
+import { DocumentAnchor } from './document-tabs.js';
 import { text } from './strings.js';
 import { CopyWorkNumber } from './colab-header.js';
 import type { PageState } from './bootstrap.js';
@@ -548,9 +549,9 @@ function Row({
           <FileText className="work-row-icon" aria-hidden="true" />
           {row.workNumber && <span className="colab-work-number">{row.workNumber}</span>}
           {pageHref ? (
-            <a className="work-row-title" href={pageHref(row.id)}>
+            <DocumentAnchor className="work-row-title" pageId={row.id} href={pageHref(row.id)}>
               {title}
-            </a>
+            </DocumentAnchor>
           ) : (
             <span className="work-row-title">{title}</span>
           )}

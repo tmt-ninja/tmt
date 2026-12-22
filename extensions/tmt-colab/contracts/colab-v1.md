@@ -6378,6 +6378,15 @@ as a search key, before anything else reads the location:
   `/colab/` with its fragment, which becomes `/colab/pages/<id>?read=<id>` (or `anchor`, `open`).
 - `#t=<threadId>` stays a fragment.
 
+**Document tabs (#7522).** `tabs=` on any of these paths holds the pages open in the window: page
+UUIDs in tab order, separated by commas, with `-` as the place of the page the path names. It is
+cosmetic like the hints above: it admits nothing, supplies no title, and one malformed entry or more
+than 4096 characters drops the whole set. Navigation inside Colab keeps it, so a page opened from the
+list or a link takes the current tab's place; opening or closing another tab replaces the history
+entry. A page link Colab copies or hands to page content never carries it. Only the page on screen is
+opened: an inactive tab is a title from the owner's list and holds no connection. A mounted address
+outside the app has no tabs.
+
 ### Browser settings reference (#4710)
 
 General lists browser opening, expiry, agent pages and the [page store](#turning-it-on-and-off)

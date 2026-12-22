@@ -16,6 +16,7 @@ import { text } from './strings.js';
 import './colab-header.css';
 import { QuickSwitcherControl } from './quick-switcher-control.js';
 import { SharedTopBar } from './shared-top-bar.js';
+import { DocumentStrip, useDocumentStrip } from './document-tabs.js';
 import { getThemeChoice, subscribeTheme } from './theme.js';
 import { setStoredTheme, THEMES } from '@tmt/browser-ui/theme';
 import { Sun } from 'lucide-react';
@@ -200,6 +201,7 @@ export function ColabHeader({
   // A page route whose title sits in the bar (an HTML or shell page) joins it into the pill once the
   // window scrolls, so nothing unbacked sits over the content passing under the bare bar (12-02).
   const scrolled = useWindowScrolled(pageRoute && !structuredPage);
+  const tabs = useDocumentStrip() !== undefined && page && !embedded;
   if (embedded)
     return (
       <header className="colab-embedded-bar" ref={headerRef} aria-label={title}>
@@ -287,7 +289,8 @@ export function ColabHeader({
         surface="flat"
         pillAgent={pillAgent}
         pillTitle={
-          (structuredPage ? !titleAway : pageRoute && scrolled)
+          // Open tabs already name the page, so the pill keeps to its module.
+          !tabs && (structuredPage ? !titleAway : pageRoute && scrolled)
             ? { title, icon: titleIcon, ticket: workNumber, summary: pillSummary }
             : undefined
         }
@@ -301,6 +304,7 @@ export function ColabHeader({
               aria-label={`${identity ?? text.product} · ${accessibleTitle ?? title}`}
               data-title-away={titleAway ? '' : undefined}
               data-block-title={structuredPage ? '' : undefined}
+              data-tabs={tabs ? '' : undefined}
             >
               {titleVisible && (
                 <TitleElement
@@ -340,6 +344,7 @@ export function ColabHeader({
                   )}
                 </TitleElement>
               )}
+              {tabs && <DocumentStrip title={title} />}
               {(headingSuffix !== undefined || caption !== undefined) && (
                 <div className="tmt-ui-topbar-title-chips">
                   {headingSuffix}

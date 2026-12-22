@@ -315,6 +315,23 @@ button.colab-work-number:focus-visible {
     display: none;
   }
 }
+/* Open document tabs (#7522) take the title's place on a wide bar, where the current tab names the
+   page. A phone keeps the title beside one count button. */
+.colab-document-tabs {
+  flex: 1;
+  min-width: 0;
+}
+@media (min-width: 901px) {
+  .colab-topbar-identity[data-tabs] > :is(h1, .colab-topbar-label) {
+    display: none;
+  }
+}
+@media (max-width: 900px) {
+  .colab-document-tabs {
+    flex: none;
+    width: 56px;
+  }
+}
 .colab-topbar-icon {
   margin-inline-end: 6px;
   font-size: 15px;

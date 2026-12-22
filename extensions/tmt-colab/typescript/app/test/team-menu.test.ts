@@ -44,7 +44,7 @@ const pages = [
   page('archived', { team: 'tmt-go' }, { archived: true }),
 ];
 
-function build(open: string[] = [], current?: string) {
+function build(open: string[] = [], current?: string, openInTab?: (id: string) => void) {
   const toggle = vi.fn();
   const newTeamPage = vi.fn();
   const item = teamMenu({
@@ -53,6 +53,7 @@ function build(open: string[] = [], current?: string) {
     teamView: false,
     open: new Set(open),
     pageHref: (id) => `/pages/${id}`,
+    openInTab,
     teamHref: '/?view=team',
     toggle,
     newTeamPage,
@@ -175,4 +176,20 @@ it('leaves agent pages, then sub-teams, to the Team view past the row budget (#7
   const rootsOnly = menu(many(TEAM_MENU_ROWS, false));
   expect(outline(rootsOnly)).toEqual(['Teams', '>tmt-gui']);
   expect(rootsOnly.note).toBe('More rows are in the Team view');
+});
+
+it('offers a tab on every team and agent row but the page on screen, and only on a page', () => {
+  const openInTab = vi.fn();
+  const rows = (item: ShellMenuItem): ShellMenuItem[] =>
+    (item.children ?? []).flatMap((child) => [child, ...rows(child)]);
+  const all = rows(build([], 'gui', openInTab).item);
+  expect(all.find((row) => row.id === 'team:gui')?.actions).toBeUndefined();
+  const others = all.filter((row) => row.id !== 'team:gui');
+  expect(others.length).toBeGreaterThan(2);
+  for (const row of others) {
+    expect(row.actions?.map((action) => action.label)).toEqual(['Open in new tab']);
+    row.actions![0]!.onActivate();
+    expect(openInTab).toHaveBeenLastCalledWith(row.id.slice(row.id.indexOf(':') + 1));
+  }
+  expect(rows(build([], undefined).item).every((row) => row.actions === undefined)).toBe(true);
 });

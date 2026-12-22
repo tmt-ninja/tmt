@@ -11,6 +11,7 @@ import type { ShellCell } from './shell-grid.js';
 import { pagesChangedSince, shellByline } from './shell-grid.js';
 import type { Chapter, EarlierRow, ShellModel } from './shell-model.js';
 import { spellSmallNumber } from './shell-model.js';
+import { useTabClick } from './document-tabs.js';
 import { text } from './strings.js';
 import type { PageSummary } from './transport.js';
 
@@ -383,6 +384,7 @@ export function ShellAside({
   const chapter = item.chapter;
   const search = chapter ? pageSearch(chapter) : undefined;
   const need = chapter?.passage.kind === 'need';
+  const tabClick = useTabClick();
   const pageLink = (label: string, primary: boolean, withSearch: boolean) => (
     <Link
       key={label}
@@ -391,7 +393,7 @@ export function ShellAside({
       to="/pages/$pageId"
       params={{ pageId: item.pageId }}
       {...(withSearch && search ? { search } : {})}
-      onClick={onOpen}
+      onClick={tabClick(item.pageId, onOpen)}
       onKeyDown={pageLinkKey}
     >
       {label}
