@@ -31,14 +31,18 @@ func DecodeJobHold(data []byte) (JobHoldRequest, bool) {
 }
 
 func HoldJob(ctx context.Context, store ports.OrchJobWriter, request JobHoldRequest, now uint64) (JobHoldReport, *core.RequestFailure) {
+	// A hold changes no message, and its revision fences this earlier read.
+	fence, err := store.ReadJobWriteFence(ctx, core.OrchJobWriteQuery{JobID: &request.JobID})
+	if err != nil {
+		return JobHoldReport{}, jobReadFailure(err)
+	}
 	result, err := store.HoldJob(ctx, core.OrchJobHold{JobID: request.JobID, Revision: request.Revision,
 		ClearOwner: request.ClearOwner, PausedBy: request.PausedBy, AtMs: int64(now)})
 	if err != nil {
 		return JobHoldReport{}, jobReadFailure(err)
 	}
-	fence, err := store.ReadJobWriteFence(ctx, core.OrchJobWriteQuery{JobID: &request.JobID})
-	if err != nil || result.Job == nil || fence.FullMessage == nil {
-		return JobHoldReport{}, jobReadFailure(err)
+	if result.Job == nil || fence.FullMessage == nil {
+		return JobHoldReport{}, jobWriteConflict()
 	}
 	report := JobHoldReport{SchemaVersion: 1, Changed: result.Changed, Job: jobDocument(*result.Job, *fence.FullMessage)}
 	return report, boundReadOutput(report)

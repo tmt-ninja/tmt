@@ -514,8 +514,8 @@ authentication.
 
 `orchestration.job.hold` is the upkeep of a job whose owner is gone, and takes no
 caller: `jobId`, `revision`, `pausedBy` and optional `clearOwner`. In one
-transaction it confirms the owner is retired (or, for a pause, off the job's
-squad) and only then pauses the job, clearing the owner when asked. Otherwise it
+transaction it pauses the job of an owner who is off the job's squad, or with
+`clearOwner` clears a retired owner and pauses. For an owner still present it
 refuses with `ORCH_JOB_OWNER_PRESENT`. No command flag reaches it.
 
 ### Job execution

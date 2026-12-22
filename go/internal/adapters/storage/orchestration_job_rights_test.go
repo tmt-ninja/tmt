@@ -101,3 +101,17 @@ func TestJobWriteAdmitsUserLeadAndOwner(t *testing.T) {
 	_, err = store.HoldJob(t.Context(), held)
 	requireRequestFailure(t, err, "ORCH_JOB_OWNER_PRESENT", 1)
 }
+
+func TestJobHoldClearsOnlyARetiredOwner(t *testing.T) {
+	parallelStorageFixture(t)
+	store := bindingFixture(t)
+	job := jobRunFixture(t, store, jobDefinitionFixture("Retiring owner"))
+	held := core.OrchJobHold{JobID: job.ID, Revision: job.Revision, ClearOwner: true, PausedBy: "no owner", AtMs: 1}
+	_, err := store.HoldJob(t.Context(), held)
+	requireRequestFailure(t, err, "ORCH_JOB_OWNER_PRESENT", 1)
+	editResumeFixture(t, store, "UPDATE identities SET retired_at_ms=2000 WHERE id='"+string(bindingOwnerID)+"'")
+	result, err := store.HoldJob(t.Context(), held)
+	if err != nil || result.Job.OwnerID != nil || result.Job.Pause == nil || result.Job.Pause.By != "no owner" {
+		t.Fatalf("hold = %+v, %v", result, err)
+	}
+}
