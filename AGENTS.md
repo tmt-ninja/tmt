@@ -30,20 +30,20 @@ See [Core CI](.agents/skills/tmt-release/references/ci-selection.md#core-workflo
 ## Ownership and review
 
 The pinned team issue (#606) records squads, leads, paths, contracts and mandates.
-Core's lead owns Core architecture and cross-squad seams. Each squad lead
-directs and merges its area. Follow the release skill for owner authorization of
-publication, stable releases and breaking changes.
+Each squad lead decides and merges alone for its area and the Core code its
+features need. Core's lead reviews only breaking contract changes, migrations,
+data-loss or security risk, shared guidance and required checks: once, on the
+finished diff. Leads settle conflicts directly, else Core's lead decides. The
+release skill covers owner authorization of publication and breaking changes.
 
-Do not edit another squad's paths without a recorded mandate. File an issue for
-its owner instead. The author writes and gates their lane's own `.github/`
-changes. The lane lead confirms their direction. Shared contracts, AGENTS,
-guide indexes, workspace configuration and lockfiles need review from every affected lead.
+Edit other squads' paths only with a recorded mandate, or file an issue. The
+author writes and gates their lane's own `.github/` changes. AGENTS, guide
+indexes, workspace configuration and lockfiles need review from every affected lead.
 
 The member owns correctness end to end. Review every changed file, including
 workflow lines. Check callers, contracts and tests. Run the affected tests and
 get CI green. Record the head, self-review findings, fixes and evidence in the PR.
-Repeat for later changes. The lead confirms direction, scope, seams, ownership
-and progress, checks for lane conflicts, then merges.
+Repeat for later changes. The lead confirms direction and scope, then merges.
 
 An intended board-frame change needs the TUI lead's
 approval of the decoded oracle delta before anyone re-records it.
@@ -71,7 +71,7 @@ The lead confirms the look. Findings block the merge.
   [Agent attribution](.agents/skills/tmt-release/references/native-release.md#pr-agent-attribution).
 - Authors rebase, complete the body and get every check green before
   requesting review of that exact head. Authors own CI from start to finish;
-  leads decide design, seams and merge, rather than watch CI or chase status.
+  leads decide design and merge.
 - Start one `scripts/ci-wake.sh` or provider-native background task that delivers
   its completion, then end the turn. Never wait, sleep, call `wait_agent` or poll
   a CI, queue or long build from the main session. If neither mechanism works,

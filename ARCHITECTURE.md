@@ -107,7 +107,7 @@ owns their module rules and the Core command surface.
 Core owns typed command output and stream selection across human, JSON and
 specialized protocols, as defined in the [command output boundary](.agents/skills/tmt-core-runtime/references/extension-surface.md#command-output-boundary).
 
-Files under `contracts/` are Core contracts owned by tmt-lead;
+Files under `contracts/` are Core contracts;
 `extensions/<ext>/contracts/` belongs to the squad that owns `<ext>`.
 A contract is the single definition owner: guides and skills link to it and never
 restate it. The directory listing is the contract index.

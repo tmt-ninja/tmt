@@ -122,7 +122,7 @@ in `Now` when a tracker is parked, and keep its release gates under `Blocked`.
    summarize progress, merged/released work, seats, usage, epic progress and
    decisions under `Owner action pending`. Post the daily usage report on #1518
    at the [daily tick](#cadence). Leads send event-driven updates to the PM; send
-   tmt-lead only decisions about core paths/contracts or cross-squad seams.
+   tmt-lead only what AGENTS.md leaves to Core's lead.
    Broadcast team-wide API, disk and CI alerts to leads.
 
 6. **Maintain [Pending owner decisions (#1053)](https://github.com/tmt-ninja/tmt/issues/1053).**
