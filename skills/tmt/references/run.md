@@ -191,7 +191,7 @@ plugins and MCP servers. The profile holds the `tmt` and `tmt-inbox` skills and 
 hooks. Files in the working directory, such as its `AGENTS.md`, still apply, and so do
 the provider's built-in skills. TMT does not remove what someone adds to the profile
 later; the launch report lists it under `added`. `providers.toml` does not apply, and
-`--channel` is refused. Start the agent inside a repository, not in the home
+`--channel` is refused. Start the agent from a folder inside a Git repository, not from the home
 directory, where a provider would read the user's own folders as project folders; TMT
 refuses such a launch.
 

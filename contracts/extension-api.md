@@ -1921,7 +1921,8 @@ copy or write provider credentials; it runs the provider's own status command an
 prints the sign-in command for the person. An agy version without `--gemini_dir`
 refuses with `PROFILE_UNSUPPORTED` before anything is created.
 
-A launch refuses with `PROFILE_DIRECTORY_UNSUITABLE` where the provider would read the
+Start a profile seat from a folder inside a Git repository that is not rooted at the
+home directory. A launch refuses with `PROFILE_DIRECTORY_UNSUITABLE` where the provider would read the
 person's own folders in the home directory as project folders: in the home directory
 itself, in a repository rooted there and, for Claude, in a directory below it that is
 outside a repository.

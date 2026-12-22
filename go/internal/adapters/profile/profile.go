@@ -76,7 +76,7 @@ type SignIn struct {
 var (
 	ErrName          = errors.New("A profile name uses 1 to 64 lowercase letters, digits, '.', '_' or '-', and starts with a letter or digit.")
 	ErrUnsupported   = errors.New("Profiles support only claude, codex and agy.")
-	ErrHomeDirectory = errors.New("From this directory the agent would load your own skills and settings from your home directory. Start it inside a Git repository below your home directory, or outside your home directory.")
+	ErrHomeDirectory = errors.New("From this directory the agent would load your own skills and settings from your home directory. Change to a folder inside a Git repository, or run git init in this project's folder, then launch again.")
 	ErrAgyRoot       = errors.New("This agy does not accept --gemini_dir, which an isolated profile needs. Use an agy version that accepts it, or launch without a profile.")
 )
 
