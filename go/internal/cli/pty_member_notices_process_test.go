@@ -37,18 +37,7 @@ func TestPTYNotice(t *testing.T) {
 func ptyMemberReplyNotice(t *testing.T, w *cliProcessWorld, wantReplyState string) {
 	scenario := w.providerScenario()
 	owner := scenario.owner()
-	t.Cleanup(func() {
-		if len(w.rows("SELECT id FROM identities WHERE name = 'Sender' AND retired_at_ms IS NULL")) == 0 {
-			return
-		}
-		removed := owner.run("rm", "--force", "--json", "Sender")
-		if removed.ExitCode != 0 {
-			t.Errorf("rm Sender: %d %s %s", removed.ExitCode, removed.Stdout, removed.Stderr)
-		}
-		if sockets, _ := filepath.Glob(filepath.Join(w.root, "pty", "*.sock")); len(sockets) != 0 {
-			t.Errorf("built-in terminals left open: %v", sockets)
-		}
-	})
+	owned := ownBuiltInMember(t, w, "Sender")
 	recipient := field(owner.jsonCommand("identity", "create", "Recv"), "identity.id").(string)
 	const session = "66666666-6666-4666-8666-666666666666"
 	hook := func(input map[string]any) map[string]any {
@@ -56,7 +45,9 @@ func ptyMemberReplyNotice(t *testing.T, w *cliProcessWorld, wantReplyState strin
 		return map[string]any{"args": []string{"__hook", "agy"}, "input": input}
 	}
 	replied := filepath.Join(w.sandbox, "replied")
+	launched := filepath.Join(w.sandbox, "launched")
 	steps := []map[string]any{
+		{"args": []string{"whoami", "--json"}, "checkpoint": launched},
 		hook(map[string]any{"hookEventName": "PreInvocation", "invocationNum": 1, "lastUserInput": "initial prompt"}),
 		{"args": []string{"talk", "Recv", "first question", "--detach", "--json"}},
 		scenario.flushStep(hook(map[string]any{"hookEventName": "Stop", "terminationReason": "NO_TOOL_CALL",
@@ -66,6 +57,7 @@ func ptyMemberReplyNotice(t *testing.T, w *cliProcessWorld, wantReplyState strin
 	path, report := scenario.writeScenario("pty-reply-notice", steps)
 	var sender, request string
 	checkpoints := map[string]func(){
+		launched: owned.record,
 		replied: func() {
 			sender = field(owner.jsonCommand("identity", "show", "Sender"), "identity.id").(string)
 			rows := w.rows("SELECT request_id, originator_identity_id FROM request_attempts")
@@ -131,18 +123,7 @@ func TestPTYDigest(t *testing.T) {
 func ptyMemberDigestClaimOrWake(t *testing.T, w *cliProcessWorld, wake bool) {
 	scenario := w.providerScenario()
 	owner := scenario.owner()
-	t.Cleanup(func() {
-		if len(w.rows("SELECT id FROM identities WHERE name = 'Member' AND retired_at_ms IS NULL")) == 0 {
-			return
-		}
-		removed := owner.run("rm", "--force", "--json", "Member")
-		if removed.ExitCode != 0 {
-			t.Errorf("rm Member: %d %s %s", removed.ExitCode, removed.Stdout, removed.Stderr)
-		}
-		if sockets, _ := filepath.Glob(filepath.Join(w.root, "pty", "*.sock")); len(sockets) != 0 {
-			t.Errorf("built-in terminals left open: %v", sockets)
-		}
-	})
+	owned := ownBuiltInMember(t, w, "Member")
 	lead := field(owner.jsonCommand("identity", "create", "Owner"), "identity.id").(string)
 	sender := field(owner.jsonCommand("identity", "create", "Caller"), "identity.id").(string)
 	const session = "77777777-7777-4777-8777-777777777777"
@@ -151,7 +132,9 @@ func ptyMemberDigestClaimOrWake(t *testing.T, w *cliProcessWorld, wake bool) {
 		return map[string]any{"args": []string{"__hook", "agy"}, "input": input}
 	}
 	idle := filepath.Join(w.sandbox, "idle")
+	launched := filepath.Join(w.sandbox, "launched")
 	steps := []map[string]any{
+		{"args": []string{"whoami", "--json"}, "checkpoint": launched},
 		hook(map[string]any{"hookEventName": "PreInvocation", "invocationNum": 1, "lastUserInput": "initial prompt"}),
 		scenario.flushStep(hook(map[string]any{"hookEventName": "Stop", "terminationReason": "NO_TOOL_CALL",
 			"executionNum": 1, "fullyIdle": true, "finalModelOutput": "done"})),
@@ -160,6 +143,7 @@ func ptyMemberDigestClaimOrWake(t *testing.T, w *cliProcessWorld, wake bool) {
 	path, report := scenario.writeScenario("pty-digest-claim-wake", steps)
 	var member string
 	checkpoints := map[string]func(){
+		launched: owned.record,
 		idle: func() {
 			member = field(owner.jsonCommand("identity", "show", "Member"), "identity.id").(string)
 			policy := owner.api("digest.policy.set", map[string]any{
