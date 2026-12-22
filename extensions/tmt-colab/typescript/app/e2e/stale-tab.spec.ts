@@ -137,12 +137,12 @@ test('a serve older than the installed release says to restart it, with no Reloa
     asked++;
     return route.fulfill({
       contentType: 'application/json',
-      body: JSON.stringify({ running: '0.1.0-alpha.46', installed: '0.1.0-alpha.57' }),
+      body: JSON.stringify({ running: '0.1.0-alpha.730', installed: '0.1.0-alpha.731' }),
     });
   });
   await page.goto(mount);
   await expect(notice(page)).toHaveText(
-    'Work 0.1.0-alpha.57 is installed, but 0.1.0-alpha.46 is still running. Run tmt colab stop, then tmt colab serve --background.',
+    'Work 0.1.0-alpha.731 is installed, but 0.1.0-alpha.730 is still running. Run tmt colab stop, then tmt colab serve --background.',
   );
   await expect(notice(page).locator('code')).toHaveText([
     text.serveOlder.command,
@@ -161,7 +161,9 @@ test('a serve older than the installed release says to restart it, with no Reloa
       await expect(notice(page)).toBeVisible();
       const row = await notice(page).boundingBox();
       const words = await notice(page).locator('span').first().boundingBox();
-      expect(words!.height).toBeLessThanOrEqual(row!.height);
+      // The row clips what does not fit, so the words keep free space on both sides.
+      expect(words!.y - row!.y).toBeGreaterThanOrEqual(8);
+      expect(row!.y + row!.height - words!.y - words!.height).toBeGreaterThanOrEqual(8);
       await page.screenshot({ path: testInfo.outputPath(`serve-older-${theme}-${width}.png`) });
     }
   }
