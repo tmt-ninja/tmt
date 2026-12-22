@@ -144,6 +144,34 @@ test('Cmd/Ctrl-click on a page link opens a tab; a click keeps the other tabs', 
   expect(await page.evaluate(() => 'sameDocument' in window)).toBe(true);
 });
 
+test('pages left behind leave memory', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mount(page, at(gui, `-,${chat},${core}`));
+  await expect(body(page, 'GUI squad board')).toBeVisible();
+  const session = await page.context().newCDPSession(page);
+  const held = async () => {
+    await session.send('HeapProfiler.collectGarbage');
+    return page.evaluate(async (fixture) => (await import(fixture)).held(), fixture);
+  };
+  const openNine = async () => {
+    for (let turn = 0; turn < 3; turn += 1)
+      for (const title of ['Chat panel follow-ups', 'Core decisions', 'GUI squad board']) {
+        await tab(page, title).click();
+        await expect(body(page, title)).toBeVisible();
+      }
+  };
+  // Three pages may stay, however many were opened: the one on screen, the one just left, and the
+  // first one opened. The page view stays mounted from page to page, and its callbacks keep the last
+  // two until their inputs change.
+  await openNine();
+  expect((await connections(page)).opened).toHaveLength(10);
+  await expect.poll(held).toBeLessThanOrEqual(3);
+  const afterTen = await held();
+  await openNine();
+  expect((await connections(page)).opened).toHaveLength(19);
+  await expect.poll(held).toBeLessThanOrEqual(afterTen);
+});
+
 test('a pasted address restores the tabs and drops a malformed set', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await mount(page, at(core, `${gui},-,${chat}`));
