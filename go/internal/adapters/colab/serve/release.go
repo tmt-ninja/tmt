@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -25,15 +26,23 @@ type release struct {
 	json               bool
 	mu                 sync.Mutex
 	installed, failed  string
+	retryAt            time.Time
+	warn               io.Writer
 	next               *candidate
 }
+
+// A preflight can fail for a passing reason, such as Core being busy while an
+// upgrade runs, so a failed version is tried again. The wait keeps a release
+// that cannot take over from being hashed and run on every watcher tick.
+const releaseRetry = time.Minute
 
 var versionPattern = regexp.MustCompile(`^[a-zA-Z0-9.+-]{1,64}$`)
 var invalidRelease = errors.New("invalid installed Colab release")
 
 // TrackRelease watches only the install layout. Neither a development
 // executable nor a relocated copy selects programs from a user's PATH.
-func (s *Server) TrackRelease(exe, version string, jsonOutput bool) {
+func (s *Server) TrackRelease(exe, version string, jsonOutput bool, warn io.Writer) {
+	s.releaseInfo.warn = warn
 	s.releaseInfo.version = version
 	s.releaseInfo.json = jsonOutput
 	path, err := filepath.EvalSymlinks(exe)
@@ -103,12 +112,10 @@ func (r *release) selected(ctx context.Context) (*candidate, error) {
 		return nil, nil
 	}
 	c := &candidate{filepath.Join(active, "tmt-colab"), value.Version, value.Hashes["tmt-colab"]}
-	// A failed preflight is terminal for this version. Keep reporting it,
-	// but do not rehash the executable on every watcher tick.
 	r.mu.Lock()
-	failed := r.failed == c.version
+	waiting := r.failed == c.version && time.Now().Before(r.retryAt)
 	r.mu.Unlock()
-	if failed || len(c.digest) != 64 {
+	if waiting || len(c.digest) != 64 {
 		return c, invalidRelease
 	}
 	file, err := owned(dir, "tmt-colab", 512<<20)
@@ -168,15 +175,26 @@ func (r *release) check(ctx context.Context, space string) bool {
 		if failure == nil && out.Status.Success() && strict(out.Stdout, &ready) == nil && ready.State == "prepared" && ready.Version == c.version && ready.Space == space && ready.Schema != nil {
 			if again, e := r.selected(ctx); e == nil && again != nil && *again == *c && ctx.Err() == nil {
 				r.mu.Lock()
-				r.next = c
+				r.next, r.failed = c, ""
 				r.mu.Unlock()
 				return true
 			}
 		}
 	}
+	// A shutdown that ends the check says nothing about the release.
+	if ctx.Err() != nil {
+		return false
+	}
 	r.mu.Lock()
-	r.failed = c.version
-	r.mu.Unlock()
+	defer r.mu.Unlock()
+	// Still waiting: this tick ran nothing, so it must not postpone the retry.
+	if r.failed == c.version && time.Now().Before(r.retryAt) {
+		return false
+	}
+	if r.failed != c.version && r.warn != nil {
+		fmt.Fprintf(r.warn, "Colab %s is installed, but %s is still running. Run tmt colab stop, then tmt colab serve --background.\n", c.version, r.version)
+	}
+	r.failed, r.retryAt = c.version, time.Now().Add(releaseRetry)
 	return false
 }
 

@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 )
 
 func installRelease(t *testing.T, dir, version, action string) string {
@@ -52,7 +54,7 @@ func TestReleaseSelection(t *testing.T) {
 			base := filepath.Join(root, "tmt-colab")
 			old := filepath.Join(base, "releases", "running")
 			var server Server
-			server.TrackRelease(installRelease(t, old, "2", ""), "2", true)
+			server.TrackRelease(installRelease(t, old, "2", ""), "2", true, nil)
 			dir := filepath.Join(base, "releases", "selected")
 			if tc.name == "outside" {
 				dir = filepath.Join(root, "outside")
@@ -108,5 +110,43 @@ ln -s releases/running current`
 				}
 			}
 		})
+	}
+}
+
+// A release whose preflight failed once, as when Core is busy during an
+// upgrade, takes over later without another install.
+func TestReleasePreflightIsTriedAgain(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := filepath.Join(root, "tmt-colab")
+	var server Server
+	var warnings strings.Builder
+	server.TrackRelease(installRelease(t, filepath.Join(base, "releases", "running"), "2", ""), "2", true, &warnings)
+	selected := filepath.Join(base, "releases", "selected")
+	installRelease(t, selected, "3", `test ! -e "$(dirname "$0")/busy"`)
+	if err := os.Symlink(selected, filepath.Join(base, "current")); err != nil {
+		t.Fatal(err)
+	}
+	busy := filepath.Join(selected, "busy")
+	if err := os.WriteFile(busy, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	r := &server.releaseInfo
+	for range 2 {
+		if r.check(t.Context(), "space") || r.status()["restartFailed"] != true {
+			t.Fatal(r.status())
+		}
+		r.retryAt = time.Time{}
+	}
+	if want := "Colab 3 is installed, but 2 is still running. Run tmt colab stop, then tmt colab serve --background.\n"; warnings.String() != want {
+		t.Fatalf("%q", warnings.String())
+	}
+	if err := os.Remove(busy); err != nil {
+		t.Fatal(err)
+	}
+	if !r.check(t.Context(), "space") || r.next == nil || r.next.version != "3" || r.status()["restartFailed"] == true {
+		t.Fatal(r.status())
 	}
 }

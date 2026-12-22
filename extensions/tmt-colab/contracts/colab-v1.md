@@ -5976,8 +5976,11 @@ must remain under the same `releases` directory, with an owned regular executabl
 its receipt SHA-256 (bounded to 512 MiB and ten seconds). The selected executable's hidden,
 read-only `serve --upgrade-check --json --no-open` confirms its bundled app, existing root
 keys and supported store before any cutoff. It does not migrate, open a door or pair a device.
-A failed check leaves the old service live and prints one warning naming both versions and
-`Run tmt colab stop, then tmt colab serve --background.` The same session-admitted
+A failed check leaves the old service live and prints one warning per release naming both
+versions and `Run tmt colab stop, then tmt colab serve --background.` The serve checks that
+release again about once a minute, so a passing cause does not pin the old version. A background
+serve has no terminal for the warning; the app's notice row names both versions and both
+commands whenever the installed release differs from the running one. The same session-admitted
 `GET /api/serve-release` returns `{running, installed, restartFailed:true}` for that failed
 selection; otherwise the existing `{running, installed}` or `{running}` shapes apply.
 Versions are at most 64 characters of `[0-9A-Za-z.+-]`; malformed selections and development
