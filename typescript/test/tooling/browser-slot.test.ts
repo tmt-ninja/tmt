@@ -81,12 +81,25 @@ const finish = (run: Run) => {
   return run.exit;
 };
 const order = () => readFileSync(path.join(root, 'order'), 'utf8').trim().split('\n');
+/** The Mac's readings, faked: no test may turn a real display off. */
+const mac = (now: { minutes: number; idleSeconds: number; held: number }) => {
+  executable(
+    path.join('mac', 'pmset'),
+    `case "$*" in
+  -g) echo ' sleep 0'; echo ' displaysleep         ${now.minutes}' ;;
+  '-g assertions') echo '   PreventUserIdleDisplaySleep    ${now.held}' ;;
+  *) echo "$*" >>"${root}/pmset.log" ;;
+esac`
+  );
+  executable(path.join('mac', 'ioreg'), `echo '      "HIDIdleTime" = ${now.idleSeconds}000000000'`);
+};
 const executable = (file: string, body: string) =>
   writeExecutable(path.join(root, file), `#!/bin/sh\n${body}\n`, 0o755);
 
 beforeEach(() => {
   root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'browser-slot-')));
   mkdirSync(path.join(root, 'go', 'bin'), { recursive: true });
+  mkdirSync(path.join(root, 'mac'));
   executable('gate', `[ ! -f "${root}/busy" ] || { echo 'WAIT load1 99'; exit 1; }\necho GO`);
   // Real processes, but only this test's: the host's own browsers stay out of it.
   executable(
@@ -94,8 +107,10 @@ beforeEach(() => {
     `ps "$@" | awk -v own="${root}/" -v self="$PPID" 'index($0, own) || $1 == self'`
   );
   executable('tmt', `echo "$*" >>"${root}/talk.log"`);
+  mac({ minutes: 10, idleSeconds: 0, held: 0 });
   env = {
     ...process.env,
+    PATH: `${path.join(root, 'mac')}${path.delimiter}${process.env.PATH}`,
     CLAUDECODE: '1',
     CODEX_TOOL_CALL_ID: '',
     ANTIGRAVITY_AGENT: '',
@@ -161,6 +176,21 @@ describe('browser slot', () => {
     await second.saw('started');
     expect(await finish(second)).toBe(0);
     expect(order()).toEqual(['start a', 'end a', 'start b', 'end b']);
+  });
+
+  it.each([
+    ['turns it off once the person was away longer', { minutes: 10, idleSeconds: 601, held: 0 }, 1],
+    ['leaves it on for a person at the Mac', { minutes: 10, idleSeconds: 600, held: 0 }, 0],
+    ['leaves it on when it is set to never', { minutes: 0, idleSeconds: 9999, held: 0 }, 0],
+    ['leaves it on while another app holds it', { minutes: 10, idleSeconds: 9999, held: 1 }, 0],
+  ])('at release, the display: %s', async (_name, now, times) => {
+    mac(now);
+    const run = slot('a', ['true']);
+    expect(await run.exit, run.out()).toBe(0);
+    const log = path.join(root, 'pmset.log');
+    expect(existsSync(log) ? readFileSync(log, 'utf8') : '').toBe(
+      'displaysleepnow\n'.repeat(times)
+    );
   });
 
   it('keeps first come, first served past a waiter that dies', async () => {
