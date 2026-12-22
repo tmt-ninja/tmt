@@ -87,9 +87,11 @@ test('a Chat image out of view only when its turn comes is read once it is back'
   page,
 }) => {
   await mount(page, { count: 2, held: true, failures: ['denied'] });
-  await expect.poll(async () => (await proof(page)).reads).toEqual(['image-1.png:1']);
-  // One task, so no frame and no observer report: the tiles leave, image two's turn comes, and
-  // the tiles return.
+  // Each tile has its own observer, and browsers do not promise which one reports first.
+  await expect.poll(async () => (await proof(page)).reads.length).toBe(1);
+  const [first] = (await proof(page)).reads;
+  // One task, so no frame and no observer report: the tiles leave, the other image's turn comes,
+  // and the tiles return.
   const during = await page.evaluate(async (path) => {
     const fixture = await import(path);
     const host = document.getElementById('attachment-fixture')!;
@@ -97,11 +99,13 @@ test('a Chat image out of view only when its turn comes is read once it is back'
     fixture.finish();
     for (let turn = 0; turn < 100; turn++) await Promise.resolve();
     host.style.cssText = '';
-    return fixture.proof().reads;
+    return [...fixture.proof().reads];
   }, fixture);
-  expect(during).toEqual(['image-1.png:1']);
+  expect(during).toEqual([first]);
   await expect(page.locator('.attachment-thumbnail img')).toHaveCount(1);
-  expect((await proof(page)).reads).toEqual(['image-1.png:1', 'image-2.png:1']);
+  const { reads } = await proof(page);
+  expect(reads).toHaveLength(2);
+  expect(reads.toSorted()).toEqual(['image-1.png:1', 'image-2.png:1']);
 });
 
 test('overflow opens image six, navigates all images, and Escape restores the original tile', async ({

@@ -185,14 +185,14 @@ func TestGoHubOwnerAndReader(t *testing.T) {
 			}
 			permit, err := mounted.Mint(ctx, sel)
 			check(t, err)
-			if !c.Confirm(ctx, permit.ID.String(), permit.Proof.String()) || c.Confirm(ctx, permit.ID.String(), id.String()) {
+			if c.Confirm(ctx, permit.ID.String(), permit.Proof.String()) != nil || !errors.Is(c.Confirm(ctx, permit.ID.String(), id.String()), client.ErrDenied) {
 				t.Fatal("proof not bound")
 			}
 			valid = false
 			if !errors.Is(fence(ctx), client.ErrDenied) {
 				t.Fatal("queued read survived revocation")
 			}
-			if c.Confirm(ctx, permit.ID.String(), permit.Proof.String()) {
+			if !errors.Is(c.Confirm(ctx, permit.ID.String(), permit.Proof.String()), client.ErrDenied) {
 				t.Fatal("stale permit")
 			}
 			target.Binding = b
