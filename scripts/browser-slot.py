@@ -388,6 +388,25 @@ def wake(identity, text):
         say(f"the wake message to {identity} was not sent; not retried")
 
 
+def let_display_sleep():
+    """Turns the macOS display off when nobody has used the Mac for its own display-sleep time.
+
+    A headless screenshot holds the display awake and restarts that time, so back-to-back
+    runs would keep it on all night. `displaysleepnow` does not sleep the Mac.
+    """
+    try:
+        minutes = re.search(r"^\s*displaysleep\s+(\d+)", output(["pmset", "-g"]), re.M)
+        idle = re.search(r'"HIDIdleTime" = (\d+)', output(["ioreg", "-r", "-d", "1", "-c", "IOHIDSystem"]))
+        held = re.search(r"^\s*PreventUserIdleDisplaySleep\s+(\d+)", output(["pmset", "-g", "assertions"]), re.M)
+        # 0 minutes means never; a held display belongs to another app, such as a video.
+        if not (minutes and idle and held) or int(minutes[1]) == 0 or int(held[1]) != 0:
+            return
+        if int(idle[1]) > int(minutes[1]) * 60 * 10**9:
+            subprocess.run(["pmset", "displaysleepnow"], capture_output=True)
+    except OSError:
+        pass  # Not macOS.
+
+
 def status(root):
     paused = root / "paused"
     if paused.exists():
@@ -504,6 +523,8 @@ def main():
     entry["ranSeconds"] = round(time.time() - started) if started else 0
     with mutex(root), open(root / "runs.log", "a") as log:
         log.write(json.dumps(entry) + "\n")
+    if started:
+        let_display_sleep()
     outcome = f"browser-slot: {entry['result']} after {entry['ranSeconds']} s"
     say(f"{entry['result']}; log {root / 'runs.log'}")
     wake(args.identity, outcome)

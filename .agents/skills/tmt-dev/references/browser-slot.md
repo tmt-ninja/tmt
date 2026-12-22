@@ -18,3 +18,7 @@ leftover report names the processes: their owner stops them. Never bypass the
 slot, change its directory or replace the gate. `--status` shows the queue and log;
 `--pause <reason>` and `--resume` are tmt-gui-lead's. The
 [script](../../../../scripts/browser-slot.py) owns options and exit codes.
+
+A headless screenshot keeps the Mac's display awake. After each run the slot turns
+the display off if nobody has used the Mac for its display-sleep time. A Playwright
+run started without the slot leaves it on.
