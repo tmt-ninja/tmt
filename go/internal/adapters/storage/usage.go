@@ -253,10 +253,14 @@ func (s *Storage) WakeTurns(ctx context.Context, q core.WakeTurnQuery) (core.Wak
 		return core.WakeTurnPage{}, err
 	}
 	page := core.WakeTurnPage{FromMs: q.FromMs, ThroughMs: q.ThroughMs}
+	// A turn's requests are found by its start (request_turns_by_start), so a page reads only
+	// what it returns. CROSS JOIN keeps SQLite from walking the recipient's history instead, and
+	// the aggregate's order is the one that walk gave.
 	err = s.transact(ctx, true, func(r records) error {
 		page.Turns, err = scanRows(r, `SELECT w.identity_id,w.started_ms,w.ended_ms,w.input_tokens,w.output_tokens,w.cached_input_tokens,w.models,w.measured,
-			(SELECT json_group_array(t.request_id) FROM request_turns t JOIN request_attempts a ON a.request_id=t.request_id
-			WHERE a.recipient_identity_id=w.identity_id AND t.started_ms=w.started_ms)
+			(SELECT json_group_array(t.request_id ORDER BY a.room_id,a.prepared_at_ms DESC,a.request_id DESC)
+			FROM request_turns t CROSS JOIN request_attempts a ON a.request_id=t.request_id
+			WHERE t.started_ms=w.started_ms AND a.recipient_identity_id=w.identity_id)
 			FROM wake_turns w WHERE w.ended_ms BETWEEN ?1 AND ?2
 			AND (json_array_length(?3)=0 OR w.identity_id IN (SELECT value FROM json_each(?3)))
 			ORDER BY w.ended_ms,w.identity_id LIMIT ?4`, decodeWakeTurn, q.FromMs, q.ThroughMs, string(ids), q.Limit+1)
