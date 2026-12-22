@@ -1,7 +1,8 @@
 # Browser slot
 
 One Playwright or Chromium run per host, for every seat, including headless
-renders and crops. Run headless with one worker (`--workers=1`). Start each through the slot instead of asking by message:
+renders and crops. Run headless with one worker (`--workers=1`). Never open a
+person's live Colab; use a private copy. Start each through the slot instead of asking by message:
 
 ```sh
 scripts/browser-slot.sh --identity <self> --tests <n> --minutes <m> -- <playwright command>

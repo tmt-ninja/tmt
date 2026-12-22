@@ -108,6 +108,12 @@ def take_ticket(root, record):
     return path, handle
 
 
+def holding(entry):
+    if not entry.get("since"):
+        return "not started"
+    return f"{(time.time() - entry['since']) / 60:.0f} of {entry.get('minutes')} min"
+
+
 def wait_for_turn(root, mine):
     announced = None
     while True:
@@ -126,7 +132,7 @@ def wait_for_turn(root, mine):
         previous = ahead[-1]
         if previous != announced:
             holder = read_json(ahead[0]) or {}
-            say(f"waiting, {len(ahead)} ahead; {holder.get('seat')} (pid {holder.get('pid')}) holds the slot")
+            say(f"waiting, {len(ahead)} ahead; {holder.get('seat')} (pid {holder.get('pid')}) holds the slot, {holding(holder)}")
             announced = previous
         try:
             # Returns when that process releases its ticket or dies.
@@ -212,20 +218,36 @@ def working_directory(pid):
     return found[1] if found else ""
 
 
+def is_door(pid, command, tree):
+    """A tmt-remote or tmt-colab started from this worktree."""
+    program = command.split(" ", 1)[0]
+    inside = tree + os.sep
+    return os.path.basename(program) in DOORS and (
+        program.startswith(inside) or (working_directory(pid) + os.sep).startswith(inside)
+    )
+
+
+def born(pid):
+    """With the pid, names one process: a reused pid has another start time."""
+    return output(["ps", "-o", "lstart=", "-p", str(pid)]).strip()
+
+
+def standing_doors(rows, tree):
+    """The doors alive before a run, which are never its leftovers."""
+    return {str(pid): born(pid) for pid, _, _, command in rows if is_door(pid, command, tree)}
+
+
 def leftovers(run):
-    """What still runs after `run`: browsers, its own descendants and its worktree's doors."""
+    """What still runs after `run`: browsers, its own descendants and its worktree's new doors."""
     rows = processes()
     skip = own_line(rows)
     inherited = marked(run["token"])
-    inside = run["worktree"] + os.sep
+    before = run.get("before", {})
     found = {}
     for pid, _, group, command in rows:
         if pid in skip:
             continue
-        program = command.split(" ", 1)[0]
-        door = os.path.basename(program) in DOORS and (
-            program.startswith(inside) or (working_directory(pid) + os.sep).startswith(inside)
-        )
+        door = is_door(pid, command, run["worktree"]) and before.get(str(pid)) != born(pid)
         # macOS hides a system binary's environment, so its process group is checked too.
         if door or is_browser(command) or pid in inherited or group == run.get("group"):
             found[pid] = command
@@ -267,6 +289,12 @@ def fingerprint(tree, command):
         digest.update(part.encode() + b"\0")
     for args in (["rev-parse", "HEAD"], ["diff", "HEAD"], ["status", "--porcelain"]):
         digest.update(subprocess.run(["git", "-C", tree, *args], capture_output=True).stdout)
+    untracked = ["git", "-C", tree, "ls-files", "--others", "--exclude-standard", "-z"]
+    for name in subprocess.run(untracked, capture_output=True).stdout.split(b"\0"):
+        path = os.path.join(os.fsencode(tree), name)
+        if name and os.path.isfile(path):
+            with open(path, "rb") as handle:
+                digest.update(hashlib.sha256(handle.read()).digest())
     return digest.hexdigest()[:16]
 
 
@@ -335,7 +363,8 @@ def clear_previous(root):
         found = leftovers(previous)
         if found:
             raise Refused(
-                f"the last run ({previous['seat']}, {previous['worktree']}) left processes behind:\n"
+                f"still running after the last run ({previous['seat']}, {previous['worktree']}); "
+                "a browser here may not be that run's:\n"
                 f"{describe(found)}\nIts owner stops them; the next run then clears the record."
             )
     holder.unlink(missing_ok=True)
@@ -370,7 +399,8 @@ def status(root):
                     continue
             entry = read_json(path) or {}
             role = "holds" if place == 0 else "waits"
-            print(f"{role}: {entry.get('seat')} pid {entry.get('pid')} {' '.join(entry.get('command', []))}")
+            held = f" ({holding(entry)})" if place == 0 else ""
+            print(f"{role}: {entry.get('seat')} pid {entry.get('pid')}{held} {' '.join(entry.get('command', []))}")
     previous = read_json(root / "holder.json")
     if previous:
         print(f"last holder record: {previous['seat']} {previous['worktree']}")
@@ -423,6 +453,7 @@ def main():
         "pid": os.getpid(),
         "worktree": tree,
         "command": args.command,
+        "minutes": args.minutes,
         "token": uuid.uuid4().hex,
     }
     entry = {
@@ -439,6 +470,11 @@ def main():
     started = None
     try:
         wait_for_turn(root, ticket)
+        with mutex(root):
+            handle.seek(0)
+            handle.truncate()
+            handle.write(json.dumps({**record, "since": time.time()}))
+            handle.flush()
         wait_while_paused(root)
         clear_previous(root)
         gate()
@@ -448,6 +484,7 @@ def main():
         if others:
             raise Refused(f"another browser is running:\n{describe(others)}")
         started = time.time()
+        record["before"] = standing_doors(rows, tree)
         code, found = run_command(root, record)
         entry["result"] = "passed" if code == 0 else f"failed ({code})"
         if found:

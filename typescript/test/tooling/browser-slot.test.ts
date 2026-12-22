@@ -37,11 +37,11 @@ interface Run {
   exit: Promise<number | null>;
 }
 
-function slot(seat: string, command: string[], extra: string[] = []): Run {
+function slot(seat: string, command: string[], extra: string[] = [], cwd = root): Run {
   const child = spawn(
     script,
     ['--identity', seat, '--tests', '1', '--minutes', '1', ...extra, '--', ...command],
-    { cwd: root, env }
+    { cwd, env }
   );
   let output = '';
   const listeners = new Set<() => void>();
@@ -112,6 +112,9 @@ afterEach(async () => {
   for (const run of runs) {
     run.child.stdin.end();
     run.child.kill('SIGTERM');
+    // A process a failed case left behind may still hold these pipes.
+    run.child.stdout.destroy();
+    run.child.stderr.destroy();
     await run.exit;
   }
   for (const pid of strays) {
@@ -152,7 +155,7 @@ describe('browser slot', () => {
     const first = held('a');
     await first.saw('started');
     const second = held('b');
-    await second.saw('waiting, 1 ahead');
+    await second.saw('holds the slot, 0 of 1 min');
     expect(order()).toEqual(['start a']);
     expect(await finish(first)).toBe(0);
     await second.saw('started');
@@ -186,7 +189,7 @@ describe('browser slot', () => {
     await second.saw('waiting, 1 ahead');
     first.child.kill('SIGKILL');
     expect(await second.exit).toBe(3);
-    expect(second.out()).toContain('left processes behind');
+    expect(second.out()).toContain('still running after the last run');
     expect(second.out()).toContain('orphan');
     // Releasing the orphan closes its pipes; only then is the host clean.
     writeFileSync(fifo, '\n');
@@ -208,6 +211,31 @@ describe('browser slot', () => {
     const after = held('after');
     await after.saw('started');
     expect(await finish(after)).toBe(0);
+  });
+
+  it('leaves a door that ran before the run alone, but not one the run started', async () => {
+    const file = path.join(root, 'go', 'bin', 'tmt-colab');
+    const standing = spawn('sleep', ['600'], { argv0: file, cwd: root, stdio: 'ignore' });
+    await once(standing, 'spawn');
+    strays.push(standing.pid!);
+    expect(await slot('clean', ['true']).exit).toBe(0);
+    const pid = await leak('sleep', [path.join(root, 'go', 'bin', 'tmt-remote'), '600']);
+    const blocked = held('next');
+    expect(await blocked.exit).toBe(3);
+    expect(blocked.out()).toContain(`pid ${pid}:`);
+    expect(blocked.out()).not.toContain(`pid ${standing.pid}:`);
+  });
+
+  it('takes a change to an untracked file as a new tree', async () => {
+    const repo = path.join(root, 'repo');
+    mkdirSync(repo);
+    expect(spawnSync('git', ['init', '-q', repo]).status).toBe(0);
+    const spec = path.join(repo, 'new.spec');
+    writeFileSync(spec, 'one');
+    expect(await slot('a', ['false'], [], repo).exit).toBe(1);
+    expect(await slot('a', ['false'], [], repo).exit).toBe(2);
+    writeFileSync(spec, 'two');
+    expect(await slot('a', ['false'], [], repo).exit).toBe(1);
   });
 
   it('fails a run whose detached descendant survives, whatever it is called', async () => {
