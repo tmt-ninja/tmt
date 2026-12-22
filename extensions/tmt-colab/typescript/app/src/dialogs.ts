@@ -1,0 +1,8 @@
+/** The parts of the app a person opens with a click, in one chunk that first paint leaves out.
+ * `late-dialogs.tsx` draws them; nothing else imports this module. */
+export { ManagePage } from './manage-page.js';
+export { NewPageDialog } from './new-page-dialog.js';
+export { ManageProjectsDialog, NewProjectDialog } from './project-dialogs.js';
+export { ShortcutDialog } from './shortcut-dialogs.js';
+export { MetadataDialogs, TeamWorkDialog } from './metadata-dialogs.js';
+export { ColabSettings } from './colab-settings.js';

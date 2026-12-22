@@ -171,6 +171,15 @@ an app build. Only these files and `renderer.html` are public; the rest of the a
 guidance CSP and pairing failure/reload guard alongside the app lifecycle tests (`served.spec.ts`,
 `session-recovery.test.ts`).
 
+First paint (`index.html` and what it names) has a byte budget in `scripts/verify-runtime.mjs`, which prints the
+bytes left. Dialogs a person opens with a click, and Settings, are one late chunk: `dialogs.ts` lists them and
+`late-dialogs.tsx` draws them. Import such a dialog from `late-dialogs.js`; a direct value import puts it back in
+first paint. An owner's app loads the chunk when idle, anyone else's on the first click. A chunk that cannot load
+says to reload and keeps drafts. Only the code is late: a dialog's stylesheet stays in first paint, imported where
+the dialog's module would be, so the order of the styles does not change. What the chunk imports must not reach
+`app-build.ts`: the module's build stamp stays in `colab-module.js`. The same script checks the number of files,
+which `ReadApp` in `serve/assets.go` limits.
+
 ## Message editing boundary
 
 The answer-block path uses parent `questions.ts` admission, `question-layer.tsx`
@@ -311,7 +320,7 @@ results. Mention Sends stay fenced before preparation until ready; plain comment
 draft, caret and token UUIDs remain. Failed discovery shows Try again in place,
 kept mounted/busy during retry with focus restored. The page owner projects connection
 copy once for every composer: ended uses the same
-`EndedBody` sentence/action as the page; reconnecting says "Reconnecting…" and holds Send
+`EndedBody` sentence/action as the page (in Comments, only its panel notice does); reconnecting says "Reconnecting…" and holds Send
 while retaining the draft. Both outrank recipient/discovery and pre-record failure copy.
 Recorded or uncertain turns keep their own status; connected copy keeps genuine
 recipient/policy and record failures. There is no per-keystroke/recipient read or retry timer.
@@ -427,8 +436,8 @@ page that is gone; `Reload` for ended sessions, access refusals, identity mismat
 at its Remote session limit, and generic reconnect failures; none for an oversized change). A live
 Chat composer owns its ended sentence/action once; archived Chat uses the non-modal BrowserPanel
 `panel-notice`, and other drawers keep the same sentence/action in the `notice` row under the header.
-An ended annotation keeps its action scroll- and keyboard-reachable within the existing composer
-overflow. `Live` stays
+Comments keeps its `panel-notice` between the caption and its scroller, so the reason and action stay
+in sight and cover nothing; no Comments composer repeats them. `Live` stays
 the transport owner: it keeps its bounded resync
 and publishes failures, and no longer decides terminal or recoverable for the page.
 One table, `connection-state.ts`, classifies every token the live path can fail with (sync frame

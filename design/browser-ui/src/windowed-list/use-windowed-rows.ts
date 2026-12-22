@@ -28,6 +28,9 @@ export interface WindowedRowsOptions {
   overscan?: number;
   /** The list's element: its offset in the scroller places the viewport. */
   list: RefObject<HTMLElement | null>;
+  /** Row heights a list that was here before measured, by the row's key: a list that comes back to
+   * its scroll position has them for the rows above, which it does not draw (#8655). */
+  known?: { keys: readonly string[]; heights: Map<string, number> };
   /** A row to keep drawn, such as the one holding focus. */
   kept?: number;
   /** Several lists share a scroller. Leave offscreen lists empty until they enter it. */
@@ -103,12 +106,18 @@ export function useWindowedRows({
   estimate,
   overscan = 24,
   list,
+  known,
   kept,
   clipToViewport = false,
 }: WindowedRowsOptions): WindowedRows {
   const [heights] = useState(() => new RowHeights(count, estimate));
   heights.resize(count);
   heights.setEstimate(estimate);
+  // Another layout of the same rows brings its own heights, so they are read again.
+  const remembered = useRef<WindowedRowsOptions['known']>(undefined);
+  if (known && known.heights !== remembered.current?.heights)
+    heights.recall((index) => known.heights.get(known.keys[index]!));
+  remembered.current = known;
   // Opening draws the screen and a few rows, so the first paint does the least work. The whole
   // overscan, which keeps scrolling from drawing rows every few frames, applies once it scrolls.
   const scrolled = useRef(false);
@@ -168,7 +177,10 @@ export function useWindowedRows({
       for (const entry of entries) {
         const index = indexes.current.get(entry.target);
         const size = entry.borderBoxSize[0]?.blockSize ?? entry.contentRect.height;
-        if (index !== undefined && heights.set(index, size)) changed = true;
+        if (index === undefined) continue;
+        if (heights.set(index, size)) changed = true;
+        const { keys, heights: kept } = remembered.current ?? {};
+        if (keys?.[index] !== undefined) kept?.set(keys[index], size);
       }
       if (changed) schedule();
     });

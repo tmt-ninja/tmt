@@ -1,8 +1,40 @@
-/* The ended notice sits first in the panel, as the drawer's notice sat under its header. */
+/* The ended notice stands between the panel's caption and what scrolls, so a thread scrolled to its
+   reply never takes the reason out of sight and nothing is under it (#8650). It leaves the
+   reply box its room and scrolls itself when it is taller. */
 .panel-notice {
   flex: none;
-  padding-bottom: var(--tmt-ui-space-s);
+  max-block-size: calc(100% - 136px);
+  overflow: auto;
+  padding: var(--tmt-ui-space-s) var(--tmt-ui-space-l);
   border-bottom: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+}
+
+/* Under a phone's keyboard the whole notice still fits: the way back shares the first line and the
+   pairing command follows its words. */
+@media (max-height: 560px) {
+  .panel-notice > .drawer-recovery {
+    flex-flow: row wrap;
+    align-items: center;
+    gap: 2px 8px;
+  }
+  .panel-notice > * > * {
+    order: 1;
+    flex: 1 1 100%;
+  }
+  .panel-notice .drawer-recovery-state {
+    order: 0;
+    flex: 1;
+  }
+  .panel-notice .tmt-ui-action {
+    order: 0;
+    flex: none;
+    padding-inline: 0;
+  }
+  .panel-notice p:has(+ .tmt-ui-command),
+  .panel-notice .tmt-ui-command {
+    flex: none;
+    padding-block: 2px;
+  }
 }
 
 /* A selection's thread window sits at the top of Comments while the panel is open (#7026, m3). It
@@ -34,7 +66,7 @@
 .discussion-region[data-panel='comments']:has(
     > .discussion-annotation > .annotation-new:not([hidden]) [data-testid='comment-echo']
   )
-  > :not(.discussion-annotation, .panel-notice) {
+  > :not(.discussion-annotation) {
   display: none;
 }
 .discussion-annotation:has(> .annotation-new:not([hidden]) [data-testid='comment-echo']) {

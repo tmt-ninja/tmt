@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { getRouteApi, useRouter } from '@tanstack/react-router';
 import { BrowserAction } from '@tmt/browser-ui/react';
 import { Plus } from 'lucide-react';
-import { NewPageDialog } from './new-page-dialog.js';
+import './new-page-dialog.css';
+import { NewPageDialog } from './late-dialogs.js';
 import { TemplateCard } from './template-card.js';
 import type { ManagementPort } from './management.js';
 import {

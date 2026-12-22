@@ -15,7 +15,7 @@ import type { RefObject } from 'react';
 import { AppHeader } from './app-header.js';
 import { useSpaceTitle } from './home-space.js';
 import { isListPath, WORK_HOME_PATH, WORK_LIST_PATH } from './list-history.js';
-import { NewPageDialog } from './new-page-dialog.js';
+import { NewPageDialog } from './late-dialogs.js';
 import { ColdPageList } from './home-cold.js';
 import { PageListLoading } from '@tmt/browser-ui/data-table';
 import type { SpaceHome } from './transport.js';

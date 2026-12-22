@@ -133,8 +133,14 @@ export interface DataTableProps<Row> {
   error?: ReactNode;
   loadingRows?: number;
   /** Draw only the rows near the viewport (gui-smooth); `estimate` is a row's height before it is
-   * measured, and `phoneEstimate` a phone card's (under 760px). Ignored with row groups. */
-  windowed?: { estimate: number; phoneEstimate?: number; overscan?: number };
+   * measured, and `phoneEstimate` a phone card's (under 760px). `heights` keeps the measured ones by
+   * layout and row key for a table that comes back (#8655). Ignored with row groups. */
+  windowed?: {
+    estimate: number;
+    phoneEstimate?: number;
+    overscan?: number;
+    heights?: Record<'table' | 'cards', Map<string, number>>;
+  };
   className?: string;
   style?: CSSProperties;
 }
@@ -260,6 +266,7 @@ function WindowBody({
   keys,
   estimate,
   overscan,
+  heights,
   kept,
   draw,
 }: {
@@ -267,6 +274,7 @@ function WindowBody({
   keys: readonly string[];
   estimate: number;
   overscan?: number;
+  heights?: Map<string, number>;
   kept?: number;
   draw: DrawRow;
 }) {
@@ -275,6 +283,7 @@ function WindowBody({
     list: body,
     estimate,
     overscan,
+    known: heights && { keys, heights },
     kept,
   });
   return (
@@ -762,6 +771,7 @@ export function DataTable<Row>({
               keys={keys}
               estimate={(narrow ? windowed.phoneEstimate : undefined) ?? windowed.estimate}
               overscan={windowed.overscan}
+              heights={windowed.heights?.[narrow ? 'cards' : 'table']}
               kept={focusKey === null ? undefined : keys.indexOf(focusKey)}
               draw={drawRow}
             />
