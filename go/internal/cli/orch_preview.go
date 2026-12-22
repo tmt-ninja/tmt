@@ -40,7 +40,7 @@ func runOrchPreview(ctx context.Context, root home.Root, inv invocation) output.
 	}
 	plan, problem := orchestration.ReadCandidateFile(inv.options["file"])
 	if problem != nil {
-		return bindingFailure(problem.Code, problem.Message, problem.Status)
+		return orchInputFailure(problem)
 	}
 	return withOrchStore(ctx, root, func(reader orchStore, now uint64) output.Report {
 		view, failure := orchestration.ReadPreview(ctx, reader, query, plan, now)

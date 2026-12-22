@@ -66,6 +66,22 @@ type Failure struct {
 	// CallerKind is whoami's caller verdict (human, agent or unknown), a
 	// top-level member beside error on whoami's failures only.
 	CallerKind string
+	// Input locates a refused input document's fault.
+	Input *InputFailure
+}
+
+// InputFailure names the field, or the position when no field applies, of an
+// input document refused before anything changed; Changed is always false.
+type InputFailure struct {
+	Field    string         `json:"field,omitempty"`
+	Position *InputPosition `json:"position,omitempty"`
+	Changed  bool           `json:"changed"`
+}
+
+// InputPosition is a one-based line and character column.
+type InputPosition struct {
+	Line   int `json:"line"`
+	Column int `json:"column"`
 }
 
 // RuntimeRefusal is native runtime/lifecycle.rs RuntimeRefusal: a
@@ -96,8 +112,9 @@ func (f *Failure) ExitStatus() int { return f.Status }
 // errorFields keeps native Failure::document's key order (command-output
 // lib.rs :226-266): reason, fix, current, suggestion, then stage.
 type errorFields struct {
-	Code       string             `json:"code"`
-	Message    string             `json:"message"`
+	Code    string `json:"code"`
+	Message string `json:"message"`
+	*InputFailure
 	Reason     string             `json:"reason,omitempty"`
 	Fix        string             `json:"fix,omitempty"`
 	Current    map[string]*string `json:"current,omitempty"`
@@ -126,7 +143,7 @@ func (f *Failure) JSON() any {
 	return failureDocument{
 		Error: errorFields{
 			Code: f.Code, Message: f.Message, Reason: f.Reason,
-			Stage: f.Stage, Suggestion: f.Suggestion, Current: f.MetadataCurrent,
+			Stage: f.Stage, Suggestion: f.Suggestion, Current: f.MetadataCurrent, InputFailure: f.Input,
 		},
 		RequestFailure: f.Request,
 		TargetFailure:  f.Target,

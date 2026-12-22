@@ -116,8 +116,12 @@ all competing plans, and `plans` retains their source definitions.
 
 ## Configuration writes
 
-`plan add` consumes the same bounded full plan document as preview, with
-`revision: 1`. `plan set` replaces the selected plan, requires its current revision
+`plan add` consumes the same bounded plan document as preview, except that its file
+may omit `id` and `revision`: Core then generates the ID and starts at revision 1. A
+supplied `revision` must be 1. One generated ID serves a command's preview and its
+approved write; a later command generates another, so copy the previewed
+`mutation.candidate.id` into the file to keep it. The `orchestration.write` and
+`preview` candidates stay complete documents. `plan set` replaces the selected plan, requires its current revision
 and keeps its UUID; `rm` selects that exact plan. Name/priority collisions refuse,
 never reorder. Focus takes one canonical active identity (offline allowed), a
 positive `ms`/`s`/`m`/`h`/`d` duration of at most 30 days in whole milliseconds, or
@@ -129,6 +133,31 @@ an explicit affirmative answer. Noninteractive/JSON without `--yes` returns a
 preview with `requiresConsent:true` and saves nothing. With `--yes`, JSON emits
 one result containing the preview and the committed configuration revision.
 Running work is never interrupted and no agent is stopped.
+
+A refused plan file for `plan add`, `plan set` or `orch preview` is
+`ORCH_INPUT_INVALID` and says where it is wrong, in the text message and in `--json`:
+
+```json
+{
+  "error": {
+    "code": "ORCH_INPUT_INVALID",
+    "message": "Invalid plan at schedule: the field is missing. Nothing was saved.",
+    "field": "schedule",
+    "changed": false,
+    "reason": "missing"
+  }
+}
+```
+
+`field` is a path such as `targets[0].kind`; a member name that is not a plain word is
+quoted, as in `fields["a b"]`. An empty file, invalid JSON or a document that is not an
+object has no field and carries `position:{line,column}` instead, both counted from one.
+A file that cannot be read names `--file`. `reason` is `empty`, `invalid-json`,
+`unreadable`, `missing`, `unknown`, `duplicate`, `wrong-type` or `invalid-value`. The
+first fault found is reported. A `plan add` whose ID, name or priority a stored plan
+already uses stays `ORCH_CONFLICT` (exit 5), with that `field`, `reason:"duplicate"` and a
+`suggestion`. An oversized file stays `ORCH_LIMIT`. The local API keeps
+`API_INPUT_INVALID` for an invalid candidate.
 
 `orchestration.write` is additive in API version 1. Input is strict at every
 nested object; unknown/duplicate fields, unsafe integers, invalid schedules,

@@ -151,38 +151,46 @@ func (app application) runOrchConfigWrite(ctx context.Context, root home.Root, i
 			}
 			mutation = orchestration.LeadsSet{Kind: "leads.set", IdentityIDs: ids, ActorID: actor.IdentityID}
 		}
-		preview, problem := orchestration.PreviewConfig(ctx, store, mutation, now)
+		return saveOrchConfig(ctx, store, mutation, now, inv.has("yes"), inv.json, stdout, func() (bool, error) {
+			return askOrchWriteConsent(app.stdin, stderr, "Save this orchestration change", "Not saved.")
+		})
+	})
+	return publish(stdout, stderr, report, inv.json)
+}
+
+// saveOrchConfig previews mutation and applies that preview once approved. A
+// human preview prints first, then ask decides unless approval came with it.
+func saveOrchConfig(ctx context.Context, store orchStore, mutation orchestration.ConfigMutation, now uint64,
+	approved, asJSON bool, stdout io.Writer, ask func() (bool, error)) output.Report {
+	preview, problem := orchestration.PreviewConfig(ctx, store, mutation, now)
+	if problem != nil {
+		return orchInputFailure(problem)
+	}
+	if !asJSON {
+		// Native write_human: the preview detail, each change, then the
+		// overview after the change.
+		human := previewReport{view: orchestration.PreviewView{Changes: preview.Changes, After: preview.After}}
+		if err := human.Human(stdout); err != nil {
+			return bindingFailure("OUTPUT_ERROR", "Could not print orchestration preview.", 1)
+		}
+		if !approved {
+			var err error
+			approved, err = ask()
+			if err != nil {
+				return bindingFailure("OUTPUT_ERROR", "Could not read orchestration consent.", 1)
+			}
+		}
+	}
+	result := configWriteReport{preview: preview}
+	if approved {
+		applied, problem := orchestration.ApplyConfig(ctx, store, mutation, preview.Approval(),
+			func() uint64 { return uint64(time.Now().UnixMilli()) })
 		if problem != nil {
 			return bindingFailure(problem.Code, problem.Message, problem.Status)
 		}
-		approved := inv.has("yes")
-		if !inv.json {
-			// Native write_human: the preview detail, each change, then the
-			// overview after the change.
-			human := previewReport{view: orchestration.PreviewView{Changes: preview.Changes, After: preview.After}}
-			if err := human.Human(stdout); err != nil {
-				return bindingFailure("OUTPUT_ERROR", "Could not print orchestration preview.", 1)
-			}
-			if !approved {
-				var err error
-				approved, err = askOrchWriteConsent(app.stdin, stderr, "Save this orchestration change", "Not saved.")
-				if err != nil {
-					return bindingFailure("OUTPUT_ERROR", "Could not read orchestration consent.", 1)
-				}
-			}
-		}
-		result := configWriteReport{preview: preview}
-		if approved {
-			applied, problem := orchestration.ApplyConfig(ctx, store, mutation, preview.Approval(),
-				func() uint64 { return uint64(time.Now().UnixMilli()) })
-			if problem != nil {
-				return bindingFailure(problem.Code, problem.Message, problem.Status)
-			}
-			result.result = &applied
-		}
-		return result
-	})
-	return publish(stdout, stderr, report, inv.json)
+		result.result = &applied
+	}
+	return result
 }
 
 // orchMember is native write.rs member: identity_context::resolve of an
@@ -206,15 +214,35 @@ func orchMember(ctx context.Context, store ports.Store, name string) (core.Ident
 	return id, nil
 }
 
+// orchInputFailure presents a refused plan with the field or position at fault.
+func orchInputFailure(problem *core.RequestFailure) *output.Failure {
+	failure := bindingFailure(problem.Code, problem.Message, problem.Status)
+	failure.Reason, failure.Suggestion = problem.Reason, problem.Suggestion
+	if at := problem.Input; at != nil {
+		failure.Input = &output.InputFailure{Field: at.Field}
+		if at.Position != nil {
+			failure.Input.Position = &output.InputPosition{Line: at.Position.Line, Column: at.Position.Column}
+		}
+	}
+	return failure
+}
+
 // orchPlanMutation is native write.rs mutation for plan add, set and rm: a
 // candidate from orch_candidate_file, read after storage opens.
 func orchPlanMutation(inv invocation) (orchestration.ConfigMutation, *output.Failure) {
 	if inv.path[2] == "rm" {
 		return orchestration.PlanRemove{Kind: "plan.rm", Plan: inv.operands[0]}, nil
 	}
-	plan, problem := orchestration.ReadCandidateFile(inv.options["file"])
+	var plan core.OrchPlan
+	var problem *core.RequestFailure
+	if inv.path[2] == "add" {
+		// One ID serves this command's preview and its approved write.
+		plan, problem = orchestration.ReadNewPlanFile(inv.options["file"], talkUUID())
+	} else {
+		plan, problem = orchestration.ReadCandidateFile(inv.options["file"])
+	}
 	if problem != nil {
-		return nil, bindingFailure(problem.Code, problem.Message, problem.Status)
+		return nil, orchInputFailure(problem)
 	}
 	var mutation orchestration.ConfigMutation
 	var err error

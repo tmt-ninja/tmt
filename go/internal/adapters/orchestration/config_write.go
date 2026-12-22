@@ -3,6 +3,7 @@ package orchestration
 import (
 	"context"
 	json "encoding/json/v2"
+	"errors"
 	"maps"
 	"reflect"
 	"slices"
@@ -88,7 +89,33 @@ func (m PlanAdd) valid() bool { return m.Kind == "plan.add" }
 
 func (m PlanAdd) change(before core.OrchSnapshot, _ uint64) (ConfigMutation, core.OrchSnapshot, error) {
 	after, err := core.AddOrchPlan(before, m.plan)
+	if errors.Is(err, core.ErrOrchConflict) {
+		err = planCollision(before.Plans, m.plan)
+	}
 	return m, after, err
+}
+
+// planCollision is the conflict of a new plan with a stored one, naming the
+// member both share.
+func planCollision(plans []core.OrchPlan, plan core.OrchPlan) *core.RequestFailure {
+	conflict := *core.ErrOrchConflict
+	for _, stored := range plans {
+		field := ""
+		switch {
+		case stored.ID == plan.ID:
+			field = "id"
+		case stored.Name == plan.Name:
+			field = "name"
+		case stored.Priority == plan.Priority:
+			field = "priority"
+		default:
+			continue
+		}
+		conflict.Reason, conflict.Input = reasonDuplicate, &core.InputLocation{Field: field}
+		conflict.Suggestion = "Change " + field + ": plan " + stored.ID + " already uses this value."
+		break
+	}
+	return &conflict
 }
 
 // PlanSet is native plan.set; Plan selects by UUID or exact name and is
@@ -114,7 +141,10 @@ func (m PlanSet) change(before core.OrchSnapshot, _ uint64) (ConfigMutation, cor
 	}
 	current := selected[0]
 	if m.plan.ID != current.ID {
-		return nil, core.OrchSnapshot{}, core.ErrOrchInput
+		failure := readFailure(core.ErrOrchInput)
+		failure.Reason, failure.Input = reasonInvalid, &core.InputLocation{Field: "id"}
+		failure.Suggestion = "Set id to the selected plan's id, " + current.ID + "."
+		return nil, core.OrchSnapshot{}, failure
 	}
 	if m.plan.Revision != current.Revision {
 		return nil, core.OrchSnapshot{}, core.ErrOrchConflict
