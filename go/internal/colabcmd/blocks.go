@@ -502,6 +502,19 @@ func (c *command) block(ctx context.Context, args []string) error {
 			return c.print(object{"pageId": id, "revision": v.Revision, "block": shown})
 		})
 	}
+	switch verb {
+	case "lock":
+		return c.blockLock(ctx, id, args[2:])
+	case "unlock":
+		var rest []string
+		if c.caller, rest, err = c.blockCaller(args[2:]); err != nil {
+			return err
+		}
+		return c.pageLock(ctx, "unlock", id, rest)
+	}
+	if c.caller, args, err = c.blockCaller(args); err != nil {
+		return err
+	}
 	// A detach is a batch of no ops that removes one descriptor.
 	if verb == "detach" {
 		if len(args) != 3 || !colabmodel.ValidGeneratedID(args[2]) {

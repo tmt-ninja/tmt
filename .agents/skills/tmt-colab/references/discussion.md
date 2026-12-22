@@ -336,7 +336,8 @@ The [CLI lock tests](../../../../go/internal/colabcmd/locks_test.go) cover agent
 The wire and lifecycle rules are owned by the contract's
 [edit-lock section](../../../../extensions/tmt-colab/contracts/colab-v1.md#agent-edit-locks-5293).
 
-On a page of blocks a lock names block IDs. `block-lock-visits.ts` turns the locks into visits (how
+On a page of blocks a lock names block IDs. [`block_locks.go`](../../../../go/internal/colabcmd/block_locks.go)
+takes the lock and refuses an agent's change without one. `block-lock-visits.ts` turns the locks into visits (how
 long a frame stays, when it ends), `block-lock-frames.ts` turns block IDs into frames, and
 `block-lock-layer.tsx` draws them. `e2e/block-locks.spec.ts` measures layout shift, contrast and the
 order of states; see the contract's

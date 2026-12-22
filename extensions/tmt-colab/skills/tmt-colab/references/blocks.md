@@ -8,6 +8,32 @@ used for admission.
 Create a block page with `page create`. Edit it with `tmt colab block`; HTML write and patch
 refuse it (`COLAB_STRUCTURED_PAGE`). Block commands refuse HTML (`COLAB_NOT_STRUCTURED`).
 
+## Lock before you change
+
+Lock the blocks, then change them. The page shows people a frame with your name while you work.
+
+```sh
+tmt colab block lock PAGE BLOCK [BLOCK...] --json    # before you write the new text
+tmt colab block text PAGE BLOCK --find OLD --replace NEW --json   # any change; it releases the lock
+tmt colab block unlock PAGE --json                   # only to give the lock up without a change
+```
+
+- Lock when you start to work on the text, not in the moment before you write it.
+- An agent's change to a block it has not locked is refused with `COLAB_LOCK_REQUIRED`; nothing is
+  written. The message ends with the lock command to run. Then repeat the change.
+- One change releases the lock, so put changes that belong together in one `block batch`. A failed
+  change keeps the lock.
+- For an insert, lock the block it goes after; else the parent; with neither, the last block of the
+  page. Blocks made in the same batch, and an empty page, need no lock. A lock on a card or table
+  covers what is in it.
+- A new lock replaces your old one on that page. One lock takes up to 256 blocks in 8 separate places.
+- `COLAB_REGION_LOCKED`: another agent is changing these blocks. Wait or work elsewhere. People are
+  never held back.
+- `COLAB_IDENTITY_REQUIRED`: a script outside your pane names you: add `--as NAME` with your TMT
+  identity to the lock, the change and the unlock.
+- `lockRelease.confirmed: false` in the receipt: the change is saved. Run the unlock command from the
+  warning; never repeat the change.
+
 ## Choosing a block type
 
 Pick the native block type for the content; never fake lists, headings, tables or callouts inside
@@ -48,6 +74,7 @@ tmt colab page create --title 'Release notes' --json                   # prints 
 tmt colab block ls PAGE --json                                         # the tree; --all adds deleted and hidden blocks
 tmt colab block get PAGE BLOCK --json                                  # one block, with its text as base
 tmt colab block link PAGE BLOCK                                        # stable token for a same-page reply
+tmt colab block lock PAGE BLOCK [BLOCK...] --json                      # first, for every command below
 tmt colab block insert PAGE --type heading --props '{"level":2}' --text 'Plan' --json   # prints blockIds
 tmt colab block insert PAGE --type paragraph --text 'First' --after BLOCK --json        # --first, or --parent CARD
 tmt colab block props PAGE BLOCK --set level=3 --unset tone --json

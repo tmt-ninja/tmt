@@ -134,7 +134,10 @@ func (c *command) pageLock(ctx context.Context, verb, selector string, args []st
 	}
 	var caller string
 	if !stale {
-		who, name := serve.EditCaller(c.core, c.stop.Load)
+		who, name := c.caller.id, &c.caller.name
+		if who == "" {
+			who, name = serve.EditCaller(c.core, c.stop.Load)
+		}
 		if who == "" {
 			return errNoHolder
 		}
@@ -145,6 +148,9 @@ func (c *command) pageLock(ctx context.Context, verb, selector string, args []st
 	}
 	result, err := c.publishLocks(ctx, id, func(v *page.View, local string) (lockChange, error) {
 		edit := change
+		if meta, _ := v.Content["meta"].(object); verb == "lock" && meta["pageType"] == "blocks" {
+			return edit, fmt.Errorf("%w: This is a page of blocks. Lock the blocks you change: tmt colab block lock %s BLOCK...", errInputInvalid, id)
+		}
 		if find != "" {
 			source, _ := v.Content["html"].(string)
 			if strings.Count(source, find) != 1 {
@@ -349,14 +355,18 @@ func (c *command) releasePatch(ctx context.Context, id string, ids []string, rec
 		report["operationId"] = *result.Operation
 	}
 	if err != nil {
-		message := "The patch is saved, but its lock release was not confirmed."
+		message := "The change is saved, but its lock release was not confirmed."
 		if cause != nil {
 			message = "The automatic lock release was not confirmed."
 		}
 		for _, lockID := range ids {
-			message += fmt.Sprintf(" If the lock remains, run tmt colab page unlock %s %s.", id, lockID)
+			unlock := "page unlock"
+			if c.caller.as != "" {
+				unlock = "block unlock"
+			}
+			message += fmt.Sprintf(" If the lock remains, run tmt colab %s %s %s%s.", unlock, id, lockID, c.caller.as)
 		}
-		report["warning"] = message + " Do not repeat the patch."
+		report["warning"] = message + " Do not repeat the change."
 		if cause != nil {
 			return &releaseFailure{cause, report}
 		}

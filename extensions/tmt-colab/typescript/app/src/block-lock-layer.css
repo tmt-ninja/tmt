@@ -1,5 +1,5 @@
-/* Agents' locks on blocks (#8722), over the page. Every rule here is under the layer's own
-   classes and can reach nothing else. */
+/* Agents' locks on blocks (#8722), over the page. Every rule here ends in one of the layer's
+   own classes and can reach nothing else. */
 .block-lock-layer {
   --block-lock-ink: var(--tmt-ui-color-working);
   position: absolute;
@@ -23,13 +23,23 @@
   box-sizing: border-box;
   border: 1.5px solid color-mix(in srgb, var(--block-lock-ink) 40%, var(--tmt-ui-surface-paper));
   border-radius: var(--tmt-ui-radius-field);
+}
+/* Over the content, but not over pictures: it would change their colours. */
+.block-lock-tint {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
   background: color-mix(in srgb, var(--block-lock-ink) 5%, transparent);
+}
+.block-lock-top {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 1px;
 }
 .block-lock-chip,
 .block-lock-who {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
   box-sizing: border-box;
   max-width: 100%;
   padding: 2px 10px;
@@ -49,14 +59,26 @@
   max-width: calc(100% - 24px);
   margin: -17px 12px 0 0;
 }
+/* The frame's top has scrolled away: the name goes beside the column, where it covers no text. */
+.block-lock-frame[data-beside] .block-lock-chip {
+  max-width: var(--block-lock-room);
+  /* Its right end was 12px inside the frame; 14px are left between the two. */
+  transform: translateX(calc(100% + 26px));
+}
 .block-lock-frame[data-updated] {
   border-color: transparent;
+}
+.block-lock-frame[data-updated] .block-lock-tint {
   background: color-mix(in srgb, var(--tmt-ui-color-mark-green) 12%, transparent);
 }
 .block-lock-frame[data-updated] .block-lock-chip {
   border-color: transparent;
   background: var(--tmt-ui-surface-sheet);
   color: var(--tmt-ui-color-secondary);
+}
+/* A word space, as in any other text. */
+.block-lock-name + span {
+  margin-inline-start: 0.28em;
 }
 .block-lock-name {
   overflow: hidden;
@@ -66,18 +88,19 @@
   flex: none;
   width: 8px;
   height: 8px;
+  margin-inline-end: 6px;
   border-radius: 50%;
   background: var(--block-lock-ink);
 }
-/* At rest the label is between the page's header and the blocks, so it covers no text, control or
-   frame's name. Scrolled, it goes up beside the page's pill. */
+/* The label starts between the page's header and the blocks and stops under the page's bar, where it
+   meets neither a title nor document tabs. Where there is room it stands beside the column. */
 .block-lock-lane {
   position: absolute;
   inset: -29px 0 0;
 }
 .block-lock-who {
   position: sticky;
-  top: 19px;
+  top: calc(var(--page-bar-size, 0px) + 8px);
   z-index: 1;
   float: inline-end;
   cursor: pointer;
@@ -111,6 +134,34 @@
   gap: 8px;
   margin-top: 10px;
 }
+@media (min-width: 641px) {
+  /* Its start stays where it is when its text changes. */
+  .block-lock-lane[data-beside] {
+    inset-inline: 100% auto;
+    width: var(--block-lock-room);
+  }
+  .block-lock-lane[data-beside] .block-lock-who {
+    display: block;
+    float: inline-start;
+    padding-inline-start: 24px;
+    border-radius: var(--tmt-ui-radius-card);
+    text-align: start;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  /* The space between the two is a real one here. */
+  .block-lock-lane[data-beside] .block-lock-name + span {
+    margin: 0;
+  }
+  .block-lock-lane[data-beside] .block-lock-dot {
+    position: absolute;
+    inset: 7px auto auto 10px;
+  }
+}
+/* The name of the frame at the label's place is enough. */
+.block-lock-lane[data-near] {
+  display: none;
+}
 /* A phone has no free place at the top. A frame in sight names its agent; with none in sight the label
    stands above the bottom bar, where the page's short messages are. */
 @media (max-width: 640px) {
@@ -126,6 +177,10 @@
   }
   .block-lock-who {
     position: static;
+  }
+  /* Below the outline's 40px bar. */
+  .structured-layout:has(> .page-outline) .block-lock-chip {
+    top: calc(var(--page-bar-size, 0px) + 48px);
   }
   /* The comment marks stand at the blocks' end here: the frame ends before them. */
   .block-lock-frame {

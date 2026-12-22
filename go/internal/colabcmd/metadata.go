@@ -26,15 +26,19 @@ func (c *command) structured(ctx context.Context, id, revision, kind, action str
 	var blocksReceipt *colabschema.BlockReceipt
 	var out *colabstore.Outcome
 	var err error
+	var release []string
 	// A block batch addresses blocks by ID and carries no revision, so a page
 	// that moved before its commit is prepared again from a fresh read, as
 	// the native owner does. Only that confirmed refusal is retried.
 	for attempt := 0; attempt == 0 || kind == "blocks" && revision == "" && errors.Is(err, serve.ErrStaleBase) && attempt <= saveRetries; attempt++ {
 		operation = newID()
-		out, err = c.structuredOnce(ctx, id, operation, revision, kind, action, body, &blocksReceipt)
+		out, err = c.structuredOnce(ctx, id, operation, revision, kind, action, body, &blocksReceipt, &release)
 	}
 	if err != nil {
 		return err
+	}
+	if len(release) > 0 {
+		c.releasePatch(ctx, id, release, receipt, nil)
 	}
 	return c.structuredReceipt(id, operation, out, blocksReceipt, receipt)
 }
@@ -42,7 +46,7 @@ func (c *command) structured(ctx context.Context, id, revision, kind, action str
 // saveRetries is how many more times a refused block batch is prepared.
 const saveRetries = 3
 
-func (c *command) structuredOnce(ctx context.Context, id, operation, revision, kind, action string, body object, blocksReceipt **colabschema.BlockReceipt) (*colabstore.Outcome, error) {
+func (c *command) structuredOnce(ctx context.Context, id, operation, revision, kind, action string, body object, blocksReceipt **colabschema.BlockReceipt, release *[]string) (*colabstore.Outcome, error) {
 	return serve.EditAs(ctx, c.root, c.exe, id, operation, func() string { return c.editor(kind) }, func(v *page.View) (colabdecoder.ContentEdit, error) {
 		if revision != "" && v.Revision != revision {
 			return colabdecoder.ContentEdit{}, colabstore.ErrConflict
@@ -51,6 +55,11 @@ func (c *command) structuredOnce(ctx context.Context, id, operation, revision, k
 			*blocksReceipt = &colabschema.BlockReceipt{}
 			blocks, _ := v.Content["blocks"].(object)
 			if err := resolveBlockOps(id, blocks, body["ops"].([]any)); err != nil {
+				return colabdecoder.ContentEdit{}, err
+			}
+			attachments, _ := body["attachments"].(object)
+			var err error
+			if *release, err = requireBlockLock(v, id, c.caller, body["ops"].([]any), attachments); err != nil {
 				return colabdecoder.ContentEdit{}, err
 			}
 		}
@@ -71,7 +80,11 @@ func (c *command) editor(kind string) string {
 }
 
 func (c *command) structuredReceipt(id, operation string, out *colabstore.Outcome, blocksReceipt *colabschema.BlockReceipt, receipt object) error {
-	receipt["operationId"], receipt["pageId"], receipt["revision"], receipt["changed"] = operation, id, out.Revision, out.Status == "committed"
+	receipt["operationId"], receipt["pageId"], receipt["changed"] = operation, id, out.Status == "committed"
+	// Releasing the caller's lock already moved the page on.
+	if receipt["revision"] == nil {
+		receipt["revision"] = out.Revision
+	}
 	publicationReceipt(receipt, out)
 	if blocksReceipt != nil {
 		receipt["ops"] = blocksReceipt.Ops
@@ -307,6 +320,10 @@ func publicationReceipt(receipt object, out *colabstore.Outcome) {
 // Reasking edits a structured question in place. The block owner records
 // the previous round and validates the merged props before publication.
 func (c *command) reask(ctx context.Context, id string, args []string) error {
+	var err error
+	if c.caller, args, err = c.blockCaller(args); err != nil {
+		return err
+	}
 	if len(args) == 2 && strings.HasPrefix(args[1], "--file=") {
 		args = []string{args[0], "--file", strings.TrimPrefix(args[1], "--file=")}
 	}

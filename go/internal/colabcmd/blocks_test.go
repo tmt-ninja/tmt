@@ -25,6 +25,8 @@ func TestMain(m *testing.M) {
 	if filepath.Base(os.Args[0]) == "tmt-colab" {
 		os.Exit(installedCommand())
 	}
+	// A person's shell, also when an agent runs the tests: an agent needs a lock.
+	os.Unsetenv("TMT_AGENT")
 	os.Exit(colabpages.Twice(func() int { return clitest.RunGuarded(m, false) }))
 }
 func TestPageSourceAndRetainedTailLimits(t *testing.T) {

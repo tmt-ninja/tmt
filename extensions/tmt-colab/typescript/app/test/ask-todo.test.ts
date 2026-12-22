@@ -32,7 +32,12 @@ it('derives the to-do from the Ask record and its comment, never from a look-ali
   const sent = `Page: P\nLink: L\n\nQuote:\nq\n\nComment:\n${comment}${todoSection(page, todo)}`;
   const ask = { thread, message: sent, agentName: 'gui-3' };
   expect(sent).toContain(`tmt colab block props ${page} ${block} --set checked=true`);
+  expect(sent).toContain(`tmt colab block lock ${page} ${block} && tmt colab block props`);
   expect(await askTodoFrom(page, ask, comment)).toEqual(todo);
+  // A request sent by an older app has no lock command.
+  const older = sent.replace(`tmt colab block lock ${page} ${block} && `, '');
+  expect(older).not.toBe(sent);
+  expect(await askTodoFrom(page, { ...ask, message: older }, comment)).toEqual(todo);
   // No to-do without the verified comment, or for an Ask sent without the section.
   expect(await askTodoFrom(page, ask, undefined)).toBeUndefined();
   const plain = `Page: P\nLink: L\n\nQuote:\nq\n\nComment:\n${comment}`;
