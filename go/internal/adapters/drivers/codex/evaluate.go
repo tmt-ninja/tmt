@@ -16,7 +16,7 @@ const evaluatorSchemaFile = "schema.json"
 
 // evaluatorOff removes everything a check must not have. A JavaScript tool with
 // apply_patch stays; the read-only sandbox refuses its writes. The user's global
-// AGENTS.md stays too: only another CODEX_HOME would leave it out.
+// instructions stay too: only another CODEX_HOME would leave them out.
 var evaluatorOff = []string{
 	"apps", "browser_use", "browser_use_external", "computer_use", "goals", "hooks", "image_generation",
 	"in_app_browser", "model_catalog_lookup", "multi_agent", "plugins", "remote_plugin", "shell_snapshot",
