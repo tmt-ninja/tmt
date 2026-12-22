@@ -1928,7 +1928,9 @@ itself, in a repository rooted there and, for Claude, in a directory below it th
 outside a repository.
 
 The profile name is stored in the launch preset, so exact resume, `resume --new` and a
-driver switch stay in it. Identity removal keeps the profile. A launch without a
+driver switch stay in it. Identity removal keeps the profile. An older TMT rejects a launch
+preset that has the `profile` field, so after a downgrade it resumes that seat in the
+person's normal setup without a notice. A launch without a
 profile drops provider roots inherited from one. Seats that share a profile share its
 sign-in, settings, hook approvals and conversation history.
 
