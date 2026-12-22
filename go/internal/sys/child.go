@@ -116,6 +116,13 @@ func ChildGroupGone(pid int) bool {
 	return errors.Is(syscall.Kill(-pid, 0), syscall.ESRCH)
 }
 
+// ChildExitedUnreaped reports that pid is this process's own child and has
+// exited but was not reaped yet, so its number still names that child and its
+// group. It reaps nothing; a child already reaped, by anyone, is false.
+func ChildExitedUnreaped(pid int) bool {
+	return pid > 0 && childExitedUnreaped(pid)
+}
+
 // TerminateChildGroup asks an invocation-owned group to stop (SIGTERM) while
 // its leader is still unreaped (tmt-invoke Child::terminate_owned).
 func TerminateChildGroup(pid int) error {
