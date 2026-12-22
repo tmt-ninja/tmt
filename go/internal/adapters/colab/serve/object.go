@@ -422,7 +422,19 @@ func (p *peer) objectReference(sc scope) func(context.Context, colabmodel.Attach
 			if err == nil && again != d {
 				err = objectchannel.ErrStale
 			}
-			return err
+			return checked(err)
 		}, nil
 	}
+}
+
+// checked keeps a lasting answer about a reference apart from a check that
+// could not finish, which is worth asking again.
+func checked(err error) error {
+	switch {
+	case errors.Is(err, page.ErrStaleAttachment):
+		return objectchannel.ErrStale
+	case errors.Is(err, page.ErrAttachmentMissing), err != nil && refused(err):
+		return objectchannel.ErrDenied
+	}
+	return err
 }

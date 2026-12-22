@@ -2302,8 +2302,13 @@ handle and proof from Remote without forwarding them back to the browser. The sa
 can reuse the permit until expiry while all authority fences continue to pass. During a response,
 Remote checks the current origin before each bounded write and refreshes the extension fence
 before disclosing another bounded window of bytes. Authority loss, unavailable checks, or an
-expired handle stops delivery. A new GET, resumed range or conditional request requires the
-same checks. No HTTP response supplies a naked path, object storage identifier, policy or key.
+expired handle stops delivery. Before the first byte, a check that could not finish is not a
+refusal: Remote asks again every 50 ms, holding no lock or store lease, until it has an answer
+or the GET's bound ends (15 s, or the handle's expiry if sooner). A refusal at any point answers
+404. A read that never settles answers 503 with `no-store` and no body or reason; an unknown
+handle or a wrong proof is always 404. The extension answers its check with 204, 404 for a
+refusal, or 503 when it could not finish. A new GET, resumed range or conditional request
+requires the same checks. No HTTP response supplies a naked path, object storage identifier, policy or key.
 
 The response provides `application/octet-stream`, a strong quoted ciphertext digest ETag
 and single-range support. A valid satisfiable range gets 206; an invalid, multiple or

@@ -70,6 +70,15 @@ func (p *peer) fetch(m wire.MintedRead, h http.Header, confirmations int, refuse
 	return nil, nil
 }
 
+// minted publishes a small object and grants the current tab one read of it.
+func (p *peer) minted() (wire.MintedRead, []byte) {
+	p.t.Helper()
+	data := []byte("picture")
+	b := begin(5, data)
+	p.upload(b, data)
+	return p.ok(wire.MintReadInput{Object: wire.Retained{Namespace: b.Namespace, OpaqueKey: b.OpaqueKey, PayloadSHA256: b.PayloadSHA256, PayloadBytes: b.PayloadBytes, Policy: b.Policy}}).(wire.MintedRead), data
+}
+
 func TestHTTPReadsReauthorizeRangesAndHoldRestartFence(t *testing.T) {
 	p := running(t)
 	data := bytes.Repeat([]byte("0123456789"), 27000)
@@ -144,9 +153,12 @@ func TestHTTPReadsReauthorizeRangesAndHoldRestartFence(t *testing.T) {
 
 func TestReadConfirmationValidatesResponseHead(t *testing.T) {
 	for _, head := range []string{"HTTP/1.0 204 OK", "HTTP/1.1 200 OK", "HTTP/1.1 204 OK\r\nTransfer-Encoding: chunked", "HTTP/1.1 204 OK\r\nX: 1\r\nx: 2", "HTTP/1.1 204 OK\r\n\r\nbody", "HTTP/1.1 204 OK" + strings.Repeat("\r\nSet-Cookie: a", 33), "HTTP/1.1 204 OK\r\nx: " + strings.Repeat("x", 8192)} {
-		want(t, confirmed(strings.NewReader(head+"\r\n\r\n")), false)
+		want(t, confirmed(strings.NewReader(head+"\r\n\r\n")), wire.CodeDenied)
 	}
-	want(t, confirmed(io.MultiReader(strings.NewReader("HTTP/1.1 20"), strings.NewReader("4 No Content\r\n\r\n"))), true)
+	want(t, confirmed(io.MultiReader(strings.NewReader("HTTP/1.1 20"), strings.NewReader("4 No Content\r\n\r\n"))), wire.Code(0))
+	for _, unfinished := range []string{"", "HTTP/1.1 204 OK", "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 2\r\n\r\n{}"} {
+		want(t, confirmed(strings.NewReader(unfinished)), wire.CodeUnavailable)
+	}
 }
 
 // Both devices request the same newly published preview. Hold the author's
