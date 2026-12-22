@@ -1750,7 +1750,7 @@ describe('CI area selection', () => {
   it.each([
     'ARCHITECTURE.md',
     '.agents/skills/tmt-dev/references/development.md',
-    'contracts/extension-api.md',
+    'contracts/request-response-v1.md',
     '.agents/skills/tmt-dev/SKILL.md',
     '.github/pull_request_template.md',
     'site/src/chapters/ops.mdx',
@@ -1761,6 +1761,10 @@ describe('CI area selection', () => {
     'extensions/tmt-remote/typescript/browser-addon/src/popup.ts',
   ])('selects nothing beyond Code quality for %s', (file) => {
     expect(selectCiAreas([file])).toEqual({ native: false });
+  });
+
+  it('retains native verification for contracts/extension-api.md read by providerconfig tests', () => {
+    expect(selectCiAreas(['contracts/extension-api.md'])).toEqual({ native: true });
   });
 
   it('keeps empty diffs conservative for native work without inventing Office ownership', () => {
