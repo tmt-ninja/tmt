@@ -547,7 +547,8 @@ func TestReplacingALinkGoesOnAfterAStop(t *testing.T) {
 			c, err := f.Catalog(t.Context())
 			must(t, err)
 			replacement := object{"linkId": id(51), "role": "viewer", "pages": []string{id(1)}, "seed": encode(seed[:])}
-			request := wire(t, Management{Space: f.Space(), Page: id(1), Revision: c.Revision, ID: newTestID(t), Operation: "link.remove", Payload: encode(wire(t, object{
+			operation := newTestID(t)
+			request := wire(t, Management{Space: f.Space(), Page: id(1), Revision: c.Revision, ID: operation, Operation: "link.remove", Payload: encode(wire(t, object{
 				"linkId": id(50), "pages": []string{id(1)}, "replacement": replacement}))})
 			ask := func() (int, string) {
 				t.Helper()
@@ -564,8 +565,11 @@ func TestReplacingALinkGoesOnAfterAStop(t *testing.T) {
 				return ok && !link.Revoked
 			}
 			allow := f.refusesStatements(t)
-			if status, code := ask(); status != 409 || code != "STOPPED" {
-				t.Fatal(status, code)
+			// Asked of the owner itself, so that the worker is not told and
+			// the test says which of the two comes first.
+			expected, _ := colabmodel.Decimal(c.Revision, false)
+			if _, err := f.owner.ChangeLink(t.Context(), operation, expected, id(50), &colabstore.LinkSpec{ID: id(51), Role: "viewer", Pages: []string{id(1)}, Seed: seed}); !errors.Is(err, colabstore.ErrUnsigned) {
+				t.Fatal("the fixture signed the statement", err)
 			}
 			allow()
 			if !followed {

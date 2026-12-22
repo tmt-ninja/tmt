@@ -992,8 +992,10 @@ test('revoking a device rekeys a native document attachment with one complete sw
       expect(original.epoch).toBe(before.epoch);
 
       // Revoke an actually registered device through the real Remote door, rather than a
-      // sharing-mode toggle. Its callback narrows this page before the serve rekeys the file.
+      // sharing-mode toggle. The page's next write brings its new epoch, and then the serve
+      // rekeys the file. Compaction is a write that adds no content update.
       revokeMachine(world, author);
+      run(world, world.binaries.colab, ['page', 'compact', created.pageId, '--json']);
 
       // Wait on the published reference, not on a staging record or a fixed delay. Every
       // sampled snapshot must contain one complete old or new reference, never neither/both.

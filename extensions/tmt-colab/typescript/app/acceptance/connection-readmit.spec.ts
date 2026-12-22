@@ -160,9 +160,9 @@ test('a page of blocks over one update renders after its epoch advances', async 
         .toBe(true);
       const link = colab(['share', 'link', 'add', pageId, '--yes']);
       colab(['share', 'link', 'remove', pageId, link.linkId as string, '--yes']);
-      expect(BigInt(show().page.epoch)).toBeGreaterThan(BigInt(before.page.epoch));
-
+      // The page's next write brings its new epoch.
       colab(['block', 'insert', pageId, '--type', 'paragraph', '--text', 'After']);
+      expect(BigInt(show().page.epoch)).toBeGreaterThan(BigInt(before.page.epoch));
     } finally {
       await release.evaluate((unlock) => unlock());
     }

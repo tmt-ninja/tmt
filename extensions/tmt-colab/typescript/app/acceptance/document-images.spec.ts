@@ -418,6 +418,8 @@ test('page images keep their attachment references after a key change and the se
     });
     page.on('framedetached', () => navigation.detached++);
     revokeMachine(world, author);
+    // The page's next write brings its new epoch, and then the serve rekeys its images.
+    colab(['page', 'compact', created.pageId]);
     let current = old;
     await expect
       .poll(
