@@ -130,11 +130,11 @@ that form leaves the windows as the only source. Once the finals are in, the sam
 conversation reads the user's own sends to that agent on activation and after
 an acquired workspace refresh
 (`SelectedRead::Sent`): one `requests.list` of the agent's recipient history filtered to this
-sender (newest 20 of core's newest-50 page), then `requests.show` for at most five full prompts the
-worker has not read yet, newest first; the worker caches texts (and gone prompts) by request ID, so
+sender (newest 20 of core's newest-50 page), then `requests.show` for at most five full prompts that
+their preview cuts, the timeline does not hold and the worker has not read yet, newest first; the worker caches texts (and gone prompts) by request ID, so
 a later read of the same agent fetches the next unseen ones and a settled selection costs one list.
-A prompt not read yet or no longer retained keeps its listed preview, marked truncated with
-`tmt x show <request>`. They are
+A cut preview whose prompt is not read yet ends in `…`; only a prompt core no longer retains is
+marked truncated with `tmt x show <request>`. They are
 `Detail.sent`; the legacy renderer places them among acquired exchanges by their
 public clocks, while a committed timeline owns its own order; a live session entry
 with the same request ID replaces its restored copy, so sends survive an Ops restart and are not
@@ -142,7 +142,8 @@ capped by the session's own list. The same read carries Core's
 [message state](../../../../contracts/request-response-v1.md#message-state) and passthrough
 capture by exact sender/recipient/request ID. Delivery labels keep `reason.text`
 verbatim, beside a mark from Core's state and its supplied countdown; capture and
-local activity never override that line. The ordered send worker also observes the
+local activity never override that line. A `not_sent` request that can still go waits (`○`);
+only one that cannot failed (`✕`). The ordered send worker also observes the
 accepted request once through `requests.show`. Missing state keeps the legacy
 local label. The same `messageState.canSendNow` of the newest own message drives the Send now
 chip on the conversation's footer row, with `Ctrl-S` (an authored binding wins outside the

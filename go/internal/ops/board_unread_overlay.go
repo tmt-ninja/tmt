@@ -752,7 +752,7 @@ func (o *unreadOverlay) render(buffer *tui.Buffer, a *boardApp, body tui.Rect) {
 	case o.narrow:
 		footer = "↑↓ PgUp PgDn scroll · Enter chat · r read · a all read · ← list · Esc close"
 	}
-	tui.PaintLeft(buffer, areas.Footer, tui.StyledLine(footer, look.role(clistyle.RoleDim)))
+	tui.PaintLeft(buffer, areas.Footer, tui.StyledLine(tui.FitFooter(footer, " · ", int(areas.Footer.Width)), look.role(clistyle.RoleDim)))
 	if o.confirmation != nil {
 		o.painted = nil
 		o.renderConfirmation(buffer, a, body)

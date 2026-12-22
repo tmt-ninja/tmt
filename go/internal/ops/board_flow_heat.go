@@ -305,7 +305,8 @@ func (a *boardApp) paintHeat(b *tui.Buffer, r tui.Rect, routes *flowRoutes, tota
 	if h.pinned != (flowRoute{}) {
 		pin, hint = "◆ ", "Click to unpin"
 	}
-	line(0, pin+a.flowName(active.from)+" → "+a.flowName(active.to), title)
+	from, to := fitPair(a.flowName(active.from), a.flowName(active.to), detail-3-clistyle.DisplayWidth(pin))
+	line(0, pin+from+" → "+to, title)
 	n, _ := data.count(active.from, active.to)
 	line(1, fmt.Sprintf("%d msgs · %.1f%% of volume", n, 100*float64(n)/float64(total)), a.role(clistyle.RoleText))
 	spark, gain := flowSpark(a.flow.gains[active], a.nowMS, a.liveWindow())

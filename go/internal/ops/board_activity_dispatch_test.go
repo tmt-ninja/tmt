@@ -593,25 +593,16 @@ func TestDispatchPageRingAndShortcuts(t *testing.T) {
 		}
 		pressKey(a, tui.KeyTab, tui.KeyModShift)
 		verify(3)
+		// Jobs keeps its place when Core cannot list jobs, and says so.
 		a.orch.snapshot().jobs.unavailable = true
-		pressKey(a, tui.KeyTab, 0)
-		if !a.orch.onPage(deckOwner) {
-			t.Fatal("Tab should skip hidden Jobs")
-		}
-		a.key(plainKey(tui.CharKey('[')))
-		if !a.orch.onPage(deckRules) {
-			t.Fatal("[ should skip unavailable Jobs")
-		}
 		a.key(plainKey(tui.CharKey('J')))
-		if !a.orch.onPage(deckRules) {
-			t.Fatal("J opened unavailable Jobs")
-		}
-		a.key(plainKey(tui.CharKey(']')))
-		if !a.orch.onPage(deckOwner) {
-			t.Fatal("] should skip unavailable Jobs")
+		verify(4)
+		if got := screenOf(a, width, 36); !strings.Contains(got, "Jobs unavailable") {
+			t.Fatalf("Jobs says nothing at %d:\n%s", width, got)
 		}
 	}
 }
+
 func TestDispatchRulePickers(t *testing.T) {
 	a := dispatchScene(t, boardLooks()[0].look)
 	screenOf(a, 160, 36)

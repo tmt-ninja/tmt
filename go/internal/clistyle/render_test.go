@@ -296,3 +296,14 @@ const messagesThroughAPipeGolden = `✓ Named pane %3 worker
 error: Identity 'nobody' was not found
 hint: tmt ls
 `
+
+func TestHelpPrintsAlternativeUsageOnItsOwnLine(t *testing.T) {
+	var b strings.Builder
+	spec := HelpSpec{Program: "tmt digest", Usage: "[OPTIONS] <MEMBER>\n       tmt digest <COMMAND>", Summary: "Digest", Examples: []Example{{"tmt digest", "Show it"}}}
+	if err := WriteHelp(&b, Terminal{}, spec); err != nil {
+		t.Fatal(err)
+	}
+	if want := "Usage: tmt digest [OPTIONS] <MEMBER>\n       tmt digest <COMMAND>\n"; !strings.Contains(b.String(), want) {
+		t.Fatalf("help = %q", b.String())
+	}
+}

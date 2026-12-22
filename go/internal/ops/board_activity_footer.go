@@ -6,6 +6,10 @@ func (a *boardApp) digestHints(width int) []keyHint {
 	snap := s.snapshot()
 	keys := a.bindings()
 	var moves, actions []keyHint
+	tail := []keyHint{{"?", "help"}}
+	if a.workspace.Query != "" {
+		tail = append(tail, keyHint{"Esc", "clear filter"})
+	}
 	add := func(name, preferred, label string) {
 		key := a.effectiveKey(keys, isUI(name), preferred)
 		if key == "" {
@@ -39,7 +43,9 @@ func (a *boardApp) digestHints(width int) []keyHint {
 			if s.routeBack != nil {
 				back = "route"
 			}
-			actions = append(actions, keyHint{"Esc", back})
+			if a.workspace.Query == "" {
+				tail = append(tail, keyHint{"Esc", back})
+			}
 			break
 		}
 		if a.showImpact() {
@@ -167,5 +173,5 @@ func (a *boardApp) digestHints(width int) []keyHint {
 			}
 		}
 	}
-	return fitHints(append(moves, actions...), []keyHint{{"?", "help"}}, width)
+	return fitHints(append(moves, actions...), tail, width)
 }

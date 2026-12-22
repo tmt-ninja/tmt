@@ -138,7 +138,7 @@ func ProjectDelivery(f DeliveryFacts, nowMs uint64) DeliveryView {
 	case handover == handoverRefused:
 		return deliveryState("not_sent", "refused", "not sent, nothing reached the agent")
 	case handover == handoverUnreachable:
-		view := deliveryState("not_sent", "unreachable", "not sent, the agent could not be reached")
+		view := deliveryState("not_sent", "unreachable", "queued, the agent could not be reached")
 		view.CanSendNow = true
 		return view
 	case handover == handoverReached && over:

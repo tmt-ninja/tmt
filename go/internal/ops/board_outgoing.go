@@ -504,7 +504,7 @@ func (s *convSession) observeCaptures() {
 			}
 		}
 		if !optionalFeedbackEqual(accepted.messageState, send.messageState) || accepted.working != send.working {
-			accepted.messageState, accepted.working = send.messageState, send.working
+			accepted.messageState, accepted.canSendNow, accepted.working = send.messageState, send.canSendNow, send.working
 			entry.clock = nil
 			changed = true
 		}

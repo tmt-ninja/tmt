@@ -74,6 +74,10 @@ func TestDeliveryProjectionPrecedence(t *testing.T) {
 				view.ReasonText != "no reply recorded: the agent's turn ended, but its final could not be kept as the reply" {
 				t.Fatalf("capture refusal text = %q", view.ReasonText)
 			}
+			// The request waits, so its wording must not say nothing was sent.
+			if view.Reason == "unreachable" && view.ReasonText != "queued, the agent could not be reached" {
+				t.Fatalf("unreachable text = %q", view.ReasonText)
+			}
 			if view.Reason == "session_not_bound" &&
 				view.ReasonText != "session not bound · the old session is still running; move it with: tmt resume --move -- 'two words'" {
 				t.Fatalf("start refusal recovery = %q", view.ReasonText)

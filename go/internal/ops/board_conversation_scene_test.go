@@ -447,7 +447,8 @@ func chatCase(t *testing.T, scene string, look Look) *boardApp {
 	switch {
 	case fallback:
 		result.disposition = dispositionQueued
-		result.messageState = &deliveryFeedback{state: feedbackNotSent, text: "not sent, the agent could not be reached"}
+		result.messageState = &deliveryFeedback{state: feedbackWaiting, text: "queued, the agent could not be reached"}
+		result.canSendNow = true
 		result.fallback = "There is no live pane."
 	case scene == "chat-bound":
 		result.messageState = &deliveryFeedback{state: feedbackWorking, text: "the agent has started on it"}

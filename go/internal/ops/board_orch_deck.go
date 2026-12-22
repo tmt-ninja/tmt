@@ -280,6 +280,7 @@ func (a *boardApp) paintJobRows(buffer *tui.Buffer, snapshot *orchSnapshot, area
 	state := &a.orch
 	switch {
 	case snapshot.jobs.unavailable:
+		a.deckText(buffer, deckLine(area, area.Y), "Jobs unavailable · update tmt to list them", clistyle.RoleMuted)
 		return
 	case snapshot.jobs.failed != "":
 		a.deckFailed(buffer, area, "✕ Could not read jobs · "+snapshot.jobs.failed)

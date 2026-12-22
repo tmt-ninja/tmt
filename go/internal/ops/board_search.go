@@ -194,9 +194,25 @@ func (a *boardApp) paintControlsRule(buffer *tui.Buffer, area tui.Rect) {
 	}
 }
 
+// paintFilterFooter shows the filter at the left of the key line when the
+// frame drew no search field, and returns the rest of the line. Every Activity
+// page uses it, so typing always shows its query and an applied filter stays
+// in view; the field takes the same clicks as the one over the Agents list.
+func (a *boardApp) paintFilterFooter(buffer *tui.Buffer, area tui.Rect) tui.Rect {
+	if !a.searchHit.IsEmpty() || !a.searching && a.workspace.Query == "" || a.input != nil || a.modalOpen() || !a.searching && a.err != nil || area.IsEmpty() {
+		return area
+	}
+	width := min(area.Width, max(area.Width/2, 12), 30)
+	a.paintListSearch(buffer, tui.NewRect(area.X, area.Y, width, 1))
+	taken := min(width+1, area.Width)
+	area.X += taken
+	area.Width -= taken
+	return area
+}
+
 func (a *boardApp) paintListSearch(buffer *tui.Buffer, search tui.Rect) {
 	var count *string
-	if snapshot := a.snapshot(); snapshot != nil && a.workspace.Query != "" && !a.searching {
+	if snapshot := a.snapshot(); snapshot != nil && a.tab == TabAgents && a.workspace.Query != "" && !a.searching {
 		matched, total := 0, 0
 		for _, row := range a.rows() {
 			if matchesQuery(row.Title, a.workspace.Query) {
@@ -218,7 +234,12 @@ func (a *boardApp) paintListSearch(buffer *tui.Buffer, search tui.Rect) {
 		editor = &a.searchEditor
 	}
 	a.searchHit = search
-	if clear := paintSearchField(buffer, search, a.workspace.Query, editor, a.uiKey("Search", "/"), a.look, count); clear != nil {
+	key := a.uiKey("Search", "/")
+	if a.tab == TabActivity && a.orch.section == sectionMatrix && key == "/" {
+		// Routes keeps / for its squad.
+		key = ""
+	}
+	if clear := paintSearchField(buffer, search, a.workspace.Query, editor, key, a.look, count); clear != nil {
 		a.searchClear = *clear
 	}
 	if !a.modalOpen() && !a.searching && a.toolbarHover == search {

@@ -200,7 +200,7 @@ func (a *boardApp) dispatchCommand(cmd string) {
 			}
 		}
 	case "Rules", "Jobs", "Owner":
-		for _, page := range s.deckPages() {
+		for _, page := range orchDeckOrder {
 			if cmd == page.title() {
 				s.deck = page
 				a.focusActivity(sectionDeck)

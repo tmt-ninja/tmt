@@ -124,7 +124,7 @@ func (a *boardApp) paintFlow(b *tui.Buffer, r, footer tui.Rect, u liveUsage) {
 			controls += part
 		}
 	}
-	line(footer, footer.Y, controls, muted)
+	line(footer, footer.Y, tui.FitFooter(controls, "   ", int(footer.Width)), muted)
 	if !f.captionHit.IsEmpty() {
 		b.At(f.captionHit.X, f.captionHit.Y).SetStyle(a.role(clistyle.RoleAccent).WithModifier(tui.ModifierBold))
 	}
@@ -229,11 +229,12 @@ func (a *boardApp) paintFlow(b *tui.Buffer, r, footer tui.Rect, u liveUsage) {
 			row.X += bar
 			row.Width -= bar
 		}
-		from, to := a.flowName(e.from), a.flowName(e.to)
-		line(row, y, fmt.Sprintf(" %s → %s  %d", from, to, e.count), a.role(clistyle.RoleText))
+		count := fmt.Sprintf("  %d", e.count)
+		from, to := fitPair(a.flowName(e.from), a.flowName(e.to), int(row.Width)-4-len(count))
+		line(row, y, " "+from+" → "+to+count, a.role(clistyle.RoleText))
 		x := row.X + 1
-		for _, id := range []string{e.from, e.to} {
-			w := clistyle.DisplayWidth(a.flowName(id))
+		for i, id := range []string{e.from, e.to} {
+			w := clistyle.DisplayWidth([]string{from, to}[i])
 			if int(x)+w > int(row.Right()) {
 				break
 			}
@@ -255,7 +256,9 @@ func (a *boardApp) paintFlowGraph(b *tui.Buffer, r tui.Rect, edges []flowEdge, s
 		if a.flow.heat.pinned == pick {
 			pin = "◆ "
 		}
-		label := fmt.Sprintf("%s%s ━━▸ %s   ·   %d msgs / %s", pin, a.flowName(pick.from), a.flowName(pick.to), shown[traced].count, span)
+		count := fmt.Sprintf("   ·   %d msgs / %s", shown[traced].count, span)
+		from, to := fitPair(a.flowName(pick.from), a.flowName(pick.to), int(r.Width)-5-clistyle.DisplayWidth(pin+count))
+		label := pin + from + " ━━▸ " + to + count
 		b.SetString(r.X, r.Y+1, clistyle.Fit(label, int(r.Width), clistyle.AlignCenter, clistyle.TruncateEnd), a.role(clistyle.RoleAccent).WithModifier(tui.ModifierBold))
 	}
 	wide := r.Width >= 108

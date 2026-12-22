@@ -611,16 +611,22 @@ func renderSurfaceInner(
 		if i+1 >= len(modalNode.Children) {
 			break
 		}
+		child := &modalNode.Children[i+1]
 		var slotArea Rect
 		switch sk {
 		case modalSlotFooter:
 			slotArea = areas.Footer
+			if child.Text != nil && child.Style.TextFlow.Kind != TextFlowWrap {
+				fitted := *child
+				fitted.Text = new(FitFooter(*child.Text, " · ", int(slotArea.Width)))
+				child = &fitted
+			}
 		case modalSlotStatus:
 			slotArea = areas.Status
 		case modalSlotQuery:
 			slotArea = queryRect
 		}
-		if err := paintSurfaceNode(&modalNode.Children[i+1], slotArea, buffer, style.Theme, style.Depth, selection); err != nil {
+		if err := paintSurfaceNode(child, slotArea, buffer, style.Theme, style.Depth, selection); err != nil {
 			return FrameMap{}, err
 		}
 	}

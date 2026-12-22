@@ -167,10 +167,12 @@ func (a *boardApp) paintFlowGlobe(b *tui.Buffer, r tui.Rect, sent, received map[
 	for _, e := range edges {
 		if e.flowRoute == pick {
 			tracing = true
-			hint = fmt.Sprintf("%s ▸ %s   ·   %d msgs", a.flowName(e.from), a.flowName(e.to), e.count)
+			mark, count := "", fmt.Sprintf("   ·   %d msgs", e.count)
 			if pick == f.heat.pinned {
-				hint = "◆ " + hint
+				mark = "◆ "
 			}
+			from, to := fitPair(a.flowName(e.from), a.flowName(e.to), int(title.Width)-3-clistyle.DisplayWidth(mark+count))
+			hint = mark + from + " ▸ " + to + count
 			break
 		}
 	}
