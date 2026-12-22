@@ -174,6 +174,7 @@ func TestChildrenGetOnlyTheAllowlist(t *testing.T) {
 	for _, k := range kinds() {
 		b := newBench(t, k, `env > "$BENCH/env"; pwd > "$BENCH/pwd"; `+giveAnswer)
 		b.answers(t, k.envelope(quiet))
+		b.request.Path = "/approved:" + b.request.Path
 		if out := b.run(t); out.Result.Status != core.CheckOK {
 			t.Fatalf("%s = %+v", k.name, out.Result)
 		}
@@ -181,11 +182,50 @@ func TestChildrenGetOnlyTheAllowlist(t *testing.T) {
 		if strings.Contains(env, "leak") || !strings.Contains(env, "HOME=/fixture/home") {
 			t.Errorf("%s saw %s", k.name, env)
 		}
-		if custom := k.builtIn == nil; strings.Contains(env, "PATH="+b.request.Path+"\n") != custom {
+		path := b.bin + ":/usr/bin:/bin"
+		if k.builtIn == nil {
+			path = b.request.Path
+		}
+		if !strings.Contains("\n"+env, "\nPATH="+path+"\n") {
 			t.Errorf("%s PATH: %s", k.name, env)
 		}
 		if dir := read(t, b.bin, "pwd"); !strings.Contains(dir, "tmt-evaluate-") {
 			t.Errorf("%s ran in %s", k.name, dir)
+		}
+	}
+}
+
+// npm installs a CLI as a link to a script whose interpreter is next to the link.
+func TestABuiltInEvaluatorFindsItsInterpreter(t *testing.T) {
+	for _, k := range kinds()[:3] {
+		b := newBench(t, k, giveAnswer)
+		b.answers(t, k.envelope(quiet))
+		link, target := filepath.Join(b.bin, k.name), filepath.Join(t.TempDir(), "cli.js")
+		script := strings.Replace(read(t, b.bin, k.name), "#!/bin/sh\n", "#!/usr/bin/env tmt-fixture-node\n", 1)
+		interpreter := "#!/bin/sh\necho \"$2\" >> '" + b.bin + "/calls'\nexec /bin/sh \"$@\"\n"
+		for path, text := range map[string]string{target: script, filepath.Join(b.bin, "tmt-fixture-node"): interpreter} {
+			if err := os.WriteFile(path, []byte(text), 0700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.Remove(link); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+		if out := b.run(t); out.Result.Status != core.CheckOK || out.Path == link {
+			t.Errorf("%s = %+v %+v", k.name, out, out.Result.Error)
+		}
+		if calls := strings.Split(strings.TrimSpace(read(t, b.bin, "calls")), "\n"); len(calls) != 3 || calls[0] != "--version" || calls[1] != k.builtIn.SignInArgs[0] {
+			t.Errorf("%s: the interpreter ran for %q", k.name, calls)
+		}
+		if err := os.Remove(filepath.Join(b.bin, "tmt-fixture-node")); err != nil {
+			t.Fatal(err)
+		}
+		ready := b.Ready(t.Context(), b.evaluator, b.request.Path)
+		if want := "Could not run " + k.name + ": --version exited with status 127. A check needs " + k.builtIn.MinVersion + " or later."; ready.Detail != want {
+			t.Errorf("without its interpreter: %q, want %q", ready.Detail, want)
 		}
 	}
 }

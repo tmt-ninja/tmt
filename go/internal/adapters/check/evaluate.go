@@ -59,6 +59,7 @@ type Readiness struct {
 	State   State
 	Detail  string
 	Path    string // the executable, with links resolved
+	bin     string // the PATH of a built-in evaluator
 	Version string
 	Method  string // how the CLI says it is signed in
 	failure *core.CheckFailure
@@ -80,6 +81,10 @@ func (r Runner) Ready(ctx context.Context, evaluator Evaluator, searchPath strin
 		return notReady(Unsupported, core.CheckEvaluatorMissing, builtIn.Unsupported+".")
 	}
 	path, found := invoke.FindExecutable(evaluator.Name, searchPath)
+	found = found && filepath.IsAbs(path)
+	// A CLI that is a script finds its interpreter next to the link it was
+	// installed as, so take that directory and nothing else of the approved PATH.
+	bin := filepath.Dir(path) + ":/usr/bin:/bin"
 	if found {
 		// Record the installed version, not the link that an upgrade moves.
 		resolved, err := filepath.EvalSymlinks(path)
@@ -89,7 +94,7 @@ func (r Runner) Ready(ctx context.Context, evaluator Evaluator, searchPath strin
 		return notReady(NotInstalled, core.CheckEvaluatorMissing, "Could not find "+evaluator.Name+" in PATH.")
 	}
 	ask := func(args []string) (ports.Bounded, error) {
-		return r.Process.Run(ctx, ports.ProcessSpec{Path: path, Args: args, Dir: r.TempDir, Env: r.environment("/usr/bin:/bin"), MaxOut: 16 * 1024, Timeout: probeTimeout})
+		return r.Process.Run(ctx, ports.ProcessSpec{Path: path, Args: args, Dir: r.TempDir, Env: r.environment(bin), MaxOut: 16 * 1024, Timeout: probeTimeout})
 	}
 	at := func(state Readiness) Readiness { state.Path = path; return state }
 	run, err := ask([]string{"--version"})
@@ -101,12 +106,19 @@ func (r Runner) Ready(ctx context.Context, evaluator Evaluator, searchPath strin
 	need, needErr := release.ParseSemanticVersion(builtIn.MinVersion)
 	if err != nil || run.ExitCode != 0 || haveErr != nil || needErr != nil || have.Precedence(need) < 0 {
 		detail := "Could not read the version of " + evaluator.Name + "."
-		if version != "" {
+		switch {
+		case errors.Is(err, context.DeadlineExceeded):
+			detail = fmt.Sprintf("%s did not state its version in %s.", evaluator.Name, probeTimeout)
+		case errors.Is(err, process.ErrChildNotStarted):
+			detail = "Could not start " + path + "."
+		case err == nil && run.ExitCode != 0:
+			detail = fmt.Sprintf("Could not run %s: --version exited with status %d.", evaluator.Name, run.ExitCode)
+		case version != "":
 			detail = evaluator.Name + " " + version + " is installed."
 		}
 		return at(notReady(TooOld, core.CheckEvaluatorVersion, detail+" A check needs "+builtIn.MinVersion+" or later."))
 	}
-	ready := Readiness{State: Ready, Path: path, Version: version, Method: "unknown"}
+	ready := Readiness{State: Ready, Path: path, bin: bin, Version: version, Method: "unknown"}
 	if builtIn.SignInArgs == nil {
 		return ready
 	}
@@ -193,7 +205,7 @@ func (r Runner) Evaluate(ctx context.Context, evaluator Evaluator, in Request) (
 	if err != nil {
 		return fail(core.CheckEvaluatorExit, "Could not prepare the evaluator's input.")
 	}
-	path := "/usr/bin:/bin"
+	path := ready.bin
 	if evaluator.BuiltIn == nil {
 		path = in.Path
 	}

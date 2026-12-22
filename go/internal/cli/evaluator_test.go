@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -117,6 +118,25 @@ func TestBuiltInEvaluatorsMatchTheDriverTable(t *testing.T) {
 	}
 	if seen != len(builtInEvaluators) {
 		t.Errorf("%d of %d evaluators belong to a driver", seen, len(builtInEvaluators))
+	}
+}
+
+// An argument is readable by every local process, so a driver has to declare it.
+func TestAnInputInAnArgumentIsDeclared(t *testing.T) {
+	w := newEvaluatorWorld(t)
+	view := w.list()
+	for name, builtIn := range builtInEvaluators {
+		command := builtIn.Command(drivers.EvaluatorRequest{Input: []byte("INPUTCANARY"), Schema: []byte("{}"), Model: "m", Effort: "low"})
+		visible := strings.Contains(strings.Join(slices.Concat(command.Args, command.Env), "\n"), "INPUTCANARY")
+		i := slices.IndexFunc(view.Evaluators, func(row evaluatorRow) bool { return row.Name == name })
+		if i < 0 {
+			t.Fatalf("%s is not listed", name)
+		}
+		row := view.Evaluators[i]
+		told := strings.Contains(strings.Join(row.Limits, "\n"), "other programs on this computer can read")
+		if row.ShowsInput == nil || *row.ShowsInput != visible || told != visible {
+			t.Errorf("%s: input in an argument is %v, declared %v, told %v", name, visible, row.ShowsInput, told)
+		}
 	}
 }
 

@@ -67,6 +67,7 @@ type evaluatorRow struct {
 	ReadsFiles            *bool    `json:"readsFiles"`
 	LoadsUserInstructions *bool    `json:"loadsUserInstructions"`
 	KeepsRuns             *bool    `json:"keepsRuns"`
+	ShowsInput            *bool    `json:"showsInput"`
 	Limits                []string `json:"limits"`
 	Argv                  []string `json:"argv,omitempty"`
 }
@@ -147,6 +148,9 @@ func evaluatorLimits(name string, builtIn *drivers.Evaluator) []string {
 	if builtIn.KeepsRuns {
 		limits = append(limits, "It saves each run, with the script's output, in your own "+name+" folder. TMT does not remove that.")
 	}
+	if builtIn.ShowsInput {
+		limits = append(limits, "While it runs, other programs on this computer can read the instruction and the script's output in its arguments.")
+	}
 	if builtIn.ToolsSeenAfter {
 		limits = append(limits, "TMT sees only after a run which tools it used. It refuses the answer if there was any other than the answer itself.")
 	}
@@ -180,7 +184,7 @@ func readEvaluators(ctx context.Context, evaluators []check.Evaluator, searchPat
 			if builtIn := evaluator.BuiltIn; builtIn != nil {
 				row.Kind = "builtin"
 				row.ReportsCost, row.ReadsFiles = &builtIn.ReportsCost, &builtIn.ReadsFiles
-				row.LoadsUserInstructions, row.KeepsRuns = &builtIn.LoadsUserInstructions, &builtIn.KeepsRuns
+				row.LoadsUserInstructions, row.KeepsRuns, row.ShowsInput = &builtIn.LoadsUserInstructions, &builtIn.KeepsRuns, &builtIn.ShowsInput
 			}
 			if row.Limits == nil {
 				row.Limits = []string{}

@@ -39,19 +39,22 @@ version and sign-in, without a model call:
 | ----------------- | ------------------------------------------------------- |
 | `ready`           | it can run now                                          |
 | `not_installed`   | the program is not in `PATH`                            |
-| `version_too_old` | older than the proven version, or it states none        |
+| `version_too_old` | older than the proven version, or `--version` failed    |
 | `not_signed_in`   | signed out, or signed in with a method not listed below |
 | `unsupported`     | the driver says why it cannot judge                     |
+
+Its `PATH` is the directory in which the CLI was found, then `/usr/bin:/bin`. A CLI
+from npm needs that directory to find `node`.
 
 It uses the user's own sign-in, and never a key or token from the environment.
 A run cannot write files, reach the network from a tool, send messages, or load the
 user's hooks, MCP servers, plugins, skills or memory. What remains is declared:
 
-| Evaluator | Sign-in      | Declared limits                                                                                     |
-| --------- | ------------ | --------------------------------------------------------------------------------------------------- |
-| `claude`  | claude.ai    | none                                                                                                |
-| `codex`   | ChatGPT      | the global `AGENTS.md` is always loaded; `apply_patch` can test whether a file holds a guessed line |
-| `agy`     | Google OAuth | saves each run in the user's own agy folder; its tools are known only after the run                 |
+| Evaluator | Sign-in      | Declared limits                                                                                                                             |
+| --------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `claude`  | claude.ai    | none                                                                                                                                        |
+| `codex`   | ChatGPT      | the global `AGENTS.md` is always loaded; `apply_patch` can test whether a file holds a guessed line                                         |
+| `agy`     | Google OAuth | saves each run in the user's own agy folder; other local processes can read its input while it runs; its tools are known only after the run |
 
 `tmt evaluator ls` and each approval state these limits in plain words. A newer
 version of a CLI can behave in another way; the

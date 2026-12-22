@@ -44,6 +44,7 @@ var Evaluator = drivers.Evaluator{
 	KeepsRuns:  true, // as a conversation in the user's agy folder; no flag stops it
 	// It lists every tool at the start, also those the agent file removes.
 	ToolsSeenAfter: true,
+	ShowsInput:     true, // the proven form
 	SignInArgs:     []string{"login", "--status"},
 	SignIn:         evaluatorSignIn,
 	SignInHelp:     "agy login",
