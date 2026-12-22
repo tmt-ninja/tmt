@@ -90,6 +90,7 @@ type usageModelReport struct {
 	Seats   []string `json:"seats"`
 	Partial int      `json:"partialSeats"`
 	UsageCosts
+	prices *priceTrace
 }
 
 type usageLineReport struct {
@@ -132,6 +133,7 @@ type usageGroup struct {
 	tokens      UsageTokens
 	seats       map[string]bool
 	cost        usageCostTally
+	prices      priceTrace
 	cacheWrites *uint64
 }
 
@@ -194,7 +196,7 @@ func assembleUsage(history usageHistory, table *pricing.Table, now uint64) (usag
 		line := usageLine(key)
 		lines[line].cost.merge(group.cost)
 		row := usageModelReport{ID: key, Line: line, Seats: slices.Sorted(maps.Keys(group.seats)),
-			Partial: partialUsageSeats(group.seats), UsageCosts: group.cost.document()}
+			Partial: partialUsageSeats(group.seats), UsageCosts: group.cost.document(), prices: &group.prices}
 		row.Totals.UsageTokens, row.Totals.Write = group.tokens, group.cacheWrites
 		sections.Models = append(sections.Models, row)
 	}
@@ -237,7 +239,9 @@ func assembleUsageSeat(seat usageSeat, models, lines map[string]*usageGroup, tab
 			group.cacheWrites = &sum
 		}
 		var share usageCostTally
-		if quote, reason := model.quote(table, now); reason != "" {
+		quote, reason := model.quote(table, now)
+		group.prices.note(quote, reason)
+		if reason != "" {
 			share.refuse(string(reason))
 		} else {
 			share.micros, share.floor = quote.USDMicros, quote.LowerBound

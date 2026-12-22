@@ -17,7 +17,7 @@ import (
 
 func TestDigestUsageExecutable(t *testing.T) {
 	binary := digestExecutable(t)
-	root := usageExecutableFixture(t)
+	root := usageExecutableFixture(t, 2)
 	env := []string{"HOME=" + root, "TMT_HOME=" + filepath.Join(root, "native"), "TMT_GO_HOME=" + filepath.Join(root, "go"),
 		"TMT_EXECUTABLE=" + filepath.Join(root, "core"), "TMT_DIGEST_PRICING_URL=off", "NO_COLOR=1", "LC_ALL=C"}
 	fixtureBefore := usageFixtureBytes(t, root)
@@ -56,6 +56,51 @@ func TestDigestUsageExecutable(t *testing.T) {
 	}
 }
 
+func TestDigestExplainPriceExecutable(t *testing.T) {
+	binary := digestExecutable(t)
+	root := usageExecutableFixture(t, 1)
+	env := []string{"HOME=" + root, "TMT_HOME=" + filepath.Join(root, "native"), "TMT_GO_HOME=" + filepath.Join(root, "go"),
+		"TMT_EXECUTABLE=" + filepath.Join(root, "core"), "TMT_DIGEST_PRICING_URL=off", "NO_COLOR=1", "LC_ALL=C"}
+	var documents [2]map[string]json.RawMessage
+	for i, args := range [][]string{{"usage", "report", "--json"}, {"usage", "report", "--json", "--explain-price"}} {
+		got := runDigestExecutable(t, root, env, binary, args...)
+		if got.code != 0 || got.stderr != "" {
+			t.Fatalf("%q = %+v", args, got)
+		}
+		if err := json.Unmarshal([]byte(got.stdout), &documents[i]); err != nil {
+			t.Fatal(err)
+		}
+		delete(documents[i], "observedAtMs")
+	}
+	var explanation priceExplanation
+	if err := json.Unmarshal(documents[1]["priceExplanation"], &explanation); err != nil {
+		t.Fatal(err)
+	}
+	delete(documents[1], "priceExplanation")
+	if !reflect.DeepEqual(documents[0], documents[1]) {
+		t.Fatalf("--explain-price changed another field: %s, want %s", documents[1], documents[0])
+	}
+	if len(explanation.Usage) != 5 || explanation.Spend != nil {
+		t.Fatalf("explanation = %+v", explanation)
+	}
+	unknown := explainedModel{ID: "future-model", Rows: []explainedRow{}, Missing: []string{"no_price"}}
+	if !reflect.DeepEqual(explanation.Usage[1], unknown) {
+		t.Fatalf("unknown model = %+v", explanation.Usage[1])
+	}
+	text := runDigestExecutable(t, root, env, binary, "usage", "report", "--explain-price")
+	if text.code != 0 || text.stderr != "" || !strings.HasPrefix(text.stdout, "Price table ") ||
+		!strings.Contains(text.stdout, "  future-model\n    missing: no_price\n") {
+		t.Fatalf("text explanation = %+v", text)
+	}
+	for _, model := range explanation.Usage {
+		for _, row := range model.Rows {
+			if row.Model != model.ID || !strings.Contains(text.stdout, "asOf "+row.AsOf+", table "+row.PricingVersion+"\n      source "+row.Source+"\n") {
+				t.Errorf("text omits row %+v: %s", row, text.stdout)
+			}
+		}
+	}
+}
+
 func digestFixture(t *testing.T, name string) []byte {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join("testdata", name+".json"))
@@ -65,7 +110,7 @@ func digestFixture(t *testing.T, name string) []byte {
 	return b
 }
 
-func usageExecutableFixture(t *testing.T) string {
+func usageExecutableFixture(t *testing.T, index int) string {
 	t.Helper()
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -78,15 +123,21 @@ func usageExecutableFixture(t *testing.T) string {
 	var document struct {
 		Cases []struct {
 			Labels []UsageLabel    `json:"labels"`
+			IDs    []string        `json:"ids"`
 			Totals json.RawMessage `json:"totals"`
 			Series json.RawMessage `json:"series"`
 			Flow   json.RawMessage `json:"flow"`
 		} `json:"cases"`
 	}
-	if err := json.Unmarshal(data, &document); err != nil || len(document.Cases) < 3 {
+	if err := json.Unmarshal(data, &document); err != nil || len(document.Cases) <= index {
 		t.Fatalf("cannot read frozen vector: %v", err)
 	}
-	vector := document.Cases[2]
+	vector := document.Cases[index]
+	// Core answers every vector ID, so the roster also names the unlabelled last one.
+	if len(vector.IDs) == len(vector.Labels)+1 {
+		name := "unlisted-seat"
+		vector.Labels = append(vector.Labels, UsageLabel{ID: vector.IDs[len(vector.Labels)], Name: &name})
+	}
 	roster := mustFixtureJSON(t, map[string]any{"identities": vector.Labels})
 	dataRoot := []byte("{\"dataRoot\":" + strconv.Quote(root) + "}")
 	for name, body := range map[string][]byte{"roster": roster, "storage": dataRoot, "totals": vector.Totals,

@@ -232,7 +232,7 @@ type SpendValue struct {
 
 type spendTally struct {
 	usageCostTally
-	models   map[string]bool
+	models   map[string]*priceTrace
 	unpriced bool
 }
 
@@ -245,9 +245,19 @@ func (t spendTally) value() SpendValue {
 	return value
 }
 
+// trace lists the model as a contributor and returns its price evidence.
+func (t *spendTally) trace(model string) *priceTrace {
+	trace := t.models[model]
+	if trace == nil {
+		trace = &priceTrace{}
+		t.models[model] = trace
+	}
+	return trace
+}
+
 func (t *spendTally) quote(model usageModel, table *pricing.Table, at uint64) {
-	t.models[model.ID] = true
 	quote, reason := model.quote(table, at)
+	t.trace(model.ID).note(quote, reason)
 	if reason != "" {
 		t.refuse(string(reason))
 		t.unpriced = true
@@ -271,7 +281,7 @@ func (plan spendPlan) values(start uint64, evidence []spendEvidence, reasons []s
 		shared[reason] = true
 	}
 	for _, provider := range spendProviders {
-		values[provider] = &spendTally{models: map[string]bool{}}
+		values[provider] = &spendTally{models: map[string]*priceTrace{}}
 	}
 	for _, seat := range evidence {
 		if seat == nil {
@@ -333,7 +343,7 @@ func (plan spendPlan) values(start uint64, evidence []spendEvidence, reasons []s
 func droppedSpendSplit(values map[string]*spendTally, shared map[string]bool, model string) {
 	if value := values[pricing.Provider(model)]; value != nil {
 		value.refuse("attribution_split_dropped")
-		value.models[model] = true
+		value.trace(model)
 	} else {
 		shared["unmapped_model"] = true
 	}
@@ -360,6 +370,7 @@ type spendReport struct {
 	From      uint64                `json:"fromMs"`
 	To        uint64                `json:"toMs"`
 	Providers []spendProviderReport `json:"providers"`
+	prices    map[string]*priceTrace
 }
 
 func (plan spendPlan) report(evidence []spendEvidence, reasons []string, table *pricing.Table) *spendReport {
@@ -369,7 +380,17 @@ func (plan spendPlan) report(evidence []spendEvidence, reasons []string, table *
 		paces[i] = plan.values(subtract(plan.To, pace), evidence, reasons, table)
 	}
 	report := &spendReport{Requested: plan.Requested, From: plan.From, To: plan.To,
-		Providers: make([]spendProviderReport, 0, len(spendProviders))}
+		Providers: make([]spendProviderReport, 0, len(spendProviders)), prices: map[string]*priceTrace{}}
+	for _, tallies := range append(paces[:], values) {
+		for _, tally := range tallies {
+			for model, trace := range tally.models {
+				if report.prices[model] == nil {
+					report.prices[model] = &priceTrace{}
+				}
+				report.prices[model].merge(trace)
+			}
+		}
+	}
 	for _, provider := range spendProviders {
 		tally := values[provider]
 		row := spendProviderReport{Provider: provider, From: plan.From, To: plan.To, Total: tally.value(),

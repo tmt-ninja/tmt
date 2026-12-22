@@ -80,6 +80,10 @@ type Quote struct {
 	PerMillion       QuoteRates  `json:"usdMicrosPerMillion"`
 	LowerBound       bool        `json:"lowerBound"`
 	LowerBoundReason *string     `json:"lowerBoundReason"`
+	// Source and AsOf come from the row that priced the quote. Quote documents
+	// omit them; the usage report's price explanation states them.
+	Source string `json:"-"`
+	AsOf   string `json:"-"`
 }
 type QuoteTokens struct {
 	Uncached uint64  `json:"uncachedInput"`
@@ -119,10 +123,11 @@ func (table *Table) Quote(model string, at uint64, tokens Tokens) (Quote, Reason
 	if !core.ValidJSSafeInteger(write) || tokens.Write1h > write {
 		return Quote{}, Unsafe
 	}
-	rate, effective, found := table.rate(model, at)
+	row, found := table.row(model, at)
 	if !found {
 		return Quote{}, NoPrice
 	}
+	rate := row.Rates
 	var hourRate *uint64
 	var long uint64
 	if Provider(model) == "anthropic" {
@@ -165,13 +170,13 @@ func (table *Table) Quote(model string, at uint64, tokens Tokens) (Quote, Reason
 		lowerReason = &text
 	}
 	return Quote{
-		micros, model, at, table.version, effective,
+		micros, model, at, table.version, row.EffectiveFrom,
 		QuoteTokens{uncached, tokens.Cached, tokens.Write, long, tokens.Output},
-		QuoteRates{rate, hourRate}, lower, lowerReason,
+		QuoteRates{rate, hourRate}, lower, lowerReason, row.Source, row.AsOf,
 	}, ""
 }
 
-func (table *Table) rate(model string, at uint64) (Rates, *string, bool) {
+func (table *Table) row(model string, at uint64) (priceRow, bool) {
 	day := time.UnixMilli(int64(at)).UTC().Format(time.DateOnly)
 	var current *priceRow
 	found := false
@@ -184,12 +189,16 @@ func (table *Table) rate(model string, at uint64) (Rates, *string, bool) {
 		}
 	}
 	if current != nil {
-		return current.Rates, current.EffectiveFrom, true
+		return *current, true
 	}
 	if !found && model == unbilledModel {
-		return zeroRates(), nil, true
+		return table.unbilledRow(), true
 	}
-	return Rates{}, nil, false
+	return priceRow{}, false
+}
+
+func (table *Table) unbilledRow() priceRow {
+	return priceRow{Model: unbilledModel, Rates: zeroRates(), Source: unbilledSource, AsOf: table.version}
 }
 
 func zeroRates() Rates {

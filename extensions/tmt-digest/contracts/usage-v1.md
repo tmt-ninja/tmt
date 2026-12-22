@@ -5,6 +5,8 @@ joins Core's public consumption, limit and exchange documents into one read for
 people and spreadsheets. `--since` defaults to `24h`; exactly one output is chosen.
 `tmt digest usage report --from <RFC3339> --json` reads from an absolute start instead
 and adds [spend per provider](#spend-from-a-start).
+`--explain-price` shows [which price row was used](#price-explanation), as text alone or
+added to `--json`.
 It is read-only: Digest keeps no usage store, collector or scheduler for it, and it
 never changes settings or delivers messages. Token figures come from Core; input
 cost estimates use Digest's existing price-table owner and add no usage evidence.
@@ -175,11 +177,12 @@ serviceTiers}` for a series bucket in which some seat observed a balance: the
   metadata. Null when the flow could not be read.
 - `warnings[]`: `{section,code,message}` for each degraded read.
 - `spend`: only in a `--from` report; see [Spend from a start](#spend-from-a-start).
+- `priceExplanation`: only with `--explain-price`; see [Price explanation](#price-explanation).
 
 Only the roster is fatal. A failed flow leaves `exchange` null; unresolved names are
 null; a failed or inconsistent history batch makes its identities `read_failed`.
 Retired identities have no listing, so one appears only as a flow participant.
-Failure exits 1 and prints `{"version":1,"error":{code,message}}` on stdout with `--json`, or a one-line error on stderr with `--csv`.
+Failure exits 1 and prints `{"version":1,"error":{code,message}}` on stdout with `--json`, or a one-line error on stderr with `--csv` or text.
 
 ## Spend from a start
 
@@ -252,6 +255,32 @@ true when there are some and `usdMicros` is a number:
 
 A consumer does its own budget arithmetic over these values and adds no price matcher. An
 incomplete value is not an exact balance.
+
+## Price explanation
+
+`--explain-price` says which price row each model's cost used. It records the outcome of
+the [quotes](digest-v1.md#quotes) that priced the report and looks no price up again. With
+`--json` it adds `priceExplanation: {usage, spend?}` and changes no other field; without
+`--json` it prints only the explanation, as text for people. It conflicts with `--csv`.
+
+Each list holds `{modelId, rows, missing}`, ascending by `modelId`:
+
+- `rows[]`: each price row that gave a cost, as `{modelId, effectiveFrom, source, asOf,
+pricingVersion}`, ascending by `effectiveFrom` (null first). `pricingVersion` is the price
+  table's version. The unbilled model has its [zero row](digest-v1.md#unbilled-models).
+- `missing[]`: sorted reason ids of quotes that gave no cost: `no_price` (no row for the
+  model, or none in effect yet), `class_price_missing` (the row has no rate for a class
+  with tokens) or `unsafe_cost`. A quote with no cost contributes no row. Seats are quoted
+  separately, so a model can have both a row and a reason.
+
+`usage` has one entry per `usage.models[]` row. All its quotes are at the report's UTC day,
+so an entry has at most one row. `spend`, only in a `--from` report, covers the quotes
+behind every `total` and `pace` value; a model whose segments cross a rate start lists each
+row used. A model that spend never quoted (`unmapped_model`, or only
+`attribution_split_dropped`) has no `spend` entry.
+
+The text also names the price table with its origin and repeats the `usage`, `retired` and
+`spend` warnings.
 
 ## CSV
 

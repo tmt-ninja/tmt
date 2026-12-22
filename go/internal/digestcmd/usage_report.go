@@ -74,13 +74,14 @@ type usageDocument struct {
 	Exchange          *exchangeReport            `json:"exchange"`
 	Warnings          []usageWarning             `json:"warnings"`
 	Spend             *spendReport               `json:"spend,omitempty"`
+	Explanation       *priceExplanation          `json:"priceExplanation,omitempty"`
 }
 
 func (document *usageDocument) warn(section string, failure *operationError) {
 	document.Warnings = append(document.Warnings, usageWarning{section, failure.Code, failure.Message})
 }
 
-func (c coreClient) usageReport(ctx context.Context, span usageSpan, csv string) ([]byte, *operationError) {
+func (c coreClient) usageReport(ctx context.Context, span usageSpan, selected options) ([]byte, *operationError) {
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	roster, failure := c.inventory(ctx)
@@ -139,8 +140,14 @@ func (c coreClient) usageReport(ctx context.Context, span usageSpan, csv string)
 	document.Usage = section
 	document.Credits = assembleUsageCredits(history.Seats)
 	document.Limits, document.LimitsUnavailable = assembleUsageLimits(history.Seats, accounts, lines, span.Now)
-	if csv != "" {
+	if csv := selected.values["csv"]; csv != "" {
 		return usageCSV(document, csv)
+	}
+	if selected.has("explain-price") {
+		document.Explanation = explainPrices(document)
+		if !selected.has("json") {
+			return document.explanationText(), nil
+		}
 	}
 	if span.Since != nil && *span.Since == "1h" {
 		for batch := range slices.Chunk(ids, usageBatch) {
