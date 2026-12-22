@@ -1,11 +1,13 @@
 import { createHash } from 'node:crypto';
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { writeExecutable } from '../support/executable-fixture.mjs';
@@ -206,6 +208,10 @@ function run(
     missingSources?: boolean;
     dpkgKills?: string;
     capture?: boolean;
+    symlinkSources?: boolean;
+    repairedSources?: string;
+    osRelease?: string;
+    runnerArch?: string;
   } = {}
 ) {
   const dir = mkdtempSync(path.join(root, 'case-'));
@@ -215,7 +221,11 @@ function run(
   mkdirSync(scratch);
   const originalSources = (input.sources ?? sourcesFor)(list);
   const originalMirrors = input.mirrors === undefined ? mirrors : input.mirrors;
-  if (!input.missingSources) writeFileSync(sources, originalSources);
+  const sourcesTarget = input.symlinkSources ? path.join(dir, 'linked.sources') : sources;
+  if (!input.missingSources) writeFileSync(sourcesTarget, originalSources);
+  if (input.symlinkSources) symlinkSync(sourcesTarget, sources);
+  const osRelease = path.join(dir, 'os-release');
+  writeFileSync(osRelease, input.osRelease ?? 'ID=ubuntu\nVERSION_CODENAME=resolute\n');
   if (originalMirrors !== null) writeFileSync(list, originalMirrors);
   const result = spawnSync('/bin/bash', ['-e', '-o', 'pipefail', '-c', script], {
     env: {
@@ -234,6 +244,8 @@ function run(
       DPKG_KILLS: input.dpkgKills ?? '0',
       APT_SOURCES: sources,
       APT_MIRRORS: list,
+      OS_RELEASE: osRelease,
+      RUNNER_ARCH: input.runnerArch ?? 'X64',
       TMPDIR: scratch,
     },
     encoding: 'utf8',
@@ -247,7 +259,9 @@ function run(
   expect(result.signal).toBeNull();
   expect(readdirSync(scratch)).toEqual([]);
   if (input.missingSources) expect(existsSync(sources)).toBe(false);
-  else expect(readFileSync(sources, 'utf8')).toBe(originalSources);
+  else expect(readFileSync(sources, 'utf8')).toBe(input.repairedSources ?? originalSources);
+  if (!input.missingSources)
+    expect(lstatSync(sources).isSymbolicLink()).toBe(input.symlinkSources ?? false);
   const mirrorBytes = () => (existsSync(list) ? readFileSync(list, 'utf8') : null);
   const beforeInstall = (attempt: number) =>
     readFileSync(path.join(dir, `mirrors-${attempt}`), 'utf8');
@@ -260,6 +274,7 @@ function run(
     beforeInstall,
     beforeUpdate,
     list,
+    sources,
     originalMirrors,
     originalSources,
     capture: path.join(dir, 'captured'),
@@ -451,7 +466,8 @@ describe('apt-install composite action', () => {
   it('keeps the production source paths internal', () => {
     expect(action).toContain('        APT_SOURCES: /etc/apt/sources.list.d/ubuntu.sources\n');
     expect(action).toContain('        APT_MIRRORS: /etc/apt/apt-mirrors.txt\n');
-    expect(action.split('runs:')[0]).not.toMatch(/APT_SOURCES|APT_MIRRORS/);
+    expect(action).toContain('        OS_RELEASE: /etc/os-release\n');
+    expect(action.split('runs:')[0]).not.toMatch(/APT_SOURCES|APT_MIRRORS|OS_RELEASE/);
   });
 
   it('captures only downloaded archives and uses the same archive directory for unpack', () => {
@@ -476,6 +492,89 @@ describe('apt-install composite action', () => {
     expect(result.stdout).toBe(
       `apt-install: initial mirror list:\n${mirrors}apt-install: initial ubuntu.sources:\n${originalSources}`
     );
+  });
+
+  const canonicalSources = (suite: string) =>
+    'Types: deb\n' +
+    'URIs: https://archive.ubuntu.com/ubuntu/\n' +
+    `Suites: ${suite} ${suite}-updates ${suite}-backports\n` +
+    'Components: main universe restricted multiverse\n' +
+    'Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n' +
+    '\n' +
+    'Types: deb\n' +
+    'URIs: https://security.ubuntu.com/ubuntu/\n' +
+    `Suites: ${suite}-security\n` +
+    'Components: main universe restricted multiverse\n' +
+    'Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n';
+  const noEntries = 'has no apt source entries';
+
+  it.each([
+    ['empty', '', 'resolute'],
+    ['empty', '', 'noble'],
+    ['blank', '\n  \n', 'resolute'],
+    ['comment-only', '# Types: deb\n\n#URIs: http://example.com/', 'resolute'],
+  ])('repairs %s sources before the first update (%j, %s)', (_, content, suite) => {
+    const { result, lines, sources, mirrorBytes } = run('', '0', {
+      sources: () => content,
+      repairedSources: canonicalSources(suite),
+      osRelease: `ID=ubuntu\nVERSION_CODENAME=${suite}\n`,
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain(`apt-install: ${sources} ${noEntries}`);
+    const privileged = lines('sudo');
+    expect(privileged.indexOf(`tee ${sources}`)).toBe(
+      privileged.findIndex((command) => command.endsWith(' update')) - 1
+    );
+    expect(lines('apt')).toEqual([update, download, unpack]);
+    expect(mirrorBytes()).toBe(mirrors);
+    expect(lines('sleeps')).toEqual([]);
+  });
+
+  it.each([
+    ['a symlink', { symlinkSources: true }, 'is a symlink; not repaired'],
+    ['another architecture', { runnerArch: 'ARM64' }, 'no known sources for "ubuntu:resolute"'],
+    [
+      'another distribution',
+      { osRelease: 'ID=debian\nVERSION_CODENAME=trixie\n' },
+      'no known sources for "debian:trixie"',
+    ],
+    ['an unnamed release', { osRelease: 'ID=ubuntu\n' }, 'no known sources for "ubuntu:"'],
+  ])('fails before any apt command for empty sources on %s', (_, input, reason) => {
+    const { result, lines, sources } = run('', '0', { ...input, sources: () => '' });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(`apt-install: ${sources} ${noEntries}`);
+    expect(result.stderr).toContain(reason);
+    expect(lines('apt')).toEqual([]);
+    expect(lines('sleeps')).toEqual([]);
+  });
+
+  it.each([
+    ['healthy', {}],
+    ['symlinked', { symlinkSources: true }],
+    ['absent', { missingSources: true }],
+    ['unknown-layout', { sources: () => 'Enabled: yes\nX-Custom: value\n' }],
+    ['entry after comments', { sources: () => '# note\n\nTypes: deb' }],
+  ])('leaves %s sources unchanged and still fails for a missing package', (_, input) => {
+    const healthy = run('', '0', input);
+    expect(healthy.result.status).toBe(0);
+    expect(healthy.lines('apt')).toEqual([update, download, unpack]);
+    const { result, lines } = run('download', '99', { ...input, failStatus: '100' });
+    expect(result.status).toBe(100);
+    expect(lines('download')).toHaveLength(3);
+    for (const output of [healthy.result, result])
+      expect(output.stdout + output.stderr).not.toContain(noEntries);
+    expect(lines('sudo').filter((command) => command.startsWith('tee '))).toEqual([]);
+  });
+
+  it('still fails for a missing package after repairing empty sources', () => {
+    const { result, lines } = run('download', '99', {
+      sources: () => '',
+      repairedSources: canonicalSources('resolute'),
+      failStatus: '100',
+    });
+    expect(result.status).toBe(100);
+    expect(lines('download')).toHaveLength(3);
+    expect(result.stderr).not.toContain(noEntries);
   });
 
   it.each(['1', '2'])(
