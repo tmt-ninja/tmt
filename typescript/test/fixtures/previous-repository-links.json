@@ -3,7 +3,6 @@
   "files": {
     ".agents/skills/tmt-release/references/ci-selection.md": 1,
     ".agents/skills/tmt-release/references/native-release.md": 1,
-    "contracts/remote-channel-v1.md": 2,
     "design/browser-ui/README.md": 1,
     "design/gui-style.md": 2,
     "extensions/tmt-colab/contracts/colab-v1.md": 1,

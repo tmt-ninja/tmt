@@ -129,5 +129,6 @@ tmt learn --skill
 tmt install claude --json   # A correct existing link reports changed: false
 ```
 
-Use [Working](https://tmt.ninja/working) for the first live exchange,
-recovery and roles, and [Settings](https://tmt.ninja/working/settings) for configuration.
+See [The core idea](https://github.com/tmt-ninja/tmt#the-core-idea) for the first
+live exchange; `tmt learn --skill tmt --topics` lists the guidance on recovery,
+roles and configuration.

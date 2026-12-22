@@ -5,7 +5,7 @@ checkout. Keep the included `LICENSE` and `THIRD-PARTY-NOTICES.txt` with any cop
 you redistribute.
 
 The README at <https://github.com/tmt-ninja/tmt> has the current one-line installer.
-The handbook at <https://tmt.ninja/> is the full user guide.
+Run `tmt --help` and `tmt learn` for the user guidance.
 
 ## Check the download
 

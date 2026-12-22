@@ -577,7 +577,7 @@ combine `--resume` with an explicit command, and never resend a task after a
 failed resume. Codex's opt-in channel resumes the exact selected thread, never
 a fresh substitute. Claude exact resume also creates a fresh channel enrollment
 when selected. `--channel` fails if
-enrollment cannot finish safely before startup. Details: <https://tmt.ninja/working#tmt-resume>.
+enrollment cannot finish safely before startup. Details: `tmt learn --skill tmt run`.
 
 ### Provider setup
 
@@ -588,8 +588,6 @@ unchanged owned hooks. Do not install into the user's provider settings merely
 because a conversation lost context. Hooks restore bounded verified identity
 context and remember the session, not permission grants or arbitrary instructions.
 Setup does not approve provider hook trust on the user's behalf.
-
-The [handbook](https://tmt.ninja/working) owns user instructions.
 
 ### Host driver consent
 

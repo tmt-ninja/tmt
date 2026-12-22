@@ -113,7 +113,6 @@ func TestReadAgyPromptContextSkipsSampledAccount(t *testing.T) {
 	parallelStorageFixture(t)
 	ctx := t.Context()
 	store := bindingFixture(t)
-	root := home.Root{Dir: filepath.Dir(store.path), Database: store.path}
 	binding := publishBindingFixture(t, store, reservationFixture(bindingID1, bindingOwnerID, "%1"))
 	seedResumeFixture(t, store)
 
@@ -142,7 +141,7 @@ func TestReadAgyPromptContextSkipsSampledAccount(t *testing.T) {
 	}
 
 	before := roomFixtureCursor(t, store)
-	snapshot, remembered, err := ReadAgyPromptContext(ctx, root, binding.EndpointKey(), 10000)
+	snapshot, remembered, err := store.ReadAgyPromptContext(ctx, binding.EndpointKey(), 10000)
 	if err != nil || snapshot == nil || snapshot.Binding.ID != binding.ID || snapshot.Role == nil || *snapshot.Role != "Reviewer" ||
 		remembered == nil || remembered.Driver != core.DriverAgy || remembered.Mode != core.ResumeRuntimeDefault ||
 		remembered.ProviderSession != savedResumeSession {
@@ -198,8 +197,8 @@ func TestStorageReadAgyPromptContextReusesStoreWait(t *testing.T) {
 	if _, err := conn.ExecContext(ctx, "PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE; UPDATE change_cursor SET value=value WHERE id=1; COMMIT"); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := ReadAgyPromptContext(ctx, root, binding.EndpointKey(), 10000); err == nil {
-		t.Fatal("standalone ReadAgyPromptContext succeeded while exclusive lock was held")
+	if _, err := ReadCallerContext(ctx, root, binding.EndpointKey(), 10000); err == nil {
+		t.Fatal("standalone ReadCallerContext succeeded while exclusive lock was held")
 	}
 	if err := conn.Close(); err != nil {
 		t.Fatal(err)

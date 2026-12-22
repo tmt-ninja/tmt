@@ -23,13 +23,8 @@ func ReadCallerContext(ctx context.Context, root home.Root, endpoint core.Endpoi
 
 // ReadAgyPromptContext reads the caller's remembered selection with the
 // rendered context, as in native storage/context.rs. It does not hydrate
-// display-only usage or account evidence.
-func ReadAgyPromptContext(ctx context.Context, root home.Root, endpoint core.EndpointKey, nowMs uint64) (*core.CallerContextSnapshot, *core.ResumeSession, error) {
-	return readCallerContext(ctx, root, endpoint, nowMs, true)
-}
-
-// ReadAgyPromptContext reuses an already open store so prompt rendering shares
-// its bounded wait instead of opening a second connection capped at 100 ms.
+// display-only usage or account evidence. It reads through the open store, so
+// prompt rendering shares that store's bounded wait.
 func (s *Storage) ReadAgyPromptContext(ctx context.Context, endpoint core.EndpointKey, nowMs uint64) (*core.CallerContextSnapshot, *core.ResumeSession, error) {
 	var snapshot *core.CallerContextSnapshot
 	var remembered *core.ResumeSession
