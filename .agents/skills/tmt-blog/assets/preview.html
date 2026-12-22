@@ -1,0 +1,40 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Workshop drawing kit</title><style>
+body{max-width:1100px;margin:30px auto;padding:0 20px;background:#c2c8c8;color:#16191b;font:18px/1.4 'Gill Sans',sans-serif}h1,h2{font:500 32px Futura,sans-serif}h2{font-size:24px}
+section{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));gap:18px 32px}figure{margin:0;border-bottom:5px solid}img,svg{display:block;object-fit:contain;width:100%;height:144px}a{display:inline-flex;align-items:center;min-height:44px;color:inherit}input{display:block;min-height:44px;width:100%;margin:0;accent-color:#16191b}label{display:block}
+</style><h1>Workshop drawing kit</h1><h2>Draw to scale</h2><p>Try a value from zero to the full scale. The paper rises from the cart, the strip hangs from the bench and the tape unrolls to the right.</p>
+<section><figure data-kind="stack"><svg viewBox="0 0 240 140" aria-hidden="true"></svg><label>Paper · <output>12</output> pages of 20 pages<input type="range" value="12" min="0" max="20"></label></figure><figure data-kind="strip"><svg viewBox="0 0 240 140" aria-hidden="true"></svg><label>Share removed · <output>60</output> % of 100 %<input type="range" value="60" min="0" max="100"></label></figure><figure data-kind="tape"><svg viewBox="0 0 240 140" aria-hidden="true"></svg><label>Elapsed time · <output>12</output> min of 30 min<input type="range" value="12" min="0" max="30"></label></figure></section><h2>The seven cats</h2><section><figure><img src="cat-desk.svg" alt="Desk, broad tom with a nicked ear"><figcaption><a href="cat-desk.svg">Desk</a></figcaption></figure>
+<figure><img src="cat-core.svg" alt="Core, long-backed sorter with streaming ties"><figcaption><a href="cat-core.svg">Core</a></figcaption></figure>
+<figure><img src="cat-terminal.svg" alt="Terminal UI, square bobtail with a scarf knot"><figcaption><a href="cat-terminal.svg">Terminal</a></figcaption></figure>
+<figure><img src="cat-web.svg" alt="Web, longhair with a plume tail"><figcaption><a href="cat-web.svg">Web</a></figcaption></figure>
+<figure><img src="cat-infra.svg" alt="Infra, muscular runner with wrapped forelegs"><figcaption><a href="cat-infra.svg">Infra</a></figcaption></figure>
+<figure><img src="cat-marketing.svg" alt="Marketing, round with folded ears and a pencil"><figcaption><a href="cat-marketing.svg">Marketing</a></figcaption></figure>
+<figure><img src="cat-qa.svg" alt="QA, kitten with a band slipping over one eye"><figcaption><a href="cat-qa.svg">Qa</a></figcaption></figure>
+</section><h2>Working poses and parts</h2><section><figure><img src="cat-in-parcel.svg" alt="Desk leans over a parcel with a blank label"><figcaption><a href="cat-in-parcel.svg">cat-in-parcel.svg</a></figcaption></figure><figure><img src="cat-asleep.svg" alt="Marketing sleeps in a curl"><figcaption><a href="cat-asleep.svg">cat-asleep.svg</a></figcaption></figure><figure><img src="cat-in-queue.svg" alt="QA waits between parcels"><figcaption><a href="cat-in-queue.svg">cat-in-queue.svg</a></figcaption></figure><figure><img src="cat-with-scissors.svg" alt="Core cuts a red strip with the shears"><figcaption><a href="cat-with-scissors.svg">cat-with-scissors.svg</a></figcaption></figure><figure><img src="paper-stack.svg" alt="Stack of paper, 192 units high"><figcaption><a href="paper-stack.svg">paper-stack.svg</a></figcaption></figure><figure><img src="parcel.svg" alt="Taped parcel"><figcaption><a href="parcel.svg">parcel.svg</a></figcaption></figure><figure><img src="envelope.svg" alt="Sealed envelope"><figcaption><a href="envelope.svg">envelope.svg</a></figcaption></figure><figure><img src="strip.svg" alt="Cut strip, 102.16 units long"><figcaption><a href="strip.svg">strip.svg</a></figcaption></figure><figure><img src="tape-measure.svg" alt="Tape with 305 units exposed"><figcaption><a href="tape-measure.svg">tape-measure.svg</a></figcaption></figure><figure><img src="punched-tape-frame.svg" alt="Empty tape and two rollers"><figcaption><a href="punched-tape-frame.svg">punched-tape-frame.svg</a></figcaption></figure><figure><img src="receipt.svg" alt="Eleven $100 marks total $1,100"><figcaption><a href="receipt.svg">receipt.svg</a></figcaption></figure><figure><img src="cart.svg" alt="Empty cart"><figcaption><a href="cart.svg">cart.svg</a></figcaption></figure><figure><img src="shelf.svg" alt="Shelf with two brackets"><figcaption><a href="shelf.svg">shelf.svg</a></figcaption></figure><figure><img src="number-tag.svg" alt="Story 12"><figcaption><a href="number-tag.svg">number-tag.svg</a></figcaption></figure><figure><img src="cut-section-edge.svg" alt="Uneven paper edge"><figcaption><a href="cut-section-edge.svg">cut-section-edge.svg</a></figcaption></figure></section>
+<script>
+for (const figure of document.querySelectorAll('[data-kind]')) {
+  const control=figure.querySelector('input')
+  function draw(){
+    const value=control.valueAsNumber, fraction=value/Number(control.max)
+    const h=100*fraction, w=180*fraction
+    let art=''
+    if(figure.dataset.kind==='stack'){
+      art='<image href="cart.svg" x="0" y="29" width="240" height="116"/>'
+      for(let j=0;j<value;j++){
+        const x=68+(j%3)*2, y=105-5*j
+        art+='<path d="M'+x+' '+y+'h100l-1 5h-98Z" fill="#fffef8" stroke="#16191b" stroke-width=".7"/>'
+      }
+    }else if(figure.dataset.kind==='strip'){
+      art='<path d="M20 7H220V20H20Z" fill="#16191b"/>'
+      if(h)art+='<path d="M103 20h34l-1 '+h+' -15 -0.8 -17 .8Z" fill="#f23b24"/>'
+    }else{
+      art='<g transform="translate(4 52)"><path d="M0 8H'+w+'v26H0Z" fill="#f23b24"/>'
+      for(let x=6;x<=w;x+=6)art+='<path d="M'+x+' 34v-8" stroke="#fffef8" stroke-width="1.5"/>'
+      art+='<g transform="translate('+w+' 0)"><path d="M0 0L35 4V34L3 36Z" fill="#16191b"/><circle cx="31" cy="21" r="19" fill="#16191b"/><circle cx="32" cy="21" r="10" fill="#f4f4ee"/><circle cx="32" cy="21" r="5" fill="#969b9b"/></g></g>'
+    }
+    figure.querySelector('svg').innerHTML=art
+    figure.querySelector('output').value=value
+  }
+  control.addEventListener('input',draw)
+  draw()
+}
+</script></html>
