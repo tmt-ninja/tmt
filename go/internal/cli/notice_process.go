@@ -20,6 +20,21 @@ import (
 
 const noticeWorkerReady = 'R'
 
+// noticeWorkerStartLimit ends a worker that hangs before it is ready. The
+// command that started it may be gone, so the worker applies it to itself.
+const noticeWorkerStartLimit = 30 * time.Second
+
+var errNoticeWorkerLate = errors.New("notice worker is still starting")
+
+// noticeWorkerProblem is the warning's word for a failed start: a late worker
+// may still do its work.
+func noticeWorkerProblem(err error) string {
+	if errors.Is(err, errNoticeWorkerLate) {
+		return "unconfirmed"
+	}
+	return "unavailable"
+}
+
 func requestObserverLog(id core.RequestID) (string, error) {
 	value, prefixed := strings.CutPrefix(string(id), "req_")
 	if !prefixed || !core.ValidUUID(value) {
@@ -56,8 +71,9 @@ func generatedNoticeLogName(name string, observer bool) bool {
 	return ok && noticeLogID(id)
 }
 
-// startNoticeWorker retains ownership of the exact child until it acknowledges
-// bounded startup. Only an acknowledged child may outlive the invocation.
+// startNoticeWorker waits a bounded time for the exact child to acknowledge its
+// startup. A child that exits or answers wrongly is killed and reaped. One that
+// is only late is left running: it is finite and its work has a durable claim.
 func startNoticeWorker(ctx context.Context, root home.Root, relativeLog string, args ...string) error {
 	executable, err := os.Executable()
 	if err != nil {
@@ -101,6 +117,7 @@ func startNoticeWorker(ctx context.Context, root home.Root, relativeLog string, 
 	cmd := exec.Command(executable, args...)
 	cmd.Env = invoke.OverlayEnv(os.Environ(), []string{flavor.EnvHome + "=" + root.Dir})
 	cmd.Stdout, cmd.Stderr = writer, log
+	process.StartInNewSession(cmd)
 	if err := cmd.Start(); err != nil {
 		return err
 	}
@@ -110,6 +127,10 @@ func startNoticeWorker(ctx context.Context, root home.Root, relativeLog string, 
 	if err == nil && ready[0] == noticeWorkerReady {
 		go func() { _ = cmd.Wait() }()
 		return nil
+	}
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		go func() { _ = cmd.Wait() }()
+		return errNoticeWorkerLate
 	}
 	_ = cmd.Process.Kill()
 	_ = cmd.Wait()

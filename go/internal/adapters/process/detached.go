@@ -17,7 +17,13 @@ const detachedLogRetention = 14 * 24 * time.Hour
 const detachedLogPruneLimit = 64
 
 // EnterDetachedSession is the worker's child-only entry before opening state.
-func EnterDetachedSession() error { return sys.NewDetachedSession() }
+// A worker spawned by StartInNewSession is already detached.
+func EnterDetachedSession() error {
+	if sys.LeadsSession() {
+		return nil
+	}
+	return sys.NewDetachedSession()
+}
 
 // DetachedStartupErrorKind returns the native worker log's error-kind token.
 func DetachedStartupErrorKind(err error) string { return sys.IOErrorKind(err) }
@@ -104,9 +110,6 @@ func StartDetached(path string, args, env []string) error {
 
 // StartInNewSession spawns a worker already detached from the caller's group.
 func StartInNewSession(cmd *exec.Cmd) { sys.StartInNewSession(cmd) }
-
-// LeadsSession reports whether the worker was spawned detached.
-func LeadsSession() bool { return sys.LeadsSession() }
 
 // SurviveClosedOutput lets a worker go on after its caller stopped reading.
 func SurviveClosedOutput() { sys.SurviveClosedOutput() }

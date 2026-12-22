@@ -290,6 +290,11 @@ before external input. Uncertain transport
 or process loss never permits replay of attempted notices. A later eligible reply
 can resume only untouched frames after proving the exact previous worker gone;
 known per-frame outcomes remain settled. There is no automatic restart or daemon.
+A command waits at most 3 s for its worker to be ready. A worker that is only late is
+left running and still delivers; the command warns that it is unconfirmed. One that exits
+or answers wrongly is ended, and the command warns that it is unavailable. A late worker
+ends itself if it is not ready within 30 s of its own start. Concurrent workers for one
+batch or request share one durable claim, so a notice is attempted once.
 Worker notices serialize per binding, including separate notices when grouping
 is disabled. A live or unobservable competing sender is never interrupted; after
 a bounded transport grace beyond the typing cap, equal to the longest single
@@ -556,7 +561,8 @@ server wherever `reply` runs, so it needs no tmux context in the replier's
 environment; it does need a `tmux` executable on `PATH` and a reachable socket.
 Otherwise the durable reply stands, its JSON `notification` is `unavailable`, and
 nothing is retried. Worker
-startup failure warns without undoing acceptance. Its state-directory log,
+startup failure or lateness warns without undoing acceptance, by the
+[worker start rule](#reply-and-result-commands). Its state-directory log,
 `request-observers/<request-id>.log`, holds only the observer PID and a bounded
 failure line, never message bodies/receipts. A clean exit (final or deadline)
 removes that log; a failed or killed observer leaves it for diagnosis for 14 days.

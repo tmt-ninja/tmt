@@ -365,6 +365,9 @@ func TestMain(m *testing.M) {
 		fmt.Fprintf(os.Stderr, "grammar built=%t\n", grammar.child("upgrade") != nil)
 		os.Exit(status)
 	}
+	if gate := os.Getenv(noticeWorkerGateEnv); gate != "" {
+		os.Exit(runGatedNoticeCLI(gate, os.Args[1:]))
+	}
 	// In-package rows read the grammar without parsing first.
 	ensureGrammar()
 	blockPublishedExtensionTransportForTests()

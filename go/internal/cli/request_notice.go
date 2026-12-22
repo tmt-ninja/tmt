@@ -118,7 +118,7 @@ func (app application) notifyClaimedHint(ctx context.Context, root home.Root, hi
 				return settleNoticeHint(work, notices, *hint, core.WakeUnavailable)
 			}
 			if err := scheduleReplyNoticeBatch(work, root, batches, batch); err != nil && stderr != nil {
-				_ = warn(stderr, fmt.Sprintf("Reply notice queued but worker unavailable: %s; inspect %s result %s.", err.Error(), flavor.Binary, hint.RequestID))
+				_ = warn(stderr, fmt.Sprintf("Reply notice queued but worker %s: %s; inspect %s result %s.", noticeWorkerProblem(err), err.Error(), flavor.Binary, hint.RequestID))
 			}
 			return "queued"
 		}
@@ -434,7 +434,7 @@ func (app application) scheduleRequestObserver(ctx context.Context, root home.Ro
 	if err != nil && app.requestDiagnostics != nil {
 		file, _ := app.requestDiagnostics.(*os.File)
 		_ = clistyle.WriteWarning(app.requestDiagnostics, clistyle.DiagnosticTerminal(file, nil),
-			fmt.Sprintf("Timeout notification unavailable (%s); the request is retained.", err.Error()),
+			fmt.Sprintf("Timeout notification %s (%s); the request is retained.", noticeWorkerProblem(err), err.Error()),
 			fmt.Sprintf("do not resend; inspect it with %s result %s", flavor.Binary, id))
 	}
 }
