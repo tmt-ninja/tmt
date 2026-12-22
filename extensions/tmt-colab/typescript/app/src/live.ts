@@ -165,9 +165,6 @@ export class Live implements PageBinding {
   #discussionVerified = false;
   #processingViews = false;
   #pendingView: { value: PageView; admission: Admission; open: LiveOpen } | null = null;
-  /** The local order of the page content this binding received (`PageView.seq`), which goes on in
-   * a binding that takes its place. It is never sent anywhere. */
-  #contentSeq = 0;
   #admitted: PageView = { source: '', title: '' };
   /** The page's content where the page store has it. */
   readonly texts: PageChannel;
@@ -212,11 +209,11 @@ export class Live implements PageBinding {
     readonly signal?: AbortSignal,
     remote: RemoteClient | null = null,
     private sessionOwner?: LiveSessionOwner,
-    before?: Pick<Live, 'texts' | 'seq'>,
+    before?: Pick<Live, 'texts'>,
   ) {
-    // What is typed in this tab goes on where it was, and so does the order of what it shows.
+    // What is typed in this tab goes on where it was, and so does the order of what it shows: a
+    // save the binding before still waits for ends in the same order.
     this.texts = (before?.texts ?? new PageChannel()).hold();
-    this.#contentSeq = before?.seq ?? 0;
     this.#diagnostics = !!(sessionOwner && registration.remoteSession && registration.issuer);
     if (sessionOwner && registration.remoteSession && registration.issuer) {
       this.blockDrafts = ownerBlockDraftStore(bootstrap.space, registration.deviceId, () => {
@@ -762,7 +759,7 @@ export class Live implements PageBinding {
             this.#admitted = {
               ...structuredClone(rest),
               ...(blocks ? { blocks } : {}),
-              seq: ++this.#contentSeq,
+              seq: ++this.texts.order,
             };
             this.#refreshWorkFacts();
             void this.#refreshTodoNumbers(value);
@@ -1511,7 +1508,7 @@ export class Live implements PageBinding {
 
   /** The order of the content that the page shows. */
   get seq() {
-    return this.#contentSeq;
+    return this.texts.order;
   }
   get earlier() {
     return this.texts.earlier;
@@ -1532,7 +1529,7 @@ export class Live implements PageBinding {
     if (this.texts.page && (!attachments || attachment.emptyDocumentChange(attachments))) {
       await this.texts.change(ops);
       if (this.canWork()) this.#retryTodoNumbers();
-      return { droppedHunks: [], seq: this.#contentSeq };
+      return { droppedHunks: [], seq: this.texts.order };
     }
     const c = await this.#current;
     const operationId = crypto.randomUUID();
@@ -1552,7 +1549,7 @@ export class Live implements PageBinding {
     await c.applied();
     if (this.canWork()) this.#retryTodoNumbers();
     // A status reply carries no receipt: the page's text then shows what landed.
-    return { droppedHunks: result.receipt?.droppedHunks ?? [], seq: this.#contentSeq };
+    return { droppedHunks: result.receipt?.droppedHunks ?? [], seq: this.texts.order };
   }
   async changeTitleMatch(url: string, ignore: boolean): Promise<void> {
     if (this.#closed || !this.canWork()) throw new Error('Owner page unavailable');

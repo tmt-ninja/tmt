@@ -117,6 +117,9 @@ export class PageChannel implements OrderedTexts {
   #fresh = true;
   #number = 0;
   #revision = 0;
+  /** The local order of the page content this tab received (`PageView.seq`), over every binding
+   * the page is opened with. It is never sent anywhere. */
+  order = 0;
   #page?: PageContent;
   #sent?: Waiting;
   #queue: Waiting[] = [];
