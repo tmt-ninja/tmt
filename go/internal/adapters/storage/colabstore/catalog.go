@@ -69,9 +69,14 @@ func (s *Store) Catalog(ctx context.Context, key *Keyring) (*Catalog, error) {
 		return nil, err
 	}
 	defer tx.Rollback()
+	return catalogIn(ctx, tx, key)
+}
+
+func catalogIn(ctx context.Context, tx *sql.Tx, key *Keyring) (*Catalog, error) {
 	c := &Catalog{Space: key.space, Owner: b64(key.owner[:]), Revision: "0", IDs: []string{}, Pages: []CatalogPage{}, Projects: []string{}, All: []PageID{}, Pins: ProjectPins{Names: []string{}}}
 	var exists bool
-	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM owner_state)").Scan(&exists); err != nil {
+	err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM owner_state)").Scan(&exists)
+	if err != nil {
 		return nil, err
 	}
 	var membership *colabmodel.VerifiedLog

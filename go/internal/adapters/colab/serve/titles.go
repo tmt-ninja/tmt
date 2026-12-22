@@ -55,14 +55,41 @@ func (s *Server) rememberDisplay(id string, row pageDisplay) {
 // behind an admitted edit for optional display data or omit a catalog row
 // to make room for a title.
 func (s *Server) listed(ctx context.Context) (*colabstore.Catalog, error) {
-	c, err := s.Catalog(ctx)
+	// After a start the stored rows answer for every page that has not moved.
+	// Displays in memory are immutable and available even during a write.
+	owners := map[string]pageDisplay{}
+	var missing []colabstore.CatalogPage
+	c, bodies, err := s.owner.Store.CatalogWithDisplays(ctx, s.owner.Key, displayFormat, func(c *colabstore.Catalog) []colabstore.CatalogPage {
+		s.activity.mu.Lock()
+		defer s.activity.mu.Unlock()
+		for _, p := range c.Pages {
+			if p.Archived {
+				continue
+			}
+			if known, ok := s.activity.pages[p.ID]; ok && known.revision == p.Revision {
+				owners[p.ID] = known
+			} else {
+				missing = append(missing, p)
+			}
+		}
+		return missing
+	})
 	if err != nil {
 		return nil, err
 	}
+	for id, row := range openDisplays(missing, bodies) {
+		owners[id] = row
+		s.rememberDisplay(id, row)
+	}
 	order := make([]int, 0, len(c.Pages))
-	for i, p := range c.Pages {
-		if !p.Archived {
-			order = append(order, i)
+	for i := range c.Pages {
+		p := &c.Pages[i]
+		if p.Archived {
+			continue
+		}
+		order = append(order, i)
+		if row, known := owners[p.ID]; known {
+			p.Summary, p.Title = row.summary, row.title
 		}
 	}
 	updated := func(i int) int64 {
@@ -74,35 +101,6 @@ func (s *Server) listed(ctx context.Context) (*colabstore.Catalog, error) {
 	slices.SortFunc(order, func(i, j int) int {
 		return cmp.Or(cmp.Compare(updated(j), updated(i)), cmp.Compare(c.Pages[i].ID, c.Pages[j].ID))
 	})
-	// Cached displays are immutable and available even during a write.
-	s.activity.mu.Lock()
-	previous := s.activity.pages
-	owners := make(map[string]pageDisplay, len(order))
-	for _, i := range order {
-		p := &c.Pages[i]
-		if known, ok := previous[p.ID]; ok && known.revision == p.Revision {
-			owners[p.ID] = known
-			p.Summary = known.summary
-			p.Title = known.title
-		}
-	}
-	s.activity.mu.Unlock()
-	// After a start the stored rows answer for every page that has not moved.
-	var missing []colabstore.CatalogPage
-	for _, i := range order {
-		if _, known := owners[c.Pages[i].ID]; !known {
-			missing = append(missing, c.Pages[i])
-		}
-	}
-	stored := storedDisplays(ctx, s.owner, missing)
-	for _, i := range order {
-		p := &c.Pages[i]
-		if row, ok := stored[p.ID]; ok {
-			owners[p.ID] = row
-			p.Summary, p.Title = row.summary, row.title
-			s.rememberDisplay(p.ID, row)
-		}
-	}
 	// A list that starts during a write answers at once with what is kept.
 	if s.writer.TryLock() {
 		s.writer.Unlock()

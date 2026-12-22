@@ -2,6 +2,7 @@ package colabstore
 
 import (
 	"context"
+	"database/sql"
 	_ "embed"
 	"encoding/json"
 	"strconv"
@@ -38,10 +39,32 @@ type PageDisplay struct {
 
 func displayName(format, revision string) string { return "display " + format + " " + revision }
 
+// CatalogWithDisplays also opens the stored displays of the pages that wanted
+// picks. The store has one connection: with two reads, whatever a start runs in
+// the background would come between them and make the first list wait for it.
+func (s *Store) CatalogWithDisplays(ctx context.Context, key *Keyring, format string, wanted func(*Catalog) []CatalogPage) (*Catalog, map[string][]byte, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer tx.Rollback()
+	c, err := catalogIn(ctx, tx, key)
+	if err != nil {
+		return nil, nil, err
+	}
+	return c, displays(ctx, tx, key, format, wanted(c)), nil
+}
+
 // Displays opens the stored displays of these pages. A row that is missing,
 // damaged or of another revision, epoch or format is left out, and so is every
 // row that a failing store does not return.
 func (s *Store) Displays(ctx context.Context, key *Keyring, format string, pages []CatalogPage) map[string][]byte {
+	return displays(ctx, s.db, key, format, pages)
+}
+
+func displays(ctx context.Context, from interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}, key *Keyring, format string, pages []CatalogPage) map[string][]byte {
 	wanted := make(map[string]CatalogPage, len(pages))
 	ids := make([]string, 0, len(pages))
 	for _, p := range pages {
@@ -58,7 +81,7 @@ func (s *Store) Displays(ctx context.Context, key *Keyring, format string, pages
 	if err != nil {
 		return found
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT d.page,d.sealed,e.secret FROM page_displays d
+	rows, err := from.QueryContext(ctx, `SELECT d.page,d.sealed,e.secret FROM page_displays d
 JOIN pages p ON p.page=d.page
 JOIN epoch_secrets e ON e.page=p.page AND e.epoch=substr('00000000000000000000'||p.epoch,-20)
 WHERE d.page IN (SELECT value FROM json_each(?))`, string(list))

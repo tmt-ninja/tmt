@@ -44,15 +44,16 @@ func (r storedDisplay) display(revision string) pageDisplay {
 
 // storedDisplays reads the rows of pages whose display is not in memory.
 func storedDisplays(ctx context.Context, o *page.Owner, pages []colabstore.CatalogPage) map[string]pageDisplay {
+	return openDisplays(pages, o.Store.Displays(ctx, o.Key, displayFormat, pages))
+}
+
+func openDisplays(pages []colabstore.CatalogPage, bodies map[string][]byte) map[string]pageDisplay {
 	found := map[string]pageDisplay{}
-	if len(pages) == 0 {
-		return found
-	}
 	revisions := make(map[string]string, len(pages))
 	for _, p := range pages {
 		revisions[p.ID] = p.Revision
 	}
-	for id, body := range o.Store.Displays(ctx, o.Key, displayFormat, pages) {
+	for id, body := range bodies {
 		var row storedDisplay
 		if strict(body, &row) == nil && validChildren(row.Children) {
 			found[id] = row.display(revisions[id])
