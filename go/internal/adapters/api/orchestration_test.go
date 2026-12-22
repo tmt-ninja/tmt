@@ -639,7 +639,7 @@ func TestJobWriteAPIResolvesTheEvaluator(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := filepath.Join(t.TempDir(), "store")
-			session := Server{Root: home.Root{Dir: dir, Database: filepath.Join(dir, home.DatabaseName)}, ResolveEvaluators: tc.resolve}.newRequestSession()
+			session := Server{Root: home.Root{Dir: dir, Database: filepath.Join(dir, home.DatabaseName)}, JobActor: asRecordedUser, ResolveEvaluators: tc.resolve}.newRequestSession()
 			t.Cleanup(func() {
 				if err := session.close(); err != nil {
 					t.Error(err)
