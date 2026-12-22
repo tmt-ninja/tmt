@@ -80,12 +80,13 @@ var errHookCommitBudget = errors.New("hook budget too short to commit")
 // the server of an admitted observation (native Observation.workspace) and a
 // failure the provider-facing report keeps silent (a turn end's Err).
 type hookBudgetState struct {
-	provider     core.DriverName
-	payload      []byte
-	refused      bool
-	failed       bool
-	workspace    *core.ServerEvidence
-	writeFailure string
+	provider        core.DriverName
+	payload         []byte
+	refused         bool
+	failed          bool
+	workspace       *core.ServerEvidence
+	writeFailure    string
+	reminderOmitted string
 }
 
 func noteHookWriteFailure(ctx context.Context, err error) {
@@ -223,6 +224,14 @@ func (r hookBudgetReport) HumanDiagnostic(w io.Writer) error {
 
 func (hookBudgetReport) HumanStream() output.Stream { return output.Stdout }
 
+func (app application) hookDebug() bool {
+	if app.caller.lookup == nil {
+		return false
+	}
+	value, ok := app.caller.lookup("TMT_HOOK_DEBUG")
+	return ok && value == "1"
+}
+
 // hookFailed is native execute's Err output; spent selects the budget-spent
 // debug line (Reason::BudgetTimeout, the work deadline passed).
 func (app application) hookFailed(provider string, body []byte, spent bool) output.Report {
@@ -230,7 +239,7 @@ func (app application) hookFailed(provider string, body []byte, spent bool) outp
 	if provider == "pi" || provider == "agy" {
 		report.empty = "{}"
 	}
-	if value, ok := app.caller.lookup("TMT_HOOK_DEBUG"); ok && value == "1" && spent {
+	if app.hookDebug() && spent {
 		report.debug = true
 	}
 	return report

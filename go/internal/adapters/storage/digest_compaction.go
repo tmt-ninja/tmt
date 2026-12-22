@@ -9,13 +9,18 @@ import (
 )
 
 // DigestCompaction consumes a verified compact start. A provider boundary
-// survives hook process retries and advances within the same session.
-func (s *Storage) DigestCompaction(ctx context.Context, b core.Binding, driver core.DriverName, event string, remaining int, now uint64) (string, error) {
+// survives hook process retries and advances within the same session. The
+// boolean reports whether an eligible rule was skipped solely because the
+// fallback key (when event is empty) was already recorded and nothing was
+// emitted.
+func (s *Storage) DigestCompaction(ctx context.Context, b core.Binding, driver core.DriverName, event string, remaining int, now uint64) (string, bool, error) {
 	session := b.Session.ProviderSessionID
 	if session == nil || *session == "" || driver != core.DriverClaude && driver != core.DriverCodex {
-		return "", ruleDenied()
+		return "", false, ruleDenied()
 	}
+	usedFallback := event == ""
 	var text strings.Builder
+	var skippedFallback bool
 	err := s.transact(ctx, false, func(r records) error {
 		if _, err := digestTables(r, true); err != nil {
 			return err
@@ -80,12 +85,14 @@ func (s *Storage) DigestCompaction(ctx context.Context, b core.Binding, driver c
 			}
 			if count == 1 && outcome == "injected" {
 				text.WriteString(line)
+			} else if count == 0 && usedFallback {
+				skippedFallback = true
 			}
 		}
 		return nil
 	})
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
-	return text.String(), nil
+	return text.String(), text.Len() == 0 && skippedFallback, nil
 }

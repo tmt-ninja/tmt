@@ -950,6 +950,12 @@ no check, count, cron expression or zone. A verified Claude or Codex
 `SessionStart` with source `compact` appends complete reminders after notes
 in room and rule ID order. They use only the remaining context bytes and
 never wake a seat. Storage failure leaves the normal context intact.
+If the reminder budget is closed, the boundary read times out, the store
+cannot be opened, or the write fails, nothing is recorded for that boundary,
+so the next compact start of the same session delivers the reminder once;
+with `TMT_HOOK_DEBUG=1`, stderr names the step and reason
+(`tmt: compact reminder omitted: <step> <reason>`) without printing into
+the session.
 A later startup cannot reuse a previous compact transition.
 
 Core records `injected` or `no_space` once per rule revision, seat, driver,

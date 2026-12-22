@@ -105,15 +105,22 @@ func hookCaptureAllowed(remaining time.Duration) bool {
 	return remaining.Milliseconds() > (hookCaptureBound + hookCaptureReserve).Milliseconds()
 }
 
+func (app application) publishHookParent(run hookRun, jsonMode bool, stdout, stderr io.Writer) int {
+	if run.failed {
+		writeHookStorageDiagnostic(stderr, run.writeFailure)
+	}
+	if run.reminderOmitted != "" && app.hookDebug() {
+		writeHookStorageDiagnostic(stderr, run.reminderOmitted)
+	}
+	return publish(stdout, stderr, run.report, jsonMode)
+}
+
 // runHookParent publishes the provider-facing result, then, for an admitted
 // observation, takes native workspace_hook::publish's advisory capture only
 // when the remaining budget leaves the capture bound and its reserve.
 func (app application) runHookParent(ctx context.Context, root home.Root, inv invocation, stdout, stderr io.Writer) int {
 	run := app.observeHook(ctx, root, inv, false)
-	if run.failed {
-		writeHookStorageDiagnostic(stderr, run.writeFailure)
-	}
-	status := publish(stdout, stderr, run.report, inv.json)
+	status := app.publishHookParent(run, inv.json, stdout, stderr)
 	if run.failed || run.workspace == nil {
 		return status
 	}

@@ -96,6 +96,23 @@ func (e *HookWriteFailure) Diagnostic() (phase, class string, code int, spent bo
 	return e.phase, hookWriteClass(code, e.cause), code, code == sqlite3.SQLITE_BUSY && e.allowanceSpent
 }
 
+// HookErrorClass maps a storage or context error to the closed diagnostic
+// vocabulary used by hook diagnostics.
+func HookErrorClass(err error) string {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "timeout"
+	}
+	if errors.Is(err, context.Canceled) {
+		return "canceled"
+	}
+	var raw *sqlite.Error
+	var code int
+	if errors.As(err, &raw) {
+		code = raw.Code()
+	}
+	return hookWriteClass(code, err)
+}
+
 func hookWriteClass(code int, cause error) string {
 	var path *os.PathError
 	var link *os.LinkError

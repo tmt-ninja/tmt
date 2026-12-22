@@ -1,10 +1,14 @@
 package storage
 
 import (
+	"context"
+	"errors"
+	"path/filepath"
 	"slices"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 )
 
 func TestReminderHumanManagement(t *testing.T) {
@@ -122,7 +126,7 @@ func TestReminderCompactEvidence(t *testing.T) {
 	}
 	run := func(driver core.DriverName, event string, n int, want string) {
 		t.Helper()
-		got, err := s.DigestCompaction(ctx, *b, driver, event, n, 10000)
+		got, _, err := s.DigestCompaction(ctx, *b, driver, event, n, 10000)
 		if err != nil || got != want {
 			t.Fatalf("%s %q %v", event, got, err)
 		}
@@ -156,7 +160,7 @@ func TestReminderCompactEvidence(t *testing.T) {
 		t.Fatalf("unsupported coverage %v, %v", view, err)
 	}
 	for _, driver := range []core.DriverName{"pi", "gemini", "agy"} {
-		if got, err := s.DigestCompaction(ctx, *b, driver, "unsupported", 4096, 10000); err == nil || got != "" {
+		if got, _, err := s.DigestCompaction(ctx, *b, driver, "unsupported", 4096, 10000); err == nil || got != "" {
 			t.Fatalf("unsupported driver %s admitted", driver)
 		}
 	}
@@ -173,10 +177,14 @@ func TestReminderCompactEvidence(t *testing.T) {
 		runtime_mode,provider_session_id,driver_state_version,driver_state) VALUES (?,'claude','claude','default',?,3,?)`,
 		bindingOwnerID, savedResumeSession, activity)
 	run("claude", "", 4096, line)
-	run("claude", "", 4096, "")
+	if got, skipped, err := s.DigestCompaction(ctx, *b, "claude", "", 4096, 10000); err != nil || got != "" || !skipped {
+		t.Fatalf("fallback duplicate got=%q skipped=%v err=%v", got, skipped, err)
+	}
 	editResumeFixture(t, s, `UPDATE identity_session_preferences SET driver_state=json_set(driver_state,'$.activity.turn','turn2') WHERE identity_id=?`, bindingOwnerID)
 	run("claude", "", 4096, line)
-	run("claude", "", 4096, "")
+	if got, skipped, err := s.DigestCompaction(ctx, *b, "claude", "", 4096, 10000); err != nil || got != "" || !skipped {
+		t.Fatalf("fallback duplicate got=%q skipped=%v err=%v", got, skipped, err)
+	}
 	// The same callback key in another session or revision is independent.
 	const nextSession = "ae016800-844f-44d7-ab7f-bf04e8be11af"
 	editResumeFixture(t, s, "UPDATE bindings SET observed_provider_session_id=? WHERE id=?", nextSession, bindingID1)
@@ -201,7 +209,40 @@ func TestReminderCompactEvidence(t *testing.T) {
 	run("codex", "late", 4096, "")
 	stale := *b
 	stale.Session.ProviderSessionID = new("different")
-	if got, err := s.DigestCompaction(ctx, stale, "codex", "stale", 4096, 12000); err == nil || got != "" {
+	if got, _, err := s.DigestCompaction(ctx, stale, "codex", "stale", 4096, 12000); err == nil || got != "" {
 		t.Fatal("stale binding accepted")
+	}
+}
+
+func TestHookErrorClass(t *testing.T) {
+	parallelStorageFixture(t)
+	s := bindingFixture(t)
+	ctx := t.Context()
+	for _, tc := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"timeout", context.DeadlineExceeded, "timeout"},
+		{"canceled", context.Canceled, "canceled"},
+		{"generic", errors.New("other"), "unknown"},
+	} {
+		if got := HookErrorClass(tc.err); got != tc.want {
+			t.Fatalf("%s: got %q want %q", tc.name, got, tc.want)
+		}
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	other, err := OpenExistingCapture(ctx, home.Root{Dir: filepath.Dir(s.path), Database: s.path}, 0)
+	if err != nil || other == nil {
+		t.Fatalf("open capture: %v", err)
+	}
+	defer other.Close()
+	_, _, err = other.DigestCompaction(ctx, core.Binding{Session: core.BindingSessionState{ProviderSessionID: new(savedResumeSession)}}, core.DriverClaude, "busy", 4096, 1000)
+	if got := HookErrorClass(err); got != "busy" {
+		t.Fatalf("busy: got %q err=%v", got, err)
 	}
 }

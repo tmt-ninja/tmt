@@ -200,7 +200,10 @@ pane ([list detected panes](../../../../contracts/identity-status-v1.md#list-det
   out of its own fixed 2 s budget prints the same fallback line as a refusal; with
   `TMT_HOOK_DEBUG=1` it first prints `tmt: hook budget spent.`, which test fixtures
   use to rerun such a run (at most three in all) instead of reading a slow host as
-  a result. Running out of the 500 ms is
+  a result. For an omitted after-compaction reminder on an otherwise succeeding
+  compact start, `TMT_HOOK_DEBUG=1` prints
+  `tmt: compact reminder omitted: <step> <reason>` on stderr (`budget`,
+  `boundary`, `open`, or `write`) without printing into the session. Running out of the 500 ms is
   the `budget` layer wherever it is noticed, including a hook-storage writer wait that
   ran out (refused at open, or SQLite's plain BUSY once the whole allowance has passed);
   lock contention, LOCKED and any other storage failure stay `storage`. The stored

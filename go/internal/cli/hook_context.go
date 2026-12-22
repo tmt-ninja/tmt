@@ -939,23 +939,71 @@ func verifiedContextText(ctx context.Context, root home.Root, snapshot core.Call
 	}
 }
 
+// compactReminderBudget caps transcript boundary lookup, store open and write.
+const compactReminderBudget = 50 * time.Millisecond
+
+type compactReminderStore interface {
+	DigestCompaction(context.Context, core.Binding, core.DriverName, string, int, uint64) (string, bool, error)
+	Close() error
+}
+
+type compactReminderDeps struct {
+	now      func() time.Time
+	timeout  func(context.Context, time.Duration) (context.Context, context.CancelFunc)
+	boundary func(core.DriverName) func(context.Context, home.Root, string, string) uint64
+	open     func(context.Context, home.Root) (compactReminderStore, error)
+}
+
+func defaultCompactReminderDeps() compactReminderDeps {
+	return compactReminderDeps{
+		now:     time.Now,
+		timeout: context.WithTimeout,
+		boundary: func(driver core.DriverName) func(context.Context, home.Root, string, string) uint64 {
+			switch driver {
+			case core.DriverClaude:
+				return claude.CompactBoundary
+			case core.DriverCodex:
+				return codex.CompactBoundary
+			default:
+				return nil
+			}
+		},
+		open: func(ctx context.Context, root home.Root) (compactReminderStore, error) {
+			store, err := storage.OpenExistingCapture(ctx, root, 0)
+			if err != nil || store == nil {
+				return nil, err
+			}
+			return store, nil
+		},
+	}
+}
+
+func noteCompactReminderOmitted(state *hookBudgetState, step, reason string) {
+	if state.reminderOmitted == "" {
+		state.reminderOmitted = fmt.Sprintf("%s: compact reminder omitted: %s %s\n", flavor.Binary, step, reason)
+	}
+}
+
 // Only an admitted compact start can consult transcript evidence or open
 // the reminder store. Unsupported coverage is static in rules show.
 func compactReminders(ctx context.Context, root home.Root, b core.Binding, compacted bool, remaining int) string {
+	return compactRemindersWithDeps(ctx, root, b, compacted, remaining, defaultCompactReminderDeps())
+}
+
+func compactRemindersWithDeps(ctx context.Context, root home.Root, b core.Binding, compacted bool, remaining int, deps compactReminderDeps) string {
 	state, ok := ctx.Value(hookBudgetKey{}).(*hookBudgetState)
-	if !compacted || !ok || b.Session.ProviderSessionID == nil || !commitWindowOpen(ctx, time.Now()) {
+	if !compacted || !ok || b.Session.ProviderSessionID == nil {
 		return ""
 	}
-	var boundary func(context.Context, home.Root, string, string) uint64
-	switch state.provider {
-	case core.DriverClaude:
-		boundary = claude.CompactBoundary
-	case core.DriverCodex:
-		boundary = codex.CompactBoundary
-	default:
+	boundary := deps.boundary(state.provider)
+	if boundary == nil {
 		return ""
 	}
-	work, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+	if !commitWindowOpen(ctx, deps.now()) {
+		noteCompactReminderOmitted(state, "budget", "closed")
+		return ""
+	}
+	work, cancel := deps.timeout(ctx, compactReminderBudget)
 	defer cancel()
 	var start struct {
 		Path string `json:"transcript_path"`
@@ -965,15 +1013,31 @@ func compactReminders(ctx context.Context, root home.Root, b core.Binding, compa
 		if end := boundary(work, root, *b.Session.ProviderSessionID, start.Path); end != 0 {
 			event = "boundary:" + strconv.FormatUint(end, 10)
 		}
+		if err := work.Err(); err != nil {
+			noteCompactReminderOmitted(state, "boundary", storage.HookErrorClass(err))
+			return ""
+		}
 	}
-	store, err := storage.OpenExistingCapture(work, root, 0)
-	if err != nil || store == nil {
+	store, err := deps.open(work, root)
+	if err != nil {
+		if store != nil {
+			_ = store.Close()
+		}
+		noteCompactReminderOmitted(state, "open", storage.HookErrorClass(err))
+		return ""
+	}
+	if store == nil {
+		noteCompactReminderOmitted(state, "open", "missing")
 		return ""
 	}
 	defer store.Close()
-	extra, err := store.DigestCompaction(work, b, state.provider, event, remaining, hookNowMs())
+	extra, fallbackSkipped, err := store.DigestCompaction(work, b, state.provider, event, remaining, hookNowMs())
 	if err != nil {
+		noteCompactReminderOmitted(state, "write", storage.HookErrorClass(err))
 		return ""
+	}
+	if start.Path != "" && event == "" && fallbackSkipped {
+		noteCompactReminderOmitted(state, "boundary", "no_boundary")
 	}
 	return extra
 }
