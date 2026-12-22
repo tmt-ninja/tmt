@@ -53,6 +53,8 @@ const INSET_BLOCK = 1;
 const NAME_RISE = 17;
 /** Between the column and a name beside it; the most room it takes and the least it needs. */
 const NAME_GAP = 14;
+/** A name's height and the space to the next one. */
+const NAME_LINE = 28;
 const NAME_ROOM = 320;
 const NAME_LEAST = 120;
 const QUESTION_WIDTH = 330;
@@ -132,55 +134,85 @@ function useFrames(stage: RefObject<HTMLElement | null>, marks: readonly Mark[])
   return drawn;
 }
 
-/** Frames whose top has scrolled away while the rest is in sight, with the room beside the column for
- * the name: there it covers no text. `undefined` when something else, or nothing, is beside it. */
-function usePassed(
+/** The room for a name beside the column, from `from` to the end of the page's own area: the rail and
+ * the side panels are outside it. `undefined` when it is too narrow. */
+function roomBeside(area: Element, from: number): number | undefined {
+  const room = Math.min(NAME_ROOM, Math.floor(area.getBoundingClientRect().right - from) - 8);
+  return room >= NAME_LEAST ? room : undefined;
+}
+
+interface Names {
+  /** Frames whose top has scrolled away while the rest is in sight, with the room beside them. */
+  passed: ReadonlyMap<string, number | undefined>;
+  /** A working frame is at the label's place, so its own name is enough. */
+  near: boolean;
+  /** The room beside the column for the label. */
+  room?: number;
+}
+
+/** Where the names stand while the page scrolls. All stop at one line under the page's bar, so none
+ * meets the title or the document tabs in it. */
+function useNames(
   layer: RefObject<HTMLElement | null>,
   stage: RefObject<HTMLElement | null>,
   drawn: readonly Drawn[],
-): ReadonlyMap<string, number | undefined> {
-  const [passed, setPassed] = useState<ReadonlyMap<string, number | undefined>>(new Map());
-  useEffect(() => {
+): Names {
+  const [names, setNames] = useState<Names>({ passed: new Map(), near: false });
+  useLayoutEffect(() => {
     const rows = [...(layer.current?.querySelectorAll<HTMLElement>('.block-lock-frame') ?? [])];
-    if (!rows.length) return setPassed((old) => (old.size ? new Map() : old));
-    // The line at which the name stops scrolling, as the stylesheet sets it.
+    const area = stage.current?.closest('.structured-layout') ?? stage.current;
+    if (!rows.length || !area)
+      return setNames((old) =>
+        old.passed.size || old.near ? { passed: new Map(), near: false } : old,
+      );
+    // The line at which the names stop scrolling, as the stylesheet sets it.
     const line = parseFloat(getComputedStyle(rows[0]!.querySelector('.block-lock-chip')!).top) || 0;
     const look = () => {
-      const next = new Map<string, number | undefined>();
+      const room = roomBeside(area, layer.current!.getBoundingClientRect().right);
+      // Beside the column only a name that is there too can meet the label.
+      const reach = line + (room === undefined ? NAME_LINE : 0);
+      const passed = new Map<string, number | undefined>();
+      let near = false;
       for (const [at, row] of rows.entries()) {
         const { top, bottom, right } = row.getBoundingClientRect();
-        if (top - NAME_RISE >= line || bottom <= line) continue;
-        const free = (x: number) => {
-          const under = document.elementFromPoint(x, line + NAME_RISE);
-          return !!under && !!stage.current && under.contains(stage.current);
-        };
-        const from = right + NAME_GAP;
-        let to = from;
-        while (to + 8 < innerWidth && to - from < NAME_ROOM && free(to + 8)) to += 8;
-        next.set(drawn[at]!.key, to - from >= NAME_LEAST ? to - from : undefined);
+        // The 1px line at the frame's top has left, as the observers below see it.
+        const name = top + 1 - NAME_RISE;
+        if (bottom < line) continue;
+        if (name < reach && !drawn[at]!.mark.updated) near = true;
+        if (name < line) passed.set(drawn[at]!.key, roomBeside(area, right + NAME_GAP));
       }
-      setPassed((old) =>
-        old.size === next.size &&
-        [...next].every(([key, room]) => old.has(key) && old.get(key) === room)
+      const next: Names = { passed, near, room };
+      setNames((old) =>
+        old.near === near &&
+        old.room === room &&
+        old.passed.size === passed.size &&
+        [...passed].every(([key, beside]) => old.passed.has(key) && old.passed.get(key) === beside)
           ? old
           : next,
       );
     };
-    const watch = new IntersectionObserver(look, {
-      // Below the window counts as in sight, so a jump past a frame's top is seen too.
-      rootMargin: `${-Math.round(line + NAME_RISE)}px 0px 1000000px 0px`,
-    });
-    for (const row of rows) {
-      watch.observe(row.querySelector('.block-lock-top')!);
-      watch.observe(row);
-    }
-    addEventListener('resize', look);
+    look();
+    // Below the window counts as in sight, so a jump past a frame's top is seen too.
+    // One observer for each edge that `look` compares with.
+    const watches = [line, line + NAME_RISE, line + NAME_LINE + NAME_RISE].map(
+      (at) =>
+        new IntersectionObserver(look, {
+          rootMargin: `${-Math.round(at)}px 0px 1000000px 0px`,
+        }),
+    );
+    for (const row of rows)
+      for (const watch of watches) {
+        watch.observe(row.querySelector('.block-lock-top')!);
+        watch.observe(row);
+      }
+    const size = new ResizeObserver(look);
+    size.observe(area);
     return () => {
-      watch.disconnect();
-      removeEventListener('resize', look);
+      for (const watch of watches) watch.disconnect();
+      size.disconnect();
     };
   }, [layer, stage, drawn]);
-  return passed;
+  return names;
 }
 
 /** The agents at work and what they just finished, from the live locks. */
@@ -310,7 +342,7 @@ export function BlockLockLayer({ stage, locks, changed }: BlockLockLayerProps) {
       watch.observe(frame);
     return () => watch.disconnect();
   }, [drawn]);
-  const passed = usePassed(layer, stage, drawn);
+  const { passed, near, room } = useNames(layer, stage, drawn);
   const visited = useRef(0);
   const go = (blocks: readonly string[]) => {
     const behavior = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
@@ -324,7 +356,9 @@ export function BlockLockLayer({ stage, locks, changed }: BlockLockLayerProps) {
         <div
           className="block-lock-lane"
           data-frame-seen={frameSeen || undefined}
-          data-passed={drawn.some((row) => !row.mark.updated && passed.has(row.key)) || undefined}
+          data-near={near || undefined}
+          data-beside={room !== undefined || undefined}
+          style={{ '--block-lock-room': `${room ?? 0}px` } as CSSProperties}
         >
           <button
             type="button"
@@ -338,7 +372,7 @@ export function BlockLockLayer({ stage, locks, changed }: BlockLockLayerProps) {
             }}
           >
             <span className="block-lock-dot" aria-hidden />
-            <span className="block-lock-name">{first.holder.name}</span>
+            <span className="block-lock-name">{first.holder.name}</span>{' '}
             <span>
               {strings.changing(
                 working.length - 1,
@@ -377,7 +411,7 @@ export function BlockLockLayer({ stage, locks, changed }: BlockLockLayerProps) {
             ) : (
               <>
                 <span className="block-lock-dot" />
-                <span className="block-lock-name">{mark.holder.name}</span>
+                <span className="block-lock-name">{mark.holder.name}</span>{' '}
                 <span className="block-lock-doing">{strings.here}</span>
               </>
             )}

@@ -85,7 +85,7 @@ for (const width of [1440, 390])
     await run(page, 'setEditLocks', [lock([ids[0], ids[1], ids[3]])]);
     await expect(frames(page)).toHaveCount(2);
     await expect(frames(page).first()).toContainText('gui-claude');
-    await expect(label(page)).toHaveText('gui-claudeis changing 3 blocks');
+    await expect(label(page)).toHaveText('gui-claude is changing 3 blocks');
     for (const [index, covered] of [
       [0, [ids[0], ids[1]]],
       [1, [ids[3]]],
@@ -114,7 +114,7 @@ for (const width of [1440, 390])
     expect(new Set(tones).size).toBe(2);
     expect(await places(page)).toEqual(before);
     await namesApart(page);
-    await expect(label(page)).toHaveText('gui-claudeand 1 more are changing 5 blocks');
+    await expect(label(page)).toHaveText('gui-claude and 1 more are changing 5 blocks');
     await page.screenshot({ path: info.outputPath(`two-agents-${width}.png`) });
     await run(page, 'setEditLocks', [
       lock(ids.slice(0, 4), { revision: '3', released: true }),
@@ -311,6 +311,49 @@ for (const theme of ['light', 'dark'] as const)
         await expect(frames(page).nth(at)).toBeInViewport();
       }
     });
+
+for (const width of [1440, 980, 760])
+  test(`the label stays under the page's bar and off the names at ${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 700 });
+    const ids = await open(page);
+    await run(page, 'setEditLocks', [
+      lock([ids[0]]),
+      lock([ids[4]], { agent: 2, name: 'gui-codex' }),
+    ]);
+    await expect(frames(page)).toHaveCount(2);
+    // In small steps past both frames: wherever it is shown it is in the clear.
+    let seen = 0;
+    for (let y = 0; y <= 900; y += 20) {
+      await page.evaluate(async (to) => {
+        window.scrollTo(0, to);
+        for (let n = 0; n < 3; n++) await new Promise(requestAnimationFrame);
+      }, y);
+      const { who, bar, chips } = await page.evaluate(() => {
+        const box = (node: Element) => {
+          const { left, top, right, bottom } = node.getBoundingClientRect();
+          return { left, top, right, bottom };
+        };
+        return {
+          who: box(document.querySelector('.block-lock-who')!),
+          bar: parseFloat(getComputedStyle(document.querySelector('.block-lock-who')!).top) - 8,
+          chips: [...document.querySelectorAll('.block-lock-chip')].map(box),
+        };
+      });
+      if (who.right === who.left) continue;
+      seen++;
+      expect(who.top, `at ${y}`).toBeGreaterThanOrEqual(bar);
+      expect(who.right, `at ${y}`).toBeLessThanOrEqual(width);
+      for (const chip of chips)
+        expect(
+          who.right <= chip.left ||
+            chip.right <= who.left ||
+            who.bottom <= chip.top ||
+            chip.bottom <= who.top,
+          `at ${y}`,
+        ).toBe(true);
+    }
+    expect(seen).toBeGreaterThan(10);
+  });
 
 test('a frame on one list item leaves the next one clear', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });

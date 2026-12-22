@@ -8459,8 +8459,10 @@ Without a frame to draw it watches nothing on the page.
   column's end. Two holders have frames of different tones. The tint leaves out blocks that show a
   picture (images, mockups, diagrams), so their colours stay as they are.
 - A label names who is working and how many blocks are locked; each click goes to the next frame. On
-  a phone the label shows only while no frame is in view, and elsewhere not while a frame's name is
-  held in view.
+  a phone the label shows only while no frame is in view, and elsewhere not while a frame's name is at
+  its place.
+- All names stop under the page's bar, so they never meet its title or its document tabs. The label too
+  stands beside the column where there is room.
 - A click in a locked block asks once whether to wait or edit anyway. Typing is never held back.
   Whoever waits is told when the holder is done.
 - A frame stays at least 1 second. Locks that follow each other within that second are one visit, and a

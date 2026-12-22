@@ -294,3 +294,118 @@ test('ten quick commands read as one calm change', async () => {
     expect(seen.map((row) => row.state)).toEqual(['', 'working', 'updated', '']);
   });
 });
+
+// Eight document tabs fill the bar (#7522): the names stay under it.
+test("an agent's name never meets the document tabs", async ({ browserName }, info) => {
+  expect(browserName).toBe('chromium');
+  test.setTimeout(90_000);
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const owner = await pairBrowser(world, 'owner');
+    const agent = await world.startAgent('gui-claude');
+    const { TMT_AGENT: _, ...person } = world.env();
+    const colab = async (env: NodeJS.ProcessEnv, ...args: string[]) =>
+      JSON.parse(
+        (await promisify(execFile)(world.binaries.colab, [...args, '--json'], { env })).stdout,
+      );
+    const pages: { pageId: string; path: string }[] = [];
+    for (let n = 1; n <= 8; n++)
+      pages.push(
+        await colab(person, 'page', 'create', '--title', `Plan ${n} for the tabs`, '--no-open'),
+      );
+    const id = pages[0]!.pageId;
+    const blocks: string[] = [];
+    for (let n = 0; n < 9; n++)
+      blocks.push(
+        (
+          await colab(
+            person,
+            'block',
+            'insert',
+            id,
+            '--type',
+            'paragraph',
+            '--text',
+            `Note ${n}. `.repeat(140),
+          )
+        ).blockIds[0],
+      );
+    await colab(world.env(agent.pane), 'block', 'lock', id, blocks[4]!);
+    const url = new URL(pages[0]!.path, door.origin);
+    url.searchParams.set('tabs', ['-', ...pages.slice(1).map((page) => page.pageId)].join(','));
+    const count = (page: Page) => page.locator('.colab-document-tabs:visible');
+    const views: { page: Page; theme: string }[] = [];
+    // One after the other: the pages share the stored theme.
+    for (const theme of ['light', 'dark'] as const) {
+      const page = await owner.context.newPage();
+      await page.addInitScript((value) => localStorage.setItem('tmt-ui-theme', value), theme);
+      await page.emulateMedia({ colorScheme: theme });
+      await page.setViewportSize({ width: 1440, height: 800 });
+      await page.goto(url.href);
+      await expect(working(page)).toHaveCount(1);
+      views.push({ page, theme });
+    }
+    await Promise.all(
+      views.map(async ({ page, theme }) => {
+        for (const width of [1440, 980, 390]) {
+          await page.setViewportSize({ width, height: 800 });
+          await expect(count(page)).toHaveCount(1);
+          const block = page.locator(`[data-block-id="${blocks[4]}"]`);
+          for (const [place, offset] of [
+            ['rest', -9999],
+            ['above', -500],
+            ['inside', 100],
+          ] as const) {
+            // The column has its new width and the frame is on its block.
+            const settled = () =>
+              page.evaluate((id) => {
+                const block = document.querySelector(`[data-block-id="${id}"]`)!;
+                const [a, b] = [block, document.querySelector('.block-lock-frame')!].map((node) =>
+                  node.getBoundingClientRect(),
+                );
+                return Math.abs(a!.top - b!.top) < 15 && Math.abs(a!.bottom - b!.bottom) < 15;
+              }, blocks[4]!);
+            await expect.poll(settled).toBe(true);
+            await block.evaluate(
+              (node, by) => window.scrollTo(0, scrollY + node.getBoundingClientRect().top + by),
+              offset,
+            );
+            const name = page.locator('.block-lock-who:visible, .block-lock-chip:visible').first();
+            // A phone names the agent only on the frame, and none is in sight at the top.
+            if (width > 640 || place === 'inside') await expect(name).toBeInViewport({ ratio: 1 });
+            if (width === 1440)
+              await expect
+                .poll(
+                  async () => {
+                    const frame = (await working(page).boundingBox())!;
+                    return (await name.boundingBox())!.x - frame.x - frame.width;
+                  },
+                  { message: `beside the column, ${place} ${theme}` },
+                )
+                .toBeGreaterThan(0);
+            // Every name in sight at once: a phone's label can go while the page scrolls.
+            await expect
+              .poll(
+                () =>
+                  page.evaluate(() => {
+                    const boxes = (selector: string) =>
+                      [...document.querySelectorAll(selector)]
+                        .map((node) => node.getBoundingClientRect())
+                        .filter(({ width }) => width > 0);
+                    const [strip] = boxes('.colab-document-tabs');
+                    return boxes('.block-lock-who, .block-lock-chip').every(
+                      ({ top, bottom }) => bottom <= 0 || top > strip!.bottom,
+                    );
+                  }),
+                { message: `under the tabs, ${place} ${width} ${theme}` },
+              )
+              .toBe(true);
+            await page.screenshot({
+              path: info.outputPath(`5-tabs-${place}-${width}-${theme}.png`),
+            });
+          }
+        }
+      }),
+    );
+  });
+});

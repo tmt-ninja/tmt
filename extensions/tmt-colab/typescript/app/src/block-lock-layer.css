@@ -92,15 +92,15 @@
   border-radius: 50%;
   background: var(--block-lock-ink);
 }
-/* At rest the label is between the page's header and the blocks, so it covers no text, control or
-   frame's name. Scrolled, it goes up beside the page's pill. */
+/* The label starts between the page's header and the blocks and stops under the page's bar, where it
+   meets neither a title nor document tabs. Where there is room it stands beside the column. */
 .block-lock-lane {
   position: absolute;
   inset: -29px 0 0;
 }
 .block-lock-who {
   position: sticky;
-  top: 19px;
+  top: calc(var(--page-bar-size, 0px) + 8px);
   z-index: 1;
   float: inline-end;
   cursor: pointer;
@@ -134,12 +134,36 @@
   gap: 8px;
   margin-top: 10px;
 }
-/* A phone has no free place at the top. A frame in sight names its agent; with none in sight the label
-   stands above the bottom bar, where the page's short messages are. */
-/* The name of the frame around the text is enough. */
-.block-lock-lane[data-passed] {
+@media (min-width: 641px) {
+  /* Its start stays where it is when its text changes. */
+  .block-lock-lane[data-beside] {
+    inset-inline: 100% auto;
+    width: var(--block-lock-room);
+  }
+  .block-lock-lane[data-beside] .block-lock-who {
+    display: block;
+    float: inline-start;
+    padding-inline-start: 24px;
+    border-radius: var(--tmt-ui-radius-card);
+    text-align: start;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  /* The space between the two is a real one here. */
+  .block-lock-lane[data-beside] .block-lock-name + span {
+    margin: 0;
+  }
+  .block-lock-lane[data-beside] .block-lock-dot {
+    position: absolute;
+    inset: 7px auto auto 10px;
+  }
+}
+/* The name of the frame at the label's place is enough. */
+.block-lock-lane[data-near] {
   display: none;
 }
+/* A phone has no free place at the top. A frame in sight names its agent; with none in sight the label
+   stands above the bottom bar, where the page's short messages are. */
 @media (max-width: 640px) {
   .block-lock-lane {
     position: fixed;
