@@ -1324,6 +1324,10 @@ func TestFreshHelloAfterRotationEstablishesMembershipAlongsideBaseline(t *testin
 	f.send(t, live, "usage", object{})
 	receive(t, live, "usageresult")
 	f.request(t, "POST", "/.tmt/remote/device-events", wire(t, object{"type": "device.revoked", "deviceId": id(2), "grantRevision": 2}), http.Header{"Tmt-Device-Event": {"1"}}, 200)
+	// The signed statement reaches the open tab first, and the new key after it.
+	if got := receive(t, live, "error"); got["code"] != "RESYNC_REQUIRED" || got["epoch"] != "1" {
+		t.Fatal(got)
+	}
 	if _, err := f.owner.FreshKey(t.Context(), id(1)); err != nil {
 		t.Fatal(err)
 	}
