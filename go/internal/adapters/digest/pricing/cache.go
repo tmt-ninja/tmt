@@ -40,8 +40,7 @@ func (r Resolved) Document() Document {
 		hasFree = hasFree || row.Model == unbilledModel
 	}
 	if !hasFree {
-		document.Models = append(document.Models, priceRow{Model: unbilledModel, Rates: zeroRates(),
-			Source: unbilledSource, AsOf: document.Version})
+		document.Models = append(document.Models, unbilledRow(document.Version))
 	}
 	return document
 }

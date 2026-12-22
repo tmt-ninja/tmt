@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/digest/pricing"
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 )
@@ -74,13 +75,22 @@ type usageDocument struct {
 	Exchange          *exchangeReport            `json:"exchange"`
 	Warnings          []usageWarning             `json:"warnings"`
 	Spend             *spendReport               `json:"spend,omitempty"`
+	PriceExplanation  *[]priceExplanation        `json:"priceExplanation,omitempty"`
 }
 
 func (document *usageDocument) warn(section string, failure *operationError) {
 	document.Warnings = append(document.Warnings, usageWarning{section, failure.Code, failure.Message})
 }
 
-func (c coreClient) usageReport(ctx context.Context, span usageSpan, csv string) ([]byte, *operationError) {
+// usageOutput is the one form the report prints. A nil explain keeps the report
+// as it is; otherwise it explains prices, as text on this terminal unless json.
+type usageOutput struct {
+	csv     string
+	json    bool
+	explain *clistyle.Terminal
+}
+
+func (c coreClient) usageReport(ctx context.Context, span usageSpan, form usageOutput) ([]byte, *operationError) {
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	roster, failure := c.inventory(ctx)
@@ -139,8 +149,20 @@ func (c coreClient) usageReport(ctx context.Context, span usageSpan, csv string)
 	document.Usage = section
 	document.Credits = assembleUsageCredits(history.Seats)
 	document.Limits, document.LimitsUnavailable = assembleUsageLimits(history.Seats, accounts, lines, span.Now)
-	if csv != "" {
-		return usageCSV(document, csv)
+	if form.csv != "" {
+		return usageCSV(document, form.csv)
+	}
+	if form.explain != nil {
+		log := priceLog{}
+		log.merge(section.prices)
+		if document.Spend != nil {
+			log.merge(document.Spend.prices)
+		}
+		models := log.explain()
+		if !form.json {
+			return priceText(document, models, *form.explain)
+		}
+		document.PriceExplanation = &models
 	}
 	if span.Since != nil && *span.Since == "1h" {
 		for batch := range slices.Chunk(ids, usageBatch) {

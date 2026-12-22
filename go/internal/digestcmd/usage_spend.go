@@ -233,6 +233,7 @@ type SpendValue struct {
 type spendTally struct {
 	usageCostTally
 	models   map[string]bool
+	prices   priceLog
 	unpriced bool
 }
 
@@ -248,6 +249,7 @@ func (t spendTally) value() SpendValue {
 func (t *spendTally) quote(model usageModel, table *pricing.Table, at uint64) {
 	t.models[model.ID] = true
 	quote, reason := model.quote(table, at)
+	t.prices.record(model.ID, quote, reason)
 	if reason != "" {
 		t.refuse(string(reason))
 		t.unpriced = true
@@ -271,7 +273,7 @@ func (plan spendPlan) values(start uint64, evidence []spendEvidence, reasons []s
 		shared[reason] = true
 	}
 	for _, provider := range spendProviders {
-		values[provider] = &spendTally{models: map[string]bool{}}
+		values[provider] = &spendTally{models: map[string]bool{}, prices: priceLog{}}
 	}
 	for _, seat := range evidence {
 		if seat == nil {
@@ -356,6 +358,7 @@ type spendProviderReport struct {
 }
 
 type spendReport struct {
+	prices    priceLog
 	Requested uint64                `json:"requestedFromMs"`
 	From      uint64                `json:"fromMs"`
 	To        uint64                `json:"toMs"`
@@ -369,7 +372,12 @@ func (plan spendPlan) report(evidence []spendEvidence, reasons []string, table *
 		paces[i] = plan.values(subtract(plan.To, pace), evidence, reasons, table)
 	}
 	report := &spendReport{Requested: plan.Requested, From: plan.From, To: plan.To,
-		Providers: make([]spendProviderReport, 0, len(spendProviders))}
+		Providers: make([]spendProviderReport, 0, len(spendProviders)), prices: priceLog{}}
+	for _, tallies := range append(paces[:], values) {
+		for _, tally := range tallies {
+			report.prices.merge(tally.prices)
+		}
+	}
 	for _, provider := range spendProviders {
 		tally := values[provider]
 		row := spendProviderReport{Provider: provider, From: plan.From, To: plan.To, Total: tally.value(),

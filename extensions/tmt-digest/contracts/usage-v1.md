@@ -1,6 +1,8 @@
 # Digest usage report contract v1
 
 `tmt digest usage report [--since 24h|7d|30d] (--json | --csv usage|credits|exchange)`
+(`--explain-price` adds the [price explanation](digest-v1.md#price-explanation), and alone
+prints it as text)
 joins Core's public consumption, limit and exchange documents into one read for
 people and spreadsheets. `--since` defaults to `24h`; exactly one output is chosen.
 `tmt digest usage report --from <RFC3339> --json` reads from an absolute start instead
@@ -175,6 +177,7 @@ serviceTiers}` for a series bucket in which some seat observed a balance: the
   metadata. Null when the flow could not be read.
 - `warnings[]`: `{section,code,message}` for each degraded read.
 - `spend`: only in a `--from` report; see [Spend from a start](#spend-from-a-start).
+- `priceExplanation`: only with `--explain-price`; see [Price explanation](digest-v1.md#price-explanation).
 
 Only the roster is fatal. A failed flow leaves `exchange` null; unresolved names are
 null; a failed or inconsistent history batch makes its identities `read_failed`.

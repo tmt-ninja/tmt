@@ -3,7 +3,9 @@ package pricing
 import (
 	"bytes"
 	"os"
+	"reflect"
 	"testing"
+	"time"
 )
 
 func TestBuiltInPricesUseTheCanonicalAsset(t *testing.T) {
@@ -48,5 +50,30 @@ func TestListPricesCoverCurrentAstraAndNeonModels(t *testing.T) {
 	}
 	if _, reason := BuiltIn().Quote("gpt-6.4-astra", 7, tokens); reason != NoPrice {
 		t.Errorf("an unlisted version borrowed a price: %q", reason)
+	}
+}
+
+func TestQuoteNamesTheRowItSelected(t *testing.T) {
+	change := uint64(time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli())
+	start := "2027-01-01"
+	// An edit to the built-in rows moves their asOf and version, not their dates.
+	for _, test := range []struct {
+		at    uint64
+		start *string
+	}{{change - 1, nil}, {change, &start}} {
+		quote, reason := BuiltIn().Quote("gemini-3.6-flash", test.at, Tokens{Input: 1_000})
+		if reason != "" || quote.Row == nil || quote.Row.Model != "gemini-3.6-flash" ||
+			!reflect.DeepEqual(quote.Row.EffectiveFrom, test.start) || !reflect.DeepEqual(quote.Row.EffectiveFrom, quote.EffectiveFrom) ||
+			quote.Row.TableVersion != quote.PricingVersion || quote.Row.AsOf == "" || !validSource(quote.Row.Source) {
+			t.Errorf("quote at %d = %+v with row %+v, %q", test.at, quote, quote.Row, reason)
+		}
+	}
+	if quote, reason := BuiltIn().Quote("gemini-9", change, Tokens{Input: 1}); reason != NoPrice || quote.Row != nil {
+		t.Errorf("unknown model = %+v, %q", quote, reason)
+	}
+	quote, reason := BuiltIn().Quote(unbilledModel, change, Tokens{Input: 1})
+	want := Row{Model: unbilledModel, Source: unbilledSource, AsOf: BuiltIn().version, TableVersion: BuiltIn().version}
+	if reason != "" || quote.Row == nil || *quote.Row != want {
+		t.Errorf("unbilled model = %+v, %q", quote.Row, reason)
 	}
 }

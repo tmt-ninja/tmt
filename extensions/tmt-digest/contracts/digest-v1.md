@@ -368,6 +368,33 @@ flow for all members; [usage-v1.md](usage-v1.md) owns it. It keeps no Digest sta
 coverage, and when a point is no data rather than a measured zero is stated once in
 [usage-v1.md](usage-v1.md#document).
 
+### Price explanation
+
+`--explain-price` says which price row each model's figures used. With `--json` the usage
+document gains one last member, `priceExplanation`; without the flag the output is
+unchanged. It conflicts with `--csv`.
+
+`priceExplanation[]` has one entry per quoted model, ascending by `modelId`:
+`{modelId, rows, missing}`.
+
+- `rows[]`: each row a [quote](#quotes) of this report selected, as
+  `{modelId, effectiveFrom, source, asOf, tableVersion}`, ascending by `effectiveFrom`
+  (null first). A `--from` report has two rows for a model whose
+  [spend](usage-v1.md#spend-from-a-start) and model costs fall on both sides of a dated
+  rate. A row that then refused a quote for a class is listed too.
+- `missing[]`: the sorted reasons any of the model's quotes was refused: `no_price` (no row;
+  `rows` is empty, and no other row's rate is used), `class_price_missing` (the row has no
+  rate for a class with tokens) or `unsafe_cost`. Empty when all were priced.
+
+The entries are what the report's own quotes returned, never a second lookup. The list
+covers the models behind `usage.models[]` and `spend`; tokens without a model id have no
+entry. A [usage read that failed](usage-v1.md#document) leaves its models out.
+
+Without `--json`, `--explain-price` prints only this list as text: the table's version and
+origin, then per model one line per missing reason and one per row (`modelId`,
+`effectiveFrom` or `none`, `asOf`, table version, `source`), and one `Incomplete:` line per
+`usage`, `spend` or `retired` warning.
+
 ## Labels
 
 Each label is `{text, colorClass, action}`. Text is plain display text (no markup,

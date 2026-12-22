@@ -119,6 +119,7 @@ type usageOtherSessions struct {
 }
 
 type usageSection struct {
+	prices               priceLog
 	Seats                []usageSeatReport     `json:"seats"`
 	Unavailable          []usageUnavailable    `json:"unavailable"`
 	Other                usageOtherSessions    `json:"otherSessions"`
@@ -171,10 +172,11 @@ func usageLine(model string) string {
 
 func assembleUsage(history usageHistory, table *pricing.Table, now uint64) (usageSection, map[string]*usageGroup, *operationError) {
 	sections := usageSection{Seats: make([]usageSeatReport, 0, len(history.Seats)), Unavailable: append([]usageUnavailable{}, history.Unavailable...),
-		Other: usageOtherSessions{"other sessions", "no_source"}, Models: []usageModelReport{}, Lines: []usageLineReport{}, Providers: []usageProviderReport{}}
+		Other: usageOtherSessions{"other sessions", "no_source"}, Models: []usageModelReport{}, Lines: []usageLineReport{}, Providers: []usageProviderReport{},
+		prices: priceLog{}}
 	models, lines, drivers := map[string]*usageGroup{}, map[string]*usageGroup{}, map[string]*usageGroup{}
 	for _, seat := range history.Seats {
-		report, failure := assembleUsageSeat(seat, models, lines, table, now)
+		report, failure := assembleUsageSeat(seat, models, lines, table, now, sections.prices)
 		if failure != nil {
 			return usageSection{}, nil, failure
 		}
@@ -218,7 +220,7 @@ func assembleUsage(history usageHistory, table *pricing.Table, now uint64) (usag
 	return sections, lines, nil
 }
 
-func assembleUsageSeat(seat usageSeat, models, lines map[string]*usageGroup, table *pricing.Table, now uint64) (usageSeatReport, *operationError) {
+func assembleUsageSeat(seat usageSeat, models, lines map[string]*usageGroup, table *pricing.Table, now uint64, prices priceLog) (usageSeatReport, *operationError) {
 	report := usageSeatReport{UsageLabel: seat.Label, Totals: seat.Totals, Series: seat.Series, Coverage: seat.Coverage}
 	membership := map[string]bool{}
 	var total usageCostTally
@@ -237,7 +239,9 @@ func assembleUsageSeat(seat usageSeat, models, lines map[string]*usageGroup, tab
 			group.cacheWrites = &sum
 		}
 		var share usageCostTally
-		if quote, reason := model.quote(table, now); reason != "" {
+		quote, reason := model.quote(table, now)
+		prices.record(model.ID, quote, reason)
+		if reason != "" {
 			share.refuse(string(reason))
 		} else {
 			share.micros, share.floor = quote.USDMicros, quote.LowerBound

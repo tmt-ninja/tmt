@@ -71,6 +71,7 @@ var optionsByRoute = map[route][]option{
 		{"from", "RFC3339", checkInstant},
 		{"json", "", nil},
 		{"csv", "TABLE", oneOf("usage", "credits", "exchange")},
+		{"explain-price", "", nil},
 	},
 }
 
@@ -239,7 +240,10 @@ func (opts options) validate() error {
 			}
 			return fmt.Errorf("the argument '--from <RFC3339>' cannot be used with '%s'", conflict)
 		}
-		if !opts.has("json") && !opts.has("csv") {
+		if opts.has("explain-price") && opts.has("csv") {
+			return errors.New("the argument '--explain-price' cannot be used with '--csv <TABLE>'")
+		}
+		if !opts.has("json") && !opts.has("csv") && !opts.has("explain-price") {
 			return missing("<--json|--csv <TABLE>>")
 		}
 	}

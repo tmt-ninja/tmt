@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/digest/pricing"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/digesthistory"
 )
 
@@ -41,6 +42,15 @@ func TestDigestUsageExecutable(t *testing.T) {
 		if tables[i].code != 0 || tables[i].stderr != "" {
 			t.Fatalf("%s report = %+v", mode, tables[i])
 		}
+	}
+	explained := runDigestExecutable(t, root, env, binary, "usage", "report", "--explain-price")
+	wantText := "Price table " + pricing.ReadOnly(root).Document().Version + " (built-in)\nNo model usage was read.\n"
+	if explained != (executableResult{stdout: wantText}) {
+		t.Fatalf("price explanation = %+v, want %q", explained, wantText)
+	}
+	explained = runDigestExecutable(t, root, env, binary, "usage", "report", "--explain-price", "--json")
+	if explained.code != 0 || !strings.HasSuffix(explained.stdout, ",\"priceExplanation\":[]}\n") {
+		t.Fatalf("price explanation JSON = %+v", explained)
 	}
 	if after := usageFixtureBytes(t, root); !reflect.DeepEqual(fixtureBefore, after) {
 		t.Fatalf("usage report changed the fixture")
