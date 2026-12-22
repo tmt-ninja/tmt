@@ -20,6 +20,9 @@ import (
 // native-compatible build uses TMT_HOME exactly as native does.
 const EnvHome = flavor.EnvHome
 
+// ProfilesDirectory holds the isolated provider roots of `run --profile`.
+const ProfilesDirectory = "profiles"
+
 // DatabaseName is the store file inside Root.Dir.
 const DatabaseName = flavor.DatabaseName
 

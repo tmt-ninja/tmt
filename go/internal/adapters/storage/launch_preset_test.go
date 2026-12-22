@@ -172,3 +172,42 @@ func TestAdmittedLaunchAssociatesTheHookCommittedSessionLikeNative(t *testing.T)
 		t.Fatalf("admitted association = %s, want %s", got, want)
 	}
 }
+
+// The isolated profile is stored only for a launch that used one, and a name
+// that could leave the profiles directory is never stored.
+func TestLaunchPresetKeepsTheIsolatedProfile(t *testing.T) {
+	parallelStorageFixture(t)
+	store := bindingFixture(t)
+	seedResumeFixture(t, store)
+	record := func(profile string) (remembered bool, document string, snapshot *core.ResumeSnapshot) {
+		t.Helper()
+		preset := &ports.LaunchPresetCapture{Executable: "claude", Profile: profile, Binding: bindingID1,
+			Owner: core.ProcessIncarnation{PID: 41, StartIdentity: "ps-v1:start"}}
+		if err := store.Write(t.Context(), func(tx ports.StoreTx) error {
+			var err error
+			if remembered, err = tx.Bindings().RecordLaunchPreset(bindingOwnerID, preset, true); err != nil {
+				return err
+			}
+			metadata, err := tx.Identities().ReadMetadata(bindingOwnerID)
+			if err != nil {
+				return err
+			}
+			document = metadata["resume.launch"]
+			snapshot, err = tx.Bindings().ReadResume(bindingOwnerID)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return remembered, document, snapshot
+	}
+	if remembered, document, snapshot := record("reviewer"); !remembered || !strings.HasSuffix(document, `"session":null,"profile":"reviewer"}`) ||
+		snapshot.LaunchPreset == nil || snapshot.LaunchPreset.Profile != "reviewer" {
+		t.Fatalf("isolated: %t %s", remembered, document)
+	}
+	if remembered, document, _ := record(""); !remembered || strings.Contains(document, "profile") {
+		t.Fatalf("plain: %t %s", remembered, document)
+	}
+	if remembered, document, _ := record("../other"); remembered || document != "" {
+		t.Fatalf("escaping name: %t %s", remembered, document)
+	}
+}

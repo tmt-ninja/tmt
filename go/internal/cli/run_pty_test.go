@@ -660,6 +660,14 @@ func TestPTYLaunchArgumentsMatchNativeReentry(t *testing.T) {
 			want: []string{"run", "--host", "pty", "--channel", "--save", "--effort", "high", "--", "-member", "claude", "--setting", "x"},
 		},
 		{
+			inv:  invocation{operands: []string{"-member", "claude"}, options: map[string]string{"isolated": ""}},
+			want: []string{"run", "--host", "pty", "--isolated", "--", "-member", "claude"},
+		},
+		{
+			inv:  invocation{operands: []string{"-member", "claude"}, options: map[string]string{"profile": "team"}},
+			want: []string{"run", "--host", "pty", "--profile", "team", "--", "-member", "claude"},
+		},
+		{
 			inv:    invocation{options: map[string]string{"no-channel": "", "move": "", "retry": "", "new": "", "driver": "codex", "model": "example"}},
 			resume: true,
 			want:   []string{"resume", "--host", "pty", "--no-channel", "--move", "--retry", "--new", "--driver", "codex", "--model", "example", "--", "-member"},

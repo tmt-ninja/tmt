@@ -18,6 +18,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/profile"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/pty"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime/providerconfig"
@@ -182,7 +183,7 @@ func (app application) runResume(ctx context.Context, root home.Root, inv invoca
 	probe := app.caller.lookup
 	if snapshot.Selected != nil {
 		// Native resume.rs probes the provider tree the exact launch would use.
-		probe = providerProbeLookup(probe, app.providers.ChildEnvironment(string(snapshot.Selected.Driver)))
+		probe = providerProbeLookup(probe, resumeProbeEntries(root, snapshot, app.providers, probe))
 	}
 	if failure := resumeSessionPresenceFailure(ctx, snapshot, inv.has("retry"), probe); failure != nil {
 		return fail(failure)
@@ -563,6 +564,7 @@ type resumeInspectReport struct {
 }
 
 type resumeInspectPreset struct {
+	Profile    string            `json:"profile,omitzero"`
 	Executable string            `json:"executable"`
 	Model      *string           `json:"model"`
 	Effort     *string           `json:"effort"`
@@ -579,7 +581,7 @@ func (r resumeInspectReport) JSON() any {
 	doc := resumeInspectDocument{Identity: r.snapshot.Identity.Name}
 	if preset := r.snapshot.LaunchPreset; preset != nil {
 		doc.Launch = &resumeInspectPreset{
-			Executable: preset.Executable, Model: preset.Model, Effort: preset.Effort,
+			Executable: preset.Executable, Profile: preset.Profile, Model: preset.Model, Effort: preset.Effort,
 			Env: preset.Env, Associated: preset.Associated,
 		}
 	}
@@ -656,6 +658,14 @@ func prepareExactResume(ctx context.Context, root home.Root, inv invocation, sna
 	if failure != nil || snapshot.Selected == nil {
 		return plan, failure
 	}
+	if name := snapshot.Profile(); name != "" {
+		plan, failure = applyProfile(ctx, root, plan, name)
+		if failure == nil {
+			_ = plan.profileReport.Human(stderr)
+		}
+		return plan, failure
+	}
+	plan.command.Env = profile.WithoutProfile(root, plan.command.Env)
 	fileEnv := providers.ChildEnvironment(string(snapshot.Selected.Driver))
 	if len(fileEnv) == 0 {
 		return plan, nil

@@ -120,6 +120,9 @@ func (app application) prepareFreshResume(ctx context.Context, root home.Root, i
 	request.name = name
 	replay := snapshot.ReplayPreset
 	fresh := invocation{path: inv.path, options: map[string]string{}, operands: []string{name, string(*driver)}}
+	if profile := snapshot.Profile(); profile != "" {
+		fresh.options["profile"] = profile
+	}
 	if replay != nil {
 		if replay.Model != nil {
 			fresh.options["model"] = *replay.Model
@@ -168,7 +171,10 @@ func (app application) prepareFreshResume(ctx context.Context, root home.Root, i
 	}
 	plan.command.Path = executable
 	// Native run.rs: the preset environment first, then providers.toml's.
-	plan.command.Env = invoke.OverlayEnv(resumeEnvironment(plan.command.Env, replay.Env), app.providers.ChildEnvironment(string(*driver)))
+	plan.command.Env = resumeEnvironment(plan.command.Env, replay.Env)
+	if replay.Profile == "" {
+		plan.command.Env = invoke.OverlayEnv(plan.command.Env, app.providers.ChildEnvironment(string(*driver)))
+	}
 	preset := *replay
 	plan.rebound = func(binding core.BindingID, owner core.ProcessIncarnation) *ports.LaunchPresetCapture {
 		return reboundPreset(preset, binding, owner, nil, request.model, request.effort, app.caller.lookup)

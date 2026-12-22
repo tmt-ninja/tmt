@@ -18,10 +18,10 @@ func TestCapturePresetReadsOnlyAllowlistedEnvLikeNative(t *testing.T) {
 	env := map[string]string{"GITHUB_TOKEN": "secret", "ANTHROPIC_API_KEY": "secret", "CLAUDE_MINI_PCT": "40", "PATH": "/bin"}
 	lookup := func(key string) (string, bool) { value, ok := env[key]; return value, ok }
 	owner := core.ProcessIncarnation{PID: 7, StartIdentity: "start"}
-	preset := capturePreset("claude", []string{"--model", "opus", "--effort", "high", "--", "--model", "late"}, "b", owner, lookup)
+	preset := capturePreset("claude", "reviewer", []string{"--model", "opus", "--effort", "high", "--", "--model", "late"}, "b", owner, lookup)
 	if len(preset.Env) != 1 || preset.Env["CLAUDE_MINI_PCT"] != "40" || preset.Executable != "claude" ||
 		preset.Model == nil || *preset.Model != "opus" || preset.Effort == nil || *preset.Effort != "high" ||
-		preset.Binding != "b" || preset.Owner != owner {
+		preset.Binding != "b" || preset.Profile != "reviewer" || preset.Owner != owner {
 		t.Fatalf("capture = %+v", preset)
 	}
 	for _, test := range []struct {

@@ -572,6 +572,7 @@ type LaunchEnd struct {
 // Storage associates it with a session only through that exact owner.
 type LaunchPresetCapture struct {
 	Executable    string
+	Profile       string // isolated provider profile, "" for none
 	Model, Effort *string
 	Env           map[string]string
 	Binding       core.BindingID

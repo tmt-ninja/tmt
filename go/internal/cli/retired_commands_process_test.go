@@ -216,7 +216,7 @@ func TestRetiredCommandsProcess(t *testing.T) {
 					t.Fatalf("%s completion %+v", shell, completion)
 				}
 				neighborsPresent(string(completion.Stdout), shell)
-				retiredAbsent(string(completion.Stdout), shell)
+				retiredAbsent(withoutRunDryRun(t, string(completion.Stdout)), shell)
 			}
 		})
 	})

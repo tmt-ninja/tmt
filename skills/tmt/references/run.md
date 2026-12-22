@@ -178,6 +178,34 @@ child whose launch owner is lost is Unknown and is not a verified input target.
 Do not treat successful spawn, runtime presence or an Ended observation as a
 durable task reply.
 
+### Clean provider profiles
+
+`tmt run --isolated <name> claude|codex|agy` starts the agent in its own provider
+profile, named after the agent. `--profile <profile>` names one yourself, so that
+several agents can share it. The two flags conflict. A profile name has 1 to 64
+lowercase letters, digits, `.`, `_` or `-`, and starts with a letter or digit; an
+agent whose name does not fit needs `--profile`.
+
+The agent starts without the user's own skills, hooks, memory, instruction files,
+plugins and MCP servers. The profile holds the `tmt` and `tmt-inbox` skills and TMT's
+hooks. Files in the working directory, such as its `AGENTS.md`, still apply, and so do
+the provider's built-in skills. TMT does not remove what someone adds to the profile
+later; the launch report lists it under `added`. `providers.toml` does not apply, and
+`--channel` is refused. Start the agent inside a repository, not in the home
+directory, where a provider would read the user's own folders as project folders; TMT
+refuses such a launch.
+
+Each launch prints the profile's root, skills, hooks, earlier conversations and
+sign-in state. To read this without starting anything, add `--dry-run`, and `--json`
+for a document. The launch goes ahead only with the profile's `own` sign-in or, for
+agy, the user's normal one (`shared`). It refuses `other`, which may bill another
+account, `none` and `unknown`; give the user the printed command to run. Never run it for them, and never copy credentials into a profile. Codex also
+asks the user to approve TMT's hooks once in each profile, in `/hooks`.
+
+Agents that share a profile share its sign-in, settings, hook approvals, transcripts
+and, for agy, its brain. Resume, `resume --new` and a driver switch stay in the
+profile; `resume --show` names it, and `resume --forget-launch` leaves it. `tmt rm` keeps the profile and its sign-in.
+
 ### Workspace recovery
 
 Use `tmt workspace ls --socket <original-path> --json` to inspect retained

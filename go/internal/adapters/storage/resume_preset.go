@@ -18,6 +18,8 @@ type resumePreset struct {
 	OwnerStart string            `json:"owner_start"`
 	Harness    *core.DriverName  `json:"harness"`
 	Session    *string           `json:"session"`
+	// Profile is absent for a launch outside an isolated provider profile.
+	Profile string `json:"profile,omitzero"`
 }
 
 func readResumePreset(document string) *resumePreset {
@@ -27,6 +29,7 @@ func readResumePreset(document string) *resumePreset {
 	}
 	if preset.Executable == "" || strings.HasPrefix(preset.Executable, "-") ||
 		strings.ContainsFunc(preset.Executable, unicode.IsControl) ||
+		preset.Profile != "" && !core.ValidProviderProfileName(preset.Profile) ||
 		!validResumeModel(preset.Model) || !validResumeModel(preset.Effort) ||
 		!canonicalBindingID(preset.Binding) || !safeTime(preset.OwnerPID) ||
 		!validStart(preset.OwnerStart) || preset.Env == nil || (preset.Harness == nil) != (preset.Session == nil) {
@@ -65,6 +68,6 @@ func (p resumePreset) matches(selected core.ResumeSession) bool {
 
 func (p resumePreset) projection() *core.ResumeLaunchPreset {
 	return &core.ResumeLaunchPreset{
-		Executable: p.Executable, Model: p.Model, Effort: p.Effort, Env: p.Env, Associated: p.Session != nil,
+		Executable: p.Executable, Profile: p.Profile, Model: p.Model, Effort: p.Effort, Env: p.Env, Associated: p.Session != nil,
 	}
 }

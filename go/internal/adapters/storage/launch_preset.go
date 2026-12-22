@@ -37,7 +37,7 @@ func (p resumePreset) document() (string, bool) {
 // names the failed step.
 func (r bindingRows) RecordLaunchPreset(identity core.IdentityID, capture *ports.LaunchPresetCapture, clear bool) (remembered bool, err error) {
 	if capture != nil {
-		preset := resumePreset{Executable: capture.Executable, Model: capture.Model, Effort: capture.Effort,
+		preset := resumePreset{Executable: capture.Executable, Profile: capture.Profile, Model: capture.Model, Effort: capture.Effort,
 			Env: capture.Env, Binding: string(capture.Binding), OwnerPID: capture.Owner.PID, OwnerStart: capture.Owner.StartIdentity}
 		if document, ok := preset.document(); ok {
 			_, err := r.applyLaunchPreset(identity, []core.MetadataChange{{Key: launchPresetKey, Value: &document}})

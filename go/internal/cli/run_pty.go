@@ -173,6 +173,12 @@ func ptyLaunchArguments(inv invocation, resume bool, name string) []string {
 	} else if inv.has("save") {
 		args = append(args, "--save")
 	}
+	if !resume && inv.has("isolated") {
+		args = append(args, "--isolated")
+	}
+	if !resume && inv.has("profile") {
+		args = append(args, "--profile", inv.options["profile"])
+	}
 	for _, option := range []string{"model", "effort"} {
 		if inv.has(option) {
 			args = append(args, "--"+option, inv.options[option])
