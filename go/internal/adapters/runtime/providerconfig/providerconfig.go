@@ -44,7 +44,17 @@ func (e *Error) Error() string {
 // Config holds the validated per-provider overrides; the zero value has none.
 type Config struct {
 	overrides map[string]overrides
+	file      Location
 }
+
+// Location is the file a read looked at and whether it was there.
+type Location struct {
+	Path   string `json:"path"`
+	Exists bool   `json:"exists"`
+}
+
+// File reports the file Read looked at; it is zero for a Config not from Read.
+func (c Config) File() Location { return c.file }
 
 type overrides struct {
 	command []string
@@ -80,7 +90,7 @@ func Read(dir string) (Config, *Error) {
 	data, err := readBounded(path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return Config{}, nil
+		return Config{file: Location{Path: path}}, nil
 	case errors.Is(err, errTooLarge):
 		return Config{}, fail("file exceeds 64 KiB")
 	case err != nil:
@@ -98,7 +108,11 @@ func Read(dir string) (Config, *Error) {
 		line, column := lineColumn(string(data[:valid]))
 		return Config{}, &Error{Path: path, Line: line, Column: column, Reason: "file must be UTF-8"}
 	}
-	return parse(path, string(data))
+	config, failure := parse(path, string(data))
+	if failure == nil {
+		config.file = Location{Path: path, Exists: true}
+	}
+	return config, failure
 }
 
 var errTooLarge = errors.New("file exceeds the input bound")
