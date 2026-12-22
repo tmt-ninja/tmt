@@ -577,7 +577,7 @@ combine `--resume` with an explicit command, and never resend a task after a
 failed resume. Codex's opt-in channel resumes the exact selected thread, never
 a fresh substitute. Claude exact resume also creates a fresh channel enrollment
 when selected. `--channel` fails if
-enrollment cannot finish safely before startup. Details: `tmt learn --skill tmt run`.
+enrollment cannot finish safely before startup. Details: `{{binary}} learn --skill tmt run`.
 
 ### Provider setup
 
