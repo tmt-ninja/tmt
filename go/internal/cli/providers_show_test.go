@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -125,6 +126,30 @@ func TestProvidersShowMatchesNative(t *testing.T) {
 			}
 			if (status == 0) != (row.name == "absent" || strings.HasPrefix(row.name, "valid")) {
 				t.Fatalf("Go %s %v: %s", row.name, args, got)
+			}
+			if status == 0 {
+				wantPath := filepath.Join(goRoot, "providers.toml")
+				if len(args) == 2 {
+					wantPrefix := "file: " + wantPath + "\n"
+					if row.name == "absent" {
+						wantPrefix = "file: " + wantPath + " (not found)\n"
+					}
+					if !strings.HasPrefix(stdout.String(), wantPrefix) {
+						t.Fatalf("Go %s human output missing path header %q:\n%s", row.name, wantPrefix, stdout.String())
+					}
+				} else {
+					var parsed struct {
+						Path      string `json:"path"`
+						Providers []any  `json:"providers"`
+					}
+					if err := json.Unmarshal(stdout.Bytes(), &parsed); err != nil {
+						t.Fatalf("Go %s JSON unmarshal: %v\n%s", row.name, err, stdout.String())
+					}
+					if parsed.Path != wantPath || len(parsed.Providers) != 8 {
+						t.Fatalf("Go %s JSON path=%q providers=%d; want path=%q providers=8",
+							row.name, parsed.Path, len(parsed.Providers), wantPath)
+					}
+				}
 			}
 		}
 	}

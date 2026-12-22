@@ -44,7 +44,11 @@ func (e *Error) Error() string {
 // Config holds the validated per-provider overrides; the zero value has none.
 type Config struct {
 	overrides map[string]overrides
+	found     bool
 }
+
+// Found reports whether providers.toml existed and was read.
+func (c Config) Found() bool { return c.found }
 
 type overrides struct {
 	command []string
@@ -137,7 +141,7 @@ func parse(path, text string) (Config, *Error) {
 	if err != nil {
 		return Config{}, fail(offset, "invalid TOML")
 	}
-	config := Config{overrides: map[string]overrides{}}
+	config := Config{overrides: map[string]overrides{}, found: true}
 	known := drivers.NativeExecutables()
 	for _, name := range root.keys {
 		item := root.items[name]
