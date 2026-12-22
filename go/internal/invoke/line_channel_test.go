@@ -235,7 +235,7 @@ sleep 30'`, 64)
 // second signal must not be sent even though a member still holds the pipes.
 func TestTerminateSendsNoSecondSignalAfterTheLeaderIsReaped(t *testing.T) {
 	channel, f := startChannel(t, `echo $$ > pid
-perl -e '$SIG{TERM} = sub { open F, ">>terms"; print F "x\n"; close F }; open F, ">up"; print F "1\n"; close F; sleep 1 while 1' &
+perl -e '$SIG{TERM} = sub { open F, ">>terms"; print F "x\n"; close F }; open F, ">up"; print F "1\n"; close F; select undef, undef, undef, 0.01 until -e "release"' &
 exit 0`, 64)
 	ready(t, filepath.Join(f.dir, "up"))
 	raw, err := os.ReadFile(filepath.Join(f.dir, "pid"))
@@ -253,8 +253,20 @@ exit 0`, 64)
 	if state, err := process.Wait(); err != nil || !state.Success() {
 		t.Fatalf("reap = %v, %v", state, err)
 	}
-	if _, err := channel.Terminate(time.Now().Add(500 * time.Millisecond)); err == nil || err.Kind != invoke.FailureDeadline {
-		t.Fatalf("terminate = %+v", err)
+	finished := make(chan *invoke.Error, 1)
+	go func() {
+		_, err := channel.Terminate(time.Now().Add(startBudget))
+		finished <- err
+	}()
+	// The member lives until it is released, so a slow handler is waited for.
+	// A second signal would follow the first within one 20 ms pipe wait.
+	ready(t, filepath.Join(f.dir, "terms"))
+	time.Sleep(200 * time.Millisecond)
+	if err := os.WriteFile(filepath.Join(f.dir, "release"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-finished; err == nil || err.Kind != invoke.FailureIO || err.Phase != invoke.PhaseWait {
+		t.Fatalf("terminate without its leader = %+v", err)
 	}
 	if raw, err := os.ReadFile(filepath.Join(f.dir, "terms")); err != nil || string(raw) != "x\n" {
 		t.Fatalf("the member got %q, %v; want one signal", raw, err)
