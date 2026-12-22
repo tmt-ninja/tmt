@@ -68,7 +68,7 @@ func TestDigestUsageAgainstFrozenContractVectors(t *testing.T) {
 				if failure != nil {
 					t.Fatal(failure)
 				}
-				assertUsageJSON(t, plan.report(evidence, nil, prices.Table), vector.Expected)
+				assertUsageJSON(t, plan.report(evidence, nil, usagePricer{table: prices.Table}), vector.Expected)
 				return
 			}
 			labels := make(map[string]UsageLabel)
@@ -92,7 +92,7 @@ func TestDigestUsageAgainstFrozenContractVectors(t *testing.T) {
 			if failure != nil {
 				t.Fatal(failure)
 			}
-			section, lines, failure := assembleUsage(history, prices.Table, vector.Observed)
+			section, lines, failure := assembleUsage(history, usagePricer{table: prices.Table}, vector.Observed)
 			if failure != nil {
 				t.Fatal(failure)
 			}

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -53,6 +54,65 @@ func TestDigestUsageExecutable(t *testing.T) {
 	}
 	if tables != want {
 		t.Fatalf("CSV = %+v, want %+v", tables, want)
+	}
+}
+
+func TestDigestExplainPriceExecutable(t *testing.T) {
+	binary := digestExecutable(t)
+	root := usageExecutableFixture(t)
+	data, err := os.ReadFile("../../../extensions/tmt-digest/contracts/vectors/usage-report-v1.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	type history struct {
+		Identities []json.RawMessage `json:"identities"`
+	}
+	var vectors struct {
+		Cases []struct {
+			Labels []UsageLabel `json:"labels"`
+			Totals history      `json:"totals"`
+			Series history      `json:"series"`
+		} `json:"cases"`
+	}
+	if err := json.Unmarshal(data, &vectors); err != nil {
+		t.Fatal(err)
+	}
+	// One seat used a listed model and the other a model with no price row.
+	vector := vectors.Cases[1]
+	for name, value := range map[string]any{
+		"roster": map[string]any{"identities": []UsageLabel{vector.Labels[0], vector.Labels[4]}},
+		"totals": history{[]json.RawMessage{vector.Totals.Identities[0], vector.Totals.Identities[4]}},
+		"series": history{[]json.RawMessage{vector.Series.Identities[0], vector.Series.Identities[4]}},
+	} {
+		if err := os.WriteFile(filepath.Join(root, name), mustFixtureJSON(t, value), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env := []string{"HOME=" + root, "TMT_HOME=" + filepath.Join(root, "native"), "TMT_GO_HOME=" + filepath.Join(root, "go"),
+		"TMT_EXECUTABLE=" + filepath.Join(root, "core"), "TMT_DIGEST_PRICING_URL=off", "NO_COLOR=1", "LC_ALL=C"}
+	run := func(args ...string) string {
+		t.Helper()
+		got := runDigestExecutable(t, root, env, binary, append([]string{"usage", "report"}, args...)...)
+		if got.code != 0 || got.stderr != "" {
+			t.Fatalf("%q = %+v", args, got)
+		}
+		return got.stdout
+	}
+	const explanation = `"priceExplanation":[{"modelId":"claude-opus-5-5","rows":[{"effectiveFrom":null,"source":"https://platform.claude.com/docs/en/about-claude/pricing","asOf":"2026-11-27","pricingVersion":"2026-12-18"}],"costUnavailable":[]},` +
+		`{"modelId":"future-model","rows":[],"costUnavailable":["no_price"]}],`
+	clock := regexp.MustCompile(`"observedAtMs":\d+`)
+	plain, explained := run("--json"), run("--json", "--explain-price")
+	if !strings.Contains(explained, explanation) {
+		t.Fatalf("explained report = %s", explained)
+	}
+	if got := strings.Replace(explained, explanation, "", 1); clock.ReplaceAllString(got, "") != clock.ReplaceAllString(plain, "") {
+		t.Fatalf("the flag changed more than its own field:\n%s\n%s", got, plain)
+	}
+	want := "PRICES USED 2\n" +
+		"  claude-opus-5-5  no start date  as of 2026-11-27  table 2026-12-18  https://platform.claude.com/docs/en/about-claude/pricing\n" +
+		"  future-model     no_price                         table 2026-12-18\n"
+	if got := run("--explain-price"); got != want {
+		t.Fatalf("text = %q, want %q", got, want)
 	}
 }
 

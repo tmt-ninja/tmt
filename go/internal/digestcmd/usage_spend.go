@@ -245,9 +245,9 @@ func (t spendTally) value() SpendValue {
 	return value
 }
 
-func (t *spendTally) quote(model usageModel, table *pricing.Table, at uint64) {
+func (t *spendTally) quote(model usageModel, prices usagePricer, at uint64) {
 	t.models[model.ID] = true
-	quote, reason := model.quote(table, at)
+	quote, reason := prices.quote(model, at)
 	if reason != "" {
 		t.refuse(string(reason))
 		t.unpriced = true
@@ -264,7 +264,7 @@ func (t *spendTally) quote(model usageModel, table *pricing.Table, at uint64) {
 	t.micros += quote.USDMicros
 }
 
-func (plan spendPlan) values(start uint64, evidence []spendEvidence, reasons []string, table *pricing.Table) map[string]*spendTally {
+func (plan spendPlan) values(start uint64, evidence []spendEvidence, reasons []string, prices usagePricer) map[string]*spendTally {
 	values := make(map[string]*spendTally, len(spendProviders))
 	shared := map[string]bool{}
 	for _, reason := range reasons {
@@ -315,7 +315,7 @@ func (plan spendPlan) values(start uint64, evidence []spendEvidence, reasons []s
 					continue
 				}
 				if value := values[pricing.Provider(id)]; value != nil {
-					value.quote(segment, table, from)
+					value.quote(segment, prices, from)
 				} else {
 					shared["unmapped_model"] = true
 				}
@@ -362,11 +362,11 @@ type spendReport struct {
 	Providers []spendProviderReport `json:"providers"`
 }
 
-func (plan spendPlan) report(evidence []spendEvidence, reasons []string, table *pricing.Table) *spendReport {
-	values := plan.values(plan.From, evidence, reasons, table)
+func (plan spendPlan) report(evidence []spendEvidence, reasons []string, prices usagePricer) *spendReport {
+	values := plan.values(plan.From, evidence, reasons, prices)
 	var paces [len(spendPaces)]map[string]*spendTally
 	for i, pace := range spendPaces {
-		paces[i] = plan.values(subtract(plan.To, pace), evidence, reasons, table)
+		paces[i] = plan.values(subtract(plan.To, pace), evidence, reasons, prices)
 	}
 	report := &spendReport{Requested: plan.Requested, From: plan.From, To: plan.To,
 		Providers: make([]spendProviderReport, 0, len(spendProviders))}

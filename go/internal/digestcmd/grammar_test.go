@@ -42,6 +42,8 @@ func TestGrammarAdmitsDigestCommandsBeforeCoreDiscovery(t *testing.T) {
 		{[]string{"skill"}, skillRoute},
 		{[]string{"decisions", "--report", "--recompute", "20m", "--json"}, decisionsRoute},
 		{[]string{"usage", "report", "--csv", "exchange"}, reportRoute},
+		{[]string{"usage", "report", "--explain-price"}, reportRoute},
+		{[]string{"usage", "report", "--from", "2026-12-01T00:00:00Z", "--explain-price", "--json"}, reportRoute},
 		{[]string{"tick", "--component-lease", "token", "--component-until-ms", "42"}, tickRoute},
 	} {
 		got, err := parse(test.args)
@@ -54,6 +56,7 @@ func TestGrammarAdmitsDigestCommandsBeforeCoreDiscovery(t *testing.T) {
 		{"tick", "--component-lease", "token"}, {"status"},
 		{"status", "--window", "lifetime", "--max-buckets", "1", "--json"},
 		{"decisions", "--recompute", "20m", "--json"}, {"usage", "report", "--json", "--csv", "usage"},
+		{"usage", "report", "--explain-price", "--csv", "usage"}, {"usage", "report"}, {"status", "--json", "--explain-price"},
 	} {
 		if _, err := parse(args); err == nil {
 			t.Errorf("parse(%q) admitted invalid arguments", args)

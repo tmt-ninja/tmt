@@ -35,6 +35,28 @@ func TestListPricesDistinguishRetainedCacheWritesAndUnpricedTokens(t *testing.T)
 	}
 }
 
+func TestQuotesNameTheRowThatPricedThem(t *testing.T) {
+	midnight := uint64(1_796_083_200_000) // 2026-12-01T00:00:00Z
+	for at, want := range map[uint64]struct {
+		start  string
+		micros uint64
+	}{midnight - 1: {"", 2_000_000}, midnight: {"2026-12-01", 4_000_000}} {
+		quote, reason := BuiltIn().Quote("gemini-4-argon", at, Tokens{Input: 1_000_000})
+		start := ""
+		if quote.EffectiveFrom != nil {
+			start = *quote.EffectiveFrom
+		}
+		if reason != "" || start != want.start || quote.USDMicros != want.micros ||
+			quote.Source != "https://ai.google.dev/gemini-api/docs/pricing" || quote.AsOf != "2026-11-27" {
+			t.Errorf("at %d: %+v, %q", at, quote, reason)
+		}
+	}
+	quote, reason := BuiltIn().Quote(unbilledModel, midnight, Tokens{Input: 1})
+	if reason != "" || quote.Source != unbilledSource || quote.AsOf != quote.PricingVersion {
+		t.Errorf("unbilled model: %+v, %q", quote, reason)
+	}
+}
+
 func TestListPricesCoverCurrentAstraAndNeonModels(t *testing.T) {
 	writes := uint64(0)
 	tokens := Tokens{Input: 2_000_000, Cached: 1_000_000, Write: &writes, Output: 1_000_000}

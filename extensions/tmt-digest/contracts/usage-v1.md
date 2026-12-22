@@ -5,6 +5,8 @@ joins Core's public consumption, limit and exchange documents into one read for
 people and spreadsheets. `--since` defaults to `24h`; exactly one output is chosen.
 `tmt digest usage report --from <RFC3339> --json` reads from an absolute start instead
 and adds [spend per provider](#spend-from-a-start).
+`--explain-price` shows [the price row used for each model](#price-explanation): alone it
+prints that as text, with `--json` it adds one field, and it conflicts with `--csv`.
 It is read-only: Digest keeps no usage store, collector or scheduler for it, and it
 never changes settings or delivers messages. Token figures come from Core; input
 cost estimates use Digest's existing price-table owner and add no usage evidence.
@@ -125,6 +127,7 @@ with Core's usual 15 seconds and 1 MiB per call:
   Supported quotes round per model to the nearest micro-dollar, half upward,
   through the canonical pricing owner. Its explicit unbilled-model rule still
   applies. Cost never determines provider membership or token ordering.
+- `priceExplanation`: only with `--explain-price`; see [Price explanation](#price-explanation).
 - `limits[]`: account windows, deduplicated by `(provider, account key, windowMinutes, resetsAtMs)`
   across seats and buckets; the newest observation wins and windows are never summed.
   The report first reads Core's account-level `consumption.limits`
@@ -179,7 +182,28 @@ serviceTiers}` for a series bucket in which some seat observed a balance: the
 Only the roster is fatal. A failed flow leaves `exchange` null; unresolved names are
 null; a failed or inconsistent history batch makes its identities `read_failed`.
 Retired identities have no listing, so one appears only as a flow participant.
-Failure exits 1 and prints `{"version":1,"error":{code,message}}` on stdout with `--json`, or a one-line error on stderr with `--csv`.
+Failure exits 1 and prints `{"version":1,"error":{code,message}}` on stdout with `--json`, or a one-line error on stderr without it.
+
+## Price explanation
+
+`priceExplanation[]` has one row per model id the report priced, ascending:
+`{modelId, rows, costUnavailable}`. It covers `usage.models[]` and, in a `--from` report,
+the segments behind `spend`. Without the flag the field is absent and the report is unchanged.
+
+- `rows[]` are the price rows used, by ascending `effectiveFrom` (null first):
+  `{effectiveFrom, source, asOf, pricingVersion}`. Each is taken from the
+  [quote](digest-v1.md#quotes) that priced the usage, never from a second lookup. A
+  `--since` report prices at one instant, so a model has at most one; a `--from` report
+  that crosses a dated rate lists each row it applied.
+- `costUnavailable` holds the sorted reasons some share of the model had no quote:
+  `no_price` (no row for the id on that day), `class_price_missing` (the row has no rate
+  for a class with tokens) or `unsafe_cost`. A model with no quote at all has empty
+  `rows`: it is unpriced, never zero or another model's rate.
+
+A provider's `inputCost` uses the same table at the same instant and has no entry of its own.
+
+The text form prints one line per row or reason, each with the table version, and a warning
+for each failed usage, retired or spend read, because models may then be missing from it.
 
 ## Spend from a start
 
