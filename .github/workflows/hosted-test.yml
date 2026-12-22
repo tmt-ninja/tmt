@@ -1,0 +1,107 @@
+# Affected tests of one pushed head, dispatched by scripts/hosted-test.sh (#8724).
+# It never replaces PR CI or the merge group, and its job names match no required
+# check. Read-only: no secrets, no cache writes; inputs reach the shell only
+# through the environment and typescript/scripts/hosted-test.mjs validates them.
+name: hosted-test
+run-name: hosted-test ${{ inputs.nonce }}
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: The head the caller expects
+        required: true
+      nonce:
+        description: Caller's run identity
+        required: true
+      go:
+        description: Go packages under go/, space separated; empty skips the Go job
+        default: ''
+      ts:
+        description: Tooling test files, space separated, or all; empty skips the TypeScript job
+        default: ''
+
+concurrency:
+  group: hosted-test-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  SEGMENT_DOWNLOAD_TIMEOUT_MINS: '2'
+
+jobs:
+  go:
+    name: Hosted Go tests
+    if: inputs.go != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CGO_ENABLED: '0'
+    steps:
+      - &checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - &exact-head
+        name: Require the expected head
+        env:
+          EXPECTED_SHA: ${{ inputs.sha }}
+        run: test "$GITHUB_SHA" = "$EXPECTED_SHA"
+      - &go-toolchain
+        uses: ./.github/actions/setup-go-toolchain
+        with:
+          go-mod: go/go.mod
+      - &go-cache
+        name: Restore Go modules and build cache
+        uses: actions/cache/restore@v4
+        continue-on-error: true
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-ci-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go/go.mod', 'go/go.sum') }}
+      - uses: ./.github/actions/setup-node-toolchain
+        with:
+          node-version: 26.15.1
+      - &shell-packages
+        uses: ./.github/actions/apt-install/cached
+        with:
+          family: shell
+          packages: tmux zsh
+      - name: Test the selected packages
+        env:
+          HOSTED_GO: ${{ inputs.go }}
+        run: env -u TMUX -u TMUX_PANE node typescript/scripts/hosted-test.mjs run-go
+
+  typescript:
+    name: Hosted TypeScript tests
+    if: inputs.ts != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - *checkout
+      - *exact-head
+      - *go-toolchain
+      - *go-cache
+      - uses: ./.github/actions/setup-tooling
+      - name: Install dependencies
+        working-directory: typescript
+        run: |
+          pnpm --filter tmt install --frozen-lockfile
+          pnpm --filter @tmt/browser-ui install --frozen-lockfile --ignore-scripts
+      - *shell-packages
+      - name: Build the executables the tooling tests use
+        run: |
+          sh go/scripts/build-cli.sh go/bin/tmt linux/amd64
+          cd go
+          CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-driver-herdr ./cmd/tmt-driver-herdr
+          go build -mod=readonly -trimpath -o bin/release-version ./cmd/release-version
+          CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/fixtures/ ./test/fixtures/runtime-caller-fixture ./test/fixtures/colab-runtime-fixture
+      - name: Prepare pinned Cargo before historical release fixtures run in parallel
+        working-directory: typescript/test/fixtures/cargo
+        run: env -u RUSTUP_TOOLCHAIN cargo --version
+      - name: Test the selected files
+        env:
+          HOSTED_TS: ${{ inputs.ts }}
+        run: env -u TMUX -u TMUX_PANE node typescript/scripts/hosted-test.mjs run-ts

@@ -43,6 +43,14 @@ matching bytes alone do not prove invocation behavior. Process/archive producers
 must supply CLI and independently owned companions; the [fixture contract](../tmt-release/references/installation-fixtures.md#process-fixture-builds)
 defines the inputs.
 
+## Hosted affected tests
+
+When the Mac's heavy slots are busy, or a run would be heavy, push and use
+`scripts/hosted-test.sh` instead of testing locally. It prints pass or fail for
+that head; [its header](../../../scripts/hosted-test.sh) owns arguments and exit
+codes, and exit 75 means busy runners, not a result. It runs no native, Docker,
+race, browser or macOS tests and never replaces PR CI or the merge group.
+
 ## Architecture maintenance
 
 Apply the [maintenance contract](../../../ARCHITECTURE.md#maintenance-contract)
