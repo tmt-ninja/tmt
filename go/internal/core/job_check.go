@@ -207,6 +207,11 @@ type EvaluatorChoice struct {
 
 var evaluatorName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
 
+var evaluatorModel = regexp.MustCompile(`^[a-z0-9][a-zA-Z0-9._-]{0,99}$`)
+
+// ValidEvaluatorModel accepts a model name that cannot be read as an option.
+func ValidEvaluatorModel(name string) bool { return evaluatorModel.MatchString(name) }
+
 // InvalidCustomEvaluator says what is wrong, or nothing. The caller refuses
 // the names of drivers.
 func InvalidCustomEvaluator(evaluator CustomEvaluator) string {

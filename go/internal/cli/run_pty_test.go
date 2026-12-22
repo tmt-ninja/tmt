@@ -1877,6 +1877,50 @@ printf 'VIEWER-BEFORE:%s\nVIEWER-AFTER:%s\nVIEWER-EXIT:%s\n' "$before" "$after" 
 	}
 }
 
+// personTerminal opens a private terminal for in-process commands. Text sent to
+// input is typed there; display collects what it shows.
+func personTerminal(t *testing.T) (terminal *os.File, input io.Writer, display *focusTerminalOutput) {
+	t.Helper()
+	script, err := exec.LookPath("script")
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := filepath.Join(t.TempDir(), "tty")
+	hold := "stty -echo cols 200; tty > " + core.CommandWord(name+".new") + "; mv " + core.CommandWord(name+".new") + " " + core.CommandWord(name) + "; exec sleep 60"
+	args := []string{"-q", "/dev/null", "/bin/sh", "-c", hold}
+	if goruntime.GOOS != "darwin" {
+		args = []string{"-q", "-c", hold, "/dev/null"}
+	}
+	cmd := exec.CommandContext(t.Context(), script, args...)
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "SHELL=/bin/sh", "TERM=xterm"}
+	display = &focusTerminalOutput{}
+	cmd.Stdout, cmd.Stderr = display, display
+	pipe, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = pipe.Close()
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	})
+	waitForPrivateFake(t, t.Context(), func() (bool, error) {
+		path, err := os.ReadFile(name)
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		if err == nil {
+			terminal, err = os.OpenFile(strings.TrimSpace(string(path)), os.O_RDWR, 0)
+		}
+		return err == nil, err
+	})
+	t.Cleanup(func() { _ = terminal.Close() })
+	return terminal, pipe, display
+}
+
 func focusTerminalField(t *testing.T, display, label string) string {
 	t.Helper()
 	_, remainder, ok := strings.Cut(display, label)

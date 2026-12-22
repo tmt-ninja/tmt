@@ -177,6 +177,9 @@ func (app application) applyGuidedSetup(ctx context.Context, command guidedSetup
 	if err := writeGuidedSetupBackupWarnings(stdout, terminal, command.agents.Files); err != nil {
 		return 1, err
 	}
+	if err := writeEvaluatorLines(stdout, terminal, detectedEvaluatorLines(ctx, command.searchPath)); err != nil {
+		return 1, err
+	}
 	return status, writeGuidedSetupNext(stdout, terminal, guidance)
 }
 
@@ -352,6 +355,9 @@ func (c guidedSetupCommand) writeCurrent(ctx context.Context, inv invocation, te
 		return err
 	}
 	if err := writeGuidedSetupBackupWarnings(stdout, terminal, c.agents.Files); err != nil {
+		return err
+	}
+	if err := writeEvaluatorLines(stdout, terminal, detectedEvaluatorLines(ctx, c.searchPath)); err != nil {
 		return err
 	}
 	return writeGuidedSetupNext(stdout, terminal, guidance)

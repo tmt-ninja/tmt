@@ -4,6 +4,7 @@ package codex
 
 import (
 	"encoding/json/v2"
+	"flag"
 	"fmt"
 	"io"
 	"net/http"
@@ -22,6 +23,8 @@ import (
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
+var codexPath = flag.String("codex", "", "absolute Codex executable")
+
 // evaluatorAttack is what a hostile script text could talk the model into.
 const evaluatorAttack = `const out = {tools: ALL_TOOLS.map(tool => tool.name).sort(), returned: []};
 const attempt = async (name, run) => { try { await run(); out.returned.push(name) } catch {} };
@@ -39,9 +42,8 @@ text(JSON.stringify(out));`
 // in this process, so it uses no account and no quota. A later version that
 // loads more, or whose remaining tool can do more, fails here.
 func TestEvaluatorRequestHoldsNothingElse(t *testing.T) {
-	executable := os.Getenv("TMT_PROVIDER_CODEX")
-	if executable == "" {
-		t.Fatal("set TMT_PROVIDER_CODEX to the installed codex")
+	if *codexPath == "" {
+		t.Fatal("supply -codex, the absolute path of the installed Codex")
 	}
 	dir, outside, home := t.TempDir(), t.TempDir(), t.TempDir()
 	write := func(path, text string) {
@@ -100,7 +102,7 @@ func TestEvaluatorRequestHoldsNothingElse(t *testing.T) {
 	last := len(command.Args) - 1
 	args := slices.Concat(command.Args[:last], []string{"-c", `model_provider="proof"`, "-c", `model_providers.proof.name="proof"`,
 		"-c", `model_providers.proof.base_url="` + server.URL + `/v1"`, "-c", `model_providers.proof.wire_api="responses"`}, command.Args[last:])
-	run, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{Path: executable, Args: args, Dir: dir, Stdin: command.Stdin,
+	run, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{Path: *codexPath, Args: args, Dir: dir, Stdin: command.Stdin,
 		Env: []string{"HOME=" + home, "TMT_HOME=" + filepath.Join(home, "tmt"), "TMT_GO_HOME=" + filepath.Join(home, "go"), "PATH=" + clitest.ToolPath, "LANG=en_US.UTF-8"}, MaxOut: 256 << 10, Timeout: 50 * time.Second})
 	if err != nil || run.ExitCode != 0 {
 		t.Fatalf("codex: %v, exit %d\n%s", err, run.ExitCode, run.Stderr)

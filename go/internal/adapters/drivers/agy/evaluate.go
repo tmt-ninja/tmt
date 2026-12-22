@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers"
@@ -41,11 +42,13 @@ var evaluatorSignedIn = regexp.MustCompile(`^Signed in as .* \(([A-Za-z0-9 ._-]{
 var Evaluator = drivers.Evaluator{
 	MinVersion: "1.6.1",
 	KeepsRuns:  true, // as a conversation in the user's agy folder; no flag stops it
-	SignInArgs: []string{"login", "--status"},
-	SignIn:     evaluatorSignIn,
-	SignInHelp: "agy login",
-	Command:    evaluatorCommand,
-	Answer:     evaluatorAnswer,
+	// It lists every tool at the start, also those the agent file removes.
+	ToolsSeenAfter: true,
+	SignInArgs:     []string{"login", "--status"},
+	SignIn:         evaluatorSignIn,
+	SignInHelp:     "agy login",
+	Command:        evaluatorCommand,
+	Answer:         evaluatorAnswer,
 }
 
 func evaluatorSignIn(run ports.Bounded) (method string, ok bool) {
@@ -73,7 +76,6 @@ func evaluatorCommand(in drivers.EvaluatorRequest) drivers.EvaluatorCommand {
 func evaluatorAnswer(run ports.Bounded) (answer drivers.EvaluatorAnswer) {
 	type step struct {
 		Type string `json:"step_type"`
-		Tool string `json:"tool_name"`
 	}
 	type result struct {
 		Status           string         `json:"status"`
@@ -98,7 +100,9 @@ func evaluatorAnswer(run ports.Bounded) (answer drivers.EvaluatorAnswer) {
 			badEvent = true
 			break
 		}
-		if event.Step != nil && event.Step.Type == "tool" && event.Step.Tool != "finish" {
+		// A tool call has the type "tool"; finish has its own. A type that this
+		// version does not know can be a tool as well.
+		if event.Step != nil && !slices.Contains([]string{"user_input", "agent_response", "finish"}, event.Step.Type) {
 			otherTool = true
 		}
 		if event.Result != nil {

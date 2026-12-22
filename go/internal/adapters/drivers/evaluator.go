@@ -37,6 +37,7 @@ type Evaluator struct {
 	ReadsFiles            bool // a tool can still look at files
 	LoadsUserInstructions bool // the user's own global instructions reach it
 	KeepsRuns             bool // the CLI saves each run, with its facts
+	ToolsSeenAfter        bool // its tool limits show only in the events of a finished run
 
 	SignInArgs []string
 	SignIn     func(ports.Bounded) (method string, ok bool)

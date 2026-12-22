@@ -4,6 +4,7 @@ import (
 	"encoding/json/v2"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -37,7 +38,7 @@ func kinds() []kind {
 	}
 	return []kind{
 		{"claude", &claude.Evaluator, "2.1.354 (Claude Code)", signedInClaude, wrap(`{"is_error":false,"subtype":"success","total_cost_usd":0.0004,"modelUsage":{"m":{"inputTokens":2,"outputTokens":5,"cacheReadInputTokens":3,"cacheCreationInputTokens":4}},"structured_output":`, "}")},
-		{"agy", &agy.Evaluator, "1.6.1", signedInAgy, wrap(`{"event":"init","init":{"tools":["finish"]}}`+"\n"+`{"event":"step_update","step_update":{"state":"DONE","step_type":"tool","tool_name":"finish"}}`+"\n"+
+		{"agy", &agy.Evaluator, "1.6.1", signedInAgy, wrap(`{"event":"init","init":{"tools":["finish"]}}`+"\n"+`{"event":"step_update","step_update":{"state":"DONE","step_type":"finish"}}`+"\n"+
 			`{"event":"result","result":{"status":"SUCCESS","response":"prose {}","usage":{"input_tokens":6,"output_tokens":5,"cache_read_tokens":3},"structured_output":`, "}}")},
 		{"codex", &codex.Evaluator, "codex-cli 0.179.0", "echo 'Logged in using ChatGPT' >&2", func(answer string) string {
 			text, err := json.Marshal(answer)
@@ -286,10 +287,60 @@ func TestReadinessNamesTheReason(t *testing.T) {
 func TestAgyThatIgnoresItsAgentFails(t *testing.T) {
 	k := kinds()[1]
 	b := newBench(t, k, `cat .agents/agents/tmt-evaluator.md > "$BENCH/agent"; `+giveAnswer)
-	// The recorded form of a refused call, with a valid answer after it.
-	b.answers(t, `{"event":"step_update","step_update":{"state":"ERROR","step_type":"tool","tool_name":"read_file"}}`+"\n"+k.envelope(quiet))
-	wantCode(t, b.run(t), core.CheckEvaluatorExit)
+	// The recorded form of a refused call, then a type that nobody knows yet.
+	for _, step := range []string{`{"state":"ERROR","step_type":"tool","tool_name":"read_file"}`, `{"state":"DONE","step_type":"new"}`} {
+		b.answers(t, `{"event":"step_update","step_update":`+step+"}\n"+k.envelope(quiet))
+		wantCode(t, b.run(t), core.CheckEvaluatorExit)
+	}
 	if agent := read(t, b.bin, "agent"); !strings.Contains(agent, "tools: [finish]\ninheritCustomizations: false\ninheritMcp: false\n") {
 		t.Fatalf("agent file = %s", agent)
+	}
+}
+
+// The example in the contract, with a stand-in for the user's model CLI.
+func TestContractExampleJudgesWithTheUsersOwnModel(t *testing.T) {
+	contract, err := os.ReadFile("../../../../contracts/evaluators-v1.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, after, _ := strings.Cut(string(contract), "```sh judge-local\n")
+	script, _, found := strings.Cut(after, "```")
+	if !found {
+		t.Fatal("the contract has no judge-local example")
+	}
+	bin := t.TempDir()
+	for name, text := range map[string]string{
+		"judge-local": script,
+		"my-llm": `#!/bin/sh
+[ "$1 $2 $3 $5 $6" = "run local-model --system --json-schema schema.json" ] || exit 3
+[ "$4" = "Report idle seats." ] && [ "$(cat)" = "seat-a idle" ] && [ -s schema.json ] || exit 4
+echo '{"status":"alert","summary":"One seat is idle.","items":[{"target":"seat-a","reason":"idle","suggestedAction":"check it"}],"fields":{}}'
+`} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(text), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runner := Runner{Process: process.Runner{}, TempDir: t.TempDir(), Getenv: func(string) string { return "" }}
+	facts := "seat-a idle"
+	out := runner.Evaluate(t.Context(), Evaluator{Name: "local", Argv: []string{filepath.Join(bin, "judge-local")}},
+		Request{Instruction: "Report idle seats.", Facts: &facts, Path: bin + ":/usr/bin:/bin", Timeout: 20 * time.Second})
+	if out.Result.Status != core.CheckAlert || len(out.Result.Items) != 1 || out.CostMicroUSD != nil {
+		t.Fatalf("outcome = %+v", out.Result)
+	}
+}
+
+// TMT's own part names no provider; only a driver may.
+func TestNoProviderNameInTheSharedCode(t *testing.T) {
+	names := drivers.NativeExecutables()
+	for _, path := range []string{"evaluate.go", "../storage/evaluators.go", "../drivers/evaluator.go", "../../core/job_check.go"} {
+		text, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range names {
+			if regexp.MustCompile(`(?i)\b` + regexp.QuoteMeta(name) + `\b`).Match(text) {
+				t.Errorf("%s names %s", path, name)
+			}
+		}
 	}
 }

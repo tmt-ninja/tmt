@@ -17,6 +17,18 @@ the pinned range and never start a model. Review provider behavior before changi
 pin. Help-parser acceptance does not prove a session can resume. Normal `tmt run` does
 not run these checks.
 
+### Evaluator proof
+
+```bash
+(cd go && env -u TMUX -u TMUX_PANE go test -count=1 -tags providercontract ./internal/adapters/drivers/codex -run '^TestEvaluatorRequestHoldsNothingElse$' -args -codex /absolute/codex)
+```
+
+It runs the installed Codex with the evaluator's exact arguments against a server in
+the test, with a private home and no account. The server answers with a hostile tool
+call. Run it before raising the evaluator's `MinVersion`, and after a Codex release
+that changes its tools. A failure means that the evaluator must become unsupported
+until its arguments are fixed.
+
 ## Provider setup and lifecycle
 
 `test/native/setup.test.ts` owns CLI consent, stable-launcher repair/removal, the

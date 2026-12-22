@@ -447,6 +447,10 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 			return app.runOrchJobWrite(ctx, root, invocation, stdout, stderr)
 		}
 		return publish(stdout, stderr, runOrch(ctx, root, invocation), invocation.json)
+	case "evaluator":
+		if len(invocation.path) == 2 {
+			return app.runEvaluator(ctx, root, invocation, stdout, stderr)
+		}
 	case "storage":
 		return publish(stdout, stderr, runStorage(ctx, root), invocation.json)
 	case "terminal":
