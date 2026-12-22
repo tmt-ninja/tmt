@@ -56,12 +56,18 @@ func scheduleReplyNoticeBatch(ctx context.Context, root home.Root, batches ports
 }
 
 func (app application) runNoticeWorker(ctx context.Context, root home.Root, inv invocation, stdout, stderr io.Writer) int {
-	return app.runNoticeWorkerWith(ctx, root, inv, stdout, stderr, process.EnterDetachedSession, discardNoticeLog)
+	return app.runNoticeWorkerWith(ctx, root, inv, stdout, stderr, noticeWorkerEnter, discardNoticeLog)
 }
 
 func (app application) runNoticeWorkerWith(ctx context.Context, root home.Root, inv invocation, stdout, stderr io.Writer,
 	enter func() error, discard func(home.Root, string, *os.File) error,
 ) int {
+	giveUp := time.AfterFunc(noticeStartLimit, func() {
+		_ = warn(stderr, fmt.Sprintf("Notice worker was not ready within %s; it gave up.", noticeStartLimit))
+		os.Exit(1)
+	})
+	defer giveUp.Stop()
+	stdout = noticeReadiness{stdout, giveUp}
 	id := inv.operands[0]
 	batch := inv.path[0] == "__reply-notice-worker"
 	var path string

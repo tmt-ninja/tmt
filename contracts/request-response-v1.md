@@ -555,8 +555,17 @@ never push originator hints. The reply hint goes to the originator's recorded tm
 server wherever `reply` runs, so it needs no tmux context in the replier's
 environment; it does need a `tmux` executable on `PATH` and a reachable socket.
 Otherwise the durable reply stands, its JSON `notification` is `unavailable`, and
-nothing is retried. Worker
-startup failure warns without undoing acceptance. Its state-directory log,
+nothing is retried.
+
+A command waits at most 3 s for a reply notice worker or timeout observer to be
+ready. A worker that exits or answers wrongly is a startup failure: it is ended,
+and the command warns without undoing acceptance. A worker that is only not ready
+yet is left to finish, and the command warns that the notice is not confirmed. It
+does its work when it becomes ready, so a timeout hint whose deadline passed
+goes out then. It ends itself if it is not ready within 60 s of starting; a reply
+batch then stays queued for a later reply's worker, and a timeout hint is not sent.
+Workers that exist at the same time for one batch or request deliver it once. The
+observer's state-directory log,
 `request-observers/<request-id>.log`, holds only the observer PID and a bounded
 failure line, never message bodies/receipts. A clean exit (final or deadline)
 removes that log; a failed or killed observer leaves it for diagnosis for 14 days.

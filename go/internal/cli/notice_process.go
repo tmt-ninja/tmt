@@ -20,6 +20,42 @@ import (
 
 const noticeWorkerReady = 'R'
 
+// noticeStartWait is how long a command waits for its worker to be ready.
+const noticeStartWait = 3 * time.Second
+
+// noticeStartLimit is how long a worker may take to become ready before it
+// ends itself.
+var noticeStartLimit = time.Minute
+
+// noticeWorkerEnter is the worker's first step.
+var noticeWorkerEnter = enterNoticeSession
+
+var errNoticeWorkerStarting = errors.New("notice worker is still starting")
+
+// noticeReadiness is a worker's side of the startup acknowledgment.
+type noticeReadiness struct {
+	caller io.Writer
+	limit  *time.Timer
+}
+
+// Write ends the startup limit. It never fails: a command that stopped
+// waiting has closed the pipe, and the work still has to run.
+func (ready noticeReadiness) Write(data []byte) (int, error) {
+	ready.limit.Stop()
+	_, _ = ready.caller.Write(data)
+	return len(data), nil
+}
+
+// enterNoticeSession detaches a worker that was not spawned detached and
+// lets it outlive the command that waited for it.
+func enterNoticeSession() error {
+	process.SurviveClosedOutput()
+	if process.LeadsSession() {
+		return nil
+	}
+	return process.EnterDetachedSession()
+}
+
 func requestObserverLog(id core.RequestID) (string, error) {
 	value, prefixed := strings.CutPrefix(string(id), "req_")
 	if !prefixed || !core.ValidUUID(value) {
@@ -56,8 +92,9 @@ func generatedNoticeLogName(name string, observer bool) bool {
 	return ok && noticeLogID(id)
 }
 
-// startNoticeWorker retains ownership of the exact child until it acknowledges
-// bounded startup. Only an acknowledged child may outlive the invocation.
+// startNoticeWorker waits a bounded time for the child to acknowledge
+// startup. A child that fails to is ended. One that is only slow is left to
+// finish or to reach its own limit, and errNoticeWorkerStarting says so.
 func startNoticeWorker(ctx context.Context, root home.Root, relativeLog string, args ...string) error {
 	executable, err := os.Executable()
 	if err != nil {
@@ -87,7 +124,7 @@ func startNoticeWorker(ctx context.Context, root home.Root, relativeLog string, 
 	}
 	defer reader.Close()
 	defer writer.Close()
-	startup, cancel := context.WithTimeout(ctx, 3*time.Second)
+	startup, cancel := context.WithTimeout(ctx, noticeStartWait)
 	defer cancel()
 	deadline, _ := startup.Deadline()
 	if err := reader.SetReadDeadline(deadline); err != nil {
@@ -101,6 +138,8 @@ func startNoticeWorker(ctx context.Context, root home.Root, relativeLog string, 
 	cmd := exec.Command(executable, args...)
 	cmd.Env = invoke.OverlayEnv(os.Environ(), []string{flavor.EnvHome + "=" + root.Dir})
 	cmd.Stdout, cmd.Stderr = writer, log
+	// Detached before its own code runs: the caller's group may end first.
+	process.StartInNewSession(cmd)
 	if err := cmd.Start(); err != nil {
 		return err
 	}
@@ -110,6 +149,10 @@ func startNoticeWorker(ctx context.Context, root home.Root, relativeLog string, 
 	if err == nil && ready[0] == noticeWorkerReady {
 		go func() { _ = cmd.Wait() }()
 		return nil
+	}
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		go func() { _ = cmd.Wait() }()
+		return errNoticeWorkerStarting
 	}
 	_ = cmd.Process.Kill()
 	_ = cmd.Wait()

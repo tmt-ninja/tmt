@@ -380,8 +380,11 @@ owns event cardinality, direction, window rounding, `--bucket` summing
   joined host notices keep the host's single approval result with no input fallback.
   `HostDriver::input_activity` reports elapsed real key evidence or Unknown; no screen or prompt
   buffer is read as typing.
-- `process::detached` owns startup acknowledgment, failure cleanup and the worker's removal of its
-  own stderr log (only while the path still names the same device and inode); there is no sweeper.
+- `cli/notice_process.go` owns startup acknowledgment, failure cleanup and the worker's removal of
+  its own stderr log (only while the path still names the same device and inode); there is no
+  sweeper. A command ends a worker only when it failed, never for being slow: the worker starts in
+  its own session, outlives the closed acknowledgment pipe and bounds its own startup. Storage
+  claims, not the number of workers, keep delivery single.
   The request observer composes durable reads, the timeout claim and delivery outside locks and
   never re-sends.
 

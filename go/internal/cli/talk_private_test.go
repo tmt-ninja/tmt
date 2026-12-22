@@ -365,6 +365,9 @@ func TestMain(m *testing.M) {
 		fmt.Fprintf(os.Stderr, "grammar built=%t\n", grammar.child("upgrade") != nil)
 		os.Exit(status)
 	}
+	if dir := os.Getenv(noticeCLIEnv); dir != "" {
+		os.Exit(runNoticeCLIChild(dir))
+	}
 	// In-package rows read the grammar without parsing first.
 	ensureGrammar()
 	blockPublishedExtensionTransportForTests()
