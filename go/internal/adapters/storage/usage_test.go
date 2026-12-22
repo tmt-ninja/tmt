@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -158,6 +159,77 @@ func TestRetiredUsageAndWakeTurnPages(t *testing.T) {
 	if err != nil || wake.More || len(wake.Turns) != 1 || wake.Turns[0].IdentityID != "other" ||
 		wake.Turns[0].Tokens != nil || wake.Turns[0].ByModel != nil {
 		t.Fatalf("filtered turn with absent tokens = %+v, %v", wake, err)
+	}
+}
+
+// A page reads the requests of its own turns, not each recipient's history.
+func TestWakeTurnsSeekOnlyRequestsATurnCanCarry(t *testing.T) {
+	parallelStorageFixture(t)
+	store := testStorage(t)
+	rows, err := store.db.QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+wakeTurnsSQL, 0, 1, "[]", 2, core.DeliveryTurnWindowMs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := collectRows(rows, func(row scanner) (string, error) {
+		var id, parent, unused int
+		var detail string
+		err := row.Scan(&id, &parent, &unused, &detail)
+		return detail, err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"SEARCH w USING INDEX wake_turns_by_end (ended_ms>? AND ended_ms<?)",
+		"SEARCH a USING INDEX request_history_recipient (recipient_identity_id=? AND prepared_at_ms>? AND prepared_at_ms<?)",
+		"SEARCH t USING INDEX sqlite_autoindex_request_turns_1 (request_id=?)",
+	} {
+		if !slices.Contains(plan, want) {
+			t.Errorf("plan lacks %q:\n%s", want, strings.Join(plan, "\n"))
+		}
+	}
+}
+
+func TestWakeTurnListsEveryCarriedRequestInOrder(t *testing.T) {
+	parallelStorageFixture(t)
+	store, svc, clock := seedRequestService(t)
+	const started = 30_000_000
+	carried := []struct {
+		id       core.RequestID
+		prepared int64
+		room     any
+	}{
+		{"req_00000000-0000-4000-8000-000000000001", started - core.DeliveryTurnWindowMs, nil},
+		{"req_00000000-0000-4000-8000-000000000002", started - 5000, "room-b"},
+		{"req_00000000-0000-4000-8000-000000000003", started - 5000, "room-a"},
+		{"req_00000000-0000-4000-8000-000000000004", started - 5000, nil},
+		{"req_00000000-0000-4000-8000-000000000005", started - 5000, nil},
+		{"req_00000000-0000-4000-8000-000000000006", started, nil},
+		{"req_00000000-0000-4000-8000-000000000007", started, "room-a"},
+	}
+	for _, request := range carried {
+		clock.ms = request.prepared
+		in := inboxRequest(request.id)
+		in.ExpiresAtMs = uint64(request.prepared) + 1000
+		if _, err := svc.Enqueue(t.Context(), in); err != nil {
+			t.Fatal(err)
+		}
+		editResumeFixture(t, store, "UPDATE request_attempts SET room_id=?2 WHERE request_id=?1", request.id, request.room)
+		editResumeFixture(t, store, "INSERT INTO request_turns(request_id,started_ms) VALUES (?,?)", request.id, started)
+	}
+	// Another turn's request in the same window stays out.
+	editResumeFixture(t, store, "UPDATE request_turns SET started_ms=started_ms+1 WHERE request_id=?", carried[4].id)
+	editResumeFixture(t, store, "INSERT INTO wake_turns(identity_id,started_ms,ended_ms) VALUES ('receiver',?1,?1+1000)", started)
+	page, err := store.WakeTurns(t.Context(), core.WakeTurnQuery{ThroughMs: started + 1000, Limit: 1})
+	if err != nil || len(page.Turns) != 1 {
+		t.Fatalf("wake page = %+v, %v", page, err)
+	}
+	var want []core.RequestID
+	for _, index := range []int{5, 3, 0, 6, 2, 1} {
+		want = append(want, carried[index].id)
+	}
+	if got := page.Turns[0].RequestIDs; !slices.Equal(got, want) {
+		t.Fatalf("carried requests = %v, want %v", got, want)
 	}
 }
 
