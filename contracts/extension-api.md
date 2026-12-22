@@ -1977,11 +1977,11 @@ name as the profile. A profile name has 1 to 64 lowercase ASCII letters, digits,
 `PROFILE_UNSUPPORTED`, and an identity name that does not fit with
 `PROFILE_NAME_INVALID`. `--channel` refuses with `CHANNEL_UNSUPPORTED`.
 
-| Provider | Root selection                                | Also set for the child                                                                              |
-| -------- | --------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| `claude` | `CLAUDE_CONFIG_DIR`                           | auto memory and account MCP servers off; `claudeMdExcludes` for `~/.claude` in the profile settings |
-| `codex`  | `CODEX_HOME` and `CODEX_SQLITE_HOME`          | `skills.config` entries that turn off each skill found in `~/.agents/skills` at that launch         |
-| `agy`    | `--gemini_dir`, with a private server process | `ANTIGRAVITY_APP_DATA_DIR`                                                                          |
+| Provider | Root selection                                | Also set for the child                                                                                                                     |
+| -------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `claude` | `CLAUDE_CONFIG_DIR`                           | auto memory and account MCP servers off; in the profile settings, `claudeMdExcludes` for `~/.claude` and account skill and plugin sync off |
+| `codex`  | `CODEX_HOME` and `CODEX_SQLITE_HOME`          | `skills.config` entries that turn off each skill found in `~/.agents/skills` at that launch                                                |
+| `agy`    | `--gemini_dir`, with a private server process | `ANTIGRAVITY_APP_DATA_DIR`                                                                                                                 |
 
 TMT publishes its `tmt` and `tmt-inbox` skills into the root. Claude and Codex receive
 TMT's hooks with each launch, and agy reads them from `config/hooks.json` in the root.

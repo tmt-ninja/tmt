@@ -4,11 +4,13 @@ package profile
 
 import (
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -234,10 +236,33 @@ func TestProfileKeepsItsOwnSettingsAndReportsAdditions(t *testing.T) {
 	claude := w.prepare(t, "worker", "claude").Root
 	settings := filepath.Join(claude, "settings.json")
 	body, err := os.ReadFile(settings)
-	if err != nil || !strings.Contains(string(body), `"claudeMdExcludes": ["`+w.home+`/.claude/**"]`) {
-		t.Fatalf("settings = %s, %v", body, err)
+	if err != nil {
+		t.Fatal(err)
 	}
-	const chosen = `{"claudeMdExcludes":[],"hooks":{"Stop":[]},"model":"opus"}`
+	published := func(body []byte) map[string]any {
+		t.Helper()
+		var got map[string]any
+		if err := json.Unmarshal(body, &got); err != nil {
+			t.Fatalf("settings = %s, %v", body, err)
+		}
+		return got
+	}
+	want := map[string]any{
+		"claudeMdExcludes":   []any{w.home + "/.claude/**"},
+		"syncClaudeAiSkills": false, "syncClaudeAiPlugins": false,
+	}
+	if got := published(body); !reflect.DeepEqual(got, want) {
+		t.Fatalf("settings = %v, want %v", got, want)
+	}
+	// A profile from an older TMT gets the settings it does not name.
+	writeFile(t, settings, `{"claudeMdExcludes":[],"syncClaudeAiSkills":true}`, 0o600)
+	w.prepare(t, "worker", "claude")
+	body, err = os.ReadFile(settings)
+	want["claudeMdExcludes"], want["syncClaudeAiSkills"] = []any{}, true
+	if got := published(body); err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("older settings = %v, %v, want %v", got, err, want)
+	}
+	const chosen = `{"claudeMdExcludes":[],"syncClaudeAiSkills":true,"syncClaudeAiPlugins":true,"hooks":{"Stop":[]},"model":"opus"}`
 	writeFile(t, settings, chosen, 0o600)
 	writeFile(t, filepath.Join(claude, "CLAUDE.md"), "added", 0o600)
 	writeFile(t, filepath.Join(claude, "skills", "extra", "SKILL.md"), "added", 0o600)
