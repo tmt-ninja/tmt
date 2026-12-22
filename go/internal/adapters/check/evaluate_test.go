@@ -1,0 +1,271 @@
+package check
+
+import (
+	"encoding/json/v2"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/agy"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
+	"github.com/tmt-ninja/tmt/go/internal/core"
+)
+
+const (
+	signedInClaude = `echo '{"loggedIn":true,"authMethod":"claude.ai"}'`
+	signedInAgy    = `echo 'Signed in as person@example.com (Google OAuth).'`
+)
+
+// kind is one evaluator with a fake executable. No test can start a real
+// provider or use an account.
+type kind struct {
+	name     string
+	builtIn  *drivers.Evaluator
+	version  string
+	signIn   string
+	envelope func(answer string) string // how this CLI hands in an answer
+}
+
+func kinds() []kind {
+	wrap := func(before, after string) func(string) string {
+		return func(answer string) string { return before + answer + after }
+	}
+	return []kind{
+		{"claude", &claude.Evaluator, "2.1.354 (Claude Code)", signedInClaude, wrap(`{"is_error":false,"subtype":"success","total_cost_usd":0.0004,"modelUsage":{"m":{"inputTokens":2,"outputTokens":5,"cacheReadInputTokens":3,"cacheCreationInputTokens":4}},"structured_output":`, "}")},
+		{"agy", &agy.Evaluator, "1.6.1", signedInAgy, wrap(`{"status":"SUCCESS","response":"prose {}","usage":{"input_tokens":6,"output_tokens":5,"cache_read_tokens":3},"structured_output":`, "}")},
+		{"local", nil, "", "", wrap("", "")},
+	}
+}
+
+type bench struct {
+	Runner
+	bin       string
+	evaluator Evaluator
+	request   Request
+}
+
+// newBench installs a fake whose judging run is body. Its directory is $BENCH.
+func newBench(t *testing.T, k kind, body string) *bench {
+	t.Helper()
+	b := &bench{bin: t.TempDir(), evaluator: Evaluator{Name: k.name, BuiltIn: k.builtIn}}
+	b.Runner = Runner{Process: process.Runner{}, TempDir: t.TempDir(), Getenv: func(name string) string {
+		return map[string]string{"HOME": "/fixture/home", "LANG": "C", "TMUX": "leak", "TMT_IDENTITY": "leak", "ANTHROPIC_API_KEY": "leak",
+			"CLAUDE_CONFIG_DIR": "leak", "GEMINI_API_KEY": "leak", "OPENAI_API_KEY": "leak"}[name]
+	}}
+	script := "#!/bin/sh\nBENCH='" + b.bin + "'\n"
+	if k.builtIn != nil {
+		script += "case \"$1\" in --version) echo '" + k.version + "'; exit;; " + k.builtIn.SignInArgs[0] + ") " + k.signIn + "; exit;; esac\n"
+	}
+	path := filepath.Join(b.bin, k.name)
+	if err := os.WriteFile(path, []byte(script+body), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if k.builtIn == nil {
+		b.evaluator.Argv = []string{path, "--model", "a b"}
+	}
+	facts := "seat-a idle"
+	b.request = Request{Instruction: "Report idle seats.", Facts: &facts, Path: b.bin + ":/usr/bin:/bin", Model: "m-1", Effort: "low", Timeout: 5 * time.Second}
+	if k.builtIn != nil && k.builtIn.EnforcesBudget {
+		b.request.MaxBudgetMicroUSD = 10_000
+	}
+	return b
+}
+
+func (b *bench) run(t *testing.T) Outcome {
+	t.Helper()
+	out := b.Evaluate(t.Context(), b.evaluator, b.request)
+	if left, err := os.ReadDir(b.TempDir); err != nil || len(left) != 0 {
+		t.Fatalf("private files were left: %v, %v", left, err)
+	}
+	return out
+}
+
+func (b *bench) answers(t *testing.T, output string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(b.bin, "answer"), []byte(output), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func wantCode(t *testing.T, out Outcome, code core.CheckErrorCode) {
+	t.Helper()
+	if out.Result.Status != core.CheckError || out.Result.Error == nil || out.Result.Error.Code != code {
+		t.Fatalf("result = %+v %+v, want error %s", out.Result, out.Result.Error, code)
+	}
+}
+
+const giveAnswer = `cat "$BENCH/answer"`
+
+func TestEveryEvaluatorIsHeldToTheSameAnswers(t *testing.T) {
+	var table struct {
+		Fields map[string]string `json:"fields"`
+		Valid  []string          `json:"valid"`
+		Bad    []struct {
+			Name   string              `json:"name"`
+			Answer string              `json:"answer"`
+			Code   core.CheckErrorCode `json:"code"`
+		} `json:"bad"`
+	}
+	data, err := os.ReadFile("../../core/testdata/check_answers.json")
+	if err != nil || json.Unmarshal(data, &table) != nil || len(table.Valid) == 0 || len(table.Bad) == 0 {
+		t.Fatalf("answer table: %v", err)
+	}
+	for _, k := range kinds() {
+		t.Run(k.name, func(t *testing.T) {
+			b := newBench(t, k, giveAnswer)
+			b.request.Fields = table.Fields
+			for _, answer := range table.Valid {
+				b.answers(t, k.envelope(answer))
+				if out := b.run(t); out.Result.Status != core.CheckAlert || len(out.Result.Items) != 1 {
+					t.Errorf("valid answer %.60s = %+v", answer, out.Result)
+				}
+			}
+			for _, bad := range table.Bad {
+				b.answers(t, k.envelope(bad.Answer))
+				out := b.run(t)
+				if out.Result.Status != core.CheckError || out.Result.Error == nil {
+					t.Errorf("%s = %+v", bad.Name, out.Result)
+				} else if k.builtIn == nil && out.Result.Error.Code != bad.Code {
+					t.Errorf("%s = %s, want %s", bad.Name, out.Result.Error.Code, bad.Code)
+				}
+			}
+			valid := k.envelope(table.Valid[0])
+			for name, tc := range map[string]struct {
+				body string
+				code core.CheckErrorCode
+			}{
+				"non-zero exit": {giveAnswer + "; exit 3", core.CheckEvaluatorExit},
+				"too large":     {"head -c 300000 /dev/zero | tr '\\0' ' '; " + giveAnswer, core.CheckEvaluatorExit},
+				"timeout":       {"sleep 20", core.CheckEvaluatorTimeout},
+			} {
+				b := newBench(t, k, tc.body)
+				b.answers(t, valid)
+				b.request.Fields = table.Fields
+				if name == "timeout" {
+					b.request.Timeout = 300 * time.Millisecond
+				}
+				out := b.run(t)
+				if out.Result.Error == nil || out.Result.Error.Code != tc.code || !out.Started {
+					t.Errorf("%s = %+v %+v", name, out.Result, out.Result.Error)
+				}
+			}
+		})
+	}
+}
+
+const quiet = `{"status":"ok","summary":"fine","items":[],"fields":{}}`
+
+func TestChildrenGetOnlyTheAllowlist(t *testing.T) {
+	for _, k := range kinds() {
+		b := newBench(t, k, `env > "$BENCH/env"; pwd > "$BENCH/pwd"; `+giveAnswer)
+		b.answers(t, k.envelope(quiet))
+		if out := b.run(t); out.Result.Status != core.CheckOK {
+			t.Fatalf("%s = %+v", k.name, out.Result)
+		}
+		env := read(t, b.bin, "env")
+		if strings.Contains(env, "leak") || !strings.Contains(env, "HOME=/fixture/home") {
+			t.Errorf("%s saw %s", k.name, env)
+		}
+		if custom := k.builtIn == nil; strings.Contains(env, "PATH="+b.request.Path+"\n") != custom {
+			t.Errorf("%s PATH: %s", k.name, env)
+		}
+		if dir := read(t, b.bin, "pwd"); !strings.Contains(dir, "tmt-evaluate-") {
+			t.Errorf("%s ran in %s", k.name, dir)
+		}
+	}
+}
+
+func read(t *testing.T, dir, name string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(dir, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func TestCustomCommandGetsFilesAndOneDocument(t *testing.T) {
+	k := kinds()[2]
+	b := newBench(t, k, `cat > "$BENCH/stdin"; cp instruction.txt facts.txt schema.json "$BENCH"; printf '%s|' "$@" > "$BENCH/args"; `+giveAnswer)
+	b.answers(t, quiet)
+	facts := "閒置 \"47\" 分鐘\n$(exit 9)"
+	b.request.Facts = &facts
+	if out := b.run(t); out.Result.Status != core.CheckOK || out.CostMicroUSD != nil || out.InputTokens != nil {
+		t.Fatalf("outcome = %+v", out)
+	}
+	var document struct {
+		Version     int            `json:"version"`
+		Instruction string         `json:"instruction"`
+		Facts       *string        `json:"facts"`
+		Schema      map[string]any `json:"schema"`
+	}
+	if err := json.Unmarshal([]byte(read(t, b.bin, "stdin")), &document); err != nil || document.Version != 1 ||
+		document.Instruction != b.request.Instruction || document.Facts == nil || *document.Facts != facts || document.Schema["type"] != "object" {
+		t.Fatalf("document = %+v, %v", document, err)
+	}
+	if read(t, b.bin, "facts.txt") != facts || read(t, b.bin, "instruction.txt") != b.request.Instruction ||
+		read(t, b.bin, "schema.json") != string(core.CheckResultSchema(nil)) || read(t, b.bin, "args") != "--model|a b|" {
+		t.Fatal("the files or arguments differ from the request")
+	}
+	b.request.Facts = nil
+	b.run(t)
+	if !strings.Contains(read(t, b.bin, "stdin"), `"facts":null`) {
+		t.Fatal("a check without a script must say that it has no facts")
+	}
+}
+
+func TestBuiltInUsage(t *testing.T) {
+	for _, k := range kinds()[:2] {
+		b := newBench(t, k, giveAnswer)
+		b.answers(t, k.envelope(quiet))
+		out := b.run(t)
+		if out.InputTokens == nil || *out.InputTokens != 9 || *out.OutputTokens != 5 || (out.CostMicroUSD != nil) != k.builtIn.ReportsCost {
+			t.Errorf("%s usage = %+v", k.name, out)
+		}
+	}
+}
+
+func TestReadinessNamesTheReason(t *testing.T) {
+	claudeKind, agyKind := kinds()[0], kinds()[1]
+	old, broken, key, out := claudeKind, claudeKind, claudeKind, agyKind
+	old.version, broken.version = "2.1.353", "unknown"
+	key.signIn, out.signIn = `echo '{"loggedIn":true,"authMethod":"api_key"}'`, "echo 'Not signed in.'; exit 1"
+	for name, tc := range map[string]struct {
+		kind  kind
+		state State
+		code  core.CheckErrorCode
+	}{
+		"ready claude":  {claudeKind, Ready, ""},
+		"ready agy":     {agyKind, Ready, ""},
+		"old":           {old, TooOld, core.CheckEvaluatorVersion},
+		"no version":    {broken, TooOld, core.CheckEvaluatorVersion},
+		"other sign-in": {key, NotSignedIn, core.CheckNotSignedIn},
+		"signed out":    {out, NotSignedIn, core.CheckNotSignedIn},
+	} {
+		b := newBench(t, tc.kind, `touch "$BENCH/called"; exit 9`)
+		ready := b.Ready(t.Context(), b.evaluator, b.request.Path)
+		if ready.State != tc.state || strings.Contains(ready.Detail+ready.Method, "person@example.com") {
+			t.Errorf("%s = %+v", name, ready)
+		}
+		if tc.code != "" {
+			wantCode(t, b.run(t), tc.code)
+		}
+		if _, err := os.Stat(filepath.Join(b.bin, "called")); tc.code != "" && err == nil {
+			t.Errorf("%s: the evaluator was started", name)
+		}
+	}
+	b := newBench(t, claudeKind, "")
+	b.request.Path = t.TempDir()
+	wantCode(t, b.run(t), core.CheckEvaluatorMissing)
+	b.evaluator = Evaluator{Name: "codex", BuiltIn: &codex.Evaluator}
+	if ready := b.Ready(t.Context(), b.evaluator, b.bin); ready.State != Unsupported || ready.Detail == "" {
+		t.Errorf("codex = %+v", ready)
+	}
+	b.evaluator = Evaluator{Name: "gone", Argv: []string{filepath.Join(b.bin, "gone")}}
+	wantCode(t, b.run(t), core.CheckEvaluatorMissing)
+}

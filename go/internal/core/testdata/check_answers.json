@@ -1,0 +1,148 @@
+{
+  "fields": {
+    "idleSeats": "integer"
+  },
+  "valid": [
+    "{\"status\":\"alert\",\"summary\":\"one\",\"items\":[{\"target\":\"a\",\"reason\":\"idle\",\"suggestedAction\":\"\"}],\"fields\":{\"idleSeats\":1}}",
+    "{\"status\":\"alert\",\"summary\":\"閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒\",\"items\":[{\"target\":\"a\",\"reason\":\"idle\",\"suggestedAction\":\"\"}],\"fields\":{\"idleSeats\":1}}",
+    "{\"status\":\"alert\",\"summary\":\"one\",\"items\":[{\"target\":\"a\",\"reason\":\"閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒\",\"suggestedAction\":\"\"}],\"fields\":{\"idleSeats\":1}}",
+    "\n {\"status\":\"alert\",\"summary\":\"one\",\"items\":[{\"target\":\"a\",\"reason\":\"idle\",\"suggestedAction\":\"\"}],\"fields\":{\"idleSeats\":1}}\n"
+  ],
+  "bad": [
+    {
+      "name": "prose only",
+      "answer": "status: ok",
+      "code": "bad_json"
+    },
+    {
+      "name": "empty",
+      "answer": "",
+      "code": "bad_json"
+    },
+    {
+      "name": "prose before",
+      "answer": "Here is the result: {\"status\":\"alert\",\"summary\":\"one\",\"items\":[{\"target\":\"a\",\"reason\":\"idle\",\"suggestedAction\":\"\"}],\"fields\":{\"idleSeats\":1}}",
+      "code": "bad_json"
+    },
+    {
+      "name": "prose after",
+      "answer": "{\"status\":\"alert\",\"summary\":\"one\",\"items\":[{\"target\":\"a\",\"reason\":\"idle\",\"suggestedAction\":\"\"}],\"fields\":{\"idleSeats\":1}} Done.",
+      "code": "bad_json"
+    },
+    {
+      "name": "code fence",
+      "answer": "```json\n{\"status\":\"alert\",\"summary\":\"one\",\"items\":[{\"target\":\"a\",\"reason\":\"idle\",\"suggestedAction\":\"\"}],\"fields\":{\"idleSeats\":1}}\n```",
+      "code": "bad_json"
+    },
+    {
+      "name": "cut short",
+      "answer": "{\"status\":\"alert\",\"summary\":\"one\",\"items\":[{\"target\":\"a\",\"reason\":\"idle\",\"suggestedAction\":\"\"}],\"fields\":{\"idleSeats\":",
+      "code": "bad_json"
+    },
+    {
+      "name": "two objects",
+      "answer": "{\"status\":\"alert\",\"summary\":\"one\",\"items\":[{\"target\":\"a\",\"reason\":\"idle\",\"suggestedAction\":\"\"}],\"fields\":{\"idleSeats\":1}}{\"status\":\"alert\",\"summary\":\"one\",\"items\":[{\"target\":\"a\",\"reason\":\"idle\",\"suggestedAction\":\"\"}],\"fields\":{\"idleSeats\":1}}",
+      "code": "bad_json"
+    },
+    {
+      "name": "repeated member",
+      "answer": "{\"status\":\"alert\",\"status\":\"ok\",\"summary\":\"one\",\"items\":[{\"target\":\"a\",\"reason\":\"idle\",\"suggestedAction\":\"\"}],\"fields\":{\"idleSeats\":1}}",
+      "code": "bad_json"
+    },
+    {
+      "name": "not an object",
+      "answer": "[{\"status\":\"alert\",\"summary\":\"one\",\"items\":[{\"target\":\"a\",\"reason\":\"idle\",\"suggestedAction\":\"\"}],\"fields\":{\"idleSeats\":1}}]",
+      "code": "schema_mismatch"
+    },
+    {
+      "name": "null",
+      "answer": "null",
+      "code": "schema_mismatch"
+    },
+    {
+      "name": "error belongs to TMT",
+      "answer": "{\"status\":\"error\",\"summary\":\"x\",\"items\":[],\"fields\":{\"idleSeats\":1}}",
+      "code": "schema_mismatch"
+    },
+    {
+      "name": "ok with an item",
+      "answer": "{\"status\":\"ok\",\"summary\":\"one\",\"items\":[{\"target\":\"a\",\"reason\":\"idle\",\"suggestedAction\":\"\"}],\"fields\":{\"idleSeats\":1}}",
+      "code": "schema_mismatch"
+    },
+    {
+      "name": "alert without items",
+      "answer": "{\"status\":\"alert\",\"summary\":\"one\",\"items\":[],\"fields\":{\"idleSeats\":1}}",
+      "code": "schema_mismatch"
+    },
+    {
+      "name": "items missing",
+      "answer": "{\"status\":\"ok\",\"summary\":\"x\",\"fields\":{\"idleSeats\":1}}",
+      "code": "schema_mismatch"
+    },
+    {
+      "name": "empty summary",
+      "answer": "{\"status\":\"alert\",\"summary\":\" \",\"items\":[{\"target\":\"a\",\"reason\":\"idle\",\"suggestedAction\":\"\"}],\"fields\":{\"idleSeats\":1}}",
+      "code": "schema_mismatch"
+    },
+    {
+      "name": "wrong type",
+      "answer": "{\"status\":\"alert\",\"summary\":1,\"items\":[{\"target\":\"a\",\"reason\":\"idle\",\"suggestedAction\":\"\"}],\"fields\":{\"idleSeats\":1}}",
+      "code": "schema_mismatch"
+    },
+    {
+      "name": "unknown member",
+      "answer": "{\"status\":\"alert\",\"error\":{},\"summary\":\"one\",\"items\":[{\"target\":\"a\",\"reason\":\"idle\",\"suggestedAction\":\"\"}],\"fields\":{\"idleSeats\":1}}",
+      "code": "schema_mismatch"
+    },
+    {
+      "name": "unknown item member",
+      "answer": "{\"status\":\"alert\",\"summary\":\"one\",\"items\":[{\"x\":1,\"target\":\"a\",\"reason\":\"idle\",\"suggestedAction\":\"\"}],\"fields\":{\"idleSeats\":1}}",
+      "code": "schema_mismatch"
+    },
+    {
+      "name": "item value missing",
+      "answer": "{\"status\":\"alert\",\"summary\":\"one\",\"items\":[{\"target\":\"a\",\"reason\":\"idle\"}],\"fields\":{\"idleSeats\":1}}",
+      "code": "schema_mismatch"
+    },
+    {
+      "name": "field missing",
+      "answer": "{\"status\":\"alert\",\"summary\":\"one\",\"items\":[{\"target\":\"a\",\"reason\":\"idle\",\"suggestedAction\":\"\"}],\"fields\":{}}",
+      "code": "schema_mismatch"
+    },
+    {
+      "name": "unknown field",
+      "answer": "{\"status\":\"alert\",\"summary\":\"one\",\"items\":[{\"target\":\"a\",\"reason\":\"idle\",\"suggestedAction\":\"\"}],\"fields\":{\"idleSeats\":1,\"more\":1}}",
+      "code": "schema_mismatch"
+    },
+    {
+      "name": "field type",
+      "answer": "{\"status\":\"alert\",\"summary\":\"one\",\"items\":[{\"target\":\"a\",\"reason\":\"idle\",\"suggestedAction\":\"\"}],\"fields\":{\"idleSeats\":\"1\"}}",
+      "code": "schema_mismatch"
+    },
+    {
+      "name": "field fraction",
+      "answer": "{\"status\":\"alert\",\"summary\":\"one\",\"items\":[{\"target\":\"a\",\"reason\":\"idle\",\"suggestedAction\":\"\"}],\"fields\":{\"idleSeats\":1.5}}",
+      "code": "schema_mismatch"
+    },
+    {
+      "name": "long summary",
+      "answer": "{\"status\":\"alert\",\"summary\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"items\":[{\"target\":\"a\",\"reason\":\"idle\",\"suggestedAction\":\"\"}],\"fields\":{\"idleSeats\":1}}",
+      "code": "schema_mismatch"
+    },
+    {
+      "name": "long Chinese summary",
+      "answer": "{\"status\":\"alert\",\"summary\":\"閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒\",\"items\":[{\"target\":\"a\",\"reason\":\"idle\",\"suggestedAction\":\"\"}],\"fields\":{\"idleSeats\":1}}",
+      "code": "schema_mismatch"
+    },
+    {
+      "name": "long Chinese reason",
+      "answer": "{\"status\":\"alert\",\"summary\":\"one\",\"items\":[{\"target\":\"a\",\"reason\":\"閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒閒\",\"suggestedAction\":\"\"}],\"fields\":{\"idleSeats\":1}}",
+      "code": "schema_mismatch"
+    },
+    {
+      "name": "too many items",
+      "answer": "{\"status\":\"alert\",\"summary\":\"one\",\"items\":[{\"target\":\"a\",\"reason\":\"idle\",\"suggestedAction\":\"\"},{\"target\":\"a\",\"reason\":\"idle\",\"suggestedAction\":\"\"},{\"target\":\"a\",\"reason\":\"idle\",\"suggestedAction\":\"\"},{\"target\":\"a\",\"reason\":\"idle\",\"suggestedAction\":\"\"},{\"target\":\"a\",\"reason\":\"idle\",\"suggestedAction\":\"\"},{\"target\":\"a\",\"reason\":\"idle\",\"suggestedAction\":\"\"},{\"target\":\"a\",\"reason\":\"idle\",\"suggestedAction\":\"\"},{\"target\":\"a\",\"reason\":\"idle\",\"suggestedAction\":\"\"},{\"target\":\"a\",\"reason\":\"idle\",\"suggestedAction\":\"\"},{\"target\":\"a\",\"reason\":\"idle\",\"suggestedAction\":\"\"},{\"target\":\"a\",\"reason\":\"idle\",\"suggestedAction\":\"\"},{\"target\":\"a\",\"reason\":\"idle\",\"suggestedAction\":\"\"},{\"target\":\"a\",\"reason\":\"idle\",\"suggestedAction\":\"\"},{\"target\":\"a\",\"reason\":\"idle\",\"suggestedAction\":\"\"},{\"target\":\"a\",\"reason\":\"idle\",\"suggestedAction\":\"\"},{\"target\":\"a\",\"reason\":\"idle\",\"suggestedAction\":\"\"},{\"target\":\"a\",\"reason\":\"idle\",\"suggestedAction\":\"\"},{\"target\":\"a\",\"reason\":\"idle\",\"suggestedAction\":\"\"},{\"target\":\"a\",\"reason\":\"idle\",\"suggestedAction\":\"\"},{\"target\":\"a\",\"reason\":\"idle\",\"suggestedAction\":\"\"},{\"target\":\"a\",\"reason\":\"idle\",\"suggestedAction\":\"\"}],\"fields\":{\"idleSeats\":1}}",
+      "code": "schema_mismatch"
+    }
+  ]
+}
