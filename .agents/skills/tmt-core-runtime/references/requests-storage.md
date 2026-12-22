@@ -499,6 +499,8 @@ coverage between them. A turn without an end closes unmeasured at the next start
 Rows are pruned 30 days after they end (`WAKE_TURN_RETENTION_MS`, Digest's decision
 history) by the closing transaction, advance no cursor and are read only through
 `digest.wakeTurns`. Prices stay in the Digest extension.
+A wake-turn page finds each turn's requests through `request_turns_by_start` (schema
+110), so naming them never reads the recipient's request history.
 
 `storage::hook_queue` owns the independently versioned, private WAL `hook-writes.db`.
 Core initialization provisions it under the existing main initialization writer,

@@ -244,6 +244,17 @@ func (s *Storage) RetiredWithRollup(ctx context.Context, q core.RetiredRollupQue
 	return page, nil
 }
 
+// wakeTurnsSQL finds a turn's requests by the turn's start, so naming them does not grow with
+// unrelated history. CROSS JOIN keeps request_turns outermost: starting from the recipient walks its
+// whole request history for every turn. The array keeps the order of request_history_recipient_room.
+const wakeTurnsSQL = `SELECT w.identity_id,w.started_ms,w.ended_ms,w.input_tokens,w.output_tokens,w.cached_input_tokens,w.models,w.measured,
+	(SELECT json_group_array(t.request_id ORDER BY a.room_id,a.prepared_at_ms DESC,a.request_id DESC)
+	FROM request_turns t CROSS JOIN request_attempts a ON a.request_id=t.request_id
+	WHERE a.recipient_identity_id=w.identity_id AND t.started_ms=w.started_ms)
+	FROM wake_turns w WHERE w.ended_ms BETWEEN ?1 AND ?2
+	AND (json_array_length(?3)=0 OR w.identity_id IN (SELECT value FROM json_each(?3)))
+	ORDER BY w.ended_ms,w.identity_id LIMIT ?4`
+
 func (s *Storage) WakeTurns(ctx context.Context, q core.WakeTurnQuery) (core.WakeTurnPage, error) {
 	if q.FromMs > q.ThroughMs || !core.ValidJSSafeInteger(q.ThroughMs) || q.Limit == 0 || q.Limit > usageMaxWakeTurns {
 		return core.WakeTurnPage{}, errUsageQuery
@@ -254,12 +265,7 @@ func (s *Storage) WakeTurns(ctx context.Context, q core.WakeTurnQuery) (core.Wak
 	}
 	page := core.WakeTurnPage{FromMs: q.FromMs, ThroughMs: q.ThroughMs}
 	err = s.transact(ctx, true, func(r records) error {
-		page.Turns, err = scanRows(r, `SELECT w.identity_id,w.started_ms,w.ended_ms,w.input_tokens,w.output_tokens,w.cached_input_tokens,w.models,w.measured,
-			(SELECT json_group_array(t.request_id) FROM request_turns t JOIN request_attempts a ON a.request_id=t.request_id
-			WHERE a.recipient_identity_id=w.identity_id AND t.started_ms=w.started_ms)
-			FROM wake_turns w WHERE w.ended_ms BETWEEN ?1 AND ?2
-			AND (json_array_length(?3)=0 OR w.identity_id IN (SELECT value FROM json_each(?3)))
-			ORDER BY w.ended_ms,w.identity_id LIMIT ?4`, decodeWakeTurn, q.FromMs, q.ThroughMs, string(ids), q.Limit+1)
+		page.Turns, err = scanRows(r, wakeTurnsSQL, decodeWakeTurn, q.FromMs, q.ThroughMs, string(ids), q.Limit+1)
 		return err
 	})
 	if err != nil {
