@@ -43,6 +43,7 @@ func (e *Error) Error() string {
 
 // Config holds the validated per-provider overrides; the zero value has none.
 type Config struct {
+	file      Location
 	overrides map[string]overrides
 }
 
@@ -50,6 +51,15 @@ type overrides struct {
 	command []string
 	env     map[string]string
 }
+
+// Location is the one path Read looked at and whether a file was there.
+type Location struct {
+	Path   string `json:"path"`
+	Exists bool   `json:"exists"`
+}
+
+// File is where the configuration came from, or would have come from.
+func (c Config) File() Location { return c.file }
 
 // Source tells whether a value is the detected default or comes from the file.
 type Source string
@@ -73,14 +83,14 @@ type Defaults struct {
 }
 
 // Read reads dir/providers.toml without following a final symlink. An
-// absent file is an empty configuration.
+// absent file is an empty configuration that still names the path.
 func Read(dir string) (Config, *Error) {
 	path := filepath.Join(dir, FileName)
 	fail := func(reason string) *Error { return &Error{Path: path, Reason: reason} }
 	data, err := readBounded(path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return Config{}, nil
+		return Config{file: Location{Path: path}}, nil
 	case errors.Is(err, errTooLarge):
 		return Config{}, fail("file exceeds 64 KiB")
 	case err != nil:
@@ -137,7 +147,7 @@ func parse(path, text string) (Config, *Error) {
 	if err != nil {
 		return Config{}, fail(offset, "invalid TOML")
 	}
-	config := Config{overrides: map[string]overrides{}}
+	config := Config{file: Location{Path: path, Exists: true}, overrides: map[string]overrides{}}
 	known := drivers.NativeExecutables()
 	for _, name := range root.keys {
 		item := root.items[name]

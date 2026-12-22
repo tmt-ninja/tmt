@@ -1725,6 +1725,7 @@ describe('CI area selection', () => {
     'contracts/office/request.json',
     'docs/office.md.orig',
     'go/scripts/archive/NATIVE-INSTALL.md',
+    'contracts/extension-api.md',
   ])('keeps native verification without frozen Office work for %s', (file) => {
     expect(selectCiAreas([file])).toEqual({ native: true });
   });
@@ -1750,7 +1751,6 @@ describe('CI area selection', () => {
   it.each([
     'ARCHITECTURE.md',
     '.agents/skills/tmt-dev/references/development.md',
-    'contracts/extension-api.md',
     '.agents/skills/tmt-dev/SKILL.md',
     '.github/pull_request_template.md',
     'site/src/chapters/ops.mdx',

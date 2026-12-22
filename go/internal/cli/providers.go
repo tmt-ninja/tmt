@@ -25,16 +25,28 @@ func runProvidersShow(root home.Root) output.Report {
 	if failure != nil {
 		return providerConfigFailure(failure)
 	}
-	return providersReport{config.Show()}
+	return providersReport{config.File(), config.Show()}
 }
 
-type providersReport struct{ providers []providerconfig.Defaults }
+type providersReport struct {
+	file      providerconfig.Location
+	providers []providerconfig.Defaults
+}
 
 func (r providersReport) ExitStatus() int            { return 0 }
 func (r providersReport) HumanStream() output.Stream { return output.Stdout }
-func (r providersReport) JSON() any                  { return map[string]any{"providers": r.providers} }
+func (r providersReport) JSON() any {
+	return map[string]any{"file": r.file, "providers": r.providers}
+}
 
 func (r providersReport) Human(w io.Writer) error {
+	found := "No providers.toml found. TMT would read: "
+	if r.file.Exists {
+		found = "Read from: "
+	}
+	if _, err := fmt.Fprintln(w, found+r.file.Path); err != nil {
+		return err
+	}
 	for _, provider := range r.providers {
 		command := plainJSON(provider.Command.Value)
 		if _, err := fmt.Fprintf(w, "%s\n  command [%s] %s\n", provider.Provider, provider.Command.Source, command); err != nil {
