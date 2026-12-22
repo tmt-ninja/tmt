@@ -1551,6 +1551,7 @@ export const text = {
     menu: {
       openTab: 'Open in new tab',
       openPages: 'Open pages',
+      unlistedPage: 'Unknown page',
       row: 'Teams',
       filter: 'Filter teams and agents',
       add: 'New team page',

@@ -109,6 +109,7 @@ import { AppHeader } from './app-header.js';
 import { SharedTopBar } from './shared-top-bar.js';
 import { ColabHeader } from './colab-header.js';
 import { keepTabs, tabSearch } from './document-search.js';
+import { DocumentTabsContext, useDocumentTabs } from './document-tabs.js';
 import { creatorName, PageAttribution } from './page-attribution.js';
 import { PageLayoutSection } from './page-layout-section.js';
 import { ErrorDetails, NoticeCard, RecoveryBody } from './notice-card.js';
@@ -148,7 +149,7 @@ import {
   useRouterState,
   useRouter,
 } from '@tanstack/react-router';
-import type { PageView, PageSnapshot, PageTransport, SpaceHome } from './transport.js';
+import type { PageView, PageSnapshot, PageSummary, PageTransport, SpaceHome } from './transport.js';
 import type { PageRouting } from './page-routing.js';
 import {
   EmbeddedPageContext,
@@ -931,6 +932,24 @@ function PageOpenFailure({
     </NoticeCard>
   );
 }
+const NO_PAGES: readonly PageSummary[] = [];
+/** A page that cannot open keeps the window's other tabs in reach (#8723). Nothing has read the list
+ * yet when the window opens on such a page, so their titles are read here. */
+function useFailedPageTabs(pageId: string | undefined) {
+  const { transport, space } = useRouter().options.context as AppContext;
+  const location = useRouterState({ select: (state) => state.location });
+  const listed = useSyncExternalStore(onRememberedPages, () => rememberedPages(transport, space));
+  const documents = useDocumentTabs(pageId, location.pathname, location.search, listed ?? NO_PAGES);
+  const unread = listed === undefined && (documents?.tabs.length ?? 0) > 1;
+  useEffect(() => {
+    if (unread)
+      transport.spaceHome?.().then(
+        (home) => rememberPages(transport, space, home.pages),
+        () => undefined,
+      );
+  }, [unread, transport, space]);
+  return documents;
+}
 const root = createRootRouteWithContext<AppContext>()({
   // The document tabs belong to the window, so every route keeps them (#7522).
   validateSearch: tabSearch,
@@ -960,11 +979,16 @@ const root = createRootRouteWithContext<AppContext>()({
       }
     }, []);
     const hostSlot = useContext(ShellHostSlot);
+    const documents = useFailedPageTabs(
+      opening && hostSlot ? pathname.slice('/pages/'.length).split('/')[0] : undefined,
+    );
     // Inside the TMT web app the error view keeps the host's header slot, like every other view (#4373).
     const inHost = (view: ReactNode) =>
       hostSlot ? (
         <HostedShell slot={hostSlot} menu={undefined}>
-          <SharedTopBar value={hostSlot.topBarReady()}>{view}</SharedTopBar>
+          <DocumentTabsContext.Provider value={documents}>
+            <SharedTopBar value={hostSlot.topBarReady()}>{view}</SharedTopBar>
+          </DocumentTabsContext.Provider>
         </HostedShell>
       ) : (
         view
@@ -1243,6 +1267,8 @@ const shortPage = createRoute({
     const home = await context.transport.spaceHome();
     const known = knownPagesOf(home);
     context.rememberPages?.(known);
+    // A number that opens nothing still shows the window's other tabs, by title (#8723).
+    rememberPages(context.transport, context.space, home.pages);
     // A work number (#7677) names a listed page exactly, from the signed-in owner's own catalog; an
     // unknown number reads as an unknown ID does.
     const number = workNumber(selector);
@@ -2964,7 +2990,8 @@ function OpenPage({
   const [workspace, setWorkspace] = useState<HTMLDivElement | null>(null);
   const [structuredPinFits, setStructuredPinFits] = useState(false);
   // The title eases between outline lanes only once the first lane is set (#7519).
-  const [pinSettled, setPinSettled] = useState(false);
+  // Another page starts over, as the document tabs keep this view from page to page (#8723).
+  const [pinSettled, setPinSettled] = useState<string>();
   // Measured before the first paint: the outline opens pinned or in its strip, never moving there.
   useLayoutEffect(() => {
     if (!workspace) return;
@@ -2977,13 +3004,13 @@ function OpenPage({
     // title's transition starts a frame after that first lane has been drawn, so the correction is
     // instant and only later outline changes animate.
     let frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(() => setPinSettled(true));
+      frame = requestAnimationFrame(() => setPinSettled(snapshot.id));
     });
     return () => {
       cancelAnimationFrame(frame);
       observer.disconnect();
     };
-  }, [embedded, workspace]);
+  }, [embedded, snapshot.id, workspace]);
   useLayoutEffect(() => {
     const canvas = host.current?.parentElement;
     if (!canvas) return;
@@ -4226,7 +4253,11 @@ function OpenPage({
           <p>{text.warning}</p>
         </section>
       </BrowserDrawer>
-      <div className="workspace" ref={setWorkspace} data-pin-settled={pinSettled ? '' : undefined}>
+      <div
+        className="workspace"
+        ref={setWorkspace}
+        data-pin-settled={pinSettled === snapshot.id ? '' : undefined}
+      >
         {workControls && (
           <>
             <MobileWorkTitle

@@ -91,6 +91,7 @@ import {
   type Condition,
   type SearchEdit,
 } from './page-list-search.js';
+import { DocumentTabsContext } from './document-tabs.js';
 import { HomePinnedPages, HomeTitleLink } from './home-titles.js';
 import { PAGE_LIMIT } from './page-projects.js';
 import {
@@ -745,7 +746,9 @@ export function Home() {
         : { text: writing.failureText(outcome.failure), failed: true },
     );
   }
+  const documents = useContext(DocumentTabsContext);
   function openInNewTab(pageId: string) {
+    if (documents) return documents.openInTab(pageId);
     const location = router.buildLocation({ to: '/pages/$pageId', params: { pageId } });
     window.open(router.history.createHref(location.publicHref), '_blank', 'noopener');
   }

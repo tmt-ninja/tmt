@@ -1,106 +1,212 @@
 import {
   createContext,
   useContext,
+  useEffect,
   useMemo,
+  useRef,
+  useState,
   type ComponentPropsWithRef,
+  type KeyboardEvent,
   type MouseEvent,
+  type RefObject,
 } from 'react';
 import { useRouter } from '@tanstack/react-router';
 import { BrowserDocumentTabs, type BrowserDocumentTab } from '@tmt/browser-ui/document-tabs';
 import '@tmt/browser-ui/document-tabs.css';
-import { documentIds, tabValue } from './document-search.js';
+import {
+  documentIds,
+  listDocuments,
+  listTabValue,
+  namesPlace,
+  tabValue,
+} from './document-search.js';
+import { pageTitle } from './page-index.js';
+import { pageLinkKey } from './page-link.js';
 import { openSearch, pageSearch } from './reading-link.js';
 import { text } from './strings.js';
 import type { PageSummary } from './transport.js';
 
+/** Where in a page a link points. */
+type PageHint = ReturnType<typeof pageSearch>;
+
 /** The pages open as tabs beside the one on screen (#7522). The address owns the set. Only the
  * selected route's loader opens a page, so an inactive tab is a title and holds no connection. */
 export interface DocumentTabs {
-  current: string;
-  tabs: readonly BrowserDocumentTab[];
-  /** Adds a page behind the current one. */
-  openInTab(id: string): void;
-  /** Shows a page: its own tab when it has one, else the current tab. */
+  /** The page on screen; none on Work and the page list, which show the same tabs (#8723). */
+  current?: string;
+  /** `number` sets a page apart from another open one with the same title. */
+  tabs: readonly (BrowserDocumentTab & { number?: string })[];
+  /** Set when the keyboard changed the page, so the new page's strip takes focus back. */
+  refocus: RefObject<boolean>;
+  /** Adds a page behind what is on screen. `place` is where in it a link points. */
+  openInTab(id: string, place?: PageHint): void;
+  /** Shows a page: its own tab when it has one, else the current tab, else a new one. */
   open(id: string): void;
   close(id: string): void;
   closeOthers(): void;
 }
 
 export function useDocumentTabs(
-  current: string | undefined,
+  /** The open page, or `null` where a list or a short link's own view shows the tabs; undefined
+   * where there are none. */
+  current: string | null | undefined,
+  pathname: string,
   search: Record<string, unknown>,
   pages: readonly PageSummary[],
 ): DocumentTabs | undefined {
   const router = useRouter();
+  // A link to a passage opens its tab there, the first time the reader looks at it. The address
+  // holds pages only, so a reload before that opens the page at its top.
+  const places = useRef(new Map<string, PageHint>());
+  const refocus = useRef(false);
+  // A list's address keeps the page the reader left (#8723): arriving there it still says only "the
+  // open page", so it is named once, and arriving on the next page says "the open page" again.
+  const [left, setLeft] = useState(current);
+  if (current && current !== left) setLeft(current);
+  const list = current === null ? listDocuments(search, left ?? undefined) : undefined;
+  // A short link is on its way to a page: nothing is rewritten under it.
+  const settling = pathname.startsWith('/short/');
+  const named =
+    list?.unnamed && !settling
+      ? (listTabValue(list.ids, list.place) ?? '')
+      : current && namesPlace(search)
+        ? (tabValue(documentIds(search, current), current) ?? '')
+        : undefined;
+  useEffect(() => {
+    if (named === undefined) return;
+    void router.navigate({
+      to: pathname,
+      search: { ...search, tabs: named || undefined },
+      hash: true,
+      state: true,
+      replace: true,
+      resetScroll: false,
+    });
+  }, [named, pathname, search, router]);
   return useMemo(() => {
-    if (!current) return undefined;
-    const ids = documentIds(search, current);
+    if (current === undefined) return undefined;
+    const { ids, place = undefined } = current
+      ? { ids: documentIds(search, current) }
+      : listDocuments(search, left ?? undefined);
+    const value = (next: readonly string[]) =>
+      current ? tabValue(next, current) : listTabValue(next, place);
     // Changing the set is not a visit: Back leaves the page rather than undoing it.
     const keep = (next: readonly string[]) =>
       void router.navigate({
-        to: '/pages/$pageId',
-        params: { pageId: current },
-        search: { ...pageSearch(search), ...openSearch(search), tabs: tabValue(next, current) },
+        ...(current
+          ? {
+              to: '/pages/$pageId',
+              params: { pageId: current },
+              search: { ...pageSearch(search), ...openSearch(search), tabs: value(next) },
+            }
+          : { to: pathname, search: { ...search, tabs: value(next) } }),
         hash: true,
         state: true,
         replace: true,
         resetScroll: false,
       });
-    const show = (id: string, next: readonly string[]) =>
+    const show = (id: string, next: readonly string[]) => {
+      const hint = places.current.get(id);
+      places.current.delete(id);
       void router.navigate({
         to: '/pages/$pageId',
         params: { pageId: id },
-        search: { tabs: tabValue(next, id) },
+        search: { ...hint, tabs: tabValue(next, id) },
       });
+    };
     return {
-      current,
+      current: current ?? undefined,
+      refocus,
       tabs: ids.map((id) => {
         const page = pages.find((item) => item.id === id);
         const fields = page?.summary?.fields;
+        // A page the list does not hold may be deleted, or only past its end; one it holds may have
+        // no title read yet. Neither is an untitled page.
+        const title = !page
+          ? text.teamWork.menu.unlistedPage
+          : page.titleMissing
+            ? (page.workNumber ?? text.teamWork.menu.unlistedPage)
+            : pageTitle(page);
+        const same =
+          page?.workNumber !== undefined &&
+          ids.some((other) => {
+            const beside = other !== id && pages.find((item) => item.id === other);
+            return beside && pageTitle(beside) === title;
+          });
         return {
           id,
-          title: page?.title || text.unknownPageTitle,
+          title,
+          number: same ? page.workNumber : undefined,
           kind: fields?.team ? 'team' : fields?.owner ? 'agent' : 'page',
           attention: (page?.summary?.needsYou ?? 0) > 0,
         };
       }),
-      openInTab(id) {
+      openInTab(id, hint) {
         const next = [...ids, id];
-        if (!ids.includes(id) && tabValue(next, current)) keep(next);
+        if (id === current || (!ids.includes(id) && !value(next))) return;
+        if (hint) places.current.set(id, hint);
+        if (!ids.includes(id)) keep(next);
       },
       open(id) {
         if (id === current) return;
-        show(id, ids.includes(id) ? ids : ids.map((held) => (held === current ? id : held)));
+        const instead = current ?? place;
+        const swapped = ids.map((held) => (held === instead ? id : held));
+        show(id, ids.includes(id) ? ids : instead ? swapped : [...ids, id]);
       },
       close(id) {
         const index = ids.indexOf(id);
         const next = ids.filter((held) => held !== id);
+        places.current.delete(id);
         if (id !== current) keep(next);
         else if (next.length) show(next[index] ?? next[index - 1], next);
       },
-      closeOthers: () => keep([current]),
+      closeOthers: () => current && keep([current]),
     };
-  }, [current, search, pages, router]);
+  }, [current, left, pathname, search, pages, router]);
 }
 export const DocumentTabsContext = createContext<DocumentTabs | undefined>(undefined);
 
-/** More than one page is open, so the strip shows and names the current page. */
+/** Another page than the one on screen is open, so the strip shows. On a page it also names it. */
 export const useDocumentStrip = () => {
   const documents = useContext(DocumentTabsContext);
-  return documents && documents.tabs.length > 1 ? documents : undefined;
+  return documents && documents.tabs.length > (documents.current ? 1 : 0) ? documents : undefined;
 };
 
+/** `title` is the open page's own title, newer than the list's. */
 export function DocumentStrip({ title }: { title: string }) {
   const documents = useDocumentStrip();
+  const root = useRef<HTMLDivElement>(null);
+  const current = documents?.current;
+  const refocus = documents?.refocus;
+  useEffect(() => {
+    const tab = root.current?.querySelector<HTMLElement>(`[data-document-tab="${current}"]`);
+    if (!tab || !refocus?.current) return;
+    if (document.activeElement === document.body) tab.focus({ preventScroll: true });
+    const done = () => (refocus.current = false);
+    // The page may still draw its bar once more; the reader's next key or press ends it.
+    addEventListener('keydown', done, { capture: true, once: true });
+    addEventListener('pointerdown', done, { capture: true, once: true });
+    return () => {
+      removeEventListener('keydown', done, { capture: true });
+      removeEventListener('pointerdown', done, { capture: true });
+    };
+  }, [current, refocus]);
   if (!documents) return null;
+  const byKey = (act: (id: string) => void) => (id: string) => {
+    documents.refocus.current = root.current?.querySelector('[role="tab"]:focus-visible') != null;
+    act(id);
+  };
   return (
-    <div className="colab-document-tabs">
+    <div className="colab-document-tabs" ref={root}>
       <BrowserDocumentTabs
         label={text.teamWork.menu.openPages}
         current={documents.current}
-        tabs={documents.tabs.map((tab) => (tab.id === documents.current ? { ...tab, title } : tab))}
-        onSelect={documents.open}
-        onClose={documents.close}
+        tabs={documents.tabs.map(({ number, ...tab }) => {
+          const own = tab.id === documents.current ? title : tab.title;
+          return { ...tab, title: number ? `${number} · ${own}` : own };
+        })}
+        onSelect={byKey(documents.open)}
+        onClose={byKey(documents.close)}
         onCloseOthers={documents.closeOthers}
       />
     </div>
@@ -110,7 +216,11 @@ export function DocumentStrip({ title }: { title: string }) {
 /** Cmd/Ctrl-click on a page link the host draws opens a tab; any other click is `otherwise`'s. */
 export function useTabClick() {
   const documents = useContext(DocumentTabsContext);
-  return (pageId: string, otherwise?: (event: MouseEvent<HTMLAnchorElement>) => void) =>
+  return (
+    pageId: string,
+    otherwise?: (event: MouseEvent<HTMLAnchorElement>) => void,
+    place?: PageHint,
+  ) =>
     (event: MouseEvent<HTMLAnchorElement>) => {
       const native = event.nativeEvent;
       if (
@@ -124,8 +234,31 @@ export function useTabClick() {
       )
         return otherwise?.(event);
       event.preventDefault();
-      documents.openInTab(pageId);
+      documents.openInTab(pageId, place);
     };
+}
+
+/** The same for a page link that also handles its own keys: Cmd/Ctrl+Enter opens a tab, and
+ * Shift+Enter stays the browser's new window. */
+export function useTabLink() {
+  const documents = useContext(DocumentTabsContext);
+  const click = useTabClick();
+  return (
+    pageId: string,
+    otherwise?: (event: MouseEvent<HTMLAnchorElement>) => void,
+    place?: PageHint,
+  ) => ({
+    onClick: click(pageId, otherwise, place),
+    onKeyDown: (event: KeyboardEvent<HTMLAnchorElement>) => {
+      const { key, metaKey, ctrlKey, shiftKey, altKey, repeat, nativeEvent } = event;
+      const tab = key === 'Enter' && (metaKey || ctrlKey) && !shiftKey && !altKey && !repeat;
+      if (!documents || !tab || !nativeEvent.isTrusted || event.defaultPrevented)
+        return pageLinkKey(event);
+      event.preventDefault();
+      event.stopPropagation();
+      documents.openInTab(pageId, place);
+    },
+  });
 }
 
 /** A page link the host itself draws on an open page: a click shows the page and keeps the tabs,

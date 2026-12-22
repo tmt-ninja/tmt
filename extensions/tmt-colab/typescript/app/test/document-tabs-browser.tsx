@@ -54,7 +54,8 @@ let bindings: WeakRef<object>[] = [];
 /** Bindings of the pages opened since the mount that are still in memory. */
 export const held = () => bindings.filter((binding) => binding.deref()).length;
 
-export function mountTabs(url: string) {
+/** `unread` is a page whose title the list has not read yet. */
+export function mountTabs(url: string, unread?: string) {
   root?.unmount();
   document.getElementById('tabs-fixture')?.remove();
   document.getElementById('root')?.setAttribute('hidden', '');
@@ -108,8 +109,13 @@ export function mountTabs(url: string) {
   };
   transport.spaceHome = async () => ({
     title: 'Colab',
-    pages,
-    pageIds: pages.map((row) => ({ pageId: row.id, deleted: false })),
+    pages: pages.map((row) =>
+      row.id === unread ? { ...row, title: '', titleMissing: true, workNumber: 'W-3' } : row,
+    ),
+    pageIds: [
+      ...pages.map((row) => ({ pageId: row.id, deleted: false })),
+      { pageId: id(0), deleted: true },
+    ],
   });
   // The Teams menu shows for a signed-in owner; nothing here uses the port.
   Object.assign(transport, { management: {} as ManagementPort });

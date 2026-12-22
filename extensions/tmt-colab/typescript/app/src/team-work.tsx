@@ -1,4 +1,5 @@
 import { Link } from '@tanstack/react-router';
+import { useTabLink } from './document-tabs.js';
 import { BrowserProgressBar } from '@tmt/browser-ui/react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { type ReactNode } from 'react';
@@ -91,6 +92,8 @@ function MemberRow({
   depth: number;
   leads?: number;
 }) {
+  const tabLink = useTabLink();
+  const place = member.kind === 'assignee' ? { anchor: `block-${member.blockId}` } : undefined;
   return (
     <Row
       name={member.name}
@@ -102,7 +105,8 @@ function MemberRow({
         <Link
           to="/pages/$pageId"
           params={{ pageId: member.pageId }}
-          search={member.kind === 'assignee' ? { anchor: `block-${member.blockId}` } : {}}
+          search={place ?? {}}
+          {...tabLink(member.pageId, undefined, place)}
           title={member.name}
           aria-label={member.kind === 'assignee' ? t.openTodos(member.name) : t.open(member.name)}
         >
@@ -129,6 +133,7 @@ function NodeRows({
   now: number;
   depth: number;
 }) {
+  const tabLink = useTabLink();
   const expanded = open.has(node.page.id);
   const members = node.members.length;
   return (
@@ -156,6 +161,7 @@ function NodeRows({
           <Link
             to="/pages/$pageId"
             params={{ pageId: node.page.id }}
+            {...tabLink(node.page.id)}
             title={node.team}
             aria-label={t.open(node.team)}
           >
