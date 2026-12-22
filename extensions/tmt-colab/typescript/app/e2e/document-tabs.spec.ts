@@ -148,20 +148,28 @@ test('pages left behind leave memory', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await mount(page, at(gui, `-,${chat},${core}`));
   await expect(body(page, 'GUI squad board')).toBeVisible();
-  const titles = ['Chat panel follow-ups', 'Core decisions', 'GUI squad board'];
-  for (const title of [...titles, ...titles, ...titles]) {
-    await tab(page, title).click();
-    await expect(body(page, title)).toBeVisible();
-  }
-  expect((await connections(page)).opened).toHaveLength(10);
   const session = await page.context().newCDPSession(page);
-  // The page on screen, and at most the one the router left last.
-  await expect
-    .poll(async () => {
-      await session.send('HeapProfiler.collectGarbage');
-      return page.evaluate(async (fixture) => (await import(fixture)).held(), fixture);
-    })
-    .toBeLessThanOrEqual(2);
+  const held = async () => {
+    await session.send('HeapProfiler.collectGarbage');
+    return page.evaluate(async (fixture) => (await import(fixture)).held(), fixture);
+  };
+  const openNine = async () => {
+    for (let turn = 0; turn < 3; turn += 1)
+      for (const title of ['Chat panel follow-ups', 'Core decisions', 'GUI squad board']) {
+        await tab(page, title).click();
+        await expect(body(page, title)).toBeVisible();
+      }
+  };
+  // Three pages may stay, however many were opened: the one on screen, and two earlier ones that
+  // callbacks of the page view still name (its heading lookup and its copied block link). The view
+  // stays mounted from page to page, and React keeps a callback until its inputs change.
+  await openNine();
+  expect((await connections(page)).opened).toHaveLength(10);
+  await expect.poll(held).toBeLessThanOrEqual(3);
+  const afterTen = await held();
+  await openNine();
+  expect((await connections(page)).opened).toHaveLength(19);
+  await expect.poll(held).toBeLessThanOrEqual(afterTen);
 });
 
 test('a pasted address restores the tabs and drops a malformed set', async ({ page }) => {
