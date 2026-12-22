@@ -965,3 +965,115 @@ article:where(.report) > .hero {
 article:where(.report) > :last-child {
   padding-bottom: 54px;
 }
+
+article.report li > b:first-child {
+  font-weight: 700;
+}
+
+article.report .graduated table {
+  table-layout: fixed;
+}
+article.report .graduated td {
+  width: 29%;
+  vertical-align: middle;
+}
+article.report .graduated td.measure {
+  width: 42%;
+  padding-inline: 10px;
+  background: transparent;
+}
+article.report .graduated .measure svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  min-height: 0;
+}
+article.report .graduated .measure path {
+  pointer-events: all;
+}
+article.report .graduated .measure .guide {
+  pointer-events: none;
+}
+article.report .graduated .ticks-line {
+  display: block;
+  position: relative;
+  height: 27px;
+  color: #16191b;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1;
+}
+article.report .graduated .ticks-line span {
+  position: absolute;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+article.report .graduated .ticks-line span::after {
+  content: "";
+  display: block;
+  width: 1px;
+  height: 7px;
+  margin: 5px auto 0;
+  background: currentColor;
+}
+article.report .graduated tr:first-child td:not(.measure) {
+  padding-top: 36px;
+}
+article.report .share-labels span {
+  display: block;
+  font-size: 15px;
+  line-height: 1.12;
+}
+article.report p.method-note {
+  color: #16191b;
+  font-size: 16px;
+}
+article.report > .spread + .end {
+  padding-top: 54px;
+}
+article.report .history .hourly .axis {
+  white-space: nowrap;
+  width: max-content;
+  overflow-wrap: normal;
+  right: calc(100% + 6px);
+}
+article.report > p.note {
+  width: min(90%, 760px);
+  margin: 24px auto 36px;
+}
+
+@media (max-width: 900px) {
+  article.report .graduated table,
+  article.report .graduated tbody {
+    display: block;
+  }
+  article.report .graduated tr {
+    align-items: center;
+    grid-template-columns: minmax(0, 1fr) minmax(0, auto);
+    border-bottom: 1px solid #747c7d;
+  }
+  article.report .graduated tr:first-child td:not(.measure) {
+    padding-top: 9px;
+  }
+  article.report .graduated td,
+  article.report .graduated td.measure {
+    width: auto;
+  }
+  article.report .graduated td.measure {
+    padding: 0 16px 12px;
+  }
+  article.report .graduated .ticks-line {
+    font-size: 13px;
+  }
+  article.report .share-labels span {
+    display: inline;
+    margin-left: 16px;
+  }
+  article.report > .spread + .end {
+    padding-top: 36px;
+  }
+}
+
+article.report .seal strong {
+  white-space: nowrap;
+}
