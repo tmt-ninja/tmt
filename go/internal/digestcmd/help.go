@@ -147,12 +147,11 @@ func commandHelp() map[route]clistyle.HelpSpec {
 				{Long: "csv", Value: "<TABLE>", Description: "Output one CSV table: usage, credits or exchange [possible values: usage, credits, exchange]"},
 				{Long: "explain-price", Value: "", Description: "Show the price row each model's cost used, or why it has none; text, or added to --json"},
 			},
-			Details: "Windows end at the last completed 5-minute boundary (window.toMs). Missing evidence is reported as unavailable, never as zero; Claude account limits are unavailable because Core has no source for them. CSV rows equal the JSON rows; a text cell starting with =, +, -, @, tab or carriage return gets a leading ' so a spreadsheet never reads it as a formula.",
+			Details: "Windows end at the last completed 5-minute boundary (window.toMs). Missing evidence is reported as unavailable, never as zero; Claude account limits are unavailable because Core has no source for them. CSV rows equal the JSON rows; a text cell starting with =, +, -, @, tab or carriage return gets a leading ' so a spreadsheet never reads it as a formula. --explain-price alone prints, per model, the price row used (effectiveFrom, source, asOf, table version) or no_price / class_price_missing.",
 			Examples: []clistyle.Example{
 				{Command: "tmt digest usage report --json", Note: "Read the last 24 hours as one JSON document"},
 				{Command: "tmt digest usage report --since 7d --csv usage", Note: "Export the week's token usage per member and model as CSV"},
 				{Command: "tmt digest usage report --from 2026-12-01T00:00:00+08:00 --json", Note: "Read spend per provider since the start of a billing period"},
-				{Command: "tmt digest usage report --since 24h --explain-price", Note: "See which price row each model used and which models have no price"},
 			},
 		},
 	}
