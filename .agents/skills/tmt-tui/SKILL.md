@@ -93,7 +93,7 @@ departure needs the TUI lead's decision on the issue.
 ## Admission rules
 
 - A new consumer, a new dependency, an app-neutral API change or any application
-  term in a drawing package needs tmt-lead review. Keep the package boundaries
+  term in a drawing package needs the TUI lead's review. Keep the package boundaries
   enforced by `go/internal/archtest` and keep product behaviour in the application.
 - The leaf acquires nothing: no terminal, clock, settings persistence, markdown or
   provider data. Applications own data, effects, item cursors and terminal
