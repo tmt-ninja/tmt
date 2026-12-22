@@ -190,7 +190,7 @@ The agent starts without the user's own skills, hooks, memory, instruction files
 plugins and MCP servers. The profile holds the `tmt` and `tmt-inbox` skills and TMT's
 hooks. Files in the working directory, such as its `AGENTS.md`, still apply, and so do
 the provider's built-in skills. TMT does not remove what someone adds to the profile
-later; the launch report lists it under `added`. `providers.toml` does not apply, and
+later; the launch report lists it under `added`. [`providers.toml`](https://github.com/tmt-ninja/tmt/blob/main/contracts/extension-api.md#provider-launch-configuration) does not apply, and
 `--channel` is refused. Start the agent from a folder inside a Git repository, not from the home
 directory, where a provider would read the user's own folders as project folders; TMT
 refuses such a launch.

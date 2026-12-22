@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -127,6 +128,84 @@ func TestProvidersShowMatchesNative(t *testing.T) {
 				t.Fatalf("Go %s %v: %s", row.name, args, got)
 			}
 		}
+	}
+}
+
+// TestProvidersShowNamesTheFileItReads checks each place the file can be, in
+// text and JSON: the named path, that looking creates nothing, and that a file
+// written there is the one read. The isolated build ignores XDG_CONFIG_HOME.
+func TestProvidersShowNamesTheFileItReads(t *testing.T) {
+	for _, place := range []struct {
+		name          string
+		selected, xdg bool
+	}{
+		{"home variable", true, true},
+		{"XDG_CONFIG_HOME", false, true},
+		{"home directory", false, false},
+	} {
+		t.Run(place.name, func(t *testing.T) {
+			scratch := t.TempDir()
+			user := filepath.Join(scratch, "user")
+			dir := filepath.Join(append([]string{user}, flavor.DefaultRoot...)...)
+			t.Setenv("HOME", user)
+			t.Setenv("TMT_HOME", "")
+			t.Setenv("XDG_CONFIG_HOME", "")
+			t.Setenv(flavor.EnvHome, "")
+			if place.xdg {
+				t.Setenv("XDG_CONFIG_HOME", filepath.Join(scratch, "xdg"))
+				if flavor.NativeCompatible {
+					dir = filepath.Join(scratch, "xdg", "tmt")
+				}
+			}
+			if place.selected {
+				dir = filepath.Join(scratch, "selected")
+				t.Setenv(flavor.EnvHome, dir)
+			}
+			path := filepath.Join(dir, "providers.toml")
+			show := func(args ...string) string {
+				t.Helper()
+				var stdout, stderr bytes.Buffer
+				app := application{hookFlusherExecutable: filepath.Join(scratch, "unmanaged")}
+				if status := app.run(t.Context(), append([]string{"providers", "show"}, args...), &stdout, &stderr); status != 0 {
+					t.Fatalf("status %d: %s", status, stderr.String())
+				}
+				return stdout.String()
+			}
+			check := func(exists bool, note, command string) {
+				t.Helper()
+				if text := show(); !strings.HasPrefix(text, "file "+path+note+"\nagy\n") {
+					t.Fatalf("text:\n%s", text)
+				}
+				var document struct {
+					File struct {
+						Path   string
+						Exists *bool
+					}
+					Providers []struct {
+						Provider string
+						Command  struct{ Source string }
+					}
+				}
+				if err := json.Unmarshal([]byte(show("--json")), &document); err != nil {
+					t.Fatal(err)
+				}
+				if document.File.Path != path || document.File.Exists == nil || *document.File.Exists != exists ||
+					len(document.Providers) == 0 || document.Providers[0].Command.Source != command {
+					t.Fatalf("json file %+v exists %v providers %+v", document.File, document.File.Exists, document.Providers)
+				}
+			}
+			check(false, " (not found)", "detected")
+			if entries := rootEntries(t, scratch); entries != "" {
+				t.Fatalf("looking for a missing file created %q", entries)
+			}
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte("[agy]\ncommand = ['agy-beta']\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			check(true, "", "file")
+		})
 	}
 }
 

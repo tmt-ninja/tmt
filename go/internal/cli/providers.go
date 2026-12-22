@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -19,22 +20,41 @@ func providerConfigFailure(err *providerconfig.Error) *output.Failure {
 }
 
 // runProvidersShow is native provider_config_command::show: a local,
-// read-only view that opens no database and runs no other effect.
+// read-only view that opens no database and runs no other effect. It names the
+// file it reads, so a person can create one where none exists.
 func runProvidersShow(root home.Root) output.Report {
 	config, failure := providerconfig.Read(root.Dir)
 	if failure != nil {
 		return providerConfigFailure(failure)
 	}
-	return providersReport{config.Show()}
+	file := providersFile{Path: filepath.Join(root.Dir, providerconfig.FileName), Exists: config.Found()}
+	return providersReport{file, config.Show()}
 }
 
-type providersReport struct{ providers []providerconfig.Defaults }
+type providersFile struct {
+	Path   string `json:"path"`
+	Exists bool   `json:"exists"`
+}
+
+type providersReport struct {
+	file      providersFile
+	providers []providerconfig.Defaults
+}
 
 func (r providersReport) ExitStatus() int            { return 0 }
 func (r providersReport) HumanStream() output.Stream { return output.Stdout }
-func (r providersReport) JSON() any                  { return map[string]any{"providers": r.providers} }
+func (r providersReport) JSON() any {
+	return map[string]any{"file": r.file, "providers": r.providers}
+}
 
 func (r providersReport) Human(w io.Writer) error {
+	missing := ""
+	if !r.file.Exists {
+		missing = " (not found)"
+	}
+	if _, err := fmt.Fprintf(w, "file %s%s\n", r.file.Path, missing); err != nil {
+		return err
+	}
 	for _, provider := range r.providers {
 		command := plainJSON(provider.Command.Value)
 		if _, err := fmt.Fprintf(w, "%s\n  command [%s] %s\n", provider.Provider, provider.Command.Source, command); err != nil {

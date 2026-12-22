@@ -46,6 +46,10 @@ type Config struct {
 	overrides map[string]overrides
 }
 
+// Found reports whether Read found a file. A valid file, even an empty one,
+// has a map; only the zero value of an absent file has none.
+func (c Config) Found() bool { return c.overrides != nil }
+
 type overrides struct {
 	command []string
 	env     map[string]string

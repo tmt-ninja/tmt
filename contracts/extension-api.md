@@ -1829,75 +1829,143 @@ a reader then offers free-form entry only.
 
 ## Provider launch configuration
 
-`providers.toml` is an optional, user-edited global file for provider launches.
-It is read from `$TMT_HOME/providers.toml`, then `$XDG_CONFIG_HOME/tmt/providers.toml`,
-then `~/.config/tmt/providers.toml` according to the selected global directory.
-Squads and members share the file. A missing file leaves detected defaults in effect.
-TMT only reads this file and applies it to the launched provider process. It writes
-neither the file nor the provider's settings, and changes no parent shell variables.
-The read accepts a regular UTF-8 file up to 64 KiB and refuses a symlink at the file path.
+`providers.toml` is an optional file that a person writes to change how TMT starts a
+built-in provider on their machine: the command, and environment variables for the
+provider process. TMT only reads it. It never creates or edits the file, writes no
+provider setting, and changes no variable in your shell. Everything that uses the same TMT
+directory shares it, so it applies to every squad and member there.
 
-Each table uses a canonical built-in provider ID and accepts optional `command` and
-`env`. `command` is an array beginning with a nonempty executable string, followed
-by literal arguments. `env` is a table of string values keyed by environment name.
-Names use ASCII letters, digits and underscores and cannot start with a digit.
-`TMT_*`, `TMUX` and `TMUX_PANE` are reserved. An empty string sets an empty value.
-The file is never evaluated by a shell.
+### Which file TMT reads
+
+TMT reads one `providers.toml`, in the directory of the first rule that applies:
+
+1. `$TMT_HOME/providers.toml`, when `TMT_HOME` is set and not empty.
+2. `$XDG_CONFIG_HOME/tmt/providers.toml`, when `XDG_CONFIG_HOME` is set and not empty.
+3. `~/.config/tmt/providers.toml`.
+
+When that directory has no file, TMT does not look in the later places: every provider
+starts with its defaults. `tmt providers show` prints the path, whether or not the file
+exists.
+
+### Example
+
+Copy this into the file, then change it:
 
 ```toml
-[agy]
-command = ["agy", "--model", "example-model"]
+# providers.toml: how TMT starts providers on this machine. You write this file.
+# `tmt providers show` prints where TMT reads it from.
 
-[agy.env]
-EXAMPLE_LIMIT = "500000"
+# One table for each provider you change, named by its provider ID.
+# This one applies when the command you launch is `claude`,
+# as in `tmt run reviewer claude`.
+[claude]
+# The program to start, then its arguments, one string for each word.
+# No shell reads them, so `~` and `$HOME` stay as written.
+# Only a new `tmt run` uses `command`.
+command = ["claude", "--verbose"]
+
+# Variables for the provider process only, on a new run and on a resume.
+# Replace this one with a variable your provider reads. Values are strings.
+[claude.env]
+EXAMPLE_SETTING = "500000"
 ```
 
-Launch starts with detected defaults. The file can replace the command and overrides
-environment entries by key. Other variables retain their existing values. For a
-registered provider, an explicit executable path takes precedence over the configured
-executable. A nonempty argument tail on the command line replaces the configured
-argument tail as a unit. TMT's explicit model and effort options still go through
-the driver's existing settings handling. The selected provider's admission rules
-apply even when the configured command starts a wrapper. A configured command applies
-to a new `tmt run` only. Resume, restore and driver switch keep the executable and
-arguments selected by the existing launch policy and apply the selected provider's
-file env to the child. Arbitrary passthrough commands ignore file settings.
-File-sourced values are excluded from stored launch presets and TMT diagnostics.
+With this file, `tmt run reviewer claude` starts `claude --verbose` with
+`EXAMPLE_SETTING=500000`. The rest of the environment is what it would be without the file.
 
-When file env would change the child environment, default channel mode uses the existing
-fenced plain launch fallback if a channel would otherwise be selected. An explicit
-`--channel` refuses with `CHANNEL_UNSUPPORTED` before the provider starts and names
-`providers.toml` as the cause. A resume with a remembered required channel follows
-the same refusal. Command-only overrides still go through normal channel qualification.
+### Tables
 
-A launch with `--isolated` or `--profile` ignores this file; see
-[Isolated provider profiles](#isolated-provider-profiles).
+The provider IDs are `agy`, `claude`, `codex`, `cursor-agent`, `gemini`, `muse`,
+`opencode` and `pi`. TMT picks the table by the file name of the command you launch, so
+`claude` and `/opt/tools/claude` both use `[claude]`. A command with any other file name,
+such as your own wrapper, takes nothing from this file. Each table accepts `command` and
+`env`, both optional.
 
-`tmt providers show --json` is a local, read-only CLI surface. It opens no database,
-starts no provider, and returns global defaults before per-invocation arguments:
+### `command`
+
+An array of one or more strings: the program, then its arguments. The program is not
+empty, does not start with `-` and has no control characters. No string contains NUL. No
+shell evaluates them. Name a program on your `PATH` or give an absolute path: the launch of
+`agy`, `claude`, `codex`, `gemini` or `pi` fails with a relative path. TMT searches its own
+`PATH`, not a `PATH` set in `env`.
+
+Only a new `tmt run` uses `command`:
+
+- If you launch the provider by name (`claude`), the file's program replaces it. If you
+  launch it by path (`/opt/tools/claude`), your path is kept.
+- The file's arguments are used when you give none after the provider. Any argument you give
+  replaces all of them.
+- TMT's own `--model` and `--effort`, for the providers that accept them, still work. For
+  `claude` and `codex` TMT puts its flags before the file's arguments, so a model or effort
+  also written there is passed to the provider twice. For `pi` and `agy` TMT's value
+  replaces one written as a separate flag.
+
+A resume, a driver switch (`tmt resume --driver`), a fresh start (`tmt resume --new`) and a
+workspace restore keep the program and arguments they would use without this file, and take
+only `env`. The provider's launch rules still apply when `command` starts a wrapper.
+
+### `env`
+
+A table of variable names and string values. A name uses ASCII letters, digits and
+underscores and does not start with a digit. `TMT_*`, `TMUX` and `TMUX_PANE` are reserved.
+A value is used as written and contains no NUL; an empty string sets an empty value.
+
+Each entry sets one variable of the provider process, on a new run and on a resume of that
+provider's session. It wins over the value from your shell or from a stored launch preset.
+Other variables keep their values.
+
+### What else changes
+
+- **Launch preset.** When the file changes a new run, through `command` or `env`, TMT stores
+  no launch preset for it and drops the identity's earlier one. A later resume then has no
+  stored arguments or effort from that run to replay. So no value from the file is stored
+  in a preset. TMT's error messages do not print file values either.
+- **Message channels.** A channel cannot be used when `env` gives the provider a value that
+  differs from your shell's. `tmt run --channel` then fails with `CHANNEL_UNSUPPORTED`
+  before the provider starts, and names `providers.toml`. So does a resume that would use a
+  channel; `tmt resume --no-channel` resumes without one. A run without `--channel` uses no
+  channel either way. A file that only sets `command` does not affect channels.
+- **Isolated profiles.** A seat started with `--isolated` or `--profile` takes nothing from
+  this file, then or on resume; see [Isolated provider profiles](#isolated-provider-profiles).
+  The file must still be valid.
+
+### `tmt providers show`
+
+`tmt providers show` reads the file and prints what each built-in provider gets before the
+arguments of a particular launch. It opens no database, starts no provider and creates
+nothing. It prints the values in the file as written, so take care with the output if the
+file holds a secret. The text output starts with `file <path>`, followed by ` (not found)`
+when there is no file. `--json` returns the same, shortened here to one of the providers:
 
 ```json
 {
+  "file": { "path": "/home/ann/.config/tmt/providers.toml", "exists": true },
   "providers": [
     {
-      "provider": "agy",
-      "command": { "value": ["agy", "--model", "example-model"], "source": "file" },
-      "env": { "EXAMPLE_LIMIT": { "value": "500000", "source": "file" } }
+      "provider": "claude",
+      "command": { "value": ["claude", "--verbose"], "source": "file" },
+      "env": { "EXAMPLE_SETTING": { "value": "500000", "source": "file" } }
     }
   ]
 }
 ```
 
-The response lists built-in providers in name order. The command and each environment
-entry report `detected` or `file` independently. `env` is empty when there are no
-provider-specific overrides or defaults to report. Inherited shell variables are
-excluded. Human output labels the same sources.
+The response lists every built-in provider in name order. Each command and environment
+entry has its own `source`: `file`, or `detected` for TMT's default, which is the
+provider's ID as a program name; TMT does not search for it here. `env` lists only the
+file's variables, not the ones inherited from your shell.
 
-An unknown provider or key, malformed TOML, an invalid value or a read failure exits 1
-with `PROVIDER_CONFIG_INVALID`. The error message includes the file path and a one-based
-line and column for parse or validation errors. Read errors without a source position
-include the path. The bad input is excluded from the error. Invalid input refuses a
-provider launch, including resume, before starting the member or provider.
+### Errors
+
+An unknown provider or key, malformed TOML or an invalid value exits 1 with
+`PROVIDER_CONFIG_INVALID`, and the message gives the file path with a one-based line and
+column. So does a file that is not valid UTF-8. A file that TMT cannot read, is larger than
+64 KiB, is not a regular file or is a symlink gives the path alone. The message does not
+repeat the rejected content.
+
+An invalid file stops every launch with `tmt run`, whatever it launches, and every resume,
+before a member or provider starts. `tmt run --dry-run`, `tmt resume --show`,
+`tmt resume --forget <name>` and `tmt resume --forget-launch` do not read it.
 
 ## Isolated provider profiles
 
