@@ -503,6 +503,10 @@ coverage between them. A turn without an end closes unmeasured at the next start
 Rows are pruned 30 days after they end (`WAKE_TURN_RETENTION_MS`, Digest's decision
 history) by the closing transaction, advance no cursor and are read only through
 `digest.wakeTurns`. Prices stay in the Digest extension.
+`digest.wakeTurns` and `digest.rhythm` find each turn's requests through
+`request_turns_by_start` (schema 110), so naming them never reads the recipient's request
+history. The index holds `request_id` to be covering: with `started_ms` alone SQLite still
+starts the rhythm read from the recipient.
 
 `storage::hook_queue` owns the independently versioned, private WAL `hook-writes.db`.
 Core initialization provisions it under the existing main initialization writer,

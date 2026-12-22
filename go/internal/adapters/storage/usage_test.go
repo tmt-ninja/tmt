@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -158,6 +159,110 @@ func TestRetiredUsageAndWakeTurnPages(t *testing.T) {
 	if err != nil || wake.More || len(wake.Turns) != 1 || wake.Turns[0].IdentityID != "other" ||
 		wake.Turns[0].Tokens != nil || wake.Turns[0].ByModel != nil {
 		t.Fatalf("filtered turn with absent tokens = %+v, %v", wake, err)
+	}
+}
+
+// A page must not read a recipient's other requests to name a turn's own (#8614).
+func TestWakeTurnPageReadsOnlyTheTurnsRequests(t *testing.T) {
+	parallelStorageFixture(t)
+	store := bindingFixture(t)
+	rows, err := store.db.QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+wakeTurnsSQL, 0, 30000, "[]", 1001)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var plan []string
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		plan = append(plan, detail)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	turns := slices.Index(plan, "SEARCH t USING COVERING INDEX request_turns_by_start (started_ms=?)")
+	attempt := slices.Index(plan, "SEARCH a USING INDEX sqlite_autoindex_request_attempts_2 (request_id=?)")
+	if turns < 0 || attempt < turns {
+		t.Fatalf("plan:\n%s", strings.Join(plan, "\n"))
+	}
+}
+
+// The rhythm read has the same per-turn lookup, twice. Without request_id in the index SQLite
+// starts from the recipient's whole request history instead.
+func TestDigestRhythmReadsOnlyTheTurnsRequests(t *testing.T) {
+	parallelStorageFixture(t)
+	store := bindingFixture(t)
+	rows, err := store.db.QueryContext(t.Context(),
+		"EXPLAIN QUERY PLAN "+rhythmWakesSQL("(SELECT NULL AS request_id,NULL AS effective WHERE 0)"), 0, 30000, "[]")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var plan []string
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		plan = append(plan, detail)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	// The planner repeats a subquery per use, so judge every request_turns lookup, not their number.
+	lookups := 0
+	for _, step := range plan {
+		if !strings.HasPrefix(step, "SEARCH t ") {
+			continue
+		}
+		if step != "SEARCH t USING COVERING INDEX request_turns_by_start (started_ms=?)" {
+			t.Fatalf("plan:\n%s", strings.Join(plan, "\n"))
+		}
+		lookups++
+	}
+	if lookups == 0 {
+		t.Fatalf("plan:\n%s", strings.Join(plan, "\n"))
+	}
+}
+
+// A turn lists its requests by room, then newest preparation, then request id.
+func TestWakeTurnRequestIDOrder(t *testing.T) {
+	parallelStorageFixture(t)
+	store, svc, _ := seedRequestService(t)
+	ctx := t.Context()
+	ids := []core.RequestID{"req_11111111-ecc4-46e5-9230-e08a7bf54f61", "req_22222222-ecc4-46e5-9230-e08a7bf54f61",
+		"req_33333333-ecc4-46e5-9230-e08a7bf54f61", "req_44444444-ecc4-46e5-9230-e08a7bf54f61"}
+	for i, id := range ids {
+		if _, err := svc.Enqueue(ctx, inboxRequest(id)); err != nil {
+			t.Fatal(err)
+		}
+		room, prepared := any(nil), 100
+		switch i {
+		case 0:
+			room = "b"
+		case 1:
+			room = "a"
+		case 3:
+			prepared = 200
+		}
+		if _, err := store.db.ExecContext(ctx, "UPDATE request_attempts SET room_id=?,prepared_at_ms=? WHERE request_id=?", room, prepared, id); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.db.ExecContext(ctx, "INSERT INTO request_turns(request_id,started_ms) VALUES(?,11000)", id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := store.db.ExecContext(ctx, "INSERT INTO wake_turns(identity_id,started_ms,ended_ms) VALUES('receiver',11000,13000)"); err != nil {
+		t.Fatal(err)
+	}
+	page, err := store.WakeTurns(ctx, core.WakeTurnQuery{ThroughMs: 14000, Limit: 5})
+	want := []core.RequestID{ids[3], ids[2], ids[1], ids[0]}
+	if err != nil || len(page.Turns) != 1 || !reflect.DeepEqual(page.Turns[0].RequestIDs, want) {
+		t.Fatalf("request order = %+v, %v", page, err)
 	}
 }
 
