@@ -24,6 +24,7 @@ runs:
         ARCHIVE_OUTPUT: ${{ inputs.archive-output }}
         APT_SOURCES: /etc/apt/sources.list.d/ubuntu.sources
         APT_MIRRORS: /etc/apt/apt-mirrors.txt
+        OS_RELEASE: /etc/os-release
       run: |
         for source in $(grep -lF -e dl.google.com -e packages.microsoft.com /etc/apt/sources.list.d/* 2>/dev/null || true); do
           sudo rm -f "$source"
@@ -35,6 +36,36 @@ runs:
         if [ -f "$APT_SOURCES" ] && [ ! -L "$APT_SOURCES" ] && [ -r "$APT_SOURCES" ]; then
           printf 'apt-install: initial ubuntu.sources:\n'
           cat "$APT_SOURCES" || true
+        fi
+        # Some runners start with an ubuntu.sources that has no entries. apt-get
+        # update then succeeds without fetching an index, and every package is
+        # reported as missing. An absent file is a different layout, not this fault.
+        if [ -f "$APT_SOURCES" ] && [ -r "$APT_SOURCES" ]; then
+          has_entry=
+          while IFS= read -r line || [ -n "$line" ]; do
+            if [[ "$line" =~ ^[^#[:space:]] ]]; then has_entry=1; break; fi
+          done < "$APT_SOURCES"
+          if [ -z "$has_entry" ]; then
+            state="$APT_SOURCES has no apt source entries (empty or only comments)"
+            # Size and time help to find what left the file without entries.
+            stat -L -c 'apt-install: %n: %s bytes, modified %y' "$APT_SOURCES" || true
+            release=$(. "$OS_RELEASE" && printf '%s:%s' "${ID:-}" "${VERSION_CODENAME:-}") || release=
+            if [ -L "$APT_SOURCES" ]; then
+              printf 'apt-install: %s and is a symlink; not repaired.\n' "$state" >&2
+              exit 1
+            elif [[ "$RUNNER_ARCH" != X64 || ! "$release" =~ ^ubuntu:[a-z]+$ ]]; then
+              printf 'apt-install: %s; no known sources for "%s" on %s.\n' "$state" "$release" "$RUNNER_ARCH" >&2
+              exit 1
+            fi
+            suite=${release#ubuntu:}
+            stanza='Types: deb\nURIs: %s\nSuites: %s\nComponents: main universe restricted multiverse\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n'
+            # shellcheck disable=SC2059
+            printf "$stanza\n$stanza" \
+              https://archive.ubuntu.com/ubuntu/ "$suite $suite-updates $suite-backports" \
+              https://security.ubuntu.com/ubuntu/ "$suite-security" |
+              sudo tee "$APT_SOURCES" > /dev/null
+            printf '::warning::apt-install: %s; rewrote it with the Ubuntu %s archive and security sources.\n' "$state" "$suite"
+          fi
         fi
         retry="$GITHUB_WORKSPACE/scripts/retry-command.sh"
         # The network steps (update, download) have short bounds and retry; a kill
