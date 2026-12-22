@@ -68,7 +68,7 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, app fs.FS) in
 			for _, spec := range colabschema.BlockCatalog() {
 				names = append(names, spec.Name)
 			}
-			fmt.Fprintf(stdout, "Usage: tmt colab block <COMMAND>\n\nAn agent locks the blocks it changes: tmt colab block lock PAGE BLOCK... [--as NAME]. The change releases the lock; block unlock PAGE gives it up. For an insert, lock the block it goes after.\n\nTypes: %s. Run tmt colab block types for props and insert examples.\n", strings.Join(names, ", "))
+			fmt.Fprintf(stdout, "Usage: tmt colab block <COMMAND>\n\nAn agent locks the blocks it changes: tmt colab block lock PAGE BLOCK... [--as NAME]. The change releases the lock; block unlock PAGE [--as NAME] gives it up. For an insert, lock the block it goes after.\n\nTypes: %s. Run tmt colab block types for props and insert examples.\n", strings.Join(names, ", "))
 			return 0
 		}
 		fmt.Fprintln(stdout, "Usage: tmt colab <COMMAND>\n\nCommands: skill, serve, stop, settings, agents, spaces, open, page, show, threads, work, project, subpage, summary, dashboard, block, question, pin, unpin, archive, unarchive, retention, share, design, template, storage, backup\n\nUsage: tmt colab serve [--foreground | --background] [--app-dir DIR] [--json]")

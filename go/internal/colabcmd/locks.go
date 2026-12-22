@@ -134,7 +134,10 @@ func (c *command) pageLock(ctx context.Context, verb, selector string, args []st
 	}
 	var caller string
 	if !stale {
-		who, name := serve.EditCaller(c.core, c.stop.Load)
+		who, name := c.caller.id, &c.caller.name
+		if who == "" {
+			who, name = serve.EditCaller(c.core, c.stop.Load)
+		}
 		if who == "" {
 			return errNoHolder
 		}
@@ -357,7 +360,11 @@ func (c *command) releasePatch(ctx context.Context, id string, ids []string, rec
 			message = "The automatic lock release was not confirmed."
 		}
 		for _, lockID := range ids {
-			message += fmt.Sprintf(" If the lock remains, run tmt colab page unlock %s %s.", id, lockID)
+			unlock := "page unlock"
+			if c.caller.as != "" {
+				unlock = "block unlock"
+			}
+			message += fmt.Sprintf(" If the lock remains, run tmt colab %s %s %s%s.", unlock, id, lockID, c.caller.as)
 		}
 		report["warning"] = message + " Do not repeat the change."
 		if cause != nil {

@@ -87,6 +87,15 @@ esac
 		t.Fatal(message)
 	}
 	refuse(errRegionLocked, "block", "lock", id, block[7], "--as", "Job")
+	message = refuse(errLockRequired, "block", "delete", id, block[1], "--as", "Job")
+	if want := "tmt colab block lock " + id + " " + block[1] + " --as 'Job'"; !strings.HasSuffix(message, want) {
+		t.Fatalf("%q does not end with %q", message, want)
+	}
+	run("block", "lock", id, block[1], "--as", "Job")
+	if run("block", "unlock", id, "--as", "Job")["changed"] != true {
+		t.Fatal("a job cannot give up its lock")
+	}
+	refuse(errLockRequired, "block", "delete", id, block[1], "--as", "Job")
 	run("block", "lock", id, block[0], "--as", "Job")
 	run("block", "text", id, block[0], "--find", "Text", "--replace", "New", "--as", "Job")
 

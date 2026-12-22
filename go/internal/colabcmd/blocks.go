@@ -506,7 +506,11 @@ func (c *command) block(ctx context.Context, args []string) error {
 	case "lock":
 		return c.blockLock(ctx, id, args[2:])
 	case "unlock":
-		return c.pageLock(ctx, "unlock", id, args[2:])
+		var rest []string
+		if c.caller, rest, err = c.blockCaller(args[2:]); err != nil {
+			return err
+		}
+		return c.pageLock(ctx, "unlock", id, rest)
 	}
 	if c.caller, args, err = c.blockCaller(args); err != nil {
 		return err

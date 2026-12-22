@@ -28,6 +28,8 @@ const (
 type blockCaller struct {
 	agent    bool
 	id, name string
+	// as is the --as part of a command that this caller can run, empty in its own pane.
+	as string
 }
 
 // blockCaller takes --as from args: a job outside a pane names itself with it.
@@ -55,6 +57,7 @@ func (c *command) blockCaller(args []string) (blockCaller, []string, error) {
 			return who, nil, err
 		}
 		who.agent, who.id, who.name = true, identity["id"].(string), identity["name"].(string)
+		who.as = " --as '" + strings.ReplaceAll(who.name, "'", `'\''`) + "'"
 	} else if who.agent {
 		if id, label := serve.EditCaller(c.core, c.stop.Load); id != "" {
 			who.id, who.name = id, *label
@@ -225,7 +228,7 @@ func requireBlockLock(v *page.View, id string, who blockCaller, ops []any, attac
 		return release, nil
 	}
 	// A new lock replaces the old one, so the command names every block.
-	return nil, fmt.Errorf("%w: Lock the blocks first, so people see where you work: tmt colab block lock %s %s", errLockRequired, id, strings.Join(needed, " "))
+	return nil, fmt.Errorf("%w: Lock the blocks first, so people see where you work: tmt colab block lock %s %s%s", errLockRequired, id, strings.Join(needed, " "), who.as)
 }
 
 func (c *command) blockLock(ctx context.Context, id string, args []string) error {
@@ -286,7 +289,7 @@ func (c *command) blockLock(ctx context.Context, id string, args []string) error
 	if c.json {
 		return c.print(object{"pageId": id, "lockId": lockID, "blocks": count, "places": frames, "holder": who.name, "revision": result.Revision})
 	}
-	_, err = fmt.Fprintf(c.out, "BLOCKS LOCKED\npage: %s\nlock: %s · %s · %d blocks\nYour next change on this page releases it. To give it up: tmt colab block unlock %s\n", id, lockID, who.name, count, id)
+	_, err = fmt.Fprintf(c.out, "BLOCKS LOCKED\npage: %s\nlock: %s · %s · %d blocks\nYour next change on this page releases it. To give it up: tmt colab block unlock %s%s\n", id, lockID, who.name, count, id, who.as)
 	return err
 }
 

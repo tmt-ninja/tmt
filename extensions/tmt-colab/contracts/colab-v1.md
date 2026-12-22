@@ -8397,7 +8397,7 @@ the holder's current lock. No uncertain operation is retried.
 
 ### Block locks by agents (#8722)
 
-`block lock PAGE BLOCK... [--as NAME]` publishes a `{blocks}` lock and `block unlock PAGE [LOCK] [--stale]`
+`block lock PAGE BLOCK... [--as NAME]` publishes a `{blocks}` lock and `block unlock PAGE [LOCK] [--stale] [--as NAME]`
 is `page unlock` under the block commands. `page lock` refuses a page of blocks and names `block lock`.
 A lock takes 1 to 256 existing blocks in at most 8 places (`COLAB_CAPACITY` above that); a place is a run
 of neighbours in one container. Its receipt has `lockId`, `blocks`, `places`, `holder` and `revision`.
@@ -8410,11 +8410,11 @@ lock, and neither does an insert into an empty page. Removing an attachment need
 The check reads the same view the change is prepared from, again on each stale retry, so a lock that
 went away meanwhile refuses the change.
 
-| Code                      | When                                                                                                                                     | Written                   |
-| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | ------------------------- |
-| `COLAB_LOCK_REQUIRED`     | A needed block is not locked by the caller. The message ends with the exact `block lock` command, which names every block of the change. | Nothing; locks held stay. |
-| `COLAB_REGION_LOCKED`     | `block lock` names a block, or one inside or around it, that another live holder has locked.                                             | Nothing.                  |
-| `COLAB_IDENTITY_REQUIRED` | The agent has no identity. `--as NAME` names a saved identity for one command.                                                           | Nothing.                  |
+| Code                      | When                                                                                                                                                        | Written                   |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------- |
+| `COLAB_LOCK_REQUIRED`     | A needed block is not locked by the caller. The message ends with the exact `block lock` command, which names every block of the change and repeats `--as`. | Nothing; locks held stay. |
+| `COLAB_REGION_LOCKED`     | `block lock` names a block, or one inside or around it, that another live holder has locked.                                                                | Nothing.                  |
+| `COLAB_IDENTITY_REQUIRED` | The agent has no identity. `--as NAME` names a saved identity for one command.                                                                              | Nothing.                  |
 
 A successful change releases every lock its caller held on the page, in the follow-up publication and with
 the `lockRelease` receipt that `page patch` has. A failed change keeps them. There is no automatic lock:

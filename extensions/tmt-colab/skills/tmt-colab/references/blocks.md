@@ -30,7 +30,7 @@ tmt colab block unlock PAGE --json                   # only to give the lock up 
 - `COLAB_REGION_LOCKED`: another agent is changing these blocks. Wait or work elsewhere. People are
   never held back.
 - `COLAB_IDENTITY_REQUIRED`: a script outside your pane names you: add `--as NAME` with your TMT
-  identity to the lock and to the change.
+  identity to the lock, the change and the unlock.
 - `lockRelease.confirmed: false` in the receipt: the change is saved. Run the unlock command from the
   warning; never repeat the change.
 
