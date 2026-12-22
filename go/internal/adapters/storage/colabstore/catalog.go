@@ -102,13 +102,14 @@ func (s *Store) Catalog(ctx context.Context, key *Keyring) (*Catalog, error) {
 			return nil, err
 		}
 	}
+	deleted := deletedPages(membership)
 	pins := map[string]int64{}
 	recent := map[string]int64{}
 	rows, err := tx.QueryContext(ctx, `SELECT p.page,p.epoch,p.last_update_at_ms,p.last_activity_at_ms,pin.seq,COALESCE(w.prefix||'-'||w.n,''),COALESCE(t.progress,''),COALESCE(t.title,''),p.history_reclaimed_at_ms
 FROM pages p
 LEFT JOIN page_titles t ON t.page=p.page AND length(CAST(t.title AS BLOB))<=512
 LEFT JOIN page_pins pin ON pin.page=p.page LEFT JOIN work_numbers w ON w.item=p.page
-ORDER BY p.page LIMIT 1001`)
+ORDER BY p.page LIMIT ?`, maxKnownPages+1)
 	if err != nil {
 		return nil, err
 	}
@@ -120,16 +121,19 @@ ORDER BY p.page LIMIT 1001`)
 		if err = rows.Scan(&p.ID, &p.Epoch, &p.Updated, &p.Activity, &pin, &p.WorkNumber, &at, &title, &p.Reclaimed); err != nil {
 			return nil, err
 		}
-		if !colabmodel.ValidGeneratedID(p.ID) || len(c.All) >= 1000 {
+		if !colabmodel.ValidGeneratedID(p.ID) {
 			return nil, ErrInvalid
+		}
+		if len(c.All) >= maxKnownPages {
+			return nil, ErrCapacity
+		}
+		c.All = append(c.All, PageID{ID: p.ID, Deleted: deleted[p.ID], WorkNumber: p.WorkNumber})
+		if deleted[p.ID] {
+			continue
 		}
 		a, err := membership.Fold(p.ID)
 		if err != nil {
 			return nil, err
-		}
-		c.All = append(c.All, PageID{ID: p.ID, Deleted: a.Policy.Deleted, WorkNumber: p.WorkNumber})
-		if a.Policy.Deleted {
-			continue
 		}
 		if strconv.FormatUint(a.Policy.Epoch, 10) != p.Epoch {
 			return nil, ErrInvalid

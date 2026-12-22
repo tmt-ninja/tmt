@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -303,6 +304,19 @@ func (p *peer) createSubpages(ctx context.Context, f frame, body object, reply f
 	if !ok {
 		return refuse("COLAB_INVALID", 0)
 	}
+	missing := 0
+	for _, entry := range planned {
+		if _, exists := graph[entry["childPage"].(string)]; !exists {
+			missing++
+		}
+	}
+	if missing > 0 {
+		if err := s.owner.Store.AdmitPages(ctx, s.owner.Key, missing); errors.Is(err, colabstore.ErrCapacity) {
+			return finish(spaceFullResult(f, err))
+		} else if err != nil {
+			return err
+		}
+	}
 	for i, n := range pages {
 		if err := s.owner.Store.AdmitDevice(ctx, s.owner.Key, p.device, f.Page, epoch); err != nil {
 			return err
@@ -339,6 +353,11 @@ func (p *peer) createSubpages(ctx context.Context, f frame, body object, reply f
 		return err
 	}
 	return finish(result)
+}
+
+// spaceFullResult refuses a page before it is made; its text names the limit.
+func spaceFullResult(f frame, err error) object {
+	return object{"operationId": f.Operation, "state": "rejected", "code": contentCode(err), "message": err.Error()}
 }
 
 // batchDigest names what a batch asked for: its admitted titles and sources.
@@ -433,7 +452,9 @@ func (p *peer) createSubpage(ctx context.Context, f frame, graph workGraph, cont
 		return reply(refused)
 	}
 	if !exists {
-		if err := s.owner.CreateChecked(ctx, child, s.local, content); err != nil {
+		if err := s.owner.CreateChecked(ctx, child, s.local, content); errors.Is(err, colabstore.ErrCapacity) {
+			return reply(spaceFullResult(f, err))
+		} else if err != nil {
 			return err
 		}
 	}

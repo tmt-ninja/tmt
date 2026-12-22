@@ -7,6 +7,7 @@ import {
 } from './design-system-pages.js';
 import { text } from './strings.js';
 import type { PageTransport } from './transport.js';
+import { ManagementError } from './management.js';
 import { SaveOutcomeUnknown, SaveRefused } from './save.js';
 import './design-system-ui.css';
 
@@ -15,7 +16,12 @@ import './design-system-ui.css';
  * into a new top-level system. Everything runs in the browser on ordinary page operations.
  */
 
-const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+const message = (error: unknown) =>
+  error instanceof ManagementError
+    ? text.templates.createRefused(error.code)
+    : error instanceof Error
+      ? error.message
+      : String(error);
 
 export function DesignSystemDialog({
   open,

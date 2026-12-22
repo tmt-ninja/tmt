@@ -530,7 +530,7 @@ export async function discover(
   decimal(value.revision);
   const owner = binary(value.ownerKey, 32, 32);
   requireValue((await deriveSpaceId(owner)) === value.spaceId);
-  requireValue(Array.isArray(value.pages) && value.pages.length <= 1000);
+  requireValue(Array.isArray(value.pages) && value.pages.length <= LIST_PAGES);
   requireValue(
     Array.isArray(value.projects) &&
       value.projects.length <= PROJECTS_PER_SPACE &&
@@ -678,7 +678,7 @@ export async function discover(
     );
     visibleIds.add(page.pageId);
   }
-  requireValue(Array.isArray(value.pageIds) && value.pageIds.length <= 1000);
+  requireValue(Array.isArray(value.pageIds) && value.pageIds.length <= LIST_PAGES);
   let previousId = '';
   const liveIds: string[] = [];
   for (const page of value.pageIds) {
@@ -767,6 +767,10 @@ export async function discover(
   };
 }
 
+/** Page IDs one list may name, deleted ones included (contract: Page limit). A space holds at
+ * most 1,000 live pages, but one that an earlier version let past that must still open. */
+export const LIST_PAGES = 4000;
+
 export const LIST_TOKEN = /^[0-9a-f]{64}$/;
 const PAGE_REVISION = /^v1:[0-9a-f]{64}$/;
 /** A held list read waits on the serve at most 10 s (`limits::PAGE_LIST_HOLD`); this bound only
@@ -795,7 +799,7 @@ export function listRevisions(value: unknown): PageListChange {
     exactKeys(list, ['listToken', 'unchanged']);
     return { unchanged: true, listToken: list.listToken };
   }
-  requireValue(Array.isArray(list.pages) && list.pages.length <= 1000);
+  requireValue(Array.isArray(list.pages) && list.pages.length <= LIST_PAGES);
   const revisions = new Map<string, string>();
   const contents = new Map<string, string>();
   for (const page of list.pages as unknown[]) {

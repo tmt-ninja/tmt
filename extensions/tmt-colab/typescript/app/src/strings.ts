@@ -2013,7 +2013,13 @@ export const text = {
           ? 'The template changed while the page was being made. Try again.'
           : code === 'DENIED' || code === 'EXPIRED'
             ? 'This browser can no longer create pages here. Reload and try again.'
-            : 'The page could not be created. Try again; the same request finds the page if it was made.',
+            : code === 'COLAB_SPACE_FULL'
+              ? 'This space is full: it holds at most 1,000 pages, archived ones included. Nothing was created. Delete pages you no longer need, then try again.'
+              : code === 'COLAB_SPACE_USED_UP'
+                ? 'This space can take no new pages: 4,000 have been made in it, deleted ones included. Nothing was created, and deleting pages makes no room. Its pages keep working: add to one of them instead.'
+                : code === 'CAPACITY'
+                  ? 'Your machine reached a capacity limit. Nothing was created.'
+                  : 'The page could not be created. Try again; the same request finds the page if it was made.',
     // Save as template (screen 2) and the template's own menu
     saveAs: 'Save as template…',
     settings: 'Template settings…',

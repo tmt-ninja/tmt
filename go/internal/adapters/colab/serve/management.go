@@ -146,6 +146,10 @@ func (s *Server) manageFailed(w http.ResponseWriter, err error) {
 		status, code = 403, "DENIED"
 	case errors.Is(err, colabstore.ErrConflict):
 		status, code = 409, "STALE_HEAD"
+	case errors.Is(err, colabstore.ErrSpaceFull):
+		status, code = 409, spaceFull
+	case errors.Is(err, colabstore.ErrSpaceUsedUp):
+		status, code = 409, spaceUsedUp
 	case errors.Is(err, colabstore.ErrCapacity):
 		status, code = 503, "CAPACITY"
 	case errors.Is(err, colabstore.ErrInvalid), errors.Is(err, colabmodel.ErrInvalid):
@@ -334,9 +338,11 @@ func (s *Server) newPage(ctx context.Context, operation string, payload []byte) 
 		project = *req.Project
 	}
 	create := func() error {
+		// One page is made at a time, so none takes the room a batch was
+		// admitted for.
+		s.writer.Lock()
+		defer s.writer.Unlock()
 		if req.Template != nil {
-			s.writer.Lock()
-			defer s.writer.Unlock()
 			if err := s.admitTemplate(ctx, template, meta); err != nil {
 				return err
 			}

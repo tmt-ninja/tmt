@@ -1,11 +1,9 @@
 import { generatedId } from '@tmt/colab-client';
-import { CONTENT_REVISION, LIST_TOKEN, type PageListChange } from './bootstrap.js';
+import { CONTENT_REVISION, LIST_PAGES, LIST_TOKEN, type PageListChange } from './bootstrap.js';
 
 /** After a refused or failed held read, how long the reading tab waits before it reads the whole
  * list once and tries a held read again (contract: Live page list). */
 export const PAGE_LIST_BACKOFF_MS = 30_000;
-/** Pages a broadcast may name: the owner list's own bound. */
-const BROADCAST_PAGES = 1000;
 const PAGE_REVISION = /^v1:[0-9a-f]{64}$/;
 
 export interface PageListReads {
@@ -46,7 +44,7 @@ export function broadcastMessage(data: unknown): Message | undefined {
   if (value.type !== 'revisions' || keys !== 'listToken,revisions,type,v') return undefined;
   if (typeof value.listToken !== 'string' || !LIST_TOKEN.test(value.listToken)) return undefined;
   const list = value.revisions;
-  if (!Array.isArray(list) || list.length > BROADCAST_PAGES) return undefined;
+  if (!Array.isArray(list) || list.length > LIST_PAGES) return undefined;
   const revisions: [string, string, string][] = [];
   for (const entry of list as unknown[]) {
     if (!Array.isArray(entry) || entry.length !== 3) return undefined;

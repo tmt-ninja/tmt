@@ -64,7 +64,7 @@ func pageProgress(ctx context.Context, tx *sql.Tx, head string) (map[string]prog
 	rows, err := tx.QueryContext(ctx, `SELECT p.page,p.epoch,
 (SELECT count(*) FROM receipts r WHERE r.page=p.page AND r.epoch=p.epoch),
 (SELECT count(*) FROM checkpoints c WHERE c.page=p.page AND c.epoch=p.epoch)
-FROM pages p ORDER BY p.page LIMIT 1001`)
+FROM pages p ORDER BY p.page LIMIT ?`, maxKnownPages+1)
 	if err != nil {
 		return nil, "", err
 	}
@@ -77,7 +77,7 @@ FROM pages p ORDER BY p.page LIMIT 1001`)
 		if err = rows.Scan(&page, &epoch, &receipts, &cuts); err != nil {
 			return nil, "", err
 		}
-		if len(parts) >= 1000 {
+		if len(parts) >= maxKnownPages {
 			return nil, "", ErrCapacity
 		}
 		fingerprint := fmt.Sprintf("%s:%s:%d:%d", epoch, head, receipts, cuts)
