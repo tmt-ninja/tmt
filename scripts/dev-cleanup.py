@@ -25,7 +25,8 @@ DAY = 86400
 GO_IDLE = 6 * 3600
 SEAT = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 TASK = re.compile(r"(scratch|evidence)-[a-f0-9]{24}")
-GO = r"(^|/)(go([0-9.]+)?|compile|link|vet)([[:space:]]|$)"
+# The program itself, not an argument: a wrapper that waits to start Go uses no cache yet.
+GO = r"^([^[:space:]]*/)?(go([0-9.]+)?|compile|link|vet)([[:space:]]|$)"
 PGREP = "/usr/bin/pgrep"
 
 

@@ -177,8 +177,11 @@ for name in ['README', 'trim.txt', 'aa/other']:
     exercise(`
 c.CAP = 0
 old, next_entry = cache('d', 3*day), cache('b', 2*day)
+go = c.GO.replace('[^[:space:]]', '[^ ]').replace('[[:space:]]', ' ')
 for verb in ['build', 'test', 'vet']:
-    assert re.search(c.GO.replace('[[:space:]]', ' '), '/usr/local/go/bin/go ' + verb)
+    assert re.search(go, '/usr/local/go/bin/go ' + verb) and re.search(go, 'go ' + verb)
+    assert not re.search(go, '/bin/zsh heavy-slot.sh -- /usr/local/go/bin/go ' + verb)
+assert re.search(go, '/usr/local/go/pkg/tool/darwin_arm64/compile @args')
 for status, err in [(0, b''), (1, b'denied'), (2, b'')]:
     subprocess.run = lambda cmd, **kw: subprocess.CompletedProcess(cmd, status, b'', err)
     c.sweep_go(now, True)
