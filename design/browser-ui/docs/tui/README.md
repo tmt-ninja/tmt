@@ -32,5 +32,6 @@ From `design/browser-ui`:
 Do not run the Rust recorder or modify TUI paths. The unit test checks the
 listed scenes and exact source cells/styles. The browser suite
 uses a private port and the real wired docs routes, with one headless worker and
-no retries. Apply the team host-health gate before running it. Captures go to
+no retries. Run it through the
+[browser slot](../../../../.agents/skills/tmt-dev/references/browser-slot.md). Captures go to
 `TUI_DOCS_CAPTURE_DIR`; traces/results go to `TUI_DOCS_TEST_RESULTS`.

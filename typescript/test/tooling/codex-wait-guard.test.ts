@@ -760,6 +760,8 @@ describe('scripts/hooks/codex-wait-guard.mjs', () => {
       "grep -rn 'until' src",
       'git push 2>&1 | tail -3',
       'echo a &> /dev/null',
+      // The browser slot queues in its own process: starting it needs no judge (#8136).
+      'scripts/browser-slot.sh --identity a --tests 3 --minutes 6 -- npx playwright test',
       'node scripts/hooks/missing.mjs # wait here',
       "tmt reply req_1 --receipt v2_x --message 'I wait until merged.'",
       "tmt reply req_1 --receipt v2_x --stdin <<'EOF'\nsleep well\nEOF",
