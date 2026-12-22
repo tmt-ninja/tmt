@@ -40,6 +40,13 @@ there (Linux and macOS, x64 and arm64), copied from `hashes.sha256` of the match
 `actions/go-versions` or `actions/node-versions` release.
 `fill-tool-cache.test.ts` fails while a row is missing.
 
+[`hosted-test.yml`](../../../../.github/workflows/hosted-test.yml) is a member's manual route to
+affected Go and tooling tests on a pushed head, through
+[`scripts/hosted-test.sh`](../../../../scripts/hosted-test.sh). It takes at most one Linux job each,
+does not dispatch while PR CI or the merge queue waits for runners, and gates nothing.
+Its selection reads the CI component map; unlike PR CI it narrows Go to changed packages and their
+importers, so a green result is not merge evidence.
+
 ## Tooling workspace and component map
 
 The `typescript` pnpm workspace owns private Node tooling/tests and one lockfile,
