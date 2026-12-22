@@ -121,6 +121,23 @@ func hookWriteClass(code int, cause error) string {
 	}
 }
 
+// ErrorClass classifies a storage or context error into a fixed diagnostic
+// token without revealing paths, IDs, or underlying error messages.
+func ErrorClass(err error) string {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	}
+	var raw *sqlite.Error
+	var code int
+	if errors.As(err, &raw) {
+		code = raw.Code()
+	}
+	return hookWriteClass(code, err)
+}
+
 func (s *Storage) ReadChangeCursors(ctx context.Context) (cursor, usage uint64, err error) {
 	err = s.withReadConnection(ctx, func(conn *sql.Conn) error {
 		// Match native api/changes.rs: two reads on the same connection, with

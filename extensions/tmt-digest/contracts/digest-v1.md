@@ -949,8 +949,12 @@ An enforced discipline rule with trigger mode `compact` takes a prompt and
 no check, count, cron expression or zone. A verified Claude or Codex
 `SessionStart` with source `compact` appends complete reminders after notes
 in room and rule ID order. They use only the remaining context bytes and
-never wake a seat. Storage failure leaves the normal context intact.
-A later startup cannot reuse a previous compact transition.
+never wake a seat. Storage failure or reminder timeout leaves the normal
+context intact and records no `digest_rule_events` row, so the next verified
+compact start for the same boundary delivers the reminder once; under
+`TMT_HOOK_DEBUG=1`, Core writes one fixed-token stderr diagnostic naming the
+omitted step and reason without printing into the session. A later startup
+cannot reuse a previous compact transition.
 
 Core records `injected` or `no_space` once per rule revision, seat, driver,
 provider session and compaction boundary. After verification, the driver

@@ -80,12 +80,13 @@ var errHookCommitBudget = errors.New("hook budget too short to commit")
 // the server of an admitted observation (native Observation.workspace) and a
 // failure the provider-facing report keeps silent (a turn end's Err).
 type hookBudgetState struct {
-	provider     core.DriverName
-	payload      []byte
-	refused      bool
-	failed       bool
-	workspace    *core.ServerEvidence
-	writeFailure string
+	provider           core.DriverName
+	payload            []byte
+	refused            bool
+	failed             bool
+	workspace          *core.ServerEvidence
+	writeFailure       string
+	reminderDiagnostic string
 }
 
 func noteHookWriteFailure(ctx context.Context, err error) {
@@ -120,6 +121,20 @@ func noteHookWriteFailure(ctx context.Context, err error) {
 }
 
 func writeHookStorageDiagnostic(w io.Writer, packet string) {
+	if packet != "" {
+		_, _ = io.WriteString(w, packet)
+	}
+}
+
+func noteCompactReminderOmission(ctx context.Context, step, reason string) {
+	state, ok := ctx.Value(hookBudgetKey{}).(*hookBudgetState)
+	if !ok || state.reminderDiagnostic != "" {
+		return
+	}
+	state.reminderDiagnostic = fmt.Sprintf("%s: compact reminder omitted %s %s\n", flavor.Binary, step, reason)
+}
+
+func writeHookReminderDiagnostic(w io.Writer, packet string) {
 	if packet != "" {
 		_, _ = io.WriteString(w, packet)
 	}

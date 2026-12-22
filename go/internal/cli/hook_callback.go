@@ -128,12 +128,13 @@ func (app application) runHook(ctx context.Context, root home.Root, inv invocati
 // Observation evidence: the admitted server, a silent turn-end Err, and the
 // parent's publication deadline for its advisory capture.
 type hookRun struct {
-	report       output.Report
-	workspace    *core.ServerEvidence
-	failed       bool
-	turnEnd      bool
-	publication  time.Time
-	writeFailure string
+	report             output.Report
+	workspace          *core.ServerEvidence
+	failed             bool
+	turnEnd            bool
+	publication        time.Time
+	writeFailure       string
+	reminderDiagnostic string
 }
 
 // observeHook is native execute up to its result. A worker (native
@@ -223,6 +224,9 @@ func (app application) observeHook(ctx context.Context, root home.Root, inv invo
 	}
 	run := hookRun{report: report, workspace: budget.workspace, failed: budget.failed || hookReportFailed(report),
 		turnEnd: hookTurnEnd(provider, body), publication: publication, writeFailure: budget.writeFailure}
+	if debug, _ := app.caller.lookup("TMT_HOOK_DEBUG"); debug == "1" {
+		run.reminderDiagnostic = budget.reminderDiagnostic
+	}
 	// Native kills its worker at the work deadline (Reason::BudgetTimeout); a
 	// result that arrives later is discarded for the provider's failure output.
 	spent := !time.Now().Before(deadline)

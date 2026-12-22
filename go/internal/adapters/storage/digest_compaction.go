@@ -10,12 +10,14 @@ import (
 
 // DigestCompaction consumes a verified compact start. A provider boundary
 // survives hook process retries and advances within the same session.
-func (s *Storage) DigestCompaction(ctx context.Context, b core.Binding, driver core.DriverName, event string, remaining int, now uint64) (string, error) {
+// It reports whether at least one enforced compact rule applied to the seat.
+func (s *Storage) DigestCompaction(ctx context.Context, b core.Binding, driver core.DriverName, event string, remaining int, now uint64) (string, bool, error) {
 	session := b.Session.ProviderSessionID
 	if session == nil || *session == "" || driver != core.DriverClaude && driver != core.DriverCodex {
-		return "", ruleDenied()
+		return "", false, ruleDenied()
 	}
 	var text strings.Builder
+	var applied bool
 	err := s.transact(ctx, false, func(r records) error {
 		if _, err := digestTables(r, true); err != nil {
 			return err
@@ -60,6 +62,7 @@ func (s *Storage) DigestCompaction(ctx context.Context, b core.Binding, driver c
 			if !v.Applies(b.IdentityID) || v.Enabled == nil || !*v.Enabled || v.Mode != "enforce" || v.Check.Kind != "none" {
 				continue
 			}
+			applied = true
 			line := "Reminder: " + v.Output.Prompt + "\n"
 			outcome := "injected"
 			if len(line) > remaining-text.Len() {
@@ -85,7 +88,7 @@ func (s *Storage) DigestCompaction(ctx context.Context, b core.Binding, driver c
 		return nil
 	})
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
-	return text.String(), nil
+	return text.String(), applied, nil
 }

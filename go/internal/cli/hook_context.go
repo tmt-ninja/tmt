@@ -929,7 +929,7 @@ func verifiedContextText(ctx context.Context, root home.Root, snapshot core.Call
 	for {
 		text := document.human()
 		if len(text) <= callerContextLimit {
-			return text + compactReminders(ctx, root, snapshot.Binding, compacted, min(callerContextLimit, hookContextLimit)-len(text)), nil
+			return text, nil
 		}
 		shorter, ok := shortenCallerContext(document)
 		if !ok {
@@ -939,41 +939,94 @@ func verifiedContextText(ctx context.Context, root home.Root, snapshot core.Call
 	}
 }
 
+const compactReminderBudget = 50 * time.Millisecond
+
+type compactReminderStore interface {
+	DigestCompaction(context.Context, core.Binding, core.DriverName, string, int, uint64) (string, bool, error)
+	Close() error
+}
+
+type compactReminderHooks struct {
+	now         func() time.Time
+	withTimeout func(context.Context, time.Duration) (context.Context, context.CancelFunc)
+	boundary    func(core.DriverName) func(context.Context, home.Root, string, string) uint64
+	openStore   func(context.Context, home.Root, time.Duration) (compactReminderStore, error)
+}
+
+var compactReminderDeps = compactReminderHooks{
+	now:         time.Now,
+	withTimeout: context.WithTimeout,
+	boundary: func(driver core.DriverName) func(context.Context, home.Root, string, string) uint64 {
+		switch driver {
+		case core.DriverClaude:
+			return claude.CompactBoundary
+		case core.DriverCodex:
+			return codex.CompactBoundary
+		default:
+			return nil
+		}
+	},
+	openStore: func(ctx context.Context, root home.Root, wait time.Duration) (compactReminderStore, error) {
+		store, err := storage.OpenExistingCapture(ctx, root, wait)
+		if err != nil || store == nil {
+			return nil, err
+		}
+		return store, nil
+	},
+}
+
 // Only an admitted compact start can consult transcript evidence or open
 // the reminder store. Unsupported coverage is static in rules show.
 func compactReminders(ctx context.Context, root home.Root, b core.Binding, compacted bool, remaining int) string {
 	state, ok := ctx.Value(hookBudgetKey{}).(*hookBudgetState)
-	if !compacted || !ok || b.Session.ProviderSessionID == nil || !commitWindowOpen(ctx, time.Now()) {
+	if !compacted || !ok || b.Session.ProviderSessionID == nil {
 		return ""
 	}
-	var boundary func(context.Context, home.Root, string, string) uint64
-	switch state.provider {
-	case core.DriverClaude:
-		boundary = claude.CompactBoundary
-	case core.DriverCodex:
-		boundary = codex.CompactBoundary
-	default:
+	boundary := compactReminderDeps.boundary(state.provider)
+	if boundary == nil {
 		return ""
 	}
-	work, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+	if !commitWindowOpen(ctx, compactReminderDeps.now()) {
+		noteCompactReminderOmission(ctx, "budget", "reserve")
+		return ""
+	}
+	work, cancel := compactReminderDeps.withTimeout(ctx, compactReminderBudget)
 	defer cancel()
 	var start struct {
 		Path string `json:"transcript_path"`
 	}
+	hasPath := json.Unmarshal(state.payload, &start) == nil && start.Path != ""
 	var event string
-	if json.Unmarshal(state.payload, &start) == nil && start.Path != "" {
+	if hasPath {
 		if end := boundary(work, root, *b.Session.ProviderSessionID, start.Path); end != 0 {
 			event = "boundary:" + strconv.FormatUint(end, 10)
 		}
+		if err := work.Err(); err != nil {
+			noteCompactReminderOmission(ctx, "boundary", storage.ErrorClass(err))
+			return ""
+		}
 	}
-	store, err := storage.OpenExistingCapture(work, root, 0)
-	if err != nil || store == nil {
+	wait := compactReminderBudget
+	if deadline, bounded := work.Deadline(); bounded {
+		wait = min(wait, max(0, deadline.Sub(compactReminderDeps.now())))
+	}
+	store, err := compactReminderDeps.openStore(work, root, wait)
+	if err != nil {
+		noteCompactReminderOmission(ctx, "store-open", storage.ErrorClass(err))
+		return ""
+	}
+	if store == nil {
+		noteCompactReminderOmission(ctx, "store-open", "missing")
 		return ""
 	}
 	defer store.Close()
-	extra, err := store.DigestCompaction(work, b, state.provider, event, remaining, hookNowMs())
+	extra, applied, err := store.DigestCompaction(work, b, state.provider, event, remaining, hookNowMs())
 	if err != nil {
+		noteCompactReminderOmission(ctx, "store-write", storage.ErrorClass(err))
 		return ""
+	}
+	if applied && hasPath && event == "" && extra == "" {
+		noteCompactReminderOmission(ctx, "boundary", "none")
 	}
 	return extra
 }
@@ -1102,6 +1155,11 @@ func hookStartContextTextWithSession(ctx context.Context, root home.Root, bindin
 	after, ok := read()
 	if !ok || after.Binding.ID != before.Binding.ID || !reflect.DeepEqual(after.Binding.Session, before.Binding.Session) {
 		return "", false
+	}
+	if compacted {
+		reminderCtx, stop := renderContext(ctx)
+		text += compactReminders(reminderCtx, root, after.Binding, true, min(callerContextLimit, hookContextLimit)-len(text))
+		stop()
 	}
 	return text, true
 }

@@ -86,6 +86,7 @@ func (app application) runHookWorker(ctx context.Context, root home.Root, inv in
 		}
 		return 1
 	}
+	writeHookReminderDiagnostic(stderr, run.reminderDiagnostic)
 	observation := hookObservation{Version: 1, Context: hookReportContext(run.report)}
 	if server := run.workspace; server != nil {
 		observation.Workspace = &hookObservationServe{Host: server.Host, ID: server.ID, Socket: server.Socket,
@@ -113,6 +114,7 @@ func (app application) runHookParent(ctx context.Context, root home.Root, inv in
 	if run.failed {
 		writeHookStorageDiagnostic(stderr, run.writeFailure)
 	}
+	writeHookReminderDiagnostic(stderr, run.reminderDiagnostic)
 	status := publish(stdout, stderr, run.report, inv.json)
 	if run.failed || run.workspace == nil {
 		return status
