@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -296,20 +297,48 @@ func TestCheckEvaluatorAndUsageWords(t *testing.T) {
 	}
 }
 
-// The three frames the TUI lead asked for: 80 columns, wide characters in a
-// title and a summary, and a check whose minute had no room for it.
+// waitingChecksCase has wide text, a check whose time passed and one at the cap.
+func waitingChecksCase(t *testing.T, look Look) *boardApp {
+	t.Helper()
+	a := checkJobsCase(t, look)
+	rows := a.orch.snapshot().jobs.listed.rows
+	rows[0].title, rows[0].recentRuns[0].check.summary = ptr("閒置座位檢查：沒有工作也沒有保留"), "tui-5 已閒置四十七分鐘，沒有任何保留；建議分配下一個工作"
+	due := rows[0].recentRuns[0].atMS
+	rows[0].dueMS = &due
+	rows[1].approved, rows[1].recentRuns[0].check = ptr(true), &cronCheckRun{"error", "Today's limit of 5 evaluator runs is used.", "daily_cap", ""}
+	return a
+}
+
 func TestCheckJobsFitSmallAndWideText(t *testing.T) {
 	for _, look := range boardLooks() {
-		a := checkJobsCase(t, look.look)
-		rows := a.orch.snapshot().jobs.listed.rows
-		rows[0].title, rows[0].recentRuns[0].check.summary = ptr("閒置座位檢查：沒有工作也沒有保留"), "tui-5 已閒置四十七分鐘，沒有任何保留；建議分配下一個工作"
-		due := rows[0].recentRuns[0].atMS
-		rows[0].dueMS = &due
-		rows[1].approved, rows[1].recentRuns[0].check = ptr(true), &cronCheckRun{"error", "Today's limit of 5 evaluator runs is used.", "daily_cap", ""}
-		for _, size := range [][2]uint16{{80, 24}, {100, 36}} {
-			frame := screenOf(a, size[0], size[1])
-			if !strings.Contains(frame, "○ due") || !strings.Contains(frame, "daily cap") {
-				t.Errorf("%s %v: missing the due check or the daily cap", look.name, size)
+		a := waitingChecksCase(t, look.look)
+		for _, tc := range []struct {
+			width, height uint16
+			want, not     []string
+		}{
+			{80, 24, []string{"✕ daily cap "}, []string{"LAST CHECK", "SCHEDULE", "daily cap…"}},
+			{100, 36, []string{"LAST CHECK", "✕ daily cap reached"}, []string{"SCHEDULE"}},
+			{140, 40, []string{"✕ daily cap  "}, []string{"SCHEDULE", "daily cap…"}}, // the list has half the width
+		} {
+			frame := screenOf(a, tc.width, tc.height)
+			for _, want := range append(tc.want, "○ due", "not run yet") {
+				if !strings.Contains(frame, want) {
+					t.Errorf("%s %dx%d: missing %q in\n%s", look.name, tc.width, tc.height, want, frame)
+				}
+			}
+			for _, not := range tc.not {
+				if strings.Contains(frame, not) {
+					t.Errorf("%s %dx%d: has %q in\n%s", look.name, tc.width, tc.height, not, frame)
+				}
+			}
+			// What it found and used comes before when it runs next, without scrolling.
+			from := 0
+			for _, label := range []string{"  State  ", "  Due  ", "  Found  ", "  Evaluator ", "  Used  ", "  Next  "} {
+				at := strings.Index(frame[from:], label)
+				if at < 0 {
+					t.Fatalf("%s %dx%d: %q is missing or out of order in\n%s", look.name, tc.width, tc.height, label, frame)
+				}
+				from += at
 			}
 			// One rune is one cell here: wide text must not move the next column.
 			column := func(row, text string) int {
@@ -321,11 +350,19 @@ func TestCheckJobsFitSmallAndWideText(t *testing.T) {
 				return -1
 			}
 			if wide, plain := column("j4 ", "23:30"), column("j3 ", "Thu 00:00"); wide < 0 || wide != plain {
-				t.Errorf("%s %v: the time columns start at %d and %d\n%s", look.name, size, wide, plain, frame)
+				t.Errorf("%s %dx%d: the time columns start at %d and %d\n%s", look.name, tc.width, tc.height, wide, plain, frame)
 			}
 		}
-		if frame := screenOf(a, 100, 36); !strings.Contains(frame, "✕ daily cap reached") || !strings.Contains(frame, "not run yet") {
-			t.Errorf("%s: full frame lacks the reason or the due time\n%s", look.name, frame)
-		}
+	}
+}
+
+// The help explains due only on a board that has a check job.
+func TestHelpExplainsDueForCheckJobs(t *testing.T) {
+	look := boardLooks()[0].look
+	explains := func(a *boardApp) bool {
+		return slices.ContainsFunc(a.helpModel().Sections, func(section tui.KeyHelpSection) bool { return section.ID == "check-jobs" })
+	}
+	if !explains(checkJobsCase(t, look)) || explains(orchFixtureCase(t, "orchestration-jobs", look)) {
+		t.Fatal("the due sentence must appear exactly with a check job")
 	}
 }

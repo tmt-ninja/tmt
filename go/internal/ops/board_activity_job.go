@@ -134,9 +134,11 @@ func (a *boardApp) jobCard(s *orchSnapshot) (string, []cardRow) {
 			owner += "  ·  " + singleLine(sq.Name)
 		}
 	}
-	lines := []cardRow{
-		labelledRow("Owner", cardSpan{owner, clistyle.RoleText, true}),
-		labelledRow("State", cardSpan{state, ink, true}),
+	ownerRow := labelledRow("Owner", cardSpan{owner, clistyle.RoleText, true})
+	stateRow := labelledRow("State", cardSpan{state, ink, true})
+	lines := []cardRow{ownerRow, stateRow}
+	if j.approved != nil {
+		lines = append([]cardRow{stateRow}, checkCardRows(s, j)...)
 	}
 	if at := j.nextMS(); at != nil {
 		label := "Next"
@@ -146,33 +148,16 @@ func (a *boardApp) jobCard(s *orchSnapshot) (string, []cardRow) {
 		lines = append(lines, labelledRow(label, cardSpan{s.shortTime(*at), clistyle.RoleAccent, true}))
 	}
 	lines = append(lines, labelledRow("Schedule", cardSpan{j.schedule, clistyle.RoleText, false}).because(s.document.timeZone))
+	if j.approved != nil {
+		lines = append(lines, ownerRow)
+	}
 	if !a.orch.followNow {
 		lines = append(lines, plainRow("Job status is live. Return to Now to make changes.", clistyle.RoleWaiting))
 	} else if j.key == nil {
 		lines = append(lines, plainRow("Read only here  ·  edit with tmt orch job", clistyle.RoleMuted))
 	}
-	if j.approved != nil {
-		lines = append(lines, labelledRow("Evaluator", cardSpan{j.evaluator, clistyle.RoleText, false}))
-		if !*j.approved {
-			lines = append(lines, labelledRow("Approved", cardSpan{"no  ·  tmt orch job approve " + j.displayID, clistyle.RoleWaiting, false}))
-		}
-		if j.dueMS != nil && j.state == cronJobReady {
-			lines = append(lines, labelledRow("Due", cardSpan{s.shortTime(*j.dueMS) + "  ·  not run yet", clistyle.RoleWaiting, false}))
-		}
-		if j.state == cronJobPaused && j.pausedBy != nil && strings.HasPrefix(*j.pausedBy, "TMT:") {
-			lines = append(lines, labelledRow("Paused", cardSpan{singleLine(*j.pausedBy), clistyle.RoleWaiting, false}))
-		}
-		if last := j.lastCheck(); last != nil {
-			if last.summary != "" {
-				lines = append(lines, labelledRow("Found", cardSpan{singleLine(last.summary), clistyle.RoleText, false}))
-			}
-			if last.used != "" {
-				lines = append(lines, labelledRow("Used", cardSpan{last.used, clistyle.RoleMuted, false}))
-			}
-		}
-		if *j.approved {
-			lines = append(lines, labelledRow("Approved", cardSpan{"yes", clistyle.RoleWorking, false}))
-		}
+	if j.approved != nil && *j.approved {
+		lines = append(lines, labelledRow("Approved", cardSpan{"yes", clistyle.RoleWorking, false}))
 	}
 	if len(j.recentRuns) == 0 {
 		lines = append(lines, labelledRow("Recent", cardSpan{"No run recorded", clistyle.RoleMuted, false}).because("failed starts are not listed").optionalRow())
@@ -186,6 +171,29 @@ func (a *boardApp) jobCard(s *orchSnapshot) (string, []cardRow) {
 		lines = append(lines, labelledRow(key, cardSpan{deckCell(s.shortTime(run.atMS), 12), clistyle.RoleMuted, false}, cardSpan{label, role, false}).optionalRow())
 	}
 	return title, lines
+}
+
+// checkCardRows is what a check found and used, and what keeps it from
+// running. They come before the schedule: the result is why someone looks.
+func checkCardRows(s *orchSnapshot, j *cronJobRow) []cardRow {
+	var lines []cardRow
+	switch {
+	case !*j.approved:
+		lines = append(lines, labelledRow("Approved", cardSpan{"no  ·  tmt orch job approve " + j.displayID, clistyle.RoleWaiting, false}))
+	case j.dueMS != nil && j.state == cronJobReady:
+		lines = append(lines, labelledRow("Due", cardSpan{s.shortTime(*j.dueMS) + "  ·  not run yet", clistyle.RoleWaiting, false}))
+	case j.state == cronJobPaused && j.pausedBy != nil && strings.HasPrefix(*j.pausedBy, "TMT:"):
+		lines = append(lines, labelledRow("Paused", cardSpan{singleLine(*j.pausedBy), clistyle.RoleWaiting, false}))
+	}
+	last := j.lastCheck()
+	if last != nil && last.summary != "" {
+		lines = append(lines, labelledRow("Found", cardSpan{singleLine(last.summary), clistyle.RoleText, false}))
+	}
+	lines = append(lines, labelledRow("Evaluator", cardSpan{j.evaluator, clistyle.RoleText, false}))
+	if last != nil && last.used != "" {
+		lines = append(lines, labelledRow("Used", cardSpan{last.used, clistyle.RoleMuted, false}))
+	}
+	return lines
 }
 
 func jobRunWords(run cronLastRun) (string, clistyle.Role) {

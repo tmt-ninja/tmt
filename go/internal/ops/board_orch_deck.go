@@ -344,7 +344,7 @@ func (a *boardApp) paintJobRows(buffer *tui.Buffer, snapshot *orchSnapshot, area
 	var checkRoles []clistyle.Role
 	if slices.ContainsFunc(jobs, func(job cronJobRow) bool { return job.approved != nil }) {
 		for _, job := range jobs {
-			words, role := "message", clistyle.RoleMuted
+			words, role := "—", clistyle.RoleMuted
 			if job.approved != nil {
 				words, role = checkWords(job.lastCheck())
 			}
@@ -364,10 +364,14 @@ func (a *boardApp) paintJobRows(buffer *tui.Buffer, snapshot *orchSnapshot, area
 	// A leading space, one between columns and one gutter.
 	fixed := 1 + idW + 1 + ownerW + 1 + scheduleW + 1 + nextW + 1
 	roomW := max(int(area.Width)-(fixed+2), 0)
-	checkW := 0
+	checkW, dropSchedule := 0, false
 	if checks != nil {
 		checkW = widest("LAST CHECK", checks)
-		roomW = max(roomW-checkW-1, 0)
+		roomW = max(int(area.Width)-(fixed+2)-checkW-1, 0)
+		// A readable title is worth more than the schedule, which the detail has.
+		if dropSchedule = roomW-stateFull < min(24, titleFull); dropSchedule {
+			roomW = max(int(area.Width)-(fixed-scheduleW-1+2)-checkW-1, 0)
+		}
 	}
 	titleW := min(max(max(roomW-stateFull, 0), min(5, titleFull)), titleFull)
 	stateW := max(roomW-titleW, 0)
@@ -375,7 +379,11 @@ func (a *boardApp) paintJobRows(buffer *tui.Buffer, snapshot *orchSnapshot, area
 		stateW = min(stateW, stateFull)
 	}
 	columns := func(id, owner, title, schedule, next string) string {
-		return " " + deckCell(id, idW) + " " + deckCell(owner, ownerW) + " " + deckCell(title, titleW) + " " + deckCell(schedule, scheduleW) + " " + deckCell(next, nextW) + " "
+		row := " " + deckCell(id, idW) + " " + deckCell(owner, ownerW) + " " + deckCell(title, titleW) + " "
+		if !dropSchedule {
+			row += deckCell(schedule, scheduleW) + " "
+		}
+		return row + deckCell(next, nextW) + " "
 	}
 	// Keep the owner, next slot and status visible even with a long
 	// schedule or a narrow split. The detail pane carries the full schedule.
@@ -387,6 +395,9 @@ func (a *boardApp) paintJobRows(buffer *tui.Buffer, snapshot *orchSnapshot, area
 			for i, job := range jobs {
 				if job.state == cronJobReady && job.approved != nil && *job.approved && job.dueMS == nil && job.lastCheck() != nil {
 					states[i], roles[i] = checks[i], checkRoles[i]
+					if job.lastCheck().code == "daily_cap" {
+						states[i] = "✕ daily cap"
+					}
 				}
 			}
 		}
