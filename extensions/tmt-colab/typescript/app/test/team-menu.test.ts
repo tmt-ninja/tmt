@@ -183,13 +183,20 @@ it('offers a tab on every team and agent row but the page on screen, and only on
   const rows = (item: ShellMenuItem): ShellMenuItem[] =>
     (item.children ?? []).flatMap((child) => [child, ...rows(child)]);
   const all = rows(build([], 'gui', openInTab).item);
-  expect(all.find((row) => row.id === 'team:gui')?.actions).toBeUndefined();
+  const current = all.find((row) => row.id === 'team:gui');
+  expect(current?.actions).toBeUndefined();
+  expect(current?.openInTab).toBeUndefined();
   const others = all.filter((row) => row.id !== 'team:gui');
   expect(others.length).toBeGreaterThan(2);
   for (const row of others) {
     expect(row.actions?.map((action) => action.label)).toEqual(['Open in new tab']);
-    row.actions![0]!.onActivate();
-    expect(openInTab).toHaveBeenLastCalledWith(row.id.slice(row.id.indexOf(':') + 1));
+    // The row's button and Cmd/Ctrl-click on the row itself.
+    for (const activate of [row.actions![0]!.onActivate, row.openInTab!]) {
+      openInTab.mockClear();
+      activate();
+      expect(openInTab).toHaveBeenCalledExactlyOnceWith(row.id.slice(row.id.indexOf(':') + 1));
+    }
   }
-  expect(rows(build([], undefined).item).every((row) => row.actions === undefined)).toBe(true);
+  const off = rows(build([], undefined).item);
+  expect(off.every((row) => row.actions === undefined && row.openInTab === undefined)).toBe(true);
 });

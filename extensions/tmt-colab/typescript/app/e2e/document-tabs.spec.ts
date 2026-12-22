@@ -96,6 +96,28 @@ for (const theme of ['light', 'dark'] as const)
     await expect.poll(() => here(page)).toBe(at(core));
   });
 
+test('Cmd/Ctrl-click and Cmd/Ctrl+Enter on tree rows open several tabs, the menu staying open', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mount(page, at(release));
+  await expect(body(page, 'Release plan')).toBeVisible();
+  const menu = await openModuleNavigation(page);
+  const row = (key: string) => menu.locator(`li[data-menu-item="${key}"] > a`);
+  await row(`team:${core}`).click({ modifiers: ['ControlOrMeta'] });
+  await expect.poll(() => here(page)).toBe(at(release, `-,${core}`));
+  await expect(menu).toBeVisible();
+  // The same from the keyboard, on the row that has focus.
+  await row(`team:${gui}`).focus();
+  await page.keyboard.press('ControlOrMeta+Enter');
+  await expect.poll(() => here(page)).toBe(at(release, `-,${core},${gui}`));
+  await expect(menu).toBeVisible();
+  await expect(row(`team:${gui}`)).toBeFocused();
+  // Nothing connected to them, and the browser opened no tab of its own.
+  expect((await connections(page)).opened).toEqual(['Release plan']);
+  expect(page.context().pages()).toHaveLength(1);
+});
+
 test('Cmd/Ctrl-click on a page link opens a tab; a click keeps the other tabs', async ({
   page,
 }) => {
