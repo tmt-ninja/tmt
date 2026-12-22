@@ -37,6 +37,12 @@ const pages = [
   page(2, 'Chat panel follow-ups', { owner: 'gui-6', parent: lead, needsYou: 1 }),
   page(3, 'Core decisions', { team: 'tmt-core' }),
   page(4, 'Release plan', { parent: lead }),
+  // Enough for the strip to overflow, the first with a title no tab can hold.
+  page(5, 'Go rewrite: progress, open decisions and the order the last extensions move in'),
+  page(6, 'Settings notes'),
+  page(7, 'Blog draft'),
+  page(8, 'Nightly report'),
+  page(9, 'Install checks: a second long title that the overflow list has to cut short as well'),
 ];
 
 let root: Root | undefined;

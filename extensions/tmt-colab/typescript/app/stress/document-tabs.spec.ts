@@ -151,6 +151,7 @@ test('switching between 20 document tabs', async () => {
       longestTaskMs: number;
     }[] = [];
     const seen = new Set([drawn[0]]);
+    const heapByTurn: { turn: number; mb: number }[] = [];
     const from = log.length;
     for (let turn = 1; turn <= SWITCHES; turn += 1) {
       const id = drawn[turn % drawn.length]!;
@@ -181,6 +182,8 @@ test('switching between 20 document tabs', async () => {
         ),
       });
       seen.add(id);
+      // Growth per round of the same tabs is a leak; growth in the first round alone is loading.
+      if (turn % (drawn.length * 2) === 0) heapByTurn.push({ turn, mb: await heapMb(page) });
     }
     expect(log.length).toBeGreaterThan(from);
     const heapVisited = await heapMb(page);
@@ -208,13 +211,13 @@ test('switching between 20 document tabs', async () => {
         };
       }),
     );
-    const heap = { heapFirst, heapVisited, heapClosed, visited: seen.size };
+    const heap = { heapFirst, heapByTurn, heapVisited, heapClosed, visited: seen.size };
     mkdirSync(output!, { recursive: true });
     writeFileSync(
       path.join(output!, 'document-tabs.json'),
       JSON.stringify({ table, heap, samples }, null, 2),
     );
     console.table(table);
-    console.log(heap);
+    console.log(JSON.stringify(heap));
   });
 });
