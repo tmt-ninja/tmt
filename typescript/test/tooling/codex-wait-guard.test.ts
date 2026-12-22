@@ -770,6 +770,18 @@ describe('scripts/hooks/codex-wait-guard.mjs', () => {
     }
   });
 
+  it('pins the tracked host-health gate', async () => {
+    const c = newCase();
+    const tracked = path.join(path.dirname(script), '..', 'host-health.sh');
+    answer = () => {
+      throw new Error('the judge must not be called');
+    };
+    const { repo, hook } = scratchRepository(c.dir, readFileSync(script, 'utf8'));
+    const guarded = await c.guard({ ...bash(`sh ${tracked} --gate`), cwd: repo }, {}, hook);
+    expect(guarded.stdout).toBe('');
+    expect(c.lines().at(-1)).toMatchObject({ verdict: 'skip', reason: 'host-health' });
+  });
+
   it('skips the model for the pinned host-health gate only, and judges anything else', async () => {
     const c = newCase();
     const gate = path.join(

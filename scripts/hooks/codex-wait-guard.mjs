@@ -136,8 +136,8 @@ const SCRIPTS = 4;
 const PRICE = { input: 0.1, output: 0.5 };
 const BUDGET_USD_PER_MONTH = 200;
 const JUDGE_URL = 'https://api.anthropic.com/v1/messages';
-/** The reviewed content of tmt-infra-lead's host-health gate, at any path; any other content is judged (#6003). */
-const HOST_HEALTH_SHA256 = 'c46ddc1a37174c254f07e28e0f5a31affb399d7720fd1692d62c6f59aec5e909';
+/** The reviewed content of scripts/host-health.sh, at any path; any other content is judged (#6003). */
+const HOST_HEALTH_SHA256 = 'c9e94bb8431d26d6073770129d4fbe92af72ebd845b3742dabc40764e6528ee8';
 
 /** The judge endpoint. The test override is honored only on loopback, since the token goes with it. */
 function judgeUrl() {
@@ -357,7 +357,7 @@ function isCiWake(cwd, file) {
 }
 
 /**
- * Whether the command only runs tmt-infra-lead's host-health gate with `--gate`: a script, at
+ * Whether the command only runs the host-health gate with `--gate`: a script, at
  * any path, whose content is the reviewed one. Arguments, chaining or other content are judged.
  */
 export function runsHostHealthGate(cwd, command) {
@@ -1034,7 +1034,7 @@ async function main() {
   const judgeMs = Date.now() - started;
   if (result.verdict === 'deny' && ENFORCE) {
     deny(
-      `${result.reason} Start sh <repo-worktree>/scripts/ci-wake.sh <pr> --identity <self> --foreground, the tracked waker of any worktree of this repository (never a copy), inside a provider-native retained background task that wakes you, and end the turn instead of waiting; to wait for host capacity, run host-health.sh --gate once. To edit a file, use apply_patch and run each check as its own command`
+      `${result.reason} Start sh <repo-worktree>/scripts/ci-wake.sh <pr> --identity <self> --foreground, the tracked waker of any worktree of this repository (never a copy), inside a provider-native retained background task that wakes you, and end the turn instead of waiting; to wait for host capacity, run scripts/host-health.sh --gate once. To edit a file, use apply_patch and run each check as its own command`
     );
   }
   finish({

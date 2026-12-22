@@ -322,7 +322,7 @@ provider launch details, failure confirmation, bounds, logs and exit codes.
 
 The Codex [wait guard](../../../../scripts/hooks/codex-wait-guard.mjs) denies
 waits and polls by default. Never disable or bypass it, or wait, sleep or poll
-from the main session. Use `host-health.sh --gate` once only for host capacity.
+from the main session. Use `scripts/host-health.sh --gate` once only for host capacity.
 Edit files with `apply_patch` and run each check as its own command.
 
 ## Review and evidence
