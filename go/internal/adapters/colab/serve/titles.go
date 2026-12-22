@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -51,6 +52,21 @@ func (s *Server) rememberDisplay(id string, row pageDisplay) {
 	s.activity.pages[id] = row
 }
 
+// rememberStored keeps stored rows in memory. A page saved since the list looked
+// has a newer row there already, which stays.
+func (s *Server) rememberStored(rows map[string]pageDisplay, seen map[string]string) {
+	s.activity.mu.Lock()
+	defer s.activity.mu.Unlock()
+	if s.activity.pages == nil {
+		s.activity.pages = map[string]pageDisplay{}
+	}
+	for id, row := range rows {
+		if s.activity.pages[id].revision == seen[id] {
+			s.activity.pages[id] = row
+		}
+	}
+}
+
 // List misses use only a verified fold at the listed revision. Never wait
 // behind an admitted edit for optional display data or omit a catalog row
 // to make room for a title.
@@ -59,6 +75,7 @@ func (s *Server) listed(ctx context.Context) (*colabstore.Catalog, error) {
 	// Displays in memory are immutable and available even during a write.
 	owners := map[string]pageDisplay{}
 	var missing []colabstore.CatalogPage
+	seen := map[string]string{}
 	c, bodies, err := s.owner.Store.CatalogWithDisplays(ctx, s.owner.Key, displayFormat, func(c *colabstore.Catalog) []colabstore.CatalogPage {
 		s.activity.mu.Lock()
 		defer s.activity.mu.Unlock()
@@ -66,9 +83,11 @@ func (s *Server) listed(ctx context.Context) (*colabstore.Catalog, error) {
 			if p.Archived {
 				continue
 			}
-			if known, ok := s.activity.pages[p.ID]; ok && known.revision == p.Revision {
+			known, ok := s.activity.pages[p.ID]
+			if ok && known.revision == p.Revision {
 				owners[p.ID] = known
 			} else {
+				seen[p.ID] = known.revision
 				missing = append(missing, p)
 			}
 		}
@@ -77,10 +96,9 @@ func (s *Server) listed(ctx context.Context) (*colabstore.Catalog, error) {
 	if err != nil {
 		return nil, err
 	}
-	for id, row := range openDisplays(missing, bodies) {
-		owners[id] = row
-		s.rememberDisplay(id, row)
-	}
+	stored := openDisplays(missing, bodies)
+	maps.Copy(owners, stored)
+	s.rememberStored(stored, seen)
 	order := make([]int, 0, len(c.Pages))
 	for i := range c.Pages {
 		p := &c.Pages[i]

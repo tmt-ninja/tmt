@@ -401,3 +401,15 @@ func TestOneListWritesABoundedNumberOfRows(t *testing.T) {
 		t.Fatal(len(settled), "rows in one transaction")
 	}
 }
+
+// A save keeps its row while a list is reading the stored ones.
+func TestAStoredRowDoesNotReplaceTheRowOfALaterSave(t *testing.T) {
+	f := start(t)
+	saved := pageDisplay{revision: "v1:saved"}
+	f.rememberDisplay(id(1), saved)
+	rows := map[string]pageDisplay{id(1): {revision: "v1:stored"}, id(2): {revision: "v1:stored"}}
+	f.rememberStored(rows, map[string]string{id(1): "", id(2): ""})
+	if f.activity.pages[id(1)].revision != saved.revision || f.activity.pages[id(2)].revision != "v1:stored" {
+		t.Fatal(f.activity.pages)
+	}
+}
