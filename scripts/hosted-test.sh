@@ -1,6 +1,7 @@
 #!/bin/sh
 # Runs the current pushed head's affected tests on hosted runners and prints one
 # short result (#8724). It never replaces PR CI or the merge group.
+# It waits for the run, up to 45 minutes: a seat starts it as a background task.
 #
 # usage: hosted-test.sh [./go/package... | test/tooling/file.test.ts...]
 # Exit codes: 0 passed; 1 tests failed; 2 usage or invalid input; 3 refused
