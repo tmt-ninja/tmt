@@ -1,11 +1,11 @@
 {
   "decision": "approved",
   "method": "owner-instruction",
-  "approvedBy": "Ben (owner)",
-  "instruction": "Ben in chat, 2026-11-04: publish this post now, without the Colab approval step.",
-  "pageId": "4b90099c-9ae8-4e2e-9e0b-2848b63091b0",
-  "pageRevision": "v1:dc93fa95798a7b4b3d06c3d968288e6f8051d8ff3bce06d421ef70e0cfd1a02b",
-  "sourceSha256": "28370fb5da02d0774f9b76823b306bda5d3a103b2c15d3c514ba8810d73338a2",
-  "approvedAt": "2026-11-04T01:43:20.199Z",
-  "artifactSha256": "b38e5628102d7e24fb68638c0421e8cb06059cb94744f5263b8d5546ea2bae9e"
+  "approvedBy": "Ben Hsieh",
+  "instruction": "好啊發出去 (direct chat with tmt-mkt-lead, 2026-12-22T20:25+09:00, answering whether the eleven redrawn posts may replace the published ones as shown in the full-page previews)",
+  "pageId": "3694546a-b492-4ceb-95e3-0deaeed62fbb",
+  "pageRevision": "v1:a10ac292567f37cb0173b6bb4445e2ed90e29e403aebe843acdea9d895972fd6",
+  "sourceSha256": "00ac7e43f1dd487cadd1a0d0d40fd3a7c579ece16052d6e083013d010c0a34c1",
+  "approvedAt": "2026-12-22T11:25:12.768Z",
+  "artifactSha256": "9bc79c1575cfa70a635ba7bfe3de4b385364c6c3d9128fc18517c05396192925"
 }

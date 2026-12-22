@@ -2,10 +2,10 @@
   "decision": "approved",
   "method": "owner-instruction",
   "approvedBy": "Ben Hsieh",
-  "instruction": "我選B。請依照這樣把這篇發出去吧",
-  "pageId": "698cffc5-08e1-49bd-b6dc-0565155ffd86",
-  "pageRevision": "v1:f5a53ff50d051669e72d0d96cf4d73eb393b118c03e16ed04186b38a76822a52",
-  "sourceSha256": "6fd1daa27b8c83aaee8537cf20b448588b11837a7d75970e611d1e1d9638a2b0",
-  "approvedAt": "2026-12-12T06:27:07.764Z",
-  "artifactSha256": "f751405c602355515eb36c7eb7aa83d3178401de4e089b547f5da5bdd7c18b2f"
+  "instruction": "好啊發出去 (direct chat with tmt-mkt-lead, 2026-12-22T20:25+09:00, answering whether the eleven redrawn posts may replace the published ones as shown in the full-page previews)",
+  "pageId": "74a6b743-0a32-479d-80c1-f9e08c045701",
+  "pageRevision": "v1:dee700b1b587f5bc0f7fce09aa7e4907d69282484dfc01a8c59969f7192e6000",
+  "sourceSha256": "82db6f82e57e976b49675de030dc5321bfe65c9d60809c9e3a8205e431087b0b",
+  "approvedAt": "2026-12-22T11:25:14.127Z",
+  "artifactSha256": "e0c8fd2d108bcb71fe28f6dfb8c84794768f923daa99faae0633c2d7d7fd8282"
 }
