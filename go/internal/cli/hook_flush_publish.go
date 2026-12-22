@@ -184,6 +184,7 @@ func spawnHookFlusher(ctx context.Context, executable, id string, log *os.File) 
 	}
 	cmd := exec.Command(executable, "__flush", id)
 	cmd.Stdout, cmd.Stderr = writer, log
+	process.StartInNewSession(cmd)
 	if err := cmd.Start(); err != nil {
 		return err
 	}
@@ -194,9 +195,12 @@ func spawnHookFlusher(ctx context.Context, executable, id string, log *os.File) 
 		go func() { _ = cmd.Wait() }()
 		return nil
 	}
-	// This direct, unreaped child has no descendants before acknowledging.
-	// Kill only that child and arrange a reap even if its exit is delayed.
-	_ = cmd.Process.Kill()
+	// A flusher that is only late is finite and takes the queue claim itself,
+	// so it is left running; the hook does not wait for it. One that answered
+	// wrongly is this direct child alone: kill it. Either way, arrange a reap.
+	if !errors.Is(err, os.ErrDeadlineExceeded) {
+		_ = cmd.Process.Kill()
+	}
 	go func() { _ = cmd.Wait() }()
 	if err != nil {
 		return err

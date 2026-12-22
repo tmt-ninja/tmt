@@ -4,8 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,6 +15,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
 func TestHookPublicationUnavailableIsUnpublished(t *testing.T) {
@@ -162,6 +165,86 @@ func TestHookPublicationStartsDeclaredWorkerAfterLeavingClaim(t *testing.T) {
 		names, err := filepath.Glob(filepath.Join(root.Dir, "hook-flush-*.log"))
 		return len(names) == 0, err
 	})
+}
+
+// The publishing hook gives up while the flusher has started but not yet
+// answered. The flusher is left running, outside the hook's process group, and
+// commits the row on its own once it gets going.
+func TestHookPublicationLeavesALateFlusherToCommitTheRow(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	root, queue := hookFlushFixture(t)
+	gate := t.TempDir()
+	binary := filepath.Join(gate, "real")
+	if output, err := privateFixtureBuild(ctx, binary, "../../cmd/tmt").CombinedOutput(); err != nil {
+		t.Fatalf("build private CLI: %v %s", err, output)
+	}
+	held := filepath.Join(gate, "tmt")
+	// The wait is bounded, and ends if the test's directory is gone.
+	script := "#!/bin/sh\nd=" + core.CommandWord(gate) + `
+echo "$$ $(/bin/ps -o pgid= -p $$)" > "$d/starting" && /bin/mv "$d/starting" "$d/started"
+i=0
+while [ ! -e "$d/release" ]; do
+	i=$((i+1)); [ -d "$d" ] && [ $i -lt 3000 ] || exit 1
+	/bin/sleep 0.02
+done
+exec "$d/real" "$@"
+`
+	if err := clitest.LinkScript(held, script); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(home.EnvHome, root.Dir)
+	app := application{hookFlusherExecutable: held}
+	// The hook runs out of time once the flusher is known to be running.
+	hook, expire := context.WithCancel(ctx)
+	defer expire()
+	var pid, group int
+	go func() {
+		defer expire()
+		for ctx.Err() == nil {
+			if _, err := os.Stat(filepath.Join(gate, "started")); err == nil {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}()
+	event := hookFlushTestEvent()
+	publication, err := app.publishHookCapture(hook, root, event)
+	if err != nil || publication.Status != core.HookPublicationQueued {
+		t.Fatalf("publication = %+v, %v", publication, err)
+	}
+	started, err := os.ReadFile(filepath.Join(gate, "started"))
+	if _, scan := fmt.Sscan(string(started), &pid, &group); err != nil || scan != nil || pid != group {
+		t.Fatalf("flusher pid and group = %q, %v", started, err)
+	}
+	logs, err := filepath.Glob(filepath.Join(root.Dir, "hook-flush-*.log"))
+	if err != nil || len(logs) != 1 {
+		t.Fatalf("flusher logs = %v, %v", logs, err)
+	}
+	if log, err := os.ReadFile(logs[0]); err != nil || !strings.HasPrefix(string(log), "hook_flush_start=unconfirmed stage=spawn") {
+		t.Fatalf("flusher log = %q, %v", log, err)
+	}
+	if err := os.WriteFile(filepath.Join(gate, "release"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	// No other hook runs: the late flusher drains the row and removes its log.
+	waitForPrivateFake(t, ctx, func() (bool, error) {
+		next, err := queue.Next(ctx)
+		if next != nil || err != nil {
+			return false, err
+		}
+		_, err = os.Lstat(logs[0])
+		return errors.Is(err, os.ErrNotExist), nil
+	})
+	db, err := sql.Open("sqlite", root.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var receipts int
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM hook_capture_receipts WHERE event_id=?", event.ID).Scan(&receipts); err != nil || receipts != 1 {
+		t.Fatalf("receipts = %d, %v", receipts, err)
+	}
 }
 
 func TestHookDrainForDigestMarksOnlyItsIdentityWithoutAcknowledging(t *testing.T) {

@@ -575,9 +575,14 @@ unpublished provisional locator never creates a batch just for a diagnostic. An 
 then the main receipt because ingestion may already have acknowledged the row. Unavailable
 readback remains unknown and never authorizes another append, direct recapture or a terminal
 failure receipt. Missing/incompatible queues alone retain the bounded direct fallback.
-Accepted queue work remains pending after a flusher startup failure; the existing worker
-log keeps bounded content-free startup diagnostics and existing finite notifications or
-explicit drains recover it. Startup failure never becomes a false capture failure. No
+The publishing hook waits for the flusher's readiness only within its own budget. A
+flusher that is merely late is left running: it starts in its own session, so ending the
+hook's process group does not reach it, survives the closed readiness pipe and drains the
+queue. An invalid readiness answer kills that child. Accepted work stays queued when no
+flusher starts (spawn failure, a flusher that exits, or no budget left to start one, which
+writes no log): only the next provider or digest hook on this data root drains it or
+starts another flusher; no other command does. The worker log keeps bounded content-free
+startup diagnostics. Startup failure never becomes a false capture failure. No
 pending-chat projection is introduced; missing previously recorded batches keep their refusal.
 Total-store or exhausted-budget unavailability may prevent even a diagnostic. Interrupted
 events retain no final.

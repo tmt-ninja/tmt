@@ -25,16 +25,17 @@ func (app application) runHookFlush(ctx context.Context, root home.Root, inv inv
 		fmt.Fprintln(stderr, "Invalid hook flusher log id")
 		return 1
 	}
-	if process.EnterDetachedSession() != nil {
+	// A hook spawns its flusher already detached; any other caller detaches here.
+	if !process.LeadsSession() && process.EnterDetachedSession() != nil {
 		return 1
 	}
 	if _, err := fmt.Fprintf(stderr, "flusher_pid=%d\n", os.Getpid()); err != nil {
 		return 1
 	}
 	// Match native hook_flush_command.rs: readiness is independent of SQLite.
-	if err := acknowledgeNoticeWorker(stdout); err != nil {
-		return 1
-	}
+	// A hook out of budget stops reading; the queued work still has to run.
+	process.SurviveClosedOutput()
+	_ = acknowledgeNoticeWorker(stdout)
 	err := runHookFlushDatabase(ctx, root)
 	if err != nil {
 		stage := "storage"
