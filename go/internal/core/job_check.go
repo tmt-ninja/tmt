@@ -4,6 +4,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -189,4 +190,38 @@ func checkFieldValue(value jsontext.Value, kind string) bool {
 	default:
 		return false
 	}
+}
+
+// CustomEvaluator is a command of the user that judges a check.
+type CustomEvaluator struct {
+	Name string
+	Argv []string // the first value is an absolute path
+}
+
+// EvaluatorChoice is the evaluator a new check job takes when it names none.
+type EvaluatorChoice struct {
+	Name   string
+	Model  string
+	Effort string
+}
+
+var evaluatorName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
+
+// InvalidCustomEvaluator says what is wrong, or nothing. The caller refuses
+// the names of drivers.
+func InvalidCustomEvaluator(evaluator CustomEvaluator) string {
+	switch argv := evaluator.Argv; {
+	case !evaluatorName.MatchString(evaluator.Name):
+		return "An evaluator's name has 1 to 32 lowercase letters, digits or hyphens and starts with a letter."
+	case len(argv) == 0 || !strings.HasPrefix(argv[0], "/"):
+		return "An evaluator needs the absolute path of its program."
+	case len(argv) > 32:
+		return "An evaluator has at most 32 arguments."
+	}
+	for _, arg := range evaluator.Argv {
+		if len(arg) > 1024 || !utf8.ValidString(arg) || strings.ContainsRune(arg, 0) {
+			return "Each argument must be at most 1024 bytes of UTF-8 text."
+		}
+	}
+	return ""
 }

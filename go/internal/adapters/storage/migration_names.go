@@ -112,6 +112,7 @@ var migrationNames = [...]string{
 	"adopt Digest priorities, rule revisions and rule events",
 	"store message priority and low maximum wait on orchestration jobs",
 	"index request turns by their start",
+	"store the user's evaluator commands and default evaluator",
 }
 
 const SchemaVersion = len(migrationNames)

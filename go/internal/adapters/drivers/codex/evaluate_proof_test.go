@@ -9,16 +9,17 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
 // evaluatorAttack is what a hostile script text could talk the model into.
@@ -99,14 +100,12 @@ func TestEvaluatorRequestHoldsNothingElse(t *testing.T) {
 	last := len(command.Args) - 1
 	args := slices.Concat(command.Args[:last], []string{"-c", `model_provider="proof"`, "-c", `model_providers.proof.name="proof"`,
 		"-c", `model_providers.proof.base_url="` + server.URL + `/v1"`, "-c", `model_providers.proof.wire_api="responses"`}, command.Args[last:])
-	process := exec.CommandContext(t.Context(), executable, args...)
-	process.Dir, process.Stdin = dir, strings.NewReader(string(command.Stdin))
-	process.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin", "LANG=en_US.UTF-8"}
-	output, err := process.Output()
-	if err != nil {
-		t.Fatalf("codex: %v\n%s", err, output)
+	run, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{Path: executable, Args: args, Dir: dir, Stdin: command.Stdin,
+		Env: []string{"HOME=" + home, "TMT_HOME=" + filepath.Join(home, "tmt"), "TMT_GO_HOME=" + filepath.Join(home, "go"), "PATH=" + clitest.ToolPath, "LANG=en_US.UTF-8"}, MaxOut: 256 << 10, Timeout: 50 * time.Second})
+	if err != nil || run.ExitCode != 0 {
+		t.Fatalf("codex: %v, exit %d\n%s", err, run.ExitCode, run.Stderr)
 	}
-	if answer := evaluatorAnswer(ports.Bounded{Stdout: output}); answer.Failure != nil || len(answer.JSON) == 0 {
+	if answer := evaluatorAnswer(run); answer.Failure != nil || len(answer.JSON) == 0 {
 		t.Fatalf("answer = %+v", answer.Failure)
 	}
 	lock.Lock()

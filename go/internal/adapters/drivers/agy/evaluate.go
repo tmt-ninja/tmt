@@ -1,6 +1,7 @@
 package agy
 
 import (
+	"bytes"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
@@ -26,6 +27,11 @@ inheritCustomizations: false
 inheritMcp: false
 ---
 ` + drivers.EvaluatorInstruction + "\n"
+
+// evaluatorSettings are for this session only and never saved. They refuse every
+// tool even when a later agy ignores the agent's list. Hooks and the start of
+// MCP servers are not covered: only the agent file stops those.
+const evaluatorSettings = `{"permissions":{"allow":[],"ask":[],"deny":["read_file(*)","write_file(*)","read_url(*)","execute_url(*)","download_url(*)","command(*)","mcp(*)"]},"toolPermission":"strict"}`
 
 // evaluatorSignedIn finds the sign-in method. The line also holds the account's
 // email, which must not leave this file.
@@ -54,7 +60,7 @@ func evaluatorCommand(in drivers.EvaluatorRequest) drivers.EvaluatorCommand {
 	return drivers.EvaluatorCommand{
 		Args: []string{
 			"--agent", evaluatorAgent, "--model", in.Model,
-			"--output-format", "json", "--json-schema", string(in.Schema),
+			"--output-format", "stream-json", "--json-schema", string(in.Schema), "--settings", evaluatorSettings,
 			"--no-server", "--sandbox", "--disable-slash-commands", "-p", string(in.Input),
 		},
 		Env:   []string{"AGY_CLI_DISABLE_AUTO_UPDATE=1"},
@@ -63,10 +69,14 @@ func evaluatorCommand(in drivers.EvaluatorRequest) drivers.EvaluatorCommand {
 }
 
 // evaluatorAnswer reads only structured_output: response mixes prose and JSON.
+// The number of turns does not show tool use, so it looks at every step.
 func evaluatorAnswer(run ports.Bounded) (answer drivers.EvaluatorAnswer) {
-	var envelope struct {
+	type step struct {
+		Type string `json:"step_type"`
+		Tool string `json:"tool_name"`
+	}
+	type result struct {
 		Status           string         `json:"status"`
-		Turns            int            `json:"num_turns"`
 		StructuredOutput jsontext.Value `json:"structured_output"`
 		Usage            *struct {
 			Input     uint64 `json:"input_tokens"`
@@ -74,28 +84,44 @@ func evaluatorAnswer(run ports.Bounded) (answer drivers.EvaluatorAnswer) {
 			CacheRead uint64 `json:"cache_read_tokens"`
 		} `json:"usage"`
 	}
-	if err := json.Unmarshal(run.Stdout, &envelope); err != nil {
-		answer.Failure = drivers.EvaluatorFailed(core.CheckBadJSON, "agy did not write one JSON result.")
-		if run.ExitCode != 0 {
-			answer.Failure = drivers.EvaluatorFailed(core.CheckEvaluatorExit, fmt.Sprintf("agy exited with status %d.", run.ExitCode))
+	var last *result
+	otherTool, badEvent := false, false
+	for line := range bytes.Lines(run.Stdout) {
+		if len(bytes.TrimSpace(line)) == 0 {
+			continue
 		}
-		return answer
+		var event struct {
+			Step   *step   `json:"step_update"`
+			Result *result `json:"result"`
+		}
+		if json.Unmarshal(line, &event) != nil {
+			badEvent = true
+			break
+		}
+		if event.Step != nil && event.Step.Type == "tool" && event.Step.Tool != "finish" {
+			otherTool = true
+		}
+		if event.Result != nil {
+			last = event.Result
+		}
 	}
-	if usage := envelope.Usage; usage != nil {
-		input := usage.Input + usage.CacheRead
-		answer.InputTokens, answer.OutputTokens = &input, &usage.Output
+	if last != nil && last.Usage != nil {
+		input := last.Usage.Input + last.Usage.CacheRead
+		answer.InputTokens, answer.OutputTokens = &input, &last.Usage.Output
 	}
 	switch {
-	case run.ExitCode != 0 || envelope.Status != "SUCCESS":
-		answer.Failure = drivers.EvaluatorFailed(core.CheckEvaluatorExit, fmt.Sprintf("agy did not finish; it exited with status %d.", run.ExitCode))
-	case envelope.Turns != 1:
-		// finish ends the only turn. More turns mean that the agent file was not
-		// followed. A version that does not find the agent exits on its own.
-		answer.Failure = drivers.EvaluatorFailed(core.CheckEvaluatorExit, "agy did not answer in one step, so it may have used other tools.")
-	case len(envelope.StructuredOutput) == 0 || envelope.StructuredOutput.Kind() == 'n':
+	case otherTool:
+		answer.Failure = drivers.EvaluatorFailed(core.CheckEvaluatorExit, "agy used a tool that a check must not have, so its answer is refused.")
+	case run.ExitCode != 0:
+		answer.Failure = drivers.EvaluatorFailed(core.CheckEvaluatorExit, fmt.Sprintf("agy exited with status %d.", run.ExitCode))
+	case badEvent:
+		answer.Failure = drivers.EvaluatorFailed(core.CheckBadJSON, "agy wrote an event that is not JSON.")
+	case last == nil || last.Status != "SUCCESS":
+		answer.Failure = drivers.EvaluatorFailed(core.CheckEvaluatorExit, "agy did not finish.")
+	case len(last.StructuredOutput) == 0 || last.StructuredOutput.Kind() == 'n':
 		answer.Failure = drivers.EvaluatorFailed(core.CheckBadJSON, "agy gave no structured answer.")
 	default:
-		answer.JSON = envelope.StructuredOutput
+		answer.JSON = last.StructuredOutput
 	}
 	return answer
 }

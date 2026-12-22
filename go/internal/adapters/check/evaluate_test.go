@@ -33,11 +33,12 @@ type kind struct {
 
 func kinds() []kind {
 	wrap := func(before, after string) func(string) string {
-		return func(answer string) string { return before + answer + after }
+		return func(answer string) string { return before + strings.ReplaceAll(answer, "\n", " ") + after }
 	}
 	return []kind{
 		{"claude", &claude.Evaluator, "2.1.354 (Claude Code)", signedInClaude, wrap(`{"is_error":false,"subtype":"success","total_cost_usd":0.0004,"modelUsage":{"m":{"inputTokens":2,"outputTokens":5,"cacheReadInputTokens":3,"cacheCreationInputTokens":4}},"structured_output":`, "}")},
-		{"agy", &agy.Evaluator, "1.6.1", signedInAgy, wrap(`{"status":"SUCCESS","num_turns":1,"response":"prose {}","usage":{"input_tokens":6,"output_tokens":5,"cache_read_tokens":3},"structured_output":`, "}")},
+		{"agy", &agy.Evaluator, "1.6.1", signedInAgy, wrap(`{"event":"init","init":{"tools":["finish"]}}`+"\n"+`{"event":"step_update","step_update":{"state":"DONE","step_type":"tool","tool_name":"finish"}}`+"\n"+
+			`{"event":"result","result":{"status":"SUCCESS","response":"prose {}","usage":{"input_tokens":6,"output_tokens":5,"cache_read_tokens":3},"structured_output":`, "}}")},
 		{"codex", &codex.Evaluator, "codex-cli 0.179.0", "echo 'Logged in using ChatGPT' >&2", func(answer string) string {
 			text, err := json.Marshal(answer)
 			if err != nil {
@@ -285,7 +286,8 @@ func TestReadinessNamesTheReason(t *testing.T) {
 func TestAgyThatIgnoresItsAgentFails(t *testing.T) {
 	k := kinds()[1]
 	b := newBench(t, k, `cat .agents/agents/tmt-evaluator.md > "$BENCH/agent"; `+giveAnswer)
-	b.answers(t, strings.Replace(k.envelope(quiet), `"num_turns":1`, `"num_turns":2`, 1))
+	// The recorded form of a refused call, with a valid answer after it.
+	b.answers(t, `{"event":"step_update","step_update":{"state":"ERROR","step_type":"tool","tool_name":"read_file"}}`+"\n"+k.envelope(quiet))
 	wantCode(t, b.run(t), core.CheckEvaluatorExit)
 	if agent := read(t, b.bin, "agent"); !strings.Contains(agent, "tools: [finish]\ninheritCustomizations: false\ninheritMcp: false\n") {
 		t.Fatalf("agent file = %s", agent)

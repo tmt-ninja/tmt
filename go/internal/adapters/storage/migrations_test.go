@@ -97,7 +97,7 @@ func TestOpenCurrentSchema(t *testing.T) {
 		{"PRAGMA synchronous", "1"},
 		{"PRAGMA busy_timeout", "5000"},
 		{"PRAGMA journal_size_limit", "4194304"},
-		{"SELECT COUNT(*) FROM _migrations", "110"},
+		{"SELECT COUNT(*) FROM _migrations", "111"},
 		{"SELECT name FROM _migrations WHERE version = 101", "mark confirmation-only replies quiet"},
 		{"SELECT name FROM _migrations WHERE version = 102", "record capture-only replies by their typed text"},
 		{"SELECT name FROM _migrations WHERE version = 103", "hold lines agents ask to type into another member's terminal"},
@@ -108,6 +108,7 @@ func TestOpenCurrentSchema(t *testing.T) {
 		{"SELECT name FROM _migrations WHERE version = 108", "adopt Digest priorities, rule revisions and rule events"},
 		{"SELECT name FROM _migrations WHERE version = 109", "store message priority and low maximum wait on orchestration jobs"},
 		{"SELECT name FROM _migrations WHERE version = 110", "index request turns by their start"},
+		{"SELECT name FROM _migrations WHERE version = 111", "store the user's evaluator commands and default evaluator"},
 		{"SELECT COUNT(*) FROM pragma_foreign_key_check", "0"},
 	} {
 		var got string
@@ -155,7 +156,7 @@ func previousSchemaRoot(t *testing.T) home.Root {
 	root := testRoot(t)
 	// Migrations also create a hook queue. Snapshot just the old Core DB
 	// into a clean root so strict opener tests can detect provisioning.
-	conn := predecessor(t, 109)
+	conn := predecessor(t, SchemaVersion-1)
 	if err := secureDirectory(root.Dir); err != nil {
 		t.Fatal(err)
 	}
@@ -419,7 +420,7 @@ func TestHookFlusherRequiresCurrentSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if flusher, err := OpenHookFlusher(ctx, root); flusher != nil || err == nil || !strings.Contains(err.Error(), "requires schema version 110, found 109") {
+	if flusher, err := OpenHookFlusher(ctx, root); flusher != nil || err == nil || !strings.Contains(err.Error(), "requires schema version 111, found 110") {
 		if flusher != nil {
 			_ = flusher.Close()
 		}
