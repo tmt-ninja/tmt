@@ -27,6 +27,8 @@ const POLL_SECONDS = 30;
 const CAP_SECONDS = 45 * 60;
 const FIND_ATTEMPTS = 20;
 const BUSY_RUNS = 20;
+const WAIT_SECONDS = 60;
+const STALE_SECONDS = 24 * 60 * 60;
 const NAME_LIMIT = 30;
 const GO_MODULE_ROOT = 'go';
 
@@ -203,25 +205,31 @@ export function readJobLog(run, id) {
   return command(run, 'gh', ['api', '--allow-escape-sequences', runsPath(`jobs/${id}/logs`)]);
 }
 
-/** True while a merge group or PR CI run has a run or job with no runner yet. */
-export function runnersBusy(run) {
-  const gating = (entry) => ['pull_request', 'merge_group'].includes(entry.event);
-  if (
-    api(run, [runsPath('workflows/ci.yml/runs?status=queued&per_page=100')]).workflow_runs.some(
-      gating
+/**
+ * The longest wait, in seconds, of a merge group or PR CI job with no runner, or 0. A job that
+ * starts at once is not waiting, and GitHub leaves some dead runs `queued` for weeks, so only waits
+ * between one minute and one day count.
+ */
+export function runnersBusy(run, now) {
+  const waited = (since) => Math.floor((now - Date.parse(since)) / 1000);
+  const waiting = (seconds) => seconds >= WAIT_SECONDS && seconds <= STALE_SECONDS;
+  const runs = ['queued', 'in_progress']
+    .flatMap(
+      (status) =>
+        api(run, [runsPath(`workflows/ci.yml/runs?status=${status}&per_page=100`)]).workflow_runs
     )
-  )
-    return true;
-  const active = api(run, [
-    runsPath('workflows/ci.yml/runs?status=in_progress&per_page=100'),
-  ]).workflow_runs.filter(gating);
-  return active
-    .slice(0, BUSY_RUNS)
-    .some((entry) =>
-      api(run, [runsPath(`runs/${entry.id}/jobs?per_page=100`)]).jobs.some(
-        (job) => job.status === 'queued'
-      )
-    );
+    .filter((entry) => ['pull_request', 'merge_group'].includes(entry.event))
+    .filter((entry) => entry.status !== 'queued' || waited(entry.created_at) <= STALE_SECONDS)
+    // The merge queue is read first, so the bound never drops it.
+    .sort((a, b) => Number(b.event === 'merge_group') - Number(a.event === 'merge_group'));
+  let oldest = 0;
+  for (const entry of runs.slice(0, BUSY_RUNS)) {
+    const { jobs } = api(run, [runsPath(`runs/${entry.id}/jobs?per_page=100`)]);
+    const since = jobs.filter((job) => job.status === 'queued').map((job) => job.created_at);
+    if (jobs.length === 0 && entry.status === 'queued') since.push(entry.created_at);
+    for (const seconds of since.map(waited).filter(waiting)) oldest = Math.max(oldest, seconds);
+  }
+  return oldest;
 }
 
 export function failedNames(log) {
@@ -285,7 +293,7 @@ function judge(run, sleep, { sha, nonce, branch, selected }, print) {
   return EXIT.failed;
 }
 
-export function dispatch(args, { run, root, sleep, print, nonce = randomUUID() }) {
+export function dispatch(args, { run, root, sleep, print, nonce = randomUUID(), now = Date.now }) {
   try {
     const named = parseArguments(args);
     const { branch, sha } = readHead(run, root);
@@ -311,10 +319,11 @@ export function dispatch(args, { run, root, sleep, print, nonce = randomUUID() }
     const selected = ['go', 'ts'].filter((kind) => selection[kind].length > 0);
     if (selected.length === 0)
       throw new Stop(EXIT.nothing, 'Nothing to run: the diff selects no hosted test.');
-    if (runnersBusy(run))
+    const wait = runnersBusy(run, now());
+    if (wait > 0)
       throw new Stop(
         EXIT.busy,
-        'Busy: merge queue or PR CI is waiting for runners. Not dispatched; not a test result.'
+        `Busy: a merge queue or PR CI job has waited ${wait} s for a runner. Not dispatched; not a test result.`
       );
     command(run, 'gh', [
       'api',

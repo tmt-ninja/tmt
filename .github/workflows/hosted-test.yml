@@ -96,6 +96,8 @@ jobs:
           sh go/scripts/build-cli.sh go/bin/tmt linux/amd64
           cd go
           CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/tmt-driver-herdr ./cmd/tmt-driver-herdr
+          # The archive fixtures read the driver from the path ci.yml's runtime artifact fills.
+          mkdir -p ../rust/target/debug && cp bin/tmt-driver-herdr ../rust/target/debug/
           go build -mod=readonly -trimpath -o bin/release-version ./cmd/release-version
           CGO_ENABLED=0 go build -trimpath -tags nativecompat -o bin/fixtures/ ./test/fixtures/runtime-caller-fixture ./test/fixtures/colab-runtime-fixture
       - name: Prepare pinned Cargo before historical release fixtures run in parallel
