@@ -239,8 +239,8 @@ of its JSON output. Running `tmt tick` again starts a new pass and does not show
 A [check job](cron.md#check-jobs) also shows what it found last: `✓ ok`, `! alert` or
 `✕` with the error. The list has a **LAST CHECK** column when a check job is listed. In a
 narrow list, the state column shows this result for a job that is ready. `needs approval`
-means that the user must run `tmt orch job approve`. The detail pane shows the approval
-and the last finding; Enter adds the full result under the instruction.
+means that the user must run `tmt orch job approve`, and `due` that a passed time has not
+run yet. The detail pane shows the evaluator, the last finding and what it used; Enter adds the full result under the instruction.
 
 ### Digest owner
 

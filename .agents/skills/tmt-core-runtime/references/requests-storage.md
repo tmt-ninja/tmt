@@ -122,8 +122,8 @@ existing request transaction; no transaction spans an external wake. Scheduled
 runs validate the stored calendar and five-minute observation bound, except for the
 exact held slot.
 
-A check job runs a script, a model or both. Adapter `check` runs it and knows
-nothing about jobs. Storage claims a slot, reserves the model budget, and settles the
+A check job runs a script, asks an evaluator or both. Adapter `check` runs it and knows
+nothing about jobs. Storage claims a slot, reserves the daily limits, and settles the
 result and its message in one transaction; no transaction spans the run. The CLI joins the
 two for the clock and for a manual run. Only an approval that matches the stored
 definition may run. [Check jobs](../../../../contracts/orchestration-v1.md#check-jobs)

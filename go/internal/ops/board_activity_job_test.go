@@ -223,10 +223,11 @@ func checkJobsCase(t *testing.T, look Look) *boardApp {
 			row.recentRuns = append(row.recentRuns, cronLastRun{atMS: at, check: &runs[i]})
 		}
 	}
-	set(0, cronJobReady, "Idle check", true, cronCheckRun{"alert", "tui-5 idle 47m, no hold", ""}, cronCheckRun{"ok", "ok", ""}, cronCheckRun{"error", "slow", "probe_timeout"})
-	set(1, cronJobReady, "Usage sweep", false, cronCheckRun{"error", "The user has not approved this check.", "unapproved"})
-	set(2, cronJobPaused, "Stuck seats", true, cronCheckRun{"error", "Could not confirm that the probe stopped.", "cleanup_unconfirmed"})
+	set(0, cronJobReady, "Idle check", true, cronCheckRun{"alert", "tui-5 idle 47m, no hold", "", "1.2K in  ·  56 out  ·  cost unknown"}, cronCheckRun{"ok", "ok", "", ""}, cronCheckRun{"error", "slow", "probe_timeout", ""})
+	set(1, cronJobReady, "Usage sweep", false, cronCheckRun{"error", "The user has not approved this check.", "unapproved", ""})
+	set(2, cronJobPaused, "Stuck seats", true, cronCheckRun{"error", "Could not confirm that the probe stopped.", "cleanup_unconfirmed", ""})
 	rows[2].pausedBy = ptr("TMT: a process of this check may still run")
+	rows[0].evaluator, rows[1].evaluator, rows[2].evaluator = "codex · gpt-6-luna · low", "none", "none"
 	a.orch.job = &rows[0].jobID
 	return a
 }
@@ -235,7 +236,7 @@ func TestCheckJobsShowTheirLastResult(t *testing.T) {
 	for _, look := range boardLooks() {
 		// The list has the full width at 100 columns and half of it at 240.
 		full := screenOf(checkJobsCase(t, look.look), 100, 36)
-		for _, want := range []string{"LAST CHECK", "! alert", "○ needs approval", "✕ unapproved", "⏸ paused by TMT", "✕ cleanup unconfirmed", "tui-5 idle 47m, no hold", "Approved"} {
+		for _, want := range []string{"LAST CHECK", "! alert", "○ needs approval", "✕ unapproved", "⏸ paused by TMT", "✕ cleanup unconfirmed", "tui-5 idle 47m, no hold", "Approved", "codex · gpt-6-luna · low", "1.2K in  ·  56 out  ·  cost unknown"} {
 			if !strings.Contains(full, want) {
 				t.Errorf("%s: missing %q in\n%s", look.name, want, full)
 			}
@@ -267,5 +268,64 @@ func TestCheckRowsReadWithoutAMessage(t *testing.T) {
 	job, ok := readCronJobRow(row)
 	if !ok || job.approved == nil || !*job.approved || job.lastCheck() == nil || job.lastCheck().outcome != "ok" {
 		t.Fatalf("job = %+v, %v", job, ok)
+	}
+}
+
+func TestCheckEvaluatorAndUsageWords(t *testing.T) {
+	for want, evaluator := range map[string]any{
+		"none":                     nil,
+		"mine":                     Obj("name", "mine"),
+		"agy · m-1":                Obj("name", "agy", "model", "m-1"),
+		"codex · gpt-6-luna · low": Obj("name", "codex", "model", "gpt-6-luna", "effort", "low"),
+	} {
+		if got := checkEvaluator(evaluator); got != want {
+			t.Errorf("evaluator = %q, want %q", got, want)
+		}
+	}
+	started := func(pairs ...any) any { return Obj(append([]any{"started", true}, pairs...)...) }
+	for want, evaluator := range map[string]any{
+		"":                                 Obj("started", false, "costUsd", Number("0")),
+		"cost unknown":                     started("inputTokens", nil, "costUsd", nil),
+		"12 in  ·  5 out  ·  cost unknown": started("inputTokens", Num(12), "outputTokens", Num(5), "costUsd", nil),
+		"12 in  ·  5 out  ·  $0.0004":      started("inputTokens", Num(12), "outputTokens", Num(5), "costUsd", Number("0.0004")),
+		"$0.00001":                         started("costUsd", Number("1e-05")),
+	} {
+		if got := checkUsage(evaluator); got != want {
+			t.Errorf("usage = %q, want %q", got, want)
+		}
+	}
+}
+
+// The three frames the TUI lead asked for: 80 columns, wide characters in a
+// title and a summary, and a check whose minute had no room for it.
+func TestCheckJobsFitSmallAndWideText(t *testing.T) {
+	for _, look := range boardLooks() {
+		a := checkJobsCase(t, look.look)
+		rows := a.orch.snapshot().jobs.listed.rows
+		rows[0].title, rows[0].recentRuns[0].check.summary = ptr("閒置座位檢查：沒有工作也沒有保留"), "tui-5 已閒置四十七分鐘，沒有任何保留；建議分配下一個工作"
+		due := rows[0].recentRuns[0].atMS
+		rows[0].dueMS = &due
+		rows[1].approved, rows[1].recentRuns[0].check = ptr(true), &cronCheckRun{"error", "Today's limit of 5 evaluator runs is used.", "daily_cap", ""}
+		for _, size := range [][2]uint16{{80, 24}, {100, 36}} {
+			frame := screenOf(a, size[0], size[1])
+			if !strings.Contains(frame, "○ due") || !strings.Contains(frame, "daily cap") {
+				t.Errorf("%s %v: missing the due check or the daily cap", look.name, size)
+			}
+			// One rune is one cell here: wide text must not move the next column.
+			column := func(row, text string) int {
+				for line := range strings.SplitSeq(frame, "\n") {
+					if before, _, found := strings.Cut(line, text); found && strings.HasPrefix(strings.TrimSpace(line), row) {
+						return len([]rune(before))
+					}
+				}
+				return -1
+			}
+			if wide, plain := column("j4 ", "23:30"), column("j3 ", "Thu 00:00"); wide < 0 || wide != plain {
+				t.Errorf("%s %v: the time columns start at %d and %d\n%s", look.name, size, wide, plain, frame)
+			}
+		}
+		if frame := screenOf(a, 100, 36); !strings.Contains(frame, "✕ daily cap reached") || !strings.Contains(frame, "not run yet") {
+			t.Errorf("%s: full frame lacks the reason or the due time\n%s", look.name, frame)
+		}
 	}
 }

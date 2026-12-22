@@ -615,3 +615,95 @@ func TestRouteAllowPreviewApplyMatchesNative(t *testing.T) {
 		}
 	}
 }
+
+// The API never saves a check whose evaluator nobody resolved, and it stores
+// what the program that serves it resolved.
+func TestJobWriteAPIResolvesTheEvaluator(t *testing.T) {
+	const named, byDefault, scriptOnly = `,"evaluator":{"name":"codex","timeoutMs":30000}`, `,"evaluator":{"timeoutMs":30000}`, ``
+	resolver := func(*storage.Storage) orchestration.EvaluatorResolver {
+		return func(_ context.Context, e core.JobCheckEvaluator) (core.JobCheckEvaluator, *core.RequestFailure) {
+			e.Name, e.Model, e.Effort = "codex", "gpt-6-luna", "low"
+			return e, nil
+		}
+	}
+	for name, tc := range map[string]struct {
+		evaluator string
+		resolve   func(*storage.Storage) orchestration.EvaluatorResolver
+		stored    string // empty when the save is refused
+	}{
+		"no resolver, named":       {named, nil, ""},
+		"no resolver, default":     {byDefault, nil, ""},
+		"no resolver, script only": {scriptOnly, nil, "null"},
+		"resolver, named":          {named, resolver, `{"name":"codex","model":"gpt-6-luna","effort":"low"}`},
+		"resolver, default":        {byDefault, resolver, `{"name":"codex","model":"gpt-6-luna","effort":"low"}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "store")
+			session := Server{Root: home.Root{Dir: dir, Database: filepath.Join(dir, home.DatabaseName)}, ResolveEvaluators: tc.resolve}.newRequestSession()
+			t.Cleanup(func() {
+				if err := session.close(); err != nil {
+					t.Error(err)
+				}
+			})
+			call := func(request []byte) SessionResponse {
+				t.Helper()
+				result, err := session.respond(request)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return result
+			}
+			write := func(input string) SessionResponse {
+				return call([]byte(`{"version":1,"operation":"orchestration.write","input":` + input + `}`))
+			}
+			mutation := `{"kind":"job.add","candidate":{"kind":"check","message":"rule","schedule":{"kind":"every","zone":"UTC","seconds":60,"anchorMs":0},"check":{"probe":{"lang":"sh","code":"echo ok","timeoutMs":1000}` + tc.evaluator + `}}}`
+			apply := func(revision, at uint64, digest string) SessionResponse {
+				return write(fmt.Sprintf(`{"phase":"apply","mutation":%s,"expectedConfigurationRevision":%d,"previewAtMs":%d,"previewDigest":%q,"consent":true}`, mutation, revision, at, digest))
+			}
+			previewed := write(`{"phase":"preview","mutation":` + mutation + `}`)
+			var preview struct {
+				ConfigurationRevision, PreviewAtMs uint64
+				PreviewDigest                      string
+			}
+			applied := SessionResponse{}
+			if tc.stored == "" {
+				applied = apply(0, uint64(time.Now().UnixMilli()), strings.Repeat("1", 64))
+				for _, result := range []SessionResponse{previewed, applied} {
+					if result.Status == 0 || !bytes.Contains(result.Body, []byte(`"EVALUATOR_UNAVAILABLE"`)) {
+						t.Fatalf("not refused: (%d) %s", result.Status, result.Body)
+					}
+				}
+			} else {
+				if err := json.Unmarshal(previewed.Body, &preview); err != nil || previewed.Status != 0 {
+					t.Fatalf("preview = (%d) %s, %v", previewed.Status, previewed.Body, err)
+				}
+				if applied = apply(preview.ConfigurationRevision, preview.PreviewAtMs, preview.PreviewDigest); applied.Status != 0 {
+					t.Fatalf("apply = (%d) %s", applied.Status, applied.Body)
+				}
+			}
+			var page struct {
+				Jobs []struct{ Evaluator json.RawMessage }
+			}
+			listed := call(orchRequest(`{"view":"jobs"}`))
+			if err := json.Unmarshal(listed.Body, &page); err != nil {
+				t.Fatalf("jobs = %s, %v", listed.Body, err)
+			}
+			if tc.stored == "" {
+				if len(page.Jobs) != 0 {
+					t.Fatalf("a refused job was saved: %s", listed.Body)
+				}
+				return
+			}
+			if len(page.Jobs) != 1 {
+				t.Fatalf("jobs = %s", listed.Body)
+			}
+			got := string(page.Jobs[0].Evaluator)
+			if got == "" {
+				got = "null"
+			}
+			if got != tc.stored {
+				t.Fatalf("stored evaluator = %s, want %s", got, tc.stored)
+			}
+		})
+	}
+}

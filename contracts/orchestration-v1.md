@@ -553,36 +553,44 @@ uncertain work is inspected by its canonical operation ID, not blindly resent.
 
 ### Check jobs
 
-A definition with `kind:"check"` runs a script, a model or both, and sends its
+A definition with `kind:"check"` runs a script, asks an evaluator or both, and sends its
 owner a message only when there is something to say. A missing `kind` is
 `"message"`. The kind never changes after creation. `check` holds:
 
 - `probe`: `lang` (`sh` or `zsh`), `code`, optional `args`, `timeoutMs`,
   and `output` (`text` by default, or `result`). The CLI also accepts `file` in place
   of `code` and stores that file's bytes.
-- `model`: `provider`, `model`, `effort`, `maxBudgetUsd` and `timeoutMs`. Only
-  `claude` is accepted. Codex and agy are refused with the reason.
-- `fields`: optional names and types for extra values in the result of a model or
-  a `result` probe.
+- `evaluator`: `name`, `model`, `effort`, `maxBudgetUsd` and `timeoutMs`. It judges
+  as the [evaluator contract](evaluators-v1.md) says.
+- `fields`: optional names and types for extra values in the result of an evaluator
+  or a `result` probe.
 
-`message` is the model's instruction, or the description of a check without a
-model. An invalid value returns `ORCH_INPUT_INVALID` with its `field`.
+Without `name`, a save takes the user's default evaluator with its model and effort.
+The stored job always holds the resolved values, so a later change of the default
+changes no job. Without a default the save is refused and lists the evaluators that
+are ready. `model` belongs to built-in evaluators, `effort` to those that take one,
+and `maxBudgetUsd` to those that enforce it, which also require it. A value that does
+not apply is refused. The probe, 10 s for a built-in evaluator's version and sign-in
+check, the evaluator and 2 s of cleanup must fit in 57 s together.
+
+`message` is the evaluator's instruction, or the description of a check without
+one. An invalid value returns `ORCH_INPUT_INVALID` with its `field`.
 `orchestration.job.run` refuses a check job.
 
 **Probe.** The script runs as the user and is not sandboxed. Its environment is
 an allowlist with the `PATH` stored at approval. Exit 0 with one line that is
 `ok` or starts with `ok ` is a quiet result. Exit 10 with output is a finding: it goes to
-the model, or is the alert when there is no model. Everything else is an error.
+the evaluator, or is the alert when there is none. Everything else is an error.
 With `output:"result"`, exit 0 means that stdout is exactly one JSON result, so a
-check can answer without a model. TMT validates it like a model's result. Exit 10
-still asks the model, and is an error when the job has none.
+check can answer without an evaluator. TMT validates it like any other result. Exit 10
+still asks the evaluator, and is an error when the job has none.
 Store the code itself: a script that only runs another file defeats the
 approval, because that file can change unseen. A probe may keep its own state,
-but it cannot know whether the model step or the message succeeded.
+but it cannot know whether the evaluator or the message succeeded.
 
-**Model.** It gets no tools, and probe output reaches it as quoted data. Checks use
-the user's normal sign-in, and only a claude.ai login. Each other state is the
-error `not_signed_in`, and no model starts. Probe output is sent to the provider.
+**Evaluator.** TMT never uses another one instead. If it is gone, too old or signed out,
+the run is the error `evaluator_missing`, `evaluator_version` or `not_signed_in`. Probe
+output goes to the evaluator and its provider.
 
 **Result.** `status` is `ok` or `alert`; `summary` has at most 500 characters. `items`
 has at most 20 entries with `target`, `reason` and `suggestedAction`, 300 characters
@@ -591,15 +599,17 @@ names. An unknown member, a wrong type or more than 16 KiB makes the run an erro
 
 **Approval.** Only `tmt orch job approve JOB` approves, from a person's
 interactive terminal; there is no API operation. It covers the exact job ID,
-message, probe, model, fields and `PATH`. Any change to them needs a new approval;
-the title, owner and schedule do not. It does not cover the provider's program
-or files that the script calls. The caller test prevents accidents. It is not a
+message, probe, evaluator, fields and `PATH`, and the stored command of a custom evaluator. Any change to them needs a new approval;
+the title, owner and schedule do not. It does not cover the content of a
+program or file that these name or start. The caller test prevents accidents. It is not a
 boundary against code that already runs as the user. `revoke` removes an approval.
 
-**Daily limit.** `tmt orch job budget --daily-usd N` sets one limit for all checks. It
-is 0 at first, so no model runs. A run reserves its `maxBudgetUsd` before it
-starts and does not start without room. A run with an unknown cost keeps the whole
-reservation. The provider reports cost afterwards, so one run can exceed its bound.
+**Daily limits.** `tmt orch job budget --daily-runs N --daily-usd X` sets the limits
+for all checks together. Both are 0 at first, so no evaluator runs. Each run of an
+evaluator counts; a check whose probe settles it does not. A run with a
+`maxBudgetUsd` reserves it first and needs room in both limits. Without room the run
+is the error `daily_cap`. A run with an unknown cost keeps the whole reservation. The
+evaluator reports cost afterwards, so one run can exceed its bound.
 
 **Runs.** The clock runs due checks in their own lane, one at a time and the longest
 waiting first, so they delay no message, timer or Digest work. A check starts only
@@ -616,9 +626,11 @@ streak is sent, and one recovery follows if that error was sent. If the message
 cannot be sent, the run is still recorded. Check runs are kept for 30 days, and
 the newest always stays.
 
-In the jobs view, a check row has `kind:"check"` and `approved`. An entry of
-`recentRuns` has `check` with `outcome`, `summary`, `errorCode` and `finishedAtMs`;
-reading one job adds `result` and the `model` evidence. A null `costUsd` is unknown.
+In the jobs view, a check row has `kind:"check"`, `approved`, the `evaluator` it names,
+and `dueAtMs` while a passed slot waits to run. An entry of `recentRuns` has `check`
+with `outcome`, `summary`, `errorCode`, `finishedAtMs` and what the `evaluator` used;
+reading one job adds `result`, its path, version and sign-in method. A null `costUsd`
+or token count is unknown.
 `lastRun` stays null until a run has sent a message.
 
 ## Unified clock and optional user timer

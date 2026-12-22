@@ -122,7 +122,7 @@ func TestDefinitionFileStoresTheProbeCode(t *testing.T) {
 	}
 }
 
-func TestCheckRunsAreListedWithoutTheirEvidence(t *testing.T) {
+func TestCheckRunsAreListedWithoutTheirResult(t *testing.T) {
 	const id = "22222222-2222-4222-8222-222222222222"
 	message, finished, spent := "Report idle seats.", uint64(5), uint64(400)
 	result := core.CheckFailed(core.CheckEvaluatorTimeout, "slow")
@@ -144,7 +144,7 @@ func TestCheckRunsAreListedWithoutTheirEvidence(t *testing.T) {
 		t.Fatalf("list = %+v, %v", list, failure)
 	}
 	wire, err := json.Marshal(list.Jobs[0].RecentRuns[0])
-	if err != nil || string(wire) != `{"id":1,"slotMs":1,"recordedAtMs":1,"check":{"outcome":"error","summary":"`+result.Summary+`","errorCode":"evaluator_timeout","finishedAtMs":5}}` {
+	if err != nil || string(wire) != `{"id":1,"slotMs":1,"recordedAtMs":1,"check":{"outcome":"error","summary":"`+result.Summary+`","errorCode":"evaluator_timeout","finishedAtMs":5,"evaluator":{"name":"claude","model":"claude-haiku-5-5","started":true,"inputTokens":null,"outputTokens":null,"reservedUsd":0.01,"costUsd":null}}}` {
 		t.Fatalf("listed run = %s, %v", wire, err)
 	}
 	detail, failure := ReadJob(t.Context(), f, query)
@@ -178,11 +178,32 @@ func TestASavedCheckNamesExactlyWhoJudges(t *testing.T) {
 		t.Fatalf("preview = %+v, %+v; the caller's definition is %+v", preview.After, failure, candidate.Check.Evaluator)
 	}
 	chosen.Model = "m-2" // the user changes the default before the save
-	if _, failure := ApplyJobWrite(t.Context(), store, resolve, mutation, preview.Approval(), at+1); failure == nil || failure.Code != "ORCH_CONFLICT" || len(store.writes) != 0 {
+	if _, failure := ApplyJobWrite(t.Context(), store, resolve, mutation, preview.Approval(), nil, at+1); failure == nil || failure.Code != "ORCH_CONFLICT" || len(store.writes) != 0 {
 		t.Fatalf("saved something the preview did not show: %+v, %+v", store.writes, failure)
 	}
 	chosen.Model = "m-1"
-	if _, failure := ApplyJobWrite(t.Context(), store, resolve, mutation, preview.Approval(), at+1); failure != nil || len(store.writes) != 1 || store.writes[0].Definition.Check.Evaluator.Model != "m-1" {
+	if _, failure := ApplyJobWrite(t.Context(), store, resolve, mutation, preview.Approval(), nil, at+1); failure != nil || len(store.writes) != 1 || store.writes[0].Definition.Check.Evaluator.Model != "m-1" {
 		t.Fatalf("writes = %+v, %+v", store.writes, failure)
+	}
+}
+
+func TestAPassedSlotOfACheckIsDueUntilItRuns(t *testing.T) {
+	job := core.OrchJob{ID: "a", Revision: 2, Schedule: core.OrchJobSchedule{Kind: core.OrchJobEvery, Zone: "UTC", Seconds: 60}}
+	through := int64(240_000)
+	for name, tc := range map[string]struct {
+		runs []core.OrchJobRun
+		want int64 // 0 is not due
+	}{
+		"never ran":        {nil, 0},
+		"older definition": {[]core.OrchJobRun{{Revision: 1, SlotMs: 60_000}}, 0},
+		"ran this slot":    {[]core.OrchJobRun{{Revision: 2, SlotMs: 300_000}}, 0},
+		"one slot behind":  {[]core.OrchJobRun{{Revision: 2, SlotMs: 240_000}}, 300_000},
+		"two slots behind": {[]core.OrchJobRun{{Revision: 2, SlotMs: 180_000}}, 240_000},
+		"missed range":     {[]core.OrchJobRun{{Revision: 2, SlotMs: 60_000, Check: &core.OrchCheckRun{MissedThroughMs: &through}}}, 300_000},
+	} {
+		due, failure := dueCheckSlot(job, tc.runs, 310_000)
+		if failure != nil || (due == nil) != (tc.want == 0) || due != nil && *due != tc.want {
+			t.Errorf("%s: %v, %v; want %d", name, due, failure, tc.want)
+		}
 	}
 }

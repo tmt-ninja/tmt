@@ -227,6 +227,9 @@ func jobStateWords(snapshot *orchSnapshot, job cronJobRow) (string, clistyle.Rol
 		if job.approved != nil && !*job.approved {
 			return "○ needs approval", clistyle.RoleWaiting
 		}
+		if job.dueMS != nil {
+			return "○ due", clistyle.RoleWaiting
+		}
 		return "✓ ready", clistyle.RoleWorking
 	case cronJobHeld:
 		if why := holdReason(snapshot, job); why != "" {
@@ -260,6 +263,9 @@ func checkWords(check *cronCheckRun) (string, clistyle.Role) {
 	case "alert":
 		return "! alert", clistyle.RoleWaiting
 	case "error":
+		if check.code == "daily_cap" {
+			return "✕ daily cap reached", clistyle.RoleBlocked
+		}
 		if check.code == "" {
 			return "✕ error", clistyle.RoleBlocked
 		}
@@ -379,7 +385,7 @@ func (a *boardApp) paintJobRows(buffer *tui.Buffer, snapshot *orchSnapshot, area
 			// One column is left: a job that runs shows what it found last.
 			checkW = 0
 			for i, job := range jobs {
-				if job.state == cronJobReady && job.approved != nil && *job.approved && job.lastCheck() != nil {
+				if job.state == cronJobReady && job.approved != nil && *job.approved && job.dueMS == nil && job.lastCheck() != nil {
 					states[i], roles[i] = checks[i], checkRoles[i]
 				}
 			}

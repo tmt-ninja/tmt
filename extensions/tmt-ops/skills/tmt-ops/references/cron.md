@@ -103,7 +103,7 @@ separate from the clock lifecycle.
 
 ## Check jobs
 
-A check job runs a script, a small model or both on a schedule, and sends its owner
+A check job runs a script, asks an evaluator or both on a schedule, and sends its owner
 a message only when there is something to do. Use one in place of a routine message
 that usually ends in "nothing to do". `sq cron` neither lists nor changes check jobs;
 use `tmt orch job`. Ordinary message jobs stay in `sq cron`.
@@ -116,16 +116,17 @@ tmt orch job show j30
 ```
 
 An agent can prepare the definition. Only the user can approve it, with `approve` in
-their own terminal; each change to the script, instruction, model or limits needs a new
-approval. The user also sets the daily model limit with
-`tmt orch job budget --daily-usd N`. It is 0 at first, so no model runs.
+their own terminal; each change to the script, instruction, evaluator or limits needs a new
+approval. The user also sets the daily limits with
+`tmt orch job budget --daily-runs N --daily-usd X`. Both are 0 at first, so no evaluator runs.
 
 - Put the whole script in the job. A script that only calls another file defeats the approval.
 - Print one line that is `ok`, or starts with `ok `, and exit 0 when all is well. No output is an error, not ok.
 - Print the finding and exit 10 when something needs attention. Every other exit is an error.
 - Fail when a tool or a source cannot be read. Do not hide its error.
-- The script may keep its own state, but it cannot know if the model or the message worked.
-- With a model, the script's output goes to the model's provider. The model needs the user's normal claude.ai login.
+- The script may keep its own state, but it cannot know if the evaluator or the message worked.
+- An evaluator is an installed agent or the user's own command: `tmt evaluator ls` lists them and says what each cannot promise. The script's output goes to it.
+- A job that names no evaluator takes the user's default when it is saved. Prefer a script alone when a rule can decide.
 
 The owner gets every alert, the first error and one message when the check works again.
 If a process could not be stopped, TMT pauses the job; make sure that the process is gone

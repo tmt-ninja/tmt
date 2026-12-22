@@ -79,8 +79,10 @@ type JobRow struct {
 	JobID          string                                     `json:"jobId"`
 	DisplayID      string                                     `json:"displayId"`
 	Revision       uint64                                     `json:"revision"`
-	Kind           core.OrchJobKind                           `json:"kind,omitempty"`    // empty for a message job
-	Approved       *bool                                      `json:"approved,omitzero"` // checks only
+	Kind           core.OrchJobKind                           `json:"kind,omitempty"`     // empty for a message job
+	Approved       *bool                                      `json:"approved,omitzero"`  // checks only
+	Evaluator      *core.EvaluatorChoice                      `json:"evaluator,omitzero"` // a check that a script alone decides has none
+	DueAtMs        *int64                                     `json:"dueAtMs,omitzero"`   // the oldest slot of a check that has not run yet
 	Legacy         *jobLegacy                                 `json:"legacy"`
 	Target         jobTarget                                  `json:"target"`
 	Title          *string                                    `json:"title"`
@@ -185,6 +187,23 @@ func nextJobRun(schedule core.OrchJobSchedule, now uint64) (*int64, *core.Reques
 	return &next, nil
 }
 
+// dueCheckSlot is the first slot after the newest run that has passed. Before
+// this revision ran, only its clock knows where it starts.
+func dueCheckSlot(job core.OrchJob, runs []core.OrchJobRun, now uint64) (*int64, *core.RequestFailure) {
+	if len(runs) == 0 || runs[0].Revision != job.Revision || runs[0].SlotMs < 0 {
+		return nil, nil
+	}
+	last := runs[0].SlotMs
+	if check := runs[0].Check; check != nil && check.MissedThroughMs != nil {
+		last = *check.MissedThroughMs
+	}
+	next, failure := nextJobRun(job.Schedule, uint64(last))
+	if failure != nil || next == nil || *next > int64(now) {
+		return nil, failure
+	}
+	return next, nil
+}
+
 func InvalidJob() *core.RequestFailure {
 	return &core.RequestFailure{Code: "ORCH_INPUT_INVALID", Message: "Invalid job input, calendar or page selection.", Status: 1}
 }
@@ -267,6 +286,14 @@ func readJobRows(ctx context.Context, reader ports.OrchReader, query core.OrchJo
 		}
 		if job.Check != nil {
 			row.Kind, row.Approved = core.OrchJobChecks, new(page.Approved[job.ID])
+			if job.Check.Evaluator != nil {
+				row.Evaluator = &job.Check.Evaluator.EvaluatorChoice
+			}
+			if row.State == "on" {
+				if row.DueAtMs, failure = dueCheckSlot(job, page.RecentRuns[job.ID], query.NowMs); failure != nil {
+					return core.OrchJobReadPage{}, nil, failure
+				}
+			}
 		}
 		if query.FullMessage {
 			row.Definition = &jobDefinition{

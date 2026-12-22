@@ -99,6 +99,8 @@ tmt evaluator add local -- /Users/me/bin/judge-local
   when the model name already states it. A command of the user takes neither.
 - Without a default, TMT never picks an evaluator, and it never uses another one in
   place of one that cannot run. Removing the default command leaves no default.
+- `rm` says which check jobs name the removed command. They stay, and each run is an
+  error until the job names another evaluator.
 
 Failures: `HUMAN_REQUIRED`, `EVALUATOR_INVALID`, `EVALUATOR_EXISTS`,
 `EVALUATOR_NOT_FOUND` and `EVALUATOR_STORAGE_UNAVAILABLE`. After `tmt install` and

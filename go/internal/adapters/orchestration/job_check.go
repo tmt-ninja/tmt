@@ -143,7 +143,7 @@ func invalidJobField(field, reason string) *core.RequestFailure {
 }
 
 // jobCheckRun is one run of a check. A list keeps the outcome, summary and
-// error code; reading one job also gives the result and what the run used.
+// error code and what an evaluator used; reading one job gives everything.
 type jobCheckRun struct {
 	Outcome         core.OrchCheckOutcome `json:"outcome"`
 	Summary         string                `json:"summary,omitempty"`
@@ -176,13 +176,14 @@ func projectCheckRun(run core.OrchCheckRun, full bool) *jobCheckRun {
 			view.ErrorCode = run.Result.Error.Code
 		}
 	}
-	if !full {
-		return view
-	}
-	view.Result = run.Result
 	if run.Evaluator != nil {
 		view.Evaluator = &jobEvaluatorRun{EvaluatorChoice: *run.Evaluator, Started: run.Started, Path: run.Path, Version: run.Version, AuthMethod: run.AuthMethod,
 			InputTokens: run.InputTokens, OutputTokens: run.OutputTokens, ReservedUSD: optionalUSD(run.ReservedMicroUSD), CostUSD: optionalUSD(run.CostMicroUSD)}
+	}
+	if full {
+		view.Result = run.Result
+	} else if e := view.Evaluator; e != nil {
+		e.Path, e.Version, e.AuthMethod = "", "", ""
 	}
 	return view
 }
