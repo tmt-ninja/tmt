@@ -285,8 +285,12 @@
     {
       "id": "consumed-docs",
       "consumers": ["native"],
-      "why": "Read by build and test inputs: design/cli-style.md by the CLI and Squad style tests, go/scripts/archive/NATIVE-INSTALL.md by the release archive and onboarding checks.",
-      "paths": ["design/cli-style.md", "go/scripts/archive/NATIVE-INSTALL.md"]
+      "why": "Read by build and test inputs: design/cli-style.md by the CLI and Squad style tests, go/scripts/archive/NATIVE-INSTALL.md by the release archive and onboarding checks, and contracts/extension-api.md by providerconfig's contract example test.",
+      "paths": [
+        "design/cli-style.md",
+        "go/scripts/archive/NATIVE-INSTALL.md",
+        "contracts/extension-api.md"
+      ]
     },
     {
       "id": "release-config",
@@ -303,7 +307,6 @@
         "ARCHITECTURE.md",
         "README.md",
         "contracts/request-response-v1.md",
-        "contracts/extension-api.md",
         ".agents/**",
         ".github/pull_request_template.md"
       ]
