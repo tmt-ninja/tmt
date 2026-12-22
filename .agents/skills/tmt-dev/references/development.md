@@ -119,7 +119,7 @@ tmt ops sq cron add tmt-infra infra-codex --at 04:30 --priority low --identity i
 
 The default sweep only reports. The Go build cache is disposable because Go
 rebuilds missing entries. Above 40 GB allocated, trim oldest mtime first, only
-after 24 hours untouched and with no Go build, test or vet running. Leave the
+after 6 hours untouched and with no Go build, test or vet running. Leave the
 cache above the soft cap when safe candidates run out. Never wipe it.
 
 ## Run the workspace CLI

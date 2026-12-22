@@ -137,10 +137,11 @@ assert outside.read_text() == 'outside'
 `);
   });
 
-  it('plans oldest first by allocated bytes, stops at the cap and protects the last day', () => {
+  it('plans oldest first by allocated bytes, stops at the cap and protects the last six hours', () => {
     const output = exercise(`
 assert c.CAP == 40_000_000_000
-recent, oldest, second = cache('a', day), cache('f', 3*day), cache('b', day+1)
+assert c.GO_IDLE == 6 * 3600
+recent, oldest, second = cache('a', c.GO_IDLE), cache('f', 3*day), cache('b', c.GO_IDLE+1)
 for name in ['README', 'trim.txt', 'aa/other']:
     (c.CACHE / name).write_text('keep')
 (c.CACHE / 'aa' / ('a'*64 + '-a')).symlink_to(oldest)
@@ -176,8 +177,11 @@ for name in ['README', 'trim.txt', 'aa/other']:
     exercise(`
 c.CAP = 0
 old, next_entry = cache('d', 3*day), cache('b', 2*day)
+go = c.GO.replace('[^[:space:]]', '[^ ]').replace('[[:space:]]', ' ')
 for verb in ['build', 'test', 'vet']:
-    assert re.search(c.GO.replace('[[:space:]]', ' '), '/usr/local/go/bin/go ' + verb)
+    assert re.search(go, '/usr/local/go/bin/go ' + verb) and re.search(go, 'go ' + verb)
+    assert not re.search(go, '/bin/zsh heavy-slot.sh -- /usr/local/go/bin/go ' + verb)
+assert re.search(go, '/usr/local/go/pkg/tool/darwin_arm64/compile @args')
 for status, err in [(0, b''), (1, b'denied'), (2, b'')]:
     subprocess.run = lambda cmd, **kw: subprocess.CompletedProcess(cmd, status, b'', err)
     c.sweep_go(now, True)
