@@ -207,6 +207,7 @@ describe('finished-run coverage and ETag observations', () => {
       run({ id: 3, event: 'push', head_branch: 'topic' }),
       run({ id: 4, event: 'push', head_branch: 'main' }),
       run({ id: 5, updated_at: iso(now - 1001) }),
+      run({ id: 6, event: 'workflow_dispatch', path: '.github/workflows/hosted-test.yml' }),
     ];
     const f = apiFor(rows);
     const result = collectWatchCycle({ repo: 'pj-tmt/tmt', state, api: f.api, routing, now });

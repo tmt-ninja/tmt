@@ -99,7 +99,10 @@ export function routeFailure(map, workflow, job) {
   }
   return { squad: 'unmapped', source: '#606: no applicable reviewed rule' };
 }
+// A hosted test run is a member's own dispatch and its caller already gets the result (#8724).
+const CALLER_REPORTED = '.github/workflows/hosted-test.yml';
 export function watchedRun(run) {
+  if (run.path === CALLER_REPORTED) return false;
   return events.includes(run.event) && (run.event !== 'push' || run.head_branch === 'main');
 }
 function normalizeRun(run, repo) {
