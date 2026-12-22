@@ -110,10 +110,10 @@ type cronJobRow struct {
 	recentRuns []cronLastRun
 	// approved is nil for a message job.
 	approved *bool
-	// evaluator and dueMS belong to a check. dueMS is a passed slot that has not
+	// evaluator and lateMS belong to a check. lateMS is a passed slot that has not
 	// run yet: the minute had no room for it, or no clock runs.
 	evaluator string
-	dueMS     *uint64
+	lateMS    *uint64
 }
 
 // lastCheck is the newest result of a check job.
@@ -209,8 +209,8 @@ func readCronJobRow(row any) (cronJobRow, bool) {
 	if kind, _ := Str(Path(row, "kind")); kind == "check" {
 		approved, _ := Path(row, "approved").(bool)
 		job.approved, job.evaluator = &approved, checkEvaluator(Path(row, "evaluator"))
-		if due, ok := U64(Path(row, "dueAtMs")); ok {
-			job.dueMS = &due
+		if late, ok := U64(Path(row, "lateAtMs")); ok {
+			job.lateMS = &late
 		}
 	}
 	if preview, ok := Str(Path(row, "messagePreview")); ok {

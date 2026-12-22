@@ -82,7 +82,7 @@ type JobRow struct {
 	Kind           core.OrchJobKind                           `json:"kind,omitempty"`     // empty for a message job
 	Approved       *bool                                      `json:"approved,omitzero"`  // checks only
 	Evaluator      *core.EvaluatorChoice                      `json:"evaluator,omitzero"` // a check that a script alone decides has none
-	DueAtMs        *int64                                     `json:"dueAtMs,omitzero"`   // the oldest slot of a check that has not run yet
+	LateAtMs       *int64                                     `json:"lateAtMs,omitzero"`  // the oldest slot of a check that has not run yet
 	Legacy         *jobLegacy                                 `json:"legacy"`
 	Target         jobTarget                                  `json:"target"`
 	Title          *string                                    `json:"title"`
@@ -187,9 +187,9 @@ func nextJobRun(schedule core.OrchJobSchedule, now uint64) (*int64, *core.Reques
 	return &next, nil
 }
 
-// dueCheckSlot is the first slot after the newest run that has passed. Before
+// lateCheckSlot is the first slot after the newest run that has passed. Before
 // this revision ran, only its clock knows where it starts.
-func dueCheckSlot(job core.OrchJob, runs []core.OrchJobRun, now uint64) (*int64, *core.RequestFailure) {
+func lateCheckSlot(job core.OrchJob, runs []core.OrchJobRun, now uint64) (*int64, *core.RequestFailure) {
 	if len(runs) == 0 || runs[0].Revision != job.Revision || runs[0].SlotMs < 0 {
 		return nil, nil
 	}
@@ -290,7 +290,7 @@ func readJobRows(ctx context.Context, reader ports.OrchReader, query core.OrchJo
 				row.Evaluator = &job.Check.Evaluator.EvaluatorChoice
 			}
 			if row.State == "on" {
-				if row.DueAtMs, failure = dueCheckSlot(job, page.RecentRuns[job.ID], query.NowMs); failure != nil {
+				if row.LateAtMs, failure = lateCheckSlot(job, page.RecentRuns[job.ID], query.NowMs); failure != nil {
 					return core.OrchJobReadPage{}, nil, failure
 				}
 			}

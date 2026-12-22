@@ -45,7 +45,7 @@ func (a *boardApp) splitSchedule(l *activityLayout) {
 		if j := a.orch.selectedJob(); j != nil {
 			detail = uint16(7 + max(1, len(j.recentRuns)))
 			if j.approved != nil {
-				detail += 5 // evaluator, approval, due, what it found and what it used
+				detail += 5 // evaluator, approval, late, what it found and what it used
 			}
 		}
 		if s.jobs.listed != nil {

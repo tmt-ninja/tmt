@@ -180,14 +180,14 @@ func checkCardRows(s *orchSnapshot, j *cronJobRow) []cardRow {
 	switch {
 	case !*j.approved:
 		lines = append(lines, labelledRow("Approved", cardSpan{"no  ·  tmt orch job approve " + j.displayID, clistyle.RoleWaiting, false}))
-	case j.dueMS != nil && j.state == cronJobReady:
-		lines = append(lines, labelledRow("Due", cardSpan{s.shortTime(*j.dueMS) + "  ·  not run yet", clistyle.RoleWaiting, false}))
+	case j.lateMS != nil && j.state == cronJobReady:
+		lines = append(lines, labelledRow("Late", cardSpan{s.shortTime(*j.lateMS) + "  ·  not run yet", clistyle.RoleWaiting, false}))
 	case j.state == cronJobPaused && j.pausedBy != nil && strings.HasPrefix(*j.pausedBy, "TMT:"):
 		lines = append(lines, labelledRow("Paused", cardSpan{singleLine(*j.pausedBy), clistyle.RoleWaiting, false}))
 	}
 	last := j.lastCheck()
 	if last != nil && last.summary != "" {
-		lines = append(lines, labelledRow("Found", cardSpan{singleLine(last.summary), clistyle.RoleText, false}))
+		lines = append(lines, labelledRow("Found", cardSpan{s.shortTime(j.recentRuns[0].atMS) + " · " + singleLine(last.summary), clistyle.RoleText, false}))
 	}
 	lines = append(lines, labelledRow("Evaluator", cardSpan{j.evaluator, clistyle.RoleText, false}))
 	if last != nil && last.used != "" {

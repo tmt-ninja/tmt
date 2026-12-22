@@ -303,8 +303,8 @@ func waitingChecksCase(t *testing.T, look Look) *boardApp {
 	a := checkJobsCase(t, look)
 	rows := a.orch.snapshot().jobs.listed.rows
 	rows[0].title, rows[0].recentRuns[0].check.summary = ptr("閒置座位檢查：沒有工作也沒有保留"), "tui-5 已閒置四十七分鐘，沒有任何保留；建議分配下一個工作"
-	due := rows[0].recentRuns[0].atMS
-	rows[0].dueMS = &due
+	late := rows[0].recentRuns[0].atMS
+	rows[0].lateMS = &late
 	rows[1].approved, rows[1].recentRuns[0].check = ptr(true), &cronCheckRun{"error", "Today's limit of 5 evaluator runs is used.", "daily_cap", ""}
 	return a
 }
@@ -321,7 +321,7 @@ func TestCheckJobsFitSmallAndWideText(t *testing.T) {
 			{140, 40, []string{"✕ daily cap  "}, []string{"SCHEDULE", "daily cap…"}}, // the list has half the width
 		} {
 			frame := screenOf(a, tc.width, tc.height)
-			for _, want := range append(tc.want, "○ due", "not run yet") {
+			for _, want := range append(tc.want, "○ late", "not run yet", "Wed 21:30 · tui-5") {
 				if !strings.Contains(frame, want) {
 					t.Errorf("%s %dx%d: missing %q in\n%s", look.name, tc.width, tc.height, want, frame)
 				}
@@ -333,7 +333,7 @@ func TestCheckJobsFitSmallAndWideText(t *testing.T) {
 			}
 			// What it found and used comes before when it runs next, without scrolling.
 			from := 0
-			for _, label := range []string{"  State  ", "  Due  ", "  Found  ", "  Evaluator ", "  Used  ", "  Next  "} {
+			for _, label := range []string{"  State  ", "  Late  ", "  Found  ", "  Evaluator ", "  Used  ", "  Next  "} {
 				at := strings.Index(frame[from:], label)
 				if at < 0 {
 					t.Fatalf("%s %dx%d: %q is missing or out of order in\n%s", look.name, tc.width, tc.height, label, frame)
@@ -356,13 +356,13 @@ func TestCheckJobsFitSmallAndWideText(t *testing.T) {
 	}
 }
 
-// The help explains due only on a board that has a check job.
-func TestHelpExplainsDueForCheckJobs(t *testing.T) {
+// The help explains late only on a board that has a check job.
+func TestHelpExplainsLateForCheckJobs(t *testing.T) {
 	look := boardLooks()[0].look
 	explains := func(a *boardApp) bool {
 		return slices.ContainsFunc(a.helpModel().Sections, func(section tui.KeyHelpSection) bool { return section.ID == "check-jobs" })
 	}
 	if !explains(checkJobsCase(t, look)) || explains(orchFixtureCase(t, "orchestration-jobs", look)) {
-		t.Fatal("the due sentence must appear exactly with a check job")
+		t.Fatal("the late sentence must appear exactly with a check job")
 	}
 }
