@@ -24,6 +24,7 @@ The tracker's lead keeps a three-to-six-line `Now / Next / Blocked` body, outcom
 first with issue numbers, plus `Try it` when runnable. Update it on merge, member
 start or retirement, or a blocker; keep logs and evidence in child issues/PRs. Say
 in `Now` when a tracker is parked, and keep its release gates under `Blocked`.
+The squad's Colab page follows [Squad page](../tmt-squad-page/SKILL.md).
 
 ## Ticket levels
 
