@@ -203,7 +203,7 @@ func (w *restoreWorld) stop() {
 // processLive is fixture.mockProcessIsRunning for one recorded incarnation.
 func processLive(ctx context.Context, pid int, start sys.ProcessStart) bool {
 	current, ok := sys.ReadProcessStarts(ctx, []int{pid})
-	return ok && len(current) == 1 && current[0].Seconds == start.Seconds && current[0].State != 'X' && current[0].State != 'Z'
+	return ok && len(current) == 1 && current[0].Ticks == start.Ticks && current[0].State != 'X' && current[0].State != 'Z'
 }
 
 func (w *restoreWorld) waitFor(limit time.Duration, label string, ready func() bool) {

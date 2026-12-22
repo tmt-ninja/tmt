@@ -176,6 +176,10 @@ pane ([list detected panes](../../../../contracts/identity-status-v1.md#list-det
   never permits legacy unobserved delivery. For a wrapper-launched runtime a surviving child also
   needs a live matching launch owner, else the runtime is unknown (child death is still ended).
   Owner fields take part in the same full-observation compare-and-set.
+  Limit: Linux rebuilds the token from the wall clock on every read, so after a clock step that
+  changes its second a live process no longer matches a token recorded before the step. It reads
+  as replaced (ended), and a reused pid whose rebuilt second equals the recorded one is not
+  caught. Ancestry links compare on kernel ticks instead ([host drivers](hosts-drivers.md)).
 - `go/internal/sys` owns the process system calls. `go/internal/archtest` checks
   its import boundary and limits unsafe code to `sys` and `sqliteopen`.
 - `whoami --context` reads SQLite read-only in one transaction and still needs fresh driver

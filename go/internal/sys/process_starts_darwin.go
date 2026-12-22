@@ -37,7 +37,7 @@ func darwinProcessStart(pid int, info *unix.KinfoProc) (ProcessStart, bool) {
 	}
 	start := ProcessStart{Parent: int(info.Eproc.Ppid), Seconds: uint64(info.Proc.P_starttime.Sec), State: state}
 	if usec := info.Proc.P_starttime.Usec; usec >= 0 && usec < 1_000_000 {
-		start.Micros, start.Precise = uint32(usec), true
+		start.Ticks, start.Precise = start.Seconds*1_000_000+uint64(usec), true
 	}
 	return start, true
 }

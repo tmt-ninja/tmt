@@ -182,7 +182,7 @@ func (o Observer) observeCallerLink(ctx context.Context, pid int) (Observation, 
 		raw, ok := reader.NativeProcessStarts(ctx, []int{pid})
 		if ok && len(raw) == 1 {
 			return nativeProcessObservation(pid, raw[0], false),
-				callerLink{parent: raw[0].Parent, seconds: raw[0].Seconds, micros: raw[0].Micros, precise: raw[0].Precise}, nil
+				callerLink{parent: raw[0].Parent, ticks: raw[0].Ticks, seconds: raw[0].Seconds, precise: raw[0].Precise}, nil
 		}
 	}
 	got, err := o.queryPS(ctx, probeLimit, "-p", strconv.Itoa(pid), "-o", "pid=", "-o", "ppid=", "-o", "lstart=", "-o", "stat=")
@@ -203,23 +203,26 @@ func (o Observer) observeCallerLink(ctx context.Context, pid int) (Observation, 
 }
 
 // callerLink is native process_info.rs link: a live or stopped process's
-// parent and precise start.
+// parent and precise start. Two reads of one link compare with ==.
 type callerLink struct {
-	parent  int
+	parent int
+	// ticks is the kernel's own start of a precise link (sys.ProcessStart).
+	ticks uint64
+	// seconds is the wall-clock start that orders a precise link beside a ps
+	// one. Only the pinned chain, which has the ps fallback, sets it: it moves
+	// with the clock on Linux, so a verified link never holds it.
 	seconds uint64
-	micros  uint32
 	stopped bool
-	// precise is a start read natively, with its fraction; a ps start has
-	// whole seconds only.
+	// precise is a start read natively; a ps start has whole seconds only.
 	precise bool
 }
 
 // laterThan is native StartOrder::later_than (process/ancestry.rs
-// :603-611): two precise starts compare by seconds and then micros; when
-// either has lost its fraction they compare at whole seconds.
+// :603-611): two precise starts compare on the kernel's own start; when
+// either came from ps they compare at whole wall-clock seconds.
 func (l callerLink) laterThan(other callerLink) bool {
 	if l.precise && other.precise {
-		return l.seconds > other.seconds || l.seconds == other.seconds && l.micros > other.micros
+		return l.ticks > other.ticks
 	}
 	return l.seconds > other.seconds
 }
@@ -248,7 +251,7 @@ func (o Observer) nativeLink(ctx context.Context, pid int) (callerLink, bool) {
 	if !start.Precise || start.Seconds == 0 || year < 1000 || year > 9999 || start.Parent < 0 {
 		return callerLink{}, false
 	}
-	return callerLink{parent: start.Parent, seconds: start.Seconds, micros: start.Micros, stopped: stopped, precise: true}, true
+	return callerLink{parent: start.Parent, ticks: start.Ticks, stopped: stopped, precise: true}, true
 }
 
 // nativeLinkChain is native ancestry.rs native_link_chain: the unnamed walk.

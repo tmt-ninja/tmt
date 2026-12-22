@@ -102,7 +102,7 @@ func TestCodexDigestWorkerHostReuse(t *testing.T) {
 	original := liveLink(10, 42, 100)
 	reparented, replaced, stopped := original, original, original
 	reparented.Parent = 1
-	replaced.Micros++
+	replaced.Ticks++
 	stopped.State = 'T'
 	independent := CodexDigestHostEvidence{Kind: CodexDigestHostIndependent, PID: pid}
 	shared := CodexDigestHostEvidence{Kind: CodexDigestHostShared, PID: pid}

@@ -262,7 +262,9 @@ never prove loss. External runtime launch/setup/hooks remain unwired. Details:
   variables beside exactly one external host's (nested, in either order) admit only the
   owner that one pinned ancestry proves (the host adapter). `process::ancestry::pinned_chain`
   reads the caller's chain once, each entry's parent and start from one native read or one
-  UTC `ps` row, and refuses a parent that started after its child (a reused pid). A link
+  UTC `ps` row, and refuses a parent that started after its child (a reused pid). Native
+  link reads compare on the kernel's own start (`sys.ProcessStart.Ticks`), so a Linux clock
+  step neither splits one process nor reorders two; a `ps` row has only wall-clock seconds. A link
   whose parent is PID 1 ends it unread: PID 1 is a fixed anchor, never an entry (#7368). The
   pane's main provider and a recorded runtime's placement are walked on the verified native
   named chain, never a `ps -A` table, where the runner reads links and names natively. The
@@ -276,9 +278,9 @@ never prove loss. External runtime launch/setup/hooks remain unwired. Details:
   answer refuses and never falls back to the other host. The hook then requires the pane
   pid it reads to be the pinned owner's (`Host::pinned_caller_pane`). Two external hosts'
   variables still refuse. Limits: a pid reused with the same start within the start
-  resolution is not caught (microseconds natively, whole seconds from `ps`; on Linux a
-  native start is boot time plus clock ticks, so a clock step between two reads can shift
-  one entry by a second, which refuses or misses a reuse within that second). Herdr started
+  resolution is not caught (a `ProcessIncarnation` recheck of the chain compares whole-second
+  start tokens, which a Linux clock step moves:
+  [identity bindings](identity-bindings.md)). Herdr started
   in a tmux that has since closed keeps a stale `TMUX`: an ordinary command gets Herdr, but
   a hook refuses, so clear `TMUX` and `TMUX_PANE` before you start the agent.
   Caller-session discovery after an ordinary command runs its worker for a nested caller

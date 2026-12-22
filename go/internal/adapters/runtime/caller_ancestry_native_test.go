@@ -56,7 +56,8 @@ func (r *nativeLinkRunner) NativeProcessStarts(_ context.Context, pids []int) ([
 }
 
 func liveLink(parent int, seconds uint64, micros uint32) sys.ProcessStart {
-	return sys.ProcessStart{Parent: parent, Seconds: 1_700_000_000 + seconds, Micros: micros, State: 'S', Precise: true}
+	seconds += 1_700_000_000
+	return sys.ProcessStart{Parent: parent, Seconds: seconds, Ticks: seconds*1_000_000 + uint64(micros), State: 'S', Precise: true}
 }
 
 func nativeLinkTree() map[int]sys.ProcessStart {
@@ -171,7 +172,7 @@ func (r psChildRunner) NativeProcessStarts(ctx context.Context, pids []int) ([]s
 }
 
 // Native StartOrder (process/ancestry.rs :586-612): two starts both read
-// natively compare by seconds and then micros; when either came from ps
+// natively compare on the kernel's own start; when either came from ps
 // they compare at whole seconds, since a ps start has lost its fraction. A
 // parent later than its child refuses the chain.
 func TestPinnedCallerAncestryOrdersStartsAsNative(t *testing.T) {

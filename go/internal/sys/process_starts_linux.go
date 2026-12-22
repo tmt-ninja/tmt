@@ -15,7 +15,13 @@ import (
 const clockTickKey = 17
 
 func readProcessStarts(ctx context.Context, pids []int) ([]ProcessStart, bool) {
-	proc, err := os.Open("/proc")
+	return ReadProcessStartsFrom(ctx, "/proc", pids)
+}
+
+// ReadProcessStartsFrom is the Linux reader on the procfs at root. Production
+// reads /proc; tests supply controlled boot times and process rows.
+func ReadProcessStartsFrom(ctx context.Context, root string, pids []int) ([]ProcessStart, bool) {
+	proc, err := os.Open(root)
 	if err != nil {
 		return nil, false
 	}
@@ -48,9 +54,7 @@ func readProcessStarts(ctx context.Context, pids []int) ([]ProcessStart, bool) {
 		if !ok || ticks/hz > math.MaxUint64-boot {
 			return ProcessStart{}, false
 		}
-		// Native process_info.rs: micros from the tick remainder.
-		return ProcessStart{Parent: parent, Seconds: boot + ticks/hz, State: state,
-			Micros: uint32(ticks % hz * 1_000_000 / hz), Precise: true}, true
+		return ProcessStart{Parent: parent, Seconds: boot + ticks/hz, State: state, Ticks: ticks, Precise: true}, true
 	})
 }
 

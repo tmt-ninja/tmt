@@ -19,7 +19,7 @@ func (tree *nativeTree) read(_ context.Context, pid int) (processLink, bool) {
 }
 
 func treeLink(parent int, start uint64) processLink {
-	return processLink{parent: parent, seconds: start}
+	return processLink{parent: parent, ticks: start}
 }
 
 // Native tmux/workspace.rs
@@ -50,7 +50,7 @@ func TestCaptureAncestryIsSharedAndNeverFallsBackPerPane(t *testing.T) {
 	if newCaptureAncestry(cycle.read).contains(ctx, 20, 1) {
 		t.Fatal("a cycle was accepted")
 	}
-	sameSecond := &nativeTree{links: map[int]processLink{30: {parent: 20, seconds: 5, micros: 10}, 20: {parent: 1, seconds: 5, micros: 11}}}
+	sameSecond := &nativeTree{links: map[int]processLink{30: treeLink(20, 5_000_010), 20: treeLink(1, 5_000_011)}}
 	if newCaptureAncestry(sameSecond.read).contains(ctx, 30, 20) {
 		t.Fatal("a parent started later within the same second was accepted")
 	}

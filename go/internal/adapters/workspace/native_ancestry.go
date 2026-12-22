@@ -8,12 +8,11 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
-// processLink is one native parent and start read, as native
-// process_info.rs link returns it.
+// processLink is one native parent and kernel start (sys.ProcessStart Ticks),
+// as native process_info.rs link returns it.
 type processLink struct {
-	parent  int
-	seconds uint64
-	micros  uint32
+	parent int
+	ticks  uint64
 }
 
 type readProcessLink func(ctx context.Context, pid int) (processLink, bool)
@@ -48,7 +47,7 @@ func (a *captureAncestry) contains(ctx context.Context, first, ancestor int) boo
 			}
 			a.links[pid] = link
 		}
-		if link == nil || child != nil && link.laterThan(*child) {
+		if link == nil || child != nil && link.ticks > child.ticks {
 			return false
 		}
 		chain = append(chain, pid)
@@ -64,10 +63,6 @@ func (a *captureAncestry) contains(ctx context.Context, first, ancestor int) boo
 	return false
 }
 
-func (l processLink) laterThan(other processLink) bool {
-	return l.seconds > other.seconds || l.seconds == other.seconds && l.micros > other.micros
-}
-
 // readNativeProcessLink is native process_info.rs link over sys starts: a
 // running or stopped process with a precise start in a four-digit year.
 func readNativeProcessLink(ctx context.Context, pid int) (processLink, bool) {
@@ -75,7 +70,10 @@ func readNativeProcessLink(ctx context.Context, pid int) (processLink, bool) {
 	if !ok || len(starts) != 1 || ctx.Err() != nil {
 		return processLink{}, false
 	}
-	start := starts[0]
+	return nativeProcessLink(starts[0])
+}
+
+func nativeProcessLink(start sys.ProcessStart) (processLink, bool) {
 	switch start.State {
 	case 'R', 'S', 'I', 'D', 'U', 'T', 't':
 	default:
@@ -85,5 +83,5 @@ func readNativeProcessLink(ctx context.Context, pid int) (processLink, bool) {
 	if !start.Precise || start.Seconds == 0 || year < 1000 || year > 9999 || start.Parent < 0 {
 		return processLink{}, false
 	}
-	return processLink{parent: start.Parent, seconds: start.Seconds, micros: start.Micros}, true
+	return processLink{parent: start.Parent, ticks: start.Ticks}, true
 }

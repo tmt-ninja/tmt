@@ -182,7 +182,7 @@ func (w *builtinAPIWorld) stop(supervisor *exec.Cmd) {
 	_ = os.WriteFile(w.gate, nil, 0o600)
 	trackDescendants(t, w.env, w.tracked)
 	if starts, ok := sys.ReadProcessStarts(context.Background(), []int{supervisor.Process.Pid}); ok && len(starts) == 1 &&
-		starts[0].Seconds == w.tracked[supervisor.Process.Pid].Seconds {
+		starts[0].Ticks == w.tracked[supervisor.Process.Pid].Ticks {
 		_ = sys.TerminateProcess(supervisor.Process)
 	}
 	done := make(chan struct{})
@@ -199,7 +199,7 @@ func (w *builtinAPIWorld) stop(supervisor *exec.Cmd) {
 
 func processLiveAt(pid int, start sys.ProcessStart) bool {
 	current, ok := sys.ReadProcessStarts(context.Background(), []int{pid})
-	return ok && len(current) == 1 && current[0].Seconds == start.Seconds && current[0].State != 'X' && current[0].State != 'Z'
+	return ok && len(current) == 1 && current[0].Ticks == start.Ticks && current[0].State != 'X' && current[0].State != 'Z'
 }
 
 // trackDescendants adds to tracked every live process whose parent chain

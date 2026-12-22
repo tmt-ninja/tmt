@@ -9,12 +9,15 @@ import (
 
 // ProcessStart is one native parent, start-time and state observation.
 type ProcessStart struct {
-	Parent  int
+	Parent int
+	// Seconds is the UTC start for output and recorded tokens. Linux rebuilds
+	// it from the wall clock on every read, so a clock step moves it.
 	Seconds uint64
 	State   byte
-	// Micros is the start's microseconds within Seconds when Precise is
-	// set; only ancestry start order uses it (native process_info.rs).
-	Micros  uint32
+	// Ticks is the kernel's own start, fixed for the life of the process,
+	// when Precise is set: clock ticks since boot on Linux, microseconds since
+	// the epoch on macOS. Compare two native reads on it, never on Seconds.
+	Ticks   uint64
 	Precise bool
 }
 

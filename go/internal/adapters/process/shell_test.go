@@ -157,7 +157,7 @@ func assertShellFixtureGroupStopped(t *testing.T, group shellFixtureGroup) {
 	defer ticker.Stop()
 	for {
 		state, ok := sys.ReadProcessStarts(ctx, group.pids[1:])
-		if ok && (state[0].Seconds != group.initial[1].Seconds || state[0].State == 'X' || state[0].State == 'Z') {
+		if ok && (state[0].Ticks != group.initial[1].Ticks || state[0].State == 'X' || state[0].State == 'Z') {
 			return
 		}
 		select {
