@@ -146,9 +146,9 @@ Interfaces: [extension API](../../../../contracts/extension-api.md) and
 
 ## Go checks
 
-Run from `go/`. Use `-trimpath` for local Go checks so unchanged packages
-share compiler output across worktrees. Keep tags, cgo and instrumentation
-as required. Do not set user-wide `GOFLAGS`. Follow [host tmux safety](../../../../AGENTS.md#host-tmux-safety)
+Run from `go/`. Local Go checks use `-trimpath` (Claude seats get it from
+`.claude/settings.json`) so worktrees share compiler output. Keep tags, cgo and
+instrumentation as required. Do not set user-wide `GOFLAGS`. Follow [host tmux safety](../../../../AGENTS.md#host-tmux-safety)
 even with the caller variables removed. Use the shared `go/test/tmuxtest` harness
 for a private `-S` socket and verify it differs from the host default before
 any server command.

@@ -276,9 +276,10 @@ describe('the hook', () => {
     expect(decide(JSON.parse(payload('ls')), {}, uid)).toBeUndefined();
   });
 
-  it('is installed as the project PreToolUse hook for Bash and nothing else', () => {
+  it('is installed as the project PreToolUse hook for Bash, beside only the Go cache default', () => {
     const settings = JSON.parse(readFileSync(`${repository}.claude/settings.json`, 'utf8'));
-    expect(Object.keys(settings)).toEqual(['hooks']);
+    expect(Object.keys(settings)).toEqual(['env', 'hooks']);
+    expect(settings.env).toEqual({ GOFLAGS: '-trimpath' });
     expect(Object.keys(settings.hooks)).toEqual(['PreToolUse']);
     expect(settings.hooks.PreToolUse).toEqual([
       {
