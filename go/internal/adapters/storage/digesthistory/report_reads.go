@@ -43,6 +43,15 @@ func (s *Store) Settlements(ctx context.Context, from, through uint64) ([]TimedS
 	return results, rows.Err()
 }
 
+// Since is the oldest retained evidence, or nil for an empty store. Eviction is
+// oldest first, so a window that starts before it is only partly covered.
+func (s *Store) Since(ctx context.Context) (*uint64, error) {
+	var at *uint64
+	err := s.db.QueryRowContext(ctx, `SELECT MIN(at) FROM (
+		SELECT MIN(at_ms) AS at FROM decisions UNION ALL SELECT MIN(collected) FROM events)`).Scan(&at)
+	return at, err
+}
+
 func (s *Store) Coverage(ctx context.Context, from, through uint64) (map[string]Coverage, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT id,started,through,raw_from,
 		(SELECT reason FROM gaps WHERE identity_id=members.id AND from_ms<=?2 AND through_ms>=?1 LIMIT 1)

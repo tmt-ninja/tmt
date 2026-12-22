@@ -22,8 +22,7 @@ func valuedDocument(t *testing.T) *Object {
 	labels, _ := Decode([]byte(`[{"text":"Auto","colorClass":"text"}]`))
 	row.Set("labels", labels)
 	savings, _ := Decode([]byte(`{"method":"context-input-avoided-v1","window":"24h","fromMs":0,"throughMs":1000,"estimatedInputTokensAvoided":18200,"complete":true,"gap":null,
-	 "cost":{"usdMicros":12398600,"modelId":"gpt-6-sol","modelObservedAtMs":1000,"pricingVersion":"2026-10-14","usdMicrosPerMillion":{"input":2000000},"lowerBound":false},
-	 "percent":{"basisPoints":1820,"estimatedInputTokensAvoided":18200,"observedInputTokens":81800,"fromMs":60000,"throughMs":120000}}`))
+	 "cost":{"usdMicros":12398600,"modelId":"gpt-6-sol","modelObservedAtMs":1000,"pricingVersion":"2026-10-14","usdMicrosPerMillion":{"input":2000000},"lowerBound":false}}`))
 	row.Set("savings", savings)
 	document.Set("members", []any{row})
 	pricing, _ := Decode([]byte(`{"version":"2026-10-14","asOf":"2026-10-14","basis":"standard-base-input","origin":"fetched","models":[

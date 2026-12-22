@@ -33,7 +33,7 @@ func (p *tickObserver) collectUsage(ctx context.Context, id string) *operationEr
 		Identities []string `json:"identityIds"`
 		Windows    []uint64 `json:"windowsMs"`
 		MaxBuckets int      `json:"maxBuckets"`
-	}{[]string{id}, []uint64{600_000}, 120}
+	}{[]string{id}, []uint64{5_000}, 1}
 	data, failure := p.core.api(ctx, "consumption.history", input)
 	if failure != nil {
 		return failure

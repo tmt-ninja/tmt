@@ -120,7 +120,7 @@ func (r *DigestRule) Normalize() bool {
 		c.Kind = "nl"
 	}
 	if r.Enabled == nil {
-		on := c.Kind != "nl" && t.Matcher == ""
+		on := c.Kind != "nl"
 		r.Enabled = &on
 	}
 	if c.Kind != "nl" && (c.Model != "" || len(c.Fields) != 0) {
@@ -156,8 +156,8 @@ func (r *DigestRule) Normalize() bool {
 		if t.Event != "PreToolUse" || t.Cron != "" || t.Zone != "" || t.Mode != "" || t.N != 0 || t.Tool == "" && t.Pattern == "" || len(t.Pattern) > 1024 {
 			return false
 		}
-		if t.Matcher != "" {
-			return t.Matcher == "polling" && t.Tool == "shell" && t.Pattern == "" && r.Mode == "observe" && c.Kind == "none" && *o == (DigestRuleOutput{})
+		if r.Retired() {
+			return false
 		}
 		if _, err := regexp.Compile(t.Pattern); err != nil {
 			return false
@@ -185,6 +185,10 @@ func (r *DigestRule) Normalize() bool {
 	return t.Scheduled() && t.N == 0 && len(strings.Fields(t.Cron)) == 5
 }
 
+// Retired reports a stored rule of the removed shell matcher. It stays
+// readable and deletable, but never matches and cannot be saved again.
+func (r DigestRule) Retired() bool { return r.Trigger.Matcher != "" }
+
 func (t DigestRuleTrigger) Scheduled() bool {
 	return t.Kind == "timer" && t.Mode == "" || t.Kind == "discipline" && t.Mode == "active"
 }
@@ -195,8 +199,9 @@ func (r DigestRule) Matches(e DigestRuleEvent) bool {
 		return false
 	}
 	if t.Kind == "hook" {
-		if t.Matcher != "" {
-			return t.Matcher == "polling" && e.Tool == "shell" && pollingCommand(e.Command)
+		// A retired rule has no pattern, which would otherwise match every call.
+		if r.Retired() {
+			return false
 		}
 		ok, err := regexp.MatchString(t.Pattern, e.Command)
 		return err == nil && ok && (t.Tool == "" || t.Tool == e.Tool) && (t.Pattern == "" || e.Command != "")

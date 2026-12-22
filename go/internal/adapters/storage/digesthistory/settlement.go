@@ -276,7 +276,7 @@ func (s *Store) Record(ctx context.Context, id string, event Settlement, now uin
 				return err
 			}
 		}
-		return prune(ctx, conn, now, rawLimit)
+		return prune(ctx, conn, now, rawLimit, pageBudget)
 	})
 }
 
@@ -317,6 +317,6 @@ func (s *Store) Checkpoint(ctx context.Context, id string, now, sequence, counte
 			now, sequence, counter, id); err != nil {
 			return err
 		}
-		return prune(ctx, conn, max(now, through), rawLimit)
+		return prune(ctx, conn, max(now, through), rawLimit, pageBudget)
 	})
 }

@@ -13,12 +13,12 @@ func TestOtherRulesReadOnly(t *testing.T) {
 	room := p.team.room
 	core := fakeTMT(t, `body=$(cat)
  case "$body" in
- *'"operation":"digest.rules.list"'*) echo '{"items":[{"id":"watch","trigger":{"kind":"hook","matcher":"polling"},"mode":"observe","enabled":true,"revision":1,"output":{"message":"private"}},{"id":"timer","name":"Daily review","trigger":{"kind":"timer"},"mode":"enforce","enabled":false,"revision":2,"check":{"body":"private"}},{"id":"pattern","trigger":{"kind":"hook","pattern":"private"}}]}' ;;
- *'"operation":"digest.rules.counts"'*'"teamId":"`+room+`"'*) echo '{"teamId":"`+room+`","fromMs":60000,"throughMs":86460000,"items":[{"id":"timer","kind":"timer","revision":2,"matches":null,"matchingSeats":null,"lastRunMs":120000,"run":5,"queued":0,"skipped":4},{"id":"watch","kind":"hook","revision":1,"matches":12,"matchingSeats":3,"lastRunMs":null,"run":null,"queued":null,"skipped":null}]}' ;;
+ *'"operation":"digest.rules.list"'*) echo '{"items":[{"id":"watch","trigger":{"kind":"timer"},"mode":"observe","enabled":true,"revision":1,"output":{"message":"private"}},{"id":"timer","name":"Daily review","trigger":{"kind":"timer"},"mode":"enforce","enabled":false,"revision":2,"check":{"body":"private"}},{"id":"pattern","trigger":{"kind":"hook","pattern":"private"}},{"id":"retired","trigger":{"kind":"hook","matcher":"polling"},"mode":"observe","enabled":false,"revision":1,"inactiveReason":"removed"}]}' ;;
+ *'"operation":"digest.rules.counts"'*'"teamId":"`+room+`"'*) echo '{"teamId":"`+room+`","fromMs":60000,"throughMs":86460000,"items":[{"id":"timer","kind":"timer","revision":2,"lastRunMs":120000,"run":5,"queued":0,"skipped":4},{"id":"watch","kind":"timer","revision":1,"lastRunMs":null,"run":null,"queued":null,"skipped":null}]}' ;;
  *) exit 2 ;;
  esac`)
 	reminderRun(t, a, core)
-	if len(p.rules) != 0 || p.hidden != 1 || len(p.other.rows) != 2 || p.other.missing {
+	if len(p.rules) != 0 || p.hidden != 2 || len(p.other.rows) != 2 || p.other.missing {
 		t.Fatalf("unexpected inventory %+v", p)
 	}
 	if frame := drawReminders(a, 64, 19); !strings.Contains(frame, "Other rules") || !strings.Contains(frame, "No reminders") {
@@ -31,7 +31,7 @@ func TestOtherRulesReadOnly(t *testing.T) {
 		}
 	}
 	wide := drawReminders(a, 132, 30)
-	for _, want := range []string{"Other rules", "12 matches", "3 matching seats", "5 run", "0 queued", "4 skipped", "Observe", "Enforce", "Off", "01 Jan 1970 00:02"} {
+	for _, want := range []string{"Other rules", "5 run", "0 queued", "4 skipped", "Observe", "Enforce", "Off", "01 Jan 1970 00:02"} {
 		if !strings.Contains(wide, want) {
 			t.Fatalf("missing %s\n%s", want, wide)
 		}
@@ -91,7 +91,7 @@ func TestOtherRulesReadOnly(t *testing.T) {
 		t.Fatal("write or editable action admitted")
 	}
 	a.key(plainKey(tui.CharKey('?')))
-	if frame := drawReminders(a, 100, 30); !strings.Contains(frame, "Other rules") || !strings.Contains(frame, "matching seats") {
+	if frame := drawReminders(a, 100, 30); !strings.Contains(frame, "Other rules") || !strings.Contains(frame, "Accepted for delivery") {
 		t.Fatal(frame)
 	}
 	pressKey(a, tui.KeyEsc, 0)
@@ -103,15 +103,15 @@ func TestOtherRulesReadOnly(t *testing.T) {
 }
 
 func TestOtherRulesCountsFailClosed(t *testing.T) {
-	hook := Obj("id", "poll", "revision", Num(2), "kind", "hook", "matches", Num(6), "matchingSeats", Num(2), "lastRunMs", nil, "run", nil, "queued", nil, "skipped", nil)
-	row := otherRule{id: "poll", revision: 2, kind: "hook", matches: "—", seats: "—"}
-	for _, bad := range []*Object{hook.Clone().Set("revision", Num(1)), hook.Clone().Set("matchingSeats", Num(1)), hook.Clone().Set("matches", nil), hook.Clone().Set("kind", "timer")} {
+	timer := Obj("id", "poll", "revision", Num(2), "kind", "timer", "lastRunMs", Num(60000), "run", Num(6), "queued", Num(2), "skipped", Num(4))
+	row := otherRule{id: "poll", revision: 2, kind: "timer", run: "—", queued: "—", skipped: "—"}
+	for _, bad := range []*Object{timer.Clone().Set("revision", Num(1)), timer.Clone().Set("queued", Num(3)), timer.Clone().Set("run", nil), timer.Clone().Set("kind", "hook")} {
 		rows := []otherRule{row}
 		doc := Obj("teamId", "atlas", "fromMs", Num(1), "throughMs", Num(86400001), "items", []any{bad})
 		if joinOtherCounts(rows, "atlas", doc) || rows[0] != row {
 			t.Fatal("bad response admitted")
 		}
-		doc.Set("items", []any{hook})
+		doc.Set("items", []any{timer})
 		if joinOtherCounts(rows, "harbor", doc) || rows[0] != row {
 			t.Fatal("cross-team response admitted")
 		}
@@ -123,12 +123,12 @@ func TestOtherRulesTeamRefresh(t *testing.T) {
 	p := a.reminders
 	a.snapshot().Roster.Squads = append(a.snapshot().Roster.Squads, OpsSquad{Name: "harbor", RoomID: "other"})
 	core := fakeTMT(t, `case "$(cat)" in
- *digest.rules.list*) echo '{"items":[{"id":"watch","trigger":{"kind":"hook","matcher":"polling"},"mode":"observe","enabled":true,"revision":1}]}' ;;
+ *digest.rules.list*) echo '{"items":[{"id":"watch","trigger":{"kind":"timer"},"mode":"observe","enabled":true,"revision":1}]}' ;;
  *) exit 1 ;;
  esac`)
 	reminderRun(t, a, core)
 	a.reminderAction('o')
-	if frame := drawReminders(a, 80, 24); !strings.Contains(frame, "Counts unavailable") || !strings.Contains(frame, "watch") || !strings.Contains(frame, "— matches") {
+	if frame := drawReminders(a, 80, 24); !strings.Contains(frame, "Counts unavailable") || !strings.Contains(frame, "watch") || !strings.Contains(frame, "— run") {
 		t.Fatal(frame)
 	}
 	a.reminderAction('r')
@@ -138,7 +138,7 @@ func TestOtherRulesTeamRefresh(t *testing.T) {
 		t.Fatal("previous team leaked")
 	}
 	reminderRun(t, a, fakeTMT(t, `echo '{"items":[]}'`))
-	if got := drawReminders(a, 64, 20); !strings.Contains(got, "harbor") || !strings.Contains(got, "No hooks or timers") || strings.Contains(got, "watch") {
+	if got := drawReminders(a, 64, 20); !strings.Contains(got, "harbor") || !strings.Contains(got, "No timers") || strings.Contains(got, "watch") {
 		t.Fatal(got)
 	}
 	a.reminderAction('r')

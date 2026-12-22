@@ -304,12 +304,6 @@ type digestCost struct {
 	perMillionInput              uint64
 }
 
-type digestPercent struct {
-	basisPoints       uint16
-	avoided, observed uint64
-	fromMS, throughMS uint64
-}
-
 type digestSavings struct {
 	method            string
 	window            DigestWindow
@@ -318,7 +312,6 @@ type digestSavings struct {
 	complete          bool
 	gap               *string
 	cost              *digestCost
-	percent           *digestPercent
 	series            []digestSavingsBucket
 }
 
@@ -664,9 +657,6 @@ func parseDigestSavings(value any) *digestSavings {
 	if cost := Path(value, "cost"); cost != nil && s.tokens != nil {
 		s.cost = parseDigestCost(cost)
 	}
-	if percent := Path(value, "percent"); percent != nil && s.complete {
-		s.percent = parseDigestPercent(percent)
-	}
 	if series := Path(value, "series"); series != nil {
 		s.series = parseSavingsSeries(series)
 	}
@@ -715,27 +705,6 @@ func parseDigestCost(value any) *digestCost {
 		}
 	}
 	return &c
-}
-
-func parseDigestPercent(value any) *digestPercent {
-	var p digestPercent
-	var ok [5]bool
-	p.avoided, ok[0] = digestNumber(Path(value, "estimatedInputTokensAvoided"))
-	p.observed, ok[1] = digestNumber(Path(value, "observedInputTokens"))
-	p.fromMS, ok[2] = digestNumber(Path(value, "fromMs"))
-	p.throughMS, ok[3] = digestNumber(Path(value, "throughMs"))
-	points, good := digestNumber(Path(value, "basisPoints"))
-	ok[4] = good && points <= 0xffff
-	for _, good := range ok {
-		if !good {
-			return nil
-		}
-	}
-	p.basisPoints = uint16(points)
-	if computed, ok := basisPointsOf(p.avoided, p.observed); p.fromMS >= p.throughMS || !ok || computed != p.basisPoints {
-		return nil
-	}
-	return &p
 }
 
 func basisPointsOf(avoided, observed uint64) (uint16, bool) {
@@ -870,7 +839,6 @@ func summarizeSavings(status *digestStatus, stale, held bool, identities []strin
 	ids := sortedKeys(unique)
 	sum, overflow := uint64(0), false
 	var costs []*digestCost
-	var percents []*digestPercent
 	for _, id := range ids {
 		member, ok := status.members[id]
 		if !ok || member.savings == nil || member.savings.method != "context-input-avoided-v1" || member.savings.window != window {
@@ -879,9 +847,6 @@ func summarizeSavings(status *digestStatus, stale, held bool, identities []strin
 		savings := member.savings
 		if savings.cost != nil {
 			costs = append(costs, savings.cost)
-		}
-		if savings.percent != nil {
-			percents = append(percents, savings.percent)
 		}
 		if savings.tokens == nil {
 			continue
@@ -915,23 +880,6 @@ func summarizeSavings(status *digestStatus, stale, held bool, identities []strin
 		}
 		if !bad && total <= rateSafe {
 			summary.cost.value = &total
-		}
-	}
-	summary.percent = savingsValuation{included: len(percents)}
-	for i := 1; i < len(percents); i++ {
-		a, b := percents[i-1], percents[i]
-		summary.percent.conflict = summary.percent.conflict || a.fromMS != b.fromMS || a.throughMS != b.throughMS
-	}
-	if !summary.percent.conflict && len(percents) > 0 {
-		avoided, observed, bad := uint64(0), uint64(0), false
-		for _, percent := range percents {
-			nextAvoided, nextObserved := avoided+percent.avoided, observed+percent.observed
-			bad = bad || nextAvoided < avoided || nextObserved < observed
-			avoided, observed = nextAvoided, nextObserved
-		}
-		if points, ok := basisPointsOf(avoided, observed); !bad && ok {
-			value := uint64(points)
-			summary.percent.value = &value
 		}
 	}
 	return summary

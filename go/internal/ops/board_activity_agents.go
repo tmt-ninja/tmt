@@ -197,10 +197,6 @@ func activitySaved(s savingsSummary, unit SavingsUnit) string {
 		if s.cost.value != nil {
 			return bound(usdCompact(*s.cost.value), s.cost.included)
 		}
-	case SavingsPercent:
-		if s.percent.value != nil {
-			return percentText(uint16(*s.percent.value))
-		}
 	default:
 		if s.tokens != nil {
 			return bound(sourceTokens(*s.tokens), s.included)

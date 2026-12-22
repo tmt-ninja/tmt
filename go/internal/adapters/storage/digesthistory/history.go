@@ -25,6 +25,19 @@ const (
 	writeWait = 5 * time.Second
 )
 
+// Nothing writes usage_minutes or the polling tables any more. They stay in the
+// schema, on fresh stores too: binaries up to 5.0.0-alpha.899 check for them and
+// would otherwise write the schema on every open, and their timers must still
+// send. A later version may drop them, with a store version bump, once no such
+// binary can still be running.
+const pollingSchema = `
+CREATE TABLE IF NOT EXISTS polling_key(id INTEGER PRIMARY KEY CHECK(id=1), secret BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS polling_events(
+ rule TEXT NOT NULL, matcher TEXT NOT NULL, seat TEXT NOT NULL,
+ driver TEXT NOT NULL, decision TEXT NOT NULL, at_ms INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS polling_age ON polling_events(at_ms);
+CREATE INDEX IF NOT EXISTS polling_rule ON polling_events(rule,seat);`
+
 var ErrInvalid = errors.New("invalid Digest history")
 
 //go:embed schema.sql

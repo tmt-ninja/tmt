@@ -6,6 +6,11 @@ import (
 	"testing"
 )
 
+const (
+	usageStep = 5_000
+	lookback  = 600_000
+)
+
 func closedUsageFixture(t *testing.T, through, unit uint64, gap bool) []byte {
 	t.Helper()
 	from := through - min(through, lookback)
@@ -39,7 +44,7 @@ func closedUsageFixture(t *testing.T, through, unit uint64, gap bool) []byte {
 	return data
 }
 
-func TestUsageCaptureKeepsMissingMinutesAndReplacesOverlap(t *testing.T) {
+func TestUsageCaptureKeepsOnlyTheWatermarkAndModel(t *testing.T) {
 	ctx := t.Context()
 	store, err := Open(ctx, t.TempDir(), true)
 	if err != nil {
@@ -49,41 +54,23 @@ func TestUsageCaptureKeepsMissingMinutesAndReplacesOverlap(t *testing.T) {
 	if err := store.Baseline(ctx, testMember, 60_000, 0, 0); err != nil {
 		t.Fatal(err)
 	}
-	partial := closedUsageFixture(t, 605_000, 2, true)
-	if err := store.CaptureUsage(ctx, testMember, partial); err != nil {
-		t.Fatal(err)
-	}
-	var count int
-	if err := store.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM usage_minutes").Scan(&count); err != nil || count != 9 {
-		t.Fatalf("included a partial edge or dropped a complete minute: %d, %v", count, err)
-	}
-	read := func(start uint64) *uint64 {
+	observed := func() (through uint64, model string) {
 		t.Helper()
-		var input *uint64
-		if err := store.db.QueryRowContext(ctx, "SELECT input_tokens FROM usage_minutes WHERE minute=?", start).Scan(&input); err != nil {
+		if err := store.db.QueryRowContext(ctx, "SELECT through,model_id FROM usage_state WHERE id=?", testMember).Scan(&through, &model); err != nil {
 			t.Fatal(err)
 		}
-		return input
+		return through, model
 	}
-	if got := read(60_000); got == nil || *got != 24 {
-		t.Fatalf("completely covered minute = %v", got)
-	}
-	if got := read(120_000); got != nil {
-		t.Fatalf("coverage gap was counted as %d", *got)
-	}
-	complete := closedUsageFixture(t, 605_000, 3, false)
-	if err := store.CaptureUsage(ctx, testMember, complete); err != nil {
+	if err := store.CaptureUsage(ctx, testMember, closedUsageFixture(t, 605_000, 2, false)); err != nil {
 		t.Fatal(err)
 	}
-	for _, minute := range []uint64{60_000, 120_000} {
-		if got := read(minute); got == nil || *got != 36 {
-			t.Fatalf("minute %d was not replaced: %v", minute, got)
-		}
+	if through, model := observed(); through != 605_000 || model != "gpt-5" {
+		t.Fatalf("watermark = %d %q", through, model)
 	}
 	if err := store.CaptureUsage(ctx, testMember, closedUsageFixture(t, 600_000, 4, false)); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("backward watermark returned %v", err)
 	}
-	if got := read(60_000); got == nil || *got != 36 {
-		t.Fatalf("backward page changed the stored minute: %v", got)
+	if through, _ := observed(); through != 605_000 {
+		t.Fatalf("backward page moved the watermark to %d", through)
 	}
 }

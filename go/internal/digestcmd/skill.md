@@ -75,7 +75,7 @@ it settles the claim as `uncertain`. The decision records the reason
 `stale_idle_claim`. Inspect the input in `tmt x`. The sealed items stay out
 of later batches. Independent arrivals can proceed on a later tick.
 
-`tmt digest status --json` returns one read-only document for all saved identities, with resolved modes, held-message counts and ready-made labels. Use `--window 24h|7d|30d|lifetime` (default 24h) for estimated context-input tokens avoided; `savings.series` splits a recent window into the same buckets as `usage report` (hourly for 24h, daily beyond); `--max-buckets N` (1-720, recent windows only) cuts it on Core's `consumption.history` grid for the same `maxBuckets` instead, so 7d with 168 is hourly. Each row also carries Core's `nextEligibleAtMs` and `lastDelivery` (the latest delivery turn: `messages` in `batches`). Lifetime starts when Digest begins collecting; unavailable or incomplete evidence is never zero. This is a gross estimate, not billed tokens or turns saved. Additive `cost` quotes the latest evidenced model at standard base uncached input list price; label it as an estimate at list price, never money saved. `percent` matches whole closed-minute input evidence for a recent window; lifetime percent is null. Missing prices, models or coverage remain null. It does not tick, deliver messages or change settings. Prices come from one public file that `status` refetches anonymously from the repository (2 s deadline, at most every 30 s, no token) and falls back to a private cache and then the built-in table; `pricing.origin` says which. Set `TMT_DIGEST_PRICING_URL=off` to turn that request off.
+`tmt digest status --json` returns one read-only document for all saved identities, with resolved modes, held-message counts and ready-made labels. Use `--window 24h|7d|30d|lifetime` (default 24h) for estimated context-input tokens avoided; `savings.series` splits a recent window into the same buckets as `usage report` (hourly for 24h, daily beyond); `--max-buckets N` (1-720, recent windows only) cuts it on Core's `consumption.history` grid for the same `maxBuckets` instead, so 7d with 168 is hourly. Each row also carries Core's `nextEligibleAtMs` and `lastDelivery` (the latest delivery turn: `messages` in `batches`). Lifetime starts when Digest begins collecting; unavailable or incomplete evidence is never zero. This is a gross estimate, not billed tokens or turns saved. Additive `cost` quotes the latest evidenced model at standard base uncached input list price; label it as an estimate at list price, never money saved. Missing prices, models or coverage remain null. History is bounded: `decisions` and its report carry `coverage`, so read `complete` before comparing a long window. It does not tick, deliver messages or change settings. Prices come from one public file that `status` refetches anonymously from the repository (2 s deadline, at most every 30 s, no token) and falls back to a private cache and then the built-in table; `pricing.origin` says which. Set `TMT_DIGEST_PRICING_URL=off` to turn that request off.
 
 ## Read usage
 
@@ -126,12 +126,6 @@ count. Summaries count but keep their exact text. Read `settledMessages`
 with `tmt digest rules show ID --team core --seat NAME --json`.
 For a scheduled reminder use `mode = "active"` with cron and zone instead
 of n. It uses the timer runner.
-
-For observe-only polling counts, use `trigger = { kind = "hook", tool = "shell", matcher = "polling" }`
-with `enabled = true`, no pattern and no output. Polling defaults off and rejects
-enforcement. Read `wouldBlock` with `tmt digest rules show ID --team core --json`.
-Only managed Claude and embedded Codex can contribute. Agy is unsupported.
-Zero observations do not prove coverage. Replay and effect exclude polling.
 
 Use the returned revision for every edit. New rules observe by default.
 Review would-be actions before setting `--mode enforce`. Revert a seat to team

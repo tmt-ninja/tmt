@@ -77,7 +77,13 @@ func (d ruleDocument) effective(seat core.IdentityID) (core.DigestRule, map[stri
 }
 func (h ruleRevision) view(seat core.IdentityID) map[string]any {
 	v, src := h.Document.effective(seat)
+	if v.Retired() {
+		v.Enabled = new(false)
+	}
 	view := map[string]any{"id": h.ID, "revision": h.Revision, "seat": seat, "actor": h.Actor, "changedAtMs": h.Changed, "reason": h.Reason, "operation": h.Operation, "enabled": v.Enabled, "mode": v.Mode, "trigger": v.Trigger, "check": v.Check, "output": v.Output, "scope": v.Scope, "sources": src, "applicable": seat == "" || v.Applies(seat)}
+	if v.Retired() {
+		view["inactiveReason"] = "The shell matcher was removed. This rule never matches; delete it."
+	}
 	if v.Name != "" {
 		view["name"] = v.Name
 	}
@@ -216,7 +222,7 @@ func (s *Storage) DigestRulesAs(ctx context.Context, op string, q core.DigestRul
 			for _, h := range rows {
 				if op == "counts" {
 					tr := h.Document.Rule.Trigger
-					if tr.Kind == "timer" || tr.Kind == "hook" && tr.Matcher == "polling" {
+					if tr.Kind == "timer" {
 						counts = append(counts, digesthistory.RuleCounts{ID: h.ID, Kind: tr.Kind, Revision: h.Revision})
 					}
 					continue
@@ -407,9 +413,6 @@ func updateDefinition(h *ruleRevision, team *core.MeetingRoom, seat core.Identit
 		}
 		if patch.Enabled != nil && *patch.Enabled {
 			if !*d.Rule.Enabled {
-				if d.Rule.Trigger.Matcher == "polling" {
-					return ruleInvalid("Enable polling for the team before enabling it for a seat.")
-				}
 				return ruleDenied()
 			}
 			patch.Enabled = nil

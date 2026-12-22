@@ -47,12 +47,11 @@ func TestDigestRuleHookProcess(t *testing.T) {
 					if _, err := store.DigestRules(w.ctx, "set", q, core.IdentityID(lead), uint64(time.Now().UnixMilli())); err != nil {
 						t.Fatal(err)
 					}
-					q.Id = "poll"
 					if rev == 0 {
-						q.Rule = &core.DigestRule{Trigger: core.DigestRuleTrigger{Kind: "hook", Tool: "shell", Matcher: "polling"}}
-					}
-					if _, err := store.DigestRules(w.ctx, "set", q, core.IdentityID(lead), uint64(time.Now().UnixMilli())); err != nil {
-						t.Fatal(err)
+						// A shell-matcher rule as an earlier version stored it. While "ci"
+						// is off it is the only rule the seat's installed hook can reach.
+						w.mutate(fmt.Sprintf(`INSERT INTO digest_rule_revisions(team_id,rule_id,revision,actor_id,changed_ms,reason,operation,seat_id,document)
+ SELECT room_id,'poll',1,'%s',1,'observe','set','','{"rule":{"enabled":true,"mode":"observe","trigger":{"kind":"hook","event":"PreToolUse","tool":"shell","matcher":"polling"},"check":{"kind":"none"},"output":{},"scope":{}},"overrides":{},"members":["%s"]}' FROM office_meeting_rooms WHERE name='rules'`, lead, lead))
 					}
 				}
 				set(0, true)
@@ -190,14 +189,8 @@ func TestDigestRuleHookProcess(t *testing.T) {
 						t.Fatalf("wrong observation %d: %v", i, row)
 					}
 				}
-				history, err := sql.Open("sqlite", "file:"+filepath.Join(w.root, "digest", "history", "history.sqlite")+"?mode=ro")
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer history.Close()
-				var total, verified int
-				if err := history.QueryRowContext(w.ctx, `SELECT count(*),sum(driver=? AND matcher='polling' AND decision='would_block' AND rule LIKE '%/poll' AND at_ms>0) FROM polling_events`, provider).Scan(&total, &verified); err != nil || total != n+4 || verified != total {
-					t.Fatalf("polling observations %d verified %d: %v", total, verified, err)
+				if _, err := os.Stat(filepath.Join(w.root, "digest", "history", "history.sqlite")); !os.IsNotExist(err) {
+					t.Fatalf("the rule hook touched Digest history: %v", err)
 				}
 				for i, samples := range timings {
 					slices.Sort(samples)

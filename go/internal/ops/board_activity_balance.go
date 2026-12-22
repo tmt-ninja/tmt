@@ -50,9 +50,6 @@ func (a *boardApp) paintSavingsTotals(b *tui.Buffer, r tui.Rect, report *settled
 			saved.number = strings.ReplaceAll(sourceTokens(*sum.tokens), "B", "G")
 		}
 		saved.detail = fmt.Sprintf("%d/%d agents", sum.included, sum.total)
-		if pct, _, _ := savingsValue(sum, SavingsPercent); pct != nil && sum.percent.included == sum.total {
-			saved.detail = *pct + " avoided"
-		}
 	}
 	usd := figure{"EST. USD", "", "Not priced", "total-estimate", clistyle.RoleLink}
 	if sum.cost.value != nil {

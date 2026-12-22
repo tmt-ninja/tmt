@@ -171,6 +171,7 @@ window ending now, oldest first, as one document and keeps no state of its own:
   "since": "24h",
   "fromMs": 0,
   "throughMs": 0,
+  "coverage": {"startsAtMs": 0, "complete": true},
   "decisions": [
     {
       "atMs": 0,
@@ -323,6 +324,10 @@ member written between its claim and two minutes after its settle, each used onc
 of the window start, collection start and the oldest retained settlement), the collection
 watermark and a recorded gap; `complete` is false for a late start or a gap. A member with
 no coverage row has `coverage` null. A figure is zero or null only when measured so.
+The decisions list and the report `total` carry `coverage: {startsAtMs, complete}`:
+`startsAtMs` is the later of the window start and the oldest retained decision or
+settlement, and `complete` is false when the history starts after the window does
+(for the total also when a member has a gap). It is null when nothing is retained.
 
 A member has a row when it has a settlement in the window or, when Core answered
 `digest.wakeTurns`, a wake-up turn that ended in it. A member woken only by hand-overs Digest
@@ -439,7 +444,7 @@ they are consumer examples, never commands to run during fixture verification.
 `status --json --window 24h|7d|30d|lifetime` selects one window (default `24h`).
 The additive `savings` object is `{method, window, fromMs, throughMs,
 estimatedInputTokensAvoided, avoidedSeparateDeliveries, complete, gap}`.
-It also contains additive nullable `cost` and `percent` fields defined under
+It also contains an additive nullable `cost` field defined under
 [Valuation](#valuation). `method` is `context-input-avoided-v1`.
 It also contains additive `series`: null for `lifetime`; otherwise the window as
 `usage report` buckets it (24 hourly buckets for `24h`, 7 or 30 daily for `7d` and
@@ -580,25 +585,7 @@ While Digest is enabled, status warns on standard error if the last tick
 is over three minutes old or if there is no tick record and messages have
 waited over three minutes. The JSON document remains available.
 
-`percent` is null or `{basisPoints, estimatedInputTokensAvoided,
-observedInputTokens, fromMs, throughMs}`. It is available for `24h`, `7d` and `30d`;
-**lifetime percent is always null**. Its interval uses whole closed minutes inside
-the parent window: `fromMs = ceil(parent.fromMs / 60000) * 60000`,
-`throughMs = floor(parent.throughMs / 60000) * 60000`. Empty intervals are null.
-The numerator includes confirmed events in `(fromMs, throughMs]`, separately
-from the parent's potentially larger token interval. The denominator is observed
-input in minute buckets `[fromMs, throughMs)` plus that numerator. Output is
-excluded; cache read/write counts are already subsets of input and are not added.
-Every minute must have complete, continuous source coverage with no gaps, and the
-parent token evidence must be complete. Missing, expired or evicted minutes are
-unknown, never zero. Source totals are snapshots, never cumulative seeds or
-guessed deltas. A positive denominator and known zero numerator produce zero;
-a zero denominator or unsafe sum produces null. Basis points round
-`10000 * avoided / (observedInput + avoided)` to nearest integer, half upward.
-
-Consumers aggregate only compatible method/window and exact interval pairs by
-summing their numerators and observed inputs, then calculating the ratio. They
-never sum or average percentages, and must expose partial member coverage.
+Consumers aggregate only the same method and window, and must expose partial member coverage.
 Cost quotes combine only when every member quote has the same `pricingVersion`:
 each quote already used its own member's evidenced model, so the total is the sum
 of their `usdMicros` list-price quotes. Quotes under different `pricingVersion`s
@@ -748,15 +735,27 @@ there is no catch-up reconstruction from cumulative totals. Minute rows and the
 source watermark/latest model commit atomically. They store only identity,
 minute/collection timestamps, nullable input totals and model provenance.
 
-Tick maintenance expires raw events 30 days after collection and usage minutes
-after 30 days of event time, including when no members remain. A shared 24 MiB
-raw-input budget accounts for event input bytes, 128 bytes per usage minute and 160 bytes
-per [decision record](digest-tick-v1.md#decision-records), which are also capped at 30,000 rows;
-it evicts oldest evidence with explicit recent-window coverage loss while
-preserving compact lifetime settlement totals. SQLite uses at most 32 MiB, reserving another 32 MiB of the 64 MiB store
-budget for its rollback journal. Compact totals/cursors remain within that bound;
-capacity exhaustion fails atomically rather than resetting them. One raw event
-is bounded to 1 MiB; oversized member histories retain explicit incomplete evidence.
+Tick maintenance expires raw events 30 days after collection, including when no
+members remain. A shared 20 MiB raw-input budget accounts for event input bytes and
+160 bytes per [decision record](digest-tick-v1.md#decision-records), which are also
+capped at 30,000 rows; it evicts oldest evidence with explicit recent-window
+coverage loss while preserving compact lifetime settlement totals. Eviction also
+starts whenever more than 28 MiB of pages are in use, so that writes do not reach
+the file limit. SQLite uses at most 32 MiB, reserving another 32 MiB of the 64 MiB
+store budget for its rollback journal. Compact totals/cursors remain within that
+bound; capacity exhaustion fails atomically rather than resetting them. One raw
+event is bounded to 1 MiB; oversized member histories retain explicit incomplete
+evidence.
+
+On one host with about 1,100 events and 2,000 decisions a day, the earlier 24 MiB
+budget, then mostly per-minute usage rows, held 5.2 days (measured 2026-12-22).
+Without those rows the same traffic is estimated to fit about 25 days; this is an
+estimate, not a measurement, and the report says when a window is partial.
+
+Versions up to 5.0.0-alpha.899 also wrote per-minute usage and polling rows. Their
+tables stay in the schema, the store version is unchanged and nothing writes them.
+Each maintenance pass deletes at most 5,000 of each, outside the raw budget, and
+evicts no event or decision for page room while any are left.
 At most four enumeration pages and 32 continuation pages per event are collected
 in one opportunity, within the tick deadline. There is no background collector
 or off-machine export. Status opens only a read-only snapshot and never collects,
@@ -778,10 +777,6 @@ trigger = { kind = "hook", event = "PreToolUse", tool = "shell", pattern = '^[ \
 check = { kind = "none" }
 output = { action = "block", message = "Use the existing CI notification." }
 scope = { seats = ["*"], skipAgentIds = [] }
-
-[rules.poll]
-enabled = true
-trigger = { kind = "hook", tool = "shell", matcher = "polling" }
 
 [rules.report]
 trigger = { kind = "timer", cron = "0 * * * *", zone = "UTC" }
@@ -884,53 +879,22 @@ are unknown. Effect takes revision and windowMs (up to 15 days) and compares
 adjacent before and after windows for affected members. Partial data has no
 delta. Other changes may overlap. These are observed differences.
 
-### Polling observations
+### Retired polling matcher
 
-The optional `polling` matcher in `rules.poll` defaults to disabled. It requires
-a shell PreToolUse hook, observe mode and check kind `none`. Omit the pattern
-and output. Enforcement, public evaluate, replay and effect are unavailable.
-A seat cannot enable polling while the team rule is disabled. Such a set
-returns `DIGEST_RULE_INVALID`. Once enabled for the team, a seat can opt out
-and later resume the team setting.
-A disabled or out-of-scope polling rule alone installs no hook. A later enable
-may require relaunch. Existing pattern rules keep their own behavior.
-
-Managed Claude and embedded Codex can contribute one observation per rule
-and foreground call. The matcher accepts literal `gh run watch` and
-`gh pr checks --watch` calls. It also recognizes `gh run view`, `gh run list`,
-`gh pr checks` and `gh pr view` in a simple `while true` or `while :` loop
-with optional sleep, or twice identically with a sleep in between. A fresh
-keyed fingerprint compares those two reads within one command. Separate calls,
-complex shell syntax, quoted arguments, background jobs and script contents
-are outside this comparison. No check, wake or permission response is possible.
-
-After Core rechecks the binding, membership and revision, Digest records only
-the team-qualified rule ID, matcher ID, seat, driver, `would_block` decision
-and timestamp in private history. It stores no command, arguments, path, URL
-or output. Session-scoped retries use a keyed local row identifier. Keys and
-fingerprints stay on the machine. ID-less calls count independently. The
-30-day raw history and size limits apply. A busy store, crash or failed proof
-can lose an observation without affecting the call.
-
-`tmt digest rules show poll --team core --json` returns `wouldBlock` across
-retained polling revisions, optionally filtered by seat. `observedActions`
-is null. Zero means no recorded matches and cannot establish coverage.
-`unsupportedDrivers` lists `agy`. Shared Codex remains unsupported.
-`relaunchSeats` conservatively flags applicable launches before the current
-polling revision, even when a previous rule already installed the hook.
+The `polling` shell matcher was removed and a definition with a `matcher` is
+rejected. A rule stored by an earlier version stays readable: it is listed with
+`enabled: false` and `inactiveReason`, matches nothing, installs no hook and can
+be deleted. A seat launched earlier may keep calling the managed rule hook; the
+call exits 0, prints nothing and records nothing.
 
 ### Rule counts
 
 The local [team counts read](../../../contracts/extension-api.md#digest-rule-counts)
-uses retained evidence across revisions of each team-qualified rule ID. The
+uses retained evidence across revisions of each team-qualified timer rule ID. The
 revision identifies the current definition, not the source of every observation.
-Disabled rules keep their observations. Deleted rules, pattern hooks and
+Disabled rules keep their evidence. Deleted rules, hooks and
 discipline reminders are excluded. Reads never create or upgrade history.
 
-- Polling hooks count recorded `would_block` matches and distinct matching seats
-  in the server's last 24 hours. Fewer than two matching seats suppresses both
-  values. Misses are not recorded, so last run is unknown. A match is an
-  observation, never proof of a block or of hook coverage.
 - Timers count settled evaluations per seat and scheduled UTC minute in that
   window. `queued` counts `sent=true` with queued acceptance. It establishes
   no wake. `skipped` counts only `observe`, `script_unapproved` and

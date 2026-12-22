@@ -50,12 +50,18 @@ func (c coreClient) listDecisions(ctx context.Context, since string) ([]byte, *o
 		return nil, historyFailure(err)
 	}
 	rows := []decisionRow{}
+	var coverage *windowCoverage
 	if store != nil {
 		defer store.Close()
 		decisions, err := store.Decisions(ctx, from, now)
 		if err != nil {
 			return nil, historyFailure(err)
 		}
+		retained, err := store.Since(ctx)
+		if err != nil {
+			return nil, historyFailure(err)
+		}
+		coverage = coverageSince(retained, from)
 		for _, decision := range decisions {
 			reason := ""
 			if decision.Outcome != nil && *decision.Outcome == digesthistory.StaleIdleOutcome {
@@ -69,12 +75,13 @@ func (c coreClient) listDecisions(ctx context.Context, since string) ([]byte, *o
 		}
 	}
 	result, err := output.Marshal(struct {
-		Version   int           `json:"version"`
-		Since     string        `json:"since"`
-		From      uint64        `json:"fromMs"`
-		Through   uint64        `json:"throughMs"`
-		Decisions []decisionRow `json:"decisions"`
-	}{1, since, from, now, rows})
+		Version   int             `json:"version"`
+		Since     string          `json:"since"`
+		From      uint64          `json:"fromMs"`
+		Through   uint64          `json:"throughMs"`
+		Coverage  *windowCoverage `json:"coverage"`
+		Decisions []decisionRow   `json:"decisions"`
+	}{1, since, from, now, coverage, rows})
 	if err != nil {
 		return nil, historyFailure(err)
 	}

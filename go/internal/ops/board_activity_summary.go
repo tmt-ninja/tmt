@@ -111,18 +111,6 @@ func (a *boardApp) paintActivitySummary(b *tui.Buffer, l activityLayout) {
 			tail = "  ·  " + cost + " at list price"
 		}
 	}
-	if sum.percent.value != nil {
-		tail += "  ·  " + percentText(uint16(*sum.percent.value))
-		if sum.percent.included < sum.total {
-			tail += fmt.Sprintf(" · data incomplete (%d/%d agents)", sum.percent.included, sum.total)
-		}
-	} else {
-		_, _, note := savingsValue(sum, SavingsPercent)
-		if note == "" {
-			note = "no comparable input coverage"
-		}
-		tail += "  ·  data incomplete (" + note + ")"
-	}
 	if !a.digestMatches() {
 		if sum.tokens == nil && sum.cost.value == nil {
 			label, tail = "Savings unavailable for "+a.liveWindowLabel(), "  ·  No "+a.digestWindow.label()+" estimate"
@@ -454,9 +442,6 @@ func (a *boardApp) paintImpact(b *tui.Buffer, r tui.Rect) {
 		row("Est. cost", *price+coverage, clistyle.RoleText)
 	} else if reason != "" {
 		row("Est. cost", reason, muted)
-	}
-	if share, coverage, _ := savingsValue(estimate, SavingsPercent); share != nil {
-		row("Share", *share+coverage, clistyle.RoleText)
 	}
 	a.dispatchChip(b, &action, "Estimate basis", "estimate-basis", false)
 	if a.selectedMember() != nil {

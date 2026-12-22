@@ -44,7 +44,7 @@ var uiSpecs = []uiSpec{
 	{"CycleTokRange", "cycle-tok-range", "TOK range", "cycle the shared Agents and Digest TOK range", 12},
 	{"CycleActivityWindow", "cycle-activity-window", "activity window", "cycle the Agents activity window", 12},
 	{"DigestPreviousWindow", "digest-previous-window", "previous range", "select the preceding Digest window", 12},
-	{"SavingsUnit", "savings-unit", "unit", "cycle the Digest estimate between tokens, percent and list-price cost", 12},
+	{"SavingsUnit", "savings-unit", "unit", "cycle the Digest estimate between tokens and list-price cost", 12},
 	{"QuotaDetails", "quota-details", "quota details", "inspect reported subscription windows", 13},
 	{"Inspect", "inspect", "inspect", "inspect the selected target", 0},
 	{"Previous", "previous", "previous", "select the previous visible target", 21},

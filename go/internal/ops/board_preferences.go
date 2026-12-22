@@ -261,11 +261,10 @@ type SavingsUnit int
 
 const (
 	SavingsTokens SavingsUnit = iota
-	SavingsPercent
 	SavingsCost
 )
 
-var savingsUnitArguments = []string{"tokens", "percent", "cost"}
+var savingsUnitArguments = []string{"tokens", "cost"}
 
 func parseSavingsUnit(value string) (SavingsUnit, bool) {
 	index := slices.Index(savingsUnitArguments, value)
@@ -273,7 +272,7 @@ func parseSavingsUnit(value string) (SavingsUnit, bool) {
 }
 
 func (u SavingsUnit) Argument() string  { return savingsUnitArguments[u] }
-func (u SavingsUnit) Next() SavingsUnit { return (u + 1) % 3 }
+func (u SavingsUnit) Next() SavingsUnit { return (u + 1) % 2 }
 
 // BoardLabel is one of the person's board labels; never agent metadata.
 type BoardLabel struct{ ID, Glyph, Color, Name string }
@@ -603,7 +602,13 @@ func (c *Config) WorkspacePreferences() (OpsPreferences, *SquadError) {
 			on, err = flag(item, "`workspace.motion` must be true or false.")
 			result.MotionOff = !on
 		case "savings_unit":
-			value, err = choice(item, among(savingsUnitArguments...), "`workspace.savings_unit` must be tokens, percent or cost.")
+			// A stored percent preference reads as tokens: the unit was removed.
+			value, err = choice(item, func(text string) (int, bool) {
+				if text == "percent" {
+					return int(SavingsTokens), true
+				}
+				return among(savingsUnitArguments...)(text)
+			}, "`workspace.savings_unit` must be tokens or cost.")
 			result.SavingsUnit = SavingsUnit(value)
 		case "layout":
 			value, err = choice(item, among("auto", "side", "stack"), "`workspace.layout` must be auto, side or stack.")

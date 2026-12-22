@@ -221,9 +221,8 @@ func (a *boardApp) helpModel() tui.KeyHelp {
 			{"Home / End", "Select the first or last rule."},
 			{"PgUp / PgDn", "Read details. The wheel scrolls under the pointer."},
 			{"[ ] / r", "Switch teams or refresh."},
-			{"Matches", "Observed polling matches in 24 hours. Fewer than two matching seats hides both counts."},
 			{"Queued", "Accepted for delivery. Last run uses the scheduled UTC minute."},
-			{"—", "No measurement available or too few matching seats."},
+			{"—", "No measurement available."},
 			{"Esc / o", "Return to Reminders."},
 		})}}
 	}
@@ -234,7 +233,7 @@ func (a *boardApp) helpModel() tui.KeyHelp {
 			{"/", "Find by name, recipient, ID, trigger or is:on / is:off. Enter jumps. Esc cancels."},
 			{"PgUp / PgDn", "Read details. The wheel scrolls under the pointer."},
 			{"[ ] / r", "Switch teams or refresh the current team."},
-			{"o", "View Other rules when this team has polling hooks or timers."},
+			{"o", "View Other rules when this team has timers."},
 			{"CLI", "tmt digest rules list|show|set|delete --team <team>"},
 			{"Esc / q", "Leave Reminders or quit the board."},
 		})}}
