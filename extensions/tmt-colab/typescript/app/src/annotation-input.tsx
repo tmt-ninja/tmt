@@ -724,55 +724,58 @@ export function AnnotationInput({
                 ? text.diagram.chooseRecipient
                 : problem;
   const asking = lineMessage === undefined && !!audience;
-  const recipientHint =
-    connectionPresentation?.body === null ? null : (
-      <div
-        id={statusId}
-        role="status"
-        className="annotation-hint"
-        data-unsent={(!connectionPresentation && unsent) || undefined}
-        tabIndex={connectionPresentation?.phase === 'ended' ? 0 : undefined}
-      >
-        {connectionPresentation ? (
-          connectionPresentation.body
-        ) : (
-          // Who is asked is the line's control (m11, #7089): it leads every form of the line from one
-          // slot, so the open list never remounts as the directory resolves or a first agent is
-          // chosen. Asking reads "Send to {agents} · Enter to send"; otherwise the state follows it.
+  // The connection's words are the panel's notice: the line stays, empty, so the box keeps its height.
+  const quiet = connectionPresentation?.body === null;
+  const recipientHint = quiet ? (
+    <div className="annotation-hint" aria-hidden="true" />
+  ) : (
+    <div
+      id={statusId}
+      role="status"
+      className="annotation-hint"
+      data-unsent={(!connectionPresentation && unsent) || undefined}
+      tabIndex={connectionPresentation?.phase === 'ended' ? 0 : undefined}
+    >
+      {connectionPresentation ? (
+        connectionPresentation.body
+      ) : (
+        // Who is asked is the line's control (m11, #7089): it leads every form of the line from one
+        // slot, so the open list never remounts as the directory resolves or a first agent is
+        // chosen. Asking reads "Send to {agents} · Enter to send"; otherwise the state follows it.
+        <>
+          {asking ? <span className="recipient-prefix">{`${text.messageSendTo} `}</span> : null}
+          <span className="recipient-slot" ref={setRecipientSlot} />
+          <span
+            className="recipient-message"
+            data-unknown={decision.unknown.length > 0 || undefined}
+          >
+            {lineMessage !== undefined
+              ? ` · `
+              : asking
+                ? ` ${text.messageEnterSend}`
+                : text.messageNoAgentEnterSend}
+            {lineMessage}
+          </span>
+        </>
+      )}
+      {!busy &&
+        !recoveryRequired &&
+        !connectionPresentation &&
+        binding &&
+        directory.state === 'failed' &&
+        directory.code && (
           <>
-            {asking ? <span className="recipient-prefix">{`${text.messageSendTo} `}</span> : null}
-            <span className="recipient-slot" ref={setRecipientSlot} />
-            <span
-              className="recipient-message"
-              data-unknown={decision.unknown.length > 0 || undefined}
-            >
-              {lineMessage !== undefined
-                ? ` · `
-                : asking
-                  ? ` ${text.messageEnterSend}`
-                  : text.messageNoAgentEnterSend}
-              {lineMessage}
-            </span>
+            {' '}
+            <small className="failure-reference">
+              {text.failureCodeLabel}{' '}
+              <code className="tmt-ui-code" data-failure-reference>
+                {directory.code}
+              </code>
+            </small>
           </>
         )}
-        {!busy &&
-          !recoveryRequired &&
-          !connectionPresentation &&
-          binding &&
-          directory.state === 'failed' &&
-          directory.code && (
-            <>
-              {' '}
-              <small className="failure-reference">
-                {text.failureCodeLabel}{' '}
-                <code className="tmt-ui-code" data-failure-reference>
-                  {directory.code}
-                </code>
-              </small>
-            </>
-          )}
-      </div>
-    );
+    </div>
+  );
   const sendFailureNotice = error && (
     <NoticeLine
       key={error.occurrence}
@@ -994,7 +997,7 @@ export function AnnotationInput({
               )
             : undefined
         }
-        describedBy={recipientHint ? statusId : undefined}
+        describedBy={quiet ? undefined : statusId}
         resetKey={resetKey}
         autoFocus
         disabled={inFlight || inert}

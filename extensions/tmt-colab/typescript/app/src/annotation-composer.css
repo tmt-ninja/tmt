@@ -102,9 +102,12 @@
   font-size: var(--tmt-ui-caption-size);
   line-height: 1.5;
 }
-/* Reserve the second line before typing so explaining an unknown recipient
+.annotation-compose .annotation-hint:empty {
+  min-height: 1lh;
+}
+/* Reserve the second line before typing so explaining an unknown recipient or a lost connection
    never moves the selection editor or its history. */
-.annotation-compose .annotation-helper > .annotation-hint:has(> .recipient-slot) {
+.annotation-compose .annotation-helper > .annotation-hint {
   min-height: 2lh;
 }
 .annotation-compose .annotation-helper > [data-agent-retry],
