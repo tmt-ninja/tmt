@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,6 +18,9 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/test/colabpages"
 )
+
+// lockReleased is told of every lock released, on the goroutine that released it.
+var lockReleased atomic.Pointer[func(r lockRank, who string)]
 
 // watchLockOrder makes every test of this package fail on a lock taken out of
 // order, also where no other goroutine happened to turn it into a deadlock.
@@ -34,6 +38,9 @@ func watchLockOrder() {
 	}
 	lockOrder.release = func(r lockRank) {
 		who := goroutine()
+		if then := lockReleased.Load(); then != nil {
+			defer (*then)(r, who)
+		}
 		mu.Lock()
 		defer mu.Unlock()
 		for i, one := range held[who] {
