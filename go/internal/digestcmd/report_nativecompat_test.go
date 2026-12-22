@@ -4,6 +4,7 @@ package digestcmd
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -17,7 +18,7 @@ import (
 
 func TestDigestUsageExecutable(t *testing.T) {
 	binary := digestExecutable(t)
-	root := usageExecutableFixture(t)
+	root := usageExecutableFixture(t, 2)
 	env := []string{"HOME=" + root, "TMT_HOME=" + filepath.Join(root, "native"), "TMT_GO_HOME=" + filepath.Join(root, "go"),
 		"TMT_EXECUTABLE=" + filepath.Join(root, "core"), "TMT_DIGEST_PRICING_URL=off", "NO_COLOR=1", "LC_ALL=C"}
 	fixtureBefore := usageFixtureBytes(t, root)
@@ -56,6 +57,54 @@ func TestDigestUsageExecutable(t *testing.T) {
 	}
 }
 
+func TestDigestUsageExplainPriceExecutable(t *testing.T) {
+	binary := digestExecutable(t)
+	root := usageExecutableFixture(t, 0)
+	// The vector's history also covers a sixth identity, so the roster must list it.
+	var labels []map[string]any
+	for i, name := range []string{"claude-seat", "codex-a", "codex-b", "idle-seat", "retired-seat", "sixth-seat"} {
+		labels = append(labels, map[string]any{"id": fmt.Sprintf("10000000-0000-4000-8000-%012d", i+1), "name": name})
+	}
+	if err := os.WriteFile(filepath.Join(root, "roster"), mustFixtureJSON(t, map[string]any{"identities": labels}), 0600); err != nil {
+		t.Fatal(err)
+	}
+	env := []string{"HOME=" + root, "TMT_HOME=" + filepath.Join(root, "native"), "TMT_GO_HOME=" + filepath.Join(root, "go"),
+		"TMT_EXECUTABLE=" + filepath.Join(root, "core"), "TMT_DIGEST_PRICING_URL=off", "NO_COLOR=1", "LC_ALL=C"}
+	models := func(args ...string) []map[string]any {
+		got := runDigestExecutable(t, root, env, binary, args...)
+		if got.code != 0 || got.stderr != "" {
+			t.Fatalf("%q = %+v", args, got)
+		}
+		var document struct {
+			Usage struct {
+				Models []map[string]any `json:"models"`
+			} `json:"usage"`
+		}
+		if err := json.Unmarshal([]byte(got.stdout), &document); err != nil || len(document.Usage.Models) == 0 {
+			t.Fatalf("%q: no models: %v: %s", args, err, got.stdout)
+		}
+		return document.Usage.Models
+	}
+	plain := models("usage", "report", "--json")
+	explained := models("usage", "report", "--json", "--explain-price")
+	text := runDigestExecutable(t, root, env, binary, "usage", "report", "--explain-price")
+	if text.code != 0 || text.stderr != "" || !strings.HasPrefix(text.stdout, "Price rows (list price, built-in table)\n") {
+		t.Fatalf("price text = %+v", text)
+	}
+	for _, model := range explained {
+		_, row := model["priceRow"]
+		_, missing := model["priceMissing"]
+		if row == missing || !strings.Contains(text.stdout, "\n"+model["modelId"].(string)+": ") {
+			t.Errorf("model %v is not explained once in JSON and in %q", model, text.stdout)
+		}
+		delete(model, "priceRow")
+		delete(model, "priceMissing")
+	}
+	if !reflect.DeepEqual(plain, explained) {
+		t.Errorf("--explain-price changed the models: %v, want %v", explained, plain)
+	}
+}
+
 func digestFixture(t *testing.T, name string) []byte {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join("testdata", name+".json"))
@@ -65,7 +114,7 @@ func digestFixture(t *testing.T, name string) []byte {
 	return b
 }
 
-func usageExecutableFixture(t *testing.T) string {
+func usageExecutableFixture(t *testing.T, index int) string {
 	t.Helper()
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -86,7 +135,7 @@ func usageExecutableFixture(t *testing.T) string {
 	if err := json.Unmarshal(data, &document); err != nil || len(document.Cases) < 3 {
 		t.Fatalf("cannot read frozen vector: %v", err)
 	}
-	vector := document.Cases[2]
+	vector := document.Cases[index]
 	roster := mustFixtureJSON(t, map[string]any{"identities": vector.Labels})
 	dataRoot := []byte("{\"dataRoot\":" + strconv.Quote(root) + "}")
 	for name, body := range map[string][]byte{"roster": roster, "storage": dataRoot, "totals": vector.Totals,

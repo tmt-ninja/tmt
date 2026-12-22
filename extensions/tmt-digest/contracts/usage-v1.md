@@ -1,8 +1,9 @@
 # Digest usage report contract v1
 
-`tmt digest usage report [--since 24h|7d|30d] (--json | --csv usage|credits|exchange)`
+`tmt digest usage report [--since 24h|7d|30d] (--json | --csv usage|credits|exchange | --explain-price)`
 joins Core's public consumption, limit and exchange documents into one read for
-people and spreadsheets. `--since` defaults to `24h`; exactly one output is chosen.
+people and spreadsheets. `--since` defaults to `24h`; exactly one output is chosen,
+and [`--explain-price`](#explaining-prices) is text on its own or an addition to `--json`.
 `tmt digest usage report --from <RFC3339> --json` reads from an absolute start instead
 and adds [spend per provider](#spend-from-a-start).
 It is read-only: Digest keeps no usage store, collector or scheduler for it, and it
@@ -29,6 +30,25 @@ with Core's usual 15 seconds and 1 MiB per call:
 5. `storage.root` locates Digest's optional validated price cache. This read never
    fetches, refreshes or writes it; an absent/unusable cache or root read uses the
    embedded table. Status remains the owner of price-file refreshes.
+
+## Explaining prices
+
+`--explain-price` shows which price row priced each model. It cannot be used with
+`--csv`; without it the output is unchanged. With `--json`, each `usage.models[]`
+entry gains exactly one of:
+
+- `priceRow`: `{modelId,effectiveFrom,source,asOf,pricingVersion}`, the row the
+  [quote](digest-v1.md#quotes) lookup chose for this model on the report's UTC day.
+  `effectiveFrom` is null for an undated row, and `pricingVersion` is the table version.
+  An [unbilled model](digest-v1.md#unbilled-models) names its zero row.
+- `priceMissing`: the model's `costUnavailable` ids, when it has no cost: `no_price`
+  (no row for this exact model at that day), `class_price_missing` (the row lacks a
+  rate for tokens the model used) or `unsafe_cost`.
+
+Without `--json` it prints the table origin, then one entry per model with the same
+facts, followed by `not read:` lines for seats whose read failed and by usage
+warnings. The rows explain `usage.*` costs; [`spend`](#spend-from-a-start) prices each
+segment at the rates of its own date and is not explained.
 
 ## Document
 

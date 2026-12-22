@@ -137,7 +137,7 @@ func commandHelp() map[route]clistyle.HelpSpec {
 		},
 		reportRoute: {
 			Program: "tmt digest usage report",
-			Usage:   "[OPTIONS] <--json|--csv <TABLE>>",
+			Usage:   "[OPTIONS] <--json|--csv <TABLE>|--explain-price>",
 			Summary: "Report token usage, account limits and message flow for all members",
 			Options: []clistyle.HelpOption{
 				{Short: 'h', Long: "help", Description: "Print help"},
@@ -145,8 +145,9 @@ func commandHelp() map[route]clistyle.HelpSpec {
 				{Long: "from", Value: "<RFC3339>", Description: "Report from this instant (at most 32 days ago) to now, with spend per provider"},
 				{Long: "json", Value: "", Description: "Output one JSON document"},
 				{Long: "csv", Value: "<TABLE>", Description: "Output one CSV table: usage, credits or exchange [possible values: usage, credits, exchange]"},
+				{Long: "explain-price", Value: "", Description: "Show, per model, the price row used or why it has no price; text, or added to --json (not with --csv)"},
 			},
-			Details: "Windows end at the last completed 5-minute boundary (window.toMs). Missing evidence is reported as unavailable, never as zero; Claude account limits are unavailable because Core has no source for them. CSV rows equal the JSON rows; a text cell starting with =, +, -, @, tab or carriage return gets a leading ' so a spreadsheet never reads it as a formula.",
+			Details: "Windows end at the last completed 5-minute boundary (window.toMs). Missing evidence is reported as unavailable, never as zero; Claude account limits are unavailable because Core has no source for them. CSV rows equal the JSON rows; a text cell starting with =, +, -, @, tab or carriage return gets a leading ' so a spreadsheet never reads it as a formula. --explain-price names the price row (model, effective from, source, as of, table version) that priced each model at the report time, or the reason it has no cost, such as no_price or class_price_missing; alone it prints only that as text, and with --json it adds priceRow or priceMissing to each model. Spend (--from) is priced at the rates of each date and is not explained.",
 			Examples: []clistyle.Example{
 				{Command: "tmt digest usage report --json", Note: "Read the last 24 hours as one JSON document"},
 				{Command: "tmt digest usage report --since 7d --csv usage", Note: "Export the week's token usage per member and model as CSV"},

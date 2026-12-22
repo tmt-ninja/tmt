@@ -90,6 +90,10 @@ type usageModelReport struct {
 	Seats   []string `json:"seats"`
 	Partial int      `json:"partialSeats"`
 	UsageCosts
+	// PriceRow and PriceMissing are filled by explainPrices only.
+	PriceRow     *pricing.Row `json:"priceRow,omitempty"`
+	PriceMissing []string     `json:"priceMissing,omitempty"`
+	row          *pricing.Row
 }
 
 type usageLineReport struct {
@@ -133,6 +137,7 @@ type usageGroup struct {
 	seats       map[string]bool
 	cost        usageCostTally
 	cacheWrites *uint64
+	row         *pricing.Row
 }
 
 func addUsageGroup(groups map[string]*usageGroup, key string, seat usageSeat, tokens UsageTokens) (*usageGroup, bool) {
@@ -169,6 +174,18 @@ func usageLine(model string) string {
 	}
 }
 
+// explainPrices reports, per model, the row that priced it or why it has no cost.
+func (section *usageSection) explainPrices() {
+	for i := range section.Models {
+		model := &section.Models[i]
+		if len(model.Unavailable) == 0 {
+			model.PriceRow = model.row
+		} else {
+			model.PriceMissing = model.Unavailable
+		}
+	}
+}
+
 func assembleUsage(history usageHistory, table *pricing.Table, now uint64) (usageSection, map[string]*usageGroup, *operationError) {
 	sections := usageSection{Seats: make([]usageSeatReport, 0, len(history.Seats)), Unavailable: append([]usageUnavailable{}, history.Unavailable...),
 		Other: usageOtherSessions{"other sessions", "no_source"}, Models: []usageModelReport{}, Lines: []usageLineReport{}, Providers: []usageProviderReport{}}
@@ -194,7 +211,7 @@ func assembleUsage(history usageHistory, table *pricing.Table, now uint64) (usag
 		line := usageLine(key)
 		lines[line].cost.merge(group.cost)
 		row := usageModelReport{ID: key, Line: line, Seats: slices.Sorted(maps.Keys(group.seats)),
-			Partial: partialUsageSeats(group.seats), UsageCosts: group.cost.document()}
+			Partial: partialUsageSeats(group.seats), UsageCosts: group.cost.document(), row: group.row}
 		row.Totals.UsageTokens, row.Totals.Write = group.tokens, group.cacheWrites
 		sections.Models = append(sections.Models, row)
 	}
@@ -241,6 +258,8 @@ func assembleUsageSeat(seat usageSeat, models, lines map[string]*usageGroup, tab
 			share.refuse(string(reason))
 		} else {
 			share.micros, share.floor = quote.USDMicros, quote.LowerBound
+			// Every seat prices a model at the same instant, so from the same row.
+			group.row = &quote.Row
 		}
 		group.cost.merge(share)
 		if model.Tokens != (UsageTokens{}) {
