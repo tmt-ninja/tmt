@@ -37,7 +37,15 @@ func kinds() []kind {
 	}
 	return []kind{
 		{"claude", &claude.Evaluator, "2.1.354 (Claude Code)", signedInClaude, wrap(`{"is_error":false,"subtype":"success","total_cost_usd":0.0004,"modelUsage":{"m":{"inputTokens":2,"outputTokens":5,"cacheReadInputTokens":3,"cacheCreationInputTokens":4}},"structured_output":`, "}")},
-		{"agy", &agy.Evaluator, "1.6.1", signedInAgy, wrap(`{"status":"SUCCESS","response":"prose {}","usage":{"input_tokens":6,"output_tokens":5,"cache_read_tokens":3},"structured_output":`, "}")},
+		{"agy", &agy.Evaluator, "1.6.1", signedInAgy, wrap(`{"status":"SUCCESS","num_turns":1,"response":"prose {}","usage":{"input_tokens":6,"output_tokens":5,"cache_read_tokens":3},"structured_output":`, "}")},
+		{"codex", &codex.Evaluator, "codex-cli 0.179.0", "echo 'Logged in using ChatGPT' >&2", func(answer string) string {
+			text, err := json.Marshal(answer)
+			if err != nil {
+				panic(err)
+			}
+			return `{"type":"turn.started"}` + "\n" + `{"type":"item.completed","item":{"type":"agent_message","text":` + string(text) + "}}\n" +
+				`{"type":"turn.completed","usage":{"input_tokens":9,"cached_input_tokens":3,"output_tokens":5}}` + "\n"
+		}},
 		{"local", nil, "", "", wrap("", "")},
 	}
 }
@@ -190,7 +198,7 @@ func read(t *testing.T, dir, name string) string {
 }
 
 func TestCustomCommandGetsFilesAndOneDocument(t *testing.T) {
-	k := kinds()[2]
+	k := kinds()[3]
 	b := newBench(t, k, `cat > "$BENCH/stdin"; cp instruction.txt facts.txt schema.json "$BENCH"; printf '%s|' "$@" > "$BENCH/args"; `+giveAnswer)
 	b.answers(t, quiet)
 	facts := "閒置 \"47\" 分鐘\n$(exit 9)"
@@ -220,7 +228,7 @@ func TestCustomCommandGetsFilesAndOneDocument(t *testing.T) {
 }
 
 func TestBuiltInUsage(t *testing.T) {
-	for _, k := range kinds()[:2] {
+	for _, k := range kinds()[:3] {
 		b := newBench(t, k, giveAnswer)
 		b.answers(t, k.envelope(quiet))
 		out := b.run(t)
@@ -232,7 +240,9 @@ func TestBuiltInUsage(t *testing.T) {
 
 func TestReadinessNamesTheReason(t *testing.T) {
 	claudeKind, agyKind := kinds()[0], kinds()[1]
-	old, broken, key, out := claudeKind, claudeKind, claudeKind, agyKind
+	codexKind := kinds()[2]
+	old, broken, key, out, token := claudeKind, claudeKind, claudeKind, agyKind, codexKind
+	token.signIn = "echo 'Logged in using access token' >&2"
 	old.version, broken.version = "2.1.353", "unknown"
 	key.signIn, out.signIn = `echo '{"loggedIn":true,"authMethod":"api_key"}'`, "echo 'Not signed in.'; exit 1"
 	for name, tc := range map[string]struct {
@@ -242,6 +252,8 @@ func TestReadinessNamesTheReason(t *testing.T) {
 	}{
 		"ready claude":  {claudeKind, Ready, ""},
 		"ready agy":     {agyKind, Ready, ""},
+		"ready codex":   {codexKind, Ready, ""},
+		"codex token":   {token, NotSignedIn, core.CheckNotSignedIn},
 		"old":           {old, TooOld, core.CheckEvaluatorVersion},
 		"no version":    {broken, TooOld, core.CheckEvaluatorVersion},
 		"other sign-in": {key, NotSignedIn, core.CheckNotSignedIn},
@@ -262,10 +274,20 @@ func TestReadinessNamesTheReason(t *testing.T) {
 	b := newBench(t, claudeKind, "")
 	b.request.Path = t.TempDir()
 	wantCode(t, b.run(t), core.CheckEvaluatorMissing)
-	b.evaluator = Evaluator{Name: "codex", BuiltIn: &codex.Evaluator}
-	if ready := b.Ready(t.Context(), b.evaluator, b.bin); ready.State != Unsupported || ready.Detail == "" {
-		t.Errorf("codex = %+v", ready)
+	b.evaluator = Evaluator{Name: "never", BuiltIn: &drivers.Evaluator{Unsupported: "It cannot judge"}}
+	if ready := b.Ready(t.Context(), b.evaluator, b.bin); ready.State != Unsupported || ready.Detail != "It cannot judge." {
+		t.Errorf("unsupported = %+v", ready)
 	}
 	b.evaluator = Evaluator{Name: "gone", Argv: []string{filepath.Join(b.bin, "gone")}}
 	wantCode(t, b.run(t), core.CheckEvaluatorMissing)
+}
+
+func TestAgyThatIgnoresItsAgentFails(t *testing.T) {
+	k := kinds()[1]
+	b := newBench(t, k, `cat .agents/agents/tmt-evaluator.md > "$BENCH/agent"; `+giveAnswer)
+	b.answers(t, strings.Replace(k.envelope(quiet), `"num_turns":1`, `"num_turns":2`, 1))
+	wantCode(t, b.run(t), core.CheckEvaluatorExit)
+	if agent := read(t, b.bin, "agent"); !strings.Contains(agent, "tools: [finish]\ninheritCustomizations: false\ninheritMcp: false\n") {
+		t.Fatalf("agent file = %s", agent)
+	}
 }

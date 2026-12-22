@@ -34,7 +34,7 @@ var evaluatorSignedIn = regexp.MustCompile(`^Signed in as .* \(([A-Za-z0-9 ._-]{
 // Evaluator judges with a private agent that inherits nothing from the user.
 var Evaluator = drivers.Evaluator{
 	MinVersion: "1.6.1",
-	Keeps:      "agy saves each run, with the check's facts, as a conversation in your agy folder",
+	KeepsRuns:  true, // as a conversation in the user's agy folder; no flag stops it
 	SignInArgs: []string{"login", "--status"},
 	SignIn:     evaluatorSignIn,
 	SignInHelp: "agy login",
@@ -66,6 +66,7 @@ func evaluatorCommand(in drivers.EvaluatorRequest) drivers.EvaluatorCommand {
 func evaluatorAnswer(run ports.Bounded) (answer drivers.EvaluatorAnswer) {
 	var envelope struct {
 		Status           string         `json:"status"`
+		Turns            int            `json:"num_turns"`
 		StructuredOutput jsontext.Value `json:"structured_output"`
 		Usage            *struct {
 			Input     uint64 `json:"input_tokens"`
@@ -87,6 +88,10 @@ func evaluatorAnswer(run ports.Bounded) (answer drivers.EvaluatorAnswer) {
 	switch {
 	case run.ExitCode != 0 || envelope.Status != "SUCCESS":
 		answer.Failure = drivers.EvaluatorFailed(core.CheckEvaluatorExit, fmt.Sprintf("agy did not finish; it exited with status %d.", run.ExitCode))
+	case envelope.Turns != 1:
+		// finish ends the only turn. More turns mean that the agent file was not
+		// followed. A version that does not find the agent exits on its own.
+		answer.Failure = drivers.EvaluatorFailed(core.CheckEvaluatorExit, "agy did not answer in one step, so it may have used other tools.")
 	case len(envelope.StructuredOutput) == 0 || envelope.StructuredOutput.Kind() == 'n':
 		answer.Failure = drivers.EvaluatorFailed(core.CheckBadJSON, "agy gave no structured answer.")
 	default:

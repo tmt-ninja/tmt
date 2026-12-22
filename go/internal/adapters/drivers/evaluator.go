@@ -32,8 +32,11 @@ type Evaluator struct {
 	TakesEffort    bool // false when the model name already states it
 	EnforcesBudget bool
 	ReportsCost    bool
-	ReadsFiles     bool   // its tools can still read files; shown at approval
-	Keeps          string // what the CLI saves of each run; shown at approval
+
+	// Declared limits of the isolation. The listing and the approval name them.
+	ReadsFiles            bool // a tool can still look at files
+	LoadsUserInstructions bool // the user's own global instructions reach it
+	KeepsRuns             bool // the CLI saves each run, with its facts
 
 	SignInArgs []string
 	SignIn     func(ports.Bounded) (method string, ok bool)
