@@ -333,3 +333,69 @@ func TestCloseWakeTurnPruneErrorRollsBackTransaction(t *testing.T) {
 		t.Fatalf("stored turn ends = %d and %+v, %v, merged = %v", prior, closed, err, merged)
 	}
 }
+
+func TestWakeTurnsQueryPlanUsesRequestTurnsIndex(t *testing.T) {
+	parallelStorageFixture(t)
+	store, svc, _ := seedRequestService(t)
+	ctx := t.Context()
+	reqA := inboxRequest("req_11111111-1111-4111-8111-111111111111")
+	reqB := inboxRequest("req_22222222-2222-4222-8222-222222222222")
+	reqOther := inboxRequest("req_33333333-3333-4333-8333-333333333333")
+	for _, req := range []core.PrepareRequest{reqA, reqB, reqOther} {
+		if _, err := svc.Enqueue(ctx, req); err != nil {
+			t.Fatal(err)
+		}
+	}
+	editResumeFixture(t, store, `WITH RECURSIVE extra(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM extra WHERE n<50)
+		INSERT INTO request_attempts(
+			attempt_id,request_id,identity_id,route_kind,wait_active,status,inject_preamble,cadence_reserved,
+			prepared_at_ms,expires_at_ms,originator_kind,originator_identity_id,recipient_identity_id,request_kind,wake_state
+		) SELECT 'extra_'||n,'req_extra_'||n,'receiver','inbox',0,'queued',0,0,1000+n,999999,'verified','sender','receiver','request','sent' FROM extra`)
+	editResumeFixture(t, store, `INSERT INTO request_turns(request_id,started_ms,ended_ms)
+		VALUES (?1,11000,13000),(?2,11000,13000),(?3,14000,15000)`,
+		reqA.RequestID, reqB.RequestID, reqOther.RequestID)
+	editResumeFixture(t, store, `INSERT INTO wake_turns(identity_id,started_ms,ended_ms,measured)
+		VALUES ('receiver',11000,13000,1),('receiver',14000,15000,1)`)
+
+	checkPlan := func(phase string) {
+		t.Helper()
+		rows, err := store.db.QueryContext(ctx, "EXPLAIN QUERY PLAN "+wakeTurnsQuery, uint64(1), uint64(20000), "[]", uint64(1001))
+		if err != nil {
+			t.Fatalf("%s: EXPLAIN QUERY PLAN: %v", phase, err)
+		}
+		defer rows.Close()
+		var lines []string
+		for rows.Next() {
+			var id, parent, notused int
+			var detail string
+			if err := rows.Scan(&id, &parent, &notused, &detail); err != nil {
+				t.Fatal(err)
+			}
+			lines = append(lines, detail)
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		plan := strings.Join(lines, "\n")
+		if !strings.Contains(plan, "USING COVERING INDEX request_turns_by_started (started_ms=?)") {
+			t.Fatalf("%s: wake_turns plan must look up request_turns by started_ms index, got:\n%s", phase, plan)
+		}
+		if strings.Contains(plan, "request_history_recipient") || strings.Contains(plan, "SCAN t") {
+			t.Fatalf("%s: wake_turns plan must not scan recipient attempts or request_turns, got:\n%s", phase, plan)
+		}
+	}
+
+	checkPlan("before ANALYZE")
+	if _, err := store.db.ExecContext(ctx, "ANALYZE"); err != nil {
+		t.Fatal(err)
+	}
+	checkPlan("after ANALYZE")
+
+	page, err := store.WakeTurns(ctx, core.WakeTurnQuery{FromMs: 13000, ThroughMs: 13000, Limit: 10})
+	if err != nil || page.More || len(page.Turns) != 1 {
+		t.Fatalf("wake page = %+v, %v", page, err)
+	}
+	if !reflect.DeepEqual(page.Turns[0].RequestIDs, []core.RequestID{reqA.RequestID, reqB.RequestID}) {
+		t.Fatalf("requestIds = %+v, want [%s %s]", page.Turns[0].RequestIDs, reqA.RequestID, reqB.RequestID)
+	}
+}

@@ -111,6 +111,7 @@ var migrationNames = [...]string{
 	"count settled checklist messages and retain discipline decisions",
 	"adopt Digest priorities, rule revisions and rule events",
 	"store message priority and low maximum wait on orchestration jobs",
+	"index request_turns by started_ms for wake-up turn lookups",
 }
 
 const SchemaVersion = len(migrationNames)
