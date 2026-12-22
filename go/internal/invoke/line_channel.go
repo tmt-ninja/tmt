@@ -279,7 +279,8 @@ func (l *LineChannel) Close(deadline time.Time, stop func() bool) (*Output, *Err
 	return output, nil
 }
 
-// Terminate asks the owned group to stop, then closes like Close.
+// Terminate asks the owned group to stop, then closes like Close. A member
+// that outlives the leader is asked once more; the deadline still bounds both.
 func (l *LineChannel) Terminate(deadline time.Time) (*Output, *Error) {
 	var signalErr error
 	if l.child != nil {
@@ -287,6 +288,7 @@ func (l *LineChannel) Terminate(deadline time.Time) (*Output, *Error) {
 			signalErr = errors.New("termination requires an invocation-owned group")
 		} else {
 			signalErr = sys.TerminateChildGroup(l.child.cmd.Process.Pid)
+			l.child.terminating = true
 		}
 	}
 	output, err := l.Close(deadline, nil)

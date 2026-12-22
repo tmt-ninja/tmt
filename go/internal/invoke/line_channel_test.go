@@ -3,6 +3,7 @@ package invoke_test
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -202,4 +203,73 @@ func TestAnInterruptedReceiveLeavesTheChildForTerminate(t *testing.T) {
 	if raw, err := os.ReadFile(filepath.Join(f.dir, "term")); err != nil || string(raw) != "graceful\n" {
 		t.Fatalf("the child did not stop on its own TERM handler: %q, %v", raw, err)
 	}
+}
+
+// A shell may block signals while it forks (dash vforkexec does). A group
+// signal in that window stays pending in the shell alone: the shell dies, and
+// the new child keeps the pipes. The script waits for that pending signal
+// before it forks, so the order is always the same (#8542).
+func TestTerminateReachesAChildForkedAfterTheGroupSignal(t *testing.T) {
+	channel, f := startChannel(t, `echo $$ > pid; exec perl -e '
+use POSIX qw(:signal_h);
+$| = 1;
+my ($all, $old, $pending) = map { POSIX::SigSet->new } 1..3;
+$all->fillset;
+sigprocmask(SIG_BLOCK, $all, $old);
+print "ready\n";
+do { select undef, undef, undef, 0.005; sigpending($pending) } until $pending->ismember(SIGTERM);
+if (!fork) { sigprocmask(SIG_SETMASK, $old); exec "sleep", "30" }
+sigprocmask(SIG_SETMASK, $old);
+sleep 30'`, 64)
+	if frame, err := channel.Receive(time.Now().Add(startBudget), nil); err != nil || string(frame) != "ready" {
+		t.Fatalf("receive = %q, %+v", frame, err)
+	}
+	output, err := channel.Terminate(time.Now().Add(startBudget))
+	if err != nil || !output.Status.Signaled || output.Status.Signal != 15 {
+		t.Fatalf("terminate = %+v, %+v", output, err)
+	}
+	gone(t, filepath.Join(f.dir, "pid"))
+}
+
+// Once the leader is reaped its group ID can belong to someone else, so the
+// second signal must not be sent even though a member still holds the pipes.
+func TestTerminateSendsNoSecondSignalAfterTheLeaderIsReaped(t *testing.T) {
+	channel, f := startChannel(t, `echo $$ > pid
+perl -e '$SIG{TERM} = sub { open F, ">>terms"; print F "x\n"; close F }; open F, ">up"; print F "1\n"; close F; select undef, undef, undef, 0.01 until -e "release"' &
+exit 0`, 64)
+	ready(t, filepath.Join(f.dir, "up"))
+	raw, err := os.ReadFile(filepath.Join(f.dir, "pid"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	leader, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	process, err := os.FindProcess(leader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state, err := process.Wait(); err != nil || !state.Success() {
+		t.Fatalf("reap = %v, %v", state, err)
+	}
+	finished := make(chan *invoke.Error, 1)
+	go func() {
+		_, err := channel.Terminate(time.Now().Add(startBudget))
+		finished <- err
+	}()
+	// The member lives until it is released, so a slow handler is waited for.
+	// A second signal would follow the first within one 20 ms pipe wait.
+	ready(t, filepath.Join(f.dir, "terms"))
+	time.Sleep(200 * time.Millisecond)
+	if err := os.WriteFile(filepath.Join(f.dir, "release"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-finished; err == nil || err.Kind != invoke.FailureIO || err.Phase != invoke.PhaseWait {
+		t.Fatalf("terminate without its leader = %+v", err)
+	}
+	if raw, err := os.ReadFile(filepath.Join(f.dir, "terms")); err != nil || string(raw) != "x\n" {
+		t.Fatalf("the member got %q, %v; want one signal", raw, err)
+	}
+	gone(t, filepath.Join(f.dir, "pid"))
 }

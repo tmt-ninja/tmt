@@ -439,7 +439,9 @@ Warnings merge with existing warnings. Human output prints the same reason and
 fix on stderr. With remembered coordinates, the fix names the actual identity and
 tells the user to exit the agent in that pane, then run `tmt resume -- <name>`.
 Without remembered coordinates, it names `tmt setup` and the next prompt needed
-to learn a session through installed hooks. No hook installation, process
+to learn a session through installed hooks. If TMT cannot read the binding back after
+the bind, the bind still succeeds with `session.unbound: null` and a warning with code
+`SESSION_NOT_READ`; the session may have been recorded, and `tmt ls` shows it. No hook installation, process
 signal, automatic relaunch or guessed session is implied.
 
 ### Initial activity of managed launches

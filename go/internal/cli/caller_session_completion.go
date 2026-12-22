@@ -9,6 +9,7 @@ import (
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
@@ -25,15 +26,30 @@ type bindCompletion struct {
 }
 
 type bindCompletionWarning struct {
-	reason, fix string
+	code, reason, fix string
 }
+
+const (
+	sessionNotRecorded = "SESSION_NOT_RECORDED"
+	sessionNotRead     = "SESSION_NOT_READ"
+)
+
+// openBoundStore is the open the bind itself used. A variable so a test can
+// stall or fail this one step.
+var openBoundStore = storage.Open
 
 // completeBinding is native session::complete after an explicit bind: the
 // bind's own caller-session admission, then a reread of the same binding.
 func (app application) completeBinding(ctx context.Context, root home.Root, binding core.Binding) bindCompletion {
 	attempted := app.completeCallerBinding(ctx, root, binding)
 	var completion bindCompletion
-	current := app.readBoundResume(ctx, root, binding)
+	current, err := app.readBoundResume(ctx, root, binding)
+	if err != nil {
+		completion.warning = &bindCompletionWarning{code: sessionNotRead,
+			reason: "The pane is bound, but TMT could not read back whether its provider session was recorded.",
+			fix:    "Check the member with: " + flavor.Binary + " ls"}
+		return completion
+	}
 	if current == nil {
 		return completion
 	}
@@ -70,7 +86,7 @@ func (app application) completeBinding(ctx context.Context, root home.Root, bind
 		_ = json.Unmarshal([]byte(*state.StartRefusal), &recorded)
 		reason = startRefusalExplanation(recorded.Reason)
 	}
-	warning := bindCompletionWarning{reason: "The pane is bound, but the provider session was not recorded: " + reason,
+	warning := bindCompletionWarning{code: sessionNotRecorded, reason: "The pane is bound, but the provider session was not recorded: " + reason,
 		fix: "In that pane, send the agent a new prompt after installing provider hooks with: " + flavor.Binary + " setup"}
 	if current.Selected != nil {
 		warning.fix = "Exit the agent in that pane, then run: " + flavor.Binary + " resume -- " +
@@ -80,32 +96,32 @@ func (app application) completeBinding(ctx context.Context, root home.Root, bind
 	return completion
 }
 
-func (app application) readBoundResume(ctx context.Context, root home.Root, binding core.Binding) *core.ResumeSnapshot {
+// readBoundResume is native Storage::context_by_identity in complete
+// (binding_command/session.rs:28-45): a plain read, with no hook budget. Its
+// bound is the store's own lock wait (storage.ReadTimeout), as for the bind.
+// A nil snapshot without an error means the binding is no longer this one.
+func (app application) readBoundResume(ctx context.Context, root home.Root, binding core.Binding) (*core.ResumeSnapshot, error) {
 	store := app.store
 	if store == nil {
-		// Native complete rereads with Storage::context_by_identity
-		// (binding_command/session.rs:28-45), a plain read under no caller
-		// budget. The existing-store open needs a deadline, and a bind's own
-		// context has none, so the reread brings its own bound.
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), callerSessionBudget)
-		defer cancel()
-		opened, err := openExistingHookStore(ctx, root)
-		if err != nil || opened == nil {
-			return nil
+		opened, err := openBoundStore(ctx, root)
+		if err != nil {
+			return nil, err
 		}
 		defer opened.Close()
 		store = opened
 	}
 	var snapshot *core.ResumeSnapshot
-	_ = store.Read(ctx, func(tx ports.StoreTx) error {
+	err := store.Read(ctx, func(tx ports.StoreTx) error {
 		current, err := tx.Bindings().ReadResume(binding.IdentityID)
 		if err == nil && current != nil && current.PriorBinding != nil && current.PriorBinding.ID == binding.ID {
 			snapshot = current
 		}
 		return err
 	})
-	return snapshot
+	if err != nil {
+		return nil, err
+	}
+	return snapshot, nil
 }
 
 // sessionUnbound is native BindingSessionState::unbound
@@ -176,7 +192,7 @@ func (c bindCompletion) jsonWarning() *sessionWarningJSON {
 	if c.warning == nil {
 		return nil
 	}
-	return &sessionWarningJSON{Code: "SESSION_NOT_RECORDED", Reason: c.warning.reason, Fix: c.warning.fix}
+	return &sessionWarningJSON{Code: c.warning.code, Reason: c.warning.reason, Fix: c.warning.fix}
 }
 
 func (c bindCompletion) writeWarning(stderr io.Writer) {

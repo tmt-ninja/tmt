@@ -74,6 +74,7 @@ func TestBindCompletionDocument(t *testing.T) {
 	identity := core.Identity{ID: "11111111-1111-4111-8111-111111111111", Name: "Member", Lifetime: core.LifetimeSaved}
 	report := bindingSuccess(bindingEntry{identity: &identity, binding: &core.Binding{PaneID: "%1"}})
 	*report.completion = bindCompletion{unbound: new(true), warning: &bindCompletionWarning{
+		code:   sessionNotRecorded,
 		reason: "The pane is bound, but the provider session was not recorded: " + startRefusalExplanation("previous_session_live"),
 		fix:    "Exit the agent in that pane, then run: tmt resume -- Member"}}
 	body, err := json.Marshal(report.JSON())
@@ -139,7 +140,7 @@ func TestBuiltInNameKeepsNotLinkedWithTheCompletion(t *testing.T) {
 	if err != nil || !strings.HasSuffix(string(body), `"agentName":{"status":"not_linked"},"session":{"unbound":null}}`) {
 		t.Fatalf("plain = %s %v", body, err)
 	}
-	body, err = json.Marshal(document(bindCompletion{unbound: new(true), warning: &bindCompletionWarning{reason: "r", fix: "f"}}))
+	body, err = json.Marshal(document(bindCompletion{unbound: new(true), warning: &bindCompletionWarning{code: sessionNotRecorded, reason: "r", fix: "f"}}))
 	if err != nil || !strings.HasSuffix(string(body),
 		`"agentName":{"status":"not_linked"},"session":{"unbound":true},"warnings":[{"code":"SESSION_NOT_RECORDED","reason":"r","fix":"f"}]}`) {
 		t.Fatalf("warned = %s %v", body, err)

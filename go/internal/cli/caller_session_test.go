@@ -1,11 +1,15 @@
 package cli
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/runtime"
@@ -253,13 +257,65 @@ func TestBindCompletionRereadsWithoutACallerDeadline(t *testing.T) {
 	if _, bounded := t.Context().Deadline(); bounded {
 		t.Fatal("the fixture context must have no deadline")
 	}
-	current := (application{}).readBoundResume(t.Context(), root, binding)
-	if current == nil || current.PriorBinding == nil || current.PriorBinding.ID != binding.ID {
-		t.Fatalf("reread of the bound row = %+v", current)
+	current, err := (application{}).readBoundResume(t.Context(), root, binding)
+	if err != nil || current == nil || current.PriorBinding == nil || current.PriorBinding.ID != binding.ID {
+		t.Fatalf("reread of the bound row = %+v, %v", current, err)
 	}
 	other := binding
 	other.ID = "7c57fcc9-96b1-4022-b071-870b81288814"
-	if current := (application{}).readBoundResume(t.Context(), root, other); current != nil {
-		t.Fatalf("another binding was read back: %+v", current.PriorBinding)
+	if current, err := (application{}).readBoundResume(t.Context(), root, other); err != nil || current != nil {
+		t.Fatalf("another binding was read back: %+v, %v", current, err)
+	}
+}
+
+func replaceBoundStoreOpen(t *testing.T, open func(context.Context, home.Root) (*storage.Storage, error)) {
+	t.Helper()
+	original := openBoundStore
+	t.Cleanup(func() { openBoundStore = original })
+	openBoundStore = open
+}
+
+// The reread has no time limit of its own: only the store's lock wait bounds
+// it. The clock is synthetic, so the stall costs no real time (#8574).
+func TestBindCompletionRereadSurvivesAStalledOpen(t *testing.T) {
+	root := callerSessionRoot(t)
+	binding := mustCallerSessionBinding(t, root)
+	replaceBoundStoreOpen(t, func(ctx context.Context, root home.Root) (*storage.Storage, error) {
+		time.Sleep(2 * callerSessionBudget)
+		return storage.Open(ctx, root)
+	})
+	synctest.Test(t, func(t *testing.T) {
+		started := time.Now()
+		current, err := (application{}).readBoundResume(t.Context(), root, binding)
+		if err != nil || current == nil || current.PriorBinding.ID != binding.ID {
+			t.Fatalf("reread after a stall = %+v, %v", current, err)
+		}
+		if time.Since(started) < 2*callerSessionBudget {
+			t.Fatal("the open did not stall")
+		}
+	})
+}
+
+// A failed reread must not look like a session nobody knows about.
+func TestBindCompletionReportsAFailedReread(t *testing.T) {
+	root := callerSessionRoot(t)
+	binding := mustCallerSessionBinding(t, root)
+	replaceBoundStoreOpen(t, func(context.Context, home.Root) (*storage.Storage, error) {
+		return nil, errors.New("fixture open failure")
+	})
+	app := application{caller: callerSelector{lookup: callerKindLookup(nil)}}
+	completion := app.completeBinding(t.Context(), root, binding)
+	warning := completion.jsonWarning()
+	if completion.unbound != nil || warning == nil || warning.Code != "SESSION_NOT_READ" || !strings.Contains(warning.Reason, "The pane is bound") {
+		t.Fatalf("failed reread = %+v, %+v", completion, warning)
+	}
+	identity := core.Identity{ID: binding.IdentityID, Name: "Member", Lifetime: core.LifetimeSaved}
+	report := bindingSuccess(bindingEntry{identity: &identity, binding: &binding})
+	var stdout, stderr bytes.Buffer
+	if status := app.presentBinding(t.Context(), root, &stdout, &stderr, report, true); status != 0 {
+		t.Fatalf("status = %d, stderr %q", status, stderr.String())
+	}
+	if text := stdout.String(); !strings.Contains(text, `"bound":true`) || !strings.Contains(text, `"session":{"unbound":null},"warnings":[{"code":"SESSION_NOT_READ"`) {
+		t.Fatalf("bound document = %s", text)
 	}
 }

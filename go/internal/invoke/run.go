@@ -213,6 +213,20 @@ type child struct {
 	stderr *os.File
 	group  ProcessGroup
 	reaped bool
+	// terminating is set by Terminate until its second group signal is sent.
+	terminating bool
+}
+
+// terminateStragglers sends one more SIGTERM to an owned group whose leader
+// has exited while a member still holds a pipe. A shell can fork a child just
+// after it received the group's first signal; that child never got it
+// (#8542). Only the unreaped leader keeps the group ID from being reused.
+func (c *child) terminateStragglers() {
+	if !c.terminating || c.group != NewGroup || c.reaped || !sys.ChildExitedUnreaped(c.cmd.Process.Pid) {
+		return
+	}
+	c.terminating = false
+	_ = sys.TerminateChildGroup(c.cmd.Process.Pid)
 }
 
 func environment(policy Environment) []string {
@@ -354,6 +368,7 @@ func (c *child) observe(input []byte, deadline time.Time, limit int, stopped fun
 		if err != nil {
 			return nil, err
 		}
+		c.terminateStragglers()
 		if ready.Stdin {
 			n, _, writeErr := sys.StdioWrite(stdin, input)
 			input = input[n:]
