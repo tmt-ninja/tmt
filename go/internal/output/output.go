@@ -63,9 +63,26 @@ type Failure struct {
 	// Refusal is native Failure's runtime_refusal (command-output lib.rs
 	// :106-112): set only through WithRuntimeRefusal.
 	Refusal *RuntimeRefusal
+	// Input locates a refused input document; Reason says why. Its presence
+	// also states that the command changed nothing.
+	Input *InputProblem
 	// CallerKind is whoami's caller verdict (human, agent or unknown), a
 	// top-level member beside error on whoami's failures only.
 	CallerKind string
+}
+
+// InputProblem is the field path, the text position, or both, of a refused
+// input document.
+type InputProblem struct {
+	Field    string         `json:"field,omitempty"`
+	Position *InputPosition `json:"position,omitempty"`
+	Changed  bool           `json:"changed"`
+}
+
+// InputPosition is one-based.
+type InputPosition struct {
+	Line   int `json:"line"`
+	Column int `json:"column"`
 }
 
 // RuntimeRefusal is native runtime/lifecycle.rs RuntimeRefusal: a
@@ -103,6 +120,7 @@ type errorFields struct {
 	Current    map[string]*string `json:"current,omitempty"`
 	Suggestion string             `json:"suggestion,omitempty"`
 	Stage      string             `json:"stage,omitempty"`
+	*InputProblem
 }
 
 type failureDocument struct {
@@ -126,7 +144,7 @@ func (f *Failure) JSON() any {
 	return failureDocument{
 		Error: errorFields{
 			Code: f.Code, Message: f.Message, Reason: f.Reason,
-			Stage: f.Stage, Suggestion: f.Suggestion, Current: f.MetadataCurrent,
+			Stage: f.Stage, Suggestion: f.Suggestion, Current: f.MetadataCurrent, InputProblem: f.Input,
 		},
 		RequestFailure: f.Request,
 		TargetFailure:  f.Target,

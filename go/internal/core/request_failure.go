@@ -11,6 +11,7 @@ type RequestFailure struct {
 	Stage           string
 	Suggestion      string
 	CurrentRevision *uint64                          // Set by the attention writer on a revision conflict.
+	Input           *OrchInputError                  // The field or position of a refused orchestration plan.
 	Sending         *OrchEffectiveField[OrchSending] // Policy evidence for a rejected talk route.
 }
 

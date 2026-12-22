@@ -3,6 +3,7 @@ package core
 import (
 	"cmp"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"time"
@@ -20,6 +21,39 @@ var (
 	ErrOrchZone   = errors.New("a named IANA time zone could not be resolved")
 	ErrOrchMember = errors.New("orchestration member was not found or is retired")
 )
+
+// OrchInputError names the plan document field, or the position in its JSON
+// text, that an orchestration input was refused for. Reason is a stable word;
+// Detail is the human explanation that follows the field. It unwraps to the
+// sentinel or failure that decides the public code.
+type OrchInputError struct {
+	Field  string
+	Reason string
+	Detail string
+	// Line and Column are one-based, and zero when Field alone locates it.
+	Line, Column int
+	Cause        error
+}
+
+func (e *OrchInputError) Error() string {
+	at := e.Field
+	if e.Line > 0 {
+		position := fmt.Sprintf("line %d, column %d", e.Line, e.Column)
+		if at == "" {
+			at = position + ":"
+		} else {
+			at += " (" + position + ")"
+		}
+	}
+	return at + " " + e.Detail + "."
+}
+
+func (e *OrchInputError) Unwrap() error { return e.Cause }
+
+// OrchFieldInvalid refuses a plan field whose value breaks a rule.
+func OrchFieldInvalid(field, detail string) error {
+	return &OrchInputError{Field: field, Reason: "invalid", Detail: detail, Cause: ErrOrchInput}
+}
 
 // OrchCalendar maps local dates (civil days since 1970-01-01) and their wall
 // clock boundaries. The resolver does not acquire a clock or a time zone.
@@ -56,8 +90,11 @@ func NormalizeOrchSchedule(schedule OrchPlanSchedule) (OrchPlanSchedule, error) 
 	case "always":
 		return OrchPlanSchedule{Kind: "always"}, nil
 	case "once":
-		if schedule.StartMs == 0 || schedule.StartMs >= schedule.EndMs || !ValidJSSafeInteger(schedule.EndMs) {
-			return OrchPlanSchedule{}, ErrOrchInput
+		if schedule.StartMs == 0 {
+			return OrchPlanSchedule{}, OrchFieldInvalid("schedule.startMs", "must be a positive Unix millisecond value")
+		}
+		if schedule.StartMs >= schedule.EndMs || !ValidJSSafeInteger(schedule.EndMs) {
+			return OrchPlanSchedule{}, OrchFieldInvalid("schedule.endMs", "must be a safe integer after schedule.startMs")
 		}
 		return OrchPlanSchedule{Kind: "once", StartMs: schedule.StartMs, EndMs: schedule.EndMs}, nil
 	case "daily":
@@ -68,25 +105,33 @@ func NormalizeOrchSchedule(schedule OrchPlanSchedule) (OrchPlanSchedule, error) 
 	case "weekly":
 		day, err := time.Parse(time.DateOnly, schedule.AnchorDate)
 		if err != nil || day.Format(time.DateOnly) != schedule.AnchorDate {
-			return OrchPlanSchedule{}, ErrOrchInput
+			return OrchPlanSchedule{}, OrchFieldInvalid("schedule.anchorDate", "must be a YYYY-MM-DD date")
 		}
 		schedule.AnchorDate = day.AddDate(0, 0, -((int(day.Weekday()) + 6) % 7)).Format(time.DateOnly)
 	default:
-		return OrchPlanSchedule{}, ErrOrchInput
+		return OrchPlanSchedule{}, OrchFieldInvalid("schedule.kind", "must be always, once, daily or weekly")
 	}
 	start, startOK := orchClockMinute(schedule.Start)
 	end, endOK := orchClockMinute(schedule.End)
-	if (schedule.IntervalWeeks != 1 && schedule.IntervalWeeks != 2) ||
-		len(schedule.Weekdays) == 0 || len(schedule.Weekdays) > 7 || !startOK || !endOK ||
-		(!schedule.AllDay && start == end) {
-		return OrchPlanSchedule{}, ErrOrchInput
+	switch {
+	case !startOK:
+		return OrchPlanSchedule{}, OrchFieldInvalid("schedule.start", "must be a 24-hour HH:MM time")
+	case !endOK:
+		return OrchPlanSchedule{}, OrchFieldInvalid("schedule.end", "must be a 24-hour HH:MM time")
+	case !schedule.AllDay && start == end:
+		return OrchPlanSchedule{}, OrchFieldInvalid("schedule.end", "must differ from schedule.start unless schedule.allDay is true")
+	case schedule.IntervalWeeks != 1 && schedule.IntervalWeeks != 2:
+		return OrchPlanSchedule{}, OrchFieldInvalid("schedule.intervalWeeks", "must be 1 or 2")
 	}
 	var days [8]bool
 	for _, weekday := range schedule.Weekdays {
 		if weekday < 1 || weekday > 7 || days[weekday] {
-			return OrchPlanSchedule{}, ErrOrchInput
+			return OrchPlanSchedule{}, OrchFieldInvalid("schedule.weekdays", "must list distinct days from 1 (Monday) to 7 (Sunday)")
 		}
 		days[weekday] = true
+	}
+	if len(schedule.Weekdays) == 0 {
+		return OrchPlanSchedule{}, OrchFieldInvalid("schedule.weekdays", "must list at least one day")
 	}
 	return schedule, nil
 }

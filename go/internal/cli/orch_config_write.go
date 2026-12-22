@@ -153,7 +153,7 @@ func (app application) runOrchConfigWrite(ctx context.Context, root home.Root, i
 		}
 		preview, problem := orchestration.PreviewConfig(ctx, store, mutation, now)
 		if problem != nil {
-			return bindingFailure(problem.Code, problem.Message, problem.Status)
+			return orchInputFailure(problem)
 		}
 		approved := inv.has("yes")
 		if !inv.json {
@@ -176,7 +176,7 @@ func (app application) runOrchConfigWrite(ctx context.Context, root home.Root, i
 			applied, problem := orchestration.ApplyConfig(ctx, store, mutation, preview.Approval(),
 				func() uint64 { return uint64(time.Now().UnixMilli()) })
 			if problem != nil {
-				return bindingFailure(problem.Code, problem.Message, problem.Status)
+				return orchInputFailure(problem)
 			}
 			result.result = &applied
 		}
@@ -207,24 +207,46 @@ func orchMember(ctx context.Context, store ports.Store, name string) (core.Ident
 }
 
 // orchPlanMutation is native write.rs mutation for plan add, set and rm: a
-// candidate from orch_candidate_file, read after storage opens.
+// candidate from orch_candidate_file, read after storage opens. The ID made
+// here for a new plan lives in the mutation, so the preview and the approved
+// write share it.
 func orchPlanMutation(inv invocation) (orchestration.ConfigMutation, *output.Failure) {
 	if inv.path[2] == "rm" {
 		return orchestration.PlanRemove{Kind: "plan.rm", Plan: inv.operands[0]}, nil
 	}
-	plan, problem := orchestration.ReadCandidateFile(inv.options["file"])
-	if problem != nil {
-		return nil, bindingFailure(problem.Code, problem.Message, problem.Status)
-	}
 	var mutation orchestration.ConfigMutation
+	var plan core.OrchPlan
+	var problem *core.RequestFailure
 	var err error
 	if inv.path[2] == "add" {
-		mutation, err = orchestration.NewPlanAdd(plan)
-	} else {
+		if plan, problem = orchestration.ReadNewPlanFile(inv.options["file"], talkUUID()); problem == nil {
+			mutation, err = orchestration.NewPlanAdd(plan)
+		}
+	} else if plan, problem = orchestration.ReadCandidateFile(inv.options["file"]); problem == nil {
 		mutation, err = orchestration.NewPlanSet(inv.operands[0], plan)
+	}
+	if problem != nil {
+		return nil, orchInputFailure(problem)
 	}
 	if err != nil {
 		return nil, bindingFailure("ORCH_INPUT_INVALID", "Invalid orchestration input or calendar selection.", 1)
 	}
 	return mutation, nil
+}
+
+// orchInputFailure presents a refusal with the plan field or file position it
+// names, when it names one.
+func orchInputFailure(problem *core.RequestFailure) *output.Failure {
+	failure := bindingFailure(problem.Code, problem.Message, problem.Status)
+	input := problem.Input
+	if input == nil {
+		return failure
+	}
+	failure.Message = "Invalid plan: " + input.Error()
+	failure.Reason = input.Reason
+	failure.Input = &output.InputProblem{Field: input.Field}
+	if input.Line > 0 {
+		failure.Input.Position = &output.InputPosition{Line: input.Line, Column: input.Column}
+	}
+	return failure
 }

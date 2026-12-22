@@ -87,6 +87,17 @@ func journalProducers() []string {
 }
 
 func readFailure(err error) *core.RequestFailure {
+	failure := readFailureCode(err)
+	var input *core.OrchInputError
+	if errors.As(err, &input) {
+		located := *failure
+		located.Input = input
+		return &located
+	}
+	return failure
+}
+
+func readFailureCode(err error) *core.RequestFailure {
 	var failure *core.RequestFailure
 	if errors.As(err, &failure) {
 		return failure

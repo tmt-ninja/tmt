@@ -86,6 +86,12 @@ var ErrOrchConflict = &RequestFailure{Code: "ORCH_CONFLICT",
 // ErrOrchPlanNotFound is native OrchError::NotFound.
 var ErrOrchPlanNotFound = &RequestFailure{Code: "ORCH_PLAN_NOT_FOUND", Message: "Orchestration plan was not found.", Status: 3}
 
+// OrchPlanCollision names the plan field whose value another plan already
+// holds. A write refuses with ErrOrchConflict, a read with ErrOrchInput.
+func OrchPlanCollision(field string, cause error) error {
+	return &OrchInputError{Field: field, Reason: "duplicate", Detail: "is already used by another plan", Cause: cause}
+}
+
 func validOrchPlanID(id string) bool {
 	return ValidUUID(id) && id != "00000000-0000-0000-0000-000000000000"
 }
@@ -93,11 +99,14 @@ func validOrchPlanID(id string) bool {
 // AddOrchPlan mirrors native changed_snapshot AddPlan: a new plan at
 // revision 1 with an unused ID.
 func AddOrchPlan(before OrchSnapshot, plan OrchPlan) (OrchSnapshot, error) {
-	if plan.Revision != 1 || !validOrchPlanID(plan.ID) {
+	if !validOrchPlanID(plan.ID) {
 		return OrchSnapshot{}, ErrOrchInput
 	}
+	if plan.Revision != 1 {
+		return OrchSnapshot{}, OrchFieldInvalid("revision", "must be 1 for a new plan")
+	}
 	if slices.ContainsFunc(before.Plans, func(p OrchPlan) bool { return p.ID == plan.ID }) {
-		return OrchSnapshot{}, ErrOrchConflict
+		return OrchSnapshot{}, OrchPlanCollision("id", ErrOrchConflict)
 	}
 	after := before
 	after.Plans = append(slices.Clone(before.Plans), plan)
@@ -154,8 +163,11 @@ func finishOrchCandidate(before, after OrchSnapshot) (OrchSnapshot, error) {
 	}
 	names, priorities := map[string]bool{}, map[int32]bool{}
 	for _, plan := range after.Plans {
-		if names[plan.Name] || priorities[plan.Priority] {
-			return OrchSnapshot{}, ErrOrchConflict
+		if names[plan.Name] {
+			return OrchSnapshot{}, OrchPlanCollision("name", ErrOrchConflict)
+		}
+		if priorities[plan.Priority] {
+			return OrchSnapshot{}, OrchPlanCollision("priority", ErrOrchConflict)
 		}
 		names[plan.Name], priorities[plan.Priority] = true, true
 	}
