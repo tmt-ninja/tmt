@@ -335,8 +335,11 @@ IDs are never reused. A removed case leaves a gap.
 - **Steps:**
   1. Compare the read-only example values in Settings with a source reporting current values.
   2. Open Templates, filter by source and use a space template. Change the default and return.
+  3. In New page, open Or create from a terminal for a template. Give a reason, copy the command
+     and run it.
 - **Expected:** Examples are labelled and never presented as current settings. The default is
   first, space templates name their authors and the chosen template opens in New page.
+  Copy waits for a reason, and the copied command creates the page.
 
 ## Conversation and decisions
 

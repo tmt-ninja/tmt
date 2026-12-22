@@ -344,6 +344,46 @@ test('New page creates a page from the chosen template and opens it (#5076)', as
   await expect(dialog).toContainText(
     'tmt colab page create --title "Notes" --html --template starter',
   );
+  // The CLI refuses HTML without a reason, so Copy waits for one (#8392).
+  const reason = dialog.getByRole('textbox', { name: 'Why does this page need HTML?' });
+  const copy = dialog.getByRole('button', { name: 'Copy', exact: true });
+  const command = dialog.locator('pre code');
+  await expect(reason).toHaveAccessibleDescription(/The command needs a reason/);
+  await expect(copy).toBeDisabled();
+  await reason.fill('a'.repeat(1025));
+  await expect(reason).toHaveAttribute('aria-invalid', 'true');
+  await expect(reason).toHaveAccessibleDescription(/Use one line of up to 1,024 bytes/);
+  await expect(copy).toBeDisabled();
+  await reason.fill('');
+  await reason.pressSequentially(" It's a wide grid ");
+  await expect(reason).not.toHaveAttribute('aria-invalid', 'true');
+  // Enter in the reason creates nothing; Tab goes on to Copy, which copies the whole command.
+  await reason.press('Enter');
+  await expect(dialog).toBeVisible();
+  await expect(dialog).not.toContainText('Give the page a title.');
+  await reason.press('Tab');
+  await expect(copy).toBeFocused();
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: async (value: string) => void (document.body.dataset.copied = value) },
+    });
+  });
+  await copy.press('Enter');
+  const starter = `tmt colab page create --title "Notes" --html --template starter --reason 'It'\\''s a wide grid'`;
+  await expect(command).toHaveText(starter);
+  await expect.poll(() => page.evaluate(() => document.body.dataset.copied)).toBe(starter);
+  // Blocks need no reason; a blank HTML page does, and keeps the one typed.
+  await dialog.getByRole('radio', { name: 'Blocks', exact: true }).check();
+  await expect(reason).toHaveCount(0);
+  await expect(command).toHaveText('tmt colab page create --title "Notes"');
+  await expect(copy).toBeEnabled();
+  await dialog.getByRole('radio', { name: 'HTML page', exact: true }).check();
+  await expect(command).toHaveText(
+    `tmt colab page create --title "Notes" --html --layout column --reason 'It'\\''s a wide grid'`,
+  );
+  await reason.fill('');
+  await expect(copy).toBeDisabled();
   // Without a title nothing is sent, and the title says why.
   await dialog.getByRole('button', { name: 'Create page' }).click();
   await expect(title).toBeFocused();
@@ -542,6 +582,13 @@ test('website page dialogs remain contained at each width and theme', async ({ p
         ).toHaveCount(1);
         expect(await create.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
         await reviewScreenshot(page, `new-page-${width}-${theme}.png`);
+        // An HTML page adds the reason its command needs (#8392).
+        await create.getByRole('radio', { name: 'HTML page', exact: true }).check();
+        const reason = create.getByRole('textbox', { name: 'Why does this page need HTML?' });
+        await reason.fill('A wide comparison grid that blocks cannot lay out');
+        await expect(create.getByRole('button', { name: 'Copy', exact: true })).toBeEnabled();
+        expect(await create.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+        await reviewScreenshot(page, `new-page-reason-${width}-${theme}.png`);
         await create.getByRole('button', { name: 'Cancel', exact: true }).click();
         await expect(opener).toBeFocused();
         const menu = rows(page)

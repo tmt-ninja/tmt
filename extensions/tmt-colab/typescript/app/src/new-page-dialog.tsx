@@ -31,6 +31,7 @@ import { ParentNotAttached, ManagementError, type ManagementPort } from './manag
 import { TemplateBadges, templateMeta } from './template-card.js';
 import {
   createCommand,
+  htmlReason,
   noteTemplates,
   pickerOrder,
   type TemplateEntry,
@@ -127,6 +128,8 @@ function NewPage({
   const [attempt, setAttempt] = useState(0);
   const [picked, setPicked] = useState(initialTemplate ?? BLANK);
   const [html, setHtml] = useState(false);
+  /** Why the page needs HTML, for the terminal command only: Create page sends no reason. */
+  const [reason, setReason] = useState('');
   const [created, setCreated] = useState<string>();
   const form = useTeamFields(transport, management);
   const [query, setQuery] = useState('');
@@ -191,6 +194,15 @@ function NewPage({
   /** The cards in order, for the arrow keys: Blank page first. */
   const keys = [...(showBlank ? [BLANK] : []), ...shown.map((tpl) => tpl.name)];
   const chosenKey = blank ? BLANK : chosen?.name;
+  const needsReason = !!chosen || (blank && html);
+  const given = htmlReason(reason);
+  const command = createCommand(
+    title,
+    chosen,
+    project,
+    blank && html,
+    typeof given === 'object' ? given.reason : undefined,
+  );
   const creatorAgent = agents?.find((agent) => agent.id === creator);
 
   async function create() {
@@ -592,7 +604,37 @@ function NewPage({
           </p>
         )}
         <BrowserDisclosure summary={t.terminal} divided open={management ? undefined : true}>
-          <CopyCommand command={createCommand(title, chosen, project, blank && html)} enabled />
+          <div className="new-page-terminal">
+            {needsReason && (
+              <BrowserField
+                controlId={`${ids}-reason`}
+                label={t.reasonLabel}
+                descriptionId={`${ids}-reason-note`}
+                description={t.reasonNote}
+                errorId={`${ids}-reason-error`}
+                error={given === 'invalid' ? t.reasonInvalid : undefined}
+                invalid={given === 'invalid'}
+                renderControl={(props) => (
+                  <input
+                    {...props}
+                    value={reason}
+                    autoComplete="off"
+                    onChange={(event) => setReason(event.target.value)}
+                    // The reason is for the terminal: Enter here does not create the page.
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') event.preventDefault();
+                    }}
+                  />
+                )}
+              />
+            )}
+            {/* Another command has not been copied yet, so it starts without the feedback. */}
+            <CopyCommand
+              key={command}
+              command={command}
+              enabled={!needsReason || typeof given === 'object'}
+            />
+          </div>
         </BrowserDisclosure>
       </form>
     </BrowserDialog>

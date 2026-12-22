@@ -1,8 +1,10 @@
+import { execFileSync } from 'node:child_process';
 import { describe, expect, it } from 'vite-plus/test';
 import { newPageId } from '../src/management.js';
 import {
   catalogOrder,
   createCommand,
+  htmlReason,
   pickerOrder,
   validateListing,
   type TemplateEntry,
@@ -81,11 +83,61 @@ describe('templates (#5077)', () => {
   it('gives the terminal command for the chosen card: a template is HTML, Blank page is blocks (#6707)', () => {
     // The CLI's default page is a page of blocks, so a template, the default one too, is named.
     expect(createCommand('Week 43', entry('starter', { default: true }))).toBe(
-      'tmt colab page create --title "Week 43" --html --template starter',
+      'tmt colab page create --title "Week 43" --html --template starter --reason',
     );
     expect(createCommand('Say "hi" $x', space('weekly-review', 1), 'Web Ops')).toBe(
-      'tmt colab page create --title "Say \\"hi\\" \\$x" --html --template weekly-review --project "Web Ops"',
+      'tmt colab page create --title "Say \\"hi\\" \\$x" --html --template weekly-review --project "Web Ops" --reason',
     );
     expect(createCommand('  ', undefined)).toBe('tmt colab page create --title "Notes"');
+  });
+
+  it('gives an HTML command its reason as one quoted argument, last (#8392)', () => {
+    expect(createCommand('A', entry('board'), 'Web Ops', false, 'A wide grid')).toBe(
+      `tmt colab page create --title "A" --html --template board --project "Web Ops" --reason 'A wide grid'`,
+    );
+    expect(createCommand('A', undefined, undefined, true, 'A wide grid')).toBe(
+      `tmt colab page create --title "A" --html --layout column --reason 'A wide grid'`,
+    );
+    // A page of blocks takes no reason, also when one was typed before.
+    expect(createCommand('A', undefined, 'blog', false, 'A wide grid')).toBe(
+      'tmt colab page create --title "A" --project "blog"',
+    );
+  });
+
+  it('quotes a reason so that a shell reads back the same words (#8392)', () => {
+    const reason = `it's "50%" $HOME \`id\` \\ ! ; echo * --title x | 圖表`;
+    const command = createCommand('A', undefined, undefined, true, reason);
+    const read = execFileSync('/bin/sh', ['-c', `tmt() { printf '%s\\n' "$@"; }; ${command}`], {
+      encoding: 'utf8',
+    });
+    expect(read.split('\n').slice(0, -1)).toEqual([
+      'colab',
+      'page',
+      'create',
+      '--title',
+      'A',
+      '--html',
+      '--layout',
+      'column',
+      '--reason',
+      reason,
+    ]);
+  });
+
+  it('takes the reasons the CLI takes: one trimmed line of up to 1,024 bytes (#8392)', () => {
+    for (const empty of ['', '   ']) expect(htmlReason(empty)).toBe('missing');
+    expect(htmlReason('  A wide grid ')).toEqual({ reason: 'A wide grid' });
+    // The limit counts bytes after the trim: 圖 is three.
+    for (const fits of ['a'.repeat(1024), `${'圖'.repeat(341)}a`])
+      expect(htmlReason(` ${fits} `)).toEqual({ reason: fits });
+    for (const refused of [
+      'a'.repeat(1025),
+      '圖'.repeat(342),
+      'a\nb',
+      'a\tb',
+      'a\u007fb',
+      'a\ud800',
+    ])
+      expect(htmlReason(refused)).toBe('invalid');
   });
 });
