@@ -100,7 +100,8 @@ Limits: 128 plans, 256 selected identities, 4,096 timeline transitions, 32 KiB
 candidate UTF-8, 100 journal entries/page, and 30-day query ranges. Inputs and
 Unix millisecond values must be safe integers; overflow/ambiguity is rejected,
 never silently truncated. Human output uses the shared CLI style. Invalid CLI input
-is `ORCH_INPUT_INVALID`; invalid API envelopes/query documents are `API_INPUT_INVALID`. Missing
+is `ORCH_INPUT_INVALID`; invalid plan-candidate CLI errors add `field`, `reason` and `changed: false`
+inside `error` and name the same field or position in human output. Invalid API envelopes/query documents are `API_INPUT_INVALID`. Missing
 or ambiguous plans are `ORCH_PLAN_NOT_FOUND`/`ORCH_PLAN_AMBIGUOUS`, invalid/unavailable
 zones are `ORCH_TIME_ZONE`, and exceeded expansion bounds are `ORCH_LIMIT`.
 CLI not-found exits 3; other failures exit 1. The local API retains version-1
@@ -116,8 +117,10 @@ all competing plans, and `plans` retains their source definitions.
 
 ## Configuration writes
 
-`plan add` consumes the same bounded full plan document as preview, with
-`revision: 1`. `plan set` replaces the selected plan, requires its current revision
+`plan add` accepts the same bounded plan document as preview, and may omit `id`
+and `revision`: Core generates a canonical UUID and starts at revision 1, using
+that same ID for the preview and the approved write. A complete document with
+an explicit `id` and `revision: 1` remains valid. `plan set` replaces the selected plan, requires its current revision
 and keeps its UUID; `rm` selects that exact plan. Name/priority collisions refuse,
 never reorder. Focus takes one canonical active identity (offline allowed), a
 positive `ms`/`s`/`m`/`h`/`d` duration of at most 30 days in whole milliseconds, or

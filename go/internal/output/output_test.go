@@ -180,6 +180,16 @@ func TestFailureDocumentKeepsNativeKeyOrder(t *testing.T) {
 	if text := string(got); !strings.Contains(text, `"reason":"why","fix":"do","suggestion":"s","stage":"paste"}`) {
 		t.Fatalf("refusal document = %s", text)
 	}
+	changed := false
+	fieldErr := &Failure{Code: "ORCH_INPUT_INVALID", Message: "Invalid plan input at schedule: missing required field.", Status: 1, Field: "schedule", Reason: "missing", Changed: &changed}
+	got, err = json.Marshal(fieldErr.JSON())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const wantFieldErr = `{"error":{"code":"ORCH_INPUT_INVALID","message":"Invalid plan input at schedule: missing required field.","field":"schedule","reason":"missing","changed":false}}`
+	if string(got) != wantFieldErr {
+		t.Fatalf("field error document = %s\nwant %s", got, wantFieldErr)
+	}
 }
 
 func TestDeliveryFrameBoundaries(t *testing.T) {

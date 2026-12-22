@@ -7,7 +7,9 @@ type RequestFailure struct {
 	Code            string
 	Message         string
 	Status          int
+	Field           string
 	Reason          string
+	Changed         *bool
 	Stage           string
 	Suggestion      string
 	CurrentRevision *uint64                          // Set by the attention writer on a revision conflict.
