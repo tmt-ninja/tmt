@@ -90,6 +90,14 @@ printf '%s\\n' "$*" >> "$LOG_DIR/mirror-edits"
 /bin/mv "$LOG_DIR/edited-list" "$3"`
   );
   tool('awk', '[ "$AWK_FAILURE" = 0 ] || exit "$AWK_FAILURE"; exec /usr/bin/awk "$@"');
+  // The file still has its original bytes when its size and time are read.
+  tool(
+    'stat',
+    `[ "$1 $2" = '-L -c' ] && [ "$3" = 'apt-install: %n: %s bytes, modified %y' ] || exit 97
+[ "$STAT_FAILURE" = 0 ] || exit "$STAT_FAILURE"
+size=$(wc -c < "$4")
+printf 'apt-install: %s: %s bytes, modified 2026-11-28\\n' "$4" "$((size))"`
+  );
   tool('sleep', 'printf "%s\\n" "$*" >> "$LOG_DIR/sleeps"');
   // Simulate timeout exit 124; GNU timeout itself is provided by the Linux runner.
   // Phases: update, download (--download-only), unpack (--no-download), configure
@@ -205,6 +213,7 @@ function run(
     sedFailure?: string;
     firstFailStatus?: string;
     awkFailure?: string;
+    statFailure?: string;
     missingSources?: boolean;
     dpkgKills?: string;
     capture?: boolean;
@@ -240,6 +249,7 @@ function run(
       FAIL_STATUS: input.failStatus ?? '124',
       FIRST_FAIL_STATUS: input.firstFailStatus ?? input.failStatus ?? '124',
       AWK_FAILURE: input.awkFailure ?? '0',
+      STAT_FAILURE: input.statFailure ?? '0',
       SED_FAILURE: input.sedFailure ?? '0',
       DPKG_KILLS: input.dpkgKills ?? '0',
       APT_SOURCES: sources,
@@ -520,7 +530,10 @@ describe('apt-install composite action', () => {
       osRelease: `ID=ubuntu\nVERSION_CODENAME=${suite}\n`,
     });
     expect(result.status, result.stderr).toBe(0);
-    expect(result.stdout).toContain(`apt-install: ${sources} ${noEntries}`);
+    const warning = `\n::warning::apt-install: ${sources} ${noEntries} (empty or only comments); rewrote it with the Ubuntu ${suite} archive and security sources.\n`;
+    const metadata = `apt-install: ${sources}: ${content.length} bytes, modified 2026-11-28\n`;
+    expect(result.stdout.split('::warning::')).toHaveLength(2);
+    expect(result.stdout).toContain(metadata.trimEnd() + warning);
     const privileged = lines('sudo');
     expect(privileged.indexOf(`tee ${sources}`)).toBe(
       privileged.findIndex((command) => command.endsWith(' update')) - 1
@@ -562,8 +575,20 @@ describe('apt-install composite action', () => {
     expect(result.status).toBe(100);
     expect(lines('download')).toHaveLength(3);
     for (const output of [healthy.result, result])
-      expect(output.stdout + output.stderr).not.toContain(noEntries);
+      expect(output.stdout + output.stderr).not.toMatch(/has no apt source entries|::warning::/);
     expect(lines('sudo').filter((command) => command.startsWith('tee '))).toEqual([]);
+  });
+
+  it('repairs empty sources when their size and time cannot be read', () => {
+    const { result, lines } = run('', '0', {
+      sources: () => '',
+      repairedSources: canonicalSources('resolute'),
+      statFailure: '13',
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).not.toContain(' bytes, modified ');
+    expect(result.stdout).toContain('\n::warning::apt-install: ');
+    expect(lines('apt')).toEqual([update, download, unpack]);
   });
 
   it('still fails for a missing package after repairing empty sources', () => {

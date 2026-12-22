@@ -47,6 +47,8 @@ runs:
           done < "$APT_SOURCES"
           if [ -z "$has_entry" ]; then
             state="$APT_SOURCES has no apt source entries (empty or only comments)"
+            # Size and time help to find what left the file without entries.
+            stat -L -c 'apt-install: %n: %s bytes, modified %y' "$APT_SOURCES" || true
             release=$(. "$OS_RELEASE" && printf '%s:%s' "${ID:-}" "${VERSION_CODENAME:-}") || release=
             if [ -L "$APT_SOURCES" ]; then
               printf 'apt-install: %s and is a symlink; not repaired.\n' "$state" >&2
@@ -62,7 +64,7 @@ runs:
               https://archive.ubuntu.com/ubuntu/ "$suite $suite-updates $suite-backports" \
               https://security.ubuntu.com/ubuntu/ "$suite-security" |
               sudo tee "$APT_SOURCES" > /dev/null
-            printf 'apt-install: %s; wrote the Ubuntu %s archive and security sources.\n' "$state" "$suite"
+            printf '::warning::apt-install: %s; rewrote it with the Ubuntu %s archive and security sources.\n' "$state" "$suite"
           fi
         fi
         retry="$GITHUB_WORKSPACE/scripts/retry-command.sh"

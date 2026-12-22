@@ -169,7 +169,8 @@ downloaded files (`--no-download`) in two 240 s attempts; before the second, it 
 timeout of either network phase, only Azure is removed from the verified runner-image
 mirror list for remaining attempts; unexpected layouts are logged and unchanged.
 Before the first attempt, an `ubuntu.sources` file without entries is rewritten with
-the signed archive and security sources for the running Ubuntu release (x64 only); a
+the signed archive and security sources for the running Ubuntu release (x64 only),
+after its size and modification time are logged, and a `::warning::` names it. A
 symlink, another architecture or an unknown release fails at once and names the file.
 Go test and native process shards use the [archive cache](../../../../.github/actions/apt-install/cached/action.yml)
 for `tmux zsh`. Only standalone Go shard `ordinary-cli-0` on a main push seeds the
