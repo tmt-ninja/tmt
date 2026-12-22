@@ -56,7 +56,29 @@ func scheduleReplyNoticeBatch(ctx context.Context, root home.Root, batches ports
 }
 
 func (app application) runNoticeWorker(ctx context.Context, root home.Root, inv invocation, stdout, stderr io.Writer) int {
-	return app.runNoticeWorkerWith(ctx, root, inv, stdout, stderr, process.EnterDetachedSession, discardNoticeLog)
+	// The command that started this worker may have stopped reading.
+	process.SurviveClosedOutput()
+	starting := boundNoticeStart(stdout, func() {
+		_ = warn(stderr, flavor.Binary+": notice worker did not start in time; inspect the retained request.")
+		os.Exit(1)
+	})
+	return app.runNoticeWorkerWith(ctx, root, inv, starting, stderr, process.EnterDetachedSession, discardNoticeLog)
+}
+
+// noticeStart is the worker's stdout. Its only write is the acknowledgment,
+// which ends the start limit.
+type noticeStart struct {
+	io.Writer
+	limit *time.Timer
+}
+
+func boundNoticeStart(stdout io.Writer, expired func()) noticeStart {
+	return noticeStart{stdout, time.AfterFunc(noticeWorkerStartLimit, expired)}
+}
+
+func (s noticeStart) Write(p []byte) (int, error) {
+	s.limit.Stop()
+	return s.Writer.Write(p)
 }
 
 func (app application) runNoticeWorkerWith(ctx context.Context, root home.Root, inv invocation, stdout, stderr io.Writer,
@@ -132,9 +154,7 @@ func (app application) runRequestObserver(ctx context.Context, root home.Root, i
 	if _, err := fmt.Fprintf(stderr, "observer_pid=%d\n", os.Getpid()); err != nil {
 		return err
 	}
-	if err := acknowledgeNoticeWorker(stdout); err != nil {
-		return err
-	}
+	acknowledgeNoticeWorker(stdout)
 	for ctx.Err() == nil {
 		current, err := notices.ReadNotification(ctx, id)
 		if err != nil || current == nil {
@@ -158,9 +178,10 @@ func (app application) runRequestObserver(ctx context.Context, root home.Root, i
 	return ctx.Err()
 }
 
-func acknowledgeNoticeWorker(stdout io.Writer) error {
-	_, err := stdout.Write([]byte{noticeWorkerReady})
-	return err
+// acknowledgeNoticeWorker tells the starting command, if it still reads, that
+// the worker is ready. The work does not depend on it.
+func acknowledgeNoticeWorker(stdout io.Writer) {
+	_, _ = stdout.Write([]byte{noticeWorkerReady})
 }
 
 func noticeDeadline(dueMs, maxMs uint64) time.Time {
@@ -177,7 +198,8 @@ func (app application) runReplyNoticeBatch(ctx context.Context, root home.Root, 
 		return err
 	}
 	if batch == nil || !batch.Pending {
-		return acknowledgeNoticeWorker(stdout)
+		acknowledgeNoticeWorker(stdout)
+		return nil
 	}
 	owner := ownNoticeProcess(ctx)
 	if owner == nil {
@@ -189,15 +211,17 @@ func (app application) runReplyNoticeBatch(ctx context.Context, root home.Root, 
 			return err
 		}
 		if !gone {
-			return acknowledgeNoticeWorker(stdout)
+			acknowledgeNoticeWorker(stdout)
+			return nil
 		}
 	}
 	claimed, err := batches.ClaimReplyNoticeWorker(ctx, *batch, *owner)
 	if err != nil {
 		return err
 	}
-	if err := acknowledgeNoticeWorker(stdout); err != nil || !claimed {
-		return err
+	acknowledgeNoticeWorker(stdout)
+	if !claimed {
+		return nil
 	}
 	return app.awaitReplyNoticeBatch(ctx, root, batches, *batch, *owner)
 }
