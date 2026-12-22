@@ -1,3 +1,6 @@
+/* First, so that this page's own rules win. The bundler does not keep the order of two sheets. */
+@import "./shell.css";
+
 .thing {
   cursor: pointer;
 }

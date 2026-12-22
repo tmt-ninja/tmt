@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 // Turn the Lottie subset we draw in into tmt-animate data.
-// usage: compile.mjs core.json out.json rest=282-432 action=42-282 [poses.json]
+// usage: compile.mjs core.json out.json rest=282-432 action=42-282 [tol=0.32] [poses.json]
 // Paths are placed on the page, sampled at every frame, and kept only at the frames
-// that a smooth curve cannot guess to within TOL units.
+// that a smooth curve cannot guess to within `tol` units, 0.12 unless given, and at every
+// frame where a clip starts or ends.
 import { readFileSync, writeFileSync } from "node:fs";
 
-const TOL = 0.12;
+const TOL = Number(process.argv.find((word) => word.startsWith("tol="))?.slice(4) ?? 0.12);
 const read = (file) => JSON.parse(readFileSync(file, "utf8"));
 const first = (v) => (Array.isArray(v) ? v[0] : v);
 const worstOf = (a, b) => a.reduce((most, n, j) => Math.max(most, Math.abs(n - b[j])), 0);
@@ -72,7 +73,7 @@ let miss = 0;
 function keep(exact) {
   const rows = exact.map((row) => row.map(tenth));
   if (exact.every((row) => worstOf(row, exact[0]) < 0.05)) return [0];
-  let at = [0, rows.length - 1];
+  let at = [...new Set(Object.values(clips).flat())].sort((a, b) => a - b);
   for (;;) {
     const add = [];
     let most = 0;
@@ -107,7 +108,7 @@ const hex = ({ k }) =>
 const [src, dst, ...rest] = process.argv.slice(2);
 const clips = Object.fromEntries(
   rest
-    .filter((a) => a.includes("="))
+    .filter((a) => a.includes("=") && !a.startsWith("tol="))
     .map((a) => [a.split("=")[0], a.split("=")[1].split("-").map(Number)]),
 );
 const poses = rest.filter((a) => a.endsWith(".json")).map(read)[0] || {};

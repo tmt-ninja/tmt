@@ -1,3 +1,6 @@
+/* First, so that this page's own rules win. The bundler does not keep the order of two sheets. */
+@import "./shell.css";
+
 .steps td:first-child {
   width: 3em;
 }
@@ -671,7 +674,7 @@ article:where(.report) > .hero {
 }
 :where(.report) .bar {
   display: grid;
-  grid-template-columns: minmax(82px, 30%) 1fr auto;
+  grid-template-columns: minmax(82px, 30%) 1fr minmax(64px, auto);
   gap: 10px;
   align-items: center;
   margin-block: 14px;

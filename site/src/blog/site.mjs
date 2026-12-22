@@ -1,3 +1,4 @@
+import { existsSync, readFileSync } from "node:fs";
 import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { metadata, validateApproval, validateStoredArticle, withEditorial } from "./content.mjs";
@@ -178,6 +179,13 @@ export function layout({
   const x = site.xHandle ? `<a href="https://x.com/${e(site.xHandle)}">X</a>` : "";
   const github = published.github ? `<a href="${e(location.repository)}">GitHub</a>` : "";
   const home = kind === "team";
+  const filmFile = new URL(`./motion/data/stories/${slug}.json`, import.meta.url);
+  // The film travels in its page: inert text, so it needs no request, loader or inline script.
+  const film =
+    slug && existsSync(filmFile)
+      ? e(JSON.stringify(JSON.parse(readFileSync(filmFile, "utf8"))))
+      : "";
+  const motion = film ? "post" : ["team", "journal"].includes(kind) ? kind : "";
   const mark = home
     ? `<a class="mark" href="${e(location.siteBase)}">${wordmark}</a>`
     : `<a class="mark" href="${e(languageIndex)}">${wordmark}Journal</a>`;
@@ -185,7 +193,7 @@ export function layout({
     ? `<a href="${e(location.base)}">Journal</a>`
     : `<a href="${e(languageIndex)}#list">Stories</a><a href="${e(location.siteBase)}">The team</a>`;
   const header = `<header lang="en">${mark}<nav aria-label="Main">${nav}${github}${home ? x : ""}</nav></header>`;
-  const footer = `<footer lang="en"><span>Something to ask? <a href="mailto:tofu@tmt.ninja">tofu@tmt.ninja</a></span><nav aria-label="Footer">${home ? '<button class="quiet" id="pause" type="button" hidden></button>' : ""}${github}${x}<a href="${e(languageIndex)}feed.xml">RSS</a></nav></footer>`;
+  const footer = `<footer lang="en"><span>Something to ask? <a href="mailto:tofu@tmt.ninja">tofu@tmt.ninja</a></span><nav aria-label="Footer">${home || film ? '<button class="quiet" id="pause" type="button" hidden></button>' : ""}${github}${x}<a href="${e(languageIndex)}feed.xml">RSS</a></nav></footer>`;
   const alternateLinks = alternates
     .map(
       ({ language, path }) =>
@@ -231,9 +239,8 @@ ${demo ? '<meta name="robots" content="noindex,nofollow">' : `${fallback ? '<met
 <link vite-ignore rel="alternate" type="application/rss+xml" title="${e(site.title)}" href="${e(languageIndex)}feed.xml">
 <link vite-ignore rel="icon" href="${e(location.base)}favicon.png" type="image/png">
 <link vite-ignore rel="apple-touch-icon" href="${e(location.base)}favicon.png">
-<link rel="stylesheet" href="/src/blog/shell.css">
 <link rel="stylesheet" href="/src/blog/${kind === "topic" ? "journal" : kind}.css">
-${kind === "team" || kind === "journal" ? `<script type="module" src="/src/blog/motion/${kind}.js"></script>` : ""}
+${film ? `<template id="film">${film}</template>` : ""}${motion ? `<script type="module" src="/src/blog/motion/${motion}.js"></script>` : ""}
 </head><body>
 <a class="skip" lang="en" href="#main">Skip to content</a>
 ${header}

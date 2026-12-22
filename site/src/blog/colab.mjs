@@ -50,7 +50,9 @@ export async function draft({ root, sourcePath, meta, call = tmt }) {
     await Promise.all(
       ["shell", "post"].map((name) => readFile(join(root, `src/blog/${name}.css`), "utf8")),
     )
-  ).join("\n");
+  )
+    .join("\n")
+    .replace('@import "./shell.css";', "");
   const e = escapeHtml;
   // The same rule as postBody: a story that draws its own opening gets no second title.
   const opening = article.includes("<h1")

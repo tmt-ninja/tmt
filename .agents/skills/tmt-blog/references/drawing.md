@@ -96,15 +96,25 @@ the build; never type them into a drawing.
 
 Our player, `site/src/blog/motion/tmt-animate.js`, plays outline shapes that change form.
 
-- One action per cat, from its own work, and a long rest between two. Things that move at the same
-  time all the time look like a machine.
+- In the house every cat keeps working, each at its own pace. Give neighbours different lengths and
+  start them apart: things that move in step look like a machine. In a story the opening breathes, acts
+  once when it comes into view and again when it is selected.
 - Draw whole outlines at each key moment. Turning cut-out limbs on pins shows the joints.
 - Every action starts and ends in the resting pose, and the resting pose must be a real one: weight on
   the floor, no limb in the air.
 - Lead with the head, let the body follow, and let cloth, ears and tail arrive last.
 - Keep the point count of a shape the same through its whole film. Export Lottie, then
-  `node compile.mjs animation.json out.json rest=a-b action=c-d poses.json`.
-- Look at single frames: start, contact, furthest point, settle. A page stays readable, and every
+  `node compile.mjs animation.json out.json rest=a-b action=c-d poses.json`. Add `tol=0.32` for a long
+  loop: it keeps fewer frames, and the difference does not show at page size.
+- A story's film is `motion/data/stories/<slug>.json`. The build puts it in that page and adds the pause
+  control. The still drawing must equal the film's first frame, or the picture jumps on load.
+- Write one sentence per film that says what the cat does and why. If a stranger cannot tell it from
+  the pictures, change the action. Nothing undoes itself: printed paper does not go back into the machine.
+- Count the limbs in every picture: a sitting cat with one paw up shows at most three more. Look at
+  single frames at three times the size: start, contact, furthest point, settle. Search for gaps between
+  parts, steps in an outline, lines that leave the body and paws that miss what they hold. The person who
+  drew it and a second person each check on their own; they find different faults.
+- A page stays readable, and every
   control still works, with the pictures paused, with reduced motion and without scripts.
 
 ## Access and phones
