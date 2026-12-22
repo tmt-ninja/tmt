@@ -17,6 +17,7 @@ import {
   type Registration,
 } from '../src/registration.js';
 import { Live, sameDescriptors } from '../src/live.js';
+import { PageChannel } from '../src/page-channel.js';
 import { SourceDraft } from '../src/use-page-editor.js';
 import { ResumeRejected, SYNC_DISCONNECTED } from '../src/connection-state.js';
 import type { Connection, RetainedFold } from '../src/connection.js';
@@ -370,6 +371,46 @@ it('successful catchup resets reconnect failures across the page lifetime', asyn
     expect(failed).not.toHaveBeenCalled();
   } finally {
     live.close();
+  }
+});
+
+it('a save that ends after the page was opened again ends in the order of the page now (#8592)', async () => {
+  connections.length = 0;
+  const texts = new PageChannel();
+  vi.spyOn(texts, 'page', 'get').mockReturnValue({ html: '', meta: {}, blocks: {} } as never);
+  let stored = () => {};
+  vi.spyOn(texts, 'change').mockReturnValue(new Promise((resolve) => (stored = resolve)));
+  const open = (before: Pick<Live, 'texts'>) =>
+    new Live(
+      new URL('https://example.test/colab/'),
+      { space: 'space', owner: new Uint8Array(32), pageIds: [], pages: [] } as unknown as Bootstrap,
+      { deviceId: 'device' } as Registration,
+      {
+        pageId: '10000000-0000-4000-8000-000000000001',
+        epoch: '1',
+        sharing: 'private',
+      } as PageInfo,
+      undefined,
+      null,
+      undefined,
+      before,
+    );
+  const first = open({ texts });
+  let second: Live | undefined;
+  try {
+    await first.snapshot();
+    const saving = first.blocks([]);
+    second = open(first);
+    await second.snapshot();
+    first.close();
+    connections.at(-1)!.publish({ source: 'verified', title: 'Page' });
+    const shown = second.seq;
+    stored();
+    // An older order says that the page already shows the save, before a view of it came.
+    expect((await saving).seq).toBe(shown);
+  } finally {
+    first.close();
+    second?.close();
   }
 });
 

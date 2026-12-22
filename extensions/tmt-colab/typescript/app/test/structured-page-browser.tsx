@@ -584,6 +584,8 @@ declare global {
     opened: { href: string; newTab: boolean }[];
     /** Hold the serve's commits (true) or let the held ones through (false). */
     holdServe(hold: boolean): void;
+    /** Waits until everything typed is saved, as the page does before it offers drafts or exports. */
+    settleEdits(): Promise<void>;
     /** How many commits the serve holds now. */
     heldCommits(): number;
     /** The page's view of each commit reaches the editor this many ms after the commit settles
@@ -1402,6 +1404,7 @@ export function mount(
       hoverMention,
       topicAsk,
       answerTopic,
+      settle,
     } = useBlockEditing(
       view.records,
       sendStale,
@@ -1422,6 +1425,7 @@ export function mount(
       undefined,
       options.earlier,
     );
+    window.settleEdits = settle;
     return (
       <section ref={subscribe}>
         <StructuredPage

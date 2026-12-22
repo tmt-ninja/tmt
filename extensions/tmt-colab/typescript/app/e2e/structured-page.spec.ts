@@ -2340,6 +2340,44 @@ test('Enter as the page comes back waits for the save on its way, and splits aft
   await expect(blocks.nth(2)).toHaveText(' the stack.');
 });
 
+test('Enter while the page waits for every save goes on before the next save (#8592)', async ({
+  page,
+}) => {
+  const host = await mountFixture(page);
+  await host.locator('[data-block-id="p"]').click();
+  await page.keyboard.press(textEnd);
+  await page.evaluate(() => window.holdServe(true));
+  await page.keyboard.type(' Now');
+  await expect.poll(() => page.evaluate(() => window.heldCommits())).toBe(1);
+  // The page waits here too, and sends what is typed meanwhile as soon as a save ends.
+  await page.evaluate(() => void window.settleEdits());
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('T');
+  await page.evaluate(() => window.holdServe(false));
+  const blocks = host.locator('[data-block-id]');
+  await expect(blocks).toHaveCount(5);
+  const next = await blocks.nth(2).getAttribute('data-block-id');
+  await expect.poll(() => page.evaluate((id) => window.serveText(id!), next)).toBe('T');
+  await expect.poll(() => page.evaluate(() => window.serveText('p'))).toBe('Ship the stack. Now');
+});
+
+test('bold while the page waits for every save is kept (#8592)', async ({ page }) => {
+  const host = await mountFixture(page);
+  const block = host.locator('[data-block-id="p"]');
+  await block.click();
+  await page.keyboard.press(textEnd);
+  await page.evaluate(() => window.holdServe(true));
+  await page.keyboard.type(' Now');
+  await expect.poll(() => page.evaluate(() => window.heldCommits())).toBe(1);
+  await page.evaluate(() => void window.settleEdits());
+  await page.keyboard.type('T');
+  for (let n = 0; n < 4; n++) await page.keyboard.press('Shift+ArrowLeft');
+  await page.keyboard.press('ControlOrMeta+b');
+  await page.evaluate(() => window.holdServe(false));
+  await expect.poll(() => page.evaluate(() => window.serveText('p'))).toBe('Ship the stack. NowT');
+  await expect(block.locator('strong, b, [style*="bold"], [class*="bold"]')).toHaveText('NowT');
+});
+
 test('after Enter the next block has the focus before another key can come (#8368)', async ({
   page,
 }) => {

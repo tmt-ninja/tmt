@@ -551,6 +551,8 @@ IDs are never reused. A removed case leaves a gap.
      Start the serve again.
   3. Recover a draft whose first words already reached the page. Choose Keep and continue
      once and reload. Check the stored paragraph, including the last space.
+  4. Type on without a pause, with Enter after every few words, while `tmt colab serve` stops, starts
+     again and for some seconds after. Compare the stored page with what was typed.
 - **Expected:** The saved words appear once. Every letter stays on the page after reload. Enter while
   the page reconnects is refused at once with a notice, and the caret stays where the person types.
   The reconnecting message tells people that their typing is kept, including on a phone.

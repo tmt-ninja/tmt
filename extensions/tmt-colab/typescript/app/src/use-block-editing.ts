@@ -956,6 +956,9 @@ export function useBlockEditing(
       flush();
       last = lastBatch.current;
       await last;
+      // With more typed meanwhile, a gesture that waited for the same save goes on first: a flush
+      // before it would send typing that the gesture then takes for unsent (#8592).
+      if (sync.current?.pending) await new Promise((resolve) => setTimeout(resolve));
     } while (sync.current?.pending || lastBatch.current !== last);
   }, [flush]);
   const show = useCallback(
