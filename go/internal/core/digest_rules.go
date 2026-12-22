@@ -26,6 +26,8 @@ type DigestRuleTrigger struct {
 	Pattern string `json:"pattern,omitzero" toml:"pattern"`
 }
 
+// DigestRuleCheck is always none. The other kinds and fields only read rules
+// that an earlier version stored.
 type DigestRuleCheck struct {
 	Kind      string   `json:"kind,omitzero" toml:"kind"`
 	Body      string   `json:"body,omitzero" toml:"body"`
@@ -74,14 +76,12 @@ type DigestRuleInput struct {
 }
 
 type DigestRuleEvent struct {
-	Id         string `json:"id,omitzero" toml:"id"`
-	Kind       string `json:"kind,omitzero" toml:"kind"`
-	Tool       string `json:"tool,omitzero" toml:"tool"`
-	Command    string `json:"command,omitzero" toml:"command"`
-	Count      uint64 `json:"count,omitzero" toml:"count"`
-	Match      *bool  `json:"match,omitzero" toml:"match"`
-	CheckError bool   `json:"checkError,omitzero" toml:"checkError"`
-	Action     string `json:"action,omitzero" toml:"action"`
+	Id      string `json:"id,omitzero" toml:"id"`
+	Kind    string `json:"kind,omitzero" toml:"kind"`
+	Tool    string `json:"tool,omitzero" toml:"tool"`
+	Command string `json:"command,omitzero" toml:"command"`
+	Count   uint64 `json:"count,omitzero" toml:"count"`
+	Action  string `json:"action,omitzero" toml:"action"`
 }
 
 func (r DigestRule) Applies(id IdentityID) bool {
@@ -116,38 +116,11 @@ func (r *DigestRule) Normalize() bool {
 	if c.Kind == "" {
 		c.Kind = "none"
 	}
-	if c.Kind == "natural-language" {
-		c.Kind = "nl"
-	}
 	if r.Enabled == nil {
-		on := c.Kind != "nl"
-		r.Enabled = &on
+		r.Enabled = new(true)
 	}
-	if c.Kind != "nl" && (c.Model != "" || len(c.Fields) != 0) {
+	if c.Kind != "none" || c.Body != "" || c.Model != "" || len(c.Fields) != 0 || c.TimeoutMs != 0 {
 		return false
-	}
-	if c.Kind == "none" {
-		if c.Body != "" || c.TimeoutMs != 0 {
-			return false
-		}
-	} else {
-		if c.Kind != "script" && c.Kind != "nl" || strings.TrimSpace(c.Body) == "" || len(c.Body) > 4096 || strings.ContainsRune(c.Body, 0) {
-			return false
-		}
-		if c.TimeoutMs == 0 {
-			c.TimeoutMs = 5000
-		}
-		if c.TimeoutMs < 1 || c.TimeoutMs > 60000 {
-			return false
-		}
-		if c.Kind == "nl" && strings.TrimSpace(c.Model) == "" {
-			return false
-		}
-		for _, f := range c.Fields {
-			if !slices.Contains([]string{"kind", "issueRevision", "lastSeenRevision"}, f) {
-				return false
-			}
-		}
 	}
 	if t.Kind == "hook" {
 		if t.Event == "" {
@@ -171,7 +144,7 @@ func (r *DigestRule) Normalize() bool {
 		return false
 	}
 	if t.Kind == "discipline" && t.Mode == "compact" {
-		return t.N == 0 && t.Cron == "" && t.Zone == "" && c.Kind == "none" && r.Mode == "enforce"
+		return t.N == 0 && t.Cron == "" && t.Zone == "" && r.Mode == "enforce"
 	}
 	if t.Kind == "discipline" && t.Mode == "passive" {
 		if t.N == 0 {
@@ -185,9 +158,25 @@ func (r *DigestRule) Normalize() bool {
 	return t.Scheduled() && t.N == 0 && len(strings.Fields(t.Cron)) == 5
 }
 
-// Retired reports a stored rule of the removed shell matcher. It stays
-// readable and deletable, but never matches and cannot be saved again.
-func (r DigestRule) Retired() bool { return r.Trigger.Matcher != "" }
+// Checked reports a stored rule with one of the removed check kinds. A check
+// job does that work now.
+func (r DigestRule) Checked() bool { return r.Check.Kind != "" && r.Check.Kind != "none" }
+
+// Retired reports a stored rule of the removed shell matcher or a removed check
+// kind. It stays readable and deletable, but never matches or sends and cannot
+// be saved again.
+func (r DigestRule) Retired() bool { return r.Trigger.Matcher != "" || r.Checked() }
+
+// Withheld is why a due timer rule sends nothing, or "" when it sends.
+func (r DigestRule) Withheld() string {
+	switch {
+	case r.Retired():
+		return "inactive"
+	case r.Mode != "enforce":
+		return "observe"
+	}
+	return ""
+}
 
 func (t DigestRuleTrigger) Scheduled() bool {
 	return t.Kind == "timer" && t.Mode == "" || t.Kind == "discipline" && t.Mode == "active"
@@ -195,14 +184,11 @@ func (t DigestRuleTrigger) Scheduled() bool {
 
 func (r DigestRule) Matches(e DigestRuleEvent) bool {
 	t := r.Trigger
-	if e.Kind != t.Kind || t.Mode == "compact" {
+	// A rule of the removed matcher has no pattern, which would match every call.
+	if e.Kind != t.Kind || t.Mode == "compact" || r.Retired() {
 		return false
 	}
 	if t.Kind == "hook" {
-		// A retired rule has no pattern, which would otherwise match every call.
-		if r.Retired() {
-			return false
-		}
 		ok, err := regexp.MatchString(t.Pattern, e.Command)
 		return err == nil && ok && (t.Tool == "" || t.Tool == e.Tool) && (t.Pattern == "" || e.Command != "")
 	}

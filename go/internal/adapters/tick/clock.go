@@ -59,7 +59,7 @@ type clockWork struct {
 	digestInstalled    bool
 	workspaceCapture   bool
 	cleanupUnconfirmed func(error) bool
-	timerPass          func(context.Context, uint64, ports.Process, func() bool) error
+	timerPass          func(context.Context, uint64, func() bool) error
 	checkPass          func(ctx context.Context, now uint64, remaining func() time.Duration) (CheckPassReport, error)
 	jobPass            func(context.Context, *Window, ports.Process, uint64, func() bool) (JobPassReport, error)
 }
@@ -165,7 +165,7 @@ func (c clockWork) minute(parent context.Context, window *Window, start clockRea
 		timerCtx, stop := context.WithTimeout(ctx, end-c.time.now().elapsed)
 		go func() {
 			defer stop()
-			timers <- c.timerPass(timerCtx, start.wallMs, runner, within)
+			timers <- c.timerPass(timerCtx, start.wallMs, within)
 		}()
 	}
 	// A slow check must not delay messages, so checks have their own lane.

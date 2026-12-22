@@ -6,18 +6,16 @@ import (
 	"path/filepath"
 	"strconv"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/digest"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/digest/settings"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/digesthistory"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
-	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
 type TimerSend func(context.Context, *storage.Storage, storage.DigestTimer) (core.DispatchAcceptance, error)
 
-func runTimers(ctx context.Context, root home.Root, store *storage.Storage, now uint64, runner ports.Process, within func() bool, verify func() error, send TimerSend) (err error) {
+func runTimers(ctx context.Context, root home.Root, store *storage.Storage, now uint64, within func() bool, verify func() error, send TimerSend) (err error) {
 	timers, err := store.DigestTimers(ctx, now)
 	if err != nil || len(timers) == 0 {
 		return err
@@ -45,7 +43,7 @@ func runTimers(ctx context.Context, root home.Root, store *storage.Storage, now 
 		}
 		result := core.TimerResult{RuleID: timer.ID, TriggerID: strconv.FormatUint(minute, 10), Check: timer.Rule.Check.Kind}
 		err = history.RunTimer(ctx, string(timer.Seat), string(timer.Team), minute, result, func() (core.TimerResult, error) {
-			result.Reason = digest.CheckTimer(ctx, timer.Rule, runner, nil)
+			result.Reason = timer.Rule.Withheld()
 			if result.Reason != "" {
 				return result, nil
 			}

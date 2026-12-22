@@ -119,7 +119,7 @@ func TestARunningCheckDelaysNothingElse(t *testing.T) {
 			others.Done()
 			return ports.Bounded{}, nil
 		}),
-		timerPass: func(context.Context, uint64, ports.Process, func() bool) error { others.Done(); return nil },
+		timerPass: func(context.Context, uint64, func() bool) error { others.Done(); return nil },
 		jobPass: func(context.Context, *Window, ports.Process, uint64, func() bool) (JobPassReport, error) {
 			jobs.Do(others.Done)
 			return JobPassReport{Accepted: 1, Complete: true}, nil
@@ -154,7 +154,7 @@ func TestFiniteClockAdmitsOneMinuteAndJoinsBothComponents(t *testing.T) {
 	run := clockWork{
 		time: clock, lease: lease, leaseToken: "lease", executable: "/fixture/tmt", env: []string{"TMT_HOME=/private/tmt"},
 		digestInstalled: true, workspaceCapture: true, cleanupUnconfirmed: func(error) bool { return false },
-		timerPass: func(_ context.Context, now uint64, _ ports.Process, _ func() bool) error {
+		timerPass: func(_ context.Context, now uint64, _ func() bool) error {
 			timers <- now
 			return nil
 		},

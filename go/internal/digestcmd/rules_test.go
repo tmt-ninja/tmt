@@ -13,7 +13,7 @@ func TestTimerSimulationReadsOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, trigger := range []string{`{"kind":"timer"}`, `{"kind":"discipline","mode":"active"}`} {
-		for _, tc := range []struct{ kind, mode, want string }{{"none", "enforce", "would_send"}, {"none", "observe", "observe"}, {"script", "enforce", "script_unapproved"}} {
+		for _, tc := range []struct{ kind, mode, want string }{{"none", "enforce", "would_send"}, {"none", "observe", "observe"}, {"script", "enforce", "inactive"}, {"nl", "enforce", "inactive"}} {
 			calls := 0
 			client := coreClient{run: func(r invoke.Request, _ func() bool) (*invoke.Output, *invoke.Error) {
 				calls++

@@ -71,8 +71,8 @@ func runClock(ctx context.Context, root home.Root, options RunOptions, clock clo
 		time: clock, lease: lease, leaseToken: lease.holder.Token, executable: options.Executable,
 		env: env, runner: runner, digestInstalled: digest != "", workspaceCapture: options.WorkspaceCapture,
 		cleanupUnconfirmed: cleanupUnconfirmed,
-		timerPass: func(ctx context.Context, now uint64, runner ports.Process, within func() bool) error {
-			return runTimers(ctx, root, store, now, runner, within, timerLease.Verify, options.SendTimer)
+		timerPass: func(ctx context.Context, now uint64, within func() bool) error {
+			return runTimers(ctx, root, store, now, within, timerLease.Verify, options.SendTimer)
 		},
 		jobPass: func(ctx context.Context, window *Window, runner ports.Process, now uint64, within func() bool) (JobPassReport, error) {
 			bound := jobs
