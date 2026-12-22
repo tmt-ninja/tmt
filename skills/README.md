@@ -129,5 +129,5 @@ tmt learn --skill
 tmt install claude --json   # A correct existing link reports changed: false
 ```
 
-Use [Working](https://pj-tmt.github.io/tmt/working) for the first live exchange,
-recovery and roles, and [Settings](https://pj-tmt.github.io/tmt/working/settings) for configuration.
+Use [Working](https://tmt.ninja/working) for the first live exchange,
+recovery and roles, and [Settings](https://tmt.ninja/working/settings) for configuration.

@@ -4,8 +4,8 @@ This archive holds one TMT product: the `tmt` CLI or an independently installed 
 checkout. Keep the included `LICENSE` and `THIRD-PARTY-NOTICES.txt` with any copy
 you redistribute.
 
-The README at <https://github.com/pj-tmt/tmt> has the current one-line installer.
-The handbook at <https://pj-tmt.github.io/tmt/> is the full user guide.
+The README at <https://github.com/tmt-ninja/tmt> has the current one-line installer.
+The handbook at <https://tmt.ninja/> is the full user guide.
 
 ## Check the download
 
@@ -14,8 +14,8 @@ A checksum detects corruption, not a compromised download origin. For a publishe
 release, GitHub CLI can verify the release attestation and a downloaded file:
 
 ```sh
-gh release verify <tag> --repo pj-tmt/tmt
-gh release verify-asset <tag> <downloaded-file> --repo pj-tmt/tmt
+gh release verify <tag> --repo tmt-ninja/tmt
+gh release verify-asset <tag> <downloaded-file> --repo tmt-ninja/tmt
 ```
 
 ## Try the CLI without installing it

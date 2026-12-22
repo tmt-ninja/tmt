@@ -1,7 +1,7 @@
 {
   "name": "tmt",
   "owner": {
-    "name": "pj-tmt"
+    "name": "tmt-ninja"
   },
   "description": "Claude Code plugins for tmt",
   "plugins": [

@@ -786,7 +786,7 @@ Claude's own plugin system; tmt never writes Claude settings or plugin state and
 settings, preserving user plugin arguments and settings files). Its source is
 `drivers/claude/plugins/tmt-picker/`, published by the marketplace `tmt` at the
 repository root (`.claude-plugin/marketplace.json`); install with
-`claude plugin marketplace add pj-tmt/tmt && claude plugin install tmt-picker@tmt`.
+`claude plugin marketplace add tmt-ninja/tmt && claude plugin install tmt-picker@tmt`.
 Bump the plugin's `version` when the picker changes: Claude caches by version.
 A completed unpinned `tmt upgrade` and a `tmt install` that published into
 Claude's skills root print one hint with that command, and add it to the

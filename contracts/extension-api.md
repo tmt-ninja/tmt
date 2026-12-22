@@ -2166,14 +2166,14 @@ paste, but this does not make every legacy unknown runtime fail closed.
 
 A positive public readiness fence and the strict no-input criteria for bare
 shells, person-typing and unknown approval dialogs remain open in
-[#600](https://github.com/pj-tmt/tmt/issues/600), with their real disposable-tmux
+[#600](https://github.com/tmt-ninja/tmt/issues/600), with their real disposable-tmux
 acceptance evidence. Remote's reserved delivery projection is proposed until core
 publishes it and would be advisory, not a dispatch lease. This work does not
 reinstate mandatory hold: the remote channel's newer direct-by-default grants and
-opt-in hold govern [#1055](https://github.com/pj-tmt/tmt/issues/1055), which owns the
+opt-in hold govern [#1055](https://github.com/tmt-ninja/tmt/issues/1055), which owns the
 remote operation implementation and integration tests. Remote application
 operations currently remain deny-all; pairing or presence alone does not enable
-them. The retargeted channel API work in [#597](https://github.com/pj-tmt/tmt/issues/597)
+them. The retargeted channel API work in [#597](https://github.com/tmt-ninja/tmt/issues/597)
 does not supply a readiness fence. A busy native channel's valid queue acceptance
 is not itself an unsafe-input refusal.
 

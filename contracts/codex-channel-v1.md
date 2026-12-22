@@ -493,7 +493,7 @@ hash preservation were independently checked. Retained native events are selecte
 evidence, not a complete stream. No product-router claim is inferred from this
 provider proof.
 
-The accepted [0.160.0 proof](https://github.com/pj-tmt/tmt/issues/1043#issuecomment-5953191549)
+The accepted [0.160.0 proof](https://github.com/tmt-ninja/tmt/issues/1043#issuecomment-5953191549)
 qualifies foreground attachment to the owned thread during an active-turn
 barrier, idle/busy queue request/caller/input correlation, native processing and
 a nonce-correlated durable TMT reply. It used isolated HOME/CODEX_HOME, guarded
@@ -519,7 +519,7 @@ fixture-owned app-server, asserts remembered session/model and preserved
 foreground incarnation, and verifies queued delivery without paste plus owned
 app-server cleanup. It uses no SQL preference seeding or provider credentials.
 
-The [#1198 fresh-bootstrap evidence](https://github.com/pj-tmt/tmt/issues/1198#issuecomment-5965074559)
+The [#1198 fresh-bootstrap evidence](https://github.com/tmt-ninja/tmt/issues/1198#issuecomment-5965074559)
 qualifies the one-time binding gate on 0.159.2, 0.159.3 and 0.160.0. The older
 build runs also captured native Stop/TUI completion and auxiliary title threads.
 This is native provider evidence, separate from TMT's hook-to-Idle product path

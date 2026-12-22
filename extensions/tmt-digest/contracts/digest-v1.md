@@ -656,7 +656,7 @@ status `pricing` object less `origin`, `fetchedAtMs` and the root `asOf`, plus `
   changes nothing. A price change always takes a
   new `version`.
 - **Fetch.** `tmt digest status` makes one anonymous HTTPS GET of
-  `https://raw.githubusercontent.com/pj-tmt/tmt/main/extensions/tmt-digest/pricing/pricing-v2.json`:
+  `https://raw.githubusercontent.com/tmt-ninja/tmt/main/extensions/tmt-digest/pricing/pricing-v2.json`:
   no token, cookie, authorization header, redirect, retry or GitHub API call, and
   only `User-Agent: tmt-digest/<version>` as identification. The Ops board reads
   status when it opens or reloads, so those are the fetch moments; the tick, the

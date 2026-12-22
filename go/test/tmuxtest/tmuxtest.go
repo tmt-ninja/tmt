@@ -2,7 +2,7 @@
 // way Go tests reach tmux (the repository's host tmux safety rule): TMUX and TMUX_PANE are
 // removed, the socket lives in t.TempDir(), it is asserted not to be the host
 // default before any server command, and only this server is ever killed.
-// Owner: tmt-go-lead.
+// Owner: tmt-lead.
 package tmuxtest
 
 import (

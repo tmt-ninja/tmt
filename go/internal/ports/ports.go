@@ -1,6 +1,6 @@
 // Package ports holds the interfaces and value types that cross layers:
 // cli composes use cases over these ports, adapters implement them, and core
-// supplies the domain types they carry. Owner: tmt-go-lead. Members propose
+// supplies the domain types they carry. Owner: tmt-lead. Members propose
 // changes by detached talk; the lead commits them.
 package ports
 

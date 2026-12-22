@@ -298,14 +298,14 @@ the `<tmt-reply>` block right before the closing line. A longer request wakes wi
 An anonymous originator appears as `anonymous`. If no preview is available, that
 segment is omitted. Use the show command for
 the authoritative request text and reply receipt; the full grammar is in
-[the request/response contract](https://github.com/pj-tmt/tmt/blob/main/contracts/request-response-v1.md).
+[the request/response contract](https://github.com/tmt-ninja/tmt/blob/main/contracts/request-response-v1.md).
 A live blocking waiter receives the full response without an extra hint.
 A `--detach` request gets the reply hint only, never a timeout hint. The bounded
 timeout hint sent for a non-detached request to an offline recipient means still
 pending, not failed or cancelled. Both timeout forms also end with
 `· {{binary}} result <id>`, using the same unique short/full rule and printing the ID once.
 The full timeout forms, including a missing preview, are defined in
-[the request/response contract](https://github.com/pj-tmt/tmt/blob/main/contracts/request-response-v1.md).
+[the request/response contract](https://github.com/tmt-ninja/tmt/blob/main/contracts/request-response-v1.md).
 Anonymous requests do not
 push these hints.
 
@@ -577,7 +577,7 @@ combine `--resume` with an explicit command, and never resend a task after a
 failed resume. Codex's opt-in channel resumes the exact selected thread, never
 a fresh substitute. Claude exact resume also creates a fresh channel enrollment
 when selected. `--channel` fails if
-enrollment cannot finish safely before startup. Details: <https://pj-tmt.github.io/tmt/working#tmt-resume>.
+enrollment cannot finish safely before startup. Details: <https://tmt.ninja/working#tmt-resume>.
 
 ### Provider setup
 
@@ -589,7 +589,7 @@ because a conversation lost context. Hooks restore bounded verified identity
 context and remember the session, not permission grants or arbitrary instructions.
 Setup does not approve provider hook trust on the user's behalf.
 
-The [handbook](https://pj-tmt.github.io/tmt/working) owns user instructions.
+The [handbook](https://tmt.ninja/working) owns user instructions.
 
 ### Host driver consent
 
