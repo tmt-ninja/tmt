@@ -15,7 +15,7 @@ const tags = new Set(
 );
 const forbiddenAttributes = /^(?:on|data-(?:tmt|colab)-)/i;
 const attrNames = new Set(
-  "id class title role aria-label aria-labelledby aria-describedby aria-live aria-hidden aria-controls aria-expanded tabindex type value min max step checked disabled selected name for width height alt src href loading rel scope colspan rowspan viewBox d fill stroke stroke-width cx cy r x y x1 x2 y1 y2 points xmlns style data-demo".split(
+  "id class title role aria-label aria-labelledby aria-describedby aria-live aria-hidden aria-controls aria-expanded tabindex type value min max step checked disabled selected name for width height alt src href loading rel scope colspan rowspan viewBox d fill stroke stroke-width cx cy r x y x1 x2 y1 y2 points xmlns style data-demo data-col transform text-anchor font-family font-size font-weight stroke-linecap stroke-linejoin stroke-dasharray".split(
     " ",
   ),
 );

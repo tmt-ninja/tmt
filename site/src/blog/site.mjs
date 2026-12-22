@@ -4,15 +4,10 @@ import { metadata, validateApproval, validateStoredArticle, withEditorial } from
 import { languages, languageInfo, indexPath, postPath } from "./languages.mjs";
 import { tagPath } from "./tags.mjs";
 import { stats } from "./stats.mjs";
-import { siteChrome } from "../shared/site-chrome.mjs";
+import { escapeHtml } from "./escape.mjs";
+import { journalBody, tagLinks, wordmark } from "./journal.mjs";
 
-export const escapeHtml = (value) =>
-  String(value)
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
+export { escapeHtml };
 export const csp =
   "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
 
@@ -110,7 +105,8 @@ export async function readPosts(directory) {
     }
   }
   return posts.sort(
-    (a, b) => b.meta.date.localeCompare(a.meta.date) || a.meta.slug.localeCompare(b.meta.slug),
+    // Story numbers follow this order, so two stories of one day must never swap.
+    (a, b) => b.meta.date.localeCompare(a.meta.date) || b.meta.slug.localeCompare(a.meta.slug),
   );
 }
 
@@ -119,7 +115,7 @@ export function shareMetaTags({
   location,
   title,
   description,
-  canonicalPath = "",
+  pageUrl = location.url,
   shareImage,
   type = "website",
 }) {
@@ -131,7 +127,7 @@ export function shareMetaTags({
     ["og:site_name", site.title],
     ["og:title", title],
     ["og:description", description],
-    ["og:url", location.url + canonicalPath],
+    ["og:url", pageUrl],
     ["og:image", image],
     ["og:image:width", "1200"],
     ["og:image:height", "630"],
@@ -166,6 +162,7 @@ export function layout({
   translated = true,
   slug,
   tag,
+  kind = slug ? "post" : tag ? "topic" : "journal",
 }) {
   const e = escapeHtml;
   const policy = development
@@ -178,26 +175,26 @@ export function layout({
     ["product", "journal", "colab", "github"].some((key) => typeof published[key] !== "boolean")
   )
     throw new Error("Site navigation requires explicit published destination booleans");
-  const chrome = siteChrome({
-    sectionPath: "~/journal",
-    brandHref: languageIndex,
-    markUrl: location.base + "mark.svg",
-    links: [
-      { label: "Product", url: location.siteBase, published: published.product },
-      { label: "Journal", url: languageIndex, published: published.journal },
-      { label: "Colab", url: location.siteBase + "colab/", published: published.colab },
-      { label: "GitHub", url: location.repository, published: published.github, external: true },
-    ],
-    rssUrl: languageIndex + "feed.xml",
-    xHandle: site.xHandle,
-  });
+  const x = site.xHandle ? `<a href="https://x.com/${e(site.xHandle)}">X</a>` : "";
+  const github = published.github ? `<a href="${e(location.repository)}">GitHub</a>` : "";
+  const home = kind === "team";
+  const mark = home
+    ? `<a class="mark" href="${e(location.siteBase)}">${wordmark}</a>`
+    : `<a class="mark" href="${e(languageIndex)}">${wordmark}Journal</a>`;
+  const nav = home
+    ? `<a href="${e(location.base)}">Journal</a>`
+    : `<a href="${e(languageIndex)}#list">Stories</a><a href="${e(location.siteBase)}">The team</a>`;
+  const header = `<header lang="en">${mark}<nav aria-label="Main">${nav}${github}${home ? x : ""}</nav></header>`;
+  const footer = `<footer lang="en"><span>Something to ask? <a href="mailto:tofu@tmt.ninja">tofu@tmt.ninja</a></span><nav aria-label="Footer">${home ? '<button class="quiet" id="pause" type="button" hidden></button>' : ""}${github}${x}<a href="${e(languageIndex)}feed.xml">RSS</a></nav></footer>`;
   const alternateLinks = alternates
     .map(
       ({ language, path }) =>
         `<link rel="alternate" hreflang="${e(languageInfo(language).tag)}" href="${e(location.url + path)}">`,
     )
     .join("");
-  const canonical = `<link rel="canonical" href="${e(location.url + canonicalPath)}">`;
+  const pageUrl =
+    kind === "team" ? location.origin + location.siteBase : location.url + canonicalPath;
+  const canonical = `<link rel="canonical" href="${e(pageUrl)}">`;
   // Link previews (Open Graph, X) need absolute URLs. An article may have its own card in
   // src/blog/share/<slug>.png; every other page uses the site card.
   const share = shareMetaTags({
@@ -205,7 +202,7 @@ export function layout({
     location,
     title: shareTitle,
     description,
-    canonicalPath,
+    pageUrl,
     shareImage,
     type: slug ? "article" : "website",
   });
@@ -234,46 +231,40 @@ ${demo ? '<meta name="robots" content="noindex,nofollow">' : `${fallback ? '<met
 <link vite-ignore rel="alternate" type="application/rss+xml" title="${e(site.title)}" href="${e(languageIndex)}feed.xml">
 <link vite-ignore rel="icon" href="${e(location.base)}favicon.png" type="image/png">
 <link vite-ignore rel="apple-touch-icon" href="${e(location.base)}favicon.png">
-<link rel="stylesheet" href="/src/shared/site-chrome.css">
-<link rel="stylesheet" href="/src/blog/blog.css">
+<link rel="stylesheet" href="/src/blog/shell.css">
+<link rel="stylesheet" href="/src/blog/${kind === "topic" ? "journal" : kind}.css">
+${kind === "team" || kind === "journal" ? `<script type="module" src="/src/blog/motion/${kind}.js"></script>` : ""}
 </head><body>
-<a class="skip-link" lang="en" href="#main">Skip to content</a>
-${chrome.header}
-${translated ? `<nav class="language-switcher" aria-label="${slug ? "Article" : tag ? "Topic" : "Index"} language" lang="en">${switcher}</nav>` : ""}
+<a class="skip" lang="en" href="#main">Skip to content</a>
+${header}
+${translated && kind !== "team" ? `<nav class="language-switcher" aria-label="${slug ? "Article" : tag ? "Topic" : "Index"} language" lang="en">${switcher}</nav>` : ""}
 ${demo ? '<div class="preview-notice">◇ Template preview · Example content, not a published post</div>' : ""}
 <main id="main">${body}</main>
-${chrome.footer}
+${footer}
 </body></html>\n`;
 }
 
-function tagLinks(meta, location) {
-  if (!meta.tags?.length) return "";
-  return `<ul class="post-tags" aria-label="Tags" lang="en">${meta.tags.map((tag) => `<li><a href="${escapeHtml(location.base + tagPath(tag, meta.language))}">#${escapeHtml(tag)}</a></li>`).join("")}</ul>`;
-}
-
-export function indexBody(
+export const indexBody = (
   posts,
   site,
   location,
   language = "en",
   fallback = false,
-  { tag, stats: snapshot = stats } = {},
-) {
-  const e = escapeHtml;
-  const intro = tag
-    ? `<h1 class="tag-title">#${e(tag)}</h1><p class="intro-description">Articles tagged #${e(tag)}.</p>`
-    : `<h1>We run a team of agents.<br>These are the numbers.</h1><p class="intro-description">A person sets the direction and <strong>never reads the code</strong>. Agents plan, build, review and merge.</p><ol class="index-questions"><li><span>01</span>How should a person hand agents knowledge and intent?</li><li><span>02</span>How do you tune and control what they spend?</li></ol><div class="index-stats" aria-label="Team statistics as of ${e(snapshot.asOf)}">${snapshot.metrics.map(({ id, value, label }) => `<div class="index-stat${id === "subscriptions" ? " index-stat-money" : ""}"><b>${e(value)}</b><span>${e(label)}</span></div>`).join("")}</div><p class="stats-note">${e(snapshot.note)}</p>`;
-  return `<section class="index-intro" lang="en"><p class="eyebrow">${tag ? "TOPIC" : "THE TMT JOURNAL"}</p>${intro}${fallback ? `<p class="translation-notice">${e(languageInfo(language).label)} translations are not available yet. Showing the English index.</p>` : ""}</section>
-${tag ? "" : '<p class="index-contact" lang="en">Questions, data you want us to measure, or a team trying the same thing? Write to <a href="mailto:tofu@tmt.ninja">tofu@tmt.ninja</a>.</p>'}
-<section class="article-index" aria-labelledby="articles-title"><div class="section-heading" lang="en"><h2 id="articles-title">${tag ? "Tagged articles" : "Index"}</h2><span>DATE · ARTICLE · KEY NUMBER</span></div>
-${posts.length ? posts.map(({ meta }) => `<div class="article-row" lang="${languageInfo(meta.language).tag}"><time datetime="${meta.date}">${meta.date}</time><div><h3><a href="${e(location.base + postPath(meta.slug, language))}">${e(meta.title)}</a></h3><p>${e(meta.summary)}</p>${tagLinks(meta, location)}${meta.language !== language ? '<p class="fallback-label" lang="en">English · translation not available yet</p>' : ""}</div><div class="article-key-number">${meta.keyNumber ? `<b>${e(meta.keyNumber.value)}</b><span>${e(meta.keyNumber.label)}</span>` : ""}</div></div>`).join("\n") : '<div class="empty-state" lang="en"><p class="eyebrow">A SPACE FOR WHAT COMES NEXT</p><h3>The first note is on its way.</h3><p>New articles will appear here when they are ready.</p></div>'}
-</section>`;
-}
+  { tag, all, stats: snapshot = stats } = {},
+) => journalBody(posts, location, { language, fallback, tag, all, stats: snapshot });
 
+// A story draws its own opening. Only an article without a title gets one from its metadata.
 export function postBody(post, location, language = "en") {
   const e = escapeHtml;
   const { meta } = post;
-  return `<div class="post-shell"><a class="back-link" lang="en" href="${e(location.base + indexPath(language))}">← All articles</a>${meta.language !== language ? `<p class="translation-notice" lang="en">${e(languageInfo(language).label)} translation is not available yet. Showing the English article.</p>` : ""}<header class="post-heading"><p class="eyebrow">TMT JOURNAL <span> / </span> <time datetime="${meta.date}">${meta.date}</time></p><h1>${e(meta.title)}</h1><p class="post-summary">${e(meta.summary)}</p>${tagLinks(meta, location)}</header>${post.html}</div>`;
+  const opening = post.html.includes("<h1")
+    ? ""
+    : `<div class="wrap plain"><small><time datetime="${meta.date}">${meta.date}</time></small><h1>${e(meta.title)}</h1><p class="lede">${e(meta.summary)}</p></div>`;
+  const notice =
+    meta.language !== language
+      ? `<p class="translation-notice wrap" lang="en">${e(languageInfo(language).label)} translation is not available yet. Showing the English article.</p>`
+      : "";
+  return `${notice}${opening}${post.html}<div class="wrap after" lang="en">${tagLinks(meta, location)}<a href="${e(location.base + indexPath(language))}">← The Workshop</a></div>`;
 }
 
 export function rss(posts, site, location, language = "en") {

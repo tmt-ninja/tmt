@@ -2,3 +2,6 @@
 src/posts/**/article.html
 # Approved article scripts are named by their content hash; reformatting breaks the binding.
 src/posts/**/scripts/*.mjs
+# Compiled drawings and films: one line each, never edited by hand.
+src/blog/motion/data/*.json
+src/blog/workshop/house.html

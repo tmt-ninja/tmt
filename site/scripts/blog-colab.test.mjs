@@ -48,7 +48,8 @@ async function world(run) {
 
 async function draftInput(root) {
   await mkdir(join(root, "src/blog"), { recursive: true });
-  await writeFile(join(root, "src/blog/blog.css"), ".post-shell { color: black; }");
+  await writeFile(join(root, "src/blog/shell.css"), "body { color: black; }");
+  await writeFile(join(root, "src/blog/post.css"), ".lede { color: gray; }");
   const sourcePath = join(root, "draft.html");
   await writeFile(
     sourcePath,
@@ -72,7 +73,7 @@ test("draft creates a strict column page without opening a browser", async () =>
       assert.ok(args.includes("--no-open"));
       const source = await readFile(args[args.indexOf("--file") + 1], "utf8");
       assert.match(source, /<article id="blog-article"><p>Public body<\/p><\/article>/);
-      assert.match(source, /\.post-shell \{ color: black; \}/);
+      assert.match(source, /body \{ color: black; \}\n\.lede \{ color: gray; \}/);
       assert.doesNotMatch(source, /Private note/);
       pageCreated = true;
       return created;

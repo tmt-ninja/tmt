@@ -5,14 +5,8 @@ import { fileURLToPath } from "node:url";
 import { parse } from "parse5";
 import { parseAst } from "vite-plus";
 import { attr, walk } from "./content.mjs";
-import {
-  assertSiteOrigin,
-  csp,
-  escapeHtml,
-  filesBelow,
-  repositoryUrl,
-  shareMetaTags,
-} from "./site.mjs";
+import { assertSiteOrigin, csp, escapeHtml, filesBelow, repositoryUrl } from "./site.mjs";
+import { teamDescription, teamTitle } from "./team.mjs";
 
 const site = JSON.parse(readFileSync(new URL("./site.json", import.meta.url), "utf8"));
 
@@ -92,7 +86,7 @@ function references(path, bytes, info) {
   return found;
 }
 
-// Keep all generated blog routes/data and only their reachable shared assets.
+// Keep the team site, all generated blog routes/data and only their reachable shared assets.
 // Home, locale Homes, chapter redirects and Colab never become traversal roots.
 function reachableFiles(files, info) {
   const kept = new Set(Object.keys(files).filter((path) => path.startsWith("blog/")));
@@ -114,28 +108,19 @@ function reachableFiles(files, info) {
   return kept;
 }
 
-function entryPage(info, { missing = false, origin } = {}) {
+function missingPage(info) {
   const blog = escapeHtml(info.base);
   const repository = escapeHtml(info.repository);
   const title = escapeHtml(site.title);
-  const preview = missing
-    ? ""
-    : `<meta name="description" content="${escapeHtml(site.description)}">\n${shareMetaTags({
-        site,
-        location: { url: origin + info.base },
-        title: site.title,
-        description: site.description,
-      })}\n`;
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="${escapeHtml(csp)}">
 <meta name="robots" content="noindex,follow">
-${missing ? "" : `<meta http-equiv="refresh" content="0;url=${blog}">`}
-<title>${missing ? "Page not found" : title}</title>
-${preview}</head>
-<body><h1>${missing ? "Page not found" : title}</h1>
-<p><a href="${blog}">${missing ? "Visit" : "Continue to"} the ${title}</a></p>
-${missing ? `<p><a href="${repository}">TMT on GitHub</a></p>` : ""}
+<title>Page not found</title>
+</head>
+<body><h1>Page not found</h1>
+<p><a href="${blog}">Visit the ${title}</a></p>
+<p><a href="${repository}">TMT on GitHub</a></p>
 </body></html>\n`;
 }
 
@@ -147,41 +132,45 @@ export function verifyPages(files, info, { origin, repository } = {}) {
     throw new Error(`Pages repository must be ${expectedRepository}`);
   for (const path of ["index.html", "404.html"]) {
     if (!files[path]) throw new Error(`Missing Pages file: ${path}`);
-    const html = parse(files[path].toString("utf8"));
+    const front = path === "index.html";
     const links = [];
     const meta = new Map();
-    let refresh;
-    walk(html, (node) => {
+    let canonical;
+    let policy;
+    walk(parse(files[path].toString("utf8")), (node) => {
       if (node.tagName === "a") links.push(attr(node, "href"));
+      if (node.tagName === "link" && attr(node, "rel") === "canonical")
+        canonical = attr(node, "href");
       if (node.tagName === "meta") {
-        if (attr(node, "http-equiv")?.toLowerCase() === "refresh") refresh = attr(node, "content");
-        const key = attr(node, "name") ?? attr(node, "property");
+        const key = attr(node, "name") ?? attr(node, "property") ?? attr(node, "http-equiv");
+        if (key === "refresh") throw new Error(`Pages entry must not redirect: ${path}`);
+        if (key === "Content-Security-Policy") policy = attr(node, "content");
         if (key) meta.set(key, attr(node, "content"));
       }
-      if (node.tagName === "script" || attr(node, "id") === "root")
+      if (
+        attr(node, "id") === "root" ||
+        (node.tagName === "script" && !(front && attr(node, "src") && !node.childNodes.length))
+      )
         throw new Error(`Pages entry must be static: ${path}`);
     });
-    if (
-      !links.includes(info.base) ||
-      (path === "index.html"
-        ? refresh !== `0;url=${info.base}`
-        : !links.includes(expectedRepository))
-    )
-      throw new Error(`Invalid Pages ${path === "index.html" ? "root redirect" : "404 links"}`);
-    if (path === "index.html") {
-      const blogUrl = origin + info.base;
+    if (!links.includes(info.base) || !links.includes(expectedRepository))
+      throw new Error(`Invalid Pages ${front ? "root" : "404"} links`);
+    if (policy !== csp) throw new Error(`Missing CSP in Pages ${path}`);
+    if (front) {
+      const url = origin + info.siteBase;
+      if (canonical !== url) throw new Error(`Invalid Pages root canonical: ${canonical}`);
+      const card = origin + info.base + "og.png";
       const expectedMeta = [
-        ["description", site.description],
+        ["description", teamDescription],
         ["og:type", "website"],
-        ["og:site_name", site.title],
-        ["og:title", site.title],
-        ["og:description", site.description],
-        ["og:url", blogUrl],
-        ["og:image", blogUrl + "og.png"],
+        ["og:title", teamTitle],
+        ["og:description", teamDescription],
+        ["og:url", url],
+        ["og:image", card],
         ["twitter:card", "summary_large_image"],
-        ["twitter:title", site.title],
-        ["twitter:description", site.description],
-        ["twitter:image", blogUrl + "og.png"],
+        ["twitter:title", teamTitle],
+        ["twitter:description", teamDescription],
+        ["twitter:image", card],
       ];
       for (const [key, value] of expectedMeta)
         if (meta.get(key) !== value)
@@ -242,8 +231,9 @@ export async function prunePages(
   const info = JSON.parse(files["blog/build-info.json"]);
   if (info.demo || info.development) throw new Error("Pages requires a production blog build");
   assertSiteOrigin(origin);
-  files["index.html"] = Buffer.from(entryPage(info, { origin }));
-  files["404.html"] = Buffer.from(entryPage(info, { missing: true, origin }));
+  if (!files["team/index.html"]) throw new Error("Missing the team site in the build");
+  files["index.html"] = files["team/index.html"];
+  files["404.html"] = Buffer.from(missingPage(info));
   const kept = reachableFiles(files, { ...info, origin });
   const artifact = Object.fromEntries([...kept].map((path) => [path, files[path]]));
   // Validate before replacing a previous output; a bad input leaves it untouched.

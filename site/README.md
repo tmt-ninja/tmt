@@ -51,19 +51,20 @@ builds, even when the embed flag is set.
 
 ## Blog
 
-The blog is built as complete HTML under `${SITE_BASE}blog/`. The full Vite build
-remains in `site/dist`; `node src/blog/pages.mjs` creates the blog-only
-`site/dist-pages` directory for GitHub Pages. It retains `blog/**` and only the
-shared assets those pages reference. The full build also includes Home, locale Homes, the Colab landing and
-redirects from historical chapter URLs. Pages publishes the blog. The Pages root
-redirects to the blog with a meta refresh and visible link; `404.html` links to
-the blog and repository. Home, Colab and blog header/footer navigation share the framework-free
+The blog is built as complete HTML under `${SITE_BASE}blog/`, and the team site
+beside it as `team/`. The full Vite build remains in `site/dist`;
+`node src/blog/pages.mjs` creates the `site/dist-pages` directory for GitHub Pages.
+It serves the team site unchanged at the root, retains `blog/**` and keeps only the
+shared assets those pages reference. The full build also includes Home, locale Homes,
+the Colab landing and redirects from historical chapter URLs; Pages publishes none of
+them. `404.html` links to the blog and repository.
+
+Home and the Colab landing share the framework-free
 [chrome renderer](src/shared/site-chrome.mjs) and `src/shared/site-chrome.css`.
 The React adapter preserves the existing language/theme controls in a dedicated slot;
 Home maps the paper/text/rule roles to its own theme. The adapter measures the
 wrapped header and feeds one root `html` scroll-padding rule, so in-page anchors
-on Home and Colab stay below it without per-anchor margins. Static Journal pages
-use the shared 128px fallback and load no additional observer script. Phone navigation wraps so all
+on Home and Colab stay below it without per-anchor margins. Phone navigation wraps so all
 published destinations stay reachable. Callers provide the section path, mark URL,
 brand link, RSS URL, optional X handle, and navigation items (`label`, `url`, `published`,
 optional `external`). External items carry the arrow and appear in the footer; labels
@@ -71,17 +72,30 @@ have no behavioral meaning. Unsafe URLs and missing publication flags fail valid
 including on hidden items. The landing pages reuse the marketing-owned mark and X
 handle without changing their copy.
 
-Blog `site.json` supplies `published.product`, `journal`, `colab` and `github` booleans.
-Today Journal and GitHub are visible in the blog; Product and Colab remain hidden
-because the Pages artifact does not publish them. The full local Home/Colab build
-links to all three site sections. These local links do not change the Pages artifact.
-Set a blog destination's flag only when it is published. An optional bare `xHandle`
-(1–15 letters, digits or underscores) enables Follow on X in both header and footer.
-The working title is
-TMT Journal. Its shared layout uses a black-only ninja palette in both color
-preferences, rice-paper text, a red accent and a file-backed owner-supplied team mark.
-The sticky header and footer are shared by index, topic and post pages. The selected
-ninja SVG is the header mark; a matching PNG is the favicon and touch icon.
+The blog and the team site have their own shell in [site.mjs](src/blog/site.mjs):
+one plain header and footer, `shell.css` for every page and one more style file per
+kind of page (`journal`, `post`, `team`). Blog `site.json` supplies
+`published.product`, `journal`, `colab` and `github` booleans; the shell links to the
+repository only while `github` is true. An optional bare `xHandle` (1–15 letters,
+digits or underscores) adds the X link. The palette is grey, paper, ink and one red,
+the same in both color preferences.
+
+[journal.mjs](src/blog/journal.mjs) draws the Journal home. The newest story rides
+the cart with its key number; older stories stand on the belts, six to a shelf, and
+the two handles turn the shelf (`?page=2`). The archive below lists every story, so
+neither a full shelf nor missing scripts hide one. Story numbers count from the first
+story ever and are the same in every list. An object is
+`workshop/objects/<slug>.svg`, drawn from its base line up (`viewBox="0 -H W H"`) with
+one `g.tag`; a story without one stands as a closed crate. A parcel label made for one
+story can replace the key number as `workshop/cart/<slug>.svg`.
+
+[team.mjs](src/blog/team.mjs) draws the team site around `workshop/house.html`.
+
+`motion/` holds our small player, [tmt-animate.js](src/blog/motion/tmt-animate.js),
+the page scripts and the compiled films in `motion/data/`. `compile.mjs` makes a film
+from a Lottie file of outline shapes. Films start only on screen, one button pauses
+them all, and a reader who prefers reduced motion gets still pictures.
+
 Every page carries Open Graph and X card metadata with absolute `SITE_ORIGIN`
 URLs: the canonical URL, the article title and summary, and a 1200×630 card:
 `src/blog/share/<slug>.png` when an article has one, else `src/blog/og.png`.
@@ -153,7 +167,7 @@ inputs are ignored and rebuilt; approved sources are never cleared by a build.
 
 ### Index statistics and key numbers
 
-The index copy and layout follow the owner-approved home mock. Its five metrics
+The home's five metrics
 and source note come from one committed [stats snapshot](src/blog/stats.json):
 `asOf` is a real ISO calendar date; `metrics` contains the ordered IDs
 `subscriptions`, `loop`, `agents`, `prs`, `code`, each with a display `value`
@@ -173,8 +187,8 @@ would go down. A daily tmt-mkt Squad cron commits the result as a data-only PR.
 
 Optional post metadata `keyNumber` is exactly `{ "value": "2.9×", "label": "tokens per line" }`.
 Both fields must be nonempty text without control characters; `value` is bounded
-to 32 characters and `label` to 100. Index and topic rows escape and render it
-in the key-number column; omitted values leave that column empty. Like tags, it is
+to 32 characters and `label` to 100. The cart shows it for the newest story; a label
+longer than about 45 characters is left off the parcel. Like tags, it is
 approval-bound in `meta.json`; an `editorial.json` override can change it after
 publication under the editorial policy below.
 

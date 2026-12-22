@@ -46,9 +46,17 @@ export async function tmt(...args) {
 export async function draft({ root, sourcePath, meta, call = tmt }) {
   metadata(meta);
   const article = articleFromSource(await readFile(sourcePath, "utf8"));
-  const css = await readFile(join(root, "src/blog/blog.css"), "utf8");
+  const css = (
+    await Promise.all(
+      ["shell", "post"].map((name) => readFile(join(root, `src/blog/${name}.css`), "utf8")),
+    )
+  ).join("\n");
   const e = escapeHtml;
-  const source = `<!doctype html><html lang="${languageInfo(meta.language).tag}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${e(meta.title)}</title><style>${css}</style></head><body><main class="post-shell"><header class="post-heading"><p class="eyebrow">ARTICLE DRAFT / ${meta.date}</p><h1>${e(meta.title)}</h1><p class="post-summary">${e(meta.summary)}</p></header>${article}</main></body></html>`;
+  // The same rule as postBody: a story that draws its own opening gets no second title.
+  const opening = article.includes("<h1")
+    ? ""
+    : `<div class="wrap plain"><small>${meta.date}</small><h1>${e(meta.title)}</h1><p class="lede">${e(meta.summary)}</p></div>`;
+  const source = `<!doctype html><html lang="${languageInfo(meta.language).tag}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${e(meta.title)}</title><style>${css}</style></head><body><main>${opening}${article}</main></body></html>`;
   const directory = join(root, ".private/drafts");
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const path = join(directory, randomUUID() + ".html");

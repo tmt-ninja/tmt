@@ -141,7 +141,8 @@ test("the static tracker survives the Colab draft and blog import boundary uncha
   try {
     await mkdir(join(root, "src/blog"), { recursive: true });
     await mkdir(join(root, "src/posts"), { recursive: true });
-    await writeFile(join(root, "src/blog/blog.css"), await read("../src/blog/blog.css"));
+    for (const name of ["shell.css", "post.css"])
+      await writeFile(join(root, "src/blog", name), await read(`../src/blog/${name}`));
     await writeFile(sourcePath, article);
     await draft({ root, sourcePath, meta, call });
     const post = await importAuthorized({
