@@ -1,7 +1,7 @@
 import './edit-lock-layer.css';
 import { shareView } from './share-view.js';
 import { AgentChip } from './components/agent-chip.js';
-import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { activeEditLocks, type LockPresence, type EditLockRecord } from './edit-locks.js';
 import type { AgentDestination } from './live-ask.js';
 import type { PageView } from './transport.js';
@@ -23,6 +23,13 @@ function holderPresence(agents: readonly AgentDestination[], id: string): LockPr
   return states.includes('unknown') ? 'unknown' : 'offline';
 }
 
+/** An agent's live lock on blocks of a page of blocks (#8722). */
+export interface BlockLock {
+  readonly id: string;
+  readonly holder: { readonly id: string; readonly name: string };
+  readonly blocks: readonly string[];
+}
+
 /** Paint belongs to the opaque renderer; labels stay in this admitted parent overlay. */
 export function useEditLockLayer({
   page,
@@ -34,6 +41,7 @@ export function useEditLockLayer({
   state,
   contentRevision,
   admitted,
+  drawsBlocks = false,
 }: {
   page: string;
   view: Pick<PageView, 'editLocks'> | undefined;
@@ -44,6 +52,8 @@ export function useEditLockLayer({
   state: string;
   contentRevision: number;
   admitted: boolean;
+  /** The caller frames the locked blocks itself, from `blockLocks`; without it each such lock is a chip. */
+  drawsBlocks?: boolean;
 }) {
   const [located, setLocated] = useState<{
     page: string;
@@ -61,7 +71,18 @@ export function useEditLockLayer({
     held.current,
     admitted ? activeEditLocks(view?.editLocks ?? [], (id) => holderPresence(agents, id)) : [],
   );
-  const locks = held.current;
+  const live = held.current;
+  const locks = useMemo(
+    () => (drawsBlocks ? live.filter((lock) => !('blocks' in lock.target)) : live),
+    [live, drawsBlocks],
+  );
+  const blockLocks = useMemo(
+    () =>
+      live.flatMap(({ lockId, holder, target }): BlockLock[] =>
+        'blocks' in target ? [{ id: lockId, holder, blocks: target.blocks }] : [],
+      ),
+    [live],
+  );
   useEffect(() => {
     if (state === 'ready')
       renderer.current?.editLocks(
@@ -139,5 +160,5 @@ export function useEditLockLayer({
       })}
     </div>
   );
-  return { onEditLocks, layer };
+  return { onEditLocks, layer, blockLocks };
 }

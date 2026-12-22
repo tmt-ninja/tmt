@@ -29,6 +29,8 @@ import { EarlierTextDialog, RemovedBlocksDialog } from './earlier-content.js';
 import { topicCodes } from './topics.js';
 import type { MentionPages } from './mention-pages.js';
 
+export { BlockLockLayer } from './block-lock-layer.js';
+
 /** The live page's block write (`PageBinding.blocks`). */
 type BlockWrite = NonNullable<PageBinding['blocks']>;
 
@@ -64,6 +66,8 @@ export function LiveStructuredPage({
   blockDrafts,
   blocks,
   todoNumbers,
+  lockedBlocks,
+  onLockedChange,
   seq,
   binding,
   held = false,
@@ -95,6 +99,9 @@ export function LiveStructuredPage({
   blockDrafts?: BlockDraftStore;
   blocks: Readonly<Record<string, BlockEntry>>;
   todoNumbers?: Readonly<Record<string, string>>;
+  /** Blocks an agent has locked: the lock layer marks their updates (#8722). */
+  lockedBlocks?: ReadonlySet<string>;
+  onLockedChange?(block: string): void;
   /** The view's local order (`PageView.seq`). */
   seq?: number;
   binding?: PageBinding;
@@ -529,6 +536,8 @@ export function LiveStructuredPage({
       onKeepDraft={keepDraft}
       onDiscardDraft={discardDraft}
       todoNumbers={todoNumbers}
+      lockedBlocks={lockedBlocks}
+      onLockedChange={onLockedChange}
       sections={sections}
       topicCodes={codes}
       onCopyTopicReference={onCopyTopicReference}

@@ -8335,6 +8335,12 @@ steps with pending structs or delete sets retain the exact raw merge until their
 dependencies arrive. Sealed update history is reclaimed by normal compaction;
 repeated lock/unlock does not grow an action ledger.
 
+On a page of blocks a lock's target is `{blocks:[ID, ...]}`: 1 to 256 different block IDs of the
+page. The three target forms exclude each other. The record is closed, so an app that does not know
+this form refuses the writer's whole own document: every reader admits it one release before a
+command writes it. A named block that is no longer on the page is not drawn. HTML patches treat such a target
+as overlapping any source change, as they do a whole-page one.
+
 Locks belong to the Core identity UUID. A restarted identity can retain its lock.
 Presence filtering is a read-only projection: a returning same-UUID holder may see
 its old lock again. Durable release happens only through unlock, the holder's patch,
@@ -8409,6 +8415,24 @@ validated rectangles. Range chips follow internal frame scrolling; teardown clea
 paint and listeners. The shared identity chip stays in the trusted parent. Reader
 projections use the same owner-member provenance filter; readers with no public
 directory observation keep holder presence unknown.
+
+#### Frames on a page of blocks (#8722)
+
+The mounted page draws a `{blocks}` lock itself, in a layer over the block column; the renderer gets
+no such target. A page that does not draw frames, such as a shared reader, shows the floating chip.
+The layer is part of the page's own lazy chunk. It changes no block, takes no room and moves nothing.
+
+- Each run of neighbouring locked blocks is one frame with the holder's name. In a frame taller than
+  the window the name stays in view. Two holders have frames of different tones.
+- A label names who is working and how many blocks are locked; each click goes to the next frame. On
+  a phone the label shows only while no frame is in view.
+- A click in a locked block asks once whether to wait or edit anyway. Typing is never held back.
+  Whoever waits is told when the holder is done.
+- A frame stays at least 1 second. Locks that follow each other within that second are one visit, and a
+  block the holder left earlier goes after at most 10 seconds.
+- When a visit ends, the blocks that someone else changed during it say "Updated just now" and the
+  holder's name for 3 seconds, in place of the page's own update mark. A visit that changed nothing
+  just ends. The name is the lock holder's: if another person changed a locked block, it is still named.
 
 ### Agent patch overlap refusal (#5295)
 

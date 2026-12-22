@@ -33,6 +33,18 @@ export const FAILED_MARK = '✕';
 
 export const text = {
   updatedJustNow: 'Updated just now',
+  /** An agent's lock on blocks of the page (#8722). */
+  blockLock: {
+    here: 'is changing this',
+    changing: (others: number, blocks: number) =>
+      `${others ? `and ${others} more are` : 'is'} changing ${blocks} ${blocks === 1 ? 'block' : 'blocks'}`,
+    title: (name: string) => `${name} is changing this`,
+    body: 'You can still edit it. Your changes are merged, but it may change the same sentence again.',
+    wait: 'Wait until it is done',
+    edit: 'Edit anyway',
+    done: (name: string) => `${name} is done with the blocks you waited for.`,
+    show: 'Show',
+  },
   pageOutline: 'Page outline',
   outline: 'Outline',
   /** The outline panel's pin (#6997): a pinned panel stays open until it is unpinned. */

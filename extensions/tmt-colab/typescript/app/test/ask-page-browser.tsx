@@ -3312,6 +3312,16 @@ export function setEditLocks(editLocks: import('../src/edit-locks.js').EditLockR
   emit();
 }
 
+/** An agent's committed change to one block's text. */
+export function editBlock({ id: block, text }: { id: string; text: string }) {
+  const blocks = current.blocks!;
+  current = {
+    ...current,
+    blocks: { ...blocks, [block]: { ...blocks[block]!, text: { s: text, marks: [] } } },
+  };
+  emit();
+}
+
 /** Public directory snapshots for lock lifecycle cases; no authored frame can reach this seam. */
 export function setEditLockHolders(input: {
   holders: Pick<AgentDestination, 'agent' | 'presence' | 'activity'>[];

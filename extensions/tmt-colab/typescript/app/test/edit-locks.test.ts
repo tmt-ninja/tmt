@@ -31,7 +31,10 @@ it('admits only the closed versioned grammar and bounded annotation quote target
   const blocks = { ...base, target: fixture.blocks };
   expect(editLock(blocks, 'messages', editLockKey(blocks))).toEqual(blocks);
   const ids = (count: number) =>
-    Array.from({ length: count }, (_, n) => `60000000-0000-4000-8000-${String(n).padStart(12, '0')}`);
+    Array.from(
+      { length: count },
+      (_, n) => `60000000-0000-4000-8000-${String(n).padStart(12, '0')}`,
+    );
   const full = { ...base, target: { blocks: ids(fixture.blocksPerLock) } };
   expect(editLock(full, 'messages', editLockKey(full))).toEqual(full);
   for (const record of [
