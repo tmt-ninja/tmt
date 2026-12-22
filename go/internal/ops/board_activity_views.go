@@ -154,7 +154,20 @@ func (a *boardApp) activityShellMouse(m tui.MouseEvent, at tui.Position) bool {
 	if !a.stripEnabled() {
 		return false
 	}
-	return hit(a.snapshotHit, a.openRecovery) ||
-		a.webArea != nil && hit(*a.webArea, func() { a.workspaceAction("OpenWeb") }) ||
-		a.driverChipArea != nil && a.driverKeys != nil && hit(*a.driverChipArea, a.showDriverKeys)
+	area, open := a.topRowTarget(at)
+	return open != nil && hit(area, open)
+}
+
+// topRowTarget is the control the shell's top row painted at a cell. Agents
+// and every Activity page take their hover and press from here.
+func (a *boardApp) topRowTarget(at tui.Position) (tui.Rect, func()) {
+	switch {
+	case a.stripEnabled() && a.snapshotHit.Contains(at):
+		return a.snapshotHit, func() { a.workspaceAction("WorkspaceSnapshots") }
+	case a.stripEnabled() && a.webArea != nil && a.webArea.Contains(at):
+		return *a.webArea, func() { a.workspaceAction("OpenWeb") }
+	case a.driverChipArea != nil && a.driverKeys != nil && a.driverChipArea.Contains(at):
+		return *a.driverChipArea, a.showDriverKeys
+	}
+	return tui.Rect{}, nil
 }

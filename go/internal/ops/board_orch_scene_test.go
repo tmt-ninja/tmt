@@ -328,7 +328,7 @@ func TestActivityMatrixMatchesTheNativeBoardInItsArea(t *testing.T) {
 			for _, region := range []struct {
 				name string
 				area tui.Rect
-			}{{"matrix", layout.matrix}, {"context", layout.context}, {"deck", layout.deck}} {
+			}{{"matrix", layout.matrix}, {"context", layout.context}, {"deck", layout.deck}, {"timeline", layout.timeline}} {
 				got, recorded := matrixRegion(lines, region.area), matrixRegion(want.Lines, region.area)
 				for row := range recorded {
 					if got[row] != recorded[row] {
@@ -414,7 +414,7 @@ func TestActivityScenesMatchTheNativeBoardInTheirAreas(t *testing.T) {
 				for _, region := range []struct {
 					name string
 					area tui.Rect
-				}{{"matrix", layout.matrix}, {"context", layout.context}, {"deck", layout.deck}} {
+				}{{"matrix", layout.matrix}, {"context", layout.context}, {"deck", layout.deck}, {"timeline", layout.timeline}} {
 					got, recorded := matrixRegion(lines, region.area), matrixRegion(want.Lines, region.area)
 					for row := range recorded {
 						if got[row] != recorded[row] {
@@ -848,7 +848,7 @@ func TestOwnerPageMatchesTheNativeBoardInItsArea(t *testing.T) {
 				for _, region := range []struct {
 					name string
 					area tui.Rect
-				}{{"matrix", layout.matrix}, {"context", layout.context}, {"deck", layout.deck}} {
+				}{{"matrix", layout.matrix}, {"context", layout.context}, {"deck", layout.deck}, {"timeline", layout.timeline}} {
 					got, recorded := matrixRegion(lines, region.area), matrixRegion(want.Lines, region.area)
 					for row := range recorded {
 						if got[row] != recorded[row] {

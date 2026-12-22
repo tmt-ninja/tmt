@@ -233,6 +233,11 @@ Jobs uses the existing cron actions. Enter shows the selected job's message,
 `p` pauses or resumes it, `x` runs it once and `e` edits an Ops job. A job managed
 by `tmt orch job` stays read-only on the board.
 
+Recent attempts lists the runs Core recorded. A start that failed before Core
+accepted the message is not recorded, so a job that shows no run may still have
+come due. Only the clock that ran names such a failure, once, in `jobs.failures`
+of its JSON output. Running `tmt tick` again starts a new pass and does not show it.
+
 ### Digest owner
 
 `c` opens the deck's **Owner** page. With none chosen, `o` (or

@@ -516,6 +516,63 @@ func (s *convSession) observeCaptures() {
 	}
 }
 
+// settleAnswered ends the delivery state of every request whose reply is
+// held. Replies and sends are read apart, so a send can still say "not sent"
+// when its answer is already here.
+func (s *convSession) settleAnswered(finals []convReply, sent []restoredSend) {
+	settle := func(request string, state **deliveryFeedback, canSendNow, working *bool) bool {
+		if *state == nil || (*state).state == feedbackAnswered || !slices.ContainsFunc(finals, func(reply convReply) bool {
+			return reply.key != nil && reply.key.kind == exchangeReply && reply.key.request == request
+		}) {
+			return false
+		}
+		*state, *canSendNow, *working = &deliveryFeedback{state: feedbackAnswered, text: "answered"}, false, false
+		return true
+	}
+	for index := range sent {
+		send := &sent[index]
+		settle(send.request, &send.messageState, &send.canSendNow, &send.working)
+	}
+	for _, entry := range s.outgoing {
+		if entry.outcome == nil || entry.outcome.accepted == nil {
+			continue
+		}
+		accepted := entry.outcome.accepted
+		if settle(accepted.request, &accepted.messageState, &accepted.canSendNow, &accepted.working) {
+			entry.clock, s.stale = nil, true
+		}
+	}
+}
+
+// observeSent takes one request's detail into every place that shows its
+// delivery, so a result line never disagrees with the message above it.
+// A conversation read already under way is older and is dropped.
+func (a *boardApp) observeSent(request string, detail any) {
+	state, ok := Path(detail, "messageState").(*Object)
+	if !ok {
+		return
+	}
+	for _, held := range a.rowDetails.agentSent {
+		for _, send := range held.sends {
+			if Equal(send.Get("requestId"), request) {
+				send.Set("messageState", state)
+			}
+		}
+	}
+	for _, session := range a.conversation.sessions {
+		for _, entry := range session.outgoing {
+			if entry.requestIs(request) && entry.outcome.accepted != nil {
+				accepted := entry.outcome.accepted
+				accepted.messageState, accepted.canSendNow, accepted.working = messageState(detail), canSendNow(detail), isWorking(detail)
+				entry.clock, session.stale = nil, true
+			}
+		}
+	}
+	a.rowDetails.sentStale = true
+	a.selected.requested = nil
+	a.selected.revision++
+}
+
 func optionalFeedbackEqual(a, b *deliveryFeedback) bool {
 	return a == nil && b == nil || a != nil && b != nil && feedbackEqual(*a, *b)
 }

@@ -167,3 +167,20 @@ func TestOpsCommandExamplesAndHiddenEntries(t *testing.T) {
 		t.Errorf("unexpected hidden commands %q", hidden)
 	}
 }
+
+// Help names a key once for what it does (#8713).
+func TestHelpDescribesRankingsKeyTheSameWay(t *testing.T) {
+	a := sceneBoard(t, boardLooks()[0].look)
+	a.snapshot().Preferences.LiveBoardOff = false
+	var found []string
+	for _, section := range a.helpModel().Sections {
+		for _, entry := range section.Entries {
+			if entry.Keys == "4" {
+				found = append(found, entry.Description)
+			}
+		}
+	}
+	if len(found) != 2 || found[0] != rankingsHelp || !strings.HasPrefix(found[1], rankingsHelp+".") {
+		t.Fatalf("4 = %q", found)
+	}
+}

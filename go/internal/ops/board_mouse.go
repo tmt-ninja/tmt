@@ -473,14 +473,8 @@ func (a *boardApp) mouse(event tui.MouseEvent) {
 	if !left(event, tui.MouseDown) {
 		return
 	}
-	if a.webArea != nil && a.webArea.Contains(at) && a.stripEnabled() {
-		a.workspaceAction("OpenWeb")
-		return
-	}
-	// The driver chip opens the Terminal keys menu and reads the keys again.
-	if area := a.driverChipArea; area != nil && area.Contains(at) && a.driverKeys != nil {
-		a.openDriverKeys(*area)
-		a.readDriverKeys()
+	if _, open := a.topRowTarget(at); open != nil {
+		open()
 		return
 	}
 	if !a.loading {
@@ -931,6 +925,9 @@ func (a *boardApp) agentHover(at tui.Position) tui.Rect {
 	if a.goToHit.Contains(at) && a.goToAvailable() {
 		return a.goToHit
 	}
+	if area, open := a.topRowTarget(at); open != nil && !a.modalOpen() {
+		return area
+	}
 	find := func(buttons ...*tui.Rect) tui.Rect {
 		for _, r := range buttons {
 			if r != nil && r.Contains(at) {
@@ -1094,7 +1091,6 @@ func (a *boardApp) agentHover(at tui.Position) tui.Rect {
 				}
 			}
 		}
-		return find(a.driverChipArea)
 	}
 	return tui.Rect{}
 }

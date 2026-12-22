@@ -354,6 +354,7 @@ func (s *convSession) observeContext(a *boardApp, target OpsTarget, row *Object)
 			sent = append(sent, held)
 		}
 	}
+	s.settleAnswered(detail.finals, sent)
 	if !slices.EqualFunc(s.sent, sent, restoredSendEqual) {
 		s.sent = sent
 		s.observeCaptures()
@@ -804,7 +805,7 @@ func (a *boardApp) pressSendNow() {
 	a.conversation.sendNowHit = nil
 	a.conversation.sendNowPending = &hit.request
 	a.submit("Sending now…", func(core *Core) func(*boardApp) {
-		message, err := sendNow(core, me, hit.request, hit.to)
+		message, detail, err := sendNow(core, me, hit.request, hit.to)
 		return func(a *boardApp) {
 			if pending := a.conversation.sendNowPending; pending != nil && *pending == hit.request {
 				a.conversation.sendNowPending = nil
@@ -813,6 +814,7 @@ func (a *boardApp) pressSendNow() {
 				a.say(err.Message)
 				return
 			}
+			a.observeSent(hit.request, detail)
 			a.say(message)
 		}
 	})

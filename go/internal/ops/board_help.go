@@ -275,7 +275,7 @@ func (a *boardApp) helpModel() tui.KeyHelp {
 			}
 		}
 		if a.liveBoard() {
-			add("4", "Activity / Rankings · providers and agents")
+			add("4", rankingsHelp)
 			add("5", "Activity / Reminders · team and agent rules")
 		}
 		if a.tab == TabActivity {

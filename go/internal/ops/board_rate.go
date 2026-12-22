@@ -155,6 +155,9 @@ type rateMember struct {
 	currentDriver  *uint16
 	account        *[2]string
 	retained       *rateRetained
+	// seeded is the cut of the last history seed. Core counted every counter
+	// it accepted before it.
+	seeded uint64
 }
 
 // rateReading is a window's token total and whether it is a lower bound.
@@ -168,6 +171,9 @@ type boardRate struct {
 	members     map[string]*rateMember
 	slots       int
 	lastSuccess *uint64
+	// unread: a live counter moved after its member's history cut and could
+	// not be compared with the one before. Only Core's history has its tokens.
+	unread bool
 }
 
 func newBoardRate(longest TokenWindow) *boardRate {
@@ -428,15 +434,18 @@ func (r *boardRate) seed(input rateInput, seeds map[string]*historySeed, now uin
 		state.observeDriver(input.resumes[id])
 		seed := seeds[id]
 		if seed == nil {
+			state.seeded = now
 			state.previous, state.blocked = nil, true
 			state.interval(state.sampled, now, false, state.reporter, 0, providerUnknown, r.slots)
 			continue
 		}
 		if seed.through > now {
+			state.seeded = now
 			state.previous, state.blocked = nil, true
 			continue
 		}
 		state.generation++
+		state.seeded = seed.through
 		state.reporter = state.reporter || seed.reporting
 		if seed.available != nil {
 			began := *seed.available
@@ -540,6 +549,8 @@ func (r *boardRate) sample(input rateInput, now uint64) uint64 {
 				gained += tokens
 				state.lastBurn = now
 			}
+		} else if next.observed >= state.seeded {
+			r.unread = true
 		}
 		if state.began == nil {
 			state.began = ptr(now)

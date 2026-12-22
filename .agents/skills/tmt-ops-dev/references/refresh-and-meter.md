@@ -212,6 +212,10 @@ seeds and samples the meter and selects its window.
   read. No additional reader thread or persistent history store is created.
   A new generation reacquires history even when queued tab switches coalesce
   back to the previous name; ordinary same-generation reloads do not acquire it.
+  One exception: a live counter accepted after the member's history cut that the
+  meter cannot compare with an earlier one (an agent's first counter, a new session)
+  has its tokens only in Core. The board then reads history once, after that
+  five-second slot closes, so an open board agrees with a new one.
 - Publication: the same worker serializes roster, history and a fresh public
   usage observation. History never replays the opening snapshot's older counters.
   The member listing comes from `board.members`. Delivery checks
