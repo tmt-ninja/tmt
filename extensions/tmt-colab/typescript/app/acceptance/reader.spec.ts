@@ -1275,7 +1275,13 @@ test('a structured share link opens its images full size and offers its files', 
               animations: 'disabled',
             });
             await root.getByRole('button', { name: 'Image 1: open viewer' }).click();
-            await expect(root.getByRole('dialog', { name: 'Desktop', exact: true })).toBeVisible();
+            const opened = root.getByRole('dialog', { name: 'Desktop', exact: true });
+            // The frame swaps the attachment in after the viewer opens.
+            await expect(opened.getByAltText('Desktop header')).toHaveJSProperty(
+              'naturalWidth',
+              1440,
+            );
+            await expect(opened.getByAltText('Desktop header')).toBeInViewport({ ratio: 0.99 });
             await page.screenshot({
               path: path.join(captures, `viewer-${name}-${width}-${theme}.png`),
               animations: 'disabled',
@@ -1316,6 +1322,9 @@ test('a structured share link opens its images full size and offers its files', 
       await expect(first).toHaveCSS('outline-offset', '-2px');
       await reader.page.keyboard.press('Enter');
       await expect(body.getByRole('dialog')).toBeVisible();
+      const heading = body.getByRole('dialog').getByRole('heading', { name: 'Desktop' });
+      await expect(heading).toBeFocused();
+      await expect(heading).toHaveCSS('outline-style', 'none');
       await reader.page.keyboard.press('Escape');
       await expect(body.getByRole('dialog')).toHaveCount(0);
     });
