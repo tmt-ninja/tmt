@@ -178,11 +178,12 @@ import {
   PageEnvironmentProvider,
   usePageEnvironment,
 } from './page-environment.js';
-import { ColabSettings } from './colab-settings.js';
+import './copy-command.css';
 import { TemplatesPage } from './templates-page.js';
+import './template-settings.css';
+import './colab-settings.css';
 import { TemplateDialogs, type TemplateDialogKind } from './template-dialogs.js';
 import { Toast, useToast } from './template-toast.js';
-import { NewPageDialog } from './new-page-dialog.js';
 import { useQuickSwitcher } from './quick-switcher-context.js';
 import { shareView } from './share-view.js';
 import {
@@ -216,7 +217,6 @@ import { ColdPageList } from './home-cold.js';
 import { PageListError } from '@tmt/browser-ui/data-table';
 import '@tmt/browser-ui/ui.css';
 import { getTheme, subscribeTheme } from './theme.js';
-import { ManagePage } from './manage-page.js';
 import './about-drawer.css';
 import { mountRenderer, MAX_RENDER_SOURCE_BYTES } from './renderer.js';
 import { framedLayout } from './page-layout.js';
@@ -232,7 +232,7 @@ import type { ConnectionState, EndedAction } from './connection-model.js';
 import { useConnection } from './use-connection.js';
 import { RetentionHint } from './retention-hint.js';
 import { terminalFailure } from './terminal-failure.js';
-import { buildWatch } from './app-build.js';
+import { buildWatch, usePageStoreStopped } from './app-build.js';
 import { SessionEvictedError } from './ask-remote.js';
 import { SessionLimitError } from './session-limit-error.js';
 import { SessionLimitBody } from './session-limit.js';
@@ -249,7 +249,16 @@ import { ChatPanel } from './chat-panel.js';
 import { useTerminalSends } from './terminal-send-card.js';
 import { AttachmentDropPanel, AttachmentDropRegion } from './attachment-drop.js';
 import { FilesSurface } from './files-panel.js';
-import { MetadataDialogs, TeamWorkDialog } from './metadata-dialogs.js';
+import './question-registry-view.css';
+import './metadata-dialogs.css';
+import {
+  ManagePage,
+  MetadataDialogs,
+  NewPageDialog,
+  TeamWorkDialog,
+  loadDialogs,
+  useIdleDialogs,
+} from './late-dialogs.js';
 import { verifiedQuestionStates } from './question-registry.js';
 import { CreatorDefaultProvider, creatorTarget } from './creator-default.js';
 import type { QuickChatSend } from './annotation-input.js';
@@ -1316,12 +1325,18 @@ const designPage = createRoute({
   path: '/design/$',
   component: Design,
 });
+// Settings come with the dialogs a person opens by a click.
+const LazySettings = lazyRouteComponent(loadDialogs, 'ColabSettings');
+function Settings() {
+  return <LazySettings stopped={usePageStoreStopped()} />;
+}
+Settings.preload = () => LazySettings.preload?.();
 const colabSettings = createRoute({
   getParentRoute: () => root,
   path: '/settings',
   validateSearch: (search: Record<string, unknown>): { tab?: 'templates' } =>
     search.tab === 'templates' ? { tab: 'templates' } : {},
-  component: ColabSettings,
+  component: Settings,
 });
 const templates = createRoute({
   getParentRoute: () => root,
@@ -1338,6 +1353,7 @@ const blocked = createRoute({
 
 function Shell() {
   const { transport, space } = root.useRouteContext();
+  useIdleDialogs(!!transport.management);
   const router = useRouter();
   // The header, main and footer follow the screen that is drawn, not the location the router is
   // loading: they switch with the new content, never over the old one (#5911). While a slow page

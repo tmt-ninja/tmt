@@ -14,14 +14,13 @@ import {
   type ProjectManage,
   type ProjectOutcome,
 } from './projects.js';
-import { ManagementError } from './management.js';
 import { pageTitle } from './page-index.js';
 import { text } from './strings.js';
 import type { PageSummary } from './transport.js';
+import { lockedPrefix } from './project-failure.js';
 import './project-dialogs.css';
 
 type Prefixes = import('./bootstrap.js').Bootstrap['projectPrefixes'];
-const lockedPrefix = 'This prefix is fixed because a work number has been issued.';
 function previewPrefix(name: string, prefixes: NonNullable<Prefixes>) {
   const letters = name
     .replace(/[^a-z]/gi, '')
@@ -134,13 +133,6 @@ export interface ProjectWriting {
   /** Create, rename or delete a project: one request, no page named. */
   manage(change: ProjectManage): Promise<{ failure?: unknown }>;
   failureText(failure: unknown): string;
-}
-
-/** The words for a failed project write, whichever surface asked for it. */
-export function projectFailureText(failure: unknown): string {
-  const code = failure instanceof ManagementError ? failure.code : 'UNKNOWN';
-  if (code === 'PROJECT_PREFIX_ISSUED') return lockedPrefix;
-  return t.failures[code as keyof typeof t.failures] ?? t.failures.UNKNOWN;
 }
 
 function NameField({

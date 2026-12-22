@@ -188,6 +188,12 @@ expect(
   eagerBytes <= EAGER_BYTES,
   `the app's first paint loads ${eagerBytes} bytes in ${eager.length} files, over its ${EAGER_BYTES}-byte budget`,
 );
+// The native app refuses to start with more files than this (`ReadApp` in serve/assets.go).
+const APP_FILES = 160;
+const appFiles = readdirSync(directory, { recursive: true, withFileTypes: true }).filter((entry) =>
+  entry.isFile(),
+).length;
+expect(appFiles <= APP_FILES, `the app has ${appFiles} files, over the ${APP_FILES} the native app takes`);
 const notices = read(join(directory, 'THIRD-PARTY-NOTICES.txt'));
 for (const name of Object.keys(packages))
   expect(
@@ -200,5 +206,5 @@ if (failures.length) {
   process.exit(1);
 }
 console.log(
-  `page runtime ok: ${chunks.map((chunk) => `${chunk.name} ${chunk.length}/${chunk.gzip}`).join(', ')} (raw/gzip); total gzip ${total}; theme ${themeBytes.length} bytes; first paint ${eagerBytes} bytes in ${eager.length} files`,
+  `page runtime ok: ${chunks.map((chunk) => `${chunk.name} ${chunk.length}/${chunk.gzip}`).join(', ')} (raw/gzip); total gzip ${total}; theme ${themeBytes.length} bytes; first paint ${eagerBytes} bytes in ${eager.length} files, ${EAGER_BYTES - eagerBytes} bytes free; ${appFiles} app files of ${APP_FILES}`,
 );

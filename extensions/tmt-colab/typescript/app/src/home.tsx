@@ -4,7 +4,8 @@ import { workItems } from './work-home-model.js';
 import { useShortcuts } from './use-shortcuts.js';
 import { WorkFieldDetails } from './work-band.js';
 import { useMedia } from './use-media.js';
-import { ShortcutDialog } from './shortcut-dialogs.js';
+import '@tmt/browser-ui/manage-list.css';
+import './shortcut-dialogs.css';
 import type { Shortcut } from './shortcuts.js';
 import { rereadInPlace, useSummaryFill } from './home-fill.js';
 import { useHomeSpace } from './home-space.js';
@@ -37,12 +38,14 @@ import {
   useSyncExternalStore,
   type FocusEvent,
 } from 'react';
+import type { ProjectWriting } from './project-dialogs.js';
+import { projectFailureText } from './project-failure.js';
 import {
-  ProjectWriting,
+  ManagePage,
   ManageProjectsDialog,
   NewProjectDialog,
-  projectFailureText,
-} from './project-dialogs.js';
+  ShortcutDialog,
+} from './late-dialogs.js';
 import { pinFailureText } from './pins.js';
 import {
   applyProjectChanges,
@@ -71,7 +74,6 @@ import {
 import type { PageState } from './bootstrap.js';
 import { ShortcutMenuRequestSlot } from './shortcut-menu-request.js';
 import { inProjects } from './project-scope.js';
-import { ManagePage } from './manage-page.js';
 import { RetentionHint } from './retention-hint.js';
 import { CopyCommand } from './copy-command.js';
 import { PageOperationDialog } from './page-operation-dialog.js';

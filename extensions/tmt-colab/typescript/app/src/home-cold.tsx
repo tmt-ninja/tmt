@@ -5,7 +5,7 @@ import { RichInput, emptyRichInputValue } from '@tmt/browser-ui/rich-input';
 import { countText } from '@tmt/browser-ui/static';
 import { Button, UiTheme } from '@tmt/browser-ui/ui';
 import { text } from './strings.js';
-import { NewPageDialog } from './new-page-dialog.js';
+import { NewPageDialog } from './late-dialogs.js';
 
 /** The list's structure before the first read supplies pages, counts or commands. */
 export function ColdPageList({

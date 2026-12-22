@@ -1446,6 +1446,14 @@ export const text = {
   saveUnknown: (operationId: string) =>
     `The connection dropped before the save was confirmed. Copy your changes, then reload to see whether they were saved. Reference: ${operationId}`,
   reload: 'Reload',
+  /** A dialog whose code is not here yet, or cannot be loaded. */
+  lateDialog: {
+    loadingTitle: 'Opening…',
+    loading: 'Loading this dialog.',
+    failedTitle: 'This could not be opened',
+    failed:
+      'Its files could not be loaded. Work may have been updated since you opened this page. Close this to finish what you are writing, then reload the page.',
+  },
   updated: 'Work has been updated.',
   /** One sentence in three parts so the command can be shown as code. */
   serveOlder: {

@@ -14,7 +14,7 @@ import {
 import { PROJECTS_PER_PAGE } from './bootstrap.js';
 import type { ManagementPort } from './management.js';
 import type { PageProjectState } from './page-projects.js';
-import { projectFailureText } from './project-dialogs.js';
+import { projectFailureText } from './project-failure.js';
 import { compareProjects, projectCounts, userProjectNameError } from './projects.js';
 import { SaveRefused } from './save.js';
 import { text } from './strings.js';

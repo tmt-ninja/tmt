@@ -11,7 +11,6 @@ import {
   type ColabSettingsUnavailable,
   type ColabSettingsView,
 } from './colab-settings-source.js';
-import { usePageStoreStopped } from './app-build.js';
 import { CopyCommand } from './copy-command.js';
 import {
   BrowserAction,
@@ -27,7 +26,7 @@ import './colab-settings.css';
  * Colab settings: General (the CLI-managed values, read only) and Templates (#5077), the one
  * setting the browser changes, through the owner.
  */
-export function ColabSettings() {
+export function ColabSettings({ stopped }: { stopped: boolean }) {
   const route = getRouteApi('/settings');
   const { tab = 'general' } = route.useSearch();
   const navigate = route.useNavigate();
@@ -78,7 +77,7 @@ export function ColabSettings() {
           current.id === 'templates' ? (
             (visitedTemplates || tab === 'templates') && <TemplateSettings />
           ) : (
-            <GeneralSettings source={colabSettingsSource} />
+            <GeneralSettings source={colabSettingsSource} stopped={stopped} />
           )
         }
       </BrowserTabs>
@@ -125,12 +124,19 @@ function pageStoreRow(store: ColabSettingsView['pageStore']) {
 }
 
 /** The release flag reports a stop only. Its absence gives no information about configuration. */
-export function GeneralSettings({ source }: { source: ColabSettingsSource }) {
+export function GeneralSettings({
+  source,
+  stopped = false,
+}: {
+  source: ColabSettingsSource;
+  /** The owner's page store has stopped. The route reads it: the module's build stamp, which that
+   * read needs, stays in the module's entry rather than in this late chunk. */
+  stopped?: boolean;
+}) {
   const [view, setView] = useState<ColabSettingsView | ColabSettingsUnavailable | 'failed'>();
   const [attempt, setAttempt] = useState(0);
   const retryFocused = useRef(false);
   const result = useRef<HTMLDivElement>(null);
-  const stopped = usePageStoreStopped();
   const theme = useSyncExternalStore(subscribeTheme, getTheme);
   useEffect(() => {
     let live = true;

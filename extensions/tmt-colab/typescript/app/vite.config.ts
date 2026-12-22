@@ -60,6 +60,8 @@ const diagramChunk = {
         test: /[\\/]mermaid[\\/]dist[\\/]chunks[\\/]mermaid\.core[\\/]/,
         priority: 1,
       },
+      // An icon that two chunks draw is otherwise a file of its own, and the native app takes 160.
+      { name: 'icons', test: /lucide-react[\\/]dist[\\/]esm[\\/]icons[\\/]/, minShareCount: 2 },
     ],
   },
 };

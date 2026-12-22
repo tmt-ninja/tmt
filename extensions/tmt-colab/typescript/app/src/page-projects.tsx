@@ -14,7 +14,10 @@ import {
   type Ref,
 } from 'react';
 import { rememberPages, rememberedPages } from './quick-switcher-source.js';
-import { NewProjectDialog, projectFailureText, type ProjectWriting } from './project-dialogs.js';
+import './project-dialogs.css';
+import type { ProjectWriting } from './project-dialogs.js';
+import { projectFailureText } from './project-failure.js';
+import { NewProjectDialog } from './late-dialogs.js';
 import { pageTitle } from './page-index.js';
 import { pinFailureText, type PagePinRequest, type PagePinState } from './pins.js';
 import { applyProjectChanges, projectCounts, withProject } from './projects.js';
