@@ -186,24 +186,3 @@ func TestASavedCheckNamesExactlyWhoJudges(t *testing.T) {
 		t.Fatalf("writes = %+v, %+v", store.writes, failure)
 	}
 }
-
-func TestAPassedSlotOfACheckIsLateUntilItRuns(t *testing.T) {
-	job := core.OrchJob{ID: "a", Revision: 2, Schedule: core.OrchJobSchedule{Kind: core.OrchJobEvery, Zone: "UTC", Seconds: 60}}
-	through := int64(240_000)
-	for name, tc := range map[string]struct {
-		runs []core.OrchJobRun
-		want int64 // 0 is not late
-	}{
-		"never ran":        {nil, 0},
-		"older definition": {[]core.OrchJobRun{{Revision: 1, SlotMs: 60_000}}, 0},
-		"ran this slot":    {[]core.OrchJobRun{{Revision: 2, SlotMs: 300_000}}, 0},
-		"one slot behind":  {[]core.OrchJobRun{{Revision: 2, SlotMs: 240_000}}, 300_000},
-		"two slots behind": {[]core.OrchJobRun{{Revision: 2, SlotMs: 180_000}}, 240_000},
-		"missed range":     {[]core.OrchJobRun{{Revision: 2, SlotMs: 60_000, Check: &core.OrchCheckRun{MissedThroughMs: &through}}}, 300_000},
-	} {
-		late, failure := lateCheckSlot(job, tc.runs, 310_000)
-		if failure != nil || (late == nil) != (tc.want == 0) || late != nil && *late != tc.want {
-			t.Errorf("%s: %v, %v; want %d", name, late, failure, tc.want)
-		}
-	}
-}

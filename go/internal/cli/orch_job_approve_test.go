@@ -31,6 +31,7 @@ type checkWorld struct {
 	root     string
 	owner    string
 	marks    int
+	anchor   int64 // where the hourly schedule of a defined job starts
 	// One terminal serves every command of a test.
 	tty     *os.File
 	input   io.Writer
@@ -105,7 +106,7 @@ func (w *checkWorld) define(verb []string, check map[string]any) map[string]any 
 func (w *checkWorld) tryDefine(status int, verb []string, check map[string]any) map[string]any {
 	w.Helper()
 	data, err := json.Marshal(map[string]any{"kind": "check", "ownerIdentityId": w.owner, "title": "Idle check", "message": "Report idle seats.", "check": check,
-		"schedule": map[string]any{"kind": "every", "zone": "UTC", "seconds": 3600, "anchorMs": 0}})
+		"schedule": map[string]any{"kind": "every", "zone": "UTC", "seconds": 3600, "anchorMs": w.anchor}})
 	if err != nil {
 		w.Fatal(err)
 	}
@@ -327,4 +328,50 @@ func TestAJobKeepsTheEvaluatorItWasSavedWith(t *testing.T) {
 	contains(t, w.terminal(0, "", "evaluator", "rm", "mine"), "still used by", "j1")
 	w.wantError("evaluator_missing", w.json(1, send...))
 	contains(t, w.terminal(3, "", "orch", "job", "approve", "j1"), "was removed")
+}
+
+// A slot is late only while it has no record: a failed run is a record, and a
+// run by hand takes no slot.
+func TestACheckIsLateUntilItsSlotHasARecord(t *testing.T) {
+	for code, check := range map[string]map[string]any{
+		"probe_timeout": {"probe": map[string]any{"lang": "sh", "code": "sleep 20", "timeoutMs": 1000}},
+		"daily_cap":     {"evaluator": map[string]any{"name": "claude", "model": "claude-haiku-5-5", "effort": "low", "maxBudgetUsd": 0.01, "timeoutMs": 5000}},
+	} {
+		t.Run(code, func(t *testing.T) {
+			w := newCheckWorld(t)
+			w.installClaude()
+			const minute = 60_000
+			w.anchor = wallClock{}.NowMs() - 30*minute
+			job := w.define([]string{"add"}, check)["job"].(map[string]any)
+			w.terminal(0, "j1\n", "orch", "job", "approve", "j1")
+			root := home.Root{Dir: w.root, Database: home.DatabaseIn(w.root), Config: filepath.Join(w.root, "config.json")}
+			run := func(slot int64, manual bool) {
+				t.Helper()
+				store, err := storage.Open(t.Context(), root)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer store.Close()
+				result, err := w.app.checkRuns(root, store).Run(t.Context(), core.CheckClaimInput{
+					JobID: job["id"].(string), Revision: uint64(job["revision"].(float64)), SlotMs: slot, Manual: manual})
+				if err != nil || result == nil || result.Error == nil || string(result.Error.Code) != code {
+					t.Fatalf("result = %+v, %v; want %s", result, err, code)
+				}
+			}
+			late := func(want any) {
+				t.Helper()
+				row := w.json(0, "orch", "job", "ls")["jobs"].([]any)[0].(map[string]any)
+				if row["lateAtMs"] != want {
+					t.Fatalf("late = %v, want %v", row["lateAtMs"], want)
+				}
+			}
+			late(nil) // only the clock knows where a new job starts
+			run(w.anchor-60*minute, false)
+			late(float64(w.anchor))
+			run(wallClock{}.NowMs(), true)
+			late(float64(w.anchor))
+			run(w.anchor, false)
+			late(nil)
+		})
+	}
 }

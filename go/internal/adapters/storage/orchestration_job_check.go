@@ -296,9 +296,15 @@ func insertMissedChecks(r records, job core.OrchJob, from, through int64, now ui
 // missed. A run by hand uses no slot.
 func (s *RequestService) LastCheckSlot(ctx context.Context, jobID string, revision uint64) (last *int64, err error) {
 	err = s.store.transact(ctx, true, func(r records) error {
-		return r.one("SELECT MAX(COALESCE(missed_through_ms,slot_ms)) FROM orchestration_job_runs WHERE job_id=? AND revision=? AND manual=0",
-			jobID, revision).Scan(&last)
+		last, err = lastCheckSlot(r, jobID, revision)
+		return err
 	})
+	return last, err
+}
+
+func lastCheckSlot(r records, jobID string, revision uint64) (last *int64, err error) {
+	err = r.one("SELECT MAX(COALESCE(missed_through_ms,slot_ms)) FROM orchestration_job_runs WHERE job_id=? AND revision=? AND manual=0",
+		jobID, revision).Scan(&last)
 	return last, err
 }
 

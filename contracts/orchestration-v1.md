@@ -627,7 +627,7 @@ cannot be sent, the run is still recorded. Check runs are kept for 30 days, and
 the newest always stays.
 
 In the jobs view, a check row has `kind:"check"`, `approved`, the `evaluator` it names,
-and `lateAtMs` while a passed slot waits to run. An entry of `recentRuns` has `check`
+and `lateAtMs` while a passed slot has no record. A failed, refused, skipped or missed slot has one; a run by hand takes no slot. An entry of `recentRuns` has `check`
 with `outcome`, `summary`, `errorCode`, `finishedAtMs` and what the `evaluator` used;
 reading one job adds `result`, its path, version and sign-in method. A null `costUsd`
 or token count is unknown.

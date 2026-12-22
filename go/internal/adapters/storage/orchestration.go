@@ -138,7 +138,7 @@ func (s *Storage) ReadJobs(ctx context.Context, q core.OrchJobQuery) (core.OrchJ
 			return err
 		}
 		page.RecentRuns = make(map[string][]core.OrchJobRun)
-		page.Approved = make(map[string]bool)
+		page.Approved, page.LastCheckSlots = make(map[string]bool), make(map[string]int64)
 		delivery := deliveryProjector{r: r, now: q.NowMs, calendar: calendar}
 		for _, job := range page.Items {
 			if job.Check != nil {
@@ -147,6 +147,13 @@ func (s *Storage) ReadJobs(ctx context.Context, q core.OrchJobQuery) (core.OrchJ
 					return err
 				}
 				page.Approved[job.ID] = state.Approved
+				last, err := lastCheckSlot(r, job.ID, job.Revision)
+				if err != nil {
+					return err
+				}
+				if last != nil {
+					page.LastCheckSlots[job.ID] = *last
+				}
 			}
 			runs, err := orchJobRuns(&delivery, job.ID)
 			if err != nil {

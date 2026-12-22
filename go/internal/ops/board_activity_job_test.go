@@ -221,7 +221,7 @@ func checkJobsCase(t *testing.T, look Look) *boardApp {
 		row := &rows[index]
 		row.state, row.title, row.approved, row.key, row.hold, row.recentRuns = state, &title, &approved, nil, nil, nil
 		for i := range runs {
-			row.recentRuns = append(row.recentRuns, cronLastRun{atMS: at, check: &runs[i]})
+			row.recentRuns = append(row.recentRuns, cronLastRun{atMS: at - uint64(i)*60*60_000, check: &runs[i]})
 		}
 	}
 	set(0, cronJobReady, "Idle check", true, cronCheckRun{"alert", "tui-5 idle 47m, no hold", "", "1.2K in  ·  56 out  ·  cost unknown"}, cronCheckRun{"ok", "ok", "", ""}, cronCheckRun{"error", "slow", "probe_timeout", ""})
@@ -303,8 +303,12 @@ func waitingChecksCase(t *testing.T, look Look) *boardApp {
 	a := checkJobsCase(t, look)
 	rows := a.orch.snapshot().jobs.listed.rows
 	rows[0].title, rows[0].recentRuns[0].check.summary = ptr("閒置座位檢查：沒有工作也沒有保留"), "tui-5 已閒置四十七分鐘，沒有任何保留；建議分配下一個工作"
+	// The slot at 21:30 has no record; the three before it have one.
 	late := rows[0].recentRuns[0].atMS
 	rows[0].lateMS = &late
+	for i := range rows[0].recentRuns {
+		rows[0].recentRuns[i].atMS -= 60 * 60_000
+	}
 	rows[1].approved, rows[1].recentRuns[0].check = ptr(true), &cronCheckRun{"error", "Today's limit of 5 evaluator runs is used.", "daily_cap", ""}
 	return a
 }
@@ -321,7 +325,7 @@ func TestCheckJobsFitSmallAndWideText(t *testing.T) {
 			{140, 40, []string{"✕ daily cap  "}, []string{"SCHEDULE", "daily cap…"}}, // the list has half the width
 		} {
 			frame := screenOf(a, tc.width, tc.height)
-			for _, want := range append(tc.want, "○ late", "not run yet", "Wed 21:30 · tui-5") {
+			for _, want := range append(tc.want, "○ late", "not run yet", "Wed 20:30 · tui-5") {
 				if !strings.Contains(frame, want) {
 					t.Errorf("%s %dx%d: missing %q in\n%s", look.name, tc.width, tc.height, want, frame)
 				}

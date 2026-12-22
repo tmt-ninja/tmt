@@ -33,12 +33,14 @@ type OrchJobQuery struct {
 }
 
 type OrchJobReadPage struct {
-	Items       []OrchJob
-	NextAfter   *uint64
-	Policy      OrchPolicySnapshot
-	RecentRuns  map[string][]OrchJobRun
-	Approved    map[string]bool // check jobs whose stored definition the user approved
-	FullMessage *string
+	Items      []OrchJob
+	NextAfter  *uint64
+	Policy     OrchPolicySnapshot
+	RecentRuns map[string][]OrchJobRun
+	// LastCheckSlots is what the clock starts from: see LastCheckSlot.
+	LastCheckSlots map[string]int64
+	Approved       map[string]bool // check jobs whose stored definition the user approved
+	FullMessage    *string
 }
 
 type OrchJobWriteQuery struct {
