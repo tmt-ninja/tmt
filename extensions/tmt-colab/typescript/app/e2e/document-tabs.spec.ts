@@ -160,9 +160,9 @@ test('pages left behind leave memory', async ({ page }) => {
         await expect(body(page, title)).toBeVisible();
       }
   };
-  // Three pages may stay, however many were opened: the one on screen, and two earlier ones that
-  // callbacks of the page view still name (its heading lookup and its copied block link). The view
-  // stays mounted from page to page, and React keeps a callback until its inputs change.
+  // Three pages may stay, however many were opened: the one on screen, the one just left, and the
+  // first one opened. The page view stays mounted from page to page, and its callbacks keep the last
+  // two until their inputs change.
   await openNine();
   expect((await connections(page)).opened).toHaveLength(10);
   await expect.poll(held).toBeLessThanOrEqual(3);
