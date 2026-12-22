@@ -333,3 +333,86 @@ func TestCloseWakeTurnPruneErrorRollsBackTransaction(t *testing.T) {
 		t.Fatalf("stored turn ends = %d and %+v, %v, merged = %v", prior, closed, err, merged)
 	}
 }
+
+func TestWakeTurnsUsesStartIndexAndPreservesSharedStartIsolation(t *testing.T) {
+	parallelStorageFixture(t)
+	store := bindingFixture(t)
+	ctx := t.Context()
+
+	// Seed two identities sharing the exact same started_ms, one with two requests.
+	// Also seed unrelated request_attempts to verify the planner chooses
+	// request_turns_by_start rather than a recipient scan on request_attempts.
+	editResumeFixture(t, store, `INSERT INTO request_attempts(
+		attempt_id,request_id,route_kind,wait_active,status,inject_preamble,cadence_reserved,
+		prepared_at_ms,sending_at_ms,settled_at_ms,expires_at_ms,retention_days,retention_expires_at_ms,
+		originator_kind,originator_identity_id,recipient_identity_id,request_kind,wake_state
+	) VALUES
+		('att_1','req_1','inbox',0,'queued',0,0,9000,9000,9500,90000,30,90000,'verified',?2,?1,'request','sent'),
+		('att_2','req_2','inbox',0,'queued',0,0,9100,9100,9600,90000,30,90000,'verified',?2,?1,'request','sent'),
+		('att_3','req_3','inbox',0,'queued',0,0,9200,9200,9700,90000,30,90000,'verified',?1,?2,'request','sent')`,
+		bindingOwnerID, bindingOtherID)
+	editResumeFixture(t, store, `WITH RECURSIVE extra(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM extra WHERE n<20)
+		INSERT INTO request_attempts(
+			attempt_id,request_id,route_kind,wait_active,status,inject_preamble,cadence_reserved,
+			prepared_at_ms,sending_at_ms,settled_at_ms,expires_at_ms,retention_days,retention_expires_at_ms,
+			originator_kind,originator_identity_id,recipient_identity_id,request_kind,wake_state
+		) SELECT 'att_extra_'||n,'req_extra_'||n,'inbox',0,'queued',0,0,9000+n,9000+n,9500+n,90000,30,90000,
+			'verified',?2,?1,'request','sent' FROM extra`,
+		bindingOwnerID, bindingOtherID)
+	editResumeFixture(t, store, `INSERT INTO request_turns(request_id,started_ms,ended_ms) VALUES
+		('req_1',10000,12000),('req_2',10000,12000),('req_3',10000,13000)`)
+	editResumeFixture(t, store, `INSERT INTO wake_turns(identity_id,started_ms,ended_ms,measured) VALUES
+		(?1,10000,12000,0),(?2,10000,13000,0)`, bindingOwnerID, bindingOtherID)
+
+	for _, tc := range []struct {
+		name string
+		ids  string
+	}{
+		{"all identities", "[]"},
+		{"filtered identity", `["` + string(bindingOwnerID) + `"]`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rows, err := store.db.QueryContext(ctx, "EXPLAIN QUERY PLAN "+wakeTurnsSQL, 0, 20000, tc.ids, 1001)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer rows.Close()
+			var plan []string
+			for rows.Next() {
+				var id, parent, notused int
+				var detail string
+				if err := rows.Scan(&id, &parent, &notused, &detail); err != nil {
+					t.Fatal(err)
+				}
+				plan = append(plan, detail)
+			}
+			if err := rows.Err(); err != nil {
+				t.Fatal(err)
+			}
+			joined := strings.Join(plan, "\n")
+			if !strings.Contains(joined, "USING COVERING INDEX request_turns_by_start (started_ms=?)") {
+				t.Fatalf("wakeTurns plan does not seek request_turns_by_start:\n%s", joined)
+			}
+			if strings.Contains(joined, "recipient_identity_id=?") {
+				t.Fatalf("wakeTurns plan still scans request_attempts by recipient:\n%s", joined)
+			}
+			if strings.Contains(joined, "SCAN t") || strings.Contains(joined, "SCAN a") {
+				t.Fatalf("wakeTurns plan performs a full scan:\n%s", joined)
+			}
+		})
+	}
+
+	page, err := store.WakeTurns(ctx, core.WakeTurnQuery{FromMs: 0, ThroughMs: 20000, Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Turns) != 2 {
+		t.Fatalf("turns = %+v, want 2", page.Turns)
+	}
+	if page.Turns[0].IdentityID != bindingOwnerID || !reflect.DeepEqual(page.Turns[0].RequestIDs, []core.RequestID{"req_1", "req_2"}) {
+		t.Fatalf("owner turn = %+v", page.Turns[0])
+	}
+	if page.Turns[1].IdentityID != bindingOtherID || !reflect.DeepEqual(page.Turns[1].RequestIDs, []core.RequestID{"req_3"}) {
+		t.Fatalf("other turn = %+v", page.Turns[1])
+	}
+}
