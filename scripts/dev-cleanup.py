@@ -25,8 +25,6 @@ DAY = 86400
 GO_IDLE = 6 * 3600
 SEAT = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 TASK = re.compile(r"(scratch|evidence)-[a-f0-9]{24}")
-# The program itself, not an argument: a wrapper that waits to start Go uses no cache yet.
-GO = r"^([^[:space:]]*/)?(go([0-9.]+)?|compile|link|vet)([[:space:]]|$)"
 PGREP = "/usr/bin/pgrep"
 
 
@@ -161,8 +159,6 @@ def sweep_go(now, apply):
     if not CACHE.exists():
         return
     device = directory(CACHE, private=False).st_dev
-    if not quiet(PGREP, "-f", GO):
-        return report(CACHE, "keep", "Go active or unknown")
     total = 0
     oldest = []
     for bucket in CACHE.iterdir():
@@ -173,7 +169,10 @@ def sweep_go(now, apply):
         for entry in bucket.iterdir():
             if not re.fullmatch(bucket.name + "[0-9a-f]{62}-[ad]", entry.name):
                 continue
-            info = entry.lstat()
+            try:
+                info = entry.lstat()
+            except FileNotFoundError:
+                continue  # Go trimmed it meanwhile.
             if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
                     or info.st_nlink != 1 or info.st_dev != device):
                 continue
@@ -183,19 +182,21 @@ def sweep_go(now, apply):
     report(CACHE, "inventory", "allocated Go cache bytes", total)
     if total <= CAP or not oldest:
         return
-    if not idle(CACHE):
-        return report(CACHE, "keep", "busy or unknown")
     for _, entry, info in sorted(oldest):
         if total <= CAP:
             break
         size = info.st_blocks * 512
         report(entry, "eligible", "above soft cap and unused over 6h", size)
         if apply:
-            if not quiet(PGREP, "-f", GO):
-                return report(CACHE, "keep", "Go active or unknown")
-            if entry.resolve() != entry or identity(entry.lstat()) != identity(info):
-                return report(entry, "keep", "cache changed")
-            entry.unlink()
+            # Go trims its own cache beside running builds in the same way: a hit first
+            # refreshes an entry this old, and a missing entry is a miss that Go rebuilds.
+            try:
+                if identity(entry.lstat()) != identity(info):
+                    report(entry, "keep", "used since the scan")
+                    continue
+                entry.unlink()
+            except FileNotFoundError:
+                pass  # Go trimmed it first.
             report(entry, "removed", "Go cache", size)
         total -= size
 
