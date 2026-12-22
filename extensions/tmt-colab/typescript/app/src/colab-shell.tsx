@@ -35,6 +35,8 @@ import { useShortcuts } from './use-shortcuts.js';
 import { onTemplateCount, templateCount } from './templates.js';
 import { ShellNotices } from './shell-notices.js';
 import { TEAMS_ROW, teamMenu, teamMenuPath } from './team-menu.js';
+import { inShell } from './entry.js';
+import { DocumentTabsContext, useDocumentTabs } from './document-tabs.js';
 import { teamTree } from './team-work-model.js';
 
 /** The TMT app's slot when Colab runs as its `/colab/` route; the app owns the rail then. */
@@ -124,6 +126,16 @@ export function ColabShell({
   const currentPage = location.pathname.startsWith('/pages/')
     ? location.pathname.slice('/pages/'.length).split('/')[0]
     : undefined;
+  // The app and the local preview keep the tabs in the address; a bare mount's address has no room.
+  const documents = useDocumentTabs(
+    inShell() || !space ? currentPage : undefined,
+    location.search,
+    listed ?? NO_PAGES,
+  );
+  const openPage = (pageId: string) =>
+    documents
+      ? documents.open(pageId)
+      : void router.navigate({ to: '/pages/$pageId', params: { pageId } });
   useEffect(() => {
     if (!currentPage) return;
     const above = teamMenuPath(tree, currentPage);
@@ -231,6 +243,7 @@ export function ColabShell({
                   teamMenu({
                     tree,
                     currentPage,
+                    openInTab: documents?.openInTab,
                     teamView: workRoute && (location.search as { view?: string }).view === 'team',
                     open: teamsOpen,
                     pageHref: (pageId) =>
@@ -291,6 +304,7 @@ export function ColabShell({
     templates,
     tree,
     teamsOpen,
+    documents,
   ]);
   const select = (id: string) => {
     if (id === 'colab') {
@@ -306,13 +320,11 @@ export function ColabShell({
     if (id === TEAMS_ROW)
       return (void router.navigate({ to: WORK_HOME_PATH, search: { view: 'team' } }), true);
     if (id.startsWith('team:') || id.startsWith('agent:')) {
-      const pageId = id.slice(id.indexOf(':') + 1);
-      void router.navigate({ to: '/pages/$pageId', params: { pageId } });
+      openPage(id.slice(id.indexOf(':') + 1));
       return true;
     }
     if (id.startsWith('shell:')) {
-      const pageId = id.slice('shell:'.length);
-      void router.navigate({ to: '/pages/$pageId', params: { pageId } });
+      openPage(id.slice('shell:'.length));
       return true;
     }
     const shortcut = id.startsWith('shortcut:')
@@ -329,7 +341,9 @@ export function ColabShell({
   };
   const content = (
     <ShortcutMenuRequestSlot value={shortcutRequest}>
-      <ShellNotices>{children}</ShellNotices>
+      <DocumentTabsContext.Provider value={documents}>
+        <ShellNotices>{children}</ShellNotices>
+      </DocumentTabsContext.Provider>
     </ShortcutMenuRequestSlot>
   );
   return hostSlot ? (

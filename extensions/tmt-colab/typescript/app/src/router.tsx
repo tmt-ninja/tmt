@@ -102,6 +102,7 @@ import { moreButtonRect, PageHeaderActions, type PageHeaderAction } from './page
 import { AppHeader } from './app-header.js';
 import { SharedTopBar } from './shared-top-bar.js';
 import { ColabHeader } from './colab-header.js';
+import { keepTabs, tabSearch } from './document-search.js';
 import { creatorName, PageAttribution } from './page-attribution.js';
 import { PageLayoutSection } from './page-layout-section.js';
 import { ErrorDetails, NoticeCard, RecoveryBody } from './notice-card.js';
@@ -900,6 +901,9 @@ function PageOpenFailure({
   );
 }
 const root = createRootRouteWithContext<AppContext>()({
+  // The document tabs belong to the window, so every route keeps them (#7522).
+  validateSearch: tabSearch,
+  search: { middlewares: [keepTabs] },
   component: Shell,
   errorComponent: function RootError({ error }) {
     const router = useRouter();
@@ -1395,7 +1399,12 @@ function routePageRouting(router: ReturnType<typeof useRouter>): PageRouting {
     },
     pageHref: (pageId, hint) =>
       router.history.createHref(
-        router.buildLocation({ to: '/pages/$pageId', params: { pageId }, search: hint }).publicHref,
+        // A page's address is shared, compared and handed to page content: it names no other tab.
+        router.buildLocation({
+          to: '/pages/$pageId',
+          params: { pageId },
+          search: { ...hint, tabs: undefined },
+        }).publicHref,
       ),
   };
 }

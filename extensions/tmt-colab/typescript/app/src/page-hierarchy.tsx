@@ -11,6 +11,7 @@ import '@tmt/browser-ui/ui.css';
 import { browserUiClasses as c } from '@tmt/browser-ui/static';
 import { ArrowLeft, FileText, ListTree } from 'lucide-react';
 import { useMemo, useSyncExternalStore, type ReactNode } from 'react';
+import { DocumentAnchor } from './document-tabs.js';
 import { text } from './strings.js';
 import { getTheme, subscribeTheme } from './theme.js';
 import { useMedia } from './use-media.js';
@@ -28,14 +29,19 @@ function PageItem({ row, href, current }: { row: SubpageRow; href: string; curre
   const title = row.title ?? text.workBand.unknownPage;
   return (
     <DropdownMenuItem asChild>
-      <a href={href} className="page-hierarchy-item" aria-current={current ? 'page' : undefined}>
+      <DocumentAnchor
+        pageId={row.id}
+        href={href}
+        className="page-hierarchy-item"
+        aria-current={current ? 'page' : undefined}
+      >
         <span className="page-hierarchy-title" title={title}>
           {current ? t.thisPage(title) : title}
         </span>
         <span className={`page-hierarchy-state ${c.countChip}`} data-state={row.state ?? 'unknown'}>
           {row.state ? text.workBand.taskState[row.state] : text.workBand.unknown}
         </span>
-      </a>
+      </DocumentAnchor>
     </DropdownMenuItem>
   );
 }
@@ -87,10 +93,14 @@ export function usePageHierarchy({
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="page-hierarchy-menu">
             <DropdownMenuItem asChild>
-              <a href={pageHref(link.page)} className="page-hierarchy-item">
+              <DocumentAnchor
+                pageId={link.page}
+                href={pageHref(link.page)}
+                className="page-hierarchy-item"
+              >
                 <ArrowLeft aria-hidden="true" />
                 <span className="page-hierarchy-title">{t.back(holder.title)}</span>
-              </a>
+              </DocumentAnchor>
             </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuLabel>{t.siblings(holder.title, siblings.length)}</DropdownMenuLabel>
@@ -132,23 +142,19 @@ export function RelatedPages({
   const labels = text.related;
   function link(row: RelatedPage, menu = false) {
     return (
-      <a
+      <DocumentAnchor
         key={row.id}
+        pageId={row.id}
         href={pageHref(row.id)}
         className={menu ? 'page-hierarchy-item' : 'related-chip'}
-        onClick={(event) => {
-          if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
-            return;
-          event.preventDefault();
-          openPage(row.id);
-        }}
+        onOpen={openPage}
       >
         {menu && <FileText className="page-hierarchy-icon" aria-hidden="true" />}
         <span className="page-hierarchy-title" title={row.title}>
           {row.title}
         </span>
         <span className="related-kind">{labels.kind[row.kind]}</span>
-      </a>
+      </DocumentAnchor>
     );
   }
   return (

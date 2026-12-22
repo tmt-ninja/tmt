@@ -1541,6 +1541,8 @@ export const text = {
     view: 'Team',
     /** The capsule menu's team tree (#7522). */
     menu: {
+      openTab: 'Open in new tab',
+      openPages: 'Open pages',
       row: 'Teams',
       filter: 'Filter teams and agents',
       add: 'New team page',

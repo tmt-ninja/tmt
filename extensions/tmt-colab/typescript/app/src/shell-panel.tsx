@@ -6,6 +6,7 @@ import { compactRelativeTime } from './display-time.js';
 import { pageLinkKey } from './page-link.js';
 import type { LatestComment, ReadingDetails } from './reading-details.js';
 import type { Chapter } from './shell-model.js';
+import { useTabClick } from './document-tabs.js';
 import { text } from './strings.js';
 
 const t = text.shellPage;
@@ -47,6 +48,7 @@ export function ChapterPanel({
 }) {
   /** The page itself in place of the passage list: "Decide here". Panel state, not the address. */
   const [here, setHere] = useState(false);
+  const tabClick = useTabClick();
   const ready = details?.state === 'ready' ? details : undefined;
   const needs = ready?.needs ?? [];
   const latest = ready?.latest;
@@ -87,10 +89,10 @@ export function ChapterPanel({
               data-variant="text"
               to="/pages/$pageId"
               params={{ pageId: chapter.pageId }}
-              onClick={() => {
+              onClick={tabClick(chapter.pageId, () => {
                 setHere(false);
                 onOpen();
-              }}
+              })}
               onKeyDown={pageLinkKey}
             >
               {t.openFullPage}
@@ -135,7 +137,7 @@ export function ChapterPanel({
                       to="/pages/$pageId"
                       params={{ pageId: chapter.pageId }}
                       search={{ read: need.id }}
-                      onClick={onOpen}
+                      onClick={tabClick(chapter.pageId, onOpen)}
                       onKeyDown={pageLinkKey}
                     >
                       {t.openPassage}
@@ -146,7 +148,7 @@ export function ChapterPanel({
                       data-variant="text"
                       to="/pages/$pageId"
                       params={{ pageId: chapter.pageId }}
-                      onClick={onOpen}
+                      onClick={tabClick(chapter.pageId, onOpen)}
                       onKeyDown={pageLinkKey}
                     >
                       {t.openOnPage}
@@ -170,7 +172,7 @@ export function ChapterPanel({
               to="/pages/$pageId"
               params={{ pageId: chapter.pageId }}
               search={{ anchor: chapter.anchor }}
-              onClick={onOpen}
+              onClick={tabClick(chapter.pageId, onOpen)}
               onKeyDown={pageLinkKey}
             >
               {t.openPassage}
@@ -181,7 +183,7 @@ export function ChapterPanel({
             data-variant="text"
             to="/pages/$pageId"
             params={{ pageId: chapter.pageId }}
-            onClick={onOpen}
+            onClick={tabClick(chapter.pageId, onOpen)}
             onKeyDown={pageLinkKey}
           >
             {t.openFullPage}

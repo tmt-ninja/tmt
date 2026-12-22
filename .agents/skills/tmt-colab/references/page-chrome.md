@@ -601,3 +601,10 @@ rule is in [GUI style](../../../../design/gui-style.md#conversation-turn).
 While recovery is required, the active Drawer presents the connection owner's existing
 Reconnect action in a mark-and-word notice below its header. It owns no connection
 state, probe or timer, and reconnect keeps the composer and draft mounted.
+
+Document tabs (#7522) show in the shared bar while more than one page is open. `document-search.ts`
+owns the `tabs=` value and `document-tabs.tsx` its actions; the root route keeps the set across
+navigations. On a wide bar the strip replaces the title and the pill keeps to its module; from 900px
+down a count button follows the title. Host-drawn page links on an open page use `DocumentAnchor` or
+`useTabClick` for Cmd/Ctrl-click. Page content, search, the quick switcher and Needs you keep the
+browser's own modified click.
