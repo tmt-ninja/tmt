@@ -474,7 +474,8 @@ export function renderBlocks(blocks: unknown, surface: Surface = 'export'): stri
   if (body === '') return '';
   if (surface === 'reader') {
     // The frame reserves a marker lane. Size the reading column against the full viewport
-    // so its left edge matches the title in the outer document.
+    // so its left edge matches the title in the outer document. An open dialog's scroll lock
+    // turns the body's left margin into padding, which must not narrow the column.
     // Everything authored is escaped, so only `readerImages` writes the tag. A page without one
     // stays unpinned: a pinned page gets a fresh frame on every edit.
     // The block keeps the page's rhythm, and its focus ring is drawn inside the picture's frame,
@@ -488,7 +489,7 @@ export function renderBlocks(blocks: unknown, surface: Surface = 'export'): stri
     return (
       pin +
       STARTER +
-      '<style>body{box-sizing:border-box;width:min(1280px,calc(100vw - 32px));margin-inline:max(16px,calc((100vw - 1280px)/2)) 0}table{display:table;width:100%;table-layout:fixed}th,td{min-width:0;overflow-wrap:anywhere}</style>' +
+      '<style>body{box-sizing:content-box;width:min(1280px,calc(100vw - 32px));margin-inline:max(16px,calc((100vw - 1280px)/2)) 0}table{display:table;width:100%;table-layout:fixed}th,td{min-width:0;overflow-wrap:anywhere}</style>' +
       imageStyle +
       body
     );

@@ -1295,10 +1295,14 @@ test('a structured share link opens its images full size and offers its files', 
 
     await test.step('the viewer fits, shows real pixels, pans, moves on and gives focus back', async () => {
       // The loop above ends on a phone. A viewer is named by its image's caption.
+      const files = body.getByRole('region', { name: 'Files', includeHidden: true });
+      const resting = await files.boundingBox();
       await first.click();
       const viewer = body.getByRole('dialog', { name: 'Desktop', exact: true });
       const image = viewer.getByAltText('Desktop header');
       await expect(image).toBeInViewport({ ratio: 0.99 });
+      // The page behind the viewer keeps its place.
+      expect(await files.boundingBox()).toEqual(resting);
       const box = async () => (await image.boundingBox())!;
       await expect.poll(async () => (await box()).width).toBeLessThanOrEqual(390);
       await viewer.getByRole('button', { name: 'Actual size' }).click();
