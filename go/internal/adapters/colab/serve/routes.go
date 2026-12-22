@@ -24,6 +24,7 @@ type object = map[string]any
 const local = "/.tmt/colab/local/"
 const StopPath = local + "stop"
 const ListPath = local + "page-list"
+const releasePath = local + "serve-release"
 const ManagementPath = "/.tmt/colab/management"
 const protocol = "colab-sync-v2"
 
@@ -319,7 +320,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		respond(w, 200, data)
 		return
 	}
-	if name == "/api/serve-release" && r.Method == "GET" {
+	if name == "/api/serve-release" && r.Method == "GET" || name == releasePath {
 		status := s.releaseInfo.status()
 		if s.pageStoreStopped() {
 			status["pageStoreStopped"] = true

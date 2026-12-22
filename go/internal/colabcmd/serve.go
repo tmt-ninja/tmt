@@ -131,7 +131,7 @@ func (c *command) serve(ctx context.Context, o serveOptions, h *extserve.Handoff
 	if err != nil {
 		return fail(err, true)
 	}
-	server.TrackRelease(c.exe, Version, c.json || o.worker)
+	server.TrackRelease(c.exe, Version, c.json || o.worker, c.stderr)
 	door, err := server.Connect(c.core, c.stop.Load)
 	if err != nil {
 		return fail(err, false)

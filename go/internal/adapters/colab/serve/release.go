@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -23,18 +24,35 @@ type candidate struct {
 type release struct {
 	directory, version string
 	json               bool
+	warnings           io.Writer
 	mu                 sync.Mutex
 	installed, failed  string
+	retryAt            time.Time
+	pause              time.Duration
 	next               *candidate
+}
+
+// A failed check says little about the release: Core can be busy or changing
+// during the same upgrade. It is tried again, less and less often.
+const (
+	releaseTick     = 5 * time.Second
+	releaseMaxPause = 5 * time.Minute
+)
+
+// releaseNotice is what a person reads when the serve could not move by itself.
+func releaseNotice(running, installed string) string {
+	return "Colab " + installed + " is installed, but " + running + " is still running: the new release did not pass its checks. Run tmt colab stop, then tmt colab serve --background."
 }
 
 var versionPattern = regexp.MustCompile(`^[a-zA-Z0-9.+-]{1,64}$`)
 var invalidRelease = errors.New("invalid installed Colab release")
+var errReleasePaused = errors.New("the installed Colab release is checked again later")
 
 // TrackRelease watches only the install layout. Neither a development
 // executable nor a relocated copy selects programs from a user's PATH.
-func (s *Server) TrackRelease(exe, version string, jsonOutput bool) {
+func (s *Server) TrackRelease(exe, version string, jsonOutput bool, warnings io.Writer) {
 	s.releaseInfo.version = version
+	s.releaseInfo.warnings = warnings
 	s.releaseInfo.json = jsonOutput
 	path, err := filepath.EvalSymlinks(exe)
 	if err != nil {
@@ -45,6 +63,22 @@ func (s *Server) TrackRelease(exe, version string, jsonOutput bool) {
 	if filepath.Base(path) == "tmt-colab" && filepath.Base(releases) == "releases" && filepath.Base(filepath.Dir(releases)) == "tmt-colab" {
 		s.releaseInfo.directory = parent
 	}
+}
+
+// FailedRelease is the notice of a running serve that could not move to the
+// installed release, or "". A serve that cannot tell is not a failure.
+func FailedRelease(ctx context.Context, root string) string {
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	code, raw, err := Post(ctx, root, releasePath, nil)
+	var status struct {
+		Running, Installed string
+		RestartFailed      bool
+	}
+	if err != nil || code != 200 || json.Unmarshal(raw, &status) != nil || !status.RestartFailed {
+		return ""
+	}
+	return releaseNotice(status.Running, status.Installed)
 }
 func (r *release) status() object {
 	r.mu.Lock()
@@ -57,6 +91,17 @@ func (r *release) status() object {
 		}
 	}
 	return out
+}
+
+// core is the tmt that the selected release calls back. A serve can outlive
+// the executable that started it; then it is the tmt of the same installation.
+func (r *release) core() string {
+	started := invoke.Getenv("TMT_EXECUTABLE")
+	installed := filepath.Join(r.directory, "..", "..", "..", "..", "bin", "tmt")
+	if !invoke.IsExecutable(started) && invoke.IsExecutable(installed) {
+		return installed
+	}
+	return started
 }
 func (r *release) current() (string, error) {
 	return filepath.EvalSymlinks(filepath.Join(filepath.Dir(filepath.Dir(r.directory)), "current"))
@@ -103,12 +148,15 @@ func (r *release) selected(ctx context.Context) (*candidate, error) {
 		return nil, nil
 	}
 	c := &candidate{filepath.Join(active, "tmt-colab"), value.Version, value.Hashes["tmt-colab"]}
-	// A failed preflight is terminal for this version. Keep reporting it,
-	// but do not rehash the executable on every watcher tick.
+	// Keep reporting a failed preflight, but do not rehash the executable and
+	// run it on every watcher tick.
 	r.mu.Lock()
-	failed := r.failed == c.version
+	paused := r.failed == c.version && time.Now().Before(r.retryAt)
 	r.mu.Unlock()
-	if failed || len(c.digest) != 64 {
+	if paused {
+		return c, errReleasePaused
+	}
+	if len(c.digest) != 64 {
 		return c, invalidRelease
 	}
 	file, err := owned(dir, "tmt-colab", 512<<20)
@@ -157,8 +205,12 @@ func (r *release) check(ctx context.Context, space string) bool {
 	}
 	r.installed = c.version
 	r.mu.Unlock()
+	if err == errReleasePaused {
+		return false
+	}
 	if err == nil {
-		out, failure := invoke.Run(invoke.Request{Program: c.program, Args: []string{"serve", "--upgrade-check", "--inherit-serve-lock", "--json", "--no-open"}, Deadline: time.Now().Add(30 * time.Second), MaxStreamBytes: 16384}, func() bool { return ctx.Err() != nil })
+		out, failure := invoke.Run(invoke.Request{Program: c.program, Args: []string{"serve", "--upgrade-check", "--inherit-serve-lock", "--json", "--no-open"}, Deadline: time.Now().Add(30 * time.Second), MaxStreamBytes: 16384,
+			Launch: invoke.LaunchOptions{Environment: invoke.Environment{Kind: invoke.InheritWith, Values: [][2]string{{"TMT_EXECUTABLE", r.core()}}}}}, func() bool { return ctx.Err() != nil })
 		var ready struct {
 			State   string  `json:"state"`
 			Version string  `json:"version"`
@@ -168,15 +220,26 @@ func (r *release) check(ctx context.Context, space string) bool {
 		if failure == nil && out.Status.Success() && strict(out.Stdout, &ready) == nil && ready.State == "prepared" && ready.Version == c.version && ready.Space == space && ready.Schema != nil {
 			if again, e := r.selected(ctx); e == nil && again != nil && *again == *c && ctx.Err() == nil {
 				r.mu.Lock()
-				r.next = c
+				r.next, r.failed = c, ""
 				r.mu.Unlock()
 				return true
 			}
 		}
 	}
+	if ctx.Err() != nil {
+		return false
+	}
 	r.mu.Lock()
-	r.failed = c.version
+	first := r.failed != c.version
+	if first {
+		r.failed, r.pause = c.version, 0
+	}
+	r.pause = min(max(2*r.pause, releaseTick), releaseMaxPause)
+	r.retryAt = time.Now().Add(r.pause)
 	r.mu.Unlock()
+	if first {
+		_, _ = fmt.Fprintln(r.warnings, releaseNotice(r.version, c.version))
+	}
 	return false
 }
 
@@ -191,7 +254,7 @@ func (s *Server) watchRelease(parent context.Context) func() {
 	done := make(chan struct{})
 	time.AfterFunc(0, func() {
 		defer close(done)
-		ticker := time.NewTicker(5 * time.Second)
+		ticker := time.NewTicker(releaseTick)
 		defer ticker.Stop()
 		for ctx.Err() == nil {
 			if r.check(ctx, s.Space()) {
@@ -221,5 +284,5 @@ func (s *Server) replace(ctx context.Context) error {
 	if r.json {
 		args = append(args, "--json")
 	}
-	return sys.ExecWithInput(current.program, args, append(os.Environ(), "TMT_COLAB_REPLACEMENT=1"), s.lock)
+	return sys.ExecWithInput(current.program, args, invoke.OverlayEnv(os.Environ(), []string{"TMT_EXECUTABLE=" + r.core(), "TMT_COLAB_REPLACEMENT=1"}), s.lock)
 }

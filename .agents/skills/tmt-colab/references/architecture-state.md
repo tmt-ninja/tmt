@@ -521,8 +521,8 @@ The same check reads `GET api/serve-release` (the serve release handler and cont
 follows verified `current` selections without an installer hook: receipt-bound executable,
 read-only app/store preflight, idle drain up to 60 seconds, then ordinary store startup.
 New writes stop during the drain; admitted saves and attachment maintenance finish first.
-Pre-cutoff failure keeps the old serve and names manual recovery (`restartFailed:true` in
-its release status). Post-cutoff failure names the release and manual recovery, exits
+Pre-cutoff failure keeps the old serve, names manual recovery (`restartFailed:true` in
+its release status, and stderr of the next commands) and is retried with a growing pause. Post-cutoff failure names the release and manual recovery, exits
 unsuccessfully and never claims rollback. The native release handoff uses
 normal stop: an owned Remote is reaped, an attached Remote stays up. The selected release
 execs through ordinary startup, so Remote ownership/stop reporting stay truthful without a

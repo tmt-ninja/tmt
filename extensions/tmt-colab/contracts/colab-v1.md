@@ -5969,15 +5969,22 @@ verified, for the same session, while the live list names the same revision for 
 covers its epoch, cuts and the membership head); otherwise it reads and verifies the list again.
 
 A serve running from an installed release (`<lib>/tmt-colab/releases/<id>/tmt-colab`)
-follows the install's `current` selection (`serve_release.rs`); version direction belongs to
+follows the install's `current` selection (`serve/release.go`); version direction belongs to
 installation, not Colab. A different release with a different receipt version is checked
 at most every five seconds while serving, including background and JSON modes. The release
 must remain under the same `releases` directory, with an owned regular executable matching
 its receipt SHA-256 (bounded to 512 MiB and ten seconds). The selected executable's hidden,
 read-only `serve --upgrade-check --json --no-open` confirms its bundled app, existing root
 keys and supported store before any cutoff. It does not migrate, open a door or pair a device.
+The check and the replacement call the Core that started the serve. When that executable is gone,
+they call `bin/tmt` of the serve's own installation.
 A failed check leaves the old service live and prints one warning naming both versions and
-`Run tmt colab stop, then tmt colab serve --background.` The same session-admitted
+`Run tmt colab stop, then tmt colab serve --background.` It is not final: the same version is
+checked again after five seconds, then after twice the pause before, up to five minutes, until it
+passes or another release is selected. As long as the last check failed, every `tmt colab` command
+except `stop` prints the same text on stderr, because a background serve's own output is not kept; a
+command that fails in JSON mode prints only its error. Commands read this from the owner-only
+`POST /.tmt/colab/local/serve-release`. The same session-admitted
 `GET /api/serve-release` returns `{running, installed, restartFailed:true}` for that failed
 selection; otherwise the existing `{running, installed}` or `{running}` shapes apply.
 Versions are at most 64 characters of `[0-9A-Za-z.+-]`; malformed selections and development

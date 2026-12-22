@@ -22,6 +22,9 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == "__decoder" {
 		os.Exit(Run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr, nil))
 	}
+	if filepath.Base(os.Args[0]) == "tmt-colab" {
+		os.Exit(installedCommand())
+	}
 	os.Exit(colabpages.Twice(func() int { return clitest.RunGuarded(m, false) }))
 }
 func TestPageSourceAndRetainedTailLimits(t *testing.T) {
