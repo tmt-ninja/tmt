@@ -127,6 +127,8 @@ function expectNativeSchema(
       'orchestration_job_legacy_counters',
       'orchestration_job_imports',
       'orchestration_job_runs',
+      'orchestration_job_approvals',
+      'orchestration_check_budget',
       'digest_receiving_settings',
       'orchestration_pending_wakes',
       'orchestration_wake_clock',
