@@ -1,11 +1,13 @@
 import { createHash } from 'node:crypto';
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { writeExecutable } from '../support/executable-fixture.mjs';
@@ -131,6 +133,10 @@ exec "$@"`
     'apt-get',
     `printf '%s\\n' "$*" >> "$LOG_DIR/apt"
 case " $* " in *' --download-only '*)
+  if [ -n "$MISSING_PACKAGE" ]; then
+    echo "E: Unable to locate package $MISSING_PACKAGE" >&2
+    exit 100
+  fi
   for arg; do
     case "$arg" in Dir::Cache::archives=*) printf 'deb bytes' > "\${arg#*=}/zsh_1_amd64.deb";; esac
   done
@@ -159,9 +165,13 @@ const remainingMirrors =
   'https://archive.ubuntu.com/ubuntu/\tpriority:2\n' +
   'https://security.ubuntu.com/ubuntu/\tpriority:3\n';
 const mirrors = azure + remainingMirrors;
-const sourcesFor = (list: string) =>
-  `Types: deb\nURIs: mirror+file:${list}\nSuites: noble noble-updates noble-backports\nComponents: main restricted universe multiverse\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n\n` +
-  `Types: deb\nURIs: mirror+file:${list}\nSuites: noble-security\nComponents: main restricted universe multiverse\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n`;
+const sourcesFor = (
+  list: string,
+  codename = 'noble',
+  keyring = '/usr/share/keyrings/ubuntu-archive-keyring.gpg'
+) =>
+  `Types: deb\nURIs: mirror+file:${list}\nSuites: ${codename} ${codename}-updates ${codename}-backports\nComponents: main restricted universe multiverse\nSigned-By: ${keyring}\n\n` +
+  `Types: deb\nURIs: mirror+file:${list}\nSuites: ${codename}-security\nComponents: main restricted universe multiverse\nSigned-By: ${keyring}\n`;
 
 // Stanza bytes printed by jobs 134548223979 (noble) and 134547841168 (resolute).
 const ec2Sources = {
@@ -204,6 +214,11 @@ function run(
     firstFailStatus?: string;
     awkFailure?: string;
     missingSources?: boolean;
+    symlinkSourcesTo?: string;
+    osRelease?: string | null;
+    missingKeyring?: boolean;
+    missingPackage?: string;
+    expectSourcesChange?: boolean;
     dpkgKills?: string;
     capture?: boolean;
   } = {}
@@ -211,18 +226,30 @@ function run(
   const dir = mkdtempSync(path.join(root, 'case-'));
   const list = path.join(dir, 'apt-mirrors.txt');
   const sources = path.join(dir, 'ubuntu.sources');
+  const osRelease = path.join(dir, 'os-release');
+  const keyring = path.join(dir, 'ubuntu-archive-keyring.gpg');
   const scratch = path.join(dir, 'scratch');
   mkdirSync(scratch);
   const originalSources = (input.sources ?? sourcesFor)(list);
   const originalMirrors = input.mirrors === undefined ? mirrors : input.mirrors;
-  if (!input.missingSources) writeFileSync(sources, originalSources);
+  if (input.symlinkSourcesTo !== undefined) {
+    const target = path.join(dir, 'symlink-target.sources');
+    writeFileSync(target, input.symlinkSourcesTo);
+    symlinkSync(target, sources);
+  } else if (!input.missingSources) {
+    writeFileSync(sources, originalSources);
+  }
   if (originalMirrors !== null) writeFileSync(list, originalMirrors);
+  if (input.osRelease !== null) {
+    writeFileSync(osRelease, input.osRelease ?? 'ID=ubuntu\nVERSION_CODENAME=noble\n');
+  }
+  if (!input.missingKeyring) writeFileSync(keyring, 'keyring bytes\n');
   const result = spawnSync('/bin/bash', ['-e', '-o', 'pipefail', '-c', script], {
     env: {
       PATH: `${bin}:/usr/bin:/bin`,
       LOG_DIR: dir,
       GITHUB_WORKSPACE: repository,
-      PACKAGES: 'zsh binutils musl-tools',
+      PACKAGES: input.missingPackage ?? 'zsh binutils musl-tools',
       ARCHIVE_OUTPUT: input.capture ? path.join(dir, 'captured') : '',
       RUNNER_TEMP: dir,
       FAIL_PHASE: failPhase,
@@ -232,8 +259,11 @@ function run(
       AWK_FAILURE: input.awkFailure ?? '0',
       SED_FAILURE: input.sedFailure ?? '0',
       DPKG_KILLS: input.dpkgKills ?? '0',
+      MISSING_PACKAGE: input.missingPackage ?? '',
       APT_SOURCES: sources,
       APT_MIRRORS: list,
+      APT_OS_RELEASE: osRelease,
+      APT_KEYRING: keyring,
       TMPDIR: scratch,
     },
     encoding: 'utf8',
@@ -247,8 +277,16 @@ function run(
   expect(result.signal).toBeNull();
   expect(readdirSync(scratch)).toEqual([]);
   if (input.missingSources) expect(existsSync(sources)).toBe(false);
-  else expect(readFileSync(sources, 'utf8')).toBe(originalSources);
+  else if (input.symlinkSourcesTo !== undefined) {
+    expect(lstatSync(sources).isSymbolicLink()).toBe(true);
+    expect(readFileSync(path.join(dir, 'symlink-target.sources'), 'utf8')).toBe(
+      input.symlinkSourcesTo
+    );
+  } else if (!input.expectSourcesChange) {
+    expect(readFileSync(sources, 'utf8')).toBe(originalSources);
+  }
   const mirrorBytes = () => (existsSync(list) ? readFileSync(list, 'utf8') : null);
+  const sourcesBytes = () => (existsSync(sources) ? readFileSync(sources, 'utf8') : null);
   const beforeInstall = (attempt: number) =>
     readFileSync(path.join(dir, `mirrors-${attempt}`), 'utf8');
   const beforeUpdate = (attempt: number) =>
@@ -257,9 +295,12 @@ function run(
     result,
     lines,
     mirrorBytes,
+    sourcesBytes,
     beforeInstall,
     beforeUpdate,
     list,
+    sources,
+    keyring,
     originalMirrors,
     originalSources,
     capture: path.join(dir, 'captured'),
@@ -451,7 +492,13 @@ describe('apt-install composite action', () => {
   it('keeps the production source paths internal', () => {
     expect(action).toContain('        APT_SOURCES: /etc/apt/sources.list.d/ubuntu.sources\n');
     expect(action).toContain('        APT_MIRRORS: /etc/apt/apt-mirrors.txt\n');
-    expect(action.split('runs:')[0]).not.toMatch(/APT_SOURCES|APT_MIRRORS/);
+    expect(action).toContain('        APT_OS_RELEASE: /etc/os-release\n');
+    expect(action).toContain(
+      '        APT_KEYRING: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n'
+    );
+    expect(action.split('runs:')[0]).not.toMatch(
+      /APT_SOURCES|APT_MIRRORS|APT_OS_RELEASE|APT_KEYRING/
+    );
   });
 
   it('captures only downloaded archives and uses the same archive directory for unpack', () => {
@@ -813,5 +860,119 @@ describe('apt-install composite action', () => {
     expect(lines('dpkg')).toEqual(['--configure -a']);
     expect(lines('sleeps')).toEqual(['5', '5']);
     expect(result.stderr).not.toContain(interrupted);
+  });
+
+  it.each([
+    ['empty', 'noble', ''],
+    ['whitespace-only', 'resolute', '   \n\t\n'],
+    ['comment-only', 'noble', '# runner image emptied sources\n  # second comment\n\n'],
+  ] as const)(
+    'repairs %s ubuntu.sources for Ubuntu %s before apt-get runs, keeping signing',
+    (label, codename, content) => {
+      const expectedState = label === 'comment-only' ? 'comment-only' : 'empty';
+      const { result, lines, sourcesBytes, list, sources, keyring } = run('', '0', {
+        sources: () => content,
+        osRelease: `ID=ubuntu\nVERSION_CODENAME="${codename}"\n`,
+        expectSourcesChange: true,
+      });
+      expect(result.status, result.stderr).toBe(0);
+      expect(sourcesBytes()).toBe(sourcesFor(list, codename, keyring));
+      expect(result.stdout).toContain(
+        `apt-install: repaired ${sources} (${expectedState}) for Ubuntu ${codename}.`
+      );
+      expect(lines('sudo')).toEqual([
+        'rm -f /etc/apt/sources.list.d/google-chrome.list',
+        'rm -f /etc/apt/sources.list.d/microsoft-prod.sources',
+        `tee ${sources}`,
+        `timeout --verbose --kill-after=10s 60s apt-get ${update}`,
+        `timeout --verbose --kill-after=10s 120s apt-get ${download}`,
+        `timeout --verbose --kill-after=10s 240s apt-get ${unpack}`,
+      ]);
+      expect(lines('apt')).toEqual([update, download, unpack]);
+    }
+  );
+
+  it('repairs empty ubuntu.sources and still supports mirror fallback on a later download timeout', () => {
+    const { result, lines, mirrorBytes, sourcesBytes, list, keyring } = run('download', '1', {
+      sources: () => '',
+      expectSourcesChange: true,
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(sourcesBytes()).toBe(sourcesFor(list, 'noble', keyring));
+    expect(mirrorBytes()).toBe(remainingMirrors);
+    expect(lines('mirror-edits')).toEqual([`-i 1d ${list}`]);
+    expect(lines('apt')).toEqual([update, download, unpack]);
+  });
+
+  it('leaves a healthy ubuntu.sources with leading comments unchanged', () => {
+    const { result, lines, mirrorBytes } = run('', '0', {
+      sources: (list) => `# Ubuntu runner sources\n\n${sourcesFor(list)}`,
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(mirrorBytes()).toBe(mirrors);
+    expect(result.stdout).not.toContain('repaired');
+    expect(lines('apt')).toEqual([update, download, unpack]);
+  });
+
+  it.each([
+    [
+      'non-Ubuntu release',
+      { sources: (): string => '', osRelease: 'ID=debian\nVERSION_CODENAME=bookworm\n' },
+    ],
+    [
+      'unknown Ubuntu codename',
+      { sources: (): string => '', osRelease: 'ID=ubuntu\nVERSION_CODENAME=plucky\n' },
+    ],
+    ['missing os-release', { sources: (): string => '# comment\n', osRelease: null }],
+    ['missing signing keyring', { sources: (): string => '', missingKeyring: true }],
+    [
+      'ports mirror layout',
+      {
+        sources: (): string => '',
+        mirrors: 'http://ports.ubuntu.com/ubuntu-ports/\tpriority:1\n',
+      },
+    ],
+    ['absent mirror list', { sources: (): string => '# comment\n', mirrors: null }],
+  ] as const)(
+    'fails at once before apt-get when ubuntu.sources is empty/comment-only on %s',
+    (_, input) => {
+      const { result, lines, sources } = run('', '0', input);
+      expect(result.status).toBe(1);
+      expect(lines('apt')).toEqual([]);
+      expect(lines('timeouts')).toEqual([]);
+      expect(lines('sleeps')).toEqual([]);
+      expect(result.stderr).toContain(sources);
+      expect(result.stderr).toMatch(/is (empty|comment-only) and cannot be repaired/);
+    }
+  );
+
+  it.each([
+    ['empty target', ''],
+    ['healthy target', 'Types: deb\nURIs: https://archive.ubuntu.com/ubuntu/\n'],
+  ] as const)(
+    'refuses symlinked ubuntu.sources (%s) before apt-get without modifying the target',
+    (_, targetContent) => {
+      const { result, lines, sources } = run('', '0', { symlinkSourcesTo: targetContent });
+      expect(result.status).toBe(1);
+      expect(lines('apt')).toEqual([]);
+      expect(lines('timeouts')).toEqual([]);
+      expect(lines('sleeps')).toEqual([]);
+      expect(result.stderr).toContain(sources);
+      expect(result.stderr).toContain('symlink');
+    }
+  );
+
+  it('still fails for a misspelled or absent package without reporting a source problem', () => {
+    const { result, lines, mirrorBytes } = run('', '0', {
+      missingPackage: 'no-such-tmt-package',
+    });
+    expect(result.status).toBe(100);
+    expect(mirrorBytes()).toBe(mirrors);
+    expect(lines('mirror-edits')).toEqual([]);
+    expect(lines('download')).toHaveLength(3);
+    expect(lines('unpack')).toEqual([]);
+    expect(result.stderr).toContain('E: Unable to locate package no-such-tmt-package');
+    expect(result.stderr).not.toMatch(/cannot be repaired|symlink|mirror fallback no-op/);
+    expect(result.stdout).not.toContain('repaired');
   });
 });

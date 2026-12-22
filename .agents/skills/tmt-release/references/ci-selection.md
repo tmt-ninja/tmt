@@ -161,7 +161,12 @@ dependencies, and Code quality compiles the portable CLI style package for WebAs
 Full/Ops scopes require every selected worker; `none` skips the aggregate. Invalid
 scope, missing/extra results, failure or unexpected skips fail closed; names stay stable.
 
-The [apt action](../../../../.github/actions/apt-install/action.yml) allows three
+The [apt action](../../../../.github/actions/apt-install/action.yml) checks
+`/etc/apt/sources.list.d/ubuntu.sources` before running `apt-get`: a symlinked
+sources file fails at once, and an empty or comment-only file is repaired to the
+known deb822 stanzas for Ubuntu `noble` or `resolute` with the Ubuntu archive
+keyring preserved (or fails at once on an unknown runner layout). Healthy runners
+run the same commands unchanged. It then allows three
 attempts for each network phase (60 s update, 120 s `--download-only`) with 10 s
 termination grace and 5/10 s backoff. It then unpacks and configures from the
 downloaded files (`--no-download`) in two 240 s attempts; before the second, it runs

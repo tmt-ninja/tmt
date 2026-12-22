@@ -5,7 +5,10 @@ description: >-
   packages first and unpacks them in a separate, longer bound, so a network
   timeout never interrupts dpkg. It first drops the runner image's unused Google
   Chrome (dl.google.com) and Microsoft (packages.microsoft.com) apt sources so
-  their index failures do not block Ubuntu packages. Does nothing on other operating systems.
+  their index failures do not block Ubuntu packages, and checks ubuntu.sources
+  before running apt-get so an empty or comment-only file is repaired on known
+  Ubuntu runner layouts or fails fast on unknown or symlinked layouts. Does
+  nothing on other operating systems.
 inputs:
   packages:
     description: Space-separated package names.
@@ -24,6 +27,8 @@ runs:
         ARCHIVE_OUTPUT: ${{ inputs.archive-output }}
         APT_SOURCES: /etc/apt/sources.list.d/ubuntu.sources
         APT_MIRRORS: /etc/apt/apt-mirrors.txt
+        APT_OS_RELEASE: /etc/os-release
+        APT_KEYRING: /usr/share/keyrings/ubuntu-archive-keyring.gpg
       run: |
         for source in $(grep -lF -e dl.google.com -e packages.microsoft.com /etc/apt/sources.list.d/* 2>/dev/null || true); do
           sudo rm -f "$source"
@@ -32,9 +37,89 @@ runs:
           printf 'apt-install: initial mirror list:\n'
           cat "$APT_MIRRORS" || true
         fi
-        if [ -f "$APT_SOURCES" ] && [ ! -L "$APT_SOURCES" ] && [ -r "$APT_SOURCES" ]; then
+        if [ -L "$APT_SOURCES" ]; then
+          printf 'apt-install: %s is a symlink; refusing to use or repair symlinked sources.\n' "$APT_SOURCES" >&2
+          exit 1
+        fi
+        if [ -f "$APT_SOURCES" ] && [ -r "$APT_SOURCES" ]; then
           printf 'apt-install: initial ubuntu.sources:\n'
           cat "$APT_SOURCES" || true
+          sources_state=empty
+          while IFS= read -r line || [ -n "$line" ]; do
+            trimmed=${line#"${line%%[![:space:]]*}"}
+            if [ -z "$trimmed" ]; then
+              continue
+            fi
+            if [[ "$trimmed" == \#* ]]; then
+              sources_state=comment-only
+              continue
+            fi
+            sources_state=active
+            break
+          done < "$APT_SOURCES"
+          if [ "$sources_state" != active ]; then
+            repair_refusal=
+            os_id=
+            codename=
+            if [ ! -f "$APT_OS_RELEASE" ] || [ -L "$APT_OS_RELEASE" ] || [ ! -r "$APT_OS_RELEASE" ]; then
+              repair_refusal="os-release is not a readable regular file ($APT_OS_RELEASE)"
+            else
+              while IFS='=' read -r key value || [ -n "$key" ]; do
+                value=${value%$'\r'}
+                value=${value#\"}
+                value=${value%\"}
+                value=${value#\'}
+                value=${value%\'}
+                case "$key" in
+                  ID) os_id=$value ;;
+                  VERSION_CODENAME) codename=$value ;;
+                esac
+              done < "$APT_OS_RELEASE"
+              if [ "$os_id" != ubuntu ] || [[ "$codename" != noble && "$codename" != resolute ]]; then
+                repair_refusal="unsupported Ubuntu release (${os_id:-unknown}/${codename:-unknown})"
+              fi
+            fi
+            if [ -z "$repair_refusal" ] && { [ ! -f "$APT_KEYRING" ] || [ -L "$APT_KEYRING" ] || [ ! -r "$APT_KEYRING" ]; }; then
+              repair_refusal="signing keyring is missing or not a readable regular file ($APT_KEYRING)"
+            fi
+            if [ -z "$repair_refusal" ]; then
+              if [ ! -f "$APT_MIRRORS" ] || [ -L "$APT_MIRRORS" ] || [ ! -r "$APT_MIRRORS" ]; then
+                repair_refusal="mirror list is not a readable regular file ($APT_MIRRORS)"
+              elif cmp -s "$APT_MIRRORS" <(printf '%s\t%s\n' \
+                   https://archive.ubuntu.com/ubuntu/ priority:2 \
+                   https://security.ubuntu.com/ubuntu/ priority:3); then
+                :
+              elif ! { IFS= read -r first < "$APT_MIRRORS" &&
+                 tab=$(printf '\t') &&
+                 regional=${first%%"$tab"*} &&
+                 [[ "$regional" = http://azure.archive.ubuntu.com/ubuntu/ ||
+                    "$regional" =~ ^http://[abcdefghijklmnopqrstuvwxyz0123456789-]+[.]ec2[.]archive[.]ubuntu[.]com/ubuntu/$ ]] &&
+                 cmp -s "$APT_MIRRORS" <(printf '%s\t%s\n' \
+                   "$regional" priority:1 \
+                   https://archive.ubuntu.com/ubuntu/ priority:2 \
+                   https://security.ubuntu.com/ubuntu/ priority:3); }; then
+                repair_refusal="unexpected mirror list layout ($APT_MIRRORS)"
+              fi
+            fi
+            if [ -n "$repair_refusal" ]; then
+              printf 'apt-install: %s is %s and cannot be repaired (%s).\n' \
+                "$APT_SOURCES" "$sources_state" "$repair_refusal" >&2
+              exit 1
+            fi
+            printf '%s\n' \
+              'Types: deb' \
+              "URIs: mirror+file:$APT_MIRRORS" \
+              "Suites: $codename $codename-updates $codename-backports" \
+              'Components: main restricted universe multiverse' \
+              "Signed-By: $APT_KEYRING" \
+              '' \
+              'Types: deb' \
+              "URIs: mirror+file:$APT_MIRRORS" \
+              "Suites: $codename-security" \
+              'Components: main restricted universe multiverse' \
+              "Signed-By: $APT_KEYRING" | sudo tee "$APT_SOURCES" >/dev/null
+            printf 'apt-install: repaired %s (%s) for Ubuntu %s.\n' "$APT_SOURCES" "$sources_state" "$codename"
+          fi
         fi
         retry="$GITHUB_WORKSPACE/scripts/retry-command.sh"
         # The network steps (update, download) have short bounds and retry; a kill
