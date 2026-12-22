@@ -995033,7 +995033,7 @@
       "height": 36,
       "hits": "[Hit { y: 13, x: 0, width: 64, row: 0 }, Hit { y: 14, x: 0, width: 64, row: 1 }]",
       "actions": "[]",
-      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }, TabHit { y: 2, x: 0, width: 8, tab: 0 }, TabHit { y: 2, x: 9, width: 12, tab: 1 }, TabHit { y: 2, x: 22, width: 13, tab: 2 }]",
+      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }, TabHit { y: 2, x: 1, width: 8, tab: 0 }, TabHit { y: 2, x: 10, width: 12, tab: 1 }, TabHit { y: 2, x: 23, width: 13, tab: 2 }]",
       "starts": [
         0,
         1
@@ -995126,7 +995126,7 @@
       "height": 36,
       "hits": "[Hit { y: 13, x: 0, width: 100, row: 0 }, Hit { y: 14, x: 0, width: 100, row: 1 }]",
       "actions": "[]",
-      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }, TabHit { y: 2, x: 0, width: 8, tab: 0 }, TabHit { y: 2, x: 9, width: 12, tab: 1 }, TabHit { y: 2, x: 22, width: 13, tab: 2 }]",
+      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }, TabHit { y: 2, x: 1, width: 8, tab: 0 }, TabHit { y: 2, x: 10, width: 12, tab: 1 }, TabHit { y: 2, x: 23, width: 13, tab: 2 }]",
       "starts": [
         0,
         1
@@ -995219,7 +995219,7 @@
       "height": 36,
       "hits": "[Hit { y: 8, x: 0, width: 60, row: 0 }, Hit { y: 9, x: 0, width: 60, row: 1 }]",
       "actions": "[]",
-      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }, TabHit { y: 2, x: 0, width: 8, tab: 0 }, TabHit { y: 2, x: 9, width: 12, tab: 1 }, TabHit { y: 2, x: 22, width: 13, tab: 2 }]",
+      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }, TabHit { y: 2, x: 1, width: 8, tab: 0 }, TabHit { y: 2, x: 10, width: 12, tab: 1 }, TabHit { y: 2, x: 23, width: 13, tab: 2 }]",
       "starts": [
         0,
         1
@@ -995864,7 +995864,7 @@
       "height": 36,
       "hits": "[Hit { y: 13, x: 0, width: 64, row: 0 }, Hit { y: 14, x: 0, width: 64, row: 1 }]",
       "actions": "[]",
-      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }, TabHit { y: 2, x: 0, width: 8, tab: 0 }, TabHit { y: 2, x: 9, width: 12, tab: 1 }, TabHit { y: 2, x: 22, width: 13, tab: 2 }]",
+      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }, TabHit { y: 2, x: 1, width: 8, tab: 0 }, TabHit { y: 2, x: 10, width: 12, tab: 1 }, TabHit { y: 2, x: 23, width: 13, tab: 2 }]",
       "starts": [
         0,
         1
@@ -995957,7 +995957,7 @@
       "height": 36,
       "hits": "[Hit { y: 13, x: 0, width: 100, row: 0 }, Hit { y: 14, x: 0, width: 100, row: 1 }]",
       "actions": "[]",
-      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }, TabHit { y: 2, x: 0, width: 8, tab: 0 }, TabHit { y: 2, x: 9, width: 12, tab: 1 }, TabHit { y: 2, x: 22, width: 13, tab: 2 }]",
+      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }, TabHit { y: 2, x: 1, width: 8, tab: 0 }, TabHit { y: 2, x: 10, width: 12, tab: 1 }, TabHit { y: 2, x: 23, width: 13, tab: 2 }]",
       "starts": [
         0,
         1
@@ -996050,7 +996050,7 @@
       "height": 36,
       "hits": "[Hit { y: 8, x: 0, width: 60, row: 0 }, Hit { y: 9, x: 0, width: 60, row: 1 }]",
       "actions": "[]",
-      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }, TabHit { y: 2, x: 0, width: 8, tab: 0 }, TabHit { y: 2, x: 9, width: 12, tab: 1 }, TabHit { y: 2, x: 22, width: 13, tab: 2 }]",
+      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }, TabHit { y: 2, x: 1, width: 8, tab: 0 }, TabHit { y: 2, x: 10, width: 12, tab: 1 }, TabHit { y: 2, x: 23, width: 13, tab: 2 }]",
       "starts": [
         0,
         1
@@ -996695,7 +996695,7 @@
       "height": 36,
       "hits": "[Hit { y: 13, x: 0, width: 64, row: 0 }, Hit { y: 14, x: 0, width: 64, row: 1 }]",
       "actions": "[]",
-      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }, TabHit { y: 2, x: 0, width: 8, tab: 0 }, TabHit { y: 2, x: 9, width: 12, tab: 1 }, TabHit { y: 2, x: 22, width: 13, tab: 2 }]",
+      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }, TabHit { y: 2, x: 1, width: 8, tab: 0 }, TabHit { y: 2, x: 10, width: 12, tab: 1 }, TabHit { y: 2, x: 23, width: 13, tab: 2 }]",
       "starts": [
         0,
         1
@@ -996788,7 +996788,7 @@
       "height": 36,
       "hits": "[Hit { y: 13, x: 0, width: 100, row: 0 }, Hit { y: 14, x: 0, width: 100, row: 1 }]",
       "actions": "[]",
-      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }, TabHit { y: 2, x: 0, width: 8, tab: 0 }, TabHit { y: 2, x: 9, width: 12, tab: 1 }, TabHit { y: 2, x: 22, width: 13, tab: 2 }]",
+      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }, TabHit { y: 2, x: 1, width: 8, tab: 0 }, TabHit { y: 2, x: 10, width: 12, tab: 1 }, TabHit { y: 2, x: 23, width: 13, tab: 2 }]",
       "starts": [
         0,
         1
@@ -996881,7 +996881,7 @@
       "height": 36,
       "hits": "[Hit { y: 8, x: 0, width: 60, row: 0 }, Hit { y: 9, x: 0, width: 60, row: 1 }]",
       "actions": "[]",
-      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }, TabHit { y: 2, x: 0, width: 8, tab: 0 }, TabHit { y: 2, x: 9, width: 12, tab: 1 }, TabHit { y: 2, x: 22, width: 13, tab: 2 }]",
+      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }, TabHit { y: 2, x: 1, width: 8, tab: 0 }, TabHit { y: 2, x: 10, width: 12, tab: 1 }, TabHit { y: 2, x: 23, width: 13, tab: 2 }]",
       "starts": [
         0,
         1
@@ -997526,7 +997526,7 @@
       "height": 36,
       "hits": "[Hit { y: 13, x: 0, width: 64, row: 0 }, Hit { y: 14, x: 0, width: 64, row: 1 }]",
       "actions": "[]",
-      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }, TabHit { y: 2, x: 0, width: 8, tab: 0 }, TabHit { y: 2, x: 9, width: 12, tab: 1 }, TabHit { y: 2, x: 22, width: 13, tab: 2 }]",
+      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }, TabHit { y: 2, x: 1, width: 8, tab: 0 }, TabHit { y: 2, x: 10, width: 12, tab: 1 }, TabHit { y: 2, x: 23, width: 13, tab: 2 }]",
       "starts": [
         0,
         1
@@ -997619,7 +997619,7 @@
       "height": 36,
       "hits": "[Hit { y: 13, x: 0, width: 100, row: 0 }, Hit { y: 14, x: 0, width: 100, row: 1 }]",
       "actions": "[]",
-      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }, TabHit { y: 2, x: 0, width: 8, tab: 0 }, TabHit { y: 2, x: 9, width: 12, tab: 1 }, TabHit { y: 2, x: 22, width: 13, tab: 2 }]",
+      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }, TabHit { y: 2, x: 1, width: 8, tab: 0 }, TabHit { y: 2, x: 10, width: 12, tab: 1 }, TabHit { y: 2, x: 23, width: 13, tab: 2 }]",
       "starts": [
         0,
         1
@@ -997712,7 +997712,7 @@
       "height": 36,
       "hits": "[Hit { y: 8, x: 0, width: 60, row: 0 }, Hit { y: 9, x: 0, width: 60, row: 1 }]",
       "actions": "[]",
-      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }, TabHit { y: 2, x: 0, width: 8, tab: 0 }, TabHit { y: 2, x: 9, width: 12, tab: 1 }, TabHit { y: 2, x: 22, width: 13, tab: 2 }]",
+      "tabs": "[TabHit { y: 1, x: 1, width: 12, tab: 0 }, TabHit { y: 1, x: 14, width: 14, tab: 1 }, TabHit { y: 1, x: 29, width: 10, tab: 2 }, TabHit { y: 2, x: 1, width: 8, tab: 0 }, TabHit { y: 2, x: 10, width: 12, tab: 1 }, TabHit { y: 2, x: 23, width: 13, tab: 2 }]",
       "starts": [
         0,
         1
@@ -1040141,7 +1040141,7 @@
     " 3–3 / 3 rows            │  Edit template   Close                                          ↑↓ host · Enter edit · Esc close │       1 squad · 1 agent",
     "◆ Claude  ◆ Codex                                                                  BURN / 60s ▾ 1/1 reporting  ·  5h/7d left                          4 Rankings",
     "◆ Claude  ◆ Codex                                       BURN / 60s ▾ 1/1 reporting        4 Rankings",
-    "Overview  4  Rankings  5  Reminders"
+    " Overview  4  Rankings  5  Reminders"
   ],
   "style_row_dictionary": [
     "0:9=s0 9:8=s1 17:93=s2 110:1=s1 111:3=s3 114:11=s1 125:2=s2 127:33=s1",
@@ -1207237,17 +1207237,17 @@
     "0:25=s2 25:1=s71 26:1=s2 27:21=s75 48:76=s2 124:1=s71 125:1=s109 126:17=s75 143:7=s2",
     "0:25=s2 25:1=s71 26:1=s2 27:15=s422 42:1=s2 43:7=s71 50:41=s2 91:32=s71 123:1=s2 124:2=s71 126:24=s2",
     "0:1=s2 1:12=s71 13:12=s2 25:1=s71 26:1=s2 27:15=s71 42:1=s2 43:7=s71 50:41=s2 91:32=s71 123:1=s2 124:2=s71 126:6=s2 132:17=s67 149:1=s2",
-    "0:8=s4 8:1=s2 9:3=s3 12:9=s1 21:1=s2 22:3=s3 25:10=s1 35:125=s2",
-    "0:8=s4 8:1=s2 9:3=s3 12:9=s1 21:1=s2 22:3=s3 25:10=s1 35:65=s2",
-    "0:8=s4 8:1=s2 9:3=s3 12:9=s1 21:1=s2 22:3=s3 25:10=s1 35:25=s2",
-    "0:8=s37 8:1=s2 9:3=s3 12:9=s36 21:1=s2 22:3=s3 25:10=s36 35:125=s2",
-    "0:8=s37 8:1=s2 9:3=s3 12:9=s36 21:1=s2 22:3=s3 25:10=s36 35:65=s2",
-    "0:8=s37 8:1=s2 9:3=s3 12:9=s36 21:1=s2 22:3=s3 25:10=s36 35:25=s2",
-    "0:8=s69 8:1=s2 9:3=s68 12:9=s67 21:1=s2 22:3=s68 25:10=s67 35:125=s2",
-    "0:8=s69 8:1=s2 9:3=s68 12:9=s67 21:1=s2 22:3=s68 25:10=s67 35:65=s2",
-    "0:8=s69 8:1=s2 9:3=s68 12:9=s67 21:1=s2 22:3=s68 25:10=s67 35:25=s2",
-    "0:8=s69 8:1=s2 9:3=s69 12:10=s2 22:3=s69 25:135=s2",
-    "0:8=s69 8:1=s2 9:3=s69 12:10=s2 22:3=s69 25:75=s2",
-    "0:8=s69 8:1=s2 9:3=s69 12:10=s2 22:3=s69 25:35=s2"
+    "0:1=s2 1:8=s4 9:1=s2 10:3=s3 13:9=s1 22:1=s2 23:3=s3 26:10=s1 36:124=s2",
+    "0:1=s2 1:8=s4 9:1=s2 10:3=s3 13:9=s1 22:1=s2 23:3=s3 26:10=s1 36:64=s2",
+    "0:1=s2 1:8=s4 9:1=s2 10:3=s3 13:9=s1 22:1=s2 23:3=s3 26:10=s1 36:24=s2",
+    "0:1=s2 1:8=s37 9:1=s2 10:3=s3 13:9=s36 22:1=s2 23:3=s3 26:10=s36 36:124=s2",
+    "0:1=s2 1:8=s37 9:1=s2 10:3=s3 13:9=s36 22:1=s2 23:3=s3 26:10=s36 36:64=s2",
+    "0:1=s2 1:8=s37 9:1=s2 10:3=s3 13:9=s36 22:1=s2 23:3=s3 26:10=s36 36:24=s2",
+    "0:1=s2 1:8=s69 9:1=s2 10:3=s68 13:9=s67 22:1=s2 23:3=s68 26:10=s67 36:124=s2",
+    "0:1=s2 1:8=s69 9:1=s2 10:3=s68 13:9=s67 22:1=s2 23:3=s68 26:10=s67 36:64=s2",
+    "0:1=s2 1:8=s69 9:1=s2 10:3=s68 13:9=s67 22:1=s2 23:3=s68 26:10=s67 36:24=s2",
+    "0:1=s2 1:8=s69 9:1=s2 10:3=s69 13:10=s2 23:3=s69 26:134=s2",
+    "0:1=s2 1:8=s69 9:1=s2 10:3=s69 13:10=s2 23:3=s69 26:74=s2",
+    "0:1=s2 1:8=s69 9:1=s2 10:3=s69 13:10=s2 23:3=s69 26:34=s2"
   ]
 }
