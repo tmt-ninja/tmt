@@ -8,15 +8,15 @@ Copy the SVG parts with their viewBox. Choose the cat whose work the drawing mea
 
 ## Material
 
-| Part | Value |
-| --- | --- |
-| Stock (ground) | `#c2c8c8` |
-| Paper (second ground, labels) | `#f4f4ee` |
-| Bright paper | `#fffef8` |
-| Machine casing | `#505556` |
-| Ink | `#16191b` |
+| Part                                  | Value                     |
+| ------------------------------------- | ------------------------- |
+| Stock (ground)                        | `#c2c8c8`                 |
+| Paper (second ground, labels)         | `#f4f4ee`                 |
+| Bright paper                          | `#fffef8`                 |
+| Machine casing                        | `#505556`                 |
+| Ink                                   | `#16191b`                 |
 | Red, for what changed or what matters | `#f23b24`, fold `#a92119` |
-| Grey, for the before or the rest | `#969b9b` |
+| Grey, for the before or the rest      | `#969b9b`                 |
 
 Flat shapes with an occasional rough edge where the paper was cut, 2 to 3 unit strokes, real overlaps. No gradients, blur, shadows, rounded cards, pills or icon sets.
 Sections change ground with one uneven cut edge.
@@ -31,16 +31,16 @@ Headings are a geometric sans (Futura), text a humanist sans (Gill Sans). Both e
 3. Draw it to scale from zero, before and after on one scale. Two quantities with different units get two scales, and the page says so.
 4. Print the value on or beside the object.
 
-| Quantity | Object |
-| --- | --- |
-| Text reread, input size | Stack of paper, by height |
-| Work finished | Parcels, by height or count |
-| Messages and deliveries | Envelopes on a tray, by length |
-| Wake-ups in an hour | Cuts in a strip, by count |
-| Time taken | Tape measure, by length |
-| Many single measurements | Punched tape, one hole each |
-| Share removed | Strip cut by scissors, by length |
-| Money paid | Till receipt, one mark per $100 |
+| Quantity                 | Object                           |
+| ------------------------ | -------------------------------- |
+| Text reread, input size  | Stack of paper, by height        |
+| Work finished            | Parcels, by height or count      |
+| Messages and deliveries  | Envelopes on a tray, by length   |
+| Wake-ups in an hour      | Cuts in a strip, by count        |
+| Time taken               | Tape measure, by length          |
+| Many single measurements | Punched tape, one hole each      |
+| Share removed            | Strip cut by scissors, by length |
+| Money paid               | Till receipt, one mark per $100  |
 
 Two to four scenes carry a post. Everything else is a plain list or table: a page where everything is drawn is as tiring as one where
 nothing is. If a picture only repeats a bar chart with a paper texture, find a better object or use a sentence.
@@ -67,15 +67,15 @@ leave the tray empty. Distinguish missing measurements from zero.
 
 Pick the worker by the task. Marketing sleeps through the quiet stretch of its one-wake strip. QA waits between parcels in the December queue. Core cuts the thirty strips. Desk spills over the newest story on the cart. Two or three appearances are enough for a post. Keep every label, value and measured edge clear.
 
-| Cat | Silhouette | Red cloth |
-| --- | --- | --- |
-| Desk | Largest, broad shoulders, nicked ear and white bib | Wide band with short ends |
-| Core | Longest back, deep chest and fast paws | Long streaming headband ties |
-| Terminal UI | Short, square, bobtail, usually seen from behind | Large scarf knot on the back |
-| Web | Small underneath a long coat and plume tail | Narrow neckerchief |
-| Infra | Compact sprinter with a thick neck and powerful thighs | Forehead strip and front leg wraps |
-| Marketing | Nearly round, folded ears, pleased with the count | Sash with a pencil tucked below the chin |
-| QA | Smallest, all ears and young legs, white tail tip | Oversized band sagging over the far eye with a visible fold |
+| Cat         | Silhouette                                             | Red cloth                                                   |
+| ----------- | ------------------------------------------------------ | ----------------------------------------------------------- |
+| Desk        | Largest, broad shoulders, nicked ear and white bib     | Wide band with short ends                                   |
+| Core        | Longest back, deep chest and fast paws                 | Long streaming headband ties                                |
+| Terminal UI | Short, square, bobtail, usually seen from behind       | Large scarf knot on the back                                |
+| Web         | Small underneath a long coat and plume tail            | Narrow neckerchief                                          |
+| Infra       | Compact sprinter with a thick neck and powerful thighs | Forehead strip and front leg wraps                          |
+| Marketing   | Nearly round, folded ears, pleased with the count      | Sash with a pencil tucked below the chin                    |
+| QA          | Smallest, all ears and young legs, white tail tip      | Oversized band sagging over the far eye with a visible fold |
 
 Keep one white `>_` per cat on the red cloth. Turn the head toward the task. Show a profile, the back of the head or a tucked chin. Keep the eyes calm and stubborn.
 

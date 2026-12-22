@@ -29,16 +29,16 @@ An engineer telling a colleague what happened this week. We were there, we count
 
 These read as machine-written, or as advertising:
 
-| Remove | Instead |
-| --- | --- |
-| "Not X, but Y", "It isn't about X, it's about Y" | Say Y |
-| Lists of three because three sounds good | As many as there are |
-| Paired slogans: "Wake less. Carry less." | One plain sentence |
-| "No single change did this", "This is what it looks like together" | The fact that shows it |
-| "Significant", "powerful", "seamless", "game-changing", "crucial" | The number, or nothing |
-| "Interestingly", "It's worth noting", "Let's dive in" | Start with the thing |
-| A closing line that restates the post | Stop at the last fact, or say what we measure next |
-| Dashes as the usual joint between clauses | A full stop or a comma |
+| Remove                                                             | Instead                                            |
+| ------------------------------------------------------------------ | -------------------------------------------------- |
+| "Not X, but Y", "It isn't about X, it's about Y"                   | Say Y                                              |
+| Lists of three because three sounds good                           | As many as there are                               |
+| Paired slogans: "Wake less. Carry less."                           | One plain sentence                                 |
+| "No single change did this", "This is what it looks like together" | The fact that shows it                             |
+| "Significant", "powerful", "seamless", "game-changing", "crucial"  | The number, or nothing                             |
+| "Interestingly", "It's worth noting", "Let's dive in"              | Start with the thing                               |
+| A closing line that restates the post                              | Stop at the last fact, or say what we measure next |
+| Dashes as the usual joint between clauses                          | A full stop or a comma                             |
 
 ## Example
 

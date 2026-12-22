@@ -10,12 +10,12 @@ agents themselves, or are thinking about it. Each post should give them one thin
 
 Read before you start:
 
-| Doing | Read |
-| --- | --- |
-| Any text | [voice.md](references/voice.md) |
-| Any number | [evidence.md](references/evidence.md) |
-| Any drawing, chart or home page object | [drawing.md](references/drawing.md) |
-| Draft, approval, import, release | [Blog in the site README](../../../site/README.md#blog) |
+| Doing                                  | Read                                                    |
+| -------------------------------------- | ------------------------------------------------------- |
+| Any text                               | [voice.md](references/voice.md)                         |
+| Any number                             | [evidence.md](references/evidence.md)                   |
+| Any drawing, chart or home page object | [drawing.md](references/drawing.md)                     |
+| Draft, approval, import, release       | [Blog in the site README](../../../site/README.md#blog) |
 
 ## Order of work
 
