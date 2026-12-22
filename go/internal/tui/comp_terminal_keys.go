@@ -34,6 +34,14 @@ func TerminalKeyBytes(key KeyEvent, modes vt100.Modes) []byte {
 	if control {
 		modifier += 4
 	}
+	if key.Modifiers.Contains(KeyModSuper) {
+		// A Cmd chord is never the letter alone; only the keys whose
+		// sequence carries modifiers can tell the program about it.
+		if key.Code.Kind == KeyChar {
+			return nil
+		}
+		modifier += 8
+	}
 	cursor := func(letter byte, application bool) []byte {
 		switch {
 		case modifier != 1:
@@ -145,40 +153,80 @@ func TerminalPasteBytes(text string, modes vt100.Modes) []byte {
 	return []byte(strings.ReplaceAll(text, "\n", "\r"))
 }
 
-// TerminalWheelBytes encodes one wheel notch at zero-based screen coordinates.
-func TerminalWheelBytes(up bool, column, row uint16, modes vt100.Modes) []byte {
-	if modes.Mouse >= vt100.MousePressRelease {
-		button := uint16(65)
-		if up {
-			button = 64
+// TerminalMouseBytes encodes a mouse event at zero-based screen coordinates
+// for the mouse mode the program asked for, or nothing when that mode does
+// not report it. Without a mouse mode, a full-screen program gets the wheel
+// as arrow keys.
+func TerminalMouseBytes(event MouseEvent, column, row uint16, modes vt100.Modes) []byte {
+	wheel := event.Kind == MouseScrollUp || event.Kind == MouseScrollDown
+	if modes.Mouse == vt100.MouseOff {
+		if !wheel || !modes.AlternateScreen {
+			return nil
 		}
-		x := uint16(min(int(column)+1, 65535))
-		y := uint16(min(int(row)+1, 65535))
-		switch modes.MouseEncoding {
-		case vt100.MouseSGR:
-			return fmt.Appendf(nil, "\x1b[<%d;%d;%dM", button, x, y)
-		case vt100.MouseUTF8:
-			out := []byte("\x1b[M")
-			for _, value := range [...]uint16{32 + button, 32 + x, 32 + y} {
-				if !utf8.ValidRune(rune(value)) {
-					return nil
-				}
-				out = utf8.AppendRune(out, rune(value))
-			}
-			return out
-		default:
-			if x > 223 || y > 223 {
-				return nil
-			}
-			return []byte{27, '[', 'M', byte(32 + button), byte(32 + x), byte(32 + y)}
-		}
-	}
-	if modes.Mouse == vt100.MouseOff && modes.AlternateScreen {
 		key := KeyCode{Kind: KeyDown}
-		if up {
+		if event.Kind == MouseScrollUp {
 			key.Kind = KeyUp
 		}
 		return bytes.Repeat(TerminalKeyBytes(NewKeyEvent(key, KeyModNone), modes), 3)
 	}
-	return nil
+	button := [...]uint16{MouseLeft: 0, MouseMiddle: 1, MouseRight: 2}[event.Button]
+	needs := vt100.MousePressRelease
+	switch event.Kind {
+	case MouseDown:
+		needs = vt100.MousePress
+	case MouseUp:
+	case MouseDrag:
+		button, needs = button+32, vt100.MouseButtonMotion
+	case MouseMoved:
+		button, needs = 35, vt100.MouseAnyMotion
+	case MouseScrollUp:
+		button = 64
+	case MouseScrollDown:
+		button = 65
+	case MouseScrollLeft:
+		button = 66
+	case MouseScrollRight:
+		button = 67
+	}
+	if modes.Mouse < needs {
+		return nil
+	}
+	final := byte('M')
+	if event.Kind == MouseUp {
+		// Only SGR says which button went up.
+		if final = 'm'; modes.MouseEncoding != vt100.MouseSGR {
+			button = 3
+		}
+	}
+	// Press-only reporting has no modifiers.
+	if modes.Mouse != vt100.MousePress {
+		for _, each := range [...]struct {
+			flag KeyModifiers
+			bit  uint16
+		}{{KeyModShift, 4}, {KeyModAlt, 8}, {KeyModControl, 16}} {
+			if event.Modifiers.Contains(each.flag) {
+				button += each.bit
+			}
+		}
+	}
+	x := uint16(min(int(column)+1, 65535))
+	y := uint16(min(int(row)+1, 65535))
+	switch modes.MouseEncoding {
+	case vt100.MouseSGR:
+		return fmt.Appendf(nil, "\x1b[<%d;%d;%d%c", button, x, y, final)
+	case vt100.MouseUTF8:
+		out := []byte("\x1b[M")
+		for _, value := range [...]uint16{32 + button, 32 + x, 32 + y} {
+			if !utf8.ValidRune(rune(value)) {
+				return nil
+			}
+			out = utf8.AppendRune(out, rune(value))
+		}
+		return out
+	default:
+		if x > 223 || y > 223 {
+			return nil
+		}
+		return []byte{27, '[', 'M', byte(32 + button), byte(32 + x), byte(32 + y)}
+	}
 }

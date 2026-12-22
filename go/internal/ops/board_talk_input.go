@@ -181,18 +181,6 @@ func (a *boardApp) talkKey(key tui.KeyEvent) {
 		control && key.Code.Kind == tui.KeyChar && (key.Code.Char == 'j' || key.Code.Char == 'n'):
 		input.text.Insert("\n", messageLimit)
 		return
-	case key.Code.Kind == tui.KeyChar && key.Code.Char == 'x' && key.Kind != tui.KeyRelease &&
-		(key.Modifiers == tui.KeyModControl || key.Modifiers == tui.KeyModSuper || key.Modifiers == tui.KeyModAlt):
-		// tmux can deliver Super+x as Alt+x.
-		selection := input.text.Selection()
-		if selection.Start == selection.End {
-			return
-		}
-		text := input.text.String()[selection.Start:selection.End]
-		if input.text.Insert("", messageLimit) {
-			a.copyJob(text, copySelection)
-		}
-		return
 	case key.Code.Kind == tui.KeyEnter:
 		a.submitTalk()
 		return

@@ -66,8 +66,8 @@ esac`)
 	}
 	checkSize(160, 39)
 	b.Input(tui.KeyInputEvent(tui.CharKey('x'), tui.KeyModNone))
-	frame := tui.TerminalScreenFromSnapshot(160, 39, []byte("pty-ready")).Frame()
-	event := link.Update(&frame, ptyprotocol.ServerMessage{})
+	link.Snapshot(ptyprotocol.Size{Cols: 160, Rows: 39}, []byte("pty-ready"))
+	event := link.Show()
 	b.Apply(event)
 	if !bufferContains(b.Draw(160, 40), "pty-ready") {
 		t.Fatal("snapshot not painted")

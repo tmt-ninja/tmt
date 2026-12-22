@@ -212,14 +212,14 @@ func TestTerminalInputNativeCases(t *testing.T) {
 	t.Run("the_wheel_reports_to_a_program_with_a_mouse_mode_in_its_own_encoding", func(t *testing.T) {
 		sgr := vt100.Modes{Mouse: vt100.MouseAnyMotion, MouseEncoding: vt100.MouseSGR}
 		normal := vt100.Modes{Mouse: vt100.MousePressRelease}
-		if string(TerminalWheelBytes(true, 4, 9, sgr)) != "\x1b[<64;5;10M" ||
-			string(TerminalWheelBytes(false, 0, 0, sgr)) != "\x1b[<65;1;1M" ||
-			!bytes.Equal(TerminalWheelBytes(true, 4, 9, normal), []byte{27, '[', 'M', 96, 37, 42}) ||
-			TerminalWheelBytes(true, 300, 0, normal) != nil {
+		if string(TerminalMouseBytes(MouseEvent{Kind: MouseScrollUp}, 4, 9, sgr)) != "\x1b[<64;5;10M" ||
+			string(TerminalMouseBytes(MouseEvent{Kind: MouseScrollDown}, 0, 0, sgr)) != "\x1b[<65;1;1M" ||
+			!bytes.Equal(TerminalMouseBytes(MouseEvent{Kind: MouseScrollUp}, 4, 9, normal), []byte{27, '[', 'M', 96, 37, 42}) ||
+			TerminalMouseBytes(MouseEvent{Kind: MouseScrollUp}, 300, 0, normal) != nil {
 			t.Fatal("wrong SGR or default mouse report")
 		}
 		wide := vt100.Modes{Mouse: vt100.MouseButtonMotion, MouseEncoding: vt100.MouseUTF8}
-		report := TerminalWheelBytes(false, 300, 0, wide)
+		report := TerminalMouseBytes(MouseEvent{Kind: MouseScrollDown}, 300, 0, wide)
 		if !bytes.HasPrefix(report, []byte("\x1b[M")) || !utf8.Valid(report[3:]) {
 			t.Fatalf("UTF-8 mouse report = %q", report)
 		}
@@ -228,9 +228,9 @@ func TestTerminalInputNativeCases(t *testing.T) {
 		altScreen := vt100.Modes{AlternateScreen: true}
 		app := vt100.Modes{AlternateScreen: true, ApplicationCursor: true}
 		press := vt100.Modes{AlternateScreen: true, Mouse: vt100.MousePress}
-		if string(TerminalWheelBytes(true, 0, 0, altScreen)) != "\x1b[A\x1b[A\x1b[A" ||
-			string(TerminalWheelBytes(false, 0, 0, app)) != "\x1bOB\x1bOB\x1bOB" ||
-			TerminalWheelBytes(true, 0, 0, none) != nil || TerminalWheelBytes(true, 0, 0, press) != nil {
+		if string(TerminalMouseBytes(MouseEvent{Kind: MouseScrollUp}, 0, 0, altScreen)) != "\x1b[A\x1b[A\x1b[A" ||
+			string(TerminalMouseBytes(MouseEvent{Kind: MouseScrollDown}, 0, 0, app)) != "\x1bOB\x1bOB\x1bOB" ||
+			TerminalMouseBytes(MouseEvent{Kind: MouseScrollUp}, 0, 0, none) != nil || TerminalMouseBytes(MouseEvent{Kind: MouseScrollUp}, 0, 0, press) != nil {
 			t.Fatal("incorrect alternate-screen wheel fallback")
 		}
 	})

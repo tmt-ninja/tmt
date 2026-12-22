@@ -169,7 +169,7 @@ func (a *boardApp) frameKey(key tui.KeyEvent) bool {
 		a.terminal.sync(nil, nil)
 		return true
 	}
-	a.sendTerminalBytes(tui.TerminalKeyBytes(key, a.terminal.modes()))
+	a.terminalKey(key)
 	return true
 }
 
@@ -186,7 +186,7 @@ func (a *boardApp) terminalTypingKey(key tui.KeyEvent) bool {
 	if a.backKey(key) {
 		a.terminals.typing, a.focus = nil, 0
 	} else {
-		a.sendTerminalBytes(tui.TerminalKeyBytes(key, a.terminal.modes()))
+		a.terminalKey(key)
 	}
 	return true
 }
@@ -395,15 +395,24 @@ func (a *boardApp) key(key tui.KeyEvent) {
 		return
 	}
 	a.notice = nil
-	if key.Modifiers.Contains(tui.KeyModControl) && key.Code == tui.CharKey('c') {
-		if a.confirm == nil && a.standalone.shown && a.standalone.running() {
-			a.standaloneTaskDo(a.standalone.stop())
-			a.syncTalkRunCard()
-			return
-		}
+	interrupt := key.Modifiers.Contains(tui.KeyModControl) && key.Code == tui.CharKey('c')
+	if interrupt && a.confirm == nil && a.standalone.shown && a.standalone.running() {
+		a.standaloneTaskDo(a.standalone.stop())
+		a.syncTalkRunCard()
+		return
+	}
+	if a.editChord(key) {
+		return
+	}
+	if interrupt {
 		a.quit = true
 		return
 	}
+	a.routeKey(key)
+}
+
+// routeKey gives key to the surface that has the keys now.
+func (a *boardApp) routeKey(key tui.KeyEvent) {
 	if a.palette != nil {
 		a.paletteKey(key)
 		return

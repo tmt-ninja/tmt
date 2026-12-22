@@ -339,6 +339,37 @@ func copyText(text string, program []string, socket string) (Copied, error) {
 	return CopiedClipboard, nil
 }
 
+// clipboardReadLimit bounds one paste; a composer takes no more anyway.
+const clipboardReadLimit = 1 << 20
+
+// readClipboard is the system clipboard's text, for a paste key that reached
+// the board instead of the terminal. A terminal does not answer a clipboard
+// query without asking, so the host's own tool reads it, and in tmux without
+// one, the newest buffer.
+func readClipboard(socket string) (string, error) {
+	for _, argv := range [][]string{{"pbpaste"}, {"wl-paste", "--no-newline"}, {"xclip", "-selection", "clipboard", "-o"}, {"xsel", "--clipboard", "--output"}} {
+		if argv[0] == "wl-paste" && invoke.Getenv("WAYLAND_DISPLAY") == "" || argv[0][0] == 'x' && invoke.Getenv("DISPLAY") == "" {
+			continue
+		}
+		program, ok := invoke.FindExecutable(argv[0], invoke.Getenv("PATH"))
+		if !ok {
+			continue
+		}
+		run, err := runBounded(program, argv[1:], nil, effectTimeout, clipboardReadLimit)
+		if err != nil {
+			_, cause := unfinishedCause(err)
+			return "", errors.New("Paste failed: " + cause + " (" + argv[0] + ")")
+		}
+		if run.success {
+			return run.stdout, nil
+		}
+	}
+	if socket != "" {
+		return tmuxRun(socket, []string{"save-buffer", "-"}, nil)
+	}
+	return "", errors.New("Cannot read the clipboard here. Use your terminal's paste key.")
+}
+
 // tmuxSocket is the socket of the tmux this process runs in, from $TMUX.
 func tmuxSocket() string {
 	socket, _, _ := strings.Cut(invoke.Getenv("TMUX"), ",")

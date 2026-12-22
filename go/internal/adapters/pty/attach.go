@@ -9,6 +9,8 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"regexp"
+	"strconv"
 	"sync/atomic"
 	"time"
 
@@ -81,7 +83,8 @@ func (c *TerminalConnection) AttachWithResizeNotice(ctx context.Context, input, 
 	}
 	defer signals.close()
 	dimensions := attachDimensions{notice: notice}
-	if _, err := dimensions.read(output, false); err != nil {
+	size, err := dimensions.read(output, false)
+	if err != nil {
 		return AttachEnd{}, err
 	}
 	var state *term.State
@@ -97,24 +100,26 @@ func (c *TerminalConnection) AttachWithResizeNotice(ctx context.Context, input, 
 			returned = errors.Join(returned, ErrTerminalRestore, err)
 		}
 	}()
-	return withAttachScreen(output, func() (AttachEnd, error) {
+	return withAttachScreen(output, size.Rows, func() (AttachEnd, error) {
 		return c.relay(ctx, input, output, signals, detachOthers, func() (ptyprotocol.Size, error) {
 			return dimensions.read(output, true)
 		})
 	})
 }
 
-func withAttachScreen(output io.Writer, relay func() (AttachEnd, error)) (end AttachEnd, returned error) {
+// withAttachScreen shows the member on the outer terminal's normal screen, so
+// that terminal's own scrolling, search and selection work on its output.
+func withAttachScreen(output io.Writer, rows uint16, relay func() (AttachEnd, error)) (end AttachEnd, returned error) {
 	// A partial enter may have changed the terminal. Schedule restoration
 	// before writing it, and try leaving even if an input-mode reset fails.
 	defer func() {
-		const inputModes = "\x1b[?2004l\x1b[?1004l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1006l\x1b[?1015l\x1b[?1l\x1b>"
-		const displayModes = "\x1b[0m\x1b[0m\x1b[?25h\x1b[?1049l"
-		inputErr := fullWrite(output, []byte(inputModes))
+		// The member's last screen stays, and the shell goes on below it.
+		const displayModes = "\x1b[?1049l\x1b[0m\x1b[r\x1b[?6l\x1b[?7h\x1b[?25h\x1b[9999;1H\r\n"
+		inputErr := fullWrite(output, []byte(resetInputModes))
 		displayErr := fullWrite(output, []byte(displayModes))
 		returned = errors.Join(returned, inputErr, displayErr)
 	}()
-	if err := fullWrite(output, []byte("\x1b[?1049h")); err != nil {
+	if err := fullWrite(output, enterScreen(rows)); err != nil {
 		return AttachEnd{}, err
 	}
 	return relay()
@@ -213,7 +218,7 @@ func (c *TerminalConnection) attachInput(input *os.File) (bool, error) {
 	}
 	data := buffer[:n]
 	detach := n == 0
-	if i := bytes.IndexByte(data, 0x1c); i >= 0 {
+	if i := detachKey(data); i >= 0 {
 		data, detach = data[:i], true
 	}
 	if len(data) > 0 {
@@ -225,6 +230,31 @@ func (c *TerminalConnection) attachInput(input *os.File) (bool, error) {
 		return true, c.attachSend(ptyprotocol.ClientMessage{Tag: ptyprotocol.ClientDetach})
 	}
 	return false, nil
+}
+
+// enhancedDetach is Ctrl-\ after the program asked for extended keys: CSI u
+// or xterm's modifyOtherKeys form, with its modifiers.
+var enhancedDetach = regexp.MustCompile(`\x1b\[(?:92(?::\d*)*;(\d+)(?::[12])?(?:;[\d:]*)?u|27;(\d+);92~)`)
+
+// detachKey is where a detach key begins in data, or -1.
+func detachKey(data []byte) int {
+	at := bytes.IndexByte(data, 0x1c)
+	for _, match := range enhancedDetach.FindAllSubmatchIndex(data, -1) {
+		if at >= 0 && match[0] > at {
+			break
+		}
+		group := match[2:4]
+		if group[0] < 0 {
+			group = match[4:6]
+		}
+		modifiers, err := strconv.Atoi(string(data[group[0]:group[1]]))
+		// Caps Lock and Num Lock are reported but are not held keys.
+		const control, locks = 4, 64 | 128
+		if err == nil && (modifiers-1)&^locks == control {
+			return match[0]
+		}
+	}
+	return at
 }
 
 func (c *TerminalConnection) attachSend(message ptyprotocol.ClientMessage) error {

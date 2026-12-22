@@ -29,6 +29,9 @@ type boardInput struct {
 	keepReply bool
 	// inlineQuotes is each quote fold's provenance.
 	inlineQuotes map[uint64]quoteSource
+	// clicks counts presses on one cell; dragging: a press selects until its release.
+	clicks   clickCounter
+	dragging bool
 }
 
 type inputCompose int

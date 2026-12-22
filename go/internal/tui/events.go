@@ -40,6 +40,12 @@ const (
 	KeyPageUp
 	KeyPageDown
 	KeyF
+	// The clipboard chords as a text field sees them. No terminal sends
+	// these; EditChord derives them, and only an Editor answers them.
+	KeyCopy
+	KeyCut
+	KeyPasteClipboard
+	KeySelectAll
 )
 
 // KeyCode is a logical key pressed on the keyboard.
@@ -82,6 +88,8 @@ type KeyEvent struct {
 	Code      KeyCode
 	Modifiers KeyModifiers
 	Kind      KeyEventKind
+	// Edit receives the answer of the field that takes a clipboard chord.
+	Edit *EditResult
 }
 
 func NewKeyEvent(code KeyCode, mods KeyModifiers) KeyEvent {
@@ -259,22 +267,33 @@ func decodeCSI(buf []byte) (Event, int, bool) {
 		return Event{Kind: EventFocusLost}, consumed, true
 	}
 
-	mods := parseCSIMods(params)
+	mods, kind := parseCSIMods(params)
+	code, ok := decodeCSIKey(params, final)
+	if !ok {
+		return Event{}, consumed, false
+	}
+	if code.Kind == KeyBackTab {
+		mods |= KeyModShift
+	}
+	return Event{Kind: EventKey, Key: KeyEvent{Code: code, Modifiers: mods, Kind: kind}}, consumed, true
+}
+
+func decodeCSIKey(params string, final byte) (KeyCode, bool) {
 	switch final {
 	case 'A':
-		return KeyInputEvent(KeyCode{Kind: KeyUp}, mods), consumed, true
+		return KeyCode{Kind: KeyUp}, true
 	case 'B':
-		return KeyInputEvent(KeyCode{Kind: KeyDown}, mods), consumed, true
+		return KeyCode{Kind: KeyDown}, true
 	case 'C':
-		return KeyInputEvent(KeyCode{Kind: KeyRight}, mods), consumed, true
+		return KeyCode{Kind: KeyRight}, true
 	case 'D':
-		return KeyInputEvent(KeyCode{Kind: KeyLeft}, mods), consumed, true
+		return KeyCode{Kind: KeyLeft}, true
 	case 'H':
-		return KeyInputEvent(KeyCode{Kind: KeyHome}, mods), consumed, true
+		return KeyCode{Kind: KeyHome}, true
 	case 'F':
-		return KeyInputEvent(KeyCode{Kind: KeyEnd}, mods), consumed, true
+		return KeyCode{Kind: KeyEnd}, true
 	case 'Z':
-		return KeyInputEvent(KeyCode{Kind: KeyBackTab}, mods|KeyModShift), consumed, true
+		return KeyCode{Kind: KeyBackTab}, true
 	case '~':
 		first := params
 		if idx := strings.IndexByte(params, ';'); idx >= 0 {
@@ -282,59 +301,78 @@ func decodeCSI(buf []byte) (Event, int, bool) {
 		}
 		switch first {
 		case "1", "7":
-			return KeyInputEvent(KeyCode{Kind: KeyHome}, mods), consumed, true
+			return KeyCode{Kind: KeyHome}, true
 		case "2":
-			return KeyInputEvent(KeyCode{Kind: KeyInsert}, mods), consumed, true
+			return KeyCode{Kind: KeyInsert}, true
 		case "3":
-			return KeyInputEvent(KeyCode{Kind: KeyDelete}, mods), consumed, true
+			return KeyCode{Kind: KeyDelete}, true
 		case "4", "8":
-			return KeyInputEvent(KeyCode{Kind: KeyEnd}, mods), consumed, true
+			return KeyCode{Kind: KeyEnd}, true
 		case "5":
-			return KeyInputEvent(KeyCode{Kind: KeyPageUp}, mods), consumed, true
+			return KeyCode{Kind: KeyPageUp}, true
 		case "6":
-			return KeyInputEvent(KeyCode{Kind: KeyPageDown}, mods), consumed, true
+			return KeyCode{Kind: KeyPageDown}, true
 		case "15":
-			return KeyInputEvent(FKey(5), mods), consumed, true
+			return FKey(5), true
 		case "17":
-			return KeyInputEvent(FKey(6), mods), consumed, true
+			return FKey(6), true
 		case "18":
-			return KeyInputEvent(FKey(7), mods), consumed, true
+			return FKey(7), true
 		case "19":
-			return KeyInputEvent(FKey(8), mods), consumed, true
+			return FKey(8), true
 		case "20":
-			return KeyInputEvent(FKey(9), mods), consumed, true
+			return FKey(9), true
 		case "21":
-			return KeyInputEvent(FKey(10), mods), consumed, true
+			return FKey(10), true
 		case "23":
-			return KeyInputEvent(FKey(11), mods), consumed, true
+			return FKey(11), true
 		case "24":
-			return KeyInputEvent(FKey(12), mods), consumed, true
+			return FKey(12), true
 		}
 	}
-	return Event{}, consumed, false
+	return KeyCode{}, false
 }
 
-func parseCSIMods(params string) KeyModifiers {
-	idx := strings.IndexByte(params, ';')
-	if idx < 0 {
-		return KeyModNone
+// parseCSIMods reads the modifiers of a cursor or function key.
+func parseCSIMods(params string) (KeyModifiers, KeyEventKind) {
+	_, rest, _ := strings.Cut(params, ";")
+	field, _, _ := strings.Cut(rest, ";")
+	mods, kind, ok := CSIModifiers(field)
+	if !ok {
+		return KeyModNone, KeyPress
 	}
-	n, err := strconv.Atoi(params[idx+1:])
-	if err != nil || n < 1 {
-		return KeyModNone
+	return mods, kind
+}
+
+// CSIModifiers decodes a CSI modifier field, `modifiers[:event]`. Terminals
+// order Alt before Control, and may add lock bits, which are not modifiers.
+func CSIModifiers(field string) (KeyModifiers, KeyEventKind, bool) {
+	value, event, hasEvent := strings.Cut(field, ":")
+	if value == "" {
+		value = "1"
 	}
-	bits := n - 1
-	var m KeyModifiers
-	if bits&1 != 0 {
-		m |= KeyModShift
+	n, err := strconv.ParseUint(value, 10, 9)
+	if err != nil || n < 1 || n > 256 {
+		return KeyModNone, KeyPress, false
 	}
-	if bits&2 != 0 {
-		m |= KeyModAlt
+	var mods KeyModifiers
+	for bit, flag := range [...]KeyModifiers{KeyModShift, KeyModAlt, KeyModControl, KeyModSuper, KeyModHyper, KeyModMeta} {
+		if (n-1)&(1<<bit) != 0 {
+			mods |= flag
+		}
 	}
-	if bits&4 != 0 {
-		m |= KeyModControl
+	if !hasEvent {
+		return mods, KeyPress, true
 	}
-	return m
+	switch event {
+	case "1":
+		return mods, KeyPress, true
+	case "2":
+		return mods, KeyRepeat, true
+	case "3":
+		return mods, KeyRelease, true
+	}
+	return KeyModNone, KeyPress, false
 }
 
 func decodeSGRMouse(params string, release bool) (Event, bool) {

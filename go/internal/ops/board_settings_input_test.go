@@ -67,7 +67,7 @@ func TestSquadSettingsEditsSavesTogglesAndResetsAnOverride(t *testing.T) {
 		t.Fatalf("Esc keeps the text: %+v %v", o.editing, o.kept)
 	}
 	app.key(plainKey(tui.KeyCode{Kind: tui.KeyEnter}))
-	if o.editing == nil || !o.editKept || !strings.HasSuffix(o.editing.text, "u") {
+	if o.editing == nil || !o.editKept || !strings.HasSuffix(o.editing.input.String(), "u") {
 		t.Fatalf("reopened %+v", o.editing)
 	}
 	app.key(plainKey(tui.KeyCode{Kind: tui.KeyEsc}))
@@ -116,7 +116,7 @@ func TestBindingsFindOnlyNamesAndPresets(t *testing.T) {
 	}
 	pressKey(a, tui.KeyEnter, 0)
 	typeText(a, "/")
-	if a.menu != nil || o.editing == nil || !strings.Contains(o.editing.text, "/") {
+	if a.menu != nil || o.editing == nil || !strings.Contains(o.editing.input.String(), "/") {
 		t.Fatal("search intercepted ordinary input")
 	}
 }
@@ -131,7 +131,7 @@ func TestBindingPasteOnlyEditsFocusedCommand(t *testing.T) {
 	o.ui.list.Select("pick:host-right")
 	pressKey(a, tui.KeyEnter, 0)
 	a.paste("left")
-	if o.editing == nil || o.editing.text != "swap right" {
+	if o.editing == nil || o.editing.input.String() != "swap right" {
 		t.Fatal("paste changed a read-only preset")
 	}
 	pressKey(a, tui.KeyEsc, 0)
@@ -139,12 +139,12 @@ func TestBindingPasteOnlyEditsFocusedCommand(t *testing.T) {
 	pressKey(a, tui.KeyEnter, 0)
 	a.key(tui.KeyEvent{Code: tui.CharKey('u'), Modifiers: tui.KeyModControl})
 	a.paste("swap left")
-	if o.editing == nil || o.editing.text != "swap left" || o.draft == nil {
+	if o.editing == nil || o.editing.input.String() != "swap left" || o.draft == nil {
 		t.Fatal("custom command did not preview pasted text")
 	}
 	pressKey(a, tui.KeyTab, 0)
 	a.paste("right")
-	if !o.bindingScope || o.editing.text != "swap left" {
+	if !o.bindingScope || o.editing.input.String() != "swap left" {
 		t.Fatal("scope consumed text intended for the command")
 	}
 	pressKey(a, tui.KeyEsc, 0)
@@ -187,16 +187,16 @@ func TestSquadSettingsPasteValidatesBeforeSaving(t *testing.T) {
 	pressKey(a, tui.KeyEnter, 0)
 	a.key(tui.KeyEvent{Code: tui.CharKey('u'), Modifiers: tui.KeyModControl})
 	a.paste("15m\n")
-	if o.editing.text != "" || o.draft != nil {
+	if o.editing.input.String() != "" || o.draft != nil {
 		t.Fatal("accepted a multi-line paste in a single value")
 	}
 	a.paste("2m")
-	if o.editing.text != "2m" || o.draft != nil || o.notice == nil {
+	if o.editing.input.String() != "2m" || o.draft != nil || o.notice == nil {
 		t.Fatal("pasted value skipped validation")
 	}
 	pressKey(a, tui.KeyHome, 0)
 	a.paste("1")
-	if o.editing.text != "12m" || o.draft == nil || o.notice != nil {
+	if o.editing.input.String() != "12m" || o.draft == nil || o.notice != nil {
 		t.Fatal("paste did not insert at the caret and validate")
 	}
 	pressKey(a, tui.KeyEnter, 0)
@@ -216,7 +216,7 @@ func TestSquadSettingsStaleDraftKeepsNewerFile(t *testing.T) {
 	pressKey(a, tui.KeyEnter, 0)
 	a.key(tui.KeyEvent{Code: tui.CharKey('u'), Modifiers: tui.KeyModControl})
 	typeText(a, "15m")
-	if o.draft == nil || o.editing.text != "15m" {
+	if o.draft == nil || o.editing.input.String() != "15m" {
 		t.Fatal("valid draft should be ready for save")
 	}
 	path := a.snapshot().ConfigPath

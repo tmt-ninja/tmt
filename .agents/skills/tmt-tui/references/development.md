@@ -40,7 +40,9 @@ One spelling per value kind; anything else fails admission with a located error:
 - `Editor` owns exact source, grapheme caret/selection, atomic folded
   ranges, Unicode word motion and visual-line editing, with cached width-dependent
   display geometry. Ctrl-A/E move to visual-line edges; Shift extends motions and
-  deletion removes selections first. Read-only select-all remains caller-owned.
+  deletion removes selections first. `EditChord` turns copy, cut, paste and
+  select-all chords into keys an Editor answers through `KeyEvent.Edit`; the
+  caller owns the clipboard. `SelectAt` is the double and triple click.
   Painting escapes control
   content without changing send/copy source. Callers supply byte limits and own
   submit policy, session drafts, focus and effects.

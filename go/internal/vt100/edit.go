@@ -44,6 +44,9 @@ func (g *grid) scroll(count int, down bool) {
 		from, to = to, from
 	}
 	for range count {
+		if !down && from == 0 && g.history != nil {
+			g.history.add(g.rows[0].cells)
+		}
 		g.slideBlank(from, to)
 		if down {
 			g.rows[g.bottom].wrapped = false
@@ -167,6 +170,10 @@ func (s *Screen) erase(final byte, mode uint16) {
 			}
 		} else {
 			current.clear(s.attrs)
+		}
+	case 3:
+		if final == 'J' {
+			s.history.lines = nil
 		}
 	}
 }

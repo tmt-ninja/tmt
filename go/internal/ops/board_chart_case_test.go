@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/tui"
+	"github.com/tmt-ninja/tmt/go/internal/vt100"
 )
 
 // The chart host's acquired-data cases (overview/chart/host/tests).
@@ -350,7 +351,7 @@ func bindingCase(t *testing.T, scene string, look Look, size [2]uint16) *boardAp
 		if scene == "bindings-unavailable" {
 			text = "run echo {row:/fields/missing}"
 		}
-		overlay.editing.text, overlay.editing.cursor = text, len(text)
+		overlay.editing.input = tui.NewEditor(text)
 		if scene == "bindings-masked" {
 			// Down to the scope row, Right to the next destination.
 			overlay.bindingScope = true
@@ -1209,6 +1210,10 @@ type nullStream struct{}
 func (nullStream) Input([]byte)                {}
 func (nullStream) InputAt(uint32, []byte) bool { return true }
 func (nullStream) Resize(ptyprotocol.Size)     {}
+func (nullStream) Scroll(int) *programScreen   { return nil }
+func (nullStream) Line(int) ([]vt100.Cell, bool) {
+	return nil, false
+}
 
 // builtIn puts the selected member on the built-in host, so z frames it
 // (terminal_tab/tab.rs tests::built_in).

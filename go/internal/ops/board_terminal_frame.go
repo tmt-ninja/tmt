@@ -404,14 +404,7 @@ func (a *boardApp) renderMemberFrame(buffer *tui.Buffer) {
 		screen := view.screen
 		live := view.condition.kind == conditionLive && !dialogShown
 		paintProgramCells(buffer, screenArea, screen, !live, look)
-		for row := uint16(0); row < min(screen.Rows, screenArea.Height); row++ {
-			for column := uint16(0); column < min(screen.Cols, screenArea.Width); column++ {
-				if t.cellSelected(column, row) {
-					cell := buffer.At(screenArea.X+column, screenArea.Y+row)
-					cell.Modifier ^= tui.ModifierReversed
-				}
-			}
-		}
+		t.paintSelection(buffer, screenArea, screen, look.selection())
 		var caret *caretAt
 		if live {
 			caret = programCaret(screenArea, screen)
@@ -420,7 +413,7 @@ func (a *boardApp) renderMemberFrame(buffer *tui.Buffer) {
 		if live && caret == nil {
 			paintProgramCursor(buffer, screenArea, screen)
 		}
-		paintScrolledMark(buffer, screenArea, screen.scrolled, look)
+		paintScrolledMark(buffer, screenArea, screen.Scrolled, look)
 	} else {
 		text := "Looking for " + name + "'s terminal…"
 		if view != nil {

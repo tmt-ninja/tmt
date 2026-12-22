@@ -457,13 +457,15 @@ resume` of an identity whose kept terminal runs no agent relaunch there with the
 - **Interactive attach.** `tmt attach <name-or-UUID> [-d]` resolves the existing
   binding and admits one connection through `Host`, checking the supervisor/pane
   incarnations and marker before terminal input. SQLite closes before the relay.
-  The CLI owns crossterm raw mode, alternate-screen entry and restoration;
+  The CLI owns raw mode and the outer screen's preparation and restoration;
   `pty::attach` polls that input, the admitted socket and invocation-owned signal
   notifications without a surviving input thread. Live program output passes
-  unchanged except for the member's screen switches (DEC private modes 47, 1047 and 1049),
-  which `pty::attach`'s `Switches` matcher keeps out of the outer terminal across reads; the
-  relay then repaints from a new snapshot, so leaving the member's alternate screen shows its
-  normal screen, never the user's shell. A snapshot taken at another client's size is asked for
+  unchanged except for what would erase the outer terminal's history (`CSI 3 J`, `ESC c`),
+  which `screenSwitches` in `adapters/pty` keeps out across reads. The member shows on the
+  outer normal screen, so its output scrolls there, and its alternate-screen switches pass
+  through; the relay repaints from a new snapshot only when the member leaves an alternate
+  screen whose normal screen was not painted at this size. Ctrl-\ detaches in its plain, CSI u
+  and modifyOtherKeys forms. A snapshot taken at another client's size is asked for
   once more, and a repaint follows when the size in force returns to the attach's own; there is
   no timer and no further retry. Attach streams the initial snapshot in bounded chunks before following
   live output, superseding earlier queued bytes without scrollback or a redraw nudge.

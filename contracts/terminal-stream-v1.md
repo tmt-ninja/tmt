@@ -99,9 +99,15 @@ screen without waiting for the program to draw and without any redraw nudge.
   without an aggregate buffer, and follows live output only after the end. If an
   initial snapshot exceeds its 1 MiB safety bound, it clears the partial paint,
   discards the rest of that snapshot and continues live; the member is not stopped
-  and attachment does not fail because of screen size. The relay keeps the outer terminal on
-  its own alternate screen: it removes the program's screen switches (private modes 47, 1047
-  and 1049) and asks for a new snapshot instead, which it paints the same way. It also asks
+  and attachment does not fail because of screen size. The relay shows the member on the
+  outer terminal's normal screen, so that terminal keeps and scrolls the output. It first
+  moves what is on the screen into the outer history, and repaints row by row, never by
+  erasing the whole screen, so that a repaint leaves no copy there. The program's screen
+  switches (private modes 47, 1047 and 1049) pass through; when the program leaves an
+  alternate screen whose normal screen the relay has not painted at the present size, it asks
+  for a new snapshot. It removes `CSI 3 J`, and `ESC c`, which it replaces with a mode reset
+  and a new snapshot, because both can erase the user's own history. On the way out it resets
+  the modes and leaves the cursor on a fresh last line. It also asks
   once more when a snapshot reports a size other than the one it sent, and again when
   `Resized` returns the size to its own after another client's.
 - Nothing is lost or repeated between the snapshot and live output: the supervisor

@@ -431,7 +431,7 @@ func (o *settingsOverlay) editBinding() {
 			current, _ = entry.Value.(string)
 		}
 		if line, ok := o.host.pick(pick.id, current); ok {
-			o.editing = &settingsEdit{name: "bind." + hostActionKey, text: line, cursor: len(line)}
+			o.editing = &settingsEdit{name: "bind." + hostActionKey, input: tui.NewEditor(line)}
 			o.beginBinding(hostActionKey)
 			o.previewBinding()
 		}
@@ -444,7 +444,7 @@ func (o *settingsOverlay) editBinding() {
 	}
 	text, _ := entry.Value.(string)
 	o.beginBinding(strings.TrimPrefix(entry.Key, "bind."))
-	o.editing = &settingsEdit{name: entry.Key, text: text, cursor: len(text)}
+	o.editing = &settingsEdit{name: entry.Key, input: tui.NewEditor(text)}
 	o.previewBinding()
 }
 
@@ -467,11 +467,11 @@ func (o *settingsOverlay) bindingReadonly() bool {
 func (o *settingsOverlay) previewBinding() {
 	event := strings.TrimPrefix(o.editing.name, "bind.")
 	o.notice = nil
-	if _, err := o.config.PreviewBinding(*o.host.destination, event, &o.editing.text); err != nil {
+	if _, err := o.config.PreviewBinding(*o.host.destination, event, ptr(o.editing.input.String())); err != nil {
 		o.notice = &settingsNotice{message: err.Message, mark: clistyle.MarkFailed}
 		return
 	}
-	preview, problem := o.host.preview(o.editing.text)
+	preview, problem := o.host.preview(o.editing.input.String())
 	mark := clistyle.MarkDone
 	if problem != "" {
 		mark, preview = clistyle.MarkWarning, "Preview unavailable: "+problem
@@ -490,7 +490,7 @@ func (a *boardApp) renderHostPreview(buffer *tui.Buffer, body tui.Rect) {
 	}
 	title := h.title(label)
 	event := strings.TrimPrefix(o.editing.name, "bind.")
-	text := o.editing.text
+	text := o.editing.input.String()
 	meaning := h.meaning(text)
 	cursor := " "
 	if h.footerFocus == 0 && (readonly || o.bindingScope) {
@@ -499,7 +499,7 @@ func (a *boardApp) renderHostPreview(buffer *tui.Buffer, body tui.Rect) {
 	scope := cursor + " Scope · " + h.destinationNotice(o.config, event)
 	query := text
 	if h.footerFocus == 0 && !o.bindingScope {
-		query = text[:o.editing.cursor] + "▏" + text[o.editing.cursor:]
+		query = text[:o.editing.input.Cursor()] + "▏" + text[o.editing.input.Cursor():]
 	}
 	command, problem := h.preview(text)
 	if problem != "" {

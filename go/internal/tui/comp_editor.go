@@ -361,6 +361,10 @@ func (e *Editor) Key(key KeyEvent, width uint16, maxBytes int) bool {
 	if key.Kind == KeyRelease {
 		return false
 	}
+	switch key.Code.Kind {
+	case KeyCopy, KeyCut, KeyPasteClipboard, KeySelectAll:
+		return e.chord(key)
+	}
 	selecting := key.Modifiers.Contains(KeyModShift)
 	mods := key.Modifiers &^ KeyModShift
 	code := key.Code
@@ -466,6 +470,67 @@ func (e *Editor) Place(width uint16, row, column int, selecting bool) {
 	offset := e.Layout(width).Offset(row, column)
 	e.moveTo(offset, selecting)
 	e.preferredColumn = nil
+}
+
+// SelectAt selects around the visual (row, column): 1 places the caret, 2
+// takes the word there and 3 the whole visual line. A fold is one word.
+func (e *Editor) SelectAt(width uint16, row, column, count int) {
+	lines := *e.Layout(width).Lines
+	if count > 1 {
+		line := lines[min(max(row, 0), len(lines)-1)]
+		if first, last, ok := WordCells(line.Cells, column, count); ok {
+			e.moveTo(line.Cells[first].Source.Start, false)
+			e.moveTo(line.Cells[last].Source.End, true)
+			e.preferredColumn = nil
+			return
+		}
+	}
+	e.Place(width, row, column, false)
+}
+
+// WordCells finds the cells a double (count 2) or triple (count 3) click at
+// column takes: the run of the same kind, or the line.
+func WordCells(cells []EditorCell, column, count int) (first, last int, ok bool) {
+	index := slices.IndexFunc(cells, func(cell EditorCell) bool {
+		return column >= cell.Column && column < cell.Column+cell.Width
+	})
+	if index < 0 {
+		return 0, 0, false
+	}
+	if count >= 3 {
+		return 0, len(cells) - 1, true
+	}
+	const blank, punctuation, word, whole = 0, 1, 2, 3
+	kind := func(cell EditorCell) int {
+		if cell.Width > 2 {
+			return whole
+		}
+		if strings.TrimSpace(cell.Text) == "" {
+			return blank
+		}
+		for _, r := range cell.Text {
+			if r == '_' || unicode.IsLetter(r) || unicode.IsNumber(r) {
+				return word
+			}
+			break
+		}
+		return punctuation
+	}
+	at := kind(cells[index])
+	switch at {
+	case blank:
+		return 0, 0, false
+	case whole:
+		return index, index, true
+	}
+	first, last = index, index
+	for first > 0 && kind(cells[first-1]) == at {
+		first--
+	}
+	for last+1 < len(cells) && kind(cells[last+1]) == at {
+		last++
+	}
+	return first, last, true
 }
 
 type editorWrap struct {
