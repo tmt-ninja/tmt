@@ -207,8 +207,13 @@ func CloseRemovedMember(ctx context.Context, root home.Root, binding core.Bindin
 	recorded := runtime.Incarnation{PID: int(server.PID), Start: server.StartTime}
 	for {
 		observed, err := observer.Observe(wait, recorded.PID)
-		if err == nil && observed.Match(recorded) == runtime.Gone {
-			return nil
+		if err == nil {
+			switch observed.Match(recorded) {
+			case runtime.Gone:
+				return nil
+			case runtime.Alive:
+				recorded = observed.Incarnation // later checks compare live reads
+			}
 		}
 		select {
 		case <-wait.Done():

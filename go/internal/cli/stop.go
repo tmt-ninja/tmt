@@ -185,7 +185,7 @@ func (app application) stopBoundIdentity(ctx context.Context, closePane bool, id
 		}
 		return observer.MainInPane(ctx, expected.PID, int(binding.PanePID), string(saved.Driver))
 	}
-	if main, err := prove(ctx); err != nil || main != expected {
+	if main, err := prove(ctx); err != nil || !main.Same(expected) {
 		return stopVerification("RESUME_UNSUPPORTED", fmt.Sprintf(
 			"The %s driver cannot prove a private main foreground for this %s runtime; shared/channel servers are not stopped.",
 			saved.Driver, saved.Mode))
@@ -427,7 +427,7 @@ func (app application) explicitStop(ctx context.Context, identity core.Identity,
 		return !alive, nil
 	}
 	private := func(ctx context.Context) *output.Failure {
-		if main, err := prove(ctx); err != nil || main != expected {
+		if main, err := prove(ctx); err != nil || !main.Same(expected) {
 			return stopRefusal("RUNTIME_CONFLICT", "The old agent's exclusive foreground proof changed before the stop.")
 		}
 		return nil

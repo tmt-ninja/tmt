@@ -180,7 +180,7 @@ func (app *application) learnHookSession(ctx context.Context, root home.Root, pr
 			candidate.Session.Runtime = &incarnation
 			candidate.Session.RuntimeState = "running"
 			live, err := observer.ProveBoundMain(ctx, snap.Identity, candidate, probe)
-			if err != nil || live.Name != provider || live.Incarnation != main {
+			if err != nil || live.Name != provider || !live.Incarnation.Same(main) {
 				return hint, scoped
 			}
 		}

@@ -1463,7 +1463,7 @@ func independentAgyPTY(t *testing.T, ctx context.Context, executable, fake, scen
 		if scenario == "plain different pane" {
 			// The caller is the pane process, but the recorded plain runtime
 			// belongs to an older incarnation of that PID.
-			old.Start = "ps-v1:Mon Jan 1 00:00:00 2001"
+			old = runtime.Incarnation{PID: old.PID, Start: "ps-v1:Mon Jan 1 00:00:00 2001"}
 			fixture = agyReplacementFixture{old: "reused", plain: true, selection: "foreign", refusal: "pane_process"}
 		}
 		var stderr string
@@ -1888,14 +1888,14 @@ func checkAgyPTYStartupReplacement(t *testing.T, ctx context.Context, db *sql.DB
 			t.Fatal(err)
 		}
 	case "reused":
-		old.Start = "ps-v1:Mon Jan 1 00:00:00 2001"
+		old = runtime.Incarnation{PID: old.PID, Start: "ps-v1:Mon Jan 1 00:00:00 2001"}
 	case "zombie":
 		if err := input.Close(); err != nil {
 			t.Fatal(err)
 		}
 		waitForPrivateFake(t, ctx, func() (bool, error) {
 			got, err := observer.ObserveOwnedChild(ctx, incumbent.Process)
-			return got.State == runtime.UnreapedZombie && got.Incarnation == old, err
+			return got.State == runtime.UnreapedZombie && got.Incarnation.Same(old), err
 		})
 	case "ended":
 		state, transition = "unknown", "ended"
@@ -1911,7 +1911,7 @@ func checkAgyPTYStartupReplacement(t *testing.T, ctx context.Context, db *sql.DB
 		}
 		waitForPrivateFake(t, ctx, func() (bool, error) {
 			got, err := observer.Observe(ctx, old.PID)
-			return got.State == runtime.Suspended && got.Incarnation == old, err
+			return got.State == runtime.Suspended && got.Incarnation.Same(old), err
 		})
 		reason = "previous_session_unknown"
 	case "pane":
@@ -1929,7 +1929,7 @@ func checkAgyPTYStartupReplacement(t *testing.T, ctx context.Context, db *sql.DB
 	out, diagnostic := callback("startup")
 	if kind == "zombie" {
 		got, err := observer.ObserveOwnedChild(ctx, incumbent.Process)
-		if err != nil || got.State != runtime.UnreapedZombie || got.Incarnation != old {
+		if err != nil || got.State != runtime.UnreapedZombie || !got.Incarnation.Same(old) {
 			t.Fatalf("startup did not leave the incumbent unreaped: %+v, %v", got, err)
 		}
 		if err := incumbent.Wait(); err != nil {

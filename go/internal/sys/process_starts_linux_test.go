@@ -3,7 +3,44 @@ package sys
 import (
 	"strings"
 	"testing"
+
+	"github.com/tmt-ninja/tmt/go/test/procfixture"
 )
+
+func TestLinuxStartComparisonsUseTicksAcrossAClockStep(t *testing.T) {
+	const child, parent = 200, 100
+	for _, step := range []int64{0, 3, -3} {
+		proc := procfixture.New(t)
+		proc.Process(parent, 1, 'S', 5_000)
+		proc.Process(child, parent, 'S', 5_001)
+		read := func(pid int) ProcessStart {
+			t.Helper()
+			starts, ok := ReadProcessStartsFrom(t.Context(), proc.Root, []int{pid})
+			if !ok || len(starts) != 1 {
+				t.Fatalf("read of %d = %+v, %v", pid, starts, ok)
+			}
+			return starts[0]
+		}
+		first, older := read(child), read(parent)
+		proc.StepClock(step)
+		again, olderAgain := read(child), read(parent)
+		// The derived start keeps its meaning: it follows the wall clock.
+		if int64(again.Seconds) != int64(first.Seconds)+step || again.Micros != first.Micros {
+			t.Fatalf("step %d: derived start %+v, then %+v", step, first, again)
+		}
+		if !first.SameStart(again) || !older.SameStart(olderAgain) || first.SameStart(olderAgain) {
+			t.Fatalf("step %d: one process does not match itself alone: %+v, %+v, %+v", step, first, again, olderAgain)
+		}
+		if olderAgain.StartedAfter(first) || older.StartedAfter(again) ||
+			!again.StartedAfter(older) || !first.StartedAfter(olderAgain) || first.StartedAfter(again) {
+			t.Fatalf("step %d: order followed the clock: %+v, %+v, %+v, %+v", step, first, older, again, olderAgain)
+		}
+		proc.Process(child, parent, 'S', 5_002)
+		if read(child).SameStart(first) {
+			t.Fatalf("step %d: a pid reused one tick later matched", step)
+		}
+	}
+}
 
 func TestNativeLinuxStatKeepsTheStartFieldAfterComplexCommand(t *testing.T) {
 	const stat = "42 (an ) unusual\n(name)) S " + "1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 12345 20\n"

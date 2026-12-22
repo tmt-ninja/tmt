@@ -299,7 +299,7 @@ func proveMoveSource(ctx context.Context, bindings bindingCLI, snapshot core.Res
 		if evidence != core.BindingActive {
 			return moveSource{}, moveRefusal("RUNTIME_CONFLICT", "The old agent is alive but its pane ownership is no longer verified.")
 		}
-		if main, err := movableProcess(ctx, observer, *session, old, expected); err != nil || main != expected {
+		if main, err := movableProcess(ctx, observer, *session, old, expected); err != nil || !main.Same(expected) {
 			return moveSource{}, moveRefusal("RESUME_UNSUPPORTED", fmt.Sprintf(
 				"The %s driver cannot prove a private main foreground for this %s runtime; shared/channel servers are not stopped.",
 				session.Driver, session.Mode))
@@ -370,7 +370,7 @@ func requestMoveStop(ctx context.Context, bindings bindingCLI, store ports.Store
 		if !source.alive {
 			return nil
 		}
-		if main, err := prove(ctx); err != nil || main != source.expected {
+		if main, err := prove(ctx); err != nil || !main.Same(source.expected) {
 			return moveRefusal("RUNTIME_CONFLICT", "The old agent's exclusive foreground proof changed before the stop.")
 		}
 		pending, err = stopper.Request(ctx, source.expected, int(source.old.PanePID), prove)

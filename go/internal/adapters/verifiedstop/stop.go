@@ -96,6 +96,7 @@ func request(ctx context.Context, o observer, expected runtime.Incarnation, pane
 		if expected.PID == panePID {
 			return Pending{}, ErrUnverified
 		}
+		expected = observation.Incarnation // later checks compare live reads
 	default:
 		return Pending{}, ErrUnverified
 	}
@@ -104,7 +105,7 @@ func request(ctx context.Context, o observer, expected runtime.Incarnation, pane
 	if err != nil {
 		return Pending{}, stopError(err)
 	}
-	if incarnation != expected {
+	if !incarnation.Same(expected) {
 		return Pending{}, ErrUnverified
 	}
 

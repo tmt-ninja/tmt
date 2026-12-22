@@ -1074,7 +1074,7 @@ func (f agyReplacementFixture) run(t *testing.T, ctx context.Context, server *tm
 		t.Helper()
 		waitForPrivateFake(t, ctx, func() (bool, error) {
 			got, err := observer.Observe(ctx, old.PID)
-			return got.State == state && (state == runtime.Gone || got.Incarnation == old), err
+			return got.State == state && (state == runtime.Gone || got.Incarnation.Same(old)), err
 		})
 	}
 	expectIncumbent(ctx, runtime.Alive)
@@ -1132,7 +1132,7 @@ func (f agyReplacementFixture) run(t *testing.T, ctx context.Context, server *tm
 			if err == nil && got.Match(old) == runtime.Gone {
 				return
 			}
-			if err != nil || got.State != runtime.Suspended || got.Incarnation != old {
+			if err != nil || got.State != runtime.Suspended || !got.Incarnation.Same(old) {
 				t.Errorf("private suspended incumbent changed before cleanup: %+v, %v", got, err)
 				return
 			}

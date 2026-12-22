@@ -416,7 +416,7 @@ func ownerlessSharedCodexLifecycle(t *testing.T, ctx context.Context, executable
 	}
 	waitForPrivateFake(t, ctx, func() (bool, error) {
 		identity, err := observer.Observe(ctx, old.Incarnation.PID)
-		return identity.State == runtime.Suspended && identity.Incarnation == old.Incarnation, err
+		return identity.State == runtime.Suspended && identity.Incarnation.Same(old.Incarnation), err
 	})
 	for _, source := range []string{"resume", "startup", "clear", "fork"} {
 		refused(step(source, session, "stopped-model"), "shared_runtime", "embedded")

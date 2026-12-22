@@ -33,7 +33,7 @@ func TestPinnedProcpsStoppedAndExitedChildren(t *testing.T) {
 	if err != nil || live.State != Alive || !live.Incarnation.Valid() {
 		t.Fatalf("native self: %+v, %v", live, err)
 	}
-	if got, err := ps.Observe(ctx, self); err != nil || got != live {
+	if got, err := ps.Observe(ctx, self); err != nil || got.State != live.State || !got.Incarnation.Same(live.Incarnation) {
 		t.Fatalf("ps self: %+v, %v, want %+v", got, err, live)
 	}
 	child := exec.CommandContext(ctx, "/bin/sh", "-c", "kill -STOP $$")
@@ -70,7 +70,7 @@ func TestPinnedProcpsStoppedAndExitedChildren(t *testing.T) {
 	if err != nil || len(starts) != 1 || !starts[pid].Valid() {
 		t.Fatalf("stopped: %v, %v", starts, err)
 	}
-	if got, err := ps.ObserveStarts(ctx, []int{pid}); err != nil || !maps.Equal(got, starts) {
+	if got, err := ps.ObserveStarts(ctx, []int{pid}); err != nil || !maps.EqualFunc(got, starts, Incarnation.Same) {
 		t.Fatalf("ps stopped: %v, %v, want %v", got, err, starts)
 	}
 	if err := child.Process.Kill(); err != nil {
@@ -87,7 +87,7 @@ func TestPinnedProcpsStoppedAndExitedChildren(t *testing.T) {
 	if !ok || len(batch) != 2 || batch[0].Parent != os.Getppid() || batch[0].Seconds == 0 || batch[1].State != 'X' {
 		t.Fatalf("mixed batch: %+v %v", batch, ok)
 	}
-	if got, err := native.ObserveStarts(ctx, []int{self, pid}); err != nil || len(got) != 1 || got[self] != live.Incarnation {
+	if got, err := native.ObserveStarts(ctx, []int{self, pid}); err != nil || len(got) != 1 || !got[self].Same(live.Incarnation) {
 		t.Fatalf("mixed starts: %+v %v", got, err)
 	}
 	if got, err := native.ObserveStarts(ctx, []int{pid}); err != nil || len(got) != 0 {
@@ -104,7 +104,7 @@ func TestPinnedProcpsRealAncestry(t *testing.T) {
 	if err != nil || len(links) == 0 || links[0].PID != pid {
 		t.Fatalf("native links: %v %v", links, err)
 	}
-	if got, err := ps.PinnedCallerAncestry(ctx, pid); err != nil || !slices.Equal(got, links) {
+	if got, err := ps.PinnedCallerAncestry(ctx, pid); err != nil || !slices.EqualFunc(got, links, Incarnation.Same) {
 		t.Fatalf("ps links: %v %v, want %v", got, err, links)
 	}
 	plain, err := native.CallerAncestry(ctx, pid)

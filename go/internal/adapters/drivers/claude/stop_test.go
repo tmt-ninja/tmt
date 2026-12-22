@@ -85,7 +85,7 @@ func TestClaudeDigestTagsOnlyCallerProbeErrors(t *testing.T) {
 			t.Fatalf("caller observation = %+v, %v, want zero and %v", main, err, want)
 		}
 		gotOwner, err := observer.Observe(t.Context(), owner.Incarnation.PID)
-		if err != nil || gotOwner != owner {
+		if err != nil || gotOwner.State != owner.State || !gotOwner.Incarnation.Same(owner.Incarnation) {
 			t.Fatalf("launcher observation = %+v, %v, want %+v", gotOwner, err, owner)
 		}
 	}
