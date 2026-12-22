@@ -1135,9 +1135,10 @@ function PageFrame() {
   );
 }
 /**
- * Lets a page go once it is left. The router aborts the page's signal, and the browser keeps the
- * functions on the abort error's stack until that stack is first read: through them each page left
- * held the one before it, with its worker and its content (#7522). Reading it here drops them.
+ * Lets a page go once it is left. This looks like dead code and is not (#7522). The router aborts the
+ * page's signal, and the browser keeps the functions on the abort error's stack until that stack is
+ * first read. Through them each page left held the one before it, so none was ever freed: about
+ * 0.08 MB, one Worker and one WebSocket object per page opened. Reading the stack drops them.
  */
 function releaseOnAbort(signal: AbortSignal): AbortSignal {
   signal.addEventListener('abort', () => void (signal.reason as Error | undefined)?.stack, {
