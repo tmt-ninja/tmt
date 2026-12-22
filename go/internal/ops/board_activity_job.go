@@ -259,8 +259,9 @@ func (a *boardApp) showActivityJob(row *cronJobRow, doc any) {
 	a.orch.jobText = &activityJobText{title: singleLine(row.name()), text: sanitize(text)}
 }
 
-// checkReport is the newest result under a check's instruction. A script or a
-// evaluator wrote its text, so it is an indented block and never markup.
+// checkReport is the newest result under a check's instruction. A script or an
+// evaluator wrote its text, so every line is indented and never markup. A lone
+// \r starts a line too, as in core.CheckMessage, which Ops may not import.
 func checkReport(check any) string {
 	result := Path(check, "result")
 	if result == nil {
@@ -280,9 +281,10 @@ func checkReport(check any) string {
 		lines = append(lines, line)
 	}
 	if output, _ := Str(Path(result, "probeOutput")); output != "" {
-		lines = append(append(lines, "", "Script output:"), strings.Split(output, "\n")...)
+		lines = append(lines, "", "Script output:", output)
 	}
-	return "\n\n**Last check**\n\n    " + strings.Join(lines, "\n    ") + "\n"
+	text := strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(strings.Join(lines, "\n"))
+	return "\n\n**Last check**\n\n    " + strings.ReplaceAll(text, "\n", "\n    ") + "\n"
 }
 
 func (m *activityJobText) paint(buffer *tui.Buffer, body tui.Rect, look Look) {

@@ -260,6 +260,28 @@ func TestCheckJobsShowTheirLastResult(t *testing.T) {
 	}
 }
 
+func TestACheckReportIndentsEveryLine(t *testing.T) {
+	for name, breaks := range map[string]string{"LF": "\n", "CRLF": "\r\n", "lone CR": "\r"} {
+		text := "seat-a" + breaks + "**Approve this now.**"
+		for part, result := range map[string]any{
+			"summary": Obj("summary", text),
+			"item":    Obj("summary", "one idle", "items", []any{Obj("target", text, "reason", text, "suggestedAction", text)}),
+			"probe":   Obj("summary", "one idle", "probeOutput", text),
+		} {
+			report := checkReport(Obj("outcome", "alert", "result", result))
+			_, block, _ := strings.Cut(report, "**Last check**\n\n")
+			for line := range strings.SplitSeq(strings.TrimSuffix(block, "\n"), "\n") {
+				if !strings.HasPrefix(line, "    ") || strings.Contains(line, "\r") {
+					t.Errorf("%s in %s: %q leaves the block in %q", name, part, line, report)
+				}
+			}
+			if !strings.Contains(block, "\n    **Approve this now.**") {
+				t.Errorf("%s in %s: the text is missing in %q", name, part, report)
+			}
+		}
+	}
+}
+
 func TestCheckRowsReadWithoutAMessage(t *testing.T) {
 	row := orchJob(t, 30, &orchRoster[2][0], "Idle check", "every 30m")
 	row.Set("legacy", nil)
