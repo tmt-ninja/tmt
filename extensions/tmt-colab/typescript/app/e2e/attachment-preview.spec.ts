@@ -82,6 +82,32 @@ test('a Chat image first touching the viewport reads once when one pixel enters'
   expect((await proof(page)).reads).toEqual(['image-1.png:1']);
 });
 
+// #8415: a skipped tile that never left view for the observer still gets its picture.
+test('a Chat image out of view only when its turn comes is read once it is back', async ({
+  page,
+}) => {
+  await mount(page, { count: 2, held: true, failures: ['denied'] });
+  // Each tile has its own observer, and browsers do not promise which one reports first.
+  await expect.poll(async () => (await proof(page)).reads.length).toBe(1);
+  const [first] = (await proof(page)).reads;
+  // One task, so no frame and no observer report: the tiles leave, the other image's turn comes,
+  // and the tiles return.
+  const during = await page.evaluate(async (path) => {
+    const fixture = await import(path);
+    const host = document.getElementById('attachment-fixture')!;
+    host.style.cssText = 'position: relative; top: 200vh;';
+    fixture.finish();
+    for (let turn = 0; turn < 100; turn++) await Promise.resolve();
+    host.style.cssText = '';
+    return [...fixture.proof().reads];
+  }, fixture);
+  expect(during).toEqual([first]);
+  await expect(page.locator('.attachment-thumbnail img')).toHaveCount(1);
+  const { reads } = await proof(page);
+  expect(reads).toHaveLength(2);
+  expect(reads.toSorted()).toEqual(['image-1.png:1', 'image-2.png:1']);
+});
+
 test('overflow opens image six, navigates all images, and Escape restores the original tile', async ({
   page,
 }) => {

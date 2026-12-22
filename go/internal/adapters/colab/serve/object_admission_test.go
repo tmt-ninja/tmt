@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 )
 
 // A browser gives up on a file that is denied, so only a real refusal may say
@@ -42,5 +44,25 @@ func TestOnlyARealRefusalDeniesAFile(t *testing.T) {
 	f.revoke(t, 4)
 	if err := p.admitObject(t.Context(), page); !errors.Is(err, objectchannel.ErrDenied) {
 		t.Fatal("a revoked device", err)
+	}
+}
+
+// Remote asks again only after a 503, so a lasting answer must never be one.
+func TestAReadConfirmationKeepsUnfinishedApartFromRefused(t *testing.T) {
+	busy := errors.New("the store is busy")
+	for _, tc := range []struct{ err, want error }{
+		{nil, nil}, {busy, busy}, {objectchannel.ErrUnavailable, objectchannel.ErrUnavailable},
+		{page.ErrStaleAttachment, objectchannel.ErrStale}, {objectchannel.ErrStale, objectchannel.ErrStale},
+		{page.ErrAttachmentMissing, objectchannel.ErrDenied}, {colabstore.ErrDenied, objectchannel.ErrDenied},
+		{colabstore.ErrStaleEpoch, objectchannel.ErrDenied}, {objectchannel.ErrDenied, objectchannel.ErrDenied},
+	} {
+		if got := checked(tc.err); !errors.Is(got, tc.want) {
+			t.Errorf("%v became %v, want %v", tc.err, got, tc.want)
+		}
+	}
+	for status, err := range map[int]error{204: nil, 503: objectchannel.ErrUnavailable, 404: objectchannel.ErrDenied} {
+		if got := confirmation(err); got != status {
+			t.Errorf("%v answers %d, want %d", err, got, status)
+		}
 	}
 }

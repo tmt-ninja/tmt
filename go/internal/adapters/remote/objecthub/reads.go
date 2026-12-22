@@ -24,14 +24,24 @@ type permit struct {
 	expires   time.Time
 }
 
-func (p *permit) current() bool {
+// recheckPause separates two checks of a read whose authority is not settled.
+const recheckPause = 50 * time.Millisecond
+
+// standing is 0 while the grant may be read, denied once it may not, and
+// unavailable when that could not be checked. Only 0 lets a byte pass.
+func (p *permit) standing() wire.Code {
 	c, code := p.channel.standing(wire.Origin{Mounted: true, ID: p.principal.OriginID})
-	return code == 0 && c == p.principal && time.Now().Before(p.expires)
+	if code == 0 && (c != p.principal || !time.Now().Before(p.expires)) {
+		return wire.CodeDenied
+	}
+	return code
 }
 
 func (s *Service) insert(e *exchange, m wire.MintedRead) bool {
 	p := &permit{e.channel, e.principal, m, *e.payload, time.Now().Add(30 * time.Second)}
-	if !p.current() {
+	// Issues nothing it could not check: the caller answers unavailable, and
+	// the reader asks for a new grant.
+	if p.standing() != 0 {
 		return false
 	}
 	s.mu.Lock()
@@ -49,30 +59,64 @@ func (s *Service) insert(e *exchange, m wire.MintedRead) bool {
 	return true
 }
 
-func (p *permit) authorize(ctx context.Context) bool {
-	if ctx.Err() != nil || !p.current() {
-		return false
+// authorize checks the grant once, here and with the extension that asked for
+// it. A check that could not finish is unavailable, never a refusal.
+func (p *permit) authorize(ctx context.Context) wire.Code {
+	if ctx.Err() != nil {
+		return wire.CodeUnavailable
+	}
+	if code := p.standing(); code != 0 {
+		return code
 	}
 	s, ext := p.channel.service, p.channel.ext
 	conn, err := s.connect(ctx, ext)
 	if err != nil {
-		return false
+		return wire.CodeUnavailable
 	}
 	defer conn.Close()
 	deadline, _ := ctx.Deadline()
 	if conn.SetDeadline(deadline) != nil {
-		return false
+		return wire.CodeUnavailable
 	}
 	_, err = fmt.Fprintf(conn, "GET /.tmt/objects/confirm/%s/%s HTTP/1.1\r\nHost: %s\r\ntmt-mount: %s\r\nConnection: close\r\n\r\n", p.mint.ID.String(), p.mint.Proof.String(), s.host, s.mount(ext))
 	if err != nil {
-		return false
+		return wire.CodeUnavailable
 	}
-	return confirmed(conn) && ctx.Err() == nil && p.current()
+	if code := confirmed(conn); code != 0 {
+		return code
+	}
+	if ctx.Err() != nil {
+		return wire.CodeUnavailable
+	}
+	return p.standing()
+}
+
+// settle repeats authorize until it has an answer or ctx ends. The caller
+// holds no lock or store lease meanwhile.
+func (p *permit) settle(ctx context.Context) wire.Code {
+	for {
+		code := p.authorize(ctx)
+		if code != wire.CodeUnavailable || !pause(ctx) {
+			return code
+		}
+	}
+}
+
+func pause(ctx context.Context) bool {
+	timer := time.NewTimer(recheckPause)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
 }
 
 // Check the raw head before net/http folds duplicate fields or consumes
-// transfer coding. Never read a body from a refused confirmation.
-func confirmed(conn io.Reader) bool {
+// transfer coding. Never read a body from a refused confirmation. A 503, or a
+// connection that ends before a whole head, says nothing about access.
+func confirmed(conn io.Reader) wire.Code {
 	var head [8192]byte
 	for n := 0; n < len(head); {
 		count, err := conn.Read(head[n:])
@@ -80,34 +124,40 @@ func confirmed(conn io.Reader) bool {
 		end := bytes.Index(head[:n], []byte("\r\n\r\n"))
 		if end < 0 {
 			if err != nil || count == 0 {
-				return false
+				return wire.CodeUnavailable
 			}
 			continue
 		}
+		if bytes.HasPrefix(head[:n], []byte("HTTP/1.1 503 ")) {
+			return wire.CodeUnavailable
+		}
 		if n != end+4 || !utf8.Valid(head[:n]) {
-			return false
+			return wire.CodeDenied
 		}
 		lines := strings.Split(string(head[:end]), "\r\n")
 		if len(lines) > 33 || !strings.HasPrefix(lines[0], "HTTP/1.1 204 ") {
-			return false
+			return wire.CodeDenied
 		}
 		seen := make(map[string]bool)
 		for _, line := range lines[1:] {
 			field, _, ok := strings.Cut(line, ":")
 			field = strings.ToLower(field)
 			if !ok || field == "transfer-encoding" || seen[field] && field != "set-cookie" {
-				return false
+				return wire.CodeDenied
 			}
 			seen[field] = true
 		}
 		resp, err := http.ReadResponse(bufio.NewReader(bytes.NewReader(head[:n])), nil)
 		if err != nil {
-			return false
+			return wire.CodeDenied
 		}
 		resp.Body.Close()
-		return resp.StatusCode == 204
+		if resp.StatusCode != 204 {
+			return wire.CodeDenied
+		}
+		return 0
 	}
-	return false
+	return wire.CodeDenied
 }
 
 // ServeRead handles an admitted mounted GET. A non-nil error after headers
@@ -128,10 +178,30 @@ func (s *Service) ServeRead(w http.ResponseWriter, r *http.Request, extension, t
 	}
 	ctx, cancel := context.WithDeadline(r.Context(), until)
 	defer cancel()
-	if !p.authorize(ctx) {
-		w.WriteHeader(404)
-		return nil
+	for {
+		switch p.settle(ctx) {
+		case 0:
+		case wire.CodeUnavailable:
+			w.Header().Set("Cache-Control", "no-store")
+			w.WriteHeader(503)
+			return nil
+		default:
+			w.WriteHeader(404)
+			return nil
+		}
+		again, err := p.serve(ctx, w, r, until)
+		if !again {
+			return err
+		}
+		// A request that ended meanwhile is answered by the next settle.
+		pause(ctx)
 	}
+}
+
+// serve answers a settled read from the committed object. It reports again,
+// with nothing sent and the store let go, when the check repeated under the
+// store's lease could not finish.
+func (p *permit) serve(ctx context.Context, w http.ResponseWriter, r *http.Request, until time.Time) (again bool, err error) {
 	sent := false
 	err = p.channel.backend.WithCommitted(ctx, p.payload, func(file io.ReaderAt, total int64) error {
 		for _, key := range []string{"If-None-Match", "If-Range", "Range"} {
@@ -141,7 +211,8 @@ func (s *Service) ServeRead(w http.ResponseWriter, r *http.Request, extension, t
 				return nil
 			}
 		}
-		if ctx.Err() != nil || !p.current() {
+		if code := p.standing(); code != 0 || ctx.Err() != nil {
+			again = code != wire.CodeDenied
 			return ErrUnavailable
 		}
 		if err := http.NewResponseController(w).SetWriteDeadline(until); err != nil {
@@ -177,7 +248,7 @@ func (s *Service) ServeRead(w http.ResponseWriter, r *http.Request, extension, t
 		for start < end {
 			chunk := buf[:min(end-start, int64(len(buf)))]
 			if start == window {
-				if !p.authorize(ctx) {
+				if p.authorize(ctx) != 0 {
 					return ErrUnavailable
 				}
 				window += 256 * 1024
@@ -185,7 +256,7 @@ func (s *Service) ServeRead(w http.ResponseWriter, r *http.Request, extension, t
 			if _, err := file.ReadAt(chunk, start); err != nil {
 				return err
 			}
-			if ctx.Err() != nil || !p.current() {
+			if ctx.Err() != nil || p.standing() != 0 {
 				return ErrUnavailable
 			}
 			n, err := w.Write(chunk)
@@ -199,11 +270,14 @@ func (s *Service) ServeRead(w http.ResponseWriter, r *http.Request, extension, t
 		}
 		return nil
 	})
+	if again {
+		return true, nil
+	}
 	if !sent {
 		w.WriteHeader(404)
-		return nil
+		return false, nil
 	}
-	return err
+	return false, err
 }
 
 func byteRange(value string, total int64) (int64, int64, bool) {

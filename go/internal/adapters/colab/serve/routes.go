@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/objectchannel"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
@@ -52,6 +53,19 @@ func respond(w http.ResponseWriter, status int, data any) {
 	}
 	reply(w, status, "application/json", raw)
 }
+
+// confirmation is the status of a read confirmation: 503 only for a check that
+// could not finish, which Remote asks again.
+func confirmation(err error) int {
+	switch {
+	case err == nil:
+		return 204
+	case errors.Is(err, objectchannel.ErrUnavailable):
+		return 503
+	}
+	return 404
+}
+
 func deny(w http.ResponseWriter, status int) {
 	code := map[int]string{400: "INVALID", 403: "DENIED", 404: "NOT FOUND", 409: "CONFLICT", 413: "CAPACITY", 503: "UNAVAILABLE"}[status]
 	respond(w, status, object{"code": code})
@@ -99,10 +113,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if pair, ok := strings.CutPrefix(name, "/.tmt/objects/confirm/"); ok {
 		id, proof, split := strings.Cut(pair, "/")
 		client, _ := s.objects.Current()
-		if split && r.Method == "GET" && r.Header.Get("Upgrade") == "" && r.Header.Get("Tmt-Device-Context") == "" && mountPath.MatchString(r.Header.Get("Tmt-Mount")) && client != nil && client.Confirm(r.Context(), id, proof) {
+		if !split || r.Method != "GET" || r.Header.Get("Upgrade") != "" || r.Header.Get("Tmt-Device-Context") != "" || !mountPath.MatchString(r.Header.Get("Tmt-Mount")) || client == nil {
+			deny(w, 404)
+			return
+		}
+		if status := confirmation(client.Confirm(r.Context(), id, proof)); status == 204 {
 			w.WriteHeader(204)
 		} else {
-			deny(w, 404)
+			deny(w, status)
 		}
 		return
 	}

@@ -241,6 +241,55 @@ func TestACheckThatCannotFinishIsNotARefusal(t *testing.T) {
 	}
 }
 
+func TestConfirmKeepsAnUnfinishedCheckApartFromARefusal(t *testing.T) {
+	p := pair(t)
+	id, err := wire.ParseUuid4(transferID)
+	check(t, err)
+	proof := id
+	proof[0] = 9
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	grant := func(result error, expires time.Duration) {
+		p.client.mu.Lock()
+		defer p.client.mu.Unlock()
+		p.client.permits[id] = permit{proof, p.owner.origin(), time.Now().Add(expires), func(context.Context) error { return result }}
+	}
+	busy := errors.New("the store is busy")
+	for _, tc := range []struct {
+		name    string
+		ctx     context.Context
+		result  error
+		expires time.Duration
+		proof   string
+		want    error
+	}{
+		{"stands", t.Context(), nil, time.Minute, proof.String(), nil},
+		{"busy", t.Context(), busy, time.Minute, proof.String(), ErrUnavailable},
+		{"unavailable", t.Context(), ErrUnavailable, time.Minute, proof.String(), ErrUnavailable},
+		{"cancelled", cancelled, nil, time.Minute, proof.String(), ErrUnavailable},
+		{"denied", t.Context(), ErrDenied, time.Minute, proof.String(), ErrDenied},
+		{"stale", t.Context(), ErrStale, time.Minute, proof.String(), ErrDenied},
+		{"wrong proof", t.Context(), busy, time.Minute, id.String(), ErrDenied},
+		{"expired", t.Context(), busy, -time.Second, proof.String(), ErrDenied},
+	} {
+		grant(tc.result, tc.expires)
+		if err := p.client.Confirm(tc.ctx, id.String(), tc.proof); !errors.Is(err, tc.want) {
+			t.Errorf("%s: %v, want %v", tc.name, err, tc.want)
+		}
+	}
+	if err := p.client.Confirm(t.Context(), proof.String(), proof.String()); !errors.Is(err, ErrDenied) {
+		t.Error("unknown grant", err)
+	}
+	// A page that closed during an unfinished check is a refusal.
+	grant(busy, time.Minute)
+	p.client.mu.Lock()
+	delete(p.client.origins, p.owner.origin().ID)
+	p.client.mu.Unlock()
+	if err := p.client.Confirm(t.Context(), id.String(), proof.String()); !errors.Is(err, ErrDenied) {
+		t.Error("closed page", err)
+	}
+}
+
 func TestWrongGrant(t *testing.T) {
 	p := pair(t)
 	v := vectors(t)[0]

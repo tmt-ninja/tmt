@@ -1,0 +1,350 @@
+package objecthub
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/session"
+	wire "github.com/tmt-ninja/tmt/go/internal/extobjects"
+	"github.com/tmt-ninja/tmt/go/internal/remoteprotocol"
+)
+
+type machineKey struct{ ed25519.PrivateKey }
+
+func (k machineKey) Public() [32]byte { return [32]byte(k.PrivateKey.Public().(ed25519.PublicKey)) }
+func (k machineKey) Sign(message []byte) [64]byte {
+	return [64]byte(ed25519.Sign(k.PrivateKey, message))
+}
+
+// browserSession opens one real browser session on the fixture's own store.
+func (f *fixture) browserSession() (*session.Sessions, session.OwnerBinding) {
+	t := f.t
+	t.Helper()
+	const origin = "http://" + host
+	machine, err := f.store.Machine(t.Context())
+	check(t, err)
+	key := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{47}, ed25519.SeedSize))
+	now := uint64(time.Now().UnixMilli())
+	grant := remoteprotocol.Grant{ClientID: remoteprotocol.NewID(), PublicKey: [32]byte(key.Public().(ed25519.PublicKey)),
+		Kind: "browser", Origin: origin, Name: "Test device", Agents: "all", Scopes: []string{"status.read"}, Mode: "direct",
+		IssuedAtMs: now, Revision: 1}
+	_, err = f.store.CommitGrant(t.Context(), grant, remoteprotocol.NewID(), [32]byte{})
+	check(t, err)
+	window := remoteprotocol.NewID()
+	sessions := session.New(session.Config{MachineID: machine.ID, WindowID: window, DoorOrigin: origin, CookiePath: "/base/x/",
+		Key: machineKey{ed25519.NewKeyFromSeed(bytes.Repeat([]byte{9}, ed25519.SeedSize))}, Store: f.store, Idle: session.Idle})
+	payload := []byte(`{"clientNonce":"` + strings.ReplaceAll(remoteprotocol.NewID(), "-", "") + `"}`)
+	e := remoteprotocol.Envelope{Kind: "control", ID: remoteprotocol.NewID(), MachineID: machine.ID, WindowID: window,
+		ClientID: grant.ClientID, SessionID: "new", Sequence: "0", TimestampMs: now, Origin: origin, Operation: "session.open", Payload: payload}
+	signing, err := e.CanonicalBytes()
+	check(t, err)
+	body, err := json.Marshal(map[string]any{"version": 1, "profile": "local-v1", "kind": e.Kind, "id": e.ID, "correlationId": nil,
+		"machineId": e.MachineID, "windowId": e.WindowID, "clientId": e.ClientID, "sessionId": e.SessionID, "sequence": e.Sequence,
+		"timestampMs": now, "origin": origin, "operation": e.Operation, "payload": remoteprotocol.EncodeBase64URL(payload),
+		"signature": remoteprotocol.EncodeBase64URL(ed25519.Sign(key, signing))})
+	check(t, err)
+	page := origin
+	opened, ok := sessions.Open(t.Context(), &page, body)
+	want(t, ok, true)
+	cookie, _, _ := strings.Cut(opened.Cookie, ";")
+	admitted, ok := sessions.Context(t.Context(), &cookie)
+	want(t, ok, true)
+	return sessions, session.OwnerBinding{Session: admitted.Session, DeviceID: grant.ClientID, GrantRevision: 1}
+}
+
+// #8415: another request held the session lock for longer than one check waits.
+func TestAReadOutlastsAHeldSessionLock(t *testing.T) {
+	p := running(t)
+	sessions, binding := p.browserSession()
+	device, err := wire.ParseUuid4(binding.DeviceID)
+	check(t, err)
+	var unsettled atomic.Int32
+	checked := make(chan struct{}, 1)
+	p.tab(&OwnerBinding{DeviceID: device, GrantRevision: 1, Current: func() (bool, error) {
+		ok, err := sessions.Current(context.Background(), binding)
+		if err != nil && unsettled.Add(1) == 1 {
+			checked <- struct{}{}
+		}
+		return ok, err
+	}})
+	m, data := p.minted()
+	held, release := make(chan struct{}), make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		_, err := sessions.WhileIdle(context.Background(), time.Now().Add(time.Second), func() (bool, error) {
+			close(held)
+			<-release
+			return true, nil
+		})
+		done <- err
+	}()
+	<-held
+	go func() {
+		// The lock is let go only after one whole check gave up on it.
+		<-checked
+		close(release)
+	}()
+	r, err := p.fetch(m, http.Header{"Tmt-Object-Proof": {m.Proof.String()}}, 1, false)
+	check(t, err)
+	check(t, <-done)
+	want(t, unsettled.Load() > 0, true)
+	want(t, r.Code, 200)
+	want(t, bytes.Equal(r.Body.Bytes(), data), true)
+}
+
+// scripted is a tab whose session answers each check by its number since the
+// last reset: nil is yes, errRefused is no, and any other error cannot tell.
+type scripted struct {
+	*peer
+	checks atomic.Int32
+	answer atomic.Pointer[func(int32) error]
+}
+
+var errRefused, errBusy = errors.New("refused"), errors.New("busy")
+
+func scriptedTab(t *testing.T) *scripted {
+	s := &scripted{peer: running(t)}
+	s.script(func(int32) error { return nil })
+	s.tab(&OwnerBinding{DeviceID: uuid(), GrantRevision: 1, Current: func() (bool, error) {
+		switch err := (*s.answer.Load())(s.checks.Add(1)); err {
+		case nil:
+			return true, nil
+		case errRefused:
+			return false, nil
+		default:
+			return false, err
+		}
+	}})
+	return s
+}
+
+func (s *scripted) script(f func(int32) error) {
+	s.answer.Store(&f)
+	s.checks.Store(0)
+}
+
+// get reads m under ctx. The extension answers its nth confirmation with
+// confirm(n), and 0 closes the connection without an answer.
+func (s *scripted) get(ctx context.Context, m wire.MintedRead, proof string, confirm func(int) int) (*httptest.ResponseRecorder, error) {
+	s.t.Helper()
+	req := httptest.NewRequestWithContext(ctx, "GET", "/", nil)
+	req.Header.Set("Tmt-Object-Proof", proof)
+	rec, done := httptest.NewRecorder(), make(chan error, 1)
+	go func() { done <- s.ServeRead(response{rec}, req, "alpha", m.ID.String()) }()
+	limit := time.After(4 * time.Second)
+	for n := 1; ; n++ {
+		select {
+		case conn := <-s.incoming:
+			_, err := http.ReadRequest(bufio.NewReader(conn))
+			check(s.t, err)
+			if status := confirm(n); status != 0 {
+				_, err = fmt.Fprintf(conn, "HTTP/1.1 %d Status\r\n\r\n", status)
+				check(s.t, err)
+			}
+			conn.Close()
+		case err := <-done:
+			return rec, err
+		case <-limit:
+			s.t.Fatal("the read did not end")
+		}
+	}
+}
+
+func yes(int) int { return 204 }
+
+func unsent(t *testing.T, r *httptest.ResponseRecorder, status int) {
+	t.Helper()
+	want(t, r.Code, status)
+	want(t, r.Body.Len(), 0)
+	header := http.Header{}
+	if status == 503 {
+		header.Set("Cache-Control", "no-store")
+	}
+	want(t, r.Header(), header)
+}
+
+// The checks before the first byte: before and after the extension confirms,
+// and once more under the store's lease.
+func TestAnUnsettledReadWaitsAndARefusalEndsIt(t *testing.T) {
+	s := scriptedTab(t)
+	m, data := s.minted()
+	for step := int32(1); step <= 3; step++ {
+		s.script(func(n int32) error {
+			if n == step {
+				return errBusy
+			}
+			if n == step+1 {
+				// Nothing is held while the answer is awaited, so a restart may go on.
+				idle, err := s.local.TransfersIdle(t.Context())
+				if err != nil || !idle {
+					t.Errorf("step %d waits inside the store: %v %v", step, idle, err)
+				}
+			}
+			return nil
+		})
+		r, err := s.get(t.Context(), m, m.Proof.String(), yes)
+		check(t, err)
+		want(t, r.Code, 200)
+		want(t, bytes.Equal(r.Body.Bytes(), data), true)
+
+		s.script(func(n int32) error {
+			if n == step {
+				return errBusy
+			}
+			if n > step {
+				return errRefused
+			}
+			return nil
+		})
+		r, err = s.get(t.Context(), m, m.Proof.String(), yes)
+		check(t, err)
+		unsent(t, r, 404)
+
+		// One refusal is final, whatever a later check would say.
+		s.script(func(n int32) error {
+			if n == step {
+				return errRefused
+			}
+			return nil
+		})
+		r, err = s.get(t.Context(), m, m.Proof.String(), yes)
+		check(t, err)
+		unsent(t, r, 404)
+		want(t, s.checks.Load(), step)
+	}
+	// Once the head is sent, a check that is not yes ends the response.
+	for _, answer := range []error{errBusy, errRefused} {
+		s.script(func(n int32) error {
+			if n >= 4 {
+				return answer
+			}
+			return nil
+		})
+		r, err := s.get(t.Context(), m, m.Proof.String(), yes)
+		want(t, errors.Is(err, ErrUnavailable), true)
+		want(t, r.Body.Len(), 0)
+		want(t, s.checks.Load(), int32(4))
+	}
+}
+
+func TestAReadThatNeverSettlesIsUnavailable(t *testing.T) {
+	s := scriptedTab(t)
+	m, _ := s.minted()
+	busy := func(int32) error { return errBusy }
+	for name, tc := range map[string]struct {
+		check   func(int32) error
+		confirm func(int) int
+	}{
+		"session":   {busy, yes},
+		"extension": {func(int32) error { return nil }, func(int) int { return 503 }},
+		"silence":   {func(int32) error { return nil }, func(int) int { return 0 }},
+		"lease": {func(n int32) error {
+			if n%3 == 0 {
+				return errBusy
+			}
+			return nil
+		}, yes},
+	} {
+		s.script(tc.check)
+		ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+		r, err := s.get(ctx, m, m.Proof.String(), tc.confirm)
+		cancel()
+		if err != nil || s.checks.Load() < 2 {
+			t.Fatal(name, err, s.checks.Load())
+		}
+		unsent(t, r, 503)
+	}
+
+	// Only a read whose proof matched may learn that its check is unsettled.
+	s.script(busy)
+	r, err := s.get(t.Context(), m, m.ID.String(), yes)
+	check(t, err)
+	unsent(t, r, 404)
+	r, err = s.get(t.Context(), wire.MintedRead{ID: uuid(), Proof: m.Proof}, m.Proof.String(), yes)
+	check(t, err)
+	unsent(t, r, 404)
+	want(t, s.checks.Load(), int32(0))
+
+	// A client that leaves ends the wait at once.
+	ctx, cancel := context.WithCancel(t.Context())
+	s.script(func(n int32) error {
+		if n == 2 {
+			cancel()
+		}
+		return errBusy
+	})
+	_, err = s.get(ctx, m, m.Proof.String(), yes)
+	check(t, err)
+	want(t, s.checks.Load(), int32(2))
+
+	// Waiting does not extend the grant.
+	s.mu.Lock()
+	s.permits[m.ID].expires = time.Now().Add(200 * time.Millisecond)
+	s.mu.Unlock()
+	s.script(busy)
+	r, err = s.get(t.Context(), m, m.Proof.String(), yes)
+	check(t, err)
+	want(t, r.Body.Len(), 0)
+	want(t, r.Code == 503 || r.Code == 404, true)
+	s.script(func(int32) error { return nil })
+	r, err = s.get(t.Context(), m, m.Proof.String(), yes)
+	check(t, err)
+	want(t, r.Code != 200, true)
+}
+
+func TestAnExtensionThatCannotTellIsAskedAgain(t *testing.T) {
+	s := scriptedTab(t)
+	m, data := s.minted()
+	for _, first := range []int{503, 0} {
+		for last, status := range map[int]int{204: 200, 404: 404} {
+			r, err := s.get(t.Context(), m, m.Proof.String(), func(n int) int {
+				if n == 1 {
+					return first
+				}
+				return last
+			})
+			check(t, err)
+			if status == 200 {
+				want(t, r.Code, 200)
+				want(t, bytes.Equal(r.Body.Bytes(), data), true)
+			} else {
+				unsent(t, r, 404)
+			}
+		}
+	}
+}
+
+// Storing the grant is the last check of a mint.
+func TestAMintIsNotStoredWhenItsLastCheckCannotTell(t *testing.T) {
+	s := scriptedTab(t)
+	s.minted()
+	data := []byte("picture")
+	b := begin(5, data)
+	mint := wire.MintReadInput{Object: wire.Retained{Namespace: b.Namespace, OpaqueKey: b.OpaqueKey, PayloadSHA256: b.PayloadSHA256, PayloadBytes: b.PayloadBytes, Policy: b.Policy}}
+	stored := func() int { s.mu.Lock(); defer s.mu.Unlock(); return len(s.permits) }
+	s.script(func(int32) error { return nil })
+	s.ok(mint)
+	last, before := s.checks.Load(), stored()
+	for _, answer := range []error{errBusy, errRefused} {
+		s.script(func(n int32) error {
+			if n == last {
+				return answer
+			}
+			return nil
+		})
+		s.fails(mint, wire.CodeUnavailable)
+		want(t, s.checks.Load(), last)
+		want(t, stored(), before)
+	}
+}

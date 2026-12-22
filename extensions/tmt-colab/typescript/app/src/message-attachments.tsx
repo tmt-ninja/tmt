@@ -141,12 +141,28 @@ function ImageTile({
       (entries) => {
         const latest = entries.at(-1);
         visible.current = !!latest?.isIntersecting && latest.intersectionRatio > 0;
-        if (visible.current) read.current?.(() => visible.current && visibleElement(tile.current));
+        if (!visible.current) return;
+        const seen = visibleElement(tile.current);
+        read.current?.(() => {
+          if (!visible.current) return false;
+          if (visibleElement(tile.current)) return true;
+          // The tile left view after the last report and may be back before the next one, which
+          // then has no change to report. Observing it anew always reports. A tile that was not
+          // seen at its report either is not asked about again, so this cannot repeat every frame.
+          if (seen) {
+            observer.unobserve(tile.current!);
+            observer.observe(tile.current!);
+          }
+          return false;
+        });
       },
       { threshold: Number.EPSILON },
     );
     observer.observe(tile.current!);
-    return () => observer.disconnect();
+    return () => {
+      visible.current = false;
+      observer.disconnect();
+    };
   }, []);
   return (
     <li className="message-attachment message-image" data-testid="message-attachment">

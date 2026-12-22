@@ -134,18 +134,27 @@ func (c *Client) Mint(ctx context.Context, b Binding, d model.AttachmentDescript
 	return mint, nil
 }
 
-func (c *Client) Confirm(ctx context.Context, id, proof string) bool {
+// Confirm repeats the check a grant was issued under. Nil lets the read go on;
+// ErrUnavailable means the check could not finish; anything else is ErrDenied.
+func (c *Client) Confirm(ctx context.Context, id, proof string) error {
 	token, err := wire.ParseUuid4(id)
 	if err != nil {
-		return false
+		return ErrDenied
 	}
 	c.mu.Lock()
 	p, ok := c.permits[token]
 	c.mu.Unlock()
-	if !ok || proof != p.proof.String() || !c.standing(p.origin) {
-		return false
+	if !ok || proof != p.proof.String() || !time.Now().Before(p.expires) || !c.standing(p.origin) {
+		return ErrDenied
 	}
-	ctx, cancel := context.WithDeadline(ctx, p.expires)
+	bounded, cancel := context.WithDeadline(ctx, p.expires)
 	defer cancel()
-	return ctx.Err() == nil && p.check(ctx) == nil && ctx.Err() == nil && c.standing(p.origin)
+	err = p.check(bounded)
+	switch {
+	case err != nil && refused(err), !c.standing(p.origin):
+		return ErrDenied
+	case err != nil, bounded.Err() != nil:
+		return ErrUnavailable
+	}
+	return nil
 }

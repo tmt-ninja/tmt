@@ -260,6 +260,10 @@ func sameInput(got, want wire.AdmitInput) bool {
 }
 func equalKey(x, y *wire.Bytes32) bool { return x == y || x != nil && y != nil && *x == *y }
 
+// refused reports whether a check's error is an answer. Any other error is a
+// check that failed to finish, which says nothing about access.
+func refused(err error) bool { return errors.Is(err, ErrDenied) || errors.Is(err, ErrStale) }
+
 func (c *Client) answer(ctx context.Context, r request, a *wire.Admit, first time.Time, ordered bool) (wire.Decision, error) {
 	ctx, cancel := context.WithDeadline(ctx, first.Add(5*time.Second))
 	defer cancel()
@@ -277,8 +281,7 @@ func (c *Client) answer(ctx context.Context, r request, a *wire.Admit, first tim
 		switch err := r.current(ctx, c); {
 		case err == nil:
 			decision = wire.DecisionAllow
-		case !errors.Is(err, ErrDenied) && !errors.Is(err, ErrStale):
-			// The check failed to finish, which says nothing about access.
+		case !refused(err):
 			decision = wire.DecisionUnavailable
 		}
 	}
