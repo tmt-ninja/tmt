@@ -12,7 +12,8 @@ command, and keeps the slot closed while anything its run started is still alive
 Exit codes: the command's own; 2 usage or needs the GUI lead's OK; 3 refused
 before the command started; 70 the run left processes behind.
 
-TMT_HOST_HEALTH names the gate script. TMT_BROWSER_SLOT_DIR, TMT_BROWSER_SLOT_PS,
+The gate is this repository's host-health.sh; TMT_HOST_HEALTH names another for tests.
+ TMT_BROWSER_SLOT_DIR, TMT_BROWSER_SLOT_PS,
 TMT_BROWSER_SLOT_POLL, TMT_BROWSER_SLOT_GATE_WAIT and TMT exist for isolated tests: another directory is
 another queue.
 """
@@ -36,7 +37,7 @@ LEAD_MINUTES = 6
 GATE_WAIT_SECONDS = 600
 GATE_POLL_SECONDS = 60
 MARKER = "TMT_BROWSER_SLOT_RUN"
-GATE_NOTE = "notes/ada473fa-8c4d-4b12-9686-b44a77791a4b/host-health.sh"
+GATE = os.path.join(os.path.dirname(os.path.realpath(__file__)), "host-health.sh")
 # Never a browser or a runner, whatever their command line quotes.
 NOT_BROWSERS = re.compile(r"^(-?(sh|bash|zsh|dash|fish)|grep|rg|pgrep|awk|sed|ps|[Pp]ython[\d.]*)$")
 BROWSER = re.compile(
@@ -259,10 +260,9 @@ def describe(found):
 
 
 def gate():
-    home = os.environ.get("TMT_HOME") or os.path.expanduser("~/.config/tmt")
-    script = os.environ.get("TMT_HOST_HEALTH") or os.path.join(home, GATE_NOTE)
+    script = os.environ.get("TMT_HOST_HEALTH") or GATE
     if not os.access(script, os.X_OK):
-        raise Refused(f"no executable host-health gate at {script}; set TMT_HOST_HEALTH")
+        raise Refused(f"no executable host-health gate at {script}; check TMT_HOST_HEALTH")
     deadline = time.time() + float(os.environ.get("TMT_BROWSER_SLOT_GATE_WAIT", GATE_WAIT_SECONDS))
     while True:
         result = subprocess.run([script, "--gate"], capture_output=True, text=True, errors="replace")
