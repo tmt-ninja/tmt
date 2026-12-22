@@ -44,12 +44,27 @@ func (s *Store) Settlements(ctx context.Context, from, through uint64) ([]TimedS
 }
 
 // Since is the oldest retained evidence, or nil for an empty store. Eviction is
-// oldest first, so a window that starts before it is only partly covered.
+// oldest first, so a window that starts before it is only partly covered. A
+// reader never upgrades a store, and an older one may lack either table.
 func (s *Store) Since(ctx context.Context) (*uint64, error) {
-	var at *uint64
-	err := s.db.QueryRowContext(ctx, `SELECT MIN(at) FROM (
-		SELECT MIN(at_ms) AS at FROM decisions UNION ALL SELECT MIN(collected) FROM events)`).Scan(&at)
-	return at, err
+	var oldest *uint64
+	for _, table := range [][2]string{{"decisions", "at_ms"}, {"events", "collected"}} {
+		var present bool
+		if err := s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?)", table[0]).Scan(&present); err != nil {
+			return nil, err
+		}
+		if !present {
+			continue
+		}
+		var at *uint64
+		if err := s.db.QueryRowContext(ctx, "SELECT MIN("+table[1]+") FROM "+table[0]).Scan(&at); err != nil {
+			return nil, err
+		}
+		if at != nil && (oldest == nil || *at < *oldest) {
+			oldest = at
+		}
+	}
+	return oldest, nil
 }
 
 func (s *Store) Coverage(ctx context.Context, from, through uint64) (map[string]Coverage, error) {
