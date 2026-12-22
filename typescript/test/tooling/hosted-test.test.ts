@@ -19,6 +19,21 @@ import {
 const read = (file: string) =>
   readFileSync(fileURLToPath(new URL(`../../../${file}`, import.meta.url)), 'utf8');
 const SHA = 'a'.repeat(40);
+const NOW = Date.parse('2026-12-22T12:00:00Z');
+const ago = (seconds: number) => new Date(NOW - seconds * 1000).toISOString();
+const queuedRun = (seconds: number, event = 'merge_group') => ({
+  id: 9,
+  event,
+  status: 'queued',
+  created_at: ago(seconds),
+});
+const activeRun = (event = 'pull_request') => ({
+  id: 9,
+  event,
+  status: 'in_progress',
+  created_at: ago(5000),
+});
+const queuedJob = (seconds: number) => ({ status: 'queued', created_at: ago(seconds) });
 const packages = [
   { path: 'm/internal/a', dir: 'go/internal/a', imports: [] },
   { path: 'm/internal/b', dir: 'go/internal/b', imports: ['m/internal/a'] },
@@ -84,6 +99,7 @@ function call(args: string[], world: World = {}) {
     sleep: () => {},
     print: (line) => out.push(line),
     nonce: 'n1',
+    now: () => NOW,
   });
   const dispatched = calls.filter((entry) => entry.some((arg) => arg.endsWith('/dispatches')));
   return { code, out: out.join('\n'), calls, dispatched };
@@ -159,15 +175,27 @@ describe('hosted test dispatch', () => {
   });
 
   it.each([
-    ['a queued merge group', { queued: [{ id: 9, event: 'merge_group' }] }],
+    ['a merge group with no jobs yet', { queued: [queuedRun(60)] }, 60],
+    ['a PR job', { active: [activeRun()], activeJobs: [queuedJob(60)] }, 60],
     [
-      'a queued PR job',
-      { active: [{ id: 9, event: 'pull_request' }], activeJobs: [{ status: 'queued' }] },
+      'the oldest of several jobs',
+      { active: [activeRun()], activeJobs: [queuedJob(61), queuedJob(400)] },
+      400,
     ],
-  ])('does not dispatch behind %s', (_name, world) => {
+  ])('does not dispatch behind %s', (_name, world, seconds) => {
     const result = call(['./internal/a'], world);
     expect(result.code).toBe(EXIT.busy);
+    expect(result.out).toContain(`has waited ${seconds} s`);
     expect(result.dispatched).toEqual([]);
+  });
+
+  it.each([
+    ['a job queued under a minute', { active: [activeRun()], activeJobs: [queuedJob(59)] }],
+    ['a run created under a minute ago', { queued: [queuedRun(59)] }],
+    ['a dead run left queued for weeks', { queued: [queuedRun(15 * 86_400, 'pull_request')] }],
+    ['another workflow event', { queued: [queuedRun(600, 'schedule')] }],
+  ])('dispatches past %s', (_name, world) => {
+    expect(call(['./internal/a'], world).code).toBe(EXIT.passed);
   });
 
   it.each([

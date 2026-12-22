@@ -35,6 +35,7 @@ export function dispatch(
     sleep: (seconds: number) => void;
     print: (line: string) => void;
     nonce?: string;
+    now?: () => number;
   }
 ): number;
 export function readGoPackages(run: Run, root: string): Package[];
