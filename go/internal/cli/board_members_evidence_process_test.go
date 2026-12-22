@@ -112,7 +112,7 @@ func TestBoardMembersMatchListingEvidence(t *testing.T) {
 			write("snapshot", fmt.Sprintf(`{"ok":{"panes":[{"id":"herdr-1","panePid":%d,"command":"sh","target":"h1","cwd":null,"agentName":null,"suggestedName":null,"marker":__MARKER__}]}}`, os.Getpid()))
 			write("marker", "null")
 			driver := filepath.Join(dir, "tmt-driver-herdr")
-			linkFixtureScript(t, driver, herdrFixtureDriver)
+			linkFixtureScript(t, driver, herdrFixtureDriver+"\n# "+driver+"\n")
 			w.jsonCommand("driver", "install", driver, "--yes")
 			member := w.outside()
 			member.env["FIXTURE_HERDR_PANE"] = "herdr-1"

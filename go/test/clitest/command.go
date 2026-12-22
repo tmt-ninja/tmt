@@ -94,6 +94,8 @@ func LinkBuild(ctx context.Context, dst, pkg string, flags ...string) error {
 // LinkScript hard-links an executable script with this content into dst.
 // The script is written once under the guarded process roots, so no world
 // ever opens an executed inode for writing while other tests fork (#7731).
+// Scripts with the same text share one inode, and each new or removed link
+// changes its ctime. A script that gets approved therefore needs unique text.
 func LinkScript(dst, script string) error {
 	if buildRoot == "" {
 		return errors.New("script outside guarded process roots")
