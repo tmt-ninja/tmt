@@ -182,7 +182,14 @@ func (o Observer) observeCallerLink(ctx context.Context, pid int) (Observation, 
 		raw, ok := reader.NativeProcessStarts(ctx, []int{pid})
 		if ok && len(raw) == 1 {
 			return nativeProcessObservation(pid, raw[0], false),
-				callerLink{parent: raw[0].Parent, seconds: raw[0].Seconds, micros: raw[0].Micros, precise: raw[0].Precise}, nil
+				callerLink{
+					parent:   raw[0].Parent,
+					seconds:  raw[0].Seconds,
+					micros:   raw[0].Micros,
+					ticks:    raw[0].StartTicks,
+					hasTicks: raw[0].HasTicks,
+					precise:  raw[0].Precise,
+				}, nil
 		}
 	}
 	got, err := o.queryPS(ctx, probeLimit, "-p", strconv.Itoa(pid), "-o", "pid=", "-o", "ppid=", "-o", "lstart=", "-o", "stat=")
@@ -205,19 +212,42 @@ func (o Observer) observeCallerLink(ctx context.Context, pid int) (Observation, 
 // callerLink is native process_info.rs link: a live or stopped process's
 // parent and precise start.
 type callerLink struct {
-	parent  int
-	seconds uint64
-	micros  uint32
-	stopped bool
+	parent   int
+	seconds  uint64
+	micros   uint32
+	ticks    uint64
+	hasTicks bool
+	stopped  bool
 	// precise is a start read natively, with its fraction; a ps start has
 	// whole seconds only.
 	precise bool
 }
 
+// sameStart reports whether two reads observed the same process start. When
+// both carry Linux kernel start ticks, the comparison uses ticks alone so a
+// wall-clock (btime) step never makes a live process look reused.
+func (l callerLink) sameStart(other callerLink) bool {
+	if l.hasTicks && other.hasTicks {
+		return l.ticks == other.ticks
+	}
+	if l.hasTicks != other.hasTicks {
+		return false
+	}
+	return l.seconds == other.seconds && l.micros == other.micros && l.precise == other.precise
+}
+
+func (l callerLink) same(other callerLink) bool {
+	return l.parent == other.parent && l.stopped == other.stopped && l.sameStart(other)
+}
+
 // laterThan is native StartOrder::later_than (process/ancestry.rs
-// :603-611): two precise starts compare by seconds and then micros; when
-// either has lost its fraction they compare at whole seconds.
+// :603-611): two Linux reads compare kernel start ticks; two other precise
+// starts compare by seconds and then micros; when either has lost its fraction
+// they compare at whole seconds.
 func (l callerLink) laterThan(other callerLink) bool {
+	if l.hasTicks && other.hasTicks {
+		return l.ticks > other.ticks
+	}
 	if l.precise && other.precise {
 		return l.seconds > other.seconds || l.seconds == other.seconds && l.micros > other.micros
 	}
@@ -248,7 +278,15 @@ func (o Observer) nativeLink(ctx context.Context, pid int) (callerLink, bool) {
 	if !start.Precise || start.Seconds == 0 || year < 1000 || year > 9999 || start.Parent < 0 {
 		return callerLink{}, false
 	}
-	return callerLink{parent: start.Parent, seconds: start.Seconds, micros: start.Micros, stopped: stopped, precise: true}, true
+	return callerLink{
+		parent:   start.Parent,
+		seconds:  start.Seconds,
+		micros:   start.Micros,
+		ticks:    start.StartTicks,
+		hasTicks: start.HasTicks,
+		stopped:  stopped,
+		precise:  true,
+	}, true
 }
 
 // nativeLinkChain is native ancestry.rs native_link_chain: the unnamed walk.
@@ -275,6 +313,10 @@ type walkedLink struct {
 	link   callerLink
 	name   string
 	opaque bool
+}
+
+func (w walkedLink) same(other walkedLink) bool {
+	return w.pid == other.pid && w.name == other.name && w.opaque == other.opaque && w.link.same(other.link)
 }
 
 // nativeWalk is native ancestry.rs verified_native_walk: each link's pid,
@@ -333,7 +375,7 @@ func (o Observer) nativeWalk(ctx context.Context, first int, firstLink callerLin
 	}
 	for _, seen := range walked {
 		again, ok := read(seen.pid)
-		if !ok || again != seen {
+		if !ok || !again.same(seen) {
 			return nil, false, errCallerAncestry
 		}
 	}
@@ -427,7 +469,7 @@ func (o Observer) processTextWith(ctx context.Context, pid int, field psField, l
 			text = strings.Join(argv, " ")
 		}
 		after, again := o.nativeLink(ctx, pid)
-		if status != sys.ArgsRead || !linked || !again || before != after {
+		if status != sys.ArgsRead || !linked || !again || !before.same(after) {
 			return "", errCallerAncestry
 		}
 		return text, nil

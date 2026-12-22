@@ -11,11 +11,16 @@ import (
 type ProcessStart struct {
 	Parent  int
 	Seconds uint64
-	State   byte
+	// StartTicks is Linux /proc/<pid>/stat field 22 (clock ticks since boot),
+	// fixed for the life of a process even when the wall clock steps.
+	StartTicks uint64
 	// Micros is the start's microseconds within Seconds when Precise is
 	// set; only ancestry start order uses it (native process_info.rs).
 	Micros  uint32
+	State   byte
 	Precise bool
+	// HasTicks reports whether StartTicks holds a kernel start tick count (Linux).
+	HasTicks bool
 }
 
 // ReadProcessStarts observes only the requested PIDs. A missing or unreadable

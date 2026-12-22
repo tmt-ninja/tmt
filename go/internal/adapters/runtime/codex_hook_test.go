@@ -104,6 +104,13 @@ func TestCodexDigestWorkerHostReuse(t *testing.T) {
 	reparented.Parent = 1
 	replaced.Micros++
 	stopped.State = 'T'
+	tickOriginal := tickLink(10, 42, 100, 42_000)
+	tickForward, tickBackward, tickReused, tickReparented, tickStopped := tickOriginal, tickOriginal, tickOriginal, tickOriginal, tickOriginal
+	tickForward.Seconds += 3600
+	tickBackward.Seconds -= 3600
+	tickReused.StartTicks++
+	tickReparented.Parent = 1
+	tickStopped.State = 'T'
 	independent := CodexDigestHostEvidence{Kind: CodexDigestHostIndependent, PID: pid}
 	shared := CodexDigestHostEvidence{Kind: CodexDigestHostShared, PID: pid}
 	for _, tc := range []struct {
@@ -119,6 +126,11 @@ func TestCodexDigestWorkerHostReuse(t *testing.T) {
 		{name: "same stopped link", first: &stopped, second: &stopped, host: independent, wantAttributions: 1, wantReads: 2},
 		{name: "precise start changes", first: &original, second: &replaced, host: independent, wantErr: true, wantAttributions: 1, wantReads: 2},
 		{name: "process stops", first: &original, second: &stopped, host: shared, wantErr: true, wantAttributions: 1, wantReads: 2},
+		{name: "ticks unchanged after forward clock step", first: &tickOriginal, second: &tickForward, host: independent, wantAttributions: 1, wantReads: 2},
+		{name: "ticks unchanged after backward clock step", first: &tickOriginal, second: &tickBackward, host: independent, wantAttributions: 1, wantReads: 2},
+		{name: "ticks parent changes", first: &tickOriginal, second: &tickReparented, host: shared, wantAttributions: 1, wantReads: 2},
+		{name: "ticks changed with same wall clock", first: &tickOriginal, second: &tickReused, host: independent, wantErr: true, wantAttributions: 1, wantReads: 2},
+		{name: "ticks process stops", first: &tickOriginal, second: &tickStopped, host: shared, wantErr: true, wantAttributions: 1, wantReads: 2},
 		{name: "process goes missing", first: &original, host: independent, wantErr: true, wantAttributions: 1, wantReads: 2},
 		{name: "missing initial link reattributes", second: &original, host: independent, wantAttributions: 2, wantReads: 2},
 		{name: "unsupported has no link", wantAttributions: 1},

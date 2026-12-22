@@ -54,6 +54,27 @@ func TestCaptureAncestryIsSharedAndNeverFallsBackPerPane(t *testing.T) {
 	if newCaptureAncestry(sameSecond.read).contains(ctx, 30, 20) {
 		t.Fatal("a parent started later within the same second was accepted")
 	}
+	forwardClock := &nativeTree{links: map[int]processLink{
+		30: {parent: 20, seconds: 100, micros: 0, ticks: 500, hasTicks: true},
+		20: {parent: 1, seconds: 3700, micros: 0, ticks: 400, hasTicks: true},
+	}}
+	if !newCaptureAncestry(forwardClock.read).contains(ctx, 30, 20) {
+		t.Fatal("a valid parent whose wall clock stepped forward was rejected")
+	}
+	backwardReuse := &nativeTree{links: map[int]processLink{
+		30: {parent: 20, seconds: 3700, micros: 0, ticks: 500, hasTicks: true},
+		20: {parent: 1, seconds: 100, micros: 0, ticks: 501, hasTicks: true},
+	}}
+	if newCaptureAncestry(backwardReuse.read).contains(ctx, 30, 20) {
+		t.Fatal("a reused parent with later start ticks and older wall clock was accepted")
+	}
+	maskedReuse := &nativeTree{links: map[int]processLink{
+		30: {parent: 20, seconds: 5, micros: 10, ticks: 500, hasTicks: true},
+		20: {parent: 1, seconds: 5, micros: 10, ticks: 501, hasTicks: true},
+	}}
+	if newCaptureAncestry(maskedReuse.read).contains(ctx, 30, 20) {
+		t.Fatal("a reused parent with identical wall clock and later start ticks was accepted")
+	}
 
 	long := &nativeTree{links: map[int]processLink{}}
 	for pid := 1000; pid < 1100; pid++ {

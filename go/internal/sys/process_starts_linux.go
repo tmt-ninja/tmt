@@ -32,6 +32,10 @@ func readProcessStarts(ctx context.Context, pids []int) ([]ProcessStart, bool) {
 			break
 		}
 	}
+	return readProcessStartsAt(ctx, proc, hz, pids)
+}
+
+func readProcessStartsAt(ctx context.Context, proc *os.File, hz uint64, pids []int) ([]ProcessStart, bool) {
 	boot, ok := procBootSeconds(readProcEntry(proc, "stat", 1<<20))
 	if hz == 0 || !ok {
 		return nil, false
@@ -48,9 +52,17 @@ func readProcessStarts(ctx context.Context, pids []int) ([]ProcessStart, bool) {
 		if !ok || ticks/hz > math.MaxUint64-boot {
 			return ProcessStart{}, false
 		}
-		// Native process_info.rs: micros from the tick remainder.
-		return ProcessStart{Parent: parent, Seconds: boot + ticks/hz, State: state,
-			Micros: uint32(ticks % hz * 1_000_000 / hz), Precise: true}, true
+		// Native process_info.rs: micros from the tick remainder; StartTicks
+		// carries the raw kernel start field for clock-step-safe comparisons.
+		return ProcessStart{
+			Parent:     parent,
+			Seconds:    boot + ticks/hz,
+			StartTicks: ticks,
+			Micros:     uint32(ticks % hz * 1_000_000 / hz),
+			State:      state,
+			Precise:    true,
+			HasTicks:   true,
+		}, true
 	})
 }
 
