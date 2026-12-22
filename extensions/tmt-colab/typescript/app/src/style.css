@@ -1292,8 +1292,8 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
   overflow: visible;
   overscroll-behavior: auto;
 }
-/* The composer is pinned to the bottom of that scroller while its thread is on screen; an ended
-   composer can be taller than the viewport, so it stays in flow to keep its action reachable. */
+/* The composer is pinned to the bottom of that scroller while its thread is on screen, an ended one
+   too: the panel's notice carries the reason and its action (#8650). */
 .comments-panel .conversation-composer {
   position: sticky;
   bottom: 0;
@@ -1303,9 +1303,6 @@ body:has(.needs-you-header-menu):not(:has(.tmt-ui-shell)) {
 /* In the side panel the Comments composer is on the panel's sheet surface. */
 .tmt-side-panel .comments-panel .conversation-composer {
   background: var(--tmt-ui-surface-sheet);
-}
-.comments-panel .conversation-composer:has(> .annotation-compose[data-connection='ended']) {
-  position: static;
 }
 /* Ended guidance can exceed an anchored window; keep its action scroll-reachable. */
 .conversation-composer:has(> .annotation-compose[data-connection='ended']) {

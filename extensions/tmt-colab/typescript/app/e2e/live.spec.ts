@@ -1,4 +1,4 @@
-import { discussionThread } from '../test/comments-region.js';
+import { commentsRegion, discussionThread } from '../test/comments-region.js';
 import { backToPageList, showAllPages } from '../test/home-list.js';
 import { commentsAction, pageAction } from '../test/page-actions.js';
 import { readFileSync } from 'node:fs';
@@ -1883,9 +1883,17 @@ for (const surface of ['Chat', 'annotation'] as const) {
     const draft = 'Keep this draft. @Draft agent';
     await input.fill(draft);
     f.end();
-    const status = container.getByTestId('annotation-compose').getByRole('status');
+    const said = container.getByTestId('annotation-compose').getByRole('status');
+    // Comments says it once, in the panel's notice above the window (#8650); Chat in its composer.
+    const status = surface === 'Chat' ? said : commentsRegion(page).locator('.panel-notice');
+    if (surface === 'annotation') await expect(said).toHaveCount(0);
     await expect(status).toContainText(copy.failurePairingRemoved);
-    await expect(container.getByText(copy.failurePairingRemoved, { exact: true })).toHaveCount(1);
+    await expect(
+      (surface === 'Chat' ? container : commentsRegion(page)).getByText(
+        copy.failurePairingRemoved,
+        { exact: true },
+      ),
+    ).toHaveCount(1);
     await expect(status).toContainText(copy.pairAgain);
     await expect(status).toContainText(copy.pairCommand);
     await expect(status).not.toContainText(copy.messageAgentsUnavailable);
@@ -1900,27 +1908,28 @@ for (const surface of ['Chat', 'annotation'] as const) {
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
       const command = status.locator('.tmt-ui-command');
-      const scroll = container.locator('.conversation-composer');
-      await scroll.evaluate((node) => {
-        node.scrollTop = node.scrollHeight;
-      });
-      const inside = async () => {
-        const action = (await command.boundingBox())!,
-          area = (await scroll.boundingBox())!;
-        return action.y >= area.y && action.y + action.height <= area.y + area.height + 1;
-      };
-      await expect.poll(inside).toBe(true);
-      if (surface === 'annotation') {
+      if (surface === 'Chat') {
+        const scroll = container.locator('.conversation-composer');
         await scroll.evaluate((node) => {
-          node.scrollTop = 0;
+          node.scrollTop = node.scrollHeight;
         });
-        await // A new thread's card ends its field's row with Cancel (m3, #7089).
-        container.getByRole('button', { name: copy.commentCancel, exact: true }).focus();
-        await page.keyboard.press('Tab');
-        await expect(status).toBeFocused();
-        // Focus alignment varies by browser; keyboard scrolling must expose the action.
-        await status.press('End');
-        await expect.poll(inside).toBe(true);
+        await expect
+          .poll(async () => {
+            const action = (await command.boundingBox())!,
+              area = (await scroll.boundingBox())!;
+            return action.y >= area.y && action.y + action.height <= area.y + area.height + 1;
+          })
+          .toBe(true);
+      } else {
+        // Nothing to scroll: the command and the way back are in sight, clear of the kept draft.
+        await expectUncovered(command);
+        const back = status.getByRole('link', { name: copy.retry, exact: true });
+        await expectUncovered(back);
+        await expectUncovered(input);
+        const above = (await status.boundingBox())!;
+        expect((await container.boundingBox())!.y).toBeGreaterThanOrEqual(above.y + above.height);
+        await back.focus();
+        await expect(back).toBeFocused();
       }
       await page.screenshot({
         path: testInfo.outputPath(`ended-${surface}-${width}.png`),

@@ -1,7 +1,11 @@
-/* The ended notice sits first in the panel, as the drawer's notice sat under its header. */
+/* The ended notice stands between the panel's caption and what scrolls, so a thread scrolled to its
+   reply never takes the reason out of sight and nothing is under it (#8650). In a short window it
+   leaves half the panel to the thread and scrolls itself. */
 .panel-notice {
   flex: none;
-  padding-bottom: var(--tmt-ui-space-s);
+  max-block-size: 50%;
+  overflow: auto;
+  padding: var(--tmt-ui-space-s) var(--tmt-ui-space-l);
   border-bottom: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
 }
 
@@ -34,7 +38,7 @@
 .discussion-region[data-panel='comments']:has(
     > .discussion-annotation > .annotation-new:not([hidden]) [data-testid='comment-echo']
   )
-  > :not(.discussion-annotation, .panel-notice) {
+  > :not(.discussion-annotation) {
   display: none;
 }
 .discussion-annotation:has(> .annotation-new:not([hidden]) [data-testid='comment-echo']) {

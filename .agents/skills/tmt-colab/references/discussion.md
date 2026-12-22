@@ -180,8 +180,7 @@ owns record fields, limits, revision semantics and trust boundaries.
   unmount and retains composer focus, draft and caret. Hiding a focused jump action
   returns focus to the named history region. In the Comments panel the history has no
   height bound, so its drawer body is the one scroller: the history and composer are
-  not scroll containers, the composer is pinned at the bottom of that body (an ended
-  composer stays in flow, since it can exceed the viewport), opening a thread reveals
+  not scroll containers, the composer is pinned at the bottom of that body, opening a thread reveals
   its end, and arrivals neither scroll nor show the jump action.
   `components/conversation-turn.tsx` owns their
   shared message markup: the avatar, the author and muted time byline, and the text (a bubble in
