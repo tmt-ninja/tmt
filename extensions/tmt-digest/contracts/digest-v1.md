@@ -916,6 +916,11 @@ is null. Zero means no recorded matches and cannot establish coverage.
 `relaunchSeats` conservatively flags applicable launches before the current
 polling revision, even when a previous rule already installed the hook.
 
+`node scripts/digest-polling-review.mjs` in this repository reviews the recorded
+observations for the enforcement gate. It reads the history store and local
+provider session records, changes neither, and owns its separate verdict file.
+Its file header gives the commands and pass conditions.
+
 ### Rule counts
 
 The local [team counts read](../../../contracts/extension-api.md#digest-rule-counts)
