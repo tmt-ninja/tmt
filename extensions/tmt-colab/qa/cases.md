@@ -48,7 +48,8 @@ IDs are never reused. A removed case leaves a gap.
   3. Create another page, then scroll to the image on the second device.
   4. On a test server that can delay image checks, reload with the image in view. Let the
      first check time out and the next one finish. Repeat with both checks timing out.
-- **Expected:** The image appears on the second device without a reload. A single timeout
+  5. With Chat open on the second device, send three images in one message from the first device.
+- **Expected:** Every image appears on the second device without a reload. A single timeout
   recovers without a click or an access denial. After two timeouts the tile offers Retry
   and stops trying on its own. An unreadable image shows a reason and offers Retry.
   The tile never stays on "Opening".

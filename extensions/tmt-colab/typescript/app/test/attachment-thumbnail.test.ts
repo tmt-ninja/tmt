@@ -35,6 +35,7 @@ const message = (messageId: string, count: number) =>
 async function mount(messageId: string, { images: count = 2, inView = true } = {}) {
   const comment = message(messageId, count);
   const observed = new Set<(ratio: number) => void>();
+  let observations = 0;
   vi.stubGlobal(
     'IntersectionObserver',
     class {
@@ -58,7 +59,13 @@ async function mount(messageId: string, { images: count = 2, inView = true } = {
       };
       observe() {
         observed.add(this.show);
-        if (inView) queueMicrotask(() => this.show(1));
+        observations++;
+        // A target that is observed anew always reports once, in the next frame.
+        this.ratio = undefined;
+        if (inView) setTimeout(() => observed.has(this.show) && this.show(1), 0);
+      }
+      unobserve() {
+        observed.delete(this.show);
       }
       disconnect() {
         observed.delete(this.show);
@@ -105,6 +112,11 @@ async function mount(messageId: string, { images: count = 2, inView = true } = {
       observed.forEach((show) => show(ratio));
       await settle();
     },
+    /** Moves the tiles without a report, as within one frame: the observer looks once per frame. */
+    place(inside: boolean) {
+      bounds.mockReturnValue(new DOMRect(0, inside ? 0 : innerHeight + 10, 10, 10));
+    },
+    observations: () => observations,
     images: () => host.querySelectorAll('img[src^="data:image/png;base64,"]').length,
     async finishAll() {
       for (let left = 10; left > 0; left--) {
@@ -130,6 +142,36 @@ test('a tile touching the viewport reads exactly once when part of it comes into
   await finishAll();
   expect(state.reads).toEqual(['image-10.png head:1']);
   expect(images()).toBe(1);
+});
+
+// Chat follows its end one frame after its content grew. A read whose turn comes in between finds
+// its tile below the view, and the observer, which looks after that scroll, reports no change.
+test('a tile out of view only when its turn comes is read once it is back', async () => {
+  const { state, images, finishAll, place } = await mount(id(12));
+  expect(state.reads).toEqual(['image-10.png head:1']);
+  state.denied = true;
+  await act(async () => {
+    place(false);
+    state.finish();
+    // The refused read ends and the next tile's turn comes before any timer or frame.
+    for (let turn = 0; turn < 100; turn++) await Promise.resolve();
+    place(true);
+  });
+  state.denied = false;
+  await finishAll();
+  expect(state.reads).toEqual(['image-10.png head:1', 'image-11.png head:1']);
+  expect(images()).toBe(1);
+});
+
+// The observer knows only geometry. It calls a tile in view that the read's own check refuses.
+test('a tile that stays hidden is not asked about again and again', async () => {
+  const hidden = await mount(id(14), { images: 1, inView: false });
+  hidden.host.style.visibility = 'hidden';
+  const start = hidden.observations();
+  await hidden.reveal();
+  await hidden.finishAll();
+  expect(hidden.state.reads).toEqual([]);
+  expect(hidden.observations()).toBe(start);
 });
 
 // The page reconnects under a newer membership log, and nothing else draws the message again (#8156).
