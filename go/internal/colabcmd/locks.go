@@ -231,7 +231,11 @@ func overlapsLock(target object, source string, ranges [][2]int) bool {
 	if target["whole"] == true {
 		return true
 	}
-	exact := target["exact"].(string)
+	exact, quoted := target["exact"].(string)
+	if !quoted {
+		// A lock on blocks names no HTML passage; on an HTML page it covers all of it.
+		return true
+	}
 	start := -1
 	for pos := 0; pos < len(source); {
 		n := strings.Index(source[pos:], exact)

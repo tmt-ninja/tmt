@@ -19,6 +19,7 @@ const (
 	maxSequence          = 9_007_199_254_740_991
 	statusRecipients     = 1000
 	editLockHolders      = 1000
+	editLockBlocks       = 256
 	maxThreads           = 1000
 	askInputBytes        = 16 * 1024
 	askMessageBytes      = 64 * 1024
@@ -743,14 +744,33 @@ func editLock(root, key string, value any) (EditLock, bool) {
 	return EditLock{text[1], text[2], text[3], text[4], who[0], revision}, true
 }
 
-// validLockTarget is serde's untagged Target: the whole page, else a quote.
+// validLockTarget is the whole page, blocks of a page of blocks, else a quote.
 func validLockTarget(value any) bool {
 	if whole, ok := record(value, fieldsOf(required, "whole")); ok {
 		if flag, ok := whole["whole"].(bool); ok {
 			return flag
 		}
 	}
+	if named, ok := record(value, fieldsOf(required, "blocks")); ok {
+		return validLockBlocks(named["blocks"])
+	}
 	return validQuote(value)
+}
+
+func validLockBlocks(value any) bool {
+	ids, ok := value.([]any)
+	if !ok || len(ids) == 0 || len(ids) > editLockBlocks {
+		return false
+	}
+	seen := make(map[string]bool, len(ids))
+	for _, raw := range ids {
+		id, ok := raw.(string)
+		if !ok || !colabmodel.ValidGeneratedID(id) || seen[id] {
+			return false
+		}
+		seen[id] = true
+	}
+	return true
 }
 
 // EditLockAdvances is the only change an own record admits: the same lock

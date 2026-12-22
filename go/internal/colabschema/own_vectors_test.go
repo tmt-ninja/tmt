@@ -2,6 +2,7 @@ package colabschema
 
 import (
 	"encoding/json"
+	"fmt"
 	"maps"
 	"strings"
 	"testing"
@@ -120,8 +121,10 @@ func TestDiscussionRecordsMatchTheSharedVectors(t *testing.T) {
 
 func TestEditLockMatchesTheSharedVector(t *testing.T) {
 	var corpus struct {
-		Record map[string]any
-		Whole  any
+		Record        map[string]any
+		Whole, Blocks any
+		BlocksRefused []any
+		BlocksPerLock int
 	}
 	readVector(t, "edit-lock-v1.json", &corpus)
 	key := corpus.Record["holder"].(map[string]any)["id"].(string) + ":edit-lock"
@@ -137,5 +140,28 @@ func TestEditLockMatchesTheSharedVector(t *testing.T) {
 	}
 	if ValidateOwnRecord("threads", key, corpus.Record) == nil {
 		t.Error("a lock outside messages is admitted")
+	}
+	admits := func(target any) bool {
+		lock := maps.Clone(corpus.Record)
+		lock["target"] = target
+		return ValidateOwnRecord("messages", key, lock) == nil
+	}
+	if !admits(corpus.Blocks) {
+		t.Error("a lock on blocks is refused")
+	}
+	if len(corpus.BlocksRefused) == 0 {
+		t.Fatal("the vector refuses no block target")
+	}
+	for _, target := range corpus.BlocksRefused {
+		if admits(target) {
+			t.Errorf("block target %v is admitted", target)
+		}
+	}
+	ids := []any{}
+	for n := range corpus.BlocksPerLock + 1 {
+		ids = append(ids, fmt.Sprintf("60000000-0000-4000-8000-%012d", n))
+	}
+	if !admits(map[string]any{"blocks": ids[:corpus.BlocksPerLock]}) || admits(map[string]any{"blocks": ids}) {
+		t.Error("the number of blocks in one lock is not bounded at", corpus.BlocksPerLock)
 	}
 }

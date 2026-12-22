@@ -64,7 +64,9 @@ export function useEditLockLayer({
   const locks = held.current;
   useEffect(() => {
     if (state === 'ready')
-      renderer.current?.editLocks(locks.map((lock) => ({ id: lock.lockId, target: lock.target })));
+      renderer.current?.editLocks(
+        locks.flatMap(({ lockId, target }) => ('blocks' in target ? [] : [{ id: lockId, target }])),
+      );
   }, [renderer, state, contentRevision, locks]);
   useEffect(() => {
     const measure = () => {
