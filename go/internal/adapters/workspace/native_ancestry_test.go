@@ -5,6 +5,8 @@ import (
 	"os"
 	"slices"
 	"testing"
+
+	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
 type nativeTree struct {
@@ -19,7 +21,7 @@ func (tree *nativeTree) read(_ context.Context, pid int) (processLink, bool) {
 }
 
 func treeLink(parent int, start uint64) processLink {
-	return processLink{parent: parent, seconds: start}
+	return processLink{parent: parent, start: sys.ProcessStart{Seconds: start, Precise: true}}
 }
 
 // Native tmux/workspace.rs
@@ -50,9 +52,26 @@ func TestCaptureAncestryIsSharedAndNeverFallsBackPerPane(t *testing.T) {
 	if newCaptureAncestry(cycle.read).contains(ctx, 20, 1) {
 		t.Fatal("a cycle was accepted")
 	}
-	sameSecond := &nativeTree{links: map[int]processLink{30: {parent: 20, seconds: 5, micros: 10}, 20: {parent: 1, seconds: 5, micros: 11}}}
+	sameSecond := &nativeTree{links: map[int]processLink{
+		30: {parent: 20, start: sys.ProcessStart{Seconds: 5, Micros: 10, Precise: true}},
+		20: {parent: 1, start: sys.ProcessStart{Seconds: 5, Micros: 11, Precise: true}},
+	}}
 	if newCaptureAncestry(sameSecond.read).contains(ctx, 30, 20) {
 		t.Fatal("a parent started later within the same second was accepted")
+	}
+	steppedTicks := &nativeTree{links: map[int]processLink{
+		30: {parent: 20, start: sys.ProcessStart{Seconds: 1_700_000_400, Precise: true, Ticks: 40_000, HasTicks: true}},
+		20: {parent: 1, start: sys.ProcessStart{Seconds: 1_700_003_900, Precise: true, Ticks: 30_000, HasTicks: true}},
+	}}
+	if !newCaptureAncestry(steppedTicks.read).contains(ctx, 30, 20) {
+		t.Fatal("parent earlier in ticks was rejected after forward wall-clock step")
+	}
+	reusedTicks := &nativeTree{links: map[int]processLink{
+		30: {parent: 20, start: sys.ProcessStart{Seconds: 1_700_000_400, Precise: true, Ticks: 40_000, HasTicks: true}},
+		20: {parent: 1, start: sys.ProcessStart{Seconds: 1_699_996_800, Precise: true, Ticks: 40_001, HasTicks: true}},
+	}}
+	if newCaptureAncestry(reusedTicks.read).contains(ctx, 30, 20) {
+		t.Fatal("parent later in ticks was accepted after backward wall-clock step")
 	}
 
 	long := &nativeTree{links: map[int]processLink{}}

@@ -452,7 +452,7 @@ func verifyTmuxRevival(t *testing.T, executable, envHome string, fake []byte) {
 	defer ticker.Stop()
 	for {
 		current, ok := sys.ReadProcessStarts(ctx, []int{pid})
-		if ok && len(current) == 1 && (current[0].State == 'X' || current[0].Seconds != start[0].Seconds) {
+		if ok && len(current) == 1 && (current[0].State == 'X' || !current[0].SameStart(start[0])) {
 			break
 		}
 		select {

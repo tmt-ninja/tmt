@@ -202,3 +202,88 @@ func TestPinnedCallerAncestryOrdersStartsAsNative(t *testing.T) {
 		})
 	}
 }
+
+func tickLink(parent int, btime, ticks uint64) sys.ProcessStart {
+	const hz = 100
+	return sys.ProcessStart{
+		Parent:   parent,
+		Seconds:  btime + ticks/hz,
+		Micros:   uint32(ticks % hz * 1_000_000 / hz),
+		State:    'S',
+		Precise:  true,
+		Ticks:    ticks,
+		HasTicks: true,
+	}
+}
+
+func TestNativeLinksCompareKernelTicksAcrossWallClockSteps(t *testing.T) {
+	const baseBoot = 1_700_000_000
+	tree := func() map[int]sys.ProcessStart {
+		return map[int]sys.ProcessStart{
+			1000: tickLink(900, baseBoot, 40_050),
+			900:  tickLink(700, baseBoot, 30_025),
+			700:  tickLink(1, baseBoot, 20_000),
+		}
+	}
+	for _, tc := range []struct {
+		name  string
+		btime uint64
+	}{
+		{"forward step", baseBoot + 3_600},
+		{"backward step", baseBoot - 3_600},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			steppedChild := tickLink(900, tc.btime, 40_050)
+			steppedMid := tickLink(700, tc.btime, 30_025)
+			steppedRoot := tickLink(1, tc.btime, 20_000)
+			runner := newNativeLinkRunner(t, tree()).
+				then(1000, &steppedChild).then(900, &steppedMid).then(700, &steppedRoot)
+			got, err := (Observer{Process: runner}).CallerAncestry(soonContext(t), 1000)
+			if err != nil || !slices.Equal(got, []int{1000, 900, 700, 1}) {
+				t.Fatalf("chain across %s = %v, %v", tc.name, got, err)
+			}
+		})
+	}
+
+	// Reused PID whose ticks changed while btime stepped in the opposite
+	// direction so wall-clock Seconds and Micros stayed identical: must refuse.
+	reusedSameWall := tickLink(700, baseBoot-3_600, 30_025+360_000)
+	if reusedSameWall.Seconds != tree()[900].Seconds || reusedSameWall.Micros != tree()[900].Micros {
+		t.Fatal("test setup error: expected identical wall-clock seconds and micros")
+	}
+	reparented := tickLink(500, baseBoot+3_600, 30_025)
+	stopped := tickLink(700, baseBoot+3_600, 30_025)
+	stopped.State = 'T'
+	for _, tc := range []struct {
+		name   string
+		second *sys.ProcessStart
+	}{
+		{"reused pid with matching wall clock", &reusedSameWall},
+		{"reparented across step", &reparented},
+		{"stopped across step", &stopped},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runner := newNativeLinkRunner(t, tree()).then(900, tc.second)
+			if got, err := (Observer{Process: runner}).CallerAncestry(soonContext(t), 1000); err == nil {
+				t.Fatalf("%s unexpectedly succeeded: %v", tc.name, got)
+			}
+		})
+	}
+
+	// Parent-not-younger-than-child uses ticks even when btime steps between
+	// reading child and parent.
+	pinned := newNativeLinkRunner(t, map[int]sys.ProcessStart{
+		100: tickLink(90, baseBoot, 40_000),
+		90:  tickLink(1, baseBoot+3_600, 30_000),
+	})
+	if chain, err := (Observer{Process: pinned}).PinnedCallerAncestry(soonContext(t), 100); err != nil || len(chain) != 2 {
+		t.Fatalf("pinned chain across forward step = %v, %v", chain, err)
+	}
+	reusedParent := newNativeLinkRunner(t, map[int]sys.ProcessStart{
+		100: tickLink(90, baseBoot, 40_000),
+		90:  tickLink(1, baseBoot-3_600, 40_001),
+	})
+	if chain, err := (Observer{Process: reusedParent}).PinnedCallerAncestry(soonContext(t), 100); err == nil {
+		t.Fatalf("reused parent with backward step unexpectedly succeeded: %v", chain)
+	}
+}

@@ -87,3 +87,41 @@ func TestNativeProcessStartsReadRootOwnedProcessesAndPIDOne(t *testing.T) {
 		t.Fatalf("root %d (parent %d) and PID 1 starts = %+v, %v", root, parent, starts, ok)
 	}
 }
+
+func TestProcessStartSameStartAndStartedAfter(t *testing.T) {
+	tickA := ProcessStart{Seconds: 1_700_000_100, Micros: 500_000, Precise: true, Ticks: 10_050, HasTicks: true}
+	tickStepped := ProcessStart{Seconds: 1_700_003_700, Micros: 500_000, Precise: true, Ticks: 10_050, HasTicks: true}
+	tickBack := ProcessStart{Seconds: 1_699_996_500, Micros: 500_000, Precise: true, Ticks: 10_050, HasTicks: true}
+	tickReusedSameWall := ProcessStart{Seconds: 1_700_000_100, Micros: 500_000, Precise: true, Ticks: 10_051, HasTicks: true}
+	tickZero := ProcessStart{Seconds: 1_700_000_000, Precise: true, Ticks: 0, HasTicks: true}
+	tickOne := ProcessStart{Seconds: 1_699_990_000, Precise: true, Ticks: 1, HasTicks: true}
+
+	if !tickA.SameStart(tickStepped) || !tickA.SameStart(tickBack) {
+		t.Fatal("same kernel ticks must compare equal across wall-clock steps")
+	}
+	if tickA.SameStart(tickReusedSameWall) {
+		t.Fatal("different kernel ticks must not compare equal even when wall-clock matches")
+	}
+	if !tickZero.SameStart(ProcessStart{Seconds: 1_700_009_000, Precise: true, Ticks: 0, HasTicks: true}) {
+		t.Fatal("zero kernel ticks must still compare equal when HasTicks is set")
+	}
+	if tickZero.SameStart(tickOne) || !tickOne.StartedAfter(tickZero) || tickZero.StartedAfter(tickOne) {
+		t.Fatal("tick ordering must ignore inverted wall-clock seconds")
+	}
+	if tickA.StartedAfter(tickStepped) || tickStepped.StartedAfter(tickA) {
+		t.Fatal("equal kernel ticks must not report StartedAfter")
+	}
+
+	macA := ProcessStart{Seconds: 1_700_000_100, Micros: 400, Precise: true}
+	macB := ProcessStart{Seconds: 1_700_000_100, Micros: 500, Precise: true}
+	psA := ProcessStart{Seconds: 1_700_000_100}
+	if macA.SameStart(macB) || !macB.StartedAfter(macA) || macA.StartedAfter(macB) {
+		t.Fatal("macOS precise start comparison changed")
+	}
+	if macA.SameStart(tickA) || macA.SameStart(psA) {
+		t.Fatal("mismatched start domains must not compare equal")
+	}
+	if macB.StartedAfter(psA) || psA.StartedAfter(macB) {
+		t.Fatal("mixed native and ps ordering must compare whole seconds")
+	}
+}

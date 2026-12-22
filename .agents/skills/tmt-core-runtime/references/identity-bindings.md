@@ -171,7 +171,10 @@ pane ([list detected panes](../../../../contracts/identity-status-v1.md#list-det
   plus clock ticks) compares runtimes, launch owners, notification waiters and external host
   servers. Native reads (macOS `sys.ReadProcessStarts`, the `sysctl KERN_PROC_PID` record ps
   reads, which also covers root's processes and PID 1 (#7372); Linux `/proc/<pid>/stat`) fall back
-  to bounded `ps` for the whole batch when any one fails. Vanished, zombie, exiting (`ps` flag
+  to bounded `ps` for the whole batch when any one fails. On Linux, native link equality and
+  parent-child start ordering compare `/proc/<pid>/stat` field 22 start ticks directly so a
+  wall-clock step between two native reads does not make a live process look reused; comparing
+  against a stored `ps-v1` token still uses wall-clock seconds and fails closed after a step. Vanished, zombie, exiting (`ps` flag
   `E`), reaped (`X`) or changed start is ended; stopped, traced or inconclusive is unknown and
   never permits legacy unobserved delivery. For a wrapper-launched runtime a surviving child also
   needs a live matching launch owner, else the runtime is unknown (child death is still ended).

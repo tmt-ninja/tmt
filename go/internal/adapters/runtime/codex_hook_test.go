@@ -104,6 +104,9 @@ func TestCodexDigestWorkerHostReuse(t *testing.T) {
 	reparented.Parent = 1
 	replaced.Micros++
 	stopped.State = 'T'
+	tickOriginal := tickLink(10, 1_700_000_000, 4_200)
+	tickStepped := tickLink(10, 1_700_003_600, 4_200)
+	tickReusedSameWall := tickLink(10, 1_699_996_400, 364_200)
 	independent := CodexDigestHostEvidence{Kind: CodexDigestHostIndependent, PID: pid}
 	shared := CodexDigestHostEvidence{Kind: CodexDigestHostShared, PID: pid}
 	for _, tc := range []struct {
@@ -115,6 +118,8 @@ func TestCodexDigestWorkerHostReuse(t *testing.T) {
 		wantAttributions, wantReads int
 	}{
 		{name: "same link", first: &original, second: &original, host: independent, wantAttributions: 1, wantReads: 2},
+		{name: "same ticks across clock step", first: &tickOriginal, second: &tickStepped, host: independent, wantAttributions: 1, wantReads: 2},
+		{name: "changed ticks with matching wall clock", first: &tickOriginal, second: &tickReusedSameWall, host: independent, wantErr: true, wantAttributions: 1, wantReads: 2},
 		{name: "parent changes", first: &original, second: &reparented, host: shared, wantAttributions: 1, wantReads: 2},
 		{name: "same stopped link", first: &stopped, second: &stopped, host: independent, wantAttributions: 1, wantReads: 2},
 		{name: "precise start changes", first: &original, second: &replaced, host: independent, wantErr: true, wantAttributions: 1, wantReads: 2},

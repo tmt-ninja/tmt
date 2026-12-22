@@ -11,9 +11,8 @@ import (
 // processLink is one native parent and start read, as native
 // process_info.rs link returns it.
 type processLink struct {
-	parent  int
-	seconds uint64
-	micros  uint32
+	parent int
+	start  sys.ProcessStart
 }
 
 type readProcessLink func(ctx context.Context, pid int) (processLink, bool)
@@ -65,7 +64,7 @@ func (a *captureAncestry) contains(ctx context.Context, first, ancestor int) boo
 }
 
 func (l processLink) laterThan(other processLink) bool {
-	return l.seconds > other.seconds || l.seconds == other.seconds && l.micros > other.micros
+	return l.start.StartedAfter(other.start)
 }
 
 // readNativeProcessLink is native process_info.rs link over sys starts: a
@@ -75,7 +74,10 @@ func readNativeProcessLink(ctx context.Context, pid int) (processLink, bool) {
 	if !ok || len(starts) != 1 || ctx.Err() != nil {
 		return processLink{}, false
 	}
-	start := starts[0]
+	return processLinkFromStart(starts[0])
+}
+
+func processLinkFromStart(start sys.ProcessStart) (processLink, bool) {
 	switch start.State {
 	case 'R', 'S', 'I', 'D', 'U', 'T', 't':
 	default:
@@ -85,5 +87,5 @@ func readNativeProcessLink(ctx context.Context, pid int) (processLink, bool) {
 	if !start.Precise || start.Seconds == 0 || year < 1000 || year > 9999 || start.Parent < 0 {
 		return processLink{}, false
 	}
-	return processLink{parent: start.Parent, seconds: start.Seconds, micros: start.Micros}, true
+	return processLink{parent: start.Parent, start: start}, true
 }

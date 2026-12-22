@@ -15,12 +15,6 @@ import (
 const clockTickKey = 17
 
 func readProcessStarts(ctx context.Context, pids []int) ([]ProcessStart, bool) {
-	proc, err := os.Open("/proc")
-	if err != nil {
-		return nil, false
-	}
-	defer proc.Close()
-
 	aux, err := unix.Auxv()
 	if err != nil {
 		return nil, false
@@ -32,8 +26,23 @@ func readProcessStarts(ctx context.Context, pids []int) ([]ProcessStart, bool) {
 			break
 		}
 	}
+	return ReadProcessStartsFromProc(ctx, "/proc", hz, pids)
+}
+
+// ReadProcessStartsFromProc reads process starts from a procfs-shaped root at
+// clock rate hz. Production calls ReadProcessStarts against "/proc".
+func ReadProcessStartsFromProc(ctx context.Context, procRoot string, hz uint64, pids []int) ([]ProcessStart, bool) {
+	if !validProcessStartRequest(ctx, pids) || hz == 0 {
+		return nil, false
+	}
+	proc, err := os.Open(procRoot)
+	if err != nil {
+		return nil, false
+	}
+	defer proc.Close()
+
 	boot, ok := procBootSeconds(readProcEntry(proc, "stat", 1<<20))
-	if hz == 0 || !ok {
+	if !ok {
 		return nil, false
 	}
 
@@ -48,9 +57,17 @@ func readProcessStarts(ctx context.Context, pids []int) ([]ProcessStart, bool) {
 		if !ok || ticks/hz > math.MaxUint64-boot {
 			return ProcessStart{}, false
 		}
-		// Native process_info.rs: micros from the tick remainder.
-		return ProcessStart{Parent: parent, Seconds: boot + ticks/hz, State: state,
-			Micros: uint32(ticks % hz * 1_000_000 / hz), Precise: true}, true
+		// Native process_info.rs: micros from the tick remainder; keep kernel
+		// start ticks so native link comparisons do not move with btime.
+		return ProcessStart{
+			Parent:   parent,
+			Seconds:  boot + ticks/hz,
+			State:    state,
+			Micros:   uint32(ticks % hz * 1_000_000 / hz),
+			Precise:  true,
+			Ticks:    ticks,
+			HasTicks: true,
+		}, true
 	})
 }
 
