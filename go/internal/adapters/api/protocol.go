@@ -101,7 +101,7 @@ func Decode(body []byte) (Request, *Fault) {
 		if hasIdentity == anonymous {
 			return Request{}, invalid()
 		}
-	} else if hasIdentity || anonymous {
+	} else if anonymous || hasIdentity && *wire.Operation != orchestrationWrite {
 		return Request{}, invalid()
 	}
 	return Request{Operation: *wire.Operation, Input: wire.Input, Identity: wire.Identity, Anonymous: anonymous}, nil
@@ -119,6 +119,7 @@ func requiresOriginator(operation string) bool {
 // Server serves local API requests against the invocation's resolved data root.
 type Server struct {
 	Board            BoardReads
+	JobActor         JobActorResolver
 	RuleActor        func(context.Context, *storage.Storage, bool) storage.RuleActor
 	Root             home.Root
 	ExecuteJob       JobExecution
@@ -137,6 +138,7 @@ type Server struct {
 
 type requestSession struct {
 	board     BoardReads
+	jobActor  JobActorResolver
 	flow      boardFlowSnapshot
 	ruleActor func(context.Context, *storage.Storage, bool) storage.RuleActor
 	// discover is set while the session has no root yet (Server.Discover).
@@ -168,7 +170,7 @@ func (s Server) newRequestSession() requestSession {
 // bind gives the session the server's root and its root-bound executions.
 func (s *requestSession) bind(server Server) {
 	s.ruleActor = server.RuleActor
-	s.board = server.Board
+	s.board, s.jobActor = server.Board, server.JobActor
 	s.discover, s.root, s.executeJob, s.captureWorkspace = nil, server.Root, server.ExecuteJob, server.CaptureWorkspace
 	s.resolveUserName, s.dispatchDelivery, s.sendNow, s.identityAction = server.ResolveUserName, server.DispatchDelivery,
 		server.SendNow, server.IdentityAction
@@ -683,8 +685,14 @@ func (s *requestSession) respondContext(ctx context.Context, body []byte) (Sessi
 			return encodeFault(fault)
 		}
 		value = result
+	case orchestrationJobHold:
+		result, fault := s.holdJob(ctx, request.Input, now)
+		if fault != nil {
+			return encodeFault(fault)
+		}
+		value = result
 	case orchestrationWrite:
-		result, fault := s.writeOrchestration(ctx, request.Input, now)
+		result, fault := s.writeOrchestration(ctx, request.Input, request.Identity, now)
 		if fault != nil {
 			return encodeFault(fault)
 		}
@@ -846,7 +854,7 @@ func encodeFault(fault *Fault) (SessionResponse, error) {
 var nativeOperationOrder = []string{
 	"digest.rhythm",
 	"digest.rules.counts", "digest.rules.list", "digest.rules.show", "digest.rules.history", "digest.rules.set", "digest.rules.revert", "digest.rules.delete", "digest.rules.evaluate", "digest.rules.dry-run", "digest.rules.effect",
-	"orchestration.read", "orchestration.write", "orchestration.job.run", "tick.status",
+	"orchestration.read", "orchestration.write", "orchestration.job.run", "orchestration.job.hold", "tick.status",
 	"digest.receiving.sync", "digest.wake.step", "digest.policy.set", "digest.policy.clear",
 	"digest.policy.show", "digest.checklist.dueNow", "digest.checklist.flush", "digest.stats.show",
 	"digest.checklist.read", "digest.checklist.history", "digest.checklist.claim", "digest.checklist.settle",

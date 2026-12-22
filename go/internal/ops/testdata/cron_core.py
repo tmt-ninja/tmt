@@ -40,6 +40,23 @@ def job_preview(mutation,at=None):
   room=mutation['candidate']['squadRoomId']; out['proposedLegacy']={'roomId':room,'cronId':m.setdefault('jobCounters',{}).get(room,0)+1}
  out['previewDigest']=hashlib.sha256(json.dumps(out,sort_keys=True,separators=(',',':')).encode()).hexdigest()
  return out
+# Core's job rule (core.JobStanding), as far as these tests need it.
+def job_admit(q,mutation,current):
+ who=q.get('identity') or (m['caller'] if m['caller'] is not None else (m.get('user') if m.get('callerKind','human')=='human' else None))
+ def on_roster(id): return any(x['id']==id and id not in m['retired'] and id not in m['rosterWithout'] for x in m['members'])
+ leads=[x for x in m['members'] if on_roster(x['id']) and x['metadata'].get('squad.product.lead.marker')=='true']
+ before=current['definition'] if current else None
+ kind=mutation['kind']; after=mutation.get('candidate')
+ if after is None and kind!='job.rm': after=before
+ if who is None: job_fail('ORCH_SENDER_UNKNOWN')
+ name=next((x['name'] for x in m['members'] if x['id']==who),who)
+ for state in [before,after]:
+  if state is None: continue
+  if who==m.get('user') or any(x['id']==who for x in leads): continue
+  if state['ownerIdentityId']==who and on_roster(who): continue
+  lead='the lead '+leads[0]['name'] if leads else 'the squad lead'
+  words=name+' can change only its own jobs in product. The recorded user or '+lead+' can change this one.' if on_roster(who) else name+' is not in product. The recorded user or '+lead+' can change its jobs.'
+  save(m); print(json.dumps({'error':{'code':'ORCH_JOB_NOT_PERMITTED','message':words}})); sys.exit(1)
 def job_operation(q,op,i):
  assert not locked,'public jobs operation ran under Ops SQL writer'
  jobs=m.setdefault('jobs',{})
@@ -56,6 +73,7 @@ def job_operation(q,op,i):
  if op=='orchestration.write':
   mutation=i['mutation']; preview=job_preview(mutation,i.get('previewAtMs'))
   if preview['previewAtMs']>m.get('nowMs',100):job_fail('ORCH_INPUT_INVALID')
+  job_admit(q,mutation,jobs.get(mutation.get('jobId')))
   if i['phase']=='preview': return preview
   assert i['phase']=='apply' and i['consent'] is True
   if i['expectedConfigurationRevision']!=preview['configurationRevision'] or i['previewAtMs']!=preview['previewAtMs'] or i['previewDigest']!=preview['previewDigest']:job_fail('ORCH_CONFLICT')
@@ -86,6 +104,19 @@ def job_operation(q,op,i):
    if before is not None and not removed:current['revision']+=1
    m['jobConfigurationRevision']=m.get('jobConfigurationRevision',0)+1
   return {'schemaVersion':1,'requiresConsent':False,'configurationRevision':m.get('jobConfigurationRevision',0),'changed':changed,'removed':removed,'job':None if removed else current,'preview':preview}
+ if op=='orchestration.job.hold':
+  job=jobs.get(i['jobId'])
+  if job is None:job_fail('ORCH_JOB_NOT_FOUND')
+  if job['revision']!=i['revision']:job_fail('ORCH_CONFLICT')
+  if m.get('jobApplyFailure'):job_fail(m['jobApplyFailure'])
+  owner=job['definition']['ownerIdentityId']; clear=i.get('clearOwner',False)
+  if owner is None or not (owner in m['retired'] or not clear and owner in m['rosterWithout']):job_fail('ORCH_JOB_OWNER_PRESENT')
+  before=json.loads(json.dumps(job))
+  if clear:job['definition']['ownerIdentityId']=None
+  if job['manualPause'] is None:job['manualPause']={'by':i['pausedBy'],'atMs':m.get('nowMs',100)}
+  if job!=before:
+   job['revision']+=1;m['jobConfigurationRevision']=m.get('jobConfigurationRevision',0)+1
+  return {'schemaVersion':1,'changed':job!=before,'job':job}
  if op=='orchestration.job.run':
   job=jobs.get(i['jobId'])
   if job is None:job_fail('ORCH_JOB_NOT_FOUND')
@@ -190,8 +221,9 @@ if a[0]=='api':
  elif op=='identityHooks.attempt': out={'recorded':True}
  elif op=='identityHooks.ack':
   m['hooks']=[h for h in m['hooks'] if h!=i]; out={'acknowledged':True}
- elif op in ['orchestration.read','orchestration.write','orchestration.job.run']:
-  if op!='orchestration.job.run': assert 'identity' not in q and 'originator' not in q, 'configuration ports are unattributed'
+ elif op in ['orchestration.read','orchestration.write','orchestration.job.run','orchestration.job.hold']:
+  assert op not in ['orchestration.read','orchestration.job.hold'] or 'identity' not in q and 'originator' not in q, 'reads are unattributed'
+  if op=='orchestration.write': assert 'originator' not in q, 'writes are never anonymous'
   out=job_operation(q,op,i)
   if op=='orchestration.write' and i['phase']=='apply' and m.get('loseJobApplyResponse'):
    m['loseJobApplyResponse']=False;save(m);print('interrupted');sys.exit(0)

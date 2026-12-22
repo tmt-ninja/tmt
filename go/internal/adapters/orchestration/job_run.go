@@ -32,10 +32,10 @@ type dispatchWakeDocument struct {
 	AgentProcessed *bool  `json:"agentProcessed"`
 }
 
-func RunJob(ctx context.Context, runner ports.OrchJobRunner, cmd JobRunRequest, originator core.Originator, retentionDays uint64, wake JobWaker) (JobRunView, *core.RequestFailure) {
+func RunJob(ctx context.Context, runner ports.OrchJobRunner, cmd JobRunRequest, originator core.Originator, actor *core.JobActor, retentionDays uint64, wake JobWaker) (JobRunView, *core.RequestFailure) {
 	result, err := runner.RunJob(ctx, core.OrchJobRunInput{
 		JobID: cmd.JobID, Revision: cmd.Revision, SlotMs: cmd.SlotMs, ManualOperationID: cmd.ManualOperationID,
-		Originator: originator, RetentionDays: retentionDays,
+		Originator: originator, Actor: actor, RetentionDays: retentionDays,
 	})
 	if err != nil {
 		return JobRunView{}, jobReadFailure(err)

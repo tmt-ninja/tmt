@@ -625,8 +625,16 @@ func TestOrchJobSendLiveMatchesNativeBytes(t *testing.T) {
 				time.Sleep(25 * time.Millisecond)
 			}
 		}
-		step("add", "orch", "job", "add", "--file", job, "--yes", "--json")
-		args := []string{"orch", "job", "send", "j1", "--yes", "--operation-id", operation, "--json"}
+		// The sender is the recorded user, who may send the peer's job.
+		for _, setup := range [][]string{{"identity", "create", "Operator"},
+			{"identity", "meta", "set", "user", "true", "--identity", "Operator"},
+			{"config", "set", "user.name", "Operator", "--global"}} {
+			if res := w.run(w.outside, nil, setup...); res.ExitCode != 0 {
+				t.Fatalf("%s %v: %d %s %s", w.rt.name, setup, res.ExitCode, res.Stdout, res.Stderr)
+			}
+		}
+		step("add", "orch", "job", "add", "--file", job, "--identity", "Operator", "--yes", "--json")
+		args := []string{"orch", "job", "send", "j1", "--identity", "Operator", "--yes", "--operation-id", operation, "--json"}
 		run := func(label string, created bool) orchestration.JobRunView {
 			t.Helper()
 			body := step(label, args...)

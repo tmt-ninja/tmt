@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -208,9 +209,14 @@ func TestPlansAPIUsesNativeScheduleFields(t *testing.T) {
 	}
 }
 
+// asRecordedUser stands in for the caller check the CLI wires up.
+func asRecordedUser(context.Context, *storage.Storage, *string) (*core.JobActor, *core.RequestFailure) {
+	return &core.JobActor{RecordedUser: true}, nil
+}
+
 func TestSquadJobMessagePriority(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "store")
-	session := requestSession{root: home.Root{Dir: dir, Database: filepath.Join(dir, home.DatabaseName)}}
+	session := requestSession{root: home.Root{Dir: dir, Database: filepath.Join(dir, home.DatabaseName)}, jobActor: asRecordedUser}
 	t.Cleanup(func() {
 		if err := session.close(); err != nil {
 			t.Error(err)
@@ -285,7 +291,7 @@ func TestSquadJobMessagePriority(t *testing.T) {
 
 func TestJobWriteAPIRejectsUnapprovedAndStalePublication(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "store")
-	session := requestSession{root: home.Root{Dir: dir, Database: filepath.Join(dir, home.DatabaseName)}}
+	session := requestSession{root: home.Root{Dir: dir, Database: filepath.Join(dir, home.DatabaseName)}, jobActor: asRecordedUser}
 	t.Cleanup(func() {
 		if err := session.close(); err != nil {
 			t.Error(err)

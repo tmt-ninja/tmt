@@ -22,6 +22,14 @@ func (s *jobWriteStore) ReadJobWriteFence(_ context.Context, query core.OrchJobW
 	return fence, nil
 }
 
+func (s *jobWriteStore) CheckJobWrite(context.Context, core.OrchJobWrite) error { return nil }
+
+func (s *jobWriteStore) CheckJobSend(context.Context, string, *core.JobActor) error { return nil }
+
+func (s *jobWriteStore) HoldJob(context.Context, core.OrchJobHold) (core.OrchJobWriteResult, error) {
+	return core.OrchJobWriteResult{}, nil
+}
+
 func (s *jobWriteStore) ApplyJobWrite(_ context.Context, write core.OrchJobWrite) (core.OrchJobWriteResult, error) {
 	s.writes = append(s.writes, write)
 	return core.OrchJobWriteResult{}, s.rejected
@@ -35,7 +43,7 @@ func TestJobWritePreviewUsesNativeDigestAndRetainsExactMessage(t *testing.T) {
 	}
 	const at = 1_795_914_413_690
 	store := &jobWriteStore{}
-	preview, failure := PreviewJobWrite(t.Context(), store, query.Mutation, at)
+	preview, failure := PreviewJobWrite(t.Context(), store, query.Mutation, nil, at)
 	const digest = "88afc8e2a0690e1a8598efbaabf4c4b669e23047a4bfda9547d4686b6bbc6e19"
 	if failure != nil || preview.PreviewDigest != digest || preview.Before != nil || preview.After == nil ||
 		preview.After.Message != "  hello\x00雪\r\n\u2028>& x\u2029" || preview.After.ManualPause == nil ||
@@ -44,13 +52,13 @@ func TestJobWritePreviewUsesNativeDigestAndRetainsExactMessage(t *testing.T) {
 		t.Fatalf("native add preview = %s, failure = %+v", actual, failure)
 	}
 	store.fence.Revision = 1
-	_, failure = ApplyJobWrite(t.Context(), store, query.Mutation, preview.Approval(), at+100)
+	_, failure = ApplyJobWrite(t.Context(), store, query.Mutation, preview.Approval(), nil, at+100)
 	if failure == nil || failure.Code != "ORCH_CONFLICT" || len(store.writes) != 0 {
 		t.Fatalf("published after fence changed: writes=%+v failure=%+v", store.writes, failure)
 	}
 	store.fence.Revision = 0
 	store.rejected = &core.RequestFailure{Code: "ORCH_CONFLICT", Message: "Job or policy changed. Preview again before saving.", Status: 5}
-	_, failure = ApplyJobWrite(t.Context(), store, query.Mutation, preview.Approval(), at+100)
+	_, failure = ApplyJobWrite(t.Context(), store, query.Mutation, preview.Approval(), nil, at+100)
 	if failure != store.rejected || len(store.writes) != 1 || store.writes[0].Expected.Revision != 0 || store.writes[0].Expected.Query.JobID != nil ||
 		store.writes[0].Definition == nil || store.writes[0].Definition.Message != preview.After.Message {
 		t.Fatalf("atomic writer fence was not preserved: writes=%+v failure=%+v", store.writes, failure)

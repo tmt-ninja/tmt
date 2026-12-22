@@ -255,7 +255,7 @@ func TestCronMemberManagesOnlyOwnJobsAndNotifiesLead(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	outside(f.add(worker, cronWorker))
+	outside(f.add(worker, cronLead))
 	outside(f.mutate(worker, own, CronMutation{Kind: CronEdit, Message: ptr("outside")}))
 	outside(f.mutate(worker, own, CronMutation{Kind: CronRemove}))
 	if after := Encode(f.model().Get("jobs")); after != before {

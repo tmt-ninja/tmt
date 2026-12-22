@@ -42,14 +42,14 @@ func TestJobRunOnlyFreshQueuedAcceptanceMayWake(t *testing.T) {
 		}
 		return core.WakeSent
 	}
-	first, failure := RunJob(t.Context(), store, cmd, sender, 90, wake)
+	first, failure := RunJob(t.Context(), store, cmd, sender, nil, 90, wake)
 	if failure != nil || first.Created == nil || !*first.Created || first.Dispatch == nil || first.Dispatch.Wake == nil ||
 		first.Dispatch.Wake.Status != "sent" || first.Dispatch.Wake.PaneAttempted == nil || !*first.Dispatch.Wake.PaneAttempted ||
 		store.got.SlotMs != -1 || store.got.ManualOperationID != &operation {
 		t.Fatalf("acceptance = %+v, input = %+v, failure = %+v", first, store.got, failure)
 	}
 	acceptance.Created = false
-	replay, failure := RunJob(t.Context(), store, cmd, sender, 90, wake)
+	replay, failure := RunJob(t.Context(), store, cmd, sender, nil, 90, wake)
 	if failure != nil || replay.Created == nil || *replay.Created || replay.Dispatch == nil ||
 		replay.Dispatch.Wake != nil || called != 1 || replay.Dispatch.Items[0] != item {
 		t.Fatalf("replay = %+v, woke %d times, failure = %+v", replay, called, failure)
@@ -68,7 +68,7 @@ func TestJobRunNonDispatchOutcomesHaveNativeShapes(t *testing.T) {
 		{core.OrchJobRunResult{Outcome: core.OrchJobRunWaiting, NextAdmissionAtMs: &next}, `"outcome":"waiting","nextAdmissionAtMs":12`},
 	} {
 		store := &fakeJobRunner{result: testcase.result}
-		view, failure := RunJob(t.Context(), store, JobRunRequest{JobID: job}, core.Originator{Kind: core.OriginatorUnknown}, 90,
+		view, failure := RunJob(t.Context(), store, JobRunRequest{JobID: job}, core.Originator{Kind: core.OriginatorUnknown}, nil, 90,
 			func(context.Context, core.DispatchItem, core.OrchJobRunWake) core.WakeState {
 				t.Fatal("non-acceptance granted a wake")
 				return core.WakeUnavailable

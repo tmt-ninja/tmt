@@ -17,7 +17,7 @@ func TestJobRunAPIAdmitsExactInputBeforeOpeningStorage(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "absent")
 	root := home.Root{Dir: dir, Database: filepath.Join(dir, home.DatabaseName)}
 	var calls int
-	s := requestSession{root: root, executeJob: func(_ context.Context, _ *storage.Storage, request orchestration.JobRunRequest, actor core.Originator) (orchestration.JobRunView, *core.RequestFailure) {
+	s := requestSession{root: root, executeJob: func(_ context.Context, _ *storage.Storage, request orchestration.JobRunRequest, actor core.Originator, _ *core.JobActor) (orchestration.JobRunView, *core.RequestFailure) {
 		calls++
 		if request.Revision != core.MaxJSSafeInteger || request.SlotMs != -core.MaxJSSafeInteger ||
 			request.ManualOperationID != nil || actor.Kind != core.OriginatorUnknown {

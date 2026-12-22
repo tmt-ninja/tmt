@@ -45,6 +45,9 @@ func TestJobWriteCLIRequiresConsentAndPreservesJobLifecycle(t *testing.T) {
 	run := func(status int, args ...string) map[string]any {
 		t.Helper()
 		var stdout, stderr bytes.Buffer
+		if len(args) > 2 && args[0] == "orch" && args[1] == "job" && args[2] != "ls" && args[2] != "show" {
+			args = append(args, "--identity", "Ben")
+		}
 		args = append(args, "--json")
 		actual := cli.run(t.Context(), args, &stdout, &stderr)
 		var view map[string]any
@@ -54,6 +57,9 @@ func TestJobWriteCLIRequiresConsentAndPreservesJobLifecycle(t *testing.T) {
 		return view
 	}
 	const message = "  standup\x00雪\r\n"
+	run(0, "identity", "create", "Ben")
+	run(0, "identity", "meta", "set", "user", "true", "--identity", "Ben")
+	run(0, "config", "set", "user.name", "Ben", "--global")
 	owner := run(0, "identity", "create", "Worker")["identity"].(map[string]any)["id"]
 	other := run(0, "identity", "create", "Day-1")["identity"].(map[string]any)["id"]
 	db, err := sql.Open("sqlite", filepath.Join(root, home.DatabaseName))

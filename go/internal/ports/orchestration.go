@@ -19,6 +19,9 @@ type OrchReader interface {
 type OrchJobWriter interface {
 	ReadJobWriteFence(context.Context, core.OrchJobWriteQuery) (core.OrchJobWriteFence, error)
 	ApplyJobWrite(context.Context, core.OrchJobWrite) (core.OrchJobWriteResult, error)
+	CheckJobWrite(context.Context, core.OrchJobWrite) error
+	CheckJobSend(context.Context, string, *core.JobActor) error
+	HoldJob(context.Context, core.OrchJobHold) (core.OrchJobWriteResult, error)
 }
 
 type OrchJobRunner interface {

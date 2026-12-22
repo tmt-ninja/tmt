@@ -196,7 +196,7 @@ func (wire orchTalkPageFields) query() orchestration.TalkPageQuery {
 	return query
 }
 
-func (s *requestSession) writeOrchestration(ctx context.Context, input jsontext.Value, now uint64) (any, *Fault) {
+func (s *requestSession) writeOrchestration(ctx context.Context, input jsontext.Value, identity *string, now uint64) (any, *Fault) {
 	if mutation, approval, ok := orchestration.DecodeTalkResume(input); ok {
 		if fault := s.open(ctx); fault != nil {
 			return nil, fault
@@ -256,14 +256,18 @@ func (s *requestSession) writeOrchestration(ctx context.Context, input jsontext.
 	if fault := s.open(ctx); fault != nil {
 		return nil, fault
 	}
+	actor, fault := s.resolveJobActor(ctx, identity)
+	if fault != nil {
+		return nil, fault
+	}
 	if query.Apply == nil {
-		result, failure := orchestration.PreviewJobWrite(ctx, s.store, query.Mutation, now)
+		result, failure := orchestration.PreviewJobWrite(ctx, s.store, query.Mutation, actor, now)
 		if failure != nil {
 			return nil, orchestrationWriteFault(failure)
 		}
 		return result, nil
 	}
-	result, failure := orchestration.ApplyJobWrite(ctx, s.store, query.Mutation, *query.Apply, now)
+	result, failure := orchestration.ApplyJobWrite(ctx, s.store, query.Mutation, *query.Apply, actor, now)
 	if failure != nil {
 		return nil, orchestrationWriteFault(failure)
 	}

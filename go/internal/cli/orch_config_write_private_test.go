@@ -243,6 +243,18 @@ func runOrchParitySteps(t *testing.T, ctx context.Context, runtimes []orchParity
 				t.Fatal(err)
 			}
 		}
+		// Job writes need a verified caller: Alice is the recorded user.
+		jobWrite := func(step []string) bool {
+			return len(step) > 2 && step[0] == "orch" && step[1] == "job" && step[2] != "ls" && step[2] != "show"
+		}
+		if slices.ContainsFunc(steps, jobWrite) {
+			for _, setup := range [][]string{{"identity", "meta", "set", "user", "true", "--identity", "Alice"},
+				{"config", "set", "user.name", "Alice", "--global"}} {
+				if status, out := run(setup...); status != 0 {
+					t.Fatalf("%s %v: %d %s", rt.name, setup, status, out)
+				}
+			}
+		}
 		var jobs, requests []string
 		for _, step := range steps {
 			if step[0] == "<publish digest>" {
@@ -275,7 +287,11 @@ func runOrchParitySteps(t *testing.T, ctx context.Context, runtimes []orchParity
 			case "<check orchestration pages>":
 				out = checkOrchPaging(t, ctx, root, ids["Alice"], ids["Bob"], run)
 			default:
-				status, out = run(step...)
+				args := step
+				if jobWrite(step) {
+					args = append(slices.Clone(step), "--identity", "Alice")
+				}
+				status, out = run(args...)
 			}
 			text := strings.ReplaceAll(strings.TrimSpace(out), filepath.Base(rt.executable)+" ", "<tmt> ")
 			for id, name := range names {
