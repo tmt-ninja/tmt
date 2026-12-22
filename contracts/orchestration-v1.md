@@ -590,7 +590,9 @@ but it cannot know whether the evaluator or the message succeeded.
 
 **Evaluator.** TMT never uses another one instead. If it is gone, too old or signed out,
 the run is the error `evaluator_missing`, `evaluator_version` or `not_signed_in`. Probe
-output goes to the evaluator and its provider.
+output goes to the evaluator and its provider. A built-in evaluator gets at
+most 112 KiB, with the instruction and the probe's output as JSON; more is the error
+`probe_output`, and nothing is started.
 
 **Result.** `status` is `ok` or `alert`; `summary` has at most 500 characters. `items`
 has at most 20 entries with `target`, `reason` and `suggestedAction`, 300 characters
