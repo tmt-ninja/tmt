@@ -182,6 +182,7 @@ export class Live implements PageBinding {
   }
   #opening: LiveOpen | null = null;
   #attempts = 0;
+  #ownerDevice = false;
   #diagnosing: LiveOpen | null = null;
   #projection: PageView = { source: '', title: '' };
   #todoNumbers: Record<string, string> = {};
@@ -842,6 +843,7 @@ export class Live implements PageBinding {
       await this.texts.online();
       requireValue(this.#owns(open));
       this.#attempts = 0;
+      this.#ownerDevice = c.admission.ownerDevice(this.registration.deviceId);
       ready = true;
       return c;
     } finally {
@@ -1367,11 +1369,13 @@ export class Live implements PageBinding {
       this.#connection?.ownerOnlyWorkBundle === true
     );
   }
+  /** While the page only catches up again, the last answer stands: its owner's controls stay. */
   canWork(): boolean {
     return (
       !this.#closed &&
       !this.#error &&
-      this.#connection?.admission.ownerDevice(this.registration.deviceId) === true
+      (this.#connection?.admission.ownerDevice(this.registration.deviceId) === true ||
+        (this.#opening?.pending === true && this.#ownerDevice))
     );
   }
   /** One closed work action, committed by the serve as the owner's own write. Nothing is applied

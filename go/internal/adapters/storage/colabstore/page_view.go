@@ -87,6 +87,9 @@ func (s *Store) RecordPageView(ctx context.Context, key *Keyring, p *PageSnapsho
 	if now.Policy.Deleted || now.Policy.Epoch != a.Policy.Epoch {
 		return nil
 	}
+	if due, err := keyDue(ctx, tx, a.Page); err != nil || due {
+		return err // it is made again under the new key
+	}
 	revision, err := listedRevision(ctx, tx, now)
 	if err != nil || revision != p.Revision {
 		return err

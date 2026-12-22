@@ -33,6 +33,9 @@ func (s *Store) checkpointPair(ctx context.Context, key *Keyring, base *PageSnap
 	if err != nil {
 		return err
 	}
+	if err = refuseDue(ctx, tx, stream.Page); err != nil {
+		return err
+	}
 	if !current.same(base) {
 		return ErrConflict
 	}

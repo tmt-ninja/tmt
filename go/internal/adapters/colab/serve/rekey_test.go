@@ -149,6 +149,12 @@ esac
 	if !mounts.DeviceEvent(ctx, object{"type": "device.revoked", "deviceId": id(2), "grantRevision": 2}) {
 		t.Fatal("Remote callback refused")
 	}
+	// A file is sealed again once the page has its new key, never before.
+	if got := f.rekeyPass(ctx); got != rekeySettled {
+		t.Fatal(got)
+	}
+	_, err = f.owner.FreshKey(ctx, id(1))
+	must(t, err)
 	deadline := time.NewTimer(10 * time.Second)
 	defer deadline.Stop()
 	for {

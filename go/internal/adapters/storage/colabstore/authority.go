@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"reflect"
 	"slices"
 	"strconv"
 )
@@ -238,7 +239,7 @@ func (s *Store) Transition(ctx context.Context, key *Keyring, base *PageSnapshot
 	if err != nil {
 		return nil, err
 	}
-	if !current.same(base) {
+	if !current.same(base) || !reflect.DeepEqual(current.Revoked, base.Revoked) {
 		return nil, ErrConflict
 	}
 	outcome, err := s.applyTransition(ctx, tx, key, current, statement, epoch, by)
@@ -460,14 +461,20 @@ func shareStatement(ctx context.Context, tx *sql.Tx, key *Keyring, page, mode st
 
 // ChangeShare derives public keys from retained epochs, never caller input.
 // ChangeShare sets a page's sharing mode in one owner transaction. Going
-// public or narrowing advances the page's epoch, as the native owner does;
-// narrowing also revokes every live link that reads the page and advances
-// each writable page those links reach, so no exposed key opens anything new.
+// public or narrowing advances the page's epoch, as the native owner does.
+// Narrowing first ends every live link that reads the page, in a transaction of
+// its own; the other pages those links reach change their keys when written.
 // rotate signs one page's epoch advance and commits it.
 func (s *Store) ChangeShare(ctx context.Context, key *Keyring, base *PageSnapshot, operation, mode string, rotate func(*PageSnapshot, CommitRotation) error) ([]byte, error) {
 	a := base.Authority
 	if !a.Policy.Writable() || !colabmodel.ValidGeneratedID(operation) {
 		return nil, ErrInvalid
+	}
+	narrowing := a.Policy.Link && !a.Policy.Public && mode == "private" || a.Policy.Public && mode != "public"
+	if narrowing {
+		if err := s.endPageLinks(ctx, key, base); err != nil {
+			return nil, err
+		}
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -504,40 +511,24 @@ func (s *Store) ChangeShare(ctx context.Context, key *Keyring, base *PageSnapsho
 		return nil, ErrInvalid
 	}
 	statements, wrapLists := applied.Statements, applied.WrapLists
-	narrowing := a.Policy.Link && !a.Policy.Public && mode == "private" || a.Policy.Public && mode != "public"
-	rotations := []string{}
-	if mode == "public" || narrowing {
-		rotations = append(rotations, a.Page)
-	}
 	if narrowing {
-		space, err := readLog(ctx, tx, key, colabmodel.SpaceScopePage)
-		if err != nil {
-			return nil, err
-		}
-		links, err := pageLinks(ctx, tx, space, a.Page)
+		links, err := unsignedPageLinks(ctx, tx, key, a.Page)
 		if err != nil {
 			return nil, err
 		}
 		for _, link := range links {
-			if space, err = readLog(ctx, tx, key, colabmodel.SpaceScopePage); err != nil {
+			signed, _, err := s.signEnd(ctx, tx, key, Ended{"link", link}, statements)
+			if errors.Is(err, ErrCapacity) {
+				continue // it is stopped, and its statement follows
+			}
+			if err != nil {
 				return nil, err
 			}
-			var active []string
-			if statements, active, err = s.revokeLinkIn(ctx, tx, key, space, link, statements); err != nil {
-				return nil, err
-			}
-			for _, page := range active {
-				if !slices.Contains(rotations, page) {
-					rotations = append(rotations, page)
-				}
-			}
+			statements = signed
 		}
 	}
-	if len(rotations) > 256 {
-		return nil, ErrCapacity
-	}
-	if len(rotations) > 0 {
-		if statements, wrapLists, err = s.rotateIn(ctx, tx, key, rotations, rotate, statements, wrapLists); err != nil {
+	if mode == "public" || narrowing {
+		if statements, wrapLists, err = s.rotateIn(ctx, tx, key, []string{a.Page}, rotate, statements, wrapLists); err != nil {
 			return nil, err
 		}
 	}
@@ -553,24 +544,48 @@ func (s *Store) ChangeShare(ctx context.Context, key *Keyring, base *PageSnapsho
 	return outcome, tx.Commit()
 }
 
-// pageLinks lists the live links that read a page, in ID order.
-func pageLinks(ctx context.Context, tx *sql.Tx, space *colabmodel.Authority, page string) ([]string, error) {
-	rows, err := tx.QueryContext(ctx, "SELECT id FROM recipients WHERE kind='link' ORDER BY id")
+// endPageLinks ends every live link that reads the page.
+func (s *Store) endPageLinks(ctx context.Context, key *Keyring, base *PageSnapshot) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	page := base.Authority.Page
+	current, err := snapshot(ctx, tx, key, page)
+	if err != nil {
+		return err
+	}
+	if !current.same(base) {
+		return nil // the change itself says why it is refused, or repeats its receipt
+	}
+	links, err := unsignedPageLinks(ctx, tx, key, page)
+	if err != nil {
+		return err
+	}
+	for _, link := range links {
+		if err = endLink(ctx, tx, link); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// unsignedPageLinks lists the links that read a page as the signed log has
+// them, in ID order, also those that have ended here already.
+func unsignedPageLinks(ctx context.Context, tx *sql.Tx, key *Keyring, page string) ([]string, error) {
+	space, err := signedLog(ctx, tx, key)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		if grant, ok := space.Principal("link", id); ok && !grant.Revoked && slices.Contains(grant.Pages, page) {
-			out = append(out, id)
-		}
+	ids, err := catalogNames(ctx, tx, "SELECT id FROM recipients WHERE kind='link' ORDER BY id")
+	if err != nil {
+		return nil, err
 	}
-	return out, rows.Err()
+	return slices.DeleteFunc(ids, func(id string) bool {
+		grant, ok := space.Principal("link", id)
+		return !ok || grant.Revoked || !slices.Contains(grant.Pages, page)
+	}), nil
 }
 
 func recordedTransition(ctx context.Context, tx *sql.Tx, operation string, digest [32]byte) ([]byte, error) {

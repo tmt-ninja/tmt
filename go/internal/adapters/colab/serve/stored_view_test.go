@@ -47,6 +47,8 @@ func TestARevokedDeviceGetsNothingFromAStoredCopy(t *testing.T) {
 		t.Fatal("no warm copies")
 	}
 	f.request(t, "POST", "/.tmt/remote/device-events", wire(t, object{"type": "device.revoked", "deviceId": id(4), "grantRevision": 2}), http.Header{"Tmt-Device-Event": {"1"}}, 200)
+	_, err = f.owner.FreshKey(t.Context(), live)
+	must(t, err)
 	if bytes.Equal(stored(live), before[live]) {
 		t.Error("the copy outlived its epoch")
 	}

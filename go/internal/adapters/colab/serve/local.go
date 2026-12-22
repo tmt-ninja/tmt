@@ -49,6 +49,15 @@ func readLocal(ctx context.Context, root, exe, about string, read func(*page.Own
 		if err = settleLocal(ctx, root, exe, about); err != nil {
 			return err
 		}
+	} else if about != "" {
+		// The serve gives the page its new key before this command reads it.
+		if due, err := db.KeyDue(ctx, about); err != nil {
+			return err
+		} else if due {
+			if err = settleLocal(ctx, root, exe, about); err != nil {
+				return err
+			}
+		}
 	}
 	return read(&page.Owner{Key: key, Store: db, Decoder: dec})
 }
@@ -168,6 +177,10 @@ func ManageWithAssets(ctx context.Context, root, exe string, m Management, tree 
 		return "", nil, err
 	}
 	if code != 200 {
+		var refused struct{ Code string }
+		if json.Unmarshal(data, &refused) == nil && refused.Code == "STOPPED" {
+			return "", nil, colabstore.ErrUnsigned
+		}
 		return "", nil, colabstore.ErrDenied
 	}
 	return m.Space, data, nil
@@ -223,7 +236,11 @@ func Publish(ctx context.Context, root, exe, id string, freeze func(*page.Owner,
 	var publication *page.Publication
 	var out colabstore.Outcome
 	prepare := func(o *page.Owner) error {
-		v, e := o.Read(ctx, id)
+		read := o.Read
+		if s != nil {
+			read = o.ReadToWrite // a serve does this before it answers the caller
+		}
+		v, e := read(ctx, id)
 		if e != nil {
 			return e
 		}
@@ -357,7 +374,7 @@ func Compact(ctx context.Context, root, exe, id string) (object, error) {
 		return nil, err
 	}
 	defer s.release()
-	v, err := s.owner.Read(ctx, id)
+	v, err := s.owner.ReadToWrite(ctx, id)
 	if err != nil {
 		return nil, err
 	}

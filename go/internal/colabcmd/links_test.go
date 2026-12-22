@@ -88,8 +88,8 @@ func TestShareLinkAddResetAndRemove(t *testing.T) {
 	}
 	second, next := reader(reset)
 	a = snapshot()
-	if next == link || a.Policy.Epoch != epoch+1 {
-		t.Fatal("reset kept the link or the epoch", reset)
+	if next == link || a.Policy.Epoch != epoch {
+		t.Fatal("reset kept the link or changed the key before a write", reset)
 	}
 	if _, _, err := a.LinkReader(first, now); err == nil {
 		t.Fatal("reset link still reads")
@@ -116,10 +116,22 @@ func TestShareLinkAddResetAndRemove(t *testing.T) {
 			t.Fatal("listing lost replacement or revocation")
 		}
 	}
+	run("page", "title", id, "After the reset")
+	if a = snapshot(); a.Policy.Epoch != epoch+1 {
+		t.Fatal("the write kept the old key", a.Policy.Epoch)
+	}
+	if _, _, err := a.LinkReader(second, now); err != nil {
+		t.Fatal("replacement does not read", err)
+	}
 	removed := run("share", "link", "remove", id, next, "--yes")
 	if removed["readerPath"] != nil || removed["linkId"] != next {
 		t.Fatal(removed)
 	}
+	a = snapshot()
+	if _, _, err := a.LinkReader(second, now); err == nil {
+		t.Fatal("a removed link was admitted")
+	}
+	run("page", "title", id, "After the removal")
 	a = snapshot()
 	if _, _, err := a.LinkReader(second, now); err == nil || a.Policy.Epoch != epoch+2 {
 		t.Fatal("removed link still reads", err)

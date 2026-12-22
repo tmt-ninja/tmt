@@ -296,14 +296,15 @@ func (s *Server) unwritten(id string) bool {
 const settlePath = local + "page-settle"
 
 // settleLocal has the newest text of every page written back before a command
-// reads space.db beside the serve that has it. page, if any, also waits for
+// reads space.db beside the serve that has it. about, if any, is the page that
+// the command is about to write: it gets its new key first if one is due, and also waits for
 // what the command is about to write.
-func settleLocal(ctx context.Context, root, exe, page string) error {
-	raw, err := json.Marshal(object{"version": 1, "page": page})
+func settleLocal(ctx context.Context, root, exe, about string) error {
+	raw, err := json.Marshal(object{"version": 1, "page": about})
 	if err != nil {
 		return err
 	}
-	code, _, err := Post(ctx, root, settlePath, raw)
+	code, reply, err := Post(ctx, root, settlePath, raw)
 	if errors.Is(err, ErrNotServing) {
 		// A serve ended without writing back. Opening the space as its owner does.
 		s, err := openOwner(ctx, root, exe, false)
@@ -316,6 +317,10 @@ func settleLocal(ctx context.Context, root, exe, page string) error {
 		return s.release()
 	}
 	if err == nil && code != http.StatusOK {
+		var refused struct{ Code string }
+		if json.Unmarshal(reply, &refused) == nil && refused.Code == page.ErrKeyStuck.Error() {
+			return fmt.Errorf("%w: page %s could not be updated and takes no edits for now", page.ErrKeyStuck, about)
+		}
 		err = ErrUnavailable
 	}
 	return err
@@ -323,6 +328,12 @@ func settleLocal(ctx context.Context, root, exe, page string) error {
 
 // settle answers settleLocal.
 func (s *Server) settle(ctx context.Context, id string) error {
+	if id != "" {
+		if _, err := s.freshKey(ctx, id); err != nil {
+			log.Printf("colab: %v", err)
+			return codedError{http.StatusConflict, page.ErrKeyStuck.Error(), err}
+		}
+	}
 	if s.owner.Pages == nil {
 		return nil
 	}

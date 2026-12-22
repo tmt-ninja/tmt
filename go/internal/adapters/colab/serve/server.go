@@ -68,6 +68,7 @@ type Server struct {
 	typed       typedPages
 	switched    pageSwitch
 	rekeyDue    chan struct{}
+	endedDue    chan struct{}
 }
 
 func (s *Server) Space() string { return s.owner.Key.SpaceID() }
@@ -157,6 +158,8 @@ func BindWithLock(ctx context.Context, root, exe string, app *App, inherit bool)
 	s.holds = make(chan struct{}, 4)
 	s.objectSlots = make(chan struct{}, 2)
 	s.rekeyDue = make(chan struct{}, 1)
+	s.endedDue = make(chan struct{}, 1)
+	s.owner.Rekeyed = s.rekeyed
 	dir, err := os.Open(filepath.Join(root, "colab"))
 	if err != nil {
 		return nil, err
@@ -269,6 +272,8 @@ func (s *Server) Run(ctx context.Context, door string) error {
 	stopAgents := s.watchAgents(ctx)
 	rekeyed := s.rekeyLoop(ctx)
 	s.nudgeRekey()
+	signed := s.endedLoop(ctx)
+	s.nudgeEnded()
 	cleaned := s.idleLoop(ctx)
 	written := s.writeBackLoop(ctx)
 	err := server.Serve(listener)
@@ -294,6 +299,7 @@ func (s *Server) Run(ctx context.Context, door string) error {
 	}
 	s.hub.Unlock()
 	rekeyed()
+	signed()
 	cleaned()
 	written()
 	s.objects.Close()

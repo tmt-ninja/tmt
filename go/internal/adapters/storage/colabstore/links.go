@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 
@@ -65,24 +67,39 @@ func (s *Store) RecordedLink(ctx context.Context, key *Keyring, operation string
 	return s.RecordedTransition(ctx, operation, digest)
 }
 
+// ErrUnsigned reports a link that is stopped for good, whose signed statement
+// did not follow yet.
+var ErrUnsigned = errors.New("the link has stopped working; the list shows it later, and no new link was made")
+
 // ChangeLink adds a link, removes one, or resets one (a removal and its
-// replacement) in one owner transaction. A removal cuts the link devices'
-// streams and advances every page the link could read, so its old keys open
-// nothing new. rotate signs one page's epoch advance and commits it.
-func (s *Store) ChangeLink(ctx context.Context, key *Keyring, operation string, expected uint64, remove string, add *LinkSpec, rotate func(*PageSnapshot, CommitRotation) error) ([]byte, error) {
+// replacement). A removal is in force once its own short transaction is in;
+// the statements follow in a second one.
+// Asked again after a stop in between, it goes on from there, or answers
+// ErrConflict once the removal's statement has followed by itself: the owner
+// then adds a new link.
+func (s *Store) ChangeLink(ctx context.Context, key *Keyring, operation string, expected uint64, remove string, add *LinkSpec) ([]byte, error) {
 	digest, keys, err := linkSelection(key, operation, expected, remove, add)
 	if err != nil {
 		return nil, err
 	}
+	saved, err := s.admitLinkChange(ctx, key, operation, digest, expected, remove, add, keys)
+	if err != nil || saved != nil {
+		return saved, err
+	}
+	out, err := s.signLinkChange(ctx, key, operation, digest, expected, remove, add, keys)
+	if err != nil && remove != "" {
+		err = fmt.Errorf("%w: %w", ErrUnsigned, err)
+	}
+	return out, err
+}
+
+func (s *Store) signLinkChange(ctx context.Context, key *Keyring, operation string, digest [32]byte, expected uint64, remove string, add *LinkSpec, keys *colabmodel.LinkKeys) ([]byte, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
-	if saved, err := recordedTransition(ctx, tx, operation, digest); err != nil || saved != nil {
-		return saved, err
-	}
-	a, err := readLog(ctx, tx, key, colabmodel.SpaceScopePage)
+	a, err := signedLog(ctx, tx, key)
 	if err != nil {
 		return nil, err
 	}
@@ -91,30 +108,8 @@ func (s *Store) ChangeLink(ctx context.Context, key *Keyring, operation string, 
 	}
 	var statements []json.RawMessage
 	wrapLists := [][]json.RawMessage{}
-	if add != nil {
-		if _, exists := a.Principal("link", add.ID); exists {
-			return nil, ErrConflict
-		}
-		for _, page := range add.Pages {
-			log, err := readLog(ctx, tx, key, page)
-			if err != nil {
-				return nil, err
-			}
-			if !log.Policy.Writable() {
-				return nil, ErrDenied
-			}
-		}
-	}
 	if remove != "" {
-		grant, ok := a.Principal("link", remove)
-		if ok && add != nil && (keys.SigningPublic() == grant.Sign || keys.Recipient().PublicKey() == grant.Enc) {
-			return nil, ErrDenied
-		}
-		var active []string
-		if statements, active, err = s.revokeLinkIn(ctx, tx, key, a, remove, statements); err != nil {
-			return nil, err
-		}
-		if statements, wrapLists, err = s.rotateIn(ctx, tx, key, active, rotate, statements, wrapLists); err != nil {
+		if statements, _, err = s.signEnd(ctx, tx, key, Ended{"link", remove}, statements); err != nil {
 			return nil, err
 		}
 	}
@@ -181,69 +176,55 @@ func (s *Store) ChangeLink(ctx context.Context, key *Keyring, operation string, 
 	return outcome, tx.Commit()
 }
 
-// revokeLinkIn removes one live link: it cuts its devices' streams on the
-// pages it reaches, revokes those devices and the link, and answers the
-// writable pages it reached, which the caller rotates.
-func (s *Store) revokeLinkIn(ctx context.Context, tx *sql.Tx, key *Keyring, a *colabmodel.Authority, remove string, statements []json.RawMessage) ([]json.RawMessage, []string, error) {
+// admitLinkChange checks the whole change and then ends the link, if it removes
+// one. It returns the outcome of a change that is already done.
+func (s *Store) admitLinkChange(ctx context.Context, key *Keyring, operation string, digest [32]byte, expected uint64, remove string, add *LinkSpec, keys *colabmodel.LinkKeys) ([]byte, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	if saved, err := recordedTransition(ctx, tx, operation, digest); err != nil || saved != nil {
+		return saved, err
+	}
+	a, err := signedLog(ctx, tx, key)
+	if err != nil {
+		return nil, err
+	}
+	if a.Head.Revision != expected {
+		return nil, ErrConflict
+	}
+	if add != nil {
+		if _, exists := a.Principal("link", add.ID); exists {
+			return nil, ErrConflict
+		}
+		for _, page := range add.Pages {
+			log, err := readLog(ctx, tx, key, page)
+			if err != nil {
+				return nil, err
+			}
+			if !log.Policy.Writable() {
+				return nil, ErrDenied
+			}
+		}
+	}
+	if remove == "" {
+		return nil, nil
+	}
 	grant, ok := a.Principal("link", remove)
+	if ok && add != nil && (keys.SigningPublic() == grant.Sign || keys.Recipient().PublicKey() == grant.Enc) {
+		return nil, ErrDenied
+	}
 	if !ok {
-		return nil, nil, ErrInvalid
+		return nil, ErrInvalid
 	}
 	if grant.Revoked {
-		return nil, nil, ErrDenied
+		return nil, ErrDenied
 	}
-	devices, err := linkDevices(ctx, tx, remove)
-	if err != nil {
-		return nil, nil, err
+	if err = endLink(ctx, tx, remove); err != nil {
+		return nil, err
 	}
-	var active []string
-	cuts := []colabmodel.StatementCut{}
-	for _, page := range grant.Pages {
-		log, err := readLog(ctx, tx, key, page)
-		if err != nil {
-			return nil, nil, err
-		}
-		if !log.Policy.Writable() {
-			continue
-		}
-		active = append(active, page)
-		p, err := snapshot(ctx, tx, key, page)
-		if err != nil {
-			return nil, nil, err
-		}
-		for _, cut := range p.Cuts {
-			if !slices.Contains(devices, cut.StreamID) {
-				continue
-			}
-			if len(cuts) >= 512 {
-				return nil, nil, ErrCapacity
-			}
-			wire, err := cut.Encode()
-			if err != nil {
-				return nil, nil, err
-			}
-			cuts = append(cuts, colabmodel.StatementCut{PageID: page, Epoch: strconv.FormatUint(log.Policy.Epoch, 10), Namespace: cut.Namespace, Cut: b64(wire)})
-		}
-	}
-	body, err := json.Marshal(map[string]any{"linkId": remove, "cuts": cuts})
-	if err != nil {
-		return nil, nil, err
-	}
-	if statements, err = s.appendOwner(ctx, tx, key, a, "link.remove", body, statements); err != nil {
-		return nil, nil, err
-	}
-	for _, id := range devices {
-		if _, err = tx.ExecContext(ctx, `UPDATE devices SET record=CAST(json_set(CAST(record AS TEXT),'$.revoked',json('true')) AS BLOB) WHERE id=?`, id); err != nil {
-			return nil, nil, err
-		}
-	}
-	if _, err = tx.ExecContext(ctx, `UPDATE recipients SET record=CAST(json_set(CAST(record AS TEXT),'$.revoked',json('true')) AS BLOB) WHERE kind='link' AND id=?`, remove); err != nil {
-		return nil, nil, err
-	}
-	if _, err = tx.ExecContext(ctx, "DELETE FROM link_admissions WHERE link=?", remove); err != nil {
-		return nil, nil, err
-	}
-	return statements, active, nil
+	return nil, tx.Commit()
 }
 
 // rotateIn advances each page's epoch in the caller's transaction; rotate

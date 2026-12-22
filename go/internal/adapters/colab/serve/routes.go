@@ -75,6 +75,8 @@ func result(w http.ResponseWriter, data any, err error) {
 	switch {
 	case err == nil:
 		respond(w, 200, data)
+	case errors.Is(err, colabstore.ErrUnsigned):
+		respond(w, 409, object{"code": "STOPPED"})
 	case errors.As(err, &coded):
 		respond(w, coded.status, object{"code": coded.code})
 	case errors.Is(err, colabstore.ErrDenied):
@@ -492,7 +494,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		s.writer.Lock()
 		defer s.writer.Unlock()
-		v, err := s.owner.Read(ctx, req.Page)
+		v, err := s.owner.ReadToWrite(ctx, req.Page)
 		if err != nil {
 			result(w, nil, err)
 			return

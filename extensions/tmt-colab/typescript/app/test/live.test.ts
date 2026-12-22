@@ -1659,6 +1659,26 @@ it('last old transport completion admits one typed session replacement while res
   }
 });
 
+it('keeps the owner controls while the page catches up, and then takes the new answer', async () => {
+  const h = heldResync();
+  try {
+    await h.live.snapshot();
+    expect(h.live.canWork()).toBe(true);
+    connectionPlans.push({ ready: h.ready, constructed: h.constructed, closed: () => {} });
+    connections.at(-1)!.failed(new Error('RESYNC_REQUIRED'));
+    await h.created;
+    const next = connections.at(-1)!;
+    next.admission.ownerDevice = () => false;
+    expect(h.live.canWork()).toBe(true);
+    h.release({ source: 'verified', title: 'Page' });
+    await h.live.snapshot();
+    expect(h.live.canWork()).toBe(false);
+  } finally {
+    h.live.close();
+    h.release({ source: 'verified', title: 'Page' });
+  }
+});
+
 it('another live old transport keeps its admitted Session during a held same-session resync', async () => {
   const h = heldResync();
   let other: ReturnType<typeof heldResync> | undefined;

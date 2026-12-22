@@ -124,6 +124,9 @@ func (o *Owner) writeBack(ctx context.Context, page string) error {
 	if err != nil || newest == nil {
 		return err
 	}
+	if _, err = o.FreshKey(ctx, page); err != nil {
+		return err
+	}
 	v, err := o.readStored(ctx, page)
 	if err != nil {
 		return err

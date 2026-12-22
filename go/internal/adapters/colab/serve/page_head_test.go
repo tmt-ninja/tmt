@@ -98,7 +98,7 @@ func TestAWriteFromBeforeAChangeToThePageOrItsWriterIsRefused(t *testing.T) {
 		want   error
 	}{
 		{"its own revocation", func(t *testing.T, f *fixture) { f.revoke(t, 4) }, colabstore.ErrDenied},
-		{"another device's revocation", func(t *testing.T, f *fixture) { f.revoke(t, 5) }, colabstore.ErrStaleEpoch},
+		{"another device's revocation", func(t *testing.T, f *fixture) { f.revoke(t, 5) }, colabstore.ErrResync},
 		{"an epoch advance", func(t *testing.T, f *fixture) {
 			v, err := f.owner.Read(t.Context(), id(1))
 			must(t, err)
@@ -217,7 +217,7 @@ func TestAnUploadGoesOnAfterAnotherPageIsCreated(t *testing.T) {
 			}
 			row.change(t, f)
 			for _, method := range []extobjects.Method{extobjects.MethodPart, extobjects.MethodCommit} {
-				if _, err = check(t.Context(), method, d, base); !errors.Is(err, objectchannel.ErrDenied) {
+				if _, err = check(t.Context(), method, d, base); !errors.Is(err, objectchannel.ErrDenied) && !errors.Is(err, objectchannel.ErrStale) {
 					t.Fatal("the upload went on", method, err)
 				}
 			}

@@ -33,6 +33,8 @@ type Owner struct {
 	Key     *colabstore.Keyring
 	Decoder *colabdecoder.Owner
 	Pages   *Pages // nil while the page store is off
+	// Rekeyed hears of a page that got a new key because access to it ended.
+	Rekeyed func(page string)
 }
 type Writer struct {
 	ID   string

@@ -303,12 +303,18 @@ func (p *peer) objectAuthority(sc scope) func(context.Context, objects.Method, c
 		if err := p.admitObject(ctx, sc); err != nil {
 			return zero, err
 		}
+		reader := p.reader != ""
+		if method != objects.MethodConfig && !reader {
+			// The browser seals the file again under the new key.
+			if changed, err := s.freshKey(ctx, sc.Page); err != nil || changed {
+				return zero, errors.Join(objectchannel.ErrStale, err)
+			}
+		}
 		snap, err := s.owner.Store.Snapshot(ctx, s.owner.Key, sc.Page)
 		if err != nil {
 			return zero, err
 		}
 		a := snap.Authority
-		reader := p.reader != ""
 		if a.Policy.Epoch != epoch || !reader && (snap.Revoked[p.device.ID] || snap.Devices[p.device.ID] == nil) {
 			return zero, objectchannel.ErrDenied
 		}

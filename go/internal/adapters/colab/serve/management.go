@@ -136,6 +136,8 @@ func (s *Server) applyManagement(ctx context.Context, r colabmodel.ManagementReq
 func (s *Server) manageFailed(w http.ResponseWriter, err error) {
 	status, code := 503, "UNAVAILABLE"
 	switch {
+	case errors.Is(err, colabstore.ErrUnsigned):
+		status, code = 409, "STOPPED"
 	case errors.Is(err, errExpired):
 		status, code = 403, "EXPIRED"
 	case errors.Is(err, errTemplateChanged):

@@ -5,7 +5,6 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	"net/http"
 	"strings"
-	"time"
 	"unicode"
 )
 
@@ -31,23 +30,21 @@ func (s *Server) deviceEvent(ctx context.Context, w http.ResponseWriter, body []
 			deny(w, 400)
 			return
 		}
-		s.writer.Lock()
-		s.hub.Lock()
-		changed, err := s.owner.RevokeRemote(ctx, e.ID, e.Grant, uint64(time.Now().UnixMilli()))
-		if err == nil && changed {
-			s.refreshPeers(ctx, e.ID, "")
-			if s.owner.Pages != nil {
-				s.owner.Pages.Remove(ctx, e.ID)
-			}
-		}
-		s.hub.Unlock()
-		s.writer.Unlock()
+		// It waits for no writer: the store's own transaction is enough.
+		changed, err := s.owner.RevokeRemote(ctx, e.ID, e.Grant)
 		if err != nil {
 			deny(w, 503)
 			return
 		}
 		if changed {
-			s.nudgeRekey()
+			ctx := context.WithoutCancel(ctx)
+			s.hub.Lock()
+			s.refreshPeers(ctx, e.ID, "")
+			if s.owner.Pages != nil {
+				s.owner.Pages.Remove(ctx, e.ID)
+			}
+			s.hub.Unlock()
+			s.nudgeEnded()
 		}
 	default:
 		deny(w, 400)

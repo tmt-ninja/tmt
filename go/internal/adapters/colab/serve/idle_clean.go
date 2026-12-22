@@ -158,6 +158,13 @@ func (s *Server) cleanIdle(ctx context.Context, id string, now time.Time, idle t
 }
 
 func (s *Server) compactIdle(ctx context.Context, o *page.Owner, v *page.View, id string, now time.Time) error {
+	if changed, err := s.freshKey(ctx, id); err != nil {
+		return err
+	} else if changed {
+		if v, err = o.Read(ctx, id); err != nil {
+			return err
+		}
+	}
 	purge, err := o.PreparePurge(ctx, v, s.local, colabmodel.NewGeneratedID(), uint64(now.UnixMilli()))
 	if err != nil {
 		return err

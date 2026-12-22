@@ -142,7 +142,7 @@ func (s *Server) repairPage(ctx context.Context, id, revision string, digestWant
 	s.writer.Lock()
 	defer s.writer.Unlock()
 	defer s.pause(id)()
-	v, err := s.owner.Read(ctx, id)
+	v, err := s.owner.ReadToWrite(ctx, id)
 	if err != nil {
 		return err
 	}

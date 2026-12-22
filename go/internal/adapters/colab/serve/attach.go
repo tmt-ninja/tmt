@@ -161,6 +161,10 @@ func (s *Server) attachmentView(ctx context.Context, id string) (*page.View, err
 }
 
 func (n nativePage) Capture(ctx context.Context, id string) (objectchannel.Cut, error) {
+	// What is sealed with this cut is stored under the page's key.
+	if _, err := n.s.freshKey(ctx, id); err != nil {
+		return objectchannel.Cut{}, err
+	}
 	v, err := n.s.attachmentView(ctx, id)
 	if err != nil {
 		return objectchannel.Cut{}, err
@@ -246,7 +250,7 @@ func (n nativePage) commit(ctx context.Context, id string, prepare func(*page.Vi
 	s.writer.Lock()
 	defer s.writer.Unlock()
 	defer s.pause(id)()
-	v, err := s.owner.Read(ctx, id)
+	v, err := s.owner.ReadToWrite(ctx, id)
 	if err != nil {
 		return err
 	}

@@ -28,14 +28,7 @@ func (o *Owner) Transition(ctx context.Context, v *View, operation, action strin
 			return nil, ErrInvalid
 		}
 		now := uint64(time.Now().UnixMilli())
-		return o.Store.ChangeShare(ctx, o.Key, v.snapshot, operation, str(body["mode"]), func(p *colabstore.PageSnapshot, commit colabstore.CommitRotation) error {
-			v, err := o.foldSnapshot(ctx, p)
-			if err != nil {
-				return err
-			}
-			_, err = o.rotate(ctx, v, now, commit)
-			return err
-		})
+		return o.Store.ChangeShare(ctx, o.Key, v.snapshot, operation, str(body["mode"]), o.rotation(ctx, now, true))
 	}
 	switch action {
 	case "page.archive", "page.unarchive", "page.delete", "page.history", "retention.set":
@@ -63,36 +56,62 @@ func (o *Owner) Transition(ctx context.Context, v *View, operation, action strin
 }
 
 func (o *Owner) AdvanceEpoch(ctx context.Context, v *View, operation string, now uint64) ([]byte, error) {
-	return o.rotate(ctx, v, now, func(statement *colabmodel.StatementEnvelope, change *colabstore.EpochChange) ([]byte, error) {
+	return o.rotate(ctx, v, now, true, func(statement *colabmodel.StatementEnvelope, change *colabstore.EpochChange) ([]byte, error) {
 		return o.Store.Transition(ctx, o.Key, v.snapshot, statement, change, operation, nil)
 	})
 }
 
-func (o *Owner) RevokeRemote(ctx context.Context, id string, grant, now uint64) (bool, error) {
-	return o.Store.RevokeRemote(ctx, o.Key, id, grant, func(p *colabstore.PageSnapshot, commit colabstore.CommitRotation) error {
+// RevokeRemote ends a device's access; see colabstore.
+func (o *Owner) RevokeRemote(ctx context.Context, id string, grant uint64) (bool, error) {
+	return o.Store.RevokeRemote(ctx, id, grant)
+}
+
+// ErrKeyStuck reports a page that cannot get the new key it needs, and so takes
+// no edits. Reading it goes on, and the next edit tries again.
+var ErrKeyStuck = errors.New("COLAB_PAGE_READ_ONLY")
+
+// FreshKey gives a page the new key it needs before anything is written to it,
+// and reports whether it did. Every writer calls it before it reads the page.
+func (o *Owner) FreshKey(ctx context.Context, page string) (bool, error) {
+	changed, err := o.Store.ChangeDueKey(ctx, o.Key, page, o.rotation(ctx, uint64(time.Now().UnixMilli()), false))
+	if err != nil {
+		return false, fmt.Errorf("%w: page %s could not be updated and takes no edits for now: %w", ErrKeyStuck, page, err)
+	}
+	if changed && o.Rekeyed != nil {
+		o.Rekeyed(page)
+	}
+	return changed, nil
+}
+
+// ReadToWrite is Read for a caller that is about to write the page.
+func (o *Owner) ReadToWrite(ctx context.Context, page string) (*View, error) {
+	if _, err := o.FreshKey(ctx, page); err != nil {
+		return nil, err
+	}
+	return o.Read(ctx, page)
+}
+
+// rotation changes one page's key inside the store's transaction.
+func (o *Owner) rotation(ctx context.Context, now uint64, crowded bool) func(*colabstore.PageSnapshot, colabstore.CommitRotation) error {
+	return func(p *colabstore.PageSnapshot, commit colabstore.CommitRotation) error {
 		v, err := o.foldSnapshot(ctx, p)
 		if err != nil {
 			return err
 		}
-		_, err = o.rotate(ctx, v, now, commit)
+		_, err = o.rotate(ctx, v, now, crowded, commit)
 		return err
-	})
+	}
 }
 
-// ChangeLink adds, removes or resets a link principal. A removal advances
-// every page the link could read under the same owner transaction.
-func (o *Owner) ChangeLink(ctx context.Context, operation string, expected uint64, remove string, add *colabstore.LinkSpec, now uint64) ([]byte, error) {
-	return o.Store.ChangeLink(ctx, o.Key, operation, expected, remove, add, func(p *colabstore.PageSnapshot, commit colabstore.CommitRotation) error {
-		v, err := o.foldSnapshot(ctx, p)
-		if err != nil {
-			return err
-		}
-		_, err = o.rotate(ctx, v, now, commit)
-		return err
-	})
+// ChangeLink adds, removes or resets a link principal.
+func (o *Owner) ChangeLink(ctx context.Context, operation string, expected uint64, remove string, add *colabstore.LinkSpec) ([]byte, error) {
+	return o.Store.ChangeLink(ctx, o.Key, operation, expected, remove, add)
 }
 
-func (o *Owner) rotate(ctx context.Context, v *View, now uint64, commit colabstore.CommitRotation) ([]byte, error) {
+// rotate prepares a page's next epoch. crowded also drops the oldest deleted
+// blocks of a crowded page before their time is up, for a change that the owner
+// asked for; one that follows from ending access shortens nobody's time.
+func (o *Owner) rotate(ctx context.Context, v *View, now uint64, crowded bool, commit colabstore.CommitRotation) ([]byte, error) {
 	p := v.snapshot
 	a := p.Authority
 	if !a.Policy.Writable() || p.Frozen || now > colabmodel.MaxTimestamp {
@@ -100,7 +119,7 @@ func (o *Owner) rotate(ctx context.Context, v *View, now uint64, commit colabsto
 	}
 	content := maps.Clone(v.Content)
 	if blocks := object(content["blocks"]); blocks != nil {
-		content["blocks"] = colabschema.PurgeBlocks(blocks, now, true)
+		content["blocks"] = colabschema.PurgeBlocks(blocks, now, crowded)
 	}
 	update, err := o.Decoder.Baseline(content, stopped(ctx))
 	if err != nil {

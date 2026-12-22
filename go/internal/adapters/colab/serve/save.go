@@ -11,6 +11,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"log"
 	"sort"
 	"strings"
 	"sync"
@@ -255,6 +256,13 @@ func (p *peer) prepareEdit(ctx context.Context, f frame, edit colabdecoder.Conte
 	epoch, _ := colabmodel.Decimal(f.Epoch, false)
 	if err := s.owner.Store.AdmitDevice(ctx, s.owner.Key, p.device, f.Page, epoch); err != nil {
 		return nil, err
+	}
+	// The tab opens the page again under the new key and sends its edit again.
+	if changed, err := s.owner.FreshKey(ctx, f.Page); err != nil {
+		log.Printf("colab: %v", err)
+		return reject("COLAB_UNAVAILABLE")
+	} else if changed {
+		return nil, colabstore.ErrStaleEpoch
 	}
 	old, err := s.owner.Store.Recorded(ctx, f.Space, f.Page, f.Epoch, s.local.ID, f.Operation)
 	if err != nil {
