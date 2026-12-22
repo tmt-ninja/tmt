@@ -952,6 +952,16 @@ in room and rule ID order. They use only the remaining context bytes and
 never wake a seat. Storage failure leaves the normal context intact.
 A later startup cannot reuse a previous compact transition.
 
+Recording a reminder is the last step before the hook publishes its context.
+It runs inside the remaining hook budget for at most 50 ms, a wait for another
+storage writer included. When it cannot finish, the store cannot be opened or
+the context is discarded, nothing is recorded: the hook succeeds without the
+line and the next compact start of the session gives it. A key that an earlier
+compact start recorded stays consumed. Core writes the step and error of each
+omission to `compaction-reminders.log` in the data directory, which starts
+over past 64 KiB, and prints nothing into the session. A hook process killed
+between the record and its output loses that reminder.
+
 Core records `injected` or `no_space` once per rule revision, seat, driver,
 provider session and compaction boundary. After verification, the driver
 can use the end offset of the latest complete Claude `compact_boundary`

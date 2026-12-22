@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -127,6 +128,14 @@ func TestReminderCompactProcess(t *testing.T) {
 				if status := p.exitStatus(strings.TrimSuffix(report, ".json") + ".log"); status != "0" {
 					t.Fatal(status)
 				}
+				// Why this run omitted a reminder, for any failure below.
+				omitted := func() string {
+					data, err := os.ReadFile(filepath.Join(w.root, compactReminderLog))
+					if errors.Is(err, os.ErrNotExist) {
+						return "no omission recorded"
+					}
+					return fmt.Sprintf("omissions: %s%v", data, err)
+				}
 				var samples []float64
 				for i, r := range results {
 					text := hookContext(t, r.Stdout)
@@ -139,12 +148,12 @@ func TestReminderCompactProcess(t *testing.T) {
 					}
 					if i%2 == 0 {
 						if strings.Contains(text, line) || !strings.Contains(text, "Context was compacted.") {
-							t.Fatalf("retry %d duplicated reminder or lost notes", i)
+							t.Fatalf("retry %d duplicated reminder or lost notes: %q; %s", i, text, omitted())
 						}
 						continue
 					}
 					if len(text) > hookContextLimit || strings.Contains(text, "XXXX") || strings.Count(text, line) != 1 || strings.Index(text, "Context was compacted.") < 0 || strings.Index(text, line) < strings.Index(text, "Context was compacted.") || r.ElapsedMs == nil {
-						t.Fatalf("step %d context %q", i, text)
+						t.Fatalf("step %d context %q; %s", i, text, omitted())
 					}
 					if i > 2 {
 						samples = append(samples, *r.ElapsedMs)
