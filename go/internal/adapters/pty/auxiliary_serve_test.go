@@ -116,7 +116,7 @@ func TestAuxiliarySupervisorClosesOnReusedOwnerOrShellExit(t *testing.T) {
 			owner := auxiliaryTestOwner(t)
 			command := "exit 0"
 			if exit == "different start" {
-				owner.Member.Start = "ps-v1:Sat Jan 1 00:00:00 2000"
+				owner.Member = runtime.Incarnation{PID: owner.Member.PID, Start: "ps-v1:Sat Jan 1 00:00:00 2000"}
 				command = "read hold"
 			}
 			err := ServeAuxiliary(ctx, root, id, ptyprotocol.Size{Cols: 80, Rows: 24}, ports.ProcessSpec{

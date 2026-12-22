@@ -24,6 +24,7 @@ type Incarnation struct {
 	Start string
 	// ticks is the kernel start of a native Linux read (sys.ProcessStart.Ticks).
 	// It never leaves the process: a stored, sent or ps-read start has zero.
+	// Build a value with another Start from a new literal, not by assignment.
 	ticks uint64
 }
 
