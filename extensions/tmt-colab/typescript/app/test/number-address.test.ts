@@ -73,7 +73,9 @@ function close() {
 const address = () => location.pathname + location.search + location.hash;
 const shown = () => {
   const match = router!.state.matches.at(-1)!;
-  return match.status === 'success' ? (match.params as { pageId?: string }).pageId : undefined;
+  if (match.status !== 'success') return undefined;
+  // The page itself, not only its route: rewriting the address must not let go of it (#8638).
+  return (match.loaderData as { snapshot?: { id: string } }).snapshot?.id;
 };
 /** The address and the page it shows, once both have settled. */
 const at = (url: string, page: string) =>
