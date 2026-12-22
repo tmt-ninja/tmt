@@ -1,18 +1,22 @@
 package serve
 
 import (
-	"encoding/json"
 	"fmt"
+	"maps"
 	"strings"
 	"testing"
-	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/colab/page"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/colabdecoder"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 )
 
 // A save that arrives while the list reads many pages commits before the list
 // is done. The list still answers, and never mixes two revisions of a page.
+//
+// The save is made on the list's own goroutine, as the list lets go of the
+// write lock after its first page. So the list is in progress whatever the
+// scheduler does, and a list that kept the lock would have recorded more.
 func TestASaveDoesNotWaitForTheList(t *testing.T) {
 	f, send := startBatches(t)
 	count := 24
@@ -25,54 +29,71 @@ func TestASaveDoesNotWaitForTheList(t *testing.T) {
 	}
 	made := send(91, object{"titles": titles, "format": "html"})["entries"].([]any)
 	list := func() map[string]colabstore.CatalogPage {
-		var c colabstore.Catalog
-		must(t, json.Unmarshal(f.request(t, "GET", "/api/pages", nil, device(t, 4), 200), &c))
+		c, err := f.listed(t.Context())
+		must(t, err)
 		rows := map[string]colabstore.CatalogPage{}
 		for _, row := range c.Pages {
 			rows[row.ID] = row
 		}
 		return rows
 	}
-	kept := func() int {
+	kept := func() map[string]pageDisplay {
 		f.activity.mu.Lock()
 		defer f.activity.mu.Unlock()
-		return len(f.activity.pages)
+		return maps.Clone(f.activity.pages)
 	}
-	before := kept()
-	listed := make(chan map[string]colabstore.CatalogPage, 1)
-	go func() { listed <- list() }()
-	for kept() == before && len(listed) == 0 {
-		time.Sleep(time.Millisecond)
-	}
-	// The list reads the page that changed last first: pick one from its end.
-	saved := made[0].(object)["childPage"].(string)
-	f.writer.Lock()
-	view, err := f.owner.Read(t.Context(), saved)
-	must(t, err)
-	pub, err := f.owner.PrepareContent(t.Context(), view, f.local, id(60), colabdecoder.ContentEdit{Source: "<h1>Saved</h1>"})
-	must(t, err)
-	_, _, err = f.owner.Commit(t.Context(), pub)
-	f.writer.Unlock()
-	must(t, err)
-	select {
-	case <-listed:
-		// In a race build the list's 500 ms are over before it has read a few pages.
-		if colabdecoder.RaceScale == 1 {
-			t.Fatal("the save waited until the list was done")
+	before, me := len(kept()), goroutine()
+	var saved string
+	var read *page.View
+	save := func(r lockRank, who string) {
+		if who != me || r != writeRank || saved != "" {
+			return
 		}
-	default:
-		rows := <-listed
-		if len(rows) != count+1 {
-			t.Fatalf("the list names %d pages", len(rows))
+		done := kept()
+		if len(done) == before {
+			return // it has not recorded a page yet
 		}
-		for key, row := range rows {
-			if row.Title == "" && len(row.Summary) > 0 || row.Revision == "" {
-				t.Errorf("%s: %+v", key, row)
+		if n := len(done) - before; n != 1 {
+			t.Fatalf("the save waited while the list recorded %d pages", n)
+		}
+		for _, entry := range made {
+			key := entry.(object)["childPage"].(string)
+			if _, ok := done[key]; !ok {
+				saved = key
+				break
 			}
 		}
-		if row := rows[saved]; row.Revision == view.Revision && strings.Contains(string(row.Summary), "Saved") {
-			t.Errorf("the row from before the save shows the saved text: %s", row.Summary)
+		f.writer.Lock()
+		defer f.writer.Unlock()
+		var err error
+		read, err = f.owner.Read(t.Context(), saved)
+		must(t, err)
+		pub, err := f.owner.PrepareContent(t.Context(), read, f.local, id(60), colabdecoder.ContentEdit{Source: "<h1>Saved</h1>"})
+		must(t, err)
+		_, _, err = f.owner.Commit(t.Context(), pub)
+		must(t, err)
+	}
+	lockReleased.Store(&save)
+	defer lockReleased.Store(nil)
+	var rows map[string]colabstore.CatalogPage
+	// A slow machine can use up a list's 500 ms before its first page.
+	for try := 0; saved == "" && try < 200; try++ {
+		rows = list()
+	}
+	lockReleased.Store(nil)
+	if saved == "" {
+		t.Fatal("no list recorded a page")
+	}
+	if len(rows) != count+1 {
+		t.Fatalf("the list names %d pages", len(rows))
+	}
+	for key, row := range rows {
+		if row.Title == "" && len(row.Summary) > 0 || row.Revision == "" {
+			t.Errorf("%s: %+v", key, row)
 		}
+	}
+	if row := rows[saved]; row.Revision == read.Revision && strings.Contains(string(row.Summary), "Saved") {
+		t.Errorf("the row from before the save shows the saved text: %s", row.Summary)
 	}
 	// What was left out is filled in by the next lists.
 	for range 200 {
