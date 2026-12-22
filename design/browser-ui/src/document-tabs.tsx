@@ -202,6 +202,25 @@ export function BrowserDocumentTabs({
       .find((tab) => tab.dataset.documentTab === id)
       ?.focus();
   };
+  // Closing a row takes its focused button away: the row that takes its place gets the focus, or
+  // what is left of the strip when the list went with it (#8746).
+  const closed = useRef<{ id: string; at: number } | undefined>(undefined);
+  useLayoutEffect(() => {
+    const gone = closed.current;
+    if (!gone || tabs.some((tab) => tab.id === gone.id)) return;
+    closed.current = undefined;
+    const owner = strip.current!.ownerDocument;
+    if (owner.activeElement && owner.activeElement !== owner.body) return;
+    const rows = panel.current?.querySelectorAll<HTMLElement>('[data-document-row]');
+    const row = rows?.[Math.min(gone.at, rows.length - 1)];
+    if (row) row.querySelector<HTMLElement>(':scope > button:last-of-type')!.focus();
+    else if (trigger.current) trigger.current.focus();
+    else focus(tabbable);
+  });
+  const closeRow = (id: string, at: number) => {
+    closed.current = { id, at };
+    onClose(id);
+  };
   const keydown = (event: KeyboardEvent<HTMLDivElement>) => {
     const at = shown.findIndex((tab) => tab.id === tabbable);
     if (at < 0) return;
@@ -225,8 +244,8 @@ export function BrowserDocumentTabs({
       {words.closeOthers}
     </button>
   );
-  const row = (tab: BrowserDocumentTab) => (
-    <li key={tab.id} aria-current={tab.id === current ? 'page' : undefined}>
+  const row = (tab: BrowserDocumentTab, at: number) => (
+    <li key={tab.id} data-document-row="" aria-current={tab.id === current ? 'page' : undefined}>
       <button
         type="button"
         onClick={() => {
@@ -245,7 +264,7 @@ export function BrowserDocumentTabs({
           type="button"
           className={c.tabClose}
           aria-label={words.close(tab.title)}
-          onClick={() => onClose(tab.id)}
+          onClick={() => closeRow(tab.id, at)}
         >
           <X aria-hidden="true" />
         </button>

@@ -256,6 +256,26 @@ test('the keyboard stays on the strip when it changes the page (#8723)', async (
   await expect(tab(page, 'Core decisions')).toBeFocused();
 });
 
+test('closing a page in the phone sheet keeps the focus in the sheet (#8746)', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mount(page, at(gui, `-,${chat},${core},${release}`));
+  await expect(body(page, 'GUI squad board')).toBeVisible();
+  await page.getByRole('button', { name: '4 tabs' }).click();
+  const sheet = page.getByRole('dialog');
+  const close = (name: string) => sheet.getByRole('button', { name: `Close ${name}` });
+  // The row that takes its place, then the one before it at the end of the list.
+  await close('Core decisions').press('Enter');
+  await expect(sheet).toHaveAccessibleName('3 tabs');
+  await expect(close('Release plan')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(sheet).toHaveAccessibleName('2 tabs');
+  await expect(close('Chat panel follow-ups')).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(
+    sheet.getByRole('button', { name: 'Chat panel follow-ups', exact: true }),
+  ).toBeFocused();
+});
+
 test('a page that cannot open keeps the other tabs in reach (#8723)', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/');
