@@ -368,6 +368,19 @@ flow for all members; [usage-v1.md](usage-v1.md) owns it. It keeps no Digest sta
 coverage, and when a point is no data rather than a measured zero is stated once in
 [usage-v1.md](usage-v1.md#document).
 
+`--explain-price` reports, per model in `usage.models[]`, the exact price-table lookup
+that priced that model at the report's `observedAtMs`:
+`{pricingVersion, modelId, effectiveFrom, source, asOf, reason}`.
+The explanation comes from the same `table.rate` lookup that produced the quote, never a
+second lookup. A priced row sets `reason` to null; `no_price` leaves the row fields null
+(including an unknown model or a dated-only model before its `effectiveFrom`, never zero
+or another row's rate); `class_price_missing` keeps the matched row fields and records
+`reason: "class_price_missing"`. Alone, `--explain-price` prints text (one header line
+naming the pricing table version and origin, then one line per model, or
+`No models attributed.` when none exists). With `--json`, it adds `priceExplanation` to
+each `usage.models[]` row. It cannot be combined with `--csv`. Without `--explain-price`,
+both `--json` and `--csv` output are unchanged.
+
 ## Labels
 
 Each label is `{text, colorClass, action}`. Text is plain display text (no markup,

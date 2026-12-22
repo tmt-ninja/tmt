@@ -137,7 +137,7 @@ func commandHelp() map[route]clistyle.HelpSpec {
 		},
 		reportRoute: {
 			Program: "tmt digest usage report",
-			Usage:   "[OPTIONS] <--json|--csv <TABLE>>",
+			Usage:   "[OPTIONS] <--json|--csv <TABLE>|--explain-price>",
 			Summary: "Report token usage, account limits and message flow for all members",
 			Options: []clistyle.HelpOption{
 				{Short: 'h', Long: "help", Description: "Print help"},
@@ -145,12 +145,13 @@ func commandHelp() map[route]clistyle.HelpSpec {
 				{Long: "from", Value: "<RFC3339>", Description: "Report from this instant (at most 32 days ago) to now, with spend per provider"},
 				{Long: "json", Value: "", Description: "Output one JSON document"},
 				{Long: "csv", Value: "<TABLE>", Description: "Output one CSV table: usage, credits or exchange [possible values: usage, credits, exchange]"},
+				{Long: "explain-price", Value: "", Description: "Show the price row used (modelId, effectiveFrom, source, asOf, pricingVersion) or missing reason per model (text alone, or additive with --json)"},
 			},
-			Details: "Windows end at the last completed 5-minute boundary (window.toMs). Missing evidence is reported as unavailable, never as zero; Claude account limits are unavailable because Core has no source for them. CSV rows equal the JSON rows; a text cell starting with =, +, -, @, tab or carriage return gets a leading ' so a spreadsheet never reads it as a formula.",
+			Details: "Windows end at the last completed 5-minute boundary (window.toMs). Missing evidence is reported as unavailable, never as zero; Claude account limits are unavailable because Core has no source for them. CSV rows equal the JSON rows; a text cell starting with =, +, -, @, tab or carriage return gets a leading ' so a spreadsheet never reads it as a formula. --explain-price explains the exact lookup used to price each model; without it, output is unchanged.",
 			Examples: []clistyle.Example{
 				{Command: "tmt digest usage report --json", Note: "Read the last 24 hours as one JSON document"},
 				{Command: "tmt digest usage report --since 7d --csv usage", Note: "Export the week's token usage per member and model as CSV"},
-				{Command: "tmt digest usage report --from 2026-12-01T00:00:00+08:00 --json", Note: "Read spend per provider since the start of a billing period"},
+				{Command: "tmt digest usage report --explain-price", Note: "Show which price row or missing reason applied to each model"},
 			},
 		},
 	}

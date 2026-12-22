@@ -83,6 +83,9 @@ func TestDigestExecutableOffline(t *testing.T) {
 			if route == rulesRoute && !strings.Contains(got.stdout, "tmt digest rules try report --team core --seat worker --json") {
 				t.Fatalf("missing timer simulation example in %q", got.stdout)
 			}
+			if route == reportRoute && !strings.Contains(got.stdout, "--explain-price") {
+				t.Fatalf("missing --explain-price in usage report help: %q", got.stdout)
+			}
 		})
 	}
 	for _, args := range [][]string{
@@ -91,6 +94,7 @@ func TestDigestExecutableOffline(t *testing.T) {
 		{"status", "--window", "lifetime", "--max-buckets", "1", "--json"},
 		{"decisions", "--recompute", "20m", "--json"},
 		{"usage", "report", "--json", "--csv", "usage"},
+		{"usage", "report", "--explain-price", "--csv", "usage"},
 	} {
 		if got := run(args...); got.code != 2 || got.stdout != "" || !strings.Contains(got.stderr, "error:") {
 			t.Fatalf("invalid arguments %q = %+v", args, got)

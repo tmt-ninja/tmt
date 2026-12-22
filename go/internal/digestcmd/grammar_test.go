@@ -36,6 +36,9 @@ func TestGrammarAdmitsDigestCommandsBeforeCoreDiscovery(t *testing.T) {
 		{[]string{"rules", "list", "--team", "core", "--json"}, rulesRoute},
 		{[]string{"rules", "set", "ci", "--team", "core", "--mode", "observe", "--if-revision", "0", "--reason", "test", "--json"}, rulesRoute},
 		{[]string{"usage", "report", "--since", "1h", "--json"}, reportRoute},
+		{[]string{"usage", "report", "--explain-price"}, reportRoute},
+		{[]string{"usage", "report", "--explain-price", "--json"}, reportRoute},
+		{[]string{"usage", "report", "--since", "7d", "--explain-price"}, reportRoute},
 		{[]string{"worker", "5m"}, memberRoute},
 		{[]string{"global", "on"}, globalRoute},
 		{[]string{"status", "--json"}, statusRoute},
@@ -54,6 +57,8 @@ func TestGrammarAdmitsDigestCommandsBeforeCoreDiscovery(t *testing.T) {
 		{"tick", "--component-lease", "token"}, {"status"},
 		{"status", "--window", "lifetime", "--max-buckets", "1", "--json"},
 		{"decisions", "--recompute", "20m", "--json"}, {"usage", "report", "--json", "--csv", "usage"},
+		{"usage", "report", "--explain-price", "--csv", "usage"},
+		{"usage", "report", "--explain-price=true"},
 	} {
 		if _, err := parse(args); err == nil {
 			t.Errorf("parse(%q) admitted invalid arguments", args)

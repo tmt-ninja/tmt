@@ -56,6 +56,135 @@ func TestDigestUsageExecutable(t *testing.T) {
 	}
 }
 
+func TestDigestUsageExplainPriceExecutable(t *testing.T) {
+	binary := digestExecutable(t)
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const member = "10000000-0000-4000-8000-000000000001"
+	roster := mustFixtureJSON(t, map[string]any{"identities": []UsageLabel{{ID: member, Name: strPtr("worker")}}})
+	dataRoot := []byte("{\"dataRoot\":" + strconv.Quote(root) + "}")
+	nowMs := uint64(time.Now().UnixMilli())
+	fromMs := nowMs - 86_400_000
+	totals := mustFixtureJSON(t, map[string]any{
+		"identities": []map[string]any{{
+			"id":    member,
+			"found": true,
+			"windows": []map[string]any{{
+				"availableFromMs": fromMs,
+				"windowMs":        86_400_000,
+				"fromMs":          fromMs,
+				"toMs":            nowMs,
+				"buckets": []map[string]any{{
+					"inputTokens":       2_000_000,
+					"outputTokens":      2_000_000,
+					"cachedInputTokens": 0,
+					"coveredMs":         86_400_000,
+					"fromMs":            fromMs,
+					"toMs":              nowMs,
+					"complete":          true,
+					"byModel": []map[string]any{
+						{"modelId": "gemini-4-argon", "inputTokens": 1_000_000, "outputTokens": 1_000_000, "cachedInputTokens": 0, "cacheWriteTokens": 0},
+						{"modelId": "unknown-model", "inputTokens": 1_000_000, "outputTokens": 1_000_000, "cachedInputTokens": 0, "cacheWriteTokens": 0},
+					},
+				}},
+			}},
+		}},
+	})
+	series := mustFixtureJSON(t, map[string]any{
+		"identities": []map[string]any{{
+			"id":    member,
+			"found": true,
+			"windows": []map[string]any{{
+				"availableFromMs": fromMs,
+				"windowMs":        86_400_000,
+				"fromMs":          fromMs,
+				"toMs":            nowMs,
+				"buckets":         []map[string]any{},
+			}},
+		}},
+	})
+	flow := mustFixtureJSON(t, map[string]any{
+		"sinceMs":      fromMs,
+		"observedAtMs": nowMs,
+		"rows":         []map[string]any{},
+	})
+	for name, body := range map[string][]byte{"roster": roster, "storage": dataRoot, "totals": totals, "series": series, "flow": flow} {
+		if err := os.WriteFile(filepath.Join(root, name), body, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	script := `#!/bin/sh
+case "$*" in
+  'identity ls --json') /bin/cat "$HOME/roster";;
+  'x flow --since 24h --bucket 24h --json') /bin/cat "$HOME/flow";;
+  api)
+    read -r request || :
+    case "$request" in
+      *'"operation":"storage.root"'*) /bin/cat "$HOME/storage";;
+      *'"operation":"consumption.limits"'*) printf '%s\n' '{"accounts":[]}';;
+      *'"operation":"consumption.history"'*'"maxBuckets":1'*) /bin/cat "$HOME/totals";;
+      *'"operation":"consumption.history"'*'"maxBuckets":24'*) /bin/cat "$HOME/series";;
+      *) exit 9;;
+    esac;;
+  *) exit 9;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(root, "core"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	env := []string{"HOME=" + root, "TMT_HOME=" + filepath.Join(root, "native"), "TMT_GO_HOME=" + filepath.Join(root, "go"),
+		"TMT_EXECUTABLE=" + filepath.Join(root, "core"), "TMT_DIGEST_PRICING_URL=off", "NO_COLOR=1", "LC_ALL=C"}
+
+	plain := runDigestExecutable(t, root, env, binary, "usage", "report", "--json")
+	if plain.code != 0 || plain.stderr != "" || strings.Contains(plain.stdout, "priceExplanation") {
+		t.Fatalf("plain json = %+v", plain)
+	}
+	text := runDigestExecutable(t, root, env, binary, "usage", "report", "--explain-price")
+	if text.code != 0 || text.stderr != "" {
+		t.Fatalf("explain-price text = %+v", text)
+	}
+	for _, want := range []string{
+		"Pricing table version: 2026-12-18 (built-in)",
+		"gemini-4-argon: modelId=gemini-4-argon effectiveFrom=2026-12-01 source=https://ai.google.dev/gemini-api/docs/pricing asOf=2026-11-27 version=2026-12-18",
+		"unknown-model: missing=no_price version=2026-12-18",
+	} {
+		if !strings.Contains(text.stdout, want) {
+			t.Fatalf("explain-price text missing %q:\n%s", want, text.stdout)
+		}
+	}
+	explained := runDigestExecutable(t, root, env, binary, "usage", "report", "--explain-price", "--json")
+	if explained.code != 0 || explained.stderr != "" {
+		t.Fatalf("explain-price json = %+v", explained)
+	}
+	var doc struct {
+		Usage struct {
+			Models []struct {
+				ID               string         `json:"modelId"`
+				CostUnavailable  []string       `json:"costUnavailable"`
+				PriceExplanation map[string]any `json:"priceExplanation"`
+			} `json:"models"`
+		} `json:"usage"`
+	}
+	if err := json.Unmarshal([]byte(explained.stdout), &doc); err != nil || len(doc.Usage.Models) != 2 {
+		t.Fatalf("explain-price json decode = %v, %+v", err, doc)
+	}
+	argon, unknown := doc.Usage.Models[0], doc.Usage.Models[1]
+	if argon.ID != "gemini-4-argon" || argon.PriceExplanation["effectiveFrom"] != "2026-12-01" ||
+		argon.PriceExplanation["pricingVersion"] != "2026-12-18" || argon.PriceExplanation["source"] != "https://ai.google.dev/gemini-api/docs/pricing" ||
+		argon.PriceExplanation["asOf"] != "2026-11-27" || argon.PriceExplanation["reason"] != nil {
+		t.Fatalf("argon explanation = %+v", argon)
+	}
+	if unknown.ID != "unknown-model" || !reflect.DeepEqual(unknown.CostUnavailable, []string{"no_price"}) ||
+		unknown.PriceExplanation["reason"] != "no_price" || unknown.PriceExplanation["modelId"] != nil ||
+		unknown.PriceExplanation["pricingVersion"] != "2026-12-18" {
+		t.Fatalf("unknown explanation = %+v", unknown)
+	}
+}
+
+func strPtr(text string) *string { return &text }
+
 func digestFixture(t *testing.T, name string) []byte {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join("testdata", name+".json"))

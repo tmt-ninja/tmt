@@ -81,6 +81,23 @@ type Quote struct {
 	LowerBound       bool        `json:"lowerBound"`
 	LowerBoundReason *string     `json:"lowerBoundReason"`
 }
+
+// PriceExplanation identifies the table version and row used by one quote lookup,
+// or the reason pricing could not complete.
+type PriceExplanation struct {
+	PricingVersion string  `json:"pricingVersion"`
+	Model          *string `json:"modelId"`
+	EffectiveFrom  *string `json:"effectiveFrom"`
+	Source         *string `json:"source"`
+	AsOf           *string `json:"asOf"`
+	Reason         *string `json:"reason"`
+}
+
+func explainReason(reason Reason) *string {
+	text := string(reason)
+	return &text
+}
+
 type QuoteTokens struct {
 	Uncached uint64  `json:"uncachedInput"`
 	Cached   uint64  `json:"cachedInput"`
@@ -107,9 +124,20 @@ func Provider(model string) string {
 }
 
 func (table *Table) Quote(model string, at uint64, tokens Tokens) (Quote, Reason) {
+	quote, _, reason := table.QuoteWithExplanation(model, at, tokens)
+	return quote, reason
+}
+
+// QuoteWithExplanation prices tokens and returns the table row matched by that same lookup.
+func (table *Table) QuoteWithExplanation(model string, at uint64, tokens Tokens) (Quote, PriceExplanation, Reason) {
+	explanation := PriceExplanation{PricingVersion: table.version}
+	fail := func(reason Reason) (Quote, PriceExplanation, Reason) {
+		explanation.Reason = explainReason(reason)
+		return Quote{}, explanation, reason
+	}
 	for _, value := range []uint64{tokens.Input, tokens.Cached, tokens.Output, at} {
 		if !core.ValidJSSafeInteger(value) {
-			return Quote{}, Unsafe
+			return fail(Unsafe)
 		}
 	}
 	write := uint64(0)
@@ -117,12 +145,15 @@ func (table *Table) Quote(model string, at uint64, tokens Tokens) (Quote, Reason
 		write = *tokens.Write
 	}
 	if !core.ValidJSSafeInteger(write) || tokens.Write1h > write {
-		return Quote{}, Unsafe
+		return fail(Unsafe)
 	}
-	rate, effective, found := table.rate(model, at)
+	row, found := table.rate(model, at)
 	if !found {
-		return Quote{}, NoPrice
+		return fail(NoPrice)
 	}
+	modelID, source, asOf := row.Model, row.Source, row.AsOf
+	explanation.Model, explanation.EffectiveFrom, explanation.Source, explanation.AsOf = &modelID, row.EffectiveFrom, &source, &asOf
+	rate, effective := row.Rates, row.EffectiveFrom
 	var hourRate *uint64
 	var long uint64
 	if Provider(model) == "anthropic" {
@@ -130,7 +161,7 @@ func (table *Table) Quote(model string, at uint64, tokens Tokens) (Quote, Reason
 		hourRate, long = &amount, tokens.Write1h
 	}
 	if tokens.Cached > tokens.Input || write > tokens.Input-tokens.Cached {
-		return Quote{}, Unsafe
+		return fail(Unsafe)
 	}
 	uncached := tokens.Input - tokens.Cached - write
 	lower := tokens.Write == nil && uncached > 0 && (rate.Write == nil || *rate.Write != rate.Input)
@@ -143,7 +174,7 @@ func (table *Table) Quote(model string, at uint64, tokens Tokens) (Quote, Reason
 			continue
 		}
 		if item.rate == nil {
-			return Quote{}, ClassPriceMissing
+			return fail(ClassPriceMissing)
 		}
 		top, bottom := bits.Mul64(item.count, *item.rate)
 		var carry uint64
@@ -153,11 +184,11 @@ func (table *Table) Quote(model string, at uint64, tokens Tokens) (Quote, Reason
 	lo, carry := bits.Add64(lo, 500_000, 0)
 	hi += carry
 	if hi >= 1_000_000 {
-		return Quote{}, Unsafe
+		return fail(Unsafe)
 	}
 	micros, _ := bits.Div64(hi, lo, 1_000_000)
 	if !core.ValidJSSafeInteger(micros) {
-		return Quote{}, Unsafe
+		return fail(Unsafe)
 	}
 	var lowerReason *string
 	if lower {
@@ -168,10 +199,10 @@ func (table *Table) Quote(model string, at uint64, tokens Tokens) (Quote, Reason
 		micros, model, at, table.version, effective,
 		QuoteTokens{uncached, tokens.Cached, tokens.Write, long, tokens.Output},
 		QuoteRates{rate, hourRate}, lower, lowerReason,
-	}, ""
+	}, explanation, ""
 }
 
-func (table *Table) rate(model string, at uint64) (Rates, *string, bool) {
+func (table *Table) rate(model string, at uint64) (priceRow, bool) {
 	day := time.UnixMilli(int64(at)).UTC().Format(time.DateOnly)
 	var current *priceRow
 	found := false
@@ -184,12 +215,12 @@ func (table *Table) rate(model string, at uint64) (Rates, *string, bool) {
 		}
 	}
 	if current != nil {
-		return current.Rates, current.EffectiveFrom, true
+		return *current, true
 	}
 	if !found && model == unbilledModel {
-		return zeroRates(), nil, true
+		return priceRow{Model: unbilledModel, Rates: zeroRates(), Source: unbilledSource, AsOf: table.version}, true
 	}
-	return Rates{}, nil, false
+	return priceRow{}, false
 }
 
 func zeroRates() Rates {

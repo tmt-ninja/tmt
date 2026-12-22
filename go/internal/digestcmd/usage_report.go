@@ -80,7 +80,7 @@ func (document *usageDocument) warn(section string, failure *operationError) {
 	document.Warnings = append(document.Warnings, usageWarning{section, failure.Code, failure.Message})
 }
 
-func (c coreClient) usageReport(ctx context.Context, span usageSpan, csv string) ([]byte, *operationError) {
+func (c coreClient) usageReport(ctx context.Context, span usageSpan, csv string, explainPrice, asJSON bool) ([]byte, *operationError) {
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	roster, failure := c.inventory(ctx)
@@ -132,11 +132,14 @@ func (c coreClient) usageReport(ctx context.Context, span usageSpan, csv string)
 		document.Spend = c.collectUsageSpend(ctx, plan, ids, span.Through, prices.Table, spendReasons, &document)
 	}
 	document.Window, document.Pricing = history.Window, prices.Document()
-	section, lines, failure := assembleUsage(history, prices.Table, span.Now)
+	section, lines, failure := assembleUsage(history, prices.Table, span.Now, explainPrice)
 	if failure != nil {
 		return nil, failure
 	}
 	document.Usage = section
+	if explainPrice && !asJSON {
+		return formatPriceExplanations(document), nil
+	}
 	document.Credits = assembleUsageCredits(history.Seats)
 	document.Limits, document.LimitsUnavailable = assembleUsageLimits(history.Seats, accounts, lines, span.Now)
 	if csv != "" {

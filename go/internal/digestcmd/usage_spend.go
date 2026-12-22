@@ -247,7 +247,7 @@ func (t spendTally) value() SpendValue {
 
 func (t *spendTally) quote(model usageModel, table *pricing.Table, at uint64) {
 	t.models[model.ID] = true
-	quote, reason := model.quote(table, at)
+	quote, _, reason := model.quote(table, at)
 	if reason != "" {
 		t.refuse(string(reason))
 		t.unpriced = true

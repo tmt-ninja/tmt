@@ -5,7 +5,9 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/digest/pricing"
 	"github.com/tmt-ninja/tmt/go/internal/output"
@@ -92,7 +94,7 @@ func TestDigestUsageAgainstFrozenContractVectors(t *testing.T) {
 			if failure != nil {
 				t.Fatal(failure)
 			}
-			section, lines, failure := assembleUsage(history, prices.Table, vector.Observed)
+			section, lines, failure := assembleUsage(history, prices.Table, vector.Observed, false)
 			if failure != nil {
 				t.Fatal(failure)
 			}
@@ -148,5 +150,159 @@ func assertUsageJSON(t *testing.T, value any, expected []byte) {
 	}
 	for key := range actual {
 		t.Errorf("unexpected field %s", key)
+	}
+}
+
+func TestDigestUsageExplainPrice(t *testing.T) {
+	table := pricing.Parse([]byte(`{
+		"schema": "tmt-digest-pricing-v2",
+		"version": "2026-12-18",
+		"basis": "standard-list",
+		"models": [
+			{
+				"modelId": "gemini-4-argon",
+				"effectiveFrom": null,
+				"usdMicrosPerMillion": {"input": 2000000, "cachedInput": 100000, "cacheWrite": 2000000, "output": 10000000},
+				"source": "https://ai.google.dev/gemini-api/docs/pricing",
+				"asOf": "2026-11-27"
+			},
+			{
+				"modelId": "gemini-4-argon",
+				"effectiveFrom": "2026-12-01",
+				"usdMicrosPerMillion": {"input": 4000000, "cachedInput": 200000, "cacheWrite": 4000000, "output": 20000000},
+				"source": "https://ai.google.dev/gemini-api/docs/pricing",
+				"asOf": "2026-11-27"
+			},
+			{
+				"modelId": "partial-model",
+				"effectiveFrom": null,
+				"usdMicrosPerMillion": {"input": 1000000, "cachedInput": 100000, "cacheWrite": 1000000, "output": null},
+				"source": "https://example.com/partial",
+				"asOf": "2026-12-18"
+			}
+		]
+	}`))
+	if table == nil {
+		t.Fatal("failed to parse test pricing table")
+	}
+	zero := uint64(0)
+	seatAName, seatBName := "seat-a", "seat-b"
+	history := usageHistory{
+		Window: &usageWindow{From: 1, To: 2},
+		Seats: []usageSeat{
+			{
+				Label: UsageLabel{ID: "10000000-0000-4000-8000-000000000001", Name: &seatAName},
+				Models: []usageModel{
+					{ID: "gemini-4-argon", Tokens: UsageTokens{Input: 1_000_000, Output: 1_000_000}, Write: &zero},
+					{ID: "partial-model", Tokens: UsageTokens{Input: 1_000_000, Output: 0}, Write: &zero},
+					{ID: "unknown-model", Tokens: UsageTokens{Input: 500_000, Output: 500_000}, Write: &zero},
+				},
+			},
+			{
+				Label: UsageLabel{ID: "10000000-0000-4000-8000-000000000002", Name: &seatBName},
+				Models: []usageModel{
+					// Second seat supplies output tokens so partial-model fails with class_price_missing.
+					{ID: "partial-model", Tokens: UsageTokens{Input: 1_000_000, Output: 100_000}, Write: &zero},
+				},
+			},
+		},
+	}
+
+	before := uint64(time.Date(2026, 11, 30, 23, 59, 59, 0, time.UTC).UnixMilli())
+	on := uint64(time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC).UnixMilli())
+
+	// Without explainPrice, no priceExplanation field is emitted.
+	plain, _, failure := assembleUsage(history, table, before, false)
+	if failure != nil {
+		t.Fatal(failure)
+	}
+	rawPlain, err := output.Marshal(plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(rawPlain), "priceExplanation") {
+		t.Fatalf("unexpected priceExplanation without flag: %s", rawPlain)
+	}
+
+	// Before 2026-12-01, gemini-4-argon uses the null-effectiveFrom row ($12 total for 1M in + 1M out).
+	secBefore, _, failure := assembleUsage(history, table, before, true)
+	if failure != nil {
+		t.Fatal(failure)
+	}
+	byIDBefore := make(map[string]usageModelReport, len(secBefore.Models))
+	for _, m := range secBefore.Models {
+		byIDBefore[m.ID] = m
+	}
+	argonBefore := byIDBefore["gemini-4-argon"]
+	if argonBefore.Cost == nil || argonBefore.Cost.Micros != 12_000_000 || argonBefore.PriceExplanation == nil ||
+		argonBefore.PriceExplanation.EffectiveFrom != nil || argonBefore.PriceExplanation.PricingVersion != "2026-12-18" ||
+		argonBefore.PriceExplanation.Model == nil || *argonBefore.PriceExplanation.Model != "gemini-4-argon" ||
+		argonBefore.PriceExplanation.Source == nil || *argonBefore.PriceExplanation.Source != "https://ai.google.dev/gemini-api/docs/pricing" ||
+		argonBefore.PriceExplanation.AsOf == nil || *argonBefore.PriceExplanation.AsOf != "2026-11-27" ||
+		argonBefore.PriceExplanation.Reason != nil {
+		t.Fatalf("gemini-4-argon before date = %+v, exp = %+v", argonBefore, argonBefore.PriceExplanation)
+	}
+	partial := byIDBefore["partial-model"]
+	if partial.Cost != nil || !reflect.DeepEqual(partial.Unavailable, []string{"class_price_missing"}) ||
+		partial.PriceExplanation == nil || partial.PriceExplanation.Model == nil || *partial.PriceExplanation.Model != "partial-model" ||
+		partial.PriceExplanation.Reason == nil || *partial.PriceExplanation.Reason != "class_price_missing" {
+		t.Fatalf("partial-model = %+v, exp = %+v", partial, partial.PriceExplanation)
+	}
+	unknown := byIDBefore["unknown-model"]
+	if unknown.Cost != nil || !reflect.DeepEqual(unknown.Unavailable, []string{"no_price"}) ||
+		unknown.PriceExplanation == nil || unknown.PriceExplanation.Model != nil ||
+		unknown.PriceExplanation.EffectiveFrom != nil || unknown.PriceExplanation.Source != nil || unknown.PriceExplanation.AsOf != nil ||
+		unknown.PriceExplanation.PricingVersion != "2026-12-18" ||
+		unknown.PriceExplanation.Reason == nil || *unknown.PriceExplanation.Reason != "no_price" {
+		t.Fatalf("unknown-model = %+v, exp = %+v", unknown, unknown.PriceExplanation)
+	}
+
+	// On 2026-12-01, gemini-4-argon switches to the dated row ($24 total for 1M in + 1M out).
+	secOn, _, failure := assembleUsage(history, table, on, true)
+	if failure != nil {
+		t.Fatal(failure)
+	}
+	var argonOn usageModelReport
+	for _, m := range secOn.Models {
+		if m.ID == "gemini-4-argon" {
+			argonOn = m
+		}
+	}
+	if argonOn.Cost == nil || argonOn.Cost.Micros != 24_000_000 || argonOn.PriceExplanation == nil ||
+		argonOn.PriceExplanation.EffectiveFrom == nil || *argonOn.PriceExplanation.EffectiveFrom != "2026-12-01" ||
+		argonOn.PriceExplanation.PricingVersion != "2026-12-18" {
+		t.Fatalf("gemini-4-argon on date = %+v, exp = %+v", argonOn, argonOn.PriceExplanation)
+	}
+	rawArgon, err := output.Marshal(argonOn.PriceExplanation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const wantArgonJSON = `{"pricingVersion":"2026-12-18","modelId":"gemini-4-argon","effectiveFrom":"2026-12-01","source":"https://ai.google.dev/gemini-api/docs/pricing","asOf":"2026-11-27","reason":null}`
+	if string(rawArgon) != wantArgonJSON {
+		t.Fatalf("argon priceExplanation JSON = %s, want %s", rawArgon, wantArgonJSON)
+	}
+
+	doc := usageDocument{
+		Version: 1,
+		Usage:   secOn,
+		Pricing: pricing.Document{Version: "2026-12-18", Origin: "built-in"},
+	}
+	wantText := strings.Join([]string{
+		"Pricing table version: 2026-12-18 (built-in)",
+		"gemini-4-argon: modelId=gemini-4-argon effectiveFrom=2026-12-01 source=https://ai.google.dev/gemini-api/docs/pricing asOf=2026-11-27 version=2026-12-18",
+		"partial-model: missing=class_price_missing modelId=partial-model effectiveFrom=null source=https://example.com/partial asOf=2026-12-18 version=2026-12-18",
+		"unknown-model: missing=no_price version=2026-12-18",
+		"",
+	}, "\n")
+	if got := string(formatPriceExplanations(doc)); got != wantText {
+		t.Fatalf("text output =\n%s\nwant\n%s", got, wantText)
+	}
+
+	emptyText := string(formatPriceExplanations(usageDocument{
+		Version: 1,
+		Pricing: pricing.Document{Version: "2026-12-18", Origin: "built-in"},
+	}))
+	if emptyText != "Pricing table version: 2026-12-18 (built-in)\nNo models attributed.\n" {
+		t.Fatalf("empty text output = %q", emptyText)
 	}
 }

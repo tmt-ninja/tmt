@@ -3,6 +3,8 @@
 `tmt digest usage report [--since 24h|7d|30d] (--json | --csv usage|credits|exchange)`
 joins Core's public consumption, limit and exchange documents into one read for
 people and spreadsheets. `--since` defaults to `24h`; exactly one output is chosen.
+`--explain-price` (alone for text, or additive with `--json`) is defined in
+[digest-v1.md](digest-v1.md#usage-report).
 `tmt digest usage report --from <RFC3339> --json` reads from an absolute start instead
 and adds [spend per provider](#spend-from-a-start).
 It is read-only: Digest keeps no usage store, collector or scheduler for it, and it
