@@ -46,8 +46,10 @@ export function teamMenu(input: TeamMenuInput): ShellMenuItem {
   const tabAction = (id: string): Partial<ShellMenuItem> => {
     const open = input.openInTab;
     if (!open || id === currentPage) return {};
+    const onActivate = () => open(id);
     return {
-      actions: [{ label: text.teamWork.menu.openTab, icon: 'plus', onActivate: () => open(id) }],
+      openInTab: onActivate,
+      actions: [{ label: text.teamWork.menu.openTab, icon: 'external-link', onActivate }],
     };
   };
   const agentRow = (page: PageSummary, prefix: string): ShellMenuItem => ({

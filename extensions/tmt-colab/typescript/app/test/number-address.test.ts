@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from 'vite-plus/test';
+import { documentIds, tabValue } from '../src/document-search.js';
 import { hostInShell } from '../src/entry.js';
 import { createAppRouter, shellLocation } from '../src/router.js';
 import { localTransport } from '../src/transport.js';
@@ -101,6 +102,37 @@ it.each([
     await open(address(), known);
     await at(end, page);
   }
+});
+
+it.each([
+  ['a number', '/colab/p/W-116'],
+  ['a full ID', `/colab/pages/${plan}`],
+])('%s keeps its document tabs, also after a reload', async (_name, path) => {
+  const tabs = `?tabs=${plain},-,${notes}`;
+  for (const known of [true, false]) {
+    await open(path + tabs, known);
+    for (const reload of [false, true]) {
+      if (reload) await open(location.pathname + location.search, known);
+      await vi.waitFor(() =>
+        expect([decodeURIComponent(address()), shown()]).toEqual([`/colab/p/W-116${tabs}`, plan]),
+      );
+      expect(documentIds(router!.state.location.search, plan)).toEqual([plain, plan, notes]);
+      expect(reads).toEqual([plan]);
+    }
+  }
+});
+
+it('switching document tabs shows each page by its own address', async () => {
+  await open(`/colab/p/W-116?tabs=-%2C${plain}`);
+  await at(`/colab/p/W-116?tabs=-%2C${plain}`, plan);
+  await router!.navigate({
+    to: '/pages/$pageId',
+    params: { pageId: plain },
+    search: { tabs: tabValue([plan, plain], plain) },
+  });
+  await at(`/colab/pages/${plain}?tabs=${plan}%2C-`, plain);
+  history.back();
+  await at(`/colab/p/W-116?tabs=-%2C${plain}`, plan);
 });
 
 it('a known number opens without reading the catalog', async () => {

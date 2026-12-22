@@ -561,6 +561,11 @@ var shellIconNodes = {
 		["path", { d: "M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" }]
 	],
 	link: [["path", { d: "M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" }], ["path", { d: "M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" }]],
+	"external-link": [
+		["path", { d: "M15 3h6v6" }],
+		["path", { d: "M10 14 21 3" }],
+		["path", { d: "M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" }]
+	],
 	info: [
 		["circle", {
 			cx: "12",
@@ -2012,7 +2017,7 @@ function mountShell(root, view, select, layerHost) {
 		setOpen(false);
 	};
 	document.addEventListener("pointerdown", outside);
-	const link = (className, item, selected) => {
+	const link = (className, item, selected, live) => {
 		const anchor = document.createElement("a");
 		anchor.className = className;
 		anchor.href = item.href;
@@ -2021,14 +2026,21 @@ function mountShell(root, view, select, layerHost) {
 		if ("disabled" in item && item.disabled) anchor.setAttribute("aria-disabled", "true");
 		anchor.onclick = (event) => {
 			if (anchor.getAttribute("aria-disabled") === "true") return event.preventDefault();
-			if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+			if (event.button || event.shiftKey || event.altKey) return;
+			if (event.metaKey || event.ctrlKey) {
+				const row = live?.();
+				if (!row?.openInTab) return;
+				event.preventDefault();
+				row.openInTab();
+				return;
+			}
 			setOpen(false);
 			if (select?.(anchor.dataset.id, anchor.getAttribute("href"))) event.preventDefault();
 		};
 		return anchor;
 	};
-	const menuEntry = (className, item, selected, fallbackIcon) => {
-		const anchor = link(className, item, item === selected);
+	const menuEntry = (className, item, selected, live, fallbackIcon) => {
+		const anchor = link(className, item, item === selected, live);
 		if (item.note) {
 			anchor.title = item.note;
 			anchor.setAttribute("aria-description", item.note);
@@ -2151,7 +2163,7 @@ function mountShell(root, view, select, layerHost) {
 		button.setAttribute("aria-controls", children.id);
 		const childRow = (child, branch, found) => {
 			const entry = document.createElement("li");
-			const link = menuEntry("tmt-ui-module-menu-item tmt-ui-rail-sub-item", child, selected);
+			const link = menuEntry("tmt-ui-module-menu-item tmt-ui-rail-sub-item", child, selected, () => itemAt(latest.menu?.groups[index]?.items, [...branch, child.id]));
 			entry.classList.add("tmt-ui-rail-menu-row");
 			entry.dataset.menuItem = child.id;
 			entry.dataset.menuGroup = String(index);
@@ -2288,7 +2300,7 @@ function mountShell(root, view, select, layerHost) {
 			}
 			for (const item of group.items) {
 				const row = document.createElement("li");
-				const anchor = menuEntry("tmt-ui-module-menu-item tmt-ui-rail-sub-item", item, selected, group.fallbackIcon);
+				const anchor = menuEntry("tmt-ui-module-menu-item tmt-ui-rail-sub-item", item, selected, () => itemAt(latest.menu?.groups[index]?.items, [item.id]), group.fallbackIcon);
 				row.dataset.menuItem = item.id;
 				row.dataset.menuGroup = String(index);
 				anchor.dataset.railPart = "link";
@@ -2308,7 +2320,7 @@ function mountShell(root, view, select, layerHost) {
 		if (band !== "leading" && menuView.settings) {
 			const row = document.createElement("li");
 			row.className = "tmt-ui-rail-settings";
-			const anchor = menuEntry("tmt-ui-module-menu-item tmt-ui-rail-sub-item", menuView.settings, selected);
+			const anchor = menuEntry("tmt-ui-module-menu-item tmt-ui-rail-sub-item", menuView.settings, selected, () => latest.menu?.settings);
 			row.dataset.menuGroup = "settings";
 			row.append(anchor);
 			if (menuView.settings.actions?.length) interactions(() => latest.menu?.settings ? { items: [latest.menu.settings] } : void 0).decorate(row, anchor, menuView.settings);

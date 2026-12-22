@@ -105,6 +105,9 @@ export interface ShellMenuItem {
   totalLabel?: string;
   /** Decorative host-selected icon; omitted on ordinary text rows. */
   icon?: ShellIcon;
+  /** Cmd/Ctrl-click opens the row in a background tab of the host's own, and the menu stays open;
+   * without it the browser opens its own tab. */
+  openInTab?(): void;
   /** Up to two host-owned commands, shown on hover/focus without activating this link. */
   actions?: readonly ShellMenuIconAction[];
   /** A section that can open its read-only explanation; `note` names the restriction. */
@@ -921,7 +924,14 @@ export function mountShell(
   };
   document.addEventListener('pointerdown', outside);
 
-  const link = (className: string, item: ShellItem | ShellMenuItem, selected: boolean) => {
+  // `live` finds a menu row in the latest view: an update may keep the drawn row and replace its
+  // model.
+  const link = (
+    className: string,
+    item: ShellItem | ShellMenuItem,
+    selected: boolean,
+    live?: () => ShellMenuItem | undefined,
+  ) => {
     const anchor = document.createElement('a');
     anchor.className = className;
     anchor.href = item.href;
@@ -932,7 +942,14 @@ export function mountShell(
     // The element's own attributes, not this item: an update may keep the row and patch them.
     anchor.onclick = (event) => {
       if (anchor.getAttribute('aria-disabled') === 'true') return event.preventDefault();
-      if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      if (event.button || event.shiftKey || event.altKey) return;
+      if (event.metaKey || event.ctrlKey) {
+        const row = live?.();
+        if (!row?.openInTab) return;
+        event.preventDefault();
+        row.openInTab();
+        return;
+      }
       setOpen(false);
       if (select?.(anchor.dataset.id!, anchor.getAttribute('href')!)) event.preventDefault();
     };
@@ -943,9 +960,10 @@ export function mountShell(
     className: string,
     item: ShellMenuItem,
     selected: ShellMenuItem | undefined,
+    live: () => ShellMenuItem | undefined,
     fallbackIcon?: ShellIcon,
   ) => {
-    const anchor = link(className, item, item === selected);
+    const anchor = link(className, item, item === selected, live);
     if (item.note) {
       anchor.title = item.note;
       anchor.setAttribute('aria-description', item.note);
@@ -1104,7 +1122,9 @@ export function mountShell(
       found?: ReturnType<typeof kept>,
     ) => {
       const entry = document.createElement('li');
-      const link = menuEntry('tmt-ui-module-menu-item tmt-ui-rail-sub-item', child, selected);
+      const link = menuEntry('tmt-ui-module-menu-item tmt-ui-rail-sub-item', child, selected, () =>
+        itemAt(latest.menu?.groups[index]?.items, [...branch, child.id]),
+      );
       entry.classList.add('tmt-ui-rail-menu-row');
       entry.dataset.menuItem = child.id;
       entry.dataset.menuGroup = String(index);
@@ -1281,6 +1301,7 @@ export function mountShell(
           'tmt-ui-module-menu-item tmt-ui-rail-sub-item',
           item,
           selected,
+          () => itemAt(latest.menu?.groups[index]?.items, [item.id]),
           group.fallbackIcon,
         );
         row.dataset.menuItem = item.id;
@@ -1308,6 +1329,7 @@ export function mountShell(
         'tmt-ui-module-menu-item tmt-ui-rail-sub-item',
         menuView.settings,
         selected,
+        () => latest.menu?.settings,
       );
       row.dataset.menuGroup = 'settings';
       row.append(anchor);

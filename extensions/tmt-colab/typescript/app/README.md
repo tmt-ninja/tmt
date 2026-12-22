@@ -43,7 +43,7 @@ the extracted directory in each consumer. Preview verifies the file names, conte
 
 The real-binary projects share the same setup and cleanup. `test:acceptance` runs the
 full file-shardable suite. `test:stress` selects both compaction specs, large saves,
-page size, idle tabs and connection soak. Page-size creation remains in acceptance.
+page size, idle tabs, connection soak and, only with `COLAB_PERF_DIR`, tab switching. Page-size creation remains in acceptance.
 
 With binaries and Chromium provisioned, run `test:core` without filters or reporter
 overrides. Its reporter requires all ten journeys to pass once within 270 seconds
