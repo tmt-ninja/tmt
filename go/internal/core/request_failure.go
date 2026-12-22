@@ -7,9 +7,11 @@ type RequestFailure struct {
 	Code            string
 	Message         string
 	Status          int
+	Field           string
 	Reason          string
 	Stage           string
 	Suggestion      string
+	Changed         *bool
 	CurrentRevision *uint64                          // Set by the attention writer on a revision conflict.
 	Sending         *OrchEffectiveField[OrchSending] // Policy evidence for a rejected talk route.
 }

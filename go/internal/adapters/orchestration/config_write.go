@@ -3,6 +3,7 @@ package orchestration
 import (
 	"context"
 	json "encoding/json/v2"
+	"fmt"
 	"maps"
 	"reflect"
 	"slices"
@@ -86,7 +87,28 @@ func NewPlanAdd(plan core.OrchPlan) (PlanAdd, error) {
 
 func (m PlanAdd) valid() bool { return m.Kind == "plan.add" }
 
+func planConflictFailure(field, reason, message string) *core.RequestFailure {
+	changed := false
+	return &core.RequestFailure{
+		Code:    "ORCH_CONFLICT",
+		Message: message,
+		Status:  5,
+		Field:   field,
+		Reason:  reason,
+		Changed: &changed,
+	}
+}
+
 func (m PlanAdd) change(before core.OrchSnapshot, _ uint64) (ConfigMutation, core.OrchSnapshot, error) {
+	if slices.ContainsFunc(before.Plans, func(p core.OrchPlan) bool { return p.ID == m.plan.ID }) {
+		return nil, core.OrchSnapshot{}, planConflictFailure("id", "duplicate", fmt.Sprintf("Plan ID %q already exists (field \"id\": duplicate).", m.plan.ID))
+	}
+	if slices.ContainsFunc(before.Plans, func(p core.OrchPlan) bool { return p.Name == m.plan.Name }) {
+		return nil, core.OrchSnapshot{}, planConflictFailure("name", "duplicate", fmt.Sprintf("Plan name %q already exists (field \"name\": duplicate).", m.plan.Name))
+	}
+	if slices.ContainsFunc(before.Plans, func(p core.OrchPlan) bool { return p.Priority == m.plan.Priority }) {
+		return nil, core.OrchSnapshot{}, planConflictFailure("priority", "duplicate", fmt.Sprintf("Plan priority %d is already in use (field \"priority\": duplicate).", m.plan.Priority))
+	}
 	after, err := core.AddOrchPlan(before, m.plan)
 	return m, after, err
 }

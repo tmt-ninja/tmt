@@ -4,6 +4,8 @@ import (
 	"encoding/json/jsontext"
 	"strings"
 	"unicode"
+
+	"github.com/tmt-ninja/tmt/go/internal/core"
 )
 
 // DecodeConfigWrite is native orchestration/write.rs decode_orch_write for the configuration
@@ -53,7 +55,15 @@ func DecodeConfigWrite(data jsontext.Value) (ConfigMutation, *JobApplyConsent, b
 			wire.Plan != nil && !validPlanSelector(*wire.Plan) {
 			return nil, nil, false
 		}
-		plan, err := DecodeCandidate(wire.Candidate)
+		var (
+			plan core.OrchPlan
+			err  error
+		)
+		if tag.Kind == "plan.add" && apply == nil {
+			plan, err = DecodeCandidateForAdd(wire.Candidate)
+		} else {
+			plan, err = DecodeCandidate(wire.Candidate)
+		}
 		if err != nil {
 			return nil, nil, false
 		}

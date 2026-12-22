@@ -40,12 +40,14 @@ var supported = versionRange{ProtocolVersion, ProtocolVersion}
 type Fault struct {
 	Code       string             `json:"code"`
 	Message    string             `json:"message"`
+	Field      string             `json:"field,omitempty"`
 	Reason     string             `json:"reason,omitempty"`
 	Fix        string             `json:"fix,omitempty"`
 	Supported  *versionRange      `json:"supported,omitempty"`
 	Current    map[string]*string `json:"current,omitempty"`
 	Signalled  *bool              `json:"signalled,omitempty"`
 	TerminalID string             `json:"terminalId,omitempty"`
+	Changed    *bool              `json:"changed,omitempty"`
 }
 
 func (f *Fault) Error() string { return f.Message }
@@ -200,7 +202,13 @@ func unavailable() *Fault {
 func operationFault(err error) *Fault {
 	var failure *core.RequestFailure
 	if errors.As(err, &failure) {
-		return &Fault{Code: failure.Code, Message: failure.Message}
+		return &Fault{
+			Code:    failure.Code,
+			Message: failure.Message,
+			Field:   failure.Field,
+			Reason:  failure.Reason,
+			Changed: failure.Changed,
+		}
 	}
 	return unavailable()
 }

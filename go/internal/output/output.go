@@ -54,9 +54,11 @@ type Failure struct {
 	Code            string
 	Message         string
 	Status          int
+	Field           string
 	Reason          string
 	Stage           string
 	Suggestion      string
+	Changed         *bool
 	Request         *RequestFailure
 	Target          *TargetFailure
 	MetadataCurrent map[string]*string
@@ -98,6 +100,7 @@ func (f *Failure) ExitStatus() int { return f.Status }
 type errorFields struct {
 	Code       string             `json:"code"`
 	Message    string             `json:"message"`
+	Field      string             `json:"field,omitempty"`
 	Reason     string             `json:"reason,omitempty"`
 	Fix        string             `json:"fix,omitempty"`
 	Current    map[string]*string `json:"current,omitempty"`
@@ -110,27 +113,30 @@ type failureDocument struct {
 	*RequestFailure
 	*TargetFailure
 	CallerKind string `json:"callerKind,omitempty"`
+	Changed    *bool  `json:"changed,omitempty"`
 }
 
 func (f *Failure) JSON() any {
 	if f.Refusal != nil {
 		// Native document(): a refusal's reason and fix replace the plain reason.
 		return failureDocument{
-			Error: errorFields{Code: f.Code, Message: f.Message, Reason: f.Refusal.Reason, Fix: f.Refusal.Fix,
+			Error: errorFields{Code: f.Code, Message: f.Message, Field: f.Field, Reason: f.Refusal.Reason, Fix: f.Refusal.Fix,
 				Stage: f.Stage, Suggestion: f.Suggestion, Current: f.MetadataCurrent},
 			RequestFailure: f.Request,
 			TargetFailure:  f.Target,
 			CallerKind:     f.CallerKind,
+			Changed:        f.Changed,
 		}
 	}
 	return failureDocument{
 		Error: errorFields{
-			Code: f.Code, Message: f.Message, Reason: f.Reason,
+			Code: f.Code, Message: f.Message, Field: f.Field, Reason: f.Reason,
 			Stage: f.Stage, Suggestion: f.Suggestion, Current: f.MetadataCurrent,
 		},
 		RequestFailure: f.Request,
 		TargetFailure:  f.Target,
 		CallerKind:     f.CallerKind,
+		Changed:        f.Changed,
 	}
 }
 

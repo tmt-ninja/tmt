@@ -153,7 +153,7 @@ func (app application) runOrchConfigWrite(ctx context.Context, root home.Root, i
 		}
 		preview, problem := orchestration.PreviewConfig(ctx, store, mutation, now)
 		if problem != nil {
-			return bindingFailure(problem.Code, problem.Message, problem.Status)
+			return orchRequestFailure(problem)
 		}
 		approved := inv.has("yes")
 		if !inv.json {
@@ -176,7 +176,7 @@ func (app application) runOrchConfigWrite(ctx context.Context, root home.Root, i
 			applied, problem := orchestration.ApplyConfig(ctx, store, mutation, preview.Approval(),
 				func() uint64 { return uint64(time.Now().UnixMilli()) })
 			if problem != nil {
-				return bindingFailure(problem.Code, problem.Message, problem.Status)
+				return orchRequestFailure(problem)
 			}
 			result.result = &applied
 		}
@@ -206,15 +206,36 @@ func orchMember(ctx context.Context, store ports.Store, name string) (core.Ident
 	return id, nil
 }
 
+func orchRequestFailure(problem *core.RequestFailure) *output.Failure {
+	return &output.Failure{
+		Code:       problem.Code,
+		Message:    problem.Message,
+		Status:     problem.Status,
+		Field:      problem.Field,
+		Reason:     problem.Reason,
+		Stage:      problem.Stage,
+		Suggestion: problem.Suggestion,
+		Changed:    problem.Changed,
+	}
+}
+
 // orchPlanMutation is native write.rs mutation for plan add, set and rm: a
 // candidate from orch_candidate_file, read after storage opens.
 func orchPlanMutation(inv invocation) (orchestration.ConfigMutation, *output.Failure) {
 	if inv.path[2] == "rm" {
 		return orchestration.PlanRemove{Kind: "plan.rm", Plan: inv.operands[0]}, nil
 	}
-	plan, problem := orchestration.ReadCandidateFile(inv.options["file"])
+	var (
+		plan    core.OrchPlan
+		problem *core.RequestFailure
+	)
+	if inv.path[2] == "add" {
+		plan, problem = orchestration.ReadPlanAddCandidateFile(inv.options["file"])
+	} else {
+		plan, problem = orchestration.ReadCandidateFile(inv.options["file"])
+	}
 	if problem != nil {
-		return nil, bindingFailure(problem.Code, problem.Message, problem.Status)
+		return nil, orchRequestFailure(problem)
 	}
 	var mutation orchestration.ConfigMutation
 	var err error
