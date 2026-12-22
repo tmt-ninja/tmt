@@ -128,6 +128,8 @@ const actionIcons = {
   restore: <ArchiveRestore />,
 };
 const rootRoute = getRouteApi('__root__');
+/** The list's row heights outlive it, so Back puts every row where it was (#8655). */
+const rowHeights = { table: new Map<string, number>(), cards: new Map<string, number>() };
 export { validateHomeSearch, type HomeSearch } from './page-list-filter.js';
 import { pageListFilter, type HomeSearch } from './page-list-filter.js';
 
@@ -956,7 +958,7 @@ export function Home() {
               className="page-list-table"
               // Only the rows near the viewport are drawn; the rest keep their height (gui-smooth).
               // A row is one line; a phone card is two (measured: 43px and 68 to 75px).
-              windowed={{ estimate: 44, phoneEstimate: 74, overscan: 3 }}
+              windowed={{ estimate: 43, phoneEstimate: 74, overscan: 3, heights: rowHeights }}
               rows={pages.map((page) => {
                 const name = pageTitle(page);
                 const stage = pageStage(page);

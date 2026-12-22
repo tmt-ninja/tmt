@@ -162,3 +162,14 @@ describe('windowRange below', () => {
     expect(windowRange(heights, 200, 50, 2, 8)).toMatchObject({ start: 18, end: 33 });
   });
 });
+
+it('a list that comes back starts from the heights its rows had', () => {
+  const rows = new RowHeights(4, 74);
+  rows.set(0, 60);
+  const known = [undefined, 68, undefined, 75];
+  rows.recall((index) => known[index]);
+  expect([1, 2, 3, 4].map((index) => rows.offset(index))).toEqual([74, 142, 216, 291]);
+  // A new estimate moves only the rows whose height is still unknown.
+  rows.setEstimate(70);
+  expect(rows.offset(4)).toBe(70 + 68 + 70 + 75);
+});

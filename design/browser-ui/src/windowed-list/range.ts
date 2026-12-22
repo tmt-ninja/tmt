@@ -58,6 +58,16 @@ export class RowHeights {
     this.dirty = true;
   }
 
+  /** Starts every row from a height it had before, or the estimate. */
+  recall(known: (index: number) => number | undefined): void {
+    for (let index = 0; index < this.heights.length; index++) {
+      const height = known(index);
+      this.heights[index] = height ?? this.estimate;
+      this.measured[index] = height === undefined ? 0 : 1;
+    }
+    this.dirty = true;
+  }
+
   /** Records a drawn row's height; says whether it changed. */
   set(index: number, height: number): boolean {
     if (index < 0 || index >= this.heights.length || !(height >= 0)) return false;
