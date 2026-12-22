@@ -338,6 +338,7 @@ for (const cause of ['page deleted', 'device revoked'] as const)
             document.documentElement.dataset.theme = theme;
           }, theme);
           await page.screenshot({
+            animations: 'disabled',
             path: testInfo.outputPath(`ended-reply-${width}x${height}-${theme}.png`),
           });
         }

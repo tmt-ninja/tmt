@@ -9,6 +9,33 @@
   border-bottom: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
 }
 
+/* Under a phone's keyboard the whole notice still fits: the way back shares the first line and the
+   pairing command follows its words. */
+@media (max-height: 560px) {
+  .panel-notice > .drawer-recovery {
+    flex-flow: row wrap;
+    align-items: center;
+    gap: 2px 8px;
+  }
+  .panel-notice .drawer-recovery-state {
+    flex: 1 1 auto;
+  }
+  .panel-notice .drawer-recovery > .tmt-ui-action {
+    padding-inline: 0;
+  }
+  .panel-notice .drawer-recovery > :not(.drawer-recovery-state, .tmt-ui-action) {
+    order: 1;
+    flex: 1 1 100%;
+  }
+  .panel-notice .drawer-recovery > p:has(+ .tmt-ui-command),
+  .panel-notice .drawer-recovery > .tmt-ui-command {
+    flex: 0 0 auto;
+  }
+  .panel-notice .drawer-recovery > .tmt-ui-command {
+    padding-block: 2px;
+  }
+}
+
 /* A selection's thread window sits at the top of Comments while the panel is open (#7026, m3). It
    never runs taller than the panel: its history scrolls under its bar, above its composer. */
 /* Closed windows stay mounted, hidden, while a send or a failed row is kept (#5850); a slot with no
