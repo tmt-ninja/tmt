@@ -142,7 +142,8 @@ capped by the session's own list. The same read carries Core's
 [message state](../../../../contracts/request-response-v1.md#message-state) and passthrough
 capture by exact sender/recipient/request ID. Delivery labels keep `reason.text`
 verbatim, beside a mark from Core's state and its supplied countdown; capture and
-local activity never override that line. The ordered send worker also observes the
+local activity never override that line. A `not_sent` request that can still go waits (`○`);
+only one that cannot failed (`✕`). The ordered send worker also observes the
 accepted request once through `requests.show`. Missing state keeps the legacy
 local label. The same `messageState.canSendNow` of the newest own message drives the Send now
 chip on the conversation's footer row, with `Ctrl-S` (an authored binding wins outside the
