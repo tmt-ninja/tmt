@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -25,16 +26,33 @@ func runProvidersShow(root home.Root) output.Report {
 	if failure != nil {
 		return providerConfigFailure(failure)
 	}
-	return providersReport{config.Show()}
+	return providersReport{
+		path:      filepath.Join(root.Dir, providerconfig.FileName),
+		exists:    config.Present(),
+		providers: config.Show(),
+	}
 }
 
-type providersReport struct{ providers []providerconfig.Defaults }
+type providersReport struct {
+	path      string
+	exists    bool
+	providers []providerconfig.Defaults
+}
 
 func (r providersReport) ExitStatus() int            { return 0 }
 func (r providersReport) HumanStream() output.Stream { return output.Stdout }
-func (r providersReport) JSON() any                  { return map[string]any{"providers": r.providers} }
+func (r providersReport) JSON() any {
+	return map[string]any{"path": r.path, "providers": r.providers}
+}
 
 func (r providersReport) Human(w io.Writer) error {
+	status := ""
+	if !r.exists {
+		status = " (not found)"
+	}
+	if _, err := fmt.Fprintf(w, "path: %s%s\n", r.path, status); err != nil {
+		return err
+	}
 	for _, provider := range r.providers {
 		command := plainJSON(provider.Command.Value)
 		if _, err := fmt.Fprintf(w, "%s\n  command [%s] %s\n", provider.Provider, provider.Command.Source, command); err != nil {
