@@ -1134,6 +1134,17 @@ function PageFrame() {
     </div>
   );
 }
+/**
+ * Lets a page go once it is left. The router aborts the page's signal, and the browser keeps the
+ * functions on the abort error's stack until that stack is first read: through them each page left
+ * held the one before it, with its worker and its content (#7522). Reading it here drops them.
+ */
+function releaseOnAbort(signal: AbortSignal): AbortSignal {
+  signal.addEventListener('abort', () => void (signal.reason as Error | undefined)?.stack, {
+    once: true,
+  });
+  return signal;
+}
 const page = createRoute({
   getParentRoute: () => root,
   path: '/pages/$pageId',
@@ -1143,7 +1154,7 @@ const page = createRoute({
   }),
   beforeLoad: () => markOpen(openMarks.start),
   loader: ({ context, params, abortController }) =>
-    context.transport.page(params.pageId, abortController.signal),
+    context.transport.page(params.pageId, releaseOnAbort(abortController.signal)),
   // The router keeps the old screen until the load resolves; a slow one gets this frame instead.
   pendingComponent: PageFrame,
   pendingMs: 150,

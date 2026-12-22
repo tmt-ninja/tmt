@@ -50,6 +50,9 @@ let opened: string[] = [];
 let live: string[] = [];
 /** Pages opened since the mount, and the ones still connected, by their number. */
 export const connections = () => ({ opened, live });
+let bindings: WeakRef<object>[] = [];
+/** Bindings of the pages opened since the mount that are still in memory. */
+export const held = () => bindings.filter((binding) => binding.deref()).length;
 
 export function mountTabs(url: string) {
   root?.unmount();
@@ -60,6 +63,7 @@ export function mountTabs(url: string) {
   document.body.append(host);
   opened = [];
   live = [];
+  bindings = [];
   history.replaceState(null, '', url);
   hostInShell(null);
   shellLocation();
@@ -79,7 +83,7 @@ export function mountTabs(url: string) {
     live = [...live, name];
     let subscribers = 0;
     const close = () => void (live = live.filter((held) => held !== name));
-    return {
+    const page = {
       ...snapshot,
       binding: {
         // As a live page does, the connection closes with its last subscriber.
@@ -99,6 +103,8 @@ export function mountTabs(url: string) {
         close,
       },
     };
+    bindings.push(new WeakRef(page.binding));
+    return page;
   };
   transport.spaceHome = async () => ({
     title: 'Colab',

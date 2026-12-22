@@ -144,6 +144,26 @@ test('Cmd/Ctrl-click on a page link opens a tab; a click keeps the other tabs', 
   expect(await page.evaluate(() => 'sameDocument' in window)).toBe(true);
 });
 
+test('pages left behind leave memory', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mount(page, at(gui, `-,${chat},${core}`));
+  await expect(body(page, 'GUI squad board')).toBeVisible();
+  const titles = ['Chat panel follow-ups', 'Core decisions', 'GUI squad board'];
+  for (const title of [...titles, ...titles, ...titles]) {
+    await tab(page, title).click();
+    await expect(body(page, title)).toBeVisible();
+  }
+  expect((await connections(page)).opened).toHaveLength(10);
+  const session = await page.context().newCDPSession(page);
+  // The page on screen, and at most the one the router left last.
+  await expect
+    .poll(async () => {
+      await session.send('HeapProfiler.collectGarbage');
+      return page.evaluate(async (fixture) => (await import(fixture)).held(), fixture);
+    })
+    .toBeLessThanOrEqual(2);
+});
+
 test('a pasted address restores the tabs and drops a malformed set', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await mount(page, at(core, `${gui},-,${chat}`));
