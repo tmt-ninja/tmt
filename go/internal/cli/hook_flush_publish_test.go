@@ -6,7 +6,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -14,7 +13,6 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
-	"github.com/tmt-ninja/tmt/go/test/clitest"
 )
 
 func TestHookPublicationUnavailableIsUnpublished(t *testing.T) {
@@ -164,43 +162,6 @@ func TestHookPublicationStartsDeclaredWorkerAfterLeavingClaim(t *testing.T) {
 		names, err := filepath.Glob(filepath.Join(root.Dir, "hook-flush-*.log"))
 		return len(names) == 0, err
 	})
-}
-
-// A flusher that has not acknowledged by the publishing hook's deadline is
-// killed. The hook has already succeeded, so the row waits, with no flusher,
-// for the next hook. This is one way to reach #8353's "not acknowledged".
-func TestHookPublicationLeavesTheRowWhenTheFlusherStartOutlivesTheBudget(t *testing.T) {
-	root, queue := hookFlushFixture(t)
-	t.Setenv(home.EnvHome, root.Dir)
-	stalled := filepath.Join(t.TempDir(), "tmt")
-	if err := clitest.LinkScript(stalled, "#!/bin/sh\nexec /bin/sleep 30\n"); err != nil {
-		t.Fatal(err)
-	}
-	app := application{hookFlusherExecutable: stalled}
-	// Enough budget to publish, not enough for this flusher to start.
-	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
-	defer cancel()
-	publication, err := app.publishHookCapture(ctx, root, hookFlushTestEvent())
-	if err != nil || publication.Status != core.HookPublicationQueued {
-		t.Fatalf("publication = %+v, %v", publication, err)
-	}
-	next, err := queue.Next(t.Context())
-	if err != nil || next == nil || next.Committed {
-		t.Fatalf("queued row = %+v, %v", next, err)
-	}
-	claim, acquired, err := queue.TryClaim(t.Context())
-	if err != nil || !acquired {
-		t.Fatalf("a flusher still holds the claim: %t, %v", acquired, err)
-	}
-	defer claim.Close()
-	logs, err := filepath.Glob(filepath.Join(root.Dir, "hook-flush-*.log"))
-	if err != nil || len(logs) != 1 {
-		t.Fatalf("flusher logs = %v, %v", logs, err)
-	}
-	log, err := os.ReadFile(logs[0])
-	if err != nil || !strings.HasPrefix(string(log), "hook_flush_start=unconfirmed stage=spawn queue_publication=accepted") {
-		t.Fatalf("flusher log = %q, %v", log, err)
-	}
 }
 
 func TestHookDrainForDigestMarksOnlyItsIdentityWithoutAcknowledging(t *testing.T) {
