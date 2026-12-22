@@ -166,7 +166,7 @@ func (app application) observePiHook(ctx context.Context, root home.Root, store 
 		// Native rechecks that the candidate is still the pane's movable
 		// main process after observing the incumbent.
 		fresh, err := observer.ProvePiHook(ctx, *identity, binding, probe, caller)
-		if err != nil || fresh != proved {
+		if err != nil || !fresh.Same(proved) {
 			return "", err
 		}
 	}

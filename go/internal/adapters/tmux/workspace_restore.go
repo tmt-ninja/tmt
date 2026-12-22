@@ -100,6 +100,12 @@ type RestoredTarget struct {
 	fresh, bootstrap      bool
 }
 
+// same reports whether two copies of a target name one pane and process.
+func (t RestoredTarget) same(other RestoredTarget) bool {
+	return t.Session == other.Session && t.Window == other.Window && t.Pane == other.Pane && t.Index == other.Index &&
+		t.process.Same(other.process) && t.fresh == other.fresh && t.bootstrap == other.bootstrap
+}
+
 type WorkspaceRestoreHost struct {
 	client     Client
 	socket     string
@@ -176,7 +182,7 @@ func (h *WorkspaceRestoreHost) pinServer(ctx context.Context, row []string) erro
 	if stamp == 0 {
 		return ErrWorkspaceRestoreChanged
 	}
-	if h.server.PID != 0 && (h.server != observed.Incarnation || h.nativeTime != row[2]) {
+	if h.server.PID != 0 && (!h.server.Same(observed.Incarnation) || h.nativeTime != row[2]) {
 		return errRestoreServerChanged
 	}
 	h.server, h.nativeTime = observed.Incarnation, row[2]
@@ -193,17 +199,17 @@ func (h *WorkspaceRestoreHost) guardAt(ctx context.Context, target *RestoredTarg
 		return "", errRestoreServerChanged
 	}
 	current, err := h.observer.Observe(ctx, h.server.PID)
-	if err != nil || current.State != runtime.Alive || current.Incarnation != h.server {
+	if err != nil || current.State != runtime.Alive || !current.Incarnation.Same(h.server) {
 		return "", restoreGoneOrLate(ctx)
 	}
 	conditions := []string{formatEqual("pid", strconv.Itoa(h.server.PID)), formatEqual("start_time", h.nativeTime)}
 	invocation := []string{"if-shell", "-F"}
 	if target != nil {
-		if h.owned[target.Pane] != *target {
+		if !h.owned[target.Pane].same(*target) {
 			return "", ErrWorkspaceRestoreChanged
 		}
 		live, err := h.observer.Observe(ctx, target.process.PID)
-		if err != nil || live.State != runtime.Alive || live.Incarnation != target.process {
+		if err != nil || live.State != runtime.Alive || !live.Incarnation.Same(target.process) {
 			return "", ErrWorkspaceRestoreChanged
 		}
 		if target.fresh && args[0] != "new-window" && args[0] != "link-window" && args[0] != "set-option" {
@@ -417,7 +423,7 @@ func (h *WorkspaceRestoreHost) SetBorderStatus(ctx context.Context, target Resto
 // to its clients. Decided (Ben, 2026-12-07, Colab question): per native. It
 // carries no condition on the pane, the window or the option's value.
 func (h *WorkspaceRestoreHost) ReleaseWindowSize(ctx context.Context, target RestoredTarget) error {
-	if h.owned[target.Pane] != target {
+	if !h.owned[target.Pane].same(target) {
 		return ErrWorkspaceRestoreChanged
 	}
 	_, refused, err := h.serverGuarded(ctx, target.Pane, nil, "set-option", "-wu", "-t", target.Window, "window-size")
@@ -449,7 +455,7 @@ func (h *WorkspaceRestoreHost) SelectPane(ctx context.Context, target RestoredTa
 }
 
 func (h *WorkspaceRestoreHost) SelectWindow(ctx context.Context, anchor, window RestoredTarget, index uint64) error {
-	if h.owned[anchor.Pane] != anchor || anchor.fresh || window.fresh {
+	if !h.owned[anchor.Pane].same(anchor) || anchor.fresh || window.fresh {
 		return ErrWorkspaceRestoreChanged
 	}
 	at := fmt.Sprintf("%s:%d", anchor.Session, index)
@@ -459,7 +465,7 @@ func (h *WorkspaceRestoreHost) SelectWindow(ctx context.Context, anchor, window 
 }
 
 func (h *WorkspaceRestoreHost) LinkWindow(ctx context.Context, anchor, source RestoredTarget, index uint64) error {
-	if h.owned[source.Pane] != source || source.fresh || anchor.fresh && index <= anchor.Index {
+	if !h.owned[source.Pane].same(source) || source.fresh || anchor.fresh && index <= anchor.Index {
 		return ErrWorkspaceRestoreChanged
 	}
 	_, err := h.guarded(ctx, &anchor, []string{formatEqual("session_id", anchor.Session)},
@@ -617,7 +623,7 @@ func (h *WorkspaceRestoreHost) RemoveBootstrap(ctx context.Context, target Resto
 	}
 	if live, err := h.liveProcess(ctx, target.process.PID); err != nil {
 		return "", err
-	} else if live != target.process {
+	} else if !live.Same(target.process) {
 		return "its shell is no longer the one tmt started", nil
 	}
 	body, refused, err := h.serverGuarded(ctx, target.Pane, nil,
@@ -644,7 +650,7 @@ func (h *WorkspaceRestoreHost) RemoveBootstrap(ctx context.Context, target Resto
 	}
 	if live, err := h.liveProcess(ctx, target.process.PID); err != nil {
 		return "", err
-	} else if live != target.process {
+	} else if !live.Same(target.process) {
 		return "its shell, command or terminal changed", nil
 	}
 	return h.killBootstrap(ctx, target)
@@ -710,7 +716,7 @@ func (h *WorkspaceRestoreHost) serverGuarded(ctx context.Context, at string, ext
 	if h.server.PID == 0 {
 		return "", false, errRestoreServerChanged
 	}
-	if live, err := h.liveProcess(ctx, h.server.PID); err != nil || live != h.server {
+	if live, err := h.liveProcess(ctx, h.server.PID); err != nil || !live.Same(h.server) {
 		return "", false, restoreGoneOrLate(ctx)
 	}
 	conditions := append([]string{formatEqual("pid", strconv.Itoa(h.server.PID)), formatEqual("start_time", h.nativeTime)}, extra...)

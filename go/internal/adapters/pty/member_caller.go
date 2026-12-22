@@ -117,7 +117,7 @@ func (c *TerminalConnection) observeCaller(ctx context.Context, id, socket strin
 	}
 	for _, pid := range segment {
 		start, ok := initial[pid]
-		if !ok || start.Start == "" || current[pid] != start {
+		if !ok || start.Start == "" || !current[pid].Same(start) {
 			return nil, ErrTerminalUnverified
 		}
 	}

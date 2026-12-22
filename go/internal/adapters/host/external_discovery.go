@@ -179,7 +179,7 @@ func (a ExternalApprovals) ContextExternalCallerWins(ctx context.Context, runner
 		return false, contextCallerCleanupError(err)
 	}
 	return ctx.Err() == nil && !slices.ContainsFunc(prefix, func(link runtime.Incarnation) bool {
-		return fresh[link.PID] != link
+		return !fresh[link.PID].Same(link)
 	}), nil
 }
 

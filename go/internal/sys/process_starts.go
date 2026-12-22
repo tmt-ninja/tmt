@@ -16,6 +16,11 @@ type ProcessStart struct {
 	// set; only ancestry start order uses it (native process_info.rs).
 	Micros  uint32
 	Precise bool
+	// Ticks is Linux's stored start, in clock ticks since boot (stat field 22),
+	// fixed for the life of the process. Seconds and Micros place it on the wall
+	// clock as read now, so a clock step moves them and not Ticks. Zero on
+	// macOS, whose kernel stores the wall-clock start itself.
+	Ticks uint64
 }
 
 // ReadProcessStarts observes only the requested PIDs. A missing or unreadable

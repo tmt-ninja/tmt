@@ -176,6 +176,12 @@ pane ([list detected panes](../../../../contracts/identity-status-v1.md#list-det
   never permits legacy unobserved delivery. For a wrapper-launched runtime a surviving child also
   needs a live matching launch owner, else the runtime is unknown (child death is still ended).
   Owner fields take part in the same full-observation compare-and-set.
+- A Linux wall-clock step moves the token's boot seconds, not the process's start ticks. Native
+  ancestry links, parent-before-child order and `runtime.Incarnation.Same` compare ticks (never
+  `==`), so two native reads agree across a step. Ticks are not stored or sent. Limits: a recorded
+  token, or a read already reduced to one (`core.ProcessIncarnation`, a pane observation's start),
+  compares as text, so after a step a live process reads as a changed start: ended or refused.
+  A link read by `ps` has no ticks and orders by the wall clock. macOS stores the start itself.
 - `go/internal/sys` owns the process system calls. `go/internal/archtest` checks
   its import boundary and limits unsafe code to `sys` and `sqliteopen`.
 - `whoami --context` reads SQLite read-only in one transaction and still needs fresh driver

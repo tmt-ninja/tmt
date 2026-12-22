@@ -1216,7 +1216,7 @@ IFS= read -r keep
 				if state == runtime.Gone {
 					return got.Match(expected) == runtime.Gone, err
 				}
-				return got.State == state && got.Incarnation == expected, err
+				return got.State == state && got.Incarnation.Same(expected), err
 			})
 		}
 		signal := func(name string) {
@@ -1297,7 +1297,7 @@ IFS= read -r keep
 		current.state, current.transition = "unknown", "ended"
 		check(current, 0, "previous_session_live")
 
-		if proveProcess(pid) != oldProcess {
+		if !proveProcess(pid).Same(oldProcess) {
 			t.Fatal("incumbent changed before suspended control")
 		}
 		signal("-STOP")

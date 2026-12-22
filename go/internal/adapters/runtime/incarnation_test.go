@@ -13,7 +13,7 @@ import (
 )
 
 func TestPSV1Observation(t *testing.T) {
-	expected := Incarnation{42, "ps-v1:Sat Jan 1 00:00:00 2000"}
+	expected := Incarnation{PID: 42, Start: "ps-v1:Sat Jan 1 00:00:00 2000"}
 	for _, tc := range []struct {
 		output string
 		state  State
@@ -35,7 +35,7 @@ func TestPSV1Observation(t *testing.T) {
 		if got.State != tc.state || got.Match(expected) != tc.match {
 			t.Errorf("parse(%q) = %+v, match %v", tc.output, got, got.Match(expected))
 		}
-		if tc.match == Alive && got.Incarnation != expected {
+		if tc.match == Alive && !got.Incarnation.Same(expected) {
 			t.Errorf("start token = %q, want %q", got.Incarnation.Start, expected.Start)
 		}
 	}
@@ -84,7 +84,7 @@ func TestOwnedExecChildRetainsStartEvidenceWithoutAuthorizingDelivery(t *testing
 			t.Fatal(err)
 		}
 		if exited.State == UnreapedZombie {
-			if exited.Incarnation != live.Incarnation || exited.Match(live.Incarnation) != Unknown {
+			if exited.Incarnation.PID != live.Incarnation.PID || exited.Incarnation.Start != live.Incarnation.Start || exited.Match(live.Incarnation) != Unknown {
 				t.Fatalf("owned exited observation = %+v, live = %+v", exited, live)
 			}
 			break

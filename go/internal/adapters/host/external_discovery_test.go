@@ -50,7 +50,7 @@ func TestExternalContextCallerPrefix(t *testing.T) {
 		{"no external caller on chain", 3, core.ProcessIncarnation{PID: 30, StartIdentity: "tmux"}, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := externalContextCallerPrefix(chain, tc.winner, tc.tmux); !slices.Equal(got, chain[:tc.length]) {
+			if got := externalContextCallerPrefix(chain, tc.winner, tc.tmux); !slices.EqualFunc(got, chain[:tc.length], runtime.Incarnation.Same) {
 				t.Fatalf("external prefix = %+v, want %+v", got, chain[:tc.length])
 			}
 		})

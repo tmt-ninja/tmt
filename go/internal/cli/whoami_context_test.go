@@ -99,7 +99,7 @@ func TestContextPTYCallerPrefixSelectsOnlyExactNearerPane(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := contextPTYCallerPrefix(chain, member, tc.tmux)
-			if tc.wantPTY && !slices.Equal(got, chain[:2]) || !tc.wantPTY && got != nil {
+			if tc.wantPTY && !slices.EqualFunc(got, chain[:2], runtime.Incarnation.Same) || !tc.wantPTY && got != nil {
 				t.Fatalf("preferred PTY prefix = %v, want PTY=%t", got, tc.wantPTY)
 			}
 		})

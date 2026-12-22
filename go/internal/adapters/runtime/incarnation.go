@@ -18,9 +18,28 @@ import (
 )
 
 // Incarnation is a local process ID paired with its observed UTC start token.
+// Compare two with Same, never ==.
 type Incarnation struct {
+	_     [0]func()
 	PID   int
 	Start string
+	// ticks is the kernel start behind a native Linux read; zero for a ps read
+	// and for a recorded value. It is never stored or sent.
+	ticks uint64
+}
+
+// Same reports whether two values name one process incarnation. Two native
+// Linux reads compare the kernel's start ticks, because a wall-clock step moves
+// the start in the token. Any other pair compares the token, so a value
+// recorded before a step does not equal a read after it.
+func (i Incarnation) Same(other Incarnation) bool {
+	if i.PID != other.PID {
+		return false
+	}
+	if i.ticks != 0 && other.ticks != 0 {
+		return i.ticks == other.ticks
+	}
+	return i.Start == other.Start
 }
 
 func (i Incarnation) Valid() bool {
@@ -55,7 +74,7 @@ func (o Observation) Match(expected Incarnation) State {
 		if o.Incarnation.PID != expected.PID || !o.Incarnation.Valid() {
 			return Unknown
 		}
-		if o.Incarnation != expected {
+		if !o.Incarnation.Same(expected) {
 			return Gone
 		}
 		if o.State == Alive {
@@ -121,7 +140,9 @@ func nativeProcessObservation(pid int, start sys.ProcessStart, owned bool) Obser
 	if date.Year() < 1000 || date.Year() > 9999 {
 		return Observation{}
 	}
-	return processObservation(pid, date.Format("Mon Jan 2 15:04:05 2006"), string(start.State), owned)
+	observed := processObservation(pid, date.Format("Mon Jan 2 15:04:05 2006"), string(start.State), owned)
+	observed.Incarnation.ticks = start.Ticks
+	return observed
 }
 
 // Observe prefers a native start-time read and falls back to bounded ps.

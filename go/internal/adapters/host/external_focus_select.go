@@ -147,7 +147,7 @@ func (a ExternalApprovals) SelectFocus(ctx context.Context, runner ports.Process
 	}
 	path := make([]runtime.Incarnation, 0, len(prefix))
 	for _, pid := range prefix {
-		if !starts[pid].Valid() || fresh[pid] != starts[pid] {
+		if !starts[pid].Valid() || !fresh[pid].Same(starts[pid]) {
 			return selected, nil
 		}
 		path = append(path, fresh[pid])

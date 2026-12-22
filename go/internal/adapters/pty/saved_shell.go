@@ -102,7 +102,7 @@ func connectSavedShell(ctx context.Context, root home.Root, owner, id string, ex
 		}
 		observed, err := (runtime.Observer{Process: process.Runner{}}).Observe(ctx, int(state.SupervisorPID))
 		if err != nil || observed.State != runtime.Alive || !observed.Incarnation.Valid() ||
-			expected != nil && observed.Incarnation != *expected {
+			expected != nil && !observed.Incarnation.Same(*expected) {
 			return ErrTerminalUnverified
 		}
 		view = SavedShellView{ID: id, Socket: path, Busy: report.Busy, Process: observed.Incarnation}

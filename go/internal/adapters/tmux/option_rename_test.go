@@ -150,7 +150,7 @@ func TestPrepareOptionRenameOnlyReadsPrivateRetiredPane(t *testing.T) {
 				}
 			case "proved":
 				if err != nil || proof == nil || proof.server != binding.Server || proof.pane != (ports.PaneRef{Server: server.Socket, PaneID: pane}) ||
-					proof.raw != row.marker || proof.serverProcess != starts[serverPID] || proof.paneProcess != starts[panePID] ||
+					proof.raw != row.marker || !proof.serverProcess.Same(starts[serverPID]) || !proof.paneProcess.Same(starts[panePID]) ||
 					proof.badge == nil || *proof.badge != badge || proof.border == nil || *proof.border != border {
 					t.Fatalf("exact retired proof = %+v (%v)", proof, err)
 				}

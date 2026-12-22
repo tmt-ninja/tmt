@@ -1,0 +1,98 @@
+//go:build darwin || linux
+
+package sys
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"math"
+	"os"
+	"strconv"
+
+	"golang.org/x/sys/unix"
+)
+
+// ReadProcStarts reads Linux starts from a proc file system at root, with hz
+// clock ticks a second. The boot time is read again on every call, as ps does.
+func ReadProcStarts(ctx context.Context, root string, hz uint64, pids []int) ([]ProcessStart, bool) {
+	proc, err := os.Open(root)
+	if err != nil {
+		return nil, false
+	}
+	defer proc.Close()
+
+	boot, ok := procBootSeconds(readProcEntry(proc, "stat", 1<<20))
+	if hz == 0 || !ok {
+		return nil, false
+	}
+
+	return collectProcessStarts(ctx, pids, func(pid int) (ProcessStart, bool) {
+		dir, err := OpenEntryNoFollow(proc, strconv.Itoa(pid), unix.O_RDONLY|unix.O_DIRECTORY, 0)
+		if err != nil {
+			return ProcessStart{}, false
+		}
+		defer dir.Close()
+
+		parent, state, ticks, ok := parseProcPIDStat(pid, readProcEntry(dir, "stat", 8192))
+		if !ok || ticks/hz > math.MaxUint64-boot {
+			return ProcessStart{}, false
+		}
+		// Native process_info.rs: micros from the tick remainder.
+		return ProcessStart{Parent: parent, Seconds: boot + ticks/hz, State: state,
+			Micros: uint32(ticks % hz * 1_000_000 / hz), Precise: true, Ticks: ticks}, true
+	})
+}
+
+func readProcEntry(dir *os.File, name string, limit int64) []byte {
+	file, err := OpenEntryNoFollow(dir, name, unix.O_RDONLY, 0)
+	if err != nil {
+		return nil
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return nil
+	}
+	data, err := io.ReadAll(io.LimitReader(file, limit+1))
+	if err != nil || int64(len(data)) > limit {
+		return nil
+	}
+	return data
+}
+
+func procBootSeconds(data []byte) (uint64, bool) {
+	for line := range bytes.SplitSeq(data, []byte("\n")) {
+		if value, ok := bytes.CutPrefix(line, []byte("btime ")); ok {
+			seconds, err := strconv.ParseUint(string(bytes.TrimSpace(value)), 10, 64)
+			return seconds, err == nil
+		}
+	}
+	return 0, false
+}
+
+func parseProcPIDStat(pid int, data []byte) (int, byte, uint64, bool) {
+	fields := procPIDStatFields(pid, data)
+	// The suffix begins at stat field 3 (state); starttime is field 22.
+	if len(fields) < 20 || len(fields[0]) != 1 {
+		return 0, 0, 0, false
+	}
+	parent, parentErr := strconv.ParseUint(string(fields[1]), 10, 31)
+	ticks, err := strconv.ParseUint(string(fields[19]), 10, 64)
+	return int(parent), fields[0][0], ticks, err == nil && parentErr == nil
+}
+
+func procPIDStatFields(pid int, data []byte) [][]byte {
+	// The command can contain whitespace and parentheses. Only the final
+	// closing parenthesis is the delimiter for the remaining numeric fields.
+	open := bytes.IndexByte(data, '(')
+	close := bytes.LastIndexByte(data, ')')
+	if open < 0 || close <= open {
+		return nil
+	}
+	recovered, err := strconv.Atoi(string(bytes.TrimSpace(data[:open])))
+	if err != nil || recovered != pid {
+		return nil
+	}
+	return bytes.Fields(data[close+1:])
+}

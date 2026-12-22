@@ -110,7 +110,7 @@ func proveDigestProcess(ctx context.Context, observer digestProcessObserver, cal
 	if err != nil {
 		return core.ProcessIncarnation{}, &DigestCallerProbeError{err: err}
 	}
-	if main == expected {
+	if main.Same(expected) {
 		return *session.Runtime, nil
 	}
 	if main.Valid() {
