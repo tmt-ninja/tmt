@@ -932,8 +932,13 @@ output can lose one.
 An omission prints nothing. Core appends one JSON line to
 `compact-reminder-omissions.jsonl` in its data root, on a best-effort basis:
 `at`, `identityId`, `driver`, `session`, `step` and `reason`. `step` is
-`context`, `window`, `transcript`, `open` or `record`; `reason` is `deadline`
-or the error of that step. The file starts over after 64 KiB.
+`context`, `window`, `transcript`, `open`, `record` or `boundary`; `reason` is
+`deadline` or the error of that step. The file starts over after 64 KiB.
+
+`boundary` is a compact start that showed no boundary and whose start key had
+already served a reminder; its `reason` is
+`no boundary and start key already used`. A start with no reminder rule and a
+repeat of a served boundary are not omissions and add no line.
 
 Core records `injected` or `no_space` once per rule revision, seat, driver,
 provider session and compaction boundary. After verification, the driver

@@ -201,6 +201,57 @@ func TestCompactReminderSurvivesEachLateStep(t *testing.T) {
 	}
 }
 
+// A start without a boundary whose key already served a reminder says why it
+// got none. A start with no rule and a repeated boundary stay silent.
+func TestCompactReminderLogsOnlyAUsedStartWithoutBoundary(t *testing.T) {
+	for _, driver := range []core.DriverName{core.DriverClaude, core.DriverCodex} {
+		for _, tc := range []struct {
+			name     string
+			boundary uint64
+			rule     bool
+			logged   int
+		}{
+			{"used start without a boundary", 0, true, 1},
+			{"served boundary", 7, true, 0},
+			{"no rule", 0, false, 0},
+		} {
+			t.Run(string(driver)+"/"+tc.name, func(t *testing.T) {
+				root, binding := compactFixture(t)
+				want := 1
+				if !tc.rule {
+					want = 0
+					deleteCompactRule(t, root)
+				}
+				synctest.Test(t, func(t *testing.T) {
+					for i, reminders := range []int{want, 0} {
+						if text := runCompactStart(t, root, binding, driver, tc.boundary, hookBudget, nil); strings.Count(text, compactFixtureLine) != reminders {
+							t.Fatalf("start %d = %q, want %d reminders", i+1, text, reminders)
+						}
+					}
+				})
+				got := compactOmissions(t, root)
+				if len(got) != tc.logged || tc.logged == 1 && (got[0].Step != "boundary" || got[0].Reason != storage.ErrCompactStartUsed.Error() || got[0].Driver != driver) {
+					t.Fatalf("omissions = %+v", got)
+				}
+			})
+		}
+	}
+}
+
+func deleteCompactRule(t *testing.T, root home.Root) {
+	t.Helper()
+	store, err := storage.Open(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	revision := uint64(1)
+	q := core.DigestRuleInput{Team: "rules", Id: "a", IfRevision: &revision, Reason: "review"}
+	if _, err := store.DigestRules(t.Context(), "delete", q, callerSessionOwner, 9500); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Another writer that finishes inside the reminder's own deadline costs
 // nothing. One that does not is an omission at exactly that deadline.
 func TestCompactReminderWaitsForAWriterWithinItsBudget(t *testing.T) {

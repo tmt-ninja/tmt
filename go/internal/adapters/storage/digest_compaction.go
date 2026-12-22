@@ -3,10 +3,15 @@ package storage
 import (
 	"context"
 	"encoding/json/v2"
+	"errors"
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
 )
+
+// ErrCompactStartUsed reports a compact start that showed no boundary and whose
+// start key already served a reminder, so it gets none.
+var ErrCompactStartUsed = errors.New("no boundary and start key already used")
 
 // DigestCompaction consumes a verified compact start. A provider boundary
 // survives hook process retries and advances within the same session.
@@ -16,6 +21,7 @@ func (s *Storage) DigestCompaction(ctx context.Context, b core.Binding, driver c
 		return "", ruleDenied()
 	}
 	var text strings.Builder
+	unbounded, used := event == "", false
 	err := s.transact(ctx, false, func(r records) error {
 		if _, err := digestTables(r, true); err != nil {
 			return err
@@ -81,11 +87,15 @@ func (s *Storage) DigestCompaction(ctx context.Context, b core.Binding, driver c
 			if count == 1 && outcome == "injected" {
 				text.WriteString(line)
 			}
+			used = used || count == 0
 		}
 		return nil
 	})
 	if err != nil {
 		return "", err
+	}
+	if unbounded && used && text.Len() == 0 {
+		return "", ErrCompactStartUsed
 	}
 	return text.String(), nil
 }
