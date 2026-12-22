@@ -397,10 +397,8 @@ func writeJob(core *Core, input *Object, actor string) (any, *SquadError) {
 		request.Set("identity", actor)
 	}
 	result, err := core.apiRequest(request, coreTimeout)
-	if err != nil && actor != "" && err.Code == "API_INPUT_INVALID" {
-		// A Core from before the job rule takes no identity here.
-		request.Remove("identity")
-		result, err = core.apiRequest(request, coreTimeout)
+	if actor != "" {
+		err = core.jobRuleRefusal(err)
 	}
 	if err != nil && (err.Code == "ORCH_JOB_NOT_PERMITTED" || err.Code == "ORCH_SENDER_UNKNOWN") {
 		code := cronRules.denied
@@ -449,19 +447,7 @@ func holdJob(core *Core, current canonicalJob, clearOwner bool, by string) (Cron
 		input.Set("clearOwner", true)
 	}
 	result, err := core.API("orchestration.job.hold", input)
-	if err != nil && err.Code == "API_INPUT_INVALID" {
-		// A Core from before the job rule holds through the unchecked write.
-		mutation := Obj("kind", "job.pause", "jobId", current.id, "revision", Num(current.job.Revision), "by", by)
-		if clearOwner {
-			definition := cronCandidate(&current.job).Set("title", current.title).Set("ownerIdentityId", nil)
-			mutation = Obj("kind", "job.set", "jobId", current.id, "revision", Num(current.job.Revision), "candidate", definition)
-		}
-		preview, previewErr := previewMutation(core, mutation, "")
-		if previewErr != nil {
-			return CronJob{}, previewErr
-		}
-		result, err = applyPreview(core, preview, "")
-	}
+	err = core.jobRuleRefusal(err)
 	if err != nil {
 		return CronJob{}, err
 	}
@@ -576,8 +562,15 @@ func projectJobs(core *Core, squad *Squad, count int, nowMS int64) ([]JobView, *
 			}
 		}
 		missing := current.ownerMissing || name == nil
+		var unheld *SquadError
 		if missing && current.job.OwnerID != nil {
-			if current.job, err = pauseCurrent(core, current, *current.job.OwnerID); err != nil {
+			held, err := pauseCurrent(core, current, *current.job.OwnerID)
+			switch {
+			case err == nil:
+				current.job = held
+			case err.Code == "SQUAD_CORE_TOO_OLD":
+				unheld = err
+			default:
 				return nil, err
 			}
 		}
@@ -604,6 +597,9 @@ func projectJobs(core *Core, squad *Squad, count int, nowMS int64) ([]JobView, *
 		}
 		if missing {
 			view.Warnings = append(view.Warnings, newError("SQUAD_CRON_OWNER_MISSING", "Paused: owner missing from this squad. Reassign if needed, then resume explicitly."))
+		}
+		if unheld != nil {
+			view.Warnings = append(view.Warnings, unheld)
 		}
 		views = append(views, view)
 	}
@@ -769,6 +765,10 @@ func DrainRetired(core *Core) ([]*SquadError, *SquadError) {
 					continue
 				}
 				job, err := holdJob(core, current, true, "no owner")
+				if err != nil && err.Code == "SQUAD_CORE_TOO_OLD" {
+					// Left unacknowledged for a Core that can check it.
+					return append(warnings, err), nil
+				}
 				if err != nil {
 					return nil, err
 				}

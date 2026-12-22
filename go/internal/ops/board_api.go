@@ -38,6 +38,24 @@ func RequireBoardAPI(core *Core) *SquadError {
 		"Run: tmt upgrade --channel alpha")
 }
 
+// jobRuleRefusal replaces a Core's bare rejection of a checked job write when
+// that Core predates the job rule. Nothing is written another way.
+func (c *Core) jobRuleRefusal(err *SquadError) *SquadError {
+	if err == nil || err.Code != "API_INPUT_INVALID" {
+		return err
+	}
+	capabilities, probeErr := c.API("capabilities", Obj())
+	if probeErr != nil {
+		return err
+	}
+	if offered, _ := Arr(Path(capabilities, "operations")); slices.Contains(offered, any("orchestration.job.hold")) {
+		return err
+	}
+	return hintedError("SQUAD_CORE_TOO_OLD",
+		"tmt is too old to check who may change a job; nothing was changed.", " ",
+		"Run: tmt upgrade --channel alpha")
+}
+
 // boardRefusal names the upgrade when Core refused a board operation
 // because it does not have it; any other failure stays as it was.
 func (c *Core) boardRefusal(operation string, err *SquadError) *SquadError {

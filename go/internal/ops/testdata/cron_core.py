@@ -142,6 +142,7 @@ if a[0]=='api':
   (p/'blocked.pid').write_text(str(os.getpid()))
   signal.pause()
   fcntl.flock(guard,fcntl.LOCK_EX); m=json.loads((p/'model.json').read_text())
+ old=m.get('oldCore') and (op=='orchestration.job.hold' or op=='orchestration.write' and 'identity' in q)
  if (p/'ops/ops.db').exists():
   import sqlite3
   try:
@@ -150,7 +151,9 @@ if a[0]=='api':
   except sqlite3.OperationalError: locked=True
  m['calls'].append({'request':q,'locked':locked})
  if m.get('failOperation')==op: save(m); fail('STORAGE_UNAVAILABLE')
+ if old: save(m); fail('API_INPUT_INVALID')
  if op=='storage.root': out={'dataRoot':str(p)}
+ elif op=='capabilities': out={'operations':['orchestration.read','orchestration.write']+([] if m.get('oldCore') else ['orchestration.job.hold'])}
  elif op=='rooms.write':
   assert q.get('identity') or q.get('originator')=='anonymous'
   if m.get('roomWriteFailure'): save(m); fail(m['roomWriteFailure'])

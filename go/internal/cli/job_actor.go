@@ -39,7 +39,7 @@ func (app application) jobActor(ctx context.Context, root home.Root, store ports
 			return nil, storageFailure
 		}
 		if identity == nil {
-			return nil, &core.RequestFailure{Code: "NAME_NOT_FOUND", Message: "Explicit identity was not found.", Status: 1}
+			return nil, &core.RequestFailure{Code: "NAME_NOT_FOUND", Message: "Explicit identity was not found.", Status: 3}
 		}
 		return actor(identity), nil
 	}
@@ -57,7 +57,8 @@ func (app application) jobActor(ctx context.Context, root home.Root, store ports
 			return actor(identity), nil
 		}
 	} else if failure.Code != "IDENTITY_REQUIRED" && failure.Code != "PANE_NOT_FOUND" {
-		return nil, nil
+		return nil, &core.RequestFailure{Code: "ORCH_SENDER_UNKNOWN", Status: 1,
+			Message: "Could not verify the caller: " + failure.Message + " Or specify --identity."}
 	}
 	if app.caller.callerKind(ctx, os.Getpid(), time.Second) != callerHuman {
 		return nil, nil

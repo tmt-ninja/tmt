@@ -65,6 +65,8 @@ notifies the lead of member changes when possible. `--identity`
 selects an explicit actor. Otherwise Ops uses the verified caller. Only an
 unbound caller identified as human can use the recorded user by default.
 Unbound agents and unknown callers must supply `--identity`.
+Core enforces these rights; against a `tmt` too old to check them, a change is
+refused until `tmt upgrade`.
 Add accepts `--paused`; edit accepts the same schedule flags or
 `--message`. Reassignment clears no owner but retains its pause; resume separately.
 
