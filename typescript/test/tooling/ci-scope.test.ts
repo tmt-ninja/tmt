@@ -361,7 +361,8 @@ describe('complete trusted-main verification', () => {
       'Design gallery audits (Chromium, shard 1/3)',
       'Design gallery audits (Chromium, shard 2/3)',
       'Design gallery audits (Chromium, shard 3/3)',
-      'Design gallery audits (Chromium, TUI docs)',
+      'Design gallery audits (Chromium, TUI docs 1/2)',
+      'Design gallery audits (Chromium, TUI docs 2/2)',
     ];
     // Jobs every selected merge group runs with the same work whatever its scope.
     const anyScope = [
@@ -6547,13 +6548,13 @@ describe('browser UI gallery gate', () => {
     expect(browser).toContain('1|2) selection=(--grep-invert "$previews" --shard="$SHARD/2") ;;');
     expect(browser).toContain('3) selection=(--grep "$previews" --fully-parallel) ;;');
     expect(browser).toContain('test:browser --workers=2 "${selection[@]}"');
-    // Three gallery shards and one TUI docs entry; every entry runs under the same gate result.
+    // Three gallery shards and two TUI docs shards; every entry runs under the same gate result.
     for (const shard of [1, 2, 3])
       expect(browser).toContain(`- { suite: gallery, shard: ${shard} }`);
-    expect(browser).toContain('- { suite: tui-docs, shard: 4 }');
+    for (const shard of [1, 2]) expect(browser).toContain(`- { suite: tui-docs, shard: ${shard} }`);
     expect(browser).toContain("if: matrix.suite == 'tui-docs'");
     expect(browser).toContain(
-      'run: pnpm --filter @tmt/browser-ui --fail-if-no-match test:tui-docs --fully-parallel --workers=2\n'
+      'run: pnpm --filter @tmt/browser-ui --fail-if-no-match test:tui-docs --fully-parallel --workers=2 --shard="$SHARD/2"\n'
     );
     expect(browser).toContain('fail-fast: false');
     expect(browser).toContain('retention-days: 7');
