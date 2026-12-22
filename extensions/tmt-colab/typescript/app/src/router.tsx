@@ -1165,6 +1165,20 @@ function PageFrame() {
     </div>
   );
 }
+/** What the router keeps of an open page. */
+interface OpenedPage {
+  snapshot?: PageSnapshot;
+}
+/**
+ * Holds the page for its route and lets go of it when the reader leaves. A match the reader left can
+ * stay reachable: the browser keeps the functions on an abort error's stack, and they hold the
+ * router's matches. With the page inside, no page was ever freed (#8638).
+ */
+function openedPage(snapshot: PageSnapshot, signal: AbortSignal): OpenedPage {
+  const opened: OpenedPage = signal.aborted ? {} : { snapshot };
+  signal.addEventListener('abort', () => delete opened.snapshot, { once: true });
+  return opened;
+}
 const page = createRoute({
   getParentRoute: () => root,
   path: '/pages/$pageId',
@@ -1173,10 +1187,10 @@ const page = createRoute({
     ...openSearch(search),
   }),
   beforeLoad: () => markOpen(openMarks.start),
-  loader: async ({ context, params, abortController }) => {
-    const snapshot = await context.transport.page(params.pageId, abortController.signal);
+  loader: async ({ context, params, abortController: { signal } }) => {
+    const snapshot = await context.transport.page(params.pageId, signal);
     context.rememberPage?.(snapshot);
-    return snapshot;
+    return openedPage(snapshot, signal);
   },
   // The router keeps the old screen until the load resolves; a slow one gets this frame instead.
   pendingComponent: PageFrame,
@@ -1426,10 +1440,13 @@ function Shell() {
 function Page() {
   const router = useRouter();
   const { transport, space } = root.useRouteContext();
-  const loaded = page.useLoaderData();
+  const opened = page.useLoaderData();
+  // The router lets go of a page as it is left; the one on screen stays whole until it unmounts.
+  const loaded = useMemo(() => opened.snapshot, [opened]);
   const search = page.useSearch();
   // The list the reader came from, when it was scoped to a project: history state, not the address.
   const routing = useMemo(() => routePageRouting(router), [router]);
+  if (!loaded) return <PageFrame />;
   return (
     <OpenPage
       transport={transport}
