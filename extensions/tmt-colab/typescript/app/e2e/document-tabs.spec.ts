@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { backToPageList, openModuleNavigation } from '../test/home-list.js';
 import { reviewScreenshot } from './captures.js';
 
@@ -60,6 +60,15 @@ for (const theme of ['light', 'dark'] as const)
     expect(strip.y).toBeGreaterThanOrEqual(bar.y);
     expect(strip.y + strip.height).toBeLessThanOrEqual(bar.y + bar.height);
     await reviewScreenshot(page, `7522-tabs-1440-${theme}.png`);
+
+    // Hover keeps the tab's own neutral colours, not the app's link colour for plain buttons.
+    const colour = (target: Locator) =>
+      target.evaluate((element) => getComputedStyle(element).color);
+    const close = tab(page, 'Core decisions').getByRole('button', { name: 'Close Core' });
+    await tab(page, 'Core decisions').hover();
+    await close.hover();
+    await expect.poll(() => colour(close)).toBe(await colour(tab(page, 'GUI squad board')));
+    await reviewScreenshot(page, `7522-tabs-1440-hover-${theme}.png`);
 
     // Choosing it connects that page and closes the one left.
     await tab(page, 'Core decisions').click();
@@ -138,6 +147,9 @@ for (const theme of ['light', 'dark'] as const)
     const sheet = page.getByRole('dialog', { name: '3 tabs' });
     await expect(sheet).toBeInViewport({ ratio: 1 });
     await reviewScreenshot(page, `7522-tabs-390-open-${theme}.png`);
+    // The heading row is one line of text: the app's plain-button padding does not reach it.
+    const others = (await sheet.getByRole('button', { name: 'Close others' }).boundingBox())!;
+    expect(others.height).toBeLessThanOrEqual(24);
     await sheet.getByRole('button', { name: 'Close Core decisions' }).click();
     await expect.poll(() => here(page)).toBe(at(gui, `-,${chat}`));
     await page

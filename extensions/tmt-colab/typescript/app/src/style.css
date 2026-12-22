@@ -21,7 +21,8 @@ a {
   color: inherit;
   text-decoration: none;
 }
-button {
+/* Document tabs draw their own buttons. `:where` keeps this rule as weak as a bare element's. */
+button:where(:not(.tmt-ui-document-tabs *)) {
   color: var(--tmt-ui-color-text);
   background: var(--tmt-ui-surface-sheet);
   border: var(--tmt-ui-action-border-width) solid var(--tmt-ui-color-edge);
@@ -31,13 +32,14 @@ button {
   border-radius: var(--tmt-ui-radius-card);
   cursor: pointer;
 }
-/* The shell's rail and module menu, and list-row titles, keep the design system's neutral hover.
-   A chosen toggle keeps its own colours: the accent would paint a label in its fill (#7297). */
+/* The shell's rail and module menu, document tabs and list-row titles keep the design system's
+   neutral hover. A chosen toggle keeps its own colours: the accent would paint a label in its fill (#7297). */
 button:not(.tmt-ui-action):not(.tmt-ui-toggle):not(.tmt-ui-command-copy):not(.tmt-ui-tab):not(
     .question-line
   ):not(.needs-filter-button):not(.work-row-button):not(
     .tmt-ui-rail *,
     .tmt-ui-shell-open,
+    .tmt-ui-document-tabs *,
     .tmt-emoji-picker *
   ):not(:disabled):not([aria-pressed='true']):not([aria-selected='true']):hover,
 a:not(
