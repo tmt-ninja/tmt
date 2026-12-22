@@ -217,7 +217,7 @@ func TestEvaluatorStateIsReadEachTimeAndSaysItsLimits(t *testing.T) {
 	ran := filepath.Join(w.bin, "ran")
 	w.program("claude", `: > "`+ran+`"`)
 	lines := strings.Join(detectedEvaluatorLines(w.bin), "\n")
-	w.shows(lines, "claude: can judge checks (needs version ", "codex: can judge checks (needs version 0.179.0 or later, signed in)", "agy: can judge checks (needs version 1.6.1 or later, signed in)", "pi: cannot judge checks")
+	w.shows(lines, "claude: has an evaluator (needs version ", "codex: has an evaluator (needs version 0.179.0 or later and a sign-in)", "agy: has an evaluator (needs version 1.6.1 or later and a sign-in)", "pi: no evaluator")
 	if _, err := os.Lstat(ran); !os.IsNotExist(err) {
 		t.Errorf("an agent ran for the install lines: %v", err)
 	}

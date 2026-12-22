@@ -192,9 +192,9 @@ func readEvaluators(ctx context.Context, evaluators []check.Evaluator, searchPat
 	return rows
 }
 
-// detectedEvaluatorLines states for each installed driver whether it can judge.
-// Install and setup never run an agent for this, so the version and the sign-in
-// are only named; tmt evaluator ls checks them.
+// detectedEvaluatorLines states for each installed driver whether it has an
+// evaluator. Install and setup never run an agent, so the lines name what it needs
+// and do not say that it is ready; tmt evaluator ls checks that.
 func detectedEvaluatorLines(searchPath string) []string {
 	var able, unable []string
 	for _, name := range drivers.NativeExecutables() {
@@ -202,9 +202,9 @@ func detectedEvaluatorLines(searchPath string) []string {
 			continue
 		}
 		if builtIn := builtInEvaluators[name]; builtIn != nil && builtIn.Unsupported == "" {
-			able = append(able, name+": can judge checks (needs version "+builtIn.MinVersion+" or later, signed in)")
+			able = append(able, name+": has an evaluator (needs version "+builtIn.MinVersion+" or later and a sign-in)")
 		} else {
-			unable = append(unable, name+": cannot judge checks")
+			unable = append(unable, name+": no evaluator")
 		}
 	}
 	return append(able, unable...)
