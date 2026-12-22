@@ -37,6 +37,7 @@ import {
   type ReactNode,
 } from 'react';
 import { useOwnerActivity } from './use-owner-activity.js';
+import { useTabLink } from './document-tabs.js';
 import { HomePinnedPages, HomeTitleLink, type HomeTitleHints } from './home-titles.js';
 import { WORK_HOME_PATH, WORK_LIST_PATH } from './list-history.js';
 import { useHomeSpace } from './home-space.js';
@@ -258,6 +259,7 @@ function WorkRow({
   transport: PageTransport;
   pageRow?: boolean;
 }) {
+  const tabLink = useTabLink();
   // The title's link covers the row (work-home.css), so the status and owner controls sit beside
   // it rather than inside a link.
   return (
@@ -274,6 +276,7 @@ function WorkRow({
           to="/pages/$pageId"
           params={{ pageId: item.pageId }}
           {...(item.blockId ? { search: { anchor: item.blockId } } : {})}
+          {...tabLink(item.pageId, undefined, anchorOf(item))}
         >
           {item.icon && (
             <span className="page-list-icon" aria-hidden="true">
@@ -304,7 +307,11 @@ function rowSummary(item: WorkItem): string | undefined {
   return item.next;
 }
 
+/** Where on its page a row's link points: a to-do's own block. */
+const anchorOf = (item: WorkItem) => (item.blockId ? { anchor: item.blockId } : undefined);
+
 function TodoRow({ item, now }: { item: WorkItem; now: number }) {
+  const tabLink = useTabLink();
   const status = overviewStatus(item.status);
   const waiting = status === 'needs-you';
   return (
@@ -314,6 +321,7 @@ function TodoRow({ item, now }: { item: WorkItem; now: number }) {
         to="/pages/$pageId"
         params={{ pageId: item.pageId }}
         search={{ anchor: item.blockId }}
+        {...tabLink(item.pageId, undefined, anchorOf(item))}
       >
         <span className="work-home-todo-mark" aria-hidden="true" />
         <span className="work-home-todo-number">{item.number}</span>
@@ -374,6 +382,7 @@ function WorkLanding({
   hints?: HomeTitleHints;
   management?: PageTransport['management'];
 }) {
+  const tabLink = useTabLink();
   const pinned = management ? pages.filter((page) => page.pinned && !page.archived) : [];
   const recent = pages
     .filter((page) => !page.archived && page.pageType !== 'shell')
@@ -444,6 +453,7 @@ function WorkLanding({
                 to="/pages/$pageId"
                 params={{ pageId: item.pageId }}
                 title={item.title}
+                {...tabLink(item.pageId)}
               >
                 {item.title}
               </Link>
@@ -503,6 +513,7 @@ function WorkLanding({
 
 /** The page and to-do views share project scope. Project order has its own URL entry. */
 export function WorkHome() {
+  const tabLink = useTabLink();
   const space = workFrameRoute.useLoaderData();
   const { openNewPage } = useWorkFrame();
   const { transport } = rootRoute.useRouteContext();
@@ -928,7 +939,11 @@ export function WorkHome() {
                 <ul className="work-home-recent">
                   {recent.map((item) => (
                     <li key={item.key}>
-                      <Link to="/pages/$pageId" params={{ pageId: item.pageId }}>
+                      <Link
+                        to="/pages/$pageId"
+                        params={{ pageId: item.pageId }}
+                        {...tabLink(item.pageId)}
+                      >
                         <span className="work-home-recent-mark" aria-hidden="true">
                           ✓
                         </span>

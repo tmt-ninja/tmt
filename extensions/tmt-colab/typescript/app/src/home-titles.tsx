@@ -1,4 +1,4 @@
-import { pageLinkKey } from './page-link.js';
+import { useTabLink } from './document-tabs.js';
 import { Link } from '@tanstack/react-router';
 import { useEffect, useRef, useSyncExternalStore, type MouseEvent, type RefObject } from 'react';
 import { PageListPins } from '@tmt/browser-ui/data-table';
@@ -105,6 +105,7 @@ export function HomeTitleLink({
 }) {
   const link = useRef<HTMLAnchorElement>(null);
   useTitleHint(page, hints, link);
+  const tabLink = useTabLink();
   const title = pageTitle(page);
   return (
     <Link
@@ -112,8 +113,7 @@ export function HomeTitleLink({
       to="/pages/$pageId"
       params={{ pageId: page.id }}
       title={title}
-      onClick={onClick}
-      onKeyDown={pageLinkKey}
+      {...tabLink(page.id, onClick)}
     >
       {title}
     </Link>

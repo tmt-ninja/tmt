@@ -128,7 +128,15 @@ export function ColabShell({
     : undefined;
   // The app and the local preview keep the tabs in the address; a bare mount's address has no room.
   const documents = useDocumentTabs(
-    inShell() || !space ? currentPage : undefined,
+    !inShell() && space
+      ? undefined
+      : (currentPage ??
+          (location.pathname === WORK_HOME_PATH ||
+          isListPath(location.pathname) ||
+          location.pathname.startsWith('/short/')
+            ? null
+            : undefined)),
+    location.pathname,
     location.search,
     listed ?? NO_PAGES,
   );

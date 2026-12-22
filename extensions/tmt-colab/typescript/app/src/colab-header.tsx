@@ -201,7 +201,7 @@ export function ColabHeader({
   // A page route whose title sits in the bar (an HTML or shell page) joins it into the pill once the
   // window scrolls, so nothing unbacked sits over the content passing under the bare bar (12-02).
   const scrolled = useWindowScrolled(pageRoute && !structuredPage);
-  const tabs = useDocumentStrip() !== undefined && page && !embedded;
+  const tabs = useDocumentStrip() !== undefined && !embedded;
   if (embedded)
     return (
       <header className="colab-embedded-bar" ref={headerRef} aria-label={title}>
@@ -295,7 +295,7 @@ export function ColabHeader({
             : undefined
         }
         title={
-          titleVisible || headingSuffix !== undefined || caption !== undefined ? (
+          tabs || titleVisible || headingSuffix !== undefined || caption !== undefined ? (
             // The connection identity names the title's group for assistive technology, as the
             // module's own header names itself; nothing of it shows.
             <div
@@ -306,6 +306,7 @@ export function ColabHeader({
               data-block-title={structuredPage ? '' : undefined}
               data-tabs={tabs ? '' : undefined}
             >
+              {tabs && <DocumentStrip title={title} />}
               {titleVisible && (
                 <TitleElement
                   className={accessibleTitle ? 'colab-topbar-label' : undefined}
@@ -344,7 +345,6 @@ export function ColabHeader({
                   )}
                 </TitleElement>
               )}
-              {tabs && <DocumentStrip title={title} />}
               {(headingSuffix !== undefined || caption !== undefined) && (
                 <div className="tmt-ui-topbar-title-chips">
                   {headingSuffix}

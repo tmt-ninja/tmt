@@ -17,8 +17,9 @@ const tabs: BrowserDocumentTab[] = Array.from({ length: 9 }, (_, index) => ({
   title: `Page ${index + 1}`,
 }));
 const ids = (list: readonly BrowserDocumentTab[]) => list.map((tab) => tab.id);
-// Six tabs beside the overflow button: the storyboard's 1440 frame with nine open.
-const six = 6 * DOCUMENT_TAB_WIDTH + DOCUMENT_TABS_MORE_WIDTH;
+// Six tabs with their gaps and the row's edges beside the overflow button: the storyboard's 1440
+// frame with nine open.
+const six = 6 * (DOCUMENT_TAB_WIDTH + 2) + 6 + DOCUMENT_TABS_MORE_WIDTH;
 
 it('draws as many tabs as fit beside the overflow button and keeps the current one (#7522)', () => {
   expect(documentTabsLayout(tabs.slice(0, 3), 'p1', six)).toEqual({
@@ -32,6 +33,11 @@ it('draws as many tabs as fit beside the overflow button and keeps the current o
   const late = documentTabsLayout(tabs, 'p8', six);
   expect(ids(late.shown)).toEqual(['p1', 'p2', 'p3', 'p4', 'p5', 'p8']);
   expect(ids(late.hidden)).toEqual(['p6', 'p7', 'p9']);
+  // Tabs are as wide as their titles, so short ones leave room for more.
+  const short = documentTabsLayout(tabs, 'p1', six, (tab) => (tab.id === 'p2' ? 200 : 100));
+  expect(ids(short.hidden)).toEqual([]);
+  const wide = documentTabsLayout(tabs, 'p9', six, (tab) => (tab.id === 'p9' ? 200 : 150));
+  expect(ids(wide.shown)).toEqual(['p1', 'p2', 'p3', 'p4', 'p5', 'p9']);
   // However narrow, one tab stays on the row.
   expect(ids(documentTabsLayout(tabs, 'p9', 10).shown)).toEqual(['p9']);
 });
@@ -229,3 +235,48 @@ it.each([1440, 240])(
     act(() => root.unmount());
   },
 );
+
+it('closing a row of the list moves the focus to the row in its place, then to the strip (#8746)', () => {
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(six);
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+    width: six,
+  } as DOMRect);
+  host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  let open = [...tabs];
+  const draw = () =>
+    root.render(
+      <BrowserDocumentTabs
+        tabs={open}
+        current="p1"
+        label="Open pages"
+        onSelect={() => {}}
+        onClose={(id) => {
+          open = open.filter((tab) => tab.id !== id);
+          draw();
+        }}
+      />,
+    );
+  act(draw);
+  act(() => host!.querySelector<HTMLButtonElement>('button[aria-expanded]')!.click());
+  const close = (name: string) => {
+    const button = host!.querySelector<HTMLButtonElement>(`li button[aria-label="Close ${name}"]`)!;
+    act(() => button.focus());
+    act(() => button.click());
+    return document.activeElement!;
+  };
+  expect(close('Page 8').getAttribute('aria-label')).toBe('Close Page 9');
+  expect(close('Page 9').getAttribute('aria-label')).toBe('Close Page 7');
+  // The last hidden page went: every page is on the row, and the list with it is gone.
+  expect(close('Page 7').getAttribute('role')).toBe('tab');
+  expect(host.querySelector('ul')).toBeNull();
+  act(() => root.unmount());
+});

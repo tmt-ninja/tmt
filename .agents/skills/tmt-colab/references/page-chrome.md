@@ -223,6 +223,7 @@ Home keeps one vertical list viewport. Pins come first, then the stage tabs row,
 Save as shortcut and New page; when the tabs overflow they scroll and the two actions stay at the
 right (on phones as square icon actions with accessible names). After the full controls boundary
 passes the top, the sticky compact row retains condition chips, the same mounted search editor, Filter and New page.
+It sticks beside the pill, or below the bar while document tabs show there.
 On phones Sort is an icon action on the search row; at wider widths it scrolls away.
 A list-root IntersectionObserver derives this presentation without a stored preference;
 resize and instant scroll jumps sample the same boundary geometry. Observers and listeners
@@ -602,10 +603,11 @@ While recovery is required, the active Drawer presents the connection owner's ex
 Reconnect action in a mark-and-word notice below its header. It owns no connection
 state, probe or timer, and reconnect keeps the composer and draft mounted.
 
-Document tabs (#7522) show in the shared bar while more than one page is open. `document-search.ts`
+Document tabs (#7522) show in the shared bar while a page other than the one on screen is open, on
+pages, Work, the page list and a page that cannot open. `document-search.ts`
 owns the `tabs=` value and `document-tabs.tsx` its actions; the root route keeps the set across
 navigations. On a wide bar the strip replaces the title and the pill keeps to its module; from 900px
-down a count button follows the title. Host-drawn page links on an open page use `DocumentAnchor` or
-`useTabClick` for Cmd/Ctrl-click; a team tree row gives the shared menu its `openInTab`, which keeps
-the menu open. Page content, search, the quick switcher and Needs you keep the
+down a count button comes before the title, so it never moves. Host-drawn page links use
+`DocumentAnchor`, `useTabLink` or `useTabClick` for Cmd/Ctrl-click; a team tree row gives the
+shared menu its `openInTab`, which keeps the menu open. Page content, search, the quick switcher and Needs you keep the
 browser's own modified click.

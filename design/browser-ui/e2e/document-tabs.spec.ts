@@ -103,6 +103,12 @@ for (const theme of ['light', 'dark'])
         expect(centers).toHaveLength(9);
         expect(new Set(centers).size).toBe(1);
         expect(centers[0]).toBeGreaterThan(width - 32);
+        // Titles start on one edge, beside an icon or an agent's mark.
+        const starts = await sheet
+          .locator('li > button:first-child > span:not([aria-hidden])')
+          .evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().left));
+        expect(starts.length).toBeGreaterThanOrEqual(9);
+        expect(new Set(starts.map(Math.round)).size).toBe(1);
         const dots = await sheet
           .locator('.tmt-ui-attention-dot')
           .evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().right));

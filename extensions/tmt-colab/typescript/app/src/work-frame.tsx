@@ -13,6 +13,7 @@ import {
 } from 'react';
 import type { RefObject } from 'react';
 import { AppHeader } from './app-header.js';
+import { useDocumentStrip } from './document-tabs.js';
 import { useSpaceTitle } from './home-space.js';
 import { isListPath, WORK_HOME_PATH, WORK_LIST_PATH } from './list-history.js';
 import { NewPageDialog } from './late-dialogs.js';
@@ -62,6 +63,7 @@ export function WorkSurface({ space }: { space?: SpaceHome }) {
   const switcher = useQuickSwitcher();
   const scroller = useRef<HTMLElement>(null);
   const [compact, setCompact] = useState(false);
+  const strip = useDocumentStrip() !== undefined;
   const [creating, setCreating] = useState<{ project?: string }>();
   const openNewPage = (project?: string) => setCreating({ project });
   // The capsule menu's New team page arrives with `create` (#7522): New page opens once, and the
@@ -111,6 +113,7 @@ export function WorkSurface({ space }: { space?: SpaceHome }) {
       data-page-list={list ? '' : undefined}
       data-work-home={list ? undefined : ''}
       data-compact={list && compact ? '' : undefined}
+      data-document-strip={strip ? '' : undefined}
       tabIndex={-1}
       data-scroll-restoration-id="work-frame"
       data-shell-scroll-under

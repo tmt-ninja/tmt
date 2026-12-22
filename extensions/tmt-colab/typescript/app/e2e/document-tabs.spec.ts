@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { backToPageList, openModuleNavigation } from '../test/home-list.js';
+import { backToPageList, homeList, openModuleNavigation } from '../test/home-list.js';
 import { reviewScreenshot } from './captures.js';
 
 // Document tabs (#7522): the address owns the set, a tab opens behind the current page, and only
@@ -9,16 +9,18 @@ const id = (n: number) => `c010000${n}-1111-4111-8111-000000000001`;
 const [gui, chat, core, release] = [1, 2, 3, 4].map(id) as [string, string, string, string];
 const at = (page: string, tabs?: string) => `/colab/pages/${page}${tabs ? `?tabs=${tabs}` : ''}`;
 
-async function mount(page: Page, url: string) {
+const list = (tabs?: string) => `/colab/work/list${tabs ? `?tabs=${tabs}` : ''}`;
+
+async function mount(page: Page, url: string, unread?: string) {
   await page.goto('/');
   const origin = new URL(page.url()).origin;
   await page.route('**/colab/renderer.html', async (route) =>
     route.fulfill({ response: await route.fetch({ url: `${origin}/renderer.html` }) }),
   );
-  await page.evaluate(async ({ fixture, url }) => (await import(fixture)).mountTabs(url), {
-    fixture,
-    url,
-  });
+  await page.evaluate(
+    async ({ fixture, url, unread }) => (await import(fixture)).mountTabs(url, unread),
+    { fixture, url, unread },
+  );
 }
 test.afterEach(async ({ page }) => {
   await page.unrouteAll({ behavior: 'wait' });
@@ -59,6 +61,9 @@ for (const theme of ['light', 'dark'] as const)
     const bar = (await page.locator('.tmt-ui-topbar:visible').boundingBox())!;
     expect(strip.y).toBeGreaterThanOrEqual(bar.y);
     expect(strip.y + strip.height).toBeLessThanOrEqual(bar.y + bar.height);
+    // The app's own icon size does not reach the tabs' marks.
+    const mark = (await tab(page, 'Core decisions').locator('svg').first().boundingBox())!;
+    expect([mark.width, mark.height]).toEqual([14, 14]);
     await reviewScreenshot(page, `7522-tabs-1440-${theme}.png`);
 
     // Hover keeps the tab's own neutral colours, not the app's link colour for plain buttons.
@@ -83,9 +88,12 @@ for (const theme of ['light', 'dark'] as const)
     await expect(tabs(page)).toHaveText([/GUI squad board/, /Core decisions/]);
     await expect.poll(async () => (await connections(page)).live).toEqual(['GUI squad board']);
 
-    // Leaving for the list and coming Back keeps them too.
+    // The list shows them too, with no page on screen, and coming Back keeps them.
     await backToPageList(page);
-    await expect(tabs(page)).toHaveCount(0);
+    await expect(tabs(page)).toHaveText([/GUI squad board/, /Core decisions/]);
+    await expect(page.locator('[role="tab"][data-document-tab][aria-selected="true"]')).toHaveCount(
+      0,
+    );
     while (!(await here(page)).startsWith('/colab/pages/')) await page.goBack();
     await expect(tabs(page)).toHaveCount(2);
 
@@ -144,6 +152,162 @@ test('Cmd/Ctrl-click on a page link opens a tab; a click keeps the other tabs', 
   expect(await page.evaluate(() => 'sameDocument' in window)).toBe(true);
 });
 
+test('a page list link opens a tab behind the list, and the strip shows it (#8723)', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mount(page, list());
+  const link = (name: string) => homeList(page).getByRole('link', { name, exact: true }).first();
+  await expect(link('Core decisions')).toBeVisible();
+  await expect(tabs(page)).toHaveCount(0);
+  await link('Core decisions').click({ modifiers: ['ControlOrMeta'] });
+  await expect(tabs(page)).toHaveText([/Core decisions/]);
+  await expect.poll(() => here(page)).toBe(list(core));
+  // The same from the keyboard, and from the row's own action.
+  await link('Release plan').focus();
+  await page.keyboard.press('ControlOrMeta+Enter');
+  await expect.poll(() => here(page)).toBe(list(`${core},${release}`));
+  await expect(link('Release plan')).toBeFocused();
+  const own = page.getByRole('button', { name: 'Open GUI squad board in a new tab' }).first();
+  await link('GUI squad board').hover();
+  await own.click();
+  await expect.poll(() => here(page)).toBe(list(`${core},${release},${gui}`));
+  // Nothing connected to them, and the browser opened no tab of its own.
+  expect((await connections(page)).opened).toEqual([]);
+  expect(page.context().pages()).toHaveLength(1);
+  // A tab closes there, and opens its page with the others beside it.
+  await tab(page, 'Release plan').hover();
+  await tab(page, 'Release plan').getByRole('button', { name: 'Close Release plan' }).click();
+  await expect.poll(() => here(page)).toBe(list(`${core},${gui}`));
+  await tab(page, 'GUI squad board').click();
+  await expect(body(page, 'GUI squad board')).toBeVisible();
+  await expect.poll(() => here(page)).toBe(at(gui, `${core},-`));
+});
+
+test('the sticky list controls clear the open tabs (#8723)', async ({ page }) => {
+  for (const [width, height] of [
+    [1440, 500],
+    [390, 500],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await mount(page, list(`${core},${release}`));
+    const home = page.locator('[data-page-list]');
+    await expect(
+      homeList(page).getByRole('link', { name: 'Core decisions' }).first(),
+    ).toBeVisible();
+    await home.evaluate((node) => (node.scrollTop = node.scrollHeight));
+    await expect(home).toHaveAttribute('data-compact', '');
+    const strip = (await page.locator('#tabs-fixture .tmt-ui-document-tabs').boundingBox())!;
+    const search = (await home.locator('.page-list-search').boundingBox())!;
+    const controls = (await home.locator('.page-list-controls').boundingBox())!;
+    expect(search.y).toBeGreaterThanOrEqual(strip.y + strip.height);
+    // The search starts on the column's edge, where the table does.
+    const rows = (await home.getByRole('grid').first().boundingBox())!;
+    expect(Math.abs(search.x - rows.x)).toBeLessThanOrEqual(1);
+    // It turned compact as it reached that place, so the row did not jump there.
+    const top = await home.evaluate((node) => {
+      const boundary = node.querySelector('.page-list-controls-boundary')!;
+      return boundary.getBoundingClientRect().bottom - node.getBoundingClientRect().top;
+    });
+    expect(top).toBeLessThanOrEqual(controls.y);
+  }
+});
+
+test('the page left for the list keeps its tab, whose place the next page takes (#8723)', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mount(page, at(chat, `${gui},-,${core}`));
+  await expect(body(page, 'Chat panel follow-ups')).toBeVisible();
+  await backToPageList(page);
+  await expect(tabs(page)).toHaveText([/GUI squad board/, /Chat panel/, /Core decisions/]);
+  await expect.poll(() => here(page)).toContain(`tabs=${gui},-${chat},${core}`);
+  // The address says so without the window's memory, as after a reload.
+  await mount(page, await here(page));
+  await expect(tabs(page)).toHaveText([/GUI squad board/, /Chat panel/, /Core decisions/]);
+  await homeList(page).getByRole('link', { name: 'Release plan', exact: true }).first().click();
+  await expect(body(page, 'Release plan')).toBeVisible();
+  await expect.poll(() => here(page)).toBe(at(release, `${gui},-,${core}`));
+});
+
+test('Work links open tabs behind Work (#8723)', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mount(page, '/colab/?work=home');
+  const link = page.locator('[data-work-home]').getByRole('link', { name: 'GUI squad board' });
+  await link.first().click({ modifiers: ['ControlOrMeta'] });
+  await expect(tabs(page)).toHaveText([/GUI squad board/]);
+  await expect.poll(() => here(page)).toBe(`/colab/?work=home&tabs=${gui}`);
+  expect(page.context().pages()).toHaveLength(1);
+  expect((await connections(page)).opened).toEqual([]);
+});
+
+test('the keyboard stays on the strip when it changes the page (#8723)', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mount(page, at(gui, `-,${chat},${core}`));
+  await expect(body(page, 'GUI squad board')).toBeVisible();
+  await tab(page, 'GUI squad board').focus();
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Enter');
+  await expect(body(page, 'Chat panel follow-ups')).toBeVisible();
+  await expect(tab(page, 'Chat panel follow-ups')).toBeFocused();
+  // Closing the page on screen shows its neighbour, which takes the focus.
+  await page.keyboard.press('Delete');
+  await expect(body(page, 'Core decisions')).toBeVisible();
+  await expect(tab(page, 'Core decisions')).toBeFocused();
+});
+
+test('closing a page in the phone sheet keeps the focus in the sheet (#8746)', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mount(page, at(gui, `-,${chat},${core},${release}`));
+  await expect(body(page, 'GUI squad board')).toBeVisible();
+  await page.getByRole('button', { name: '4 tabs' }).click();
+  const sheet = page.getByRole('dialog');
+  const close = (name: string) => sheet.getByRole('button', { name: `Close ${name}` });
+  // The row that takes its place, then the one before it at the end of the list.
+  await close('Core decisions').press('Enter');
+  await expect(sheet).toHaveAccessibleName('3 tabs');
+  await expect(close('Release plan')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(sheet).toHaveAccessibleName('2 tabs');
+  await expect(close('Chat panel follow-ups')).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(
+    sheet.getByRole('button', { name: 'Chat panel follow-ups', exact: true }),
+  ).toBeFocused();
+});
+
+test('a page that cannot open keeps the other tabs in reach (#8723)', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await page.evaluate(
+    async ({ app, url }) => (await import(app)).mountHostApp(url, undefined, true),
+    { app: '/test/spa-links-browser.tsx', url: at(id(0), `${gui},-,${core}`) },
+  );
+  await expect(page.locator('main').getByRole('heading', { level: 2 })).toBeVisible();
+  // The page that failed is the selected tab; pages the list does not hold claim no title.
+  await expect(tabs(page)).toHaveCount(3);
+  await expect(tabs(page).nth(1)).toHaveAttribute('aria-selected', 'true');
+  await expect(tabs(page).first()).toHaveText('Unknown page');
+  await tabs(page).nth(2).click();
+  await expect.poll(() => here(page)).toBe(at(core, `${gui},${id(0)},-`));
+});
+
+test('the address of a deleted page keeps the other tabs in reach (#8723)', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mount(page, `/colab/p/${id(0).slice(0, 8)}?tabs=${gui},-,${core}`);
+  await expect(page.getByRole('heading', { name: 'This page was deleted' })).toBeVisible();
+  await expect(tabs(page)).toHaveText([/GUI squad board/, /Core decisions/]);
+  await tab(page, 'Core decisions').click();
+  await expect(body(page, 'Core decisions')).toBeVisible();
+  await expect.poll(() => here(page)).toBe(at(core, `${gui},-`));
+});
+
+test('a page whose title is not read yet is named by its number (#8723)', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mount(page, `/colab/p/${id(0).slice(0, 8)}?tabs=${gui},-,${core}`, core);
+  await expect(tabs(page)).toHaveText([/GUI squad board/, /W-3/]);
+});
+
 test('pages left behind leave memory', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await mount(page, at(gui, `-,${chat},${core}`));
@@ -192,12 +356,14 @@ for (const theme of ['light', 'dark'] as const)
     const long = id(5);
     await mount(page, at(gui, ['-', long, ...[2, 3, 4, 6, 7, 8, 9].map(id)].join(',')));
     await expect(body(page, 'GUI squad board')).toBeVisible();
-    // A long title ends in an ellipsis inside a tab of the same width as the others.
+    // A tab is as wide as its title up to a limit, where the title ends in an ellipsis.
     const cut = tab(page, 'Go rewrite');
     const widths = await tabs(page).evaluateAll((all) =>
       all.map((one) => one.getBoundingClientRect().width),
     );
-    expect(new Set(widths).size).toBe(1);
+    expect(Math.max(...widths)).toBe(184);
+    expect(await cut.evaluate((one) => one.getBoundingClientRect().width)).toBe(184);
+    expect(Math.min(...widths)).toBeLessThan(150);
     const title = cut.locator('.tmt-ui-document-tab-title');
     await expect(title).toHaveCSS('text-overflow', 'ellipsis');
     expect(await title.evaluate((one) => one.scrollWidth > one.clientWidth)).toBe(true);
@@ -229,6 +395,12 @@ for (const theme of ['light', 'dark'] as const)
     await count.click();
     const sheet = page.getByRole('dialog', { name: '3 tabs' });
     await expect(sheet).toBeInViewport({ ratio: 1 });
+    // Titles start on one edge, beside an icon or an agent's mark.
+    const starts = await sheet
+      .locator('.tmt-ui-document-tab-title')
+      .evaluateAll((nodes) => nodes.map((node) => Math.round(node.getBoundingClientRect().left)));
+    expect(starts).toHaveLength(3);
+    expect(new Set(starts).size).toBe(1);
     await reviewScreenshot(page, `7522-tabs-390-open-${theme}.png`);
     // The heading row is one line of text: the app's plain-button padding does not reach it.
     const others = (await sheet.getByRole('button', { name: 'Close others' }).boundingBox())!;

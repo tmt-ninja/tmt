@@ -1,17 +1,29 @@
 /* Document tabs (#7522): the pages open in a window, one row beside the capsule that never wraps.
-   Each tab has one width (DOCUMENT_TAB_WIDTH in document-tabs.tsx); the rest wait behind "+N". Its
-   own entry, like the tree: only a host that draws tabs loads it. */
+   A tab is as wide as its title up to a limit; the rest wait behind "+N". The sizes a layout counts
+   on are in document-tabs.tsx. Its own entry, like the tree: only a host that draws tabs loads it. */
 .tmt-ui-document-tabs {
-  display: flex;
-  align-items: center;
   min-width: 0;
-  gap: var(--tmt-ui-space-xs);
   color: var(--tmt-ui-color-text);
   font-family: var(--tmt-ui-font-body);
   font-size: 13px;
 }
-.tmt-ui-document-tabs > [role='tablist'] {
+/* One surround, the pill's height and surface: a page scrolls under the bar, never through a tab. */
+.tmt-ui-document-tabs-row {
+  box-sizing: border-box;
   display: flex;
+  align-items: center;
+  gap: 2px;
+  width: fit-content;
+  max-width: 100%;
+  height: 32px;
+  padding: 2px;
+  border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  border-radius: var(--tmt-ui-radius-pill);
+  background: var(--tmt-ui-surface-sheet);
+}
+.tmt-ui-document-tabs-row > [role='tablist'] {
+  display: flex;
+  gap: 2px;
   min-width: 0;
   overflow: hidden;
 }
@@ -21,23 +33,30 @@
   flex: none;
   align-items: center;
   gap: var(--tmt-ui-space-xs);
-  width: 168px;
-  height: 32px;
+  width: max-content;
+  min-width: 88px;
+  max-width: 184px;
+  height: 26px;
   padding: 0 calc(var(--tmt-ui-space-xs) - var(--tmt-ui-rule-width)) 0
     calc(var(--tmt-ui-space-s) - var(--tmt-ui-rule-width));
   border: var(--tmt-ui-rule-width) solid transparent;
   border-radius: var(--tmt-ui-radius-pill);
   color: var(--tmt-ui-color-secondary);
   cursor: pointer;
+  user-select: none;
 }
 .tmt-ui-document-tab:hover {
+  background: var(--tmt-ui-surface-command);
+}
+.tmt-ui-document-tab:active {
   background: var(--tmt-ui-surface-hover);
+  color: var(--tmt-ui-color-text);
 }
 .tmt-ui-document-tab[aria-selected='true'] {
-  background: var(--tmt-ui-surface-command);
+  background: var(--tmt-ui-surface-hover);
   border-color: var(--tmt-ui-surface-rule);
   color: var(--tmt-ui-color-text);
-  font-weight: 500;
+  font-weight: 600;
 }
 .tmt-ui-document-tab:focus-visible {
   border-color: var(--tmt-ui-color-focus);
@@ -50,7 +69,16 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.tmt-ui-document-tab-sync {
+/* The bold width is always kept, so choosing a tab moves none of the others. */
+.tmt-ui-document-tab-title[data-title]::after {
+  content: attr(data-title) / '';
+  display: block;
+  height: 0;
+  overflow: hidden;
+  font-weight: 600;
+  visibility: hidden;
+}
+.tmt-ui-document-tabs .tmt-ui-document-tab-sync {
   flex: none;
   width: 14px;
   height: 14px;
@@ -63,11 +91,12 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .tmt-ui-document-tab-sync {
+  .tmt-ui-document-tabs .tmt-ui-document-tab-sync {
     animation: none;
   }
 }
 .tmt-ui-document-tab-close {
+  position: relative;
   display: grid;
   flex: none;
   place-items: center;
@@ -79,6 +108,14 @@
   background: transparent;
   color: var(--tmt-ui-color-secondary);
   cursor: pointer;
+}
+/* Small controls take a press around them too. */
+.tmt-ui-document-tab-close::after,
+:where(.tmt-ui-document-tabs[data-compact]) .tmt-ui-document-tabs-more > button::after,
+.tmt-ui-document-tabs-sheet-head > button::after {
+  content: '';
+  position: absolute;
+  inset: -3px;
 }
 .tmt-ui-document-tab-close > svg {
   width: 12px;
@@ -104,8 +141,9 @@
   display: inline-flex;
   align-items: center;
   gap: var(--tmt-ui-space-xs);
-  width: 56px;
-  height: 32px;
+  width: 68px;
+  height: 26px;
+  padding: 0;
   justify-content: center;
   border: 0;
   border-radius: var(--tmt-ui-radius-pill);
@@ -116,41 +154,81 @@
 }
 :where(.tmt-ui-document-tabs[data-compact]) .tmt-ui-document-tabs-more > button {
   box-sizing: border-box;
+  position: relative;
+  width: 64px;
+  height: 32px;
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
   background: var(--tmt-ui-surface-sheet);
+}
+.tmt-ui-document-tabs[data-compact] .tmt-ui-document-tabs-more > button::after {
+  inset: -7px;
+}
+.tmt-ui-document-tabs-more > button:focus-visible {
+  outline: var(--tmt-ui-rule-width) solid var(--tmt-ui-color-focus);
+  outline-offset: -1px;
 }
 .tmt-ui-document-tabs[data-compact] .tmt-ui-document-tabs-more > button:focus-visible {
   border-color: var(--tmt-ui-color-focus);
   outline: 0;
 }
-.tmt-ui-document-tabs-more > button:hover,
+.tmt-ui-document-tabs-more > button:hover {
+  background: var(--tmt-ui-surface-command);
+}
+.tmt-ui-document-tabs-more > button:active,
 .tmt-ui-document-tabs-more > button[aria-expanded='true'] {
   background: var(--tmt-ui-surface-hover);
+  color: var(--tmt-ui-color-text);
 }
 .tmt-ui-document-tabs-list {
   position: absolute;
-  inset-block-start: calc(100% + var(--tmt-ui-space-xs));
-  inset-inline-end: 0;
+  inset-block-start: calc(100% + var(--tmt-ui-space-s));
+  inset-inline-end: calc(-1 * var(--tmt-ui-rule-width) - 2px);
   z-index: 1;
   display: grid;
-  min-width: 220px;
-  max-width: 320px;
+  box-sizing: border-box;
+  width: 300px;
+  max-height: min(70dvh, 480px);
+  overflow: auto;
+  overscroll-behavior: contain;
   margin: 0;
   padding: var(--tmt-ui-space-xs);
   border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
-  border-radius: var(--tmt-ui-radius-card);
-  background: var(--tmt-ui-surface-command);
+  border-radius: var(--tmt-ui-radius-menu);
+  background: var(--tmt-ui-surface-sheet);
+  box-shadow: var(--tmt-ui-shadow-overlay);
   list-style: none;
+}
+/* The list's own name, already read to assistive technology, as its heading. */
+.tmt-ui-document-tabs-list[aria-label]::before {
+  content: attr(aria-label) / '';
+  padding: var(--tmt-ui-space-xs) var(--tmt-ui-space-s);
+  color: var(--tmt-ui-color-secondary);
+  font-size: var(--tmt-ui-caption-size);
+}
+/* Close others, after the pages. */
+.tmt-ui-document-tabs-list > li:last-child:not(:has(> :nth-child(2))) {
+  margin-block-start: var(--tmt-ui-space-xs);
+  padding-block-start: var(--tmt-ui-space-xs);
+  border-block-start: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+  border-radius: 0;
+  /* It stays in reach while a long list scrolls. */
+  position: sticky;
+  inset-block-end: calc(-1 * var(--tmt-ui-space-xs));
+  background: var(--tmt-ui-surface-sheet);
 }
 .tmt-ui-document-tabs-list li {
   display: flex;
   align-items: center;
   min-width: 0;
-  padding-inline-end: var(--tmt-ui-space-s);
   border-radius: var(--tmt-ui-radius-field);
 }
+.tmt-ui-document-tabs-list li > :is(.tmt-ui-document-tab-icon, .tmt-ui-document-tab-close) {
+  box-sizing: border-box;
+  width: 32px;
+  height: 32px;
+}
 .tmt-ui-document-tabs-list li > .tmt-ui-document-tab-icon {
-  width: 20px;
+  padding: 9px;
 }
 .tmt-ui-document-tabs-list li > button:first-child {
   display: flex;
@@ -158,6 +236,7 @@
   gap: var(--tmt-ui-space-xs);
   flex: 1;
   min-width: 0;
+  min-height: 32px;
   padding: var(--tmt-ui-space-xs) var(--tmt-ui-space-s);
   border: 0;
   border-radius: var(--tmt-ui-radius-field);
@@ -170,15 +249,22 @@
 .tmt-ui-document-tabs-list li > button:first-child:hover {
   background: var(--tmt-ui-surface-hover);
 }
-.tmt-ui-document-tab-icon {
+/* The strip's class comes first here, so a host's own icon rule never wins. */
+.tmt-ui-document-tabs .tmt-ui-document-tab-icon {
   flex: none;
   width: 14px;
   height: 14px;
   color: var(--tmt-ui-color-secondary);
 }
-.tmt-ui-document-tabs-more > button > svg {
+.tmt-ui-document-tabs-more > button > svg,
+.tmt-ui-document-tabs-list li > button:first-child > svg {
+  flex: none;
   width: 14px;
   height: 14px;
+}
+/* An icon takes an agent mark's width, so the titles of a list start on one edge. */
+.tmt-ui-document-tabs-list li > button:first-child > svg {
+  margin-inline: 5px;
 }
 /* A phone: one count button, and the open pages in a sheet from the bottom of the window. */
 .tmt-ui-document-tabs-sheet {
@@ -187,13 +273,21 @@
   z-index: 20;
   display: grid;
   gap: var(--tmt-ui-space-s);
+  align-content: start;
   max-height: 70dvh;
   padding: var(--tmt-ui-space-m) var(--tmt-ui-space-s)
     calc(var(--tmt-ui-space-m) + env(safe-area-inset-bottom, 0px));
   overflow: auto;
-  border-radius: var(--tmt-ui-radius-card) var(--tmt-ui-radius-card) 0 0;
-  background: var(--tmt-ui-surface-command);
-  box-shadow: 0 -8px 24px rgb(0 0 0 / 12%);
+  overscroll-behavior: contain;
+  border-radius: var(--tmt-ui-radius-menu) var(--tmt-ui-radius-menu) 0 0;
+  background: var(--tmt-ui-surface-sheet);
+  box-shadow: var(--tmt-ui-shadow-overlay);
+}
+.tmt-ui-document-tabs-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  background: var(--tmt-ui-surface-scrim);
 }
 .tmt-ui-document-tabs-sheet-head {
   display: flex;
@@ -202,6 +296,11 @@
   padding: 0 var(--tmt-ui-space-s);
 }
 .tmt-ui-document-tabs-sheet-head > button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--tmt-ui-space-xs);
+  padding: 0;
   border: 0;
   background: transparent;
   color: var(--tmt-ui-color-secondary);
@@ -211,9 +310,32 @@
 .tmt-ui-document-tabs-sheet > .tmt-ui-document-tabs-list {
   position: static;
   min-width: 0;
-  max-width: none;
+  width: auto;
+  max-height: none;
+  overflow: visible;
   border: 0;
   padding: 0;
+  box-shadow: none;
+}
+.tmt-ui-document-tabs-sheet-head > button::after {
+  inset: -12px -8px;
+}
+.tmt-ui-document-tabs-sheet-head > button > svg {
+  width: 14px;
+  height: 14px;
+}
+/* A finger's row: every control in it is 44px. */
+.tmt-ui-document-tabs-sheet li > button:first-child {
+  min-height: 44px;
+  padding-inline-end: 0;
+  font-size: 15px;
+}
+.tmt-ui-document-tabs-sheet li > :is(.tmt-ui-document-tab-icon, .tmt-ui-document-tab-close) {
+  width: 44px;
+  height: 44px;
+}
+.tmt-ui-document-tabs-sheet li > .tmt-ui-document-tab-icon {
+  padding: 14px;
 }
 .tmt-ui-document-tabs-sheet li[aria-current='page'] {
   background: var(--tmt-ui-surface-hover);

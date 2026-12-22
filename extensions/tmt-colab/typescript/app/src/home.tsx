@@ -91,6 +91,7 @@ import {
   type Condition,
   type SearchEdit,
 } from './page-list-search.js';
+import { DocumentTabsContext, useDocumentStrip } from './document-tabs.js';
 import { HomePinnedPages, HomeTitleLink } from './home-titles.js';
 import { PAGE_LIMIT } from './page-projects.js';
 import {
@@ -306,6 +307,9 @@ export function Home() {
   const pages = sortDirection === 'ascending' ? filteredPages : [...filteredPages].reverse();
   const pageById = new Map(pages.map((page) => [page.id, page]));
   const { scroller: section, compact, setCompact, openNewPage } = useWorkFrame();
+  // Open document tabs take the bar beside the pill, so the compact row sticks below it (#8723).
+  const stickyTop =
+    useDocumentStrip() === undefined ? '--tmt-ui-shell-pill-top' : '--tmt-ui-shell-topbar-height';
   const controlsBoundary = useRef<HTMLDivElement>(null);
   const compactFocus = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
@@ -320,12 +324,11 @@ export function Home() {
     const boundary = controlsBoundary.current;
     if (!root || !boundary) return;
     // Observe normal flow, never the sticky row: its changing height must not move the trigger.
-    // The pill's inset is read when sizes change, not on every scroll: reading a style after the
+    // The inset is read when sizes change, not on every scroll: reading a style after the
     // windowed rows changed forced a style recalculation per scroll step (gui-smooth).
     let inset = 0;
     const readInset = () => {
-      inset =
-        Number.parseFloat(getComputedStyle(root).getPropertyValue('--tmt-ui-shell-pill-top')) || 0;
+      inset = Number.parseFloat(getComputedStyle(root).getPropertyValue(stickyTop)) || 0;
     };
     readInset();
     const measure = () => {
@@ -361,7 +364,7 @@ export function Home() {
       resize.disconnect();
       root.removeEventListener('scroll', measure);
     };
-  }, [section, setCompact, view, projectKey, space.pages]);
+  }, [section, setCompact, stickyTop, view, projectKey, space.pages]);
   useListTop(section, JSON.stringify([view, filter, sort]));
   const counts = projectCounts(scoped);
   const waiting = waitingCount(scoped);
@@ -745,7 +748,9 @@ export function Home() {
         : { text: writing.failureText(outcome.failure), failed: true },
     );
   }
+  const documents = useContext(DocumentTabsContext);
   function openInNewTab(pageId: string) {
+    if (documents) return documents.openInTab(pageId);
     const location = router.buildLocation({ to: '/pages/$pageId', params: { pageId } });
     window.open(router.history.createHref(location.publicHref), '_blank', 'noopener');
   }

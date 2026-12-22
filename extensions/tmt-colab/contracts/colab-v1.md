@@ -6418,8 +6418,9 @@ UUIDs in tab order, separated by commas, with `-` as the place of the page the p
 cosmetic like the hints above: it admits nothing, supplies no title, and one malformed entry or more
 than 4096 characters drops the whole set. Navigation inside Colab keeps it, so a page opened from the
 list or a link takes the current tab's place; opening or closing another tab replaces the history
-entry. A page link Colab copies or hands to page content never carries it. Only the page on screen is
-opened: an inactive tab is a title from the owner's list and holds no connection. A mounted address
+entry. Work and the page list show the same tabs (#8723): there `-<page UUID>` is the page the reader
+left, whose place the next page they open takes. A page link Colab copies or hands to page content
+never carries it. Only the page on screen is opened: an inactive tab is a title from the owner's list and holds no connection. A mounted address
 outside the app has no tabs.
 
 ### Browser settings reference (#4710)
@@ -6924,7 +6925,8 @@ current row with its parents open, and a filter field from a row count. Its styl
 only, requests no host data and creates no navigation.
 
 The tmt GUI document tabs tag (`tmt-ui-document-tabs`, #7522) renders the pages open in a window as
-one row that never wraps: authored entries with a title, an optional kind (page, team or agent) and
+one row that never wraps, each tab as wide as its title up to a limit: authored entries with a
+title, an optional kind (page, team or agent) and
 a needs-you mark, the current one always on the row and the rest behind "+N", or one count button
 and its sheet when the strip is narrower than two tabs. Its tabs switch and close inside the mockup
 only. Its stylesheet is `@tmt/browser-ui/document-tabs.css`, loaded only by a frame that declares
