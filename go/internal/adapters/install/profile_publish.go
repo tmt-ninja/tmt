@@ -27,21 +27,33 @@ func PublishProfileHooks(profile *os.Root, name, provider, launcher string) erro
 	})
 }
 
-// PublishProfileSetting adds one JSON setting that the profile does not name
-// yet. A value the person chose in that profile stays.
-func PublishProfileSetting(profile *os.Root, name, key string, value []byte) error {
+// ProfileSetting is one JSON setting and its encoded value.
+type ProfileSetting struct {
+	Key   string
+	Value []byte
+}
+
+// PublishProfileSettings adds the JSON settings that the profile does not name
+// yet. A value the person chose in that profile stays. All settings go in one
+// write, so a seat never starts with only some of them.
+func PublishProfileSettings(profile *os.Root, name string, settings ...ProfileSetting) error {
 	return editProfileFile(profile, name, func(body []byte) ([]byte, error) {
 		if body == nil {
 			body = []byte("{}")
 		}
-		layout, err := setupObjectSpans(body)
-		if err != nil {
-			return nil, err
+		for _, setting := range settings {
+			layout, err := setupObjectSpans(body)
+			if err != nil {
+				return nil, err
+			}
+			if _, present := layout.fields[setting.Key]; present {
+				continue
+			}
+			if body, err = setSetupField(body, setting.Key, setting.Value); err != nil {
+				return nil, err
+			}
 		}
-		if _, present := layout.fields[key]; present {
-			return body, nil
-		}
-		return setSetupField(body, key, value)
+		return body, nil
 	})
 }
 

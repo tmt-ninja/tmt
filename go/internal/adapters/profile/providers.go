@@ -142,7 +142,13 @@ func createClaude(root home.Root, dir string) error {
 		if err != nil {
 			return err
 		}
-		return install.PublishProfileSetting(opened, "settings.json", "claudeMdExcludes", value)
+		// A claude.ai sign-in otherwise downloads the account's skills and
+		// plugins into the profile.
+		off := []byte("false")
+		return install.PublishProfileSettings(opened, "settings.json",
+			install.ProfileSetting{Key: "claudeMdExcludes", Value: value},
+			install.ProfileSetting{Key: "syncClaudeAiSkills", Value: off},
+			install.ProfileSetting{Key: "syncClaudeAiPlugins", Value: off})
 	})
 }
 
