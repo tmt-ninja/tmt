@@ -6,6 +6,7 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { writeExecutable } from '../support/executable-fixture.mjs';
@@ -206,6 +207,8 @@ function run(
     missingSources?: boolean;
     dpkgKills?: string;
     capture?: boolean;
+    sourcesList?: string;
+    symlinkedSources?: boolean;
   } = {}
 ) {
   const dir = mkdtempSync(path.join(root, 'case-'));
@@ -215,7 +218,16 @@ function run(
   mkdirSync(scratch);
   const originalSources = (input.sources ?? sourcesFor)(list);
   const originalMirrors = input.mirrors === undefined ? mirrors : input.mirrors;
-  if (!input.missingSources) writeFileSync(sources, originalSources);
+  const sourcesList = path.join(dir, 'sources.list');
+  // The stock Ubuntu file only points at ubuntu.sources.
+  writeFileSync(
+    sourcesList,
+    input.sourcesList ?? '# Ubuntu sources have moved to /etc/apt/sources.list.d/ubuntu.sources\n'
+  );
+  if (input.symlinkedSources) {
+    writeFileSync(path.join(dir, 'linked.sources'), originalSources);
+    symlinkSync(path.join(dir, 'linked.sources'), sources);
+  } else if (!input.missingSources) writeFileSync(sources, originalSources);
   if (originalMirrors !== null) writeFileSync(list, originalMirrors);
   const result = spawnSync('/bin/bash', ['-e', '-o', 'pipefail', '-c', script], {
     env: {
@@ -234,6 +246,7 @@ function run(
       DPKG_KILLS: input.dpkgKills ?? '0',
       APT_SOURCES: sources,
       APT_MIRRORS: list,
+      APT_SOURCES_LIST: sourcesList,
       TMPDIR: scratch,
     },
     encoding: 'utf8',
@@ -260,6 +273,8 @@ function run(
     beforeInstall,
     beforeUpdate,
     list,
+    sourcesPath: sources,
+    sourcesList,
     originalMirrors,
     originalSources,
     capture: path.join(dir, 'captured'),
@@ -451,7 +466,61 @@ describe('apt-install composite action', () => {
   it('keeps the production source paths internal', () => {
     expect(action).toContain('        APT_SOURCES: /etc/apt/sources.list.d/ubuntu.sources\n');
     expect(action).toContain('        APT_MIRRORS: /etc/apt/apt-mirrors.txt\n');
+    expect(action).toContain('        APT_SOURCES_LIST: /etc/apt/sources.list\n');
     expect(action.split('runs:')[0]).not.toMatch(/APT_SOURCES|APT_MIRRORS/);
+  });
+
+  it.each([
+    ['empty', '', false, 'is empty'],
+    ['blank', '\n \t\n', false, 'is only comments or blank lines'],
+    ['comment-only', '# Types: deb\n  # URIs: x\n\n', false, 'is only comments or blank lines'],
+    ['symlinked empty', '', true, 'is a symlink to a file that is empty'],
+  ] as const)(
+    'fails before any apt command on %s sources',
+    (_, content, symlinkedSources, state) => {
+      const { result, lines, sourcesPath, sourcesList } = run('', '0', {
+        sources: () => content,
+        symlinkedSources,
+      });
+      expect(result.status).toBe(1);
+      expect(result.stderr).toBe(
+        `apt-install: unusable apt sources: ${sourcesPath} ${state}, and ${sourcesList} has no deb line. No packages were requested.\n`
+      );
+      expect(lines('timeouts')).toEqual([]);
+      expect(lines('apt')).toEqual([]);
+      expect(lines('sleeps')).toEqual([]);
+    }
+  );
+
+  it.each([
+    ['healthy', {}],
+    ['healthy symlinked', { symlinkedSources: true }],
+    [
+      'unknown-layout',
+      { sources: (): string => 'Types: deb\nURIs: https://mirror.example/ubuntu/\n' },
+    ],
+    ['unterminated last line', { sources: (): string => '# kept\nX-Unknown: yes' }],
+    ['absent', { missingSources: true }],
+    [
+      'empty, supplied by sources.list,',
+      {
+        sources: (): string => '',
+        sourcesList: 'deb https://archive.ubuntu.com/ubuntu/ noble main',
+      },
+    ],
+  ] as const)('runs the usual commands with %s sources', (_, input) => {
+    const { result, lines } = run('', '0', input);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stderr).toBe('');
+    expect(lines('apt')).toEqual([update, download, unpack]);
+  });
+
+  it('leaves a missing package to apt instead of reporting a source problem', () => {
+    const { result, lines } = run('download', '99', { failStatus: '100' });
+    expect(result.status).toBe(100);
+    expect(lines('download')).toHaveLength(3);
+    expect(result.stderr).toContain('attempt 3 of 3 with status 100');
+    expect(result.stderr).not.toContain('unusable apt sources');
   });
 
   it('captures only downloaded archives and uses the same archive directory for unpack', () => {

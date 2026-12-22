@@ -168,6 +168,9 @@ downloaded files (`--no-download`) in two 240 s attempts; before the second, it 
 `dpkg --configure -a`, so the retry starts from a repaired dpkg state. After the first
 timeout of either network phase, only Azure is removed from the verified runner-image
 mirror list for remaining attempts; unexpected layouts are logged and unchanged.
+Before `update`, an `ubuntu.sources` that is empty or only comments fails at once,
+naming the file and its state, unless `sources.list` has a `deb` line. The action
+does not rewrite apt sources to repair it.
 Go test and native process shards use the [archive cache](../../../../.github/actions/apt-install/cached/action.yml)
 for `tmux zsh`. Only standalone Go shard `ordinary-cli-0` on a main push seeds the
 shell key. Shell and Chromium archives use separate keys and directories, with the

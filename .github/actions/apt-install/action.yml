@@ -5,7 +5,9 @@ description: >-
   packages first and unpacks them in a separate, longer bound, so a network
   timeout never interrupts dpkg. It first drops the runner image's unused Google
   Chrome (dl.google.com) and Microsoft (packages.microsoft.com) apt sources so
-  their index failures do not block Ubuntu packages. Does nothing on other operating systems.
+  their index failures do not block Ubuntu packages. It fails at once when
+  ubuntu.sources has no entries and sources.list supplies none either.
+  Does nothing on other operating systems.
 inputs:
   packages:
     description: Space-separated package names.
@@ -24,6 +26,7 @@ runs:
         ARCHIVE_OUTPUT: ${{ inputs.archive-output }}
         APT_SOURCES: /etc/apt/sources.list.d/ubuntu.sources
         APT_MIRRORS: /etc/apt/apt-mirrors.txt
+        APT_SOURCES_LIST: /etc/apt/sources.list
       run: |
         for source in $(grep -lF -e dl.google.com -e packages.microsoft.com /etc/apt/sources.list.d/* 2>/dev/null || true); do
           sudo rm -f "$source"
@@ -35,6 +38,26 @@ runs:
         if [ -f "$APT_SOURCES" ] && [ ! -L "$APT_SOURCES" ] && [ -r "$APT_SOURCES" ]; then
           printf 'apt-install: initial ubuntu.sources:\n'
           cat "$APT_SOURCES" || true
+        fi
+        # Without entries every attempt ends in "no installation candidate" and a
+        # retry cannot help. A deb line in sources.list can still supply packages.
+        has_line() {
+          local line
+          [ -f "$1" ] && [ -r "$1" ] || return 1
+          while IFS= read -r line || [ -n "$line" ]; do
+            [[ "$line" =~ $2 ]] && return 0
+          done < "$1"
+          return 1
+        }
+        if [ -f "$APT_SOURCES" ] && [ -r "$APT_SOURCES" ] &&
+           ! has_line "$APT_SOURCES" '^[[:space:]]*[^#[:space:]]' &&
+           ! has_line "$APT_SOURCES_LIST" '^[[:space:]]*deb[[:space:]]'; then
+          state=empty
+          [ ! -s "$APT_SOURCES" ] || state='only comments or blank lines'
+          [ ! -L "$APT_SOURCES" ] || state="a symlink to a file that is $state"
+          printf 'apt-install: unusable apt sources: %s is %s, and %s has no deb line. No packages were requested.\n' \
+            "$APT_SOURCES" "$state" "$APT_SOURCES_LIST" >&2
+          exit 1
         fi
         retry="$GITHUB_WORKSPACE/scripts/retry-command.sh"
         # The network steps (update, download) have short bounds and retry; a kill
