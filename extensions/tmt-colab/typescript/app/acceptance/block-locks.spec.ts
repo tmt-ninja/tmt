@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import path from 'node:path';
 import { promisify } from 'node:util';
 import { expect, test, type Page } from '@playwright/test';
 import { layoutShift, watchLayout } from '../test/layout-shift.js';
@@ -76,6 +77,19 @@ test('a person sees where an agent works, from the lock to the change', async ({
       '--props',
       JSON.stringify({ markup: '<p style="padding:24px">Tabs</p>', preset: '390' }),
     );
+    const drawing = await owner.context.newPage();
+    await drawing.setContent('<body style="background:#cfe3d6;font:40px sans-serif">Tabs, drawn');
+    const file = path.join(world.workspace, 'tabs.png');
+    await drawing.screenshot({ path: file, clip: { x: 0, y: 0, width: 600, height: 160 } });
+    await drawing.close();
+    const { attachment } = await colab(person, 'attachment', 'attach', id, file);
+    const image = await add(
+      'image',
+      '--props',
+      JSON.stringify({
+        images: [{ src: `colab-attachment:${attachment.attachmentId}`, alt: 'Tabs' }],
+      }),
+    );
     for (let n = 0; n < 12; n++) await add('paragraph', '--text', `Later note ${n}. `.repeat(20));
 
     const views: { page: Page; name: string }[] = [];
@@ -93,6 +107,15 @@ test('a person sees where an agent works, from the lock to the change', async ({
         await expect(page.locator(`[data-block-id="${todo}"]`)).toBeVisible();
         await expect(page.locator('.page-connection .status-label')).toHaveText('Live');
         await expect(page.locator(`[data-block-id="${mockup}"] iframe`)).toBeAttached();
+        await page.locator(`[data-block-id="${image}"]`).scrollIntoViewIfNeeded();
+        await expect
+          .poll(() =>
+            page
+              .locator(`[data-block-id="${image}"] img`)
+              .evaluate((node) => (node as HTMLImageElement).naturalWidth),
+          )
+          .toBeGreaterThan(0);
+        await page.evaluate(() => window.scrollTo(0, 0));
         await layoutShift(page);
         views.push({ page, name: `${width}-${theme}` });
       }
@@ -120,16 +143,17 @@ test('a person sees where an agent works, from the lock to the change', async ({
     });
     await each(async ({ page }) => {
       await expect(working(page)).toHaveCount(1);
+      // On a phone the frame in sight names the agent and there is no label.
       await expect(
         page.getByRole('button', { name: 'gui-claude is changing 3 blocks' }),
-      ).toBeVisible();
+      ).toHaveCount(page.viewportSize()!.width > 640 ? 1 : 0);
     });
     await still('lock');
     await shot('1-locked');
 
     // Two agents at once; the second one cannot take the first one's blocks.
     expect(await refused(codex, 'block', 'lock', id, live)).toContain('COLAB_REGION_LOCKED');
-    await colab(codex, 'block', 'lock', id, table, mockup);
+    await colab(codex, 'block', 'lock', id, table, mockup, image);
     await each(({ page }) => expect(working(page)).toHaveCount(2));
     await still('second agent');
     await shot('2-two-agents');

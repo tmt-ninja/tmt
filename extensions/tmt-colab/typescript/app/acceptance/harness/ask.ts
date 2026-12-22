@@ -21,9 +21,13 @@ export function run(
   input?: string,
   callerPane?: string,
 ): string {
+  const { TMT_AGENT, ...person } = world.env(callerPane);
+  // Outside an agent's pane a page is set up as a person would: an agent locks blocks first (#8722).
+  // No block command opens a browser, which is what the flag prevents.
+  const env = callerPane || args[0] !== 'block' ? { ...person, TMT_AGENT } : person;
   try {
     const output = execFileSync(binary, args, {
-      env: world.env(callerPane),
+      env,
       encoding: 'utf8',
       maxBuffer: 64 * 1024 * 1024,
       input,

@@ -56,8 +56,10 @@ export interface AskTodo {
 
 /** The request's to-do section, appended after the comment. */
 export function todoSection(page: string, todo: AskTodo): string {
-  return `\n\nTo-do: ${todo.text}\nCheck it when done: tmt colab block props ${page} ${todo.block} --set checked=true`;
+  return section(page, todo, `tmt colab block lock ${page} ${todo.block} && `);
 }
+const section = (page: string, todo: AskTodo, lock = '') =>
+  `\n\nTo-do: ${todo.text}\nCheck it when done: ${lock}tmt colab block props ${page} ${todo.block} --set checked=true`;
 
 /**
  * The to-do an accepted Ask became, derived from its record, never read out of its text: the block
@@ -75,7 +77,11 @@ export async function askTodoFrom(
     block: await todoBlockId(page, ask.thread),
     text: todoText(comment, ask.agentName),
   };
-  return todo.text && ask.message.endsWith(todoSection(page, todo)) ? todo : undefined;
+  return todo.text &&
+    // A request sent before agents locked blocks has no lock command (#8722).
+    (ask.message.endsWith(todoSection(page, todo)) || ask.message.endsWith(section(page, todo)))
+    ? todo
+    : undefined;
 }
 
 const ROOT_PARENT = 'root';

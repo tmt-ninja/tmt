@@ -8395,6 +8395,34 @@ does not invalidate the caller's expected revision. Later changes still refuse
 without retry. Unfenced stale-base retries remain bounded, reread locks and reuse
 the holder's current lock. No uncertain operation is retried.
 
+### Block locks by agents (#8722)
+
+`block lock PAGE BLOCK... [--as NAME]` publishes a `{blocks}` lock and `block unlock PAGE [LOCK] [--stale]`
+is `page unlock` under the block commands. `page lock` refuses a page of blocks and names `block lock`.
+A lock takes 1 to 256 existing blocks in at most 8 places (`COLAB_CAPACITY` above that); a place is a run
+of neighbours in one container. Its receipt has `lockId`, `blocks`, `places`, `holder` and `revision`.
+
+An agent (nonempty `TMT_AGENT`, or `--as`) has to hold the lock on every block a `block` command
+changes. The lock on a block covers all blocks inside it; a `{whole:true}` lock covers the page. An
+insert or move needs the block it goes after, else its parent; an insert with neither needs the page's
+last block, and one that goes first the first block. Blocks inserted earlier in the same batch need no
+lock, and neither does an insert into an empty page. Removing an attachment needs the blocks that use it.
+The check reads the same view the change is prepared from, again on each stale retry, so a lock that
+went away meanwhile refuses the change.
+
+| Code                      | When                                                                                                                                     | Written                   |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | ------------------------- |
+| `COLAB_LOCK_REQUIRED`     | A needed block is not locked by the caller. The message ends with the exact `block lock` command, which names every block of the change. | Nothing; locks held stay. |
+| `COLAB_REGION_LOCKED`     | `block lock` names a block, or one inside or around it, that another live holder has locked.                                             | Nothing.                  |
+| `COLAB_IDENTITY_REQUIRED` | The agent has no identity. `--as NAME` names a saved identity for one command.                                                           | Nothing.                  |
+
+A successful change releases every lock its caller held on the page, in the follow-up publication and with
+the `lockRelease` receipt that `page patch` has. A failed change keeps them. There is no automatic lock:
+it would appear together with the change. A person's command needs no lock and releases none, and no lock
+holds back a person's edit. The refusal is guidance for agents that work together, not a permission:
+`TMT_AGENT` and `--as` are claims of the local caller. Changes that are not `block` commands (page state,
+question replies, subpages, conversion) need no lock.
+
 ### Browser edit-lock overlay (#5294)
 
 The mounted browser and shared readers paint an admitted range with CSS Custom Highlights and put

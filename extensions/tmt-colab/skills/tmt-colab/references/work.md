@@ -16,7 +16,7 @@ and the current `block`, even when the Work summary omits it. A reserved number 
 to-do is unavailable yields an error.
 
 A request from a Colab comment on a block page can end with a to-do it became: `To-do: TEXT` and
-`Check it when done: tmt colab block props PAGE BLOCK --set checked=true`. Run that command when the
+`Check it when done:` with the `block lock` and `block props` commands. Run that line when the
 work is done; the to-do is added only once the request is sent, and a reply never checks it.
 
 ```sh

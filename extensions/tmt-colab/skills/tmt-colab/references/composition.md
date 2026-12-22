@@ -62,7 +62,7 @@ block carries what, and how much colour it uses. Commands, props and the Markdow
 ## Recipes
 
 Each recipe is one `block batch` file (`tmt colab block batch PAGE --file ops.json --json`) for a
-new page made with `page create`. Text is written as Markdown, which the command line converts.
+new page made with `page create`. On a page that has blocks, [lock](blocks.md#lock-before-you-change) first. Text is written as Markdown, which the command line converts.
 Replace every `id` with a fresh UUID (`uuidgen | tr A-Z a-z`).
 
 ### Status page

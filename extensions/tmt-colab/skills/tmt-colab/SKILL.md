@@ -98,7 +98,8 @@ On a page of blocks, `open PAGE --block ID` opens at a block. HTML section IDs u
 
 ## Edit a page
 
-Use `tmt colab block ls PAGE --json` to find the block ID, then edit its text or props.
+Use `tmt colab block ls PAGE --json` to find the block ID, lock it with
+`tmt colab block lock PAGE BLOCK`, then edit its text or props.
 Use `block batch` for related changes and read the block back. See [blocks](references/blocks.md)
 (`tmt colab skill blocks`). How a page reads, which block to use, colour and three worked pages:
 [composition](references/composition.md) (`tmt colab skill composition`). For anchored HTML
