@@ -1,3 +1,6 @@
+/* First, so that this page's own rules win. The bundler does not keep the order of two sheets. */
+@import "./shell.css";
+
 header a,
 footer a,
 nav a {
@@ -6,9 +9,6 @@ nav a {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-}
-nav {
-  gap: 23px;
 }
 header nav a:last-child {
   margin: 0 -16px;
@@ -19,9 +19,6 @@ header nav a:last-child {
   justify-content: space-between;
   align-items: center;
   margin: 35px 0 20px;
-}
-h1 {
-  font-size: clamp(32px, 3.3vw, 43px);
 }
 .lead p {
   font-size: 21px;
@@ -180,32 +177,9 @@ time {
   white-space: nowrap;
   font-size: 16px;
 }
-footer {
-  justify-content: start;
-  gap: 8px;
-  margin-top: 40px;
-}
 @media (max-width: 900px) {
-  html {
-    font-size: 18px;
-  }
-  header {
-    padding: 12px 0;
-    gap: 6px;
-  }
-  .mark svg {
-    width: 81px;
-  }
-  nav {
-    gap: 17px;
-  }
   header nav a:last-child {
     margin: 0 -9px 0 -12px;
-  }
-  .wrap,
-  header,
-  footer {
-    width: min(92%, 520px);
   }
   .lead,
   .lower {
@@ -277,9 +251,6 @@ footer {
     font-size: clamp(11px, 3.36vw, 15px);
     padding: 13px 9px;
   }
-  footer {
-    margin-top: 26px;
-  }
 }
 .lead + svg,
 .mobile {
@@ -290,13 +261,7 @@ footer {
 body {
   overflow-x: clip;
 }
-.crow,
-.live {
-  cursor: pointer;
-}
 .crow {
+  cursor: pointer;
   pointer-events: bounding-box;
-}
-footer .quiet {
-  margin-left: auto;
 }

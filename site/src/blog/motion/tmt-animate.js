@@ -1,6 +1,6 @@
 // tmt-animate: plays paper-cut characters made of morphing paths.
-// One clock for the page, nothing runs off screen, and an extra drawn pose can be
-// added to whatever is playing (look here, duck, be startled) through a spring.
+// One clock for the page, nothing runs off screen. A drawn pose (look here, be startled)
+// can be added to whatever is playing through a spring, and so can one short action.
 
 const running = new Set();
 const still = matchMedia("(prefers-reduced-motion: reduce)");
@@ -90,11 +90,9 @@ function outline(ops, n) {
 const NS = "http://www.w3.org/2000/svg";
 
 class Actor {
-  constructor(host, data, { clip = "rest", every = 0, delay = 0, origin = [0, 0], move } = {}) {
+  constructor(host, data, { origin = [0, 0] } = {}) {
     this.data = data;
     this.picture = host.ownerSVGElement || host;
-    this.every = every;
-    this.wait = delay;
     this.poses = {};
     for (const name of data.poses || []) this.poses[name] = { value: 0, speed: 0, goal: 0 };
     this.parts = data.parts.map((raw) => {
@@ -108,18 +106,12 @@ class Actor {
       part.out = new Float32Array(part.size);
       return part;
     });
-    this.origin = origin;
-    this.move = move;
-    const stage = (this.stage = document.createElementNS(NS, "g"));
+    const stage = document.createElementNS(NS, "g");
     if (origin[0] || origin[1])
       stage.setAttribute("transform", `translate(${-origin[0]} ${-origin[1]})`);
-    stage.append(...this.parts.filter((part) => !part.fixed).map((part) => part.node));
+    stage.append(...this.parts.map((part) => part.node));
     host.replaceChildren(stage);
-    // A fixed part stays where it was drawn when the rest of the actor moves off.
-    const fixed = stage.cloneNode(false);
-    fixed.append(...this.parts.filter((part) => part.fixed).map((part) => part.node));
-    if (fixed.childNodes.length) host.append(fixed);
-    this.start(clip, 0);
+    this.start("rest", 0);
     this.draw(true);
     if (!casts.has(this.picture)) casts.set(this.picture, new Set());
     casts.get(this.picture).add(this);
@@ -128,18 +120,17 @@ class Actor {
   }
 
   // Start a clip now. The pose on screen melts into it, so any moment is a good moment.
-  // With `then`, the last frame holds until `then` starts something else.
-  play(name, then) {
-    if (this.data.clips[name] && name !== this.clip) this.start(name, 0.14, then);
-    return this;
-  }
-
-  start(name, melt, then) {
+  start(name, melt) {
     this.clip = name;
-    this.after = then;
     this.time = 0;
     this.melt = this.meltFor = melt;
     if (melt) for (const part of this.parts) part.from = part.now.slice();
+  }
+
+  // Add the action on top of the work in hand, once. The work itself goes on.
+  react() {
+    this.reaction ??= 0;
+    return this;
   }
 
   // Lean towards an extra pose, 0 to 1. kick() gives it a push that swings back.
@@ -158,20 +149,13 @@ class Actor {
     this.time += dt;
     this.melt = Math.max(0, this.melt - dt);
     if (this.time >= length) {
-      if (this.clip !== "rest") {
-        if (this.after) {
-          const then = this.after;
-          this.after = () => {};
-          this.time = length - 0.001;
-          then();
-        } else this.start("rest", 0);
-      } else {
-        this.time %= length;
-        if (this.every && (this.wait -= length) <= 0) {
-          this.wait = this.every;
-          this.start("action", 0);
-        }
-      }
+      if (this.clip === "rest") this.time %= length;
+      else this.start("rest", 0);
+    }
+    if (this.reaction != null) {
+      const [first, end] = this.data.clips.action;
+      this.reaction += dt * this.data.fps;
+      if (this.reaction >= end - first) this.reaction = null;
     }
     for (const spring of Object.values(this.poses)) {
       spring.speed += ((spring.goal - spring.value) * 170 - spring.speed * 20) * dt;
@@ -185,14 +169,6 @@ class Actor {
     const frame = (clips[this.clip][0] + this.time * fps) % len;
     const old = this.meltFor ? this.melt / this.meltFor : 0;
     const keep = old * old * (3 - 2 * old);
-    if (this.move) {
-      const [from, to] = clips[this.clip];
-      const [x, y] = this.move(this.clip, Math.min(1, (this.time * fps) / (to - from)));
-      this.stage.setAttribute(
-        "transform",
-        `translate(${x - this.origin[0]} ${y - this.origin[1]})`,
-      );
-    }
     for (const part of this.parts) {
       if (part.r) {
         const shown = frame >= part.r[0] && frame < part.r[1];
@@ -204,6 +180,11 @@ class Actor {
       sample(part, frame);
       const { now, from, out, size } = part;
       if (keep && from) for (let j = 0; j < size; j++) now[j] += (from[j] - now[j]) * keep;
+      if (this.reaction != null && part.rows.length > 1) {
+        const extra = (part.extra ||= { ...part, now: new Float32Array(size) });
+        sample(extra, clips.action[0] + this.reaction);
+        for (let j = 0; j < size; j++) now[j] += extra.now[j] - part.rows[0][j];
+      }
       let shape = now;
       if (part.p) {
         out.set(now);
@@ -218,12 +199,6 @@ class Actor {
       const d = outline(part.o, shape);
       if (d !== part.d) part.node.setAttribute("d", (part.d = d));
     }
-  }
-
-  seek(clip, seconds) {
-    this.start(clip, 0);
-    this.time = seconds;
-    this.draw(true);
   }
 
   remove() {

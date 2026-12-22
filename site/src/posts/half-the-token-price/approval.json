@@ -2,10 +2,10 @@
   "decision": "approved",
   "method": "owner-instruction",
   "approvedBy": "Ben Hsieh",
-  "instruction": "好啊發出去 (direct chat with tmt-mkt-lead, 2026-12-22T20:25+09:00, answering whether the eleven redrawn posts may replace the published ones as shown in the full-page previews)",
-  "pageId": "5997d8a7-792e-4f1a-88a1-7f314db5d8bd",
-  "pageRevision": "v1:5055a6f66be5926acb49d679e4d8f570d2f27293cab0cf7a5ffc0421ff8c1e28",
-  "sourceSha256": "fa78ed5ecb129352c37db0609baafdfa6e665144f4f228a9a4994a3799254924",
-  "approvedAt": "2026-12-22T11:25:12.244Z",
-  "artifactSha256": "afc3ffff8e326b423c0b51407a27377d5cada5ddb4e395a0dced871326ca83e2"
+  "instruction": "可以上線 (direct chat with tmt-mkt-lead, 2026-12-23T00:17+09:00, answering whether the house films, the new pictures and films of the eleven stories and the new link cards may be published to tmt.ninja, after seeing house-at-work.html, ten-stories.html and link-cards.png)",
+  "pageId": "8b19b2de-1e99-4889-80c1-c03b54229a52",
+  "pageRevision": "v1:13fa34f8fd143f42e9cf9022668d077812b064263bbf1b69d188e5759a1d0dba",
+  "sourceSha256": "1e66c09f965178f7b79973f1b75f0e10da1a559da17c2d53d154fece3f812c3a",
+  "approvedAt": "2026-12-22T15:21:29.538Z",
+  "artifactSha256": "52e4f1136ad817db5b6aa73451f0512c52648d609317c5b97fa86cfd110d2a52"
 }

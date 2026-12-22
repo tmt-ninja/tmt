@@ -29,18 +29,18 @@ served as pose references and were redrawn by hand. The way to draw more of it i
 - `site/src/blog/og.png` is the 1200×630 link-preview card of the team site, the Journal home
   and the topic pages. `site/src/blog/share/<slug>.png` is the card of one story: its title,
   date and opening picture. They replaced the black cards of the earlier look in December 2026.
-  SHA-256 of `og.png`: `dceaf997b4d51a459c00dee82f342ec2ff2708cf4e7c787689c912f1215c3eed`. Story cards:
-  - `codex-100k-tokens-after-compaction.png`: `1fb23a8dc24536ff0c1f83b63392077e66e5bb5cceaf3bcff06e31da7cb5a70c`
-  - `gpt-6-3-astra-first-34-hours.png`: `a8bac88b24cb8200326b8d6b9eb4c5c702ba2354610ad77d6f593cf655f8faec`
-  - `gpt-6-3-astra-usage-cut-200-plan.png`: `e799acb56aa7d8c7186fa7a81580cd04c6a0c6b700030064d52dc71a33e2fdcb`
-  - `half-the-token-price.png`: `d4ad17ac547e24e35a161bd0a1244cf63578f11c9baf3df9b110323c64ce7cfc`
-  - `hello-from-tmt.png`: `9ef2ea31d443d3fefd89d7ab93edcbf5d874f89f38cee72afbbe98745be8c55c`
-  - `shugyo-week-1.png`: `f843456400ff8eb0f24cc6ccd9f2304e36835858b0b55cd40857eba774037c26`
-  - `small-prs-and-agent-reviewers.png`: `9121f985a1a4d14322af8fe9fccf5efca5cbc106f28a92fc0363616b85dfc0ff`
-  - `what-one-percent-buys-after-october.png`: `9102b80b443cb37262834c1102b1e5eed90b39d649af0592fde9f3f7ff67fd58`
-  - `what-one-percent-buys-two-reset-weeks.png`: `8b2ccd008bac0e2bdca7c6f9f1f587a5cb71392e2fe4ac13c516c69855f90a7c`
-  - `what-one-percent-buys.png`: `ec0262b9717825504b2c1f3d23e46073fb218f7f9b5f07e04ec0cfa9d5214097`
-  - `when-should-you-wake-an-agent.png`: `daef30c56e0abe268fbed2984df4d38edf9c034c674d17d6699e51d2c5d293f8`
+  SHA-256 of `og.png`: `58ef80000a2ac11db8e7b9c7149aa85fbb8c501935b693a1efb7c0d27debb14b`. Story cards:
+  - `codex-100k-tokens-after-compaction.png`: `9c899c69f24e9f38a801e8879b24c505460b2aef295a8deb8dfe20946aa08aa4`
+  - `gpt-6-3-astra-first-34-hours.png`: `840fd1933d2a8ccbd7cab66fc115b1e4f32a5f0b6feb10dd84902646d75fa031`
+  - `gpt-6-3-astra-usage-cut-200-plan.png`: `83a2b8cd84b5b9df7481f00a1560fecb53544e4fd0f22411aec8e0747bd23b54`
+  - `half-the-token-price.png`: `083ee8d3a0f66c0fd66df4a22cb9d276cbec3629343c5f9dd745dc1322454b81`
+  - `hello-from-tmt.png`: `8c44442d004c9526582940bd72f650711f48afb873aee9e984346ee48a03a18e`
+  - `shugyo-week-1.png`: `9a21125de21cedd8cb8c23997f9567b9bbb74926e83a0e6d31bcaeba4014d319`
+  - `small-prs-and-agent-reviewers.png`: `2b016632ce5286ad850619fdab5fafd1bdf7bdfdf89c92a5d5aa9ec445c6aee2`
+  - `what-one-percent-buys-after-october.png`: `b0ec46d0cf03e2ea4535043250c2f777b8741d137dc631c12ce9604b28e5b52b`
+  - `what-one-percent-buys-two-reset-weeks.png`: `d952471ecdb4670cca09c81b3612a29a181ed15f2bf75fb496cc6e018e766acd`
+  - `what-one-percent-buys.png`: `8d5c4683e50c73e423292371230f6206043dd6b3b801a37d4e8e0ae7e97d79cd`
+  - `when-should-you-wake-an-agent.png`: `f1b0f008e1d8013cad350f341ff2a89e44581d3e3181c2b435a547443d901baa`
 
 The Colab landing loads canonical design tokens but uses its own layout CSS, and it shares
 the prefixed chrome tokens with Home. The blog and team site use neither. Builds never fetch
