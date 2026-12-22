@@ -118,7 +118,7 @@ func PiNeedsReceiptWindow(ctx context.Context, runner ports.Process, root home.R
 		return true
 	}
 	recorded := record.LaunchOwner.incarnation()
-	same := recorded.Valid() && recorded == runtime.Incarnation{PID: int(owner.PID), Start: owner.StartIdentity}
+	same := recorded.Valid() && recorded.Same(runtime.Incarnation{PID: int(owner.PID), Start: owner.StartIdentity})
 	return same || piLiveness(ctx, runner, *owner) != runtime.Alive
 }
 

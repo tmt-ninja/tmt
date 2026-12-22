@@ -25,7 +25,7 @@ func ProveAwaitingPromptRuntime(ctx context.Context, capture StartupCapture, obs
 	reported, present := os.LookupEnv("CLAUDE_PID")
 	main, err := proveManagedHook(ctx, capture.Identity, capture.Binding, capture.Probe,
 		recordedIncarnation(&capture.Owner), observer, os.Getpid(), reported, present)
-	if err != nil || main != recorded {
+	if err != nil || !main.Same(recorded) {
 		return core.ProcessIncarnation{}, err
 	}
 	return *capture.Binding.Session.Runtime, nil

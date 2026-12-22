@@ -26,7 +26,7 @@ func (c Client) CommitOptionRename(ctx context.Context, proof *OptionRename) (bo
 	if err != nil {
 		return false, err
 	}
-	if starts[proof.serverProcess.PID] != proof.serverProcess || starts[proof.paneProcess.PID] != proof.paneProcess {
+	if !starts[proof.serverProcess.PID].Same(proof.serverProcess) || !starts[proof.paneProcess.PID].Same(proof.paneProcess) {
 		return false, nil
 	}
 

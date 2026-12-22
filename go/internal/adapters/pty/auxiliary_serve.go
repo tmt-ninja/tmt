@@ -115,9 +115,14 @@ func (t auxiliaryTerminal) watchOwner(ctx context.Context, gone chan<- struct{})
 		if !now.Before(nextStartCheck) {
 			nextStartCheck = now.Add(30 * time.Second)
 			seen, err := observer.Observe(ctx, member.PID)
-			if err == nil && seen.Match(member) == runtime.Gone {
-				close(gone)
-				return
+			if err == nil {
+				switch seen.Match(member) {
+				case runtime.Gone:
+					close(gone)
+					return
+				case runtime.Alive:
+					member = seen.Incarnation // later checks compare live reads
+				}
 			}
 		}
 		select {

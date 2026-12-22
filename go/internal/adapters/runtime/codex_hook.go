@@ -14,6 +14,7 @@ import (
 	"unicode"
 
 	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/sys"
 )
 
 // EmbeddedCodexCallerProbeError distinguishes the initial caller probe
@@ -220,7 +221,7 @@ type CodexDigestHostEvidence struct {
 // CodexDigestWorkerHost retains attribution within one Stop worker.
 type CodexDigestWorkerHost struct {
 	evidence CodexDigestHostEvidence
-	link     callerLink
+	link     sys.ProcessStart
 	read     bool
 	linked   bool
 }
@@ -243,8 +244,7 @@ func (h *CodexDigestWorkerHost) observe(ctx context.Context, observer Observer,
 			return CodexDigestHostEvidence{}, errCallerAncestry
 		}
 		current, ok := observer.nativeLink(ctx, h.evidence.PID)
-		if !ok || current.seconds != h.link.seconds || current.micros != h.link.micros ||
-			current.stopped != h.link.stopped {
+		if !ok || !sameRun(h.link, current) {
 			return CodexDigestHostEvidence{}, errCallerAncestry
 		}
 		return h.evidence, nil

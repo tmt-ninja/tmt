@@ -276,9 +276,9 @@ never prove loss. External runtime launch/setup/hooks remain unwired. Details:
   answer refuses and never falls back to the other host. The hook then requires the pane
   pid it reads to be the pinned owner's (`Host::pinned_caller_pane`). Two external hosts'
   variables still refuse. Limits: a pid reused with the same start within the start
-  resolution is not caught (microseconds natively, whole seconds from `ps`; on Linux a
-  native start is boot time plus clock ticks, so a clock step between two reads can shift
-  one entry by a second, which refuses or misses a reuse within that second). Herdr started
+  resolution is not caught (microseconds on macOS, one kernel clock tick on Linux, whole
+  seconds from `ps`); a clock step matters only for a link that `ps` read or a pane start
+  that is already a token ([comparison rule](identity-bindings.md#binding-evidence)). Herdr started
   in a tmux that has since closed keeps a stale `TMUX`: an ordinary command gets Herdr, but
   a hook refuses, so clear `TMUX` and `TMUX_PANE` before you start the agent.
   Caller-session discovery after an ordinary command runs its worker for a nested caller

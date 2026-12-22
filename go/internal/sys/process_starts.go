@@ -16,6 +16,33 @@ type ProcessStart struct {
 	// set; only ancestry start order uses it (native process_info.rs).
 	Micros  uint32
 	Precise bool
+	// Ticks is Linux's own start value, in clock ticks since boot. It is fixed
+	// for the life of the process, while Seconds and Micros are derived from the
+	// wall clock on every read and move when it steps. Zero means that the source
+	// has no ticks: macOS, whose stored start does not move, and ps.
+	Ticks uint64
+}
+
+// SameStart reports whether two reads of one PID saw the same start. Ticks
+// decide when both reads have them.
+func (s ProcessStart) SameStart(other ProcessStart) bool {
+	if s.Ticks != 0 && other.Ticks != 0 {
+		return s.Ticks == other.Ticks
+	}
+	return s.Seconds == other.Seconds && s.Micros == other.Micros && s.Precise == other.Precise
+}
+
+// StartedAfter orders two processes by ticks when both reads have them, then
+// by seconds and micros. When either start has lost its fraction, whole
+// seconds decide (native StartOrder::later_than).
+func (s ProcessStart) StartedAfter(other ProcessStart) bool {
+	if s.Ticks != 0 && other.Ticks != 0 {
+		return s.Ticks > other.Ticks
+	}
+	if s.Precise && other.Precise && s.Seconds == other.Seconds {
+		return s.Micros > other.Micros
+	}
+	return s.Seconds > other.Seconds
 }
 
 // ReadProcessStarts observes only the requested PIDs. A missing or unreadable

@@ -1895,7 +1895,7 @@ func checkAgyPTYStartupReplacement(t *testing.T, ctx context.Context, db *sql.DB
 		}
 		waitForPrivateFake(t, ctx, func() (bool, error) {
 			got, err := observer.ObserveOwnedChild(ctx, incumbent.Process)
-			return got.State == runtime.UnreapedZombie && got.Incarnation == old, err
+			return got.State == runtime.UnreapedZombie && got.Incarnation.Same(old), err
 		})
 	case "ended":
 		state, transition = "unknown", "ended"
@@ -1911,7 +1911,7 @@ func checkAgyPTYStartupReplacement(t *testing.T, ctx context.Context, db *sql.DB
 		}
 		waitForPrivateFake(t, ctx, func() (bool, error) {
 			got, err := observer.Observe(ctx, old.PID)
-			return got.State == runtime.Suspended && got.Incarnation == old, err
+			return got.State == runtime.Suspended && got.Incarnation.Same(old), err
 		})
 		reason = "previous_session_unknown"
 	case "pane":
@@ -1929,7 +1929,7 @@ func checkAgyPTYStartupReplacement(t *testing.T, ctx context.Context, db *sql.DB
 	out, diagnostic := callback("startup")
 	if kind == "zombie" {
 		got, err := observer.ObserveOwnedChild(ctx, incumbent.Process)
-		if err != nil || got.State != runtime.UnreapedZombie || got.Incarnation != old {
+		if err != nil || got.State != runtime.UnreapedZombie || !got.Incarnation.Same(old) {
 			t.Fatalf("startup did not leave the incumbent unreaped: %+v, %v", got, err)
 		}
 		if err := incumbent.Wait(); err != nil {

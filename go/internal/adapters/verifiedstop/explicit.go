@@ -32,10 +32,13 @@ func (s Signal) os() os.Signal {
 // Live is native runtime.rs verified_liveness: true while the exact
 // incarnation runs, false once it is gone, ErrUnverified for anything else.
 func (s Stopper) Live(ctx context.Context, expected runtime.Incarnation) (bool, error) {
-	return live(ctx, s.Observer, expected)
+	_, alive, err := live(ctx, s.Observer, expected)
+	return alive, err
 }
 
-func live(ctx context.Context, o observer, expected runtime.Incarnation) (bool, error) {
+// live also returns the incarnation it read, so that a repeated check compares
+// live reads after the first match.
+func live(ctx context.Context, o observer, expected runtime.Incarnation) (runtime.Incarnation, bool, error) {
 	deadline, bounded := ctx.Deadline()
 	started := time.Now()
 	observation, err := o.Observe(ctx, expected.PID)
@@ -43,22 +46,22 @@ func live(ctx context.Context, o observer, expected runtime.Incarnation) (bool, 
 	// (native #7357), decided on the monotonic clock, never from its result.
 	// Its result is past its deadline, so it proves nothing.
 	if bounded && started.Before(deadline) && !time.Now().Before(deadline) {
-		return false, Unverified{Observation: LateRead}
+		return expected, false, Unverified{Observation: LateRead}
 	}
 	if err != nil {
-		return false, stopError(err)
+		return expected, false, stopError(err)
 	}
 	switch observation.Match(expected) {
 	case runtime.Alive:
-		return true, nil
+		return observation.Incarnation, true, nil
 	case runtime.Gone:
-		return false, nil
+		return expected, false, nil
 	}
 	switch {
 	case observation.State == runtime.Suspended:
-		return false, Unverified{Observation: StoppedProcess}
+		return expected, false, Unverified{Observation: StoppedProcess}
 	default:
-		return false, Unverified{Observation: Unreadable}
+		return expected, false, Unverified{Observation: Unreadable}
 	}
 }
 
@@ -104,7 +107,7 @@ func send(ctx context.Context, o observer, expected runtime.Incarnation, signal 
 		return false, err
 	}
 	defer func() { _ = process.Release() }()
-	alive, err := live(ctx, o, expected)
+	_, alive, err := live(ctx, o, expected)
 	if err != nil || !alive {
 		return false, err
 	}
@@ -131,7 +134,7 @@ func waitExit(ctx context.Context, o observer, expected runtime.Incarnation, dea
 			return ErrTimedOut
 		}
 		read, cancel := context.WithDeadline(ctx, deadline)
-		alive, err := live(read, o, expected)
+		seen, alive, err := live(read, o, expected)
 		cancel()
 		// The allowance ended while the read ran: no conclusive exit, which
 		// is a timeout. Any signal that follows re-verifies first.
@@ -145,6 +148,7 @@ func waitExit(ctx context.Context, o observer, expected runtime.Incarnation, dea
 		if !alive {
 			return nil
 		}
+		expected = seen
 		wait := min(25*time.Millisecond, time.Until(deadline))
 		select {
 		case <-ctx.Done():

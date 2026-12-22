@@ -218,7 +218,7 @@ func observeRecorded(ctx context.Context, observer runtime.Observer, process pro
 	if err != nil || ctx.Err() != nil {
 		return runtime.Unknown
 	}
-	if seen.State == runtime.Suspended && seen.Incarnation == expected {
+	if seen.State == runtime.Suspended && seen.Incarnation.Same(expected) {
 		return runtime.Suspended
 	}
 	return seen.Match(expected)

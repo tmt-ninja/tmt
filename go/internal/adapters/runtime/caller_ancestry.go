@@ -138,7 +138,7 @@ func (table CallerProcessTable) chain(processID int, beforeInit bool) ([]int, er
 // PID 1, the unread anchor, or PID 0.
 func (o Observer) PinnedCallerAncestry(ctx context.Context, pid int) ([]Incarnation, error) {
 	chain := make([]Incarnation, 0, 16)
-	var child callerLink
+	var child sys.ProcessStart
 	for len(chain) < 64 {
 		if !validPID(pid) || slices.ContainsFunc(chain, func(link Incarnation) bool { return link.PID == pid }) {
 			break
@@ -147,18 +147,18 @@ func (o Observer) PinnedCallerAncestry(ctx context.Context, pid int) ([]Incarnat
 		if err != nil {
 			return nil, err
 		}
-		parent := link.parent
+		parent := link.Parent
 		if ctx.Err() != nil || (observed.State != Alive && observed.State != Suspended) || !observed.Incarnation.Valid() {
 			break
 		}
-		if !link.precise {
+		if !link.Precise {
 			stamp, err := time.Parse("Mon Jan 2 15:04:05 2006", strings.TrimPrefix(observed.Incarnation.Start, "ps-v1:"))
 			if err != nil || stamp.Unix() < 0 {
 				break
 			}
-			link.seconds = uint64(stamp.Unix())
+			link.Seconds = uint64(stamp.Unix())
 		}
-		if len(chain) > 0 && link.laterThan(child) {
+		if len(chain) > 0 && link.StartedAfter(child) {
 			break
 		}
 		chain = append(chain, observed.Incarnation)
@@ -177,83 +177,65 @@ func (o Observer) PinnedCallerAncestry(ctx context.Context, pid int) ([]Incarnat
 // observeCallerLink reads one link of the pinned chain with its start
 // order: precise from the native read, whole seconds (filled by the caller
 // from the parsed row) from ps.
-func (o Observer) observeCallerLink(ctx context.Context, pid int) (Observation, callerLink, error) {
+func (o Observer) observeCallerLink(ctx context.Context, pid int) (Observation, sys.ProcessStart, error) {
 	if reader, ok := o.Process.(nativeProcessReader); ok {
 		raw, ok := reader.NativeProcessStarts(ctx, []int{pid})
 		if ok && len(raw) == 1 {
-			return nativeProcessObservation(pid, raw[0], false),
-				callerLink{parent: raw[0].Parent, seconds: raw[0].Seconds, micros: raw[0].Micros, precise: raw[0].Precise}, nil
+			return nativeProcessObservation(pid, raw[0], false), raw[0], nil
 		}
 	}
 	got, err := o.queryPS(ctx, probeLimit, "-p", strconv.Itoa(pid), "-o", "pid=", "-o", "ppid=", "-o", "lstart=", "-o", "stat=")
 	if err != nil {
-		return Observation{}, callerLink{}, err
+		return Observation{}, sys.ProcessStart{}, err
 	}
 	line := strings.TrimSpace(string(got.Stdout))
 	if got.ExitCode != 0 || strings.ContainsRune(line, '\n') {
-		return Observation{}, callerLink{}, errCallerAncestry
+		return Observation{}, sys.ProcessStart{}, errCallerAncestry
 	}
 	rawPID, remainder := splitPSField(line)
 	rawParent, start := splitPSField(remainder)
 	parent, err := strconv.ParseUint(rawParent, 10, 31)
 	if err != nil || rawPID != strconv.Itoa(pid) {
-		return Observation{}, callerLink{}, errCallerAncestry
+		return Observation{}, sys.ProcessStart{}, errCallerAncestry
 	}
-	return parse(pid, []byte(start), false), callerLink{parent: int(parent)}, nil
+	return parse(pid, []byte(start), false), sys.ProcessStart{Parent: int(parent)}, nil
 }
 
-// callerLink is native process_info.rs link: a live or stopped process's
-// parent and precise start.
-type callerLink struct {
-	parent  int
-	seconds uint64
-	micros  uint32
-	stopped bool
-	// precise is a start read natively, with its fraction; a ps start has
-	// whole seconds only.
-	precise bool
+// sameRun reports whether two link reads of one PID saw the same process,
+// still running or still stopped.
+func sameRun(first, again sys.ProcessStart) bool {
+	return first.SameStart(again) && linkStopped(first) == linkStopped(again)
 }
 
-// laterThan is native StartOrder::later_than (process/ancestry.rs
-// :603-611): two precise starts compare by seconds and then micros; when
-// either has lost its fraction they compare at whole seconds.
-func (l callerLink) laterThan(other callerLink) bool {
-	if l.precise && other.precise {
-		return l.seconds > other.seconds || l.seconds == other.seconds && l.micros > other.micros
-	}
-	return l.seconds > other.seconds
-}
+func linkStopped(link sys.ProcessStart) bool { return link.State == 'T' || link.State == 't' }
 
 // nativeLink reads one link from kernel evidence, never ps. A zombie, an
 // imprecise start or a start outside a four-digit year is no link.
-func (o Observer) nativeLink(ctx context.Context, pid int) (callerLink, bool) {
+func (o Observer) nativeLink(ctx context.Context, pid int) (sys.ProcessStart, bool) {
 	reader, ok := o.Process.(nativeProcessReader)
 	if !ok {
-		return callerLink{}, false
+		return sys.ProcessStart{}, false
 	}
 	starts, ok := reader.NativeProcessStarts(ctx, []int{pid})
 	if !ok || len(starts) != 1 || ctx.Err() != nil {
-		return callerLink{}, false
+		return sys.ProcessStart{}, false
 	}
 	start := starts[0]
-	stopped := false
 	switch start.State {
-	case 'R', 'S', 'I', 'D', 'U':
-	case 'T', 't':
-		stopped = true
+	case 'R', 'S', 'I', 'D', 'U', 'T', 't':
 	default:
-		return callerLink{}, false
+		return sys.ProcessStart{}, false
 	}
 	year := time.Unix(int64(start.Seconds), 0).UTC().Year()
 	if !start.Precise || start.Seconds == 0 || year < 1000 || year > 9999 || start.Parent < 0 {
-		return callerLink{}, false
+		return sys.ProcessStart{}, false
 	}
-	return callerLink{parent: start.Parent, seconds: start.Seconds, micros: start.Micros, stopped: stopped, precise: true}, true
+	return start, true
 }
 
 // nativeLinkChain is native ancestry.rs native_link_chain: the unnamed walk.
 // PID 1 ends the chain unread.
-func (o Observer) nativeLinkChain(ctx context.Context, first int, firstLink callerLink) ([]int, error) {
+func (o Observer) nativeLinkChain(ctx context.Context, first int, firstLink sys.ProcessStart) ([]int, error) {
 	walked, init, err := o.nativeWalk(ctx, first, firstLink, nil)
 	if err != nil {
 		return nil, err
@@ -272,7 +254,7 @@ func (o Observer) nativeLinkChain(ctx context.Context, first int, firstLink call
 // named walk, and opaque marks a Denied name.
 type walkedLink struct {
 	pid    int
-	link   callerLink
+	link   sys.ProcessStart
 	name   string
 	opaque bool
 }
@@ -283,7 +265,7 @@ type walkedLink struct {
 // read of every link agreeing on all of them. A read that fails, disagrees or
 // sees a process that is not live fails closed; it is never completed with
 // ps. It returns the links nearest first, and whether PID 1 (unread) ends it.
-func (o Observer) nativeWalk(ctx context.Context, first int, firstLink callerLink, firstName *walkedLink) ([]walkedLink, bool, error) {
+func (o Observer) nativeWalk(ctx context.Context, first int, firstLink sys.ProcessStart, firstName *walkedLink) ([]walkedLink, bool, error) {
 	named := firstName != nil
 	read := func(pid int) (walkedLink, bool) {
 		link, ok := o.nativeLink(ctx, pid)
@@ -312,28 +294,29 @@ func (o Observer) nativeWalk(ctx context.Context, first int, firstLink callerLin
 		if err := ctx.Err(); err != nil {
 			return nil, false, err
 		}
-		if len(walked) > 0 && current.link.laterThan(walked[len(walked)-1].link) {
+		if len(walked) > 0 && current.link.StartedAfter(walked[len(walked)-1].link) {
 			return nil, false, errCallerAncestry
 		}
 		walked = append(walked, current)
-		if current.link.parent == 0 {
+		if current.link.Parent == 0 {
 			break
 		}
-		if current.link.parent == 1 {
+		if current.link.Parent == 1 {
 			init = true
 			break
 		}
 		var ok bool
-		if current, ok = read(current.link.parent); !ok {
+		if current, ok = read(current.link.Parent); !ok {
 			return nil, false, errCallerAncestry
 		}
 	}
-	if !init && walked[len(walked)-1].link.parent != 0 {
+	if !init && walked[len(walked)-1].link.Parent != 0 {
 		return nil, false, errCallerAncestry
 	}
 	for _, seen := range walked {
 		again, ok := read(seen.pid)
-		if !ok || again != seen {
+		if !ok || again.link.Parent != seen.link.Parent || !sameRun(seen.link, again.link) ||
+			again.name != seen.name || again.opaque != seen.opaque {
 			return nil, false, errCallerAncestry
 		}
 	}
@@ -384,7 +367,7 @@ func (n *nativeChains) walk(rows map[int]processRow, first int) error {
 		return err
 	}
 	for _, seen := range walked {
-		row := processRow{parent: seen.link.parent, opaque: seen.opaque}
+		row := processRow{parent: seen.link.Parent, opaque: seen.opaque}
 		if !seen.opaque {
 			row.command, row.rawCommand = filepath.Base(seen.name), seen.name
 		}
@@ -427,7 +410,7 @@ func (o Observer) processTextWith(ctx context.Context, pid int, field psField, l
 			text = strings.Join(argv, " ")
 		}
 		after, again := o.nativeLink(ctx, pid)
-		if status != sys.ArgsRead || !linked || !again || before != after {
+		if status != sys.ArgsRead || !linked || !again || before.Parent != after.Parent || !sameRun(before, after) {
 			return "", errCallerAncestry
 		}
 		return text, nil
