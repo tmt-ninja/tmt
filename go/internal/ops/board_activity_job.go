@@ -151,6 +151,9 @@ func (a *boardApp) jobCard(s *orchSnapshot) (string, []cardRow) {
 	} else if j.key == nil {
 		lines = append(lines, plainRow("Read only here  ·  edit with tmt orch job", clistyle.RoleMuted))
 	}
+	if len(j.recentRuns) == 0 {
+		lines = append(lines, labelledRow("Recent", cardSpan{"No run recorded", clistyle.RoleMuted, false}).because("failed starts are not listed").optionalRow())
+	}
 	for i, run := range j.recentRuns {
 		label, role := jobAcceptance(run)
 		key := ""

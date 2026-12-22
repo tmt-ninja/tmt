@@ -132,17 +132,15 @@ Core owns digest and held items; Squad stores no policy. The command passes thro
 Core errors, including when an older Core has no digest operation. Digest delays
 ordinary deliveries; owner and urgent messages can still interrupt.
 
-## Rankings
+## Provider and agent usage
 
-Open **Activity** and click **Rankings**, or press `4` from the live board.
-The list works even when the usage panel is hidden. Each row shows a bar
-relative to first place, tokens, team share and, when there is room, a trend.
-Boards at least 110 columns wide put providers and agents side by side. `~`
-marks a lower bound. Press `W` or click the window to change it. Scroll with the
-arrows, Page Up and Page Down or the wheel. Esc returns to Activity.
+The Agents page shows a Providers and Agents panel when there is room. Click
+**Providers** or **Agents** to switch it and `‹ ›` to turn its pages. `~` marks a
+lower bound. Press `W` or click the window to change it. The command below prints
+the full list.
 
-`tmt ops squad rankings [--json]` reads the same provider and agent rankings
-for the saved board window. Coverage counts reporting agents across the board.
+`tmt ops squad rankings [--json]` lists every provider and every agent with usage
+in the saved board window. Coverage counts reporting agents across the board.
 Partial totals are lower bounds. A dash means no reading.
 
 JSON includes `window`, `coverage` (`reporting`, `expected`, `partial`) and
@@ -232,6 +230,11 @@ the draft so you can reload and preview again.
 Jobs uses the existing cron actions. Enter shows the selected job's message,
 `p` pauses or resumes it, `x` runs it once and `e` edits an Ops job. A job managed
 by `tmt orch job` stays read-only on the board.
+
+Recent attempts lists the runs Core recorded. A start that failed before Core
+accepted the message is not recorded, so a job that shows no run may still have
+come due. Only the clock that ran names such a failure, once, in `jobs.failures`
+of its JSON output. Running `tmt tick` again starts a new pass and does not show it.
 
 ### Digest owner
 

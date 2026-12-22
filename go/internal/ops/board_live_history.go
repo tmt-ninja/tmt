@@ -11,7 +11,8 @@ const (
 )
 
 // The chart window is a projection. Switching it never discards the fine ring
-// or starts another read. Only a new roster needs a fresh historical seed.
+// or starts another read. A new roster needs a fresh historical seed, and so
+// does a live counter the meter could not compare (a first or a new session).
 type liveHistory struct {
 	meter        *boardMeter
 	roster       []string
@@ -52,6 +53,7 @@ func (a *boardApp) sampleMeters(now uint64) {
 	} else if gained := h.meter.sample(&v.input, now); gained > 0 && a.motionEnabled() {
 		a.pulse.rail = newPulseRail(now, gained)
 	}
+	h.readMissed(now)
 	burn := make(map[string]*bool, len(ids))
 	for id, m := range h.meter.rate.members {
 		if !m.blocked {
@@ -60,6 +62,18 @@ func (a *boardApp) sampleMeters(now uint64) {
 	}
 	a.observeBurn(burn, now)
 	a.projectActivityRing()
+}
+
+// readMissed asks once for the usage a live sample could not measure. Core
+// answers with closed slots, so the read waits for the current one to end.
+func (h *liveHistory) readMissed(now uint64) {
+	if !h.meter.rate.unread {
+		return
+	}
+	h.meter.rate.unread = false
+	if !h.due {
+		h.due, h.retryAt = true, (now/rateSlotMS+1)*rateSlotMS
+	}
 }
 
 func (a *boardApp) liveHistoryJob() (LaneJob, bool) {
@@ -84,6 +98,7 @@ func (a *boardApp) liveHistoryJob() (LaneJob, bool) {
 				return
 			}
 			h.meter.seed(a.view.home.live.input, seeds, a.nowMS, true)
+			h.readMissed(a.nowMS)
 			a.applyHistory(historyRead{seeds: seeds, reseedRecent: true})
 			a.projectActivityRing()
 		}

@@ -43,7 +43,7 @@ var (
 	})
 	helpLiveBoard = helpSection("live-board", "Live board", [][2]string{
 		{",", "Settings → Live board is on by default (board.live_board). Turn it off for the classic layout. Motion is separate."},
-		{"Providers", "Press 4 to switch Providers and Agents. W changes the live window across all tabs and saves it."},
+		{"Providers", "Click Providers or Agents to switch. W changes the live window across all tabs and saves it."},
 		{"3", "Open Flow on Unicode terminals. Space or [ ] switches Lines and Globe, v opens the picker. H changes live/history order, W changes range, ↑↓ rotates Globe, c hides or shows short message previews. Click an agent to talk, ←/→ pages routes and Esc returns."},
 	})
 	helpActivityTab = helpSection("activity-tab", "Activity tab", [][2]string{

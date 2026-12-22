@@ -142,7 +142,7 @@ func deliverHeld(core *Core, actor, id, name, request string) (string, bool) {
 		return "The sender changed. Open held messages again.", false
 	}
 	if request != "" {
-		msg, err := sendNow(core, actor, request, name)
+		msg, _, err := sendNow(core, actor, request, name)
 		if err != nil {
 			return err.Message, false
 		}

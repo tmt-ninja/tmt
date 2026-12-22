@@ -262,3 +262,99 @@ func TestActivityLiveHistoryRosterChange(t *testing.T) {
 		t.Fatal("old member still visible or new read lost")
 	}
 }
+
+// Usage a live sample cannot measure (an agent that starts after the board
+// opened, or a new session) is read from Core once, after its slot closes, so
+// an open board and a new one agree (#8709).
+func TestLiveHistoryReadsUsageOfALaterSession(t *testing.T) {
+	a := sceneBoard(t, boardLooks()[0].look)
+	home := a.view.home
+	home.workspace.Preferences.LiveBoardOff = false
+	home.workspace.Preferences.LiveWindow = ActivityHour
+	resume := func(session string, tokens int, sequence, observed uint64) any {
+		return Obj("driver", "claude", "session", session, "consumption", Obj("inputTokens", Num(tokens), "outputTokens", Num(0), "cachedInputTokens", Num(0),
+			"epoch", sceneRoom, "sequence", Num(sequence), "observedAtMs", Num(observed), "complete", true, "gap", false))
+	}
+	reads := 0
+	// step samples at now, then answers a due read with Core's totals so far.
+	step := func(now uint64, live any, counted int, latest any) {
+		t.Helper()
+		home.live.input.resumes = map[string]any{sceneMember: live}
+		a.sampleMeters(now)
+		job, due := a.liveHistoryJob()
+		if !due {
+			return
+		}
+		reads++
+		through := now / rateSlotMS * rateSlotMS
+		from := through - liveHourMS
+		var buckets []any
+		for at := from; at < through; at += rateSlotMS {
+			tokens := 0
+			if at == through-rateSlotMS {
+				tokens = counted
+			}
+			buckets = append(buckets, Obj("fromMs", Num(at), "toMs", Num(at+rateSlotMS), "coveredMs", Num(0), "complete", false, "gap", true, "discontinuous", false,
+				"inputTokens", Num(tokens), "cachedInputTokens", Num(0), "outputTokens", Num(0)))
+		}
+		var seen any
+		if latest != nil {
+			seen = Num(from)
+		}
+		answer := Obj("asOfMs", Num(now), "throughMs", Num(through), "retainedFromMs", Num(through-7_200_000), "resolutionMs", Num(rateSlotMS), "identities",
+			[]any{Obj("id", sceneMember, "found", true, "reporting", latest != nil, "availableFromMs", seen, "lastSampleAtMs", seen, "latest", latest,
+				"windows", []any{Obj("windowMs", Num(liveHourMS), "fromMs", Num(from), "toMs", Num(through), "bucketMs", Num(rateSlotMS), "buckets", buckets)})})
+		a.Apply(job.Run(fakeTMT(t, "cat >/dev/null; cat <<'EOF'\n"+Encode(answer)+"\nEOF")))
+		if a.history.reading || a.history.retryAt > now+rateSlotMS {
+			t.Fatal("history answer was refused")
+		}
+	}
+	total := func(now uint64) uint64 {
+		a.nowMS = now
+		return a.liveUsageAt(now).total
+	}
+	// panel is the usage panel on the Agents page, on either of its lists.
+	panel := func(tokens string) {
+		t.Helper()
+		for _, agents := range []bool{false, true} {
+			a.leaderboard.agents = agents
+			screenOf(a, 120, 40)
+			area := a.leaderboard.area
+			lines := strings.Split(screenOf(a, 120, 40), "\n")
+			if a.tab != TabAgents || area.IsEmpty() || !strings.Contains(strings.Join(lines[area.Y:area.Bottom()], "\n"), " "+tokens+" ") {
+				t.Fatalf("agents list %t does not show %s\n%s", agents, tokens, strings.Join(lines[:10], "\n"))
+			}
+		}
+	}
+	const start = uint64(20_000_000)
+	step(start, nil, 0, nil)
+	if reads != 1 || total(start) != 0 {
+		t.Fatalf("opening: %d reads, %d tokens", reads, total(start))
+	}
+	first := resume("one", 400, 1, start+6_000)
+	step(start+6_100, first, 0, nil)
+	if reads != 1 {
+		t.Fatal("read before the slot closed")
+	}
+	step(start+10_000, first, 400, first)
+	if reads != 2 || total(start+10_000) != 400 {
+		t.Fatalf("first counter: %d reads, %d tokens, want 2 and 400", reads, total(start+10_000))
+	}
+	panel("~400")
+	grown := resume("one", 450, 2, start+16_000)
+	for at := start + 16_100; at < start+60_000; at += rateSlotMS {
+		step(at, grown, 0, nil)
+	}
+	if reads != 2 || total(start+60_000) != 450 {
+		t.Fatalf("measured growth: %d reads, %d tokens, want 2 and 450", reads, total(start+60_000))
+	}
+	// The new session's counter lands while an older one is still held.
+	second := resume("two", 70, 1, start+61_000)
+	for at := start + 61_100; at < start+120_000; at += rateSlotMS {
+		step(at, second, 520, second)
+	}
+	if reads != 3 || total(start+120_000) != 520 {
+		t.Fatalf("new session: %d reads, %d tokens, want 3 and 520", reads, total(start+120_000))
+	}
+	panel("~520")
+}

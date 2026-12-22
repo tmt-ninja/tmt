@@ -149,6 +149,9 @@ local label. The same `messageState.canSendNow` of the newest own message drives
 chip on the conversation's footer row, with `Ctrl-S` (an authored binding wins outside the
 editor): one `tmt send-now` per press as the person, the chip disabled until Core answers, and
 the notice is Core's sentence or the re-read state label, never local wording.
+That one `requests.show` answer also updates the message above it (`observeSent`), and a
+conversation read already under way is dropped as older. A held reply ends its message's
+delivery state and action (`settleAnswered`), whichever read brought it first.
 
 When Core publishes `responses.timeline`, the selected worker acquires its committed
 conversation stream and canonical response bodies together. `conversation::committed`

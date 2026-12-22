@@ -57,3 +57,59 @@ func TestQueuedRequestIsNotMarkedFailed(t *testing.T) {
 		t.Errorf("refused = %q", got)
 	}
 }
+
+// Send now's result, the message above it and the action change together, and
+// a held answer ends "not sent" even before the sends are read again (#8710).
+func TestAnswerEndsNotSentAndSendNowTogether(t *testing.T) {
+	draw := func(a *boardApp) string { return screenOf(a, 120, 40) }
+	check := func(t *testing.T, a *boardApp) {
+		t.Helper()
+		got := draw(a)
+		if strings.Contains(got, "could not be reached") || strings.Contains(got, "Send now") || a.conversation.sendNowHit != nil {
+			t.Fatalf("answered request still offers to send:\n%s", got)
+		}
+	}
+	const waiting = `{"state":"not_sent","canSendNow":true,"reason":{"text":"queued, the agent could not be reached"}}`
+	restored := func(t *testing.T, a *boardApp) {
+		t.Helper()
+		send, err := Decode([]byte(`{"requestId":"` + sentRequest + `","preparedAtMs":1,"text":"hello","truncated":false,"messageState":` + waiting + `}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.applySent(sentKey(*a.conversationFinals()), []*Object{send.(*Object)}, nil)
+	}
+	for name, setup := range map[string]func(*testing.T) *boardApp{
+		"sent in this session": func(t *testing.T) *boardApp { return chatCase(t, "chat-fallback", boardLooks()[0].look) },
+		"restored": func(t *testing.T) *boardApp {
+			a := chatCase(t, "chat-fallback", boardLooks()[0].look)
+			a.conversation.sessions = nil
+			draw(a)
+			restored(t, a)
+			return a
+		},
+	} {
+		t.Run(name+"/send now", func(t *testing.T) {
+			a := setup(t)
+			if got := draw(a); a.conversation.sendNowHit == nil || !strings.Contains(got, "could not be reached") {
+				t.Fatalf("no Send now:\n%s", got)
+			}
+			a.jobs = nil
+			revision := a.selected.revision
+			a.pressSendNow()
+			runJobs(t, a, fakeTMT(t, `case "$1" in send-now) echo '{}';; *) cat >/dev/null; echo '{"requestId":"`+sentRequest+`","messageState":{"state":"answered","canSendNow":false,"reason":{"text":"answered"}}}';; esac`))
+			if a.notice == nil || !strings.Contains(a.notice.text, "answered") {
+				t.Fatalf("notice = %+v", a.notice)
+			}
+			if a.selected.revision == revision || !a.rowDetails.sentStale {
+				t.Fatal("an older read can still bring the old state back")
+			}
+			check(t, a)
+		})
+		t.Run(name+"/reply first", func(t *testing.T) {
+			a := setup(t)
+			draw(a)
+			a.view.replies = append(a.view.replies, Obj("recipientId", sceneMember, "requestId", sentRequest, "submittedAtMs", Num(2), "response", "done"))
+			check(t, a)
+		})
+	}
+}

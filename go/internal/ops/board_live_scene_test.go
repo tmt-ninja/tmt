@@ -841,43 +841,6 @@ func TestPulseReplayAllocations(t *testing.T) {
 	}
 }
 
-func TestActivityRankingsWithoutPanel(t *testing.T) {
-	for _, theme := range boardLooks() {
-		for _, size := range [][2]uint16{{120, 36}, {80, 24}} {
-			for _, click := range []bool{false, true} {
-				a := liveScene(t, "live-activity", theme.look)
-				draw := func() []string {
-					b := tui.EmptyBuffer(tui.NewRect(0, 0, size[0], size[1]))
-					a.renderFrame(b)
-					return frameText(b)
-				}
-				before := draw()
-				if a.instruments(a.screen) || !a.leaderboard.area.IsEmpty() {
-					t.Fatal("Activity overview should have no instruments")
-				}
-				if click {
-					clickBoardLabel(t, a, before, "Rankings")
-				} else {
-					a.key(plainKey(tui.CharKey('4')))
-				}
-				after := draw()
-				body := strings.Join(after[3:], "\n")
-				if !strings.Contains(body, "Providers") || !strings.Contains(body, "Agents") || !strings.Contains(body, "  1 worker") || !strings.Contains(body, "  1 Codex") || slices.Equal(before, after) {
-					t.Errorf("%s %v click=%t section=%v unchanged=%t: missing leaderboard\n%s", theme.name, size, click, a.orch.section, slices.Equal(before, after), strings.Join(after[:6], "\n"))
-					continue
-				}
-				if strings.Contains(after[1], "Rankings") || strings.Contains(after[1], "Reminders") {
-					t.Fatal("activity views leaked into top tabs")
-				}
-				pressKey(a, tui.KeyEsc, 0)
-				if !slices.Equal(before, draw()) {
-					t.Fatal("Esc failed to return to Activity")
-				}
-			}
-		}
-	}
-}
-
 func clickBoardLabel(t *testing.T, a *boardApp, lines []string, label string) {
 	t.Helper()
 	for y, line := range lines {
@@ -887,50 +850,4 @@ func clickBoardLabel(t *testing.T, a *boardApp, lines []string, label string) {
 		}
 	}
 	t.Fatalf("missing %s in %v", label, lines[:3])
-}
-
-func TestRankingsDirectJumpScrollAndResize(t *testing.T) {
-	a := liveScene(t, "live-flow", boardLooks()[0].look)
-	draw := func(w, h uint16) string {
-		b := tui.EmptyBuffer(tui.NewRect(0, 0, w, h))
-		a.renderFrame(b)
-		return strings.Join(frameText(b), "\n")
-	}
-	clickBoardLabel(t, a, strings.Split(draw(100, 26), "\n"), "Rankings")
-	if got := draw(36, 8); a.flow.open || a.tab != TabActivity || a.rankings == nil || !strings.Contains(got, "  1 Codex") {
-		t.Fatal(got)
-	}
-	pressKey(a, tui.KeyEnd, 0)
-	if got := draw(36, 8); a.rankings.Offset() == 0 || !strings.Contains(got, "  1 worker") {
-		t.Fatal(got)
-	}
-	end := a.rankings.Offset()
-	a.mouse(tui.MouseEvent{Kind: tui.MouseScrollUp, Row: 5, Column: 1})
-	if a.rankings.Offset() >= end {
-		t.Fatal("wheel did not scroll back")
-	}
-	pressKey(a, tui.KeyHome, 0)
-	if got := draw(36, 8); !strings.Contains(got, "  1 Codex") {
-		t.Fatal(got)
-	}
-	if got := draw(100, 26); !strings.Contains(got, "  1 worker") || !strings.Contains(got, "60s ▾ · 1/1 reporting") {
-		t.Fatal(got)
-	}
-	a.key(plainKey(tui.CharKey('?')))
-	if got := draw(100, 26); !strings.Contains(got, "tmt ops squad rankings") {
-		t.Fatal(got)
-	}
-	pressKey(a, tui.KeyEsc, 0)
-	a.key(plainKey(tui.CharKey('5')))
-	if a.rankings != nil || a.reminders == nil {
-		t.Fatal("5 did not open Reminders")
-	}
-	a.key(plainKey(tui.CharKey('4')))
-	if a.reminders != nil || a.rankings == nil {
-		t.Fatal("4 did not leave Reminders")
-	}
-	a.key(plainKey(tui.CharKey('1')))
-	if a.tab != TabAgents || a.activityViewOpen() {
-		t.Fatal("1 did not open Agents")
-	}
 }

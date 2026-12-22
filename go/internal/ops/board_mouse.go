@@ -107,14 +107,6 @@ func (a *boardApp) mouse(event tui.MouseEvent) {
 	}
 	atPointer := tui.Position{X: event.Column, Y: event.Row}
 	if !a.modalOpen() && !a.searching && a.input == nil && (left(event, tui.MouseDown) || event.Kind == tui.MouseMoved) {
-		if a.leaderboard.rankings.Contains(atPointer) {
-			if event.Kind == tui.MouseMoved {
-				a.pointerCue = a.leaderboard.rankings
-			} else {
-				a.openRankings()
-			}
-			return
-		}
 		for _, hit := range a.activityHits {
 			if hit.area.Contains(atPointer) {
 				if event.Kind == tui.MouseMoved {
@@ -124,8 +116,6 @@ func (a *boardApp) mouse(event tui.MouseEvent) {
 					case 0:
 						a.openActivityOverview()
 					case 1:
-						a.openRankings()
-					case 2:
 						a.openReminders()
 					}
 				}
@@ -137,19 +127,7 @@ func (a *boardApp) mouse(event tui.MouseEvent) {
 		if a.overlayMouse(event) || !a.modalOpen() && a.activityShellMouse(event, atPointer) {
 			return
 		}
-		if a.rankings != nil {
-			if left(event, tui.MouseDown) && !a.modalOpen() {
-				for _, area := range a.leaderboard.window {
-					if area.Contains(atPointer) {
-						a.openLiveWindow(area)
-						return
-					}
-				}
-			}
-			a.rankings.Input(tui.Event{Kind: tui.EventMouse, Mouse: event})
-		} else {
-			a.reminderMouse(event)
-		}
+		a.reminderMouse(event)
 		return
 	}
 	if event.Kind == tui.MouseMoved {
@@ -473,14 +451,8 @@ func (a *boardApp) mouse(event tui.MouseEvent) {
 	if !left(event, tui.MouseDown) {
 		return
 	}
-	if a.webArea != nil && a.webArea.Contains(at) && a.stripEnabled() {
-		a.workspaceAction("OpenWeb")
-		return
-	}
-	// The driver chip opens the Terminal keys menu and reads the keys again.
-	if area := a.driverChipArea; area != nil && area.Contains(at) && a.driverKeys != nil {
-		a.openDriverKeys(*area)
-		a.readDriverKeys()
+	if _, open := a.topRowTarget(at); open != nil {
+		open()
 		return
 	}
 	if !a.loading {
@@ -931,6 +903,9 @@ func (a *boardApp) agentHover(at tui.Position) tui.Rect {
 	if a.goToHit.Contains(at) && a.goToAvailable() {
 		return a.goToHit
 	}
+	if area, open := a.topRowTarget(at); open != nil && !a.modalOpen() {
+		return area
+	}
 	find := func(buttons ...*tui.Rect) tui.Rect {
 		for _, r := range buttons {
 			if r != nil && r.Contains(at) {
@@ -1094,7 +1069,6 @@ func (a *boardApp) agentHover(at tui.Position) tui.Rect {
 				}
 			}
 		}
-		return find(a.driverChipArea)
 	}
 	return tui.Rect{}
 }

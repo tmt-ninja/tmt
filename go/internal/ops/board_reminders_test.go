@@ -437,16 +437,17 @@ func TestActivityCompactStrip(t *testing.T) {
 		a := liveScene(t, "live-activity", boardLooks()[0].look)
 		draw := func() []string { return strings.Split(drawReminders(a, width, 15), "\n") }
 		lines := draw()
-		if !strings.Contains(lines[1], "Activity") || len(a.tabHits) != 3 || len(a.activityHits) != 3 {
+		if !strings.Contains(lines[1], "Activity") || len(a.tabHits) != 3 || len(a.activityHits) != 2 {
 			t.Fatal(lines[:3])
 		}
 		clickBoardLabel(t, a, lines, "Reminders")
 		if a.reminders == nil || a.tab != TabActivity {
 			t.Fatal("missing reminders")
 		}
-		clickBoardLabel(t, a, draw(), "Rankings")
-		if a.rankings == nil || a.reminders != nil {
-			t.Fatal("missing rankings")
+		draw()
+		clickAt(a, a.activityHits[0].area)
+		if a.activityViewOpen() || a.tab != TabActivity {
+			t.Fatal("missing overview")
 		}
 		draw()
 		clickAt(a, a.tabHits[2].area)
@@ -474,7 +475,7 @@ func TestReminderCompactBoundKey(t *testing.T) {
 	pressKey(a, tui.KeyEsc, 0)
 	drawReminders(a, 26, 12)
 	for _, hit := range a.activityHits {
-		if hit.tab == 2 {
+		if hit.tab == 1 {
 			clickAt(a, hit.area)
 		}
 	}

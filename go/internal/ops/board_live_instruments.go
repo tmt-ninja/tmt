@@ -10,11 +10,11 @@ import (
 )
 
 type burnPanel struct {
-	pending        *ActivityWindow
-	window         []tui.Rect
-	area, rankings tui.Rect
-	agents         bool
-	page, pages    int
+	pending     *ActivityWindow
+	window      []tui.Rect
+	area        tui.Rect
+	agents      bool
+	page, pages int
 }
 
 func (a *boardApp) providerInk(driver string) tui.Style {
@@ -267,12 +267,6 @@ func (a *boardApp) paintBurn(b *tui.Buffer, r tui.Rect, u liveUsage) {
 	switch {
 	case w >= 45 && !p.agents:
 		label += "  ·  5h/7d left"
-	case w >= 48 && p.pages > 1 && a.liveKey("4") != nil:
-		label += "  ·  "
-		if offset := clistyle.DisplayWidth(label); offset+10 <= w {
-			p.rankings = tui.NewRect(x+uint16(offset), r.Y+4, 10, 1)
-			label += "4 Rankings"
-		}
 	case w < 30:
 		label = fmt.Sprintf("BURN / %s ▾ %d/%d", a.liveWindowLabel(), len(u.rows), u.expected)
 	}
@@ -280,8 +274,5 @@ func (a *boardApp) paintBurn(b *tui.Buffer, r tui.Rect, u liveUsage) {
 	p.window = append(p.window, tui.NewRect(x, r.Y+4, min(uint16(w), uint16(9+len(a.liveWindowLabel()))), 1))
 	if p.pages > 1 {
 		b.SetString(r.Right()-12, r.Y+4, fmt.Sprintf(" ‹ %s/%s › ", clistyle.Fit(strconv.Itoa(p.page+1), 3, clistyle.AlignCenter, clistyle.TruncateEnd), clistyle.Fit(strconv.Itoa(p.pages), 3, clistyle.AlignCenter, clistyle.TruncateEnd)), a.role(clistyle.RoleLink))
-	} else if a.liveKey("4") != nil {
-		p.rankings = tui.NewRect(r.Right()-10, r.Y+4, 10, 1)
-		b.SetString(p.rankings.X, p.rankings.Y, "4 Rankings", muted)
 	}
 }

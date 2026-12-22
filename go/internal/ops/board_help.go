@@ -207,14 +207,6 @@ func parameterInventory(p TemplateParameters) []string {
 
 // helpModel is the panel's key help.
 func (a *boardApp) helpModel() tui.KeyHelp {
-	if a.rankings != nil {
-		return tui.KeyHelp{Sections: []tui.KeyHelpSection{helpSection("rankings", "Rankings", [][2]string{
-			{"↑↓ / PgUp / PgDn", "Scroll providers and agents by token usage."},
-			{"W", "Change the board time window."},
-			{"CLI", "tmt ops squad rankings [--json]"},
-			{"Esc", "Return to Activity."},
-		})}}
-	}
 	if a.reminders != nil && a.reminders.other.open {
 		return tui.KeyHelp{Sections: []tui.KeyHelpSection{helpSection("others", "Other rules · Read only", [][2]string{
 			{"↑↓ / j k", "Select a rule, or click or scroll in the list."},
@@ -275,7 +267,6 @@ func (a *boardApp) helpModel() tui.KeyHelp {
 			}
 		}
 		if a.liveBoard() {
-			add("4", "Activity / Rankings · providers and agents")
 			add("5", "Activity / Reminders · team and agent rules")
 		}
 		if a.tab == TabActivity {

@@ -7,34 +7,41 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
 
-func TestRankingsColumnsAndWindowChip(t *testing.T) {
-	for _, theme := range boardLooks() {
-		a := liveScene(t, "live-activity", theme.look)
-		a.key(plainKey(tui.CharKey('4')))
-		draw := func(w, h uint16) []string {
-			b := tui.EmptyBuffer(tui.NewRect(0, 0, w, h))
-			a.renderFrame(b)
-			return frameText(b)
+// The Rankings page is gone and 4 is free. Its tab, its link beside the usage
+// panel and its Go to entry are gone with it; 5 still opens Reminders.
+func TestRankingsPageIsGone(t *testing.T) {
+	for _, size := range append([][2]uint16{{40, 20}}, viewSizes...) {
+		for _, scene := range []string{"live-activity", "live-providers"} {
+			a := liveScene(t, scene, boardLooks()[0].look)
+			before := viewFrame(a, size[0], size[1])
+			if strings.Contains(before, "Rank") {
+				t.Errorf("%s %v\n%s", scene, size, before)
+			}
+			a.key(plainKey(tui.CharKey('4')))
+			if a.activityViewOpen() || a.modalOpen() || viewFrame(a, size[0], size[1]) != before {
+				t.Errorf("%s %v: 4 changed the board", scene, size)
+			}
+			a.key(plainKey(tui.CharKey('5')))
+			if a.reminders == nil {
+				t.Errorf("%s %v: 5 did not open Reminders", scene, size)
+			}
+			a.key(plainKey(tui.CharKey('4')))
+			if a.reminders == nil {
+				t.Errorf("%s %v: 4 left Reminders", scene, size)
+			}
 		}
-		wide := strings.Join(draw(120, 30), "\n")
-		if !strings.Contains(wide, "│ ── Agents") || !strings.Contains(wide, "TEAM %") || !strings.Contains(wide, "100.0%") {
-			t.Fatal(theme.name, wide)
+	}
+	a := liveScene(t, "live-activity", boardLooks()[0].look)
+	for _, section := range a.helpModel().Sections {
+		for _, entry := range section.Entries {
+			if entry.Keys == "4" || strings.Contains(entry.Description, "Rankings") {
+				t.Errorf("Help still names it: %q %q", entry.Keys, entry.Description)
+			}
 		}
-		narrow := draw(80, 24)
-		if text := strings.Join(narrow, "\n"); strings.Contains(text, "│") || !strings.Contains(text, "── Agents") || !strings.Contains(text, "~ lower bound") {
-			t.Fatal(theme.name, text)
-		}
-		clickBoardLabel(t, a, narrow, "60s ▾")
-		if !a.modalOpen() {
-			t.Fatal(theme.name, "window chip did not open the range menu")
-		}
-		pressKey(a, tui.KeyEsc, 0)
-		if a.modalOpen() || a.rankings == nil {
-			t.Fatal(theme.name, "Esc did not return to Rankings")
-		}
-		for _, size := range [][2]uint16{{1, 1}, {16, 6}, {40, 14}, {110, 24}, {160, 36}} {
-			draw(size[0], size[1])
-		}
+	}
+	a.openGoTo()
+	if got := viewFrame(a, 160, 60); strings.Contains(got, "Rankings") {
+		t.Error("Go to still lists it")
 	}
 }
 
@@ -68,50 +75,6 @@ func viewFrame(a *boardApp, w, h uint16) string {
 }
 
 var viewSizes = [][2]uint16{{80, 24}, {100, 36}, {160, 36}}
-
-func TestRankingsFrames(t *testing.T) {
-	for _, size := range append([][2]uint16{{60, 24}}, viewSizes...) {
-		a := liveScene(t, "live-activity", boardLooks()[0].look)
-		a.snapshot().Roster.Members[sceneMember].Name = longCJKName
-		a.key(plainKey(tui.CharKey('4')))
-		got := viewFrame(a, size[0], size[1])
-		// Partial coverage keeps its mark and explanation; the long name clips.
-		for _, want := range []string{"partial", "~21", "~ lower bound", "審查員", "PROVIDER", "12×5s"} {
-			if !strings.Contains(got, want) {
-				t.Errorf("%v: missing %q\n%s", size, want, got)
-			}
-		}
-		if strings.Contains(got, "checklist") {
-			t.Errorf("%v: long name was not clipped\n%s", size, got)
-		}
-		a.key(plainKey(tui.CharKey('W')))
-		if got = viewFrame(a, size[0], size[1]); strings.Contains(got, "12×5s") {
-			t.Errorf("%v: trend heading ignored the window\n%s", size, got)
-		}
-	}
-}
-
-func TestRankingsHeadingsYieldToRows(t *testing.T) {
-	a := liveScene(t, "live-activity", boardLooks()[0].look)
-	a.key(plainKey(tui.CharKey('4')))
-	got := viewFrame(a, 80, 10)
-	if strings.Contains(got, "PROVIDER") || !strings.Contains(got, "  1 Codex") || !strings.Contains(got, "  1 worker") {
-		t.Fatal(got)
-	}
-}
-
-func TestRankingsEmptyFrames(t *testing.T) {
-	for _, size := range viewSizes {
-		a := liveScene(t, "live-activity", boardLooks()[0].look)
-		a.history.meter, a.limits = nil, nil
-		a.snapshot().Roster.Members = map[string]*OpsMember{}
-		a.key(plainKey(tui.CharKey('4')))
-		got := viewFrame(a, size[0], size[1])
-		if strings.Count(got, "Waiting for token data") != 2 || strings.Contains(got, "PROVIDER") || strings.Contains(got, "lower bound") {
-			t.Errorf("%v\n%s", size, got)
-		}
-	}
-}
 
 func TestReminderFrames(t *testing.T) {
 	for _, size := range viewSizes {

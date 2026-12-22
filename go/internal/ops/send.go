@@ -219,18 +219,20 @@ func sendTalk(core *Core, squad, me, to, text string) (*accepted, *SquadError) {
 	return acceptedTalk(sent)
 }
 
-// sendNow types one of the person's held messages now, once; the notice is
-// the state Core reports afterwards.
-func sendNow(core *Core, me, request, to string) (string, *SquadError) {
+// sendNow types one of the person's held messages now, once. The notice is
+// the state Core reports afterwards, in detail; nil when that read failed.
+func sendNow(core *Core, me, request, to string) (notice string, detail any, err *SquadError) {
 	if _, err := core.JSON("send-now", request, "--identity", me); err != nil {
-		return "", err
+		return "", nil, err
 	}
-	if detail, err := showRequest(core, request); err == nil {
+	notice = "Sent now to " + to + "."
+	if shown, err := showRequest(core, request); err == nil {
+		detail = shown
 		if label := messageState(detail); label != nil {
-			return to + ": " + label.String(), nil
+			notice = to + ": " + label.String()
 		}
 	}
-	return "Sent now to " + to + ".", nil
+	return notice, detail, nil
 }
 
 // leadRecipient is one dispatch recipient and how notices name it.

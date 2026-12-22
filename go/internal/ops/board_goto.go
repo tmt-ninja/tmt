@@ -77,7 +77,6 @@ func (a *boardApp) openGoTo() {
 				}
 			})
 		}
-		add("4", clistyle.RoleReview, "Activity /  Rankings", "providers agents tokens leaderboard", (*boardApp).openRankings)
 		add("5", clistyle.RoleReview, "Activity /  Reminders", "team agent rules digest discipline scheduled reminders timer compaction", (*boardApp).openReminders)
 		add("W", clistyle.RoleReview, "Board    /  Time window", "range charts", (*boardApp).openDigestWindow)
 	}

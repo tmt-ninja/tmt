@@ -196,7 +196,6 @@ type boardApp struct {
 	activityData            activityData
 	flow                    liveFlow
 	reminders               *reminderBoard
-	rankings                *tui.ScrollState
 	activityHits            []tabHit
 	snapshotHit             tui.Rect
 	hideFlowText            bool

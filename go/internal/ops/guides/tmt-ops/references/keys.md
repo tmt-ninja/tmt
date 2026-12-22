@@ -27,7 +27,7 @@ sort belongs to the current view. Saves check the opening values and file bytes
 and preserve comments and unrelated keys. If the file changes, reopen Settings
 to read the new values.
 
-Choose **Live board** with ↑↓ and press Enter to toggle the usage panel, Flow, Rankings and Reminders.
+Choose **Live board** with ↑↓ and press Enter to toggle the usage panel, Flow and Reminders.
 The global option defaults to on. To keep the live layout without animation,
 turn **Motion** off instead. To restore the classic board, set this in `ops.toml`:
 

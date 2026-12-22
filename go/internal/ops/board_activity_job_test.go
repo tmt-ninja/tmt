@@ -191,3 +191,21 @@ func TestActivityJobHistory(t *testing.T) {
 		}
 	}
 }
+
+// A start that failed has no record in Core, so Jobs says what its history
+// leaves out and where a failure shows (#8712).
+func TestActivityJobsNameWhatTheHistoryLeavesOut(t *testing.T) {
+	for _, size := range [][2]uint16{{80, 24}, {80, 36}, {120, 40}, {160, 48}} {
+		a := activityJobsCase(t)
+		for i := range a.orch.snapshot().jobs.listed.rows {
+			a.orch.snapshot().jobs.listed.rows[i].recentRuns = nil
+		}
+		got := screenOf(a, size[0], size[1])
+		if !strings.Contains(got, "No run recorded") {
+			t.Errorf("%v: the selected job does not say it has no recorded run:\n%s", size, got)
+		}
+		if size[0] >= 120 && (!strings.Contains(got, "Failed starts are not recorded here.") || !strings.Contains(got, "Look in the output of the clock that ran.")) {
+			t.Errorf("%v: the history does not say what it leaves out:\n%s", size, got)
+		}
+	}
+}
