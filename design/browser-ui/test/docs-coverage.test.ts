@@ -95,6 +95,7 @@ const entries: Record<string, string> = {
   './document-tabs': 'Components entry for document tabs (BrowserDocumentTabs)',
   './document-tabs.css': 'Styles for document tabs (BrowserDocumentTabs)',
   './manage-list': 'Browser entry shell (ordered management list and dialog)',
+  './manage-list.css': 'Styles for the manage list (BrowserManageList, BrowserManageDialog)',
   './gallery/frames': 'the gallery itself',
   './docs-embed': 'the docs site itself, hosted by Colab Design',
   './docs-embed.css': "the docs chrome Colab Design draws for every system's docs pages",
