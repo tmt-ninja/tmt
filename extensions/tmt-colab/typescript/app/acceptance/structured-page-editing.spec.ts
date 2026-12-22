@@ -207,7 +207,7 @@ test('a replacement owner pairing offers the old device’s kept typing without 
       '--yes',
       '--json',
     ]);
-    expect(epoch()).toBe(beforeEpoch + 1n);
+    // The next write to the page advances it.
     const epochMarker = 'Published after the epoch advance';
     run(world, colab, [
       'block',
@@ -219,6 +219,7 @@ test('a replacement owner pairing offers the old device’s kept typing without 
       epochMarker,
       '--json',
     ]);
+    expect(epoch()).toBe(beforeEpoch + 1n);
     await expect(reopened.getByText(epochMarker, { exact: true })).toBeVisible({ timeout: 30_000 });
     await expect(reopened.locator('.page-connection .status-label')).toHaveText('Live');
     await expect(notice).toHaveCount(1);

@@ -521,22 +521,22 @@ typed JSON. The operation-specific fields below are exact; keys/digests are
 canonical base64url, IDs/numbers follow the value table. History access
 follows the page's `page.history` mode, never possession of a new key.
 
-| Operation        | Payload fields / semantic constraints                                                                                                                    |
-| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `member.add`     | `memberId, role, signKey, encKey, pages`; role viewer/commenter/editor; see [history modes](#current-view-baseline-and-history-modes) for earlier epochs |
-| `member.remove`  | `memberId, cuts`; remove current authority and advance affected page epochs                                                                              |
-| `member.role`    | `memberId, role, cuts`; reductions commit affected streams; promotion grants no retroactive authorship                                                   |
-| `link.add`       | `linkId, role, linkSignKey, linkEncKey, pages`; role viewer/commenter/editor; keys match pinned derivations                                              |
-| `link.remove`    | `linkId, cuts`; revoke every device certified by the link and rotate affected epochs                                                                     |
-| `device.revoke`  | `deviceId, cuts`; revoke the selected identity/sessions/grants and rotate affected epochs; a surviving link seed remains a separate bearer capability    |
-| `bridge.add`     | `machineId, machineSignKey, encKey, pages`; an owner machine with the restricted bridge role, not editor                                                 |
-| `epoch.advance`  | `pageId, epoch, cuts, baseline, wraps`; next epoch, exact baseline descriptor, remaining-recipient signed wraps                                          |
-| `page.share`     | `pageId, mode, epoch, publishedKeys`; private/link/public; key publication only for loopback public mode; earlier epochs only under `shared` history     |
-| `page.history`   | `pageId, mode`; `shared` (default when absent) or `current`; owner control only; applies to later joins                                                  |
-| `retention.set`  | `pageId, days`; positive safe-integer day count or null for forever                                                                                      |
-| `page.archive`   | `pageId`; hide from active lists and freeze writes                                                                                                       |
-| `page.unarchive` | `pageId`; restore an archived, non-deleted page and restart its retention clock                                                                          |
-| `page.delete`    | `pageId`; cease access and remove backend ciphertext; never revive through replay                                                                        |
+| Operation        | Payload fields / semantic constraints                                                                                                                            |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `member.add`     | `memberId, role, signKey, encKey, pages`; role viewer/commenter/editor; see [history modes](#current-view-baseline-and-history-modes) for earlier epochs         |
+| `member.remove`  | `memberId, cuts`; remove current authority and advance affected page epochs                                                                                      |
+| `member.role`    | `memberId, role, cuts`; reductions commit affected streams; promotion grants no retroactive authorship                                                           |
+| `link.add`       | `linkId, role, linkSignKey, linkEncKey, pages`; role viewer/commenter/editor; keys match pinned derivations                                                      |
+| `link.remove`    | `linkId, cuts`; revoke every device certified by the link; its pages follow at their next write                                                                  |
+| `device.revoke`  | `deviceId, cuts`; revoke the selected identity/sessions/grants; its pages follow at their next write; a surviving link seed remains a separate bearer capability |
+| `bridge.add`     | `machineId, machineSignKey, encKey, pages`; an owner machine with the restricted bridge role, not editor                                                         |
+| `epoch.advance`  | `pageId, epoch, cuts, baseline, wraps`; next epoch, exact baseline descriptor, remaining-recipient signed wraps                                                  |
+| `page.share`     | `pageId, mode, epoch, publishedKeys`; private/link/public; key publication only for loopback public mode; earlier epochs only under `shared` history             |
+| `page.history`   | `pageId, mode`; `shared` (default when absent) or `current`; owner control only; applies to later joins                                                          |
+| `retention.set`  | `pageId, days`; positive safe-integer day count or null for forever                                                                                              |
+| `page.archive`   | `pageId`; hide from active lists and freeze writes                                                                                                               |
+| `page.unarchive` | `pageId`; restore an archived, non-deleted page and restart its retention clock                                                                                  |
+| `page.delete`    | `pageId`; cease access and remove backend ciphertext; never revive through replay                                                                                |
 
 `page.projects`, `project.manage` and `page.pin` are not in this table: they are management requests that
 change display-only owner-store state and append no statement (see [Projects](#projects-3747) and
@@ -714,10 +714,9 @@ of its remaining lifetime. Renewal atomically replaces the saved chain and
 response without advancing membership.
 
 The trusted `Registration::revoke(deviceId, grantRevision) -> Result<bool>` callback
-uses the owner engine for a known device: tombstone, cleared registration,
-revoked device projection, owner-signed `device.revoke` cuts and affected-page
-baseline/epoch/wrap transitions commit in one owner transaction. An unknown ID
-uses the local tombstone transaction alone. Equal/older events and already-revoked
+commits the tombstone, the cleared registration and the revoked device projection in
+one transaction that reads no page; what follows it is in [Ending access](#ending-access).
+An unknown ID uses the same transaction and has nothing to follow. Equal/older events and already-revoked
 devices return false with no write or signature, independently of operation ID;
 no later context revives a tombstone. Registered-device admission rechecks durable
 revocation and certificate expiry.
@@ -1835,14 +1834,38 @@ remaining recipients. If sharing continues, explicit owner `link.add` creates a
 NEW link identity/seed distributed only to intended holders. Reset link MUST
 perform this removal/rotation, not just change a URL or hide an edge record.
 
-The owner-local engine commits `link.remove`, affected-page `epoch.advance`
-statements and an optional replacement `link.add`, in that order, in one owner
-transaction. The replacement ID must never have been used, and its seed must not
+#### Ending access
+
+Removing a device or a link, or narrowing a page that has links, takes three steps:
+
+1. **The end.** One short transaction marks the device or link, with every device the link
+   certified. It reads no page. Success is answered only after it. From then on every admission, read, delivery and write refuses the device or
+   link, and no new key is wrapped for it, whether or not the next steps have happened.
+2. **The statement.** `device.revoke` or `link.remove` with the cuts and folds as they are when it
+   is signed. Nothing of the device or link is accepted between the two, so both agree. When the
+   cuts are more than one statement holds, pages it wrote change their keys first, one per
+   transaction, until the rest fits: an `epoch.advance` seals its page's cuts. A statement that
+   never fits is never signed, and the end stays in force without it. The serve finds what is
+   unsigned from the store, at each start and after each removal.
+3. **The key.** A page is due when its current epoch was wrapped for a device or link that has
+   ended. The store refuses everything sealed with a due page's key: updates, checkpoints,
+   discarded history and stored views. The next writer, a file upload included, first gives the
+   page its new epoch in a transaction of its own; an open tab then opens the page again and
+   sends its edit again. There is no pass over all pages. A due page that is archived changes its
+   key after it is unarchived. A page that cannot change its key takes no edits
+   (`COLAB_PAGE_READ_ONLY` for a command, `COLAB_UNAVAILABLE` in a tab) and holds up nothing else.
+   Such a key change purges only blocks past their retention.
+
+After going back to an earlier version and updating again, due pages change their keys at the
+next write.
+
+The owner-local engine commits `link.remove` and an optional replacement `link.add`, in
+that order, in one owner transaction after the end. The replacement ID must never have been used, and its seed must not
 reproduce the removed link's pinned keys under the old ID. Seeds are borrowed for
 model derivation and never stored in statements, projections or public replay
 outcomes. The owner caller retains/distributes a replacement seed only after
-success. A current-mode link add wraps the existing current epoch only; Reset
-creates the fresh baseline/epoch before joining its optional replacement. Shared
+success. A current-mode link add wraps the existing current epoch only, also in a Reset; the
+page's next epoch wraps the replacement and not the removed link. Shared
 joins and replacements use the bounded history wrap lists above.
 
 Private pages show “Only me”. The owner can open them on paired devices.
@@ -1861,15 +1884,15 @@ scope. Public HTML with private discussion is not supported by this key boundary
 Public readership grants no writing, device certification, grant or Send access.
 
 Every audience-narrowing mode change (`link` → `private`, `public` → `private`,
-`public` → `link`) is one atomic owner transition: advance the epoch with its
-baseline, filter wraps by the NEW mode, and remove/disable every existing page
-link with `link.remove`. Private recipients are the implicit root owner, named
+`public` → `link`) first ends every existing page link, then in one atomic owner
+transition signs their `link.remove`, advances the page's epoch with its baseline
+and filters wraps by the NEW mode. Private recipients are the implicit root owner, named
 members, their certified devices and bridges only; neither link principals nor
 link-certified devices receive a private-epoch wrap. Link-device edge admission
-ends and all their subscriptions terminate in the same transition. Links are
+ends and all their subscriptions terminate with the links' end. Links are
 revoked, not merely hidden by an index/edge projection. Removing a link that
-covers several pages revokes it globally and rotates every other writable page
-it covers in the same transition. Trusted UI MUST warn about that scope before
+covers several pages revokes it globally; every other page it covers is due for
+its next epoch. Trusted UI MUST warn about that scope before
 narrowing a page. Re-enabling link sharing
 requires an explicit owner action creating a NEW link identity; selecting link
 mode never reactivates a removed identity or its old bearer seed.
@@ -6668,7 +6691,12 @@ Sync rechecks live subscriptions after the callback before sending queued data.
 Success is JSON `{operationId, membershipHead:{revision, statementHash}}`, using the
 operation's committed head even after later mutations. Clients refresh and verify
 the owner log/wraps through bounded catchup; this reply is not authority. Errors are
-400 INVALID, 403 DENIED/EXPIRED, 409 CONFLICT/STALE_HEAD/TEMPLATE_CHANGED/COLAB_TEAM_TAKEN and 503 CAPACITY/UNAVAILABLE.
+400 INVALID, 403 DENIED/EXPIRED, 409 CONFLICT/STALE_HEAD/STOPPED/TEMPLATE_CHANGED/COLAB_TEAM_TAKEN and 503 CAPACITY/UNAVAILABLE.
+`STOPPED` answers a link removal or replacement that is in force and whose statement did not
+follow yet ([Ending access](#ending-access)); no replacement was made. The browser takes it as an
+unknown outcome and offers the same request again. That goes on from there, or answers the changed
+head once the statement has followed by itself; the owner then refreshes and makes a new link. The
+CLI maps `STOPPED` to `COLAB_LINK_STOPPED`.
 `TEMPLATE_CHANGED` is a pre-write user-template copy refusal; the CLI maps it to
 `COLAB_TEMPLATE_CHANGED` with a hint to retry the same create command.
 The unsuccessful body of the browser `POST /api/management` is the same as the reserved

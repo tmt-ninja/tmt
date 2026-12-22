@@ -102,6 +102,12 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, app fs.FS) in
 		if errors.Is(err, serve.ErrNotServing) {
 			code = "COLAB_UNAVAILABLE"
 		}
+		if errors.Is(err, colabstore.ErrUnsigned) {
+			code = "COLAB_LINK_STOPPED"
+		}
+		if errors.Is(err, page.ErrKeyStuck) {
+			code = page.ErrKeyStuck.Error()
+		}
 		if errors.Is(err, page.ErrTeamTaken) || errors.Is(err, page.ErrAgentTaken) {
 			code = msg
 		}

@@ -742,8 +742,10 @@ group and socket after stop.
   `Registration::pages` reads the current rows in the catalog's own transaction (`CatalogRead`) and
   `attach_to_catalog` adds them as `title` newest page first while the reply stays within
   `DISCOVERY_BYTES`; mounted `spaceHome` shows that title instead of the browser's hint.
-- Revocation arrives as a revision-ordered device event: known devices use the owner
-  transition, unknown IDs a local tombstone. Equal or older events and already-revoked
+- Revocation arrives as a revision-ordered device event and commits one short transaction
+  (`colabstore/ended.go`); the statement and the pages' new keys follow as the contract's
+  "Ending access" says. Every writer calls `Owner.FreshKey` or `ReadToWrite` before it reads the
+  page it writes, and the store refuses one that did not (`ErrKeyDue`). Equal or older events and already-revoked
   devices write nothing and close no tunnel.
 - The native source reader defines the interpretation of a page's numbered lines (LF records that keep their
   LF, a CR is content, an empty page is one empty line) and of a range's hash; the anchored patch

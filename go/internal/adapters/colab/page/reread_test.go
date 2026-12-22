@@ -102,9 +102,9 @@ func TestARememberedPageNeverStandsInForItsCurrentAuthority(t *testing.T) {
 	f := setup(t)
 	ctx := t.Context()
 	before := f.read(t)
-	_, err := f.RevokeRemote(ctx, f.other.ID, 2, rotatedAt)
+	_, err := f.RevokeRemote(ctx, f.other.ID, 2)
 	check(t, err)
-	if after := f.read(t); after.Revision == before.Revision || !after.snapshot.Revoked[f.other.ID] {
+	if after := f.read(t); !after.snapshot.Revoked[f.other.ID] {
 		t.Fatal("a revocation was not read")
 	}
 	_, err = f.AdvanceEpoch(ctx, f.read(t), id(12), rotatedAt)

@@ -57,7 +57,18 @@ func readLog(ctx context.Context, tx *sql.Tx, key *Keyring, page string) (*colab
 	if err != nil {
 		return nil, err
 	}
-	return log.Fold(page)
+	a, err := log.Fold(page)
+	if err != nil {
+		return nil, err
+	}
+	list, err := ended(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	for _, e := range list {
+		a.End(e.Kind, e.ID)
+	}
+	return a, nil
 }
 
 // Cache only the most recent verified log for this key. Every transaction
@@ -420,7 +431,7 @@ func contentCuts(cuts []colabmodel.StreamCut) (content []colabmodel.StreamCut) {
 }
 
 func (p *PageSnapshot) same(other *PageSnapshot) bool {
-	return !p.Frozen && !other.Frozen && p.Revision == other.Revision && p.Secret == other.Secret && reflect.DeepEqual(p.Revoked, other.Revoked) && reflect.DeepEqual(p.Devices, other.Devices) && bytes.Equal(p.Baseline, other.Baseline) && bytes.Equal(p.Descriptor, other.Descriptor)
+	return !p.Frozen && !other.Frozen && p.Revision == other.Revision && p.Secret == other.Secret && reflect.DeepEqual(p.Devices, other.Devices) && bytes.Equal(p.Baseline, other.Baseline) && bytes.Equal(p.Descriptor, other.Descriptor)
 }
 
 // EarlierSecret returns an earlier epoch's retained secret, for the owner's

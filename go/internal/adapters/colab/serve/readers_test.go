@@ -186,7 +186,8 @@ func TestLinkReaderSessionReadsOnlyWhileTheLinkLives(t *testing.T) {
 	if got := receive(t, c, "error"); got["code"] != "DENIED" {
 		t.Fatal(got)
 	}
-	// Reset: the old link ends and the replacement reads the advanced epoch.
+	// Reset: the old link ends, and the next write gives the page a key that only
+	// the replacement has.
 	old := r
 	seed[0] = 6
 	ack := f.manage(t, "link.remove", object{"linkId": link, "pages": []string{id(1)}, "replacement": object{"linkId": id(51), "role": "viewer", "pages": []string{id(1)}, "seed": encode(seed[:])}})
@@ -201,6 +202,8 @@ func TestLinkReaderSessionReadsOnlyWhileTheLinkLives(t *testing.T) {
 	_, signSeed, err := colabmodel.LinkDevice(seed, f.Space(), link, colabmodel.LinkDoor)
 	must(t, err)
 	r = linkReader{rawChain, ed25519.NewKeyFromSeed(signSeed[:])}
+	_, err = f.owner.FreshKey(t.Context(), id(1))
+	must(t, err)
 	fresh := f.session(t, r, 200)
 	if fresh["epoch"] == epoch {
 		t.Fatal("reset did not advance the epoch")
@@ -384,6 +387,8 @@ func TestLinkChangeDuringCatchupRespectsFrameCredit(t *testing.T) {
 	// The other tab still owes its first ACK. Rotation supersedes the
 	// queued notice and must prevent any further old-epoch data.
 	f.manage(t, "link.remove", object{"linkId": id(50), "pages": []string{id(1)}, "replacement": nil})
+	_, err := f.owner.FreshKey(t.Context(), id(1))
+	must(t, err)
 	ack(rotated)
 	if got := receive(t, rotated, "error"); got["code"] != "STALE_EPOCH" || got["epoch"] != "1" {
 		t.Fatal(got)
@@ -416,6 +421,11 @@ func TestLinkRemovalDirectsLiveOwnerToReopen(t *testing.T) {
 	f.send(t, c, "usage", object{})
 	receive(t, c, "usageresult")
 	f.manage(t, "link.remove", object{"linkId": id(50), "pages": []string{id(1)}, "replacement": nil})
+	if got := receive(t, c, "error"); got["code"] != "RESYNC_REQUIRED" {
+		t.Fatal("missing removal notice", got)
+	}
+	// The page keeps its key until somebody writes to it.
+	f.send(t, c, "save", object{"operationId": id(82), "source": encode([]byte("next")), "baseSha256": digest([]byte("first")), "sourceSha256": digest([]byte("next"))})
 	if got := receive(t, c, "error"); got["code"] != "STALE_EPOCH" || got["epoch"] != "1" {
 		t.Fatal(got)
 	}

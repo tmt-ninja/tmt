@@ -69,7 +69,7 @@ func (s *Server) reclaim(ctx context.Context, id string) (HistoryRecovery, error
 	}
 	s.writer.Lock()
 	defer s.writer.Unlock()
-	v, err := s.owner.Read(ctx, id)
+	v, err := s.owner.ReadToWrite(ctx, id)
 	if err != nil {
 		return out, err
 	}

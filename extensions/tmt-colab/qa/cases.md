@@ -563,3 +563,16 @@ IDs are never reused. A removed case leaves a gap.
   1. In a space used since October 2026, open a page that nobody has edited since then. Change a word.
   2. Run `tmt colab page read PAGE --json` for it, and `tmt colab backup FOLDER`.
 - **Expected:** The page opens with its content and takes the edit. Both commands succeed.
+
+### QA-041 Remove a device or a link while people write
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. In a space of at least 200 pages, open one page in two paired browsers and one more in a
+     private window through a Read link. Type in the first browser without a pause.
+  2. Remove the second browser with `tmt remote`. Then choose Stop access through this link.
+  3. Keep typing in the first browser. Undo twice. Add an image. Edit another page with an agent.
+- **Expected:** Both removals answer at once. The removed browser and the private window
+  lose the page at once and cannot open it again. In the first browser every letter stays, the
+  caret and the text do not move, undo works, and the image and the agent's edit are saved.

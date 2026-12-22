@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -481,7 +482,11 @@ func (p *peer) handle(ctx context.Context, f frame) error {
 		if err := s.owner.Store.AdmitDevice(ctx, s.owner.Key, p.device, f.Page, epoch); err != nil {
 			return err
 		}
-		v, err := s.owner.Read(ctx, f.Page)
+		read := s.owner.Read
+		if f.Type == "compact" {
+			read = s.owner.ReadToWrite
+		}
+		v, err := read(ctx, f.Page)
 		var fields object
 		if err == nil {
 			fields = object{}
@@ -662,6 +667,9 @@ func (p *peer) apply(ctx context.Context, f frame, raw []byte) error {
 	// serialized with changes to the page's question forms.
 	s.writer.Lock()
 	defer s.writer.Unlock()
+	if changed, err := s.owner.FreshKey(ctx, f.Page); err != nil || changed {
+		return cmp.Or(err, colabstore.ErrStaleEpoch)
+	}
 	s.hub.Lock()
 	var accepted colabstore.Accepted
 	var chain *colabmodel.CertificateChain

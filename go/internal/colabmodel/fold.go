@@ -98,6 +98,7 @@ type Authority struct {
 	reductions []reduction
 	seals      []VerifiedStatement
 	issuers    map[[2]string][]grant
+	ended      map[[2]string]bool
 	revoked    map[string]VerifiedStatement
 }
 
@@ -265,6 +266,9 @@ func (a *Authority) Writer(chain *CertificateChain, device, namespace string, re
 	if err != nil || !ok || issued > rev || cert.Space != a.Space || cert.DeviceID != device || now != nil && (rev != a.Head.Revision || *now < cert.IssuedAt || *now >= cert.ExpiresAt) {
 		return Certificate{}, ErrInvalid
 	}
+	if now != nil && (a.ended[[2]string{"device", device}] || a.ended[[2]string{cert.IssuerKind, cert.IssuerID}]) {
+		return Certificate{}, ErrInvalid
+	}
 	if r, ok := a.revoked[device]; ok && r.Head.Revision <= rev {
 		return Certificate{}, ErrInvalid
 	}
@@ -285,6 +289,15 @@ func (a *Authority) Writer(chain *CertificateChain, device, namespace string, re
 		return Certificate{}, ErrInvalid
 	}
 	return cert, nil
+}
+
+// End refuses a removed device or link from now on, also while the log does not
+// say so yet. What it wrote before stays readable.
+func (a *Authority) End(kind, id string) {
+	if a.ended == nil {
+		a.ended = map[[2]string]bool{}
+	}
+	a.ended[[2]string{kind, id}] = true
 }
 
 // RevokedDevice reports a revocation in the verified current owner log.
@@ -362,7 +375,7 @@ func (a *Authority) EpochTargets(devices map[string]*CertificateChain, now uint6
 	targets := map[[2]string][32]byte{}
 	for k, history := range a.issuers {
 		g := history[len(history)-1]
-		if !g.revoked && a.Policy.Writable() && (k[0] == "member" && k[1] == a.Head.OwnerMember.ID || slices.Contains(g.pages, a.Page)) && (k[0] != "link" || a.Policy.Link) {
+		if !g.revoked && !a.ended[k] && a.Policy.Writable() && (k[0] == "member" && k[1] == a.Head.OwnerMember.ID || slices.Contains(g.pages, a.Page)) && (k[0] != "link" || a.Policy.Link) {
 			targets[k] = g.enc
 		}
 	}
@@ -375,7 +388,7 @@ func (a *Authority) EpochTargets(devices map[string]*CertificateChain, now uint6
 		if _, ok := targets[issuer]; !ok || now < cert.IssuedAt || now >= cert.ExpiresAt {
 			continue
 		}
-		if _, ok := a.revoked[id]; ok {
+		if _, ok := a.revoked[id]; ok || a.ended[[2]string{"device", id}] {
 			continue
 		}
 		g := a.issuers[issuer][0]
@@ -521,7 +534,7 @@ func (a *Authority) PagePrincipals(kind string) []PagePrincipal {
 			for i := len(history) - 2; g.revoked && role == "" && i >= 0; i-- {
 				role = history[i].role
 			}
-			out = append(out, PagePrincipal{k[1], role, slices.Clone(g.pages), g.revoked})
+			out = append(out, PagePrincipal{k[1], role, slices.Clone(g.pages), g.revoked || a.ended[k]})
 		}
 	}
 	slices.SortFunc(out, func(a, b PagePrincipal) int { return strings.Compare(a.ID, b.ID) })
@@ -545,7 +558,7 @@ func (a *Authority) Principal(kind, id string) (Principal, bool) {
 		return Principal{}, false
 	}
 	g := history[len(history)-1]
-	return Principal{history[0].revision, history[0].hash, g.sign, g.enc, slices.Clone(g.pages), g.role, g.revoked}, true
+	return Principal{history[0].revision, history[0].hash, g.sign, g.enc, slices.Clone(g.pages), g.role, g.revoked || a.ended[[2]string{kind, id}]}, true
 }
 
 // LinkReader verifies a link device chain for reading this page now: the link
@@ -556,7 +569,7 @@ func (a *Authority) LinkReader(chain *CertificateChain, now uint64) (Certificate
 		return Certificate{}, Principal{}, ErrInvalid
 	}
 	cert, err := chain.Certificate()
-	if err != nil || cert.Space != a.Space || cert.IssuerKind != "link" || now < cert.IssuedAt || now >= cert.ExpiresAt || a.RevokedDevice(cert.DeviceID) {
+	if err != nil || cert.Space != a.Space || cert.IssuerKind != "link" || now < cert.IssuedAt || now >= cert.ExpiresAt || a.RevokedDevice(cert.DeviceID) || a.ended[[2]string{"device", cert.DeviceID}] {
 		return Certificate{}, Principal{}, ErrInvalid
 	}
 	p, ok := a.Principal("link", cert.IssuerID)

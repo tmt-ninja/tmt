@@ -67,8 +67,12 @@ func TestEveryRotationCarriesABlockPageOverOneUpdate(t *testing.T) {
 		t.Helper()
 		_, err := f.Transition(t.Context(), f.read(t), id(201), "page.share", Object{"mode": "link"}, nil)
 		check(t, err)
-		_, err = f.ChangeLink(t.Context(), id(202), revision(t, f), "", &colabstore.LinkSpec{ID: id(71), Role: "viewer", Pages: []string{id(1)}, Seed: [32]byte{71}}, rotatedAt)
+		_, err = f.ChangeLink(t.Context(), id(202), revision(t, f), "", &colabstore.LinkSpec{ID: id(71), Role: "viewer", Pages: []string{id(1)}, Seed: [32]byte{71}})
 		check(t, err)
+	}
+	fresh := func(t *testing.T, f *fixture, _ *View) error {
+		_, err := f.FreshKey(t.Context(), id(1))
+		return err
 	}
 	for _, c := range []struct {
 		name    string
@@ -89,14 +93,17 @@ func TestEveryRotationCarriesABlockPageOverOneUpdate(t *testing.T) {
 			_, err := f.Transition(t.Context(), v, id(210), "page.share", Object{"mode": "public"}, nil)
 			return err
 		}, false},
-		{"link removed", link, func(t *testing.T, f *fixture, _ *View) error {
-			_, err := f.ChangeLink(t.Context(), id(210), revision(t, f), id(71), nil, rotatedAt)
-			return err
-		}, false},
-		{"device revoked", nil, func(t *testing.T, f *fixture, _ *View) error {
-			_, err := f.RevokeRemote(t.Context(), f.other.ID, 2, rotatedAt)
-			return err
-		}, false},
+		{"first write after a link ended", func(t *testing.T, f *fixture) {
+			link(t, f)
+			_, err := f.ChangeLink(t.Context(), id(209), revision(t, f), id(71), nil)
+			check(t, err)
+		}, fresh, false},
+		{"first write after a device ended", func(t *testing.T, f *fixture) {
+			_, err := f.AdvanceEpoch(t.Context(), f.read(t), id(208), rotatedAt) // hands the device the key
+			check(t, err)
+			_, err = f.RevokeRemote(t.Context(), f.other.ID, 2)
+			check(t, err)
+		}, fresh, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()

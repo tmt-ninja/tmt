@@ -62,6 +62,9 @@ func checkpointIn(ctx context.Context, tx *sql.Tx, e Envelope, signer *string) (
 	if err := unfrozen(ctx, tx, stream); err != nil {
 		return 0, err
 	}
+	if err := refuseDue(ctx, tx, stream.Page); err != nil {
+		return 0, err
+	}
 	var head []byte
 	err := tx.QueryRowContext(ctx, "SELECT hash FROM receipts WHERE page=? AND epoch=? AND stream=? AND seq=?",
 		stream.Page, epoch, stream.ID, seq).Scan(&head)

@@ -315,6 +315,9 @@ func (s *Server) commitManagement(ctx context.Context, raw []byte, device string
 	if err != nil {
 		return nil, err
 	}
+	narrowed := m.Operation == "page.share" && slices.ContainsFunc(catalog.Pages, func(p colabstore.CatalogPage) bool {
+		return p.ID == m.Page && (p.Sharing == "public" || p.Sharing == "link" && fields["mode"] == "private")
+	})
 	var data []byte
 	if m.Operation == "epoch.advance" && len(fields) == 0 {
 		data, err = s.owner.AdvanceEpoch(ctx, v, m.ID, uint64(time.Now().UnixMilli()))
@@ -333,6 +336,11 @@ func (s *Server) commitManagement(ctx context.Context, raw []byte, device string
 		}
 		data, err = s.owner.Transition(ctx, v, m.ID, m.Operation, fields, by)
 	}
+	if err != nil && narrowed {
+		// Its links can have stopped although the change did not follow.
+		s.refreshPeers(ctx, "", "")
+		s.nudgeEnded()
+	}
 	if err == nil {
 		// Archiving changes editing rights without ending read access or
 		// changing the epoch. Reopen only this page on the new policy.
@@ -343,10 +351,14 @@ func (s *Server) commitManagement(ctx context.Context, raw []byte, device string
 		var changed []string
 		if m.Operation == "page.share" {
 			changed = []string{m.Page}
+			if narrowed {
+				changed = s.openPages() // it removed links, which may reach other pages
+			}
 		}
 		s.refreshPeers(ctx, "", resyncPage, changed...)
 		switch m.Operation {
 		case "page.share":
+			s.nudgeEnded()
 			// A narrowing also revokes links and advances epochs: the
 			// acknowledgment is the head its last statement made.
 			return managementAck(m.ID, json.RawMessage(data))
@@ -443,6 +455,9 @@ func (s *Server) publish(ctx context.Context, raw []byte) (any, error) {
 		if _, err = s.owner.Read(ctx, m.PageID); err != nil {
 			return nil, err
 		}
+	}
+	if _, err = s.owner.FreshKey(ctx, m.PageID); err != nil {
+		return nil, err
 	}
 	base, err := s.owner.Store.Snapshot(ctx, s.owner.Key, m.PageID)
 	if err != nil {
@@ -580,12 +595,19 @@ func (s *Server) changeLink(ctx context.Context, m Management, payload []byte) (
 	if add != nil {
 		defer clear(add.Seed[:])
 	}
-	data, err := s.owner.ChangeLink(ctx, m.ID, expected, remove, add, uint64(time.Now().UnixMilli()))
+	data, err := s.owner.ChangeLink(ctx, m.ID, expected, remove, add)
 	if err != nil {
+		if remove != "" {
+			// The link can have stopped although its statement did not follow.
+			s.refreshPeers(ctx, "", "")
+			s.nudgeEnded()
+		}
 		return nil, err
 	}
 	var changed []string
-	if add != nil {
+	if remove != "" {
+		changed = s.openPages()
+	} else if add != nil {
 		changed = add.Pages
 	}
 	s.refreshPeers(ctx, "", "", changed...)

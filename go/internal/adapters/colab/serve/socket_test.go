@@ -506,12 +506,23 @@ func TestRemoteEventsRotateOnceAndTombstoneUnknownDevices(t *testing.T) {
 		f.request(t, "POST", path, event(2, 2), bad, 403)
 	}
 	f.request(t, "POST", path, event(2, 2), mounted, 200)
+	ended, err := f.Catalog(t.Context())
+	must(t, err)
+	if ended.Pages[0].Epoch != "1" {
+		t.Fatal("the page changed its key before a write")
+	}
+	if changed, err := f.owner.FreshKey(t.Context(), id(1)); err != nil || !changed {
+		t.Fatal(changed, err)
+	}
 	rotated, err := f.Catalog(t.Context())
 	must(t, err)
 	if rotated.Pages[0].Epoch != "2" {
 		t.Fatal("mounted callback did not rotate the page")
 	}
 	f.request(t, "POST", path, event(2, 2), h, 200)
+	if changed, err := f.owner.FreshKey(t.Context(), id(1)); err != nil || changed {
+		t.Fatal(changed, err)
+	}
 	updated, err := f.Catalog(t.Context())
 	must(t, err)
 	if updated.Pages[0].Epoch != "2" || updated.Token == catalog.Token {
@@ -568,6 +579,9 @@ func TestListedTitleRequiresCurrentVerifiedProgress(t *testing.T) {
 	}
 	f.register(t, 2)
 	f.request(t, "POST", "/.tmt/remote/device-events", wire(t, object{"type": "device.revoked", "deviceId": id(2), "grantRevision": 2}), http.Header{"Tmt-Device-Event": {"1"}}, 200)
+	if _, err := f.owner.FreshKey(t.Context(), id(1)); err != nil {
+		t.Fatal(err)
+	}
 	if err := f.owner.Store.RecordDisplay(t.Context(), cached.Pages[0], "stale", []string{id(99)}); !errors.Is(err, colabstore.ErrConflict) {
 		t.Fatal("accepted stale title", err)
 	}
@@ -1310,6 +1324,13 @@ func TestFreshHelloAfterRotationEstablishesMembershipAlongsideBaseline(t *testin
 	f.send(t, live, "usage", object{})
 	receive(t, live, "usageresult")
 	f.request(t, "POST", "/.tmt/remote/device-events", wire(t, object{"type": "device.revoked", "deviceId": id(2), "grantRevision": 2}), http.Header{"Tmt-Device-Event": {"1"}}, 200)
+	// The signed statement reaches the open tab first, and the new key after it.
+	if got := receive(t, live, "error"); got["code"] != "RESYNC_REQUIRED" || got["epoch"] != "1" {
+		t.Fatal(got)
+	}
+	if _, err := f.owner.FreshKey(t.Context(), id(1)); err != nil {
+		t.Fatal(err)
+	}
 	if got := receive(t, live, "error"); got["code"] != "STALE_EPOCH" || got["epoch"] != "1" {
 		t.Fatal(got)
 	}
@@ -1827,6 +1848,9 @@ func TestHistoricalMessageReadChecksSelectorAndCurrentOwner(t *testing.T) {
 	}
 	old := check("2")
 	f.request(t, "POST", "/.tmt/remote/device-events", wire(t, object{"type": "device.revoked", "deviceId": w.ID, "grantRevision": 2}), http.Header{"Tmt-Device-Event": {"1"}}, 200)
+	if _, err := f.owner.FreshKey(t.Context(), id(1)); err != nil {
+		t.Fatal(err)
+	}
 	if old(ctx) == nil {
 		t.Fatal("stale authority survived rotation")
 	}

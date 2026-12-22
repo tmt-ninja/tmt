@@ -107,6 +107,10 @@ func (s *Server) rekeyPass(ctx context.Context) rekeyOutcome {
 func (s *Server) rekeyPage(ctx context.Context, slots *objectchannel.Slots, client *objectchannel.Client, id string) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, rekeyBudget)
 	defer cancel()
+	// Its files are sealed again after the page's own key change.
+	if due, err := s.owner.Store.KeyDue(ctx, id); err != nil || due {
+		return false, err
+	}
 	v, err := s.attachmentView(ctx, id)
 	if err != nil {
 		return false, nil
