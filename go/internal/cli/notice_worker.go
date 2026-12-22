@@ -56,12 +56,25 @@ func scheduleReplyNoticeBatch(ctx context.Context, root home.Root, batches ports
 }
 
 func (app application) runNoticeWorker(ctx context.Context, root home.Root, inv invocation, stdout, stderr io.Writer) int {
-	return app.runNoticeWorkerWith(ctx, root, inv, stdout, stderr, process.EnterDetachedSession, discardNoticeLog)
+	enter := func() error {
+		// The starting command may stop reading before this worker is ready.
+		process.SurviveClosedOutput()
+		return process.EnterDetachedSession()
+	}
+	expired := func() {
+		_ = warn(stderr, fmt.Sprintf("Notice worker not ready after %s; exiting.", noticeStartupLimit))
+		os.Exit(1)
+	}
+	return app.runNoticeWorkerWith(ctx, root, inv, stdout, stderr, enter, discardNoticeLog, noticeStartupLimit, expired)
 }
 
 func (app application) runNoticeWorkerWith(ctx context.Context, root home.Root, inv invocation, stdout, stderr io.Writer,
 	enter func() error, discard func(home.Root, string, *os.File) error,
+	startupLimit time.Duration, expired func(),
 ) int {
+	limit := time.AfterFunc(startupLimit, expired)
+	defer limit.Stop()
+	stdout = noticeStartup{reader: stdout, limit: limit}
 	id := inv.operands[0]
 	batch := inv.path[0] == "__reply-notice-worker"
 	var path string

@@ -20,6 +20,20 @@ import (
 
 const noticeWorkerReady = 'R'
 
+const (
+	// noticeStartWait is how long the starting command waits for a worker's
+	// acknowledgment.
+	noticeStartWait = 3 * time.Second
+	// noticeStartupLimit is how long a worker may take to become ready before
+	// it exits by itself, whether or not anyone still waits for it.
+	noticeStartupLimit = time.Minute
+)
+
+// errNoticeWorkerSlow is a worker that is alive but not ready yet. It keeps
+// starting and does its work, or ends at noticeStartupLimit.
+var errNoticeWorkerSlow = fmt.Errorf("notice worker not ready within %s; it is still starting and gives up after %s",
+	noticeStartWait, noticeStartupLimit)
+
 func requestObserverLog(id core.RequestID) (string, error) {
 	value, prefixed := strings.CutPrefix(string(id), "req_")
 	if !prefixed || !core.ValidUUID(value) {
@@ -56,8 +70,10 @@ func generatedNoticeLogName(name string, observer bool) bool {
 	return ok && noticeLogID(id)
 }
 
-// startNoticeWorker retains ownership of the exact child until it acknowledges
-// bounded startup. Only an acknowledged child may outlive the invocation.
+// startNoticeWorker waits a bounded time for the child's acknowledgment. A
+// child that exits or answers wrongly is broken and is reaped here. A child
+// that has not answered yet counts as slow: it may outlive the invocation, and
+// bounds its own startup. Broken and slow both return an error.
 func startNoticeWorker(ctx context.Context, root home.Root, relativeLog string, args ...string) error {
 	executable, err := os.Executable()
 	if err != nil {
@@ -87,7 +103,7 @@ func startNoticeWorker(ctx context.Context, root home.Root, relativeLog string, 
 	}
 	defer reader.Close()
 	defer writer.Close()
-	startup, cancel := context.WithTimeout(ctx, 3*time.Second)
+	startup, cancel := context.WithTimeout(ctx, noticeStartWait)
 	defer cancel()
 	deadline, _ := startup.Deadline()
 	if err := reader.SetReadDeadline(deadline); err != nil {
@@ -111,12 +127,31 @@ func startNoticeWorker(ctx context.Context, root home.Root, relativeLog string, 
 		go func() { _ = cmd.Wait() }()
 		return nil
 	}
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		go func() { _ = cmd.Wait() }()
+		return errNoticeWorkerSlow
+	}
 	_ = cmd.Process.Kill()
 	_ = cmd.Wait()
 	if err != nil {
 		return fmt.Errorf("notice worker did not acknowledge startup: %w", err)
 	}
 	return errors.New("invalid notice worker acknowledgment")
+}
+
+// noticeStartup is a worker's side of the startup handshake. The first write
+// is the acknowledgment: it ends the startup limit, and it succeeds also when
+// the starting command has already stopped waiting.
+type noticeStartup struct {
+	reader io.Writer
+	limit  *time.Timer
+}
+
+func (s noticeStartup) Write(p []byte) (int, error) {
+	s.limit.Stop()
+	// A failed write means nobody reads any more; the work still stands.
+	_, _ = s.reader.Write(p)
+	return len(p), nil
 }
 
 // A normally completed worker removes only the file already open as its

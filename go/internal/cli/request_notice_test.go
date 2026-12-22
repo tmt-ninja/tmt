@@ -266,7 +266,7 @@ func TestNoticeWorkerDiagnostics(t *testing.T) {
 						t.Fatalf("log path=%q, want %q", path, want)
 					}
 					return tc.discardError
-				})
+				}, time.Hour, func() { t.Error("worker startup limit expired") })
 			wantStdout := ""
 			if tc.wantReady {
 				wantStdout = string([]byte{noticeWorkerReady})
@@ -319,5 +319,38 @@ func TestPTYNoticeTargetAndEnrollmentSkipTmux(t *testing.T) {
 	external.Server.Host = "herdr"
 	if got, err := makeApp(external).noticeTarget(t.Context(), originator.ID, ""); err != nil || got.Binding != nil {
 		t.Fatalf("external noticeTarget = %+v, %v", got, err)
+	}
+}
+
+// A worker that never becomes ready ends at its own startup limit; one that
+// acknowledged is no longer subject to it.
+func TestNoticeWorkerStartupLimit(t *testing.T) {
+	const id = "4322708e-2007-4010-bac4-3c0aeeba5851"
+	inv := invocation{path: []string{"__request-observer"}, operands: []string{"req_" + id}}
+	stuck, expired := make(chan struct{}), make(chan struct{})
+	var stdout, stderr bytes.Buffer
+	done := make(chan int, 1)
+	go func() {
+		done <- application{}.runNoticeWorkerWith(t.Context(), home.Root{}, inv, &stdout, &stderr,
+			func() error { <-stuck; return errors.New("released") },
+			func(home.Root, string, *os.File) error { return nil },
+			time.Millisecond, func() { close(expired) })
+	}()
+	select {
+	case <-expired:
+	case <-time.After(10 * time.Second):
+		t.Error("startup limit did not expire")
+	}
+	close(stuck)
+	<-done
+
+	limit := time.NewTimer(time.Hour)
+	ack := noticeStartup{reader: &stdout, limit: limit}
+	stdout.Reset()
+	if err := acknowledgeNoticeWorker(ack); err != nil || stdout.String() != string([]byte{noticeWorkerReady}) {
+		t.Fatalf("acknowledgment %q: %v", stdout.String(), err)
+	}
+	if limit.Stop() {
+		t.Fatal("startup limit still armed after the acknowledgment")
 	}
 }
