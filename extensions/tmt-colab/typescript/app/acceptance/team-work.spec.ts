@@ -2,7 +2,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { pairBrowser, startDoor } from './harness/browser.js';
-import { composeChat, createPage, openChat, openPage, run, sendChat } from './harness/ask.js';
+import {
+  composeChat,
+  createPage,
+  openChat,
+  openPage,
+  pageAddress,
+  run,
+  sendChat,
+} from './harness/ask.js';
 import { openNeedsYou, pageAction, pendingDot } from '../test/page-actions.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
 import type { AcceptanceWorld } from './harness/world.js';
@@ -30,8 +38,9 @@ function teamPages(world: AcceptanceWorld) {
   return { lead, subId, noteId };
 }
 
-/** The same page address with another page's ID. */
-const pageAt = (page: Page, from: string, to: string) => page.url().replaceAll(from, to);
+/** The address the app shows for a page, on the door `page` has open. */
+const pageAt = (world: AcceptanceWorld, page: Page, id: string) =>
+  new URL(pageAddress(colabJson(world, ['open', id])), page.url()).href;
 
 test('Related links a team Work page and its sub-lead in both directions (#7314 Ⓐ Ⓒ)', async () => {
   await withWorld(async (world) => {
@@ -97,7 +106,7 @@ test('Related links a team Work page and its sub-lead in both directions (#7314 
       }
     await page.setViewportSize({ width: 1440, height: 900 });
     await related.getByRole('link').click();
-    await expect(page).toHaveURL(new RegExp(subId));
+    await expect(page).toHaveURL(pageAt(world, page, subId));
     const up = related.getByRole('link', { name: 'GUI squad Parent' });
     await expect(up).toBeVisible();
     await expect(related.getByRole('link', { name: 'Composer notes Sub-page' })).toBeVisible();
@@ -109,7 +118,7 @@ test('Related links a team Work page and its sub-lead in both directions (#7314 
         await page.screenshot({ path: path.join(captures, `7314-c-up-${width}-${theme}.png`) });
       }
     await up.click();
-    await expect(page).toHaveURL(pageAt(page, subId, lead.pageId));
+    await expect(page).toHaveURL(pageAt(world, page, lead.pageId));
     await expect(page.locator('.page-mobile-title:visible h1')).toContainText('GUI squad');
     await expect(related.getByRole('link')).toHaveCount(1);
     await expect(related.getByRole('link')).toHaveAccessibleName('Side panel and Chat Sub-page');
@@ -142,7 +151,7 @@ test('Related links a team Work page and its sub-lead in both directions (#7314 
     await expect(tree.locator('.team-work-name > a')).toHaveText(['tmt-gui', 'gui-4']);
     await expect(tree.locator('.team-work-row').last().getByRole('button')).toHaveCount(0);
     await tree.getByRole('link', { name: "Open gui-4's Work page" }).click();
-    await expect(page).toHaveURL(new RegExp(subId));
+    await expect(page).toHaveURL(pageAt(world, page, subId));
   });
 });
 
@@ -156,8 +165,8 @@ test("a page under a team's Work page talks in that page's Chat, says where, and
     const browser = await pairBrowser(world, 'team-owner', { talk: true });
     const first = await openPage(door, browser, lead);
     await expect(first.locator('.related-pages')).toBeVisible();
-    const noteUrl = pageAt(first, lead.pageId, noteId);
-    const workUrl = pageAt(first, lead.pageId, subId);
+    const noteUrl = pageAt(world, first, noteId);
+    const workUrl = pageAt(world, first, subId);
     await first.close();
     // The note opens directly in a fresh tab: its Chat finds the nearest Work page above it.
     const note = await browser.context.newPage();

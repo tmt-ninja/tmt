@@ -124,6 +124,21 @@ it('a link in the page to the page itself keeps it open', async () => {
   expect(reads).toEqual([plan]);
 });
 
+it('a block a numbered link names keeps its place: the redirect leaves the scroll alone', async () => {
+  for (const known of [true, false]) {
+    await open('/colab/', known);
+    const commit = vi.spyOn(router!, 'commitLocation');
+    await router!.navigate({
+      to: '/short/$prefix',
+      params: { prefix: 'W-116' },
+      search: { anchor: `block-${thread}` },
+      resetScroll: false,
+    });
+    await at(`/colab/p/W-116?anchor=block-${thread}`, plan);
+    expect(commit.mock.lastCall![0].resetScroll).toBe(false);
+  }
+});
+
 it('Back and Forward return to the same pages, with and without a number', async () => {
   await open(`/colab/pages/${plan}`);
   await at('/colab/p/W-116', plan);

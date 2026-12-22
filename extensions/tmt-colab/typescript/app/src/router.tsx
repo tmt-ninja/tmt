@@ -1173,16 +1173,21 @@ const page = createRoute({
 });
 
 const THREAD_FRAGMENT = /^#?t=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** The mounted block positions the page. The route's top reset would undo that jump. */
+const resetsScroll = (anchor?: string) => (anchor?.startsWith('block-') ? false : undefined);
 /** The redirect from a short location to the page it names, with its hint. */
 const openShortPage = (pageId: string, location: { search: object; hash: string }) => {
   const search = location.search as Record<string, unknown>;
+  const hint = pageSearch(search);
   return redirect({
     to: '/pages/$pageId',
     params: { pageId },
-    search: { ...pageSearch(search), ...openSearch(search) },
+    search: { ...hint, ...openSearch(search) },
     // Inside the app the address is real: a thread the short link names rides to the page.
     ...(THREAD_FRAGMENT.test(location.hash) ? { hash: location.hash.replace(/^#/, '') } : {}),
     replace: true,
+    // A redirect does not carry the option of the navigation it replaces.
+    resetScroll: resetsScroll(hint.anchor),
   });
 };
 const shortPage = createRoute({
@@ -1416,8 +1421,7 @@ function routePageRouting(router: ReturnType<typeof useRouter>): PageRouting {
       void router.navigate({
         to: route,
         search: anchor ? { anchor } : {},
-        // The mounted block positions the page. The route's top reset would undo that jump.
-        resetScroll: anchor?.startsWith('block-') ? false : undefined,
+        resetScroll: resetsScroll(anchor),
       });
     },
     pageHref: (pageId, hint) =>
