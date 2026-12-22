@@ -915,7 +915,6 @@ var separateSQLiteStores = map[string]string{
 	"go/internal/adapters/storage/colabstore/page_view.sql": "Colab space.db, optional derived table; colabstore.TestPageViewsTakeNoSchemaStep",
 	"go/internal/adapters/storage/digesthistory/history.go": "Digest's digest/history/history.sqlite; digesthistory.TestCompiledHistorySchemaMatchesNative",
 	"go/internal/adapters/storage/digesthistory/schema.sql": "Digest's digest/history/history.sqlite; digesthistory.TestCompiledHistorySchemaMatchesNative",
-	"go/internal/adapters/storage/digesthistory/polling.go": "Digest's digest/history/history.sqlite, polling observations; digesthistory.TestPollingHistory",
 	"go/internal/adapters/storage/digesthistory/timers.go":  "Digest's digest/history/history.sqlite, timer claims; digesthistory.TestTimerClaimKey",
 	"go/internal/extstate/store.go":                         "an extension state store's own tables; extstate.TestStoreMigratesWritesAndReadsLikeTheNativeStore",
 	"go/internal/ops/state.go":                              "tmt-ops ops.db; ops.TestStateMigrationSQLMatchesNative",

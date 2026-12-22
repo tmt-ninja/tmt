@@ -13,15 +13,13 @@ import (
 // RuleCounts is restricted to the current team heads admitted by Core.
 // Nil measurements are unavailable or suppressed, never inferred zeroes.
 type RuleCounts struct {
-	ID            string  `json:"id"`
-	Kind          string  `json:"kind"`
-	Revision      uint64  `json:"revision"`
-	Matches       *uint64 `json:"matches"`
-	MatchingSeats *uint64 `json:"matchingSeats"`
-	LastRun       *uint64 `json:"lastRunMs"`
-	Run           *uint64 `json:"run"`
-	Queued        *uint64 `json:"queued"`
-	Skipped       *uint64 `json:"skipped"`
+	ID       string  `json:"id"`
+	Kind     string  `json:"kind"`
+	Revision uint64  `json:"revision"`
+	LastRun  *uint64 `json:"lastRunMs"`
+	Run      *uint64 `json:"run"`
+	Queued   *uint64 `json:"queued"`
+	Skipped  *uint64 `json:"skipped"`
 }
 
 type TeamCounts struct {
@@ -54,19 +52,14 @@ func ReadRuleCounts(ctx context.Context, root, team string, rules []RuleCounts, 
 
 func (out TeamCounts) read(ctx context.Context, db *sql.DB) error {
 	byKey := make(map[string]*RuleCounts, len(out.Items))
-	var hooks, timers []string
+	var timers []string
 	for i := range out.Items {
 		r := &out.Items[i]
 		key := out.Team + "/" + r.ID
 		byKey[key] = r
-		if r.Kind == "hook" {
-			hooks = append(hooks, key)
-		} else {
-			timers = append(timers, key)
-		}
+		timers = append(timers, key)
 	}
-	// Both tables are optional in older v3 histories. Restrict the two
-	// queries to authorized, exactly qualified keys, even for renamed teams.
+	// The table is optional in older histories. Restrict the query to authorized, exactly qualified keys, even for renamed teams.
 	read := func(table string, keys []string, query string, from uint64, scan func(*sql.Rows) error) error {
 		if len(keys) == 0 {
 			return nil
@@ -90,22 +83,6 @@ func (out TeamCounts) read(ctx context.Context, db *sql.DB) error {
 			}
 		}
 		return rows.Err()
-	}
-	err := read("polling_events", hooks, `SELECT rule, count(*), count(DISTINCT seat)
- FROM polling_events WHERE rule IN (SELECT value FROM json_each(?1))
- AND at_ms BETWEEN ?2 AND ?3 AND matcher='polling' AND decision='would_block' AND seat<>''
- GROUP BY rule HAVING count(DISTINCT seat)>=2`, out.From, func(rows *sql.Rows) error {
-		var key string
-		var matches, seats uint64
-		if err := rows.Scan(&key, &matches, &seats); err != nil {
-			return err
-		}
-		r := byKey[key]
-		r.Matches, r.MatchingSeats = &matches, &seats
-		return nil
-	})
-	if err != nil {
-		return err
 	}
 	return read("timer_runs", timers, `SELECT rule, minute, result FROM timer_runs
  WHERE rule IN (SELECT value FROM json_each(?1)) AND minute BETWEEN ?2 AND ?3`,

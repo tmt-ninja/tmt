@@ -24,15 +24,6 @@ func savingsValue(summary savingsSummary, unit SavingsUnit) (*string, string, st
 		return ""
 	}
 	switch unit {
-	case SavingsPercent:
-		percent := summary.percent
-		switch {
-		case percent.value != nil:
-			return ptr(percentText(uint16(*percent.value)) + " of input"), coverage(percent.included), ""
-		case percent.conflict:
-			return nil, "", "intervals differ"
-		}
-		return nil, coverage(percent.included), ""
 	case SavingsCost:
 		cost := summary.cost
 		switch {
@@ -82,8 +73,6 @@ func compactSavingsCaption(summary savingsSummary, window DigestWindow, unit Sav
 	}
 	shown := *value
 	if trimmed, ok := strings.CutSuffix(shown, " at list price"); ok {
-		shown = trimmed
-	} else if trimmed, ok := strings.CutSuffix(shown, " of input"); ok {
 		shown = trimmed
 	}
 	shown = strings.TrimPrefix(shown, "≈ ")

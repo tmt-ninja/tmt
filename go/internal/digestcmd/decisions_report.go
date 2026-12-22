@@ -173,10 +173,26 @@ type reportMember struct {
 	Setting  *reportSetting  `json:"setting"`
 	Coverage *reportCoverage `json:"coverage"`
 }
+
+// windowCoverage says how much of the asked window the retained history
+// covers: the store is bounded, so a long window may start later than asked.
+type windowCoverage struct {
+	Start    uint64 `json:"startsAtMs"`
+	Complete bool   `json:"complete"`
+}
+
+func coverageSince(since *uint64, from uint64) *windowCoverage {
+	if since == nil {
+		return nil
+	}
+	return &windowCoverage{max(from, *since), *since <= from}
+}
+
 type reportTotal struct {
 	ReportFigures
 	WakeFigures
-	Setting *reportGlobalSetting `json:"setting"`
+	Setting  *reportGlobalSetting `json:"setting"`
+	Coverage *windowCoverage      `json:"coverage"`
 }
 type reportGlobalSetting struct {
 	Mode    string `json:"mode"`
@@ -454,6 +470,7 @@ func (c coreClient) decisionsReport(ctx context.Context, selected options) ([]by
 	var settlements []digesthistory.TimedSettlement
 	var decisions []digesthistory.Decision
 	var coverage map[string]digesthistory.Coverage
+	var retained *uint64
 	if store != nil {
 		settlements, err = store.Settlements(ctx, from, now)
 		if err == nil {
@@ -462,11 +479,20 @@ func (c coreClient) decisionsReport(ctx context.Context, selected options) ([]by
 		if err == nil {
 			coverage, err = store.Coverage(ctx, from, now)
 		}
+		if err == nil {
+			retained, err = store.Since(ctx)
+		}
 		if err != nil {
 			return nil, historyFailure(err)
 		}
 	}
 	document := buildDecisionsReport(since, from, now, settlements, decisions, coverage, names, wakes, config, prices, plan)
+	document.Total.Coverage = coverageSince(retained, from)
+	for _, member := range document.Members {
+		if document.Total.Coverage != nil && member.Coverage != nil && member.Coverage.Gap != nil {
+			document.Total.Coverage.Complete = false
+		}
+	}
 	body, err := output.Marshal(document)
 	if err != nil {
 		return nil, &operationError{"DIGEST_OUTPUT_INVALID", err.Error()}

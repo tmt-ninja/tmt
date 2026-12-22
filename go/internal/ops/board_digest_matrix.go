@@ -12,10 +12,10 @@ import (
 // The Digest table by agent: its projection (overview/matrix.rs) and
 // painter (digest_matrix.rs), one identity per row.
 
-const digestMetrics = 6
+const digestMetrics = 5
 
-var digestHeaders = [7]string{"AGENT", "MODE", "HELD", "TOK 1h", "CTX 1d", "% IN", "≈ $"}
-var digestMetricCells = [digestMetrics]int{4, 5, 8, 8, 6, 8}
+var digestHeaders = [6]string{"AGENT", "MODE", "HELD", "TOK 1h", "CTX 1d", "≈ $"}
+var digestMetricCells = [digestMetrics]int{4, 5, 8, 8, 8}
 
 type digestMatrixRow struct {
 	name   string
@@ -29,24 +29,21 @@ type digestMatrix struct {
 
 func digestMatrixAgents(height uint16) int { return int(satSub16(height, 2)) }
 
-func matrixEstimate(savings savingsSummary, complete bool) [3]*string {
+func matrixEstimate(savings savingsSummary, complete bool) [2]*string {
 	amount := func(value *string, included int) *string {
 		if value != nil && (!complete || included < savings.total) {
 			return ptr("~" + *value)
 		}
 		return value
 	}
-	var tokens, percent, cost *string
+	var tokens, cost *string
 	if savings.tokens != nil {
 		tokens = ptr(sourceTokens(*savings.tokens))
-	}
-	if savings.percent.value != nil {
-		percent = ptr(percentText(uint16(*savings.percent.value)))
 	}
 	if savings.cost.value != nil {
 		cost = ptr(strings.TrimPrefix(usdText(*savings.cost.value), "≈ "))
 	}
-	return [3]*string{amount(tokens, savings.included), amount(percent, savings.percent.included), amount(cost, savings.cost.included)}
+	return [2]*string{amount(tokens, savings.included), amount(cost, savings.cost.included)}
 }
 
 type matrixProjection struct {
@@ -155,7 +152,7 @@ func (a *boardApp) digestMatrixRows(p *matrixProjection, summary overviewSummary
 	}
 	// The fixed caption is 24h; another supplier window never relabels it.
 	estimate := matrixEstimate(summarizeSavings(status, stale, held, ids, DigestDay), summary.complete)
-	rows := []digestMatrixRow{{name: "all", values: [digestMetrics]*string{allMode, allHeld, p.matrixTokens(ids, summary.complete), estimate[0], estimate[1], estimate[2]}}}
+	rows := []digestMatrixRow{{name: "all", values: [digestMetrics]*string{allMode, allHeld, p.matrixTokens(ids, summary.complete), estimate[0], estimate[1]}}}
 	type rankedID struct {
 		id     string
 		tokens uint64
@@ -196,7 +193,7 @@ func (a *boardApp) digestMatrixRows(p *matrixProjection, summary overviewSummary
 		}
 		estimate := matrixEstimate(summarizeSavings(status, stale, held, []string{entry.id}, DigestDay), true)
 		rows = append(rows, digestMatrixRow{name: snapshot.Roster.Members[entry.id].Name,
-			values: [digestMetrics]*string{mode, heldCount, p.matrixTokens([]string{entry.id}, true), estimate[0], estimate[1], estimate[2]}})
+			values: [digestMetrics]*string{mode, heldCount, p.matrixTokens([]string{entry.id}, true), estimate[0], estimate[1]}})
 	}
 	return rows
 }

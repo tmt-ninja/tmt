@@ -49,8 +49,7 @@ func TestSavingsSumOneWindowAndRefuseMixedPrices(t *testing.T) {
 	document, _ := Decode([]byte(`{"version":1,"observedAtMs":5,"members":[
 	 {"identityId":"10000000-0000-4000-8000-000000000001","name":"a","mode":"auto","intervalMs":null,"settingSource":"default","settingValue":"default","heldCount":0,"statsObservedAtMs":null,"nextSendAtMs":null,"timeToSendMs":null,"labels":[{"text":"Auto","colorClass":"text"}],
 	  "savings":{"method":"context-input-avoided-v1","window":"24h","fromMs":0,"throughMs":1000,"estimatedInputTokensAvoided":18200,"complete":true,"gap":null,
-	   "cost":{"usdMicros":12398600,"modelId":"m","modelObservedAtMs":1,"pricingVersion":"v1","usdMicrosPerMillion":{"input":2000000},"lowerBound":false},
-	   "percent":{"basisPoints":1820,"estimatedInputTokensAvoided":18200,"observedInputTokens":81800,"fromMs":60000,"throughMs":120000}}},
+	   "cost":{"usdMicros":12398600,"modelId":"m","modelObservedAtMs":1,"pricingVersion":"v1","usdMicrosPerMillion":{"input":2000000},"lowerBound":false}}},
 	 {"identityId":"10000000-0000-4000-8000-000000000002","name":"b","mode":"off","intervalMs":null,"settingSource":"member","settingValue":"off","heldCount":null,"statsObservedAtMs":null,"nextSendAtMs":null,"timeToSendMs":null,"labels":[{"text":"Off","colorClass":"dim"}],
 	  "savings":{"method":"context-input-avoided-v1","window":"24h","fromMs":500,"throughMs":1000,"estimatedInputTokensAvoided":100,"complete":false,"gap":null,
 	   "cost":{"usdMicros":200,"modelId":"m","modelObservedAtMs":1,"pricingVersion":"v2","usdMicrosPerMillion":{"input":2000000},"lowerBound":false}}}]}`))
@@ -62,9 +61,6 @@ func TestSavingsSumOneWindowAndRefuseMixedPrices(t *testing.T) {
 	}
 	if !summary.cost.conflict || summary.cost.value != nil {
 		t.Fatalf("mixed pricing versions must not sum: %+v", summary.cost)
-	}
-	if summary.percent.value == nil || *summary.percent.value != 1820 {
-		t.Fatalf("percent = %+v", summary.percent)
 	}
 	if week := summarizeSavings(status, stale, held, []string{"10000000-0000-4000-8000-000000000001"}, DigestWeek); week.tokens != nil {
 		t.Fatalf("another window has no savings: %+v", week)

@@ -296,8 +296,7 @@
         "avoidedSeparateDeliveries": 2,
         "complete": true,
         "gap": null,
-        "cost": null,
-        "percent": null
+        "cost": null
       }
     },
     {
@@ -319,8 +318,7 @@
         "avoidedSeparateDeliveries": 0,
         "complete": true,
         "gap": null,
-        "cost": null,
-        "percent": null
+        "cost": null
       }
     },
     {
@@ -342,8 +340,7 @@
         "avoidedSeparateDeliveries": null,
         "complete": false,
         "gap": "before_collection",
-        "cost": null,
-        "percent": null
+        "cost": null
       }
     },
     {
@@ -365,8 +362,7 @@
         "avoidedSeparateDeliveries": 1,
         "complete": false,
         "gap": "missing_context",
-        "cost": null,
-        "percent": null
+        "cost": null
       }
     },
     {
@@ -388,8 +384,7 @@
         "avoidedSeparateDeliveries": null,
         "complete": false,
         "gap": "uncollected_deliveries",
-        "cost": null,
-        "percent": null
+        "cost": null
       }
     },
     {
@@ -411,8 +406,7 @@
         "avoidedSeparateDeliveries": 0,
         "complete": true,
         "gap": null,
-        "cost": null,
-        "percent": null
+        "cost": null
       }
     },
     {
@@ -434,8 +428,7 @@
         "avoidedSeparateDeliveries": 2,
         "complete": false,
         "gap": "incomplete_membership",
-        "cost": null,
-        "percent": null
+        "cost": null
       }
     }
   ]

@@ -24,7 +24,6 @@ type Savings struct {
 	Complete bool            `json:"complete"`
 	Gap      *string         `json:"gap"`
 	Cost     *pricing.Quote  `json:"cost"`
-	Percent  *SavingsPercent `json:"percent"`
 	Series   []SavingsBucket `json:"series"`
 }
 
@@ -35,14 +34,6 @@ type SavingsBucket struct {
 	Avoided  *uint64 `json:"avoidedSeparateDeliveries"`
 	Complete bool    `json:"complete"`
 	Gap      *string `json:"gap"`
-}
-
-type SavingsPercent struct {
-	BasisPoints uint64 `json:"basisPoints"`
-	Avoided     uint64 `json:"estimatedInputTokensAvoided"`
-	Observed    uint64 `json:"observedInputTokens"`
-	From        uint64 `json:"fromMs"`
-	Through     uint64 `json:"throughMs"`
 }
 
 type figures struct {
@@ -128,12 +119,9 @@ func (s *Store) Savings(ctx context.Context, id, window string, buckets, now uin
 		return nil, err
 	}
 	out := &Savings{EstimateMethod, window, from, span.through, saved.tokens, saved.avoided,
-		saved.gap == nil && saved.tokens != nil && saved.avoided != nil, saved.gap, nil, nil, series}
+		saved.gap == nil && saved.tokens != nil && saved.avoided != nil, saved.gap, nil, series}
 	if saved.tokens != nil {
 		out.Cost = savedCost(ctx, tx, id, now, *saved.tokens, prices)
-		if duration != 0 {
-			out.Percent = savedPercent(ctx, tx, id, from, span.through)
-		}
 	}
 	return out, tx.Commit()
 }
@@ -261,31 +249,6 @@ func savedCost(ctx context.Context, tx *sql.Tx, id string, now, tokens uint64, p
 		return nil
 	}
 	return &quote
-}
-
-func savedPercent(ctx context.Context, tx *sql.Tx, id string, from, through uint64) *SavingsPercent {
-	from, through = divideUp(from, usageMinute)*usageMinute, through/usageMinute*usageMinute
-	if from >= through {
-		return nil
-	}
-	var count, known uint64
-	var observed, avoided *uint64
-	if tx.QueryRowContext(ctx, "SELECT COUNT(*),COUNT(input_tokens),SUM(input_tokens) FROM usage_minutes WHERE identity_id=? AND minute>=? AND minute<?",
-		id, from, through).Scan(&count, &known, &observed) != nil || count != (through-from)/usageMinute || known != count || observed == nil {
-		return nil
-	}
-	if tx.QueryRowContext(ctx, "SELECT CASE WHEN COUNT(tokens)=COUNT(*) THEN COALESCE(SUM(tokens),0) END FROM events WHERE identity_id=? AND settled>? AND settled<=?",
-		id, from, through).Scan(&avoided) != nil || avoided == nil {
-		return nil
-	}
-	denominator, carry := bits.Add64(*avoided, *observed, 0)
-	if carry != 0 || denominator == 0 || !core.ValidJSSafeInteger(denominator) {
-		return nil
-	}
-	hi, lo := bits.Mul64(*avoided, 10_000)
-	lo, carry = bits.Add64(lo, denominator/2, 0)
-	points, _ := bits.Div64(hi+carry, lo, denominator)
-	return &SavingsPercent{points, *avoided, *observed, from, through}
 }
 
 type LastDelivery struct {

@@ -33,14 +33,13 @@ is `0`. Partial sums show `(N of M)` included members.
 The Measure Digest table sums the agents it counts and follows with the estimate only
 when it fits whole (the short `Est. avoided` form first); it is absent while
 Digest status is unavailable.
-Click any estimate to cycle its unit on every view at once: tokens (default), percent
-(`12% of input`) and cost (`≈ $12.40 at list price`). The saved preference is
-`workspace.savings_unit` (`tokens`, `percent`, `cost`).
+Click any estimate to cycle its unit on every view at once: tokens (default) and
+cost (`≈ $12.40 at list price`). The saved preference is
+`workspace.savings_unit` (`tokens`, `cost`); an older `percent` value reads as tokens.
 Cost is an estimate at list price for uncached input, never money saved or a bill;
 Activity's `Estimate basis…` window lists the price
 table, where it came from (fetched, cached or built-in) and each member's quote basis.
-A sum of percents needs one shared interval and a sum of costs one price table;
-otherwise it reads `— (intervals differ)` or `— (prices differ)`. The `savings-unit`
+A sum of costs needs one price table; otherwise it reads `— (prices differ)`. The `savings-unit`
 action has no default key: bind one under `[bind]` and its hint appears beside a
 painted estimate, or choose `Savings unit` from the Actions menu.
 The Agents TOK figures follow the same unit. Click the `TOK` (or `≈$`) word of the column

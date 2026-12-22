@@ -275,6 +275,19 @@ func TestDigestStoredDecisionsExecutable(t *testing.T) {
 	if err := json.Unmarshal([]byte(want), &expected); err != nil || len(expected) != len(rows) {
 		t.Fatalf("decision fixture: %d rows, %v", len(expected), err)
 	}
+	// The released fixture predates coverage: check it, then compare the rest.
+	// The seeded history starts inside the asked window, so it is partial.
+	total, ok := rows[1]["total"].(map[string]any)
+	if !ok {
+		t.Fatalf("report total missing: %+v", rows[1])
+	}
+	for _, holder := range []map[string]any{rows[0], total} {
+		coverage, ok := holder["coverage"].(map[string]any)
+		if !ok || coverage["complete"] != false || coverage["startsAtMs"] == nil {
+			t.Fatalf("coverage = %+v", holder["coverage"])
+		}
+		delete(holder, "coverage")
+	}
 	for i, row := range rows {
 		assertUsageJSON(t, row, expected[i])
 	}

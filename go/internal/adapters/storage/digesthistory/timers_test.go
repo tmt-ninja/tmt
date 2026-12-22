@@ -103,7 +103,7 @@ func TestTimerResultsAndBudget(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := s.write(ctx, func(c *sql.Conn) error { return prune(ctx, c, 120000, 260) }); err != nil {
+	if err := s.write(ctx, func(c *sql.Conn) error { return prune(ctx, c, 120000, 260, pageBudget) }); err != nil {
 		t.Fatal(err)
 	}
 	var line string

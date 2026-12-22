@@ -11,9 +11,9 @@ import (
 )
 
 type otherRule struct {
-	id, title, kind, mode, state               string
-	revision                                   uint64
-	last, matches, seats, run, queued, skipped string
+	id, title, kind, mode, state string
+	revision                     uint64
+	last, run, queued, skipped   string
 }
 
 type otherRules struct {
@@ -25,7 +25,7 @@ type otherRules struct {
 
 func readOtherRule(item any) (otherRule, bool) {
 	kind, _ := Str(Path(item, "trigger", "kind"))
-	if kind != "timer" && !(kind == "hook" && Path(item, "trigger", "matcher") == "polling") {
+	if kind != "timer" {
 		return otherRule{}, false
 	}
 	id, _ := Str(Path(item, "id"))
@@ -45,7 +45,7 @@ func readOtherRule(item any) (otherRule, bool) {
 	}
 	return otherRule{
 		id: id, title: singleLine(title), kind: kind, mode: capitalize(mode), state: state, revision: rev,
-		last: "—", matches: "—", seats: "—", run: "—", queued: "—", skipped: "—",
+		last: "—", run: "—", queued: "—", skipped: "—",
 	}, true
 }
 
@@ -72,25 +72,13 @@ func joinOtherCounts(rows []otherRule, room string, doc any) bool {
 		if !ok || item.Get("kind") != r.kind || item.Get("revision") != Num(r.revision) {
 			return false
 		}
-		for _, k := range []string{"matches", "matchingSeats", "run", "queued", "skipped", "lastRunMs"} {
+		for _, k := range []string{"run", "queued", "skipped", "lastRunMs"} {
 			if !item.Has(k) {
 				return false
 			}
 			if n, ok := U64(item.Get(k)); item.Get(k) != nil && (!ok || n > 9007199254740991) {
 				return false
 			}
-		}
-		if r.kind == "hook" {
-			if item.Get("matches") == nil && item.Get("matchingSeats") == nil {
-				continue
-			}
-			matches, _ := U64(item.Get("matches"))
-			seats, _ := U64(item.Get("matchingSeats"))
-			if seats < 2 || seats > matches {
-				return false
-			}
-			r.matches, r.seats = strconv.FormatUint(matches, 10), strconv.FormatUint(seats, 10)
-			continue
 		}
 		last, hasLast := U64(item.Get("lastRunMs"))
 		if hasLast {
@@ -161,9 +149,6 @@ func (a *boardApp) paintOtherEntry(b *tui.Buffer, row tui.Rect) {
 }
 
 func (r otherRule) metrics() string {
-	if r.kind == "hook" {
-		return r.matches + " matches   " + r.seats + " matching seats"
-	}
 	return r.run + " run   " + r.queued + " queued   " + r.skipped + " skipped"
 }
 
@@ -171,7 +156,7 @@ func (a *boardApp) paintOtherRules(b *tui.Buffer, area tui.Rect) {
 	p := a.reminders
 	o := &p.other
 	if len(o.rows) == 0 {
-		tui.PaintLeft(b, area, tui.StyledLine(" No hooks or timers.", a.role(clistyle.RoleMuted)))
+		tui.PaintLeft(b, area, tui.StyledLine(" No timers.", a.role(clistyle.RoleMuted)))
 		return
 	}
 	selected := o.index()
@@ -241,11 +226,7 @@ func (a *boardApp) paintOtherRules(b *tui.Buffer, area tui.Rect) {
 		if i == selected {
 			marker = "▌ "
 		}
-		kind := "Timer"
-		if r.kind == "hook" {
-			kind = "Polling"
-		}
-		line(row, marker+r.title, r.state, r.mode, kind, r.metrics(), strings.TrimSuffix(r.last, " UTC"), false)
+		line(row, marker+r.title, r.state, r.mode, "Timer", r.metrics(), strings.TrimSuffix(r.last, " UTC"), false)
 		if i == selected {
 			b.SetStyle(row, a.look.selection())
 		}
@@ -258,9 +239,6 @@ func (a *boardApp) paintOtherDetail(b *tui.Buffer, area tui.Rect, nameWidth, sel
 	muted := a.role(clistyle.RoleMuted)
 	r := o.rows[selected]
 	title := "Timer"
-	if r.kind == "hook" {
-		title = "Polling hook"
-	}
 	var lines []string
 	field := func(label, value string) {
 		gutter := 16
@@ -272,27 +250,19 @@ func (a *boardApp) paintOtherDetail(b *tui.Buffer, area tui.Rect, nameWidth, sel
 	field("Mode", r.mode+" · "+r.state)
 	if area.Width < 60 && clistyle.DisplayWidth(r.metrics()) < int(area.Width) {
 		lines = append(lines, " "+r.metrics())
-	} else if r.kind == "hook" {
-		field("Matches", r.matches)
-		field("Matching seats", r.seats)
 	} else {
 		field("Run", r.run)
 		field("Queued", r.queued)
 		field("Skipped", r.skipped)
 	}
 	field("Last run", r.last)
-	if r.kind == "timer" {
-		// Queue acceptance provides no evidence that a seat woke.
-		field("Woke", "—")
-	}
+	// Queue acceptance provides no evidence that a seat woke.
+	field("Woke", "—")
 	if clistyle.DisplayWidth(r.title)+2 > nameWidth {
 		field("Name", r.title)
 	}
 	field("Rule ID", singleLine(r.id))
-	if r.kind == "hook" && r.matches == "—" && !o.missing {
-		lines = append(lines, reminderLines(" Counts need two matching seats.", area.Width)...)
-	}
-	if r.kind == "timer" && r.queued != "—" {
+	if r.queued != "—" {
 		lines = append(lines, reminderLines(" Queued means accepted for delivery.", area.Width)...)
 	}
 	header := takeTop(&area, 1)

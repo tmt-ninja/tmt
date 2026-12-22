@@ -219,11 +219,10 @@ func TestDigestRulesAcrossAPISessions(t *testing.T) {
 		}
 		return buf.String()
 	}
-	call("set", `{"id":"poll","team":"core","ifRevision":0,"reason":"Measure","rule":{"trigger":{"kind":"hook","tool":"shell","matcher":"polling"}}}`, `"enabled":false`)
-	call("show", `{"id":"poll","team":"core"}`, `"unsupportedDrivers":["agy"]`)
+	call("set", `{"id":"poll","team":"core","ifRevision":0,"reason":"Measure","rule":{"trigger":{"kind":"timer","cron":"0 * * * *"},"output":{"prompt":"report"}}}`, `"kind":"timer"`)
 	pinned := `{"team":"core","teamId":"` + team + `"}`
 	before := time.Now().UnixMilli()
-	wire := call("counts", pinned, `"matches":null`)
+	wire := call("counts", pinned, `"run":null`)
 	var projection struct {
 		Team    string           `json:"teamId"`
 		From    int64            `json:"fromMs"`
@@ -236,10 +235,10 @@ func TestDigestRulesAcrossAPISessions(t *testing.T) {
 		t.Fatalf("unexpected server window or team %s: %v", wire, err)
 	}
 	item := projection.Items[0]
-	if len(item) != 9 || item["id"] != "poll" || item["kind"] != "hook" || item["revision"] != float64(1) {
+	if len(item) != 7 || item["id"] != "poll" || item["kind"] != "timer" || item["revision"] != float64(1) {
 		t.Fatal(wire)
 	}
-	for _, k := range []string{"matches", "matchingSeats", "run", "queued", "skipped", "lastRunMs"} {
+	for _, k := range []string{"run", "queued", "skipped", "lastRunMs"} {
 		if value, ok := item[k]; !ok || value != nil {
 			t.Fatal(wire)
 		}

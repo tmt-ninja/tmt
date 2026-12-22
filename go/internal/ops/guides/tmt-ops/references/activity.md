@@ -164,16 +164,15 @@ Click a rule or use ↑↓, `j` or `k` to inspect it. Numbers distinguish clippe
 or duplicate names. Use the rule ID for commands. Scroll details with the
 wheel or Page Up and Page Down. Press `?` for help or Esc to return to Activity.
 
-When the team has polling hooks or timers, press `o` or click **Other rules**
+When the team has timers, press `o` or click **Other rules**
 to inspect them. This view is read-only. Use the arrows to select, Page Up
 and Page Down to read details, and `r` to refresh. Esc returns to your
 reminders. Manage these rules and other advanced definitions in the CLI.
 
-Counts cover the last 24 hours. Polling shows observed matches and the
-number of matching seats only when at least two seats matched. Timers show
+Counts cover the last 24 hours. Timers show
 runs, queued requests and skips. Queuing does not prove a wake. Last run
 shows the latest recorded timer evaluation by scheduled UTC minute.
-A dash means no measurement is available or the count is private.
+A dash means no measurement is available.
 
 ## Activity tab
 
