@@ -101,3 +101,12 @@ func StartDetached(path string, args, env []string) error {
 	_ = cmd.Process.Release()
 	return nil
 }
+
+// StartInNewSession spawns a worker already detached from the caller's group.
+func StartInNewSession(cmd *exec.Cmd) { sys.StartInNewSession(cmd) }
+
+// LeadsSession reports whether the worker was spawned detached.
+func LeadsSession() bool { return sys.LeadsSession() }
+
+// SurviveClosedOutput lets a worker go on after its caller stopped reading.
+func SurviveClosedOutput() { sys.SurviveClosedOutput() }
