@@ -61,6 +61,9 @@ for (const theme of ['light', 'dark'] as const)
     const bar = (await page.locator('.tmt-ui-topbar:visible').boundingBox())!;
     expect(strip.y).toBeGreaterThanOrEqual(bar.y);
     expect(strip.y + strip.height).toBeLessThanOrEqual(bar.y + bar.height);
+    // The app's own icon size does not reach the tabs' marks.
+    const mark = (await tab(page, 'Core decisions').locator('svg').first().boundingBox())!;
+    expect([mark.width, mark.height]).toEqual([14, 14]);
     await reviewScreenshot(page, `7522-tabs-1440-${theme}.png`);
 
     // Hover keeps the tab's own neutral colours, not the app's link colour for plain buttons.
@@ -372,6 +375,12 @@ for (const theme of ['light', 'dark'] as const)
     await count.click();
     const sheet = page.getByRole('dialog', { name: '3 tabs' });
     await expect(sheet).toBeInViewport({ ratio: 1 });
+    // Titles start on one edge, beside an icon or an agent's mark.
+    const starts = await sheet
+      .locator('.tmt-ui-document-tab-title')
+      .evaluateAll((nodes) => nodes.map((node) => Math.round(node.getBoundingClientRect().left)));
+    expect(starts).toHaveLength(3);
+    expect(new Set(starts).size).toBe(1);
     await reviewScreenshot(page, `7522-tabs-390-open-${theme}.png`);
     // The heading row is one line of text: the app's plain-button padding does not reach it.
     const others = (await sheet.getByRole('button', { name: 'Close others' }).boundingBox())!;

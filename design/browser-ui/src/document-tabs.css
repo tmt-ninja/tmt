@@ -78,7 +78,7 @@
   font-weight: 600;
   visibility: hidden;
 }
-.tmt-ui-document-tab-sync {
+.tmt-ui-document-tabs .tmt-ui-document-tab-sync {
   flex: none;
   width: 14px;
   height: 14px;
@@ -91,7 +91,7 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .tmt-ui-document-tab-sync {
+  .tmt-ui-document-tabs .tmt-ui-document-tab-sync {
     animation: none;
   }
 }
@@ -249,7 +249,8 @@
 .tmt-ui-document-tabs-list li > button:first-child:hover {
   background: var(--tmt-ui-surface-hover);
 }
-.tmt-ui-document-tab-icon {
+/* The strip's class comes first here, so a host's own icon and avatar rules never win. */
+.tmt-ui-document-tabs .tmt-ui-document-tab-icon {
   flex: none;
   width: 14px;
   height: 14px;
@@ -262,7 +263,7 @@
   height: 14px;
 }
 /* An agent's mark and an icon take the same column, so the titles of a list start on one edge. */
-:is(.tmt-ui-document-tab, .tmt-ui-document-tabs-list) .tmt-ui-avatar {
+.tmt-ui-document-tabs .tmt-ui-avatar[data-size] {
   width: 20px;
   height: 20px;
 }

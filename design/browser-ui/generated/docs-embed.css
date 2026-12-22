@@ -3072,7 +3072,7 @@ svg.tmt-ui-tree-chevron {
   font-weight: 600;
   visibility: hidden;
 }
-.tmt-ui-document-tab-sync {
+.tmt-ui-document-tabs .tmt-ui-document-tab-sync {
   flex: none;
   width: 14px;
   height: 14px;
@@ -3081,7 +3081,7 @@ svg.tmt-ui-tree-chevron {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .tmt-ui-document-tab-sync {
+  .tmt-ui-document-tabs .tmt-ui-document-tab-sync {
     animation: none;
   }
 }
@@ -3239,7 +3239,8 @@ svg.tmt-ui-tree-chevron {
 .tmt-ui-document-tabs-list li > button:first-child:hover {
   background: var(--tmt-ui-surface-hover);
 }
-.tmt-ui-document-tab-icon {
+
+.tmt-ui-document-tabs .tmt-ui-document-tab-icon {
   flex: none;
   width: 14px;
   height: 14px;
@@ -3252,7 +3253,7 @@ svg.tmt-ui-tree-chevron {
   height: 14px;
 }
 
-:is(.tmt-ui-document-tab, .tmt-ui-document-tabs-list) .tmt-ui-avatar {
+.tmt-ui-document-tabs .tmt-ui-avatar[data-size] {
   width: 20px;
   height: 20px;
 }
