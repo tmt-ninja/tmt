@@ -11,6 +11,7 @@ import {
   pairedMachine,
   revokeMachine,
   run,
+  pageAddress,
 } from './harness/ask.js';
 import { pageTest } from './harness/page-journey.js';
 import { disposeActiveWorlds, withWorld } from './harness/with-world.js';
@@ -2586,7 +2587,7 @@ test('@ marks a block on another page and opens it in the viewport', async () =>
         await expect(mention).toBeFocused();
         await page.keyboard.press('Enter');
       }
-      const destination = new URL(`/colab/pages/${other.pageId}`, door.origin);
+      const destination = new URL(pageAddress(other), door.origin);
       destination.searchParams.set('anchor', `block-${tag}`);
       await expect(page).toHaveURL(destination.href);
       await expect(target).toContainText('Tag the release');

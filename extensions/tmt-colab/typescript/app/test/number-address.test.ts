@@ -1,0 +1,162 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, expect, it, vi } from 'vite-plus/test';
+import { hostInShell } from '../src/entry.js';
+import { createAppRouter, shellLocation } from '../src/router.js';
+import { localTransport } from '../src/transport.js';
+
+// No views mount here. The design system loads browser-only inline CSS.
+vi.mock('../src/design-system.js', () => ({}));
+
+/** The address of a page inside the TMT app (#8075): its work number when it has one, over a router
+ * that knows the page by its ID only. */
+const space = 'a'.repeat(32);
+const plan = '10000000-0000-4000-8000-000000000001';
+const notes = '20000000-0000-4000-8000-000000000002';
+const plain = '30000000-0000-4000-8000-000000000003';
+const thread = '00000000-0000-4000-8000-000000000004';
+const numbers: Record<string, string> = { [plan]: 'W-116', [notes]: 'COLAB-7' };
+
+let router: ReturnType<typeof createAppRouter> | undefined;
+let reads: string[] = [];
+let catalogs = 0;
+let stop: (() => void) | undefined;
+
+/** Opens an address as a fresh document does. `known` is the catalog the paired start hands over. */
+async function open(url: string, known = true) {
+  close();
+  history.replaceState(history.state, '', url);
+  hostInShell(new URL('/r/abcdefghijklmnop/x/colab/', location.href));
+  shellLocation();
+  const transport = localTransport(
+    'Numbers',
+    [plan, notes, plain].map((id) => ({
+      id,
+      title: id,
+      sharing: 'private' as const,
+      source: '<h1>Page</h1>',
+      workNumber: numbers[id],
+    })),
+  );
+  const ids = [plan, notes, plain].map((pageId) => ({ pageId, deleted: false }));
+  const spaceHome = transport.spaceHome;
+  transport.spaceHome = async () => {
+    catalogs++;
+    const home = await spaceHome();
+    return {
+      ...home,
+      pages: home.pages.map((page) => ({ ...page, workNumber: numbers[page.id] })),
+      pageIds: ids,
+    };
+  };
+  const page = transport.page;
+  transport.page = async (id, signal) => {
+    reads.push(id);
+    return { ...(await page(id, signal)), workNumber: numbers[id] };
+  };
+  reads = [];
+  catalogs = 0;
+  router = createAppRouter(
+    transport,
+    space,
+    known ? ids.map((row) => ({ ...row, workNumber: numbers[row.pageId] })) : [],
+  );
+  // The mounted app loads each location its history reports.
+  stop = router.history.subscribe(() => void router!.load());
+  await router.load();
+}
+function close() {
+  stop?.();
+  router?.history.destroy();
+  stop = router = undefined;
+}
+const address = () => location.pathname + location.search + location.hash;
+const shown = () => {
+  const match = router!.state.matches.at(-1)!;
+  return match.status === 'success' ? (match.params as { pageId?: string }).pageId : undefined;
+};
+/** The address and the page it shows, once both have settled. */
+const at = (url: string, page: string) =>
+  vi.waitFor(() => expect([address(), shown()]).toEqual([url, page]));
+
+beforeEach(() => history.replaceState(null, '', '/'));
+afterEach(close);
+
+it.each([
+  ['a number', '/colab/p/W-116', '/colab/p/W-116', plan],
+  ['a number in lower case', '/colab/p/w-116', '/colab/p/W-116', plan],
+  ['a full ID', `/colab/pages/${plan}`, '/colab/p/W-116', plan],
+  ['an ID prefix', '/colab/p/10000000', '/colab/p/W-116', plan],
+  ['an ID without a number', `/colab/pages/${plain}`, `/colab/pages/${plain}`, plain],
+  ['a prefix without a number', '/colab/p/30000000', `/colab/pages/${plain}`, plain],
+  ['a number with a hint', '/colab/p/W-116#anchor=risks', '/colab/p/W-116?anchor=risks', plan],
+  ['an ID with a hint', `/colab/pages/${plan}?anchor=risks`, '/colab/p/W-116?anchor=risks', plan],
+  ['a number with a thread', `/colab/p/W-116#t=${thread}`, `/colab/p/W-116#t=${thread}`, plan],
+  ['an ID with a thread', `/colab/pages/${plan}#t=${thread}`, `/colab/p/W-116#t=${thread}`, plan],
+])('%s opens its page once and shows its address', async (_name, start, end, page) => {
+  for (const known of [true, false]) {
+    await open(start, known);
+    await at(end, page);
+    expect(reads).toEqual([page]);
+    // The address it shows is one a reload opens.
+    await open(address(), known);
+    await at(end, page);
+  }
+});
+
+it('a known number opens without reading the catalog', async () => {
+  await open('/colab/p/W-116');
+  await at('/colab/p/W-116', plan);
+  expect(catalogs).toBe(0);
+  await router!.navigate({ to: '/short/$prefix', params: { prefix: 'COLAB-7' }, search: {} });
+  await at('/colab/p/COLAB-7', notes);
+  expect(catalogs).toBe(0);
+});
+
+it('a link in the page to the page itself keeps it open', async () => {
+  await open('/colab/p/W-116');
+  await at('/colab/p/W-116', plan);
+  await router!.navigate({
+    to: '/short/$prefix',
+    params: { prefix: 'W-116' },
+    search: { anchor: 'risks' },
+  });
+  await at('/colab/p/W-116?anchor=risks', plan);
+  expect(reads).toEqual([plan]);
+});
+
+it('Back and Forward return to the same pages, with and without a number', async () => {
+  await open(`/colab/pages/${plan}`);
+  await at('/colab/p/W-116', plan);
+  await router!.navigate({ to: '/pages/$pageId', params: { pageId: plain } });
+  await at(`/colab/pages/${plain}`, plain);
+  await router!.navigate({ to: '/pages/$pageId', params: { pageId: notes } });
+  await at('/colab/p/COLAB-7', notes);
+  const length = history.length;
+  history.back();
+  await at(`/colab/pages/${plain}`, plain);
+  history.back();
+  await at('/colab/p/W-116', plan);
+  history.forward();
+  await at(`/colab/pages/${plain}`, plain);
+  history.forward();
+  await at('/colab/p/COLAB-7', notes);
+  expect(history.length).toBe(length);
+});
+
+it('a link names a numbered page by its number and keeps its search and fragment', async () => {
+  await open('/colab/');
+  const href = (path: string) => router!.history.createHref(path);
+  expect(href(`/colab/pages/${plan}?anchor=risks#t=${thread}`)).toBe(
+    `/colab/p/W-116?anchor=risks#t=${thread}`,
+  );
+  expect(href(`/colab/pages/${plain}?anchor=risks`)).toBe(`/colab/pages/${plain}?anchor=risks`);
+  expect(href('/colab/short/10000000')).toBe('/colab/short/10000000');
+  expect(href('/colab/work/list')).toBe('/colab/work/list');
+});
+
+it('an unknown number stays in the address and opens no page', async () => {
+  await open('/colab/p/W-999');
+  await vi.waitFor(() => expect(router!.state.matches.at(-1)!.status).toBe('error'));
+  expect(address()).toBe('/colab/p/W-999');
+  expect(reads).toEqual([]);
+});

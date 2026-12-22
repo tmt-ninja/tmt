@@ -54,4 +54,15 @@ describe('block ticket links', () => {
     ).toBe(first.pageId);
     expect(ticketPageByPrefix({ title: '', pages: [] }, '12345678')).toBeUndefined();
   });
+
+  test('a work number names its listed page', () => {
+    const home = {
+      title: '',
+      pages: [
+        { id: '123456780000', title: 'Plan', sharing: 'private' as const, workNumber: 'W-116' },
+      ],
+    };
+    expect(ticketPageByPrefix(home, 'W-116')).toBe('123456780000');
+    expect(ticketPageByPrefix(home, 'W-11')).toBeUndefined();
+  });
 });

@@ -84,6 +84,12 @@ describe('the route page environment', () => {
     expect(calls).toEqual([['kept', '', `/colab/pages/${page}?read=1#t=thread-2`]]);
   });
 
+  it('carries a thread on a numbered page’s address in the app', () => {
+    const { environment, calls } = host({ pathname: '/colab/p/W-116', shell: true });
+    routePageEnvironment(environment).threadFragment()?.write('thread-4');
+    expect(calls).toEqual([['kept', '', '/colab/p/W-116?read=1#t=thread-4']]);
+  });
+
   it('carries a thread in the short location of a page’s own origin, without its search', () => {
     const { environment, calls } = host({ pathname: '/p/12345678', shell: false });
     routePageEnvironment(environment).threadFragment()?.write('thread-3');

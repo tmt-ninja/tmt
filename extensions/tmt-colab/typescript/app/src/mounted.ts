@@ -94,7 +94,7 @@ export async function mountedTransport(
   } = {},
 ): Promise<{
   space: string;
-  pageIds: { pageId: string; deleted: boolean }[];
+  pageIds: { pageId: string; deleted: boolean; workNumber?: string }[];
   transport: PageTransport;
   close(): void;
 }> {
@@ -410,9 +410,13 @@ export async function mountedTransport(
       return replacement;
     },
   } satisfies LiveSessionOwner;
+  const numbers = new Map(bootstrap.pages.map((page) => [page.pageId, page.workNumber]));
   return {
     space: bootstrap.space,
-    pageIds: bootstrap.pageIds,
+    pageIds: bootstrap.pageIds.map((row) => {
+      const number = numbers.get(row.pageId);
+      return number ? { ...row, workNumber: number } : row;
+    }),
     close: () => {
       signal?.removeEventListener('abort', abort);
       lifetime.abort();

@@ -69,6 +69,8 @@ it('carries a thread fragment on the short location, or on the page route inside
   expect(carriesThreadFragment(page, false)).toBe(false);
   expect(carriesThreadFragment(page, true)).toBe(true);
   expect(carriesThreadFragment('/colab/short/12345678', true)).toBe(true);
+  expect(carriesThreadFragment('/colab/p/W-116', true)).toBe(true);
+  expect(carriesThreadFragment('/colab/p/W-116', false)).toBe(false);
   expect(carriesThreadFragment('/colab/', true)).toBe(false);
   expect(carriesThreadFragment('/p/12345678', true)).toBe(false);
 });

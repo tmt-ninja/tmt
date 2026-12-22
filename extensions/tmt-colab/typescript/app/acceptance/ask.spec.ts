@@ -27,6 +27,7 @@ import {
   openChat,
   run,
   sendChat,
+  pageAddress,
 } from './harness/ask.js';
 import { until } from './harness/process.js';
 import { captureResponsive } from './harness/captures.js';
@@ -234,7 +235,7 @@ test.describe('Ask agent real-binary acceptance (#1110)', () => {
     await withWorld(async (world) => {
       const s = await scenario(world);
       const draft = await composeChat(s.askerPage, s.recipient, 'Explain this sentence');
-      expect(new URL(s.askerPage.url()).pathname).toBe(`/colab/pages/${s.page.pageId}`);
+      expect(new URL(s.askerPage.url()).pathname).toBe(pageAddress(s.page));
       expect(new URL(s.askerPage.url()).hash).toBe('');
       const ask = await sendChat(s.askerPage, draft);
       // The input stays ready for another explicit turn; no preview screen exists.

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { classifyPageLink } from './page-link-request.js';
 import type { PageRouting } from './page-routing.js';
 import { rememberedPages, rememberPages, watchRememberedPages } from './quick-switcher-source.js';
+import { workNumber } from './short-links.js';
 import { githubTicket, type TicketLinks } from './ticket-links.js';
 import type { PageTransport, SpaceHome } from './transport.js';
 
@@ -9,8 +10,10 @@ export type TicketTarget =
   | { kind: 'github'; repository: string; number: string; href: string }
   | { kind: 'colab'; page?: string; prefix?: string; workNumber?: string; href: string };
 
-/** A deleted page also makes a prefix ambiguous. */
+/** The page an ID prefix or a work number names. A deleted page also makes a prefix ambiguous. */
 export function ticketPageByPrefix(home: SpaceHome, prefix: string): string | undefined {
+  const number = workNumber(prefix);
+  if (number) return home.pages.find((page) => page.workNumber === number)?.id;
   const matches = home.pageIds?.filter((page) => page.pageId.startsWith(prefix));
   return matches?.length === 1 && !matches[0]?.deleted ? matches[0]?.pageId : undefined;
 }

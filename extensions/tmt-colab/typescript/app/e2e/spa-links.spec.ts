@@ -115,6 +115,44 @@ for (const [name, start, landing] of forms) {
   });
 }
 
+const numberedForms: [string, string, string][] = [
+  ['its number', '/colab/p/W-116', '/colab/p/W-116'],
+  ['its ID route', `/colab/pages/${page1}`, '/colab/p/W-116'],
+  ['its ID prefix', '/colab/p/12345678', '/colab/p/W-116'],
+  [
+    'its number and an anchor',
+    '/colab/p/W-116#anchor=digest-matrix',
+    '/colab/p/W-116?anchor=digest-matrix',
+  ],
+];
+for (const [name, start, landing] of numberedForms) {
+  test(`a numbered page opened by ${name} shows its number, through a list, Back and Forward`, async ({
+    page,
+  }) => {
+    await page.goto('/');
+    await serveRendererLikeTheDoor(page);
+    await page.evaluate(
+      async ({ fixture, url }) =>
+        (await import(fixture)).mountAt(url, undefined, undefined, 'W-116'),
+      { fixture, url: start },
+    );
+    const content = page.frameLocator('iframe').getByRole('heading', { name: 'Original content' });
+    await expect(content).toBeVisible();
+    await expect.poll(() => here(page)).toBe(landing);
+    await backToPageList(page);
+    await expect(content).toHaveCount(0);
+    await expect.poll(() => here(page)).toBe('/colab/work/list');
+    // Work, then the list: the page's entry is two back.
+    await page.goBack();
+    await page.goBack();
+    await expect(content).toBeVisible();
+    await expect.poll(() => here(page)).toBe(landing);
+    await page.goForward();
+    await page.goForward();
+    await expect.poll(() => here(page)).toBe('/colab/work/list');
+  });
+}
+
 test('a page link in a body opens in the one document, not as a new load', async ({ page }) => {
   await page.goto('/');
   await serveRendererLikeTheDoor(page);
@@ -316,7 +354,7 @@ test.describe('the door serving the TMT app', () => {
       const id = await door!.createPage('Moved page', '<h1>Moved content</h1>');
       await door!.pair(page);
       await page.goto(`${door!.mount}#path=${encodeURIComponent(`/pages/${id}`)}&read=${reading}`);
-      await expect.poll(() => here(page)).toBe(`/colab/pages/${id}?read=${reading}`);
+      await expect.poll(() => here(page)).toBe(`${door!.pagePath(id)}?read=${reading}`);
       await expect(page.locator('.colab-route')).toBeVisible();
     });
 
@@ -338,7 +376,7 @@ test.describe('the door serving the TMT app', () => {
       await expect(page.locator('.colab-route')).toBeVisible();
       await page.reload();
       await expect(page.locator('.colab-route')).toBeVisible();
-      expect(new URL(page.url()).pathname).toBe(`/colab/pages/${id}`);
+      expect(new URL(page.url()).pathname).toBe(door!.pagePath(id));
       await expect(
         page.frameLocator('iframe').getByRole('heading', { name: 'Reload content' }),
       ).toBeVisible();
@@ -458,11 +496,11 @@ test.describe('the door serving the TMT app', () => {
       await page.reload();
       await expect(discussion).toHaveAttribute('aria-selected', 'true');
       await page.goto(`${door!.origin}/colab/pages/${id}`);
-      await expect.poll(() => here(page)).toBe(`/colab/pages/${id}`);
+      await expect.poll(() => here(page)).toBe(door!.pagePath(id));
       await page.goBack();
       await expect(discussion).toHaveAttribute('aria-selected', 'true');
       await page.goForward();
-      await expect.poll(() => here(page)).toBe(`/colab/pages/${id}`);
+      await expect.poll(() => here(page)).toBe(door!.pagePath(id));
       await expect(page.locator('.colab-route')).toBeVisible();
     });
 
@@ -486,7 +524,7 @@ test.describe('the door serving the TMT app', () => {
       const items = await moduleLinks.allTextContents();
       await page.evaluate(() => ((window as unknown as { __same: boolean }).__same = true));
       await card.click();
-      await expect.poll(() => here(page)).toBe(`/colab/pages/${id}`);
+      await expect.poll(() => here(page)).toBe(door!.pagePath(id));
       await expect(page.locator('.colab-route')).toBeVisible();
       // The address moves before the page replaces Work: wait for the page itself (#7457).
       await expect(
@@ -894,7 +932,7 @@ test.describe('the door serving the TMT app', () => {
       await page.evaluate(() => history.go(-3));
       await expect(page.locator('.tmt-ui-shell-main[data-route="digest"]')).toBeVisible();
       await (await openShellMenu(page)).locator('a[data-id="colab"]').click();
-      await expect.poll(() => here(page)).toBe(`/colab/pages/${id}`);
+      await expect.poll(() => here(page)).toBe(door!.pagePath(id));
     });
 
     for (const returnBy of ['rail', 'Back'] as const) {
@@ -904,7 +942,7 @@ test.describe('the door serving the TMT app', () => {
         await page.goto(`${door!.origin}/colab/work/list`);
         await showAllPages(page);
         await page.locator(`[data-page-id="${id}"] a`).click();
-        await expect.poll(() => here(page)).toBe(`/colab/pages/${id}`);
+        await expect.poll(() => here(page)).toBe(door!.pagePath(id));
         const frame = page.locator('.colab-route iframe').first();
         await expect(
           page.frameLocator('.colab-route iframe').getByRole('heading', { name: 'Return content' }),
@@ -918,7 +956,7 @@ test.describe('the door serving the TMT app', () => {
         if (returnBy === 'rail')
           await (await openShellMenu(page)).locator('a[data-id="colab"]').click();
         else await page.goBack();
-        await expect.poll(() => here(page)).toBe(`/colab/pages/${id}`);
+        await expect.poll(() => here(page)).toBe(door!.pagePath(id));
         await expect(
           page.frameLocator('.colab-route iframe').getByRole('heading', { name: 'Return content' }),
         ).toBeVisible();

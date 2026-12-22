@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { patchArgs, createPage, openPage, run } from './harness/ask.js';
+import { patchArgs, createPage, pageAddress, openPage, run } from './harness/ask.js';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -153,6 +153,7 @@ test('one command starts the door; pairing opens a page; stopping it closes both
       shortLink: string;
       path: string;
       pageId: string;
+      workNumber: string;
       paired: boolean;
     };
     expect(linked.link).toBe(new URL(linked.path, door.origin).href);
@@ -170,7 +171,7 @@ test('one command starts the door; pairing opens a page; stopping it closes both
     await expect(shortPage.frameLocator('iframe').locator('#body')).toHaveText(
       'Opened from the printed link.',
     );
-    expect(shortPage.url()).toBe(new URL(`/colab/pages/${linked.pageId}`, door.origin).href);
+    expect(shortPage.url()).toBe(new URL(pageAddress(linked), door.origin).href);
     await shortPage.reload();
     await expect(shortPage.frameLocator('iframe').locator('#body')).toHaveText(
       'Opened from the printed link.',

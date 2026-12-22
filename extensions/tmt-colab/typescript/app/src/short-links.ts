@@ -46,11 +46,13 @@ export function shortLocationPrefix(pathname: string, shell: boolean): string | 
   return match?.[1];
 }
 /** Whether a location may carry a thread in its fragment (`#t=`): the short location, which stays
- * in the address bar on a page's own origin, and the page route inside the app, which the short
- * location is rewritten to when it loads. */
+ * in the address bar on a page's own origin, and inside the app either form of a page's address: its
+ * work number (`/colab/p/W-116`) or its ID route. */
 export function carriesThreadFragment(pathname: string, shell: boolean): boolean {
   return shell
-    ? /^\/colab\/(?:pages|short)\/[0-9a-f-]+$/.test(pathname)
+    ? /^\/colab\/(?:pages|short)\/[0-9a-f-]+$/.test(pathname) ||
+        (pathname.startsWith('/colab/p/') &&
+          workNumber(shortLocationPrefix(pathname, true) ?? '') !== undefined)
     : shortLocationPrefix(pathname, false) !== undefined;
 }
 export function shortPageId(page: string, pages: readonly string[]): string {
