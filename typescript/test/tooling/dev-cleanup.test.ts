@@ -173,26 +173,24 @@ for name in ['README', 'trim.txt', 'aa/other']:
     expect(rows[1].path).toBe(rows[4].path);
   });
 
-  it('stops on Go activity before or during trim and on uncertain process checks', () => {
-    exercise(`
+  it('trims beside running Go and keeps an entry used since the scan', () => {
+    const output = exercise(`
 c.CAP = 0
-old, next_entry = cache('d', 3*day), cache('b', 2*day)
-go = c.GO.replace('[^[:space:]]', '[^ ]').replace('[[:space:]]', ' ')
-for verb in ['build', 'test', 'vet']:
-    assert re.search(go, '/usr/local/go/bin/go ' + verb) and re.search(go, 'go ' + verb)
-    assert not re.search(go, '/bin/zsh heavy-slot.sh -- /usr/local/go/bin/go ' + verb)
-assert re.search(go, '/usr/local/go/pkg/tool/darwin_arm64/compile @args')
-for status, err in [(0, b''), (1, b'denied'), (2, b'')]:
-    subprocess.run = lambda cmd, **kw: subprocess.CompletedProcess(cmd, status, b'', err)
-    c.sweep_go(now, True)
-    assert old.exists()
-def start(cmd, **kw):
-    if cmd[-1] == c.GO and not old.exists():
-        return subprocess.CompletedProcess(cmd, 0, b'123', b'')
-    return clean(cmd, **kw)
-subprocess.run = start
+used, gone, old = cache('d', 3*day), cache('b', 2*day), cache('f', day)
+def refuse(*args, **kwargs):
+    raise AssertionError('the trim must not depend on running processes')
+subprocess.run = refuse
+report = c.report
+def race(path, action, reason, size=0):
+    report(path, action, reason, size)
+    if action == 'eligible' and path == used:
+        os.utime(used)
+    if action == 'eligible' and path == gone:
+        gone.unlink()
+c.report = race
 c.sweep_go(now, True)
-assert not old.exists() and next_entry.exists()
+assert used.exists() and not gone.exists() and not old.exists()
 `);
+    expect(output).toContain('used since the scan');
   });
 });
