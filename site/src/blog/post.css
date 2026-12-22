@@ -1028,7 +1028,7 @@ article.report p.method-note {
   color: #16191b;
   font-size: 16px;
 }
-article.report > .spread + .end {
+article > .spread + .end {
   padding-top: 54px;
 }
 article.report .history .hourly .axis {
@@ -1069,7 +1069,7 @@ article.report > p.note {
     display: inline;
     margin-left: 16px;
   }
-  article.report > .spread + .end {
+  article > .spread + .end {
     padding-top: 36px;
   }
 }
