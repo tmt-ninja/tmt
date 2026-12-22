@@ -67,15 +67,18 @@ func jobDocument(job core.OrchJob, message string) *JobWriteDocument {
 	return doc
 }
 
-func PreviewJobWrite(ctx context.Context, store ports.OrchJobWriter, mutation JobMutation, at uint64) (JobWritePreview, *core.RequestFailure) {
-	preview, _, _, failure := prepareJobWrite(ctx, store, mutation, at)
+func PreviewJobWrite(ctx context.Context, store ports.OrchJobWriter, mutation JobMutation, actor *core.JobActor, at uint64) (JobWritePreview, *core.RequestFailure) {
+	preview, fence, definition, failure := prepareJobWrite(ctx, store, mutation, at)
 	if failure != nil {
 		return JobWritePreview{}, failure
+	}
+	if err := store.CheckJobWrite(ctx, core.OrchJobWrite{Actor: actor, Expected: fence, Definition: definition}); err != nil {
+		return JobWritePreview{}, jobReadFailure(err)
 	}
 	return preview, boundReadOutput(preview)
 }
 
-func ApplyJobWrite(ctx context.Context, store ports.OrchJobWriter, mutation JobMutation, consent JobApplyConsent, now uint64) (JobWriteReport, *core.RequestFailure) {
+func ApplyJobWrite(ctx context.Context, store ports.OrchJobWriter, mutation JobMutation, consent JobApplyConsent, actor *core.JobActor, now uint64) (JobWriteReport, *core.RequestFailure) {
 	if now == 0 || !core.ValidJSSafeInteger(now) || consent.AtMs > now || !validJobDigest(consent.Digest) {
 		return JobWriteReport{}, InvalidJob()
 	}
@@ -86,7 +89,7 @@ func ApplyJobWrite(ctx context.Context, store ports.OrchJobWriter, mutation JobM
 	if consent.Revision != preview.ConfigurationRevision || consent.Digest != preview.PreviewDigest {
 		return JobWriteReport{}, jobWriteConflict()
 	}
-	result, err := store.ApplyJobWrite(ctx, core.OrchJobWrite{Expected: fence, Definition: definition})
+	result, err := store.ApplyJobWrite(ctx, core.OrchJobWrite{Actor: actor, Expected: fence, Definition: definition})
 	if err != nil {
 		return JobWriteReport{}, jobReadFailure(err)
 	}

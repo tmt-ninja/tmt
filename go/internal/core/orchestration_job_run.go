@@ -16,7 +16,10 @@ type OrchJobRunInput struct {
 	SlotMs            int64
 	ManualOperationID *DispatchOperationID
 	Originator        Originator
-	RetentionDays     uint64
+	// Actor must be admitted to the job for a manual run; scheduled slots run
+	// without one.
+	Actor         *JobActor
+	RetentionDays uint64
 }
 
 type OrchJobRunOutcome string

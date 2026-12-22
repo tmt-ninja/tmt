@@ -255,7 +255,7 @@ func TestCronMemberManagesOnlyOwnJobsAndNotifiesLead(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	outside(f.add(worker, cronWorker))
+	outside(f.add(worker, cronLead))
 	outside(f.mutate(worker, own, CronMutation{Kind: CronEdit, Message: ptr("outside")}))
 	outside(f.mutate(worker, own, CronMutation{Kind: CronRemove}))
 	if after := Encode(f.model().Get("jobs")); after != before {
@@ -524,5 +524,70 @@ func TestChangeAnnouncementsDeclareAutomationAndOnlyThatRefusalIsRetried(t *test
 	resumed, err := f.mutate(user, paused.Job.Job, CronMutation{Kind: CronResume})
 	if err != nil || len(resumed.Warnings) == 0 || resumed.Warnings[0].Code != "DISPATCH_FAILURE" || dispatches() != before+1 {
 		t.Fatal(resumed, err, dispatches(), before)
+	}
+}
+
+// A Core from before the job rule knows neither the envelope identity nor the
+// hold: changes are refused, nothing is written another way, and lists stay up.
+func TestCronRefusesAnOlderCoreThatCannotCheck(t *testing.T) {
+	f := newCronFixture(t)
+	t.Parallel()
+	user := f.actor(cronUser)
+	job := f.must(f.add(user, cronWorker))
+	f.change(func(m *Object) { m.Set("oldCore", true) })
+	before := Encode(f.model().Get("jobs"))
+	tooOld := func(err *SquadError) {
+		t.Helper()
+		if err == nil || err.Code != "SQUAD_CORE_TOO_OLD" || !strings.Contains(err.Message, "tmt upgrade") {
+			t.Fatal(err)
+		}
+	}
+	_, err := f.add(user, cronWorker)
+	tooOld(err)
+	_, err = f.mutate(user, job, CronMutation{Kind: CronEdit, Message: ptr("unchecked")})
+	tooOld(err)
+	f.change(func(m *Object) { m.Set("rosterWithout", []any{cronWorker}) })
+	views, _, err := ListCronJobs(f.core, nil, 100)
+	if err != nil || len(views) != 1 {
+		t.Fatal(views, err)
+	}
+	tooOld(views[0].Warnings[len(views[0].Warnings)-1])
+	_, _, _, err = RunCronManual(f.core, jobKeyOf(&job), user, job.Revision, "manual")
+	tooOld(err)
+	if after := Encode(f.model().Get("jobs")); after != before {
+		t.Fatal("an unchecked job write reached storage", after)
+	}
+}
+
+func TestCronRefusedSendPausesAndSendsNothing(t *testing.T) {
+	f := newCronFixture(t)
+	t.Parallel()
+	job := f.must(f.add(f.actor(cronUser), cronWorker))
+	// The owner is gone, so an admitted send would pause the job.
+	f.change(func(m *Object) { m.Set("rosterWithout", []any{cronWorker}) })
+	before := Encode(f.model().Get("jobs"))
+	_, _, _, err := RunCronManual(f.core, jobKeyOf(&job), f.actor(cronWorker), job.Revision, "manual")
+	if err == nil || err.Code != cronRules.denied {
+		t.Fatal(err)
+	}
+	if after := Encode(f.model().Get("jobs")); after != before || f.model().Get("dispatches") != nil {
+		t.Fatal("a refused send changed or sent something", after)
+	}
+}
+
+func TestDepartureHoldsTheJobWhenTheCallerIsNotAdmitted(t *testing.T) {
+	f := newCronFixture(t)
+	t.Parallel()
+	f.must(f.add(f.actor(cronUser), cronWorker))
+	f.change(func(m *Object) { m.Set("caller", nil); m.Set("callerKind", "agent") })
+	paused, _, leaveErr, err := withDeparturePause(f.core, cronRoomID, cronWorker, func() (any, *SquadError) {
+		if f.currentJobs()[0].Pause != nil {
+			t.Fatal("an unadmitted caller paused a present member's job")
+		}
+		f.change(func(m *Object) { m.Set("rosterWithout", []any{cronWorker}) })
+		return nil, nil
+	})
+	if err != nil || leaveErr != nil || len(paused) != 1 || f.currentJobs()[0].Pause == nil {
+		t.Fatal(paused, leaveErr, err, f.currentJobs())
 	}
 }

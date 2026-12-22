@@ -201,7 +201,8 @@ Mutation tags are `plan.add` (`candidate`), `plan.set` (`plan`, `candidate`),
 `previewDigest`. Apply input copies the normalized mutation and requires
 `phase:"apply"`, `expectedConfigurationRevision`, `previewAtMs`, `previewDigest`
 and `consent:true`. The digest fences this preview; it authenticates no caller.
-As with metadata writes, the same-user envelope names no originator.
+The envelope takes no `originator`. It may name `identity`, which only job
+mutations read (see [Who may change a job](#who-may-change-a-job)).
 
 Client forms use these existing mutations and add none: "+ plan" is `plan.add`;
 editing one member field of a plan reads the plan, changes that field and sends
@@ -486,6 +487,36 @@ that proposal is covered by the snapshot, digest and writer fence. Ops registers
 the exact retirement-hook reference before applying this preview, so a refused
 registration publishes no job. A concurrent allocation refuses the stale preview;
 retirement consumers still compare the current owner before acting on a reference.
+
+### Who may change a job
+
+One Core rule covers every job mutation, from the CLI and the API. The caller
+may act when it is the recorded user, the lead of the job's squad, or the job's
+owner acting on its own job; an owner of a squad job must still be a member. A
+job without a squad admits the recorded user or its owner, and without either the
+recorded user. The rule applies to the job as it is and to the job the write
+would leave, so an owner cannot reassign its job to another member.
+
+Sending a job now (`orch job send`, `squad cron send` and a manual
+`orchestration.job.run`) is narrower in a squad: the recorded user or the lead.
+A job without a squad admits the recorded user or its owner. Scheduled runs need
+no caller. A squad is an active `squad-<name>` room; its lead carries the Ops
+`squad.<name>.lead.marker`, or `role = lead` when no marker is set.
+
+The caller is the identity named by `--identity` (envelope `identity`), else the
+verified bound identity, else the recorded user when a person is calling. An
+unverified caller, or a person with no recorded user, is refused with
+`ORCH_SENDER_UNKNOWN`; a refused caller gets `ORCH_JOB_NOT_PERMITTED`, naming who
+may act. Refusals write nothing. Newly refused are: unbound callers that are not
+a person, members acting on another member's job, and an owner who left the
+job's squad. This guards against mistakes by cooperating agents; it is not
+authentication.
+
+`orchestration.job.hold` is the upkeep of a job whose owner is gone, and takes no
+caller: `jobId`, `revision`, `pausedBy` and optional `clearOwner`. In one
+transaction it pauses the job of an owner who is off the job's squad, or with
+`clearOwner` clears a retired owner and pauses. For an owner still present it
+refuses with `ORCH_JOB_OWNER_PRESENT`. No command flag reaches it.
 
 ### Job execution
 

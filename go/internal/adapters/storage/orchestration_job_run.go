@@ -106,6 +106,11 @@ func (s *RequestService) runJob(r records, in core.OrchJobRunInput, observed sch
 	if job.Revision != in.Revision {
 		return core.OrchJobRunResult{}, jobWriteConflict()
 	}
+	if in.ManualOperationID != nil {
+		if err := admitJobSend(r, in.Actor, job.OwnerID, (*core.RoomID)(job.RoomID)); err != nil {
+			return core.OrchJobRunResult{}, err
+		}
+	}
 	sender, err := jobRunSender(r, in.Originator)
 	if err != nil {
 		return core.OrchJobRunResult{}, err

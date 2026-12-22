@@ -53,7 +53,17 @@ type OrchJobWriteFence struct {
 	ProposedLegacy *OrchJobLegacy
 }
 
+// OrchJobHold is the upkeep of a job whose owner is gone.
+type OrchJobHold struct {
+	JobID      string
+	Revision   uint64
+	ClearOwner bool
+	PausedBy   string
+	AtMs       int64
+}
+
 type OrchJobWrite struct {
+	Actor    *JobActor
 	Expected OrchJobWriteFence
 	// A nil Definition removes the job and requires a fenced existing UUID.
 	Definition *OrchJobDefinition

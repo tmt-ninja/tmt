@@ -89,7 +89,7 @@ func TestManualJobRunRecoversReceiptAndNeverWakesOnReplay(t *testing.T) {
 	assertDispatchRows(t, store, 0, 0)
 
 	operation := manualJobOperation
-	input.ManualOperationID = &operation
+	input.ManualOperationID, input.Actor = &operation, jobTestUser
 	result, err := service.RunJob(ctx, input)
 	got := result.Acceptance
 	if err != nil || result.Outcome != core.OrchJobRunAccepted || got == nil || !got.Created || got.Wake == nil ||

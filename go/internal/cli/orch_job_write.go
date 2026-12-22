@@ -34,7 +34,7 @@ func registerJobWriteGrammar(group *commandSpec) {
 	} {
 		command := group.child(form.name)
 		command.summary, command.operands = form.summary, form.operands
-		command.options = []string{"yes"}
+		command.options = []string{"identity", "yes"}
 		if form.file {
 			command.options = append(command.options, "file")
 		}
@@ -173,7 +173,15 @@ func (app application) runOrchJobWrite(ctx context.Context, root home.Root, inv 
 		if failure != nil {
 			return failure
 		}
-		preview, problem := orchestration.PreviewJobWrite(ctx, store, mutation, now)
+		var explicit *string
+		if value, ok := inv.options["identity"]; ok {
+			explicit = &value
+		}
+		actor, problem := app.jobActor(ctx, root, store, explicit)
+		if problem != nil {
+			return jobWriteCLIFailure(problem)
+		}
+		preview, problem := orchestration.PreviewJobWrite(ctx, store, mutation, actor, now)
 		if problem != nil {
 			return jobWriteCLIFailure(problem)
 		}
@@ -194,7 +202,7 @@ func (app application) runOrchJobWrite(ctx context.Context, root home.Root, inv 
 		if !approved {
 			return result
 		}
-		saved, problem := orchestration.ApplyJobWrite(ctx, store, mutation, preview.Approval(), uint64(time.Now().UnixMilli()))
+		saved, problem := orchestration.ApplyJobWrite(ctx, store, mutation, preview.Approval(), actor, uint64(time.Now().UnixMilli()))
 		if problem != nil {
 			return jobWriteCLIFailure(problem)
 		}

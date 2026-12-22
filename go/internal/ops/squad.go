@@ -4,12 +4,14 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/tmt-ninja/tmt/go/internal/squadrole"
 )
 
 // Squads are Core rooms named squad-<name> (squad.rs).
 
 const squadKeyLimit = 64
-const leadMarker = "lead.marker"
+const leadMarker = squadrole.LeadMarker
 
 // Squad is one squad and its room.
 type Squad struct {
@@ -50,10 +52,7 @@ func (m *Member) Value(field string) (string, bool) {
 }
 
 func leadFromFields(fields map[string]string, marker *bool) bool {
-	if marker != nil {
-		return *marker
-	}
-	return fields["role"] == "lead"
+	return squadrole.IsLead(marker, fields["role"])
 }
 
 // IsLead reports the lead marker, or the older role = lead field.

@@ -95,7 +95,10 @@ func (app application) runAPI(args []string, stdout, stderr io.Writer) int {
 				return app.ruleActor(ctx, discovered, store, preview)
 			},
 			Board: app.boardReads(discovered),
-			Root:  discovered, ExecuteJob: app.jobAPIExecution(discovered),
+			JobActor: func(ctx context.Context, store *storage.Storage, explicit *string) (*core.JobActor, *core.RequestFailure) {
+				return app.jobActor(ctx, discovered, store, explicit)
+			},
+			Root: discovered, ExecuteJob: app.jobAPIExecution(discovered),
 			CaptureWorkspace: app.workspaceCapture(discovered),
 			ResolveUserName:  configuredUserNameResolver(discovered),
 			DispatchDelivery: app.apiDispatchDelivery(discovered),

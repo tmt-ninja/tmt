@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	json "encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"strconv"
@@ -93,6 +94,21 @@ func (app application) runOrchJobSend(ctx context.Context, root home.Root, inv i
 		if selectionFailure != nil {
 			return selectionFailure
 		}
+		var explicit *string
+		if value, ok := inv.options["identity"]; ok {
+			explicit = &value
+		}
+		actor, failure := app.jobActor(ctx, root, store, explicit)
+		if failure != nil {
+			return jobWriteCLIFailure(failure)
+		}
+		if err := store.CheckJobSend(ctx, preview.JobID, actor); err != nil {
+			var refused *core.RequestFailure
+			if !errors.As(err, &refused) {
+				refused = &core.RequestFailure{Code: "ORCH_STORAGE_UNAVAILABLE", Message: "Could not read job storage.", Status: 1}
+			}
+			return jobWriteCLIFailure(refused)
+		}
 		if !inv.json {
 			if err := printOrchJobSendPreview(stdout, preview); err != nil {
 				return bindingFailure("OUTPUT_ERROR", "Could not print the send preview.", 1)
@@ -111,7 +127,7 @@ func (app application) runOrchJobSend(ctx context.Context, root home.Root, inv i
 		}
 		slot := wallClock{}.NowMs()
 		command := orchestration.JobRunRequest{JobID: preview.JobID, Revision: preview.Revision, SlotMs: slot, ManualOperationID: &operation}
-		view, failure := app.executeOrchJob(ctx, root, store, command, originator, settings)
+		view, failure := app.executeOrchJob(ctx, root, store, command, originator, actor, settings)
 		if failure != nil {
 			return jobWriteCLIFailure(failure)
 		}
@@ -130,23 +146,23 @@ func jobSendRetry(failure *output.Failure, operation core.DispatchOperationID) *
 }
 
 func (app application) jobAPIExecution(root home.Root) api.JobExecution {
-	return func(ctx context.Context, store *storage.Storage, input orchestration.JobRunRequest, originator core.Originator) (orchestration.JobRunView, *core.RequestFailure) {
+	return func(ctx context.Context, store *storage.Storage, input orchestration.JobRunRequest, originator core.Originator, actor *core.JobActor) (orchestration.JobRunView, *core.RequestFailure) {
 		settings, err := loadSettings(root)
 		if err != nil {
 			return orchestration.JobRunView{}, &core.RequestFailure{Code: "CONFIG_ERROR", Message: "Could not read job settings.", Status: 1}
 		}
-		return app.executeOrchJob(ctx, root, store, input, originator, settings)
+		return app.executeOrchJob(ctx, root, store, input, originator, actor, settings)
 	}
 }
 
-func (app application) executeOrchJob(ctx context.Context, root home.Root, store *storage.Storage, input orchestration.JobRunRequest, originator core.Originator, settings resolvedConfig) (orchestration.JobRunView, *core.RequestFailure) {
+func (app application) executeOrchJob(ctx context.Context, root home.Root, store *storage.Storage, input orchestration.JobRunRequest, originator core.Originator, actor *core.JobActor, settings resolvedConfig) (orchestration.JobRunView, *core.RequestFailure) {
 	service := storage.NewRequestService(store, wallClock{})
 	delay := time.Duration(min(settings["pasteEnterDelayMs"].value.(float64), 500) * float64(time.Millisecond))
 	// A job run wakes its owner as native dispatch::wake_direct does: the same
 	// one-shot wake as a direct request (the whole short request with its
 	// reply command, else the pointer to it), so it shares the API's owner.
 	wake := app.apiDispatchDelivery(root).Wake
-	return orchestration.RunJob(ctx, service, input, originator, settings["exchange.retentionDays"].value.(uint64),
+	return orchestration.RunJob(ctx, service, input, originator, actor, settings["exchange.retentionDays"].value.(uint64),
 		func(ctx context.Context, item core.DispatchItem, run core.OrchJobRunWake) core.WakeState {
 			return wake(ctx, store, service, item, core.DirectDispatchWake{SenderName: run.SenderName, Message: run.Message},
 				core.RequestDeliveryRequest, delay)

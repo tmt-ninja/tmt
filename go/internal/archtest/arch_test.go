@@ -414,7 +414,7 @@ func TestLayerRules(t *testing.T) {
 				if imp == "os" || imp == "os/exec" || strings.HasPrefix(imp, "golang.org/x/term") || imp == "syscall" {
 					fail("tuicomponents does no terminal I/O")
 				}
-			case under(f.pkg, "internal/jobcalendar"), under(f.pkg, "internal/hostgrammar"),
+			case under(f.pkg, "internal/jobcalendar"), under(f.pkg, "internal/hostgrammar"), under(f.pkg, "internal/squadrole"),
 				under(f.pkg, "internal/driverprotocol"), under(f.pkg, "internal/ptyprotocol"):
 				leafOK := under(target, f.pkg) || (under(f.pkg, "internal/driverprotocol") && under(target, "internal/hostgrammar"))
 				if internal && !leafOK && !(f.test && under(target, "test")) {
@@ -424,7 +424,7 @@ func TestLayerRules(t *testing.T) {
 					fail("pure leaves import only the standard library")
 				}
 			case under(f.pkg, "internal/core"):
-				if internal && !under(target, "internal/core") && !under(target, "internal/hostgrammar") && !under(target, "internal/flavor") {
+				if internal && !under(target, "internal/core") && !under(target, "internal/hostgrammar") && !under(target, "internal/flavor") && !under(target, "internal/squadrole") {
 					fail("core imports only core and hostgrammar")
 				}
 				if !internal && !stdlib(imp) && !coreAllowedModule(imp) {

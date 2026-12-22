@@ -15,6 +15,9 @@ func jobDefinitionFixture(message string) core.OrchJobDefinition {
 	}}
 }
 
+// jobTestUser is the recorded user, who may change any job.
+var jobTestUser = &core.JobActor{ID: bindingOwnerID, Name: "Ben", RecordedUser: true}
+
 func readJobWriteFixture(t *testing.T, store *Storage, q core.OrchJobWriteQuery) core.OrchJobWriteFence {
 	t.Helper()
 	value, err := store.ReadJobWriteFence(t.Context(), q)
@@ -26,7 +29,7 @@ func readJobWriteFixture(t *testing.T, store *Storage, q core.OrchJobWriteQuery)
 
 func applyJobWriteFixture(t *testing.T, store *Storage, expected core.OrchJobWriteFence, d *core.OrchJobDefinition) core.OrchJobWriteResult {
 	t.Helper()
-	result, err := store.ApplyJobWrite(t.Context(), core.OrchJobWrite{Expected: expected, Definition: d})
+	result, err := store.ApplyJobWrite(t.Context(), core.OrchJobWrite{Actor: jobTestUser, Expected: expected, Definition: d})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +124,7 @@ func TestJobWriteFencesExactDefinitionGlobalRevisionAndHeldSlot(t *testing.T) {
 	applyJobWriteFixture(t, store, readJobWriteFixture(t, store, core.OrchJobWriteQuery{}), &other)
 	before = roomFixtureCursor(t, store)
 	d.Pause = &core.OrchJobPause{By: "person", AtMs: 1000}
-	_, err := store.ApplyJobWrite(ctx, core.OrchJobWrite{Expected: fence, Definition: &d})
+	_, err := store.ApplyJobWrite(ctx, core.OrchJobWrite{Actor: jobTestUser, Expected: fence, Definition: &d})
 	requireRequestFailure(t, err, "ORCH_CONFLICT", 5)
 	current := readJobWriteFixture(t, store, q)
 	if current.Revision != 2 || current.Job.Pause != nil || roomFixtureCursor(t, store) != before {
@@ -130,7 +133,7 @@ func TestJobWriteFencesExactDefinitionGlobalRevisionAndHeldSlot(t *testing.T) {
 
 	editResumeFixture(t, store, "UPDATE orchestration_jobs SET pending_revision=revision,pending_ms=1000 WHERE id=?", *q.JobID)
 	before = roomFixtureCursor(t, store)
-	_, err = store.ApplyJobWrite(ctx, core.OrchJobWrite{Expected: current, Definition: &d})
+	_, err = store.ApplyJobWrite(ctx, core.OrchJobWrite{Actor: jobTestUser, Expected: current, Definition: &d})
 	requireRequestFailure(t, err, "ORCH_CONFLICT", 5)
 	current = readJobWriteFixture(t, store, q)
 	if current.Job.Pending == nil || current.Job.Pending.SlotMs != 1000 || current.Job.Pause != nil || roomFixtureCursor(t, store) != before {
@@ -183,7 +186,7 @@ func TestSquadJobWriteFencesLegacyCounterAndRollsBack(t *testing.T) {
 	fence := readJobWriteFixture(t, store, q)
 	editResumeFixture(t, store, "UPDATE orchestration_job_legacy_counters SET last_id=9 WHERE room_id=?", room)
 	before := roomFixtureCursor(t, store)
-	_, err := store.ApplyJobWrite(ctx, core.OrchJobWrite{Expected: fence, Definition: &d})
+	_, err := store.ApplyJobWrite(ctx, core.OrchJobWrite{Actor: jobTestUser, Expected: fence, Definition: &d})
 	requireRequestFailure(t, err, "ORCH_CONFLICT", 5)
 	fence = readJobWriteFixture(t, store, q)
 	if fence.ProposedLegacy.CronID != 10 || fence.Revision != 1 || roomFixtureCursor(t, store) != before {
@@ -192,7 +195,7 @@ func TestSquadJobWriteFencesLegacyCounterAndRollsBack(t *testing.T) {
 
 	editResumeFixture(t, store, `CREATE TRIGGER reject_squad_mapping BEFORE INSERT ON orchestration_job_legacy
 		BEGIN SELECT RAISE(ABORT,'fixture mapping failure'); END`)
-	_, err = store.ApplyJobWrite(ctx, core.OrchJobWrite{Expected: fence, Definition: &d})
+	_, err = store.ApplyJobWrite(ctx, core.OrchJobWrite{Actor: jobTestUser, Expected: fence, Definition: &d})
 	if err == nil {
 		t.Fatal("injected mapping failure was ignored")
 	}
@@ -217,10 +220,10 @@ func TestJobWriteRejectsInvalidSelectorsBeforeOpeningWriter(t *testing.T) {
 	q := core.OrchJobWriteQuery{JobID: &qID, SquadRoomID: &room}
 	_, err := store.ReadJobWriteFence(t.Context(), q)
 	requireRequestFailure(t, err, "ORCH_INPUT_INVALID", 1)
-	_, err = store.ApplyJobWrite(t.Context(), core.OrchJobWrite{Expected: core.OrchJobWriteFence{Query: q}, Definition: &d})
+	_, err = store.ApplyJobWrite(t.Context(), core.OrchJobWrite{Actor: jobTestUser, Expected: core.OrchJobWriteFence{Query: q}, Definition: &d})
 	requireRequestFailure(t, err, "ORCH_INPUT_INVALID", 1)
 	for _, query := range []core.OrchJobWriteQuery{{}, {JobID: &qID}, {SquadRoomID: &room}} {
-		_, err = store.ApplyJobWrite(t.Context(), core.OrchJobWrite{Expected: core.OrchJobWriteFence{Query: query}})
+		_, err = store.ApplyJobWrite(t.Context(), core.OrchJobWrite{Actor: jobTestUser, Expected: core.OrchJobWriteFence{Query: query}})
 		requireRequestFailure(t, err, "ORCH_INPUT_INVALID", 1)
 	}
 }
@@ -234,7 +237,7 @@ func TestJobWriteRefusesRetiredOwnerAndRollsBackConfigurationFailure(t *testing.
 	fence := readJobWriteFixture(t, store, query)
 	editResumeFixture(t, store, "UPDATE identities SET retired_at_ms=1000 WHERE id=?", bindingOwnerID)
 	before := roomFixtureCursor(t, store)
-	_, err := store.ApplyJobWrite(ctx, core.OrchJobWrite{Expected: fence, Definition: &d})
+	_, err := store.ApplyJobWrite(ctx, core.OrchJobWrite{Actor: jobTestUser, Expected: fence, Definition: &d})
 	requireRequestFailure(t, err, "ORCH_JOB_NO_OWNER", 1)
 	if roomFixtureCursor(t, store) != before {
 		t.Fatal("retired owner refusal advanced cursor")
@@ -249,7 +252,7 @@ func TestJobWriteRefusesRetiredOwnerAndRollsBackConfigurationFailure(t *testing.
 		BEGIN SELECT RAISE(ABORT,'fixture configuration failure'); END`)
 	d.Message = "Uncommitted"
 	for _, change := range []*core.OrchJobDefinition{&d, nil} {
-		if _, err := store.ApplyJobWrite(ctx, core.OrchJobWrite{Expected: fence, Definition: change}); err == nil {
+		if _, err := store.ApplyJobWrite(ctx, core.OrchJobWrite{Actor: jobTestUser, Expected: fence, Definition: change}); err == nil {
 			t.Fatal("failed configuration update committed")
 		}
 		if observed := readJobWriteFixture(t, store, selector); !reflect.DeepEqual(observed, fence) || roomFixtureCursor(t, store) != before {

@@ -1315,7 +1315,7 @@ func TestAPIJobRunMatchesNativeBytes(t *testing.T) {
 			`"schedule":{"kind":"every","zone":"UTC","seconds":60,"anchorMs":0}}`), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		added := w.jsonCLI("orch", "job", "add", "--file", file, "--yes")
+		added := w.jsonCLI("orch", "job", "add", "--file", file, "--identity", "Alice", "--yes")
 		job, _ := added["job"].(map[string]any)
 		id, _ := job["id"].(string)
 		revision, _ := job["revision"].(float64)
@@ -1365,7 +1365,7 @@ func TestAPIJobRunMatchesNativeBytes(t *testing.T) {
 		run("manual replay", map[string]any{"jobId": id, "revision": revision, "slotMs": slot, "manualOperationId": operation, "consent": true})
 		run("routine slot", map[string]any{"jobId": id, "revision": revision, "slotMs": slot})
 		run("routine repeat", map[string]any{"jobId": id, "revision": revision, "slotMs": slot})
-		paused := w.jsonCLI("orch", "job", "pause", "j1", "--yes")
+		paused := w.jsonCLI("orch", "job", "pause", "j1", "--identity", "Alice", "--yes")
 		pausedJob, _ := paused["job"].(map[string]any)
 		next, _ := pausedJob["revision"].(float64)
 		run("paused", map[string]any{"jobId": id, "revision": next, "slotMs": slot + 60_000})

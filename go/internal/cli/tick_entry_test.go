@@ -363,7 +363,7 @@ func TestPrivateTickForegroundReceiptAndCancellationMatchNative(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			added, err := store.ApplyJobWrite(ctx, core.OrchJobWrite{Expected: fence, Definition: &core.OrchJobDefinition{
+			added, err := store.ApplyJobWrite(ctx, core.OrchJobWrite{Actor: &core.JobActor{RecordedUser: true}, Expected: fence, Definition: &core.OrchJobDefinition{
 				OwnerID: &owner.ID, Message: "clock causal message",
 				Schedule: core.OrchJobSchedule{Kind: core.OrchJobEvery, Zone: "UTC", Seconds: 1},
 			}})

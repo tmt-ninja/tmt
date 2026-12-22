@@ -84,11 +84,10 @@ func managementActiveIdentity(core *Core, id string, rules managementRules) (str
 }
 
 // managementAccess places an active actor: the recorded user and current
-// leads are managers, other roster entries are members and anyone else is an
-// outsider. Only managers can manage somebody else's jobs.
+// leads are managers. Who may change a job is Core's rule.
 type managementAccess struct {
-	roster          []*Member
-	manager, member bool
+	roster  []*Member
+	manager bool
 }
 
 func managementStanding(core *Core, selected *Squad, actor ManagementActor, rules managementRules) (managementAccess, *SquadError) {
@@ -104,14 +103,14 @@ func managementStanding(core *Core, selected *Squad, actor ManagementActor, rule
 		return managementAccess{}, err
 	}
 	if user != nil && user.ID == actor.ID {
-		return managementAccess{roster, true, false}, nil
+		return managementAccess{roster, true}, nil
 	}
 	for _, m := range roster {
 		if m.ID == actor.ID {
-			return managementAccess{roster, m.IsLead(), true}, nil
+			return managementAccess{roster, m.IsLead()}, nil
 		}
 	}
-	return managementAccess{roster, false, false}, nil
+	return managementAccess{roster, false}, nil
 }
 
 // Digest and manual dispatch remain manager-only.
@@ -124,23 +123,6 @@ func managementAdmit(core *Core, selected *Squad, actor ManagementActor, rules m
 		return nil, newError(rules.denied, rules.denial)
 	}
 	return access.roster, nil
-}
-
-func (access managementAccess) admitJob(actor ManagementActor, squad string, owner *string) *SquadError {
-	if access.manager || access.member && owner != nil && *owner == actor.ID {
-		return nil
-	}
-	lead := "the squad lead"
-	for _, m := range access.roster {
-		if m.IsLead() {
-			lead = "the lead " + m.Name
-			break
-		}
-	}
-	if !access.member {
-		return newError(cronRules.denied, actor.Name+" is not in "+squad+". The recorded user or "+lead+" can change its jobs.")
-	}
-	return newError(cronRules.denied, actor.Name+" can change only its own jobs in "+squad+". The recorded user or "+lead+" can change this one.")
 }
 
 // CronActor is who changes a job.
@@ -407,8 +389,29 @@ func selectedJob(core *Core, key JobKey, revision uint64) (canonicalJob, *SquadE
 	return canonicalJob{}, newError("SQUAD_CRON_NOT_FOUND", "The job no longer exists in this squad room.")
 }
 
-func previewMutation(core *Core, mutation *Object) (any, *SquadError) {
-	preview, err := core.API("orchestration.write", Obj("phase", "preview", "mutation", mutation))
+// writeJob sends one orchestration.write phase as actor, or as this process's
+// caller when actor is empty. Core owns who may change a job.
+func writeJob(core *Core, input *Object, actor string) (any, *SquadError) {
+	request := Obj("version", Num(1), "operation", "orchestration.write", "input", input)
+	if actor != "" {
+		request.Set("identity", actor)
+	}
+	result, err := core.apiRequest(request, coreTimeout)
+	if actor != "" {
+		err = core.jobRuleRefusal(err)
+	}
+	if err != nil && (err.Code == "ORCH_JOB_NOT_PERMITTED" || err.Code == "ORCH_SENDER_UNKNOWN") {
+		code := cronRules.denied
+		if err.Code == "ORCH_SENDER_UNKNOWN" {
+			code = "SQUAD_SENDER_UNKNOWN"
+		}
+		return nil, newError(code, err.Message)
+	}
+	return result, core.boardRefusal("orchestration.write", err)
+}
+
+func previewMutation(core *Core, mutation *Object, actor string) (any, *SquadError) {
+	preview, err := writeJob(core, Obj("phase", "preview", "mutation", mutation), actor)
 	if err != nil {
 		return nil, err
 	}
@@ -421,10 +424,10 @@ func previewMutation(core *Core, mutation *Object) (any, *SquadError) {
 	return preview, nil
 }
 
-func applyPreview(core *Core, preview any) (any, *SquadError) {
-	applied, err := core.API("orchestration.write", Obj("phase", "apply", "mutation", Path(preview, "mutation"),
+func applyPreview(core *Core, preview any, actor string) (any, *SquadError) {
+	applied, err := writeJob(core, Obj("phase", "apply", "mutation", Path(preview, "mutation"),
 		"expectedConfigurationRevision", Path(preview, "configurationRevision"), "previewAtMs", Path(preview, "previewAtMs"),
-		"previewDigest", Path(preview, "previewDigest"), "consent", true))
+		"previewDigest", Path(preview, "previewDigest"), "consent", true), actor)
 	if err != nil {
 		return nil, err
 	}
@@ -436,12 +439,19 @@ func applyPreview(core *Core, preview any) (any, *SquadError) {
 	return applied, nil
 }
 
-func cronWrite(core *Core, mutation *Object) (any, *SquadError) {
-	preview, err := previewMutation(core, mutation)
-	if err != nil {
-		return nil, err
+// holdJob pauses a gone owner's job, or clears its owner. Core admits any
+// caller once it has found that owner gone.
+func holdJob(core *Core, current canonicalJob, clearOwner bool, by string) (CronJob, *SquadError) {
+	input := Obj("jobId", current.id, "revision", Num(current.job.Revision), "pausedBy", by)
+	if clearOwner {
+		input.Set("clearOwner", true)
 	}
-	return applyPreview(core, preview)
+	result, err := core.API("orchestration.job.hold", input)
+	err = core.jobRuleRefusal(err)
+	if err != nil {
+		return CronJob{}, err
+	}
+	return writtenJob(Path(result, "job"))
 }
 
 // writtenJob decodes the job an apply returned.
@@ -493,11 +503,7 @@ func pauseCurrent(core *Core, current canonicalJob, by string) (CronJob, *SquadE
 	if current.job.Pause != nil {
 		return current.job.clone(), nil
 	}
-	applied, err := cronWrite(core, Obj("kind", "job.pause", "jobId", current.id, "revision", Num(current.job.Revision), "by", by))
-	if err != nil {
-		return CronJob{}, err
-	}
-	return writtenJob(Path(applied, "job"))
+	return holdJob(core, current, false, by)
 }
 
 func projectWithOwner(job CronJob, squad string, owner *string, missing bool, count int, nowMS int64) (JobView, *SquadError) {
@@ -556,8 +562,15 @@ func projectJobs(core *Core, squad *Squad, count int, nowMS int64) ([]JobView, *
 			}
 		}
 		missing := current.ownerMissing || name == nil
+		var unheld *SquadError
 		if missing && current.job.OwnerID != nil {
-			if current.job, err = pauseCurrent(core, current, *current.job.OwnerID); err != nil {
+			held, err := pauseCurrent(core, current, *current.job.OwnerID)
+			switch {
+			case err == nil:
+				current.job = held
+			case err.Code == "SQUAD_CORE_TOO_OLD":
+				unheld = err
+			default:
 				return nil, err
 			}
 		}
@@ -584,6 +597,9 @@ func projectJobs(core *Core, squad *Squad, count int, nowMS int64) ([]JobView, *
 		}
 		if missing {
 			view.Warnings = append(view.Warnings, newError("SQUAD_CRON_OWNER_MISSING", "Paused: owner missing from this squad. Reassign if needed, then resume explicitly."))
+		}
+		if unheld != nil {
+			view.Warnings = append(view.Warnings, unheld)
 		}
 		views = append(views, view)
 	}
@@ -748,12 +764,11 @@ func DrainRetired(core *Core) ([]*SquadError, *SquadError) {
 				if current.job.ID() != key.ID || current.job.OwnerID == nil || *current.job.OwnerID != id {
 					continue
 				}
-				definition := cronCandidate(&current.job).Set("title", current.title).Set("ownerIdentityId", nil)
-				applied, err := cronWrite(core, Obj("kind", "job.set", "jobId", current.id, "revision", Num(current.job.Revision), "candidate", definition))
-				if err != nil {
-					return nil, err
+				job, err := holdJob(core, current, true, "no owner")
+				if err != nil && err.Code == "SQUAD_CORE_TOO_OLD" {
+					// Left unacknowledged for a Core that can check it.
+					return append(warnings, err), nil
 				}
-				job, err := writtenJob(Path(applied, "job"))
 				if err != nil {
 					return nil, err
 				}
@@ -857,6 +872,23 @@ func RunCronManual(core *Core, key JobKey, actor ManagementActor, revision uint6
 	return job, squad, Path(result, "dispatch"), nil
 }
 
+// departurePause holds a leaving member's job as this process's caller. A
+// caller Core does not admit can still hold it once the member has left.
+func departurePause(core *Core, current canonicalJob, member string) *SquadError {
+	mutation := Obj("kind", "job.pause", "jobId", current.id, "revision", Num(current.job.Revision), "by", member)
+	preview, err := previewMutation(core, mutation, "")
+	if err == nil {
+		_, err = applyPreview(core, preview, "")
+	}
+	if err == nil || err.Code != cronRules.denied && err.Code != "SQUAD_SENDER_UNKNOWN" {
+		return err
+	}
+	if _, held := holdJob(core, current, false, member); held == nil || held.Code != "ORCH_JOB_OWNER_PRESENT" {
+		return held
+	}
+	return err
+}
+
 // withDeparturePause pauses the member's running timers in the room, runs
 // leave, then pauses again to catch a job added meanwhile.
 func withDeparturePause(core *Core, room, identity string, leave func() (any, *SquadError)) ([]any, any, *SquadError, *SquadError) {
@@ -868,7 +900,7 @@ func withDeparturePause(core *Core, room, identity string, leave func() (any, *S
 		paused := []any{}
 		for _, current := range jobs {
 			if current.job.OwnerID != nil && *current.job.OwnerID == identity && current.job.Pause == nil {
-				if _, err := pauseCurrent(core, current, identity); err != nil {
+				if err := departurePause(core, current, identity); err != nil {
 					return nil, err
 				}
 				paused = append(paused, current.job.ID())
@@ -877,11 +909,20 @@ func withDeparturePause(core *Core, room, identity string, leave func() (any, *S
 		return paused, nil
 	}
 	paused, err := pause()
-	if err != nil {
+	// A caller Core does not admit to the member's jobs can still hold them
+	// once the member has left the squad.
+	refused := err != nil && (err.Code == cronRules.denied || err.Code == "SQUAD_SENDER_UNKNOWN")
+	if err != nil && !refused {
 		return nil, nil, nil, err
 	}
 	result, leaveErr := leave()
-	pause()
+	after, afterErr := pause()
+	if refused {
+		if afterErr != nil && leaveErr == nil {
+			return nil, nil, nil, afterErr
+		}
+		paused = append([]any{}, after...)
+	}
 	return paused, result, leaveErr, nil
 }
 
@@ -966,9 +1007,6 @@ func ApplyCron(core *Core, actor ManagementActor, change CronChange, nowMS int64
 	var action string
 	var mutation *Object
 	if change.Add {
-		if err := access.admitJob(actor, selected.Name, &change.OwnerID); err != nil {
-			return CronApplied{}, err
-		}
 		if err := cronOwner(core, roster, change.OwnerID); err != nil {
 			return CronApplied{}, err
 		}
@@ -990,9 +1028,6 @@ func ApplyCron(core *Core, actor ManagementActor, change CronChange, nowMS int64
 			return CronApplied{}, err
 		}
 		previous := current.job.clone()
-		if err := access.admitJob(actor, selected.Name, previous.OwnerID); err != nil {
-			return CronApplied{}, err
-		}
 		before = &previous
 		after = previous.clone()
 		var kind string
@@ -1031,9 +1066,6 @@ func ApplyCron(core *Core, actor ManagementActor, change CronChange, nowMS int64
 			}
 			action, kind = "resumed", "job.resume"
 		case CronReassign:
-			if err := access.admitJob(actor, selected.Name, nil); err != nil {
-				return CronApplied{}, err
-			}
 			if err := cronOwner(core, roster, m.OwnerID); err != nil {
 				return CronApplied{}, err
 			}
@@ -1063,7 +1095,7 @@ func ApplyCron(core *Core, actor ManagementActor, change CronChange, nowMS int64
 			mutation.Set("by", actor.ID)
 		}
 	}
-	preview, err := previewMutation(core, mutation)
+	preview, err := previewMutation(core, mutation, actor.ID)
 	if err != nil {
 		return CronApplied{}, err
 	}
@@ -1086,7 +1118,7 @@ func ApplyCron(core *Core, actor ManagementActor, change CronChange, nowMS int64
 			}
 		}
 	}
-	applied, err := applyPreview(core, preview)
+	applied, err := applyPreview(core, preview, actor.ID)
 	if err != nil {
 		return CronApplied{}, err
 	}

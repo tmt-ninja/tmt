@@ -120,6 +120,9 @@ func (s *Storage) ApplyJobWrite(ctx context.Context, input core.OrchJobWrite) (c
 			!equalOptionalText(current.FullMessage, expected.FullMessage) || !reflect.DeepEqual(current.ProposedLegacy, expected.ProposedLegacy) {
 			return jobWriteConflict()
 		}
+		if err := admitJobWrite(r, input.Actor, current, definition); err != nil {
+			return err
+		}
 		result, err = storeJobWrite(r, current, definition, id, encode)
 		return err
 	})

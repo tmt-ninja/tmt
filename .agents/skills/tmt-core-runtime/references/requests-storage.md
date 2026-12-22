@@ -58,6 +58,10 @@ owns shapes, recurrence rules, state defaults and slice boundaries. Stateless jo
 `go/internal/jobcalendar`, shared only by adapters and Ops; the Core domain does not import it.
 The leaf owns no store, identity, policy, dispatch or clock lifecycle.
 
+Core alone decides [who may change or send a job](../../../../contracts/orchestration-v1.md#who-may-change-a-job),
+inside the write or run transaction. `go/internal/squadrole` is the one definition
+of a squad lead, shared with Ops.
+
 - Raw connections stay private; core sees narrow ports. Frozen fixtures keep their provenance in
   `typescript/test/fixtures/storage-history`.
 - Storage unit fixtures that do not test opening start from `storage::template_fixture`: an

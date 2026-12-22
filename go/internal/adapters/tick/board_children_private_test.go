@@ -100,7 +100,7 @@ func TestPrivateBoardChildrenEndWithTheirOwnChildrenMatchNative(t *testing.T) {
 			if err == nil {
 				var fence core.OrchJobWriteFence
 				if fence, err = store.ReadJobWriteFence(ctx, core.OrchJobWriteQuery{}); err == nil {
-					_, err = store.ApplyJobWrite(ctx, core.OrchJobWrite{Expected: fence, Definition: &core.OrchJobDefinition{
+					_, err = store.ApplyJobWrite(ctx, core.OrchJobWrite{Actor: &core.JobActor{RecordedUser: true}, Expected: fence, Definition: &core.OrchJobDefinition{
 						OwnerID: &owner.ID, Message: "board child fixture",
 						Schedule: core.OrchJobSchedule{Kind: core.OrchJobEvery, Zone: "UTC", Seconds: 1},
 					}})

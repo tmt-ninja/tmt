@@ -174,6 +174,9 @@ exec "$1/$3" run --save Worker "$1/codex"`
 	}
 	worker := parseJobSendObject(t, invoke(0, nil, "identity", "show", "Worker", "--json"))["identity"].(map[string]any)["id"].(string)
 	invoke(0, nil, "identity", "create", "Scheduler", "--json")
+	// Scheduler sends another member's job, so it is the recorded user.
+	invoke(0, nil, "identity", "meta", "set", "user", "true", "--identity", "Scheduler", "--json")
+	invoke(0, nil, "config", "set", "user.name", "Scheduler", "--global", "--json")
 
 	const message = "  job wake proof 雪  "
 	candidate, err := json.Marshal(map[string]any{
@@ -187,8 +190,8 @@ exec "$1/$3" run --save Worker "$1/codex"`
 	if err := os.WriteFile(definition, candidate, 0600); err != nil {
 		t.Fatal(err)
 	}
-	invoke(0, nil, "orch", "job", "add", "--file", definition, "--yes", "--json")
-	paused := parseJobSendObject(t, invoke(0, nil, "orch", "job", "pause", "j1", "--yes", "--json"))["job"].(map[string]any)
+	invoke(0, nil, "orch", "job", "add", "--file", definition, "--identity", "Scheduler", "--yes", "--json")
+	paused := parseJobSendObject(t, invoke(0, nil, "orch", "job", "pause", "j1", "--identity", "Scheduler", "--yes", "--json"))["job"].(map[string]any)
 	id, revision := paused["id"].(string), uint64(paused["revision"].(float64))
 	db, err := sql.Open("sqlite", filepath.Join(root, home.DatabaseName))
 	if err != nil {
@@ -261,7 +264,7 @@ exec "$1/$3" run --save Worker "$1/codex"`
 		recovered["items"].([]any)[0].(map[string]any)["requestId"] != requestID || requests() != 1 {
 		t.Fatalf("replay changed the request or wake: %+v", duplicate)
 	}
-	second := parseJobSendObject(t, invoke(0, nil, "orch", "job", "add", "--file", definition, "--yes", "--json"))["job"].(map[string]any)
+	second := parseJobSendObject(t, invoke(0, nil, "orch", "job", "add", "--file", definition, "--identity", "Scheduler", "--yes", "--json"))["job"].(map[string]any)
 	conflict := runAPI(1, map[string]any{
 		"jobId": second["id"], "revision": second["revision"], "slotMs": slot, "manualOperationId": op, "consent": true,
 	})
