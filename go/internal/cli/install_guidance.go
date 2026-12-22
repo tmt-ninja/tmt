@@ -14,6 +14,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
@@ -174,7 +175,7 @@ func (app application) runInstallGuidance(ctx context.Context, root home.Root, i
 		result.PiExtension = &extension
 	}
 	if !explicit && !inv.json {
-		result.evaluators = detectedEvaluatorLines(ctx, os.Getenv("PATH"))
+		result.evaluators = detectedEvaluatorLines(ctx, invoke.Getenv("PATH"))
 	}
 	return result
 }

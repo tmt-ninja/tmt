@@ -165,7 +165,7 @@ func quoteArgv(argv []string) string {
 }
 
 func evaluatorRunner() check.Runner {
-	return check.Runner{Process: process.Runner{}, TempDir: os.TempDir(), Getenv: os.Getenv}
+	return check.Runner{Process: process.Runner{}, TempDir: os.TempDir(), Getenv: invoke.Getenv}
 }
 
 // readEvaluators asks every CLI at the same time. No model is called.
@@ -271,7 +271,7 @@ func listEvaluators(ctx context.Context, store *storage.Storage) output.Report {
 	for _, one := range custom {
 		all = append(all, check.Evaluator{Name: one.Name, Argv: one.Argv})
 	}
-	report := evaluatorListReport{SchemaVersion: 1, Evaluators: readEvaluators(ctx, all, os.Getenv("PATH"))}
+	report := evaluatorListReport{SchemaVersion: 1, Evaluators: readEvaluators(ctx, all, invoke.Getenv("PATH"))}
 	if chosen != nil {
 		report.Default = &evaluatorDefault{chosen.Name, chosen.Model, chosen.Effort}
 	}
@@ -283,7 +283,7 @@ func (app application) addEvaluator(ctx context.Context, store *storage.Storage,
 	if names := drivers.NativeExecutables(); added.Name == noEvaluatorName || slices.Contains(names[:], added.Name) {
 		return bindingFailure("EVALUATOR_INVALID", "The name "+added.Name+" is reserved. Use another name.", 1)
 	}
-	path, found := invoke.FindExecutable(added.Argv[0], os.Getenv("PATH"))
+	path, found := invoke.FindExecutable(added.Argv[0], invoke.Getenv("PATH"))
 	if strings.ContainsRune(added.Argv[0], os.PathSeparator) {
 		path, found = added.Argv[0], invoke.IsExecutable(added.Argv[0])
 	}
@@ -351,7 +351,7 @@ func (app application) chooseEvaluator(ctx context.Context, store *storage.Stora
 	if refused := app.requireHumanTerminal(ctx, inv, stdout, stderr); refused != nil {
 		return refused
 	}
-	row := readEvaluators(ctx, []check.Evaluator{evaluator}, os.Getenv("PATH"))[0]
+	row := readEvaluators(ctx, []check.Evaluator{evaluator}, invoke.Getenv("PATH"))[0]
 	var text strings.Builder
 	fmt.Fprintf(&text, "Default evaluator %s\n\n", choice.Name)
 	if choice.Model != "" {
