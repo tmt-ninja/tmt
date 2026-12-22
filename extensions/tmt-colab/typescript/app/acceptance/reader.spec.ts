@@ -1262,6 +1262,8 @@ test('a structured share link opens its images full size and offers its files', 
         const region = await body.getByRole('region', { name: 'Images' }).boundingBox();
         expect(region?.x).toBe(left);
         expect(region!.x + region!.width).toBeLessThanOrEqual(width - left);
+        const files = await body.getByRole('region', { name: 'Files' }).boundingBox();
+        expect(files!.y - region!.y - region!.height).toBeCloseTo(16, 0);
         if (captures && owner) {
           const pages = [
             ['reader', reader.page, body],
@@ -1270,11 +1272,13 @@ test('a structured share link opens its images full size and offers its files', 
           for (const [name, page, root] of pages) {
             await page.screenshot({
               path: path.join(captures, `images-${name}-${width}-${theme}.png`),
+              animations: 'disabled',
             });
             await root.getByRole('button', { name: 'Image 1: open viewer' }).click();
             await expect(root.getByRole('dialog', { name: 'Desktop', exact: true })).toBeVisible();
             await page.screenshot({
               path: path.join(captures, `viewer-${name}-${width}-${theme}.png`),
+              animations: 'disabled',
             });
             await page.keyboard.press('Escape');
             await expect(root.getByRole('dialog')).toHaveCount(0);
@@ -1307,6 +1311,9 @@ test('a structured share link opens its images full size and offers its files', 
       await reader.page.keyboard.press('Escape');
       await expect(body.getByRole('dialog')).toHaveCount(0);
       await expect(first).toBeFocused();
+      // The strip scrolls sideways, so a ring outside the picture's frame would be cut off.
+      await expect(first).toHaveCSS('outline-style', 'solid');
+      await expect(first).toHaveCSS('outline-offset', '-2px');
       await reader.page.keyboard.press('Enter');
       await expect(body.getByRole('dialog')).toBeVisible();
       await reader.page.keyboard.press('Escape');

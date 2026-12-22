@@ -477,13 +477,18 @@ export function renderBlocks(blocks: unknown, surface: Surface = 'export'): stri
     // so its left edge matches the title in the outer document.
     // Everything authored is escaped, so only `readerImages` writes the tag. A page without one
     // stays unpinned: a pinned page gets a fresh frame on every edit.
-    const pin = body.includes('<tmt-ui-image-block ')
-      ? '<meta name="tmt-ds" content="tmt-gui">\n'
+    // The block keeps the page's rhythm, and its focus ring is drawn inside the picture's frame,
+    // as on the owner's page: the scrolling strip cuts off a ring outside it.
+    const pinned = body.includes('<tmt-ui-image-block ');
+    const pin = pinned ? '<meta name="tmt-ds" content="tmt-gui">\n' : '';
+    const imageStyle = pinned
+      ? '<style>tmt-ui-image-block{display:block;margin-block:0 16px}tmt-ui-image-block figure>button:focus-visible{outline:calc(2 * var(--tmt-ui-focus-width)) solid var(--tmt-ui-color-focus);outline-offset:calc(-2 * var(--tmt-ui-focus-width))}</style>'
       : '';
     return (
       pin +
       STARTER +
       '<style>body{box-sizing:border-box;width:min(1280px,calc(100vw - 32px));margin-inline:max(16px,calc((100vw - 1280px)/2)) 0}table{display:table;width:100%;table-layout:fixed}th,td{min-width:0;overflow-wrap:anywhere}</style>' +
+      imageStyle +
       body
     );
   }
