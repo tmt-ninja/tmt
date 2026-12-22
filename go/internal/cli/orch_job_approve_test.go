@@ -48,6 +48,10 @@ func newCheckWorld(t *testing.T) *checkWorld {
 	w.app = systemApplication()
 	w.as(callerShellChain)
 	w.owner = w.json(0, "identity", "create", "Worker")["identity"].(map[string]any)["id"].(string)
+	// Only a recorded user may write jobs from a plain terminal.
+	w.json(0, "identity", "create", "Person")
+	w.json(0, "identity", "meta", "set", "user", "true", "--identity", "Person")
+	w.json(0, "config", "set", "user.name", "Person", "--global")
 	return w
 }
 
@@ -168,6 +172,25 @@ func TestOnlyAPersonInATerminalApprovesACheck(t *testing.T) {
 	sent := w.json(0, "orch", "job", "send", "j1", "--yes")
 	if sent["result"].(map[string]any)["status"] != "alert" || sent["requestId"] == nil || w.requests() != before+1 {
 		t.Fatalf("approved run = %v", sent)
+	}
+	// An approval does not widen who may run the job, and a check has no
+	// operation to recover.
+	w.json(0, "identity", "create", "Other")
+	before = w.requests()
+	for _, refusal := range []struct{ code, flag, value string }{
+		{"ORCH_JOB_NOT_PERMITTED", "--identity", "Other"},
+		{"USAGE_ERROR", "--operation-id", "11111111-1111-4111-8111-111111111111"},
+	} {
+		view := w.json(1, "orch", "job", "send", "j1", "--yes", refusal.flag, refusal.value)
+		if got := view["error"].(map[string]any)["code"]; got != refusal.code {
+			t.Errorf("%s: %v", refusal.flag, view)
+		}
+	}
+	if w.requests() != before {
+		t.Error("a refused run told the owner")
+	}
+	if own := w.json(0, "orch", "job", "send", "j1", "--yes", "--identity", "Worker"); own["result"].(map[string]any)["status"] != "alert" {
+		t.Errorf("the owner's own run = %v", own)
 	}
 
 	w.define([]string{"edit", "j1"}, probe("echo ok"))
