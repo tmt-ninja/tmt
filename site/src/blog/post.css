@@ -1077,3 +1077,8 @@ article.report > p.note {
 article.report .seal strong {
   white-space: nowrap;
 }
+
+/* Both sheets are paper here, so the second one covers the cut edge. */
+article:not(.report) > .spread + .end {
+  margin-top: -16px;
+}
