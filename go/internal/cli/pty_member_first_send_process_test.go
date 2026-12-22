@@ -31,21 +31,7 @@ func TestPTYFirstSend(t *testing.T) {
 func ptyMemberFirstSend(t *testing.T, w *cliProcessWorld, provider string) {
 	scenario := w.providerScenario()
 	owner := scenario.owner()
-	// The built-in host keeps the member's terminal after its program ends.
-	// Removing the identity closes it and awaits its supervisor, so nothing
-	// still writes under the state root when the test removes it.
-	t.Cleanup(func() {
-		if len(w.rows("SELECT id FROM identities WHERE name = 'Sender' AND retired_at_ms IS NULL")) == 0 {
-			return
-		}
-		removed := owner.run("rm", "--force", "--json", "Sender")
-		if removed.ExitCode != 0 {
-			t.Errorf("rm Sender: %d %s %s", removed.ExitCode, removed.Stdout, removed.Stderr)
-		}
-		if sockets, _ := filepath.Glob(filepath.Join(w.root, "pty", "*.sock")); len(sockets) != 0 {
-			t.Errorf("built-in terminals left open: %v", sockets)
-		}
-	})
+	member := ownBuiltInMember(t, owner, "Sender")
 	recipient := field(owner.jsonCommand("identity", "create", "Recv"), "identity.id").(string)
 	lead := field(owner.jsonCommand("identity", "create", "Owner"), "identity.id").(string)
 	digest := func(id string) {
@@ -86,6 +72,7 @@ func ptyMemberFirstSend(t *testing.T, w *cliProcessWorld, provider string) {
 	var sender, request string
 	checkpoints := map[string]func(){
 		launched: func() {
+			member.record()
 			sender = field(owner.jsonCommand("identity", "show", "Sender"), "identity.id").(string)
 			digest(sender)
 			digest(recipient)
