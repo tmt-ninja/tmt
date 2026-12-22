@@ -1,11 +1,14 @@
 package serve
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 )
 
 func installRelease(t *testing.T, dir, version, action string) string {
@@ -52,7 +55,8 @@ func TestReleaseSelection(t *testing.T) {
 			base := filepath.Join(root, "tmt-colab")
 			old := filepath.Join(base, "releases", "running")
 			var server Server
-			server.TrackRelease(installRelease(t, old, "2", ""), "2", true)
+			var warnings bytes.Buffer
+			server.TrackRelease(installRelease(t, old, "2", ""), "2", true, &warnings)
 			dir := filepath.Join(base, "releases", "selected")
 			if tc.name == "outside" {
 				dir = filepath.Join(root, "outside")
@@ -102,9 +106,21 @@ ln -s releases/running current`
 			} else if len(status) != 1 {
 				t.Fatal(status)
 			}
+			if warned := strings.Contains(warnings.String(), "Colab 3 is installed, but 2 is still running"); warned != tc.failed {
+				t.Fatalf("warned %q", &warnings)
+			}
 			if tc.name == "wrong-space" {
+				// Not on every tick, then again, less often, and without a second warning.
 				if r.check(t.Context(), "space") || r.next != nil {
-					t.Fatal("retried failed release")
+					t.Fatal("retried without a pause")
+				}
+				r.retryAt = time.Now()
+				if r.check(t.Context(), space) || r.pause != 2*releaseTick || strings.Count(warnings.String(), "\n") != 1 {
+					t.Fatalf("pause %s, warned %q", r.pause, &warnings)
+				}
+				r.retryAt = time.Now()
+				if !r.check(t.Context(), "space") || r.next.program != program || r.status()["restartFailed"] != nil {
+					t.Fatalf("a check that passes does not replace: %v", r.status())
 				}
 			}
 		})

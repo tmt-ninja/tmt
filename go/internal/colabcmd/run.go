@@ -192,7 +192,7 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, app fs.FS) in
 	}
 	return 0
 }
-func (c *command) execute(args []string) error {
+func (c *command) execute(args []string) (err error) {
 	if args[0] == "block" {
 		plain := withoutJSON(args)
 		if len(plain) > 1 && plain[1] == "types" {
@@ -228,6 +228,18 @@ func (c *command) execute(args []string) error {
 		return err
 	}
 	ctx := signals.Context()
+	if args[0] != "stop" && !options.worker && !options.upgrade {
+		defer func() {
+			// Nobody reads the output of a background serve. A failure in JSON
+			// mode stays the only thing on stderr.
+			if err != nil && c.json {
+				return
+			}
+			if notice := serve.FailedRelease(ctx, c.root); notice != "" {
+				fmt.Fprintln(c.stderr, notice)
+			}
+		}()
+	}
 	switch args[0] {
 	case "serve":
 		return c.serve(ctx, options, h)
