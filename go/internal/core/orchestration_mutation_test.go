@@ -4,6 +4,7 @@ import (
 	"errors"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -129,8 +130,18 @@ func TestOrchPlanConflictsNeverMutateTheSnapshotLikeNative(t *testing.T) {
 		"same priority": func() (OrchSnapshot, error) { return AddOrchPlan(added, other) },
 		"stale remove":  func() (OrchSnapshot, error) { return RemoveOrchPlan(added, orchMutationPlanID, 2) },
 	} {
-		if _, err := change(); err != ErrOrchConflict {
+		_, err := change()
+		if !errors.Is(err, ErrOrchConflict) {
 			t.Fatalf("%s = %v, want conflict", name, err)
+		}
+		// A collision also names the field; a stale revision is the bare conflict.
+		var input *OrchInputError
+		if field, collides := strings.CutPrefix(name, "same "); collides {
+			if !errors.As(err, &input) || input.Field != field || input.Reason != "duplicate" {
+				t.Fatalf("%s = %+v, want the %s field", name, err, field)
+			}
+		} else if err != ErrOrchConflict {
+			t.Fatalf("%s = %+v, want the bare conflict", name, err)
 		}
 	}
 	if !reflect.DeepEqual(added, before) {

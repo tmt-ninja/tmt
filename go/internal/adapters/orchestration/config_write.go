@@ -114,7 +114,7 @@ func (m PlanSet) change(before core.OrchSnapshot, _ uint64) (ConfigMutation, cor
 	}
 	current := selected[0]
 	if m.plan.ID != current.ID {
-		return nil, core.OrchSnapshot{}, core.ErrOrchInput
+		return nil, core.OrchSnapshot{}, core.OrchFieldInvalid("id", "must be the ID of the selected plan")
 	}
 	if m.plan.Revision != current.Revision {
 		return nil, core.OrchSnapshot{}, core.ErrOrchConflict

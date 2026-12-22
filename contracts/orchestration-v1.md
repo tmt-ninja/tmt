@@ -100,7 +100,8 @@ Limits: 128 plans, 256 selected identities, 4,096 timeline transitions, 32 KiB
 candidate UTF-8, 100 journal entries/page, and 30-day query ranges. Inputs and
 Unix millisecond values must be safe integers; overflow/ambiguity is rejected,
 never silently truncated. Human output uses the shared CLI style. Invalid CLI input
-is `ORCH_INPUT_INVALID`; invalid API envelopes/query documents are `API_INPUT_INVALID`. Missing
+is `ORCH_INPUT_INVALID`; invalid API envelopes/query documents are `API_INPUT_INVALID`. A refused
+plan file also [names its field or position](#plan-file-errors). Missing
 or ambiguous plans are `ORCH_PLAN_NOT_FOUND`/`ORCH_PLAN_AMBIGUOUS`, invalid/unavailable
 zones are `ORCH_TIME_ZONE`, and exceeded expansion bounds are `ORCH_LIMIT`.
 CLI not-found exits 3; other failures exit 1. The local API retains version-1
@@ -117,12 +118,54 @@ all competing plans, and `plans` retains their source definitions.
 ## Configuration writes
 
 `plan add` consumes the same bounded full plan document as preview, with
-`revision: 1`. `plan set` replaces the selected plan, requires its current revision
+`revision: 1`. Its CLI file may omit `id`, `revision` or both: Core generates the ID
+and starts at revision 1, and the preview and the write it approves share that ID.
+A separate later run generates another one. The API `plan.add` candidate stays
+complete. `plan set` replaces the selected plan, requires its current revision
 and keeps its UUID; `rm` selects that exact plan. Name/priority collisions refuse,
 never reorder. Focus takes one canonical active identity (offline allowed), a
 positive `ms`/`s`/`m`/`h`/`d` duration of at most 30 days in whole milliseconds, or
 `off`. Bare duration numbers mean seconds. The normalized focus intent has
 explicit start/end instants; approval does not silently extend the captured end.
+
+### Plan file errors
+
+`plan add`, `plan set` and `orch preview` say what they refused in a plan file:
+
+```json
+{
+  "error": {
+    "code": "ORCH_INPUT_INVALID",
+    "message": "Invalid plan: schedule is missing.",
+    "reason": "missing",
+    "field": "schedule",
+    "changed": false
+  }
+}
+```
+
+`field` is a path such as `targets[0].id`, or `--file` when the file itself cannot
+be read. `position` is a one-based `{line,column}` in the text, with columns counted
+in characters. An empty file or invalid JSON has only a position; a duplicate JSON
+name has both. `changed` is always false. Human output prints the same message.
+
+| `reason`       | Meaning                                                               |
+| -------------- | --------------------------------------------------------------------- |
+| `unreadable`   | The file is absent, a symbolic link or not a regular file             |
+| `empty`        | The file has no JSON                                                  |
+| `invalid-json` | The text is not exactly one JSON document                             |
+| `unknown`      | The object has no such field                                          |
+| `missing`      | A required field is absent                                            |
+| `wrong-type`   | The value has another JSON type or does not fit the number type       |
+| `invalid`      | The value breaks a rule, including schedule rules                     |
+| `duplicate`    | A repeated JSON name or member, or a value another plan already holds |
+
+An ID, name or priority another plan holds keeps `ORCH_CONFLICT` (exit 5) on a write
+and adds `field` and `duplicate`. A conflict without `field` means the configuration
+changed: preview again. An oversized file is `ORCH_LIMIT`. The local API keeps its
+code and message alone.
+
+### Consent
 
 Each command prints an effect preview before saving. Interactive use requires
 an explicit affirmative answer. Noninteractive/JSON without `--yes` returns a
