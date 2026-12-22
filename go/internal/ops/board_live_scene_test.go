@@ -862,7 +862,7 @@ func TestActivityRankingsWithoutPanel(t *testing.T) {
 				}
 				after := draw()
 				body := strings.Join(after[3:], "\n")
-				if !strings.Contains(body, "Providers") || !strings.Contains(body, "Agents") || !strings.Contains(body, "1. worker") || !strings.Contains(body, "1. Codex") || slices.Equal(before, after) {
+				if !strings.Contains(body, "Providers") || !strings.Contains(body, "Agents") || !strings.Contains(body, "  1 worker") || !strings.Contains(body, "  1 Codex") || slices.Equal(before, after) {
 					t.Errorf("%s %v click=%t section=%v unchanged=%t: missing leaderboard\n%s", theme.name, size, click, a.orch.section, slices.Equal(before, after), strings.Join(after[:6], "\n"))
 					continue
 				}
@@ -897,18 +897,23 @@ func TestRankingsDirectJumpScrollAndResize(t *testing.T) {
 		return strings.Join(frameText(b), "\n")
 	}
 	clickBoardLabel(t, a, strings.Split(draw(100, 26), "\n"), "Rankings")
-	if got := draw(36, 8); a.flow.open || a.tab != TabActivity || a.rankings == nil || !strings.Contains(got, "1. Codex") {
+	if got := draw(36, 8); a.flow.open || a.tab != TabActivity || a.rankings == nil || !strings.Contains(got, "  1 Codex") {
 		t.Fatal(got)
 	}
 	pressKey(a, tui.KeyEnd, 0)
-	if got := draw(36, 8); a.rankings.Offset() == 0 || !strings.Contains(got, "1. worker") {
+	if got := draw(36, 8); a.rankings.Offset() == 0 || !strings.Contains(got, "  1 worker") {
 		t.Fatal(got)
 	}
+	end := a.rankings.Offset()
 	a.mouse(tui.MouseEvent{Kind: tui.MouseScrollUp, Row: 5, Column: 1})
-	if a.rankings.Offset() != 0 {
-		t.Fatal("wheel did not return to the providers")
+	if a.rankings.Offset() >= end {
+		t.Fatal("wheel did not scroll back")
 	}
-	if got := draw(100, 26); !strings.Contains(got, "1. worker") || !strings.Contains(got, "60s · 1/1 reporting") {
+	pressKey(a, tui.KeyHome, 0)
+	if got := draw(36, 8); !strings.Contains(got, "  1 Codex") {
+		t.Fatal(got)
+	}
+	if got := draw(100, 26); !strings.Contains(got, "  1 worker") || !strings.Contains(got, "60s ▾ · 1/1 reporting") {
 		t.Fatal(got)
 	}
 	a.key(plainKey(tui.CharKey('?')))

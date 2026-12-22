@@ -9,6 +9,8 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
 
+const reminderTwoColumns = 110
+
 type reminderBoard struct {
 	other             otherRules
 	team              reminderTeam
@@ -217,8 +219,16 @@ func (a *boardApp) paintReminders(b *tui.Buffer, body, footer tui.Rect) {
 	if p.problem != "" || p.reading {
 		note = ""
 	}
-	paintSectionRule(b, takeTop(&area, 1), title, tui.StyledLine(note, a.role(clistyle.RoleMuted)), !a.modalOpen(), a.look)
 	ready := p.ready()
+	// A wide board reads the selected rule beside the list.
+	var divider, detail tui.Rect
+	if ready && !p.other.open && p.index() >= 0 && area.Width >= reminderTwoColumns {
+		width := uint16(min(70, int(area.Width)*4/7))
+		divider = tui.NewRect(area.X+width+1, area.Y, 1, satSub16(area.Height, 1))
+		detail = tui.NewRect(area.X+width+3, area.Y, area.Width-width-3, divider.Height)
+		area.Width = width
+	}
+	paintSectionRule(b, takeTop(&area, 1), title, tui.StyledLine(note, a.role(clistyle.RoleMuted)), !a.modalOpen(), a.look)
 	if ready && !p.other.open && len(p.other.rows) > 0 {
 		a.paintOtherEntry(b, takeTop(&area, 1))
 	}
@@ -226,7 +236,13 @@ func (a *boardApp) paintReminders(b *tui.Buffer, body, footer tui.Rect) {
 	if ready && p.other.open {
 		a.paintOtherRules(b, list)
 	} else if ready && p.index() >= 0 {
-		a.paintReminderList(b, list)
+		a.paintReminderList(b, list, detail)
+		for y := divider.Y; y < divider.Bottom(); y++ {
+			b.SetString(divider.X, y, "│", a.role(clistyle.RoleDim))
+		}
+		if !detail.IsEmpty() {
+			area.Width = body.Width
+		}
 	} else {
 		a.paintReminderStatus(b, list)
 	}
@@ -325,11 +341,24 @@ func (a *boardApp) paintReminderButtons(b *tui.Buffer, area tui.Rect, ready bool
 		add("Find", '/')
 	}
 	if !p.other.open && area.Width >= 16 {
-		tui.PaintLeft(b, area, tui.StyledLine("tmt digest rules", a.role(clistyle.RoleMuted)))
+		hint := "Read only · tmt digest rules"
+		if int(area.Width) < clistyle.DisplayWidth(hint) {
+			hint = "tmt digest rules"
+		}
+		tui.PaintLeft(b, area, tui.StyledLine(hint, a.role(clistyle.RoleMuted)))
 	}
 }
 
-func (a *boardApp) paintReminderList(b *tui.Buffer, area tui.Rect) {
+func enabledMark(on bool) (string, clistyle.Role) {
+	if on {
+		return "✓", clistyle.RoleWorking
+	}
+	return "○", clistyle.RoleDim
+}
+
+// paintReminderList paints the rules into area and the selected rule into
+// detail. An empty detail stacks it below the list.
+func (a *boardApp) paintReminderList(b *tui.Buffer, area, detail tui.Rect) {
 	p := a.reminders
 	selected := p.index()
 	// A negative index denotes a scope heading. Keep the selected row visible
@@ -349,6 +378,9 @@ func (a *boardApp) paintReminderList(b *tui.Buffer, area tui.Rect) {
 	// between a short list and its detail.
 	height := int(area.Height)
 	listHeight := min(len(rows)+1, max(2, height-min(10, height/2)))
+	if !detail.IsEmpty() {
+		listHeight = min(len(rows)+1, height)
+	}
 	showHeader := height >= 10 || len(rows) >= listHeight
 	if !showHeader {
 		listHeight--
@@ -365,10 +397,10 @@ func (a *boardApp) paintReminderList(b *tui.Buffer, area tui.Rect) {
 	numbered := func(i int) bool {
 		return clistyle.DisplayWidth(p.rules[i].title())+3 > nameWidth || p.duplicateTitle(i)
 	}
-	line := func(row tui.Rect, id, state, when string, active bool, role clistyle.Role) {
+	line := func(row tui.Rect, id, state, when string, active bool, role, stateRole clistyle.Role) {
 		name := takeLeft(&row, uint16(nameWidth))
 		tui.PaintLeft(b, name, tui.StyledLine(fit(id, nameWidth), a.role(role)))
-		tui.PaintLeft(b, takeLeft(&row, 8), tui.StyledLine(state, a.role(role)))
+		tui.PaintLeft(b, takeLeft(&row, 8), tui.StyledLine(state, a.role(stateRole)))
 		tui.PaintLeft(b, row, tui.StyledLine(fit(when, int(row.Width)), a.role(clistyle.RoleMuted)))
 		if active {
 			b.SetStyle(tui.NewRect(name.X, name.Y, tree.Width, name.Height), a.look.selection())
@@ -379,7 +411,7 @@ func (a *boardApp) paintReminderList(b *tui.Buffer, area tui.Rect) {
 		if len(rows) >= int(tree.Height) {
 			name += "  " + itoa(selected+1) + "/" + itoa(len(p.rules))
 		}
-		line(takeTop(&tree, 1), name, "STATE", "TRIGGER", false, clistyle.RoleMuted)
+		line(takeTop(&tree, 1), name, "STATE", "TRIGGER", false, clistyle.RoleMuted, clistyle.RoleMuted)
 	}
 	if tree.Height > 0 {
 		start := max(0, cursor-int(tree.Height)+1)
@@ -410,11 +442,19 @@ func (a *boardApp) paintReminderList(b *tui.Buffer, area tui.Rect) {
 			if numbered(index) {
 				title = itoa(index+1) + ". " + title
 			}
-			line(row, marker+title, r.state(), r.when(), index == selected, clistyle.RoleText)
+			role := clistyle.RoleText
+			if !r.enabled {
+				role = clistyle.RoleMuted
+			}
+			mark, stateRole := enabledMark(r.enabled)
+			line(row, marker+title, mark+" "+r.state(), r.when(), index == selected, role, stateRole)
 			p.hits = append(p.hits, reminderHit{row, 0, r.id})
 		}
 	}
-	a.paintReminderDetail(b, area, p.rules[selected], numbered(selected))
+	if detail.IsEmpty() {
+		detail = area
+	}
+	a.paintReminderDetail(b, detail, p.rules[selected], numbered(selected))
 }
 
 // Wrap each paragraph separately so pasted line breaks and blank lines
@@ -458,12 +498,15 @@ func (a *boardApp) paintReminderDetail(b *tui.Buffer, area tui.Rect, r reminderR
 	if clistyle.DisplayWidth(recipient)+3 > int(header.Width) {
 		field("Send to", recipient)
 	}
-	if r.compact {
-		field("Trigger", "After compaction · Claude and Codex")
-	} else {
-		field("Cron", r.cron+"  ·  "+r.zone)
-	}
 	field("Message", r.prompt)
+	switch schedule := r.schedule(); {
+	case r.compact:
+		field("When", "After compaction · Claude and Codex")
+	case schedule != r.cron:
+		field("When", r.when()+"  ·  cron "+r.cron)
+	default:
+		field("When", r.when())
+	}
 	actor := p.team.label(r.actor)
 	if a.view != nil && a.view.meID != nil && r.actor == *a.view.meID {
 		actor = "You"

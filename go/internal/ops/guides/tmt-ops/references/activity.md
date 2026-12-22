@@ -135,8 +135,11 @@ ordinary deliveries; owner and urgent messages can still interrupt.
 ## Rankings
 
 Open **Activity** and click **Rankings**, or press `4` from the live board.
-The list works even when the usage panel is hidden. Scroll with the arrows,
-Page Up and Page Down or the wheel. Esc returns to Activity.
+The list works even when the usage panel is hidden. Each row shows a bar
+relative to first place, tokens, team share and, when there is room, a trend.
+Boards at least 110 columns wide put providers and agents side by side. `~`
+marks a lower bound. Press `W` or click the window to change it. Scroll with the
+arrows, Page Up and Page Down or the wheel. Esc returns to Activity.
 
 `tmt ops squad rankings [--json]` reads the same provider and agent rankings
 for the saved board window. Coverage counts reporting agents across the board.
@@ -150,7 +153,8 @@ includes only agents with observed consumption.
 ## Reminders
 
 Open **Activity** and click **Reminders**, press `5` or use **Go to**.
-The board is read-only. Manage rules with
+`✓ On` and `○ Off` show each rule’s state. Boards at least 110 columns wide
+show the selected rule beside the list. The board is read-only. Manage rules with
 `tmt digest rules list|show|set|delete --team <team>`. See each command’s
 `--help` for its arguments.
 
