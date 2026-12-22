@@ -87,6 +87,22 @@ func NewPlanAdd(plan core.OrchPlan) (PlanAdd, error) {
 func (m PlanAdd) valid() bool { return m.Kind == "plan.add" }
 
 func (m PlanAdd) change(before core.OrchSnapshot, _ uint64) (ConfigMutation, core.OrchSnapshot, error) {
+	for _, plan := range before.Plans {
+		var field string
+		switch {
+		case plan.ID == m.plan.ID:
+			field = "id"
+		case plan.Name == m.plan.Name:
+			field = "name"
+		case plan.Priority == m.plan.Priority:
+			field = "priority"
+		default:
+			continue
+		}
+		conflict := *core.ErrOrchConflict
+		conflict.Field, conflict.Reason = field, "duplicate"
+		return nil, core.OrchSnapshot{}, &conflict
+	}
 	after, err := core.AddOrchPlan(before, m.plan)
 	return m, after, err
 }

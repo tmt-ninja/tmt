@@ -8,6 +8,7 @@ type RequestFailure struct {
 	Message         string
 	Status          int
 	Reason          string
+	Field           string // Plan input member named by a refusal.
 	Stage           string
 	Suggestion      string
 	CurrentRevision *uint64                          // Set by the attention writer on a revision conflict.

@@ -91,7 +91,11 @@ func readFailure(err error) *core.RequestFailure {
 	if errors.As(err, &failure) {
 		return failure
 	}
+	var input *core.OrchInputError
 	switch {
+	case errors.As(err, &input):
+		return &core.RequestFailure{Code: "ORCH_INPUT_INVALID", Message: "Invalid orchestration input or calendar selection.", Status: 1,
+			Field: input.Field, Reason: input.Reason}
 	case errors.Is(err, core.ErrOrchInput):
 		return &core.RequestFailure{Code: "ORCH_INPUT_INVALID", Message: "Invalid orchestration input or calendar selection.", Status: 1}
 	case errors.Is(err, core.ErrOrchLimit):

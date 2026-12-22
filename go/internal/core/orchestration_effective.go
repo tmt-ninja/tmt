@@ -49,6 +49,16 @@ type OrchTimelineInterval struct {
 	PlanIDs []string `json:"planIds"`
 }
 
+// OrchInputError names the plan input member that was refused and why. It is
+// an ErrOrchInput.
+type OrchInputError struct{ Field, Reason string }
+
+func (e *OrchInputError) Error() string {
+	return ErrOrchInput.Error() + ": " + e.Field + ": " + e.Reason
+}
+
+func (e *OrchInputError) Unwrap() error { return ErrOrchInput }
+
 // NormalizeOrchSchedule turns daily into weekly and aligns weekly anchors to
 // their Monday, matching the canonical plan document.
 func NormalizeOrchSchedule(schedule OrchPlanSchedule) (OrchPlanSchedule, error) {
@@ -56,8 +66,11 @@ func NormalizeOrchSchedule(schedule OrchPlanSchedule) (OrchPlanSchedule, error) 
 	case "always":
 		return OrchPlanSchedule{Kind: "always"}, nil
 	case "once":
-		if schedule.StartMs == 0 || schedule.StartMs >= schedule.EndMs || !ValidJSSafeInteger(schedule.EndMs) {
-			return OrchPlanSchedule{}, ErrOrchInput
+		if schedule.StartMs == 0 {
+			return OrchPlanSchedule{}, &OrchInputError{Field: "startMs", Reason: "must be a positive instant"}
+		}
+		if schedule.StartMs >= schedule.EndMs || !ValidJSSafeInteger(schedule.EndMs) {
+			return OrchPlanSchedule{}, &OrchInputError{Field: "endMs", Reason: "must be a safe instant after startMs"}
 		}
 		return OrchPlanSchedule{Kind: "once", StartMs: schedule.StartMs, EndMs: schedule.EndMs}, nil
 	case "daily":
@@ -68,23 +81,33 @@ func NormalizeOrchSchedule(schedule OrchPlanSchedule) (OrchPlanSchedule, error) 
 	case "weekly":
 		day, err := time.Parse(time.DateOnly, schedule.AnchorDate)
 		if err != nil || day.Format(time.DateOnly) != schedule.AnchorDate {
-			return OrchPlanSchedule{}, ErrOrchInput
+			return OrchPlanSchedule{}, &OrchInputError{Field: "anchorDate", Reason: "must be a YYYY-MM-DD date"}
 		}
 		schedule.AnchorDate = day.AddDate(0, 0, -((int(day.Weekday()) + 6) % 7)).Format(time.DateOnly)
 	default:
-		return OrchPlanSchedule{}, ErrOrchInput
+		return OrchPlanSchedule{}, &OrchInputError{Field: "kind", Reason: "must be always, once, daily or weekly"}
 	}
 	start, startOK := orchClockMinute(schedule.Start)
 	end, endOK := orchClockMinute(schedule.End)
-	if (schedule.IntervalWeeks != 1 && schedule.IntervalWeeks != 2) ||
-		len(schedule.Weekdays) == 0 || len(schedule.Weekdays) > 7 || !startOK || !endOK ||
-		(!schedule.AllDay && start == end) {
-		return OrchPlanSchedule{}, ErrOrchInput
+	if schedule.IntervalWeeks != 1 && schedule.IntervalWeeks != 2 {
+		return OrchPlanSchedule{}, &OrchInputError{Field: "intervalWeeks", Reason: "must be 1 or 2"}
+	}
+	if len(schedule.Weekdays) == 0 || len(schedule.Weekdays) > 7 {
+		return OrchPlanSchedule{}, &OrchInputError{Field: "weekdays", Reason: "must list 1 to 7 days"}
+	}
+	if !startOK {
+		return OrchPlanSchedule{}, &OrchInputError{Field: "start", Reason: "must be an HH:MM time"}
+	}
+	if !endOK {
+		return OrchPlanSchedule{}, &OrchInputError{Field: "end", Reason: "must be an HH:MM time"}
+	}
+	if !schedule.AllDay && start == end {
+		return OrchPlanSchedule{}, &OrchInputError{Field: "end", Reason: "must differ from start unless allDay is true"}
 	}
 	var days [8]bool
 	for _, weekday := range schedule.Weekdays {
 		if weekday < 1 || weekday > 7 || days[weekday] {
-			return OrchPlanSchedule{}, ErrOrchInput
+			return OrchPlanSchedule{}, &OrchInputError{Field: "weekdays", Reason: "must list distinct days from 1 (Monday) to 7"}
 		}
 		days[weekday] = true
 	}

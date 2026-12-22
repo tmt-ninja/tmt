@@ -116,8 +116,20 @@ all competing plans, and `plans` retains their source definitions.
 
 ## Configuration writes
 
-`plan add` consumes the same bounded full plan document as preview, with
-`revision: 1`. `plan set` replaces the selected plan, requires its current revision
+`plan add` consumes the same bounded full plan document as preview, except that
+`id` and `revision` may be omitted: Core then generates the ID once for that
+invocation, used by both its preview and its approved write, and starts at
+revision 1. A given `revision` must be 1. The API and `orch preview` still take a
+complete document.
+
+A refused plan document from `plan add`, `plan set` or `orch preview` keeps
+`ORCH_INPUT_INVALID` and adds `error.field`, `error.reason` and
+`error.changed:false`; the message ends with `field: reason`. `field` is a member
+path such as `schedule.start` or `targets[0].id`, or `file` when the file cannot be
+read, is empty or is not a JSON object; a syntax error's reason names the line and
+column. A `plan add` whose `id`, `name` or `priority` is already stored stays
+`ORCH_CONFLICT` with that `field`, reason `duplicate` and `changed:false`.
+`plan set` replaces the selected plan, requires its current revision
 and keeps its UUID; `rm` selects that exact plan. Name/priority collisions refuse,
 never reorder. Focus takes one canonical active identity (offline allowed), a
 positive `ms`/`s`/`m`/`h`/`d` duration of at most 30 days in whole milliseconds, or

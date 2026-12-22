@@ -55,6 +55,8 @@ type Failure struct {
 	Message         string
 	Status          int
 	Reason          string
+	Field           string
+	Changed         *bool // Set false when a refusal states nothing was saved.
 	Stage           string
 	Suggestion      string
 	Request         *RequestFailure
@@ -99,6 +101,8 @@ type errorFields struct {
 	Code       string             `json:"code"`
 	Message    string             `json:"message"`
 	Reason     string             `json:"reason,omitempty"`
+	Field      string             `json:"field,omitempty"`
+	Changed    *bool              `json:"changed,omitempty"`
 	Fix        string             `json:"fix,omitempty"`
 	Current    map[string]*string `json:"current,omitempty"`
 	Suggestion string             `json:"suggestion,omitempty"`
@@ -125,7 +129,7 @@ func (f *Failure) JSON() any {
 	}
 	return failureDocument{
 		Error: errorFields{
-			Code: f.Code, Message: f.Message, Reason: f.Reason,
+			Code: f.Code, Message: f.Message, Reason: f.Reason, Field: f.Field, Changed: f.Changed,
 			Stage: f.Stage, Suggestion: f.Suggestion, Current: f.MetadataCurrent,
 		},
 		RequestFailure: f.Request,
