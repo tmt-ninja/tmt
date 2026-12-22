@@ -447,6 +447,85 @@ it('draws open branches at any depth and filters a branch once it is long (#7522
   }
 });
 
+it('gives Cmd/Ctrl-click on a row to its host, at any depth, and leaves the menu open (#7522)', () => {
+  const root = document.createElement('div');
+  root.innerHTML = '<div class="tmt-ui-shell-content"><div class="tmt-ui-shell-bar"></div></div>';
+  document.body.append(root);
+  const rail = {
+    main: [
+      { id: 'colab', label: 'Colab', icon: 'file-text' as const, href: '/colab', current: true },
+    ],
+    bottom: [],
+  };
+  const all = ['teams', 'tmt-core', 'tmt-core-pm', 'tmt-gui'];
+  const opened: string[] = [];
+  /** The deep menu, whose rows but the top one open tabs under `view`'s name. */
+  const menu = (view: string): ShellMenu => {
+    const tabs = (item: ShellMenuItem): ShellMenuItem => ({
+      ...item,
+      ...(item.id === 'teams' ? {} : { openInTab: () => opened.push(`${view}:${item.id}`) }),
+      ...(item.id === 'gui-6' ? { disabled: true } : {}),
+      ...(item.children ? { children: item.children.map(tabs) } : {}),
+    });
+    const base = deepMenu('pm-1', all);
+    return {
+      ...base,
+      groups: [{ items: base.groups[0]!.items.map(tabs) }],
+      settings: tabs({ id: 'settings', label: 'Settings', href: '/s', current: false }),
+    };
+  };
+  const select = vi.fn(() => true);
+  const shell = mountShell(root, { rail, menu: menu('first') }, select);
+  // What the shell leaves alone reaches here unprevented; jsdom has no browser tab to open.
+  let native = false;
+  const watch = (event: MouseEvent) => {
+    native = !event.defaultPrevented;
+    event.preventDefault();
+  };
+  document.addEventListener('click', watch);
+  const click = (id: string, init: MouseEventInit) => {
+    root
+      .querySelector(`a[data-id="${id}"]`)!
+      .dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ...init }));
+    return native ? 'browser' : 'shell';
+  };
+  const open = root.querySelector<HTMLElement>('.tmt-ui-shell-open')!;
+  try {
+    open.click();
+    expect(open.getAttribute('aria-expanded')).toBe('true');
+    expect(click('pm-1', { metaKey: true })).toBe('shell');
+    expect(click('tmt-gui', { ctrlKey: true })).toBe('shell');
+    expect(click('settings', { metaKey: true })).toBe('shell');
+    expect(opened).toEqual(['first:pm-1', 'first:tmt-gui', 'first:settings']);
+    // The person stays where they are, with the menu still open for the next one.
+    expect(open.getAttribute('aria-expanded')).toBe('true');
+
+    // An update keeps the drawn row; its click runs the new command.
+    const row = root.querySelector('a[data-id="gui-4"]');
+    shell.update({ rail, menu: menu('second') });
+    expect(root.querySelector('a[data-id="gui-4"]')).toBe(row);
+    click('gui-4', { metaKey: true });
+    expect(opened.splice(0).at(-1)).toBe('second:gui-4');
+
+    // A row without the command, a module and the other modifiers stay the browser's.
+    expect(click('teams', { metaKey: true })).toBe('browser');
+    expect(click('colab', { metaKey: true })).toBe('browser');
+    expect(click('gui-4', { metaKey: true, shiftKey: true })).toBe('browser');
+    expect(click('gui-4', { altKey: true })).toBe('browser');
+    expect(click('gui-4', { button: 1 })).toBe('browser');
+    // A disabled row does nothing.
+    expect(click('gui-6', { metaKey: true })).toBe('shell');
+    expect(opened).toEqual([]);
+    expect(select).not.toHaveBeenCalled();
+    click('gui-4', {});
+    expect(select).toHaveBeenCalledOnce();
+  } finally {
+    document.removeEventListener('click', watch);
+    shell.dispose();
+    root.remove();
+  }
+});
+
 it('draws a remembered menu geometry only when every part of it is well formed (#6750, #6757)', () => {
   const row = (height: number, depth = 0) => ({ height, depth });
   const shape = {
