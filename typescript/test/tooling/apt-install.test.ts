@@ -6,6 +6,7 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { writeExecutable } from '../support/executable-fixture.mjs';
@@ -204,6 +205,7 @@ function run(
     firstFailStatus?: string;
     awkFailure?: string;
     missingSources?: boolean;
+    linkedSources?: boolean;
     dpkgKills?: string;
     capture?: boolean;
   } = {}
@@ -215,7 +217,9 @@ function run(
   mkdirSync(scratch);
   const originalSources = (input.sources ?? sourcesFor)(list);
   const originalMirrors = input.mirrors === undefined ? mirrors : input.mirrors;
-  if (!input.missingSources) writeFileSync(sources, originalSources);
+  const sourceFile = input.linkedSources ? path.join(dir, 'linked.sources') : sources;
+  if (input.linkedSources) symlinkSync(sourceFile, sources);
+  if (!input.missingSources) writeFileSync(sourceFile, originalSources);
   if (originalMirrors !== null) writeFileSync(list, originalMirrors);
   const result = spawnSync('/bin/bash', ['-e', '-o', 'pipefail', '-c', script], {
     env: {
@@ -260,6 +264,7 @@ function run(
     beforeInstall,
     beforeUpdate,
     list,
+    sourcesPath: sources,
     originalMirrors,
     originalSources,
     capture: path.join(dir, 'captured'),
@@ -452,6 +457,53 @@ describe('apt-install composite action', () => {
     expect(action).toContain('        APT_SOURCES: /etc/apt/sources.list.d/ubuntu.sources\n');
     expect(action).toContain('        APT_MIRRORS: /etc/apt/apt-mirrors.txt\n');
     expect(action.split('runs:')[0]).not.toMatch(/APT_SOURCES|APT_MIRRORS/);
+  });
+
+  it.each([
+    ['an empty file', 'is empty', { sources: (): string => '' }],
+    [
+      'a comment-only file',
+      'has only comments or blank lines',
+      { sources: (): string => '# See /etc/apt/sources.list.d/\n\n  \n#Types: deb' },
+    ],
+    ['a symlink to an empty file', 'is empty', { sources: (): string => '', linkedSources: true }],
+    ['a dangling symlink', 'is a dangling symlink', { missingSources: true, linkedSources: true }],
+  ] as const)('fails before any apt call for %s', (_, state, input) => {
+    const { result, lines, mirrorBytes, sourcesPath } = run('', '0', input);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toBe(
+      `apt-install: no Ubuntu package sources: ${sourcesPath} ${state}.\n`
+    );
+    expect(lines('apt')).toEqual([]);
+    expect(lines('timeouts')).toEqual([]);
+    expect(lines('sleeps')).toEqual([]);
+    expect(mirrorBytes()).toBe(mirrors);
+  });
+
+  it.each([
+    ['a healthy file', {}],
+    [
+      'an unknown layout',
+      { sources: (): string => '# custom\nTypes: deb\nURIs: https://mirror.example/ubuntu\n' },
+    ],
+    [
+      'a one-line entry without a final newline',
+      { sources: (): string => 'deb https://a.example x main' },
+    ],
+    ['a symlink to a healthy file', { linkedSources: true }],
+    ['an absent file', { missingSources: true }],
+  ] as const)('runs the same commands for %s', (_, input) => {
+    const { result, lines } = run('', '0', input);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stderr).toBe('');
+    expect(lines('apt')).toEqual([update, download, unpack]);
+  });
+
+  it('reports a failing package download as apt does, not as a source problem', () => {
+    const { result, lines } = run('download', '99', { failStatus: '100' });
+    expect(result.status).toBe(100);
+    expect(lines('download')).toHaveLength(3);
+    expect(result.stderr).not.toContain('package sources');
   });
 
   it('captures only downloaded archives and uses the same archive directory for unpack', () => {

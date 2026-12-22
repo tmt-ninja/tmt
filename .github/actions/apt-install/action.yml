@@ -5,7 +5,8 @@ description: >-
   packages first and unpacks them in a separate, longer bound, so a network
   timeout never interrupts dpkg. It first drops the runner image's unused Google
   Chrome (dl.google.com) and Microsoft (packages.microsoft.com) apt sources so
-  their index failures do not block Ubuntu packages. Does nothing on other operating systems.
+  their index failures do not block Ubuntu packages. Fails before any apt call when
+  ubuntu.sources has no entries. Does nothing on other operating systems.
 inputs:
   packages:
     description: Space-separated package names.
@@ -35,6 +36,22 @@ runs:
         if [ -f "$APT_SOURCES" ] && [ ! -L "$APT_SOURCES" ] && [ -r "$APT_SOURCES" ]; then
           printf 'apt-install: initial ubuntu.sources:\n'
           cat "$APT_SOURCES" || true
+        fi
+        # A sources file without entries leaves apt with no package lists, which
+        # it reports as a missing package. Fail here; an absent file is not checked.
+        state=
+        if [ -L "$APT_SOURCES" ] && [ ! -e "$APT_SOURCES" ]; then
+          state="is a dangling symlink"
+        elif [ -f "$APT_SOURCES" ] && [ -r "$APT_SOURCES" ]; then
+          state="has only comments or blank lines"
+          [ -s "$APT_SOURCES" ] || state="is empty"
+          while IFS= read -r line || [ -n "$line" ]; do
+            [[ "$line" =~ ^[[:space:]]*(#|$) ]] || { state=; break; }
+          done < "$APT_SOURCES"
+        fi
+        if [ -n "$state" ]; then
+          printf 'apt-install: no Ubuntu package sources: %s %s.\n' "$APT_SOURCES" "$state" >&2
+          exit 1
         fi
         retry="$GITHUB_WORKSPACE/scripts/retry-command.sh"
         # The network steps (update, download) have short bounds and retry; a kill
