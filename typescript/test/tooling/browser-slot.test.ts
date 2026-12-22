@@ -103,6 +103,8 @@ beforeEach(() => {
     TMT_HOST_HEALTH: path.join(root, 'gate'),
     TMT_BROWSER_SLOT_DIR: path.join(root, 'state'),
     TMT_BROWSER_SLOT_PS: path.join(root, 'ps'),
+    TMT_BROWSER_SLOT_GATE_WAIT: '0',
+    TMT_BROWSER_SLOT_POLL: '0',
   };
 });
 
@@ -224,6 +226,15 @@ describe('browser slot', () => {
     expect(existsSync(path.join(root, 'order'))).toBe(false);
   });
 
+  it('keeps its place and asks the gate again while the host is busy', async () => {
+    env.TMT_BROWSER_SLOT_GATE_WAIT = '600';
+    executable('gate', `[ -f "${root}/asked" ] && exit 0\n: >"${root}/asked"\necho WAIT; exit 1`);
+    const run = held('a');
+    await run.saw('started');
+    expect(run.out()).toContain('host busy, keeping the place: WAIT');
+    expect(await finish(run)).toBe(0);
+  });
+
   it('refuses while another browser runs, and names it', async () => {
     executable(
       'ps',
@@ -236,9 +247,9 @@ describe('browser slot', () => {
   });
 
   it('needs the lead OK for a long run and for a repeat of a failed one', async () => {
-    const long = slot('a', ['true'], ['--minutes', '16']);
+    const long = slot('a', ['true'], ['--minutes', '7']);
     expect(await long.exit).toBe(2);
-    expect(await slot('a', ['true'], ['--minutes', '16', '--lead-ok', 'talk']).exit).toBe(0);
+    expect(await slot('a', ['true'], ['--minutes', '7', '--lead-ok', 'talk']).exit).toBe(0);
     expect(await slot('a', ['false']).exit).toBe(1);
     const repeat = slot('a', ['false']);
     expect(await repeat.exit).toBe(2);
