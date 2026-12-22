@@ -156,6 +156,39 @@ test('a pasted address restores the tabs and drops a malformed set', async ({ pa
 });
 
 for (const theme of ['light', 'dark'] as const)
+  test(`nine tabs cut long titles and keep the rest behind one list (${theme})`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.emulateMedia({ colorScheme: theme });
+    const long = id(5);
+    await mount(page, at(gui, ['-', long, ...[2, 3, 4, 6, 7, 8, 9].map(id)].join(',')));
+    await expect(body(page, 'GUI squad board')).toBeVisible();
+    // A long title ends in an ellipsis inside a tab of the same width as the others.
+    const cut = tab(page, 'Go rewrite');
+    const widths = await tabs(page).evaluateAll((all) =>
+      all.map((one) => one.getBoundingClientRect().width),
+    );
+    expect(new Set(widths).size).toBe(1);
+    const title = cut.locator('.tmt-ui-document-tab-title');
+    await expect(title).toHaveCSS('text-overflow', 'ellipsis');
+    expect(await title.evaluate((one) => one.scrollWidth > one.clientWidth)).toBe(true);
+    const hidden = 9 - widths.length;
+    expect(hidden).toBeGreaterThan(0);
+    const more = page.getByRole('button', { name: new RegExp(`^${hidden} more tab`) });
+    await expect(more).toBeInViewport({ ratio: 1 });
+    await more.click();
+    const list = page.getByRole('list', { name: new RegExp(`^${hidden} more tab`) });
+    await expect(list).toBeInViewport({ ratio: 1 });
+    await expect(list.getByRole('button', { name: /^Close (?!others)/ })).toHaveCount(hidden);
+    await reviewScreenshot(page, `7522-tabs-1440-more-${theme}.png`);
+    // A page chosen there shows, and its tab joins the strip.
+    await list.getByRole('button', { name: /^Install checks/ }).click();
+    await expect(body(page, 'Install checks')).toBeVisible();
+    await expect(tab(page, 'Install checks')).toHaveAttribute('aria-selected', 'true');
+  });
+
+for (const theme of ['light', 'dark'] as const)
   test(`a phone shows one count button and its list (${theme})`, async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.emulateMedia({ colorScheme: theme });
