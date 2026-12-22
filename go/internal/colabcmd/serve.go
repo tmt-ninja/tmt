@@ -90,6 +90,9 @@ func (c *command) serve(ctx context.Context, o serveOptions, h *extserve.Handoff
 		failure := extserve.NewStartupError("COLAB_START_FAILED", err.Error())
 		if errors.Is(err, colabstore.ErrAlreadyServing) {
 			failure.Code = "COLAB_ALREADY_SERVING"
+			if stale := serve.StaleServe(ctx, c.root); stale != "" {
+				failure.Message += " " + stale
+			}
 		}
 		if c.stop.Load() {
 			failure = &handshake.Cancelled
@@ -126,6 +129,11 @@ func (c *command) serve(ctx context.Context, o serveOptions, h *extserve.Handoff
 			return err
 		}
 		return c.print(object{"state": "prepared", "version": Version, "spaceId": key.SpaceID(), "schema": colabstore.SchemaVersion})
+	}
+	// The command link follows the next install. This serve keeps running its own
+	// release, also for the decoder, when that one cannot take over.
+	if c.exe, err = filepath.EvalSymlinks(c.exe); err != nil {
+		return fail(err, true)
 	}
 	server, err = serve.BindWithLock(ctx, c.root, c.exe, app, o.inherit)
 	if err != nil {

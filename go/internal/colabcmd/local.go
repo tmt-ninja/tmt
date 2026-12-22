@@ -109,7 +109,13 @@ func (c *command) local(ctx context.Context, args []string) error {
 			if err != nil {
 				return err
 			}
-			spaces = append(spaces, object{"spaceId": key.SpaceID(), "backend": "local", "running": running})
+			space := object{"spaceId": key.SpaceID(), "backend": "local", "running": running}
+			if running {
+				if stale := serve.StaleServe(ctx, c.root); stale != "" {
+					space["warning"] = stale
+				}
+			}
+			spaces = append(spaces, space)
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return err
 		}

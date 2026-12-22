@@ -160,12 +160,18 @@ func (c *command) open(ctx context.Context, args []string) error {
 			next = append(next, "tmt remote pair")
 		}
 	}
+	var stale string
 	if !running {
 		next = append(next, "tmt colab serve")
+	} else if stale = serve.StaleServe(ctx, c.root); stale != "" {
+		facts["warning"] = stale
 	}
 	facts["running"], facts["path"], facts["next"] = running, path, next
 	if c.json {
 		return c.print(facts)
+	}
+	if stale != "" {
+		fmt.Fprintln(c.stderr, stale)
 	}
 	if running && launch && door.Origin != "" && block == "" {
 		var warning string

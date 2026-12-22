@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func installRelease(t *testing.T, dir, version, action string) string {
@@ -105,6 +106,21 @@ ln -s releases/running current`
 			if tc.name == "wrong-space" {
 				if r.check(t.Context(), "space") || r.next != nil {
 					t.Fatal("retried failed release")
+				}
+				// Each later failure doubles the wait, up to its limit.
+				for _, want := range []time.Duration{2 * firstRetry, 4 * firstRetry} {
+					r.retry = time.Now()
+					if r.check(t.Context(), space) || r.wait != want || time.Until(r.retry) <= want/2 {
+						t.Fatalf("wait %v until %v, want %v", r.wait, r.retry, want)
+					}
+				}
+				r.wait, r.retry = lastRetry, time.Now()
+				if r.check(t.Context(), space) || r.wait != lastRetry {
+					t.Fatalf("wait %v", r.wait)
+				}
+				r.retry = time.Now()
+				if !r.check(t.Context(), "space") || r.next == nil {
+					t.Fatalf("a passed check did not replace: %v", r.status())
 				}
 			}
 		})

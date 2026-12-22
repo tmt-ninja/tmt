@@ -23,6 +23,7 @@ type object = map[string]any
 
 const local = "/.tmt/colab/local/"
 const StopPath = local + "stop"
+const releasePath = local + "serve-release"
 const ListPath = local + "page-list"
 const ManagementPath = "/.tmt/colab/management"
 const protocol = "colab-sync-v2"
@@ -265,6 +266,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			f.Flush()
 		}
 		s.Stop()
+		return
+	}
+	if name == releasePath {
+		respond(w, 200, s.releaseInfo.status())
 		return
 	}
 	if r.Method == "POST" {

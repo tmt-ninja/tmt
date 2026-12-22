@@ -5976,8 +5976,16 @@ must remain under the same `releases` directory, with an owned regular executabl
 its receipt SHA-256 (bounded to 512 MiB and ten seconds). The selected executable's hidden,
 read-only `serve --upgrade-check --json --no-open` confirms its bundled app, existing root
 keys and supported store before any cutoff. It does not migrate, open a door or pair a device.
-A failed check leaves the old service live and prints one warning naming both versions and
-`Run tmt colab stop, then tmt colab serve --background.` The same session-admitted
+A failed check leaves the old service live, on its own release's executable, and prints one
+warning naming both versions and
+`Run tmt colab stop, then tmt colab serve --background.` No failure is final: the check needs
+Core, the store and a new process, which can be briefly unavailable during an upgrade. The same
+selection is checked again after five seconds, then after twice the last wait, up to five minutes
+(#8716); another selection is checked at once. A background serve has no terminal, so while the
+last check of the selection failed the CLI says the same warning: `tmt colab open` on stderr, or
+as `warning` with `--json`; `tmt colab spaces` as `warning` on the space; and a refused second
+`serve` in its `COLAB_ALREADY_SERVING` message. They ask the serve over its owner-only socket.
+The session-admitted
 `GET /api/serve-release` returns `{running, installed, restartFailed:true}` for that failed
 selection; otherwise the existing `{running, installed}` or `{running}` shapes apply.
 Versions are at most 64 characters of `[0-9A-Za-z.+-]`; malformed selections and development
@@ -6335,7 +6343,8 @@ browser handoff it only prints the link under an agent (nonempty `TMT_AGENT`) un
 before opening. Archived pages print their link and open read-only in the paired local browser. An unavailable
 service prints the current link/path and next step. Opener failure warns once and
 retains the link. JSON adds `spaceId`, full `pageId` (null for home), `running` and
-`opened: false` to the existing path/link/shortLink/paired/next facts; a stopped Colab
+`opened: false` to the existing path/link/shortLink/paired/next facts, and `warning` when the
+serve could not move to the installed release; a stopped Colab
 adds `tmt colab serve` to `next`. Browser navigation still undergoes existing admission.
 
 With `PAGE --block ID`, `open` validates the exact block ID against the selected page's
