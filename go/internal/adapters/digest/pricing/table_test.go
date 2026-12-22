@@ -2,8 +2,11 @@ package pricing
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestBuiltInPricesUseTheCanonicalAsset(t *testing.T) {
@@ -48,5 +51,69 @@ func TestListPricesCoverCurrentAstraAndNeonModels(t *testing.T) {
 	}
 	if _, reason := BuiltIn().Quote("gpt-6.4-astra", 7, tokens); reason != NoPrice {
 		t.Errorf("an unlisted version borrowed a price: %q", reason)
+	}
+}
+
+func TestQuoteReturnsMatchedRowAcrossEffectiveDates(t *testing.T) {
+	before := uint64(time.Date(2026, 11, 30, 23, 59, 59, 0, time.UTC).UnixMilli())
+	on := uint64(time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC).UnixMilli())
+	writes := uint64(0)
+	tokens := Tokens{Input: 1_000_000, Write: &writes, Output: 1_000_000}
+
+	early, reason := BuiltIn().Quote("gemini-4-argon", before, tokens)
+	if reason != "" || early.USDMicros != 12_000_000 || early.Row == nil {
+		t.Fatalf("before effectiveFrom: quote=%+v reason=%q", early, reason)
+	}
+	if early.Row.Model != "gemini-4-argon" || early.Row.EffectiveFrom != nil ||
+		early.Row.Source != "https://ai.google.dev/gemini-api/docs/pricing" || early.Row.AsOf != "2026-11-27" {
+		t.Fatalf("before effectiveFrom row = %+v", early.Row)
+	}
+
+	later, reason := BuiltIn().Quote("gemini-4-argon", on, tokens)
+	if reason != "" || later.USDMicros != 24_000_000 || later.Row == nil {
+		t.Fatalf("on effectiveFrom: quote=%+v reason=%q", later, reason)
+	}
+	if later.Row.Model != "gemini-4-argon" || later.Row.EffectiveFrom == nil || *later.Row.EffectiveFrom != "2026-12-01" ||
+		later.Row.Source != "https://ai.google.dev/gemini-api/docs/pricing" || later.Row.AsOf != "2026-11-27" {
+		t.Fatalf("on effectiveFrom row = %+v", later.Row)
+	}
+
+	raw, err := json.Marshal(later)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), `"source"`) || strings.Contains(string(raw), `"asOf"`) || strings.Contains(string(raw), `"Row"`) {
+		t.Fatalf("Quote JSON gained unexpected row fields: %s", raw)
+	}
+
+	unbilled, reason := BuiltIn().Quote(unbilledModel, on, tokens)
+	if reason != "" || unbilled.USDMicros != 0 || unbilled.Row == nil ||
+		unbilled.Row.Model != unbilledModel || unbilled.Row.Source != unbilledSource || unbilled.Row.AsOf != BuiltIn().Version() {
+		t.Fatalf("unbilled quote = %+v, reason=%q", unbilled, reason)
+	}
+
+	missing, reason := BuiltIn().Quote("unknown-model", on, tokens)
+	if reason != NoPrice || missing.Row != nil {
+		t.Fatalf("unknown model: quote=%+v reason=%q", missing, reason)
+	}
+
+	partialTable := Parse([]byte(`{
+		"schema": "tmt-digest-pricing-v2",
+		"version": "2026-12-18",
+		"basis": "standard-list",
+		"models": [{
+			"modelId": "partial-model",
+			"effectiveFrom": null,
+			"usdMicrosPerMillion": {"input": 1000000, "cachedInput": null, "cacheWrite": null, "output": null},
+			"source": "https://example.com/pricing",
+			"asOf": "2026-12-18"
+		}]
+	}`))
+	if partialTable == nil {
+		t.Fatal("failed to parse partial test table")
+	}
+	noClass, reason := partialTable.Quote("partial-model", on, tokens)
+	if reason != ClassPriceMissing || noClass.Row != nil {
+		t.Fatalf("class_price_missing: quote=%+v reason=%q", noClass, reason)
 	}
 }

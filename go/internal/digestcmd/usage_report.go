@@ -80,7 +80,7 @@ func (document *usageDocument) warn(section string, failure *operationError) {
 	document.Warnings = append(document.Warnings, usageWarning{section, failure.Code, failure.Message})
 }
 
-func (c coreClient) usageReport(ctx context.Context, span usageSpan, csv string) ([]byte, *operationError) {
+func (c coreClient) usageReport(ctx context.Context, span usageSpan, csv string, asJSON, explainPrice bool) ([]byte, *operationError) {
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	roster, failure := c.inventory(ctx)
@@ -132,7 +132,7 @@ func (c coreClient) usageReport(ctx context.Context, span usageSpan, csv string)
 		document.Spend = c.collectUsageSpend(ctx, plan, ids, span.Through, prices.Table, spendReasons, &document)
 	}
 	document.Window, document.Pricing = history.Window, prices.Document()
-	section, lines, failure := assembleUsage(history, prices.Table, span.Now)
+	section, lines, failure := assembleUsage(history, prices.Table, span.Now, explainPrice)
 	if failure != nil {
 		return nil, failure
 	}
@@ -141,6 +141,9 @@ func (c coreClient) usageReport(ctx context.Context, span usageSpan, csv string)
 	document.Limits, document.LimitsUnavailable = assembleUsageLimits(history.Seats, accounts, lines, span.Now)
 	if csv != "" {
 		return usageCSV(document, csv)
+	}
+	if explainPrice && !asJSON {
+		return formatUsagePriceExplanation(document), nil
 	}
 	if span.Since != nil && *span.Since == "1h" {
 		for batch := range slices.Chunk(ids, usageBatch) {

@@ -366,7 +366,11 @@ actual from these reports before and after the switch.
 `tmt digest usage report` joins Core's consumption, account limits and exchange
 flow for all members; [usage-v1.md](usage-v1.md) owns it. It keeps no Digest state. Its series points carry Core's
 coverage, and when a point is no data rather than a measured zero is stated once in
-[usage-v1.md](usage-v1.md#document).
+[usage-v1.md](usage-v1.md#document). `--explain-price` adds per-model price-row
+explanation (`modelId`, `effectiveFrom`, `source`, `asOf` and `tableVersion`, or the
+missing category `no_price` / `class_price_missing`) from the same lookup that priced
+the usage, as text on its own or as additive `usage.models[].priceExplanation` with
+`--json`; output without the flag is unchanged.
 
 ## Labels
 

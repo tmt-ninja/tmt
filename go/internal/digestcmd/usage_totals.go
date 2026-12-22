@@ -1,6 +1,7 @@
 package digestcmd
 
 import (
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -80,6 +81,12 @@ type usageSeatReport struct {
 	Unattributed *UsageTokens `json:"unattributed,omitempty"`
 }
 
+type usagePriceExplanation struct {
+	TableVersion string            `json:"tableVersion"`
+	Row          *pricing.PriceRow `json:"row,omitempty"`
+	Missing      string            `json:"missing,omitempty"`
+}
+
 type usageModelReport struct {
 	ID     string `json:"modelId"`
 	Line   string `json:"line"`
@@ -90,6 +97,7 @@ type usageModelReport struct {
 	Seats   []string `json:"seats"`
 	Partial int      `json:"partialSeats"`
 	UsageCosts
+	PriceExplanation *usagePriceExplanation `json:"priceExplanation,omitempty"`
 }
 
 type usageLineReport struct {
@@ -133,6 +141,7 @@ type usageGroup struct {
 	seats       map[string]bool
 	cost        usageCostTally
 	cacheWrites *uint64
+	priceRow    *pricing.PriceRow
 }
 
 func addUsageGroup(groups map[string]*usageGroup, key string, seat usageSeat, tokens UsageTokens) (*usageGroup, bool) {
@@ -169,7 +178,7 @@ func usageLine(model string) string {
 	}
 }
 
-func assembleUsage(history usageHistory, table *pricing.Table, now uint64) (usageSection, map[string]*usageGroup, *operationError) {
+func assembleUsage(history usageHistory, table *pricing.Table, now uint64, explainPrice bool) (usageSection, map[string]*usageGroup, *operationError) {
 	sections := usageSection{Seats: make([]usageSeatReport, 0, len(history.Seats)), Unavailable: append([]usageUnavailable{}, history.Unavailable...),
 		Other: usageOtherSessions{"other sessions", "no_source"}, Models: []usageModelReport{}, Lines: []usageLineReport{}, Providers: []usageProviderReport{}}
 	models, lines, drivers := map[string]*usageGroup{}, map[string]*usageGroup{}, map[string]*usageGroup{}
@@ -196,6 +205,9 @@ func assembleUsage(history usageHistory, table *pricing.Table, now uint64) (usag
 		row := usageModelReport{ID: key, Line: line, Seats: slices.Sorted(maps.Keys(group.seats)),
 			Partial: partialUsageSeats(group.seats), UsageCosts: group.cost.document()}
 		row.Totals.UsageTokens, row.Totals.Write = group.tokens, group.cacheWrites
+		if explainPrice {
+			row.PriceExplanation = buildPriceExplanation(group, table.Version())
+		}
 		sections.Models = append(sections.Models, row)
 	}
 	for _, key := range slices.Sorted(maps.Keys(lines)) {
@@ -241,6 +253,9 @@ func assembleUsageSeat(seat usageSeat, models, lines map[string]*usageGroup, tab
 			share.refuse(string(reason))
 		} else {
 			share.micros, share.floor = quote.USDMicros, quote.LowerBound
+			if group.priceRow == nil && quote.Row != nil {
+				group.priceRow = quote.Row
+			}
 		}
 		group.cost.merge(share)
 		if model.Tokens != (UsageTokens{}) {
@@ -313,4 +328,55 @@ func usageProviderInputCost(seat usageSeat, table *pricing.Table, now uint64) (u
 		}
 	}
 	return micros, ""
+}
+
+func buildPriceExplanation(group *usageGroup, tableVersion string) *usagePriceExplanation {
+	if len(group.cost.reasons) > 0 {
+		return &usagePriceExplanation{
+			TableVersion: tableVersion,
+			Missing:      missingPriceCategory(group.cost.reasons),
+		}
+	}
+	return &usagePriceExplanation{
+		TableVersion: tableVersion,
+		Row:          group.priceRow,
+	}
+}
+
+func missingPriceCategory(reasons map[string]bool) string {
+	for _, category := range []string{string(pricing.NoPrice), string(pricing.ClassPriceMissing)} {
+		if reasons[category] {
+			return category
+		}
+	}
+	for _, reason := range slices.Sorted(maps.Keys(reasons)) {
+		return reason
+	}
+	return ""
+}
+
+func formatUsagePriceExplanation(document usageDocument) []byte {
+	var out strings.Builder
+	if len(document.Usage.Models) == 0 {
+		fmt.Fprintf(&out, "No models recorded in window (tableVersion=%s).\n", document.Pricing.Version)
+		return []byte(out.String())
+	}
+	for _, model := range document.Usage.Models {
+		exp := model.PriceExplanation
+		if exp == nil {
+			continue
+		}
+		if exp.Row != nil {
+			effective := "null"
+			if exp.Row.EffectiveFrom != nil {
+				effective = *exp.Row.EffectiveFrom
+			}
+			fmt.Fprintf(&out, "%s: modelId=%s effectiveFrom=%s source=%s asOf=%s tableVersion=%s\n",
+				model.ID, exp.Row.Model, effective, exp.Row.Source, exp.Row.AsOf, exp.TableVersion)
+		} else {
+			fmt.Fprintf(&out, "%s: missing=%s tableVersion=%s\n",
+				model.ID, exp.Missing, exp.TableVersion)
+		}
+	}
+	return []byte(out.String())
 }

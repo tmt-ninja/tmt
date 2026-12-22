@@ -1,8 +1,10 @@
 # Digest usage report contract v1
 
-`tmt digest usage report [--since 24h|7d|30d] (--json | --csv usage|credits|exchange)`
+`tmt digest usage report [--since 24h|7d|30d] (--json | --csv usage|credits|exchange | --explain-price)`
 joins Core's public consumption, limit and exchange documents into one read for
-people and spreadsheets. `--since` defaults to `24h`; exactly one output is chosen.
+people and spreadsheets. `--since` defaults to `24h`. `--explain-price` may stand alone
+for per-model price-row text or combine with `--json` as an additive field; it conflicts
+with `--csv`.
 `tmt digest usage report --from <RFC3339> --json` reads from an absolute start instead
 and adds [spend per provider](#spend-from-a-start).
 It is read-only: Digest keeps no usage store, collector or scheduler for it, and it
@@ -96,7 +98,15 @@ with Core's usual 15 seconds and 1 MiB per call:
   over all four classes at the rates in effect on the report's UTC day (a window's rollup
   bucket has no finer time), and the shares are summed. `lowerBound` is true when any
   share's cache writes went unreported where the provider bills them. Reasons: `no_price`,
-  `class_price_missing`, `unsafe_cost`; any makes `cost` null.
+  `class_price_missing`, `unsafe_cost`; any makes `cost` null. With `--explain-price --json`,
+  each row also carries additive `priceExplanation`: `{tableVersion, row: {modelId,
+  effectiveFrom, source, asOf}}` from the same lookup that priced the usage, or
+  `{tableVersion, missing}` (`no_price`, `class_price_missing` or `unsafe_cost`) when
+  unpriced. Without `--explain-price`, `priceExplanation` is omitted and output is
+  unchanged. With `--explain-price` alone (without `--json`), the command prints one
+  line per model in `usage.models[]` order with the same fields (`<modelId>: modelId=...
+  effectiveFrom=... source=... asOf=... tableVersion=...` or `<modelId>: missing=...
+  tableVersion=...`). An unknown model stays `no_price`, never zero or another row's rate.
 - `usage.providers[]`: recorded driver shares, ascending by `driver`, from Core's
   optional `byDriver` in the totals read. Each row contains `driver`, `totals`
   `{input,output,cached}`, contributing `seats` (sorted UUIDs), `partialSeats`,

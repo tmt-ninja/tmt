@@ -113,7 +113,7 @@ func runOnline(selected options, stdout, stderr *os.File) int {
 		return writeExit(stdout, string(result), 0)
 	}
 	if selected.route == reportRoute {
-		result, failure := newCoreClient(path).usageReport(context.Background(), span, selected.values["csv"])
+		result, failure := newCoreClient(path).usageReport(context.Background(), span, selected.values["csv"], selected.has("json"), selected.has("explain-price"))
 		if failure != nil {
 			return writeFailure(selected, stdout, stderr, *failure)
 		}

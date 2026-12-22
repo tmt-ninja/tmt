@@ -56,6 +56,118 @@ func TestDigestUsageExecutable(t *testing.T) {
 	}
 }
 
+func TestDigestUsageExplainPriceExecutable(t *testing.T) {
+	binary := digestExecutable(t)
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const member = "10000000-0000-4000-8000-000000000001"
+	roster := `{"identities":[{"id":"` + member + `","name":"worker"}]}`
+	dataRoot := `{"dataRoot":` + strconv.Quote(root) + `}`
+	totals := `{"identities":[{"id":"` + member + `","found":true,"windows":[{"availableFromMs":1799913600000,"windowMs":86400000,"fromMs":1799913600000,"toMs":1800000000000,"buckets":[{"inputTokens":3000000,"outputTokens":3000000,"cachedInputTokens":0,"coveredMs":86400000,"complete":true,"gap":false,"byModel":[{"modelId":"gemini-4-argon","inputTokens":1000000,"outputTokens":1000000,"cachedInputTokens":0,"cacheWriteTokens":0},{"modelId":"gpt-6.3-astra","inputTokens":1000000,"outputTokens":1000000,"cachedInputTokens":0,"cacheWriteTokens":0},{"modelId":"unknown-model","inputTokens":1000000,"outputTokens":1000000,"cachedInputTokens":0,"cacheWriteTokens":0}]}]}]}]}`
+	series := `{"identities":[{"id":"` + member + `","found":true,"windows":[{"fromMs":1799913600000,"toMs":1800000000000,"buckets":[]}]}]}`
+	flow := `{"sinceMs":1799913600000,"observedAtMs":1800000000000,"pairs":[],"bySender":[],"byRecipient":[]}`
+	for name, body := range map[string]string{
+		"roster": roster, "storage": dataRoot, "totals": totals, "series": series, "flow": flow,
+	} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	script := `#!/bin/sh
+case "$*" in
+  'identity ls --json') /bin/cat "$HOME/roster";;
+  'x flow --since 24h --bucket 24h --json') /bin/cat "$HOME/flow";;
+  api)
+    read -r request || :
+    case "$request" in
+      *'"operation":"storage.root"'*) /bin/cat "$HOME/storage";;
+      *'"operation":"consumption.limits"'*) printf '%s\n' '{"accounts":[]}';;
+      *'"operation":"consumption.history"'*'"maxBuckets":1'*) /bin/cat "$HOME/totals";;
+      *'"operation":"consumption.history"'*'"maxBuckets":24'*) /bin/cat "$HOME/series";;
+      *) exit 9;;
+    esac;;
+  *) exit 9;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(root, "core"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	env := []string{"HOME=" + root, "TMT_HOME=" + filepath.Join(root, "native"), "TMT_GO_HOME=" + filepath.Join(root, "go"),
+		"TMT_EXECUTABLE=" + filepath.Join(root, "core"), "TMT_DIGEST_PRICING_URL=off", "NO_COLOR=1", "LC_ALL=C"}
+
+	plain := runDigestExecutable(t, root, env, binary, "usage", "report", "--json")
+	if plain.code != 0 || plain.stderr != "" || strings.Contains(plain.stdout, "priceExplanation") {
+		t.Fatalf("plain usage report = %+v", plain)
+	}
+
+	explainedJSON := runDigestExecutable(t, root, env, binary, "usage", "report", "--explain-price", "--json")
+	if explainedJSON.code != 0 || explainedJSON.stderr != "" {
+		t.Fatalf("explain-price --json = %+v", explainedJSON)
+	}
+	var doc struct {
+		Pricing struct {
+			Version string `json:"version"`
+		} `json:"pricing"`
+		Usage struct {
+			Models []struct {
+				ModelID          string                 `json:"modelId"`
+				Cost             *usageListCost         `json:"cost"`
+				CostUnavailable  []string               `json:"costUnavailable"`
+				PriceExplanation *usagePriceExplanation `json:"priceExplanation"`
+			} `json:"models"`
+		} `json:"usage"`
+	}
+	if err := json.Unmarshal([]byte(explainedJSON.stdout), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Usage.Models) != 3 {
+		t.Fatalf("models = %+v", doc.Usage.Models)
+	}
+	if m := doc.Usage.Models[0]; m.ModelID != "gemini-4-argon" || m.Cost == nil || m.PriceExplanation == nil ||
+		m.PriceExplanation.Row == nil || m.PriceExplanation.Row.EffectiveFrom == nil || *m.PriceExplanation.Row.EffectiveFrom != "2026-12-01" ||
+		m.PriceExplanation.TableVersion != doc.Pricing.Version {
+		t.Fatalf("gemini-4-argon = %+v", m)
+	}
+	if m := doc.Usage.Models[1]; m.ModelID != "gpt-6.3-astra" || m.Cost == nil || m.PriceExplanation == nil ||
+		m.PriceExplanation.Row == nil || m.PriceExplanation.Row.EffectiveFrom != nil ||
+		m.PriceExplanation.Row.Source != "https://developers.openai.com/api/docs/models/gpt-6.3-astra" ||
+		m.PriceExplanation.Row.AsOf != "2026-12-18" || m.PriceExplanation.TableVersion != doc.Pricing.Version {
+		t.Fatalf("gpt-6.3-astra = %+v", m)
+	}
+	if m := doc.Usage.Models[2]; m.ModelID != "unknown-model" || m.Cost != nil ||
+		!reflect.DeepEqual(m.CostUnavailable, []string{"no_price"}) ||
+		m.PriceExplanation == nil || m.PriceExplanation.Row != nil || m.PriceExplanation.Missing != "no_price" ||
+		m.PriceExplanation.TableVersion != doc.Pricing.Version {
+		t.Fatalf("unknown-model = %+v", m)
+	}
+
+	explainedText := runDigestExecutable(t, root, env, binary, "usage", "report", "--explain-price")
+	if explainedText.code != 0 || explainedText.stderr != "" {
+		t.Fatalf("explain-price text = %+v", explainedText)
+	}
+	wantText := strings.Join([]string{
+		"gemini-4-argon: modelId=gemini-4-argon effectiveFrom=2026-12-01 source=https://ai.google.dev/gemini-api/docs/pricing asOf=2026-11-27 tableVersion=" + doc.Pricing.Version,
+		"gpt-6.3-astra: modelId=gpt-6.3-astra effectiveFrom=null source=https://developers.openai.com/api/docs/models/gpt-6.3-astra asOf=2026-12-18 tableVersion=" + doc.Pricing.Version,
+		"unknown-model: missing=no_price tableVersion=" + doc.Pricing.Version,
+		"",
+	}, "\n")
+	if explainedText.stdout != wantText {
+		t.Fatalf("explain-price text =\n%s\nwant:\n%s", explainedText.stdout, wantText)
+	}
+
+	conflict := runDigestExecutable(t, root, env, binary, "usage", "report", "--explain-price", "--csv", "usage")
+	if conflict.code != 2 || conflict.stdout != "" || !strings.Contains(conflict.stderr, "error:") {
+		t.Fatalf("explain-price + csv = %+v", conflict)
+	}
+
+	help := runDigestExecutable(t, root, env, binary, "usage", "report", "--help")
+	if help.code != 0 || !strings.Contains(help.stdout, "--explain-price") {
+		t.Fatalf("usage report --help missing --explain-price: %+v", help)
+	}
+}
+
 func digestFixture(t *testing.T, name string) []byte {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join("testdata", name+".json"))
