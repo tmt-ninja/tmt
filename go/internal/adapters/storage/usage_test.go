@@ -190,6 +190,45 @@ func TestWakeTurnPageReadsOnlyTheTurnsRequests(t *testing.T) {
 	}
 }
 
+// The rhythm read has the same per-turn lookup, twice. Without request_id in the index SQLite
+// starts from the recipient's whole request history instead.
+func TestDigestRhythmReadsOnlyTheTurnsRequests(t *testing.T) {
+	parallelStorageFixture(t)
+	store := bindingFixture(t)
+	rows, err := store.db.QueryContext(t.Context(),
+		"EXPLAIN QUERY PLAN "+rhythmWakesSQL("(SELECT NULL AS request_id,NULL AS effective WHERE 0)"), 0, 30000, "[]")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var plan []string
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		plan = append(plan, detail)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	// The planner repeats a subquery per use, so judge every request_turns lookup, not their number.
+	lookups := 0
+	for _, step := range plan {
+		if !strings.HasPrefix(step, "SEARCH t ") {
+			continue
+		}
+		if step != "SEARCH t USING COVERING INDEX request_turns_by_start (started_ms=?)" {
+			t.Fatalf("plan:\n%s", strings.Join(plan, "\n"))
+		}
+		lookups++
+	}
+	if lookups == 0 {
+		t.Fatalf("plan:\n%s", strings.Join(plan, "\n"))
+	}
+}
+
 // A turn lists its requests by room, then newest preparation, then request id.
 func TestWakeTurnRequestIDOrder(t *testing.T) {
 	parallelStorageFixture(t)

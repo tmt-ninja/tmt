@@ -69,7 +69,7 @@ func TestTrialSchemaPinsMatchNativeSources(t *testing.T) {
 			continue
 		}
 		if file.Name() == "110.sql" {
-			const want110 = "bcce0bae6c5eb47e3edab5886b2a8bd66a61bd268e1bc4858493101113554a71"
+			const want110 = "23e556a9ce548760ff505f201ccfb44f78c5c764f3a44f18b55927b56967142e"
 			got := fmt.Sprintf("%x", sha256.Sum256([]byte(migrationNames[109]+"\x00110.sql\x00"+string(data)+"\x00")))
 			if got != want110 {
 				t.Fatalf("migration 110 differs: %s", got)

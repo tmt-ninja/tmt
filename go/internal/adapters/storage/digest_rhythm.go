@@ -26,6 +26,28 @@ type seatRhythm struct {
 	Purposes  map[string]map[string]int `json:"priorityByPurpose"`
 }
 
+// rhythmWakesSQL looks up each turn's requests by the turn's start (request_turns_by_start).
+func rhythmWakesSQL(priorityRows string) string {
+	return `WITH jobs AS (
+ SELECT json_extract(i.value,'$.requestId') AS request_id FROM orchestration_job_runs j
+ JOIN office_dispatch_operations d USING(operation_id), json_each(d.receipt,'$.items') i
+ WHERE j.recorded_ms BETWEEN ?1-2592000000 AND ?2
+ ), wakes AS (
+ SELECT w.identity_id,w.started_ms,w.ended_ms,w.measured,w.output_tokens,
+ (SELECT a.request_id FROM request_turns t JOIN request_attempts a USING(request_id)
+ WHERE t.started_ms=w.started_ms AND a.recipient_identity_id=w.identity_id ORDER BY a.prepared_at_ms,a.request_id LIMIT 1) request_id
+ FROM wake_turns w WHERE w.started_ms>=?1 AND w.started_ms<?2 AND w.identity_id IN (SELECT value FROM json_each(?3))
+ )
+ SELECT w.identity_id,COALESCE(p.effective,CASE WHEN d.urgent THEN 'urgent' WHEN a.request_kind='announcement' THEN 'low' WHEN a.request_id IS NOT NULL THEN 'normal' ELSE 'unknown' END),
+ CASE WHEN w.request_id IN (SELECT request_id FROM jobs) THEN 'timer' WHEN a.origin='automation' THEN 'automation' WHEN a.request_id IS NOT NULL THEN 'talk' ELSE 'unknown' END,
+ COUNT(*),SUM(CASE WHEN w.measured=1 AND w.output_tokens=0 AND a.response_submitted_at_ms<w.started_ms
+ AND NOT EXISTS (SELECT 1 FROM request_turns t JOIN request_attempts b USING(request_id)
+ WHERE t.started_ms=w.started_ms AND b.recipient_identity_id=w.identity_id AND (b.response_submitted_at_ms IS NULL OR b.response_submitted_at_ms>=w.started_ms)) THEN 1 ELSE 0 END),
+ SUM(CASE WHEN a.response_submitted_at_ms BETWEEN w.started_ms AND w.ended_ms THEN 1 ELSE 0 END)
+ FROM wakes w LEFT JOIN request_attempts a USING(request_id) LEFT JOIN ` + priorityRows + ` p USING(request_id)
+ LEFT JOIN request_delivery_policies d USING(request_id) GROUP BY 1,2,3 ORDER BY 1,2,3`
+}
+
 // Wake attribution is per recorded turn. Never multiply one batch by the
 // number of requests it carried. The earliest handoff wins ties by ID.
 func (s *Storage) DigestRhythm(ctx context.Context, ids []core.IdentityID, from, to uint64) (map[core.IdentityID]*seatRhythm, error) {
@@ -46,24 +68,7 @@ func (s *Storage) DigestRhythm(ctx context.Context, ids []core.IdentityID, from,
 		if !present {
 			priorityRows = "(SELECT NULL AS request_id,NULL AS effective WHERE 0)"
 		}
-		rows, err := r.query(`WITH jobs AS (
- SELECT json_extract(i.value,'$.requestId') AS request_id FROM orchestration_job_runs j
- JOIN office_dispatch_operations d USING(operation_id), json_each(d.receipt,'$.items') i
- WHERE j.recorded_ms BETWEEN ?1-2592000000 AND ?2
- ), wakes AS (
- SELECT w.identity_id,w.started_ms,w.ended_ms,w.measured,w.output_tokens,
- (SELECT a.request_id FROM request_turns t JOIN request_attempts a USING(request_id)
- WHERE t.started_ms=w.started_ms AND a.recipient_identity_id=w.identity_id ORDER BY a.prepared_at_ms,a.request_id LIMIT 1) request_id
- FROM wake_turns w WHERE w.started_ms>=?1 AND w.started_ms<?2 AND w.identity_id IN (SELECT value FROM json_each(?3))
- )
- SELECT w.identity_id,COALESCE(p.effective,CASE WHEN d.urgent THEN 'urgent' WHEN a.request_kind='announcement' THEN 'low' WHEN a.request_id IS NOT NULL THEN 'normal' ELSE 'unknown' END),
- CASE WHEN w.request_id IN (SELECT request_id FROM jobs) THEN 'timer' WHEN a.origin='automation' THEN 'automation' WHEN a.request_id IS NOT NULL THEN 'talk' ELSE 'unknown' END,
- COUNT(*),SUM(CASE WHEN w.measured=1 AND w.output_tokens=0 AND a.response_submitted_at_ms<w.started_ms
- AND NOT EXISTS (SELECT 1 FROM request_turns t JOIN request_attempts b USING(request_id)
- WHERE t.started_ms=w.started_ms AND b.recipient_identity_id=w.identity_id AND (b.response_submitted_at_ms IS NULL OR b.response_submitted_at_ms>=w.started_ms)) THEN 1 ELSE 0 END),
- SUM(CASE WHEN a.response_submitted_at_ms BETWEEN w.started_ms AND w.ended_ms THEN 1 ELSE 0 END)
- FROM wakes w LEFT JOIN request_attempts a USING(request_id) LEFT JOIN `+priorityRows+` p USING(request_id)
- LEFT JOIN request_delivery_policies d USING(request_id) GROUP BY 1,2,3 ORDER BY 1,2,3`, from, to, string(b))
+		rows, err := r.query(rhythmWakesSQL(priorityRows), from, to, string(b))
 		if err != nil {
 			return err
 		}
