@@ -47,6 +47,32 @@ export function lockedRuns(page: ParentNode, ids: ReadonlySet<string>): HTMLElem
   return runs;
 }
 
+/** Closer than this, two pictures have no other block between them. */
+const PICTURE_GAP = 40;
+
+/** The parts of a frame that show pictures, from top to bottom. The frame's tint leaves them out, so it
+ * does not change their colours. A block is left out whole: a picture can scroll inside it. The space
+ * between two neighbouring pictures is left out too, or it would be a stripe. */
+export function pictureBands(
+  blocks: readonly HTMLElement[],
+  measure: (block: HTMLElement) => FrameBox,
+): { top: number; bottom: number }[] {
+  const own = new Set<HTMLElement>();
+  for (const block of blocks)
+    for (const picture of block.querySelectorAll('img, iframe, canvas, video, .structured-diagram'))
+      own.add(picture.closest<HTMLElement>('[data-block-id]')!);
+  const bands: { top: number; bottom: number }[] = [];
+  for (const { top, height } of [...own]
+    .map(measure)
+    .filter(usable)
+    .sort((a, b) => a.top - b.top)) {
+    const last = bands.at(-1);
+    if (last && top - last.bottom < PICTURE_GAP) last.bottom = Math.max(last.bottom, top + height);
+    else bands.push({ top, bottom: top + height });
+  }
+  return bands;
+}
+
 /** One frame for each run. A block that is not drawn has no box and no frame; when the boxes that are
  * left cannot be joined, each block gets its own frame. */
 export function lockFrames(

@@ -347,8 +347,13 @@ test('a person brings back what an agent replaced and deleted', async () => {
     await expect(block).toContainText('Try it');
     await expect.poll(() => frames('page-join').length).toBeGreaterThan(0);
 
-    const edit = (...args: string[]) =>
+    const colab = (...args: string[]) =>
       run(world, world.binaries.colab, ['block', ...args, '--json'], undefined, agent.pane);
+    // Each change releases its lock (#8722).
+    const edit = (verb: string, id: string, target: string, ...rest: string[]) => {
+      colab('lock', id, target);
+      colab(verb, id, target, ...rest);
+    };
     edit('text', pageId, kept, '--find', 'Try it on two pages, then open', '--replace', 'Test');
     await expect(block).toHaveText('Test it for all.');
     edit('text', pageId, kept, '--find', 'Test', '--replace', 'Open');

@@ -198,22 +198,50 @@ test('ten quick changes read as one calm change, then as just updated', async ({
   ]);
 });
 
-test('a frame taller than the window keeps its name in sight', async ({ page }, info) => {
-  await page.setViewportSize({ width: 1440, height: 500 });
-  const ids = await open(page);
-  await run(page, 'setEditLocks', [lock(ids.slice(0, 8))]);
-  await expect(frames(page)).toHaveCount(1);
-  expect((await frames(page).boundingBox())!.height).toBeGreaterThan(500);
-  await page.evaluate(() => window.scrollTo(0, 700));
-  await expect(frames(page).getByText('is changing this')).toBeInViewport({ ratio: 1 });
-  await expect(
-    page.getByRole('button', { name: /gui-claude is changing 8 blocks/ }),
-  ).toBeInViewport({
-    ratio: 1,
+for (const theme of ['light', 'dark'] as const)
+  test(`a frame taller than the window keeps its name in sight in ${theme}`, async ({
+    page,
+  }, info) => {
+    await page.addInitScript((value) => localStorage.setItem('tmt-ui-theme', value), theme);
+    await page.emulateMedia({ colorScheme: theme });
+    await page.setViewportSize({ width: 1440, height: 500 });
+    const ids = await open(page);
+    await run(page, 'setEditLocks', [lock(ids.slice(0, 8))]);
+    await expect(frames(page)).toHaveCount(1);
+    expect((await frames(page).boundingBox())!.height).toBeGreaterThan(500);
+    await page.evaluate(() => window.scrollTo(0, 700));
+    await expect(frames(page).getByText('is changing this')).toBeInViewport({ ratio: 1 });
+    // One name, and it stands beside the column, not on the text.
+    await expect(label(page)).toBeHidden();
+    const beside = async () => {
+      const name = (await page.locator('.block-lock-chip').boundingBox())!;
+      const frame = (await frames(page).boundingBox())!;
+      return { gap: name.x - frame.x - frame.width, end: name.x + name.width };
+    };
+    expect((await beside()).gap).toBeGreaterThan(0);
+    expect((await beside()).end).toBeLessThan(1440);
+    await page.screenshot({ path: info.outputPath(`tall-${theme}.png`) });
+    // Without room beside the column the name stays in the window.
+    await page.setViewportSize({ width: 980, height: 500 });
+    await expect.poll(async () => (await beside()).gap).toBeLessThan(0);
+    await expect(page.locator('.block-lock-chip')).toBeInViewport({ ratio: 1 });
+    // On a phone it stands below the outline's bar.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.evaluate(() => window.scrollTo(0, 700));
+    await expect
+      .poll(async () => {
+        const name = (await page.locator('.block-lock-chip').boundingBox())!;
+        const bar = (await page.locator('.page-outline').boundingBox())!;
+        return bar.y > 0 && name.y >= bar.y + bar.height;
+      })
+      .toBe(true);
+    await expect(page.locator('.block-lock-chip')).toBeInViewport({ ratio: 1 });
+    await page.screenshot({ path: info.outputPath(`tall-390-${theme}.png`) });
+    await page.setViewportSize({ width: 1440, height: 500 });
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await expect(label(page)).toBeVisible();
+    await namesApart(page);
   });
-  await namesApart(page);
-  await page.screenshot({ path: info.outputPath('tall.png') });
-});
 
 for (const theme of ['light', 'dark'] as const)
   for (const width of [1440, 390])
@@ -258,7 +286,7 @@ for (const theme of ['light', 'dark'] as const)
         return {
           dark: light(pixel([paper])) < 0.1,
           ratios: [...document.querySelectorAll('[data-testid="block-lock"]')].flatMap((frame) => {
-            const tint = getComputedStyle(frame).backgroundColor;
+            const tint = getComputedStyle(frame.querySelector('.block-lock-tint')!).backgroundColor;
             const name = getComputedStyle(frame.querySelector('.block-lock-chip')!);
             return [ratio(text, paper, tint), ratio(name.color, paper, name.backgroundColor)];
           }),
@@ -328,4 +356,34 @@ test('frames follow their blocks when the window changes size, and rest under re
         ).length,
   );
   expect(moving).toBe(0);
+});
+
+test('nothing on the page is watched before the first lock and after the last', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const live = new Set<object>();
+    Object.assign(window, { live });
+    for (const name of ['ResizeObserver', 'MutationObserver', 'IntersectionObserver'] as const) {
+      const { observe, disconnect } = window[name].prototype;
+      window[name].prototype.observe = function (this: object, ...args: unknown[]) {
+        live.add(this);
+        return (observe as (...args: unknown[]) => void).apply(this, args);
+      };
+      window[name].prototype.disconnect = function (this: object) {
+        live.delete(this);
+        return disconnect.apply(this as never);
+      };
+    }
+  });
+  const live = () => page.evaluate(() => (window as unknown as { live: Set<object> }).live.size);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const ids = await open(page);
+  const before = await live();
+  await run(page, 'setEditLocks', [lock([ids[0]])]);
+  await expect(frames(page)).toHaveCount(1);
+  expect(await live()).toBeGreaterThan(before);
+  await run(page, 'setEditLocks', [lock([ids[0]], { revision: '2', released: true })]);
+  await expect(frames(page)).toHaveCount(0);
+  await expect.poll(live).toBe(before);
 });

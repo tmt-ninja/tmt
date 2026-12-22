@@ -8452,11 +8452,15 @@ directory observation keep holder presence unknown.
 The mounted page draws a `{blocks}` lock itself, in a layer over the block column; the renderer gets
 no such target. A page that does not draw frames, such as a shared reader, shows the floating chip.
 The layer is part of the page's own lazy chunk. It changes no block, takes no room and moves nothing.
+Without a frame to draw it watches nothing on the page.
 
-- Each run of neighbouring locked blocks is one frame with the holder's name. In a frame taller than
-  the window the name stays in view. Two holders have frames of different tones.
+- Each run of neighbouring locked blocks is one frame with the holder's name. When a
+  frame's top has scrolled away its name stays in view: beside the column where that is free, else at the
+  column's end. Two holders have frames of different tones. The tint leaves out blocks that show a
+  picture (images, mockups, diagrams), so their colours stay as they are.
 - A label names who is working and how many blocks are locked; each click goes to the next frame. On
-  a phone the label shows only while no frame is in view.
+  a phone the label shows only while no frame is in view, and elsewhere not while a frame's name is
+  held in view.
 - A click in a locked block asks once whether to wait or edit anyway. Typing is never held back.
   Whoever waits is told when the holder is done.
 - A frame stays at least 1 second. Locks that follow each other within that second are one visit, and a

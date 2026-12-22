@@ -11,7 +11,7 @@ import {
 import { BrowserAction } from '@tmt/browser-ui/react';
 import { BlockToast } from '@tmt/browser-ui/blocks';
 import { advance, type Left, type Visit } from './block-lock-visits.js';
-import { lockedRuns, lockFrames, type FrameBox } from './block-lock-frames.js';
+import { lockedRuns, lockFrames, pictureBands, type FrameBox } from './block-lock-frames.js';
 import type { BlockLock } from './edit-lock-layer.js';
 import { text } from './strings.js';
 
@@ -28,6 +28,8 @@ interface Drawn {
   /** The frame's first block. */
   readonly first: string;
   readonly box: FrameBox;
+  /** The frame's tint, without the blocks that show a picture. */
+  readonly tint?: string;
 }
 export interface BlockLockLayerProps {
   readonly stage: RefObject<HTMLElement | null>;
@@ -47,6 +49,12 @@ const TONES = 4;
 /** How far a frame reaches past its blocks. Above and below little: list items stand close together. */
 const INSET = 6;
 const INSET_BLOCK = 1;
+/** The name rises this far over the frame's edge. */
+const NAME_RISE = 17;
+/** Between the column and a name beside it; the most room it takes and the least it needs. */
+const NAME_GAP = 14;
+const NAME_ROOM = 320;
+const NAME_LEAST = 120;
 const QUESTION_WIDTH = 330;
 const DONE_MS = 8000;
 const UPDATED_MS = 3000;
@@ -61,23 +69,40 @@ function useTones(): (holder: string) => number {
   };
 }
 
+/** The frame's area without `bands`, for `clip-path`. */
+function tintPath(
+  box: FrameBox,
+  bands: readonly { top: number; bottom: number }[],
+): string | undefined {
+  if (!bands.length) return;
+  // Each band goes to the frame's side lines, or there would be a thin stripe beside the picture.
+  const whole = `M0 0H9999V${box.height + 2 * INSET_BLOCK}H0Z`;
+  const cut = bands.map(
+    ({ top, bottom }) => `M0 ${top - box.top}h9999v${bottom - top + INSET_BLOCK}H0Z`,
+  );
+  return `path(evenodd, "${whole}${cut.join('')}")`;
+}
+
 /** The frames, measured again when a block or the column moves or changes size. */
 function useFrames(stage: RefObject<HTMLElement | null>, marks: readonly Mark[]): Drawn[] {
   const [drawn, setDrawn] = useState<Drawn[]>([]);
   useLayoutEffect(() => {
     const page = stage.current;
-    if (!page) return;
+    // Nothing to draw: nothing on the page is watched.
+    if (!page || !marks.length) return setDrawn((old) => (old.length ? [] : old));
     const measure = () => {
       const origin = page.getBoundingClientRect();
+      const place = (block: HTMLElement) => {
+        const { left, top, width, height } = block.getBoundingClientRect();
+        return { left: left - origin.left, top: top - origin.top, width, height };
+      };
       const next = marks.flatMap((mark) =>
-        lockFrames(lockedRuns(page, new Set(mark.blocks)), (block) => {
-          const { left, top, width, height } = block.getBoundingClientRect();
-          return { left: left - origin.left, top: top - origin.top, width, height };
-        }).map(({ blocks, box }) => ({
+        lockFrames(lockedRuns(page, new Set(mark.blocks)), place).map(({ blocks, box }) => ({
           key: `${mark.key}:${blocks[0]!.dataset.blockId}`,
           mark,
           first: blocks[0]!.dataset.blockId!,
           box,
+          tint: tintPath(box, pictureBands(blocks, place)),
         })),
       );
       setDrawn((old) => (JSON.stringify(old) === JSON.stringify(next) ? old : next));
@@ -105,6 +130,57 @@ function useFrames(stage: RefObject<HTMLElement | null>, marks: readonly Mark[])
     };
   }, [stage, marks]);
   return drawn;
+}
+
+/** Frames whose top has scrolled away while the rest is in sight, with the room beside the column for
+ * the name: there it covers no text. `undefined` when something else, or nothing, is beside it. */
+function usePassed(
+  layer: RefObject<HTMLElement | null>,
+  stage: RefObject<HTMLElement | null>,
+  drawn: readonly Drawn[],
+): ReadonlyMap<string, number | undefined> {
+  const [passed, setPassed] = useState<ReadonlyMap<string, number | undefined>>(new Map());
+  useEffect(() => {
+    const rows = [...(layer.current?.querySelectorAll<HTMLElement>('.block-lock-frame') ?? [])];
+    if (!rows.length) return setPassed((old) => (old.size ? new Map() : old));
+    // The line at which the name stops scrolling, as the stylesheet sets it.
+    const line = parseFloat(getComputedStyle(rows[0]!.querySelector('.block-lock-chip')!).top) || 0;
+    const look = () => {
+      const next = new Map<string, number | undefined>();
+      for (const [at, row] of rows.entries()) {
+        const { top, bottom, right } = row.getBoundingClientRect();
+        if (top - NAME_RISE >= line || bottom <= line) continue;
+        const free = (x: number) => {
+          const under = document.elementFromPoint(x, line + NAME_RISE);
+          return !!under && !!stage.current && under.contains(stage.current);
+        };
+        const from = right + NAME_GAP;
+        let to = from;
+        while (to + 8 < innerWidth && to - from < NAME_ROOM && free(to + 8)) to += 8;
+        next.set(drawn[at]!.key, to - from >= NAME_LEAST ? to - from : undefined);
+      }
+      setPassed((old) =>
+        old.size === next.size &&
+        [...next].every(([key, room]) => old.has(key) && old.get(key) === room)
+          ? old
+          : next,
+      );
+    };
+    const watch = new IntersectionObserver(look, {
+      // Below the window counts as in sight, so a jump past a frame's top is seen too.
+      rootMargin: `${-Math.round(line + NAME_RISE)}px 0px 1000000px 0px`,
+    });
+    for (const row of rows) {
+      watch.observe(row.querySelector('.block-lock-top')!);
+      watch.observe(row);
+    }
+    addEventListener('resize', look);
+    return () => {
+      watch.disconnect();
+      removeEventListener('resize', look);
+    };
+  }, [layer, stage, drawn]);
+  return passed;
 }
 
 /** The agents at work and what they just finished, from the live locks. */
@@ -188,7 +264,7 @@ export function BlockLockLayer({ stage, locks, changed }: BlockLockLayerProps) {
 
   useEffect(() => {
     const page = stage.current;
-    if (!page) return;
+    if (!page || !working.length) return;
     const ask = (event: MouseEvent) => {
       const target = event.target as Element;
       if (target.closest('.block-lock-layer')) return;
@@ -234,6 +310,7 @@ export function BlockLockLayer({ stage, locks, changed }: BlockLockLayerProps) {
       watch.observe(frame);
     return () => watch.disconnect();
   }, [drawn]);
+  const passed = usePassed(layer, stage, drawn);
   const visited = useRef(0);
   const go = (blocks: readonly string[]) => {
     const behavior = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
@@ -244,7 +321,11 @@ export function BlockLockLayer({ stage, locks, changed }: BlockLockLayerProps) {
   return (
     <div ref={layer} className="block-lock-layer">
       {first && (
-        <div className="block-lock-lane" data-frame-seen={frameSeen || undefined}>
+        <div
+          className="block-lock-lane"
+          data-frame-seen={frameSeen || undefined}
+          data-passed={drawn.some((row) => !row.mark.updated && passed.has(row.key)) || undefined}
+        >
           <button
             type="button"
             className="block-lock-who"
@@ -267,23 +348,27 @@ export function BlockLockLayer({ stage, locks, changed }: BlockLockLayerProps) {
           </button>
         </div>
       )}
-      {drawn.map(({ key, mark, box }) => (
+      {drawn.map(({ key, mark, box, tint }) => (
         <div
           key={key}
           className="block-lock-frame"
           data-testid="block-lock"
           data-tone={tone(mark.holder.id)}
           data-updated={mark.updated || undefined}
+          data-beside={passed.get(key) !== undefined || undefined}
           aria-hidden
           style={
             {
               left: box.left - INSET,
               top: box.top - INSET_BLOCK,
               '--block-lock-width': `${box.width}px`,
+              '--block-lock-room': `${passed.get(key) ?? 0}px`,
               height: box.height + 2 * INSET_BLOCK,
             } as CSSProperties
           }
         >
+          <span className="block-lock-tint" style={{ clipPath: tint }} />
+          <span className="block-lock-top" />
           <span className="block-lock-chip">
             {mark.updated ? (
               <span className="block-lock-name">

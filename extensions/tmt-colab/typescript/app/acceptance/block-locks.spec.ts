@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import path from 'node:path';
+import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { expect, test, type Page } from '@playwright/test';
 import { layoutShift, watchLayout } from '../test/layout-shift.js';
@@ -79,7 +79,7 @@ test('a person sees where an agent works, from the lock to the change', async ({
     );
     const drawing = await owner.context.newPage();
     await drawing.setContent('<body style="background:#cfe3d6;font:40px sans-serif">Tabs, drawn');
-    const file = path.join(world.workspace, 'tabs.png');
+    const file = join(world.workspace, 'tabs.png');
     await drawing.screenshot({ path: file, clip: { x: 0, y: 0, width: 600, height: 160 } });
     await drawing.close();
     const { attachment } = await colab(person, 'attachment', 'attach', id, file);
@@ -151,12 +151,47 @@ test('a person sees where an agent works, from the lock to the change', async ({
     await still('lock');
     await shot('1-locked');
 
+    // A frame leaves the colours of the pictures in it alone.
+    const pictures =
+      (step: string) =>
+      async ({ page, name }: { page: Page; name: string }) => {
+        const shots: string[] = [];
+        for (const picture of [
+          `[data-block-id="${image}"] img`,
+          `[data-block-id="${mockup}"] iframe`,
+        ]) {
+          // Only the part inside the block, without the 2px at its edge: a wide picture goes on behind
+          // the edge, where a phone draws the frame's line.
+          const clip = await page.locator(picture).evaluate((node) => {
+            node.scrollIntoView({ block: 'center' });
+            const own = node.getBoundingClientRect();
+            const block = node.closest('[data-block-id]')!.getBoundingClientRect();
+            const [x, y] = [Math.max(own.left, block.left), Math.max(own.top, block.top)];
+            return {
+              x,
+              y,
+              width: Math.min(own.right, block.right - 2) - x,
+              height: Math.min(own.bottom, block.bottom) - y,
+            };
+          });
+          expect(Math.min(clip.width, clip.height)).toBeGreaterThan(20);
+          const path = info.outputPath(`${step}-picture-${shots.length}-${name}.png`);
+          shots.push((await page.screenshot({ path, clip })).toString('base64'));
+        }
+        return shots;
+      };
+    const plain = await Promise.all(views.map(pictures('plain')));
+    await each(({ page }) => page.evaluate(() => window.scrollTo(0, 0)));
+
     // Two agents at once; the second one cannot take the first one's blocks.
     expect(await refused(codex, 'block', 'lock', id, live)).toContain('COLAB_REGION_LOCKED');
     await colab(codex, 'block', 'lock', id, table, mockup, image);
     await each(({ page }) => expect(working(page)).toHaveCount(2));
     await still('second agent');
     await shot('2-two-agents');
+    expect(await Promise.all(views.map(pictures('framed')))).toEqual(plain);
+    await shot('2-pictures');
+    await each(({ page }) => page.evaluate(() => window.scrollTo(0, 0)));
     await colab(codex, 'block', 'unlock', id);
     await each(({ page }) => expect(working(page)).toHaveCount(1));
 

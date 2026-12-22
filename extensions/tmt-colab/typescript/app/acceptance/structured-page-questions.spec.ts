@@ -354,12 +354,17 @@ test('an answer stays answered, asked once, when its form read fails and the CLI
         .filter((block) => block.type === 'todo')
         .map((block) => block.id);
     await expect.poll(() => todos().length, { timeout: 45_000 }).toBe(2);
+    // Each change releases its lock (#8722).
+    const edit = (id: string, value: string) => {
+      colab(['block', 'lock', created.pageId, id]);
+      colab(['block', 'props', created.pageId, id, '--set', value]);
+    };
     for (const id of todos()) {
       const box = page.locator(`[data-block-id="${id}"]`).getByRole('checkbox');
-      colab(['block', 'props', created.pageId, id, '--set', 'checked=true']);
+      edit(id, 'checked=true');
       await expect(box).toBeChecked();
-      colab(['block', 'props', created.pageId, id, '--set', 'assignee=other-agent']);
-      colab(['block', 'props', created.pageId, id, '--set', 'checked=false']);
+      edit(id, 'assignee=other-agent');
+      edit(id, 'checked=false');
       await expect(box).not.toBeChecked();
     }
     await answered();
