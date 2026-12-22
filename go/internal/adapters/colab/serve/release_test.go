@@ -1,11 +1,14 @@
 package serve
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 )
 
 func installRelease(t *testing.T, dir, version, action string) string {
@@ -52,7 +55,7 @@ func TestReleaseSelection(t *testing.T) {
 			base := filepath.Join(root, "tmt-colab")
 			old := filepath.Join(base, "releases", "running")
 			var server Server
-			server.TrackRelease(installRelease(t, old, "2", ""), "2", true)
+			server.TrackRelease(installRelease(t, old, "2", ""), "2", true, nil)
 			dir := filepath.Join(base, "releases", "selected")
 			if tc.name == "outside" {
 				dir = filepath.Join(root, "outside")
@@ -108,5 +111,52 @@ ln -s releases/running current`
 				}
 			}
 		})
+	}
+}
+
+// A check can fail for reasons that pass, so one failure must not strand the
+// serve on its release.
+func TestReleaseCheckedAgainAfterItFails(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	must(t, err)
+	base := filepath.Join(root, "tmt-colab")
+	var server Server
+	var warned bytes.Buffer
+	server.TrackRelease(installRelease(t, filepath.Join(base, "releases", "running"), "2", ""), "2", true, &warned)
+	dir := filepath.Join(base, "releases", "selected")
+	installRelease(t, dir, "3", `cd "$(dirname "$0")"
+echo checked >>checks
+test ! -e unready`)
+	must(t, os.Symlink(dir, filepath.Join(base, "current")))
+	unready := filepath.Join(dir, "unready")
+	must(t, os.WriteFile(unready, nil, 0600))
+	r := &server.releaseInfo
+	checks := func() int {
+		raw, err := os.ReadFile(filepath.Join(dir, "checks"))
+		must(t, err)
+		return strings.Count(string(raw), "checked")
+	}
+	for i, wait := range []time.Duration{5, 10, 20, 40, 80, 160, 300, 300} {
+		// The next tick comes before the release is due again and runs nothing.
+		for range 2 {
+			if r.check(t.Context(), "space") {
+				t.Fatal("a release that failed its check took over")
+			}
+		}
+		if status := r.status(); checks() != i+1 || r.wait != wait*time.Second || status["installed"] != "3" || status["restartFailed"] != true {
+			t.Fatal(checks(), r.wait, status)
+		}
+		r.retryAt = time.Now()
+	}
+	must(t, os.Remove(unready))
+	if !r.check(t.Context(), "space") || r.next == nil || r.next.version != "3" {
+		t.Fatal("the release was not taken", r.status())
+	}
+	if status := r.status(); status["restartFailed"] == true {
+		t.Fatal(status)
+	}
+	want := "Colab 2 is still running: installed release 3 did not pass its check. Run tmt colab stop, then tmt colab serve --background.\n"
+	if warned.String() != want {
+		t.Fatalf("warned %q", warned.String())
 	}
 }

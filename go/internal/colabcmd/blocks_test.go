@@ -19,6 +19,10 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	// An installed release of the upgrade tests is this binary under its real name.
+	if filepath.Base(os.Args[0]) == "tmt-colab" {
+		os.Exit(runInstalled())
+	}
 	if len(os.Args) > 1 && os.Args[1] == "__decoder" {
 		os.Exit(Run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr, nil))
 	}

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -26,15 +27,32 @@ type release struct {
 	mu                 sync.Mutex
 	installed, failed  string
 	next               *candidate
+	// The failed release is checked again at retryAt, so a fault that passes
+	// (a busy machine, Core in the middle of an upgrade) does not strand the serve.
+	retryAt time.Time
+	wait    time.Duration
+	warn    io.Writer
 }
 
+// A failed release is checked again after firstRecheck, then each time twice
+// as late, up to lastRecheck.
+const (
+	firstRecheck = 5 * time.Second
+	lastRecheck  = 5 * time.Minute
+)
+
 var versionPattern = regexp.MustCompile(`^[a-zA-Z0-9.+-]{1,64}$`)
-var invalidRelease = errors.New("invalid installed Colab release")
+var (
+	invalidRelease = errors.New("invalid installed Colab release")
+	// heldRelease names a failed release that is not due for its next check.
+	heldRelease = errors.New("the failed Colab release is not due for a check")
+)
 
 // TrackRelease watches only the install layout. Neither a development
 // executable nor a relocated copy selects programs from a user's PATH.
-func (s *Server) TrackRelease(exe, version string, jsonOutput bool) {
+func (s *Server) TrackRelease(exe, version string, jsonOutput bool, warn io.Writer) {
 	s.releaseInfo.version = version
+	s.releaseInfo.warn = warn
 	s.releaseInfo.json = jsonOutput
 	path, err := filepath.EvalSymlinks(exe)
 	if err != nil {
@@ -103,12 +121,15 @@ func (r *release) selected(ctx context.Context) (*candidate, error) {
 		return nil, nil
 	}
 	c := &candidate{filepath.Join(active, "tmt-colab"), value.Version, value.Hashes["tmt-colab"]}
-	// A failed preflight is terminal for this version. Keep reporting it,
-	// but do not rehash the executable on every watcher tick.
+	// Keep reporting a failed release, but do not rehash its executable on
+	// every watcher tick.
 	r.mu.Lock()
-	failed := r.failed == c.version
+	held := r.failed == c.version && time.Now().Before(r.retryAt)
 	r.mu.Unlock()
-	if failed || len(c.digest) != 64 {
+	if held {
+		return c, heldRelease
+	}
+	if len(c.digest) != 64 {
 		return c, invalidRelease
 	}
 	file, err := owned(dir, "tmt-colab", 512<<20)
@@ -157,6 +178,9 @@ func (r *release) check(ctx context.Context, space string) bool {
 	}
 	r.installed = c.version
 	r.mu.Unlock()
+	if errors.Is(err, heldRelease) {
+		return false
+	}
 	if err == nil {
 		out, failure := invoke.Run(invoke.Request{Program: c.program, Args: []string{"serve", "--upgrade-check", "--inherit-serve-lock", "--json", "--no-open"}, Deadline: time.Now().Add(30 * time.Second), MaxStreamBytes: 16384}, func() bool { return ctx.Err() != nil })
 		var ready struct {
@@ -168,15 +192,27 @@ func (r *release) check(ctx context.Context, space string) bool {
 		if failure == nil && out.Status.Success() && strict(out.Stdout, &ready) == nil && ready.State == "prepared" && ready.Version == c.version && ready.Space == space && ready.Schema != nil {
 			if again, e := r.selected(ctx); e == nil && again != nil && *again == *c && ctx.Err() == nil {
 				r.mu.Lock()
-				r.next = c
+				r.next, r.failed = c, ""
 				r.mu.Unlock()
 				return true
 			}
 		}
 	}
+	// A check cut off by this serve's own shutdown says nothing of the release.
+	if ctx.Err() != nil {
+		return false
+	}
 	r.mu.Lock()
-	r.failed = c.version
-	r.mu.Unlock()
+	defer r.mu.Unlock()
+	if r.failed == c.version {
+		r.wait = min(2*r.wait, lastRecheck)
+	} else {
+		r.failed, r.wait = c.version, firstRecheck
+		if r.warn != nil {
+			fmt.Fprintf(r.warn, "Colab %s is still running: installed release %s did not pass its check. Run tmt colab stop, then tmt colab serve --background.\n", r.version, c.version)
+		}
+	}
+	r.retryAt = time.Now().Add(r.wait)
 	return false
 }
 

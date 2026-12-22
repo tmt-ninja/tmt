@@ -27,6 +27,9 @@ const ListPath = local + "page-list"
 const ManagementPath = "/.tmt/colab/management"
 const protocol = "colab-sync-v2"
 
+// ReleaseStatusPath tells the CLI what /api/serve-release tells a paired browser.
+const ReleaseStatusPath = local + "release"
+
 // mintBatchProtocol is offered by a browser that takes several read mints
 // in one request, each answered as an indexed object result.
 const mintBatchProtocol = "colab-sync-v2-mint-batch"
@@ -421,6 +424,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			err = codedError{404, err.Error(), err}
 		}
 		result(w, change, err)
+	case "POST " + ReleaseStatusPath:
+		respond(w, 200, s.releaseInfo.status())
 	case "POST " + ListPath:
 		data, err := s.owner.Store.Catalog(ctx, s.owner.Key)
 		result(w, data, err)

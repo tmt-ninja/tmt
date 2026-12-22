@@ -194,3 +194,47 @@ func TestStopWithoutServe(t *testing.T) {
 		t.Fatal("stop created state", err)
 	}
 }
+
+// A serve from before the status route cannot name its release, but is still
+// told apart from one of this release.
+func TestOlderServeNamesBothReleases(t *testing.T) {
+	const commands = " is installed. Run tmt colab stop, then tmt colab serve --background."
+	for _, tc := range []struct {
+		name, body, want string
+		status           int
+	}{
+		{"before the route", `{"code":"NOT FOUND"}`, "Colab is already serving with an older release; release " + Version + commands, 404},
+		{"another release", `{"running":"0.1.0-alpha.1"}`, "Colab is already serving with 0.1.0-alpha.1; release " + Version + commands, 200},
+		{"this release", `{"running":"` + Version + `"}`, "", 200},
+		{"draining", `{"code":"UNAVAILABLE"}`, "", 503},
+		{"unreadable", `{`, "", 200},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _ := testLocalCommand(t)
+			holdServeLock(t, c.root)
+			listener, err := net.Listen("unix", filepath.Join(c.root, "colab", "door.sock"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(listener.Addr().String(), 0600); err != nil {
+				t.Fatal(err)
+			}
+			server := http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != "POST" || r.URL.Path != serve.ReleaseStatusPath {
+					t.Error("unexpected request", r.Method, r.URL.Path)
+				}
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			})}
+			exited := make(chan error, 1)
+			go func() { exited <- server.Serve(listener) }()
+			defer func() {
+				_ = server.Close()
+				<-exited
+			}()
+			if got := c.olderServe(t.Context()); got != tc.want {
+				t.Fatalf("%q, want %q", got, tc.want)
+			}
+		})
+	}
+}

@@ -90,6 +90,9 @@ func (c *command) serve(ctx context.Context, o serveOptions, h *extserve.Handoff
 		failure := extserve.NewStartupError("COLAB_START_FAILED", err.Error())
 		if errors.Is(err, colabstore.ErrAlreadyServing) {
 			failure.Code = "COLAB_ALREADY_SERVING"
+			if message := c.olderServe(ctx); message != "" {
+				failure.Message = message
+			}
 		}
 		if c.stop.Load() {
 			failure = &handshake.Cancelled
@@ -131,7 +134,7 @@ func (c *command) serve(ctx context.Context, o serveOptions, h *extserve.Handoff
 	if err != nil {
 		return fail(err, true)
 	}
-	server.TrackRelease(c.exe, Version, c.json || o.worker)
+	server.TrackRelease(c.exe, Version, c.json || o.worker, c.stderr)
 	door, err := server.Connect(c.core, c.stop.Load)
 	if err != nil {
 		return fail(err, false)
@@ -148,6 +151,26 @@ func (c *command) serve(ctx context.Context, o serveOptions, h *extserve.Handoff
 		return fail(err, true)
 	}
 	return server.Run(ctx, door.State)
+}
+
+// olderServe words the refusal when the serve that holds the space runs another
+// release than this one, which a background serve cannot say for itself. It is
+// empty when the releases match or the serve does not answer.
+func (c *command) olderServe(ctx context.Context) string {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	code, raw, err := serve.Post(ctx, c.root, serve.ReleaseStatusPath, nil)
+	var running struct{ Running string }
+	switch {
+	case err != nil:
+		return ""
+	// A release from before the route answers 404. Its version stays unknown.
+	case code == 404:
+		running.Running = "an older release"
+	case code != 200 || json.Unmarshal(raw, &running) != nil || running.Running == "" || running.Running == Version:
+		return ""
+	}
+	return fmt.Sprintf("Colab is already serving with %s; release %s is installed. Run tmt colab stop, then tmt colab serve --background.", running.Running, Version)
 }
 func status(ctx context.Context, s *serve.Server, d serve.Door) object {
 	value := object{"state": "mounted", "profile": "colab-sync-v2", "socket": s.Path, "spaceId": s.Space(), "door": d.State, "origin": nil, "url": nil, "paired": nil, "devices": d.Devices, "pages": nil, "page": nil, "shortLink": nil, "opened": false, "warning": nil, "memoryLimit": colabdecoder.MemoryLimit()}

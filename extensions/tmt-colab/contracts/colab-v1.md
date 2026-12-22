@@ -5969,17 +5969,25 @@ verified, for the same session, while the live list names the same revision for 
 covers its epoch, cuts and the membership head); otherwise it reads and verifies the list again.
 
 A serve running from an installed release (`<lib>/tmt-colab/releases/<id>/tmt-colab`)
-follows the install's `current` selection (`serve_release.rs`); version direction belongs to
+follows the install's `current` selection (`serve/release.go`); version direction belongs to
 installation, not Colab. A different release with a different receipt version is checked
 at most every five seconds while serving, including background and JSON modes. The release
 must remain under the same `releases` directory, with an owned regular executable matching
 its receipt SHA-256 (bounded to 512 MiB and ten seconds). The selected executable's hidden,
 read-only `serve --upgrade-check --json --no-open` confirms its bundled app, existing root
 keys and supported store before any cutoff. It does not migrate, open a door or pair a device.
-A failed check leaves the old service live and prints one warning naming both versions and
-`Run tmt colab stop, then tmt colab serve --background.` The same session-admitted
-`GET /api/serve-release` returns `{running, installed, restartFailed:true}` for that failed
-selection; otherwise the existing `{running, installed}` or `{running}` shapes apply.
+A failed check leaves the old service live. It can fail for a reason that passes (a busy
+machine, Core unavailable while it upgrades), so it is no verdict on the release: the same
+selection is checked again after 5 s, then each time twice as late, up to every 5 minutes.
+The first failure of a version prints one warning naming both versions and
+`Run tmt colab stop, then tmt colab serve --background.`; a background serve has no terminal to
+print it to. Until a check passes, the session-admitted `GET /api/serve-release` returns
+`{running, installed, restartFailed:true}` for that selection; otherwise the existing
+`{running, installed}` or `{running}` shapes apply. The local CLI reads the same object from
+the private route `POST /.tmt/colab/local/release`. When `serve` is refused with
+`COLAB_ALREADY_SERVING` and the running release differs from the CLI's, the message names both
+versions and `Run tmt colab stop, then tmt colab serve --background.`; a serve from before that
+route (404) is named `an older release`.
 Versions are at most 64 characters of `[0-9A-Za-z.+-]`; malformed selections and development
 binaries cannot start a replacement. A same-version reinstall remains unchanged.
 
