@@ -548,7 +548,12 @@ func TestDigestClosingAndQueuedWakeBoundaryMatchesNative(t *testing.T) {
 		quiet := reply("Confirm receipt", "Confirmed", "quiet-fence", "--quiet")
 		ordinary := reply("Request with a result", "Ordinary result", "talk-fence")
 		invoke("digest.policy.clear", map[string]any{"identityId": sender, "ownerIdentityId": lead, "setterIdentityId": lead, "expectedRevision": 1}, "", &ignored)
-		resultOnly := claim(sender, 2)
+		// Go does not count the quiet reply as waiting. Both still hand it over.
+		waiting := 1
+		if w.rt.name == "native" {
+			waiting = 2
+		}
+		resultOnly := claim(sender, waiting)
 		if strings.Count(resultOnly, quiet) != 1 || strings.Count(resultOnly, ordinary) != 1 || !strings.Contains(resultOnly, "Confirmed") ||
 			!strings.Contains(resultOnly, "Ordinary result") || strings.Contains(resultOnly, "--receipt ") ||
 			strings.Contains(resultOnly, output.SharedClosingGuidance) || strings.Contains(resultOnly, output.ClosingGuidance) {

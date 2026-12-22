@@ -636,6 +636,14 @@ func (f *claudeDigestWorkerFixture) ReadDigestPromptHandoff(context.Context, cor
 	return core.DigestPromptHandoffPage{}, nil
 }
 
+func (f *claudeDigestWorkerFixture) ReadChecklist(ctx context.Context, q core.DigestChecklistQuery) (core.DigestChecklistPage, error) {
+	return f.digestWorkerBoundaryStore.ReadChecklist(ctx, q)
+}
+
+func (f *claudeDigestWorkerFixture) Settle(ctx context.Context, q core.DigestSettlement) (bool, error) {
+	return f.digestWorkerBoundaryStore.Settle(ctx, q)
+}
+
 func (f *claudeDigestWorkerFixture) ConfirmDigestPromptHandoff(context.Context, core.DigestPromptHandoff) (bool, error) {
 	f.t.Fatal("Stop worker attempted to confirm a prompt handoff")
 	return false, nil

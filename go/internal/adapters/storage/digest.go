@@ -115,33 +115,53 @@ func exactDigest(r records, id core.IdentityID, checklist core.DigestChecklistID
 	return c, nil
 }
 
-func digestInventory(r records, id core.IdentityID, batch *core.DigestChecklistID, after, now uint64) (core.DigestDue, error) {
+// digestInventory counts the retained items of one checklist, or the unclaimed
+// ones, that also meet rule.
+func digestInventory(r records, id core.IdentityID, batch *core.DigestChecklistID, rule string, after, now uint64) (core.DigestDue, error) {
 	var d core.DigestDue
-	err := r.one("SELECT COUNT(*),COALESCE(MAX(i.sequence),0) FROM focus_items i JOIN request_attempts a USING(request_id) WHERE "+digestScope,
+	err := r.one("SELECT COUNT(*),COALESCE(MAX(i.sequence),0) FROM focus_items i JOIN request_attempts a USING(request_id) WHERE "+digestScope+" AND "+rule,
 		id, batch, now, after).Scan(&d.HeldCount, &d.ThroughSequence)
 	return d, err
 }
 
-func digestPolicyView(r records, id core.IdentityID, now uint64) (core.DigestPolicyView, error) {
+// digestHeld counts what still waits: the unclaimed items and those of an
+// unsettled claim. A person's items are never held.
+type digestHeld struct {
+	count  uint64
+	oldest *uint64
+}
+
+func readDigestHeld(r records, id core.IdentityID, priorities bool, now uint64) (digestHeld, error) {
+	var held digestHeld
+	user, err := digestIsUser(r, id)
+	if err != nil || user {
+		return held, err
+	}
+	err = r.one(`SELECT COUNT(*),MIN(i.created_at_ms) FROM focus_items i JOIN request_attempts a USING(request_id)
+		WHERE i.identity_id=?1 AND a.retention_expires_at_ms>?3 AND (i.checklist_id IS NULL OR
+		i.checklist_id=(SELECT id FROM focus_checklists WHERE identity_id=?1 AND state='claimed')) AND `+digestWaits(priorities),
+		id, nil, now).Scan(&held.count, &held.oldest)
+	return held, err
+}
+
+func digestPolicyView(r records, id core.IdentityID, priorities bool, now uint64) (core.DigestPolicyView, error) {
 	view := core.DigestPolicyView{IdentityID: id, ObservedAtMs: now}
 	var err error
 	view.Policy, err = digestPolicy(r, id)
 	if err != nil {
 		return view, err
 	}
-	pending, err := digestInventory(r, id, nil, 0, now)
+	held, err := readDigestHeld(r, id, priorities, now)
 	if err != nil {
 		return view, err
 	}
-	view.HeldCount = pending.HeldCount
+	view.HeldCount = held.count
 	active, err := activeDigest(r, id)
 	if err != nil || active == nil {
 		return view, err
 	}
 	view.ActiveChecklist = &active.DigestChecklist
-	inFlight, err := digestInventory(r, id, &active.ID, 0, now)
-	view.HeldCount += inFlight.HeldCount
-	return view, err
+	return view, nil
 }
 
 func digestBatch[T any](s *Storage, ctx context.Context, q core.DigestIdentityQuery, read func(records, *core.Identity) (T, error)) ([]T, error) {
@@ -170,8 +190,13 @@ func digestBatch[T any](s *Storage, ctx context.Context, q core.DigestIdentityQu
 }
 
 func (s *Storage) ReadPolicies(ctx context.Context, q core.DigestIdentityQuery) ([]core.DigestPolicyView, error) {
+	var read digestEligibilityReader
 	return digestBatch(s, ctx, q, func(r records, i *core.Identity) (core.DigestPolicyView, error) {
-		return digestPolicyView(r, i.ID, q.NowMs)
+		priorities, err := read.hasPriorities(r)
+		if err != nil {
+			return core.DigestPolicyView{}, err
+		}
+		return digestPolicyView(r, i.ID, priorities, q.NowMs)
 	})
 }
 
@@ -208,7 +233,11 @@ func (s *Storage) WritePolicy(ctx context.Context, p core.DigestPolicyWrite) (co
 		if err != nil {
 			return err
 		}
-		view, err = digestPolicyView(r, p.IdentityID, p.NowMs)
+		priorities, err := digestTables(r, false)
+		if err != nil {
+			return err
+		}
+		view, err = digestPolicyView(r, p.IdentityID, priorities, p.NowMs)
 		return err
 	})
 	if err != nil {
@@ -226,8 +255,15 @@ func (s *Storage) MarkDue(ctx context.Context, q core.DigestDueQuery) (core.Dige
 		if _, err := digestIdentity(r, q.IdentityID); err != nil {
 			return err
 		}
-		var err error
-		due, err = digestInventory(r, q.IdentityID, nil, 0, q.NowMs)
+		user, err := digestIsUser(r, q.IdentityID)
+		if err != nil || user {
+			return err
+		}
+		priorities, err := digestTables(r, false)
+		if err != nil {
+			return err
+		}
+		due, err = digestInventory(r, q.IdentityID, nil, digestWaits(priorities), 0, q.NowMs)
 		if err != nil || due.HeldCount == 0 {
 			return err
 		}

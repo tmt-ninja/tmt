@@ -15,6 +15,7 @@ var errDeliveryEvidence = errors.New("invalid stored delivery evidence")
 type deliveryProjector struct {
 	r          records
 	calendar   digestCalendar
+	digest     digestEligibilityReader
 	now        uint64
 	recipients map[core.IdentityID]deliveryRecipient
 }
@@ -146,16 +147,15 @@ func (p *deliveryProjector) readHoldLimits(id core.IdentityID, recipient *delive
 }
 
 func (p *deliveryProjector) readLegacyHold(id core.IdentityID, recipient *deliveryRecipient) error {
-	const oldest = `SELECT MIN(held) FROM (
-		SELECT MIN(i.created_at_ms) AS held FROM focus_items i JOIN request_attempts a USING(request_id)
-		WHERE i.identity_id=?1 AND i.checklist_id IS NULL AND a.retention_expires_at_ms>?2
-		UNION ALL
-		SELECT MIN(i.created_at_ms) FROM focus_checklists c JOIN focus_items i ON i.checklist_id=c.id
-		JOIN request_attempts a USING(request_id)
-		WHERE c.identity_id=?1 AND c.state='claimed' AND i.identity_id=?1 AND a.retention_expires_at_ms>?2)`
-	if err := p.r.one(oldest, id, p.now).Scan(&recipient.oldestHeld); err != nil {
+	priorities, err := p.digest.hasPriorities(p.r)
+	if err != nil {
 		return err
 	}
+	held, err := readDigestHeld(p.r, id, priorities, p.now)
+	if err != nil {
+		return err
+	}
+	recipient.oldestHeld = held.oldest
 	legacy, err := digestPolicy(p.r, id)
 	if err != nil {
 		return err

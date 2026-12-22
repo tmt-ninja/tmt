@@ -74,5 +74,32 @@ func TestClaudeDirectNoticeProcess(t *testing.T) {
 		if !strings.HasPrefix(lines[2], "▚ TMT · 1 item waiting · ") {
 			t.Fatal(lines)
 		}
+		s.emit("UserPromptSubmit", lines[2])
+		s.stop()
+
+		// A quiet reply wakes nobody. The next prompt someone types carries it,
+		// once, and the seat stays open for later work.
+		asked = c.jsonCommand("talk", member, "please confirm", "--detach", "--identity", name)["requestId"].(string)
+		receipt = field(c.jsonCommand("x", "show", asked, "--incoming", "--identity", member), "exchange.reply.receipt").(string)
+		c.jsonCommand("reply", asked, "--receipt", receipt, "--quiet", "--message", "confirmed, nothing to do")
+		waitWithin(t, 20*time.Second, "the quiet reply to be held", func() bool {
+			return len(c.rows("SELECT 1 FROM focus_items WHERE source='result' AND checklist_id IS NULL")) == 1
+		})
+		c.jsonCommand("check", name)
+		if got := s.texts("paste", "line"); len(got) != 4 {
+			t.Fatalf("a quiet reply woke the seat: %q", got)
+		}
+		typed := s.emit("UserPromptSubmit", "a person types this")
+		if text := field(jsonObject(t, typed), "hookSpecificOutput.additionalContext").(string); !strings.Contains(text, "confirmed, nothing to do") {
+			t.Fatalf("typed turn lost the quiet reply: %s", text)
+		}
+		if again := s.emit("UserPromptSubmit", "and this"); strings.Contains(again, "confirmed, nothing to do") {
+			t.Fatalf("quiet reply shown twice: %s", again)
+		}
+		s.stop()
+		c.jsonCommand("talk", name, "third update", "--no-reply", "--identity", member)
+		waitWithin(t, 10*time.Second, "a wake line after the typed turn", func() bool {
+			return len(s.texts("paste", "line")) == 6
+		})
 	})
 }

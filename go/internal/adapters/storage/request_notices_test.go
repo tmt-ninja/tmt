@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -315,13 +316,23 @@ func TestQuietReplyWithNoDigestWaitsForCompanion(t *testing.T) {
 	}
 	requireNoNoticeWrites(t, store, before)
 	requireQuietBoundary(t, store, query.IdentityID, query.NowMs)
-	batch, err := store.ReadChecklist(ctx, core.DigestChecklistQuery{
-		IdentityID: query.IdentityID, NowMs: query.NowMs, Limit: 128,
+	requireQuietKept(t, store, query.IdentityID, in.RequestID)
+}
+
+// requireQuietKept checks that these quiet results still go along with the
+// member's next checklist, although nothing waits for them.
+func requireQuietKept(t *testing.T, store *Storage, id core.IdentityID, want ...core.RequestID) {
+	t.Helper()
+	var got []core.RequestID
+	err := store.transact(t.Context(), true, func(r records) error {
+		items, err := digestItems(r, "i.identity_id=?1 AND i.checklist_id IS NULL AND "+digestQuiet+" ORDER BY i.sequence", id)
+		for _, item := range items {
+			got = append(got, item.RequestID)
+		}
+		return err
 	})
-	if err != nil || len(batch.Items) != 1 || batch.Items[0].RequestID != in.RequestID ||
-		batch.Items[0].Source != core.DigestSourceResult || batch.Items[0].Final.Response == nil ||
-		*batch.Items[0].Final.Response != first.Body {
-		t.Fatalf("quiet boundary item: %+v %v", batch, err)
+	if err != nil || !slices.Equal(got, want) {
+		t.Fatalf("kept quiet results %v, want %v: %v", got, want, err)
 	}
 }
 
@@ -349,7 +360,7 @@ func TestQuietReplyJoinsOrdinaryHeldReplyWithoutChangingReplay(t *testing.T) {
 	}
 	// Once the hold expires, the ordinary reply can carry the quiet one.
 	stats, err := store.ReadStats(ctx, core.DigestIdentityQuery{IdentityIDs: []core.IdentityID{query.IdentityID}, NowMs: 30001})
-	if err != nil || len(stats) != 1 || stats[0].HeldCount != 2 || stats[0].DueCount != 2 {
+	if err != nil || len(stats) != 1 || stats[0].HeldCount != 1 || stats[0].DueCount != 1 {
 		t.Fatalf("mixed idle batch: %+v %v", stats, err)
 	}
 	before := noticeChanges(t, store)
@@ -364,9 +375,10 @@ func TestQuietReplyJoinsOrdinaryHeldReplyWithoutChangingReplay(t *testing.T) {
 		t.Fatalf("ordinary held final did not open a delivery: %t %v", wakes, err)
 	}
 	page, err := store.ReadChecklist(ctx, core.DigestChecklistQuery{IdentityID: query.IdentityID, NowMs: query.NowMs, Limit: 128})
-	if err != nil || len(page.Items) != 2 || page.Items[0].RequestID != quiet.RequestID || page.Items[1].RequestID != ordinary.RequestID {
-		t.Fatalf("shared inventory: %+v %v", page, err)
+	if err != nil || len(page.Items) != 1 || page.Items[0].RequestID != ordinary.RequestID {
+		t.Fatalf("held list: %+v %v", page, err)
 	}
+	requireQuietKept(t, store, query.IdentityID, quiet.RequestID)
 	requireNoNoticeWrites(t, store, before)
 }
 
@@ -393,7 +405,7 @@ func TestQuietReplyWaitsForEligibleCompanion(t *testing.T) {
 		t.Fatal(err)
 	}
 	held, err := store.ReadStats(ctx, core.DigestIdentityQuery{IdentityIDs: []core.IdentityID{bindingOwnerID}, NowMs: 10000})
-	if err != nil || len(held) != 1 || held[0].HeldCount != 1 || held[0].DueCount != 0 || held[0].NextEligibleAtMs != nil {
+	if err != nil || len(held) != 1 || held[0].HeldCount != 0 || held[0].DueCount != 0 || held[0].NextEligibleAtMs != nil {
 		t.Fatalf("quiet-only policy: %+v %v", held, err)
 	}
 	// Keep the policy active through the low deadline. With a lapsed
@@ -401,7 +413,7 @@ func TestQuietReplyWaitsForEligibleCompanion(t *testing.T) {
 	editResumeFixture(t, store, "UPDATE focus_policies SET until_ms=610000 WHERE identity_id=?", bindingOwnerID)
 	clock.ms = 21000
 	// The quiet reply can join a batch but cannot open it by itself.
-	if due, err := store.MarkDue(ctx, core.DigestDueQuery{IdentityID: bindingOwnerID, NowMs: 21000}); err != nil || due.HeldCount != 1 {
+	if due, err := store.MarkDue(ctx, core.DigestDueQuery{IdentityID: bindingOwnerID, NowMs: 21000}); err != nil || due != (core.DigestDue{}) {
 		t.Fatalf("mark quiet reply due: %+v %v", due, err)
 	}
 	low := optIntoRequestHold(holdRequest())
@@ -411,9 +423,9 @@ func TestQuietReplyWaitsForEligibleCompanion(t *testing.T) {
 	if p, err := service.Enqueue(ctx, low); err != nil || p.DigestUntilMs == nil || *p.DigestUntilMs != 600000 {
 		t.Fatalf("low: %+v %v", p, err)
 	}
-	for _, tc := range []struct{ at, due uint64 }{{599999, 0}, {600000, 2}} {
+	for _, tc := range []struct{ at, due uint64 }{{599999, 0}, {600000, 1}} {
 		stats, err := store.ReadStats(ctx, core.DigestIdentityQuery{IdentityIDs: []core.IdentityID{bindingOwnerID}, NowMs: tc.at})
-		if err != nil || len(stats) != 1 || stats[0].HeldCount != 2 || stats[0].DueCount != tc.due || stats[0].NextEligibleAtMs == nil || *stats[0].NextEligibleAtMs != 600000 {
+		if err != nil || len(stats) != 1 || stats[0].HeldCount != 1 || stats[0].DueCount != tc.due || stats[0].NextEligibleAtMs == nil || *stats[0].NextEligibleAtMs != 600000 {
 			t.Fatalf("stats at %d: %+v %v", tc.at, stats, err)
 		}
 		if wakes, err := store.DigestHeldWakes(ctx, core.DigestDueQuery{IdentityID: bindingOwnerID, NowMs: tc.at}); err != nil || wakes != (tc.due > 0) {
@@ -490,8 +502,8 @@ func TestDigestConfirmationDelivery(t *testing.T) {
 			q := core.DigestClaim{IdentityID: bindingOwnerID, Opportunity: op, Kind: core.DigestProjectionFull, ChecklistID: digestTestChecklist, AttemptToken: digestTestToken, NowMs: now}
 			if tc.quiet && !tc.idle {
 				preview.Limit = 1
-				if prefix, err := store.ClaimableItems(ctx, preview); err != nil || len(prefix.Items) != 0 {
-					t.Fatalf("quiet prefix: %+v %v", prefix, err)
+				if short, err := store.ClaimableItems(ctx, preview); err != nil || len(short.Items) != 1 || short.Items[0].RequestID != ordinary.RequestID {
+					t.Fatalf("small page stalled the opener: %+v %v", short, err)
 				}
 				q.ThroughLimit = &page.Items[0].Sequence
 				if claim, err := store.Claim(ctx, q); err != nil || claim != nil {
@@ -526,8 +538,11 @@ func TestDigestConfirmationDelivery(t *testing.T) {
 			}
 			requireQuietBoundary(t, store, bindingOwnerID, now+2)
 			held, err := store.ReadChecklist(ctx, core.DigestChecklistQuery{IdentityID: bindingOwnerID, NowMs: now + 2, Limit: 128})
-			if err != nil || tc.idle && (len(held.Items) != 1 || held.Items[0].RequestID != want[0]) || !tc.idle && len(held.Items) != 0 {
+			if err != nil || len(held.Items) != 0 {
 				t.Fatalf("remaining: %+v %v", held, err)
+			}
+			if tc.idle {
+				requireQuietKept(t, store, bindingOwnerID, want[0])
 			}
 		})
 	}

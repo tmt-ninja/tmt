@@ -358,9 +358,11 @@ owns event cardinality, direction, window rounding, `--bucket` summing
   re-derives queued legacy members from request keys.
 - A quiet final (`tmt reply --quiet`, `quiet_responses`, migration 101) is marked in the
   accepting transaction. `request::digest::hold_originator_notice` always holds its notice, with
-  or without a Digest, so it is never dropped; `digest::flush` opens no idle delivery while only
-  quiet results are held (`storage::requests::digest_held_wakes`), and the originator's next
-  turn-boundary claim or another item's batch hands it over (#6985).
+  or without a Digest, so it is never dropped. It opens no delivery by itself (`digestOpens` in
+  `storage/digest_eligibility.go`) unless it answers a low message whose wait has passed. The
+  originator's next checklist or prompt hook (`digest.QuietContext`) hands it over (#6985, #8720).
+- `digestWaits` in the same file is the one rule for what a member still waits for. Held counts,
+  ages, pacing, message state and the unclaimed list derive from it at read time; do not store it.
 - `request::notification::batch` owns the quiet/deadline policy; `reply_notice` composes
   enrollment evidence, enqueue, binding-fenced delivery and one-shot settlement;
   `reply_notice_command` schedules finite detached workers that claim by process-incarnation CAS

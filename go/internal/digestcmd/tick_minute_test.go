@@ -47,8 +47,12 @@ func TestDigestMinuteLowDoesNotAdvanceOrdinaryPacing(t *testing.T) {
 	if row.rule(70000) != "auto_hold" || row.rule(110000) != "auto_cap" {
 		t.Fatal("low changed the auto cap")
 	}
+	// Past its wait a low item goes to a busy member too.
+	if row.rule(79999) != "auto_hold" || row.rule(80000) != "auto_cap" {
+		t.Fatal("overdue low waits for idle")
+	}
 	row.heldCount, row.oldestNonLowAt = 1, nil
-	if row.rule(79999) != "" || row.rule(80000) != "auto_hold" {
+	if row.rule(79999) != "" || row.rule(80000) != "auto_cap" {
 		t.Fatal("lone low did not respect its deadline")
 	}
 }

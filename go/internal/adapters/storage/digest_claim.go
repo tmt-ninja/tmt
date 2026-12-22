@@ -67,6 +67,9 @@ func (s *Storage) Claim(ctx context.Context, q core.DigestClaim) (*core.DigestCh
 				return err
 			}
 		}
+		if active != nil && q.Accompany {
+			return nil
+		}
 		if active != nil {
 			stale, err := digestStale(r, q.IdentityID, q.NowMs)
 			if err != nil || stale == nil {
@@ -156,18 +159,27 @@ func claimFullDigest(r records, identity *core.Identity, q core.DigestClaim, cal
 	if err != nil {
 		return nil, err
 	}
-	if q.Opportunity == core.DigestOpportunityIdle && q.FromSequence != 0 {
-		e.pending += fmt.Sprintf(" AND i.sequence>=%d", q.FromSequence)
-	}
 	if q.ThroughLimit != nil {
 		e.through = min(e.through, *q.ThroughLimit)
 	}
-	if q.Opportunity == core.DigestOpportunityTurnBoundary {
-		if err := releaseDigestReoffers(r, identity.ID, e, q.NowMs); err != nil {
+	if q.Opportunity == core.DigestOpportunityTurnBoundary && !q.Accompany {
+		released, err := releaseDigestReoffers(r, identity.ID, e, q.NowMs)
+		if err != nil {
 			return nil, err
 		}
+		e.offerAgain(released)
 	}
-	count, err := digestSelectedCount(r, identity.ID, e, q.NowMs)
+	if q.FromSequence != 0 {
+		e.pending += fmt.Sprintf(" AND i.sequence>=%d", q.FromSequence)
+	}
+	var count core.DigestDue
+	if q.Accompany {
+		e.selectQuiet()
+		err = r.one("SELECT COUNT(*),COALESCE(MAX(i.sequence),0)"+e.selectedFrom(), identity.ID, e.through, q.NowMs).
+			Scan(&count.HeldCount, &count.ThroughSequence)
+	} else {
+		count, err = digestSelectedCount(r, identity.ID, e, q.NowMs)
+	}
 	if err != nil || count.HeldCount == 0 {
 		return nil, err
 	}

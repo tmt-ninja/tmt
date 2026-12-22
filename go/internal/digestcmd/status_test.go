@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -67,6 +68,37 @@ func TestStatusSeparatesUnknownStatsAndKnownAutoCap(t *testing.T) {
 	if capped.Held == nil || *capped.Held != 3 || capped.Next != nil || capped.TimeToSend == nil ||
 		*capped.TimeToSend != 0 || len(capped.Labels) != 3 || capped.Labels[2].Text != "Due now" {
 		t.Fatalf("exact auto cap reported the wrong deadline: %+v", capped)
+	}
+	// The board shows these labels as they are.
+	for _, tc := range []struct{ name, stats, held, next string }{
+		{"nothing waits", `{"heldCount":0,"observedAtMs":100000,"oldestHeldAgeMs":null}`, "", ""},
+		{"low before its wait", `{"heldCount":3,"observedAtMs":100000,"oldestHeldAgeMs":90000,"lowCount":3,"lowDeadlineMs":160000,"oldestNonLowAtMs":null}`, "3 held", "Latest in 1:00"},
+		{"low past its wait", `{"heldCount":1,"observedAtMs":100000,"oldestHeldAgeMs":90000,"lowCount":1,"lowDeadlineMs":100000,"oldestNonLowAtMs":null}`, "1 held", "Due now"},
+		{"ordinary first", `{"heldCount":2,"observedAtMs":100000,"oldestHeldAgeMs":90000,"lowCount":1,"lowDeadlineMs":900000,"oldestNonLowAtMs":70000}`, "2 held", ""},
+	} {
+		var doc tickDocument
+		if err := json.Unmarshal([]byte(tc.stats), &doc); err != nil {
+			t.Fatal(err)
+		}
+		row := computeStatusRow(config, identity, doc, 100000)
+		var texts []string
+		for _, label := range row.Labels[1:] {
+			texts = append(texts, label.Text)
+		}
+		want := []string{}
+		if tc.held != "" {
+			want = append(want, tc.held)
+		}
+		if tc.next == "" && tc.held != "" {
+			left := 70000 + config.AutoCaps(id).WaitMs - 100000
+			tc.next = "Latest in " + statusClock(left)
+		}
+		if tc.next != "" {
+			want = append(want, tc.next)
+		}
+		if strings.Join(texts, "|") != strings.Join(want, "|") {
+			t.Errorf("%s: labels %q, want %q", tc.name, texts, want)
+		}
 	}
 }
 

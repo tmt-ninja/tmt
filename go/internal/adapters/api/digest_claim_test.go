@@ -264,12 +264,12 @@ func TestDigestAPIClaimsExactHeldRequestAndFlushRefusesOffline(t *testing.T) {
 		if err != nil || hint != nil {
 			t.Fatalf("quiet final: %+v %v", hint, err)
 		}
-		if due, err := session.store.MarkDue(t.Context(), core.DigestDueQuery{IdentityID: sender, NowMs: now}); err != nil || due.HeldCount != 1 {
+		if due, err := session.store.MarkDue(t.Context(), core.DigestDueQuery{IdentityID: sender, NowMs: now}); err != nil || due.HeldCount != 0 {
 			t.Fatalf("quiet due item: %+v %v", due, err)
 		}
 		stats := call(t, "digest.stats.show", fmt.Sprintf(`{"identities":[%q]}`, sender))
-		if stats.Status != 0 || !strings.Contains(string(stats.Body), `"heldCount":1,`) || !strings.Contains(string(stats.Body), `"dueCount":0,`) || !strings.Contains(string(stats.Body), `"nextEligibleAtMs":null`) {
-			t.Errorf("quiet reply must stay held without an idle opportunity: %s", stats.Body)
+		if stats.Status != 0 || !strings.Contains(string(stats.Body), `"heldCount":0,`) || !strings.Contains(string(stats.Body), `"dueCount":0,`) || !strings.Contains(string(stats.Body), `"nextEligibleAtMs":null`) {
+			t.Errorf("quiet reply must not wait or get an idle opportunity: %s", stats.Body)
 		}
 		// A relative PATH entry makes readiness fail at executable lookup.
 		// The quiet-only flush must return before either readiness path.
@@ -315,5 +315,32 @@ func TestDigestAPIClaimsExactHeldRequestAndFlushRefusesOffline(t *testing.T) {
 			t.Fatalf("quiet turn-boundary claim = %s", got.Body)
 		}
 	})
-
+	t.Run("overdue quiet answer waits for an offline member", func(t *testing.T) {
+		in.RequestID = "req_7824dc24-aa1b-4b92-a959-4f456f058bc8"
+		in.AttemptID = core.AttemptID("a_" + string(in.RequestID))
+		in.Originator.IdentityID, in.Recipient, in.Route.Recipient = &lead, &sender, &sender
+		in.ExpiresAtMs = now + 600_000
+		in.DeliveryPolicy = &core.RequestDeliveryPolicy{Kind: core.DigestKindReview, Mode: core.RequestDeliveryRequest, Automatic: true, Priority: "low", LowMaxWaitMs: 60_000}
+		service := storage.NewRequestService(session.store, digestTestClock(now))
+		queued, err := service.EnqueueWithNotifications(t.Context(), in, core.NotificationPolicy{DeadlineMs: now + 1000, TimeoutMs: 1000})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := service.SubmitQuietResponseWithHint(t.Context(), core.SubmitResponse{RequestID: in.RequestID, Receipt: queued.Receipt, Body: "do this next"}, nil); err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct {
+			at, due uint64
+			state   string
+		}{{now + 59_999, 0, "nothing_due"}, {now + 60_000, 1, "not_idle"}} {
+			result, err := session.flushChecklist(t.Context(), flushInput{IdentityID: lead, WhenBusy: true}, tc.at, 0)
+			if err != nil || result.(map[string]any)["state"] != tc.state {
+				t.Fatalf("flush at %d: %+v %v", tc.at, result, err)
+			}
+			rows, err := session.store.ReadStats(t.Context(), core.DigestIdentityQuery{IdentityIDs: []core.IdentityID{lead}, NowMs: tc.at})
+			if err != nil || len(rows) != 1 || rows[0].HeldCount != 1 || rows[0].DueCount != tc.due {
+				t.Fatalf("stats at %d: %+v %v", tc.at, rows, err)
+			}
+		}
+	})
 }

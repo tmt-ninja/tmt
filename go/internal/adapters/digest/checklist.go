@@ -27,6 +27,9 @@ const (
 	wakePrefix      = "▚ TMT · "
 	wakeDetails     = "details in context, or run " + flavor.Binary + " inbox"
 	legacyPrefix    = "▚ TMT Digest · "
+	reminderBytes   = 512
+	// reminderRoom holds the longest reminder and its label.
+	reminderRoom = reminderBytes + 16
 )
 
 // PromptContextBytes holds any checklist within a provider's prompt budget:
@@ -100,21 +103,24 @@ func ClaimChecklistWithStage(ctx context.Context, store ports.DigestStore, input
 				break
 			}
 		}
+		if len(page.Items) == 0 {
+			return nil, ChecklistFitting, nil
+		}
 	}
 	request.Kind = core.DigestProjectionFull
 	fit := func(measure func(string) int, limit int, pointer, capture bool) uint64 {
 		request.FromSequence = 0
 		through := checklistThrough(page.Items, measure, limit, pointer, capture)
-		if page.FirstIdleOpener == 0 {
+		if page.FirstOpener == 0 {
 			return through
 		}
-		if page.Items[0].Sequence == page.FirstIdleOpener {
-			request.FromSequence = page.FirstIdleOpener
-		} else if through < page.FirstIdleOpener {
+		if page.Items[0].Sequence == page.FirstOpener {
+			request.FromSequence = page.FirstOpener
+		} else if through < page.FirstOpener {
 			// A lone early low must not consume the wake. Fit the opener
 			// instead and leave the omitted prefix pending.
 			for i, item := range page.Items {
-				if item.Sequence == page.FirstIdleOpener {
+				if item.Sequence == page.FirstOpener {
 					request.FromSequence = item.Sequence
 					return checklistThrough(page.Items[i:], measure, limit, pointer, capture)
 				}
@@ -374,6 +380,64 @@ func PromptContext(ctx context.Context, store ports.DigestPromptHandoffStore, id
 	return checklist + separator + contextText, handoff
 }
 
+// QuietContext adds the quiet replies that wait to the context of a prompt that
+// starts a turn anyway, as far as the provider keeps the text whole. They need
+// no turn of their own and no answer. The claim is settled before the hook
+// prints, as every hook delivery is; a failure leaves the ordinary context.
+func QuietContext(ctx context.Context, store ports.DigestClaimStore, id core.IdentityID, driver core.DriverName,
+	contextText string, now uint64,
+) string {
+	measure, limit, margin := promptBudget(driver)
+	if measure == nil {
+		return contextText
+	}
+	if contextText != "" {
+		limit -= measure(contextText) + measure(separator)
+	}
+	page, err := store.ClaimableItems(ctx, core.DigestClaimableQuery{
+		IdentityID: id, Opportunity: core.DigestOpportunityTurnBoundary, Limit: checklistItems, NowMs: now, Accompany: true,
+	})
+	if err != nil || len(page.Items) == 0 {
+		return contextText
+	}
+	through := checklistThrough(page.Items, measure, limit, validRequestID(page.Items[0].RequestID), false)
+	if through == 0 {
+		return contextText
+	}
+	batch, err := store.Claim(ctx, core.DigestClaim{
+		IdentityID: id, Opportunity: core.DigestOpportunityTurnBoundary, Kind: core.DigestProjectionFull, NowMs: now,
+		ChecklistID: core.DigestChecklistID(wakeUUID()), AttemptToken: core.DigestAttemptToken(wakeUUID()),
+		ThroughLimit: &through, Accompany: true,
+	})
+	if err != nil || batch == nil {
+		return contextText
+	}
+	page, err = store.ReadChecklist(ctx, core.DigestChecklistQuery{IdentityID: id, ChecklistID: &batch.ID, Limit: checklistItems, NowMs: now})
+	fits := err == nil && len(page.Items) > 0 && page.Total == uint64(len(page.Items))
+	var text string
+	if fits {
+		text = renderFullChecklist(page.Items)
+		if measure(text) > limit+margin && len(page.Items) == 1 {
+			text = renderPointer(id, page.Items[0], "")
+		}
+		if fits = measure(text) <= limit+margin; fits {
+			text = withReminder(batch, text, limit+margin-measure(text) < reminderRoom)
+		}
+	}
+	if !fits {
+		_ = SettleClaim(ctx, store, *batch, ports.DeliveryNotStarted, false, now)
+		return contextText
+	}
+	// The turn is already open, so nothing waits for a continuation of it.
+	if err := SettleClaim(ctx, store, *batch, ports.DeliveryDelivered, true, now); err != nil {
+		return contextText
+	}
+	if contextText == "" {
+		return text
+	}
+	return text + separator + contextText
+}
+
 // renderHandoff is the full checklist, whose captured request says that the
 // turn's final message is its reply.
 func renderHandoff(items []core.DigestItem, capture core.RequestID) string {
@@ -455,7 +519,7 @@ func DeliverIdleChecklist(ctx context.Context, store ports.DigestStore, input Cl
 }
 
 // SettleClaim closes the exact attempt using only the transport outcome.
-func SettleClaim(ctx context.Context, store ports.DigestStore, batch core.DigestChecklist, outcome ports.DeliveryOutcome, started bool, now uint64) error {
+func SettleClaim(ctx context.Context, store ports.DigestClaimStore, batch core.DigestChecklist, outcome ports.DeliveryOutcome, started bool, now uint64) error {
 	return settleClaim(ctx, store.Settle, batch, outcome, started, now)
 }
 
@@ -481,13 +545,13 @@ func settleClaim(ctx context.Context, settle func(context.Context, core.DigestSe
 
 // The checklist has already been fitted. A canonical wake token has no
 // spare text field. Never change its grammar or displace a message.
-func withReminder(batch *core.DigestChecklist, text string, wakeLine bool) string {
+func withReminder(batch *core.DigestChecklist, text string, noRoom bool) string {
 	if batch.Reminder == "" {
 		return text
 	}
 	batch.ReminderResult = "no_space"
 	const prefix = "\nReminder: "
-	if wakeLine || len(batch.Reminder) > 512 || strings.IndexFunc(batch.Reminder, func(r rune) bool {
+	if noRoom || len(batch.Reminder) > reminderBytes || strings.IndexFunc(batch.Reminder, func(r rune) bool {
 		return unicode.IsControl(r) || unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r)
 	}) >= 0 || len(text)+len(prefix)+len(batch.Reminder) > checklistLimit {
 		return text

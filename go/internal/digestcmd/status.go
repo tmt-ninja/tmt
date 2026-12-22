@@ -305,14 +305,32 @@ func computeStatusRow(config settings.TickSettings, id statusIdentity, stats tic
 		row.Delivered, row.NextEligible = optionalStatusNumber(stats, "deliveredDigests"), optionalStatusNumber(stats, "nextEligibleAtMs")
 		if ageOK {
 			row.Age = &age
-			if held > 0 && hold != 0 && observed >= age && core.ValidJSSafeInteger(observed-age+hold) {
-				deadline := observed - age + hold
-				row.Next = &deadline
-				left := subtract(deadline, now)
-				row.TimeToSend = &left
+		}
+		// The tick paces on the same split between ordinary and low work.
+		ordinary := held
+		var next *uint64
+		consider := func(deadline uint64) {
+			if core.ValidJSSafeInteger(deadline) && (next == nil || deadline < *next) {
+				next = &deadline
 			}
 		}
-		if hold != 0 && held >= limit {
+		oldest, oldestOK := subtract(observed, age), ageOK && observed >= age
+		if low, ok := stats.number("lowCount"); ok && low > 0 && low <= held {
+			ordinary = held - low
+			oldest, oldestOK = stats.number("oldestNonLowAtMs")
+			if deadline, ok := stats.number("lowDeadlineMs"); ok && hold != 0 {
+				consider(deadline)
+			}
+		}
+		if ordinary > 0 && hold != 0 && oldestOK {
+			consider(oldest + hold)
+		}
+		if next != nil {
+			row.Next = next
+			left := subtract(*next, now)
+			row.TimeToSend = &left
+		}
+		if hold != 0 && ordinary > 0 && ordinary >= limit {
 			due := uint64(0)
 			row.TimeToSend = &due
 		}

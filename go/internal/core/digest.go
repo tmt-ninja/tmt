@@ -44,10 +44,12 @@ type DigestClaimableQuery struct {
 	IdentityID   IdentityID
 	Opportunity  DigestOpportunity
 	Limit, NowMs uint64
+	// Accompany selects only quiet results, for a turn that starts anyway.
+	Accompany bool
 }
 type DigestChecklistPage struct {
-	// FirstIdleOpener lets fitting skip passengers if the opener would be cut off.
-	FirstIdleOpener   uint64
+	// FirstOpener lets fitting skip passengers if the opener would be cut off.
+	FirstOpener       uint64
 	ActiveChecklist   *DigestChecklist
 	SelectedChecklist *DigestChecklist
 	Total             uint64
@@ -141,6 +143,8 @@ type DigestClaim struct {
 	FromSequence uint64
 	Launch       *DigestLaunchFence
 	NowMs        uint64
+	// Accompany seals only quiet results, for a turn that starts anyway.
+	Accompany bool
 }
 type DigestLaunchFence struct {
 	Expected        Binding

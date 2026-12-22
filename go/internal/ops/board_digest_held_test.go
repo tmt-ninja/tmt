@@ -333,3 +333,30 @@ func TestHeldDeliveryEvidence(t *testing.T) {
 		})
 	}
 }
+
+// The board repeats Core's held count, so what no longer waits leaves no text.
+func TestHeldCellShowsOnlyWhatWaits(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		count uint64
+		text  string
+	}{
+		{"answered request", 0, ""},
+		{"quiet reply", 0, ""},
+		{"open request", 1, "◷   1"},
+		{"overdue low request", 1, "◷   1"},
+		{"overdue low reply", 1, "◷   1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, _ := heldFixture(t)
+			status, _, _ := a.labels.digest()
+			m := status.members[sceneMember]
+			m.heldCount = ptr(tc.count)
+			status.members[sceneMember] = m
+			screen := screenOf(a, 100, 36)
+			if tc.text == "" && strings.Contains(screen, "◷   ") || tc.text != "" && !strings.Contains(screen, tc.text) {
+				t.Fatal(screen)
+			}
+		})
+	}
+}

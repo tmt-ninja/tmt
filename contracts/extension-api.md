@@ -2783,13 +2783,18 @@ a set records one) and `activeChecklist` (null or an unsettled claim). `maxHoldM
 optional on a set: the rule owner's limit on how long the oldest held message waits
 (1 through the JS-safe maximum; a clear cannot carry one). Core adds it to the oldest
 held arrival to state a held message's latest send time
-([Message state](request-response-v1.md#message-state)). Held count includes that active sealed membership.
+([Message state](request-response-v1.md#message-state)). Held count is the number of messages Core
+will still deliver by itself, including the open ones of that active claim: incoming requests that
+still accept an answer, unread announcements, and unread replies and timeout notices. An answered,
+withdrawn, expired or acknowledged message leaves it at once. A
+[quiet reply](request-response-v1.md#reply-and-result-commands) counts only when it answers a low
+message, because only then it has a delivery time of its own. A person's held count is 0.
 Current orchestration receiving replaces an old interval cap or removes a stale
 auto cap while Focus/Sleep withholds the item; a prior lease cannot promise release
 through a current hard receiving restriction.
 Policy conflicts return `DIGEST_REVISION_CONFLICT`; refresh before another write.
 
-A read without a checklist ID shows unclaimed references. A sealed read includes
+A read without a checklist ID shows the unclaimed part of the held count. A sealed read includes
 its retained membership regardless of settlement; later arrivals stay outside it.
 Each item includes `sequence`, `requestId`, `kind`, `source`, `createdAtMs`, sender
 UUID/name, `fromUser` (true when that sender is marked a person, which only an item
@@ -2858,14 +2863,14 @@ flush can settle the exact sealed attempt as `uncertain` without sending,
 adding `reason: "stale_idle_claim"` to that response. The sealed membership
 remains unavailable for automatic replay.
 
-Stats contain `identityId`, `heldCount` (including active claimed membership),
-`oldestHeldAgeMs` (null with no held references), `deliveredDigests`, `dueCount`,
+Stats contain `identityId`, `heldCount` (as in the policy view),
+`oldestHeldAgeMs` (of the messages in that count, null with none), `deliveredDigests`, `dueCount`,
 `nextEligibleAtMs` and `observedAtMs`. Ages use retained timestamps, never content.
-With pending low incoming items and no active claim, stats also include
-`lowCount`, `lowDeadlineMs` (earliest stored deadline), and `oldestNonLowAtMs`
+With pending low incoming items or quiet answers to low messages and no active claim, stats also include
+`lowCount`, `lowDeadlineMs` (earliest deadline), and `oldestNonLowAtMs`
 (oldest other pending arrival, null if none). These fields are absent otherwise.
-`dueCount` counts unclaimed mechanically eligible references and is 0 during an
-active claim. `nextEligibleAtMs` is observation time for a due range, the earlier
+`dueCount` counts the unclaimed held messages that are mechanically eligible and is 0 during an
+active claim, so it never exceeds `heldCount`. `nextEligibleAtMs` is observation time for a due range, the earlier
 known priority deadline, receiving boundary or policy expiry for held future eligibility, or null with no pending work/an active claim; it is
 neither a live-readiness guarantee nor the extension's configured send deadline.
 The delivered counter increments once on the first successful `delivered`

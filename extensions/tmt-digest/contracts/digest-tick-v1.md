@@ -88,12 +88,12 @@ Three parties deliver them; only the cap has settings (`maxWait`, `maxCount`).
 - **Idle offer: the tick.** For an `auto` member holding ordinary messages, the tick calls `digest.checklist.dueNow` and
   then `digest.checklist.flush` when something new is held (a different held count
   or oldest arrival) and again once 15 seconds have passed with the same backlog.
-  Low alone waits for its deadline. Crossing that deadline allows a new offer.
+  Low alone waits for its deadline.
   Core answers `not_idle` for a busy member, which stays held for its turn end, or
   `delivered`. A message that arrives while the agent is idle therefore waits for the
   next once-a-second look rather than for a turn end that will not come.
 - **Cap: the tick.** When the member's `maxCount` ordinary messages are held (default 5), or
-  the oldest has waited its `maxWait` (default 5 minutes), the same offer is made with `whenBusy: true`. Core then skips only its
+  the oldest has waited its `maxWait` (default 5 minutes), or a low item is past its deadline, the same offer is made with `whenBusy: true`. Core then skips only its
   live-idle evidence ([flush](../../../contracts/extension-api.md#digest-policy-and-checklist));
   the verified live binding and session, approval and host checks, claim, seal and
   settlement all stay. The cap is what keeps a member that never reports idle, or
@@ -139,11 +139,13 @@ reason and ends this member's offers for the invocation. A later tick may
 deliver independent arrivals under the ordinary due and readiness rules.
 No timer, status read or elapsed duration authorizes replay.
 
-Quiet replies alone do not open an idle delivery. They stay held for a turn
-boundary or another eligible item. A quiet-only flush returns `nothing_due`
-and the recorded decision clears the previous failure period.
+A quiet reply without a delivery time of its own opens no idle delivery and is not
+held work: the tick neither counts it nor paces on it. It goes along with the
+[next turn](../../../contracts/request-response-v1.md#reply-and-result-commands). The quiet
+answer to a low message is low work with a deadline. A quiet-only flush returns
+`nothing_due` and the recorded decision clears the previous failure period.
 
-Held counts include active sealed items. A live claim can therefore leave
+Held counts include the open items of an active claim. A live claim can therefore leave
 the due count at zero even with later arrivals. When Core answers `nothing_due`
 and the minute still has time, the tick checks the current due count. A
 positive count is reported as a partial failure and recorded as `error`
