@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vite-plus/test';
 import {
@@ -9,6 +9,7 @@ import {
   dispatch,
   goFailures,
   parseArguments,
+  runGo,
   selectTests,
   tsFailures,
   workspaceBudget,
@@ -199,6 +200,25 @@ describe('hosted test jobs', () => {
       { Action: 'pass', Package: 'm/c' },
     ].map((event) => JSON.stringify(event));
     expect(goFailures(lines.join('\n'))).toEqual(['m/a TestX', 'm/b']);
+  });
+
+  it('keeps the compiler output of a build failure in the job log', () => {
+    const events = [
+      { Action: 'build-output', ImportPath: 'm/a [m/a.test]', Output: 'a.go:1: undefined: x\n' },
+      { Action: 'fail', Package: 'm/a' },
+    ];
+    const out: string[] = [];
+    const run: Run = (_name, args, options) => {
+      if (typeof options?.report === 'string') {
+        writeFileSync(options.report, events.map((event) => JSON.stringify(event)).join('\n'));
+        return { status: 1 };
+      }
+      return { status: 0, stdout: args.includes('./internal/cli') ? 'm/cli\n' : 'm/a\n' };
+    };
+    const root = fileURLToPath(new URL('../../../', import.meta.url));
+    const env = { HOSTED_GO: './internal/a' };
+    expect(runGo(env, { run, root, print: (line) => out.push(line) })).toBe(1);
+    expect(out).toEqual(['a.go:1: undefined: x', `${FAIL_MARK}m/a`]);
   });
 
   it('names failed tooling tests and files that did not load', () => {

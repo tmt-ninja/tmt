@@ -404,7 +404,9 @@ export function runGo(env, { run, root, print }) {
         const event = JSON.parse(line);
         if (
           /^(?:output|build-output)$/.test(event.Action) &&
-          failed.some((name) => `${name} `.startsWith(`${event.Package ?? event.ImportPath} `))
+          failed.some((name) =>
+            `${name} `.startsWith(`${String(event.Package ?? event.ImportPath).split(' ')[0]} `)
+          )
         )
           print(event.Output.replace(/\n$/, '').replaceAll(FAIL_MARK, ''));
       }

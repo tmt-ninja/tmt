@@ -38,3 +38,7 @@ export function dispatch(
   }
 ): number;
 export function readGoPackages(run: Run, root: string): Package[];
+export function runGo(
+  env: Record<string, string | undefined>,
+  ports: { run: Run; root: string; print: (line: string) => void }
+): number;
