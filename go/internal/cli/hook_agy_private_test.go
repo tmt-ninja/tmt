@@ -597,7 +597,7 @@ func (f agyAdoptionFixture) run(t *testing.T, ctx context.Context, world, execut
 		command = `/bin/stty -echo && exec agy`
 	}
 	script := "export " + core.CommandWord("TMT_EXECUTABLE="+executable) + " " +
-		core.CommandWord("TMT_GO_AGY_DIGEST_FIXTURE="+private) + " TMT_GO_AGY_RECORD_ARGV=1 TMT_GO_AGY_SPLIT_HOOK_OUTPUT=1 " +
+		core.CommandWord("TMT_GO_AGY_DIGEST_FIXTURE="+private) + " TMT_GO_AGY_RECORD_ARGV=1 TMT_GO_AGY_SPLIT_HOOK_OUTPUT=1 TMT_HOOK_DEBUG=1 " +
 		core.CommandWord("ANTIGRAVITY_APP_DATA_DIR="+filepath.Join(private, "agy-home")) + "; " + command
 	options := append([]string{"new-window", "-d", "-t", "=t:", "-P", "-F", "#{pane_id}", "-c", private}, clitest.PaneEnvironment(t, env)...)
 	// Multiple command arguments make tmux execute this shell directly. With
