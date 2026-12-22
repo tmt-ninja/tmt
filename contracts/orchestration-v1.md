@@ -618,7 +618,7 @@ The host never runs more than two checks at once. A slot runs once: a
 run that TMT did not finish is recorded as `interrupted` and is not repeated. When
 TMT cannot confirm that a process stopped (`cleanup_unconfirmed`), it pauses the job
 and tells the owner, so that no second process starts. Slots
-that never ran become one missed record. `tmt orch job send` runs a check now
+that never ran become one `missed` record; those that a hold on the owner kept back get it when the hold ends. `tmt orch job send` runs a check now
 without using a slot.
 
 A run ends as `ok`, `alert` or `error`. Every alert is sent. The first error of a

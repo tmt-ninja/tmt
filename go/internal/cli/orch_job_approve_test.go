@@ -330,32 +330,38 @@ func TestAJobKeepsTheEvaluatorItWasSavedWith(t *testing.T) {
 	contains(t, w.terminal(3, "", "orch", "job", "approve", "j1"), "was removed")
 }
 
-// A slot is late only while it has no record: a failed run is a record, and a
-// run by hand takes no slot.
+// A slot is late only while it has no record: a failed run or a missed slot is
+// one, and a run by hand takes no slot.
 func TestACheckIsLateUntilItsSlotHasARecord(t *testing.T) {
-	for code, check := range map[string]map[string]any{
-		"probe_timeout": {"probe": map[string]any{"lang": "sh", "code": "sleep 20", "timeoutMs": 1000}},
-		"daily_cap":     {"evaluator": map[string]any{"name": "claude", "model": "claude-haiku-5-5", "effort": "low", "maxBudgetUsd": 0.01, "timeoutMs": 5000}},
+	slow := map[string]any{"probe": map[string]any{"lang": "sh", "code": "sleep 20", "timeoutMs": 1000}}
+	capped := map[string]any{"evaluator": map[string]any{"name": "claude", "model": "claude-haiku-5-5", "effort": "low", "maxBudgetUsd": 0.01, "timeoutMs": 5000}}
+	for name, tc := range map[string]struct {
+		check  map[string]any
+		code   string
+		missed bool
+	}{
+		"probe timeout": {slow, "probe_timeout", false}, "daily cap": {capped, "daily_cap", false}, "missed": {capped, "daily_cap", true},
 	} {
-		t.Run(code, func(t *testing.T) {
+		t.Run(name, func(t *testing.T) {
 			w := newCheckWorld(t)
 			w.installClaude()
 			const minute = 60_000
 			w.anchor = wallClock{}.NowMs() - 30*minute
-			job := w.define([]string{"add"}, check)["job"].(map[string]any)
+			job := w.define([]string{"add"}, tc.check)["job"].(map[string]any)
+			id, revision := job["id"].(string), uint64(job["revision"].(float64))
 			w.terminal(0, "j1\n", "orch", "job", "approve", "j1")
 			root := home.Root{Dir: w.root, Database: home.DatabaseIn(w.root), Config: filepath.Join(w.root, "config.json")}
+			store, err := storage.Open(t.Context(), root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer store.Close()
+			lane := w.app.checkRuns(root, store)
 			run := func(slot int64, manual bool) {
 				t.Helper()
-				store, err := storage.Open(t.Context(), root)
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer store.Close()
-				result, err := w.app.checkRuns(root, store).Run(t.Context(), core.CheckClaimInput{
-					JobID: job["id"].(string), Revision: uint64(job["revision"].(float64)), SlotMs: slot, Manual: manual})
-				if err != nil || result == nil || result.Error == nil || string(result.Error.Code) != code {
-					t.Fatalf("result = %+v, %v; want %s", result, err, code)
+				result, err := lane.Run(t.Context(), core.CheckClaimInput{JobID: id, Revision: revision, SlotMs: slot, Manual: manual})
+				if err != nil || result == nil || result.Error == nil || string(result.Error.Code) != tc.code {
+					t.Fatalf("result = %+v, %v; want %s", result, err, tc.code)
 				}
 			}
 			late := func(want any) {
@@ -370,7 +376,13 @@ func TestACheckIsLateUntilItsSlotHasARecord(t *testing.T) {
 			late(float64(w.anchor))
 			run(wallClock{}.NowMs(), true)
 			late(float64(w.anchor))
-			run(w.anchor, false)
+			if tc.missed {
+				if err := lane.Miss(t.Context(), id, revision, w.anchor, w.anchor+minute); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				run(w.anchor, false)
+			}
 			late(nil)
 		})
 	}

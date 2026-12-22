@@ -154,8 +154,37 @@ func TestCheckPassSkipsJobsThatAreNotDue(t *testing.T) {
 	}
 	jobs[3].routineHold = false
 	runCheckPass(t, pass, start+3*checkMinute, time.Minute)
-	if len(lane.runs) != 1 || *lane.runs[0].MissedFromMs != int64(start)+checkMinute || len(lane.missed) != 0 {
+	if len(lane.runs) != 1 || *lane.runs[0].MissedFromMs != int64(start) || len(lane.missed) != 0 {
 		t.Fatalf("after the hold = %+v, %v", lane.runs, lane.missed)
+	}
+}
+
+// What a hold kept back gets one record when it ends, also after a new clock
+// started during the hold, and an old slot does not run any more.
+func TestAHoldLeavesOneMissedRecord(t *testing.T) {
+	const hour = 60 * checkMinute
+	for _, restarted := range []bool{false, true} {
+		job := checkJob("a", 3600)
+		jobs := []tickJob{job}
+		lane, pass := newCheckPass(jobs...)
+		runCheckPass(t, pass, 10*hour, time.Minute)
+		jobs[0].routineHold = true
+		runCheckPass(t, pass, 11*hour, time.Minute)
+		if restarted {
+			pass.seen = nil
+		}
+		runCheckPass(t, pass, 12*hour+checkMinute, time.Minute)
+		if len(lane.runs) != 1 || len(lane.missed) != 0 {
+			t.Fatalf("during the hold: runs %+v, missed %v", lane.runs, lane.missed)
+		}
+		jobs[0].routineHold = false
+		end := int64(12*hour + 30*checkMinute)
+		for range 2 {
+			runCheckPass(t, pass, uint64(end), time.Minute)
+		}
+		if len(lane.runs) != 1 || !slices.Equal(lane.missed, [][2]int64{{11 * hour, end - core.OrchJobObservationMs}}) {
+			t.Fatalf("restarted %v: runs %+v, missed %v", restarted, lane.runs, lane.missed)
+		}
 	}
 }
 

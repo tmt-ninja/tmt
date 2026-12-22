@@ -144,7 +144,8 @@ func (p *checkPass) run(ctx context.Context, now uint64, remaining func() time.D
 
 // due finds the newest slot of a job that may still run. Older slots that never
 // ran are one missed range. A revision without runs starts at the minute before
-// this clock first saw it, as message jobs do.
+// this clock first saw it, as message jobs do. Slots that pass while the owner
+// is on hold wait, and become that range when the hold ends.
 func (p *checkPass) due(ctx context.Context, entry tickJob, now uint64, seen map[checkRevision]int64) (*dueCheck, error) {
 	job := entry.job
 	key := checkRevision{job.ID, job.Revision}
@@ -153,8 +154,8 @@ func (p *checkPass) due(ctx context.Context, entry tickJob, now uint64, seen map
 		first = int64(now) - minuteMillis
 	}
 	seen[key] = first
-	if job.Pause != nil || !job.OwnerAvailable || entry.routineHold {
-		// Slots of a paused or held job are not due, so they are not missed.
+	if job.Pause != nil || !job.OwnerAvailable {
+		// Slots of a paused job are not due, so they are not missed.
 		seen[key] = int64(now)
 		return nil, nil
 	}
@@ -166,6 +167,9 @@ func (p *checkPass) due(ctx context.Context, entry tickJob, now uint64, seen map
 		// Remember where history ends, also when this minute cannot run it.
 		first = *last
 		seen[key] = first
+	}
+	if entry.routineHold {
+		return nil, nil
 	}
 	base := first
 	if last != nil {
