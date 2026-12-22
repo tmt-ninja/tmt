@@ -198,7 +198,13 @@ func (a *boardApp) paintOtherRules(b *tui.Buffer, area tui.Rect) {
 			tui.PaintLeft(b, takeLeft(&row, uint16(w)), tui.StyledLine(fit(text, w), a.role(role)))
 		}
 		cell(nameWidth, name, role)
-		cell(7, " "+state, role)
+		stateRole := role
+		if !heading {
+			var mark string
+			mark, stateRole = enabledMark(state == "On")
+			state = mark + " " + state
+		}
+		cell(7, " "+state, stateRole)
 		if width < 40 {
 			return
 		}

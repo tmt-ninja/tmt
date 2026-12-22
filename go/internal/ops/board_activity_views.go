@@ -1,9 +1,6 @@
 package ops
 
 import (
-	"fmt"
-
-	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
 
@@ -48,6 +45,7 @@ func (a *boardApp) paintActivityTabs(b *tui.Buffer, row tui.Rect) {
 	} else if a.reminders != nil {
 		selected = 2
 	}
+	row.X, row.Width = row.X+min(row.Width, 1), satSub16(row.Width, 1)
 	labels := []string{"Overview", "Rankings", "Reminders"}
 	keys := []*string{nil, a.liveKey("4"), a.liveKey("5")}
 	line, hits := tabStripLine(labels, keys, selected, row, a.look, true)
@@ -62,60 +60,6 @@ func (a *boardApp) paintActivityTabs(b *tui.Buffer, row tui.Rect) {
 	for _, hit := range hits {
 		a.activityHits = append(a.activityHits, tabHit{area: hit[1].(tui.Rect), tab: hit[0].(int)})
 	}
-}
-
-func (a *boardApp) paintRankings(b *tui.Buffer, body, footer tui.Rect, u liveUsage) {
-	area := body
-	title := fmt.Sprintf(" %s · %d/%d reporting", a.liveWindowLabel(), len(u.rows), u.expected)
-	if u.partial {
-		title += " · partial"
-	}
-	tui.PaintLeft(b, takeTop(&area, 1), tui.StyledLine(title, a.role(clistyle.RoleMuted)))
-	lines := []tui.Line{}
-	group := func(label string, count int) {
-		lines = append(lines, tui.StyledLine(" "+label+" · tokens", a.role(clistyle.RoleAccent)))
-		if count == 0 {
-			empty := "No observed consumption"
-			if len(u.rows) == 0 {
-				empty = "Waiting for token data"
-			}
-			lines = append(lines, tui.StyledLine(" "+empty, a.role(clistyle.RoleMuted)))
-		}
-	}
-	add := func(index int, name, value string) {
-		label := fmt.Sprintf(" %d. %s", index+1, singleLine(name))
-		lines = append(lines, tui.StyledLine(fit(label, max(0, int(area.Width)-9))+clistyle.Fit(value, 8, clistyle.AlignRight, clistyle.TruncateEnd), a.role(clistyle.RoleText)))
-	}
-	group("Providers", len(u.providers))
-	for i, p := range u.providers {
-		add(i, p.label(), u.providerAmount(p))
-	}
-	group("Agents", len(u.leaders))
-	for i, id := range u.leaders {
-		add(i, a.snapshot().Roster.Members[id].Name, rankedAmount(u.rows[id].tokens, u.rows[id].partial))
-	}
-	a.rankings.Update(area, len(lines), nil)
-	for _, line := range lines[a.rankings.Offset():] {
-		if area.IsEmpty() {
-			break
-		}
-		tui.PaintLeft(b, takeTop(&area, 1), line)
-	}
-	if a.modalOpen() {
-		a.renderBoardOverlays(b, body)
-		return
-	}
-	if a.notice != nil {
-		footer = a.notice.paint(b, footer, a.look)
-	}
-	hints := []keyHint{}
-	if pos, ok := a.rankings.OverflowPosition(); ok {
-		hints = append(hints, keyHint{"↑↓", pos})
-	}
-	if a.liveKey("W") != nil {
-		hints = append(hints, keyHint{"W", "window"})
-	}
-	tui.PaintLeft(b, footer, paintHints(fitHints(hints, []keyHint{{"?", "help"}, {"Esc", "back"}}, int(footer.Width)), a.look, clistyle.RoleAccent))
 }
 
 func (a *boardApp) activityViewKey(k tui.KeyEvent) {

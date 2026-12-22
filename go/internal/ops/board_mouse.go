@@ -138,6 +138,14 @@ func (a *boardApp) mouse(event tui.MouseEvent) {
 			return
 		}
 		if a.rankings != nil {
+			if left(event, tui.MouseDown) && !a.modalOpen() {
+				for _, area := range a.leaderboard.window {
+					if area.Contains(atPointer) {
+						a.openLiveWindow(area)
+						return
+					}
+				}
+			}
 			a.rankings.Input(tui.Event{Kind: tui.EventMouse, Mouse: event})
 		} else {
 			a.reminderMouse(event)
