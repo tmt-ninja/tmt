@@ -174,11 +174,12 @@ func (missingObserverPolicy) ReadNotification(context.Context, core.RequestID) (
 }
 
 func TestRequestObserverMissingPolicyRefusesBeforePIDAndReady(t *testing.T) {
-	var stdout, stderr bytes.Buffer
+	var stderr bytes.Buffer
+	var ready bool
 	app := application{requests: missingObserverPolicy{}}
-	err := app.runRequestObserver(t.Context(), home.Root{}, "req_4322708e-2007-4010-bac4-3c0aeeba5851", &stdout, &stderr)
-	if err == nil || stdout.Len() != 0 || stderr.Len() != 0 {
-		t.Fatalf("missing policy: err=%v stdout=%q stderr=%q", err, stdout.String(), stderr.String())
+	err := app.runRequestObserver(t.Context(), home.Root{}, "req_4322708e-2007-4010-bac4-3c0aeeba5851", func() { ready = true }, &stderr)
+	if err == nil || ready || stderr.Len() != 0 {
+		t.Fatalf("missing policy: err=%v ready=%t stderr=%q", err, ready, stderr.String())
 	}
 }
 
@@ -259,7 +260,7 @@ func TestNoticeWorkerDiagnostics(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 			var discarded bool
 			app := application{}
-			status := app.runNoticeWorkerWith(t.Context(), root, inv, &stdout, &stderr, func() error { return nil },
+			status := app.runNoticeWorkerWith(t.Context(), root, inv, &stdout, &stderr, noticeStartLimit, func() error { return nil },
 				func(_ home.Root, path string, _ *os.File) error {
 					discarded = true
 					if want := filepath.Join("reply-notice-workers", id+".log"); path != want {

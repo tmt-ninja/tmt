@@ -56,14 +56,33 @@ func scheduleReplyNoticeBatch(ctx context.Context, root home.Root, batches ports
 }
 
 func (app application) runNoticeWorker(ctx context.Context, root home.Root, inv invocation, stdout, stderr io.Writer) int {
-	return app.runNoticeWorkerWith(ctx, root, inv, stdout, stderr, process.EnterDetachedSession, discardNoticeLog)
+	return app.runNoticeWorkerWith(ctx, root, inv, stdout, stderr, noticeStartLimit, enterNoticeSession, discardNoticeLog)
+}
+
+// enterNoticeSession lets the worker outlive a caller that stopped waiting.
+func enterNoticeSession() error {
+	process.SurviveClosedOutput()
+	if process.LeadsSession() {
+		return nil
+	}
+	return process.EnterDetachedSession()
 }
 
 func (app application) runNoticeWorkerWith(ctx context.Context, root home.Root, inv invocation, stdout, stderr io.Writer,
-	enter func() error, discard func(home.Root, string, *os.File) error,
+	startLimit time.Duration, enter func() error, discard func(home.Root, string, *os.File) error,
 ) int {
 	id := inv.operands[0]
 	batch := inv.path[0] == "__reply-notice-worker"
+	// Nobody waits for a late worker, so it must end itself if it hangs.
+	starting := time.AfterFunc(startLimit, func() {
+		_, _ = fmt.Fprintf(stderr, "notice worker was not ready within %s\n", startLimit)
+		os.Exit(1)
+	})
+	defer starting.Stop()
+	ready := func() {
+		starting.Stop()
+		acknowledgeNoticeWorker(stdout)
+	}
 	var path string
 	var err error
 	if batch {
@@ -95,9 +114,9 @@ func (app application) runNoticeWorkerWith(ctx context.Context, root home.Root, 
 			app.store = store
 			app.requests = storage.NewRequestService(store, wallClock{})
 			if batch {
-				return app.runReplyNoticeBatch(ctx, root, core.ReplyNoticeBatchID(id), stdout, stderr)
+				return app.runReplyNoticeBatch(ctx, root, core.ReplyNoticeBatchID(id), ready)
 			}
-			return app.runRequestObserver(ctx, root, core.RequestID(id), stdout, stderr)
+			return app.runRequestObserver(ctx, root, core.RequestID(id), ready, stderr)
 		}()
 	}
 	if err != nil {
@@ -119,7 +138,7 @@ func (app application) runNoticeWorkerWith(ctx context.Context, root home.Root, 
 	return 0
 }
 
-func (app application) runRequestObserver(ctx context.Context, root home.Root, id core.RequestID, stdout, stderr io.Writer) error {
+func (app application) runRequestObserver(ctx context.Context, root home.Root, id core.RequestID, ready func(), stderr io.Writer) error {
 	notices := app.requests.(ports.RequestNoticeService)
 	record, err := notices.ReadNotification(ctx, id)
 	if err != nil {
@@ -132,9 +151,7 @@ func (app application) runRequestObserver(ctx context.Context, root home.Root, i
 	if _, err := fmt.Fprintf(stderr, "observer_pid=%d\n", os.Getpid()); err != nil {
 		return err
 	}
-	if err := acknowledgeNoticeWorker(stdout); err != nil {
-		return err
-	}
+	ready()
 	for ctx.Err() == nil {
 		current, err := notices.ReadNotification(ctx, id)
 		if err != nil || current == nil {
@@ -158,9 +175,10 @@ func (app application) runRequestObserver(ctx context.Context, root home.Root, i
 	return ctx.Err()
 }
 
-func acknowledgeNoticeWorker(stdout io.Writer) error {
-	_, err := stdout.Write([]byte{noticeWorkerReady})
-	return err
+// acknowledgeNoticeWorker ignores a failed write: a caller that stopped
+// waiting does not change the durable work.
+func acknowledgeNoticeWorker(stdout io.Writer) {
+	_, _ = stdout.Write([]byte{noticeWorkerReady})
 }
 
 func noticeDeadline(dueMs, maxMs uint64) time.Time {
@@ -170,14 +188,15 @@ func noticeDeadline(dueMs, maxMs uint64) time.Time {
 	return now.Add(time.Duration(remaining) * time.Millisecond)
 }
 
-func (app application) runReplyNoticeBatch(ctx context.Context, root home.Root, id core.ReplyNoticeBatchID, stdout, stderr io.Writer) error {
+func (app application) runReplyNoticeBatch(ctx context.Context, root home.Root, id core.ReplyNoticeBatchID, ready func()) error {
 	batches := app.requests.(ports.ReplyNoticeBatchStore)
 	batch, err := batches.ReadReplyNoticeBatch(ctx, id)
 	if err != nil {
 		return err
 	}
 	if batch == nil || !batch.Pending {
-		return acknowledgeNoticeWorker(stdout)
+		ready()
+		return nil
 	}
 	owner := ownNoticeProcess(ctx)
 	if owner == nil {
@@ -189,15 +208,17 @@ func (app application) runReplyNoticeBatch(ctx context.Context, root home.Root, 
 			return err
 		}
 		if !gone {
-			return acknowledgeNoticeWorker(stdout)
+			ready()
+			return nil
 		}
 	}
 	claimed, err := batches.ClaimReplyNoticeWorker(ctx, *batch, *owner)
 	if err != nil {
 		return err
 	}
-	if err := acknowledgeNoticeWorker(stdout); err != nil || !claimed {
-		return err
+	ready()
+	if !claimed {
+		return nil
 	}
 	return app.awaitReplyNoticeBatch(ctx, root, batches, *batch, *owner)
 }

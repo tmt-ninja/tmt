@@ -35,7 +35,7 @@ func (app application) runHookFlush(ctx context.Context, root home.Root, inv inv
 	// Match native hook_flush_command.rs: readiness is independent of SQLite.
 	// A hook out of budget stops reading; the queued work still has to run.
 	process.SurviveClosedOutput()
-	_ = acknowledgeNoticeWorker(stdout)
+	acknowledgeNoticeWorker(stdout)
 	err := runHookFlushDatabase(ctx, root)
 	if err != nil {
 		stage := "storage"

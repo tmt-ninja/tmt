@@ -175,7 +175,7 @@ func TestHookPublicationLeavesALateFlusherToCommitTheRow(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
 	root, queue := hookFlushFixture(t)
-	gate, held := heldHookFlusher(t, ctx)
+	gate, held := heldCLI(t, ctx)
 	t.Setenv(home.EnvHome, root.Dir)
 	app := application{hookFlusherExecutable: held}
 	// The hook runs out of time once the flusher is known to be running.
@@ -207,7 +207,7 @@ func TestHookFlusherOutlivesTheKillOfItsWorkersProcessGroup(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
 	root, queue := hookFlushFixture(t)
-	gate, held := heldHookFlusher(t, ctx)
+	gate, held := heldCLI(t, ctx)
 	executable, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -248,10 +248,10 @@ func TestHookFlushGroupWorker(t *testing.T) {
 	time.Sleep(time.Minute)
 }
 
-// heldHookFlusher is the real CLI behind a gate: it records its pid and
+// heldCLI is the real CLI behind a gate: it records its pid and
 // process group, then waits for the release file. The wait is bounded, and
 // ends if the test's directory is gone.
-func heldHookFlusher(t *testing.T, ctx context.Context) (gate, held string) {
+func heldCLI(t *testing.T, ctx context.Context) (gate, held string) {
 	t.Helper()
 	gate = t.TempDir()
 	if output, err := privateFixtureBuild(ctx, filepath.Join(gate, "real"), "../../cmd/tmt").CombinedOutput(); err != nil {

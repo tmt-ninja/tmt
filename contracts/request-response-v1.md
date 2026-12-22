@@ -290,6 +290,10 @@ before external input. Uncertain transport
 or process loss never permits replay of attempted notices. A later eligible reply
 can resume only untouched frames after proving the exact previous worker gone;
 known per-frame outcomes remain settled. There is no automatic restart or daemon.
+The scheduling command waits at most 3 s for its worker to get ready, then warns that the
+notice may be late or missing. A worker that is only late is left running, delivers the
+batch once it gets going and takes the same exact claim, so two workers for one batch
+never both send. A worker that is not ready 30 s after it began to run ends itself.
 Worker notices serialize per binding, including separate notices when grouping
 is disabled. A live or unobservable competing sender is never interrupted; after
 a bounded transport grace beyond the typing cap, equal to the longest single
@@ -548,6 +552,9 @@ waiting, exits on a final or its deadline, and may claim one timeout hint:
 `▚ … <recipient> · <original request preview> · no reply yet · <duration> · tmt result <id>`.
 Missing context uses the preview-less form defined above. The notice remains
 pending; it does not cancel the request.
+An observer that is late to start is handled like a late reply notice worker (above): the
+command warns after 3 s, and the observer still claims the one hint at the deadline, or at
+once when the deadline has passed.
 The later final has an independent callback. No worker restarts or resends work.
 A `--detach` request starts no observer and never gets the timeout hint: the sender chose
 not to wait, and its reply notice is unchanged. Anonymous and API-dispatched requests

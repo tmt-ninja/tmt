@@ -20,6 +20,14 @@ import (
 
 const noticeWorkerReady = 'R'
 
+// noticeStartLimit ends a worker that never gets ready. It is above the sum
+// of the bounded storage and process waits before readiness, so only a broken
+// worker reaches it.
+const noticeStartLimit = 30 * time.Second
+
+// errNoticeWorkerLate means the worker was left running and may still deliver.
+var errNoticeWorkerLate = errors.New("the worker is still starting")
+
 func requestObserverLog(id core.RequestID) (string, error) {
 	value, prefixed := strings.CutPrefix(string(id), "req_")
 	if !prefixed || !core.ValidUUID(value) {
@@ -56,8 +64,10 @@ func generatedNoticeLogName(name string, observer bool) bool {
 	return ok && noticeLogID(id)
 }
 
-// startNoticeWorker retains ownership of the exact child until it acknowledges
-// bounded startup. Only an acknowledged child may outlive the invocation.
+// startNoticeWorker waits a bounded time for the exact child to acknowledge
+// startup. A child that is only late is left running in its own session: it
+// takes its durable claim itself and ends itself at noticeStartLimit. One that
+// closed the pipe or answered wrongly is killed.
 func startNoticeWorker(ctx context.Context, root home.Root, relativeLog string, args ...string) error {
 	executable, err := os.Executable()
 	if err != nil {
@@ -101,6 +111,7 @@ func startNoticeWorker(ctx context.Context, root home.Root, relativeLog string, 
 	cmd := exec.Command(executable, args...)
 	cmd.Env = invoke.OverlayEnv(os.Environ(), []string{flavor.EnvHome + "=" + root.Dir})
 	cmd.Stdout, cmd.Stderr = writer, log
+	process.StartInNewSession(cmd)
 	if err := cmd.Start(); err != nil {
 		return err
 	}
@@ -110,6 +121,10 @@ func startNoticeWorker(ctx context.Context, root home.Root, relativeLog string, 
 	if err == nil && ready[0] == noticeWorkerReady {
 		go func() { _ = cmd.Wait() }()
 		return nil
+	}
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		go func() { _ = cmd.Wait() }()
+		return errNoticeWorkerLate
 	}
 	_ = cmd.Process.Kill()
 	_ = cmd.Wait()

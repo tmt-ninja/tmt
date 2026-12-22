@@ -380,8 +380,11 @@ owns event cardinality, direction, window rounding, `--bucket` summing
   joined host notices keep the host's single approval result with no input fallback.
   `HostDriver::input_activity` reports elapsed real key evidence or Unknown; no screen or prompt
   buffer is read as typing.
-- `process::detached` owns startup acknowledgment, failure cleanup and the worker's removal of its
-  own stderr log (only while the path still names the same device and inode); there is no sweeper.
+- `internal/cli/notice_process.go` owns startup acknowledgment, failure cleanup and the worker's removal
+  of its own stderr log (only while the path still names the same device and inode). A notice worker
+  starts in its own session. One that is late for the caller's 3 s wait is left running and takes its
+  durable claim itself; one that exits or answers wrongly before readiness is killed and reaped. Nobody
+  waits for a late worker, so `noticeStartLimit` makes it end itself if it never gets ready.
   The request observer composes durable reads, the timeout claim and delivery outside locks and
   never re-sends.
 
