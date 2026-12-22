@@ -122,7 +122,7 @@ func TestReminderCompactEvidence(t *testing.T) {
 	}
 	run := func(driver core.DriverName, event string, n int, want string) {
 		t.Helper()
-		got, err := s.DigestCompaction(ctx, *b, driver, event, n, 10000)
+		got, err := s.DigestCompaction(ctx, *b, driver, event, n, false, 10000)
 		if err != nil || got != want {
 			t.Fatalf("%s %q %v", event, got, err)
 		}
@@ -146,6 +146,13 @@ func TestReminderCompactEvidence(t *testing.T) {
 	run("claude", "first", len(line), line)
 	run("claude", "first", len(line), "")
 	run("claude", "first", 0, "")
+	// A recorded reminder the provider never got is given again when owed,
+	// without a second record, and only if it fits.
+	for n, want := range map[int]string{4096: line, len(line) - 1: ""} {
+		if got, err := s.DigestCompaction(ctx, *b, "claude", "first", n, true, 10000); err != nil || got != want {
+			t.Fatalf("owed %d %q %v", n, got, err)
+		}
+	}
 	assertFirst(1, savedResumeSession)
 	run("claude", "second", 4096, line)
 	run("codex", "third", 4096, line)
@@ -156,7 +163,7 @@ func TestReminderCompactEvidence(t *testing.T) {
 		t.Fatalf("unsupported coverage %v, %v", view, err)
 	}
 	for _, driver := range []core.DriverName{"pi", "gemini", "agy"} {
-		if got, err := s.DigestCompaction(ctx, *b, driver, "unsupported", 4096, 10000); err == nil || got != "" {
+		if got, err := s.DigestCompaction(ctx, *b, driver, "unsupported", 4096, false, 10000); err == nil || got != "" {
 			t.Fatalf("unsupported driver %s admitted", driver)
 		}
 	}
@@ -201,7 +208,7 @@ func TestReminderCompactEvidence(t *testing.T) {
 	run("codex", "late", 4096, "")
 	stale := *b
 	stale.Session.ProviderSessionID = new("different")
-	if got, err := s.DigestCompaction(ctx, stale, "codex", "stale", 4096, 12000); err == nil || got != "" {
+	if got, err := s.DigestCompaction(ctx, stale, "codex", "stale", 4096, false, 12000); err == nil || got != "" {
 		t.Fatal("stale binding accepted")
 	}
 }

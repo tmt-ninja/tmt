@@ -9,8 +9,9 @@ import (
 )
 
 // DigestCompaction consumes a verified compact start. A provider boundary
-// survives hook process retries and advances within the same session.
-func (s *Storage) DigestCompaction(ctx context.Context, b core.Binding, driver core.DriverName, event string, remaining int, now uint64) (string, error) {
+// survives hook process retries and advances within the same session. owed
+// repeats a recorded reminder whose hook result never reached the provider.
+func (s *Storage) DigestCompaction(ctx context.Context, b core.Binding, driver core.DriverName, event string, remaining int, owed bool, now uint64) (string, error) {
 	session := b.Session.ProviderSessionID
 	if session == nil || *session == "" || driver != core.DriverClaude && driver != core.DriverCodex {
 		return "", ruleDenied()
@@ -78,7 +79,7 @@ func (s *Storage) DigestCompaction(ctx context.Context, b core.Binding, driver c
 			if err != nil {
 				return err
 			}
-			if count == 1 && outcome == "injected" {
+			if (count == 1 || owed) && outcome == "injected" {
 				text.WriteString(line)
 			}
 		}

@@ -134,6 +134,7 @@ type hookRun struct {
 	turnEnd      bool
 	publication  time.Time
 	writeFailure string
+	reminder     *pendingCompactReminder
 }
 
 // observeHook is native execute up to its result. A worker (native
@@ -222,7 +223,7 @@ func (app application) observeHook(ctx context.Context, root home.Root, inv invo
 		report = app.dispatchHook(ctx, root, inv, provider, body, err, launch, ok)
 	}
 	run := hookRun{report: report, workspace: budget.workspace, failed: budget.failed || hookReportFailed(report),
-		turnEnd: hookTurnEnd(provider, body), publication: publication, writeFailure: budget.writeFailure}
+		turnEnd: hookTurnEnd(provider, body), publication: publication, writeFailure: budget.writeFailure, reminder: budget.reminder}
 	// Native kills its worker at the work deadline (Reason::BudgetTimeout); a
 	// result that arrives later is discarded for the provider's failure output.
 	spent := !time.Now().Before(deadline)

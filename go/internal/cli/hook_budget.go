@@ -74,7 +74,10 @@ func renderContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithDeadline(ctx, deadline.Add(-hookParentReserve))
 }
 
-var errHookCommitBudget = errors.New("hook budget too short to commit")
+var (
+	errHookCommitBudget    = errors.New("hook budget too short to commit")
+	errHookResultDiscarded = errors.New("hook result discarded")
+)
 
 // hookBudgetState records a commit the callback refused inside its reserve,
 // the server of an admitted observation (native Observation.workspace) and a
@@ -86,6 +89,8 @@ type hookBudgetState struct {
 	failed       bool
 	workspace    *core.ServerEvidence
 	writeFailure string
+	compaction   compactReminderSteps
+	reminder     *pendingCompactReminder
 }
 
 func noteHookWriteFailure(ctx context.Context, err error) {

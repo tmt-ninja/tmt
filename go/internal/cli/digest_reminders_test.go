@@ -60,7 +60,7 @@ func TestReminderCompactProcess(t *testing.T) {
 				p := w.providerScenario()
 				caller := p.owner()
 				lead := caller.jsonCommand("name", "Rule Lead", "-s")["id"].(string)
-				caller.jsonCommand("identity", "create", "Rule Reader")
+				reader := core.IdentityID(field(caller.jsonCommand("identity", "create", "Rule Reader"), "identity.id").(string))
 				caller.jsonCommand("room", "create", "rules")
 				for _, name := range []string{"Rule Lead", "Rule Reader"} {
 					caller.jsonCommand("room", "join", "rules", "--identity", name)
@@ -144,11 +144,14 @@ func TestReminderCompactProcess(t *testing.T) {
 						continue
 					}
 					if len(text) > hookContextLimit || strings.Contains(text, "XXXX") || strings.Count(text, line) != 1 || strings.Index(text, "Context was compacted.") < 0 || strings.Index(text, line) < strings.Index(text, "Context was compacted.") || r.ElapsedMs == nil {
-						t.Fatalf("step %d context %q", i, text)
+						t.Fatalf("step %d context %q, last omission %+v", i, text, readCompactReminderNote(t, home.Root{Dir: w.root}, reader))
 					}
 					if i > 2 {
 						samples = append(samples, *r.ElapsedMs)
 					}
+				}
+				if note := readCompactReminderNote(t, home.Root{Dir: w.root}, reader); note.Owed || note.Failure != "" {
+					t.Fatalf("delivered reminders left %+v", note)
 				}
 				slices.Sort(samples)
 				p95 := samples[n*95/100-1]
@@ -163,6 +166,84 @@ func TestReminderCompactProcess(t *testing.T) {
 					if got := len(w.rows("SELECT event_id FROM digest_rule_events WHERE outcome='" + outcome + "'")); got != n+1 {
 						t.Fatalf("%s count %d", outcome, got)
 					}
+				}
+			})
+		})
+	}
+}
+
+// The write is refused for one compaction only, so the omission does not
+// depend on load. Without a boundary the next start's key is already used, so
+// only the owed note can give the reminder back.
+func TestReminderOwedProcess(t *testing.T) {
+	for _, provider := range []string{"claude", "codex"} {
+		t.Run(provider, func(t *testing.T) {
+			runCLIWorlds(t, false, func(t *testing.T, w *cliProcessWorld) {
+				p := w.providerScenario()
+				caller := p.owner()
+				lead := caller.jsonCommand("name", "Rule Lead", "-s")["id"].(string)
+				reader := core.IdentityID(field(caller.jsonCommand("identity", "create", "Rule Reader"), "identity.id").(string))
+				caller.jsonCommand("room", "create", "rules")
+				for _, name := range []string{"Rule Lead", "Rule Reader"} {
+					caller.jsonCommand("room", "join", "rules", "--identity", name)
+				}
+				w.mutate("INSERT INTO orchestration_leads(identity_id) VALUES ('" + lead + "')")
+				root := home.Root{Dir: w.root, Database: w.database, Config: w.config}
+				store, err := storage.Open(w.ctx, root)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer store.Close()
+				q := core.DigestRuleInput{Team: "rules", Id: "a", IfRevision: new(uint64), Reason: "review", Rule: &core.DigestRule{Mode: "enforce", Trigger: core.DigestRuleTrigger{Kind: "discipline", Mode: "compact"}, Output: core.DigestRuleOutput{Prompt: "Check the inbox."}}}
+				if _, err := store.DigestRules(w.ctx, "set", q, core.IdentityID(lead), hookNowMs()); err != nil {
+					t.Fatal(err)
+				}
+				const session = "11111111-1111-4111-8111-111111111111"
+				sandbox, err := filepath.EvalSymlinks(w.sandbox)
+				if err != nil {
+					t.Fatal(err)
+				}
+				step := func(source, checkpoint string) map[string]any {
+					m := claudeHookStep("SessionStart", source, session, "")
+					if provider == "codex" {
+						m = codexStart(source, session, "gpt-5")
+					}
+					if checkpoint != "" {
+						m["checkpoint"] = filepath.Join(sandbox, checkpoint)
+					}
+					return m
+				}
+				refused := false
+				checkpoints := map[string]func(){
+					filepath.Join(sandbox, "refuse"): func() {
+						w.mutate("CREATE TRIGGER refuse_reminder BEFORE INSERT ON digest_rule_events BEGIN SELECT RAISE(ABORT,'refused'); END")
+					},
+					filepath.Join(sandbox, "allow"): func() {
+						note := readCompactReminderNote(t, root, reader)
+						refused = note.Owed && strings.HasPrefix(note.Failure, "store-")
+						w.mutate("DROP TRIGGER refuse_reminder")
+					},
+				}
+				steps := []map[string]any{step("startup", ""), step("compact", "refuse"), step("compact", "allow"), step("compact", "")}
+				dir := filepath.Join(sandbox, "home")
+				scenario, report := p.writeScenario("owed", steps)
+				results := p.launch(dir, report, checkpoints, w.executable, "run", "--no-channel", "--save", "Rule Reader", p.runtime[provider], w.executable, scenario, report)
+				requireCleanResults(t, results, len(steps))
+				if status := p.exitStatus(strings.TrimSuffix(report, ".json") + ".log"); status != "0" {
+					t.Fatal(status)
+				}
+				const line = "Reminder: Check the inbox."
+				if text := hookContext(t, results[1].Stdout); !strings.Contains(text, "Context was compacted.") || strings.Contains(text, line) || !refused {
+					t.Fatalf("refused start: owed note %v, context %q", refused, text)
+				}
+				// The reminder is given by one of the later starts, once; on a
+				// loaded runner it may instead stay owed.
+				given := 0
+				for _, r := range results[2:] {
+					given += strings.Count(hookContext(t, r.Stdout), line)
+				}
+				if note := readCompactReminderNote(t, root, reader); given > 1 || (given == 0) != note.Owed {
+					t.Fatalf("given %d, note %+v", given, note)
 				}
 			})
 		})

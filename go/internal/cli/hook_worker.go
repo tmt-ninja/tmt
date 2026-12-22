@@ -80,6 +80,7 @@ type hookObservationServe struct {
 func (app application) runHookWorker(ctx context.Context, root home.Root, inv invocation, stdout, stderr io.Writer) int {
 	run := app.observeHook(ctx, root, inv, true)
 	if run.failed {
+		run.settleReminder(false)
 		writeHookStorageDiagnostic(stderr, run.writeFailure)
 		if !run.turnEnd {
 			_, _ = io.WriteString(stderr, flavor.Binary+": lifecycle context unavailable; continuing without context.\n")
@@ -93,9 +94,11 @@ func (app application) runHookWorker(ctx context.Context, root home.Root, inv in
 	}
 	body, err := output.Marshal(observation)
 	if err != nil {
+		run.settleReminder(false)
 		return 1
 	}
-	_, _ = stdout.Write(body)
+	_, err = stdout.Write(body)
+	run.settleReminder(err == nil)
 	return 0
 }
 
@@ -114,6 +117,7 @@ func (app application) runHookParent(ctx context.Context, root home.Root, inv in
 		writeHookStorageDiagnostic(stderr, run.writeFailure)
 	}
 	status := publish(stdout, stderr, run.report, inv.json)
+	run.settleReminder(status == 0)
 	if run.failed || run.workspace == nil {
 		return status
 	}

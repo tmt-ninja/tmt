@@ -952,6 +952,21 @@ in room and rule ID order. They use only the remaining context bytes and
 never wake a seat. Storage failure leaves the normal context intact.
 A later startup cannot reuse a previous compact transition.
 
+The transcript read, store open and write share 50 ms. A reminder that could
+not be given is owed to the same provider session: the next compact start gives
+it once, even when its evidence matches an already recorded compaction. This
+covers an expired budget, a failed or unopenable store and a hook result
+discarded after the record was written. The hook itself still succeeds or fails
+as it would without reminders.
+
+Core keeps one private note per identity in
+`<TMT home>/compact-reminders/<identity UUID>.json`: `session`, `owed`, the
+last start's boundary `event` (empty when none was visible), and the last
+omission as `failure` (`step: error`) with `failedAtMs`. Steps are `budget`,
+`transcript`, `store-open`, `store-write` and `publish`. The note is written
+before any reminder work, so an interrupted hook stays owed. If the note cannot
+be written, only the recorded compaction keys above apply.
+
 Core records `injected` or `no_space` once per rule revision, seat, driver,
 provider session and compaction boundary. After verification, the driver
 can use the end offset of the latest complete Claude `compact_boundary`
