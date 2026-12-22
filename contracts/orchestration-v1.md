@@ -551,9 +551,79 @@ wake result. Acceptance is not final delivery or an agent answer. Exact run repl
 recovers the existing receipt and never performs a second wake. Interrupted or
 uncertain work is inspected by its canonical operation ID, not blindly resent.
 
+### Check jobs
+
+A definition with `kind:"check"` runs a script, a model or both, and sends its
+owner a message only when there is something to say. A missing `kind` is
+`"message"`. The kind never changes after creation. `check` holds:
+
+- `probe`: `lang` (`sh` or `zsh`), `code`, optional `args`, `timeoutMs`,
+  and `output` (`text` by default, or `result`). The CLI also accepts `file` in place
+  of `code` and stores that file's bytes.
+- `model`: `provider`, `model`, `effort`, `maxBudgetUsd` and `timeoutMs`. Only
+  `claude` is accepted. Codex and agy are refused with the reason.
+- `fields`: optional names and types for extra values in the result of a model or
+  a `result` probe.
+
+`message` is the model's instruction, or the description of a check without a
+model. An invalid value returns `ORCH_INPUT_INVALID` with its `field`.
+`orchestration.job.run` refuses a check job.
+
+**Probe.** The script runs as the user and is not sandboxed. Its environment is
+an allowlist with the `PATH` stored at approval. Exit 0 with one line that is
+`ok` or starts with `ok ` is a quiet result. Exit 10 with output is a finding: it goes to
+the model, or is the alert when there is no model. Everything else is an error.
+With `output:"result"`, exit 0 means that stdout is exactly one JSON result, so a
+check can answer without a model. TMT validates it like a model's result. Exit 10
+still asks the model, and is an error when the job has none.
+Store the code itself: a script that only runs another file defeats the
+approval, because that file can change unseen. A probe may keep its own state,
+but it cannot know whether the model step or the message succeeded.
+
+**Model.** It gets no tools, and probe output reaches it as quoted data. Checks use
+the user's normal sign-in, and only a claude.ai login. Each other state is the
+error `not_signed_in`, and no model starts. Probe output is sent to the provider.
+
+**Result.** `status` is `ok` or `alert`; `summary` has at most 500 characters. `items`
+has at most 20 entries with `target`, `reason` and `suggestedAction`, 300 characters
+each; `ok` has none and `alert` at least one. `fields` holds exactly the declared
+names. An unknown member, a wrong type or more than 16 KiB makes the run an error.
+
+**Approval.** Only `tmt orch job approve JOB` approves, from a person's
+interactive terminal; there is no API operation. It covers the exact job ID,
+message, probe, model, fields and `PATH`. Any change to them needs a new approval;
+the title, owner and schedule do not. It does not cover the provider's program
+or files that the script calls. The caller test prevents accidents. It is not a
+boundary against code that already runs as the user. `revoke` removes an approval.
+
+**Daily limit.** `tmt orch job budget --daily-usd N` sets one limit for all checks. It
+is 0 at first, so no model runs. A run reserves its `maxBudgetUsd` before it
+starts and does not start without room. A run with an unknown cost keeps the whole
+reservation. The provider reports cost afterwards, so one run can exceed its bound.
+
+**Runs.** The clock runs due checks in their own lane, one at a time and the longest
+waiting first, so they delay no message, timer or Digest work. A check starts only
+if its timeouts fit in the rest of the minute; the others are counted as `deferred`.
+The host never runs more than two checks at once. A slot runs once: a
+run that TMT did not finish is recorded as `interrupted` and is not repeated. When
+TMT cannot confirm that a process stopped (`cleanup_unconfirmed`), it pauses the job
+and tells the owner, so that no second process starts. Slots
+that never ran become one missed record. `tmt orch job send` runs a check now
+without using a slot.
+
+A run ends as `ok`, `alert` or `error`. Every alert is sent. The first error of a
+streak is sent, and one recovery follows if that error was sent. If the message
+cannot be sent, the run is still recorded. Check runs are kept for 30 days, and
+the newest always stays.
+
+In the jobs view, a check row has `kind:"check"` and `approved`. An entry of
+`recentRuns` has `check` with `outcome`, `summary`, `errorCode` and `finishedAtMs`;
+reading one job adds `result` and the `model` evidence. A null `costUsd` is unknown.
+`lastRun` stays null until a run has sent a message.
+
 ## Unified clock and optional user timer
 
-`tmt tick [--json]` observes jobs, Digest and workspace capture until the current
+`tmt tick [--json]` observes jobs, checks, Digest and workspace capture until the current
 minute ends. `tmt tick run [--json]` keeps that clock in the foreground until
 interrupted. `tmt tick status --json`, also exposed as the read-only `tick.status`
 API operation, reads bounded holder evidence without opening the Core store.
@@ -564,8 +634,8 @@ children are cancelled and joined before the clock releases its lock.
 
 A foreground clock starts its slot baseline at now. A finite tick starts with a
 60-second window; subsequent observations are capped at five minutes. Neither
-reconstructs an absent-clock backlog. One admission gate covers jobs, Digest and
-capture in each increasing wall minute; same-minute retry and a backwards clock
+reconstructs an absent-clock backlog. One admission gate covers jobs, checks, Digest
+and capture in each increasing wall minute; same-minute retry and a backwards clock
 do not admit another component pass. Automatic failures remain inspectable by
 operation ID; they never authorize a second uncertain send. Ops forwards its
 cron clock to this owner and retains its independent idle-alert worker. A continuous

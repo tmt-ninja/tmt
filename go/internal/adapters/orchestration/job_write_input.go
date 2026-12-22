@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
+	"path/filepath"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -22,6 +23,9 @@ type JobCandidate struct {
 	Schedule     jobSchedule      `json:"schedule"`
 	Priority     string           `json:"priority,omitempty"`
 	LowMaxWaitMs *uint64          `json:"lowMaxWaitMs,omitzero"`
+	// Kind is empty for a message job, so its document is unchanged.
+	Kind  core.OrchJobKind `json:"kind,omitempty"`
+	Check *jobCheck        `json:"check,omitzero"`
 }
 
 func ReadJobCandidateFile(path string, maximum int) (JobCandidate, *core.RequestFailure) {
@@ -29,22 +33,33 @@ func ReadJobCandidateFile(path string, maximum int) (JobCandidate, *core.Request
 	if err != nil {
 		return JobCandidate{}, &core.RequestFailure{Code: "ORCH_INPUT_INVALID", Message: "Could not read a bounded regular job definition file.", Status: 1}
 	}
-	candidate, ok := DecodeJobCandidate(data)
+	candidate, ok := decodeJobCandidate(data, func(probe string) ([]byte, error) {
+		if !filepath.IsAbs(probe) {
+			probe = filepath.Join(filepath.Dir(path), probe)
+		}
+		return readOrchFile(probe, core.MaxCheckCodeBytes)
+	})
 	if !ok {
 		return JobCandidate{}, &core.RequestFailure{Code: "ORCH_INPUT_INVALID", Message: "Invalid job definition JSON.", Status: 1}
 	}
-	return candidate, nil
+	return candidate, validateJobCheck(candidate)
 }
 
-func DecodeJobCandidate(data []byte) (JobCandidate, bool) {
+// DecodeJobCandidate reads a definition that carries its probe's code. Only a
+// local definition file may name a probe file.
+func DecodeJobCandidate(data []byte) (JobCandidate, bool) { return decodeJobCandidate(data, nil) }
+
+func decodeJobCandidate(data []byte, readProbe func(string) ([]byte, error)) (JobCandidate, bool) {
 	var wire struct {
-		OwnerID      *core.IdentityID `json:"ownerIdentityId"`
-		RoomID       *core.RoomID     `json:"squadRoomId"`
-		Title        *string          `json:"title"`
-		Message      *string          `json:"message"`
-		Schedule     jsontext.Value   `json:"schedule"`
-		Priority     jsontext.Value   `json:"priority"`
-		LowMaxWaitMs *uint64          `json:"lowMaxWaitMs"`
+		OwnerID      *core.IdentityID  `json:"ownerIdentityId"`
+		RoomID       *core.RoomID      `json:"squadRoomId"`
+		Title        *string           `json:"title"`
+		Message      *string           `json:"message"`
+		Schedule     jsontext.Value    `json:"schedule"`
+		Priority     jsontext.Value    `json:"priority"`
+		LowMaxWaitMs *uint64           `json:"lowMaxWaitMs"`
+		Kind         *core.OrchJobKind `json:"kind"`
+		Check        jsontext.Value    `json:"check"`
 	}
 	if !readStrict(data, &wire) || wire.Message == nil {
 		return JobCandidate{}, false
@@ -56,8 +71,24 @@ func DecodeJobCandidate(data []byte) (JobCandidate, bool) {
 	if !core.ValidJobPriority(priority, wire.LowMaxWaitMs) {
 		return JobCandidate{}, false
 	}
+	kind := core.OrchJobMessage
+	if wire.Kind != nil {
+		kind = *wire.Kind
+	}
+	var check *jobCheck
+	switch {
+	case kind == core.OrchJobMessage && len(wire.Check) == 0:
+	case kind == core.OrchJobChecks:
+		var ok bool
+		if check, ok = decodeJobCheck(wire.Check, readProbe); !ok {
+			return JobCandidate{}, false
+		}
+	default:
+		return JobCandidate{}, false
+	}
 	schedule, ok := decodeJobSchedule(wire.Schedule)
-	return JobCandidate{OwnerID: wire.OwnerID, RoomID: wire.RoomID, Title: wire.Title, Message: *wire.Message,
+	return JobCandidate{Kind: checkKind((*core.JobCheck)(check)), Check: check,
+		OwnerID: wire.OwnerID, RoomID: wire.RoomID, Title: wire.Title, Message: *wire.Message,
 		Schedule: schedule, Priority: priority, LowMaxWaitMs: wire.LowMaxWaitMs}, ok
 }
 
@@ -212,6 +243,9 @@ func (m JobMutation) validate() *core.RequestFailure {
 		m.Kind == JobPause && !validJobAttribution(m.By) {
 		return InvalidJob()
 	}
+	if m.Kind == JobAddSquad && m.Candidate.Check != nil {
+		return InvalidJob()
+	}
 	if m.Candidate != nil {
 		return validateJobCandidate(*m.Candidate)
 	}
@@ -223,6 +257,9 @@ func validateJobCandidate(c JobCandidate) *core.RequestFailure {
 		(c.RoomID != nil && !canonicalOrchID(string(*c.RoomID))) || !validOrchLabel(c.Title, 200) ||
 		strings.TrimSpace(c.Message) == "" || !core.ValidExchangeText(c.Message) || len(c.Schedule.Zone) > 128 {
 		return InvalidJob()
+	}
+	if failure := validateJobCheck(c); failure != nil {
+		return failure
 	}
 	_, failure := parseJobCalendar(c.Schedule)
 	return failure

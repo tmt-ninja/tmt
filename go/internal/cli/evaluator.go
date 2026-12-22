@@ -20,6 +20,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/agy"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/orchestration"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
@@ -259,16 +260,7 @@ func listEvaluators(ctx context.Context, store *storage.Storage) output.Report {
 	if err != nil {
 		return evaluatorFailure(err)
 	}
-	var all []check.Evaluator
-	for _, name := range drivers.NativeExecutables() {
-		if builtIn := builtInEvaluators[name]; builtIn != nil {
-			all = append(all, check.Evaluator{Name: name, BuiltIn: builtIn})
-		}
-	}
-	for _, one := range custom {
-		all = append(all, check.Evaluator{Name: one.Name, Argv: one.Argv})
-	}
-	report := evaluatorListReport{SchemaVersion: 1, Evaluators: readEvaluators(ctx, all, invoke.Getenv("PATH"))}
+	report := evaluatorListReport{SchemaVersion: 1, Evaluators: readEvaluators(ctx, allEvaluators(custom), invoke.Getenv("PATH"))}
 	if chosen != nil {
 		report.Default = &evaluatorDefault{chosen.Name, chosen.Model, chosen.Effort}
 	}
@@ -317,11 +309,22 @@ func (app application) removeEvaluator(ctx context.Context, store *storage.Stora
 	if refused := app.requireHumanTerminal(ctx, inv, stdout, stderr); refused != nil {
 		return refused
 	}
+	users, err := store.CheckJobsUsing(ctx, inv.operands[0])
+	if err != nil {
+		return evaluatorFailure(err)
+	}
 	wasDefault, err := store.RemoveEvaluator(ctx, inv.operands[0])
 	if err != nil {
 		return evaluatorFailure(err)
 	}
 	fields := []clistyle.DetailField{{Label: "name", Value: inv.operands[0]}}
+	if len(users) != 0 {
+		names := make([]string, len(users))
+		for i, job := range users {
+			names[i] = core.JobLabel(job.Number, nil)
+		}
+		fields = append(fields, clistyle.DetailField{Label: "still used by", Value: strings.Join(names, ", ") + ". Their next runs are errors until you change these jobs or add it again."})
+	}
 	if wasDefault {
 		fields = append(fields, clistyle.DetailField{Label: "note", Value: "It was the default. There is no default now, and TMT does not choose another one."})
 	}
@@ -342,8 +345,11 @@ func (app application) chooseEvaluator(ctx context.Context, store *storage.Stora
 		}
 		evaluator.Argv = custom[i].Argv
 	}
-	if reason := settleEvaluatorChoice(evaluator.BuiltIn, &choice); reason != "" {
-		return bindingFailure("EVALUATOR_INVALID", reason, 1)
+	if setting, reason := settleEvaluatorChoice(evaluator.BuiltIn, &choice); setting != "" {
+		if setting != "name" {
+			setting = "--" + setting
+		}
+		return bindingFailure("EVALUATOR_INVALID", "The evaluator's "+setting+" "+reason+".", 1)
 	}
 	if refused := app.requireHumanTerminal(ctx, inv, stdout, stderr); refused != nil {
 		return refused
@@ -369,28 +375,103 @@ func (app application) chooseEvaluator(ctx context.Context, store *storage.Stora
 	})
 }
 
-// settleEvaluatorChoice completes a choice or says why it cannot be used. A
-// setting that does not apply is refused, not ignored.
-func settleEvaluatorChoice(builtIn *drivers.Evaluator, choice *core.EvaluatorChoice) string {
+// settleEvaluatorChoice completes a choice, or names the setting that cannot be
+// used and why. A setting that does not apply is refused, not ignored.
+func settleEvaluatorChoice(builtIn *drivers.Evaluator, choice *core.EvaluatorChoice) (setting, reason string) {
+	const own = "does not apply to your own command; put it in the command's arguments"
 	switch {
-	case builtIn == nil && (choice.Model != "" || choice.Effort != ""):
-		return "Your own command takes no --model or --effort. Put them in its arguments."
+	case builtIn == nil && choice.Model != "":
+		return "model", own
+	case builtIn == nil && choice.Effort != "":
+		return "effort", own
 	case builtIn == nil:
-		return ""
+		return "", ""
 	case builtIn.Unsupported != "":
-		return "This evaluator cannot be used: " + builtIn.Unsupported + "."
+		return "name", "cannot be used: " + builtIn.Unsupported
 	case choice.Model == "":
-		return "Name the model with --model. TMT does not choose one."
+		return "model", "is needed, because TMT does not choose a model"
 	case !core.ValidEvaluatorModel(choice.Model):
-		return "The model name is not valid."
+		return "model", "must be a model name"
 	case !builtIn.TakesEffort && choice.Effort != "":
-		return "This evaluator takes no --effort: its model name states it."
+		return "effort", "does not apply to " + choice.Name + ": its model name states it"
 	case builtIn.TakesEffort && choice.Effort == "":
 		choice.Effort = "low"
 	case builtIn.TakesEffort && !slices.Contains([]string{"low", "medium", "high"}, choice.Effort):
-		return "--effort must be low, medium or high."
+		return "effort", "must be low, medium or high"
 	}
-	return ""
+	return "", ""
+}
+
+// builtInOrGone never returns nil: a name that this TMT does not know must not
+// be run as the user's own command.
+func builtInOrGone(name string) *drivers.Evaluator {
+	if builtIn := builtInEvaluators[name]; builtIn != nil {
+		return builtIn
+	}
+	return &drivers.Evaluator{Unsupported: "This TMT has no built-in evaluator " + name}
+}
+
+type evaluatorReader interface {
+	ReadEvaluators(context.Context) ([]core.CustomEvaluator, *core.EvaluatorChoice, error)
+}
+
+// jobEvaluators decides for the CLI and the API who judges a job. It asks no
+// model, and it never picks an evaluator that the user did not name.
+func jobEvaluators(store evaluatorReader) orchestration.EvaluatorResolver {
+	return func(ctx context.Context, e core.JobCheckEvaluator) (core.JobCheckEvaluator, *core.RequestFailure) {
+		custom, chosen, err := store.ReadEvaluators(ctx)
+		if err != nil {
+			return e, orchestration.JobFailure(err)
+		}
+		if e.Name == "" {
+			if e.Model != "" || e.Effort != "" {
+				return e, orchestration.InvalidEvaluatorField("name", "is needed when you name a model or an effort")
+			}
+			if chosen == nil {
+				return e, orchestration.InvalidEvaluatorField("name", "is needed, because there is no default. "+readyEvaluatorText(ctx, custom))
+			}
+			e.EvaluatorChoice = *chosen
+		}
+		builtIn := builtInEvaluators[e.Name]
+		if builtIn == nil && !slices.ContainsFunc(custom, func(one core.CustomEvaluator) bool { return one.Name == e.Name }) {
+			return e, orchestration.InvalidEvaluatorField("name", "names no evaluator. "+readyEvaluatorText(ctx, custom))
+		}
+		if setting, reason := settleEvaluatorChoice(builtIn, &e.EvaluatorChoice); setting != "" {
+			return e, orchestration.InvalidEvaluatorField(setting, reason)
+		}
+		switch enforces := builtIn != nil && builtIn.EnforcesBudget; {
+		case enforces && e.MaxBudgetMicro == 0:
+			return e, orchestration.InvalidEvaluatorField("maxBudgetUsd", "is needed for "+e.Name+": the most one run may cost")
+		case !enforces && e.MaxBudgetMicro != 0:
+			return e, orchestration.InvalidEvaluatorField("maxBudgetUsd", "does not apply to "+e.Name+": it enforces no cost limit")
+		}
+		return e, nil
+	}
+}
+
+func readyEvaluatorText(ctx context.Context, custom []core.CustomEvaluator) string {
+	var names []string
+	for _, row := range readEvaluators(ctx, allEvaluators(custom), invoke.Getenv("PATH")) {
+		if row.State == check.Ready {
+			names = append(names, row.Name)
+		}
+	}
+	if len(names) == 0 {
+		return "No evaluator is ready now"
+	}
+	return "Ready now: " + strings.Join(names, ", ")
+}
+
+func allEvaluators(custom []core.CustomEvaluator) (all []check.Evaluator) {
+	for _, name := range drivers.NativeExecutables() {
+		if builtIn := builtInEvaluators[name]; builtIn != nil {
+			all = append(all, check.Evaluator{Name: name, BuiltIn: builtIn})
+		}
+	}
+	for _, one := range custom {
+		all = append(all, check.Evaluator{Name: one.Name, Argv: one.Argv})
+	}
+	return all
 }
 
 // confirmed shows text, wants the name typed, and then writes.

@@ -151,11 +151,24 @@ func (a *boardApp) jobCard(s *orchSnapshot) (string, []cardRow) {
 	} else if j.key == nil {
 		lines = append(lines, plainRow("Read only here  ·  edit with tmt orch job", clistyle.RoleMuted))
 	}
+	if j.approved != nil {
+		answer, role := "yes", clistyle.RoleWorking
+		if !*j.approved {
+			answer, role = "no  ·  tmt orch job approve "+j.displayID, clistyle.RoleWaiting
+		}
+		lines = append(lines, labelledRow("Approved", cardSpan{answer, role, false}))
+		if j.state == cronJobPaused && j.pausedBy != nil && strings.HasPrefix(*j.pausedBy, "TMT:") {
+			lines = append(lines, labelledRow("Paused", cardSpan{singleLine(*j.pausedBy), clistyle.RoleWaiting, false}))
+		}
+		if last := j.lastCheck(); last != nil && last.summary != "" {
+			lines = append(lines, labelledRow("Found", cardSpan{singleLine(last.summary), clistyle.RoleText, false}))
+		}
+	}
 	if len(j.recentRuns) == 0 {
 		lines = append(lines, labelledRow("Recent", cardSpan{"No run recorded", clistyle.RoleMuted, false}).because("failed starts are not listed").optionalRow())
 	}
 	for i, run := range j.recentRuns {
-		label, role := jobAcceptance(run)
+		label, role := jobRunWords(run)
 		key := ""
 		if i == 0 {
 			key = "Recent"
@@ -163,6 +176,13 @@ func (a *boardApp) jobCard(s *orchSnapshot) (string, []cardRow) {
 		lines = append(lines, labelledRow(key, cardSpan{deckCell(s.shortTime(run.atMS), 12), clistyle.RoleMuted, false}, cardSpan{label, role, false}).optionalRow())
 	}
 	return title, lines
+}
+
+func jobRunWords(run cronLastRun) (string, clistyle.Role) {
+	if run.check != nil {
+		return checkWords(run.check)
+	}
+	return jobAcceptance(run)
 }
 
 func jobAcceptance(run cronLastRun) (string, clistyle.Role) {
@@ -215,7 +235,36 @@ func (a *boardApp) showActivityJob(row *cronJobRow, doc any) {
 		a.say("Could not verify this job. Reload Jobs and try again.")
 		return
 	}
+	if runs, _ := Arr(Path(doc, "recentRuns")); row.approved != nil && len(runs) > 0 {
+		text += checkReport(Path(runs[0], "check"))
+	}
 	a.orch.jobText = &activityJobText{title: singleLine(row.name()), text: sanitize(text)}
+}
+
+// checkReport is the newest result under a check's instruction. A script or a
+// model wrote its text, so it is an indented block and never markup.
+func checkReport(check any) string {
+	result := Path(check, "result")
+	if result == nil {
+		return ""
+	}
+	outcome, _ := Str(Path(check, "outcome"))
+	summary, _ := Str(Path(result, "summary"))
+	lines := []string{outcome + ": " + summary}
+	items, _ := Arr(Path(result, "items"))
+	for _, item := range items {
+		target, _ := Str(Path(item, "target"))
+		reason, _ := Str(Path(item, "reason"))
+		line := "- " + target + ": " + reason
+		if action, _ := Str(Path(item, "suggestedAction")); action != "" {
+			line += " | suggested: " + action
+		}
+		lines = append(lines, line)
+	}
+	if output, _ := Str(Path(result, "probeOutput")); output != "" {
+		lines = append(append(lines, "", "Script output:"), strings.Split(output, "\n")...)
+	}
+	return "\n\n**Last check**\n\n    " + strings.Join(lines, "\n    ") + "\n"
 }
 
 func (m *activityJobText) paint(buffer *tui.Buffer, body tui.Rect, look Look) {

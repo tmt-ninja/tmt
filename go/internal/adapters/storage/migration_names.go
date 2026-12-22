@@ -113,6 +113,7 @@ var migrationNames = [...]string{
 	"store message priority and low maximum wait on orchestration jobs",
 	"index request turns by their start",
 	"store the user's evaluator commands and default evaluator",
+	"add check jobs, their approval and budget, and one run history",
 }
 
 const SchemaVersion = len(migrationNames)

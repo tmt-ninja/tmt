@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"encoding/json/v2"
 	"reflect"
 	"strings"
 	"unicode"
@@ -142,6 +143,10 @@ func validateJobWrite(input core.OrchJobWrite) error {
 		if definition == nil || expected.Job != nil || expected.FullMessage != nil {
 			return invalidJobWrite()
 		}
+		// squad cron owns the legacy numbers and has no check jobs.
+		if q.SquadRoomID != nil && definition.Check != nil {
+			return invalidJobWrite()
+		}
 		if q.SquadRoomID != nil && (definition.RoomID == nil || *definition.RoomID != *q.SquadRoomID) {
 			return invalidJobWrite()
 		}
@@ -155,6 +160,9 @@ func validateJobWrite(input core.OrchJobWrite) error {
 		return requestFailure("ORCH_JOB_NOT_FOUND", "Job was not found.", 3)
 	}
 	if job.ID != *q.JobID || !safeTime(job.Revision) || job.Revision >= core.MaxJSSafeInteger || expected.FullMessage == nil {
+		return invalidJobWrite()
+	}
+	if definition != nil && core.JobKind(definition.Check) != core.JobKind(job.Check) {
 		return invalidJobWrite()
 	}
 	if definition != nil && job.Legacy != nil && (definition.RoomID == nil || string(*definition.RoomID) != job.Legacy.RoomID) {
@@ -203,12 +211,16 @@ func putJobDefinition(r records, current core.OrchJobWriteFence, d core.OrchJobD
 	if !active {
 		return requestFailure("ORCH_JOB_NO_OWNER", "Job has no current owner.", 1)
 	}
+	check, err := encodeJobCheck(d.Check)
+	if err != nil {
+		return err
+	}
 	if current.Job != nil {
 		pauseBy, pauseAt := jobPauseFields(d.Pause)
 		changed, err := affectedOne(r.exec(`UPDATE orchestration_jobs SET revision=revision+1,owner_id=?2,room_id=?3,title=?4,message=?5,
-			schedule=?6,pause_by=?7,pause_ms=?8,priority=?9,low_max_wait_ms=?10,
+			schedule=?6,pause_by=?7,pause_ms=?8,priority=?9,low_max_wait_ms=?10,check_definition=?12,
 			pending_revision=NULL,pending_ms=NULL WHERE id=?1 AND revision=?11 AND removed=0`,
-			id, d.OwnerID, d.RoomID, d.Title, d.Message, schedule, pauseBy, pauseAt, d.Priority, d.LowMaxWaitMs, current.Job.Revision))
+			id, d.OwnerID, d.RoomID, d.Title, d.Message, schedule, pauseBy, pauseAt, d.Priority, d.LowMaxWaitMs, current.Job.Revision, check))
 		if err != nil {
 			return err
 		}
@@ -247,14 +259,29 @@ func jobPauseFields(pause *core.OrchJobPause) (*string, *int64) {
 func insertJobDefinition(r records, d core.OrchJobDefinition, id, schedule string, revision uint64, legacy *core.OrchJobLegacy) (uint64, error) {
 	var number uint64
 	pauseBy, pauseAt := jobPauseFields(d.Pause)
-	err := r.one(`INSERT INTO orchestration_jobs(id,revision,owner_id,room_id,title,message,schedule,pause_by,pause_ms,priority,low_max_wait_ms)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?) RETURNING number`, id, revision, d.OwnerID, d.RoomID, d.Title, d.Message, schedule, pauseBy, pauseAt,
-		d.Priority, d.LowMaxWaitMs).Scan(&number)
+	check, err := encodeJobCheck(d.Check)
+	if err != nil {
+		return 0, err
+	}
+	err = r.one(`INSERT INTO orchestration_jobs(id,revision,owner_id,room_id,title,message,schedule,pause_by,pause_ms,priority,low_max_wait_ms,kind,check_definition)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING number`, id, revision, d.OwnerID, d.RoomID, d.Title, d.Message, schedule, pauseBy, pauseAt,
+		d.Priority, d.LowMaxWaitMs, core.JobKind(d.Check), check).Scan(&number)
 	if err != nil || legacy == nil {
 		return number, err
 	}
 	_, err = r.exec("INSERT INTO orchestration_job_legacy(room_id,cron_id,job_id) VALUES(?,?,?)", legacy.RoomID, legacy.CronID, id)
 	return number, err
+}
+
+func encodeJobCheck(check *core.JobCheck) (*string, error) {
+	if check == nil {
+		return nil, nil
+	}
+	data, err := json.Marshal(check, json.Deterministic(true))
+	if err != nil {
+		return nil, err
+	}
+	return new(string(data)), nil
 }
 
 func advanceJobConfiguration(r records) error {
@@ -271,7 +298,7 @@ func advanceJobConfiguration(r records) error {
 
 func jobWriteDefinition(job *core.OrchJob, message string) core.OrchJobDefinition {
 	return core.OrchJobDefinition{OwnerID: job.OwnerID, RoomID: (*core.RoomID)(job.RoomID), Title: job.Title,
-		Message: message, Schedule: job.Schedule, Pause: job.Pause, Priority: job.Priority, LowMaxWaitMs: job.LowMaxWaitMs}
+		Message: message, Schedule: job.Schedule, Pause: job.Pause, Priority: job.Priority, LowMaxWaitMs: job.LowMaxWaitMs, Check: job.Check}
 }
 
 func sameJobWriteEvidence(a, b *core.OrchJob) bool {
@@ -292,6 +319,11 @@ func validJobWriteID[T ~string](id *T) bool {
 }
 
 func validJobWriteDefinition(d core.OrchJobDefinition) bool {
+	if d.Check != nil {
+		if field, _ := core.InvalidJobCheck(d.Message, *d.Check); field != "" {
+			return false
+		}
+	}
 	return core.ValidJobPriority(d.Priority, d.LowMaxWaitMs) && validJobWriteID(d.OwnerID) && validJobWriteID(d.RoomID) && (d.OwnerID != nil || d.Pause != nil) &&
 		core.ValidExchangeText(d.Message) && strings.TrimSpace(d.Message) != "" &&
 		(d.Title == nil || validJobLabel(*d.Title, 200) && strings.TrimSpace(*d.Title) != "") &&

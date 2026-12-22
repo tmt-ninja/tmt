@@ -37,12 +37,23 @@ type cronLastRun struct {
 	// acceptance is Core's word: queued, recipient_unavailable,
 	// route_restricted or held_for_person.
 	acceptance string
+	check      *cronCheckRun
 }
+
+// cronCheckRun is what a check found. Only some check runs send a message, so
+// acceptance may be empty.
+type cronCheckRun struct{ outcome, summary, code string }
 
 func readCronLastRun(run any) (cronLastRun, bool) {
 	at, ok1 := U64(Path(run, "recordedAtMs"))
 	acceptance, ok2 := Str(Path(run, "acceptance"))
-	return cronLastRun{at, acceptance}, ok1 && ok2
+	read := cronLastRun{atMS: at, acceptance: acceptance}
+	if outcome, ok := Str(Path(run, "check", "outcome")); ok {
+		summary, _ := Str(Path(run, "check", "summary"))
+		code, _ := Str(Path(run, "check", "errorCode"))
+		read.check, ok2 = &cronCheckRun{outcome, summary, code}, true
+	}
+	return read, ok1 && ok2
 }
 
 type cronJobRow struct {
@@ -60,6 +71,16 @@ type cronJobRow struct {
 	nextRunMS                 *uint64
 	// recentRuns: up to the 5 newest, newest first.
 	recentRuns []cronLastRun
+	// approved is nil for a message job.
+	approved *bool
+}
+
+// lastCheck is the newest result of a check job.
+func (j cronJobRow) lastCheck() *cronCheckRun {
+	if len(j.recentRuns) == 0 {
+		return nil
+	}
+	return j.recentRuns[0].check
 }
 
 // name is the title, else the message's first line.
@@ -144,6 +165,10 @@ func readCronJobRow(row any) (cronJobRow, bool) {
 	job.displayID, job.revision, job.schedule = display, revision, ScheduleText(schedule)
 	job.roomID, job.ownerID, job.ownerName = orchOptText(Path(target, "squadRoomId")), orchOptText(Path(target, "identityId")), orchOptText(Path(target, "identityName"))
 	job.title, job.pausedBy = orchOptText(Path(row, "title")), orchOptText(Path(row, "manualPause", "by"))
+	if kind, _ := Str(Path(row, "kind")); kind == "check" {
+		approved, _ := Path(row, "approved").(bool)
+		job.approved = &approved
+	}
 	if preview, ok := Str(Path(row, "messagePreview")); ok {
 		job.messagePreview = preview
 	}

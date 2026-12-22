@@ -106,6 +106,10 @@ func (s *RequestService) runJob(r records, in core.OrchJobRunInput, observed sch
 	if job.Revision != in.Revision {
 		return core.OrchJobRunResult{}, jobWriteConflict()
 	}
+	if job.Check != nil {
+		// A check's instruction is never sent as a message.
+		return core.OrchJobRunResult{}, invalidJobWrite()
+	}
 	if in.ManualOperationID != nil {
 		if err := admitJobSend(r, in.Actor, job.OwnerID, (*core.RoomID)(job.RoomID)); err != nil {
 			return core.OrchJobRunResult{}, err

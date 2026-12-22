@@ -44,6 +44,9 @@ func (a *boardApp) splitSchedule(l *activityLayout) {
 		detail = 12
 		if j := a.orch.selectedJob(); j != nil {
 			detail = uint16(7 + max(1, len(j.recentRuns)))
+			if j.approved != nil {
+				detail += 2
+			}
 		}
 		if s.jobs.listed != nil {
 			n := max(5, len(s.jobs.listed.rows)+3)
@@ -312,7 +315,7 @@ func (a *boardApp) paintJobHistory(b *tui.Buffer, r tui.Rect) {
 			return
 		}
 		j := s.jobs.listed.rows[it.index]
-		label, role := jobAcceptance(it.run)
+		label, role := jobRunWords(it.run)
 		a.paintJobLink(b, takeTop(&r, 1), it.index, j.jobID, tui.StyledSpan(deckCell(s.shortTime(it.run.atMS), before-2), a.role(clistyle.RoleMuted)), tui.StyledSpan(deckCell(label, outcome), a.role(role)), tui.StyledSpan(deckCell(j.displayID+"  "+singleLine(j.name()), int(r.Width)-before-outcome), a.role(clistyle.RoleText)))
 	}
 	a.paintJobFailureNote(b, r)

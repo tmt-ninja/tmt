@@ -28,6 +28,25 @@ type OrchJobRunner interface {
 	RunJob(context.Context, core.OrchJobRunInput) (core.OrchJobRunResult, error)
 }
 
+// OrchCheckStore holds what the user decided about check jobs.
+type OrchCheckStore interface {
+	ReadJobCheck(ctx context.Context, jobID string, now uint64) (core.JobCheckState, error)
+	ApproveJobCheck(ctx context.Context, jobID string, approval core.JobCheckApproval) error
+	RevokeJobCheck(ctx context.Context, jobID string) (changed bool, err error)
+	ReadCheckLimits(ctx context.Context, now uint64) (core.CheckLimits, error)
+	SetCheckLimits(ctx context.Context, runs, microUSD *uint64) error
+	CheckJobsUsing(ctx context.Context, evaluator string) ([]core.OrchJob, error)
+}
+
+// OrchCheckRunner claims a slot before a check runs and settles it afterwards.
+type OrchCheckRunner interface {
+	ClaimCheck(context.Context, core.CheckClaimInput) (core.CheckClaim, error)
+	SettleCheck(context.Context, core.CheckSettleInput) (core.CheckSettled, error)
+	LastCheckSlot(ctx context.Context, jobID string, revision uint64) (*int64, error)
+	MissChecks(ctx context.Context, jobID string, revision uint64, from, through int64) error
+	InterruptChecks(ctx context.Context, retentionDays uint64) ([]core.CheckSettled, error)
+}
+
 type OrchTalkResumer interface {
 	ReadTalkResumeFence(ctx context.Context, a, b core.IdentityID, actor *core.IdentityID) (core.OrchTalkResumeFence, error)
 	ResumeTalks(ctx context.Context, a, b core.IdentityID, actor *core.IdentityID, expected []core.RequestID) ([]core.RequestID, error)

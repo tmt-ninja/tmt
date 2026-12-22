@@ -138,8 +138,16 @@ func (s *Storage) ReadJobs(ctx context.Context, q core.OrchJobQuery) (core.OrchJ
 			return err
 		}
 		page.RecentRuns = make(map[string][]core.OrchJobRun)
+		page.Approved = make(map[string]bool)
 		delivery := deliveryProjector{r: r, now: q.NowMs, calendar: calendar}
 		for _, job := range page.Items {
+			if job.Check != nil {
+				state, err := readJobCheck(r, job.ID)
+				if err != nil {
+					return err
+				}
+				page.Approved[job.ID] = state.Approved
+			}
 			runs, err := orchJobRuns(&delivery, job.ID)
 			if err != nil {
 				return err
@@ -164,7 +172,7 @@ func optionalOrchID[T ~string](s *T) bool { return s == nil || core.ValidUUID(st
 
 func orchJobs(r records, q core.OrchJobQuery) ([]core.OrchJob, error) {
 	rows, err := r.query(`SELECT j.id,j.number,j.revision,j.owner_id,
-		CASE WHEN i.retired_at_ms IS NULL THEN i.name END,j.room_id,j.title,substr(j.message,1,256),j.schedule,j.priority,j.low_max_wait_ms,
+		CASE WHEN i.retired_at_ms IS NULL THEN i.name END,j.room_id,j.title,substr(j.message,1,256),j.schedule,j.priority,j.low_max_wait_ms,j.check_definition,
 		j.pause_by,j.pause_ms,j.pending_revision,j.pending_ms,l.room_id,l.cron_id,i.retired_at_ms IS NOT NULL,
 		i.id IS NOT NULL AND i.retired_at_ms IS NULL AND (j.room_id IS NULL OR EXISTS(
 			SELECT 1 FROM office_meeting_rooms room JOIN office_meeting_members m ON room.room_id=m.room_id
@@ -191,12 +199,12 @@ func orchJobs(r records, q core.OrchJobQuery) ([]core.OrchJob, error) {
 
 func decodeOrchJob(row scanner) (core.OrchJob, error) {
 	var job core.OrchJob
-	var schedule []byte
+	var schedule, check []byte
 	var pauseBy, legacyRoom *string
 	var pauseMs, pendingMs *int64
 	var pendingRevision, legacyID *uint64
 	err := row.Scan(&job.ID, &job.Number, &job.Revision, &job.OwnerID, &job.OwnerName, &job.RoomID, &job.Title,
-		&job.MessagePreview, &schedule, &job.Priority, &job.LowMaxWaitMs, &pauseBy, &pauseMs, &pendingRevision, &pendingMs, &legacyRoom, &legacyID,
+		&job.MessagePreview, &schedule, &job.Priority, &job.LowMaxWaitMs, &check, &pauseBy, &pauseMs, &pendingRevision, &pendingMs, &legacyRoom, &legacyID,
 		&job.OwnerRetired, &job.OwnerAvailable)
 	if err != nil {
 		return job, err
@@ -209,6 +217,11 @@ func decodeOrchJob(row scanner) (core.OrchJob, error) {
 	}
 	if err := json.Unmarshal(schedule, &job.Schedule, json.RejectUnknownMembers(true)); err != nil || !validOrchJobSchedule(job.Schedule) {
 		return job, errInvalidOrchRow
+	}
+	if check != nil {
+		if err := json.Unmarshal(check, &job.Check, json.RejectUnknownMembers(true)); err != nil || job.Check == nil {
+			return job, errInvalidOrchRow
+		}
 	}
 	switch {
 	case pauseBy != nil:
@@ -253,35 +266,59 @@ func validOrchJobSchedule(s core.OrchJobSchedule) bool {
 
 func orchJobRuns(delivery *deliveryProjector, id string) ([]core.OrchJobRun, error) {
 	r := delivery.r
-	rows, err := r.query(`SELECT j.id,j.revision,j.slot_ms,j.recorded_ms,j.operation_id,d.receipt
+	runs, err := scanRows(r, `SELECT j.id,j.revision,j.slot_ms,j.recorded_ms,j.operation_id,d.receipt,
+		j.outcome,j.finished_ms,j.missed_through_ms,j.result,COALESCE(j.evaluator,''),COALESCE(j.model,''),COALESCE(j.effort,''),
+		COALESCE(j.evaluator_started,0),COALESCE(j.evaluator_path,''),COALESCE(j.evaluator_version,''),COALESCE(j.auth_method,''),
+		j.input_tokens,j.output_tokens,j.reserved_micro_usd,j.cost_micro_usd
 		FROM orchestration_job_runs j LEFT JOIN office_dispatch_operations d ON d.operation_id=j.operation_id
-		WHERE j.job_id=? ORDER BY j.id DESC LIMIT 5`, id)
+		WHERE j.job_id=? ORDER BY j.id DESC LIMIT 5`, decodeOrchJobRun, id)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var runs []core.OrchJobRun
-	for rows.Next() {
-		var run core.OrchJobRun
-		var operation string
-		var receipt []byte
-		if err := rows.Scan(&run.ID, &run.Revision, &run.SlotMs, &run.RecordedMs, &operation, &receipt); err != nil {
-			return nil, err
+	for i := range runs {
+		if len(runs[i].Receipt.Items) == 1 {
+			runs[i].Request, err = orchJobRequest(delivery, runs[i].Receipt.Items[0].RequestID)
+			return runs, err
 		}
-		run.Receipt, err = decodeDispatchReceipt(receipt, core.DispatchOperationID(operation))
-		if err != nil || len(run.Receipt.Items) != 1 || !safeTime(run.ID) || !safeTime(run.Revision) ||
-			!safeTime(run.RecordedMs) || run.SlotMs < -core.MaxJSSafeInteger || run.SlotMs > core.MaxJSSafeInteger {
-			return nil, errInvalidOrchRow
+	}
+	return runs, nil
+}
+
+func decodeOrchJobRun(row scanner) (core.OrchJobRun, error) {
+	var run core.OrchJobRun
+	var check core.OrchCheckRun
+	var evaluator core.EvaluatorChoice
+	var operation *string
+	var outcome *core.OrchCheckOutcome
+	var receipt, result []byte
+	if err := row.Scan(&run.ID, &run.Revision, &run.SlotMs, &run.RecordedMs, &operation, &receipt,
+		&outcome, &check.FinishedMs, &check.MissedThroughMs, &result, &evaluator.Name, &evaluator.Model, &evaluator.Effort,
+		&check.Started, &check.Path, &check.Version, &check.AuthMethod,
+		&check.InputTokens, &check.OutputTokens, &check.ReservedMicroUSD, &check.CostMicroUSD); err != nil {
+		return run, err
+	}
+	if !safeTime(run.ID) || !safeTime(run.Revision) || !safeTime(run.RecordedMs) ||
+		run.SlotMs < -core.MaxJSSafeInteger || run.SlotMs > core.MaxJSSafeInteger || operation == nil && outcome == nil {
+		return run, errInvalidOrchRow
+	}
+	if operation != nil {
+		var err error
+		run.Receipt, err = decodeDispatchReceipt(receipt, core.DispatchOperationID(*operation))
+		if err != nil || len(run.Receipt.Items) != 1 {
+			return run, errInvalidOrchRow
 		}
-		runs = append(runs, run)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
+	if outcome != nil {
+		check.Outcome = *outcome
+		if result != nil && json.Unmarshal(result, &check.Result, json.RejectUnknownMembers(true)) != nil {
+			return run, errInvalidOrchRow
+		}
+		if evaluator.Name != "" {
+			check.Evaluator = &evaluator
+		}
+		run.Check = &check
 	}
-	if len(runs) > 0 {
-		runs[0].Request, err = orchJobRequest(delivery, runs[0].Receipt.Items[0].RequestID)
-	}
-	return runs, err
+	return run, nil
 }
 
 func orchJobRequest(delivery *deliveryProjector, id core.RequestID) (*core.OrchJobRequest, error) {

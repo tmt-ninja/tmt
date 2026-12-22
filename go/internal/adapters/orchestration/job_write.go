@@ -52,7 +52,8 @@ func (p JobWritePreview) Approval() JobApplyConsent {
 
 func JobCandidateFor(job core.OrchJob, message string) JobCandidate {
 	return JobCandidate{OwnerID: job.OwnerID, RoomID: (*core.RoomID)(job.RoomID), Title: job.Title, Message: message,
-		Schedule: scheduleForJob(job.Schedule), Priority: job.Priority, LowMaxWaitMs: job.LowMaxWaitMs}
+		Schedule: scheduleForJob(job.Schedule), Priority: job.Priority, LowMaxWaitMs: job.LowMaxWaitMs,
+		Kind: checkKind(job.Check), Check: (*jobCheck)(job.Check)}
 }
 
 func jobDocument(job core.OrchJob, message string) *JobWriteDocument {
@@ -67,8 +68,8 @@ func jobDocument(job core.OrchJob, message string) *JobWriteDocument {
 	return doc
 }
 
-func PreviewJobWrite(ctx context.Context, store ports.OrchJobWriter, mutation JobMutation, actor *core.JobActor, at uint64) (JobWritePreview, *core.RequestFailure) {
-	preview, fence, definition, failure := prepareJobWrite(ctx, store, mutation, at)
+func PreviewJobWrite(ctx context.Context, store ports.OrchJobWriter, resolve EvaluatorResolver, mutation JobMutation, actor *core.JobActor, at uint64) (JobWritePreview, *core.RequestFailure) {
+	preview, fence, definition, failure := prepareJobWrite(ctx, store, resolve, mutation, at)
 	if failure != nil {
 		return JobWritePreview{}, failure
 	}
@@ -78,11 +79,11 @@ func PreviewJobWrite(ctx context.Context, store ports.OrchJobWriter, mutation Jo
 	return preview, boundReadOutput(preview)
 }
 
-func ApplyJobWrite(ctx context.Context, store ports.OrchJobWriter, mutation JobMutation, consent JobApplyConsent, actor *core.JobActor, now uint64) (JobWriteReport, *core.RequestFailure) {
+func ApplyJobWrite(ctx context.Context, store ports.OrchJobWriter, resolve EvaluatorResolver, mutation JobMutation, consent JobApplyConsent, actor *core.JobActor, now uint64) (JobWriteReport, *core.RequestFailure) {
 	if now == 0 || !core.ValidJSSafeInteger(now) || consent.AtMs > now || !validJobDigest(consent.Digest) {
 		return JobWriteReport{}, InvalidJob()
 	}
-	preview, fence, definition, failure := prepareJobWrite(ctx, store, mutation, consent.AtMs)
+	preview, fence, definition, failure := prepareJobWrite(ctx, store, resolve, mutation, consent.AtMs)
 	if failure != nil {
 		return JobWriteReport{}, failure
 	}
@@ -103,7 +104,7 @@ func ApplyJobWrite(ctx context.Context, store ports.OrchJobWriter, mutation JobM
 	return report, boundReadOutput(report)
 }
 
-func prepareJobWrite(ctx context.Context, store ports.OrchJobWriter, mutation JobMutation, at uint64) (JobWritePreview, core.OrchJobWriteFence, *core.OrchJobDefinition, *core.RequestFailure) {
+func prepareJobWrite(ctx context.Context, store ports.OrchJobWriter, resolve EvaluatorResolver, mutation JobMutation, at uint64) (JobWritePreview, core.OrchJobWriteFence, *core.OrchJobDefinition, *core.RequestFailure) {
 	var query core.OrchJobWriteQuery
 	var fence core.OrchJobWriteFence
 	const noOwner = "no owner"
@@ -141,7 +142,13 @@ func prepareJobWrite(ctx context.Context, store ports.OrchJobWriter, mutation Jo
 		candidate, pause = preview.Before.Definition, fence.Job.Pause
 	}
 	if mutation.Candidate != nil {
+		if query.JobID != nil && mutation.Candidate.Kind != candidate.Kind {
+			return JobWritePreview{}, fence, nil, invalidJobField("kind", "cannot change after the job is created")
+		}
 		candidate = *mutation.Candidate
+		if failure := resolveJobEvaluator(ctx, resolve, &candidate); failure != nil {
+			return JobWritePreview{}, fence, nil, failure
+		}
 	}
 	if mutation.Kind == JobAddSquad {
 		if fence.ProposedLegacy == nil || fence.ProposedLegacy.RoomID != string(*query.SquadRoomID) {
@@ -175,7 +182,7 @@ func prepareJobWrite(ctx context.Context, store ports.OrchJobWriter, mutation Jo
 		definition = &core.OrchJobDefinition{
 			OwnerID: candidate.OwnerID, RoomID: candidate.RoomID, Title: candidate.Title, Message: candidate.Message,
 			Schedule: candidate.Schedule.coreSchedule(), Pause: pause,
-			Priority: candidate.Priority, LowMaxWaitMs: candidate.LowMaxWaitMs,
+			Priority: candidate.Priority, LowMaxWaitMs: candidate.LowMaxWaitMs, Check: (*core.JobCheck)(candidate.Check),
 		}
 	}
 	preview.PreviewDigest, err = jobPreviewDigest(preview)

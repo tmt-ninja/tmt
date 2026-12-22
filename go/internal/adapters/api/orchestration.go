@@ -261,17 +261,26 @@ func (s *requestSession) writeOrchestration(ctx context.Context, input jsontext.
 		return nil, fault
 	}
 	if query.Apply == nil {
-		result, failure := orchestration.PreviewJobWrite(ctx, s.store, query.Mutation, actor, now)
+		result, failure := orchestration.PreviewJobWrite(ctx, s.store, s.jobEvaluators(), query.Mutation, actor, now)
 		if failure != nil {
 			return nil, orchestrationWriteFault(failure)
 		}
 		return result, nil
 	}
-	result, failure := orchestration.ApplyJobWrite(ctx, s.store, query.Mutation, *query.Apply, actor, now)
+	result, failure := orchestration.ApplyJobWrite(ctx, s.store, s.jobEvaluators(), query.Mutation, *query.Apply, actor, now)
 	if failure != nil {
 		return nil, orchestrationWriteFault(failure)
 	}
 	return result, nil
+}
+
+// jobEvaluators is nil without a resolver: a job that needs an evaluator is
+// then refused.
+func (s *requestSession) jobEvaluators() orchestration.EvaluatorResolver {
+	if s.resolveEvaluators == nil {
+		return nil
+	}
+	return s.resolveEvaluators(s.store)
 }
 
 func orchConfigWriteFault(failure *core.RequestFailure) *Fault {

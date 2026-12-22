@@ -6,7 +6,8 @@ type jobRecentRun struct {
 	ID           uint64                  `json:"id"`
 	SlotMs       int64                   `json:"slotMs"`
 	RecordedAtMs uint64                  `json:"recordedAtMs"`
-	Acceptance   core.DispatchAcceptance `json:"acceptance"`
+	Acceptance   core.DispatchAcceptance `json:"acceptance,omitempty"` // absent when a check sent nothing
+	Check        *jobCheckRun            `json:"check,omitzero"`
 }
 
 type jobLastRun struct {

@@ -37,6 +37,7 @@ type OrchJobReadPage struct {
 	NextAfter   *uint64
 	Policy      OrchPolicySnapshot
 	RecentRuns  map[string][]OrchJobRun
+	Approved    map[string]bool // check jobs whose stored definition the user approved
 	FullMessage *string
 }
 
@@ -90,6 +91,7 @@ type OrchJobDefinition struct {
 	Message      string
 	Schedule     OrchJobSchedule
 	Pause        *OrchJobPause
+	Check        *JobCheck // nil for a message job
 }
 
 type OrchJobWriteResult struct {
@@ -113,6 +115,7 @@ type OrchJob struct {
 	Pause          *OrchJobPause
 	Pending        *OrchJobPending
 	Legacy         *OrchJobLegacy
+	Check          *JobCheck // nil for a message job
 	OwnerRetired   bool
 	OwnerAvailable bool
 }
@@ -156,8 +159,9 @@ type OrchJobRun struct {
 	Revision   uint64
 	SlotMs     int64
 	RecordedMs uint64
-	Receipt    DispatchReceipt
+	Receipt    DispatchReceipt // empty when a check sent nothing
 	Request    *OrchJobRequest
+	Check      *OrchCheckRun // nil for a message run
 }
 
 type OrchJobRequest struct {

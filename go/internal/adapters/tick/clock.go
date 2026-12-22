@@ -60,6 +60,7 @@ type clockWork struct {
 	workspaceCapture   bool
 	cleanupUnconfirmed func(error) bool
 	timerPass          func(context.Context, uint64, ports.Process, func() bool) error
+	checkPass          func(ctx context.Context, now uint64, remaining func() time.Duration) (CheckPassReport, error)
 	jobPass            func(context.Context, *Window, ports.Process, uint64, func() bool) (JobPassReport, error)
 }
 
@@ -68,6 +69,7 @@ type MinuteReport struct {
 	StartedAtMs      uint64          `json:"startedAtMs"`
 	EndedAtMs        uint64          `json:"endedAtMs"`
 	Jobs             JobPassReport   `json:"jobs"`
+	Checks           CheckPassReport `json:"checks"`
 	Digest           componentReport `json:"digest"`
 	WorkspaceCapture componentReport `json:"workspaceCapture"`
 	Complete         bool            `json:"complete"`
@@ -139,6 +141,7 @@ func (c clockWork) minute(parent context.Context, window *Window, start clockRea
 	report := MinuteReport{
 		SchemaVersion: 1, StartedAtMs: start.wallMs,
 		Jobs:             JobPassReport{Complete: true, Failures: []jobFailure{}},
+		Checks:           CheckPassReport{Complete: true},
 		WorkspaceCapture: componentReport{State: "not_started"},
 		Digest:           componentReport{State: "not_installed"},
 	}
@@ -165,6 +168,16 @@ func (c clockWork) minute(parent context.Context, window *Window, start clockRea
 			timers <- c.timerPass(timerCtx, start.wallMs, runner, within)
 		}()
 	}
+	// A slow check must not delay messages, so checks have their own lane.
+	var checks chan error
+	if c.checkPass != nil && ctx.Err() == nil && within() {
+		checks = make(chan error, 1)
+		go func() {
+			var err error
+			report.Checks, err = c.checkPass(ctx, start.wallMs, func() time.Duration { return end - c.time.now().elapsed })
+			checks <- err
+		}()
+	}
 	err := c.runMinuteWork(ctx, window, within, end, heartbeat, runner, &report)
 	if err != nil {
 		cancel()
@@ -178,6 +191,15 @@ func (c clockWork) minute(parent context.Context, window *Window, start clockRea
 			report.Digest.Code = "DIGEST_TIMER_FAILED"
 		}
 	}
+	if checks != nil {
+		if checkErr := <-checks; checkErr != nil && parent.Err() == nil {
+			report.Checks.Complete = false
+			report.Checks.Code = jobFailureCode(checkErr)
+			if err == nil && (errors.Is(checkErr, ErrLeaseLost) || errors.Is(checkErr, errSchemaChanged)) {
+				err = checkErr
+			}
+		}
+	}
 	if runner.cleanupFailed.Load() {
 		return report, errClockChildCleanup
 	}
@@ -186,7 +208,7 @@ func (c clockWork) minute(parent context.Context, window *Window, start clockRea
 	}
 	report.EndedAtMs = c.time.now().wallMs
 	report.Stopped = parent.Err() != nil
-	report.Complete = report.Jobs.Complete && report.Digest.State != "failed" && report.WorkspaceCapture.State != "failed"
+	report.Complete = report.Jobs.Complete && report.Checks.Complete && report.Digest.State != "failed" && report.WorkspaceCapture.State != "failed"
 	return report, nil
 }
 

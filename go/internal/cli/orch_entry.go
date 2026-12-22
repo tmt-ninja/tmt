@@ -25,6 +25,7 @@ func registerOrchGrammar() {
 	registerJobsGrammar(orch.child("job"))
 	registerJobWriteGrammar(orch.child("job"))
 	registerJobSendGrammar(orch.child("job"))
+	registerJobApproveGrammar(orch.child("job"))
 	registerTalksGrammar(orch)
 	registerConfigWriteGrammar(orch)
 	why := orch.child("why")
@@ -131,6 +132,7 @@ func runOrchWhy(ctx context.Context, root home.Root, inv invocation) output.Repo
 }
 
 type orchStore interface {
+	evaluatorReader
 	ports.OrchReader
 	ports.OrchTalkResumer
 	ports.OrchConfigWriter

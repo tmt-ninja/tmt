@@ -209,3 +209,63 @@ func TestActivityJobsNameWhatTheHistoryLeavesOut(t *testing.T) {
 		}
 	}
 }
+
+// checkJobsCase turns three listed jobs into checks; the others stay messages.
+func checkJobsCase(t *testing.T, look Look) *boardApp {
+	t.Helper()
+	a := orchFixtureCase(t, "orchestration-jobs", look)
+	rows := a.orch.snapshot().jobs.listed.rows
+	at := orchWed23 - 90*60_000 // a time that the fixture formats
+	set := func(index int, state cronJobState, title string, approved bool, runs ...cronCheckRun) {
+		row := &rows[index]
+		row.state, row.title, row.approved, row.key, row.hold, row.recentRuns = state, &title, &approved, nil, nil, nil
+		for i := range runs {
+			row.recentRuns = append(row.recentRuns, cronLastRun{atMS: at, check: &runs[i]})
+		}
+	}
+	set(0, cronJobReady, "Idle check", true, cronCheckRun{"alert", "tui-5 idle 47m, no hold", ""}, cronCheckRun{"ok", "ok", ""}, cronCheckRun{"error", "slow", "probe_timeout"})
+	set(1, cronJobReady, "Usage sweep", false, cronCheckRun{"error", "The user has not approved this check.", "unapproved"})
+	set(2, cronJobPaused, "Stuck seats", true, cronCheckRun{"error", "Could not confirm that the probe stopped.", "cleanup_unconfirmed"})
+	rows[2].pausedBy = ptr("TMT: a process of this check may still run")
+	a.orch.job = &rows[0].jobID
+	return a
+}
+
+func TestCheckJobsShowTheirLastResult(t *testing.T) {
+	for _, look := range boardLooks() {
+		// The list has the full width at 100 columns and half of it at 240.
+		full := screenOf(checkJobsCase(t, look.look), 100, 36)
+		for _, want := range []string{"LAST CHECK", "! alert", "○ needs approval", "✕ unapproved", "⏸ paused by TMT", "✕ cleanup unconfirmed", "tui-5 idle 47m, no hold", "Approved"} {
+			if !strings.Contains(full, want) {
+				t.Errorf("%s: missing %q in\n%s", look.name, want, full)
+			}
+		}
+		split := screenOf(checkJobsCase(t, look.look), 240, 36)
+		if strings.Contains(split, "LAST CHECK") || !strings.Contains(split, "23:30     ! alert") {
+			t.Errorf("%s: one column must show what a check found last\n%s", look.name, split)
+		}
+	}
+	a := checkJobsCase(t, boardLooks()[0].look)
+	row := a.orch.selectedJob()
+	a.showActivityJob(row, Obj("jobId", row.jobID, "revision", Num(row.revision), "definition", Obj("message", "Report idle seats."),
+		"recentRuns", []any{Obj("check", Obj("outcome", "alert", "result", Obj("summary", "one idle", "probeOutput", "**not bold**",
+			"items", []any{Obj("target", "tui-5", "reason", "idle 47m", "suggestedAction", "give it work")})))}))
+	frame := screenOf(a, 160, 48)
+	for _, want := range []string{"Report idle seats.", "alert: one idle", "- tui-5: idle 47m | suggested: give it work", "**not bold**"} {
+		if !strings.Contains(frame, want) {
+			t.Errorf("missing %q in\n%s", want, frame)
+		}
+	}
+}
+
+func TestCheckRowsReadWithoutAMessage(t *testing.T) {
+	row := orchJob(t, 30, &orchRoster[2][0], "Idle check", "every 30m")
+	row.Set("legacy", nil)
+	row.Set("kind", "check")
+	row.Set("approved", true)
+	row.Set("recentRuns", []any{Obj("id", "r1", "recordedAtMs", Num(uint64(1000)), "check", Obj("outcome", "ok", "summary", "ok"))})
+	job, ok := readCronJobRow(row)
+	if !ok || job.approved == nil || !*job.approved || job.lastCheck() == nil || job.lastCheck().outcome != "ok" {
+		t.Fatalf("job = %+v, %v", job, ok)
+	}
+}

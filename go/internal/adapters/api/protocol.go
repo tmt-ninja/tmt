@@ -16,6 +16,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/config"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/exthooks"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/orchestration"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/tick"
@@ -118,16 +119,18 @@ func requiresOriginator(operation string) bool {
 
 // Server serves local API requests against the invocation's resolved data root.
 type Server struct {
-	Board            BoardReads
-	JobActor         JobActorResolver
-	RuleActor        func(context.Context, *storage.Storage, bool) storage.RuleActor
-	Root             home.Root
-	ExecuteJob       JobExecution
-	CaptureWorkspace workspace.CaptureSocket
-	ResolveUserName  func() (string, error)
-	DispatchDelivery DispatchDelivery
-	SendNow          SendNowExecution
-	IdentityAction   IdentityActionExecution
+	Board      BoardReads
+	JobActor   JobActorResolver
+	RuleActor  func(context.Context, *storage.Storage, bool) storage.RuleActor
+	Root       home.Root
+	ExecuteJob JobExecution
+	// ResolveEvaluators decides who judges a check job that is saved.
+	ResolveEvaluators func(*storage.Storage) orchestration.EvaluatorResolver
+	CaptureWorkspace  workspace.CaptureSocket
+	ResolveUserName   func() (string, error)
+	DispatchDelivery  DispatchDelivery
+	SendNow           SendNowExecution
+	IdentityAction    IdentityActionExecution
 	// Discover, when set, resolves the root lazily like native
 	// api_command.rs:59-89: the server's own Root and executions are unused,
 	// and the first request that needs paths calls Discover, which returns
@@ -142,17 +145,18 @@ type requestSession struct {
 	flow      boardFlowSnapshot
 	ruleActor func(context.Context, *storage.Storage, bool) storage.RuleActor
 	// discover is set while the session has no root yet (Server.Discover).
-	discover         func() (Server, bool)
-	root             home.Root
-	store            *storage.Storage
-	executeJob       JobExecution
-	captureWorkspace workspace.CaptureSocket
-	resolveUserName  func() (string, error)
-	dispatchDelivery DispatchDelivery
-	sendNow          SendNowExecution
-	identityAction   IdentityActionExecution
-	commandRun       opsCommandSession
-	lifecycle        *exthooks.Collector
+	discover          func() (Server, bool)
+	root              home.Root
+	store             *storage.Storage
+	executeJob        JobExecution
+	resolveEvaluators func(*storage.Storage) orchestration.EvaluatorResolver
+	captureWorkspace  workspace.CaptureSocket
+	resolveUserName   func() (string, error)
+	dispatchDelivery  DispatchDelivery
+	sendNow           SendNowExecution
+	identityAction    IdentityActionExecution
+	commandRun        opsCommandSession
+	lifecycle         *exthooks.Collector
 	// working is working.read's per-identity state, held only while this
 	// session lives (#8040).
 	working map[core.IdentityID]*workingEntry
@@ -174,6 +178,7 @@ func (s *requestSession) bind(server Server) {
 	s.discover, s.root, s.executeJob, s.captureWorkspace = nil, server.Root, server.ExecuteJob, server.CaptureWorkspace
 	s.resolveUserName, s.dispatchDelivery, s.sendNow, s.identityAction = server.ResolveUserName, server.DispatchDelivery,
 		server.SendNow, server.IdentityAction
+	s.resolveEvaluators = server.ResolveEvaluators
 	s.lifecycle = exthooks.NewCollector(server.Root, process.Runner{})
 }
 

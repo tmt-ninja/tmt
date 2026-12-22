@@ -22,6 +22,7 @@ type RunOptions struct {
 	Foreground       bool
 	WorkspaceCapture bool
 	SendTimer        TimerSend
+	Checks           func(*storage.Storage) CheckLane
 }
 
 var errClockStorage = errors.New("Clock storage is unavailable.")
@@ -78,6 +79,21 @@ func runClock(ctx context.Context, root home.Root, options RunOptions, clock clo
 			bound.Runner = runner
 			return window.runScheduledJobs(ctx, bound, now, within)
 		},
+	}
+	if options.Checks != nil {
+		port := func(ctx context.Context) clockJobPort {
+			bound := jobs
+			bound.Lease = &timerLease
+			return clockJobPort{ScheduledJobs: bound, ctx: ctx}
+		}
+		checks := checkPass{
+			lane:   options.Checks(store),
+			verify: func(ctx context.Context) error { return port(ctx).current() },
+			page: func(ctx context.Context, after, now uint64) ([]tickJob, *uint64, error) {
+				return port(ctx).page(after, now)
+			},
+		}
+		work.checkPass = checks.run
 	}
 	return work.run(ctx, options.Foreground, emit)
 }

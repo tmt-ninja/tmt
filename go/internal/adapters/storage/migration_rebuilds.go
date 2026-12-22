@@ -135,6 +135,41 @@ var hostTables = [...]struct {
 	},
 }
 
+// validateJobRunSource requires every object that names the run history to be
+// one that migration 89 makes, and all of them to be present.
+func validateJobRunSource(ctx context.Context, tx *sql.Tx) error {
+	const objects = 6 // the table, two indexes and three change-cursor triggers
+	source, err := migrationSQL(89)
+	if err != nil {
+		return err
+	}
+	source = strings.Join(strings.Fields(source), " ")
+	rows, err := tx.QueryContext(ctx, `SELECT sql FROM sqlite_schema
+		WHERE sql IS NOT NULL AND instr(sql, 'orchestration_job_runs')`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	found := 0
+	for rows.Next() {
+		var definition string
+		if err := rows.Scan(&definition); err != nil {
+			return err
+		}
+		if !strings.Contains(source, strings.Join(strings.Fields(definition), " ")+";") {
+			return errors.New("check job migration cannot rebuild a customized orchestration_job_runs")
+		}
+		found++
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if found != objects {
+		return fmt.Errorf("check job migration requires the %d run history definitions, found %d", objects, found)
+	}
+	return nil
+}
+
 type schemaObject struct {
 	kind, name, table, definition string
 }
