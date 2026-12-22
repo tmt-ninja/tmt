@@ -1,0 +1,113 @@
+{
+  "00000000-0000-4000-8000-000000000001": {
+    "title": "Board",
+    "owner": "00000000-0000-4000-8000-0000000000c8",
+    "state": "in-progress",
+    "children": [
+      "00000000-0000-4000-8000-000000000006"
+    ],
+    "blocks": true,
+    "summary": {
+      "author": "maker",
+      "comments": 0,
+      "fields": {
+        "owner": {
+          "id": "00000000-0000-4000-8000-0000000000c8",
+          "name": "writer"
+        },
+        "team": "planning"
+      },
+      "icon": "🐈",
+      "needsYou": 0,
+      "todoCount": {
+        "done": 1,
+        "total": 2
+      },
+      "todos": [
+        {
+          "checked": true,
+          "id": "00000000-0000-4000-8000-00000000000a",
+          "number": "W-7",
+          "text": "Done \u003cone\u003e"
+        },
+        {
+          "assignee": "writer",
+          "checked": false,
+          "due": "2026-12-24",
+          "id": "00000000-0000-4000-8000-00000000000b",
+          "number": "W-8",
+          "text": "Open one"
+        }
+      ],
+      "waiting": false
+    }
+  },
+  "00000000-0000-4000-8000-000000000002": {
+    "title": "Survey",
+    "blocks": true,
+    "questions": true,
+    "summary": {
+      "comments": 0,
+      "needsYou": 1,
+      "waiting": true
+    }
+  },
+  "00000000-0000-4000-8000-000000000003": {
+    "title": "Tasks",
+    "sections": {
+      "done": 1,
+      "inProgress": 1,
+      "todo": 0,
+      "total": 2,
+      "unknown": 0
+    },
+    "summary": {
+      "comments": 0,
+      "needsYou": 0,
+      "sections": [
+        {
+          "done": 1,
+          "id": "h1",
+          "level": 2,
+          "state": "working",
+          "title": "Prepare",
+          "total": 2
+        },
+        {
+          "done": 1,
+          "id": "h2",
+          "level": 2,
+          "state": "done",
+          "title": "Ship",
+          "total": 1
+        }
+      ],
+      "waiting": false
+    }
+  },
+  "00000000-0000-4000-8000-000000000004": {
+    "title": "Review",
+    "summary": {
+      "comments": 0,
+      "needsYou": 1,
+      "waiting": true
+    }
+  },
+  "00000000-0000-4000-8000-000000000005": {
+    "summary": {
+      "comments": 0,
+      "needsYou": 0,
+      "waiting": false
+    }
+  },
+  "00000000-0000-4000-8000-000000000006": {
+    "title": "Child",
+    "state": "done",
+    "blocks": true,
+    "summary": {
+      "comments": 1,
+      "needsYou": 0,
+      "waiting": false
+    }
+  }
+}

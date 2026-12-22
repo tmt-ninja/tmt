@@ -28,7 +28,8 @@ type CatalogPage struct {
 	Activity       *int64          `json:"-"`
 	RetentionSet   bool            `json:"-"`
 	ComputedStatus json.RawMessage `json:"computedStatus,omitempty"`
-	// Summary is filled by the serve's verified fold and never stored.
+	// Summary is filled by the serve from a verified fold or its stored row
+	// (page_display.go).
 	Summary         json.RawMessage `json:"summary,omitempty"`
 	Fingerprint     string          `json:"-"`
 	Revision        string          `json:"revision,omitempty"`

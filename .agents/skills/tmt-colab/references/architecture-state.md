@@ -116,6 +116,15 @@ row per page, and ordinary writes do not touch it. Triggers delete it in the tra
 update or checkpoint, changes the epoch or deletes the page, so it never outlives text its page
 dropped. A fold inside a store transaction (`foldSnapshot`) uses no copy, because the store has one connection.
 
+The page list needs a title and a summary of every page. The serve keeps them in memory and stores them in
+`page_displays` (`serve/display_rows.go`, `colabstore/page_display.go`), so the first list after a start or
+an upgrade opens only pages that have no current row. Edits do not write a row. The list that reads a
+changed page stores it, a bounded number per list, and the store checks the exact revision in that
+transaction. The attach check and `page list --work` or `--state` read the same rows. Put a value in the
+row only if every change of it moves the page's revision; work out everything else per list. When the
+summary code makes something else of the same page, raise `displayFormat`: a test compares the rows of
+fixed pages with `testdata/display-<format>.json`.
+
 Every update a page ever had keeps its row, so an exact retry, a conflicting one and an old position are
 still recognized. Everyday work passes the covered ones by (`colabstore/page_usage.go`): a load starts at
 the row before the last cut that has a checkpoint in both namespaces, a prune visits only rows that still

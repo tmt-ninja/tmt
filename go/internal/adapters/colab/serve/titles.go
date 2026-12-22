@@ -22,7 +22,8 @@ func displayOf(v *page.View, summary json.RawMessage) pageDisplay {
 	if err != nil {
 		summary = nil
 	}
-	return pageDisplay{revision: v.Revision, id: id, title: colabstore.DisplayTitle(title), links: links, summary: summary}
+	return pageDisplay{revision: v.Revision, id: id, title: colabstore.DisplayTitle(title), links: links, summary: summary,
+		blocks: meta["pageType"] == "blocks", questions: hasQuestions(v), sections: SectionProgress(v), partial: err != nil}
 }
 
 // The writer already folded the committed HTML for compaction. Keep its
@@ -86,13 +87,29 @@ func (s *Server) listed(ctx context.Context) (*colabstore.Catalog, error) {
 		}
 	}
 	s.activity.mu.Unlock()
+	// After a start the stored rows answer for every page that has not moved.
+	var missing []colabstore.CatalogPage
+	for _, i := range order {
+		if _, known := owners[c.Pages[i].ID]; !known {
+			missing = append(missing, c.Pages[i])
+		}
+	}
+	stored := storedDisplays(ctx, s.owner, missing)
+	for _, i := range order {
+		p := &c.Pages[i]
+		if row, ok := stored[p.ID]; ok {
+			owners[p.ID] = row
+			p.Summary, p.Title = row.summary, row.title
+			s.rememberDisplay(p.ID, row)
+		}
+	}
 	// A list that starts during a write answers at once with what is kept.
 	if s.writer.TryLock() {
 		s.writer.Unlock()
 		limited, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
 		for _, i := range order {
 			p := &c.Pages[i]
-			if _, known := owners[p.ID]; known && p.Title != "" || p.Revision == "" {
+			if _, known := owners[p.ID]; known || p.Revision == "" {
 				continue
 			}
 			if limited.Err() != nil {
@@ -103,6 +120,7 @@ func (s *Server) listed(ctx context.Context) (*colabstore.Catalog, error) {
 			}
 		}
 		cancel()
+		s.keepDisplays(ctx, owners)
 	}
 	s.addListLinks(ctx, c, owners)
 	raw, err := json.Marshal(c)
@@ -189,14 +207,19 @@ func (s *Server) recordDisplay(ctx context.Context, p *colabstore.CatalogPage, v
 		// An explicit registry owns the answer count.
 		var states []any
 		if registry, _ := meta["questions"].([]any); len(registry) > 0 {
-			if states, err := s.owner.QuestionStates(ctx, v, true); err == nil {
-				p.Summary = htmlSummary(v, states)
+			states, err := s.owner.QuestionStates(ctx, v, true)
+			if err != nil {
+				return none, false
 			}
+			p.Summary = htmlSummary(v, states)
 		} else {
 			p.Summary = htmlSummary(v, states)
 		}
 	}
 	row := displayOf(v, p.Summary)
+	if len(p.Summary) == 0 && meta["pageType"] != "shell" {
+		row.partial = true
+	}
 	p.Summary = row.summary
 	s.rememberDisplay(p.ID, row)
 	return row, true
@@ -255,13 +278,13 @@ func (s *Server) addListLinks(ctx context.Context, c *colabstore.Catalog, owners
 		graph[id] = display.links
 	}
 	parents := graph.parents()
-	archived := map[string]bool{}
+	listed := map[string]bool{}
 	done := map[string]bool{}
 	for _, row := range c.Pages {
 		if row.Archived {
-			archived[row.ID] = true
 			continue
 		}
+		listed[row.ID] = true
 		if _, ok := parents[row.ID]; !ok {
 			continue
 		}
@@ -288,7 +311,9 @@ func (s *Server) addListLinks(ctx context.Context, c *colabstore.Catalog, owners
 		total, complete := 0, 0
 		for _, child := range children {
 			id := child.(string)
-			if archived[id] {
+			// Child IDs come from page content: only the verified catalog
+			// says which of them are pages.
+			if !listed[id] {
 				continue
 			}
 			total++

@@ -40,9 +40,16 @@ func (s *Server) workGraph(ctx context.Context) (workGraph, error) {
 	if err != nil {
 		return nil, err
 	}
-	g, err := readWorkGraph(ctx, s.owner, c, s.links)
+	// The page list shows no archived page and so never stores its row.
+	archived := map[string]pageDisplay{}
+	g, err := readWorkGraph(ctx, s.owner, c, s.links, func(row colabstore.CatalogPage, v *page.View) {
+		if row.Archived {
+			archived[row.ID] = displayOf(v, nil)
+		}
+	})
 	if err == nil {
 		s.links = g
+		s.keepDisplays(ctx, archived)
 	}
 	return g, err
 }
@@ -74,7 +81,7 @@ func CanAttach(ctx context.Context, o *page.Owner, parent, child string, create 
 	if err != nil {
 		return false, err
 	}
-	g, err := readWorkGraph(ctx, o, c, nil)
+	g, err := readWorkGraph(ctx, o, c, nil, func(colabstore.CatalogPage, *page.View) {})
 	if err != nil {
 		return false, err
 	}
@@ -95,11 +102,23 @@ func linksOf(meta object) (workLinks, error) {
 	return link, nil
 }
 
-func readWorkGraph(ctx context.Context, o *page.Owner, c *colabstore.Catalog, cache workGraph) (workGraph, error) {
+// readWorkGraph takes a page's links from the cache, its stored row or the page
+// itself, and passes every page it had to read, at its listed revision, to read.
+func readWorkGraph(ctx context.Context, o *page.Owner, c *colabstore.Catalog, cache workGraph, read func(colabstore.CatalogPage, *page.View)) (workGraph, error) {
 	g := make(workGraph, len(c.Pages))
+	var missing []colabstore.CatalogPage
 	for _, row := range c.Pages {
 		if known, ok := cache[row.ID]; ok && row.ContentRevision != "" && known.revision == row.ContentRevision {
 			g[row.ID] = known
+			continue
+		}
+		missing = append(missing, row)
+	}
+	stored := storedDisplays(ctx, o, missing)
+	for _, row := range missing {
+		if d, ok := stored[row.ID]; ok {
+			d.links.revision = row.ContentRevision
+			g[row.ID] = d.links
 			continue
 		}
 		v, err := o.Read(ctx, row.ID)
@@ -113,6 +132,7 @@ func readWorkGraph(ctx context.Context, o *page.Owner, c *colabstore.Catalog, ca
 		}
 		if v.Revision == row.Revision {
 			link.revision = row.ContentRevision
+			read(row, v)
 		}
 		g[row.ID] = link
 	}

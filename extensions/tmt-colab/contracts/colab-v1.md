@@ -7209,6 +7209,12 @@ A missing table, or a missing, damaged or foreign row, means the page is decoded
 store for writing may add the table, only together with the triggers that delete a page's row in the
 transaction that drops any of its history, changes its epoch or deletes the page.
 
+`page_displays` follows the same rules for the page list: at most one sealed row per page, at most 64 KiB,
+of what the list shows of it. That is its title, owner agent, state, sub-page links and summary. A row
+opens only for the page's exact epoch and listed revision and the list's own format, so a page that moved
+is read once more. Parent, sub-page progress, computed status, sharing and projects are worked out for each
+list. A row grants nothing: the list names only the pages of its verified catalog.
+
 ### Projects (#3747)
 
 The owner assigns an ordinary page a permanent `workNumber` once, as a prefix and positive

@@ -698,6 +698,10 @@ func (c *command) listPages(ctx context.Context, args []string) error {
 		if state != "" {
 			out.Unavailable = &unavailable
 		}
+		var stored map[string]serve.ListRow
+		if state != "" || work {
+			stored = serve.ListRows(ctx, o, catalog)
+		}
 		for _, p := range catalog.Pages {
 			if p.Archived && !archived || project != "" && !slices.Contains(p.Projects, project) {
 				continue
@@ -718,18 +722,25 @@ func (c *command) listPages(ctx context.Context, args []string) error {
 			// A warm ordinary list needs no page fold. State, Work and
 			// uncached titles share one revision-checked read.
 			if state != "" || work || p.Title == "" {
-				v, err := o.Read(ctx, p.ID)
-				if err != nil {
-					if ctx.Err() != nil || state == "" {
-						return err
+				known, ok := stored[p.ID]
+				if !ok {
+					v, err := o.Read(ctx, p.ID)
+					if err != nil {
+						if ctx.Err() != nil || state == "" {
+							return err
+						}
+						unavailable = append(unavailable, p.ID)
+						continue
 					}
-					unavailable = append(unavailable, p.ID)
-					continue
+					if v.Revision != p.Revision {
+						return colabstore.ErrConflict
+					}
+					known.Meta, _ = v.Content["meta"].(object)
+					if work {
+						known.Summary = serve.ListSummary(v)
+					}
 				}
-				if v.Revision != p.Revision {
-					return colabstore.ErrConflict
-				}
-				meta, _ := v.Content["meta"].(object)
+				meta := known.Meta
 				if state != "" {
 					if manualState(meta) != state {
 						continue
@@ -737,7 +748,7 @@ func (c *command) listPages(ctx context.Context, args []string) error {
 					row.State = state
 				}
 				if work {
-					row.Summary = serve.ListSummary(v)
+					row.Summary = known.Summary
 				}
 				if row.Title == "" {
 					title, _ := meta["title"].(string)

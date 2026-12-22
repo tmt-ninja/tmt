@@ -16,6 +16,12 @@ type pageDisplay struct {
 	revision, id, title string
 	links               workLinks
 	summary             json.RawMessage
+	blocks, questions   bool
+	sections            map[string]int
+	// kept is set once the store needs no write for this row. partial marks a
+	// row that the page alone does not explain, so that it is never stored: its
+	// sub-page links do not decode, or its summary ran out of time.
+	kept, partial bool
 }
 type observation struct {
 	State    string  `json:"state"`

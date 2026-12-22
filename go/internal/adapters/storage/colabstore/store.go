@@ -87,6 +87,9 @@ func openStore(ctx context.Context, path string, write, upgrade bool, warn func(
 		if err := addPageViews(ctx, db); err != nil && warn != nil {
 			warn(err)
 		}
+		if err := addOptional(ctx, db, pageDisplaySQL); err != nil && warn != nil {
+			warn(err)
+		}
 		if err := addOptional(ctx, db, pageUsageSQL); err != nil && warn != nil {
 			warn(err)
 		}
