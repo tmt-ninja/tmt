@@ -3,6 +3,7 @@
   gap: var(--tmt-ui-space-m);
   min-width: 0;
 }
+.new-page-terminal,
 .new-page-templates {
   display: grid;
   gap: var(--tmt-ui-space-s);

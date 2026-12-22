@@ -1,6 +1,7 @@
 /** The owner's templates (#5077): the list `GET /api/templates` answers, as `tmt colab template ls
  * --json` prints it, and the orders the Templates page and the New page picker show. */
 import { exactKeys, requireValue } from '@tmt/colab-client';
+import { byteLength } from './closed.js';
 import { validTemplateName } from './template-marks.js';
 
 export interface TemplateEntry {
@@ -115,17 +116,29 @@ export function pickerOrder(
   return [...first, ...used, ...rest];
 }
 
-/** The terminal command for this choice names even the default template. */
+/** The reason an HTML create carries: one trimmed line, as the CLI admits it (#8392). */
+export function htmlReason(value: string): 'missing' | 'invalid' | { reason: string } {
+  const reason = value.trim();
+  if (!reason) return 'missing';
+  return byteLength(reason) > 1024 || /[\p{Cc}\p{Cs}]/u.test(reason) ? 'invalid' : { reason };
+}
+
+/** The terminal command for this choice names even the default template. An HTML page needs a
+ * reason. Without one the command ends in a bare `--reason`, which the CLI refuses. */
 export function createCommand(
   title: string,
   template: TemplateEntry | undefined,
   project?: string,
   html = false,
+  reason?: string,
 ): string {
   const quote = (value: string) => `"${value.replace(/(["\\$`])/g, '\\$1')}"`;
   // No template is a page of blocks, the CLI's default (#6707); a template names itself, since
   // the CLI's default page is blocks, not the default template.
   return `tmt colab page create --title ${quote(title.trim() || 'Notes')}${
     template ? ` --html --template ${template.name}` : html ? ' --html --layout column' : ''
-  }${project ? ` --project ${quote(project)}` : ''}`;
+  }${project ? ` --project ${quote(project)}` : ''}${
+    // Single quotes: a shell expands nothing in them, not even a `!`.
+    template || html ? ` --reason${reason ? ` '${reason.replaceAll("'", `'\\''`)}'` : ''}` : ''
+  }`;
 }
