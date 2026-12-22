@@ -656,7 +656,7 @@ status `pricing` object less `origin`, `fetchedAtMs` and the root `asOf`, plus `
   changes nothing. A price change always takes a
   new `version`.
 - **Fetch.** `tmt digest status` makes one anonymous HTTPS GET of
-  `https://raw.githubusercontent.com/pj-tmt/tmt/main/extensions/tmt-digest/pricing/pricing-v2.json`:
+  `https://raw.githubusercontent.com/tmt-ninja/tmt/main/extensions/tmt-digest/pricing/pricing-v2.json`:
   no token, cookie, authorization header, redirect, retry or GitHub API call, and
   only `User-Agent: tmt-digest/<version>` as identification. The Ops board reads
   status when it opens or reloads, so those are the fetch moments; the tick, the
@@ -932,8 +932,13 @@ output can lose one.
 An omission prints nothing. Core appends one JSON line to
 `compact-reminder-omissions.jsonl` in its data root, on a best-effort basis:
 `at`, `identityId`, `driver`, `session`, `step` and `reason`. `step` is
-`context`, `window`, `transcript`, `open` or `record`; `reason` is `deadline`
-or the error of that step. The file starts over after 64 KiB.
+`context`, `window`, `transcript`, `open`, `record` or `boundary`; `reason` is
+`deadline` or the error of that step. The file starts over after 64 KiB.
+
+`boundary` is a compact start that showed no boundary and whose start key had
+already served a reminder; its `reason` is
+`no boundary and start key already used`. A start with no reminder rule and a
+repeat of a served boundary are not omissions and add no line.
 
 Core records `injected` or `no_space` once per rule revision, seat, driver,
 provider session and compaction boundary. After verification, the driver

@@ -198,7 +198,7 @@ Core suites already fully on Go are omitted from this table.
 
 ## Go CI/CD (Ben 2026-12-07: part of the port, not after)
 
-Owner: tmt-go-lead (go.yml). Implementer: core-codex, reviewed by the lead.
+Owner: tmt-lead (go.yml). Implementer: core-codex, reviewed by the lead.
 Second reviewer and design discussion partner (Ben 2026-12-07): core-agy, for
 the measurement and plan and for every go.yml change. core-agy reviews and
 comments only: it makes no commits and no edits.
@@ -310,10 +310,10 @@ Current practices reviewed **2026-12-07**:
    explicit assertion and a PORTING line.
 3. Dispatch `gh workflow run go.yml -R tmt-ninja/tmt --ref <branch>` yourself, and watch it with
    one background watcher. Read failed logs and fix them. A tracked flake gets one rerun.
-4. When it is all green, open a PR with base `poc/go`, or send the SHA and run id to tmt-go-lead.
-   The owning squad lead reviews the Go diff against its native code. tmt-go-lead reviews
+4. When it is all green, open a PR with base `poc/go`, or send the SHA and run id to tmt-lead.
+   The owning squad lead reviews the Go diff against its native code. tmt-lead reviews
    cross-area seams, CI and these rules, then fast-forwards `poc/go` to keep it linear.
 5. One owner per Go package at a time: claim it in your PORTING section before editing. Changes
-   to `internal/ports`, `internal/home`, `archtest`, `go.mod` or `go.yml` go through tmt-go-lead.
+   to `internal/ports`, `internal/home`, `archtest`, `go.mod` or `go.yml` go through tmt-lead.
 6. Hosted CI is the shared bottleneck while the infra host rule forbids local suites. Push a stack
    as one tip branch and one run, and cancel only your own superseded runs.

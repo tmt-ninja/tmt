@@ -9,5 +9,5 @@
 // build is the isolated tmt-go (tmt-go names and its own root), kept only for
 // development and never shipped. Tests of the native suites run the
 // nativecompat build inside private homes and tmux sockets only. Owner:
-// tmt-go-lead.
+// tmt-lead.
 package flavor

@@ -1,6 +1,6 @@
 // Package archtest enforces the layer and dependency rules of the Go port,
 // the counterpart of rust/crates/tmt-cli/tests/architecture.rs.
-// Owner: tmt-go-lead. Change a rule only with the lead.
+// Owner: tmt-lead. Change a rule only with the lead.
 package archtest
 
 import (

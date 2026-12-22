@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"errors"
 	"slices"
 	"testing"
 
@@ -172,11 +173,17 @@ func TestReminderCompactEvidence(t *testing.T) {
 	editResumeFixture(t, s, `INSERT INTO identity_session_preferences(identity_id,preferred_harness,remembered_harness,
 		runtime_mode,provider_session_id,driver_state_version,driver_state) VALUES (?,'claude','claude','default',?,3,?)`,
 		bindingOwnerID, savedResumeSession, activity)
+	used := func() {
+		t.Helper()
+		if got, err := s.DigestCompaction(ctx, *b, "claude", "", 4096, 10000); !errors.Is(err, ErrCompactStartUsed) || got != "" {
+			t.Fatalf("used start key: %q %v", got, err)
+		}
+	}
 	run("claude", "", 4096, line)
-	run("claude", "", 4096, "")
+	used()
 	editResumeFixture(t, s, `UPDATE identity_session_preferences SET driver_state=json_set(driver_state,'$.activity.turn','turn2') WHERE identity_id=?`, bindingOwnerID)
 	run("claude", "", 4096, line)
-	run("claude", "", 4096, "")
+	used()
 	// The same callback key in another session or revision is independent.
 	const nextSession = "ae016800-844f-44d7-ab7f-bf04e8be11af"
 	editResumeFixture(t, s, "UPDATE bindings SET observed_provider_session_id=? WHERE id=?", nextSession, bindingID1)

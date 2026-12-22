@@ -47,7 +47,8 @@ type compactSteps struct {
 }
 
 // compactOmission is one line of compactOmissionLog. Step is context, window,
-// transcript, open or record. Reason is deadline or the step's own error.
+// transcript, open, record or boundary. Reason is deadline or the step's own
+// error.
 type compactOmission struct {
 	At       string          `json:"at"`
 	Identity core.IdentityID `json:"identityId"`
@@ -119,7 +120,7 @@ func (s *hookBudgetState) compactReminders(ctx context.Context, steps compactSte
 	deadline, _ := work.Deadline()
 	// SQLite can report an expired wait as busy. The deadline is the cause.
 	defer func() {
-		if err != nil && !time.Now().Before(deadline) {
+		if err != nil && !errors.Is(err, storage.ErrCompactStartUsed) && !time.Now().Before(deadline) {
 			err = context.DeadlineExceeded
 		}
 	}()
@@ -143,6 +144,9 @@ func (s *hookBudgetState) compactReminders(ctx context.Context, steps compactSte
 	defer store.Close()
 	remaining := min(callerContextLimit, hookContextLimit) - len(s.compact.text)
 	text, err = store.DigestCompaction(work, b, s.provider, event, remaining, hookNowMs())
+	if errors.Is(err, storage.ErrCompactStartUsed) {
+		return "", "boundary", err
+	}
 	return text, "record", err
 }
 

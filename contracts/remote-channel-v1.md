@@ -982,7 +982,7 @@ original operation, never becomes falsely unsent.
 
 #### Remote settings browser authority
 
-**[#1769](https://github.com/pj-tmt/tmt/issues/1769) implementation: native/SDK and the shared-presentation settings page.** This section owns authority; the fixed management protocol
+**[#1769](https://github.com/tmt-ninja/tmt/issues/1769) implementation: native/SDK and the shared-presentation settings page.** This section owns authority; the fixed management protocol
 below specifies the native/SDK implementation. The local CLI remains the scripting management path.
 
 A paired channel owner-device is not automatically a settings administrator. Loopback, Host,
@@ -1701,7 +1701,7 @@ its own: core owns idempotency, acceptance, the one-shot advisory wake and its o
 protections, including native-channel delivery, never pasting into an enrolled pane and the `!`
 transport protection. The [public dispatch contract](extension-api.md#dispatch-readiness-and-input-safety)
 states those protections and the legacy-pane/typing limits; remote never reads pane buffers to
-infer readiness. The earlier [readiness issue](https://github.com/pj-tmt/tmt/issues/600) does not
+infer readiness. The earlier [readiness issue](https://github.com/tmt-ninja/tmt/issues/600) does not
 gate this path or reinstate mandatory hold.
 
 Under a `hold` grant, append stores ownership, exact core envelope/hash and `held` state before

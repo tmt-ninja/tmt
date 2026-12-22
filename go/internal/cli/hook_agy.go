@@ -112,15 +112,12 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 		return hookReport{}
 	}
 	independentPTY := launch == nil && probe.Server.Host == "pty"
-	store := app.store
-	if store == nil {
-		current, err := openExistingHookStore(ctx, root)
-		if err != nil || current == nil {
-			return hookReport{}
-		}
-		defer current.Close()
-		store = current
+	current, err := openExistingHookStore(ctx, root)
+	if err != nil || current == nil {
+		return hookReport{}
 	}
+	defer current.Close()
+	store := agyPromptStore(current)
 	if !isStop {
 		app.drainProviderSnapshot(ctx, root, store)
 	}
@@ -797,7 +794,7 @@ func commitAgyStartup(ctx context.Context, store ports.Store, event ports.AgySta
 
 // Native observe_bound_main_event_with admits the session as Resumed, then
 // commits the prompt against the new snapshot in a separate transaction.
-func startAgyPrompt(ctx context.Context, root home.Root, store ports.Store, target ports.AgyHookTarget,
+func startAgyPrompt(ctx context.Context, root home.Root, store agyPromptStore, target ports.AgyHookTarget,
 	probe core.EndpointProbe, owner *core.ProcessIncarnation, runtime core.ProcessIncarnation,
 	evidence ports.RuntimeIncumbentEvidence, event agy.PreInvocation,
 ) output.Report {
@@ -1225,7 +1222,14 @@ func encodeAgyContext(kind string, value any, text string) string {
 	return string(payload)
 }
 
-func publishAgyPrompt(ctx context.Context, root home.Root, store ports.Store, target ports.AgyHookTarget,
+// agyPromptStore is the hook's open store, which also reads the prompt context
+// within its own bounded wait.
+type agyPromptStore interface {
+	ports.Store
+	ReadAgyPromptContext(context.Context, core.EndpointKey, uint64) (*core.CallerContextSnapshot, *core.ResumeSession, error)
+}
+
+func publishAgyPrompt(ctx context.Context, root home.Root, store agyPromptStore, target ports.AgyHookTarget,
 	probe core.EndpointProbe, launch *hookCoordinates, runtime core.ProcessIncarnation, event agy.PreInvocation,
 ) hookReport {
 	binding := target.Binding
@@ -1240,14 +1244,7 @@ func publishAgyPrompt(ctx context.Context, root home.Root, store ports.Store, ta
 		state.Runtime == nil || *state.Runtime != runtime || state.ProviderSessionID == nil || *state.ProviderSessionID != event.Session {
 		return hookReport{}
 	}
-	var snapshot *core.CallerContextSnapshot
-	var remembered *core.ResumeSession
-	var err error
-	if opened, ok := store.(*storage.Storage); ok {
-		snapshot, remembered, err = opened.ReadAgyPromptContext(ctx, binding.EndpointKey(), hookNowMs())
-	} else {
-		snapshot, remembered, err = storage.ReadAgyPromptContext(ctx, root, binding.EndpointKey(), hookNowMs())
-	}
+	snapshot, remembered, err := store.ReadAgyPromptContext(ctx, binding.EndpointKey(), hookNowMs())
 	if err != nil || snapshot == nil || !reflect.DeepEqual(snapshot.Binding, binding) {
 		return hookReport{}
 	}
