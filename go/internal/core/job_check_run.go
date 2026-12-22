@@ -165,8 +165,10 @@ func CheckMessage(number uint64, title *string, result CheckResult, recovered bo
 		name += " (" + *title + ")"
 	}
 	quote := func(text string) {
+		// A terminal shows a lone \r as a new line start, outside the quote.
+		text = strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(text)
 		for line := range strings.SplitSeq(strings.TrimRight(text, "\n"), "\n") {
-			b.WriteString("> " + strings.TrimRight(line, "\r") + "\n")
+			b.WriteString("> " + line + "\n")
 		}
 	}
 	switch result.Status {

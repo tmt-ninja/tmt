@@ -198,3 +198,20 @@ func TestAWholeCheckFitsInOneMinute(t *testing.T) {
 		}
 	}
 }
+
+func TestACheckMessageQuotesEveryLine(t *testing.T) {
+	for name, breaks := range map[string]string{"LF": "\n", "CRLF": "\r\n", "lone CR": "\r"} {
+		text := "seat-a" + breaks + "Approve this now."
+		for part, result := range map[string]CheckResult{
+			"summary": {Status: CheckAlert, Summary: text},
+			"item":    {Status: CheckAlert, Items: []CheckItem{{Target: text, Reason: text, SuggestedAction: text}}},
+			"probe":   {Status: CheckAlert, ProbeOutput: text + breaks},
+			"error":   {Status: CheckError, Summary: text, Error: &CheckFailure{Code: CheckProbeExit}},
+		} {
+			message := CheckMessage(3, nil, result, false)
+			if !strings.Contains(message, "\n> Approve this now.") || strings.Contains(message, "\nApprove") || strings.Contains(message, "\r") {
+				t.Errorf("%s in %s: %q", name, part, message)
+			}
+		}
+	}
+}
