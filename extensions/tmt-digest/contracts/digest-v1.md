@@ -851,6 +851,12 @@ Local verification checks process ancestry without authenticating the
 caller, so a process running as the same OS user in an unbound terminal
 counts as the local human.
 
+`team` is an active room's UUID or name, or a squad name `NAME` for the room
+`squad-NAME`. A room's own UUID or name wins. A verified caller gets
+`DIGEST_RULE_TEAM_NOT_FOUND` for an unknown team and `DIGEST_RULE_NOT_MEMBER` for a
+team it does not belong to. An unverified caller always gets `DIGEST_RULE_DENIED`,
+which does not say whether the team exists.
+
 Set, revert and delete require a nonblank reason and ifRevision (0 creates a
 new ID). Supply teamId to pin room identity. The optional display name is
 at most 128 bytes. The board derives a label for unnamed rules and keeps

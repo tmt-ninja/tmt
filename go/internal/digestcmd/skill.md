@@ -94,7 +94,8 @@ Install the official extension through `tmt extension install digest --skills`. 
 ## Team rules
 
 Use `tmt digest rules list --team core --json` and `show ID --team core --seat NAME --json`
-to inspect current scope and revision. A bound agent must be a room member and
+to inspect current scope and revision. `--team` takes a room name or ID, or a squad
+name as `tmt ops squad ls` shows it. A bound agent must be a room member and
 orchestration lead to edit. The recorded local human may manage team rules in
 any room from a personal terminal without selecting an identity or seat.
 Use `delete ID --team core --if-revision N --reason TEXT` to permanently retire

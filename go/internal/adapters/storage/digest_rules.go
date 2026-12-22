@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"encoding/json/v2"
+	"fmt"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -91,13 +92,15 @@ func (h ruleRevision) view(seat core.IdentityID) map[string]any {
 }
 
 func ruleScope(r records, q core.DigestRuleInput, actor core.IdentityID, human bool) (*core.MeetingRoom, core.IdentityID, error) {
-	if actor == "" || q.Team == "" {
-		return nil, "", ruleDenied()
+	if q.Team == "" {
+		return nil, "", ruleInvalid("Name the team.")
 	}
+	// Ops shows the squad in room squad-NAME as NAME. A room's own ID or name wins.
 	var id core.RoomID
-	err := r.one("SELECT room_id FROM office_meeting_rooms WHERE retired=0 AND (room_id=?1 OR name=?1) ORDER BY room_id=?1 DESC LIMIT 1", q.Team).Scan(&id)
+	err := r.one(`SELECT room_id FROM office_meeting_rooms WHERE retired=0 AND (room_id=?1 OR name IN (?1,'squad-'||?1))
+ ORDER BY room_id=?1 DESC,name=?1 DESC LIMIT 1`, q.Team).Scan(&id)
 	if isNoRows(err) {
-		return nil, "", ruleDenied()
+		return nil, "", requestFailure("DIGEST_RULE_TEAM_NOT_FOUND", fmt.Sprintf("No active team is named '%s'. Run 'tmt room ls' to see team names.", q.Team), 1)
 	}
 	if err != nil {
 		return nil, "", err
@@ -106,8 +109,11 @@ func ruleScope(r records, q core.DigestRuleInput, actor core.IdentityID, human b
 	if err != nil {
 		return nil, "", err
 	}
-	if team == nil || !human && !slices.Contains(team.MemberIDs, actor) {
+	if team == nil {
 		return nil, "", ruleDenied()
+	}
+	if !human && !slices.Contains(team.MemberIDs, actor) {
+		return nil, "", requestFailure("DIGEST_RULE_NOT_MEMBER", "You are not a member of this team, so you cannot use its Digest rules.", 1)
 	}
 	if q.TeamId != "" && q.TeamId != string(team.ID) {
 		return nil, "", ruleInvalid("teamId differs from the selected team.")
@@ -176,16 +182,17 @@ func (s *Storage) DigestRulesAs(ctx context.Context, op string, q core.DigestRul
 				return ruleDenied()
 			}
 		}
-		team, seat, err := ruleScope(r, q, actor, principal.LocalHuman)
-		if err != nil {
-			return err
-		}
 		user, err := digestIsUser(r, actor)
 		if err != nil {
 			return err
 		}
 		if principal.LocalHuman && !user || !principal.LocalHuman && principal.Endpoint != nil && user {
 			return ruleDenied()
+		}
+		// Only a verified caller learns whether the team exists.
+		team, seat, err := ruleScope(r, q, actor, principal.LocalHuman)
+		if err != nil {
+			return err
 		}
 		if write && !user {
 			var lead bool
