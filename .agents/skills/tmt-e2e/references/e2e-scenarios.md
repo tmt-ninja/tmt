@@ -48,7 +48,7 @@ tmux sockets and deterministic mock agents. The wrapper's `--init` is part of
 orphan-child cleanup evidence. The image leaves the selector unset to exercise the
 default Go CLI at `/workspace/go/bin/tmt`.
 
-Hosted Docker E2E and Packed install musl use a best-effort registry mirror for unchanged digest-pinned base images. Local `pnpm test:e2e` is unchanged.
+Hosted CI Docker jobs use a best-effort mirror for unchanged digest-pinned base images. Local `pnpm test:e2e` is unchanged.
 
 - `typescript/test/e2e/cli-assertions.ts` owns `expectJsonResult` (success envelope
   only); scenarios keep their exact payload assertions and independent SQL oracles.

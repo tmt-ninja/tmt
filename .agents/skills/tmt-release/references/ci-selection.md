@@ -200,9 +200,7 @@ unmapped path keeps full scope. Its required `scopedChecks.unitTests` keeps the 
 runtime builds and Unit tests when true; a missing or non-boolean value rejects the map.
 Vitest and the splitter discover identical retained files; the guard rejects zero
 or double membership. Pinned Node runs the built-in-only wrapper on the host;
-pnpm activation/frozen install belong to the image. Only the hosted `ubuntu-latest`
-mirror builder uses `cleanup: false` and job-VM disposal; fallback/persistent
-runners retain default cleanup.
+pnpm activation/frozen install belong to the image.
 
 `Native package matrix` requires every selected native result. Its event-derived
 `macos` flag is false for pull requests and merge groups, where the macOS build
@@ -246,7 +244,7 @@ The job checks out an independent pinned reference for the `tmt-colab`
 and applies the complete-listed-case guard (`colab-native-spec-report.mjs`) with one worker
 and no retries. `Native package matrix` requires it: selected means success, unselected
 means skipped; no required name changes. It restores caches without saving, except
-Chromium on main when main runs it. Chromium-only CI jobs use `install-chromium-deps` for one pinned
+Chromium and the socket fixture build on main. Chromium-only CI jobs use `install-chromium-deps` for one pinned
 package list. It installs offline on Ubuntu 24.04 and 26.04 from an exact main-written
 archive cache keyed by Ubuntu version, runner image version, architecture and package
 list, or uses bounded apt on a miss. Both save and restore limit archives to 32 MiB each
@@ -301,7 +299,7 @@ The selector checks for one successful
 ambiguous or incomplete evidence runs the work again. Only successful matching
 jobs qualify; `mergeGroupReuse` in `ci-scope.mjs` owns the groups. Jobs that do the
 same work in any scope qualify after a scoped merge group too: notices, Code quality,
-the Colab chrome spec, all four design gallery entries, all six nativecompat `Go tests`
+the Colab chrome spec, every design gallery entry, all six nativecompat `Go tests`
 shards, nativecompat `Go race` and the unit consumers. Code quality also needs the
 merge group's wire step skipped: its selector names every wire input, so they match
 a main that verified them, and main runs the step when they changed. Work that depends
@@ -353,13 +351,12 @@ executable from Cargo’s current output, including on a cache hit.
 
 Tooling jobs warm the historical Cargo pin from `typescript/test/fixtures/cargo/`
 before parallel tests copy it into synthetic workspaces. Pinned peers retain their own manifests.
-Rust CI consumers use [install-ci-rust.sh](../../../../scripts/install-ci-rust.sh)
+`ci.yml` installs Rust with [install-ci-rust.sh](../../../../scripts/install-ci-rust.sh)
 to retain the requested host toolchain before restore, preserving components,
 targets and manifest MSRV; runner-image extras are removed only on disposable Actions VMs.
-The upgrade proof keeps its `RUSTUP_TOOLCHAIN` and source-scoped `CARGO_TARGET_DIR`. Pairing/project-release,
-bundle/prepare metadata and `release.yml` keep their own environment families,
-without CI dev-debug settings; release prepare/version injection use separate
-product/target keys. [Workflow definitions](../../../../.github/workflows) own these
+The upgrade proof keeps its `RUSTUP_TOOLCHAIN` and source-scoped `CARGO_TARGET_DIR`.
+`project-release.yml` and `native-release-bundle.yml` restore the shared `native-rust`
+cache without saving. [Workflow definitions](../../../../.github/workflows) own these
 settings. Keys bind compiler/platform/environment/manifests; exact hits do not prove
 complete feature/profile population.
 
@@ -416,8 +413,8 @@ a release cut, weekly or manual run exercises the full app, or a PR changes an e
 serve/door/assets/reader-entry input or an input selected by `selectColabApp`. There
 `COLAB_SERVE_REQUIRED=1` fails a missing binary, and the JSON report guard requires every
 listed case to pass exactly once with zero skips; component-only runs keep the named
-missing-native skip. On failure, each served job uploads its Playwright traces, JSON reports
-and captures as `colab-served-results-<implementation>` for seven days.
+missing-native skip. On failure, the served job uploads its Playwright traces, JSON reports
+and captures as `colab-served-results` for seven days.
 Stop and report if the served step exceeds 90 seconds or the job 15 minutes
 ([rollout request](https://github.com/tmt-ninja/tmt/issues/3126#issuecomment-7899463861)).
 Real-binary acceptance runs on release cuts, weekly/manual runs and selected PRs.
