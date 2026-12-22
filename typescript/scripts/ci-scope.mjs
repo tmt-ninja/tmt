@@ -1850,7 +1850,7 @@ const reuseGroups = [
     ids: ['browser-ui'],
     names: [
       ...[1, 2, 3].map((n) => `Design gallery audits (Chromium, shard ${n}/3)`),
-      'Design gallery audits (Chromium, TUI docs)',
+      ...[1, 2].map((n) => `Design gallery audits (Chromium, TUI docs ${n}/2)`),
     ],
   },
   {

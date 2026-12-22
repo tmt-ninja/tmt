@@ -513,12 +513,12 @@ jobs:
           retention-days: 7
 
   browser-ui:
-    name: Design gallery audits (Chromium, ${{ matrix.suite == 'tui-docs' && 'TUI docs' || format('shard {0}/3', matrix.shard) }})
+    name: Design gallery audits (Chromium, ${{ matrix.suite == 'tui-docs' && format('TUI docs {0}/2', matrix.shard) || format('shard {0}/3', matrix.shard) }})
     needs: changes
     if: needs.changes.outputs.browser_ui == 'true' && !contains(needs.changes.outputs.reused, '|browser-ui|')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    # The gallery outgrew one 15-minute job: three gallery shards plus the TUI docs audits.
+    # The gallery outgrew one 15-minute job: three gallery shards plus two TUI docs shards.
     strategy:
       fail-fast: false
       matrix:
@@ -526,7 +526,8 @@ jobs:
           - { suite: gallery, shard: 1 }
           - { suite: gallery, shard: 2 }
           - { suite: gallery, shard: 3 }
-          - { suite: tui-docs, shard: 4 }
+          - { suite: tui-docs, shard: 1 }
+          - { suite: tui-docs, shard: 2 }
     permissions:
       contents: read
     steps:
@@ -582,8 +583,9 @@ jobs:
         working-directory: typescript
         env:
           TUI_DOCS_TEST_RESULTS: ${{ github.workspace }}/design/browser-ui/test-results/tui-docs
+          SHARD: ${{ matrix.shard }}
         # One spec file. Each case owns its page and uniquely named captures.
-        run: pnpm --filter @tmt/browser-ui --fail-if-no-match test:tui-docs --fully-parallel --workers=2
+        run: pnpm --filter @tmt/browser-ui --fail-if-no-match test:tui-docs --fully-parallel --workers=2 --shard="$SHARD/2"
       - name: Record browser disk usage after failure
         if: failure()
         run: |
