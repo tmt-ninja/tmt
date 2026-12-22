@@ -10,10 +10,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"runtime"
 	"sync"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/lockwait"
 	"github.com/tmt-ninja/tmt/go/internal/remoteprotocol"
 )
 
@@ -421,16 +421,13 @@ func (s *Service) Expire() {
 // WhileIdle holds the offer fence across the live session and store checks.
 // A confirmed receipt remains retrievable but is no longer an open offer.
 func (s *Service) WhileIdle(deadline time.Time, run func() (bool, error)) (bool, error) {
-	for time.Now().Before(deadline) {
-		if s.mu.TryLock() {
-			defer s.mu.Unlock()
-			s.expire()
-			if s.offer != nil && s.offer.receipt == nil {
-				return false, nil
-			}
-			return run()
-		}
-		runtime.Gosched()
+	if !lockwait.Until(&s.mu, deadline) {
+		return false, nil
 	}
-	return false, nil
+	defer s.mu.Unlock()
+	s.expire()
+	if s.offer != nil && s.offer.receipt == nil {
+		return false, nil
+	}
+	return run()
 }

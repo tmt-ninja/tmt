@@ -7,7 +7,6 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/lockwait"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/remotestore"
 	"github.com/tmt-ninja/tmt/go/internal/edsig"
 	"github.com/tmt-ninja/tmt/go/internal/remoteprotocol"
@@ -780,7 +780,7 @@ func (s *Sessions) Wait(generation uint64, deadline time.Time) error {
 // WhileIdle runs action only when, within deadline, no session has a
 // message in flight and no send is held. Lock contention is not activity.
 func (s *Sessions) WhileIdle(ctx context.Context, deadline time.Time, action func() (bool, error)) (bool, error) {
-	if !lockBy(&s.mu, deadline) {
+	if !lockwait.Until(&s.mu, deadline) {
 		return false, nil
 	}
 	defer s.mu.Unlock()
@@ -792,7 +792,7 @@ func (s *Sessions) WhileIdle(ctx context.Context, deadline time.Time, action fun
 			return false, nil
 		}
 	}
-	if !lockBy(&s.storeMu, deadline) {
+	if !lockwait.Until(&s.storeMu, deadline) {
 		return false, nil
 	}
 	defer s.storeMu.Unlock()
@@ -803,17 +803,6 @@ func (s *Sessions) WhileIdle(ctx context.Context, deadline time.Time, action fun
 	return action()
 }
 
-// lockBy acquires mu unless deadline passes first.
-func lockBy(mu *sync.Mutex, deadline time.Time) bool {
-	for time.Now().Before(deadline) {
-		if mu.TryLock() {
-			return true
-		}
-		runtime.Gosched()
-	}
-	return false
-}
-
 // errUncertain is a currentness check that could not finish in time.
 var errUncertain = errors.New("the session could not be checked in time")
 
@@ -822,7 +811,7 @@ var errUncertain = errors.New("the session could not be checked in time")
 // live fence only briefly. An error means it cannot tell: the caller must not
 // go on, and must not call the session ended either.
 func (s *Sessions) Current(ctx context.Context, binding OwnerBinding) (bool, error) {
-	if !lockBy(&s.mu, time.Now().Add(currentWait)) {
+	if !lockwait.Until(&s.mu, time.Now().Add(currentWait)) {
 		return false, errUncertain
 	}
 	defer s.mu.Unlock()
