@@ -313,6 +313,19 @@ func TestLiveHistoryReadsUsageOfALaterSession(t *testing.T) {
 		a.nowMS = now
 		return a.liveUsageAt(now).total
 	}
+	// panel is the usage panel on the Agents page, on either of its lists.
+	panel := func(tokens string) {
+		t.Helper()
+		for _, agents := range []bool{false, true} {
+			a.leaderboard.agents = agents
+			screenOf(a, 120, 40)
+			area := a.leaderboard.area
+			lines := strings.Split(screenOf(a, 120, 40), "\n")
+			if a.tab != TabAgents || area.IsEmpty() || !strings.Contains(strings.Join(lines[area.Y:area.Bottom()], "\n"), " "+tokens+" ") {
+				t.Fatalf("agents list %t does not show %s\n%s", agents, tokens, strings.Join(lines[:10], "\n"))
+			}
+		}
+	}
 	const start = uint64(20_000_000)
 	step(start, nil, 0, nil)
 	if reads != 1 || total(start) != 0 {
@@ -327,6 +340,7 @@ func TestLiveHistoryReadsUsageOfALaterSession(t *testing.T) {
 	if reads != 2 || total(start+10_000) != 400 {
 		t.Fatalf("first counter: %d reads, %d tokens, want 2 and 400", reads, total(start+10_000))
 	}
+	panel("~400")
 	grown := resume("one", 450, 2, start+16_000)
 	for at := start + 16_100; at < start+60_000; at += rateSlotMS {
 		step(at, grown, 0, nil)
@@ -342,4 +356,5 @@ func TestLiveHistoryReadsUsageOfALaterSession(t *testing.T) {
 	if reads != 3 || total(start+120_000) != 520 {
 		t.Fatalf("new session: %d reads, %d tokens, want 3 and 520", reads, total(start+120_000))
 	}
+	panel("~520")
 }

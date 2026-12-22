@@ -2,9 +2,6 @@ package ops
 
 import "github.com/tmt-ninja/tmt/go/internal/tui"
 
-// rankingsHelp is what 4 does, in both places Help names the key.
-const rankingsHelp = "Activity / Rankings · providers and agents"
-
 // Help's fixed reference sections (board/help.rs), in its order.
 var (
 	helpWorkspace = helpSection("workspace", "workspace navigation", [][2]string{
@@ -46,7 +43,7 @@ var (
 	})
 	helpLiveBoard = helpSection("live-board", "Live board", [][2]string{
 		{",", "Settings → Live board is on by default (board.live_board). Turn it off for the classic layout. Motion is separate."},
-		{"4", rankingsHelp + ". W changes the live window on every page and saves it."},
+		{"Providers", "Click Providers or Agents to switch. W changes the live window across all tabs and saves it."},
 		{"3", "Open Flow on Unicode terminals. Space or [ ] switches Lines and Globe, v opens the picker. H changes live/history order, W changes range, ↑↓ rotates Globe, c hides or shows short message previews. Click an agent to talk, ←/→ pages routes and Esc returns."},
 	})
 	helpActivityTab = helpSection("activity-tab", "Activity tab", [][2]string{

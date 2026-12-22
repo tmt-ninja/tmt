@@ -186,7 +186,7 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 	a.composerUnreadHit = nil
 	a.pulse.rail.area = tui.Rect{}
 	a.activityHits = nil
-	a.leaderboard.area, a.leaderboard.rankings = tui.Rect{}, tui.Rect{}
+	a.leaderboard.area = tui.Rect{}
 	a.leaderboard.window = nil
 	area := buffer.Area
 	if area != a.screen || a.flow.open || !a.stripEnabled() {
@@ -248,13 +248,9 @@ func (a *boardApp) renderFrame(buffer *tui.Buffer) {
 	}
 	var usage liveUsage
 	full := a.instruments(area)
-	if full || a.flow.open || a.rankings != nil {
+	if full || a.flow.open {
 		usage = a.liveUsageAt(a.nowMS)
 		a.clock.shown(usage.text(), func(at uint64) string { return a.liveUsageAt(at).text() })
-	}
-	if a.rankings != nil {
-		a.paintRankings(buffer, body, footer, usage)
-		return
 	}
 	if full {
 		a.paintInstruments(buffer, tui.NewRect(area.X, tabs.Bottom(), area.Width, 5), usage)

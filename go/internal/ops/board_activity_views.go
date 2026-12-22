@@ -9,11 +9,11 @@ func (a *boardApp) showActivityTabs() bool {
 }
 
 func (a *boardApp) activityViewOpen() bool {
-	return a.reminders != nil || a.rankings != nil
+	return a.reminders != nil
 }
 
 func (a *boardApp) closeActivityView() {
-	a.rankings, a.reminders = nil, nil
+	a.reminders = nil
 }
 
 func (a *boardApp) openActivityOverview() {
@@ -21,14 +21,6 @@ func (a *boardApp) openActivityOverview() {
 	a.flow.open = false
 	a.flow.echo = nil
 	a.selectTab(TabActivity)
-}
-
-func (a *boardApp) openRankings() {
-	if a.rankings != nil {
-		return
-	}
-	a.openActivityOverview()
-	a.rankings = &tui.ScrollState{}
 }
 
 func (a *boardApp) liveKey(key string) *string {
@@ -40,21 +32,19 @@ func (a *boardApp) liveKey(key string) *string {
 
 func (a *boardApp) paintActivityTabs(b *tui.Buffer, row tui.Rect) {
 	selected := 0
-	if a.rankings != nil {
+	if a.reminders != nil {
 		selected = 1
-	} else if a.reminders != nil {
-		selected = 2
 	}
 	row.X, row.Width = row.X+min(row.Width, 1), satSub16(row.Width, 1)
-	labels := []string{"Overview", "Rankings", "Reminders"}
-	keys := []*string{nil, a.liveKey("4"), a.liveKey("5")}
+	labels := []string{"Overview", "Reminders"}
+	keys := []*string{nil, a.liveKey("5")}
 	line, hits := tabStripLine(labels, keys, selected, row, a.look, true)
 	if line.Width() > int(row.Width) {
 		labels[0] = "Main"
 		line, hits = tabStripLine(labels, nil, selected, row, a.look, true)
 	}
 	if line.Width() > int(row.Width) {
-		line, hits = tabStripLine([]string{"Main", "Rank", "Rules"}, nil, selected, row, a.look, true)
+		line, hits = tabStripLine([]string{"Main", "Rules"}, nil, selected, row, a.look, true)
 	}
 	tui.PaintLeft(b, row, line)
 	for _, hit := range hits {
@@ -107,16 +97,6 @@ func (a *boardApp) activityViewKey(k tui.KeyEvent) {
 			a.openHelp(false)
 			return
 		}
-	}
-	if a.rankings != nil {
-		if k.Code.Kind == tui.KeyEsc {
-			a.closeActivityView()
-		} else if k.Code == tui.CharKey('W') && a.bindings()["W"] == nil {
-			a.chooseLiveWindow(a.liveWindowChoice().Next())
-		} else {
-			a.rankings.Input(tui.Event{Kind: tui.EventKey, Key: k})
-		}
-		return
 	}
 	a.reminderKey(k)
 }

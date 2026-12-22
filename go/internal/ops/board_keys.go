@@ -422,11 +422,7 @@ func (a *boardApp) key(key tui.KeyEvent) {
 		return
 	}
 	if key.Modifiers == 0 && a.liveBoard() && a.input == nil && !a.modalOpen() && !a.searching && !a.keptBrowserActive() {
-		switch {
-		case key.Code == tui.CharKey('4') && a.bindings()["4"] == nil:
-			a.openRankings()
-			return
-		case key.Code == tui.CharKey('5') && a.bindings()["5"] == nil:
+		if key.Code == tui.CharKey('5') && a.bindings()["5"] == nil {
 			a.openReminders()
 			return
 		}

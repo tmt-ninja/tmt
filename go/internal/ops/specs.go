@@ -431,7 +431,7 @@ var specSet = CommandSpec{
 var specRankings = CommandSpec{
 	Name:    "rankings",
 	Summary: "Rank providers and agents by token usage in the board window",
-	Details: "Read the Activity leaderboard for the saved live window. Coverage counts reporting agents. Partial totals are lower bounds.",
+	Details: "Print the full list behind the Providers and Agents panel on the Agents page, for the saved live window. Coverage counts reporting agents. Partial totals are lower bounds.",
 	Examples: []clistyle.Example{
 		{Command: "tmt ops squad rankings --json", Note: "Read the window, coverage and token rankings"},
 	},

@@ -13,7 +13,6 @@ func TestTopRowControlsWorkOnEveryPage(t *testing.T) {
 	pages := map[string]func(*boardApp){
 		"agents":    func(*boardApp) {},
 		"overview":  (*boardApp).openActivityOverview,
-		"rankings":  (*boardApp).openRankings,
 		"reminders": (*boardApp).openReminders,
 	}
 	for page, open := range pages {
