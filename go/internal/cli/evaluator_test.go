@@ -207,14 +207,20 @@ func TestEvaluatorStateIsReadEachTimeAndSaysItsLimits(t *testing.T) {
 			t.Errorf("%s = %s", row.Name, row.State)
 		}
 	}
-	if lines := detectedEvaluatorLines(t.Context(), w.bin); len(lines) != 0 {
+	if lines := detectedEvaluatorLines(w.bin); len(lines) != 0 {
 		t.Errorf("nothing is installed, but lines = %q", lines)
 	}
 	w.program("codex", `[ "$1" = --version ] && echo "codex-cli 0.179.0" || echo "Logged in using ChatGPT" >&2`)
 	w.program("agy", `echo 1.0.0`)
 	w.program("pi", `exit 1`)
-	lines := strings.Join(detectedEvaluatorLines(t.Context(), w.bin), "\n")
-	w.shows(lines, "codex: can judge checks\n", "agy: cannot judge checks now (version too old). agy 1.0.0 is installed.", "pi: cannot judge checks")
+	// The lines come from PATH alone: running an agent here would leave this file.
+	ran := filepath.Join(w.bin, "ran")
+	w.program("claude", `: > "`+ran+`"`)
+	lines := strings.Join(detectedEvaluatorLines(w.bin), "\n")
+	w.shows(lines, "claude: can judge checks (needs version ", "codex: can judge checks (needs version 0.179.0 or later, signed in)", "agy: can judge checks (needs version 1.6.1 or later, signed in)", "pi: cannot judge checks")
+	if _, err := os.Lstat(ran); !os.IsNotExist(err) {
+		t.Errorf("an agent ran for the install lines: %v", err)
+	}
 	view := w.list()
 	if row := view.Evaluators[1]; row.Name != "codex" || row.State != "ready" || row.SignIn != "ChatGPT" || !*row.LoadsUserInstructions || !*row.ReadsFiles || *row.ReportsCost {
 		t.Errorf("codex = %+v", row)

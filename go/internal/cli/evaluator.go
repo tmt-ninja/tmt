@@ -193,28 +193,21 @@ func readEvaluators(ctx context.Context, evaluators []check.Evaluator, searchPat
 }
 
 // detectedEvaluatorLines states for each installed driver whether it can judge.
-func detectedEvaluatorLines(ctx context.Context, searchPath string) []string {
-	var found []check.Evaluator
-	var lines []string
+// Install and setup never run an agent for this, so the version and the sign-in
+// are only named; tmt evaluator ls checks them.
+func detectedEvaluatorLines(searchPath string) []string {
+	var able, unable []string
 	for _, name := range drivers.NativeExecutables() {
 		if _, installed := invoke.FindExecutable(name, searchPath); !installed {
 			continue
 		}
-		if builtIn := builtInEvaluators[name]; builtIn != nil {
-			found = append(found, check.Evaluator{Name: name, BuiltIn: builtIn})
+		if builtIn := builtInEvaluators[name]; builtIn != nil && builtIn.Unsupported == "" {
+			able = append(able, name+": can judge checks (needs version "+builtIn.MinVersion+" or later, signed in)")
 		} else {
-			lines = append(lines, name+": cannot judge checks")
+			unable = append(unable, name+": cannot judge checks")
 		}
 	}
-	var ready []string
-	for _, row := range readEvaluators(ctx, found, searchPath) {
-		line := row.Name + ": can judge checks"
-		if row.State != check.Ready {
-			line = row.Name + ": cannot judge checks now (" + evaluatorStateText(row.State) + "). " + row.Reason
-		}
-		ready = append(ready, line)
-	}
-	return append(ready, lines...)
+	return append(able, unable...)
 }
 
 func writeEvaluatorLines(w io.Writer, terminal clistyle.Terminal, lines []string) error {
@@ -226,7 +219,7 @@ func writeEvaluatorLines(w io.Writer, terminal clistyle.Terminal, lines []string
 			return err
 		}
 	}
-	return clistyle.WriteHint(w, terminal, "to see limits, add your own command or choose a default, run "+flavor.Binary+" evaluator ls")
+	return clistyle.WriteHint(w, terminal, "to see their state and limits, add your own command or choose a default, run "+flavor.Binary+" evaluator ls")
 }
 
 func (app application) runEvaluator(ctx context.Context, root home.Root, inv invocation, stdout, stderr io.Writer) int {

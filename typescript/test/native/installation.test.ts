@@ -413,8 +413,7 @@ describe('native installation process contract', () => {
         const human = await runCli(sandbox, ['install']);
         expect(human.status).toBe(0);
         expect(human.stdout.split(hint).length - 1).toBe(1);
-        // The report for people also reads the version, for the evaluator line.
-        expect(asked(calls)).toBe('plugin list --json\nplugin list --json\n--version\n');
+        expect(asked(calls)).toBe('plugin list --json\nplugin list --json\n');
       });
     });
 
@@ -432,7 +431,7 @@ describe('native installation process contract', () => {
           const human = await runCli(sandbox, ['install']);
           expect(human.status).toBe(0);
           expect(human.stdout).not.toContain('tmt-picker');
-          expect(asked(calls)).toBe('plugin list --json\nplugin list --json\n--version\n');
+          expect(asked(calls)).toBe('plugin list --json\nplugin list --json\n');
         });
       }
     });

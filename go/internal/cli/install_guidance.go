@@ -175,7 +175,7 @@ func (app application) runInstallGuidance(ctx context.Context, root home.Root, i
 		result.PiExtension = &extension
 	}
 	if !explicit && !inv.json {
-		result.evaluators = detectedEvaluatorLines(ctx, invoke.Getenv("PATH"))
+		result.evaluators = detectedEvaluatorLines(invoke.Getenv("PATH"))
 	}
 	return result
 }

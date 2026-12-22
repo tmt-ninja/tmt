@@ -99,4 +99,5 @@ tmt evaluator add local -- /Users/me/bin/judge-local
 
 Failures: `HUMAN_REQUIRED`, `EVALUATOR_INVALID`, `EVALUATOR_EXISTS`,
 `EVALUATOR_NOT_FOUND` and `EVALUATOR_STORAGE_UNAVAILABLE`. After `tmt install` and
-`tmt setup`, one line for each installed agent says whether it can judge checks.
+`tmt setup`, one line for each installed agent says whether it can judge checks and
+what it needs. These lines run no agent.
