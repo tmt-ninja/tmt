@@ -28,11 +28,11 @@ func TestNativeStartTokenMatchesTheBoundedPSFallback(t *testing.T) {
 		t.Fatalf("native process = %+v, %v", observation, err)
 	}
 	ps, err := fallback.Observe(t.Context(), pid)
-	if err != nil || ps != observation {
+	if err != nil || ps.State != observation.State || !ps.Incarnation.Same(observation.Incarnation) {
 		t.Fatalf("ps process = %+v, %v, want %+v", ps, err, observation)
 	}
 	starts, err := native.ObserveStarts(t.Context(), []int{pid, pid})
-	if err != nil || len(starts) != 1 || starts[pid] != observation.Incarnation {
+	if err != nil || len(starts) != 1 || !starts[pid].Same(observation.Incarnation) {
 		t.Fatalf("native batch = %+v, %v, want %+v", starts, err, observation.Incarnation)
 	}
 	cancelled, stop := context.WithCancel(t.Context())

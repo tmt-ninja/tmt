@@ -50,7 +50,7 @@ func foregroundLaunchAdmissionWith(ctx context.Context, observe func(context.Con
 		observed, _ = observe(probe, expected.PID)
 		cancel()
 	}
-	if (observed.State == runtime.Alive || observed.State == runtime.Suspended) && observed.Incarnation == expected {
+	if (observed.State == runtime.Alive || observed.State == runtime.Suspended) && observed.Incarnation.Same(expected) {
 		return false, bindingFailure("RUNTIME_CONFLICT",
 			"An agent is still attached to this pane (possibly suspended). Resume it with fg or exit it first.", 5)
 	}

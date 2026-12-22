@@ -185,7 +185,7 @@ func digestOwnerRefusal(ctx context.Context, expected runtime.Incarnation, obser
 	if err == nil {
 		switch observation.State {
 		case runtime.Alive:
-			if observation.Incarnation == expected {
+			if observation.Incarnation.Same(expected) {
 				if expired {
 					return hookDigestRefusal("launch:deadline")
 				}

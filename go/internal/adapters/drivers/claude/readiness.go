@@ -48,7 +48,7 @@ func checkInitialIdle(ctx context.Context, payload []byte, startupInput bool, id
 	}
 	main, err := proveManagedHook(ctx, identity, binding, probe, recordedIncarnation(binding.Session.LaunchOwner),
 		observer, hookPID, reportedPID, hasReportedPID)
-	return err == nil && main == expected, err
+	return err == nil && main.Same(expected), err
 }
 
 func proveManagedHook(ctx context.Context, identity core.Identity, binding core.Binding, probe core.EndpointProbe,
@@ -182,7 +182,7 @@ func proveAdmittedRuntime(ctx context.Context, capture StartupCapture, observer 
 	}
 	main, err := proveManagedHook(ctx, capture.Identity, capture.Binding, capture.Probe,
 		recordedIncarnation(&capture.Owner), observer, hookPID, reportedPID, hasReportedPID)
-	if err != nil || main != expected {
+	if err != nil || !main.Same(expected) {
 		return core.ProcessIncarnation{}, err
 	}
 	return *capture.Binding.Session.Runtime, nil

@@ -16,6 +16,10 @@ type ProcessStart struct {
 	// set; only ancestry start order uses it (native process_info.rs).
 	Micros  uint32
 	Precise bool
+	// Ticks is the Linux kernel's start time in clock ticks since boot, fixed
+	// for the life of a process. Seconds is rebuilt from the wall clock on
+	// each read, so two reads of one process compare Ticks. Zero elsewhere.
+	Ticks uint64
 }
 
 // ReadProcessStarts observes only the requested PIDs. A missing or unreadable

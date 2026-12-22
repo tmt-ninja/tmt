@@ -1074,7 +1074,7 @@ func (f agyReplacementFixture) run(t *testing.T, ctx context.Context, server *tm
 		t.Helper()
 		waitForPrivateFake(t, ctx, func() (bool, error) {
 			got, err := observer.Observe(ctx, old.PID)
-			return got.State == state && (state == runtime.Gone || got.Incarnation == old), err
+			return got.State == state && (state == runtime.Gone || got.Incarnation.Same(old)), err
 		})
 	}
 	expectIncumbent(ctx, runtime.Alive)

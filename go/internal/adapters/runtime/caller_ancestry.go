@@ -182,7 +182,7 @@ func (o Observer) observeCallerLink(ctx context.Context, pid int) (Observation, 
 		raw, ok := reader.NativeProcessStarts(ctx, []int{pid})
 		if ok && len(raw) == 1 {
 			return nativeProcessObservation(pid, raw[0], false),
-				callerLink{parent: raw[0].Parent, seconds: raw[0].Seconds, micros: raw[0].Micros, precise: raw[0].Precise}, nil
+				callerLink{parent: raw[0].Parent, seconds: raw[0].Seconds, micros: raw[0].Micros, ticks: raw[0].Ticks, precise: raw[0].Precise}, nil
 		}
 	}
 	got, err := o.queryPS(ctx, probeLimit, "-p", strconv.Itoa(pid), "-o", "pid=", "-o", "ppid=", "-o", "lstart=", "-o", "stat=")
@@ -208,16 +208,37 @@ type callerLink struct {
 	parent  int
 	seconds uint64
 	micros  uint32
+	// ticks is the Linux kernel start; zero from ps and on macOS.
+	ticks   uint64
 	stopped bool
 	// precise is a start read natively, with its fraction; a ps start has
 	// whole seconds only.
 	precise bool
 }
 
+// sameStart compares two reads' starts: by kernel ticks when both have them,
+// else by the wall-clock start.
+func (l callerLink) sameStart(other callerLink) bool {
+	if l.ticks != 0 && other.ticks != 0 {
+		return l.ticks == other.ticks
+	}
+	return l.seconds == other.seconds && l.micros == other.micros
+}
+
+// same is two reads of one link agreeing on parent, state and start.
+func (l callerLink) same(other callerLink) bool {
+	return l.parent == other.parent && l.stopped == other.stopped && l.precise == other.precise &&
+		l.sameStart(other)
+}
+
 // laterThan is native StartOrder::later_than (process/ancestry.rs
-// :603-611): two precise starts compare by seconds and then micros; when
-// either has lost its fraction they compare at whole seconds.
+// :603-611): two starts with kernel ticks compare those; two other precise
+// starts compare by seconds and then micros; when either has lost its
+// fraction they compare at whole seconds.
 func (l callerLink) laterThan(other callerLink) bool {
+	if l.ticks != 0 && other.ticks != 0 {
+		return l.ticks > other.ticks
+	}
 	if l.precise && other.precise {
 		return l.seconds > other.seconds || l.seconds == other.seconds && l.micros > other.micros
 	}
@@ -248,7 +269,8 @@ func (o Observer) nativeLink(ctx context.Context, pid int) (callerLink, bool) {
 	if !start.Precise || start.Seconds == 0 || year < 1000 || year > 9999 || start.Parent < 0 {
 		return callerLink{}, false
 	}
-	return callerLink{parent: start.Parent, seconds: start.Seconds, micros: start.Micros, stopped: stopped, precise: true}, true
+	return callerLink{parent: start.Parent, seconds: start.Seconds, micros: start.Micros, ticks: start.Ticks,
+		stopped: stopped, precise: true}, true
 }
 
 // nativeLinkChain is native ancestry.rs native_link_chain: the unnamed walk.
@@ -333,7 +355,8 @@ func (o Observer) nativeWalk(ctx context.Context, first int, firstLink callerLin
 	}
 	for _, seen := range walked {
 		again, ok := read(seen.pid)
-		if !ok || again != seen {
+		if !ok || again.pid != seen.pid || again.name != seen.name || again.opaque != seen.opaque ||
+			!again.link.same(seen.link) {
 			return nil, false, errCallerAncestry
 		}
 	}
@@ -427,7 +450,7 @@ func (o Observer) processTextWith(ctx context.Context, pid int, field psField, l
 			text = strings.Join(argv, " ")
 		}
 		after, again := o.nativeLink(ctx, pid)
-		if status != sys.ArgsRead || !linked || !again || before != after {
+		if status != sys.ArgsRead || !linked || !again || !before.same(after) {
 			return "", errCallerAncestry
 		}
 		return text, nil

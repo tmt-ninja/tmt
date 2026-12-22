@@ -13,7 +13,7 @@ import (
 )
 
 func TestPSV1Observation(t *testing.T) {
-	expected := Incarnation{42, "ps-v1:Sat Jan 1 00:00:00 2000"}
+	expected := Incarnation{PID: 42, Start: "ps-v1:Sat Jan 1 00:00:00 2000"}
 	for _, tc := range []struct {
 		output string
 		state  State

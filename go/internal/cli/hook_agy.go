@@ -221,7 +221,7 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 		}
 		return hookReport{}
 	}
-	if original.Valid() && proved != original {
+	if original.Valid() && !proved.Same(original) {
 		return hookReport{}
 	}
 	allowPaneProcess := independentStart || launch == nil &&
@@ -232,7 +232,7 @@ func (app application) runAgyHook(ctx context.Context, root home.Root, body []by
 	}
 	if !independentStart {
 		current, err := observer.MainInPane(ctx, proved.PID, int(binding.PanePID), "agy")
-		if err != nil || current != proved {
+		if err != nil || !current.Same(proved) {
 			if launch == nil && isPrompt {
 				return app.hookFailed("agy", body, false)
 			}
@@ -530,7 +530,7 @@ func recheckAgyAncestryPrefix(ctx context.Context, observer runtime.Observer, ch
 		return false
 	}
 	for _, link := range chain {
-		if fresh[link.PID] != link {
+		if !fresh[link.PID].Same(link) {
 			return false
 		}
 	}

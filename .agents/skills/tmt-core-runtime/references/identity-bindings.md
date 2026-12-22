@@ -176,6 +176,14 @@ pane ([list detected panes](../../../../contracts/identity-status-v1.md#list-det
   never permits legacy unobserved delivery. For a wrapper-launched runtime a surviving child also
   needs a live matching launch owner, else the runtime is unknown (child death is still ended).
   Owner fields take part in the same full-observation compare-and-set.
+- The Linux `ps-v1` token is rebuilt from the wall clock (`btime`) on each read. Two native reads
+  held in memory (`runtime.Incarnation.Same`, the ancestry link checks and parent order) compare
+  the kernel's start ticks instead, so a clock step does not change the answer. Ticks are never
+  printed, stored or sent. Limit: a comparison that has only the token still compares it. That is
+  every recorded or handed-over value, pane evidence and `ProcessIncarnation` values (even two
+  fresh reads), and the `ps` fallback. After a step that changes the token's second, a live process
+  reads there as another one: a recorded runtime as ended and a recorded pane as `EndpointLost`.
+  macOS stores one start per process and is unaffected.
 - `go/internal/sys` owns the process system calls. `go/internal/archtest` checks
   its import boundary and limits unsafe code to `sys` and `sqliteopen`.
 - `whoami --context` reads SQLite read-only in one transaction and still needs fresh driver

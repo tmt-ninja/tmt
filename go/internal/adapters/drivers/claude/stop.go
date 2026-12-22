@@ -135,7 +135,7 @@ func (o digestCallerObserver) MainInPane(ctx context.Context, caller, pane int, 
 	if o.reportedPID != 0 && uint64(main.PID) != uint64(o.reportedPID) {
 		return runtime.Incarnation{}, &DigestCallerProbeError{err: errors.New("reported Claude PID differs from the observed caller")}
 	}
-	if main != o.expectedRuntime || o.sessionMismatch {
+	if !main.Same(o.expectedRuntime) || o.sessionMismatch {
 		return runtime.Incarnation{}, ErrDigestSessionMismatch
 	}
 	if o.rememberedMismatch {

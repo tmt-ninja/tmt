@@ -176,7 +176,7 @@ func (h *WorkspaceRestoreHost) pinServer(ctx context.Context, row []string) erro
 	if stamp == 0 {
 		return ErrWorkspaceRestoreChanged
 	}
-	if h.server.PID != 0 && (h.server != observed.Incarnation || h.nativeTime != row[2]) {
+	if h.server.PID != 0 && (!h.server.Same(observed.Incarnation) || h.nativeTime != row[2]) {
 		return errRestoreServerChanged
 	}
 	h.server, h.nativeTime = observed.Incarnation, row[2]
@@ -193,7 +193,7 @@ func (h *WorkspaceRestoreHost) guardAt(ctx context.Context, target *RestoredTarg
 		return "", errRestoreServerChanged
 	}
 	current, err := h.observer.Observe(ctx, h.server.PID)
-	if err != nil || current.State != runtime.Alive || current.Incarnation != h.server {
+	if err != nil || current.State != runtime.Alive || !current.Incarnation.Same(h.server) {
 		return "", restoreGoneOrLate(ctx)
 	}
 	conditions := []string{formatEqual("pid", strconv.Itoa(h.server.PID)), formatEqual("start_time", h.nativeTime)}
@@ -203,7 +203,7 @@ func (h *WorkspaceRestoreHost) guardAt(ctx context.Context, target *RestoredTarg
 			return "", ErrWorkspaceRestoreChanged
 		}
 		live, err := h.observer.Observe(ctx, target.process.PID)
-		if err != nil || live.State != runtime.Alive || live.Incarnation != target.process {
+		if err != nil || live.State != runtime.Alive || !live.Incarnation.Same(target.process) {
 			return "", ErrWorkspaceRestoreChanged
 		}
 		if target.fresh && args[0] != "new-window" && args[0] != "link-window" && args[0] != "set-option" {
@@ -617,7 +617,7 @@ func (h *WorkspaceRestoreHost) RemoveBootstrap(ctx context.Context, target Resto
 	}
 	if live, err := h.liveProcess(ctx, target.process.PID); err != nil {
 		return "", err
-	} else if live != target.process {
+	} else if !live.Same(target.process) {
 		return "its shell is no longer the one tmt started", nil
 	}
 	body, refused, err := h.serverGuarded(ctx, target.Pane, nil,
@@ -644,7 +644,7 @@ func (h *WorkspaceRestoreHost) RemoveBootstrap(ctx context.Context, target Resto
 	}
 	if live, err := h.liveProcess(ctx, target.process.PID); err != nil {
 		return "", err
-	} else if live != target.process {
+	} else if !live.Same(target.process) {
 		return "its shell, command or terminal changed", nil
 	}
 	return h.killBootstrap(ctx, target)
@@ -710,7 +710,7 @@ func (h *WorkspaceRestoreHost) serverGuarded(ctx context.Context, at string, ext
 	if h.server.PID == 0 {
 		return "", false, errRestoreServerChanged
 	}
-	if live, err := h.liveProcess(ctx, h.server.PID); err != nil || live != h.server {
+	if live, err := h.liveProcess(ctx, h.server.PID); err != nil || !live.Same(h.server) {
 		return "", false, restoreGoneOrLate(ctx)
 	}
 	conditions := append([]string{formatEqual("pid", strconv.Itoa(h.server.PID)), formatEqual("start_time", h.nativeTime)}, extra...)

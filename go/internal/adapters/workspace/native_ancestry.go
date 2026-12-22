@@ -14,6 +14,8 @@ type processLink struct {
 	parent  int
 	seconds uint64
 	micros  uint32
+	// ticks is the Linux kernel start; zero on macOS.
+	ticks uint64
 }
 
 type readProcessLink func(ctx context.Context, pid int) (processLink, bool)
@@ -64,14 +66,25 @@ func (a *captureAncestry) contains(ctx context.Context, first, ancestor int) boo
 	return false
 }
 
+// laterThan orders starts by kernel ticks where both have them, so a
+// wall-clock step between two link reads cannot reorder them.
 func (l processLink) laterThan(other processLink) bool {
+	if l.ticks != 0 && other.ticks != 0 {
+		return l.ticks > other.ticks
+	}
 	return l.seconds > other.seconds || l.seconds == other.seconds && l.micros > other.micros
 }
 
 // readNativeProcessLink is native process_info.rs link over sys starts: a
 // running or stopped process with a precise start in a four-digit year.
 func readNativeProcessLink(ctx context.Context, pid int) (processLink, bool) {
-	starts, ok := sys.ReadProcessStarts(ctx, []int{pid})
+	return nativeProcessLink(ctx, sys.ReadProcessStarts, pid)
+}
+
+func nativeProcessLink(ctx context.Context, read func(context.Context, []int) ([]sys.ProcessStart, bool),
+	pid int,
+) (processLink, bool) {
+	starts, ok := read(ctx, []int{pid})
 	if !ok || len(starts) != 1 || ctx.Err() != nil {
 		return processLink{}, false
 	}
@@ -85,5 +98,5 @@ func readNativeProcessLink(ctx context.Context, pid int) (processLink, bool) {
 	if !start.Precise || start.Seconds == 0 || year < 1000 || year > 9999 || start.Parent < 0 {
 		return processLink{}, false
 	}
-	return processLink{parent: start.Parent, seconds: start.Seconds, micros: start.Micros}, true
+	return processLink{parent: start.Parent, seconds: start.Seconds, micros: start.Micros, ticks: start.Ticks}, true
 }

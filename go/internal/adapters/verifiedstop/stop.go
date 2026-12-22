@@ -104,7 +104,7 @@ func request(ctx context.Context, o observer, expected runtime.Incarnation, pane
 	if err != nil {
 		return Pending{}, stopError(err)
 	}
-	if incarnation != expected {
+	if !incarnation.Same(expected) {
 		return Pending{}, ErrUnverified
 	}
 

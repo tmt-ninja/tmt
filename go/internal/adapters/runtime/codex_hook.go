@@ -243,8 +243,7 @@ func (h *CodexDigestWorkerHost) observe(ctx context.Context, observer Observer,
 			return CodexDigestHostEvidence{}, errCallerAncestry
 		}
 		current, ok := observer.nativeLink(ctx, h.evidence.PID)
-		if !ok || current.seconds != h.link.seconds || current.micros != h.link.micros ||
-			current.stopped != h.link.stopped {
+		if !ok || !current.sameStart(h.link) || current.stopped != h.link.stopped {
 			return CodexDigestHostEvidence{}, errCallerAncestry
 		}
 		return h.evidence, nil

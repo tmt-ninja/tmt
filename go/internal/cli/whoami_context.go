@@ -160,7 +160,7 @@ func (app application) contextTmuxSuppressed(ctx context.Context, root home.Root
 		return errors.Is(err, process.ErrChildCleanupUnconfirmed)
 	}
 	return ctx.Err() == nil && !slices.ContainsFunc(prefix, func(link runtime.Incarnation) bool {
-		return fresh[link.PID] != link
+		return !fresh[link.PID].Same(link)
 	})
 }
 
