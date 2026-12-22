@@ -3252,6 +3252,14 @@ svg.tmt-ui-tree-chevron {
   height: 14px;
 }
 
+:is(.tmt-ui-document-tab, .tmt-ui-document-tabs-list) .tmt-ui-avatar {
+  width: 20px;
+  height: 20px;
+}
+.tmt-ui-document-tabs-list li > button:first-child > svg {
+  margin-inline: 3px;
+}
+
 .tmt-ui-document-tabs-sheet {
   position: fixed;
   inset: auto 0 0;

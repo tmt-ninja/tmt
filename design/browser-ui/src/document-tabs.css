@@ -261,6 +261,14 @@
   width: 14px;
   height: 14px;
 }
+/* An agent's mark and an icon take the same column, so the titles of a list start on one edge. */
+:is(.tmt-ui-document-tab, .tmt-ui-document-tabs-list) .tmt-ui-avatar {
+  width: 20px;
+  height: 20px;
+}
+.tmt-ui-document-tabs-list li > button:first-child > svg {
+  margin-inline: 3px;
+}
 /* A phone: one count button, and the open pages in a sheet from the bottom of the window. */
 .tmt-ui-document-tabs-sheet {
   position: fixed;

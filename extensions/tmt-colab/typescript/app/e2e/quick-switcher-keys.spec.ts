@@ -251,7 +251,7 @@ for (const key of ['Control+Enter', 'Meta+Enter', 'Shift+Enter']) {
   });
 }
 
-test('page-list links preserve native modified activation without changing this page', async ({
+test('modified activation of a page-list link opens a document tab or is left to the browser, and this page stays', async ({
   page,
 }) => {
   await mount(page);
@@ -262,28 +262,34 @@ test('page-list links preserve native modified activation without changing this 
   await expect(link).toHaveAttribute('href', pageHref);
   const source = page.url();
   await observeActivation(page);
-  for (const key of ['Control+Enter', 'Meta+Enter', 'Shift+Enter']) {
-    await link.press(key);
-    expect(page.url()).toBe(source);
+  // Cmd/Ctrl opens a document tab behind the list (#8723); Shift and the middle button are the
+  // browser's. None of them reads the page or leaves the list.
+  const tab = page.getByRole('tablist', { name: 'Open pages' }).getByRole('tab');
+  const opened = `${source}?tabs=${pageHref.split('/').at(-1)}`;
+  for (const act of [
+    () => link.press('Control+Enter'),
+    () => link.press('Meta+Enter'),
+    () => link.click({ modifiers: ['ControlOrMeta'] }),
+  ]) {
+    await act();
+    await expect(tab).toHaveCount(1);
+    await expect(tab).toHaveAttribute('title', 'Beta review');
+    await expect(page).toHaveURL(opened);
     expect((await reads(page)).pageReads).toEqual([]);
+    await tab.hover();
+    await tab.getByRole('button', { name: 'Close Beta review' }).click();
+    await expect(page).toHaveURL(source);
   }
-  expect(await observedOpens(page)).toEqual(
-    [0, 1, 2].map((index) => [
-      new URL(pageHref, page.url()).href,
-      '_blank',
-      index === 2 ? 'noopener,popup' : 'noopener',
-    ]),
-  );
-  for (const options of [
-    { modifiers: ['ControlOrMeta'] },
-    { button: 'middle' as const },
-  ] satisfies NonNullable<Parameters<typeof link.click>[0]>[]) {
-    await link.click(options);
-    expect(page.url()).toBe(source);
-    expect((await reads(page)).pageReads).toEqual([]);
-    await page.bringToFront();
-  }
-  expect(await observedClicks(page)).toEqual([modifiedClick(false), middleClick]);
+  expect(await observedOpens(page)).toEqual([]);
+  await link.press('Shift+Enter');
+  expect(await observedOpens(page)).toEqual([
+    [new URL(pageHref, page.url()).href, '_blank', 'noopener,popup'],
+  ]);
+  await link.click({ button: 'middle' });
+  await page.bringToFront();
+  expect(page.url()).toBe(source);
+  expect((await reads(page)).pageReads).toEqual([]);
+  expect((await observedClicks(page)).at(-1)).toEqual(middleClick);
   await link.press('Enter');
   await expect(page.locator('.page-mobile-title h1')).toHaveText('Beta review');
 });

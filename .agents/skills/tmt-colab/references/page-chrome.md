@@ -223,6 +223,7 @@ Home keeps one vertical list viewport. Pins come first, then the stage tabs row,
 Save as shortcut and New page; when the tabs overflow they scroll and the two actions stay at the
 right (on phones as square icon actions with accessible names). After the full controls boundary
 passes the top, the sticky compact row retains condition chips, the same mounted search editor, Filter and New page.
+It sticks beside the pill, or below the bar while document tabs show there.
 On phones Sort is an icon action on the search row; at wider widths it scrolls away.
 A list-root IntersectionObserver derives this presentation without a stored preference;
 resize and instant scroll jumps sample the same boundary geometry. Observers and listeners

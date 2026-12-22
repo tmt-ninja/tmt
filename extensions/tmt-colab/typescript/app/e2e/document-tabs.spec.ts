@@ -181,6 +181,35 @@ test('a page list link opens a tab behind the list, and the strip shows it (#872
   await expect.poll(() => here(page)).toBe(at(gui, `${core},-`));
 });
 
+test('the sticky list controls clear the open tabs (#8723)', async ({ page }) => {
+  for (const [width, height] of [
+    [1440, 500],
+    [390, 500],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await mount(page, list(`${core},${release}`));
+    const home = page.locator('[data-page-list]');
+    await expect(
+      homeList(page).getByRole('link', { name: 'Core decisions' }).first(),
+    ).toBeVisible();
+    await home.evaluate((node) => (node.scrollTop = node.scrollHeight));
+    await expect(home).toHaveAttribute('data-compact', '');
+    const strip = (await page.locator('#tabs-fixture .tmt-ui-document-tabs').boundingBox())!;
+    const search = (await home.locator('.page-list-search').boundingBox())!;
+    const controls = (await home.locator('.page-list-controls').boundingBox())!;
+    expect(search.y).toBeGreaterThanOrEqual(strip.y + strip.height);
+    // The search starts on the column's edge, where the table does.
+    const rows = (await home.getByRole('grid').first().boundingBox())!;
+    expect(Math.abs(search.x - rows.x)).toBeLessThanOrEqual(1);
+    // It turned compact as it reached that place, so the row did not jump there.
+    const top = await home.evaluate((node) => {
+      const boundary = node.querySelector('.page-list-controls-boundary')!;
+      return boundary.getBoundingClientRect().bottom - node.getBoundingClientRect().top;
+    });
+    expect(top).toBeLessThanOrEqual(controls.y);
+  }
+});
+
 test('the page left for the list keeps its tab, whose place the next page takes (#8723)', async ({
   page,
 }) => {
