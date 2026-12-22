@@ -244,6 +244,20 @@ func (s *Storage) RetiredWithRollup(ctx context.Context, q core.RetiredRollupQue
 	return page, nil
 }
 
+// wakeTurnsQuery bounds each turn's request search by the window in which
+// handoverPendingFrom lets a turn carry a request. Without it, every turn reads
+// its recipient's whole request history. Narrowing that window would hide
+// requests of turns already stored. The order of the request IDs is part of the
+// answer, so it is stated here and not left to the index that finds them.
+const wakeTurnsQuery = `SELECT w.identity_id,w.started_ms,w.ended_ms,w.input_tokens,w.output_tokens,w.cached_input_tokens,w.models,w.measured,
+			(SELECT json_group_array(t.request_id ORDER BY a.room_id,a.prepared_at_ms DESC,a.request_id DESC)
+			FROM request_turns t JOIN request_attempts a ON a.request_id=t.request_id
+			WHERE a.recipient_identity_id=w.identity_id AND t.started_ms=w.started_ms
+			AND a.prepared_at_ms BETWEEN w.started_ms-?5 AND w.started_ms)
+			FROM wake_turns w WHERE w.ended_ms BETWEEN ?1 AND ?2
+			AND (json_array_length(?3)=0 OR w.identity_id IN (SELECT value FROM json_each(?3)))
+			ORDER BY w.ended_ms,w.identity_id LIMIT ?4`
+
 func (s *Storage) WakeTurns(ctx context.Context, q core.WakeTurnQuery) (core.WakeTurnPage, error) {
 	if q.FromMs > q.ThroughMs || !core.ValidJSSafeInteger(q.ThroughMs) || q.Limit == 0 || q.Limit > usageMaxWakeTurns {
 		return core.WakeTurnPage{}, errUsageQuery
@@ -254,12 +268,7 @@ func (s *Storage) WakeTurns(ctx context.Context, q core.WakeTurnQuery) (core.Wak
 	}
 	page := core.WakeTurnPage{FromMs: q.FromMs, ThroughMs: q.ThroughMs}
 	err = s.transact(ctx, true, func(r records) error {
-		page.Turns, err = scanRows(r, `SELECT w.identity_id,w.started_ms,w.ended_ms,w.input_tokens,w.output_tokens,w.cached_input_tokens,w.models,w.measured,
-			(SELECT json_group_array(t.request_id) FROM request_turns t JOIN request_attempts a ON a.request_id=t.request_id
-			WHERE a.recipient_identity_id=w.identity_id AND t.started_ms=w.started_ms)
-			FROM wake_turns w WHERE w.ended_ms BETWEEN ?1 AND ?2
-			AND (json_array_length(?3)=0 OR w.identity_id IN (SELECT value FROM json_each(?3)))
-			ORDER BY w.ended_ms,w.identity_id LIMIT ?4`, decodeWakeTurn, q.FromMs, q.ThroughMs, string(ids), q.Limit+1)
+		page.Turns, err = scanRows(r, wakeTurnsQuery, decodeWakeTurn, q.FromMs, q.ThroughMs, string(ids), q.Limit+1, core.DeliveryTurnWindowMs)
 		return err
 	})
 	if err != nil {

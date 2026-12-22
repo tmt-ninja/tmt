@@ -498,7 +498,9 @@ less that baseline, with the per-model split; `measured` needs both reads and fu
 coverage between them. A turn without an end closes unmeasured at the next start.
 Rows are pruned 30 days after they end (`WAKE_TURN_RETENTION_MS`, Digest's decision
 history) by the closing transaction, advance no cursor and are read only through
-`digest.wakeTurns`. Prices stay in the Digest extension.
+`digest.wakeTurns`. That read finds a turn's requests by recipient and preparation
+time, within the same `DeliveryTurnWindowMs` that admits a hand-over to a turn, so a
+page never walks a recipient's older history. Prices stay in the Digest extension.
 
 `storage::hook_queue` owns the independently versioned, private WAL `hook-writes.db`.
 Core initialization provisions it under the existing main initialization writer,
