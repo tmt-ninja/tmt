@@ -161,7 +161,12 @@ dependencies, and Code quality compiles the portable CLI style package for WebAs
 Full/Ops scopes require every selected worker; `none` skips the aggregate. Invalid
 scope, missing/extra results, failure or unexpected skips fail closed; names stay stable.
 
-The [apt action](../../../../.github/actions/apt-install/action.yml) allows three
+The [apt action](../../../../.github/actions/apt-install/action.yml) checks
+`/etc/apt/sources.list.d/ubuntu.sources` before calling `apt-get`: if it is a
+symlink, empty, whitespace-only, or comment-only, the action fails at once and
+names the file and its state instead of retrying to exit 100. Non-empty custom
+layouts and absent/unreadable files are left untouched (an absent file keeps
+the timeout fallback refusal below). It allows three
 attempts for each network phase (60 s update, 120 s `--download-only`) with 10 s
 termination grace and 5/10 s backoff. It then unpacks and configures from the
 downloaded files (`--no-download`) in two 240 s attempts; before the second, it runs
@@ -169,7 +174,8 @@ downloaded files (`--no-download`) in two 240 s attempts; before the second, it 
 timeout of either network phase, only Azure is removed from the verified runner-image
 mirror list for remaining attempts; unexpected layouts are logged and unchanged.
 Go test and native process shards use the [archive cache](../../../../.github/actions/apt-install/cached/action.yml)
-for `tmux zsh`. Only standalone Go shard `ordinary-cli-0` on a main push seeds the
+for `tmux zsh`, which installs offline from verified archives and delegates
+online installs to `apt-install`. Only standalone Go shard `ordinary-cli-0` on a main push seeds the
 shell key. Shell and Chromium archives use separate keys and directories, with the
 same validation and bounded apt fallback. Native-process contracts retain a 20-minute
 job limit and unchanged test deadlines.

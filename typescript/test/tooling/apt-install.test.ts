@@ -1,11 +1,14 @@
 import { createHash } from 'node:crypto';
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readlinkSync,
   readdirSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { writeExecutable } from '../support/executable-fixture.mjs';
@@ -131,6 +134,10 @@ exec "$@"`
     'apt-get',
     `printf '%s\\n' "$*" >> "$LOG_DIR/apt"
 case " $* " in *' --download-only '*)
+  if [ -n "$APT_DOWNLOAD_STDERR" ]; then
+    printf '%s\\n' "$APT_DOWNLOAD_STDERR" >&2
+    exit "\${APT_DOWNLOAD_STATUS:-100}"
+  fi
   for arg; do
     case "$arg" in Dir::Cache::archives=*) printf 'deb bytes' > "\${arg#*=}/zsh_1_amd64.deb";; esac
   done
@@ -204,6 +211,10 @@ function run(
     firstFailStatus?: string;
     awkFailure?: string;
     missingSources?: boolean;
+    symlinkSources?: { target: string | null };
+    packages?: string;
+    downloadStderr?: string;
+    downloadStatus?: string;
     dpkgKills?: string;
     capture?: boolean;
   } = {}
@@ -211,24 +222,33 @@ function run(
   const dir = mkdtempSync(path.join(root, 'case-'));
   const list = path.join(dir, 'apt-mirrors.txt');
   const sources = path.join(dir, 'ubuntu.sources');
+  const targetSources = path.join(dir, 'target.sources');
   const scratch = path.join(dir, 'scratch');
   mkdirSync(scratch);
   const originalSources = (input.sources ?? sourcesFor)(list);
   const originalMirrors = input.mirrors === undefined ? mirrors : input.mirrors;
-  if (!input.missingSources) writeFileSync(sources, originalSources);
+  if (input.symlinkSources) {
+    if (input.symlinkSources.target !== null)
+      writeFileSync(targetSources, input.symlinkSources.target);
+    symlinkSync(targetSources, sources);
+  } else if (!input.missingSources) {
+    writeFileSync(sources, originalSources);
+  }
   if (originalMirrors !== null) writeFileSync(list, originalMirrors);
   const result = spawnSync('/bin/bash', ['-e', '-o', 'pipefail', '-c', script], {
     env: {
       PATH: `${bin}:/usr/bin:/bin`,
       LOG_DIR: dir,
       GITHUB_WORKSPACE: repository,
-      PACKAGES: 'zsh binutils musl-tools',
+      PACKAGES: input.packages ?? 'zsh binutils musl-tools',
       ARCHIVE_OUTPUT: input.capture ? path.join(dir, 'captured') : '',
       RUNNER_TEMP: dir,
       FAIL_PHASE: failPhase,
       FAIL_COUNT: failCount,
       FAIL_STATUS: input.failStatus ?? '124',
       FIRST_FAIL_STATUS: input.firstFailStatus ?? input.failStatus ?? '124',
+      APT_DOWNLOAD_STDERR: input.downloadStderr ?? '',
+      APT_DOWNLOAD_STATUS: input.downloadStatus ?? '',
       AWK_FAILURE: input.awkFailure ?? '0',
       SED_FAILURE: input.sedFailure ?? '0',
       DPKG_KILLS: input.dpkgKills ?? '0',
@@ -246,8 +266,16 @@ function run(
   expect(result.error).toBeUndefined();
   expect(result.signal).toBeNull();
   expect(readdirSync(scratch)).toEqual([]);
-  if (input.missingSources) expect(existsSync(sources)).toBe(false);
-  else expect(readFileSync(sources, 'utf8')).toBe(originalSources);
+  if (input.symlinkSources) {
+    expect(lstatSync(sources).isSymbolicLink()).toBe(true);
+    expect(readlinkSync(sources)).toBe(targetSources);
+    if (input.symlinkSources.target === null) expect(existsSync(targetSources)).toBe(false);
+    else expect(readFileSync(targetSources, 'utf8')).toBe(input.symlinkSources.target);
+  } else if (input.missingSources) {
+    expect(existsSync(sources)).toBe(false);
+  } else {
+    expect(readFileSync(sources, 'utf8')).toBe(originalSources);
+  }
   const mirrorBytes = () => (existsSync(list) ? readFileSync(list, 'utf8') : null);
   const beforeInstall = (attempt: number) =>
     readFileSync(path.join(dir, `mirrors-${attempt}`), 'utf8');
@@ -260,6 +288,7 @@ function run(
     beforeInstall,
     beforeUpdate,
     list,
+    sources,
     originalMirrors,
     originalSources,
     capture: path.join(dir, 'captured'),
@@ -476,6 +505,114 @@ describe('apt-install composite action', () => {
     expect(result.stdout).toBe(
       `apt-install: initial mirror list:\n${mirrors}apt-install: initial ubuntu.sources:\n${originalSources}`
     );
+  });
+
+  it.each([
+    ['empty', '', 'is empty'],
+    ['whitespace-only', '  \t\r\n\n', 'contains only whitespace'],
+    [
+      'comment-only',
+      '# disabled source\n   # another comment\n\n',
+      'contains only comments and blank lines',
+    ],
+    [
+      'comment-only without trailing newline',
+      '# disabled source',
+      'contains only comments and blank lines',
+    ],
+  ] as const)(
+    'fails before apt-get when ubuntu.sources is %s',
+    (_, sourceContent, stateMessage) => {
+      const { result, lines, sources, mirrorBytes } = run('', '0', {
+        sources: () => sourceContent,
+      });
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(sources);
+      expect(result.stderr).toContain(stateMessage);
+      expect(lines('apt')).toEqual([]);
+      expect(lines('update')).toEqual([]);
+      expect(lines('download')).toEqual([]);
+      expect(lines('unpack')).toEqual([]);
+      expect(lines('sleeps')).toEqual([]);
+      expect(lines('mirror-edits')).toEqual([]);
+      expect(mirrorBytes()).toBe(mirrors);
+    }
+  );
+
+  it('fails before apt-get when ubuntu.sources is empty with an unknown mirror layout', () => {
+    const unknownMirrors = 'http://ports.ubuntu.com/ubuntu-ports/\tpriority:1\n';
+    const { result, lines, sources, mirrorBytes } = run('', '0', {
+      sources: () => '',
+      mirrors: unknownMirrors,
+    });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(sources);
+    expect(result.stderr).toContain('is empty');
+    expect(mirrorBytes()).toBe(unknownMirrors);
+    expect(lines('apt')).toEqual([]);
+    expect(lines('mirror-edits')).toEqual([]);
+    expect(lines('sleeps')).toEqual([]);
+  });
+
+  it('leaves a non-empty unknown-layout ubuntu.sources untouched and runs apt-get', () => {
+    const customSources =
+      'Types: deb\nURIs: https://example.invalid/ubuntu/\nSuites: custom\nComponents: main\n';
+    const { result, lines, mirrorBytes } = run('', '0', {
+      sources: () => customSources,
+      mirrors: 'http://ports.ubuntu.com/ubuntu-ports/\tpriority:1\n',
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(lines('apt')).toEqual([update, download, unpack]);
+    expect(lines('mirror-edits')).toEqual([]);
+    expect(mirrorBytes()).toBe('http://ports.ubuntu.com/ubuntu-ports/\tpriority:1\n');
+  });
+
+  it.each([
+    ['healthy target', sourcesFor('/etc/apt/apt-mirrors.txt')],
+    ['empty target', ''],
+    ['broken target', null],
+  ] as const)('fails before apt-get when ubuntu.sources is a symlink (%s)', (_, target) => {
+    const { result, lines, sources, mirrorBytes } = run('', '0', {
+      symlinkSources: { target },
+    });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(sources);
+    expect(result.stderr).toContain('is a symlink');
+    expect(result.stdout).not.toContain('apt-install: initial ubuntu.sources:');
+    expect(lines('apt')).toEqual([]);
+    expect(lines('update')).toEqual([]);
+    expect(lines('download')).toEqual([]);
+    expect(lines('unpack')).toEqual([]);
+    expect(lines('sleeps')).toEqual([]);
+    expect(lines('mirror-edits')).toEqual([]);
+    expect(mirrorBytes()).toBe(mirrors);
+  });
+
+  it('preserves apt-get failure for an absent or misspelled package on healthy sources', () => {
+    const absentMessage = 'E: Unable to locate package nonexistent-tmt-pkg';
+    const { result, lines, mirrorBytes } = run('', '0', {
+      packages: 'nonexistent-tmt-pkg',
+      downloadStderr: absentMessage,
+      downloadStatus: '100',
+    });
+    expect(result.status).toBe(100);
+    expect(result.stderr).toContain(absentMessage);
+    expect(result.stderr).not.toContain('ubuntu.sources');
+    expect(result.stderr).not.toContain('without usable apt sources');
+    expect(lines('update')).toHaveLength(1);
+    expect(lines('download')).toHaveLength(3);
+    expect(lines('unpack')).toEqual([]);
+    expect(lines('mirror-edits')).toEqual([]);
+    expect(mirrorBytes()).toBe(mirrors);
+  });
+
+  it('runs a healthy single-line ubuntu.sources without a trailing newline', () => {
+    const singleLine = 'deb https://archive.ubuntu.com/ubuntu/ noble main';
+    const { result, lines } = run('', '0', {
+      sources: () => singleLine,
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(lines('apt')).toEqual([update, download, unpack]);
   });
 
   it.each(['1', '2'])(

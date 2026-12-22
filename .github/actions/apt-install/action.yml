@@ -5,7 +5,9 @@ description: >-
   packages first and unpacks them in a separate, longer bound, so a network
   timeout never interrupts dpkg. It first drops the runner image's unused Google
   Chrome (dl.google.com) and Microsoft (packages.microsoft.com) apt sources so
-  their index failures do not block Ubuntu packages. Does nothing on other operating systems.
+  their index failures do not block Ubuntu packages, then fails before running
+  apt-get when /etc/apt/sources.list.d/ubuntu.sources is a symlink, empty,
+  whitespace-only, or comment-only. Does nothing on other operating systems.
 inputs:
   packages:
     description: Space-separated package names.
@@ -35,6 +37,39 @@ runs:
         if [ -f "$APT_SOURCES" ] && [ ! -L "$APT_SOURCES" ] && [ -r "$APT_SOURCES" ]; then
           printf 'apt-install: initial ubuntu.sources:\n'
           cat "$APT_SOURCES" || true
+        fi
+        # Fail before apt-get when ubuntu.sources is unusable, instead of letting
+        # all retries end in "no installation candidate" (exit 100). Leave absent
+        # or unreadable files untouched for the existing timeout fallback path.
+        if [ -L "$APT_SOURCES" ]; then
+          printf 'apt-install: %s is a symlink; refusing to use or modify it.\n' "$APT_SOURCES" >&2
+          exit 1
+        fi
+        if [ -f "$APT_SOURCES" ] && [ -r "$APT_SOURCES" ]; then
+          has_nonspace=
+          has_active=
+          while IFS= read -r line || [ -n "$line" ]; do
+            line=${line%$'\r'}
+            trimmed=${line#"${line%%[![:space:]]*}"}
+            if [ -n "$trimmed" ]; then
+              has_nonspace=1
+              if [[ "$trimmed" != \#* ]]; then
+                has_active=1
+                break
+              fi
+            fi
+          done < "$APT_SOURCES"
+          if [ -z "$has_active" ]; then
+            if [ ! -s "$APT_SOURCES" ]; then
+              sources_state='is empty'
+            elif [ -z "$has_nonspace" ]; then
+              sources_state='contains only whitespace'
+            else
+              sources_state='contains only comments and blank lines'
+            fi
+            printf 'apt-install: %s %s; refusing to install packages without usable apt sources.\n' "$APT_SOURCES" "$sources_state" >&2
+            exit 1
+          fi
         fi
         retry="$GITHUB_WORKSPACE/scripts/retry-command.sh"
         # The network steps (update, download) have short bounds and retry; a kill
