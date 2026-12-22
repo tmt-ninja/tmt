@@ -144,6 +144,8 @@ function expectNativeSchema(
       'quiet_responses',
       'terminal_sends',
       'kept_messages',
+      'evaluators',
+      'evaluator_default',
     ].sort()
   );
   expect(table(migrated, 'office_avatar_catalog').rows).toEqual([
@@ -337,6 +339,8 @@ function expectNativeSchema(
   }
   const retained = table(migrated, 'identity_resume_records');
   expect(table(migrated, 'digest_receiving_settings').rows).toEqual([]);
+  expect(table(migrated, 'evaluators').rows).toEqual([]);
+  expect(table(migrated, 'evaluator_default').rows).toEqual([]);
   expect(table(migrated, 'digest_receiving_settings').columns.map((column) => column.name)).toEqual(
     ['id', 'revision', 'settings']
   );
