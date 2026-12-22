@@ -284,11 +284,20 @@ for (const cause of ['page deleted', 'device revoked'] as const)
       await selectInRenderer(page, '#quote');
       await page.getByTestId('selection-ask').click();
       const dialog = page.getByRole('dialog', { name: 'Annotate selection' });
-      await (await annotationInput(dialog)).fill('First comment');
+      // Long enough to scroll, so the reply is written at the end of the thread.
+      const lines = Array.from({ length: 40 }, (_, n) => `Line ${n + 1}`);
+      await (await annotationInput(dialog)).fill(lines.join('\n'));
       await dialog.getByRole('button', { name: 'Comment', exact: true }).click();
       const thread = discussionThread(page);
-      await expect(thread).toContainText('First comment');
+      await expect(thread).toContainText('Line 40');
       await (await annotationInput(thread)).fill('Reply not sent yet');
+      const region = commentsRegion(page).locator('.discussion-region');
+      await expect.poll(() => region.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
+      const place = async () => ({
+        read: (await thread.locator('.comment-body').boundingBox())!.y,
+        reply: (await thread.getByRole('combobox', { name: 'Message' }).boundingBox())!.y,
+      });
+      const before = await place();
 
       const deleted = cause === 'page deleted';
       if (deleted) run(world, world.binaries.colab, ['delete', created.pageId, '--yes']);
@@ -300,6 +309,9 @@ for (const cause of ['page deleted', 'device revoked'] as const)
       await expect(notice).toContainText(reason, { timeout: 90_000 });
       const input = panel.getByRole('combobox', { name: 'Message', exact: true });
       await expect(input).not.toHaveAttribute('contenteditable', 'true');
+      const after = await place();
+      expect(Math.abs(after.read - before.read), 'what is read stays').toBeLessThanOrEqual(1);
+      expect(Math.abs(after.reply - before.reply), 'the reply stays').toBeLessThanOrEqual(1);
       await expect(panel.getByTestId('annotation-compose').getByRole('status')).toHaveCount(0);
       const once = [
         panel.getByText(reason, { exact: true }),

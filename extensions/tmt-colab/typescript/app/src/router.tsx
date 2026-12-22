@@ -705,6 +705,13 @@ function EndedLink({ action, primary = false }: { action: EndedAction; primary?:
   );
 }
 
+/** The ended notice takes its height from the scroller under it. A thread scrolled to a place stays
+ * at that place on the screen; one at its top moves down, so its header is never scrolled away. */
+function keepReadingPlace(notice: HTMLElement | null) {
+  const region = notice?.nextElementSibling;
+  if (notice && region && region.scrollTop > 0) region.scrollTop += notice.offsetHeight;
+}
+
 /** The page owner projects C1 once; composers do not classify transport errors. */
 export type ComposerConnectionPresentation = {
   phase: 'reconnecting' | 'ended';
@@ -5150,7 +5157,11 @@ function OpenPage({
                   ),
                   body: (
                     <>
-                      {endedNotice && <div className="panel-notice">{endedNotice}</div>}
+                      {endedNotice && (
+                        <div className="panel-notice" ref={keepReadingPlace}>
+                          {endedNotice}
+                        </div>
+                      )}
                       <div
                         className="discussion-region"
                         data-panel="comments"
