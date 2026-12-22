@@ -86,7 +86,8 @@ func (row tickObservation) rule(now uint64) string {
 		if count == 0 && row.lowDeadline > now {
 			return ""
 		}
-		if count >= row.autoMaxCount ||
+		// A low item past its wait is as late as ordinary work at the cap.
+		if row.lowCount > 0 && row.lowDeadline <= now || count >= row.autoMaxCount ||
 			oldest != nil && subtract(now, *oldest) >= row.autoMaxWaitMs {
 			return "auto_cap"
 		}

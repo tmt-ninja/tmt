@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/api"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/digest"
@@ -248,7 +249,15 @@ func commitManagedPrompt(ctx context.Context, store ports.Store, target managedP
 		return "", false, err
 	}
 	if handoff == nil {
-		return encodeHookEventContext("UserPromptSubmit", text), true, nil
+		// The prompt is committed, so a spent budget only leaves the quiet
+		// replies for a later turn.
+		if _, bounded := ctx.Deadline(); !bounded || commitWindowOpen(ctx, time.Now()) {
+			text = digest.QuietContext(ctx, store, target.binding.IdentityID, target.driver, text, hookNowMs())
+		}
+		if encoded := encodeBoundedHookContext("UserPromptSubmit", text, digest.PromptContextBytes); encoded != "" {
+			return encoded, true, nil
+		}
+		return encodeHookEventContext("UserPromptSubmit", plain), true, nil
 	}
 	encoded := encodeBoundedHookContext("UserPromptSubmit", text, digest.PromptContextBytes)
 	if encoded == "" {

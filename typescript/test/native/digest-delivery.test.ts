@@ -555,10 +555,14 @@ describe('native Digest held delivery and checklist seam', () => {
         resultPreview: 'Exact final Second line',
       });
       expect(results.items[0].replyCommand).toBeUndefined();
+      // The answered request waits for nothing, so it leaves the held list and count.
       expect(
-        (await api(sandbox, 'digest.checklist.read', { identityId: target })).body.items[0]
-          .replyCommand
-      ).toBeUndefined();
+        (await api(sandbox, 'digest.checklist.read', { identityId: target })).body
+      ).toMatchObject({ total: 0, items: [] });
+      expect(
+        (await api(sandbox, 'digest.policy.show', { identities: [target] })).body.policies[0]
+          .heldCount
+      ).toBe(0);
       expect(readFileSync(log, 'utf8')).toBe('\n');
     });
   });

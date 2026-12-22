@@ -38,7 +38,7 @@ func (f *checklistFixture) ReleaseMissedDigest(context.Context, core.IdentityID,
 }
 
 func (f *checklistFixture) ClaimableItems(context.Context, core.DigestClaimableQuery) (core.DigestChecklistPage, error) {
-	return core.DigestChecklistPage{Items: f.items, FirstIdleOpener: f.firstOpener}, nil
+	return core.DigestChecklistPage{Items: f.items, FirstOpener: f.firstOpener}, nil
 }
 
 func (f *checklistFixture) Claim(_ context.Context, q core.DigestClaim) (*core.DigestChecklist, error) {
@@ -500,6 +500,56 @@ func TestPromptContextShowsWholeItemsOrTheCommandThatReadsThem(t *testing.T) {
 				if strings.Contains(text, forbid) {
 					t.Errorf("context kept %q", forbid)
 				}
+			}
+		})
+	}
+}
+
+func TestQuietContextGoesAlongWithAPrompt(t *testing.T) {
+	first, second := core.RequestID("req_09175482-a733-409c-b94e-05f93de8e1a8"), core.RequestID("req_09175482-a733-409c-b94e-05f93de8e1a9")
+	reply := func(sequence uint64, id core.RequestID, body string) core.DigestItem {
+		item := core.DigestItem{DigestItemEvidence: core.DigestItemEvidence{Sequence: sequence}, RequestID: id, Source: core.DigestSourceResult, Kind: core.DigestKindResult}
+		item.Final.Response = &body
+		return item
+	}
+	for _, tc := range []struct {
+		name    string
+		driver  core.DriverName
+		items   []core.DigestItem
+		read    int
+		readErr error
+		want    []string
+		forbid  string
+		outcome core.DigestState
+	}{
+		{"Claude", core.DriverClaude, []core.DigestItem{reply(1, first, "one"), reply(2, second, "two")}, 2, nil, []string{"one", "two"}, "--receipt", core.DigestStateDelivered},
+		{"Codex", core.DriverCodex, []core.DigestItem{reply(1, first, "one")}, 1, nil, []string{"one"}, "--receipt", core.DigestStateDelivered},
+		{"only what fits", core.DriverClaude, []core.DigestItem{reply(1, first, "one"), reply(2, second, strings.Repeat("y", 9000))}, 1, nil, []string{"one"}, "yyyy", core.DigestStateDelivered},
+		{"oversized", core.DriverClaude, []core.DigestItem{reply(1, first, strings.Repeat("y", 12000))}, 1, nil, []string{flavor.Binary + " result " + string(first)}, "yyyy", core.DigestStateDelivered},
+		{"failed read", core.DriverClaude, []core.DigestItem{reply(1, first, "one")}, 1, errors.New("read"), nil, "one", core.DigestStateDefinitelyUnsent},
+		{"nothing waits", core.DriverClaude, nil, 0, nil, nil, checklistHeader, ""},
+		{"no prompt context", "pi", []core.DigestItem{reply(1, first, "one")}, 1, nil, nil, "one", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &checklistFixture{items: tc.items, readSize: tc.read, readErr: tc.readErr}
+			text := QuietContext(t.Context(), f, "member", tc.driver, "ordinary context", 5000)
+			if !strings.HasSuffix(text, "ordinary context") || strings.Contains(text, tc.forbid) || (tc.want == nil) != (text == "ordinary context") {
+				t.Fatalf("context = %q", text)
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(text, want) {
+					t.Errorf("context lost %q: %q", want, text)
+				}
+			}
+			if tc.outcome == "" {
+				if f.claim.ChecklistID != "" || len(f.settled) != 0 {
+					t.Fatalf("claimed %+v, settled %+v", f.claim, f.settled)
+				}
+				return
+			}
+			// Settled as shown, so no later turn repeats it and idle is not held back.
+			if !f.claim.Accompany || len(f.settled) != 1 || f.settled[0].Outcome != tc.outcome || f.settled[0].MessageStarted != (tc.outcome == core.DigestStateDelivered) {
+				t.Fatalf("claimed %+v, settled %+v", f.claim, f.settled)
 			}
 		})
 	}

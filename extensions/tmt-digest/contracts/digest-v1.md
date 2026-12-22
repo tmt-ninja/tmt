@@ -108,16 +108,16 @@ Each row contains:
 | `settingSource`              | `default` for inheritance, `member` for a current override.                                                                                        |
 | `settingValue`               | `default` for inheritance; otherwise `auto`, `off` or the current duration, normalized for display/action selection.                               |
 | `setByIdentityId`, `setAtMs` | Current override attribution as defined by Settings; both omitted for inheritance, setter ID omitted when unknown.                                 |
-| `heldCount`                  | Core held count, or null when unavailable; missing evidence is never zero.                                                                         |
+| `heldCount`                  | Core held count: messages still to be delivered, or null when unavailable; missing evidence is never zero.                                         |
 | `statsObservedAtMs`          | Core observation timestamp for the held snapshot, or null when unavailable.                                                                        |
-| `nextSendAtMs`               | Deadline of the oldest held message: the interval, or for `auto` its `maxWait`; null without a known deadline.                                     |
-| `timeToSendMs`               | Zero when the interval flushCount or the auto `maxCount` threshold is reached; otherwise `max(0, nextSendAtMs - observedAtMs)`. Null when unknown. |
+| `nextSendAtMs`               | The earlier of the oldest ordinary message's limit (the interval, or `maxWait` for `auto`) and the first low deadline; null without either.        |
+| `timeToSendMs`               | Zero when ordinary messages reach the interval flushCount or auto `maxCount`; otherwise `max(0, nextSendAtMs - observedAtMs)`. Null when unknown. |
 | `savings`                    | Null without usable history; otherwise the [savings projection](#savings). Unavailable estimates are never zero.                                   |
 | `labels`                     | Ordered ready-made labels defined below.                                                                                                           |
 
 `autoCaps` (`{maxWaitMs, maxCount}`, the caps in force) is an additive field on `auto` rows only.
 
-`dueCount` is the nullable number of held messages Core can currently offer. Answered messages, policy holds and ineligible priorities can leave this at zero even with a nonempty queue. Quiet replies alone give zero. They count when they can join a batch opened by another eligible item.
+`dueCount` is the nullable number of held messages Core can currently offer. Policy holds, an open claim and priorities that still wait can leave this at zero with a nonempty queue. Quiet replies without a deadline are in neither count.
 
 `delivery` adds `{state, reason, failingSinceMs, limitMs}`. The limit is `intervalMs` for interval mode, `autoCaps.maxWaitMs` for auto and null for off. Read the first matching condition below. An empty reason is `""`.
 

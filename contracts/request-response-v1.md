@@ -137,10 +137,15 @@ Core never infers it from the body. A quiet final completes the request exactly 
 any final, and a live blocking waiter still receives it at once. Only its originator
 notice differs: it is never a wake reason, and it is never dropped. The notice is held
 for the originator whether or not it runs a Digest, even where an ordinary reply would
-be delivered at once, and a held quiet result alone never makes that originator due:
-it joins the next checklist opened by another eligible item, whether at idle or at a
-turn boundary. This also applies to unconfirmed deliveries offered again. A quiet
-reply alone never starts or continues a turn. Use it only for a pure confirmation,
+be delivered at once. A held quiet result goes along with the originator's next turn,
+whatever started it: a checklist opened by another item, at idle or at a turn boundary, or
+a prompt typed by a person or another tool, where the prompt hook of Claude Code or Codex
+adds it as context, as far as [that provider keeps the text whole](#digest-delivery-windows).
+Agy and Pi hooks cannot add it to a typed prompt; there it waits for the next checklist.
+A quiet reply never starts or continues a turn by itself, with one exception: the answer to
+a low message keeps that message's `lowMaxWaitMs`, counted from the answer's arrival, and
+past it is delivered like a due low message. This also applies to unconfirmed deliveries
+offered again. Use it only for a pure confirmation,
 never for a result, question, refusal or problem. Retries keep the first submission's quietness (#6985).
 
 `result` accepts a full request ID or a unique prefix of its UUID, with or
@@ -1245,7 +1250,8 @@ never becomes a prompt. The next turn-boundary claim returns the
 unconfirmed items to the held pool and seals them again, in sequence order, in that Stop-hook
 checklist, keyed by the same request ids so the receipt reply stays idempotent. A request that no longer admits
 a first final (answered, withdrawn or expired) is not offered again, nor is a result or timeout notice
-its originator already acknowledged. Unacknowledged notices remain eligible under the
+its originator already acknowledged, nor an announcement its recipient acknowledged. An announcement
+still unread is offered again. Unacknowledged notices remain eligible under the
 quiet rule above. A
 typed checklist with no such item left is confirmed by the claim that skips it, so it is not looked at again.
 An idle opportunity never offers them again and nothing is typed twice.
@@ -1319,7 +1325,9 @@ through 60 minutes inclusive, in whole milliseconds. Freeze the resolved
 With an active policy, a low message held by Digest returns queued. It joins
 the recipient's next eligible delivery or turn. Otherwise the Digest tick
 offers delivery at the deadline (preparation time plus `lowMaxWaitMs`). Low
-alone cannot wake the recipient early while the policy is active. If the
+alone cannot wake the recipient early while the policy is active. Past the deadline an
+`auto` member is offered it even while busy; an `interval` member gets it at its next idle
+moment or turn end, whichever comes first. If the
 policy lapses, normal delivery resumes at the next opportunity. The deadline
 never bypasses approval, receiving or transport safeguards. Inbox pull remains
 available when automatic delivery is unavailable.

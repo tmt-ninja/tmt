@@ -97,16 +97,13 @@ func (s *requestSession) flushChecklist(ctx context.Context, in flushInput, now 
 		return doc, err
 	}
 	doc["state"] = "not_idle"
-	if stats[0].HeldCount == 0 {
-		return doc, nil
-	}
 	wakes, err := s.store.DigestHeldWakes(ctx, core.DigestDueQuery{IdentityID: in.IdentityID, NowMs: now})
 	if err != nil {
 		return nil, err
 	}
 	if !wakes {
 		// A pending orchestration wake can reach this preflight even
-		// when the only held references are quiet replies.
+		// when nothing is held but quiet replies.
 		doc["state"] = "nothing_due"
 		return doc, nil
 	}

@@ -556,6 +556,10 @@ func (f *managedPromptFixture) ReadDigestPromptHandoff(_ context.Context, query 
 		Total: 1, Items: []core.DigestItem{{Prompt: &f.handoffItem}}}}, nil
 }
 
+func (f *managedPromptFixture) ClaimableItems(context.Context, core.DigestClaimableQuery) (core.DigestChecklistPage, error) {
+	return core.DigestChecklistPage{}, nil
+}
+
 func (f *managedPromptFixture) ConfirmDigestPromptHandoff(_ context.Context, q core.DigestPromptHandoff) (bool, error) {
 	f.confirmedIdentity = q.IdentityID
 	f.confirmed = q.ChecklistID

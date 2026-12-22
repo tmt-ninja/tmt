@@ -147,12 +147,22 @@ func readChecklistPage(r records, q core.DigestChecklistQuery, page *core.Digest
 	if err != nil || user {
 		return err
 	}
-	count, err := digestInventory(r, q.IdentityID, q.ChecklistID, q.After, q.NowMs)
+	// The unclaimed list is what the held count counts. A checklist keeps
+	// every item it was sealed with.
+	rule := digestAll
+	if q.ChecklistID == nil {
+		priorities, err := digestTables(r, false)
+		if err != nil {
+			return err
+		}
+		rule = digestWaits(priorities)
+	}
+	count, err := digestInventory(r, q.IdentityID, q.ChecklistID, rule, q.After, q.NowMs)
 	if err != nil {
 		return err
 	}
 	page.Total = count.HeldCount
-	items, err := digestItems(r, digestScope+" ORDER BY i.sequence LIMIT ?5", q.IdentityID, q.ChecklistID, q.NowMs, q.After, q.Limit)
+	items, err := digestItems(r, digestScope+" AND "+rule+" ORDER BY i.sequence LIMIT ?5", q.IdentityID, q.ChecklistID, q.NowMs, q.After, q.Limit)
 	if err != nil {
 		return err
 	}
@@ -351,14 +361,14 @@ func readDigestHistory(r records, q core.DigestChecklistQuery) (core.DigestHisto
 		return page, err
 	}
 	for _, entry := range rows {
-		retained, err := digestInventory(r, q.IdentityID, &entry.ChecklistID, 0, q.NowMs)
+		retained, err := digestInventory(r, q.IdentityID, &entry.ChecklistID, digestAll, 0, q.NowMs)
 		if err != nil {
 			return page, err
 		}
 		entry.RetainedCount = retained.HeldCount
 		remaining := retained
 		if itemAfter > 0 {
-			remaining, err = digestInventory(r, q.IdentityID, &entry.ChecklistID, itemAfter, q.NowMs)
+			remaining, err = digestInventory(r, q.IdentityID, &entry.ChecklistID, digestAll, itemAfter, q.NowMs)
 			if err != nil {
 				return page, err
 			}

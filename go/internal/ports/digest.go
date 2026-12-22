@@ -6,11 +6,21 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/core"
 )
 
-// DigestPromptHandoffStore reads and confirms the exact checklist referenced by a prompt hook.
+// DigestPromptHandoffStore reads and confirms the exact checklist referenced by a prompt hook,
+// and claims the quiet replies that go along with any other prompt.
 type DigestPromptHandoffStore interface {
+	DigestClaimStore
 	ReadDigestPromptHandoff(context.Context, core.DigestChecklistQuery) (core.DigestPromptHandoffPage, error)
 	// ConfirmDigestPromptHandoff reports whether this call confirmed the checklist.
 	ConfirmDigestPromptHandoff(context.Context, core.DigestPromptHandoff) (bool, error)
+}
+
+// DigestClaimStore previews, seals, reads and settles one checklist.
+type DigestClaimStore interface {
+	ClaimableItems(context.Context, core.DigestClaimableQuery) (core.DigestChecklistPage, error)
+	Claim(context.Context, core.DigestClaim) (*core.DigestChecklist, error)
+	ReadChecklist(context.Context, core.DigestChecklistQuery) (core.DigestChecklistPage, error)
+	Settle(context.Context, core.DigestSettlement) (bool, error)
 }
 
 // DigestStore owns canonical checklist reads and transaction-scoped admission.
@@ -21,13 +31,9 @@ type DigestStore interface {
 	WritePolicy(context.Context, core.DigestPolicyWrite) (core.DigestPolicyView, error)
 	ReadStats(context.Context, core.DigestIdentityQuery) ([]core.DigestStats, error)
 	MarkDue(context.Context, core.DigestDueQuery) (core.DigestDue, error)
-	ReadChecklist(context.Context, core.DigestChecklistQuery) (core.DigestChecklistPage, error)
-	ClaimableItems(context.Context, core.DigestClaimableQuery) (core.DigestChecklistPage, error)
 	ReadHistory(context.Context, core.DigestChecklistQuery) (core.DigestHistoryPage, error)
 	// DigestIdleBinding reports saved eligibility and leaves host verification to the caller.
 	DigestIdleBinding(context.Context, core.IdentityID) (*core.DigestLaunchFence, error)
-	Claim(context.Context, core.DigestClaim) (*core.DigestChecklist, error)
-	Settle(context.Context, core.DigestSettlement) (bool, error)
 	SettleDigestWakeLine(context.Context, core.DigestSettlement) (bool, error)
 	// DigestHandoffMissed reports that the latest idle delivery never reached a prompt hook.
 	DigestHandoffMissed(context.Context, core.IdentityID) (bool, error)
