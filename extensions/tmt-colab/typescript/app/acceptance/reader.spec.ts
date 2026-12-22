@@ -17,7 +17,7 @@ import {
 } from '@tmt/colab-client';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
 import { openReaderLink, pairBrowser, startDoor } from './harness/browser.js';
@@ -1163,5 +1163,166 @@ test('a structured share link renders admitted blocks and follows owner edits', 
         }
       }
     }
+  });
+});
+
+test('a structured share link opens its images full size and offers its files', async () => {
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const created = colab(world, [
+      'page',
+      'create',
+      '--structured',
+      '--title',
+      'Header review',
+      '--no-open',
+    ]);
+    const pageId = String(created.pageId);
+    colab(world, ['block', 'insert', pageId, '--type', 'paragraph', '--text', 'Compare both.']);
+    colab(world, ['share', 'mode', pageId, 'link', '--yes']);
+    const link = colab(world, ['share', 'link', 'add', pageId, '--yes']);
+    const reader = await openReaderLink(world, door, String(link.readerPath), 'structured-images');
+    const body = reader.page.frameLocator('iframe');
+    await expect(body.getByText('Compare both.')).toBeVisible();
+
+    const attach = (file: string) =>
+      (
+        colab(world, ['attachment', 'attach', pageId, file]) as {
+          attachment: { attachmentId: string };
+        }
+      ).attachment.attachmentId;
+    const shots: string[] = [];
+    for (const width of [1440, 900]) {
+      await reader.page.setViewportSize({ width, height: 900 });
+      const png = path.join(world.root, `header-${width}.png`);
+      await reader.page.screenshot({ path: png, scale: 'css', animations: 'disabled' });
+      shots.push(attach(png));
+    }
+    const notes = path.join(world.root, 'notes.txt');
+    await writeFile(notes, 'Header notes\n');
+    const file = attach(notes);
+    const insert = (props: Record<string, unknown>) => ({
+      op: 'insert',
+      id: randomUUID(),
+      type: 'image',
+      props,
+    });
+    colab(
+      world,
+      ['block', 'batch', pageId, '--file', '-'],
+      JSON.stringify([
+        insert({
+          images: [
+            { src: `colab-attachment:${shots[0]}`, alt: 'Desktop header', caption: 'Desktop' },
+            { src: `colab-attachment:${shots[1]}`, alt: 'Tablet header', caption: 'Tablet' },
+          ],
+        }),
+        insert({
+          variant: 'file',
+          files: [{ name: 'notes.txt', size: '13 B', href: `colab-attachment:${file}` }],
+        }),
+      ]),
+    );
+
+    const first = body.getByRole('button', { name: 'Image 1: open viewer' });
+    await expect(first.locator('img')).toHaveJSProperty('naturalWidth', 1440);
+    await expect(
+      body.getByRole('button', { name: 'Image 2: open viewer' }).locator('img'),
+    ).toHaveJSProperty('naturalWidth', 900);
+
+    const captures = process.env.COLAB_READER_CAPTURE_DIR;
+    const owner = captures ? await pairBrowser(world, 'structured-images-owner') : undefined;
+    if (captures && owner) {
+      await mkdir(captures, { recursive: true });
+      await owner.page.goto(new URL(String(created.path), door.address).href);
+      await expect(
+        owner.page.getByRole('button', { name: 'Image 2: open viewer' }).locator('img'),
+      ).toHaveJSProperty('naturalWidth', 900);
+    }
+    for (const width of [1440, 390]) {
+      for (const theme of ['light', 'dark'] as const) {
+        for (const page of [reader.page, ...(owner ? [owner.page] : [])]) {
+          await page.setViewportSize({ width, height: 900 });
+          await page.emulateMedia({ colorScheme: theme });
+          await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
+        }
+        // The pinned page keeps the reading column and the paint of a page without images.
+        await expect(body.locator('body')).toHaveCSS(
+          'background-color',
+          rgb(tokens.browser.surface.paper[theme]),
+        );
+        await expect(body.getByText('Compare both.')).toHaveCSS(
+          'color',
+          rgb(tokens.browser.color.text[theme]),
+        );
+        const left = Math.max(16, (width - 1280) / 2);
+        await expect
+          .poll(async () => (await body.getByText('Compare both.').boundingBox())?.x)
+          .toBe(left);
+        const region = await body.getByRole('region', { name: 'Images' }).boundingBox();
+        expect(region?.x).toBe(left);
+        expect(region!.x + region!.width).toBeLessThanOrEqual(width - left);
+        if (captures && owner) {
+          const pages = [
+            ['reader', reader.page, body],
+            ['owner', owner.page, owner.page],
+          ] as const;
+          for (const [name, page, root] of pages) {
+            await page.screenshot({
+              path: path.join(captures, `images-${name}-${width}-${theme}.png`),
+            });
+            await root.getByRole('button', { name: 'Image 1: open viewer' }).click();
+            await expect(root.getByRole('dialog', { name: 'Desktop header' })).toBeVisible();
+            await page.screenshot({
+              path: path.join(captures, `viewer-${name}-${width}-${theme}.png`),
+            });
+            await page.keyboard.press('Escape');
+            await expect(root.getByRole('dialog')).toHaveCount(0);
+          }
+        }
+      }
+    }
+
+    await test.step('the viewer fits, shows real pixels, pans, moves on and gives focus back', async () => {
+      // The loop above ends on a phone.
+      await first.click();
+      const viewer = body.getByRole('dialog', { name: 'Desktop header' });
+      const image = viewer.getByAltText('Desktop header');
+      await expect(image).toBeInViewport({ ratio: 0.99 });
+      const box = async () => (await image.boundingBox())!;
+      await expect.poll(async () => (await box()).width).toBeLessThanOrEqual(390);
+      await viewer.getByRole('button', { name: 'Actual size' }).click();
+      await expect.poll(async () => (await box()).width).toBeCloseTo(1440, 0);
+      const before = await box();
+      await reader.page.mouse.move(260, 400);
+      await reader.page.mouse.down();
+      await reader.page.mouse.move(140, 400, { steps: 4 });
+      await reader.page.mouse.up();
+      await expect.poll(async () => (await box()).x - before.x).toBeCloseTo(-120, 0);
+      await viewer.getByRole('button', { name: 'Fit to window' }).click();
+      await expect.poll(async () => (await box()).width).toBeLessThanOrEqual(390);
+      await reader.page.keyboard.press('ArrowRight');
+      const second = body.getByRole('dialog', { name: 'Tablet header' });
+      await expect(second.getByAltText('Tablet header')).toHaveJSProperty('naturalWidth', 900);
+      await reader.page.keyboard.press('Escape');
+      await expect(body.getByRole('dialog')).toHaveCount(0);
+      await expect(first).toBeFocused();
+      await reader.page.keyboard.press('Enter');
+      await expect(body.getByRole('dialog')).toBeVisible();
+      await reader.page.keyboard.press('Escape');
+      await expect(body.getByRole('dialog')).toHaveCount(0);
+    });
+
+    await test.step('a file downloads only after the reader confirms it', async () => {
+      let downloads = 0;
+      reader.page.on('download', () => downloads++);
+      await body.getByRole('link', { name: 'Download notes.txt' }).click();
+      const bar = reader.page.getByRole('dialog', { name: 'Download attachment' });
+      await expect(bar).toContainText('notes.txt');
+      expect(downloads).toBe(0);
+      const saved = reader.page.waitForEvent('download');
+      await bar.getByRole('button', { name: 'Download' }).click();
+      expect(readFileSync((await (await saved).path())!, 'utf8')).toBe('Header notes\n');
+    });
   });
 });

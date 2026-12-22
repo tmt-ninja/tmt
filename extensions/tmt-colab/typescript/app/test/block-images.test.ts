@@ -3,7 +3,8 @@ import type { attachment } from '@tmt/colab-client';
 import type { AttachmentBinding, AttachmentReference } from '../src/attachment-service.js';
 import { AttachmentReadError } from '../src/attachments.js';
 import { BlockImageSession } from '../src/block-image-session.js';
-import { blockImages, drawnImage } from '../src/block-images.js';
+import { blockImages } from '../src/block-image-list.js';
+import { drawnImage } from '../src/block-images.js';
 import type { BlockRecord } from '../src/block-model.js';
 
 const block = (props: Record<string, unknown>): BlockRecord => ({

@@ -4,6 +4,9 @@
  * under them are left out; siblings come in `(pos, id)` order; adjacent list and to-do items form
  * one nested list. Everything authored is escaped; a mockup's markup is written as stored. */
 
+import { blockImages } from './block-image-list.js';
+import { IMAGE_REFERENCE } from './document-images.js';
+
 type Json = Record<string, unknown>;
 type Entry = [id: string, block: Json];
 
@@ -235,12 +238,28 @@ const DIAGRAM_NOTE = 'Open this page in Colab to see the diagram drawn.';
 type Surface = 'export' | 'reader';
 
 const readerPlaceholders: Readonly<Record<string, string>> = {
-  image: 'Image or file attachment',
   mockup: 'Mockup',
   question: 'Interactive question',
   'page-view': 'Page view',
   'work-bundle': 'Work bundle',
 };
+
+/** An image or file block in the shared reader (#6969): the design system's own part, which the
+ * frame resolves and opens full size as on an HTML page. As on the owner's page, only a
+ * `colab-attachment:` source is ever drawn; any other image is a failed tile, never fetched. */
+function readerImages(props: Json): string {
+  const { images, files, variant, layout, size } = blockImages({ props });
+  const items =
+    variant === 'file'
+      ? []
+      : images.map(({ reference, ...image }) =>
+          IMAGE_REFERENCE.test(reference)
+            ? { ...image, src: reference }
+            : { ...image, src: '', status: 'error' },
+        );
+  const cards = files.map(({ reference, ...file }) => ({ ...file, href: reference }));
+  return `<tmt-ui-image-block variant="${variant}" layout="${layout}" size="${size}" images="${escape(JSON.stringify(items))}" files="${escape(JSON.stringify(cards))}"></tmt-ui-image-block>\n`;
+}
 
 function render1(all: Json, id: string, block: Json, surface: Surface): string {
   if (
@@ -331,6 +350,7 @@ function render1(all: Json, id: string, block: Json, surface: Surface): string {
       return `${out}>${escape(str(obj(block.text).s) ?? '')}</code></pre>\n`;
     }
     case 'image': {
+      if (surface === 'reader') return readerImages(props);
       if (props.variant === 'file') {
         let out = '<ul>';
         for (const file of arr(props.files).map(obj)) {
@@ -455,7 +475,13 @@ export function renderBlocks(blocks: unknown, surface: Surface = 'export'): stri
   if (surface === 'reader') {
     // The frame reserves a marker lane. Size the reading column against the full viewport
     // so its left edge matches the title in the outer document.
+    // Everything authored is escaped, so only `readerImages` writes the tag. A page without one
+    // stays unpinned: a pinned page gets a fresh frame on every edit.
+    const pin = body.includes('<tmt-ui-image-block ')
+      ? '<meta name="tmt-ds" content="tmt-gui">\n'
+      : '';
     return (
+      pin +
       STARTER +
       '<style>body{box-sizing:border-box;width:min(1280px,calc(100vw - 32px));margin-inline:max(16px,calc((100vw - 1280px)/2)) 0}table{display:table;width:100%;table-layout:fixed}th,td{min-width:0;overflow-wrap:anywhere}</style>' +
       body

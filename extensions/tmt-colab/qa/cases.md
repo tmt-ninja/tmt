@@ -483,11 +483,16 @@ IDs are never reused. A removed case leaves a gap.
 - **Severity:** medium
 - **Steps:**
   1. On an HTML page, use the built-in design system's image block to show a desktop screenshot.
+     Make a block page with the same screenshot, a second image in that block and a file card.
   2. Open a Read link on a phone in a browser that has never paired with the machine.
   3. Open the screenshot, choose 1:1, pan to the far edge and close the viewer.
   4. On a computer, open the same link. Focus the image, press Enter and then Escape.
+  5. Repeat steps 2 to 4 with a Read link to the block page. With the viewer open and the image
+     fitted, press the right arrow. Then choose Download on the file card.
 - **Expected:** The whole screenshot fits when opened. Actual size shows the original pixels and
   the far edge is reachable. Closing returns focus to the image without leaving the shared page.
+  On the block page the right arrow shows the second image, and the file downloads only after the
+  confirmation bar's Download.
 
 ## Page store and backup
 
