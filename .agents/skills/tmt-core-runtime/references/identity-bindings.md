@@ -660,6 +660,8 @@ pane ([list detected panes](../../../../contracts/identity-status-v1.md#list-det
   or read/write notebook content. Metadata supplies the byte count: above the 8,000-byte soft
   target, the reminder asks the agent to archive and condense first; all reminders ask for
   current-state maintenance. The core line survives optional context trimming within 4 KiB.
+- `giveCompactReminders` claims [rule reminders](../../../../extensions/tmt-digest/contracts/digest-v1.md#after-compaction)
+  after every step that can discard the callback's context. Add no fallible step after the claim.
 - An unknown Claude `SessionEnd` reason is rejected without mutation; its known
   logout/prompt-input-exit/other reasons end the session, not the process. Codex
   maps SessionEnd regardless of reason to the same provider-session boundary.

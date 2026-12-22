@@ -84,7 +84,9 @@ type application struct {
 	requests  ports.RequestService
 	store     ports.Store
 	// hookStarted replaces a provider callback's budget start in tests.
-	hookStarted        time.Time
+	hookStarted time.Time
+	// reminderStep runs before each compact-reminder step in tests.
+	reminderStep       func(string)
 	caller             callerSelector
 	live               liveTalkHost
 	tmux               func() (tmux.Client, error)

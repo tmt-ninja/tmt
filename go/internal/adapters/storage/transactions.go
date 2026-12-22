@@ -96,6 +96,21 @@ func (e *HookWriteFailure) Diagnostic() (phase, class string, code int, spent bo
 	return e.phase, hookWriteClass(code, e.cause), code, code == sqlite3.SQLITE_BUSY && e.allowanceSpent
 }
 
+// HookFailureClass names a hook's storage failure without its text or paths.
+func HookFailureClass(err error) string {
+	var raw *sqlite.Error
+	var refused *core.RequestFailure
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return "deadline"
+	case errors.As(err, &refused):
+		return "refused"
+	case errors.As(err, &raw):
+		return hookWriteClass(raw.Code(), err)
+	}
+	return hookWriteClass(0, err)
+}
+
 func hookWriteClass(code int, cause error) string {
 	var path *os.PathError
 	var link *os.LinkError

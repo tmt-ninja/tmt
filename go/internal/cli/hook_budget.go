@@ -86,6 +86,7 @@ type hookBudgetState struct {
 	failed       bool
 	workspace    *core.ServerEvidence
 	writeFailure string
+	compact      *compactStart
 }
 
 func noteHookWriteFailure(ctx context.Context, err error) {

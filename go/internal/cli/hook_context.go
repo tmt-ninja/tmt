@@ -11,12 +11,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/api"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/digest"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/claude"
-	"github.com/tmt-ninja/tmt/go/internal/adapters/drivers/codex"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/exthooks"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
@@ -929,7 +927,7 @@ func verifiedContextText(ctx context.Context, root home.Root, snapshot core.Call
 	for {
 		text := document.human()
 		if len(text) <= callerContextLimit {
-			return text + compactReminders(ctx, root, snapshot.Binding, compacted, min(callerContextLimit, hookContextLimit)-len(text)), nil
+			return text, nil
 		}
 		shorter, ok := shortenCallerContext(document)
 		if !ok {
@@ -937,45 +935,6 @@ func verifiedContextText(ctx context.Context, root home.Root, snapshot core.Call
 		}
 		document = shorter
 	}
-}
-
-// Only an admitted compact start can consult transcript evidence or open
-// the reminder store. Unsupported coverage is static in rules show.
-func compactReminders(ctx context.Context, root home.Root, b core.Binding, compacted bool, remaining int) string {
-	state, ok := ctx.Value(hookBudgetKey{}).(*hookBudgetState)
-	if !compacted || !ok || b.Session.ProviderSessionID == nil || !commitWindowOpen(ctx, time.Now()) {
-		return ""
-	}
-	var boundary func(context.Context, home.Root, string, string) uint64
-	switch state.provider {
-	case core.DriverClaude:
-		boundary = claude.CompactBoundary
-	case core.DriverCodex:
-		boundary = codex.CompactBoundary
-	default:
-		return ""
-	}
-	work, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
-	defer cancel()
-	var start struct {
-		Path string `json:"transcript_path"`
-	}
-	var event string
-	if json.Unmarshal(state.payload, &start) == nil && start.Path != "" {
-		if end := boundary(work, root, *b.Session.ProviderSessionID, start.Path); end != 0 {
-			event = "boundary:" + strconv.FormatUint(end, 10)
-		}
-	}
-	store, err := storage.OpenExistingCapture(work, root, 0)
-	if err != nil || store == nil {
-		return ""
-	}
-	defer store.Close()
-	extra, err := store.DigestCompaction(work, b, state.provider, event, remaining, hookNowMs())
-	if err != nil {
-		return ""
-	}
-	return extra
 }
 
 // openRequestLine keeps an unanswered request visible on every prompt. One the
@@ -1089,6 +1048,7 @@ func hookStartContextTextWithSession(ctx context.Context, root home.Root, bindin
 		}
 		return snapshot, true
 	}
+	start := noteCompactStart(ctx, binding, compacted)
 	before, ok := read()
 	if !ok {
 		return "", false
@@ -1103,6 +1063,7 @@ func hookStartContextTextWithSession(ctx context.Context, root home.Root, bindin
 	if !ok || after.Binding.ID != before.Binding.ID || !reflect.DeepEqual(after.Binding.Session, before.Binding.Session) {
 		return "", false
 	}
+	start.binding, start.text = before.Binding, text
 	return text, true
 }
 

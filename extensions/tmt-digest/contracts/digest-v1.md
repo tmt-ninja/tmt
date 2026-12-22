@@ -949,8 +949,24 @@ An enforced discipline rule with trigger mode `compact` takes a prompt and
 no check, count, cron expression or zone. A verified Claude or Codex
 `SessionStart` with source `compact` appends complete reminders after notes
 in room and rule ID order. They use only the remaining context bytes and
-never wake a seat. Storage failure leaves the normal context intact.
-A later startup cannot reuse a previous compact transition.
+never wake a seat. A later startup cannot reuse a previous compact transition.
+
+Reminders are the hook's last step. Reading the transcript, opening the store
+and recording the outcome share 50 ms, including any wait for another writer.
+If a step fails or runs out of time, or the callback has already lost its
+context or budget, the normal hook result stays as it is and nothing is
+recorded. The next compact start of the session then gives the reminder once,
+also when the store could not be opened. Once `injected` is recorded, no later
+step discards the context. Only a hook process that dies between that record
+and its output can lose a reminder.
+
+An omission after an admitted compact start leaves one private
+`compact-reminder-<id>.log` in the TMT data directory and prints nothing into
+the session. Its line names the `step` (`budget`, `context`, `transcript`,
+`open` or `claim`), the `reason`, the driver and the identity ID, never a path
+or prompt. `deadline` means that time ran out and `no_boundary` that the start
+could not be told apart from an earlier one. Later omissions remove these logs
+after 14 days. Writing the log is best effort.
 
 Core records `injected` or `no_space` once per rule revision, seat, driver,
 provider session and compaction boundary. After verification, the driver

@@ -140,11 +140,7 @@ func (app application) startHookFlusher(ctx context.Context, root home.Root, que
 		return
 	}
 	defer dir.Close()
-	process.PruneDetachedLogs(dir, ".", func(name string) bool {
-		id, prefix := strings.CutPrefix(name, "hook-flush-")
-		id, suffix := strings.CutSuffix(id, ".log")
-		return prefix && suffix && noticeLogID(id)
-	})
+	pruneHookLogs(dir, "hook-flush-")
 	id := talkUUID()
 	log, openErr := dir.OpenFile(hookFlushLog(id), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if openErr != nil {
@@ -158,6 +154,14 @@ func (app application) startHookFlusher(ctx context.Context, root home.Root, que
 	if err := spawnHookFlusher(ctx, executable, id, log); err != nil {
 		writeHookFlusherStartFailure(log, "spawn", err)
 	}
+}
+
+func pruneHookLogs(dir *os.Root, kind string) {
+	process.PruneDetachedLogs(dir, ".", func(name string) bool {
+		id, prefix := strings.CutPrefix(name, kind)
+		id, suffix := strings.CutSuffix(id, ".log")
+		return prefix && suffix && noticeLogID(id)
+	})
 }
 
 // Native hook_queue/worker.rs writes the error kind, never a path or an

@@ -103,7 +103,9 @@ deletion. Create a new ID to reuse the name.
 
 For a reminder after compaction, use enforce mode, a discipline trigger with
 mode `compact`, no check and an output prompt. Claude and Codex receive it
-after notes when space permits. It never wakes the agent.
+after notes when space permits. It never wakes the agent. If one is missing,
+read `compact-reminder-*.log` in the TMT data directory for the reason. The
+next compact start gives a reminder that was not recorded.
 Never put credentials or private content in a rule or change reason.
 
 Use `tmt digest rules try report --team core --seat NAME --json` to simulate
