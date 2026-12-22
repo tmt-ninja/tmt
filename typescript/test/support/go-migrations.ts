@@ -137,6 +137,7 @@ export const AFTER_SCHEMA_8 = [
   { version: 108, name: 'adopt Digest priorities, rule revisions and rule events' },
   { version: 109, name: 'store message priority and low maximum wait on orchestration jobs' },
   { version: 110, name: 'index request turns by their start' },
+  { version: 111, name: "store the user's evaluator commands and default evaluator" },
 ];
 
 export const EXPECTED_GO_SCHEMA_VERSION = 8 + AFTER_SCHEMA_8.length;

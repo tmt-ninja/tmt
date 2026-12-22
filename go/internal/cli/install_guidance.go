@@ -14,6 +14,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
 	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/invoke"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 )
 
@@ -32,6 +33,7 @@ func registerInstallGuidanceGrammar() {
 type guidanceInstallReport struct {
 	install.GuidanceReport
 	PiExtension *install.PiExtensionReport `json:"piExtension,omitempty"`
+	evaluators  []string
 }
 
 func (r guidanceInstallReport) JSON() any {
@@ -74,6 +76,9 @@ func (r guidanceInstallReport) Human(w io.Writer) error {
 		if err := clistyle.WriteHint(w, outputTerminal(w), r.PickerHint); err != nil {
 			return err
 		}
+	}
+	if err := writeEvaluatorLines(w, outputTerminal(w), r.evaluators); err != nil {
+		return err
 	}
 	if r.PiExtension == nil {
 		return nil
@@ -168,6 +173,9 @@ func (app application) runInstallGuidance(ctx context.Context, root home.Root, i
 			return bindingFailure("ERROR", err.Error(), 1)
 		}
 		result.PiExtension = &extension
+	}
+	if !explicit && !inv.json {
+		result.evaluators = detectedEvaluatorLines(invoke.Getenv("PATH"))
 	}
 	return result
 }

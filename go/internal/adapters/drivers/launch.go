@@ -27,17 +27,18 @@ const (
 
 // Native driver metadata follows tmt-core driver/descriptor.rs::ALL.
 var nativeDrivers = [...]struct {
-	name  string
-	hooks HookClass
+	name      string
+	hooks     HookClass
+	evaluator EvaluatorSupport
 }{
-	{"claude", InstalledHooks},
-	{"codex", InstalledHooks},
-	{"gemini", NoHooks},
-	{"agy", InstalledHooks},
-	{"pi", PerLaunchHooks},
-	{"opencode", NoHooks},
-	{"muse", NoHooks},
-	{"cursor-agent", NoHooks},
+	{"claude", InstalledHooks, BuiltInEvaluator},
+	{"codex", InstalledHooks, BuiltInEvaluator},
+	{"gemini", NoHooks, NoEvaluator},
+	{"agy", InstalledHooks, BuiltInEvaluator},
+	{"pi", PerLaunchHooks, NoEvaluator},
+	{"opencode", NoHooks, NoEvaluator},
+	{"muse", NoHooks, NoEvaluator},
+	{"cursor-agent", NoHooks, NoEvaluator},
 }
 
 // NativeExecutables lists the names reserved independently of launch support.

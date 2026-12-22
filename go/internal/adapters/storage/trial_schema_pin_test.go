@@ -10,7 +10,7 @@ import (
 // separately from Go additions. NUL separates names, filenames and SQL.
 func TestTrialSchemaPinsMatchNativeSources(t *testing.T) {
 	const want = "bda3d1b48e3ee252a500165911b6a5f4e2d5fcaa5ca16374cb70c171bd85e9c9"
-	if SchemaVersion != 110 || hookQueueVersion != 3 {
+	if SchemaVersion != 111 || hookQueueVersion != 3 {
 		t.Fatalf("incompatible schema: migrations %d, hook queue %d", SchemaVersion, hookQueueVersion)
 	}
 	digest := sha256.New()
@@ -73,6 +73,14 @@ func TestTrialSchemaPinsMatchNativeSources(t *testing.T) {
 			got := fmt.Sprintf("%x", sha256.Sum256([]byte(migrationNames[109]+"\x00110.sql\x00"+string(data)+"\x00")))
 			if got != want110 {
 				t.Fatalf("migration 110 differs: %s", got)
+			}
+			continue
+		}
+		if file.Name() == "111.sql" {
+			const want111 = "61a9754455659f57c7f1498f74603d77a01c4ea69c7e82e2ea78da2e4918cc30"
+			got := fmt.Sprintf("%x", sha256.Sum256([]byte(migrationNames[110]+"\x00111.sql\x00"+string(data)+"\x00")))
+			if got != want111 {
+				t.Fatalf("migration 111 differs: %s", got)
 			}
 			continue
 		}

@@ -39,7 +39,8 @@ flocks, current screens, job-control pause and resume, terminals kept for relaun
 caller recognition, foreground argv/process selection, allowance reads and typed refusals.
 Descriptors expose `driverSupport` as `full` (hooks/runtime) or `basic` (detection/skills).
 Detection never starts agents; launches add no plugin arguments or persistent provider settings.
-Rules: [agent drivers](#agent-drivers).
+Rules: [agent drivers](#agent-drivers). Each driver also states whether it has an evaluator
+([contract](../../../../contracts/evaluators-v1.md#built-in-evaluators)).
 
 ### Capture-only replies
 

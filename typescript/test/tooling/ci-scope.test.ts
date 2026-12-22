@@ -2284,6 +2284,8 @@ describe('component map', () => {
         'a fixture file name, not the repository README',
       'go/internal/adapters/profile/providers.go':
         'names the instruction file inside a Codex profile; never reads repository prose',
+      'go/internal/adapters/drivers/codex/evaluate_proof_test.go':
+        'writes an instruction file into a private Codex home; never reads repository prose',
       'site/src/chapters/dev-extension.mdx': 'the handbook site links to the contract on GitHub',
       'typescript/scripts/bundled-license-clarification.mjs':
         'names the README.md of the npm package fastdom@1.0.12 as its licence source; never reads repository prose',
