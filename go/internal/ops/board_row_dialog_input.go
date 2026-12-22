@@ -111,11 +111,11 @@ func (a *boardApp) rowDialogEvent(event tui.Event) {
 			} else {
 				k.Code.Kind = tui.KeyDown
 			}
-		case tui.KeyLeft, tui.KeyRight, tui.KeyDown, tui.KeyUp, tui.KeyHome, tui.KeyEnd:
+		case tui.KeyLeft, tui.KeyRight, tui.KeyDown, tui.KeyUp, tui.KeyHome, tui.KeyEnd, tui.KeyCopy, tui.KeySelectAll:
 		default:
 			return
 		}
-		if k.Modifiers.Contains(tui.KeyModShift) {
+		if k.Modifiers.Contains(tui.KeyModShift) || k.Code.Kind == tui.KeySelectAll {
 			d.selecting = true
 		}
 		for range steps {

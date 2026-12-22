@@ -119,8 +119,8 @@ remove operate on the generated file and Ops bindings on the running server.
 
 A member's terminal on the board keeps the lines that scroll off its top,
 counted from when the board attached; the earlier screen comes with it, its
-history does not. With the terminal focused, the wheel moves through them when
-the program does not take the wheel itself, and Shift+Page Up, Shift+Page Down,
+history does not. The wheel moves through them when the program does not take
+the mouse itself, and with the terminal focused Shift+Page Up, Shift+Page Down,
 Shift+Home and Shift+End move by a page, to the oldest line and back to the
 live screen. A full-screen program keeps those keys and the wheel. While
 scrolled back, the top-right corner shows how many lines back you are; new
@@ -129,6 +129,40 @@ output keeps your place, and typing or a paste returns to the live screen first.
 `[terminal] scrollback` in `ops.toml` sets how many lines a terminal keeps:
 10000 by default, 0 for none, at most 100000. It applies to terminals opened
 after the change and shows read-only in Settings.
+
+`tmt run` and `tmt attach` in your own terminal show the member on the normal
+screen, so your terminal or tmux scrolls back through what it printed since you
+attached. Your earlier shell lines stay above it.
+
+## Selecting, copying and pasting
+
+In a member's terminal and in the Talk composer, drag to select, double-click
+for the word and triple-click for the line. The release copies. A program that
+takes the mouse gets these itself; hold Alt, or Shift where your terminal passes
+it on, to select on the board instead. A selection never stops the output, and
+its highlight goes away when you type or when its text changes.
+
+| Key | In a text field | In a member's terminal |
+| --- | --- | --- |
+| Ctrl-C | copies the selection; without one, quits the board | copies the selection and clears it; without one, interrupts the program |
+| Cmd+C | copies the selection | copies the selection |
+| Ctrl-X, Cmd+X | cuts the selection | Ctrl-X goes to the program; Cmd+X copies |
+| Ctrl-V, Cmd+V | pastes | Ctrl-V goes to the program; Cmd+V pastes |
+| Ctrl-A | goes to the line start | goes to the program |
+| Cmd+A | selects all | selects the visible screen |
+
+Cmd works where your terminal sends it to the board. Outside tmux that needs the
+kitty keyboard protocol, which the board turns on by itself. Many terminals take
+Cmd+C and Cmd+V for themselves first; their own paste reaches the board as text.
+Inside tmux a Cmd chord reaches the board only if your terminal sends one: tmux
+does not ask it for that protocol, so most terminals send nothing. No tmux
+setting changes this. Use Ctrl there, and drag, triple-click or Shift+Home and
+Shift+End instead of Cmd+A. A board that itself runs on the built-in host also
+gets no Cmd chords.
+
+A paste key that reaches the board reads the clipboard with `pbpaste`,
+`wl-paste`, `xclip` or `xsel`, and in tmux without one of them, the newest tmux
+buffer.
 
 ## tmux wheel
 

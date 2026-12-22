@@ -345,7 +345,7 @@ func TestAgentsHostPresetsStayAnchored(t *testing.T) {
 		if row.ID == "pick:host-right" {
 			clickAt(a, row.Visible)
 			drawScene(a)
-			if o.editing == nil || o.prompt.frame.Areas.Outer.Y != a.driverChipArea.Bottom() || o.editing.text != "swap right" {
+			if o.editing == nil || o.prompt.frame.Areas.Outer.Y != a.driverChipArea.Bottom() || o.editing.input.String() != "swap right" {
 				t.Fatal("preset did not preview in place")
 			}
 			if len(o.host.buttons) != 4 || o.host.buttons[1] == nil {

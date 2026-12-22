@@ -146,11 +146,11 @@ func (o *settingsOverlay) preview() {
 		o.previewBinding()
 		if o.notice == nil || o.notice.mark != clistyle.MarkFailed {
 			event := strings.TrimPrefix(o.editing.name, "bind.")
-			o.draft, _ = o.config.PreviewBinding(*o.host.destination, event, &o.editing.text)
+			o.draft, _ = o.config.PreviewBinding(*o.host.destination, event, ptr(o.editing.input.String()))
 		}
 		return
 	}
-	draft, err := o.config.PreviewSetting(o.editScope(o.editing.name), o.editing.name, o.editing.text)
+	draft, err := o.config.PreviewSetting(o.editScope(o.editing.name), o.editing.name, o.editing.input.String())
 	if err != nil {
 		o.notice = settingsError(err.Message)
 		return
@@ -160,7 +160,7 @@ func (o *settingsOverlay) preview() {
 
 // save writes the open edit; false leaves the edit open with the reason.
 func (o *settingsOverlay) save() bool {
-	name, text := o.editing.name, o.editing.text
+	name, text := o.editing.name, o.editing.input.String()
 	if o.host != nil {
 		event := strings.TrimPrefix(name, "bind.")
 		destination := o.host.destinationNotice(o.config, event)
@@ -237,15 +237,7 @@ func (o *settingsOverlay) reset() bool {
 
 // beginEdit opens the edit prompt on name with text.
 func (o *settingsOverlay) beginEdit(name, text string) {
-	o.editing = &settingsEdit{name: name, text: text, cursor: len(text)}
-}
-
-func (edit *settingsEdit) editor() tui.Editor {
-	editor := tui.NewEditor(edit.text)
-	if edit.cursor < len(edit.text) {
-		editor.Place(65535, 0, clistyle.DisplayWidth(edit.text[:edit.cursor]), false)
-	}
-	return editor
+	o.editing = &settingsEdit{name: name, input: tui.NewEditor(text)}
 }
 
 // paste only edits the focused, single-line value. Saving still requires Enter.
@@ -254,23 +246,16 @@ func (o *settingsOverlay) paste(text string) {
 	if edit == nil || hasControl(text, "") || o.host != nil && (o.bindingScope || o.bindingReadonly() || o.host.footerFocus != 0) {
 		return
 	}
-	editor := edit.editor()
-	if !editor.Insert(text, inputLimit) {
+	if !edit.input.Insert(text, inputLimit) {
 		o.notice = settingsError("Paste exceeds " + strconv.Itoa(inputLimit) + " bytes. Draft unchanged.")
 		return
 	}
-	edit.text, edit.cursor = editor.String(), editor.Cursor()
 	o.preview()
 }
 
 // editKey applies one key to the open edit's text.
 func (o *settingsOverlay) editKey(key tui.KeyEvent) bool {
-	editor := o.editing.editor()
-	if !editor.Key(key, 65535, 1<<30) {
-		return false
-	}
-	o.editing.text, o.editing.cursor = editor.String(), editor.Cursor()
-	return true
+	return o.editing.input.Key(key, 65535, 1<<30)
 }
 
 // key is Overlay::key.
@@ -367,8 +352,8 @@ func (o *settingsOverlay) key(key tui.KeyEvent) settingsInput {
 		switch {
 		case key.Code.Kind == tui.KeyEsc:
 			// Esc closes the edit and keeps changed text for that key.
-			if o.editStart != nil && *o.editStart != edit.text {
-				o.kept[edit.name] = [2]string{edit.text, *o.editStart}
+			if o.editStart != nil && *o.editStart != edit.input.String() {
+				o.kept[edit.name] = [2]string{edit.input.String(), *o.editStart}
 			} else {
 				delete(o.kept, edit.name)
 			}
@@ -381,7 +366,7 @@ func (o *settingsOverlay) key(key tui.KeyEvent) settingsInput {
 			}
 			return preview
 		case key.Code == tui.CharKey('u') && key.Modifiers.Contains(tui.KeyModControl):
-			edit.text, edit.cursor = "", 0
+			edit.input.Clear()
 		case o.editKey(key):
 		default:
 			return none
@@ -401,7 +386,7 @@ func (o *settingsOverlay) key(key tui.KeyEvent) settingsInput {
 		if o.host != nil {
 			o.editBinding()
 			if o.editing != nil {
-				text := o.editing.text
+				text := o.editing.input.String()
 				o.editStart, o.editKept = &text, false
 				o.preview()
 				return preview

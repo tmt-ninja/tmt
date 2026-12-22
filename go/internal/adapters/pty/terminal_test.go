@@ -226,12 +226,12 @@ func TestAttachAuthenticatesAndDetachesOnTheSameConnection(t *testing.T) {
 	if err != nil || !strings.Contains(view, "verified-frame") || !strings.Contains(view, "attach-detached") {
 		t.Fatalf("attach process = %v, output = %q", err, view)
 	}
-	if !strings.Contains(view, "\x1b[?2004l\x1b[?1004l") || !strings.Contains(view, "\x1b[?25h\x1b[?1049lattach-detached") {
-		t.Fatalf("attach did not reset modes and leave the alternate screen before returning: %q", view)
+	if !strings.Contains(view, "\x1b[?2004l\x1b[?1004l") || !strings.Contains(view, "\x1b[9999;1H\r\nattach-detached") {
+		t.Fatalf("attach did not reset modes and leave the cursor on a fresh line before returning: %q", view)
 	}
-	if notice, alternate := strings.Index(view, "local-clamp"), strings.Index(view, "\x1b[?1049h"); notice < 0 ||
-		alternate < notice || strings.Contains(view, "\x1b[8;") {
-		t.Fatalf("notice did not precede alternate screen or peer resized the outer terminal: %q", view)
+	if notice, enter := strings.Index(view, "local-clamp"), strings.Index(view, string(enterScreen(24))); notice < 0 ||
+		enter < notice || strings.Contains(view, "\x1b[8;19;73t") {
+		t.Fatalf("notice did not precede the attached screen or peer resized the outer terminal: %q", view)
 	}
 }
 
@@ -265,9 +265,8 @@ func TestAttachReportsChangedLocalClamps(t *testing.T) {
 }
 
 func TestAttachScreenRestoresNativeModesAfterPartialEnter(t *testing.T) {
-	const enter = "\x1b[?1049h"
-	const inputModes = "\x1b[?2004l\x1b[?1004l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1006l\x1b[?1015l\x1b[?1l\x1b>"
-	const displayModes = "\x1b[0m\x1b[0m\x1b[?25h\x1b[?1049l"
+	const enter = "\x1b[r\x1b[3;1H\n\n\n\x1b[H"
+	const displayModes = "\x1b[?1049l\x1b[0m\x1b[r\x1b[?6l\x1b[?7h\x1b[?25h\x1b[9999;1H\r\n"
 	writeFailure := errors.New("fixture mode reset failed")
 	for _, partial := range []bool{false, true} {
 		var writes []string
@@ -282,7 +281,7 @@ func TestAttachScreenRestoresNativeModesAfterPartialEnter(t *testing.T) {
 			return len(data), nil
 		})
 		relayed := false
-		_, err := withAttachScreen(output, func() (AttachEnd, error) {
+		_, err := withAttachScreen(output, 3, func() (AttachEnd, error) {
 			relayed = true
 			return AttachEnd{Kind: AttachDetached}, nil
 		})
@@ -290,7 +289,7 @@ func TestAttachScreenRestoresNativeModesAfterPartialEnter(t *testing.T) {
 			(partial && (!errors.Is(err, io.ErrShortWrite) || !errors.Is(err, writeFailure))) {
 			t.Fatalf("partial=%t: relayed=%t error=%v", partial, relayed, err)
 		}
-		if len(writes) != 3 || writes[0] != enter || writes[1] != inputModes || writes[2] != displayModes {
+		if len(writes) != 3 || writes[0] != enter || writes[1] != resetInputModes || writes[2] != displayModes {
 			t.Fatalf("partial=%t: unexpected restore sequence: %q", partial, writes)
 		}
 	}
@@ -392,16 +391,21 @@ func TestAttachFixtureHelper(t *testing.T) {
 	_, _ = io.WriteString(os.Stdout, "attach-detached\n")
 }
 
-func TestAttachFiltersOnlyAlternateScreenModes(t *testing.T) {
-	for _, cut := range []int{0, 1, 2, 3, 9, 12} {
-		text := []byte("x\x1b[?1049;25hy\x1b[31mz")
+func TestAttachPassesScreenSwitchesAndKeepsTheOuterHistory(t *testing.T) {
+	for cut := range 24 {
+		text := []byte("x\x1b[?1049;25hy\x1b[31mz\x1b[3J!\x1b[2J")
 		var modes screenSwitches
-		first, firstRemoved := modes.filter(text[:cut])
-		next, nextRemoved := modes.filter(text[cut:])
-		got := string(append(append(first, next...), modes.held...))
-		if got != "x\x1b[?25hy\x1b[31mz" || !(firstRemoved || nextRemoved) {
-			t.Fatalf("cut %d: %q, %v, %v", cut, got, firstRemoved, nextRemoved)
+		got := string(append(modes.filter(text[:cut]), modes.filter(text[cut:])...))
+		if got != "x\x1b[?1049;25hy\x1b[31mz!\x1b[2J" || !modes.alternate || modes.left || modes.reset {
+			t.Fatalf("cut %d: %q, %+v", cut, got, modes)
 		}
+		if modes.filter([]byte("\x1b[?1049l")); modes.alternate || !modes.left {
+			t.Fatalf("cut %d: leaving was not seen: %+v", cut, modes)
+		}
+	}
+	var modes screenSwitches
+	if got := string(modes.filter([]byte("a\x1bcb"))); strings.Contains(got, "\x1bc") || !modes.reset {
+		t.Fatalf("a full reset reached the outer terminal: %q, %+v", got, modes)
 	}
 	var screen attachScreen
 	err := screen.frame(ptyprotocol.ServerMessage{Tag: ptyprotocol.ServerSnapshotData}, io.Discard, nil)

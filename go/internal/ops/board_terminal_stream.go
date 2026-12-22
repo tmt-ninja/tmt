@@ -4,9 +4,11 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"sync"
 
 	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
 	"github.com/tmt-ninja/tmt/go/internal/tui"
+	"github.com/tmt-ninja/tmt/go/internal/vt100"
 )
 
 // Only Core can resolve a member's current binding. Never derive the
@@ -67,19 +69,32 @@ func (a *boardApp) memberStreamJob() (LaneJob, bool) {
 }
 
 // TerminalLink belongs to one stream epoch. The board queues writes in
-// input order. The run package owns the socket and returns immutable frames.
+// input order and moves the view; the run package owns the socket and feeds
+// the screen. The board only ever gets immutable frames of it.
 type TerminalLink struct {
 	Socket    string
 	epoch     uint64
 	writes    chan ptyprotocol.ClientMessage
 	retrySize bool
+	history   int
+
+	mu     sync.Mutex
+	screen *tui.TerminalScreen
+	serial uint64
 }
 
 func (b *BoardSession) SyncTerminal() *TerminalLink {
 	t := &b.app.terminal
 	if t.connect == nil {
 		t.connect = func(epoch uint64, address streamAddress) terminalStream {
-			return &TerminalLink{Socket: address.socket, epoch: epoch, writes: make(chan ptyprotocol.ClientMessage, 256)}
+			history := defaultTerminalScrollback
+			if b.config != nil {
+				// Settings shows a bad value; the terminal still opens.
+				if lines, _, err := b.config.TerminalScrollback(); err == nil {
+					history = lines
+				}
+			}
+			return &TerminalLink{Socket: address.socket, epoch: epoch, history: history, writes: make(chan ptyprotocol.ClientMessage, 256)}
 		}
 	}
 	if t.open != nil {
@@ -122,20 +137,73 @@ func (l *TerminalLink) Resize(size ptyprotocol.Size) {
 	}
 }
 
-func (l *TerminalLink) Update(frame *tui.TerminalFrame, message ptyprotocol.ServerMessage) BoardEvent {
-	var event streamEvent
-	switch {
-	case frame != nil:
-		event = streamEvent{kind: "screen", screen: &programScreen{TerminalFrame: *frame}}
-	case message.Tag == ptyprotocol.ServerExited:
-		event = streamEvent{kind: "exited", exit: message.Exit}
-	case message.Tag == ptyprotocol.ServerRefused:
-		event = streamEvent{kind: "refused", refusal: message.Refusal}
-	case message.Tag == ptyprotocol.ServerEvicted:
-		event = streamEvent{kind: "evicted", eviction: message.Eviction}
-	default:
-		event = streamEvent{kind: "lost", lost: "Terminal disconnected"}
+// Snapshot starts the screen; lines that scroll off later are kept.
+func (l *TerminalLink) Snapshot(size ptyprotocol.Size, data []byte) {
+	screen := tui.TerminalScreenFromSnapshot(size.Cols, size.Rows, data)
+	screen.KeepHistory(l.history)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.screen = screen
+}
+
+func (l *TerminalLink) Output(data []byte) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.screen.Feed(data)
+}
+
+func (l *TerminalLink) Resized(size ptyprotocol.Size) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.screen.Resize(size.Cols, size.Rows)
+}
+
+// frame numbers each copy, so a late one never replaces a newer one.
+func (l *TerminalLink) frame() *programScreen {
+	l.serial++
+	return &programScreen{TerminalFrame: l.screen.Frame(), serial: l.serial}
+}
+
+func (l *TerminalLink) Scroll(lines int) *programScreen {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.screen == nil {
+		return nil
 	}
+	l.screen.Scroll(lines)
+	return l.frame()
+}
+
+func (l *TerminalLink) Line(number int) ([]vt100.Cell, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.screen == nil {
+		return nil, false
+	}
+	return l.screen.Line(number)
+}
+
+// Show is the screen as it is now.
+func (l *TerminalLink) Show() BoardEvent {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.event(streamEvent{kind: "screen", screen: l.frame()})
+}
+
+// Ended is why the stream is over.
+func (l *TerminalLink) Ended(message ptyprotocol.ServerMessage) BoardEvent {
+	switch message.Tag {
+	case ptyprotocol.ServerExited:
+		return l.event(streamEvent{kind: "exited", exit: message.Exit})
+	case ptyprotocol.ServerRefused:
+		return l.event(streamEvent{kind: "refused", refusal: message.Refusal})
+	case ptyprotocol.ServerEvicted:
+		return l.event(streamEvent{kind: "evicted", eviction: message.Eviction})
+	}
+	return l.event(streamEvent{kind: "lost", lost: "Terminal disconnected"})
+}
+
+func (l *TerminalLink) event(event streamEvent) BoardEvent {
 	return BoardEvent{apply: func(a *boardApp) { a.terminal.apply(l.epoch, event) }}
 }
 

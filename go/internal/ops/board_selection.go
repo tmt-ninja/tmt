@@ -3,7 +3,6 @@ package ops
 import (
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/tui"
@@ -170,37 +169,9 @@ func clickRange(row string, width uint16, column, count int) (int, int, bool) {
 		return 0, 0, false
 	}
 	cells := (*layout.Lines)[0].Cells
-	index := -1
-	for at, cell := range cells {
-		if column >= cell.Column && column < cell.Column+cell.Width {
-			index = at
-			break
-		}
-	}
-	if index < 0 {
+	first, last, ok := tui.WordCells(cells, column, count)
+	if !ok {
 		return 0, 0, false
-	}
-	if count == 3 {
-		last := cells[len(cells)-1]
-		return cells[0].Column, last.Column + last.Width, true
-	}
-	blank := func(cell tui.EditorCell) bool { return strings.TrimSpace(cell.Text) == "" }
-	word := func(cell tui.EditorCell) bool {
-		for _, r := range cell.Text {
-			return r == '_' || unicode.IsLetter(r) || unicode.IsNumber(r)
-		}
-		return false
-	}
-	if blank(cells[index]) {
-		return 0, 0, false
-	}
-	kind := word(cells[index])
-	first, last := index, index
-	for first > 0 && word(cells[first-1]) == kind && !blank(cells[first-1]) {
-		first--
-	}
-	for last+1 < len(cells) && word(cells[last+1]) == kind && !blank(cells[last+1]) {
-		last++
 	}
 	return cells[first].Column, cells[last].Column + cells[last].Width, true
 }
@@ -397,6 +368,11 @@ func (a *boardApp) selectionKey(key tui.KeyEvent) bool {
 		return true
 	}
 	passage, ok := a.selectionPassage(selection)
+	if ok && key.Edit != nil && key.Code.Kind == tui.KeyCopy {
+		key.Edit.Taken, key.Edit.Copied = true, passage
+		state.selection = nil
+		return true
+	}
 	if !ok || key.Modifiers != 0 {
 		return false
 	}

@@ -499,7 +499,10 @@ See [member references and source](board-notebooks.md#inert-text-and-independent
   Shift extends selection. Alt-Backspace/Ctrl-W and Alt-D/Delete remove words;
   Ctrl-U/Cmd-Backspace and Ctrl-K delete to the visual line edge. Any deletion
   removes an active selection first. Ctrl-Home/End reach the text edges.
-  Read-only response selection retains Ctrl-A select-all. Authored Alt bindings
+  `tui.EditChord` is the one owner of C, X, V with Ctrl or Cmd and of Cmd-A: the
+  board routes it like any key, the `Editor` with the keys answers, and the board
+  does the clipboard work. Do not handle these chords in a surface. `editChord`
+  runs before Ctrl-C quits. Read-only response selection retains Ctrl-A select-all. Authored Alt bindings
   match their modifier exactly; unbound Alt letters reach the editor.
 - The selected member's header paints tabs and the refresh spinner above one
   metadata row. The provider chip and model share the jump action; the state

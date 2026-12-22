@@ -10,7 +10,6 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/ops"
 	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
 	"github.com/tmt-ninja/tmt/go/internal/sys"
-	"github.com/tmt-ninja/tmt/go/internal/tui"
 )
 
 // One reader and one writer per open terminal. Detaching closes only our
@@ -51,7 +50,7 @@ func (w *terminalWorker) sync(link *ops.TerminalLink) {
 			}
 		}
 		if err := serveTerminal(ctx, link, deliver); err != nil {
-			deliver(link.Update(nil, ptyprotocol.ServerMessage{}))
+			deliver(link.Ended(ptyprotocol.ServerMessage{}))
 		}
 	}()
 }
@@ -102,9 +101,8 @@ func serveTerminal(ctx context.Context, link *ops.TerminalLink, deliver func(ops
 	}()
 	decoder := ptyprotocol.NewDecoder()
 	chunk := make([]byte, ptyprotocol.MaxOutput)
-	var screen *tui.TerminalScreen
 	var snapshot []byte
-	var welcomed, collecting bool
+	var welcomed, collecting, shown bool
 	for {
 		n, err := conn.Read(chunk)
 		if err != nil {
@@ -159,35 +157,33 @@ func serveTerminal(ctx context.Context, link *ops.TerminalLink, deliver func(ops
 				if !collecting {
 					return errors.New("missing terminal snapshot start")
 				}
-				screen = tui.TerminalScreenFromSnapshot(msg.Size.Cols, msg.Size.Rows, snapshot)
-				snapshot, collecting, dirty = nil, false, true
+				link.Snapshot(msg.Size, snapshot)
+				snapshot, collecting, dirty, shown = nil, false, true, true
 				if err := conn.SetReadDeadline(time.Time{}); err != nil {
 					return err
 				}
 			case ptyprotocol.ServerOutput:
-				if screen != nil && !collecting {
-					screen.Feed(msg.Data)
+				if shown && !collecting {
+					link.Output(msg.Data)
 					dirty = true
 				}
 			case ptyprotocol.ServerResized:
-				if screen != nil && !collecting {
-					screen.Resize(msg.Size.Cols, msg.Size.Rows)
+				if shown && !collecting {
+					link.Resized(msg.Size)
 					dirty = true
 				}
 			case ptyprotocol.ServerEvicted, ptyprotocol.ServerRefused, ptyprotocol.ServerExited:
 				if dirty {
-					frame := screen.Frame()
-					deliver(link.Update(&frame, msg))
+					deliver(link.Show())
 				}
-				deliver(link.Update(nil, msg))
+				deliver(link.Ended(msg))
 				return nil
 			default:
 				return errors.New("unexpected terminal message")
 			}
 		}
 		if dirty {
-			frame := screen.Frame()
-			if !deliver(link.Update(&frame, ptyprotocol.ServerMessage{})) {
+			if !deliver(link.Show()) {
 				return nil
 			}
 		}

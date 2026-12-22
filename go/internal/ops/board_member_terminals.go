@@ -64,6 +64,12 @@ type terminalMember struct {
 	listedMS, unavailableMS *uint64
 }
 
+// terminalSurface is where a frame painted a terminal's screen.
+type terminalSurface struct {
+	id   string
+	area tui.Rect
+}
+
 type memberTerminals struct {
 	members map[string]*terminalMember
 	// typing: keys go to this terminal in the right panel until the back key.
@@ -72,9 +78,8 @@ type memberTerminals struct {
 		id   string
 		area tui.Rect
 	}
-	// surface is the panel screen this frame painted; selection a drag over one.
-	surface   *panelSurface
-	selection *panelSelection
+	// surface is the panel screen this frame painted.
+	surface *terminalSurface
 	// queued is what the person asked for, in order; out: a job is with the lane.
 	queued []terminalTask
 	out    bool
@@ -370,9 +375,9 @@ func (a *boardApp) renderTerminalPanel(buffer *tui.Buffer, area tui.Rect) {
 	if screen != nil {
 		live := view.condition.kind == conditionLive
 		paintProgramCells(buffer, screenArea, screen, !live, look)
-		surface := snapshotSurface(buffer, row.id, screenArea)
-		a.terminals.surface = &surface
-		a.paintPanelSelection(buffer, surface)
+		a.terminals.surface = &terminalSurface{id: row.id, area: screenArea}
+		a.terminal.paintSelection(buffer, screenArea, screen, look.selection())
+		paintScrolledMark(buffer, screenArea, screen.Scrolled, look)
 		if typing && live {
 			caret := programCaret(screenArea, screen)
 			a.terminal.caret = caret

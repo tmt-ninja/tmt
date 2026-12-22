@@ -4,9 +4,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/tui"
-	"github.com/tmt-ninja/tmt/go/internal/vt100"
 )
 
 // The board's pointer (board/app.rs mouse): presses land on what the last
@@ -14,37 +12,6 @@ import (
 
 // doubleClickMS is app.rs DOUBLE_CLICK.
 const doubleClickMS = 400
-
-// panelSurface is the panel terminal's screen as painted: its rows'
-// symbols, trailing blanks cut (conversation/source.rs snapshot).
-type panelSurface struct {
-	id   string
-	area tui.Rect
-	text string
-}
-
-// panelSelection is a drag over a painted panelSurface (the conversation
-// source cell selection): the selected bytes of the surface's text.
-type panelSelection struct {
-	surface  panelSurface
-	text     tui.Editor
-	dragging bool
-}
-
-// snapshotSurface reads the painted cells of area as text.
-func snapshotSurface(buffer *tui.Buffer, id string, area tui.Rect) panelSurface {
-	rows := make([]string, 0, area.Height)
-	for y := area.Y; y < area.Bottom(); y++ {
-		var line strings.Builder
-		for x := area.X; x < area.Right(); {
-			symbol := buffer.At(x, y).Symbol
-			line.WriteString(symbol)
-			x += uint16(max(clistyle.DisplayWidth(symbol), 1))
-		}
-		rows = append(rows, strings.TrimRight(line.String(), " "))
-	}
-	return panelSurface{id: id, area: area, text: strings.Join(rows, "\n")}
-}
 
 func left(event tui.MouseEvent, kind tui.MouseEventKind) bool {
 	return event.Kind == kind && event.Button == tui.MouseLeft
@@ -334,7 +301,7 @@ func (a *boardApp) mouse(event tui.MouseEvent) {
 	if a.frameMouse(event) {
 		return
 	}
-	if a.overlayMouse(event) {
+	if a.overlayMouse(event) || a.composerDrag(event) {
 		return
 	}
 	a.selectionOutsidePress(event)
@@ -352,6 +319,9 @@ func (a *boardApp) mouse(event tui.MouseEvent) {
 		return
 	}
 	if a.cronMouse(event) || a.digestMouse(event) {
+		return
+	}
+	if a.panelMouse(event) {
 		return
 	}
 	if event.Kind == tui.MouseScrollUp || event.Kind == tui.MouseScrollDown {
@@ -374,9 +344,6 @@ func (a *boardApp) mouse(event tui.MouseEvent) {
 				}
 			}
 		}
-		return
-	}
-	if a.panelMouse(event) {
 		return
 	}
 	if !a.modalOpen() && a.selectionMenuMouse(event) {
@@ -521,8 +488,8 @@ func (a *boardApp) frameMouse(event tui.MouseEvent) bool {
 	if !a.isFramed() {
 		return false
 	}
-	at := tui.Position{X: event.Column, Y: event.Row}
 	if left(event, tui.MouseDown) {
+		at := tui.Position{X: event.Column, Y: event.Row}
 		for _, hit := range a.terminal.hits {
 			if hit.area.Contains(at) {
 				a.frameAct(hit.hit)
@@ -534,26 +501,10 @@ func (a *boardApp) frameMouse(event tui.MouseEvent) bool {
 		a.terminal.setMenu(nil)
 		return true
 	}
-	area := a.terminal.area
-	if _, dialog := a.frameDialog(); area == nil || !area.Contains(at) || dialog {
+	if _, dialog := a.frameDialog(); dialog || a.terminal.area == nil {
 		return true
 	}
-	cell := [2]uint16{event.Column - area.X, event.Row - area.Y}
-	if a.terminal.modes().Mouse != vt100.MouseOff {
-		// The program takes the pointer; its bytes join with the stream reader.
-		return true
-	}
-	switch {
-	case left(event, tui.MouseDown):
-		a.terminal.selection = &[2][2]uint16{cell, cell}
-	case left(event, tui.MouseDrag), left(event, tui.MouseUp):
-		if a.terminal.selection != nil {
-			a.terminal.selection[1] = cell
-		}
-		if text, ok := a.terminal.selectedText(); ok && event.Kind == tui.MouseUp {
-			a.copyJob(text, copySelection)
-		}
-	}
+	a.terminalPointer(event, *a.terminal.area, true, time.Now())
 	return true
 }
 
@@ -799,7 +750,13 @@ func (a *boardApp) composerPress(event tui.MouseEvent) bool {
 	}
 	if area := a.inputViewport; area != nil && area.Contains(at) {
 		skip := input.text.Layout(area.Width).Reveal(0, area.Height)
-		input.text.Place(area.Width, skip+int(at.Y-area.Y), int(at.X-area.X), false)
+		row, column := skip+int(at.Y-area.Y), int(at.X-area.X)
+		if event.Modifiers.Contains(tui.KeyModShift) {
+			input.text.Place(area.Width, row, column, true)
+		} else {
+			input.text.SelectAt(area.Width, row, column, input.clicks.press(at, time.Now()))
+		}
+		input.dragging = true
 	}
 	return true
 }
@@ -808,94 +765,25 @@ func (a *boardApp) outsideInput(event tui.MouseEvent) bool {
 	return left(event, tui.MouseDown) && a.inputBand != nil && !a.inputBand.Contains(tui.Position{X: event.Column, Y: event.Row})
 }
 
-// panelMouse: a press on the selected terminal's screen types into it and
-// starts a cell selection; a drag extends it; the release copies it.
+// panelMouse: a press on the selected terminal's screen in the right panel
+// types into it. A program gets the pointer only while it has the keys.
 func (a *boardApp) panelMouse(event tui.MouseEvent) bool {
-	at := tui.Position{X: event.Column, Y: event.Row}
 	surface := a.terminals.surface
-	place := func(selection *panelSelection, selecting bool) {
-		area := selection.surface.area
-		column := min(max(event.Column, area.X), area.Right()) - area.X
-		row := min(max(event.Row, area.Y), area.Bottom()-1) - area.Y
-		selection.text.Place(area.Width, int(row), int(column), selecting)
+	_, row := a.selectedTerminal()
+	if surface == nil || a.modalOpen() || row == nil || row.ended || row.id != surface.id {
+		return false
 	}
-	// A selection lives only while its painted surface does, under its terminal.
-	fresh := func(selection *panelSelection) bool {
-		_, row := a.selectedTerminal()
-		return surface != nil && *surface == selection.surface && row != nil && row.id == surface.id
+	inside := surface.area.Contains(tui.Position{X: event.Column, Y: event.Row})
+	held := a.terminal.pressed || a.terminal.selection != nil && a.terminal.selection.dragging
+	if !inside && !held {
+		return false
 	}
-	switch {
-	case left(event, tui.MouseDown):
-		_, row := a.selectedTerminal()
-		if row == nil || row.ended || surface == nil || surface.id != row.id || !surface.area.Contains(at) {
-			a.terminals.selection = nil
-			return false
-		}
+	typing := a.typingSelectedTerminal()
+	if left(event, tui.MouseDown) && !typing {
 		a.terminalType()
-		selection := &panelSelection{surface: *surface, text: tui.NewEditor(surface.text), dragging: true}
-		place(selection, false)
-		a.terminals.selection = selection
-		return true
-	case left(event, tui.MouseDrag), left(event, tui.MouseUp):
-		selection := a.terminals.selection
-		if selection == nil {
-			return false
-		}
-		if !fresh(selection) {
-			a.terminals.selection = nil
-			return true
-		}
-		if !selection.dragging {
-			return true
-		}
-		place(selection, true)
-		if event.Kind == tui.MouseUp {
-			selection.dragging = false
-			if picked := selection.text.Selection(); picked.Start < picked.End {
-				a.copyJob(selection.text.String()[picked.Start:picked.End], copySelection)
-			}
-		}
-		return true
 	}
-	return false
-}
-
-// paintPanelSelection highlights the selected cells over the surface just
-// painted, only while every selected cell still shows the selected text.
-func (a *boardApp) paintPanelSelection(buffer *tui.Buffer, surface panelSurface) {
-	selection := a.terminals.selection
-	if selection == nil || selection.surface != surface {
-		return
-	}
-	picked := selection.text.Selection()
-	if picked.Start >= picked.End {
-		return
-	}
-	area := surface.area
-	layout := selection.text.Layout(area.Width)
-	type cell struct{ x, y, width uint16 }
-	var highlights []cell
-	for row, line := range *layout.Lines {
-		if row >= int(area.Height) {
-			break
-		}
-		for _, each := range line.Cells {
-			if each.Source.Start >= picked.End || each.Source.End <= picked.Start {
-				continue
-			}
-			x, y := area.X+uint16(each.Column), area.Y+uint16(row)
-			if x >= area.Right() || buffer.At(x, y).Symbol != each.Text {
-				return
-			}
-			highlights = append(highlights, cell{x, y, uint16(each.Width)})
-		}
-	}
-	style := a.look.selection()
-	for _, each := range highlights {
-		for x := each.x; x < min(each.x+each.width, area.Right()); x++ {
-			buffer.At(x, each.y).SetStyle(style)
-		}
-	}
+	a.terminalPointer(event, surface.area, typing, time.Now())
+	return true
 }
 
 // Only decorate live hit targets. Hover never changes the keyboard's action.

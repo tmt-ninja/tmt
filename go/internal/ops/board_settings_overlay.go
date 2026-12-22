@@ -26,8 +26,8 @@ type settingsPick struct {
 
 // settingsEdit is a value being edited: its key and text with the caret.
 type settingsEdit struct {
-	name, text string
-	cursor     int // byte offset
+	name  string
+	input tui.Editor
 }
 
 // settingsNotice is the overlay's held result line.
@@ -640,8 +640,7 @@ func (a *boardApp) renderSettings(buffer *tui.Buffer, body tui.Rect) {
 		return
 	}
 	if edit := o.editing; edit != nil {
-		editor := edit.editor()
-		paintSearchField(buffer, o.ui.frame.Query, edit.text, &editor, edit.name, a.look, nil)
+		paintSearchField(buffer, o.ui.frame.Query, edit.input.String(), &edit.input, edit.name, a.look, nil)
 	}
 	for _, hit := range o.ui.frame.Hits {
 		if hit.RowID == nil || len(hit.ID) == 0 {

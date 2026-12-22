@@ -1,7 +1,6 @@
 package ops
 
 import (
-	"strings"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/ptyprotocol"
@@ -54,8 +53,8 @@ type located struct {
 // programScreen is the last screen a program drew, as a stream delivers it.
 type programScreen struct {
 	tui.TerminalFrame
-	// scrolled is how many lines the view is scrolled back.
-	scrolled int
+	// serial orders the screens of one stream.
+	serial uint64
 }
 
 type streamCondition int
@@ -148,6 +147,11 @@ type terminalStream interface {
 	Input(bytes []byte)
 	InputAt(attempt uint32, bytes []byte) bool
 	Resize(size ptyprotocol.Size)
+	// Scroll moves the view by lines, back when positive, and is the
+	// screen to show at once, nil before the first one.
+	Scroll(lines int) *programScreen
+	// Line is a kept line or one on the live screen, by its number.
+	Line(number int) ([]vt100.Cell, bool)
 }
 
 type openStream struct {
@@ -179,7 +183,10 @@ type terminalTab struct {
 	}
 	area      *tui.Rect
 	caret     *caretAt
-	selection *[2][2]uint16
+	selection *terminalSelection
+	clicks    clickCounter
+	// pressed: the program got a press and is owed its release.
+	pressed   bool
 	dismissed *frameDialog
 	menu      *frameMenu
 	cursor    int
@@ -323,29 +330,8 @@ func (t *terminalTab) sync(identity *string, address *streamAddress) bool {
 		t.open = &openStream{identity: *identity, address: *address, epoch: t.epoch, attempt: 1,
 			view: terminalView{condition: condition{kind: conditionConnecting, attempt: 1}}, stream: t.connect(t.epoch, *address)}
 	}
-	t.selection = nil
+	t.selection, t.pressed = nil, false
 	return true
-}
-
-func (t *terminalTab) selectedRange() (start, end [2]uint16, ok bool) {
-	if t.selection == nil || t.selection[0] == t.selection[1] {
-		return start, end, false
-	}
-	anchor, head := t.selection[0], t.selection[1]
-	if anchor[1] < head[1] || anchor[1] == head[1] && anchor[0] <= head[0] {
-		return anchor, head, true
-	}
-	return head, anchor, true
-}
-
-func (t *terminalTab) cellSelected(column, row uint16) bool {
-	start, end, ok := t.selectedRange()
-	if !ok {
-		return false
-	}
-	after := row > start[1] || row == start[1] && column >= start[0]
-	before := row < end[1] || row == end[1] && column <= end[0]
-	return after && before
 }
 
 func (t *terminalTab) setNotice(identity string, notice *inputNotice) bool {
@@ -402,7 +388,7 @@ func (t *terminalTab) apply(epoch uint64, event streamEvent) bool {
 		open.attempt = event.attempt
 		open.view.condition = condition{kind: conditionConnecting, attempt: event.attempt}
 	case "screen":
-		open.view.screen = event.screen
+		t.showScreen(event.screen)
 		open.view.condition = condition{kind: conditionLive}
 		if t.notice != nil && t.notice.identity == identity && t.notice.notice == noticeWaiting {
 			t.notice.notice = noticeNotSent
@@ -449,38 +435,4 @@ func (t *terminalTab) fitWindow() {
 		t.open.window = &size
 		t.open.stream.Resize(size)
 	}
-}
-
-// selectedText is the selection of the last screen, trailing blanks cut.
-func (t *terminalTab) selectedText() (string, bool) {
-	start, end, ok := t.selectedRange()
-	if !ok || t.open == nil || t.open.view.screen == nil {
-		return "", false
-	}
-	screen := t.open.view.screen
-	var rows []string
-	for row := start[1]; row <= min(end[1], screen.Rows-1) && screen.Rows > 0; row++ {
-		first, last := uint16(0), screen.Cols-1
-		if row == start[1] {
-			first = start[0]
-		}
-		if row == end[1] {
-			last = end[0]
-		}
-		var text strings.Builder
-		for column := first; column <= min(last, screen.Cols-1); column++ {
-			cell, ok := screen.Cell(column, row)
-			switch {
-			case !ok:
-			case cell.Continuation:
-			case cell.Text == "":
-				text.WriteByte(' ')
-			default:
-				text.WriteString(cell.Text)
-			}
-		}
-		rows = append(rows, strings.TrimRight(text.String(), " \t"))
-	}
-	text := strings.Join(rows, "\n")
-	return text, strings.TrimSpace(text) != ""
 }

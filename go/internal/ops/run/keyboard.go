@@ -16,22 +16,18 @@ func keyboardInput(raw string) (tui.Event, bool) {
 	if !ok || !strings.HasSuffix(params, "u") {
 		return tui.Event{}, false
 	}
-	code, mods, hasMods := strings.Cut(strings.TrimSuffix(params, "u"), ";")
+	// code[:shifted[:base]][;modifiers[:event][;text]]: only the code and
+	// the modifiers choose the key.
+	fields := strings.Split(strings.TrimSuffix(params, "u"), ";")
+	code, _, _ := strings.Cut(fields[0], ":")
 	n, err := strconv.ParseUint(code, 10, 32)
 	if err != nil || n > utf8.MaxRune || !utf8.ValidRune(rune(n)) {
 		return tui.Event{}, false
 	}
-	var flags tui.KeyModifiers
-	if hasMods {
-		m, err := strconv.ParseUint(mods, 10, 9)
-		if err != nil || m < 1 || m > 256 {
+	flags, kind := tui.KeyModNone, tui.KeyPress
+	if len(fields) > 1 {
+		if flags, kind, ok = tui.CSIModifiers(fields[1]); !ok {
 			return tui.Event{}, false
-		}
-		// CSI-u orders Alt before Control. The board's bitset does not.
-		for bit, flag := range [...]tui.KeyModifiers{tui.KeyModShift, tui.KeyModAlt, tui.KeyModControl, tui.KeyModSuper, tui.KeyModHyper, tui.KeyModMeta} {
-			if (m-1)&(1<<bit) != 0 {
-				flags |= flag
-			}
 		}
 	}
 	var key tui.KeyCode
@@ -50,7 +46,7 @@ func keyboardInput(raw string) (tui.Event, bool) {
 		}
 		key = tui.CharKey(rune(n))
 	}
-	return tui.KeyInputEvent(key, flags), true
+	return tui.Event{Kind: tui.EventKey, Key: tui.KeyEvent{Code: key, Modifiers: flags, Kind: kind}}, true
 }
 
 // A tmux client can request modifyOtherKeys without changing server options.

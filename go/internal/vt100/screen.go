@@ -1,5 +1,6 @@
 // Package vt100 ports the screen model used by tmt's pinned Rust vt100 crate.
-// It retains the visible grids and does not keep terminal scrollback.
+// It retains the visible grids, and the lines that scroll off the top of the
+// normal one only when its owner asks for them.
 package vt100
 
 import (
@@ -76,6 +77,7 @@ type Screen struct {
 	normal, alternate grid
 	attrs, savedAttrs Attributes
 	modes             Modes
+	history           history
 }
 
 type position struct{ row, col int }
@@ -91,6 +93,8 @@ type grid struct {
 	pos, saved          position
 	top, bottom         int
 	origin, savedOrigin bool
+	// history takes the lines that leave the top; nil drops them.
+	history *history
 }
 
 func newGrid(rows, cols int) grid {
@@ -109,6 +113,7 @@ func (s *Screen) grid() *grid {
 	if s.modes.AlternateScreen {
 		return &s.alternate
 	}
+	s.normal.history = &s.history
 	return &s.normal
 }
 
@@ -314,7 +319,9 @@ func (s *Screen) escape(intermediate []byte, b byte) {
 		s.modes.ApplicationKeypad = false
 	case 'c':
 		rows, cols := s.Size()
+		kept := s.history
 		*s = newScreen(int(rows), int(cols))
+		s.history = history{limit: kept.limit, end: kept.end}
 	case 'M':
 		s.grid().reverseIndex()
 	}
