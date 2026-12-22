@@ -1326,6 +1326,10 @@ const LazyStructuredPage = lazy(() =>
     default: LiveStructuredPage,
   })),
 );
+// In the same file as the page it lies on.
+const LazyBlockLocks = lazy(() =>
+  import('./structured-page-live.js').then(({ BlockLockLayer }) => ({ default: BlockLockLayer })),
+);
 function Design() {
   return (
     <EmbeddedPageContext.Provider value={EmbeddedPage}>
@@ -2722,7 +2726,16 @@ function OpenPage({
     state,
     contentRevision,
     admitted: !discussionPending && !liveError && !archived,
+    drawsBlocks: true,
   });
+  // The layer outlives the last lock: it tells who waited, and marks what changed.
+  const blockLocksSeen = useRef<string>(undefined);
+  if (editLockLayer.blockLocks.length) blockLocksSeen.current = snapshot.id;
+  const changedLocked = useRef(new Set<string>());
+  const lockedBlocks = useMemo(
+    () => new Set(editLockLayer.blockLocks.flatMap((lock) => lock.blocks)),
+    [editLockLayer.blockLocks],
+  );
   const shownRelease = useContext(ShownReleaseContext);
   const designSystems = useMemo(
     () => pageDesignSystems(transport, shownRelease),
@@ -4466,6 +4479,8 @@ function OpenPage({
                       onSettle={setBlockSettler}
                       blocks={view.blocks}
                       todoNumbers={view.todoNumbers}
+                      lockedBlocks={lockedBlocks}
+                      onLockedChange={(block) => changedLocked.current.add(block)}
                       seq={view.seq}
                       sections={sectionsById}
                       annotations={blockAnchors}
@@ -4546,6 +4561,16 @@ function OpenPage({
                           true,
                         );
                       }}
+                    />
+                  </Suspense>
+                )}
+                {drawnBlocks && blockLocksSeen.current === snapshot.id && (
+                  <Suspense fallback={null}>
+                    <LazyBlockLocks
+                      key={snapshot.id}
+                      stage={structuredStage}
+                      locks={editLockLayer.blockLocks}
+                      changed={changedLocked.current}
                     />
                   </Suspense>
                 )}

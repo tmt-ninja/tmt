@@ -10,7 +10,9 @@ import {
 import { validateSelector, type DiscussionScope, type QuoteSelector } from './thread-records.js';
 import type { OwnState } from './fold-protocol.js';
 export const EDIT_LOCK_HOLDERS_PER_WRITER = 1000;
-export type EditLockTarget = { whole: true } | QuoteSelector;
+/** One batch changes at most this many blocks, so one lock names at most as many (#8722). */
+export const EDIT_LOCK_BLOCKS = 256;
+export type EditLockTarget = { whole: true } | { blocks: string[] } | QuoteSelector;
 export type LockPresence = 'active' | 'offline' | 'ended' | 'unknown';
 export interface EditLockRecord extends DiscussionScope {
   version: 1;
@@ -28,6 +30,12 @@ export function editLockTarget(value: unknown): asserts value is EditLockTarget 
   if (Object.hasOwn(value, 'whole')) {
     exactKeys(value, ['whole']);
     requireValue(value.whole === true);
+  } else if (Object.hasOwn(value, 'blocks')) {
+    exactKeys(value, ['blocks']);
+    const { blocks } = value as { blocks: unknown };
+    requireValue(Array.isArray(blocks) && blocks.length > 0 && blocks.length <= EDIT_LOCK_BLOCKS);
+    for (const id of blocks as unknown[]) generatedId(id as string);
+    requireValue(new Set(blocks as unknown[]).size === (blocks as unknown[]).length);
   } else validateSelector(value);
 }
 /** One current value per identity/writer. Names and identity IDs are publisher assertions. */

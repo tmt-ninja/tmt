@@ -211,6 +211,10 @@ export interface StructuredPageProps {
   onKeepDraft?(id: string): void;
   onDiscardDraft?(id: string): void;
   todoNumbers?: Readonly<Record<string, string>>;
+  /** Blocks an agent has locked: the lock layer marks their updates (#8722). */
+  lockedBlocks?: ReadonlySet<string>;
+  /** Someone else changed a locked block, or a block inside it. */
+  onLockedChange?(block: string): void;
   /** Counted sections by heading block ID (#6619): a mark before each heading and its count. */
   sections?: ReadonlyMap<string, SectionSummary>;
   /** `whole` when no text in the block was selected: the block itself is annotated. */
@@ -450,11 +454,16 @@ export function StructuredPage(props: StructuredPageProps) {
   const root = useRef<HTMLDivElement>(null);
   // Compare each incoming projection with what this tab already drew, including its
   // optimistic writes. A local acknowledgement must not look like another edit.
-  const previous = useRef({ records: props.admittedBlocks, tree: props.tree });
+  const previous = useRef({
+    records: props.admittedBlocks,
+    tree: props.tree,
+    locked: props.lockedBlocks,
+  });
   useEffect(() => {
     const before = previous.current;
     const records = props.admittedBlocks;
-    previous.current = { records, tree: props.tree };
+    const locked = props.lockedBlocks;
+    previous.current = { records, tree: props.tree, locked };
     if (!records || !before.records || records === before.records || !root.current) return;
     const changed = new Set<string>();
     for (const next of records) {
@@ -477,10 +486,20 @@ export function StructuredPage(props: StructuredPageProps) {
     }
     if (!changed.size) return;
     for (const block of root.current.querySelectorAll<HTMLElement>('[data-block-id]')) {
-      if (!changed.has(block.dataset.blockId!)) continue;
-      markRecentUpdate(block);
+      const id = block.dataset.blockId!;
+      // A change and its release can arrive together, so the lock just before counts too.
+      if (!changed.has(id)) continue;
+      let holder: HTMLElement | null | undefined = block;
+      while (holder) {
+        const { blockId } = holder.dataset;
+        if (locked?.has(blockId!) || before.locked?.has(blockId!)) break;
+        holder = holder.parentElement?.closest<HTMLElement>('[data-block-id]');
+      }
+      if (holder) props.onLockedChange?.(holder.dataset.blockId!);
+      else markRecentUpdate(block);
     }
-  }, [props.admittedBlocks, props.tree]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.admittedBlocks, props.tree, props.lockedBlocks]);
   // The page's topics, by their H2s (#7243).
   const topics = props.tree
     .children(PAGE_PARENT)

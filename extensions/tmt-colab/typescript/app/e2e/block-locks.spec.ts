@@ -1,0 +1,331 @@
+import { readFileSync } from 'node:fs';
+import { expect, test, type Page } from '@playwright/test';
+
+// Agents' locks on blocks (#8722): what a person sees, and that nothing on the page moves for it.
+const fixture = '/test/ask-page-browser.tsx';
+const { record } = JSON.parse(
+  readFileSync(new URL('../../../contracts/vectors/edit-lock-v1.json', import.meta.url), 'utf8'),
+);
+const run = (page: Page, method: string, argument?: unknown) =>
+  page.evaluate(
+    async ({ fixture, method, argument }) => (await import(fixture))[method](argument),
+    { fixture, method, argument },
+  );
+const lock = (
+  blocks: string[],
+  { agent = 1, name = 'gui-claude', revision = '1', released = false } = {},
+) => ({
+  ...record,
+  revision,
+  released,
+  lockId: `40000000-0000-4000-8000-${String(agent).padStart(12, '0')}`,
+  holder: { id: `50000000-0000-7000-8000-${String(agent).padStart(12, '0')}`, name },
+  target: { blocks },
+});
+
+/** Opens a page of blocks and returns their IDs in page order. */
+async function open(page: Page): Promise<string[]> {
+  await page.route('**/sdk/mount', (route) => route.fulfill({ status: 204 }));
+  await page.goto('/test/ask-page-browser.html');
+  await run(page, 'mount', { structured: true, structuredOutline: true, outlineSections: 6 });
+  await expect(page.getByRole('heading', { name: 'Section 6' })).toBeAttached();
+  await page.evaluate(() => {
+    const shifts: number[] = [];
+    Object.assign(window, { shifts });
+    new PerformanceObserver((list) => {
+      for (const entry of list.getEntries())
+        shifts.push((entry as PerformanceEntry & { value: number }).value);
+    }).observe({ type: 'layout-shift' });
+  });
+  return page
+    .locator('[data-block-id]')
+    .evaluateAll((all) => all.map((node) => (node as HTMLElement).dataset.blockId!));
+}
+const places = (page: Page) =>
+  page.evaluate(() => ({
+    scroll: scrollY,
+    height: document.documentElement.scrollHeight,
+    width: document.documentElement.scrollWidth,
+    blocks: [...document.querySelectorAll('[data-block-id]')].map((node) => {
+      const { left, top, width, height } = node.getBoundingClientRect();
+      return [left, top, width, height];
+    }),
+  }));
+const shifts = (page: Page) =>
+  page.evaluate(() => (window as unknown as { shifts: number[] }).shifts);
+const frames = (page: Page) => page.getByTestId('block-lock');
+const label = (page: Page) => page.locator('.block-lock-who');
+/** The label and each frame's name are all in the clear. A phone shows the label only when no frame is in sight. */
+async function namesApart(page: Page) {
+  const phone = page.viewportSize()!.width <= 640;
+  await expect(label(page)).toBeVisible({ visible: !phone });
+  const names = [
+    ...(phone ? [] : [label(page)]),
+    ...(await page.locator('.block-lock-chip').all()),
+  ];
+  expect(names.length).toBeGreaterThan(0);
+  const boxes = await Promise.all(names.map(async (name) => (await name.boundingBox())!));
+  for (const [at, a] of boxes.entries())
+    for (const b of boxes.slice(at + 1))
+      expect(
+        a.x + a.width <= b.x ||
+          b.x + b.width <= a.x ||
+          a.y + a.height <= b.y ||
+          b.y + b.height <= a.y,
+      ).toBe(true);
+}
+for (const width of [1440, 390])
+  test(`locked blocks are framed with the agent's name and move nothing at ${width}`, async ({
+    page,
+  }, info) => {
+    await page.setViewportSize({ width, height: 900 });
+    const ids = await open(page);
+    const before = await places(page);
+    // Two neighbours share a frame; a free block between them and the third splits it.
+    await run(page, 'setEditLocks', [lock([ids[0], ids[1], ids[3]])]);
+    await expect(frames(page)).toHaveCount(2);
+    await expect(frames(page).first()).toContainText('gui-claude');
+    await expect(label(page)).toHaveText('gui-claudeis changing 3 blocks');
+    for (const [index, covered] of [
+      [0, [ids[0], ids[1]]],
+      [1, [ids[3]]],
+    ] as const) {
+      const frame = (await frames(page).nth(index).boundingBox())!;
+      for (const id of covered) {
+        const box = (await page.locator(`[data-block-id="${id}"]`).boundingBox())!;
+        expect(frame.y).toBeLessThan(box.y);
+        expect(frame.y + frame.height).toBeGreaterThan(box.y + box.height);
+        expect(frame.x).toBeLessThanOrEqual(box.x);
+        expect(frame.x + frame.width).toBeGreaterThanOrEqual(box.x + box.width);
+      }
+    }
+    await namesApart(page);
+    expect(await places(page)).toEqual(before);
+    await page.screenshot({ path: info.outputPath(`locked-${width}.png`) });
+    // The lock grows, a second agent joins, and both let go.
+    await run(page, 'setEditLocks', [
+      lock(ids.slice(0, 4), { revision: '2' }),
+      lock([ids[5]], { agent: 2, name: 'gui-codex' }),
+    ]);
+    await expect(frames(page)).toHaveCount(2);
+    const tones = await frames(page).evaluateAll((all) =>
+      all.map((node) => getComputedStyle(node).borderTopColor),
+    );
+    expect(new Set(tones).size).toBe(2);
+    expect(await places(page)).toEqual(before);
+    await namesApart(page);
+    await expect(label(page)).toHaveText('gui-claudeand 1 more are changing 5 blocks');
+    await page.screenshot({ path: info.outputPath(`two-agents-${width}.png`) });
+    await run(page, 'setEditLocks', [
+      lock(ids.slice(0, 4), { revision: '3', released: true }),
+      lock([ids[5]], { agent: 2, name: 'gui-codex', revision: '2', released: true }),
+    ]);
+    await expect(frames(page)).toHaveCount(0);
+    expect(await places(page)).toEqual(before);
+    expect(await shifts(page)).toEqual([]);
+  });
+
+test('a click in a locked block asks once, and typing is never held back', async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const ids = await open(page);
+  await run(page, 'setEditLocks', [lock([ids[1]])]);
+  await expect(frames(page)).toHaveCount(1);
+  const target = page.locator(`[data-block-id="${ids[1]}"]`);
+  await target.click({ position: { x: 200, y: 20 } });
+  const question = page.getByRole('group', { name: 'gui-claude is changing this' });
+  await expect(question).toBeVisible();
+  await page.screenshot({ path: info.outputPath('question.png') });
+  await question.getByRole('button', { name: 'Edit anyway' }).click();
+  await expect(question).toHaveCount(0);
+  await target.click({ position: { x: 240, y: 20 } });
+  await expect(question).toHaveCount(0);
+});
+
+test('who chose to wait is told when the agent is done', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const ids = await open(page);
+  await run(page, 'setEditLocks', [lock([ids[1]])]);
+  await expect(frames(page)).toHaveCount(1);
+  await page.locator(`[data-block-id="${ids[1]}"]`).click({ position: { x: 200, y: 20 } });
+  await page.getByRole('button', { name: 'Wait until it is done' }).click();
+  const told = page.getByText('gui-claude is done with the blocks you waited for.');
+  await expect(told).toHaveCount(0);
+  await run(page, 'setEditLocks', [lock([ids[1]], { revision: '2', released: true })]);
+  await expect(frames(page)).toHaveCount(0);
+  await expect(told).toBeVisible();
+});
+
+test('ten quick changes read as one calm change, then as just updated', async ({ page }, info) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const ids = await open(page);
+  await page.evaluate(() => {
+    const seen: string[] = [];
+    Object.assign(window, { seen });
+    const note = () => {
+      const now = [...document.querySelectorAll<HTMLElement>('[data-testid="block-lock"]')]
+        .map((node) => (node.dataset.updated ? 'updated' : 'working'))
+        .join(' ');
+      if (now !== seen.at(-1)) seen.push(now);
+      requestAnimationFrame(note);
+    };
+    note();
+  });
+  // The first lock also loads the layer.
+  await run(page, 'setEditLocks', [lock([ids[1]])]);
+  await expect(frames(page)).toHaveCount(1);
+  let revision = 1;
+  for (let change = 0; change < 10; change++) {
+    const target = [ids[1 + (change % 3)]];
+    await run(page, 'setEditLocks', [lock(target, { revision: String(++revision) })]);
+    await run(page, 'editBlock', { id: target[0], text: `Changed ${change}` });
+    await run(page, 'setEditLocks', [
+      lock(target, { revision: String(++revision), released: true }),
+    ]);
+  }
+  await page.screenshot({ path: info.outputPath('quick.png') });
+  await expect(frames(page)).toHaveAttribute('data-updated', 'true');
+  await expect(frames(page)).toHaveText('Updated just now · gui-claude');
+  await page.screenshot({ path: info.outputPath('updated.png') });
+  await expect(frames(page)).toHaveCount(0);
+  await expect(page.locator('[data-recent-update]')).toHaveCount(0);
+  expect(await page.evaluate(() => (window as unknown as { seen: string[] }).seen)).toEqual([
+    '',
+    'working',
+    'updated',
+    '',
+  ]);
+});
+
+test('a frame taller than the window keeps its name in sight', async ({ page }, info) => {
+  await page.setViewportSize({ width: 1440, height: 500 });
+  const ids = await open(page);
+  await run(page, 'setEditLocks', [lock(ids.slice(0, 8))]);
+  await expect(frames(page)).toHaveCount(1);
+  expect((await frames(page).boundingBox())!.height).toBeGreaterThan(500);
+  await page.evaluate(() => window.scrollTo(0, 700));
+  await expect(frames(page).getByText('is changing this')).toBeInViewport({ ratio: 1 });
+  await expect(
+    page.getByRole('button', { name: /gui-claude is changing 8 blocks/ }),
+  ).toBeInViewport({
+    ratio: 1,
+  });
+  await namesApart(page);
+  await page.screenshot({ path: info.outputPath('tall.png') });
+});
+
+for (const theme of ['light', 'dark'] as const)
+  for (const width of [1440, 390])
+    test(`eight frames stay readable at ${width} in ${theme}, and the label walks through them`, async ({
+      page,
+    }, info) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.addInitScript((value) => localStorage.setItem('tmt-ui-theme', value), theme);
+      await page.emulateMedia({ colorScheme: theme });
+      const ids = await open(page);
+      const every = ids.filter((_, at) => at % 2 === 0).slice(0, 8);
+      expect(every).toHaveLength(8);
+      await run(page, 'setEditLocks', [
+        lock(every.slice(0, 4)),
+        lock(every.slice(4), { agent: 2, name: 'gui-codex' }),
+      ]);
+      await expect(frames(page)).toHaveCount(8);
+      await namesApart(page);
+      // Each colour drawn over what is behind it, as the screen mixes them.
+      const { dark, ratios } = await page.evaluate(() => {
+        const context = document.createElement('canvas').getContext('2d')!;
+        const pixel = (colours: string[]) => {
+          for (const colour of colours) {
+            context.fillStyle = colour;
+            context.fillRect(0, 0, 1, 1);
+          }
+          return [...context.getImageData(0, 0, 1, 1).data].slice(0, 3);
+        };
+        const light = (rgb: number[]) => {
+          const [r, g, b] = rgb.map((value) => {
+            const part = value / 255;
+            return part <= 0.03928 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4;
+          });
+          return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+        };
+        const paper = getComputedStyle(document.body).backgroundColor;
+        const text = getComputedStyle(document.querySelector('[data-block-id] p')!).color;
+        const ratio = (ink: string, ...behind: string[]) => {
+          const [a, b] = [light(pixel([...behind, ink])), light(pixel(behind))];
+          return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+        };
+        return {
+          dark: light(pixel([paper])) < 0.1,
+          ratios: [...document.querySelectorAll('[data-testid="block-lock"]')].flatMap((frame) => {
+            const tint = getComputedStyle(frame).backgroundColor;
+            const name = getComputedStyle(frame.querySelector('.block-lock-chip')!);
+            return [ratio(text, paper, tint), ratio(name.color, paper, name.backgroundColor)];
+          }),
+        };
+      });
+      expect(dark).toBe(theme === 'dark');
+      expect(ratios).toHaveLength(16);
+      expect(Math.min(...ratios)).toBeGreaterThanOrEqual(4.5);
+      await page.screenshot({ path: info.outputPath(`eight-${width}-${theme}.png`) });
+      if (width === 390) {
+        // No frame is left in sight at the end of the page: the label comes, and goes to the first.
+        await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+        await expect(label(page)).toBeInViewport({ ratio: 1 });
+        await page.screenshot({ path: info.outputPath(`none-in-sight-${theme}.png`) });
+        await label(page).click();
+        await expect(frames(page).first()).toBeInViewport();
+        await expect(label(page)).toBeHidden();
+        return;
+      }
+      for (const at of [0, 1, 2]) {
+        await label(page).click();
+        await expect(frames(page).nth(at)).toBeInViewport();
+      }
+    });
+
+test('a frame on one list item leaves the next one clear', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const ids = await open(page);
+  await run(page, 'setEditLocks', [lock([ids[2]])]);
+  await expect(frames(page)).toHaveCount(1);
+  const frame = (await frames(page).boundingBox())!;
+  const box = (await page.locator(`[data-block-id="${ids[3]}"] input`).boundingBox())!;
+  expect(frame.y + frame.height).toBeLessThanOrEqual(box.y);
+});
+
+test('frames follow their blocks when the window changes size, and rest under reduced motion', async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const ids = await open(page);
+  await run(page, 'setEditLocks', [lock([ids[0], ids[1]])]);
+  await expect(frames(page)).toHaveCount(1);
+  for (const width of [900, 390, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect
+      .poll(async () => {
+        const [frame, first, last] = await Promise.all([
+          frames(page).boundingBox(),
+          page.locator(`[data-block-id="${ids[0]}"]`).boundingBox(),
+          page.locator(`[data-block-id="${ids[1]}"]`).boundingBox(),
+        ]);
+        return [
+          first!.y - frame!.y,
+          first!.x - frame!.x,
+          frame!.y + frame!.height - last!.y - last!.height,
+        ].every((gap) => gap >= 0 && gap <= 15);
+      })
+      .toBe(true);
+  }
+  const moving = await page.evaluate(
+    () =>
+      document
+        .getAnimations()
+        .filter((move) =>
+          ((move.effect as KeyframeEffect).target as Element | null)?.closest('.block-lock-layer'),
+        ).length,
+  );
+  expect(moving).toBe(0);
+});
