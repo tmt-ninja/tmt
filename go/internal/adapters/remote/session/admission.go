@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/tmt-ninja/tmt/go/internal/adapters/remote/lockwait"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/remotestore"
 	"github.com/tmt-ninja/tmt/go/internal/remoteprotocol"
 )
@@ -505,7 +506,7 @@ func (s *Sessions) WithTerminalStore(ctx context.Context, action func(*remotesto
 		deadline = until
 	}
 	busy := remoteprotocol.NewError("REMOTE_MEMBER_BUSY", "Member authority is busy. No change started.")
-	if !lockBy(&s.storeMu, deadline) {
+	if !lockwait.Until(&s.storeMu, deadline) {
 		return busy
 	}
 	defer s.storeMu.Unlock()
