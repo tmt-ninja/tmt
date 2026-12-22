@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"strings"
 
-	"github.com/tmt-ninja/tmt/go/internal/adapters/digest/pricing"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 )
 
@@ -58,11 +57,6 @@ type usageModel struct {
 	Tokens UsageTokens
 	Write  *uint64
 	Hour   uint64
-}
-
-func (model usageModel) quote(table *pricing.Table, at uint64) (pricing.Quote, pricing.Reason) {
-	return table.Quote(model.ID, at, pricing.Tokens{Input: model.Tokens.Input, Cached: model.Tokens.Cached,
-		Write: model.Write, Write1h: model.Hour, Output: model.Tokens.Output})
 }
 
 type usageDriver struct {

@@ -169,17 +169,17 @@ func usageLine(model string) string {
 	}
 }
 
-func assembleUsage(history usageHistory, table *pricing.Table, now uint64) (usageSection, map[string]*usageGroup, *operationError) {
+func assembleUsage(history usageHistory, prices usagePricer, now uint64) (usageSection, map[string]*usageGroup, *operationError) {
 	sections := usageSection{Seats: make([]usageSeatReport, 0, len(history.Seats)), Unavailable: append([]usageUnavailable{}, history.Unavailable...),
 		Other: usageOtherSessions{"other sessions", "no_source"}, Models: []usageModelReport{}, Lines: []usageLineReport{}, Providers: []usageProviderReport{}}
 	models, lines, drivers := map[string]*usageGroup{}, map[string]*usageGroup{}, map[string]*usageGroup{}
 	for _, seat := range history.Seats {
-		report, failure := assembleUsageSeat(seat, models, lines, table, now)
+		report, failure := assembleUsageSeat(seat, models, lines, prices, now)
 		if failure != nil {
 			return usageSection{}, nil, failure
 		}
 		sections.Seats = append(sections.Seats, report)
-		remainder, failure := groupUsageProviders(seat, drivers, table, now)
+		remainder, failure := groupUsageProviders(seat, drivers, prices.table, now)
 		if failure != nil {
 			return usageSection{}, nil, failure
 		}
@@ -218,7 +218,7 @@ func assembleUsage(history usageHistory, table *pricing.Table, now uint64) (usag
 	return sections, lines, nil
 }
 
-func assembleUsageSeat(seat usageSeat, models, lines map[string]*usageGroup, table *pricing.Table, now uint64) (usageSeatReport, *operationError) {
+func assembleUsageSeat(seat usageSeat, models, lines map[string]*usageGroup, prices usagePricer, now uint64) (usageSeatReport, *operationError) {
 	report := usageSeatReport{UsageLabel: seat.Label, Totals: seat.Totals, Series: seat.Series, Coverage: seat.Coverage}
 	membership := map[string]bool{}
 	var total usageCostTally
@@ -237,7 +237,7 @@ func assembleUsageSeat(seat usageSeat, models, lines map[string]*usageGroup, tab
 			group.cacheWrites = &sum
 		}
 		var share usageCostTally
-		if quote, reason := model.quote(table, now); reason != "" {
+		if quote, reason := prices.quote(model, now); reason != "" {
 			share.refuse(string(reason))
 		} else {
 			share.micros, share.floor = quote.USDMicros, quote.LowerBound

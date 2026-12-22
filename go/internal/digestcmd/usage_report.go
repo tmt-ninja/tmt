@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/digest/pricing"
+	"github.com/tmt-ninja/tmt/go/internal/clistyle"
 	"github.com/tmt-ninja/tmt/go/internal/core"
 	"github.com/tmt-ninja/tmt/go/internal/output"
 )
@@ -71,6 +72,7 @@ type usageDocument struct {
 	LimitsUnavailable []usageLimitUnavailable    `json:"limitsUnavailable"`
 	Credits           *usageCreditReport         `json:"credits"`
 	Pricing           pricing.Document           `json:"pricing"`
+	PriceExplanation  []priceExplanation         `json:"priceExplanation,omitzero"`
 	Exchange          *exchangeReport            `json:"exchange"`
 	Warnings          []usageWarning             `json:"warnings"`
 	Spend             *spendReport               `json:"spend,omitempty"`
@@ -80,7 +82,7 @@ func (document *usageDocument) warn(section string, failure *operationError) {
 	document.Warnings = append(document.Warnings, usageWarning{section, failure.Code, failure.Message})
 }
 
-func (c coreClient) usageReport(ctx context.Context, span usageSpan, csv string) ([]byte, *operationError) {
+func (c coreClient) usageReport(ctx context.Context, span usageSpan, selected options, term clistyle.Terminal) ([]byte, *operationError) {
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	roster, failure := c.inventory(ctx)
@@ -93,12 +95,16 @@ func (c coreClient) usageReport(ctx context.Context, span usageSpan, csv string)
 	}
 	document := usageDocument{Version: 1, Observed: span.Now, Since: span.Since, Warnings: []usageWarning{}}
 	c.usageFlow(ctx, span, labels, &document)
-	var prices pricing.Resolved
+	var resolved pricing.Resolved
+	var prices usagePricer
+	if selected.has("explain-price") {
+		prices.explained = map[string]*priceUse{}
+	}
 	var plan spendPlan
 	var spendReasons []string
 	if span.From != nil {
-		prices = c.usagePrices(ctx)
-		plan = planUsageSpend(*span.From, *span.Through-*span.Through%usageSlot, prices.Table)
+		resolved = c.usagePrices(ctx)
+		plan = planUsageSpend(*span.From, *span.Through-*span.Through%usageSlot, resolved.Table)
 		if c.usageRetired(ctx, plan.starts[0], labels, &document) {
 			spendReasons = append(spendReasons, "retired_unread")
 		}
@@ -127,20 +133,26 @@ func (c coreClient) usageReport(ctx context.Context, span usageSpan, csv string)
 		document.warn("limits", failure)
 	}
 	if span.From == nil {
-		prices = c.usagePrices(ctx)
-	} else {
-		document.Spend = c.collectUsageSpend(ctx, plan, ids, span.Through, prices.Table, spendReasons, &document)
+		resolved = c.usagePrices(ctx)
 	}
-	document.Window, document.Pricing = history.Window, prices.Document()
-	section, lines, failure := assembleUsage(history, prices.Table, span.Now)
+	prices.table = resolved.Table
+	if span.From != nil {
+		document.Spend = c.collectUsageSpend(ctx, plan, ids, span.Through, prices, spendReasons, &document)
+	}
+	document.Window, document.Pricing = history.Window, resolved.Document()
+	section, lines, failure := assembleUsage(history, prices, span.Now)
 	if failure != nil {
 		return nil, failure
 	}
 	document.Usage = section
+	document.PriceExplanation = prices.explanation()
 	document.Credits = assembleUsageCredits(history.Seats)
 	document.Limits, document.LimitsUnavailable = assembleUsageLimits(history.Seats, accounts, lines, span.Now)
-	if csv != "" {
-		return usageCSV(document, csv)
+	if selected.has("csv") {
+		return usageCSV(document, selected.values["csv"])
+	}
+	if !selected.has("json") {
+		return usagePriceText(document, term)
 	}
 	if span.Since != nil && *span.Since == "1h" {
 		for batch := range slices.Chunk(ids, usageBatch) {
@@ -299,7 +311,7 @@ func (c coreClient) usageBatch(ctx context.Context, span usageSpan, ids []string
 	return joinUsageHistory(total, series, labels)
 }
 
-func (c coreClient) collectUsageSpend(ctx context.Context, plan spendPlan, ids []string, through *uint64, table *pricing.Table,
+func (c coreClient) collectUsageSpend(ctx context.Context, plan spendPlan, ids []string, through *uint64, prices usagePricer,
 	reasons []string, document *usageDocument) *spendReport {
 	var evidence []spendEvidence
 	requests := plan.requests()
@@ -324,5 +336,5 @@ func (c coreClient) collectUsageSpend(ctx context.Context, plan spendPlan, ids [
 			document.warn("spend", failure)
 		}
 	}
-	return plan.report(evidence, reasons, table)
+	return plan.report(evidence, reasons, prices)
 }

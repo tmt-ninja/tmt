@@ -367,6 +367,7 @@ actual from these reports before and after the switch.
 flow for all members; [usage-v1.md](usage-v1.md) owns it. It keeps no Digest state. Its series points carry Core's
 coverage, and when a point is no data rather than a measured zero is stated once in
 [usage-v1.md](usage-v1.md#document).
+`--explain-price` shows the [price row used](usage-v1.md#price-explanation) for each model, or why it has none.
 
 ## Labels
 
@@ -517,7 +518,9 @@ negative remainder is unsafe (null). Each class is priced at its own rate and th
 rounded once to the nearest micro-dollar, half upward, using checked wide intermediates.
 The row is the model's row in effect on the UTC day of `modelObservedAtMs`
 (`effectiveFrom` names it, null for a row with no start); a day before every row's start
-has no price. A class with tokens and a null rate makes the quote null
+has no price. The quote takes `effectiveFrom`, its rates and the `source` and `asOf` that
+[`--explain-price`](usage-v1.md#price-explanation) shows from that one row; the last two are
+not in the quote's JSON. A class with tokens and a null rate makes the quote null
 (`class_price_missing`); a class with no tokens needs no rate.
 
 `cacheWrite` is null when the source reported no cache-write count. Claude reports
