@@ -6,6 +6,7 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { writeExecutable } from '../support/executable-fixture.mjs';
@@ -130,7 +131,9 @@ exec "$@"`
   tool(
     'apt-get',
     `printf '%s\\n' "$*" >> "$LOG_DIR/apt"
-case " $* " in *' --download-only '*)
+case " $* " in *' --download-only zhs '*)
+  echo 'E: Unable to locate package zhs' >&2
+  exit 100;; *' --download-only '*)
   for arg; do
     case "$arg" in Dir::Cache::archives=*) printf 'deb bytes' > "\${arg#*=}/zsh_1_amd64.deb";; esac
   done
@@ -204,6 +207,8 @@ function run(
     firstFailStatus?: string;
     awkFailure?: string;
     missingSources?: boolean;
+    linkedSources?: boolean;
+    packages?: string;
     dpkgKills?: string;
     capture?: boolean;
   } = {}
@@ -215,6 +220,7 @@ function run(
   mkdirSync(scratch);
   const originalSources = (input.sources ?? sourcesFor)(list);
   const originalMirrors = input.mirrors === undefined ? mirrors : input.mirrors;
+  if (input.linkedSources) symlinkSync(path.join(dir, 'linked.sources'), sources);
   if (!input.missingSources) writeFileSync(sources, originalSources);
   if (originalMirrors !== null) writeFileSync(list, originalMirrors);
   const result = spawnSync('/bin/bash', ['-e', '-o', 'pipefail', '-c', script], {
@@ -222,7 +228,7 @@ function run(
       PATH: `${bin}:/usr/bin:/bin`,
       LOG_DIR: dir,
       GITHUB_WORKSPACE: repository,
-      PACKAGES: 'zsh binutils musl-tools',
+      PACKAGES: input.packages ?? 'zsh binutils musl-tools',
       ARCHIVE_OUTPUT: input.capture ? path.join(dir, 'captured') : '',
       RUNNER_TEMP: dir,
       FAIL_PHASE: failPhase,
@@ -260,6 +266,7 @@ function run(
     beforeInstall,
     beforeUpdate,
     list,
+    sources,
     originalMirrors,
     originalSources,
     capture: path.join(dir, 'captured'),
@@ -476,6 +483,54 @@ describe('apt-install composite action', () => {
     expect(result.stdout).toBe(
       `apt-install: initial mirror list:\n${mirrors}apt-install: initial ubuntu.sources:\n${originalSources}`
     );
+  });
+
+  it.each([
+    ['empty', '', false, 'is empty'],
+    ['blank', '\n \t\n', false, 'has only blank or comment lines'],
+    ['comment-only', '# moved\n\n  # Types: deb\n', false, 'has only blank or comment lines'],
+    ['symlinked empty', '', true, 'is empty'],
+  ] as const)(
+    'fails before any apt command when ubuntu.sources is %s',
+    (_, content, linkedSources, state) => {
+      const { result, lines, mirrorBytes, sources } = run('', '0', {
+        sources: () => content,
+        linkedSources,
+      });
+      expect(result.status).toBe(1);
+      expect(result.stderr).toBe(
+        `::error::apt-install: ${sources} ${state}, so apt has no Ubuntu package source. Rerun the job on a new runner.\n`
+      );
+      expect(lines('timeouts')).toEqual([]);
+      expect(lines('apt')).toEqual([]);
+      expect(lines('sleeps')).toEqual([]);
+      expect(mirrorBytes()).toBe(mirrors);
+    }
+  );
+
+  it.each([
+    ['healthy', { sources: sourcesFor }],
+    ['symlinked healthy', { linkedSources: true }],
+    ['unknown-layout', { sources: () => 'deb https://mirror.example/ubuntu noble main\n' }],
+    ['absent', { missingSources: true }],
+    ['unreadable by awk', { sources: () => '', awkFailure: '2' }],
+  ] as const)('runs the same commands with %s sources', (_, input) => {
+    const { result, lines, mirrorBytes } = run('', '0', input);
+    expect(result.status).toBe(0);
+    expect(result.stderr).toBe('');
+    expect(lines('apt')).toEqual([update, download, unpack]);
+    expect(lines('sleeps')).toEqual([]);
+    expect(mirrorBytes()).toBe(mirrors);
+  });
+
+  it('reports a misspelled package as an apt failure, not a source problem', () => {
+    const { result, lines } = run('', '0', { packages: 'zhs' });
+    expect(result.status).toBe(100);
+    expect(result.stderr.match(/E: Unable to locate package zhs/g)).toHaveLength(3);
+    expect(result.stderr).not.toContain('::error::');
+    expect(result.stderr).not.toContain('ubuntu.sources');
+    expect(lines('download')).toHaveLength(3);
+    expect(lines('unpack')).toEqual([]);
   });
 
   it.each(['1', '2'])(

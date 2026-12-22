@@ -5,7 +5,8 @@ description: >-
   packages first and unpacks them in a separate, longer bound, so a network
   timeout never interrupts dpkg. It first drops the runner image's unused Google
   Chrome (dl.google.com) and Microsoft (packages.microsoft.com) apt sources so
-  their index failures do not block Ubuntu packages. Does nothing on other operating systems.
+  their index failures do not block Ubuntu packages. It fails before any network
+  step when ubuntu.sources has no entries. Does nothing on other operating systems.
 inputs:
   packages:
     description: Space-separated package names.
@@ -35,6 +36,16 @@ runs:
         if [ -f "$APT_SOURCES" ] && [ ! -L "$APT_SOURCES" ] && [ -r "$APT_SOURCES" ]; then
           printf 'apt-install: initial ubuntu.sources:\n'
           cat "$APT_SOURCES" || true
+        fi
+        # Without an entry here, update succeeds but fetches nothing, and every
+        # download attempt then reports the packages as missing. A reader failure
+        # is not proof of an empty file, so it changes nothing.
+        if [ -f "$APT_SOURCES" ] && [ -r "$APT_SOURCES" ] &&
+           awk 'NF && $1 !~ /^#/ { entry = 1 } END { exit entry }' "$APT_SOURCES"; then
+          state="is empty"
+          if [ -s "$APT_SOURCES" ]; then state="has only blank or comment lines"; fi
+          printf '::error::apt-install: %s %s, so apt has no Ubuntu package source. Rerun the job on a new runner.\n' "$APT_SOURCES" "$state" >&2
+          exit 1
         fi
         retry="$GITHUB_WORKSPACE/scripts/retry-command.sh"
         # The network steps (update, download) have short bounds and retry; a kill
