@@ -246,7 +246,8 @@ const readerPlaceholders: Readonly<Record<string, string>> = {
 
 /** An image or file block in the shared reader (#6969): the design system's own part, which the
  * frame resolves and opens full size as on an HTML page. As on the owner's page, only a
- * `colab-attachment:` source is ever drawn; any other image is a failed tile, never fetched. */
+ * `colab-attachment:` source is ever drawn; any other image is a failed tile, never fetched,
+ * and a file card with any other address has no Download. */
 function readerImages(props: Json): string {
   const { images, files, variant, layout, size } = blockImages({ props });
   const items =
@@ -257,7 +258,9 @@ function readerImages(props: Json): string {
             ? { ...image, src: reference }
             : { ...image, src: '', status: 'error' },
         );
-  const cards = files.map(({ reference, ...file }) => ({ ...file, href: reference }));
+  const cards = files.map(({ reference, ...file }) =>
+    reference && IMAGE_REFERENCE.test(reference) ? { ...file, href: reference } : file,
+  );
   return `<tmt-ui-image-block variant="${variant}" layout="${layout}" size="${size}" images="${escape(JSON.stringify(items))}" files="${escape(JSON.stringify(cards))}"></tmt-ui-image-block>\n`;
 }
 

@@ -77,6 +77,15 @@ it('never hands a shared reader an image source other than an attachment', () =>
   expect(renderBlocks(imageBlock(props), 'reader')).not.toContain('example.com');
 });
 
+it.each(['https://example.com/a.pdf', 'http://example.com/a.pdf', 'mailto:ada@example.com'])(
+  'never hands a shared reader the file address %s',
+  (href) => {
+    const props = { variant: 'file', files: [{ name: 'a.pdf', href }] };
+    expect(readerTag(props).files).toEqual([{ name: 'a.pdf', size: '' }]);
+    expect(renderBlocks(imageBlock(props), 'reader')).not.toContain('example.com');
+  },
+);
+
 it('lists file cards in shared readers by their attachment reference', () => {
   const { tag, images, files } = readerTag({
     variant: 'file',
