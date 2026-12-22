@@ -83,8 +83,9 @@ test("approved variants have separate routes, language tags, reciprocal alternat
         assert.doesNotMatch(index, /noindex/);
         assert.ok(publicFiles["sitemap.xml"].includes(`<loc>${prefix}${directory}</loc>`));
         for (const [, indexTag] of variants) assert.ok(index.includes(`hreflang="${indexTag}"`));
-        assert.ok(index.includes(`class="article-row" lang="${tag}"`));
-        assert.ok(index.includes(`<h3><a href="${base}blog/${directory}posts/${slug}/"`));
+        assert.ok(
+          index.includes(`<li lang="${tag}"><a href="${base}blog/${directory}posts/${slug}/"`),
+        );
         const feed = publicFiles[directory + "feed.xml"];
         assert.ok(feed.includes(`<language>${tag}</language>`));
         assert.ok(feed.includes(`<link>${prefix}${directory}posts/${slug}/</link>`));
@@ -112,7 +113,7 @@ test("missing translations render English with a visible notice but stay out of 
     assert.doesNotMatch(html, /hreflang="zh-Hans"/);
     assert.match(html, /title="Simplified Chinese \(English fallback\)"/);
     const index = await readFile(join(output, "zh-hans/index.html"), "utf8");
-    assert.match(index, /English · translation not available yet/);
+    assert.match(index, /<small lang="en">English<\/small>/);
     assert.match(index, /<html lang="en">/);
     assert.match(index, /name="robots" content="noindex,follow"/);
     assert.ok(index.includes(`rel="canonical" href="${origin}/tmt/blog/"`));

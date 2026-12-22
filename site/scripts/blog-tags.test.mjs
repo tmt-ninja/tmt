@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { build } from "vite-plus";
 import { metadata, artifactHash, sha256, stableJson } from "../src/blog/content.mjs";
 import { postTags } from "../src/blog/tags.mjs";
-import { indexBody, postBody, rss, locationConfig, readPosts } from "../src/blog/site.mjs";
+import { postBody, rss, locationConfig, readPosts } from "../src/blog/site.mjs";
 import { generate, blogBuild } from "../src/blog/build.mjs";
 import { prunePages } from "../src/blog/pages.mjs";
 import { verifyDist } from "../src/blog/verify-dist.mjs";
@@ -55,17 +55,14 @@ test("tags are part of the exact approved artifact while legacy hashes stay unch
   );
 });
 
-test("listing and article tags are separate links and RSS categories", async () => {
+test("article tags are separate links and RSS categories", async () => {
   const tagged = { meta: { ...meta, tags: ["design", "colab"] }, html: article, assets: {} };
   const site = { title: "Journal", description: "Notes" };
   for (const base of ["/", "/tmt/", "/custom/path/"]) {
     const location = locationConfig({ base, origin: "https://example.com" });
-    const index = indexBody([tagged], site, location);
-    assert.doesNotMatch(index, /<a class="article-row"/);
-    assert.match(index, /<h3><a href=/);
-    for (const html of [index, postBody(tagged, location)])
-      for (const tag of tagged.meta.tags)
-        assert.ok(html.includes(`href="${base}blog/tags/${tag}/">#${tag}</a>`));
+    const html = postBody(tagged, location);
+    for (const tag of tagged.meta.tags)
+      assert.ok(html.includes(`href="${base}blog/tags/${tag}/">#${tag}</a>`));
     const feed = rss([tagged], site, location);
     assert.match(feed, /<category>design<\/category><category>colab<\/category>/);
   }
@@ -168,11 +165,9 @@ test("used tags produce filtered static indexes and sitemap entries at every sit
         publicFiles["ja/feed.xml"],
         /<category>design<\/category><category>engineering<\/category>/,
       );
-      for (const path of ["zh-hant/index.html", "zh-hant/posts/tagged-post/index.html"]) {
-        const fallback = await readFile(join(output, path), "utf8");
-        assert.ok(fallback.includes(`href="${base}blog/tags/design/">#design</a>`));
-        assert.ok(!fallback.includes(`${base}blog/zh-hant/tags/`));
-      }
+      const fallback = await readFile(join(output, "zh-hant/posts/tagged-post/index.html"), "utf8");
+      assert.ok(fallback.includes(`href="${base}blog/tags/design/">#design</a>`));
+      assert.ok(!fallback.includes(`${base}blog/zh-hant/tags/`));
       await assert.rejects(stat(join(output, "zh-hant/tags/design/index.html")), {
         code: "ENOENT",
       });

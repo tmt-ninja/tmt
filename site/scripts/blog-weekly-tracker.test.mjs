@@ -43,41 +43,96 @@ function rowValues(html) {
   );
 }
 
-test("regenerates the published tracker values, axis labels, reset markers and points", () => {
+const numbers = (value) => value.match(/-?[\d.]+/g).map(Number);
+
+// Read a drawing back into data: which week, how many dollars, which plan colour. `money` and
+// `week` name the axes, because the phone drawing is turned on its side.
+function readBack(svg, money, week) {
+  const labels = nodes(svg, (node) => node.tagName === "text");
+  const grid = nodes(svg, (node) => {
+    if (node.tagName === "line") return attr(node, "class") === "g";
+    return node.tagName === "path" && attr(node, "stroke") === "#505556";
+  }).map((node) => {
+    if (node.tagName === "line") return Number(attr(node, "y1"));
+    const [x, y] = numbers(attr(node, "d"));
+    return money === "x" ? x : y;
+  });
+  const dollars = labels.map(text).filter((label) => /^\$\d(,000)?$/.test(label));
+  assert.deepEqual(dollars, ["$0", "$1,000", "$2,000", "$3,000", "$4,000"]);
+  assert.equal(grid.length, dollars.length);
+  const usd = (at) => ((at - grid[0]) / (grid[4] - grid[0])) * 4000;
+  const points = nodes(
+    svg,
+    (node) =>
+      node.tagName === "circle" && node.childNodes.some((child) => child.tagName === "title"),
+  );
+  const positions = points.map((node) => Number(attr(node, `c${week}`)));
+  const first = Math.min(...positions);
+  const step = (Math.max(...positions) - first) / (fixture.weeks.length - 1);
+  const weekAt = (at) => (at - first) / step;
+  const resets = nodes(
+    svg,
+    (node) =>
+      ["line", "path"].includes(node.tagName) &&
+      (attr(node, "class") === "sw" || attr(node, "style")?.includes("dasharray")),
+  ).map((node) => {
+    if (node.tagName === "line") return weekAt(Number(attr(node, "x1")));
+    const [x, y] = numbers(attr(node, "d"));
+    return weekAt(week === "x" ? x : y);
+  });
+  return {
+    points: points
+      .map((node) => ({
+        week: weekAt(Number(attr(node, `c${week}`))),
+        usd: usd(Number(attr(node, `c${money}`))),
+        fill: attr(node, "fill"),
+      }))
+      .sort((a, b) => a.fill.localeCompare(b.fill) || a.week - b.week),
+    resets,
+    weeks: labels.map(text).filter((label) => /^\d\d\/\d\d\*?$/.test(label)),
+    values: labels
+      .map(text)
+      .filter((label) => /^[$≤]/.test(label) && !dollars.includes(label))
+      .sort(),
+  };
+}
+
+test("both published tracker drawings show the measured values, weeks and resets", () => {
   assert.deepEqual(rowValues(markup), rowValues(published));
-  const before = tracker(published);
-  const after = tracker(markup);
-  for (const condition of [
-    (node) => node.tagName === "text" && attr(node, "y") === "244",
-    (node) => node.tagName === "text" && attr(node, "style")?.includes("text-anchor:"),
-    (node) => node.tagName === "text" && attr(node, "class") === "ax",
-    (node) => node.tagName === "text" && attr(node, "y") === "264",
-    (node) => node.tagName === "text" && /^[$≤]/.test(text(node)),
+  const only = (root, filter) => {
+    const found = nodes(root, (node) => node.tagName === "svg" && filter(attr(node, "class")));
+    assert.equal(found.length, 1);
+    return found[0];
+  };
+  const data = readBack(
+    only(tracker(markup), () => true),
+    "y",
+    "x",
+  );
+  assert.equal(data.points.length, 17);
+  for (const [name, money, week] of [
+    ["wide", "y", "x"],
+    ["phone", "x", "y"],
   ]) {
-    assert.deepEqual(
-      nodes(after, condition).map(text).sort(),
-      nodes(before, condition).map(text).sort(),
+    const drawn = readBack(
+      only(tracker(published), (value) => value === name),
+      money,
+      week,
+    );
+    assert.deepEqual(drawn.weeks, data.weeks, name);
+    assert.deepEqual(drawn.values, data.values, name);
+    assert.equal(drawn.points.length, data.points.length, name);
+    drawn.points.forEach((point, index) => {
+      const expected = data.points[index];
+      assert.equal(point.fill, expected.fill, name);
+      assert.ok(Math.abs(point.week - expected.week) < 0.01, `${name}: week ${point.week}`);
+      assert.ok(Math.abs(point.usd - expected.usd) < 2, `${name}: ${point.usd} ${expected.usd}`);
+    });
+    assert.equal(drawn.resets.length, data.resets.length, name);
+    drawn.resets.forEach((reset, index) =>
+      assert.ok(Math.abs(reset - data.resets[index]) < 0.1, `${name}: reset ${reset}`),
     );
   }
-  const pointLocations = (root) =>
-    nodes(root, (node) => node.tagName === "circle")
-      .map((point) =>
-        [
-          Number(attr(point, "cx")),
-          Number(Number(attr(point, "cy")).toFixed(1)),
-          attr(point, "fill"),
-        ].join(":"),
-      )
-      .sort();
-  assert.deepEqual(pointLocations(after), pointLocations(before));
-  assert.deepEqual(
-    nodes(after, (node) => node.tagName === "line" && attr(node, "class") === "sw").map((n) =>
-      attr(n, "x1"),
-    ),
-    nodes(before, (node) => node.tagName === "line" && attr(node, "class") === "sw").map((n) =>
-      attr(n, "x1"),
-    ),
-  );
 });
 
 test("missing measurements, independent intervals and reset boundaries do not join chart paths", () => {
@@ -141,7 +196,8 @@ test("the static tracker survives the Colab draft and blog import boundary uncha
   try {
     await mkdir(join(root, "src/blog"), { recursive: true });
     await mkdir(join(root, "src/posts"), { recursive: true });
-    await writeFile(join(root, "src/blog/blog.css"), await read("../src/blog/blog.css"));
+    for (const name of ["shell.css", "post.css"])
+      await writeFile(join(root, "src/blog", name), await read(`../src/blog/${name}`));
     await writeFile(sourcePath, article);
     await draft({ root, sourcePath, meta, call });
     const post = await importAuthorized({

@@ -1,110 +1,4 @@
-<article id="blog-article"><style>
-.post-shell{width:100%;max-width:1160px;padding:0;margin:auto}
-.post-heading{display:none}
-.post-shell .back-link{margin-top:20px}
-#blog-article{overflow-wrap:normal}
-#blog-article h2{font-weight:bold}
-#blog-article figcaption{margin-top:0}
-#blog-article :not(pre)>code{padding:0;background:transparent;font-family:monospace;font-size:revert}
-#blog-article{
-  color-scheme:dark;--paper:#0a0a0a;--ink:#f2efe9;--body:#c9c5bd;--rule:#33312e;
-  --muted:#aba69e;--red:#e2452c;--hot:#ff7258;--mono:Menlo,ui-monospace,monospace;
-  background:var(--paper);color:var(--body);font:17px/1.61 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif
-}
-#blog-article *{box-sizing:border-box}
-#blog-article p,#blog-article h1,#blog-article h2,#blog-article figure{margin:0}
-#blog-article .pair{display:flex;align-items:center;justify-content:space-between;gap:12px}
-#blog-article small,#blog-article .label,#blog-article figcaption,#blog-article .caption,#blog-article .pair,#blog-article .period,#blog-article .bar,#blog-article .release a,#blog-article table{font:13px/1.5 var(--mono);font-variant-numeric:tabular-nums}
-#blog-article small,#blog-article .caption,#blog-article .note{color:var(--muted)}
-#blog-article small{text-align:right}
-#blog-article{max-width:1160px;margin:auto;padding:0 32px 60px}
-#blog-article .hero,#blog-article .spread{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.13fr);gap:6%;align-items:center}
-#blog-article .hero{padding:55px 0 40px}
-#blog-article .hero-art{container-type:inline-size}
-#blog-article .hero-art figcaption,#blog-article .window-label span{text-transform:uppercase;letter-spacing:.035em}
-#blog-article .window-label,#blog-article .window-key{display:flex;align-items:baseline;justify-content:space-between;gap:6px;flex-wrap:wrap;font:13px/1.4 var(--mono)}
-#blog-article .window-label{margin:22px 0 8px}
-#blog-article .window-label b{font:700 clamp(17px,4.6cqw,25px)/1.15 -apple-system,BlinkMacSystemFont,sans-serif;letter-spacing:-.035em}
-#blog-article .window{position:relative;display:flex;height:clamp(52px,12cqw,76px);background:#242424}
-#blog-article .window:after{content:"";position:absolute;inset:auto 0 -8px;height:6px;background:repeating-linear-gradient(to right,#706d67 0 1px,transparent 1px 10%);border-right:1px solid #706d67}
-#blog-article .window strong{background:var(--red);color:var(--paper);display:grid;place-items:center;text-align:center;font-size:clamp(12px,3.4cqw,16px);line-height:1.12;text-wrap:balance}
-#blog-article .window i{background:var(--ink)}
-#blog-article .window-key{margin-top:24px;justify-content:start;gap:22px}
-#blog-article .hero-art .caption{margin-top:8px;color:var(--ink)}
-
-@container(max-width:340px){#blog-article .window-label{margin-top:18px}
-#blog-article .window-label span{font-size:12px}
-#blog-article .window-label b{font-size:16px}
-}
-#blog-article .label{color:var(--hot);text-transform:uppercase;letter-spacing:.09em;font-size:12px;margin-bottom:22px}
-#blog-article h1,#blog-article h2,#blog-article b,#blog-article strong,#blog-article a{color:var(--ink)}
-#blog-article h1,#blog-article h2{letter-spacing:-.04em;text-wrap:balance;line-height:1.1;margin-bottom:20px}
-#blog-article h1{font-size:clamp(44px,4.35vw,63px);font-weight:800}
-#blog-article em{font-style:normal;color:var(--red)}
-#blog-article h1 em{display:block}
-#blog-article h2{font-size:clamp(25px,2.2vw,31px);line-height:1.16}
-#blog-article p{max-width:67ch;text-wrap:pretty}
-#blog-article p+p{margin-top:15px}
-#blog-article .finding{padding:24px 0 24px 22px;border-left:4px solid var(--red);font-size:20px;line-height:1.5;max-width:86ch;margin-bottom:40px}
-#blog-article .spread,#blog-article .prose,#blog-article footer{padding:42px 0;border-top:1px solid var(--rule)}
-#blog-article .prose,#blog-article footer{padding-inline:13%}
-#blog-article .note{max-width:none;margin:-12px 0 36px;font-size:16px}
-#blog-article a{text-decoration-color:var(--red);text-underline-offset:4px}
-#blog-article figcaption{padding-bottom:12px;margin-bottom:16px;border-bottom:1px solid var(--rule);color:var(--ink)}
-#blog-article .caption{margin-top:14px}
-#blog-article .stack,#blog-article .rail{display:flex;height:18px;background:#232220}
-#blog-article .stack i:first-child{width:31.576%;background:var(--red)}
-#blog-article .stack i:nth-child(2){width:39.16%;background:var(--ink)}
-#blog-article .stack i:last-child{flex:1;background:#716f69}
-#blog-article .chip{display:inline-block;width:10px;height:10px;background:var(--ink);margin-right:8px}
-#blog-article .chip.ci{background:var(--red)}
-#blog-article .chip.rest{background:#716f69}
-#blog-article table{width:100%;border-collapse:collapse;text-align:right;margin-top:14px}
-#blog-article th,#blog-article td{padding:10px 0 10px 10px;border-bottom:1px solid var(--rule);font-weight:400}
-#blog-article th:first-child{text-align:left;padding-left:0}
-#blog-article th[scope=col]{color:var(--muted);vertical-align:bottom}
-#blog-article th[scope=col]:last-child{max-width:14ch}
-#blog-article td{white-space:nowrap;color:var(--ink)}
-#blog-article .cost tr:nth-child(2) td:last-child,#blog-article .rates tr:nth-child(3) td:last-child{color:var(--hot);font-weight:bold}
-#blog-article .flow{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
-#blog-article .flow>div{display:grid;grid-template-rows:auto 1fr auto auto;gap:12px;font-size:16px}
-#blog-article .flow small{text-align:left}
-#blog-article .flow strong{border-top:2px solid var(--muted);padding-top:10px}
-#blog-article .flow div:last-child strong{border-color:var(--red);color:var(--hot)}
-#blog-article .rail i{width:100%;background:var(--ink)}
-#blog-article .pair{margin:14px 0 6px}
-#blog-article .pair b{font-size:17px;letter-spacing:-.04em}
-#blog-article .pair+.rail+.pair+.rail i,#blog-article .bar+.bar i{background:var(--red)}
-#blog-article .projection figcaption b{background:var(--red);color:#090909;text-transform:uppercase;padding:3px 6px;font-weight:800}
-#blog-article .period{margin:20px 0 8px;color:var(--ink)}
-#blog-article .bar{display:grid;grid-template-columns:5ch 1fr 6ch;align-items:center;gap:12px;margin-top:7px}
-#blog-article .bar b{text-align:right}
-#blog-article .bar .rail{height:14px}
-#blog-article .pending{margin-top:18px;border-top:1px solid var(--rule);padding-top:14px}
-#blog-article .pending strong{color:var(--hot)}
-#blog-article .release{display:grid;grid-template-columns:16ch 1fr;gap:12px;padding:13px 0;border-bottom:1px solid var(--rule);font-size:16px}
-#blog-article .release a{line-height:1.9}
-
-@media(max-width:899px){#blog-article{padding:0 20px 36px;max-width:680px}
-#blog-article .hero,#blog-article .spread{grid-template-columns:minmax(0,1fr);gap:24px}
-#blog-article .hero,#blog-article .spread,#blog-article .prose,#blog-article footer{padding:28px 0}
-#blog-article .label{margin-bottom:14px}
-#blog-article h1{font-size:clamp(32px,9.3vw,52px);margin-bottom:16px}
-#blog-article .finding{font-size:17px;margin-bottom:28px;padding:6px 0 6px 15px}
-#blog-article .release{grid-template-columns:1fr;gap:5px}
-#blog-article .note{margin:-6px 0 24px}
-
-}
-
-@media(max-width:365px){#blog-article{padding-inline:14px}
-#blog-article table,#blog-article .bar{font-size:12px}
-#blog-article th,#blog-article td{padding-left:5px}
-#blog-article th{overflow-wrap:anywhere}
-#blog-article .flow>div{font-size:15px}
-
-}
-
-</style>
+<article id="blog-article" class="report">
   <section class="hero">
     <div>
       <div class="label">TMT Journal / Codex Astra<span style="display:block;text-transform:none;letter-spacing:normal">interim, as of Dec 20 07:02 JST</span></div>
@@ -112,10 +6,10 @@
       <p>We checked the request right after Codex compacted our Terminal UI session. <strong>102,189 input tokens.</strong> We went back one compaction. That one started at 101,556.</p>
       <p>Then we went looking for the biggest thing Codex had kept. We found hundreds of little things we’d sent it ourselves.</p>
     </div>
-    <figure class="hero-art">
+    <figure class="hero-art"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 522 327" class="" aria-hidden="true"><path d="M57 78L237 71 264 291 39 299Z" fill="#505556"></path><path d="M91 10L211 15 216 100H85Z" fill="#fffef8"></path><path d="M64 94L231 91 233 112 66 116Z" fill="#16191b"></path><path d="M83 104L217 100 204 183 70 192Z" fill="#fffef8"></path><path d="M88 115h103" fill="none" stroke="#f23b24" stroke-width="4"></path><path d="M86 125h88" fill="none" stroke="#f23b24" stroke-width="4"></path><path d="M84 135h73" fill="none" stroke="#f23b24" stroke-width="4"></path><path d="M82 145h103" fill="none" stroke="#f23b24" stroke-width="4"></path><path d="M80 155h88" fill="none" stroke="#16191b" stroke-width="4"></path><path d="M78 165h73" fill="none" stroke="#16191b" stroke-width="4"></path><path d="M76 175h103" fill="none" stroke="#16191b" stroke-width="4"></path><g transform="translate(222 -22) scale(1)"><path fill="#16191b" d="M48 310Q13 297 23 221Q25 183 53 162Q36 140 53 118L54 79 87 100Q120 91 159 101L193 78 192 119Q211 145 194 160C229 182 229 249 226 279Q223 320 180 318H74Z"></path><path fill="#16191b" d="M80 266Q33 246 10 279L12 286 7 291Q32 319 71 298Z"></path><path fill="#f23b24" d="M43 174Q116 144 201 175L207 196Q127 178 39 200Z"></path><path fill="#ad2b1d" d="M115 177C109 197 85 219 67 226L84 230 82 245Q115 228 133 187Z"></path><path fill="#f23b24" d="M122 180Q155 189 148 247L162 236 173 240Q182 197 140 170Z"></path><path fill="#ad2b1d" d="M100 165Q125 143 145 157L155 182 136 203 104 195 96 177Z"></path><g transform="translate(115 172) rotate(4) scale(1.1)"><path d="M0 0L6 4 0 8M9 8H17" fill="none" stroke="#fffef8" stroke-width="2.6"></path></g><path d="M61 261Q42 254 23 266M138 318C126 263 186 241 210 282M58 151Q92 160 110 155M144 153Q173 156 182 148" fill="none" stroke="#c2c8c8" stroke-width="2"></path></g><path d="M287 168Q257 120 222 140L185 166 192 183 214 182Q250 162 271 210Z" fill="#16191b"></path><path d="M18 297h172v-102.189h-172Z" fill="#fffef8"></path><path d="M18 291h156" fill="none" stroke="#969b9b" stroke-width="1.4"></path><path d="M24 283h161" fill="none" stroke="#969b9b" stroke-width="1.4"></path><path d="M21 275h153" fill="none" stroke="#969b9b" stroke-width="1.4"></path><path d="M18 267h158" fill="none" stroke="#969b9b" stroke-width="1.4"></path><path d="M24 259h150" fill="none" stroke="#969b9b" stroke-width="1.4"></path><path d="M21 251h155" fill="none" stroke="#969b9b" stroke-width="1.4"></path><path d="M18 243h160" fill="none" stroke="#969b9b" stroke-width="1.4"></path><path d="M24 235h152" fill="none" stroke="#969b9b" stroke-width="1.4"></path><path d="M21 227h157" fill="none" stroke="#969b9b" stroke-width="1.4"></path><path d="M18 219h162" fill="none" stroke="#969b9b" stroke-width="1.4"></path><path d="M24 211h154" fill="none" stroke="#969b9b" stroke-width="1.4"></path><path d="M21 203h159" fill="none" stroke="#969b9b" stroke-width="1.4"></path><path d="M198 297h68v-27.552h-68Z" fill="#fffef8"></path><path d="M198 291h52" fill="none" stroke="#969b9b" stroke-width="1.4"></path><path d="M204 283h57" fill="none" stroke="#969b9b" stroke-width="1.4"></path><path d="M201 275h49" fill="none" stroke="#969b9b" stroke-width="1.4"></path><g transform="translate(386 299) scale(0.92)"><g transform="translate(-285 -130)"><path fill="#16191b" d="M286 126L297 17 407 14 421 124 400 122 396 130 294 130Z"></path><path fill="#fffef8" d="M302 24H402V107H302Z"></path><path fill="#f23b24" d="M302 24H327L321 37 313 34 306 42 302 41Z"></path><path fill="none" stroke="#16191b" stroke-width="3" d="M317 57H329V69H317Z M344 37H379V57H344Z M329 63H344V55"></path><path fill="#747c7d" d="M287 115L404 111 404 130 285 130Z"></path><path fill="#16191b" d="M336 10L362 9 365 32 333 33Z"></path><path fill="#fffef8" d="M341 16H357V21H341Z"></path><g class="tag" transform="translate(342 88) rotate(0)"><path d="M-4 4L4 -3 45 -1 43 31 0 33Z" fill="#fffef8" stroke="#16191b" stroke-width="1.8"></path><text x="21" y="24" font-size="24" fill="#16191b" text-anchor="middle" font-family="Gill Sans,sans-serif" font-weight="700">11</text></g></g></g><path d="M9 297L511 294 516 309 3 315Z" fill="#16191b"></path></svg>
       <figcaption>Codex · 258,400-token window</figcaption>
-      <div class="window-label"><span>Before · 18-day session</span><b>102,189 tokens</b></div><div class="window" role="img" aria-label="54,601 tokens of TMT text in 102,189 input tokens"><strong style="width:21.130418%">our own notices</strong><i style="width:18.416409%"></i></div><div class="window-label"><span>After · 35-hour session</span><b>27,552 tokens</b></div><div class="window" role="img" aria-label="1,711 tokens of TMT text in 27,552 input tokens"><strong style="width:0.662152%"></strong><i style="width:10.000387%"></i></div>
-      <div class="window-key"><span><i class="chip ci"></i>TMT text</span><span><i class="chip"></i>Other input</span></div>
+      <div class="window-label"><span>Before · 18-day session</span><b>102,189 tokens</b></div><div class="window" role="img" aria-label="54,601 tokens of TMT text in 102,189 input tokens"><strong style="width:21.130418%"></strong><i style="width:18.416409%"></i></div><div class="window-label"><span>After · 35-hour session</span><b>27,552 tokens</b></div><div class="window" role="img" aria-label="1,711 tokens of TMT text in 27,552 input tokens"><strong style="width:0.662152%"></strong><i style="width:10.000387%"></i></div>
+      <div class="window-key"><span>our own notices</span><span><i class="chip ci"></i>TMT text</span><span><i class="chip"></i>Other input</span></div>
       <p class="caption">Two sessions at different ages</p>
     </figure>
   </section>
@@ -128,7 +22,7 @@
     </div>
     <figure>
       <figcaption>Inside the 102,189-token request · Dec 18</figcaption>
-      <div class="stack"><i></i><i></i><i></i></div>
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 40" class="" aria-hidden="true"><path d="M0.000 3.000h113.670v29.000h-113.670Z" fill="#f23b24"></path><path d="M113.670 3.000h140.980v29.000h-140.980Z" fill="#505556"></path><path d="M254.650 3.000h105.350v29.000h-105.350Z" fill="#969b9b"></path></svg>
       <table><tbody>
         <tr><th><i class="chip ci"></i>CI wakes and related notices</th><td>32,267</td></tr>
         <tr><th><i class="chip"></i>Other inbound text</th><td>40,017</td></tr>

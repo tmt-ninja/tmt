@@ -1,11 +1,11 @@
 {
   "decision": "approved",
-  "pageId": "4e141a0e-9901-42c9-b15d-d19fd4a84dfc",
-  "proposalId": "3aa08c28-2e6c-4be7-9fde-2cc835a4e264",
-  "pageRevision": "v1:35a4289419266d5effd831e4a2b50bb6674b894cb5fb0f517082b26642f73bf4",
-  "sourceSha256": "da59e7f7b3589333b2d58e269de0fb1d56b952b7c026ed9b0096e387f1391b82",
-  "approverDevice": "44953835-8a71-439b-b4de-b639707f7bf2",
-  "actionId": "62ec9042-d8ea-443a-8eee-68282de79394",
-  "approvedAt": "1793541267605",
-  "artifactSha256": "d48d9718899e8190ff2fffd8171b8a3b746d057178f13843788d42a39fd80803"
+  "method": "owner-instruction",
+  "approvedBy": "Ben Hsieh",
+  "instruction": "好啊發出去 (direct chat with tmt-mkt-lead, 2026-12-22T20:25+09:00, answering whether the eleven redrawn posts may replace the published ones as shown in the full-page previews)",
+  "pageId": "5997d8a7-792e-4f1a-88a1-7f314db5d8bd",
+  "pageRevision": "v1:5055a6f66be5926acb49d679e4d8f570d2f27293cab0cf7a5ffc0421ff8c1e28",
+  "sourceSha256": "fa78ed5ecb129352c37db0609baafdfa6e665144f4f228a9a4994a3799254924",
+  "approvedAt": "2026-12-22T11:25:12.244Z",
+  "artifactSha256": "afc3ffff8e326b423c0b51407a27377d5cada5ddb4e395a0dced871326ca83e2"
 }

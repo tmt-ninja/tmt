@@ -38,7 +38,8 @@ test("blog URLs derive from the site base and escape metadata", () => {
       (html.match(/href="https:\/\/github.com\/renamed-owner\/renamed-repo"/g) ?? []).length,
       2,
     );
-    assert.ok(!html.includes(`href="${base}"`));
+    // The blog names the team site at the root of the domain once, in its header.
+    assert.equal(html.split(`href="${base}"`).length - 1, 1);
     assert.ok(html.includes(`href="${origin}${base}blog/"`));
   }
   for (const base of ["../", "//host/", "/a/../", "/missing-slash"])
@@ -119,19 +120,52 @@ test("repository configuration accepts a build-owned repository and rejects URLs
     assert.throws(() => repositoryUrl(value), /must name owner\/repository/);
 });
 
-test("index snapshot and optional key number render escaped; tag pages retain their intro", () => {
+const story = (n, extra = {}) => ({
+  meta: { ...meta, slug: `story-${n}`, title: `Story ${n}`, ...extra },
+});
+
+test("the newest story rides the cart with its key number escaped; tag pages keep story numbers", () => {
   const location = locationConfig({ base: "/tmt/" });
-  const post = { meta: { ...meta, keyNumber: { value: "2.9× <x>", label: "tokens & lines" } } };
-  const html = indexBody([post], site, location);
-  assert.match(html, /We run a team of agents\.<br>These are the numbers\./);
+  const post = story(2, { keyNumber: { value: "2.9× <x>", label: "tokens & lines" } });
+  const posts = [post, story(1)];
+  const html = indexBody(posts, site, location);
   assert.match(html, /never reads the code/);
+  assert.match(html, /class="cart" href="\/tmt\/blog\/posts\/story-2\/"/);
   assert.match(html, /2\.9× &lt;x&gt;/);
   assert.match(html, /tokens &amp; lines/);
-  assert.doesNotMatch(html, /article-number|article-arrow|Field notes/);
-  assert.match(indexBody([{ meta }], site, location), /class="article-key-number"><\/div>/);
-  const topic = indexBody([post], site, location, "en", false, { tag: "engineering" });
+  assert.doesNotMatch(indexBody([story(1)], site, location), /undefined|NaN/);
+  const topic = indexBody([story(1)], site, location, "en", false, {
+    tag: "engineering",
+    all: [post, story(2.5), story(1)],
+  });
   assert.match(topic, /Articles tagged #engineering/);
-  assert.doesNotMatch(topic, /index-stats|index-contact/);
+  assert.match(topic, /<b>01<\/b><span>Story 1</);
+  assert.doesNotMatch(topic, /class="shop"|class="till"/);
+  const older = indexBody([post], site, location, "en", false, { tag: "usage", all: posts });
+  assert.match(older, /<b>02<\/b><span>Story 2</);
+});
+
+test("older stories fill shelves of six, one object each, and only the first shelf shows", () => {
+  const location = locationConfig({ base: "/" });
+  const posts = Array.from({ length: 15 }, (_, i) => story(15 - i));
+  const html = indexBody(posts, site, location);
+  const shelves = [
+    ...html.matchAll(/<div class="page" data-page="(\d)"( hidden)?>([\s\S]*?)<\/div>/g),
+  ];
+  const on = (page) =>
+    shelves
+      .filter(([, n]) => Number(n) === page)
+      .flatMap(([, , , things]) => [...things.matchAll(/aria-label="(\d+)\./g)])
+      .map(([, n]) => Number(n));
+  assert.deepEqual(on(1), [14, 13, 12, 11, 10, 9]);
+  assert.deepEqual(on(2), [8, 7, 6, 5, 4, 3]);
+  assert.deepEqual(on(3), [2, 1]);
+  assert.ok(shelves.every(([, n, hidden]) => Boolean(hidden) === n > 1));
+  // The archive below holds every story, so nothing depends on the shelves or on scripts.
+  assert.equal(html.match(/<li lang="en"><a href="\/blog\/posts\//g).length, 15);
+  // Drawings repeat; ids may not.
+  const ids = [...html.matchAll(/ id="([^"]+)"/g)].map(([, id]) => id);
+  assert.equal(new Set(ids).size, ids.length);
 });
 
 test("generation validates the actual root's committed stats before writing output", async () => {

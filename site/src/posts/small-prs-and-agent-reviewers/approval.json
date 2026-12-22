@@ -2,10 +2,10 @@
   "decision": "approved",
   "method": "owner-instruction",
   "approvedBy": "Ben Hsieh",
-  "instruction": "Ben on Colab page 553c5d10, 2026-11-22: fix it yourselves, judge whether it suits marketing, then publish it.",
-  "pageId": "553c5d10-c8de-4323-acf9-655f4e813ea4",
-  "pageRevision": "v1:52c55ebd786d3c16fdbdc35d19aa98f456332700833c684ef2dd19353cfb38bf",
-  "sourceSha256": "38442dd9c292b26d80ba5ec3df12c5a54cbda38acd3b04214f9b5e6613aef99a",
-  "approvedAt": "2026-11-21T16:53:28.322Z",
-  "artifactSha256": "b95d9b85a940ef11187920981b31d4f82dacbb1dbe8d5a9466a3e44983774364"
+  "instruction": "好啊發出去 (direct chat with tmt-mkt-lead, 2026-12-22T20:25+09:00, answering whether the eleven redrawn posts may replace the published ones as shown in the full-page previews)",
+  "pageId": "db9686fc-8ec8-4fbf-afc2-595ec23c8fdb",
+  "pageRevision": "v1:f8e9c6ee26f42e0c777676e1e4cdf20f63e77c5d806c5eca36ac8be73c95a42e",
+  "sourceSha256": "388491560c1d10dc16935a35b0731d83573a89c07fd774b7ab8b095db842a6dc",
+  "approvedAt": "2026-12-22T11:25:13.040Z",
+  "artifactSha256": "444b4a0c65d5e808a6900976a792bba337a6db56a392854f31411940c700ad31"
 }

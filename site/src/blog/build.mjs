@@ -13,6 +13,7 @@ import {
 import { languages, indexPath, postPath } from "./languages.mjs";
 import { postTags, tagPath } from "./tags.mjs";
 import { validateStats } from "./stats.mjs";
+import { teamBody, teamDescription, teamTitle } from "./team.mjs";
 
 // Generated HTML lives under the Vite root so its output paths are blog/**.
 // Only this directory is disposable; approved src/posts and review records are not.
@@ -128,6 +129,25 @@ export async function generate({
       language.id,
     );
   }
+  // The team site lives beside the blog; pages.mjs puts it at the root of the domain.
+  const team = join(root, "team");
+  await rm(team, { recursive: true, force: true });
+  await mkdir(team, { recursive: true });
+  entries.push(join(team, "index.html"));
+  await writeFile(
+    join(team, "index.html"),
+    layout({
+      site,
+      location,
+      demo,
+      development,
+      kind: "team",
+      title: `${teamTitle} · TMT`,
+      shareTitle: teamTitle,
+      description: teamDescription,
+      body: teamBody(english, location),
+    }),
+  );
   for (const tag of postTags) {
     const tagged = posts.filter(({ meta }) => meta.tags?.includes(tag));
     const tagLanguages = languages.filter(({ id }) =>
@@ -149,7 +169,7 @@ export async function generate({
           location,
           language.id,
           false,
-          { tag },
+          { tag, all: english },
         ),
       });
   }
@@ -175,7 +195,6 @@ export async function generate({
     ".nojekyll": "",
   };
   for (const [path, bytes] of Object.entries(publicFiles)) await write(path, bytes);
-  await copyFile(join(root, "src/blog/mark.svg"), join(output, "mark.svg"));
   await copyFile(join(root, "src/blog/favicon.png"), join(output, "favicon.png"));
   await copyFile(join(root, "src/blog/og.png"), join(output, "og.png"));
   return { output, entries, publicFiles };
@@ -191,7 +210,6 @@ export async function blogBuild({
 }) {
   root = await realpath(root);
   const generated = await generate({ root, base, origin, development, demo, repository });
-  const readFileMark = await readFile(join(root, "src/blog/mark.svg"));
   const readFileFavicon = await readFile(join(root, "src/blog/favicon.png"));
   const readFileShareCard = await readFile(join(root, "src/blog/og.png"));
   return {
@@ -220,7 +238,6 @@ export async function blogBuild({
           this.emitFile({ type: "asset", fileName: `blog/${path}`, source });
         // Layout URLs already include SITE_BASE. vite-ignore leaves them unchanged in dev
         // and build; this plugin owns the file instead of Vite inlining or rebasing it.
-        this.emitFile({ type: "asset", fileName: "blog/mark.svg", source: readFileMark });
         this.emitFile({ type: "asset", fileName: "blog/favicon.png", source: readFileFavicon });
         this.emitFile({ type: "asset", fileName: "blog/og.png", source: readFileShareCard });
       },

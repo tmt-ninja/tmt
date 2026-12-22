@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { prunePages } from "../src/blog/pages.mjs";
 import { verifyDist } from "../src/blog/verify-dist.mjs";
 import { filesBelow } from "../src/blog/site.mjs";
+import { teamDescription, teamTitle } from "../src/blog/team.mjs";
 
 const origin = "https://example.com";
 const repository = "new-owner/project";
@@ -15,6 +16,23 @@ const options = { origin, repository, pages: true };
 // Independent production-shaped fixture, including resources used only by Home.
 const policy =
   "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
+function teamPage(base) {
+  const card = `${origin}${base}blog/og.png`;
+  const meta = [
+    ["description", teamDescription],
+    ["og:type", "website"],
+    ["og:title", teamTitle],
+    ["og:description", teamDescription],
+    ["og:url", origin + base],
+    ["og:image", card],
+    ["twitter:card", "summary_large_image"],
+    ["twitter:title", teamTitle],
+    ["twitter:description", teamDescription],
+    ["twitter:image", card],
+  ].map(([name, content]) => `<meta name="${name}" content="${content}">`);
+  return `<!doctype html><html lang="en"><head><meta http-equiv="Content-Security-Policy" content="${policy}">${meta.join("")}<link rel="canonical" href="${origin}${base}"><script type="module" src="${base}assets/team.js"></script></head><body><h1>Team</h1><a href="${base}blog/">Journal</a><a href="https://github.com/${repository}">GitHub</a></body></html>`;
+}
+
 async function world(base, run) {
   const root = await mkdtemp(join(tmpdir(), "tmt-blog-pages-"));
   const source = join(root, "dist");
@@ -34,6 +52,8 @@ async function world(base, run) {
     "ja/index.html": "<h1>Japanese Home</h1>",
     "colab/index.html": "<h1>Colab</h1>",
     "working/index.html": "<h1>Old chapter redirect</h1>",
+    "team/index.html": teamPage(base),
+    "assets/team.js": "console.log('Team')",
     "assets/home.js": "console.log('Home')",
     "assets/unused.css": "body{color:red}",
     "assets/blog.css": 'body{background:url("./texture.png")} @import "./theme.css";',
@@ -76,7 +96,7 @@ async function world(base, run) {
 
 test("Pages retains language/topic routes and transitive assets while pruning Home at every base", async () => {
   for (const base of ["/", "/tmt/", "/custom/path/"])
-    await world(base, async ({ source, output, files, blog }) => {
+    await world(base, async ({ source, output, files }) => {
       const original = await filesBelow(source);
       const listing = await prunePages(source, output, options);
       await verifyDist(output, options);
@@ -89,23 +109,8 @@ test("Pages retains language/topic routes and transitive assets while pruning Ho
       );
       assert.deepEqual(listing, [...expected, "index.html", "404.html"].sort());
       for (const path of expected) assert.deepEqual(actual[path], original[path]);
-      const rootHtml = actual["index.html"].toString();
-      assert.match(rootHtml, new RegExp(`content="0;url=${blog}"`));
-      assert.ok(
-        rootHtml.includes(
-          '<meta name="description" content="Field notes on building tools for people and agents.">',
-        ),
-      );
-      assert.ok(rootHtml.includes(`<meta property="og:url" content="${origin}${blog}">`));
-      assert.ok(rootHtml.includes(`<meta property="og:image" content="${origin}${blog}og.png">`));
-      assert.ok(rootHtml.includes('<meta name="twitter:card" content="summary_large_image">'));
-      assert.ok(rootHtml.includes('<meta name="twitter:title" content="TMT Journal">'));
-      assert.ok(
-        rootHtml.includes(
-          '<meta name="twitter:description" content="Field notes on building tools for people and agents.">',
-        ),
-      );
-      assert.ok(rootHtml.includes(`<meta name="twitter:image" content="${origin}${blog}og.png">`));
+      // The team site, built beside the blog, is served unchanged at the root of the domain.
+      assert.deepEqual(actual["index.html"], original["team/index.html"]);
       assert.ok(actual["404.html"].toString().includes(`href="https://github.com/${repository}"`));
       await writeFile(join(output, "assets/stale.js"), "stale");
       await prunePages(source, output, options);
@@ -145,11 +150,30 @@ test("Pages rejects leaked HTML/assets, broken dependency closure, wrong reposit
       ["assets/home.js", "console.log('leak')", /Unreferenced file/],
       ["assets/shared.js", null, /Missing Pages target/],
       ["assets/texture.png", null, /Missing Pages target/],
-      ["index.html", "<a href='/tmt/blog/'>Blog</a>", /root redirect/],
+      ["index.html", "<a href='/tmt/blog/'>Blog</a>", /root links/],
       [
         "index.html",
         '<meta http-equiv="refresh" content="0;url=/tmt/blog/"><a href="/tmt/blog/">Blog</a>',
+        /must not redirect/,
+      ],
+      [
+        "index.html",
+        files["team/index.html"].replace(teamDescription, "Another page"),
         /root preview meta/,
+      ],
+      [
+        "index.html",
+        files["team/index.html"].replace(
+          `canonical" href="${origin}/tmt/`,
+          `canonical" href="${origin}/`,
+        ),
+        /root canonical/,
+      ],
+      ["index.html", files["team/index.html"].replace(policy, "default-src *"), /Missing CSP/],
+      [
+        "index.html",
+        files["team/index.html"].replace("</body>", "<script>alert(1)</script></body>"),
+        /must be static/,
       ],
       ["404.html", "<a href='/tmt/blog/'>Blog</a>", /404 links/],
       [

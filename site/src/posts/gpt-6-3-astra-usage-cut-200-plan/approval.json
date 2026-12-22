@@ -2,10 +2,10 @@
   "decision": "approved",
   "method": "owner-instruction",
   "approvedBy": "Ben Hsieh",
-  "instruction": "看起來很好，發出去！ (direct chat with tmt-mkt-lead, 2026-12-19T16:36+09:00, after reviewing the red/black OG, 390 and 1440 previews)",
-  "pageId": "ff9ec14b-e911-444d-a13a-e22fc91a1a6a",
-  "pageRevision": "v1:9f0d92d039af3833ccef82def282e26a913dea54db18203516d02a698db8d124",
-  "sourceSha256": "0eb704d37bd200a1a024c2e84502d1915bc28873d40acbfc6bae1d1021d3e177",
-  "approvedAt": "2026-12-19T07:44:56.114Z",
-  "artifactSha256": "55a709ba5b1d3ac36516a910617a4a68b9542bf3ceb3e6f13399799092c31777"
+  "instruction": "好啊發出去 (direct chat with tmt-mkt-lead, 2026-12-22T20:25+09:00, answering whether the eleven redrawn posts may replace the published ones as shown in the full-page previews)",
+  "pageId": "37de708f-8ef8-49e5-9d47-8ff88f38b493",
+  "pageRevision": "v1:cbd28f9d85ca58833ac2f66f7230897fcb24a5fdbc5dfd4cd2f719f8a70955e9",
+  "sourceSha256": "5895a6012b1922df92a67d19503a388b53ac41b77fd2b6e353e7ab90d0b48da4",
+  "approvedAt": "2026-12-22T11:25:11.987Z",
+  "artifactSha256": "c40845cfb5c919e57ae3afd07b2c22fed4a1eefdf190b1550fee84fa29585a96"
 }
