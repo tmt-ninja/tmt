@@ -177,9 +177,18 @@ func ManageWithAssets(ctx context.Context, root, exe string, m Management, tree 
 		return "", nil, err
 	}
 	if code != 200 {
-		var refused struct{ Code string }
-		if json.Unmarshal(data, &refused) == nil && refused.Code == "STOPPED" {
-			return "", nil, colabstore.ErrUnsigned
+		var refusal struct{ Code string }
+		if json.Unmarshal(data, &refusal) == nil {
+			switch refusal.Code {
+			case spaceFull:
+				return "", nil, colabstore.ErrSpaceFull
+			case spaceUsedUp:
+				return "", nil, colabstore.ErrSpaceUsedUp
+			case "STOPPED":
+				return "", nil, colabstore.ErrUnsigned
+			case "CAPACITY":
+				return "", nil, colabstore.ErrCapacity
+			}
 		}
 		return "", nil, colabstore.ErrDenied
 	}

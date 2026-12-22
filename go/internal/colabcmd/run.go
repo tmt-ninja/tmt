@@ -82,6 +82,12 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, app fs.FS) in
 		if errors.Is(err, colabstore.ErrCapacity) {
 			code = "COLAB_CAPACITY"
 		}
+		if errors.Is(err, colabstore.ErrSpaceFull) {
+			code = "COLAB_SPACE_FULL"
+		}
+		if errors.Is(err, colabstore.ErrSpaceUsedUp) {
+			code = "COLAB_SPACE_USED_UP"
+		}
 		if errors.Is(err, page.ErrSourcePublication) {
 			code = "COLAB_EXPORT_FAILED"
 		}

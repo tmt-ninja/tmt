@@ -5911,7 +5911,7 @@ Session returns exactly `{deviceId, publicKey, grantRevision, name}`; revision
 is decimal text. It works before Colab extension-key registration and forwards
 no credential. Pages returns exactly `{spaceId, ownerKey, revision, projects, pages, pageIds}`;
 `projects` is the space's [project names](#projects-3747), sorted by code point;
-`pageIds` is sorted, at most 1,000 entries, each exactly `{pageId, deleted}`. It includes
+`pageIds` is sorted, at most 4,000 entries ([Page limit](#page-limit-8658)), each exactly `{pageId, deleted}`. It includes
 the existing retained deleted-page IDs solely to prevent historical prefixes rebinding;
 no title/content of deleted pages is exposed. Its non-deleted IDs exactly match `pages`.
 Browser discovery caps the complete serialized metadata response at 2 MiB.
@@ -5953,7 +5953,7 @@ Web Lock `colab-page-list:<mount>` reads the list once, holds with its token and
 each answer; it posts each list's revisions on the BroadcastChannel of the same name, and answers a
 new tab's `hello` with the latest. The other tabs only listen: a message that is not exactly
 `{v:1,type:"hello"}` or `{v:1,type:"revisions",listToken,revisions:[[pageId,revision,contentRevision],…]}`
-(a canonical list token, at most 1,000 canonical page IDs, revision tokens and content revisions)
+(a canonical list token, at most 4,000 canonical page IDs, revision tokens and content revisions)
 is ignored, and a valid
 one is only a hint that pages moved, since every tab compiles from its own verified page reads. The
 hint also decides whether a page open may reuse the last verified owner list (below), so a forged
@@ -5995,7 +5995,7 @@ cutoff makes no rollback claim: `COLAB_RELEASE_REPLACEMENT` and the private fail
 name the selected release and manual recovery, and the service exits unsuccessfully.
 An older serve that predates this behavior still needs the named manual restart. Browser
 reload remains explicit and follows the existing draft rules.
-`pages`is sorted by page ID, at most 1,000 entries, each exactly`{pageId, epoch, sharing, history, archived, retentionDays, lastUpdateAtMs,
+`pages`is sorted by page ID, at most 4,000 entries, each exactly`{pageId, epoch, sharing, history, archived, retentionDays, lastUpdateAtMs,
 projects}` plus `pinned:true` on a pinned page ([Pins](#pins-4356)). `projects` is the page's [display-only project set](#projects-3747). Retention and last edit use the same verified projection
 as `ls/show`, defined in [Local management CLI](#local-management-cli-1307).
 Local creation/epoch records own
@@ -6691,7 +6691,7 @@ Sync rechecks live subscriptions after the callback before sending queued data.
 Success is JSON `{operationId, membershipHead:{revision, statementHash}}`, using the
 operation's committed head even after later mutations. Clients refresh and verify
 the owner log/wraps through bounded catchup; this reply is not authority. Errors are
-400 INVALID, 403 DENIED/EXPIRED, 409 CONFLICT/STALE_HEAD/STOPPED/TEMPLATE_CHANGED/COLAB_TEAM_TAKEN and 503 CAPACITY/UNAVAILABLE.
+400 INVALID, 403 DENIED/EXPIRED, 409 CONFLICT/STALE_HEAD/STOPPED/TEMPLATE_CHANGED/COLAB_TEAM_TAKEN/COLAB_SPACE_FULL/COLAB_SPACE_USED_UP and 503 CAPACITY/UNAVAILABLE.
 `STOPPED` answers a link removal or replacement that is in force and whose statement did not
 follow yet ([Ending access](#ending-access)); no replacement was made. The browser takes it as an
 unknown outcome and offers the same request again. That goes on from there, or answers the changed
@@ -6993,6 +6993,20 @@ prints `pin` (the system, which follows the draft), the `meta` line to copy, `lo
 (this release's lock), `principles` and each component's `tag`, `props`, `slots` and `examples` of
 that release, never its code or CSS. An unknown system is `COLAB_DESIGN_SYSTEM_NOT_FOUND`; a missing
 release `COLAB_DESIGN_RELEASE_NOT_FOUND`. Both commands change nothing.
+
+### Page limit (#8658)
+
+A space holds at most 1,000 pages. Archived pages count and deleted ones do not. Every way to make a
+page checks this in the transaction that makes it, before anything is written: 409
+`COLAB_SPACE_FULL` over HTTP, a `rejected` result with that code and a message on the socket, and
+`COLAB_SPACE_FULL` from the CLI. A `subpage.createBatch` counts all the pages it still has to make
+first and is refused whole.
+
+A deleted page keeps its row, so that its short link never names another page. One list therefore
+reads up to 4,000 page IDs, deleted ones included. A page that would pass that is refused the same way
+with `COLAB_SPACE_USED_UP`, also when the space is full; deleting pages makes no room for it. A space that an earlier version let
+past 1,000 pages still lists, opens, archives, deletes, exports and backs up its pages. It takes new
+pages once it is under the limit.
 
 ### Local management CLI (#1307)
 
@@ -7788,7 +7802,7 @@ pagination. Replies contain only these allowlisted descriptors and the one bound
 excerpt, never passage HTML, other discussion bodies or certificate bytes. The browser validates exact keys, byte/count/text bounds, UUID
 uniqueness and states before rendering any descriptor as inert text. A malformed,
 failed or stale result remains unknown, never an empty complete list. Discovery
-keeps its 2 MiB and 1,000-page bounds.
+keeps its 2 MiB and 4,000-page bounds.
 
 The owner app's dashboard is the one browser consumer: it reads this route for its first 20
 chapters' pages to show each chapter's passage, without writing anything. The route never marks a

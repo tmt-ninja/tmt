@@ -13,6 +13,7 @@ import {
   type Pending,
   type Selection,
 } from '../src/management.js';
+import { text } from '../src/strings.js';
 import type { Registration } from '../src/registration.js';
 import type { Bootstrap, PageInfo } from '../src/bootstrap.js';
 const records = new Map<string, unknown>();
@@ -777,4 +778,10 @@ it('signs the initial binding and preserves the created ID when only the link fa
   await expect(client.newPage({ ...fields, operationId })).rejects.toMatchObject({
     code: 'COLAB_TEAM_TAKEN',
   });
+  // A space without room is a settled refusal, never an unknown outcome.
+  for (const code of ['COLAB_SPACE_FULL', 'COLAB_SPACE_USED_UP']) {
+    vi.stubGlobal('fetch', async () => new Response(code, { status: 409 }));
+    await expect(client.newPage({ ...fields, operationId })).rejects.toMatchObject({ code });
+    expect(text.templates.createRefused(code)).toContain('Nothing was created');
+  }
 });

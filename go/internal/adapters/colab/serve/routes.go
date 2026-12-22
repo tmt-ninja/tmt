@@ -34,6 +34,13 @@ const mintBatchProtocol = "colab-sync-v2-mint-batch"
 // mintBatch is how many reads one batch may mint.
 const mintBatch = 16
 
+// Both refuse a page that the space has no room for. Nothing was written.
+// Deleting pages makes room for the first only.
+const (
+	spaceFull   = "COLAB_SPACE_FULL"
+	spaceUsedUp = "COLAB_SPACE_USED_UP"
+)
+
 func strict(raw []byte, target any) error {
 	return jsonv2.Unmarshal(raw, target, jsonv2.RejectUnknownMembers(true))
 }
@@ -85,6 +92,10 @@ func result(w http.ResponseWriter, data any, err error) {
 		deny(w, 409)
 	case errors.Is(err, colabstore.ErrInvalid), errors.Is(err, colabmodel.ErrInvalid):
 		deny(w, 400)
+	case errors.Is(err, colabstore.ErrSpaceFull):
+		respond(w, 409, object{"code": spaceFull})
+	case errors.Is(err, colabstore.ErrSpaceUsedUp):
+		respond(w, 409, object{"code": spaceUsedUp})
 	case errors.Is(err, colabstore.ErrCapacity):
 		deny(w, 413)
 	default:

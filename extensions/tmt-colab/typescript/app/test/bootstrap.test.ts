@@ -1,6 +1,12 @@
 import { afterEach, expect, it, vi } from 'vite-plus/test';
 import { deriveSpaceId, encodeBinary } from '@tmt/colab-client';
-import { AUTHOR_BYTES, DISCOVERY_BYTES, PAGE_TITLE_BYTES, discover } from '../src/bootstrap.js';
+import {
+  AUTHOR_BYTES,
+  DISCOVERY_BYTES,
+  LIST_PAGES,
+  PAGE_TITLE_BYTES,
+  discover,
+} from '../src/bootstrap.js';
 import { record } from '../src/storage.js';
 const storage = vi.hoisted(() => ({ pin: undefined as unknown }));
 vi.mock('../src/storage.js', () => ({
@@ -297,6 +303,30 @@ it('keeps a reply the owner filled to its budget with titles inside the bounded 
   expect(new TextEncoder().encode(body).length).toBeLessThanOrEqual(DISCOVERY_BYTES);
   const boot = await discover(mount);
   expect(boot.pages.filter((p) => p.title !== undefined)).toHaveLength(fit);
+});
+it('opens a space that is over the page limit, up to the bound of one list', async () => {
+  vi.stubGlobal('navigator', {
+    locks: { request: async (_key: string, run: () => unknown) => run() },
+  });
+  const page = (index: number) => ({
+    ...metadata,
+    pageId: `10000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`,
+  });
+  // 1,100 live pages, then deleted ones that only the ID list names.
+  const live = Array.from({ length: 1100 }, (_, index) => page(index));
+  const list = async (known: number) => {
+    await response(live);
+    const reply = (await (await fetch('list')).json()) as { pageIds: unknown[] };
+    for (let index = live.length; index < known; index++)
+      reply.pageIds.push({ pageId: page(index).pageId, deleted: true });
+    const body = JSON.stringify(reply);
+    expect(body.length).toBeLessThan(DISCOVERY_BYTES);
+    vi.stubGlobal('fetch', async () => new Response(body));
+  };
+  await list(LIST_PAGES);
+  expect((await discover(mount)).pages).toHaveLength(1100);
+  await list(LIST_PAGES + 1);
+  await expect(discover(mount)).rejects.toThrow();
 });
 it('accepts state-only list rows and refuses invalid state', async () => {
   vi.stubGlobal('navigator', {

@@ -843,6 +843,8 @@ export class ManagementClient implements ManagementPort {
           EXPIRED: 403,
           CONFLICT: 409,
           STALE_HEAD: 409,
+          COLAB_SPACE_FULL: 409,
+          COLAB_SPACE_USED_UP: 409,
           COLAB_TEAM_TAKEN: 409,
           TEMPLATE_CHANGED: 409,
           PROJECT_PREFIX_ISSUED: 409,

@@ -32,6 +32,14 @@ func appendStatement(ctx context.Context, tx *sql.Tx, key *Keyring, prev *colabm
 	return v, err
 }
 func bootstrap(ctx context.Context, tx *sql.Tx, key *Keyring, page string) (*colabmodel.Authority, error) {
+	log, err := bootstrapMembership(ctx, tx, key)
+	if err != nil {
+		return nil, err
+	}
+	return log.Fold(page)
+}
+
+func bootstrapMembership(ctx context.Context, tx *sql.Tx, key *Keyring) (*colabmodel.VerifiedLog, error) {
 	var exists bool
 	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM owner_state)").Scan(&exists); err != nil {
 		return nil, err
@@ -60,7 +68,7 @@ func bootstrap(ctx context.Context, tx *sql.Tx, key *Keyring, page string) (*col
 			return nil, err
 		}
 	}
-	return readLog(ctx, tx, key, page)
+	return readMembership(ctx, tx, key)
 }
 
 // RegisterOwnerDevice creates the space's management enrollment once and
@@ -124,12 +132,19 @@ func (s *Store) NewPage(ctx context.Context, key *Keyring, page string, shell bo
 		return err
 	}
 	defer tx.Rollback()
-	a, err := bootstrap(ctx, tx, key, page)
+	log, err := bootstrapMembership(ctx, tx, key)
+	if err != nil {
+		return err
+	}
+	a, err := log.Fold(page)
 	if err != nil {
 		return err
 	}
 	if a.Policy.Epoch != 1 || !a.Policy.Writable() {
 		return ErrInvalid
+	}
+	if err = admitPages(ctx, tx, log, 1); err != nil {
+		return err
 	}
 	var secret [32]byte
 	rand.Read(secret[:])

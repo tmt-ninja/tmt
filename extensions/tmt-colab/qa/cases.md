@@ -576,3 +576,15 @@ IDs are never reused. A removed case leaves a gap.
 - **Expected:** Both removals answer at once. The removed browser and the private window
   lose the page at once and cannot open it again. In the first browser every letter stays, the
   caret and the text do not move, undo works, and the image and the agent's edit are saved.
+
+### QA-042 Reach the page limit of a space
+
+- **Kind:** functional
+- **Severity:** high
+- **Steps:**
+  1. In a test space with 1,000 pages, archived ones included, make a page from New page and one with
+     `tmt colab page create`. Add a new sub-page from a page's Status details.
+  2. Reload, open a page, archive one, export one and run `tmt colab backup FOLDER`.
+  3. Delete one page and make a page again.
+- **Expected:** Step 1 makes nothing, and each refusal says that the space holds at most 1,000 pages and
+  that deleting pages makes room. Everything in step 2 works. Step 3 makes the page.

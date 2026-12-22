@@ -213,6 +213,10 @@ type preparedEdit struct {
 // contentCode names why the owner refused a page's content.
 func contentCode(err error) string {
 	switch {
+	case errors.Is(err, colabstore.ErrSpaceFull):
+		return spaceFull
+	case errors.Is(err, colabstore.ErrSpaceUsedUp):
+		return spaceUsedUp
 	case errors.Is(err, colabstore.ErrCapacity):
 		return "COLAB_CAPACITY"
 	case errors.Is(err, page.ErrTeamTaken):
