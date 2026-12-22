@@ -88,7 +88,10 @@ func (m PlanAdd) valid() bool { return m.Kind == "plan.add" }
 
 func (m PlanAdd) change(before core.OrchSnapshot, _ uint64) (ConfigMutation, core.OrchSnapshot, error) {
 	after, err := core.AddOrchPlan(before, m.plan)
-	return m, after, err
+	if slices.ContainsFunc(before.Plans, func(p core.OrchPlan) bool { return p.ID == m.plan.ID }) {
+		return m, after, locateConflict(err, planDuplicate("id"))
+	}
+	return m, after, locateConflict(err, planCollision(before.Plans, m.plan))
 }
 
 // PlanSet is native plan.set; Plan selects by UUID or exact name and is
@@ -114,14 +117,42 @@ func (m PlanSet) change(before core.OrchSnapshot, _ uint64) (ConfigMutation, cor
 	}
 	current := selected[0]
 	if m.plan.ID != current.ID {
-		return nil, core.OrchSnapshot{}, core.ErrOrchInput
+		return nil, core.OrchSnapshot{}, &core.OrchInputProblem{Field: "id", Reason: "invalid", Expected: "the selected plan's id"}
 	}
 	if m.plan.Revision != current.Revision {
 		return nil, core.OrchSnapshot{}, core.ErrOrchConflict
 	}
 	m.Plan = current.ID
 	after, err := core.SetOrchPlan(before, current.Revision, m.plan)
-	return m, after, err
+	return m, after, locateConflict(err, planCollision(before.Plans, m.plan))
+}
+
+func planDuplicate(field string) *core.OrchInputProblem {
+	return &core.OrchInputProblem{Field: field, Reason: "duplicate", Expected: "a " + field + " no other plan uses"}
+}
+
+// planCollision names the field of candidate that another plan already holds.
+func planCollision(plans []core.OrchPlan, candidate core.OrchPlan) *core.OrchInputProblem {
+	for _, plan := range plans {
+		switch {
+		case plan.ID == candidate.ID:
+		case plan.Name == candidate.Name:
+			return planDuplicate("name")
+		case plan.Priority == candidate.Priority:
+			return planDuplicate("priority")
+		}
+	}
+	return nil
+}
+
+// locateConflict adds the colliding field to a plan conflict.
+func locateConflict(err error, problem *core.OrchInputProblem) error {
+	if err != core.ErrOrchConflict || problem == nil {
+		return err
+	}
+	failure := *core.ErrOrchConflict
+	failure.Input = problem
+	return &failure
 }
 
 // PlanRemove is native plan.rm, normalized like PlanSet.

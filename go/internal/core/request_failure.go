@@ -12,6 +12,7 @@ type RequestFailure struct {
 	Suggestion      string
 	CurrentRevision *uint64                          // Set by the attention writer on a revision conflict.
 	Sending         *OrchEffectiveField[OrchSending] // Policy evidence for a rejected talk route.
+	Input           *OrchInputProblem                // Where a plan input was refused.
 }
 
 func (f *RequestFailure) Error() string {

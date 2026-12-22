@@ -93,7 +93,9 @@ func readFailure(err error) *core.RequestFailure {
 	}
 	switch {
 	case errors.Is(err, core.ErrOrchInput):
-		return &core.RequestFailure{Code: "ORCH_INPUT_INVALID", Message: "Invalid orchestration input or calendar selection.", Status: 1}
+		var problem *core.OrchInputProblem
+		errors.As(err, &problem)
+		return &core.RequestFailure{Code: "ORCH_INPUT_INVALID", Message: "Invalid orchestration input or calendar selection.", Status: 1, Input: problem}
 	case errors.Is(err, core.ErrOrchLimit):
 		return &core.RequestFailure{Code: "ORCH_LIMIT", Message: "Orchestration query exceeds its bounded expansion.", Status: 1}
 	case errors.Is(err, core.ErrOrchZone):

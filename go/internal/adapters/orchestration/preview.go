@@ -35,8 +35,8 @@ func ReadPreview(ctx context.Context, reader ports.OrchReader, query OverviewQue
 		if plan.ID == candidate.ID {
 			continue
 		}
-		if plan.Name == candidate.Name || plan.Priority == candidate.Priority {
-			return PreviewView{}, readFailure(core.ErrOrchInput)
+		if problem := planCollision([]core.OrchPlan{plan}, candidate); problem != nil {
+			return PreviewView{}, readFailure(problem)
 		}
 		afterPage.Policy.Plans = append(afterPage.Policy.Plans, plan)
 	}

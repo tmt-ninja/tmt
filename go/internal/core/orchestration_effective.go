@@ -52,12 +52,18 @@ type OrchTimelineInterval struct {
 // NormalizeOrchSchedule turns daily into weekly and aligns weekly anchors to
 // their Monday, matching the canonical plan document.
 func NormalizeOrchSchedule(schedule OrchPlanSchedule) (OrchPlanSchedule, error) {
+	refuse := func(field, expected string) (OrchPlanSchedule, error) {
+		return OrchPlanSchedule{}, &OrchInputProblem{Field: field, Reason: "invalid", Expected: expected}
+	}
 	switch schedule.Kind {
 	case "always":
 		return OrchPlanSchedule{Kind: "always"}, nil
 	case "once":
-		if schedule.StartMs == 0 || schedule.StartMs >= schedule.EndMs || !ValidJSSafeInteger(schedule.EndMs) {
-			return OrchPlanSchedule{}, ErrOrchInput
+		if schedule.StartMs == 0 {
+			return refuse("startMs", "a positive Unix millisecond instant")
+		}
+		if schedule.StartMs >= schedule.EndMs || !ValidJSSafeInteger(schedule.EndMs) {
+			return refuse("endMs", "an instant after startMs")
 		}
 		return OrchPlanSchedule{Kind: "once", StartMs: schedule.StartMs, EndMs: schedule.EndMs}, nil
 	case "daily":
@@ -68,23 +74,34 @@ func NormalizeOrchSchedule(schedule OrchPlanSchedule) (OrchPlanSchedule, error) 
 	case "weekly":
 		day, err := time.Parse(time.DateOnly, schedule.AnchorDate)
 		if err != nil || day.Format(time.DateOnly) != schedule.AnchorDate {
-			return OrchPlanSchedule{}, ErrOrchInput
+			return refuse("anchorDate", "a YYYY-MM-DD date")
 		}
 		schedule.AnchorDate = day.AddDate(0, 0, -((int(day.Weekday()) + 6) % 7)).Format(time.DateOnly)
 	default:
-		return OrchPlanSchedule{}, ErrOrchInput
+		return refuse("kind", "always, once, daily or weekly")
+	}
+	if schedule.IntervalWeeks != 1 && schedule.IntervalWeeks != 2 {
+		return refuse("intervalWeeks", "1 or 2")
+	}
+	const weekdays = "distinct days from 1 (Monday) to 7"
+	if len(schedule.Weekdays) == 0 || len(schedule.Weekdays) > 7 {
+		return refuse("weekdays", weekdays)
 	}
 	start, startOK := orchClockMinute(schedule.Start)
+	if !startOK {
+		return refuse("start", "HH:MM")
+	}
 	end, endOK := orchClockMinute(schedule.End)
-	if (schedule.IntervalWeeks != 1 && schedule.IntervalWeeks != 2) ||
-		len(schedule.Weekdays) == 0 || len(schedule.Weekdays) > 7 || !startOK || !endOK ||
-		(!schedule.AllDay && start == end) {
-		return OrchPlanSchedule{}, ErrOrchInput
+	if !endOK {
+		return refuse("end", "HH:MM")
+	}
+	if !schedule.AllDay && start == end {
+		return refuse("end", "a time other than start, or allDay")
 	}
 	var days [8]bool
 	for _, weekday := range schedule.Weekdays {
 		if weekday < 1 || weekday > 7 || days[weekday] {
-			return OrchPlanSchedule{}, ErrOrchInput
+			return refuse("weekdays", weekdays)
 		}
 		days[weekday] = true
 	}

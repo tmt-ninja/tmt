@@ -84,7 +84,10 @@ type application struct {
 	requests  ports.RequestService
 	store     ports.Store
 	// hookStarted replaces a provider callback's budget start in tests.
-	hookStarted        time.Time
+	hookStarted time.Time
+	// orchConsent replaces the terminal consent of an orchestration
+	// configuration write in tests.
+	orchConsent        func() (bool, error)
 	caller             callerSelector
 	live               liveTalkHost
 	tmux               func() (tmux.Client, error)

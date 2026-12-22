@@ -107,6 +107,17 @@ CLI not-found exits 3; other failures exit 1. The local API retains version-1
 fault exit 1. Storage keeps its established typed
 access/refusal contract.
 
+`plan add`, `plan set` and `preview --file` locate a refused plan. The message
+names it, and `--json` adds `error.reason`, `error.changed: false`, and either
+`error.field` (a path such as `schedule.start` or `members[0].fields`) or, for an
+empty file or invalid JSON, `error.line` and `error.column` (from 1, in bytes).
+Reasons are `empty`, `unreadable`, `invalid_json`, `missing`, `unknown_field`,
+`wrong_type`, `duplicate` and `invalid`; a problem with the whole file or
+document has neither field nor position. The code stays `ORCH_INPUT_INVALID`,
+except that a name, priority or `id` another stored plan holds keeps the write's
+`ORCH_CONFLICT` (`duplicate`). A conflict from a change made after the preview
+names no field. The local API's errors are unchanged.
+
 A fresh store shows **Base only**, configuration revision 0, and no recorded decisions.
 No settings row is created until an explicit configuration write. No missing plan
 or job is fabricated; job dispatch and catch-up-once belong to slice 3 (#4891).
@@ -116,8 +127,11 @@ all competing plans, and `plans` retains their source definitions.
 
 ## Configuration writes
 
-`plan add` consumes the same bounded full plan document as preview, with
-`revision: 1`. `plan set` replaces the selected plan, requires its current revision
+`plan add` consumes the bounded plan document of preview. It may omit `id`, which
+Core then generates, and `revision`, which is then 1 (no other value is accepted).
+One command previews and saves the same generated `id`; a separate run without
+`id` generates another. `orch preview` and the API's `plan.add` still take a complete
+document. `plan set` replaces the selected plan, requires its current revision
 and keeps its UUID; `rm` selects that exact plan. Name/priority collisions refuse,
 never reorder. Focus takes one canonical active identity (offline allowed), a
 positive `ms`/`s`/`m`/`h`/`d` duration of at most 30 days in whole milliseconds, or

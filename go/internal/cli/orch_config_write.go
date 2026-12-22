@@ -153,7 +153,7 @@ func (app application) runOrchConfigWrite(ctx context.Context, root home.Root, i
 		}
 		preview, problem := orchestration.PreviewConfig(ctx, store, mutation, now)
 		if problem != nil {
-			return bindingFailure(problem.Code, problem.Message, problem.Status)
+			return orchRequestFailure(problem)
 		}
 		approved := inv.has("yes")
 		if !inv.json {
@@ -164,8 +164,14 @@ func (app application) runOrchConfigWrite(ctx context.Context, root home.Root, i
 				return bindingFailure("OUTPUT_ERROR", "Could not print orchestration preview.", 1)
 			}
 			if !approved {
+				ask := app.orchConsent
+				if ask == nil {
+					ask = func() (bool, error) {
+						return askOrchWriteConsent(app.stdin, stderr, "Save this orchestration change", "Not saved.")
+					}
+				}
 				var err error
-				approved, err = askOrchWriteConsent(app.stdin, stderr, "Save this orchestration change", "Not saved.")
+				approved, err = ask()
 				if err != nil {
 					return bindingFailure("OUTPUT_ERROR", "Could not read orchestration consent.", 1)
 				}
@@ -176,7 +182,7 @@ func (app application) runOrchConfigWrite(ctx context.Context, root home.Root, i
 			applied, problem := orchestration.ApplyConfig(ctx, store, mutation, preview.Approval(),
 				func() uint64 { return uint64(time.Now().UnixMilli()) })
 			if problem != nil {
-				return bindingFailure(problem.Code, problem.Message, problem.Status)
+				return orchRequestFailure(problem)
 			}
 			result.result = &applied
 		}
@@ -212,9 +218,13 @@ func orchPlanMutation(inv invocation) (orchestration.ConfigMutation, *output.Fai
 	if inv.path[2] == "rm" {
 		return orchestration.PlanRemove{Kind: "plan.rm", Plan: inv.operands[0]}, nil
 	}
-	plan, problem := orchestration.ReadCandidateFile(inv.options["file"])
+	read := orchestration.ReadCandidateFile
+	if inv.path[2] == "add" {
+		read = orchestration.ReadNewCandidateFile
+	}
+	plan, problem := read(inv.options["file"])
 	if problem != nil {
-		return nil, bindingFailure(problem.Code, problem.Message, problem.Status)
+		return nil, orchRequestFailure(problem)
 	}
 	var mutation orchestration.ConfigMutation
 	var err error
@@ -227,4 +237,15 @@ func orchPlanMutation(inv invocation) (orchestration.ConfigMutation, *output.Fai
 		return nil, bindingFailure("ORCH_INPUT_INVALID", "Invalid orchestration input or calendar selection.", 1)
 	}
 	return mutation, nil
+}
+
+// orchRequestFailure reports an orchestration refusal; a located plan input
+// names its field or position.
+func orchRequestFailure(problem *core.RequestFailure) *output.Failure {
+	failure := bindingFailure(problem.Code, problem.Message, problem.Status)
+	if input := problem.Input; input != nil {
+		failure.Message, failure.Reason = input.Error(), input.Reason
+		failure.Input = &output.InputLocation{Field: input.Field, Line: input.Line, Column: input.Column}
+	}
+	return failure
 }
