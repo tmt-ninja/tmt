@@ -5978,7 +5978,8 @@ read-only `serve --upgrade-check --json --no-open` confirms its bundled app, exi
 keys and supported store before any cutoff. It does not migrate, open a door or pair a device.
 The check and the replacement call the Core that started the serve. When that executable is gone,
 they call `bin/tmt` of the serve's own installation.
-A failed check leaves the old service live and prints one warning naming both versions and
+A failed check leaves the old service live, with its own release's decoder, and prints one
+warning naming both versions and
 `Run tmt colab stop, then tmt colab serve --background.` It is not final: the same version is
 checked again after five seconds, then after twice the pause before, up to five minutes, until it
 passes or another release is selected. As long as the last check failed, every `tmt colab` command

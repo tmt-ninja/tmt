@@ -45,9 +45,14 @@
 :root[data-colab-update] {
   --colab-update-height: 40px;
 }
-/* The restart instruction names two versions, so it takes two lines on a narrow screen. */
+/* The restart instruction names two versions and two commands: up to four lines on a phone. */
 :root[data-colab-update='serve'] {
   --colab-update-height: 64px;
+}
+@media (max-width: 640px) {
+  :root[data-colab-update='serve'] {
+    --colab-update-height: 96px;
+  }
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) {
