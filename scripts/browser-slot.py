@@ -1,0 +1,514 @@
+"""The host's single Playwright/Chromium slot (#8136). Start it through browser-slot.sh.
+
+  browser-slot.sh --identity <self> --tests N --minutes M [--lead-ok <ref>] -- <command...>
+  browser-slot.sh --status | --pause <reason> | --resume
+
+First come, first served. Every waiter holds a kernel lock on its own numbered
+ticket, so a holder that dies frees its place at once; there is no timeout. The
+holder runs the host-health gate, keeping its place and asking again for up to
+10 minutes while the host is busy, looks for other browsers right before the
+command, and keeps the slot closed while anything its run started is still alive.
+
+Exit codes: the command's own; 2 usage or needs the GUI lead's OK; 3 refused
+before the command started; 70 the run left processes behind.
+
+TMT_HOST_HEALTH names the gate script. TMT_BROWSER_SLOT_DIR, TMT_BROWSER_SLOT_PS,
+TMT_BROWSER_SLOT_POLL, TMT_BROWSER_SLOT_GATE_WAIT and TMT exist for isolated tests: another directory is
+another queue.
+"""
+
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+import re
+import signal
+import stat
+import subprocess
+import sys
+import time
+import uuid
+from contextlib import contextmanager
+from pathlib import Path
+
+LEAD_MINUTES = 6
+GATE_WAIT_SECONDS = 600
+GATE_POLL_SECONDS = 60
+MARKER = "TMT_BROWSER_SLOT_RUN"
+GATE_NOTE = "notes/ada473fa-8c4d-4b12-9686-b44a77791a4b/host-health.sh"
+# Never a browser or a runner, whatever their command line quotes.
+NOT_BROWSERS = re.compile(r"^(-?(sh|bash|zsh|dash|fish)|grep|rg|pgrep|awk|sed|ps|[Pp]ython[\d.]*)$")
+BROWSER = re.compile(
+    r"ms-playwright/.*(chrome|headless_shell|chrome-headless-shell|firefox|pw_run|Chromium|Chrome for Testing)"
+    r"|--user-data-dir=\S*playwright_\w*dev_profile"
+    r"|^(\S*/)?(chrome-headless-shell|headless_shell)( |$)"
+)
+RUNNER = re.compile(r"((playwright(-core)?|@playwright/test)/cli\.js|(^|/)playwright) test( |$)")
+DOORS = ("tmt-remote", "tmt-colab")
+
+
+class Refused(Exception):
+    pass
+
+
+def say(text):
+    print(f"browser-slot: {text}", file=sys.stderr, flush=True)
+
+
+def state_dir():
+    path = Path(os.environ.get("TMT_BROWSER_SLOT_DIR") or f"/tmp/tmt-browser-slot-{os.getuid()}")
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    info = path.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+        sys.exit(f"browser-slot: {path} is not this user's own directory; nothing started.")
+    (path / "tickets").mkdir(mode=0o700, exist_ok=True)
+    return path
+
+
+@contextmanager
+def mutex(root):
+    with open(root / "mutex", "a") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        yield
+
+
+def read_json(path):
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def write_json(path, value):
+    partial = path.with_name(path.name + ".part")
+    partial.write_text(json.dumps(value))
+    partial.replace(path)
+
+
+def locked(handle):
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except BlockingIOError:
+        return False
+
+
+def take_ticket(root, record):
+    """A new last place in line. The returned handle holds the ticket while it is open."""
+    with mutex(root):
+        counter = root / "sequence"
+        number = int(counter.read_text() if counter.exists() else 0) + 1
+        counter.write_text(str(number))
+        path = root / "tickets" / f"{number:012d}"
+        handle = open(path, "w+")
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        handle.write(json.dumps(record))
+        handle.flush()
+    return path, handle
+
+
+def holding(entry):
+    if not entry.get("since"):
+        return "not started"
+    return f"{(time.time() - entry['since']) / 60:.0f} of {entry.get('minutes')} min"
+
+
+def wait_for_turn(root, mine):
+    announced = None
+    while True:
+        with mutex(root):
+            ahead = []
+            for path in sorted((root / "tickets").iterdir()):
+                if path.name >= mine.name:
+                    break
+                with open(path) as handle:
+                    if locked(handle):
+                        path.unlink()  # its process is gone
+                    else:
+                        ahead.append(path)
+        if not ahead:
+            return
+        previous = ahead[-1]
+        if previous != announced:
+            holder = read_json(ahead[0]) or {}
+            say(f"waiting, {len(ahead)} ahead; {holder.get('seat')} (pid {holder.get('pid')}) holds the slot, {holding(holder)}")
+            announced = previous
+        try:
+            # Returns when that process releases its ticket or dies.
+            with open(previous) as handle:
+                fcntl.flock(handle, fcntl.LOCK_EX)
+        except FileNotFoundError:
+            pass
+
+
+def wait_while_paused(root):
+    pause = root / "paused"
+    announced = False
+    while pause.exists():
+        if not announced:
+            say(f"paused: {pause.read_text().strip()}")
+            announced = True
+        time.sleep(float(os.environ.get("TMT_BROWSER_SLOT_POLL", "10")))
+
+
+def output(args):
+    return subprocess.run(args, capture_output=True, text=True, errors="replace").stdout
+
+
+def processes():
+    """(pid, ppid, group, command) of every process, or a refusal when they cannot be listed."""
+    listing = output([os.environ.get("TMT_BROWSER_SLOT_PS", "ps"), "-axww", "-o", "pid=,ppid=,pgid=,command="])
+    rows = []
+    for line in listing.splitlines():
+        parts = line.split(None, 3)
+        if len(parts) == 4:
+            rows.append((int(parts[0]), int(parts[1]), int(parts[2]), parts[3]))
+    if not rows:
+        raise Refused("the process list cannot be read")
+    return rows
+
+
+def own_line(rows):
+    parents = {pid: ppid for pid, ppid, _, _ in rows}
+    pid, line = os.getpid(), set()
+    while pid > 1 and pid not in line:
+        line.add(pid)
+        pid = parents.get(pid, 0)
+    return line
+
+
+def is_browser(command):
+    program = os.path.basename(command.split(" ", 1)[0])
+    if NOT_BROWSERS.match(program):
+        return False
+    if BROWSER.search(command):
+        return True
+    runner = program in ("node", "playwright") and RUNNER.search(command)
+    return bool(runner) and "--list" not in command.split()
+
+
+def marked(token):
+    """Processes that inherited this run's environment, however they detached."""
+    needle = f"{MARKER}={token}"
+    if os.path.isdir("/proc/self"):
+        found = set()
+        for entry in os.listdir("/proc"):
+            if entry.isdigit():
+                try:
+                    with open(f"/proc/{entry}/environ", "rb") as handle:
+                        if needle.encode() in handle.read().split(b"\0"):
+                            found.add(int(entry))
+                except OSError:
+                    pass
+        return found
+    listing = output(["ps", "-axEww", "-o", "pid=,command="])
+    return {int(line.split(None, 1)[0]) for line in listing.splitlines() if needle in line}
+
+
+def working_directory(pid):
+    try:
+        return os.readlink(f"/proc/{pid}/cwd")
+    except OSError:
+        pass
+    try:
+        found = re.search(r"^n(.+)$", output(["lsof", "-a", "-d", "cwd", "-Fn", "-p", str(pid)]), re.M)
+    except OSError:
+        return ""
+    return found[1] if found else ""
+
+
+def is_door(pid, command, tree):
+    """A tmt-remote or tmt-colab started from this worktree."""
+    program = command.split(" ", 1)[0]
+    inside = tree + os.sep
+    return os.path.basename(program) in DOORS and (
+        program.startswith(inside) or (working_directory(pid) + os.sep).startswith(inside)
+    )
+
+
+def born(pid):
+    """With the pid, names one process: a reused pid has another start time."""
+    return output(["ps", "-o", "lstart=", "-p", str(pid)]).strip()
+
+
+def standing_doors(rows, tree):
+    """The doors alive before a run, which are never its leftovers."""
+    return {str(pid): born(pid) for pid, _, _, command in rows if is_door(pid, command, tree)}
+
+
+def leftovers(run):
+    """What still runs after `run`: browsers, its own descendants and its worktree's new doors."""
+    rows = processes()
+    skip = own_line(rows)
+    inherited = marked(run["token"])
+    before = run.get("before", {})
+    found = {}
+    for pid, _, group, command in rows:
+        if pid in skip:
+            continue
+        door = is_door(pid, command, run["worktree"]) and before.get(str(pid)) != born(pid)
+        # macOS hides a system binary's environment, so its process group is checked too.
+        if door or is_browser(command) or pid in inherited or group == run.get("group"):
+            found[pid] = command
+    return found
+
+
+def describe(found):
+    return "\n".join(f"  pid {pid}: {command[:200]}" for pid, command in sorted(found.items()))
+
+
+def gate():
+    home = os.environ.get("TMT_HOME") or os.path.expanduser("~/.config/tmt")
+    script = os.environ.get("TMT_HOST_HEALTH") or os.path.join(home, GATE_NOTE)
+    if not os.access(script, os.X_OK):
+        raise Refused(f"no executable host-health gate at {script}; set TMT_HOST_HEALTH")
+    deadline = time.time() + float(os.environ.get("TMT_BROWSER_SLOT_GATE_WAIT", GATE_WAIT_SECONDS))
+    while True:
+        result = subprocess.run([script, "--gate"], capture_output=True, text=True, errors="replace")
+        verdict = (result.stdout + result.stderr).strip()
+        if result.returncode == 0:
+            break
+        # 1 is the gate's WAIT; anything else is a broken gate and will not clear.
+        if result.returncode != 1 or time.time() >= deadline:
+            raise Refused(f"the host-health gate refused: {verdict}")
+        say(f"host busy, keeping the place: {verdict}")
+        time.sleep(float(os.environ.get("TMT_BROWSER_SLOT_POLL", GATE_POLL_SECONDS)))
+    say(f"host-health: {verdict}")
+
+
+def worktree():
+    result = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+    return os.path.realpath(result.stdout.strip() if result.returncode == 0 else os.getcwd())
+
+
+def fingerprint(tree, command):
+    """One value per command on one state of the tree: a fix makes a new one."""
+    digest = hashlib.sha256()
+    for part in [tree, os.getcwd(), *command]:
+        digest.update(part.encode() + b"\0")
+    for args in (["rev-parse", "HEAD"], ["diff", "HEAD"], ["status", "--porcelain"]):
+        digest.update(subprocess.run(["git", "-C", tree, *args], capture_output=True).stdout)
+    untracked = ["git", "-C", tree, "ls-files", "--others", "--exclude-standard", "-z"]
+    for name in subprocess.run(untracked, capture_output=True).stdout.split(b"\0"):
+        path = os.path.join(os.fsencode(tree), name)
+        if name and os.path.isfile(path):
+            with open(path, "rb") as handle:
+                digest.update(hashlib.sha256(handle.read()).digest())
+    return digest.hexdigest()[:16]
+
+
+def last_result(root, print_id):
+    result = None
+    try:
+        for line in (root / "runs.log").read_text().splitlines():
+            entry = json.loads(line)
+            # A refusal started nothing, so it does not replace a run's result.
+            if entry.get("fingerprint") == print_id and entry.get("result") != "refused":
+                result = entry.get("result")
+    except (OSError, ValueError):
+        pass
+    return result
+
+
+def run_command(root, record):
+    """Runs the command while holder.json names it; returns (exit code, leftovers)."""
+    holder = root / "holder.json"
+    write_json(holder, record)
+    child = None
+    stopped = []
+
+    def name_group():
+        # In the child, before the command exists: a killed holder leaves no unnamed run.
+        write_json(holder, {**record, "group": os.getpid()})
+
+    def forward(number, _frame):
+        stopped.append(number)
+        if child:
+            try:
+                os.killpg(child.pid, number)
+            except ProcessLookupError:
+                pass
+
+    for number in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+        signal.signal(number, forward)
+    try:
+        child = subprocess.Popen(
+            record["command"],
+            env={**os.environ, MARKER: record["token"]},
+            start_new_session=True,
+            preexec_fn=name_group,
+        )
+        record = {**record, "group": child.pid}
+        code = child.wait()
+    except OSError as error:
+        say(f"cannot start the command: {error}")
+        code = 127
+    if stopped:
+        code = 128 + stopped[0]
+    try:
+        found = leftovers(record)
+    except Refused as unknown:
+        found = {0: f"unknown, {unknown}"}  # not proven clean: the record stays
+    if not found:
+        holder.unlink()
+    return (128 - code if code < 0 else code), found
+
+
+def clear_previous(root):
+    """A holder record that outlived its holder stays until its processes are gone."""
+    holder = root / "holder.json"
+    previous = read_json(holder)
+    if previous:
+        found = leftovers(previous)
+        if found:
+            raise Refused(
+                f"still running after the last run ({previous['seat']}, {previous['worktree']}); "
+                "a browser here may not be that run's:\n"
+                f"{describe(found)}\nIts owner stops them; the next run then clears the record."
+            )
+    holder.unlink(missing_ok=True)
+
+
+def wake(identity, text):
+    """Claude Code wakes on its finished background task; other seats need a message."""
+    env = os.environ
+    if env.get("CLAUDECODE") and not (env.get("CODEX_TOOL_CALL_ID") or env.get("ANTIGRAVITY_AGENT")):
+        return
+    kept = {k: env[k] for k in ("PATH", "HOME", "TMT_HOME", "XDG_CONFIG_HOME") if k in env}
+    try:
+        sent = subprocess.run(
+            [env.get("TMT", "tmt"), "talk", identity, text, "--no-reply", "--urgent", "--kind", "fyi"],
+            env=kept,
+            capture_output=True,
+        ).returncode == 0
+    except OSError:
+        sent = False
+    if not sent:
+        say(f"the wake message to {identity} was not sent; not retried")
+
+
+def status(root):
+    paused = root / "paused"
+    if paused.exists():
+        print(f"paused: {paused.read_text().strip()}")
+    with mutex(root):
+        for place, path in enumerate(sorted((root / "tickets").iterdir())):
+            with open(path) as handle:
+                if locked(handle):
+                    continue
+            entry = read_json(path) or {}
+            role = "holds" if place == 0 else "waits"
+            held = f" ({holding(entry)})" if place == 0 else ""
+            print(f"{role}: {entry.get('seat')} pid {entry.get('pid')}{held} {' '.join(entry.get('command', []))}")
+    previous = read_json(root / "holder.json")
+    if previous:
+        print(f"last holder record: {previous['seat']} {previous['worktree']}")
+    print(f"log: {root / 'runs.log'}")
+
+
+def arguments(argv):
+    parser = argparse.ArgumentParser(prog="browser-slot.sh", allow_abbrev=False)
+    parser.add_argument("--identity")
+    parser.add_argument("--tests", type=int)
+    parser.add_argument("--minutes", type=int)
+    parser.add_argument("--lead-ok", help="where tmt-gui-lead allowed this long or repeated run")
+    parser.add_argument("--status", action="store_true")
+    parser.add_argument("--pause", metavar="REASON")
+    parser.add_argument("--resume", action="store_true")
+    cut = argv.index("--") if "--" in argv else len(argv)
+    args = parser.parse_args(argv[:cut])
+    args.command = argv[cut + 1 :]
+    if not (args.status or args.resume or args.pause is not None):
+        if not (args.identity and args.command and (args.tests or 0) > 0 and (args.minutes or 0) > 0):
+            parser.error("--identity, --tests, --minutes and -- <command> are required")
+    return args
+
+
+def main():
+    args = arguments(sys.argv[1:])
+    root = state_dir()
+    if args.status:
+        status(root)
+        return 0
+    if args.pause is not None:
+        (root / "paused").write_text(args.pause)
+        return 0
+    if args.resume:
+        (root / "paused").unlink(missing_ok=True)
+        return 0
+    tree = worktree()
+    print_id = fingerprint(tree, args.command)
+    if not args.lead_ok:
+        why = None
+        if args.minutes > LEAD_MINUTES:
+            why = f"a run over {LEAD_MINUTES} minutes"
+        elif (last_result(root, print_id) or "").startswith(("failed", "leftovers")):
+            why = "a repeat of a failed run on an unchanged tree"
+        if why:
+            say(f"{why} needs tmt-gui-lead's OK; pass --lead-ok '<where it was given>'. Nothing started.")
+            return 2
+    record = {
+        "seat": args.identity,
+        "pid": os.getpid(),
+        "worktree": tree,
+        "command": args.command,
+        "minutes": args.minutes,
+        "token": uuid.uuid4().hex,
+    }
+    entry = {
+        "seat": args.identity,
+        "worktree": tree,
+        "command": args.command,
+        "tests": args.tests,
+        "minutes": args.minutes,
+        "leadOk": args.lead_ok,
+        "fingerprint": print_id,
+    }
+    asked = time.time()
+    ticket, handle = take_ticket(root, record)
+    started = None
+    try:
+        wait_for_turn(root, ticket)
+        with mutex(root):
+            handle.seek(0)
+            handle.truncate()
+            handle.write(json.dumps({**record, "since": time.time()}))
+            handle.flush()
+        wait_while_paused(root)
+        clear_previous(root)
+        gate()
+        rows = processes()
+        mine = own_line(rows)
+        others = {pid: cmd for pid, _, _, cmd in rows if pid not in mine and is_browser(cmd)}
+        if others:
+            raise Refused(f"another browser is running:\n{describe(others)}")
+        started = time.time()
+        record["before"] = standing_doors(rows, tree)
+        code, found = run_command(root, record)
+        entry["result"] = "passed" if code == 0 else f"failed ({code})"
+        if found:
+            say(f"LEFTOVER PROCESSES, the slot is not handed over:\n{describe(found)}")
+            entry["result"] = f"leftovers ({len(found)}), command exit {code}"
+            code = 70
+    except Refused as refusal:
+        say(f"refused, nothing started: {refusal}")
+        entry.update(result="refused", reason=str(refusal))
+        code = 3
+    finally:
+        with mutex(root):
+            ticket.unlink(missing_ok=True)
+        handle.close()
+    entry["at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    entry["waitedSeconds"] = round((started or time.time()) - asked)
+    entry["ranSeconds"] = round(time.time() - started) if started else 0
+    with mutex(root), open(root / "runs.log", "a") as log:
+        log.write(json.dumps(entry) + "\n")
+    outcome = f"browser-slot: {entry['result']} after {entry['ranSeconds']} s"
+    say(f"{entry['result']}; log {root / 'runs.log'}")
+    wake(args.identity, outcome)
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

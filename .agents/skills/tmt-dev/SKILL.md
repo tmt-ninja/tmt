@@ -20,6 +20,7 @@ Read the relevant reference sections before running checks:
   Go builds for the CLI, extensions and Herdr, tooling checks, Project tracking and CI wake.
 - [Focused checks](references/focused-checks.md): driver/runtime, request-ID,
   caller lifecycle, output style and executable-fixture publication checks.
+- [Browser slot](references/browser-slot.md): every Playwright or Chromium run.
 - [tmt-layout](../tmt-layout/SKILL.md): additions, moves and the tracked-file guard.
 - [tmt-e2e](../tmt-e2e/SKILL.md): native fixtures, Docker/tmux scenarios, isolation
   and cleanup; its evidence is separate from tooling tests.
