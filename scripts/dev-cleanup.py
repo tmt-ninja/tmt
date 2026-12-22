@@ -21,6 +21,8 @@ ROOT = Path("/private/tmp") / f"tmt-dev-{os.getuid()}"
 CACHE = Path.home() / "Library/Caches/go-build"
 CAP = 40_000_000_000
 DAY = 86400
+# Go refreshes an entry it reuses once the entry is an hour old, so six idle hours means unused.
+GO_IDLE = 6 * 3600
 SEAT = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 TASK = re.compile(r"(scratch|evidence)-[a-f0-9]{24}")
 GO = r"(^|/)(go([0-9.]+)?|compile|link|vet)([[:space:]]|$)"
@@ -175,7 +177,7 @@ def sweep_go(now, apply):
                     or info.st_nlink != 1 or info.st_dev != device):
                 continue
             total += info.st_blocks * 512
-            if info.st_mtime < now - DAY and info.st_blocks:
+            if info.st_mtime < now - GO_IDLE and info.st_blocks:
                 oldest.append((info.st_mtime_ns, entry, info))
     report(CACHE, "inventory", "allocated Go cache bytes", total)
     if total <= CAP or not oldest:
@@ -186,7 +188,7 @@ def sweep_go(now, apply):
         if total <= CAP:
             break
         size = info.st_blocks * 512
-        report(entry, "eligible", "above soft cap and unused over 24h", size)
+        report(entry, "eligible", "above soft cap and unused over 6h", size)
         if apply:
             if not quiet(PGREP, "-f", GO):
                 return report(CACHE, "keep", "Go active or unknown")

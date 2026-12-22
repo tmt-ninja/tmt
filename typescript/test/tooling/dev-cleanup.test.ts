@@ -137,10 +137,11 @@ assert outside.read_text() == 'outside'
 `);
   });
 
-  it('plans oldest first by allocated bytes, stops at the cap and protects the last day', () => {
+  it('plans oldest first by allocated bytes, stops at the cap and protects the last six hours', () => {
     const output = exercise(`
 assert c.CAP == 40_000_000_000
-recent, oldest, second = cache('a', day), cache('f', 3*day), cache('b', day+1)
+assert c.GO_IDLE == 6 * 3600
+recent, oldest, second = cache('a', c.GO_IDLE), cache('f', 3*day), cache('b', c.GO_IDLE+1)
 for name in ['README', 'trim.txt', 'aa/other']:
     (c.CACHE / name).write_text('keep')
 (c.CACHE / 'aa' / ('a'*64 + '-a')).symlink_to(oldest)
