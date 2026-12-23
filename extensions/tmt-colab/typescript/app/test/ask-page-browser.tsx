@@ -375,6 +375,8 @@ export async function mount(
     /** One answer publication fails, before commit or after a deliberately lost acknowledgement. */
     failAnswerAt?: number;
     recordBeforeFail?: boolean;
+    /** Every answer is committed, and its caller never hears of it. */
+    loseAnswerReceipts?: boolean;
     /** Presentation-only test port for the real Manage dialog. */
     management?: ManagementPort;
     strict?: boolean;
@@ -1051,10 +1053,14 @@ export async function mount(
     remove: (ids) => files.remove(ids),
   };
   let answerPublications = 0;
-  function publishAnswer<T>(body: string, commit: () => T): T {
+  function publishAnswer<T>(body: string, commit: () => T): T | Promise<T> {
     if (body.startsWith('Answer to “') && ++answerPublications === options.failAnswerAt) {
       if (options.recordBeforeFail) commit();
       throw new Error('Fixture answer publication was not confirmed');
+    }
+    if (options.loseAnswerReceipts && body.startsWith('Answer to “')) {
+      commit();
+      return new Promise<T>(() => {});
     }
     return commit();
   }

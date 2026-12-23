@@ -1675,6 +1675,59 @@ test('an interrupted reply returns to its original thread without sending', asyn
   });
 });
 
+test('an answer the serve never took is not called answered, and a reload keeps it (#8921)', async () => {
+  await withWorld(async (world) => {
+    const door = await startDoor(world, await freePort());
+    const reader = await pairBrowser(world, 'reload-answer');
+    let armed = false;
+    let held = 0;
+    await reader.context.routeWebSocket(/\/sync/, (ws) => {
+      const server = ws.connectToServer();
+      ws.onMessage((message) => {
+        const type = (JSON.parse(String(message)) as { type: string }).type;
+        if (armed && type === 'append') {
+          held++;
+          return;
+        }
+        server.send(message);
+      });
+      server.onMessage((message) => ws.send(message));
+    });
+    const question = '10000000-0000-4000-8000-000000000101';
+    const created = createPage(
+      world,
+      'Reload answer',
+      `<tmt-question data-id="${question}" data-kind="single"><p data-question>Keep the heading?</p><span data-choice>Yes</span><span data-choice>No</span></tmt-question>`,
+      undefined,
+      [{ id: question }],
+    );
+    const page = await openPage(door, reader, created);
+    const group = page.locator('[data-question-group]');
+    const line = group.locator('.question-line').first();
+    await line.click();
+    await group
+      .locator('.question-card:visible')
+      .first()
+      .getByLabel('Yes', { exact: true })
+      .check();
+    armed = true;
+    await group.getByRole('button', { name: /^Send answer/ }).click();
+    await expect.poll(() => held, { timeout: 15_000 }).toBeGreaterThan(0);
+    await expect(line).toHaveAttribute('data-state', 'sending');
+    await page.reload();
+    const notice = page.locator('.tmt-ui-shell-notices > .page-unsent[role="alert"]');
+    await expect(notice).toContainText(text.messageInterrupted, { timeout: 15_000 });
+    await notice.getByRole('button', { name: text.annotationUnsentOpen, exact: true }).click();
+    await expect(page.getByTestId('saved-draft')).toContainText(
+      'Answer to “Keep the heading?”: Yes',
+    );
+    const { threads } = JSON.parse(
+      run(world, world.binaries.colab, ['threads', created.pageId, '--json']),
+    );
+    expect(threads).toHaveLength(0);
+  });
+});
+
 test('a lost receipt does not publish another Chat copy after reload', async () => {
   await withWorld(async (world) => {
     const door = await startDoor(world, await freePort());

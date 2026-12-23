@@ -608,6 +608,7 @@ export const text = {
   messageAgentsRetry: 'Try again',
   messageWrite: 'Write a message.',
   messageSending: 'Sending…',
+  answerNotSentYet: 'Not sent yet',
   messageComment: 'Posts as a comment.',
   messageCommentOnly: 'Posts as a comment. No agent will be asked.',
   messageAsks: 'Asks {agents}.',
