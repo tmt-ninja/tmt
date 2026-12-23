@@ -261,7 +261,7 @@ func (s *Store) ClaimInvite(ctx context.Context, e remoteprotocol.Enrollment, co
 type Principal struct {
 	ID, Role, Kind string
 	// Confirmed is true if the local owner compared this device's key with
-	// "tmt remote confirm" on this machine.
+	// "tmt remote members confirm" on this machine.
 	Confirmed bool
 }
 

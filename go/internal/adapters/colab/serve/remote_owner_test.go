@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"testing"
@@ -9,6 +10,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 )
 
 func remoteOwner(t *testing.T, n int, change func(*colabstore.DeviceContext)) http.Header {
@@ -97,4 +99,123 @@ func TestRemoteOwnerWorksOnPagesOnly(t *testing.T) {
 	if _, _, err := websocket.Dial(t.Context(), "ws://localhost/sync", &websocket.DialOptions{HTTPClient: f.client, HTTPHeader: h, Subprotocols: []string{protocol}}); err == nil {
 		t.Fatal("a revoked browser connected")
 	}
+}
+
+// Real frames through the socket: what a frame carries is refused as well, and
+// the page stays as it was.
+func TestRemoteOwnerFramesCannotCarryWhatTheListsRefuse(t *testing.T) {
+	f := typedFixture(t)
+	const question = 21
+	f.command(t, object{"op": "insert", "id": id(question), "type": "question", "text": "Ship?", "props": object{"kind": "single", "description": "Pick one.", "choices": []any{"a", "b"}, "agent": "Kim"}})
+	f.command(t, object{"op": "insert", "id": id(22), "type": "todo", "text": "Check"})
+	now := uint64(time.Now().UnixMilli())
+	h := remoteOwner(t, 5, nil)
+	f.request(t, "POST", "/api/devices/register", wire(t, colabstore.Registration{ID: id(5), Sign: proof("sign", colabmodel.SigningPublicKey([32]byte{5}), now), Enc: proof("enc", [32]byte{7}, now)}), h, 200)
+
+	seal := func(kind, namespace string, previous [32]byte) (object, [32]byte) {
+		t.Helper()
+		snap := f.snapshot(t)
+		c := colabmodel.ObjectContext{Space: f.Space(), Page: id(1), Epoch: number(snap.Authority.Policy.Epoch), Kind: kind, Namespace: namespace,
+			AuthorDevice: id(5), MembershipRevision: number(snap.Authority.PageHead.Revision), StreamSeq: "1", PrevHash: previous}
+		o, err := colabmodel.SealObject(c, snap.Secret, [32]byte{5}, []byte{0, 0}) // an empty Yjs update
+		must(t, err)
+		hash, err := o.Hash()
+		must(t, err)
+		return object{"streamId": id(5), "seq": "1", "envelopeHash": encode(hash[:]), "envelope": encode(o.Bytes())}, hash
+	}
+	batch := func(op object) object {
+		return object{"kind": "blocks", "action": "block.batch", "body": object{"ops": []any{op}}}
+	}
+	revision := f.snapshot(t).Revision
+	joined := func() (*openTab, pageJoined) {
+		t.Helper()
+		tab := f.openTab(t, f.dialAs(t, h), id(5))
+		return tab, tab.join(colabmodel.NewGeneratedID(), true)
+	}
+	agent := func(page *colabschema.PageState) any {
+		return page.Blocks[id(question)].(object)["props"].(object)["agent"]
+	}
+	unchanged := func(name string) {
+		t.Helper()
+		_, now := joined()
+		if got := f.snapshot(t).Revision; got != revision || now.Page == nil || agent(now.Page) != "Kim" || now.Page.Meta["creator"] != nil || now.Page.Meta["owner"] != nil {
+			t.Fatalf("%s changed the page: revision %s, was %s, %v", name, got, revision, now.Page)
+		}
+	}
+
+	// The serve closes the connection right after this answer.
+	denied := func(tab *openTab) any {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), receiveWait)
+		defer cancel()
+		for {
+			_, raw, err := tab.c.Read(ctx)
+			must(t, err)
+			var f object
+			must(t, json.Unmarshal(raw, &f))
+			if f["type"] == "error" {
+				return f["code"]
+			}
+			if f["type"] == "receipt" || f["type"] == "page-changed" {
+				t.Fatalf("accepted: %.320s", raw)
+			}
+		}
+	}
+
+	update, _ := seal("update", "content", [32]byte{})
+	checkpoint, _ := seal("checkpoint", "content", [32]byte{1})
+	for name, fields := range map[string]object{"content update": update, "content checkpoint": checkpoint} {
+		tab, _ := joined()
+		tab.put("append", fields)
+		if got := denied(tab); got != "DENIED" {
+			t.Fatalf("%s = %v", name, got)
+		}
+		unchanged(name)
+	}
+	who := object{"id": id(90), "name": "Kim"}
+	for name, edit := range map[string]object{
+		"page owner":     {"kind": "workfields", "action": "page.set", "body": object{"owner": who}},
+		"page agent":     {"kind": "workfields", "action": "page.set", "body": object{"agent": who}},
+		"creator":        {"kind": "creator", "action": "creator.set", "body": object{"agent": who}},
+		"question agent": {"kind": "questions", "action": "question.agent", "body": object{"id": id(question), "agent": who}},
+		"title":          {"kind": "title", "action": "page.title", "body": object{"title": "Other"}},
+	} {
+		tab, _ := joined()
+		tab.send(colabschema.PageOp{Edit: edit})
+		if got := denied(tab); got != "DENIED" {
+			t.Fatalf("%s = %v", name, got)
+		}
+		unchanged(name)
+	}
+
+	tab, _ := joined()
+	for name, op := range map[string]object{
+		"set the agent":   {"op": "props", "id": id(question), "set": object{"agent": "Pat"}},
+		"clear the agent": {"op": "props", "id": id(question), "unset": []any{"agent"}},
+		"add a question":  {"op": "insert", "id": id(23), "type": "question", "text": "New?", "props": object{"kind": "short", "description": "Say.", "agent": "Pat"}},
+		"turn into one":   {"op": "retype", "id": id(typedBlock), "type": "question", "props": object{"kind": "short", "description": "Say.", "agent": "Pat"}},
+	} {
+		tab.put("blocks", object{"operationId": colabmodel.NewGeneratedID(), "ops": []any{op}})
+		if got := tab.next("blocksresult"); got["state"] != "rejected" || got["code"] != "COLAB_INVALID" {
+			t.Fatalf("%s by blocks = %v", name, got)
+		}
+		tab.send(colabschema.PageOp{Edit: batch(op)})
+		if got := tab.next("page-refused"); got["code"] != "COLAB_INPUT_INVALID" || got["message"] == "" {
+			t.Fatalf("%s by page-change = %v", name, got)
+		}
+		tab.number--
+		unchanged(name)
+	}
+
+	// The same connection still edits, and its own statements are taken.
+	tab.send(colabschema.PageOp{Edit: batch(object{"op": "props", "id": id(22), "set": object{"assignee": "Pat"}})})
+	if got := tab.changed(); len(got.Ops) == 0 {
+		t.Fatalf("assignee = %v", got)
+	}
+	own, hash := seal("update", "own", [32]byte{})
+	tab.put("append", own)
+	tab.next("receipt")
+	combined, _ := seal("checkpoint", "own", hash)
+	tab.put("append", combined)
+	tab.next("receipt")
 }

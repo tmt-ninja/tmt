@@ -238,6 +238,14 @@ func (p *peer) admitFrame(ctx context.Context, f frame) error {
 
 // The signed envelope, not an upload's first frame, identifies the stream.
 func (p *peer) admitAppend(ctx context.Context, sc scope, ns colabstore.Namespace) error {
+	if p.device.RemoteOwner() {
+		// Content that this browser signed itself could hold what the closed
+		// list refuses, so the serve writes all of it.
+		if ns != colabstore.Own {
+			return colabstore.ErrDenied
+		}
+		return nil
+	}
 	switch ns {
 	case colabstore.Content:
 		return p.admitMember(ctx, sc, colabstore.MemberEdit)
@@ -548,6 +556,9 @@ func (p *peer) handle(ctx context.Context, f frame) error {
 		if err != nil {
 			return err
 		}
+		if body, _ := edit.Structured["body"].(object); f.Type == "blocks" && p.device.RemoteOwner() && setsQuestionAgent(body) {
+			return p.send(f.scope, "blocksresult", object{"operationId": f.Operation, "state": "rejected", "code": "COLAB_INVALID"})
+		}
 		return p.publish(ctx, f, edit)
 	case "savestatus":
 		return p.saveStatus(ctx, f)
@@ -680,7 +691,7 @@ func (p *peer) apply(ctx context.Context, f frame, raw []byte) error {
 		chain = session.chain
 		accepted, err = s.owner.Store.AppendLink(ctx, s.owner.Key, session.chain, e, readerNow())
 	} else {
-		if p.pageMember() {
+		if p.pageMember() || p.device.RemoteOwner() {
 			if err := p.admitAppend(ctx, f.scope, e.Namespace); err != nil {
 				s.hub.Unlock()
 				return err

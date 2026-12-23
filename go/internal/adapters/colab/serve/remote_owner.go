@@ -2,7 +2,11 @@ package serve
 
 import (
 	"net/http"
+	"slices"
 	"strings"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
+	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 )
 
 // The owner's browser on another machine works on pages: it reads, edits and
@@ -33,6 +37,42 @@ func remoteOwnerFrame(f frame) bool {
 		return f.Action == "summary.set" || f.Action == "summary.clear"
 	}
 	return false
+}
+
+// remoteOwnerChange closes the page store's way to an edit: a change may type,
+// format and edit blocks. Any other edit goes through the actions above.
+func remoteOwnerChange(c colabschema.PageChange) error {
+	for i, op := range c.Ops {
+		if op.Edit == nil {
+			continue
+		}
+		body, _ := op.Edit["body"].(object)
+		if op.Edit["kind"] != "blocks" || op.Edit["action"] != "block.batch" {
+			return colabstore.ErrDenied
+		}
+		if setsQuestionAgent(body) {
+			return &colabschema.BlockRefused{Operation: i + 1, Op: "question", Code: "COLAB_INPUT_INVALID",
+				Reason: "only a browser on the machine that runs TMT can choose which agent a question asks"}
+		}
+	}
+	return nil
+}
+
+// setsQuestionAgent reports a batch that names or clears the agent of a
+// question block. No other block has that property.
+func setsQuestionAgent(batch object) bool {
+	ops, _ := batch["ops"].([]any)
+	return slices.ContainsFunc(ops, func(v any) bool {
+		op, _ := v.(object)
+		for _, key := range []string{"props", "set"} {
+			props, _ := op[key].(object)
+			if _, named := props["agent"]; named {
+				return true
+			}
+		}
+		unset, _ := op["unset"].([]any)
+		return slices.Contains(unset, any("agent"))
+	})
 }
 
 // pageMember is a network principal that needs a role on each page.
