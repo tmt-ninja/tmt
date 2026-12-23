@@ -72,7 +72,7 @@ func (c Conversations) Markdown() string {
 		line("### Thread %d\n", i+1)
 		line("- Thread ID: %s:%s", t.Writer, t.Id)
 		line("- Status: %s", status)
-		line("- Started by: %s at %s\n", code(t.DeviceName, false), when(integer(t.At)))
+		line("- Started by: %s%s at %s\n", code(t.DeviceName, false), guestNote(t.Guest), when(integer(t.At)))
 		if s := t.Status; s != nil {
 			label := "Reopened"
 			if t.Resolved {
@@ -100,7 +100,7 @@ func (c Conversations) Markdown() string {
 		for j, m := range t.Comments {
 			line("#### Comment %d\n", j+1)
 			line("- Comment ID: %s:%s", m.Writer, m.Id)
-			line("- By: %s at %s (writer %s)", code(m.DeviceName, false), when(integer(m.At)), m.Writer)
+			line("- By: %s%s at %s (writer %s)", code(m.DeviceName, false), guestNote(m.Guest), when(integer(m.At)), m.Writer)
 			line("- Revision: %s", m.Revision)
 			for _, a := range m.Attachments {
 				line("- Attachment: %s %s (%s, %d bytes)", a.Id, code(a.Name, false), a.MediaType, a.SizeBytes)
@@ -138,4 +138,12 @@ func (c Conversations) Markdown() string {
 		}
 	}
 	return strings.TrimSuffix(b.String(), "\n")
+}
+
+// guestNote marks what the owner did not write.
+func guestNote(guest bool) string {
+	if guest {
+		return " (guest, not the owner)"
+	}
+	return ""
 }

@@ -107,7 +107,7 @@ func (c Conversations) resources(base string, overrides Object) []Resource {
 				continue
 			}
 			live[m.Id] = true
-			at := occurrence{chat, "comment:" + m.Writer + ":" + m.Id, m.DeviceName, integer(m.At)}
+			at := occurrence{chat, "comment:" + m.Writer + ":" + m.Id, author(m), integer(m.At)}
 			links(m.Body, at)
 			for _, a := range m.Attachments {
 				add(Resource{Key: "attachment:" + sha([]byte(a.Id)), Title: a.Name, Group: "attachment", Target: Object{"kind": "attachment", "attachmentId": a.Id, "filename": a.Name, "message": Object{"writer": m.Writer, "id": m.Id}, "revision": m.Revision}}, at)
@@ -343,4 +343,12 @@ func encodePart(raw, escaped string) string {
 		}
 	}
 	return out.String()
+}
+
+// author names a comment's writer, and says when it is not the owner.
+func author(m Comment) string {
+	if m.Guest {
+		return m.DeviceName + " (guest)"
+	}
+	return m.DeviceName
 }

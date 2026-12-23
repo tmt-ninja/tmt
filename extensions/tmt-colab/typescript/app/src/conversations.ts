@@ -2,6 +2,7 @@ import { requireValue } from '@tmt/colab-client';
 import { readAskRecords } from './ask-records.js';
 import type { OwnState } from './fold-protocol.js';
 import {
+  byGuest,
   anchorQuote,
   compareCommentOrder,
   readThreads,
@@ -25,6 +26,8 @@ export interface ConversationComment {
   body: string;
   deviceName: string;
   at: string;
+  /** A guest of the page wrote it, not the owner. */
+  guest?: true;
   /** Files of a live comment, by name only: the ID `attachment read` takes, never bytes. */
   attachments?: { id: string; name: string; mediaType: string; sizeBytes: number }[];
 }
@@ -37,6 +40,7 @@ export interface ConversationThread {
   deleted: boolean;
   deviceName: string;
   at: string;
+  guest?: true;
   comments: ConversationComment[];
   status?: ThreadStatusView;
   notifications?: ThreadNotificationRecord[];
@@ -173,6 +177,7 @@ export async function projectConversations(input: ConversationsInput): Promise<C
       resolved: thread.resolved,
       deleted: thread.deleted,
       deviceName: thread.deviceName,
+      ...(byGuest(thread) ? { guest: true as const } : {}),
       at: thread.at,
       comments: thread.comments
         .map((comment) => ({
@@ -184,6 +189,7 @@ export async function projectConversations(input: ConversationsInput): Promise<C
           deleted: comment.deleted,
           body: comment.body,
           deviceName: comment.deviceName,
+          ...(byGuest(comment) ? { guest: true as const } : {}),
           at: comment.at,
           ...(!comment.deleted && comment.attachments?.length
             ? {
@@ -294,6 +300,9 @@ function longestRun(value: string): number {
   return longest;
 }
 /** An inline code span that no label can close or extend. */
+/** Marks what the owner did not write. */
+const guestNote = (record: { guest?: true }) => (record.guest ? ' (guest, not the owner)' : '');
+
 function codeSpan(value: string): string {
   const shown = display(value, false);
   if (shown === '') return '(none)';
@@ -349,7 +358,7 @@ export function renderConversationsMarkdown(conversations: Conversations): strin
       '',
       `- Thread ID: ${ref(thread.writer, thread.id)}`,
       `- Status: ${thread.deleted ? 'deleted' : thread.resolved ? 'resolved' : 'open'}`,
-      `- Started by: ${codeSpan(thread.deviceName)} at ${time(thread.at)}`,
+      `- Started by: ${codeSpan(thread.deviceName)}${guestNote(thread)} at ${time(thread.at)}`,
       '',
     );
     if (thread.status) {
@@ -373,7 +382,7 @@ export function renderConversationsMarkdown(conversations: Conversations): strin
         `#### Comment ${position + 1}`,
         '',
         `- Comment ID: ${ref(comment.writer, comment.id)}`,
-        `- By: ${codeSpan(comment.deviceName)} at ${time(comment.at)} (writer ${comment.writer})`,
+        `- By: ${codeSpan(comment.deviceName)}${guestNote(comment)} at ${time(comment.at)} (writer ${comment.writer})`,
         `- Revision: ${comment.revision}`,
         ...(comment.attachments ?? []).map(
           (file) =>

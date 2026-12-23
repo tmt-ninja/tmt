@@ -2200,6 +2200,76 @@ deleted block, and where only they can tell a limit, an earlier topic code or th
 - Deleting a page removes its rows, its trash and its key the same way. An archived page keeps
   them.
 
+#### A guest (#8764)
+
+**Not reachable yet.** No command and no setting makes a serve a hub, so nobody can be invited and every
+request below is refused. This is what the serve does once it is one.
+
+A hub shares **one page of blocks with one person**, who reads, comments on and edits it in their own
+browser. They hold no key of the page: the serve sends them its content, and signs for them.
+
+**The grant** is a row in `pages.db`: Remote's member, the page, the invitation, its end, and when the person was
+invited, joined and was removed. The name is sealed with the page's key. There is one live grant in a
+space. A removed one never comes back; who is invited again is another member. A backup or any
+other copy of the store has no grants, so a restored hub is closed to guests.
+
+**What the owner does** are management requests with no revision, signed by the owner's device:
+
+| Operation      | Payload      | What it does                                                                                        |
+| -------------- | ------------ | --------------------------------------------------------------------------------------------------- |
+| `guest.read`   | `{}`         | Nothing                                                                                             |
+| `guest.invite` | `{name}`     | Has Remote invite a `user`, and stores the grant. The answer has the link as `url`, and no other has |
+| `guest.remove` | `{memberId}` | Removes the person, or takes the invite back. Again it changes nothing                              |
+
+Each answers `{operationId, guest}`. `guest` is `{person, cleaning[, unavailable]}`: `person` is null or
+`{id, name, state:"invited"|"joined"[, expiresAt]}`, and `unavailable` is `not-a-hub`, `other-page` or
+`blocks-only`. An invite while there is a guest answers 409 `GUEST_TAKEN`.
+
+**Removal**, in this order: the grant ends in `pages.db`, under the locks that every change and comment is stored
+under; the person's connections are closed; the owner is answered. Nothing of the guest is stored after that.
+Then Remote revokes the member. The serve asks again every 30 seconds, also after a restart, until
+Remote confirms it or does not know the member; until then `cleaning` is true.
+
+**What a guest can ask for** is only this. Everything else gets one and the same 403, whether it exists or not:
+
+- `GET api/guest`, a WebSocket with the protocol `colab-guest-v1`. The guest names no page; the grant does.
+- `GET api/guest/files/<attachment ID>`: the bytes of a file that a block on the page shows. A file of a comment, of Chat,
+  of another page, or one that is listed and not shown, is refused like one that does not exist.
+
+The device has to be the browser of a person that Remote admitted to its network, who is not its owner. The
+first one joins with it while the invite lasts. A device keeps its key and never goes back to an earlier
+revision. The grant is checked at the start, with each message, and in the transaction that stores a change.
+
+| Message        | From  | Holds                                                                                                                     |
+| -------------- | ----- | ------------------------------------------------------------------------------------------------------------------------- |
+| `page-join`    | Guest | `writer` and `fresh`, as [a tab](#a-tab-on-its-page) sends them                                                           |
+| `page-joined`  | Serve | The whole page as it is now, always: changes that were missed could hold what was deleted since                          |
+| `page-change`  | Guest | One `change`                                                                                                              |
+| `page-changed` | Serve | One stored change                                                                                                         |
+| `page-refused` | Serve | As for a tab                                                                                                              |
+| `threads`      | Serve | `{writer, threads}`: all comments on the page's blocks, in the form of `conversations.json`, each time they change. `writer` signs the guest's |
+| `comment`      | Guest | `operation` and `comment`                                                                                                 |
+| `commented`    | Serve | The `operation`, and `code` if it was refused                                                                             |
+
+What the serve sends is JSON cut into frames with `type`, `index`, `count` and `bytes`, at most 32 KiB each. Any other
+message, or a field that is not listed, ends the connection.
+
+- **Of the page** a guest gets the title, the icon, the blocks and the files that they show. A block that names another page has
+  what is stored in the block and nothing that the serve looked up. No properties, no list, no other title.
+- **A change** is checked by its result, whatever the operations were. A guest changes the title and blocks. `mockup`,
+  `question` and `work-bundle` blocks they only move. They add no reference to a file that the page does not show. They
+  restore what they deleted, and nothing that others did. What is refused has the code `COLAB_GUEST`.
+- **A comment** is `{block[, quote], body}` for a new thread, `{thread:{writer,id}, body}` for a reply, `{message, revision, body}` for
+  an edit and `{message, revision, delete:true}` to delete, the last two only for the guest's own. The serve makes
+  the record, so it has no file, question, status or request in it. The same `operation` again stores nothing more.
+- **Whose words:** each guest has a writer of their own, whose key comes from the owner's seed and the member's ID. The hub
+  certifies it, and marks it: its `chains` entry has `guest:true`, and no part of Colab takes it for an owner device. So
+  nothing in it answers a question or a review, resolves a thread or locks a block. The page, the export, `tmt colab threads
+  --json` and what an agent is sent name the person as a guest. Their comments start no message to an agent.
+- **Not sent:** Chat and its files, files of comments, who was told of a resolved thread, [what left the page](#the-trash), and
+  the [frames of agents' locks](#frames-on-a-page-of-blocks-8722). So a guest does not see that an agent works on a block. As for
+  any person, no lock holds back their edit.
+
 #### Sealing and the key
 
 Every stored value is sealed with AES-256-GCM and a fresh random nonce. Page, table, block and revision
@@ -6059,7 +6129,7 @@ ordered by numeric epoch, kind, recipient and revision. They include retained
 epoch-advance and history-join wraps for the 64 latest retained epochs through
 the requested epoch, and are bounded by 512 entries and 60 KiB encoded bytes per
 page. An empty list means no wraps exist. Each stream-object page carries
-`chains:[{deviceId,chain}]` with exact chain transport as canonical base64url for
+`chains:[{deviceId,chain}]` (and `guest:true` for the writer of [a guest](#a-guest-8764)) with exact chain transport as canonical base64url for
 its author if not already sent on the connection (at most 64 per page). Retained
 revoked-author chains can be delivered: clients MUST enforce the verified log's
 [signed-cut restrictions](#decoder-isolation-compaction-and-limits) on historical
@@ -9467,8 +9537,8 @@ newline):
 {format:"tmt-colab-conversations", version:1, spaceId, pageId, title, epoch,
  membershipHead:{revision, statementHash},
  threads:[{writer, id, revision, anchor:null|{exact,prefix,suffix}|{block,quote?}, resolved, deleted,
-           deviceName, at,
-           comments:[{writer, id, revision, sequence, deleted, body, deviceName, at[, attachments]}]}],
+           deviceName[, guest], at,
+           comments:[{writer, id, revision, sequence, deleted, body, deviceName[, guest], at[, attachments]}]}],
  asks:[{writer, operationId, deviceName, agentName, agent, machine, thread, messageIds,
         issuedAt, expiresAt, message, state, reason, requestId,
         reply:null|{requestId, agentId, body}}]}
@@ -9476,6 +9546,9 @@ newline):
 
 A question-bound comment carries optional `questionId` before `writer`; absent bindings leave
 the existing bytes unchanged. The binding is immutable across revisions, including a tombstone.
+
+`guest:true` marks a thread or comment whose writer is known and is not the owner, and
+`conversations.md` adds ` (guest, not the owner)` after the name. The owner's own have neither.
 
 A live comment with files carries `attachments:[{id, name, mediaType, sizeBytes}]` (full attachment
 ID, the descriptor's label and media type, plaintext size as a JSON integer) in its descriptor order, and

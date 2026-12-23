@@ -166,7 +166,7 @@ func (s *Server) changeRefused(c colabschema.PageChange, err error) (object, err
 		return nil, errComeBack
 	case errors.Is(err, colabstore.ErrDenied), errors.Is(err, pageowner.ErrDenied):
 		return nil, colabstore.ErrDenied
-	case errors.Is(err, colabschema.ErrInvalid), errors.Is(err, colabschema.ErrDelta), errors.Is(err, pageowner.ErrOther):
+	case errors.Is(err, colabschema.ErrInvalid), errors.Is(err, colabschema.ErrDelta), errors.Is(err, colabschema.ErrAttachment), errors.Is(err, pageowner.ErrOther):
 		refusal["code"] = "COLAB_INVALID"
 	case errors.Is(err, colabstore.ErrCapacity):
 		refusal["code"] = "COLAB_CAPACITY"

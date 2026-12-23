@@ -252,7 +252,7 @@ func (s *Server) sendCatchup(ctx context.Context, sc scope, boot *colabstore.Boo
 			if err != nil {
 				return err
 			}
-			chains = append(chains, object{"deviceId": id, "chain": encode(raw)})
+			chains = append(chains, chainEntry(id, raw, snap.Guests[id]))
 			seen[id] = true
 		}
 		if h.CoveredDevice != nil {

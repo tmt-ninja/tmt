@@ -19,6 +19,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
+	"github.com/tmt-ninja/tmt/go/internal/colabschema"
 )
 
 // A hub's guest is one person on one page. They come in by a door of their own:
@@ -57,7 +58,7 @@ func (s *Server) allowGuests(ctx context.Context) error {
 	}
 	s.hub.Lock()
 	defer s.hub.Unlock()
-	s.guests = map[*guestPeer]bool{}
+	s.guests, s.guestGone = map[*guestPeer]bool{}, make(chan struct{}, 1)
 	return nil
 }
 
@@ -96,7 +97,8 @@ func (s *Server) admitGuest(ctx context.Context, d colabstore.DeviceContext, pag
 // is not, it gets the same answer, so that nobody learns what there is.
 func (s *Server) guestRequest(w http.ResponseWriter, r *http.Request, d colabstore.DeviceContext, key [32]byte) {
 	refuse := func() { deny(w, http.StatusForbidden) }
-	if r.Method != http.MethodGet || r.URL.Path != guestPath || !s.isHub() || !offers(r, guestProtocol) {
+	file, isFile := strings.CutPrefix(r.URL.Path, guestPath+"/files/")
+	if r.Method != http.MethodGet || !s.isHub() || !(isFile && colabmodel.ValidGeneratedID(file)) && !(r.URL.Path == guestPath && offers(r, guestProtocol)) {
 		refuse()
 		return
 	}
@@ -105,13 +107,63 @@ func (s *Server) guestRequest(w http.ResponseWriter, r *http.Request, d colabsto
 		err = s.owner.Pages.Guests().AdmitGuest(r.Context(), g.Member, g.Page, pagestore.GuestDevice{ID: d.ID, Key: key, Revision: d.Revision}, uint64(time.Now().UnixMilli()))
 	}
 	if err == nil {
-		err = s.admitGuest(r.Context(), d, g.Page, colabstore.MemberEdit)
+		err = s.admitGuest(r.Context(), d, g.Page, colabstore.MemberRead)
 	}
 	if err != nil {
 		refuse()
 		return
 	}
-	s.guestSocket(w, r, d, g)
+	if !isFile {
+		s.guestSocket(w, r, d, g)
+		return
+	}
+	data, err := s.guestFile(r.Context(), g.Page, file)
+	if err == nil {
+		err = s.admitGuest(r.Context(), d, g.Page, colabstore.MemberRead) // they may have been removed meanwhile
+	}
+	if err != nil {
+		refuse()
+		return
+	}
+	defer clear(data)
+	// The app knows the type from the page. Nothing here is a page to open.
+	h := w.Header()
+	h.Set("Content-Type", "application/octet-stream")
+	h.Set("Content-Disposition", "attachment")
+	h.Set("Cache-Control", "no-store")
+	h.Set("X-Content-Type-Options", "nosniff")
+	_, _ = w.Write(data)
+}
+
+// guestFile opens a file that a block on the page shows. A file of a comment,
+// of Chat or of another page is none.
+func (s *Server) guestFile(ctx context.Context, id, file string) ([]byte, error) {
+	v, err := s.owner.Read(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	blocks, _ := v.Content["blocks"].(object)
+	if !colabschema.GuestFile(blocks, file) {
+		return nil, ErrAttachmentNotFound
+	}
+	if !slices.ContainsFunc(v.AttachmentCandidates(), func(c page.AttachmentCandidate) bool {
+		return c.Source == "document" && c.Selector.AttachmentID == file
+	}) {
+		return nil, ErrAttachmentNotFound
+	}
+	body, err := json.Marshal(AttachReadRequest{Version: 1, Page: id, Attachment: file})
+	if err != nil {
+		return nil, err
+	}
+	read, err := s.readAttachment(ctx, body)
+	if err != nil {
+		return nil, err
+	}
+	data, ok := colabmodel.Binary(read.(AttachmentRead).Bytes, colabmodel.AttachmentPlaintextBytes)
+	if !ok {
+		return nil, colabstore.ErrInvalid
+	}
+	return data, nil
 }
 
 func offers(r *http.Request, protocol string) bool {
@@ -347,7 +399,7 @@ func (s *Server) guestComment(ctx context.Context, d colabstore.DeviceContext, g
 		return fmt.Errorf("a guest's comment was not stored: %s", out.Code)
 	}
 	if accepted == colabstore.New {
-		s.announceUpdates(ctx, p.Manifest(), updates, chain)
+		s.announceUpdates(ctx, p.Manifest(), updates, chain, true)
 	}
 	return nil
 }
@@ -445,5 +497,9 @@ func (s *Server) removeGuest(ctx context.Context, page, member string) error {
 		}
 	}
 	s.owner.Pages.EndGuest(page, member)
+	select {
+	case s.guestGone <- struct{}{}:
+	default:
+	}
 	return nil
 }

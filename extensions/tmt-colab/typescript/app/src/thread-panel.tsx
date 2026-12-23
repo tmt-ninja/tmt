@@ -39,6 +39,8 @@ import type { ThreadBinding } from './thread-store.js';
 import type { CommentView, QuoteSelector, ThreadView, DiscussionRef } from './thread-records.js';
 import {
   anchorContext,
+  byGuest,
+  guestName,
   anchorQuote,
   isOwnDiscussionWriter,
   threadNumbers,
@@ -241,7 +243,9 @@ export function DiscussionComment({
           ? 'Your answer'
           : owned
             ? text.askYou
-            : comment.deviceName || text.commentDevice
+            : byGuest(comment)
+              ? guestName(comment.deviceName)
+              : comment.deviceName || text.commentDevice
       }
       at={Number(comment.at)}
       authorTitle={comment.ref.writer}

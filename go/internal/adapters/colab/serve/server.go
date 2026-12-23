@@ -52,6 +52,7 @@ type Server struct {
 	hub         broadcastLock
 	peers       map[*peer]bool
 	guests      map[*guestPeer]bool // under hub; nil unless this serve is a hub
+	guestGone   chan struct{}       // a removal that Remote has to hear of
 	readers     readerSessions
 	attach      attachSlots
 	tunnels     sync.WaitGroup
@@ -277,6 +278,7 @@ func (s *Server) Run(ctx context.Context, door string) error {
 	s.nudgeEnded()
 	cleaned := s.idleLoop(ctx)
 	written := s.writeBackLoop(ctx)
+	revoked := s.guestRevokeLoop(ctx)
 	err := server.Serve(listener)
 	stopAgents()
 	join()
@@ -306,6 +308,7 @@ func (s *Server) Run(ctx context.Context, door string) error {
 	signed()
 	cleaned()
 	written()
+	revoked()
 	s.objects.Close()
 	s.tunnels.Wait()
 	if err != nil {

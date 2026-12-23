@@ -105,7 +105,7 @@ func (v *View) conversations() (Conversations, map[string]bool) {
 		}
 	}
 	c.project(v.Own, keys, owners)
-	c.markGuests(v.snapshot.Guests)
+	c.markGuests(owners)
 	return c, owners
 }
 func (v *View) Export(at uint64, assets ExportAssets) (Bundle, error) {

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +16,7 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/adapters/storage/colabstore/pagestore"
 	"github.com/tmt-ninja/tmt/go/internal/colabmodel"
 	"github.com/tmt-ninja/tmt/go/internal/colabschema"
+	"github.com/tmt-ninja/tmt/go/test/colabpages"
 )
 
 const guestMember, guestPhone = 70, 71
@@ -152,6 +155,15 @@ func typed(text string) colabschema.PageOp {
 	return colabschema.PageOp{ID: id(typedBlock), Text: colabschema.Delta{{Insert: text}}}
 }
 
+func insert(op object) colabschema.PageOp {
+	op["op"] = "insert"
+	return colabschema.PageOp{Edit: object{"kind": "blocks", "action": "block.batch", "body": object{"ops": []any{op}}}}
+}
+
+func insertFile(file string) colabschema.PageOp {
+	return insert(object{"id": id(31), "type": "image", "props": fileProps(file)})
+}
+
 func (g *guestTab) closed() time.Duration {
 	g.t.Helper()
 	began := time.Now()
@@ -184,7 +196,7 @@ func TestAGuestAndTheOwnerEditOnePage(t *testing.T) {
 	if raw := string(wire(t, v.Content)); !strings.Contains(raw, "Yes. Hi. Start.") {
 		t.Fatal(raw)
 	}
-	g.send(colabschema.PageOp{Edit: object{"kind": "blocks", "body": object{"ops": []any{object{"op": "insert", "id": id(30), "type": "mockup", "parent": "root", "props": object{"markup": "<p>x</p>"}}}}}})
+	g.send(insert(object{"id": id(30), "type": "mockup", "props": object{"markup": "<p>x</p>"}}))
 	var refused object
 	if g.next("page-refused", &refused); refused["code"] != "COLAB_GUEST" {
 		t.Fatal(refused)
@@ -304,4 +316,57 @@ func TestRemovalEndsEverythingAtOnce(t *testing.T) {
 	if _, code := f.dialGuest(t, memberContext(74, 75)); code != 101 {
 		t.Fatal(code)
 	}
+}
+
+// again is the hub after a restart.
+func (f *fixture) again(t *testing.T) *fixture {
+	t.Helper()
+	f.Stop()
+	must(t, <-f.done)
+	next := serveAt(t, f.root, f.exe, "")
+	must(t, next.allowGuests(t.Context()))
+	return next
+}
+
+func TestAGrantAndItsEndLastThroughARestart(t *testing.T) {
+	f := hubFixture(t)
+	d := memberContext(guestMember, guestPhone)
+	f.guestTab(t).join()
+	f = f.again(t)
+	g := f.guestTab(t)
+	g.put(object{"type": "page-join", "writer": id(81), "fresh": false})
+	var j pageJoined
+	if g.next("page-joined", &j); j.Page == nil {
+		t.Fatalf("%+v", j)
+	}
+	must(t, f.removeGuest(t.Context(), id(1), id(guestMember)))
+	f = f.again(t)
+	if _, code := f.dialGuest(t, d); code != 403 {
+		t.Fatal(code)
+	}
+}
+
+func TestARestoredHubIsClosedToGuests(t *testing.T) {
+	f := hubFixture(t)
+	f.guestTab(t).join()
+	to := filepath.Join(t.TempDir(), "saved")
+	report, err := backupOf(t, f.root, to)
+	must(t, err)
+	empty, err := os.MkdirTemp("/tmp", "cs-")
+	must(t, err)
+	t.Cleanup(func() { must(t, colabpages.RemoveAll(empty)) })
+	key, err := os.ReadFile(report.KeyFile)
+	must(t, err)
+	must(t, os.Rename(filepath.Join(to, "colab"), filepath.Join(empty, "colab")))
+	must(t, os.Mkdir(empty+".keys", 0o700))
+	must(t, os.WriteFile(filepath.Join(empty+".keys", filepath.Base(report.KeyFile)), key, 0o600))
+	restored := serveAt(t, empty, f.exe, "")
+	must(t, restored.allowGuests(t.Context()))
+	if _, code := restored.dialGuest(t, memberContext(guestMember, guestPhone)); code != 403 {
+		t.Fatal(code)
+	}
+	if list, err := restored.owner.Pages.Guests().Guests(t.Context()); err != nil || len(list) != 0 {
+		t.Fatal(list, err)
+	}
+	f.guestTab(t) // the one that was copied goes on
 }

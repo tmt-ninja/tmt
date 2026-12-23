@@ -75,6 +75,9 @@ func TestAGuestCommentsInAStreamOfTheirOwn(t *testing.T) {
 	if raw, _ := json.Marshal(c.Threads[0]); !strings.Contains(string(raw), `"guest":true`) {
 		t.Fatalf("%s", raw)
 	}
+	if got := c.Markdown(); strings.Count(got, "(guest, not the owner)") != 3 {
+		t.Fatal(got)
+	}
 	if v.ownerDevice(guest.ID) || !v.ownerDevice(f.other.ID) {
 		t.Fatal("the guest's writer reads as the owner's")
 	}
@@ -86,14 +89,10 @@ func TestAGuestCommentsInAStreamOfTheirOwn(t *testing.T) {
 
 func TestAnAnswerInAGuestsStreamDoesNotCount(t *testing.T) {
 	writer, question := id(5), "q-1"
-	c := Conversations{Threads: []Thread{{Writer: writer, Id: id(6), Comments: []Comment{{Writer: writer, Id: id(7), Revision: "1", Sequence: "1", Body: "Yes", QuestionID: question}}}}, Asks: []Ask{{Writer: writer}, {Writer: id(8)}}}
+	c := Conversations{Threads: []Thread{{Writer: writer, Id: id(6), Comments: []Comment{{Writer: writer, Id: id(7), Revision: "1", Sequence: "1", Body: "Yes", QuestionID: question}}}}}
 	registry := []any{Object{"id": question, "state": "open"}}
 	if _, pending := c.Questions(registry, map[string]bool{writer: false}); len(pending) != 1 {
 		t.Fatal("a guest answered a question")
-	}
-	c.markGuests(map[string]bool{writer: true})
-	if len(c.Asks) != 1 || c.Asks[0].Writer != id(8) {
-		t.Fatalf("%+v", c.Asks)
 	}
 }
 

@@ -2,6 +2,8 @@ import type { BrowserThreadListItem } from '@tmt/browser-ui/thread-list';
 import type { PageAsk } from './ask-panel.js';
 import { text } from './strings.js';
 import {
+  byGuest,
+  guestName,
   anchorQuote,
   isChatThread,
   isOwnDiscussionWriter,
@@ -105,7 +107,9 @@ export function threadCard(
       ? reply!.agentName
       : latest && isOwnDiscussionWriter(latest.ref.writer, ownDevice)
         ? text.askYou
-        : latest?.deviceName || text.commentDevice,
+        : latest && byGuest(latest)
+          ? guestName(latest.deviceName)
+          : latest?.deviceName || text.commentDevice,
     message: replied ? reply!.reply! : (latest?.body ?? ''),
     meta: !isOpenThread(thread)
       ? text.threadCardResolved(count)

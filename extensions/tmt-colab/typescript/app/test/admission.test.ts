@@ -276,6 +276,15 @@ it('requires a verified owner statement and an admitted owner chain for baseline
     expect(
       mismatch.ownerOnlyPriorEpoch((epoch, item) => mismatchObjects.priorCutVerified(epoch, item)),
     ).toBe(false);
+    // The hub signs a guest's comments. Their chain is the owner's to the letter.
+    const hub = make();
+    await hub.membership(frame, true);
+    await hub.chains([{ deviceId: v.page, chain: transport(v.chain), guest: true }]);
+    expect(hub.ownerDevice(v.page)).toBe(false);
+    expect(hub.ownerOnlyPriorEpoch(() => true)).toBe(false);
+    await expect(
+      make().chains([{ deviceId: v.page, chain: transport(v.chain), guest: false }]),
+    ).rejects.toThrow();
     const capped = make();
     await capped.membership(frame, true);
     const template = c.certificate.Chain.fromJson(c.text(JSON.stringify(v.chain))).certificate();

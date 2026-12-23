@@ -5,7 +5,13 @@ import { parseMarkdown, type Block, type Inline } from './markdown.js';
 import { classifyPageLink, colabLink } from './page-link-request.js';
 import { blockReferenceRanges, type ReplyBlockScope } from './reply-block-references.js';
 import { conversationAsks } from './thread-store.js';
-import { isChatThread, type CommentView, type DiscussionRef } from './thread-records.js';
+import {
+  byGuest,
+  guestName,
+  isChatThread,
+  type CommentView,
+  type DiscussionRef,
+} from './thread-records.js';
 import type { PageView } from './transport.js';
 
 export type ResourceGroup = 'github' | 'colab' | 'attachment' | 'other';
@@ -208,7 +214,7 @@ export async function projectPageResources(
         chat,
         thread: thread.ref,
         recordKey: conversationRecordKey('comment', comment.ref.writer, comment.messageId),
-        author: comment.deviceName,
+        author: byGuest(comment) ? guestName(comment.deviceName) : comment.deviceName,
         at: Number(comment.at),
       };
       for (const match of links(comment.body, context)) add(match, occurrence);

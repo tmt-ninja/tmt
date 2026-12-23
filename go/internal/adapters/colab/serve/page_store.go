@@ -273,7 +273,7 @@ func (s *Server) announceWritten(ctx context.Context) {
 			s.disconnect(p.Manifest().PageID)
 			continue
 		}
-		s.sendUpdates(ctx, p.Manifest(), updates, writer)
+		s.sendUpdates(ctx, p.Manifest(), updates, writer, false)
 	}
 }
 

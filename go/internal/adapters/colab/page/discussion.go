@@ -252,7 +252,13 @@ func (c *Conversations) project(own map[string]Object, keys map[string][32]byte,
 		t.resolve(actions, notifications)
 	}
 }
-func (c *Conversations) markGuests(guests map[string]bool) {
+
+// markGuests marks what a known writer signed who is not the owner.
+func (c *Conversations) markGuests(owners map[string]bool) {
+	guests := map[string]bool{}
+	for id, owner := range owners {
+		guests[id] = !owner
+	}
 	for i := range c.Threads {
 		t := &c.Threads[i]
 		t.Guest = guests[t.Writer]
@@ -260,8 +266,6 @@ func (c *Conversations) markGuests(guests map[string]bool) {
 			t.Comments[j].Guest = guests[t.Comments[j].Writer]
 		}
 	}
-	// A guest asks no agent, whatever their stream holds.
-	c.Asks = slices.DeleteFunc(c.Asks, func(a Ask) bool { return guests[a.Writer] })
 }
 
 func (c *Conversations) ask(writer, op string, key [32]byte, roots Object) *Ask {

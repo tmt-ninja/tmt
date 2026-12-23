@@ -115,12 +115,19 @@ export interface CommentView extends CommentRecord {
 export interface ThreadView extends ThreadRecord {
   /** Revision-1 author clock, for display ordering only; never a trust claim. */
   readonly createdAt: string;
+  /** As a comment's: whether the owner started it. */
+  readonly deviceAuthor?: boolean;
   ref: DiscussionRef;
   comments: CommentView[];
   status?: ThreadStatusView;
   statuses?: ThreadStatusView[];
   notifications?: ThreadNotificationRecord[];
 }
+
+/** Whether a guest of the page wrote this, and not the owner. */
+export const byGuest = (record: { readonly deviceAuthor?: boolean }) =>
+  record.deviceAuthor === false;
+export const guestName = (name: string) => `${name} (guest)`;
 
 /** The same authenticated writer comparison used by the conversation's Yours controls. */
 export const isOwnDiscussionWriter = (writer: string, deviceId: string | undefined) =>
@@ -358,7 +365,13 @@ export function readThreads(
       if (!record) continue;
       if (record.kind === 'thread') {
         const ref = { writer, id: record.threadId };
-        threads.set(refKey(ref), { ...record, createdAt: records[0].at, ref, comments: [] });
+        threads.set(refKey(ref), {
+          ...record,
+          deviceAuthor: statusWriter(writer),
+          createdAt: records[0].at,
+          ref,
+          comments: [],
+        });
       } else
         comments.push({
           ...record,
