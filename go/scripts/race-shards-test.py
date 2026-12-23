@@ -1,11 +1,14 @@
 """Offline receipt vectors and a live, read-only package inventory check."""
 
+import contextlib
+import io
 import json
 import os
 from pathlib import Path
 import re
 import runpy
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -209,6 +212,26 @@ class PartitionTest(unittest.TestCase):
                         suite["verify"](self.directory)
                 finally:
                     path.write_text(original)
+
+
+class RepeatedTestOutputTest(unittest.TestCase):
+    def test_output_after_a_repeat_is_printed_and_the_run_fails(self):
+        def event(action, output=None):
+            return {"Action": action, "Package": "m/p", "Test": "TestA",
+                    **({"Output": output} if output else {})}
+
+        for repeated, message in (("run", "started"), ("pass", "finished")):
+            for status in (0, 1):
+                with self.subTest(repeated=repeated, status=status):
+                    events = [event("run"), event("pass"), event(repeated),
+                              event("output", "FAIL: page store: the reason\n")]
+                    script = (f"import sys\nfor line in {[json.dumps(e) for e in events]!r}: print(line)\n"
+                              f"sys.exit({status})")
+                    printed = io.StringIO()
+                    with contextlib.redirect_stdout(printed), \
+                            self.assertRaisesRegex(ValueError, f"test {message} more than once"):
+                        suite["record_tests"]([sys.executable, "-c", script], "1m", [])
+                    self.assertIn("FAIL: page store: the reason", printed.getvalue())
 
 
 if __name__ == "__main__":
