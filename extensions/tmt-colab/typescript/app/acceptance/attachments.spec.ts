@@ -134,6 +134,7 @@ test('files attached in Chat reach a second paired device, preview and download 
     const author = await pairBrowser(world, 'attach-author');
     const viewer = await pairBrowser(world, 'attach-viewer');
     const messageMints = new Map<string, MessageMint>();
+    const mintSent = new Map<string, number>();
     const reads = new Map<Request, ObjectRead>();
     const report = () => attachmentReadReport([...messageMints.values()], [...reads.values()]);
     let reloading = false;
@@ -159,6 +160,7 @@ test('files attached in Chat reach a second paired device, preview and download 
           if (frame.request.method === 'httpread') {
             expect(frame.request.selector.kind).toBe('message');
             messageMints.set(frame.requestId, { reloaded });
+            mintSent.set(frame.requestId, performance.now());
             mintBytes += frameBytes(payload, true);
           }
         });
@@ -169,6 +171,8 @@ test('files attached in Chat reach a second paired device, preview and download 
           if (!mint) return;
           const ok = frame.result?.ok;
           mint.id = ok?.result === 'minted-read' && typeof ok.id === 'string' ? ok.id : null;
+          mint.code = frame.result?.error?.code;
+          mint.waitMs = Math.round(performance.now() - mintSent.get(frame.requestId)!);
           mintReplies++;
           mintBytes += frameBytes(payload, false);
         });
