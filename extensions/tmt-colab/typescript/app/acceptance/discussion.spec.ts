@@ -1704,12 +1704,7 @@ test('an answer the serve never took is not called answered, and a reload keeps 
     const page = await openPage(door, reader, created);
     const group = page.locator('[data-question-group]');
     const line = group.locator('.question-line').first();
-    await line.click();
-    await group
-      .locator('.question-card:visible')
-      .first()
-      .getByLabel('Yes', { exact: true })
-      .check();
+    await group.getByLabel('Yes', { exact: true }).check();
     armed = true;
     await group.getByRole('button', { name: /^Send answer/ }).click();
     await expect.poll(() => held, { timeout: 15_000 }).toBeGreaterThan(0);
