@@ -7,8 +7,12 @@ rechecks current native host and identity evidence before its own effects.
 ## Documents and publication
 
 `ConfigPaths` owns `<global_dir>/workspace/<sha256(socket-bytes)>/`. Each socket
-has one stable, nonblocking `publication.lock`. Capture skips a busy lock rather
-than queuing work. The directory and documents must be owned by the user and
+has one stable, nonblocking `publication.lock`. Capture never waits for a busy lock.
+An event that finds it held leaves the private mark `capture-missed` and tries once
+more; the holder answers the mark with another capture after it lets go, at most five
+in one process. An event's failed capture leaves the mark too, which makes the next
+capture due at once. The 200 ms capture budget bounds observing the host, not reading
+the settings, the lock or the previous snapshot. The directory and documents must be owned by the user and
 private; symlinks, malformed documents and uncertain ownership are refused.
 
 The existing snapshot codec remains version 1, bounded to 1 MiB and the existing
@@ -266,10 +270,12 @@ checksum. This changes only application bytes, never the saved document. Native 
 still come only from this invocation. Existing documents are not migrated.
 
 Preview and restoration keep the existing native incarnation, socket, layout,
-UUID and current-session fences. Restore never overwrites or silently skips a live
-session that has a saved session's name. A session this snapshot's restore made earlier
-(it carries the session option `@tmt.restored`, under any name) is kept whole, so a
-repeat changes nothing. The server's fresh default session (one window, one pane, no
+UUID and current-session fences. Restore never overwrites a live session and never
+opens a second copy of one that is open. A saved session is already open when the live
+server is the one it was saved on and still has that session, when a live session
+carries its restore marker (the saved server and session, the same in every snapshot of
+that server), or when a session some restore finished has its name. It is reported as
+`skip_existing` and its windows are left as they are. The server's fresh default session (one window, one pane, no
 agent or command bound, no marker) takes the saved windows after its own window, which is
 never moved, renumbered, killed or deselected. Any other session in use leaves the saved
 one to be created as `<name>-restored` (then `-restored-2`, …). The report names each
@@ -282,7 +288,18 @@ panes preserve the user's shell; full restore uses ordinary resume or generic
 external dispatch only in invocation-created panes. Missing, renamed, stale or
 sessionless identities need the user. Snapshot names never resurrect another
 UUID or complete an exchange. Partial effects are retained and reported; a
-partial restore cannot accept a smaller protected baseline. A pane is revived when its
+partial restore cannot accept a smaller protected baseline. One failed session does not
+stop the others: only a lost server or the time limit leaves the rest `not_attempted`.
+
+A member whose recorded binding holds a live agent, on any host, is `skipped` and gets no
+new agent pane. In a session that is already open, a member that does not run is started
+in the pane an earlier restore started it in, only while that pane's shell waits at its
+prompt with no child process; otherwise it is `needs_you` with the exact command. After
+the starts, restore reads each member's own binding for at most 30 seconds together:
+`started` means it runs in its pane, `failed` that its command ended, and `unconfirmed`
+that neither was seen in time. A failed start makes the restore partial. When none of the
+saved members exist in this data directory, a full restore opens nothing and returns
+`WORKSPACE_MEMBERS_UNKNOWN`; `--layout-only` still opens the windows. A pane is revived when its
 window is in a session restored whole, even if another session failed; a pane whose
 sessions all failed or were not attempted is skipped naming the session. A placeholder
 shell tmt cannot prove its own is kept with `retainedBootstrap` and `retainedReason` in

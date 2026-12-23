@@ -1,0 +1,442 @@
+package workspace
+
+import (
+	"database/sql"
+	"fmt"
+	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/test/clitest"
+)
+
+// restoreScaleClaudeSource is a Claude stand-in that lives until its pane does.
+// It reports its conversation through the real SessionStart callback, as Claude
+// does, and names the one given with --resume.
+const restoreScaleClaudeSource = `package main
+
+import (
+	"crypto/rand"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"os/signal"
+	"strconv"
+	"strings"
+	"syscall"
+)
+
+func main() {
+	var id [16]byte
+	rand.Read(id[:])
+	id[6], id[8] = id[6]&0x0f|0x40, id[8]&0x3f|0x80
+	session, source := fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:]), "startup"
+	for i, arg := range os.Args {
+		if arg == "--resume" && i+1 < len(os.Args) {
+			session, source = os.Args[i+1], "resume"
+		}
+	}
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, syscall.SIGHUP, syscall.SIGTERM, syscall.SIGINT)
+	body, _ := json.Marshal(map[string]string{"hook_event_name": "SessionStart", "source": source, "session_id": session})
+	self, _ := os.Executable()
+	core, _ := os.ReadFile(self + ".json")
+	hook := exec.Command(strings.Trim(string(core), "\""), "__hook", "claude")
+	hook.Env = append(os.Environ(), "CLAUDE_PID="+strconv.Itoa(os.Getpid()))
+	hook.Stdin = strings.NewReader(string(body))
+	out, err := hook.CombinedOutput()
+	fmt.Printf("fake claude %s %s hook=%v %s\n", source, session, err, out)
+	<-stop
+}
+`
+
+// restoreScaleBoardSource is a foreground extension that lives until its pane does.
+const restoreScaleBoardSource = `package main
+
+import (
+	"os"
+	"os/signal"
+	"syscall"
+)
+
+func main() {
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, syscall.SIGHUP, syscall.SIGTERM, syscall.SIGINT)
+	<-stop
+}
+`
+
+// scaleTeam is a workspace of the size and shape a real team runs.
+type scaleTeam struct {
+	w       *restoreWorld
+	members []string
+	board   string // its pane
+}
+
+// scaleSessions names each saved session with its window count. Names carry
+// the emoji and spaces people use.
+var scaleSessions = []struct {
+	name    string
+	windows int
+}{{"🐦 managers", 8}, {"core", 7}, {"gui", 6}, {"tui", 5}, {"infra", 4}, {"web ops", 3}, {"misc", 2}}
+
+const scaleMembers, scalePanes = 22, 37
+
+func newScaleTeam(t *testing.T, w *restoreWorld) *scaleTeam {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(w.root, "home", ".bashrc"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	w.install(w.restoreProgram("claude", restoreScaleClaudeSource), "claude", w.rt.executable)
+	ops := filepath.Join(w.wrapperDir, "tmt-ops")
+	if body, err := clitest.FixtureBuild(w.ctx, "-o", ops, "github.com/tmt-ninja/tmt/go/cmd/tmt-ops").CombinedOutput(); err != nil {
+		t.Fatalf("build tmt-ops: %v\n%s", err, body)
+	}
+	w.install(w.restoreProgram("tmt-workspace-board", restoreScaleBoardSource), "tmt-workspace-board", nil)
+	for name, value := range map[string]string{"HOME": filepath.Join(w.root, "home"), w.rt.homeKey: w.globalDir,
+		"CLAUDE_CONFIG_DIR": filepath.Join(w.root, "home", ".claude"), "TMT_DIGEST_PRICING_URL": "off"} {
+		w.tmux("set-environment", "-g", name, value)
+	}
+	team := &scaleTeam{w: w}
+	var panes []string
+	for _, session := range scaleSessions {
+		for index := range session.windows {
+			dir := filepath.Join(w.workspace, strings.ReplaceAll(session.name, " ", "-"), fmt.Sprint(index))
+			if err := os.MkdirAll(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			args := []string{"new-window", "-d", "-t", "=" + session.name + ":", "-c", dir, "-n", fmt.Sprintf("w%d", index)}
+			if index == 0 {
+				args = []string{"new-session", "-d", "-s", session.name, "-x", "210", "-y", "59", "-c", dir, "-n", "w0"}
+			}
+			panes = append(panes, w.tmuxTrim(append(args, "-P", "-F", "#{pane_id}", "-e", "PATH="+w.paneEnv)...))
+		}
+	}
+	for _, target := range []string{panes[0], panes[8]} {
+		panes = append(panes, w.tmuxTrim("split-window", "-d", "-h", "-t", target, "-c", w.workspace, "-P", "-F", "#{pane_id}", "-e", "PATH="+w.paneEnv))
+	}
+	w.tmux("kill-session", "-t", "=e2e")
+	if len(panes) != scalePanes {
+		t.Fatalf("built %d panes, want %d", len(panes), scalePanes)
+	}
+	w.pane = panes[scalePanes-1]
+	for index := range scaleMembers {
+		name := fmt.Sprintf("member-%02d", index)
+		team.members = append(team.members, name)
+		w.tmux("send-keys", "-t", panes[index], shellWord(w.rt.executable)+" run --save "+name+" claude", "Enter")
+	}
+	team.board = panes[scaleMembers]
+	w.tmux("send-keys", "-t", team.board, shellWord(w.rt.executable)+" workspace-board ui", "Enter")
+	w.waitFor(20*time.Second, "every member to run with a remembered conversation", func() bool {
+		return len(team.live()) == scaleMembers && team.remembered() == scaleMembers
+	})
+	w.waitFor(5*time.Second, "the board to run", func() bool {
+		return w.tmuxTrim("show-option", "-p", "-qv", "-t", team.board, w.option("workspace-command")) != ""
+	})
+	for index, member := range team.members {
+		squad := scaleSquads[index%len(scaleSquads)]
+		if index < len(scaleSquads) {
+			w.requireOK(w.run(restoreRun{outside: true}, "ops", "squad", "init", squad), "squad init")
+		}
+		w.requireOK(w.run(restoreRun{outside: true}, "ops", "squad", "add", member, "--squad", squad), "squad add")
+	}
+	return team
+}
+
+var scaleSquads = []string{"core", "gui", "infra"}
+
+// live maps each member that runs now to its session, window name and folder.
+func (s *scaleTeam) live() map[string]string {
+	s.w.t.Helper()
+	db, err := sql.Open("sqlite", readOnlyOracleDSN(s.w.database()))
+	if err != nil {
+		s.w.t.Fatal(err)
+	}
+	defer db.Close()
+	places := make(map[string]string)
+	for _, line := range strings.Split(s.w.tmuxTrim("-u", "list-panes", "-a", "-F",
+		"#{pane_id}|#{session_name}|#{window_index}|#{window_name}|#{pane_index}|#{pane_current_path}"), "\n") {
+		id, place, _ := strings.Cut(line, "|")
+		places[id] = place
+	}
+	rows, err := db.QueryContext(s.w.ctx, `SELECT i.name, b.pane_id FROM bindings b JOIN identities i ON i.id = b.identity_id
+		WHERE b.runtime_state = 'running' AND b.server_pid = ?`, s.w.serverPID)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	result := make(map[string]string)
+	for rows.Next() {
+		var name, pane string
+		if err := rows.Scan(&name, &pane); err != nil {
+			return nil
+		}
+		if place, found := places[pane]; found {
+			result[name] = place
+		}
+	}
+	return result
+}
+
+func (s *scaleTeam) remembered() (count int) {
+	db, err := sql.Open("sqlite", readOnlyOracleDSN(s.w.database()))
+	if err != nil {
+		return 0
+	}
+	defer db.Close()
+	_ = db.QueryRowContext(s.w.ctx, "SELECT count(*) FROM identity_session_preferences WHERE provider_session_id IS NOT NULL").Scan(&count)
+	return count
+}
+
+func (s *scaleTeam) layout() []string {
+	lines := strings.Split(s.w.tmuxTrim("-u", "list-panes", "-a", "-F",
+		"#{session_name}|#{window_index}|#{window_name}|#{pane_index}|#{pane_width}x#{pane_height}|#{pane_current_path}"), "\n")
+	slices.Sort(lines)
+	return lines
+}
+
+// restoredTeam is the part of a restore's report these scenarios read.
+type restoredTeam struct {
+	Status   string
+	Sessions []struct{ Name, Action string }
+	Revival  []struct{ Name, Status, Message string }
+}
+
+func (r restoredTeam) statuses() map[string]int {
+	counts := make(map[string]int)
+	for _, row := range r.Revival {
+		counts[row.Status]++
+	}
+	return counts
+}
+
+func (s *scaleTeam) crash() {
+	s.w.crashServer()
+	s.w.waitFor(3*time.Second, "the server to be gone", func() bool { return !s.w.alive() })
+	s.quiet()
+}
+
+// quiet waits until no program of this world runs: a member's own exit is
+// still written after its pane has gone.
+func (s *scaleTeam) quiet() {
+	s.w.t.Helper()
+	s.w.waitFor(20*time.Second, "every program of the ended server to finish", func() bool {
+		out, err := exec.CommandContext(s.w.ctx, "ps", "-A", "-o", "args=").Output()
+		return err == nil && !strings.Contains(string(out), s.w.root+"/")
+	})
+}
+
+func (s *scaleTeam) restore(wantExit int) (result restoredTeam) {
+	s.w.t.Helper()
+	res := s.w.runJSON(restoreRun{outside: true}, &result, "workspace", "restore", "--socket", s.w.socket)
+	if res.ExitCode != wantExit {
+		s.w.t.Fatalf("restore exit %d, want %d: %s%s", res.ExitCode, wantExit, res.Stdout, res.Stderr)
+	}
+	s.w.adoptServer()
+	return result
+}
+
+// place is where every pane and every running member is, as a person sees it.
+type scalePlace struct {
+	Layout  []string
+	Members map[string]string
+	Squads  string
+}
+
+func (s *scaleTeam) place() scalePlace {
+	s.w.t.Helper()
+	return scalePlace{Layout: s.layout(), Members: s.live(), Squads: s.squads()}
+}
+
+func (s *scaleTeam) requirePlace(label string, want scalePlace) {
+	s.w.t.Helper()
+	if got := s.place(); !reflect.DeepEqual(got, want) {
+		s.w.t.Fatalf("%s:\npanes   %q\nwant    %q\nmembers %v\nwant    %v\nsquads %s\nwant   %s",
+			label, got.Layout, want.Layout, got.Members, want.Members, got.Squads, want.Squads)
+	}
+}
+
+// squads lists each member under its squad through the real Ops extension.
+func (s *scaleTeam) squads() string {
+	s.w.t.Helper()
+	var listed any
+	s.w.requireOK(s.w.runJSON(restoreRun{outside: true}, &listed, "ops", "squad", "ls"), "squad ls")
+	var rows []string
+	var walk func(squad string, value any)
+	walk = func(squad string, value any) {
+		switch value := value.(type) {
+		case []any:
+			for _, item := range value {
+				walk(squad, item)
+			}
+		case map[string]any:
+			if name, _ := value["name"].(string); strings.HasPrefix(name, "member-") {
+				rows = append(rows, squad+"/"+name)
+				return
+			} else if name != "" {
+				squad = name
+			}
+			for _, key := range slices.Sorted(maps.Keys(value)) {
+				walk(squad, value[key])
+			}
+		}
+	}
+	walk("", listed)
+	slices.Sort(rows)
+	return strings.Join(rows, " ")
+}
+
+func withScaleTeam(t *testing.T, test func(t *testing.T, w *restoreWorld, team *scaleTeam)) {
+	withRestoreWorld(t, func(t *testing.T, w *restoreWorld) {
+		team := newScaleTeam(t, w)
+		team.settleSnapshot()
+		defer func() {
+			if w.alive() {
+				w.stop()
+				team.quiet()
+			}
+		}()
+		test(t, w, team)
+	})
+}
+
+// #8732 at the size a real team has: 7 sessions, 37 panes, 22 members and a
+// board. Every restore has to end in the workspace the person had, whatever
+// the last one left behind, and never in a second copy of it.
+func TestWorkspaceRestoreBringsAWholeTeamBackHoweverOftenItIsAsked(t *testing.T) {
+	withScaleTeam(t, func(t *testing.T, w *restoreWorld, team *scaleTeam) {
+		before := team.place()
+		var saved struct{ Snapshots []struct{ Generation string } }
+		w.requireOK(w.runJSON(restoreRun{outside: true}, &saved, "workspace", "ls", "--socket", w.socket), "ls")
+
+		team.crash()
+		first := team.restore(0)
+		team.requirePlace("after the crash", before)
+		if got := first.statuses(); got["started"] != scaleMembers || got["relaunched"] != 1 {
+			t.Fatalf("first restore = %v", got)
+		}
+		var order []string
+		for _, row := range first.Revival {
+			if strings.HasPrefix(row.Name, "member-") {
+				order = append(order, row.Name)
+			}
+		}
+		if !slices.Equal(order, team.members) {
+			t.Fatalf("members are listed as %q", order)
+		}
+		// The members' own starts publish more generations than are kept as recent.
+		kept := string(w.run(restoreRun{outside: true}, "workspace", "ls", "--socket", w.socket, "--json").Stdout)
+		if !slices.ContainsFunc(saved.Snapshots, func(row struct{ Generation string }) bool {
+			return row.Generation != "" && strings.Contains(kept, row.Generation)
+		}) {
+			t.Fatalf("no generation from before the crash is left: %s", kept)
+		}
+
+		again := team.restore(0)
+		team.requirePlace("after a second restore", before)
+		if got := again.statuses(); got["started"] != 0 || got["skipped"] != scalePanes {
+			t.Fatalf("second restore = %v", got)
+		}
+
+		w.tmux("kill-session", "-t", "=core")
+		w.waitFor(10*time.Second, "the closed session's members to end", func() bool { return len(team.live()) < scaleMembers })
+		lost := team.restore(0)
+		team.requirePlace("after one lost session", before)
+		for _, session := range lost.Sessions {
+			if want := map[bool]string{true: "created", false: "skip_existing"}[session.Name == "core"]; session.Action != want {
+				t.Fatalf("%q was %s, want %s", session.Name, session.Action, want)
+			}
+		}
+	})
+}
+
+func TestWorkspaceRestoreReportsMembersThatDidNotStartAndStartsThemNextTime(t *testing.T) {
+	withScaleTeam(t, func(t *testing.T, w *restoreWorld, team *scaleTeam) {
+		before := team.place()
+		saved := w.readFile(w.snapshotPath())
+		team.crash()
+		claude := filepath.Join(w.wrapperDir, "claude")
+		if err := os.Rename(claude, claude+".off"); err != nil {
+			t.Fatal(err)
+		}
+		w.recoveryInput(saved)
+		result := team.restore(1)
+		if got := result.statuses(); got["failed"] != scaleMembers || result.Status != "partial" {
+			t.Fatalf("restore without the provider = %s %v", result.Status, got)
+		}
+		if err := os.Rename(claude+".off", claude); err != nil {
+			t.Fatal(err)
+		}
+		// One pane is in use by now: it is not taken, and the command is named.
+		used := team.paneOf("member-03")
+		w.tmux("send-keys", "-t", used, "sleep 600", "Enter")
+		w.waitFor(5*time.Second, "the used pane to run", func() bool {
+			return w.tmuxTrim("display-message", "-p", "-t", used, "#{pane_current_command}") == "sleep"
+		})
+		w.recoveryInput(saved)
+		result = team.restore(0)
+		if got := result.statuses(); got["started"] != scaleMembers-1 || got["needs_you"] != 1 {
+			t.Fatalf("restore with the provider back = %v %+v", got, result.Revival)
+		}
+		delete(before.Members, "member-03")
+		team.requirePlace("after the provider came back", before)
+	})
+}
+
+// A computer that starts tmux by itself has a session named 0 before anyone
+// asks for the old workspace.
+func TestWorkspaceRestoreBringsAWholeTeamBackBesideAFreshDefaultSession(t *testing.T) {
+	withScaleTeam(t, func(t *testing.T, w *restoreWorld, team *scaleTeam) {
+		before := team.place()
+		team.crash()
+		w.tmux("new-session", "-d", "-s", "0", "-c", w.workspace, "-n", "own", "-e", "PATH="+w.paneEnv)
+		team.restore(0)
+		w.tmux("kill-session", "-t", "=0")
+		team.requirePlace("after the reboot", before)
+	})
+}
+
+// paneOf finds a member's restored pane by the folder it was saved with.
+func (s *scaleTeam) paneOf(name string) string {
+	s.w.t.Helper()
+	pane := s.w.tmuxTrim("-u", "list-panes", "-t", "="+scaleSessions[0].name+":"+strings.TrimPrefix(name, "member-0"), "-F", "#{pane_id}")
+	if strings.Contains(pane, "\n") {
+		s.w.t.Fatalf("%s has more than one pane: %q", name, pane)
+	}
+	return pane
+}
+
+// settleSnapshot repeats an ordinary binding event until the saved workspace
+// holds the whole team: one event's capture is advisory and may be skipped.
+func (s *scaleTeam) settleSnapshot() {
+	s.w.t.Helper()
+	for attempt := 0; ; attempt++ {
+		if _, err := os.Stat(s.w.snapshotPath()); err == nil {
+			agents, commands := 0, 0
+			for _, pane := range asMaps(s.w.readSnapshot()["panes"]) {
+				if pane["identity"] != nil {
+					agents++
+				}
+				if pane["command"] != nil {
+					commands++
+				}
+			}
+			if agents == len(s.live()) && commands == 1 {
+				return
+			}
+			s.w.t.Logf("snapshot after event %d holds %d agents and %d commands", attempt, agents, commands)
+		}
+		if attempt == 20 {
+			s.w.t.Fatal("no capture held the whole team")
+		}
+		s.w.requireOK(s.w.run(restoreRun{}, "name", "anchor", "-s"), "name")
+		s.w.requireOK(s.w.run(restoreRun{}, "unbind"), "unbind")
+	}
+}

@@ -140,7 +140,7 @@ func TestWorkspaceRestoreReadsTheLiveLayoutThroughItsFenceBeforeApplyingIt(t *te
 				layoutAfterBreak = lines("display-message", "-p", "-t", window, "#{window_layout}")[0]
 			}
 		}
-		result, err := prepared.Restore(t.Context(), tmux.Client{Path: path, Process: runner}, home.Root{}, false, "")
+		result, err := prepared.Restore(t.Context(), tmux.Client{Path: path, Process: runner}, home.Root{}, false, "", nil)
 		if err != nil {
 			t.Fatalf("%s: %v", test.session, err)
 		}

@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
@@ -9,6 +10,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -66,17 +69,31 @@ func (r PreparedLayout) Document() Document { return r.document }
 // identities, before any host work (native workspace_restore_command.rs::identities).
 var ErrRestoreIdentities = errors.New("Could not read current workspace identities.")
 
+// ErrRestoreMembersUnknown refuses a full restore of members this data
+// directory has never held: it would only open empty shells.
+var ErrRestoreMembersUnknown = errors.New("None of the saved members exist here")
+
+// MemberRunning reports whether a recorded binding still holds a live agent,
+// on whichever host it names.
+type MemberRunning func(context.Context, core.Identity, core.Binding) (bool, error)
+
 // Restore applies the admitted layout. An explicit Core executable enables
 // revival on exact, invocation-owned targets issued by the guarded tmux host.
-func (r PreparedLayout) Restore(ctx context.Context, client tmux.Client, root home.Root, explicitGeneration bool, executable string) (LayoutRestoreResult, error) {
+func (r PreparedLayout) Restore(ctx context.Context, client tmux.Client, root home.Root, explicitGeneration bool, executable string, running MemberRunning) (LayoutRestoreResult, error) {
 	snapshot := r.document.Snapshot
 	var revival []preparedRevival
 	if executable != "" {
-		records, err := ReadPreviewRecords(ctx, root, snapshot)
+		records, err := readSettled(ctx, func(ctx context.Context) ([]PreviewRecord, error) {
+			return ReadPreviewRecords(ctx, root, snapshot)
+		})
 		if err != nil {
 			return LayoutRestoreResult{}, fmt.Errorf("%w: %w", ErrRestoreIdentities, err)
 		}
+		if len(records) == 0 && slices.ContainsFunc(snapshot.Panes, func(pane SnapshotPane) bool { return pane.Identity != nil }) {
+			return LayoutRestoreResult{}, ErrRestoreMembersUnknown
+		}
 		revival = prepareRevival(snapshot, records, executable)
+		skipRunningMembers(ctx, revival, records, running)
 	}
 	budget := layoutBudget(len(snapshot.Panes))
 	callerCtx := ctx
@@ -93,14 +110,14 @@ func (r PreparedLayout) Restore(ctx context.Context, client tmux.Client, root ho
 	live := make([]restoreLiveSession, 0, len(observed))
 	fresh := make(map[string]tmux.RestoredTarget)
 	for _, session := range observed {
-		row := restoreLiveSession{name: session.Name, marker: session.Marker}
+		row := restoreLiveSession{id: session.ID, name: session.Name, marker: session.Marker}
 		if session.Fresh != nil {
 			row.freshWindow = &session.Fresh.Index
 			fresh[session.Name] = *session.Fresh
 		}
 		live = append(live, row)
 	}
-	sessions, err := planRestoreSessions(snapshot, live)
+	sessions, err := planRestoreSessions(snapshot, live, host.Process() == snapshot.Server.Process)
 	if err != nil {
 		return LayoutRestoreResult{}, err
 	}
@@ -141,7 +158,7 @@ func (r PreparedLayout) Restore(ctx context.Context, client tmux.Client, root ho
 		row := RestoreSessionResult{Recorded: plan.recorded.ID, Name: plan.recorded.Name, Action: plan.action}
 		switch {
 		case plan.action == "skip_existing":
-		case len(state.result.Failures) != 0:
+		case len(state.result.Failures) != 0 && host.Lost(ctx):
 			row.Action = "not_attempted"
 		default:
 			if plan.action == "merge" || plan.name != plan.recorded.Name {
@@ -225,7 +242,7 @@ func (r *restoreApplication) applySession(ctx context.Context, plan restoreSessi
 		if err != nil {
 			return err
 		}
-		if err := r.host.MarkSession(ctx, anchor, "unfinished"); err != nil {
+		if err := r.host.MarkSession(ctx, anchor, restoreUnfinished); err != nil {
 			return err
 		}
 		index := anchor.Index
@@ -290,7 +307,7 @@ func (r *restoreApplication) applySession(ctx context.Context, plan restoreSessi
 			}
 		}
 	}
-	if err := r.host.MarkSession(ctx, anchor, restoredSessionMarker(r.snapshot, plan.recorded)); err != nil {
+	if err := r.host.MarkSession(ctx, anchor, restoredFrom(r.snapshot.Server, plan.recorded.ID)); err != nil {
 		return err
 	}
 	if result.RetainedBootstrap != nil {
@@ -447,51 +464,222 @@ func (r *preparedRevival) needsYou(reason string) {
 	r.Status, r.Message = "needs_you", "needs you ("+reason+")"
 }
 
-func (r *restoreApplication) revive(ctx context.Context, root home.Root, rows []preparedRevival) {
-	attempted := make(map[core.IdentityID]bool)
-	for _, row := range rows {
-		if !row.floating {
-			r.revivePane(ctx, root, &row, attempted)
+// skipRunningMembers leaves a member that already runs where it is: opening it
+// again would only show a refusal in a new pane.
+func skipRunningMembers(ctx context.Context, rows []preparedRevival, records []PreviewRecord, running MemberRunning) {
+	if running == nil {
+		return
+	}
+	live := make(map[string]bool)
+	for _, record := range records {
+		if record.Binding == nil || record.Binding.Session.RuntimeState != "running" {
+			continue
 		}
-		r.result.Revival = append(r.result.Revival, row.RestoreOmission)
+		// An unreadable host decides nothing: resume itself refuses a live agent.
+		observed, err := running(ctx, record.Identity, *record.Binding)
+		live[string(record.Identity.ID)] = observed && err == nil
+	}
+	for i := range rows {
+		if row := &rows[i]; row.saved.Identity != nil && row.saved.Command == nil && live[row.saved.Identity.ID] {
+			row.argv = nil
+			row.Status, row.Message = "skipped", "skipped (already running)"
+		}
 	}
 }
 
-func (r *restoreApplication) revivePane(ctx context.Context, root home.Root, row *preparedRevival, attempted map[core.IdentityID]bool) {
-	target, mapped := r.targets[row.Recorded]
-	if mapped {
-		row.Native = &target.Pane
-	}
-	if incomplete := r.incompleteSession(row.saved.Window); incomplete != "" || !mapped {
-		row.Status, row.Message = "skipped", "skipped (existing session)"
-		if incomplete != "" {
-			row.Message = fmt.Sprintf("skipped (session %q incomplete)", incomplete)
+// startedMember is one start whose result is still to be read.
+type startedMember struct {
+	row    int
+	id     core.IdentityID
+	target tmux.RestoredTarget
+	retry  string
+}
+
+func (r *restoreApplication) revive(ctx context.Context, root home.Root, rows []preparedRevival) {
+	r.orderAsShown(rows)
+	names, err := r.currentNames(ctx, root)
+	attempted := make(map[core.IdentityID]bool)
+	var started []startedMember
+	for _, row := range rows {
+		if !row.floating {
+			if target, ok := r.revivePane(ctx, root, &row, names, err, attempted); ok && row.saved.Command == nil {
+				started = append(started, startedMember{row: len(r.result.Revival), id: core.IdentityID(row.saved.Identity.ID),
+					target: target, retry: row.retry()})
+			}
 		}
-		return
+		r.result.Revival = append(r.result.Revival, row.RestoreOmission)
 	}
+	r.confirmStarts(ctx, root, started)
+}
+
+// orderAsShown lists panes as the person sees them: by session, window and
+// position, not by tmux ID.
+func (r *restoreApplication) orderAsShown(rows []preparedRevival) {
+	type place struct {
+		session, window int
+		pane            uint64
+	}
+	places := make(map[string]place)
+	for i, session := range r.snapshot.Sessions {
+		number, _ := strconv.Atoi(strings.TrimPrefix(session.ID, "$"))
+		for j, link := range session.Windows {
+			if at, seen := places[link.Window]; !seen || number < at.session {
+				places[r.snapshot.Sessions[i].Windows[j].Window] = place{session: number, window: j}
+			}
+		}
+	}
+	slices.SortStableFunc(rows, func(a, b preparedRevival) int {
+		left, right := places[a.saved.Window], places[b.saved.Window]
+		return cmp.Or(cmp.Compare(left.session, right.session), cmp.Compare(left.window, right.window),
+			cmp.Compare(a.saved.Index, b.saved.Index))
+	})
+}
+
+const (
+	// identityReadWithin bounds reading the store while members write to it.
+	identityReadWithin = 3 * time.Second
+	// startConfirmWithin bounds waiting for every started member together.
+	startConfirmWithin = 30 * time.Second
+	startConfirmPoll   = 200 * time.Millisecond
+)
+
+// readSettled takes a store read again when it met a write: members write
+// their own start while the others are being opened.
+func readSettled[T any](ctx context.Context, read func(context.Context) (T, error)) (T, error) {
+	ctx, cancel := context.WithTimeout(ctx, identityReadWithin)
+	defer cancel()
+	for {
+		value, err := read(ctx)
+		if err == nil || !pause(ctx, startConfirmPoll) {
+			return value, err
+		}
+	}
+}
+
+// currentNames reads every saved member once, after the layout and before the
+// first start.
+func (r *restoreApplication) currentNames(ctx context.Context, root home.Root) (map[core.IdentityID]string, error) {
+	records, err := readSettled(ctx, func(ctx context.Context) ([]PreviewRecord, error) {
+		return ReadPreviewRecords(ctx, root, r.snapshot)
+	})
+	names := make(map[core.IdentityID]string, len(records))
+	for _, record := range records {
+		names[record.Identity.ID] = string(record.Identity.CanonicalName)
+	}
+	return names, err
+}
+
+func pause(ctx context.Context, wait time.Duration) bool {
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
+func (r *preparedRevival) retry() string {
+	return "cd " + core.CommandWord(r.saved.Cwd) + " && tmt resume -- " + core.CommandWord(r.Name)
+}
+
+func (r *restoreApplication) revivePane(ctx context.Context, root home.Root, row *preparedRevival, names map[core.IdentityID]string,
+	unread error, attempted map[core.IdentityID]bool,
+) (tmux.RestoredTarget, bool) {
+	target, mapped := r.targets[row.Recorded]
+	member := row.saved.Command == nil && len(row.argv) != 0
+	if incomplete := r.incompleteSession(row.saved.Window); incomplete != "" {
+		row.Status, row.Message = "skipped", fmt.Sprintf("skipped (session %q incomplete)", incomplete)
+		return target, false
+	}
+	marker := restoredFrom(r.snapshot.Server, row.Recorded)
+	if !mapped && member {
+		// The session is open. Start the member where an earlier restore could
+		// not, if nobody has used that pane since.
+		if target, mapped = r.host.IdlePane(ctx, marker); !mapped {
+			row.needsYou("its session is open, but it is not running; " + row.retry())
+			return target, false
+		}
+	}
+	if !mapped {
+		if row.saved.Identity == nil {
+			row.Status, row.Message = "skipped", "skipped (existing session)"
+		}
+		return target, false
+	}
+	row.Native = &target.Pane
 	if len(row.argv) == 0 {
-		return
+		return target, false
 	}
-	if row.saved.Command == nil {
+	if member {
 		id := core.IdentityID(row.saved.Identity.ID)
 		if attempted[id] {
 			row.Status, row.Message = "skipped", "skipped (identity already selected)"
-			return
+			return target, false
 		}
-		records, err := storage.ReadWorkspacePreview(ctx, root, []core.IdentityID{id})
-		if err != nil || len(records) != 1 || records[0].Identity.ID != id ||
-			records[0].Identity.CanonicalName != core.NormalizeName(row.saved.Identity.Name) {
+		if unread != nil || names[id] != string(core.NormalizeName(row.saved.Identity.Name)) {
 			row.needsYou("identity changed or could not be checked")
-			return
+			return target, false
 		}
 		attempted[id] = true
 	}
 	launch, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	argv := append([]string{"/usr/bin/env", home.EnvHome + "=" + root.Dir}, row.argv...)
-	if err := r.host.StartRevival(launch, target, row.saved.Cwd, argv); err != nil {
+	started, err := r.host.StartRevival(launch, target, marker, row.saved.Cwd, argv)
+	if err != nil {
 		row.needsYou("startup refused or uncertain: " + err.Error())
 		r.result.revivalFailed = true
+		return target, false
+	}
+	return started, true
+}
+
+// confirmStarts reads each started member's own record until it runs in its
+// pane, its command has ended, or the time is up. Asking for a start is not a
+// result: a missing provider otherwise reports success for a whole team.
+func (r *restoreApplication) confirmStarts(ctx context.Context, root home.Root, started []startedMember) {
+	if len(started) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, startConfirmWithin)
+	defer cancel()
+	ids := make([]core.IdentityID, 0, len(started))
+	for _, member := range started {
+		ids = append(ids, member.id)
+	}
+	for {
+		running := make(map[core.IdentityID]string)
+		// A read that met a write is taken again with the next round.
+		records, err := storage.ReadWorkspacePreview(ctx, root, ids)
+		for _, record := range records {
+			if binding := record.Binding; binding != nil && binding.Session.RuntimeState == "running" &&
+				binding.Server.Socket == r.snapshot.Server.Socket {
+				running[record.Identity.ID] = binding.PaneID
+			}
+		}
+		waiting := false
+		for _, member := range started {
+			row := &r.result.Revival[member.row]
+			switch {
+			case err == nil && running[member.id] == member.target.Pane:
+				row.Status, row.Message = "started", "resumed"
+			case r.host.StartEnded(member.target):
+				row.Status, row.Message = "failed", "failed (it did not start; its pane shows why; "+member.retry+")"
+			default:
+				row.Status, row.Message = "unconfirmed", "still starting (not confirmed yet; check tmt ls)"
+				waiting = true
+			}
+		}
+		if !waiting || !pause(ctx, startConfirmPoll) {
+			break
+		}
+	}
+	for _, member := range started {
+		if r.result.Revival[member.row].Status == "failed" {
+			r.result.revivalFailed = true
+		}
 	}
 }
 

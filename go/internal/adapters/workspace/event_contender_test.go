@@ -2,21 +2,21 @@ package workspace
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/home"
 )
 
-// Native adapters/src/workspace/tests.rs:321
-// concurrent_event_coalesces_without_waiting_and_last_successful_writer_wins:
-// an event capture that meets a capture in flight does not wait and does not
-// observe; it answers "not published" with no error and the stored snapshot
-// stays the earlier one until the writer in flight commits. A caller that
-// needs its own observation stored cannot rely on an event capture alone.
-func TestWorkspaceEventContenderSkipsWithoutObservingAndTheLastWriterWins(t *testing.T) {
+// An event capture that meets a capture in flight does not wait and does not
+// observe; it answers "not published" with no error. The writer in flight then
+// observes once more, so what the event changed is saved without another event
+// (#8732: with many members starting at once, the last ones were never saved).
+func TestWorkspaceEventContenderSkipsWithoutObservingAndTheWriterCapturesForIt(t *testing.T) {
 	dir := t.TempDir()
 	root := home.Root{Dir: dir, Config: filepath.Join(dir, "config.json")}
 	const socket = "/tmp/example/socket"
@@ -53,8 +53,12 @@ func TestWorkspaceEventContenderSkipsWithoutObservingAndTheLastWriterWins(t *tes
 		err       error
 	}
 	writer := make(chan result, 1)
+	rounds := 0
 	go func() {
 		published, err := publish(func(context.Context) (Snapshot, error) {
+			if rounds++; rounds > 1 {
+				return at(3, "what the contender changed"), nil
+			}
 			close(entered)
 			select {
 			case <-release:
@@ -66,6 +70,8 @@ func TestWorkspaceEventContenderSkipsWithoutObservingAndTheLastWriterWins(t *tes
 	}()
 	select {
 	case <-entered:
+	case done := <-writer:
+		t.Fatalf("the writer returned without observing: %v, %v", done.published, done.err)
 	case <-time.After(5 * time.Second):
 		t.Fatal("the writer did not reach its observation within 5 s")
 	}
@@ -89,13 +95,41 @@ func TestWorkspaceEventContenderSkipsWithoutObservingAndTheLastWriterWins(t *tes
 	case <-time.After(5 * time.Second):
 		t.Fatal("the writer did not finish within 5 s")
 	}
-	if got := latest().CapturedAtMs; got != 2 {
-		t.Errorf("after the writer the snapshot is of %d, want the second", got)
+	if got := latest(); rounds != 2 || got.CapturedAtMs != 3 || got.Windows[0].Name != "what the contender changed" {
+		t.Errorf("after %d rounds the snapshot = %d %q", rounds, got.CapturedAtMs, got.Windows[0].Name)
 	}
-	if published, err := publish(func(context.Context) (Snapshot, error) { return at(3, "third layout"), nil }); err != nil || !published {
-		t.Fatalf("the last capture = %v, %v", published, err)
+}
+
+// #8755: reading the settings, the lock and the previous snapshot from a slow
+// disk used the observation's 200 ms, so an event returned without observing
+// although no other capture was in flight.
+func TestWorkspaceEventObservesAfterASlowDiskReadLongerThanItsBudget(t *testing.T) {
+	dir := t.TempDir()
+	root := home.Root{Dir: dir, Config: filepath.Join(dir, "config.json")}
+	if err := syscall.Mkfifo(root.Config, 0600); err != nil {
+		t.Fatal(err)
 	}
-	if got := latest(); got.CapturedAtMs != 3 || got.Windows[0].Name != "third layout" {
-		t.Errorf("the last writer's snapshot = %d %q", got.CapturedAtMs, got.Windows[0].Name)
+	fed := make(chan error, 1)
+	go func() {
+		config, err := os.OpenFile(root.Config, os.O_WRONLY, 0)
+		if err == nil {
+			time.Sleep(CaptureBudget + CaptureBudget/4)
+			_, err = config.WriteString("{}")
+			err = errors.Join(err, config.Close())
+		}
+		fed <- err
+	}()
+	const socket = "/tmp/example/socket"
+	published, err := captureTmuxEvent(t.Context(), root, socket, nil, func(ctx context.Context) (Snapshot, error) {
+		if ctx.Err() != nil {
+			return Snapshot{}, ctx.Err()
+		}
+		return DecodeSnapshot(snapshotFixture(t, socket, 1, 1))
+	})
+	if feedErr := <-fed; feedErr != nil {
+		t.Fatal(feedErr)
+	}
+	if err != nil || !published {
+		t.Fatalf("capture after a slow read = %v, %v", published, err)
 	}
 }

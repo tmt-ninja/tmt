@@ -22,11 +22,9 @@ func publishBuiltinEvent(ctx context.Context, root home.Root, capture func(conte
 
 // publishBuiltinGated is native publish_gated for the built-in store: admit,
 // when given, runs under the publication lock before the previous read.
-func publishBuiltinGated(ctx context.Context, root home.Root, admit func(*publicationStore) (bool, error),
+func publishBuiltinGated(ctx context.Context, root home.Root, admit func(store *publicationStore, due bool) (bool, error),
 	capture func(context.Context) (BuiltinSnapshot, error),
 ) (bool, error) {
-	ctx, cancel := context.WithTimeout(ctx, CaptureBudget)
-	defer cancel()
 	enabled, err := config.WorkspaceCaptureEnabled(root)
 	if err != nil || !enabled {
 		return false, err
@@ -37,34 +35,27 @@ func publishBuiltinGated(ctx context.Context, root home.Root, admit func(*public
 	if err := ensureWorkspaceStore(root, builtinStoreKey); err != nil {
 		return false, err
 	}
-	store, err := openPublicationKey(root, builtinStoreKey)
-	if errors.Is(err, ErrSnapshotBusy) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	defer store.close()
-	if admit != nil {
-		if admitted, err := admit(store); err != nil || !admitted {
+	return captureRounds(ctx, root, builtinStoreKey, admit == nil, func(ctx context.Context, store *publicationStore, due bool) (bool, error) {
+		if admit != nil {
+			if admitted, err := admit(store, due); err != nil || !admitted {
+				return false, err
+			}
+		}
+		latest, catalogue, err := store.builtinPrevious()
+		if err != nil {
 			return false, err
 		}
-	}
-	latest, catalogue, err := store.builtinPrevious()
-	if err != nil {
-		return false, err
-	}
-	if err := ctx.Err(); err != nil {
-		return false, err
-	}
-	snapshot, err := capture(ctx)
-	if err != nil {
-		return false, err
-	}
-	if err := ctx.Err(); err != nil {
-		return false, err
-	}
-	return store.commitBuiltin(snapshot, latest, catalogue)
+		ctx, cancel := context.WithTimeout(ctx, CaptureBudget)
+		defer cancel()
+		snapshot, err := capture(ctx)
+		if err != nil {
+			return false, err
+		}
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		return store.commitBuiltin(snapshot, latest, catalogue)
+	})
 }
 
 // ForgetBuiltinMember advances the existing protected baseline after an

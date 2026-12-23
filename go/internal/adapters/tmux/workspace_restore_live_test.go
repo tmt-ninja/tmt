@@ -26,7 +26,7 @@ func TestWorkspaceRestoreLiveSessionsAreToldApartByWhatIsInThem(t *testing.T) {
 	row := func(values ...string) string { return strings.Join(values, "\t") + "\n" }
 	live := func(name string, session, index, pane int, agent, command, marker string) string {
 		return row(self, "22", fmt.Sprintf("$%d", session), name, fmt.Sprintf("@%d", session), fmt.Sprint(index),
-			fmt.Sprintf("%%%d", pane), self, agent, command, marker)
+			fmt.Sprintf("%%%d", pane), self, agent, command, marker, "")
 	}
 	tmux := &scriptedRestoreTmux{answers: []string{row(socket, self, "22"),
 		live("0", 0, 4, 0, "", "", "") +
