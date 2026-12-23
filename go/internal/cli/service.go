@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/api"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/config"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/install"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/interrupt"
 	"github.com/tmt-ninja/tmt/go/internal/adapters/process"
@@ -44,6 +45,10 @@ func (app application) ensureClock(ctx context.Context, root home.Root, store *s
 	if !app.processEntry || app.hookFlusherExecutable == "" || sandboxed() || !tick.MayStart(root, now) {
 		return
 	}
+	// Settings are one small file, so manual mode never pays for the store.
+	if mode, err := config.ServiceMode(root); err != nil || mode != tick.ServiceAuto {
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ensureBudget)
 	defer cancel()
 	if store == nil {
@@ -56,7 +61,7 @@ func (app application) ensureClock(ctx context.Context, root home.Root, store *s
 		store = opened
 	}
 	need, err := tick.ReadServiceNeed(ctx, root, store)
-	if err != nil || need.Mode != tick.ServiceAuto || !need.Scheduled {
+	if err != nil || !need.Scheduled {
 		return
 	}
 	installed, err := install.InspectNativeInstallation(app.hookFlusherExecutable)
