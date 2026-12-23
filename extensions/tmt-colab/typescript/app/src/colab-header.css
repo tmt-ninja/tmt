@@ -393,6 +393,22 @@ button.colab-work-number:focus-visible {
     flex: none;
     width: 64px;
   }
+  /* A page passes under the bare bar: its name, once it stands there, has the pill's own surface. */
+  .colab-topbar-identity[data-tabs][data-block-title]:not([data-title-away])
+    .tmt-ui-topbar-title-current {
+    box-sizing: border-box;
+    padding-inline: var(--tmt-ui-space-s);
+    border: var(--tmt-ui-rule-width) solid var(--tmt-ui-surface-rule);
+    border-radius: var(--tmt-ui-radius-pill);
+    background: var(--tmt-ui-surface-sheet);
+    line-height: calc(var(--tmt-ui-control-size) - 2 * var(--tmt-ui-rule-width));
+  }
+}
+/* The narrowest phones: the pill keeps its mark, so the page's name has room beside the tabs. */
+@media (max-width: 360px) {
+  .tmt-ui-topbar:has(.colab-document-tabs) .tmt-ui-shell-open-module {
+    display: none;
+  }
 }
 .colab-topbar-icon {
   margin-inline-end: 6px;

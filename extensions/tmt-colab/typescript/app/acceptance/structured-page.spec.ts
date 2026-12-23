@@ -237,20 +237,22 @@ test('the mounted page bar uses the shell padding and the collapsed outline show
     await expect(stage.locator(`[data-block-id="${waiting}"]`)).toBeFocused();
     await expect(list).toBeHidden();
 
-    const ticket = await page.locator('.page-mobile-title .colab-work-number').allTextContents();
-    const sectionState = await status.getAttribute('title');
-    const joinedName = ['TMT menu', ...ticket, 'Shell polish', sectionState, '4/8']
-      .filter(Boolean)
-      .join(' · ');
+    const sectionState = (await status.getAttribute('title'))!;
     for (const [width, height] of [
       [1000, 900],
       [390, 844],
     ] as const) {
       await page.setViewportSize({ width, height });
       await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
-      const joined = bar.getByRole('button', { name: joinedName, exact: true });
-      await expect(joined).toBeVisible();
-      await expect(joined).toHaveAttribute('aria-expanded', 'false');
+      // The page's tab, or a phone's title, names it; its state stands at the other end (#8814).
+      const named =
+        width === 390 ? bar.locator('.tmt-ui-topbar-title-current') : bar.getByRole('tab');
+      await expect(named).toContainText('Shell polish');
+      await expect(named).toBeVisible();
+      const chip = bar.locator('.page-state-chip');
+      await expect(chip).toHaveAttribute('title', sectionState);
+      await expect(chip.locator('.page-bar-status-count')).toHaveText('4/8');
+      await expect(chip.locator('.page-bar-status-count')).toBeVisible();
     }
     await expect(bars).toHaveCount(0);
   });
@@ -315,20 +317,7 @@ test('Structured page chrome keeps the live count and title readable at desktop 
     // The meta row's chip names the project; the bar has no project crumb (Ben, 12-02).
     const crumb = shellBar.locator('.colab-crumb-group, .colab-path-project');
     await expect(crumb).toHaveCount(0);
-    const ticket = await titleRow.locator('.colab-work-number').allTextContents();
-    const state = await meta.locator('.page-meta-state').getAttribute('title');
-    // The page's author is a plain fixture agent: Remote reports its activity as unknown, and the
-    // pill names that state after the identity (#7157).
-    const joinedName = [
-      'TMT menu',
-      ...ticket,
-      title,
-      state,
-      '2/18',
-      'release-board-author is in an unknown state',
-    ]
-      .filter(Boolean)
-      .join(' · ');
+    const state = (await meta.locator('.page-meta-state').getAttribute('title'))!;
     const shell = page.locator('.tmt-ui-shell').filter({ has: shellBar });
     await expect(stage.locator('.structured-section-count')).toHaveText(['2/6', '0/6', '0/6']);
     await expect(stage.locator('.structured-section-heading .tmt-ui-progress-bar')).toHaveCount(0);
@@ -396,12 +385,27 @@ test('Structured page chrome keeps the live count and title readable at desktop 
         if (process.env.COLAB_CAPTURE_DIR)
           await page.screenshot({ path: capturePath(`structured-n1-${width}-${colorScheme}.png`) });
         await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
-        const pill = shellBar.getByRole('button', { name: joinedName, exact: true });
-        await expect(pill.locator('.tmt-ui-shell-pill-title')).toHaveText(title);
-        await expect(pill.locator('.tmt-ui-shell-pill-count')).toHaveText('2/18');
-        await expect(shellBar.locator('.tmt-ui-topbar-title')).toBeHidden();
-        // Scrolled, the bar stays bare (Ben, 12-02): content passes under it, and only the pill
-        // keeps its own opaque fill.
+        // The page's author is a plain fixture agent: Remote reports its activity as unknown, and the
+        // pill names that state (#7157).
+        await expect(
+          shellBar.getByRole('button', { name: /release-board-author is in an unknown state$/ }),
+        ).toBeVisible();
+        const chip = shellBar.locator('.page-state-chip');
+        await expect(chip).toHaveAttribute('title', state);
+        await expect(chip.locator('.page-bar-status-count')).toHaveText('2/18');
+        await expect(chip.locator('.page-bar-status-count')).toBeVisible();
+        // The page's tab names it, or a phone's title beside the tabs button (#8814).
+        const phoneTitle = shellBar.locator('.tmt-ui-topbar-title-current');
+        if (width === 390) {
+          await expect(phoneTitle).toContainText(title);
+          await expect(phoneTitle).toBeVisible();
+          await expect(phoneTitle).toHaveCSS('background-color', /^rgb\(/u);
+        } else {
+          await expect(phoneTitle).toBeHidden();
+          await expect(shellBar.getByRole('tab')).toHaveAttribute('title', title);
+        }
+        // Scrolled, the bar stays bare (Ben, 12-02): content passes under it, and only what names the
+        // page or its state has a fill of its own.
         await expect(shellBar).toHaveAttribute('data-flat-topbar', 'flat');
         await expect(shellBar).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
         await expect(shellBar.locator('.tmt-ui-topbar')).toHaveCSS(
@@ -1078,8 +1082,8 @@ test('an HTML page in a project has a bare bar, no project crumb and More on the
         await page.goto(new URL(created.path, door.origin).href);
         await expect(page.frameLocator('iframe').first().locator('h1')).toHaveText('Bare bar page');
         await expectBare();
-        const pillTitle = shellBar.locator('.tmt-ui-shell-pill-title');
-        await expect(pillTitle).toHaveCount(0);
+        const phoneTitle = shellBar.locator('.tmt-ui-topbar-title-current');
+        await expect(phoneTitle).toBeHidden();
         // At rest the title's meta line names the #label, on a phone as on a desktop, as on a page
         // of blocks (#7305): the bar holds no second row.
         const subrow = page.locator('.page-bar-subrow');
@@ -1100,11 +1104,17 @@ test('an HTML page in a project has a bare bar, no project crumb and More on the
           )
           .toBe(900);
         await expectBare();
-        // Scrolled, the title joins the opaque pill as on a block page (lead, 12-02): the bar's own
-        // title row, which has no backing, leaves, so nothing unbacked sits over the page.
-        await expect(pillTitle).toHaveText('Bare bar page');
-        await expect(shellBar.locator('.tmt-ui-topbar-title')).toBeHidden();
-        // Scrolled, that row and the edge meter step away too (lead, 12-02): the pill's status dot
+        // Scrolled, the page's tab names it, or a phone's title on a fill of its own (#8814), as on a
+        // block page: nothing unbacked sits over the page (lead, 12-02).
+        if (width === 390) {
+          await expect(phoneTitle).toHaveText('Bare bar page');
+          await expect(phoneTitle).toBeVisible();
+          await expect(phoneTitle).toHaveCSS('background-color', /^rgb\(/u);
+        } else {
+          await expect(phoneTitle).toBeHidden();
+          await expect(shellBar.getByRole('tab')).toHaveAttribute('title', 'Bare bar page');
+        }
+        // Scrolled, that row and the edge meter step away too (lead, 12-02): the bar's state chip
         // stands for them, and the chrome ends at the bar's own foot.
         await expect(subrow).toBeHidden();
         await expect(page.locator('.page-bar-edge')).toHaveCount(0);

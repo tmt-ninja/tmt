@@ -719,7 +719,15 @@ test('hosted routes start below the pill and scroll behind it without clipping o
                   const main = document.querySelector('.tmt-ui-shell-main')!;
                   const content = selector ? main.querySelector(selector)! : main;
                   const scroller = selector ? content : document.scrollingElement!;
-                  const x = button.getBoundingClientRect().right + 40;
+                  // The empty bar: past the pill and, where a page is open, past its tabs and a
+                  // phone's title (#8814).
+                  const named = document.querySelectorAll(
+                    '.tmt-ui-shell-bar :is(.tmt-ui-document-tabs > *, .tmt-ui-topbar-title-current)',
+                  );
+                  const ends = [button, ...named].map((node) => node.getBoundingClientRect().right);
+                  const x = named.length
+                    ? Math.min(Math.max(...ends) + 40, innerWidth - 8)
+                    : ends[0]! + 40;
                   const hit = document.elementFromPoint(x, 20);
                   return {
                     xInViewport: x < innerWidth,
@@ -760,14 +768,14 @@ test('hosted routes start below the pill and scroll behind it without clipping o
             }
             await capture('scrolled');
             if (route.name === 'colab') {
-              const title = pill.locator('.tmt-ui-shell-pill-title');
+              const title = page.locator('.tmt-ui-shell-bar [data-document-tab]');
               await expect(title).toHaveAttribute(
                 'title',
                 'A long Colab page heading that must leave room beside the pill',
               );
               await title.hover();
               expect(await title.evaluate((node) => node.matches(':hover'))).toBe(true);
-              await title.click();
+              await pill.click();
               await expect(pill).toHaveAttribute('aria-expanded', 'true');
               await page.keyboard.press('Escape');
               await expect(pill).toHaveAttribute('aria-expanded', 'false');
