@@ -461,6 +461,22 @@ func pauseSquadJobs(core *Core, squad *Squad) ([]any, *SquadError) {
 	return rows, nil
 }
 
+// pausedJobs lists the squad's jobs that are paused at this moment, or nil when
+// they cannot be read.
+func pausedJobs(core *Core, squad *Squad) any {
+	jobs, err := squadJobs(core, squad.RoomID)
+	if err != nil {
+		return nil
+	}
+	rows := []any{}
+	for _, job := range jobs {
+		if job.paused {
+			rows = append(rows, Obj("id", job.display, "jobId", job.id))
+		}
+	}
+	return rows
+}
+
 func cronMissing(core *Core, key JobKey) *SquadError {
 	squad, list := "This squad", "tmt ops squad cron ls"
 	if room, err := cronRoom(core, key.RoomID); err == nil {

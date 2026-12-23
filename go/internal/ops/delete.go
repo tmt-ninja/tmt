@@ -136,24 +136,24 @@ func deleteRoom(core *Core, room roomTarget, members []string, stepDown *leadPla
 	for _, id := range members {
 		removed, err := RemoveMember(core, squad, id)
 		if err != nil {
-			outcome := removalFailed(document, "membership", err)
+			outcome := removalFailed(document.Set("jobs", pausedJobs(core, squad)), "membership", err)
 			outcome.Document.Get("failed").(*Object).Set("id", id)
 			return outcome, nil
 		}
 		if !removed.Complete {
 			failed := removed.Document.Get("failed").(*Object)
 			failed.Set("id", id)
-			document.Set("failed", failed)
+			document.Set("failed", failed).Set("jobs", pausedJobs(core, squad))
 			return Outcome{document, false}, nil
 		}
 		moved = append(moved, removed.Document.Get("removed"))
 		document.Set("moved", moved)
 	}
-	paused, err := pauseSquadJobs(core, squad)
+	jobs, err := pauseSquadJobs(core, squad)
 	if err != nil {
-		return removalFailed(document, "jobs", err), nil
+		return removalFailed(document.Set("jobs", pausedJobs(core, squad)), "jobs", err), nil
 	}
-	document.Set("jobs", paused)
+	document.Set("jobs", jobs)
 	retire := func() *SquadError {
 		roster, shown, err := squad.RosterSnapshot(core, false)
 		if err != nil {
@@ -180,6 +180,32 @@ func deleteRoom(core *Core, room roomTarget, members []string, stepDown *leadPla
 	}
 	document.Set("closed", true)
 	return done(document), nil
+}
+
+// stoppedDelete says what a delete that did not finish has already changed: its
+// jobs are paused, and nothing resumes them by itself.
+func stoppedDelete(squad string, moved, jobs any) string {
+	finish := "To finish the delete, run it again: " + ShellLine([]string{"tmt", "ops", "squad", "delete", squad}) + "\n"
+	if jobs == nil {
+		return "Its jobs may be paused now. See them: tmt orch job ls\n" + finish
+	}
+	paused := jobsText("These jobs are paused now: ", jobs)
+	if paused == "" {
+		return ""
+	}
+	keep := "To keep the squad, "
+	if rows, _ := Arr(moved); len(rows) > 0 {
+		add := []string{"tmt", "ops", "squad", "add"}
+		for _, row := range rows {
+			if name, ok := Str(Path(row, "name")); ok {
+				add = append(add, name)
+			}
+		}
+		keep += "add its agents again: " + ShellLine(append(add, "--squad", squad)) + "\nThen "
+	}
+	first, _ := Arr(jobs)
+	id, _ := Str(Path(first[0], "id"))
+	return paused + finish + keep + "resume each job: tmt orch job resume " + ShellWord(id) + "\n"
 }
 
 func deleteText(document any) string {
@@ -211,6 +237,7 @@ func deleteText(document any) string {
 		b.WriteString(jobsText("Its jobs are paused and have no owner: ", object.Get("jobs")))
 	} else if message, ok := Str(Path(object, "failed", "error", "message")); ok {
 		b.WriteString("Deletion of " + squad + " was not confirmed. " + clistyle.Escape(message) + "\n")
+		b.WriteString(stoppedDelete(squad, object.Get("moved"), object.Get("jobs")))
 	}
 	if message, ok := Str(Path(object, "coreLeads", "message")); ok {
 		b.WriteString(message + "\n")

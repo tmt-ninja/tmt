@@ -860,7 +860,7 @@ func crudCase(t *testing.T, scene string, look Look) *boardApp {
 			app.finishedDeleteSquad(nil, newError("ROOM_BUSY", "Core refused (room busy)"))
 		case "delete-squad-partial":
 			squadRoster(app, &[]string{sceneMember}, []string{squadLead})
-			document, _ := Decode([]byte(`{"moved":` + moved(squadLead) + `,"closed":false,"failed":{"id":"` + sceneMember +
+			document, _ := Decode([]byte(`{"moved":` + moved(squadLead) + `,"closed":false,"jobs":[],"failed":{"id":"` + sceneMember +
 				`","stage":"membership","status":"Not applied","error":{"code":"ROOM_BUSY","message":"room busy"}}}`))
 			app.finishedDeleteSquad(document, nil)
 		}

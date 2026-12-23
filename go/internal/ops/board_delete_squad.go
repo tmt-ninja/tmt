@@ -84,21 +84,38 @@ func (f *frozenSquad) notice(document any, err *SquadError) (string, bool) {
 		}
 		return "✓ Deleted squad " + squad + ". " + andList(moved) + " are in Common pool.", false
 	}
+	// The bottom line cuts a long text, so the paused jobs come first.
+	paused := "Its jobs may be paused now."
+	if jobs := Path(document, "jobs"); jobs != nil {
+		paused = strings.TrimSpace(jobsText("Paused now: ", jobs))
+	}
+	if paused == "" {
+		return f.stopped(moved, failed), true
+	}
+	return paused + " " + f.stopped(moved, failed) + " Delete again to finish, or add the agents again and resume the jobs.", true
+}
+
+// stopped is the step at which a delete ended early.
+func (f *frozenSquad) stopped(moved []string, failed any) string {
+	squad := f.room.name
 	unknown := Path(failed, "status") == "Unknown"
 	reason := "not confirmed"
 	if message, ok := Str(Path(failed, "error", "message")); ok {
 		reason = message
 	}
 	reason = deletionReason(reason)
-	if Path(failed, "stage") == "room" {
+	if stage := Path(failed, "stage"); stage == "room" || stage == "jobs" {
 		closing := "closing the room failed"
+		if stage == "jobs" {
+			closing = "pausing its jobs failed"
+		}
 		if unknown {
-			closing = "closing the room was not confirmed"
+			closing = strings.TrimSuffix(closing, "failed") + "was not confirmed"
 		}
 		if len(moved) == 0 {
-			return "Could not delete " + squad + ": " + reason + ". Nothing moved.", true
+			return "Could not delete " + squad + ": " + reason + ". Nothing moved."
 		}
-		return "Moved " + andList(moved) + " to Common pool; " + closing + ": " + reason + ". " + squad + " still exists.", true
+		return "Moved " + andList(moved) + " to Common pool; " + closing + ": " + reason + ". " + squad + " still exists."
 	}
 	id, _ := Str(Path(failed, "id"))
 	member := f.name(id)
@@ -107,9 +124,9 @@ func (f *frozenSquad) notice(document any, err *SquadError) (string, bool) {
 		state = "not confirmed"
 	}
 	if len(moved) == 0 {
-		return "Could not delete " + squad + ": " + member + " " + state + " (" + reason + "). Nothing moved.", true
+		return "Could not delete " + squad + ": " + member + " " + state + " (" + reason + "). Nothing moved."
 	}
-	return "Moved " + andList(moved) + " to Common pool; " + member + " " + state + ". " + squad + " still exists.", true
+	return "Moved " + andList(moved) + " to Common pool; " + member + " " + state + ". " + squad + " still exists."
 }
 
 // deleteSquadBegin is `x` on a squad row.
