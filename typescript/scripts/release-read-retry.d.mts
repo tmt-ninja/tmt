@@ -9,5 +9,7 @@ export function retryReleaseRead<T>(
   }
 ): T;
 
-export class InvalidReleaseResponse extends Error {}
+export class UnreadableReleaseResponse extends Error {}
+export class InvalidReleaseResponse extends UnreadableReleaseResponse {}
+export function unreadableAnswer(failure: unknown): boolean;
 export function parseReleaseJson(body: string, call: string, successful?: boolean): unknown;

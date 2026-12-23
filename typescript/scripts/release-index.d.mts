@@ -111,7 +111,7 @@ export interface IndexApi {
   readTip(): IndexTip;
   readFile(tip: string, path: string, limit: number): Buffer | null;
   createCommit(tip: IndexTip, entries: { path: string; bytes: Buffer }[]): string;
-  advance(commit: string): 'updated' | 'race';
+  advance(commit: string): 'updated' | 'race' | 'unknown';
 }
 export interface SignatureIndexApi extends Pick<IndexApi, 'readTip' | 'advance'> {
   listRecordSignatures(tip: IndexTip): Map<string, string>;

@@ -5,6 +5,7 @@ import {
   InvalidReleaseResponse,
   parseReleaseJson,
   retryReleaseRead,
+  unreadableAnswer,
 } from './release-read-retry.mjs';
 import { spawnSync } from 'node:child_process';
 import { compareVersions } from './release-versions.mjs';
@@ -620,7 +621,12 @@ export function updateReleaseIndex({ api, recordBytes, bootstrap = false, sleep,
     const commit = api.createCommit(tip, entries);
     const outcome = api.advance(commit);
     if (outcome === 'race') continue;
-    assert.equal(outcome, 'updated', 'Unknown index update outcome');
+    if (outcome === 'unknown') {
+      // Read the branch before deciding. Without our pointer or a newer one, take the next attempt.
+      const now = api.readTip();
+      const stored = api.readFile(now.sha, pointerPath, POINTER_LIMIT);
+      if (stored === null || pointerOrder(stored, wanted) < 0) continue;
+    } else assert.equal(outcome, 'updated', 'Unknown index update outcome');
     // Bounded re-read of an observed stale/absent pointer; writes are never retried here.
     let staleFailure;
     const observed = retryReleaseRead(
@@ -815,10 +821,17 @@ export function ghIndexApi({ repository, env = process.env, spawn = spawnSync, s
       return commitTree(tip, tree, message);
     },
     advance(commit) {
-      const response = request('git/refs/heads/release-index', 'PATCH', {
-        sha: sha(commit),
-        force: false,
-      });
+      let response;
+      try {
+        response = request('git/refs/heads/release-index', 'PATCH', {
+          sha: sha(commit),
+          force: false,
+        });
+      } catch (failure) {
+        if (!unreadableAnswer(failure)) throw failure;
+        process.stderr.write(`${failure.message.split('\n', 1)[0]}\nReading the branch back.\n`);
+        return 'unknown';
+      }
       if (response.exit === 0 && response.status === 200) return 'updated';
       if (
         [409, 422].includes(response.status) &&

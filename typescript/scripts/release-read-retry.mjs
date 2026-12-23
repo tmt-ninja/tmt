@@ -29,14 +29,30 @@ export function retryReleaseRead(
 }
 
 // Name the request without including response bytes or write arguments in logs.
-export class InvalidReleaseResponse extends Error {}
+export class UnreadableReleaseResponse extends Error {}
+/** Unreadable after a successful exit, the only case a read retries. */
+export class InvalidReleaseResponse extends UnreadableReleaseResponse {}
 
 export function parseReleaseJson(body, call, successful = true) {
   try {
     return JSON.parse(body);
   } catch {
     const message = `${call}: GitHub returned empty or invalid JSON`;
-    if (!successful) throw new Error(message);
+    if (!successful) throw new UnreadableReleaseResponse(message);
     throw new InvalidReleaseResponse(message);
   }
+}
+
+/**
+ * An empty or invalid answer, including `gh`'s own decode error. A write that got one may or may
+ * not have applied, so its caller reads the state back before it decides.
+ */
+export function unreadableAnswer(failure) {
+  return (
+    failure instanceof UnreadableReleaseResponse ||
+    failure instanceof SyntaxError ||
+    /unexpected end of JSON input|invalid character .{1,20} looking for/.test(
+      String(failure?.message)
+    )
+  );
 }

@@ -157,7 +157,12 @@ export async function backfillRecordSignatures({
       entries,
       `Backfill ${entries.length} ${product} record signatures`
     );
-    if (indexApi.advance(commit) === 'race') continue;
+    const advanced = indexApi.advance(commit);
+    if (advanced === 'race') continue;
+    if (advanced === 'unknown') {
+      const stored = indexApi.listRecordSignatures(indexApi.readTip());
+      if (!entries.every(({ path: file }) => stored.has(file))) continue;
+    }
     const readback = retryReleaseRead(
       () => {
         const current = indexApi.readTip();

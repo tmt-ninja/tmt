@@ -909,6 +909,7 @@ describe('#4098 bounded cut and dispatch uncertainty', () => {
     'gh: Bad Gateway (HTTP 502)',
     'gh: Service Unavailable (HTTP 503)',
     'gh: Gateway Timeout (HTTP 504)',
+    'gh: unexpected end of JSON input',
   ])('reads back a successful dispatch after %s without another POST', async (dispatchError) => {
     const f = fixture();
     let clock = Date.parse('2026-10-20T10:00:00Z');
@@ -1822,6 +1823,89 @@ describe('live release cut lifecycle', () => {
   });
 });
 
+describe('#8760 unanswered draft create', () => {
+  const decodeError = new Error(
+    'Packed command failed (exited 1, expected 0): gh api repos/tmt-ninja/tmt/releases: unexpected end of JSON input'
+  );
+  /** The cli create is answered by `answer`; `readback` is what the exact-tag lookup finds. */
+  async function cut(applied: boolean, answer: () => string, readback?: () => string) {
+    const f = fixture();
+    const transport = cutTransport(f);
+    let created: Record<string, unknown> | undefined;
+    let creates = 0;
+    const execute = vi.fn((command: string, args: string[], options: { timeoutMs: number }) => {
+      const path = args[1].replace(`repos/${f.state.repository}/`, '');
+      if (path === 'releases' && ++creates === 1) {
+        if (applied)
+          created = {
+            ...JSON.parse(transport(command, args, options)),
+            created_at: '2026-10-03T12:00:00Z',
+          };
+        return answer();
+      }
+      if (path === 'graphql') {
+        expect(args).toContain('tag=v5.0.0-alpha.49');
+        if (readback) return readback();
+        const release = created ? { databaseId: created.id, tagName: 'v5.0.0-alpha.49' } : null;
+        return JSON.stringify({ data: { repository: { release } } });
+      }
+      if (created && path === `releases/${created.id}`) return JSON.stringify(created);
+      return transport(command, args, options);
+    });
+    const client = createCutClient(
+      { repository: f.state.repository, token: 'fixture-token', ref: 'refs/heads/main' },
+      execute
+    );
+    const result = await runReleaseCuts({ ...f, client, live: true });
+    expect(creates).toBe(2);
+    expect(result.actions[1].status).toBe('created');
+    return { f, row: result.actions[0], result };
+  }
+
+  it.each([
+    [
+      'a gh decode error',
+      () => {
+        throw decodeError;
+      },
+    ],
+    ['an empty body', () => ''],
+    ['an invalid body', () => '{'],
+    ['no release identity', () => '{}'],
+  ])('goes on with the draft an applied create left after %s', async (_shape, answer) => {
+    const { f, row, result } = await cut(true, answer);
+    expect(row).toMatchObject({ status: 'created', tag: 'v5.0.0-alpha.49' });
+    expect(f.client.dispatch).toHaveBeenCalledWith('cli', 'v5.0.0-alpha.49');
+    expect(cutExitCode(result)).toBe(0);
+  });
+
+  it('fails the row when the create did not apply, without a second create', async () => {
+    const { f, row } = await cut(false, () => {
+      throw decodeError;
+    });
+    expect(row).toMatchObject({
+      status: 'failed',
+      reason: expect.stringContaining('no draft v5.0.0-alpha.49 exists'),
+    });
+    expect(f.client.dispatch).toHaveBeenCalledTimes(1);
+  });
+
+  it('fails the row when the readback fails', async () => {
+    const { f, row } = await cut(
+      true,
+      () => '',
+      () => {
+        throw new Error('gh: Forbidden (HTTP 403)');
+      }
+    );
+    expect(row).toMatchObject({
+      status: 'failed',
+      reason: expect.stringContaining('readback failed: gh: Forbidden (HTTP 403)'),
+    });
+    expect(f.client.dispatch).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('live cut REST boundary', () => {
   it('pins structured draft fields to X, uses REST dispatch and keeps tokens in the environment', () => {
     const execute = vi.fn(
@@ -1829,7 +1913,7 @@ describe('live cut REST boundary', () => {
         _executable: string,
         _args: string[],
         _options: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs: number }
-      ) => '{}'
+      ) => '{"id":1}'
     );
     const client = createCutClient(
       { repository: 'pj-tmt/tmt', token: 'fixture-secret', ref: 'refs/heads/main' },

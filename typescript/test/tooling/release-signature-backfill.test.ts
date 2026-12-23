@@ -181,6 +181,24 @@ describe('record signature backfill (#8009)', () => {
       ).toBe(signer.keyId);
   });
 
+  it.each([true, false])(
+    'reads the branch back after an unanswered update (applied: %s)',
+    async (applied) => {
+      const { run, api, documents, commits } = world([legacyRelease('v5.0.0-alpha.9')]);
+      const advance = api.advance;
+      let answered = false;
+      api.advance = (commit) => {
+        if (answered) return advance(commit);
+        answered = true;
+        if (applied) advance(commit);
+        return 'unknown';
+      };
+      expect(await run()).toMatchObject({ written: true });
+      expect(commits).toHaveLength(applied ? 1 : 2);
+      expect(documents.size).toBe(1);
+    }
+  );
+
   it('keeps sidecars that verify, writes only the missing ones, then changes nothing', async () => {
     const releases = [legacyRelease('v5.0.0-alpha.9'), legacyRelease('v5.0.0-alpha.8')];
     const { run, documents, commits } = world(releases);
