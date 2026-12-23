@@ -133,7 +133,7 @@ func (app application) prepareAgyDigestCapture(ctx context.Context, root home.Ro
 	if !ptyCaller && app.caller.lookup != nil {
 		approvals = host.ReadExternalApprovals(root)
 		var unambiguous bool
-		external, unambiguous = approvals.HookCallerName(app.caller.lookup)
+		external, unambiguous = approvals.HookCallerName(ctx, runner, os.Getpid(), app.caller.lookup)
 		if !unambiguous {
 			return nil
 		}

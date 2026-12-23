@@ -308,11 +308,11 @@ type independentStart struct {
 // unambiguously by its caller variables. Native for_verified_caller serves
 // any verified bound caller; an unapproved or ambiguous host, or half a tmux
 // locator, stays not handled.
-func (app application) independentCallerHasHost(root home.Root) bool {
+func (app application) independentCallerHasHost(ctx context.Context, root home.Root) bool {
 	tmuxEnv, _ := app.caller.lookup("TMUX")
 	paneEnv, _ := app.caller.lookup("TMUX_PANE")
 	return independentHostAdmitted(tmuxEnv, paneEnv, func() (string, bool) {
-		return host.ReadExternalApprovals(root).HookCallerName(app.caller.lookup)
+		return host.ReadExternalApprovals(root).HookCallerName(ctx, app.caller.ancestry, os.Getpid(), app.caller.lookup)
 	})
 }
 
@@ -340,10 +340,10 @@ func (app application) withIndependentHostHook(ctx context.Context, root home.Ro
 ) (output.Report, bool) {
 	ptyPane, _ := app.caller.lookup("TMT_PTY_PANE")
 	ptySocket, _ := app.caller.lookup("TMT_PTY_SOCKET")
-	if !app.independentCallerHasHost(root) || ptyPane != "" || ptySocket != "" {
+	if !app.independentCallerHasHost(ctx, root) || ptyPane != "" || ptySocket != "" {
 		return hookReport{}, false
 	}
-	if name, unique := host.ReadExternalApprovals(root).HookCallerName(app.caller.lookup); !unique || name != "" {
+	if name, unique := host.ReadExternalApprovals(root).HookCallerName(ctx, app.caller.ancestry, os.Getpid(), app.caller.lookup); !unique || name != "" {
 		claim, probe, failure, _ := app.observeVerifiedHookCaller(ctx, root)
 		if failure != nil {
 			if refused != nil {
@@ -1114,7 +1114,7 @@ func (app application) unboundStartContext(ctx context.Context, root home.Root, 
 	var current hookCallerObservation
 	if observed != nil {
 		current = *observed
-	} else if app.startingHookOffTmux(root) {
+	} else if app.startingHookOffTmux(ctx, root) {
 		// Native observed_hook_pane resolves a built-in member or an
 		// approved external pane through Host::for_verified_caller.
 		var failure *output.Failure
@@ -1169,7 +1169,7 @@ func (app application) discoverClaudeStartupWithoutStore(ctx context.Context, ro
 	}
 	socket, _ := caller.lookup("TMUX")
 	pane, _ := caller.lookup("TMUX_PANE")
-	if socket != "" || pane != "" || app.startingHookOffTmux(root) {
+	if socket != "" || pane != "" || app.startingHookOffTmux(ctx, root) {
 		return false
 	}
 	// DiscoverCaller already owns the cap and the probe's process group.

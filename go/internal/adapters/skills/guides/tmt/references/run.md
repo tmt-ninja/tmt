@@ -73,7 +73,7 @@ preference intact.
 Bare `{{binary}} run <name>` launches the remembered registered executable through PATH
 with no arguments; without one, supply an explicit command.
 
-Outside tmux and Herdr, `{{binary}} run` and named `{{binary}} resume` create a built-in-host
+Outside tmux, Herdr and Rex, `{{binary}} run` and named `{{binary}} resume` create a built-in-host
 member. They report the actual name, host and pane after managed startup is
 confirmed. A fresh `{{binary}} run` from an interactive terminal then attaches to the
 member; `{{binary}} resume`, or a run whose stdin or stdout is not a terminal or whose
@@ -81,7 +81,7 @@ member; `{{binary}} resume`, or a run whose stdin or stdout is not a terminal or
 Closing this terminal leaves it running; `{{binary}} ls`, `talk`, `reply`, `check`,
 `unbind` and `rm` use the same identity and exchange contracts.
 `check` reads only the current screen, with no scrollback. Use
-`--host tmux|herdr|pty` before the name to choose; an unavailable explicit host
+`--host tmux|herdr|rex|pty` before the name to choose; an unavailable explicit host
 refuses and never falls back. `{{binary}} attach <name-or-UUID>` enters a built-in
 member's terminal; plain `{{binary}} focus <name-or-UUID>` does the same. It requires a
 terminal and refuses JSON. Attachment first paints the current screen (no

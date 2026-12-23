@@ -95,10 +95,15 @@ func (a ExternalApprovals) DiscoveryCallerRefusals(lookup func(string) (string, 
 	return nil, nil
 }
 
-// HookCallerName classifies nonempty locators from the frozen approval
-// grammars. An empty name is conclusive absence, while false means ambiguity.
-func (a ExternalApprovals) HookCallerName(lookup func(string) (string, bool)) (string, bool) {
-	var name string
+// HookCallerName names the approved external host whose pane owns a hook's
+// caller. An empty name means that no approved locator is set. One host needs
+// no process read. When a host runs inside another (Herdr in a Rex pane),
+// both locators are set: each driver names its pane, and the nearest one on
+// the caller's pinned ancestry owns it. False means doubt, and the hook refuses.
+func (a ExternalApprovals) HookCallerName(ctx context.Context, runner ports.Process, processID int,
+	lookup func(string) (string, bool),
+) (string, bool) {
+	var names []string
 	for _, approval := range a.records {
 		if approval.reason != "" {
 			continue
@@ -111,12 +116,43 @@ func (a ExternalApprovals) HookCallerName(lookup func(string) (string, bool)) (s
 			}) {
 			continue
 		}
-		if name != "" && name != grammar.Name() {
+		if !slices.Contains(names, grammar.Name()) {
+			names = append(names, grammar.Name())
+		}
+	}
+	switch len(names) {
+	case 0:
+		return "", true
+	case 1:
+		return names[0], true
+	}
+	ctx, cancel := context.WithTimeout(ctx, externalFocusSelectionBudget)
+	defer cancel()
+	chain, err := (runtime.Observer{Process: runner}).PinnedCallerAncestry(ctx, processID)
+	if err != nil {
+		return "", false
+	}
+	// With no pane on the chain, any of the names lets the nested proof decide
+	// between tmux and a refusal.
+	nearest, depth, shared := names[0], len(chain), false
+	for _, name := range names {
+		caller, err := a.ReadHookCaller(ctx, runner, name, lookup)
+		if err != nil {
 			return "", false
 		}
-		name = grammar.Name()
+		if caller == nil {
+			continue
+		}
+		index := slices.IndexFunc(chain, func(link runtime.Incarnation) bool { return uint64(link.PID) == caller.ShellPID() })
+		switch {
+		case index < 0 || index > depth:
+		case index == depth:
+			shared = true
+		default:
+			nearest, depth, shared = name, index, false
+		}
 	}
-	return name, true
+	return nearest, !shared && ctx.Err() == nil
 }
 
 // ContextExternalCallerWins is the caller-only part of native ordinary host

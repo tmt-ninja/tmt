@@ -77,12 +77,12 @@ type runPlan struct {
 	profileReport *providerProfileReport
 }
 
-// runCallerHosts are run's lazy caller-host checks: herdr reports a
-// verified herdr caller pane, outside a caller in no host at all. Either may
-// be nil (no such caller).
+// runCallerHosts are run's lazy caller-host checks: external names the
+// shipped host of a verified caller pane, "" for none, and outside reports a
+// caller in no host at all. Either may be nil (no such caller).
 type runCallerHosts struct {
-	herdr   func() bool
-	outside func() bool
+	external func() string
+	outside  func() bool
 }
 
 func prepareRun(ctx context.Context, root home.Root, inv invocation, hosts runCallerHosts,
@@ -188,16 +188,12 @@ func externalHostRefused(host string) *output.Failure {
 		Suggestion: "Run the same command in a pane of the requested host, or select the built-in host."}
 }
 
-// callerInHerdr is native Host::for_caller: the nearest verified pane of an
-// approved external driver named herdr, after nested tmux precedence.
-func (app application) callerInHerdr(ctx context.Context, root home.Root) bool {
-	return app.herdrCaller(ctx, root) != nil
-}
-
-// herdrCaller is the caller's verified herdr pane, nil outside herdr.
-func (app application) herdrCaller(ctx context.Context, root home.Root) *host.ExternalFocusCaller {
+// launchCaller is native Host::for_caller: the caller's verified pane in a
+// host that run and resume know by name (clapLaunchHost), after nested tmux
+// precedence, or nil outside one.
+func (app application) launchCaller(ctx context.Context, root home.Root) *host.ExternalFocusCaller {
 	selection, failure := app.externalFocusSelection(ctx, root)
-	if failure != nil || selection.Caller == nil || selection.Caller.Server.Host != "herdr" {
+	if failure != nil || selection.Caller == nil || !slices.Contains(clapLaunchHost, selection.Caller.Server.Host) {
 		return nil
 	}
 	return selection.Caller
@@ -294,8 +290,7 @@ func requireLaunchSettings(root home.Root, inv invocation) *output.Failure {
 	return nil
 }
 
-// prepareAgentRun prepares a run. herdrCaller reports whether the caller is in
-// a herdr pane (native Host::for_caller); nil means it is not.
+// prepareAgentRun prepares a run for the caller's own host.
 func prepareAgentRun(ctx context.Context, root home.Root, inv invocation, hosts runCallerHosts,
 	providers providerconfig.Config) (prepared runPlan, refused *output.Failure) {
 	if len(inv.operands) < 2 {
@@ -314,18 +309,18 @@ func prepareAgentRun(ctx context.Context, root home.Root, inv invocation, hosts 
 		return runPlan{}, settingsRefused()
 	}
 	// Native run_observed: with no --host, Host::for_caller may elect the
-	// caller's herdr pane, which then launches as an explicit herdr run.
-	herdrCaller := hosts.herdr
-	if inv.options["host"] == "" && herdrCaller != nil && herdrCaller() {
-		inv.options["host"] = "herdr"
-	}
-	if host := inv.options["host"]; host != "" && host != "tmux" && host != "pty" && (herdrCaller == nil || !herdrCaller()) {
-		return runPlan{}, externalHostRefused(host)
-	}
-	// Native run_observed: an explicit tmux host when Host::for_caller
-	// elects the caller's herdr pane is not the caller's host either.
-	if inv.options["host"] == "tmux" && herdrCaller != nil && herdrCaller() {
-		return runPlan{}, externalHostRefused("tmux")
+	// caller's external pane, which then launches as an explicit run there.
+	// Any other explicit host, tmux included, is not the caller's.
+	if host := inv.options["host"]; host != "pty" {
+		external := ""
+		if hosts.external != nil {
+			external = hosts.external()
+		}
+		if host == "" {
+			inv.options["host"] = external
+		} else if host != external && (host != "tmux" || external != "") {
+			return runPlan{}, externalHostRefused(host)
+		}
 	}
 	// Native run_observed (run_command.rs:270-279): a caller in no host at
 	// all, with no --host, starts the built-in host before the command is
@@ -496,14 +491,13 @@ func (app application) runProvider(ctx context.Context, root home.Root, inv invo
 	if failure != nil {
 		return publish(stdout, stderr, failure, false)
 	}
-	// Native Host::for_caller elects the caller's herdr pane for an explicit
-	// --host herdr; prepareRun asks only for that host.
-	var herdr *host.ExternalFocusCaller
-	herdrCaller := func() bool {
-		herdr = app.herdrCaller(ctx, root)
-		return herdr != nil
-	}
-	hosts := runCallerHosts{herdr: herdrCaller}
+	var external *host.ExternalFocusCaller
+	hosts := runCallerHosts{external: func() string {
+		if external = app.launchCaller(ctx, root); external == nil {
+			return ""
+		}
+		return external.Server.Host
+	}}
 	if app.processEntry {
 		hosts.outside = func() bool { return app.callerOutsideAnyHost(root) }
 	}
@@ -531,7 +525,7 @@ func (app application) runProvider(ctx context.Context, root home.Root, inv invo
 
 	bindings := newBindingCLI(app.store, app.caller.lookup)
 	var claim callerClaim
-	if member == nil && herdr == nil {
+	if member == nil && external == nil {
 		claim, failure = bindings.callerClaim(ctx)
 		if failure != nil {
 			return publish(stdout, stderr, launchCallerUnverified(), false)
@@ -546,7 +540,7 @@ func (app application) runProvider(ctx context.Context, root home.Root, inv invo
 		plan.closeStore = sync.OnceValue(opened.Close)
 		store = opened
 	}
-	defer app.finishObservedRun(ctx, root, member == nil && herdr == nil, plan.closeStore, stderr,
+	defer app.finishObservedRun(ctx, root, member == nil && external == nil, plan.closeStore, stderr,
 		"could not close launch state cleanly; inspect identity status before retrying")
 	bindings.store, bindings.root = store, root
 	// Native create_or_resolve and create_auto_named both validate the
@@ -558,8 +552,8 @@ func (app application) runProvider(ctx context.Context, root home.Root, inv invo
 	plan.binding.reconcileSavedName = true
 	var entry bindingEntry
 	switch {
-	case herdr != nil:
-		entry, failure = bindings.bindExternalCaller(ctx, root, herdr, plan.binding)
+	case external != nil:
+		entry, failure = bindings.bindExternalCaller(ctx, root, external, plan.binding)
 	case member == nil:
 		plan.binding.reconcileTemporaryName = !autoNamed
 		entry, failure = bindings.bind(ctx, claim.pane, claim, plan.binding)

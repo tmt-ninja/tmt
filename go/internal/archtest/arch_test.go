@@ -376,6 +376,9 @@ func TestLayerRules(t *testing.T) {
 			if internal && under(target, "internal/adapters/herdr") && !f.test && f.pkg != "cmd/tmt-driver-herdr" && !under(f.pkg, "internal/adapters/herdr") {
 				fail("only the Herdr executable imports the external host adapter")
 			}
+			if internal && under(target, "internal/adapters/rex") && !f.test && f.pkg != "internal/cli" && !under(f.pkg, "internal/adapters/rex") {
+				fail("only the CLI entry, which serves the Rex driver, imports it")
+			}
 
 			// The SQLite ABI boundary may use unsafe, but not raw system calls;
 			// protoc-gen-go output reads its embedded descriptor through unsafe.
@@ -463,6 +466,13 @@ func TestLayerRules(t *testing.T) {
 			case under(f.pkg, "internal/adapters/herdr"):
 				if internal && target != "internal/adapters/herdr" && target != "internal/adapters/process" && target != "internal/adapters/release" && target != "internal/driverprotocol" && target != "internal/invoke" && target != "internal/ports" && target != "internal/sys" {
 					fail("Herdr depends only on the driver protocol and its host operation helpers")
+				}
+			case under(f.pkg, "internal/adapters/rex"):
+				// tmt itself serves this driver, so nothing here may reach TMT's
+				// store, configuration or notes.
+				testGuard := f.test && target == "test/clitest"
+				if internal && !testGuard && target != "internal/adapters/process" && target != "internal/driverprotocol" && target != "internal/invoke" && target != "internal/ports" && target != "internal/sys" {
+					fail("the Rex driver depends only on the driver protocol and its host operation helpers")
 				}
 			case under(f.pkg, "internal/adapters"):
 				if internal && (under(target, "internal/cli") || target == "cmd/tmt") {
@@ -1017,7 +1027,7 @@ func nonCoreTestExecutable(f file, args []ast.Expr) bool {
 			case "test/clitest/command_test.go", "internal/sys/process_cwd_linux_test.go", "internal/sys/pty_test.go",
 				"internal/adapters/process/run_test.go", "internal/adapters/runtime/incarnation_test.go",
 				"internal/adapters/pty/workspace_member_test.go", "internal/cli/hook_launch_test.go",
-				"internal/adapters/drivers/claude/hooks_test.go":
+				"internal/adapters/drivers/claude/hooks_test.go", "internal/adapters/rex/live_test.go":
 				return true // shell fixtures that do not call a real Core
 			}
 		}
@@ -1037,6 +1047,9 @@ func nonCoreTestExecutable(f file, args []ast.Expr) bool {
 	case "internal/cli/focus_test.go":
 		sel, ok := path.(*ast.SelectorExpr)
 		return ok && identifier(sel.X) == "w" && sel.Sel.Name == "script"
+	case "internal/adapters/rex/live_test.go": // a private Rex server and its client, not tmt
+		sel, ok := path.(*ast.SelectorExpr)
+		return ok && identifier(sel.X) == "r" && sel.Sel.Name == "command"
 	case sqliteOpenPackage + "/nativecompat_test.go":
 		return identifier(path) == "peer" // the small Rust SQLite peer, not tmt
 	default:

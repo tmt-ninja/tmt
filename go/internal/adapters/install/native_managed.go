@@ -144,12 +144,17 @@ const (
 	nativeRemovalInstallation
 )
 
-// ReadActiveNativeCompanion mirrors native_install::active_companion. The
-// normal path reads the receipt. Falling back from an empty replacement also
-// verifies the former payload. The host adapter rechecks the companion before
+// ReadActiveNativeCompanion mirrors native_install::active_companion. The Rex
+// driver is tmt itself, so its receipt entry is the active release's own
+// executable. The normal path reads the receipt. Falling back from an empty
+// replacement also verifies the former payload. The host adapter rechecks the companion before
 // running it.
 func ReadActiveNativeCompanion(path, name string) (companionPath, digest string, err error) {
-	if name != "tmt-driver-herdr" {
+	switch name {
+	case "tmt-driver-herdr":
+	case "tmt-driver-rex":
+		name = flavor.Binary
+	default:
 		return "", "", nil
 	}
 	installation, err := readNativeInstallation(path, nativeCompanionReceipt)

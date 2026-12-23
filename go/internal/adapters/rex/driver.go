@@ -26,9 +26,12 @@ func (d *driver) Capabilities() driverprotocol.Capabilities {
 	return driverprotocol.Capabilities{
 		Protocols: []uint32{driverprotocol.Protocol},
 		Kind:      "host", Name: "rex", Version: d.version,
-		Ops:       []string{"caller", "server", "snapshot", "capture", "input", "focus"},
+		Ops:       []string{"caller", "server", "snapshot", "publish", "clear", "capture", "input", "focus", "close"},
 		PaneID:    driverprotocol.PaneIDSyntax{Prefix: panePrefix},
 		CallerEnv: []string{"REX_BLOCK", "REX_SERVER"},
+		// Rex has no place for a marker on a pane.
+		StateDir: true, ConditionalPublish: true,
+		Launch: &[]string{"sh", "-c", launchScript, "tmt-launch", "{session}", "{command}"},
 	}
 }
 

@@ -58,7 +58,15 @@ func OpenEntryNoFollow(dir *os.File, name string, flags int, perm os.FileMode) (
 	var fd int
 	var openErr error
 	err = conn.Control(func(dirfd uintptr) {
-		fd, openErr = unix.Openat(int(dirfd), name, flags|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC|unix.O_NOCTTY, uint32(perm.Perm()))
+		// macOS answers ENOENT to a creating open that loses a race with
+		// another creator. The entry then exists, so the open is tried again;
+		// a directory that is really gone still answers ENOENT.
+		for range 16 {
+			fd, openErr = unix.Openat(int(dirfd), name, flags|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC|unix.O_NOCTTY, uint32(perm.Perm()))
+			if openErr != unix.ENOENT || flags&unix.O_CREAT == 0 || flags&unix.O_EXCL != 0 {
+				break
+			}
+		}
 	})
 	if err != nil {
 		return nil, err

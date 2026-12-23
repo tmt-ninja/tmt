@@ -84,7 +84,7 @@ func (app *application) learnHookSession(ctx context.Context, root home.Root, pr
 		return hint, scoped
 	}
 	// Non-tmux hosts have their own single-use caller and marker proof.
-	if app.startingHookOffTmux(root) {
+	if app.startingHookOffTmux(ctx, root) {
 		return hint, scoped
 	}
 	store := app.store

@@ -78,6 +78,7 @@ type Capabilities struct {
 	CallerEnv          []string     `json:"callerEnv"`
 	ConditionalPublish bool         `json:"conditionalPublish,omitempty"`
 	Launch             *[]string    `json:"launch,omitempty"`
+	StateDir           bool         `json:"stateDir,omitempty"`
 }
 
 func (c *Capabilities) UnmarshalJSON(data []byte) error {
@@ -93,9 +94,11 @@ func (c *Capabilities) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// Request wraps every driver request body with the remaining deadline in milliseconds.
+// Request wraps every driver request body with the remaining deadline in milliseconds
+// and, for a driver that asked for one, its own state directory.
 type Request[T any] struct {
 	DeadlineMs uint64
+	StateDir   string
 	Body       T
 }
 
@@ -114,11 +117,21 @@ func (r Request[T]) MarshalJSON() ([]byte, error) {
 	if _, clash := obj["deadlineMs"]; clash {
 		return nil, errors.New("driver request body must not carry deadlineMs")
 	}
+	if _, clash := obj["stateDir"]; clash {
+		return nil, errors.New("driver request body must not carry stateDir")
+	}
 	dlBytes, err := marshalJSON(r.DeadlineMs)
 	if err != nil {
 		return nil, err
 	}
 	out := append([]byte(`{"deadlineMs":`), dlBytes...)
+	if r.StateDir != "" {
+		dirBytes, err := marshalJSON(r.StateDir)
+		if err != nil {
+			return nil, err
+		}
+		out = append(append(out, `,"stateDir":`...), dirBytes...)
+	}
 	if len(obj) != 0 {
 		trimmed := bytes.TrimSpace(bodyBytes)
 		out = append(append(out, ','), trimmed[1:]...)
@@ -132,16 +145,23 @@ func (r *Request[T]) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	var header struct {
-		DeadlineMs uint64 `json:"deadlineMs"`
+		DeadlineMs uint64  `json:"deadlineMs"`
+		StateDir   *string `json:"stateDir"`
 	}
 	if err := json.Unmarshal(data, &header); err != nil {
 		return err
+	}
+	if header.StateDir != nil && !validSocket(*header.StateDir) {
+		return errors.New("stateDir must be an absolute path")
 	}
 	var body T
 	if err := json.Unmarshal(data, &body); err != nil {
 		return err
 	}
-	r.DeadlineMs = header.DeadlineMs
+	r.DeadlineMs, r.StateDir = header.DeadlineMs, ""
+	if header.StateDir != nil {
+		r.StateDir = *header.StateDir
+	}
 	r.Body = body
 	return nil
 }

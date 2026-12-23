@@ -3,6 +3,7 @@ package cli
 import (
 	"io"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/host"
@@ -68,39 +69,48 @@ func driverHintEligible(inv invocation) bool {
 	return true
 }
 
+// hintedDrivers are the shipped hosts a hint names, with the caller variables
+// of a pane and of its server. A Rex pane ID is unique across servers.
+var hintedDrivers = [...]struct{ name, title, pane, server string }{
+	{"herdr", "Herdr", "HERDR_PANE_ID", "HERDR_SOCKET_PATH"},
+	{"rex", "Rex", "REX_BLOCK", "REX_BLOCK"},
+}
+
 // driverHint is native skill_reminder.rs driver_hint (:146-160): the hint
-// for a Herdr pane where no approved driver serves Herdr, and the place it
-// is about (the pane on its server).
-func driverHint(pane, socket string, herdrApproved bool) (hint, place string, ok bool) {
-	if pane == "" || socket == "" || herdrApproved {
+// for a pane of a shipped host that no approved driver serves, and the place
+// it is about (the pane on its server).
+func driverHint(name, title, pane, server string, approved bool) (hint, place string, ok bool) {
+	if pane == "" || server == "" || approved {
 		return "", "", false
 	}
-	return "Herdr panes need the Herdr driver: " + flavor.Binary + " driver install herdr", socket + " " + pane, true
+	return title + " panes need the " + title + " driver: " + flavor.Binary + " driver install " + name, server + " " + pane, true
 }
 
 // presentDriverHint is native present_driver_hint (:162-187): after a
 // command's own result, whatever its status, once a UTC day for each pane,
-// unless hints are off. It reports whether the hint was shown.
+// unless hints are off. It reports whether a hint was shown.
 func presentDriverHint(root home.Root, stderr io.Writer) bool {
 	if strings.EqualFold(os.Getenv("TMT_HINTS"), "off") {
 		return false
 	}
-	pane, socket := invoke.Getenv("HERDR_PANE_ID"), invoke.Getenv("HERDR_SOCKET_PATH")
-	if pane == "" || socket == "" {
-		return false
+	for _, driver := range hintedDrivers {
+		pane, server := invoke.Getenv(driver.pane), invoke.Getenv(driver.server)
+		if pane == "" || server == "" {
+			continue
+		}
+		approved := slices.ContainsFunc(host.ReadExternalApprovals(root).CallerHosts(), func(approval host.CallerHost) bool {
+			return approval.Name == driver.name
+		})
+		hint, place, ok := driverHint(driver.name, driver.title, pane, server, approved)
+		if !ok {
+			continue
+		}
+		day := uint64(wallClock{}.NowMs()) / 86_400_000
+		if !runtime.HintDueToday(root.Dir, driver.name+"-driver", place, day) {
+			continue
+		}
+		_ = clistyle.WriteHint(stderr, outputTerminal(stderr), hint)
+		return true
 	}
-	approved := false
-	for _, approval := range host.ReadExternalApprovals(root).CallerHosts() {
-		approved = approved || approval.Name == "herdr"
-	}
-	hint, place, ok := driverHint(pane, socket, approved)
-	if !ok {
-		return false
-	}
-	day := uint64(wallClock{}.NowMs()) / 86_400_000
-	if !runtime.HintDueToday(root.Dir, "herdr-driver", place, day) {
-		return false
-	}
-	_ = clistyle.WriteHint(stderr, outputTerminal(stderr), hint)
-	return true
+	return false
 }

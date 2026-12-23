@@ -18,9 +18,9 @@ and guides link here instead of repeating it.
   delivers, reads and focuses through `prompt`, `input`, `capture` and
   `focus`, and closes a pane it opened through `close`. Users approve, list and remove drivers with
   `tmt driver install|ls|rm`. Herdr is served only by its first-party driver,
-  `tmt-driver-herdr`, which ships in the CLI release (#1082). TMT approves
-  that shipped driver itself on first use in a Herdr pane, unless the user
-  removed it. The Herdr driver implements `name-agent` and a pane's
+  `tmt-driver-herdr`, which ships in the CLI release (#1082). Rex is served by the
+  installed `tmt` itself ([Rex](#rex), #8730). TMT approves a shipped driver itself on
+  first use in a pane of its host, unless the user removed it. The Herdr driver implements `name-agent` and a pane's
   `agentName`. Core calls `name-agent` after an explicit bind or rename and
   before it clears a marker; it shows `agentName` in `tmt ls` (#2892).
 - **Runtime drivers:** the format, the crate's encoding and the conformance
@@ -39,12 +39,17 @@ tmt-driver-<name> __tmt-driver <protocol> <op>
 - **Answer:** the driver prints one JSON answer on stdout and exits 0.
 - **Malformed invocation:** a wrong subcommand, protocol or arity still gets an
   error answer, with exit status 2.
+- **Served by tmt:** a driver may be the `tmt` executable itself, as for Rex. Core
+  runs it as a separate process with the same request, answers and bounds. `tmt`
+  answers this exact invocation only while `TMT_DRIVER_CALL` is set, and that process
+  opens no TMT store, configuration or notes.
 - **stderr** is discarded.
 - **Arguments and environment:** core passes no other arguments. The driver
   runs with core's environment, plus `TMT_DRIVER_CALL=1`. A `tmt` that sees
-  `TMT_DRIVER_CALL` runs no command except help and `--version`; anything
-  else fails with `DRIVER_CALL_REFUSED` before any effect. A driver that runs
-  `tmt` can therefore neither recurse into itself nor change TMT's state.
+  `TMT_DRIVER_CALL` runs no command except help, `--version` and the exact
+  `__tmt-driver` invocation of a driver it serves; anything else fails with
+  `DRIVER_CALL_REFUSED` before any effect. A driver that runs `tmt` can therefore
+  neither recurse into itself nor change TMT's state.
   Core runs the driver in its own working directory, so relative environment
   paths resolve against the invoking TMT process's cwd.
   `TMT_DRIVER_CALL` belongs to the call only: a driver must not pass it to a
@@ -153,8 +158,8 @@ The request is `{}`. The answer:
   [`tmt host templates`](#launch-templates) reports `null` for it. Core never runs
   a template; the caller that expands it does.
 - **`stateDir`:** optional boolean. `true` asks core for a private
-  [state directory](#state-directory). Any other value than a boolean is an invalid
-  declaration. A driver whose host can store a marker on the pane leaves it out.
+  [state directory](#state-directory). A driver whose host can store a marker on the
+  pane leaves it out.
 
 Installation refuses a driver when any of these hold:
 
@@ -189,10 +194,12 @@ own. A driver that declares `stateDir: true` gets one directory for it:
   was published on: same host server incarnation, pane ID, pid and process start, each
   read by the driver itself. Anything else is no marker. A host restart that brings
   back pane IDs with new processes therefore brings back no marker.
-- **Damaged or unreadable:** a missing file, or one whose content is invalid or over
-  its bound, holds no markers, and the next `publish` replaces it. A file or lock that
-  could not be read or taken in time is `unavailable`, never "no marker": core would
-  read a missing marker as a pane that is no longer bound.
+- **Missing, damaged or unreadable:** only a missing directory or file holds no
+  markers. Invalid content, content over its bound, and a file or lock that could not
+  be read or taken in time are `unavailable`, never "no marker": core would read a
+  missing marker as a pane that is no longer bound. `publish` never replaces a damaged
+  file. It refuses with `failed` and names the file and the way out: delete it, then
+  resume the agents.
 - **Compare and set:** with `conditionalPublish`, the driver compares and replaces
   under one lock, and replaces the file atomically.
 - **Weaker evidence:** the marker is not on the pane, so another `TMT_HOME` does not
@@ -336,8 +343,8 @@ supervisor's direct child. Unknown evidence never proves loss. Supervisors with
 conditional publication atomically compare the expected marker binding ID (or an
 empty marker) and pane PID; conditional clear removes only its own binding ID.
 
-`run` and `resume` accept `--host tmux|herdr|pty`. Without it they use the verified
-caller host, or create a built-in-host member outside tmux and Herdr. An explicit
+`run` and `resume` accept `--host tmux|herdr|rex|pty`. Without it they use the verified
+caller host, or create a built-in-host member outside tmux, Herdr and Rex. An explicit
 unavailable host refuses without a fallback. A built-in launch returns once the
 ordinary managed launcher inside its PTY confirms admission; it reports the host
 and actual bound name. Closing the launching terminal leaves that member running.
@@ -970,6 +977,29 @@ as does not remain. Closing the terminal that ran the template leaves the member
 The template writes no mark, because the host itself answers whether tmt opened a
 built-in pane. An empty command is refused (exit 2) before anything runs, and the `tmt`
 it names is the one found on `PATH`.
+
+The Rex template needs a running Rex server and never starts one. It opens a pane in
+the session with that label, or creates the session, without taking the focus, and
+prints the pane ID. The command runs in the user's login shell under a wrapper named
+`tmt-pane` that becomes a login shell when the command ends.
+
+## Rex
+
+`tmt driver install rex` approves the driver that the installed release serves. The
+approval records the path and digest of that release's `tmt`, read from the active
+install receipt and never from another file. An upgrade renews it unless the driver
+declares more than was approved. A build that is not an installed release offers no
+Rex driver by name; approve its `tmt` by path.
+
+- **Pane IDs:** `rex_` and the 32 hex digits of the Rex block ID.
+- **Markers:** Rex keeps none, so the driver uses its [state directory](#state-directory).
+  Rex brings block IDs back after a restart with new processes, so no binding survives
+  one: resume the agents.
+- **`close`:** only a pane whose process is the template's `tmt-pane` wrapper, checked
+  when the marker is published and kept beside it.
+- **Limits:** the caller's server is `REX_SERVER`, or the user's default server when a
+  pane has only `REX_BLOCK`; a server at another socket that does not set `REX_SERVER`
+  is not found. Remote Rex hosts are not used. Tested with Rex 1.0.1.
 
 ## Trust boundary
 

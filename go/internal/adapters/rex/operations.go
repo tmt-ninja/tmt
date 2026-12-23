@@ -110,12 +110,31 @@ func (b rexBlock) pane() (*driverprotocol.Pane, *failure) {
 func (d *driver) Caller(request driverprotocol.Request[driverprotocol.CallerRequest]) (reply driverprotocol.CallerResponse, _ *failure) {
 	until := deadline(request.DeadlineMs)
 	block := request.Body.Env["REX_BLOCK"]
-	socket, local := localSocket(request.Body.Env["REX_SERVER"])
-	if _, ok := paneID(block); !ok || !local {
+	if _, ok := paneID(block); !ok {
 		return reply, nil
+	}
+	socket := ""
+	if server := request.Body.Env["REX_SERVER"]; server != "" {
+		var local bool
+		if socket, local = localSocket(server); !local {
+			return reply, nil
+		}
+	} else {
+		// A Rex server that was not started through its own start command, such
+		// as one a service manager runs, does not name itself in its panes.
+		found, err := d.server("", until)
+		if err != nil || found == nil {
+			return reply, err
+		}
+		socket = found.Socket
 	}
 	found, err := d.snapshot(socket, &[]string{block}, until)
 	if err != nil {
+		// A server that has ended holds no pane: the variables outlived it,
+		// as in a tmux server that was started from Rex.
+		if *err == *notRunning() {
+			return reply, nil
+		}
 		return reply, err
 	}
 	for _, row := range found.Blocks {
@@ -131,7 +150,6 @@ func (d *driver) Caller(request driverprotocol.Request[driverprotocol.CallerRequ
 }
 
 func (d *driver) Server(request driverprotocol.Request[driverprotocol.ServerRequest]) (reply driverprotocol.ServerResponse, _ *failure) {
-	until := deadline(request.DeadlineMs)
 	socket := ""
 	if request.Body.Socket != nil {
 		if socket = *request.Body.Socket; !validSocket(socket) {
@@ -143,12 +161,19 @@ func (d *driver) Server(request driverprotocol.Request[driverprotocol.ServerRequ
 			return reply, nil
 		}
 	}
+	found, err := d.server(socket, deadline(request.DeadlineMs))
+	reply.Server = found
+	return reply, err
+}
+
+// server reads one server, the user's default for "", or nil when none runs.
+func (d *driver) server(socket string, until time.Time) (*driverprotocol.ServerIncarnation, *failure) {
 	out, err := d.run(socket, until, nil, "server", "status", "--json")
 	if err != nil {
 		if *err == *notRunning() {
-			return reply, nil
+			return nil, nil
 		}
-		return reply, err
+		return nil, err
 	}
 	var status struct {
 		Endpoint  string `json:"endpoint"`
@@ -156,15 +181,14 @@ func (d *driver) Server(request driverprotocol.Request[driverprotocol.ServerRequ
 		StartedAt string `json:"started_at"`
 	}
 	if json.Unmarshal(out, &status) != nil {
-		return reply, fail(driverprotocol.ErrorFailed, "Rex returned a malformed answer")
+		return nil, fail(driverprotocol.ErrorFailed, "Rex returned a malformed answer")
 	}
 	selected, local := localSocket(status.Endpoint)
 	if !local || socket != "" && selected != socket || !validPID(status.PID) ||
 		status.StartedAt == "" || !plain(status.StartedAt, 64) {
-		return reply, fail(driverprotocol.ErrorFailed, "Rex did not report its local server")
+		return nil, fail(driverprotocol.ErrorFailed, "Rex did not report its local server")
 	}
-	reply.Server = &driverprotocol.ServerIncarnation{Socket: selected, PID: status.PID, StartTime: status.StartedAt}
-	return reply, nil
+	return &driverprotocol.ServerIncarnation{Socket: selected, PID: status.PID, StartTime: status.StartedAt}, nil
 }
 
 func (d *driver) Snapshot(request driverprotocol.Request[driverprotocol.SnapshotRequest]) (reply driverprotocol.SnapshotResponse, _ *failure) {
@@ -196,15 +220,27 @@ func (d *driver) Snapshot(request driverprotocol.Request[driverprotocol.Snapshot
 	if len(found.Blocks) > maxPanes {
 		return reply, fail(driverprotocol.ErrorFailed, "Rex lists more panes than a snapshot holds")
 	}
+	marks, err := readMarks(request.StateDir)
+	if err != nil {
+		return reply, err
+	}
 	reply.Panes = make([]driverprotocol.Pane, 0, len(found.Blocks))
 	for _, row := range found.Blocks {
 		pane, err := row.pane()
 		if err != nil {
 			return reply, err
 		}
-		if pane != nil {
-			reply.Panes = append(reply.Panes, *pane)
+		if pane == nil {
+			continue
 		}
+		mark, err := marks.of(found.Status.InstanceID, row.ID, pane.PanePID)
+		if err != nil {
+			return reply, err
+		}
+		if mark != nil {
+			pane.Marker, pane.OpenedByTMT = mark.Marker, mark.Opened
+		}
+		reply.Panes = append(reply.Panes, *pane)
 	}
 	return reply, nil
 }

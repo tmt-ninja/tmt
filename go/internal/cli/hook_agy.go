@@ -407,7 +407,7 @@ func (app application) observeAgyCaller(ctx context.Context, root home.Root, all
 	tmuxSocket, _ := app.caller.lookup("TMUX")
 	tmuxPane, _ := app.caller.lookup("TMUX_PANE")
 	approvals := host.ReadExternalApprovals(root)
-	name, unambiguous := approvals.HookCallerName(app.caller.lookup)
+	name, unambiguous := approvals.HookCallerName(ctx, app.caller.ancestry, os.Getpid(), app.caller.lookup)
 	if !unambiguous || name != "" && (id != "" || socket != "" || !allowUnmarked && !allowExternalActivity) {
 		return agyCaller{}, core.EndpointProbe{}, callerPaneMissing()
 	}

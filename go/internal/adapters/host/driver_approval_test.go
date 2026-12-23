@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -197,6 +198,14 @@ func TestFirstPartyApprovalExpansionMatchesNative(t *testing.T) {
 	}
 	noLaunch := approved
 	noLaunch.Launch = nil
+	stateful := approved
+	stateful.StateDir = true
+	if got := firstPartyApprovalExpansion(1, &approved, &stateful); got != "it now also keeps its own state" {
+		t.Fatalf("a new state directory = %q", got)
+	}
+	if got := firstPartyApprovalExpansion(1, &stateful, &approved); got != "" {
+		t.Fatalf("a dropped state directory = %q", got)
+	}
 	if got := firstPartyApprovalExpansion(1, &noLaunch, &approved); got != "it now opens panes with a command you have not approved" {
 		t.Fatalf("new launch = %q, want fresh-approval reason", got)
 	}
@@ -431,9 +440,9 @@ func TestShippedHerdrDoesNotProbeOutsideMergedFlavor(t *testing.T) {
 		t.Fatal("non-merged build attempted to run a driver")
 		return ports.Bounded{}, nil
 	})
-	if notice := RefreshShippedHerdr(t.Context(), root, spy, "/unmanaged",
-		[]string{"HERDR_PANE_ID=herdr-1", "HERDR_SOCKET_PATH=/unused"}); notice != "" {
-		t.Fatalf("unexpected approval notice %q", notice)
+	if notices := RefreshShippedDrivers(t.Context(), root, spy, "/unmanaged",
+		[]string{"HERDR_PANE_ID=herdr-1", "HERDR_SOCKET_PATH=/unused", "REX_BLOCK=block:1", "REX_SERVER=unix:///unused"}); len(notices) != 0 {
+		t.Fatalf("unexpected approval notices %q", notices)
 	}
 	if _, err := os.Stat(root.Dir); !os.IsNotExist(err) {
 		t.Fatalf("non-merged build created the approval root: %v", err)
@@ -495,7 +504,7 @@ printf '%%s\n' '{"ok":`+caps+`}'
 			var before []byte
 			if tc.oldSource != "" {
 				_, old := fixtureDriverApproval(t)
-				old.Name, old.Source = shippedHerdr, tc.oldSource
+				old.Name, old.Source = "herdr", tc.oldSource
 				old.Capabilities = []byte(`{"kind":"host","name":"herdr","version":"1","protocols":[1],"ops":["snapshot"],"paneId":{"prefix":"herdr-"},"callerEnv":["HERDR_PANE_ID","HERDR_SOCKET_PATH"]}`)
 				before = writeRenewalRegistryFixture(t, root, []driverRecord{old})
 			}
@@ -564,7 +573,7 @@ printf '%%s\n' '{"ok":`+caps+`}'
 			row := records[0]
 			host, _, err := driverDeclaration(row)
 			wantStampPreserved := tc.notice == ""
-			if err != nil || host == nil || row.Name != shippedHerdr || row.Source != "firstParty" ||
+			if err != nil || host == nil || row.Name != "herdr" || row.Source != "firstParty" ||
 				row.Path != companion || row.Digest != digest || host.Version != "2" ||
 				!reflect.DeepEqual(host.Ops, []string{op}) || (*row.ApprovedAtMs == 1) != wantStampPreserved {
 				t.Fatalf("adopted row = %+v, host = %+v (%v)", row, host, err)
@@ -574,5 +583,53 @@ printf '%%s\n' '{"ok":`+caps+`}'
 				t.Fatalf("ordinary host routing did not see the approval: %s", result.Stdout)
 			}
 		})
+	}
+}
+
+// The Rex driver is the installed tmt itself: its approval follows the active
+// release's receipt, and a removal stays in force.
+func TestShippedRexIsApprovedAsTheInstalledRelease(t *testing.T) {
+	if !flavor.NativeCompatible || flavor.Trial {
+		t.Skip("requires the merged nativecompat build")
+	}
+	goBinary := filepath.Join(t.TempDir(), flavor.Binary)
+	if logs, err := clitest.FixtureBuild(t.Context(), "-tags=nativecompat", "-o", goBinary, "../../../cmd/tmt").CombinedOutput(); err != nil {
+		t.Fatalf("build Go fixture: %v\n%s", err, logs)
+	}
+	core, err := os.ReadFile(goBinary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prefix, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	executable, _, _ := fixtureFirstPartyRelease(t, prefix, core, []byte("#!/bin/sh\nexit 97\n"), "valid")
+	root := home.Root{Dir: filepath.Join(prefix, "state")}
+	run := func(want string, args ...string) {
+		t.Helper()
+		result, err := clitest.RunSpec(t.Context(), ports.ProcessSpec{
+			Path: executable, Args: append(args, "--json"), Dir: prefix, Timeout: 30 * time.Second, MaxOut: 16384,
+			Env: append(tmuxtest.GuardEnv(), "HOME="+filepath.Join(prefix, "home"), "XDG_CONFIG_HOME="+filepath.Join(prefix, "config"),
+				"PATH="+clitest.ToolPath, "TMT_HOME="+root.Dir, "REX_BLOCK=block:01a2a1ef-461f-717a-a529-6e3922a27d77"),
+		})
+		if err != nil || result.ExitCode != 0 || string(result.Stderr) != want {
+			t.Fatalf("%v stdout = %s, stderr = %q, exit = %d (%v); want stderr %q", args, result.Stdout, result.Stderr, result.ExitCode, err, want)
+		}
+	}
+	run("✓ Approved host driver rex automatically: it ships with this tmt. Remove it with: tmt driver rm rex\n", "host", "templates")
+	records, err := readDriverRegistry(root)
+	if err != nil || len(records) != 1 {
+		t.Fatalf("registry = %+v (%v)", records, err)
+	}
+	if row := records[0]; row.Name != "rex" || row.Source != "firstParty" || row.Path != executable ||
+		row.Digest != fmt.Sprintf("%x", sha256.Sum256(core)) {
+		t.Fatalf("approved row = %+v", row)
+	}
+	run("", "host", "templates")
+	run("", "driver", "rm", "rex")
+	run("", "host", "templates")
+	if registry, err := readDriverRegistryDocument(root); err != nil || len(registry.Drivers) != 0 || !slices.Contains(registry.Declined, "rex") {
+		t.Fatalf("registry after removal = %+v (%v)", registry, err)
 	}
 }

@@ -41,6 +41,9 @@ func driverDocument(entry host.DriverInventoryEntry) *orderedDocument {
 		if caps.Launch != nil {
 			row.put("launch", *caps.Launch)
 		}
+		if caps.StateDir {
+			row.put("stateDir", true)
+		}
 	} else if caps := entry.Runtime; caps != nil {
 		row.put("version", caps.Version).put("path", entry.Path).put("sha256", entry.Digest).
 			put("protocol", entry.Protocol).put("ops", caps.Ops).put("approvedAtMs", entry.ApprovedAtMs).
@@ -151,7 +154,7 @@ func refreshShippedHostApproval(ctx context.Context, root home.Root, inv invocat
 	if err != nil {
 		return
 	}
-	if notice := host.RefreshShippedHerdr(ctx, root, process.Runner{}, executable, os.Environ()); notice != "" {
+	for _, notice := range host.RefreshShippedDrivers(ctx, root, process.Runner{}, executable, os.Environ()) {
 		_ = success(stderr, notice)
 	}
 }
@@ -257,7 +260,7 @@ func (app application) runDriverInstall(ctx context.Context, root home.Root, use
 	entry := approval.Entry()
 	kind := driverApprovalKind(entry)
 	if !inv.json {
-		if err := writeDriverPreview(stdout, entry); err != nil {
+		if err := writeDriverPreview(stdout, root, entry); err != nil {
 			return fail(bindingFailure("DRIVER_IO_ERROR", "Could not show the driver.", 1))
 		}
 	}
@@ -287,7 +290,7 @@ func (app application) runDriverInstall(ctx context.Context, root home.Root, use
 	return publish(stdout, stderr, driverApprovalReport{entry}, inv.json)
 }
 
-func writeDriverPreview(w io.Writer, entry host.DriverInventoryEntry) error {
+func writeDriverPreview(w io.Writer, root home.Root, entry host.DriverInventoryEntry) error {
 	if caps := entry.Runtime; caps != nil {
 		var locations driverprotocol.LocationsResponse
 		if err := json.Unmarshal(entry.Locations, &locations); err != nil {
@@ -320,10 +323,10 @@ func writeDriverPreview(w io.Writer, entry host.DriverInventoryEntry) error {
 			{Label: "transcriptRoot", Value: value(locations.TranscriptRoot)},
 		})
 	}
-	return writeHostDriverPreview(w, entry)
+	return writeHostDriverPreview(w, root, entry)
 }
 
-func writeHostDriverPreview(w io.Writer, entry host.DriverInventoryEntry) error {
+func writeHostDriverPreview(w io.Writer, root home.Root, entry host.DriverInventoryEntry) error {
 	caps := entry.Host
 	reads := "nothing"
 	if len(caps.CallerEnv) > 0 {
@@ -336,6 +339,9 @@ func writeHostDriverPreview(w io.Writer, entry host.DriverInventoryEntry) error 
 	}
 	if caps.Launch != nil {
 		fields = append(fields, clistyle.DetailField{Label: "opens panes with", Value: strings.Join(*caps.Launch, " ")})
+	}
+	if caps.StateDir {
+		fields = append(fields, clistyle.DetailField{Label: "keeps its own state in", Value: host.DriverStateDir(root, entry.Name)})
 	}
 	if err := clistyle.WriteDetail(w, outputTerminal(w), "Host driver "+entry.Name, fields); err != nil {
 		return err

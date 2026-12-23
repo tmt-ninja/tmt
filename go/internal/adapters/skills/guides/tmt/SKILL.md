@@ -1,6 +1,6 @@
 ---
 name: tmt
-description: 'Coordinate local agents with TMT: send `{{binary}} talk` through a host terminal (built-in, tmux or Herdr) or local inbox, wait or detach, read `{{binary}} result`, and answer with receipt-bound `{{binary}} reply`.'
+description: 'Coordinate local agents with TMT: send `{{binary}} talk` through a host terminal (built-in, tmux, Herdr or Rex) or local inbox, wait or detach, read `{{binary}} result`, and answer with receipt-bound `{{binary}} reply`.'
 ---
 
 # TMT
@@ -53,7 +53,7 @@ running nor paired. Without an offline current-version fact, use the extension's
 help and review updates with `{{binary}} upgrade`.
 
 TMT exchanges durable requests/replies through verified host terminals (built-in,
-tmux or Herdr) or local inboxes.
+tmux, Herdr or Rex) or local inboxes.
 Ops provides the terminal workspace ([tmt-ops](https://github.com/tmt-ninja/tmt/blob/main/extensions/tmt-ops/skills/tmt-ops/SKILL.md),
 `{{binary}} ops skill`); Colab provides browser spaces ([tmt-colab](https://github.com/tmt-ninja/tmt/blob/main/extensions/tmt-colab/skills/tmt-colab/SKILL.md),
 `{{binary}} colab skill`); Remote owns browser connections and cloud setup
@@ -64,9 +64,9 @@ Agents show `{{binary}} remote pair` and all sharing/sending grant commands to t
 **never run pairing or grant commands yourself**. The user performs those actions.
 
 Claude/Codex expose activity, model and resume state; other drivers are basic.
-A blank field is not idle (`driverSupport` in `{{binary}} ls --json`). Herdr's shipped
-driver is approved on first use in its pane. Undo with `{{binary}} driver rm herdr`;
-removal stays until explicit `{{binary}} driver install herdr`. Other installs need consent.
+A blank field is not idle (`driverSupport` in `{{binary}} ls --json`). The shipped
+Herdr and Rex drivers are approved on first use in their panes. Undo with
+`{{binary}} driver rm <herdr|rex>`; removal stays until an explicit `{{binary}} driver install`. Other installs need consent.
 
 Do not infer completion from screen text, idle output, process exit or a sent
 receipt; do not automatically resend after timeout, interruption or uncertain
@@ -592,7 +592,7 @@ Setup does not approve provider hook trust on the user's behalf.
 ### Host driver consent
 
 Host drivers (`{{binary}} driver install|ls|rm`) run only after the user approves
-them; the one exception is the shipped Herdr driver's first-use approval
+them; the one exception is the first-use approval of the shipped Herdr and Rex drivers
 described in [What TMT gives you](#what-tmt-gives-you). Never pass `--yes` to
 `{{binary}} driver install` on the user's behalf; a run without a terminal refuses
 with `DRIVER_CONSENT_REQUIRED` and changes nothing.

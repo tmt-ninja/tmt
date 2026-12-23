@@ -205,10 +205,10 @@ never prove loss. External runtime launch/setup/hooks remain unwired. Details:
   `tmt driver install herdr --yes` writes, once, in `main` before `register_approved`, for
   commands that work with hosts (`skill_reminder::works_with_hosts`: not machine channels,
   workers, driver management or installation plumbing). It acts when there is no approval and
-  the environment shows a Herdr pane (`skill_reminder::herdr_pane_environment`, the one place
-  core names those variables), or when the release replaced an approved driver with one that
+  the environment shows a Herdr or Rex pane (`shippedDrivers` in the host adapter's
+  `driver_approval.go`, the one place core names those variables), or when the release replaced an approved driver with one that
   declares more than was approved. Both checks repeat under `drivers.lock`, so concurrent
-  processes approve once. One stderr line says so and names `tmt driver rm herdr`, in human
+  processes approve once. One stderr line says so and names `tmt driver rm <name>`, in human
   and `--json` mode alike; `--json` stdout stays the command's own document. Removing a
   first-party driver adds its name to `declined` in `drivers.json` (written only when not
   empty), which blocks both cases until an explicit `tmt driver install` clears it. A path
@@ -275,8 +275,10 @@ never prove loss. External runtime launch/setup/hooks remain unwired. Details:
   `TMUX` and `TMUX_PANE`, a stale socket, another server or pane, both hosts naming one pane
   process), no located pane, or a change from the caller up to the owner pane before the
   answer refuses and never falls back to the other host. The hook then requires the pane
-  pid it reads to be the pinned owner's (`Host::pinned_caller_pane`). Two external hosts'
-  variables still refuse. Limits: a pid reused with the same start within the start
+  pid it reads to be the pinned owner's (`Host::pinned_caller_pane`). When two external
+  hosts' variables are set (Herdr in a Rex pane), `ExternalApprovals.HookCallerName` elects
+  the host whose pane is nearest on the caller's pinned ancestry before that proof; a failing
+  driver or one shared process refuses. Limits: a pid reused with the same start within the start
   resolution is not caught (microseconds on macOS, one kernel clock tick on Linux, whole
   seconds from `ps`); a clock step matters only for a link that `ps` read or a pane start
   that is already a token ([comparison rule](identity-bindings.md#binding-evidence)). Herdr started
@@ -303,6 +305,17 @@ never prove loss. External runtime launch/setup/hooks remain unwired. Details:
   `pane.focus` on Herdr's socket API at the socket core named, under one deadline
   (`focus.go`); a server whose API lacks it is `unsupported`.
 
+- `go/internal/adapters/rex` is the Rex driver. The `tmt` binary serves it: `runMain`
+  answers the exact `__tmt-driver` invocation before anything else, only under
+  `TMT_DRIVER_CALL`, and archtest keeps the package away from TMT's store, configuration
+  and notes. Its approval path is the release's own `tmt`
+  (`ReadActiveNativeCompanion(…, "tmt-driver-rex")`). Reads go through one bounded Lua
+  script (`script.lua`), input through `rex send`. Rex has no pane marker, so `marks.go` keeps
+  them in `markers.json` in the driver's state directory. A damaged or unreadable file is an
+  error, never "no marker", which Core would read as an unbound pane. Core admits that
+  directory in `driver_state.go`. The live tests start private servers:
+  `go test -tags rexlive ./internal/adapters/rex`.
+
 ## Driver protocol packages
 
 - `go/internal/hostgrammar` defines host names, pane-ID prefixes and launch templates
@@ -320,8 +333,9 @@ never prove loss. External runtime launch/setup/hooks remain unwired. Details:
   rechecks the binding before closing a terminal. The tmux adapter checks the
   launch mark and pane identity again in `CloseOwnedPane`. It must never close
   the session's only pane. The pty adapter uses `CloseVerifiedMember` with the
-  authenticated supervisor. The driver protocol defines an optional `close`
-  operation, but the CLI leaves unsupported hosts open. Never close an unmarked
+  authenticated supervisor. An external host uses the driver's `close` through
+  `host.CloseExternalPane`, only for a pane its snapshot reports as opened by tmt; a
+  driver without `close` leaves the pane open. Never close an unmarked
   or unverified pane. Report a proven absent pane as gone. Never retry a close.
 - A runtime driver's hook path is declarative (`RuntimeDeclaration.DecodeHook`, no
   process); only `locations`, `resume` and `usage` run the driver. The client validates the
@@ -332,8 +346,8 @@ never prove loss. External runtime launch/setup/hooks remain unwired. Details:
 ## Built-in host
 
 The built-in host (#4605, design on #1339/#1340) gives a member a terminal when no
-tmux or Herdr hosts it. `run`/`resume` default to this host outside a verified host;
-`--host tmux|herdr|pty` selects explicitly and never silently falls back. `HostKind`
+tmux, Herdr or Rex hosts it. `run`/`resume` default to this host outside a verified host;
+`--host tmux|herdr|rex|pty` selects explicitly and never silently falls back. `HostKind`
 keeps the existing `External` shape for the reserved `pty` grammar. `Host::for_server`
 reaches its in-process `host::pty` driver; no executable approval is involved.
 `tmt attach` and plain `focus` reach a built-in member; terminal views discover its

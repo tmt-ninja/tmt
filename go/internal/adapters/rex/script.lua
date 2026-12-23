@@ -104,6 +104,15 @@ function ops.focus()
   return { previous = previous }
 end
 
+-- Closes the block only while it still runs the program that was asked about.
+function ops.close()
+  local session = find(a.block)
+  local child = method(session, a.block, "process").child
+  if not child or child.pid ~= a.pid then error({ code = "not_found" }, 0) end
+  call("block.close", { session_id = session, block_id = a.block })
+  return {}
+end
+
 local done, result = pcall(ops[a.op])
 if done then return { ok = result } end
 if type(result) == "table" then return { err = result.code, cause = result.cause } end

@@ -144,6 +144,7 @@ type scriptRequest struct {
 	Text   string    `json:"text"`
 	Enter  bool      `json:"enter,omitempty"`
 	Caller string    `json:"caller,omitempty"`
+	PID    uint64    `json:"pid,omitempty"`
 }
 
 // call runs one operation of the script. The request goes through stdin, so

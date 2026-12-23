@@ -203,6 +203,9 @@ func TestLiveSnapshotServerAndMissingServer(t *testing.T) {
 		t.Fatalf("caller %+v, %v", caller.Pane, err)
 	}
 	gone := filepath.Join(r.home, "none.sock")
+	if stale, err := d.Caller(request(driverprotocol.CallerRequest{Env: map[string]string{"REX_BLOCK": block, "REX_SERVER": serverURL(gone)}})); err != nil || stale.Pane != nil {
+		t.Fatalf("variables that outlived their server answered %+v, %v", stale.Pane, err)
+	}
 	none, err := d.Server(request(driverprotocol.ServerRequest{Socket: &gone}))
 	if err != nil || none.Server != nil {
 		t.Fatalf("a missing server answered %+v, %v", none.Server, err)
@@ -232,5 +235,266 @@ func TestLiveFocusStaysInTheCallersSession(t *testing.T) {
 	}
 	if _, err := focus(away); err == nil || err.Code != driverprotocol.ErrorFailed || !strings.Contains(err.Message, "another Rex session") {
 		t.Fatalf("focus in another session: %v", err)
+	}
+}
+
+const testServerID = "11111111-1111-4111-8111-111111111111"
+
+func marker(binding string, pid uint64) driverprotocol.Marker {
+	return driverprotocol.Marker{Name: "Agent", CanonicalName: "agent", IdentityID: "22222222-2222-4222-8222-222222222222",
+		BindingID: binding, ServerID: testServerID, PanePID: pid}
+}
+
+const (
+	firstBinding  = "33333333-3333-4333-8333-333333333333"
+	secondBinding = "44444444-4444-4444-8444-444444444444"
+)
+
+type livePanes struct {
+	*driver
+	r   *liveRex
+	dir string
+}
+
+func (l livePanes) read(pane string) (driverprotocol.Pane, *failure) {
+	l.r.t.Helper()
+	got, err := l.Snapshot(driverprotocol.Request[driverprotocol.SnapshotRequest]{DeadlineMs: 2000, StateDir: l.dir,
+		Body: driverprotocol.SnapshotRequest{Socket: l.r.socket, Panes: &[]string{pane}}})
+	if err != nil {
+		return driverprotocol.Pane{}, err
+	}
+	if len(got.Panes) != 1 {
+		l.r.t.Fatalf("pane %s answered %+v", pane, got.Panes)
+	}
+	return got.Panes[0], nil
+}
+
+func (l livePanes) seen(pane string) driverprotocol.Pane {
+	l.r.t.Helper()
+	got, err := l.read(pane)
+	if err != nil {
+		l.r.t.Fatal(err)
+	}
+	return got
+}
+
+func (l livePanes) publish(pane, binding, expected string) *failure {
+	l.r.t.Helper()
+	pid := l.pid(pane)
+	return l.Publish(driverprotocol.Request[driverprotocol.PublishRequest]{DeadlineMs: 2000, StateDir: l.dir,
+		Body: driverprotocol.PublishRequest{Socket: l.r.socket, PaneID: pane, PanePID: pid, ExpectedBindingID: &expected, Marker: marker(binding, pid)}})
+}
+
+func (l livePanes) pid(pane string) uint64 {
+	l.r.t.Helper()
+	got, err := l.Snapshot(request(driverprotocol.SnapshotRequest{Socket: l.r.socket, Panes: &[]string{pane}}))
+	if err != nil || len(got.Panes) != 1 {
+		l.r.t.Fatalf("pane %s: %+v, %v", pane, got.Panes, err)
+	}
+	return got.Panes[0].PanePID
+}
+
+func (l livePanes) clear(pane, binding string) bool {
+	l.r.t.Helper()
+	got, err := l.Clear(driverprotocol.Request[driverprotocol.ClearRequest]{DeadlineMs: 2000, StateDir: l.dir,
+		Body: driverprotocol.ClearRequest{Socket: l.r.socket, PaneID: pane, BindingID: binding}})
+	if err != nil {
+		l.r.t.Fatal(err)
+	}
+	return got.Cleared
+}
+
+func (r *liveRex) panes() livePanes {
+	r.t.Helper()
+	dir := filepath.Join(r.home, "driver-state")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		r.t.Fatal(err)
+	}
+	return livePanes{driver: newDriver(process.Runner{}, "0.0.0-test"), r: r, dir: dir}
+}
+
+func TestLiveMarkersFollowTheExactPaneProcess(t *testing.T) {
+	r := startRex(t)
+	r.rex("new", "work", "--json")
+	l, pane := r.panes(), r.pane("work", "/bin/cat")
+	if got := l.seen(pane); got.Marker != nil || got.OpenedByTMT {
+		t.Fatalf("a new pane reads %+v", got)
+	}
+	if err := l.publish(pane, firstBinding, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.publish(pane, firstBinding, ""); err != nil {
+		t.Fatalf("an equal retry: %v", err)
+	}
+	if err := l.publish(pane, secondBinding, ""); err == nil || err.Code != driverprotocol.ErrorRefused {
+		t.Fatalf("a bound pane took another marker: %v", err)
+	}
+	if got := l.seen(pane); got.Marker == nil || *got.Marker != marker(firstBinding, got.PanePID) {
+		t.Fatalf("marker %+v", got.Marker)
+	}
+	if err := l.publish(pane, secondBinding, firstBinding); err != nil {
+		t.Fatalf("replacing the expected marker: %v", err)
+	}
+	if l.clear(pane, firstBinding) {
+		t.Fatal("cleared a marker of another binding")
+	}
+
+	r.stopServer(r.server)
+	if _, err := l.read(pane); err == nil || err.Code != driverprotocol.ErrorUnavailable {
+		t.Fatalf("a stopped server: %v", err)
+	}
+	r.start()
+	if got := l.seen(pane); got.Marker != nil {
+		t.Fatalf("the restored pane kept the marker of an ended process: %+v", got)
+	}
+	if l.clear(pane, secondBinding) {
+		t.Fatal("cleared a marker the restored pane does not carry")
+	}
+	if err := l.publish(pane, secondBinding, ""); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := readMarks(l.dir); err != nil || len(rows) != 1 {
+		t.Fatalf("rows after a restart %+v, %v; want only the live pane", rows, err)
+	}
+	if !l.clear(pane, secondBinding) || l.seen(pane).Marker != nil {
+		t.Fatal("the marker was not cleared")
+	}
+}
+
+func TestLiveDamagedFileKeepsEveryPaneUnknown(t *testing.T) {
+	r := startRex(t)
+	r.rex("new", "work", "--json")
+	l := r.panes()
+	one, two, three := r.pane("work", "/bin/cat"), r.pane("work", "/bin/cat"), r.pane("work", "/bin/cat")
+	if err := l.publish(one, firstBinding, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.publish(two, secondBinding, ""); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(l.dir, marksFile)
+	good, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, good[:len(good)/2], 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, pane := range []string{one, two, three} {
+		if got, err := l.read(pane); err == nil || err.Code != driverprotocol.ErrorUnavailable {
+			t.Errorf("pane %s answered %+v, %v", pane, got, err)
+		}
+	}
+	refused := l.publish(three, "55555555-5555-4555-8555-555555555555", "")
+	if refused == nil || refused.Code != driverprotocol.ErrorFailed || !strings.Contains(refused.Message, file) ||
+		!strings.Contains(refused.Message, "delete it, then resume the agents") {
+		t.Fatalf("publish over a damaged file: %v", refused)
+	}
+	if after, err := os.ReadFile(file); err != nil || !bytes.Equal(after, good[:len(good)/2]) {
+		t.Fatalf("publish changed the damaged file (%v)", err)
+	}
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.publish(one, firstBinding, ""); err != nil || l.seen(one).Marker == nil {
+		t.Fatalf("publish after the file was deleted: %v", err)
+	}
+}
+
+func TestLiveOnePublisherWins(t *testing.T) {
+	r := startRex(t)
+	r.rex("new", "work", "--json")
+	l, pane := r.panes(), r.pane("work", "/bin/cat")
+	pid := l.pid(pane)
+	const publishers = 6
+	results := make(chan *failure, publishers)
+	for i := range publishers {
+		binding := strings.Replace(firstBinding, "3", string(rune('a'+i)), 1)
+		go func() {
+			empty := ""
+			results <- newDriver(process.Runner{}, "0.0.0-test").Publish(driverprotocol.Request[driverprotocol.PublishRequest]{
+				DeadlineMs: 5000, StateDir: l.dir, Body: driverprotocol.PublishRequest{Socket: r.socket, PaneID: pane, PanePID: pid,
+					ExpectedBindingID: &empty, Marker: marker(binding, pid)}})
+		}()
+	}
+	won := 0
+	for range publishers {
+		if err := <-results; err == nil {
+			won++
+		} else if err.Code != driverprotocol.ErrorRefused {
+			t.Errorf("a losing publisher: %v", err)
+		}
+	}
+	if won != 1 {
+		t.Fatalf("%d publishers bound the pane", won)
+	}
+}
+
+func TestLiveLaunchOpensAPaneThatCloses(t *testing.T) {
+	r := startRex(t)
+	l := r.panes()
+	launch := func(session, command string) string {
+		t.Helper()
+		cmd := exec.Command("/bin/sh", "-c", launchScript, "tmt-launch", session, command)
+		cmd.Dir = r.home
+		cmd.Env = append(os.Environ(), "REX_SERVER="+serverURL(r.socket))
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("launch: %v: %s", err, stderr.String())
+		}
+		pane := strings.TrimSuffix(string(out), "\n")
+		if _, ok := blockID(pane); !ok {
+			t.Fatalf("launch printed %q", out)
+		}
+		return pane
+	}
+	note := filepath.Join(r.home, "it's here")
+	one := launch("007", `pwd > "$HOME/it's here"; exec cat`)
+	two := launch("007", "true")
+	r.wait("the command's own file", func() bool { data, _ := os.ReadFile(note); return len(data) > 0 })
+	want, err := filepath.EvalSymlinks(r.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(note); strings.TrimSpace(string(data)) != want && strings.TrimSpace(string(data)) != r.home {
+		t.Fatalf("the command ran in %q", data)
+	}
+	var sessions struct{ Sessions []struct{ Label string } }
+	if err := json.Unmarshal(r.rex("do", "-e", `return rex.call("session.list", {})`, "--json"), &sessions); err != nil ||
+		len(sessions.Sessions) != 1 || sessions.Sessions[0].Label != "007" {
+		t.Fatalf("sessions %+v, %v", sessions, err)
+	}
+	r.wait("the shell that follows a command", func() bool { return !openedByTemplate(l.pid(two)) })
+	if err := l.publish(one, firstBinding, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := l.seen(one); !got.OpenedByTMT {
+		t.Fatalf("a launched pane reads %+v", got)
+	}
+	if !l.clear(one, firstBinding) || !l.seen(one).OpenedByTMT {
+		t.Fatal("clear forgot that tmt opened the pane")
+	}
+	shut := func(pane string, pid uint64) *failure {
+		return l.Close(driverprotocol.Request[driverprotocol.CloseRequest]{DeadlineMs: 2000, StateDir: l.dir,
+			Body: driverprotocol.CloseRequest{Socket: r.socket, PaneID: pane, PanePID: pid}})
+	}
+	pid := l.pid(one)
+	if err := shut(one, pid+1); err == nil || err.Code != driverprotocol.ErrorNotFound {
+		t.Fatalf("close of another process: %v", err)
+	}
+	if err := shut(one, pid); err != nil {
+		t.Fatal(err)
+	}
+	if err := shut(two, l.pid(two)); err != nil {
+		t.Fatalf("close of the session's last pane: %v", err)
+	}
+	got, refused := l.Snapshot(request(driverprotocol.SnapshotRequest{Socket: r.socket}))
+	if refused != nil || len(got.Panes) != 0 {
+		t.Fatalf("panes after close %+v, %v", got.Panes, refused)
+	}
+	if err := json.Unmarshal(r.rex("do", "-e", `return rex.call("session.list", {})`, "--json"), &sessions); err != nil || len(sessions.Sessions) != 1 {
+		t.Fatalf("closing the last pane ended the session: %+v, %v", sessions, err)
 	}
 }
