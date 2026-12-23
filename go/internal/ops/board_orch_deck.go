@@ -48,7 +48,7 @@ func (a *boardApp) paintOrchDeck(buffer *tui.Buffer, area tui.Rect) {
 	case deckJobs:
 		title = "Jobs"
 		if snapshot != nil && snapshot.jobs.listed != nil {
-			note, approvalOff = state.jobNote(snapshot.jobs.listed), snapshot.jobs.listed.approvalOff
+			note, approvalOff = a.jobNote(snapshot.jobs.listed), snapshot.jobs.listed.approvalOff
 		}
 	case deckOwner:
 		title, note = "Digest owner", a.ownerStatus()
@@ -302,6 +302,15 @@ func jobStateWords(snapshot *orchSnapshot, job cronJobRow) (string, clistyle.Rol
 	return "○ no owner", clistyle.RoleMuted
 }
 
+// jobWords are jobStateWords, but no job is ready while no clock runs.
+func (a *boardApp) jobWords(snapshot *orchSnapshot, job cronJobRow) (string, clistyle.Role) {
+	words, role := jobStateWords(snapshot, job)
+	if a.cron.idle() && job.state == cronJobReady && role == clistyle.RoleWorking {
+		return "○ waiting", clistyle.RoleWaiting
+	}
+	return words, role
+}
+
 // checkWords is a check result as its words and role.
 func checkWords(check *cronCheckRun) (string, clistyle.Role) {
 	if check == nil {
@@ -349,26 +358,21 @@ func (a *boardApp) approvalOffNote(title, counts string, width int) tui.Line {
 }
 
 // jobNote is the Jobs page status in the deck heading: 5 ready · 11 paused.
-func (s *orchState) jobNote(jobs *cronJobRows) string {
-	count := func(state cronJobState) int {
-		n := 0
-		for _, job := range jobs.rows {
-			if job.state == state {
-				n++
-			}
-		}
-		return n
+func (a *boardApp) jobNote(jobs *cronJobRows) string {
+	ready := "ready"
+	if a.cron.idle() {
+		ready = "waiting"
 	}
 	var note []string
 	for _, entry := range []struct {
 		state cronJobState
 		word  string
-	}{{cronJobReady, "ready"}, {cronJobHeld, "held"}, {cronJobPaused, "paused"}, {cronJobNoOwner, "no owner"}} {
-		if n := count(entry.state); n > 0 {
+	}{{cronJobReady, ready}, {cronJobHeld, "held"}, {cronJobPaused, "paused"}, {cronJobNoOwner, "no owner"}} {
+		if n := jobs.count(entry.state); n > 0 {
 			note = append(note, fmt.Sprintf("%d %s", n, entry.word))
 		}
 	}
-	if !s.followNow {
+	if !a.orch.followNow {
 		note = append(note, "now")
 	}
 	return strings.Join(note, " · ")
@@ -396,8 +400,12 @@ func (a *boardApp) paintJobRows(buffer *tui.Buffer, snapshot *orchSnapshot, area
 	var roles []clistyle.Role
 	var nexts []string
 	for _, job := range jobs {
-		words, role := jobStateWords(snapshot, job)
-		states, roles, nexts = append(states, words), append(roles, role), append(nexts, jobNext(snapshot, job))
+		words, role := a.jobWords(snapshot, job)
+		next := jobNext(snapshot, job)
+		if a.cron.idle() && job.state == cronJobReady {
+			next = "no clock"
+		}
+		states, roles, nexts = append(states, words), append(roles, role), append(nexts, next)
 	}
 	widest := func(header string, values []string) int {
 		width := clistyle.DisplayWidth(header)

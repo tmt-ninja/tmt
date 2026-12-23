@@ -357,7 +357,11 @@ func (a *boardApp) paintJobAgenda(b *tui.Buffer, r tui.Rect, s *orchSnapshot) {
 		}
 		return 0
 	})
-	paintSectionRule(b, takeTop(&r, 1), "Next runs & holds", tui.RawLine(s.document.timeZone), false, a.look)
+	note := s.document.timeZone
+	if a.cron.idle() {
+		note = a.cron.idleText(a.nowMS, &a.clock)
+	}
+	paintSectionRule(b, takeTop(&r, 1), "Next runs & holds", tui.RawLine(note), false, a.look)
 	if len(queue) == 0 {
 		a.deckText(b, takeTop(&r, 1), "  No scheduled runs in this report.", clistyle.RoleMuted)
 		return

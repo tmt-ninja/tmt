@@ -130,6 +130,8 @@ func floorDiv(a, b int64) int64 {
 func ServeClock(core *Core, config *Config, loop ClockLoop) (*Object, *SquadError) {
 	var feed ClockFeed
 	restart := clockRestart{}
+	// upgraded: a clock was replaced at once and the next has not reported.
+	upgraded := false
 	idle := NewIdleWatch()
 	last := Obj("action", "tick", "accepted", Num(0), "warnings", []any{}, "complete", true)
 	result := func() *SquadError {
@@ -166,7 +168,7 @@ func ServeClock(core *Core, config *Config, loop ClockLoop) (*Object, *SquadErro
 			if feed != nil {
 				report, ended, endErr := feed.Take()
 				if report != nil {
-					last, restart.failures = report, 0
+					last, restart.failures, upgraded = report, 0, false
 				}
 				if ended {
 					cleaned := feed.Stop()
@@ -174,7 +176,8 @@ func ServeClock(core *Core, config *Config, loop ClockLoop) (*Object, *SquadErro
 					if cleaned == nil {
 						cleaned = endErr
 					}
-					if !loop.Foreground && cleaned != nil && cleaned.Code == clockUpgraded {
+					if !loop.Foreground && cleaned != nil && cleaned.Code == clockUpgraded && !upgraded {
+						upgraded = true
 						// The build that upgraded the store is the one that starts now.
 						continue
 					}

@@ -118,6 +118,25 @@ func TestAClockThatAnUpgradeEndedStartsAgainAtOnce(t *testing.T) {
 	}
 }
 
+// A tmt that stays too old for the store ends each clock this way.
+func TestAnUpgradeStartsOneClockAtOnceUntilOneReports(t *testing.T) {
+	ended := func(reports ...*Object) *fakeFeed {
+		return &fakeFeed{reports: reports, ended: true, endErr: newError(clockUpgraded, "x")}
+	}
+	for name, row := range map[string]struct {
+		feeds []*fakeFeed
+		want  int
+	}{
+		"none reports": {[]*fakeFeed{ended(), ended(), ended(), {}}, 2},
+		"one reports":  {[]*fakeFeed{ended(), ended(tickReport(1)), {}}, 3},
+	} {
+		loop, spawned := loopFor(row.feeds, true, false, 6)
+		if _, err := ServeClock(&Core{}, &Config{path: t.TempDir() + "/ops.toml"}, loop); err != nil || *spawned != row.want {
+			t.Errorf("%s: %d clocks, %v", name, *spawned, err)
+		}
+	}
+}
+
 func TestClockProjectionNamesEachUnconfirmedJob(t *testing.T) {
 	value, _ := Decode([]byte(`{"schemaVersion":1,"complete":false,"jobs":{"accepted":1,"failures":[{"code":"TICK_SLOT_UNCONFIRMED","jobId":"c1","slotMs":60000,"operationId":"op"}]}}`))
 	report, err := ClockProjection(value)
