@@ -12,7 +12,8 @@ python3 scripts/qa/qa.py run --severity high --bin DIR --old DIR
 ```
 
 `DIR` holds `tmt`, `tmt-ops` and `tmt-digest`: an unpacked release, or a build with the tag
-`nativecompat`. Version and commit of a result come from that binary. It needs Python 3.9, `go`,
+`nativecompat`. Version and commit of a result come from those
+files; when they are from different commits, each one is named. It needs Python 3.9, `go`,
 `git` and `tmux`, and no other package.
 
 ## When

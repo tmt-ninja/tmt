@@ -141,10 +141,16 @@ def selected(args):
         if args.stale is not None:
             rows = [row for row in rows if not row['at'] or time.time() - time.mktime(time.strptime(row['at'], '%Y-%m-%dT%H:%M:%S')) > args.stale * 86400]
         if args.not_on:
-            rows = [row for row in rows if row['result'] == 'not tested' or args.not_on != row['version'] and not (row['commit'] or '').startswith(args.not_on)]
+            rows = [row for row in rows if row['result'] == 'not tested' or args.not_on != row['version'] and (' ' in (row['commit'] or '') or not (row['commit'] or '').startswith(args.not_on))]
         if rows:
             chosen.append((case, rows))
     return chosen
+
+
+def short(commit):
+    """The first letters of the commit, and each part that comes from another one."""
+    first, *others = (commit or '').split(' ')
+    return ' '.join([first[:10], *others])
 
 
 def show_list(args):
@@ -157,7 +163,7 @@ def show_list(args):
         print(f'{case["id"]}  {case["severity"]:6}  {case["area"]:8}  {case["title"]}')
         for row in rows:
             state = row['result'] if row['variant'] else 'not tested (no script)'
-            seen = f'{row["passed"]} of {row["runs"]} runs, {row["required_runs"]} needed  {row["at"]}  {row["version"]} {(row["commit"] or "")[:10]}' if row['runs'] else ''
+            seen = f'{row["passed"]} of {row["runs"]} runs, {row["required_runs"]} needed  {row["at"]}  {row["version"]} {short(row["commit"])}' if row['runs'] else ''
             print(f'        {row["variant"] or "-":18} {state:12} {seen}'.rstrip())
     rows = [row for _, rows in chosen for row in rows]
     print(f'\n{len(chosen)} cases, {len(rows)} variants: ' + ', '.join(
@@ -173,21 +179,31 @@ def show_one(args):
     sys.exit(f'no such case: {args.id}')
 
 
+def refuse(reason):
+    print(reason, file=sys.stderr)
+    sys.exit(2)
+
+
 def tested(folder):
-    """Version and commit come from the binary, not from this worktree."""
-    binary = os.path.join(folder, 'tmt')
-    if not os.path.isfile(binary):
-        sys.exit(f'{folder} has no tmt')
-    version = subprocess.run([binary, '--version'], capture_output=True, text=True, env={'HOME': '/nonexistent', 'PATH': '/usr/bin:/bin'}).stdout.split()
-    try:
-        stamp = subprocess.run(['go', 'version', '-m', binary], capture_output=True, text=True).stdout
-    except FileNotFoundError:
-        stamp = ''
-    commit = re.search(r'vcs\.revision=(\w+)', stamp)
-    dirty = 'vcs.modified=true' in stamp
-    with open(binary, 'rb') as file:
-        digest = hashlib.sha256(file.read()).hexdigest()[:16]
-    return {'version': version[-1] if version else None, 'commit': commit and commit[1] + ('+changes' if dirty else ''), 'binary': digest}
+    """Version and commits come from the binaries, not from this worktree."""
+    digest, commits = hashlib.sha256(), {}
+    for name in ('tmt', 'tmt-ops', 'tmt-digest'):
+        binary = os.path.join(folder, name)
+        if not os.path.isfile(binary):
+            refuse(f'{folder} has no {name}')
+        with open(binary, 'rb') as file:
+            digest.update(file.read())
+        try:
+            stamp = subprocess.run(['go', 'version', '-m', binary], capture_output=True, text=True).stdout
+        except FileNotFoundError:
+            refuse('go is needed to read which commit a build comes from')
+        if name == 'tmt' and 'nativecompat' not in stamp:
+            refuse(f'{binary} is built without `-tags nativecompat`: it does not use a private store, so nothing can be tested')
+        commit = re.search(r'vcs\.revision=(\w+)', stamp)
+        commits[name] = commit[1] if commit else 'unknown'
+    version = subprocess.run([os.path.join(folder, 'tmt'), '--version'], capture_output=True, text=True, env={'HOME': '/nonexistent', 'PATH': '/usr/bin:/bin'}).stdout.split()
+    mixed = ''.join(f' {name}:{commit[:10]}' for name, commit in commits.items() if commit != commits['tmt'])
+    return {'version': version[-1] if version else None, 'commit': commits['tmt'] + mixed, 'binary': digest.hexdigest()[:16]}
 
 
 def one(case, variant, number, args, build, batch):
