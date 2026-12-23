@@ -160,6 +160,8 @@ type bindingPresence struct {
 	resume        *bindingResumeDocument
 	runningDriver *core.DriverName
 	driverSupport string
+	// person marks the person's own identity, by its stored user=true entry.
+	person bool
 }
 
 func (b bindingCLI) presence(ctx context.Context, entry bindingEntry) bindingPresence {
@@ -374,12 +376,13 @@ type bindingListDocument struct {
 	PlainProgram  *string                `json:"plainProgram,omitempty"`
 	Address       *string                `json:"address"`
 	Driver        *string                `json:"driver"`
+	Person        bool                   `json:"person,omitzero"`
 }
 
 func (p bindingPresence) listed() bindingListDocument {
 	row := bindingListDocument{
 		identityDocument: identityJSON(p.identity), Presence: p.presence, Session: p.session,
-		PlainProgram: p.program, Address: p.address, Driver: p.driver, Resume: p.resume, RunningDriver: p.runningDriver, DriverSupport: p.driverSupport,
+		PlainProgram: p.program, Person: p.person, Address: p.address, Driver: p.driver, Resume: p.resume, RunningDriver: p.runningDriver, DriverSupport: p.driverSupport,
 	}
 	if row.RunningDriver != nil {
 		row.Hue, _ = core.BuiltinDriverHue(string(*row.RunningDriver))
@@ -817,6 +820,7 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 		prepare = b.store.Write
 	}
 	var visible []listedBinding
+	people := make(map[core.IdentityID]bool)
 	now := b.now()
 	err = prepare(ctx, func(tx ports.StoreTx) error {
 		// Re-read after probing. Keep the original membership and compare
@@ -830,6 +834,17 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 			current = make(map[core.IdentityID]bindingEntry, len(fresh))
 			for _, entry := range fresh {
 				current[entry.identity.ID] = entry
+			}
+		}
+		if mode != listTargetOnly {
+			// The reserved entry alone says who the person is, never a name.
+			value := "true"
+			marked, err := tx.Identities().ListMatchingMetadata([]core.MetadataFilter{{Key: "user", Value: &value}})
+			if err != nil {
+				return err
+			}
+			for _, identity := range marked {
+				people[identity.ID] = true
 			}
 		}
 		for _, prior := range entries {
@@ -898,6 +913,7 @@ func (b bindingCLI) listRows(ctx context.Context, inv invocation, room *core.Mee
 			continue
 		}
 		row = b.withRuntimeDisplay(ctx, row, entry.display)
+		row.person = people[row.identity.ID]
 		row.session.Learning = projectBindingLearning(entry.learning, *row.identity, entry.display)
 		if row.session.Learning == nil && waitingForProviderEvent(row) {
 			row.session.Learning = &bindingLearningDocument{Step: "input", Reason: "in_progress", NextStep: "Waiting for the first verified provider event."}

@@ -60,6 +60,15 @@ Read status in a batch for the identity directory, not one query per room/actor.
 Expiry rendering should schedule the next relevant deadline and resample when
 the page becomes visible, not add a continuous animation or per-actor poll loop.
 
+## List person mark
+
+Collection `tmt ls --json` identity rows include `"person": true` on an identity whose
+metadata holds the reserved entry `user` = `true`: the person's own identity, not an agent.
+Otherwise the key is absent, never false or null, and an older producer omits it on every
+row. The mark is read from that entry alone, never from a name. The person stays in the list
+and in human output, and sending or replying to the person does not change. Named or
+direct-pane inspection and storage-only `identity ls` do not gain it.
+
 ## List runtime driver
 
 Collection `tmt ls --json` (alias `tmt list --json`) identity rows optionally

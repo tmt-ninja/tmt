@@ -219,12 +219,13 @@ test('page-visible device Chat threads send exact bytes once, preserve drafts, k
           userTurn.getByRole('button', { name: 'Message actions', exact: true }),
         ).toHaveCount(0);
         await input.fill('@');
-        // The agent's own option. The list also offers the person's own identity once it has been
-        // read again after the first send; that row is tracked in #7122.
+        // The agent's own option.
         const option = first.getByRole('option', {
           name: `@${agent.name} · This machine`,
           exact: true,
         });
+        // It is the only one: the person is never offered, also once the list is read again.
+        await expect(first.getByRole('option')).toHaveCount(1);
         await expect(option).toBeInViewport();
         await expect
           .poll(() =>
@@ -320,6 +321,15 @@ test('page-visible device Chat threads send exact bytes once, preserve drafts, k
     await expect(first.getByTestId('chat-thread')).toHaveCount(2);
     await expect(first.getByTestId('chat-panel')).toContainText('Ordinary page comment');
     await expect(askEntry(first, sent.operationId).getByTestId('ask-reply')).toHaveText(reply);
+    // The sends made Core's person identity. A reloaded page still offers the agent alone.
+    expect((await world.tmt(['ls', '--json'])).json?.identities).toContainEqual(
+      expect.objectContaining({ person: true }),
+    );
+    await (await annotationInput(first.getByTestId('chat-panel'), agent.name)).fill('@');
+    await expect(first.getByRole('option')).toHaveCount(1);
+    await expect(
+      first.getByRole('option', { name: `@${agent.name} · This machine`, exact: true }),
+    ).toBeVisible();
     expect(agent.received()).toHaveLength(3);
     expect(world.coreCalls().filter((call) => call.operation === 'dispatch.create')).toHaveLength(
       3,
