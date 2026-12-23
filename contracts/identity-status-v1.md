@@ -141,8 +141,8 @@ does not carry the key.
 ## Member operation
 
 While something is being done to a member, or its last result still stands, its
-`identities.status` entry and its `tmt ls --json` row include `operation`; the key is
-absent otherwise. One member has at most one, and each new one replaces the last:
+`identities.status` entry, its `tmt ls --json` row and `tmt ls <identity> --json` include
+`operation`; the key is absent otherwise. One member has at most one, and each new one replaces the last:
 
 ```json
 {
@@ -187,7 +187,10 @@ every stop, handoff and launch makes its own checks.
 "operation"}` before anything is stopped. With `--when-idle` a member is never replaced
 inside a turn: one that starts a turn while it is `queued` goes back to `waiting`. `--cancel` removes one that is `waiting`; any other
 state refuses with `OPERATION_NOT_WAITING`. A second restart of a member that is already
-being replaced refuses with `OPERATION_CONFLICT`. `tmt resume --show <identity>` adds
+being replaced refuses with `OPERATION_CONFLICT`. When a hook changes the member's record
+between the read and the stop, the restart reads it again and tries up to five times, only
+while the same agent process runs in the same pane. Human `tmt ls` names a `failed` operation with
+its `reason` and the command to try it again. `tmt resume --show <identity>` adds
 `remembered`, the drivers whose conversation a switch would continue, when there are any.
 
 ## Kept terminal

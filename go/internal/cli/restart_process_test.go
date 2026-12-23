@@ -4,15 +4,18 @@ package cli
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/home"
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 	"github.com/tmt-ninja/tmt/go/test/clitest"
 	"github.com/tmt-ninja/tmt/go/test/providerblock"
@@ -30,6 +33,7 @@ type restartWorld struct {
 	dir    string
 	path   string
 	env    []string
+	root   home.Root
 }
 
 type fakeAgentRecord struct {
@@ -61,7 +65,7 @@ func newRestartWorldIn(t *testing.T, world, tmt, bin string) *restartWorld {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := &restartWorld{t: t, ctx: ctx, server: tmuxtest.Start(t), tmt: tmt, dir: world, path: path,
+	w := &restartWorld{t: t, ctx: ctx, server: tmuxtest.Start(t), tmt: tmt, dir: world, path: path, root: root,
 		env: clitest.RequireEnvironment(t, append(tmuxtest.GuardEnv(), "HOME="+world, flavor.EnvHome+"="+root.Dir,
 			"PATH="+path, "TMT_EXECUTABLE="+tmt, "CLAUDE_CONFIG_DIR="+filepath.Join(world, "claude"),
 			"CODEX_HOME="+filepath.Join(world, "codex"), "TMT_FAKE_AGENT="+world))}
@@ -137,6 +141,38 @@ func (w *restartWorld) starts() (starts []fakeAgentRecord) {
 		}
 	}
 	return starts
+}
+
+// ended are the agents that a signal ended or that ignored one.
+func (w *restartWorld) ended() (ended []fakeAgentRecord) {
+	for _, record := range w.records() {
+		if record.Kind == "end" || record.Kind == "ignored" {
+			ended = append(ended, record)
+		}
+	}
+	return ended
+}
+
+func (w *restartWorld) database() *sql.DB {
+	w.t.Helper()
+	db, err := sql.Open("sqlite", "file:"+w.root.Database+"?mode=rw&_pragma=busy_timeout(5000)")
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	w.t.Cleanup(func() { _ = db.Close() })
+	return db
+}
+
+// beforeStop runs one change together with the write that begins the stop.
+func (w *restartWorld) beforeStop(change string) {
+	w.t.Helper()
+	for _, event := range []string{"INSERT", "UPDATE"} {
+		if _, err := w.database().ExecContext(w.ctx, `CREATE TRIGGER before_stop_`+event+` AFTER `+event+` ON identity_metadata
+			WHEN NEW.key = 'member.operation' AND json_extract(NEW.value, '$.state') = 'starting' AND json_extract(NEW.value, '$.stopped') IS NULL
+			BEGIN `+change+`; END`); err != nil {
+			w.t.Fatal(err)
+		}
+	}
 }
 
 func (w *restartWorld) screens() string {
@@ -329,6 +365,50 @@ func TestRestartKeepsAMemberInItsPlace(t *testing.T) {
 		if member.Operation.State != "failed" || member.Operation.Reason != "worker did not stop, so nothing changed." ||
 			member.Pane != pane || member.RunningDriver != "claude" || len(w.starts()) != 1 || ignored != 1 {
 			t.Fatalf("member %+v operation %+v, %d TERM, starts %+v", member, member.Operation, ignored, w.starts())
+		}
+	})
+	// A hook of the turn that just ended writes the member's record between the
+	// worker's read and its stop: "starting" is written exactly there.
+	run("a record that changes before the stop is read again", func(t *testing.T, w *restartWorld) {
+		pane := w.start("worker", "claude")
+		w.beforeStop("UPDATE identity_session_preferences SET stale_at_ms = COALESCE(stale_at_ms, 0) + 1")
+		check(t, w, w.restart("worker"), pane,
+			fakeAgentRecord{Name: "claude", Session: w.starts()[0].Session, Resumed: true, Model: "claude-opus-5-6", Effort: "medium"})
+	})
+	run("another agent in the record is never stopped", func(t *testing.T, w *restartWorld) {
+		w.start("worker", "claude")
+		w.beforeStop("UPDATE bindings SET runtime_start_identity = 'another process'")
+		member := w.restart("worker")
+		if member.Operation.State != "failed" || member.Operation.Reason != "The agent changed before the stop, so nothing was stopped." || len(w.ended()) != 0 {
+			t.Fatalf("operation %+v, ended %+v", member.Operation, w.ended())
+		}
+	})
+	run("a record that never settles stops nothing and says so", func(t *testing.T, w *restartWorld) {
+		w.start("worker", "claude")
+		db := w.database()
+		done := make(chan struct{})
+		var writer sync.WaitGroup
+		writer.Go(func() {
+			for {
+				select {
+				case <-done:
+					return
+				case <-time.After(5 * time.Millisecond):
+					_, _ = db.ExecContext(w.ctx, "UPDATE identity_session_preferences SET stale_at_ms = COALESCE(stale_at_ms, 0) + 1")
+				}
+			}
+		})
+		member := w.restart("worker")
+		close(done)
+		writer.Wait()
+		const reason = "worker's record changed at each of 5 tries to stop its agent, so nothing was stopped."
+		if member.Operation.State != "failed" || member.Operation.Reason != reason || len(w.ended()) != 0 {
+			t.Fatalf("operation %+v, ended %+v", member.Operation, w.ended())
+		}
+		for _, args := range [][]string{{"ls"}, {"ls", "--", "worker"}} {
+			if text := w.run(0, args...); !strings.Contains(text, "worker: the last restart failed. "+strings.TrimSuffix(reason, ".")) || !strings.Contains(text, "tmt restart -- worker") {
+				t.Errorf("%q does not say what happened:\n%s", args, text)
+			}
 		}
 	})
 	run("a failed start loses no conversation", func(t *testing.T, w *restartWorld) {
