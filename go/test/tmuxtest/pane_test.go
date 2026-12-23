@@ -2,9 +2,8 @@ package tmuxtest
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/tmt-ninja/tmt/go/internal/invoke"
@@ -14,26 +13,25 @@ func TestCheckPaneRefusesAPaneThatCouldReachTheHost(t *testing.T) {
 	guard, dir := os.Getenv(invoke.TmuxGuardEnv), os.Getenv("TMUX_TMPDIR")
 	private := filepath.Join(t.TempDir(), "s")
 	hostDir := filepath.Dir(filepath.Dir(HostDefaultSocket()))
-	for i, test := range []struct {
-		name, socket string
-		env          []string
-		ok           bool
+	for _, test := range []struct {
+		name, socket             string
+		guard, dir, tmux, paneID string
+		ok                       bool
 	}{
-		{"guarded", "", []string{invoke.TmuxGuardEnv + "=" + guard, "TMUX_TMPDIR=" + dir}, true},
-		{"private tmux", private, []string{invoke.TmuxGuardEnv + "=" + guard, "TMUX_TMPDIR=" + dir, "TMUX=" + private + ",1,0", "TMUX_PANE=%0"}, true},
-		{"built from scratch", "", nil, false},
-		{"no private directory", "", []string{invoke.TmuxGuardEnv + "=" + guard}, false},
-		{"host directory", "", []string{invoke.TmuxGuardEnv + "=" + guard, "TMUX_TMPDIR=" + hostDir}, false},
-		{"inherited pane", "", []string{invoke.TmuxGuardEnv + "=" + guard, "TMUX_TMPDIR=" + dir, "TMUX_PANE=%3"}, false},
-		{"another server", private, []string{invoke.TmuxGuardEnv + "=" + guard, "TMUX_TMPDIR=" + dir, "TMUX=" + HostDefaultSocket() + ",1,0", "TMUX_PANE=%3"}, false},
+		{name: "guarded", guard: guard, dir: dir, ok: true},
+		{name: "private tmux", socket: private, guard: guard, dir: dir, tmux: private + ",1,0", paneID: "%0", ok: true},
+		{name: "built from scratch"},
+		{name: "no private directory", guard: guard},
+		{name: "host directory", guard: guard, dir: hostDir},
+		{name: "inherited pane", guard: guard, dir: dir, paneID: "%3"},
+		{name: "another server", socket: private, guard: guard, dir: dir, tmux: HostDefaultSocket() + ",1,0", paneID: "%3"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			report := filepath.Join(t.TempDir(), "it's "+strconv.Itoa(i))
-			// Only printf and mv run here; the environment names the host on purpose.
-			shell := exec.Command("/bin/sh", "-c", PaneReport(report))
-			shell.Env = append([]string{"PATH=/usr/bin:/bin"}, test.env...)
-			if out, err := shell.CombinedOutput(); err != nil {
-				t.Fatalf("report: %v %s", err, out)
+			// PaneReport itself runs in the first pane of every world.
+			report := filepath.Join(t.TempDir(), "report")
+			lines := strings.Join([]string{test.guard, test.dir, test.tmux, test.paneID, ""}, "\n")
+			if err := os.WriteFile(report, []byte(lines), 0600); err != nil {
+				t.Fatal(err)
 			}
 			if err := CheckPane(report, test.socket); (err == nil) != test.ok {
 				t.Fatalf("check = %v, want ok %v", err, test.ok)
