@@ -62,6 +62,10 @@ func ObserveService(root home.Root, need ServiceNeed, now uint64) (ServiceStatus
 		StoppedAtMs: record.StoppedAtMs, LastError: record.LastError,
 	}
 	held := clock.State == "running" || clock.State == "unconfirmed"
+	if held && clock.Holder != nil && record.starting(now) && clock.Holder.StartedAtMs >= *record.AttemptAtMs {
+		// The new clock holds the lease but has not passed its self-test.
+		held = false
+	}
 	if held && clock.Holder != nil {
 		status.Holder = record.holder(*clock.Holder)
 	}

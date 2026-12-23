@@ -57,7 +57,11 @@ func TestServiceLifetime(t *testing.T) {
 	serviceState(t, root, needed, now+serviceStartWait, "stopped")
 
 	lease := holdClock(t, root, "run", now+1)
-	if status := serviceState(t, root, needed, now+2, "running"); status.Holder.Kind != "foreground" {
+	// It holds the lease and has not passed its self-test yet.
+	if status := serviceState(t, root, needed, now+2, "starting"); status.Holder != nil {
+		t.Fatalf("a starting clock = %+v", status.Holder)
+	}
+	if status := serviceState(t, root, needed, now+serviceStartWait, "running"); status.Holder.Kind != "foreground" {
 		t.Fatalf("a clock that was not adopted = %+v", status.Holder)
 	}
 	if adopted, err := adoptService(root, lease.holder.Token); err != nil || !adopted {

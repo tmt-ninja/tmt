@@ -120,6 +120,7 @@ func requiresOriginator(operation string) bool {
 // Server serves local API requests against the invocation's resolved data root.
 type Server struct {
 	Board      BoardReads
+	Service    ServiceActions
 	JobActor   JobActorResolver
 	RuleActor  func(context.Context, *storage.Storage, bool) storage.RuleActor
 	Root       home.Root
@@ -141,6 +142,7 @@ type Server struct {
 
 type requestSession struct {
 	board     BoardReads
+	service   ServiceActions
 	jobActor  JobActorResolver
 	flow      boardFlowSnapshot
 	ruleActor func(context.Context, *storage.Storage, bool) storage.RuleActor
@@ -174,7 +176,7 @@ func (s Server) newRequestSession() requestSession {
 // bind gives the session the server's root and its root-bound executions.
 func (s *requestSession) bind(server Server) {
 	s.ruleActor = server.RuleActor
-	s.board, s.jobActor = server.Board, server.JobActor
+	s.board, s.service, s.jobActor = server.Board, server.Service, server.JobActor
 	s.discover, s.root, s.executeJob, s.captureWorkspace = nil, server.Root, server.ExecuteJob, server.CaptureWorkspace
 	s.resolveUserName, s.dispatchDelivery, s.sendNow, s.identityAction = server.ResolveUserName, server.DispatchDelivery,
 		server.SendNow, server.IdentityAction
@@ -444,6 +446,12 @@ func (s *requestSession) respondContext(ctx context.Context, body []byte) (Sessi
 			return encodeFault(fault)
 		}
 		value = limits
+	case boardService, serviceStart, serviceStop, serviceEnsure, serviceDuty:
+		result, fault := s.respondService(ctx, request)
+		if fault != nil {
+			return encodeFault(fault)
+		}
+		value = result
 	case boardFlow, boardMembers, boardConfig, boardRooms, boardInbox:
 		result, fault := s.respondBoard(ctx, request, now)
 		if fault != nil {
@@ -877,6 +885,7 @@ var nativeOperationOrder = []string{
 	"identity.remove", "user.identity", "user.person", "consumption.history", "consumption.changes",
 	"consumption.retired", "consumption.limits", "drivers.models", "extensions.uses",
 	boardFlow, boardMembers, boardConfig, boardRooms, boardInbox, opsWorkingRead,
+	boardService, serviceStart, serviceStop, serviceEnsure, serviceDuty,
 }
 
 func supportedOperations() []string {

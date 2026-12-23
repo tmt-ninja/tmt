@@ -1,0 +1,139 @@
+package tick
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/home"
+)
+
+const (
+	// BackgroundCommand is the hidden command of a background clock.
+	BackgroundCommand = "__clock"
+	// startReport is how long a requested start waits for the clock's report.
+	startReport = 5 * time.Second
+	// usualPath follows the installation's own folder when no person's PATH is
+	// recorded. A terminal host is often in one of the two package folders.
+	usualPath = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+)
+
+// backgroundVariables is everything a background clock takes from its caller.
+// The caller can be a hook inside a provider: its session, host and provider
+// variables must not reach work that belongs to no session.
+var backgroundVariables = []string{
+	"HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "TMPDIR", "TMUX_TMPDIR",
+	"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR",
+	home.EnvHome, "TMT_HOME", home.EnvCompanionRoot,
+}
+
+// Starter starts a background clock.
+type Starter struct {
+	// Executable is the installation's launcher, so its folder also holds the
+	// extensions that the clock runs.
+	Executable string
+	Environ    []string
+	Spawn      func(path string, args, env []string) error
+}
+
+func (s Starter) environment(root home.Root, path string) []string {
+	env := slices.DeleteFunc(home.ChildEnv(s.Environ, root), func(entry string) bool {
+		key, _, _ := strings.Cut(entry, "=")
+		return !slices.Contains(backgroundVariables, key)
+	})
+	if path == "" {
+		path = usualPath
+	}
+	return append(env, "PATH="+filepath.Dir(s.Executable)+string(os.PathListSeparator)+path)
+}
+
+func (s Starter) spawn(root home.Root, now uint64) error {
+	record, err := ReadService(root)
+	if err == nil {
+		err = s.Spawn(s.Executable, []string{BackgroundCommand}, s.environment(root, record.Path))
+	}
+	if err != nil {
+		return failService(root, ServiceFault{Code: "SERVICE_START_FAILED", Message: "The background clock could not be started.", AtMs: now})
+	}
+	return nil
+}
+
+// MayStart is the cheap part of an automatic start: it opens no store. False
+// means that a clock runs, a person stopped it, or one was just tried.
+func MayStart(root home.Root, now uint64) bool {
+	record, err := ReadService(root)
+	if err != nil || record.StoppedAtMs != nil || record.attempted(now, serviceStartEvery) {
+		return false
+	}
+	clock, err := Status(root, now)
+	return err == nil && clock.State != "running" && clock.State != "unconfirmed"
+}
+
+// Ensure starts a clock when need asks for one and nothing forbids it. It does
+// not wait for the clock.
+func (s Starter) Ensure(root home.Root, need ServiceNeed, now uint64) error {
+	begun, err := BeginAutomaticStart(root, need, now)
+	if err != nil || !begun {
+		return err
+	}
+	return s.spawn(root, now)
+}
+
+// Request starts a clock because a person asked, and waits for its report. A
+// path that is not empty becomes the PATH of approved checks.
+func (s Starter) Request(root home.Root, path string, now uint64) error {
+	if path != "" && safeText(path, servicePathMax) {
+		if _, err := ReplaceService(root, func(r *ServiceRecord) bool {
+			changed := r.Path != path
+			r.Path = path
+			return changed
+		}); err != nil {
+			return err
+		}
+	}
+	begun, err := BeginRequestedStart(root, now)
+	if err != nil || !begun {
+		return err
+	}
+	if err := s.spawn(root, now); err != nil {
+		return err
+	}
+	for deadline := time.Now().Add(startReport); time.Now().Before(deadline); time.Sleep(25 * time.Millisecond) {
+		record, err := ReadService(root)
+		if err != nil {
+			return err
+		}
+		if record.Background != "" || record.LastError != nil || record.StoppedAtMs != nil {
+			break
+		}
+	}
+	return nil
+}
+
+// ErrServiceSandboxed refuses a start from a provider's sandbox.
+var ErrServiceSandboxed = errors.New("This command runs in a provider's sandbox, so it does not start the background clock. Start it from your own terminal.")
+
+// DutyIdleScan is the one extension duty: Ops looks for idle members.
+const DutyIdleScan = "idle-scan"
+
+// SetServiceDuty records whether an extension needs the clock for a duty.
+func SetServiceDuty(root home.Root, name string, active bool) error {
+	if name != DutyIdleScan {
+		return ErrInvalid
+	}
+	_, err := ChangeService(root, func(r *ServiceRecord) bool {
+		if slices.Contains(r.Duties, name) == active {
+			return false
+		}
+		if active {
+			r.Duties = append(r.Duties, name)
+		} else {
+			r.Duties = slices.DeleteFunc(r.Duties, func(duty string) bool { return duty == name })
+		}
+		return true
+	})
+	return err
+}

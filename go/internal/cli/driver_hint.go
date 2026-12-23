@@ -45,7 +45,7 @@ func driverHintEligible(inv invocation) bool {
 		}
 		return false
 	case "api", "mcp", "help", "version", "completion", "__completion-script", "__complete", "driver",
-		"__flush", "__member-operation", "__hook", "__digest-hook", "__reply-notice-worker", "__request-observer":
+		"__flush", "__member-operation", "__clock", "__hook", "__digest-hook", "__reply-notice-worker", "__request-observer":
 		// Api and ApiSession, Mcp, Help, Version, Completion,
 		// CompletionScript, Complete, Driver, HookFlush, ProviderHook,
 		// DigestHook, ReplyNoticeWorker, RequestObserver (:104-118). Other

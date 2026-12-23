@@ -1,0 +1,321 @@
+//go:build darwin || linux
+
+package cli
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/tmt-ninja/tmt/go/internal/adapters/release"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/storage"
+	"github.com/tmt-ninja/tmt/go/internal/adapters/tick"
+	"github.com/tmt-ninja/tmt/go/internal/core"
+	"github.com/tmt-ninja/tmt/go/internal/flavor"
+	"github.com/tmt-ninja/tmt/go/internal/home"
+	"github.com/tmt-ninja/tmt/go/internal/ports"
+	"github.com/tmt-ninja/tmt/go/test/clitest"
+	"github.com/tmt-ninja/tmt/go/test/storagetest"
+)
+
+// installFixture puts the built binary in the layout of a real installation.
+// Only an installation may start a clock by itself.
+func installFixture(t *testing.T, prefix string) string {
+	t.Helper()
+	target, ok := release.NativeTarget(runtime.GOOS, runtime.GOARCH)
+	if !ok {
+		t.Fatal("unsupported fixture target")
+	}
+	const id = "44444444-4444-4444-8444-444444444444"
+	library := filepath.Join(prefix, "lib", flavor.Binary)
+	directory := filepath.Join(library, "releases", id)
+	bin := filepath.Join(prefix, "bin")
+	for _, dir := range []string{directory, bin} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	buildPrivateFixture(t, t.Context(), filepath.Join(directory, flavor.Binary), "../../cmd/tmt")
+	digests := map[string]string{}
+	for _, name := range []string{flavor.Binary, "LICENSE", "NATIVE-INSTALL.md", "THIRD-PARTY-NOTICES.txt"} {
+		path := filepath.Join(directory, name)
+		if name != flavor.Binary {
+			if err := os.WriteFile(path, []byte("fixture "+name), 0644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		body, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		digests[name] = fmt.Sprintf("%x", sha256.Sum256(body))
+	}
+	receipt, err := json.Marshal(map[string]any{
+		"schema_version": 1, "release_id": id, "prefix": prefix, "version": "1.2.3-alpha.4", "channel": "alpha",
+		"pinned_version": nil, "archive": "tmt-cli-" + target + ".tar.gz", "archive_sha256": strings.Repeat("0", 64),
+		"target": target, "file_sha256": digests, "source": "local-archive",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(directory, "receipt.json"), receipt, 0600); err != nil {
+		t.Fatal(err)
+	}
+	launcher := filepath.Join(bin, flavor.Binary)
+	if err := os.Symlink(filepath.Join("releases", id), filepath.Join(library, "current")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join("..", "lib", flavor.Binary, "current", flavor.Binary), launcher); err != nil {
+		t.Fatal(err)
+	}
+	return launcher
+}
+
+type serviceWorld struct {
+	*testing.T
+	ctx      context.Context
+	launcher string
+	root     home.Root
+	env      []string
+}
+
+func newServiceWorld(t *testing.T) *serviceWorld {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+	t.Cleanup(cancel)
+	world, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := &serviceWorld{T: t, ctx: ctx, root: storagetest.Seed(t, filepath.Join(world, "state"))}
+	w.launcher = installFixture(t, filepath.Join(world, "prefix"))
+	w.env = append(slices.DeleteFunc(privateTickEnv(world, w.root.Dir), func(entry string) bool { return strings.HasPrefix(entry, "PATH=") }),
+		"PATH="+filepath.Dir(w.launcher)+":/usr/bin:/bin")
+	// No test may leave a clock behind.
+	t.Cleanup(func() {
+		if err := tick.StopService(w.root, uint64(time.Now().UnixMilli())); err != nil {
+			t.Error(err)
+		}
+		for deadline := time.Now().Add(25 * time.Second); len(w.processes()) != 0; time.Sleep(50 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				for _, pid := range w.processes() {
+					_ = syscall.Kill(pid, syscall.SIGKILL)
+				}
+				t.Error("a background clock outlived its test")
+				return
+			}
+		}
+	})
+	return w
+}
+
+// processes lists the clocks that run this world's own binary.
+func (w *serviceWorld) processes() []int {
+	w.Helper()
+	out, err := exec.Command("ps", "-axww", "-o", "pid=,command=").Output()
+	if err != nil {
+		w.Fatal(err)
+	}
+	var pids []int
+	for line := range strings.Lines(string(out)) {
+		fields := strings.Fields(line)
+		if len(fields) == 3 && fields[1] == w.launcher && fields[2] == tick.BackgroundCommand {
+			pid, err := strconv.Atoi(fields[0])
+			if err != nil {
+				w.Fatal(err)
+			}
+			pids = append(pids, pid)
+		}
+	}
+	return pids
+}
+
+func (w *serviceWorld) run(input string, env []string, args ...string) ports.Bounded {
+	w.Helper()
+	result, err := clitest.RunSpec(w.ctx, ports.ProcessSpec{Path: w.launcher, Args: args, Env: append(slices.Clone(w.env), env...),
+		Stdin: []byte(input), Timeout: 15 * time.Second, MaxOut: 256 << 10})
+	if err != nil || result.Truncated {
+		w.Fatalf("%v: %+v, %v", args, result, err)
+	}
+	return result
+}
+
+func (w *serviceWorld) service(verb string) tick.ServiceStatus {
+	w.Helper()
+	result := w.run("", nil, "service", verb, "--json")
+	var status tick.ServiceStatus
+	if err := json.Unmarshal(result.Stdout, &status); err != nil || status.State == "" {
+		w.Fatalf("service %s = %d %s%s", verb, result.ExitCode, result.Stdout, result.Stderr)
+	}
+	return status
+}
+
+func (w *serviceWorld) waitFor(state string) tick.ServiceStatus {
+	w.Helper()
+	// A stop may take 20 seconds.
+	for deadline := time.Now().Add(25 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		status := w.service("status")
+		if status.State == state {
+			return status
+		}
+		if time.Now().After(deadline) {
+			record, err := tick.ReadService(w.root)
+			w.Fatalf("waiting for %s: %+v, last error %+v; record %+v, %v", state, status, status.LastError, record, err)
+		}
+	}
+}
+
+const ensureRequest = `{"version":1,"operation":"service.ensure","input":{}}`
+
+// automaticStarts uses every path that may start a clock without a person's
+// request, each as if no start had been tried before.
+func (w *serviceWorld) automaticStarts() {
+	w.Helper()
+	for name, start := range map[string]func() ports.Bounded{
+		"board":        func() ports.Bounded { return w.run(ensureRequest, nil, "api") },
+		"session hook": func() ports.Bounded { return w.run("{}", nil, "__hook", "claude") },
+		"duty": func() ports.Bounded {
+			return w.run(`{"version":1,"operation":"service.duty","input":{"name":"idle-scan","active":true}}`, nil, "api")
+		},
+	} {
+		if _, err := tick.ChangeService(w.root, func(r *tick.ServiceRecord) bool { r.AttemptAtMs = nil; return true }); err != nil {
+			w.Fatal(err)
+		}
+		if result := start(); name != "session hook" && result.ExitCode != 0 {
+			w.Fatalf("%s: %+v", name, result)
+		}
+	}
+}
+
+func (w *serviceWorld) requireNoClock(step string) {
+	w.Helper()
+	// A clock that was started by mistake needs a moment to show itself.
+	time.Sleep(300 * time.Millisecond)
+	if pids := w.processes(); len(pids) != 0 {
+		w.Fatalf("%s: clocks %v run", step, pids)
+	}
+}
+
+func (w *serviceWorld) addJob() {
+	w.Helper()
+	store, err := storage.Open(w.ctx, w.root)
+	if err != nil {
+		w.Fatal(err)
+	}
+	defer store.Close()
+	owner := core.Identity{ID: "22222222-2222-4222-8222-222222222222", Name: "Owner", CanonicalName: "owner", Lifetime: core.LifetimeSaved}
+	if err := store.Write(w.ctx, func(tx ports.StoreTx) error { return tx.Identities().Insert(owner, hookNowMs()) }); err != nil {
+		w.Fatal(err)
+	}
+	fence, err := store.ReadJobWriteFence(w.ctx, core.OrchJobWriteQuery{})
+	if err != nil {
+		w.Fatal(err)
+	}
+	if added, err := store.ApplyJobWrite(w.ctx, core.OrchJobWrite{Actor: &core.JobActor{RecordedUser: true}, Expected: fence, Definition: &core.OrchJobDefinition{
+		OwnerID: &owner.ID, Message: "hourly", Schedule: core.OrchJobSchedule{Kind: core.OrchJobEvery, Zone: "UTC", Seconds: 3600},
+	}}); err != nil || added.Job == nil {
+		w.Fatalf("job fixture %+v, %v", added, err)
+	}
+}
+
+func TestBackgroundClockStartsOnceAndStaysStopped(t *testing.T) {
+	w := newServiceWorld(t)
+	if result := w.run("", nil, "config", "set", "service.mode", "manual", "--global"); result.ExitCode != 0 {
+		t.Fatalf("manual mode: %+v", result)
+	}
+	w.addJob()
+	w.automaticStarts()
+	w.requireNoClock("manual mode")
+	if status := w.service("status"); status.State != "stopped" || !status.Scheduled || status.Mode != tick.ServiceManual {
+		t.Fatalf("manual mode = %+v", status)
+	}
+
+	if result := w.run("", nil, "config", "set", "service.mode", "auto", "--global"); result.ExitCode != 0 {
+		t.Fatalf("automatic mode: %+v", result)
+	}
+	if result := w.run(ensureRequest, []string{"CODEX_SANDBOX=seatbelt"}, "api"); result.ExitCode != 0 {
+		t.Fatalf("ensure in a sandbox: %+v", result)
+	}
+	w.requireNoClock("sandbox")
+	if result := w.run("", []string{"CODEX_SANDBOX=seatbelt"}, "service", "start", "--json"); result.ExitCode != 1 || !strings.Contains(string(result.Stdout), "SERVICE_SANDBOXED") {
+		t.Fatalf("start in a sandbox: %+v", result)
+	}
+
+	var starts sync.WaitGroup
+	for range 10 {
+		starts.Go(func() {
+			if result, err := clitest.RunSpec(w.ctx, ports.ProcessSpec{Path: w.launcher, Args: []string{"api"}, Env: w.env,
+				Stdin: []byte(ensureRequest), Timeout: 15 * time.Second, MaxOut: 64 << 10}); err != nil || result.ExitCode != 0 {
+				t.Errorf("ensure: %+v, %v", result, err)
+			}
+		})
+	}
+	starts.Wait()
+	status := w.waitFor("running")
+	if pids := w.processes(); len(pids) != 1 || uint32(pids[0]) != status.Holder.PID || status.Holder.Kind != "background" {
+		t.Fatalf("clocks %v, holder %+v", pids, status.Holder)
+	}
+	requireNoNetwork(t, int(status.Holder.PID))
+
+	if stopped := w.service("stop"); stopped.StoppedAtMs == nil {
+		t.Fatalf("stop = %+v", stopped)
+	}
+	w.waitFor("stopped_by_user")
+	w.automaticStarts()
+	w.requireNoClock("after a stop")
+	if status := w.service("status"); status.State != "stopped_by_user" || status.LastError != nil {
+		t.Fatalf("after a stop = %+v", status)
+	}
+
+	if status := w.service("start"); status.State != "running" || status.Holder.Kind != "background" || status.StoppedAtMs != nil {
+		t.Fatalf("start = %+v", status)
+	}
+	if again := w.service("start"); again.State != "running" || len(w.processes()) != 1 {
+		t.Fatalf("second start = %+v, clocks %v", again, w.processes())
+	}
+}
+
+// requireNoNetwork proves that a process has no internet socket at all.
+func requireNoNetwork(t *testing.T, pid int) {
+	t.Helper()
+	if runtime.GOOS == "darwin" {
+		out, err := exec.Command("/usr/sbin/lsof", "-nP", "-a", "-p", strconv.Itoa(pid), "-d", "0-65535").Output()
+		if err != nil || !strings.Contains(string(out), strconv.Itoa(pid)) {
+			t.Fatalf("lsof = %s, %v", out, err)
+		}
+		if strings.Contains(string(out), "IPv4") || strings.Contains(string(out), "IPv6") {
+			t.Fatalf("the clock has a network socket:\n%s", out)
+		}
+		return
+	}
+	entries, err := os.ReadDir(fmt.Sprintf("/proc/%d/fd", pid))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tables strings.Builder
+	for _, name := range []string{"tcp", "tcp6", "udp", "udp6"} {
+		table, err := os.ReadFile(fmt.Sprintf("/proc/%d/net/%s", pid, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		tables.Write(table)
+	}
+	for _, entry := range entries {
+		link, _ := os.Readlink(fmt.Sprintf("/proc/%d/fd/%s", pid, entry.Name()))
+		if inode, ok := strings.CutPrefix(link, "socket:["); ok && slices.Contains(strings.Fields(tables.String()), strings.TrimSuffix(inode, "]")) {
+			t.Fatalf("the clock has a network socket %s", link)
+		}
+	}
+}

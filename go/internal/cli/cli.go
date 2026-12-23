@@ -435,6 +435,12 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 		if report := app.workspaceCommand(ctx, root, invocation, stderr); report != nil {
 			return publish(stdout, stderr, report, invocation.json)
 		}
+	case "service":
+		if len(invocation.path) == 2 {
+			return app.runService(ctx, root, invocation, stdout, stderr)
+		}
+	case tick.BackgroundCommand:
+		return app.runBackgroundClock(ctx, root)
 	case "tick":
 		if len(invocation.path) >= 2 && invocation.path[1] == "timer" {
 			return app.runTickTimer(ctx, root, userHome, invocation, stdout, stderr)
@@ -462,7 +468,11 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 			return app.runOrchJobApprove(ctx, root, invocation, stdout, stderr)
 		}
 		if orchJobWriteCommand(invocation) {
-			return app.runOrchJobWrite(ctx, root, invocation, stdout, stderr)
+			status := app.runOrchJobWrite(ctx, root, invocation, stdout, stderr)
+			if status == 0 {
+				app.ensureClock(ctx, root, nil)
+			}
+			return status
 		}
 		return publish(stdout, stderr, runOrch(ctx, root, invocation), invocation.json)
 	case "evaluator":
@@ -552,7 +562,9 @@ func (app application) execute(ctx context.Context, invocation invocation, stdou
 		if invocation.has("worker") {
 			return app.runHookWorker(ctx, root, invocation, stdout, stderr)
 		}
-		return app.runHookParent(ctx, root, invocation, stdout, stderr)
+		status := app.runHookParent(ctx, root, invocation, stdout, stderr)
+		app.ensureClock(ctx, root, nil)
+		return status
 	case "__channel-server":
 		return app.runChannelServerCommand(ctx, root, invocation, stdout, stderr)
 	case "__pty-serve":

@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/tmt-ninja/tmt/go/internal/adapters/extcmd"
@@ -88,6 +89,10 @@ func runClock(ctx context.Context, root home.Root, options RunOptions, clock clo
 	if err != nil {
 		return false, err
 	}
+	ops, err := extcmd.Resolve("ops", os.Getenv("PATH"))
+	if err != nil {
+		return false, err
+	}
 	env := childEnv(root)
 	jobs := ScheduledJobs{
 		Storage: store, Lease: lease, SchemaVersion: uint64(storage.SchemaVersion),
@@ -100,6 +105,10 @@ func runClock(ctx context.Context, root home.Root, options RunOptions, clock clo
 		time: clock, lease: lease, leaseToken: lease.holder.Token, executable: options.Executable,
 		env: env, runner: runner, digestInstalled: digest != "", workspaceCapture: options.WorkspaceCapture,
 		cleanupUnconfirmed: cleanupUnconfirmed, ending: ending,
+		idleScan: func() bool {
+			record, err := ReadService(root)
+			return ops != "" && err == nil && slices.Contains(record.Duties, DutyIdleScan)
+		},
 		timerPass: func(ctx context.Context, now uint64, within func() bool) error {
 			return runTimers(ctx, root, store, now, within, timerLease.Verify, options.SendTimer)
 		},

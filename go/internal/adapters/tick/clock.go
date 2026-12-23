@@ -12,7 +12,11 @@ import (
 	"github.com/tmt-ninja/tmt/go/internal/ports"
 )
 
-const heartbeatInterval = 10 * time.Second
+const (
+	heartbeatInterval = 10 * time.Second
+	idleScanGap       = uint64(5 * minuteMillis)
+	idleScanLimit     = 15 * time.Second
+)
 
 type clockReading struct {
 	wallMs  uint64
@@ -60,7 +64,9 @@ type clockWork struct {
 	workspaceCapture   bool
 	cleanupUnconfirmed func(error) bool
 	// ending is set for a background clock: no new work starts once it is true.
-	ending    func() bool
+	ending func() bool
+	// idleScan reports whether Ops wants its idle members looked for.
+	idleScan  func() bool
 	timerPass func(context.Context, uint64, func() bool) error
 	checkPass func(ctx context.Context, now uint64, remaining func() time.Duration) (CheckPassReport, error)
 	jobPass   func(context.Context, *Window, ports.Process, uint64, func() bool) (JobPassReport, error)
@@ -74,8 +80,10 @@ type MinuteReport struct {
 	Checks           CheckPassReport `json:"checks"`
 	Digest           componentReport `json:"digest"`
 	WorkspaceCapture componentReport `json:"workspaceCapture"`
-	Complete         bool            `json:"complete"`
-	Stopped          bool            `json:"stopped"`
+	// IdleScan is absent unless Ops asked for it.
+	IdleScan *componentReport `json:"idleScan,omitzero"`
+	Complete bool             `json:"complete"`
+	Stopped  bool             `json:"stopped"`
 }
 
 type componentReport struct {
@@ -96,6 +104,7 @@ func (c clockWork) run(ctx context.Context, foreground bool, emit func(MinuteRep
 		return false, err
 	}
 	heartbeat := first.elapsed
+	var previous uint64
 	for ctx.Err() == nil && !c.isEnding() {
 		start := c.time.now()
 		if start.wallMs == 0 || !core.ValidJSSafeInteger(start.wallMs) {
@@ -117,7 +126,11 @@ func (c clockWork) run(ctx context.Context, foreground bool, emit func(MinuteRep
 			return false, err
 		}
 		heartbeat = start.elapsed
-		report, err := c.minute(ctx, window, start, &heartbeat)
+		// Members look idle right after a start or a long gap, so that minute has
+		// no scan.
+		steady := previous != 0 && start.wallMs-previous <= idleScanGap
+		previous = start.wallMs
+		report, err := c.minute(ctx, window, start, steady, &heartbeat)
 		if err != nil {
 			return false, err
 		}
@@ -131,7 +144,7 @@ func (c clockWork) run(ctx context.Context, foreground bool, emit func(MinuteRep
 	return true, nil
 }
 
-func (c clockWork) minute(parent context.Context, window *Window, start clockReading, heartbeat *time.Duration) (MinuteReport, error) {
+func (c clockWork) minute(parent context.Context, window *Window, start clockReading, steady bool, heartbeat *time.Duration) (MinuteReport, error) {
 	remaining := uint64(minuteMillis) - start.wallMs%uint64(minuteMillis)
 	wallEnd := start.wallMs + remaining
 	end := start.elapsed + time.Duration(remaining)*time.Millisecond
@@ -160,6 +173,13 @@ func (c clockWork) minute(parent context.Context, window *Window, start clockRea
 			[]string{"digest", "tick", "--component-lease", c.leaseToken, "--component-until-ms", strconv.FormatUint(wallEnd, 10)},
 			nil, end-c.time.now().elapsed+15*time.Second,
 		)
+		go func() { result <- runComponent(ctx, runner, spec) }()
+	}
+	var idle <-chan componentReport
+	if steady && c.idleScan != nil && ctx.Err() == nil && within() && c.idleScan() {
+		result := make(chan componentReport, 1)
+		idle = result
+		spec := c.componentSpec([]string{"ops", "squad", "cron", DutyIdleScan, "--json"}, nil, idleScanLimit)
 		go func() { result <- runComponent(ctx, runner, spec) }()
 	}
 	// Keep the heartbeat and scheduled jobs independent of timer delivery.
@@ -194,6 +214,9 @@ func (c clockWork) minute(parent context.Context, window *Window, start clockRea
 	if digest != nil {
 		report.Digest = <-digest
 	}
+	if idle != nil {
+		report.IdleScan = new(<-idle)
+	}
 	if timers != nil {
 		if timerErr := <-timers; timerErr != nil && parent.Err() == nil && report.Digest.State != "failed" {
 			report.Digest.State = "failed"
@@ -217,7 +240,8 @@ func (c clockWork) minute(parent context.Context, window *Window, start clockRea
 	}
 	report.EndedAtMs = c.time.now().wallMs
 	report.Stopped = parent.Err() != nil
-	report.Complete = report.Jobs.Complete && report.Checks.Complete && report.Digest.State != "failed" && report.WorkspaceCapture.State != "failed"
+	report.Complete = report.Jobs.Complete && report.Checks.Complete && report.Digest.State != "failed" && report.WorkspaceCapture.State != "failed" &&
+		(report.IdleScan == nil || report.IdleScan.State != "failed")
 	return report, nil
 }
 
