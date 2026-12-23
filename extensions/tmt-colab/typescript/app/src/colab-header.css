@@ -388,8 +388,11 @@ button.colab-work-number:focus-visible {
 .tmt-ui-topbar:has(.colab-document-tabs) :is(.tmt-ui-topbar-status, .tmt-ui-topbar-actions) > * {
   pointer-events: auto;
 }
-/* The status fills the place kept for it from its end, so a word that comes or goes does not move
-   its box. */
+/* The status fills the place kept for it, as high as the bar and from its end, so a word that comes or
+   goes does not move its box. */
+.tmt-ui-topbar:has(.colab-document-tabs) :is(.tmt-ui-topbar-controls, .tmt-ui-topbar-status) {
+  align-self: stretch;
+}
 .tmt-ui-topbar:has(.colab-document-tabs) .tmt-ui-topbar-status {
   flex: 1;
   justify-content: flex-end;
