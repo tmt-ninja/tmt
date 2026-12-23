@@ -673,6 +673,23 @@ func (b bindingCLI) clearMarker(ctx context.Context, binding core.Binding, ident
 	return b.host.ClearBinding(cleanup, binding, identity)
 }
 
+// clearHostMarker is native conditional_clear on the binding's own host: tmux,
+// a built-in member through its supervisor, any other through its driver.
+func (b bindingCLI) clearHostMarker(ctx context.Context, binding core.Binding, identity core.Identity) (bool, error) {
+	if binding.Server.Host == "tmux" {
+		if b.host == nil {
+			return false, nil
+		}
+		return b.clearMarker(ctx, binding, identity)
+	}
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer cancel()
+	if binding.Server.Host == "pty" {
+		return pty.ClearMemberBinding(cleanup, b.root, identity, binding)
+	}
+	return false, host.ClearExternalBinding(cleanup, b.root, process.Runner{}, binding)
+}
+
 // writeCreatedIdentityHint is native skill_reminder::present for a bind that
 // created its identity (Outcome::TemporaryIdentityCreated and
 // SavedIdentityCreated): one optional hint, never in JSON or with

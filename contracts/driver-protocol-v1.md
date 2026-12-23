@@ -821,6 +821,26 @@ shell. Any error answer, a timeout or an invalid `argv` means the resume
 failed: core reports it and starts nothing. A failed resume never starts a
 fresh session.
 
+#### One member in another host
+
+`tmt resume <identity> --move` continues a member in the caller's pane, whichever
+hosts the two panes belong to. `resume` and `resume --move` are the only owners of
+a start; a workspace restore runs `resume` and holds no launch code.
+
+- **Restart record:** the identity's remembered session and launch preset, read
+  live from Core's storage at the start. No host, snapshot or driver holds a copy.
+- **Source:** each host answers for its own pane. An answer that is missing or
+  uncertain refuses the move, and the member stays where it is.
+- **Order:** the old agent is confirmed ended before the binding moves, and the
+  new agent starts after that. A refusal before the stop changes nothing. A
+  failure after it keeps the identity and its session, so `resume` can try again.
+- **The pane left behind:** its host clears the member's marker, best effort. The
+  pane stays open, except that a built-in terminal ends with the agent it ran. It
+  stays when a person's shell runs in it or its state cannot be read.
+- **Plain `resume` never moves a running member.** It answers `ALREADY_RUNNING`
+  (exit 5) with the host and pane, here or in another host. An agent that is
+  suspended or cannot be confirmed is `RUNTIME_CONFLICT` (exit 5).
+
 #### Built-in driver switch
 
 `tmt resume <identity> --driver <driver> [--model <model>]` is an explicit

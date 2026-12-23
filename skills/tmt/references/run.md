@@ -148,8 +148,10 @@ Herdr the reason names the command to run in its pane.
 
 To move a member to this pane on the same computer, use `tmt resume <name> --move`.
 TMT verifies the old agent, sends it one TERM, and waits up to three seconds before
-moving the binding and resuming that exact session here. TMT never closes either
-pane; the identity and its notes, role and requests stay the same. A pane process
+moving the binding and resuming that exact session here. The two panes can be in
+different hosts (tmux, Herdr, Rex or built-in). TMT never closes either pane, except
+that a built-in terminal ends with the agent it ran; the identity and its notes, role
+and requests stay the same. A pane process
 or an unverified/shared agent cannot be stopped this way. TMT never stops a
 shared Codex channel server. If the old agent does not exit, nothing new starts and the
 binding stays put. Exit the old agent in its pane, then rerun the exact command

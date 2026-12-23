@@ -465,13 +465,7 @@ func (b bindingCLI) bindPTY(ctx context.Context, root home.Root, evidence pty.Me
 	if state, _ := core.EvaluateBinding(*identity, &reservation.Target, probe); err != nil || state != core.BindingActive {
 		return bindingEntry{}, bindingUnverified()
 	}
-	result, failure := b.activatePublishedBinding(ctx, *identity, reservation, existing.binding, selected)
-	if old := existing.binding; failure == nil && selected.moving != nil && old != nil && old.Server.Host == "tmux" && b.host != nil {
-		// Native publish_reserved: after activation the moved binding's
-		// unchanged marker is orphaned; its own host clears it, best effort.
-		_, _ = b.clearMarker(ctx, *old, *identity)
-	}
-	return result, failure
+	return b.activatePublishedBinding(ctx, *identity, reservation, existing.binding, selected)
 }
 
 // occupiedPTYRunRefusal diagnoses a different exact owner without claiming
