@@ -86,7 +86,7 @@ func (app *application) learnHookSession(ctx context.Context, root home.Root, pr
 	}
 	// A start on another host than tmux has its own single-use caller and marker
 	// proof. If that failed, a later turn still records the session (#8844).
-	offTmux := app.startingHookOffTmux(ctx, root)
+	offTmux := app.hookOffTmux(ctx, root)
 	if offTmux && start {
 		return hint, scoped
 	}
