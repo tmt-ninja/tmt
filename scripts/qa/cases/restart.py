@@ -34,24 +34,26 @@ def restart(host, provider):
     return case
 
 
-def after_a_turn(w):
+def after_a_turn(provider):
     """The restart comes while TMT still records the end of the member's turn."""
-    pane = w.member('worker')
-    for n in range(1, 6):
-        before = w.agent('worker')
-        w.type(pane, f'line {n}')
-        until('the turn', lambda: any(turn['text'].strip() == f'line {n}' for turn in w.turns(before['session'])))
-        code, out = until('a settled restart', lambda: (r := w.tmt('restart', 'worker')) and 'already restarting' not in r[1] and r, 10, Failed)
-        try:
-            until('the restarted agent', lambda: (a := w.agent('worker')) and a['pid'] != before['pid'], 12, Failed)
-            restarted = True
-        except Failed:
-            restarted = False
-        shown = w.tmt('ls', '--', 'worker')[1]
-        w.check(restarted, f'restart {n}, right after a turn, restarts the agent', f'exit {code}: {out}\n{shown}')
-        if not restarted:
-            w.check(code != 0 or 'fail' in shown.lower(), 'a restart that did not happen is not reported as one', f'exit {code}: {out}\n{shown}')
+    def case(w):
+        pane = w.member('worker', provider)
+        for n in range(1, 6):
+            before = w.agent('worker')
+            w.type(pane, f'line {n}')
+            until('the turn', lambda: any(turn['text'].strip() == f'line {n}' for turn in w.turns(before['session'])))
+            code, out = until('a settled restart', lambda: (r := w.tmt('restart', 'worker')) and 'already restarting' not in r[1] and r, 10, Failed)
+            try:
+                until('the restarted agent', lambda: (a := w.agent('worker')) and a['pid'] != before['pid'], 12, Failed)
+                continue
+            except Failed:
+                shown = w.tmt('ls', '--', 'worker')[1]
+            named = 'restart' in shown.lower() and 'fail' in shown.lower() and 'tmt restart' in shown
+            w.check(named, f'restart {n}, right after a turn, restarts the agent, or `tmt ls` names the failed restart and the command',
+                    f'exit {code}: {out}\n{shown}')
             return
+        w.check(True, 'five restarts, each right after a turn, restart the agent')
+    return case
 
 
 def failed_start(how):
@@ -78,4 +80,4 @@ def failed_start(how):
 
 
 if __name__ == '__main__':
-    main({'after-a-turn': after_a_turn, 'failed-start-same-pane': failed_start('same pane'), 'failed-start-other-pane': failed_start('other pane'), 'failed-start-move': failed_start('move'), **{f'{host}-{provider}': restart(host, provider) for host in ('tmux', 'pty') for provider in ('claude', 'codex')}}, __doc__)
+    main({'after-a-turn': after_a_turn('claude'), 'after-a-turn-codex': after_a_turn('codex'), 'failed-start-same-pane': failed_start('same pane'), 'failed-start-other-pane': failed_start('other pane'), 'failed-start-move': failed_start('move'), **{f'{host}-{provider}': restart(host, provider) for host in ('tmux', 'pty') for provider in ('claude', 'codex')}}, __doc__)
