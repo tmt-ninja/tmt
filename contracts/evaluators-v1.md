@@ -68,7 +68,8 @@ name of an agent or `none` is refused.
 
 - **Input:** stdin is one JSON object:
   `{"version":1,"instruction":"","facts":""|null,"schema":{}}`. `facts` is null when no
-  script ran. The working directory is private to the run and also holds
+  script ran. The working directory is private to the run, lies in the user's
+  [private state folder](orchestration-v1.md#background-clock) and also holds
   `instruction.txt`, `facts.txt` (empty without facts) and `schema.json`.
 - **Output:** exit 0 and exactly one JSON result on stdout. Another exit status is an
   error that shows the start of stderr.
