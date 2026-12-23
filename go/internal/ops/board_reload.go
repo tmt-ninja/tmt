@@ -24,8 +24,8 @@ const (
 	reloadCheckEvery = time.Second
 	// A reload waits this long without input, so no keystroke is lost to the exec.
 	reloadIdle = time.Second
-	// reloadWaiting joins the footer while a due reload waits for something open.
-	reloadWaiting = "  reload waiting"
+	// reloadWaiting starts the note a held reload shows (boardApp.reloadWaiting).
+	reloadWaiting = "reload waiting"
 )
 
 // reloadedNotice is shown by the board a reload started.
@@ -125,6 +125,10 @@ type reloadWatch struct {
 	directory string
 	checked   time.Time
 	reason    reloadReason
+	// now: the person asked for the due reload, unsent text or not.
+	now bool
+	// noted: the reload became due since the last frame.
+	noted bool
 }
 
 func startReloadWatch(argv []string, nowMS uint64) reloadWatch {
@@ -154,7 +158,15 @@ func (w *reloadWatch) poll(now time.Time) bool {
 	case w.requested():
 		w.reason = reloadRequested
 	}
-	return w.reason != reloadNone
+	w.noted = w.reason != reloadNone
+	return w.noted
+}
+
+// takeNoted is true once after a reload became due.
+func (w *reloadWatch) takeNoted() bool {
+	noted := w.noted
+	w.noted = false
+	return noted
 }
 
 func (w *reloadWatch) requested() bool {
